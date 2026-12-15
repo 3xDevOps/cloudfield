@@ -51,7 +51,7 @@ part, release). New here:
 | [design-c/g4.md](design-c/g4.md) | C-07 the held push and Overrule, C-08 carried sets and the work strip, C-11 inference |
 | [design-c/g5.md](design-c/g5.md) | C-12 the setup screen, C-13 How I work, C-15 evals and the step-1 proof, C-16 the switch; the wording table and the list of screens |
 | [design-c/g6.md](design-c/g6.md) | Release C2: C-17 to C-25, and the list of what C1 leaves for C2 |
-| design-c/review.md | Added with the review round: its requirements and their named tests |
+| [design-c/review.md](design-c/review.md) | The requirements and named tests that came from the review round |
 
 The part files cite the lead's rulings by the numbers they had while the
 sections were written: "ruling 1" is ruling 1 of [section 3](#3-rulings-across-parts);
@@ -74,9 +74,9 @@ C1 is built as two release pull requests. Each merges switched off.
 
 | Release | Holds | Waits for | Lines | Switch (default off) |
 |---|---|---|---|---|
-| **C1a Confinement** | C-01 (a to g) | nothing: it needs none of W, M, the seams or CLO-177, and with no carried mark set it changes no session | about 3,900 | none of its own: it acts only on a carried session, and no session is carried while `assistant-carry-answers` is off |
-| **C1b Answers** | C-02 to C-16 | W1, W2, M1, the seams, CLO-177 (per part, section 2) | about 16,400 | `assistant-carry-answers` |
-| **C2** | C-17 to C-25 | C1 merged and step 1 on; W2 and M2 | about 7,400 | `assistant-carry-moving`, `assistant-carry-close`, `assistant-carry-merge` |
+| **C1a Confinement** | C-01 (a to g) | nothing: it needs none of W, M, the seams or CLO-177, and with no carried mark set it changes no session | about 5,100 | none of its own: it acts only on a carried session, and no session is carried while `assistant-carry-answers` is off |
+| **C1b Answers** | C-02 to C-16 | W1, W2, M1, the seams, CLO-177 (per part, section 2) | about 18,100 | `assistant-carry-answers` |
+| **C2** | C-17 to C-25 | C1 merged and step 1 on; W2 and M2 | about 7,700 | `assistant-carry-moving`, `assistant-carry-close`, `assistant-carry-merge` |
 
 Why the cut is here: C-01 is the first thing to prove (plan C.3, K.1 item 12),
 its files are its own, and it can be reviewed and merged while W and M land.
@@ -86,38 +86,39 @@ C1b needs nothing of M2 (M design, section 6).
 
 | Part | Adds | Release | Lines | Plan | Needs | Risk |
 |---|---|---|---|---|---|---|
-| C-01a | Carried network mode: always on the egress path, the forge's hosts off its list, a reserved git host | C1a | 360 | | | high |
-| C-01b | The home view without a forge sign-in, cleared variables, `origin` at the endpoint; a cache shared only among confined sessions | C1a | 540 | | | high |
-| C-01c | The git endpoint: fetch passes; a push is received server-side, accepted for one branch, fast-forward, and forwarded | C1a | 890 | | C-01a | high |
-| C-01d | Server-side forge writes: forward, open a pull request, read it, a person's merge; `cloudfield-internal pr create`, `view`, `merge` for the session | C1a | 650 | | C-01g | high |
-| C-01e | Mode, the lift (**Let this one merge**), and the requests a carried session raises to its person | C1a | 600 | | | high |
+| C-01a | Carried network mode: always on the egress path, the forge's hosts off its list, a reserved git host | C1a | 480 | | | high |
+| C-01b | The home view without a forge sign-in, cleared variables, `origin` at the endpoint; a cache shared only among confined sessions | C1a | 700 | | | high |
+| C-01c | The git endpoint: fetch passes; a push is received server-side, accepted for one branch, fast-forward, and forwarded | C1a | 1,250 | | C-01a | high |
+| C-01d | Server-side forge writes: forward, open a pull request, read it, a person's merge; `cloudfield-internal pr create`, `view`, `merge` for the session | C1a | 860 | | C-01g | high |
+| C-01e | Mode, the lift (**Let this one merge**), and the requests a carried session raises to its person | C1a | 880 | | | high |
 | C-01f | The repository's workflow permission and the per-repository fallback | C1a | 320 | | | high |
-| C-01g | The fake forge `internal/forgetest`, integration tests, the step-1 confinement proof steps | C1a | 520 | | first | high |
-| **C-01** | | | **3,910** | 1,500 (spike d: 2,600) | spike d | |
-| C-02 | The server sets a question's and a permission request's class and person-only mark | C1b | 1,100 | 900 | CLO-177, W-03 (W2) | high |
-| C-03 | One floor for every client that answers for a person | C1b | 530 | 250 | C-02 | high |
-| C-04 | Method classes; the `class` gate; the same check when a parked card runs | C1b | 780 | 600 | S1, S3 | high |
-| C-05 | Levels as presets; the member default applied per workspace | C1b | 760 | 600 | S2, W1 | high |
-| C-06 | Conditions: answer a question, allow or deny a permission once; dry run; the condition slot C2 fills | C1b | 1,700 | 1,400 | C-01, C-02, C-04, W-12, W-13, W-04 (W1), W-03 (W2), M-07 (M1) | high |
-| C-07 | The held push; Overrule | C1b | 1,900 | 650 | W-10 (W1); W-13, W-14, W-03 (W2) | high |
-| C-08 | Carried sets per session tree; the work strip | C1b | 1,350 | 1,500 | C-05, S5 | high |
-| C-09 | Nothing alone on a session another member controls | C1b | 220 | 150 | C-04, W | high |
-| C-10 | Widening rules; refusals and stuck work come to the person | C1b | 1,140 | 500 | M-07 (M1), S3, W-09, W-10 | high |
+| C-01g | The fake forge `internal/forgetest`, integration tests, the step-1 confinement proof steps | C1a | 590 | | first | high |
+| **C-01** | | | **5,080** | 1,500 (spike d: 2,600) | spike d | |
+| C-02 | The server sets a question's and a permission request's class and person-only mark | C1b | 1,260 | 900 | CLO-177, W-03 (W2) | high |
+| C-03 | One floor for every client that answers for a person | C1b | 750 | 250 | C-02 | high |
+| C-04 | Method classes; the `class` gate; the same check when a parked card runs | C1b | 890 | 600 | S1, S3 | high |
+| C-05 | Levels as presets; the member default applied per workspace | C1b | 1,060 | 600 | S2, W1 | high |
+| C-06 | Conditions: answer a question, allow or deny a permission once; dry run; the condition slot C2 fills | C1b | 1,900 | 1,400 | C-01, C-02, C-04, W-12, W-13, W-04 (W1), W-03 (W2), M-07 (M1) | high |
+| C-07 | The held push; Overrule | C1b | 2,130 | 650 | W-10 (W1); W-13, W-14, W-03 (W2) | high |
+| C-08 | Carried sets per session tree; the work strip | C1b | 1,420 | 1,500 | C-05, S5 | high |
+| C-09 | Nothing alone on a session another member controls | C1b | 320 | 150 | C-04, W | high |
+| C-10 | Widening rules; refusals and stuck work come to the person | C1b | 1,220 | 500 | M-07 (M1), S3, W-09, W-10 | high |
 | C-11 | Inference | C1b | 1,300 | 600 | W-13 (W2), M-11a, M-07 (M1) | high |
-| C-12 | The setup screen and record; the card for existing members | C1b | 2,150 | 1,200 | M-07 (M1), S5, C-05 | high |
+| C-12 | The setup screen and record; the card for existing members | C1b | 2,200 | 1,200 | M-07 (M1), S5, C-05 | high |
 | C-13 | Settings → Assistant → How I work; the workspace's Assistants section | C1b | 1,350 | 900 | C-05, C-14, C-01f, S7 | normal |
 | C-14 | The workspace cap and Pause; server Pause; the team's bound on limits | C1b | 1,000 | 350 | C-05, W-10 | high |
-| C-15 | Evals and the step-1 proof; the measured cost; the no-stall list | C1b | 1,000 | 500 | all | normal |
+| C-15 | Evals and the step-1 proof; the measured cost; the no-stall list | C1b | 1,150 | 500 | all | normal |
 | C-16 | `assistant-carry-answers` | C1b | 160 | 100 | W-18, M-14 | high |
-| **C1** | | | **about 20,300** | 11,700 | | |
-| C-17 to C-25, C-22b | [design-c/g6.md](design-c/g6.md) | C2 | about 7,400 | 6,600 | C1 | |
+| **C1** | | | **about 23,200** | 11,700 | | |
+| C-17 to C-25, C-22b | [design-c/g6.md](design-c/g6.md) | C2 | about 7,700 | 6,600 | C1 | |
 
 The sizes are after one pass in which every group listed and applied what
 could be cut without losing a rule or a test (each file has the list under
 "Cut without losing a rule or a test"). What remains above the plan is, per
 part, in that part's Size line; the largest causes are the gate walks, the
 host-side forge calls spike d found necessary, the tool-permission classes,
-and the phone layouts.
+and the phone layouts. The sizes include the requirements added before the
+build ([section 10](#10-review-record)), each part's share in its Size line.
 
 ## 3. Rulings across parts
 
@@ -127,7 +128,7 @@ Where a part section and this section differ, this section stands.
 
    | Thing | Name | Owner |
    |---|---|---|
-   | Classes, the floor | package `internal/class`: `OfQuestion`, `QuestionClass`, `PermissionClass`, `Alone`, `Answerable`, `Floor`; `methods.ClassOf` | C-04, C-02, C-03 |
+   | Classes, the floor | package `internal/class`: `OfQuestion`, `QuestionClass`, `PermissionClass`, `Alone`, `Answerable`, `Floor` (the function; the kind constant is `KindFloor`); `methods.ClassOf` | C-04, C-02, C-03 |
    | The carried mark | table `carried_trees`, one row per session tree | C-08 |
    | Carried and confined state | `carry.StateOf(ctx, run) (carry.State, error)`; `State{Carried, AskFirst, TakenOver bool; Mode; Reason; Liftable, Lifted bool}`; an error is mode `off` | C-08 (`state.go`), C-01e (`mode.go`) |
    | The lift | member methods `carry.lift`, `carry.lift.undo`; the tree's owner only | C-01e; C-08 places the button |
@@ -135,7 +136,7 @@ Where a part section and this section differ, this section stands.
    | Releasing a held push | `carry.ReleaseHeld` | C-07 |
    | Writing a level | `store.ApplyLevelTx`, `store.LevelChange`, `store.AnswerStepTx`, with the field names of C-05 | C-05 |
    | A pass without a card | a row in W-13's `assistant_picks` with door `pass`, written in every door | C-06 |
-   | Reason codes and their words | `carry.Reason` in `internal/carry/reason.go`, one blank-line group per part | C-06 |
+   | Reason codes and their words | `reason.Reason` in `internal/carry/reason`, one blank-line group per part | C-06 |
    | The endpoint's refusals | table `carry_refusals`, member event `carry_refused` | C-01c; C-10 applies the three-in-a-row rule |
    | Host-side forge calls | package `internal/forgewrite` | C-01d; C-19 and C-20 add files |
    | The fake forge | package `internal/forgetest` | C-01g |
@@ -243,8 +244,9 @@ table and runs it in the proof.
 
 | Gate | Part | Gate walk |
 |---|---|---|
-| Confinement at sandbox start | C-01a, C-01e | `TestConfinementGateWalk` |
-| The git endpoint's refusals and the session's requests | C-01c, C-01e | named in [g1.md](design-c/g1.md) under each sub-part's Tests |
+| Confinement at sandbox start | C-01a | `TestConfinementGateWalk` |
+| Carried and confined state (the mode) | C-01e | `TestCarryModeGateWalk` |
+| The git endpoint's refusals and the session's requests | C-01c, C-01e | `TestEndpointReceiveGateWalk` (C-01c); `TestRequestGateWalk`, `TestLiftGateWalk`, `TestCarriedMailGateWalk` (C-01e), in [g1.md](design-c/g1.md) |
 | The repository's workflow permission | C-01f | `TestRepoFallbackGateWalk` |
 | The class gate | C-04 | `TestClassGateWalk` |
 | A card that runs later | C-04 | `TestCardRunClassCheckWalk` |
@@ -255,7 +257,7 @@ table and runs it in the proof.
 | Widening | C-10 | `TestWideningGateWalkPushesEveryWait` |
 | The breaker; stuck work | C-10 | `TestBreakerItemNamesEachTryWithItsCode`, `TestStuckWorkComesToThePersonWithAPush` |
 | Cap and Pause | C-14 | `TestCapAndPauseGateWalkPushesEveryWait` |
-| The held push | C-07 | `TestHeldPushWalk` |
+| The held push | C-07 | `TestGateWalkHeldPush` |
 | The setup save | C-12 | named in [g5.md](design-c/g5.md), C-12 Tests |
 | C2's gates | C-17 to C-22 | named per part in [g6.md](design-c/g6.md) |
 
@@ -279,7 +281,7 @@ each part names):
 | C1b-A class leaf | all of `internal/class` (C-04 type and classifiers, C-02 functions, C-03 `Floor`, C-09 fact) | a fake method list, a fake carry read |
 | C1b-B grant store | C-05 and C-14 store, methods, CLI | none |
 | C1b-C carry scaffolding | `internal/carry` codes, facts, `Judge`, dry-run adapters, widening match, stuck rules (C-06, C-10) | fakes of C-01, C-02, C-03, C-04, C-08, an in-memory recorder |
-| C1b-D carried sets | C-08 table, launch mark, methods, strip; C-07 hold store and push-path change with `TestHeldPushWalk`; C-11 tables and reads | a fake consumer, a fake `CouldPass` |
+| C1b-D carried sets | C-08 table, launch mark, methods, strip; C-07 hold store and push-path change with `TestGateWalkHeldPush`; C-11 tables and reads | a fake consumer, a fake `CouldPass` |
 | C1b-E setup | C-12 and C-13 store, form, handlers and client; C-16's field | fakes of `ApplyLevelTx` and M-07's rule writer; route stubs |
 
 **After W1 and the seams merge:** C-04's gate and card check, C-05's recorder
@@ -375,7 +377,7 @@ with picks, and stands unless raised here.
 | Plan | Here | Why |
 |---|---|---|
 | C.3: a carried session "receives a forge credential that can push only its own branch" | It receives none; the server pushes | Spike d: no token narrows by branch |
-| C-01 1,500 lines | about 3,900 | Spike d's 2,600, plus the host-side merge for a person's own tap, the session's requests, the VM home view, the workflow-file scan |
+| C-01 1,500 lines | about 5,100 | Spike d's 2,600, plus the host-side merge for a person's own tap, the session's requests, the VM home view, the workflow-file scan, and the requirements added before the build |
 | One release pull request for C1 | Two, C1a and C1b | Section 1 |
 | C.3 fallback, server-wide "until the proof holds" | Also per session: mode `fallback` where a session cannot be confined | Answers keep moving there on named defaults |
 | C-10 builds the three-refusal breaker | W-10 builds it; C-10 adds the codes and the stuck rules | W's ruling |
@@ -385,13 +387,24 @@ with picks, and stands unless raised here.
 | C.6: a proposal after unchanged merge approvals | Left to C-22 | Never for merging in C1 |
 | C.8 step 2: 95% on hidden picks | On cards approved unchanged | A proposed call is never hidden (W-13) |
 | Three answer paths | Nine, each held to the one floor, with a test that fails when a path is added outside the list | Found by reading `main` and the train |
-| Sizes: C1 11,700, C2 6,600 | about 20,300 and 7,400 | Section 2 |
+| Sizes: C1 11,700, C2 6,600 | about 23,200 and 7,700 | Section 2 |
 
 ## 10. Review record
 
-One review round is run on this design at this commit, limited to authority,
-secrets and feasibility, with a second question on whether anything can wait
-unseen. Its requirements and their named tests are added as
-`design-c/review.md`, and each is listed in its part under "Requirements added
-before the build". No further paper review is planned; each requirement is
-checked by its named test in the build.
+One review round was run on this design, limited to authority, secrets and
+feasibility, with a second question on whether anything can wait unseen. It
+raised 39 points; 36 became 45 requirements, each one rule with one named test,
+and four were answered without a change. They are listed in
+[design-c/review.md](design-c/review.md), and each in its part under
+"Requirements added before the build". The part sizes in section 2 include
+them.
+
+| Release | Requirements | Lines added |
+|---|---|---|
+| C1a | 18 | about 1,170 |
+| C1b | 23 | about 1,670 |
+| C2 | 4 | about 320 |
+| All | 45 | about 3,160 |
+
+No further paper review is planned; each requirement is checked by its named
+test in the build.
