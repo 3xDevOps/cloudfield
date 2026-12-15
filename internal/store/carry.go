@@ -20,6 +20,8 @@ type CarryStore interface {
 	CarryTreeOwner(ctx context.Context, run domain.RunID) (root domain.RunID, owner domain.MemberID, err error)
 	// Marked reports whether run's tree is carried for run's own member.
 	Marked(ctx context.Context, run domain.RunID) (bool, error)
+	// PersonTitle reports whether title is one a member's message gave run.
+	PersonTitle(ctx context.Context, run domain.RunID, title string) (bool, error)
 	// CarryTree returns root and the attached runs of its tree.
 	CarryTree(ctx context.Context, root domain.RunID) ([]domain.RunID, error)
 

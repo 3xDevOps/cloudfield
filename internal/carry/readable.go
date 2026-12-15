@@ -15,7 +15,12 @@ import (
 // wrote, with the name of its tree's owner.
 const HiddenLine = "Only %s and this session's own sessions can read what a carried session reports."
 
-// hiddenOwner names the owner in HiddenLine when the owner cannot be read.
+// HiddenTitle is what a reader reads in place of a title a carried session
+// set, with the name of its tree's owner.
+const HiddenTitle = "%s's carried session"
+
+// hiddenOwner names the owner in HiddenLine and HiddenTitle when the
+// owner's name cannot be read.
 const hiddenOwner = "its owner"
 
 // waitedSummary starts the scheduler's reason for a wait that went stale
@@ -80,42 +85,49 @@ func SessionReason(reason string, activity domain.RunActivity) bool {
 type Reads struct {
 	s      *Service
 	reader Reader
-	lines  map[domain.RunID]string
+	owners map[domain.RunID]string
 }
 
 // Reads returns reader's Reads; a nil Service hides nothing.
 func (s *Service) Reads(reader Reader) *Reads {
-	return &Reads{s: s, reader: reader, lines: map[domain.RunID]string{}}
+	return &Reads{s: s, reader: reader, owners: map[domain.RunID]string{}}
 }
 
 // Line is the line reader reads in place of what run wrote, "" when it
 // reads the text itself.
 func (v *Reads) Line(ctx context.Context, run domain.RunID) string {
+	if owner := v.owner(ctx, run); owner != "" {
+		return fmt.Sprintf(HiddenLine, owner)
+	}
+	return ""
+}
+
+// owner names the owner of run's tree when reader does not read what run
+// wrote, "" when it does.
+func (v *Reads) owner(ctx context.Context, run domain.RunID) string {
 	if v == nil || v.s == nil || run == "" {
 		return ""
 	}
-	if line, ok := v.lines[run]; ok {
-		return line
+	if name, ok := v.owners[run]; ok {
+		return name
 	}
-	line := ""
+	name := ""
 	if !v.s.Readable(ctx, v.reader, run) {
-		line = v.s.hiddenLine(ctx, run)
+		name = v.s.ownerName(ctx, run)
 	}
-	v.lines[run] = line
-	return line
+	v.owners[run] = name
+	return name
 }
 
-func (s *Service) hiddenLine(ctx context.Context, run domain.RunID) string {
-	name := hiddenOwner
-	if _, owner, err := s.store.CarryTreeOwner(ctx, run); err == nil && owner != "" {
-		name = string(owner)
-		if s.sessions != nil {
-			if n, nerr := s.sessions.Name(ctx, owner); nerr == nil && n != "" {
-				name = n
-			}
-		}
+func (s *Service) ownerName(ctx context.Context, run domain.RunID) string {
+	_, owner, err := s.store.CarryTreeOwner(ctx, run)
+	if err != nil || owner == "" || s.sessions == nil {
+		return hiddenOwner
 	}
-	return fmt.Sprintf(HiddenLine, name)
+	if name, nerr := s.sessions.Name(ctx, owner); nerr == nil && name != "" {
+		return name
+	}
+	return hiddenOwner
 }
 
 // Text is text run's session wrote as reader reads it, and whether it is
@@ -148,6 +160,31 @@ func (v *Reads) Task(ctx context.Context, parent domain.RunID, task string) (str
 	return v.Text(ctx, parent, task)
 }
 
+// Title is run's title as reader reads it: a title its agent set reads as
+// HiddenTitle, one a person typed (store PersonTitle) as itself.
+func (v *Reads) Title(ctx context.Context, run domain.RunID, title string) (string, bool) {
+	if title == "" {
+		return title, false
+	}
+	name := v.Name(ctx, run)
+	if name == "" {
+		return title, false
+	}
+	if typed, err := v.s.store.PersonTitle(ctx, run, title); err == nil && typed {
+		return title, false
+	}
+	return name, true
+}
+
+// Name is what reader reads in place of a name run's session gave itself
+// (HiddenTitle), "" when it reads the name.
+func (v *Reads) Name(ctx context.Context, run domain.RunID) string {
+	if owner := v.owner(ctx, run); owner != "" {
+		return fmt.Sprintf(HiddenTitle, owner)
+	}
+	return ""
+}
+
 // WireRun puts in r, in place of each field its session or its parent
 // session wrote that reader does not read, the line, and marks the field.
 func (v *Reads) WireRun(ctx context.Context, r *protocol.Run) {
@@ -157,6 +194,7 @@ func (v *Reads) WireRun(ctx context.Context, r *protocol.Run) {
 	r.Task, r.TaskRedacted = v.Task(ctx, parent, r.Task)
 	r.ChildPurpose, purpose = v.Task(ctx, parent, r.ChildPurpose)
 	r.TaskRedacted = r.TaskRedacted || purpose
+	r.Title, r.TitleRedacted = v.Title(ctx, id, r.Title)
 }
 
 // WireChild is WireRun on subsession c, whose run is nil while it has
@@ -195,6 +233,7 @@ func (v *Reads) DomainRun(ctx context.Context, r *domain.Run) {
 	r.Reason, _ = v.Reason(ctx, r.ID, r.Reason, r.Activity)
 	r.Task, _ = v.Task(ctx, r.ParentRunID, r.Task)
 	r.ChildPurpose, _ = v.Task(ctx, r.ParentRunID, r.ChildPurpose)
+	r.Title, _ = v.Title(ctx, r.ID, r.Title)
 }
 
 // Event is ev as reader reads it: a report or a status reason a carried
@@ -212,6 +251,11 @@ func (v *Reads) Event(ctx context.Context, ev events.Event) events.Event {
 	case events.RunStatusPayload:
 		if reason, hidden := v.Reason(ctx, ev.RunID, p.Reason, p.Activity); hidden {
 			p.Reason, p.ReasonRedacted = reason, true
+			ev.Payload = p
+		}
+	case events.RunTitlePayload:
+		if title, hidden := v.Title(ctx, ev.RunID, p.Title); hidden {
+			p.Title, p.TitleRedacted = title, true
 			ev.Payload = p
 		}
 	}

@@ -224,6 +224,9 @@ func init() { registerPayload[WorkspaceDeletedPayload](TypeWorkspaceDeleted) }
 // RunTitlePayload reports the latest title for a run.
 type RunTitlePayload struct {
 	Title string `json:"title"`
+	// TitleRedacted marks a Title a carried session's agent set that the
+	// reader does not read: Title is then the line that names who does.
+	TitleRedacted bool `json:"title_redacted,omitempty"`
 }
 
 func (RunTitlePayload) EventType() Type { return TypeRunTitle }

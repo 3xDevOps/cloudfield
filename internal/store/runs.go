@@ -324,6 +324,7 @@ func liveStatusArgs() (string, []any) {
 // holds at most the requested prefix of the task in bytes, or of the title
 // when the run was launched without a task; TaskBytes is its full length. Extras is the workspace of each extra repository.
 // Parent is the session that started the run, empty for a root.
+// Untasked marks a run launched without a task, whose Task is its title.
 type RunSummary struct {
 	ID        domain.RunID
 	Parent    domain.RunID
@@ -334,6 +335,7 @@ type RunSummary struct {
 	Protected bool
 	Task      string
 	TaskBytes int
+	Untasked  bool
 	Extras    []domain.WorkspaceID
 }
 
@@ -344,7 +346,7 @@ func (d *DB) ListLiveRunSummaries(ctx context.Context, workspace domain.Workspac
 	rows, err := d.db.QueryContext(ctx,
 		`SELECT id, COALESCE((SELECT parent_run_id FROM run_children WHERE run_id = visible_runs.id), ''), member_id, status, activity, reason, protected,
 		     COALESCE(CAST(substr(CAST(CASE WHEN task = '' THEN title ELSE task END AS BLOB), 1, ?) AS TEXT), ''),
-		     length(CAST(CASE WHEN task = '' THEN title ELSE task END AS BLOB))
+		     length(CAST(CASE WHEN task = '' THEN title ELSE task END AS BLOB)), task = ''
 		 FROM visible_runs WHERE workspace_id = ? AND status IN (`+placeholders+`)
 		 ORDER BY max(COALESCE(status_changed_at, created_at), created_at) DESC, rowid DESC`,
 		append([]any{taskBytes, workspace}, statuses...)...)
@@ -353,7 +355,7 @@ func (d *DB) ListLiveRunSummaries(ctx context.Context, workspace domain.Workspac
 	}
 	summaries, err := collect(rows, func(row interface{ Scan(...any) error }) (*RunSummary, error) {
 		var r RunSummary
-		return &r, row.Scan(&r.ID, &r.Parent, &r.MemberID, &r.Status, &r.Activity, &r.Reason, &r.Protected, &r.Task, &r.TaskBytes)
+		return &r, row.Scan(&r.ID, &r.Parent, &r.MemberID, &r.Status, &r.Activity, &r.Reason, &r.Protected, &r.Task, &r.TaskBytes, &r.Untasked)
 	})
 	if err != nil {
 		return nil, err

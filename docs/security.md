@@ -1133,8 +1133,10 @@ and the task and purpose it gives a subsession. Every other member, a
 workspace admin included, and every session outside the tree reads this
 line in their place: "Only <your name> and this session's own sessions can
 read what a carried session reports." In the API the field holds that line
-and a `<field>_redacted` flag beside it is `true`. A task a person typed
-and a status the server wrote stay readable. Its reports write no team
+and a `<field>_redacted` flag beside it is `true`. A title its agent sets
+reads as "<your name>'s carried session", and a session search does not
+match words they cannot read. A task or title a person typed and a status
+the server wrote stay readable. Its reports write no team
 memory note or knowledge item.
 
 ## Workspace secrets

@@ -377,7 +377,7 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 		}
 		return nil, &protocol.Error{Code: childrenErr.Code, Message: fmt.Sprintf("%s; session %s was stopped, so launch again", childrenErr.Message, run.ID)}
 	}
-	res := protocol.RunLaunchResult{Run: s.runSnapshot(run), Replayed: replayed, SkippedFallbackAccounts: skipped}
+	res := protocol.RunLaunchResult{Run: s.runSnapshot(ctx, member, run), Replayed: replayed, SkippedFallbackAccounts: skipped}
 	res.Limits, res.LimitsAsked = limitsReceipt(run.Limits, p.Limits)
 	return res, nil
 }
@@ -524,8 +524,7 @@ func (s *Server) runGet(ctx context.Context, member domain.MemberID, params json
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	snap := []protocol.Run{s.runSnapshot(run)}
-	s.cfg.Carry.Reads(carry.Reader{Member: member}).WireRun(ctx, &snap[0])
+	snap := []protocol.Run{s.runSnapshot(ctx, member, run)}
 	if err := s.fillWaitConditions(ctx, member, []*domain.Run{run}, snap); err != nil {
 		return nil, rpcError(err)
 	}
@@ -538,10 +537,12 @@ func (s *Server) runGet(ctx context.Context, member domain.MemberID, params json
 	return out, nil
 }
 
-// runSnapshot decorates every run response, including mutation results. A
-// protection or launch response must not erase input learned from the stream.
-func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
+// runSnapshot decorates every run response, including mutation results, as
+// member reads it. A protection or launch response must not erase input
+// learned from the stream.
+func (s *Server) runSnapshot(ctx context.Context, member domain.MemberID, run *domain.Run) protocol.Run {
 	out := protocol.RunFromDomain(run)
+	s.cfg.Carry.Reads(carry.Reader{Member: member}).WireRun(ctx, &out)
 	out.AutoAllow, out.AutoAllowOff, out.AutoAllowLostBy = s.runAutoAllow(context.Background(), run)
 	if run.AccountLogin.Added() {
 		logins, err := s.cfg.Store.ListAgentLogins(context.Background(), run.AccountMember(), run.Harness)
@@ -657,7 +658,7 @@ func (s *Server) runArchive(ctx context.Context, member domain.MemberID, params 
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	return protocol.RunResult{Run: s.runSnapshot(run)}, nil
+	return protocol.RunResult{Run: s.runSnapshot(ctx, member, run)}, nil
 }
 
 // runSeen records that the caller opened a run. The guard resolves the run
@@ -671,7 +672,7 @@ func (s *Server) runSeen(ctx context.Context, member domain.MemberID, params jso
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	return protocol.RunResult{Run: s.runSnapshot(run)}, nil
+	return protocol.RunResult{Run: s.runSnapshot(ctx, member, run)}, nil
 }
 
 func (s *Server) runPause(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
@@ -849,7 +850,7 @@ func (s *Server) runClose(ctx context.Context, member domain.MemberID, params js
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	return protocol.RunResult{Run: s.runSnapshot(run)}, nil
+	return protocol.RunResult{Run: s.runSnapshot(ctx, member, run)}, nil
 }
 
 func (s *Server) runReview(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
@@ -878,7 +879,7 @@ func (s *Server) runReview(ctx context.Context, member domain.MemberID, params j
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	return protocol.RunResult{Run: s.runSnapshot(run)}, nil
+	return protocol.RunResult{Run: s.runSnapshot(ctx, member, run)}, nil
 }
 
 func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
@@ -37,13 +39,16 @@ func TestCarriedSessionWritesReachOnlyItsTreeAndOwner(t *testing.T) {
 	const (
 		rootTask      = "carried root task typed by a person"
 		otherTask     = "an ordinary session outside the tree"
-		childTask     = "subsession task the carried root wrote"
+		childTask     = "subsession task zebracrossing the carried root wrote"
 		childPurpose  = "carried review"
 		childSummary  = "subsession summary of a carried session"
 		rootReasonTxt = "root status the carried session wrote"
+		agentTitle    = "quokka title the agent set"
+		personTitle   = "person typed title words"
 	)
 	line := fmt.Sprintf(carry.HiddenLine, "Ada")
-	for _, task := range []string{rootTask, otherTask, childTask} {
+	titleLine := fmt.Sprintf(carry.HiddenTitle, "Ada")
+	for _, task := range []string{rootTask, otherTask, childTask, ""} {
 		e.e2e(t).script(task, func(*e2eContainer) { <-release })
 	}
 
@@ -67,8 +72,22 @@ func TestCarriedSessionWritesReachOnlyItsTreeAndOwner(t *testing.T) {
 	other := e.launch(t, ada, otherTask, "fake")
 	rootSocket := waitCoordSocket(t, e.coordDir(root.ID))
 	otherSocket := waitCoordSocket(t, e.coordDir(other.ID))
-	if _, err := srv.srv.db.AdoptCarriedTrees(ctx, e.ada.id, []domain.RunID{domain.RunID(root.ID)}, "dev-test", time.Now()); err != nil {
-		t.Fatalf("carry the root's tree: %v", err)
+	untitled := e.launch(t, ada, "", "fake")
+	typed := e.launch(t, ada, "", "fake")
+	if _, err := srv.srv.db.AdoptCarriedTrees(ctx, e.ada.id, []domain.RunID{domain.RunID(root.ID), domain.RunID(untitled.ID), domain.RunID(typed.ID)},
+		"dev-test", time.Now()); err != nil {
+		t.Fatalf("carry the roots' trees: %v", err)
+	}
+	// The titles are written as the scheduler writes them: an agent's, and
+	// a taskless session's first line of a member's message.
+	if err := srv.srv.db.CreateRoomMessage(ctx, &store.RoomMessage{WorkspaceID: e.ws.ID, RunID: domain.RunID(typed.ID), ActorID: e.ada.id,
+		Kind: store.RoomMessageComment, Body: "\n" + personTitle + "\nand more", IdempotencyKey: "typed-title"}); err != nil {
+		t.Fatalf("a member's message: %v", err)
+	}
+	for id, title := range map[string]string{untitled.ID: agentTitle, typed.ID: personTitle} {
+		if err := srv.srv.db.SetRunTitle(ctx, domain.RunID(id), title); err != nil {
+			t.Fatalf("title %s: %v", id, err)
+		}
 	}
 	call := func(socket, method string, params, out any) {
 		t.Helper()
@@ -119,6 +138,50 @@ func TestCarriedSessionWritesReachOnlyItsTreeAndOwner(t *testing.T) {
 		}
 		check(m.name, "run.get task", got.Run.Task, got.Run.TaskRedacted, childTask, m.sees)
 		check(m.name, "run.get purpose", got.Run.ChildPurpose, got.Run.TaskRedacted, childPurpose, m.sees)
+		checkTitle := func(what, got string, redacted bool) {
+			t.Helper()
+			switch {
+			case m.sees && (got != agentTitle || redacted):
+				t.Errorf("%s reads %s = %q (redacted %v), want %q", m.name, what, got, redacted, agentTitle)
+			case !m.sees && (got != titleLine || !redacted):
+				t.Errorf("%s reads %s = %q (redacted %v), want the marked %q", m.name, what, got, redacted, titleLine)
+			}
+		}
+		if err := m.ctrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: untitled.ID}, &got); err != nil {
+			t.Fatalf("%s: run.get untitled: %v", m.name, err)
+		}
+		checkTitle("run.get title the agent set", got.Run.Title, got.Run.TitleRedacted)
+		if err := m.ctrl.Call(protocol.MethodRunGet, protocol.RunIDParams{RunID: typed.ID}, &got); err != nil {
+			t.Fatalf("%s: run.get typed: %v", m.name, err)
+		}
+		if got.Run.Title != personTitle || got.Run.TitleRedacted {
+			t.Errorf("%s reads the title a person typed = %q (redacted %v), want %q", m.name, got.Run.Title, got.Run.TitleRedacted, personTitle)
+		}
+
+		var listed protocol.RunListResult
+		for _, q := range []struct {
+			params protocol.RunListParams
+			run    string
+		}{
+			{protocol.RunListParams{WorkspaceID: string(e.ws.ID), Query: "zebracrossing", Any: true}, receipt.RunID},
+			{protocol.RunListParams{WorkspaceID: string(e.ws.ID), Query: "quokka"}, untitled.ID},
+		} {
+			if err := m.ctrl.Call(protocol.MethodRunList, q.params, &listed); err != nil {
+				t.Fatalf("%s: run.list %+v: %v", m.name, q.params, err)
+			}
+			found := slices.ContainsFunc(listed.Runs, func(r protocol.Run) bool { return r.ID == q.run })
+			if found != m.sees {
+				t.Errorf("%s: run.list %+v finds %s = %v, want %v", m.name, q.params, q.run, found, m.sees)
+			}
+		}
+
+		if m.ctrl != cyCtrl {
+			var protected protocol.RunResult
+			if err := m.ctrl.Call(protocol.MethodRunProtect, protocol.RunProtectParams{RunID: untitled.ID, Protected: true}, &protected); err != nil {
+				t.Fatalf("%s: run.protect: %v", m.name, err)
+			}
+			checkTitle("run.protect's run title", protected.Run.Title, protected.Run.TitleRedacted)
+		}
 
 		var tree protocol.RunChildrenResult
 		if err := m.ctrl.Call(protocol.MethodRunChildren, protocol.RunChildrenParams{RunID: root.ID}, &tree); err != nil {
@@ -198,6 +261,17 @@ func TestCarriedSessionWritesReachOnlyItsTreeAndOwner(t *testing.T) {
 		}
 		if want := s.peers; listed != want {
 			t.Errorf("%s: coord.status lists %d of the tree's sessions, want %d: %+v", s.name, listed, want, status.Peers)
+		}
+		if s.socket != otherSocket {
+			continue
+		}
+		for _, p := range status.Peers {
+			switch {
+			case p.RunID == untitled.ID && (p.Task != titleLine || !p.TaskRedacted):
+				t.Errorf("%s reads coord.status of a title the agent set = %q (redacted %v), want the marked %q", s.name, p.Task, p.TaskRedacted, titleLine)
+			case p.RunID == typed.ID && (p.Task != personTitle || p.TaskRedacted):
+				t.Errorf("%s reads coord.status of a title a person typed = %q (redacted %v), want %q", s.name, p.Task, p.TaskRedacted, personTitle)
+			}
 		}
 	}
 

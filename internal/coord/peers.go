@@ -173,7 +173,11 @@ func (s *Service) statusPeers(ctx context.Context, self *domain.Run, lineage []d
 			TaskTruncated: r.TaskBytes > protocol.CoordMaxStatusTaskBytes, State: state,
 			Activity: string(r.Activity), Reason: reason, ReasonTruncated: reasonTrunc, RunStatus: string(r.Status),
 		}
-		peer.Task, peer.TaskRedacted = reads.Task(ctx, r.Parent, peer.Task)
+		if r.Untasked {
+			peer.Task, peer.TaskRedacted = reads.Title(ctx, r.ID, peer.Task)
+		} else {
+			peer.Task, peer.TaskRedacted = reads.Task(ctx, r.Parent, peer.Task)
+		}
 		peer.Reason, peer.ReasonRedacted = reads.Reason(ctx, r.ID, peer.Reason, r.Activity)
 		if peer.TaskRedacted {
 			peer.TaskBytes, peer.TaskTruncated = 0, false

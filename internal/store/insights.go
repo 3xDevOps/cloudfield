@@ -172,7 +172,9 @@ type InsightsPullRequests struct {
 }
 
 type InsightsRun struct {
-	ID          domain.RunID
+	ID domain.RunID
+	// Parent is the session that started the run, empty for a root.
+	Parent      domain.RunID
 	Title       string
 	Task        string
 	WorkspaceID domain.WorkspaceID
@@ -687,7 +689,7 @@ func insightsRecent(ctx context.Context, tx *sql.Tx, q InsightsQuery, args []any
 		where += " AND NOT EXISTS (SELECT 1 FROM run_repos rr WHERE rr.run_id = r.id AND rr.workspace_id NOT IN " + insightsReachable + ")"
 	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT r.id, r.title, r.task, r.workspace_id, r.status, r.reason, r.harness, r.model,
+		SELECT r.id, COALESCE((SELECT parent_run_id FROM run_children WHERE run_id = r.id), ''), r.title, r.task, r.workspace_id, r.status, r.reason, r.harness, r.model,
 			r.created_at, r.started_at, r.finished_at, COALESCE(p.url, ''), COALESCE(p.state, '')
 		FROM visible_runs r
 		LEFT JOIN run_pull_requests p ON p.rowid = (
@@ -703,7 +705,7 @@ func insightsRecent(ctx context.Context, tx *sql.Tx, q InsightsQuery, args []any
 			created, finished int64
 			started           *int64
 		)
-		if scanErr := row.Scan(&r.ID, &r.Title, &r.Task, &r.WorkspaceID, &r.Status, &r.Reason, &r.Harness, &r.Model,
+		if scanErr := row.Scan(&r.ID, &r.Parent, &r.Title, &r.Task, &r.WorkspaceID, &r.Status, &r.Reason, &r.Harness, &r.Model,
 			&created, &started, &finished, &r.PRURL, &r.PRState); scanErr != nil {
 			return nil, scanErr
 		}

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
@@ -50,11 +51,13 @@ type projection struct {
 	tx           *sql.Tx
 	request      peer.Request
 	asker, owner permissions.Actor
-	now          time.Time
-	reads        []peer.Read
+	// carried hides from each reader what a carried session wrote.
+	carried *carry.Service
+	now     time.Time
+	reads   []peer.Read
 }
 
-func open(ctx context.Context, tx *sql.Tx, r peer.Record) (*projection, error) {
+func open(ctx context.Context, tx *sql.Tx, r peer.Record, carried *carry.Service) (*projection, error) {
 	if r.ID == "" || r.Request.Kind != r.EffectiveKind {
 		return nil, peer.ErrUnavailable
 	}
@@ -73,18 +76,19 @@ func open(ctx context.Context, tx *sql.Tx, r peer.Record) (*projection, error) {
 	if err != nil {
 		return nil, fmt.Errorf("work: resolve participants: %w", err)
 	}
-	return &projection{tx: tx, request: r.Request, asker: a, owner: b}, nil
+	return &projection{tx: tx, request: r.Request, asker: a, owner: b, carried: carried}, nil
 }
 
 // Lookup runs in a read-only snapshot for an admitted request. The caller
 // records reads even for an unavailable result and commits before publication.
-func Lookup(ctx context.Context, tx *sql.Tx, r peer.Record, now time.Time) (peer.Answer, []peer.Read, error) {
+// Events read as carried shows them to each reader.
+func Lookup(ctx context.Context, tx *sql.Tx, r peer.Record, carried *carry.Service, now time.Time) (peer.Answer, []peer.Read, error) {
 	if r.State != "pending" || r.ExpiresAt == nil || !now.Before(*r.ExpiresAt) || now.Before(r.CreatedAt) || ctx.Err() != nil {
 		return peer.Answer{}, nil, peer.ErrUnavailable
 	}
 	ctx, cancel := context.WithTimeout(ctx, min(2*time.Second, r.ExpiresAt.Sub(now)))
 	defer cancel()
-	p, err := open(ctx, tx, r)
+	p, err := open(ctx, tx, r, carried)
 	if ctx.Err() != nil {
 		return peer.Answer{}, nil, peer.ErrUnavailable
 	}
@@ -294,11 +298,15 @@ func (p *projection) matchPath(ctx context.Context, id domain.RunID) (*time.Time
 	}
 	ev := events.Event{WorkspaceID: p.request.Workspace, RunID: id, Type: events.TypeRunDiff, Payload: diff}
 	for _, actor := range []permissions.Actor{p.asker, p.owner} {
-		scope := events.Scope{Workspace: actor.Reaches, Run: func(run domain.RunID) bool { return run == id }}
+		reads := p.carried.Reads(carry.Reader{Member: actor.ID})
+		scope := events.Scope{Workspace: actor.Reaches, Run: func(run domain.RunID) bool { return run == id },
+			Carried: func(e events.Event) events.Event { return reads.Event(ctx, e) }}
 		if !events.VisibleTo(ev, actor.ID) || !events.Reachable(ev, scope) {
 			return nil, version, peer.ErrUnavailable
 		}
+		ev = events.Scoped(ev, scope)
 	}
+	diff, _ = ev.Payload.(events.RunDiffPayload)
 	path := strings.TrimSuffix(p.request.Subject.Path, "/")
 	for _, file := range diff.Files {
 		if file.Path == path || strings.HasPrefix(file.Path, path+"/") {
@@ -310,8 +318,8 @@ func (p *projection) matchPath(ctx context.Context, id domain.RunID) (*time.Time
 
 // Recheck validates the work references in the publication or delivery
 // transaction. A diff event's sequence is its immutable revision.
-func Recheck(ctx context.Context, tx *sql.Tx, r peer.Record, reads []peer.Read) error {
-	p, err := open(ctx, tx, r)
+func Recheck(ctx context.Context, tx *sql.Tx, r peer.Record, carried *carry.Service, reads []peer.Read) error {
+	p, err := open(ctx, tx, r, carried)
 	if err != nil {
 		return err
 	}

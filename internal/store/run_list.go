@@ -25,6 +25,10 @@ type RunFilter struct {
 	Member    domain.MemberID
 	Query     string
 	TopLevel  bool
+	// Searcher, when set, is the member who searches: the title and a
+	// subsession's task of a session carried for another member hold no
+	// word for them.
+	Searcher domain.MemberID
 }
 
 // SubsessionCounts counts the finished runs listed below a run: Failed are
@@ -148,16 +152,43 @@ func (f RunFilter) where() (string, []any, error) {
 		args = append(args, f.Member)
 	}
 	for _, word := range strings.Fields(f.Query) {
-		clauses = append(clauses, holdsWord)
-		args = append(args, word)
+		clauses = append(clauses, f.holdsWord())
+		args = append(args, f.wordArgs(word)...)
 	}
 	return strings.Join(clauses, " AND "), args, nil
 }
 
 // holdsWord is whether the run under alias r holds a word in what a member
-// searches it by.
-const holdsWord = `(instr(lower(r.title || char(10) || r.task || char(10) || r.branch || char(10) || r.id || char(10) || r.harness
+// searches it by, bound by wordArgs.
+func (f RunFilter) holdsWord() string {
+	if f.Searcher == "" {
+		return wordIn(`r.title`, `r.task`)
+	}
+	return wordIn(`CASE WHEN `+carriedForOther+` THEN '' ELSE r.title END`,
+		`CASE WHEN `+carriedForOther+` AND EXISTS (SELECT 1 FROM run_children WHERE run_id = r.id) THEN '' ELSE r.task END`)
+}
+
+// wordArgs binds holdsWord to word.
+func (f RunFilter) wordArgs(word string) []any {
+	if f.Searcher == "" {
+		return []any{word}
+	}
+	return []any{f.Searcher, f.Searcher, word}
+}
+
+// carriedForOther is whether the run under alias r is of a tree carried
+// (as DB.Marked reads it) for a member other than the one bound.
+const carriedForOther = `EXISTS (SELECT 1 FROM carried_trees ct
+	WHERE ct.root_run_id = COALESCE((SELECT root_run_id FROM run_children WHERE run_id = r.id AND detached = 0), r.id)
+	AND ct.member_id = r.member_id AND COALESCE(NULLIF(r.home_member_id, ''), r.member_id) = r.member_id
+	AND r.adoption_needed = 0 AND ct.state IN ('carried', 'ask_first') AND ct.member_id <> ?)`
+
+// wordIn is whether a word is in title, task and what else a member
+// searches the run under alias r by.
+func wordIn(title, task string) string {
+	return `(instr(lower(` + title + ` || char(10) || ` + task + ` || char(10) || r.branch || char(10) || r.id || char(10) || r.harness
 		|| char(10) || (SELECT name FROM workspaces WHERE id = r.workspace_id)), lower(?)) > 0)`
+}
 
 // SearchRuns returns the limit runs f keeps that hold the most of words, at
 // least one, the newest first among equals.
@@ -169,10 +200,10 @@ func (d *DB) SearchRuns(ctx context.Context, f RunFilter, words []string, limit 
 	if err != nil {
 		return nil, fmt.Errorf("store: search sessions: %w", err)
 	}
-	hits := strings.TrimSuffix(strings.Repeat(holdsWord+" + ", len(words)), " + ")
-	query := make([]any, 0, len(words)+len(args)+1)
+	hits := strings.TrimSuffix(strings.Repeat(f.holdsWord()+" + ", len(words)), " + ")
+	query := make([]any, 0, 3*len(words)+len(args)+1)
 	for _, word := range words {
-		query = append(query, word)
+		query = append(query, f.wordArgs(word)...)
 	}
 	rows, err := d.db.QueryContext(ctx,
 		`SELECT id FROM (SELECT r.id AS id, r.created_at AS at, `+hits+` AS hits FROM visible_runs r WHERE `+where+`)

@@ -35,9 +35,12 @@ type Run struct {
 	// Subsessions is set on a run.list row with finished subsessions.
 	Subsessions *RunSubsessions `json:"subsessions,omitempty"`
 	Title       string          `json:"title,omitempty"`
-	Harness     string          `json:"harness"`
-	Mode        string          `json:"mode"`
-	Model       string          `json:"model,omitempty"`
+	// TitleRedacted marks a Title a carried session's agent set that the
+	// reader does not read: Title is then "<owner name>'s carried session".
+	TitleRedacted bool   `json:"title_redacted,omitempty"`
+	Harness       string `json:"harness"`
+	Mode          string `json:"mode"`
+	Model         string `json:"model,omitempty"`
 	// RefusedModel is the model the run asked for and the agent refused,
 	// ModelError why; Model is then the one the session runs on, empty for
 	// the agent's default.

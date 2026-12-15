@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -124,6 +125,43 @@ func (d *DB) carriedWriter(ctx context.Context, run domain.RunID) (bool, error) 
 		return false, nil
 	}
 	return sb.Confined, err
+}
+
+// PersonTitle reports whether title is the title a member's message gives
+// run, a session launched without a task: the first line that is not
+// blank of a message a member sent it, whole or cut short and ended with
+// "…".
+func (d *DB) PersonTitle(ctx context.Context, run domain.RunID, title string) (bool, error) {
+	cut := strings.TrimSuffix(title, "…")
+	if strings.TrimSpace(cut) == "" {
+		return false, nil
+	}
+	rows, err := d.db.QueryContext(ctx, `SELECT m.body FROM room_messages m JOIN visible_runs r ON r.id = m.run_id
+		WHERE m.run_id = ? AND r.task = '' AND m.via <> ? AND m.kind IN ('comment', 'steer_request', 'reply')
+		AND instr(m.body, ?) > 0`, run, domain.ViaAgentMail, cut)
+	if err != nil {
+		return false, fmt.Errorf("store: read the messages that title %s: %w", run, err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only iteration
+	for rows.Next() {
+		var body string
+		if err = rows.Scan(&body); err != nil {
+			return false, fmt.Errorf("store: read the messages that title %s: %w", run, err)
+		}
+		var line string
+		for l := range strings.Lines(body) {
+			if line = strings.TrimSpace(l); line != "" {
+				break
+			}
+		}
+		if line == title || (cut != title && strings.HasPrefix(line, cut)) {
+			return true, nil
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return false, fmt.Errorf("store: read the messages that title %s: %w", run, err)
+	}
+	return false, nil
 }
 
 // CarriedTreeOf returns the row of run's tree for member, or ErrNotFound.

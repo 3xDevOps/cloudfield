@@ -29,14 +29,14 @@ func TestSuspendedDefaultAsksUntilExplicitlyEnabled(t *testing.T) {
 	if a := autoAllowOf(t, e, run.ID); a.Source != domain.AutoAllowSourceDefault {
 		t.Fatalf("expected a default choice, got %+v", a)
 	}
-	if got := e.srv.runSnapshot(run); got.AutoAllow != nil || got.AutoAllowOff != "" {
+	if got := e.srv.runSnapshot(t.Context(), e.member.ID, run); got.AutoAllow != nil || got.AutoAllowOff != "" {
 		t.Fatal("a suspended default must show as asking with no session override")
 	}
 	if _, perr := callJSON(t, e, e.member.ID, protocol.MethodRunAutoAllowSet, protocol.RunAutoAllowSetParams{
 		RunID: string(run.ID), State: protocol.AutoAllowOn, Was: protocol.AutoAllowInherit}); perr != nil {
 		t.Fatal(perr)
 	}
-	if got := e.srv.runSnapshot(run); got.AutoAllow == nil || got.AutoAllow.From != domain.AutoAllowSession {
+	if got := e.srv.runSnapshot(t.Context(), e.member.ID, run); got.AutoAllow == nil || got.AutoAllow.From != domain.AutoAllowSession {
 		t.Fatal("an explicit choice should still be visible")
 	}
 }
