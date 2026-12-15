@@ -479,7 +479,8 @@ that is:
 
 Reading one answers `credential file: not read`, and so does a file the server
 returns cut short, or any reply holding a `-----BEGIN` line in any of its
-fields, listed or not. A listing,
+fields, listed or not; a line starting `-----BEGIN ` counts without its
+closing dashes. A listing,
 such as a file tree, leaves out every credential file at any depth. Source
 and config files with ordinary names, such as `settings.go`, `config.yaml`,
 `gradle.properties`, `settings.py` or `*.sql`, stay readable.

@@ -163,7 +163,8 @@ func TestAnEnvironmentFieldIsBlankedWhole(t *testing.T) {
 // TestABeginLineAnywhereRefusesTheReply: a key-material BEGIN line in any
 // string or key of a reply, at any depth and in any shape, listed or not,
 // replaced by a later duplicate key or not, refuses the whole reply, for a
-// shape with no fields too.
+// shape with no fields too. A line starting with "-----BEGIN " counts
+// without its closing dashes.
 func TestABeginLineAnywhereRefusesTheReply(t *testing.T) {
 	const begin = "-----BEGIN TESTONLY PRIVATE KEY-----"
 	s := Shape{Fields: []string{"a"}}
@@ -180,6 +181,9 @@ func TestABeginLineAnywhereRefusesTheReply(t *testing.T) {
 		`{"a":"kept","x":{"` + begin + `":1},"x":0}`,
 		`{"a":"kept","x":"` + begin + `","x":0}`,
 		`{"a":"kept","a":"` + begin + `","a":"kept"}`,
+		`{"a":"-----BEGIN TESTONLY PRIV"}`,
+		`{"a":"head\r\n-----BEGIN TESTONLY"}`,
+		`{"a":{"-----BEGIN ":1}}`,
 	} {
 		if out, err := Reply(s, nil, json.RawMessage(reply)); !errors.Is(err, ErrCredentialFile) || out != nil {
 			t.Errorf("Reply(%s) = %s, %v; want it refused whole", reply, out, err)
@@ -187,6 +191,11 @@ func TestABeginLineAnywhereRefusesTheReply(t *testing.T) {
 	}
 	if out, err := Reply(Shape{}, nil, json.RawMessage(`{"a":"`+begin+`"}`)); !errors.Is(err, ErrCredentialFile) || out != nil {
 		t.Errorf("Reply of a shape with no fields = %s, %v; want it refused as a credential file", out, err)
+	}
+	for _, msg := range []string{"-----BEGIN TESTONLY PRIV", "fatal:\n-----BEGIN TESTONLY"} {
+		if _, err := ErrorText(msg, nil); !errors.Is(err, ErrCredentialFile) {
+			t.Errorf("ErrorText(%q) = %v, want it refused whole", msg, err)
+		}
 	}
 }
 

@@ -163,8 +163,9 @@ func ErrorText(msg string, data json.RawMessage) (string, error) {
 }
 
 // beginLine is the BEGIN line of a PEM block or of key material framed the
-// same way, whatever its label.
-const beginLine = `-----BEGIN [^\n]*?-----`
+// same way, whatever its label, or a line starting as one does, such as a
+// preview cut short.
+const beginLine = `(?:-----BEGIN [^\n]*?-----|(?m:^)-----BEGIN )`
 
 var pemBegin = regexp.MustCompile(beginLine)
 
