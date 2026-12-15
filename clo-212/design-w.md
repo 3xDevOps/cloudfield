@@ -343,292 +343,292 @@ No further paper review is planned; each requirement is checked by its named tes
 Every new label, sentence, error and push text of release W, by part. Text in backticks is an error or command output shown as is; `<x>` and `{x}` are filled in by the server.
 
 ### Labels, buttons and sentences in the app
-| Part | Where | Text |
-|---|---|---|
-| W-02 | Panel line under a queued prompt (alternative) | Your Assistant is finishing a turn it started on its own; your message is next. |
-| W-02 | Panel line under a queued prompt, button | Stop |
-| W-02 | `assistant.ask` result for a prompt queued behind a one-off (R-02-3) | Waiting behind a turn your Assistant started on its own; it starts by <time>. |
-| W-07 | Panel line under a prompt waiting behind a one-off, after either W-02's or W-10's line (R-07-6) | It starts by <time> at the latest. |
-| W-03 | Who answered | You answered |
-| W-03 | Who answered | You answered on Slack |
-| W-03 | Who answered | Your Assistant answered after you approved its card |
-| W-03 | Who answered | Your Assistant answered under your approval rule |
-| W-03 | Who answered | … with auto-approval on |
-| W-03 | Who answered | Your Assistant answered under your grant (Answer the routine) |
-| W-03 | Who answered | <member> answered through <client> connector |
-| W-03 | Who answered | Went ahead on its default: <option> |
-| W-03 | Permission items | Allowed once by your Assistant after you approved its card |
-| W-03 | Permission items | Allowed by you |
-| W-03 | Permission items | Allowed by your Always allow |
-| W-03 | Room messages and notes | <member>'s Assistant |
-| W-05 | Header button | Earlier conversations |
-| W-05 | Divider | New conversation · {date, time} |
-| W-05 | Divider | Switched to {agent} · {date, time} |
-| W-05 | Divider | Temporary conversation · deleted when it ended |
-| W-05 | Divider | {n} earlier conversations were removed after 90 days |
-| W-05 | Divider | {n} earlier conversations were removed to stay under 100 MB |
-| W-05 | Divider | History deleted on {date} |
-| W-05 | New conversation confirmation, title | Start a new conversation? |
-| W-05 | New conversation confirmation, text | Your Assistant starts fresh. This conversation stays in your history above a divider. What your Assistant already did stays done. |
-| W-05 | New conversation confirmation, button | Start new conversation |
-| W-05 | New conversation confirmation in a temporary conversation, text | Your Assistant starts fresh. This temporary conversation is deleted. What your Assistant already did stays done. |
-| W-05 | Sheet title | Earlier conversations |
-| W-05 | Sheet row | {date} · {agent} · {n} messages |
-| W-05 | Sheet footer | {n} conversations · {size} · kept 90 days |
-| W-05 | Sheet button | Delete history |
-| W-05 | Delete confirmation, title | Delete your Assistant history? |
-| W-05 | Delete confirmation, text | This deletes every conversation on this server, this one included: {n} conversations, {size}. It stops a turn that runs. The agent's vendor keeps what it already received under its own terms. What your Assistant did stays in Activity. |
-| W-05 | Delete confirmation, button | Delete history |
-| W-06 | Card state | Waits for you |
-| W-06 | Card state | Answered by {name} |
-| W-06 | Card state | No longer needs you |
-| W-06 | Card state | Running |
-| W-06 | Card state | Finished |
-| W-06 | Card state | Failed |
-| W-06 | Card state | Merged |
-| W-06 | Card state | Closed |
-| W-06 | Card button | Answer in Needs you |
-| W-06 | Card button | Open session |
-| W-06 | Card button | Open pull request |
-| W-06 | Card button (W-14 line) | See in Handled for you |
-| W-06 | Card button | Reply |
-| W-06 | Item of a session the member no longer reaches | No longer available |
-| W-06 | Composer chip | Replying to: {card's line} |
-| W-06 | Composer chip, button | Stop replying |
-| W-06 | Stored item title (server sentence) | A session needs your input |
-| W-06 | Stored item title (server sentence) | A session asks you a question |
-| W-06 | Stored item title (server sentence) | A session asks for a permission |
-| W-06 | Stored item title (server sentence) | A session needs you |
-| W-06 | Stored item title (server sentence) | A session finished: review the result |
-| W-06 | Stored item title (server sentence) | A session failed |
-| W-06 | Stored item title (server sentence) | A pull request merged |
-| W-06 | Stored item title (server sentence) | A pull request's checks finished |
-| W-06 | Stored item title (server sentence) | Session details |
-| W-06 | Stored item title (server sentence) | Pull request details |
-| W-06 | Stored item title (server sentence) | Your Assistant prepared a pick |
-| W-07 | Home heading | The Assistant is off |
-| W-07 | Home line | Decisions and running sessions stay here. Nothing runs for the Assistant until you turn it on. |
-| W-07 | Home button | Turn on |
-| W-07 | Home section | Waiting for you |
-| W-07 | Home section | Running |
-| W-07 | Resume card title | While the Assistant was off, these waited |
-| W-07 | Resume card line | Nothing below passes until you resume. Until then each action shows a card. |
-| W-07 | Resume item, auto-approval | Act without asking: launches, saves, and messages or stops your own sessions with no card. |
-| W-07 | Resume item, grant | In <workspace>: answer your own sessions' questions with one of their options (grant v<n>[, expires <time>]) |
-| W-07 | Resume item, paused grant suffix | " · paused until cfd grant resume" |
-| W-07 | Resume card button | Resume these |
-| W-07 | Resume card button | Keep waiting |
-| W-07 | Resume item button (rules) | Revoke |
-| W-07 | Resume item button (auto-approval) | Change in Settings |
-| W-07 | Resume item (grants) | `cfd grant revoke --workspace <name>` |
-| W-07 | Card reason | held since <time>, when you turned the Assistant off: review what resumes in Settings → Assistant |
-| W-07 | Settings help when on and held | On. Since <time>, <n> rules, grants or auto-approval wait until you resume them. |
-| W-08 | Callout above the item | From your notification: |
-| W-08 | Callout button (pages back to the item) | Show in conversation |
-| W-08 | Callout button | Dismiss |
-| W-08 | Panel, item gone | The item from your notification is no longer in your history. |
-| W-08 | Screen-reader label on the outlined item | From your notification: {card's line} |
-| W-09 | Activity route (eligibility reason) | wakes are off on this server |
-| W-09 | Activity route (eligibility reason) | the Assistant is off: Settings → Assistant → Use the Assistant |
-| W-09 | Activity route (eligibility reason) | held since you turned the Assistant off: review what resumes in Settings → Assistant, then choose Resume these |
-| W-09 | Activity route (eligibility reason) | the member has not used the Assistant |
-| W-09 | Activity route (eligibility reason) | paused at <time> from <via> |
-| W-09 | Activity route (eligibility reason) | the grant in workspace <ws> is revoked |
-| W-09 | Activity route | waits for a wake turn to prepare a pick |
-| W-09 | Activity route | only a person lifts a usage limit |
-| W-10 | Panel line while a wake runs (alternative) | Preparing picks for <session title>. Your message is next. |
-| W-10 | Panel line while a wake runs, button | Stop |
-| W-10 | Needs you row | Your Assistant could not prepare picks: <error as is>. Next try at 09:30. |
-| W-10 | Needs you row | Your Assistant has not looked at 3 needs for 5 minutes: <reason>. |
-| W-10 | Needs you item | Your Assistant stopped preparing <session title> after 3 steps needed you: run.inject parked, run.inject parked, run.kill refused (<reason>). |
-| W-10 | Needs you item, button | Open |
-| W-10 | Status line | Wake turns are not available for <agent> yet. |
-| W-10 | End reason | the server restarted during this wake; it was not sent again |
-| W-10 | End reason | the wake turn ran past 10 minutes and was stopped |
-| W-10 | End reason | the wake turn prepared nothing for it |
-| W-10 | End reason | stopped after 3 steps in a row needed you |
-| W-10 | End reason | stopped after 10 steps needed you |
-| W-10 | End reason | you paused your Assistant |
-| W-10 | End reason | you revoked the grant in workspace <ws> |
-| W-10 | End reason | you turned the Assistant off |
-| W-10 | End reason | you stopped this wake |
-| W-10 | End reason | too old to prepare: closed at <time> |
-| W-11 | Brief | {n} finished · {n} waiting for you · {n} at its limit |
-| W-11 | Brief, with W-14 | · {n} handled for you |
-| W-11 | Brief, empty | Nothing new since {time} |
-| W-13 | Hidden pick | Your Assistant's pick on this one is hidden until you answer, so we can see how often you agree. |
-| W-13 | After a hidden answer | Your Assistant would have picked <option>: <reason> |
-| W-13 | After a hidden answer | You and your Assistant agreed |
-| W-14 | Needs you line per `Held` entry (R-14-1) | Your Assistant has prepared no picks since <time>: <reason>. <n> needs came to you without its pick. |
-| W-14 | Needs you line, when the end is known | Next try at <time>. |
-| W-14 | Needs you line, button (signed out) | Sign in |
-| W-14 | Needs you line, button (W-07's hold) | Review in Settings |
-| W-14 | Needs you line (Pause) | `cfd grant resume` |
-| W-14 | Pick line | Your Assistant would pick <letter> (<label>): <reason> |
-| W-14 | Pick line | Your Assistant: none of these fits: <reason> |
-| W-14 | Pick line (permission) | Your Assistant would allow this once: <reason> |
-| W-14 | Pick line (permission) | Your Assistant would reject this once: <reason> |
-| W-14 | Hidden pick (g3's) | Your Assistant's pick on this one is hidden until you answer, so we can see how often you agree. |
-| W-14 | After a hidden answer (g3's) | Your Assistant would have picked <option>: <reason> |
-| W-14 | After a hidden answer (g3's) | You and your Assistant agreed |
-| W-14 | Pick for an earlier version | Your Assistant's pick was for an earlier version of this question. |
-| W-14 | Past row | You chose <letter> · same as your Assistant |
-| W-14 | Past row | You chose <letter> · your Assistant picked <letter> |
-| W-14 | Tab | Handled for you |
-| W-14 | Tab at 360 px (alternative) | Handled |
-| W-14 | Filters | Waiting · Answered · All |
-| W-14 | Outcome | Waiting for you |
-| W-14 | Outcome | Answered by <name> on <device> |
-| W-14 | Outcome | Went ahead on its default |
-| W-14 | Outcome | Dismissed |
-| W-14 | Outcome | Out of date: the question changed |
-| W-14 | Outcome | The session ended |
-| W-14 | Outcome | Card waiting |
-| W-14 | Outcome | Card approved |
-| W-14 | Outcome | Card declined |
-| W-14 | Row | No longer available |
-| W-14 | Row button | Open |
-| W-14 | Row button | Load more |
-| W-14 | Empty tab | Nothing handled yet |
-| W-14 | Empty tab | When your Assistant prepares a pick for one of your sessions' questions or permission requests, it shows here. |
-| W-14 | Conversation line | Your Assistant prepared a pick for “<item>” in <session> |
-| W-14 | Conversation line, button | See in Handled for you |
-| W-14 | Brief (g4 draws) | <n> prepared |
-| W-14 | Brief (g4 draws) | <n> handled for you |
-| W-15 | Kind | Your Assistant |
-| W-15 | Subtitle | <n> actions |
-| W-15 | How it ran | You approved the card |
-| W-15 | How it ran | Your rule <id> |
-| W-15 | How it ran | Auto-approval |
-| W-15 | How it ran | Grant v<n> in <workspace> |
-| W-15 | From | Your conversation |
-| W-15 | From | <client> connector |
-| W-15 | From | A wake at <time> |
-| W-15 | Filter | How it ran |
-| W-15 | Filter | From |
-| W-15 | Filter | Outcome |
-| W-15 | Filter option, How it ran | Any |
-| W-15 | Filter option, How it ran | Card |
-| W-15 | Filter option, How it ran | Rule |
-| W-15 | Filter option, How it ran | Auto-approval |
-| W-15 | Filter option, How it ran | Grant |
-| W-15 | Filter option, How it ran | Turn |
-| W-15 | Filter option, From | Any |
-| W-15 | Filter option, From | Your conversation |
-| W-15 | Filter option, From | A connector |
-| W-15 | Filter option, From | A wake |
-| W-15 | Filter option, Outcome | Any |
-| W-15 | Filter option, Outcome | OK |
-| W-15 | Filter option, Outcome | Error |
-| W-15 | Filter button | Clear |
-| W-15 | Empty | Your Assistant has not changed anything yet. |
-| W-17 | Panel line | This conversation has read text from outside your team, so I ask before I send anything. |
-| W-17 | Panel line, button | Start fresh |
-| W-17 | Panel line variant | … has read a teammate's words, so I ask before I send anything. |
-| W-17 | Panel line variant | … has read more than one of your sessions, so I ask before sending words from one to another. |
-| W-17 | Card line | Asked because this conversation has read text from outside your team. |
-| W-17 | Card line | … has read a teammate's words. |
-| W-17 | Card line | … has read more than one of your sessions, and these words would go to another. |
-| W-17 | Card line | … would send words from one session to another. |
-| W-17 | Wake park reason (shown on the parked card) | the same sentence with "this wake" for "this conversation" |
+| # | Part | Where | Text |
+|---|---|---|---|
+| 1 | W-02 | Panel line under a queued prompt (alternative) | Your Assistant is finishing a turn it started on its own; your message is next. |
+| 2 | W-02 | Panel line under a queued prompt, button | Stop |
+| 3 | W-02 | `assistant.ask` result for a prompt queued behind a one-off (R-02-3) | Waiting behind a turn your Assistant started on its own; it starts by <time>. |
+| 4 | W-07 | Panel line under a prompt waiting behind a one-off, after either W-02's or W-10's line (R-07-6) | It starts by <time> at the latest. |
+| 5 | W-03 | Who answered | You answered |
+| 6 | W-03 | Who answered | You answered on Slack |
+| 7 | W-03 | Who answered | Your Assistant answered after you approved its card |
+| 8 | W-03 | Who answered | Your Assistant answered under your approval rule |
+| 9 | W-03 | Who answered | … with auto-approval on |
+| 10 | W-03 | Who answered | Your Assistant answered under your grant (Answer the routine) |
+| 11 | W-03 | Who answered | <member> answered through <client> connector |
+| 12 | W-03 | Who answered | Went ahead on its default: <option> |
+| 13 | W-03 | Permission items | Allowed once by your Assistant after you approved its card |
+| 14 | W-03 | Permission items | Allowed by you |
+| 15 | W-03 | Permission items | Allowed by your Always allow |
+| 16 | W-03 | Room messages and notes | <member>'s Assistant |
+| 17 | W-05 | Header button | Earlier conversations |
+| 18 | W-05 | Divider | New conversation · {date, time} |
+| 19 | W-05 | Divider | Switched to {agent} · {date, time} |
+| 20 | W-05 | Divider | Temporary conversation · deleted when it ended |
+| 21 | W-05 | Divider | {n} earlier conversations were removed after 90 days |
+| 22 | W-05 | Divider | {n} earlier conversations were removed to stay under 100 MB |
+| 23 | W-05 | Divider | History deleted on {date} |
+| 24 | W-05 | New conversation confirmation, title | Start a new conversation? |
+| 25 | W-05 | New conversation confirmation, text | Your Assistant starts fresh. This conversation stays in your history above a divider. What your Assistant already did stays done. |
+| 26 | W-05 | New conversation confirmation, button | Start new conversation |
+| 27 | W-05 | New conversation confirmation in a temporary conversation, text | Your Assistant starts fresh. This temporary conversation is deleted. What your Assistant already did stays done. |
+| 28 | W-05 | Sheet title | Earlier conversations |
+| 29 | W-05 | Sheet row | {date} · {agent} · {n} messages |
+| 30 | W-05 | Sheet footer | {n} conversations · {size} · kept 90 days |
+| 31 | W-05 | Sheet button | Delete history |
+| 32 | W-05 | Delete confirmation, title | Delete your Assistant history? |
+| 33 | W-05 | Delete confirmation, text | This deletes every conversation on this server, this one included: {n} conversations, {size}. It stops a turn that runs. The agent's vendor keeps what it already received under its own terms. What your Assistant did stays in Activity. |
+| 34 | W-05 | Delete confirmation, button | Delete history |
+| 35 | W-06 | Card state | Waits for you |
+| 36 | W-06 | Card state | Answered by {name} |
+| 37 | W-06 | Card state | No longer needs you |
+| 38 | W-06 | Card state | Running |
+| 39 | W-06 | Card state | Finished |
+| 40 | W-06 | Card state | Failed |
+| 41 | W-06 | Card state | Merged |
+| 42 | W-06 | Card state | Closed |
+| 43 | W-06 | Card button | Answer in Needs you |
+| 44 | W-06 | Card button | Open session |
+| 45 | W-06 | Card button | Open pull request |
+| 46 | W-06 | Card button (W-14 line) | See in Handled for you |
+| 47 | W-06 | Card button | Reply |
+| 48 | W-06 | Item of a session the member no longer reaches | No longer available |
+| 49 | W-06 | Composer chip | Replying to: {card's line} |
+| 50 | W-06 | Composer chip, button | Stop replying |
+| 51 | W-06 | Stored item title (server sentence) | A session needs your input |
+| 52 | W-06 | Stored item title (server sentence) | A session asks you a question |
+| 53 | W-06 | Stored item title (server sentence) | A session asks for a permission |
+| 54 | W-06 | Stored item title (server sentence) | A session needs you |
+| 55 | W-06 | Stored item title (server sentence) | A session finished: review the result |
+| 56 | W-06 | Stored item title (server sentence) | A session failed |
+| 57 | W-06 | Stored item title (server sentence) | A pull request merged |
+| 58 | W-06 | Stored item title (server sentence) | A pull request's checks finished |
+| 59 | W-06 | Stored item title (server sentence) | Session details |
+| 60 | W-06 | Stored item title (server sentence) | Pull request details |
+| 61 | W-06 | Stored item title (server sentence) | Your Assistant prepared a pick |
+| 62 | W-07 | Home heading | The Assistant is off |
+| 63 | W-07 | Home line | Decisions and running sessions stay here. Nothing runs for the Assistant until you turn it on. |
+| 64 | W-07 | Home button | Turn on |
+| 65 | W-07 | Home section | Waiting for you |
+| 66 | W-07 | Home section | Running |
+| 67 | W-07 | Resume card title | While the Assistant was off, these waited |
+| 68 | W-07 | Resume card line | Nothing below passes until you resume. Until then each action shows a card. |
+| 69 | W-07 | Resume item, auto-approval | Act without asking: launches, saves, and messages or stops your own sessions with no card. |
+| 70 | W-07 | Resume item, grant | In <workspace>: answer your own sessions' questions with one of their options (grant v<n>[, expires <time>]) |
+| 71 | W-07 | Resume item, paused grant suffix | " · paused until cfd grant resume" |
+| 72 | W-07 | Resume card button | Resume these |
+| 73 | W-07 | Resume card button | Keep waiting |
+| 74 | W-07 | Resume item button (rules) | Revoke |
+| 75 | W-07 | Resume item button (auto-approval) | Change in Settings |
+| 76 | W-07 | Resume item (grants) | `cfd grant revoke --workspace <name>` |
+| 77 | W-07 | Card reason | held since <time>, when you turned the Assistant off: review what resumes in Settings → Assistant |
+| 78 | W-07 | Settings help when on and held | On. Since <time>, <n> rules, grants or auto-approval wait until you resume them. |
+| 79 | W-08 | Callout above the item | From your notification: |
+| 80 | W-08 | Callout button (pages back to the item) | Show in conversation |
+| 81 | W-08 | Callout button | Dismiss |
+| 82 | W-08 | Panel, item gone | The item from your notification is no longer in your history. |
+| 83 | W-08 | Screen-reader label on the outlined item | From your notification: {card's line} |
+| 84 | W-09 | Activity route (eligibility reason) | wakes are off on this server |
+| 85 | W-09 | Activity route (eligibility reason) | the Assistant is off: Settings → Assistant → Use the Assistant |
+| 86 | W-09 | Activity route (eligibility reason) | held since you turned the Assistant off: review what resumes in Settings → Assistant, then choose Resume these |
+| 87 | W-09 | Activity route (eligibility reason) | the member has not used the Assistant |
+| 88 | W-09 | Activity route (eligibility reason) | paused at <time> from <via> |
+| 89 | W-09 | Activity route (eligibility reason) | the grant in workspace <ws> is revoked |
+| 90 | W-09 | Activity route | waits for a wake turn to prepare a pick |
+| 91 | W-09 | Activity route | only a person lifts a usage limit |
+| 92 | W-10 | Panel line while a wake runs (alternative) | Preparing picks for <session title>. Your message is next. |
+| 93 | W-10 | Panel line while a wake runs, button | Stop |
+| 94 | W-10 | Needs you row | Your Assistant could not prepare picks: <error as is>. Next try at 09:30. |
+| 95 | W-10 | Needs you row | Your Assistant has not looked at 3 needs for 5 minutes: <reason>. |
+| 96 | W-10 | Needs you item | Your Assistant stopped preparing <session title> after 3 steps needed you: run.inject parked, run.inject parked, run.kill refused (<reason>). |
+| 97 | W-10 | Needs you item, button | Open |
+| 98 | W-10 | Status line | Wake turns are not available for <agent> yet. |
+| 99 | W-10 | End reason | the server restarted during this wake; it was not sent again |
+| 100 | W-10 | End reason | the wake turn ran past 10 minutes and was stopped |
+| 101 | W-10 | End reason | the wake turn prepared nothing for it |
+| 102 | W-10 | End reason | stopped after 3 steps in a row needed you |
+| 103 | W-10 | End reason | stopped after 10 steps needed you |
+| 104 | W-10 | End reason | you paused your Assistant |
+| 105 | W-10 | End reason | you revoked the grant in workspace <ws> |
+| 106 | W-10 | End reason | you turned the Assistant off |
+| 107 | W-10 | End reason | you stopped this wake |
+| 108 | W-10 | End reason | too old to prepare: closed at <time> |
+| 109 | W-11 | Brief | {n} finished · {n} waiting for you · {n} at its limit |
+| 110 | W-11 | Brief, with W-14 | · {n} handled for you |
+| 111 | W-11 | Brief, empty | Nothing new since {time} |
+| 112 | W-13 | Hidden pick | Your Assistant's pick on this one is hidden until you answer, so we can see how often you agree. |
+| 113 | W-13 | After a hidden answer | Your Assistant would have picked <option>: <reason> |
+| 114 | W-13 | After a hidden answer | You and your Assistant agreed |
+| 115 | W-14 | Needs you line per `Held` entry (R-14-1) | Your Assistant has prepared no picks since <time>: <reason>. <n> needs came to you without its pick. |
+| 116 | W-14 | Needs you line, when the end is known | Next try at <time>. |
+| 117 | W-14 | Needs you line, button (signed out) | Sign in |
+| 118 | W-14 | Needs you line, button (W-07's hold) | Review in Settings |
+| 119 | W-14 | Needs you line (Pause) | `cfd grant resume` |
+| 120 | W-14 | Pick line | Your Assistant would pick <letter> (<label>): <reason> |
+| 121 | W-14 | Pick line | Your Assistant: none of these fits: <reason> |
+| 122 | W-14 | Pick line (permission) | Your Assistant would allow this once: <reason> |
+| 123 | W-14 | Pick line (permission) | Your Assistant would reject this once: <reason> |
+| 124 | W-14 | Hidden pick (g3's) | Your Assistant's pick on this one is hidden until you answer, so we can see how often you agree. |
+| 125 | W-14 | After a hidden answer (g3's) | Your Assistant would have picked <option>: <reason> |
+| 126 | W-14 | After a hidden answer (g3's) | You and your Assistant agreed |
+| 127 | W-14 | Pick for an earlier version | Your Assistant's pick was for an earlier version of this question. |
+| 128 | W-14 | Past row | You chose <letter> · same as your Assistant |
+| 129 | W-14 | Past row | You chose <letter> · your Assistant picked <letter> |
+| 130 | W-14 | Tab | Handled for you |
+| 131 | W-14 | Tab at 360 px (alternative) | Handled |
+| 132 | W-14 | Filters | Waiting · Answered · All |
+| 133 | W-14 | Outcome | Waiting for you |
+| 134 | W-14 | Outcome | Answered by <name> on <device> |
+| 135 | W-14 | Outcome | Went ahead on its default |
+| 136 | W-14 | Outcome | Dismissed |
+| 137 | W-14 | Outcome | Out of date: the question changed |
+| 138 | W-14 | Outcome | The session ended |
+| 139 | W-14 | Outcome | Card waiting |
+| 140 | W-14 | Outcome | Card approved |
+| 141 | W-14 | Outcome | Card declined |
+| 142 | W-14 | Row | No longer available |
+| 143 | W-14 | Row button | Open |
+| 144 | W-14 | Row button | Load more |
+| 145 | W-14 | Empty tab | Nothing handled yet |
+| 146 | W-14 | Empty tab | When your Assistant prepares a pick for one of your sessions' questions or permission requests, it shows here. |
+| 147 | W-14 | Conversation line | Your Assistant prepared a pick for “<item>” in <session> |
+| 148 | W-14 | Conversation line, button | See in Handled for you |
+| 149 | W-14 | Brief (g4 draws) | <n> prepared |
+| 150 | W-14 | Brief (g4 draws) | <n> handled for you |
+| 151 | W-15 | Kind | Your Assistant |
+| 152 | W-15 | Subtitle | <n> actions |
+| 153 | W-15 | How it ran | You approved the card |
+| 154 | W-15 | How it ran | Your rule <id> |
+| 155 | W-15 | How it ran | Auto-approval |
+| 156 | W-15 | How it ran | Grant v<n> in <workspace> |
+| 157 | W-15 | From | Your conversation |
+| 158 | W-15 | From | <client> connector |
+| 159 | W-15 | From | A wake at <time> |
+| 160 | W-15 | Filter | How it ran |
+| 161 | W-15 | Filter | From |
+| 162 | W-15 | Filter | Outcome |
+| 163 | W-15 | Filter option, How it ran | Any |
+| 164 | W-15 | Filter option, How it ran | Card |
+| 165 | W-15 | Filter option, How it ran | Rule |
+| 166 | W-15 | Filter option, How it ran | Auto-approval |
+| 167 | W-15 | Filter option, How it ran | Grant |
+| 168 | W-15 | Filter option, How it ran | Turn |
+| 169 | W-15 | Filter option, From | Any |
+| 170 | W-15 | Filter option, From | Your conversation |
+| 171 | W-15 | Filter option, From | A connector |
+| 172 | W-15 | Filter option, From | A wake |
+| 173 | W-15 | Filter option, Outcome | Any |
+| 174 | W-15 | Filter option, Outcome | OK |
+| 175 | W-15 | Filter option, Outcome | Error |
+| 176 | W-15 | Filter button | Clear |
+| 177 | W-15 | Empty | Your Assistant has not changed anything yet. |
+| 178 | W-17 | Panel line | This conversation has read text from outside your team, so I ask before I send anything. |
+| 179 | W-17 | Panel line, button | Start fresh |
+| 180 | W-17 | Panel line variant | … has read a teammate's words, so I ask before I send anything. |
+| 181 | W-17 | Panel line variant | … has read more than one of your sessions, so I ask before sending words from one to another. |
+| 182 | W-17 | Card line | Asked because this conversation has read text from outside your team. |
+| 183 | W-17 | Card line | … has read a teammate's words. |
+| 184 | W-17 | Card line | … has read more than one of your sessions, and these words would go to another. |
+| 185 | W-17 | Card line | … would send words from one session to another. |
+| 186 | W-17 | Wake park reason (shown on the parked card) | the same sentence with "this wake" for "this conversation" |
 
 ### Push notifications
-| Part | Title | Body |
-|---|---|---|
-| W-04 | Assistant: wake budget reached | Your Assistant prepared 100 times in 24 hours. Until 09:12 your sessions' questions come to you without its pick. |
-| W-04 | Assistant: 80% of its wake budget | Your Assistant prepared 80 of 100 times in 24 hours. |
-| W-10 | Assistant signed out | It cannot prepare picks until you sign it in again. |
-| W-10 | Assistant usage limit | Your Assistant's account hit its usage limit. It tries again at 10:15; your sessions' questions come to you meanwhile. |
-| W-10 | Assistant could not start | Open Cloudfield to see why. (the error, as is, is on the Needs you row) |
+| # | Part | Title | Body |
+|---|---|---|---|
+| 187 | W-04 | Assistant: wake budget reached | Your Assistant prepared 100 times in 24 hours. Until 09:12 your sessions' questions come to you without its pick. |
+| 188 | W-04 | Assistant: 80% of its wake budget | Your Assistant prepared 80 of 100 times in 24 hours. |
+| 189 | W-10 | Assistant signed out | It cannot prepare picks until you sign it in again. |
+| 190 | W-10 | Assistant usage limit | Your Assistant's account hit its usage limit. It tries again at 10:15; your sessions' questions come to you meanwhile. |
+| 191 | W-10 | Assistant could not start | Open Cloudfield to see why. (the error, as is, is on the Needs you row) |
 
 ### Errors and refusals (shown as returned)
-| Part | Text |
-|---|---|
-| W-01 | `serve: assistant-wake needs assistant-sandbox: wake turns run only under the Assistant's sandbox rules` (alternative) |
-| W-01 | `scheduler: Codex <version> has no catalog entry for model <model>, so the Assistant cannot limit its tools; choose another model` |
-| W-01 | `scheduler: start the Assistant's network: <err>` |
-| W-01 | `cloudfield: the Assistant's proxy takes CONNECT only` |
-| W-01 | `cloudfield: egress to <host>:<port> denied; the Assistant reaches only <agent>'s hosts: <list>` |
-| W-01 | `cloudfield: egress to <host> denied: the TLS connection named <sni>` |
-| W-01 | `cloudfield: egress to <host> denied: the TLS connection hid its name (Encrypted ClientHello)` |
-| W-02 | `assistant: the Assistant is busy with your conversation; the one-off waits for its turn to end` |
-| W-02 | `assistant: wake turns are not available for Codex yet, so your Assistant prepares nothing while you are away` |
-| W-02 | `assistant: wake turns are switched off on this server` |
-| W-02 | `method not offered in this session: <method>; offered: <list>` |
-| W-03 | `question.answer: your Assistant's call carries no approval, so it was not run` (and the same for `run.input.respond`, `run.inject`, `run.room.post`, `memory.add`) |
-| W-04 | `store: budget limit must be at least 1, not <n>` |
-| W-05 | `assistant: keep the conversation: read items.jsonl: <err>` |
-| W-05 | `assistant: keep the conversation: store the last seq: <err>` |
-| W-05 | `assistant: keep the conversation: move it to history: <err>` |
-| W-05 | `assistant: keep the conversation: record it: <err>` |
-| W-05 | `assistant: delete history: <step>: <err>; run Delete history again to finish` |
-| W-05 | `assistant: conversation history is off on this server` |
-| W-07 | what resumes changed since you looked; review the new list |
-| W-11 | `assistant: the brief is off on this server` |
-| W-11 | `assistant.brief.seen: at is after the server's time` |
-| W-12 | `<method> was not run: calls through door <door> are never decided alone` |
-| W-12 | `<method> was not run: the wake turn that asked for it has ended` |
-| W-12 | `<method> was not run: <method> is never done from a wake turn` |
-| W-12 | `<method> was not run: <method> has no rule for wake turns` |
-| W-12 | `<method> was not run: a wake turn changes nothing without a card, and <method> has none` |
-| W-12 | `<method> was not run: session <id> is not your own` |
-| W-12 | `<method> was not run: the Assistant is off` |
-| W-12 | `<method> was not run: paused at <time> from <via>` |
-| W-12 | `<method> was not run: your grant in workspace <ws> is revoked` |
-| W-12 | `<method> was not run: <item> is <state>; nothing to prepare` |
-| W-12 | `<method> was not run: <option> is not an option of <item> now` |
-| W-13 | `<method>: <item> is not yours, so your Assistant prepares nothing for it` |
-| W-13 | `<method>: reason exceeds 512 bytes` |
-| W-13 | `<method>: the call's arguments exceed 16 KiB` |
-| W-13 | `<method>: recording your Assistant's pick failed: <error>` |
-| W-14 | `limit must be between 0 and 100; 0 means 50` |
-| W-14 | `state %q: want waiting or answered` |
-| W-15 | `via must be assistant` |
-| W-15 | `approval must be grant, rule, auto, card or turn` |
-| W-17 | `<method>: the result was not returned: recording what this conversation has read failed: <error>` |
-| W-17 | `assistant.ask: this conversation has read <a teammate's words \| text from outside your team \| your sessions>; start a new conversation in Cloudfield to ask from <connector>` |
-| W-18 | `cloudfield-server: assistant-wake needs assistant-sandbox: wake turns run only in the Assistant's sandbox; set assistant-sandbox=true or assistant-wake=false` (alternative) |
-| W-19 | `scheduler: your Assistant's files take <size>, over their <limit> limit (conversation files <size>, history <size>, measured <time> UTC). New turns start again below it: New conversation deletes the conversation files; Delete history deletes the history` |
-| W-19 | `scheduler: your Assistant's files are too many to measure (more than 2000000 files and folders, or nested more than 256 deep); New conversation deletes the conversation files` |
+| # | Part | Text |
+|---|---|---|
+| 192 | W-01 | `serve: assistant-wake needs assistant-sandbox: wake turns run only under the Assistant's sandbox rules` (alternative) |
+| 193 | W-01 | `scheduler: Codex <version> has no catalog entry for model <model>, so the Assistant cannot limit its tools; choose another model` |
+| 194 | W-01 | `scheduler: start the Assistant's network: <err>` |
+| 195 | W-01 | `cloudfield: the Assistant's proxy takes CONNECT only` |
+| 196 | W-01 | `cloudfield: egress to <host>:<port> denied; the Assistant reaches only <agent>'s hosts: <list>` |
+| 197 | W-01 | `cloudfield: egress to <host> denied: the TLS connection named <sni>` |
+| 198 | W-01 | `cloudfield: egress to <host> denied: the TLS connection hid its name (Encrypted ClientHello)` |
+| 199 | W-02 | `assistant: the Assistant is busy with your conversation; the one-off waits for its turn to end` |
+| 200 | W-02 | `assistant: wake turns are not available for Codex yet, so your Assistant prepares nothing while you are away` |
+| 201 | W-02 | `assistant: wake turns are switched off on this server` |
+| 202 | W-02 | `method not offered in this session: <method>; offered: <list>` |
+| 203 | W-03 | `question.answer: your Assistant's call carries no approval, so it was not run` (and the same for `run.input.respond`, `run.inject`, `run.room.post`, `memory.add`) |
+| 204 | W-04 | `store: budget limit must be at least 1, not <n>` |
+| 205 | W-05 | `assistant: keep the conversation: read items.jsonl: <err>` |
+| 206 | W-05 | `assistant: keep the conversation: store the last seq: <err>` |
+| 207 | W-05 | `assistant: keep the conversation: move it to history: <err>` |
+| 208 | W-05 | `assistant: keep the conversation: record it: <err>` |
+| 209 | W-05 | `assistant: delete history: <step>: <err>; run Delete history again to finish` |
+| 210 | W-05 | `assistant: conversation history is off on this server` |
+| 211 | W-07 | what resumes changed since you looked; review the new list |
+| 212 | W-11 | `assistant: the brief is off on this server` |
+| 213 | W-11 | `assistant.brief.seen: at is after the server's time` |
+| 214 | W-12 | `<method> was not run: calls through door <door> are never decided alone` |
+| 215 | W-12 | `<method> was not run: the wake turn that asked for it has ended` |
+| 216 | W-12 | `<method> was not run: <method> is never done from a wake turn` |
+| 217 | W-12 | `<method> was not run: <method> has no rule for wake turns` |
+| 218 | W-12 | `<method> was not run: a wake turn changes nothing without a card, and <method> has none` |
+| 219 | W-12 | `<method> was not run: session <id> is not your own` |
+| 220 | W-12 | `<method> was not run: the Assistant is off` |
+| 221 | W-12 | `<method> was not run: paused at <time> from <via>` |
+| 222 | W-12 | `<method> was not run: your grant in workspace <ws> is revoked` |
+| 223 | W-12 | `<method> was not run: <item> is <state>; nothing to prepare` |
+| 224 | W-12 | `<method> was not run: <option> is not an option of <item> now` |
+| 225 | W-13 | `<method>: <item> is not yours, so your Assistant prepares nothing for it` |
+| 226 | W-13 | `<method>: reason exceeds 512 bytes` |
+| 227 | W-13 | `<method>: the call's arguments exceed 16 KiB` |
+| 228 | W-13 | `<method>: recording your Assistant's pick failed: <error>` |
+| 229 | W-14 | `limit must be between 0 and 100; 0 means 50` |
+| 230 | W-14 | `state %q: want waiting or answered` |
+| 231 | W-15 | `via must be assistant` |
+| 232 | W-15 | `approval must be grant, rule, auto, card or turn` |
+| 233 | W-17 | `<method>: the result was not returned: recording what this conversation has read failed: <error>` |
+| 234 | W-17 | `assistant.ask: this conversation has read <a teammate's words \| text from outside your team \| your sessions>; start a new conversation in Cloudfield to ask from <connector>` |
+| 235 | W-18 | `cloudfield-server: assistant-wake needs assistant-sandbox: wake turns run only in the Assistant's sandbox; set assistant-sandbox=true or assistant-wake=false` (alternative) |
+| 236 | W-19 | `scheduler: your Assistant's files take <size>, over their <limit> limit (conversation files <size>, history <size>, measured <time> UTC). New turns start again below it: New conversation deletes the conversation files; Delete history deletes the history` |
+| 237 | W-19 | `scheduler: your Assistant's files are too many to measure (more than 2000000 files and folders, or nested more than 256 deep); New conversation deletes the conversation files` |
 
 ### CLI output and server options
-| Part | Text |
-|---|---|
-| W-01 | `docs/install.md` row: `assistant-sandbox` \| off \| `Run each member's Assistant with no shell or file tools and no network but its agent's own hosts.` (alternative) |
-| W-07 | held: `held since <time>: these pass nothing until you resume:` (then one line per item) |
-| W-07 | held, after one line per item: `Resume: cloudfield member assistant resume --digest <digest>` |
-| W-07 | done: `resumed: your rules, grants and auto-approval apply again` |
-| W-07 | not held: `nothing is held` |
-| W-07 | usage: `cloudfield member assistant resume [--digest <digest>]` |
-| W-14 | header: `TIME              SESSION            ITEM                        PICK                OUTCOME` |
-| W-14 | pick column: `hidden` |
-| W-14 | outcome column: `same` |
-| W-14 | outcome column: `different` |
-| W-14 | pick column: `allow once` |
-| W-14 | pick column: `reject once` |
-| W-14 | `Older: cloudfield member assistant handled --before <cursor>` |
-| W-14 | `nothing handled yet` |
-| W-15 | `--assistant` help: `only your Assistant's entries` |
-| W-15 | column: `APPROVAL` |
-| W-18 | `docs/install.md` row: `assistant-sandbox` \| off \| `Run every Assistant turn in its sandbox: no shell or file tools, and no network but its model vendor and this server.` (alternative) |
-| W-18 | `docs/install.md` row: `assistant-wake` \| off \| `Let each member's Assistant look at their sessions' needs while they are away and prepare picks. Needs assistant-sandbox. Nothing runs without a person in this release.` |
-| W-19 | `cfd member assistant` line: `files  <size> of <limit> (conversation <size>, history <size>; measured <time>)` |
+| # | Part | Text |
+|---|---|---|
+| 238 | W-01 | `docs/install.md` row: `assistant-sandbox` \| off \| `Run each member's Assistant with no shell or file tools and no network but its agent's own hosts.` (alternative) |
+| 239 | W-07 | held: `held since <time>: these pass nothing until you resume:` (then one line per item) |
+| 240 | W-07 | held, after one line per item: `Resume: cloudfield member assistant resume --digest <digest>` |
+| 241 | W-07 | done: `resumed: your rules, grants and auto-approval apply again` |
+| 242 | W-07 | not held: `nothing is held` |
+| 243 | W-07 | usage: `cloudfield member assistant resume [--digest <digest>]` |
+| 244 | W-14 | header: `TIME              SESSION            ITEM                        PICK                OUTCOME` |
+| 245 | W-14 | pick column: `hidden` |
+| 246 | W-14 | outcome column: `same` |
+| 247 | W-14 | outcome column: `different` |
+| 248 | W-14 | pick column: `allow once` |
+| 249 | W-14 | pick column: `reject once` |
+| 250 | W-14 | `Older: cloudfield member assistant handled --before <cursor>` |
+| 251 | W-14 | `nothing handled yet` |
+| 252 | W-15 | `--assistant` help: `only your Assistant's entries` |
+| 253 | W-15 | column: `APPROVAL` |
+| 254 | W-18 | `docs/install.md` row: `assistant-sandbox` \| off \| `Run every Assistant turn in its sandbox: no shell or file tools, and no network but its model vendor and this server.` (alternative) |
+| 255 | W-18 | `docs/install.md` row: `assistant-wake` \| off \| `Let each member's Assistant look at their sessions' needs while they are away and prepare picks. Needs assistant-sandbox. Nothing runs without a person in this release.` |
+| 256 | W-19 | `cfd member assistant` line: `files  <size> of <limit> (conversation <size>, history <size>; measured <time>)` |
 
 ### Guide sentences
-| Part | Text |
-|---|---|
-| W-01 | The Assistant has no shell and no file tools. Everything it does is a Cloudfield tool call, recorded in the audit log. |
-| W-01 | Its sandbox has no network of its own: it reaches only its agent's hosts, listed below, through the server. |
+| # | Part | Text |
+|---|---|---|
+| 257 | W-01 | The Assistant has no shell and no file tools. Everything it does is a Cloudfield tool call, recorded in the audit log. |
+| 258 | W-01 | Its sandbox has no network of its own: it reaches only its agent's hosts, listed below, through the server. |
 
 ### Text only the agent reads (not shown to people)
-| Part | Text |
-|---|---|
-| W-01 | Refusal of Codex's `request_user_input`, as the tool result: `Cloudfield answers no question here; ask in your reply instead.` |
-| W-04 | `limits` section content, offered to W-11 within its 128 bytes: `budget wakes=37/100 answers(tree)=0/24 launches=0/6 live=0/3 frees=09:12Z` |
-| W-06 | item {seq} is no longer available |
-| W-11 | The block's header and counted lines are agent-only and not shown to people. |
-| W-12 | Recorded tool result, to the model: `Recorded as your pick for <item>; the person answers it.` (W-13's text) |
-| W-13 | Tool result to the model: Recorded as your pick for <item>; the person answers it. |
+| # | Part | Text |
+|---|---|---|
+| 259 | W-01 | Refusal of Codex's `request_user_input`, as the tool result: `Cloudfield answers no question here; ask in your reply instead.` |
+| 260 | W-04 | `limits` section content, offered to W-11 within its 128 bytes: `budget wakes=37/100 answers(tree)=0/24 launches=0/6 live=0/3 frees=09:12Z` |
+| 261 | W-06 | item {seq} is no longer available |
+| 262 | W-11 | The block's header and counted lines are agent-only and not shown to people. |
+| 263 | W-12 | Recorded tool result, to the model: `Recorded as your pick for <item>; the person answers it.` (W-13's text) |
+| 264 | W-13 | Tool result to the model: Recorded as your pick for <item>; the person answers it. |
 
 ---
 
