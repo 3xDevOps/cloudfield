@@ -792,7 +792,7 @@ member's memory and rules in `<data-dir>/aether.db`:
   switched off or on, undone, lapsed, held or lifted, and from which
   device, without words.
 - `present_requests`: each rule the Assistant asked you to save, with its
-  words, whether you saved it or not.
+  words.
 
 `MEMORY.md` in `<data-dir>/assistant/<member>/instructions/` holds your
 rules and an index of your entries, written from these tables.
@@ -828,8 +828,7 @@ you lift it. Forgetting does not remove:
   transcript where it was said (`items.jsonl`, [The assistant](#the-assistant));
 - sessions already started with the text;
 - copies a connected app or agent made;
-- server backups taken earlier, until a restore and the next start;
-- a rule request you did not save.
+- server backups taken earlier, until a restore and the next start.
 
 Removing a member deletes their entries, versions, rules, rule events and
 rule requests with the member row, and records their entry ids in the same
