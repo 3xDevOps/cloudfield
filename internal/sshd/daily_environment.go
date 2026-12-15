@@ -205,7 +205,7 @@ func (s *Server) terminalCard(ctx context.Context, member domain.MemberID, c *en
 	}
 	running := map[bool]string{true: "yes", false: "no"}[status.Running]
 	c.generation = status.Generation
-	container := protocol.DailyFact{Name: "container", Label: "Container", Value: cmp.Or(status.Container, "none")}
+	container := protocol.DailyFact{Name: "container", Label: "Container", Value: cmp.Or(cardDigest(status.Container), "none")}
 	generation := protocol.DailyFact{Name: "generation", Label: "Environment version", Value: status.Generation}
 	if c.p.Action == protocol.DailyEnvironmentStop {
 		if !status.Running {

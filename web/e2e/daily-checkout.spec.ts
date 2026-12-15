@@ -24,7 +24,7 @@ const removeCard: Card = {
     target: { kind: 'run', id: runID, label },
     lines: [{ label: 'Session', value: 'yours' }],
     body: { kind: 'text', label: 'Files removed', text: removed.map((p, i) => `${p}, ${[812, 1430, 2266][i]} bytes`).join('\n') },
-    facts: [{ name: 'files_sha256', label: 'SHA-256 of the listed files', value: '0d6e8f1a3c5b7d9e2f4a6c8e0b2d4f6a8c0e2b4d6f8a0c2e4b6d8f0a2c4e6b8d' }],
+    facts: [{ name: 'files_sha256', label: 'SHA-256 of the listed files', value: '0d6e8f1a3c5b7d9e2f4a6c8e0b2d4f6a' }],
     confirm: 'Remove 3 files',
     lost: "The files are deleted from the session's checkout, with any change not committed.",
   },

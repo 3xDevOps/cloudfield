@@ -102,19 +102,19 @@ func TestDailyResetAndStopRejectReplacement(t *testing.T) {
 	for _, action := range []string{protocol.DailyEnvironmentStop, protocol.DailyEnvironmentReset} {
 		card := mustEnvCard(t, e, protocol.DailyEnvironmentParams{Action: action})
 		runs.mu.Lock()
-		runs.current = "container-2"
+		runs.current = containerB
 		runs.mu.Unlock()
 		if _, perr := runEnvCard(t, e, e.member.ID, card); perr == nil || perr.Code != protocol.CodeConflict {
 			t.Errorf("%s once the container was replaced = %+v, want refused", action, perr)
 		}
 		runs.mu.Lock()
-		runs.container = "container-2"
+		runs.container = containerB
 		runs.mu.Unlock()
 		if _, perr := runEnvCard(t, e, e.member.ID, card); perr == nil || perr.Code != protocol.CodeConflict {
 			t.Errorf("%s card for the old container = %+v, want refused", action, perr)
 		}
 		runs.mu.Lock()
-		runs.container, runs.current = "container-1", "container-1"
+		runs.container, runs.current = containerA, containerA
 		runs.mu.Unlock()
 	}
 	if got := append(runsRecorded(e, "terminal-stop"), runsRecorded(e, "env-reset")...); len(got) != 0 {

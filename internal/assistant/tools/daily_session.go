@@ -495,7 +495,7 @@ func republishCard(s *Server, ctx context.Context, req protocol.Request, c *prot
 		} else {
 			try = "not tried: " + cmp.Or(r.RetryReason, r.Outcome)
 		}
-		rows = append(rows, []string{r.Branch, r.Head, try})
+		rows = append(rows, []string{r.Branch, cardCommit(r.Head), try})
 	}
 	if tried == 0 {
 		return card, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: session %s has no branch this try would publish: %s", req.Method, run.ID, republishRows(run.PublishRefusals))}
@@ -523,7 +523,7 @@ func republishRows(refusals []protocol.PublishRefusal) string {
 	}
 	rows := make([]string, len(refusals))
 	for i, r := range refusals {
-		rows[i] = fmt.Sprintf("%s at %s (%s, retry %v)", r.Branch, r.Head, r.Outcome, r.Retry)
+		rows[i] = fmt.Sprintf("%s at %s (%s, retry %v)", r.Branch, cardCommit(r.Head), r.Outcome, r.Retry)
 	}
 	return strings.Join(rows, "; ")
 }

@@ -154,3 +154,10 @@ func cardDigest(text string) string {
 	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:16])
 }
+
+// cardCommit is a commit id as a card shows it: a SHA-1 id whole, a
+// SHA-256 id as its first 40 hex digits, under the secret screen's
+// 48-character run. What runs compares the whole id from its params.
+func cardCommit(sha string) string {
+	return sha[:min(len(sha), 40)]
+}

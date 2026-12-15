@@ -681,7 +681,7 @@ func (s *Server) mirrorNow(ctx context.Context, workspace domain.WorkspaceID) (s
 	}
 	m := result.Mirror
 	return fmt.Sprintf("%s branch %s, %s auth, generation %d, %s; base %s; candidate %s", m.SourceURL, m.Branch, m.Auth, m.Generation, m.Status,
-		cmp.Or(m.AcceptedCommit, "none"), cmp.Or(m.ObservedCommit, "none")), m, nil
+		cmp.Or(cardCommit(m.AcceptedCommit), "none"), cmp.Or(cardCommit(m.ObservedCommit), "none")), m, nil
 }
 
 func mirrorCard(title, confirm string) func(*Server, context.Context, *adminCard, protocol.WorkspaceMirrorParams) (protocol.DailyCard, *protocol.Error) {
@@ -705,8 +705,8 @@ func (s *Server) mirrorAdoptCard(ctx context.Context, a *adminCard, p protocol.W
 			"Commit %s of generation %d is not %s's candidate now; its mirror reads: %s.", cmp.Or(p.ExpectedCommit, "none"), p.Generation, a.name, line)}
 	}
 	return protocol.DailyCard{Title: fmt.Sprintf("Use commit %s as %s's base", p.ExpectedCommit[:min(12, len(p.ExpectedCommit))], a.name), Confirm: "Use this commit",
-		Lines: []protocol.DailyLine{{Label: "Commit", Value: p.ExpectedCommit}, {Label: "Generation", Value: fmt.Sprint(p.Generation)},
-			{Label: "Replaces", Value: cmp.Or(m.AcceptedCommit, "no base yet")}, {Label: "Source", Value: m.SourceURL + " branch " + m.Branch}},
+		Lines: []protocol.DailyLine{{Label: "Commit", Value: cardCommit(p.ExpectedCommit)}, {Label: "Generation", Value: fmt.Sprint(p.Generation)},
+			{Label: "Replaces", Value: cmp.Or(cardCommit(m.AcceptedCommit), "no base yet")}, {Label: "Source", Value: m.SourceURL + " branch " + m.Branch}},
 		Facts: []protocol.DailyFact{{Name: "mirror", Label: "Mirror", Value: line}}}, nil
 }
 

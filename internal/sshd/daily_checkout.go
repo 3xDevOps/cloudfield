@@ -663,7 +663,7 @@ func fileFacts(files []protocol.DailyPinnedFile) []protocol.DailyFact {
 }
 
 func headFacts(head protocol.RunGitExpected) []protocol.DailyFact {
-	return []protocol.DailyFact{{Name: "branch", Label: "Branch", Value: head.Branch}, {Name: "head", Label: "Head commit", Value: head.Head}}
+	return []protocol.DailyFact{{Name: "branch", Label: "Branch", Value: head.Branch}, {Name: "head", Label: "Head commit", Value: cardCommit(head.Head)}}
 }
 
 // truncatedPath fits a path into a fact's label, keeping its end.
@@ -703,10 +703,18 @@ func shortSHA(sha string) string {
 	return sha[:min(len(sha), 12)]
 }
 
-// cardDigest is a SHA-256 hex digest as a card shows and compares it:
-// 32 hex digits, under the secret screen's 48-character run.
+// cardDigest is a SHA-256 hex digest, or a container id, as a card shows
+// and compares it: 32 hex digits, under the secret screen's 48-character
+// run.
 func cardDigest(sha string) string {
 	return sha[:min(len(sha), 32)]
+}
+
+// cardCommit is a commit id as a card shows it: a SHA-1 id whole, a
+// SHA-256 id as its first 40 hex digits, under the secret screen's
+// 48-character run. What runs compares the whole id from its params.
+func cardCommit(sha string) string {
+	return sha[:min(len(sha), 40)]
 }
 
 func changeKind(ch protocol.RunGitChange) string {

@@ -10,6 +10,11 @@ does; an issue or pull request link passes. Its notification
 names only what the card acts on, such as "An action on a session. Open to
 review.", never the card's text.
 
+A card cuts a long id so it can show it: a commit id of a repository that
+names objects by SHA-256 shows as its first 40 hex digits, and a
+container id as its first 32. The change still compares the whole commit
+id.
+
 ## Checkouts
 
 With `-assistant-actions` on, the Assistant changes a session's checkout

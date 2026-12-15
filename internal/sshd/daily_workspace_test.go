@@ -527,18 +527,23 @@ func TestAccessRevokeCardNamesPerson(t *testing.T) {
 	}
 }
 
+// TestMirrorAdoptCardPinsGeneration: an adopt card is made only for the
+// mirror's candidate in its generation, and shows a SHA-256 repository's
+// commits as their first 40 hex digits, under the secret screen's run.
 func TestMirrorAdoptCardPinsGeneration(t *testing.T) {
 	t.Parallel()
 	e := workspaceCardEnv(t)
 	fake := e.srv.cfg.Services.Mirrors.(*mirrorRPCFake)
-	commit := strings.Repeat("c", 40)
+	commit := strings.Repeat("c", 64)
 	fake.result = mirrorservice.Result{Mirror: domain.WorkspaceMirror{WorkspaceID: e.ws.ID, SourceURL: "https://example.com/acme/web.git", Branch: "main",
-		Auth: domain.MirrorAuthPublic, Generation: 3, ObservedCommit: commit, AcceptedCommit: strings.Repeat("a", 40)}}
+		Auth: domain.MirrorAuthPublic, Generation: 3, ObservedCommit: commit, AcceptedCommit: strings.Repeat("a", 64)}}
 	params := protocol.WorkspaceMirrorAdoptParams{WorkspaceID: string(e.ws.ID), Generation: 3, ExpectedCommit: commit}
 	card := mustAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceMirrorAdopt, params)
-	if card.Title != "Use commit cccccccccccc as proj's base" || cardLine(card, "Generation") != "3" || cardLine(card, "Replaces") != strings.Repeat("a", 40) {
+	if card.Title != "Use commit cccccccccccc as proj's base" || cardLine(card, "Generation") != "3" ||
+		cardLine(card, "Commit") != strings.Repeat("c", 40) || cardLine(card, "Replaces") != strings.Repeat("a", 40) {
 		t.Fatalf("card = %+v", card)
 	}
+	showsNoLongRun(t, protocol.MethodWorkspaceMirrorAdopt, card)
 	params.Generation = 2
 	if _, perr := adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceMirrorAdopt, params); perr == nil || perr.Code != protocol.CodeConflict {
 		t.Fatalf("card for an old generation = %+v, want refused", perr)

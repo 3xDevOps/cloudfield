@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -626,7 +627,50 @@ func TestDailyCommitHeadMovedRefused(t *testing.T) {
 	}
 }
 
-// TestDailyCommitShowsAndPinsBothSidesOfRename: a commit card selects a
+// TestCommitCardInASHA256Repository: in a repository that names objects by
+// SHA-256, a commit card shows its head commit as its first 40 hex digits,
+// so nothing on it is a run the secret screen refuses, and it commits.
+func TestCommitCardInASHA256Repository(t *testing.T) {
+	t.Parallel()
+	e, checkout := newCheckoutEnv(t)
+	if err := os.RemoveAll(filepath.Join(checkout, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	repoGit(t, checkout, "init", "-q", "--object-format=sha256", "--initial-branch=main")
+	repoGit(t, checkout, "config", "user.name", "Native Author")
+	repoGit(t, checkout, "config", "user.email", "native@example.test")
+	repoGit(t, checkout, "add", ".")
+	repoGit(t, checkout, "commit", "-q", "-m", "Base")
+	head := repoGit(t, checkout, "rev-parse", "HEAD")
+	if len(head) != 64 {
+		t.Fatalf("head = %q, want 64 hex digits", head)
+	}
+	dest := pushDest(t)
+	repoGit(t, dest, "init", "-q", "--bare", "--object-format=sha256", "-b", "main")
+	repoGit(t, checkout, "remote", "add", "dest", dest)
+	repoGit(t, checkout, "push", "-q", "dest", "HEAD:refs/heads/main", "HEAD:refs/heads/feature")
+	writeFile(t, checkout, "b.txt", "debug=1\n")
+	card := mustCheckoutCard(t, e, protocol.DailyCheckoutParams{Action: protocol.DailyCheckoutCommit, RunID: string(e.run.ID), Paths: []string{"b.txt"}, Message: "Turn debug on"})
+	showsNoLongRun(t, "commit", card.Card)
+	if !slices.Contains(card.Card.Facts, protocol.DailyFact{Name: "head", Label: "Head commit", Value: head[:40]}) {
+		t.Errorf("commit card facts = %+v, want the head's first 40 hex digits", card.Card.Facts)
+	}
+	out, perr := runCheckoutCard(t, e, card)
+	if perr != nil || out.Commit == nil || !out.Commit.Committed {
+		t.Fatalf("commit = %+v, %+v", out, perr)
+	}
+	push := mustCheckoutCard(t, e, protocol.DailyCheckoutParams{Action: protocol.DailyCheckoutPush, RunID: string(e.run.ID),
+		Target: &protocol.RunGitPushTarget{Remote: "dest", Repository: dest, HeadBranch: "feature"}})
+	showsNoLongRun(t, "push", push.Card)
+	if pushed, perr := runCheckoutCard(t, e, push); perr != nil || pushed.Push == nil || !pushed.Push.Pushed {
+		t.Fatalf("push = %+v, %+v", pushed, perr)
+	}
+	if got, want := repoGit(t, dest, "rev-parse", "refs/heads/feature"), repoGit(t, checkout, "rev-parse", "HEAD"); got != want {
+		t.Fatalf("feature at the destination = %s, want %s", got, want)
+	}
+}
+
+// TestDailyCommitShowsAndPinsBothSidesOfRename:a commit card selects a
 // staged rename only with both its paths; it shows and pins both, and
 // runs only while both are as pinned.
 func TestDailyCommitShowsAndPinsBothSidesOfRename(t *testing.T) {

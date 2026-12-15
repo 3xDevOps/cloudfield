@@ -402,13 +402,17 @@ func TestSleepFactLabelAgreesWithItsValue(t *testing.T) {
 	}
 }
 
+// wipHead is a commit id of a repository that names objects by SHA-256.
+const wipHead = "4567ef01aa5e3f6b0c1d2e3f405162738495a6b7c8d9eaf0b1c2d3e4f5061728"
+
 // TestDailyRepublishCardRows: the republish card lists each unpublished
 // branch with whether this try covers it, names a teammate owner, pins the
-// rows, and is refused for a live session or one with nothing to try.
+// rows, showing a SHA-256 head as its first 40 hex digits, and is refused
+// for a live session or one with nothing to try.
 func TestDailyRepublishCardRows(t *testing.T) {
 	ended := sessionRun(`"member_id":"m2","status":"abandoned","publish_refusals":[` +
 		`{"branch":"fix-login","head":"0123abcd","outcome":"failed","retry":true},` +
-		`{"branch":"wip","head":"4567ef01","outcome":"checkout-kept","retry":false,"retry_reason":"it holds a stash"}]`)
+		`{"branch":"wip","head":"` + wipHead + `","outcome":"checkout-kept","retry":false,"retry_reason":"it holds a stash"}]`)
 	card, c, facts, rpcErr := cardOf(t, ended, protocol.MethodRunRepublish, `{"run_id":"run-1","branches":[]}`)
 	if rpcErr != nil || card.Title != "Publish branches again" || lineOf(card, "Owned by") != "Grace" ||
 		lineOf(card, "Effect") != "Runs the hourly try now, for at most 5 minutes." || lineOf(card, "Commits") != republishNoCommit ||
@@ -416,7 +420,7 @@ func TestDailyRepublishCardRows(t *testing.T) {
 		t.Fatalf("republish card = %v, %+v", rpcErr, card)
 	}
 	pinned := `{"run_id":"run-1","branches":[{"branch":"fix-login","head":"0123abcd","outcome":"failed","retry":true},` +
-		`{"branch":"wip","head":"4567ef01","outcome":"checkout-kept","retry":false,"retry_reason":"it holds a stash"}]}`
+		`{"branch":"wip","head":"` + wipHead + `","outcome":"checkout-kept","retry":false,"retry_reason":"it holds a stash"}]}`
 	if string(c.Params) != pinned {
 		t.Fatalf("republish card params = %s, want the rows it shows pinned: %s", c.Params, pinned)
 	}
@@ -425,10 +429,10 @@ func TestDailyRepublishCardRows(t *testing.T) {
 		rpcErr.Message != "run.republish: session run-1 has a failed commit, and publishing again from a card publishes only commits already made; use Publish again in the dashboard, or cloudfield republish run-1" {
 		t.Fatalf("republish card of a session with a failed commit = %v, want it refused", rpcErr)
 	}
-	if want := [][]string{{"Branch", "Head", "This try"}, {"fix-login", "0123abcd", "will be tried"}, {"wip", "4567ef01", "not tried: it holds a stash"}}; !slices.EqualFunc(card.Body.Rows, want, slices.Equal) {
+	if want := [][]string{{"Branch", "Head", "This try"}, {"fix-login", "0123abcd", "will be tried"}, {"wip", wipHead[:40], "not tried: it holds a stash"}}; !slices.EqualFunc(card.Body.Rows, want, slices.Equal) {
 		t.Fatalf("republish rows = %v, want %v", card.Body.Rows, want)
 	}
-	if factOf(facts, "publish_refusals") == nil {
+	if f := factOf(facts, "publish_refusals"); f == nil || !strings.Contains(*f, "wip at "+wipHead[:40]+" ") {
 		t.Fatalf("republish facts = %+v, want the rows pinned", facts)
 	}
 	for name, run := range map[string]string{

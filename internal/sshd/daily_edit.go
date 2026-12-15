@@ -67,12 +67,15 @@ func editedText(method, name, old string, exists bool, content *string, edits []
 	return next, diff, nil
 }
 
-// screenedCard refuses a card that shows text the secret screen would
-// replace, such as a token beside the line a diff changes.
+// screenedCard refuses a card that shows or pins text the secret screen
+// would replace, such as a token beside the line a diff changes.
 func screenedCard(method string, card *protocol.DailyCard) *protocol.Error {
 	texts := []string{card.Title, card.Target.Label, card.Warning, card.Lost}
 	for _, l := range card.Lines {
 		texts = append(texts, l.Value)
+	}
+	for _, f := range card.Facts {
+		texts = append(texts, f.Label, f.Value)
 	}
 	if card.Body != nil {
 		texts = append(texts, card.Body.Text)

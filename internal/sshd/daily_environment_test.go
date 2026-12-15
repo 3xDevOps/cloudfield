@@ -2,6 +2,8 @@ package sshd
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base32"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -21,8 +23,8 @@ import (
 )
 
 // envRuns is fakeRuns with an environment that runs or not and drafts
-// recipe. Its status names container, as its generation too, and saved;
-// current is the container the scheduler holds when a stop or reset runs.
+// recipe. Its status names container, its generation and saved; current
+// is the container the scheduler holds when a stop or reset runs.
 type envRuns struct {
 	*fakeRuns
 	mu          sync.Mutex
@@ -57,7 +59,7 @@ func (r *envRuns) set(running bool, recipe string) {
 func (r *envRuns) TerminalStatus(context.Context, domain.MemberID) (domain.TerminalStatus, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return domain.TerminalStatus{Running: r.running, SavedImage: r.saved, Tabs: []string{"main"}, Container: r.container, Generation: r.container}, nil
+	return domain.TerminalStatus{Running: r.running, SavedImage: r.saved, Tabs: []string{"main"}, Container: r.container, Generation: envGeneration(r.container)}, nil
 }
 
 // DraftEnvironment starts the environment when it is not running.
@@ -85,18 +87,25 @@ func (r *envRuns) DraftRunningEnvironment(_ context.Context, member domain.Membe
 	return r.recipe + "# drafted " + at.Format(time.RFC3339Nano) + "\n", nil
 }
 
-func (r *envRuns) StopTerminalOf(_ context.Context, member domain.MemberID, container string) error {
-	if r.held() != container {
+func (r *envRuns) StopTerminalOf(_ context.Context, member domain.MemberID, generation string) error {
+	if envGeneration(r.held()) != generation {
 		return scheduler.ErrEnvironmentChanged
 	}
 	return r.record("terminal-stop:" + string(member))
 }
 
-func (r *envRuns) ResetEnvironmentOf(_ context.Context, member domain.MemberID, container string) error {
-	if r.held() != container {
+func (r *envRuns) ResetEnvironmentOf(_ context.Context, member domain.MemberID, generation string) error {
+	if envGeneration(r.held()) != generation {
 		return scheduler.ErrEnvironmentChanged
 	}
 	return r.record("env-reset:" + string(member))
+}
+
+// envGeneration is the generation of the environment in container, 26
+// characters as the scheduler's are.
+func envGeneration(container string) string {
+	sum := sha256.Sum256([]byte(container))
+	return base32.StdEncoding.EncodeToString(sum[:])[:26]
 }
 
 func (r *envRuns) held() string {
@@ -121,6 +130,12 @@ func (r *envRuns) LoginProblem(member, account domain.MemberID, agent string, pr
 	return "", false, r.record("login-problem:" + agent)
 }
 
+// containerA and containerB are container ids as Docker writes them.
+const (
+	containerA = "e1dca451e46313e58d36ee949cd0ef142e5b2a68cf9cf3fea014fb5263249734"
+	containerB = "5e759af9531528801713a055c9a09540ae8fe61a26cc22e7a68285fb800a37c3"
+)
+
 const recipeA = "#!/bin/sh\nset -e\nsudo apt-get install -y ripgrep\n"
 
 func newEnvironmentEnv(t *testing.T) (*testEnv, *envRuns, *memberhome.Manager) {
@@ -129,7 +144,7 @@ func newEnvironmentEnv(t *testing.T) (*testEnv, *envRuns, *memberhome.Manager) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runs := &envRuns{running: true, recipe: recipeA, container: "container-1", current: "container-1", saved: "cloudfield-env:saved-1"}
+	runs := &envRuns{running: true, recipe: recipeA, container: containerA, current: containerA, saved: "aether/member-mem-ada:x7kq2m4vnp6rt3wz5yb8cd9fgh"}
 	e := newTestEnv(t, func(c *Config) {
 		withProfiles(t)(c)
 		c.Homes, c.Config, c.AssistantActions = homes, NewConfigBackend(homes, c.Store), true
@@ -296,7 +311,28 @@ func TestEnvironmentCardShowsEachValueOnce(t *testing.T) {
 	}
 }
 
-// TestRecipeCardDraftsOnlyInARunningEnvironment: a recipe is drafted only
+// TestEnvironmentCardShowsAContainerIDItCanShow: stop and reset cards for a
+// container with a 64-hex-digit id show it as its first 32 hex digits, so
+// nothing on them is a run the secret screen refuses, and they run.
+func TestEnvironmentCardShowsAContainerIDItCanShow(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newEnvironmentEnv(t)
+	for _, action := range []string{protocol.DailyEnvironmentStop, protocol.DailyEnvironmentReset} {
+		card := mustEnvCard(t, e, protocol.DailyEnvironmentParams{Action: action})
+		showsNoLongRun(t, action, card.Card)
+		if !slices.Contains(card.Card.Facts, protocol.DailyFact{Name: "container", Label: "Container", Value: containerA[:32]}) {
+			t.Errorf("%s card facts = %+v, want the container's first 32 hex digits", action, card.Card.Facts)
+		}
+		if _, perr := runEnvCard(t, e, e.member.ID, card); perr != nil {
+			t.Fatalf("approved %s = %+v", action, perr)
+		}
+	}
+	if got := append(runsRecorded(e, "terminal-stop"), runsRecorded(e, "env-reset")...); len(got) != 2 {
+		t.Fatalf("approved stop and reset ran %v", got)
+	}
+}
+
+// TestRecipeCardDraftsOnlyInARunningEnvironment:a recipe is drafted only
 // in an environment already running; otherwise the card is refused and
 // nothing is drafted.
 func TestRecipeCardDraftsOnlyInARunningEnvironment(t *testing.T) {

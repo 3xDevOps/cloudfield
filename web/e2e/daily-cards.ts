@@ -248,7 +248,7 @@ export const editCard: Card = {
     target: { kind: 'run', id: editRun, label: editLabel },
     lines: [{ label: 'Session', value: 'yours' }, { label: 'File', value: 'web/src/auth/redirect.ts' }],
     body: { kind: 'diff', label: 'Diff', text: editDiff },
-    facts: [{ name: 'file_sha256', label: 'SHA-256 of web/src/auth/redirect.ts', value: 'b4c1e0f6a2d9c7e3815f0a4b6d2e9c1f7a3b5d8e0c2f4a6b8d0e2f4a6c8e0b2d' }],
+    facts: [{ name: 'file_sha256', label: 'SHA-256 of web/src/auth/redirect.ts', value: 'b4c1e0f6a2d9c7e3815f0a4b6d2e9c1f' }],
     confirm: 'Save edit',
   },
 }
