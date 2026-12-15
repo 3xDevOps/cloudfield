@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/3xDevOps/cloudfield/internal/connection"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -48,9 +49,11 @@ const (
 )
 
 type Config struct {
-	Addr        string // default ":2222"
-	HostKeyPath string // <data>/ssh/host_ed25519_key; generated on first start if absent
-	Store       store.Store
+	ConnectionSignIn *connection.SignIns
+	ConnectionAccess func(context.Context, domain.MemberID) bool
+	Addr             string // default ":2222"
+	HostKeyPath      string // <data>/ssh/host_ed25519_key; generated on first start if absent
+	Store            store.Store
 	// RunLimits are the server's flags with the automatic values filled in,
 	// what a run gets when neither an admin nor the launch sets a limit.
 	RunLimits domain.RunLimits
@@ -172,7 +175,8 @@ type Config struct {
 }
 
 type Server struct {
-	cfg Config
+	connectionTabs map[string]connectionTab
+	cfg            Config
 	// homeLockLookups holds each member's *ctxlock.Mutex for home.locks.
 	homeLockLookups sync.Map
 	// revisions holds the checkout reads Needs you shares.

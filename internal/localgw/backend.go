@@ -461,6 +461,15 @@ func linkKey(cfg cli.Config) string {
 // gateway_link names the link of the connection it would go out on: a relink
 // after the dialog opened could otherwise send it to another server.
 func checkBinding(method string, params json.RawMessage, cfg cli.Config) *protocol.Error {
+	if strings.HasPrefix(method, "connection.") {
+		var p struct {
+			GatewayLink string `json:"gateway_link"`
+		}
+		if !protocol.ConnectionObject(params) || json.Unmarshal(params, &p) != nil || p.GatewayLink != linkKey(cfg) {
+			return linkChanged()
+		}
+		return nil
+	}
 	if method != protocol.MethodMemberSignInsImport && method != protocol.MethodMemberSignInsExport && method != protocol.MethodAgentLoginAPIKey {
 		return nil
 	}
@@ -652,7 +661,7 @@ var noReplay = map[string]bool{
 // Call redials and retries once on a transport failure, except for methods
 // that may have committed a mutation before the response was lost.
 func (b *sshBackend) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
-	replaySafe := !noReplay[method] && !strings.HasPrefix(method, "dev.") && !strings.HasPrefix(method, "run.git.") && !strings.HasPrefix(method, "run.pr.")
+	replaySafe := !strings.HasPrefix(method, "connection.") && !noReplay[method] && !strings.HasPrefix(method, "dev.") && !strings.HasPrefix(method, "run.git.") && !strings.HasPrefix(method, "run.pr.")
 	result, err := b.callOnce(ctx, method, params, replaySafe && keptReads[method])
 	if err == nil {
 		return result, nil

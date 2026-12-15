@@ -70,6 +70,7 @@ func New(cfg Config) (*Gateway, error) {
 	}
 	core.Handler(g)
 	g.core = core
+	core.HandleFunc(protocol.ConnectionCallbackPath, g.connectionReturn)
 	return g, nil
 }
 
@@ -79,12 +80,16 @@ func New(cfg Config) (*Gateway, error) {
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	page := !strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/ws/")
 	if page && g.ownNode(r) {
+		if r.URL.Path == protocol.ConnectionCallbackPath {
+			protocol.WriteConnectionReturn(w, http.StatusForbidden)
+			return
+		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = io.WriteString(w, errOwnNode.Error()+".\n")
 		return
 	}
-	if page && r.Method == http.MethodGet && strings.Contains(r.Header.Get("Accept"), "text/html") {
+	if page && r.URL.Path != protocol.ConnectionCallbackPath && r.Method == http.MethodGet && strings.Contains(r.Header.Get("Accept"), "text/html") {
 		var notMember *sshd.NotMemberError
 		if _, err := g.member(r); errors.As(err, &notMember) {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -160,7 +165,14 @@ func (g *Gateway) authorize(r *http.Request, _ bool) (webgate.Backend, *webgate.
 			},
 		}
 	}
-	return backend{local: g.ssh.TailnetLocal(m.ID, node)}, nil
+	b := backend{local: g.ssh.TailnetLocal(m.ID, node)}
+	if r.TLS != nil && g.ssh.ConnectionSignInEnabled() {
+		peer, origin := r.RemoteAddr, "https://"+r.Host
+		b.dashboard = func(ctx context.Context) context.Context {
+			return sshd.WithConnectionDashboard(ctx, m.ID, peer, origin)
+		}
+	}
+	return b, nil
 }
 
 // Done is closed when every tailnet listener has died with an error.

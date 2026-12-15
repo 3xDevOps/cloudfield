@@ -24,6 +24,7 @@ export type Gates = {
   admin: boolean
   superAdmin: boolean
   assistant: boolean
+  connections?: 'tools' | 'removal'
   onboarding: boolean
   member: boolean
   workspace: boolean
@@ -80,6 +81,7 @@ export const entries: SettingEntry[] = [
   { id: 'saved-launch-defaults', category: 'launch', label: 'Saved defaults', help: 'The agent, mode, model, account and fallback a launch starts from.', keywords: 'launch defaults agent mode model account fallback remember preselect shared', visible: (g) => g.member && g.cap.hasMethod('launch.defaults.get') },
   { id: 'agents-list', category: 'agents', label: 'Agent sign-in', help: 'Set up an agent or sign in to its default login.', keywords: 'agents claude code codex opencode github copilot gemini cursor antigravity pi oh-my-pi omp login log in sign in again signin signed out auth setup install cli account', visible: (g) => g.cap.hasMethod('agent.list') },
   { id: 'connectors', category: 'connections', label: 'ChatGPT and Claude', help: 'Connect ChatGPT or Claude to Cloudfield over MCP.', keywords: 'mcp connector chatgpt claude plugin oauth pairing code revoke' },
+  { id: 'assistant-connections', category: 'connections', label: 'Tools for your Assistant', help: 'Sign in to a tool server and review its tools.', keywords: 'mcp sign out oauth', visible: (g) => g.connections === 'tools' },
   { id: 'linear', category: 'connections', label: 'Linear', help: 'Connect Linear with a personal API key to list your issues and start sessions from them.', keywords: 'linear issues tickets api key', visible: (g) => g.cap.hasMethod('linear.status') },
   { id: 'github', category: 'connections', label: 'GitHub', help: 'Connect GitHub to choose repositories and let sessions publish changes.', keywords: 'github oauth repository import', visible: (g) => g.admin && g.cap.hasMethod('github.oauth.status') },
   { id: 'push', category: 'notifications', label: 'Notify this device when a session needs me', help: 'Push notifications on this device.', keywords: 'notification alert phone browser push' },
@@ -97,6 +99,7 @@ export const entries: SettingEntry[] = [
   { id: 'rule-list', category: 'rules', label: 'Rules', help: 'Your rules, with Off, Edit and History.', keywords: 'rules ask me before never without me enforced judged lapsed restriction lift', visible: (g) => g.member && (g.memory || g.rules) },
   { id: 'rule-add', category: 'rules', label: 'Add a rule', help: 'Type a rule your Assistant applies from your words.', keywords: 'rules add ask me before', visible: (g) => g.member && g.memory },
   { id: 'assistant-use', category: 'assistant', label: 'Use the Assistant', help: 'Off hides the assistant everywhere but here and starts nothing for it.', keywords: 'assistant turn on turn off enable disable show assistant hide panel button shortcut', visible: (g) => g.assistant },
+  { id: 'saved-connection-signins', category: 'assistant', label: 'Saved sign-ins', help: 'Sign out of a tool server.', keywords: 'mcp connections', visible: (g) => g.connections === 'removal' },
   { id: 'assistant-model', category: 'assistant', label: 'Model', help: 'The model the assistant answers with, or its agent’s default.', keywords: 'model claude codex opus sonnet llm', visible: (g) => g.assistant },
   { id: 'auto-approve', category: 'assistant', label: 'Let the assistant act without asking', help: 'Launch, message and stop your runs without an approval card.', keywords: 'auto approve approval card', visible: (g) => g.assistant },
   { id: 'approval-rules', category: 'assistant', label: 'Approval rules', help: 'The kinds of action the assistant does without asking, and Revoke for each.', keywords: 'always approve rule revoke approval card', visible: (g) => g.assistant && g.cap.hasMethod('assistant.rules') },

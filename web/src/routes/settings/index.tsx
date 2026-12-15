@@ -1,11 +1,12 @@
-import { type ReactNode, useEffect, useId, useMemo, useRef } from 'react'
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useAssistantAllowed } from '@/components/assistant/button'
 import { ChevronLeft } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { PageBody } from '@/components/ui/page-body'
 import { ViewHeader } from '@/components/view-header'
-import { api, type Api } from '@/lib/api'
+import { api, type Api, connectionRequest } from '@/lib/api'
+import type { AssistantSettings } from '@/lib/assistant-types'
 import { useIsMobile } from '@/lib/breakpoints'
 import { prefersReducedMotion } from '@/lib/hooks'
 import { useKeybindings } from '@/lib/keybindings'
@@ -13,6 +14,7 @@ import { surfaces } from '@/lib/surfaces'
 import { registerRoute, type RouteProps } from '@/routes/registry'
 import { AgentsSection } from '@/routes/settings/agents'
 import { AssistantSection } from '@/routes/settings/assistant'
+import { AssistantConnections } from '@/routes/settings/assistant-connections'
 import { ChildRunsSection } from '@/routes/settings/children'
 import { ConnectorsSection } from '@/routes/settings/connectors'
 import { GeneralSections } from '@/routes/settings/general'
@@ -23,7 +25,7 @@ import { SettingsNav } from '@/routes/settings/nav'
 import { MachinesSection } from '@/routes/settings/machines'
 import { MemorySection } from '@/routes/settings/memory'
 import { NotificationSections } from '@/routes/settings/notifications'
-import { type CategoryID, categoryOf, visibleCategories, visibleEntries } from '@/routes/settings/registry'
+import { type CategoryID, categoryOf, entries, type Gates, search as searchSettings, visibleCategories, visibleEntries } from '@/routes/settings/registry'
 import { RemoteAccessSection } from '@/routes/settings/remote-access'
 import { RulesSection } from '@/routes/settings/rules'
 import { ServerSection } from '@/routes/settings/server'
@@ -33,16 +35,79 @@ import { WatchesSection } from '@/routes/settings/watches'
 import { useStore } from '@/store'
 import { useAssistantMemory, useAssistantRules, useCapability, useIsAdmin, useIsSuperAdmin } from '@/store/hooks'
 
-const bodies: Record<CategoryID, (client: Api) => ReactNode> = {
+const connectionEntries = entries.filter((e) => e.id === 'assistant-connections' || e.id === 'saved-connection-signins')
+
+function useConnectionSettings(client: Api, allowed: boolean, target?: string) {
+  const identity = useStore((s) => allowed ? s.identityKey : null)
+  const advertised = useStore((s) => s.info?.features?.includes('assistant-connections') === true)
+  const viewer = advertised ? identity : null
+  const [read, setRead] = useState<{ viewer: string; mode: Gates['connections'] }>()
+  const [searched, setSearched] = useState(false)
+  const navigate = useStore((s) => s.navigate)
+  const removed = useCallback(() => {
+    if (!viewer) return
+    setRead({ viewer, mode: undefined })
+    if (target === 'saved-connection-signins') navigate('settings', { section: 'assistant' })
+  }, [viewer, target, navigate])
+  const category = target && categoryOf(target, entries)?.id
+  const mode = viewer && viewer === read?.viewer ? read.mode : undefined
+  const update = useCallback((settings: AssistantSettings) => {
+    if (!viewer) return
+    const mode = settings.connections_enabled === true ? 'tools' : settings.connections_removable === true ? 'removal' : undefined
+    setRead({ viewer, mode })
+  }, [viewer])
+
+  // Assistant settings reports its own reads and switch changes. Elsewhere, read only for these entries.
+  const inspect = category === 'assistant'
+    ? target === 'saved-connection-signins' && viewer !== read?.viewer
+    : category === 'connections' || searched
+  useEffect(() => {
+    if (!viewer) {
+      setRead(undefined)
+      return
+    }
+    if (!inspect) return
+    let latest = 0
+    const refresh = () => {
+      const request = ++latest
+      client.assistantSettings().then(
+        (settings) => request === latest && update(settings),
+        () => request === latest && setRead({ viewer, mode: undefined }),
+      )
+    }
+    refresh()
+    window.addEventListener('focus', refresh)
+    return () => {
+      latest++
+      window.removeEventListener('focus', refresh)
+    }
+  }, [client, viewer, inspect, update])
+
+  const onSearch = (query: string) => {
+    setSearched(!!query.trim() && searchSettings(query, connectionEntries).length > 0)
+  }
+  const pending = viewer && viewer !== read?.viewer && connectionEntries.some((e) => e.id === target)
+  return { mode, identity, update, removed, pending, onSearch }
+}
+
+const bodies: Record<CategoryID, (client: Api, access: ReturnType<typeof useConnectionSettings>, entry?: string) => ReactNode> = {
   general: () => <GeneralSections />,
   launch: (client) => <LaunchDefaultsSection client={client} />,
   agents: (client) => <AgentsSection client={client} />,
-  connections: (client) => <><ConnectorsSection client={client} /><LinearSection client={client} /><GitHubSection client={client} /></>,
+  connections: (client, access, entry) => <>
+    <ConnectorsSection client={client} />
+    {access.mode === 'tools' && <AssistantConnections client={client} request={connectionRequest} entry={entry} enabled participating />}
+    <LinearSection client={client} />
+    <GitHubSection client={client} />
+  </>,
   notifications: (client) => <NotificationSections client={client} />,
   watches: (client) => <WatchesSection client={client} />,
   memory: (client) => <MemorySection client={client} />,
   rules: (client) => <RulesSection client={client} />,
-  assistant: (client) => <AssistantSection client={client} />,
+  assistant: (client, access) => <>
+    <AssistantSection key={access.identity} client={client} onSettings={access.update} />
+    {access.mode === 'removal' && <AssistantConnections client={client} request={connectionRequest} enabled={false} participating={false} removalOnly onEmpty={access.removed} />}
+  </>,
   children: (client) => <ChildRunsSection client={client} />,
   usage: (client) => <UsageSection client={client} />,
   'this-computer': (client) => <ThisComputerSections client={client} />,
@@ -76,9 +141,11 @@ export function SettingsRoute({ params, client = api }: RouteProps & { client?: 
   const hydrated = useStore((s) => s.hydrated)
   const rules = useAssistantRules()
   const onboarding = surfaces(cap).some((surface) => surface.name === 'onboarding')
-  const shown = useMemo(() => visibleEntries({ cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate, branchPrefix, memory, rules }), [cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate, branchPrefix, memory, rules])
-  const visible = visibleCategories(shown)
   const target = params.section
+  const access = useConnectionSettings(client, hydrated && assistant && member && cap.hasMethod('assistant.settings') && cap.hasMethod('connection.catalog'), target)
+  const connections = access.mode
+  const shown = useMemo(() => visibleEntries({ cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate, branchPrefix, connections, memory, rules }), [cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate, branchPrefix, connections, memory, rules])
+  const visible = visibleCategories(shown)
   const linked = target ? categoryOf(target, shown) : undefined
   const current = linked ?? (phone ? undefined : visible[0])
   const heading = useRef<HTMLHeadingElement>(null)
@@ -133,7 +200,7 @@ export function SettingsRoute({ params, client = api }: RouteProps & { client?: 
     left.current = null
   }, [current])
 
-  const notice = hydrated && target && !linked && <Callout tone="neutral">That setting is not available here.</Callout>
+  const notice = hydrated && target && !linked && !access.pending && <Callout tone="neutral">That setting is not available here.</Callout>
   return (
     <div className="flex h-full min-w-0 flex-col">
       <ViewHeader title="Settings" />
@@ -141,7 +208,7 @@ export function SettingsRoute({ params, client = api }: RouteProps & { client?: 
         {!(phone && current) && (
           <div className={phone ? 'min-w-0 flex-1 overflow-y-auto' : 'w-56 shrink-0 overflow-y-auto border-r border-seam'}>
             {phone && notice && <div className="px-3 pt-3">{notice}</div>}
-            <SettingsNav input={search} shown={shown} visible={visible} current={current?.id} phone={phone} />
+            <SettingsNav onSearch={access.onSearch} input={search} shown={shown} visible={visible} current={current?.id} phone={phone} />
           </div>
         )}
         {current && (
@@ -162,7 +229,7 @@ export function SettingsRoute({ params, client = api }: RouteProps & { client?: 
                 <h2 ref={heading} id={headingID} tabIndex={-1} className="text-title text-text outline-none">{current.title}</h2>
                 <p className="text-ui text-muted">{current.purpose}</p>
               </div>}
-              {bodies[current.id](client)}
+              {bodies[current.id](client, access, target === 'assistant-connections' ? params.entry : undefined)}
             </PageBody>
           </section>
         )}

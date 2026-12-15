@@ -1,3 +1,4 @@
+import { routeFromQuery } from '@/lib/url-state'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ThemeEffect } from '@/components/theme'
 import type { GatewayCapabilities } from '@/lib/types'
@@ -579,13 +580,137 @@ describe('settings view', () => {
   describe('navigation', () => {
     const everything: GatewayCapabilities = { ...localCaps, local: [...(localCaps.local ?? []), 'link.reset'] }
 
+    const settings = { auto_approve: false, suggest_auto_approve: false, suggestion_off: false, share_view: false }
+    function connections(methods = ['*'], features = ['assistant-connections']) {
+      seed({
+        identityKey: 'lee', capabilities: { gateway: 'remote', methods, ws: [] },
+        info: { ...serverInfo, features: [...(serverInfo.features ?? []), ...features] },
+      })
+      const send = vi.fn(async (_url: string, _init: RequestInit) => Response.json({
+        tab: 'here', admin: true, connections: [{ id: 'books', generation: 1, label: 'Books', epoch: 'first', signed_in: true }],
+      }))
+      vi.stubGlobal('fetch', send)
+      onTestFinished(() => {
+        vi.unstubAllGlobals()
+        useStore.setState({ identityKey: null })
+      })
+      return send
+    }
+
+    it.each([
+      { section: 'assistant-connections', label: 'Tools for your Assistant', eligibility: { connections_enabled: true } },
+      { section: 'saved-connection-signins', label: 'Saved sign-ins', eligibility: { connections_removable: true } },
+    ])('requires the server feature for $section on wildcard gateways', async ({ section, label, eligibility }) => {
+      const send = connections(['*'], [])
+      const client = fakeApi({ assistantSettings: vi.fn(async () => ({ ...settings, ...eligibility })) })
+      const view = render(<SettingsRoute params={{}} client={client} />)
+      await act(async () => {
+        fireEvent.change(screen.getByRole('searchbox'), { target: { value: label } })
+        fireEvent.focus(window)
+      })
+      expect(screen.queryByRole('button', { name: new RegExp('^' + label) })).toBeNull()
+      await act(async () => view.rerender(<SettingsRoute params={{ section: 'connections' }} client={client} />))
+      fireEvent.focus(window)
+      await act(async () => view.rerender(<SettingsRoute params={{ section }} client={client} />))
+      expect(screen.getByText('That setting is not available here.')).toBeDefined()
+      expect(document.getElementById(section)).toBeNull()
+      expect(client.assistantSettings).not.toHaveBeenCalled()
+      expect(client.localLinkStatus).not.toHaveBeenCalled()
+      expect(send).not.toHaveBeenCalled()
+    })
+
+    it('opens the current review for each opaque settings entry from the URL', async () => {
+      const send = connections()
+      const client = fakeApi({ assistantSettings: vi.fn(async () => ({ ...settings, connections_enabled: true })) })
+      const rows = ['Books', 'Tracker'].map((label, index) => ({
+        id: String(index), generation: 1, label, requests: 1, transport: 'http', auth_kind: 'none', signed_in: false,
+      }))
+      send.mockImplementation(async (_url, init) => {
+        const { id, entry } = JSON.parse(String(init.body))
+        const request_id = id === '1' ? 'one' : 'two'
+        if (id) return Response.json({ tab: 'here', tools: [{
+          request_id, name: 'read', description: 'Definition ' + request_id, input_schema_text: '{}', shared: true,
+          pin: 'pin', class: 'write', review_revision: 0, tool_revision: 1,
+        }] })
+        return Response.json({ tab: 'here', admin: true, connections: rows, target: {
+          connection_id: entry === 'one' ? '1' : '0', request_id: entry, action: 'review', settled: false,
+        } })
+      })
+      const route = (entry: string) => routeFromQuery(new URLSearchParams(`page=settings&id=assistant-connections&entry=${entry}`))
+      const view = render(<SettingsRoute params={route('one').params} client={client} />)
+      expect(await screen.findByText('Definition one')).toBeDefined()
+      expect(screen.getByLabelText('Classification')).toBeDefined()
+      view.rerender(<SettingsRoute params={route('two').params} client={client} />)
+      expect(await screen.findByText('Definition two')).toBeDefined()
+      expect(screen.queryByText('Definition one')).toBeNull()
+    })
+
+    it('lists tools for the participating member in search and opens their Connections section', async () => {
+      const send = connections()
+      const client = fakeApi({ assistantSettings: vi.fn(async () => ({ ...settings, connections_enabled: true })) })
+      const view = render(<SettingsRoute params={{}} client={client} />)
+      expect(client.assistantSettings).not.toHaveBeenCalled()
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Tools for your Assistant' } })
+      fireEvent.click(await screen.findByRole('button', { name: /^Tools for your Assistant/ }))
+      expect(useStore.getState().route.params).toEqual({ section: 'assistant-connections' })
+      expect(send).not.toHaveBeenCalled()
+      view.rerender(<SettingsRoute params={{ section: 'assistant-connections' }} client={client} />)
+      expect(await screen.findByRole('region', { name: 'Tools for your Assistant' })).toBeDefined()
+      expect(document.getElementById('connectors')).not.toBeNull()
+      expect(send).toHaveBeenCalledWith('/api/v1/connection.catalog', expect.objectContaining({ body: '{"removal_only":false}' }))
+      vi.mocked(client.assistantSettings).mockResolvedValue(settings)
+      await act(async () => useStore.setState({ identityKey: 'other' }))
+      expect(document.getElementById('assistant-connections')).toBeNull()
+      expect(send).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([
+      { enabled: undefined, methods: ['*'] },
+      { enabled: false, methods: ['*'] },
+      { enabled: true, methods: ['run.launch', 'assistant.status', 'assistant.settings'] },
+    ])('keeps tool routes and requests scoped to eligible members with the catalog method ($enabled, $methods)', async ({ enabled, methods }) => {
+      const send = connections(methods)
+      const client = fakeApi({ assistantSettings: vi.fn(async () => ({ ...settings, connections_enabled: enabled })) })
+      const view = render(<SettingsRoute params={{ section: 'assistant-connections' }} client={client} />)
+      expect(await screen.findByText('That setting is not available here.')).toBeDefined()
+      await act(async () => view.rerender(<SettingsRoute params={{ section: 'connections' }} client={client} />))
+      expect(document.getElementById('assistant-connections')).toBeNull()
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Tools for your Assistant' } })
+      expect(screen.queryByRole('button', { name: /^Tools for your Assistant/ })).toBeNull()
+      expect(send).not.toHaveBeenCalled()
+      expect(client.localLinkStatus).not.toHaveBeenCalled()
+    })
+
+    it('offers only sign-out in Assistant settings for saved sign-ins while the Assistant is off', async () => {
+      const send = connections()
+      const client = fakeApi({ assistantSettings: vi.fn(async () => ({ ...settings, use_assistant: false, connections_removable: true })) })
+      const view = render(<SettingsRoute params={{ section: 'connections' }} client={client} />)
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Saved sign-ins' } })
+      fireEvent.click(await screen.findByRole('button', { name: /^Saved sign-ins/ }))
+      expect(useStore.getState().route.params).toEqual({ section: 'saved-connection-signins' })
+      expect(send).not.toHaveBeenCalled()
+      view.rerender(<SettingsRoute params={{ section: 'saved-connection-signins' }} client={client} />)
+      const saved = await screen.findByRole('region', { name: 'Saved sign-ins' })
+      expect(screen.getByRole('heading', { level: 2, name: 'Assistant' })).toBeDefined()
+      expect(within(saved).getAllByRole('button').map((b) => b.textContent)).toEqual(['Sign out'])
+      expect(send).toHaveBeenCalledWith('/api/v1/connection.catalog', expect.objectContaining({ body: '{"removal_only":true}' }))
+      expect(document.getElementById('assistant-connections')).toBeNull()
+      send.mockResolvedValueOnce(Response.json({})).mockResolvedValueOnce(Response.json({ tab: 'here', connections: [] }))
+      vi.mocked(client.assistantSettings).mockResolvedValue({ ...settings, use_assistant: false })
+      fireEvent.click(within(saved).getByText('Sign out'))
+      fireEvent.click(within(saved).getByText('Sign out'))
+      await waitFor(() => expect(useStore.getState().route.params).toEqual({ section: 'assistant' }))
+      view.rerender(<SettingsRoute params={{ section: 'assistant' }} client={client} />)
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Saved sign-ins' } })
+      expect(screen.queryByRole('button', { name: /^Saved sign-ins/ })).toBeNull()
+    })
+
     it('renders an anchor for every entry its category lists, and lists every anchored section', () => {
-      const assistantMemoryEntries = ['memory-enabled', 'memory-browser', 'memory-search', 'rule-list', 'rule-add']
+      const shown = visibleEntries({ cap: { hasMethod: () => true, hasLocal: () => true, hasWS: () => true }, admin: true, superAdmin: true, assistant: true, onboarding: true, member: true, workspace: true, autoUpdate: true, branchPrefix: true, memory: false, rules: false })
       for (const category of categories) {
         seed({ capabilities: everything })
         const view = render(<SettingsRoute params={{ section: category.id }} client={fakeApi()} />)
-        // These show only where the server announces the Assistant's memory; memory-browser.test.tsx and rules.test.tsx hold their anchors.
-        for (const entry of entries.filter((e) => e.category === category.id && !e.link && !assistantMemoryEntries.includes(e.id))) {
+        for (const entry of shown.filter((e) => e.category === category.id && !e.link)) {
           expect(document.getElementById(entry.id), entry.id).not.toBeNull()
         }
         for (const section of view.container.querySelectorAll('section[id]')) {
