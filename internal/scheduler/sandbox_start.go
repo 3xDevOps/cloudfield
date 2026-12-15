@@ -829,7 +829,7 @@ func (s *Scheduler) checkoutOrigins(ctx context.Context, run *domain.Run, ws *do
 // viewReason is why run's sandbox cannot be given the carried home: an
 // install that cannot be linked (linkCarriedInstall), or a checkout it
 // keeps (checkoutReason).
-func (s *Scheduler) viewReason(run *domain.Run, profile harness.Profile) (reason.Reason, string, error) {
+func (s *Scheduler) viewReason(ctx context.Context, run *domain.Run, profile harness.Profile) (reason.Reason, string, error) {
 	home, err := s.carriedInstallHome(run, profile)
 	if err != nil {
 		return reason.InstallLink, "Detail: " + err.Error(), nil
@@ -839,17 +839,26 @@ func (s *Scheduler) viewReason(run *domain.Run, profile harness.Profile) (reason
 			return why, detail, linkErr
 		}
 	}
-	why, err := s.checkoutReason(run)
+	why, err := s.checkoutReason(ctx, run)
 	return why, "", err
 }
 
 // checkoutReason is reason.CheckoutCredential when a checkout of run that
 // its next sandbox keeps holds a credential in its own git configuration,
 // sends a push or fetch elsewhere than its origin, or cannot be shown to do
-// neither. A checkout on a VM disk is read only by
-// its VM: one is taken to hold none only when its VM last started confined,
-// as the checkout records.
-func (s *Scheduler) checkoutReason(run *domain.Run) (reason.Reason, error) {
+// neither. A redirect is let through when run's newest sandbox was
+// confined, as a carried start drops it (gitengine.DropRedirects). A
+// checkout on a VM disk is read only by its VM: one is taken to hold none
+// only when its VM last started confined, as the checkout records.
+func (s *Scheduler) checkoutReason(ctx context.Context, run *domain.Run) (reason.Reason, error) {
+	wasConfined := false
+	if confiner := s.confiner(); confiner != nil {
+		_, confined, err := confiner.Sandbox(ctx, run.ID)
+		if err != nil {
+			return "", err
+		}
+		wasConfined = confined
+	}
 	keys := []domain.RunID{run.ID}
 	for _, extra := range run.Extras {
 		keys = append(keys, extra.Key)
@@ -868,26 +877,29 @@ func (s *Scheduler) checkoutReason(run *domain.Run) (reason.Reason, error) {
 			}
 			continue
 		}
-		held, err := checkoutUnconfinable(kept.Path)
+		held, redirects, err := checkoutUnconfinable(kept.Path)
 		if err != nil {
 			return "", fmt.Errorf("read the checkout of %s: %w", key, err)
 		}
-		if held {
+		if held || redirects && !wasConfined {
 			return reason.CheckoutCredential, nil
 		}
 	}
 	return "", nil
 }
 
-func checkoutUnconfinable(checkout string) (bool, error) {
+// checkoutUnconfinable reports whether the checkout's git configuration
+// holds a credential or cannot be read, and whether it redirects a push or
+// fetch.
+func checkoutUnconfinable(checkout string) (held, redirects bool, err error) {
 	root, err := os.OpenRoot(checkout)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	defer func() { _ = root.Close() }()
 	found, redirects, err := credscan.CheckoutConfig(root)
 	if _, unreadable := errors.AsType[*credscan.Unreadable](err); unreadable {
-		return true, nil
+		return true, false, nil
 	}
-	return len(found) > 0 || redirects, err
+	return len(found) > 0, redirects, err
 }

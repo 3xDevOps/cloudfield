@@ -843,7 +843,7 @@ func (s *Scheduler) confine(ctx context.Context, run *domain.Run, ws *domain.Wor
 	})
 	conf, err := confiner.Confine(ctx, run, ws, carry.Facts{
 		HasProxy: s.cfg.Egress != nil,
-		Home: func(context.Context) (reason.Reason, string, error) {
+		Home: func(ctx context.Context) (reason.Reason, string, error) {
 			p, err := profile()
 			if err != nil {
 				return "", "", err
@@ -851,7 +851,7 @@ func (s *Scheduler) confine(ctx context.Context, run *domain.Run, ws *domain.Wor
 			if why, detail, agentErr := s.agentReason(run, p); why != "" || agentErr != nil {
 				return why, detail, agentErr
 			}
-			return s.viewReason(run, p)
+			return s.viewReason(ctx, run, p)
 		},
 	})
 	if _, held := errors.AsType[*carry.HeldError](err); held {

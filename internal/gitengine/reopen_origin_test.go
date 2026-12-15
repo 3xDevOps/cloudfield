@@ -246,3 +246,68 @@ func TestKeptHostCheckoutRestoresEndpointAfterNoOrigin(t *testing.T) {
 		t.Errorf("origin = %q, want the endpoint", got)
 	}
 }
+
+// A carried reopen of a kept checkout drops the push URLs and URL rewrites
+// in its own git configuration; a reopen that is not carried keeps them.
+func TestKeptCheckoutRedirectsResetAfterConfinedSandbox(t *testing.T) {
+	e := newUnitEngine(t)
+	ctx := t.Context()
+	repo, err := e.InitWorkspaceRepo(ctx, "ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedBareMain(t, e, "ws1")
+	fork := runCheckoutGit(t, repo, "rev-parse", "refs/heads/main")
+	const endpoint = "http://git.cloudfield.internal/ws1.git"
+	checkout, branch, err := e.CreateRunCheckoutAt(ctx, "ws1", "run-kept", fork, "main", domain.DefaultBranchPrefix, "a task", endpoint, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := domain.Run{ID: "run-kept", WorkspaceID: "ws1", Branch: branch, BaseBranch: "main", BaseCommit: fork}
+	redirect := func() {
+		runCheckoutGit(t, checkout, "config", "--replace-all", "remote.origin.pushurl", "https://git.example.test/acme/elsewhere.git")
+		runCheckoutGit(t, checkout, "config", "--add", "remote.origin.pushurl", "https://git.example.test/acme/other.git")
+		runCheckoutGit(t, checkout, "config", "url.https://git.example.test/.insteadOf", "http://git.cloudfield.internal/")
+		runCheckoutGit(t, checkout, "config", "url.https://git.example.test/.pushInsteadOf", "http://git.cloudfield.internal/")
+	}
+	redirects := func() string {
+		data, readErr := os.ReadFile(filepath.Join(checkout, ".git", "config"))
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		var found []string
+		for _, key := range []string{"pushurl", "insteadof"} {
+			if strings.Contains(strings.ToLower(string(data)), key) {
+				found = append(found, key)
+			}
+		}
+		return strings.Join(found, ",")
+	}
+	redirect()
+	if err = e.ReoriginRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": endpoint}, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := redirects(); got != "pushurl,insteadof" {
+		t.Fatalf("a reopen that is not carried left %q, want both kept", got)
+	}
+	for name, reopen := range map[string]func() error{
+		"reopen": func() error {
+			_, reopenErr := e.ReopenRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": endpoint}, false, true)
+			return reopenErr
+		},
+		"account move": func() error {
+			return e.ReoriginRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": endpoint}, true)
+		},
+	} {
+		redirect()
+		if err = reopen(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := redirects(); got != "" {
+			t.Errorf("%s: the checkout still redirects: %s", name, got)
+		}
+		if origin := runCheckoutGit(t, checkout, "remote", "get-url", "origin"); origin != endpoint {
+			t.Errorf("%s: origin = %s, want the endpoint", name, origin)
+		}
+	}
+}

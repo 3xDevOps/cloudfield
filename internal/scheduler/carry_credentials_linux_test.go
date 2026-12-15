@@ -420,7 +420,7 @@ func TestCarriedInstallAcrossFilesystems(t *testing.T) {
 	writeCarryHome(t, h)
 	claude, _ := harness.Lookup("claude")
 	run := &domain.Run{ID: "run-carried", MemberID: e.member.ID, Harness: "claude"}
-	why, detail, err := e.sched.viewReason(run, claude)
+	why, detail, err := e.sched.viewReason(t.Context(), run, claude)
 	if why != reason.InstallLink || err != nil {
 		t.Errorf("reason = %q, %v; want %q", why, err, reason.InstallLink)
 	}

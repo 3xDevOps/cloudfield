@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -282,6 +283,11 @@ func (e *Engine) reoriginKept(ctx context.Context, key domain.RunID, checkout, o
 		meta.Origin, meta.Confined = origin, confined
 		return e.writeRunMeta(key, meta)
 	}
+	if carried {
+		if err := DropRedirects(func(args ...string) (string, error) { return e.git(ctx, checkout, args...) }); err != nil {
+			return fmt.Errorf("gitengine: reset the redirects of session %s: %w", key, err)
+		}
+	}
 	if !carried {
 		config, err := os.ReadFile(filepath.Join(checkout, ".git", "config"))
 		if err == nil && !strings.Contains(string(config), "http://"+domain.CarriedGitHost+"/") {
@@ -314,6 +320,32 @@ func (e *Engine) reoriginKept(ctx context.Context, key domain.RunID, checkout, o
 	}
 	if _, err = e.git(ctx, checkout, "remote", verb, "origin", origin); err != nil {
 		return fmt.Errorf("gitengine: point session %s at its origin: %s", key, strings.ReplaceAll(err.Error(), origin, "<origin>"))
+	}
+	return nil
+}
+
+// redirectKeys matches the keys of a checkout's own git configuration that
+// send a push or fetch elsewhere than its remote's URL, the ones
+// credscan.CheckoutConfig reports as redirects.
+const redirectKeys = `^(remote\..+\.pushurl|url\..+\.(insteadof|pushinsteadof))$`
+
+// DropRedirects unsets each redirectKeys key in a checkout's .git/config,
+// running git in the checkout through git. A carried start runs it, so a
+// redirect a carried sandbox wrote is gone at the next one.
+func DropRedirects(git func(args ...string) (string, error)) error {
+	out, err := git("config", "--local", "--name-only", "--get-regexp", redirectKeys)
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() == 1 {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	keys := strings.Split(strings.TrimSpace(out), "\n")
+	slices.Sort(keys)
+	for _, key := range slices.Compact(keys) {
+		if _, err = git("config", "--local", "--unset-all", key); err != nil {
+			return err
+		}
 	}
 	return nil
 }

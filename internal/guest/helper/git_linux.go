@@ -305,8 +305,14 @@ func (s *gitService) setup(ctx context.Context, checkouts []*guestpb.Checkout) e
 // is the carried endpoint and they differ, on every boot, adding it when
 // the checkout has none, and removes an origin at the endpoint when origin
 // is empty: a kept disk carries the origin of the sandbox before. Any
-// other origin stays what the session made it.
+// other origin stays what the session made it. A boot at the carried
+// endpoint also drops the checkout's redirects (gitengine.DropRedirects).
 func reorigin(ctx context.Context, dir, origin string) error {
+	if domain.CarriedOrigin(origin) {
+		if err := gitengine.DropRedirects(func(args ...string) (string, error) { return ownerGitOutput(ctx, dir, nil, args...) }); err != nil {
+			return fmt.Errorf("reset redirects: %w", err)
+		}
+	}
 	current, err := ownerGitOutput(ctx, dir, nil, "remote", "get-url", "origin")
 	if err != nil {
 		remotes, listErr := ownerGitOutput(ctx, dir, nil, "remote")

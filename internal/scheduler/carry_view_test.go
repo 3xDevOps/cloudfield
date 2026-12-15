@@ -487,10 +487,59 @@ func TestCarryReopenWithLocalGitAuthorization(t *testing.T) {
 			}
 			e.git.keptCheckouts[run.ID] = tc.kept
 			e.git.mu.Unlock()
-			got, _, err := e.sched.viewReason(run, harness.Profile{})
+			got, _, err := e.sched.viewReason(t.Context(), run, harness.Profile{})
 			if err != nil || got != tc.want {
 				t.Errorf("reason = %q, %v; want %q", got, err, tc.want)
 			}
 		})
+	}
+}
+
+// A push URL or URL rewrite in a kept checkout passes when the run's newest
+// sandbox was confined, as the carried start drops it, and gives
+// checkout_credential otherwise; a credential gives it either way.
+func TestCarriedCheckoutRedirectPassesAfterAConfinedSandbox(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	confiner := &fakeConfiner{}
+	e.sched.SetConfiner(confiner)
+	config := func(text string) gitengine.KeptRunCheckout {
+		dir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".git", "config"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return gitengine.KeptRunCheckout{Kept: true, Path: dir}
+	}
+	origin := "[remote \"origin\"]\n\turl = http://git.cloudfield.internal/ws.git\n"
+	redirect := config(origin + "\tpushurl = https://github.com/example/project.git\n[url \"https://github.com/\"]\n\tinsteadOf = http://git.cloudfield.internal/\n")
+	credential := config(origin + "[http \"https://github.com/\"]\n\textraHeader = AUTHORIZATION: basic bWFkZS11cDptYWRlLXVw\n")
+	for _, tc := range []struct {
+		name     string
+		kept     gitengine.KeptRunCheckout
+		confined bool
+		want     reason.Reason
+	}{
+		{"redirect after an ordinary sandbox", redirect, false, reason.CheckoutCredential},
+		{"redirect after a confined sandbox", redirect, true, ""},
+		{"credential after a confined sandbox", credential, true, reason.CheckoutCredential},
+	} {
+		run := &domain.Run{ID: domain.RunID("run-" + strings.ReplaceAll(tc.name, " ", "-")), WorkspaceID: e.ws.ID, MemberID: e.member.ID}
+		if tc.confined {
+			if err := confiner.Record(t.Context(), run.ID, carry.Confinement{Confined: true, Sandbox: "sbx-1"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		e.git.mu.Lock()
+		if e.git.keptCheckouts == nil {
+			e.git.keptCheckouts = map[domain.RunID]gitengine.KeptRunCheckout{}
+		}
+		e.git.keptCheckouts[run.ID] = tc.kept
+		e.git.mu.Unlock()
+		if got, _, err := e.sched.viewReason(t.Context(), run, harness.Profile{}); got != tc.want || err != nil {
+			t.Errorf("%s: reason = %q, %v; want %q", tc.name, got, err, tc.want)
+		}
 	}
 }

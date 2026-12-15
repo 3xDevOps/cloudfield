@@ -1107,10 +1107,9 @@ a symlink, lies under a symlink, has a second name, or is neither a
 regular file nor a directory. A refusal for `home_links`,
 `account_dir_login`, `agent_forge_login` or `login_settings` names the
 file on a line of its own, `File: ~/<path>`, when there is one. A login
-file that cannot be read, or is larger than 1 MiB, gives `home_links`,
-and a settings file it reads that cannot be read or parsed gives
-`login_settings`; the refusal shows the error on a line of its own,
-`Detail: <error>`.
+file that cannot be read, or is larger than 1 MiB, gives `home_links`.
+A settings file that cannot be read or parsed gives `login_settings`.
+The refusal shows the error on its own line: `Detail: <error>`.
 
 It gives `install_link` when your home and the server's `scratch`
 directory are on different filesystems, or a symlink stands at or on the
@@ -1123,7 +1122,9 @@ there, tells git's own `store` or `cache` helper where to keep
 credentials, has a configuration file that is a symlink or has a second
 name, includes a file outside the checkout, one that is missing or whose
 path git cannot parse, more than 32 in all, or one larger than 4 MiB, or is
-on a session VM disk that last ran as an ordinary session.
+on a session VM disk that last ran as an ordinary session. Each start of a carried session removes the push URLs and URL rewrites
+from the `.git/config` of each checkout it keeps, so those a carried
+session wrote do not count at its next start.
 
 A session that ran as a carried session before, or whose parent session
 runs as one, never starts as an ordinary session. When it cannot run as a
