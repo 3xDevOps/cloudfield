@@ -72,7 +72,7 @@ type answerInput struct {
 	Answer   string         `json:"answer,omitempty"`
 	OptionID string         `json:"option_id,omitempty"`
 	Values   map[string]any `json:"values,omitempty"`
-	Version  int            `json:"version,omitempty" jsonschema:"the version its item lists"`
+	Version  int            `json:"version,omitempty" jsonschema:"item's version"`
 	// IdempotencyKey repeats a teammate answer safely; an agent's
 	// question takes one answer, so a repeat finds nothing pending.
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
