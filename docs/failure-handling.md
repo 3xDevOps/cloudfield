@@ -2358,8 +2358,9 @@ it again from its disk.` The timeline notes `Stopped this session's VM:
 since <time>, Cloudfield could not start a program in it.`, what is kept,
 and the last error. A message, mail or **Resume** (`cfd resume
 <session-id>`) starts the VM again from its disk, as after a failed
-restore, and the stop's reason is cleared; a question the agent asked
-before the stop and nobody has answered shows again. A subsession's parent is told
+restore, and the stop's reason is cleared. If the agent's last report
+before the stop was `needs-input` and no message has answered it since,
+the session shows that question again. A subsession's parent is told
 once, a minute after the stop, who can start it, and does not wait on it
 until it starts again.
 
@@ -2768,8 +2769,9 @@ carries `released_for: "disk"`
 Messages, mail and keys typed in its terminal do not start it again: they
 wait for **Resume** or `cfd resume <session-id>`, which builds a new
 sandbox on its branch ([A new sandbox](#a-new-sandbox)) and, once it is
-up, takes the session off **Needs you**, unless its agent asked a question
-nobody has answered: the session then shows that question again. While the release
+up, clears the `disk limit:` reason. If the agent's last report before the
+release was `needs-input` and no message has answered it since, the session
+shows that question again. While the release
 runs, `cfd attach` is refused with `...; only a person's Resume starts a
 new sandbox once that is done`, a wake, model change or Files write with
 `the session's sandbox is being removed at its disk limit; only a person's

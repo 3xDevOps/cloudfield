@@ -458,6 +458,96 @@ func TestAResumeAfterTheDiskLimitKeepsTheAgentsQuestion(t *testing.T) {
 	}
 }
 
+// A question its owner answered with a message, typed into the terminal
+// before the sandbox reached its disk limit or held while it had none, does
+// not show again once a Resume takes the session off its disk limit.
+func TestAResumeAfterTheDiskLimitDropsAnAnsweredQuestion(t *testing.T) {
+	t.Parallel()
+	for _, when := range []string{"typed before the release", "held after it"} {
+		t.Run(when, func(t *testing.T) {
+			t.Parallel()
+			e, sizes, _, _ := diskEnv(t)
+			ctx := t.Context()
+			launched, _ := e.launchReporting(t)
+			run := launched.ID
+			for _, r := range []agentstatus.Report{{State: agentstatus.Working, SessionID: "sess-1"}, {State: agentstatus.Idle, Reason: agentstatus.ReasonIdle}} {
+				if err := e.sched.ReportAgentState(ctx, run, r); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e.waitStoreStatus(t, run, domain.RunNeedsAttention)
+			const text = "Which branch should the fix go on?"
+			asked := needsInputReasonPrefix + text
+			if err := e.sched.ReportNeedsInput(ctx, run, "ask-1", text, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "the agent's question", func() bool {
+				row, err := e.db.GetRun(ctx, run)
+				return err == nil && row.Reason == asked
+			})
+			answer := func() {
+				t.Helper()
+				if _, err := e.sched.Inject(ctx, run, e.member.ID, domain.AgentPrompt{Text: "main"}, false, nil); err != nil {
+					t.Fatalf("Inject: %v", err)
+				}
+			}
+			if when == "typed before the release" {
+				answer()
+			}
+			releaseAtLimit(t, e, sizes, run)
+			if when == "held after it" {
+				answer()
+			}
+			if err := e.sched.Resume(ctx, run, e.member.ID); err != nil {
+				t.Fatalf("Resume: %v", err)
+			}
+			waitFor(t, "the session off its disk limit", func() bool {
+				row, err := e.db.GetRun(ctx, run)
+				return err == nil && !strings.HasPrefix(row.Reason, domain.DiskLimitReasonPrefix)
+			})
+			if row, err := e.db.GetRun(ctx, run); err != nil || row.Reason == asked {
+				t.Fatalf("row after Resume = %s %q, %v; want the answered question gone", row.Activity, row.Reason, err)
+			}
+		})
+	}
+}
+
+// A question its agent asked mid-turn, shown again after a Resume takes the
+// session off its disk limit, is cleared by the owner's answer: the agent's
+// next working report clears it and its next idle report does not bring it
+// back.
+func TestAQuestionShownAfterADiskLimitResumeIsClearedByTheAnswer(t *testing.T) {
+	t.Parallel()
+	e, sizes, _, _ := diskEnv(t)
+	ctx := t.Context()
+	run, _ := e.launchReporting(t)
+	report := func(r agentstatus.Report) {
+		t.Helper()
+		if err := e.sched.ReportAgentState(ctx, run.ID, r); err != nil {
+			t.Fatalf("report %s: %v", r.State, err)
+		}
+	}
+	report(agentstatus.Report{State: agentstatus.Working, SessionID: "sess-1"})
+	const text = "Which branch should the fix go on?"
+	asked := needsInputReasonPrefix + text
+	if err := e.sched.ReportNeedsInput(ctx, run.ID, "ask-1", text, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	releaseAtLimit(t, e, sizes, run.ID)
+	if err := e.sched.Resume(ctx, run.ID, e.member.ID); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	waitFor(t, "the agent's question after the Resume", func() bool {
+		row, err := e.db.GetRun(ctx, run.ID)
+		return err == nil && row.Reason == asked
+	})
+	report(agentstatus.Report{State: agentstatus.Working})
+	report(agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle})
+	if row, err := e.db.GetRun(ctx, run.ID); err != nil || row.Reason == asked {
+		t.Fatalf("row after the answer and the next turn = %s %q, %v; want the question cleared", row.Activity, row.Reason, err)
+	}
+}
+
 // A Background session, which no release leaves open with no sandbox, ends
 // at its disk limit with its work saved, and Resume reopens it as a
 // Standard session.

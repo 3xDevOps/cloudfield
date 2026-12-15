@@ -597,7 +597,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	}
 	// An Enhanced agent's restored conversation may report nothing new.
 	if strings.HasPrefix(entry.reason, domain.DiskLimitReasonPrefix) || strings.HasPrefix(entry.reason, domain.SandboxNotStartedReasonPrefix) {
-		if terr := s.transitionLocked(ctx, run.ID, run.WorkspaceID, entry.status, domain.RunNeedsAttention, entry.askedReason(), ""); terr != nil {
+		if terr := s.endServerReasonLocked(ctx, entry); terr != nil {
 			slog.Warn("scheduler: take a session with a new sandbox off the reason it had none", "run", run.ID, "error", terr)
 		}
 	}

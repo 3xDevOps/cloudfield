@@ -767,6 +767,10 @@ type supervised struct {
 	idleShown    bool
 	idleReportID string
 	idleReportAt time.Time
+	// answeredAt is when the server last took a person's message for the
+	// agent after it asked a question: a question asked before it has its
+	// answer, though the agent may not have read it yet.
+	answeredAt time.Time
 	// workersReason is the reason Aether wrote for a parent waiting on its
 	// child runs, so a hook's reason that reads the same is never rewritten.
 	workersReason string
