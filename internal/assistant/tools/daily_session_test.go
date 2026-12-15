@@ -1,0 +1,316 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+)
+
+// sessionRun is a session as run.get returns it, with fields over a plain
+// running Enhanced session of m1.
+func sessionRun(over string) string {
+	base := `"id":"run-1","title":"Fix login","member_id":"m1","account_member_id":"m1","status":"running","mode":"acp","controller_member_id":"",` +
+		`"turn_started_at":"2026-12-01T10:00:00Z","model":"opus","effort":"high","conversation_error":"agent did not restore it",` +
+		`"asleep_since":"2026-12-01T09:00:00Z","sandbox":{"state":"awake"},"wait_conditions":[{"id":"w-1","spec":"pr:acme/shop#7 merged","state":"pending"}]`
+	if over == "" {
+		return "{" + base + "}"
+	}
+	return "{" + base + "," + over + "}"
+}
+
+type launchListCaller struct{ sessionCaller }
+
+func (c *launchListCaller) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+	if method == protocol.MethodLaunchWaitingList {
+		_, _ = c.fakeCaller.Call(ctx, method, params)
+		return json.RawMessage(`{"waiting":[{"id":"run-9","workspace_id":"ws-1","harness":"claude","task":"triage the flaky test\nthen fix it","state":"waiting","created_at":"2026-12-01T08:00:00Z"}]}`), nil
+	}
+	return c.sessionCaller.Call(ctx, method, params)
+}
+
+// sessionCalls are a call of each session action on run-1.
+var sessionCalls = map[string]string{
+	protocol.MethodRunInterrupt:        `{"run_id":"run-1"}`,
+	protocol.MethodRunOptionSet:        `{"run_id":"run-1","model":"sonnet"}`,
+	protocol.MethodRunWake:             `{"run_id":"run-1"}`,
+	protocol.MethodRunRelease:          `{"run_id":"run-1"}`,
+	protocol.MethodRunWaitCancel:       `{"run_id":"run-1","wait_id":"w-1"}`,
+	protocol.MethodLaunchWaitingCancel: `{"id":"run-9"}`,
+	protocol.MethodRunConversation:     `{"run_id":"run-1","action":"retry"}`,
+	protocol.MethodRunChildrenAllow:    `{"run_id":"run-1","children":"off"}`,
+}
+
+// cardOf makes the card of a call of method with params on run, as the
+// socket's member m1, and the facts it pins.
+func cardOf(t *testing.T, run, method, params string) (protocol.DailyCard, protocol.AssistantConfirmation, []protocol.DailyFact, *protocol.Error) {
+	t.Helper()
+	s := &Server{Caller: &launchListCaller{sessionCaller{run: run}}, Member: "m1"}
+	c := protocol.AssistantConfirmation{Method: method, Params: json.RawMessage(params)}
+	card, rpcErr := sessionActions[method].card(s, t.Context(), protocol.Request{Method: method, Params: c.Params}, &c)
+	if rpcErr != nil {
+		return card, c, nil, rpcErr
+	}
+	facts, rpcErr := dailyFacts[method](s, t.Context(), c.Params)
+	return card, c, facts, rpcErr
+}
+
+func lineOf(card protocol.DailyCard, label string) string {
+	for _, l := range card.Lines {
+		if l.Label == label {
+			return l.Value
+		}
+	}
+	return ""
+}
+
+// dispatchCard serves one call of method on run through the socket with
+// both options on and returns the cards it raised and what it called.
+func dispatchCard(t *testing.T, run, method, params string) ([]protocol.AssistantConfirmation, []string, *protocol.Error) {
+	t.Helper()
+	var cards []protocol.AssistantConfirmation
+	caller := &launchListCaller{sessionCaller{run: run}}
+	s := &Server{Caller: caller, Member: "m1", Access: true, Actions: true, AdmitRead: allowReads, Confirm: func(_ context.Context, c protocol.AssistantConfirmation) error {
+		cards = append(cards, c)
+		return errors.New("declined")
+	}}
+	_, rpcErr, _ := s.dispatch(t.Context(), protocol.Request{Method: method, Params: json.RawMessage(params)})
+	return cards, caller.called(), rpcErr
+}
+
+// TestDailyControlledByOtherNoCard: an action another member's control
+// makes theirs is refused before any card, with the handler's own words.
+func TestDailyControlledByOtherNoCard(t *testing.T) {
+	controlled := sessionRun(`"controller_member_id":"m2"`)
+	standard := sessionRun(`"controller_member_id":"m2","mode":"tui"`)
+	for _, tc := range []struct{ run, method, want string }{
+		{controlled, protocol.MethodRunInterrupt, "run.interrupt: Grace controls session run-1, so the turn is theirs to interrupt; ask them, or take control in the dashboard"},
+		{controlled, protocol.MethodRunOptionSet, "run.option.set: Grace controls session run-1, so its model and effort are theirs to change; ask them, or take control in the dashboard"},
+		{controlled, protocol.MethodRunRelease, "run.release: Grace controls session run-1, so its sandbox is theirs to release; ask them, or take control in the dashboard"},
+		{standard, protocol.MethodRunConversation, "run.conversation: Grace controls session run-1, so the shell in its agent's terminal is theirs to end; ask them, or take control in the dashboard"},
+	} {
+		cards, called, rpcErr := dispatchCard(t, tc.run, tc.method, sessionCalls[tc.method])
+		if rpcErr == nil || rpcErr.Code != protocol.CodeConflict || rpcErr.Message != tc.want || len(cards) != 0 || slices.Contains(called, tc.method) {
+			t.Errorf("%s while Grace controls the session = %v, %d cards, called %v; want %q and no card", tc.method, rpcErr, len(cards), called, tc.want)
+		}
+	}
+	for _, method := range []string{protocol.MethodRunWaitCancel, protocol.MethodRunWake, protocol.MethodRunChildrenAllow} {
+		card, _, _, rpcErr := cardOf(t, controlled, method, sessionCalls[method])
+		if rpcErr != nil || lineOf(card, "Control") != "Controlled by Grace." {
+			t.Errorf("%s while Grace controls the session = %v, lines %+v; want a card naming her", method, rpcErr, card.Lines)
+		}
+	}
+	if card, _, _, rpcErr := cardOf(t, sessionRun(`"mode":"tui","controller_member_id":"m2"`), protocol.MethodRunConversation, `{"run_id":"run-1","action":"new"}`); rpcErr == nil {
+		t.Errorf("a new conversation of a Standard session Grace controls = %+v, want it refused", card)
+	}
+	if _, _, _, rpcErr := cardOf(t, sessionRun(`"controller_member_id":"m2"`), protocol.MethodRunConversation, sessionCalls[protocol.MethodRunConversation]); rpcErr != nil {
+		t.Errorf("a retry of an Enhanced session's conversation while Grace controls it = %v, want its card", rpcErr)
+	}
+}
+
+// TestDailySetModelLimitNamed: a model or effort the card cannot show
+// whole is refused naming the limit, and one of them is required.
+func TestDailySetModelLimitNamed(t *testing.T) {
+	long := strings.Repeat("m", 121)
+	for params, want := range map[string]string{
+		`{"run_id":"run-1","model":"` + long + `"}`:                 "run.option.set: model is 121 characters; the limit is 120",
+		`{"run_id":"run-1","model":"opus","effort":"` + long + `"}`: "run.option.set: effort is 121 characters; the limit is 120",
+		`{"run_id":"run-1"}`: "run.option.set: model or effort is required",
+	} {
+		cards, called, rpcErr := dispatchCard(t, sessionRun(""), protocol.MethodRunOptionSet, params)
+		if rpcErr == nil || rpcErr.Code != protocol.CodeInvalidParams || rpcErr.Message != want || len(cards) != 0 || slices.Contains(called, protocol.MethodRunOptionSet) {
+			t.Errorf("%s = %v, %d cards; want %q and no card", params, rpcErr, len(cards), want)
+		}
+	}
+	card, _, _, rpcErr := cardOf(t, sessionRun(""), protocol.MethodRunOptionSet, `{"run_id":"run-1","model":"`+long[:120]+`"}`)
+	if rpcErr != nil || lineOf(card, "Model") != "opus → "+long[:120] || lineOf(card, "Effort") != "unchanged" {
+		t.Fatalf("a model of 120 characters = %v, lines %+v; want it whole", rpcErr, card.Lines)
+	}
+}
+
+// TestDailySubsessionsOnOwnerOnly: only a session's owner turns its
+// subsessions on, since they spend the owner's accounts; turning them off
+// or to the owner's setting on a teammate's session makes a card naming
+// the owner.
+func TestDailySubsessionsOnOwnerOnly(t *testing.T) {
+	teammate := sessionRun(`"member_id":"m2","children":"off"`)
+	cards, called, rpcErr := dispatchCard(t, teammate, protocol.MethodRunChildrenAllow, `{"run_id":"run-1","children":"on"}`)
+	want := "run.children.allow: only the session's owner can allow its subsessions, since they spend the owner's accounts"
+	if rpcErr == nil || rpcErr.Code != protocol.CodeDenied || rpcErr.Message != want || len(cards) != 0 || slices.Contains(called, protocol.MethodRunChildrenAllow) {
+		t.Fatalf("subsessions on for Grace's session = %v, %d cards; want %q and no card", rpcErr, len(cards), want)
+	}
+	card, _, _, rpcErr := cardOf(t, teammate, protocol.MethodRunChildrenAllow, `{"run_id":"run-1","children":""}`)
+	if rpcErr != nil || card.Title != "Follow the owner's subsession setting" || lineOf(card, "Owner") != "Owned by Grace." || lineOf(card, "Now") != "off" {
+		t.Fatalf("Grace's session back to her setting = %v, %+v", rpcErr, card)
+	}
+	card, _, _, rpcErr = cardOf(t, sessionRun(""), protocol.MethodRunChildrenAllow, `{"run_id":"run-1","children":"on"}`)
+	if rpcErr != nil || card.Title != "Turn subsessions on" || lineOf(card, "Spend") != "Subsessions it starts spend your accounts." {
+		t.Fatalf("subsessions on for the member's own session = %v, %+v", rpcErr, card)
+	}
+}
+
+// TestSessionControlCardsTeammate: every action on another member's
+// session makes a card that names its owner.
+func TestSessionControlCardsTeammate(t *testing.T) {
+	for method, params := range sessionCalls {
+		if method == protocol.MethodLaunchWaitingCancel {
+			continue
+		}
+		card, c, _, rpcErr := cardOf(t, sessionRun(`"member_id":"m2"`), method, params)
+		if rpcErr != nil || !c.OtherMember || c.OtherOwner != "Grace" || lineOf(card, "Owner") != "Owned by Grace." {
+			t.Errorf("%s on Grace's session = %v, other %v %q, lines %+v; want a card naming her", method, rpcErr, c.OtherMember, c.OtherOwner, card.Lines)
+		}
+	}
+}
+
+// TestDailyStopTurnCardPinsItsTurn: the stop-turn card names the turn it
+// read and pins it in the call, refuses a session in no turn, and its facts
+// read another turn as a change.
+func TestDailyStopTurnCardPinsItsTurn(t *testing.T) {
+	card, c, facts, rpcErr := cardOf(t, sessionRun(""), protocol.MethodRunInterrupt, `{"run_id":"run-1","turn":"2026-11-30T00:00:00Z"}`)
+	p, _ := protocol.DecodeParams[protocol.RunInterruptParams](c.Params)
+	if rpcErr != nil || p.Turn != "2026-12-01T10:00:00Z" || lineOf(card, "Turn") != "Started 2026-12-01T10:00:00Z" {
+		t.Fatalf("stop-turn card = %v, params %s, lines %+v; want the turn it read pinned", rpcErr, c.Params, card.Lines)
+	}
+	_, _, later, _ := cardOf(t, sessionRun(`"turn_started_at":"2026-12-01T10:05:00Z"`), protocol.MethodRunInterrupt, string(c.Params))
+	if factOf(facts, "turn") == factOf(later, "turn") {
+		t.Fatalf("facts of turn A %+v and turn B %+v read the same", facts, later)
+	}
+	if _, _, _, rpcErr := cardOf(t, sessionRun(`"turn_started_at":null`), protocol.MethodRunInterrupt, `{"run_id":"run-1"}`); rpcErr == nil || rpcErr.Code != protocol.CodeInvalidState {
+		t.Fatalf("stop-turn card of a session in no turn = %v, want it refused", rpcErr)
+	}
+}
+
+// TestDailySessionFactsNameWhatChanged: each action's facts read again
+// differ when what it acts on changed while its card waited.
+func TestDailySessionFactsNameWhatChanged(t *testing.T) {
+	for _, tc := range []struct{ method, params, after, fact string }{
+		{protocol.MethodRunInterrupt, sessionCalls[protocol.MethodRunInterrupt], `"controller_member_id":"m2"`, "controller"},
+		{protocol.MethodRunOptionSet, sessionCalls[protocol.MethodRunOptionSet], `"model":"haiku"`, "model"},
+		{protocol.MethodRunWake, sessionCalls[protocol.MethodRunWake], `"asleep_since":null`, "asleep"},
+		{protocol.MethodRunRelease, sessionCalls[protocol.MethodRunRelease], `"sandbox":{"state":"none"}`, "sandbox"},
+		{protocol.MethodRunWaitCancel, sessionCalls[protocol.MethodRunWaitCancel], `"wait_conditions":[{"id":"w-1","state":"resolved"}]`, "wait"},
+		{protocol.MethodRunConversation, sessionCalls[protocol.MethodRunConversation], `"conversation_error":""`, "conversation_error"},
+		{protocol.MethodRunChildrenAllow, sessionCalls[protocol.MethodRunChildrenAllow], `"children":"on"`, "children"},
+		{protocol.MethodRunChildrenAllow, sessionCalls[protocol.MethodRunChildrenAllow], `"member_id":"m2"`, "owner"},
+	} {
+		s := func(run string) []protocol.DailyFact {
+			facts, rpcErr := dailyFacts[tc.method](&Server{Caller: &sessionCaller{run: run}, Member: "m1"}, t.Context(), json.RawMessage(tc.params))
+			if rpcErr != nil {
+				t.Fatalf("%s facts: %v", tc.method, rpcErr)
+			}
+			return facts
+		}
+		before, after := s(sessionRun("")), s(sessionRun(tc.after))
+		if factOf(before, tc.fact) == nil || *factOf(before, tc.fact) == *factOf(after, tc.fact) {
+			t.Errorf("%s: fact %s read %+v, then %+v; want it changed", tc.method, tc.fact, before, after)
+		}
+	}
+}
+
+func factOf(facts []protocol.DailyFact, name string) *string {
+	for i := range facts {
+		if facts[i].Name == name {
+			return &facts[i].Value
+		}
+	}
+	return nil
+}
+
+// TestDailyRepublishCardRows: the republish card lists each unpublished
+// branch with whether this try covers it, names a teammate owner, pins the
+// rows, and is refused for a live session or one with nothing to try.
+func TestDailyRepublishCardRows(t *testing.T) {
+	ended := sessionRun(`"member_id":"m2","status":"abandoned","publish_refusals":[` +
+		`{"branch":"fix-login","head":"0123abcd","outcome":"failed","retry":true},` +
+		`{"branch":"wip","head":"4567ef01","outcome":"checkout-kept","retry":false,"retry_reason":"it holds a stash"}]`)
+	card, _, facts, rpcErr := cardOf(t, ended, protocol.MethodRunRepublish, `{"run_id":"run-1"}`)
+	if rpcErr != nil || card.Title != "Publish branches again" || lineOf(card, "Owner") != "Owned by Grace." ||
+		lineOf(card, "Effect") != "Runs the hourly try now, for at most 5 minutes." || card.Body == nil || card.Body.Kind != protocol.DailyBodyTable {
+		t.Fatalf("republish card = %v, %+v", rpcErr, card)
+	}
+	if want := [][]string{{"Branch", "Head", "This try"}, {"fix-login", "0123abcd", "will be tried"}, {"wip", "4567ef01", "not tried: it holds a stash"}}; !slices.EqualFunc(card.Body.Rows, want, slices.Equal) {
+		t.Fatalf("republish rows = %v, want %v", card.Body.Rows, want)
+	}
+	if factOf(facts, "publish_refusals") == nil {
+		t.Fatalf("republish facts = %+v, want the rows pinned", facts)
+	}
+	for name, run := range map[string]string{
+		"a live session":        sessionRun(`"publish_refusals":[{"branch":"b","head":"h","outcome":"failed","retry":true}]`),
+		"nothing to try":        strings.Replace(ended, `"retry":true`, `"retry":false`, 1),
+		"no unpublished branch": sessionRun(`"status":"completed"`),
+	} {
+		if _, _, _, rpcErr := cardOf(t, run, protocol.MethodRunRepublish, `{"run_id":"run-1"}`); rpcErr == nil || rpcErr.Code != protocol.CodeInvalidState {
+			t.Errorf("republish card of %s = %v, want it refused", name, rpcErr)
+		}
+	}
+	before := factOf(facts, "publish_refusals")
+	again, _ := dailyFacts[protocol.MethodRunRepublish](&Server{Caller: &sessionCaller{run: strings.Replace(ended, "0123abcd", "89abcdef", 1)}, Member: "m1"}, t.Context(), json.RawMessage(`{"run_id":"run-1"}`))
+	if after := factOf(again, "publish_refusals"); after == nil || *after == *before {
+		t.Fatalf("republish facts after a new head = %+v, want them changed from %q", again, *before)
+	}
+}
+
+func init() {
+	run := func(over string) Caller { return &launchListCaller{sessionCaller{run: sessionRun(over)}} }
+	target := protocol.DailyTarget{Kind: protocol.DailyTargetRun, ID: "run-1", Label: "Fix login"}
+	who := []protocol.DailyFact{{Name: "owner", Label: "Owner", Value: "you"}, {Name: "controller", Label: "In control", Value: "nobody"}}
+	facts := func(extra ...protocol.DailyFact) []protocol.DailyFact { return append(slices.Clone(who), extra...) }
+	sleep := facts(protocol.DailyFact{Name: "status", Label: "Status", Value: "running"},
+		protocol.DailyFact{Name: "asleep", Label: "Asleep since", Value: "2026-12-01T09:00:00Z"}, protocol.DailyFact{Name: "sandbox", Label: "Sandbox", Value: "awake"})
+	id := map[string]string{"run_id": "run-1"}
+	ended := `"status":"abandoned","publish_refusals":[{"branch":"fix-login","head":"0123abcd","outcome":"failed","retry":true}]`
+	for method, tc := range map[string]dailyCase{
+		protocol.MethodRunInterrupt: {id, run(""), protocol.DailyCard{Title: "Stop the current turn", Confirm: "Stop the turn", Target: target,
+			Lines: []protocol.DailyLine{{Label: "Turn", Value: "Started 2026-12-01T10:00:00Z"}, {Label: "Effect", Value: "Its agent stops what it is doing and waits for your next message."}},
+			Facts: facts(protocol.DailyFact{Name: "turn", Label: "Current turn", Value: "2026-12-01T10:00:00Z"})}},
+		protocol.MethodRunOptionSet: {map[string]string{"run_id": "run-1", "model": "sonnet"}, run(""), protocol.DailyCard{Title: "Change model and effort", Confirm: "Change", Target: target,
+			Lines: []protocol.DailyLine{{Label: "Model", Value: "opus → sonnet"}, {Label: "Effort", Value: "unchanged"},
+				{Label: "Effect", Value: "The agent may report a value under another name; the session's page shows what it took."}},
+			Facts: facts(protocol.DailyFact{Name: "model", Label: "Model", Value: "opus"}, protocol.DailyFact{Name: "effort", Label: "Effort", Value: "high"})}},
+		protocol.MethodRunWake: {id, run(""), protocol.DailyCard{Title: "Wake session", Confirm: "Wake", Target: target,
+			Lines: []protocol.DailyLine{{Label: "Asleep", Value: "Asleep since 2026-12-01T09:00:00Z"}}, Facts: sleep}},
+		protocol.MethodRunRelease: {id, run(""), protocol.DailyCard{Title: "Free the sandbox", Confirm: "Free the sandbox", Lost: "Its running processes and terminals stop.", Target: target,
+			Lines: []protocol.DailyLine{{Label: "Freed", Value: "Freed: the sandbox, its running processes and terminals."},
+				{Label: "Kept", Value: "Kept: the session, its checkout, branch and conversation."}, {Label: "Then", Value: "Resume starts a new sandbox."}}, Facts: sleep}},
+		protocol.MethodRunWaitCancel: {map[string]string{"run_id": "run-1", "wait_id": "w-1"}, run(""), protocol.DailyCard{Title: "Cancel a wait", Confirm: "Cancel the wait", Target: target,
+			Lines: []protocol.DailyLine{{Label: "Waits for", Value: "pr:acme/shop#7 merged"}, {Label: "Effect", Value: "The session's wait returns cancelled."}},
+			Facts: facts(protocol.DailyFact{Name: "wait", Label: "Wait", Value: "pending"})}},
+		protocol.MethodLaunchWaitingCancel: {map[string]string{"id": "run-9"}, run(""), protocol.DailyCard{Title: "Cancel a waiting launch", Confirm: "Cancel the launch",
+			Target: protocol.DailyTarget{Kind: protocol.DailyTargetRun, ID: "run-9", Label: "triage the flaky test…"},
+			Lines:  []protocol.DailyLine{{Label: "Workspace", Value: "shop"}, {Label: "Agent", Value: "claude"}, {Label: "Waiting since", Value: "2026-12-01T08:00:00Z"}},
+			Body:   &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "Task", Text: "triage the flaky test\nthen fix it"},
+			Facts:  []protocol.DailyFact{{Name: "launch", Label: "Launch", Value: "waiting"}}}},
+		protocol.MethodRunConversation: {map[string]string{"run_id": "run-1", "action": "retry"}, run(""), protocol.DailyCard{Title: "Retry the conversation", Confirm: "Retry", Target: target,
+			Lines: []protocol.DailyLine{{Label: "Error", Value: "agent did not restore it"}, {Label: "Effect", Value: "Restores the conversation the session recorded."}},
+			Facts: facts(protocol.DailyFact{Name: "conversation_error", Label: "Conversation", Value: "agent did not restore it"})}},
+		protocol.MethodRunChildrenAllow: {map[string]string{"run_id": "run-1", "children": "off"}, run(""), protocol.DailyCard{Title: "Turn subsessions off", Confirm: "Turn off", Target: target,
+			Lines: []protocol.DailyLine{{Label: "Now", Value: "the owner's setting"}, {Label: "After", Value: "off"}},
+			Facts: facts(protocol.DailyFact{Name: "children", Label: "Subsessions", Value: "the owner's setting"})}},
+		protocol.MethodRunRepublish: {id, run(ended), protocol.DailyCard{Title: "Publish branches again", Confirm: "Publish again", Target: target,
+			Lines: []protocol.DailyLine{{Label: "Effect", Value: "Runs the hourly try now, for at most 5 minutes."}},
+			Body:  &protocol.DailyBody{Kind: protocol.DailyBodyTable, Label: "Branches", Rows: [][]string{{"Branch", "Head", "This try"}, {"fix-login", "0123abcd", "will be tried"}}},
+			Facts: facts(protocol.DailyFact{Name: "publish_refusals", Label: "Unpublished branches", Value: "fix-login at 0123abcd (failed, retry true)"})}},
+	} {
+		dailyCases[method] = tc
+	}
+}
+
+// TestDailySessionOffNotServed: with assistant-actions off, no session
+// action is served, and none reaches the server.
+func TestDailySessionOffNotServed(t *testing.T) {
+	methods := append(slices.Collect(maps.Keys(sessionCalls)), protocol.MethodRunRepublish)
+	for _, method := range methods {
+		caller := &launchListCaller{sessionCaller{run: sessionRun("")}}
+		s := &Server{Caller: caller, Member: "m1", Access: true, AdmitRead: allowReads, Confirm: func(context.Context, protocol.AssistantConfirmation) error { return nil }}
+		_, rpcErr, _ := s.dispatch(t.Context(), protocol.Request{Method: method, Params: json.RawMessage(`{"run_id":"run-1"}`)})
+		if rpcErr == nil || rpcErr.Code != protocol.CodeMethodNotFound || len(caller.called()) != 0 || s.Reachable(method) == nil {
+			t.Errorf("%s with assistant-actions off = %v, called %v; want method not found", method, rpcErr, caller.called())
+		}
+	}
+}
