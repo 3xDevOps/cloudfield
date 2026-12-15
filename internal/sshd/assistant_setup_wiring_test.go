@@ -19,7 +19,7 @@ import (
 func storeSetupEnv(t *testing.T, carry func(context.Context, domain.MemberID, string) (reason.Reason, string, error)) (*setupEnv, StoreSetup) {
 	t.Helper()
 	se := newSetupEnv(t, true)
-	w := StoreSetup{DB: se.e.db, Carry: carry, RulesGate: true, MemoryOn: true}
+	w := StoreSetup{DB: se.e.db, Carry: carry, MemoryOn: true}
 	se.e.srv.cfg.Setup = w
 	return se, w
 }

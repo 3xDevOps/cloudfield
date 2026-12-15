@@ -44,9 +44,6 @@ type SetupWiring interface {
 	// ordinary sessions, with a detail line; an empty reason when they are
 	// carried. It starts nothing.
 	CarryReason(ctx context.Context, m domain.MemberID, agent string) (reason.Reason, string, error)
-	// RulesLive reports whether the member's rules are checked; without it
-	// the setup asks nothing to check first.
-	RulesLive() bool
 	// RulesWritable reports whether the server accepts new rules; while
 	// rules are checked but not accepted, the setup shows them as they are.
 	RulesWritable() bool
@@ -139,8 +136,8 @@ func (s *Server) readSetup(ctx context.Context, member domain.MemberID, method s
 	if err != nil {
 		return nil, rpcError(fmt.Errorf("%s: read limits: %w", method, err))
 	}
-	out.form = setup.Build(setup.Facts{Steps: s.setupStepsOn(), Workspaces: workspaces, Caps: caps, AnswersPerDay: perDay, NoRules: !out.wiring.RulesLive(),
-		RulesReadOnly: out.wiring.RulesLive() && !out.wiring.RulesWritable()})
+	out.form = setup.Build(setup.Facts{Steps: s.setupStepsOn(), Workspaces: workspaces, Caps: caps, AnswersPerDay: perDay,
+		RulesReadOnly: !out.wiring.RulesWritable()})
 	out.form.LevelVersion = out.levelVer
 	out.form.AssistantOff = out.status != nil && !out.status.UseAssistant
 	out.form.Offer = out.offer()
@@ -215,7 +212,7 @@ func (x *setupState) prefill(ctx context.Context, member domain.MemberID) (proto
 	// Settings > Rules is not the setup's to bring back. A rule they kept
 	// as a restriction or edited there shows locked: Rules changes it.
 	x.seen = map[string]store.RuleSeen{}
-	if x.record != nil && x.wiring.RulesLive() {
+	if x.record != nil {
 		for _, key := range slices.Sorted(maps.Keys(x.record.RuleIDs)) {
 			id := x.record.RuleIDs[key]
 			r, err := x.wiring.RuleState(ctx, member, id)
@@ -377,14 +374,8 @@ func (s *Server) assistantSetupSave(ctx context.Context, member domain.MemberID,
 		if err != nil {
 			return nil, invalidParams(method + ": " + err.Error())
 		}
-		if !x.wiring.RulesLive() {
-			if len(rules) > 0 {
-				return nil, invalidParams(method + ": this server does not check Ask me first rules, so none can be saved")
-			}
-			rules = nil
-		}
 		same := sameAnswers(rules, unlocked(x.form.Prefill, x.form.Locked))
-		if !same && x.wiring.RulesLive() && !x.wiring.RulesWritable() {
+		if !same && !x.wiring.RulesWritable() {
 			return nil, invalidParams(method + ": " + errMemoryOff.Error())
 		}
 		if same {

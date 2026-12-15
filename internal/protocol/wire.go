@@ -506,7 +506,8 @@ type ServerInfoResult struct {
 	// session checkouts runs outside a view.
 	StagingGitUnconfined bool `json:"staging_git_unconfined,omitempty"`
 	// CarryAnswersNote is CarryAnswersNoRules while assistant-carry-answers
-	// is on and the server checks no Ask me first rules.
+	// is set but does not take effect: the server checks no Ask me first
+	// rules.
 	CarryAnswersNote string `json:"carry_answers_note,omitempty"`
 }
 

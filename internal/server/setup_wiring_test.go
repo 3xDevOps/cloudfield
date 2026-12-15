@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -11,16 +12,13 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// TestServerWiresSetupWithCarryAnswers: with assistant-carry-answers on,
-// the setup methods read the server's store, and ask what to check first
-// only where the Assistant checks the member's rules, server.info saying
-// so where it does not; off, they answer that the setup questions are
-// off, as before.
+// TestServerWiresSetupWithCarryAnswers: assistant-carry-answers takes
+// effect only where the Assistant checks the member's rules. There the
+// setup methods read the server's store and server.info lists the
+// feature; set where assistant-memory has never been on, the methods and
+// server.info answer as with the option off, and server.info says why.
 func TestServerWiresSetupWithCarryAnswers(t *testing.T) {
-	for _, tc := range []struct {
-		on, memory bool
-		questions  int
-	}{{on: true, memory: true, questions: 2}, {on: true, questions: 1}, {}} {
+	for _, tc := range []struct{ on, memory bool }{{on: true, memory: true}, {on: true}, {memory: true}, {}} {
 		root, err := os.MkdirTemp("", "cf-")
 		if err != nil {
 			t.Fatal(err)
@@ -35,21 +33,23 @@ func TestServerWiresSetupWithCarryAnswers(t *testing.T) {
 		if err = s.db.CreateMember(t.Context(), ada); err != nil {
 			t.Fatal(err)
 		}
+		live := tc.on && tc.memory
 		raw, perr := s.ssh.Local(ada.ID).Call(t.Context(), protocol.MethodServerInfo, nil)
 		var info protocol.ServerInfoResult
-		if want := map[bool]string{true: protocol.CarryAnswersNoRules}[tc.on && !tc.memory]; perr != nil || json.Unmarshal(raw, &info) != nil || info.CarryAnswersNote != want {
-			t.Fatalf("server.info with carried answers %v, memory %v = %s, %v; want the note %q", tc.on, tc.memory, raw, perr, want)
+		note := map[bool]string{true: protocol.CarryAnswersNoRules}[tc.on && !tc.memory]
+		if perr != nil || json.Unmarshal(raw, &info) != nil || info.CarryAnswersNote != note || slices.Contains(info.Features, protocol.FeatureCarryAnswers) != live {
+			t.Fatalf("server.info with carried answers %v, memory %v = %s, %v; want the feature %v and the note %q", tc.on, tc.memory, raw, perr, live, note)
 		}
 		raw, perr = s.ssh.Local(ada.ID).Call(t.Context(), protocol.MethodAssistantSetupGet, nil)
-		if !tc.on {
+		if !live {
 			if perr == nil || perr.Message != protocol.MethodAssistantSetupGet+": the setup questions are off on this server (assistant-carry-answers)" {
-				t.Fatalf("setup get with carried answers off = %s, %v; want the off refusal", raw, perr)
+				t.Fatalf("setup get with carried answers %v, memory %v = %s, %v; want the off refusal", tc.on, tc.memory, raw, perr)
 			}
 			continue
 		}
 		var f protocol.SetupForm
-		if perr != nil || json.Unmarshal(raw, &f) != nil || f.FormVersion == 0 || len(f.Questions) != tc.questions {
-			t.Fatalf("setup get with carried answers on, memory %v = %s, %v; want the form with %d questions", tc.memory, raw, perr, tc.questions)
+		if perr != nil || json.Unmarshal(raw, &f) != nil || f.FormVersion == 0 || len(f.Questions) != 2 {
+			t.Fatalf("setup get with carried answers and memory on = %s, %v; want the form with 2 questions", raw, perr)
 		}
 	}
 }

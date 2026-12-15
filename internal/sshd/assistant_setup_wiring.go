@@ -14,18 +14,15 @@ import (
 
 // StoreSetup is the setup methods' wiring over the server's store. Carry
 // answers CarryReason; nil reports every agent as carried, so the form
-// lists no ordinary sessions. RulesGate is whether the Assistant checks the
-// member's rules.
+// lists no ordinary sessions. It is wired only where the Assistant checks
+// the member's rules.
 type StoreSetup struct {
-	DB        *store.DB
-	Carry     func(ctx context.Context, m domain.MemberID, agent string) (reason.Reason, string, error)
-	RulesGate bool
+	DB    *store.DB
+	Carry func(ctx context.Context, m domain.MemberID, agent string) (reason.Reason, string, error)
 	// MemoryOn is whether the Assistant's memory is on, so the server
 	// accepts new rules.
 	MemoryOn bool
 }
-
-func (w StoreSetup) RulesLive() bool { return w.RulesGate }
 
 func (w StoreSetup) RulesWritable() bool { return w.MemoryOn }
 

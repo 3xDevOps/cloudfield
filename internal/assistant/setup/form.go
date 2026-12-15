@@ -105,8 +105,6 @@ type Facts struct {
 	AnswersPerDay int
 	// PreSetupLive counts the member's live sessions started before setup.
 	PreSetupLive int
-	// NoRules leaves the third question out: no rule would be checked.
-	NoRules bool
 	// RulesReadOnly shows the third question as it is: rules are checked
 	// but the server takes no new ones.
 	RulesReadOnly bool
@@ -122,9 +120,7 @@ func Build(f Facts) protocol.SetupForm {
 		Summary:     SummaryLines(f),
 		Steps:       slices.Clone(f.Steps),
 	}
-	if !f.NoRules {
-		form.Questions = append(form.Questions, askFirstQuestion(f.RulesReadOnly))
-	}
+	form.Questions = append(form.Questions, askFirstQuestion(f.RulesReadOnly))
 	if form.Steps == nil {
 		form.Steps = []int{}
 	}

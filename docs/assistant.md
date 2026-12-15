@@ -247,8 +247,9 @@ the suggestion to turn it on, is not asked.
 On a server with the option `assistant-carry-answers` on
 ([install.md](install.md#server-options)), the panel shows **How I work** in
 place of that question, the first time you open it after sign-in: how much the
-Assistant does without asking and, where it checks your
-[rules](assistant-memory.md#settings--rules), what it always asks you first.
+Assistant does without asking and what it always asks you first, checked
+against your [rules](assistant-memory.md#settings--rules). The option takes
+effect only on a server that checks rules.
 Closing it or
 **Use defaults for now** keeps **Carry it end to end**, or the most your team
 allows where it caps that everywhere; it shows once more on your next visit. An

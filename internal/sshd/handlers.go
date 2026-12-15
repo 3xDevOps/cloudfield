@@ -68,10 +68,6 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 		}
 	}
 	floor := s.minClient()
-	carryNote := ""
-	if s.cfg.CarryAnswers && s.cfg.Setup != nil && !s.cfg.Setup.RulesLive() {
-		carryNote = protocol.CarryAnswersNoRules
-	}
 	return protocol.ServerInfoResult{
 		ServerVersion:         s.cfg.release,
 		ProtocolVersion:       protocol.Version,
@@ -89,7 +85,7 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 		MinClientHotfix:       floor.Hotfix,
 		Features:              features,
 		StagingGitUnconfined:  s.cfg.StagingGitUnconfined,
-		CarryAnswersNote:      carryNote,
+		CarryAnswersNote:      s.cfg.CarryAnswersNote,
 	}, nil
 }
 

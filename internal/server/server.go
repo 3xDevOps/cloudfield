@@ -714,12 +714,14 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	sshCfg.Services.Log = cfg.Log
 	sshCfg.Services.Preferences = preferences
 	sshCfg.EdgeReviewer = cfg.EdgeReviewer
-	sshCfg.CarryAnswers = cfg.AssistantCarryAnswers
-	if cfg.AssistantCarryAnswers {
-		sshCfg.Setup = sshd.StoreSetup{DB: s.db, RulesGate: !assistantCfg.MemoryNeverOn, MemoryOn: cfg.AssistantMemory}
-		if assistantCfg.MemoryNeverOn {
-			slog.Warn("server: " + protocol.CarryAnswersNoRules)
-		}
+	// Carried answers take effect only where the Assistant checks the
+	// member's rules.
+	sshCfg.CarryAnswers = cfg.AssistantCarryAnswers && !assistantCfg.MemoryNeverOn
+	if sshCfg.CarryAnswers {
+		sshCfg.Setup = sshd.StoreSetup{DB: s.db, MemoryOn: cfg.AssistantMemory}
+	} else if cfg.AssistantCarryAnswers {
+		sshCfg.CarryAnswersNote = protocol.CarryAnswersNoRules
+		slog.Warn("server: " + protocol.CarryAnswersNoRules)
 	}
 	sshCfg.ConfigPath = cfg.ConfigPath
 	sshCfg.Services.Usage = cfg.Usage

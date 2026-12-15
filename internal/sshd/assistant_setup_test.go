@@ -37,8 +37,6 @@ type fakeSetupTx struct {
 	levelWords          []string
 	carry               map[string]carryCheck
 	carryCalls          int
-	// noRules is a server whose rules gate is not live.
-	noRules bool
 	// memoryOff is a server that checks rules but takes no new ones.
 	memoryOff bool
 	// offRules are rules turned off, by the setup or in Settings > Rules.
@@ -130,8 +128,6 @@ type carryCheck struct {
 	detail string
 	err    error
 }
-
-func (f *fakeSetupTx) RulesLive() bool { return !f.noRules }
 
 func (f *fakeSetupTx) RulesWritable() bool { return !f.memoryOff }
 
@@ -826,41 +822,6 @@ func TestSetupNamesAgentsThatAreNotCarried(t *testing.T) {
 // member's account is named with the account its sessions start on.
 func TestSetupOrdinaryLineOnAnotherMembersAccount(t *testing.T) {
 	t.Skip("needs the real CarryReason wiring of SetupWiring, which is not built yet")
-}
-
-// TestSetupWithoutRulesGateAsksNoThirdQuestion: where no rule would be
-// checked, the form asks nothing to check first, refuses answers to it,
-// and a save keeps the rules saved before.
-func TestSetupWithoutRulesGateAsksNoThirdQuestion(t *testing.T) {
-	t.Parallel()
-	se := newSetupEnv(t, true)
-	m := se.e.member.ID
-	f := se.get(t, m)
-	res, perr := se.save(se.device(m), m, saveParams(f, 0, "answered", &protocol.SetupAnswers{Level: setup.LevelCarry, Chips: []string{"ci"}}))
-	if perr != nil || res.State != protocol.SetupStateSaved {
-		t.Fatalf("save with the gate live = %+v, %v", res, perr)
-	}
-	se.fake.noRules = true
-	f = se.get(t, m)
-	if len(f.Questions) != 1 || f.Questions[0].Kind != "level" || len(f.Prefill.Chips) != 0 {
-		t.Fatalf("form without the gate = %+v, prefill %+v; want the level question alone", f.Questions, f.Prefill)
-	}
-	if _, perr = se.save(se.device(m), m, saveParams(f, res.Record.Version, "answered", &protocol.SetupAnswers{Level: setup.LevelCarry, Chips: []string{"ci"}})); perr == nil ||
-		perr.Message != "assistant.setup.save: this server does not check Ask me first rules, so none can be saved" {
-		t.Fatalf("save with a chip and no gate = %v; want refused", perr)
-	}
-	before := len(se.fake.ruleIDs)
-	res, perr = se.save(se.device(m), m, saveParams(f, res.Record.Version, "answered", &protocol.SetupAnswers{Level: setup.LevelRoutine, Chips: []string{}}))
-	if perr != nil || res.State != protocol.SetupStateSaved {
-		t.Fatalf("save of the level alone = %+v, %v", res, perr)
-	}
-	off, err := se.e.db.ListAudit(context.Background(), store.AuditQuery{Member: m, Method: "fake.rule_off", Limit: 10})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(res.Record.Chips, []string{"ci"}) || len(se.fake.ruleIDs) != before || len(off) != 0 {
-		t.Fatalf("record chips = %v, rule writes %v, rules off %d; want ci kept and no rule written or turned off", res.Record.Chips, se.fake.ruleIDs[before:], len(off))
-	}
 }
 
 // TestSetupPrefillFollowsTheRules: the form ticks a chip only while its
