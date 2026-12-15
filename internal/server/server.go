@@ -154,8 +154,9 @@ type Config struct {
 	CoordinationDisabled bool
 	// AssistantMemory is -assistant-memory: the Assistant keeps memory and
 	// rules. Off, the server behaves as before release M1.
-	AssistantMemory bool
-	AssistantTeam   bool
+	AssistantMemory        bool
+	AssistantTeam          bool
+	AssistantTeamResponder bool
 	// HarnessUpdateDisabled stops pre-launch harness updates. The zero
 	// value keeps them on, which is the shipped default.
 	HarnessUpdateDisabled bool

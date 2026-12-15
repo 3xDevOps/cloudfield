@@ -12,17 +12,22 @@ func TestTeamServeOptions(t *testing.T) {
 	if err := configSet(io.Discard, path, "assistant-team", "true"); err != nil {
 		t.Fatal(err)
 	}
+	if err := configSet(io.Discard, path, "assistant-team-responder", "true"); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
-		args []string
-		team bool
+		args            []string
+		team, responder bool
 	}{
-		{nil, true},
-		{[]string{"-assistant-team=false"}, false},
+		{nil, true, true},
+		{[]string{"-assistant-team=false"}, false, true},
+		{[]string{"-assistant-team-responder=false"}, true, false},
+		{[]string{"-assistant-team=false", "-assistant-team-responder=false"}, false, false},
 	} {
 		fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 		o := serveFlags(fs)
-		if *o.assistantTeam {
-			t.Fatal("Team must default to off")
+		if *o.assistantTeam || *o.assistantTeamResponder {
+			t.Fatal("Team and the responder must default to off")
 		}
 		if err := fs.Parse(tc.args); err != nil {
 			t.Fatal(err)
@@ -30,8 +35,8 @@ func TestTeamServeOptions(t *testing.T) {
 		if _, _, err := applyConfigFile(fs, path, false); err != nil {
 			t.Fatal(err)
 		}
-		if *o.assistantTeam != tc.team || *o.assistantMemory {
-			t.Errorf("serve %v: team=%t memory=%t", tc.args, *o.assistantTeam, *o.assistantMemory)
+		if *o.assistantTeam != tc.team || *o.assistantTeamResponder != tc.responder || *o.assistantMemory {
+			t.Errorf("serve %v: team=%t responder=%t memory=%t", tc.args, *o.assistantTeam, *o.assistantTeamResponder, *o.assistantMemory)
 		}
 	}
 }
