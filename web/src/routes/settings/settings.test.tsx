@@ -554,8 +554,11 @@ describe('settings view', () => {
     const everything: GatewayCapabilities = { ...localCaps, local: [...(localCaps.local ?? []), 'link.reset'] }
 
     const settings = { auto_approve: false, suggest_auto_approve: false, suggestion_off: false, share_view: false }
-    function connections(methods = ['*']) {
-      seed({ identityKey: 'lee', capabilities: { gateway: 'remote', methods, ws: [] } })
+    function connections(methods = ['*'], features = ['assistant-connections']) {
+      seed({
+        identityKey: 'lee', capabilities: { gateway: 'remote', methods, ws: [] },
+        info: { ...serverInfo, features: [...(serverInfo.features ?? []), ...features] },
+      })
       const send = vi.fn(async (_url: string, _init: RequestInit) => Response.json({
         tab: 'here', admin: true, connections: [{ id: 'books', generation: 1, label: 'Books', epoch: 'first', signed_in: true }],
       }))
@@ -566,6 +569,28 @@ describe('settings view', () => {
       })
       return send
     }
+
+    it.each([
+      { section: 'assistant-connections', label: 'Tools for your Assistant', eligibility: { connections_enabled: true } },
+      { section: 'saved-connection-signins', label: 'Saved sign-ins', eligibility: { connections_removable: true } },
+    ])('requires the server feature for $section on wildcard gateways', async ({ section, label, eligibility }) => {
+      const send = connections(['*'], [])
+      const client = fakeApi({ assistantSettings: vi.fn(async () => ({ ...settings, ...eligibility })) })
+      const view = render(<SettingsRoute params={{}} client={client} />)
+      await act(async () => {
+        fireEvent.change(screen.getByRole('searchbox'), { target: { value: label } })
+        fireEvent.focus(window)
+      })
+      expect(screen.queryByRole('button', { name: new RegExp('^' + label) })).toBeNull()
+      await act(async () => view.rerender(<SettingsRoute params={{ section: 'connections' }} client={client} />))
+      fireEvent.focus(window)
+      await act(async () => view.rerender(<SettingsRoute params={{ section }} client={client} />))
+      expect(screen.getByText('That setting is not available here.')).toBeDefined()
+      expect(document.getElementById(section)).toBeNull()
+      expect(client.assistantSettings).not.toHaveBeenCalled()
+      expect(client.localLinkStatus).not.toHaveBeenCalled()
+      expect(send).not.toHaveBeenCalled()
+    })
 
     it('opens the current review for each opaque settings entry from the URL', async () => {
       const send = connections()

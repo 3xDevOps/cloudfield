@@ -3,6 +3,10 @@ import { expect, type Member } from './fixtures'
 
 export async function openConnections(page: Page, member: Member, admin: boolean) {
   await page.emulateMedia({ colorScheme: 'dark' })
+  await page.route('**/api/v1/server.info', async (route) => {
+    const info = await (await route.fetch()).json()
+    await route.fulfill({ json: { ...info, features: [...(info.features ?? []), 'assistant-connections'] } })
+  })
   await page.route('**/api/v1/assistant.settings', (route) => route.fulfill({ json: {
     auto_approve: false, suggest_auto_approve: false, suggestion_off: false, share_view: false,
     use_assistant: true, connections_enabled: true,

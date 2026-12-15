@@ -37,7 +37,9 @@ import { useCapability, useIsAdmin, useIsSuperAdmin } from '@/store/hooks'
 const connectionEntries = entries.filter((e) => e.id === 'assistant-connections' || e.id === 'saved-connection-signins')
 
 function useConnectionSettings(client: Api, allowed: boolean, target?: string) {
-  const viewer = useStore((s) => allowed ? s.identityKey : null)
+  const identity = useStore((s) => allowed ? s.identityKey : null)
+  const advertised = useStore((s) => s.info?.features?.includes('assistant-connections') === true)
+  const viewer = advertised ? identity : null
   const [read, setRead] = useState<{ viewer: string; mode: Gates['connections'] }>()
   const [searched, setSearched] = useState(false)
   const navigate = useStore((s) => s.navigate)
@@ -84,7 +86,7 @@ function useConnectionSettings(client: Api, allowed: boolean, target?: string) {
     setSearched(!!query.trim() && searchSettings(query, connectionEntries).length > 0)
   }
   const pending = viewer && viewer !== read?.viewer && connectionEntries.some((e) => e.id === target)
-  return { mode, viewer, update, removed, pending, onSearch }
+  return { mode, identity, update, removed, pending, onSearch }
 }
 
 const bodies: Record<CategoryID, (client: Api, access: ReturnType<typeof useConnectionSettings>, entry?: string) => ReactNode> = {
@@ -101,7 +103,7 @@ const bodies: Record<CategoryID, (client: Api, access: ReturnType<typeof useConn
   watches: (client) => <WatchesSection client={client} />,
   memory: (client) => <MemorySection client={client} />,
   assistant: (client, access) => <>
-    <AssistantSection key={access.viewer} client={client} onSettings={access.update} />
+    <AssistantSection key={access.identity} client={client} onSettings={access.update} />
     {access.mode === 'removal' && <AssistantConnections client={client} request={connectionRequest} enabled={false} participating={false} removalOnly onEmpty={access.removed} />}
   </>,
   children: (client) => <ChildRunsSection client={client} />,
