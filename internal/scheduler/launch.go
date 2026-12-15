@@ -796,8 +796,8 @@ func (s *Scheduler) confine(ctx context.Context, run *domain.Run, ws *domain.Wor
 			if err != nil {
 				return "", "", err
 			}
-			if why, err := s.agentReason(run, member, p); why != "" || err != nil {
-				return why, "", err
+			if why, agentErr := s.agentReason(run, member, p); why != "" || agentErr != nil {
+				return why, "", agentErr
 			}
 			if s.cfg.Homes == nil {
 				return s.viewReason(run, "", p)

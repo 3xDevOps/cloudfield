@@ -36,10 +36,10 @@ func linkTree(homePath, dst string, rels []string, link linkFunc) error {
 		return fmt.Errorf("open the home: %w", err)
 	}
 	defer func() { _ = src.Close() }()
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+	if err = os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
-	if err := os.Mkdir(dst, 0o755); err != nil {
+	if err = os.Mkdir(dst, 0o755); err != nil {
 		return err
 	}
 	out, err := os.OpenFile(dst, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)

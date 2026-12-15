@@ -136,22 +136,22 @@ func (s *Scheduler) carriedInstallMounts(run domain.RunID, homePath, home string
 	var linked []int64
 	for _, e := range entries {
 		if n, ok := strings.CutPrefix(e.Name(), carriedInstallPrefix); ok {
-			if at, err := strconv.ParseInt(n, 10, 64); err == nil {
+			if at, parseErr := strconv.ParseInt(n, 10, 64); parseErr == nil {
 				linked = append(linked, at)
 			}
 		}
 	}
 	if len(linked) == 0 {
 		at := time.Now().UnixNano()
-		if err := linkTree(homePath, filepath.Join(runDir, carriedInstallPrefix+strconv.FormatInt(at, 10)), carriedInstall(profile), s.link()); err != nil {
-			return nil, fmt.Errorf("scheduler: link the agent's install into the carried session's home: %w", err)
+		if linkErr := linkTree(homePath, filepath.Join(runDir, carriedInstallPrefix+strconv.FormatInt(at, 10)), carriedInstall(profile), s.link()); linkErr != nil {
+			return nil, fmt.Errorf("scheduler: link the agent's install into the carried session's home: %w", linkErr)
 		}
 		linked = append(linked, at)
 	}
 	slices.Sort(linked)
 	for _, old := range linked[:len(linked)-1] {
-		if err := os.RemoveAll(filepath.Join(runDir, carriedInstallPrefix+strconv.FormatInt(old, 10))); err != nil {
-			return nil, fmt.Errorf("scheduler: remove an earlier link of the agent's install: %w", err)
+		if removeErr := os.RemoveAll(filepath.Join(runDir, carriedInstallPrefix+strconv.FormatInt(old, 10))); removeErr != nil {
+			return nil, fmt.Errorf("scheduler: remove an earlier link of the agent's install: %w", removeErr)
 		}
 	}
 	dir := filepath.Join(runDir, carriedInstallPrefix+strconv.FormatInt(linked[len(linked)-1], 10))

@@ -19,21 +19,6 @@ func madeUpGitHubToken() string {
 	return "ghp_" + fmt.Sprintf("%x", sha256.Sum256([]byte("made-up")))[:36]
 }
 
-func writeHome(t *testing.T, files map[string]string) string {
-	t.Helper()
-	home := t.TempDir()
-	for name, data := range files {
-		p := filepath.Join(home, name)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(data), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return home
-}
-
 func TestHomeViewEnvironment(t *testing.T) {
 	ws := &domain.Workspace{ID: "ws-carried", Origin: "https://github.com/example/project.git"}
 	workspaceEnv := func() map[string]string {

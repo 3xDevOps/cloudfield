@@ -77,14 +77,6 @@ var socketPlaces = []string{
 	".local/share/claude/made-up.sock", path.Join(claudeAdapter, "made-up.sock"), ".local/bin/made-up.sock",
 }
 
-func writeHomeFile(t *testing.T, h, rel, content string) {
-	t.Helper()
-	mkdirHome(t, h, path.Dir(rel))
-	if err := os.WriteFile(filepath.Join(h, rel), []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func mkdirHome(t *testing.T, h, rel string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Join(h, rel), 0o755); err != nil {
@@ -415,7 +407,7 @@ func TestCarriedSessionCannotReachAnotherSessionsSocket(t *testing.T) {
 	}
 	writeCarryHome(t, h)
 	for _, rel := range socketPlaces {
-		if err := os.Remove(filepath.Join(h, rel)); err != nil {
+		if err = os.Remove(filepath.Join(h, rel)); err != nil {
 			t.Fatal(err)
 		}
 	}

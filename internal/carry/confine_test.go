@@ -149,7 +149,7 @@ func TestConfinementGateWalk(t *testing.T) {
 			facts.DirLogin = func(context.Context) (bool, error) { return true, nil }
 		}, reason.AccountDirLogin},
 		{"home_links", func(_ *confineFix, _ *domain.Run, facts *carry.Facts) {
-			facts.Home = func(context.Context) (reason.Reason, error) { return reason.HomeLinks, nil }
+			facts.Home = func(context.Context) (reason.Reason, string, error) { return reason.HomeLinks, "", nil }
 		}, reason.HomeLinks},
 		{"ci_write", func(f *confineFix, _ *domain.Run, _ *carry.Facts) {
 			f.ci.modes = map[string]reason.Reason{"acme/app": reason.CIWrite}
