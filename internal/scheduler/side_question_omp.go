@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -27,12 +28,23 @@ type sideMessage struct {
 
 // A Standard terminal may hold passwords or unsent input. Use only the
 // session task, messages delivered to the agent and its published summary.
-func (s *Scheduler) sidePrompt(ctx context.Context, run *domain.Run, question string, history []SideExchange) ([]byte, error) {
+// reads is how the agent asked reads what the session wrote: where it
+// reads the line, the line stands for the conversation, the summary and
+// the earlier answers.
+func (s *Scheduler) sidePrompt(ctx context.Context, run *domain.Run, question string, history []SideExchange, reads *carry.Reads) ([]byte, error) {
+	line := reads.Line(ctx, run.ID)
+	if line != "" {
+		history = slices.Clone(history)
+		for i := range history {
+			history[i].Response = line
+		}
+	}
 	if run.Mode == domain.LaunchTUI {
 		since, _ := s.standardSideConversation(run.ID, run.HarnessSessionID)
 		var chat []sideMessage
 		if since.IsZero() {
-			chat = append(chat, sideMessage{"task", truncateRunes(run.Task, briefTextMax)})
+			task, _ := reads.Task(ctx, run.ParentRunID, run.Task)
+			chat = append(chat, sideMessage{"task", truncateRunes(task, briefTextMax)})
 		}
 		messages, _, err := s.peopleWrote(ctx, run)
 		if err != nil {
@@ -45,11 +57,14 @@ func (s *Scheduler) sidePrompt(ctx context.Context, run *domain.Run, question st
 		}
 		report, err := s.cfg.Store.LatestReportOfAnyOutcome(ctx, run.ID)
 		if err == nil && !report.CreatedAt.Before(since) {
-			chat = append(chat, sideMessage{"latest report", truncateRunes(report.Summary, briefTextMax)})
+			chat = append(chat, sideMessage{"latest report", truncateRunes(cmp.Or(line, report.Summary), briefTextMax)})
 		} else if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return nil, fmt.Errorf("read the last report: %w", err)
 		}
 		return encodeSidePrompt(chat, question, history)
+	}
+	if line != "" {
+		return encodeSidePrompt([]sideMessage{{"assistant", line}}, question, history)
 	}
 	var prompt []byte
 	err := s.withItemLog(run.ID, func(log *acphost.Log) (err error) {

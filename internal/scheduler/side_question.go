@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -41,12 +42,14 @@ type SideExchange struct {
 var errSideQuestionExited = errors.New("the agent's CLI exited before it answered")
 
 // SideQuestionRequest binds a question to the session the asker saw. Only
-// explicit consent supplies Assistant, bound to that asker's own account.
+// explicit consent supplies Assistant, bound to that asker's own account,
+// and Reads, how that Assistant reads what the session wrote.
 type SideQuestionRequest struct {
 	Mode                            domain.LaunchMode
 	Harness, Conversation, Question string
 	History                         []SideExchange
 	Assistant                       func(context.Context, []byte) (string, error)
+	Reads                           *carry.Reads
 }
 
 // AgentOverridden distinguishes a server-defined command from the built-in
@@ -85,7 +88,7 @@ func (s *Scheduler) AskSideQuestion(ctx context.Context, id domain.RunID, req Si
 		}
 	}
 	if req.Assistant != nil {
-		prompt, promptErr := s.sidePrompt(ctx, run, req.Question, req.History)
+		prompt, promptErr := s.sidePrompt(ctx, run, req.Question, req.History, req.Reads)
 		if promptErr != nil {
 			return "", promptErr
 		}
@@ -127,7 +130,7 @@ func (s *Scheduler) AskSideQuestion(ctx context.Context, id domain.RunID, req Si
 			model = cmp.Or(session.Model(), model)
 			effort = cmp.Or(session.Effort(), effort)
 		}
-		prompt, err = s.sidePrompt(ctx, run, req.Question, req.History)
+		prompt, err = s.sidePrompt(ctx, run, req.Question, req.History, nil)
 		if err != nil {
 			return "", err
 		}

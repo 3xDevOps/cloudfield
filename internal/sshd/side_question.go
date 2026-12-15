@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
@@ -118,6 +119,7 @@ func (s *Server) answerSideQuestion(sides store.SideQuestionStore, q *store.Side
 		}
 		req := scheduler.SideQuestionRequest{Mode: run.Mode, Harness: run.Harness, Conversation: q.Conversation, Question: q.Question, History: history}
 		if useAssistant {
+			req.Reads = s.cfg.Carry.Reads(carry.Viewer{Member: q.AskerMemberID})
 			req.Assistant = func(ctx context.Context, prompt []byte) (string, error) {
 				if checkErr := checkSteer(ctx, s.cfg.Store, q.AskerMemberID, q.RunID); checkErr != nil {
 					return "", checkErr
@@ -157,7 +159,9 @@ func (s *Server) publishSideQuestion(ctx context.Context, q *store.SideQuestion)
 	}
 }
 
-func (s *Server) runSideList(ctx context.Context, _ domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+// runSideList lists the session's side questions; a caller's agent reads
+// an answer or error of a carried session as Reads reads what it wrote.
+func (s *Server) runSideList(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	p, perr := decodeParams[protocol.RunIDParams](raw)
 	if perr != nil {
 		return nil, perr
@@ -170,9 +174,12 @@ func (s *Server) runSideList(ctx context.Context, _ domain.MemberID, raw json.Ra
 	if err != nil {
 		return nil, rpcError(err)
 	}
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	out := make([]protocol.SideQuestion, len(list))
 	for i, q := range list {
 		out[i] = sideQuestionWire(q)
+		out[i].Answer, _ = reads.Text(ctx, q.RunID, out[i].Answer)
+		out[i].Error, _ = reads.Text(ctx, q.RunID, out[i].Error)
 	}
 	return protocol.RunSideListResult{SideQuestions: out}, nil
 }
