@@ -98,7 +98,7 @@ func (d *DB) RequestQuestionPictures(ctx context.Context, id string, r PicturesR
 			return txErr
 		}
 		mail.WorkspaceID, mail.FromRun, mail.ToRun = q.WorkspaceID, q.RunID, q.RunID
-		if txErr = d.insertQuestionMail(ctx, tx, mail, RunMessageKindMessage); txErr != nil {
+		if txErr = insertQuestionMail(ctx, tx, mail, RunMessageKindMessage); txErr != nil {
 			return txErr
 		}
 		wrote, requested = mail, true

@@ -101,7 +101,7 @@ func OpenReadOnly(path string) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: open %s: %w", path, err)
 	}
-	return &DB{db: db, launch: &launchMark{}, scope: newCarryScope(), memory: &memorySettings{}}, nil
+	return &DB{db: db, launch: &launchMark{}, memory: &memorySettings{}}, nil
 }
 
 // Close closes the underlying database.

@@ -172,11 +172,15 @@ func (d *DB) ReserveChild(ctx context.Context, c *domain.ChildReservation) (*dom
 		c.Fallback.Disabled, order, c.IdempotencyKey, c.RequestHash, c.State, createdAt, c.AccountLogin); err != nil {
 		return nil, false, fmt.Errorf("store: reserve subsession: %w", mapConstraint(err, ErrNotFound))
 	}
-	if err = d.noteCarriedWrite(ctx, tx, c.ParentRunID); err != nil {
+	d.scope.linkChild(c.RunID, c.RootRunID, c.ParentRunID)
+	adds := d.scope.begin()
+	if err = d.stampChild(ctx, tx, adds, c.RunID, treeLink{root: c.RootRunID, parent: c.ParentRunID}); err != nil {
+		adds.end(false)
 		return nil, false, err
 	}
-	d.scope.child(c.RunID, c.RootRunID)
-	if err = tx.Commit(); err != nil {
+	err = tx.Commit()
+	adds.end(err == nil)
+	if err != nil {
 		return nil, false, fmt.Errorf("store: reserve subsession: %w", err)
 	}
 	return c, false, nil

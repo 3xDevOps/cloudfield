@@ -219,7 +219,7 @@ func (d *DB) ClaimRunSandbox(ctx context.Context, r *domain.Run) error {
 		return fmt.Errorf("store: claim a sandbox for %s: %w", r.ID, err)
 	}
 	if status.Terminal() {
-		if err = d.updateRun(ctx, tx, r); err != nil {
+		if err = updateRun(ctx, tx, r); err != nil {
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, `UPDATE run_children SET end_notified = 0,

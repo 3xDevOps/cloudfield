@@ -162,10 +162,14 @@ func (d *DB) createRun(ctx context.Context, r *domain.Run, reserved bool, also f
 	}
 	launched := *r
 	launched.ID = domain.RunID(id)
-	if err := d.markCarriedAtLaunch(ctx, tx, &launched); err != nil {
+	adds := d.scope.begin()
+	if err := d.markCarriedAtLaunch(ctx, tx, adds, &launched); err != nil {
+		adds.end(false)
 		return fmt.Errorf("store: create session: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
+	err = tx.Commit()
+	adds.end(err == nil)
+	if err != nil {
 		return fmt.Errorf("store: create session: commit: %w", err)
 	}
 	r.ID, r.CreatedAt, r.StatusChangedAt = domain.RunID(id), ts, &ts
@@ -422,7 +426,7 @@ func (d *DB) UpdateRun(ctx context.Context, r *domain.Run) error {
 			return fmt.Errorf("store: update session: %w", err)
 		}
 	}
-	if err = d.updateRun(ctx, tx, r); err != nil {
+	if err = updateRun(ctx, tx, r); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -432,7 +436,7 @@ func (d *DB) UpdateRun(ctx context.Context, r *domain.Run) error {
 }
 
 // updateRun is UpdateRun's write in tx, without the live session limit.
-func (d *DB) updateRun(ctx context.Context, tx *sql.Tx, r *domain.Run) error {
+func updateRun(ctx context.Context, tx *sql.Tx, r *domain.Run) error {
 	if err := validateRun(r, "update"); err != nil {
 		return err
 	}
@@ -475,9 +479,6 @@ func (d *DB) updateRun(ctx context.Context, tx *sql.Tx, r *domain.Run) error {
 	}
 	if err = recordTransition(ctx, tx, r.ID, r.Status, r.Reason, activity, changed, now); err != nil {
 		return fmt.Errorf("store: update session: %w", err)
-	}
-	if err = d.noteCarriedWrite(ctx, tx, r.ID); err != nil {
-		return err
 	}
 	err = tx.QueryRowContext(ctx,
 		`UPDATE runs SET workspace_id = ?, member_id = ?, account_member_id = ?, task = ?, harness = ?,
@@ -666,16 +667,12 @@ func (d *DB) SetRunAgentCost(ctx context.Context, id domain.RunID, cost float64)
 // SetRunTitle updates only the run's title, leaving all other columns
 // untouched.
 func (d *DB) SetRunTitle(ctx context.Context, id domain.RunID, title string) error {
-	return d.inTx(ctx, func(tx *sql.Tx) error {
-		err := notFoundOnZeroRows(tx.ExecContext(ctx, `UPDATE runs SET title = ? WHERE id = ?`, title, id))
-		if err != nil {
-			if !errors.Is(err, ErrNotFound) {
-				err = fmt.Errorf("store: set session title: %w", err)
-			}
-			return err
-		}
-		return d.noteCarriedWrite(ctx, tx, id)
-	})
+	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
+		`UPDATE runs SET title = ? WHERE id = ?`, title, id))
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		err = fmt.Errorf("store: set session title: %w", err)
+	}
+	return err
 }
 
 // SetRunBranch records the run's branch and who named it, leaving every
@@ -812,9 +809,6 @@ func (d *DB) updateRunStatus(ctx context.Context, id domain.RunID, status domain
 	defer func() { _ = tx.Rollback() }()
 	if err = recordTransition(ctx, tx, id, status, reason, activity, changed, changed); err != nil {
 		return RunStatusStamp{}, fmt.Errorf("store: update session status: %w", err)
-	}
-	if err = d.noteCarriedWrite(ctx, tx, id); err != nil {
-		return RunStatusStamp{}, err
 	}
 	// A write that keeps the run's standing keeps its review, so a replayed
 	// report cannot re-arm one the owner already put off or accepted. A

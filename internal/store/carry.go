@@ -21,8 +21,9 @@ type CarryStore interface {
 	// Marked reports whether run's tree is carried for run's own member.
 	Marked(ctx context.Context, run domain.RunID) (bool, error)
 	// WroteCarried returns the tree owner what run writes is carried for:
-	// the one it first wrote for while carried, else its tree's owner while
-	// its tree is carried; "" when it is not a carried session's.
+	// the one recorded when its tree was carried, when it started in a
+	// carried tree or under a confined parent, or when a sandbox of it
+	// started confined; "" when it is not a carried session's.
 	WroteCarried(ctx context.Context, run domain.RunID) (domain.MemberID, error)
 	// PersonTitle reports whether title is one a member's message gave run.
 	PersonTitle(ctx context.Context, run domain.RunID, title string) (bool, error)
@@ -198,15 +199,23 @@ func (d *DB) CarryTree(ctx context.Context, root domain.RunID) ([]domain.RunID, 
 	return out, nil
 }
 
+// RecordCarrySandbox records s; a sandbox that started confined records,
+// with it, its run's tree owner as the run's carried writer.
 func (d *DB) RecordCarrySandbox(ctx context.Context, s CarrySandbox) error {
-	if s.Confined {
-		d.scope.add(s.RunID)
-	}
-	_, err := d.db.ExecContext(ctx,
-		`INSERT INTO carry_sandboxes (run_id, sandbox, confined, reason, started_at) VALUES (?, ?, ?, ?, ?)`,
-		s.RunID, s.Sandbox, s.Confined, s.Reason, s.StartedAt.UnixNano())
+	err := d.carryTx(ctx, func(tx *sql.Tx, adds *scopeAdds) error {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO carry_sandboxes (run_id, sandbox, confined, reason, started_at) VALUES (?, ?, ?, ?, ?)`,
+			s.RunID, s.Sandbox, s.Confined, s.Reason, s.StartedAt.UnixNano()); err != nil {
+			return mapConstraint(err, ErrNotFound)
+		}
+		if !s.Confined {
+			return nil
+		}
+		adds.run(s.RunID)
+		return stamp(ctx, tx, adds, `UPDATE runs SET carried_writer = (`+treeOwner+`) WHERE id = ?1 AND carried_writer IS NULL RETURNING id`, s.RunID)
+	})
 	if err != nil {
-		return fmt.Errorf("store: record carry sandbox: %w", mapConstraint(err, ErrNotFound))
+		return fmt.Errorf("store: record carry sandbox: %w", err)
 	}
 	return nil
 }

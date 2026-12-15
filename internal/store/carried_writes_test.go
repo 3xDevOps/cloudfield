@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -9,12 +10,196 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
+// hideCarryTables renames the carry tables and runs.carried_writer, so any
+// statement that reads them fails.
+func hideCarryTables(t *testing.T, db *DB) {
+	t.Helper()
+	for _, stmt := range []string{
+		`ALTER TABLE carried_trees RENAME TO hidden_carried_trees`,
+		`ALTER TABLE carry_sandboxes RENAME TO hidden_carry_sandboxes`,
+		`ALTER TABLE runs RENAME COLUMN carried_writer TO hidden_carried_writer`,
+	} {
+		if _, err := db.db.ExecContext(context.Background(), stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// subsessionIn starts a subsession of parent in root's tree for owner.
+func subsessionIn(t *testing.T, db *DB, root domain.RunID, parent *domain.Run, owner domain.MemberID, key string) *domain.Run {
+	t.Helper()
+	ctx := context.Background()
+	c, _, err := db.ReserveChild(ctx, &domain.ChildReservation{ParentRunID: parent.ID, RootRunID: root, TreeKey: string(root),
+		WorkspaceID: parent.WorkspaceID, OwnerID: owner, AccountID: owner, Harness: "claude", Mode: domain.LaunchTUI, Purpose: key, Task: key,
+		IdempotencyKey: key, RequestHash: key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := &domain.Run{ID: c.RunID, WorkspaceID: parent.WorkspaceID, MemberID: owner, Harness: "claude", Mode: domain.LaunchTUI,
+		Status: domain.RunRunning, Task: key}
+	if err = db.CreateRunWithID(ctx, child); err != nil {
+		t.Fatal(err)
+	}
+	return child
+}
+
+func carriedWriterColumn(t *testing.T, db *DB, run domain.RunID) domain.MemberID {
+	t.Helper()
+	var owner *string
+	if err := db.db.QueryRowContext(context.Background(), `SELECT carried_writer FROM runs WHERE id = ?`, run).Scan(&owner); err != nil {
+		t.Fatal(err)
+	}
+	if owner == nil {
+		return ""
+	}
+	return domain.MemberID(*owner)
+}
+
+// TestCarryingATreeRecordsItsSessionsWriter: each way a session comes to
+// be carried records the tree owner as its carried writer at that moment,
+// so an outside agent's read of it changes with no write of its own.
+func TestCarryingATreeRecordsItsSessionsWriter(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := openTestDB(t)
+	ws := mustCreateWorkspace(t, db)
+	ada := mustCreateMember(t, db)
+	at := time.Unix(1_800_000_000, 0)
+	tree := func(key string) (root, child, ended *domain.Run) {
+		root = mustCreateRun(t, db, ws.ID, ada.ID, domain.RunRunning)
+		child = childOf(t, db, root, ada.ID, key+"-live")
+		ended = childOf(t, db, root, ada.ID, key+"-ended")
+		if _, err := db.UpdateRunStatus(ctx, ended.ID, domain.RunCompleted, "", "", nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range []*domain.Run{root, child, ended} {
+			mustWroteCarried(t, db, r.ID, "", key+": a session before its tree is carried")
+		}
+		return root, child, ended
+	}
+
+	root, child, ended := tree("adopt")
+	if _, err := db.AdoptCarriedTrees(ctx, ada.ID, []domain.RunID{root.ID}, "dev-1", at); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []*domain.Run{root, child, ended} {
+		mustWroteCarried(t, db, r.ID, ada.ID, "a session of an adopted tree")
+	}
+
+	root, child, ended = tree("carried")
+	mustSetCarried(t, db, ada.ID, root.ID, CarriedCarried, 0)
+	for _, r := range []*domain.Run{root, child, ended} {
+		mustWroteCarried(t, db, r.ID, ada.ID, "a session of a tree set to carried")
+	}
+
+	root, child, ended = tree("ask-first")
+	mustSetCarried(t, db, ada.ID, root.ID, CarriedCarried, 0)
+	if _, err := db.db.ExecContext(ctx, `UPDATE runs SET carried_writer = NULL WHERE id IN (?, ?, ?)`, root.ID, child.ID, ended.ID); err != nil {
+		t.Fatal(err)
+	}
+	mustSetCarried(t, db, ada.ID, root.ID, CarriedAskFirst, 1)
+	for _, r := range []*domain.Run{root, child, ended} {
+		mustWroteCarried(t, db, r.ID, ada.ID, "a session of a tree set to ask first")
+	}
+
+	var calls int
+	db.SetCarryLaunch(launchRule(true, nil, &calls))
+	launched := mustCreateRun(t, db, ws.ID, ada.ID, domain.RunRunning)
+	db.SetCarryLaunch(nil)
+	mustWroteCarried(t, db, launched.ID, ada.ID, "a root carried at its launch")
+
+	carried := mustCreateRun(t, db, ws.ID, ada.ID, domain.RunRunning)
+	mustSetCarried(t, db, ada.ID, carried.ID, CarriedCarried, 0)
+	mustWroteCarried(t, db, childOf(t, db, carried, ada.ID, "under-carried").ID, ada.ID, "a subsession started in a carried tree")
+	spare := &domain.Run{WorkspaceID: ws.ID, MemberID: ada.ID, Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunQueued, Spare: true}
+	if err := db.CreateRun(ctx, spare); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := db.ReserveChild(ctx, &domain.ChildReservation{RunID: spare.ID, ParentRunID: carried.ID, RootRunID: carried.ID,
+		TreeKey: string(carried.ID), WorkspaceID: ws.ID, OwnerID: ada.ID, AccountID: ada.ID, Harness: "claude", Mode: domain.LaunchTUI,
+		Purpose: "spare", Task: "spare", IdempotencyKey: "spare", RequestHash: "spare"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := carriedWriterColumn(t, db, spare.ID); got != ada.ID {
+		t.Fatalf("a spare session a subsession in a carried tree takes has carried writer %q, want %q", got, ada.ID)
+	}
+
+	plain := mustCreateRun(t, db, ws.ID, ada.ID, domain.RunRunning)
+	mid := childOf(t, db, plain, ada.ID, "confined-parent")
+	if err := db.RecordCarrySandbox(ctx, CarrySandbox{RunID: mid.ID, Sandbox: "sb-mid", Confined: true, StartedAt: at}); err != nil {
+		t.Fatal(err)
+	}
+	mustWroteCarried(t, db, mid.ID, ada.ID, "a session whose sandbox started confined")
+	mustWroteCarried(t, db, plain.ID, "", "the root of a confined subsession")
+	under := subsessionIn(t, db, plain.ID, mid, ada.ID, "under-confined")
+	mustWroteCarried(t, db, under.ID, ada.ID, "a subsession started under a confined parent")
+
+	unconfined := mustCreateRun(t, db, ws.ID, ada.ID, domain.RunRunning)
+	if err := db.RecordCarrySandbox(ctx, CarrySandbox{RunID: unconfined.ID, Sandbox: "sb-open", Reason: "a reason", StartedAt: at}); err != nil {
+		t.Fatal(err)
+	}
+	mustWroteCarried(t, db, unconfined.ID, "", "a session whose sandbox started unconfined")
+}
+
+// TestASessionThatOnlyPrintsKeepsItsCarriedWriter: a terminal session and
+// an ACP session that never set a title or reported read as carried once
+// their tree is carried, and stay so after it is taken over.
+func TestASessionThatOnlyPrintsKeepsItsCarriedWriter(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := openTestDB(t)
+	ws := mustCreateWorkspace(t, db)
+	ada, bob := mustCreateMember(t, db), mustCreateTeammate(t, db)
+	for _, mode := range []domain.LaunchMode{domain.LaunchTUI, domain.LaunchACP} {
+		r := &domain.Run{WorkspaceID: ws.ID, MemberID: ada.ID, Task: "quokka " + string(mode), Harness: "claude", Mode: mode, Status: domain.RunRunning}
+		if err := db.CreateRun(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		mustSetCarried(t, db, ada.ID, r.ID, CarriedCarried, 0)
+		mustSetCarried(t, db, ada.ID, r.ID, CarriedTakenOver, 1)
+		mustWroteCarried(t, db, r.ID, ada.ID, string(mode)+" session taken over")
+		if searchFinds(t, db, ws.ID, bob.ID, "quokka", r.ID) {
+			t.Errorf("another member's search finds the task of a %s session carried and taken over", mode)
+		}
+	}
+}
+
+// TestARolledBackCarryLeavesItsSessionsOrdinary: an adopt whose second
+// root cannot be carried writes nothing, and its first root and that
+// root's subsession then read as ordinary sessions with no carry
+// statement.
+func TestARolledBackCarryLeavesItsSessionsOrdinary(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := openTestDB(t)
+	ws := mustCreateWorkspace(t, db)
+	ada := mustCreateMember(t, db)
+	first := mustCreateRun(t, db, ws.ID, ada.ID, domain.RunRunning)
+	child := childOf(t, db, first, ada.ID, "sub")
+	ended := mustCreateRun(t, db, ws.ID, ada.ID, domain.RunCompleted)
+	_, err := db.AdoptCarriedTrees(ctx, ada.ID, []domain.RunID{first.ID, ended.ID}, "dev-1", time.Unix(1_800_000_000, 0))
+	var named *CarryAdoptError
+	if !errors.As(err, &named) || named.Run != ended.ID {
+		t.Fatalf("adopt = %v, want %s named", err, ended.ID)
+	}
+	hideCarryTables(t, db)
+	for what, id := range map[string]domain.RunID{"the first root": first.ID, "its subsession": child.ID} {
+		if marked, merr := db.Marked(ctx, id); merr != nil || marked {
+			t.Errorf("mark of %s = %v, %v; want false with no carry statement", what, marked, merr)
+		}
+		if owner, werr := db.WroteCarried(ctx, id); werr != nil || owner != "" {
+			t.Errorf("carried writer of %s = %q, %v; want none with no carry statement", what, owner, werr)
+		}
+	}
+}
+
 // TestAnOrdinaryWriteMakesNoCarryStatement: once one member carried a
 // tree and confined a sandbox, another member's session's launch,
-// subsession, status write, title write and update run no statement on
-// the carry tables, which this test renames, while a write of the carried
-// tree's root, of a subsession started in it and of the confined session
-// does. The same holds for the sessions the store reads at open.
+// subsession, status write, title write, update, mark and carried writer
+// read run no statement on the carry tables or runs.carried_writer, which
+// this test renames, while the mark and carried writer reads of the
+// carried tree's root, of a subsession started in it and of the confined
+// session do. The same holds for the sessions the store reads at open.
 func TestAnOrdinaryWriteMakesNoCarryStatement(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -35,15 +220,11 @@ func TestAnOrdinaryWriteMakesNoCarryStatement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []string{"carried_trees", "carry_sandboxes"} {
-		if _, err = db.db.ExecContext(ctx, `ALTER TABLE `+table+` RENAME TO hidden_`+table); err != nil {
-			t.Fatal(err)
-		}
-	}
+	hideCarryTables(t, db)
 	for name, scope := range map[string]*carryScope{"as written": db.scope, "as read at open": opened} {
 		d := &DB{db: db.db, launch: db.launch, scope: scope}
 		run := mustCreateRun(t, d, ws.ID, bo.ID, domain.RunRunning)
-		childOf(t, d, run, bo.ID, "ordinary-child-"+name)
+		sub := childOf(t, d, run, bo.ID, "ordinary-child-"+name)
 		if _, err = d.UpdateRunStatus(ctx, run.ID, domain.RunNeedsAttention, "blocked: a reason", "", nil, nil); err != nil {
 			t.Fatalf("%s: status write: %v", name, err)
 		}
@@ -54,9 +235,20 @@ func TestAnOrdinaryWriteMakesNoCarryStatement(t *testing.T) {
 		if err = d.UpdateRun(ctx, run); err != nil {
 			t.Fatalf("%s: update: %v", name, err)
 		}
+		for _, id := range []domain.RunID{run.ID, sub.ID} {
+			if marked, merr := d.Marked(ctx, id); merr != nil || marked {
+				t.Errorf("%s: mark of an ordinary session = %v, %v", name, marked, merr)
+			}
+			if owner, werr := d.WroteCarried(ctx, id); werr != nil || owner != "" {
+				t.Errorf("%s: carried writer of an ordinary session = %q, %v", name, owner, werr)
+			}
+		}
 		for what, id := range map[string]domain.RunID{"the carried root": root.ID, "its subsession": child.ID, "the confined session": confined.ID} {
-			if err = d.SetRunTitle(ctx, id, "a title"); err == nil || !strings.Contains(err.Error(), "no such table") {
-				t.Errorf("%s: a title write of %s = %v, want the carry statement's error", name, what, err)
+			if _, err = d.WroteCarried(ctx, id); err == nil || !strings.Contains(err.Error(), "no such column") {
+				t.Errorf("%s: the carried writer read of %s = %v, want the carry statement's error", name, what, err)
+			}
+			if _, err = d.Marked(ctx, id); err == nil || !strings.Contains(err.Error(), "no such table") {
+				t.Errorf("%s: the mark read of %s = %v, want the carry statement's error", name, what, err)
 			}
 		}
 	}

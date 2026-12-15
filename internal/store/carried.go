@@ -109,8 +109,14 @@ func (d *DB) CarriedAtLaunch(ctx context.Context, r *domain.Run) (bool, error) {
 }
 
 // markCarriedAtLaunch marks r's tree carried when r is a root its own
-// member launched for themselves and the launch rule says so.
-func (d *DB) markCarriedAtLaunch(ctx context.Context, tx *sql.Tx, r *domain.Run) error {
+// member launched for themselves and the launch rule says so, and records
+// the root as its carried writer. A subsession records its tree's owner as
+// its carried writer when its root's tree is carried for its member or
+// its parent's newest sandbox started confined.
+func (d *DB) markCarriedAtLaunch(ctx context.Context, tx *sql.Tx, adds *scopeAdds, r *domain.Run) error {
+	if link, ok := d.scope.link(r.ID); ok {
+		return d.stampChild(ctx, tx, adds, r.ID, link)
+	}
 	f := d.launchFor(r)
 	if f == nil {
 		return nil
@@ -126,43 +132,60 @@ func (d *DB) markCarriedAtLaunch(ctx context.Context, tx *sql.Tx, r *domain.Run)
 	if err != nil || !ok {
 		return err
 	}
-	d.scope.add(r.ID)
+	adds.run(r.ID)
 	t := CarriedTree{MemberID: r.MemberID, RootRunID: r.ID, WorkspaceID: r.WorkspaceID, State: CarriedCarried,
 		Source: CarrySourceLaunch, SetBy: CarrySourceLaunch, SetAt: time.Now(), GrantID: grant, GrantVersion: version, Version: 1}
 	if err = insertCarriedTree(ctx, tx, &t); err != nil {
 		return err
 	}
+	if err = stampTree(ctx, tx, adds, r.ID); err != nil {
+		return err
+	}
 	return addAudit(ctx, tx, carryAudit(&t, ""))
 }
 
-// markedRun is whether the run bound as ?1 is of a tree carried for its own
-// member (Marked).
-const markedRun = `EXISTS (
-		SELECT 1 FROM carried_trees ct JOIN visible_runs r ON r.id = ?1
+// markedIn is whether the run bound as ?1, read from table, is of a tree
+// carried for its own member (Marked).
+func markedIn(table string) string {
+	return `EXISTS (
+		SELECT 1 FROM carried_trees ct JOIN ` + table + ` r ON r.id = ?1
 		WHERE ct.root_run_id = COALESCE((SELECT root_run_id FROM run_children WHERE run_id = ?1 AND detached = 0), ?1)
 		AND ct.member_id = r.member_id AND COALESCE(NULLIF(r.home_member_id, ''), r.member_id) = r.member_id
 		AND r.adoption_needed = 0 AND ct.state IN ('carried', 'ask_first'))`
+}
 
 // Marked reports whether run's tree is carried for run's own member:
 // its root's row is carried or asks first, whether lifted or not, run is
-// that member's own and was not handed to them.
+// that member's own and was not handed to them. A run outside DB.scope
+// is not, and costs no statement.
 func (d *DB) Marked(ctx context.Context, run domain.RunID) (bool, error) {
+	if !d.scope.holds(run) {
+		return false, nil
+	}
 	var marked bool
-	if err := d.db.QueryRowContext(ctx, `SELECT `+markedRun, run).Scan(&marked); err != nil {
+	if err := d.db.QueryRowContext(ctx, `SELECT `+markedIn("visible_runs"), run).Scan(&marked); err != nil {
 		return false, fmt.Errorf("store: read the carried mark of %s: %w", run, err)
 	}
 	return marked, nil
 }
 
 // WroteCarried returns the member whose agents, with the sessions of its
-// tree, read what run writes: the tree owner it first wrote for while
-// carried, which stays whatever its tree's mark or owner becomes, else its
-// tree's owner while its tree is carried (Marked); "" when what run
-// writes is not a carried session's.
+// tree, read what run writes: the tree owner recorded as its carried
+// writer when its tree was carried, its subsession was started in a
+// carried tree or under a confined parent, or a sandbox of it started
+// confined. That record stays whatever its tree's mark or owner becomes.
+// It is "" when what run writes is not a carried session's; a run with no
+// record costs no statement.
 func (d *DB) WroteCarried(ctx context.Context, run domain.RunID) (domain.MemberID, error) {
+	return d.wroteCarried(ctx, d.db, run)
+}
+
+func (d *DB) wroteCarried(ctx context.Context, q queryRower, run domain.RunID) (domain.MemberID, error) {
+	if !d.scope.wrote(run) {
+		return "", nil
+	}
 	var owner domain.MemberID
-	if err := d.db.QueryRowContext(ctx, `SELECT COALESCE((SELECT carried_writer FROM visible_runs WHERE id = ?1),
-		CASE WHEN `+markedRun+` THEN (`+treeOwner+`) END, '')`, run).Scan(&owner); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT COALESCE((SELECT carried_writer FROM visible_runs WHERE id = ?), '')`, run).Scan(&owner); err != nil {
 		return "", fmt.Errorf("store: read whether %s writes as a carried session: %w", run, err)
 	}
 	return owner, nil
@@ -173,100 +196,228 @@ func (d *DB) WroteCarried(ctx context.Context, run domain.RunID) (domain.MemberI
 const treeOwner = `SELECT COALESCE(NULLIF(o.home_member_id, ''), o.member_id) FROM visible_runs o
 		WHERE o.id = COALESCE((SELECT root_run_id FROM run_children WHERE run_id = ?1 AND detached = 0), ?1)`
 
-// noteCarriedWrite records, as run writes, the owner of its tree when it
-// first writes as a carried session: its tree is carried (Marked) or its
-// newest sandbox started confined. Every write of text a reader reads
-// calls it in the write's own transaction; it runs no statement for a run
-// outside DB.scope.
-func (d *DB) noteCarriedWrite(ctx context.Context, q execer, run domain.RunID) error {
-	if run == "" || !d.scope.holds(run) {
+// stampTree records the owner of root's tree as the carried writer of
+// root and of every attached session of its tree, ended ones included,
+// that has none and is Marked by root's row.
+func stampTree(ctx context.Context, tx *sql.Tx, adds *scopeAdds, root domain.RunID) error {
+	return stamp(ctx, tx, adds, `UPDATE runs SET carried_writer = (`+treeOwner+`) WHERE carried_writer IS NULL
+		AND (id = ?1 OR id IN (SELECT run_id FROM run_children WHERE root_run_id = ?1 AND detached = 0))
+		AND COALESCE(NULLIF(home_member_id, ''), member_id) = member_id AND adoption_needed = 0
+		AND member_id IN (SELECT member_id FROM carried_trees WHERE root_run_id = ?1 AND state IN ('carried', 'ask_first'))
+		RETURNING id`, root)
+}
+
+// stampChild records its tree's owner as the carried writer of subsession
+// run, whose row may not exist yet, when its root's tree is carried for
+// its member or its parent's newest sandbox started confined. It runs no
+// statement when neither its root nor its parent is in DB.scope.
+func (d *DB) stampChild(ctx context.Context, tx *sql.Tx, adds *scopeAdds, run domain.RunID, link treeLink) error {
+	if !d.scope.holds(link.root) && !d.scope.holds(link.parent) {
 		return nil
 	}
-	if _, err := q.ExecContext(ctx, `UPDATE runs SET carried_writer = (`+treeOwner+`) WHERE id = ?1 AND carried_writer IS NULL AND (`+markedRun+`
-		OR COALESCE((SELECT confined FROM carry_sandboxes WHERE run_id = ?1 ORDER BY started_at DESC, rowid DESC LIMIT 1), 0) = 1)`,
-		run); err != nil {
-		return fmt.Errorf("store: record that %s writes as a carried session: %w", run, err)
+	return stamp(ctx, tx, adds, `UPDATE runs SET carried_writer = (`+treeOwner+`) WHERE id = ?1 AND carried_writer IS NULL AND (`+markedIn("runs")+`
+		OR COALESCE((SELECT confined FROM carry_sandboxes WHERE run_id = ?2 ORDER BY started_at DESC, rowid DESC LIMIT 1), 0) = 1)
+		RETURNING id`, run, link.parent)
+}
+
+// stamp runs query, an UPDATE of runs.carried_writer returning the id of
+// each run it recorded, and adds each to adds' writers.
+func stamp(ctx context.Context, tx *sql.Tx, adds *scopeAdds, query string, args ...any) error {
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("store: record the carried writer: %w", err)
+	}
+	var ids []domain.RunID
+	for rows.Next() {
+		var id domain.RunID
+		if err = rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("store: record the carried writer: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err = rows.Err(); err != nil {
+		_ = rows.Close()
+		return fmt.Errorf("store: record the carried writer: %w", err)
+	}
+	if err = rows.Close(); err != nil {
+		return fmt.Errorf("store: record the carried writer: %w", err)
+	}
+	for _, id := range ids {
+		adds.writer(id)
 	}
 	return nil
 }
 
-// carryScope is the sessions whose writes can be a carried session's: the
-// roots of trees carried on this database, with the runs a sandbox started
-// confined, and the root of each subsession. A run outside it runs no
-// carry statement as it writes (noteCarriedWrite). Entries are only added:
-// a run in it whose tree stopped being carried runs the statement, which
-// then records nothing.
+// carryScope is what this database carries, kept in memory so an
+// ordinary session costs no carry statement: runs holds the roots of trees
+// carried on it and the runs a sandbox started confined; writers holds the
+// runs with a carried writer; links holds each attached subsession's root
+// and parent. A transaction adds to runs and writers pending (scopeAdds),
+// and they count from then on; its commit keeps them and its rollback
+// drops them. Nothing else leaves: a run in it whose tree stopped being
+// carried costs a statement that then finds nothing. A nil carryScope
+// holds every run.
 type carryScope struct {
-	mu    sync.RWMutex
-	runs  map[domain.RunID]bool
-	roots map[domain.RunID]domain.RunID
+	mu      sync.RWMutex
+	runs    scopeSet
+	writers scopeSet
+	links   map[domain.RunID]treeLink
 }
 
-func (c *carryScope) add(run domain.RunID) {
-	c.mu.Lock()
-	c.runs[run] = true
-	c.mu.Unlock()
+type treeLink struct{ root, parent domain.RunID }
+
+type scopeSet struct {
+	in      map[domain.RunID]bool
+	pending map[domain.RunID]int
 }
 
-func (c *carryScope) child(run, root domain.RunID) {
-	c.mu.Lock()
-	c.roots[run] = root
-	c.mu.Unlock()
+func newScopeSet() scopeSet {
+	return scopeSet{in: map[domain.RunID]bool{}, pending: map[domain.RunID]int{}}
 }
 
-func (c *carryScope) holds(run domain.RunID) bool {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	if c.runs[run] {
-		return true
+func (s scopeSet) has(run domain.RunID) bool { return s.in[run] || s.pending[run] > 0 }
+
+func (s scopeSet) settle(run domain.RunID, committed bool) {
+	if committed {
+		s.in[run] = true
 	}
-	root, ok := c.roots[run]
-	return ok && c.runs[root]
+	if s.pending[run]--; s.pending[run] <= 0 {
+		delete(s.pending, run)
+	}
 }
 
 func newCarryScope() *carryScope {
-	return &carryScope{runs: map[domain.RunID]bool{}, roots: map[domain.RunID]domain.RunID{}}
+	return &carryScope{runs: newScopeSet(), writers: newScopeSet(), links: map[domain.RunID]treeLink{}}
+}
+
+// linkChild records that run is an attached subsession of root, started by
+// parent, before the transaction that reserves it commits.
+func (c *carryScope) linkChild(run, root, parent domain.RunID) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.links[run] = treeLink{root: root, parent: parent}
+	c.mu.Unlock()
+}
+
+func (c *carryScope) link(run domain.RunID) (treeLink, bool) {
+	if c == nil {
+		return treeLink{}, false
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	l, ok := c.links[run]
+	return l, ok
+}
+
+// holds is whether run, or the root of its tree, is in runs.
+func (c *carryScope) holds(run domain.RunID) bool {
+	if c == nil {
+		return true
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.runs.has(run) {
+		return true
+	}
+	l, ok := c.links[run]
+	return ok && c.runs.has(l.root)
+}
+
+func (c *carryScope) wrote(run domain.RunID) bool {
+	if c == nil {
+		return true
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.writers.has(run)
+}
+
+// scopeAdds is what one transaction adds to a carryScope; end settles it
+// once the transaction commits or rolls back.
+type scopeAdds struct {
+	c             *carryScope
+	runs, writers []domain.RunID
+}
+
+func (c *carryScope) begin() *scopeAdds { return &scopeAdds{c: c} }
+
+func (a *scopeAdds) run(id domain.RunID) {
+	if a.c == nil {
+		return
+	}
+	a.c.mu.Lock()
+	a.c.runs.pending[id]++
+	a.c.mu.Unlock()
+	a.runs = append(a.runs, id)
+}
+
+func (a *scopeAdds) writer(id domain.RunID) {
+	if a.c == nil {
+		return
+	}
+	a.c.mu.Lock()
+	a.c.writers.pending[id]++
+	a.c.mu.Unlock()
+	a.writers = append(a.writers, id)
+}
+
+func (a *scopeAdds) end(committed bool) {
+	if a.c == nil {
+		return
+	}
+	a.c.mu.Lock()
+	defer a.c.mu.Unlock()
+	for _, id := range a.runs {
+		a.c.runs.settle(id, committed)
+	}
+	for _, id := range a.writers {
+		a.c.writers.settle(id, committed)
+	}
+	a.runs, a.writers = nil, nil
+}
+
+// carryTx runs fn in a transaction, with what fn adds to DB.scope settled
+// by its outcome.
+func (d *DB) carryTx(ctx context.Context, fn func(tx *sql.Tx, adds *scopeAdds) error) error {
+	adds := d.scope.begin()
+	err := d.inTx(ctx, func(tx *sql.Tx) error { return fn(tx, adds) })
+	adds.end(err == nil)
+	return err
 }
 
 // readCarryScope reads the carryScope of db.
 func readCarryScope(db *sql.DB) (*carryScope, error) {
 	c := newCarryScope()
-	rows, err := db.Query(`SELECT root_run_id, '' FROM carried_trees WHERE state IN ('carried', 'ask_first')
-		UNION SELECT run_id, '' FROM carry_sandboxes WHERE confined = 1
-		UNION ALL SELECT run_id, root_run_id FROM run_children WHERE detached = 0`)
+	rows, err := db.Query(`SELECT 'run', root_run_id, '', '' FROM carried_trees WHERE state IN ('carried', 'ask_first')
+		UNION SELECT 'run', run_id, '', '' FROM carry_sandboxes WHERE confined = 1
+		UNION ALL SELECT 'writer', id, '', '' FROM runs WHERE carried_writer IS NOT NULL
+		UNION ALL SELECT 'link', run_id, root_run_id, parent_run_id FROM run_children WHERE detached = 0`)
 	if err != nil {
 		return nil, fmt.Errorf("read the sessions that can write as carried: %w", err)
 	}
 	defer rows.Close() //nolint:errcheck // read-only iteration
 	for rows.Next() {
-		var run, root domain.RunID
-		if err = rows.Scan(&run, &root); err != nil {
+		var kind string
+		var run, root, parent domain.RunID
+		if err = rows.Scan(&kind, &run, &root, &parent); err != nil {
 			return nil, fmt.Errorf("read the sessions that can write as carried: %w", err)
 		}
-		if root == "" {
-			c.runs[run] = true
-		} else {
-			c.roots[run] = root
+		switch kind {
+		case "run":
+			c.runs.in[run] = true
+		case "writer":
+			c.writers.in[run] = true
+		default:
+			c.links[run] = treeLink{root: root, parent: parent}
 		}
 	}
 	if err = rows.Err(); err != nil {
 		return nil, fmt.Errorf("read the sessions that can write as carried: %w", err)
 	}
 	return c, nil
-}
-
-// carriedWriter reports whether run writes as a carried session: its tree
-// is carried (Marked), or its newest sandbox started confined.
-func (d *DB) carriedWriter(ctx context.Context, run domain.RunID) (bool, error) {
-	marked, err := d.Marked(ctx, run)
-	if err != nil || marked {
-		return marked, err
-	}
-	sb, err := d.NewestCarrySandbox(ctx, run)
-	if errors.Is(err, ErrNotFound) {
-		return false, nil
-	}
-	return sb.Confined, err
 }
 
 // PersonTitle reports whether title is the title a member's message gives
@@ -329,7 +480,7 @@ type CarryWrite struct {
 // ErrCarryNotOwn when w.Run or its tree's root is not w.Member's own.
 func (d *DB) SetCarriedTree(ctx context.Context, w CarryWrite) (*CarriedTree, error) {
 	var out *CarriedTree
-	err := d.inTx(ctx, func(tx *sql.Tx) error {
+	err := d.carryTx(ctx, func(tx *sql.Tx, adds *scopeAdds) error {
 		var own bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM visible_runs WHERE id = ?1) AND NOT EXISTS (
 			SELECT 1 FROM visible_runs o WHERE o.id IN (?1, COALESCE((SELECT root_run_id FROM run_children WHERE run_id = ?1 AND detached = 0), ?1))
@@ -361,7 +512,7 @@ func (d *DB) SetCarriedTree(ctx context.Context, w CarryWrite) (*CarriedTree, er
 			return err
 		}
 		if w.To != CarriedTakenOver {
-			d.scope.add(root)
+			adds.run(root)
 		}
 		t := CarriedTree{MemberID: w.Member, RootRunID: root, WorkspaceID: ws, State: w.To, Source: w.Source,
 			SetBy: string(w.Member), SetDevice: w.Device, SetAt: w.At, Version: version + 1}
@@ -376,6 +527,11 @@ func (d *DB) SetCarriedTree(ctx context.Context, w CarryWrite) (*CarriedTree, er
 		if err != nil {
 			return fmt.Errorf("store: set carried tree: %w", err)
 		}
+		if w.To != CarriedTakenOver {
+			if err = stampTree(ctx, tx, adds, root); err != nil {
+				return err
+			}
+		}
 		out = &t
 		return addAudit(ctx, tx, carryAudit(&t, from))
 	})
@@ -387,7 +543,7 @@ func (d *DB) SetCarriedTree(ctx context.Context, w CarryWrite) (*CarriedTree, er
 // is named in the error and nothing is written.
 func (d *DB) AdoptCarriedTrees(ctx context.Context, member domain.MemberID, roots []domain.RunID, device string, at time.Time) ([]CarriedTree, error) {
 	var out []CarriedTree
-	err := d.inTx(ctx, func(tx *sql.Tx) error {
+	err := d.carryTx(ctx, func(tx *sql.Tx, adds *scopeAdds) error {
 		out = out[:0]
 		for _, root := range roots {
 			var ws domain.WorkspaceID
@@ -403,10 +559,13 @@ func (d *DB) AdoptCarriedTrees(ctx context.Context, member domain.MemberID, root
 			if err != nil {
 				return fmt.Errorf("store: read session %s: %w", root, err)
 			}
-			d.scope.add(root)
+			adds.run(root)
 			t := CarriedTree{MemberID: member, RootRunID: root, WorkspaceID: ws, State: CarriedCarried, Source: CarrySourceAdopt,
 				SetBy: string(member), SetDevice: device, SetAt: at, Version: 1}
 			if err = insertCarriedTree(ctx, tx, &t); err != nil {
+				return err
+			}
+			if err = stampTree(ctx, tx, adds, root); err != nil {
 				return err
 			}
 			if err = addAudit(ctx, tx, carryAudit(&t, "")); err != nil {

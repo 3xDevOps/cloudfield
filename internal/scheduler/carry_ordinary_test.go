@@ -1,6 +1,8 @@
 package scheduler
 
 import (
+	"database/sql"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -12,9 +14,12 @@ import (
 )
 
 // TestAnOrdinarySessionReadsNoCarryWithTheConfiner: with the server's
-// carry wiring, the real Confiner and a tree another member carried, an
-// ordinary session's launch, status writes and title write call no carry
-// method of the store after the Confiner's load.
+// carry wiring, the real Confiner over the store's marks and a tree
+// another member carried, an ordinary session's launch, status writes,
+// title write, Confiner.Wanted and memory refusal check call no carry
+// method of the store after the Confiner's load but the refusal check's
+// own WroteCarried, and run no statement on the carry tables or
+// runs.carried_writer, which this test renames.
 func TestAnOrdinarySessionReadsNoCarryWithTheConfiner(t *testing.T) {
 	t.Parallel()
 	var counted *carryCounted
@@ -36,7 +41,7 @@ func TestAnOrdinarySessionReadsNoCarryWithTheConfiner(t *testing.T) {
 		Source: store.CarrySourcePerson, Device: "dev-test", At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	svc := carry.NewService(counted, carry.NoMarks{}, nil)
+	svc := carry.NewService(counted, counted, nil)
 	svc.SetSessions(e.sched.CarrySessions())
 	svc.SetStarter(e.sched)
 	e.sched.SetCarryStarts(svc)
@@ -46,6 +51,21 @@ func TestAnOrdinarySessionReadsNoCarryWithTheConfiner(t *testing.T) {
 	}
 	e.sched.SetConfiner(confiner)
 	loaded := len(counted.called())
+
+	raw, oerr := sql.Open("sqlite", filepath.Join(filepath.Dir(e.cfg.StateDir), "aether.db"))
+	if oerr != nil {
+		t.Fatal(oerr)
+	}
+	defer func() { _ = raw.Close() }()
+	for _, stmt := range []string{
+		`ALTER TABLE carried_trees RENAME TO hidden_carried_trees`,
+		`ALTER TABLE carry_sandboxes RENAME TO hidden_carry_sandboxes`,
+		`ALTER TABLE runs RENAME COLUMN carried_writer TO hidden_carried_writer`,
+	} {
+		if _, xerr := raw.ExecContext(ctx, stmt); xerr != nil {
+			t.Fatal(xerr)
+		}
+	}
 
 	run, _ := e.launchFake(t, "fix it")
 	waitFor(t, "the session running", func() bool {
@@ -58,7 +78,13 @@ func TestAnOrdinarySessionReadsNoCarryWithTheConfiner(t *testing.T) {
 		row, err := e.db.GetRun(ctx, run.ID)
 		return err == nil && row.Title == "an agent's title"
 	})
-	if calls := counted.called()[loaded:]; len(calls) != 0 {
-		t.Fatalf("an ordinary session called the store for %v, want no carry method", slices.Compact(calls))
+	if wanted, werr := confiner.Wanted(ctx, run); werr != nil || wanted {
+		t.Fatalf("Confiner.Wanted of an ordinary session = %v, %v; want false with no carry statement", wanted, werr)
+	}
+	if refused, rerr := svc.RefuseMemory(ctx, run.ID, "memory.add"); rerr != nil || refused != "" {
+		t.Fatalf("memory refusal of an ordinary session = %q, %v; want none with no carry statement", refused, rerr)
+	}
+	if calls := counted.called()[loaded:]; !slices.Equal(calls, []string{"WroteCarried"}) {
+		t.Fatalf("an ordinary session called the store for %v, want only the refusal check's WroteCarried", slices.Compact(calls))
 	}
 }

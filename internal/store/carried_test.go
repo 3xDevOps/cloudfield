@@ -451,7 +451,7 @@ func TestWhatACarriedSessionWroteStaysItsTreesAfterItsMarkChanges(t *testing.T) 
 	mustSetCarried(t, db, ada.ID, root.ID, CarriedTakenOver, 1)
 	mustMarked(t, db, root.ID, false, "a root taken over")
 	mustWroteCarried(t, db, root.ID, ada.ID, "a root that wrote while carried, taken over")
-	mustWroteCarried(t, db, before.ID, "", "a root that wrote only before it was carried, taken over")
+	mustWroteCarried(t, db, before.ID, ada.ID, "a root whose title was set before it was carried, taken over")
 	if err := db.TransferRun(ctx, child.ID, bob.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -463,7 +463,7 @@ func TestWhatACarriedSessionWroteStaysItsTreesAfterItsMarkChanges(t *testing.T) 
 	}{
 		{"the title a carried session set", "narwhal", root.ID, false},
 		{"the task a carried session gave its detached subsession", "pangolin", child.ID, false},
-		{"a title written before the tree was carried", "wombat", before.ID, true},
+		{"a title written before the tree was carried", "wombat", before.ID, false},
 	} {
 		if got := searchFinds(t, db, ws.ID, bob.ID, c.word, c.run); got != c.bobFinds {
 			t.Errorf("another member's search finds %s = %v, want %v", c.what, got, c.bobFinds)

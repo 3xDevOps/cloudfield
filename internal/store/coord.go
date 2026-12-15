@@ -323,9 +323,6 @@ func (d *DB) AppendRunMessageCreated(ctx context.Context, m *RunMessage, maxUnac
 	if err != nil {
 		return false, fmt.Errorf("store: append session message: %w", mapConstraint(err, ErrNotFound))
 	}
-	if err = d.noteCarriedWrite(ctx, tx, m.FromRun); err != nil {
-		return false, err
-	}
 	inserted, err := res.RowsAffected()
 	if err != nil {
 		return false, fmt.Errorf("store: append session message: %w", err)
@@ -829,9 +826,6 @@ func (d *DB) ReserveCoordReport(ctx context.Context, report *CoordReport) (bool,
 		report.Body, report.RunID)
 	if err != nil {
 		return false, fmt.Errorf("store: reserve coord report: %w", mapConstraint(err, ErrNotFound))
-	}
-	if err = d.noteCarriedWrite(ctx, tx, report.RunID); err != nil {
-		return false, err
 	}
 	inserted, err := res.RowsAffected()
 	if err != nil {
