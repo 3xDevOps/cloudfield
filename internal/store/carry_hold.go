@@ -137,6 +137,29 @@ func (d *DB) CarryHoldOwed(ctx context.Context, member domain.MemberID, needKey 
 	return owed, nil
 }
 
+// OwedCarryHoldRuns lists the sessions of the needs released since since
+// whose push is not yet recorded.
+func (d *DB) OwedCarryHoldRuns(ctx context.Context, since time.Time) ([]domain.RunID, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT DISTINCT run_id FROM carry_holds
+		WHERE state = 'released' AND pushed_at IS NULL AND released_at >= ?`, since.UnixNano())
+	if err != nil {
+		return nil, fmt.Errorf("store: list sessions owed a held push: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []domain.RunID
+	for rows.Next() {
+		var run domain.RunID
+		if err = rows.Scan(&run); err != nil {
+			return nil, fmt.Errorf("store: read a session owed a held push: %w", err)
+		}
+		out = append(out, run)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: read the sessions owed a held push: %w", err)
+	}
+	return out, nil
+}
+
 // DueCarryHolds returns up to limit holding rows whose until is not after
 // now, the earliest first.
 func (d *DB) DueCarryHolds(ctx context.Context, now time.Time, limit int) ([]*CarryHold, error) {

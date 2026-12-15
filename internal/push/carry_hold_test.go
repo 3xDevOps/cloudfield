@@ -49,6 +49,8 @@ func (f *fakeHolds) Owed(_ context.Context, _ domain.MemberID, key string) (bool
 	return f.owed[key], nil
 }
 
+func (f *fakeHolds) OwedRuns(context.Context) ([]domain.RunID, error) { return nil, nil }
+
 func (f *fakeHolds) set(key string, until time.Time) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

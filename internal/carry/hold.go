@@ -31,6 +31,9 @@ const (
 const (
 	claimWithin = 5 * time.Minute
 	capWithin   = 15 * time.Minute
+	// owedWithin is how long after its release a need not yet pushed is
+	// read again at a start.
+	owedWithin = 24 * time.Hour
 )
 
 // HoldStore is what a hold reads and writes.
@@ -42,6 +45,7 @@ type HoldStore interface {
 	ReleaseCarryHolds(ctx context.Context, r store.CarryHoldRelease) ([]*store.CarryHold, error)
 	MarkCarryHoldPushed(ctx context.Context, member domain.MemberID, needKey string, at time.Time) error
 	CarryHoldOwed(ctx context.Context, member domain.MemberID, needKey string) (bool, error)
+	OwedCarryHoldRuns(ctx context.Context, since time.Time) ([]domain.RunID, error)
 	DueCarryHolds(ctx context.Context, now time.Time, limit int) ([]*store.CarryHold, error)
 }
 
@@ -238,6 +242,12 @@ func (h *Holder) WakePrompted(ctx context.Context, member domain.MemberID, needK
 // Pushed records that the push path announced member's need.
 func (h *Holder) Pushed(ctx context.Context, member domain.MemberID, needKey string, at time.Time) error {
 	return h.Store.MarkCarryHoldPushed(ctx, member, needKey, at)
+}
+
+// OwedRuns lists the sessions of the needs released within owedWithin
+// that are not yet pushed.
+func (h *Holder) OwedRuns(ctx context.Context) ([]domain.RunID, error) {
+	return h.Store.OwedCarryHoldRuns(ctx, h.now().Add(-owedWithin))
 }
 
 // Owed reports whether member's need was released and is not yet pushed.

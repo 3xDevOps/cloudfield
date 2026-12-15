@@ -16,6 +16,8 @@ type Holds interface {
 	Hold(ctx context.Context, member domain.MemberID, run *domain.Run, need HeldNeed) (time.Time, error)
 	Pushed(ctx context.Context, member domain.MemberID, needKey string, at time.Time) error
 	Owed(ctx context.Context, member domain.MemberID, needKey string) (bool, error)
+	// OwedRuns lists the sessions of needs released and not yet pushed.
+	OwedRuns(ctx context.Context) ([]domain.RunID, error)
 }
 
 // HeldNeed is a need Holds decides on.
@@ -33,6 +35,26 @@ func (s *Service) Recheck(run domain.RunID) {
 	ctx, closed := s.loop, s.closed
 	s.mu.Unlock()
 	if ctx != nil && !closed {
+		s.changed(ctx, run)
+	}
+}
+
+// recheckOwed has every session owed a held push read again, once the
+// scheduler recovered the runs a restart found.
+func (s *Service) recheckOwed(ctx context.Context) {
+	if s.recovered != nil {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.recovered:
+		}
+	}
+	runs, err := s.holds.OwedRuns(ctx)
+	if err != nil {
+		slog.Warn("push: list the sessions owed a held push; each is pushed at its next change", "error", err)
+		return
+	}
+	for _, run := range runs {
 		s.changed(ctx, run)
 	}
 }

@@ -291,6 +291,9 @@ func (s *Service) Start(ctx context.Context) error {
 	restored := s.restoreCards(ctx)
 	s.wg.Go(func() { s.consume(loopCtx, sub) })
 	s.wg.Go(func() { s.digests(loopCtx) })
+	if s.holds != nil {
+		s.wg.Go(func() { s.recheckOwed(loopCtx) })
+	}
 	s.wg.Go(func() {
 		for _, member := range restored {
 			s.cardsChanged(loopCtx, member)

@@ -238,6 +238,9 @@ func (b *brokenHolds) MarkCarryHoldPushed(context.Context, domain.MemberID, stri
 func (b *brokenHolds) CarryHoldOwed(context.Context, domain.MemberID, string) (bool, error) {
 	return false, b.fail()
 }
+func (b *brokenHolds) OwedCarryHoldRuns(context.Context, time.Time) ([]domain.RunID, error) {
+	return nil, b.fail()
+}
 func (b *brokenHolds) DueCarryHolds(context.Context, time.Time, int) ([]*store.CarryHold, error) {
 	return nil, b.fail()
 }
@@ -344,7 +347,7 @@ func TestGateWalkHeldPush(t *testing.T) {
 		}
 	})
 
-	t.Run("a restart releases the hold and pushes it once", func(t *testing.T) {
+	t.Run("a restart releases the hold and pushes it once, with no other event", func(t *testing.T) {
 		w := newHeldWalk(t, open)
 		w.ask()
 		w.notPushed()
@@ -352,7 +355,6 @@ func TestGateWalkHeldPush(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.start()
-		w.publish()
 		w.pushed()
 		w.released(carry.ReleaseRestart)
 		w.publish()
