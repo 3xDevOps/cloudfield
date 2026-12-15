@@ -256,7 +256,7 @@ import type {
 } from '@/lib/run-repository-types'
 import type { AssistantAccount, AssistantRule, AssistantSettings, AssistantSettingsParams, AssistantStartParams, AssistantStatus, ViewContext } from '@/lib/assistant-types'
 import { memoryMethods } from '@/lib/api-memory'
-import type { MemberRuleAddParams, MemberRuleEditParams, MemberRuleRead, MemberRuleReadParams, MemberRuleResult, MemberRulesList, MemberRulesListParams, MemberRuleStateParams, MemberRuleUndoResult } from '@/lib/member-rule-types'
+import type { MemberRuleAddParams, MemberRuleEditParams, MemberRuleRead, MemberRuleReadParams, MemberRuleResult, MemberRulesList, MemberRulesListParams, MemberRuleStateParams, MemberRuleUndoResult, RuleRequest } from '@/lib/member-rule-types'
 import type { KnowledgeItemResult, KnowledgeListResult, KnowledgeShowResult, KnowledgeState, KnowledgeSupersedeParams, KnowledgeWriteParams } from '@/lib/knowledge-types'
 import type { SessionHistory, SessionItem, SessionLease } from '@/lib/session-types'
 
@@ -866,6 +866,7 @@ export const api = {
   assistantMemoryRuleRemove: (id: string) => call<MemberRuleResult>('assistant.memory.rules.remove', { id }),
   assistantMemoryRuleLiftHold: (id: string) => call<MemberRuleResult>('assistant.memory.rules.lift_hold', { id }),
   assistantMemoryRuleDismiss: (requestID: string) => call<unknown>('assistant.memory.rules.dismiss', { request_id: requestID }),
+  assistantMemoryRuleRequest: (requestID: string) => call<RuleRequest>('assistant.memory.rules.request', { request_id: requestID }),
 
   assistantItem: (seq: number) => call<{ item: SessionItem }>('assistant.item', { seq }).then((r) => r.item),
   assistantReset: () => call<AssistantStatus>('assistant.reset', {}),

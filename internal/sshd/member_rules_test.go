@@ -82,6 +82,11 @@ func (f *fakeRules) SavedPresentRule(context.Context, domain.MemberID, string) (
 	return store.PresentRequest{}, store.ErrNotFound
 }
 
+func (f *fakeRules) PresentRequest(_ context.Context, member domain.MemberID, id string) (store.PresentRequest, error) {
+	f.record("request "+string(member)+" "+id, store.RuleActor{})
+	return store.PresentRequest{}, store.ErrNotFound
+}
+
 func (f *fakeRules) DismissPresentRule(_ context.Context, member domain.MemberID, id string) (store.PresentRequest, error) {
 	f.record("dismiss "+string(member)+" "+id, store.RuleActor{})
 	return store.PresentRequest{ID: id, MemberID: member, Kind: "rule", State: "dismissed", WorkspaceID: "ws-shop"}, nil
@@ -127,6 +132,7 @@ var ruleMethodParams = map[string]string{
 	protocol.MethodMemberRulesLiftHold: `{"id":"rul-1"}`,
 	protocol.MethodMemberRulesRemove:   `{"id":"rul-1"}`,
 	protocol.MethodMemberRulesDismiss:  `{"request_id":"prs-1"}`,
+	protocol.MethodMemberRulesRequest:  `{"request_id":"prs-1"}`,
 }
 
 func newRulesEnv(t *testing.T) (*testEnv, *fakeRules) {

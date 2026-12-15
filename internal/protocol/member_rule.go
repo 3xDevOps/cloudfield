@@ -78,6 +78,7 @@ const (
 	MethodMemberRulesLiftHold = "assistant.memory.rules.lift_hold"
 	MethodMemberRulesRemove   = "assistant.memory.rules.remove"
 	MethodMemberRulesDismiss  = "assistant.memory.rules.dismiss"
+	MethodMemberRulesRequest  = "assistant.memory.rules.request"
 )
 
 // MemberRule is one of the member's rules as the Rules page shows it. A
@@ -210,6 +211,25 @@ type RulesDismissParams struct {
 type RulesDismissResult struct {
 	RequestID string `json:"request_id"`
 	State     string `json:"state"`
+}
+
+// RulesRequestParams reads a rule request the Assistant raised for the
+// caller.
+type RulesRequestParams struct {
+	RequestID string `json:"request_id"`
+}
+
+// RulesRequestResult is a rule request as its chip shows it. Only a request
+// waiting for Save rule has words, reason, sentence and the payload hash
+// Save rule sends back; a cleared one has none.
+type RulesRequestResult struct {
+	RequestID   string `json:"request_id"`
+	State       string `json:"state"`
+	Words       string `json:"words,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+	Sentence    string `json:"sentence,omitempty"`
+	Enforcement string `json:"enforcement,omitempty"`
+	PayloadHash string `json:"payload_hash,omitempty"`
 }
 
 // RulesEditParams replaces a rule's words, reason, end or scope. A null

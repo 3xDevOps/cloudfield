@@ -1,10 +1,11 @@
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { Undo2 } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import { api, ApiError, codeNotFound } from '@/lib/api'
 import { message } from '@/lib/format'
-import type { MemberRule } from '@/lib/member-rule-types'
+import type { MemberRule, RuleRequest } from '@/lib/member-rule-types'
 import type { SessionScreen } from '@/lib/session-types'
 
 const readFrom: Record<string, string> = { own: 'your sessions', team: 'a teammate', outside: 'outside your team' }
@@ -33,6 +34,19 @@ export function RuleChip({ screen }: { screen: SessionScreen }) {
   const [error, setError] = useState('')
   // The server no longer holds the request: saying the rule again is the way forward.
   const [gone, setGone] = useState(false)
+  // A waiting chip names its request only; its words are read from the server.
+  const waiting = screen.state === 'parked'
+  const [request, setRequest] = useState<RuleRequest | null>(null)
+  const [readError, setReadError] = useState('')
+  useEffect(() => {
+    if (!waiting || !requestID) return
+    let live = true
+    api.assistantMemoryRuleRequest(requestID).then(
+      (r) => { if (live) setRequest(r) },
+      (err: unknown) => { if (live) setReadError(message(err)) },
+    )
+    return () => { live = false }
+  }, [waiting, requestID])
   const act = (call: () => Promise<Local>) => {
     setBusy(true)
     setError('')
@@ -41,7 +55,8 @@ export function RuleChip({ screen }: { screen: SessionScreen }) {
       if (err instanceof ApiError && err.code === codeNotFound) setGone(true)
     }).finally(() => setBusy(false))
   }
-  const failure = error && <p role="alert" className="rounded-control bg-state-failed-soft px-2 py-1 font-code text-ui-sm break-words whitespace-pre-wrap text-text">{error}</p>
+  const alert = (text: string) => <p role="alert" className="rounded-control bg-state-failed-soft px-2 py-1 font-code text-ui-sm break-words whitespace-pre-wrap text-text">{text}</p>
+  const failure = error && alert(error)
 
   if (local?.kind === 'dismissed' || screen.state === 'closed' || screen.state === 'dismissed') return null
   if (local?.kind === 'undone' || screen.state === 'withdrawn') {
@@ -53,13 +68,15 @@ export function RuleChip({ screen }: { screen: SessionScreen }) {
   const words = local?.kind === 'saved' ? local.rule.words : screen.rule?.words ?? ''
   const quote = words && <q className="break-words">{words}</q>
 
-  if (screen.state === 'parked' && !local) {
-    const enforcement = screen.rule?.enforcement
-    const sentence = enforcement === 'enforced' ? screen.rule?.sentence : undefined
+  if (waiting && !local) {
+    if (request && request.state !== 'parked') return null
+    const enforcement = request?.enforcement
+    const sentence = enforcement === 'enforced' ? request?.sentence : undefined
     return (
       <Chip state="parked">
         <p className="font-medium">{parkedLine(screen)}</p>
-        {quote}
+        {request?.words ? <q className="break-words">{request.words}</q> : !readError && <Skeleton className="h-4 w-48" />}
+        {readError && alert(readError)}
         {(enforcement === 'enforced' || enforcement === 'judged') && (
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <Badge tone={enforcement === 'enforced' ? 'done' : 'neutral'}>{enforcement === 'enforced' ? 'Enforced' : 'Judged'}</Badge>
@@ -69,9 +86,9 @@ export function RuleChip({ screen }: { screen: SessionScreen }) {
         {sentence && <p className="text-ui-sm break-words text-muted"><RuleSentence text={sentence} /></p>}
         {failure}
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" disabled={busy || gone} onClick={() => act(async () => ({
+          <Button size="sm" disabled={busy || gone || !request?.payload_hash} onClick={() => act(async () => ({
             kind: 'saved',
-            rule: (await api.assistantMemoryRuleAdd({ request_id: requestID, payload_hash: screen.rule?.payload_hash ?? '' })).rule,
+            rule: (await api.assistantMemoryRuleAdd({ request_id: requestID, payload_hash: request?.payload_hash ?? '' })).rule,
           }))}>
             Save rule
           </Button>

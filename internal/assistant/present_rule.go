@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -68,7 +67,7 @@ func (s *Service) SaveRuleRequest(ctx context.Context, member domain.MemberID, p
 	if m.rules.n >= maxSavesPerTurn {
 		return refused(fmt.Sprintf("one message saves at most %d rules; ask the member which to keep", maxSavesPerTurn)), nil
 	}
-	shown, err := ruleShape(body)
+	shown, err := memberrule.ShapeOf(body)
 	if err != nil {
 		return refused(err.Error()), nil
 	}
@@ -81,23 +80,23 @@ func (s *Service) SaveRuleRequest(ctx context.Context, member domain.MemberID, p
 	if err != nil {
 		return protocol.PresentRuleResult{}, err
 	}
-	return protocol.PresentRuleResult{State: protocol.PresentParked, Enforcement: shown.enforcement, Sentence: sentence, Reason: parkedBy}, nil
+	return protocol.PresentRuleResult{State: protocol.PresentParked, Enforcement: shown.Enforcement, Sentence: sentence, Reason: parkedBy}, nil
 }
 
 // writeSentence is shown's sentence with the names the member's saved
 // rules show.
-func (s *Service) writeSentence(ctx context.Context, member domain.MemberID, shown ruleShown) (string, error) {
-	if shown.predicate == nil {
+func (s *Service) writeSentence(ctx context.Context, member domain.MemberID, shown memberrule.Shown) (string, error) {
+	if shown.Predicate == nil {
 		return "", nil
 	}
 	var names memberrule.Names
 	if s.cfg.Rules != nil {
 		var err error
-		if names, err = memberrule.NamesFor(ctx, s.cfg.Rules, member, shown.scope); err != nil {
+		if names, err = memberrule.NamesFor(ctx, s.cfg.Rules, member, shown.Scope); err != nil {
 			return "", err
 		}
 	}
-	return memberrule.Sentence(shown.predicate, shown.scope, names), nil
+	return memberrule.Sentence(shown.Predicate, shown.Scope, names), nil
 }
 
 // parkedBy is why a valid rule request waits for Save rule: a temporary
@@ -120,47 +119,6 @@ func (s *Service) parkedBy(ctx context.Context, member domain.MemberID) (string,
 		}
 	}
 	return protocol.ParkedByLevel, nil
-}
-
-// ruleShown is what the chip's sentence is written from: the predicate,
-// or for a judged rule its nearest enforced rule, and the scope.
-type ruleShown struct {
-	enforcement string
-	predicate   *protocol.MemberRulePredicate
-	scope       memberrule.Scope
-}
-
-// ruleShape validates body's predicate or nearest, scope and end.
-func ruleShape(body protocol.PresentRuleBody) (ruleShown, error) {
-	if body.Predicate != nil && body.Nearest != nil {
-		return ruleShown{}, &memberrule.FieldError{Field: "nearest", Reason: "is only offered when predicate is absent"}
-	}
-	if body.Scope.SessionTree != "" && body.Scope.Workspace == "" {
-		return ruleShown{}, &memberrule.FieldError{Field: "scope.session_tree", Reason: "needs scope.workspace"}
-	}
-	untilAt, untilEvent, err := memberrule.ParseUntil(body.Until, time.Now().UTC())
-	if err != nil {
-		return ruleShown{}, err
-	}
-	scope := memberrule.Scope{Workspace: body.Scope.Workspace, WorkID: body.Scope.SessionTree, UntilAt: untilAt, UntilEvent: untilEvent}
-	p, field := body.Predicate, "predicate"
-	if p == nil {
-		p, field = body.Nearest, "nearest"
-	}
-	if p == nil {
-		return ruleShown{enforcement: protocol.MemberRuleJudged}, nil
-	}
-	if err = memberrule.Validate(*p); err != nil {
-		var fe *memberrule.FieldError
-		if errors.As(err, &fe) {
-			return ruleShown{}, &memberrule.FieldError{Field: field + "." + fe.Field, Reason: fe.Reason}
-		}
-		return ruleShown{}, err
-	}
-	if body.Predicate == nil {
-		return ruleShown{enforcement: protocol.MemberRuleJudged, predicate: p, scope: scope}, nil
-	}
-	return ruleShown{enforcement: memberrule.Enforcement(p), predicate: p, scope: scope}, nil
 }
 
 func errText(err error) string {

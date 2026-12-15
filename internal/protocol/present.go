@@ -118,16 +118,15 @@ type Screen struct {
 	Memory      *ScreenMemory `json:"memory,omitempty"`
 }
 
-// ScreenRule is what the rule chip shows: the person's words and the
-// server's sentence. A parked request's chip also carries the context level
-// that parked it and the payload hash Save rule sends back, so the person
-// saves exactly what they read.
+// ScreenRule is what the rule chip shows: a saved rule's words and the
+// server's sentence. A parked request's chip carries only the context
+// level that parked it and why; its words, reason and sentence are read
+// with MethodMemberRulesRequest.
 type ScreenRule struct {
-	Words       string `json:"words"`
+	Words       string `json:"words,omitempty"`
 	Sentence    string `json:"sentence,omitempty"`
 	Enforcement string `json:"enforcement,omitempty"`
 	Level       string `json:"level,omitempty"`
-	PayloadHash string `json:"payload_hash,omitempty"`
 	// ParkedBy is why a parked request waits for Save rule: ParkedByLevel
 	// (Level says what the conversation read), ParkedByTemporary or
 	// ParkedByMemoryOff.

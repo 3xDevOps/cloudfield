@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/assistant"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/preference"
+	"github.com/3xDevOps/cloudfield/internal/present"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -77,6 +78,94 @@ func requireNoWords(t *testing.T, db *store.DB, member domain.MemberID, id, stat
 	}
 }
 
+// presentWaitingRule has the member's Assistant raise a rule request that
+// waits for Save rule, through the present service, the Assistant's rule
+// check and its conversation log.
+func presentWaitingRule(t *testing.T, e *testEnv, db *store.DB, member domain.MemberID) store.PresentRequest {
+	t.Helper()
+	svc := e.srv.cfg.Services.Assistant.(*assistant.Service)
+	ps := present.Service{Store: db, Rules: svc, Memory: true,
+		Record: func(ctx context.Context, m domain.MemberID, sc protocol.Screen) (int64, error) {
+			return 0, svc.RecordScreens(ctx, m, []protocol.Screen{sc})
+		}}
+	params, err := json.Marshal(map[string]any{"v": 1, "kind": "rule", "key": waitingWords, "subject": map[string]string{"workspace": string(e.ws.ID)},
+		"reason": waitingReason, "body": map[string]any{"words": waitingWords, "scope": map[string]string{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, perr := ps.Present(t.Context(), present.Call{Member: member, Caller: e.srv.AssistantLocal(member),
+		Origin: protocol.AssistantOrigin{Door: protocol.AssistantDoorDashboard},
+		Prompt: acphost.UserMessage{Turn: 1, MessageID: "msg-1", Text: "please " + waitingWords}, HavePrompt: true}, params)
+	if perr != nil || res.State != protocol.PresentParked {
+		t.Fatalf("present = %+v, %v; want it waiting", res, perr)
+	}
+	req, err := db.PresentRequest(t.Context(), member, res.RequestID)
+	if err != nil || req.Reason != waitingReason {
+		t.Fatalf("stored request = %+v, %v", req, err)
+	}
+	return req
+}
+
+// requireChipsWithoutWords fails unless the member's conversation holds
+// the request's chips in states and none holds the words or the reason,
+// as history, item and the log's replay read it and as its file stores it.
+func requireChipsWithoutWords(t *testing.T, e *testEnv, dir string, member domain.MemberID, id string, states ...string) {
+	t.Helper()
+	svc := e.srv.cfg.Services.Assistant.(*assistant.Service)
+	clean := func(where string, b []byte) {
+		t.Helper()
+		if bytes.Contains(b, []byte(waitingWords)) || bytes.Contains(b, []byte(waitingReason)) {
+			t.Fatalf("%s holds the words or the reason: %s", where, b)
+		}
+	}
+	page, err := svc.History(member, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, it := range page.Items {
+		if it.Screen == nil || it.Screen.RequestID != id {
+			continue
+		}
+		got = append(got, it.Screen.State)
+		raw, _ := json.Marshal(it)
+		clean("assistant.history", raw)
+		one, ierr := svc.Item(member, it.Seq)
+		if ierr != nil {
+			t.Fatal(ierr)
+		}
+		raw, _ = json.Marshal(one)
+		clean("assistant.item", raw)
+	}
+	if strings.Join(got, ",") != strings.Join(states, ",") {
+		t.Fatalf("chips = %v; want %v", got, states)
+	}
+	log, err := acphost.OpenLogReadOnly(filepath.Join(dir, string(member), "items.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = log.Close() }()
+	replay, err := log.Replay(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range replay.Items {
+		if it.Screen != nil && it.Screen.RequestID == id {
+			raw, _ := json.Marshal(it)
+			clean("replay", raw)
+		}
+	}
+	file, err := os.ReadFile(filepath.Join(dir, string(member), "items.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range bytes.Split(file, []byte("\n")) {
+		if bytes.Contains(line, []byte(`"request_id":"`+id+`"`)) {
+			clean("items.jsonl", line)
+		}
+	}
+}
+
 // requireWALWithout fails when the store's write-ahead log holds the words
 // or the reason. The test env keeps the store as aether.db in another
 // directory of this test's own temporary parent.
@@ -115,7 +204,7 @@ func TestDismissedRuleRequestKeepsNoWords(t *testing.T) {
 	e, db, dir := ruleRequestEnv(t)
 	_, a := addMember(t, e, "member-a", domain.RoleCollaborator, false)
 	_, b := addMember(t, e, "member-b", domain.RoleCollaborator, false)
-	req := addWaitingRuleRequest(t, e, db, a.ID, waitingWords)
+	req := presentWaitingRule(t, e, db, a.ID)
 	params := protocol.RulesDismissParams{RequestID: req.ID}
 	notFound := protocol.MethodMemberRulesDismiss + ": request " + req.ID + " not found"
 
@@ -129,9 +218,31 @@ func TestDismissedRuleRequestKeepsNoWords(t *testing.T) {
 		t.Fatalf("request after refused dismissals = %+v, %v; want it still waiting", got, err)
 	}
 
+	read := protocol.RulesRequestParams{RequestID: req.ID}
+	var shown protocol.RulesRequestResult
+	if perr := memoryCaller(t, e, a.ID, "")(protocol.MethodMemberRulesRequest, read, &shown); perr != nil ||
+		shown.State != protocol.PresentParked || shown.Words != waitingWords || shown.Reason != waitingReason ||
+		shown.PayloadHash != req.PayloadHash || shown.Enforcement != protocol.MemberRuleJudged {
+		t.Fatalf("read while waiting = %+v, %v", shown, perr)
+	}
+	readNotFound := protocol.MethodMemberRulesRequest + ": request " + req.ID + " not found"
+	if perr := memoryCaller(t, e, b.ID, "dev-b")(protocol.MethodMemberRulesRequest, read, nil); perr == nil || perr.Code != protocol.CodeNotFound || perr.Message != readNotFound {
+		t.Fatalf("member-b's read = %v; want %q", perr, readNotFound)
+	}
+	unknown := protocol.MethodMemberRulesRequest + ": request prs-unknown not found"
+	if perr := memoryCaller(t, e, a.ID, "dev-a")(protocol.MethodMemberRulesRequest, protocol.RulesRequestParams{RequestID: "prs-unknown"}, nil); perr == nil ||
+		perr.Code != protocol.CodeNotFound || perr.Message != unknown {
+		t.Fatalf("read of an unknown id = %v; want %q", perr, unknown)
+	}
+
 	var res protocol.RulesDismissResult
 	if perr := memoryCaller(t, e, a.ID, "dev-a")(protocol.MethodMemberRulesDismiss, params, &res); perr != nil {
 		t.Fatal(perr)
+	}
+	shown = protocol.RulesRequestResult{}
+	if perr := memoryCaller(t, e, a.ID, "dev-a")(protocol.MethodMemberRulesRequest, read, &shown); perr != nil ||
+		shown != (protocol.RulesRequestResult{RequestID: req.ID, State: protocol.PresentDismissed}) {
+		t.Fatalf("read after dismiss = %+v, %v; want the state and no words", shown, perr)
 	}
 	if res.RequestID != req.ID || res.State != protocol.PresentDismissed {
 		t.Fatalf("dismiss = %+v", res)
@@ -142,24 +253,7 @@ func TestDismissedRuleRequestKeepsNoWords(t *testing.T) {
 	if perr := memoryCaller(t, e, a.ID, "dev-a")(protocol.MethodMemberRulesDismiss, params, &res); perr != nil || res.State != protocol.PresentDismissed {
 		t.Fatalf("a second dismiss = %+v, %v; want it dismissed again", res, perr)
 	}
-	items := conversationItems(t, dir, a.ID)
-	if len(items) != 2 {
-		t.Fatalf("conversation = %+v; want a dismissed chip from each dismiss", items)
-	}
-	for _, it := range items {
-		if it.Kind != acphost.KindScreen || it.Screen.RequestID != req.ID || it.Screen.State != protocol.PresentDismissed {
-			t.Fatalf("item = %+v; want the request's dismissed chip", it)
-		}
-	}
-	for _, it := range items {
-		raw, err := json.Marshal(it)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(string(raw), waitingWords) || strings.Contains(string(raw), waitingReason) {
-			t.Fatalf("conversation item holds the words or reason: %s", raw)
-		}
-	}
+	requireChipsWithoutWords(t, e, dir, a.ID, req.ID, protocol.PresentParked, protocol.PresentDismissed, protocol.PresentDismissed)
 	if rules, err := db.ListMemberRules(t.Context(), a.ID, store.RuleList{View: "all"}); err != nil || len(rules) != 0 {
 		t.Fatalf("rules after dismiss = %+v, %v; want none", rules, err)
 	}
@@ -235,7 +329,7 @@ func TestForgetClearsUnsavedRuleRequests(t *testing.T) {
 	e, db, dir := ruleRequestEnv(t)
 	_, a := addMember(t, e, "member-a", domain.RoleCollaborator, false)
 	_, b := addMember(t, e, "member-b", domain.RoleCollaborator, false)
-	req := addWaitingRuleRequest(t, e, db, a.ID, "k1")
+	req := presentWaitingRule(t, e, db, a.ID)
 	other := addWaitingRuleRequest(t, e, db, b.ID, "k1")
 	saved := addWaitingRuleRequest(t, e, db, a.ID, "k2")
 	rule, _, err := db.AddMemberRuleFromRequest(t.Context(), store.RuleWrite{Member: a.ID, Words: waitingWords, Source: "message", SourceRef: saved.ID,
@@ -251,10 +345,12 @@ func TestForgetClearsUnsavedRuleRequests(t *testing.T) {
 		t.Fatal(perr)
 	}
 	requireNoWords(t, db, a.ID, req.ID, protocol.PresentClosed)
-	items := conversationItems(t, dir, a.ID)
-	if len(items) != 1 || items[0].Kind != acphost.KindScreen || items[0].Screen.RequestID != req.ID ||
-		items[0].Screen.State != protocol.PresentClosed || items[0].Screen.Rule != nil {
-		t.Fatalf("conversation = %+v; want only the waiting request's chip closed", items)
+	requireChipsWithoutWords(t, e, dir, a.ID, req.ID, protocol.PresentParked, protocol.PresentClosed)
+	requireWALWithout(t, dir)
+	for _, it := range conversationItems(t, dir, a.ID) {
+		if it.Screen != nil && it.Screen.RequestID == saved.ID {
+			t.Fatalf("the saved request's chip was replaced: %+v", it)
+		}
 	}
 	if got, err := db.PresentRequest(t.Context(), a.ID, saved.ID); err != nil || got.State != protocol.PresentShown || !strings.Contains(got.Body, rule.ID) {
 		t.Fatalf("saved request = %+v, %v; want it shown, naming its rule", got, err)

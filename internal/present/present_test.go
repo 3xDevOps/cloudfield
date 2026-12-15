@@ -292,8 +292,8 @@ func TestRuleRequestReasonKeptOnlyOnceAccepted(t *testing.T) {
 	if row, err = f.db.PresentRequest(ctx, f.a, parked.RequestID); err != nil || row.Reason != "You asked to be asked first." {
 		t.Fatalf("stored %+v, %v; want the reason", row, err)
 	}
-	if chip := f.screens[len(f.screens)-1]; chip.Reason != "You asked to be asked first." {
-		t.Fatalf("parked chip = %+v; want the reason", chip)
+	if chip := f.screens[len(f.screens)-1]; chip.Reason != "" {
+		t.Fatalf("parked chip = %+v; want the reason kept on the request only", chip)
 	}
 	if len(held) != 2 || held[0] != "" || held[1] != "" {
 		t.Fatalf("reasons held while deciding = %q, want none", held)
@@ -449,9 +449,11 @@ func TestRuleEnvelopeCallsRulesFunction(t *testing.T) {
 		t.Fatalf("stored %+v, %v", row, err)
 	}
 	s := f.screens[0]
-	if s.Kind != "rule" || s.State != protocol.PresentParked || s.Rule == nil || s.Rule.Words != "ask me about database migrations first" ||
-		s.Rule.PayloadHash != row.PayloadHash || s.Rule.Level != "outside" || s.Rule.Sentence == "" {
+	if s.Kind != "rule" || s.State != protocol.PresentParked || s.Rule == nil || s.Rule.Level != "outside" {
 		t.Fatalf("screen %+v %+v", s, s.Rule)
+	}
+	if raw, _ := json.Marshal(s); strings.Contains(string(raw), "migrations") || strings.Contains(string(raw), "You asked") {
+		t.Fatalf("the waiting chip holds the words, sentence or reason: %s", raw)
 	}
 
 	f.saver.result = protocol.PresentRuleResult{State: protocol.PresentRefused, Reason: "Rules come only from your own message in the Cloudfield app."}
@@ -501,7 +503,7 @@ func TestPresentShownKeepsNoWords(t *testing.T) {
 	if again, _ := f.svc.Present(ctx, f.call(f.a), f.params("k1", "ask me about database migrations first")); again.Rule == nil || again.Rule.RuleID != "rul-1" {
 		t.Fatalf("replay = %+v", again)
 	}
-	if s := f.screens[0]; s.RuleID != "rul-1" || s.Rule.PayloadHash != "" {
+	if s := f.screens[0]; s.RuleID != "rul-1" || s.Rule.Words == "" {
 		t.Fatalf("screen %+v %+v", s, s.Rule)
 	}
 }
