@@ -330,7 +330,7 @@ func TestAnEndDockerDidNotAnswerSaysSoWithoutTheSocketPath(t *testing.T) {
 		entry := e.sched.runs[run.ID]
 		return entry != nil && entry.end != nil && entry.end.RemoveError != "" && entry.endDone == nil
 	})
-	if got := e.sched.Sandbox(run.ID); got.Error != endDockerUnreachable {
+	if got := e.sched.Sandbox(run.ID); got.Error != endDockerUnreachable || !strings.HasSuffix(got.Error, "sudo systemctl status docker.") {
 		t.Fatalf("sandbox error while the end waits = %q, want %q", got.Error, endDockerUnreachable)
 	}
 }

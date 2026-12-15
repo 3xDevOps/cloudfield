@@ -2603,7 +2603,7 @@ while the release waits after a failed boot or sandbox removal,
 `release failed  <error>` and `tries again  from <time>`. When Docker did
 not answer, `<error>` is `the server could not reach Docker (the server log
 has the full error); the server's operator can check Docker with: sudo
-systemctl status docker`. A **Resume** (`run.resume`) or `run.wake` meanwhile is
+systemctl status docker.` A **Resume** (`run.resume`) or `run.wake` meanwhile is
 answered at once with the session, still `releasing`, and `cfd resume`
 prints `its sandbox is being released, and a new one starts once that is
 done; a message sent now is delivered once it is up`. A message meanwhile

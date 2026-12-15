@@ -579,7 +579,7 @@ func (s *Scheduler) noBoot(ctx context.Context, entry *supervised, err error) {
 	s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, fmt.Sprintf(noBootNote, text))
 }
 
-const endDockerUnreachable = "the server could not reach Docker (the server log has the full error); the server's operator can check Docker with: sudo systemctl status docker"
+const endDockerUnreachable = "the server could not reach Docker (the server log has the full error); the server's operator can check Docker with: sudo systemctl status docker."
 
 func (s *Scheduler) retryEnd(entry *supervised, err error) {
 	public := publicRunStatusReason(err.Error())
