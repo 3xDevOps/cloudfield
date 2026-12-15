@@ -3626,6 +3626,51 @@ ALTER TABLE workspaces ADD COLUMN branch_prefix TEXT;
 	`
 ALTER TABLE runs ADD COLUMN last_used_at INTEGER;
 `,
+	// v166: where the text an Assistant context holds came from
+	// (store/context_level.go). A context is a conversation at one
+	// generation or one wake turn; level and read_level only drop (5
+	// person, 4 server, 3 own, 2 team, 1 outside), and read_level drops
+	// only for tool results and agent tool calls. trees are the own trees
+	// read, kept while level is own. A drop is the first input that brought
+	// a level down to a value. A tree mark is another member's control of,
+	// or words into, a session tree; it is never removed.
+	`
+CREATE TABLE assistant_contexts (
+	id TEXT PRIMARY KEY,
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	kind TEXT NOT NULL CHECK (kind IN ('conversation', 'wake')),
+	generation INTEGER,
+	wake_id TEXT,
+	level INTEGER NOT NULL CHECK (level BETWEEN 1 AND 5),
+	read_level INTEGER NOT NULL CHECK (read_level BETWEEN 1 AND 5),
+	trees TEXT NOT NULL DEFAULT '[]',
+	several INTEGER NOT NULL DEFAULT 0 CHECK (several IN (0, 1)),
+	created_at INTEGER NOT NULL,
+	ended_at INTEGER,
+	CHECK ((kind = 'conversation') = (generation IS NOT NULL)),
+	CHECK ((kind = 'wake') = (wake_id IS NOT NULL)),
+	CHECK (level = 3 OR (trees = '[]' AND several = 0)),
+	UNIQUE (member_id, generation),
+	UNIQUE (wake_id)
+);
+CREATE INDEX idx_assistant_contexts_open ON assistant_contexts(member_id) WHERE ended_at IS NULL;
+CREATE TABLE assistant_context_drops (
+	context_id TEXT NOT NULL REFERENCES assistant_contexts(id) ON DELETE CASCADE,
+	kind TEXT NOT NULL CHECK (kind IN ('level', 'read')),
+	level INTEGER NOT NULL CHECK (level BETWEEN 1 AND 4),
+	method TEXT NOT NULL,
+	ref TEXT NOT NULL,
+	at INTEGER NOT NULL,
+	PRIMARY KEY (context_id, kind, level)
+);
+CREATE TABLE context_tree_marks (
+	root_run_id TEXT NOT NULL,
+	kind TEXT NOT NULL CHECK (kind IN ('control', 'message')),
+	member_id TEXT NOT NULL,
+	at INTEGER NOT NULL,
+	PRIMARY KEY (root_run_id, kind, member_id)
+);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
