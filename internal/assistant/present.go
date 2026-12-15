@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
@@ -45,6 +46,18 @@ func (c presentCaller) Call(ctx context.Context, method string, params json.RawM
 		return nil, &protocol.Error{Code: protocol.CodeInternal, Message: method + ": " + err.Error()}
 	}
 	return raw, nil
+}
+
+// RecordScreens appends each screen to the member's conversation in order;
+// a screen with a request id replaces the chip an earlier one drew.
+func (s *Service) RecordScreens(ctx context.Context, member domain.MemberID, screens []protocol.Screen) error {
+	m := s.member(member)
+	for _, sc := range screens {
+		if _, err := s.recordScreen(ctx, m, sc); err != nil {
+			return fmt.Errorf("assistant: record screen for request %s: %w", sc.RequestID, err)
+		}
+	}
+	return nil
 }
 
 // recordScreen puts a screen item in the member's conversation, as note

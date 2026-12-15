@@ -36,6 +36,35 @@ func TestScreenMemoryItem(t *testing.T) {
 	}
 }
 
+func TestRuleChipReplacedByLaterItem(t *testing.T) {
+	t.Parallel()
+	svc, _ := newNoticeService(t)
+	parked := protocol.Screen{RequestID: "prs-1", Kind: protocol.ScreenRuleKind, State: protocol.PresentParked, WorkspaceID: "ws1",
+		Rule: &protocol.ScreenRule{Words: "ask me about database migrations first", PayloadHash: "hash-1"}}
+	if _, err := svc.recordScreen(t.Context(), svc.member("m1"), parked); err != nil {
+		t.Fatal(err)
+	}
+	closed := protocol.Screen{RequestID: "prs-1", Kind: protocol.ScreenRuleKind, State: protocol.PresentClosed, WorkspaceID: "ws1"}
+	if err := svc.RecordScreens(t.Context(), "m1", []protocol.Screen{closed}); err != nil {
+		t.Fatal(err)
+	}
+	log, err := acphost.OpenLogReadOnly(svc.logPath("m1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = log.Close() }()
+	items, err := log.ReadAfter(0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 2 || items[1].Kind != acphost.KindScreen || items[1].Seq <= items[0].Seq {
+		t.Fatalf("log = %+v, want the parked item then its replacement", items)
+	}
+	if got := items[1].Screen; got.RequestID != "prs-1" || got.State != protocol.PresentClosed || got.Rule != nil {
+		t.Fatalf("replacement = %+v", got)
+	}
+}
+
 func TestPresentRefusedWhileMemoryOff(t *testing.T) {
 	t.Parallel()
 	svc, _ := newNoticeService(t)

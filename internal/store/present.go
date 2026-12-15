@@ -161,6 +161,29 @@ func SavePresentRuleTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, 
 	return requireRow(res, "save present rule request")
 }
 
+// PresentRuleRequestsNaming is every rule request of the member whose saved
+// body names ruleID.
+func (d *DB) PresentRuleRequestsNaming(ctx context.Context, member domain.MemberID, ruleID string) ([]PresentRequest, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT `+presentRequestColumns+` FROM present_requests
+		WHERE member_id = ? AND kind = 'rule' AND state = 'shown' AND json_extract(body, '$.rule_id') = ? ORDER BY created_at, id`, member, ruleID)
+	if err != nil {
+		return nil, fmt.Errorf("store: present rule requests: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []PresentRequest
+	for rows.Next() {
+		r, serr := scanPresentRequest(rows)
+		if serr != nil {
+			return nil, fmt.Errorf("store: present rule requests: %w", serr)
+		}
+		out = append(out, r)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: present rule requests: %w", err)
+	}
+	return out, nil
+}
+
 // ClosePresentRulesTx closes every rule request of the member whose body
 // names one of ruleIDs and clears its reason, body and payload hash, so no
 // copy of a forgotten rule's words stays. It returns the requests closed.

@@ -70,6 +70,33 @@ func TestParkedAndNearestRoundTrip(t *testing.T) {
 	}
 }
 
+func TestPresentRuleRequestsNamingTakeMemberFirst(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	ws := mustCreateWorkspace(t, db)
+	a, b := mustCreateMember(t, db), mustCreateMember(t, db)
+	mine, other := addParkedRule(t, db, a.ID, ws.ID, "k1"), addParkedRule(t, db, a.ID, ws.ID, "k2")
+	theirs := addParkedRule(t, db, b.ID, ws.ID, "k1")
+	err := db.inTx(ctx, func(tx *sql.Tx) error {
+		for id, rule := range map[string]string{mine.ID: "rul-1", other.ID: "rul-2"} {
+			if err := SavePresentRuleTx(ctx, tx, a.ID, id, `{"rule_id":"`+rule+`"}`); err != nil {
+				return err
+			}
+		}
+		return SavePresentRuleTx(ctx, tx, b.ID, theirs.ID, `{"rule_id":"rul-1"}`)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.PresentRuleRequestsNaming(ctx, a.ID, "rul-1")
+	if err != nil || len(got) != 1 || got[0].ID != mine.ID {
+		t.Fatalf("got %+v, %v; want only %s", got, err, mine.ID)
+	}
+	if got, _ := db.PresentRuleRequestsNaming(ctx, b.ID, "rul-2"); len(got) != 0 {
+		t.Fatalf("member-b read member-a's request: %+v", got)
+	}
+}
+
 func TestForgetRuleScrubsRequestCopies(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
