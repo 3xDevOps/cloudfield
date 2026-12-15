@@ -413,7 +413,7 @@ func launchOptions(ctx context.Context, c calls, in launchOptionsInput) (string,
 // refused rather than dropped.
 func launchTemplate(ctx context.Context, c calls, in connectorLaunchInput) (string, any, error) {
 	var named []string
-	for field, set := range map[string]bool{"task": in.Task != "", "harness": in.Harness != "", "mode": in.Mode != "", "model": in.Model != "",
+	for field, set := range map[string]bool{"task": in.Task != "", "harness": in.Harness != "", "mode": in.Mode != "", "model": in.Model != "", "effort": in.Effort != "",
 		"account_member_id": in.AccountMemberID != "", "fallback_account_member_ids": len(in.FallbackAccountMemberIDs) > 0,
 		"no_fallback": in.NoFallback, "extra_workspace_ids": len(in.ExtraWorkspaceIDs) > 0, "children": in.Children != "", "permission": in.Permission != "", "permission_prompts": in.Prompts != "", "linear_issue_url": in.LinearIssueURL != "", "branch": in.Branch != ""} {
 		if set {

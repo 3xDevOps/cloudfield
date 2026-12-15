@@ -74,6 +74,12 @@ type RunGitChange struct {
 	Conflicted   bool   `json:"conflicted"`
 }
 
+// Renamed reports a change git records as a rename, which a commit takes
+// with both its paths.
+func (c RunGitChange) Renamed() bool {
+	return c.OriginalPath != "" && (c.Index == "R" || c.Worktree == "R")
+}
+
 // Remotes describe native checkout configuration, not mirror provenance.
 // A push requires explicitly selecting one unambiguous push URL and branch.
 type RunGitRemote struct {

@@ -87,6 +87,9 @@ type RunSandbox struct {
 	EndedBefore string   `json:"ended_before,omitempty"`
 	Disk        *RunDisk `json:"disk,omitempty"`
 	ReleasedFor string   `json:"released_for,omitempty"`
+	// Instance names this one sandbox, in 32 hex digits: any sandbox that
+	// replaces it has another. Empty while none is created.
+	Instance string `json:"instance,omitempty"`
 }
 
 const ReleasedForDisk = "disk"

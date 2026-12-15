@@ -104,6 +104,9 @@ type Config struct {
 	// Access is the server's assistant-access option: it lets the assistant
 	// reach the reads the tool socket serves only with it on.
 	Access bool
+	// Actions is the server's assistant-actions option: it lets the
+	// assistant offer, each on a card, the actions served only with it on.
+	Actions bool
 }
 
 // Events records a member's events. Satisfied by *memberevent.Recorder.
@@ -159,7 +162,7 @@ type Service struct {
 func New(cfg Config) *Service {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Service{cfg: cfg, ctx: ctx, cancel: cancel, members: make(map[domain.MemberID]*member),
-		grants: &grant.Decider{Store: cfg.Store, Scopes: cfg.ConnectorScopes, QuestionScopes: cfg.QuestionScopes, Now: time.Now}}
+		grants: &grant.Decider{Store: cfg.Store, Scopes: cfg.ConnectorScopes, QuestionScopes: cfg.QuestionScopes, Now: time.Now, Actions: cfg.Actions}}
 	if cfg.MemoryIndex != nil && !cfg.MemoryNeverOn {
 		s.memory = &memoryFiles{index: cfg.MemoryIndex, dir: cfg.Dir, switchOn: cfg.Memory, now: time.Now}
 	}
@@ -603,6 +606,7 @@ func (s *Service) toolServer(m *member) *tools.Server {
 		View:      func() protocol.AssistantViewContextResult { return s.turnView(m) },
 		Delegates: func(ctx context.Context) (bool, error) { return s.cfg.Store.DelegateEngaged(ctx, m.id) },
 		Access:    s.cfg.Access,
+		Actions:   s.cfg.Actions,
 		Marked:    func(ctx context.Context) bool { return s.outsideRead(ctx, m) },
 		AdmitRead: func(ctx context.Context, method string) (func(), *protocol.Error) { return s.admitRead(ctx, m, method) },
 		Pictures:  func() bool { return pictures(m) }}
@@ -683,6 +687,9 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 		if profile.Capabilities.Pictures {
 			env = append(env, acp.EnvVariable{Name: coordtransport.AssistantImagesEnv, Value: "1"})
 		}
+	}
+	if s.cfg.Actions {
+		env = append(env, acp.EnvVariable{Name: coordtransport.AssistantActionsEnv, Value: "1"})
 	}
 	cfg := acphost.Config{
 		LogPath: s.logPath(m.id),
@@ -872,15 +879,16 @@ func resolve(agents []protocol.AssistantAgent, requested, stored string) (string
 	return choose(agents, requested, stored)
 }
 
-// resetLocked discards the conversation and starts the next generation. The
-// caller holds m.op.
-func (s *Service) resetLocked(ctx context.Context, m *member) error {
+// resetLocked discards the conversation and starts the next generation,
+// whose conversation opens with the lines of the daily cards it withdrew.
+// The caller holds m.op.
+func (s *Service) resetLocked(ctx context.Context, m *member) (err error) {
 	m.reset.Lock()
 	defer m.reset.Unlock()
-	if err := s.dropQueue(ctx, m); err != nil {
+	if err = s.dropQueue(ctx, m); err != nil {
 		return err
 	}
-	if err := s.stop(ctx, m); err != nil {
+	if err = s.stop(ctx, m); err != nil {
 		return err
 	}
 	row, err := s.stored(ctx, m.id)
@@ -890,16 +898,18 @@ func (s *Service) resetLocked(ctx context.Context, m *member) error {
 	if err = s.stopStale(ctx, m, row); err != nil {
 		return err
 	}
-	if err = s.withdrawAll(ctx, m, errSessionEnded); err != nil {
+	lines, err := s.withdrawAll(ctx, m, errSessionEnded)
+	defer func() { err = errors.Join(err, s.recordLinesLocked(context.WithoutCancel(ctx), m, lines)) }()
+	if err != nil {
 		return err
 	}
 	if err = s.cfg.Host.DiscardAssistantState(ctx, m.id); err != nil {
 		return fmt.Errorf("assistant: %w", err)
 	}
-	if _, err := s.cfg.Store.ResetAssistantSession(ctx, m.id); err != nil {
+	if _, err = s.cfg.Store.ResetAssistantSession(ctx, m.id); err != nil {
 		return fmt.Errorf("assistant: %w", err)
 	}
-	if err := os.Remove(s.logPath(m.id)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err = os.Remove(s.logPath(m.id)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("assistant: remove the item log: %w", err)
 	}
 	m.mu.Lock()

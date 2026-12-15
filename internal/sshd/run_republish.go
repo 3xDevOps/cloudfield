@@ -16,19 +16,19 @@ func init() {
 }
 
 // runRepublish publishes the unpublished branches of a session with no
-// sandbox again now. Whoever may close the session may, in person:
-// connectorMethodScopes and the assistant's tools leave it out, and the run
-// socket does not serve it.
-func (s *Server) runRepublish(ctx context.Context, _ domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
+// sandbox again now. Whoever may close the session may, or their Assistant
+// as the call of a card they approved: connectorMethodScopes leaves it
+// out, and the run socket does not serve it.
+func (s *Server) runRepublish(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
 	const method = protocol.MethodRunRepublish
-	if fromAssistant(ctx) {
-		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + ": a person publishes a session's branches again, in person; the assistant cannot"}
+	if perr := s.cardCall(ctx, member, method, params); perr != nil {
+		return nil, perr
 	}
 	run, perr := s.keptRun(ctx, method, params)
 	if perr != nil {
 		return nil, perr
 	}
-	refusals, err := s.cfg.Runs.RetryPublish(ctx, run)
+	refusals, err := s.retryPublish(ctx, run, params)
 	noteChange(ctx)
 	if err != nil {
 		return nil, rpcError(err)

@@ -461,7 +461,7 @@ func TestFakeAnswersEveryReadItsScenarioNeeds(t *testing.T) {
 // assistant-access on, so a check never names a tool the agent cannot see.
 func TestScenarioToolsAreInTheAssistantList(t *testing.T) {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "v0"}, nil)
-	ops.RegisterAssistant(srv, call(Scenario{}), true, func(string) bool { return true })
+	ops.RegisterAssistant(srv, call(Scenario{}), true, false, func(string) bool { return true })
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(t.Context(), st, nil); err != nil {
 		t.Fatal(err)

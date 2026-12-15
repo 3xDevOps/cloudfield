@@ -58,6 +58,10 @@ const (
 	// (question.answer), listed by question, beside the session's own row.
 	// Only workspaces with the questions setting on list it.
 	AttentionKindAsk = "ask"
+	// AttentionKindAssistantCard is a card of an action behind the
+	// assistant-actions option waiting for its member, listed to that
+	// member only; Card names it, and opening it is the way to decide it.
+	AttentionKindAssistantCard = "assistant_card"
 )
 
 // AttentionListParams narrows the list to one workspace; empty lists every
@@ -121,6 +125,14 @@ type AttentionItem struct {
 	Request     *AttentionRequest  `json:"request,omitempty"`
 	Message     *AttentionMessage  `json:"message,omitempty"`
 	Question    *AttentionQuestion `json:"question,omitempty"`
+	Card        *AttentionCard     `json:"card,omitempty"`
+}
+
+// AttentionCard is an assistant_card item's card, opened at
+// /?assistant=1&card=<ID> until ExpiresAt (RFC 3339).
+type AttentionCard struct {
+	ID        string `json:"id"`
+	ExpiresAt string `json:"expires_at"`
 }
 
 // AttentionQuestion is an ask item's question, answered with

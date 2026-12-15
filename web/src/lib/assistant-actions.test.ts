@@ -357,6 +357,13 @@ describe('the lifecycle, pull request and memory tools', () => {
     expect([created!.state, actionSummary(created!, names)]).toEqual(['unconfirmed', 'Open a pull request for session r1'])
   })
 
+  it('says a write whose reply carries an error did not finish, never done', () => {
+    const said = 'workspace_import did not finish: mirror: the source refused the fetch'
+    const result = `${said}\n${JSON.stringify({ write: 'done', result: { created: true, error: 'mirror: the source refused the fetch' } })}`
+    const [imported] = assistantView([block({ id: '1:t0', name: 'aether_workspace_admin', input: { action: 'workspace_import', params: { source_url: 'https://example.com/web.git' } }, result })], []).actions
+    expect([imported!.state, imported!.error]).toEqual(['failed', said])
+  })
+
   it('links a created pull request to GitHub', () => {
     const view = assistantView([block(
       { id: '1:t0', name: 'aether_pr_create', input: { run_id: 'r1' }, result: { pull_request: { number: 7, url: 'https://github.com/acme/api/pull/7' }, url: '?run=r1' } },

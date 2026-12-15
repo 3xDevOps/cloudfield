@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -108,5 +109,69 @@ func TestFilesRenameAndRemoveStayInTheCheckout(t *testing.T) {
 	}
 	if !exists(".git") {
 		t.Fatal("the checkout lost its .git")
+	}
+}
+
+// TestPinnedRemoveAndRenameTakeOnlyThePinnedFile: a pinned removal or
+// rename changes only a regular file whose content has the pinned
+// SHA-256, and leaves anything else where it was.
+func TestPinnedRemoveAndRenameTakeOnlyThePinnedFile(t *testing.T) {
+	e := newUnitEngine(t)
+	ctx := context.Background()
+	repo, err := e.InitWorkspaceRepo(ctx, "ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := t.TempDir()
+	gitFileTest(t, source, "init", "-q", "-b", "main")
+	gitFileTest(t, source, "-c", "user.name=Files Test", "-c", "user.email=files@example.test", "commit", "-q", "--allow-empty", "-m", "seed")
+	gitFileTest(t, source, "push", "-q", repo, "main")
+	checkout, _, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "change", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{"a.txt": "a\n", "b.txt": "b\n", "dir/inside.txt": "a\n"} {
+		if err = os.MkdirAll(filepath.Dir(filepath.Join(checkout, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(checkout, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = os.Symlink("a.txt", filepath.Join(checkout, "link")); err != nil {
+		t.Fatal(err)
+	}
+	pin := fileRevision([]byte("a\n"))
+	for _, name := range []string{"b.txt", "dir", "link"} {
+		if err = e.FilesRemovePinned(ctx, "ws1", "run1", name, pin); !errors.Is(err, ErrRevisionConflict) {
+			t.Errorf("pinned remove of %s = %v, want a revision conflict", name, err)
+		}
+		if err = e.FilesRenamePinned(ctx, "ws1", "run1", name, "moved", pin); !errors.Is(err, ErrRevisionConflict) {
+			t.Errorf("pinned rename of %s = %v, want a revision conflict", name, err)
+		}
+	}
+	if err = e.FilesRemovePinned(ctx, "ws1", "run1", "missing.txt", pin); !errors.Is(err, ErrPathNotFound) {
+		t.Errorf("pinned remove of a missing file = %v", err)
+	}
+	if err = e.FilesRenamePinned(ctx, "ws1", "run1", "a.txt", "c.txt", pin); err != nil {
+		t.Fatalf("pinned rename = %v", err)
+	}
+	if err = e.FilesRemovePinned(ctx, "ws1", "run1", "c.txt", pin); err != nil {
+		t.Fatalf("pinned remove = %v", err)
+	}
+	var left []string
+	if err = filepath.WalkDir(checkout, func(name string, d os.DirEntry, walkErr error) error {
+		if d != nil && d.Name() == ".git" {
+			return filepath.SkipDir
+		}
+		if rel, _ := filepath.Rel(checkout, name); rel != "." {
+			left = append(left, rel)
+		}
+		return walkErr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"b.txt", "dir", "dir/inside.txt", "link"}; !slices.Equal(left, want) {
+		t.Fatalf("checkout holds %v, want %v", left, want)
 	}
 }

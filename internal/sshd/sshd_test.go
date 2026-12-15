@@ -814,6 +814,10 @@ func (f *fakeRuns) Release(_ context.Context, run domain.RunID, actor domain.Mem
 	return f.record(fmt.Sprintf("release:%s:%s", run, actor))
 }
 
+func (f *fakeRuns) ReleaseSandbox(_ context.Context, run domain.RunID, actor domain.MemberID, sandbox string) error {
+	return f.record(fmt.Sprintf("release:%s:%s:%s", run, actor, sandbox))
+}
+
 func (f *fakeRuns) DeleteRun(_ context.Context, run domain.RunID, actor domain.MemberID) error {
 	return f.record(fmt.Sprintf("delete:%s:%s", run, actor))
 }

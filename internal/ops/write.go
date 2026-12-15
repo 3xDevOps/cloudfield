@@ -46,6 +46,7 @@ type connectorLaunchInput struct {
 	TemplateVersion string `json:"template_version,omitempty" jsonschema:"refused if the template changed"`
 	Mode            string `json:"mode,omitempty" jsonschema:"default acp if installed"`
 	Model           string `json:"model,omitempty"`
+	Effort          string `json:"effort,omitempty" jsonschema:"one of the agent's effort_levels"`
 	Children        string `json:"children,omitempty" jsonschema:"may it start subsessions; default your setting"`
 	Permission      string `json:"permission,omitempty" jsonschema:"default your saved tier"`
 	Prompts         string `json:"permission_prompts,omitempty" jsonschema:"ask or allow ACP tool requests. Agent bypass stays on. Omit for user setting."`
@@ -112,7 +113,7 @@ var writeOps = []Op{
 			idempotencyRule+"without one, a repeat within 60s, of a template still starting or a launch waiting for room, returns the first, unless it sets permission_prompts or the first is an Enhanced session still starting. state waiting has no session yet: repeat the call.", launchRun).
 		enum("mode", "tui", "headless", "acp").enum("children", "on", "off").
 		enum("permission", string(domain.PermissionRoot), string(domain.PermissionDefault), string(domain.PermissionIsolated)).enum("saved_defaults", savedApply, savedIgnore).
-		enum("permission_prompts", protocol.PermissionPromptsAsk, protocol.PermissionPromptsAllow).hints(false, true).hide(Connector, "reason").hide(Assistant, "permission_prompts", "branch").
+		enum("permission_prompts", protocol.PermissionPromptsAsk, protocol.PermissionPromptsAllow).hints(false, true).hide(Connector, "reason", "effort").dailyOnly("permission_prompts", "branch", "effort").
 		waiting().offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodAccountList, protocol.MethodLaunchDefaultsGet, protocol.MethodAgentList, protocol.MethodRunList,
 		protocol.MethodRunGet, protocol.MethodRunLaunch, protocol.MethodTemplateLaunch),
 	opOf("aether_message_session", "Message session", ScopeWrite, false, nextRuns,
@@ -319,11 +320,11 @@ func waitingForRoom(tool, key string, w *protocol.LaunchWaiting) (string, any, e
 
 // recentLaunch is the member's run in the workspace, created within
 // duplicateWindow and not stopped, with the same task, agent, mode, model,
-// account, fallback policy, extra repositories, child-run setting,
+// effort, account, fallback policy, extra repositories, child-run setting,
 // permission tier, launch prompt policy and Linear issue. A given branch
 // matches only a session given the same name at launch; an omitted one only
-// a session whose name was not given at launch. An omitted mode or model
-// matches any; an omitted account is self, the member's own.
+// a session whose name was not given at launch. An omitted mode, model or
+// effort matches any; an omitted account is self, the member's own.
 func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self string, now time.Time, features []string, prompts string) (protocol.Run, bool, error) {
 	choices := slices.Contains(features, protocol.FeatureAutoAllow)
 	defaultsSupported := slices.Contains(features, protocol.FeaturePermissionPromptDefaults)
@@ -362,7 +363,7 @@ func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self 
 			}
 			r.Task = full.Task
 		}
-		if r.Harness == in.Harness && r.Task == in.Task && (in.Mode == "" || r.Mode == in.Mode) && (in.Model == "" || r.Model == in.Model || r.RefusedModel == in.Model) &&
+		if r.Harness == in.Harness && r.Task == in.Task && (in.Mode == "" || r.Mode == in.Mode) && (in.Model == "" || r.Model == in.Model || r.RefusedModel == in.Model) && (in.Effort == "" || r.Effort == in.Effort) &&
 			cmp.Or(in.AccountMemberID, self) == cmp.Or(r.RequestedAccountMemberID, r.AccountMemberID) &&
 			slices.Equal(in.FallbackAccountMemberIDs, r.FallbackAccountMemberIDs) && in.NoFallback == r.NoFallback && in.Children == r.Children && linked == r.LinearIssueURL &&
 			(r.BranchSource == string(domain.BranchLaunch)) == (in.Branch != "") && (in.Branch == "" || in.Branch == r.Branch) &&
@@ -396,6 +397,11 @@ func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self 
 }
 
 func launchRun(ctx context.Context, c calls, in connectorLaunchInput) (string, any, error) {
+	// The Assistant's branch passes only on its card, so a blank one is not
+	// read as none.
+	if c.surface == Assistant && in.Branch != "" && strings.TrimSpace(in.Branch) == "" {
+		return "", nil, invalid("branch is blank; leave it out to let the session name its branch")
+	}
 	in.Branch = strings.TrimSpace(in.Branch)
 	switch {
 	case in.Template != "":
@@ -426,7 +432,7 @@ func launchRun(ctx context.Context, c calls, in connectorLaunchInput) (string, a
 		return "", nil, invalid("permission_prompts: server %s has no Always allow and asks every time; its administrator updates it", info.ServerVersion)
 	}
 	l := links(info.DashboardURL)
-	params := protocol.RunLaunchParams{WorkspaceID: in.WorkspaceID, Task: in.Task, Harness: in.Harness, Mode: in.Mode, Model: in.Model,
+	params := protocol.RunLaunchParams{WorkspaceID: in.WorkspaceID, Task: in.Task, Harness: in.Harness, Mode: in.Mode, Model: in.Model, Effort: in.Effort,
 		AccountMemberID: in.AccountMemberID, FallbackAccountMemberIDs: in.FallbackAccountMemberIDs, NoFallback: in.NoFallback,
 		ExtraWorkspaceIDs: in.ExtraWorkspaceIDs, Children: in.Children, Permission: in.Permission, IdempotencyKey: in.IdempotencyKey,
 		LinearIssueURL: in.LinearIssueURL, PermissionPrompts: in.Prompts, Branch: in.Branch}
@@ -729,10 +735,17 @@ func acceptedMessage(l links, runID, key string) (string, any) {
 		map[string]any{"run_id": runID, "state": "accepted", "write": writePending, "idempotency_key": key, "url": l.run(runID), "next": next}
 }
 
-func pendingItem(ctx context.Context, read Call, runID, id string) (protocol.AttentionItem, error) {
-	items, err := attention(ctx, read, "")
-	if err != nil {
+// pendingItem is the caller's pending item id of run runID; with late, a
+// question that took its default lately, which a late answer still
+// reaches, too.
+func pendingItem(ctx context.Context, read Call, runID, id string, late bool) (protocol.AttentionItem, error) {
+	var res protocol.AttentionListResult
+	if err := read(ctx, protocol.MethodAttentionList, protocol.AttentionListParams{}, &res); err != nil {
 		return protocol.AttentionItem{}, err
+	}
+	items := res.Items
+	if late {
+		items = append(items, res.Defaulted...)
 	}
 	for _, it := range items {
 		if it.RunID == runID && attentionRowOf(it, "", Connector).AnswerID == id {
@@ -765,7 +778,9 @@ func invalid(format string, args ...any) error {
 }
 
 func answer(ctx context.Context, c calls, in answerInput) (string, any, error) {
-	it, err := pendingItem(ctx, c.read, in.RunID, in.AnswerID)
+	// With assistant-actions on, the Assistant's late answer runs on a card
+	// that says it is late.
+	it, err := pendingItem(ctx, c.read, in.RunID, in.AnswerID, c.actions)
 	var perr *protocol.Error
 	if errors.As(err, &perr) && perr.Code == protocol.CodeNotFound && in.IdempotencyKey != "" && in.Answer != "" {
 		return answerAgain(ctx, c, in, err)
@@ -1106,7 +1121,7 @@ func readRequest(ctx context.Context, c calls, in readRequestInput) (string, any
 // readRequest needs.
 func requestItem(ctx context.Context, c calls, in readRequestInput) (protocol.AttentionItem, error) {
 	if c.surface != Assistant {
-		return pendingItem(ctx, c.read, in.RunID, in.AnswerID)
+		return pendingItem(ctx, c.read, in.RunID, in.AnswerID, false)
 	}
 	var res protocol.AttentionRequestResult
 	if err := c.read(ctx, protocol.MethodAttentionRequest, protocol.AttentionRequestParams{RunID: in.RunID, AnswerID: in.AnswerID}, &res); err != nil {
@@ -1124,7 +1139,7 @@ func at(url string) string {
 }
 
 func decideApproval(ctx context.Context, c calls, in decideInput) (string, any, error) {
-	it, err := pendingItem(ctx, c.read, in.RunID, in.AnswerID)
+	it, err := pendingItem(ctx, c.read, in.RunID, in.AnswerID, false)
 	if err != nil {
 		return "", nil, err
 	}

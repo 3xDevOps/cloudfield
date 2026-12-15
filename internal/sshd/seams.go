@@ -137,6 +137,9 @@ type RunController interface {
 	// whose share was just removed, to another account, or stopping them.
 	RevokeAccount(owner, grantee domain.MemberID)
 	Release(ctx context.Context, run domain.RunID, actor domain.MemberID) error
+	// ReleaseSandbox is Release of sandbox, the instance run.get reported,
+	// refused once the session has another.
+	ReleaseSandbox(ctx context.Context, run domain.RunID, actor domain.MemberID, sandbox string) error
 	DeleteRun(ctx context.Context, run domain.RunID, actor domain.MemberID) error
 	Pause(ctx context.Context, run domain.RunID, actor domain.MemberID) error
 	Resume(ctx context.Context, run domain.RunID, actor domain.MemberID) error
@@ -188,6 +191,9 @@ type RunController interface {
 	// Liveness is the live or provisioning Enhanced run's turn phase, last
 	// agent progress and connection state; ok is false for any other run.
 	Liveness(run domain.RunID) (domain.RunLiveness, bool)
+	// CurrentTurn is when the turn the live run's agent is in started; ok
+	// is false while it is in none.
+	CurrentTurn(run domain.RunID) (time.Time, bool)
 	// Owned lists the runs the scheduler holds runtime state for, finished
 	// ones whose end has not removed their sandbox yet included.
 	Owned() ([]domain.RunID, error)
@@ -267,6 +273,10 @@ type RunController interface {
 	// sandbox on this server, again now and answers those still
 	// unpublished.
 	RetryPublish(ctx context.Context, run *domain.Run) ([]protocol.PublishRefusal, error)
+	// RetryPublishAsShown is RetryPublish of the branches a card showed,
+	// refused when they read otherwise under the try's hold, or when the try
+	// would commit.
+	RetryPublishAsShown(ctx context.Context, run *domain.Run, shown []protocol.RepublishBranch) ([]protocol.PublishRefusal, error)
 	// DiscardKept deletes the checkouts Cloudfield keeps for run's
 	// unpublished branches, and the work only they hold, while run has no
 	// sandbox.
@@ -303,6 +313,13 @@ type RunController interface {
 	// DraftEnvironment returns a recipe drafted from what member's
 	// environment terminal holds, starting it if needed.
 	DraftEnvironment(ctx context.Context, member domain.MemberID) (string, error)
+	// DraftRunningEnvironment drafts a recipe as of at from member's
+	// running environment terminal, and starts nothing.
+	DraftRunningEnvironment(ctx context.Context, member domain.MemberID, at time.Time) (string, error)
+	// StopTerminalOf and ResetEnvironmentOf stop or reset member's
+	// environment only while it is still the generation its status named.
+	StopTerminalOf(ctx context.Context, member domain.MemberID, generation string) error
+	ResetEnvironmentOf(ctx context.Context, member domain.MemberID, generation string) error
 	// InstallAgent returns the end of the install command's output and its
 	// exit code.
 	InstallAgent(ctx context.Context, member domain.MemberID, command string) (string, int, error)

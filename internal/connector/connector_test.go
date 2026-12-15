@@ -1100,8 +1100,9 @@ func (*fakeRuns) Wait(domain.RunID, domain.RunActivity) *domain.RunWait         
 func (*fakeRuns) Liveness(domain.RunID) (domain.RunLiveness, bool) {
 	return domain.RunLiveness{}, false
 }
-func (*fakeRuns) Switching(domain.RunID) domain.LaunchMode { return "" }
-func (*fakeRuns) Owned() ([]domain.RunID, error)           { return nil, nil }
+func (*fakeRuns) Switching(domain.RunID) domain.LaunchMode   { return "" }
+func (*fakeRuns) CurrentTurn(domain.RunID) (time.Time, bool) { return time.Time{}, false }
+func (*fakeRuns) Owned() ([]domain.RunID, error)             { return nil, nil }
 func (*fakeRuns) PublishRefusals(context.Context, *domain.Run) []protocol.PublishRefusal {
 	return nil
 }
