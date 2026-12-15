@@ -30,7 +30,7 @@ const (
 
 // streakReasons are the reasons a pick came to the person that carrying
 // the tree would change.
-var streakReasons = map[reason.Reason]bool{"not_carried": true, "ask_first": true}
+var streakReasons = map[reason.Reason]bool{reason.NotCarried: true, reason.Reason(store.CarriedAskFirst): true}
 
 // InferNeed is the decision being decided for Member in session tree Tree.
 type InferNeed struct {

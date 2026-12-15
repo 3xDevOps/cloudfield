@@ -10,38 +10,33 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// treeState is what the owner's mark on a run's tree and its sandbox make
-// of the run.
-type treeState struct {
-	Carried, AskFirst, TakenOver bool
-	Mode                         Mode
-	Reason                       reason.Reason
-	Liftable, Lifted             bool
-}
-
-// treeStateOf reads run's tree row for run's owner, then its mode. A run
-// handed to its owner, or using another member's home, is carried for
-// nobody. Any read error is Mode off with the error.
-func (s *Service) treeStateOf(ctx context.Context, run *domain.Run) (treeState, error) {
-	off := treeState{Mode: ModeOff}
+// StateOf reads run's tree row for run's owner, then the mode its sandbox
+// has. A run handed to its owner, or using another member's home, is
+// carried for nobody and its sandbox mode is not known. Any read error is
+// Mode off with the error. An ask_first tree runs in its sandbox's mode
+// but is not carried for the Assistant.
+func (s *Service) StateOf(ctx context.Context, run *domain.Run) (State, error) {
+	off := State{Mode: ModeOff, Code: reason.NotCarried}
 	if run.AdoptionNeeded || (run.HomeMemberID != "" && run.HomeMemberID != run.MemberID) {
 		return off, nil
 	}
 	row, err := s.store.CarriedTreeOf(ctx, run.MemberID, run.ID)
-	if errors.Is(err, store.ErrNotFound) {
-		return off, nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return off, fmt.Errorf("carry: read the carried tree of %s: %w", run.ID, err)
 	}
-	st := treeState{
-		Carried:   row.State == store.CarriedCarried || row.State == store.CarriedAskFirst,
-		AskFirst:  row.State == store.CarriedAskFirst,
-		TakenOver: row.State == store.CarriedTakenOver,
-	}
-	st.Mode, st.Reason, st.Liftable, st.Lifted, err = s.modeOf(ctx, run.ID, st.Carried)
+	sandbox, why, liftable, lifted, err := s.modeOf(ctx, run.ID, true)
 	if err != nil {
 		return off, err
+	}
+	st := State{Mode: ModeOff, Sandbox: sandbox, Code: reason.NotCarried}
+	switch {
+	case row == nil:
+	case row.State == store.CarriedCarried:
+		st = State{Carried: true, Mode: sandbox, Sandbox: sandbox, Code: why, Liftable: liftable, Lifted: lifted}
+	case row.State == store.CarriedAskFirst:
+		st = State{Mode: sandbox, Sandbox: sandbox, Code: reason.Reason(store.CarriedAskFirst), Liftable: liftable, Lifted: lifted}
+	case row.State == store.CarriedTakenOver:
+		st.Code = reason.Reason(store.CarriedTakenOver)
 	}
 	return st, nil
 }

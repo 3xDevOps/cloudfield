@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -52,17 +53,18 @@ func TestStateOfUnreadableIsOff(t *testing.T) {
 	unreadable := errors.New("disk I/O error")
 
 	readable := &stateStoreFake{row: carried}
-	got, err := NewService(readable, NoMarks{}, nil).treeStateOf(ctx, run)
-	if err != nil || got != (treeState{Carried: true, Mode: ModeConfined, Liftable: true}) {
+	got, err := NewService(readable, NoMarks{}, nil).StateOf(ctx, run)
+	if err != nil || got != (State{Carried: true, Mode: ModeConfined, Sandbox: ModeConfined, Liftable: true}) {
 		t.Fatalf("readable carried tree = %+v, %v", got, err)
 	}
 
+	off := State{Mode: ModeOff, Code: reason.NotCarried}
 	for name, r := range map[string]*domain.Run{
 		"received":              {ID: "run-1", MemberID: "m-ada", HomeMemberID: "m-ada", AdoptionNeeded: true},
 		"another member's home": {ID: "run-1", MemberID: "m-ada", HomeMemberID: "m-bob"},
 	} {
-		got, err := NewService(readable, NoMarks{}, nil).treeStateOf(ctx, r)
-		if err != nil || got != (treeState{Mode: ModeOff}) {
+		got, err := NewService(readable, NoMarks{}, nil).StateOf(ctx, r)
+		if err != nil || got != off {
 			t.Fatalf("%s session of a carried tree = %+v, %v; want not carried", name, got, err)
 		}
 	}
@@ -72,12 +74,33 @@ func TestStateOfUnreadableIsOff(t *testing.T) {
 		"sandbox": {row: carried, sandboxErr: unreadable},
 		"lift":    {row: carried, ownerErr: unreadable},
 	} {
-		got, err := NewService(st, NoMarks{}, nil).treeStateOf(ctx, run)
+		got, err := NewService(st, NoMarks{}, nil).StateOf(ctx, run)
 		if !errors.Is(err, unreadable) {
 			t.Fatalf("unreadable %s: err = %v, want the read error", name, err)
 		}
-		if got != (treeState{Mode: ModeOff}) {
+		if got != off {
 			t.Fatalf("unreadable %s: state = %+v, want off", name, got)
+		}
+	}
+}
+
+func TestStateOfNamesWhyATreeIsNotCarried(t *testing.T) {
+	ctx := context.Background()
+	run := &domain.Run{ID: "run-1", MemberID: "m-ada", HomeMemberID: "m-ada"}
+	tree := func(state string) *store.CarriedTree {
+		return &store.CarriedTree{MemberID: "m-ada", RootRunID: "run-1", State: state, Version: 1}
+	}
+	for name, c := range map[string]struct {
+		row  *store.CarriedTree
+		want State
+	}{
+		"no row":     {nil, State{Mode: ModeOff, Sandbox: ModeConfined, Code: reason.NotCarried}},
+		"ask first":  {tree(store.CarriedAskFirst), State{Mode: ModeConfined, Sandbox: ModeConfined, Code: reason.Reason(store.CarriedAskFirst), Liftable: true}},
+		"taken over": {tree(store.CarriedTakenOver), State{Mode: ModeOff, Sandbox: ModeConfined, Code: reason.Reason(store.CarriedTakenOver)}},
+	} {
+		got, err := NewService(&stateStoreFake{row: c.row}, NoMarks{}, nil).StateOf(ctx, run)
+		if err != nil || got != c.want {
+			t.Fatalf("%s: state = %+v, %v; want %+v", name, got, err, c.want)
 		}
 	}
 }
