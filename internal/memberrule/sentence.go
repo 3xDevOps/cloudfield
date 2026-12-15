@@ -52,7 +52,7 @@ func Sentence(p *protocol.MemberRulePredicate, s Scope, n Names) string {
 	}
 	action, ok := actions[p.Capability]
 	if !ok {
-		action = "act alone"
+		action = "act on sessions"
 	}
 	parts := []string{"I ask you first before I " + action}
 	switch {

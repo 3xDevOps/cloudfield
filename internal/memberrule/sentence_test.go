@@ -22,7 +22,7 @@ func TestSentenceFromPredicateOnly(t *testing.T) {
 		{
 			protocol.MemberRulePredicate{PathGlob: []string{"**/migrations/**"}},
 			Scope{Workspace: "ws-shop", UntilAt: &friday},
-			"I ask you first before I act alone in shop whose changes touch `**/migrations/**`, until Fri 18 Dec.",
+			"I ask you first before I act on sessions in shop whose changes touch `**/migrations/**`, until Fri 18 Dec.",
 		},
 		{
 			protocol.MemberRulePredicate{Capability: "merge.when", Branch: "release/*"},
