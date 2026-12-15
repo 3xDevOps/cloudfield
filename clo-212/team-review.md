@@ -45,3 +45,7 @@ Each number identifies one decision. Braces mark values supplied by the server.
 | Copy 33 | Which source details belong below the quote in Copy 11? | {written_by} · {id}@{version} | Data |
 | Copy 34 | How should the server describe a rule’s scope? | rules stay personal | Data, promise |
 | Copy 35 | What should the server request for a preview? | expected workspace_id, id and a positive expected_version | Error |
+| Copy 36 | How should an owner open the list for Copy 14? | **Review share suggestions** · No share suggestions. | Name, data |
+| Copy 37 | What should the owner see under a proposed note? | {date} · {source_kind} · {written_by} · {id}@{version} | Data |
+| Copy 38 | What should appear after a choice? | Saving for up to 5 seconds… · Shared · Dismissed · Unavailable · {actual error} | Limit, data |
+| Copy 39 | How should the server describe the inputs for a suggestion? | expected workspace_id · expected workspace_id, id, a positive expected_version and action share or dismiss | Error |
