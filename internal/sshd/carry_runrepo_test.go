@@ -520,8 +520,9 @@ func TestCarryMergeTapBindsShownTarget(t *testing.T) {
 	if c.carry.shown != shown {
 		t.Fatalf("the request showed %+v, want %+v", c.carry.shown, shown)
 	}
+	fresh := shown
 	asNow := func(edit func(*carry.Request)) carry.Request {
-		r := shown
+		r := fresh
 		edit(&r)
 		return r
 	}
