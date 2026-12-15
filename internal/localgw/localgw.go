@@ -42,8 +42,9 @@ func validForwardTarget(target string) bool {
 }
 
 type Config struct {
-	Port    int
-	Backend Backend
+	Connections bool
+	Port        int
+	Backend     Backend
 	// Static is the built SPA; nil means the embedded web/dist.
 	Static fs.FS
 	// CLI is the saved link config the /local/v1 verbs operate on.
@@ -110,7 +111,7 @@ func New(cfg Config) (*Gateway, error) {
 	g := &Gateway{
 		cfg:     cfg,
 		local:   newLocalState(cfg),
-		verbs:   localVerbsFor(cfg.Packaged != ""),
+		verbs:   localVerbsFor(cfg.Packaged != "", cfg.Connections),
 		token:   token,
 		exit:    make(chan struct{}),
 		rebuild: newRebuildState(),
@@ -228,6 +229,9 @@ func (g *Gateway) requestExit(code int) {
 // Close is safe before Start and safe to call twice.
 func (g *Gateway) Close() error {
 	g.cancel()
+	g.local.mu.Lock()
+	g.local.endPickups()
+	g.local.mu.Unlock()
 	g.local.forward.Close()
 	g.local.notices.CloseIdleConnections()
 	backendErr := g.cfg.Backend.Close()

@@ -64,6 +64,7 @@ func New(cfg Config) (*Gateway, error) {
 		return nil, err
 	}
 	g.core = core
+	core.HandleFunc(protocol.ConnectionCallbackPath, g.connectionReturn)
 	return g, nil
 }
 
@@ -71,7 +72,7 @@ func New(cfg Config) (*Gateway, error) {
 // way in when its tailnet login is no member's, instead of a dashboard
 // that cannot load.
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method == http.MethodGet && strings.Contains(r.Header.Get("Accept"), "text/html") &&
+	if r.URL.Path != protocol.ConnectionCallbackPath && r.Method == http.MethodGet && strings.Contains(r.Header.Get("Accept"), "text/html") &&
 		!strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/ws/") {
 		var notMember *sshd.NotMemberError
 		if _, err := g.member(r); errors.As(err, &notMember) {
@@ -125,7 +126,14 @@ func (g *Gateway) authorize(r *http.Request, _ bool) (webgate.Backend, *webgate.
 			},
 		}
 	}
-	return backend{local: g.ssh.Local(m.ID)}, nil
+	b := backend{local: g.ssh.Local(m.ID)}
+	if r.TLS != nil {
+		peer, origin := r.RemoteAddr, "https://"+r.Host
+		b.dashboard = func(ctx context.Context) context.Context {
+			return sshd.WithConnectionDashboard(ctx, m.ID, peer, origin)
+		}
+	}
+	return b, nil
 }
 
 // Done is closed when every tailnet listener has died with an error.

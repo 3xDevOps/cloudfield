@@ -67,6 +67,11 @@ func RecordStatus(ctx context.Context, code int) {
 
 func (op *operation) failure(stage string, err error) error {
 	e := &Error{Stage: stage, StatusCode: int(op.status.Load()), Dispatched: op.dispatched.Load(), Cause: ErrTransport}
+	var auth *AuthError
+	if errors.As(err, &auth) {
+		e.Cause = auth
+		return e
+	}
 	for _, cause := range []error{context.DeadlineExceeded, context.Canceled, ErrLimit, ErrInputRequired, ErrInvalidList, ErrInvalidCall} {
 		if errors.Is(err, cause) {
 			e.Cause = cause
@@ -270,9 +275,12 @@ type reply struct {
 	InputRequests json.RawMessage   `json:"inputRequests"`
 }
 
+type wireCallKey struct{}
+
 type wireCall struct {
-	id  jsonrpc.ID
-	ctx context.Context
+	streamErr atomic.Pointer[error]
+	id        jsonrpc.ID
+	ctx       context.Context
 }
 
 type wire struct {
@@ -350,7 +358,9 @@ func (w *wire) Write(ctx context.Context, msg jsonrpc.Message) error {
 		RecordStatus(ctx, 0)
 		if r.IsCall() {
 			w.reply.Store(nil)
-			w.pending.Store(&wireCall{id: r.ID, ctx: ctx})
+			call := &wireCall{id: r.ID, ctx: ctx}
+			w.pending.Store(call)
+			ctx = context.WithValue(ctx, wireCallKey{}, call)
 			if r.Method == "tools/call" {
 				ctx.Value(operationKey{}).(*operation).dispatched.Store(true)
 			}
@@ -384,6 +394,12 @@ func (w *wire) Read(ctx context.Context) (jsonrpc.Message, error) {
 		return nil, ErrTransport
 	}
 	if r.Error != nil {
+		// Keep the guarded stream's typed reason when the SDK reports an
+		// interrupted response. A completed RPC retains its own error.
+		var rpc *jsonrpc.Error
+		if cause := req.streamErr.Load(); cause != nil && !errors.As(r.Error, &rpc) {
+			r.Error = *cause
+		}
 		return msg, nil
 	}
 	var data reply

@@ -381,6 +381,7 @@ func (s *Server) afterMerge(ctx context.Context, caller domain.MemberID, merge *
 	if err := s.removeAssistant(ctx, merge.AbsorbedID); err != nil {
 		slog.Warn("sshd: absorbed member's assistant cleanup failed", "merge", merge.ID, "error", err)
 	}
+	connectionErr := s.removeConnectionSignIns(ctx, merge.AbsorbedID)
 	linearErr := s.disconnectLinear(merge.AbsorbedID)
 	// The merge gave the survivor the absorbed member's added logins; their
 	// directories follow, here or at the next start.
@@ -414,6 +415,9 @@ func (s *Server) afterMerge(ctx context.Context, caller domain.MemberID, merge *
 	var errs []error
 	if agentErr != nil {
 		errs = append(errs, fmt.Errorf("the absorbed member's signing agent was not stopped: %w", agentErr))
+	}
+	if connectionErr != nil {
+		errs = append(errs, connectionErr)
 	}
 	if linearErr != nil {
 		errs = append(errs, fmt.Errorf("the absorbed member's Linear key was not deleted: %w", linearErr))
