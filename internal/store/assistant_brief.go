@@ -60,7 +60,11 @@ func (d *DB) AssistantBriefRuns(ctx context.Context, member domain.MemberID, sin
 		return 0, nil, fmt.Errorf("store: count the brief's sessions: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // read-only
-	reach, err := reachedWorkspaces(ctx, tx, member)
+	role, err := liveRole(ctx, tx, member)
+	if err != nil {
+		return 0, nil, fmt.Errorf("store: count the brief's sessions: %w", err)
+	}
+	reach, err := reachedWorkspaces(ctx, tx, member, role)
 	if err != nil {
 		return 0, nil, fmt.Errorf("store: count the brief's sessions: %w", err)
 	}

@@ -4,6 +4,11 @@ package protocol
 // the member's approval rules, grants and auto-approval pass calls again.
 const MethodAssistantResume = "assistant.resume"
 
+// AssistantResumePaused is the reason a resume item gives while the
+// member's Pause stops it; a client names its own command in place of
+// "cfd".
+const AssistantResumePaused = "paused until cfd grant resume"
+
 // The kinds of what a hold keeps from passing.
 const (
 	AssistantResumeRule        = "rule"

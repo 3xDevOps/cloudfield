@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,9 +23,25 @@ import (
 // resume list and its digest are read from the store alone.
 const resumeSentinel = "sentinel: unrelated read failed"
 
-type resumeCaller struct{}
+// resumeCaller records each method called.
+type resumeCaller struct {
+	mu    sync.Mutex
+	calls []string
+}
 
-func (resumeCaller) Call(_ context.Context, method string, _ json.RawMessage) (json.RawMessage, *protocol.Error) {
+// took returns the methods called since the last take.
+func (c *resumeCaller) took() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := c.calls
+	c.calls = nil
+	return out
+}
+
+func (c *resumeCaller) Call(_ context.Context, method string, _ json.RawMessage) (json.RawMessage, *protocol.Error) {
+	c.mu.Lock()
+	c.calls = append(c.calls, method)
+	c.mu.Unlock()
 	if method == protocol.MethodAgentList {
 		return json.RawMessage(`{"agents":[]}`), nil
 	}
@@ -37,6 +55,7 @@ type resumeWorld struct {
 	member domain.MemberID
 	dana   domain.MemberID
 	ws     *domain.Workspace
+	caller *resumeCaller
 }
 
 func newResumeWorld(t *testing.T) *resumeWorld {
@@ -54,11 +73,11 @@ func newResumeWorld(t *testing.T) *resumeWorld {
 			t.Fatal(err)
 		}
 	}
-	w := &resumeWorld{t: t, db: db, member: ada.ID, dana: dana.ID}
+	w := &resumeWorld{t: t, db: db, member: ada.ID, dana: dana.ID, caller: &resumeCaller{}}
 	w.ws = w.workspace("api")
 	w.share(true)
 	w.svc = New(Config{Dir: filepath.Join(dir, "assistant"), Store: db, Host: &fakeHost{},
-		Caller: func(domain.MemberID) tools.Caller { return resumeCaller{} }})
+		Caller: func(domain.MemberID) tools.Caller { return w.caller }})
 	t.Cleanup(func() { _ = w.svc.Close() })
 	return w
 }
@@ -338,9 +357,17 @@ func TestResumeListReadsNoOtherMethod(t *testing.T) {
 	w.killRule(w.ws)
 	w.grant(0)
 	w.offAndOn()
+	w.caller.took()
 	list := w.list()
 	stale := w.changed("stale")
-	for name, v := range map[string]any{"list": list, "conflict": stale, "status": w.statusResume()} {
+	if calls := w.caller.took(); len(calls) != 0 {
+		t.Fatalf("list and conflict called %q; want no method", calls)
+	}
+	status := w.statusResume()
+	if calls := w.caller.took(); !slices.Equal(calls, []string{protocol.MethodAgentList}) {
+		t.Fatalf("status called %q; want agent.list only", calls)
+	}
+	for name, v := range map[string]any{"list": list, "conflict": stale, "status": status} {
 		raw, err := json.Marshal(v)
 		if err != nil {
 			t.Fatal(err)
@@ -356,6 +383,9 @@ func TestResumeListReadsNoOtherMethod(t *testing.T) {
 	}
 	if ok, err := w.resume(list.Digest); err != nil || !ok {
 		t.Fatalf("resume = %v, %v; want resumed", ok, err)
+	}
+	if calls := w.caller.took(); len(calls) != 0 {
+		t.Fatalf("resume called %q; want no method", calls)
 	}
 }
 
@@ -441,8 +471,9 @@ func TestResumeListsRevokedAndObserveOnlyGrants(t *testing.T) {
 	}
 }
 
-// A revoked grant stops the rules of its own workspace only; a Pause stops
-// every rule and auto-approval, with or without a grant.
+// A revoked grant stops the rules of its own workspace only, reached or
+// not; a Pause stops every rule, grant and auto-approval, with or without
+// a grant.
 func TestResumeListGivesThePauseAndARevokedGrantAsReasons(t *testing.T) {
 	w := newResumeWorld(t)
 	lib := w.workspace("lib")
@@ -451,21 +482,44 @@ func TestResumeListGivesThePauseAndARevokedGrantAsReasons(t *testing.T) {
 	w.revoke(lib.ID)
 	w.offAndOn()
 	items := byID(w.list().Items)
-	if items[inAPI.ID].Inactive != "" || items[inLib.ID].Inactive != revokedReason {
+	if items[inAPI.ID].Inactive != "" || items[inLib.ID].Inactive != "your grant in its workspace is revoked, so its calls there show a card" {
 		t.Fatalf("resume list = %+v; want only the rule in lib stopped by its revoked grant", items)
+	}
+	shown := w.list()
+	w.reach(lib.ID, false)
+	stale := w.changed(shown.Digest)
+	items = byID(stale.Items)
+	if items[inAPI.ID].Inactive != "" ||
+		items[inLib.ID].Inactive != "you no longer reach its workspace; your grant in its workspace is revoked, so its calls there show a card" {
+		t.Fatalf("resume list without lib = %+v; want the rule in lib with both reasons", items)
+	}
+	for name, v := range map[string]any{"list": w.list(), "conflict": stale} {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), string(lib.ID)) || strings.Contains(string(raw), "lib") {
+			t.Fatalf("%s names the workspace out of reach: %s", name, raw)
+		}
 	}
 
 	p := newResumeWorld(t)
-	r := p.launchRule()
+	r, k := p.launchRule(), p.killRule(p.ws)
+	g := p.grant(0)
 	p.autoApprove()
 	p.pause()
 	p.offAndOn()
 	items = byID(p.list().Items)
-	if auto := items[protocol.AssistantResumeAutoApprove]; auto.Inactive != pausedReason || !auto.Paused {
+	if auto := items[protocol.AssistantResumeAutoApprove]; auto.Inactive != "paused until cfd grant resume" || !auto.Paused {
 		t.Fatalf("auto-approval item = %+v; want it paused", auto)
 	}
-	if items[r.ID].Inactive != pausedReason {
-		t.Fatalf("rule item = %+v; want it paused", items[r.ID])
+	for _, id := range []string{r.ID, k.ID} {
+		if items[id].Inactive != "paused until cfd grant resume" {
+			t.Fatalf("rule item = %+v; want it paused", items[id])
+		}
+	}
+	if it := items[g.ID]; !it.Paused || !strings.HasSuffix(it.Wording, " · paused until cfd grant resume") {
+		t.Fatalf("grant item = %+v; want it paused", it)
 	}
 }
 
@@ -495,6 +549,21 @@ func TestResumeDigestCoversExpiry(t *testing.T) {
 	time.Sleep(time.Until(at) + 100*time.Millisecond)
 	if after := w.changed(before.Digest); !strings.Contains(after.Items[0].Wording, ", expired ") {
 		t.Fatalf("list after expiry = %+v; want it expired", after.Items)
+	}
+}
+
+// A grant's wording says expired or expires as the hold read it, however
+// late it is rendered.
+func TestGrantWordingFollowsTheHoldNotTheClock(t *testing.T) {
+	past := time.Now().Add(-time.Hour)
+	hg := store.HeldGrant{Grant: &store.Grant{ID: "g", Version: 1, Capabilities: []store.GrantCapability{store.CapAnswerQuestions}, ExpiresAt: &past},
+		Reached: true, WorkspaceName: "api"}
+	if got := grantWording(hg, false); !strings.Contains(got, ", expires ") {
+		t.Fatalf("wording of a hold read before expiry = %q; want expires", got)
+	}
+	hg.Expired = true
+	if got := grantWording(hg, false); !strings.Contains(got, ", expired ") {
+		t.Fatalf("wording of a hold read after expiry = %q; want expired", got)
 	}
 }
 

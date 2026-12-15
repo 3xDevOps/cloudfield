@@ -567,3 +567,164 @@ func TestMembersStoredOffStartHeld(t *testing.T) {
 		t.Fatalf("member stored on: hold = %+v; want none", h)
 	}
 }
+
+// A member merged into another has no hold to list or lift: their digest
+// clears nothing and writes no resume entry.
+func TestResumeRefusesAMergedMember(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	m, survivor := mustCreateMember(t, db), mustCreateMember(t, db)
+	if _, err := db.db.ExecContext(ctx, `UPDATE members SET role = 'super_admin' WHERE id = ?`, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	w := mustCreateWorkspace(t, db)
+	writer := GrantWriter{By: m.ID, Via: "cli"}
+	if _, err := db.SetGrant(ctx, GrantChange{Member: m.ID, Workspace: w.ID, Capabilities: []GrantCapability{CapAnswerQuestions}, Writer: writer}); err != nil {
+		t.Fatal(err)
+	}
+	setAssistantOff(t, db, m.ID, true)
+	setAssistantOff(t, db, m.ID, false)
+	shown := mustHold(t, db, m.ID)
+	if len(shown.Grants) != 1 || !shown.Grants[0].Reached {
+		t.Fatalf("hold before the merge = %+v; want the grant reached by role", shown)
+	}
+	if _, err := db.db.ExecContext(ctx, `UPDATE members SET merged_into = ? WHERE id = ?`, survivor.ID, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, err := db.ResumeAssistantHold(ctx, m.ID, shown.Digest(), writer); ok || !errors.Is(err, ErrNotFound) || len(got.Grants) != 0 {
+		t.Fatalf("resume of a merged member = %+v, %v, %v; want ErrNotFound and nothing read", got, ok, err)
+	}
+	if h, err := db.AssistantHold(ctx, m.ID); !errors.Is(err, ErrNotFound) || len(h.Grants) != 0 {
+		t.Fatalf("hold of a merged member = %+v, %v; want ErrNotFound", h, err)
+	}
+	if held, err := db.AssistantHeld(ctx, m.ID); err != nil || !held {
+		t.Fatalf("stored hold of a merged member = %v, %v; want kept", held, err)
+	}
+	if e := resumeEntries(t, db, m.ID); len(e) != 0 {
+		t.Fatalf("resume entries = %+v; want none", e)
+	}
+}
+
+// A rule's reach is part of the digest on its own: the digest of a list
+// that showed the rule out of reach is refused once it is back in reach.
+func TestResumeDigestCoversARuleOutOfReach(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	m := mustCreateMember(t, db)
+	w := reachedWorkspace(t, db, m.ID)
+	if _, err := db.AddAssistantRule(ctx, m.ID, AssistantRuleKey{Method: "run.kill", WorkspaceID: string(w.ID)}, "stop in w", "stop"); err != nil {
+		t.Fatal(err)
+	}
+	setAssistantOff(t, db, m.ID, true)
+	setAssistantOff(t, db, m.ID, false)
+	if err := db.RevokeWorkspaceGrant(ctx, w.ID, m.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	out := mustHold(t, db, m.ID)
+	if len(out.Rules) != 1 || out.Rules[0].Reached {
+		t.Fatalf("hold out of reach = %+v; want the rule unreached", out.Rules)
+	}
+	if err := db.GrantWorkspace(ctx, w.ID, m.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := db.ResumeAssistantHold(ctx, m.ID, out.Digest(), GrantWriter{By: m.ID, Via: "cli"})
+	if ok || !errors.Is(err, ErrConflict) || len(got.Rules) != 1 || !got.Rules[0].Reached {
+		t.Fatalf("resume once back in reach = %+v, %v, %v; want ErrConflict with the rule reached", got.Rules, ok, err)
+	}
+	if h := mustHold(t, db, m.ID); !h.Held() {
+		t.Fatalf("hold after the refused resume = %+v; want kept", h)
+	}
+}
+
+// Expiry is part of the digest for a grant out of reach too.
+func TestResumeDigestCoversExpiryOutOfReach(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	m := mustCreateMember(t, db)
+	w := reachedWorkspace(t, db, m.ID)
+	at := time.Now().Add(1500 * time.Millisecond)
+	writer := GrantWriter{By: m.ID, Via: "cli"}
+	if _, err := db.SetGrant(ctx, GrantChange{Member: m.ID, Workspace: w.ID, Capabilities: []GrantCapability{CapAnswerQuestions},
+		ExpiresAt: &at, Writer: writer}); err != nil {
+		t.Fatal(err)
+	}
+	setAssistantOff(t, db, m.ID, true)
+	setAssistantOff(t, db, m.ID, false)
+	if err := db.RevokeWorkspaceGrant(ctx, w.ID, m.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	before := mustHold(t, db, m.ID)
+	if len(before.Grants) != 1 || before.Grants[0].Reached || before.Grants[0].Expired {
+		t.Fatalf("hold before expiry = %+v; want the grant out of reach, unexpired", before.Grants)
+	}
+	time.Sleep(time.Until(at) + 100*time.Millisecond)
+	got, ok, err := db.ResumeAssistantHold(ctx, m.ID, before.Digest(), writer)
+	if ok || !errors.Is(err, ErrConflict) || len(got.Grants) != 1 || !got.Grants[0].Expired {
+		t.Fatalf("resume after expiry = %+v, %v, %v; want ErrConflict with the grant expired", got.Grants, ok, err)
+	}
+}
+
+// A resume reads reach in the transaction that clears the hold: racing a
+// restored workspace access, a clear from the digest of a list out of
+// reach happens only while the access is still gone.
+func TestResumeReadsReachInTheClearingTransaction(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	m := mustCreateMember(t, db)
+	w := reachedWorkspace(t, db, m.ID)
+	writer := GrantWriter{By: m.ID, Via: "cli"}
+	if _, err := db.SetGrant(ctx, GrantChange{Member: m.ID, Workspace: w.ID, Capabilities: []GrantCapability{CapAnswerQuestions}, Writer: writer}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.db.ExecContext(ctx, `CREATE TABLE clear_probe (reached INTEGER NOT NULL);
+		CREATE TRIGGER clear_probe AFTER UPDATE OF held_since ON assistant_settings
+		WHEN OLD.held_since IS NOT NULL AND NEW.held_since IS NULL
+		BEGIN INSERT INTO clear_probe SELECT EXISTS (SELECT 1 FROM workspace_grants WHERE workspace_id = '`+string(w.ID)+`' AND member_id = NEW.member_id); END`); err != nil {
+		t.Fatal(err)
+	}
+	var resumed, refused int
+	for i := 0; i < 100; i++ {
+		setAssistantOff(t, db, m.ID, true)
+		if err := db.RevokeWorkspaceGrant(ctx, w.ID, m.ID, ""); err != nil {
+			t.Fatal(err)
+		}
+		setAssistantOff(t, db, m.ID, false)
+		out := mustHold(t, db, m.ID)
+		var wg sync.WaitGroup
+		var ok bool
+		var resumeErr, grantErr error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_, ok, resumeErr = db.ResumeAssistantHold(ctx, m.ID, out.Digest(), writer)
+		}()
+		go func() {
+			defer wg.Done()
+			grantErr = db.GrantWorkspace(ctx, w.ID, m.ID, "")
+		}()
+		wg.Wait()
+		if grantErr != nil {
+			t.Fatalf("round %d: GrantWorkspace: %v", i, grantErr)
+		}
+		switch {
+		case ok && resumeErr == nil:
+			resumed++
+			var reached bool
+			if err := db.db.QueryRowContext(ctx, `SELECT reached FROM clear_probe ORDER BY rowid DESC LIMIT 1`).Scan(&reached); err != nil {
+				t.Fatal(err)
+			}
+			if reached {
+				t.Fatalf("round %d: cleared from a list out of reach with the access already back", i)
+			}
+		case errors.Is(resumeErr, ErrConflict):
+			refused++
+		default:
+			t.Fatalf("round %d: resume = %v, %v", i, ok, resumeErr)
+		}
+	}
+	t.Logf("resumed %d, refused %d", resumed, refused)
+}

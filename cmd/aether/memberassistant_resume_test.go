@@ -66,11 +66,19 @@ func TestMemberAssistantResumePrintsTheListAndTheCommand(t *testing.T) {
 			Inactive: "account m-bob is no longer shared with you"},
 		{Kind: protocol.AssistantResumeAutoApprove, ID: protocol.AssistantResumeAutoApprove,
 			Wording: "Act without asking: launches, saves, and messages or stops your own sessions with no card.\x1b[2J"},
+		{Kind: protocol.AssistantResumeGrant, ID: "grant-1", Version: 2, Paused: true,
+			Wording: "In api: answer your own sessions' questions with one of their options (grant v2) · " + protocol.AssistantResumePaused},
+		{Kind: protocol.AssistantResumeRule, ID: "rule-2", Wording: "Always approve stopping your own sessions in api", Paused: true,
+			Inactive: protocol.AssistantResumePaused},
 	}}
+	pause := "paused until " + cli.SelfCommand() + " grant resume"
 	want := "held since 2026-12-15 09:30: these pass nothing until you resume:\n" +
 		"  Always approve launches of Claude Code on bob's account\n" +
 		"    Inactive: account m-bob is no longer shared with you\n" +
 		"  Act without asking: launches, saves, and messages or stops your own sessions with no card. [2J\n" +
+		"  In api: answer your own sessions' questions with one of their options (grant v2) · " + pause + "\n" +
+		"  Always approve stopping your own sessions in api\n" +
+		"    Inactive: " + pause + "\n" +
 		"Resume: " + cli.SelfCommand() + " member assistant resume --digest d1\n"
 	c, calls := heldServer(t, list)
 	var out strings.Builder

@@ -152,6 +152,9 @@ func (d *DB) ResumeAssistantHold(ctx context.Context, member domain.MemberID, di
 		return AssistantHold{}, false, fmt.Errorf("store: begin resume assistant hold: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	if _, err = liveRole(ctx, tx, member); err != nil {
+		return AssistantHold{}, false, fmt.Errorf("store: resume assistant hold: %w", err)
+	}
 	var off bool
 	err = tx.QueryRowContext(ctx, `SELECT assistant_off FROM assistant_settings WHERE member_id = ?`, member).Scan(&off)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -191,16 +194,25 @@ func liftAssistantHold(ctx context.Context, tx *sql.Tx, member domain.MemberID, 
 // switch on lifted it.
 func liftEmptyAssistantHold(ctx context.Context, tx *sql.Tx, member domain.MemberID) error {
 	h, err := readAssistantHold(ctx, tx, member, time.Now())
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
 	if err != nil || !h.Held() || h.keeps() {
 		return err
 	}
 	return liftAssistantHold(ctx, tx, member, GrantWriter{By: member})
 }
 
+// readAssistantHold reads member's hold; a member merged into another, or
+// gone, is ErrNotFound.
 func readAssistantHold(ctx context.Context, q querier, member domain.MemberID, now time.Time) (AssistantHold, error) {
+	role, err := liveRole(ctx, q, member)
+	if err != nil {
+		return AssistantHold{}, err
+	}
 	h := AssistantHold{Member: member}
 	var since sql.NullInt64
-	err := q.QueryRowContext(ctx, `SELECT held_since, hold_generation, auto_approve FROM assistant_settings WHERE member_id = ?`, member).
+	err = q.QueryRowContext(ctx, `SELECT held_since, hold_generation, auto_approve FROM assistant_settings WHERE member_id = ?`, member).
 		Scan(&since, &h.Generation, &h.AutoApprove)
 	if errors.Is(err, sql.ErrNoRows) {
 		return AssistantHold{Member: member}, nil
@@ -211,7 +223,7 @@ func readAssistantHold(ctx context.Context, q querier, member domain.MemberID, n
 	if since.Valid {
 		h.Since = time.Unix(since.Int64, 0).UTC()
 	}
-	reach, err := reachedWorkspaces(ctx, q, member)
+	reach, err := reachedWorkspaces(ctx, q, member, role)
 	if err != nil {
 		return AssistantHold{}, err
 	}
@@ -226,17 +238,23 @@ func readAssistantHold(ctx context.Context, q querier, member domain.MemberID, n
 	return h, err
 }
 
-// reachedWorkspaces lists the workspaces member reaches, judged as the
-// permissions package judges a call: by their role and workspace access.
-func reachedWorkspaces(ctx context.Context, q querier, member domain.MemberID) ([]domain.WorkspaceID, error) {
-	actor := permissions.Actor{ID: member}
-	err := q.QueryRowContext(ctx, `SELECT role FROM members WHERE id = ?`, member).Scan(&actor.Role)
+// liveRole is member's role; ErrNotFound when no member has that id or it
+// was merged into another.
+func liveRole(ctx context.Context, q querier, member domain.MemberID) (domain.Role, error) {
+	var role domain.Role
+	err := q.QueryRowContext(ctx, `SELECT role FROM members WHERE id = ? AND merged_into = ''`, member).Scan(&role)
 	if errors.Is(err, sql.ErrNoRows) {
-		return []domain.WorkspaceID{}, nil
+		return "", fmt.Errorf("member %s: %w", member, ErrNotFound)
 	}
-	if err != nil {
-		return nil, err
-	}
+	return role, err
+}
+
+// reachedWorkspaces lists the workspaces member, with role, reaches,
+// judged as the permissions package judges a call: by role and workspace
+// access.
+func reachedWorkspaces(ctx context.Context, q querier, member domain.MemberID, role domain.Role) ([]domain.WorkspaceID, error) {
+	actor := permissions.Actor{ID: member, Role: role}
+	var err error
 	if actor.Access, err = memberWorkspaces(ctx, q, member); err != nil {
 		return nil, err
 	}
@@ -280,7 +298,7 @@ func heldRules(ctx context.Context, q querier, member domain.MemberID, reach []d
 		hr := HeldRule{Rule: r, Reached: true}
 		if ws := domain.WorkspaceID(r.Key.WorkspaceID); ws != "" {
 			hr.Reached = slices.Contains(reach, ws)
-			hr.Revoked = hr.Reached && slices.ContainsFunc(grants, func(g HeldGrant) bool { return g.Grant.Workspace == ws && g.Grant.Revoked })
+			hr.Revoked = slices.ContainsFunc(grants, func(g HeldGrant) bool { return g.Grant.Workspace == ws && g.Grant.Revoked })
 		}
 		if hr.Unshared, err = accountUnshared(ctx, q, member, r.Key.AccountMemberID); err != nil {
 			return nil, err

@@ -26,7 +26,7 @@ func (*ResumeChangedError) Error() string {
 const (
 	// autoApproveWording is the resume item of auto-approval.
 	autoApproveWording = "Act without asking: launches, saves, and messages or stops your own sessions with no card."
-	pausedReason       = "paused until cfd grant resume"
+	pausedReason       = protocol.AssistantResumePaused
 	revokedReason      = "your grant in its workspace is revoked, so its calls there show a card"
 	unsharedReason     = "the account it launches on is no longer shared with you"
 	unreachedReason    = "you no longer reach its workspace"

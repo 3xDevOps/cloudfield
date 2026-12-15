@@ -77,10 +77,11 @@ func printResume(w io.Writer, list protocol.AssistantResume) error {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "held since %s: these pass nothing until you resume:\n", since)
+	pause := strings.NewReplacer(protocol.AssistantResumePaused, named("paused until cloudfield grant resume"))
 	for _, it := range list.Items {
-		fmt.Fprintf(&b, "  %s\n", printable(it.Wording))
+		fmt.Fprintf(&b, "  %s\n", printable(pause.Replace(it.Wording)))
 		if it.Inactive != "" {
-			fmt.Fprintf(&b, "    Inactive: %s\n", printable(it.Inactive))
+			fmt.Fprintf(&b, "    Inactive: %s\n", printable(pause.Replace(it.Inactive)))
 		}
 	}
 	fmt.Fprintf(&b, named("Resume: cloudfield member assistant resume --digest %s\n"), list.Digest)
