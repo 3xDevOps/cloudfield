@@ -2269,8 +2269,8 @@ Check the file and try again.` A file over 64 MiB is not replaced
 same **View** access and addressing as `files.read`: a session checkout with
 `run_id`, the workspace base branch without it. Both methods return `-32000`
 for a missing file in a session checkout. Other read failures in an existing
-checkout can return `-32004` `file could not be read. Check the file permissions
-and try again.` A file over 64 MiB answers `-32602`
+checkout can return `-32004` `file could not be read. Try again; if it
+keeps failing, check the session is running.` A file over 64 MiB answers `-32602`
 `files.download: <path> is <size> bytes, over the 64 MiB limit.` followed by
 `For a live session, use cloudfield ssh <session-id> cat <path>.` or
 `Read the file from the base branch in your Git clone.`

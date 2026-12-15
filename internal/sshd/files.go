@@ -497,7 +497,7 @@ func filesReadError(method, run string, err error) *protocol.Error {
 		if errors.Is(err, fs.ErrNotExist) {
 			return &protocol.Error{Code: protocol.CodeNotFound, Message: method + ": file not found. Check the path and try again."}
 		}
-		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": file could not be read. Check the file permissions and try again."}
+		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": file could not be read. Try again; if it keeps failing, check the session is running."}
 	}
 	if (method == protocol.MethodFilesFind || method == protocol.MethodFilesSearch) &&
 		(run != "" && !gone || run == "" && !errors.Is(err, gitengine.ErrRepoNotFound)) {

@@ -102,7 +102,7 @@ func TestFilesReadFailureInSession(t *testing.T) {
 	params := protocol.FilesReadParams{WorkspaceID: string(e.ws.ID), RunID: string(e.run.ID), Path: "file.txt"}
 	for _, method := range []string{protocol.MethodFilesRead, protocol.MethodFilesDownload} {
 		pe := wireErrOf(t, c.Call(method, params, nil))
-		if pe.Code != protocol.CodeUnavailable || pe.Message != method+": file could not be read. Check the file permissions and try again." {
+		if pe.Code != protocol.CodeUnavailable || pe.Message != method+": file could not be read. Try again; if it keeps failing, check the session is running." {
 			t.Errorf("%s service failure = %+v", method, pe)
 		}
 	}
