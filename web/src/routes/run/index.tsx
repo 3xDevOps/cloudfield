@@ -391,21 +391,38 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   // Chat's rail only shows open comments while Chat itself is on screen;
   // otherwise Details must keep showing them, or they appear nowhere.
   const notesShownInRail = view === 'session' && notesWide
-  const pullRequest = useRunPullRequest(run, agent, agentName, nav)
-  // Every view Details opens shows behind it, in this tile or another, so the sheet over it closes first.
-  const detailsNav: RunNavigation = {
-    ...nav,
-    go: (...args) => {
-      setOverlayDetails(false)
-      nav.go(...args)
-    },
-    focusComposer: () => {
-      setOverlayDetails(false)
-      nav.focusComposer()
-    },
+  const runPullRequest = useRunPullRequest(run, agent, agentName, nav)
+  // A press in the Details sheet, or in the checks dialog it opens, that moves the person elsewhere closes the sheet, which
+  // would otherwise cover where they went. Closed as the store changes, in the same render, so the place gone to keeps focus.
+  // The press is forgotten in a task, not a microtask: a browser runs microtasks between React's capture and bubble listeners.
+  const place = useCallback(() => {
+    const s = useStore.getState()
+    const tile = tileList(s.tiles.root).find((each) => each.id === s.tiles.focused)
+    const tab = tile && activeTab(tile)
+    const resolved = (view?: string) => resolveView({ runId: run.id, view: isRunView(view) ? view : undefined }, run, cap, s.runViewMemory)
+    return JSON.stringify([
+      s.route.name, s.route.params.runId, s.route.params.agent, s.route.params.runId === run.id ? resolved(s.route.params.view) : s.route.params.view, s.route.params.repo,
+      s.tiles.focused, tab?.runId, tab?.runId === run.id ? resolved(tab.view) : tab?.view, tab?.repo, tab?.panels && [...tab.panels].sort(),
+    ])
+  }, [run, cap])
+  const pressedAt = useRef<string | null>(null)
+  const leftByPress = useRef(false)
+  useEffect(() => useStore.subscribe(() => {
+    if (pressedAt.current === null || place() === pressedAt.current) return
+    pressedAt.current = null
+    leftByPress.current = true
+    setOverlayDetails(false)
+  }), [place])
+  const pressInDetails = () => {
+    if (inline || !overlayDetails) return
+    pressedAt.current = place()
+    setTimeout(() => {
+      pressedAt.current = null
+    })
   }
+  const pullRequest = { ...runPullRequest, panel: runPullRequest.panel && <div className="contents" onClickCapture={pressInDetails}>{runPullRequest.panel}</div> }
   const details = (inset: boolean) => (
-    <RunDetails run={run} shown={shown} agent={agent} agentName={agentName} room={room} nav={detailsNav} inset={inset} noteFocus={noteFocus} onNoteFocused={() => setNoteFocus(false)} notesWide={notesShownInRail} pullRequest={pullRequest} />
+    <RunDetails run={run} shown={shown} agent={agent} agentName={agentName} room={room} nav={nav} inset={inset} noteFocus={noteFocus} onNoteFocused={() => setNoteFocus(false)} notesWide={notesShownInRail} pullRequest={pullRequest} />
   )
 
   return (
@@ -656,10 +673,18 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
               ;(event.currentTarget as HTMLElement).focus()
             }}
             onCloseAutoFocus={(event) => {
+              if (leftByPress.current) {
+                leftByPress.current = false
+                event.preventDefault()
+                // Where nothing at the place gone to took the keyboard, its tile's heading does, as when focus moves between tiles.
+                if (document.activeElement === document.body) focusHeading(useStore.getState().tiles.focused)
+                return
+              }
               if (!returnTo.current?.isConnected) return
               event.preventDefault()
               returnTo.current.focus()
             }}
+            onClickCapture={pressInDetails}
             style={mobile ? undefined : { width: detailsWidth }}
             // On a phone only Details scrolls, under the title and Close; what sticks inside it holds to that one scroller. Clipped, not
             // hidden: a hidden overflow is still a scroller, which scrollIntoView would move the title and Close in.

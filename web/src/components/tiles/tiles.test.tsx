@@ -8,6 +8,7 @@ import { changeTiles, openToSide } from '@/components/tiles/area'
 import { TileArea } from '@/components/tiles/tile-area'
 import type * as xtermHostModule from '@/components/xterm-host'
 import type * as apiModule from '@/lib/api'
+import { api } from '@/lib/api'
 import { bindRouteToUrl, routeFromQuery, routeQuery } from '@/lib/url-state'
 import { lookupRoute } from '@/routes/registry'
 import { RunFrame, type FrameTile } from '@/routes/run'
@@ -832,6 +833,33 @@ describe('the header row', () => {
     await userEvent.click(within(sheet).getByRole('button', { name: 'Review' }))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Session details' })).toBeNull())
     expect(names()).toEqual([`${first}, Chat, tile 1 of 2`, `${first}, Changes, tile 2 of 2`])
+    // Past the dialog's deferred return of focus.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(tiles()[1]!.contains(document.activeElement)).toBe(true)
+  })
+
+  it('closes the Details sheet whose Subsessions Open selects the child in the tile beside it', async () => {
+    sized(1600, 900)
+    vi.mocked(api.runChildren).mockResolvedValue({
+      root_run_id: 'run_1',
+      children: [{
+        run_id: 'run_2', parent_run_id: 'run_1', root_run_id: 'run_1', purpose: 'speed up search', harness: 'claude', mode: 'acp',
+        owner_member_id: alice.id, account_member_id: alice.id, state: 'working', created_at: '2026-08-14T10:03:00Z',
+      }],
+      limits: { max_live: 8 },
+      usage: { runs: 1, metered_runs: 0, unmetered_runs: 1, input_tokens: 0, output_tokens: 0, cost_usd: 0, by_account: [] },
+    })
+    show('run_1', 'session')
+    beside('run_2')
+    await settled()
+    fireEvent.pointerDown(tiles()[0])
+    fireEvent.pointerUp(tiles()[0])
+    await settled()
+    await userEvent.click(tile(1).getByRole('button', { name: 'Show details' }))
+    const sheet = within(await screen.findByRole('dialog', { name: 'Session details' }))
+    await userEvent.click(await sheet.findByRole('button', { name: 'Open' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Session details' })).toBeNull())
+    expect(state().route.params.runId).toBe('run_2')
   })
 
   it('offers Open sidebar on the first strip while the sidebar is hidden', () => {

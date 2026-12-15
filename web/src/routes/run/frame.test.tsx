@@ -1405,6 +1405,70 @@ describe('run details', () => {
     })))
   })
 
+  it('keeps Details open when Take control to decide asks for the Terminal already on screen, so the decision shows there', async () => {
+    vi.mocked(api.runRoomList).mockResolvedValue({ messages: [roomMessage({
+      id: 'steer_1', kind: 'steer_request', state: 'queued', actor_id: bob.id, body: 'add a test', deliver_after: '2099-01-01T00:00:00Z',
+    })] })
+    open()
+    const panel = await details()
+    const card = () => panel.getByText('Bob sent the agent a message').closest('[data-slot=request-card]') as HTMLElement
+    await waitFor(() => expect(card()).toBeTruthy())
+    await userEvent.click(within(card()).getByRole('button', { name: 'Take control to decide' }))
+    attached(true)
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(screen.getByRole('dialog', { name: 'Session details' })).toBeDefined()
+    expect(within(card()).getByRole('button', { name: 'Approve' })).toBeDefined()
+  })
+
+  it('closes Details when the checks dialog it opened sends the person to Chat', async () => {
+    const origin = 'git@github.com:acme/app.git'
+    useStore.setState({ workspaces: { [workspace.id]: { ...workspace, origin } } })
+    const status = await api.runGitStatus({ run_id: 'run_1' })
+    const none = await api.runPRFeedback({ run_id: 'run_1' } as Parameters<typeof api.runPRFeedback>[0])
+    vi.spyOn(api, 'runGitStatus').mockResolvedValue({ ...status, remotes: [{ name: 'origin', fetch_urls: [origin], push_urls: [origin] }] })
+    vi.spyOn(api, 'runPRFeedback').mockResolvedValue({
+      ...none,
+      pull_request: {
+        number: 7, url: 'https://github.com/acme/app/pull/7', state: 'open', title: 'Retry uploads', draft: false,
+        repository: 'acme/app', base_branch: 'main', head_repository: 'acme/app', head_branch: status.branch, head_oid: status.head,
+      },
+      checks: [{ name: 'lint', status: 'completed', conclusion: 'failure', url: 'https://github.com/acme/app/actions/runs/1/job/2' }],
+    })
+    xterm.enabled = false
+    follow({ mode: 'acp', acp: true }, 'trace')
+    const panel = await details()
+    await userEvent.click(await panel.findByRole('button', { name: '1 failing' }))
+    const checks = within(await screen.findByRole('dialog', { name: 'Pull request #7' }))
+    await userEvent.click(checks.getByRole('button', { name: 'Send to agent' }))
+    await userEvent.click(await checks.findByRole('button', { name: 'Open the chat' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Session details' })).toBeNull())
+    expect(useStore.getState().route.params.view).toBe('session')
+  })
+
+  /** An interrupted session's Details, without the teammate's message an earlier case left queued, which would take the card's action. */
+  async function replying(view: string) {
+    vi.mocked(api.runRoomList).mockResolvedValue({ messages: [] })
+    xterm.enabled = false
+    follow({ mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', reason: 'turn interrupted' }, view)
+    return details()
+  }
+
+  it('closes Details when its Reply opens Chat, and leaves the keyboard in the composer', async () => {
+    const panel = await replying('trace')
+    await userEvent.click(await panel.findByRole('button', { name: 'Reply' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Session details' })).toBeNull())
+    // Past the dialog's deferred return of focus.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(document.activeElement).toBe(screen.getByLabelText('Message the agent'))
+  })
+
+  it('keeps Details open when its Reply asks for the Chat already on screen', async () => {
+    const panel = await replying('session')
+    await userEvent.click(await panel.findByRole('button', { name: 'Reply' }))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(screen.getByRole('dialog', { name: 'Session details' })).toBeDefined()
+  })
+
   it('lets the member in control type a held mail wake now or dismiss it, and keeps a refused one with its reason', async () => {
     const wake = roomMessage({
       id: 'wake_1', kind: 'steer_request', state: 'queued', via: 'agent mail', deliver_after: '2099-01-01T00:00:00Z',
@@ -1791,7 +1855,7 @@ describe('the session composer', () => {
     const params = { runId: 'run_1', view: 'session', focus: 'composer' }
     useStore.setState({ route: { name: 'run', params } })
     render(<View params={params} />)
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Message the agent' })))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Message the agent')))
   })
 
   it('unwinds Escape from an empty composer to the timeline, then to the board', async () => {
