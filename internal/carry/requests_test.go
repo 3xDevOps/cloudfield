@@ -168,8 +168,8 @@ func TestRequestDecisions(t *testing.T) {
 		if err != nil || got.State != carry.RequestWithdrawn {
 			t.Fatalf("merge: %+v %v", got, err)
 		}
-		if stored, gerr := f.svc.Get(ctx, id); gerr != nil || stored.State != carry.RequestWithdrawn {
-			t.Fatalf("stored: %+v %v", stored, gerr)
+		if stored, getErr := f.svc.Get(ctx, id); getErr != nil || stored.State != carry.RequestWithdrawn {
+			t.Fatalf("stored: %+v %v", stored, getErr)
 		}
 		waiting, err := f.svc.Waiting(ctx, r.ID)
 		if err != nil || len(waiting) != 1 || waiting[0].ID == id || waiting[0].Head != "n2" {

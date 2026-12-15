@@ -42,10 +42,10 @@ type attentionRun struct {
 	opened     map[domain.RunInputRequest]time.Time
 	asked      *domain.RunInputRequest
 	controller domain.MemberID
-	// carryKind is the kind of the carried session's first request.
-	carryKind carry.RequestKind
-	inputs    []domain.RunInputRequest
-	pending   []acphost.Request
+	// carry are the requests the carried session raised to a person.
+	carry   []carryRequest
+	inputs  []domain.RunInputRequest
+	pending []acphost.Request
 	// open are the run's open room questions and queued steer requests,
 	// oldest first, read only when a room row can hold.
 	open []*store.RoomMessage
@@ -60,7 +60,8 @@ type attentionViewer struct {
 // attentionList is the server port of the dashboard's Needs you rows
 // (needsYouConditions in web/src/lib/needs-you.ts): each run listed once,
 // under the first row that holds for the caller, worded as that row is,
-// and beside it each question it asked the caller (workspaceAsks).
+// and beside it each question it asked the caller (workspaceAsks) and each
+// carry request the caller may allow (carryItems).
 func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	p, perr := decodeParams[protocol.AttentionListParams](raw)
 	if perr != nil {
@@ -125,6 +126,7 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 			if item, ok := attentionItem(r, viewer); ok && (item.Kind != protocol.AttentionKindNeedsInput || !asks.replacesNeedsInput(run)) {
 				items = append(items, item)
 			}
+			items = append(items, carryItems(r, viewer)...)
 			open, late := asks.of(run)
 			items, defaulted = append(items, open...), append(defaulted, late...)
 		}
@@ -249,12 +251,15 @@ func (s *Server) attentionRun(ctx context.Context, run *domain.Run) (*attentionR
 		r.warning = s.cfg.Runs.Warning(run.ID, run.Activity)
 		r.conversationErr = s.cfg.Runs.Sleep(run.ID).ConversationError
 		r.opened = s.cfg.Runs.InputOpened(run.ID)
-		if in := r.carryInput(); in != nil && s.cfg.Carry != nil {
+		for _, in := range r.inputs {
+			if in.SessionID != domain.CarrySessionID || s.cfg.Carry == nil {
+				continue
+			}
 			req, err := s.cfg.Carry.Get(ctx, in.ID)
 			if err != nil {
 				return nil, err
 			}
-			r.carryKind = req.Kind
+			r.carry = append(r.carry, carryRequest{input: in, kind: req.Kind, since: req.CreatedAt})
 		}
 		if run.ACP && len(r.inputs) > 0 {
 			r.pending = s.cfg.Runs.ACPPending(run.ID)
@@ -355,13 +360,28 @@ func (r *attentionRun) firstInput(kinds ...string) *domain.RunInputRequest {
 	return nil
 }
 
-func (r *attentionRun) carryInput() *domain.RunInputRequest {
-	for i := range r.inputs {
-		if r.inputs[i].SessionID == domain.CarrySessionID {
-			return &r.inputs[i]
+type carryRequest struct {
+	input domain.RunInputRequest
+	kind  carry.RequestKind
+	since time.Time
+}
+
+// carryItems are the items of r's carry requests the viewer may allow, one
+// per request, beside whatever row the run holds: a person can answer any
+// of them in any order.
+func carryItems(r *attentionRun, viewer attentionViewer) []protocol.AttentionItem {
+	var out []protocol.AttentionItem
+	for _, c := range r.carry {
+		if c.input.For != viewer.id {
+			continue
 		}
+		out = append(out, protocol.AttentionItem{
+			Kind: protocol.AttentionKindPermission, RunID: string(r.run.ID), WorkspaceID: string(r.run.WorkspaceID),
+			Title: push.RunTitle(r.run), Harness: r.run.Harness, Reason: "Permission requested", Since: since(&c.since),
+			Request: &protocol.AttentionRequest{ID: c.input.ID, Kind: c.input.Kind, Title: c.input.Title, Options: carryOptions(c.kind)},
+		})
 	}
-	return nil
+	return out
 }
 
 // carryOptions are the answers to a carried session's request of kind:
@@ -429,10 +449,6 @@ func since(t *time.Time) string {
 func (r *attentionRun) request(input *domain.RunInputRequest) *protocol.AttentionRequest {
 	r.asked = input
 	out := &protocol.AttentionRequest{ID: input.ID, Kind: input.Kind}
-	if input.SessionID == domain.CarrySessionID {
-		out.Title, out.Options = input.Title, carryOptions(r.carryKind)
-		return out
-	}
 	if input.SessionID == domain.SudoSessionID {
 		out.Title = input.Title
 		out.Options = []protocol.AttentionOption{
@@ -454,16 +470,6 @@ func (r *attentionRun) request(input *domain.RunInputRequest) *protocol.Attentio
 }
 
 var attentionRows = []attentionRow{
-	{
-		kind:       protocol.AttentionKindPermission,
-		background: true,
-		holds:      func(r *attentionRun) bool { return r.carryInput() != nil },
-		resolvers:  func(r *attentionRun) []domain.MemberID { return []domain.MemberID{r.carryInput().For} },
-		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
-			item.Reason = "Permission requested"
-			item.Request = r.request(r.carryInput())
-		},
-	},
 	{
 		kind:       protocol.AttentionKindPermission,
 		background: true,
