@@ -155,6 +155,7 @@ type Config struct {
 	// AssistantMemory is -assistant-memory: the Assistant keeps memory and
 	// rules. Off, the server behaves as before release M1.
 	AssistantMemory bool
+	AssistantTeam   bool
 	// HarnessUpdateDisabled stops pre-launch harness updates. The zero
 	// value keeps them on, which is the shipped default.
 	HarnessUpdateDisabled bool
@@ -325,6 +326,9 @@ func (p ptyTranscript) Replay(run domain.RunID) (io.ReadCloser, bool, error) {
 // permission model (steer capability) against the store.
 func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if err = scheduler.ValidateRunBudgets(cfg.RunCPULimit, cfg.RunMemoryBytes, cfg.RunPidsLimit); err != nil {
+		return nil, err
+	}
+	if err = cfg.checkTeamOptions(); err != nil {
 		return nil, err
 	}
 	if cfg.DataDir == "" {
