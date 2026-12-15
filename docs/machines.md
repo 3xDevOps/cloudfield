@@ -1,16 +1,13 @@
 # Machines
 
-A Cloudfield server can take more machines. A **host** is a machine that
-joined a Cloudfield server to run session VMs for it; the server it joined
-is its **primary**. A host keeps no database, no members and no dashboard:
-people keep using the primary as before.
+**Developer nightly only.** This guide is for developers iterating
+quickly on Cloudfield. Cloudfield v0.10.0 runs sessions on
+one server. It has no `host` command.
 
-> [!NOTE]
-> A host runs nothing yet. This release joins a machine and keeps its link
-> to the primary, so the primary knows it, its health and its key. Sessions
-> start on hosts from step 1c of
-> [the several-machines plan](plans/2026-11-27-multi-machine.md); until then
-> every session runs on the primary.
+A **host** is a machine you join to a Cloudfield server, the **primary**.
+Members still use the primary's dashboard. Joining registers the host
+and connects it to the primary. Check [what a host can run](#a-hosts-session-vms)
+before relying on it for extra capacity.
 
 ## Add a machine
 

@@ -1,7 +1,7 @@
 # Edge signing key rotation: an offline root certifies each key
 
 Nothing here is built. The plan of record, with the owner's decisions, is
-[`docs/plans/2026-12-03-edge-signing-key.md`](../../../docs/plans/2026-12-03-edge-signing-key.md);
+[`engineering/plans/2026-12-03-edge-signing-key.md`](../../../engineering/plans/2026-12-03-edge-signing-key.md);
 its "Terms" table defines signing key, root key (R), certificate, edge name
 and introduction. This file is the design a builder implements and a
 reviewer checks. Each rule is stated once, in the section named for it.

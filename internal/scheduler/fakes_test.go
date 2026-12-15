@@ -1330,6 +1330,9 @@ func (p *fakePTY) StartSession(_ context.Context, key ptyhost.SessionKey, att ru
 		for {
 			n, err := att.Stdout().Read(buf)
 			if n > 0 {
+				if observer, ok := att.(ptyhost.OutputObserver); ok {
+					observer.AgentOutput(buf[:n], time.Now())
+				}
 				sess.mu.Lock()
 				sess.out.Write(buf[:n])
 				sess.last = time.Now().UTC()

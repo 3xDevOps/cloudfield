@@ -306,7 +306,7 @@ by its member, among the largest storage owners.
   stopped, one past the limits above or past 2 of its kind, one a server
   from before the pools made for the subsessions of one lead, and one whose
   VM a server with another
-  [guest protocol](vm-guest.md) started. Kept spares count toward the
+  guest protocol started. Kept spares count toward the
   pool's 2, so none is made beside them; a kind that had 3 keeps the 2
   made last, since the next server does not know of the burst.
   A kept spare is at the commit the base branch had when it was made, and
@@ -369,8 +369,7 @@ What follows from an agent whose process started before the launch:
   ([install.md](install.md#server-prerequisites)). On the production host
   a waiting spare's VM held 1.3 to 1.5 GB with oh-my-pi started, so a pool
   of 2 holds about 3 GB for each kind. The tool caches a spare
-  writes are kept out of your cache pool until a launch claims it
-  ([vm-guest.md](vm-guest.md#kernel-command-line)).
+  writes are kept out of your cache pool until a launch claims it.
 
 On a bare-metal test host with a scripted agent, a launch that claimed a
 spare returned in 25 to 70 ms, of which running the VM again took 2 to
@@ -490,7 +489,8 @@ and the button sends. The button changes with the turn:
 
 `Enter` never interrupts. `Mod+Shift+Enter` always queues, except a `/btw`
 message. `/` lists the agent's commands, led by `/btw` where the agent answers
-side questions, and `@` completes a path in the session's checkout. The menus under the box
+side questions, and `@` completes a path in the session's checkout. Pick a
+suggestion to insert it at the cursor and keep typing after it. The menus under the box
 set the agent's mode, and its model and effort together (**Fable 5.2 / High**). The footer shows context window use, such
 as **43%**, and turns the needs-you colour from 90%; click it for the breakdown, and for
 **Compact** when the agent has a `/compact` command.
@@ -527,7 +527,7 @@ An image sent while the agent starts shows **Not sent** if the agent turns out
 not to take images. Images attached in **New session** go to the agent as the
 first message after the task, sent from the session page once the agent has
 taken it. Leaving that page first holds them until you return, and a reload
-drops them ([the forms](dashboard-frontend.md#the-forms)).
+drops them.
 
 From the CLI, `cfd message` queues a message sent during a turn, and
 `cfd message --steer <session-id> "<text>"` is **Steer**. `--steer`
@@ -960,7 +960,7 @@ sandbox provably has ([coordination.md](coordination.md)), that owns the
 adapter's stdin and stdout and serves them on a socket in
 `/run/aether-acp/`. The server attaches to the keeper with a token only the
 server holds. In a session VM it reaches the keeper's socket through the
-VM's helper ([vm-guest.md](vm-guest.md#sessions-and-processes)), so
+VM's helper, so
 attaching after a launch, a server restart or a wake starts no process in
 the session; in a container, and in a VM booted by a server from before
 that, it runs a short-lived `acp-keeper attach` exec, under the name it

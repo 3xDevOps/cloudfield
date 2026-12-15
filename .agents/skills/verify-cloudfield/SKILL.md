@@ -65,7 +65,7 @@ The check sees only those signs, so passing it does not prove the daemon is your
 | Linux socket inspection | `ss -V` (on Ubuntu, `sudo apt-get install iproute2`) |
 | Root | `sudo -n true` succeeds, or you are root. Why: see Launch |
 
-Inside a Cloudfield session, build with the session's variables removed: `env $(env | grep -oE '^(AETHER|CLOUDFIELD)_[A-Z_]*' | sed 's/^/-u /') make build` (docs/testing.md, "Running the Docker suites inside a session"). The proof runs built with `GOTOOLCHAIN=go1.26.11`, the `toolchain` line of `go.mod`; the mock agent built fine with the sandbox's Go 1.27.0. If `docker info` fails there, the session has no daemon yet: start `sudo dockerd` in a separate long-lived terminal. Your user then needs access to the socket: membership of its group (`sudo usermod -aG docker "$USER"`, then a new login). The proof ran in a throwaway single-user sandbox and took a shortcut, `sudo chmod 666 /var/run/docker.sock`, which gives every local user control of the daemon until it restarts; never do that on a shared machine.
+Inside a Cloudfield session, build with the session's variables removed: `env $(env | grep -oE '^(AETHER|CLOUDFIELD)_[A-Z_]*' | sed 's/^/-u /') make build` (engineering/testing.md, "Running the Docker suites inside a session"). The proof runs built with `GOTOOLCHAIN=go1.26.11`, the `toolchain` line of `go.mod`; the mock agent built fine with the sandbox's Go 1.27.0. If `docker info` fails there, the session has no daemon yet: start `sudo dockerd` in a separate long-lived terminal. Your user then needs access to the socket: membership of its group (`sudo usermod -aG docker "$USER"`, then a new login). The proof ran in a throwaway single-user sandbox and took a shortcut, `sudo chmod 666 /var/run/docker.sock`, which gives every local user control of the daemon until it restarts; never do that on a shared machine.
 
 Rebuild with `make build` after every change to `cmd/`, `internal/` or `web/src`: the CLI serves the dashboard embedded at build time, so a stale `dist/` proves the old code. `launch` refuses a `dist/` built from another commit; it cannot see uncommitted edits, and `doctor` prints a note when there are some. A rebuild does not reach a running instance: run `cleanup`, then `launch` again.
 
@@ -206,7 +206,7 @@ A proof meets these standards:
 - It names the feature id and the entry point used, and calls an unreached entry point a failure with the missing precondition, never "verified" through another path.
 - It holds test data only and never a gateway token. Page screenshots do not include an address bar. `drive`, `note` and `cli` replace each gateway's token, and any `token=<value>`, with `[token]` before they write, and when a drive ends, even when closing the browser failed, it reads every file in its evidence directory, deletes each that holds either token, and fails. Check before sharing: `grep -rl 'token=' /tmp/cloudfield-verify-evidence-$(id -u)/<cfv-XXXXXX>` prints nothing. `state.json` holds the tokens and is scratch, removed by cleanup.
 
-For a pull request's "What it looks like" (docs/testing.md, "Pictures for a pull request"), the shots are already dark mode at desktop and phone width. Turn `video.webm` into a GIF with the commands there.
+For a pull request's "What it looks like" (engineering/testing.md, "Pictures for a pull request"), the shots are already dark mode at desktop and phone width. Turn `video.webm` into a GIF with the commands there.
 
 ## Cleanup
 
@@ -255,7 +255,7 @@ Every step below differs from a real installation. A behavior that depends on on
 | `drives/message-permission.ts` | A drive script: `$H drive <run> $(dirname $H)/drives/message-permission.ts [--viewport phone]`. |
 | `drives/export-import.ts` | A drive script: `$H drive <run> $(dirname $H)/drives/export-import.ts [--viewport phone]`. |
 | `drives/two-members.ts` | A drive script for a run launched with `--second-member`: `$H drive <run> $(dirname $H)/drives/two-members.ts [--viewport phone]`. |
-| `drives/readme-demo.ts` | A drive script that records the README demo video: `$H drive <run> $(dirname $H)/drives/readme-demo.ts`. Desktop only; see [docs/media/README.md](../../../docs/media/README.md). |
+| `drives/readme-demo.ts` | A drive script that records the README demo video: `$H drive <run> $(dirname $H)/drives/readme-demo.ts`. Desktop only; see [engineering/media/README.md](../../../engineering/media/README.md). |
 
 ## Feature map
 

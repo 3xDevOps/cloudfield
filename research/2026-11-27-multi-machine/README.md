@@ -1,7 +1,7 @@
 # Cloudfield on several machines: the short version
 
 Written 2026-11-27. The full plan is
-[`docs/plans/2026-11-27-multi-machine.md`](../../docs/plans/2026-11-27-multi-machine.md).
+[`engineering/plans/2026-11-27-multi-machine.md`](../../engineering/plans/2026-11-27-multi-machine.md).
 Nothing is built.
 
 ## Recommendation

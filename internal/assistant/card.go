@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/memberevent"
@@ -230,6 +231,14 @@ func (s *Service) raise(ctx context.Context, m *member, c *protocol.AssistantCon
 	// Two equal calls at once must not both find no card and make two.
 	m.raising.Lock()
 	defer m.raising.Unlock()
+	// A call of a turn that turning the assistant off ended raises no card,
+	// while it is off or once it is on again.
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
+	}
+	if err := s.refuseOff(ctx, m.id); err != nil {
+		return nil, 0, err
+	}
 	conv, err := s.stored(ctx, m.id)
 	if err != nil {
 		return nil, 0, err
@@ -375,7 +384,7 @@ func (s *Service) Confirm(ctx context.Context, member domain.MemberID, id string
 	case err != nil:
 		return err
 	case !current:
-		if err = s.withdraw(ctx, m, id); err != nil {
+		if err = s.withdraw(ctx, m, id, errSessionEnded); err != nil {
 			return err
 		}
 		return fmt.Errorf("%w: %s", ErrNoConfirmation, id)
@@ -483,29 +492,28 @@ func (s *Service) current(ctx context.Context, m *member, generation int64) (boo
 }
 
 // withdraw withdraws card id unless something started it, and ends the
-// wait of its call.
-func (s *Service) withdraw(ctx context.Context, m *member, id string) error {
+// wait of its call with cause.
+func (s *Service) withdraw(ctx context.Context, m *member, id string, cause error) error {
 	if _, err := s.cfg.Store.MoveAssistantCard(ctx, m.id, id, []string{protocol.AssistantCardPending, protocol.AssistantCardApproved},
 		store.AssistantCardMove{State: protocol.AssistantCardWithdrawn}); err != nil {
 		return fmt.Errorf("assistant: withdraw card %s: %w", id, err)
 	}
-	m.confirms.answer(id, errSessionEnded)
+	m.confirms.answer(id, cause)
 	m.notify()
 	s.cardsChanged(m.id)
 	return nil
 }
 
-// withdrawAll withdraws the member's cards nothing has started: a reset
-// discarded the conversation they belong to. A card decided or raised while
-// the reset runs belongs to the old generation, which claim and Confirm
-// refuse.
-func (s *Service) withdrawAll(ctx context.Context, m *member) error {
+// withdrawAll withdraws the member's cards nothing has started, with cause.
+// A card decided or raised while a reset runs belongs to the old
+// generation, which claim and Confirm refuse.
+func (s *Service) withdrawAll(ctx context.Context, m *member, cause error) error {
 	rows, err := s.cfg.Store.AssistantCards(ctx, m.id, protocol.AssistantCardPending, protocol.AssistantCardApproved)
 	if err != nil {
 		return fmt.Errorf("assistant: list the cards to withdraw: %w", err)
 	}
 	for _, row := range rows {
-		if err = s.withdraw(ctx, m, row.ID); err != nil {
+		if err = s.withdraw(ctx, m, row.ID, cause); err != nil {
 			return err
 		}
 	}
@@ -514,14 +522,26 @@ func (s *Service) withdrawAll(ctx context.Context, m *member) error {
 
 // claim takes the run of approved card c for action a, which records it.
 // Only one claim of a card succeeds, whichever path makes it, and none of a
-// card of an earlier conversation, which it withdraws.
+// card of an earlier conversation or of a member who has the assistant off,
+// which it withdraws.
 func (s *Service) claim(ctx context.Context, m *member, c Card, a protocol.AssistantAction) (bool, error) {
 	current, err := s.current(ctx, m, c.Generation)
 	if err != nil {
 		return false, fmt.Errorf("claim card %s: %w", c.ID, err)
 	}
 	if !current {
-		return false, s.withdraw(ctx, m, c.ID)
+		return false, s.withdraw(ctx, m, c.ID, errSessionEnded)
+	}
+	// Turning the assistant off withdraws the cards under raising, so a
+	// claim is wholly before that or finds the card withdrawn.
+	m.raising.Lock()
+	defer m.raising.Unlock()
+	if err = s.refuseOff(ctx, m.id); errors.Is(err, ErrOff) {
+		return false, s.withdraw(ctx, m, c.ID, ErrOff)
+	} else if err != nil {
+		// Left approved, the card would run at the next server start.
+		err = fmt.Errorf("claim card %s: %w", c.ID, err)
+		return false, errors.Join(err, s.fail(m, c.ID, protocol.AssistantCardApproved, err.Error()))
 	}
 	ok, err := s.cfg.Store.MoveAssistantCard(ctx, m.id, c.ID, []string{protocol.AssistantCardApproved},
 		store.AssistantCardMove{State: protocol.AssistantCardRunning, ActionID: a.ID})
@@ -616,11 +636,7 @@ func (s *Service) runParked(m *member, id string, ready <-chan struct{}) {
 		return
 	}
 	srv := s.toolServer(m)
-	fresh := protocol.AssistantConfirmation{Method: c.Method, Params: c.Params, Defaults: c.Defaults, Reason: c.Reason}
-	rpcErr := srv.Resummarize(ctx, &fresh)
-	if rpcErr == nil && fresh.Summary != c.Summary {
-		rpcErr = &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("The card changed after you approved it, so nothing was run.\nYou approved: %s\nIt now reads: %s", c.Summary, fresh.Summary)}
-	}
+	rpcErr := unchanged(ctx, srv, c)
 	if rpcErr == nil {
 		a.Outcome, a.Approval = protocol.AssistantActionApproved, "card"
 		if err = s.noteAction(ctx, conv, m, a, c.Method+" runs now: you approved its card after the call that asked stopped waiting."); err != nil {
@@ -636,6 +652,40 @@ func (s *Service) runParked(m *member, id string, ready <-chan struct{}) {
 	}
 	m.actions.hold(conv, a, c.Params, c.Shown, nil, "")
 	_, _ = srv.Call(ctx, c.Method, c.Params)
+}
+
+// unchanged refuses the call of approved card c when the card would read
+// differently now. A pause or resume card may differ in the session's title
+// alone, which its agent rewrites while it works.
+func unchanged(ctx context.Context, srv *tools.Server, c protocol.AssistantConfirmation) *protocol.Error {
+	fresh := protocol.AssistantConfirmation{Method: c.Method, Params: c.Params, Defaults: c.Defaults, Reason: c.Reason}
+	if rpcErr := srv.Resummarize(ctx, &fresh); rpcErr != nil {
+		return rpcErr
+	}
+	same := fresh.Summary == c.Summary
+	if !same && (c.Method == protocol.MethodRunPause || c.Method == protocol.MethodRunResume) {
+		p, _ := protocol.DecodeParams[protocol.RunIDParams](c.Params)
+		same = untitled(fresh.Summary, p.RunID) == untitled(c.Summary, p.RunID)
+	}
+	if !same {
+		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("The card changed after you approved it, so nothing was run.\nYou approved: %s\nIt now reads: %s", c.Summary, fresh.Summary)}
+	}
+	return nil
+}
+
+// untitled is card summary with the quoted title of session id taken out.
+func untitled(summary, id string) string {
+	at := "session " + id + " ("
+	i := strings.Index(summary, at)
+	if i < 0 {
+		return summary
+	}
+	i += len(at)
+	title, err := strconv.QuotedPrefix(summary[i:])
+	if err != nil {
+		return summary
+	}
+	return summary[:i] + summary[i+len(title):]
 }
 
 // Resume picks the members' queues and cards up after a restart: a turn or

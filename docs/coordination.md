@@ -1,13 +1,12 @@
 # Conflict coordination
 
-Cloudfield's conflict radar identifies active sessions that edit the same files. When
-coordination is enabled, each session also gets a small, durable channel for
-communicating with other live sessions its owner may message, whether or not the radar
-has found an overlap yet. The channel is advisory:
-it does not lock files, pause work, or decide which change wins.
+Cloudfield flags sessions editing the same files and lets both keep working.
+With coordination enabled, their agents can exchange messages if their
+owners have permission. On v0.10.0, [find the session](teams.md#work-together)
+and [read the conversation](#seeing-agent-messages). Check the changes
+before merging. Acknowledging a message only records receipt.
 
-Coordination records remain observations/evidence; they do not constitute an
-accepted submission or a landed upstream change.
+**Developer nightly.** Implementation details cover `main` for fast iteration.
 
 ## Session-mounted surfaces
 
@@ -28,8 +27,7 @@ Inside a Docker container, the session directory appears at both
 `/run/cloudfield` and `/run/aether`, two read-only binds of the same host
 directory, so a file the server writes shows at both paths. In a session
 micro VM the guest helper binds the directory it mounts at `/run/aether` at
-`/run/cloudfield` too, read-only, with `coord3.sock` working at both
-([Forwarded sockets](vm-guest.md#forwarded-sockets)). A container created
+`/run/cloudfield` too, read-only, with `coord3.sock` working at both. A container created
 by an older server, and a VM still running an older server's helper (one
 saved before the update, until its next cold boot), has only
 `/run/aether`. The paths the server gives an agent (its launch arguments
@@ -253,7 +251,9 @@ last start failed or its terminal's agent would not come back, the status
 goes on: ``needs-attention, with no sandbox, and this message starts none: it
 is read once its owner <id>, or another member who may steer it, resumes the
 session with Resume or `cloudfield resume <to>` ``, with `whose sandbox did
-not start` in place of `with no sandbox` after a failed start. An idempotent retry reports the current status, which is a
+not start` in place of `with no sandbox` after a failed start. If the message
+has already started the sandbox, the receipt gives the plain lifecycle status.
+An idempotent retry reports the current status, which is a
 terminal status if the recipient has since finished. The message waits in the
 inbox whatever the status. A refused send names its reason:
 
@@ -550,17 +550,25 @@ loaded the integration or received the turn.
 
 ## Seeing agent messages
 
-In the dashboard, open **Activity**, then **Filter** > **Show** > **Agent
-messages**: the workspace's mail, newest first, with sender → recipient,
-kind, delivery (Sent, Delivered, Acknowledged), and a search over the loaded
-bodies. Sender, Recipient and Thread narrow it; **Show all** reads older
-pages. The ordinary Activity feed shows each send as a row without the body.
+On v0.10.0, open **Activity** > **Filter**. Choose the workspace if you
+have more than one. Set **Show** to **Agent messages** to read the bodies.
+Use **Sender**, **Recipient** or **Thread** to narrow the conversation.
+Search covers loaded messages. Use **Show all** for older messages.
+The ordinary Activity feed shows the send event without the body.
 
-From a terminal, `cfd messages` prints the workspace's mail, and
-`cfd messages <session-id>` the mail that session sent or received:
+Use `cloudfield messages <session-id>` for one session's sent and received
+messages. To see messages and event history for a workspace, replace `web`
+with its name.
+
+```sh
+cloudfield messages --workspace web
+cloudfield timeline --workspace web
+```
+
+A message starts as `sent`. It becomes `delivered` when the recipient's
+inbox returns it and `acknowledged` when the agent confirms receipt.
 
 ```text
-$ cfd messages run-child
 2026-11-26 04:25:51  run-child -> run-parent  question  acknowledged  thread msg-wkvws2www3
   which branch do I target?
 2026-11-26 04:25:51  run-parent -> run-child  reply  delivered  thread msg-wkvws2www3
@@ -576,12 +584,12 @@ replaced by spaces. `--thread <id>` keeps one question and its replies, or
 one report, `--limit` takes up to 100, and `--workspace <name>` picks the
 workspace when there are several. When older mail remains, the last line, on
 stderr, is `older messages: add --before <cursor>`. `--json` prints the
-rows described below. A person's `cfd message` reaches the agent as a
-prompt, not as mail, and is not listed.
+rows described below. A person's `cloudfield message` sends the agent a
+prompt. It does not appear in this list.
 
 The command reads `coord.messages.list` on the control channel.
-It needs View on the workspace, so every member of the workspace can read
-message bodies, the same audience the workspace timeline has.
+It requires view access to the workspace and filters messages to sessions
+the reader can see.
 
 ```json
 {"workspace_id":"<workspace-id>","run_id":"<session-id>","correlation_id":"<question-or-report-id>","before":"<next_before>","limit":50}
@@ -615,13 +623,12 @@ The dashboard's Activity feed shows `coord.message` as a row with an icon for
 the kind, then sender → recipient and, once the message is loaded, its
 delivery word, such as `run-child → run-parent · Delivered`. An
 acknowledgement shows as `run-child → run-parent · Acknowledged`.
-`cfd timeline` prints the send as `<from-run> -> <to-run> · question`.
-Neither shows the body. Bodies come from `cfd messages` and
+`cloudfield timeline` prints the send as `<from-run> -> <to-run> · question`.
+Neither shows the body. Bodies come from `cloudfield messages` and
 `coord.messages.list`.
 Board > **Lanes** marks each send on the sender's and recipient's lanes at
 the time it was sent, draws it as a link for the focused lane, and clicking
-it shows the bodies
-([dashboard-frontend.md](dashboard-frontend.md#lanes)).
+it shows the bodies.
 
 `workspace.timeline` pages forward from `after_seq`, or with `newest: true`
 backward from `before_seq` (zero: the log head; pass the previous page's
@@ -875,7 +882,7 @@ Where the instructions go:
   [mcp-bridge.md](mcp-bridge.md#registration).
 
 Each launch attempt records where its instructions went as a `note` entry in
-`cfd timeline <workspace>`: `session instructions: system prompt`,
+`cloudfield timeline --workspace <workspace>`: `session instructions: system prompt`,
 `developer instructions` (Codex), `instructions file` (OpenCode, Copilot
 CLI), `first message` (an agent with no other route, given a task), or
 `SessionStart hook and MCP server instructions` (no route and no task).
@@ -1658,7 +1665,14 @@ under a key that asked a question, rather than replaced one, is refused with
 `CodeConflict`. Anything else is refused with
 `CodeInvalidParams`, and a
 question that is not the session's own open one with `CodeNotFound` or
-`CodeConflict`. A needs-input question cannot be replaced.
+`CodeConflict`. A needs-input question cannot be replaced. A question has
+at most 16 versions; a replacement past them is refused with
+`CodeConflict`: `question q-… has 16 versions, the most it may have;
+withdraw it with ask --withdraw q-…, then ask again under a new
+idempotency key; if the withdrawal is refused because the question was
+answered, read that answer in your inbox instead`. For a question without
+a default, which `ask --owner` cannot file, the refusal says instead to
+put it in your next report's questions under a new idempotency key.
 
 The answer arrives as inbox mail of kind `reply` whose `correlation_id` is the
 question id, and wakes the session as other mail does:
@@ -1752,6 +1766,14 @@ asks, deadline included; a retry under that ask's, or a replacement's,
 when it asks what that key asked: text, kind of ask, options and their
 pictures, `pick`, `reason`, `default`, `deadline_minutes`, `urgency`,
 `in_person` and `group`. Anything else is refused with `CodeConflict`.
+Such an open question matches at most 16 new `idempotency_key`s; the next
+one is refused with `CodeConflict`: `question q-… already matched 16
+idempotency keys; retry one of those asks with its key and its payload
+unchanged, or, while it has fewer than 16 versions, replace it with
+replaces`. A retry under a key it matched, with what that key asked,
+still returns it, answered or not. A report's question is not refused:
+its match takes the place of the question's oldest matched key, so a
+retry of any of the latest 16 reports that asked it still returns it.
 
 `cloudfield-internal question q-… --version <n>` (`coord.question`) returns
 that version of a question the session asked, or whose answer mail reached it as the parent of
@@ -1821,9 +1843,9 @@ it started, if the server kept a read of the session's checkout with that
 commit and that `dirty` flag that started at most 60 seconds before the
 answer, the newest such read; otherwise it records none. The answer's own
 time judges the 60 seconds and is the time the mail counts from. An
-answer that sends no `shown_checkout` records none; the CLI and
-connectors send none. The
-Assistant answers no question with pictures. `shown_checkout` decides
+answer that sends no `shown_checkout` records none; the CLI sends
+none. No connector or Assistant answers a question with pictures (see
+the recipient rule below). `shown_checkout` decides
 only the recorded checkout, the mark and the mail line, never whether or
 which version the answer is taken; a value that matches no kept read
 records none, and one that is not an object is invalid params. The
@@ -1917,20 +1939,84 @@ a receipt of `uncertain`, may come after the agent took the prompt, so the
 question stays answered and the error says to check the session before
 sending it again; for `uncertain` it names the room message and its failure. A server restart after the answer is
 recorded and before the prompt is posted leaves it answered with no prompt,
-so type the prompt instead. A connector needs `write` for a needs-input
-question and `control` for any other `blocking` one, and is refused every
-`in_person` question. The Assistant is refused every `in_person` question
-and answers any other once, without a card under an `answer.questions` grant
+so type the prompt instead. A question with pictures, in a group, or
+marked `in_person` is answered only by a person on their own signed-in
+device: the dashboard through `cloudfield gui`, the server-hosted
+dashboard, or the CLI. A connector, whatever its scopes, and the
+Assistant, on a card or under a grant, may list and read it, and their
+answer is refused with `CodeDenied`: ``question.answer: question q-… has
+pictures, so only a person answers it, on their own signed-in device;
+<connector> cannot answer it. Answer it under Needs you in the Cloudfield
+dashboard, or with `cloudfield answer` ``, with `is part of a group` or
+`is marked for a person` in place of `has pictures`, and `the Assistant`
+for the Assistant. The refused question stays open and the answer is not
+recorded.
+A connector needs `write` for a needs-input question and `control` for
+any other `blocking` one. The Assistant answers no question past
+version 1, and any other once, without a card under an `answer.questions` grant
 ([assistant.md](assistant.md#grants-and-pause)). An answer that
 loses returns `CodeConflict`: `question q-… is already answered since <time>
 by <member>`. One that lost to the default while the session is live says
 `question q-… took its default at <time>; answering again sends your answer to
 the session as a late answer`. `question.dismiss` closes an open question of a
 session that ended (`dismissed`), with the same recipient rule, and archiving
-a session dismisses its open questions. The question records the member who
+a session dismisses its open questions. For an id that names no question,
+a question in a workspace the caller cannot reach, or one whose session is
+deleted or whose workspace the caller loses during the call, both refuse with
+`CodeNotFound` and `question.answer: unknown question <id>` (or
+`question.dismiss: …`). The question records the member who
 answered or dismissed it and the device the call came from, when the
 connection names one; both methods are in the
 [audit history](connectors.md#audit-history) with the question id.
+Another member's entry is listed only to a reader who reaches every
+workspace of the asking session, and an unknown question's entry names
+no workspace.
+
+#### Ask for new pictures
+
+A person who may answer a question with pictures may ask the session for
+new ones instead (`question.pictures.request`: `question_id`, the
+`version` they saw and an `idempotency_key`). It admits exactly who
+`question.answer` admits, and refuses any connector and the Assistant
+with `CodeDenied`. In one transaction the server records the request on
+the question and writes the asking session this mail, of kind
+`message`, composed from the question id alone:
+`` Your owner asks for new pictures for your question q-…. Take them again
+and replace that question's pictures; the question stays open. Replace them
+with `cloudfield-internal ask --owner --question-file <path> --replaces
+q-…`, or aether_ask with replaces. `` It wakes the session as other mail
+does; it is never a prompt, so it neither answers nor supersedes a
+needs-input question. `requested` means the mail is written. A question
+takes one request per version, whoever asks and from whatever client: a
+later one returns `already_requested` and writes nothing, and a retry under
+the first request's key returns `requested`. An `ask` item's question
+carries `pictures_requested` (`at`, `by_name`) while its current
+version has a request; a replacement, which raises the version, clears it.
+
+A request never answers or closes the question. It is refused with a
+`data` of `{"reason", "version", "state"}`: `session_ended` once the
+asking session ended, `question_closed` once the question is answered,
+defaulted or otherwise closed, `version_changed` for another version than
+the current one, `no_pictures` for a version that shows no pictures, and
+`answer_first` while the asking session waits on an open needs-input
+question, which is answered first, each `CodeConflict`; `control_held` while another member controls the
+session. A caller who may not ask, whether a connector, the Assistant, a
+member without steer or one who does not answer the question now, gets
+`CodeDenied` with `data` `{"reason": "not_allowed"}` and nothing about the
+question. A question in a workspace the caller cannot reach gets the same
+`question.pictures.request: unknown question <id>` as one that does not
+exist. A needs-input question takes none (`CodeInvalidParams`), and the
+method is `CodeUnavailable` while the server takes no picture questions.
+Each request is in the audit history, as answers are, with the question
+id as its target. Another member's request is listed only to a reader who
+reaches every workspace of the asking session, and an unknown question's
+entry names no workspace.
+
+A protected session is not woken and cannot replace its pictures, so
+there `requested` only promises the request and its mail are stored.
+`by_name` is the requester's name when they asked. A retry under the first
+request's key returns `requested`, even once the question moved to a later
+version, until a request for a later version is recorded.
 
 #### Where a person sees a question
 
@@ -2049,16 +2135,25 @@ is in Needs you in the Cloudfield dashboard (cfd gui)`; every
 other refusal is printed as the server wrote it. The same
 command sends a late answer to a question that took its default while its
 session is live, however long ago. Connectors answer with `aether_answer`:
-`answer_id` is the question id, with `option_id` or `answer`, and the scopes
-above apply. `aether_get_session` keeps the session's own most urgent need
+`answer_id` is the question id, with `option_id` or `answer`, and
+`version` where its item lists one; the scopes above apply. `aether_get_session` keeps the session's own most urgent need
 under `needs_you` and lists its questions apart under `questions`, each with
-the `answer_with` that answers it. The Assistant's
-`aether_answer` refuses a session's question before calling the server.
-The Assistant's tool socket refuses, before any card or grant decision, a
+the `answer_with` that answers it, a person for a question with pictures,
+a group or `in_person`. For a connector and the Assistant alike,
+`aether_answer` refuses such a question before calling the server:
+``question <id> has pictures, a group or the in-person mark, so only a
+person answers it: under Needs you in the Cloudfield dashboard, or with
+`cloudfield answer` ``. It sends any other to `question.answer`,
+where the server judges it as above. A connector's answer that names no
+`version` is an answer to version 1. The Assistant's list shows no
+`version` or `pictures`, and the `answer_with` of a question past
+version 1 names a person too. The Assistant's tool socket refuses, before any card or grant decision, a
 `question.answer` that names a `version`, even 0, or answers a question
-with pictures, a group or a version past 1: `question <id> has pictures, a
-group or a later version, so the Assistant cannot answer it; answer it
-yourself in Needs you or with cloudfield answer`. The server refuses the
+with pictures, a group, a version past 1 or the `in_person` mark,
+for a member with grants or without, and then suggests no grant:
+``question <id> has pictures, a group, a later version or the in-person
+mark, so the Assistant cannot answer it; answer it yourself under Needs
+you or with `cloudfield answer` ``. The server refuses the
 Assistant such a question too, judged when the answer is admitted, and
 writes its answer to a plain question only at the version it judged.
 
@@ -2321,7 +2416,7 @@ with different report inputs; use a new key for a new report`). A `waiting`,
 error, never accepted and dropped, and one that never took effect does not
 keep its key. Every accepted report, `waiting`, `answered` and `needs-input`
 included, is a
-`report` entry in `cfd timeline <workspace>` with its outcome,
+`report` entry in `cloudfield timeline --workspace <workspace>` with its outcome,
 `waiting_for` and summary.
 
 **Background sessions have one terminal outcome per launch.**
@@ -2421,8 +2516,7 @@ What a report does depends on the session:
   `--until` replaces the conditions; waiting without it keeps them; any
   other report, a person's prompt or a resume of the ended session cancels them
   ([session waits](watches.md#session-waits)). Session details shows them
-  under **Waiting until**
-  ([dashboard-frontend.md](dashboard-frontend.md#details)). A parent with unfinished
+  under **Waiting until**. A parent with unfinished
   subsessions shows `waiting-agents` at turn end without reporting it, as
   [Subsessions](#subsessions) describes.
 - **Answered report.** `cloudfield-internal report answered --summary '<what you

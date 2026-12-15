@@ -126,6 +126,9 @@ type AttentionQuestion struct {
 	Ended           bool                  `json:"ended,omitempty"`
 	ToParent        bool                  `json:"to_parent,omitempty"`
 	Answers         bool                  `json:"answers,omitempty"`
+	// PicturesRequested is set once new pictures were asked for this
+	// version.
+	PicturesRequested *QuestionPicturesRequested `json:"pictures_requested,omitempty"`
 }
 
 // AttentionRequest is an enhanced run's pending request, answered with

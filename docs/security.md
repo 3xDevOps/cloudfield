@@ -61,10 +61,10 @@ With `session-runtime vm`, the boundary is a Cloud Hypervisor virtual machine
 with its own kernel instead
 ([Sessions in virtual machines](environments.md#sessions-in-virtual-machines)
 has its network rules). Cloud Hypervisor and the host services a VM uses,
-such as its [file service](vm-guest.md#the-file-service) and `virtiofsd`, run
+such as its file service and `virtiofsd`, run
 on the host with capabilities that read and write any file they can see,
 so a flaw in any of them reaches the host. The guest
-kernel is [hardened](vm-guest.md#kernel-hardening) to keep an unprivileged
+kernel is hardened to keep an unprivileged
 agent from reaching root inside the VM without the sudo gate, and the one
 remaining `virtiofsd` share (a checkout not yet on a VM disk) cannot carry a
 device node or a file-capability binary to the host. Their systemd unit
@@ -224,8 +224,7 @@ removes those copies, as the session's user, before every power-off and
 when a running VM is destroyed. A VM destroyed while it is paused, asleep
 in memory or saved to disk, or not answering, or killed with its host,
 leaves them on the disk until the session's next boot, which copies them
-again or removes them, or until the session is deleted
-([vm-guest.md](vm-guest.md#session-state)).
+again or removes them, or until the session is deleted.
 
 - Agents run as uid `1000`, or as an image's own non-root user. What they may
   do as root depends on the session's [permission tier](#permission-tiers).
@@ -795,12 +794,11 @@ reason as `problem`, the words a launch on it is refused with.
 
 On a server that runs sessions as VMs (`session-runtime vm`), the sign-in
 runs in a VM of its own, and a session's login files reach its guest
-through the VM's [file service](vm-guest.md#the-file-service): the server
+through the VM's file service: the server
 decides which login's directory each share serves, resolves the file
 beneath that directory on every request and enforces read-only there.
 Before the session or the sign-in runs, the guest checks that each of the
-login's shares is mounted at its target and that nothing covers it
-([vm-guest.md](vm-guest.md#sessions-and-processes)), as Docker checks a
+login's shares is mounted at its target and that nothing covers it, as Docker checks a
 container's subpath mounts; a launch, move or reopen whose check fails does
 not start. After the check, a session can still run the agent on its own
 home's login, which it already held: Cloudfield then still shows the
@@ -1094,9 +1092,9 @@ your permissions, and it uses the account you signed it in to.
   approve a card. An unanswered card expires after 10 minutes, or 24 hours
   when a connector turn raised it. In a connector turn, auto-approval never
   passes a call the connector's scopes do not cover. Only your own Cloudfield
-  devices decide a card (`assistant.confirm`), and a connector its own
-  turns' cards (see [ChatGPT and Claude connectors](#chatgpt-and-claude-connectors)),
-  never the assistant's tool socket. A card approved
+  devices approve a card (`assistant.confirm`). A connector can decline its
+  own turns' cards (see [ChatGPT and Claude connectors](#chatgpt-and-claude-connectors));
+  the assistant's tool socket decides none. A card approved
   after its turn ended runs on the server as you, at most once, and only if it
   still reads as the card you approved.
 - A card's push holds only its id and what it does, never a token, and never
@@ -1155,8 +1153,7 @@ mounts none of the checkout, your home, keys, agent logins or the Docker
 socket. It shares the session's network, so it reaches the app's loopback ports
 and everything else the session can. Chromium is driven over a pipe, not a port.
 
-With `session-runtime vm` the companion runs inside the session's VM instead
-([The development browser](vm-guest.md#the-development-browser)): from the
+With `session-runtime vm` the companion runs inside the session's VM instead: from the
 browser image's read-only disk, as the root of its own mount namespace, as UID
 `65533` (`65532` for a session that runs as `65533`), never the session's own,
 with `no-new-privileges`, its own IPC namespace and a cgroup inside the
@@ -1608,14 +1605,11 @@ there is no terminal, file, settings or git-writing tool.
   dashboard turn's, so content the external host reads, which Cloudfield cannot
   see, can steer them; a method outside the connector's scopes, as they are
   when the call is made, never passes without a card, and a revoked
-  connector's waiting prompts do not run. A connector decides only cards its own turns raised, and
-  only by echoing the card's text, the summary and every parameter whole,
-  byte for byte. The external host's confirmation of that tool call is the
-  human gate, as for `aether_decide_approval`; the echo binds it to the exact
-  card. Deciding is its own tool, `aether_decide_assistant_card`, so the
-  host asks for each decision; a member who sets that tool to **Always
-  allow** lets the external model, and content it read, approve cards
-  without them. Approving needs the scope of the method's own tool. A card
+  connector's waiting prompts do not run. A connector approves no card: a card is approved only by
+  the member, in the Cloudfield app on a signed-in device. A connector
+  declines only cards its own turns raised, with
+  `aether_decide_assistant_card`, and only by echoing the card's text, the
+  summary and every parameter whole, byte for byte. A card
   over 2,000 characters, one showing a saved preference, or one whose summary
   holds a line break or a character not printed as itself is decided only
   in Cloudfield. The assistant's tool socket cannot call `assistant.ask` or
@@ -1977,7 +1971,7 @@ builds.
 ## Limits
 
 - Containers share the host kernel. A kernel or Docker escape reaches the
-  host. A session VM has its own kernel, [hardened](vm-guest.md#kernel-hardening)
+  host. A session VM has its own kernel, hardened
   against an unprivileged agent; a flaw in Cloud Hypervisor or a host service
   the VM uses reaches the host.
 - A session VM leaves an unprivileged agent two in-VM escalation surfaces by

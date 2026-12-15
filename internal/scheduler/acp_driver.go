@@ -1470,6 +1470,9 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		Hold:        run.Spare,
 		Initialized: initialized,
 	}
+	if build, ok := ctx.Value(buildKey{}).(*sandboxBuild); ok {
+		cfg.OnFirstProgress = func(at time.Time) { build.firstOutput("enhanced", at) }
+	}
 	// A system prompt is checked after the agent's initialize, which waits
 	// on its boot, and just before session/new, resume or load sends it.
 	late := held == nil && profile.ACPSystemPrompt && adopt == nil && !run.Spare && (pack != nil || !packed)

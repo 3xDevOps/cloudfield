@@ -7,6 +7,12 @@ server (`cloudfield-server`) that runs coding agents in containers, a client CLI
 binaries. Terms such as session, workspace and environment are explained in the
 [glossary](docs/README.md#concepts).
 
+If a test, CI job or packaging tool names a missing contributor file
+under `docs/`, look for the same path under [engineering/](engineering/README.md).
+For example, `docs/testing.md` moved to [engineering/testing.md](engineering/testing.md).
+The [connector listings](engineering/README.md#maintain-listings-and-examples)
+and their policy drafts moved there too.
+
 ```mermaid
 flowchart LR
   A[Change code] --> B[make build]
@@ -113,7 +119,7 @@ invited GitHub account.
 
 > [!WARNING]
 > `cfd gui` checks for a newer release when it starts, and the dashboard
-> offers it ([update prompts](docs/dashboard-frontend.md#update-prompts)).
+> offers it ([update prompts](engineering/dashboard-frontend.md#update-prompts)).
 > Accepting it, or running `./dist/aether update`, replaces `dist/aether`
 > (and `dist/aether-server` on Linux) with the release and rebuilds an
 > installed desktop app against it. `CLOUDFIELD_NO_UPDATE_CHECK=1` turns the
@@ -134,7 +140,7 @@ cd desktop && npm ci && CLOUDFIELD_BIN="$PWD/../dist/aether" npm start
 ### The dashboard with hot reload
 
 Run Next's dev server against a local gateway
-([details](docs/dashboard-frontend.md#runtime-boundary-and-commands)):
+([details](engineering/dashboard-frontend.md#runtime-boundary-and-commands)):
 
 ```sh
 ./dist/aether gui --port 8080 --url          # terminal 1: prints a URL with ?token=
@@ -177,7 +183,7 @@ for server work that touches containers, git or storage, and
 `make test-e2e` for dashboard flows. No job before `main` runs the
 Assistant eval, the Session prompt eval, `make android` or the edge image,
 so run the one your change touches.
-[docs/testing.md](docs/testing.md#which-suite-to-run) maps each kind of
+[engineering/testing.md](engineering/testing.md#which-suite-to-run) maps each kind of
 change (Go, dashboard, scripts, desktop, Android, edge) to its suite.
 
 CI on a pull request runs only the fast jobs, and one that changes only
@@ -186,10 +192,10 @@ The merge queue runs those and the integration and dashboard end-to-end
 suites on every change before it reaches `main` (`gh workflow run
 ci-ready.yml --ref <branch>` runs the latter on a branch before then),
 and the push to `main` runs the rest (arm64, the edge image, Windows, the release build)
-([How CI runs the suites](docs/testing.md#how-ci-runs-the-suites)). Inside a
+([How CI runs the suites](engineering/testing.md#how-ci-runs-the-suites)). Inside a
 Cloudfield session, unset its `CLOUDFIELD_*` and `AETHER_*` variables before testing, or some
 tests fail
-([how](docs/testing.md#running-the-docker-suites-inside-a-session)).
+([how](engineering/testing.md#running-the-docker-suites-inside-a-session)).
 
 ## Deploy a development build to a test server
 
@@ -505,14 +511,23 @@ GRADLE=$(mktemp -d) && docker run --rm -u "$(id -u):$(id -g)" \
 ## Edge image
 
 `images/edge/Dockerfile` builds the edge's container image. CI builds and
-smoke-tests it on amd64 and arm64 on every push to `main`. [docs/testing.md](docs/testing.md#the-edge-image)
+smoke-tests it on amd64 and arm64 on every push to `main`. [engineering/testing.md](engineering/testing.md#the-edge-image)
 has the local check and how to force the CI jobs on a branch.
 
 ## Commits and pull requests
 
 Commit messages, pull request titles and code style follow
-[AGENTS.md](AGENTS.md#commits). Update the guide in `docs/` that a change
-affects in the same pull request. An agent working inside a Cloudfield session ends
+[AGENTS.md](AGENTS.md#commits). For any change a user sees, update the
+[reader guides](docs/README.md) in the same pull request. Link new guides
+from the index with a relative link such as `[Install](install.md)`.
+Cloudfield embeds the Markdown files at the top of `docs/`. Run
+`make public-audit` to check for unlisted guides.
+Put new engineering notes, designs and contributor guides in
+[engineering/](engineering/README.md), outside the product. Update
+existing references at the paths in that index. Both directories are
+public.
+
+An agent working inside a Cloudfield session ends
 every pull request description with `Opened from Cloudfield session <session id>`, using
 the `run_id` that `cloudfield-internal status` reports, so the server records the
 pull request for that session.
@@ -567,7 +582,7 @@ exact commit needs a successful `CI` run from a push to `main`; a pull
 request run, a merge queue run or another commit's session does not count on
 its own. That push session runs the full suite, except that it runs only `audit` and the jobs the merge queue leaves to it, linking
 the queue session, when the newest merge queue session of the same commit
-succeeded ([How CI runs the suites](docs/testing.md#how-ci-runs-the-suites)).
+succeeded ([How CI runs the suites](engineering/testing.md#how-ci-runs-the-suites)).
 If you re-run that queue session after the push, re-run the whole push
 session too (`gh run rerun <run-id>`, not `--failed`): the check reads
 only the push session. From a `main` checkout with `gh` and

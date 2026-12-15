@@ -115,7 +115,7 @@ func TestConfirmationOutlivesItsCallUntilAReset(t *testing.T) {
 	for pendingCount(t, svc, m) < 2 {
 		time.Sleep(time.Millisecond)
 	}
-	if err := svc.withdrawAll(t.Context(), m); err != nil {
+	if err := svc.withdrawAll(t.Context(), m, errSessionEnded); err != nil {
 		t.Fatal(err)
 	}
 	if err := wait(t, done); !errors.Is(err, errSessionEnded) {
@@ -301,17 +301,21 @@ func TestAutoApprovalStillAsksForAnotherMembersRunAndUnlistedMethods(t *testing.
 	svc := New(Config{Dir: t.TempDir(), Store: st})
 	t.Cleanup(func() { _ = svc.Close() })
 	m := inTurn(svc.member("m1"))
+	svc.cfg.Caller = func(domain.MemberID) tools.Caller { return &actionServer{} }
+	run2 := json.RawMessage(`{"run_id":"run-2"}`)
 	for _, c := range []protocol.AssistantConfirmation{
 		{Method: protocol.MethodRunInject, Summary: `Send to run r1, owned by Grace: "hi"`, OtherMember: true},
 		{Method: protocol.MethodRunKill, Summary: "Stop session r1, owned by Grace", OtherMember: true},
+		{Method: protocol.MethodRunPause, Params: run2, Summary: `Pause session run-2 ("Docs"), owned by Dana`, OtherMember: true},
+		{Method: protocol.MethodRunResume, Params: run2, Summary: `Resume session run-2 ("Docs"), owned by Dana`, OtherMember: true},
 		{Method: "run.delete", Summary: "Delete session r1"},
 	} {
 		if err := answerCard(t, svc, m, c, true); err != nil {
 			t.Fatalf("%s: approved card = %v", c.Summary, err)
 		}
 	}
-	if b, _ := os.ReadFile(svc.logPath("m1")); strings.Contains(string(b), "Auto-approved") || strings.Count(string(b), `"title":"Approved: `) != 3 {
-		t.Fatalf("transcript = %q, want three approved cards and no auto-approval", b)
+	if b, _ := os.ReadFile(svc.logPath("m1")); strings.Contains(string(b), "Auto-approved") || strings.Count(string(b), `"title":"Approved: `) != 5 {
+		t.Fatalf("transcript = %q, want five approved cards and no auto-approval", b)
 	}
 	if got := st.settings["m1"].Approvals; got != 0 {
 		t.Fatalf("approvals counted = %d, want none for calls auto-approval does not cover", got)
@@ -366,7 +370,7 @@ func TestSuggestionFollowsManualApprovals(t *testing.T) {
 		done := make(chan error, 1)
 		go func() { done <- svc.approver(m)(t.Context(), c) }()
 		pendingCards(t, svc, m)
-		if err := svc.withdrawAll(t.Context(), m); err != nil {
+		if err := svc.withdrawAll(t.Context(), m, errSessionEnded); err != nil {
 			t.Fatal(err)
 		}
 		return wait(t, done)

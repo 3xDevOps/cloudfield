@@ -183,6 +183,9 @@ func askItem(run *domain.Run, q *store.Question, toParent, answers bool) protoco
 		item.Question.Group = &protocol.QuestionGroup{ID: q.GroupID, Name: q.GroupName}
 	}
 	item.Question.Options = attentionOptions(q.Options)
+	if p := q.PicturesRequested; p != nil && p.Version == q.Version {
+		item.Question.PicturesRequested = &protocol.QuestionPicturesRequested{At: p.At.UTC().Format(time.RFC3339), ByName: p.ByName}
+	}
 	if q.State == protocol.QuestionDefaulted {
 		item.Since = since(q.ClosedAt)
 	}

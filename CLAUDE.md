@@ -6,8 +6,23 @@ the operational guides needed to run them on your own hardware.
 
 ## Public documentation
 
-Project documentation lives in `docs/`. Read the guides affected by a change
-before editing code, and update those guides when behavior or commands change.
+Write for users in [docs/](docs/README.md). Top-level Markdown there ships
+in the product. Read the affected guides before changing code. Update them
+in the same pull request as any user-visible behavior, command or UI change.
+Link each new guide from the reader task it supports in `docs/README.md`.
+
+Write short task guides for people in `user-docs/`. Agents may propose
+edits when the steps on the default release change. A person must approve
+guide changes. Show one path, how to check the result and how to recover.
+Replace stale steps within the word cap in `user-docs/catalog.json`. Link
+to detail in `docs/`. Keep nightly instructions and internal terms out.
+Run `make public-audit` (requires Python 3) before review.
+
+Put new engineering notes, design records and contributor guides in
+[engineering/](engineering/README.md). Never put working notes in `docs/`.
+Edit shared guides at the path in the engineering index. Keep one copy.
+Run `make public-audit` to catch guides missing from the reader index.
+Keep temporary scratch work out of git. Both directories are public.
 The repository does not contain private planning, tracker, or deployment data.
 
 Docs carry no fluff. Every sentence earns its place; cut filler, marketing
@@ -31,7 +46,7 @@ In practice, across docs, CLI output, and dashboard copy:
 - Put the actions people use most on the surface, as visible buttons and
   controls beside what they act on. Overflow menus are for rare actions,
   never the only way to a common one
-  ([docs/styles.md](docs/styles.md#surface-the-common-actions)).
+  ([engineering/styles.md](engineering/styles.md#surface-the-common-actions)).
 
 ## Before changing code
 
@@ -93,9 +108,9 @@ bun run test
 - Comment only when the code cannot say it: a constraint, an invariant, or an
   external quirk that is not obvious from the diff, and keep it concise. Never
   restate what the code does, narrate a change, add section banners or leave
-  commented-out code. Most files need no comments at all. How something works,
-  why it is designed that way, and how to operate it belong in `docs/` and the
-  commit message, not in comments.
+  commented-out code. Most files need no comments at all. Explain
+  operation in `docs/` and design decisions in `engineering/` or the commit
+  message.
 - Keep Go files below 1000 lines where practical.
 - Return errors with context; do not log and swallow them.
 - Avoid speculative configuration, abstractions, and compatibility paths.
@@ -179,7 +194,7 @@ ignores it, so copy it and fill in the copy:
   there instead. Test data only: no real names, hosts or ids. The files
   live on a branch that holds nothing else, never on `main`, and are linked
   by commit.
-  [docs/testing.md](docs/testing.md#pictures-for-a-pull-request) has the
+  [engineering/testing.md](engineering/testing.md#pictures-for-a-pull-request) has the
   commands.
 - A fault outside the goal that is the same on `main` is not fixed in this
   pull request: open an issue (`gh issue create`) and list it under
@@ -211,7 +226,7 @@ Many sessions share the same CI runners.
   (`make vet-client`); the Windows client tests themselves run only on
   the push to `main`.
 - Push milestones freely. Do not wait on CI or rerun it between pushes.
-- Locally, run the check [docs/testing.md](docs/testing.md#which-suite-to-run)
+- Locally, run the check [engineering/testing.md](engineering/testing.md#which-suite-to-run)
   maps to your change, narrowed to the tests you added or touched
   (`go test -run`) where it can be. Skip a full suite that pull request CI
   or the merge queue runs for you (Go unit tests, integration, dashboard
@@ -280,6 +295,7 @@ Many sessions share the same CI runners.
   packages.
 - `web/` contains the embedded dashboard source.
 - `desktop/` and `android/` are the two thin shells around the dashboard.
-- `docs/` contains public operational and protocol documentation.
+- `docs/` contains the guides shipped to users.
+- `engineering/` contains contributor guides and engineering records.
 
 `CLAUDE.md` carries the same public guidance for tools that look for that file.

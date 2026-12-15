@@ -246,6 +246,8 @@ func defaultHarnesses() map[string]HarnessSpec {
 
 // Scheduler is the run lifecycle engine behind the sshd.RunController seam.
 type Scheduler struct {
+	setupStarts sync.Map // member whose cache lock is held to starting container ID
+
 	// owners serializes a handoff's transfer of a run with the first
 	// delivery of its launch's context pack (holdForLaunch). launchHolds
 	// are the releases of the holds launches took, kept until whoever

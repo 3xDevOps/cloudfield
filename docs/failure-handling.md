@@ -1,19 +1,71 @@
 # Troubleshooting and failure handling
 
-What Cloudfield does when the host reboots, a disk fills, an agent hangs or a
-connection drops, and what you do next, for whoever runs the server and for
-members who find a session in an unexpected state. Terms such as environment,
-Enhanced mode and subsession are defined in [Concepts](README.md#concepts).
+If you cannot start or reach a session, run this on the computer where
+you installed the client.
+
+```sh
+cloudfield status
+```
+
+Read the error and the suggested next step. Check the client and server
+versions before following instructions for a different release.
+
+## Find your symptom
+
+- **`not linked`** - If a teammate invited you, follow
+  [Join the server](teams.md#join-the-server). If you set up the server,
+  return to the [quickstart](quickstart.md).
+- **`pending approval`** - On v0.10.0, ask a server admin to check your
+  membership. Run the status check again after approval.
+- **No workspace** - A workspace is a repository and its sessions.
+  Ask the person who invited you to [grant access](teams.md#workspace-access)
+  to the repository you need. Check that its name appears under `workspace`.
+- **`installed, no login found`** - On your computer, run
+  `cloudfield agent login <name>` with the agent name from the message.
+  If it has no login command, run `cloudfield terminal` and follow
+  [the agent's sign-in instructions](harnesses.md#supported-agents).
+  Start a session to check the login works.
+- **A launch fails** - Keep the exact error. Check
+  [launch and mirror failures](#launch-and-mirror-failures) or
+  [the workspace budget](teams.md#budgets).
+- **The server is short of resources** - Ask the operator to check
+  [disk space](#recover-from-disk-pressure) or [memory](#recover-from-memory-pressure)
+  before retrying.
+
+## Getting help
+
+Give the person who runs your server the platform, versions, time of
+failure, step you took and exact error. Remove private repository names,
+addresses, login details, tokens and invitation links. Share only the
+relevant lines.
+
+### Support
+
+- **Questions and private diagnostics** - Email <team@cloudfield.ai>.
+  Include only the relevant, redacted lines. Leave out tokens, login
+  files, credentials and invitation links.
+- **[Security reports](security.md#report-a-vulnerability)** - Do not open a public issue.
+  Email <hugo@cloudfield.ai> and <team@cloudfield.ai> instead.
+- **Other bugs** - Open a [GitHub issue](https://github.com/3xDevOps/cloudfield/issues).
+  Describe how to reproduce the bug, what you expected and what happened.
+  Keep private diagnostics out of the issue.
+
+## Reading the recovery tables
+
+The steps above cover v0.10.0. The detailed reference
+below also covers developer nightly builds for rapid iteration. On v0.10.0,
+use `cloudfield` for `cfd` and `cloudfield-server` for `cfd-server`.
+
+On **v0.10.0** use [Relaunch](#relaunching-a-closed-session) for a closed
+session. The **Resume** steps for ended sessions, idle release and the
+per-session disk limit below apply to developer nightly builds.
 
 A session is one agent working on one task in its own sandbox on the server.
 While it is live its status is `running` or `needs-attention`; when it ends it
 is `completed`, `failed`, `interrupted`, `merged` or `abandoned`. The reason
 shown beside the status says why it is there.
 
-On the server this guide types `cfd-server`; where it is not found, type
-`cloudfield-server`, the same command. Where the output quoted here says
-`cfd-server`, a host without that link says `cloudfield-server`, and an
-older release, such as v0.10.0, `aether-server`
+Quoted server errors on v0.10.0 may use the older executable name
 ([Old names](install.md#old-names)).
 
 ## What happens when
@@ -44,14 +96,15 @@ older release, such as v0.10.0, `aether-server`
 | An SSH connection drops during an attach | The dashboard's terminal reconnects. `cfd attach` and `cfd terminal` exit 1 with the connection's error, for example `cloudfield: cli: the connection ended before the server sent the session's exit status`. | Nothing changes for the session: its terminal lives on the server. Input that never reached the server is dropped whole. | Attach again. The full transcript replays before live output. |
 | A `cfd forward` connection drops | The local port stops answering. | Closes both ends of the tunnel. | Run `cfd forward <run-id|terminal> <port>` again. |
 | A pause of a session in a VM fails because its guest cannot freeze the session, such as one whose cgroup tree is gone | The pause fails with the guest's error, which ends `: the session runs on`, for example `vm runtime: pause VM <id>: guest: freeze the session: rpc error: code = Internal desc = freeze the session: open /sys/fs/cgroup/session/cgroup.freeze: no such file or directory: the session runs on`. The session reads as running. | Records the session as running, since a guest that answers a freeze with a failure has thawed back whatever it froze. Its agent and terminals go on, and a server restart reconnects to them. A freeze the guest did not answer in time is thawed back by the server; only when that thaw fails too does the VM stay recorded as paused. | Retry the pause. A guest that refuses every pause cannot be paused for as long as the session lives. |
+| A session VM's guest kernel freezes, some vCPUs halted for good and the rest spinning while they wait for them | The session reads **Waiting** (**Possibly stalled** for an Enhanced session), `stalled: no output or file changes for <duration>`. The dashboard reports `server did not answer dev.terminal.list within 1m0s`, and `cfd ssh <session-id>` signs in but runs nothing. The server logs `scheduler: read container memory events run=<id> ... guest: stats: rpc error: code = DeadlineExceeded` every 30 seconds. On the host, `systemctl status aether-vm-<run id>.service` lists the VM's `cloud-hypervisor` process, and `top -H -p <its pid>` shows some `vcpu<n>` threads at a whole CPU and the others at none. | Nothing. On developer nightly builds the release's guest kernel has no paravirtual spinlocks, which removes the known cause: a host kernel from Linux 6.15 on can drop the wake-up of a vCPU halted on one. On v0.10.0, or with a `vm-kernel` built with them, any session VM can freeze this way, and a VM booted by an earlier release, a spare session's included, keeps the risk until it next starts from its disks. | As root on the host, send the VM one NMI: `curl -sS --fail -w '%{http_code}\n' --unix-socket <data dir>/vm/<run id>/api.sock -X PUT http://localhost/api/v1/vm.nmi` prints `204`. The halted vCPUs wake, `<data dir>/vm/<run id>/console.log` shows `Uhhuh. NMI received for unknown reason`, and the session carries on with every process. On a developer nightly build, **Free sandbox** (`cfd free <session-id>`) moves the session onto the current kernel: its next message starts a new VM, and the processes it ran end ([Free a sandbox now](#free-a-sandbox-now)). |
 | An operation on one session never returns, such as a pause its container runtime does not answer | A pause, resume or mode switch of that session waits for it. A close or kill answers after 20 seconds with the session ending. The dashboard reports `server did not answer <method> within 1m0s`; an agent's `aether-internal subsession cancel` gives up after 30 seconds. | Ends each waiting request when its caller gives up, with `wait for another operation on session <id> to finish: context canceled`, and leaves the session as it was. A wake of the session while it sleeps waits until its own time runs out instead (3 minutes, longer for a saved VM), then shows **Wake failed** with `wake the session: wait for another operation on session <id> to finish: context deadline exceeded`. These waits for a stuck session have no limit: the session's end, which reads ending meanwhile, and every end that waits to be tried again, since those go one at a time ([How a session ends](#how-a-session-ends)); deleting the workspace of a closed one, which holds up every launch; and the stop or close of a subsession whose parent ended, which keeps queued subsessions from starting. | Retry. Only a server restart ends an operation that never returns; sessions whose sandboxes survive keep their status (first row). |
 | A launch is still waiting for its turn when its caller gives up | The dashboard reports `server did not answer run.launch within 1m0s`. | Launches are admitted one at a time, and wait as well for a resume of a closed session, an environment terminal's start, a workspace import or a mirror refresh in progress. One not yet admitted is dropped, so no session appears later; one already admitted keeps starting. | Launch again. |
 | A launch cannot refresh the workspace mirror | The launch fails with `gitengine: mirror <kind> for branch "<branch>": <diagnostic>`. No session is created. | Never falls back to an older base on its own. | [Launch and mirror failures](#launch-and-mirror-failures). |
 | Your environment's main shell exits | The environment terminal closes. | Stops the terminal and keeps the stopped container. | Open the environment again. It starts the container, or rebuilds it from your saved image. |
 | An Enhanced session fails | **Disconnected**, with `enhanced session failed: <error>` or `enhanced session ended: ...`. | Keeps the session up on its login shell. | [Enhanced sessions](#enhanced-sessions). |
-| A session runs out of memory | Timeline note `Out of memory: the kernel killed a process in this session at its <n> GiB memory limit (peak <n> GiB)`. | In a VM, ranks an Enhanced Claude Code agent behind the session's processes at the default OOM score, a terminal's and nested containers included: the kernel kills the largest of those first, unless the agent holds half the session's memory and swap more than it ([vm-guest.md](vm-guest.md#limits-stats-and-the-clock)). Restarts an Enhanced agent the kernel killed, with its conversation ([Enhanced sessions](#enhanced-sessions)). Nothing else: the killed process may be a tool, a Standard agent or the shell. | Send the interrupted message again after **Agent killed**; otherwise check whether the agent, and what you started in a terminal or a nested container, is still running. Raise `--run-memory` if it keeps happening. |
+| A session runs out of memory | Timeline note `Out of memory: the kernel killed a process in this session at its <n> GiB memory limit (peak <n> GiB)`. | In a VM, ranks an Enhanced Claude Code agent behind the session's processes at the default OOM score, a terminal's and nested containers included: the kernel kills the largest of those first, unless the agent holds half the session's memory and swap more than it. Restarts an Enhanced agent the kernel killed, with its conversation ([Enhanced sessions](#enhanced-sessions)). Nothing else: the killed process may be a tool, a Standard agent or the shell. | Send the interrupted message again after **Agent killed**; otherwise check whether the agent, and what you started in a terminal or a nested container, is still running. Raise `--run-memory` if it keeps happening. |
 | A session reaches its process limit (`--run-pids`) | Commands print `fork: retry: Resource temporarily unavailable`; Go programs die with `runtime: failed to create new OS thread`. | The process that hosts an Enhanced agent, a terminal or another managed command in the session (`aether-internal dev-exec`) adopts the orphans its command leaves, such as a headless browser's helpers or a nested container's `containerd-shim`, and reaps them when they end; other orphans go to the sandbox's pid 1, which reaps them. Older servers' `dev-exec` reaped none on a kernel without `/proc/<pid>/task/<tid>/children`, as a session VM's: each stayed a zombie and counted against the limit, so a long session that runs browsers or containers filled it in hours. A session started before the fix keeps its old host process. | In the session, `cat /sys/fs/cgroup/session/procs/pids.current` against `pids.max` in a VM shows how full it is, and `ps -eo stat= \| grep -c '^Z'` counts zombies. Launch a new session. Closing and resuming (`cfd resume <session-id>`) also clears them: the resume builds a new sandbox with the current server's `dev-exec` ([Resuming an ended session](#resuming-an-ended-session)). |
-| A session in a virtual machine fills its `/tmp` | The tool that wrote fails with `No space left on device`. A switch between Standard and Enhanced, and **Resume** or **Start a new conversation** for a Standard agent that is not running, are refused with `the session supervisor cannot record the switch in /tmp/aether-supervisor: ... No space left on device`. | Nothing automatic, unless the sandbox reaches its [disk limit](#disk-limit-per-session). The session keeps running and takes no more of the server's disk: `/tmp` is on the session's own data disk of 16 GiB, 32 GiB in a VM made before that size ([vm-guest.md](vm-guest.md#kernel-command-line)). | Delete files under `/tmp` in the session. |
+| A session in a virtual machine fills its `/tmp` | The tool that wrote fails with `No space left on device`. A switch between Standard and Enhanced, and **Resume** or **Start a new conversation** for a Standard agent that is not running, are refused with `the session supervisor cannot record the switch in /tmp/aether-supervisor: ... No space left on device`. | Nothing automatic, unless the sandbox reaches its [disk limit](#disk-limit-per-session). The session keeps running and takes no more of the server's disk: `/tmp` is on the session's own data disk of 16 GiB, 32 GiB in a VM made before that size. | Delete files under `/tmp` in the session. |
 | The kernel's file-watch limits are spent | Server log `gitengine: cannot watch checkout for file changes; polling for diff snapshots instead`. | Launches the session anyway and checks its files every 60 seconds. | [Raise file-watch limits](#raise-file-watch-limits). |
 | Another process holds the database at startup | `store: begin migration <n>: database is locked (5) (SQLITE_BUSY)` | The server exits. | Find and stop the other writer, then start again. Never delete the database. |
 | The first start after an upgrade takes minutes | Clients cannot connect and the server logs nothing yet. `sudo cfd-server update` prints `cfd-server is migrating the database at schema <n> to <m>; waiting for it`. | Migrates the database before it serves. Migration 109 reads every stored event to build three indexes: on a 9 GB event log that took 1-2 minutes in testing, longer on a busy disk. | Wait. A restart starts the migration over, and an update rolls back a release that starts twice without finishing. Before the update, free the database's size again plus a tenth of it: the update copies the database into `server-update/`, as a clone that takes no room until the database changes where the data directory clones files, and otherwise in full without its free pages ([The database file](#the-database-file)), and refuses to start, with nothing replaced or stopped, when that copy would leave less free than the growth line plus 4 GiB ([Recover from disk pressure](#recover-from-disk-pressure)); and the migration adds indexes of about 4% of the event log's size (400 MB on 9 GB in testing), as much again in `aether.db-wal`, and sort files in `/var/tmp`. |
@@ -118,15 +171,14 @@ evidence:
 
 The dashboard words the same evidence as "Waiting on <condition> · checked
 2m ago", "Waiting on <condition>: status unknown since 01:10" or "Wait
-fault: <condition>" ([dashboard-frontend.md](dashboard-frontend.md#session-state)).
+fault: <condition>".
 `wait` reaches every workspace member, so it never holds what a read found
 or its error: those come from the owner's GitHub login and are in the
 session's `wait_conditions`, which only its owner and admins read in full
 ([session waits](watches.md#session-waits)). Session details lists each
 condition under **Waiting until** with what the server last read, when it
 checks next, its failures and whether the wake reached the agent, and
-**Cancel** ends a pending one
-([dashboard-frontend.md](dashboard-frontend.md#details)).
+**Cancel** ends a pending one.
 `cfd sessions <session-id>` prints each condition as an `until` line
 with its id, its spec and `pending` or how it ended, and `--json` carries them
 whole as `wait_conditions`.
@@ -509,8 +561,7 @@ and in this order, until it is at most 80% full:
   recorded in Docker, unused standard and browser images in a VM runtime's
   own image store, caches over their budget or unused for long, and
   leftover scratch directories.
-- The prepared checkout disks kept for the next launch
-  ([Checkouts](vm-guest.md#checkouts)), which that launch rebuilds.
+- The prepared checkout disks kept for the next launch, which that launch rebuilds.
 
 Those are the marks and the period of Kubernetes' image garbage collection.
 Prepared disks go only for the filesystem that holds them. An ended session's
@@ -524,12 +575,33 @@ release kept
 each saves its session's work before it removes the sandbox, and while free
 space stays below that line each starts the next as it finishes, one at a
 time. Once no such end can run, because none is left or each one left backs
-off after a refused boot or a failed sandbox removal, Cloudfield frees what
-open sessions and members would lose, in this order, until it is back
-above, and after them every cache, image and scratch directory nobody uses:
+off after a refused boot or a failed sandbox removal, Cloudfield removes
+every cache nobody uses, whatever its age or size, and the unused images
+and leftover scratch directories above. Two still wait: a scratch
+directory no session or terminal owns goes once it has not changed for an
+hour, and a member's newest session VM cache once no VM has used it for 7
+days
+([Environments](environments.md#sessions-in-virtual-machines)). Still
+short, it frees what open sessions and members would lose, in this order,
+until it is back above:
 
-1. The saved memory of sleeping session VMs, the longest asleep first
-   ([Sessions in VMs](#sessions-in-vms)). The timeline notes `Deleted this
+1. The saved memory of sleeping session VMs, of the member using the most
+   disk first and each member's longest asleep first
+   ([Sessions in VMs](#sessions-in-vms)). A member's use is what the disk
+   guard last measured of the sandboxes of the sessions they launched,
+   awake or asleep, with saved memory and without the prepared base of
+   their checkout disks. A session counts toward the member who launched
+   it, also after a handoff. A member's use does not count their home,
+   their environment terminal, cache pools, or [Docker inside
+   sessions](environments.md#docker-inside-sessions) of a container
+   session. The order between members does not apply to the
+   stopped environments of step 2. A member using less than the average
+   over the members with a measured sandbox keeps the saved memory of
+   their measured sandboxes here, and those sandboxes below. A sandbox the
+   guard has not measured yet may go, after the measured ones of the
+   members at or above the average. With no measure, as when the runtime
+   measures no sandbox, any member's may go, the longest asleep first. The
+   timeline notes `Deleted this
    sleeping session's saved memory because disk space was low: the
    processes it ran have stopped, and it starts again from its disk when it
    next wakes`. At that wake an Enhanced agent restores its conversation,
@@ -545,28 +617,36 @@ above, and after them every cache, image and scratch directory nobody uses:
    a time; one that is still running is kept. What the member installed in
    it and did not save is lost; it would have come back only with
    `session-runtime` set back to `docker`. The server logs `vm runtime:
-   removed a terminal container a VM replaced` for each. The image a
-   container was created from, unless it is still the member's saved or
-   previous image, goes in the next image cleanup: the one that ends this
-   pass if space is still short, otherwise the hourly one.
+   removed a terminal container a VM replaced` for each.
+
+The image a removed environment or container was created from, unless it
+is still the member's saved or previous image, goes in an image cleanup
+that runs after steps 2 and 3 if either removed one and space is still
+short, otherwise in the hourly one.
 
 Still short after all of that, the pass marks one sleeping sandbox due for
-release, whatever its clock: the largest on disk first, or for containers,
-which it does not measure, the one asleep longest. A sandbox that is never
-released is skipped ([Idle release](#idle-release)). The release saves the
-session's work and removes the sandbox on the next poll, ahead of any idle
-release, and the session stays open; a sandbox that wakes meanwhile loses
-the mark. Once it is gone the next pass marks the next one while space stays
-short. This holds with `--run-release-after 0` too. No sandbox is marked
+release, whatever its clock: one of the member using the most disk, by
+the order of step 1. Member totals use the disk guard's measure, of VMs
+and, on a Docker host, of containers. Inside one member the pass measures
+the sleeping VMs again and takes the largest first; containers, which
+that measure leaves out, go the one asleep longest first. A sandbox that
+is never released is skipped ([Idle release](#idle-release)). The release
+saves the session's work and removes the sandbox on the next poll, ahead
+of any idle release, and the session stays open; a sandbox that wakes
+meanwhile loses the mark. While a marked sandbox still sleeps, a pass
+marks no other, even while a wake under way holds it or another member
+now uses more. Once it is gone the next pass marks the next one while
+space stays short. This holds with `--run-release-after 0` too. No sandbox is marked
 while a session the disk guard paused for filling the disk stays paused:
 that pause, not another session's sandbox, answers its writes.
 
 A save of a session VM's memory may take free space below the growth line,
 and it starts this cleanup like any other fall below the growth line plus
 4 GiB. So after the memory guard or idle sleeps have saved VMs into the save
-band, the next pass deletes the saved memory of the sessions asleep longest
-(step 1) until that line is free again, once the spares, the prepared disks
-and the sandboxes of ends that can run are gone. The band comes back that way, and not
+band, the next pass deletes saved memory in the order of step 1 until
+that line is free again, once the spares, the prepared disks,
+the sandboxes of ends that can run and the unused caches, images and scratch
+are gone. The band comes back that way, and not
 as sleeping sessions wake: a woken VM keeps its memory file, which no
 cleanup frees, until its session sleeps again, stops or starts from its
 disks. While free space is below the growth line, the disk guard described
@@ -594,9 +674,15 @@ A pass that ran that whole order and left the filesystem below found
 nothing more to free. Cloudfield does not run it again until what it reads
 of the sessions changes or 5 minutes pass: a session or an environment
 terminal starts or is removed, a session closes or is resumed, or is saved
-to disk or woken from it.
+to disk or woken from it, or a new measure moves a member above or below
+the average use and so changes what step 1 or the release may take.
 Launches and wakes refused meanwhile wait for a pass under way and share its
-result instead of each running their own.
+result instead of each running their own. A pass that ran that whole order
+and left saved memory or a sandbox alone because its member uses less than
+the average logs
+`scheduler: disk reclaim: disk cleanup left the sandboxes of members below
+the average use alone heaviest_member=<member-id>
+heaviest_use_bytes=<n>`.
 
 Image cleanup, at server start, hourly and in these passes, untags from Docker
 only the standard and browser image tags listed in
@@ -671,7 +757,7 @@ to a size of its own ([Disk limit per session](#disk-limit-per-session)).
 A session's home lives on the server rather than on a VM disk, so the guard
 does not count it. Instead, while the Cloudfield data filesystem is below the
 reserve, no VM takes new space in its home, or in any other server file it
-reaches through the [file service](vm-guest.md#the-file-service): appending
+reaches through the file service: appending
 to a file, writing past its end or into a hole, writing to a new file and
 lengthening one with `truncate` fail with `No space left on device`. `df` in
 a VM session never counts the reserve as available, so it shows none
@@ -995,19 +1081,17 @@ disk, with every process in them, as an idle sleep does
 2. an open session whose agent is idle, the longest idle first;
 3. when none is idle, the session holding the most host memory, even while
    its agent works. A VM's host memory is what its unit holds, guest page
-   cache included ([vm-guest.md](vm-guest.md)).
+   cache included.
 
 Ahead of all of them it saves a VM the brake has kept frozen for 30 seconds
-or more while it holds a lock on a home file, the longest frozen first
-([vm-guest.md](vm-guest.md#the-file-service)).
+or more while it holds a lock on a home file, the longest frozen first.
 
 While less than twice the floor is free it saves one VM each check; above
 that, one more each time a stall lasts 30 seconds again, and never one
 whose agent works: such a stall may come from outside the VMs. A VM it
 saves while less than twice the floor is free is frozen first and saved as
 it stands, without
-the sync and the wait for dropped page cache an idle sleep makes
-([vm-guest.md](vm-guest.md#limits-stats-and-the-clock)), which would let its guest run and
+the sync and the wait for dropped page cache an idle sleep makes, which would let its guest run and
 take memory. A guest the brake froze cannot say whether it is busy, so a
 session saved after the brake froze it always wakes on its own, also when a
 launch or wake saved it to make room. It skips a
@@ -1068,8 +1152,7 @@ holding the most memory, whose whole session ends, and the server last.
 `journalctl -k | grep -i 'out of memory'` names a killed VM
 `cloud-hyperviso`, the kernel's 15-character cut of `cloud-hypervisor`.
 Inside a VM, the guest's own OOM killer ends session processes at the
-session's memory limit and never the helper
-([vm-guest.md](vm-guest.md)).
+session's memory limit and never the helper.
 
 To recover, close or kill sessions: a session's end frees its memory once
 it has saved its work ([How a session ends](#how-a-session-ends)). An idle
@@ -1630,7 +1713,7 @@ launch retried on an older image, is on the line twice.
 | `disks_ms` | VM: creating the root, data and cache disks. |
 | `checkout_disk_ms` | VM: the checkout's disk, built from the base commit when no session has used it. |
 | `prepare_ms` | VM: the state disk, the VM's record and attaching the agent program disks, and on a start after a stop a new cache disk. |
-| `helper_disk_ms` | VM: the helper disk ([vm-guest.md](vm-guest.md)): hashing a server binary not seen before, and building its disk when it has none. |
+| `helper_disk_ms` | VM: the helper disk: hashing a server binary not seen before, and building its disk when it has none. |
 | `network_ms` | VM: the host side of the VM network and its firewall. |
 | `unit_ms` | VM: `systemd-run` of the VM's unit. |
 | `hypervisor_ms` | VM: from the unit's start until Cloud Hypervisor made its API socket. Absent when the socket was there before `systemd-run` returned; `unit_ms` holds it then. |
@@ -1652,8 +1735,7 @@ most of it: the session user's account, and the checkout's git setup. Each
 is 0 for a VM that has none.
 
 The `boot_` fields come after
-`helper_boot_ms` and are what the VM's helper
-([vm-guest.md](vm-guest.md#boot)) timed in the guest as it booted, each on
+`helper_boot_ms` and are what the VM's helper timed in the guest as it booted, each on
 its own. Those up to `boot_sockets_ms` add up to the part of
 `guest_boot_ms` the guest can time; the rest of that step passes before the
 kernel's clock starts and in the server's first call. `boot_swap_ms` and
@@ -1799,8 +1881,8 @@ and the `base_guest_*` fields are the parts of `base_guest`:
 | `base_check` | Server | Reading the spare's record, checking that the workspace's repository has the launch's commit and reaching the VM's git service. |
 | `base_stop_watch` | Server | Stopping the spare's diff watch. |
 | `base_pack` | Server | `git pack-objects` of what the launch's commit has and the spare's base lacks. The VM stores the objects as they arrive. |
-| `base_install` | VM | What storing the objects took after the pack ended ([`Install`](vm-guest.md#the-git-service)). |
-| `base_guest` | VM | The whole [`Switch`](vm-guest.md#the-git-service) call. The VM times its parts; a VM whose helper is older than the fields sends none. |
+| `base_install` | VM | What storing the objects took after the pack ended (`Install`). |
+| `base_guest` | VM | The whole `Switch` call. The VM times its parts; a VM whose helper is older than the fields sends none. |
 | `base_guest_head` | VM | Checking that the checkout is on its branch at the spare's commit and holds the launch's commit. |
 | `base_guest_status` | VM | `git status --porcelain --ignored --untracked-files=all`, the check that nothing wrote to the checkout. It reads a file's content only when the index lacks the file's stat data, which a spare's first boot records. |
 | `base_guest_diff` | VM | Listing the files that differ between the two commits. |
@@ -1963,8 +2045,7 @@ as a SQLite database, waits for whoever holds it. Run
   kind, mode and range are shown.
 - A session in a virtual machine, and the Environment terminal on a server
   whose sessions run in VMs, hold their locks only inside the VM: the command
-  lists none of them, and they do not block your other sessions
-  ([vm-guest.md](vm-guest.md#the-file-service)).
+  lists none of them, and they do not block your other sessions.
 - `cloudfield: rpc error -32001: home.locks needs a host kernel of Linux 5.14
   or newer; this host runs Linux <release>` means the server's host cannot
   name lock holders until its kernel is upgraded
@@ -1984,8 +2065,7 @@ then writes it.
 
 On a server whose sessions run in VMs, the VM's file helper holds the
 truncate and sends it with the first write, so the file on the server goes
-from the old content to the new and is never empty
-([vm-guest.md](vm-guest.md#the-file-service)). That covers a rewrite that
+from the old content to the new and is never empty. That covers a rewrite that
 arrives as a truncate then one write, including a writer stopped between
 the two, which leaves the old file. It does not cover:
 
@@ -2005,8 +2085,7 @@ sessions on your shared account, and the server.
 
 When the new content is shorter, a reader outside the VM can read the new
 bytes followed by the end of the old content for a moment. A read can also
-come back short; [vm-guest.md](vm-guest.md#the-file-service) has the measured
-rates.
+come back short.
 
 - An agent that reads it then can act as signed out until it reads the file
   again, while other sessions on the same login keep working.
@@ -2281,8 +2360,7 @@ disk while asleep**, and `cfd sessions <session-id>` says the same on
 its `asleep` line.
 
 A wake maps the saved memory and reads none of it before the VM runs: the
-guest reads each page from its memory file when it first uses it
-([vm-guest.md](vm-guest.md#save-and-restore)). On a hosted test runner, a
+guest reads each page from its memory file when it first uses it. On a hosted test runner, a
 5 GiB VM whose memory file held 1.9 GiB woke in 1.1 seconds with the file
 out of the host's page cache and in 0.2 to 0.7 seconds with it cached
 (`TestKVMSleepWakeChain`). The cost moves to the first use of the memory:
@@ -2343,13 +2421,12 @@ ends as soon as the VM stops under it, with
 `the session's container exited with status <n> while the session woke`,
 rather than after its time runs out: 3 minutes, plus 1 second per 20 MiB
 of saved memory, which is more than a wake needs now that it maps that
-memory and reads none of it
-([vm-guest.md](vm-guest.md#save-and-restore)).
+memory and reads none of it.
 
 A saved VM takes about as much disk as the memory its processes use, after
 the guest drops its page cache: 137 MiB for an idle test VM of 2 GiB whose
 page cache held 1400 MiB. A save waits up to 40 seconds for the host to get
-that cache back first ([vm-guest.md](vm-guest.md#limits-stats-and-the-clock)),
+that cache back first,
 and a wake, close or kill that arrives during that wait ends the save and
 leaves the session awake, unless the server makes the save because the host
 is short of memory; once the guest is paused it waits for the save. When
@@ -2402,6 +2479,8 @@ unless the wake had already started the VM again from its disk: then the
 next wake starts the agent and restores its conversation.
 
 ## Idle release
+
+**Developer nightly.** For v0.10.0 see [Relaunch](#relaunching-a-closed-session).
 
 An open Standard or Enhanced session that nobody uses for
 `--run-release-after` (default `48h`) gives up its sandbox. Cloudfield saves
@@ -2540,9 +2619,9 @@ refused until it is done.
 Releases go one at a time, at most one per poll (30 seconds by default),
 the session unused longest first, and none at a poll where a scheduled
 server update applies ([Automatic updates](install.md#automatic-updates)).
-A close or kill a person asks for goes
-first, and an end that waits to go on holds idle releases back until it is
-done.
+A close or kill a person asks for goes first. An end due for another try
+goes before idle releases. While it waits for that time, other sessions
+can release their sandboxes.
 
 ### Free a sandbox now
 
@@ -2566,6 +2645,9 @@ it starts or joins the session's end, as `run.release` does
 
 ## Disk limit per session
 
+**Developer nightly.** For low disk space on v0.10.0, see
+[Recover from disk pressure](https://github.com/3xDevOps/cloudfield/blob/v0.10.0/docs/failure-handling.md#recover-from-disk-pressure).
+
 Cloudfield holds what a session's sandbox takes of the server's disk, as
 counted below, to `--run-disk` (default 32 GiB). At that size it saves the
 work and removes the sandbox with the job of an [idle
@@ -2577,11 +2659,12 @@ decimal, such as `33.1 GB of 32.0 GB`.
 **What counts**, by the blocks each holds on the server. In a VM: the root
 disk, the data disk (`/tmp`, nested Docker, an Isolated home's writes, the
 swap file), the cache disk, the state disk, each checkout disk, the saved
-memory of a sleeping VM or of a woken one that still runs from it, and the
-prepared disk a checkout disk was cut from, when no other session uses it
-and it is not kept for the next launch. Not counted: the image a root disk
-starts from, the member caches a cache disk starts from, and the home,
-which lives on the server. In a container: its writable layer, as Docker
+memory of a sleeping VM or of a woken one that still runs from it. Not
+counted: the image a root disk starts from, the prepared disk a checkout
+disk was cut from, the member caches a cache disk starts from, and the
+home, which lives on the server. The prepared disk is shown as `checkout
+base` while no other session uses it and it is not kept for the next
+launch, apart from the size held to the limit. In a container: its writable layer, as Docker
 sizes it, its `/tmp` (a directory under the server's data directory) and
 its checkout directories. Not counted in a container: what Docker run
 inside the session stores, its images, containers, volumes and build
@@ -2623,8 +2706,7 @@ sleeping one at its next wake), Cloudfield:
 - sends the agent the same text as mail from its own session, except with
   `--conflict-coordination=false`;
 - in a VM, has the guest delete the least recently used Go build cache
-  entries until 8 GiB are left, sparing those used in the last 2 hours
-  ([vm-guest.md](vm-guest.md#kernel-command-line)).
+  entries until 8 GiB are left, sparing those used in the last 2 hours.
 
 **At the limit** the release starts at once. A turn in flight, queued
 prompts and background work do not hold it, as they hold the 48-hour
@@ -2734,6 +2816,48 @@ member cache replaced while a session runs stays on disk for that session
 alone, uncounted.
 
 ## What stays after a session ends
+
+**Before you close**, check the session branch and the files in **Changes**.
+Publish what belongs in the pull request. Save any ignored files, scratch
+files and tool settings you need outside the sandbox. A closed session's
+history can outlast its files. [Your home](environment-home.md#what-persists)
+has a separate lifetime.
+
+### Relaunching a closed session
+
+On **v0.10.0**, **Close** tries to commit and publish to the session
+branch. Check for the expected commit afterwards. A closed session alone
+does not confirm that the commit or push succeeded. A retained session
+shows a deadline for **Relaunch**. Select it where the message box was,
+or run `cloudfield reopen <session-id>` on your computer. The same session
+opens with its checkout. Closing it again sets a new deadline.
+
+| What you closed | Default time to relaunch | What comes back |
+| --- | --- | --- |
+| A virtual machine or a Docker session that started and ended in Enhanced mode | 30 days | Files and installed packages on the retained disks. Processes stop. The agent tries to restore its conversation. |
+| Other interactive Docker sessions | 7 days | The paused container and its memory. |
+| A finished Background session or a session ended with **Kill session** | None | Start a new session for the next task. |
+
+The server can close an idle session after 7 days. An administrator can
+change the retention period with `--run-container-ttl`. **Free sandbox…**
+or low disk space can end it early. Check **Details → Last reason** for
+“Its sandbox was removed when it expired”, “Its sandbox was removed early
+because disk space was low” or “Its sandbox is no longer available”.
+In `cloudfield sessions <session-id>` these appear as `retained container expired`,
+`retained container reclaimed for disk space` or `retained container unavailable`.
+
+You can still
+retrieve commits in a linked clone. Save local-only commits on another
+branch first. Run `cloudfield pull <session-id>` to update the local
+session branch, then continue there. A new session starts from the
+workspace base. **Delete session** removes the history too.
+[Full v0.10.0 retention rules](https://github.com/3xDevOps/cloudfield/blob/v0.10.0/docs/failure-handling.md#what-stays-after-a-session-ends).
+
+### Developer nightly
+
+These builds support rapid development. The following table and the
+sections through [Resuming an ended session](#resuming-an-ended-session)
+describe how a new sandbox replaces the old one.
 
 | Action | Sandbox | Checkout | Resume |
 | --- | --- | --- | --- |
@@ -3037,12 +3161,12 @@ exists: Cloudfield asks Docker before refusing, and the refusal names it as
 
 ### How a session ends
 
-Every way a session ends runs the same end on the server: **Close**, **Mark
-complete**, a kill, a parent's stop or close, the closes of idle sessions
-above, and the agent's exit or reported outcome. The end is written to the
-session's record, `<data-dir>/scheduler/<run-id>.json`, before the agent
-stops, so it finishes whatever its caller does, and after a server restart
-it goes on from the step it reached:
+**Close**, **Mark complete**, a kill, a parent's stop or close and an
+agent's exit or report that ends a session all run the same end on the
+server. [Idle release](#idle-release) leaves the session open.
+Before stopping the agent, the server records the end in
+`<data-dir>/scheduler/<run-id>.json`. It finishes even if the caller
+disconnects. After a restart it continues from the step it reached.
 
 1. **Stop.** The agent, the terminals and the shell tabs stop, and the
    sandbox is frozen, so nothing changes its files.
@@ -3060,8 +3184,9 @@ it goes on from the step it reached:
    is stopped and booted again from its disks, so the check runs in the
    current guest.
 3. **Removing the sandbox.** The final status is written, with Mark
-   complete's acceptance; a write that fails is tried again every second,
-   never undone. Evidence is captured. The container or VM is stopped and
+   complete's acceptance. The server retries a failed write once after
+   one second, then waits as described below. Evidence is captured.
+   The container or VM is stopped and
    deleted with its root, data and cache disks. Each checkout whose work its
    branch holds is deleted, and the others are kept.
 4. The record goes, and the session has no sandbox.
@@ -3094,11 +3219,10 @@ dashboard offers **Resume** during the end of an ended session only once
 the end waits: on either `Waiting` step, or after a failed step, with its
 next try.
 
-An end that cannot go on now waits, and the server starts it again: one
-whose boot the host refused for want of memory, tried again 15 minutes
-later and then after twice as long each time, up to 6 hours; one whose
-sandbox removal it could not confirm; and one a server stop cut short.
-These go one at a time, at most one per poll (`--poll-interval`), none
+If the host lacks memory to boot the sandbox, or the server cannot find
+or remove it or write the final status, the server retries after 15 minutes.
+The delay doubles up to 6 hours. The server also resumes ends a restart
+cut short. These go one at a time, at most one per poll (`--poll-interval`), none
 while another end runs and none at a poll where a scheduled server update
 applies
 ([Automatic updates](install.md#automatic-updates)), though below the growth line plus 4 GiB free each
@@ -3233,8 +3357,7 @@ What only you can settle stays until you do:
 A checkout disk whose VM is gone holds the only copy of the work that never
 reached the server. The disk is
 `<data dir>/checkouts/<run-id>/disk.qcow2`, a qcow2 disk over an ext4
-prepared disk, with the checkout in `checkout/`
-([vm-guest.md](vm-guest.md#checkouts)). An admin copies its commits out
+prepared disk, with the checkout in `checkout/`. An admin copies its commits out
 without mounting it: `qemu-img` (from `qemu-utils`, which the server's VM
 setup installs) makes a raw copy, `debugfs` (from `e2fsprogs`) copies only
 the checkout's objects and refs into a new bare repository, and git runs as
@@ -3258,6 +3381,8 @@ The second `debugfs` command reports an error when the checkout has no
 clone then brings the commits in.
 
 ### Resuming an ended session
+
+**Developer nightly.** On v0.10.0 use [Relaunch](#relaunching-a-closed-session).
 
 **Resume** reopens an ended session, whatever ended it: a close, a kill, a
 failure or a server restart. The dashboard shows it wherever the session
@@ -3310,8 +3435,8 @@ end waits to go on ([How a session ends](#how-a-session-ends)).
 The new sandbox is built on the session's branch. The call answers at once,
 and the session shows the step the start is at: `Starting sandbox`, then
 `Checking out the branch` and `Running setup` in a VM, then `Reopening the
-conversation`. A start that has not
-finished after 5 minutes fails.
+conversation`. The start has 5 minutes, excluding time spent running a
+[setup script](environments.md#setup-script) or waiting for one to finish.
 
 - **The checkout.** A checkout the server still keeps
   ([A kept checkout](#a-kept-checkout)), a directory or a VM
@@ -3359,7 +3484,10 @@ at its next step.
 ## Tuning
 
 `cfd-server serve` reads these from `/etc/aether/server.conf`. Set one by
-its flag name, then restart. For durations and ceilings, `0` means the default.
+its flag name, then restart. Check each flag before using `0`.
+For example, `--run-sleep-after 0` keeps sessions awake.
+For v0.10.0 use the [release's tuning table](https://github.com/3xDevOps/cloudfield/blob/v0.10.0/docs/failure-handling.md#tuning).
+The table below covers developer nightly builds.
 
 ```sh
 sudo cfd-server config set stall-threshold 20m

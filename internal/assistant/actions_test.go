@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -209,7 +210,7 @@ func TestRefusedCardsAreRecordedAndNeverRun(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- coordtransport.Call(t.Context(), sock, protocol.MethodEnvSave, nil, nil) }()
 	pendingCards(t, svc, m)
-	if err := svc.withdrawAll(t.Context(), m); err != nil {
+	if err := svc.withdrawAll(t.Context(), m, errSessionEnded); err != nil {
 		t.Fatal(err)
 	}
 	if err := wait(t, done); err == nil {
@@ -344,31 +345,86 @@ func TestCreatedNamesOnlyNewIDs(t *testing.T) {
 	}
 }
 
-func TestReversibleCallOnAnotherMembersRunNamesTheOwner(t *testing.T) {
+func TestResumeOfAnotherMembersRunAsksOnACardNamingTheOwner(t *testing.T) {
 	svc, m, _ := newActionService(t)
 	sock, _ := serveTools(t, svc, m)
-	if err := callTool(t, svc, sock, m, protocol.MethodRunResume, protocol.RunIDParams{RunID: "run-2"}, false, false); err != nil {
+	if err := callTool(t, svc, sock, m, protocol.MethodRunResume, protocol.RunIDParams{RunID: "run-2"}, true, true); err != nil {
 		t.Fatal(err)
 	}
 	got := actions(t, svc, m)
-	if len(got) != 1 || got[0][0].OtherOwner != "Dana" || got[0][0].Summary != "Resume session run-2, owned by Dana" {
-		t.Fatalf("records = %+v, want the resume naming Dana as the owner", got)
+	if len(got) != 1 || !slices.Equal(outcomes(got[0]), []string{protocol.AssistantActionApproved, protocol.AssistantActionSucceeded}) ||
+		got[0][0].Approval != "card" || got[0][0].OtherOwner != "Dana" || got[0][0].Summary != `Resume session run-2 ("Docs"), owned by Dana` {
+		t.Fatalf("records = %+v, want the resume approved on a card naming Dana as the owner, then succeeded", got)
 	}
 }
 
-func TestReversibleCallWhoseOwnerCannotBeReadFailsWithoutRunning(t *testing.T) {
+// changedServer answers run.get of run-2 with later once it is set.
+type changedServer struct {
+	actionServer
+	later atomic.Pointer[string]
+}
+
+func (f *changedServer) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+	if later := f.later.Load(); later != nil && method == protocol.MethodRunGet && strings.Contains(string(params), "run-2") {
+		f.mu.Lock()
+		f.calls = append(f.calls, method)
+		f.mu.Unlock()
+		return json.RawMessage(*later), nil
+	}
+	return f.actionServer.Call(ctx, method, params)
+}
+
+func TestApprovedResumeRunsOnlyWhileItsCardStillReadsTheSame(t *testing.T) {
+	for _, tc := range []struct {
+		name, later, refused string
+	}{
+		{name: "retitled", later: `{"run":{"id":"run-2","member_id":"m2","workspace_id":"ws-1","title":"Docs: tests pass"}}`},
+		{name: "released", later: `{"run":{"id":"run-2","member_id":"m2","workspace_id":"ws-1","title":"Docs","sandbox":{"state":"none"}}}`, refused: "in a new sandbox"},
+		{name: "new owner", later: `{"run":{"id":"run-2","member_id":"m3","workspace_id":"ws-1","title":"Docs"}}`, refused: `It now reads: Resume session run-2 ("Docs"), owned by m3`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, m, _ := newActionService(t)
+			fake := &changedServer{}
+			sock := serveCaller(t, svc, m, fake)
+			done := make(chan error, 1)
+			go func() {
+				done <- coordtransport.Call(t.Context(), sock, protocol.MethodRunResume, protocol.RunIDParams{RunID: "run-2"}, nil)
+			}()
+			card := pendingCards(t, svc, m)[0]
+			fake.later.Store(&tc.later)
+			if err := svc.Confirm(t.Context(), m.id, card.ID, true); err != nil {
+				t.Fatal(err)
+			}
+			err := wait(t, done)
+			if tc.refused == "" {
+				if err != nil || !fake.ran(protocol.MethodRunResume) {
+					t.Fatalf("resume = %v, ran %v; want it run", err, fake.ran(protocol.MethodRunResume))
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "The card changed after you approved it, so nothing was run") || !strings.Contains(err.Error(), tc.refused) {
+				t.Fatalf("resume = %v, want it refused with the card as it now reads", err)
+			}
+			if fake.ran(protocol.MethodRunResume) {
+				t.Fatal("run.resume ran after its card changed")
+			}
+			got := actions(t, svc, m)
+			if len(got) != 1 || got[0][len(got[0])-1].Outcome != protocol.AssistantActionFailed {
+				t.Fatalf("records = %+v, want the resume recorded as failed", got)
+			}
+		})
+	}
+}
+
+func TestPauseOfARunThatCannotBeReadIsRefusedWithoutRunning(t *testing.T) {
 	svc, m, _ := newActionService(t)
 	sock, fake := serveTools(t, svc, m)
 	err := callTool(t, svc, sock, m, protocol.MethodRunPause, protocol.RunIDParams{RunID: "run-gone"}, false, false)
-	if err == nil || !strings.Contains(err.Error(), "look up the owner of session run-gone: session run-gone not found") {
-		t.Fatalf("pause = %v, want the owner lookup's error", err)
+	if err == nil || !strings.Contains(err.Error(), "run.pause: read session run-gone: session run-gone not found") {
+		t.Fatalf("pause = %v, want the session lookup's error", err)
 	}
 	if fake.ran(protocol.MethodRunPause) {
 		t.Fatal("run.pause ran without its owner known")
-	}
-	got := actions(t, svc, m)
-	if len(got) != 1 || got[0][0].Outcome != protocol.AssistantActionFailed || !strings.Contains(got[0][0].Error, "session run-gone not found") {
-		t.Fatalf("records = %+v, want the pause recorded as failed with the lookup's error", got)
 	}
 }
 

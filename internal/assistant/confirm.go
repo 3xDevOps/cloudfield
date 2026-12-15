@@ -93,7 +93,7 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 			// A card its turn's entry does not list cannot be found from it,
 			// so it does not stay open.
 			if err = s.cfg.Store.AddAssistantQueueCard(context.WithoutCancel(ctx), m.id, entry, c.ID); err != nil {
-				err = errors.Join(fmt.Errorf("record the card on its queued prompt: %w", err), s.withdraw(context.WithoutCancel(ctx), m, c.ID))
+				err = errors.Join(fmt.Errorf("record the card on its queued prompt: %w", err), s.withdraw(context.WithoutCancel(ctx), m, c.ID, errSessionEnded))
 			}
 		}
 		if err == nil && answer == nil {
@@ -139,6 +139,17 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 		claimed, err := s.claim(context.WithoutCancel(ctx), m, Card{AssistantConfirmation: c, Generation: generation}, a)
 		if err == nil && !claimed {
 			err = fmt.Errorf("card %s is no longer approved", c.ID)
+		}
+		// A pause or resume card reads the session's owner and sandbox, which
+		// can change while it waits.
+		if err == nil && (c.Method == protocol.MethodRunPause || c.Method == protocol.MethodRunResume) {
+			if rpcErr := unchanged(context.WithoutCancel(ctx), s.toolServer(m), c); rpcErr != nil {
+				a.Outcome, a.Error, a.FinishedAt = protocol.AssistantActionFailed, rpcErr.Message, time.Now().UTC()
+				if nerr := s.noteOutcome(conv, m, a, rpcErr.Message); nerr != nil {
+					slog.Warn("assistant: record the approved card's failure", "member", m.id, "card", c.ID, "error", nerr)
+				}
+				return rpcErr
+			}
 		}
 		if err == nil {
 			slog.Info("assistant approval", "member", m.id, "method", c.Method, "action", a.ID, "auto", false)

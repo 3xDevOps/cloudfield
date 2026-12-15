@@ -1073,7 +1073,7 @@ func (s *Scheduler) sleepLive(ctx context.Context, entry *supervised) error {
 	// measure, which drops it if the sandbox shrank under the limit.
 	if parts, measured := s.lastDiskUse(entry); overLimit && measured {
 		s.endSleep(entry, false)
-		s.releaseForDisk(entry, fmt.Sprintf(diskReachedReason, protocol.DiskSize(parts.Total()), protocol.DiskSize(s.diskLimit())))
+		s.releaseForDisk(entry, fmt.Sprintf(diskReachedReason, protocol.DiskSize(parts.Own()), protocol.DiskSize(s.diskLimit())))
 		return nil
 	}
 	if err := s.markAsleep(entry, since); err != nil {

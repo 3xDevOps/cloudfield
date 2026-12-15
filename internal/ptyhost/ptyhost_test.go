@@ -2576,3 +2576,33 @@ func TestResizeQueuesGeometryBeforeRepaint(t *testing.T) {
 		t.Fatalf("ordered events = %v, want %v", got, want)
 	}
 }
+
+type observedAtt struct {
+	*fakeAtt
+	output string
+}
+
+func (a *observedAtt) AgentOutput(data []byte, _ time.Time) {
+	a.output += string(data)
+}
+
+func TestObserveAgentOutput(t *testing.T) {
+	h, _ := newTestHost(t)
+	a := &observedAtt{fakeAtt: newFakeAtt()}
+	key := RunSession("run-observe")
+	if err := h.StartSession(t.Context(), key, a); err != nil {
+		t.Fatal(err)
+	}
+	s := h.lookup(key)
+	s.mu.Lock()
+	s.expectEcho([]byte("message"), time.Now())
+	s.mu.Unlock()
+	s.deliver([]byte("message"))
+	if a.output != "" {
+		t.Fatalf("observed input echo %q", a.output)
+	}
+	s.deliver([]byte("reply"))
+	if a.output != "reply" {
+		t.Fatalf("observed %q", a.output)
+	}
+}

@@ -13,8 +13,8 @@ import { cn } from '@/lib/utils'
 import { sameIdentity, useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
 
-/** The models `harness` offers on the account, fetched the first time a field shows them. */
-function useAgentModels(harness: string, accountMemberID?: string) {
+/** Opening New session on phone or desktop can list models and start the member's environment. */
+export function useModelSelection(harness: string, value: string, accountMemberID?: string) {
   const key = `${accountMemberID ?? ''}/${harness}`
   const supported = useCapability().hasMethod('agent.models')
   const entry = useStore((s) => s.agentModels[key])
@@ -32,7 +32,11 @@ function useAgentModels(harness: string, accountMemberID?: string) {
     const current = useStore.getState().agentModels[key]
     if (supported && harness && (!current || (current.error && !current.loading))) load(false)
   }, [key, harness, supported, load, identity])
-  return { ...entry, supported, refresh: () => load(true) }
+  const models = entry?.result?.models ?? []
+  const selected = models.find((model) => model.id === value)
+  const defaultLabel = entry?.result?.default_label
+  const label = value ? (selected?.name || value) : defaultLabel ? `Agent default · ${defaultLabel}` : 'Agent default'
+  return { ...entry, models, selected, label, supported, refresh: () => load(true) }
 }
 
 const sourceNotes: Record<string, string> = { cache: "From the agent's cache" }
@@ -51,9 +55,7 @@ export function ModelPicker({ harness, accountMemberID, value, onChange, disable
 } & Omit<React.ComponentProps<'button'>, 'value' | 'onChange'>) {
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
-  const { result, loading, error, supported, refresh } = useAgentModels(harness, accountMemberID)
-  const models = result?.models ?? []
-  const selected = models.find((model) => model.id === value)
+  const { result, models, selected, label, loading, error, supported, refresh } = useModelSelection(harness, value, accountMemberID)
   const typed = search.trim()
   const failure = error ?? result?.error
   const listedAt = result?.source === 'agent' && result.error && models.length > 0 ? result.fetched_at : undefined
@@ -82,7 +84,7 @@ export function ModelPicker({ harness, accountMemberID, value, onChange, disable
     <Popover modal open={open && !disabled} onOpenChange={(next) => { setOpen(next); if (!next) setSearch('') }}>
       <PopoverFieldTrigger disabled={disabled} className={className} {...trigger}>
         <span className={cn('min-w-0 flex-1 truncate', !value && !plainDefault && !result?.default_label && 'text-muted')}>
-          {value ? (selected?.name ?? value) : result?.default_label && !plainDefault ? `Agent default · ${result.default_label}` : 'Agent default'}
+          {!value && plainDefault ? 'Agent default' : label}
         </span>
       </PopoverFieldTrigger>
       <PopoverContent

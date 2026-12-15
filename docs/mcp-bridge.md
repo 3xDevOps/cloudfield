@@ -354,8 +354,8 @@ for an unknown id or a bad argument.
 
 The two surfaces differ only where they must. A connector's descriptions leave
 out the tier wording, because ChatGPT and Claude ask before each write
-themselves, and each tool has a title and the hints in
-[chatgpt-plugin.md](chatgpt-plugin.md#tool-hints). `aether_list_sessions` lists only
+themselves. Each tool has a title and hints about what it can change.
+`aether_list_sessions` lists only
 the member's sessions by default on a connector and every session they can see on the
 assistant. A connector call is cut off after 40 seconds and a launch keeps
 starting past it; an assistant call waits, since its member may still be

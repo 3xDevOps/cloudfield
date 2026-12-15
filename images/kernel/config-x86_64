@@ -56,7 +56,8 @@ CONFIG_BINFMT_MISC=y
 CONFIG_KEYS=y
 CONFIG_HYPERVISOR_GUEST=y
 CONFIG_PARAVIRT=y
-CONFIG_PARAVIRT_SPINLOCKS=y
+# No CONFIG_PARAVIRT_SPINLOCKS: its lock waiter halts until the holder's
+# kick, which a Linux 6.15 or later host can drop (engineering/vm-guest.md).
 CONFIG_KVM_GUEST=y
 CONFIG_PVH=y
 CONFIG_ACPI=y

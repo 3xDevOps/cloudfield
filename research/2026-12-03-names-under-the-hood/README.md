@@ -1,7 +1,7 @@
 # Names under the hood: research
 
 Working papers behind
-[docs/plans/2026-12-03-names-under-the-hood.md](../../docs/plans/2026-12-03-names-under-the-hood.md).
+[engineering/plans/2026-12-03-names-under-the-hood.md](../../engineering/plans/2026-12-03-names-under-the-hood.md).
 The plan is the result; where a paper here and the plan disagree, the plan
 holds. Counted on `main` at `204dfacdd`, 2026-12-03. Nothing here was built.
 

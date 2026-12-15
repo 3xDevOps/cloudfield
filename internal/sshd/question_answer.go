@@ -20,8 +20,29 @@ import (
 )
 
 func init() {
-	registerGuarded(protocol.MethodQuestionAnswer, permissions.Steer, questionTarget, (*Server).questionAnswer)
-	registerGuarded(protocol.MethodQuestionDismiss, permissions.Steer, questionTarget, (*Server).questionDismiss)
+	registerMethod(protocol.MethodQuestionAnswer, questionMethod(protocol.MethodQuestionAnswer, (*Server).questionAnswer))
+	registerMethod(protocol.MethodQuestionDismiss, questionMethod(protocol.MethodQuestionDismiss, (*Server).questionDismiss))
+}
+
+// questionMethod is h behind the steer check on the asking session. Until
+// h runs, one not-found stands for a question that does not exist and one
+// in a workspace the caller cannot reach; h's own refusals pass unchanged.
+func questionMethod(method string, h methodHandler) methodHandler {
+	return func(s *Server, ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
+		ran := false
+		out, perr := guarded(method, permissions.Steer, questionTarget, func(s *Server, ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
+			ran = true
+			return h(s, ctx, member, params)
+		})(s, ctx, member, params)
+		if perr != nil && perr.Code == protocol.CodeNotFound && !ran {
+			var p struct {
+				QuestionID string `json:"question_id"`
+			}
+			_ = json.Unmarshal(params, &p)
+			return nil, unknownQuestion(method, p.QuestionID)
+		}
+		return out, perr
+	}
 }
 
 // QuestionService keeps the questions sessions ask their owners (the
@@ -45,7 +66,11 @@ func (s *Server) questionService() (QuestionService, *protocol.Error) {
 	return s.cfg.Services.Questions, nil
 }
 
-func (s *Server) question(ctx context.Context, id string) (*store.Question, *protocol.Error) {
+func unknownQuestion(method, id string) *protocol.Error {
+	return &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("%s: unknown question %s", method, id)}
+}
+
+func (s *Server) question(ctx context.Context, method, id string) (*store.Question, *protocol.Error) {
 	if id == "" {
 		return nil, invalidParams("question_id is required")
 	}
@@ -55,7 +80,7 @@ func (s *Server) question(ctx context.Context, id string) (*store.Question, *pro
 	}
 	q, err := svc.Question(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
-		return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("%s: unknown question %s", protocol.MethodQuestionAnswer, id)}
+		return nil, unknownQuestion(method, id)
 	}
 	if err != nil {
 		return nil, rpcError(err)
@@ -69,7 +94,7 @@ func questionTarget(s *Server, ctx context.Context, raw json.RawMessage) (permis
 	if perr != nil {
 		return permissions.Target{}, perr
 	}
-	q, perr := s.question(ctx, p.QuestionID)
+	q, perr := s.question(ctx, protocol.MethodQuestionAnswer, p.QuestionID)
 	if perr != nil {
 		return permissions.Target{}, perr
 	}
@@ -99,11 +124,24 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 	case len(p.IdempotencyKey) > protocol.CoordMaxIdempotencyKeyBytes || strings.ContainsAny(p.IdempotencyKey, "\x00\r\n"):
 		return nil, invalidParams("idempotency_key is invalid")
 	}
-	q, perr := s.question(ctx, p.QuestionID)
+	q, perr := s.question(ctx, method, p.QuestionID)
 	if perr != nil {
 		return nil, perr
 	}
+	caller := notAPerson(ctx)
+	if perr = personAnswersRefusal(caller, q); perr != nil {
+		return nil, perr
+	}
 	answer := store.QuestionAnswer{ID: q.ID, OptionID: p.OptionID, Text: p.Text, Version: p.Version, Key: p.IdempotencyKey, By: member, Device: connDevice(ctx)}
+	if caller != "" {
+		// No version means version 1. Pinned to the version judged here: a
+		// replacement before the write raises the version, and the write
+		// refuses it.
+		if max(p.Version, 1) != q.Version {
+			return nil, s.questionChangeError(ctx, method, q, q, store.ErrQuestionChanged)
+		}
+		answer.Version = q.Version
+	}
 	if perr = s.connectorQuestionRefusal(ctx, q, &answer); perr != nil {
 		return nil, perr
 	}
@@ -189,13 +227,9 @@ func (s *Server) intendDelegateAnswer(ctx context.Context, member domain.MemberI
 	if !fromAssistant(ctx) {
 		return nil
 	}
-	if q.InPerson {
+	if q.Version > 1 {
 		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
-			"%s: question %s is for a person in the Cloudfield app or CLI, so the Assistant cannot answer it, even on a card", method, q.ID)}
-	}
-	if q.Version > 1 || q.GroupID != "" || slices.ContainsFunc(q.Options, func(o store.QuestionOption) bool { return len(o.Pictures) > 0 }) {
-		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
-			"%s: question %s has pictures, a group or a later version, so the Assistant cannot answer it, even on a card", method, q.ID)}
+			"%s: question %s has a later version, so the Assistant cannot answer it, even on a card", method, q.ID)}
 	}
 	// Pinned to the version judged here: a replacement before the answer
 	// is written raises the version, and the write refuses it.
@@ -332,7 +366,9 @@ func (s *Server) questionChangeError(ctx context.Context, method string, q, afte
 			"%s: session %s ended and no session it reports to is live, so nothing would read an answer to question %s; launch a follow-up session with your answer, or dismiss the question", method, q.RunID, q.ID)}
 	case errors.Is(err, store.ErrQuestionClosed) && after != nil:
 		return s.questionClosed(ctx, after)
-	case errors.Is(err, permissions.ErrDenied), errors.Is(err, permissions.ErrNoAccess):
+	case errors.Is(err, store.ErrNotFound), errors.Is(err, permissions.ErrNoAccess):
+		return unknownQuestion(method, q.ID)
+	case errors.Is(err, permissions.ErrDenied):
 		return checkError(method, err)
 	}
 	return acpError(err)
@@ -346,7 +382,7 @@ func (s *Server) questionDismiss(ctx context.Context, member domain.MemberID, ra
 	if perr != nil {
 		return nil, perr
 	}
-	q, perr := s.question(ctx, p.QuestionID)
+	q, perr := s.question(ctx, method, p.QuestionID)
 	if perr != nil {
 		return nil, perr
 	}
@@ -429,13 +465,45 @@ func (s *Server) connectorQuestionRefusal(ctx context.Context, q *store.Question
 	if !ok || id.connector == "" {
 		return nil
 	}
-	label := ConnectorLabel(id.connectorClient, id.connector)
-	if q.InPerson {
-		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
-			"%s: question %s is for a person in the Cloudfield app or CLI, so %s cannot answer it", protocol.MethodQuestionAnswer, q.ID, label)}
-	}
-	a.Through = label
+	a.Through = ConnectorLabel(id.connectorClient, id.connector)
 	return scopeRefusal(id, protocol.MethodQuestionAnswer, QuestionAnswerScopes(q))
+}
+
+// notAPerson names the connector or the Assistant the call behind ctx
+// comes from, "" for a person's own client.
+func notAPerson(ctx context.Context) string {
+	if id, ok := ctx.Value(connIdentityKey{}).(connIdentity); ok && id.connector != "" {
+		return ConnectorLabel(id.connectorClient, id.connector)
+	}
+	if fromAssistant(ctx) {
+		return "the Assistant"
+	}
+	return ""
+}
+
+// personAnswersRefusal refuses an answer from caller, a connector or the
+// Assistant, to a question only a person answers: one with pictures, in a
+// group, or marked in_person. Scopes, grants and always-allow do not
+// change it.
+func personAnswersRefusal(caller string, q *store.Question) *protocol.Error {
+	if caller == "" {
+		return nil
+	}
+	var why string
+	switch {
+	case q.InPerson:
+		why = "is marked for a person"
+	case q.GroupID != "":
+		why = "is part of a group"
+	case slices.ContainsFunc(q.Options, func(o store.QuestionOption) bool { return len(o.Pictures) > 0 }):
+		why = "has pictures"
+	default:
+		return nil
+	}
+	return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
+		"%s: question %s %s, so only a person answers it, on their own signed-in device; %s cannot answer it. "+
+			"Answer it under Needs you in the Cloudfield dashboard, or with `cloudfield answer`",
+		protocol.MethodQuestionAnswer, q.ID, why, caller)}
 }
 
 // connDevice is the device the call behind ctx came from, "" when the

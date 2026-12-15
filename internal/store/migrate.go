@@ -3673,7 +3673,21 @@ CREATE TABLE question_keys (
 	FOREIGN KEY (question_id, version) REFERENCES question_versions(question_id, version) ON DELETE CASCADE
 );
 `,
-	// v167: the asking session's checkout as the server last saw it when an
+	// v167: a person's request for new pictures for one version of a
+	// question (store/question_pictures_request.go). One request per
+	// version: pictures_requested_version names the version asked for,
+	// so a replacement, which raises version, shows none.
+	`
+ALTER TABLE questions ADD COLUMN pictures_requested_version INTEGER NOT NULL DEFAULT 0
+	CHECK (pictures_requested_version >= 0 AND pictures_requested_version <= version);
+ALTER TABLE questions ADD COLUMN pictures_requested_at INTEGER
+	CHECK ((pictures_requested_at IS NULL) = (pictures_requested_version = 0));
+ALTER TABLE questions ADD COLUMN pictures_requested_by TEXT NOT NULL DEFAULT ''
+	CHECK ((pictures_requested_by = '') = (pictures_requested_version = 0));
+ALTER TABLE questions ADD COLUMN pictures_requested_by_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE questions ADD COLUMN pictures_requested_key TEXT NOT NULL DEFAULT '';
+`,
+	// v168: the asking session's checkout as the server last saw it when an
 	// option with pictures was chosen, '' when it had not seen it recently,
 	// when it saw it, and whether a verified picture of that option showed
 	// another checkout (store/questions.go).
@@ -3776,6 +3790,10 @@ func (e *newerSchemaError) Error() string {
 }
 
 func migrateOnce(db *sql.DB) error {
+	return migrateTo(db, len(migrations))
+}
+
+func migrateTo(db *sql.DB, target int) error {
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
 		version    INTEGER PRIMARY KEY,
 		applied_at INTEGER NOT NULL
@@ -3794,7 +3812,7 @@ func migrateOnce(db *sql.DB) error {
 		return fmt.Errorf("store: read database birth marker: %w", err)
 	}
 	existing := current > 0 && born == 0
-	for current < len(migrations) {
+	for current < target {
 		var err error
 		current, err = applyMigration(db, current+1, existing)
 		if err != nil {

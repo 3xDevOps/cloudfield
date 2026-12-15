@@ -7,9 +7,9 @@ use the [Linux or macOS installer](#the-install-script) or
 Jump to [upgrading](#upgrading) or [uninstalling](#uninstalling).
 
 Check `cloudfield version` on your computer and `cloudfield-server version`
-on the server. The default release is v0.10.0. For fast iteration while
-developing Cloudfield, [nightly builds](#release-channel) track changes
-on `main` and can change how setup works.
+on the server. The default version is updated regularly.
+[Nightly builds](#release-channel) are for developers iterating quickly
+on Cloudfield. Setup can differ on those builds.
 
 ## What gets installed where
 
@@ -148,8 +148,7 @@ ships is too old.
 
 Every start of a server with `session-runtime vm` writes two of the host's
 huge page settings and logs each one it changes, so the host backs a booting
-guest's memory with 2 MiB pages
-([vm-guest.md](vm-guest.md#memory-the-guest-returns)):
+guest's memory with 2 MiB pages:
 
 ```sh
 cat /sys/kernel/mm/transparent_hugepage/shmem_enabled               # never becomes advise
@@ -190,7 +189,7 @@ Before installing, put the data directory on XFS made with `reflink=1`,
 the `mkfs.xfs` default. Session VMs run on no other filesystem. A VM that
 wakes from sleep maps its memory from the file its last save wrote, and the
 next save starts from a clone of that file and writes only the pages that
-changed ([vm-guest.md](vm-guest.md#save-and-restore)); a filesystem that
+changed; a filesystem that
 cannot clone would have every sleep write all of the VM's memory. The
 server also copies VM disks with `cp --reflink=auto --sparse=always`, so
 Save environment, a stopped session's caches becoming the member's newest,
@@ -780,6 +779,8 @@ only `aether-android.apk`. What it stores and sends is in
 | **Cloudfield Edge** | A GitHub account the server lets in | The app runs its own copy of the `cloudfield` CLI. Tap **Sign in with GitHub** and confirm the code in the browser, then **Open** your server, or **Join** one you are invited to, check its ID and tap **Trust and open** or **Trust and join**. An invited GitHub account joins from the phone as from a computer ([teams.md](teams.md#join-the-server)). |
 | **Tailscale** | The phone on the server's tailnet, and the server's dashboard on (`web-port`, see [networking.md](networking.md#the-dashboard)) | Type the server's MagicDNS name, such as `my-server.tailnet-name.ts.net`. The app opens the server's HTTPS dashboard, and your tailnet login identifies you. Only a member who joined by tailnet login before GitHub sign-in has one ([networking.md](networking.md#who-is-let-in)); everyone else uses **Cloudfield Edge** mode. |
 
+If you opened an invitation before choosing Cloudfield Edge, open the invitation again now.
+
 In **Cloudfield Edge** mode SSH runs end to end; the edge relays encrypted
 bytes.
 The app keeps a device key and edge tokens in private storage, excluded from
@@ -1226,7 +1227,7 @@ than itself, and a client newer than its server gains nothing.
 ### Update the server
 
 A super admin can update from any client or from the dashboard's
-**Updates** dialog ([dashboard-frontend.md](dashboard-frontend.md#update-prompts)),
+**Updates** dialog,
 and root can update on the server host:
 
 ```sh
@@ -1356,7 +1357,7 @@ memory fits on the data disk, while it reconnects sessions, 4 at a time. A
 VM with a checkout disk first writes its dirty data and waits up to 40
 seconds for the host to get its page cache back, so that update's wait at
 the end is longer. A wake then restores the VM from disk, mapping its
-saved memory ([vm-guest.md](vm-guest.md#save-and-restore)), where a paused
+saved memory, where a paused
 VM only resumed.
 
 Those saves are part of the first start, which has 5 minutes from
@@ -1507,7 +1508,7 @@ those of every channel above it in stability:
 | --- | --- | --- |
 | `stable` | stable releases | an admin promotes a beta |
 | `beta` | beta and stable | an admin promotes a nightly |
-| `nightly` | all three | the newest `main` commit whose CI is green, built at most about every hour |
+| `nightly` | all three | the newest `main` commit whose CI is green |
 
 The tag shows the channel (`v0.9.0-nightly.12`, `v0.9.0-beta.2`, `v0.9.0`),
 and the signed manifest carries it too ([Verified
@@ -1612,8 +1613,7 @@ cfd server update --auto idle
 ```
 
 The dashboard has the same choice in **Settings › Server › Release
-channel › Automatic updates**
-([dashboard-frontend.md](dashboard-frontend.md)). `server.update_status`
+channel › Automatic updates**. `server.update_status`
 carries it as `auto_update`, and `cfd server update --status` prints
 `automatic updates  off`.
 

@@ -1,12 +1,16 @@
 # Watches
 
-A watch is a subscription you keep on one session or one pull
-request. The server evaluates it, not your browser or an agent, so it keeps
-working after you close the dashboard and across server restarts. When the
-target needs you or reaches the state you asked about, the server records a
-notice, which `watch.get` returns, and sends it to your Web Push devices (see
-[push notifications](dashboard-frontend.md#push-notifications) for turning
-them on in a browser).
+A watch tells you when a session needs you or a pull request changes.
+The server keeps checking after you close the dashboard.
+
+1. Open a session and choose **Watch…** from its menu. For a pull request,
+   choose **Watch PR** beside the pull request.
+2. Select the conditions you care about and choose **Watch**.
+3. Read the confirmation to see where notices will go. Select **View watch**
+   to check the saved conditions.
+
+The dashboard shows notices. To receive them on a device, turn on
+[push notifications](networking.md#notifications).
 
 A notice is information only. A watch never answers, approves, merges or
 grants anything.

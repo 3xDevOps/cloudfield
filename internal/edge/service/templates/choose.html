@@ -13,7 +13,8 @@
 <button type="submit" class="primary" aria-label="Continue with {{.Name}}">Continue</button>
 </form></li>
 {{end}}</ul>
-{{else}}<p class="error">None of your servers can take this connection.</p>{{end}}
+{{else if .Data.Other}}<p class="error">None of your servers can take this connection.</p>
+{{else}}<p class="error">No servers are listed for this GitHub account. Check your account or ask a teammate for an invitation. If you have an invitation, join in Cloudfield, then start the connection again.</p>{{end}}
 {{if .Data.Other}}<h2>Not available</h2>
 <ul class="rows unavailable">
 {{range .Data.Other}}<li><div class="row-text">

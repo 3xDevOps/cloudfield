@@ -1,15 +1,25 @@
 # Assistant
 
-The assistant is a chat panel in the dashboard where you ask Cloudfield for
-things in plain language: "what's the status of my sessions?", "launch a session
-to fix the flaky login test", "install Rust in my environment". It acts with
-your permissions and asks before it launches, messages or stops a session, or
-saves your environment, unless you turn on [auto-approval](#auto-approval).
+Select **Assistant** in the dashboard and ask “Which sessions need my
+reply?” A collaborator or admin can use it even before adding a workspace.
+[Sign in](#first-use) to Claude Code or Codex separately for the Assistant.
+It runs in its own sandbox. Usage counts against that agent account.
 
-The assistant is not a session. It is an [Enhanced](enhanced-sessions.md) session of
-Claude Code or Codex with a sign-in of its own, which you make once for it. Its
-usage counts against the account you sign it in to. It works before you have a
-workspace.
+Before sending, choose **Inspect** to [review the page details](#what-it-sees)
+and turn off page sharing if needed. Attachments you add still go with the
+message. The Assistant acts with your permissions.
+For example, ask it to start a session to fix a test. Review the
+[approval card](#approve-an-action) unless you already allowed the action.
+People who can view the new session can read its task.
+[What the server stores](privacy.md#the-assistant).
+
+To install a tool for future sessions, use your
+[environment](environments.md#install-tools-in-your-environment) and choose
+**Save environment** for system packages.
+
+**Developer nightly.** These builds for rapid iteration also let you
+[turn off the Assistant](#turn-it-off), ask [side questions](#side-questions),
+manage [grants](#grants-and-pause) and choose a [model](#model).
 
 ## Where it runs
 
@@ -139,7 +149,7 @@ no panel, no Assistant button or phone tab, no `Ctrl+Shift+Space`, no
 **Ask Cloudfield**, **Ask about this page** or **Ask the assistant to fix
 this session** in the palette, no **Fix this** or **Ask the assistant** on a
 failed session, no button beside a failing check or an open pull request,
-no **Ask Cloudfield** on an empty board and no **Stuck? Ask Cloudfield**
+no **Ask Cloudfield** on an empty board and no **Ask the Assistant (optional)**
 during setup. Each of those places keeps its own actions: **Retry
 Enhanced**, **Open in Standard**, **Sign in again** and the terminal login on
 a failed session, the check's link to GitHub, the pull request's number,
@@ -157,8 +167,8 @@ Settings → Assistant → Use the Assistant to use it`.
 Turning it off removes its sandboxes first (the one it runs in, the ready
 one and an agent install's), which ends a sign-in or install in progress,
 then stops the assistant's adapter, ending a turn that runs, and withdraws
-the approval cards that wait for a decision, so no notification announces
-them; its home, with the conversation, stays. A step that fails does not
+every approval card that has not started, whether it waits for a decision
+or was approved, so none runs and no notification announces one; its home, with the conversation, stays. A step that fails does not
 skip the others, and the server finishes the cleanup for every member who
 has it off when it starts again. Prompts still queued fail
 with the same error. Nothing is deleted: the conversation, sign-in, model,
@@ -185,8 +195,10 @@ Codex. An agent is ready when you signed it in for the assistant; a sign-in in
 your environment does not count, because your sessions can change it. A row that
 is not ready says `Not signed in for the assistant` and has **Sign in**.
 
-The first time you open the panel, while no agent has ever been signed in for
-the assistant, the panel starts the sign-in of the first agent the server
+**Developer nightly.** Open the Assistant and choose **Sign in** beside Claude
+Code or Codex. Close the panel to continue without the Assistant.
+**On v0.10.0**, the first time you open the panel, while no agent has ever
+been signed in for the assistant, the panel starts the sign-in of the first agent the server
 lists, Claude Code before Codex. It never starts one on its own again: the
 server reports `sign_in_recorded` in the assistant status once any agent's
 sign-in has begun (`<data>/assistant/<member>/signin/started`, kept when a
@@ -194,13 +206,16 @@ sign-in is abandoned or forgotten), and the dashboard starts at most one per
 page load.
 Otherwise select **Sign in** on a row.
 
-The sign-in runs in the assistant's container: `claude-agent-acp --cli auth
-login` for Claude Code, or `codex login --device-auth` for Codex. It installs
-the adapter first if needed. The panel shows the URL the sign-in printed with
-**Open sign-in page** and **Copy link**. For Claude Code it adds a **Paste
-code** field that types the code the page shows into the sign-in, followed by
-Enter. Codex's one-time code is read and copied from the sign-in's terminal,
-which shows from the start.
+On **v0.10.0**, follow the steps for the agent you chose.
+
+- **Claude Code** - Select **Open Claude sign-in**. Sign in and paste the
+  code from the browser into **Paste the code**. Select **Send code**.
+- **Codex** - Select **Copy code**, then **Open Codex sign-in**.
+  Enter that code in the browser and complete sign-in.
+
+**Developer nightly.** Use **Open sign-in page** or **Copy link**. For Claude
+Code, use **Paste code** in the panel. For Codex, copy the code from the
+sign-in terminal.
 
 The button opens only a URL on the vendor's own hosts (`claude.com`,
 `claude.ai`, `anthropic.com`; `openai.com`, `chatgpt.com`), the newest one the
@@ -217,7 +232,8 @@ home only. Starting it stops a running assistant; the next prompt starts it
 again, and a prompt sent while the sign-in runs fails until it exits. Select
 **Done** when it exits.
 
-Cloudfield checks only that the sign-in file exists, not that it still works.
+The panel checks for a sign-in file. The server
+[checks the account](#where-it-runs) when the Assistant starts.
 When the sign-in expires or you want another account, use **Settings > Assistant
 > Sign-in > Sign in again**.
 
@@ -273,7 +289,7 @@ you run.
 | What | Examples | Asks first? |
 | --- | --- | --- |
 | Read | List sessions, workspaces and agents. Read one session and its conversation. See your remaining agent quota and your environment's state. Search and show [team memory](memory.md) notes. | No |
-| Pause and resume | Pause or resume a session | No; Yes for a resume of an ended session, which reopens it in a new sandbox, an ended Background session as a Standard one |
+| Pause and resume | Pause or resume a session | No for your own open session that has its sandbox. Yes for another member's session; for a resume of an ended session, which reopens it in a new sandbox, an ended Background session as a Standard one; and for a resume of a session that has no sandbox, or whose sandbox is being released, which starts a new one |
 | Launch a session | Start a session with a workspace, agent and task | Yes |
 | Message a session | Send a message to a session's agent | Yes |
 | Watch | Watch a session or pull request, change or pause a watch | No; Yes, even with auto-approval, when the watch relays notices into sessions (`relay_to`), except to pause it |
@@ -292,7 +308,7 @@ has no source, as for releases and deployments. An agent's success report alone
 is not proof. "Continue" never repeats a launch, message or merge; the
 assistant proposes the next step and launches only when you ask.
 
-Pausing and resuming an open session take effect at once; a resume of an ended session asks first, as a launch does. The session's events name you as the actor.
+Pausing and resuming your own open session take effect at once. A pause or resume of another member's session asks first, with the owner named on the card. A resume of an ended session, or of an open one that has no sandbox or whose sandbox is being released, asks first, as a launch does. No approval rule, auto-approval or grant passes these cards. The session's events name you as the actor.
 After each action the assistant says what it did, to which session, and the result.
 
 An approved message reaches the agent at once when you control the session, or
@@ -462,6 +478,11 @@ the card itself approves.
   would read differently, for example the session changed owner or the
   template changed, the card fails with what it reads now and nothing runs.
   The outcome is written into the conversation; the assistant is not woken.
+- A pause or resume card is built again the same way when you approve it
+  while its call waits, so a session that changed owner or lost its sandbox
+  in the meantime fails the card and nothing runs. A new session title alone
+  does not fail a pause or resume card, approved either way: agents retitle
+  their sessions as they work.
 - Each card runs at most once. A run cut off by a server restart is recorded
   as `Failed: the server restarted while it ran; check before retrying`, and
   is not run again.
@@ -470,7 +491,8 @@ the card itself approves.
 The card's chip names a turn that did not come from the dashboard, such as
 **via ChatGPT** for a turn a connector started with
 [`aether_ask_assistant`](connectors.md#ask-your-assistant). That connector can
-also decide the card with `aether_decide_assistant_card`, by echoing its text. An approved card reads **Approved, running…** until its
+decline the card with `aether_decide_assistant_card`, by echoing its text;
+only you approve it, in the Cloudfield app. An approved card reads **Approved, running…** until its
 outcome is in the conversation.
 
 Every action is recorded in the transcript. The approval is written before the
@@ -486,7 +508,7 @@ follows when the call returns:
 | `Done: <summary>` | It succeeded, with the session it launched |
 | `Failed: <summary>` | The server refused it, the card changed before it ran, the server restarted while it ran, or the approval could not be read or counted, with the exact error. In the last three cases nothing ran, or you check whether it did |
 
-Pausing and resuming are recorded as `Done` or `Failed` without an approval.
+A pause or resume that took effect at once is recorded as `Done` or `Failed` without an approval.
 Each record carries the target's session and workspace id, and the owner when the
 session is another member's; the [protocol reference](local-gateway.md) gives the
 fields. Resetting the conversation drops the records of actions still in
@@ -622,8 +644,9 @@ uses grants`. The session gets the answer as inbox mail:
 chose option merge: "Merge now"`, then `This is not Ada's consent for
 releases, credentials, repository settings or other restricted actions.` An
 answer the grant does not cover waits on a card, and once you approve it the
-mail names you. A question asked `in_person` is refused to the assistant,
-card or not. The assistant answers each question once: a second answer is
+mail names you. A question with pictures, in a group, past version 1 or
+asked `in_person` is refused to the assistant before any card, with a
+grant or without, and the refusal suggests no grant. The assistant answers each question once: a second answer is
 refused with `your Assistant's answer to question q-… is already done since
 <time>`. An answer a server restart cut off is marked uncertain and never
 sent again.

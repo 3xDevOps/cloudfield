@@ -76,8 +76,8 @@ stays_line() {
 stays 'web/src/store/session-rows\.ts' '/\^\(\?:Aether\|Cloudfield\) has' # the dashboard: wake prompts in older sessions' history
 stays 'web/src/index\.css' "'Aether Symbols'" # browsers: the bundled symbol font's family
 stays 'web/src/index\.css' "'Aether Nerd Symbols'" # browsers: the bundled Nerd symbol font's family
-stays 'docs/styles\.md' '`Aether Symbols`' # people matching index.css: the font family
-stays 'docs/styles\.md' '`Aether Nerd Symbols`' # people matching index.css: the font family
+stays 'engineering/styles\.md' '`Aether Symbols`' # people matching index.css: the font family
+stays 'engineering/styles\.md' '`Aether Nerd Symbols`' # people matching index.css: the font family
 stays 'docs/edge\.md' "[\`']Aether-Edge-Version" # edges and servers: an edge header, rename plan "What stays"
 stays 'docs/edge\.md' "[\`']Aether-Edge-Browser" # edges and servers: an edge header, rename plan "What stays"
 stays 'docs/edge\.md' "[\`']Aether-Edge-Relay-Origin" # edges and servers: an edge header, rename plan "What stays"
@@ -136,8 +136,8 @@ stays '(internal/edge/proto/refused\.go|docs/(edge|teams)\.md)' 'or run: aether 
 stays 'web/src/routes/(members/sign-ins|onboarding/sign-in)\.tsx' 'aether link (&apos;|--claim \$|\$)' # a Windows user: cmd.exe splits an aether:// link through cloudfield.cmd
 stays 'docs/(agents|teams)\.md' 'aether link`? on Windows' # a Windows user: cmd.exe splits an aether:// link through cloudfield.cmd
 stays 'docs/edge\.md' 'run `aether link <link>`' # a Windows user: cmd.exe splits an aether:// link through cloudfield.cmd
-stays 'docs/dashboard-frontend\.md' 'the `aether link` command to copy' # a Windows user: the dashboard's command, see sign-in.tsx
-stays 'docs/dashboard-frontend\.md' 'signed in as that account, or `aether$' # a Windows user: the dashboard's link command, see sign-ins.tsx
+stays 'engineering/dashboard-frontend\.md' 'the `aether link` command to copy' # a Windows user: the dashboard's command, see sign-in.tsx
+stays 'engineering/dashboard-frontend\.md' 'signed in as that account, or `aether$' # a Windows user: the dashboard's link command, see sign-ins.tsx
 # Shown only on Windows:
 stays 'docs/install\.md' '(Then it runs `aether gui build`, which installs|only if you ran `aether gui build --source`)' # Windows: install.ps1 and the Windows removal steps
 # Run on another machine, whose install may have no cloudfield name yet:
@@ -149,13 +149,13 @@ stays 'internal/cli/update\.go' 'sudo aether-server update' # a person at a clie
 stays '(cmd/aether/(link|servers)|internal/cli/edgepath)\.go' 'aether-server edge status' # an admin at that server's host
 stays 'web/src/routes/settings/notifications\.tsx' 'sudo aether-server slack setup' # an admin at that server's host
 stays 'web/src/(components/(connection-error|shell/connection)|routes/(settings/connectors|onboarding/servers))\.tsx' 'aether-server edge (status|claim-code)' # an admin at that server's host
-stays 'docs/dashboard-frontend\.md' 'and shows `sudo aether-server$' # an admin at that server's host: the dashboard's command, see connection-error.tsx
-stays 'docs/dashboard-frontend\.md' 'over `sudo aether-server edge status`' # an admin at that server's host: the dashboard's command, see servers.tsx
+stays 'engineering/dashboard-frontend\.md' 'and shows `sudo aether-server$' # an admin at that server's host: the dashboard's command, see connection-error.tsx
+stays 'engineering/dashboard-frontend\.md' 'over `sudo aether-server edge status`' # an admin at that server's host: the dashboard's command, see servers.tsx
 stays '(internal/edge/(relay/http|service/universal)\.go|web/src/routes/settings/connectors\.tsx)' 'aether-server update' # an admin whose server is too old for connectors or this edge address
 stays 'docs/(connectors|edge|edge-retire)\.md' '(an admin first runs `sudo aether-server update`|upgrade it: sudo aether-server update`|runs sudo aether-server update`|aether-server update`, `403 this server|   sudo aether-server update$)' # an admin whose server is too old for connectors or this edge address
 stays 'docs/edge-retire\.md' '`aether-server install` writes' # an admin whose server is too old for this edge address
 # The binary's directory is not writable, or the server has no root unit:
-stays '(cmd/aether/update\.go|cmd/aether-server/update\.go|internal/(localgw/update|serverupdate/serverupdate)\.go|web/src/(components/(cli-)?update-banner\.tsx|lib/types\.ts|store/updates\.ts)|docs/(install|local-gateway|dashboard-frontend|security|edge-retire)\.md)' '(sudo )?aether update' # a person where no cloudfield runs the CLI, or it could not be probed; sudo resets HOME
+stays '(cmd/aether/update\.go|cmd/aether-server/update\.go|internal/(localgw/update|serverupdate/serverupdate)\.go|web/src/(components/(cli-)?update-banner\.tsx|lib/types\.ts|store/updates\.ts)|docs/(install|local-gateway|security|edge-retire)\.md|engineering/dashboard-frontend\.md)' '(sudo )?aether update' # a person where no cloudfield runs the CLI, or it could not be probed; sudo resets HOME
 stays 'docs/local-gateway\.md' 'rename between its steps\. `sudo aether$' # a person where the CLI could not make its cloudfield name; sudo resets HOME
 # Inside a session or sandbox, where only /opt/aether/aether-server exists:
 stays 'cmd/aether-server/main\.go' 'usage: aether-server package-exchange' # agents and people in a session
@@ -179,7 +179,7 @@ stays 'internal/serversetup/unit\.go' '"aether-server (config set <key> <value>|
 stays 'cmd/aether-server/update\.go' 'ExecStart does not run `aether-server serve`' # a person reading the unit's ExecStart
 stays 'docs/(failure-handling|install)\.md' "'aether-server serve'" # pgrep: the process's command line
 stays 'docs/failure-handling\.md' '`aether-server (serve|mcp)` process' # a person finding the process
-stays 'docs/testing\.md' 'staged `aether-server mcp` bridge' # people reading the soak test: the staged binary
+stays 'engineering/testing\.md' 'staged `aether-server mcp` bridge' # people reading the soak test: the staged binary
 stays '\.agents/skills/verify-cloudfield/SKILL\.md' 'runs `aether(-server serve --data-dir <run>/data| gui --json --port 0)' # agents reading what the e2e harness runs: dist/aether-server and dist/aether by path
 stays '[^:]*' 'git (-C [^ ]+ )?(remote [a-z-]+|push|fetch|pull)( -[^ ]+)* aether ' # git: the remote is named aether in every linked checkout
 # A program's name before its version:
@@ -206,7 +206,7 @@ check_old_name() {
 }
 
 check_old_name 'internal/edge/service/templates' 'packaging/claude-connector' \
-	'packaging/chatgpt-plugin' 'android/listing' 'docs' ':(exclude)docs/plans'
+	'packaging/chatgpt-plugin' 'android/listing' 'docs' 'engineering' ':(exclude)engineering/plans'
 # Comment lines in dashboard source are not copy.
 if matches=$(check_old_name 'web/src' 'web/public/sw.js' ':(exclude)web/src/test' \
 	':(exclude)web/src/*.test.ts' ':(exclude)web/src/*.test.tsx' |
@@ -225,7 +225,7 @@ fi
 matches=$(git grep --untracked -n -I -e Aether -- \
 	'cmd' 'internal' 'desktop' 'android/app/src/main' 'scripts' 'images' \
 	'packaging/systemd' 'web/dev-server.mjs' 'Makefile' '*.md' \
-	':(exclude)docs' ':(exclude)research' ':(exclude)android/listing' \
+	':(exclude)docs' ':(exclude)engineering' ':(exclude)research' ':(exclude)android/listing' \
 	':(exclude)*_test.go' ':(exclude)*.test.js' ':(exclude)*.test.mjs' \
 	':(exclude)*_test.mjs' ':(exclude)*-test.sh' ':(exclude)*-test.ps1' \
 	':(exclude)scripts/*-smoke.*' ':(exclude)scripts/update-smoke-app.cjs' \
@@ -266,7 +266,7 @@ command_end='([^A-Za-z0-9_-]|$)|<[a-z]|\%[sqv]|\%\[[0-9]+\][sqv]'
 typed_hint='((^|[^A-Za-z0-9_./-])_*|(\\|`)[A-Za-z]|\\(x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|[0-7]{1,3}))(aether +(('"$client_commands"'help)'"$command_end"')|aether-server +(('"$server_commands"'help)'"$command_end"'))|(`|sudo )aether(-server)? *$|((^|[^A-Za-z0-9_])(runs?|with|type)|:) aether(-server)? *$'
 matches=$(git grep --untracked -n -I -e aether -- \
 	'cmd/*.go' 'internal/*.go' 'web/src' 'desktop/*.js' 'android/app/src/main' \
-	'scripts/*.sh' 'scripts/*.ps1' '*.md' ':(exclude)docs/plans' ':(exclude)research' \
+	'scripts/*.sh' 'scripts/*.ps1' '*.md' ':(exclude)engineering/plans' ':(exclude)research' \
 	':(exclude)*_test.go' ':(exclude)*.test.*' ':(exclude)web/src/test' \
 	':(exclude)*-test.sh' ':(exclude)*-test.ps1' ':(exclude)scripts/*-smoke.*' \
 	':(exclude)*/testdata/*' ':(exclude)internal/selfupdate/releasetest' \
@@ -281,6 +281,20 @@ matches=$(git grep --untracked -n -I -e aether -- \
 	old_name_left "$typed_hint")
 if [ -n "$matches" ]; then
 	printf '%s\n' "$matches"
+	failed=1
+fi
+
+python3 scripts/audit-user-docs.py || failed=1
+
+# The product embeds every top-level Markdown file in docs/.
+unlisted=$(find docs -name '*.md' ! -path docs/README.md | while IFS= read -r page; do
+	name=${page#docs/}
+	if ! grep -Fq -e "]($name)" -e "]($name#" -e "](./$name)" -e "](./$name#" docs/README.md; then
+		printf '%s\n' "$page"
+	fi
+done)
+if [ -n "$unlisted" ]; then
+	printf 'Link these guides from docs/README.md or move contributor notes to engineering/.\n%s\n' "$unlisted"
 	failed=1
 fi
 

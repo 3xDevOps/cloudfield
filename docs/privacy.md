@@ -1,20 +1,29 @@
 # Privacy policy
 
-Cloudfield is self-hosted software. Nothing about you reaches the people who
-publish it unless you sign in to the edge they run, at `auth.cloudfield.ai`
-and `edge.cloudfield.ai`, or at that edge's older addresses
-([What an edge stores](#what-an-edge-stores)). This page is the privacy
-policy for the Cloudfield Android app (package `ai.cloudfield.android`, or `io.aether.android` for the older app that tells you to move), whether it
-came from a GitHub release or from Google Play, for the dashboard the app
-shows, and for that edge. Effective 2026-10-16.
+Your team runs its Cloudfield server. People with permission to view a
+session can read its transcript or terminal recording after you close it.
+[Deleting a session](#deleting-your-data) removes that history from the server.
+
+- [Your server](#remote-development-data) holds session data and
+  [team notes](#team-memory). Your agent provider can receive prompts,
+  file contents and notes the agent uses.
+- The [Assistant](#the-assistant) has its own conversation and sign-in.
+  You can review what the dashboard shares with it before you send.
+- An [edge](#what-an-edge-stores) handles sign-in and relays traffic.
+  If your server uses the project's edge at `auth.cloudfield.ai` and
+  `edge.cloudfield.ai` or its older addresses, an invitation can send your
+  GitHub username or email, role and invitation expiry there before you sign in.
+
+This policy covers the Cloudfield Android app (`ai.cloudfield.android` or
+the older `io.aether.android`) from GitHub Releases or Google Play, the
+dashboard it shows and the project's edge. Effective 2026-10-16.
 
 ## Who publishes it
 
-Cloudfield is published by 3xDevOps, <https://github.com/3xDevOps>. Questions
-about this policy go to <https://github.com/3xDevOps/cloudfield/issues>.
-Privacy requests about what the project's edge holds, such as a copy or a
-deletion, go to <team@cloudfield.ai>; deleting your own account needs no
-request ([What an edge stores](#what-an-edge-stores)).
+Cloudfield is published by 3xDevOps, <https://github.com/3xDevOps>.
+Email <team@cloudfield.ai> with questions about this policy or to request
+a copy or deletion of data held by the project's edge. You can delete
+your own account without a request ([What an edge stores](#what-an-edge-stores)).
 
 ## What the app stores on the phone
 
@@ -588,8 +597,8 @@ delete it.
 
 Team memory is a store of short notes per workspace, kept in
 `<data-dir>/aether.db` (tables `memory` and its full-text index
-`memory_fts`). The server keeps a copy of every note, with the same id,
-in the knowledge store (`knowledge_items`, `knowledge_versions` and the
+`memory_fts`). Developer nightly builds also keep a copy of every note
+with the same id in the knowledge store (`knowledge_items`, `knowledge_versions` and the
 index `knowledge_fts`). Removing the note removes its copy and every
 version of it; a change to the note's text adds a version and keeps the
 earlier text. After each start the server also records, for each cited
@@ -604,10 +613,9 @@ it and when. Notes reach the store two ways:
 - When a session's agent reports success or failure, the server writes one
   outcome note for that session: the report's summary and next action, with the
   files and HEAD commit of the session's latest snapshot. A later report
-  rewrites it and clears its pin; the copy in `knowledge_versions` keeps
+  rewrites it and clears its pin. On developer nightly, `knowledge_versions` keeps
   each earlier report's text until the note is removed or its session is
-  deleted. Nothing is written while the session's
-  owner is a viewer.
+  deleted. Isolated sessions and sessions owned by viewers write no outcome note.
 
 The knowledge store also holds rules ([knowledge.md](knowledge.md)):
 each version's text, who wrote it, from
@@ -690,8 +698,10 @@ member note, and only an admin may read another member's brief.
 
 Team memory never reads transcripts, terminal recordings, messages between
 sessions, session-room chat, the files in a checkout, or an agent's own memory
-files such as those under `~/.claude` or `~/.codex`. Nothing leaves your
-server: there is no embedding service and no model call.
+files such as those under `~/.claude` or `~/.codex`. Search runs locally.
+Pinned titles and search results can reach the agent's model provider.
+A [ChatGPT or Claude connector](connectors.md) with read access can
+also retrieve notes you can read.
 
 Notes are scanned with gitleaks. A note an agent or member writes is refused
 when gitleaks finds a secret, with the rule and the line:col it matched. A

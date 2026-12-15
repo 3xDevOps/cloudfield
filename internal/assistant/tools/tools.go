@@ -243,7 +243,7 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMe
 			"method not found: %s; allowed methods: %s", req.Method, strings.Join(allowedMethods(), ", "))}
 	}
 	if req.Method == protocol.MethodQuestionAnswer {
-		if rpcErr := s.answersQuestions(ctx); rpcErr != nil {
+		if rpcErr := s.answersQuestions(ctx, req); rpcErr != nil {
 			slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", "no_grants")
 			return nil, rpcErr
 		}
@@ -261,11 +261,11 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMe
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	ended, rpcErr := s.resumesEnded(ctx, req)
+	asks, ended, rpcErr := s.pausesOrResumes(ctx, req)
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	if len(relay) > 0 || ended != "" {
+	if len(relay) > 0 || asks {
 		tier = tierConfirmed
 	}
 	result, rpcErr := s.run(ctx, req, tier)
@@ -279,29 +279,46 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMe
 	return result, rpcErr
 }
 
-// resumesEnded is the session a run.resume would reopen, or "" for one that
-// is open. Reopening starts a sandbox on the member's login as a launch
-// does, so such a call is confirmed like run.relaunch.
-func (s *Server) resumesEnded(ctx context.Context, req protocol.Request) (string, *protocol.Error) {
-	if req.Method != protocol.MethodRunResume {
-		return "", nil
+// pausesOrResumes reports whether a run.pause or run.resume asks the member
+// first, and names the ended session a run.resume reopens. A call on
+// another member's session is confirmed like every other write on one. A
+// resume that reopens an ended session, or starts a new sandbox for an open
+// one that has none, starts it on the member's login as a
+// launch does, so it is confirmed like run.relaunch.
+func (s *Server) pausesOrResumes(ctx context.Context, req protocol.Request) (bool, string, *protocol.Error) {
+	if req.Method != protocol.MethodRunPause && req.Method != protocol.MethodRunResume {
+		return false, "", nil
 	}
 	p, err := protocol.DecodeParams[protocol.RunIDParams](req.Params)
 	if err != nil || p.RunID == "" {
-		return "", nil
+		return false, "", nil
 	}
 	params, _ := json.Marshal(p)
 	run, rpcErr := s.getRun(ctx, params)
-	if rpcErr != nil || !domain.RunStatus(run.Status).Terminal() {
-		return "", rpcErr
+	if rpcErr != nil {
+		return false, "", &protocol.Error{Code: rpcErr.Code, Message: req.Method + ": read session " + p.RunID + ": " + rpcErr.Message}
 	}
-	return run.ID, nil
+	if req.Method == protocol.MethodRunPause {
+		return run.MemberID != s.Member, "", nil
+	}
+	if domain.RunStatus(run.Status).Terminal() {
+		return true, run.ID, nil
+	}
+	return run.MemberID != s.Member || noSandbox(run), "", nil
+}
+
+// noSandbox reports an open session that has no sandbox or whose sandbox is
+// being released, so a resume starts a new one. A sandbox record lost to a
+// server restart reports none with no released_at.
+func noSandbox(run protocol.Run) bool {
+	sb := run.Sandbox
+	return sb != nil && (sb.State == protocol.SandboxReleasing || sb.State == protocol.SandboxNone)
 }
 
 // answersQuestions refuses question.answer to a member who does not use
 // grants: until the liaison's release switches it on, the Assistant answers
 // a session's question only for one who does.
-func (s *Server) answersQuestions(ctx context.Context) *protocol.Error {
+func (s *Server) answersQuestions(ctx context.Context, req protocol.Request) *protocol.Error {
 	const method = protocol.MethodQuestionAnswer
 	if s.Delegates == nil {
 		return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": this tool socket cannot read your grants, so the Assistant answers no question"}
@@ -311,8 +328,30 @@ func (s *Server) answersQuestions(ctx context.Context) *protocol.Error {
 		return &protocol.Error{Code: protocol.CodeInternal, Message: method + ": read whether you use grants: " + err.Error()}
 	}
 	if !engaged {
+		if rpcErr := s.personAnswersQuestion(ctx, req); rpcErr != nil {
+			return rpcErr
+		}
 		return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": the Assistant answers a session's question only for a member who uses grants; " +
 			"give it one with `cloudfield grant set --workspace <name> --allow answer.questions`, or answer the question yourself in Needs you or with `cloudfield answer`"}
+	}
+	return nil
+}
+
+// personAnswersQuestion refuses an answer to a question in Needs you that
+// only a person answers; it refuses nothing it cannot read.
+func (s *Server) personAnswersQuestion(ctx context.Context, req protocol.Request) *protocol.Error {
+	p, err := protocol.DecodeParams[protocol.QuestionAnswerParams](req.Params)
+	if err != nil {
+		return nil
+	}
+	var res protocol.AttentionListResult
+	if s.call(ctx, protocol.MethodAttentionList, protocol.AttentionListParams{}, &res) != nil {
+		return nil
+	}
+	for _, it := range append(res.Items, res.Defaulted...) {
+		if q := it.Question; it.Kind == protocol.AttentionKindAsk && q != nil && q.ID == p.QuestionID {
+			return personAnswers(req.Method, q)
+		}
 	}
 	return nil
 }
@@ -638,9 +677,8 @@ func (s *Server) summarizeAnswer(ctx context.Context, req protocol.Request, c *p
 		if it.Kind != protocol.AttentionKindAsk || q == nil || q.ID != p.QuestionID {
 			continue
 		}
-		if q.Version > 1 || q.Group != nil || (protocol.CoordQuestionChoice{Options: q.Options}).HasPictures() {
-			return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("%s: question %s has pictures, a group or a later version, so the Assistant cannot answer it; "+
-				"answer it yourself in Needs you or with `cloudfield answer`", req.Method, q.ID)}
+		if rpcErr := personAnswers(req.Method, q); rpcErr != nil {
+			return rpcErr
 		}
 		run, rpcErr := s.ownedRun(ctx, it.RunID, c)
 		if rpcErr != nil {
@@ -660,6 +698,16 @@ func (s *Server) summarizeAnswer(ctx context.Context, req protocol.Request, c *p
 		return nil
 	}
 	return &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("%s: question %s is not open in Needs you", req.Method, p.QuestionID)}
+}
+
+// personAnswers refuses q, a question only a person answers, before any
+// card or grant suggestion.
+func personAnswers(method string, q *protocol.AttentionQuestion) *protocol.Error {
+	if q.Version > 1 || q.Group != nil || q.InPerson || (protocol.CoordQuestionChoice{Options: q.Options}).HasPictures() {
+		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("%s: question %s has pictures, a group, a later version or the in-person mark, "+
+			"so the Assistant cannot answer it; answer it yourself under Needs you or with `cloudfield answer`", method, q.ID)}
+	}
+	return nil
 }
 
 func (s *Server) attention(ctx context.Context, workspaceID string) ([]protocol.AttentionItem, *protocol.Error) {

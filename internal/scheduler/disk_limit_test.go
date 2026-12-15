@@ -431,6 +431,60 @@ func TestASandboxOverTheLimitForAKeptDiskIsReleasedOnlyIfItGrows(t *testing.T) {
 	}
 }
 
+func TestABaseAnotherSessionLetGoDoesNotCountTowardTheLimit(t *testing.T) {
+	t.Parallel()
+	e, sizes, _, _ := diskEnv(t)
+	sub := e.subscribe(t)
+	run := e.idleSession(t)
+	sizes.set(run.ID, 5*gib)
+	e.sched.guardVMDisks(t.Context())
+	sizes.mu.Lock()
+	sizes.sizes[run.ID] = runtime.DiskParts{Data: 5 * gib, Base: 6 * gib}
+	sizes.mu.Unlock()
+	e.sched.guardVMDisks(t.Context())
+	waitDiskShown(t, sub, run.ID, 6*gib)
+	entry := e.entryOf(run.ID)
+	e.sched.mu.Lock()
+	end, allowance, atSleep := entry.end, entry.diskAllowance, entry.diskAtSleep
+	e.sched.mu.Unlock()
+	if end != nil || allowance != 0 || atSleep {
+		t.Fatalf("end %+v, allowance %d, at sleep %v; want the sandbox kept with no over-limit handling", end, allowance, atSleep)
+	}
+	if got := diskNotes(t, e, sub, run.ID); len(got) != 0 {
+		t.Fatalf("notes = %q; want none", got)
+	}
+	if d := e.sched.Sandbox(run.ID).Disk; d == nil || d.Bytes != 5*gib || d.Parts.Base != 6*gib {
+		t.Fatalf("sandbox disk = %+v; want 5 GiB counted and the base shown apart", d)
+	}
+	sizes.set(run.ID, 5*gib)
+	e.sched.guardVMDisks(t.Context())
+	waitDiskShown(t, sub, run.ID, 0)
+	if got := diskNotes(t, e, sub, run.ID); len(got) != 0 {
+		t.Fatalf("notes after the base went = %q; want none", got)
+	}
+	if got := e.sched.Sandbox(run.ID); got.State != protocol.SandboxAwake {
+		t.Fatalf("sandbox after the base went = %+v; want it kept", got)
+	}
+}
+
+// waitDiskShown waits for the sleep event that has open clients re-read
+// run's sandbox with 5 GiB counted and base as its checkout base.
+func waitDiskShown(t *testing.T, sub events.Subscription, run domain.RunID, base int64) {
+	t.Helper()
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case ev := <-sub.Events():
+			if p, isSleep := ev.Payload.(events.RunSleepPayload); isSleep && ev.RunID == run && p.Reread && p.Sandbox != nil && p.Sandbox.Disk != nil &&
+				p.Sandbox.Disk.Bytes == 5*gib && p.Sandbox.Disk.Parts.Base == base {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("no run.sleep event carried a checkout base of %d bytes", base)
+		}
+	}
+}
+
 func TestTheAllowanceSurvivesARestart(t *testing.T) {
 	t.Parallel()
 	sizes := &diskSizes{sizes: map[domain.RunID]runtime.DiskParts{}}

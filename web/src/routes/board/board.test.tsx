@@ -3,19 +3,21 @@ import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { PaletteDialogs } from '@/components/palette/dialogs'
 import { api, ApiError } from '@/lib/api'
-import type { Event, GatewayCapabilities, MergeProposal, Run, TimelinePage } from '@/lib/types'
+import type { AttentionItem, Event, GatewayCapabilities, MergeProposal, Run, TimelinePage } from '@/lib/types'
 import { Board } from '@/routes/board'
 import { useReply } from '@/routes/board/card-action'
 import { virtualizeAbove } from '@/routes/board/card-list'
 import { EdgePopover } from '@/routes/board/lanes/lane-popover'
 import { liveMailMs } from '@/routes/board/lanes/live-mail'
 import { useBoard } from '@/routes/board/selectors'
+import { useAttention } from '@/routes/needs-you/attention'
 import '@/routes/diff/conflict-chips'
 import { useStore } from '@/store'
 import { historyBudget } from '@/store/lanes'
 import { toRecord } from '@/store/runs'
 import { applyEvent } from '@/store/sync'
 import {
+  agentInfo,
   alice,
   bob,
   fakeApi,
@@ -541,6 +543,48 @@ describe('Needs you actions', () => {
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: working.id } })
   })
 
+  it('answers a question from Needs you without the Assistant, and more asks of the same family leave the board as it was', () => {
+    const asker = run({ id: 'run_asker', task: 'picks a port', status: 'running' })
+    const child = run({ id: 'run_child', task: 'tries the ports', status: 'running', parent_run_id: asker.id })
+    const question = (id: string, text: string) => ({ id, text, source: 'ask' as const, urgency: 'blocking' as const, state: 'open' as const, answers: true })
+    const ask = (runID: string, id: string, text: string): AttentionItem => ({
+      kind: 'ask', run_id: runID, workspace_id: workspace.id, title: runID, harness: 'claude', reason: text, since: '2026-08-14T10:10:00Z', question: question(id, text),
+    })
+    seed([asker, child, stopped, working, merged])
+    useStore.setState({ assistantOpen: false })
+    act(() => useAttention.setState({ items: [ask(asker.id, 'q_first', 'Which port?')] }))
+    renderBoard()
+
+    const look = () => ({
+      headings: screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent),
+      columns: ['Needs you', 'Working', 'Finished'].map((label) =>
+        column(label).queryAllByRole('article').map((article) => article.textContent)),
+      actions: cardOf('picks a port').getAllByRole('button').map((button) => button.textContent),
+    })
+    const before = look()
+    expect(screen.getByRole('heading', { name: 'Needs you 2' })).toBeDefined()
+    expect(column('Needs you').getByText('picks a port')).toBeDefined()
+    expect(cardOf('picks a port').getByText('Which port?')).toBeDefined()
+
+    act(() => {
+      useAttention.setState({
+        items: [
+          ask(asker.id, 'q_first', 'Which port?'),
+          ask(asker.id, 'q_second', 'Which host?'),
+          ask(child.id, 'q_child', 'Which protocol?'),
+          { kind: 'permission', run_id: child.id, workspace_id: workspace.id, title: child.id, harness: 'claude', reason: 'Permission requested' },
+        ],
+      })
+    })
+    expect(look()).toEqual(before)
+
+    fireEvent.click(cardOf('picks a port').getByRole('button', { name: 'Answer' }))
+    expect(useStore.getState().route).toEqual({ name: 'needs-you', params: { question: 'q_first' } })
+    expect(api.assistantStatus).not.toHaveBeenCalled()
+    expect(api.assistantStart).not.toHaveBeenCalled()
+    expect(api.assistantPrompt).not.toHaveBeenCalled()
+  })
+
   it('offers no action on Working and Finished cards', () => {
     seed([working, merged])
     renderBoard()
@@ -750,6 +794,47 @@ describe('empty board', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add your repository' }))
     expect(useStore.getState().route.name).toBe('onboarding')
     expect(useStore.getState().onboardingStep).toBe('Repository')
+  })
+
+  const collaborator = { ...alice, role: 'collaborator' as const }
+
+  it('tells a collaborator with no workspace to ask for access and check it in Repository', async () => {
+    seed([], { self: collaborator })
+    useStore.setState({ workspaces: {}, activeWorkspace: '' })
+    renderBoard()
+
+    expect(screen.getByRole('heading', { name: 'Ask for workspace access' })).toBeDefined()
+    expect(screen.getByText('A workspace is a repository and the branch your sessions start from. Ask the workspace owner or a super admin for access.')).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Add your repository' })).toBeNull()
+    await waitFor(() => expect(api.agentList).toHaveBeenCalled())
+    expect(screen.queryByRole('button', { name: 'Set up an agent' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Check workspace access' }))
+    expect(useStore.getState().route.name).toBe('onboarding')
+    expect(useStore.getState().onboardingStep).toBe('Repository')
+  })
+
+  it('offers agent setup to a collaborator waiting for access with no agent installed', async () => {
+    seed([], { self: collaborator })
+    useStore.setState({ workspaces: {}, activeWorkspace: '' })
+    vi.mocked(api.agentList).mockResolvedValueOnce([agentInfo({ installed: false })])
+    renderBoard()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Set up an agent' }))
+    expect(useStore.getState().route.name).toBe('agents')
+  })
+
+  it('keeps No workspace yet while the workspace list is a saved one, and for a viewer', () => {
+    seed([], { self: collaborator })
+    useStore.setState({ workspaces: {}, activeWorkspace: '', staleSince: Date.parse('2026-10-25T12:00:00Z') })
+    const view = renderBoard()
+    expect(screen.getByRole('heading', { name: 'No workspace yet' })).toBeDefined()
+    view.unmount()
+    useStore.setState({ staleSince: null })
+
+    seed([], { self: { ...alice, role: 'viewer' } })
+    useStore.setState({ workspaces: {}, activeWorkspace: '' })
+    renderBoard()
+    expect(screen.getByRole('heading', { name: 'No workspace yet' })).toBeDefined()
   })
 
   it('asks for the base branch when the server cannot read it, with its error', async () => {

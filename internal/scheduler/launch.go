@@ -866,7 +866,14 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	if killed {
 		return nil, s.failContainer(ctx, entry, cid, "create container", errKillRequested)
 	}
-	if serr := s.cfg.Runtime.Start(ctx, cid); serr != nil {
+	timing, _ := ctx.Value(buildKey{}).(*sandboxBuild)
+	var serr error
+	if spec.SetupScript != "" {
+		serr = s.startWithSetup(ctx, entry, run, cid)
+	} else {
+		serr = s.cfg.Runtime.Start(ctx, cid)
+	}
+	if serr != nil {
 		if entry.spare != nil {
 			// The launch that cancelled this spare waits on the member's
 			// cache lock, not on the VM's removal: the run's row still
@@ -901,6 +908,12 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	att, err := s.cfg.Runtime.Attach(ctx, cid)
 	if err != nil {
 		return nil, s.failContainer(ctx, entry, cid, "attach", err)
+	}
+	if timing != nil && !run.ACP && !boot.shell {
+		att = &buildTerminal{
+			Attachment: att, build: timing,
+			notice: "[cloudfield] " + boot.text + "\n", exit: "\n[cloudfield] the agent exited with code ",
+		}
 	}
 	if perr := driver.Start(ctx, entry, att); perr != nil {
 		_ = att.Close()
@@ -940,22 +953,48 @@ func (s *Scheduler) failContainer(ctx context.Context, entry *supervised, cid ru
 // and account's login across the create/sidecar gap. GC tries this lock
 // rather than waiting behind provisioning; never acquire it under
 // Scheduler.mu.
-func (s *Scheduler) lockRunCaches(home, account domain.MemberID) func() {
+func (s *Scheduler) lockRunCaches(ctx context.Context, home, account domain.MemberID) (func(), error) {
 	if s.cfg.Homes == nil {
-		return func() {}
+		return func() {}, nil
 	}
 	members := slices.Compact(slices.Sorted(slices.Values([]domain.MemberID{home, account})))
 	unlocks := make([]func(), 0, len(members))
-	for _, member := range members {
-		if member != "" {
-			unlocks = append(unlocks, s.cfg.Homes.LockCaches(member))
-		}
-	}
-	return func() {
+	release := func() {
 		for _, unlock := range slices.Backward(unlocks) {
 			unlock()
 		}
 	}
+	for _, member := range members {
+		if member == "" {
+			continue
+		}
+		b, _ := ctx.Value(buildKey{}).(*sandboxBuild)
+		if b == nil {
+			unlocks = append(unlocks, s.cfg.Homes.LockCaches(member))
+			continue
+		}
+		unlock, free := s.cfg.Homes.TryLockCaches(member)
+		if !free {
+			finish := b.watchSetup(ctx, s, nil, func() runtime.ID {
+				value, _ := s.setupStarts.Load(member)
+				cid, _ := value.(runtime.ID)
+				return cid
+			})
+			for !free {
+				select {
+				case <-ctx.Done():
+					finish()
+					release()
+					return nil, fmt.Errorf("wait for cache lock: %w", context.Cause(ctx))
+				case <-time.After(100 * time.Millisecond):
+					unlock, free = s.cfg.Homes.TryLockCaches(member)
+				}
+			}
+			finish()
+		}
+		unlocks = append(unlocks, unlock)
+	}
+	return release, nil
 }
 
 // failProvisioning uses a fresh context so a cancelled launch still lands in

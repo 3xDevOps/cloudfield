@@ -36,7 +36,11 @@ type attentionRow struct {
 	Stalled     string `json:"stalled,omitempty"`
 	AnswerWith  string `json:"answer_with"`
 	AnswerID    string `json:"answer_id,omitempty"`
-	URL         string `json:"url,omitempty"`
+	// Version and Pictures are set for a session's question that
+	// aether_answer must name the version of.
+	Version  int    `json:"version,omitempty"`
+	Pictures int    `json:"pictures,omitempty"`
+	URL      string `json:"url,omitempty"`
 	// Cut says where the whole report is, when untrusted.reason is a report
 	// the server cut.
 	Cut       string         `json:"cut,omitempty"`
@@ -128,7 +132,7 @@ func attentionLabel(it protocol.AttentionItem) string {
 	return cmp.Or(attentionLabels[it.Kind], it.Kind)
 }
 
-func attentionRowOf(it protocol.AttentionItem, l links) attentionRow {
+func attentionRowOf(it protocol.AttentionItem, l links, s Surface) attentionRow {
 	text := &attentionText{Title: clip(it.Title, maxReport), Reason: clip(it.Reason, maxText)}
 	row := attentionRow{Kind: it.Kind, Reason: attentionLabel(it), RunID: it.RunID, WorkspaceID: it.WorkspaceID,
 		Harness: it.Harness, Since: it.Since, Stalled: it.Stalled, URL: l.run(it.RunID), Untrusted: text}
@@ -156,7 +160,34 @@ func attentionRowOf(it protocol.AttentionItem, l links) attentionRow {
 		text.Pick, text.PickReason, text.Default, text.Deadline = q.Pick, q.Reason, q.Default, q.Deadline
 	}
 	row.AnswerWith = answerWith(it)
+	switch q := it.Question; {
+	case q == nil:
+	case s == Assistant && (strings.HasPrefix(row.AnswerWith, personAnswers) || pinned(q) && strings.HasPrefix(row.AnswerWith, "aether_answer")):
+		row.AnswerWith = personAnswers + "; the Assistant may not answer it"
+	case s != Assistant && pinned(q):
+		row.Version, row.Pictures = q.Version, pictures(q)
+	}
 	return row
+}
+
+const personAnswers = "a person in Needs you in the Cloudfield dashboard or cloudfield answer"
+
+// personOnly reports whether only a person answers q.
+func personOnly(q *protocol.AttentionQuestion) bool {
+	return q.InPerson || q.Group != nil || pictures(q) > 0
+}
+
+// pinned reports whether an answer to q must name the version answered.
+func pinned(q *protocol.AttentionQuestion) bool {
+	return q.Version > 1 || q.Group != nil || pictures(q) > 0
+}
+
+func pictures(q *protocol.AttentionQuestion) int {
+	n := 0
+	for _, o := range q.Options {
+		n += len(o.Pictures)
+	}
+	return n
 }
 
 func answerWith(it protocol.AttentionItem) string {
@@ -186,8 +217,10 @@ func answerWith(it protocol.AttentionItem) string {
 			return dashboard
 		case q.Ended && !q.ToParent:
 			return "Follow up or Dismiss in Needs you in the Cloudfield dashboard: the session ended and nothing reads an answer"
-		case q.InPerson:
-			return "a person in the Cloudfield dashboard or cloudfield answer; a connector may not answer it"
+		case personOnly(q):
+			return personAnswers + "; a connector may not answer it"
+		case pinned(q):
+			return "aether_answer with version and option_id or answer"
 		}
 		return "aether_answer with option_id or answer"
 	case protocol.AttentionKindNeedsInput, protocol.AttentionKindBlocked:
@@ -235,7 +268,7 @@ func needsAttention(ctx context.Context, c calls, in workspaceFilterInput) (stri
 	})
 	rows := make([]attentionRow, 0, min(len(items), maxAttention))
 	for _, it := range items[:min(len(items), maxAttention)] {
-		row := attentionRowOf(it, l)
+		row := attentionRowOf(it, l, c.surface)
 		row.Cut = cutOf(ctx, c.read, it, row)
 		rows = append(rows, row)
 	}

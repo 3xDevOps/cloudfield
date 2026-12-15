@@ -148,6 +148,7 @@ func (w *fakeWaker) Wake(ctx context.Context, run domain.RunID, prompt string) e
 	if w.refuse {
 		return fmt.Errorf("acphost: %w: Session not found", domain.ErrPromptRefused)
 	}
+	delete(w.unbuilt, run)
 	return nil
 }
 
@@ -892,8 +893,10 @@ func TestAStoredNoticeStartsNoSandbox(t *testing.T) {
 		t.Fatalf("wake prompt %q, want %q", got, want)
 	}
 
-	// The fake's wake left the session unwakeable, as a pause or a failed
-	// start leaves one with no sandbox.
+	// A pause leaves the session unwakeable without a sandbox.
+	waker.mu.Lock()
+	waker.unbuilt[b] = true
+	waker.mu.Unlock()
 	receipt, rpcErr = h.svc.Send(ctx, a, sendParams(b, "still there"))
 	owner, err := h.db.GetRun(ctx, b)
 	if err != nil {
@@ -920,5 +923,32 @@ func TestAStoredNoticeStartsNoSandbox(t *testing.T) {
 	}
 	if n := waker.count(); n != 1 {
 		t.Fatalf("mail to a session nothing starts woke it: %d wakes", n)
+	}
+}
+
+// The wake finishes just after the receipt reads the old sandbox state.
+type wakingRecipient struct{ *fakeWaker }
+
+func (w wakingRecipient) Sandbox(run domain.RunID) protocol.RunSandbox {
+	before := w.fakeWaker.Sandbox(run)
+	if before.State == protocol.SandboxNone {
+		w.mu.Lock()
+		delete(w.unbuilt, run)
+		w.idle[run] = false
+		w.mu.Unlock()
+	}
+	return before
+}
+
+func TestReceiptWhileTheMessageStartsASandbox(t *testing.T) {
+	w := newFakeWaker()
+	h := newHarness(t, 1, func(c *Config) { c.Waker = wakingRecipient{w} })
+	run := h.run(0)
+	w.mu.Lock()
+	w.unbuilt[run], w.idle[run] = true, true
+	w.mu.Unlock()
+	got, err := h.svc.receiptStatus(t.Context(), protocol.MethodCoordSend, run, domain.RunRunning)
+	if err != nil || got != string(domain.RunRunning) {
+		t.Fatalf("receipt after the sandbox started = %q, %v, want running", got, err)
 	}
 }

@@ -110,6 +110,7 @@ func galleryStates(t *testing.T) []galleryState {
 		{"reviewer", "reviewer", 200, out("Reviewer sign-in", reviewerData{Fields: fields})},
 		{"choose", "choose", 200, in(me, "Choose a server", choose)},
 		{"choose-none", "choose", 200, in(long, "Choose a server", noneReady)},
+		{"choose-empty", "choose", 200, in(long, "Choose a server", chooseData{Action: choose.Action, Client: "chatgpt.com", Fields: fields})},
 		{"servers", "servers", 200, in(me, "Servers", rows)},
 		{"servers-empty", "servers", 200, in(long, "Servers", []serverRow(nil))},
 		{"devices", "devices", 200, in(me, "Devices", devices)},
@@ -218,6 +219,32 @@ func TestDeviceConfirmFlagsAnotherAddress(t *testing.T) {
 		for _, want := range []string{`<div class="mismatch">`, "Not this browser's address", "It came from a different address than this browser."} {
 			if strings.Contains(body, want) != tt.flagged {
 				t.Errorf("from %s, here %s: page contains %q is %t, want %t", tt.from, tt.here, want, !tt.flagged, tt.flagged)
+			}
+		}
+	}
+}
+
+func TestChooseWithNoServerNamesTheWayIn(t *testing.T) {
+	pages, err := parsePages()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{pages: pages}
+	const none, empty = "None of your servers can take this connection.",
+		"No servers are listed for this GitHub account. Check your account or ask a teammate for an invitation. If you have an invitation, join in Cloudfield, then start the connection again."
+	for _, tt := range []struct {
+		name  string
+		other []choice
+		want  string
+	}{
+		{"no server", nil, empty},
+		{"servers not available", []choice{{ServerInfo: edgeproto.ServerInfo{ID: "srv", Name: "fern"}, Reason: "not connected to this edge"}}, none},
+	} {
+		w := renderState(t, s, galleryState{page: "choose", status: 200, view: view{Title: "Choose a server", Data: chooseData{Client: "chatgpt.com", Other: tt.other}}})
+		body := w.Body.String()
+		for _, text := range []string{none, empty} {
+			if strings.Contains(body, text) != (text == tt.want) {
+				t.Errorf("%s: page contains %q is %t", tt.name, text, text != tt.want)
 			}
 		}
 	}

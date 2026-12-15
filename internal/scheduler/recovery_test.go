@@ -1272,7 +1272,8 @@ func (r *creationKeyFailureRuntime) clearFindErr() {
 // and the user it runs as, and a later pass tries the removal again.
 func TestADrainedEndWhoseRemovalFailsIsTriedAgain(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, nil)
+	clock, advance := movableClock()
+	e := newTestEnv(t, func(cfg *Config) { cfg.Now = clock })
 	ctx := t.Context()
 	run, container := e.launchFake(t, "retry the removal")
 	leftByAnOlderServer(t, e, run)
@@ -1300,6 +1301,7 @@ func TestADrainedEndWhoseRemovalFailsIsTriedAgain(t *testing.T) {
 	if got := s2.Sandbox(run.ID); got.State != protocol.SandboxEnding || got.Step != protocol.SandboxStepRemove {
 		t.Fatalf("sandbox state after the failed removal = %+v; want ending, removing", got)
 	}
+	advance(cleanupRetryBase)
 	s2.drainOne(ctx)
 	waitEnded(t, s2, run.ID)
 	if _, destroys := retry.counts(); destroys != 2 || e.rt.byName(string(run.ID)) != nil {

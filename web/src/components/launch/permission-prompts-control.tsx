@@ -32,21 +32,30 @@ function promptDetail(agent: AgentInfo | undefined, mode: LaunchMode, choice: St
   return `Cloudfield chooses Allow once for each eligible tool request on your own and shared accounts. This follows your personal setting. ${native} ${stillAsked}`
 }
 
-export function PermissionPromptsControl({ value, setting, mode, agent, defaults, onChange, disabled }: {
+export function permissionPromptSelection({ value, setting, mode, agent, defaults }: {
   value: State | null
   setting?: PermissionPrompts
   mode: LaunchMode
   agent?: AgentInfo
   defaults: boolean
+}) {
+  const memberChoice = implicitAllow(setting, defaults) ? undefined : setting?.state
+  const selected = value ?? memberChoice ?? null
+  const defaultLabel = mode === 'acp' && agent?.source === 'shipped' && setting ? 'Auto-allow' : 'Default'
+  const label = choices.find((choice) => choice.value === selected)?.label ?? defaultLabel
+  const detail = !setting && !value
+    ? 'The server will use your setting for tool requests sent to Cloudfield.'
+    : defaults ? promptDetail(agent, mode, selected, value !== null) : selected === 'allow' && stillAsked
+  return { memberChoice, selected, defaultLabel, label, detail }
+}
+
+export function PermissionPromptsControl({ selection, onChange, disabled }: {
+  selection: ReturnType<typeof permissionPromptSelection>
   onChange: (state: State | null) => void
   disabled: boolean
 }) {
   const id = useId()
-  const memberChoice = implicitAllow(setting, defaults) ? undefined : setting?.state
-  const selected = value ?? memberChoice ?? null
-  const detail = !setting && !value
-    ? 'The server will use your setting for tool requests sent to Cloudfield.'
-    : defaults ? promptDetail(agent, mode, selected, value !== null) : selected === 'allow' && stillAsked
+  const { memberChoice, selected, defaultLabel, detail } = selection
   return (
     <div className="flex flex-col gap-1">
       <Label asChild>
@@ -60,7 +69,7 @@ export function PermissionPromptsControl({ value, setting, mode, agent, defaults
         disabled={disabled}
         className="w-full flex-wrap"
       >
-        {!memberChoice && <RadioPillsItem value="default">{mode === 'acp' && agent?.source === 'shipped' && setting ? 'Auto-allow' : 'Default'}</RadioPillsItem>}
+        {!memberChoice && <RadioPillsItem value="default">{defaultLabel}</RadioPillsItem>}
         {choices.map((choice) => (
           <RadioPillsItem
             key={choice.value}

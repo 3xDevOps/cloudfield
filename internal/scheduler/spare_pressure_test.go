@@ -317,7 +317,8 @@ func TestPressureWaitsForASparesVMUntilItsDestroyReturns(t *testing.T) {
 // spare again, as it does every removal that failed, and runs its end again.
 func TestTheGuardDoesNotWaitForASpareWhoseDestroyFailed(t *testing.T) {
 	t.Parallel()
-	e, rt := newSpareEnv(t)
+	clock, advance := movableClock()
+	e, rt := newSpareEnv(t, func(cfg *Config) { cfg.Now = clock })
 	session, spare := spareAndSession(t, e, rt)
 	e.rt.mu.Lock()
 	e.rt.destroyErr = errors.New("test: destroy unavailable")
@@ -330,6 +331,19 @@ func TestTheGuardDoesNotWaitForASpareWhoseDestroyFailed(t *testing.T) {
 	e.rt.mu.Lock()
 	e.rt.destroyErr = nil
 	e.rt.mu.Unlock()
+	waitFor(t, "the spare deletion to wait", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		return len(e.sched.sparesLeft) > 0
+	})
+	spares, err := e.sched.cfg.Store.ListSpareRuns(t.Context())
+	if err != nil || len(spares) != 1 {
+		t.Fatalf("waiting spares: %v, %v", spares, err)
+	}
+	if err := e.sched.DeleteRun(t.Context(), spares[0].ID, ""); !errors.Is(err, ErrInvalidTransition) {
+		t.Fatalf("automatic delete during retry delay = %v, want it to wait", err)
+	}
+	advance(cleanupRetryBase)
 	waitFor(t, "the spare to go once its VM can be destroyed", func() bool {
 		e.sched.sweepSpares()
 		e.sched.drainOne(t.Context())

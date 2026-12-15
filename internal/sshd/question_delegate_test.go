@@ -107,7 +107,7 @@ func TestAssistantAnswersAQuestionOnce(t *testing.T) {
 		t.Fatalf("second card answer = %v, want it refused", perr)
 	}
 	inPerson := askOwner(t, svc, e.run.ID, "k3", protocol.CoordQuestionChoice{InPerson: true})
-	if _, perr := answer(turn, inPerson); perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "is for a person") {
+	if _, perr := answer(turn, inPerson); perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "is marked for a person") {
 		t.Fatalf("answer to an in-person question = %v, want it refused", perr)
 	}
 
@@ -134,7 +134,7 @@ func TestAssistantCannotAnswerAQuestionWithPicturesOrALaterVersion(t *testing.T)
 	refused := func(id string, params json.RawMessage) {
 		t.Helper()
 		out, perr := assistant.Call(turn, protocol.MethodQuestionAnswer, params)
-		if perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "has pictures, a group or a later version, so the Assistant cannot answer it") {
+		if perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "the Assistant cannot answer it") {
 			t.Fatalf("Assistant's answer %s = %s, %v; want it refused", params, out, perr)
 		}
 		if q, err := e.db.QuestionByID(t.Context(), id); err != nil || q.State != protocol.QuestionOpen {

@@ -27,10 +27,12 @@ const (
 )
 
 // reclaimRun is what the ladder below the reclaim line reads of one session: its
-// sandbox, and whether a pass may free its saved memory.
+// sandbox, whether a pass may free its saved memory, and whether diskShares
+// lets a pass take that memory or its sleeping sandbox.
 type reclaimRun struct {
-	sandbox runtime.ID
-	saved   bool
+	sandbox  runtime.ID
+	saved    bool
+	eligible bool
 }
 
 // reclaimPass is what the ladder below the floor reads as a pass starts:
@@ -61,8 +63,8 @@ func (s *Scheduler) reclaimDisk(ctx context.Context, keep domain.MemberID) {
 // full or below its reclaim line (disk.Lines). Its tight sweep frees what
 // nobody loses, unused images, caches past their budget or age and scratch,
 // then the checkout disks kept for the next launch, until every filesystem
-// is down to reclaimTargetUsed. Below the reclaim line it then frees what
-// open sessions and members would lose, and every cache, and stops as soon
+// is down to reclaimTargetUsed. Below the reclaim line it then frees every
+// cache, then what open sessions and members would lose, and stops as soon
 // as the filesystem is back at that line. Still short, it marks one
 // sleeping sandbox due for release, which saves its session's work and
 // removes it off the pass. The tight sweep only removes: it saves, boots
@@ -112,6 +114,7 @@ func (s *Scheduler) reclaimDiskLocked(ctx context.Context, keep domain.MemberID,
 		return
 	}
 	s.mu.Lock()
+	shares := s.diskSharesLocked()
 	pass := reclaimPass{
 		runs:      make(map[domain.RunID]reclaimRun, len(s.runs)),
 		terminals: make(map[domain.MemberID]runtime.ID, len(s.terminals)),
@@ -119,7 +122,8 @@ func (s *Scheduler) reclaimDiskLocked(ctx context.Context, keep domain.MemberID,
 	}
 	now, ends := s.cfg.Now(), false
 	for id, e := range s.runs {
-		pass.runs[id] = reclaimRun{sandbox: e.containerID, saved: s.savedLocked(e)}
+		saved := s.savedLocked(e)
+		pass.runs[id] = reclaimRun{sandbox: e.containerID, saved: saved, eligible: (saved || e.containerID != "" && e.asleep()) && shares.rank[id] >= 0}
 		ends = ends || e.end != nil && e.containerID != "" && e.end.RemoveError == "" && !now.Before(e.end.RetryAt)
 	}
 	for member, terminal := range s.terminals {
@@ -154,12 +158,6 @@ func (s *Scheduler) reclaimDiskLocked(ctx context.Context, keep domain.MemberID,
 		s.reclaimSpent = pass
 		return
 	}
-	if s.reclaimSessions(ctx, keep, floor) {
-		return
-	}
-	if s.reclaimReplacedTerminals(ctx, floor) {
-		return
-	}
 	s.sweepCaches(ctx, true)
 	if floor("caches and images") {
 		return
@@ -168,7 +166,33 @@ func (s *Scheduler) reclaimDiskLocked(ctx context.Context, keep domain.MemberID,
 	if floor("scratch") {
 		return
 	}
-	pass.releasing = s.reclaimRelease(ctx, level)
+	enough, stopped, skippedSaved := s.reclaimSessions(ctx, keep, shares.rank, floor)
+	if enough {
+		return
+	}
+	enough, replaced := s.reclaimReplacedTerminals(ctx, floor)
+	if enough {
+		return
+	}
+	// A removed terminal no longer holds the image it was created from.
+	if stopped || replaced {
+		s.sweepCaches(ctx, true)
+		if floor("images of removed terminals") {
+			return
+		}
+	}
+	releasing, skippedRelease := s.reclaimRelease(ctx, level, shares.rank)
+	if skippedSaved || skippedRelease {
+		var heaviest domain.MemberID
+		for member, n := range shares.use {
+			if n > shares.use[heaviest] || n == shares.use[heaviest] && member < heaviest {
+				heaviest = member
+			}
+		}
+		slog.Warn("scheduler: disk reclaim: disk cleanup left the sandboxes of members below the average use alone",
+			"heaviest_member", heaviest, "heaviest_use_bytes", shares.use[heaviest])
+	}
+	pass.releasing = releasing
 	pass.at = s.cfg.Now()
 	s.reclaimSpent = pass
 }
@@ -203,10 +227,13 @@ func (s *Scheduler) reclaimKeptDisks(level diskLevel, recovered func(step string
 	return recovered("kept checkout disks")
 }
 
-// reclaimSessions frees, in order, sleeping VMs' saved memory and members'
-// stopped terminals, and reports whether recovered said that was enough.
-func (s *Scheduler) reclaimSessions(ctx context.Context, keep domain.MemberID, recovered func(step string) bool) bool {
-	for _, entry := range s.savedByAge() {
+// reclaimSessions frees, in order, sleeping VMs' saved memory, by
+// fairOrder of rank, and members' stopped terminals, and reports whether
+// recovered said that was enough, whether it removed a terminal and whether
+// fairOrder left saved memory out.
+func (s *Scheduler) reclaimSessions(ctx context.Context, keep domain.MemberID, rank map[domain.RunID]int64, recovered func(step string) bool) (enough, removed, skipped bool) {
+	saved, skipped := fairOrder(s.savedByAge(), func(e *supervised) domain.RunID { return e.runID }, rank)
+	for _, entry := range saved {
 		note, err := s.dropSavedState(ctx, entry)
 		if err != nil {
 			slog.Warn("scheduler: disk reclaim: drop a saved session state", "run", entry.runID, "error", err)
@@ -217,7 +244,7 @@ func (s *Scheduler) reclaimSessions(ctx context.Context, keep domain.MemberID, r
 		}
 		s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, note)
 		if recovered("saved session state") {
-			return true
+			return true, false, skipped
 		}
 	}
 
@@ -233,21 +260,25 @@ func (s *Scheduler) reclaimSessions(ctx context.Context, keep domain.MemberID, r
 				slog.Warn("scheduler: disk reclaim: destroy stopped terminal", "member", member.ID, "error", err)
 				continue
 			}
+			removed = removed || destroyed
 			if destroyed && recovered("stopped terminal") {
-				return true
+				return true, true, skipped
 			}
 		}
 	}
-	return false
+	return false, removed, skipped
 }
 
 // reclaimRelease marks the largest sleeping sandbox on a short filesystem
-// that releaseHold lets go due for release, and reports whether it marked
-// one. Sandboxes the runtime does not measure go longest asleep first. None
+// that releaseHold lets go due for release, by fairOrder of rank, and
+// reports whether it marked one and whether fairOrder left one out.
+// Sandboxes the runtime does not measure go longest asleep first. None
 // is marked while the disk guard holds a session that filled the disk: the
 // guard alone pauses with no person, and its hold, not another session's
-// sandbox, answers that session's writes.
-func (s *Scheduler) reclaimRelease(ctx context.Context, level diskLevel) bool {
+// sandbox, answers that session's writes. Nor is one marked while a marked
+// one still sleeps, whatever holds it or its filesystem: that release is
+// this shortage's, so a change of rank does not mark a second sandbox.
+func (s *Scheduler) reclaimRelease(ctx context.Context, level diskLevel, rank map[domain.RunID]int64) (marked, skipped bool) {
 	var size map[runtime.ID]runtime.DiskParts
 	if vms, ok := s.cfg.Runtime.(runtime.DiskUseRuntime); ok {
 		var err error
@@ -261,57 +292,115 @@ func (s *Scheduler) reclaimRelease(ctx context.Context, level diskLevel) bool {
 		since time.Time
 	}
 	var sandboxes []asleep
+	due := false
 	s.mu.Lock()
 	for _, e := range s.runs {
 		if e.paused && !e.personPaused && e.asleepSince.IsZero() && !e.finalizing && !e.status.Terminal() {
 			s.mu.Unlock()
-			return false
+			return false, false
 		}
+		due = due || e.releaseDue != "" && !e.asleepSince.IsZero() && !e.gone && e.end == nil
 		if e.containerID != "" && e.asleep() {
 			sandboxes = append(sandboxes, asleep{e, e.containerID, e.asleepSince})
 		}
 	}
 	s.mu.Unlock()
+	if due {
+		return true, false
+	}
+	sandboxes = slices.DeleteFunc(sandboxes, func(a asleep) bool {
+		_, vm := s.saver(a.cid)
+		return vm && !level.vms || !vm && !level.containers || s.releaseHold(a.entry) != ""
+	})
 	slices.SortFunc(sandboxes, func(a, b asleep) int {
 		return cmp.Or(cmp.Compare(size[b.cid].Total(), size[a.cid].Total()), a.since.Compare(b.since))
 	})
-	for _, a := range sandboxes {
-		_, vm := s.saver(a.cid)
-		if vm && !level.vms || !vm && !level.containers || s.releaseHold(a.entry) != "" {
-			continue
-		}
-		s.markReleaseDue(a.entry, "disk space was low")
-		return true
+	sandboxes, skipped = fairOrder(sandboxes, func(a asleep) domain.RunID { return a.entry.runID }, rank)
+	if len(sandboxes) == 0 {
+		return false, skipped
 	}
-	return false
+	s.markReleaseDue(sandboxes[0].entry, "disk space was low")
+	return true, skipped
+}
+
+// diskShares is what a pass reads of the members' use of the disk as it
+// starts. use is each member's sum of the disk guard's last measure of
+// the sandboxes of the sessions they launched, saved memory in and the
+// prepared checkout base left out; a member with no measured sandbox is
+// absent. rank is, for a session with a measured sandbox, its member's use
+// when that is at least the average over use and -1, left alone, when it
+// is below. A session with no measured sandbox ranks 0, so with no measure
+// at all every one does.
+type diskShares struct {
+	use  map[domain.MemberID]int64
+	rank map[domain.RunID]int64
+}
+
+// diskSharesLocked reads diskShares. The caller holds s.mu.
+func (s *Scheduler) diskSharesLocked() diskShares {
+	shares := diskShares{use: map[domain.MemberID]int64{}, rank: map[domain.RunID]int64{}}
+	var total int64
+	for _, e := range s.runs {
+		if e.containerID != "" && !e.disk.at.IsZero() {
+			n := e.disk.parts.Total() - e.disk.parts.Base
+			shares.use[e.memberID] += n
+			total += n
+		}
+	}
+	for id, e := range s.runs {
+		if e.containerID != "" && !e.disk.at.IsZero() {
+			n := shares.use[e.memberID]
+			shares.rank[id] = n
+			if n*int64(len(shares.use)) < total {
+				shares.rank[id] = -1
+			}
+		}
+	}
+	return shares
+}
+
+// fairOrder keeps the candidates, given in a step's own order, that rank
+// does not leave alone, the highest rank first and equal ranks in the
+// given order, and reports whether it left one out.
+func fairOrder[T any](candidates []T, run func(T) domain.RunID, rank map[domain.RunID]int64) (fair []T, skipped bool) {
+	for _, c := range candidates {
+		if rank[run(c)] < 0 {
+			skipped = true
+		} else {
+			fair = append(fair, c)
+		}
+	}
+	slices.SortStableFunc(fair, func(a, b T) int { return cmp.Compare(rank[run(b)], rank[run(a)]) })
+	return fair, skipped
 }
 
 // reclaimReplacedTerminals removes the stopped Docker containers VMs replaced
-// as members' terminals, and reports whether recovered said that was enough.
-// It is the last step anyone loses by: each holds what its member installed
-// and never saved, for a server switched back to the Docker runtime. The
-// image a container was created from goes in the image sweep after it.
-func (s *Scheduler) reclaimReplacedTerminals(ctx context.Context, recovered func(step string) bool) bool {
+// as members' terminals, and reports whether recovered said that was enough
+// and whether it removed one. It is the last step anyone loses by: each holds
+// what its member installed and never saved, for a server switched back to
+// the Docker runtime.
+func (s *Scheduler) reclaimReplacedTerminals(ctx context.Context, recovered func(step string) bool) (enough, removed bool) {
 	kept, ok := s.cfg.Runtime.(replacedContainerRemover)
 	if !ok {
-		return false
+		return false, false
 	}
 	members, err := s.cfg.Store.ListMembers(ctx)
 	if err != nil {
 		slog.Warn("scheduler: disk reclaim: list members", "error", err)
-		return false
+		return false, false
 	}
 	for _, member := range members {
-		removed, err := kept.RemoveReplacedContainer(ctx, terminalCreationKey(member.ID), true)
+		one, err := kept.RemoveReplacedContainer(ctx, terminalCreationKey(member.ID), true)
 		if err != nil {
 			slog.Warn("scheduler: disk reclaim: remove the terminal container a VM replaced", "member", member.ID, "error", err)
 			continue
 		}
-		if removed && recovered("terminal container a VM replaced") {
-			return true
+		removed = removed || one
+		if one && recovered("terminal container a VM replaced") {
+			return true, true
 		}
 	}
-	return false
+	return false, removed
 }
 
 // diskLevel is one measurement of the filesystems against a used share.

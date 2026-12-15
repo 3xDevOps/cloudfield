@@ -38,6 +38,7 @@ export function PhoneLaunchSheet({
   options,
   notes,
   failure,
+  summary,
   launch,
   disabled,
   onSetUp,
@@ -68,8 +69,8 @@ export function PhoneLaunchSheet({
   /** Permission, mode, model, limits and the rest of the desktop form. */
   options: ReactNode
   notes: ReactNode
-  /** Stays above Launch, outside the scrolling form, so the keyboard cannot hide it. */
   failure: ReactNode
+  summary: ReactNode
   launch: ReactNode
   /** A launch is in flight. */
   disabled: boolean
@@ -80,71 +81,77 @@ export function PhoneLaunchSheet({
   const offered = (agents ?? []).filter(launchable)
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent {...returnFocus} onKeyDown={onKeyDown} variant="bottom" className="grid-rows-[auto_minmax(0,1fr)_auto_auto] gap-3 overflow-hidden">
+      <DialogContent {...returnFocus} onKeyDown={onKeyDown} variant="bottom" className={cn(
+        'max-h-[min(85dvh,calc(100dvh-var(--keyboard-inset,0px)-var(--safe-top)))] grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-2 overflow-clip',
+        'landscape:max-h-[calc(100dvh-var(--keyboard-inset,0px)-var(--safe-top))] landscape:pt-2 landscape:pb-[max(0.5rem,env(safe-area-inset-bottom))]',
+      )}>
         <div className="flex flex-col gap-0.5 pr-10">
           <DialogTitle>New session</DialogTitle>
           <DialogDescription className="sr-only">Starts an agent in its own sandbox on the workspace&apos;s base branch.</DialogDescription>
         </div>
-        <form id="launch-form" className="-mx-1 flex min-h-0 min-w-0 flex-col gap-3 overflow-y-auto px-1 py-1 [&>*]:shrink-0" onSubmit={(event) => { event.preventDefault(); onSubmit() }}>
-          <TaskField mode={mode} task={task} onTask={onTask} autoFocus shared={shared} linked={linked} disabled={disabled} images={images} />
-          {workspaces.length === 0 && (
-            <Callout tone="neutral" title="No workspace to launch in yet." actions={<Button type="button" size="sm" onClick={onAddWorkspace}>Add a workspace</Button>}>
-              A session runs on a workspace&apos;s repository.
-            </Callout>
-          )}
-          <div className="flex min-w-0 flex-col gap-1">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              {workspaces.length > 0 && (
-                <Select value={workspace?.id ?? ''} onValueChange={onWorkspace} disabled={disabled}>
-                  <SelectTrigger aria-label="Repository" className={chip}><SelectValue placeholder="Repository" /></SelectTrigger>
-                  <SelectContent>
-                    {workspaces.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-              )}
-              {workspace && (
-                <span title={workspace.base_branch} className="inline-flex min-w-0 items-center gap-1 text-ui-sm text-muted">
-                  <GitBranch aria-hidden className="size-3.5 shrink-0" />
-                  from <code className="min-w-0 truncate font-code">{workspace.base_branch}</code>
-                </span>
-              )}
-              {agents === null ? (
-                <span className={cn(chip, 'inline-flex items-center text-muted')}>Loading agents…</span>
-              ) : (
-                <Select value={harness} onValueChange={(next) => (next === installMore ? onSetUp() : onAgent(next))} disabled={disabled}>
-                  <SelectTrigger aria-label="Agent" className={chip}><SelectValue placeholder="Agent" /></SelectTrigger>
-                  <SelectContent>
-                    {offered.map((agent) => <SelectItem key={agent.name} value={agent.name}>{agentLabel(agent, agent.name)}</SelectItem>)}
-                    <SelectItem value={customAgent}>{customAgent}</SelectItem>
-                    {!choice.noAgents && <InstallMoreItem />}
-                  </SelectContent>
-                </Select>
+        <div className="contents landscape:-mx-1 landscape:block landscape:overflow-y-auto landscape:px-1">
+          <form id="launch-form" className="-mx-1 flex min-h-0 min-w-0 flex-col gap-3 overflow-y-auto px-1 py-1 landscape:overflow-visible [&>*]:shrink-0" onSubmit={(event) => { event.preventDefault(); onSubmit() }}>
+            <TaskField mode={mode} task={task} onTask={onTask} autoFocus shared={shared} linked={linked} disabled={disabled} images={images} />
+            {workspaces.length === 0 && (
+              <Callout tone="neutral" title="No workspace to launch in yet." actions={<Button type="button" size="sm" onClick={onAddWorkspace}>Add a workspace</Button>}>
+                A session runs on a workspace&apos;s repository.
+              </Callout>
+            )}
+            <div className="flex min-w-0 flex-col gap-1">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                {workspaces.length > 0 && (
+                  <Select value={workspace?.id ?? ''} onValueChange={onWorkspace} disabled={disabled}>
+                    <SelectTrigger aria-label="Repository" className={chip}><SelectValue placeholder="Repository" /></SelectTrigger>
+                    <SelectContent>
+                      {workspaces.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                )}
+                {workspace && (
+                  <span title={workspace.base_branch} className="inline-flex min-w-0 items-center gap-1 text-ui-sm text-muted">
+                    <GitBranch aria-hidden className="size-3.5 shrink-0" />
+                    from <code className="min-w-0 truncate font-code">{workspace.base_branch}</code>
+                  </span>
+                )}
+                {agents === null ? (
+                  <span className={cn(chip, 'inline-flex items-center text-muted')}>Loading agents…</span>
+                ) : (
+                  <Select value={harness} onValueChange={(next) => (next === installMore ? onSetUp() : onAgent(next))} disabled={disabled}>
+                    <SelectTrigger aria-label="Agent" className={chip}><SelectValue placeholder="Agent" /></SelectTrigger>
+                    <SelectContent>
+                      {offered.map((agent) => <SelectItem key={agent.name} value={agent.name}>{agentLabel(agent, agent.name)}</SelectItem>)}
+                      <SelectItem value={customAgent}>{customAgent}</SelectItem>
+                      {!choice.noAgents && <InstallMoreItem />}
+                    </SelectContent>
+                  </Select>
+                )}
+              </div>
+              {lastSession !== 'none' && (
+                <p className="text-ui-sm text-muted">{lastSession === 'repository' ? 'Repository from your last session.' : 'Same repository and agent as your last session.'}</p>
               )}
             </div>
-            {lastSession !== 'none' && (
-              <p className="text-ui-sm text-muted">{lastSession === 'repository' ? 'Repository from your last session.' : 'Same repository and agent as your last session.'}</p>
-            )}
-          </div>
-          {login}
-          <Collapsible>
-            <CollapsibleTrigger>
-              <span className="shrink-0 font-medium">More options</span>
-              {harness && <span className="shrink-0 text-muted">· {modeLabel(mode)}</span>}
-              {accountName && (
-                <>
-                  <span className="shrink-0 text-muted">·</span>
-                  <span className="min-w-0 truncate text-muted">{accountName}</span>
-                  <span className="-ml-1 shrink-0 text-muted">&apos;s account</span>
-                </>
-              )}
-            </CollapsibleTrigger>
-            <CollapsibleContent className="flex flex-col gap-4 pt-2">
-              {options}
-            </CollapsibleContent>
-          </Collapsible>
-          {notes}
-        </form>
-        {failure && <div className="max-h-[40dvh] overflow-y-auto">{failure}</div>}
+            {login}
+            <Collapsible>
+              <CollapsibleTrigger>
+                <span className="shrink-0 font-medium">More options</span>
+                {harness && <span className="shrink-0 text-muted">· {modeLabel(mode)}</span>}
+                {accountName && (
+                  <>
+                    <span className="shrink-0 text-muted">·</span>
+                    <span className="min-w-0 truncate text-muted">{accountName}</span>
+                    <span className="-ml-1 shrink-0 text-muted">&apos;s account</span>
+                  </>
+                )}
+              </CollapsibleTrigger>
+              <CollapsibleContent className="flex flex-col gap-4 pt-2">
+                {options}
+              </CollapsibleContent>
+            </Collapsible>
+            {notes}
+            {failure}
+          </form>
+          {summary}
+        </div>
         {onDelete
           ? <div className="flex gap-3"><Button type="button" variant="ghost" className="text-state-failed hover:not-aria-disabled:text-state-failed" onClick={onDelete} disabled={disabled}>Delete draft</Button><div className="min-w-0 flex-1">{launch}</div></div>
           : launch}

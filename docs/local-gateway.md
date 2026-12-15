@@ -6,9 +6,7 @@ the linked server. `cloudfield-server --web-port` serves the same bundle directl
 over HTTPS on the server's tailnet addresses. Both use `internal/webgate`, so
 routes, framing, timeouts, close reasons, capability checks and the control
 method shapes are the same; only authentication, backend and machine-local
-surfaces differ. The SPA is documented in
-[dashboard-frontend.md](dashboard-frontend.md), and the security stances are
-in [security.md](security.md#the-dashboard-gateways).
+surfaces differ. See [dashboard gateway security](security.md#the-dashboard-gateways).
 
 `cfd gui` uses a token on its loopback listener and an SSH-backed backend.
 The server gateway has no browser token: Tailscale WhoIs identifies the source
@@ -94,8 +92,7 @@ the link and refuses any other shape, then appends the whole link, spelled
 dashboard's server. The dashboard takes the fragment off the address
 (`replaceState`) on first load, or on `hashchange` when the page is
 already open, so the secret stays in neither the address bar nor history,
-and opens the sign-in screen with the link
-([dashboard-frontend.md](dashboard-frontend.md#sign-in-screen)).
+and opens the sign-in screen with the link.
 
 Onboarding is an initial landing page, not a reconnect redirect. A gateway that already has a configured server, linked through the edge or through a clone, opens the board instead. Choosing
 **Manage workspaces** during startup keeps that route, and linking a clone
@@ -926,7 +923,7 @@ then `none`, with the size reached and the limit in `error` once it is
 absent while it starts or has none: `bytes`, `limit_bytes` (absent with no
 limit), `allowance_bytes`, the size it started at over the limit and may
 keep, `parts` (`root`, `data`, `cache`, `state`, `checkouts`, `memory` and
-`base`, each absent when zero) and `measured_at` (RFC 3339)
+`base`, each absent when zero; `bytes` leaves out `base`) and `measured_at` (RFC 3339)
 ([Disk limit per session](failure-handling.md#disk-limit-per-session)). A session this server holds no record of,
 such as an ended one whose end is done, reads `none`.
 
@@ -1671,6 +1668,7 @@ These serve a client with no dashboard and no stream, such as the
 | `run.input.respond` | `{"run_id":"...","request_id":"...","option_id":"...","values":{...}}`; Steer | `{"status":"answered"}`, or `{"status":"already_answered"}` when an earlier answer won |
 | `question.answer` | `{"question_id":"q-...","option_id":"..."}` or `{"question_id":"q-...","text":"..."}`; Steer, and the recipient | `{"state":"answered"}`, or `{"state":"answered_late"}` after the question's default was taken ([Ask the owner](coordination.md#ask-the-owner-and-keep-working)) |
 | `question.dismiss` | `{"question_id":"q-..."}`; Steer, and the recipient; only for a session that ended | `{"state":"dismissed"}` |
+| `question.pictures.request` | `{"question_id":"q-...","version":2,"idempotency_key":"..."}`; Steer, and the recipient; never a connector or the Assistant | `{"state":"requested"}`, or `{"state":"already_requested"}` when another request for that version came first ([Ask for new pictures](coordination.md#ask-for-new-pictures)) |
 | `question.history` | `{"workspace_id":"...","before":"...","limit":50}`, each optional: `workspace_id` narrows to one workspace, `before` is the previous page's `next`, `limit` is 1 to 100 (50 when omitted). View | `{"items":[QuestionHistoryItem],"next":"..."}`: the closed questions of the caller's own sessions, the last closed first ([Where a person sees a question](coordination.md#where-a-person-sees-a-question)). `next` is set while older ones remain; a page may hold fewer than `limit` with it set |
 | `run.report.get` | `{"run_id":"...","report_id":"..."}` (View); `report_id` is a success, failure or blocked report's `report_id` from the session's `workspace.timeline` entry | `{"report":{"id":"...","run_id":"...","outcome":"...","summary":"...","next_action":"...","body":"...","created_at":"..."}}`; `body` is absent for a report sent without one. A report of another session answers `-32000` exactly as an id that does not exist |
 
@@ -2393,8 +2391,7 @@ in `.pub`; or when it is
 refuses a credential file, and a folder holding one of those fixed paths,
 with the same code, since a renamed copy would be readable. `home.remove`
 and `home.upload` work on a credential file, except a path a session mounts
-a login over: each agent's login paths, its `CredentialPaths`
-([adapters.md](adapters.md)) and those of the server-wide definitions
+a login over: each agent's login paths, its `CredentialPaths` and those of the server-wide definitions
 (`--agent-definitions`), such as `.claude/.credentials.json` or
 `.codex/auth.json`; `.claude/.claude.json`,
 `.claude/.config.json`, and `.config/anthropic`. Replacing or deleting one
@@ -2656,7 +2653,7 @@ itself, such as for a new subsession, and before a message's
 `workspace.timeline` event; the last two wait at most 2 seconds for that
 snapshot. In a VM a watch that took a snapshot less than 5 seconds earlier
 records none of these first, nor does a polling watch before a HEAD move, nor
-a guest helper from before [`SnapshotNow`](vm-guest.md#the-git-service) before
+a guest helper from before `SnapshotNow` before
 a publish or message.
 
 Each `run.diff` carries `base`, the effective base commit its stats are
@@ -3618,7 +3615,7 @@ reopen immediately - backoff reset - when the browser fires
 timers, so without those two events a tab returning from the pocket would sit
 out the rest of a 30-second wait. The events stream also treats a watchdog tick
 more than 15 seconds late, a `pageshow`, and a settled `navigator.connection`
-`change` as those two events ([dashboard-frontend.md](dashboard-frontend.md)).
+`change` as those two events.
 A foreground return leaves a socket that is
 still there alone; `online` replaces it whatever state it reached, because a
 network switch leaves even an acknowledged socket half open, with the browser

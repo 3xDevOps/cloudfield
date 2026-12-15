@@ -1,11 +1,29 @@
 # Insights
 
-**Insights** in the dashboard sidebar shows what your agents did over the last
-7 days: sessions that finished, how many ended in a merged pull
-request, time spent, tokens and cost. The server computes the numbers from its
-own database, and nothing is sent anywhere else.
+Open **Insights** in the dashboard sidebar to see the last seven days
+of work. A session is one agent working on a task. A workspace groups
+the sessions for one repository.
 
-A **session** is one agent working on one task in its own sandbox.
+## Understand usage
+
+- **Insights** counts sessions that finished in the last seven days.
+  [Cost](#cost) explains which agents report usage.
+- **Settings → Usage** shows subscription quota. Check your provider's
+  account for actual charges.
+- A [workspace budget](teams.md#budgets) checks recorded spend when
+  starting new sessions. It does not stop work already running.
+
+On your computer, replace `web` with your workspace name to see reported
+usage by member and session.
+
+```sh
+cloudfield cost --workspace web --runs
+```
+
+## Pricing and limits
+
+Hosted pricing is not published yet. You use your own agent logins
+and pay those providers directly.
 
 ## What the page shows
 
@@ -91,7 +109,7 @@ Every other session, Standard sessions included, is listed as not reporting toke
 its cost is unknown, not zero, so cost and token figures are a floor. When some
 sessions are unmetered the page says `at least $X`.
 
-An Enhanced agent reports the running cost of its session. Cloudfield charges
+An Enhanced agent reports the running cost of its session. Cloudfield records
 what each report adds, with the tokens of that turn. A restored session, a new
 session or Claude Code's `/clear` neither counts spend twice nor drops it, and
 spend the server had not recorded when it stopped counts with the agent's next
@@ -101,8 +119,8 @@ If a session moved between accounts after a usage limit, its spend counts under
 the account that paid. The session's owner decides which person's statistics it
 appears in.
 
-Cost is reported, not enforced. To cap spend, use a [budget](teams.md#budgets).
-Subscription quota is under **Settings → Usage**.
+A session with no reported cost can still use a paid account. Check the
+provider's records before relying on these totals.
 
 ## System
 

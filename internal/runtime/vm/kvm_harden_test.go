@@ -17,7 +17,8 @@ import (
 // VM: unprivileged BPF is off and latched, io_uring is gone, kernel pointers
 // and dmesg are hidden, and ptrace is scoped. The values come from
 // images/kernel/config-x86_64 and the helper's writeBootSysctls. Low ports,
-// ping and the open-file limits match a Docker container's.
+// ping and the open-file limits match a Docker container's. A kernel built
+// with paravirtual spinlocks logs a "PV spinlocks" line at boot, on or off.
 func TestKVMGuestBootSettings(t *testing.T) {
 	e := kvmEngine(t)
 	key := "run-harden-sysctls"
@@ -33,6 +34,13 @@ func TestKVMGuestBootSettings(t *testing.T) {
 	}
 	if err := e.start(t.Context(), key); err != nil {
 		t.Fatal(err)
+	}
+	h, rec, err := e.guestFor(t.Context(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, out, err := e.runAsRoot(t.Context(), h, rec, []string{"dmesg"}); err != nil || code != 0 || !strings.Contains(out, "Hypervisor detected: KVM") || strings.Contains(out, "PV spinlocks") {
+		t.Errorf("want a KVM guest kernel without paravirtual spinlocks: dmesg exited %d, %v:\n%s", code, err, out)
 	}
 	for s, want := range map[string]string{
 		"kernel/kptr_restrict": "2", "kernel/dmesg_restrict": "1", "kernel/yama/ptrace_scope": "1",

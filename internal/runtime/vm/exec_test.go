@@ -663,3 +663,22 @@ func TestInspectIsNotFoundOnlyForARemovedVM(t *testing.T) {
 		t.Errorf("inspect a destroyed VM = %v, want not found", err)
 	}
 }
+
+func TestSetupStatusOnlyCountsTheScript(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	r := &Runtime{vms: h.engine}
+	h.engine.setFlag(h.engine.booting, "run-a", true)
+	check := func(ran, running bool) {
+		t.Helper()
+		if got, active := r.SetupStatus(t.Context(), "vm-run-a"); got != ran || active != running {
+			t.Fatalf("setup status = %t, %t, want %t, %t", got, active, ran, running)
+		}
+	}
+	check(false, false)
+	p := newFakeProc(guest.ProcessSpec{ID: guest.SetupID}, "", 1, false)
+	h.guest("run-a").procs[guest.SetupID] = p
+	check(true, true)
+	p.exit(1)
+	check(true, false)
+}

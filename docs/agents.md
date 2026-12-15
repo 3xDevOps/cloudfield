@@ -16,6 +16,9 @@ server and clients dial out to, so neither needs an open port. The
 `cloudfield <command> --help` prints any command's usage, flags and an example.
 `cloudfield help agents` prints this guide.
 
+This guide assumes the project relay. For a self-hosted relay, check
+[the sign-in address](teams.md#another-edge) before adding a laptop.
+
 ## The prompt
 
 The human pastes this into their coding agent:
@@ -37,12 +40,14 @@ Rules:
    - which repository: a path on this computer or a GitHub URL
    - whether sessions may use Docker inside them, which installs Sysbox and
      changes /etc/docker/daemon.json on the server
+   - for a new v0.10.0 server, whether each new device needs approval
+     (approved-devices) or GitHub sign-in suffices for a member (account)
    - CLI only, or the desktop app too
 3. Never ask me for a password, sudo password, token or key in chat.
 4. Hand every sign-in to me as "open this URL and enter this code", then wait
    for it to finish.
-5. Never invite anyone unless I ask you to, and never approve session
-   permission requests yourself.
+5. Never invite anyone unless I ask you to. Leave member, device and session
+   approvals to me.
 6. Ask before anything that costs money or publishes: firewall changes,
    deploy keys, pushes to GitHub, pull requests.
 7. If a command fails, stop and show me the real error and the command it
@@ -96,26 +101,22 @@ The first `ssh` to a new server fails without a terminal to confirm its host
 key. **Human:** ssh to it once and check the key. Never pass
 `StrictHostKeyChecking=no` or `accept-new`.
 
-Add `--sysbox=false` to the `cloudfield-server install` commands below unless the
-human allowed Docker inside sessions.
+On a fresh v0.10.0 server, run the following over SSH, one step at a time.
 
-```sh
-ssh <user>@<host> 'curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --role none'
-```
+1. Install the binaries with
+   `curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --role none`.
+2. Run `sudo cloudfield-server install --edge-url https://edge.cloudfield.ai --edge-access <policy> --tailnet-require-key`.
+   Replace `<policy>` with the human's choice of `approved-devices` or
+   `account`. The `--tailnet-require-key` flag matches declining Tailscale
+   sign-in during setup. Add `--sysbox=false` unless the human allowed
+   Docker inside sessions.
+3. Run `sudo systemctl daemon-reload && sudo systemctl enable --now aether-server`.
+4. Check `sudo cloudfield-server edge status`. Exit 3 means the server
+   is still connecting or cannot connect. Show the human the `connection`
+   line if it stays disconnected. Continue once the command exits 0.
 
-```sh
-ssh <user>@<host> 'sudo cloudfield-server install'
-ssh <user>@<host> 'sudo systemctl daemon-reload && sudo systemctl enable --now aether-server'
-ssh <user>@<host> "timeout 300 sh -c 'until sudo cloudfield-server edge status >/dev/null; do sleep 5; done'"
-ssh <user>@<host> 'sudo cloudfield-server edge claim-code'
-```
-
-`install` turns on the edge and prints what the edge can see: show that to the
-human. `edge status` exits 0 when connected and 3 otherwise, while connecting
-or when it cannot connect. If the wait times out, run
-`sudo cloudfield-server edge status` once more and show the human its
-`connection` line. `claim-code` prints the claim code, valid for
-30 minutes.
+**Developer nightly.** On `main` omit both `--edge-access <policy>` and
+`--tailnet-require-key`.
 
 If `install` prints a `warning:` line or `Docker does not answer`, show it to
 the human before you go on.
@@ -128,19 +129,10 @@ cloudfield login --json
 
 **Human:** open `verification_uri` from the first JSON line, sign in with
 GitHub and enter `user_code`. The second line reads `"state":"signed_in"`.
-Then claim the server, which makes the human its administrator:
-
-```sh
-cloudfield link --claim <claim code>
-```
-
-It prints `Connected to server <server id> through edge.cloudfield.ai as <name>
-(super_admin).` If the code expired, `sudo cloudfield-server edge claim-code` on the
-server prints a new one.
-
-Only the claim code makes the first admin. With Tailscale on the server and
-this computer, the link connects directly over the tailnet by itself
-([networking.md](networking.md#tailscale)).
+In your own terminal on the server, run `sudo cloudfield-server edge claim-code`.
+On your computer, run `cloudfield link --claim <code>` with that private
+code within 30 minutes. Look for `claimed server` and `(super_admin)`.
+If the code expires, print a new one on the server.
 
 ### 4. Add the repository
 
@@ -292,24 +284,36 @@ Install the CLI there (step 1), then:
 ```sh
 cloudfield login --json
 cloudfield servers
-cloudfield link <server id>
 ```
+
+These commands use the default relay on a fresh laptop. For
+[another edge](teams.md#another-edge), add `--edge` with its verified
+URL to both commands and to the link command below.
+
+Have the human sign in with their existing GitHub account. Confirm
+the server ID with their admin, then run `cloudfield link <server-id>`.
+If approval is required, wait for the human to
+[approve the device](teams.md#devices) and retry the link command.
 
 ## Add a teammate
 
-When the human asks you to add a teammate, ask for their GitHub login and
-role, then run:
+On v0.10.0, confirm the GitHub login, role and workspace with the admin.
+An admin can invite collaborators and viewers into workspaces they own.
+[Check the workspace](teams.md#invite-a-teammate) with `cloudfield workspace list`.
 
-```sh
-cloudfield invite --github <login> --role collaborator
-```
+Have the human run `cloudfield invite --github <login> --role <role> --workspace <workspace>`
+in their own terminal and send the private link directly to the teammate.
+They need [the link](teams.md#join-with-your-invitation) to join.
+On `approved-devices` the inviting admin or a super admin approves the
+device. Then both [confirm access](teams.md#check-your-workspace).
 
-It prints the server id and an invite link. The teammate runs
+**Developer nightly.** Builds from `main` are for fast iteration. An
+invited account can usually join from **Your servers** after GitHub
+sign-in, without a separate device approval. In a terminal, use the
+server ID for an account invitation or the full link if needed.
+The teammate runs
 `cloudfield login`, then `cloudfield link <server id>` or
-`cloudfield link '<invite link>'` (`aether link` on Windows). Their other
-devices reach the server once they sign in with the same GitHub account.
-Nothing notifies the teammate, so the human tells them. Joining is in
-[teams.md](teams.md#join-the-server), roles in [teams.md](teams.md#roles).
+`cloudfield link '<invite link>'` (`aether link` on Windows).
 
 ## Add a coding agent
 

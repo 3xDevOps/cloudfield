@@ -40,12 +40,14 @@ const (
 
 // diskMeasure is the guard's last counted measure of a sandbox: its parts,
 // when the reading began, when the guard first saw the sandbox, before
-// which no reading counts, and the total the sleep event last carried.
+// which no reading counts, and the total and checkout base the sleep event
+// last carried.
 type diskMeasure struct {
-	parts runtime.DiskParts
-	at    time.Time
-	since time.Time
-	shown int64
+	parts     runtime.DiskParts
+	at        time.Time
+	since     time.Time
+	shown     int64
+	shownBase int64
 }
 
 // diskLimit is the most one session's sandbox may take of the disk; zero
@@ -67,7 +69,7 @@ func (s *Scheduler) saveOverLimit(entry *supervised, memory uint64) bool {
 	defer s.mu.Unlock()
 	bound := s.diskBoundLocked(entry)
 	p := entry.disk.parts
-	return bound > 0 && !entry.disk.at.IsZero() && p.Total()-p.Memory+int64(memory) >= bound
+	return bound > 0 && !entry.disk.at.IsZero() && p.Own()-p.Memory+int64(memory) >= bound
 }
 
 // diskBoundLocked is the size at which the guard releases e's sandbox at
@@ -93,7 +95,7 @@ func (s *Scheduler) sandboxDiskLocked(e *supervised) *protocol.RunDisk {
 		allowance = e.diskAllowance
 	}
 	return &protocol.RunDisk{
-		Bytes: p.Total(), LimitBytes: s.diskLimit(), AllowanceBytes: allowance, MeasuredAt: e.disk.at.UTC().Format(time.RFC3339),
+		Bytes: p.Own(), LimitBytes: s.diskLimit(), AllowanceBytes: allowance, MeasuredAt: e.disk.at.UTC().Format(time.RFC3339),
 		Parts: protocol.RunDiskParts{Root: p.Root, Data: p.Data, Cache: p.Cache, State: p.State, Checkouts: p.Checkouts, Memory: p.Memory, Base: p.Base},
 	}
 }
@@ -190,7 +192,7 @@ func (s *Scheduler) limitDisks(ctx context.Context) {
 // the notice again. The caller holds s.mu.
 func (s *Scheduler) judgeDiskLocked(e *supervised, p runtime.DiskParts, at time.Time) (notice, release string, shown bool) {
 	first := e.disk.at.IsZero()
-	limit, total := s.diskLimit(), p.Total()
+	limit, total := s.diskLimit(), p.Own()
 	near := limit - limit/5
 	band := func(n int64) int {
 		switch {
@@ -201,10 +203,11 @@ func (s *Scheduler) judgeDiskLocked(e *supervised, p runtime.DiskParts, at time.
 		}
 		return 0
 	}
-	shown = first || max(total-e.disk.shown, e.disk.shown-total) >= diskShownStep || limit > 0 && band(total) != band(e.disk.shown)
+	moved := func(n, last int64) bool { return max(n-last, last-n) >= diskShownStep }
+	shown = first || moved(total, e.disk.shown) || moved(p.Base, e.disk.shownBase) || limit > 0 && band(total) != band(e.disk.shown)
 	e.disk.parts, e.disk.at = p, at
 	if shown {
-		e.disk.shown = total
+		e.disk.shown, e.disk.shownBase = total, p.Base
 	}
 	if limit <= 0 {
 		e.diskAllowance, e.diskAtSleep = 0, false
@@ -249,7 +252,8 @@ func (s *Scheduler) judgeDiskLocked(e *supervised, p runtime.DiskParts, at time.
 	return notice, "", shown
 }
 
-// diskPartsText names the three largest parts of p.
+// diskPartsText names the three largest parts of p that count toward its
+// limit.
 func diskPartsText(p runtime.DiskParts) string {
 	type part struct {
 		name string
@@ -257,7 +261,7 @@ func diskPartsText(p runtime.DiskParts) string {
 	}
 	parts := []part{
 		{"root disk", p.Root}, {"data disk with /tmp", p.Data}, {"build cache", p.Cache}, {"agent state", p.State},
-		{"checkouts", p.Checkouts}, {"saved memory", p.Memory}, {"checkout base", p.Base},
+		{"checkouts", p.Checkouts}, {"saved memory", p.Memory},
 	}
 	parts = slices.DeleteFunc(parts, func(x part) bool { return x.n <= 0 })
 	slices.SortStableFunc(parts, func(a, b part) int { return cmp.Compare(b.n, a.n) })

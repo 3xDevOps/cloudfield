@@ -89,7 +89,7 @@ type Docker struct {
 	aliases []ImageAlias
 
 	cpuLimits sync.Map // container ID to float64 CPU limit in cores
-	settingUp sync.Map // IDs of containers whose setup script runs
+	settingUp sync.Map // container ID to setup exec ID, empty until attached
 }
 
 // sysboxRecheck is how long a daemon without Sysbox is trusted to stay
@@ -689,6 +689,18 @@ func (d *Docker) startDockerd(ctx context.Context, id ID, user string) error {
 	return nil
 }
 
+type setupExecKey struct{}
+
+func (d *Docker) SetupStatus(ctx context.Context, id ID) (ran, running bool) {
+	value, _ := d.settingUp.Load(id)
+	exec, _ := value.(string)
+	if exec == "" {
+		return false, false
+	}
+	state, err := d.cli.ExecInspect(ctx, exec, client.ExecInspectOptions{})
+	return err == nil, err == nil && state.Running
+}
+
 func (d *Docker) runSetup(ctx context.Context, id ID, script, sentinel, workDir string, secrets []string) error {
 	code, output, _, err := d.execCombined(ctx, id, []string{"/bin/sh", "-c", "test -e " + sentinel}, "", "")
 	if err != nil {
@@ -702,8 +714,9 @@ func (d *Docker) runSetup(ctx context.Context, id ID, script, sentinel, workDir 
 	// script's stderr joins its stdout inside the container: the end of the
 	// transcript is then where the script failed. SettingUp holds only until
 	// the script ends, before the gate lets the main command start.
-	d.settingUp.Store(id, struct{}{})
-	code, output, cut, err := d.execCombined(ctx, id, []string{"/bin/sh", "-ec", "exec 2>&1; " + script}, workDir, "")
+	d.settingUp.Store(id, "")
+	scriptCtx := context.WithValue(ctx, setupExecKey{}, true)
+	code, output, cut, err := d.execCombined(scriptCtx, id, []string{"/bin/sh", "-ec", "exec 2>&1; " + script}, workDir, "")
 	d.settingUp.Delete(id)
 	output = SetupOutput(output, cut, secrets)
 	if err != nil {
@@ -822,7 +835,14 @@ func (d *Docker) execPath(ctx context.Context, id ID, cmd []string, workDir, use
 			return 0, fmt.Errorf("exec input: %w", werr)
 		}
 	}
+	setup := ctx.Value(setupExecKey{}) != nil
+	if setup {
+		d.settingUp.Store(id, created.ID)
+	}
 	copyErr := read(att.Reader)
+	if setup {
+		d.settingUp.Store(id, "")
+	}
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
