@@ -202,7 +202,7 @@ func (d *DB) ExpireMemory(ctx context.Context, now time.Time) (int, error) {
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
 	rows, err := tx.QueryContext(ctx, `SELECT `+memoryColumns+` FROM assistant_memory m
-		WHERE m.state = 'active' AND (m.until_at <= ?1 OR EXISTS (SELECT 1 FROM runs r
+		WHERE m.state = 'active' AND (m.until_at <= ?1 OR EXISTS (SELECT 1 FROM visible_runs r
 			WHERE (m.until_event = 'session_ended:' || r.id AND r.status IN ('completed', 'merged', 'abandoned', 'failed', 'interrupted'))
 			   OR (m.until_event = 'session_merged:' || r.id AND r.status = 'merged')))`, now.UnixMilli())
 	if err != nil {
