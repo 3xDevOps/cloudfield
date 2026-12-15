@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -36,8 +37,8 @@ type fakeRuns struct {
 	afterInputs atomic.Pointer[func()]
 	// afterState runs once, at the next InputState, after it read.
 	afterState atomic.Pointer[func()]
-	// states counts the InputState calls.
-	states atomic.Int32
+	// readers is the function that made each InputState call.
+	readers []string
 }
 
 func (f *fakeRuns) PendingInputs(run domain.RunID) []domain.RunInputRequest {
@@ -54,7 +55,11 @@ func (f *fakeRuns) PendingInputs(run domain.RunID) []domain.RunInputRequest {
 }
 
 func (f *fakeRuns) InputState(run domain.RunID) ([]domain.RunInputRequest, bool) {
-	f.states.Add(1)
+	if pc, _, _, ok := runtime.Caller(1); ok {
+		f.mu.Lock()
+		f.readers = append(f.readers, runtime.FuncForPC(pc).Name())
+		f.mu.Unlock()
+	}
 	inputs, held := f.PendingInputs(run), f.paused.Load()
 	if hook := f.afterState.Swap(nil); hook != nil {
 		(*hook)()
