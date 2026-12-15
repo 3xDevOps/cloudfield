@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"hash/crc32"
 	"image"
 	"image/color"
@@ -86,6 +87,22 @@ type captureTestService struct {
 	after    func()
 	reads    int
 	missing  error
+	// atEnd, if set, answers a read past the image's end.
+	atEnd func() error
+}
+
+// endReader returns r, then atEnd's error on a read past r's end.
+type endReader struct {
+	r     io.Reader
+	atEnd func() error
+}
+
+func (e *endReader) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	if n == 0 && errors.Is(err, io.EOF) {
+		return 0, e.atEnd()
+	}
+	return n, err
 }
 
 func (d *captureTestService) OpenArtifact(ctx context.Context, run domain.Run, principal control.Principal, id string, authorize func(context.Context) error) (protocol.DevArtifact, io.ReadCloser, error) {
@@ -96,7 +113,11 @@ func (d *captureTestService) OpenArtifact(ctx context.Context, run domain.Run, p
 		return protocol.DevArtifact{}, nil, d.missing
 	}
 	d.reads++
-	return d.artifact, io.NopCloser(&hookReader{r: bytes.NewReader(d.data), at: 32 << 10, after: d.after}), nil
+	var r io.Reader = &hookReader{r: bytes.NewReader(d.data), at: 32 << 10, after: d.after}
+	if d.atEnd != nil {
+		r = &endReader{r: r, atEnd: d.atEnd}
+	}
+	return d.artifact, io.NopCloser(r), nil
 }
 
 func installCapture(t *testing.T, e *testEnv, data []byte, w, h int) *captureTestService {
@@ -199,6 +220,29 @@ func TestCaptureImageStopsWhenSteerIsRevokedMidRead(t *testing.T) {
 			t.Fatalf("capture.image after the grant ended = %d bytes, %v; want it refused", len(got.Data), err)
 		}
 	})
+}
+
+// TestCaptureImageNeedsAuthorityAtItsEnd: a read whose authority ends
+// after its last chunk, so the read past the image's end is refused,
+// returns no picture.
+func TestCaptureImageNeedsAuthorityAtItsEnd(t *testing.T) {
+	data := testPNG(t, 8, 8)
+	e := newTestEnv(t, nil)
+	svc := installCapture(t, e, data, 8, 8)
+	_, other := addMember(t, e, "steerer", domain.RoleCollaborator, false)
+	if _, err := e.store.ShareAccount(t.Context(), e.member.ID, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	svc.atEnd = func() error {
+		if _, err := e.store.RevokeAccountShare(context.Background(), e.member.ID, other.ID); err != nil {
+			t.Error(err)
+		}
+		return &protocol.Error{Code: protocol.CodeDenied, Message: "permission denied"}
+	}
+	got, err := captureImage(t, e, other.ID, protocol.CaptureImageParams{RunID: string(e.run.ID), ArtifactID: svc.artifact.ID})
+	if err == nil || err.Code != protocol.CodeDenied || len(got.Data) != 0 {
+		t.Fatalf("capture.image refused at its end = %d bytes, %v; want it denied", len(got.Data), err)
+	}
 }
 
 // retainedCapture retains a capture of data in an evidence packet of e's

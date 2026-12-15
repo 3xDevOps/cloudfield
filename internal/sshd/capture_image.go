@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"image/png"
+	"io"
 	"io/fs"
 	"strings"
 
@@ -66,8 +67,17 @@ func (s *Server) captureImage(ctx context.Context, member domain.MemberID, raw j
 		}
 		return nil, rpcError(err)
 	}
-	if n, _ := source.Read(make([]byte, 1)); n > 0 {
+	n, err := source.Read(make([]byte, 1))
+	switch {
+	case n > 0:
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: "capture image is longer than its metadata"}
+	case err == nil:
+		return nil, &protocol.Error{Code: protocol.CodeInternal, Message: "capture image did not end at its metadata's size"}
+	case !errors.Is(err, io.EOF):
+		return nil, rpcError(err)
+	}
+	if err = authorize(ctx); err != nil {
+		return nil, rpcError(err)
 	}
 	config, err := png.DecodeConfig(bytes.NewReader(data))
 	if err != nil || config.Width != artifact.Width || config.Height != artifact.Height {
