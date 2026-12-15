@@ -29,11 +29,10 @@ func answerQuestion() protocol.AssistantConfirmation {
 		Params: json.RawMessage(`{"question_id":"q-1","option_id":"merge"}`)}
 }
 
-func noTurn(m *member) *member {
+func noTurn(m *member) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.running = ""
-	return m
 }
 
 // A grant that passes question.answer passes it no more once an enforced
