@@ -1,0 +1,274 @@
+// Package connection runs one tool operation over a caller-supplied MCP transport.
+package connection
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"sync"
+	"sync/atomic"
+
+	"github.com/3xDevOps/cloudfield/internal/version"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+var (
+	ErrLimit         = errors.New("MCP response exceeds the limit")
+	ErrInvalidList   = errors.New("invalid MCP tool list")
+	ErrInputRequired = errors.New("MCP server requested additional input")
+	ErrInvalidCall   = errors.New("expected one listed tool and a JSON object")
+	ErrTransport     = errors.New("MCP transport or protocol error")
+)
+
+type Error struct {
+	Stage      string
+	StatusCode int
+	Dispatched bool
+	Cause      error
+	Outside    string
+}
+
+func (e *Error) Error() string {
+	if e.StatusCode != 0 {
+		return fmt.Sprintf("%s (HTTP %d): %v", e.Stage, e.StatusCode, e.Cause)
+	}
+	return fmt.Sprintf("%s: %v", e.Stage, e.Cause)
+}
+
+func (e *Error) Unwrap() error { return e.Cause }
+
+type Result struct {
+	Text       []string
+	Structured json.RawMessage
+	Outcome    string
+}
+
+type operationKey struct{}
+type operation struct {
+	status     atomic.Int32
+	dispatched atomic.Bool
+}
+
+// RecordStatus passes the response status from the supplied transport to the caller.
+func RecordStatus(ctx context.Context, code int) {
+	if op, ok := ctx.Value(operationKey{}).(*operation); ok {
+		op.status.Store(int32(code))
+	}
+}
+
+func (op *operation) failure(stage string, err error) error {
+	e := &Error{Stage: stage, StatusCode: int(op.status.Load()), Dispatched: op.dispatched.Load(), Cause: ErrTransport}
+	for _, cause := range []error{context.DeadlineExceeded, context.Canceled, ErrLimit, ErrInputRequired, ErrInvalidList, ErrInvalidCall} {
+		if errors.Is(err, cause) {
+			e.Cause = cause
+			return e
+		}
+	}
+	var rpc *jsonrpc.Error
+	if errors.As(err, &rpc) {
+		e.Outside = rpc.Message[:min(len(rpc.Message), 1024)]
+	}
+	return e
+}
+
+// A session spans a single list and at most one call. The caller closes it
+// after that operation, including when List or Call returns an error.
+type Session struct {
+	client *mcp.ClientSession
+	wire   *wire
+	mu     sync.Mutex
+	listed bool
+	names  map[string]bool
+}
+
+func Open(ctx context.Context, transport mcp.Transport) (*Session, error) {
+	client := mcp.NewClient(&mcp.Implementation{Name: "cloudfield", Version: version.Version}, &mcp.ClientOptions{
+		Logger:         slog.New(slog.DiscardHandler),
+		Capabilities:   &mcp.ClientCapabilities{},
+		MultiRoundTrip: &mcp.MultiRoundTripOptions{Disabled: true},
+	})
+	op := new(operation)
+	w := &wire{transport: transport}
+	cs, err := client.Connect(context.WithValue(ctx, operationKey{}, op), w, nil)
+	if err != nil {
+		if w.Connection != nil {
+			_ = w.Close()
+		}
+		return nil, op.failure("open", err)
+	}
+	return &Session{client: cs, wire: w}, nil
+}
+
+func (s *Session) Close() error {
+	if err := s.client.Close(); err != nil {
+		return new(operation).failure("close", err)
+	}
+	return nil
+}
+
+func (s *Session) List(ctx context.Context) ([]Tool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.listed {
+		return nil, &Error{Stage: "list", Cause: ErrInvalidList}
+	}
+	s.listed = true
+	names := map[string]bool{}
+	cursors := map[string]bool{}
+	var tools []Tool
+	var cursor string
+	var total int
+	for range 32 {
+		op := new(operation)
+		if err := ctx.Err(); err != nil {
+			return nil, op.failure("list", err)
+		}
+		page, err := s.client.ListTools(context.WithValue(ctx, operationKey{}, op), &mcp.ListToolsParams{Cursor: cursor, Meta: s.meta()})
+		if err != nil {
+			return nil, op.failure("list", err)
+		}
+		raw := s.wire.reply.Load()
+		if raw == nil || raw.Tools == nil || len(raw.Tools) != len(page.Tools) {
+			return nil, op.failure("list", ErrInvalidList)
+		}
+		if len(tools)+len(page.Tools) > 1024 {
+			return nil, op.failure("list", ErrLimit)
+		}
+		for i, tool := range raw.Tools {
+			if names[tool.Name] || tool.Name != page.Tools[i].Name {
+				return nil, op.failure("list", ErrInvalidList)
+			}
+			size, err := tool.pin()
+			if err != nil {
+				return nil, op.failure("list", err)
+			}
+			total += size
+			if total > 4<<20 {
+				return nil, op.failure("list", ErrLimit)
+			}
+			names[tool.Name] = true
+			tools = append(tools, *tool)
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, op.failure("list", err)
+		}
+		cursor = page.NextCursor
+		if cursor == "" {
+			s.names = names
+			return tools, nil
+		}
+		if cursors[cursor] {
+			return nil, op.failure("list", ErrInvalidList)
+		}
+		cursors[cursor] = true
+	}
+	return nil, &Error{Stage: "list", Cause: ErrLimit}
+}
+
+func (s *Session) Call(ctx context.Context, name string, arguments json.RawMessage) (Result, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	op := new(operation)
+	stop := func(err error) (Result, error) { return Result{Outcome: "stopped"}, op.failure("call", err) }
+	allowed := s.names[name]
+	s.names = nil
+	if !allowed || !json.Valid(arguments) || bytes.TrimSpace(arguments)[0] != '{' {
+		return stop(ErrInvalidCall)
+	}
+	if err := ctx.Err(); err != nil {
+		return stop(err)
+	}
+	res, err := s.client.CallTool(context.WithValue(ctx, operationKey{}, op), &mcp.CallToolParams{Name: name, Arguments: arguments, Meta: s.meta()})
+	if err != nil {
+		return stop(err)
+	}
+	if res.NeedsInput() || res.InputRequests != nil {
+		return stop(ErrInputRequired)
+	}
+	raw := s.wire.reply.Load()
+	if raw == nil || raw.Content == nil {
+		return stop(ErrTransport)
+	}
+	out := Result{Outcome: "success", Structured: raw.Structured}
+	if res.IsError {
+		out.Outcome = "tool_error"
+	}
+	for _, block := range res.Content {
+		if text, ok := block.(*mcp.TextContent); ok {
+			out.Text = append(out.Text, text.Text)
+		}
+	}
+	return out, nil
+}
+
+// The SDK also uses request metadata for the negotiated protocol header.
+func (s *Session) meta() mcp.Meta {
+	return mcp.Meta{mcp.MetaKeyProtocolVersion: s.client.InitializeResult().ProtocolVersion}
+}
+
+// Retain exact schema numbers, annotations and structured output before SDK
+// decoding. Compare list lengths after the SDK applies its tool filter.
+type reply struct {
+	Tools         []*Tool           `json:"tools"`
+	Content       []json.RawMessage `json:"content"`
+	Structured    json.RawMessage   `json:"structuredContent"`
+	ResultType    string            `json:"resultType"`
+	InputRequests json.RawMessage   `json:"inputRequests"`
+}
+
+type wire struct {
+	mcp.Connection
+	transport mcp.Transport
+	pending   atomic.Pointer[jsonrpc.Request]
+	reply     atomic.Pointer[reply]
+}
+
+func (w *wire) Connect(ctx context.Context) (mcp.Connection, error) {
+	conn, err := w.transport.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	w.Connection = conn
+	return w, nil
+}
+
+func (w *wire) Write(ctx context.Context, msg jsonrpc.Message) error {
+	if r, ok := msg.(*jsonrpc.Request); ok && r.IsCall() {
+		w.reply.Store(nil)
+		w.pending.Store(r)
+		if r.Method == "tools/call" {
+			ctx.Value(operationKey{}).(*operation).dispatched.Store(true)
+		}
+	}
+	return w.Connection.Write(ctx, msg)
+}
+
+func (w *wire) Read(ctx context.Context) (jsonrpc.Message, error) {
+	msg, err := w.Connection.Read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if req, ok := msg.(*jsonrpc.Request); ok && req.IsCall() {
+		return nil, ErrInputRequired
+	}
+	r, ok := msg.(*jsonrpc.Response)
+	req := w.pending.Load()
+	if !ok || req == nil || r.ID != req.ID || !w.pending.CompareAndSwap(req, nil) || r.Error != nil {
+		return msg, nil
+	}
+	var data reply
+	switch {
+	case json.Unmarshal(r.Result, &data) != nil || slices.Contains(data.Tools, nil):
+		r.Error = ErrInvalidList
+	case data.ResultType == "input_required" || data.InputRequests != nil:
+		r.Error = ErrInputRequired
+	default:
+		w.reply.Store(&data)
+	}
+	return msg, nil
+}
