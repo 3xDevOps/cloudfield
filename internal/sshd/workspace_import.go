@@ -39,7 +39,7 @@ func (s *Server) workspaceImport(ctx context.Context, member domain.MemberID, pa
 	if perr := publicFromAssistant(ctx, auth); perr != nil {
 		return nil, perr
 	}
-	if perr := setupFromAssistant(ctx, p.Environment); perr != nil {
+	if perr := setupFromAssistant(ctx, protocol.MethodWorkspaceImport, p.Environment); perr != nil {
 		return nil, perr
 	}
 	// Validate before normalizing, just as workspace.origin does. In particular,

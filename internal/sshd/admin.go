@@ -61,7 +61,7 @@ func (s *Server) workspaceAdd(ctx context.Context, member domain.MemberID, param
 	if perr != nil {
 		return nil, perr
 	}
-	if perr = setupFromAssistant(ctx, p.Environment); perr != nil {
+	if perr = setupFromAssistant(ctx, protocol.MethodWorkspaceAdd, p.Environment); perr != nil {
 		return nil, perr
 	}
 	s.authorizationMu.Lock()

@@ -52,7 +52,7 @@ const (
 	setupRefused       = "The setup script is changed only by you, in the workspace's environment settings."
 	secretRefused      = "Only you set a secret, in the workspace's environment settings."
 	secretNameRefused  = "%s holds a secret; only you change or remove it."
-	signInRefused      = "%s: only you change which sign-in your sessions use and bill, in the workspace's environment settings."
+	signInRefused      = "The Assistant does not set variables that choose a provider, an endpoint or a key. Set %s yourself in the workspace's environment settings."
 	publicOnly         = "auth %s: a GitHub or deploy-key source is set up only by you, by hand; the Assistant sets up public sources."
 	pushesHere         = "Sessions push here from their next push."
 	deleteOverCard     = "A delete card lists every session it deletes, and the %d sessions of %s do not fit on one. Delete %s from its page in the dashboard."
@@ -292,16 +292,21 @@ func environmentFromAssistant(p protocol.WorkspaceEnvironmentSetParams, secrets 
 			return denied(fmt.Sprintf(secretNameRefused, name))
 		}
 	}
-	return signInFromAssistant(names)
+	return signInFromAssistant(protocol.MethodWorkspaceEnvironmentSet, names)
 }
 
 // signInFromAssistant refuses a variable that chooses or makes the sign-in
-// of a session.
-func signInFromAssistant(names []string) *protocol.Error {
-	for _, name := range names {
-		if scheduler.SignInVariable(name) {
-			return denied(fmt.Sprintf(signInRefused, name))
+// of a session, naming the first in name order unless that name is shaped
+// like a secret.
+func signInFromAssistant(method string, names []string) *protocol.Error {
+	for _, name := range slices.Sorted(slices.Values(names)) {
+		if !scheduler.SignInVariable(name) {
+			continue
 		}
+		if secretscreen.Text(name) != name {
+			return denied(fmt.Sprintf(secretShown, method))
+		}
+		return denied(fmt.Sprintf(signInRefused, name))
 	}
 	return nil
 }
@@ -712,18 +717,18 @@ func publicFromAssistant(ctx context.Context, auth domain.MirrorAuth) *protocol.
 
 // setupFromAssistant refuses a setup script, or a variable that chooses a
 // session's sign-in, in a workspace the Assistant adds.
-func setupFromAssistant(ctx context.Context, env protocol.WorkspaceEnvironment) *protocol.Error {
+func setupFromAssistant(ctx context.Context, method string, env protocol.WorkspaceEnvironment) *protocol.Error {
 	if !fromAssistant(ctx) {
 		return nil
 	}
-	return newEnvironmentFromAssistant(env)
+	return newEnvironmentFromAssistant(method, env)
 }
 
-func newEnvironmentFromAssistant(env protocol.WorkspaceEnvironment) *protocol.Error {
+func newEnvironmentFromAssistant(method string, env protocol.WorkspaceEnvironment) *protocol.Error {
 	if env.SetupPolicy.Script != "" {
 		return denied(setupRefused)
 	}
-	return signInFromAssistant(slices.Sorted(maps.Keys(env.Variables)))
+	return signInFromAssistant(method, slices.Collect(maps.Keys(env.Variables)))
 }
 
 // publicSource refuses a source that is not a public HTTPS repository,
@@ -763,7 +768,7 @@ func (s *Server) newWorkspaceCard(ctx context.Context, member domain.MemberID, m
 	if perr := s.requireIn(ctx, member, permissions.CreateWorkspace, "", method); perr != nil {
 		return protocol.DailyCard{}, perr
 	}
-	if perr := newEnvironmentFromAssistant(env); perr != nil {
+	if perr := newEnvironmentFromAssistant(method, env); perr != nil {
 		return protocol.DailyCard{}, perr
 	}
 	if !env.Valid() {

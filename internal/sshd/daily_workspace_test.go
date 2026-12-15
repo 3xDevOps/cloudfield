@@ -122,9 +122,7 @@ func TestWorkspaceCardNeverSetsASignInVariable(t *testing.T) {
 	e := workspaceCardEnv(t)
 	setEnvironment(t, e, protocol.WorkspaceEnvironmentSetParams{Set: []protocol.WorkspaceVariable{{Name: "CLAUDE_CODE_USE_BEDROCK", Value: "1"}}})
 	ws := string(e.ws.ID)
-	want := func(name string) string {
-		return name + ": only you change which sign-in your sessions use and bill, in the workspace's environment settings."
-	}
+	want := signInSentence
 	for name, params := range map[string]protocol.WorkspaceEnvironmentSetParams{
 		"ANTHROPIC_BASE_URL":      {WorkspaceID: ws, Set: []protocol.WorkspaceVariable{{Name: "MODE", Value: "dev"}, {Name: "ANTHROPIC_BASE_URL", Value: "https://llm.example.com"}}},
 		"CLAUDE_CODE_USE_BEDROCK": {WorkspaceID: ws, Set: []protocol.WorkspaceVariable{{Name: "CLAUDE_CODE_USE_BEDROCK", Value: "0"}}},
@@ -166,9 +164,7 @@ func TestDailyWorkspaceLeavesProviderIdentityAndRoutingToPeople(t *testing.T) {
 	t.Parallel()
 	e := workspaceCardEnv(t)
 	ws := string(e.ws.ID)
-	want := func(name string) string {
-		return name + ": only you change which sign-in your sessions use and bill, in the workspace's environment settings."
-	}
+	want := signInSentence
 	for _, name := range []string{"AWS_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_REGION", "AWS_BEARER_TOKEN_BEDROCK", "ANTHROPIC_BEDROCK_BASE_URL",
 		"ANTHROPIC_VERTEX_PROJECT_ID", "ANTHROPIC_VERTEX_BASE_URL", "CLOUD_ML_REGION", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT",
 		"CLOUDSDK_CORE_PROJECT", "CLAUDE_CODE_SKIP_BEDROCK_AUTH", "NEW_AGENT_BASE_URL", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "no_proxy"} {
@@ -191,6 +187,55 @@ func TestDailyWorkspaceLeavesProviderIdentityAndRoutingToPeople(t *testing.T) {
 	plain := protocol.WorkspaceEnvironmentSetParams{WorkspaceID: ws, Set: []protocol.WorkspaceVariable{{Name: "MODE", Value: "dev"}}}
 	if _, perr := adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceEnvironmentSet, plain); perr != nil {
 		t.Fatalf("a plain variable was refused: %v", perr)
+	}
+}
+
+func signInSentence(name string) string {
+	return "The Assistant does not set variables that choose a provider, an endpoint or a key. Set " + name + " yourself in the workspace's environment settings."
+}
+
+// TestDailySignInRefusalNamesTheVariable: the refusal of a sign-in variable
+// is the one sentence naming the first such variable in name order, on a
+// set, a removal, an add and an import; a name shaped like a secret is
+// not shown, and the refusal is the card's fixed sentence.
+func TestDailySignInRefusalNamesTheVariable(t *testing.T) {
+	t.Parallel()
+	e := workspaceCardEnv(t)
+	ws := string(e.ws.ID)
+	hidden := strings.Repeat("ab12", 13) + "_BASE_URL"
+	exactly := func(what string, perr *protocol.Error, want string) {
+		t.Helper()
+		if perr == nil || perr.Code != protocol.CodeDenied || perr.Message != want {
+			t.Errorf("%s = %+v, want denied: %s", what, perr, want)
+		}
+	}
+	for want, vars := range map[string][]string{
+		signInSentence("AWS_PROFILE"): {"MODE", "OPENAI_BASE_URL", "AWS_PROFILE"},
+		protocol.MethodWorkspaceEnvironmentSet + ": the card would show text shaped like a secret, so the Assistant cannot make this change. Make it yourself.": {hidden},
+	} {
+		set := protocol.WorkspaceEnvironmentSetParams{WorkspaceID: ws}
+		env := protocol.WorkspaceEnvironment{Variables: map[string]string{}}
+		for _, name := range vars {
+			set.Set = append(set.Set, protocol.WorkspaceVariable{Name: name, Value: "x"})
+			env.Variables[name] = "x"
+		}
+		_, perr := adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceEnvironmentSet, set)
+		exactly("set card", perr, want)
+		exactly("the Assistant's set", runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceEnvironmentSet, set, anyCard), want)
+		unset := protocol.WorkspaceEnvironmentSetParams{WorkspaceID: ws, Unset: vars}
+		_, perr = adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceEnvironmentSet, unset)
+		exactly("removal card", perr, want)
+		exactly("the Assistant's removal", runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceEnvironmentSet, unset, anyCard), want)
+		for _, method := range []string{protocol.MethodWorkspaceAdd, protocol.MethodWorkspaceImport} {
+			var params any = protocol.WorkspaceAddParams{Name: "web", Environment: env}
+			if method == protocol.MethodWorkspaceImport {
+				params = protocol.WorkspaceImportParams{Name: "web", SourceURL: "https://example.com/acme/web.git", BaseBranch: "main", Auth: string(domain.MirrorAuthPublic), Environment: env}
+			}
+			wantHere := strings.Replace(want, protocol.MethodWorkspaceEnvironmentSet+":", method+":", 1)
+			_, perr = adminCardFor(t, e, e.member.ID, method, params)
+			exactly(method+" card", perr, wantHere)
+			exactly("the Assistant's "+method, runAdminCard(t, e, e.member.ID, method, params, anyCard), wantHere)
+		}
 	}
 }
 

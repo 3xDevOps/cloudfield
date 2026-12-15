@@ -154,8 +154,11 @@ The Assistant does not change these; it refuses each before any card:
   its config, login or profile, such as `HOME`, the `XDG_` directories,
   `CLAUDE_CONFIG_DIR`, `ANTHROPIC_CONFIG_DIR`, `ANTHROPIC_PROFILE`,
   `CODEX_HOME`, `COPILOT_HOME`, `GEMINI_CLI_HOME`, `OPENCODE_CONFIG_DIR` and
-  `OMP_PROFILE`. "NAME: only you change which sign-in your sessions
-  use and bill, in the workspace's environment settings."
+  `OMP_PROFILE`. "The Assistant does not set variables that choose a
+  provider, an endpoint or a key. Set NAME yourself in the workspace's
+  environment settings." When a call names several, NAME is the first in
+  name order; a NAME shaped like a secret is not shown, and the refusal is
+  the card's sentence for text shaped like a secret.
 - A GitHub or deploy-key source for an import or a mirror: "auth deploy-key:
   a GitHub or deploy-key source is set up only by you, by hand; the
   Assistant sets up public sources."
