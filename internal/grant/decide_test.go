@@ -31,6 +31,17 @@ type fakeStore struct {
 	reads    int
 	// engagedErr is DelegateEngaged's fault.
 	engagedErr error
+	// scopeErr is GetScopePause's fault.
+	scopeErr error
+}
+
+// GetScopePause returns the server's Pause the authority holds.
+func (f *fakeStore) GetScopePause(_ context.Context, scope string) (*store.ScopedPause, error) {
+	f.reads++
+	if f.scopeErr != nil || scope != store.ServerScope || f.authority == nil {
+		return nil, f.scopeErr
+	}
+	return f.authority.ServerPause, nil
 }
 
 func (f *fakeStore) DelegateEngaged(context.Context, domain.MemberID) (bool, error) {

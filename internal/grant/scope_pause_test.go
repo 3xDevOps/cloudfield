@@ -2,6 +2,7 @@ package grant
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -202,5 +203,46 @@ func TestScopedPauseStopsEveryDoorInItsScope(t *testing.T) {
 	for _, m := range members {
 		check("server Pause", places[0], m, stopped)
 		check("server Pause", places[1], m, stopped)
+		noWorkspace(t, d, m, CardOnly, Refuse)
+	}
+	if _, err = db.ResumeScope(ctx, store.ServerScope, admin); err != nil {
+		t.Fatal(err)
+	}
+	noWorkspace(t, d, plain, Rules, Rules)
+}
+
+// noWorkspace checks env.save, which names no workspace, passed by a rule
+// in a running turn, and a launch naming none with no running turn.
+func noWorkspace(t *testing.T, d *Decider, m domain.MemberID, rule, unattended Kind) {
+	t.Helper()
+	got, err := d.Decide(t.Context(), Call{Origin: Origin{Name: "person", Running: true}, Member: m, Method: protocol.MethodEnvSave,
+		Params: []byte(`{}`), Confirmed: true})
+	if err != nil || got.Kind != rule {
+		t.Errorf("env.save by a rule for %s = %v (%s), %v; want %v", m, got.Kind, got.Reason, err, rule)
+	}
+	got, err = d.Decide(t.Context(), Call{Origin: Origin{Name: "wake"}, Member: m, Method: protocol.MethodRunLaunch, Params: []byte(`{}`), Confirmed: true})
+	if err != nil || got.Kind != unattended {
+		t.Errorf("a launch naming no workspace with no running turn for %s = %v (%s), %v; want %v", m, got.Kind, got.Reason, err, unattended)
+	}
+}
+
+// TestUnreadServerPauseStopsARuleCall: when the server's Pause cannot be
+// read, a rule's call is left to a card and a call with no running turn is
+// refused.
+func TestUnreadServerPauseStopsARuleCall(t *testing.T) {
+	t.Parallel()
+	for _, engaged := range []bool{false, true} {
+		f := covered()
+		f.engaged, f.scopeErr = engaged, errors.New("database is locked")
+		got, err := decider(f).Decide(t.Context(), Call{Origin: Origin{Name: "person", Running: true}, Member: "m1",
+			Method: protocol.MethodEnvSave, Params: []byte(`{}`), Confirmed: true})
+		if err == nil || got.Kind != CardOnly {
+			t.Errorf("engaged %v: env.save by a rule = %+v, %v; want CardOnly with the error", engaged, got, err)
+		}
+		got, err = decider(f).Decide(t.Context(), Call{Origin: Origin{Name: "wake"}, Member: "m1", Method: protocol.MethodRunLaunch,
+			Params: []byte(`{}`), Confirmed: true})
+		if err == nil || got.Kind != Refuse {
+			t.Errorf("engaged %v: a call with no running turn = %+v, %v; want Refuse with the error", engaged, got, err)
+		}
 	}
 }

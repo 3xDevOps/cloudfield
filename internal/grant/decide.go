@@ -74,6 +74,7 @@ type Store interface {
 	DelegateAuthority(ctx context.Context, member domain.MemberID, workspace domain.WorkspaceID) (*store.Authority, error)
 	DelegateEngaged(ctx context.Context, member domain.MemberID) (bool, error)
 	GetPause(ctx context.Context, member domain.MemberID) (*store.Pause, error)
+	GetScopePause(ctx context.Context, scope string) (*store.ScopedPause, error)
 	GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error)
 	QuestionByID(ctx context.Context, id string) (*store.Question, error)
 }
@@ -340,6 +341,13 @@ func (d *Decider) stopped(ctx context.Context, c Call) (Decision, error) {
 			return paused(pause), nil
 		}
 	}
+	server, err := d.Store.GetScopePause(ctx, store.ServerScope)
+	if err != nil {
+		return Decision{Kind: CardOnly}, fmt.Errorf("grant: read the server's Pause: %w", err)
+	}
+	if server != nil {
+		return scopePausedDecision(server), nil
+	}
 	workspaces, err := d.workspaces(ctx, c)
 	if err != nil {
 		return Decision{Kind: CardOnly}, err
@@ -368,6 +376,9 @@ func (d *Decider) stopped(ctx context.Context, c Call) (Decision, error) {
 // scopeRefusal refuses a call with no running turn while a workspace it
 // acts in, or the server, is paused; stop is false otherwise.
 func (d *Decider) scopeRefusal(ctx context.Context, c Call) (dec Decision, stop bool, err error) {
+	if dec, stop, err = d.serverRefusal(ctx); stop {
+		return dec, stop, err
+	}
 	_, workspace, workspaces, err := d.callWorkspaces(ctx, c)
 	if errors.Is(err, store.ErrNotFound) {
 		return Decision{}, false, nil
@@ -389,6 +400,19 @@ func (d *Decider) scopeRefusal(ctx context.Context, c Call) (dec Decision, stop 
 		if p := scopePaused(a); p != nil {
 			return refuse(scopePausedDecision(p).Reason), true, nil
 		}
+	}
+	return Decision{}, false, nil
+}
+
+// serverRefusal refuses a call with no running turn while the server is
+// paused, or when its Pause cannot be read; stop is false otherwise.
+func (d *Decider) serverRefusal(ctx context.Context) (Decision, bool, error) {
+	p, err := d.Store.GetScopePause(ctx, store.ServerScope)
+	if err != nil {
+		return refuse("the server's Pause could not be read: " + err.Error()), true, fmt.Errorf("grant: read the server's Pause: %w", err)
+	}
+	if p != nil {
+		return refuse(scopePausedDecision(p).Reason), true, nil
 	}
 	return Decision{}, false, nil
 }
@@ -487,6 +511,9 @@ func (d *Decider) Unattended(ctx context.Context, c Call) (Decision, error) {
 	}
 	if pause != nil {
 		return refuse(paused(pause).Reason), nil
+	}
+	if dec, stop, serr := d.serverRefusal(ctx); stop {
+		return dec, serr
 	}
 	run, workspace, workspaces, err := d.callWorkspaces(ctx, c)
 	if errors.Is(err, store.ErrNotFound) {
