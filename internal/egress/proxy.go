@@ -81,7 +81,9 @@ type Proxy struct {
 	bus       Publisher
 	forwarder *httputil.ReverseProxy
 	lookup    func(ctx context.Context, host string) (resolved, reachable []netip.Addr, err error)
-	recheck   time.Duration
+	// dial is dialChecked; tests reach an upstream on another port.
+	dial    func(ctx context.Context, network, address string) (net.Conn, error)
+	recheck time.Duration
 	// port is Port; tests listen on an ephemeral one instead.
 	port uint16
 
@@ -89,18 +91,23 @@ type Proxy struct {
 	server   *http.Server
 	addr     netip.AddrPort
 	reported map[domain.RunID]map[string]bool
-	blocked  []netip.Addr
+	// assistantReported are the hosts each member's Assistant was refused
+	// and that were logged.
+	assistantReported map[domain.MemberID]map[string]bool
+	blocked           []netip.Addr
 }
 
 func New(network Network, store Store, bus Publisher) *Proxy {
 	p := &Proxy{
-		network:  network,
-		store:    store,
-		bus:      bus,
-		lookup:   lookup,
-		recheck:  recheckInterval,
-		port:     Port,
-		reported: map[domain.RunID]map[string]bool{},
+		network:           network,
+		store:             store,
+		bus:               bus,
+		lookup:            lookup,
+		dial:              dialChecked,
+		recheck:           recheckInterval,
+		port:              Port,
+		reported:          map[domain.RunID]map[string]bool{},
+		assistantReported: map[domain.MemberID]map[string]bool{},
 	}
 	p.forwarder = &httputil.ReverseProxy{
 		Rewrite: func(*httputil.ProxyRequest) {},
@@ -283,7 +290,9 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodConnect {
-		p.tunnel(w, r.WithContext(context.WithValue(ctx, addrsKey{}, addrs)), run, host, port)
+		p.tunnel(w, r.WithContext(context.WithValue(ctx, addrsKey{}, addrs)), port, nil, func(done <-chan struct{}, end func()) {
+			p.closeWhenDenied(done, run, host, end)
+		})
 		return
 	}
 	// A forwarded request still ends when its client goes away.
@@ -348,13 +357,22 @@ func (p *Proxy) deny(w http.ResponseWriter, r *http.Request, run *domain.Run, ho
 	refuse(w, r, http.StatusForbidden, msg)
 }
 
-func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request, run *domain.Run, host, port string) {
-	upstream, err := dialChecked(r.Context(), "tcp", net.JoinHostPort(r.URL.Hostname(), port))
-	if err != nil {
-		refuse(w, r, http.StatusBadGateway, fmt.Sprintf("cloudfield: connect to %s: %v", r.URL.Host, err))
-		return
+// tunnel connects to the request's host at port, answers 200 and pipes both
+// ways. With check, the client's first bytes are read and checked before
+// the upstream is dialled, and check returns them to send on; an error from
+// it closes the tunnel. watch runs beside the pipe until done and may end
+// it.
+func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request, port string, check func(io.Reader) ([]byte, error), watch func(done <-chan struct{}, end func())) {
+	target := net.JoinHostPort(r.URL.Hostname(), port)
+	var upstream net.Conn
+	var err error
+	if check == nil {
+		if upstream, err = p.dial(r.Context(), "tcp", target); err != nil {
+			refuse(w, r, http.StatusBadGateway, fmt.Sprintf("cloudfield: connect to %s: %v", r.URL.Host, err))
+			return
+		}
+		defer func() { _ = upstream.Close() }()
 	}
-	defer func() { _ = upstream.Close() }()
 	conn, buffered, err := http.NewResponseController(w).Hijack()
 	if err != nil {
 		http.Error(w, "cloudfield: "+err.Error(), http.StatusInternalServerError)
@@ -367,13 +385,30 @@ func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request, run *domain.Run, 
 	if _, err = io.WriteString(conn, "HTTP/1.1 200 Connection established\r\n\r\n"); err != nil {
 		return
 	}
+	if check != nil {
+		if conn.SetReadDeadline(time.Now().Add(helloTimeout)) != nil {
+			return
+		}
+		first, checkErr := check(buffered.Reader)
+		if checkErr != nil || conn.SetReadDeadline(time.Time{}) != nil {
+			return
+		}
+		if upstream, err = p.dial(r.Context(), "tcp", target); err != nil {
+			slog.Warn("egress: connect a checked tunnel", "target", target, "error", err)
+			return
+		}
+		defer func() { _ = upstream.Close() }()
+		if _, err = upstream.Write(first); err != nil {
+			return
+		}
+	}
 	closeBoth := func() {
 		_ = upstream.Close()
 		_ = conn.Close()
 	}
 	done := make(chan struct{})
 	defer close(done)
-	go p.closeWhenDenied(done, run, host, closeBoth)
+	go watch(done, closeBoth)
 	go func() {
 		_, copyErr := io.Copy(upstream, buffered.Reader)
 		if copyErr == nil {
