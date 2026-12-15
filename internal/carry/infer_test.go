@@ -3,6 +3,7 @@ package carry_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -92,9 +93,15 @@ func (s *fakeSettings) BeforeSetup(_ context.Context, _ domain.MemberID, tree do
 type fakePasser struct {
 	no  bool
 	err error
+	// barrier, when set, holds each call until every call it counts came.
+	barrier *sync.WaitGroup
 }
 
 func (p *fakePasser) CouldPassCarried(context.Context, carry.InferNeed) (bool, error) {
+	if p.barrier != nil {
+		p.barrier.Done()
+		p.barrier.Wait()
+	}
 	return !p.no, p.err
 }
 
@@ -236,8 +243,8 @@ func TestNoProposalWhereYesWouldNotPass(t *testing.T) {
 	if p, err := f.in.Agreement(context.Background(), f.need(f.owner.ID, tree, "question:q1")); err == nil || p != nil {
 		t.Fatalf("pick read error: %+v err %v", p, err)
 	}
-	if n, err := f.db.CarryProposalsSince(context.Background(), f.owner.ID, f.now.Add(-day)); err != nil || n != 0 {
-		t.Fatalf("proposals written: %d err %v", n, err)
+	if open, err := f.db.OpenCarryProposal(context.Background(), f.owner.ID, "agreement:"+string(tree)); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("proposal written: %+v err %v", open, err)
 	}
 }
 
@@ -295,6 +302,46 @@ func TestAtMostTwoProposalsADay(t *testing.T) {
 	f.now = f.now.Add(day - time.Hour)
 	if p := f.agreement(t, f.need(f.owner.ID, trees[2], "question:q1")); p == nil {
 		t.Fatal("no proposal on the next day")
+	}
+}
+
+// Two decisions on two trees at once write no more proposals than a day
+// allows.
+func TestConcurrentProposalsKeepTheDayLimit(t *testing.T) {
+	f := newInferFixture(t)
+	var trees []domain.RunID
+	for range 3 {
+		tree := f.tree(t, f.owner.ID)
+		f.answers(tree, f.owner.ID, five()...)
+		trees = append(trees, tree)
+	}
+	if p := f.agreement(t, f.need(f.owner.ID, trees[0], "question:q1")); p == nil {
+		t.Fatal("first proposal not written")
+	}
+	var barrier sync.WaitGroup
+	barrier.Add(2)
+	f.passer.barrier = &barrier
+	written := make(chan *carry.Proposal, 2)
+	var wg sync.WaitGroup
+	for _, tree := range trees[1:] {
+		wg.Go(func() {
+			p, err := f.in.Agreement(context.Background(), f.need(f.owner.ID, tree, "question:q2"))
+			if err != nil {
+				t.Errorf("agreement on %s: %v", tree, err)
+			}
+			written <- p
+		})
+	}
+	wg.Wait()
+	close(written)
+	n := 0
+	for p := range written {
+		if p != nil {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d proposals written beside the day's first, want 1", n)
 	}
 }
 
@@ -560,8 +607,10 @@ func TestNothingInferredAboutOtherMembers(t *testing.T) {
 		t.Fatalf("proposal from another member's cards: %+v", p.Row)
 	}
 	for _, m := range []domain.MemberID{f.owner.ID, f.other.ID} {
-		if n, err := f.db.CarryProposalsSince(context.Background(), m, f.now.Add(-day)); err != nil || n != 0 {
-			t.Fatalf("proposals of %s: %d err %v", m, n, err)
+		for _, key := range []string{"agreement:" + string(tree), "tree:" + string(cards)} {
+			if open, err := f.db.OpenCarryProposal(context.Background(), m, key); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("proposal %s of %s: %+v err %v", key, m, open, err)
+			}
 		}
 	}
 }

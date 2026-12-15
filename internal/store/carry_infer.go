@@ -60,20 +60,54 @@ func scanCarryProposal(row interface{ Scan(...any) error }) (*CarryProposal, err
 	return &p, nil
 }
 
-// InsertCarryProposal writes p shown at version 1 and sets its id. It
-// returns ErrConflict when the member has a shown proposal for p.Key.
-func (d *DB) InsertCarryProposal(ctx context.Context, p *CarryProposal) error {
-	id, err := newID("cpr")
-	if err != nil {
-		return err
+// CarryProposalBounds are what InsertCarryProposal checks in the
+// transaction that writes: fewer than PerDay of the member's proposals
+// raised at or after DaySince, no proposal for the key answered Keep
+// asking at or after QuietSince and, with OncePerQuiet, none for the key
+// raised at or after QuietSince.
+type CarryProposalBounds struct {
+	DaySince     time.Time
+	PerDay       int
+	QuietSince   time.Time
+	OncePerQuiet bool
+}
+
+// InsertCarryProposal writes p shown at version 1, sets its id and
+// reports true, when b allows it; false writes none. It returns
+// ErrConflict when the member has a shown proposal for p.Key.
+func (d *DB) InsertCarryProposal(ctx context.Context, p *CarryProposal, b CarryProposalBounds) (bool, error) {
+	id, idErr := newID("cpr")
+	if idErr != nil {
+		return false, idErr
 	}
-	if _, err = d.db.ExecContext(ctx, `INSERT INTO carry_proposals (id, member_id, key, effect, effect_ref, beside_key, streak,
-		state, created_at, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
-		id, p.MemberID, p.Key, p.Effect, p.EffectRef, p.BesideKey, p.Streak, ProposalShown, p.CreatedAt.UnixNano()); err != nil {
-		return fmt.Errorf("store: record carry proposal: %w", mapConstraint(err, ErrNotFound))
+	wrote := false
+	err := d.inTx(ctx, func(tx *sql.Tx) error {
+		n, err := carryProposalsSince(ctx, tx, p.MemberID, b.DaySince)
+		if err != nil || n >= b.PerDay {
+			return err
+		}
+		_, err = lastKeptAsking(ctx, tx, p.MemberID, p.Key, b.QuietSince)
+		if !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		if b.OncePerQuiet {
+			if _, err = lastCarryProposal(ctx, tx, p.MemberID, p.Key, b.QuietSince); !errors.Is(err, ErrNotFound) {
+				return err
+			}
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO carry_proposals (id, member_id, key, effect, effect_ref, beside_key, streak,
+			state, created_at, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+			id, p.MemberID, p.Key, p.Effect, p.EffectRef, p.BesideKey, p.Streak, ProposalShown, p.CreatedAt.UnixNano()); err != nil {
+			return fmt.Errorf("store: record carry proposal: %w", mapConstraint(err, ErrNotFound))
+		}
+		wrote = true
+		return nil
+	})
+	if err != nil || !wrote {
+		return false, err
 	}
 	p.ID, p.State, p.Version = id, ProposalShown, 1
-	return nil
+	return true, nil
 }
 
 // OpenCarryProposal returns member's shown proposal for key, or
@@ -83,29 +117,33 @@ func (d *DB) OpenCarryProposal(ctx context.Context, member domain.MemberID, key 
 		WHERE member_id = ? AND key = ? AND state = 'shown'`, member, key))
 }
 
-// CarryProposalsSince counts member's proposals raised at or after since,
+type rowQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// carryProposalsSince counts member's proposals raised at or after since,
 // in any state.
-func (d *DB) CarryProposalsSince(ctx context.Context, member domain.MemberID, since time.Time) (int, error) {
+func carryProposalsSince(ctx context.Context, q rowQuerier, member domain.MemberID, since time.Time) (int, error) {
 	var n int
-	if err := d.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM carry_proposals WHERE member_id = ? AND created_at >= ?`,
+	if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM carry_proposals WHERE member_id = ? AND created_at >= ?`,
 		member, since.UnixNano()).Scan(&n); err != nil {
 		return 0, fmt.Errorf("store: count carry proposals: %w", err)
 	}
 	return n, nil
 }
 
-// LastKeptAsking returns member's latest proposal for key answered Keep
+// lastKeptAsking returns member's latest proposal for key answered Keep
 // asking at or after since, or ErrNotFound.
-func (d *DB) LastKeptAsking(ctx context.Context, member domain.MemberID, key string, since time.Time) (*CarryProposal, error) {
-	return scanCarryProposal(d.db.QueryRowContext(ctx, `SELECT `+carryProposalColumns+` FROM carry_proposals
+func lastKeptAsking(ctx context.Context, q rowQuerier, member domain.MemberID, key string, since time.Time) (*CarryProposal, error) {
+	return scanCarryProposal(q.QueryRowContext(ctx, `SELECT `+carryProposalColumns+` FROM carry_proposals
 		WHERE member_id = ? AND key = ? AND state = 'kept_asking' AND answered_at >= ?
 		ORDER BY answered_at DESC LIMIT 1`, member, key, since.UnixNano()))
 }
 
-// LastCarryProposal returns member's latest proposal for key raised at or
+// lastCarryProposal returns member's latest proposal for key raised at or
 // after since, in any state, or ErrNotFound.
-func (d *DB) LastCarryProposal(ctx context.Context, member domain.MemberID, key string, since time.Time) (*CarryProposal, error) {
-	return scanCarryProposal(d.db.QueryRowContext(ctx, `SELECT `+carryProposalColumns+` FROM carry_proposals
+func lastCarryProposal(ctx context.Context, q rowQuerier, member domain.MemberID, key string, since time.Time) (*CarryProposal, error) {
+	return scanCarryProposal(q.QueryRowContext(ctx, `SELECT `+carryProposalColumns+` FROM carry_proposals
 		WHERE member_id = ? AND key = ? AND created_at >= ?
 		ORDER BY created_at DESC LIMIT 1`, member, key, since.UnixNano()))
 }

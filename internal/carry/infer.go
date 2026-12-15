@@ -121,10 +121,7 @@ type CarriedPasser interface {
 // ProposalStore holds proposals and the trees members carry.
 type ProposalStore interface {
 	CarriedTreeOf(ctx context.Context, member domain.MemberID, run domain.RunID) (*store.CarriedTree, error)
-	InsertCarryProposal(ctx context.Context, p *store.CarryProposal) error
-	CarryProposalsSince(ctx context.Context, member domain.MemberID, since time.Time) (int, error)
-	LastKeptAsking(ctx context.Context, member domain.MemberID, key string, since time.Time) (*store.CarryProposal, error)
-	LastCarryProposal(ctx context.Context, member domain.MemberID, key string, since time.Time) (*store.CarryProposal, error)
+	InsertCarryProposal(ctx context.Context, p *store.CarryProposal, b store.CarryProposalBounds) (bool, error)
 }
 
 // Inference raises proposals from a member's own typed records.
@@ -181,19 +178,12 @@ func (in *Inference) Agreement(ctx context.Context, need InferNeed) (*Proposal, 
 	if err != nil || overrules > 0 {
 		return nil, err
 	}
-	key := "agreement:" + string(need.Tree)
-	if kept, err := in.keptAsking(ctx, need.Member, key, now); err != nil || kept {
-		return nil, err
-	}
-	if full, err := in.dayFull(ctx, need.Member, now); err != nil || full {
-		return nil, err
-	}
 	if pass, err := in.passer.CouldPassCarried(ctx, need); err != nil || !pass {
 		return nil, err
 	}
-	row := &store.CarryProposal{MemberID: need.Member, Key: key, Effect: store.CarryEffectCarryTree,
+	row := &store.CarryProposal{MemberID: need.Member, Key: "agreement:" + string(need.Tree), Effect: store.CarryEffectCarryTree,
 		EffectRef: string(need.Tree), BesideKey: need.Key, Streak: n, CreatedAt: now}
-	return in.write(ctx, row, fmt.Sprintf(SentenceAgreement, n, need.Title))
+	return in.write(ctx, row, bounds(now, false), fmt.Sprintf(SentenceAgreement, n, need.Title))
 }
 
 // Approvals writes a proposal beside next, the member's new card, when
@@ -226,23 +216,14 @@ func (in *Inference) Approvals(ctx context.Context, next Card) (*Proposal, error
 	if err != nil || n < streakLength {
 		return nil, err
 	}
-	now := in.now()
-	if _, err = in.st.LastCarryProposal(ctx, next.Member, key, now.Add(-proposalQuiet)); !errors.Is(err, store.ErrNotFound) {
-		return nil, err
-	}
-	if kept, err := in.keptAsking(ctx, next.Member, key, now); err != nil || kept {
-		return nil, err
-	}
-	if full, err := in.dayFull(ctx, next.Member, now); err != nil || full {
-		return nil, err
-	}
 	sentence := fmt.Sprintf(SentenceApprovalTree, n)
 	if effect == store.CarryEffectRuleOff {
 		sentence = fmt.Sprintf(SentenceApprovalRule, n, next.RuleWords)
 	}
+	now := in.now()
 	row := &store.CarryProposal{MemberID: next.Member, Key: key, Effect: effect, EffectRef: ref, BesideKey: next.ID,
 		Streak: n, CreatedAt: now}
-	return in.write(ctx, row, sentence)
+	return in.write(ctx, row, bounds(now, true), sentence)
 }
 
 // BringNext reports whether the need needKey is the one item an overrule
@@ -319,24 +300,22 @@ func (in *Inference) askFirstOrBeforeSetup(ctx context.Context, member domain.Me
 	return t.State == store.CarriedAskFirst, nil
 }
 
-func (in *Inference) keptAsking(ctx context.Context, member domain.MemberID, key string, now time.Time) (bool, error) {
-	_, err := in.st.LastKeptAsking(ctx, member, key, now.Add(-proposalQuiet))
-	if errors.Is(err, store.ErrNotFound) {
-		return false, nil
-	}
-	return err == nil, err
+// bounds are the limits a proposal raised at now is written within: the
+// day's proposals, Keep asking on its key and, with oncePerQuiet, any
+// proposal on its key within proposalQuiet.
+func bounds(now time.Time, oncePerQuiet bool) store.CarryProposalBounds {
+	return store.CarryProposalBounds{DaySince: now.Add(-24 * time.Hour), PerDay: proposalsPerDay,
+		QuietSince: now.Add(-proposalQuiet), OncePerQuiet: oncePerQuiet}
 }
 
-func (in *Inference) dayFull(ctx context.Context, member domain.MemberID, now time.Time) (bool, error) {
-	n, err := in.st.CarryProposalsSince(ctx, member, now.Add(-24*time.Hour))
-	return n >= proposalsPerDay, err
-}
-
-// write inserts row; a shown proposal for its key already open writes none.
-func (in *Inference) write(ctx context.Context, row *store.CarryProposal, sentence string) (*Proposal, error) {
-	if err := in.st.InsertCarryProposal(ctx, row); errors.Is(err, store.ErrConflict) {
+// write inserts row within b; a shown proposal for its key already open
+// writes none.
+func (in *Inference) write(ctx context.Context, row *store.CarryProposal, b store.CarryProposalBounds, sentence string) (*Proposal, error) {
+	wrote, err := in.st.InsertCarryProposal(ctx, row, b)
+	if errors.Is(err, store.ErrConflict) || err == nil && !wrote {
 		return nil, nil
-	} else if err != nil {
+	}
+	if err != nil {
 		return nil, err
 	}
 	return &Proposal{Row: row, Sentence: sentence}, nil

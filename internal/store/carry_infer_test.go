@@ -16,10 +16,11 @@ func TestCarryProposals(t *testing.T) {
 	at := time.Unix(1_800_000_000, 0)
 	day := 24 * time.Hour
 
+	unbounded := CarryProposalBounds{DaySince: at.Add(100 * day), PerDay: 1, QuietSince: at.Add(100 * day)}
 	insert := func(t *testing.T, p CarryProposal) *CarryProposal {
 		t.Helper()
-		if err := db.InsertCarryProposal(ctx, &p); err != nil {
-			t.Fatalf("insert %s: %v", p.Key, err)
+		if wrote, err := db.InsertCarryProposal(ctx, &p, unbounded); err != nil || !wrote {
+			t.Fatalf("insert %s: %v %v", p.Key, wrote, err)
 		}
 		return &p
 	}
@@ -33,7 +34,7 @@ func TestCarryProposals(t *testing.T) {
 	t.Run("one open proposal a key", func(t *testing.T) {
 		dup := CarryProposal{MemberID: owner.ID, Key: "agreement:run-a", Effect: CarryEffectCarryTree, EffectRef: "run-a",
 			BesideKey: "question:q2", Streak: 6, CreatedAt: at}
-		if err := db.InsertCarryProposal(ctx, &dup); !errors.Is(err, ErrConflict) {
+		if _, err := db.InsertCarryProposal(ctx, &dup, unbounded); !errors.Is(err, ErrConflict) {
 			t.Fatalf("second open proposal: %v", err)
 		}
 		insert(t, CarryProposal{MemberID: other.ID, Key: "agreement:run-a", Effect: CarryEffectCarryTree, EffectRef: "run-a",
@@ -79,23 +80,23 @@ func TestCarryProposals(t *testing.T) {
 
 	t.Run("kept asking and the last proposal within 30 days", func(t *testing.T) {
 		since := at.Add(-30 * day)
-		kept, err := db.LastKeptAsking(ctx, owner.ID, "agreement:run-a", since)
+		kept, err := lastKeptAsking(ctx, db.db, owner.ID, "agreement:run-a", since)
 		if err != nil || kept.ID != p.ID {
 			t.Fatalf("kept asking: %+v err %v", kept, err)
 		}
-		if _, err = db.LastKeptAsking(ctx, owner.ID, "agreement:run-a", at.Add(2*time.Hour)); !errors.Is(err, ErrNotFound) {
+		if _, err = lastKeptAsking(ctx, db.db, owner.ID, "agreement:run-a", at.Add(2*time.Hour)); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("kept asking before the window: %v", err)
 		}
-		if _, err = db.LastKeptAsking(ctx, other.ID, "agreement:run-a", since); !errors.Is(err, ErrNotFound) {
+		if _, err = lastKeptAsking(ctx, db.db, other.ID, "agreement:run-a", since); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("another member's kept asking: %v", err)
 		}
 		late := insert(t, CarryProposal{MemberID: owner.ID, Key: "rule:rul-1", Effect: CarryEffectRuleOff, EffectRef: "rul-1",
 			BesideKey: "card-1", Streak: 5, CreatedAt: at.Add(3 * day)})
-		last, err := db.LastCarryProposal(ctx, owner.ID, "rule:rul-1", since)
+		last, err := lastCarryProposal(ctx, db.db, owner.ID, "rule:rul-1", since)
 		if err != nil || last.ID != late.ID || last.Effect != CarryEffectRuleOff {
 			t.Fatalf("last: %+v err %v", last, err)
 		}
-		if _, err = db.LastCarryProposal(ctx, owner.ID, "rule:rul-1", at.Add(4*day)); !errors.Is(err, ErrNotFound) {
+		if _, err = lastCarryProposal(ctx, db.db, owner.ID, "rule:rul-1", at.Add(4*day)); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("last before the window: %v", err)
 		}
 	})
@@ -107,11 +108,11 @@ func TestCarryProposals(t *testing.T) {
 			Version: 1, At: at.Add(3*day + 2*time.Hour)}); err != nil {
 			t.Fatal(err)
 		}
-		n, err := db.CarryProposalsSince(ctx, owner.ID, at.Add(3*day))
+		n, err := carryProposalsSince(ctx, db.db, owner.ID, at.Add(3*day))
 		if err != nil || n != 2 {
 			t.Fatalf("proposals in the day: %d err %v", n, err)
 		}
-		n, err = db.CarryProposalsSince(ctx, other.ID, at.Add(-day))
+		n, err = carryProposalsSince(ctx, db.db, other.ID, at.Add(-day))
 		if err != nil || n != 1 {
 			t.Fatalf("other member's proposals: %d err %v", n, err)
 		}
