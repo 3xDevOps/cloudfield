@@ -133,13 +133,14 @@ test('a tap on Insert a template beside a Standard session composer opens templa
   await box.fill('tidy the importer')
   await record(page.locator('body'))
 
-  // Near its right edge, beside the dictation controls, as well as its centre.
+  // Near its right edge, next to the dictation controls.
   const template = page.getByRole('button', { name: 'Insert a template' })
   const area = (await template.boundingBox())!
   await template.tap({ position: { x: area.width - 5, y: area.height / 2 } })
   await expect(page.getByRole('dialog', { name: 'Insert a template' })).toBeVisible()
   await expect(page.locator('[data-slot="dictation-meter"]').first()).toBeAttached()
-  await expect(page.getByRole('button', { name: 'Dictate', pressed: true })).toBeAttached()
+  // The open dialog hides the page from the accessibility tree, so the mic is found by its attributes.
+  await expect(page.locator('[data-dictation] button[aria-label="Dictate"][aria-pressed="true"]')).toBeAttached()
 })
 
 test('a tap on Remove image beside New session dictation removes the image and the recording goes on', async ({ page, aether }) => {
