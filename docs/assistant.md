@@ -244,6 +244,31 @@ warning shown under the button. Either answer is stored with your settings;
 a member who already set auto-approval, from Settings or the CLI, or answered
 the suggestion to turn it on, is not asked.
 
+On a server with the option `assistant-carry-answers` on
+([install.md](install.md#server-options)), the panel shows **How I work** in
+place of that question, the first time you open it after sign-in: how much the
+Assistant does without asking, and what it always asks you first. Closing it or
+**Use defaults for now** keeps **Carry it end to end**, or the most your team
+allows where it caps that everywhere; it shows once more on your next visit. An
+open with a card waiting, or from a notification, leaves it for the next. A
+member who used the Assistant before gets a card instead, **Review how I work**
+or **Keep current settings**, and nothing changes until they save. Only you save
+these answers, in the Cloudfield app on a signed-in device. A level above your
+team's limit in every workspace stays a choice, tagged with the most any
+workspace allows. It is saved, and in each workspace the Assistant works at
+that workspace's limit.
+
+**Settings > Assistant > How I work** shows your level, each workspace where a
+cap, a Pause or a revoked grant changes it, what the Assistant asks you first
+about, and every change with its words. **Change** sets the level, and
+**Review all answers** opens the setup questions again. With the Assistant off,
+what you save there applies once you turn it on. The setup questions and an
+**Ordinary sessions** row in Settings say which of your agents start sessions as ordinary sessions, with your GitHub
+login, rather than carried sessions, and why. They check your launch-default
+agent and then each agent you have a login for, five agents at most, and only
+the agent and its login; a reason that comes from a repository, such as Git
+LFS, shows when a session starts there.
+
 ### Same account as your sessions
 
 Once the first start has recorded the assistant's account, the panel's empty
@@ -851,6 +876,9 @@ These cards never offer a rule, and a rule never passes them:
 - Everything auto-approval does not cover: template launches, merges,
   closes, handoffs, memory notes and pins, forgetting a preference, saving
   launch choices, and answering a session's question.
+- With the server option `assistant-memory` on, a card one of your own
+  [rules](assistant-memory.md#rules-on-approval-cards) raised: it asks even
+  where an approval rule covers it.
 
 Only you create rules, by clicking **Always approve** on a card in the
 Cloudfield app. The assistant, its tool socket and connectors cannot create,
@@ -899,16 +927,16 @@ This release grants two capabilities. Any other name is refused with
 cfd grant show [--workspace <name>]
 cfd grant set --workspace <name> --allow observe,answer.questions [--expires 72h]
 cfd grant revoke --workspace <name>
-cfd grant ceiling [--workspace <name>] [--set <capability>,...]
-cfd grant pause
-cfd grant resume
+cfd grant ceiling [--workspace <name>] [--set <capability>,... | --level <level>]
+cfd grant pause [--workspace <name> | --server]
+cfd grant resume [--workspace <name> | --server]
 ```
 
 ```text
 workspace  ws-1a2b3c4d5e
 grant      v2 answer.questions, observe, expires 2026-12-08 09:00:00
 ceiling    v0 (default) act.close, act.launch, act.message, act.pr_create, act.steer, answer.permissions, answer.questions, observe
-pause      off
+my pause   off
 ```
 
 A grant does not reach a session handed to you until you run `cfd adopt
@@ -931,6 +959,34 @@ it asked for waits on a 24-hour card or is refused, grant or not, and
 approval rules and auto-approval never pass it. While paused, a card a rule or auto-approval
 would pass asks you. Every grant, ceiling, Pause and resume change is a
 security entry in the audit log, naming who made it and how.
+
+Your level says what your assistant does without asking: `ask_everything`,
+`answer_routine`, `keep_moving` or `carry`. It is one setting for all your
+workspaces, saved with the `assistant.level.set` method; Cloudfield writes it
+as a grant in each workspace you reach. A workspace where you revoked the
+grant stays revoked. `cfd grant show` prints the level and the one that holds
+in that workspace:
+
+```text
+level      carry (v3, settings 2026-12-20) effective answer_routine (capped)
+```
+
+A workspace admin can cap every assistant in the workspace at a level
+(`cfd grant ceiling --workspace <name> --level answer_routine`) or pause them
+all (`cfd grant pause --workspace <name>`); the server's super admin can pause
+every assistant (`cfd grant pause --server`). `cfd grant resume` with the same
+flag lifts it. While paused, nothing is done alone there and every question
+comes to its person. `cfd grant show` prints a `paused` line for each Pause
+that holds in the workspace, its own and the server's, with who set it and
+when; `my pause` is your own. Raising a cap, to a higher level or by
+capabilities that allow more, or resuming needs the Cloudfield app or CLI on
+a signed-in device, otherwise the server refuses it with `lifting a limit on
+Assistants needs the Cloudfield app or CLI on a signed-in device`. The
+methods are `assistant.level.get`, `assistant.level.set` (`level`,
+`base_version`: the version you read, 0 when none was saved; a level saved
+since is refused as a conflict that carries it), `delegate.scope.pause` and
+`delegate.scope.resume` (`workspace_id`, or `server: true`);
+`ceiling.set` takes `level` or `capabilities`.
 
 With an `answer.questions` grant, the assistant answers a question your own
 session asked, picking one of its options, without a card, in a turn that is
@@ -1143,6 +1199,12 @@ assistant to remember, such as "remember that I prefer table output". Only
 you can read, change or forget your preferences; teammates, admins, your sessions
 and connected apps such as ChatGPT cannot reach them.
 
+With the server option `assistant-memory` on, your preferences become judged
+rules in **Settings → Rules**, the assistant cannot save one itself, and
+**Settings → Memory** shows its memory instead of this list
+([Assistant memory and rules](assistant-memory.md)). The rest of this
+section describes the option off.
+
 - **Save one:** say "remember", "from now on" or "always". The assistant
   saves your own words from that message without a card, and the transcript
   shows **Saved** or **Updated** with the text. In a conversation that read
@@ -1195,9 +1257,13 @@ and connected apps such as ChatGPT cannot reach them.
   **Settings → Memory** has both as **Export…** and **Import…**; an
   imported preference reads **Imported**.
 
-The assistant never saves anything you did not ask it to, never imports your
-agent's own memory files or past conversations, and never stores pull
-request, CI or session state. What forgetting does not remove is listed in
+With `assistant-memory` off, the assistant never saves anything you did not
+ask it to, never imports your agent's own memory files or past conversations,
+and never stores pull request, CI or session state. With it on, the assistant
+also writes memory entries without being asked; each waits, unused, until you
+keep it. [What the Assistant writes](assistant-memory.md#what-the-assistant-writes)
+says what keeps pull request, CI and session state out of an entry.
+What forgetting does not remove is listed in
 [Privacy](privacy.md#assistant-preferences).
 
 ## Limits

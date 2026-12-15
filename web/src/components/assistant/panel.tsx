@@ -1,14 +1,15 @@
-import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
 import { MessageSquarePlus, X } from '@/components/icons'
 import { AssistantAccountCheck } from '@/components/assistant/account-check'
 import { ActionHistory } from '@/components/assistant/action-history'
 import { assistantTriggerID, useAssistantAllowed, useAssistantAvailable } from '@/components/assistant/button'
-import { AssistantRequestCard, cardsHeading, ConfirmationCard, QueuedPrompt } from '@/components/assistant/cards'
+import { AssistantRequestCard, cardsHeading, ConfirmationCard, NewConversation, QueuedPrompt } from '@/components/assistant/cards'
 import { AssistantComposer } from '@/components/assistant/composer'
 import { TemporaryChatToggle } from '@/components/assistant/temporary'
 import { AssistantFailed, AssistantSetup, EmptyConversation } from '@/components/assistant/states'
 import { ApprovalChoice, AutoApproveConfirm } from '@/components/assistant/approval-choice'
+import { SetupSlot, useSetupClaims } from '@/components/assistant/setup/setup-slot'
 import { AssistantSheet, AutoApproveSuggestion } from '@/components/assistant/suggestion'
 import { assistantRows, Transcript, unsent } from '@/components/assistant/transcript'
 import { Confirm } from '@/components/confirm'
@@ -22,6 +23,7 @@ import { StateLine } from '@/components/ui/status-dot'
 import type { Tone } from '@/components/ui/status-dot'
 import { api } from '@/lib/api'
 import { transcriptFacts } from '@/lib/assistant-actions'
+import { carryAnswersFeature } from '@/lib/assistant-setup'
 import type { AssistantActionRecord, AssistantConfirmation, AssistantState } from '@/lib/assistant-types'
 import { minReadableWidth, uncoveredWidth, useIsMobile } from '@/lib/breakpoints'
 import { useDrag } from '@/lib/hooks'
@@ -151,6 +153,9 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
   const waitingPrompts = useStore((s) => unsent(s.assistantStatus?.queue ?? [], undefined).length > 0)
   const hasRows = useMemo(() => (session ? assistantRows(session).length > 0 : false), [session]) || waitingPrompts
   const waiting = confirmations.length > 0 || (session?.pending.length ?? 0) > 0
+  const setupClaims = useSetupClaims(waiting)
+  // With carried answers on, the setup takes the approval question's place.
+  const unasked = useStore((s) => s.assistantStatus?.approval_chosen === false && !s.info?.features?.includes(carryAnswersFeature))
 
   if (!status) {
     return error ? (
@@ -210,9 +215,9 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
       )}
       {!session ? (
         <p role="status" className="p-4 text-ui-sm text-muted">Connecting…</p>
-      ) : hasRows ? (
+      ) : setupClaims ? null : hasRows ? (
         <Transcript session={session} />
-      ) : waiting || status.approval_chosen === false ? (
+      ) : waiting || unasked ? (
         <div className="flex-1" />
       ) : (
         <>
@@ -228,8 +233,9 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
         <p role="status" className="shrink-0 px-3 pb-1 text-ui-sm text-muted">{connection}</p>
       )}
       <ApprovalChoice />
+      <SetupSlot hold={waiting} />
       <AutoApproveConfirm />
-      {status.approval_chosen !== false && <AutoApproveSuggestion busy={running || confirmations.length > 0 || (session?.pending.length ?? 0) > 0} hasRows={hasRows} />}
+      {!unasked && !setupClaims && <AutoApproveSuggestion busy={running || confirmations.length > 0 || (session?.pending.length ?? 0) > 0} hasRows={hasRows} />}
       {!failed && (
         <AssistantComposer
           textarea={textarea}
@@ -250,6 +256,7 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
 function Content({ textarea, onClose }: { textarea: React.RefObject<HTMLTextAreaElement | null>; onClose: () => void }) {
   const { status, session, waiting } = useAssistantState()
   const [confirming, setConfirming] = useState(false)
+  const startFresh = useCallback(() => setConfirming(true), [])
   const agent = status?.agents.find((item) => item.name === status.agent)?.display_name ?? status?.agent
   const announcement = useAnnouncement(agent || 'The assistant')
   const ready = status !== null && status.state !== 'setup'
@@ -273,7 +280,7 @@ function Content({ textarea, onClose }: { textarea: React.RefObject<HTMLTextArea
             {ready && <ActionHistory session={session} />}
             {ready && status.temporary !== undefined && <TemporaryChatToggle temporary={status.temporary} />}
             {ready && (
-              <Button variant="ghost" size="icon-sm" label="New conversation" onClick={() => setConfirming(true)}>
+              <Button variant="ghost" size="icon-sm" label="New conversation" onClick={startFresh}>
                 <MessageSquarePlus />
               </Button>
             )}
@@ -283,7 +290,9 @@ function Content({ textarea, onClose }: { textarea: React.RefObject<HTMLTextArea
           </>
         }
       />
-      <Body textarea={textarea} />
+      <NewConversation.Provider value={ready ? startFresh : null}>
+        <Body textarea={textarea} />
+      </NewConversation.Provider>
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">{announcement}</span>
       {confirming && (
         <Confirm

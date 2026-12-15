@@ -9,6 +9,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func TestWhileLiftedRunsOnlyWhileLiftedAndHoldsTheUndo(t *testing.T) {
@@ -78,7 +79,13 @@ func TestWithdrawMergesLeavesTheKeptAndOtherPullRequests(t *testing.T) {
 		}
 		return id
 	}
-	keep, gone, other := raise(7), raise(7), raise(8)
+	keep, other := raise(7), raise(8)
+	second := &store.CarryRequest{RunID: r.ID, WorkspaceID: f.ws.ID, Kind: string(carry.RequestMerge), Repository: "acme/app", PRNumber: 7,
+		Base: "main", CreatedAt: f.now}
+	if err := f.db.CreateCarryRequest(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	gone := second.ID
 	if err := f.svc.WithdrawMerges(ctx, r.ID, "acme/app", 7, keep, carry.MergesMerged); err != nil {
 		t.Fatal(err)
 	}
@@ -91,6 +98,39 @@ func TestWithdrawMergesLeavesTheKeptAndOtherPullRequests(t *testing.T) {
 		if _, ok := shown[id]; ok != (want == carry.RequestWaiting) {
 			t.Fatalf("request %s shown %v in state %s", id, ok, want)
 		}
+	}
+}
+
+// TestMergeRequestReplacesTheWaitingOne: a new merge request for a pull
+// request withdraws the waiting one as replaced and shows in its place,
+// and is raised even when hiding the older one fails.
+func TestMergeRequestReplacesTheWaitingOne(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	r := f.confined(t, f.owner.ID)
+	m := carry.Request{PRNumber: 7, Repository: "acme/app", Base: "main"}
+	first, err := f.svc.RequestMerge(ctx, *r, f.ws.ID, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Base = "dev"
+	f.sessions.HideErr = errors.New("the event bus is closed")
+	next, err := f.svc.RequestMerge(ctx, *r, f.ws.ID, m)
+	if err != nil {
+		t.Fatalf("a merge request whose older one could not be hidden = %v; want it raised", err)
+	}
+	if got, gerr := f.svc.Get(ctx, first); gerr != nil || got.State != carry.RequestWithdrawn || got.Result != carry.MergesReplaced {
+		t.Fatalf("first request = %+v, %v; want withdrawn as replaced", got, gerr)
+	}
+	if waiting, werr := f.svc.Waiting(ctx, r.ID); werr != nil || len(waiting) != 1 || waiting[0].ID != next {
+		t.Fatalf("waiting = %+v, %v; want only %s", waiting, werr, next)
+	}
+	shown := f.sessions.Shown()
+	if _, ok := shown[first]; ok {
+		t.Fatalf("replaced request %s still shown", first)
+	}
+	if _, ok := shown[next]; !ok {
+		t.Fatalf("new request %s not shown", next)
 	}
 }
 

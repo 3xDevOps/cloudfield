@@ -24,6 +24,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/secretstore"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/serverunit"
@@ -104,6 +105,16 @@ type Config struct {
 	TailnetAddr string
 	// StagingGitUnconfined is reported by server.info: git-view is off.
 	StagingGitUnconfined bool
+	// AssistantMemory is -assistant-memory, announced as
+	// protocol.FeatureAssistantMemory.
+	AssistantMemory bool
+	// RewriteMemoryFiles re-renders the member's instruction files from
+	// memory. A Forget or Drop calls it after the purge commits, before it
+	// answers.
+	RewriteMemoryFiles func(ctx context.Context, member domain.MemberID) error
+	// RecordScreens appends screen items to the member's Assistant
+	// conversation, replacing the chips of the rule requests they name.
+	RecordScreens func(ctx context.Context, member domain.MemberID, screens []protocol.Screen) error
 
 	// MergedDir receives the home of each member a merge absorbs, in
 	// <MergedDir>/<merge id>/home (<data>/merged). Empty leaves homes in
@@ -117,6 +128,12 @@ type Config struct {
 	// member who is no admin, and a connector authorized by signing in
 	// with it act as that member. False refuses both.
 	EdgeReviewer bool
+	// CarryAnswers is the assistant-carry-answers option: off, the setup
+	// methods are refused and server.info does not list the feature.
+	CarryAnswers bool
+	// Setup is what the setup methods read and write beside their own
+	// record; nil refuses them.
+	Setup SetupWiring
 	// Name is the server's host name, as its edge refusals name it.
 	Name string
 
@@ -179,9 +196,7 @@ type Server struct {
 	cfg            Config
 	// homeLockLookups holds each member's *ctxlock.Mutex for home.locks.
 	homeLockLookups sync.Map
-	// carryAsks holds a *ctxlock.Mutex per carried run and pull request for
-	// its merge requests.
-	carryAsks sync.Map
+	carryAsks       carryAskLocks
 	// revisions holds the checkout reads Needs you shares.
 	revisions revisionReads
 	// landedRefreshed holds, under landedMu, when a close check last

@@ -55,6 +55,10 @@ type CarryStore interface {
 	// ReplaceCarryRequest withdraws waiting request old as replaced and
 	// creates r in its place in one transaction.
 	ReplaceCarryRequest(ctx context.Context, old string, r *CarryRequest, at time.Time) error
+	// ReplaceCarryMerges withdraws, as result, the waiting merge requests
+	// of r's run for r's pull request and creates r, in one transaction;
+	// it returns the withdrawn requests.
+	ReplaceCarryMerges(ctx context.Context, r *CarryRequest, result string, at time.Time) ([]CarryRequest, error)
 	DecideCarryRequest(ctx context.Context, id, state string, by domain.MemberID, device string, at time.Time) error
 	FinishCarryRequest(ctx context.Context, id, from, to, result string) error
 	AllowedCarryRewrite(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, repository, ref, old, new string, notBefore time.Time) (string, error)
@@ -430,6 +434,37 @@ func (d *DB) ReplaceCarryRequest(ctx context.Context, old string, r *CarryReques
 		}
 		return insertCarryRequest(ctx, tx, r)
 	})
+}
+
+func (d *DB) ReplaceCarryMerges(ctx context.Context, r *CarryRequest, result string, at time.Time) ([]CarryRequest, error) {
+	var gone []CarryRequest
+	err := d.inTx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `UPDATE carry_requests SET state = 'withdrawn', result = ?, decided_at = ?
+			WHERE run_id = ? AND kind = 'merge' AND state = 'waiting' AND repository = ? AND pr_number = ?
+			RETURNING `+carryRequestColumns, result, at.UnixNano(), r.RunID, r.Repository, r.PRNumber)
+		if err != nil {
+			return fmt.Errorf("store: withdraw carry merge requests: %w", err)
+		}
+		defer rows.Close() //nolint:errcheck // closed again after the scan
+		for rows.Next() {
+			w, serr := scanCarryRequest(rows)
+			if serr != nil {
+				return fmt.Errorf("store: withdraw carry merge requests: %w", serr)
+			}
+			gone = append(gone, *w)
+		}
+		if err = rows.Err(); err != nil {
+			return fmt.Errorf("store: withdraw carry merge requests: %w", err)
+		}
+		if err = rows.Close(); err != nil {
+			return fmt.Errorf("store: withdraw carry merge requests: %w", err)
+		}
+		return insertCarryRequest(ctx, tx, r)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gone, nil
 }
 
 func insertCarryRequest(ctx context.Context, db interface {

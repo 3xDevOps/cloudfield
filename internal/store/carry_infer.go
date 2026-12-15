@@ -117,10 +117,6 @@ func (d *DB) OpenCarryProposal(ctx context.Context, member domain.MemberID, key 
 		WHERE member_id = ? AND key = ? AND state = 'shown'`, member, key))
 }
 
-type rowQuerier interface {
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-}
-
 // carryProposalsSince counts member's proposals raised at or after since,
 // in any state.
 func carryProposalsSince(ctx context.Context, q rowQuerier, member domain.MemberID, since time.Time) (int, error) {

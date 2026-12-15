@@ -561,6 +561,26 @@ var noReplay = map[string]bool{
 	protocol.MethodPreferenceAdd:    true,
 	protocol.MethodPreferenceUpdate: true,
 	protocol.MethodPreferenceDelete: true,
+	// A replay after a write that landed is refused as a conflict, or
+	// undoes a Pause or resume made since.
+	protocol.MethodAssistantLevelSet:   true,
+	protocol.MethodCeilingSet:          true,
+	protocol.MethodDelegateScopePause:  true,
+	protocol.MethodDelegateScopeResume: true,
+
+	protocol.MethodAssistantMemoryEdit:           true,
+	protocol.MethodAssistantMemoryForget:         true,
+	protocol.MethodAssistantMemoryShare:          true,
+	protocol.MethodAssistantMemoryQuarantineKeep: true,
+	protocol.MethodAssistantMemoryQuarantineDrop: true,
+	protocol.MethodAssistantMemoryUndo:           true,
+	protocol.MethodAssistantMemoryReview:         true,
+	protocol.MethodMemberRulesAdd:                true,
+	protocol.MethodMemberRulesEdit:               true,
+	protocol.MethodMemberRulesSetState:           true,
+	protocol.MethodMemberRulesUndo:               true,
+	protocol.MethodMemberRulesLiftHold:           true,
+	protocol.MethodMemberRulesRemove:             true,
 	// A replay after a write that landed answers that the preview changed.
 	protocol.MethodMemberImport: true,
 	// A replayed sign-ins import answers that the plan changed after it
@@ -633,6 +653,7 @@ var noReplay = map[string]bool{
 	protocol.MethodAssistantRuleRevoke:  true,
 	protocol.MethodAssistantCarrySet:    true,
 	protocol.MethodAssistantCarryAdopt:  true,
+	protocol.MethodAssistantSetupSave:   true,
 
 	protocol.MethodPushUnsubscribe:   true,
 	protocol.MethodPushTest:          true,

@@ -7,10 +7,12 @@ import { PageBody } from '@/components/ui/page-body'
 import { ViewHeader } from '@/components/view-header'
 import { api, type Api, connectionRequest } from '@/lib/api'
 import type { AssistantSettings } from '@/lib/assistant-types'
+import { carryAnswersFeature } from '@/lib/assistant-setup'
 import { useIsMobile } from '@/lib/breakpoints'
 import { prefersReducedMotion } from '@/lib/hooks'
 import { useKeybindings } from '@/lib/keybindings'
 import { surfaces } from '@/lib/surfaces'
+import { cn } from '@/lib/utils'
 import { registerRoute, type RouteProps } from '@/routes/registry'
 import { AgentsSection } from '@/routes/settings/agents'
 import { AssistantSection } from '@/routes/settings/assistant'
@@ -19,6 +21,7 @@ import { ChildRunsSection } from '@/routes/settings/children'
 import { ConnectorsSection } from '@/routes/settings/connectors'
 import { GeneralSections } from '@/routes/settings/general'
 import { GitHubSection } from '@/routes/settings/github'
+import { HowIWorkSection } from '@/routes/settings/how-i-work'
 import { LaunchDefaultsSection } from '@/routes/settings/launch'
 import { LinearSection } from '@/routes/settings/linear'
 import { SettingsNav } from '@/routes/settings/nav'
@@ -27,12 +30,13 @@ import { MemorySection } from '@/routes/settings/memory'
 import { NotificationSections } from '@/routes/settings/notifications'
 import { type CategoryID, categoryOf, entries, type Gates, search as searchSettings, visibleCategories, visibleEntries } from '@/routes/settings/registry'
 import { RemoteAccessSection } from '@/routes/settings/remote-access'
+import { RulesSection } from '@/routes/settings/rules'
 import { ServerSection } from '@/routes/settings/server'
 import { ThisComputerSections } from '@/routes/settings/this-computer'
 import { UsageSection } from '@/routes/settings/usage'
 import { WatchesSection } from '@/routes/settings/watches'
 import { useStore } from '@/store'
-import { useCapability, useIsAdmin, useIsSuperAdmin } from '@/store/hooks'
+import { useAssistantMemory, useAssistantRules, useCapability, useIsAdmin, useIsSuperAdmin } from '@/store/hooks'
 
 const connectionEntries = entries.filter((e) => e.id === 'assistant-connections' || e.id === 'saved-connection-signins')
 
@@ -102,8 +106,10 @@ const bodies: Record<CategoryID, (client: Api, access: ReturnType<typeof useConn
   notifications: (client) => <NotificationSections client={client} />,
   watches: (client) => <WatchesSection client={client} />,
   memory: (client) => <MemorySection client={client} />,
+  rules: (client) => <RulesSection client={client} />,
   assistant: (client, access) => <>
     <AssistantSection key={access.identity} client={client} onSettings={access.update} />
+    <HowIWorkSection />
     {access.mode === 'removal' && <AssistantConnections client={client} request={connectionRequest} enabled={false} participating={false} removalOnly onEmpty={access.removed} />}
   </>,
   children: (client) => <ChildRunsSection client={client} />,
@@ -134,16 +140,20 @@ export function SettingsRoute({ params, client = api }: RouteProps & { client?: 
   const workspace = useStore((s) => s.activeWorkspace !== '')
   const autoUpdate = useStore((s) => s.serverUpdate?.auto_update !== undefined)
   const branchPrefix = useStore((s) => s.workspaces[s.activeWorkspace]?.branch_prefix !== undefined)
+  const carryAnswers = useStore((s) => !!s.info?.features?.includes(carryAnswersFeature))
+  const memory = useAssistantMemory()
   const navigate = useStore((s) => s.navigate)
   const hydrated = useStore((s) => s.hydrated)
+  const rules = useAssistantRules()
   const onboarding = surfaces(cap).some((surface) => surface.name === 'onboarding')
   const target = params.section
   const access = useConnectionSettings(client, hydrated && assistant && member && cap.hasMethod('assistant.settings') && cap.hasMethod('connection.catalog'), target)
   const connections = access.mode
-  const shown = useMemo(() => visibleEntries({ cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate, branchPrefix, connections }), [cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate, branchPrefix, connections])
+  const shown = useMemo(() => visibleEntries({ cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate, branchPrefix, connections, memory, rules, carryAnswers }), [cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate, branchPrefix, connections, memory, rules, carryAnswers])
   const visible = visibleCategories(shown)
   const linked = target ? categoryOf(target, shown) : undefined
   const current = linked ?? (phone ? undefined : visible[0])
+  const ruleOpen = current?.id === 'rules' && params.entry?.startsWith('rul-') === true
   const heading = useRef<HTMLHeadingElement>(null)
   const left = useRef<string | null>(null)
   const search = useRef<HTMLInputElement>(null)
@@ -208,9 +218,9 @@ export function SettingsRoute({ params, client = api }: RouteProps & { client?: 
           </div>
         )}
         {current && (
-          <section aria-labelledby={headingID} className="min-w-0 flex-1 overflow-y-auto">
-            <PageBody key={current.id}>
-              <div className="flex min-w-0 flex-col items-start gap-1">
+          <section aria-labelledby={headingID} className={cn('min-w-0 flex-1 overflow-y-auto', phone && current.id === 'rules' && 'scroll-pb-20')}>
+            <PageBody key={current.id} width={current.id === 'memory' && memory ? 'xl' : 'md'}>
+              {!(phone && ((memory && current.id === 'memory' && params.entry) || ruleOpen)) && <div className="flex min-w-0 flex-col items-start gap-1">
                 {phone && (
                   <Button
                     variant="ghost"
@@ -224,7 +234,7 @@ export function SettingsRoute({ params, client = api }: RouteProps & { client?: 
                 {notice}
                 <h2 ref={heading} id={headingID} tabIndex={-1} className="text-title text-text outline-none">{current.title}</h2>
                 <p className="text-ui text-muted">{current.purpose}</p>
-              </div>
+              </div>}
               {bodies[current.id](client, access, target === 'assistant-connections' ? params.entry : undefined)}
             </PageBody>
           </section>
