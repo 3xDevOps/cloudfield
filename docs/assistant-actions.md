@@ -347,8 +347,12 @@ passes a rule whose key names the same effort, as before.
 
 The card of a launch with extra repositories (`extra_workspace_ids`) or a
 `linear_issue_url` lists every repository and the issue link whole, on
-their own lines. A list too long for one card line (1000 characters) is
-refused before any card, naming the `Repositories` line.
+their own lines. Either card also shows the model whole, under **Model**,
+and every account the session may fall back to, each with its member id:
+in order under **Falls back to** for `fallback_account_member_ids`, or
+the accounts shared with you under **May fall back to**. A list too long
+for one card line (1000 characters) is refused before any card, naming
+its line.
 This card offers no **Always approve**, and no approval rule passes it.
 
 The server refuses `login`, `limits` and `cached_base` from the Assistant:

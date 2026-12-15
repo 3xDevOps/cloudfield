@@ -92,17 +92,35 @@ func (s *Server) summarizeDailyLaunch(ctx context.Context, req protocol.Request,
 	if rpcErr != nil {
 		return rpcErr
 	}
+	n, rpcErr := s.launchNames(ctx)
+	if rpcErr != nil {
+		return rpcErr
+	}
 	var repos []string
 	if len(p.ExtraWorkspaceIDs) > 0 {
-		n, nameErr := s.launchNames(ctx)
-		if nameErr != nil {
-			return nameErr
-		}
 		repos = n.repos(p.ExtraWorkspaceIDs)
 		head = strings.Replace(head, reposPrefix+named(repos), "", 1)
 	}
-	lines := []protocol.DailyLine{{Label: "Launch", Value: strings.TrimPrefix(head, "Launch ")}}
 	extra := ""
+	var used []protocol.DailyLine
+	if p.Model != "" {
+		head = strings.Replace(head, ", model "+truncate(p.Model), "", 1)
+		used = append(used, protocol.DailyLine{Label: "Model", Value: p.Model})
+		extra += ", model " + p.Model
+	}
+	if fallback := n.fallbackLine(p); fallback.Value != "" {
+		head = strings.Replace(head, n.options(p.FallbackAccountMemberIDs, false, nil, &protocol.AssistantConfirmation{OtherMember: true}), "", 1)
+		used = append(used, fallback)
+		extra += ", " + strings.ToLower(fallback.Label) + " " + strings.ReplaceAll(fallback.Value, "\n", ", ")
+		if len(p.FallbackAccountMemberIDs) == 0 {
+			owners := make([]string, len(n.shared))
+			for i, id := range n.shared {
+				owners[i] = cmp.Or(n.accounts[id], id)
+			}
+			c.OtherOwner = strings.Join(owners, ", ")
+		}
+	}
+	lines := append([]protocol.DailyLine{{Label: "Launch", Value: strings.TrimPrefix(head, "Launch ")}}, used...)
 	if len(repos) > 0 {
 		lines = append(lines, protocol.DailyLine{Label: "Repositories", Value: strings.Join(repos, ", ")})
 		extra += reposPrefix + strings.Join(repos, ", ")
@@ -140,4 +158,28 @@ func (s *Server) summarizeDailyLaunch(ctx context.Context, req protocol.Request,
 	c.Daily = card
 	c.Summary = fmt.Sprintf("%s%s: \"%s\"", head, extra, firstLine(p.Task))
 	return nil
+}
+
+// fallbackLine names, in order, every account launch p may fall back to,
+// each with its member id, or is empty when it falls back to none.
+func (n launchNames) fallbackLine(p protocol.RunLaunchParams) protocol.DailyLine {
+	ids, label := p.FallbackAccountMemberIDs, "Falls back to"
+	if len(ids) == 0 {
+		ids, label = n.shared, "May fall back to"
+	}
+	if p.NoFallback || len(ids) == 0 {
+		return protocol.DailyLine{}
+	}
+	accounts := make([]string, len(ids))
+	for i, id := range ids {
+		name := "your account"
+		if id != n.member {
+			name = AccountOf(cmp.Or(n.accounts[id], id))
+		}
+		accounts[i] = fmt.Sprintf("%s (%s)", name, id)
+		if len(p.FallbackAccountMemberIDs) > 0 {
+			accounts[i] = fmt.Sprintf("%d. %s", i+1, accounts[i])
+		}
+	}
+	return protocol.DailyLine{Label: label, Value: strings.Join(accounts, "\n")}
 }

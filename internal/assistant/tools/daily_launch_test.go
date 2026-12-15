@@ -189,6 +189,44 @@ func TestDailyLaunchShowsEveryRepoAndIssue(t *testing.T) {
 	}
 }
 
+// TestDailyLaunchShowsEveryFallbackAccountAndFullModel: a launch's card
+// names every account it may fall back to, in order, each with its
+// member id, and its model whole; a list no line holds whole is refused.
+func TestDailyLaunchShowsEveryFallbackAccountAndFullModel(t *testing.T) {
+	model := "claude-" + strings.Repeat("m", 121)
+	order := []string{"m2", "m3", "m4", "m5", "m6", "m7", "m8"}
+	card, perr, _ := dailyLaunchCard(t, true, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "t", Branch: "fix", Model: model, FallbackAccountMemberIDs: order})
+	if perr != nil || card == nil || card.Daily == nil {
+		t.Fatalf("launch = %v, card %+v", perr, card)
+	}
+	for _, l := range []protocol.DailyLine{
+		{Label: "Launch", Value: "claude (default mode) in shop"},
+		{Label: "Model", Value: model},
+		{Label: "Falls back to", Value: "1. Grace's account (m2)\n2. m3's account (m3)\n3. m4's account (m4)\n4. m5's account (m5)\n5. m6's account (m6)\n6. m7's account (m7)\n7. m8's account (m8)"},
+	} {
+		if !slices.Contains(card.Daily.Lines, l) {
+			t.Errorf("lines = %+v; want %+v", card.Daily.Lines, l)
+		}
+	}
+	for _, l := range card.Daily.Lines {
+		if strings.Contains(l.Value, " more") || strings.Contains(l.Value, "…") {
+			t.Errorf("line %+v is cut", l)
+		}
+	}
+	if card, perr, _ = dailyLaunchCard(t, true, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "t", Branch: "fix"}); perr != nil ||
+		!slices.Contains(card.Daily.Lines, protocol.DailyLine{Label: "May fall back to", Value: "Grace's account (m2)"}) || card.OtherOwner != "Grace" {
+		t.Errorf("launch with automatic fallback = %v, card %+v", perr, card)
+	}
+	many := make([]string, 100)
+	for i := range many {
+		many[i] = fmt.Sprintf("member-%03d-with-a-long-id", i)
+	}
+	card, perr, fc := dailyLaunchCard(t, true, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "t", Branch: "fix", FallbackAccountMemberIDs: many})
+	if perr == nil || card != nil || ranLaunch(fc) || !strings.Contains(perr.Message, "Falls back to") {
+		t.Fatalf("launch with %d fallback accounts = %v, card %v; want it refused whole", len(many), perr, card)
+	}
+}
+
 // TestDailyLaunchCardRefusesUnlistedAgent: a launch naming an effort or a
 // branch for an agent the account does not list is refused before any
 // card, so its effort is never left unchecked.
