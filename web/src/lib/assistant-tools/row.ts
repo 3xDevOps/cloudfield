@@ -1,6 +1,6 @@
 import type { ActionNames, ActionTarget, AssistantAction } from '@/lib/assistant-actions'
 
-export type Verb = [imperative: string, past: string, present: string]
+type Verb = [imperative: string, past: string, present: string]
 
 export interface Phrase {
   verb: Verb | ((action: AssistantAction) => Verb)
