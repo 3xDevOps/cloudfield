@@ -28,7 +28,9 @@ func (c carrySessions) ShowRequest(ctx context.Context, run domain.RunID, id, ti
 	if c.runs.sudo == nil {
 		c.runs.sudo = map[domain.RunID][]domain.RunInputRequest{}
 	}
-	c.runs.sudo[run] = append(c.runs.sudo[run], domain.RunInputRequest{ID: id, SessionID: domain.CarrySessionID, Kind: "permission", Title: title, For: to})
+	if !slices.ContainsFunc(c.runs.sudo[run], func(in domain.RunInputRequest) bool { return in.ID == id }) {
+		c.runs.sudo[run] = append(c.runs.sudo[run], domain.RunInputRequest{ID: id, SessionID: domain.CarrySessionID, Kind: "permission", Title: title, For: to})
+	}
 	c.runs.mu.Unlock()
 	return c.Sessions.ShowRequest(ctx, run, id, title, to)
 }
