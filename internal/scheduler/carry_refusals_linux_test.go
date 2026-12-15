@@ -22,6 +22,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/ompbroker"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // madeUpForgeToken has the shape of a GitHub token and was never issued.
@@ -499,6 +500,37 @@ func TestSharedAccountChecksTheLaunchersOwnLogin(t *testing.T) {
 			}
 			if linked && (why != reason.HomeLinks || detail != "File: ~/.gemini/oauth_creds.json") || !linked && why != "" {
 				t.Errorf("reason = %q, %q", why, detail)
+			}
+		})
+	}
+}
+
+// CarryReason answers for the account of the member's launch defaults
+// when it is one shared with them, and names that account.
+func TestCarryReasonOnALaunchDefaultAccount(t *testing.T) {
+	t.Parallel()
+	for name, shared := range map[string]bool{"shared": true, "not shared": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newShareEnv(t, nil)
+			writeHomeFile(t, e.ownerHome, ".ssh/id_ed25519", "made-up key\n")
+			homeSymlink(t, e.ownerHome, "../.ssh/id_ed25519", agentLogin)
+			writeHomeFile(t, e.adaHome, agentLogin, agentLoginContent)
+			if shared {
+				if _, err := e.db.ShareAccount(t.Context(), e.owner.ID, e.member.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := e.db.PutLaunchDefaults(t.Context(), e.member.ID, store.LaunchDefaults{Agent: "claude", Account: e.owner.ID}, 0); err != nil {
+				t.Fatal(err)
+			}
+			why, detail, err := e.sched.CarryReason(t.Context(), e.member.ID, "claude")
+			want, wantDetail := reason.Reason(""), ""
+			if shared {
+				want, wantDetail = reason.HomeLinks, "Account: "+e.owner.DisplayName+"\nFile: ~/"+agentLogin
+			}
+			if why != want || detail != wantDetail || err != nil {
+				t.Errorf("reason = %q, %q, %v; want %q, %q", why, detail, err, want, wantDetail)
 			}
 		})
 	}

@@ -813,17 +813,42 @@ func (s *Scheduler) addedLoginReason(run *domain.Run, profile harness.Profile, l
 	return why, detail, nil
 }
 
-// CarryReason is why a session of agent that member starts on their own
-// account cannot run as a carried session, from the agent and the login
-// files in member's home, with a line naming its cause; "" when neither
-// stops it. A start also checks the agent's install, the session's
-// checkouts and the workspace, which can still refuse it.
+// CarryReason is why a session of agent that member starts on the account
+// of their launch defaults cannot run as a carried session, from the agent
+// and the login files of that account, with lines naming its cause and,
+// for another member's account, that account; "" when neither stops it.
+// The account is member's own unless the defaults name one shared with
+// them. A start also checks the agent's install, the session's checkouts
+// and the workspace, which can still refuse it.
 func (s *Scheduler) CarryReason(ctx context.Context, member domain.MemberID, agent string) (reason.Reason, string, error) {
-	p, _, err := s.launchProfile(ctx, member, member, agent)
+	account := member
+	defaults, err := s.cfg.Store.LaunchDefaults(ctx, member)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+	case err != nil:
+		return "", "", fmt.Errorf("scheduler: read the launch defaults: %w", err)
+	case defaults.Account != "" && defaults.Account != member:
+		shared, sharedErr := s.cfg.Store.AccountSharedWith(ctx, defaults.Account, member)
+		if sharedErr != nil {
+			return "", "", fmt.Errorf("scheduler: read the account share: %w", sharedErr)
+		}
+		if shared {
+			account = defaults.Account
+		}
+	}
+	p, _, err := s.launchProfile(ctx, member, account, agent)
 	if err != nil {
 		return "", "", err
 	}
-	return s.agentReason(&domain.Run{MemberID: member, Harness: agent}, p)
+	why, detail, err := s.agentReason(&domain.Run{MemberID: member, AccountMemberID: account, Harness: agent}, p)
+	if why == "" || err != nil || account == member {
+		return why, detail, err
+	}
+	owner, err := s.cfg.Store.GetMember(ctx, account)
+	if err != nil {
+		return "", "", fmt.Errorf("scheduler: read the account's member: %w", err)
+	}
+	return why, strings.TrimSuffix("Account: "+owner.DisplayName+"\n"+detail, "\n"), nil
 }
 
 // decideConfinement decides once per sandbox start whether run's sandbox
