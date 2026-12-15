@@ -32,6 +32,7 @@ type carryFake struct {
 	requests  []string
 	shown     carry.Request
 	withdrawn []string
+	waiting   []carry.Request
 	// liftMu stands for the lock a lift and its undo take.
 	liftMu sync.Mutex
 }
@@ -85,7 +86,15 @@ func (f *carryFake) RequestMerge(_ context.Context, _ domain.Run, _ domain.Works
 		return "", f.askErr
 	}
 	f.requests, f.shown = append(f.requests, "merge"), shown
-	return "carry-merge-1", nil
+	shown.ID = fmt.Sprintf("carry-merge-%d", len(f.waiting)+1)
+	f.waiting = append(f.waiting, shown)
+	return shown.ID, nil
+}
+
+func (f *carryFake) Waiting(context.Context, domain.RunID) ([]carry.Request, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]carry.Request(nil), f.waiting...), nil
 }
 
 func (f *carryFake) RequestLogin(context.Context, domain.Run, error) (string, error) {
@@ -515,7 +524,7 @@ func TestCarryMergeTapBindsShownTarget(t *testing.T) {
 			before := len(c.carry.requests)
 			tc.change()
 			_, err := c.srv.MergeCarriedPR(t.Context(), shown)
-			if !errors.Is(err, forgewrite.ErrShownChanged) || !strings.Contains(err.Error(), "request carry-merge-1 asks again") {
+			if !errors.Is(err, forgewrite.ErrShownChanged) || !strings.Contains(err.Error(), fmt.Sprintf("request carry-merge-%d asks again", len(c.carry.waiting))) {
 				t.Fatalf("changed merge: %v", err)
 			}
 			if len(c.carry.requests) != before+1 || !tc.want(c.carry.shown) {
@@ -608,6 +617,33 @@ func TestCarryDirectMergeRequiresOwnerAndShownHead(t *testing.T) {
 	}
 	if result, perr := merge(c.person(t), map[string]any{"expected_head": carryHead}); perr != nil || !result.Merged {
 		t.Fatalf("the owner's merge: %+v, %+v", result, perr)
+	}
+}
+
+// TestCarryMergeAskedTwiceReusesTheRequest: a session that asks again to
+// merge the same pull request gets the request that already waits; once the
+// pull request shows another base, it gets a new one.
+func TestCarryMergeAskedTwiceReusesTheRequest(t *testing.T) {
+	c := newCarryPREnv(t, true)
+	c.openCarriedPR(t)
+	first, perr := c.session(t, protocol.MethodCarryPRMerge, protocol.CarryPRMergeParams{})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	second, perr := c.session(t, protocol.MethodCarryPRMerge, protocol.CarryPRMergeParams{})
+	if perr != nil || second.Requested != first.Requested {
+		t.Fatalf("asked again: %+v, %+v; want %s", second, perr, first.Requested)
+	}
+	if raised := c.carry.raised(); !slices.Equal(raised, []string{"merge"}) {
+		t.Fatalf("raised %v; want one merge request", raised)
+	}
+	c.github.snap.BaseRef = "dev"
+	third, perr := c.session(t, protocol.MethodCarryPRMerge, protocol.CarryPRMergeParams{})
+	if perr != nil || third.Requested == first.Requested {
+		t.Fatalf("asked after the base changed: %+v, %+v; want a new request", third, perr)
+	}
+	if raised := c.carry.raised(); !slices.Equal(raised, []string{"merge"}) {
+		t.Fatalf("raised %v; want one new merge request", raised)
 	}
 }
 

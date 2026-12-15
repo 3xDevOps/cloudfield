@@ -47,6 +47,8 @@ type CarryRuns interface {
 	// WithdrawMerges withdraws the run's waiting merge requests for pull
 	// request number in repository, all but keep.
 	WithdrawMerges(ctx context.Context, run domain.RunID, repository string, number int, keep string) error
+	// Waiting is the run's requests that wait for an answer.
+	Waiting(ctx context.Context, run domain.RunID) ([]carry.Request, error)
 }
 
 // ForgeWriter is forgewrite.Service as the server calls it.
@@ -136,7 +138,7 @@ func (s *Server) SessionPR(ctx context.Context, run domain.Run, method string, r
 			return nil, s.carryForgeError(ctx, method, run, err)
 		}
 		if !ran {
-			result.Requested, err = s.cfg.Services.Carry.RequestMerge(ctx, run, repo.WorkspaceID, shown)
+			result.Requested, err = s.carryAskMerge(ctx, run, repo, shown)
 			if err != nil {
 				return nil, carryMethodError(method, err)
 			}
@@ -218,6 +220,22 @@ func (s *Server) MergeCarriedPR(ctx context.Context, r carry.Request) (string, e
 	}
 	s.carryMerged(ctx, *run, pr, r.ID)
 	return fmt.Sprintf("merged #%d into %s", done.Number, done.BaseBranch), nil
+}
+
+// carryAskMerge raises a merge request for shown, or returns the one that
+// already waits showing the same six fields.
+func (s *Server) carryAskMerge(ctx context.Context, run, repo domain.Run, shown carry.Request) (string, error) {
+	waiting, err := s.cfg.Services.Carry.Waiting(ctx, run.ID)
+	if err != nil {
+		return "", err
+	}
+	for _, r := range waiting {
+		if r.Kind == carry.RequestMerge && r.Repository == shown.Repository && r.PRNumber == shown.PRNumber &&
+			r.Head == shown.Head && r.Base == shown.Base && r.Login == shown.Login && r.MergeMethod == shown.MergeMethod {
+			return r.ID, nil
+		}
+	}
+	return s.cfg.Services.Carry.RequestMerge(ctx, run, repo.WorkspaceID, shown)
 }
 
 // carryShownAgain raises a merge request for what the pull request shows
