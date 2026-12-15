@@ -1,0 +1,14 @@
+package carry
+
+import (
+	"context"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+func (s *Service) ModeOf(ctx context.Context, run domain.RunID, carried bool) (Mode, Reason, bool, bool, error) {
+	return s.modeOf(ctx, run, carried)
+}
+
+func (s *Service) SetNow(now func() time.Time) { s.now = now }

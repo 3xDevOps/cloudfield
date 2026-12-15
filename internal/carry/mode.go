@@ -1,8 +1,11 @@
 package carry
 
 import (
+	"context"
+	"fmt"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -15,17 +18,73 @@ const (
 	ModeConfined Mode = "confined"
 )
 
+// CIFallback reports whether a confined run's repository keeps it in
+// fallback mode, and why.
+type CIFallback interface {
+	Fallback(ctx context.Context, run domain.RunID) (Reason, bool, error)
+}
+
 // Service holds the carry facts of sessions: their sandboxes' confinement,
 // lifts, requests and refusals.
 type Service struct {
-	store *store.Store
-	marks Marks
-	sink  RefusalSink
-	now   func() time.Time
+	store    store.CarryStore
+	marks    Marks
+	sink     RefusalSink
+	ci       CIFallback
+	sessions Sessions
+	merger   Merger
+	now      func() time.Time
 }
 
 // NewService returns a Service reading marks from marks. A nil sink records
 // refusals as rows only.
-func NewService(st *store.Store, marks Marks, sink RefusalSink) *Service {
+func NewService(st store.CarryStore, marks Marks, sink RefusalSink) *Service {
 	return &Service{store: st, marks: marks, sink: sink, now: time.Now}
+}
+
+// SetCI sets the repository rule that can keep a confined run in fallback.
+func (s *Service) SetCI(ci CIFallback) { s.ci = ci }
+
+// modeOf gives the mode of run, whose mark the caller has read: carried is
+// false for no mark or a tree taken over. Confinement is what run's newest
+// sandbox started with; a sandbox that started before the mark, or no
+// sandbox yet, is fallback with ReasonRunning. An error leaves the caller
+// to treat the run as off.
+func (s *Service) modeOf(ctx context.Context, run domain.RunID, carried bool) (mode Mode, reason Reason, liftable, lifted bool, err error) {
+	if !carried {
+		return ModeOff, "", false, false, nil
+	}
+	sb, ok, err := s.store.NewestCarrySandbox(ctx, run)
+	if err != nil {
+		return ModeOff, "", false, false, fmt.Errorf("carry: mode of %s: %w", run, err)
+	}
+	mode = ModeConfined
+	switch {
+	case !ok || (!sb.Confined && sb.Reason == ""):
+		mode, reason = ModeFallback, ReasonRunning
+	case !sb.Confined:
+		mode, reason = ModeFallback, Reason(sb.Reason)
+	case s.ci != nil:
+		why, fallback, err := s.ci.Fallback(ctx, run)
+		if err != nil {
+			return ModeOff, "", false, false, fmt.Errorf("carry: mode of %s: %w", run, err)
+		}
+		if fallback {
+			mode, reason = ModeFallback, why
+		}
+	}
+	lifted, err = s.lifted(ctx, run)
+	if err != nil {
+		return ModeOff, "", false, false, fmt.Errorf("carry: mode of %s: %w", run, err)
+	}
+	return mode, reason, mode == ModeConfined && !lifted, lifted, nil
+}
+
+func (s *Service) lifted(ctx context.Context, run domain.RunID) (bool, error) {
+	root, owner, err := s.store.CarryTreeOwner(ctx, run)
+	if err != nil {
+		return false, err
+	}
+	_, lifted, err := s.store.CarryLifted(ctx, owner, root)
+	return lifted, err
 }
