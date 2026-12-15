@@ -236,7 +236,7 @@ func TestDailySessionCardRefusesChangedFact(t *testing.T) {
 	}{
 		{protocol.MethodRunInterrupt, `{"run_id":"run-1"}`, "", `"controller_member_id":"m2"`, "", "In control"},
 		{protocol.MethodRunOptionSet, `{"run_id":"run-1","model":"sonnet"}`, "", `"model":"haiku"`, "", "Model"},
-		{protocol.MethodRunWake, `{"run_id":"run-1"}`, "", `"asleep_since":null`, "", "Asleep since"},
+		{protocol.MethodRunWake, `{"run_id":"run-1"}`, "", `"asleep_since":null`, "", "Sandbox"},
 		{protocol.MethodRunRelease, `{"run_id":"run-1"}`, "", `"sandbox":{"state":"none"}`, "", "Sandbox"},
 		{protocol.MethodRunWaitCancel, `{"run_id":"run-1","wait_id":"w-1"}`, "", `"wait_conditions":[{"id":"w-1","state":"resolved"}]`, "", "Wait"},
 		{protocol.MethodLaunchWaitingCancel, `{"id":"run-9"}`, "", "", strings.Replace(waitingLaunch, `"waiting"`, `"cancelled"`, 1), "Launch"},
