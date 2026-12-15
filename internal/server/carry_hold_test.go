@@ -46,7 +46,7 @@ func (s heardSink) Need(_ context.Context, _ *domain.Run, n push.Need) error {
 	s.needs <- n.Key
 	return nil
 }
-func (heardSink) Clear(context.Context, domain.RunID) error                  { return nil }
+func (heardSink) Clear(context.Context, domain.RunID, string) error          { return nil }
 func (heardSink) Notice(context.Context, domain.MemberID, push.Notice) error { return nil }
 
 type noInputs struct{}

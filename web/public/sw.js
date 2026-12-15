@@ -54,6 +54,8 @@ async function display(message) {
     // pushes that arrived within two minutes of it.
     tag: message.tag || message.run || (message.workspace ? `budget:${message.workspace}` : message.url || 'aether'),
     ...(message.quiet ? { silent: true } : { renotify: true }),
+    // A need the server keeps shows when it began, not when this push came.
+    ...(message.since ? { timestamp: message.since } : {}),
     icon: '/icons/icon-192.png',
     // An assistant card's push carries only its id. Review opens the card,
     // the one place it is approved, since an action runs on a locked

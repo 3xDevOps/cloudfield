@@ -118,7 +118,7 @@ func (s *needSink) Need(_ context.Context, _ *domain.Run, n push.Need) error {
 	return nil
 }
 
-func (s *needSink) Clear(context.Context, domain.RunID) error {
+func (s *needSink) Clear(context.Context, domain.RunID, string) error {
 	s.heard <- "clear"
 	return nil
 }

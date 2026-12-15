@@ -45,6 +45,9 @@ type message struct {
 	notification
 	URL string `json:"url,omitempty"`
 	Tag string `json:"tag,omitempty"`
+	// Since is when a need the store keeps began, in Unix milliseconds,
+	// which a device shows as the notification's time.
+	Since int64 `json:"since,omitempty"`
 }
 
 // Deliver does not wait for member to leave a dashboard. No result means

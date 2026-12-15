@@ -57,14 +57,10 @@ func (h *harness) heldStart(run *domain.Run) (string, string) {
 	return id, inputs[0].Title
 }
 
-// restart closes h's service and starts the next on the same store, which
-// reads run again.
-func (h *harness) restart(run domain.RunID) {
+// restartOn restarts h's service, whose next reads run again.
+func (h *harness) restartOn(run domain.RunID) {
 	h.t.Helper()
-	if err := h.svc.Close(); err != nil {
-		h.t.Fatal(err)
-	}
-	h.start()
+	h.restart()
 	h.svc.Recheck(run)
 }
 
@@ -116,7 +112,7 @@ func TestUnconfinedStartPushesOnceMoreAfterThirtyMinutes(t *testing.T) {
 	pushes(1)
 
 	h.clock.advance(startRepush - time.Minute)
-	h.restart(run.ID)
+	h.restartOn(run.ID)
 	phone.expectNone(t, testQuiet)
 
 	h.clock.advance(time.Minute)
@@ -125,7 +121,7 @@ func TestUnconfinedStartPushesOnceMoreAfterThirtyMinutes(t *testing.T) {
 	phone.expectNone(t, testQuiet)
 	pushes(2)
 
-	h.restart(run.ID)
+	h.restartOn(run.ID)
 	h.clock.advance(startRepush)
 	h.svc.Recheck(run.ID)
 	phone.expectNone(t, testQuiet)
@@ -178,7 +174,7 @@ func TestUnconfinedStartCountsAPushOnlyOnceADeviceTookIt(t *testing.T) {
 	h.startPushes(id, 0)
 
 	h.clock.advance(20 * time.Minute)
-	h.restart(run.ID)
+	h.restartOn(run.ID)
 	phone.tried(t, 2)
 	phone.expectNone(t, testQuiet)
 	h.startPushes(id, 0)
@@ -193,7 +189,7 @@ func TestUnconfinedStartCountsAPushOnlyOnceADeviceTookIt(t *testing.T) {
 	}
 
 	h.clock.advance(startRepush - time.Minute)
-	h.restart(run.ID)
+	h.restartOn(run.ID)
 	phone.expectNone(t, testQuiet)
 
 	h.clock.advance(time.Minute)
@@ -202,7 +198,7 @@ func TestUnconfinedStartCountsAPushOnlyOnceADeviceTookIt(t *testing.T) {
 	phone.expectNone(t, testQuiet)
 	h.startPushes(id, 2)
 
-	h.restart(run.ID)
+	h.restartOn(run.ID)
 	h.clock.advance(startRepush)
 	h.svc.Recheck(run.ID)
 	phone.expectNone(t, testQuiet)

@@ -4190,7 +4190,28 @@ CREATE TABLE present_requests (
 );
 CREATE INDEX idx_present_requests_hour ON present_requests(member_id, created_at);
 `,
-	// v176: the level a member saved for their Assistant and every change
+	// v176: the refusal of a checkout's objects that stopped the diff of
+	// one of a session's repositories, kept while the checkout is, and
+	// when its owner was told of it and last pushed; since is NULL while
+	// the diff is current. A kept checkout's row says when its owner was
+	// told (store/checkout_refusals.go); one kept before this version is
+	// told already, so only checkouts kept after the upgrade are pushed.
+	// Times are nanoseconds.
+	`
+CREATE TABLE run_checkout_refusals (
+	run_id    TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	repo_key  TEXT NOT NULL,
+	since     INTEGER,
+	error     TEXT NOT NULL DEFAULT '',
+	reported  TEXT NOT NULL DEFAULT '',
+	told_at   INTEGER,
+	pushed_at INTEGER,
+	PRIMARY KEY (run_id, repo_key)
+);
+ALTER TABLE run_publish_refusals ADD COLUMN told_at INTEGER;
+UPDATE run_publish_refusals SET told_at = updated_at WHERE outcome = 'checkout-kept';
+`,
+	// v177: the level a member saved for their Assistant and every change
 	// to it (store/assistant_level.go), the level and rule that wrote a
 	// grant or ceiling version, and the Pauses of a workspace's or the
 	// server's Assistants (store/delegate_scope.go), and the classes each
@@ -4235,7 +4256,7 @@ CREATE TABLE member_rule_widenings (
 	classes TEXT NOT NULL CHECK (json_valid(classes) AND json_array_length(classes) > 0)
 );
 `,
-	// v177: each member's setup answers and how they were saved
+	// v178: each member's setup answers and how they were saved
 	// (store/assistant_setup.go).
 	`
 CREATE TABLE assistant_setup (
@@ -4260,7 +4281,7 @@ CREATE TABLE assistant_setup (
 	CHECK (outcome <> 'answered' OR answered_at IS NOT NULL)
 );
 `,
-	// v178: a carried session's owner may be asked to start it as an
+	// v179: a carried session's owner may be asked to start it as an
 	// ordinary session; the pushes of that request are counted, and the
 	// first one a device took is timed.
 	`
@@ -4294,7 +4315,7 @@ DROP TABLE carry_requests;
 ALTER TABLE carry_requests_v173 RENAME TO carry_requests;
 CREATE INDEX idx_carry_requests_run ON carry_requests(run_id, state);
 `,
-	// v179: the session trees a member carries, the needs whose push waits
+	// v180: the session trees a member carries, the needs whose push waits
 	// for what the Assistant may answer, the proposals to carry more,
 	// the tree owner each session that wrote while carried wrote for, and
 	// when a start of a session was first held for its owner, and why it
@@ -4357,7 +4378,7 @@ ALTER TABLE runs ADD COLUMN carried_writer TEXT;
 ALTER TABLE runs ADD COLUMN held_for_owner_at INTEGER;
 ALTER TABLE runs ADD COLUMN held_reason TEXT NOT NULL DEFAULT '';
 `,
-	// v180: the run a message relays a notice about, whose tree decides
+	// v181: the run a message relays a notice about, whose tree decides
 	// which agents read it.
 	`ALTER TABLE run_messages ADD COLUMN source_run TEXT;`,
 }

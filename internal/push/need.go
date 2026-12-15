@@ -69,6 +69,12 @@ type need struct {
 	// began is when the standing key names began, zero for since: a held
 	// start's own, where since is the first hold's.
 	began time.Time
+	// stamp, set for a need whose telling the store keeps, records it told
+	// at a time, before it is handed on; told is whether it was, by this
+	// server or one before it. quietUntil holds it back until then.
+	stamp      func(ctx context.Context, at time.Time) error
+	told       bool
+	quietUntil time.Time
 }
 
 // loopingDefaults is how many of a run's questions may take their default

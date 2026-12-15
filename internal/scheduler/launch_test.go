@@ -714,3 +714,113 @@ func TestHandoffAndProtectionDuringProvisioningSurvive(t *testing.T) {
 			got.MemberID, got.Protected, got.Worktree, got.Branch, to.ID)
 	}
 }
+
+// A session a person launches while the server's startup recovery runs is
+// theirs, not one the last server left: it starts and keeps running, and is
+// never shown as ended on the way, whether recovery lists its row as soon as
+// the row is written or once the launch is admitted.
+func TestLaunchDuringStartupRecoveryKeepsRunning(t *testing.T) {
+	t.Parallel()
+	t.Run("from its row", func(t *testing.T) {
+		t.Parallel()
+		launchDuringRecovery(t, func(o *domain.LaunchOptions, recover func()) { o.Created = func(domain.RunID) { recover() } })
+	})
+	t.Run("once admitted", func(t *testing.T) {
+		t.Parallel()
+		launchDuringRecovery(t, func(o *domain.LaunchOptions, recover func()) { o.Admitted = recover })
+	})
+}
+
+func launchDuringRecovery(t *testing.T, at func(*domain.LaunchOptions, func())) {
+	t.Helper()
+	e := newTestEnv(t, nil)
+	sub := e.subscribe(t)
+	var opts domain.LaunchOptions
+	at(&opts, func() {
+		startScheduler(t, e.sched)
+		select {
+		case <-e.sched.RecoveryReady():
+		case <-time.After(waitTimeout):
+			t.Error("startup recovery did not finish")
+		}
+	})
+	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix tests", "fake", domain.LaunchTUI, opts)
+	if err != nil {
+		t.Fatalf("launch during startup recovery: %v", err)
+	}
+	deadline := time.After(waitTimeout)
+	for {
+		var ev events.Event
+		select {
+		case ev = <-sub.Events():
+		case <-deadline:
+			t.Fatal("timed out waiting for the session's status events")
+		}
+		p, isStatus := ev.Payload.(events.RunStatusPayload)
+		if !isStatus || ev.RunID != run.ID {
+			continue
+		}
+		if p.To.Terminal() {
+			t.Fatalf("session launched during startup recovery went %s -> %s (%q) before it ran", p.From, p.To, p.Reason)
+		}
+		if p.To == domain.RunRunning {
+			break
+		}
+	}
+	got, err := e.db.GetRun(t.Context(), run.ID)
+	if err != nil {
+		t.Fatalf("GetRun: %v", err)
+	}
+	if got.Status != domain.RunRunning || got.FinishedAt != nil {
+		t.Fatalf("session launched during startup recovery is %s (%q), finished at %v; want %s, not finished", got.Status, got.Reason, got.FinishedAt, domain.RunRunning)
+	}
+	if c := e.rt.byName(string(run.ID)); c == nil || c.currentState() != "running" {
+		t.Fatalf("container of the session launched during startup recovery = %v, want running", c)
+	}
+}
+
+// A launch recovery left to its own start, whose caller goes away before
+// the session starts provisioning, ends the session it wrote as any failed
+// launch does: no session is left queued with nobody to start it.
+func TestLaunchCancelledDuringStartupRecoveryEndsItsSession(t *testing.T) {
+	t.Parallel()
+	for name, at := range map[string]func(*domain.LaunchOptions, func()){
+		"from its row":  func(o *domain.LaunchOptions, f func()) { o.Created = func(domain.RunID) { f() } },
+		"once admitted": func(o *domain.LaunchOptions, f func()) { o.Admitted = f },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newTestEnv(t, nil)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var id domain.RunID
+			var opts domain.LaunchOptions
+			at(&opts, func() {
+				startScheduler(t, e.sched)
+				select {
+				case <-e.sched.RecoveryReady():
+				case <-time.After(waitTimeout):
+					t.Error("startup recovery did not finish")
+				}
+				cancel()
+			})
+			created := opts.Created
+			opts.Created = func(run domain.RunID) {
+				id = run
+				if created != nil {
+					created(run)
+				}
+			}
+			if _, err := e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "fix tests", "fake", domain.LaunchTUI, opts); err == nil {
+				t.Fatal("a launch whose caller went away started")
+			}
+			got, err := e.db.GetRun(t.Context(), id)
+			if err != nil {
+				t.Fatalf("GetRun: %v", err)
+			}
+			if got.Status != domain.RunFailed || !strings.HasPrefix(got.Reason, "provisioning: ") {
+				t.Fatalf("session of a launch whose caller went away is %s (%q); want %s with the launch's error", got.Status, got.Reason, domain.RunFailed)
+			}
+		})
+	}
+}

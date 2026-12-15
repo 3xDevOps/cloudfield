@@ -437,6 +437,10 @@ type DiffNotCurrent struct {
 	// Reported is the error a session's VM reported for its failed
 	// snapshot, as plain text, shown as the session's own words.
 	Reported string `json:"reported,omitempty"`
+	// Refused marks a snapshot that a refusal of the checkout's objects
+	// stopped, which a person acts on (gitengine.Refused); a VM's guest
+	// sets it on what it sends.
+	Refused bool `json:"refused,omitempty"`
 }
 
 // DiffLeftOut is a file a snapshot left out and its size in bytes.

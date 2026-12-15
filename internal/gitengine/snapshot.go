@@ -869,7 +869,7 @@ func (e *Engine) removeRunHistory(ctx context.Context, run domain.RunID) error {
 	if removeErr != nil {
 		return fmt.Errorf("gitengine: remove snapshot store for session %s: %w", run, removeErr)
 	}
-	return nil
+	return e.forgetNotCurrent(ctx, run)
 }
 
 // requireSnapshotTree checks that id names a tree object the run's snapshot

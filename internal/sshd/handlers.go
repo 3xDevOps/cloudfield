@@ -623,6 +623,9 @@ func (s *Server) runSnapshot(ctx context.Context, member domain.MemberID, run *d
 		out.Switching = string(s.cfg.Runs.Switching(run.ID))
 		out.PublishRefusals = s.cfg.Runs.PublishRefusals(context.Background(), run)
 	}
+	if run.Status.Live() {
+		out.CheckoutRefused = s.checkoutRefused(context.Background(), run.ID)
+	}
 	if s.cfg.Control != nil {
 		if holder, ok := s.cfg.Control.Status(string(run.ID)); ok {
 			out.ControllerMemberID = string(holder.MemberID)
