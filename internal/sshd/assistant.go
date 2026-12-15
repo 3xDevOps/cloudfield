@@ -221,6 +221,9 @@ func (s *Server) assistantConfirm(ctx context.Context, member domain.MemberID, r
 	if p.ConfirmationID == "" {
 		return nil, invalidParams("confirmation_id is required")
 	}
+	if perr := s.dailyDrawn(ctx, member, p); perr != nil {
+		return nil, perr
+	}
 	if !p.Always {
 		if err := svc.Confirm(ctx, member, p.ConfirmationID, p.Approve); err != nil {
 			return nil, assistantError(err)

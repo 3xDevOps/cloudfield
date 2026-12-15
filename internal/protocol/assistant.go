@@ -123,6 +123,12 @@ type AssistantConfirmation struct {
 	// Private means the card saves, forgets or sends a saved preference, so
 	// a notification shows only what kind of action it is.
 	Private bool `json:"private,omitempty"`
+	// Daily is the card of an action behind the assistant-actions option,
+	// which shows its whole input.
+	Daily *DailyCard `json:"daily,omitempty"`
+	// DailyDigest is DailyDigest(Daily), which assistant.confirm returns to
+	// approve the card. It is not stored.
+	DailyDigest string `json:"daily_digest,omitempty"`
 }
 
 // States of an assistant approval card. Approved is the decision; running
@@ -417,6 +423,9 @@ type AssistantConfirmParams struct {
 	Approve        bool   `json:"approve"`
 	// Always approves the card and saves the rule it offers.
 	Always bool `json:"always,omitempty"`
+	// DailyDigest is the daily_digest of the card drawn, which approving a
+	// card with a daily payload needs.
+	DailyDigest string `json:"daily_digest,omitempty"`
 }
 
 // AssistantConfirmResult names the rule an always answer saved.
@@ -504,6 +513,10 @@ type AssistantAction struct {
 	CreatedAt  time.Time              `json:"created_at"`
 	DecidedAt  time.Time              `json:"decided_at,omitzero"`
 	FinishedAt time.Time              `json:"finished_at,omitzero"`
+	// Daily is the card's daily payload, shown with how it ended. Again
+	// means a fact of the card changed, so a new card could run.
+	Daily *DailyCard `json:"daily,omitempty"`
+	Again bool       `json:"again,omitempty"`
 }
 
 type AssistantActionTarget struct {

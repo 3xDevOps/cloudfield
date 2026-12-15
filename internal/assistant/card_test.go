@@ -80,10 +80,14 @@ type cardWorld struct {
 	stop   func()
 	// access is the server's assistant-access option.
 	access bool
+	// actions is the server's assistant-actions option.
+	actions bool
 	// faults and host, set before a restart, replace the store's reads and
 	// the host of the next service.
 	faults *faultyStore
-	host   Host
+	// wrap, set before a restart, wraps the store of the next service.
+	wrap func(Store) Store
+	host Host
 }
 
 // faultyStore fails the next failCards lists of cards, and every read of
@@ -150,12 +154,15 @@ func (w *cardWorld) start() {
 		w.faults.Store = w.db
 		st = w.faults
 	}
+	if w.wrap != nil {
+		st = w.wrap(st)
+	}
 	host := w.host
 	if host == nil {
 		host = &fakeHost{}
 	}
 	w.svc = New(Config{Dir: filepath.Join(w.dir, "assistant"), Store: st, Host: host,
-		Caller: func(domain.MemberID) tools.Caller { return w.caller }, Access: w.access})
+		Caller: func(domain.MemberID) tools.Caller { return w.caller }, Access: w.access, Actions: w.actions})
 	if err := w.svc.Resume(w.t.Context()); err != nil {
 		w.t.Fatal(err)
 	}
