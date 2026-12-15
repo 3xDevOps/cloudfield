@@ -239,6 +239,7 @@ const (
 // Server is the assembled Aether server.
 type Server struct {
 	db        *store.DB
+	prefs     *preference.Service
 	log       *events.SQLiteLog
 	bus       *events.InProc
 	rt        runtime.Runtime
@@ -348,9 +349,18 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if s.db, err = openStore(StorePath(cfg.DataDir)); err != nil {
 		return nil, err
 	}
+	s.db.SetAssistantMemory(cfg.AssistantMemory)
 	preferences := preference.New(s.db, filepath.Join(cfg.DataDir, "preference-tombstones"))
+	s.prefs = preferences
 	if _, err = preferences.Restore(ctx); err != nil {
 		return nil, err
+	}
+	if cfg.AssistantMemory {
+		// A member whose preferences cannot be synced keeps them as they
+		// are; the others are synced and the server starts.
+		if syncErr := s.db.SyncAllPreferencesIntoMemory(ctx); syncErr != nil {
+			slog.Error("assistant memory: preferences not synced", "err", syncErr)
+		}
 	}
 	if s.log, err = events.OpenSQLiteLog(StorePath(cfg.DataDir)); err != nil {
 		return nil, err
@@ -1101,6 +1111,11 @@ func (s *Server) Run(ctx context.Context) error {
 	go func() {
 		defer wg.Done()
 		expireKnowledge(runCtx, s.db)
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		expireMemory(runCtx, s.db, s.prefs)
 	}()
 	go func() {
 		defer wg.Done()

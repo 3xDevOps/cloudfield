@@ -20,6 +20,10 @@ type PreferenceService interface {
 	// DeleteMember deletes the member together with their preferences on
 	// behalf of by, refused as store.Store.DeleteMember refuses.
 	DeleteMember(ctx context.Context, member, by domain.MemberID) error
+	// RecordDeleted tombstones ids before a purge commits; Scrub clears
+	// the log after.
+	RecordDeleted(ids ...string) error
+	Scrub()
 }
 
 func init() {

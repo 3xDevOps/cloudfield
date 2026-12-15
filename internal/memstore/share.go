@@ -1,14 +1,17 @@
 package memstore
 
-import "errors"
+// ShareRefusal is why an entry cannot be made shareable.
+type ShareRefusal struct{ Reason string }
+
+func (e *ShareRefusal) Error() string { return e.Reason }
 
 var (
-	errPrivateFolder    = errors.New("private notes are never shared")
-	errTouchedPrivate   = errors.New("this entry was written after reading a private note, so it is never shared")
-	errQuarantined      = errors.New("quarantined entries cannot be shared")
-	errPersonOnlySource = errors.New("this entry comes from a question only you may answer, so it cannot be shared")
-	errAllWorkspaces    = errors.New("this entry applies to all your workspaces, so it cannot be shared")
-	errNotActive        = errors.New("only an active entry can be shared")
+	errPrivateFolder    = &ShareRefusal{"private notes are never shared"}
+	errTouchedPrivate   = &ShareRefusal{"this entry was written after reading a private note, so it is never shared"}
+	errQuarantined      = &ShareRefusal{"quarantined entries cannot be shared"}
+	errPersonOnlySource = &ShareRefusal{"this entry comes from a question only you may answer, so it cannot be shared"}
+	errAllWorkspaces    = &ShareRefusal{"this entry applies to all your workspaces, so it cannot be shared"}
+	errNotActive        = &ShareRefusal{"only an active entry can be shared"}
 )
 
 // NeverShareable returns why e may never be made shareable, or nil when the

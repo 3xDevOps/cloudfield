@@ -210,3 +210,10 @@ const (
 	PurgeDrop   = "drop"
 	PurgeReplay = "replay"
 )
+
+// ForgetPreview is what a Forget removes and what it keeps.
+type ForgetPreview struct {
+	Entries, Versions, SearchRows, EarlierWordings int
+	Effect                                         string
+	KeepsRestriction, Shareable                    bool
+}

@@ -317,6 +317,13 @@ func (s *Service) DeleteMember(ctx context.Context, member, by domain.MemberID) 
 // change is done either way: while a reader holds the log, a single
 // worker retries until a checkpoint succeeds after the last one that
 // failed, or scrubTries ran out.
+// RecordDeleted writes a deleted tombstone for each id and syncs it, so
+// no restored copy of the database brings them back.
+func (s *Service) RecordDeleted(ids ...string) error { return s.tombstones.deleted(ids...) }
+
+// Scrub clears the write-ahead log of text a delete removed.
+func (s *Service) Scrub() { s.scrub() }
+
 func (s *Service) scrub() {
 	err := s.store.CheckpointWAL(context.Background())
 	if err == nil {

@@ -1,0 +1,246 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memstore"
+)
+
+func (d *DB) MemoryVersions(ctx context.Context, member domain.MemberID, id string) ([]memstore.Version, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT v.entry_id, v.version, v.change, v.body, v.reason, v.reason_by, v.state,
+		v.share, v.written_by, v.source_kind, v.source_ref, v.trust, v.touched_private, COALESCE(v.workspace_id, ''),
+		COALESCE(v.until_at, 0), COALESCE(v.until_event, ''), v.changed_by, v.device, v.created_at
+		FROM assistant_memory_versions v JOIN assistant_memory m ON m.id = v.entry_id
+		WHERE m.member_id = ? AND m.id = ? ORDER BY v.version DESC`, member, id)
+	if err != nil {
+		return nil, fmt.Errorf("store: memory versions: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only iteration
+	var out []memstore.Version
+	for rows.Next() {
+		var (
+			v                          memstore.Version
+			state, share, trust, ws, u string
+			until, created             int64
+		)
+		if err = rows.Scan(&v.EntryID, &v.Version, &v.Change, &v.Body, &v.Reason, &v.ReasonBy, &state, &share,
+			&v.WrittenBy, &v.SourceKind, &v.SourceRef, &trust, &v.TouchedPrivate, &ws, &until, &u, &v.ChangedBy,
+			&v.Device, &created); err != nil {
+			return nil, fmt.Errorf("store: memory versions: %w", err)
+		}
+		v.State, v.Share, v.Trust, v.WorkspaceID = memstore.State(state), memstore.Share(share), memstore.Level(trust), domain.WorkspaceID(ws)
+		v.UntilAt, v.CreatedAt = msTime(until), msTime(created)
+		if u != "" {
+			ev, perr := memstore.ParseUntilEvent(u)
+			if perr != nil {
+				return nil, perr
+			}
+			v.UntilEvent = &ev
+		}
+		out = append(out, v)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: memory versions: %w", err)
+	}
+	if len(out) == 0 {
+		return nil, entryNotFound(id)
+	}
+	return out, nil
+}
+
+// UndoMemoryWrite undoes the change that made version of the entry: a
+// create is retired; any other change restores the version before it
+// whole, with that version's own author, trust, source, scope, until,
+// share and state. The person is recorded only as who changed it.
+func (d *DB) UndoMemoryWrite(ctx context.Context, member domain.MemberID, id string, version int, device string) (memstore.Entry, error) {
+	_, cur, err := d.changeMemoryEntry(ctx, member, id, version, func(tx *sql.Tx, e memstore.Entry) (memstore.Entry, string, error) {
+		if version == 1 {
+			if e.State == memstore.StateRetired {
+				return e, "", entryStale(id)
+			}
+			e.State = memstore.StateRetired
+			if e.Share == memstore.ShareShareable {
+				e.Share = memstore.ShareMine
+			}
+			return e, memstore.ChangeRetire, nil
+		}
+		var (
+			prev                       memstore.Version
+			state, share, trust, ws, u string
+			until                      int64
+		)
+		err := tx.QueryRowContext(ctx, `SELECT body, reason, reason_by, state, share, written_by, source_kind, source_ref,
+			trust, touched_private, COALESCE(workspace_id, ''), COALESCE(until_at, 0), COALESCE(until_event, '')
+			FROM assistant_memory_versions WHERE entry_id = ? AND version = ?`, id, version-1).Scan(
+			&prev.Body, &prev.Reason, &prev.ReasonBy, &state, &share, &prev.WrittenBy, &prev.SourceKind, &prev.SourceRef,
+			&trust, &prev.TouchedPrivate, &ws, &until, &u)
+		if errors.Is(err, sql.ErrNoRows) {
+			return e, "", entryStale(id)
+		}
+		if err != nil {
+			return e, "", fmt.Errorf("store: undo memory write: %w", err)
+		}
+		e.Body, e.Reason, e.ReasonBy, e.WrittenBy = prev.Body, prev.Reason, prev.ReasonBy, prev.WrittenBy
+		e.SourceKind, e.SourceRef, e.Trust = prev.SourceKind, prev.SourceRef, memstore.Level(trust)
+		e.Confirmed = memstore.Confirmed(prev.WrittenBy)
+		e.TouchedPrivate = e.TouchedPrivate || prev.TouchedPrivate
+		e.State, e.Share, e.WorkspaceID = memstore.State(state), memstore.Share(share), domain.WorkspaceID(ws)
+		e.UntilAt, e.UntilEvent = msTime(until), nil
+		if u != "" {
+			ev, perr := memstore.ParseUntilEvent(u)
+			if perr != nil {
+				return e, "", perr
+			}
+			e.UntilEvent = &ev
+		}
+		if e.TouchedPrivate && e.Share == memstore.ShareShareable {
+			e.Share = memstore.ShareMine
+		}
+		if e.State == memstore.StateSuperseded {
+			e.State = memstore.StateRetired
+		}
+		return e, memstore.ChangeRestore, nil
+	}, memstore.ByPerson, device)
+	return cur, err
+}
+
+func (d *DB) MemoryChangesSince(ctx context.Context, member domain.MemberID, t time.Time) ([]memstore.Change, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT m.id, m.kind, m.slug, v.change, v.created_at
+		FROM assistant_memory_versions v JOIN assistant_memory m ON m.id = v.entry_id
+		WHERE m.member_id = ? AND v.created_at > ? ORDER BY v.created_at, m.id, v.version`, member, t.UnixMilli())
+	if err != nil {
+		return nil, fmt.Errorf("store: memory changes: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only iteration
+	var out []memstore.Change
+	for rows.Next() {
+		var (
+			c    memstore.Change
+			kind string
+			at   int64
+		)
+		if err = rows.Scan(&c.EntryID, &kind, &c.Slug, &c.Change, &at); err != nil {
+			return nil, fmt.Errorf("store: memory changes: %w", err)
+		}
+		c.Kind, c.At = memstore.Kind(kind), msTime(at)
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// putRuleEntryTx writes the rules/ entry of rule ruleID in the caller's
+// transaction: a new entry, or a new version of the one the rule has.
+func putRuleEntryTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, ruleID string, w memstore.Write) (memstore.Entry, error) {
+	w.Kind = memstore.KindRule
+	cur, err := getMemoryEntry(ctx, tx, member, `m.rule_id = ?`, ruleID)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		w.ExpectedVersion = 0
+		e, err := putMemoryEntryTx(ctx, tx, member, "", w)
+		if err != nil {
+			return e, err
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE assistant_memory SET rule_id = ? WHERE member_id = ? AND id = ?`, ruleID, member, e.ID); err != nil {
+			return e, fmt.Errorf("store: put rule entry: %w", mapConstraint(err, ErrConflict))
+		}
+		e.RuleID = ruleID
+		return e, nil
+	case err != nil:
+		return memstore.Entry{}, fmt.Errorf("store: put rule entry: %w", err)
+	}
+	next := cur
+	next.Body, next.Reason, next.ReasonBy, next.WorkspaceID = w.Body, w.Reason, w.ReasonBy, w.WorkspaceID
+	next.UntilAt, next.UntilEvent, next.SourceKind, next.SourceRef = w.UntilAt, w.UntilEvent, w.SourceKind, w.SourceRef
+	changedBy := w.ChangedBy
+	if changedBy == "" {
+		changedBy = w.WrittenBy
+	}
+	return writeMemoryVersionTx(ctx, tx, cur, next, memstore.ChangeEdit, changedBy, w.Device)
+}
+
+// setRuleEntryStateTx follows a rule's state onto its entry: active,
+// superseded, or retired for a rule that is off or retired.
+func setRuleEntryStateTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, entryID string, state memstore.State) error {
+	cur, err := getMemoryEntry(ctx, tx, member, `m.id = ? AND m.kind = 'rule'`, entryID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return entryNotFound(entryID)
+	}
+	if err != nil {
+		return fmt.Errorf("store: set rule entry state: %w", err)
+	}
+	if cur.State == state {
+		return nil
+	}
+	change := map[memstore.State]string{
+		memstore.StateActive: memstore.ChangeOn, memstore.StateRetired: memstore.ChangeOff, memstore.StateSuperseded: memstore.ChangeSupersede,
+	}[state]
+	if change == "" {
+		return fmt.Errorf("store: set rule entry state: %s", state)
+	}
+	next := cur
+	next.State = state
+	_, err = writeMemoryVersionTx(ctx, tx, cur, next, change, memstore.ByPerson, "")
+	return err
+}
+
+// SupersedeMemoryEntry replaces the member's entry oldID with a new active
+// entry written from w, linking the two both ways. Only server paths call
+// it; a preference-origin lineage carries its origin to the new entry.
+func (d *DB) SupersedeMemoryEntry(ctx context.Context, member domain.MemberID, oldID string, w memstore.Write) (old, cur memstore.Entry, err error) {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return old, cur, fmt.Errorf("store: supersede memory entry: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	if old, cur, err = supersedeMemoryEntryTx(ctx, tx, member, oldID, w); err != nil {
+		return old, cur, err
+	}
+	if err = tx.Commit(); err != nil {
+		return old, cur, fmt.Errorf("store: supersede memory entry: %w", err)
+	}
+	return old, cur, nil
+}
+
+func supersedeMemoryEntryTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, oldID string, w memstore.Write) (old, cur memstore.Entry, err error) {
+	old, err = getMemoryEntry(ctx, tx, member, `m.id = ?`, oldID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return old, cur, entryNotFound(oldID)
+	}
+	if err != nil {
+		return old, cur, fmt.Errorf("store: supersede memory entry: %w", err)
+	}
+	if old.State != memstore.StateActive {
+		return old, cur, entryStale(oldID)
+	}
+	succ, err := newID("mem")
+	if err != nil {
+		return old, cur, err
+	}
+	next := old
+	next.State, next.SupersededBy = memstore.StateSuperseded, succ
+	if next.Share == memstore.ShareShareable {
+		next.Share = memstore.ShareMine
+	}
+	changedBy := w.ChangedBy
+	if changedBy == "" {
+		changedBy = w.WrittenBy
+	}
+	if old, err = writeMemoryVersionTx(ctx, tx, old, next, memstore.ChangeSupersede, changedBy, w.Device); err != nil {
+		return old, cur, err
+	}
+	w.ExpectedVersion, w.State = 0, memstore.StateActive
+	if cur, err = putMemoryEntryTx(ctx, tx, member, succ, w); err != nil {
+		return old, cur, err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE assistant_memory SET supersedes = ?, pref_origin = ?, erase_on_edit = ? WHERE member_id = ? AND id = ?`,
+		oldID, old.PrefOrigin, old.EraseOnEdit, member, succ); err != nil {
+		return old, cur, fmt.Errorf("store: supersede memory entry: %w", err)
+	}
+	cur.Supersedes, cur.PrefOrigin, cur.EraseOnEdit = oldID, old.PrefOrigin, old.EraseOnEdit
+	return old, cur, nil
+}

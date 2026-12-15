@@ -1,0 +1,242 @@
+package sshd
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/preference"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+)
+
+var memoryMethods = []string{
+	protocol.MethodAssistantMemoryList, protocol.MethodAssistantMemoryRead, protocol.MethodAssistantMemoryHistory,
+	protocol.MethodAssistantMemoryEdit, protocol.MethodAssistantMemoryForget, protocol.MethodAssistantMemoryShare,
+	protocol.MethodAssistantMemoryQuarantineKeep, protocol.MethodAssistantMemoryQuarantineDrop,
+	protocol.MethodAssistantMemorySearch, protocol.MethodAssistantMemoryUndo, protocol.MethodAssistantMemoryReview,
+}
+
+func newAssistantMemoryEnv(t *testing.T, on bool) *testEnv {
+	t.Helper()
+	return newTestEnv(t, func(c *Config) {
+		db, ok := testDBOK(c.Store)
+		if !ok {
+			t.Fatalf("store is %T, want *store.DB", c.Store)
+		}
+		c.AssistantMemory = on
+		db.SetAssistantMemory(on)
+		c.Services.Preferences = preference.New(db, filepath.Join(t.TempDir(), "preference-tombstones"))
+	})
+}
+
+// memoryCaller calls as member from device; "" is a call with no device.
+func memoryCaller(t *testing.T, e *testEnv, member domain.MemberID, device domain.DeviceID) func(method string, params, out any) *protocol.Error {
+	return func(method string, params, out any) *protocol.Error {
+		t.Helper()
+		raw, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: member, device: device})
+		res, perr := e.srv.dispatch(ctx, member, method, raw)
+		if perr == nil && out != nil {
+			if err := json.Unmarshal(res, out); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return perr
+	}
+}
+
+func addEntry(t *testing.T, call func(string, any, any) *protocol.Error, path, body string) protocol.AssistantMemoryEntry {
+	t.Helper()
+	var res protocol.AssistantMemoryEntryResult
+	if perr := call(protocol.MethodAssistantMemoryEdit, protocol.AssistantMemoryEditParams{Path: path, Body: body}, &res); perr != nil {
+		t.Fatalf("add %s: %v", path, perr)
+	}
+	return res.Entry
+}
+
+func TestMemoryMethodsAdminReadsOnlyOwn(t *testing.T) {
+	t.Parallel()
+	e := newAssistantMemoryEnv(t, true)
+	_, a := addMember(t, e, "Member A", domain.RoleCollaborator, false)
+	_, admin := addMember(t, e, "Admin", domain.RoleSuperAdmin, false)
+	asA := memoryCaller(t, e, a.ID, "dev-a")
+	entry := addEntry(t, asA, "lessons/flaky-ci.md", "retry the release job once")
+	asAdmin := memoryCaller(t, e, admin.ID, "dev-admin")
+	own := addEntry(t, asAdmin, "lessons/admin-own.md", "the admin's own note")
+
+	var list protocol.AssistantMemoryListResult
+	if perr := asAdmin(protocol.MethodAssistantMemoryList, protocol.AssistantMemoryListParams{Folder: "lessons"}, &list); perr != nil ||
+		len(list.Entries) != 1 || list.Entries[0].ID != own.ID {
+		t.Fatalf("the admin lists %+v, %v; want only their own", list.Entries, perr)
+	}
+	if perr := asAdmin(protocol.MethodAssistantMemoryList, protocol.AssistantMemoryListParams{}, &list); perr != nil || list.Limits.Active != 1 {
+		t.Fatalf("the admin's counts = %+v, %v", list.Limits, perr)
+	}
+	var found protocol.AssistantMemorySearchResult
+	if perr := asAdmin(protocol.MethodAssistantMemorySearch, protocol.AssistantMemorySearchParams{Query: "release"}, &found); perr != nil || len(found.Entries) != 0 {
+		t.Fatalf("the admin's search = %+v, %v", found.Entries, perr)
+	}
+	byID := map[string]any{
+		protocol.MethodAssistantMemoryRead:           protocol.AssistantMemoryEntryParams{ID: entry.ID},
+		protocol.MethodAssistantMemoryHistory:        protocol.AssistantMemoryHistoryParams{ID: entry.ID},
+		protocol.MethodAssistantMemoryEdit:           protocol.AssistantMemoryEditParams{ID: entry.ID, Body: "changed", ExpectedVersion: 1},
+		protocol.MethodAssistantMemoryForget:         protocol.AssistantMemoryForgetParams{ID: entry.ID, ExpectedVersion: 1},
+		protocol.MethodAssistantMemoryShare:          protocol.AssistantMemoryShareParams{ID: entry.ID, Share: "mine", ExpectedVersion: 1},
+		protocol.MethodAssistantMemoryQuarantineKeep: protocol.AssistantMemoryChangeParams{ID: entry.ID, ExpectedVersion: 1},
+		protocol.MethodAssistantMemoryQuarantineDrop: protocol.AssistantMemoryChangeParams{ID: entry.ID, ExpectedVersion: 1},
+		protocol.MethodAssistantMemoryUndo:           protocol.AssistantMemoryUndoParams{ID: entry.ID, Version: 1},
+		protocol.MethodAssistantMemoryReview:         protocol.AssistantMemoryReviewParams{ID: entry.ID, Action: "retire", ExpectedVersion: 1},
+	}
+	for method, params := range byID {
+		perr := asAdmin(method, params, nil)
+		if perr == nil || perr.Code != protocol.CodeNotFound || perr.Message != "entry "+entry.ID+" not found" {
+			t.Errorf("%s by the admin on a's entry = %v, want not found", method, perr)
+		}
+	}
+	if perr := asAdmin(protocol.MethodAssistantMemoryRead, protocol.AssistantMemoryEntryParams{Path: "lessons/flaky-ci.md"}, nil); perr == nil || perr.Code != protocol.CodeNotFound {
+		t.Fatalf("the admin reads a's path: %v", perr)
+	}
+	var read protocol.AssistantMemoryReadResult
+	if perr := asA(protocol.MethodAssistantMemoryRead, protocol.AssistantMemoryEntryParams{ID: entry.ID}, &read); perr != nil || read.Entry.Version != 1 || read.Entry.Body != entry.Body {
+		t.Fatalf("a's entry after the admin's calls = %+v, %v", read.Entry, perr)
+	}
+}
+
+func TestMemoryMethodsRefuseConnectorAndNoDevice(t *testing.T) {
+	t.Parallel()
+	e := newAssistantMemoryEnv(t, true)
+	_, a := addMember(t, e, "Member A", domain.RoleCollaborator, false)
+	noDevice := memoryCaller(t, e, a.ID, "")
+	connector := e.srv.ConnectorLocal(ConnectorGrant{Member: a.ID}, "con-test", "ChatGPT",
+		[]string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl})
+	for _, method := range memoryMethods {
+		if perr := noDevice(method, map[string]any{"id": "mem-1"}, nil); perr == nil || perr.Code != protocol.CodeDenied ||
+			perr.Message != "memory is changed only by you in the Cloudfield app or CLI on a signed-in device" {
+			t.Errorf("%s with no device = %v", method, perr)
+		}
+		if _, perr := connector.Call(context.Background(), method, json.RawMessage(`{"id":"mem-1"}`)); perr == nil || perr.Code != protocol.CodeDenied {
+			t.Errorf("%s from a connector = %v, want denied", method, perr)
+		}
+		if _, ok := connectorMethodScopes[method]; ok {
+			t.Errorf("%s has connector scopes", method)
+		}
+	}
+}
+
+func TestMemoryMethodsSwitchOff(t *testing.T) {
+	t.Parallel()
+	e := newAssistantMemoryEnv(t, false)
+	_, a := addMember(t, e, "Member A", domain.RoleCollaborator, false)
+	call := memoryCaller(t, e, a.ID, "dev-a")
+	for _, method := range memoryMethods {
+		if perr := call(method, map[string]any{"path": "lessons/a.md", "body": "x"}, nil); perr == nil ||
+			perr.Message != "the Assistant's memory is not switched on on this server" {
+			t.Errorf("%s while off = %v", method, perr)
+		}
+	}
+}
+
+func TestMemoryPersonAddsEntry(t *testing.T) {
+	t.Parallel()
+	e := newAssistantMemoryEnv(t, true)
+	_, a := addMember(t, e, "Member A", domain.RoleCollaborator, false)
+	call := memoryCaller(t, e, a.ID, "dev-a")
+	got := addEntry(t, call, "procedures/release.md", "tag, then promote")
+	if got.State != "active" || got.WrittenBy != "person" || got.Trust != protocol.ContextLevelPerson || got.Source != "settings" || !got.Confirmed {
+		t.Fatalf("added = %+v", got)
+	}
+	for path, want := range map[string]string{
+		"rules/ask-me.md":     "entries are added in lessons/",
+		"decisions/x.md":      "entries are added in lessons/",
+		"log/2026-12-01.md":   "log/ and team/ are shown, not stored",
+		"team/ws-shop/x.md":   "log/ and team/ are shown, not stored",
+		"lessons/Bad Name.md": "is not a memory path",
+	} {
+		perr := call(protocol.MethodAssistantMemoryEdit, protocol.AssistantMemoryEditParams{Path: path, Body: "x"}, nil)
+		if perr == nil || !strings.Contains(perr.Message, want) {
+			t.Errorf("add at %s = %v, want %q", path, perr, want)
+		}
+	}
+}
+
+func TestMemoryMethodsPathOrID(t *testing.T) {
+	t.Parallel()
+	e := newAssistantMemoryEnv(t, true)
+	_, a := addMember(t, e, "Member A", domain.RoleCollaborator, false)
+	call := memoryCaller(t, e, a.ID, "dev-a")
+	entry := addEntry(t, call, "context/shop.md", "the shop ships on Fridays")
+	for _, params := range []protocol.AssistantMemoryEntryParams{{Path: "context/shop.md"}, {ID: entry.ID}} {
+		var read protocol.AssistantMemoryReadResult
+		if perr := call(protocol.MethodAssistantMemoryRead, params, &read); perr != nil || read.Entry.ID != entry.ID ||
+			!strings.HasPrefix(read.Markdown, "---\nid: "+entry.ID+"\npath: context/shop.md\n") {
+			t.Fatalf("read %+v = %+v, %v", params, read, perr)
+		}
+	}
+	if perr := call(protocol.MethodAssistantMemoryEdit, protocol.AssistantMemoryEditParams{Path: "context/shop.md", Body: "x", ExpectedVersion: 1}, nil); perr == nil || perr.Code != protocol.CodeInvalidParams {
+		t.Fatalf("a change by path = %v, want refused", perr)
+	}
+	if perr := call(protocol.MethodAssistantMemoryEdit, protocol.AssistantMemoryEditParams{ID: entry.ID, Body: "x", ExpectedVersion: 2}, nil); perr == nil ||
+		perr.Code != protocol.CodeConflict || perr.Message != "entry "+entry.ID+" changed since you saw it, so nothing was changed; reload it" {
+		t.Fatalf("a stale change = %v", perr)
+	}
+}
+
+func TestMemoryHistoryPatch(t *testing.T) {
+	t.Parallel()
+	e := newAssistantMemoryEnv(t, true)
+	_, a := addMember(t, e, "Member A", domain.RoleCollaborator, false)
+	call := memoryCaller(t, e, a.ID, "dev-a")
+	entry := addEntry(t, call, "procedures/release.md", "tag\npromote\n")
+	if perr := call(protocol.MethodAssistantMemoryEdit, protocol.AssistantMemoryEditParams{ID: entry.ID, Body: "tag\nwait for CI\npromote\n", ExpectedVersion: 1}, nil); perr != nil {
+		t.Fatal(perr)
+	}
+	var h protocol.AssistantMemoryHistoryResult
+	if perr := call(protocol.MethodAssistantMemoryHistory, protocol.AssistantMemoryHistoryParams{ID: entry.ID, From: 1, To: 2}, &h); perr != nil {
+		t.Fatal(perr)
+	}
+	if len(h.Versions) != 2 || !strings.HasPrefix(h.Patch, "diff --git a/procedures/release.md b/procedures/release.md\n") || !strings.Contains(h.Patch, "+wait for CI") {
+		t.Fatalf("history = %+v", h)
+	}
+}
+
+func TestMemoryForgetThroughThePage(t *testing.T) {
+	t.Parallel()
+	e := newAssistantMemoryEnv(t, true)
+	_, a := addMember(t, e, "Member A", domain.RoleCollaborator, false)
+	call := memoryCaller(t, e, a.ID, "dev-a")
+	entry := addEntry(t, call, "lessons/flaky-ci.md", "retry the release job once")
+	var res protocol.AssistantMemoryForgetResult
+	if perr := call(protocol.MethodAssistantMemoryForget, protocol.AssistantMemoryForgetParams{ID: entry.ID, ExpectedVersion: 1}, &res); perr != nil ||
+		res.Preview == nil || res.Preview.Entries != 1 || res.Preview.Versions != 1 {
+		t.Fatalf("preview = %+v, %v", res, perr)
+	}
+	if perr := call(protocol.MethodAssistantMemoryForget, protocol.AssistantMemoryForgetParams{ID: entry.ID, ExpectedVersion: 1, Confirm: true}, &res); perr != nil ||
+		len(res.Forgotten) != 1 {
+		t.Fatalf("forget = %+v, %v", res, perr)
+	}
+	var found protocol.AssistantMemorySearchResult
+	if perr := call(protocol.MethodAssistantMemorySearch, protocol.AssistantMemorySearchParams{Query: "release"}, &found); perr != nil || len(found.Entries) != 0 {
+		t.Fatalf("search after forget = %+v, %v", found.Entries, perr)
+	}
+}
+
+func TestAssistantMemorySwitchListsTheFeature(t *testing.T) {
+	t.Parallel()
+	for _, on := range []bool{false, true} {
+		e := newAssistantMemoryEnv(t, on)
+		var info protocol.ServerInfoResult
+		if err := controlClient(t, e).Call(protocol.MethodServerInfo, nil, &info); err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.Contains(info.Features, protocol.FeatureAssistantMemory); got != on {
+			t.Fatalf("switch %t: server.info lists assistant-memory %t", on, got)
+		}
+	}
+}
