@@ -142,6 +142,15 @@ it('keeps the branch and last commit, and the branch the checkout moved to, with
   expect(section.queryByRole('list')).toBeNull()
 })
 
+it('wraps a long branch name in full instead of cutting it short', async () => {
+  const branch = 'feature/billing/round-invoice-totals-to-cents-and-keep-the-tests-passing'
+  renderFor([], { branch })
+  const name = within(await screen.findByRole('button', { name: `Copy branch ${branch}` })).getByText(branch)
+  expect(name.className).not.toMatch(/\btruncate\b/)
+  expect(name.className).toMatch(/\bbreak-all\b/)
+  expect(name.closest('button')!.className).toMatch(/\bwhitespace-normal\b/)
+})
+
 it('groups a multi-repo session by repo, each with its changes and its own checks', async () => {
   const url = 'https://github.com/acme/docs/pull/4'
   vi.mocked(api.runPRFeedback).mockImplementation(async ({ repo }) => (repo ? tracked(4, { repository: 'acme/docs', url }) : { ...tracked(7), pull_request: null }))
