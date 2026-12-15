@@ -218,6 +218,9 @@ type Fixture struct {
 	// servers each session/new, session/resume and session/load names, and
 	// runs a prompt's call and raw lines (see assistant.go).
 	Assistant bool `json:"-"`
+	// Script holds the scripted assistant's lines for prompts it did not
+	// type itself, such as a server-written wake prompt (see LoadScript).
+	Script []ScriptEntry `json:"-"`
 }
 
 func Load(name string) (Fixture, error) {
@@ -263,6 +266,7 @@ type Agent struct {
 	// bridges and socket serve the scripted assistant (Fixture.Assistant).
 	bridges []bridge
 	socket  string
+	meta    json.RawMessage
 }
 
 func New(fix Fixture) *Agent {
@@ -640,8 +644,7 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 		return nil, acp.NewAuthRequired(nil)
 	}
 	if a.fix.Assistant {
-		if out, ran := a.script(ctx, turn, text); ran {
-			a.text(ctx, out)
+		if a.assistantTurn(ctx, turn, text) {
 			if turn.Err() != nil {
 				return map[string]any{"stopReason": "cancelled"}, nil
 			}

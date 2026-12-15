@@ -4195,6 +4195,16 @@ ALTER TABLE assistant_settings ADD COLUMN held_since INTEGER;
 ALTER TABLE assistant_settings ADD COLUMN hold_generation INTEGER NOT NULL DEFAULT 0;
 UPDATE assistant_settings SET held_since = unixepoch(), hold_generation = 1 WHERE assistant_off = 1;
 `,
+	// v181: the assistant-sandbox and assistant-wake options the server
+	// last started with (store/context_level.go), so a start that changes
+	// either lowers every open Assistant context.
+	`
+CREATE TABLE assistant_context_options (
+	id      INTEGER PRIMARY KEY CHECK (id = 1),
+	sandbox INTEGER NOT NULL CHECK (sandbox IN (0, 1)),
+	wake    INTEGER NOT NULL CHECK (wake IN (0, 1))
+);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

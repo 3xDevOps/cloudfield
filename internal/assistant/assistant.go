@@ -24,6 +24,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
+	"github.com/3xDevOps/cloudfield/internal/contextlevel"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -95,8 +96,13 @@ type Config struct {
 	// starts on its own: what their door reads, where their picks are
 	// recorded, and the count of each of their calls, which reports
 	// whether the turn was stopped (wake.Consumer.NoteCall).
-	WakeReads    WakeReads
-	Picks        Picks
+	WakeReads WakeReads
+	Picks     Picks
+	// Contexts keeps the context level of each conversation and turn the
+	// Assistant started on its own, read by Levels; nil keeps none. With
+	// Sandbox on, a call the level says may not send its words asks first.
+	Contexts     contextlevel.Store
+	Levels       *contextlevel.Resolver
 	NoteWakeCall func(ctx context.Context, batch string, t store.WakeTry, card string) (bool, error)
 	// WakeStatus is the member's wake status for Status, and CancelWake
 	// stops the member's turn the Assistant started on its own for cause
@@ -601,6 +607,11 @@ func (s *Service) open(ctx context.Context, m *member, agent string, row *store.
 		return nil, err
 	}
 	srv := s.toolServer(m)
+	if err = s.openContext(ctx, srv, m.id, agent, row); err != nil {
+		cancel()
+		_ = ln.Close()
+		return nil, err
+	}
 	s.wg.Go(func() {
 		if serveErr := srv.Serve(sessCtx, ln); serveErr != nil {
 			slog.Warn("assistant: tool socket stopped", "member", m.id, "error", serveErr)
@@ -1126,6 +1137,9 @@ func (s *Service) send(ctx context.Context, m *member, conv context.Context, gen
 	}
 	live, err := s.ready(ctx, m)
 	if err != nil {
+		return false, err
+	}
+	if err = s.connectorPrompt(ctx, m.id, row.Generation, origin); err != nil {
 		return false, err
 	}
 	m.mu.Lock()

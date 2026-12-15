@@ -123,41 +123,46 @@ func (d *DB) LowerOpenContexts(ctx context.Context, s contextlevel.Seen) (int64,
 	}
 	var n int64
 	err = d.inTx(ctx, func(tx *sql.Tx) error {
-		rows, txErr := tx.QueryContext(ctx, `SELECT `+contextCols+` FROM assistant_contexts WHERE ended_at IS NULL`)
-		if txErr != nil {
-			return txErr
-		}
-		type open struct {
-			id  string
-			cur contextlevel.State
-		}
-		var all []open
-		for rows.Next() {
-			id, cur, scanErr := scanContext(rows)
-			if scanErr != nil {
-				_ = rows.Close()
-				return scanErr
-			}
-			all = append(all, open{id, cur})
-		}
-		if txErr = rows.Close(); txErr != nil {
-			return txErr
-		}
-		if txErr = rows.Err(); txErr != nil {
-			return txErr
-		}
-		for _, o := range all {
-			if _, txErr = lowerContext(ctx, tx, o.id, o.cur, s, now); txErr != nil {
-				return txErr
-			}
-		}
-		n = int64(len(all))
-		return nil
+		var txErr error
+		n, txErr = lowerOpen(ctx, tx, s, now)
+		return txErr
 	})
 	if err != nil {
 		return 0, fmt.Errorf("store: lower open contexts by %s: %w", s.Method, err)
 	}
 	return n, nil
+}
+
+func lowerOpen(ctx context.Context, tx *sql.Tx, s contextlevel.Seen, now int64) (int64, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT `+contextCols+` FROM assistant_contexts WHERE ended_at IS NULL`)
+	if err != nil {
+		return 0, err
+	}
+	type open struct {
+		id  string
+		cur contextlevel.State
+	}
+	var all []open
+	for rows.Next() {
+		id, cur, scanErr := scanContext(rows)
+		if scanErr != nil {
+			_ = rows.Close()
+			return 0, scanErr
+		}
+		all = append(all, open{id, cur})
+	}
+	if err = rows.Close(); err != nil {
+		return 0, err
+	}
+	if err = rows.Err(); err != nil {
+		return 0, err
+	}
+	for _, o := range all {
+		if _, err = lowerContext(ctx, tx, o.id, o.cur, s, now); err != nil {
+			return 0, err
+		}
+	}
+	return int64(len(all)), nil
 }
 
 func (d *DB) Current(ctx context.Context, r contextlevel.Ref) (contextlevel.State, error) {
@@ -252,6 +257,37 @@ func markTree(ctx context.Context, q execer, root domain.RunID, kind string, mem
 	return err
 }
 
+// markMessage marks the tree of session to when words from sender, a
+// member, reach it and sender does not own it, or always when they came
+// through a connector.
+func markMessage(ctx context.Context, q execer, to domain.RunID, sender domain.MemberID, connector bool, at time.Time) error {
+	when, err := encodeTime(at)
+	if err != nil {
+		return err
+	}
+	if _, err = q.ExecContext(ctx, `INSERT INTO context_tree_marks (root_run_id, kind, member_id, at)
+		SELECT COALESCE((SELECT root_run_id FROM run_children WHERE run_id = r.id), r.id), ?, ?, ?
+		FROM visible_runs r WHERE r.id = ? AND (? OR r.member_id <> ?) ON CONFLICT DO NOTHING`,
+		TreeMarkMessage, sender, when, to, connector, sender); err != nil {
+		return fmt.Errorf("mark the session tree of %s: %w", to, err)
+	}
+	return nil
+}
+
+// markMail is markMessage for mail from session from: its owner sent it.
+// Mail from a session no member owns marks nothing.
+func markMail(ctx context.Context, tx *sql.Tx, from, to domain.RunID, at time.Time) error {
+	var sender domain.MemberID
+	err := tx.QueryRowContext(ctx, `SELECT member_id FROM visible_runs WHERE id = ?`, from).Scan(&sender)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read the sender of mail from %s: %w", from, err)
+	}
+	return markMessage(ctx, tx, to, sender, false, at)
+}
+
 const contextCols = `id, level, read_level, trees, several`
 
 const contextWhere = `member_id = ? AND ((kind = 'conversation' AND generation = ?) OR (kind = 'wake' AND wake_id = ?))`
@@ -322,4 +358,35 @@ func nonNilTrees(t []domain.RunID) []domain.RunID {
 		return []domain.RunID{}
 	}
 	return t
+}
+
+// AssistantOptionsAtStart records the assistant-sandbox and assistant-wake
+// options the server starts with and, when either differs from the last
+// start's, lowers every open context to outside in the same step.
+func (d *DB) AssistantOptionsAtStart(ctx context.Context, sandbox, wake bool) error {
+	now, err := encodeTime(time.Now().UTC())
+	if err != nil {
+		return fmt.Errorf("store: record the assistant options: %w", err)
+	}
+	err = d.inTx(ctx, func(tx *sql.Tx) error {
+		// With no start recorded, the last options are their defaults: off.
+		var was struct{ sandbox, wake bool }
+		txErr := tx.QueryRowContext(ctx, `SELECT sandbox, wake FROM assistant_context_options WHERE id = 1`).Scan(&was.sandbox, &was.wake)
+		if txErr != nil && !errors.Is(txErr, sql.ErrNoRows) {
+			return txErr
+		}
+		if was.sandbox == sandbox && was.wake == wake {
+			return nil
+		}
+		if _, txErr = lowerOpen(ctx, tx, contextlevel.Seen{Level: contextlevel.Outside, Method: "start"}, now); txErr != nil {
+			return txErr
+		}
+		_, txErr = tx.ExecContext(ctx, `INSERT INTO assistant_context_options (id, sandbox, wake) VALUES (1, ?, ?)
+			ON CONFLICT (id) DO UPDATE SET sandbox = excluded.sandbox, wake = excluded.wake`, sandbox, wake)
+		return txErr
+	})
+	if err != nil {
+		return fmt.Errorf("store: record the assistant options: %w", err)
+	}
+	return nil
 }

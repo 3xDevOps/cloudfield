@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/docs"
+	"github.com/3xDevOps/cloudfield/internal/contextlevel"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/secretscreen"
@@ -162,6 +163,15 @@ type Server struct {
 	// decide (see Decided): refused nil for a read, else the refusal. An
 	// error from it is the call's answer.
 	Note func(ctx context.Context, method string, refused *protocol.Error) *protocol.Error
+	// Levels keeps the context the socket's calls read in, named by Ref:
+	// every reply lowers it by what it holds, read by Resolver, before it
+	// is returned. Nil keeps none.
+	Levels   contextlevel.Store
+	Ref      func() contextlevel.Ref
+	Resolver Resolver
+	// LevelGate makes a call that changes state ask first when the
+	// context's level says its words may not go where they would.
+	LevelGate bool
 }
 
 type decidedKey struct{}
@@ -349,15 +359,20 @@ func (s *Server) serveCall(ctx context.Context, req protocol.Request) (json.RawM
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	if len(relay) > 0 || asks || tier == tierReversible && s.marked(ctx) {
+	note := s.levelNote(ctx, req, tier)
+	if len(relay) > 0 || asks || note != "" || tier == tierReversible && s.marked(ctx) {
 		tier = tierConfirmed
 	}
-	result, rpcErr := s.run(ctx, req, tier)
+	result, rpcErr := s.run(ctx, req, tier, note)
 	if screened {
 		var returned bool
 		if result, rpcErr, returned = screenReply(req.Method, shape, req.Params, result, rpcErr); returned && admitted != nil {
 			admitted()
 		}
+	}
+	if lowerErr := s.lower(ctx, req, result, rpcErr); lowerErr != nil {
+		slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", "level_not_recorded")
+		return nil, lowerErr
 	}
 	outcome := "ok"
 	if rpcErr != nil {
@@ -531,7 +546,7 @@ func (s *Server) relayed(ctx context.Context, req protocol.Request) ([]string, *
 	return nil, nil
 }
 
-func (s *Server) run(ctx context.Context, req protocol.Request, tier string) (json.RawMessage, *protocol.Error) {
+func (s *Server) run(ctx context.Context, req protocol.Request, tier, note string) (json.RawMessage, *protocol.Error) {
 	params, reason, err := statedReason(req.Method, req.Params)
 	if err == nil {
 		params, err = Prepare(s.Member, req.Method, params)
@@ -546,7 +561,7 @@ func (s *Server) run(ctx context.Context, req protocol.Request, tier string) (js
 	case req.Method == protocol.MethodAssistantViewContext:
 		return s.serveView()
 	case tier == tierConfirmed:
-		if result, ok := s.replayTemplateLaunch(ctx, req); ok {
+		if result, ok := s.replayTemplateLaunch(ctx, req, note); ok {
 			return result, nil
 		}
 		if req.Method == protocol.MethodAssistantRemember {
@@ -556,7 +571,7 @@ func (s *Server) run(ctx context.Context, req protocol.Request, tier string) (js
 			}
 			req.Params, _ = json.Marshal(pinned)
 		}
-		c := protocol.AssistantConfirmation{Method: req.Method, Params: req.Params, CreatedAt: time.Now().UTC(), Reason: reason}
+		c := protocol.AssistantConfirmation{Method: req.Method, Params: req.Params, CreatedAt: time.Now().UTC(), Reason: reason, LevelNote: note}
 		if rpcErr := s.Summarize(ctx, &c); rpcErr != nil {
 			return nil, rpcErr
 		}
@@ -619,8 +634,8 @@ func (s *Server) Call(ctx context.Context, method string, params json.RawMessage
 // launches nothing, so a key with no run falls through to the card, as
 // every call does in a marked conversation: the replay reserves the key
 // and follows the run before anyone approves.
-func (s *Server) replayTemplateLaunch(ctx context.Context, req protocol.Request) (json.RawMessage, bool) {
-	if req.Method != protocol.MethodTemplateLaunch || s.marked(ctx) {
+func (s *Server) replayTemplateLaunch(ctx context.Context, req protocol.Request, note string) (json.RawMessage, bool) {
+	if req.Method != protocol.MethodTemplateLaunch || note != "" || s.marked(ctx) {
 		return nil, false
 	}
 	var fields map[string]json.RawMessage

@@ -5,32 +5,24 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/assistant/assistanttest"
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
-const (
-	bgImage    = "busybox:1.36"
-	bgMount    = "/bg"
-	bgAgentBin = "/opt/acpmock/agent"
-	bgUser     = "65534:65534"
-)
+const bgMount = "/bg"
 
 // backgroundScript is a process the agent starts in one turn. It waits for
 // the test's go-<n> file, then makes a tool call; "detached-env" also takes
@@ -59,122 +51,6 @@ for n in 1 2; do
 done
 `
 
-// backgroundHost runs the assistant's adapter, the acpmock agent, under the real
-// dev-exec supervisor in a busybox container. Like the scheduler, every start
-// replaces the container, and turning the assistant off destroys it.
-type backgroundHost struct {
-	d                  *runtime.Docker
-	dir, server, agent string
-	shared             string
-
-	mu  sync.Mutex
-	cid runtime.ID
-}
-
-func (h *backgroundHost) AssistantAdapter(string) (scheduler.AssistantLaunch, error) {
-	return scheduler.AssistantLaunch{Argv: []string{bgAgentBin, "claude"}, Mode: "auto"}, nil
-}
-
-func (h *backgroundHost) StartAssistantExec(ctx context.Context, member domain.MemberID, _, _ string, spec runtime.ExecSpec, _ func()) (runtime.ManagedExec, error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if err := h.removeLocked(ctx); err != nil {
-		return nil, err
-	}
-	cid, err := h.d.Create(ctx, runtime.Spec{
-		Name:       fmt.Sprintf("it-assistant-bg-%d", time.Now().UnixNano()),
-		Image:      bgImage,
-		User:       bgUser,
-		WorkingDir: scheduler.AssistantCwd,
-		Command:    []string{"/bin/sh", "-c", "trap 'exit 0' TERM; while :; do sleep 3600 & wait $!; done"},
-		Mounts: []runtime.Mount{
-			{HostPath: scheduler.AssistantInstructionsDir(h.dir, member), ContainerPath: scheduler.AssistantCwd, ReadOnly: true},
-			{HostPath: scheduler.AssistantSocketDir(h.dir, member), ContainerPath: coordtransport.AssistantMountDir, ReadOnly: true},
-			{HostPath: h.server, ContainerPath: coordtransport.BinaryPath, ReadOnly: true},
-			{HostPath: h.server, ContainerPath: coordtransport.CLIPath, ReadOnly: true},
-			{HostPath: h.agent, ContainerPath: bgAgentBin, ReadOnly: true},
-			{HostPath: h.shared, ContainerPath: bgMount},
-		},
-	})
-	if err != nil {
-		return nil, err
-	}
-	h.cid = cid
-	if err = h.d.Start(ctx, cid); err != nil {
-		return nil, err
-	}
-	spec.WorkingDir = scheduler.AssistantCwd
-	return h.d.StartExecPipe(ctx, cid, spec)
-}
-
-func (h *backgroundHost) container() runtime.ID {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.cid
-}
-
-func (h *backgroundHost) removeLocked(ctx context.Context) error {
-	if h.cid == "" {
-		return nil
-	}
-	err := h.d.Destroy(ctx, h.cid)
-	h.cid = ""
-	return err
-}
-
-func (h *backgroundHost) StopAssistantExec(ctx context.Context, identity runtime.ExecIdentity) error {
-	exec, err := h.d.RecoverExec(ctx, identity)
-	if errors.Is(err, runtime.ErrNotFound) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	defer func() { _ = exec.Detach() }()
-	_, err = exec.Stop(ctx, time.Second)
-	return err
-}
-
-func (h *backgroundHost) DiscardAssistantState(ctx context.Context, _ domain.MemberID) error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.removeLocked(ctx)
-}
-
-func (h *backgroundHost) RemoveAssistant(ctx context.Context, m domain.MemberID) error {
-	return h.DiscardAssistantState(ctx, m)
-}
-
-func (h *backgroundHost) PrepareAssistantContainer(context.Context, domain.MemberID) error {
-	return nil
-}
-
-func (h *backgroundHost) ReleaseReadyAssistantContainers(context.Context) error { return nil }
-
-func (h *backgroundHost) StopAssistantContainers(ctx context.Context, m domain.MemberID) error {
-	return h.DiscardAssistantState(ctx, m)
-}
-
-func (h *backgroundHost) AssistantContainerRemoved(ctx context.Context, id runtime.ID) (bool, error) {
-	_, err := h.d.Inspect(ctx, id)
-	if errors.Is(err, runtime.ErrNotFound) {
-		return true, nil
-	}
-	return false, err
-}
-
-func (h *backgroundHost) AssistantLoginFound(domain.MemberID, string) (bool, error) { return true, nil }
-
-func (h *backgroundHost) AssistantAccount(context.Context, domain.MemberID, string) (protocol.AssistantAccount, error) {
-	return protocol.AssistantAccount{}, nil
-}
-
-func (h *backgroundHost) AssistantSignInRecorded(domain.MemberID) (bool, error) { return true, nil }
-
-func (h *backgroundHost) AssistantDisk(domain.MemberID) *protocol.AssistantDisk { return nil }
-
-func (h *backgroundHost) MeasureAssistantDisk(domain.MemberID) error { return nil }
-
 // backgroundCaller is the server behind the tool socket: it lists Claude Code as
 // the member's agent and records every other call.
 type backgroundCaller struct{ actionServer }
@@ -192,58 +68,29 @@ func (c *backgroundCaller) seen() []string {
 	return slices.Clone(c.calls)
 }
 
-func buildTestBinary(t *testing.T, pkg, name string) string {
-	t.Helper()
-	out := filepath.Join(t.TempDir(), name)
-	build := exec.CommandContext(t.Context(), "go", "build", "-o", out, pkg)
-	build.Dir = "../.."
-	build.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if b, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build %s: %v (%s)", pkg, err, b)
-	}
-	return out
-}
-
 type backgroundRig struct {
 	svc    *Service
-	host   *backgroundHost
+	host   *assistanttest.Host
 	caller *backgroundCaller
 	shared string
 }
 
 func newBackgroundRig(t *testing.T, server, agent string) *backgroundRig {
 	t.Helper()
-	d, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"aether.test": t.Name()}), runtime.WithNetworkMode("none"))
-	if err != nil {
-		t.Skipf("Docker is unavailable: %v", err)
-	}
-	t.Cleanup(func() { _ = d.Close() })
-	dir := t.TempDir()
+	host := assistanttest.NewHost(t, server, agent, "m1")
 	shared := filepath.Join(t.TempDir(), "bg")
-	if err = os.Mkdir(shared, 0o777); err != nil {
+	if err := os.Mkdir(shared, 0o777); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.Chmod(shared, 0o777); err != nil {
+	if err := os.Chmod(shared, 0o777); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(filepath.Join(shared, "bg.sh"), []byte(backgroundScript), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(shared, "bg.sh"), []byte(backgroundScript), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, sub := range []string{scheduler.AssistantInstructionsDir(dir, "m1"), scheduler.AssistantSocketDir(dir, "m1")} {
-		if err = os.MkdirAll(sub, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	host := &backgroundHost{d: d, dir: dir, shared: shared, server: server, agent: agent}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		host.mu.Lock()
-		defer host.mu.Unlock()
-		_ = host.removeLocked(ctx)
-	})
+	host.Mounts = []runtime.Mount{{HostPath: shared, ContainerPath: bgMount}}
 	caller := &backgroundCaller{}
-	svc := New(Config{Dir: dir, Store: ungrantedStore{newMemStore()}, Host: host, Caller: func(domain.MemberID) tools.Caller { return caller }})
+	svc := New(Config{Dir: host.Dir, Store: ungrantedStore{newMemStore()}, Host: host, Caller: func(domain.MemberID) tools.Caller { return caller }})
 	t.Cleanup(func() { _ = svc.Close() })
 	return &backgroundRig{svc: svc, host: host, caller: caller, shared: shared}
 }
@@ -327,8 +174,8 @@ func TestIntegrationTurnEndEndsBackgroundProcesses(t *testing.T) {
 		{"detached", "setsid sh " + bgMount + "/bg.sh detached"},
 		{"detached-env", "setsid sh " + bgMount + "/bg.sh detached-env"},
 	}
-	server := buildTestBinary(t, "./cmd/aether-server", "aether-server")
-	agent := buildTestBinary(t, "./internal/acphost/acpmock/agent", "agent")
+	server := assistanttest.BuildBinary(t, "./cmd/aether-server", "aether-server")
+	agent := assistanttest.BuildBinary(t, "./internal/acphost/acpmock/agent", "agent")
 	for _, p := range cases {
 		mode := p.mode
 		t.Run(mode, func(t *testing.T) {

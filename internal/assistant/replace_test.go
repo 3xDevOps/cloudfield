@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -425,8 +427,6 @@ func TestConnectorTurnSeesNoViewContextWhileReplaced(t *testing.T) {
 
 func TestReplacementFinishesAfterItsCallerStopsWaiting(t *testing.T) {
 	w := newReplaceWorld(t)
-	contextReplacedLimit = time.Second
-	t.Cleanup(func() { contextReplacedLimit = 60 * time.Second })
 	var mu sync.Mutex
 	calls := 0
 	for range 2 {
@@ -458,21 +458,31 @@ func TestContextReplacedHookRunsBeforeStopAndNeverBlocks(t *testing.T) {
 	w.caller = twoAgents{}
 	w.start()
 	m := w.svc.member(w.member)
-	contextReplacedLimit = 50 * time.Millisecond
-	t.Cleanup(func() { contextReplacedLimit = 60 * time.Second })
+	// Each hook's limit is a context only the test ends: limits[i] ends the
+	// limit of the i-th hook call.
+	var mu sync.Mutex
+	var limits []context.CancelFunc
+	hookLimit = func(ctx context.Context) (context.Context, context.CancelFunc) {
+		hctx, cancel := context.WithCancel(ctx)
+		mu.Lock()
+		limits = append(limits, cancel)
+		mu.Unlock()
+		return hctx, cancel
+	}
+	t.Cleanup(func() {
+		hookLimit = func(ctx context.Context) (context.Context, context.CancelFunc) {
+			return context.WithTimeout(ctx, contextReplacedLimit)
+		}
+	})
 	type call struct {
 		reason     ContextReplaceReason
 		live       bool
-		entered    time.Time
-		deadline   time.Time
+		limitEnded bool
 		generation int64
-		read       time.Time
+		limit      int
 	}
-	var mu sync.Mutex
 	var calls []call
 	note := func(ctx context.Context, reason ContextReplaceReason) {
-		entered := time.Now()
-		deadline, _ := ctx.Deadline()
 		live := m.live() != nil
 		// A reader of the conversation is not held up by the replacement.
 		generation, err := w.svc.Generation(ctx, w.member)
@@ -480,48 +490,76 @@ func TestContextReplacedHookRunsBeforeStopAndNeverBlocks(t *testing.T) {
 			t.Error(err)
 		}
 		mu.Lock()
-		calls = append(calls, call{reason, live, entered, deadline, generation, time.Now()})
+		calls = append(calls, call{reason, live, ctx.Err() != nil, generation, len(limits)})
 		mu.Unlock()
 	}
 	w.svc.OnBeforeContextReplaced(func(ctx context.Context, _ domain.MemberID, reason ContextReplaceReason) error {
 		note(ctx, reason)
 		return errors.New("the hook failed")
 	})
+	// The second hook never returns until the test ends.
+	stuck, release := make(chan struct{}, 2), make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	var returned atomic.Int32
 	w.svc.OnBeforeContextReplaced(func(ctx context.Context, _ domain.MemberID, reason ContextReplaceReason) error {
 		note(ctx, reason)
-		<-ctx.Done()
-		time.Sleep(time.Second)
+		stuck <- struct{}{}
+		<-release
+		returned.Add(1)
 		return ctx.Err()
 	})
 	path := w.svc.logPath(w.member)
 	last := lastSeq(t, path)
-	start := time.Now()
-	if live, err := w.svc.ensure(t.Context(), w.member, "codex"); err != nil || live == nil {
-		t.Fatalf("start codex = %v, %v", live, err)
+	// replace runs f, ends the second hook's limit once it is stuck, and
+	// waits for f, which no hook may hold past its limit.
+	replace := func(f func() error) {
+		t.Helper()
+		done := make(chan error, 1)
+		go func() { done <- f() }()
+		select {
+		case <-stuck:
+		case err := <-done:
+			t.Fatalf("replacement ended (%v) before the second hook ran", err)
+		case <-time.After(time.Minute):
+			t.Fatal("the second hook was not called")
+		}
+		mu.Lock()
+		limits[len(limits)-1]()
+		mu.Unlock()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(time.Minute):
+			t.Fatal("a hook that never returns held the replacement past its limit")
+		}
 	}
+	replace(func() error {
+		if live, err := w.svc.ensure(context.Background(), w.member, "codex"); err != nil || live == nil {
+			return fmt.Errorf("start codex = %v, %w", live, err)
+		}
+		return nil
+	})
 	if got := items(t, path); len(got) == 0 || got[0].Seq <= last {
 		t.Fatalf("codex's items = %+v, want the first above seq %d", got, last)
 	}
-	if _, err := w.svc.Reset(t.Context(), w.member); err != nil {
-		t.Fatal(err)
-	}
-	if took := time.Since(start); took > 1800*time.Millisecond {
-		t.Fatalf("two replacements took %v; a hook held them up", took)
+	replace(func() error {
+		_, err := w.svc.Reset(context.Background(), w.member)
+		return err
+	})
+	if returned.Load() != 0 {
+		t.Fatal("the stuck hook returned; the test proves nothing")
 	}
 	mu.Lock()
 	defer mu.Unlock()
 	reasons := []ContextReplaceReason{ReplaceAgentSwitch, ReplaceAgentSwitch, ReplaceNewConversation, ReplaceNewConversation}
-	if len(calls) != len(reasons) {
-		t.Fatalf("hook calls = %+v, want both hooks on the switch and on New conversation", calls)
+	if len(calls) != len(reasons) || len(limits) != len(reasons) {
+		t.Fatalf("hook calls = %+v under %d limits, want both hooks on the switch and on New conversation, each under its own", calls, len(limits))
 	}
 	for i, c := range calls {
-		if c.reason != reasons[i] || !c.live || c.generation != int64(i/2) || !c.read.Before(c.deadline) {
-			t.Fatalf("hook call %d = %+v, want %s with the session still live and generation %d read in time", i, c, reasons[i], i/2)
-		}
-	}
-	for _, i := range []int{1, 3} {
-		if !calls[i].entered.After(calls[i-1].entered) || !calls[i].deadline.After(calls[i-1].deadline) {
-			t.Fatalf("hook calls = %+v, want the second hook to run after the first failed, under its own limit", calls)
+		if c.reason != reasons[i] || !c.live || c.generation != int64(i/2) || c.limitEnded || c.limit != i+1 {
+			t.Fatalf("hook call %d = %+v, want %s with the session still live, generation %d and its own limit running", i, c, reasons[i], i/2)
 		}
 	}
 }

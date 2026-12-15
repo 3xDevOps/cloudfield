@@ -677,6 +677,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 
 		StagingGitUnconfined: !cfg.GitView,
 	}
+	if err = s.db.AssistantOptionsAtStart(ctx, cfg.AssistantSandbox, cfg.AssistantWake); err != nil {
+		return nil, err
+	}
 	reach := wakeReach{db: s.db, control: s.control}
 	levels := &contextlevel.Resolver{Trees: s.db, Logins: s.db, Reaches: reach.ReachesWorkspace,
 		Holder: func(id domain.RunID) domain.MemberID {
@@ -717,6 +720,8 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Access:    cfg.AssistantAccess,
 		WakeReads: s.db,
 		Picks:     picks,
+		Contexts:  s.db,
+		Levels:    levels,
 		NoteWakeCall: func(ctx context.Context, batch string, t store.WakeTry, card string) (bool, error) {
 			if s.wake == nil {
 				return false, errWakeOff

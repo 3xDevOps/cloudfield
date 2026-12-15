@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -543,7 +544,8 @@ func TestResumeRefusesAnEarlierHoldsDigest(t *testing.T) {
 func TestMembersStoredOffStartHeld(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "aether.db")
-	raw := openLegacy(t, path, len(migrations)-1)
+	held := slices.IndexFunc(migrations, func(m string) bool { return strings.Contains(m, "ADD COLUMN held_since") })
+	raw := openLegacy(t, path, held)
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, public_key, color, role, created_at)
 			VALUES ('off', 'Ada', ?, '#e6194b', 'admin', 1), ('on', 'Grace', ?, '#3cb44b', 'collaborator', 1);

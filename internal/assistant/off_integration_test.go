@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/assistant/assistanttest"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -17,20 +18,20 @@ import (
 // error and forgets the adapter, a prompt is refused while off, and once on
 // again a prompt runs.
 func TestIntegrationTurningTheAssistantOffAfterAPrompt(t *testing.T) {
-	server := buildTestBinary(t, "./cmd/aether-server", "aether-server")
-	agent := buildTestBinary(t, "./internal/acphost/acpmock/agent", "agent")
+	server := assistanttest.BuildBinary(t, "./cmd/aether-server", "aether-server")
+	agent := assistanttest.BuildBinary(t, "./internal/acphost/acpmock/agent", "agent")
 	r := newBackgroundRig(t, server, agent)
 	if e := r.turn(t, "run echo one", false); e.State != protocol.AssistantQueueDone || e.Reply != "one\n" {
 		t.Fatalf("first prompt = %s %q, want done with one", e.State, e.Reply)
 	}
-	first := r.host.container()
+	first := r.host.Container("m1")
 	deadline := time.Now().Add(60 * time.Second)
 	for {
 		row, err := r.svc.cfg.Store.GetAssistantSession(t.Context(), "m1")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if row.ExecIdentity != "" && r.host.container() != first {
+		if row.ExecIdentity != "" && r.host.Container("m1") != first {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -47,7 +48,7 @@ func TestIntegrationTurningTheAssistantOffAfterAPrompt(t *testing.T) {
 		}
 	}
 	use(false)
-	if r.host.container() != "" {
+	if r.host.Container("m1") != "" {
 		t.Fatal("the assistant's container outlived turning it off")
 	}
 	row, err := r.svc.cfg.Store.GetAssistantSession(t.Context(), "m1")

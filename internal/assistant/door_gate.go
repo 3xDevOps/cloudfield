@@ -35,6 +35,9 @@ var errNoPicks = errors.New("this server records no picks")
 // recorded on it, and the rest is refused. Each call is noted on its wake.
 func (s *Service) wakeGate(ctx context.Context, m *member, c *protocol.AssistantConfirmation, origin Origin) error {
 	tools.Decided(ctx)
+	if c.LevelNote != "" {
+		c.LevelNote = contextlevel.WakeNote(c.LevelNote)
+	}
 	d, derr := s.doors.Decide(ctx, grant.DoorCall{Call: grant.Call{Origin: origin.ForGrant(true), Member: m.id, Method: c.Method,
 		Params: c.Params, Confirmed: true, OtherMember: c.OtherMember}, Door: grant.DoorWake, Batch: origin.Batch})
 	if derr != nil {
@@ -124,6 +127,9 @@ func (s *Service) recordPick(ctx context.Context, m *member, c *protocol.Assista
 	}
 	call := shadow.Call{Item: item, Wake: origin.Batch, Method: c.Method, Params: c.Params, Door: door, Need: need,
 		Pick: pick(c), Reason: c.Reason}
+	if c.LevelNote != "" {
+		call.LevelVerdict = contextlevel.Card
+	}
 	if door == shadow.DoorPark {
 		call.CardID = c.ID
 	}

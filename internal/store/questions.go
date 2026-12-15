@@ -566,8 +566,16 @@ func (d *DB) CloseQuestion(ctx context.Context, c QuestionClose) (*Question, *Ru
 		if txErr = revealQuestions(ctx, tx, `q.id = ?`, c.ID); txErr != nil {
 			return txErr
 		}
-		if wrote, txErr = questionReply(ctx, tx, q.RunID, c.Reply, c.ParentReply); txErr != nil || c.Delegate == nil {
+		if wrote, txErr = questionReply(ctx, tx, q.RunID, c.Reply, c.ParentReply); txErr != nil {
 			return txErr
+		}
+		if wrote != nil && c.AnsweredBy != "" {
+			if txErr = markMessage(ctx, tx, wrote.ToRun, c.AnsweredBy, false, c.At); txErr != nil {
+				return txErr
+			}
+		}
+		if c.Delegate == nil {
+			return nil
 		}
 		return doneDelegateAction(ctx, tx, c.Delegate.Member, c.Delegate.NeedKey, at)
 	})

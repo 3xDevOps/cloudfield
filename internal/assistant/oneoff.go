@@ -22,6 +22,7 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/contextlevel"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
@@ -349,6 +350,7 @@ func (s *Service) oneOff(run context.Context, m *member, agent string, spec OneO
 	srv.Offered = slices.Clone(spec.Methods)
 	if spec.Origin.Door == protocol.AssistantDoorWake {
 		srv.Wake, srv.Note = true, s.wakeNote(spec.Origin)
+		s.levelTools(srv, contextlevel.Ref{Member: m.id, Kind: contextlevel.KindWake, Wake: spec.Ref})
 	}
 	served := make(chan struct{})
 	s.wg.Go(func() {

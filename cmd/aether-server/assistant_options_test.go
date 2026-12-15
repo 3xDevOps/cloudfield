@@ -2,6 +2,7 @@ package main
 
 import (
 	"flag"
+	"log/slog"
 	"path/filepath"
 	"testing"
 
@@ -37,6 +38,10 @@ func TestServerRefusesWakeWithoutSandbox(t *testing.T) {
 		return serverupdate.Host{UnderSystemd: func() bool { return false }}
 	}
 	t.Cleanup(func() { hostProcess = serverupdate.HostProcess })
+	// serve installs its log ring as the default logger; a later test that
+	// restores that logger would point the log package back into it.
+	logger := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(logger) })
 	t.Setenv(selfupdate.OptOutEnv, "1")
 	const want = "assistant-wake needs assistant-sandbox: the Assistant's own turns run only in its sandbox; set assistant-sandbox=true or assistant-wake=false"
 

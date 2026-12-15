@@ -18,9 +18,15 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
-// contextReplacedLimit bounds each hook before a replacement. Tests
-// shorten it.
-var contextReplacedLimit = 60 * time.Second
+// contextReplacedLimit bounds each hook before a replacement.
+const contextReplacedLimit = 60 * time.Second
+
+// hookLimit is the context a hook before a replacement runs under; the
+// replacement stops waiting for the hook when it is done. Tests end it
+// themselves.
+var hookLimit = func(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, contextReplacedLimit)
+}
 
 // replaceLog is acphost.ReplaceLogAfter; tests make it fail.
 var replaceLog = acphost.ReplaceLogAfter
@@ -55,7 +61,7 @@ func (s *Service) contextReplaced(ctx context.Context, member domain.MemberID, r
 	hooks := slices.Clone(s.replaced.hooks)
 	s.replaced.mu.Unlock()
 	for _, f := range hooks {
-		hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), contextReplacedLimit)
+		hctx, cancel := hookLimit(context.WithoutCancel(ctx))
 		done := make(chan error, 1)
 		go func() { done <- f(hctx, member, reason) }()
 		select {

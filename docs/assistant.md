@@ -1173,7 +1173,8 @@ A one-off session reads what the need is about, and it never acts:
   have passed it. An action on any other session, or on one with more
   than one need at once, is refused.
 - Each need still sends you its notification and is listed in
-  **Needs you**.
+  **Needs you**. A refused action changes nothing for you: each need of
+  that session stays under **Needs you** with its notification.
 
 Nothing starts while the assistant is off or its
 [hold](#what-waits-when-you-turn-it-on-again) stands, while you

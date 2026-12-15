@@ -79,9 +79,10 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 		if d.Held {
 			c.Held = d.Reason
 		}
-		// In a conversation that read outside text, that text may drive the
-		// call, so neither a grant, a rule nor auto-approval passes it.
-		marked := d.Kind != grant.Refuse && s.outsideRead(ctx, m)
+		// In a conversation that read outside text, or whose level makes the
+		// call ask first, that text may drive the call, so neither a grant,
+		// a rule nor auto-approval passes it.
+		marked := d.Kind != grant.Refuse && (c.LevelNote != "" || s.outsideRead(ctx, m))
 		switch {
 		case marked:
 		case d.Kind == grant.Pass:

@@ -126,6 +126,9 @@ type AssistantConfirmation struct {
 	// Held is why no rule, grant or auto-approval passed the call: the hold
 	// since turning the Assistant off.
 	Held string `json:"held,omitempty"`
+	// LevelNote is why what the conversation has read makes the call ask
+	// first, so that no rule, grant or auto-approval passes it.
+	LevelNote string `json:"level_note,omitempty"`
 }
 
 // States of an assistant approval card. Approved is the decision; running
