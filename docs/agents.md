@@ -238,7 +238,7 @@ before, and so do a server that does not keep launches and
 typed: no prefix is added, and the agent cannot rename it. The server
 refuses a name that is taken, protected or not a valid branch name, and the
 command prints its error, such as
-`rpc error -32602: invalid branch name "main": it is a protected branch name`.
+`rpc error -32602: cannot name the branch "main": it is a protected branch name. Choose another name.`
 Without `--branch`, the agent
 [names the branch](coordination.md#name-the-session-branch).
 
@@ -328,8 +328,8 @@ command in a new tab of the human's Environment terminal,
 `install-<agent>-<six letters or digits>`, never in a tab already open. The tab
 closes when the install succeeds; when it fails, the tab stays open at its
 shell with the error until the human types `exit`
-([harnesses.md](harnesses.md#set-up-an-agent)). At six tabs it stops with the
-server's error, `terminal: at most 6 tabs`, and how to close a tab. A name
+([harnesses.md](harnesses.md#set-up-an-agent)). At six tabs it stops with
+`at most 6 terminal tabs are open; close one and try again` and how to close a tab. A name
 Cloudfield does not ship is registered as your own agent, and no tab opens.
 
 Sign-in works as in step 5, from **Agents** in the dashboard or the CLI; the
@@ -413,7 +413,7 @@ or an agent would take the command as input. At six tabs the server refuses
 the new one and the CLI stops with its error:
 
 ```text
-cloudfield: cli: terminal: terminal: at most 6 tabs
+cloudfield: at most 6 terminal tabs are open; close one and try again
 the sign-in runs in a terminal tab of its own, never in one already open. Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, and if you are still in that tab, type exit at its shell prompt. Exiting main stops every tab. Then run cloudfield agent login claude again
 ```
 
@@ -444,7 +444,7 @@ teammates' counted. The dialog shows the refusal with **Retry**; the CLI
 stops with it:
 
 ```text
-cloudfield: rpc error -32003: your default login is in use by your sessions run-… (they hold it until they end and their sandboxes are removed), and signing it in again rewrites the files they sign in with; sign it in again once no session uses it
+cloudfield: your default login is in use by your sessions run-… (they hold it until they end and their sandboxes are removed), and signing it in again rewrites the files they sign in with; sign it in again once no session uses it
 ```
 
 A spare session, made ahead of a launch and hidden from everyone, does not

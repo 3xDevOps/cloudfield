@@ -189,15 +189,19 @@ describe('workspace settings branch prefix', () => {
     expect(onClose).not.toHaveBeenCalled()
   })
 
-  it('clears a prefix refusal once the field is edited', async () => {
-    const refusal = 'workspace.settings: invalid session branch prefix "team": it must end in / or -'
+  it('drops the example of a refused prefix, and clears the refusal once the field is edited', async () => {
+    const refusal = 'workspace.settings: invalid session branch prefix "team $/": it contains $, which is not allowed in a session branch prefix'
     const client = fakeApi({ workspaceSettings: vi.fn(async () => { throw new Error(refusal) }) })
     const dialog = await open(client)
     const field = dialog.getByLabelText('Session branch prefix')
-    fireEvent.change(field, { target: { value: 'team' } })
+    fireEvent.change(field, { target: { value: 'team $/' } })
+    expect(dialog.getByText('team $/fix-login-redirect')).toBeDefined()
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
     await dialog.findByRole('alert')
+    expect(dialog.queryByText('team $/fix-login-redirect')).toBeNull()
+    expect(field.getAttribute('aria-describedby')).not.toContain('workspace-branch-prefix-example')
     fireEvent.change(field, { target: { value: 'team/' } })
+    expect(dialog.getByText('team/fix-login-redirect')).toBeDefined()
     expect(dialog.queryByRole('alert')).toBeNull()
     expect(field.getAttribute('aria-invalid')).toBeNull()
     expect(field.getAttribute('aria-describedby')).not.toContain('workspace-branch-prefix-error')

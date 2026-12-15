@@ -132,7 +132,11 @@ func (s *Server) filesDownload(ctx context.Context, member domain.MemberID, para
 		return nil, perr
 	}
 	if result.Truncated {
-		return nil, invalidParams(fmt.Sprintf("%s: %s is %d bytes, over the 64 MiB limit", protocol.MethodFilesDownload, p.Path, result.Size))
+		hint := "Read the file from the base branch in your Git clone."
+		if p.RunID != "" {
+			hint = "For a live session, use cloudfield ssh <session-id> cat <path>."
+		}
+		return nil, invalidParams(fmt.Sprintf("%s: %s is %d bytes, over the 64 MiB limit. %s", protocol.MethodFilesDownload, p.Path, result.Size, hint))
 	}
 	return protocol.FilesDownloadResult{Content: result.Content, Size: result.Size}, nil
 }
@@ -357,6 +361,13 @@ func (s *Server) writeRepoFile(ctx context.Context, member domain.MemberID, meth
 			}
 		}
 		if result, err = c.files.FilesWrite(ctx, c.workspace, c.checkout, c.ref, p.Path, content, p.Revision, m.GitIdentity(), signingKey); err != nil {
+			if method == protocol.MethodFilesUpload && errors.Is(err, gitengine.ErrRevisionConflict) {
+				message := "file already exists. Choose another name or set overwrite to true to replace it."
+				if overwrite {
+					message = "file changed during upload. Check the file and try again."
+				}
+				return &protocol.Error{Code: protocol.CodeConflict, Message: method + ": " + message}
+			}
 			return filesWriteError(method, p.RunID, err)
 		}
 		return nil
@@ -482,6 +493,12 @@ func filesReadError(method, run string, err error) *protocol.Error {
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": " + guest.ErrGuestSearchOutdated.Error()}
 	}
 	gone := errors.Is(err, gitengine.ErrCheckoutNotFound) || errors.Is(err, gitengine.ErrRunMetadataNotFound)
+	if run != "" && !gone && (method == protocol.MethodFilesRead || method == protocol.MethodFilesDownload) {
+		if errors.Is(err, fs.ErrNotExist) {
+			return &protocol.Error{Code: protocol.CodeNotFound, Message: method + ": file not found. Check the path and try again."}
+		}
+		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": file could not be read. Try again; if it keeps failing, check the session is running."}
+	}
 	if (method == protocol.MethodFilesFind || method == protocol.MethodFilesSearch) &&
 		(run != "" && !gone || run == "" && !errors.Is(err, gitengine.ErrRepoNotFound)) {
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": " + err.Error()}

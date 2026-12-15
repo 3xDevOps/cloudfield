@@ -143,18 +143,18 @@ export function WorkspaceSettingsDialog({
                 autoCorrect="off"
                 spellCheck={false}
                 aria-invalid={prefixError ? true : undefined}
-                aria-describedby={`${prefixError ? 'workspace-branch-prefix-error ' : ''}workspace-branch-prefix-example workspace-branch-prefix-help`}
+                aria-describedby={`${prefixError ? 'workspace-branch-prefix-error' : 'workspace-branch-prefix-example'} workspace-branch-prefix-help`}
                 onChange={(event) => {
                   setBranchPrefix(event.target.value)
                   if (prefixError) setError(null)
                 }}
               />
               {prefixError && <p id="workspace-branch-prefix-error" role="alert" className="text-ui-sm text-state-failed">{prefixError}</p>}
-              <p id="workspace-branch-prefix-example" className="text-ui-sm text-muted">
+              {!prefixError && <p id="workspace-branch-prefix-example" className="text-ui-sm text-muted">
                 {branchPrefix === '' || /[/-]$/.test(branchPrefix)
                   ? <>New branches are named like<code className="block font-code text-text">{`${branchPrefix}fix-login-redirect`.split(/(?<=[/-])/).map((part, i) => <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>)}</code></>
                   : <>Add <code className="font-code">/</code> or <code className="font-code">-</code> at the end, for example <code className="font-code">team/</code>.</>}
-              </p>
+              </p>}
               <p id="workspace-branch-prefix-help" className="text-ui-sm text-muted">
                 Put in front of each new session&apos;s branch name. Must end in <code className="font-code">/</code> or <code className="font-code">-</code>. Leave empty for no prefix. Applies to names made after you save.
               </p>

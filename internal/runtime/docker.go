@@ -939,6 +939,10 @@ func (d *Docker) Stop(ctx context.Context, id ID, grace time.Duration) error {
 	return nil
 }
 
+// DockerUnreachable reports whether err is a failure to connect to the
+// Docker daemon, whose text names the daemon's socket or address.
+func DockerUnreachable(err error) bool { return client.IsErrConnectionFailed(err) }
+
 // Destroy treats a missing container as success.
 func (d *Docker) Destroy(ctx context.Context, id ID) error {
 	_, err := d.cli.ContainerRemove(ctx, string(id), client.ContainerRemoveOptions{

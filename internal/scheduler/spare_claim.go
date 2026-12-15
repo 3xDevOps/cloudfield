@@ -168,7 +168,7 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 		miss("name its branch: " + err.Error())
 		// A cold launch could not take the name either.
 		if errors.Is(err, gitengine.ErrBranchName) {
-			return nil, branchNameError(err)
+			return nil, launchBranchError(err)
 		}
 		return nil, nil
 	}
