@@ -41,6 +41,7 @@ type Sessions struct {
 
 	mu       sync.Mutex
 	shown    map[string]string
+	since    map[string]time.Time
 	pushes   []Push
 	hidden   []string
 	messages []Sent
@@ -63,16 +64,16 @@ func (s *Sessions) Name(_ context.Context, member domain.MemberID) (string, erro
 	return string(member), nil
 }
 
-func (s *Sessions) ShowRequest(_ context.Context, _ domain.RunID, id, title string, to domain.MemberID, _ time.Time) error {
+func (s *Sessions) ShowRequest(_ context.Context, _ domain.RunID, id, title string, to domain.MemberID, since time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.shown[id]; ok {
 		return nil
 	}
 	if s.shown == nil {
-		s.shown = map[string]string{}
+		s.shown, s.since = map[string]string{}, map[string]time.Time{}
 	}
-	s.shown[id] = title
+	s.shown[id], s.since[id] = title, since
 	s.pushes = append(s.pushes, Push{ID: id, To: to})
 	return nil
 }
@@ -115,6 +116,13 @@ func (s *Sessions) Pushes() []Push {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]Push(nil), s.pushes...)
+}
+
+// Since returns the waiting-since time item id was shown with.
+func (s *Sessions) Since(id string) time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.since[id]
 }
 
 // Messages returns the messages sent so far.

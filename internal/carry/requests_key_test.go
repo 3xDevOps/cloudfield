@@ -113,7 +113,7 @@ func TestALoginRequestComesBackWhenTheSessionNeedsTheLoginAgain(t *testing.T) {
 	}
 }
 
-func TestAForcePushRequestTakesEachNewPair(t *testing.T) {
+func TestAmendedRewriteRequiresFreshDecisionID(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
 	r := f.confined(t, f.owner.ID)
@@ -161,8 +161,11 @@ func TestAForcePushRequestTakesEachNewPair(t *testing.T) {
 	if pushes := f.sessions.Pushes(); len(pushes) != len(ids) {
 		t.Fatalf("pushes %v, want one per request %v", pushes, ids)
 	}
-	shown := f.sessions.Shown()
-	if len(shown) != 1 || shown[ids[len(ids)-1]] != "Force-push fix-login-form to acme/app on GitHub (o2..n2, 4 commits rewritten)" {
+	shown, newest := f.sessions.Shown(), ids[len(ids)-1]
+	if len(shown) != 1 || shown[newest] != "Force-push fix-login-form to acme/app on GitHub (o2..n2, 4 commits rewritten)" {
 		t.Fatalf("shown %v, want only the newest request", shown)
+	}
+	if got := f.sessions.Since(newest); !got.Equal(since.CreatedAt) {
+		t.Fatalf("the newest item waits since %s, want the first request's %s", got, since.CreatedAt)
 	}
 }

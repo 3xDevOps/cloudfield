@@ -44,9 +44,9 @@ type CarryStore interface {
 	// SetCarryRequestCommits sets the old and new commits a waiting
 	// request names.
 	SetCarryRequestCommits(ctx context.Context, id, old, head string) error
-	// WithdrawCarryRequest withdraws waiting request id with result, with
-	// the same errors as DecideCarryRequest.
-	WithdrawCarryRequest(ctx context.Context, id, result string, at time.Time) error
+	// ReplaceCarryRequest withdraws waiting request old as replaced and
+	// creates r in its place in one transaction.
+	ReplaceCarryRequest(ctx context.Context, old string, r *CarryRequest, at time.Time) error
 	DecideCarryRequest(ctx context.Context, id, state string, by domain.MemberID, device string, at time.Time) error
 	FinishCarryRequest(ctx context.Context, id, from, to, result string) error
 	AllowedCarryRewrite(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, repository, ref, old, new string, notBefore time.Time) (string, error)
@@ -386,11 +386,30 @@ func (d *DB) queryCarryRequests(ctx context.Context, op, query string, args ...a
 // CreateCarryRequest writes r as waiting and sets its ID, which starts
 // with "carry-".
 func (d *DB) CreateCarryRequest(ctx context.Context, r *CarryRequest) error {
+	return insertCarryRequest(ctx, d.db, r)
+}
+
+// ReplaceCarryRequest withdraws waiting request old as replaced and creates
+// r in its place, together. A request decided meanwhile stays as decided.
+func (d *DB) ReplaceCarryRequest(ctx context.Context, old string, r *CarryRequest, at time.Time) error {
+	return d.inTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE carry_requests SET state = 'withdrawn', result = 'replaced', decided_at = ? WHERE id = ? AND state = 'waiting'`,
+			at.UnixNano(), old); err != nil {
+			return fmt.Errorf("store: withdraw carry request: %w", err)
+		}
+		return insertCarryRequest(ctx, tx, r)
+	})
+}
+
+func insertCarryRequest(ctx context.Context, db interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}, r *CarryRequest) error {
 	id, err := newID("carry")
 	if err != nil {
 		return err
 	}
-	if _, err = d.db.ExecContext(ctx,
+	if _, err = db.ExecContext(ctx,
 		`INSERT INTO carry_requests (id, run_id, workspace_id, kind, ref, old, new, pr_number,
 			repository, head, base, login, merge_method, state, created_at, result)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?)`,
@@ -452,19 +471,6 @@ func (d *DB) DecideCarryRequest(ctx context.Context, id, state string, by domain
 	}
 	if err != nil {
 		return fmt.Errorf("store: decide carry request: %w", err)
-	}
-	return nil
-}
-
-func (d *DB) WithdrawCarryRequest(ctx context.Context, id, result string, at time.Time) error {
-	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
-		`UPDATE carry_requests SET state = 'withdrawn', result = ?, decided_at = ? WHERE id = ? AND state = 'waiting'`,
-		result, at.UnixNano(), id))
-	if errors.Is(err, ErrNotFound) {
-		return d.carryRequestMissed(ctx, id)
-	}
-	if err != nil {
-		return fmt.Errorf("store: withdraw carry request: %w", err)
 	}
 	return nil
 }

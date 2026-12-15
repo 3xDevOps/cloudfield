@@ -246,13 +246,10 @@ func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 		// An answer allows the pair its item showed: other commits are a
 		// new request, waiting since the first.
 		row.CreatedAt = waiting.CreatedAt
-		if err = s.store.WithdrawCarryRequest(ctx, waiting.ID, ResultReplaced, s.now()); err != nil && !errors.Is(err, store.ErrConflict) {
+		if err = s.store.ReplaceCarryRequest(ctx, waiting.ID, &row, s.now()); err != nil {
 			return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
 		}
 		if err = s.sessions.HideRequest(ctx, r.RunID, waiting.ID); err != nil {
-			return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
-		}
-		if err = s.store.CreateCarryRequest(ctx, &row); err != nil {
 			return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
 		}
 	case err == nil:
