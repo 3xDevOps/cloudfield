@@ -4,13 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/ops"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/secretscreen"
 )
 
 func assistantOp(t *testing.T, name string) ops.Op {
@@ -86,6 +89,48 @@ func TestMarkReviewedCardNamesTheOwner(t *testing.T) {
 	s := &Server{Caller: &fakeCaller{}, Member: "m2", Access: true, AdmitRead: allowReads, Confirm: confirm}
 	if _, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunReview, Params: json.RawMessage(`{"run_id":"run-1","action":"close"}`)}); perr == nil || perr.Code != protocol.CodeInvalidParams {
 		t.Fatalf("unknown action = %v, want invalid params before a card", perr)
+	}
+}
+
+type reviewTextCaller struct {
+	fakeCaller
+	title, owner string
+}
+
+func (c *reviewTextCaller) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+	switch method {
+	case protocol.MethodRunGet:
+		raw, _ := json.Marshal(protocol.RunResult{Run: protocol.Run{ID: "run-1", Task: c.title, MemberID: "m2"}})
+		return raw, nil
+	case protocol.MethodMemberList:
+		raw, _ := json.Marshal(protocol.MemberListResult{Members: []protocol.Member{{ID: "m2", DisplayName: c.owner}}})
+		return raw, nil
+	}
+	return c.fakeCaller.Call(ctx, method, params)
+}
+
+// TestMarkReviewedCardScreensItsText: the card quotes the session's task
+// and its owner's name through the text rule, the task cut to its first
+// line and maxSummaryText runes.
+func TestMarkReviewedCardScreensItsText(t *testing.T) {
+	token := "ghp_" + strings.Repeat("a1B2", 9)
+	caller := &reviewTextCaller{title: "deploy with " + token + " " + strings.Repeat("x", 200) + "\nsecond line", owner: "Grace " + token}
+	var got protocol.AssistantConfirmation
+	s := &Server{Caller: caller, Member: "m1", Access: true, AdmitRead: allowReads, Confirm: func(_ context.Context, c protocol.AssistantConfirmation) error {
+		got = c
+		return nil
+	}}
+	params, _ := json.Marshal(protocol.RunReviewParams{RunID: "run-1", Action: protocol.RunReviewComplete})
+	if _, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunReview, Params: params}); perr != nil {
+		t.Fatal(perr)
+	}
+	if strings.Contains(got.Summary, token) || strings.Contains(got.OtherOwner, token) || strings.Contains(got.Summary, "second line") {
+		t.Fatalf("card summary %q, owner %q; want the token screened and the task cut", got.Summary, got.OtherOwner)
+	}
+	label := firstLine(secretscreen.Text(caller.title))
+	want := fmt.Sprintf("Mark session run-1 (%q), owned by %s, reviewed: complete, which closes it", label, secretscreen.Text(caller.owner))
+	if got.Summary != want {
+		t.Fatalf("card summary %q, want %q", got.Summary, want)
 	}
 }
 

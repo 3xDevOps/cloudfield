@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/secretscreen"
 )
 
 var reviewDoes = map[string]string{
@@ -14,7 +15,8 @@ var reviewDoes = map[string]string{
 }
 
 // summarizeReview is the card of run.review: the session and what the
-// review does to it.
+// review does to it. The card is stored and pushed as it reads, so the
+// session's text and its owner's name pass the text rule first.
 func (s *Server) summarizeReview(ctx context.Context, req protocol.Request, c *protocol.AssistantConfirmation) *protocol.Error {
 	p, err := protocol.DecodeParams[protocol.RunReviewParams](req.Params)
 	if err != nil || p.RunID == "" {
@@ -29,6 +31,7 @@ func (s *Server) summarizeReview(ctx context.Context, req protocol.Request, c *p
 	if rpcErr != nil {
 		return rpcErr
 	}
-	c.Summary = fmt.Sprintf("Mark session %s (%q)%s reviewed: %s", p.RunID, runLabel(run), commaAfter(ownedBy(c)), does)
+	c.OtherOwner = firstLine(secretscreen.Text(c.OtherOwner))
+	c.Summary = fmt.Sprintf("Mark session %s (%q)%s reviewed: %s", p.RunID, firstLine(secretscreen.Text(runLabel(run))), commaAfter(ownedBy(c)), does)
 	return nil
 }
