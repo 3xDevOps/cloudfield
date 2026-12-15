@@ -38,8 +38,9 @@ type PullDetails struct {
 
 // MemberPullDetails reads fullName#number with member's own GitHub sign-in,
 // read and verified again for this call, and filesPage of its files when
-// filesPage is positive. check runs before the sign-in is read and before
-// every request, so access revoked mid-read stops it with check's error.
+// filesPage is positive, refused when the pull request moved during the
+// read. check runs before the sign-in is read and before every request, so
+// access revoked mid-read stops it with check's error.
 func (s *Service) MemberPullDetails(ctx context.Context, member domain.MemberID, fullName string, number, filesPage int, check func(context.Context) error) (Account, PullDetails, error) {
 	if !validFullName(fullName) || number <= 0 {
 		return Account{}, PullDetails{}, errors.New("github: pull request must be an owner/name on github.com and a positive number")
@@ -120,6 +121,20 @@ func (s *Service) MemberPullDetails(ctx context.Context, member domain.MemberID,
 	}
 	if len(files) > filesPerPage {
 		return Account{}, PullDetails{}, errors.New("github: API returned too many files in one page")
+	}
+	// GitHub reads the files of the pull request's head at that request,
+	// so a push since the metadata would pair one head with another's files.
+	var again struct {
+		Head struct {
+			SHA string `json:"sha"`
+		} `json:"head"`
+		ChangedFiles int `json:"changed_files"`
+	}
+	if err := get(pullPath, &again); err != nil {
+		return Account{}, PullDetails{}, err
+	}
+	if again.Head.SHA != d.HeadSHA || again.ChangedFiles != d.ChangedFiles {
+		return Account{}, PullDetails{}, errors.New("github: pull request " + fullName + "#" + strconv.Itoa(number) + " changed while it was read; read it again")
 	}
 	d.Files = make([]PullFile, 0, len(files))
 	for _, f := range files {

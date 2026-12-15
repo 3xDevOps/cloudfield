@@ -78,6 +78,26 @@ func TestFilesPageAtAHundred(t *testing.T) {
 	}
 }
 
+// TestFilesOfAMovedPullRequestAreRefused: a push between the pull
+// request's metadata and its files fails the read, which names the change,
+// rather than pairing one head with another's files.
+func TestFilesOfAMovedPullRequestAreRefused(t *testing.T) {
+	f := detailsGitHub(t, 1)
+	f.bodies[detailsPath+"/files?page=1&per_page=100"] = filesBody(0, 100)
+	moved := strings.Replace(detailsBody(101), headSHA, "89abcdef0123456789abcdef0123456789abcdef", 1)
+	s, _ := newTestService(t, nativeCredentials(), func(r *http.Request) (*http.Response, error) {
+		resp, err := f.serve(r)
+		if strings.HasSuffix(r.URL.Path, "/files") {
+			f.bodies[detailsPath] = moved
+		}
+		return resp, err
+	})
+	_, d, err := s.MemberPullDetails(t.Context(), "member-1", "acme/app", 7, 1, pass)
+	if err == nil || err.Error() != "github: pull request acme/app#7 changed while it was read; read it again" {
+		t.Fatalf("read across a push = %d files, %v; want it refused as changed", len(d.Files), err)
+	}
+}
+
 // TestPullDetailsChecksBeforeEveryRequest: check runs before each request,
 // so one that fails stops the read before the request after it.
 func TestPullDetailsChecksBeforeEveryRequest(t *testing.T) {

@@ -628,7 +628,9 @@ Every read uses your own GitHub sign-in, read again on each call, so signing
 out or switching accounts applies to the next read; `read_as` names the
 account, and `account` says `session` when you launched the session, `you`
 otherwise. Each read costs one extra GitHub API request to verify the
-sign-in. Without one it fails with the real error and `connect GitHub in
+sign-in, and a read with `files` one more to check that the pull request did
+not move while it was read; if it did, the read fails with `github: pull
+request <owner/name>#<number> changed while it was read; read it again`. Without one it fails with the real error and `connect GitHub in
 Settings → GitHub or with cloudfield github connect`
 ([Connect GitHub](environment-home.md#connect-github)).
 
