@@ -655,8 +655,9 @@ func fillSweepStruct(v reflect.Value, values map[string]any) bool {
 // purpose it gives a subsession, that subsession's report and its evidence
 // packet, questions to its owner with their options' labels, one of which
 // took its default, a subsession's notice and provisional report, its
-// request to start, mail to sessions outside its tree, and its
-// transcripts: its agent's activity detail, its ACP history, its terminal
+// request to start, mail to sessions outside its tree, the branch name its
+// agent gave and its diff's paths and head subject in their events, and
+// its transcripts: its agent's activity detail, its ACP history, its terminal
 // output and the evidence transcript that copies it. It then calls every
 // method of the control channel's registry, and reads the event stream
 // with its history, as each outsider twice. As a person (a member who is
@@ -853,6 +854,16 @@ func TestCarriedTextSweep(t *testing.T) {
 	if _, err = srv.srv.Bus().Publish(ctx, events.Event{WorkspaceID: e.ws.ID, RunID: domain.RunID(root.ID),
 		Payload: events.AgentEventPayload{Kind: events.AgentToolCall, Tool: "Bash", ToolUseID: "sweep-tool", Detail: transcript + "detail ls"}}); err != nil {
 		t.Fatalf("publish the root's agent activity: %v", err)
+	}
+	for _, p := range []events.Payload{
+		events.GitBranchRenamedPayload{From: "cloudfield/walrus-draft", To: "cloudfield/quokkabranch"},
+		events.GitBranchPayload{WorkspaceID: e.ws.ID, Branch: "cloudfield/quokkabranch", Commit: "abc123", Previous: "abc122"},
+		events.RunDiffPayload{Files: []events.FileDiffStat{{Path: "quokkapath/login.go", Additions: 1}}, Head: "abc123",
+			HeadSubject: "quokkasubject", NotCurrent: &events.DiffNotCurrent{Error: "git: quokkapath/login.go", Reported: "quokkareported"}},
+	} {
+		if _, err = srv.srv.Bus().Publish(ctx, events.Event{WorkspaceID: e.ws.ID, RunID: domain.RunID(root.ID), Payload: p}); err != nil {
+			t.Fatalf("publish the root's %s: %v", p.EventType(), err)
+		}
 	}
 	items, err := acphost.OpenLog(srv.srv.pty.ItemLogPath(domain.RunID(root.ID)))
 	if err != nil {
