@@ -312,9 +312,13 @@ func (s *Server) slackUnlinkCard(ctx context.Context, member domain.MemberID, _ 
 	if st.Link == nil {
 		return protocol.DailyCard{}, &protocol.Error{Code: protocol.CodeNotFound, Message: "You have no Slack account linked."}
 	}
-	linked := fmt.Sprintf("user %s in team %s, linked %s", st.Link.UserID, st.Link.TeamID, st.Link.LinkedAt)
+	linked := slackLinkFact(*st.Link)
 	return protocol.DailyCard{Title: "Unlink Slack", Confirm: "Disconnect", Keep: "Keep it",
-		Lines: []protocol.DailyLine{line("Slack", linked)}, Facts: []protocol.DailyFact{fact("slack", "Slack link", linked)}}, nil
+		Lines: []protocol.DailyLine{line("Slack", linked.Value)}, Facts: []protocol.DailyFact{linked}}, nil
+}
+
+func slackLinkFact(l protocol.SlackLink) protocol.DailyFact {
+	return fact("slack", "Slack link", fmt.Sprintf("user %s in team %s, linked %s", l.UserID, l.TeamID, l.LinkedAt))
 }
 
 func (s *Server) connectorRevokeCard(ctx context.Context, member domain.MemberID, p protocol.ConnectorRevokeParams) (protocol.DailyCard, *protocol.Error) {

@@ -60,6 +60,8 @@ type fakeSlack struct {
 	counter int
 	// refuse is the error Slack answers the next call of a method with.
 	refuse map[string]string
+	// posting, when set, runs as Slack takes each chat.postMessage.
+	posting func(slackCall)
 }
 
 func newFakeSlack(t *testing.T) *fakeSlack {
@@ -105,6 +107,9 @@ func (f *fakeSlack) serve(w http.ResponseWriter, r *http.Request) {
 		f.counter++
 		ts := fmt.Sprintf("100.%06d", f.counter)
 		f.mu.Unlock()
+		if posting := f.posting; posting != nil && method == "chat.postMessage" {
+			posting(c)
+		}
 		if refusal != "" {
 			_, _ = fmt.Fprintf(w, `{"ok":false,"error":%q}`, refusal)
 			return

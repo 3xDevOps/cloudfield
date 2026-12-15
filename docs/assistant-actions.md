@@ -225,6 +225,11 @@ rules as its `id` and `wording`, so that `rule_revoke` can name one.
 A notification card that turns pushes off says `Cards waiting for you still
 push.`
 
+A `slack_unlink` card removes only the Slack link it showed, and that link
+gets the last message. If you link Slack again before it runs, the new link
+stays: `slack.unlink: nothing was unlinked: your Slack link changed after
+the card was made.`
+
 The Assistant acts only on you. It refuses, before any card and again when
 the call runs:
 
