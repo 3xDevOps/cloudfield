@@ -391,3 +391,103 @@ func TestMemberRulesNeverCrossMembers(t *testing.T) {
 		t.Fatalf("B owns %d rules", n)
 	}
 }
+
+func TestMemberRuleLapsesOnRead(t *testing.T) {
+	t.Parallel()
+	db, _ := openRulesDB(t)
+	ctx := context.Background()
+	m := mustCreateMember(t, db)
+	ws := mustCreateWorkspace(t, db)
+	ended := mustCreateRun(t, db, ws.ID, m.ID, domain.RunCompleted)
+	merged := mustCreateRun(t, db, ws.ID, m.ID, domain.RunMerged)
+	open := mustCreateRun(t, db, ws.ID, m.ID, domain.RunRunning)
+	now := time.Now().UTC()
+	soon := now.Add(time.Hour)
+	add := func(words string, set func(*RuleWrite)) *MemberRule {
+		w := judged(m.ID, words)
+		set(&w)
+		r, err := db.AddMemberRule(ctx, w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	byTime := add("ask me before merging until friday", func(w *RuleWrite) { w.UntilAt = &soon })
+	byEnd := add("ask me before closing this one", func(w *RuleWrite) { w.UntilEvent = "session_ended:" + string(ended.ID) })
+	byMerge := add("ask me until it is merged", func(w *RuleWrite) { w.UntilEvent = "session_merged:" + string(merged.ID) })
+	notYet := add("ask me until the open one ends", func(w *RuleWrite) { w.UntilEvent = "session_ended:" + string(open.ID) })
+	notMerged := add("ask me until the open one merges", func(w *RuleWrite) { w.UntilEvent = "session_merged:" + string(ended.ID) })
+
+	if _, err := db.EnforcedNarrowings(ctx, m.ID, now.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []*MemberRule{byTime, byEnd, byMerge} {
+		got, err := db.GetMemberRule(ctx, m.ID, r.ID)
+		if err != nil || got.State != "retired" || got.EndedReason != "lapsed" || entryState(t, db, r.EntryID) != "retired" {
+			t.Fatalf("%q = %+v, %v; want lapsed with its entry retired", r.Words, got, err)
+		}
+		if evs, _ := db.MemberRuleEvents(ctx, m.ID, r.ID); evs[len(evs)-1].Kind != "lapsed" {
+			t.Fatalf("%q events = %+v", r.Words, evs)
+		}
+	}
+	for _, r := range []*MemberRule{notYet, notMerged} {
+		if got, _ := db.GetMemberRule(ctx, m.ID, r.ID); got.State != "active" {
+			t.Fatalf("%q = %+v; want active", r.Words, got)
+		}
+	}
+	if _, err := db.RemoveLapsedRule(ctx, m.ID, byTime.ID, device, now); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := db.GetMemberRule(ctx, m.ID, byTime.ID); got.ReviewedAt == nil || got.State != "retired" {
+		t.Fatalf("removed lapsed rule = %+v; want reviewed and kept in History", got)
+	}
+}
+
+func TestMemberRuleForgetKeepsHold(t *testing.T) {
+	t.Parallel()
+	db, _ := openRulesDB(t)
+	ctx := context.Background()
+	m := mustCreateMember(t, db)
+	e, err := db.AddMemberRule(ctx, enforced(m.ID, "ask me about migrations first", `{"path_glob":["**/migrations/**"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, _ := db.AddMemberRule(ctx, judged(m.ID, "ask me before merging anything"))
+	for range 2 {
+		tx, err := db.db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range []string{e.EntryID, j.EntryID} {
+			if err := HoldRuleForForgetTx(ctx, tx, m.ID, entry); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		held, _ := db.GetMemberRule(ctx, m.ID, e.ID)
+		if held.State != "active" || !held.Held || held.Words != "" || held.EntryID != "" || held.Enforcement != "enforced" || string(held.Predicate) != `{"path_glob":["**/migrations/**"]}` {
+			t.Fatalf("held = %+v; want an active enforced restriction with no words", held)
+		}
+		gone, _ := db.GetMemberRule(ctx, m.ID, j.ID)
+		if gone.State != "retired" || gone.EndedReason != "forgotten" || gone.Words != "" || gone.EntryID != "" {
+			t.Fatalf("judged = %+v; want retired forgotten with no words", gone)
+		}
+	}
+	gate, err := db.EnforcedNarrowings(ctx, m.ID, time.Now())
+	if err != nil || len(gate) != 1 || gate[0].ID != e.ID {
+		t.Fatalf("gate rules = %+v, %v; want the kept restriction", gate, err)
+	}
+	other := mustCreateMember(t, db)
+	if _, err := db.LiftRuleHold(ctx, other.ID, e.ID, device); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("another member lifting = %v", err)
+	}
+	lifted, err := db.LiftRuleHold(ctx, m.ID, e.ID, device)
+	if err != nil || lifted.State != "retired" || lifted.EndedReason != "lifted" {
+		t.Fatalf("lifted = %+v, %v", lifted, err)
+	}
+	if gate, _ := db.EnforcedNarrowings(ctx, m.ID, time.Now()); len(gate) != 0 {
+		t.Fatalf("gate rules after Lift = %+v", gate)
+	}
+}

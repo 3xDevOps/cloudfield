@@ -200,6 +200,9 @@ func getMemberRule(ctx context.Context, q rowQuerier, member domain.MemberID, id
 
 // GetMemberRule reads one of member's rules.
 func (d *DB) GetMemberRule(ctx context.Context, member domain.MemberID, id string) (*MemberRule, error) {
+	if err := d.lapse(ctx, member, time.Now().UTC()); err != nil {
+		return nil, err
+	}
 	return getMemberRule(ctx, d.db, member, id)
 }
 
@@ -239,6 +242,9 @@ type RuleList struct {
 
 // ListMemberRules lists member's rules, newest first.
 func (d *DB) ListMemberRules(ctx context.Context, member domain.MemberID, q RuleList) ([]MemberRule, error) {
+	if err := d.lapse(ctx, member, time.Now().UTC()); err != nil {
+		return nil, err
+	}
 	where := ` WHERE member_id = ?`
 	args := []any{member}
 	switch q.View {

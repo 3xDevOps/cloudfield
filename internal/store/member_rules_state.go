@@ -154,6 +154,9 @@ func (d *DB) RemoveLapsedRule(ctx context.Context, member domain.MemberID, id st
 // EnforcedNarrowings are member's active enforced narrowings, kept
 // restrictions included: what the narrowing gate matches a call against.
 func (d *DB) EnforcedNarrowings(ctx context.Context, member domain.MemberID, now time.Time) ([]MemberRule, error) {
+	if err := d.lapse(ctx, member, now); err != nil {
+		return nil, err
+	}
 	return queryMemberRules(ctx, d.db, `SELECT `+memberRuleColumns+` FROM member_rules
 		WHERE member_id = ? AND state = 'active' AND enforcement = 'enforced' AND direction = 'narrow' ORDER BY created_at, id`, member)
 }
@@ -195,6 +198,9 @@ func ruleLineBytes(r MemberRule) int {
 // then rules that came from preferences newest first. loaded fills
 // RulesBudget in that order; left are the rest.
 func (d *DB) RulesForMemory(ctx context.Context, member domain.MemberID, now time.Time) (loaded, left []MemberRule, bytes int, err error) {
+	if err := d.lapse(ctx, member, now); err != nil {
+		return nil, nil, 0, err
+	}
 	rules, err := queryMemberRules(ctx, d.db, `SELECT `+memberRuleColumns+` FROM member_rules WHERE member_id = ? AND state = 'active'
 		ORDER BY CASE WHEN enforcement = 'enforced' THEN 0 WHEN from_preference = 0 THEN 1 ELSE 2 END,
 			CASE WHEN enforcement = 'enforced' THEN created_at ELSE -created_at END, id`, member)
@@ -209,4 +215,76 @@ func (d *DB) RulesForMemory(ctx context.Context, member domain.MemberID, now tim
 		loaded, bytes = append(loaded, r), bytes+n
 	}
 	return loaded, nil, bytes, nil
+}
+
+// HoldRuleForForgetTx runs in the transaction that forgets member's entry
+// entryID. An active enforced narrowing keeps its restriction with no
+// words until the member lifts it; any other rule is retired with its
+// words cleared. Run again, it does the same.
+func HoldRuleForForgetTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, entryID string) error {
+	r, err := scanMemberRule(tx.QueryRowContext(ctx, `SELECT `+memberRuleColumns+` FROM member_rules WHERE member_id = ? AND entry_id = ?`, member, entryID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	at, err := encodeTime(now)
+	if err != nil {
+		return err
+	}
+	if r.State == "active" && r.Enforcement == "enforced" && r.Direction == "narrow" {
+		if _, err := tx.ExecContext(ctx, `UPDATE member_rules SET held = 1, words = '', reason = '', entry_id = NULL, changed_at = ?
+			WHERE member_id = ? AND id = ?`, at, member, r.ID); err != nil {
+			return fmt.Errorf("store: keep rule %s: %w", r.ID, err)
+		}
+		return addRuleEvent(ctx, tx, r, "held", now, RuleActor{})
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE member_rules SET state = 'retired', ended_reason = 'forgotten', words = '', reason = '',
+		entry_id = NULL, changed_at = ? WHERE member_id = ? AND id = ?`, at, member, r.ID); err != nil {
+		return fmt.Errorf("store: forget rule %s: %w", r.ID, err)
+	}
+	return nil
+}
+
+// lapse retires member's rules whose end has come, each with its entry, in
+// one transaction. A rule ends at its time, when its session reaches a
+// terminal status, or when its session's work is merged.
+func (d *DB) lapse(ctx context.Context, member domain.MemberID, now time.Time) error {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := d.lapseDue(ctx, tx, member, now); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// lapseDue is lapse inside the caller's transaction.
+func (d *DB) lapseDue(ctx context.Context, tx *sql.Tx, member domain.MemberID, now time.Time) error {
+	at, err := encodeTime(now)
+	if err != nil {
+		return err
+	}
+	terminal := `'completed', 'merged', 'abandoned', 'failed', 'interrupted'`
+	due, err := queryMemberRules(ctx, tx, `SELECT `+memberRuleColumns+` FROM member_rules r WHERE member_id = ? AND state = 'active' AND held = 0 AND (
+		until_at <= ?
+		OR (until_event GLOB 'session_ended:*' AND EXISTS (SELECT 1 FROM runs WHERE id = substr(r.until_event, 15) AND status IN (`+terminal+`)))
+		OR (until_event GLOB 'session_merged:*' AND EXISTS (SELECT 1 FROM runs WHERE id = substr(r.until_event, 16) AND status = 'merged')))`,
+		member, at)
+	if err != nil {
+		return fmt.Errorf("store: rules due to lapse: %w", err)
+	}
+	for i := range due {
+		if err := d.endRuleTx(ctx, tx, &due[i], "retired", "lapsed", now); err != nil {
+			return err
+		}
+		if err := addRuleEvent(ctx, tx, &due[i], "lapsed", now, RuleActor{}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
