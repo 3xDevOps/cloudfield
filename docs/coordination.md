@@ -2140,9 +2140,11 @@ where the server judges it as above. A connector's answer that names no
 `version` or `pictures`, and the `answer_with` of a question past
 version 1 names a person too. The Assistant's tool socket refuses, before any card or grant decision, a
 `question.answer` that names a `version`, even 0, or answers a question
-with pictures, a group or a version past 1: `question <id> has pictures, a
-group or a later version, so the Assistant cannot answer it; answer it
-yourself in Needs you or with cloudfield answer`. The server refuses the
+with pictures, a group, a version past 1 or the `in_person` mark,
+for a member with grants or without, and then suggests no grant:
+``question <id> has pictures, a group, a later version or the in-person
+mark, so the Assistant cannot answer it; answer it yourself under Needs
+you or with `cloudfield answer` ``. The server refuses the
 Assistant such a question too, judged when the answer is admitted, and
 writes its answer to a plain question only at the version it judged.
 
