@@ -142,16 +142,34 @@ func (s *Service) openLog(id domain.MemberID) (*acphost.Log, error) {
 	return log, err
 }
 
-// Item reads item seq of the member's current or kept conversations.
-func (s *Service) Item(ctx context.Context, id domain.MemberID, seq int64) (acphost.Item, error) {
+// Item reads item seq of the member's current or kept conversations and
+// its context level, both of one generation: no reset moves it meanwhile.
+func (s *Service) Item(ctx context.Context, id domain.MemberID, seq int64) (acphost.Item, string, error) {
+	m := s.member(id)
+	m.reset.RLock()
+	defer m.reset.RUnlock()
 	it, found, err := s.currentItem(id, seq)
-	if err != nil || found {
-		return it, err
+	if err != nil {
+		return acphost.Item{}, "", err
 	}
-	if it, found, err = s.keptItem(ctx, id, seq); err != nil || found {
-		return it, err
+	var generation int64
+	if found {
+		row, serr := s.stored(ctx, id)
+		if serr != nil {
+			return acphost.Item{}, "", serr
+		}
+		generation = row.Generation
+	} else if it, generation, found, err = s.keptItem(ctx, id, seq); err != nil {
+		return acphost.Item{}, "", err
 	}
-	return acphost.Item{}, fmt.Errorf("%w: %d", scheduler.ErrACPItemNotFound, seq)
+	if !found {
+		return acphost.Item{}, "", fmt.Errorf("%w: %d", scheduler.ErrACPItemNotFound, seq)
+	}
+	level, err := s.FrameLevel(ctx, id, generation, it)
+	if err != nil {
+		return acphost.Item{}, "", err
+	}
+	return it, level, nil
 }
 
 func (s *Service) currentItem(id domain.MemberID, seq int64) (acphost.Item, bool, error) {

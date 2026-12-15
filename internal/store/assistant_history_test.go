@@ -213,3 +213,21 @@ func TestEnqueueRefusesAnEndedGenerationAndTheBumpDeletesItsQueue(t *testing.T) 
 		t.Fatalf("queue after two generation bumps = %+v, want none of the ended generations' prompts", rows)
 	}
 }
+
+func TestCardOfAnEndedGenerationIsRefused(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	ada := mustCreateMember(t, db).ID
+	if _, err := db.ResetAssistantSession(ctx, ada); err != nil {
+		t.Fatal(err)
+	}
+	c := &AssistantCard{ID: "late", MemberID: ada, Generation: 0, Method: "run.kill", Params: `{"run_id":"marker"}`, Card: "{}", Origin: "{}",
+		State: "pending", ExpiresAt: time.Now().Add(time.Hour)}
+	if err := db.AddAssistantCard(ctx, c); !errors.Is(err, ErrConflict) {
+		t.Fatalf("card of the ended generation = %v, want ErrConflict", err)
+	}
+	if _, err := db.AssistantCard(ctx, ada, "late"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("read the refused card = %v, want ErrNotFound", err)
+	}
+}

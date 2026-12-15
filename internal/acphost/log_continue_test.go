@@ -102,6 +102,20 @@ func TestClosedItemKeepsNoToolResultBody(t *testing.T) {
 	if wf.ToolCall.Task.Workflow.Agents[0].Prompt != "secret prompt" {
 		t.Fatal("Closed changed the workflow it copied")
 	}
+	action := Item{Kind: KindNotice, Notice: &Notice{Severity: "warning", Title: "Merge failed", Description: "secret forge response",
+		Action: &protocol.AssistantAction{Method: "run.pr.merge", Summary: "Merge the pull request", Outcome: "failed",
+			Target: protocol.AssistantActionTarget{RunID: "run-1"}, Error: "secret forge response"}}}
+	closedAction := action.Closed()
+	if b, err := json.Marshal(closedAction); err != nil || strings.Contains(string(b), "secret") || !closedAction.Truncated {
+		t.Fatalf("closed action notice keeps a result body: %s, %v", b, err)
+	}
+	if a := closedAction.Notice.Action; a.Method != "run.pr.merge" || a.Summary == "" || a.Outcome != "failed" || a.Target.RunID != "run-1" ||
+		closedAction.Notice.Title != "Merge failed" {
+		t.Fatalf("closed action notice lost what it records: %+v", closedAction.Notice)
+	}
+	if action.Notice.Action.Error == "" {
+		t.Fatal("Closed changed the notice it copied")
+	}
 	msg := Item{Kind: KindMessage, Message: &Message{Role: "user", Text: "hi"}}
 	if got := msg.Closed(); got.Truncated || got.Message.Text != "hi" {
 		t.Fatalf("a message changed on close: %+v", got)

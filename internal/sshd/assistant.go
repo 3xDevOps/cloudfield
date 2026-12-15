@@ -32,7 +32,7 @@ type AssistantService interface {
 	RevokeRule(ctx context.Context, member domain.MemberID, ruleID string) error
 	Reset(ctx context.Context, member domain.MemberID) (protocol.AssistantStatus, error)
 	History(ctx context.Context, member domain.MemberID, beforeSeq int64, limit int) (assistant.HistoryPage, error)
-	Item(ctx context.Context, member domain.MemberID, seq int64) (acphost.Item, error)
+	Item(ctx context.Context, member domain.MemberID, seq int64) (acphost.Item, string, error)
 	FrameLevel(ctx context.Context, member domain.MemberID, generation int64, it acphost.Item) (string, error)
 	Conversations(ctx context.Context, member domain.MemberID, before int64, limit int) ([]protocol.AssistantConversation, bool, error)
 	DeleteHistory(ctx context.Context, member domain.MemberID) (int, int64, error)
@@ -379,7 +379,7 @@ func (s *Server) assistantItem(ctx context.Context, member domain.MemberID, raw 
 	if perr != nil {
 		return nil, perr
 	}
-	it, err := svc.Item(ctx, member, p.Seq)
+	it, level, err := svc.Item(ctx, member, p.Seq)
 	if err != nil {
 		return nil, assistantError(err)
 	}
@@ -387,7 +387,7 @@ func (s *Server) assistantItem(ctx context.Context, member domain.MemberID, raw 
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	return protocol.RunACPItemResult{Item: b}, nil
+	return protocol.RunACPItemResult{Item: b, Level: level}, nil
 }
 
 func (s *Server) fenceAssistant(ctx context.Context, member domain.MemberID) error {

@@ -128,4 +128,7 @@ type RunACPItemParams struct {
 
 type RunACPItemResult struct {
 	Item json.RawMessage `json:"item"`
+	// Level is an Assistant item's context level, as its history frame
+	// carries it.
+	Level string `json:"level,omitempty"`
 }

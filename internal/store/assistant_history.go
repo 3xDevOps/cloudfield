@@ -68,6 +68,9 @@ type AssistantHistoryStore interface {
 	// generation as ResetAssistantSession does and opens its row, all in
 	// one transaction. ErrConflict when end.Generation is not current.
 	EndAssistantConversation(ctx context.Context, member domain.MemberID, end AssistantConversationEnd) (int64, error)
+	// OpenAssistantConversation records the member's open conversation
+	// generation unless it has a row.
+	OpenAssistantConversation(ctx context.Context, member domain.MemberID, generation int64, agent string, firstSeq int64, startedAt time.Time) error
 	// AssistantConversations lists the member's conversations below
 	// generation before (all when before <= 0), newest first, at most limit
 	// (all when limit <= 0), and whether more are left.
@@ -145,7 +148,8 @@ func (d *DB) EndAssistantConversation(ctx context.Context, member domain.MemberI
 		`INSERT INTO assistant_conversations (member_id, generation, agent, first_seq, last_seq, started_at, ended_at, end_reason, state, removed_by,
 		   removed_at, temporary, bytes)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		 ON CONFLICT(member_id, generation) DO UPDATE SET last_seq = excluded.last_seq, ended_at = excluded.ended_at,
+		 ON CONFLICT(member_id, generation) DO UPDATE SET agent = CASE WHEN excluded.agent <> '' THEN excluded.agent ELSE agent END,
+		   last_seq = excluded.last_seq, ended_at = excluded.ended_at,
 		   end_reason = excluded.end_reason, state = excluded.state, removed_by = excluded.removed_by, removed_at = excluded.removed_at,
 		   temporary = excluded.temporary, bytes = excluded.bytes`,
 		member, end.Generation, end.Agent, end.FirstSeq, end.LastSeq, end.StartedAt.Unix(), now, end.Reason, state, end.Removed, removedAt,
@@ -171,6 +175,15 @@ func (d *DB) EndAssistantConversation(ctx context.Context, member domain.MemberI
 		return 0, fmt.Errorf("store: end the assistant conversation: %w", err)
 	}
 	return next, nil
+}
+
+func (d *DB) OpenAssistantConversation(ctx context.Context, member domain.MemberID, generation int64, agent string, firstSeq int64, startedAt time.Time) error {
+	if _, err := d.db.ExecContext(ctx,
+		`INSERT INTO assistant_conversations (member_id, generation, agent, first_seq, started_at) VALUES (?, ?, ?, ?, ?)
+		 ON CONFLICT(member_id, generation) DO NOTHING`, member, generation, agent, firstSeq, startedAt.Unix()); err != nil {
+		return fmt.Errorf("store: open assistant conversation %d: %w", generation, mapConstraint(err, ErrNotFound))
+	}
+	return nil
 }
 
 func (d *DB) AssistantConversations(ctx context.Context, member domain.MemberID, before int64, limit int) ([]AssistantConversation, bool, error) {

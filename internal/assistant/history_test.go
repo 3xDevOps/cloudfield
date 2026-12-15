@@ -48,6 +48,8 @@ type failingStore struct {
 	beforeEnqueue, beforeFloor func()
 	// afterEnd runs once after the next conversation end commits.
 	afterEnd func()
+	// failFloor refuses every seq floor write.
+	failFloor bool
 }
 
 func (f *failingStore) EnqueueAssistantPrompt(ctx context.Context, e *store.AssistantQueueEntry, limit int) (store.AssistantQueueEntry, bool, error) {
@@ -63,11 +65,14 @@ func (f *failingStore) EnqueueAssistantPrompt(ctx context.Context, e *store.Assi
 
 func (f *failingStore) RaiseAssistantSeqFloor(ctx context.Context, member domain.MemberID, seq int64) error {
 	f.mu.Lock()
-	lose, hook := f.lose, f.beforeFloor
+	lose, fail, hook := f.lose, f.failFloor, f.beforeFloor
 	f.beforeFloor = nil
 	f.mu.Unlock()
 	if hook != nil {
 		hook()
+	}
+	if fail {
+		return errors.New("store unavailable")
 	}
 	if lose {
 		return nil
@@ -557,6 +562,28 @@ func TestHistoryRetentionRemovesOldestWholeAndCounts(t *testing.T) {
 	}
 }
 
+func TestHistoryRetentionRemovesOldConversationsUnderTheSizeCap(t *testing.T) {
+	w := newHistoryWorld(t, true)
+	t0 := time.Now()
+	w.svc.now = func() time.Time { return t0 }
+	w.say("old")
+	w.newConversation()
+	w.svc.now = func() time.Time { return t0.Add(historyMaxAge - time.Hour) }
+	w.say("recent")
+	w.newConversation()
+	w.svc.now = func() time.Time { return t0.Add(historyMaxAge + time.Hour) }
+	if err := w.svc.retain(t.Context(), w.member); err != nil {
+		t.Fatal(err)
+	}
+	rows := w.rows()
+	if rows[2].RemovedBy != "retention" || rows[1].State != "closed" {
+		t.Fatalf("rows after retention = %+v, want only the conversation past the age limit removed", rows)
+	}
+	if got := texts(w.page(0, 100).Items); !slices.Equal(got, []string{"recent"}) {
+		t.Fatalf("history = %v, want the recent conversation only", got)
+	}
+}
+
 func TestTemporaryConversationDeletedAtItsEnd(t *testing.T) {
 	w := newHistoryWorld(t, true)
 	w.say("kept")
@@ -609,7 +636,10 @@ func TestClosedConversationKeepsNoToolResultBody(t *testing.T) {
 		acphost.Item{Kind: acphost.KindToolCall, ToolCall: &acphost.ToolCall{ID: "t2", Title: "Run a workflow", Status: "completed",
 			Task: &acphost.ToolTask{ID: "task-1", Type: "local_workflow", Status: "completed", Workflow: &acphost.Workflow{Name: "review",
 				Logs: []string{"secret log"}, Agents: []acphost.WorkflowAgent{{Index: 1, Label: "reader", State: "done",
-					Prompt: "secret prompt", Result: "secret result", Error: "secret error"}}}}}})
+					Prompt: "secret prompt", Result: "secret result", Error: "secret error"}}}}}},
+		acphost.Item{Kind: acphost.KindNotice, Notice: &acphost.Notice{Severity: "warning", Title: "Merge failed", Description: "secret response",
+			Action: &protocol.AssistantAction{Method: protocol.MethodRunPRMerge, Summary: "Merge", Outcome: protocol.AssistantActionFailed,
+				Error: "secret response"}}})
 	w.newConversation()
 	raw, err := os.ReadFile(w.svc.segmentPath(w.member, 0))
 	if err != nil {
@@ -765,114 +795,6 @@ func TestStagedItemLogLeavesNoSecondName(t *testing.T) {
 	}
 }
 
-func TestSeqFloorSurvivesALostStoreCommit(t *testing.T) {
-	for _, mode := range []string{"temporary", "history off"} {
-		t.Run(mode, func(t *testing.T) {
-			w := newHistoryWorld(t, mode == "temporary")
-			if mode == "temporary" {
-				if err := w.db.SetAssistantTemporary(t.Context(), w.member, true); err != nil {
-					t.Fatal(err)
-				}
-			}
-			w.say("one", "two")
-			w.db.lose = true
-			w.newConversation()
-			// A host crash after the old log was removed, before the next
-			// one reached the disk: none of the next log's seqs were used.
-			kept := w.seqs[:0]
-			for _, seq := range w.seqs {
-				if seq <= 2 {
-					kept = append(kept, seq)
-				}
-			}
-			w.seqs = kept
-			if err := os.Remove(w.svc.logPath(w.member)); err != nil {
-				t.Fatal(err)
-			}
-			w.start()
-			w.say("after")
-		})
-	}
-}
-
-func TestPromptAddedAcrossAResetJoinsTheNextConversation(t *testing.T) {
-	w := newHistoryWorld(t, true)
-	ctx := t.Context()
-	w.db.beforeEnqueue = func() {
-		if _, err := w.db.DB.ResetAssistantSession(ctx, w.member); err != nil {
-			t.Error(err)
-		}
-	}
-	if _, err := w.svc.enqueue(ctx, w.svc.member(w.member), "marker-5c1d", "k1", nil, Door(protocol.AssistantDoorDashboard)); err != nil {
-		t.Fatal(err)
-	}
-	row, err := w.svc.stored(ctx, w.member)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rows, err := w.db.AssistantQueue(ctx, w.member)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rows) != 1 || rows[0].Generation != row.Generation || rows[0].Text != "marker-5c1d" {
-		t.Fatalf("queue = %+v, want the prompt once, in generation %d", rows, row.Generation)
-	}
-}
-
-func TestTemporarySwitchDuringAResetDeletesTheConversation(t *testing.T) {
-	w := newHistoryWorld(t, true)
-	ctx := t.Context()
-	w.say("marker-9e2b")
-	w.db.beforeFloor = func() {
-		if err := w.db.SetAssistantTemporary(ctx, w.member, true); err != nil {
-			t.Error(err)
-		}
-	}
-	w.newConversation()
-	if _, err := os.Stat(w.svc.segmentPath(w.member, 0)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("history of the conversation switched to Temporary while it ended: %v, want none", err)
-	}
-	rows := w.rows()
-	if len(rows) != 2 || rows[1].Generation != 0 || rows[1].RemovedBy != protocol.AssistantRemovedByTemporary {
-		t.Fatalf("rows = %+v, want generation 0 removed as temporary", rows)
-	}
-	if got := texts(w.page(0, 100).Items); slices.Contains(got, "marker-9e2b") {
-		t.Fatalf("history = %v, want the temporary conversation gone", got)
-	}
-}
-
-func TestEndedConversationTakesNoWritesWhenItsNextLogFails(t *testing.T) {
-	w := newHistoryWorld(t, true)
-	m := w.svc.member(w.member)
-	w.say("one")
-	old := m.conversation()
-	logPath := w.svc.logPath(w.member)
-	w.db.afterEnd = func() {
-		if err := os.Mkdir(logPath, 0o700); err != nil {
-			t.Error(err)
-		}
-	}
-	if err := w.reset(conversationEnd{reason: protocol.AssistantConversationNew}); err == nil {
-		t.Fatal("reset with the next log's path taken succeeded")
-	}
-	if err := os.Remove(logPath); err != nil {
-		t.Fatal(err)
-	}
-	err := w.svc.noteAction(t.Context(), old, m, protocol.AssistantAction{ConfirmationID: "card-1", Outcome: protocol.AssistantActionSucceeded,
-		Summary: "marker-41aa"}, "marker-41aa")
-	if !errors.Is(err, errConversationEnded) {
-		t.Fatalf("action of the ended conversation = %v, want errConversationEnded", err)
-	}
-	w.say("after")
-	b, err := json.Marshal(w.page(0, 100).Items)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(b), "marker-41aa") {
-		t.Fatalf("the next conversation holds the ended one's action: %s", b)
-	}
-}
-
 func TestTemporaryConversationCardsDeletedAtItsEnd(t *testing.T) {
 	w := newHistoryWorld(t, true)
 	ctx := t.Context()
@@ -969,6 +891,22 @@ func TestFrameLevelFollowsContextDrops(t *testing.T) {
 			t.Fatalf("levels = %v, want %v", got, want)
 		}
 	}
+	sameAsPage := func() {
+		t.Helper()
+		page := w.page(0, 100)
+		for i, it := range page.Items {
+			_, level, err := w.svc.Item(t.Context(), w.member, it.Seq)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if level != page.Levels[i] {
+				t.Fatalf("item %d level = %q, want %q as its history frame", it.Seq, level, page.Levels[i])
+			}
+		}
+	}
+	sameAsPage()
+	w.newConversation()
+	sameAsPage()
 }
 
 var errNoHistory = errors.New("memStore: no conversation history")
@@ -987,6 +925,10 @@ func (m *memStore) RaiseAssistantSeqFloor(_ context.Context, id domain.MemberID,
 
 func (*memStore) EndAssistantConversation(context.Context, domain.MemberID, store.AssistantConversationEnd) (int64, error) {
 	return 0, errNoHistory
+}
+
+func (*memStore) OpenAssistantConversation(context.Context, domain.MemberID, int64, string, int64, time.Time) error {
+	return errNoHistory
 }
 
 func (*memStore) AssistantConversations(context.Context, domain.MemberID, int64, int) ([]store.AssistantConversation, bool, error) {

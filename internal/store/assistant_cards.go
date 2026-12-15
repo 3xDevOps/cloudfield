@@ -57,6 +57,8 @@ type AssistantCardMove struct {
 // AssistantCardStore keeps the assistants' approval cards. Removing a member
 // removes theirs.
 type AssistantCardStore interface {
+	// AddAssistantCard refuses with ErrConflict a card whose generation is
+	// not the member's current one.
 	AddAssistantCard(ctx context.Context, card *AssistantCard) error
 	// AssistantCard returns ErrNotFound when member has no card id.
 	AssistantCard(ctx context.Context, member domain.MemberID, id string) (*AssistantCard, error)
@@ -75,6 +77,14 @@ func (d *DB) AddAssistantCard(ctx context.Context, c *AssistantCard) error {
 		return fmt.Errorf("store: add assistant card: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	var current int64
+	err = tx.QueryRowContext(ctx, `SELECT generation FROM assistant_sessions WHERE member_id = ?`, c.MemberID).Scan(&current)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("store: add assistant card: %w", err)
+	}
+	if current != c.Generation {
+		return fmt.Errorf("store: add assistant card: generation %d ended: %w", c.Generation, ErrConflict)
+	}
 	now := time.Now()
 	if _, err = tx.ExecContext(ctx,
 		`INSERT INTO assistant_cards (id, member_id, generation, method, params, card, origin, state, action_id, result, error, shown_at, created_at, expires_at, updated_at)

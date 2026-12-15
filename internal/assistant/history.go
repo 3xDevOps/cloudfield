@@ -5,18 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"iter"
 	"log/slog"
-	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -255,11 +251,12 @@ func (s *Service) endConversationOnce(ctx context.Context, m *member, end conver
 	if err = s.cfg.Store.RaiseAssistantSeqFloor(ctx, id, floor); err != nil {
 		return fmt.Errorf("assistant: keep the conversation: store the last seq: %w", err)
 	}
-	if err = s.writeFloor(id, floor); err != nil {
+	if err = s.writeEnd(id, endRecord{Seq: floor, Generation: row.Generation, Reason: end.reason, Agent: end.agent,
+		Deleting: end.reason == protocol.AssistantConversationDeleted}); err != nil {
 		return fmt.Errorf("assistant: keep the conversation: store the last seq: %w", err)
 	}
 	if !s.cfg.Wake {
-		if err = os.Remove(s.logPath(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err = errors.Join(removeFile(s.logPath(id)), removeFile(s.segmentPath(id, row.Generation))); err != nil {
 			return fmt.Errorf("assistant: remove the item log: %w", err)
 		}
 		if _, err = s.cfg.Store.ResetAssistantSession(ctx, id); err != nil {
@@ -297,15 +294,21 @@ func (s *Service) endConversationOnce(ctx context.Context, m *member, end conver
 	if first == 0 {
 		first = floor + 1
 	}
-	next, err := s.cfg.Store.EndAssistantConversation(ctx, id, store.AssistantConversationEnd{
+	// Only a switch knows the next conversation's agent; after New
+	// conversation the next start chooses it.
+	next := ""
+	if end.reason == protocol.AssistantConversationAgentSwitch {
+		next = end.agent
+	}
+	generation, err := s.cfg.Store.EndAssistantConversation(ctx, id, store.AssistantConversationEnd{
 		Generation: row.Generation, Agent: row.Agent, FirstSeq: first, StartedAt: started, LastSeq: floor, Bytes: size,
-		Reason: end.reason, Removed: removed, Temporary: row.Temporary, At: s.now(), NextAgent: end.agent, NextFirstSeq: floor + 1,
+		Reason: end.reason, Removed: removed, Temporary: row.Temporary, At: s.now(), NextAgent: next, NextFirstSeq: floor + 1,
 	})
 	if err != nil {
 		return fmt.Errorf("assistant: keep the conversation: record it: %w", err)
 	}
 	s.retireConversation(m)
-	mark := &protocol.AssistantConversationMark{V: protocol.AssistantHistoryVersion, Generation: next, Agent: end.agent, Reason: end.reason}
+	mark := &protocol.AssistantConversationMark{V: protocol.AssistantHistoryVersion, Generation: generation, Agent: next, Reason: end.reason}
 	if removed == protocol.AssistantRemovedByTemporary {
 		mark.Removed = removed
 		if err = s.historyRemoved(ctx, id, []int64{row.Generation}); err != nil {
@@ -315,16 +318,31 @@ func (s *Service) endConversationOnce(ctx context.Context, m *member, end conver
 	return s.continueLog(id, floor, mark)
 }
 
-// floorPath holds the member's seq floor beside their item log. The store
-// keeps it too; the file, synced before any log is removed, keeps it
-// through a host crash that loses the store's last commit.
-func (s *Service) floorPath(id domain.MemberID) string {
-	return filepath.Join(s.cfg.Dir, string(id), "last_seq")
+// endRecord is the member's seq floor and the end in progress, kept in a
+// synced file beside their item log before any log is removed. The store
+// keeps the floor too; the file keeps it through a host crash that loses
+// the store's last commit, and lets a start finish an end a stop
+// interrupted: one whose generation is still current, or a Delete history
+// whose files and rows were not yet removed.
+type endRecord struct {
+	Seq        int64  `json:"seq"`
+	Generation int64  `json:"generation"`
+	Reason     string `json:"reason,omitempty"`
+	Agent      string `json:"agent,omitempty"`
+	Deleting   bool   `json:"deleting,omitempty"`
 }
 
-func (s *Service) writeFloor(id domain.MemberID, floor int64) error {
-	path := s.floorPath(id)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+func (s *Service) endPath(id domain.MemberID) string {
+	return filepath.Join(s.cfg.Dir, string(id), "conversation_end.json")
+}
+
+func (s *Service) writeEnd(id domain.MemberID, rec endRecord) error {
+	b, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	path := s.endPath(id)
+	if err = os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	tmp := path + ".tmp"
@@ -332,7 +350,7 @@ func (s *Service) writeFloor(id domain.MemberID, floor int64) error {
 	if err != nil {
 		return err
 	}
-	_, err = f.WriteString(strconv.FormatInt(floor, 10))
+	_, err = f.Write(b)
 	if err == nil {
 		err = f.Sync()
 	}
@@ -345,20 +363,20 @@ func (s *Service) writeFloor(id domain.MemberID, floor int64) error {
 	return acphost.SyncDir(filepath.Dir(path))
 }
 
-// readFloor reads the floor writeFloor stored; 0 when there is none.
-func (s *Service) readFloor(id domain.MemberID) (int64, error) {
-	b, err := os.ReadFile(s.floorPath(id))
+// readEnd reads what writeEnd stored; the zero record when there is none.
+func (s *Service) readEnd(id domain.MemberID) (endRecord, error) {
+	var rec endRecord
+	b, err := os.ReadFile(s.endPath(id))
 	if errors.Is(err, os.ErrNotExist) {
-		return 0, nil
+		return rec, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(b, &rec)
 	}
 	if err != nil {
-		return 0, fmt.Errorf("assistant: read the last seq: %w", err)
+		return endRecord{}, fmt.Errorf("assistant: read the conversation end: %w", err)
 	}
-	floor, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
-	if err != nil {
-		return 0, fmt.Errorf("assistant: read the last seq: %w", err)
-	}
-	return floor, nil
+	return rec, nil
 }
 
 func removeFile(path string) error {
@@ -439,8 +457,14 @@ func (s *Service) keep(id domain.MemberID, generation int64) (int64, error) {
 
 // logItems reads the log at path oldest first; a missing log has none.
 func logItems(path string) iter.Seq2[acphost.Item, error] {
+	return openedItems(func() (*acphost.Log, error) { return acphost.OpenLogReadOnly(path) })
+}
+
+// openedItems reads the log open returns, oldest first, opening it once the
+// iteration starts; a missing log has none.
+func openedItems(open func() (*acphost.Log, error)) iter.Seq2[acphost.Item, error] {
 	return func(yield func(acphost.Item, error) bool) {
-		l, err := acphost.OpenLogReadOnly(path)
+		l, err := open()
 		if errors.Is(err, os.ErrNotExist) {
 			return
 		}
@@ -493,11 +517,11 @@ func (s *Service) ensureItemLog(ctx context.Context, id domain.MemberID) error {
 	if err != nil {
 		return err
 	}
-	floor, err := s.readFloor(id)
+	rec, err := s.readEnd(id)
 	if err != nil {
 		return err
 	}
-	floor = max(floor, row.LastSeq)
+	floor := max(rec.Seq, row.LastSeq)
 	segments, err := filepath.Glob(filepath.Join(s.historyDir(id), "*.jsonl"))
 	if err != nil {
 		return fmt.Errorf("assistant: list the kept conversations: %w", err)
@@ -518,9 +542,11 @@ func (s *Service) ensureItemLog(ctx context.Context, id domain.MemberID) error {
 	return s.continueLog(id, floor, nil)
 }
 
-// recoverHistory removes the staging names a stop left beside each item
-// log, then finishes each move to history a stop interrupted: the current
-// conversation's history file exists while it is still current.
+// recoverHistory removes the staging files a stop left, then finishes each
+// end a stop interrupted: the end record names a generation still current,
+// or the current conversation's history file exists, or a Delete history
+// did not remove its files and rows. With history off the end removes
+// the file.
 func (s *Service) recoverHistory(ctx context.Context) error {
 	dirs, err := os.ReadDir(s.cfg.Dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -538,31 +564,49 @@ func (s *Service) recoverHistory(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("assistant: list staged item logs: %w", err)
 		}
-		for _, path := range staged {
-			if err = removeFile(path); err != nil {
-				return fmt.Errorf("assistant: remove a staged item log: %w", err)
-			}
+		copies, err := filepath.Glob(filepath.Join(s.historyDir(id), "*.tmp"))
+		if err != nil {
+			return fmt.Errorf("assistant: list staged history copies: %w", err)
 		}
-		if !s.cfg.Wake {
-			continue
+		for _, path := range append(staged, copies...) {
+			if err = removeFile(path); err != nil {
+				return fmt.Errorf("assistant: remove a staged file: %w", err)
+			}
 		}
 		row, err := s.stored(ctx, id)
 		if err != nil {
 			return err
 		}
-		if _, err = os.Stat(s.segmentPath(id, row.Generation)); errors.Is(err, os.ErrNotExist) {
+		rec, err := s.readEnd(id)
+		if err != nil {
+			return err
+		}
+		end := conversationEnd{reason: protocol.AssistantConversationNew}
+		pending := rec.Reason != "" && rec.Generation == row.Generation
+		if pending {
+			end = conversationEnd{reason: rec.Reason, agent: rec.Agent}
+		} else if _, err = os.Stat(s.segmentPath(id, row.Generation)); err == nil {
+			pending = true
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("assistant: finish ending a conversation: %w", err)
+		}
+		if !pending && !rec.Deleting {
 			continue
-		} else if err != nil {
-			return fmt.Errorf("assistant: finish keeping a conversation: %w", err)
 		}
 		m := s.member(id)
 		m.op.Lock()
 		m.reset.Lock()
-		err = s.endConversation(ctx, m, conversationEnd{reason: protocol.AssistantConversationNew})
+		err = nil
+		if pending {
+			err = s.endConversation(ctx, m, end)
+		}
+		if err == nil && (rec.Deleting || end.reason == protocol.AssistantConversationDeleted) {
+			err = s.finishDelete(ctx, id)
+		}
 		m.reset.Unlock()
 		m.op.Unlock()
 		if err != nil {
-			slog.Warn("assistant: finish keeping a conversation; the next New conversation tries again", "member", id, "error", err)
+			slog.Warn("assistant: finish ending a conversation; the next New conversation or Delete history tries again", "member", id, "error", err)
 		}
 	}
 	return nil
@@ -635,7 +679,15 @@ func (s *Service) DeleteHistory(ctx context.Context, id domain.MemberID) (int, i
 	return n, size, nil
 }
 
+// deleteHistoryLocked deletes every conversation. The generations it
+// returns for the removal hooks name every removed one again, so a hook
+// that failed before gets them on the next Delete history.
 func (s *Service) deleteHistoryLocked(ctx context.Context, m *member) (int, int64, []int64, error) {
+	if s.cfg.Wake {
+		if err := s.ensureOpenRow(ctx, m.id); err != nil {
+			return 0, 0, nil, fmt.Errorf("count the conversations: %w", err)
+		}
+	}
 	rows, _, err := s.cfg.Store.AssistantConversations(ctx, m.id, 0, 0)
 	if err != nil {
 		return 0, 0, nil, fmt.Errorf("count the conversations: %w", err)
@@ -645,11 +697,11 @@ func (s *Service) deleteHistoryLocked(ctx context.Context, m *member) (int, int6
 		return 0, 0, nil, fmt.Errorf("count the conversations: %w", err)
 	}
 	n, size := 0, live.size
-	var gens []int64
+	gens := make([]int64, 0, len(rows))
 	for _, r := range rows {
+		gens = append(gens, r.Generation)
 		if r.State != protocol.AssistantConversationRemoved {
 			n, size = n+1, size+r.Bytes
-			gens = append(gens, r.Generation)
 		}
 	}
 	if len(rows) == 0 && live.first > 0 {
@@ -659,346 +711,25 @@ func (s *Service) deleteHistoryLocked(ctx context.Context, m *member) (int, int6
 	if err = s.resetLocked(ctx, m, conversationEnd{reason: protocol.AssistantConversationDeleted}); err != nil {
 		return 0, 0, nil, fmt.Errorf("end the conversation: %w", err)
 	}
-	if err = os.RemoveAll(s.historyDir(m.id)); err != nil {
-		return 0, 0, nil, fmt.Errorf("remove the history files: %w", err)
-	}
-	if err = s.cfg.Store.DeleteAssistantHistory(ctx, m.id); err != nil {
-		return 0, 0, nil, fmt.Errorf("remove the queued prompts and decided cards: %w", err)
+	if err = s.finishDelete(ctx, m.id); err != nil {
+		return 0, 0, nil, err
 	}
 	return n, size, gens, nil
 }
 
-// HistoryPage is a page of the member's items across conversations, oldest
-// first, with each item's context level.
-type HistoryPage struct {
-	Items []acphost.Item
-	// Levels holds the context level of each item.
-	Levels []string
-	// OldestSeq is the oldest retained seq across every kept conversation;
-	// TruncatedBefore says items before it were removed.
-	OldestSeq       int64
-	TruncatedBefore bool
-	// Conversations are those the page's items belong to, oldest first,
-	// after the removed ones directly before them.
-	Conversations []protocol.AssistantConversation
-}
-
-// History pages back from beforeSeq through the current conversation and,
-// with history kept, every kept one before it.
-func (s *Service) History(ctx context.Context, id domain.MemberID, beforeSeq int64, limit int) (HistoryPage, error) {
-	if beforeSeq <= 0 {
-		beforeSeq = math.MaxInt64
+// finishDelete removes the history files and what the store keeps of the
+// deleted conversations, then records the delete done.
+func (s *Service) finishDelete(ctx context.Context, id domain.MemberID) error {
+	if err := os.RemoveAll(s.historyDir(id)); err != nil {
+		return fmt.Errorf("remove the history files: %w", err)
 	}
-	cur, err := s.currentHistory(id, beforeSeq, limit)
+	if err := s.cfg.Store.DeleteAssistantHistory(ctx, id); err != nil {
+		return fmt.Errorf("remove the queued prompts and decided cards: %w", err)
+	}
+	rec, err := s.readEnd(id)
 	if err != nil {
-		return HistoryPage{}, err
+		return err
 	}
-	row, err := s.stored(ctx, id)
-	if err != nil {
-		return HistoryPage{}, err
-	}
-	page := HistoryPage{Items: cur.Items, OldestSeq: cur.OldestSeq, TruncatedBefore: cur.TruncatedBefore}
-	gens := make([]int64, len(cur.Items))
-	for i := range gens {
-		gens[i] = row.Generation
-	}
-	var rows []store.AssistantConversation
-	if s.cfg.Wake {
-		if rows, _, err = s.cfg.Store.AssistantConversations(ctx, id, 0, 0); err != nil {
-			return HistoryPage{}, fmt.Errorf("assistant: read the conversations: %w", err)
-		}
-	}
-	oldestKept := row.Generation
-	for _, r := range rows {
-		if r.State == protocol.AssistantConversationClosed && r.Generation < oldestKept {
-			oldestKept, page.OldestSeq = r.Generation, r.FirstSeq
-		}
-	}
-	for _, r := range rows {
-		if r.State == protocol.AssistantConversationRemoved && r.Generation < oldestKept && r.LastSeq >= r.FirstSeq {
-			page.TruncatedBefore = true
-		}
-		if r.State != protocol.AssistantConversationClosed || r.Generation >= row.Generation || r.FirstSeq >= beforeSeq || len(page.Items) >= limit {
-			continue
-		}
-		items, segErr := segmentHistory(s.segmentPath(id, r.Generation), beforeSeq, limit-len(page.Items))
-		if segErr != nil {
-			return HistoryPage{}, segErr
-		}
-		page.Items = append(items, page.Items...)
-		gens = append(slices.Repeat([]int64{r.Generation}, len(items)), gens...)
-	}
-	level := s.leveler(ctx, id)
-	page.Levels = make([]string, len(page.Items))
-	for i, it := range page.Items {
-		if page.Levels[i], err = level(gens[i], it); err != nil {
-			return HistoryPage{}, err
-		}
-	}
-	page.Conversations, err = s.pageConversations(ctx, id, rows, gens)
-	return page, err
-}
-
-func (s *Service) currentHistory(id domain.MemberID, beforeSeq int64, limit int) (acphost.HistoryPage, error) {
-	if live := s.member(id).live(); live != nil {
-		page, err := live.acp.Log().History(beforeSeq, limit)
-		if !errors.Is(err, acphost.ErrLogClosed) {
-			return page, err
-		}
-	}
-	log, err := s.openLog(id)
-	if err != nil || log == nil {
-		return acphost.HistoryPage{}, err
-	}
-	defer func() { _ = log.Close() }()
-	return log.History(beforeSeq, limit)
-}
-
-func segmentHistory(path string, beforeSeq int64, limit int) ([]acphost.Item, error) {
-	l, err := acphost.OpenLogReadOnly(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("assistant: read a kept conversation: %w", err)
-	}
-	defer func() { _ = l.Close() }()
-	page, err := l.History(beforeSeq, limit)
-	if err != nil {
-		return nil, fmt.Errorf("assistant: read a kept conversation: %w", err)
-	}
-	return page.Items, nil
-}
-
-// pageConversations are the rows of the generations gens holds, after the
-// removed rows directly before the oldest of them, oldest first.
-func (s *Service) pageConversations(ctx context.Context, id domain.MemberID, rows []store.AssistantConversation, gens []int64) ([]protocol.AssistantConversation, error) {
-	if len(gens) == 0 {
-		return nil, nil
-	}
-	var out []protocol.AssistantConversation
-	for _, r := range slices.Backward(rows) {
-		if !slices.Contains(gens, r.Generation) {
-			if r.State != protocol.AssistantConversationRemoved || r.Generation > gens[0] {
-				continue
-			}
-			if slices.ContainsFunc(rows, func(o store.AssistantConversation) bool {
-				return o.Generation > r.Generation && o.Generation < gens[0] && o.State != protocol.AssistantConversationRemoved
-			}) {
-				continue
-			}
-		}
-		c, err := s.conversation(ctx, id, r, false)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, nil
-}
-
-// Conversations lists the member's conversations below generation before,
-// newest first.
-func (s *Service) Conversations(ctx context.Context, id domain.MemberID, before int64, limit int) ([]protocol.AssistantConversation, bool, error) {
-	if !s.cfg.Wake {
-		return nil, false, ErrHistoryOff
-	}
-	if limit <= 0 || limit > protocol.AssistantConversationsMaxLimit {
-		limit = protocol.AssistantConversationsMaxLimit
-	}
-	rows, more, err := s.cfg.Store.AssistantConversations(ctx, id, before, limit)
-	if err != nil {
-		return nil, false, fmt.Errorf("assistant: read the conversations: %w", err)
-	}
-	out := make([]protocol.AssistantConversation, 0, len(rows))
-	for _, r := range rows {
-		c, err := s.conversation(ctx, id, r, true)
-		if err != nil {
-			return nil, false, err
-		}
-		out = append(out, c)
-	}
-	return out, more, nil
-}
-
-func (s *Service) conversation(ctx context.Context, id domain.MemberID, r store.AssistantConversation, preview bool) (protocol.AssistantConversation, error) {
-	c := protocol.AssistantConversation{V: protocol.AssistantHistoryVersion, Generation: r.Generation, Agent: r.Agent, FirstSeq: r.FirstSeq,
-		StartedAt: r.StartedAt, EndedAt: r.EndedAt, End: r.EndReason, State: r.State, RemovedBy: r.RemovedBy, Temporary: r.Temporary, Bytes: r.Bytes,
-		Level: levelOutside}
-	if r.State != protocol.AssistantConversationOpen {
-		c.LastSeq = r.LastSeq
-	}
-	if rec, found, err := s.contextRecord(ctx, id, r.Generation); err != nil {
-		return protocol.AssistantConversation{}, err
-	} else if found {
-		c.Level = rec.lowest()
-	}
-	path := s.segmentPath(id, r.Generation)
-	switch r.State {
-	case protocol.AssistantConversationRemoved:
-		return c, nil
-	case protocol.AssistantConversationOpen:
-		path = s.logPath(id)
-	}
-	for it, err := range logItems(path) {
-		if err != nil {
-			return protocol.AssistantConversation{}, fmt.Errorf("assistant: read conversation %d: %w", r.Generation, err)
-		}
-		c.Items++
-		if preview && c.Preview == "" && it.Message != nil && it.Message.Role == "user" && it.Message.ParentID == "" {
-			c.Preview = cutPreview(it.Message.Text)
-		}
-	}
-	if r.State == protocol.AssistantConversationOpen {
-		if info, err := os.Stat(path); err == nil {
-			c.Bytes = info.Size()
-		}
-	}
-	return c, nil
-}
-
-func cutPreview(s string) string {
-	s = strings.TrimSpace(s)
-	if len(s) <= previewBytes {
-		return s
-	}
-	n := previewBytes
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n]
-}
-
-func (s *Service) contextRecord(ctx context.Context, id domain.MemberID, generation int64) (ContextRecord, bool, error) {
-	if s.cfg.Levels == nil {
-		return ContextRecord{}, false, nil
-	}
-	rec, found, err := s.cfg.Levels.ConversationContext(ctx, id, generation)
-	if err != nil {
-		return ContextRecord{}, false, fmt.Errorf("assistant: read the context level of conversation %d: %w", generation, err)
-	}
-	return rec, found, nil
-}
-
-// leveler returns the context level of an item of a generation: server for
-// what the server wrote, else the conversation's context level at the
-// item's time, outside with no record.
-func (s *Service) leveler(ctx context.Context, id domain.MemberID) func(generation int64, it acphost.Item) (string, error) {
-	type cached struct {
-		rec   ContextRecord
-		found bool
-	}
-	seen := map[int64]cached{}
-	return func(generation int64, it acphost.Item) (string, error) {
-		if it.Kind == acphost.KindNotice || it.Kind == acphost.KindReset {
-			return levelServer, nil
-		}
-		c, ok := seen[generation]
-		if !ok {
-			rec, found, err := s.contextRecord(ctx, id, generation)
-			if err != nil {
-				return "", err
-			}
-			c = cached{rec, found}
-			seen[generation] = c
-		}
-		if !c.found {
-			return levelOutside, nil
-		}
-		return c.rec.at(it.Time), nil
-	}
-}
-
-// FrameLevel is the context level of an item of the member's conversation
-// generation.
-func (s *Service) FrameLevel(ctx context.Context, id domain.MemberID, generation int64, it acphost.Item) (string, error) {
-	return s.leveler(ctx, id)(generation, it)
-}
-
-// LevelAt is the context level of an item of any of the member's
-// conversations.
-func (s *Service) LevelAt(ctx context.Context, id domain.MemberID, it acphost.Item) (string, error) {
-	row, err := s.stored(ctx, id)
-	if err != nil {
-		return "", err
-	}
-	generation := row.Generation
-	if it.Seq < row.LastSeq+1 && s.cfg.Wake {
-		rows, _, err := s.cfg.Store.AssistantConversations(ctx, id, 0, 0)
-		if err != nil {
-			return "", fmt.Errorf("assistant: read the conversations: %w", err)
-		}
-		for _, r := range rows {
-			if r.FirstSeq <= it.Seq {
-				generation = r.Generation
-				break
-			}
-		}
-	}
-	return s.FrameLevel(ctx, id, generation, it)
-}
-
-// Items reads every kept item of the member's conversation generation.
-func (s *Service) Items(ctx context.Context, id domain.MemberID, generation int64) (iter.Seq2[acphost.Item, error], error) {
-	if !s.cfg.Wake {
-		return nil, ErrHistoryOff
-	}
-	row, err := s.stored(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if generation == row.Generation {
-		return logItems(s.logPath(id)), nil
-	}
-	return logItems(s.segmentPath(id, generation)), nil
-}
-
-// keptItem finds the item seq in the member's kept conversations.
-func (s *Service) keptItem(ctx context.Context, id domain.MemberID, seq int64) (acphost.Item, bool, error) {
-	if !s.cfg.Wake {
-		return acphost.Item{}, false, nil
-	}
-	rows, _, err := s.cfg.Store.AssistantConversations(ctx, id, 0, 0)
-	if err != nil {
-		return acphost.Item{}, false, fmt.Errorf("assistant: read the conversations: %w", err)
-	}
-	for _, r := range rows {
-		if r.State != protocol.AssistantConversationClosed || seq < r.FirstSeq || seq > r.LastSeq {
-			continue
-		}
-		l, err := acphost.OpenLogReadOnly(s.segmentPath(id, r.Generation))
-		if errors.Is(err, fs.ErrNotExist) {
-			return acphost.Item{}, false, nil
-		}
-		if err != nil {
-			return acphost.Item{}, false, fmt.Errorf("assistant: read a kept conversation: %w", err)
-		}
-		defer func() { _ = l.Close() }()
-		return l.Item(seq)
-	}
-	return acphost.Item{}, false, nil
-}
-
-// historyInfo is what the status says of the member's history.
-func (s *Service) historyInfo(ctx context.Context, id domain.MemberID) (*protocol.AssistantHistoryInfo, error) {
-	info := &protocol.AssistantHistoryInfo{V: protocol.AssistantHistoryVersion, On: s.cfg.Wake}
-	if !s.cfg.Wake {
-		return info, nil
-	}
-	rows, _, err := s.cfg.Store.AssistantConversations(ctx, id, 0, 0)
-	if err != nil {
-		return nil, fmt.Errorf("assistant: read the conversations: %w", err)
-	}
-	for _, r := range rows {
-		if r.State == protocol.AssistantConversationRemoved {
-			continue
-		}
-		info.Conversations++
-		info.Bytes += r.Bytes
-		info.OldestAt = r.StartedAt
-	}
-	if fi, err := os.Stat(s.logPath(id)); err == nil {
-		info.Bytes += fi.Size()
-	}
-	return info, nil
+	rec.Deleting = false
+	return s.writeEnd(id, rec)
 }

@@ -40,6 +40,10 @@ type queueWorld struct {
 	crash func()
 	// wrap, when set before boot, stands between the service and db.
 	wrap func(Store) Store
+	// wake keeps conversation history, and caller, when set, answers the
+	// service's calls in place of agentLister.
+	wake   bool
+	caller tools.Caller
 }
 
 func newQueueWorld(t *testing.T) *queueWorld {
@@ -89,8 +93,12 @@ func (w *queueWorld) boot() {
 	if w.wrap != nil {
 		st = w.wrap(st)
 	}
-	svc := New(Config{Dir: w.dir, Store: st, Host: w.host,
-		Caller: func(domain.MemberID) tools.Caller { return agentLister{} }})
+	var caller tools.Caller = agentLister{}
+	if w.caller != nil {
+		caller = w.caller
+	}
+	svc := New(Config{Dir: w.dir, Store: st, Host: w.host, Wake: w.wake,
+		Caller: func(domain.MemberID) tools.Caller { return caller }})
 	w.svc = svc
 	w.crash = func() {
 		svc.mu.Lock()
@@ -122,6 +130,39 @@ func (agentLister) Call(_ context.Context, method string, _ json.RawMessage) (js
 		return json.RawMessage(`{"models":[{"id":"opus","name":"Opus 5.5"},{"id":"sonnet","name":"Sonnet 5.5"}],"source":"agent"}`), nil
 	}
 	return json.RawMessage(`{}`), nil
+}
+
+// twoAgents is agentLister with Codex ready beside Claude Code.
+type twoAgents struct{ agentLister }
+
+func (a twoAgents) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+	if method == protocol.MethodAgentList {
+		return json.RawMessage(`{"agents":[{"name":"claude","display_name":"Claude Code"},{"name":"codex","display_name":"Codex"}]}`), nil
+	}
+	return a.agentLister.Call(ctx, method, params)
+}
+
+func TestStartingAnotherAgentKeepsHistoryBehindDivider(t *testing.T) {
+	w := newIdleWorld(t)
+	w.wake, w.caller = true, twoAgents{}
+	w.start()
+	if live, err := w.svc.ensure(t.Context(), w.member, "codex"); err != nil || live == nil {
+		t.Fatalf("start codex = %v, %v", live, err)
+	}
+	rows, _, err := w.db.AssistantConversations(t.Context(), w.member, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || rows[0].Agent != "codex" || rows[1].Agent != "claude" || rows[1].EndReason != protocol.AssistantConversationAgentSwitch {
+		t.Fatalf("rows = %+v, want claude's conversation ended by the switch to codex", rows)
+	}
+	page, err := w.svc.History(t.Context(), w.member, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mark := firstReset(t, page.Items); mark.Reason != protocol.AssistantConversationAgentSwitch || mark.Agent != "codex" {
+		t.Fatalf("divider = %+v, want the switch to codex", mark)
+	}
 }
 
 // mockHost starts each adapter as a mock agent in process.

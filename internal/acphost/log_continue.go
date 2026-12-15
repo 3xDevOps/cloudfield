@@ -68,10 +68,21 @@ func SyncDir(dir string) error {
 
 // Closed is the item as a closed conversation keeps it: a tool call keeps
 // its name, title, status and locations, and a workflow it started its
-// phases and each agent's label and state; no prompt, result or log.
+// phases and each agent's label and state; no prompt, result or log. An
+// action's notice keeps its method, target, summary and outcome, without
+// the description or error a call's result wrote.
 func (it Item) Closed() Item {
 	if it.Raw != nil {
 		it.Raw, it.Truncated = nil, true
+	}
+	if it.Notice != nil && it.Notice.Action != nil {
+		n, a := *it.Notice, *it.Notice.Action
+		if n.Description != "" || a.Error != "" {
+			it.Truncated = true
+		}
+		n.Description, a.Error = "", ""
+		n.Action = &a
+		it.Notice = &n
 	}
 	if it.ToolCall == nil {
 		return it
