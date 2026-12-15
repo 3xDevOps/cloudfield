@@ -229,7 +229,11 @@ func TestRepoFallbackGateWalk(t *testing.T) {
 				t.Fatalf("mode = %+v, want %+v", got, tc.want)
 			}
 			row := st.rows["acme/app"]
-			if reader.reads != 1 || row.ReadBy != "mem-1" || row.BaseCommit != "abc123" {
+			by := domain.MemberID("mem-1")
+			if tc.read != "read" && tc.read != "write" {
+				by = ""
+			}
+			if reader.reads != 1 || row.ReadBy != by || row.BaseCommit != "abc123" {
 				t.Fatalf("reads = %d, row = %+v", reader.reads, row)
 			}
 			if tc.readErr != nil && (row.Default != "unknown" || row.Error != tc.readErr.Error()) {

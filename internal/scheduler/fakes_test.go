@@ -835,8 +835,8 @@ type fakeGit struct {
 	reopenCarried bool
 	// reorigins counts ReoriginRunCheckout calls.
 	reorigins int
-	// kept is what KeptCheckoutOf reports per checkout; absent is not kept.
-	kept map[domain.RunID]gitengine.KeptRunCheckout
+	// keptCheckouts is what KeptCheckoutOf reports per checkout; absent is not kept.
+	keptCheckouts map[domain.RunID]gitengine.KeptRunCheckout
 
 	mu sync.Mutex
 	// historyErr fails RemoveRunHistory.
@@ -1051,7 +1051,7 @@ func (g *fakeGit) ReoriginRunCheckout(_ context.Context, run *domain.Run, origin
 func (g *fakeGit) KeptCheckoutOf(key domain.RunID) (gitengine.KeptRunCheckout, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.kept[key], nil
+	return g.keptCheckouts[key], nil
 }
 
 // ReopenRunCheckout reuses a checkout CreateRunCheckoutAt left, and makes

@@ -353,7 +353,7 @@ func TestCarriedPoolCountsInMemberCaches(t *testing.T) {
 // A confined sandbox's /tmp holds no path to its home overlay's layers.
 func TestConfinedScratchExcludesHomeLayers(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t)
+	e := newTestEnv(t, nil)
 	for _, permission := range []domain.Permission{domain.PermissionDefault, domain.PermissionRoot, domain.PermissionIsolated} {
 		run := &domain.Run{ID: domain.RunID("run-" + string(permission)), Permission: permission}
 		e.confine(run.ID, true)
@@ -413,7 +413,7 @@ func TestConfinedVMWakeKeepsTheCarriedCachePool(t *testing.T) {
 // the reason checkout_credential.
 func TestCarryReopenWithLocalGitAuthorization(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t)
+	e := newTestEnv(t, nil)
 	checkout := func(config string) string {
 		dir := t.TempDir()
 		if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
@@ -442,10 +442,10 @@ func TestCarryReopenWithLocalGitAuthorization(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			run := &domain.Run{ID: domain.RunID("run-" + strings.ReplaceAll(tc.name, " ", "-")), WorkspaceID: e.ws.ID}
 			e.git.mu.Lock()
-			if e.git.kept == nil {
-				e.git.kept = map[domain.RunID]gitengine.KeptRunCheckout{}
+			if e.git.keptCheckouts == nil {
+				e.git.keptCheckouts = map[domain.RunID]gitengine.KeptRunCheckout{}
 			}
-			e.git.kept[run.ID] = tc.kept
+			e.git.keptCheckouts[run.ID] = tc.kept
 			e.git.mu.Unlock()
 			got, err := e.sched.viewReason(run, "", nil)
 			if err != nil || got != tc.want {

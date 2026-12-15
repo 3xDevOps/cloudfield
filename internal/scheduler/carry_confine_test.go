@@ -128,7 +128,7 @@ func carryPlanScheduler(t *testing.T, marks marksOf) (*Scheduler, *store.DB) {
 	t.Cleanup(func() { _ = db.Close() })
 	return &Scheduler{runs: make(map[domain.RunID]*supervised), cfg: Config{
 		StandardImage: "standard:latest", Homes: homes, Store: db, StateDir: t.TempDir(),
-		Egress: fakeEgress{}, Carry: confinerOver(db, marks),
+		Egress: fakeEgress{}, Git: newFakeGit(t.TempDir()), Carry: confinerOver(db, marks),
 	}}, db
 }
 
@@ -180,11 +180,24 @@ func TestHostMachineSessionIsNotConfined(t *testing.T) {
 	}
 }
 
+// treeOf answers every session's tree with root, owned by owner.
+type treeOf struct {
+	store.CarryStore
+	root  domain.RunID
+	owner domain.MemberID
+}
+
+func (t treeOf) CarryTreeOwner(context.Context, domain.RunID) (domain.RunID, domain.MemberID, error) {
+	return t.root, t.owner, nil
+}
+
 // TestChildOfConfinedSessionIsConfined holds that a session another session
 // created runs confined while its creator does, whoever owns it.
 func TestChildOfConfinedSessionIsConfined(t *testing.T) {
 	t.Parallel()
 	s, db := carryPlanScheduler(t, nil)
+	tree := treeOf{CarryStore: db, root: "run-parent", owner: "member"}
+	s.cfg.Carry = carry.NewConfiner(carry.NewService(tree, marksOf{}, nil), db, noLFS{}, noForge{}, noCI{})
 	ws := &domain.Workspace{ID: "ws"}
 	if err := db.RecordCarrySandbox(t.Context(), store.CarrySandbox{RunID: "run-parent", Sandbox: "sbx-1", Confined: true}); err != nil {
 		t.Fatal(err)
