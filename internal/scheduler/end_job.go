@@ -579,11 +579,17 @@ func (s *Scheduler) noBoot(ctx context.Context, entry *supervised, err error) {
 	s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, fmt.Sprintf(noBootNote, text))
 }
 
+const endDockerUnreachable = "the server could not reach Docker (the server log has the full error); the server's operator can check Docker with: sudo systemctl status docker"
+
 func (s *Scheduler) retryEnd(entry *supervised, err error) {
+	public := publicRunStatusReason(err.Error())
+	if runtime.DockerUnreachable(err) {
+		public = endDockerUnreachable
+	}
 	var retry cleanupRetry
 	s.updateEnd(entry, func(i *endIntent) {
 		retry = cleanupRetry{attempts: i.Failures}.failed(time.Time{}, s.cfg.Now())
-		i.Failures, i.RemoveError, i.RetryAt = retry.attempts, publicRunStatusReason(err.Error()), retry.next
+		i.Failures, i.RemoveError, i.RetryAt = retry.attempts, public, retry.next
 	})
 	slog.Warn("scheduler: session end will retry", "run", entry.runID, "attempt", retry.attempts, "retry_at", retry.next, "error", err)
 }
