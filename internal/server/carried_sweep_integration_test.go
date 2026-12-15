@@ -540,7 +540,7 @@ func fillSweepStruct(v reflect.Value, values map[string]any) bool {
 	return run
 }
 
-// TestCarriedSessionTextReachesNoOutsiderThroughAnyMethod plants one canary
+// TestCarriedTextSweep plants one canary
 // word in everything a carried session writes, and every copy of it: its
 // agent's title, the task and purpose it gives a subsession, that
 // subsession's report and its evidence packet, a question to its owner with
@@ -556,9 +556,9 @@ func fillSweepStruct(v reflect.Value, values map[string]any) bool {
 // carried and after the owner takes the tree over. The owner and a session
 // of the tree still read it. It runs with carry.TranscriptsGated set each
 // way; while false, the sweep does not call sweepTranscripts.
-func TestCarriedSessionTextReachesNoOutsiderThroughAnyMethod(t *testing.T) {
+func TestCarriedTextSweep(t *testing.T) {
 	for _, gated := range []bool{true, false} {
-		t.Run(fmt.Sprintf("transcripts gated %v", gated), func(t *testing.T) {
+		t.Run(map[bool]string{true: "on", false: "off"}[gated], func(t *testing.T) {
 			was := carry.TranscriptsGated
 			carry.TranscriptsGated = gated
 			t.Cleanup(func() { carry.TranscriptsGated = was })

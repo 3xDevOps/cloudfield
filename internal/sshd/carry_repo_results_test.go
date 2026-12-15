@@ -27,6 +27,9 @@ func TestCarriedRepoResultsReachNoOutsider(t *testing.T) {
 		mu.Lock()
 		execs = append(execs, strings.Join(argv, " "))
 		mu.Unlock()
+		if slices.Contains(argv, "push") {
+			return 0, "", "", nil
+		}
 		if slices.Contains(argv, "gh") {
 			return 0, `[{"number":7,"html_url":"https://github.com/acme/app/pull/7","state":"open","title":"quokkapr","draft":false,"merged_at":null,` +
 				`"base":{"ref":"main","repo":{"full_name":"acme/app"}},"head":{"ref":"main","sha":"` + expected.Head + `","repo":{"full_name":"acme/app"}}}]`, "", nil
@@ -42,7 +45,7 @@ func TestCarriedRepoResultsReachNoOutsider(t *testing.T) {
 	outsiders := carryOutsiders(t, c, run)
 	target := protocol.RunPRTarget{Repository: "acme/app", BaseBranch: "main", HeadRepository: "acme/app", HeadBranch: "main"}
 	calls := map[string]any{
-		protocol.MethodRunGitPush:  protocol.RunGitPushParams{RunID: string(run), Expected: expected, Target: protocol.RunGitPushTarget{Remote: "origin", Repository: "acme/app", HeadBranch: "main"}},
+		protocol.MethodRunGitPush:  protocol.RunGitPushParams{RunID: string(run), Expected: expected, Target: protocol.RunGitPushTarget{Remote: "origin", Repository: "https://github.com/acme/app.git", HeadBranch: "main"}},
 		protocol.MethodRunPRCreate: protocol.RunPRCreateParams{RunID: string(run), Expected: expected, Target: target, Title: "a title", Body: "a body"},
 		protocol.MethodRunPRMerge:  protocol.RunPRMergeParams{RunID: string(run), Method: "squash", ExpectedHead: expected.Head, Repository: "acme/app", Number: 7},
 	}
@@ -65,13 +68,13 @@ func TestCarriedRepoResultsReachNoOutsider(t *testing.T) {
 		t.Fatalf("an outsider's call reached the session's checkout: %v", reached)
 	}
 	for method, params := range calls {
-		_, _ = c.srv.dispatch(t.Context(), c.member.ID, method, repoParams(t, params))
+		res, perr := c.srv.dispatch(t.Context(), c.member.ID, method, repoParams(t, params))
 		mu.Lock()
 		n := len(execs)
 		execs = nil
 		mu.Unlock()
 		if n == 0 {
-			t.Errorf("the owner's %s never reached the session's checkout: fix its params", method)
+			t.Errorf("the owner's %s never reached the session's checkout (%v, %+v): fix its params", method, perr, res)
 		}
 	}
 }

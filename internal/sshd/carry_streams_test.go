@@ -96,7 +96,7 @@ func newCarriedStreamEnv(t *testing.T) *carriedStreamEnv {
 func (c *carriedStreamEnv) carry(t *testing.T, run domain.RunID) {
 	t.Helper()
 	if _, err := c.db.SetCarriedTree(t.Context(), store.CarryWrite{Member: c.member.ID, Run: run, To: store.CarriedCarried,
-		Source: store.CarrySourcePerson, At: time.Now()}); err != nil {
+		Source: store.CarrySourcePerson, Device: "dev-test", At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 }
