@@ -15,8 +15,12 @@ import (
 // them, as Needs you rows: listed from the moment the card is raised, each
 // only to its member. A card on a question listed has that question's
 // row. Cards are listed as stored: their facts are read again only when
-// one is approved.
+// one is approved. A card is a person's to decide, so neither a
+// connector's read nor the Assistant's own lists it.
 func (s *Server) dailyCardItems(ctx context.Context, member domain.MemberID, listed []protocol.AttentionItem) ([]protocol.AttentionItem, error) {
+	if id, _ := ctx.Value(connIdentityKey{}).(connIdentity); fromAssistant(ctx) || id.connector != "" {
+		return nil, nil
+	}
 	rows, err := s.cfg.Store.AssistantCards(ctx, member, protocol.AssistantCardPending)
 	if err != nil {
 		return nil, fmt.Errorf("list the assistant's waiting cards: %w", err)

@@ -67,6 +67,48 @@ func TestDailyCardIsANeedsYouItemOfItsMemberOnly(t *testing.T) {
 	}
 }
 
+// TestConnectorAndAssistantListNoAssistantCard: a connector's Needs you
+// read, and the Assistant's own, with a waiting daily card equal the same
+// read without it.
+func TestConnectorAndAssistantListNoAssistantCard(t *testing.T) {
+	t.Parallel()
+	e := newDailyEnv(t, true)
+	readers := map[string]*Local{
+		"connector": e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "ChatGPT", []string{ConnectorScopeRead}),
+		"assistant": e.srv.AssistantLocal(e.member.ID),
+	}
+	read := func() map[string]string {
+		out := map[string]string{}
+		for name, l := range readers {
+			raw, perr := l.Call(t.Context(), protocol.MethodAttentionList, json.RawMessage(`{}`))
+			if perr != nil {
+				t.Fatalf("%s: %+v", name, perr)
+			}
+			out[name] = string(raw)
+		}
+		return out
+	}
+	without := read()
+	now := time.Now().UTC()
+	raw, err := json.Marshal(protocol.AssistantConfirmation{ID: "card-daily", Method: "test.daily",
+		Daily: &protocol.DailyCard{Title: "Commit in session run-1", Target: protocol.DailyTarget{Kind: protocol.DailyTargetRun, ID: "run-1", Label: "Fix login"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.db.AddAssistantCard(t.Context(), &store.AssistantCard{ID: "card-daily", MemberID: e.member.ID, Method: "test.daily", Params: "{}",
+		Card: string(raw), Origin: "{}", State: protocol.AssistantCardPending, CreatedAt: now, ExpiresAt: now.Add(10 * time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if len(cardItems(t, e, e.member.ID, `{}`)) != 1 {
+		t.Fatal("the person's own Needs you does not list the card")
+	}
+	for name, got := range read() {
+		if got != without[name] {
+			t.Errorf("%s lists %s with the card waiting, want %s", name, got, without[name])
+		}
+	}
+}
+
 // noHost is an assistant host for a service that starts no session.
 type noHost struct{ assistant.Host }
 

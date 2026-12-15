@@ -713,9 +713,10 @@ option off, the assistant's tools do not list them, its tool socket answers
 `method not found: <method>`, and a card approved for one fails with that
 error and runs nothing.
 
-Such a card also shows in **Needs you** while it waits. It is made on facts
-it names, such as a session's head commit. When one changes before the
-action runs, nothing runs: the card fails, leaves Needs you, and the
+Such a card also shows in **Needs you** while it waits; a connector's
+`aether_needs_attention` and the assistant's own read of Needs you do not
+list it. It is made on facts it names, such as a session's head commit.
+When one changes before the action runs, nothing runs: the card fails, leaves Needs you, and the
 conversation gets one line, `Nothing was run: <fact> changed after the card
 was made. It was <old>; it is now <new>.` A card that expires, or that **New
 conversation** or turning the Assistant off withdraws, also ends with one
