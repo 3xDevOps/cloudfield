@@ -646,7 +646,7 @@ annotations with each message up to 300 characters, and for a GitHub Actions
 job the whole lines in the last `tail_bytes` of its log: 16 KiB unless you ask
 for up to 64 KiB. A key block whose BEGIN line falls before them is left out up
 to its END line; when they hold no such END line, `no_log` says
-`log not read: the end of this log begins inside a private key, so none of it is returned` and no log text is
+`log not read: the end of this log begins inside a key or certificate block, so none of it is returned` and no log text is
 returned. It reads at most the first 8 MiB of a log; `log_cut` says the
 log was longer and the tail ends at the last whole line before there. A check
 from another app has no log: `no_log` says `log not on GitHub Actions` and
