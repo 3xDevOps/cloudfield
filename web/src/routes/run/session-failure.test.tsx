@@ -306,6 +306,12 @@ describe('a launched session whose agent failed to start', () => {
     expect(screen.getByRole('button', { name: 'Enhanced agent failed · start the agent: exec: "claude-agent-acp": executable file not found in $PATH' })).toBeDefined()
   })
 
+  it.each([{}, namedCodex])("quotes the agent's own words for a refused turn, not the error the call wrapped them in (%o)", (over) => {
+    const view = renderCallout(failed('acphost: session/prompt: {"code":-32000,"message":"Authentication required"}', 'Prompt failed'), over)
+    expect(screen.getByText('Authentication required', { selector: 'pre' })).toBeDefined()
+    expect(view.container.textContent).not.toMatch(/acphost|session\/prompt|-32000|[{}"]/)
+  })
+
   it('keeps "send your message again" for a refused turn on an agent that is asleep', () => {
     useStore.setState({ acpSessions: {}, agentList: null, info: serverInfo })
     const store = useStore.getState()

@@ -41,6 +41,19 @@ type SessionFailure =
   | { kind: 'adapter'; title: string; detail?: string; seq?: number }
   | { kind: 'auth'; detail?: string; seq?: number; stopped: boolean }
 
+const callPath = /^(?:[a-z][\w-]*(?:[./][\w-]+)*: )+/
+
+/** What the agent said, as `acphost: session/prompt: {"code":-32000,"message":"Authentication required"}` carries it: the message alone. */
+function agentWords(detail: string): string {
+  const said = detail.replace(callPath, '')
+  try {
+    const { message } = JSON.parse(said) as { message?: unknown }
+    return typeof message === 'string' && message ? message : said
+  } catch {
+    return said
+  }
+}
+
 function sessionFailure(session: AcpSession | undefined): SessionFailure | null {
   if (!session) return null
   let notice: SessionItem | undefined
@@ -58,7 +71,7 @@ function sessionFailure(session: AcpSession | undefined): SessionFailure | null 
   const authNone = session.state?.auth?.authStatus?.kind === 'none'
   const detail = notice?.notice?.description
   const stopped = !!notice && !session.live && adapterFailed.includes(notice.notice!.title)
-  if ((detail && authError.test(detail)) || authNone) return { kind: 'auth', detail, seq: notice?.seq, stopped }
+  if ((detail && authError.test(detail)) || authNone) return { kind: 'auth', detail: detail && agentWords(detail), seq: notice?.seq, stopped }
   if (stopped) return { kind: 'adapter', title: notice!.notice!.title, detail, seq: notice!.seq }
   return null
 }
