@@ -25,7 +25,7 @@ func (f *fakeSetupTx) ApplyLevel(ctx context.Context, tx *sql.Tx, m domain.Membe
 	if f.levelErr != nil {
 		return 0, f.levelErr
 	}
-	if l.BaseVersion != f.version {
+	if l.BaseVersion != 0 && l.BaseVersion != f.version {
 		return 0, ErrConflict
 	}
 	f.levels = append(f.levels, l)
@@ -121,8 +121,9 @@ func TestSetupSecondDeviceGetsSavedAnswers(t *testing.T) {
 	if _, serr := db.SaveAssistantSetup(ctx, x, setupSave(m, 0, &SetupLevel{Level: "ask"})); !errors.Is(serr, ErrSetupConflict) {
 		t.Fatalf("second device on setup version 0 = %v, want ErrSetupConflict", serr)
 	}
-	if _, serr := db.SaveAssistantSetup(ctx, x, setupSave(m, first.Version, &SetupLevel{Level: "ask", BaseVersion: 0})); !errors.Is(serr, ErrSetupConflict) {
-		t.Fatalf("second device on level version 0 = %v, want ErrSetupConflict", serr)
+	x.version++ // the level changed from Settings since the form was read
+	if _, serr := db.SaveAssistantSetup(ctx, x, setupSave(m, first.Version, &SetupLevel{Level: "ask", BaseVersion: 1})); !errors.Is(serr, ErrSetupConflict) {
+		t.Fatalf("second device on level version 1 = %v, want ErrSetupConflict", serr)
 	}
 	if len(x.levels) != 1 || x.levels[0].Level != "routine" {
 		t.Fatalf("levels = %+v, want only the first device's", x.levels)

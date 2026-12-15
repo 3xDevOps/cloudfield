@@ -27,6 +27,9 @@ type fakeSetupTx struct {
 	caps                []setup.WorkspaceCap
 	words               map[string]string
 	levelCalls, ruleIDs []string
+	// outside is a level version written outside the setup, as from
+	// Settings; 0 for none.
+	outside int
 }
 
 func (f *fakeSetupTx) ApplyLevel(ctx context.Context, tx *sql.Tx, m domain.MemberID, l store.SetupLevel, w store.GrantWriter) (int, error) {
@@ -38,7 +41,7 @@ func (f *fakeSetupTx) ApplyLevel(ctx context.Context, tx *sql.Tx, m domain.Membe
 	if err != nil {
 		return 0, err
 	}
-	if l.BaseVersion != version {
+	if l.BaseVersion != 0 && l.BaseVersion != version {
 		return 0, store.ErrConflict
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO audit (ts, member_id, via, method, target, code, security, grant_version) VALUES (?, ?, ?, 'fake.level', ?, 0, 0, ?)`,
@@ -64,8 +67,11 @@ func (f *fakeSetupTx) RuleOff(ctx context.Context, tx *sql.Tx, m domain.MemberID
 
 func (f *fakeSetupTx) MemberLevel(ctx context.Context, m domain.MemberID) (string, int, error) {
 	entries, err := f.db.ListAudit(ctx, store.AuditQuery{Member: m, Method: "fake.level", Limit: 1})
-	if err != nil || len(entries) == 0 {
+	if err != nil || len(entries) == 0 && f.outside == 0 {
 		return "", 0, err
+	}
+	if f.outside > 0 {
+		return setup.LevelRoutine, f.outside, nil
 	}
 	return entries[0].Target, entries[0].GrantVersion, nil
 }
@@ -240,7 +246,7 @@ func TestSetupSaveGateWalk(t *testing.T) {
 		{name: "saved: existing member answers", prepare: func(t *testing.T, se *setupEnv, m domain.MemberID) (context.Context, string) {
 			existingMember(t, se, m)
 			return se.device(m), saveParams(se.get(t, m), 0, "answered", &protocol.SetupAnswers{Level: setup.LevelAsk})
-		}, state: "saved", writes: "record answered; assistant.setup.save answered ask; fake.level ask"},
+		}, state: "saved", writes: "record answered; assistant.setup.save answered ask_everything; fake.level ask_everything"},
 		{name: "held: saved while the Assistant is off", prepare: func(t *testing.T, se *setupEnv, m domain.MemberID) (context.Context, string) {
 			se.status.UseAssistant = false
 			f := se.get(t, m)
@@ -258,10 +264,11 @@ func TestSetupSaveGateWalk(t *testing.T) {
 			return se.device(m), saveParams(f, 0, "answered", carry)
 		}, state: "conflict", writes: "record shown; assistant.setup.save shown carry; fake.level carry"},
 		{name: "conflict: level version", prepare: func(t *testing.T, se *setupEnv, m domain.MemberID) (context.Context, string) {
-			f := se.get(t, m)
-			if _, perr := se.save(se.device(m), m, saveParams(f, 0, "shown", nil)); perr != nil {
+			if _, perr := se.save(se.device(m), m, saveParams(se.get(t, m), 0, "shown", nil)); perr != nil {
 				t.Fatal(perr)
 			}
+			f := se.get(t, m)
+			se.fake.outside = 2 // the level changed from Settings since the form was read
 			return se.device(m), saveParams(f, 1, "answered", carry)
 		}, state: "conflict", writes: "record shown; assistant.setup.save shown carry; fake.level carry"},
 		{name: "form_changed: a cap set while the form was open", prepare: func(t *testing.T, se *setupEnv, m domain.MemberID) (context.Context, string) {

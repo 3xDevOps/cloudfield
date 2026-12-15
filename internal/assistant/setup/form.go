@@ -23,9 +23,9 @@ const FormVersion = 1
 
 // The levels, from the least the Assistant does alone to the most.
 const (
-	LevelAsk     = "ask"
-	LevelRoutine = "routine"
-	LevelMoving  = "moving"
+	LevelAsk     = "ask_everything"
+	LevelRoutine = "answer_routine"
+	LevelMoving  = "keep_moving"
 	LevelCarry   = "carry"
 )
 
