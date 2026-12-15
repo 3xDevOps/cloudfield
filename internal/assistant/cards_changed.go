@@ -79,11 +79,15 @@ func privateSummary(method string) string {
 }
 
 // CardState is the state of the member's card id and its summary as a
-// push may show it.
+// push may show it. A waiting card past its expiry is expired, whether or
+// not the server recorded that yet.
 func (s *Service) CardState(ctx context.Context, member domain.MemberID, id string) (string, string, error) {
 	c, err := s.Card(ctx, member, id)
 	if err != nil {
 		return "", "", err
+	}
+	if c.State == protocol.AssistantCardPending && !c.ExpiresAt.After(time.Now()) {
+		c.State = protocol.AssistantCardExpired
 	}
 	if s.privateCard(ctx, member, c.AssistantConfirmation) {
 		return c.State, privateSummary(c.Method), nil

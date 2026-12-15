@@ -2,9 +2,12 @@ package assistant
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -31,5 +34,28 @@ func TestRestartDoesNotPushExpiredDailyCards(t *testing.T) {
 	members, err := w.svc.CardMembers(t.Context())
 	if err != nil || len(members) != 0 {
 		t.Fatalf("members with a waiting card = %v, %v; want none", members, err)
+	}
+}
+
+// TestACardThatExpiredWhileTheServerWasDownIsWithdrawnAsExpired: with
+// assistant-actions off, a card whose expiry passed while the server was
+// down reads as expired to the push that ends its notice, before the
+// starting server records the expiry.
+func TestACardThatExpiredWhileTheServerWasDownIsWithdrawnAsExpired(t *testing.T) {
+	w := newCardWorld(t)
+	w.m().confirms.ttl = 500 * time.Millisecond
+	c := w.leaveCard()
+	w.stop()
+	w.stop = func() {}
+	time.Sleep(time.Until(c.ExpiresAt) + 100*time.Millisecond)
+	if row, err := w.db.AssistantCard(t.Context(), w.member, c.ID); err != nil || row.State != protocol.AssistantCardPending {
+		t.Fatalf("card while the server is down = %+v, %v; want it stored waiting", row, err)
+	}
+	svc := New(Config{Dir: filepath.Join(w.dir, "assistant"), Store: w.db, Host: &fakeHost{},
+		Caller: func(domain.MemberID) tools.Caller { return w.caller }})
+	t.Cleanup(func() { _ = svc.Close() })
+	state, summary, err := svc.CardState(t.Context(), w.member, c.ID)
+	if err != nil || state != protocol.AssistantCardExpired || summary != c.Summary {
+		t.Fatalf("card state before the start records the expiry = %q %q, %v; want expired %q", state, summary, err, c.Summary)
 	}
 }
