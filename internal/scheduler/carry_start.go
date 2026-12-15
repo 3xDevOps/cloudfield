@@ -97,8 +97,8 @@ func (s *Scheduler) holdLaunch(ctx context.Context, entry *supervised, held erro
 		return false
 	}
 	s.sandboxGoneLocked(entry, held)
-	err := s.transitionLocked(context.WithoutCancel(ctx), entry.runID, entry.workspaceID, domain.RunProvisioning, domain.RunNeedsAttention,
-		domain.SandboxNotStartedReasonPrefix+entry.startErr, "")
+	err := s.transitionOutcomeLocked(context.WithoutCancel(ctx), entry.runID, entry.workspaceID, domain.RunProvisioning, domain.RunNeedsAttention,
+		domain.SandboxNotStartedReasonPrefix+entry.startErr, "", causeHeld)
 	s.mu.Unlock()
 	s.publishSleep(entry)
 	if err != nil {

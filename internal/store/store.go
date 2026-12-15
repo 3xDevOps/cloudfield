@@ -190,6 +190,10 @@ type Store interface {
 	// FinishRunByMember is UpdateRunStatus that also clears finish_unopened
 	// in the same write, for the close or kill a member asked for.
 	FinishRunByMember(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time) (RunStatusStamp, error)
+	// HoldRunForOwner is UpdateRunStatus that also records, in the same
+	// write, that a start of the run was held for its owner: the run's
+	// HeldForOwnerAt keeps the first such write's time.
+	HoldRunForOwner(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time) (RunStatusStamp, error)
 	// FinishRunForParent is FinishRunByMember for a child still attached to
 	// its parent; for a detached one, or a missing run, it is ErrConflict.
 	FinishRunForParent(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time) (RunStatusStamp, error)

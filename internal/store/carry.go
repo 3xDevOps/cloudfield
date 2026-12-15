@@ -61,9 +61,6 @@ type CarryStore interface {
 	// ConsumeCarryStart marks done run's oldest start request allowed at or
 	// after notBefore and returns its id, or "" when there is none.
 	ConsumeCarryStart(ctx context.Context, run domain.RunID, notBefore time.Time) (string, error)
-	// CarryStartRequested reports whether run has a start request in any
-	// state.
-	CarryStartRequested(ctx context.Context, run domain.RunID) (bool, error)
 	// WithdrawCarryStarts withdraws run's waiting and allowed start
 	// requests and returns them.
 	WithdrawCarryStarts(ctx context.Context, run domain.RunID, at time.Time) ([]CarryRequest, error)
@@ -589,15 +586,6 @@ func (d *DB) WithdrawCarryRequests(ctx context.Context, run domain.RunID, at tim
 		`UPDATE carry_requests SET state = 'withdrawn', result = 'closed', decided_at = COALESCE(decided_at, ?)
 		WHERE run_id = ? AND state IN ('waiting', 'allowed')
 		RETURNING `+carryRequestColumns, at.UnixNano(), run)
-}
-
-func (d *DB) CarryStartRequested(ctx context.Context, run domain.RunID) (bool, error) {
-	var asked bool
-	if err := d.db.QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM carry_requests WHERE run_id = ? AND kind = 'unconfined_start')`, run).Scan(&asked); err != nil {
-		return false, fmt.Errorf("store: read the start requests of %s: %w", run, err)
-	}
-	return asked, nil
 }
 
 func (d *DB) WithdrawCarryStarts(ctx context.Context, run domain.RunID, at time.Time) ([]CarryRequest, error) {

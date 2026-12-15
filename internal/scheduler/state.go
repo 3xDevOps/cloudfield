@@ -205,6 +205,9 @@ const (
 	// causeParent is a close a parent asked for, written only while the
 	// child is attached to it.
 	causeParent
+	// causeHeld is a start held for the run's owner, which the row
+	// records.
+	causeHeld
 )
 
 // memberCause is the cause of a close or kill asked for by actor. CloseRun
@@ -299,6 +302,8 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 		write = s.cfg.Store.FinishRunByMember
 	case causeParent:
 		write = s.cfg.Store.FinishRunForParent
+	case causeHeld:
+		write = s.cfg.Store.HoldRunForOwner
 	}
 	stamp, err := write(ctx, run, to, public, activity, startedAt, finishedAt)
 	if err != nil {

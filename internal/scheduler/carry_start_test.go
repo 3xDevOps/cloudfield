@@ -19,6 +19,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/push"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // heldStart is a subsession held at launch for its owner: its env, the
@@ -233,6 +234,52 @@ func TestAnOrdinaryLaunchIsNeverHeld(t *testing.T) {
 			}
 		})
 	}
+
+	// With no confinement decision, as with assistant-carry-answers off, a
+	// start of a session never held for its owner reads nothing carried.
+	t.Run("no carry read", func(t *testing.T) {
+		t.Parallel()
+		var counted *carryCounted
+		e := newTestEnv(t, func(cfg *Config) {
+			counted = &carryCounted{Unscoped: cfg.Store.(storetest.Unscoped)}
+			cfg.Store = counted
+		})
+		ctx := t.Context()
+		svc := carry.NewService(counted, marksOf{}, nil)
+		svc.SetSessions(e.sched.CarrySessions())
+		svc.SetStarter(e.sched)
+		e.sched.SetCarryStarts(svc)
+		noReads := func(after string) {
+			t.Helper()
+			if calls := counted.called(); len(calls) != 0 {
+				t.Fatalf("after %s the store was called for %v, want no carry read", after, calls)
+			}
+		}
+
+		e.launchFake(t, "fix it")
+		noReads("an ordinary launch")
+
+		e.rt.mu.Lock()
+		e.rt.createErr = errors.New("no such image")
+		e.rt.mu.Unlock()
+		var launched domain.RunID
+		if _, err := e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchTUI, domain.LaunchOptions{
+			Created: func(run domain.RunID) { launched = run },
+		}); err == nil {
+			t.Fatal("the launch succeeded despite the runtime failure")
+		}
+		e.waitStoreStatus(t, launched, domain.RunFailed)
+		noReads("a failed ordinary launch")
+
+		e.rt.mu.Lock()
+		e.rt.createErr = nil
+		e.rt.mu.Unlock()
+		if _, err := e.sched.Relaunch(ctx, launched, e.member.ID); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "the reopened session's sandbox", func() bool { return e.rt.byName(string(launched)) != nil })
+		noReads("its reopen")
+	})
 }
 
 // askedWhen records the status of each session as its owner is asked to

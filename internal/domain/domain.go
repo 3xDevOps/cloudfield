@@ -1101,6 +1101,9 @@ type Run struct {
 	// it has one or is starting one. An ended run from before the column
 	// reads nil too.
 	SandboxReleasedAt *time.Time
+	// HeldForOwnerAt is when a start of the run was first held for its
+	// owner; nil while none was.
+	HeldForOwnerAt *time.Time
 	// LastUsedAt is when a person last used the run, as the server last
 	// stored it; nil until its first write. An open run unused for long
 	// enough gives up its sandbox.
