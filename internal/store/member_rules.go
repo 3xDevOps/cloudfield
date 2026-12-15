@@ -27,7 +27,7 @@ const (
 
 var (
 	// ErrRuleLimit refuses a rule past the member's active-rule limit.
-	ErrRuleLimit = errors.New("You keep 200 rules; turn some off or remove them first.")
+	ErrRuleLimit = errors.New("You keep 200 rules; turn some off or remove them first.") //nolint:staticcheck // ST1005: the sentence the person reads
 	// ErrRuleUndoWindow refuses Undo of a rule saved more than 24 hours ago.
 	ErrRuleUndoWindow = errors.New("store: a rule can be undone only within 24 hours of saving it")
 )
@@ -203,7 +203,7 @@ func (d *DB) MemberRuleEvents(ctx context.Context, member domain.MemberID, id st
 	evs, err := collect(rows, func(row interface{ Scan(...any) error }) (*RuleEvent, error) {
 		var e RuleEvent
 		var at int64
-		if err := row.Scan(&e.Kind, &at, &e.Via, &e.Device); err != nil {
+		if err = row.Scan(&e.Kind, &at, &e.Via, &e.Device); err != nil {
 			return nil, err
 		}
 		e.At = decodeTime(at)
@@ -359,12 +359,12 @@ func (d *DB) addMemberRuleTx(ctx context.Context, tx *sql.Tx, w RuleWrite) (*Mem
 	if old != nil {
 		fromPreference, keepsHistory = old.FromPreference, old.KeepsHistory
 		if old.FromPreference {
-			if err := d.entries().mirrorPreferenceTx(ctx, tx, w.Member, old.EntryID, RuleMirror{Words: &w.Words}); err != nil {
+			if err = d.entries().mirrorPreferenceTx(ctx, tx, w.Member, old.EntryID, RuleMirror{Words: &w.Words}); err != nil {
 				return nil, fmt.Errorf("store: rule %s preference: %w", old.ID, err)
 			}
 		}
 	}
-	if err := insertMemberRule(ctx, tx, id, entryID, w, enforcement, predicate, fromPreference, keepsHistory, now); err != nil {
+	if err = insertMemberRule(ctx, tx, id, entryID, w, enforcement, predicate, fromPreference, keepsHistory, now); err != nil {
 		return nil, err
 	}
 	r, err := getMemberRule(ctx, tx, w.Member, id)

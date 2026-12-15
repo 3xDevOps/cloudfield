@@ -273,7 +273,7 @@ func (s *Server) rulesEdit(svc MemberRuleService, ctx context.Context, member do
 	if p.Scope != nil {
 		scope = nil
 		if string(p.Scope) != "null" {
-			if err := json.Unmarshal(p.Scope, &scope); err != nil {
+			if err = json.Unmarshal(p.Scope, &scope); err != nil {
 				return nil, &memberrule.FieldError{Field: "scope", Reason: err.Error()}
 			}
 		}
@@ -286,7 +286,7 @@ func (s *Server) rulesEdit(svc MemberRuleService, ctx context.Context, member do
 	if p.Until != nil {
 		var until *protocol.MemberRuleUntil
 		if string(p.Until) != "null" {
-			if err := json.Unmarshal(p.Until, &until); err != nil {
+			if err = json.Unmarshal(p.Until, &until); err != nil {
 				return nil, &memberrule.FieldError{Field: "until", Reason: err.Error()}
 			}
 		}

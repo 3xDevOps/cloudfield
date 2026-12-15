@@ -30,7 +30,7 @@ var presentOps = []Op{
 			"predicate?: {capability, repo, branch, path_glob[]}, scope: {workspace?, session_tree?}, until?: {at} or {event}, "+
 			"reason?: {quote} or {summary}}. With a predicate the server enforces it; without, you apply it. New key per request. "+
 			"Refusals name the field.", present).
-		offer(TierReversible).calling(protocol.MethodAssistantPresent).enum("kind", protocol.PresentRule).switched(SwitchMemory).closedObjects(),
+		offer(TierReversible).calling(protocol.MethodAssistantPresent).enum("kind", protocol.PresentRule).memorySwitched().closedObjects(),
 }
 
 func present(ctx context.Context, c calls, in presentInput) (string, any, error) {

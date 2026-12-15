@@ -173,8 +173,8 @@ func TestNarrowingTakesFreshSnapshotForPathRule(t *testing.T) {
 		t.Fatalf("card = %+v after %d snapshots; want a card from a fresh snapshot", card, snaps.calls)
 	}
 	snaps.files = []string{"web/app.ts"}
-	if card, err := confirmCall(t, svc, m, inject()); card != nil || err != nil {
-		t.Fatalf("a change outside the glob: card %+v, err %v", card, err)
+	if got, err := confirmCall(t, svc, m, inject()); got != nil || err != nil {
+		t.Fatalf("a change outside the glob: card %+v, err %v", got, err)
 	}
 	snaps.err = errors.New("checkout /workspace: timed out")
 	card, _ = confirmCall(t, svc, m, inject())

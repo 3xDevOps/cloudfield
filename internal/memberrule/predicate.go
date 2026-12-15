@@ -19,7 +19,7 @@ import (
 )
 
 // ErrWidening refuses every widening request until rules may widen.
-var ErrWidening = errors.New("I can't stop asking about this yet. For now, rules can only make me ask more. Nothing changed.")
+var ErrWidening = errors.New("I can't stop asking about this yet. For now, rules can only make me ask more. Nothing changed.") //nolint:staticcheck // ST1005: the sentence the person reads
 
 // FieldError names the field of a rule request that failed and why, so the
 // model can correct it.

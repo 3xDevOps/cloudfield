@@ -33,7 +33,7 @@ func (d *DB) ruleTx(ctx context.Context, member domain.MemberID, id string, f fu
 	if err != nil {
 		return nil, err
 	}
-	if err := f(tx, r); err != nil {
+	if err = f(tx, r); err != nil {
 		return nil, err
 	}
 	if r, err = getMemberRule(ctx, tx, member, id); err != nil {
@@ -104,11 +104,11 @@ func (d *DB) UndoMemberRule(ctx context.Context, member domain.MemberID, id stri
 		if old.State != "superseded" {
 			return nil
 		}
-		if err := d.endRuleTx(ctx, tx, old, "active", "", now); err != nil {
+		if err = d.endRuleTx(ctx, tx, old, "active", "", now); err != nil {
 			return err
 		}
 		if old.FromPreference {
-			if err := d.entries().mirrorPreferenceTx(ctx, tx, member, old.EntryID, RuleMirror{Words: &old.Words}); err != nil {
+			if err = d.entries().mirrorPreferenceTx(ctx, tx, member, old.EntryID, RuleMirror{Words: &old.Words}); err != nil {
 				return fmt.Errorf("store: rule %s preference: %w", old.ID, err)
 			}
 		}
@@ -199,7 +199,7 @@ func ruleLineBytes(r MemberRule) int {
 // then rules that came from preferences newest first. loaded fills
 // RulesBudget in that order; left are the rest.
 func (d *DB) RulesForMemory(ctx context.Context, member domain.MemberID, now time.Time) (loaded, left []MemberRule, bytes int, err error) {
-	if err := d.lapse(ctx, member, now); err != nil {
+	if err = d.lapse(ctx, member, now); err != nil {
 		return nil, nil, 0, err
 	}
 	rules, err := queryMemberRules(ctx, d.db, `SELECT `+memberRuleColumns+` FROM member_rules WHERE member_id = ? AND state = 'active'

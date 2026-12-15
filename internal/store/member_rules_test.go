@@ -213,7 +213,7 @@ func TestMemberRuleEditSupersedes(t *testing.T) {
 	}
 	edit := judged(m.ID, "ask me before merging to main")
 	edit.Supersedes, edit.BaseChangedAt = old.ID, old.ChangedAt.Add(-time.Second)
-	if _, err := db.AddMemberRule(ctx, edit); !errors.Is(err, ErrConflict) {
+	if _, err = db.AddMemberRule(ctx, edit); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale edit = %v; want ErrConflict", err)
 	}
 	edit.BaseChangedAt = old.ChangedAt
@@ -252,7 +252,7 @@ func TestMemberRuleUndoRestoresSuperseded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := db.UndoMemberRule(ctx, m.ID, cur.ID, device, cur.CreatedAt.Add(25*time.Hour)); !errors.Is(err, ErrRuleUndoWindow) {
+	if _, _, err = db.UndoMemberRule(ctx, m.ID, cur.ID, device, cur.CreatedAt.Add(25*time.Hour)); !errors.Is(err, ErrRuleUndoWindow) {
 		t.Fatalf("undo after 25 hours = %v", err)
 	}
 	undone, restored, err := db.UndoMemberRule(ctx, m.ID, cur.ID, device, cur.CreatedAt.Add(time.Hour))
@@ -348,24 +348,24 @@ func TestMemberRulesNeverCrossMembers(t *testing.T) {
 			t.Fatalf("%s: A's rule answers %q, a missing one %q", what, errA, errMissing)
 		}
 	}
-	notFound("read", func(id string) error { _, err := db.GetMemberRule(ctx, b.ID, id); return err })
-	notFound("events", func(id string) error { _, err := db.MemberRuleEvents(ctx, b.ID, id); return err })
+	notFound("read", func(id string) error { _, e := db.GetMemberRule(ctx, b.ID, id); return e })
+	notFound("events", func(id string) error { _, e := db.MemberRuleEvents(ctx, b.ID, id); return e })
 	notFound("set_state", func(id string) error {
-		_, err := db.SetMemberRuleState(ctx, b.ID, id, ra.ChangedAt, "off", device, time.Now())
-		return err
+		_, e := db.SetMemberRuleState(ctx, b.ID, id, ra.ChangedAt, "off", device, time.Now())
+		return e
 	})
-	notFound("undo", func(id string) error { _, _, err := db.UndoMemberRule(ctx, b.ID, id, device, time.Now()); return err })
-	notFound("lift_hold", func(id string) error { _, err := db.LiftRuleHold(ctx, b.ID, id, device); return err })
-	notFound("remove", func(id string) error { _, err := db.RemoveLapsedRule(ctx, b.ID, id, device, time.Now()); return err })
+	notFound("undo", func(id string) error { _, _, e := db.UndoMemberRule(ctx, b.ID, id, device, time.Now()); return e })
+	notFound("lift_hold", func(id string) error { _, e := db.LiftRuleHold(ctx, b.ID, id, device); return e })
+	notFound("remove", func(id string) error { _, e := db.RemoveLapsedRule(ctx, b.ID, id, device, time.Now()); return e })
 	notFound("edit", func(id string) error {
 		w := judged(b.ID, "ask me before merging to main")
 		w.Supersedes, w.BaseChangedAt = id, ra.ChangedAt
-		_, err := db.AddMemberRule(ctx, w)
-		return err
+		_, e := db.AddMemberRule(ctx, w)
+		return e
 	})
 	w := judged(b.ID, "ask me before merging or closing")
 	w.Merges = []string{ja.ID}
-	if _, err := db.AddMemberRule(ctx, w); !errors.Is(err, ErrNotFound) {
+	if _, err = db.AddMemberRule(ctx, w); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("merge of A's rule by B = %v", err)
 	}
 	list, err := db.ListMemberRules(ctx, b.ID, RuleList{View: "all"})
@@ -380,7 +380,7 @@ func TestMemberRulesNeverCrossMembers(t *testing.T) {
 	if err != nil || len(gate) != 0 {
 		t.Fatalf("B's gate rules = %+v, %v", gate, err)
 	}
-	if err := db.CountRuleApplied(ctx, b.ID, ra.ID, time.Now()); !errors.Is(err, ErrNotFound) {
+	if err = db.CountRuleApplied(ctx, b.ID, ra.ID, time.Now()); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("B counting A's rule = %v", err)
 	}
 	got, err := db.GetMemberRule(ctx, a.ID, ra.ID)
@@ -454,16 +454,16 @@ func TestMemberRuleForgetKeepsHold(t *testing.T) {
 	}
 	j, _ := db.AddMemberRule(ctx, judged(m.ID, "ask me before merging anything"))
 	for range 2 {
-		tx, err := db.db.BeginTx(ctx, nil)
-		if err != nil {
-			t.Fatal(err)
+		tx, berr := db.db.BeginTx(ctx, nil)
+		if berr != nil {
+			t.Fatal(berr)
 		}
 		for _, entry := range []string{e.EntryID, j.EntryID} {
-			if err := HoldRuleForForgetTx(ctx, tx, m.ID, entry); err != nil {
+			if err = HoldRuleForForgetTx(ctx, tx, m.ID, entry); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if err := tx.Commit(); err != nil {
+		if err = tx.Commit(); err != nil {
 			t.Fatal(err)
 		}
 		held, _ := db.GetMemberRule(ctx, m.ID, e.ID)
@@ -480,7 +480,7 @@ func TestMemberRuleForgetKeepsHold(t *testing.T) {
 		t.Fatalf("gate rules = %+v, %v; want the kept restriction", gate, err)
 	}
 	other := mustCreateMember(t, db)
-	if _, err := db.LiftRuleHold(ctx, other.ID, e.ID, device); !errors.Is(err, ErrNotFound) {
+	if _, err = db.LiftRuleHold(ctx, other.ID, e.ID, device); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("another member lifting = %v", err)
 	}
 	lifted, err := db.LiftRuleHold(ctx, m.ID, e.ID, device)

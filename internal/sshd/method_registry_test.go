@@ -34,7 +34,9 @@ func TestServerRegistersEachMethodOnce(t *testing.T) {
 					t.Errorf("a second handler for %s was accepted", method)
 				}
 			}()
-			registerMethod(method, func(*Server, context.Context, domain.MemberID, json.RawMessage) (any, *protocol.Error) { return nil, nil })
+			registerMethod(method, func(*Server, context.Context, domain.MemberID, json.RawMessage) (any, *protocol.Error) {
+				return nil, nil
+			})
 		}()
 	}
 }

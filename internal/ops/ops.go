@@ -318,8 +318,9 @@ func (o Op) closedObjects() Op {
 	return o
 }
 
-func (o Op) switched(name string) Op {
-	o.Switch = name
+// memorySwitched offers o only while -assistant-memory is on.
+func (o Op) memorySwitched() Op {
+	o.Switch = SwitchMemory
 	return o
 }
 

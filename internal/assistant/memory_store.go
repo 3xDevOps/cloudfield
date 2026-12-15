@@ -58,7 +58,7 @@ func (m StoreMemory) MemoryChangesSince(ctx context.Context, member domain.Membe
 // MemoryRules are the member's active rules, held ones included; MEMORY.md
 // decides which of them fit.
 func (m StoreMemory) MemoryRules(ctx context.Context, member domain.MemberID) ([]memfile.Rule, error) {
-	loaded, left, _, err := m.DB.RulesForMemory(ctx, member, time.Now().UTC())
+	loaded, left, _, err := m.RulesForMemory(ctx, member, time.Now().UTC())
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +77,7 @@ func (m StoreMemory) MemoryRules(ctx context.Context, member domain.MemberID) ([
 			fr.UntilEvent = &u
 		}
 		if r.EntryID != "" {
-			e, gerr := m.DB.GetMemoryEntry(ctx, member, r.EntryID, memstore.AudiencePage)
+			e, gerr := m.GetMemoryEntry(ctx, member, r.EntryID, memstore.AudiencePage)
 			if gerr != nil {
 				return nil, fmt.Errorf("assistant: rule %s: %w", r.ID, gerr)
 			}

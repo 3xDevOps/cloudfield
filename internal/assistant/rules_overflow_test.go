@@ -16,7 +16,7 @@ import (
 )
 
 // withLoaded gives m a live session whose MEMORY.md loaded the rules ids.
-func withLoaded(t *testing.T, svc *Service, m *member, ids ...string) *memoryContext {
+func withLoaded(t *testing.T, svc *Service, m *member, ids ...string) {
 	t.Helper()
 	fix, err := acpmock.Load("claude")
 	if err != nil {
@@ -41,7 +41,6 @@ func withLoaded(t *testing.T, svc *Service, m *member, ids ...string) *memoryCon
 		m.sess = nil
 		m.mu.Unlock()
 	})
-	return mc
 }
 
 func judgedRule(id string, ws domain.WorkspaceID) store.MemberRule {
