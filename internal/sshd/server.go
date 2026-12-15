@@ -136,6 +136,9 @@ type Config struct {
 	// Carry holds carried sessions' lifts and requests; nil, its methods
 	// answer CodeUnavailable.
 	Carry *carry.Service
+	// CarryAnswersOn reports whether assistant-carry-answers is on; nil is
+	// off, and the assistant.carry methods answer CodeUnavailable.
+	CarryAnswersOn func(context.Context) bool
 	// HostStreams takes each tunnel stream a host opens from a VM: it
 	// accepts or rejects nc. Nil refuses them.
 	HostStreams func(ctx context.Context, host domain.HostID, nc ssh.NewChannel)
