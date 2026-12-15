@@ -105,8 +105,11 @@ func (s *Scheduler) storePublishRefusalsLocked(ctx context.Context, run domain.R
 		return true
 	})
 	if published {
+		_, hourly := ctx.Value(hourlyPassKey{}).(bool)
 		for _, row := range held {
-			s.dropPublishRefusalLocked(ctx, workspace, row, publishedNote)
+			if !hourly || row.Outcome != domain.PublishCheckoutKept {
+				s.dropPublishRefusalLocked(ctx, workspace, row, publishedNote)
+			}
 		}
 		return
 	}

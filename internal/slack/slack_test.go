@@ -86,6 +86,30 @@ func TestReconnectsAfterDisconnect(t *testing.T) {
 	eventually(t, "the envelope ack on the new connection", func() bool { return h.slack.acked("env-after") })
 }
 
+// A clear leaves a message showing a need of the kind it keeps as it is,
+// and clears one showing another need.
+func TestAClearLeavesANeedOfTheKindItKeeps(t *testing.T) {
+	h := newHarness(t)
+	h.link()
+	run := h.newRun("Fix auth")
+	stays := string(run.MemberID) + "|refused:"
+	h.need(run, push.Need{Member: run.MemberID, Key: stays + "r1:1", Body: "Diff not current: refused"})
+	if err := h.svc.Clear(bg, run.ID, stays); err != nil {
+		t.Fatal(err)
+	}
+	if updates, got := h.slack.calls("chat.update"), h.message(run).NeedKey; len(updates) != 0 || got != stays+"r1:1" {
+		t.Fatalf("a clear keeping the shown need's kind made %d updates and left need %q, want none and the need", len(updates), got)
+	}
+	h.local.setItems(permission(run, "Run rm -rf build?"))
+	h.need(run, push.Need{Member: run.MemberID, Key: string(run.MemberID) + "|input:p1", Body: "Permission requested", Answer: "req1"})
+	if err := h.svc.Clear(bg, run.ID, stays); err != nil {
+		t.Fatal(err)
+	}
+	if updates, got := h.slack.calls("chat.update"), h.message(run).NeedKey; len(updates) != 2 || got != "" {
+		t.Fatalf("a clear of another need made %d updates and left need %q, want 2 and none", len(updates), got)
+	}
+}
+
 func TestNeedShowsButtonsThenEditsAndClears(t *testing.T) {
 	h := newHarness(t)
 	h.link()
@@ -417,7 +441,7 @@ func TestClearFailsWhileSlackRefusesIt(t *testing.T) {
 	run := h.newRun("Fix auth")
 	h.need(run, push.Need{Member: run.MemberID, Key: "k", Body: "Needs you"})
 	h.slack.refuseNext("chat.update", "internal_error")
-	if err := h.svc.Clear(bg, run.ID); err == nil || !strings.Contains(err.Error(), "internal_error") {
+	if err := h.svc.Clear(bg, run.ID, ""); err == nil || !strings.Contains(err.Error(), "internal_error") {
 		t.Fatalf("Clear while Slack refuses = %v, want Slack's error so push tries again", err)
 	}
 	if got := h.message(run).NeedKey; got != "k" {

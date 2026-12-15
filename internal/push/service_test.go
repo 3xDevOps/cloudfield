@@ -82,7 +82,10 @@ type device struct {
 	topic    atomic.Value
 	urgency  atomic.Value
 	// url is the dashboard path the last notification opens.
-	url    atomic.Value
+	url atomic.Value
+	// since is when the last notification's need began, in Unix
+	// milliseconds, 0 when it carries none.
+	since  atomic.Int64
 	answer atomic.Int32
 	// While drop is set, the push service takes a message and drops the
 	// connection without answering.
@@ -230,6 +233,7 @@ func (h *harness) subscribe(member *domain.Member) *device {
 		}
 		n := m.notification
 		d.url.Store(m.URL)
+		d.since.Store(m.Since)
 		d.topic.Store(r.Header.Get("Topic"))
 		d.urgency.Store(r.Header.Get("Urgency"))
 		d.received <- n
@@ -349,6 +353,8 @@ type sink struct {
 	heard chan string
 	// fail is how many of the next needs the sink refuses.
 	fail atomic.Int32
+	// stays is what the last clear left shown.
+	stays atomic.Value
 }
 
 func (s *sink) Need(_ context.Context, run *domain.Run, n Need) error {
@@ -359,7 +365,8 @@ func (s *sink) Need(_ context.Context, run *domain.Run, n Need) error {
 	return nil
 }
 
-func (s *sink) Clear(_ context.Context, run domain.RunID) error {
+func (s *sink) Clear(_ context.Context, run domain.RunID, stays string) error {
+	s.stays.Store(stays)
 	s.heard <- string(run) + " needs nothing"
 	return nil
 }

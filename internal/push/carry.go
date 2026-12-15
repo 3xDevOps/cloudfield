@@ -178,11 +178,11 @@ func withoutCarry(inputs []domain.RunInputRequest) []domain.RunInputRequest {
 // sinkClear is the sink's update for run, read needing nothing of its
 // own with inputs and held. The sink keeps one message per run, so it
 // shows the oldest carry request that waits, and is cleared when none does.
-func (s *Service) sinkClear(ctx context.Context, run *domain.Run, id domain.RunID, inputs []domain.RunInputRequest, held bool) error {
+func (s *Service) sinkClear(ctx context.Context, run *domain.Run, id domain.RunID, inputs []domain.RunInputRequest, held bool, stays string) error {
 	if c := sinkCarry(run, inputs, held); c != nil {
 		return s.sink.Need(ctx, run, *c)
 	}
-	return s.sink.Clear(ctx, id)
+	return s.sink.Clear(ctx, id, stays)
 }
 
 // sinkCarry is the sink's need for run while it needs nothing of its own:

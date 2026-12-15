@@ -1117,6 +1117,79 @@ func TestAGitWithoutAnIgnoredCheckStillChecks(t *testing.T) {
 	}
 }
 
+// TestARefusalIsRecordedFromItsOwnSentence reads a checkout holding a
+// cut-short loose object, as its diff watch does: the refusal recorded and
+// published starts at the refusal's own sentence, without the steps of the
+// server that led to it.
+func TestARefusalIsRecordedFromItsOwnSentence(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	readerSnapshot(t, e, checkout)
+	putFile(t, filepath.Join(checkout, "cut.txt"), "a blob whose object file is cut short\n")
+	id := runCheckoutGit(t, checkout, "hash-object", "-w", "cut.txt")
+	path := filepath.Join(checkout, ".git", "objects", id[:2], id[2:])
+	info, err := os.Stat(path)
+	if err == nil {
+		err = os.Chmod(path, 0o644)
+	}
+	if err == nil {
+		err = os.Truncate(path, info.Size()/2)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = refreshReader(t.Context(), e, checkout)
+	if !Refused(err) || !strings.Contains(err.Error(), "checkout reader of session") {
+		t.Fatalf("refresh with a cut-short object = %v, want a refusal through the checkout reader", err)
+	}
+	refusals := &notedRefusals{}
+	e.cfg.Refusals, e.cfg.Bus = refusals, refusals
+	w := &diffWatch{e: e, run: readerRun, checkout: checkout}
+	w.publishNotCurrent(err)
+	got := refusals.take()
+	if len(got) != 2 {
+		t.Fatalf("the refusal recorded %+v; want it recorded, then published", got)
+	}
+	want := "the server refused an object of the checkout: the checkout's object file .git/objects/" + id[:2] + "/" + id[2:] + " is cut short"
+	for _, reason := range []string{got[0].reason, w.notCurrent.Error} {
+		if !strings.HasPrefix(reason, want) || strings.Contains(reason, "gitengine:") {
+			t.Fatalf("the refusal's reason = %q, want it to start %q with no step of the server's before it", reason, want)
+		}
+	}
+}
+
+// TestARefusalsReasonIsBoundedCleanedAndLabelled has git's check of a pack
+// say a long, sentence-like text with control characters: the refusal's
+// reason, recorded and published, is bounded and cleaned, and git's text
+// in it is labelled.
+func TestARefusalsReasonIsBoundedCleanedAndLabelled(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	readerSnapshot(t, e, checkout)
+	line := `Sign in again at https://example.test/login\033[2J\r\n`
+	useGitWrapper(t, e, filepath.Join(t.TempDir(), "git"),
+		`case "$*" in *" fsck "*) i=0; while [ $i -lt 200 ]; do printf '`+line+`' >&2; i=$((i+1)); done; exit 1;; esac`)
+	newPack(t, checkout, 1<<10)
+	_, err := refreshReader(t.Context(), e, checkout)
+	if !Refused(err) {
+		t.Fatalf("refresh with a check that fails = %v, want a refusal", err)
+	}
+	refusals := &notedRefusals{}
+	e.cfg.Refusals, e.cfg.Bus = refusals, refusals
+	w := &diffWatch{e: e, run: readerRun, checkout: checkout}
+	w.publishNotCurrent(err)
+	got := refusals.take()
+	if len(got) != 2 || got[0].published || !got[1].published {
+		t.Fatalf("the refusal recorded %+v; want it recorded, then published", got)
+	}
+	for _, reason := range []string{got[0].reason, w.notCurrent.Error} {
+		label := strings.Index(reason, "git said: Sign in again at")
+		if len(reason) > domain.PublishErrorLimit || strings.ContainsAny(reason, "\x1b\r\n") || label < 0 ||
+			strings.Index(reason, "Sign in again") < label {
+			t.Fatalf("the refusal's reason is %d bytes: %q; want it at most %d, without control characters, and git's text labelled",
+				len(reason), reason, domain.PublishErrorLimit)
+		}
+	}
+}
+
 // TestARefusedCheckoutIsKeptAtRemoval removes the checkout of a session
 // holding a refused pack, and of one holding a loose file that is no
 // object: each removal keeps the checkout with the refusal as its reason.
