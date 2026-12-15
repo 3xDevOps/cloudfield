@@ -202,3 +202,26 @@ func scanWakeBatch(row interface{ Scan(...any) error }) (*WakeBatch, error) {
 	b.NotBefore = decodeTimePtr(notBefore)
 	return &b, nil
 }
+
+// WakeBatchWorkspaces lists the workspaces of the sessions batch's open or
+// woken events name.
+func (d *DB) WakeBatchWorkspaces(ctx context.Context, batch string) ([]domain.WorkspaceID, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT DISTINCT r.workspace_id FROM member_events e JOIN runs r ON r.id = e.run_id
+		WHERE e.batch_id = ? AND e.state IN (?, ?) ORDER BY r.workspace_id`, batch, MemberEventOpen, MemberEventWoken)
+	if err != nil {
+		return nil, fmt.Errorf("store: workspaces of wake batch %s: %w", batch, err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only iteration
+	var out []domain.WorkspaceID
+	for rows.Next() {
+		var ws domain.WorkspaceID
+		if err = rows.Scan(&ws); err != nil {
+			return nil, fmt.Errorf("store: workspaces of wake batch %s: %w", batch, err)
+		}
+		out = append(out, ws)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: workspaces of wake batch %s: %w", batch, err)
+	}
+	return out, nil
+}

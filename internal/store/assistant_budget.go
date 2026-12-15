@@ -45,6 +45,8 @@ type BudgetUse struct {
 	Wakes, Launches, Live int
 	Answers               map[domain.RunID]int
 	WakeFrees             *time.Time
+	// WakeLast is the newest wake charge in the window.
+	WakeLast *time.Time
 }
 
 // AssistantBudgetStore keeps the charges of members' Assistants.
@@ -144,7 +146,7 @@ func (d *DB) BudgetUse(ctx context.Context, member domain.MemberID, at time.Time
 		return use, fmt.Errorf("store: budget use of %s: %w", member, err)
 	}
 	from := now - int64(BudgetWindow)
-	rows, err := d.db.QueryContext(ctx, `SELECT kind, tree_root, COUNT(*), MIN(at) FROM assistant_budget_charges
+	rows, err := d.db.QueryContext(ctx, `SELECT kind, tree_root, COUNT(*), MIN(at), MAX(at) FROM assistant_budget_charges
 		WHERE member_id = ? AND at > ? GROUP BY kind, tree_root`, member, from)
 	if err != nil {
 		return use, fmt.Errorf("store: budget use of %s: %w", member, err)
@@ -154,15 +156,16 @@ func (d *DB) BudgetUse(ctx context.Context, member domain.MemberID, at time.Time
 		var kind BudgetKind
 		var root domain.RunID
 		var n int
-		var oldest int64
-		if err = rows.Scan(&kind, &root, &n, &oldest); err != nil {
+		var oldest, newest int64
+		if err = rows.Scan(&kind, &root, &n, &oldest, &newest); err != nil {
 			return use, fmt.Errorf("store: budget use of %s: %w", member, err)
 		}
 		switch kind {
 		case BudgetWake:
 			use.Wakes += n
 			frees := decodeTime(oldest).Add(BudgetWindow)
-			use.WakeFrees = &frees
+			last := decodeTime(newest)
+			use.WakeFrees, use.WakeLast = &frees, &last
 		case BudgetLaunch:
 			use.Launches += n
 		case BudgetAnswer:

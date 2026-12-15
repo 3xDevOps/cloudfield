@@ -167,6 +167,47 @@ func (d *DB) OpenMemberEvents(ctx context.Context, member domain.MemberID) ([]*M
 	return out, nil
 }
 
+// GetMemberEvent returns member's event for needKey, ErrNotFound for none.
+func (d *DB) GetMemberEvent(ctx context.Context, member domain.MemberID, needKey string) (*MemberEvent, error) {
+	e, err := scanMemberEvent(d.db.QueryRowContext(ctx, `SELECT `+memberEventCols+` FROM member_events WHERE member_id = ? AND need_key = ?`,
+		member, needKey))
+	if err != nil {
+		return nil, fmt.Errorf("store: member event %s of %s: %w", needKey, member, mapNoRows(err))
+	}
+	return e, nil
+}
+
+// WaitingMemberEvents lists member's events no wake has sent yet: open, or
+// woken by a wake still claimed. Oldest first.
+func (d *DB) WaitingMemberEvents(ctx context.Context, member domain.MemberID) ([]*MemberEvent, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT `+memberEventCols+` FROM member_events e WHERE member_id = ? AND (state = ?
+			OR state = ? AND EXISTS (SELECT 1 FROM assistant_wakes w WHERE w.batch_id = e.batch_id AND w.state = ?))
+		ORDER BY created_at, id`, member, MemberEventOpen, MemberEventWoken, WakeClaimed)
+	if err != nil {
+		return nil, fmt.Errorf("store: waiting member events of %s: %w", member, err)
+	}
+	out, err := collect(rows, scanMemberEvent)
+	if err != nil {
+		return nil, fmt.Errorf("store: waiting member events of %s: %w", member, err)
+	}
+	return out, nil
+}
+
+// MissedMemberEvents counts member's events recorded at or after since that
+// went to them without a pick: to the inbox or over budget.
+func (d *DB) MissedMemberEvents(ctx context.Context, member domain.MemberID, since time.Time) (int, error) {
+	at, err := encodeTime(since)
+	if err != nil {
+		return 0, fmt.Errorf("store: missed member events of %s: %w", member, err)
+	}
+	var n int
+	if err = d.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM member_events WHERE member_id = ? AND created_at >= ? AND state IN (?, ?)`,
+		member, at, MemberEventInbox, MemberEventOverBudget).Scan(&n); err != nil {
+		return 0, fmt.Errorf("store: missed member events of %s: %w", member, err)
+	}
+	return n, nil
+}
+
 func scanMemberEvent(row interface{ Scan(...any) error }) (*MemberEvent, error) {
 	var e MemberEvent
 	var payload string

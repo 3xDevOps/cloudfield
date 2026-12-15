@@ -66,6 +66,11 @@ type Wake struct {
 	InRow, Stopped, ToolCalls, PromptBytes int
 	Tried                                  []WakeTry
 	Cards                                  []string
+	// TreeRoot and Level are its batch's; Due is when the batch closed,
+	// or its not_before when later.
+	TreeRoot domain.RunID
+	Level    string
+	Due      time.Time
 }
 
 // WakeStart is what StartWake did: Started, with Used wakes counted in the
@@ -144,6 +149,28 @@ func (d *DB) WakeHold(ctx context.Context, member domain.MemberID) (*WakeHold, e
 	return &h, nil
 }
 
+// WakeHolds lists every member's hold.
+func (d *DB) WakeHolds(ctx context.Context) ([]*WakeHold, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT member_id, reason, agent, error, since, until FROM assistant_wake_holds ORDER BY since, member_id`)
+	if err != nil {
+		return nil, fmt.Errorf("store: wake holds: %w", err)
+	}
+	out, err := collect(rows, func(row interface{ Scan(...any) error }) (*WakeHold, error) {
+		var h WakeHold
+		var since int64
+		var until *int64
+		if serr := row.Scan(&h.Member, &h.Reason, &h.Agent, &h.Error, &since, &until); serr != nil {
+			return nil, serr
+		}
+		h.Since, h.Until = decodeTime(since), decodeTimePtr(until)
+		return &h, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("store: wake holds: %w", err)
+	}
+	return out, nil
+}
+
 // ReleaseWakeHold removes member's hold.
 func (d *DB) ReleaseWakeHold(ctx context.Context, member domain.MemberID) error {
 	if _, err := d.db.ExecContext(ctx, `DELETE FROM assistant_wake_holds WHERE member_id = ?`, member); err != nil {
@@ -153,15 +180,19 @@ func (d *DB) ReleaseWakeHold(ctx context.Context, member domain.MemberID) error 
 }
 
 const wakeCols = `batch_id, member_id, state, agent, exec_identity, claimed_at, started_at, sent_at, ended_at, ended, end_reason, error,
-	reply, in_row, stopped_calls, tool_calls, prompt_bytes, tried, cards, seen_at`
+	reply, in_row, stopped_calls, tool_calls, prompt_bytes, tried, cards, seen_at,
+	(SELECT tree_root FROM wake_batches b WHERE b.id = batch_id), (SELECT level FROM wake_batches b WHERE b.id = batch_id),
+	(SELECT MAX(COALESCE(closed_at, 0), COALESCE(not_before, 0)) FROM wake_batches b WHERE b.id = batch_id)`
 
 func scanWake(row interface{ Scan(...any) error }) (*Wake, error) {
 	var w Wake
 	var claimed int64
 	var started, sent, ended, seen *int64
 	var tried, cards string
+	var due int64
 	if err := row.Scan(&w.BatchID, &w.Member, &w.State, &w.Agent, &w.ExecIdentity, &claimed, &started, &sent, &ended, &w.Ended,
-		&w.EndReason, &w.Error, &w.Reply, &w.InRow, &w.Stopped, &w.ToolCalls, &w.PromptBytes, &tried, &cards, &seen); err != nil {
+		&w.EndReason, &w.Error, &w.Reply, &w.InRow, &w.Stopped, &w.ToolCalls, &w.PromptBytes, &tried, &cards, &seen,
+		&w.TreeRoot, &w.Level, &due); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal([]byte(tried), &w.Tried); err != nil {
@@ -170,7 +201,7 @@ func scanWake(row interface{ Scan(...any) error }) (*Wake, error) {
 	if err := json.Unmarshal([]byte(cards), &w.Cards); err != nil {
 		return nil, fmt.Errorf("wake %s cards: %w", w.BatchID, err)
 	}
-	w.ClaimedAt = decodeTime(claimed)
+	w.ClaimedAt, w.Due = decodeTime(claimed), decodeTime(due)
 	w.StartedAt, w.SentAt, w.EndedAt, w.SeenAt = decodeTimePtr(started), decodeTimePtr(sent), decodeTimePtr(ended), decodeTimePtr(seen)
 	return &w, nil
 }
