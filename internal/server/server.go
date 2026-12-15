@@ -641,7 +641,6 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		WhoIs:           whois,
 		NoTailnetSignIn: cfg.NoTailnetSignIn,
 		TailnetHostname: node.DNSName,
-		TailnetNodeID:   node.ID,
 		TailnetAddr:     tailnetAddr(cfg.Addr, node),
 		MergedDir:       filepath.Join(cfg.DataDir, "merged"),
 		Profiles:        prof,

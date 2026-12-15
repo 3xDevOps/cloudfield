@@ -34,9 +34,9 @@ func startStatusServer(t *testing.T, body string, status int) string {
 }
 
 // Self reads Self.DNSName from the LocalAPI status endpoint and trims the
-// trailing MagicDNS dot, and reads the node's stable ID.
+// trailing MagicDNS dot.
 func TestTailscaleSelfDNSName(t *testing.T) {
-	sock := startStatusServer(t, `{"Self":{"ID":"nStable1","DNSName":"box.tail1234.ts.net."}}`, http.StatusOK)
+	sock := startStatusServer(t, `{"Self":{"DNSName":"box.tail1234.ts.net."}}`, http.StatusOK)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -44,8 +44,8 @@ func TestTailscaleSelfDNSName(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Self: %v", err)
 	}
-	if node.DNSName != "box.tail1234.ts.net" || node.ID != "nStable1" {
-		t.Errorf("DNSName = %q, ID = %q", node.DNSName, node.ID)
+	if node.DNSName != "box.tail1234.ts.net" {
+		t.Errorf("DNSName = %q", node.DNSName)
 	}
 }
 

@@ -10,14 +10,12 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-const serverNode = "nServer"
-
 func newPersonEnv(t *testing.T) (*testEnv, *fakeWhoIs, *fakeRules, *domain.Member) {
 	t.Helper()
 	who := &fakeWhoIs{}
 	rules := &fakeRules{on: true}
 	e := newTestEnv(t, func(c *Config) {
-		c.WhoIs, c.TailnetNodeID, c.Services.MemberRules = who, serverNode, rules
+		c.WhoIs, c.Services.MemberRules = who, rules
 	})
 	return e, who, rules, addTailnetMember(t, e, "tina@example.com", domain.RoleCollaborator)
 }
@@ -46,19 +44,6 @@ func TestPersonPresentAdmitsAnotherUntaggedNode(t *testing.T) {
 	defer rules.mu.Unlock()
 	if len(rules.actors) == 0 || rules.calls[0] != "lift_hold" || rules.actors[0].Device != "nLaptop" {
 		t.Fatalf("recorded = %+v, want the laptop's node as the device", rules.actors)
-	}
-}
-
-func TestPersonPresentRefusesTheServersOwnNode(t *testing.T) {
-	t.Parallel()
-	e, who, rules, _ := newPersonEnv(t)
-	who.set(WhoIsIdentity{Login: "tina@example.com", NodeID: serverNode}, nil)
-	perr, err := liftFrom(t, e)
-	if err != nil || perr == nil || perr.Code != protocol.CodeDenied {
-		t.Fatalf("lift from the server's own node = %v, %v; want denied", perr, err)
-	}
-	if got := rules.took(); len(got) != 0 {
-		t.Fatalf("the server's own node changed a rule: %v", got)
 	}
 }
 

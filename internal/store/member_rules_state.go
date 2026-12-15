@@ -280,8 +280,8 @@ func (d *DB) lapseDue(ctx context.Context, tx *sql.Tx, member domain.MemberID, n
 	terminal := `'completed', 'merged', 'abandoned', 'failed', 'interrupted'`
 	due, err := queryMemberRules(ctx, tx, `SELECT `+memberRuleColumns+` FROM member_rules r WHERE member_id = ? AND state = 'active' AND held = 0 AND (
 		until_at <= ?
-		OR (until_event GLOB 'session_ended:*' AND EXISTS (SELECT 1 FROM runs WHERE id = substr(r.until_event, 15) AND status IN (`+terminal+`)))
-		OR (until_event GLOB 'session_merged:*' AND EXISTS (SELECT 1 FROM runs WHERE id = substr(r.until_event, 16) AND status = 'merged')))`,
+		OR (until_event GLOB 'session_ended:*' AND EXISTS (SELECT 1 FROM visible_runs WHERE id = substr(r.until_event, 15) AND status IN (`+terminal+`)))
+		OR (until_event GLOB 'session_merged:*' AND EXISTS (SELECT 1 FROM visible_runs WHERE id = substr(r.until_event, 16) AND status = 'merged')))`,
 		member, at)
 	if err != nil {
 		return fmt.Errorf("store: rules due to lapse: %w", err)

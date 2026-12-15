@@ -65,6 +65,7 @@ var memberRefs = map[string]bool{
 	"assistant_memory_purges.member_id":        true,
 	"member_rules.member_id":                   true,
 	"member_rule_events.member_id":             true,
+	"present_requests.member_id":               true,
 	"assistant_settings.member_id":             false,
 	"assistant_rules.member_id":                false,
 	"assistant_rules.account_member_id":        false,
