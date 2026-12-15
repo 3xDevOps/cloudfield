@@ -476,6 +476,32 @@ func TestFakeForgeRecordsARequestWhenItArrives(t *testing.T) {
 	}
 }
 
+func TestFakeForgeServesBranchRules(t *testing.T) {
+	f := forgetest.New(t)
+	f.CreateRepo("acme/app", forgetest.RepoOptions{Protected: []string{"main", "release/v1"}})
+	type rule struct {
+		Type string `json:"type"`
+	}
+	for branch, want := range map[string][]string{
+		"main":             {"update", "pull_request"},
+		"release/v1":       {"update", "pull_request"},
+		"cloudfield/run-a": nil,
+	} {
+		var rules []rule
+		call(t, f, forgetest.Token, http.MethodGet, "/repos/acme/app/rules/branches/"+branch, nil, http.StatusOK, &rules)
+		var got []string
+		for _, r := range rules {
+			got = append(got, r.Type)
+		}
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Errorf("rules for %s = %q, want %q", branch, got, want)
+		}
+	}
+	f.Fail(http.MethodGet, "/repos/acme/app/rules/branches/main", http.StatusForbidden)
+	call(t, f, forgetest.Token, http.MethodGet, "/repos/acme/app/rules/branches/main", nil, http.StatusForbidden, nil)
+	call(t, f, forgetest.Token, http.MethodGet, "/repos/acme/none/rules/branches/main", nil, http.StatusNotFound, nil)
+}
+
 func TestWriteHostsYAMLHoldsTheMadeUpLogin(t *testing.T) {
 	home := t.TempDir()
 	forgetest.WriteHostsYAML(t, home)

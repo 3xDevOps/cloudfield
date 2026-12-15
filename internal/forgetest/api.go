@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -116,6 +118,10 @@ func (f *Forge) serveRepo(w http.ResponseWriter, r *http.Request, rp *repo, rest
 	if len(rest) >= 2 && rest[0] == "pulls" {
 		route = r.Method + " pulls/{n}" + strings.TrimPrefix(strings.Join(rest[1:], "/"), rest[1])
 	}
+	if len(rest) >= 3 && rest[0] == "rules" && rest[1] == "branches" && r.Method == http.MethodGet {
+		f.serveBranchRules(w, rp, strings.Join(rest[2:], "/"))
+		return
+	}
 	if len(rest) == 3 && rest[0] == "commits" {
 		route = r.Method + " commits/{sha}/" + rest[2]
 	}
@@ -159,6 +165,22 @@ func (f *Forge) serveRepo(w http.ResponseWriter, r *http.Request, rp *repo, rest
 	default:
 		writeMessage(w, http.StatusNotFound, "Not Found")
 	}
+}
+
+// serveBranchRules answers GitHub's rules for a branch: an update rule and a
+// pull request rule for a Protected branch, none for any other.
+func (f *Forge) serveBranchRules(w http.ResponseWriter, rp *repo, branch string) {
+	rules := []map[string]any{}
+	if slices.Contains(rp.opts.Protected, branch) {
+		source := map[string]any{"ruleset_source_type": "Repository", "ruleset_source": rp.fullName, "ruleset_id": 1}
+		update, pull := maps.Clone(source), maps.Clone(source)
+		update["type"] = "update"
+		pull["type"] = "pull_request"
+		pull["parameters"] = map[string]any{"required_approving_review_count": 1, "dismiss_stale_reviews_on_push": false,
+			"require_code_owner_review": false, "require_last_push_approval": false, "required_review_thread_resolution": false}
+		rules = append(rules, update, pull)
+	}
+	writeJSON(w, http.StatusOK, rules)
 }
 
 func (f *Forge) listPulls(w http.ResponseWriter, r *http.Request, rp *repo) {
