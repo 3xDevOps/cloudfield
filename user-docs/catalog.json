@@ -29,6 +29,42 @@
       "description": "Accept an invitation and find your project."
     },
     {
+      "file": "install.md",
+      "slug": "install",
+      "order": 4,
+      "wordCap": 600,
+      "title": "Install on another device",
+      "group": "Start here",
+      "description": "Use the desktop app or connect from an Android phone."
+    },
+    {
+      "file": "projects.md",
+      "slug": "projects",
+      "order": 5,
+      "wordCap": 450,
+      "title": "Add a project",
+      "group": "Work on a project",
+      "description": "Choose a repository, starting branch and destination for changes."
+    },
+    {
+      "file": "harnesses.md",
+      "slug": "harnesses",
+      "order": 6,
+      "wordCap": 500,
+      "title": "Connect a coding agent",
+      "group": "Work on a project",
+      "description": "Pick an agent, sign in and check who pays for usage."
+    },
+    {
+      "file": "sessions.md",
+      "slug": "sessions",
+      "order": 7,
+      "wordCap": 400,
+      "title": "Run and steer a task",
+      "group": "Work on a project",
+      "description": "Give an agent a task, answer questions and inspect the result."
+    },
+    {
       "file": "review.md",
       "slug": "review",
       "order": 8,
@@ -36,6 +72,51 @@
       "title": "Review and publish",
       "group": "Work on a project",
       "description": "Comment on a diff and open a GitHub pull request."
+    },
+    {
+      "file": "teams.md",
+      "slug": "teams",
+      "order": 9,
+      "wordCap": 450,
+      "title": "Invite a teammate",
+      "group": "Work together",
+      "description": "Choose a role and give someone access to a project."
+    },
+    {
+      "file": "coordination.md",
+      "slug": "coordination",
+      "order": 10,
+      "wordCap": 550,
+      "title": "Work in parallel",
+      "group": "Work together",
+      "description": "Split a task and help agents coordinate overlapping edits."
+    },
+    {
+      "file": "environments.md",
+      "slug": "environments",
+      "order": 11,
+      "wordCap": 450,
+      "title": "Prepare your tools",
+      "group": "Work together",
+      "description": "Install a tool and make it available to new sessions."
+    },
+    {
+      "file": "watches.md",
+      "slug": "watches",
+      "order": 12,
+      "wordCap": 350,
+      "title": "Get notified",
+      "group": "Work together",
+      "description": "Follow a task and respond when your agent needs you."
+    },
+    {
+      "file": "security.md",
+      "slug": "security",
+      "order": 13,
+      "wordCap": 500,
+      "title": "Who can see my work?",
+      "group": "Access and help",
+      "description": "See what teammates, agents and the relay can access."
     },
     {
       "file": "failure-handling.md",
