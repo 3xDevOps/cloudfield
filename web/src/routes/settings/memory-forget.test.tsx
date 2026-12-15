@@ -37,9 +37,17 @@ describe('ForgetDialog', () => {
     expect(dialog.textContent).not.toContain('Restriction kept')
   })
 
+  it('says under the title that a forget cannot be undone', async () => {
+    open({})
+    const dialog = await screen.findByRole('alertdialog', { name: 'Forget procedures/release-checklist.md?' })
+    const line = within(dialog).getByText('This cannot be undone. Forgotten entries are gone for good.')
+    expect(line.compareDocumentPosition(within(dialog).getByRole('heading', { name: 'What goes' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('drops a quarantined entry with Drop for good', async () => {
     open({ versions: 1 }, 'Drop')
     const dialog = await screen.findByRole('alertdialog', { name: 'Drop procedures/release-checklist.md?' })
     expect(within(dialog).getByRole('button', { name: 'Drop for good' })).toBeDefined()
+    expect(dialog.textContent).not.toContain('Forgotten entries are gone for good.')
   })
 })

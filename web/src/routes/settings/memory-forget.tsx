@@ -78,6 +78,7 @@ export function ForgetDialog({ target, onClose, onCancel }: { target: ForgetTarg
           <AlertDialogTitle className="break-all">{target ? `${target.verb} ${target.path}?` : ''}</AlertDialogTitle>
           <AlertDialogDescription asChild>
             <div className="flex flex-col gap-3">
+              {target?.verb === 'Forget' && <p className="text-ui text-text">This cannot be undone. Forgotten entries are gone for good.</p>}
               <div className="flex flex-col gap-1">
                 <h4 className="text-ui font-medium text-text">What goes</h4>
                 <p className="text-ui text-muted">{goes ?? '…'}</p>
