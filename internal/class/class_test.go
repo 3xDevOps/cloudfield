@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 func TestMaxTreatsUnsetAsAuthority(t *testing.T) {
@@ -109,18 +110,20 @@ func TestRaiseIsAUnion(t *testing.T) {
 // The names other parts build on, and the leaf's imports: the standard
 // library, internal/domain and the reason codes only.
 func TestClassLeafBuildsOnMain(t *testing.T) {
-	var (
-		_ func(Actor, string, Item, bool) *Refusal                             = Floor
-		_ Kind                                                                 = KindFloor
-		_ func(QuestionFacts) Verdict                                          = OfQuestion
-		_ func(Verdict, CarryFacts, QuestionFacts, AnswerFacts) (bool, Reason) = Alone
-		_ func(Verdict, CarryFacts, QuestionFacts, string) bool                = Answerable
-		_ reason.Reason                                                        = Reason{}.Code
-		_ Reader                                                               = nil
-		_ Carry                                                                = nil
-	)
-	_ = QuestionClass
-	_ = PermissionClass
+	pin := func(
+		func(Actor, string, Item, bool) *Refusal,
+		Kind,
+		func(QuestionFacts) Verdict,
+		func(Verdict, RunFacts, domain.MemberID, Reading) Verdict,
+		func(PermissionFacts, domain.MemberID, string, Reading) Verdict,
+		func(Verdict, CarryFacts, QuestionFacts, AnswerFacts) (bool, Reason),
+		func(Verdict, CarryFacts, QuestionFacts, string) bool,
+		reason.Reason,
+		Reader,
+		Carry,
+	) {
+	}
+	pin(Floor, KindFloor, OfQuestion, QuestionClass, PermissionClass, Alone, Answerable, Reason{}.Code, nil, nil)
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)

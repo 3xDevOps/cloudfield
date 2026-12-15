@@ -43,7 +43,7 @@ func TestInitialClassTable(t *testing.T) {
 		"memory.add":          {"teammate", false, false},
 		"template.launch":     {"authority", true, false},
 		"env.save":            {"authority", true, false},
-		"launch_defaults.set": {"authority", true, false},
+		"launch.defaults.set": {"authority", true, false},
 		"run.protect":         {"authority", true, false},
 		"run.handoff":         {"teammate", true, false},
 		"run.adopt":           {"teammate", true, false},
