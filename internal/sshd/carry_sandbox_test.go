@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -148,5 +149,56 @@ func TestCarriedSandboxReachesNoOutsider(t *testing.T) {
 	}
 	if len(execs) != len(outsiders) || slices.ContainsFunc(execs, func(call string) bool { return strings.Contains(call, string(run)) }) {
 		t.Errorf("terminal.exec calls = %v, want one per outsider, none naming the carried session", execs)
+	}
+}
+
+// TestCarriedCaptureReachesNoOutsideAgent: capture.image of a carried
+// session, live or retained in its evidence, refuses an agent outside its
+// tree with the line before the picture is opened; the member it acts for
+// reads the picture as a person, and so does the tree owner's Assistant.
+func TestCarriedCaptureReachesNoOutsideAgent(t *testing.T) {
+	c := newLiftEnv(t)
+	if _, err := c.db.AdoptCarriedTrees(t.Context(), c.member.ID, []domain.RunID{c.run.ID}, "dev-test", time.Now()); err != nil {
+		t.Fatalf("carry the tree: %v", err)
+	}
+	data := testPNG(t, 8, 8)
+	live := installCapture(t, c.testEnv, data, 8, 8)
+	packet, retained := retainedCapture(t, c.testEnv, data, 8, 8)
+	_, eve := addMember(t, c.testEnv, "Eve", domain.RoleCollaborator, false)
+	if _, err := c.store.ShareAccount(t.Context(), c.member.ID, eve.ID); err != nil {
+		t.Fatalf("the owner shares their account with Eve: %v", err)
+	}
+	line := fmt.Sprintf(carry.HiddenLine, "Ada")
+	read := func(local *Local, params protocol.CaptureImageParams) ([]byte, *protocol.Error) {
+		t.Helper()
+		retained.source = io.NopCloser(bytes.NewReader(data))
+		raw, _ := json.Marshal(params)
+		reply, perr := local.Call(t.Context(), protocol.MethodCaptureImage, raw)
+		if perr != nil {
+			return nil, perr
+		}
+		var out protocol.CaptureImageResult
+		if err := json.Unmarshal(reply, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Data, nil
+	}
+	for name, params := range map[string]protocol.CaptureImageParams{
+		"live":     {RunID: string(c.run.ID), ArtifactID: live.artifact.ID},
+		"retained": {RunID: string(c.run.ID), ArtifactID: retained.artifact.ID, EvidencePacketID: packet},
+	} {
+		opened := live.reads
+		if got, perr := read(c.srv.AssistantLocal(eve.ID), params); perr == nil || perr.Code != protocol.CodeDenied || perr.Message != line || len(got) != 0 {
+			t.Errorf("the Assistant of a member the owner shares their account with reads the %s capture: %d bytes, %v; want the line", name, len(got), perr)
+		}
+		if live.reads != opened {
+			t.Errorf("a refused read of the %s capture opened the live capture", name)
+		}
+		if got, perr := read(c.srv.Local(eve.ID), params); perr != nil || !bytes.Equal(got, data) {
+			t.Errorf("Eve reads the %s capture: %d bytes, %v; want the PNG", name, len(got), perr)
+		}
+		if got, perr := read(c.srv.AssistantLocal(c.member.ID), params); perr != nil || !bytes.Equal(got, data) {
+			t.Errorf("the owner's Assistant reads the %s capture: %d bytes, %v; want the PNG", name, len(got), perr)
+		}
 	}
 }
