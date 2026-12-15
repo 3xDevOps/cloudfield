@@ -167,6 +167,7 @@ type Run struct {
 	CreatedAt       string  `json:"created_at"`
 	StartedAt       *string `json:"started_at"`
 	FinishedAt      *string `json:"finished_at"`
+	// StatusChangedAt is domain.Run.StatusSince.
 	StatusChangedAt *string `json:"status_changed_at,omitempty"`
 	// NeedsYouSince is when the oldest request the run still waits on a
 	// person for opened. A request that opens during a running turn does
@@ -402,7 +403,7 @@ func RunFromDomain(r *domain.Run) Run {
 		CreatedAt:           rfc3339(r.CreatedAt),
 		StartedAt:           rfc3339Ptr(r.StartedAt),
 		FinishedAt:          rfc3339Ptr(r.FinishedAt),
-		StatusChangedAt:     rfc3339Ptr(r.StatusChangedAt),
+		StatusChangedAt:     rfc3339Ptr(r.StatusSince()),
 		ProfileSnapshotID:   string(r.ProfileSnapshotID),
 		UnansweredQuestions: r.UnansweredQuestions,
 		UnackedMessages:     r.UnackedMessages,

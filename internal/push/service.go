@@ -15,6 +15,7 @@
 package push
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -493,7 +494,7 @@ func (s *Service) pick(ctx context.Context, run *domain.Run, needs []*need, anno
 	var holding time.Duration
 	for _, n := range needs {
 		// A need whose hold a restart released is still owed its push.
-		if !announced[n.key] && !n.since.IsZero() && n.since.Before(s.startedAt()) && !s.owed(ctx, run, n) {
+		if began := cmp.Or(n.began, n.since); !announced[n.key] && !began.IsZero() && began.Before(s.startedAt()) && !s.owed(ctx, run, n) {
 			announced[n.key] = true
 		}
 		if announced[n.key] {

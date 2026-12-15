@@ -334,6 +334,17 @@ func (r *Run) NeedKey() string {
 	return string(r.Status) + "|" + string(r.Activity) + "|" + r.Reason + "|" + changed
 }
 
+// StatusSince is when the run entered its status as a person reads its
+// age: for a session held for its owner and not started since, when a
+// start of it was first held, while each held start moves StatusChangedAt
+// and so NeedKey.
+func (r *Run) StatusSince() *time.Time {
+	if r.HeldForOwnerAt != nil && (r.StartedAt == nil || r.StartedAt.Before(*r.HeldForOwnerAt)) {
+		return r.HeldForOwnerAt
+	}
+	return r.StatusChangedAt
+}
+
 // BranchSource is who named a session's branch. Until one did, the name
 // is provisional and the session's agent may rename it.
 type BranchSource string

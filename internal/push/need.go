@@ -66,6 +66,9 @@ type need struct {
 	request  *domain.RunInputRequest
 	// due is the earliest the need is announced, zero for at once.
 	due time.Time
+	// began is when the standing key names began, zero for since: a held
+	// start's own, where since is the first hold's.
+	began time.Time
 }
 
 // loopingDefaults is how many of a run's questions may take their default
@@ -244,8 +247,11 @@ func needsOf(run *domain.Run, inputs []domain.RunInputRequest, held bool) []*nee
 		return nil
 	}
 	n := &need{key: "status:" + run.NeedKey(), body: clip(body, maxBodyRunes), urgency: urgencyHigh}
+	if since := run.StatusSince(); since != nil {
+		n.since = *since
+	}
 	if run.StatusChangedAt != nil {
-		n.since = *run.StatusChangedAt
+		n.began = *run.StatusChangedAt
 	}
 	return []*need{n}
 }

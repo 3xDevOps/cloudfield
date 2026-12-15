@@ -234,7 +234,7 @@ func (s *Server) endedItem(ctx context.Context, run *domain.Run) (protocol.Atten
 	item := func() (protocol.AttentionItem, error) {
 		return protocol.AttentionItem{
 			Kind: protocol.AttentionKindEnded, RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID),
-			Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusChangedAt), Reason: reason,
+			Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusSince()), Reason: reason,
 		}, nil
 	}
 	if _, held := carriedParentRefusal(run.Reason); held || run.LastCommit == "" || run.LastCommit == run.BaseCommit {
@@ -692,7 +692,7 @@ func (row attentionRow) item(r *attentionRun, viewer attentionViewer) protocol.A
 	run := r.run
 	item := protocol.AttentionItem{
 		Kind: row.kind, RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID),
-		Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusChangedAt),
+		Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusSince()),
 	}
 	r.asked = nil
 	row.fill(r, viewer, &item)
