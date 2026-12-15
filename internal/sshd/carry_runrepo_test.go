@@ -72,10 +72,10 @@ func (f *carryFake) WhileLifted(ctx context.Context, run domain.RunID, fn func(c
 	return true, fn(ctx)
 }
 
-func (f *carryFake) WithdrawMerges(_ context.Context, _ domain.RunID, repository string, number int, keep string) error {
+func (f *carryFake) WithdrawMerges(_ context.Context, _ domain.RunID, repository string, number int, keep, result string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.withdrawn = append(f.withdrawn, fmt.Sprintf("%s#%d but %q", repository, number, keep))
+	f.withdrawn = append(f.withdrawn, fmt.Sprintf("%s#%d but %q: %s", repository, number, keep, result))
 	f.waiting = slices.DeleteFunc(f.waiting, func(r carry.Request) bool {
 		return r.Repository == repository && r.PRNumber == number && r.ID != keep
 	})
@@ -298,7 +298,7 @@ func TestCarryPRMethodsGateWalk(t *testing.T) {
 	if made := c.forge.made(); !slices.Equal(made, []string{"merge rebase " + carryHead}) {
 		t.Fatalf("lifted merge = %v", made)
 	}
-	if c.carry.lastWithdrawn() != `acme/app#12 but ""` {
+	if c.carry.lastWithdrawn() != `acme/app#12 but "": merged` {
 		t.Fatalf("after the lifted merge, withdrawn = %v", c.carry.withdrawn)
 	}
 	c.carry.lifted = false
@@ -580,7 +580,7 @@ func TestCarryMergeTapBindsShownTarget(t *testing.T) {
 	if err != nil || line != "merged #12 into main" {
 		t.Fatalf("merge as shown: %q, %v", line, err)
 	}
-	if c.carry.lastWithdrawn() != `acme/app#12 but "carry-merge-1"` {
+	if c.carry.lastWithdrawn() != `acme/app#12 but "carry-merge-1": merged` {
 		t.Fatalf("after the tap's merge, withdrawn = %v", c.carry.withdrawn)
 	}
 	target := c.forge.targets[len(c.forge.targets)-1]
@@ -661,6 +661,9 @@ func TestCarryMergeAskedTwiceReusesTheRequest(t *testing.T) {
 	waiting, err := c.carry.Waiting(t.Context(), c.run.ID)
 	if err != nil || len(waiting) != 1 || waiting[0].ID != third.Requested || waiting[0].Base != "dev" {
 		t.Fatalf("waiting = %+v, %v; want only %s with base dev", waiting, err, third.Requested)
+	}
+	if want := fmt.Sprintf("acme/app#12 but %q: replaced", third.Requested); c.carry.lastWithdrawn() != want {
+		t.Fatalf("withdrawn %q, want %q", c.carry.lastWithdrawn(), want)
 	}
 }
 
@@ -753,7 +756,7 @@ func TestCarryTapOnMergedPullRequestEndsTheRequest(t *testing.T) {
 	if made := c.forge.made(); len(made) != 0 || len(c.carry.requests) != before {
 		t.Fatalf("merged %v or asked again %v", made, c.carry.requests[before:])
 	}
-	if c.carry.lastWithdrawn() != `acme/app#12 but "carry-merge-1"` {
+	if c.carry.lastWithdrawn() != `acme/app#12 but "carry-merge-1": merged` {
 		t.Fatalf("withdrawn = %v", c.carry.withdrawn)
 	}
 }

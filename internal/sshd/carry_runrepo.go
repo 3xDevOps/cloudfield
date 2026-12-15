@@ -45,8 +45,9 @@ type CarryRuns interface {
 	// ran.
 	WhileLifted(ctx context.Context, run domain.RunID, fn func(context.Context) error) (bool, error)
 	// WithdrawMerges withdraws the run's waiting merge requests for pull
-	// request number in repository, all but keep.
-	WithdrawMerges(ctx context.Context, run domain.RunID, repository string, number int, keep string) error
+	// request number in repository, all but keep, because of result
+	// (carry.MergesMerged or carry.MergesReplaced).
+	WithdrawMerges(ctx context.Context, run domain.RunID, repository string, number int, keep, result string) error
 	// Waiting is the run's requests that wait for an answer.
 	Waiting(ctx context.Context, run domain.RunID) ([]carry.Request, error)
 }
@@ -246,7 +247,7 @@ func (s *Server) carryRaiseMerge(ctx context.Context, run, repo domain.Run, show
 	if err != nil {
 		return "", err
 	}
-	if err := s.cfg.Services.Carry.WithdrawMerges(ctx, run.ID, shown.Repository, shown.PRNumber, id); err != nil {
+	if err := s.cfg.Services.Carry.WithdrawMerges(ctx, run.ID, shown.Repository, shown.PRNumber, id, carry.MergesReplaced); err != nil {
 		slog.Warn("sshd: withdraw the older merge requests of a pull request", "run", run.ID, "pull_request", shown.PRNumber, "error", err)
 	}
 	return id, nil
@@ -297,7 +298,7 @@ func carryMergeMethod(method, merge string) error {
 // carryMerged withdraws the other waiting merge requests of a pull request
 // the server merged.
 func (s *Server) carryMerged(ctx context.Context, run domain.Run, pr *store.RunPullRequest, keep string) {
-	if err := s.cfg.Services.Carry.WithdrawMerges(ctx, run.ID, pr.Repository, pr.Number, keep); err != nil {
+	if err := s.cfg.Services.Carry.WithdrawMerges(ctx, run.ID, pr.Repository, pr.Number, keep, carry.MergesMerged); err != nil {
 		slog.Warn("sshd: withdraw the merge requests of a merged pull request", "run", run.ID, "pull_request", pr.Number, "error", err)
 	}
 }
