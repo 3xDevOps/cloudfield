@@ -144,9 +144,9 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 		if err == nil && !claimed {
 			err = fmt.Errorf("card %s is no longer approved", c.ID)
 		}
-		// A pause or resume card reads the session's owner and sandbox, which
-		// can change while it waits.
-		if err == nil && (c.Method == protocol.MethodRunPause || c.Method == protocol.MethodRunResume) {
+		// A pause, resume or review card reads the session's owner, sandbox
+		// or reported success, which can change while it waits.
+		if err == nil && rereads(c.Method) {
 			if rpcErr := unchanged(context.WithoutCancel(ctx), s.toolServer(m), c); rpcErr != nil {
 				a.Outcome, a.Error, a.FinishedAt = protocol.AssistantActionFailed, rpcErr.Message, time.Now().UTC()
 				if nerr := s.noteOutcome(conv, m, a, rpcErr.Message); nerr != nil {

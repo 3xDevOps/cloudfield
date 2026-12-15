@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/secretscreen"
 )
@@ -16,7 +17,9 @@ var reviewDoes = map[string]string{
 
 // summarizeReview is the card of run.review: the session and what the
 // review does to it. The card is stored and pushed as it reads, so the
-// session's text and its owner's name pass the text rule first.
+// session's text and its owner's name pass the text rule first. It names
+// when the success it reviews was reported, so an approved card runs on
+// that report alone.
 func (s *Server) summarizeReview(ctx context.Context, req protocol.Request, c *protocol.AssistantConfirmation) *protocol.Error {
 	p, err := protocol.DecodeParams[protocol.RunReviewParams](req.Params)
 	if err != nil || p.RunID == "" {
@@ -33,5 +36,8 @@ func (s *Server) summarizeReview(ctx context.Context, req protocol.Request, c *p
 	}
 	c.OtherOwner = firstLine(secretscreen.Text(c.OtherOwner))
 	c.Summary = fmt.Sprintf("Mark session %s (%q)%s reviewed: %s", p.RunID, firstLine(secretscreen.Text(runLabel(run))), commaAfter(ownedBy(c)), does)
+	if run.Review == string(domain.ReviewReady) && run.ReviewChangedAt != nil {
+		c.Summary += "; success reported " + *run.ReviewChangedAt
+	}
 	return nil
 }

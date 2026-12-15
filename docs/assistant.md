@@ -667,8 +667,10 @@ With the option on, the assistant reads a permission request too long to show
 at once in parts (`aether_read_request`); you still decide such a request in
 the dashboard. It can also mark a session's reported success reviewed
 (`aether_mark_reviewed`, `run.review`), always on a card that names the session,
-whose it is when it is not yours, and what the review does: `complete` closes
-the session. No grant, approval rule or auto-approval passes that card, and a
+whose it is when it is not yours, what the review does, and when the success
+it reviews was reported: `complete` closes the session. The card is built
+again when you approve it, and nothing runs when its owner or reported success
+changed meanwhile. No grant, approval rule or auto-approval passes that card, and a
 connector's turn cannot raise it. The server completes only a session whose
 reported success awaits review when it acts, so a card approved before the
 session was relaunched closes nothing:

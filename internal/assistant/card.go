@@ -674,8 +674,14 @@ func (s *Service) runParked(m *member, id string, ready <-chan struct{}) {
 	_, _ = srv.Call(ctx, c.Method, c.Params)
 }
 
+// rereads is whether an approved card of method is built again before
+// its call runs, as well as when it was parked.
+func rereads(method string) bool {
+	return method == protocol.MethodRunPause || method == protocol.MethodRunResume || method == protocol.MethodRunReview
+}
+
 // unchanged refuses the call of approved card c when the card would read
-// differently now. A pause or resume card may differ in the session's title
+// differently now. A card rereads names may differ in the session's title
 // alone, which its agent rewrites while it works.
 func unchanged(ctx context.Context, srv *tools.Server, c protocol.AssistantConfirmation) *protocol.Error {
 	fresh := protocol.AssistantConfirmation{Method: c.Method, Params: c.Params, Defaults: c.Defaults, Reason: c.Reason}
@@ -683,7 +689,7 @@ func unchanged(ctx context.Context, srv *tools.Server, c protocol.AssistantConfi
 		return rpcErr
 	}
 	same := fresh.Summary == c.Summary
-	if !same && (c.Method == protocol.MethodRunPause || c.Method == protocol.MethodRunResume) {
+	if !same && rereads(c.Method) {
 		p, _ := protocol.DecodeParams[protocol.RunIDParams](c.Params)
 		same = untitled(fresh.Summary, p.RunID) == untitled(c.Summary, p.RunID)
 	}
