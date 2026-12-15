@@ -20,7 +20,7 @@ branch to the destination repository.
 
 1. In **Changes**, click **Publish…**. Check the branch and GitHub account.
    Stop if the destination is missing or points to the wrong repository.
-   [Check where changes go](../docs/teams.md#push-and-publish-bounds) before continuing.
+   [Check where changes go](projects.md#check-where-edits-will-go) before continuing.
 2. If there are uncommitted edits, select only the files you reviewed.
    Click **Review selected paths**. Read the diff, enter a **Commit message**
    and click **Commit selected**, then **Continue to push**.
