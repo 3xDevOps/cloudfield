@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -138,6 +139,9 @@ func (s *Service) Status(ctx context.Context, run domain.RunID) (protocol.CoordS
 	}
 	if on {
 		capabilities = appendCapability(capabilities, protocol.CapabilityReportQuestions)
+		if s.cfg.PictureQuestions {
+			capabilities = appendCapability(capabilities, protocol.CapabilityAskPictures)
+		}
 		if s.mailWakes(self) {
 			capabilities = appendCapability(capabilities, protocol.CapabilityAskOwner)
 		}
@@ -330,8 +334,8 @@ func (s *Service) Ask(ctx context.Context, from domain.RunID, p protocol.CoordAs
 	default:
 		return protocol.CoordAskResult{}, invalidParams(method, fmt.Sprintf("to must be %q or left out", protocol.CoordAskOwner))
 	}
-	if !p.Empty() {
-		return protocol.CoordAskResult{}, invalidParams(method, "options, pick, reason, default, deadline_minutes, urgency and in_person are only for to owner")
+	if !p.Empty() || p.Replaces != "" {
+		return protocol.CoordAskResult{}, invalidParams(method, "options, pick, reason, default, deadline_minutes, urgency, in_person, group and replaces are only for to owner")
 	}
 	to := domain.RunID(p.ToRunID)
 	if err := validateMessageParams(method, from, to, p.Body, p.IdempotencyKey); err != nil {
@@ -378,6 +382,9 @@ func (s *Service) Reply(ctx context.Context, from domain.RunID, p protocol.Coord
 	if len([]byte(p.IdempotencyKey)) > protocol.CoordMaxIdempotencyKeyBytes ||
 		strings.ContainsAny(p.IdempotencyKey, "\x00\r\n") {
 		return protocol.CoordReplyResult{}, invalidParams(method, "idempotency_key is invalid")
+	}
+	if strings.HasPrefix(p.IdempotencyKey, questionMailPrefix) {
+		return protocol.CoordReplyResult{}, invalidParams(method, questionMailKeyRefusal)
 	}
 	question, err := s.cfg.Mail.GetQuestion(ctx, p.QuestionID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -642,8 +649,17 @@ func (s *Service) CoordReport(ctx context.Context, run domain.RunID, p protocol.
 		}
 		if !on {
 			p.Questions = nil
-		} else if problem := validateReportQuestions(p.Questions); problem != "" {
+		} else if problem := validateReportQuestions(p.Questions, s.cfg.PictureQuestions); problem != "" {
 			return protocol.CoordReportResult{}, invalidParams(method, problem)
+		}
+		p.Questions = slices.Clone(p.Questions)
+		for i := range p.Questions {
+			var problem string
+			if p.Questions[i].CoordQuestionChoice, problem, err = s.resolvePictures(ctx, self, p.Questions[i].CoordQuestionChoice); err != nil {
+				return protocol.CoordReportResult{}, internalError(method, err)
+			} else if problem != "" {
+				return protocol.CoordReportResult{}, invalidParams(method, fmt.Sprintf("question %d: %s", i+1, problem))
+			}
 		}
 	}
 	if p.Outcome == protocol.CoordOutcomeNeedsInput || p.Outcome == protocol.CoordOutcomeWaiting || p.Outcome == protocol.CoordOutcomeAnswered {
@@ -1448,6 +1464,8 @@ func validateMessageParams(method string, from, to domain.RunID, body, key strin
 		return invalidParams(method, fmt.Sprintf("idempotency_key exceeds %d bytes", protocol.CoordMaxIdempotencyKeyBytes))
 	case strings.ContainsAny(key, "\x00\r\n"):
 		return invalidParams(method, "idempotency_key contains control characters")
+	case strings.HasPrefix(key, questionMailPrefix):
+		return invalidParams(method, questionMailKeyRefusal)
 	default:
 		return nil
 	}

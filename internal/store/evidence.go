@@ -239,7 +239,17 @@ func getEvidencePacketByIdempotencyRow(row interface{ Scan(...any) error }) (*Ev
 }
 
 func (d *DB) GetEvidencePacket(ctx context.Context, id string) (*EvidencePacket, error) {
-	p, err := scanEvidencePacket(d.db.QueryRowContext(ctx, `SELECT `+evidencePacketCols+` FROM evidence_packets WHERE id = ?`, id))
+	return d.getEvidencePacket(ctx, `id = ?`, id)
+}
+
+// GetRunEvidencePacket returns packet id only when run retained it in
+// workspace, and ErrNotFound for any other, without reading it.
+func (d *DB) GetRunEvidencePacket(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, id string) (*EvidencePacket, error) {
+	return d.getEvidencePacket(ctx, `id = ? AND workspace_id = ? AND run_id = ?`, id, workspace, run)
+}
+
+func (d *DB) getEvidencePacket(ctx context.Context, where string, args ...any) (*EvidencePacket, error) {
+	p, err := scanEvidencePacket(d.db.QueryRowContext(ctx, `SELECT `+evidencePacketCols+` FROM evidence_packets WHERE `+where, args...))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

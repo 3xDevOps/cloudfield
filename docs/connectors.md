@@ -373,8 +373,11 @@ member's role. Reads such as `run.get`, `run.close_check`, `workspace.timeline`,
 `run.input.respond` needs `control` to decide a permission request and `write`
 to answer a question. `question.answer` needs `write` for a session's
 `needs-input` question and `control` for any other `blocking` one, and is
-refused for a question marked `in_person`
-([Ask the owner](coordination.md#ask-the-owner-and-keep-working)). `run.launch` with `permission_prompts: allow` needs
+refused, whatever the scopes, for a question with pictures, in a group, or
+marked `in_person`: a person answers those on their own signed-in device,
+under Needs you in the Cloudfield dashboard or with `cloudfield answer`
+([Ask the owner](coordination.md#ask-the-owner-and-keep-working)).
+`run.launch` with `permission_prompts: allow` needs
 `control` ([Always allow](local-gateway.md#always-allow)). `run.review` with `complete` needs `control` for a live
 session unless its agent reported success and the session awaits review, since
 completing any other live session ends it. Every other method, such as
@@ -410,7 +413,7 @@ The connector has these tools and no others:
 | `search`, `fetch` | Find sessions by text, in the shape ChatGPT deep research uses | `read` |
 | `aether_watches` | Your [watches](watches.md), each with its state, conditions and last notice; with `watch_id`, one watch with its 10 newest notices and where each was delivered | `read` |
 | `aether_launch_session` | Start a session, from a task or a saved [template](teams.md#task-templates-and-schedules), on any account you may use, with a fallback policy and extra repositories | `write` |
-| `aether_message_session`, `aether_answer` | Message a session; answer an agent's or a teammate's question, or, where the workspace's questions setting is on, a session's question to its owner (`ask` items; `control` for a `blocking` one, never an `in_person` one: [Where a person sees a question](coordination.md#where-a-person-sees-a-question)) | `write` |
+| `aether_message_session`, `aether_answer` | Message a session; answer an agent's or a teammate's question, or, where the workspace's questions setting is on, a session's question to its owner (`ask` items; `control` for a `blocking` one, never one with pictures, in a group or `in_person`: [Where a person sees a question](coordination.md#where-a-person-sees-a-question)). A session's question with pictures, in a group or `in_person` names a person in its `answer_with`, and `aether_answer` refuses it before the server is called. A plain one past version 1 lists `version` on its item; its answer must send that `version`; without one it is refused before the server is called. An answer naming no `version` is an answer to version 1. Each answer to a session's question sends an `idempotency_key`, `connector-answer-<question-id>-v<version>` unless one is given. | `write` |
 | `aether_pause_session`, `aether_resume_session`, `aether_mark_reviewed` | Freeze an awake live session, which keeps its memory, or resume it, which also reopens an ended session in a new sandbox on its branch, an ended Background session as a Standard one; accept a reported success, which closes the session, put it off, or say the work is not finished | `write` |
 | `aether_session_lifecycle` | Protect or unprotect a session, archive or restore it; its `relaunch` action stays accepted and does what `aether_resume_session` does for an ended session | `write` |
 | `aether_memory_add`, `aether_memory_pin` | Add a team memory note; pin or unpin one | `write` |
