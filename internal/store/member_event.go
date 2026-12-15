@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -69,8 +70,9 @@ type MemberEvent struct {
 type MemberEventStore interface {
 	// RecordMemberEvent stores e and reports true, or, when the member
 	// already has an event for e's need, sets e to it and reports false.
-	// An open event of a session the member does not own now, adopted, is
-	// not stored: it reports false and leaves e as it was.
+	// An open, inbox or digest event of a session the member does not own
+	// now, adopted, in workspaces they all reach, is not stored: it reports
+	// false and leaves e as it was.
 	// A new open event joins the member's open wake batch, opening one if
 	// there is none; a new digest event joins an open one only.
 	RecordMemberEvent(ctx context.Context, e *MemberEvent) (bool, error)
@@ -113,10 +115,10 @@ func (d *DB) RecordMemberEvent(ctx context.Context, e *MemberEvent) (bool, error
 	}
 	created := false
 	err = d.inTx(ctx, func(tx *sql.Tx) error {
-		if e.State == MemberEventOpen && e.RunID != "" {
+		if slices.Contains([]string{MemberEventOpen, MemberEventInbox, MemberEventDigest}, e.State) && e.RunID != "" {
 			var owned bool
-			if txErr := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE id = ? AND member_id = ? AND NOT adoption_needed)`,
-				e.RunID, e.MemberID).Scan(&owned); txErr != nil {
+			if txErr := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM (SELECT ? AS member_id, ? AS run_id) AS e WHERE `+wokenOwned+`)`,
+				e.MemberID, e.RunID).Scan(&owned); txErr != nil {
 				return txErr
 			}
 			if !owned {
@@ -263,14 +265,18 @@ func scanMemberEvent(row interface{ Scan(...any) error }) (*MemberEvent, error) 
 }
 
 // dropTransferredEvents settles the earlier owner's open, inbox and woken
-// events for a run that now belongs to to, and takes them out of their wake
-// batches: the run is no longer theirs, so nothing of theirs may wake on it.
+// events for a run that now belongs to to, and takes every event of theirs
+// on it out of its wake batch: the run is no longer theirs, so nothing of
+// theirs may wake on it or ride along.
 func dropTransferredEvents(ctx context.Context, tx *sql.Tx, run domain.RunID, to domain.MemberID, at time.Time) error {
 	when, err := encodeTime(at)
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE member_events SET state = ?, handled_at = ?, batch_id = NULL WHERE run_id = ? AND member_id <> ? AND state IN (?, ?, ?)`,
-		MemberEventDropped, when, run, to, MemberEventOpen, MemberEventInbox, MemberEventWoken)
+	if _, err = tx.ExecContext(ctx, `UPDATE member_events SET state = ?, handled_at = ?, batch_id = NULL WHERE run_id = ? AND member_id <> ? AND state IN (?, ?, ?)`,
+		MemberEventDropped, when, run, to, MemberEventOpen, MemberEventInbox, MemberEventWoken); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE member_events SET batch_id = NULL WHERE run_id = ? AND member_id <> ? AND batch_id IS NOT NULL`, run, to)
 	return err
 }

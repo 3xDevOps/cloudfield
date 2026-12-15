@@ -118,11 +118,13 @@ func TestMemberEventsDropWhenTheSessionChangesHands(t *testing.T) {
 	ctx := context.Background()
 	w := mustCreateWorkspace(t, db)
 	ada, bob := mustCreateMember(t, db), mustCreateMember(t, db)
+	mustGrantWorkspace(t, db, w.ID, ada.ID, bob.ID)
 	byHandoff := mustCreateRun(t, db, w.ID, ada.ID, domain.RunRunning)
 	byTransfer := mustCreateRun(t, db, w.ID, ada.ID, domain.RunRunning)
 	for _, e := range []*MemberEvent{
 		{MemberID: ada.ID, RunID: byHandoff.ID, NeedKey: "question:q-1", Kind: "question", State: MemberEventOpen},
 		{MemberID: ada.ID, RunID: byTransfer.ID, NeedKey: "question:q-2", Kind: "question", State: MemberEventInbox},
+		{MemberID: ada.ID, RunID: byHandoff.ID, NeedKey: domain.ReportNeed(byHandoff.ID, 1), Kind: "report", State: MemberEventDigest},
 	} {
 		if _, err := db.RecordMemberEvent(ctx, e); err != nil {
 			t.Fatal(err)
@@ -152,6 +154,10 @@ func TestMemberEventsDropWhenTheSessionChangesHands(t *testing.T) {
 		ada.ID, MemberEventDropped).Scan(&dropped); err != nil || dropped != 2 {
 		t.Fatalf("Ada's dropped events = %d, %v; want both", dropped, err)
 	}
+	var linked int
+	if err := db.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM member_events WHERE member_id = ? AND batch_id IS NOT NULL`, ada.ID).Scan(&linked); err != nil || linked != 0 {
+		t.Fatalf("Ada's events still in a batch = %d, %v; want none", linked, err)
+	}
 }
 
 func TestHandoffDropsWokenEvents(t *testing.T) {
@@ -160,6 +166,7 @@ func TestHandoffDropsWokenEvents(t *testing.T) {
 	ctx := context.Background()
 	w := mustCreateWorkspace(t, db)
 	ada, bob := mustCreateMember(t, db), mustCreateMember(t, db)
+	mustGrantWorkspace(t, db, w.ID, ada.ID)
 	run := mustCreateRun(t, db, w.ID, ada.ID, domain.RunRunning)
 	e := &MemberEvent{MemberID: ada.ID, RunID: run.ID, TreeRoot: run.ID, Level: "own", NeedKey: "question:q-1", Kind: "question", State: MemberEventOpen}
 	if _, err := db.RecordMemberEvent(ctx, e); err != nil {
@@ -178,5 +185,14 @@ func TestHandoffDropsWokenEvents(t *testing.T) {
 	if err := db.db.QueryRowContext(ctx, `SELECT state, COALESCE(batch_id, '') FROM member_events WHERE id = ?`, e.ID).Scan(&state, &batch); err != nil ||
 		state != MemberEventDropped || batch != "" {
 		t.Fatalf("woken event after the handoff = %s in batch %q, %v; want dropped and out of its batch", state, batch, err)
+	}
+}
+
+func mustGrantWorkspace(t *testing.T, db *DB, ws domain.WorkspaceID, members ...domain.MemberID) {
+	t.Helper()
+	for _, m := range members {
+		if err := db.GrantWorkspace(context.Background(), ws, m, ""); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

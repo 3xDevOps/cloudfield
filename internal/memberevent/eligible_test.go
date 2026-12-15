@@ -47,6 +47,9 @@ func newWakeFixture(t *testing.T) *wakeFixture {
 		t.Fatal(err)
 	}
 	f.member = m.ID
+	if err = db.GrantWorkspace(f.ctx, f.ws.ID, m.ID, ""); err != nil {
+		t.Fatal(err)
+	}
 	if err = db.MarkAssistantFirstPrompt(f.ctx, m.ID, f.now); err != nil {
 		t.Fatal(err)
 	}
@@ -144,6 +147,9 @@ func TestIneligibleMemberEventsGoToInbox(t *testing.T) {
 		{"never used", func(f *wakeFixture) {
 			other := &domain.Member{DisplayName: "bob", TailnetLogin: "bob@example.com", Color: "#3cb44b", Role: domain.RoleCollaborator}
 			if err := f.db.CreateMember(f.ctx, other); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.db.GrantWorkspace(f.ctx, f.ws.ID, other.ID, ""); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := f.db.SetGrant(f.ctx, store.GrantChange{Member: other.ID, Workspace: f.ws.ID, Capabilities: []store.GrantCapability{store.CapActMessage}, Writer: store.GrantWriter{By: other.ID, Via: "cli"}}); err != nil {
@@ -375,6 +381,66 @@ func TestAClosedQuestionSettlesItsEventWhateverItsRouting(t *testing.T) {
 			f.question("q1", store.MemberEventPayload{Settled: "answered"})
 			if e := f.event(need); e == nil || e.State != store.MemberEventHandled || e.BatchID != "" {
 				t.Fatalf("event once answered = %+v; want handled, out of any batch", e)
+			}
+		})
+	}
+}
+
+// A need is recorded for the member only while they own its session and
+// reach every workspace it touches: a revoked workspace, or a handoff while
+// it is routed to the inbox or the digest, records nothing.
+func TestANeedIsRecordedOnlyWhileTheMemberReachesItsSession(t *testing.T) {
+	t.Parallel()
+	for _, revoke := range []string{"primary", "extra"} {
+		t.Run(revoke, func(t *testing.T) {
+			t.Parallel()
+			f := newWakeFixture(t)
+			extra := &domain.Workspace{Name: "lib"}
+			if err := f.db.CreateWorkspace(f.ctx, extra); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.db.GrantWorkspace(f.ctx, extra.ID, f.member, ""); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.db.SetRunRepos(f.ctx, f.run.ID, []domain.RunRepo{{WorkspaceID: extra.ID, Name: "lib", Path: "/work/lib", BaseBranch: "main"}}); err != nil {
+				t.Fatal(err)
+			}
+			ws := f.ws.ID
+			if revoke == "extra" {
+				ws = extra.ID
+			}
+			if err := f.db.RevokeWorkspaceGrant(f.ctx, ws, f.member, ""); err != nil {
+				t.Fatal(err)
+			}
+			f.question("q1", store.MemberEventPayload{Urgency: "blocking"})
+			if e := f.event(domain.QuestionNeed("q1")); e != nil {
+				t.Fatalf("event after the %s workspace was revoked = %+v; want none", revoke, e)
+			}
+		})
+	}
+	for _, route := range []string{store.MemberEventInbox, store.MemberEventDigest} {
+		t.Run("handoff to "+route, func(t *testing.T) {
+			t.Parallel()
+			f := newWakeFixture(t)
+			bob := &domain.Member{DisplayName: "bob", TailnetLogin: "bob@example.com", Color: "#3cb44b", Role: domain.RoleCollaborator}
+			if err := f.db.CreateMember(f.ctx, bob); err != nil {
+				t.Fatal(err)
+			}
+			p := store.MemberEventPayload{Urgency: "blocking"}
+			if route == store.MemberEventInbox {
+				f.held = true
+			} else {
+				p.Urgency = "fyi"
+			}
+			f.rec.Level = func(context.Context, domain.MemberID, string, *domain.Run) (string, error) {
+				return "own", f.db.TransferRun(f.ctx, f.run.ID, bob.ID)
+			}
+			f.question("q1", p)
+			if e := f.event(domain.QuestionNeed("q1")); e != nil {
+				t.Fatalf("former owner's event = %+v; want none", e)
+			}
+			if batches, err := f.db.WakeBatches(f.ctx, f.member); err != nil || len(batches) != 0 {
+				t.Fatalf("former owner's batches = %+v, %v; want none", batches, err)
 			}
 		})
 	}
