@@ -151,7 +151,7 @@ func TestLiftGateWalk(t *testing.T) {
 	}
 	c.carried(t, unconfined.ID, false, reason.Machine)
 	_, perr = callJSON(t, c.testEnv, c.member.ID, protocol.MethodCarryLift, protocol.RunIDParams{RunID: string(unconfined.ID)})
-	denied("a lift of a session that is not confined", perr, "carry.lift: session "+string(unconfined.ID)+" is not a confined carried session")
+	denied("a lift of a session that is not confined", perr, "lift: session "+string(unconfined.ID)+" is not a carried session")
 }
 
 func TestCarryRequestReachesAuthorizedResponder(t *testing.T) {
