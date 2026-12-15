@@ -10,9 +10,10 @@ import (
 
 // TestImageBytesNeverReachTheItemLog: a tool call's picture, as typed
 // content and inside its rawOutput in the shapes adapters send, leaves no
-// image bytes in the items the log stores; rawOutput keeps the byte count.
+// image bytes in the items the log stores; rawOutput keeps each picture's decoded byte count.
 func TestImageBytesNeverReachTheItemLog(t *testing.T) {
-	data := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("picture bytes ", 40)))
+	picture := []byte(strings.Repeat("picture bytes ", 40)[:559])
+	data := base64.StdEncoding.EncodeToString(picture)
 	var items []Item
 	p := newProjector(func(it Item) { items = append(items, it) }, func() {}, func(string, string) {})
 	p.update("", json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"call-1","title":"aether_view_capture","kind":"other","status":"pending","rawInput":{"action":"show"}}`))
@@ -35,8 +36,8 @@ func TestImageBytesNeverReachTheItemLog(t *testing.T) {
 	if strings.Contains(string(stored), data[:64]) {
 		t.Fatalf("the item log holds the picture: %s", stored)
 	}
-	if !strings.Contains(string(stored), "capture 1") || strings.Count(string(stored), fmt.Sprintf(`"data":%d`, len(data))) != 2 ||
-		!strings.Contains(string(stored), fmt.Sprintf(`"image_url":%d`, len(data)+len("data:image/png;base64,"))) {
+	if !strings.Contains(string(stored), "capture 1") || strings.Count(string(stored), fmt.Sprintf(`"data":%d`, len(picture))) != 2 ||
+		!strings.Contains(string(stored), fmt.Sprintf(`"image_url":%d`, len(picture))) {
 		t.Fatalf("the item log lost the call's text or its pictures' byte counts: %s", stored)
 	}
 }

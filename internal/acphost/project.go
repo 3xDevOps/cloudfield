@@ -780,8 +780,8 @@ func toolTarget(c *ToolCall) string {
 }
 
 // withoutPictures is v, a tool call's rawOutput, with each picture's bytes
-// replaced by their count: the data of an image block, at any depth and in
-// the shapes adapters send it, and every data:image/ URL.
+// replaced by their decoded count: the data of an image block, at any depth
+// and in the shapes adapters send it, and every data:image/ URL.
 func withoutPictures(v any, image bool) any {
 	switch v := v.(type) {
 	case map[string]any:
@@ -790,7 +790,7 @@ func withoutPictures(v any, image bool) any {
 		out := make(map[string]any, len(v))
 		for key, value := range v {
 			if s, ok := value.(string); ok && image && key == "data" {
-				out[key] = len(s)
+				out[key] = decodedBytes(s)
 				continue
 			}
 			out[key] = withoutPictures(value, image)
@@ -804,8 +804,14 @@ func withoutPictures(v any, image bool) any {
 		return out
 	case string:
 		if strings.HasPrefix(v, "data:image/") {
-			return len(v)
+			_, encoded, _ := strings.Cut(v, ",")
+			return decodedBytes(encoded)
 		}
 	}
 	return v
+}
+
+// decodedBytes is how many bytes s, in base64, encodes.
+func decodedBytes(s string) int {
+	return len(strings.TrimRight(s, "=")) * 3 / 4
 }
