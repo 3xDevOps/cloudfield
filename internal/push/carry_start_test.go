@@ -319,3 +319,31 @@ func TestAHeldStartKeptStoppedIsNotPushedAsItsStatus(t *testing.T) {
 		t.Fatalf("the session is %+v, %v; want it needing you", row, err)
 	}
 }
+
+// A start held again after a restart is pushed as its status, though the
+// session's first hold came before the restart: the restart judges each
+// held start by when it began, and the first, from before it, stays told.
+func TestAStartHeldAgainAfterARestartIsPushed(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	run := h.run(h.ada, "Fix the login form", domain.LaunchACP)
+	held := domain.SandboxNotStartedReasonPrefix + carriedOnlyLFS
+	hold := func() {
+		t.Helper()
+		if _, err := h.db.HoldRunForOwner(h.ctx, run.ID, domain.RunNeedsAttention, held, domain.ActivityNeedsYou, nil, nil, string(reason.LFS)); err != nil {
+			t.Fatal(err)
+		}
+		h.publish(run, events.RunStatusPayload{To: domain.RunNeedsAttention, Reason: held, Activity: domain.ActivityNeedsYou})
+	}
+	hold()
+	h.restartOn(run.ID)
+	h.clock.advance(startAskSettle)
+	h.svc.Recheck(run.ID)
+	phone.expectNone(t, testQuiet)
+
+	hold()
+	h.clock.advance(startAskSettle)
+	h.svc.Recheck(run.ID)
+	phone.expect(t, notification{Title: "Fix the login form", Body: "Sandbox did not start: " + carriedOnlyLFS, Run: string(run.ID)})
+}
