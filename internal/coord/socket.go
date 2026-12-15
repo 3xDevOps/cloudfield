@@ -634,6 +634,8 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 			result, rpcErr = s.handleDevelopment(ctx, run, req.Method, req.Params)
 		} else if isChildMethod(req.Method) {
 			result, rpcErr = s.handleChild(ctx, run, req.Method, req.Params)
+		} else if isCarryMethod(req.Method) {
+			result, rpcErr = s.handleCarry(ctx, run, req.Method, req.Params)
 		} else {
 			resp.Error = &protocol.Error{Code: protocol.CodeMethodNotFound, Message: "method not found: " + req.Method}
 			return resp

@@ -156,6 +156,9 @@ type Config struct {
 	// methods, lets a parent and child message each other, and routes a
 	// child's reports to its parent.
 	Children ChildService
+	// Carry answers a confined session's carry.pr methods. Nil leaves them
+	// not found.
+	Carry CarryPR
 	// Development is independent of conflict policy. Nil advertises
 	// no development methods and leaves their dispatch unavailable.
 	Development DevelopmentService

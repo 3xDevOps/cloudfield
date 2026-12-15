@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/forgewrite"
 	"github.com/3xDevOps/cloudfield/internal/github"
 	mirrorsvc "github.com/3xDevOps/cloudfield/internal/mirror"
 )
@@ -16,6 +17,7 @@ func init() {
 	registerService("mirror", func(d Deps) (Service, error) {
 		githubService := github.New(d.SSH.Homes)
 		d.SSH.Services.GitHub = githubService
+		d.SSH.Services.ForgeWrite = forgewrite.New(githubService)
 		d.SSH.Services.GitHubOAuth = d.Runs
 		svc, err := mirrorsvc.New(mirrorsvc.Config{
 			Root:  filepath.Join(d.DataDir, "mirrors"),
