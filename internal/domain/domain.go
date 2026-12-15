@@ -192,6 +192,14 @@ const (
 // removed at its disk limit: only a person starts a new one.
 const DiskLimitReasonPrefix = "disk limit: "
 
+// AgentNotRunningReasonPrefix starts the reason of a Standard session whose
+// terminal runs no agent: mail does not start one, only a person does.
+const AgentNotRunningReasonPrefix = "agent not running: "
+
+// GuestStoppedReasonPrefix starts the reason of a session whose VM was
+// stopped, its disks kept, because it could no longer start a program.
+const GuestStoppedReasonPrefix = "VM stopped: "
+
 // Stall names the fact that makes a live run stalled: nothing but a person
 // moves it. Empty on a run that is not stalled.
 type Stall string

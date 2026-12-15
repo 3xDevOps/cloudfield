@@ -544,6 +544,10 @@ type supervised struct {
 	// waitsFailingSince is when reads of the run's wait conditions started
 	// failing, zero after one succeeds. A restart forgets it.
 	waitsFailingSince time.Time
+	// guestFailingSince is when the sleep's probe of the run's VM began to
+	// fail to start in its guest, zero after any other answer. A restart
+	// forgets it.
+	guestFailingSince time.Time
 	startedAt         time.Time
 	quietFrom         time.Time // a resume or restart; the stall clock starts no earlier
 	stallTurnAt       time.Time // when the Enhanced turn the last stall parked started

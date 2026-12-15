@@ -120,7 +120,14 @@ func (s *Scheduler) removeCheckoutByRule(ctx context.Context, r *domain.Run, evi
 		}
 	}
 	if err = s.checkUncarried(ctx, r.ID); err != nil {
-		return fmt.Errorf("scheduler: check session %s's checkout for work a commit cannot carry: %w", r.ID, err)
+		err = fmt.Errorf("scheduler: check session %s's checkout for work a commit cannot carry: %w", r.ID, err)
+		held, listErr := s.cfg.Store.ListPublishRefusals(ctx, r.ID)
+		if listErr != nil {
+			return errors.Join(err, fmt.Errorf("scheduler: read session %s's unpublished branches: %w", r.ID, listErr))
+		}
+		kept := slices.DeleteFunc(held, func(h domain.PublishRefusal) bool { return h.Outcome != domain.PublishCheckoutKept || h.Key == r.ID })
+		s.recordKeptCheckouts(ctx, r, append(kept, domain.PublishRefusal{Key: r.ID, Outcome: domain.PublishCheckoutKept, Failure: boundedError(err)}))
+		return err
 	}
 	remove := func(cleanupCtx context.Context) error {
 		cleanupCtx, cancel := context.WithTimeout(cleanupCtx, checkoutCleanupTimeout)

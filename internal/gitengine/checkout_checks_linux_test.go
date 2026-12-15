@@ -911,6 +911,40 @@ func TestARefusedLooseObjectFailsReadsUntilItGoes(t *testing.T) {
 	}
 }
 
+// TestACutShortLooseObjectNamesItsFile cuts short the file of a loose blob
+// no commit holds: reads are refused with the file to delete, writing the
+// blob again leaves the file as it is, and deleting it ends the refusal.
+func TestACutShortLooseObjectNamesItsFile(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	putFile(t, filepath.Join(checkout, "cut.txt"), "a blob whose object file is cut short\n")
+	id := runCheckoutGit(t, checkout, "hash-object", "-w", "cut.txt")
+	file := filepath.Join(".git", "objects", id[:2], id[2:])
+	path := filepath.Join(checkout, file)
+	info, err := os.Stat(path)
+	if err == nil {
+		err = os.Chmod(path, 0o644)
+	}
+	if err == nil {
+		err = os.Truncate(path, info.Size()/2)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "the checkout's object file " + file + " is cut short and git writes no object over it: delete that file in the session (Resume it first if it has ended), then end the session again"
+	for _, step := range []string{"cut short", "written again"} {
+		if _, err = checkedGit(t, e, checkout, "rev-parse", "--git-dir"); !errors.Is(err, ErrObjectsRefused) || !strings.Contains(err.Error(), want) {
+			t.Fatalf("read with the object %s = %v, want %q", step, err, want)
+		}
+		runCheckoutGit(t, checkout, "hash-object", "-w", "cut.txt")
+	}
+	if err = os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = checkedGit(t, e, checkout, "rev-parse", "--git-dir"); err != nil {
+		t.Fatalf("read once the file went = %v", err)
+	}
+}
+
 // rawObject writes into the checkout a loose object of kind holding body,
 // as git would not, and returns its id.
 func rawObject(t *testing.T, checkout, kind, body string) string {
@@ -1129,27 +1163,28 @@ func TestASmallPacksCheckEndsAtTheFloor(t *testing.T) {
 	}
 }
 
-// TestACheckPastItsLimitIsRefusedUntilThePackChanges has index-pack outlast
-// a lowered limit: the pack is refused with that error and not checked
-// again until it changes.
-func TestACheckPastItsLimitIsRefusedUntilThePackChanges(t *testing.T) {
-	saved := checkFloor
-	checkFloor = 300 * time.Millisecond
-	t.Cleanup(func() { checkFloor = saved })
+// slowPackCheck gives a checkout a new pack whose index-pack takes 3
+// seconds, under a 2-second first limit and ceiling; it returns how often
+// index-pack ran and a refresh that waits out the checks.
+func slowPackCheck(t *testing.T, ceiling time.Duration) (count func() int, refresh func() error) {
+	t.Helper()
+	savedFloor, savedCeiling := checkFloor, checkCeiling
+	checkFloor, checkCeiling = 2*time.Second, ceiling
+	t.Cleanup(func() { checkFloor, checkCeiling = savedFloor, savedCeiling })
 	e, checkout := checkedCheckout(t)
 	readerSnapshot(t, e, checkout)
 	newPack(t, checkout, 1<<10)
 	dir := t.TempDir()
 	runs := filepath.Join(dir, "runs")
-	useGitWrapper(t, e, filepath.Join(dir, "git"), fmt.Sprintf("case \"$*\" in *index-pack*--max-input-size*) echo >> %s; sleep 2;; esac", q(runs)))
-	count := func() int {
+	useGitWrapper(t, e, filepath.Join(dir, "git"), fmt.Sprintf("case \"$*\" in *index-pack*--max-input-size*) echo >> %s; sleep 3;; esac", q(runs)))
+	count = func() int {
 		data, err := os.ReadFile(runs)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return bytes.Count(data, []byte("\n"))
 	}
-	refused := func() error {
+	refresh = func() error {
 		var err error
 		for range 100 {
 			if _, err = refreshReader(t.Context(), e, checkout); !errors.Is(err, ErrObjectsChecking) {
@@ -1158,21 +1193,47 @@ func TestACheckPastItsLimitIsRefusedUntilThePackChanges(t *testing.T) {
 		}
 		return err
 	}
+	return count, refresh
+}
+
+// TestACheckPastItsLimitIsCheckedAgain has index-pack outlast the first
+// limit: the pack is refused with that error and not checked again until as
+// long again has passed; then a check with twice the limit takes it.
+func TestACheckPastItsLimitIsCheckedAgain(t *testing.T) {
+	count, refresh := slowPackCheck(t, time.Hour)
 	for range 2 {
-		if err := refused(); !errors.Is(err, ErrObjectsRefused) || !strings.Contains(err.Error(), "passed its 300ms limit") {
+		if err := refresh(); !errors.Is(err, ErrObjectsRefused) ||
+			!strings.Contains(err.Error(), "passed its 2s limit; it is checked again from ") || !strings.Contains(err.Error(), "with a 4s limit") {
 			t.Fatalf("refresh with a check past its limit = %v", err)
 		}
 	}
 	if n := count(); n != 1 {
-		t.Fatalf("index-pack ran %d times for an unchanged pack, want once", n)
+		t.Fatalf("index-pack ran %d times before the retry was due, want once", n)
 	}
-	pack, _, _ := readerPack(t, checkout)
-	readerFuture(t, pack, time.Hour)
-	if err := refused(); !errors.Is(err, ErrObjectsRefused) {
-		t.Fatalf("refresh once the pack changed = %v", err)
+	time.Sleep(checkFloor)
+	if err := refresh(); err != nil {
+		t.Fatalf("refresh once the retry was due = %v, want the pack checked with twice the limit and taken", err)
 	}
 	if n := count(); n != 2 {
-		t.Fatalf("index-pack ran %d times once the pack changed, want twice", n)
+		t.Fatalf("index-pack ran %d times, want twice", n)
+	}
+}
+
+// TestACheckPastTheCeilingIsNotTriedAgain has index-pack outlast a limit
+// at the ceiling: the pack is refused with the way out, and not checked
+// again.
+func TestACheckPastTheCeilingIsNotTriedAgain(t *testing.T) {
+	count, refresh := slowPackCheck(t, 2*time.Second)
+	const want = "passed its 2s limit, the longest a check gets: split it in the session with git repack"
+	if err := refresh(); !errors.Is(err, ErrObjectsRefused) || !strings.Contains(err.Error(), want) {
+		t.Fatalf("refresh with a check past the ceiling = %v", err)
+	}
+	time.Sleep(2 * checkFloor)
+	if err := refresh(); !errors.Is(err, ErrObjectsRefused) || !strings.Contains(err.Error(), want) {
+		t.Fatalf("refresh later = %v, want the same refusal", err)
+	}
+	if n := count(); n != 1 {
+		t.Fatalf("index-pack ran %d times, want once", n)
 	}
 }
 

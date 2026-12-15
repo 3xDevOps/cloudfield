@@ -238,11 +238,17 @@ func AttentionBody(run *domain.Run) string {
 // (domain.Run.NeedsAttention) or failed with a result nobody has seen.
 // Waiting and working never do; a reported success is finishedOf's.
 func statusBody(run *domain.Run) string {
+	if rest, ok := strings.CutPrefix(run.Reason, domain.AgentNotRunningReasonPrefix); ok && run.Status.Live() {
+		return "Agent not running: " + rest
+	}
 	if !run.NeedsAttention(false) {
 		if run.OutcomeHeld() || !run.OutcomeUnseen || run.Status != domain.RunFailed {
 			return ""
 		}
 		return "Failed, review the result"
+	}
+	if strings.HasPrefix(run.Reason, domain.GuestStoppedReasonPrefix) {
+		return run.Reason
 	}
 	switch run.Activity {
 	case domain.ActivityNeedsYou:
@@ -262,13 +268,7 @@ func statusBody(run *domain.Run) string {
 			return "Turn ended (" + rest + "), send a message to continue"
 		}
 		if rest, ok := strings.CutPrefix(run.Reason, waitBrokenPrefix); ok {
-			// A message behind a turn is shown and not announced: its
-			// stall can end and form again with nothing new to say, and a
-			// repeated push is not harmless.
-			if strings.HasSuffix(rest, domain.InterruptOrWait) {
-				return ""
-			}
-			if strings.HasSuffix(rest, domain.MergeOrQueueIt) {
+			if strings.HasSuffix(rest, domain.InterruptOrWait) || strings.HasSuffix(rest, domain.MergeOrQueueIt) {
 				return "Stalled: " + rest
 			}
 			return "Wait broken, send a message to continue: " + rest

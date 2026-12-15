@@ -31,6 +31,10 @@ func (q *queuedPrompts) OldestQueuedPrompt(_ context.Context, _ domain.RunID, ne
 	return time.Time{}, nil
 }
 
+func (q *queuedPrompts) CountUnackedRunMessages(ctx context.Context, run domain.RunID) (int, error) {
+	return q.Store.(store.MessageStore).CountUnackedRunMessages(ctx, run)
+}
+
 // quietEnhancedTurn is an Enhanced session whose turn waits for ever and
 // which the stall check has parked as quiet. ahead moves the scheduler's
 // clock, which is how a test lets thirty minutes pass.
@@ -103,7 +107,7 @@ func TestAPromptBehindAQuietEnhancedTurnNeedsYou(t *testing.T) {
 	}
 	prompts.later.Store(queued.UnixNano())
 	stalled := refreshed(t, e, e.sched, run.ID)
-	want := waitBrokenReasonPrefix + "a message has waited since " + queued.Format("2006-01-02 15:04 UTC") +
+	want := waitBrokenReasonPrefix + "a queued message has waited since " + queued.Format("2006-01-02 15:04 UTC") +
 		" behind a turn that shows no progress: interrupt the turn, or wait for it"
 	if stalled.Activity != domain.ActivityNeedsYou || stalled.Reason != want || e.sched.Stalled(run.ID, stalled.Activity) != domain.StallMessageBehindTurn ||
 		e.sched.Cause(run.ID, stalled.Activity) != events.CauseStall {

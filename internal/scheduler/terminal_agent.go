@@ -17,7 +17,7 @@ import (
 
 // agentNotRunningReason leads the reason of a Standard session parked
 // because its terminal runs a login shell and not the agent.
-const agentNotRunningReason = "agent not running: "
+const agentNotRunningReason = domain.AgentNotRunningReasonPrefix
 
 const terminalReadTimeout = 10 * time.Second
 

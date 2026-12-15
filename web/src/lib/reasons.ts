@@ -7,6 +7,8 @@ export const possibleStallPrefix = 'stalled: possibly — '
 export const agentNotRunningPrefix = 'agent not running: '
 // Mirrors domain.DiskLimitReasonPrefix.
 export const diskLimitPrefix = 'disk limit: '
+// Mirrors domain.GuestStoppedReasonPrefix.
+export const guestStoppedPrefix = 'VM stopped: '
 
 // Mirrors the reason strings internal/scheduler, internal/agentstatus and internal/coord write.
 const stopReasons: Record<string, string> = {

@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -180,11 +181,11 @@ var errTurnUnread = errors.New("scheduler: the session's turn could not be read"
 // flight with no tool call open, no subagent or background task at work
 // and no compaction under way; it has been silent for behindTurnAfter in this connection
 // (an adopted session does not say when its turn last made progress before
-// a restart); and its own queue holds a prompt that has waited as long. The
-// text holds a time, never an age.
+// a restart); and its own queue holds a prompt, or mail not held by design
+// waits unread, that has waited as long. The text holds a time, never an age.
 //
 // A stall that stands (standing) skips the two ages. It ends when the turn
-// ends, works or makes progress, or the queue is empty, except just after a
+// ends, works or makes progress, or nothing waits, except just after a
 // reconnect, when the queue is empty until its prompts are delivered again.
 func (s *Scheduler) behindTurn(ctx context.Context, run domain.RunID, standing bool, now time.Time) (string, error) {
 	sess := s.acp.session(run)
@@ -195,7 +196,20 @@ func (s *Scheduler) behindTurn(ctx context.Context, run domain.RunID, standing b
 	if !st.TurnInFlight || st.ToolsOpen || st.Compacting || st.Background || st.SubagentWorking {
 		return "", nil
 	}
-	if st.Queued == 0 {
+	mail, err := s.cfg.Store.OldestOwedMail(ctx, run, time.Time{})
+	if err != nil {
+		return "", err
+	}
+	if mail != nil {
+		held, known := s.heldMail(run, mail)
+		if !known {
+			return "", errTurnUnread
+		}
+		if held {
+			mail = nil
+		}
+	}
+	if st.Queued == 0 && mail == nil {
 		if standing && now.Sub(st.OpenedAt) < restartWakeGrace {
 			return "", errTurnUnread
 		}
@@ -212,14 +226,61 @@ func (s *Scheduler) behindTurn(ctx context.Context, run domain.RunID, standing b
 	}
 	// The store's mark outlives the queue for the prompt a turn took, so
 	// only as many as the agent still holds are behind the turn.
-	oldest, err := s.cfg.Store.OldestQueuedPrompt(ctx, run, st.Queued)
-	if err != nil {
-		return "", err
+	var oldest time.Time
+	if st.Queued > 0 {
+		if oldest, err = s.cfg.Store.OldestQueuedPrompt(ctx, run, st.Queued); err != nil {
+			return "", err
+		}
+	}
+	if mail != nil && (oldest.IsZero() || mail.CreatedAt.Before(oldest)) {
+		oldest = mail.CreatedAt
 	}
 	if oldest.IsZero() || !standing && (now.Sub(oldest) < behindTurnAfter || now.Sub(quietSince) < behindTurnAfter) {
 		return "", nil
 	}
-	return "a message has waited since " + oldest.UTC().Format("2006-01-02 15:04 UTC") + " behind a turn that shows no progress" + domain.InterruptOrWait, nil
+	var parts []string
+	switch {
+	case st.Queued == 1:
+		parts = append(parts, "a queued message")
+	case st.Queued > 1:
+		parts = append(parts, fmt.Sprintf("%d queued messages", st.Queued))
+	}
+	plural := st.Queued > 1
+	if mail != nil {
+		unread := 1
+		if counter, ok := s.cfg.Store.(interface {
+			CountUnackedRunMessages(context.Context, domain.RunID) (int, error)
+		}); ok {
+			if unread, err = counter.CountUnackedRunMessages(ctx, run); err != nil {
+				return "", err
+			}
+		}
+		from := mailSender(run, mail)
+		if unread > 1 {
+			from = fmt.Sprintf("%d unread mail items (the oldest: %s)", unread, from)
+		}
+		parts = append(parts, from)
+		plural = plural || st.Queued > 0 || unread > 1
+	}
+	verb := " has"
+	if plural {
+		verb = " have"
+	}
+	return strings.Join(parts, " and ") + verb + " waited since " + oldest.UTC().Format("2006-01-02 15:04 UTC") +
+		" behind a turn that shows no progress" + domain.InterruptOrWait, nil
+}
+
+// mailSender names who sent mail to run in a reason every member of the
+// workspace reads, who may not reach a sender in another one; a subsession
+// is the run's own.
+func mailSender(run domain.RunID, mail *store.OwedMail) string {
+	switch {
+	case mail.From == run:
+		return "a Cloudfield notice"
+	case mail.FromChild:
+		return "mail from subsession " + string(mail.From)
+	}
+	return "mail from another session"
 }
 
 // heldMail reports mail that waits by design: its run is protected, a member
@@ -263,15 +324,7 @@ func owedText(run domain.RunID, mail *store.OwedMail, parked, now time.Time) str
 		ended, _, _ := strings.Cut(strings.TrimSuffix(wait, "."), ": ")
 		return ended + "; the agent was told at " + at + " and started no turn"
 	}
-	// The reason reaches every member of the workspace, who may not reach
-	// a sender in another one; a subsession is the run's own.
-	switch {
-	case mail.From == run:
-		return "a Cloudfield notice arrived at " + at + " and started no turn"
-	case mail.FromChild:
-		return "mail from subsession " + string(mail.From) + " arrived at " + at + " and started no turn"
-	}
-	return "mail from another session arrived at " + at + " and started no turn"
+	return mailSender(run, mail) + " arrived at " + at + " and started no turn"
 }
 
 // applyOwedWake records what owedWakes read for entry, unless a turn or a

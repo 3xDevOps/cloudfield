@@ -48,6 +48,11 @@ func checkLimit(size int64) time.Duration {
 	return min(checkFloor+time.Duration(size/checkRate)*time.Second, packCheckTimeout)
 }
 
+// A check past its limit is tried again once as long again has passed, with
+// twice the limit, up to checkCeiling, a variable for tests; one past the
+// ceiling is not tried again.
+var checkCeiling = 2 * time.Hour
+
 // withRunningLimit ends its context with the cause context.DeadlineExceeded
 // once limit has passed in 64 timers on end, so that a stop of every process
 // at once, as of a paused VM whose clock goes on, takes one of them at most.
@@ -99,10 +104,16 @@ func holdsEngineLocks(ctx context.Context) bool {
 
 var errPacksUnchecked = errors.New("the checkout holds a pack not yet checked")
 
+// packResult is a pack's check; one that passed limit is checked again from
+// retry, unless retry is zero.
 type packResult struct {
 	names []string
 	err   error
+	limit time.Duration
+	retry time.Time
 }
+
+func (r packResult) due() bool { return !r.retry.IsZero() && !time.Now().Before(r.retry) }
 
 // objectCheck records a session's checked packs by copyKey and its running
 // check, if any, which closes done with err and ends at stop; turn holds its
@@ -152,7 +163,7 @@ func (c *objectCheck) keep(src *os.Root, listed map[string]bool, dst string, cop
 			return err
 		}
 		result, ok := c.checked[key]
-		if !ok {
+		if !ok || result.due() {
 			unchecked = true
 			continue
 		} else if result.err != nil {
@@ -275,7 +286,8 @@ func (e *Engine) untilChecked(ctx context.Context, run domain.RunID, read func()
 }
 
 // checkPacks records each pack that passed or was refused, a check past its
-// limit as a refusal; any other error fails only this check.
+// limit as a refusal until it is due again; any other error fails only this
+// check.
 func (e *Engine) checkPacks(ctx context.Context, run domain.RunID, checkout string, c *objectCheck) error {
 	store, err := e.snapshotStorePath(run)
 	if err != nil {
@@ -300,9 +312,10 @@ func (e *Engine) checkPacks(ctx context.Context, run domain.RunID, checkout stri
 		return err
 	}
 	type pending struct {
-		in   *os.File
-		info fs.FileInfo
-		key  string
+		in    *os.File
+		info  fs.FileInfo
+		key   string
+		limit time.Duration
 	}
 	var todo []pending
 	for base := range completePacks(listed) {
@@ -323,8 +336,12 @@ func (e *Engine) checkPacks(ctx context.Context, run domain.RunID, checkout stri
 			return err
 		}
 		c.mu.Lock()
-		_, done := c.checked[p.key]
+		last, done := c.checked[p.key]
 		c.mu.Unlock()
+		p.limit = min(checkLimit(p.info.Size()), checkCeiling)
+		if last.due() {
+			done, p.limit = false, min(2*last.limit, checkCeiling)
+		}
 		if !done && !slices.ContainsFunc(todo, func(q pending) bool { return q.key == p.key }) {
 			todo = append(todo, p)
 		}
@@ -333,13 +350,21 @@ func (e *Engine) checkPacks(ctx context.Context, run domain.RunID, checkout stri
 		if err = e.checkTurns.take(ctx, c); err != nil {
 			return err
 		}
-		limit := checkLimit(p.info.Size())
-		packCtx, cancel := withRunningLimit(ctx, limit)
+		packCtx, cancel := withRunningLimit(ctx, p.limit)
 		names, checkErr := e.checkPack(packCtx, run, p.in, p.info.Size(), checkout, repo, store)
 		cancel()
 		e.checkTurns.release(c)
+		var retry time.Time
 		if checkErr != nil && errors.Is(context.Cause(packCtx), context.DeadlineExceeded) && ctx.Err() == nil {
-			checkErr = fmt.Errorf("gitengine: the check of the %d-byte pack passed its %s limit: %w", p.info.Size(), limit, checkErr)
+			passed := fmt.Sprintf("the check of the %d-byte pack passed its %s limit", p.info.Size(), p.limit)
+			if p.limit < checkCeiling {
+				retry = time.Now().Add(p.limit)
+				checkErr = fmt.Errorf("gitengine: %s; it is checked again from %s with a %s limit: %w",
+					passed, retry.UTC().Format(time.RFC3339), min(2*p.limit, checkCeiling), checkErr)
+			} else {
+				checkErr = fmt.Errorf("gitengine: %s, the longest a check gets: split it in the session with git repack -a -d --max-pack-size=64m, or close the session and Discard its checkout: %w",
+					passed, checkErr)
+			}
 			if !errors.Is(checkErr, ErrObjectsRefused) {
 				checkErr = fmt.Errorf("%w: %w", ErrObjectsRefused, checkErr)
 			}
@@ -351,7 +376,7 @@ func (e *Engine) checkPacks(ctx context.Context, run domain.RunID, checkout stri
 			return checkErr
 		}
 		c.mu.Lock()
-		c.checked[p.key] = packResult{names: names, err: checkErr}
+		c.checked[p.key] = packResult{names: names, err: checkErr, limit: p.limit, retry: retry}
 		c.mu.Unlock()
 	}
 	return nil
@@ -658,7 +683,10 @@ func checkLoose(ctx context.Context, in *os.File, dst string, copies *objectCopi
 	if err == nil {
 		_, err = io.Copy(io.Discard, raw)
 	}
-	if err = errors.Join(err, tmp.Close()); err != nil {
+	if err = errors.Join(err, tmp.Close()); errors.Is(err, io.ErrUnexpectedEOF) {
+		return fmt.Errorf("gitengine: %w: the checkout's object file %s is cut short and git writes no object over it: delete that file in the session (Resume it first if it has ended), then end the session again: %w",
+			ErrObjectsRefused, filepath.Join(".git", "objects", id[:2], id[2:]), err)
+	} else if err != nil {
 		return fmt.Errorf("gitengine: %w: read the checkout's object %s: %w", ErrObjectsRefused, id, err)
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != id {
