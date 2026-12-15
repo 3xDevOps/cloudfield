@@ -418,8 +418,9 @@ list them, its tool socket answers `method not found: <method>`, and a card
 approved for one fails with that error and runs nothing.
 
 Cloudfield removes common secret shapes from text the Assistant reads through
-the new reads, and never passes credential files or environment values. A
-secret printed in an unusual form can still pass.
+the new reads, refuses the credential files it lists below, and returns no
+environment variables. A secret in an unlisted file or an unusual form can
+still pass.
 
 A credential file is one whose path, at any depth and in any case, has a part
 that is:
@@ -463,8 +464,8 @@ Each read returns only the fields it lists. A field's value reads `[secret]`
 when its name, or the `name`, `key`, `variable` or `var` field beside it,
 has a word such as password, passwd, pwd, pass, passphrase, secret, token,
 key, auth, credential, cookie, session or private, or a joined form such as
-`apiKey`; a field a read marks as an environment has every value blanked and
-keeps its names. The lines of an array are judged together, so a value
+`apiKey`; a field a read marks as an environment reads `[secret]` whole,
+names and values. The lines of an array are judged together, so a value
 continued on later lines reads `[secret]` whole.
 
 Text such as `ghp_…`, `github_pat_…`, `sk-…`, `sk_live_…`, `xoxb-…`, `glpat-…`,

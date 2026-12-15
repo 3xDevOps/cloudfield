@@ -33,8 +33,7 @@ type Shape struct {
 	Fields []string
 	Files  Files
 	// Environment are fields, as paths like Fields', that hold an
-	// environment: every value below one reads [secret], and the names of
-	// its maps stay.
+	// environment: one reads [secret] whole, its names too.
 	Environment []string
 }
 
@@ -124,7 +123,7 @@ func Reply(s Shape, params, reply json.RawMessage) (json.RawMessage, error) {
 	}
 	kept, _ := keep(root, tree(s.Fields))
 	for _, p := range s.Environment {
-		kept = blankBelow(kept, steps(p))
+		kept = at(kept, steps(p), blankWhole)
 	}
 	out, err := json.Marshal(screen(kept))
 	if err != nil {
@@ -265,40 +264,44 @@ func keep(v any, n node) (any, bool) {
 	return nil, false
 }
 
-// blankBelow is v with every value at the path of steps blanked by
-// blankAll.
-func blankBelow(v any, steps []string) any {
+// at is v with each value at the path of steps replaced by fn's. An array
+// met where a name is due is walked item by item, and a map met where []
+// is due is taken both as an item and as a map of items.
+func at(v any, steps []string, fn func(any) any) any {
 	if len(steps) == 0 {
-		return blankAll(v)
+		return fn(v)
 	}
 	switch v := v.(type) {
 	case map[string]any:
-		if child, ok := v[steps[0]]; ok {
-			v[steps[0]] = blankBelow(child, steps[1:])
+		if steps[0] == "[]" {
+			if len(steps) == 1 {
+				return fn(v)
+			}
+			at(v, steps[1:], fn)
+			for key, item := range v {
+				v[key] = at(item, steps[1:], fn)
+			}
+		} else if child, ok := v[steps[0]]; ok {
+			v[steps[0]] = at(child, steps[1:], fn)
 		}
 	case []any:
+		rest := steps
 		if steps[0] == "[]" {
-			for i := range v {
-				v[i] = blankBelow(v[i], steps[1:])
-			}
+			rest = steps[1:]
+		}
+		for i := range v {
+			v[i] = at(v[i], rest, fn)
 		}
 	}
 	return v
 }
 
-// blankAll is v with every value in it blanked, keeping its maps' keys.
-func blankAll(v any) any {
-	switch v := v.(type) {
-	case map[string]any:
-		for key, value := range v {
-			v[key] = blankAll(value)
-		}
-		return v
-	case []any:
-		for i := range v {
-			v[i] = blankAll(v[i])
-		}
-		return v
+// blankWhole is v as [secret], names and structure too, but for true,
+// false and null.
+func blankWhole(v any) any {
+	switch v.(type) {
+	case map[string]any, []any:
+		return secret
 	}
 	return blank(v)
 }
