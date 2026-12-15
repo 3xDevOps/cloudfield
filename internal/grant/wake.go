@@ -67,6 +67,12 @@ type WakeFacts interface {
 	AssistantHeld(ctx context.Context, member domain.MemberID) (bool, error)
 	// InputRequest is request of run; store.ErrNotFound when run never had it.
 	InputRequest(ctx context.Context, run domain.RunID, request string) (*InputRequest, error)
+	// OwnsWorkspace is whether member owns workspace.
+	OwnsWorkspace(ctx context.Context, member domain.MemberID, workspace domain.WorkspaceID) (bool, error)
+	// Watch is watch id; store.ErrNotFound when there is none.
+	Watch(ctx context.Context, id string) (*store.Watch, error)
+	// RunPullRequests are the pull requests recorded for run.
+	RunPullRequests(ctx context.Context, run domain.RunID) ([]*store.RunPullRequest, error)
 }
 
 // DoorCall is a call and the door it came through; Batch is the wake id
@@ -161,15 +167,32 @@ func (d *Doors) wake(ctx context.Context, c DoorCall) (DoorDecision, error) {
 		if p.WorkspaceID == "" {
 			return refused("the call names no workspace of your own"), nil
 		}
+		if !ownAccounts(c.Member, p) {
+			return refused("the launch may move to an account that is not your own"), nil
+		}
 		workspaces = append(workspaces, domain.WorkspaceID(p.WorkspaceID))
 		for _, id := range p.ExtraWorkspaceIDs {
 			workspaces = append(workspaces, domain.WorkspaceID(id))
 		}
+		for _, ws := range workspaces {
+			owns, oerr := d.Facts.OwnsWorkspace(ctx, c.Member, ws)
+			if oerr != nil {
+				return readFault(oerr, "who owns "+string(ws))
+			}
+			if !owns {
+				return refused("workspace " + string(ws) + " is not your own"), nil
+			}
+		}
 	case protocol.MethodWatchDelete:
-		// The door reads no watch's owner, so it cannot tell the watch is
-		// the member's own.
 		p, _ := protocol.DecodeParams[protocol.WatchIDParams](c.Params)
-		return refused("watch " + p.WatchID + " is not your own"), nil
+		wt, werr := d.Facts.Watch(ctx, p.WatchID)
+		if errors.Is(werr, store.ErrNotFound) || werr == nil && (wt.MemberID != c.Member || wt.OwnerRunID != "" || wt.RunID == "") {
+			return refused("watch " + p.WatchID + " is not your own"), nil
+		}
+		if werr != nil {
+			return readFault(werr, "watch "+p.WatchID)
+		}
+		target = string(wt.RunID)
 	default:
 		p, _ := protocol.DecodeParams[struct {
 			RunID string `json:"run_id"`
@@ -190,14 +213,31 @@ func (d *Doors) wake(ctx context.Context, c DoorCall) (DoorDecision, error) {
 		run = r
 		workspaces = append([]domain.WorkspaceID{run.WorkspaceID}, run.ExtraWorkspaces()...)
 	}
+	if c.OtherMember && run == nil {
+		return refused("the call acts for another member"), nil
+	}
 	if c.OtherMember || run != nil && (run.MemberID != c.Member || run.AdoptionNeeded) {
 		return refused("session " + target + " is not your own"), nil
 	}
-	if c.Method == protocol.MethodRunInputRespond {
-		p, _ := protocol.DecodeParams[protocol.RunInputRespondParams](c.Params)
-		if run == nil {
-			return refused("request " + p.RequestID + " is not your own"), nil
+	switch c.Method {
+	case protocol.MethodRunRoomPost:
+		p, _ := protocol.DecodeParams[protocol.RunRoomPostParams](c.Params)
+		if domain.WorkspaceID(p.WorkspaceID) != run.WorkspaceID {
+			return refused("the call does not name session " + target + "'s workspace"), nil
 		}
+	case protocol.MethodRunPRMerge:
+		p, _ := protocol.DecodeParams[protocol.RunPRMergeParams](c.Params)
+		if p.Repository != "" || p.Number != 0 {
+			prs, perr := d.Facts.RunPullRequests(ctx, run.ID)
+			if perr != nil {
+				return readFault(perr, "the pull requests of session "+target)
+			}
+			if !slices.ContainsFunc(prs, func(pr *store.RunPullRequest) bool { return pr.Repository == p.Repository && pr.Number == p.Number }) {
+				return refused("the call does not name a pull request of session " + target), nil
+			}
+		}
+	case protocol.MethodRunInputRespond:
+		p, _ := protocol.DecodeParams[protocol.RunInputRespondParams](c.Params)
 		var refusal *DoorDecision
 		item, refusal, err = d.inputItem(ctx, run.ID, p.RequestID)
 		if refusal != nil || err != nil {
@@ -226,16 +266,16 @@ func (d *Doors) wake(ctx context.Context, c DoorCall) (DoorDecision, error) {
 	if pause != nil {
 		return refused(paused(pause).Reason), nil
 	}
-	for i, ws := range workspaces {
+	for _, ws := range workspaces {
 		a, aerr := d.Decider.Store.DelegateAuthority(ctx, c.Member, ws)
-		if errors.Is(aerr, store.ErrNotFound) && i > 0 {
-			continue
-		}
 		if errors.Is(aerr, store.ErrNotFound) {
 			return refused("workspace " + string(ws) + " not found"), nil
 		}
 		if aerr != nil {
 			return readFault(aerr, "the grant in "+string(ws))
+		}
+		if a.Pause != nil {
+			return refused(paused(a.Pause).Reason), nil
 		}
 		if a.Grant != nil && a.Grant.Revoked {
 			return refused("your grant in workspace " + string(ws) + " is revoked"), nil
@@ -308,6 +348,16 @@ func questionItem(q *store.Question, fits bool) *wakeItem {
 		item.options = append(item.options, o.ID)
 	}
 	return item
+}
+
+// ownAccounts reports whether launch p stays on member's own account: it
+// names no other account, and falls back to none or only to member's.
+func ownAccounts(member domain.MemberID, p protocol.RunLaunchParams) bool {
+	own := func(id string) bool { return id == string(member) }
+	if p.AccountMemberID != "" && !own(p.AccountMemberID) || slices.ContainsFunc(p.FallbackAccountMemberIDs, func(id string) bool { return !own(id) }) {
+		return false
+	}
+	return p.NoFallback || len(p.FallbackAccountMemberIDs) > 0
 }
 
 // pickedOption is the option c's answer names, "" for an answer in words.
