@@ -326,6 +326,13 @@ export const test = base.extend<{ aether: Aether; serverOptions: ServerOptions }
       await testInfo.attach('aether-server output', { body: server.output() })
     }
   },
+  // The page depends on `aether` so its routes are dropped before the server
+  // stops: a handler still forwarding a request then cannot fail a test that
+  // has ended. A handler that throws while the test runs fails it as before.
+  page: async ({ page, aether: _ }, use) => {
+    await use(page)
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+  },
 })
 
 export { expect } from '@playwright/test'
