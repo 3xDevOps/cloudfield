@@ -273,6 +273,9 @@ func (s *Service) readRun(ctx context.Context, w *store.Watch, prev protocol.Wat
 	if err != nil {
 		return reading{}, fmt.Errorf("read session %s: %w", w.RunID, err)
 	}
+	if err = s.seedStall(ctx, run); err != nil {
+		return reading{}, err
+	}
 	s.stalled(run)
 	var needs []need
 	var held bool

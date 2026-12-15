@@ -1,0 +1,60 @@
+package helper
+
+import (
+	"os"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+)
+
+func (p *gitPair) boot(t *testing.T, origin string) {
+	t.Helper()
+	if err := p.git.setup(testContext(t), []*guestpb.Checkout{{
+		Key: string(testRun), Workspace: string(testWorkspace), Branch: p.branch, Base: p.base, BaseBranch: "main",
+		Origin: origin, Uid: uint32(os.Getuid()), Gid: uint32(os.Getgid()),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Each boot of a kept checkout, as a recreated VM's is, sets origin to the
+// one it is given whenever that or the checkout's own is the carried
+// endpoint, in both directions; any other origin stays the session's.
+func TestRecreatedVMResetsKeptOrigin(t *testing.T) {
+	p := newGitPair(t, nil)
+	const endpoint = "http://git.cloudfield.internal/ws1.git"
+	const fork = "https://git.example.test/made-up/fork.git"
+	for _, step := range []struct{ given, want string }{
+		{endpoint, endpoint},
+		{endpoint, endpoint},
+		{p.repo, p.repo},
+		{fork, p.repo},
+	} {
+		p.boot(t, step.given)
+		if got := runGit(t, p.checkout, "remote", "get-url", "origin"); got != step.want {
+			t.Fatalf("boot given %s: origin = %q, want %q", step.given, got, step.want)
+		}
+	}
+}
+
+// A boot given no origin removes an origin at the carried endpoint, and
+// keeps any other.
+func TestVMEmptyOriginAcrossConfinementChanges(t *testing.T) {
+	p := newGitPair(t, nil)
+	const endpoint = "http://git.cloudfield.internal/ws1.git"
+	p.boot(t, endpoint)
+	p.boot(t, "")
+	if got := runGit(t, p.checkout, "remote"); got != "" {
+		t.Fatalf("remotes after a boot given no origin = %q, want none", got)
+	}
+	p.boot(t, endpoint)
+	if got := runGit(t, p.checkout, "remote", "get-url", "origin"); got != endpoint {
+		t.Fatalf("origin after a confined boot = %q, want the endpoint", got)
+	}
+	p = newGitPair(t, nil)
+	p.boot(t, p.repo)
+	p.boot(t, "")
+	if got := runGit(t, p.checkout, "remote", "get-url", "origin"); got != p.repo {
+		t.Fatalf("origin after a boot given none = %q, want the session's %q", got, p.repo)
+	}
+}

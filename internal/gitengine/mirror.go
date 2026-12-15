@@ -583,11 +583,7 @@ func (e *Engine) fetchMirror(ctx context.Context, repo string, req MirrorRequest
 			"http."+req.SourceURL+".extraHeader=Authorization: Basic "+base64.StdEncoding.EncodeToString([]byte("x-access-token:"+req.GitHubToken)),
 			"credential.helper=",
 		)
-		args = append(args, "-c", "http."+req.SourceURL+".followRedirects=false",
-			"-c", "http."+req.SourceURL+".sslVerify=true",
-			"-c", "http."+req.SourceURL+".proxy=",
-			"-c", "core.hooksPath=/dev/null",
-			"-c", "protocol.allow=never", "-c", "protocol.https.allow=always")
+		args = append(args, RemoteFlags(req.SourceURL)...)
 	}
 	if req.Auth == domain.MirrorAuthDeployKey {
 		ssh := strings.Join([]string{
@@ -617,6 +613,18 @@ func (e *Engine) fetchMirror(ctx context.Context, repo string, req MirrorRequest
 		return &mirrorFetchFailure{err: err, output: output, github: req.Auth == domain.MirrorAuthGitHub}
 	}
 	return nil
+}
+
+// RemoteFlags are the git options for a fetch from or a push to url with a
+// credential: no redirect, no proxy, no hook, and https only.
+func RemoteFlags(url string) []string {
+	return []string{
+		"-c", "http." + url + ".followRedirects=false",
+		"-c", "http." + url + ".sslVerify=true",
+		"-c", "http." + url + ".proxy=",
+		"-c", "core.hooksPath=/dev/null",
+		"-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
+	}
 }
 
 func redactMirrorGitHubCredential(output, token string) string {

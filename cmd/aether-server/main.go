@@ -110,6 +110,8 @@ func main() {
 		report(args)
 	case "codex-app-server":
 		os.Exit(codexapp.Launch(args, os.Stderr))
+	case "carry-hook":
+		os.Exit(carryHook())
 	case "codex-bridge":
 		exitOn(codexapp.Bridge(context.Background(), os.Stdin, os.Stdout))
 	case "package-exchange":

@@ -153,7 +153,7 @@ describe('Needs you cards', () => {
   it('offers what a stalled item\'s rule answers, and says to reply only beside Reply', async () => {
     const cards = await showNeedsYou([{
       ...base, kind: 'needs-input', run_id: 'run_q', title: 'wait for CI', stalled: 'message-behind-turn',
-      reason: 'Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it · reply to continue',
+      reason: 'Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it. · reply to continue',
     }, {
       ...base, kind: 'needs-input', run_id: 'run_r', title: 'read the report', stalled: 'owed-wake',
       reason: 'Stalled: a Cloudfield notice arrived at 2026-11-29 03:12 UTC and started no turn · reply to continue',
@@ -166,10 +166,65 @@ describe('Needs you cards', () => {
     const behind = within(cards.getByLabelText('wait for CI'))
     await waitFor(() => expect(behind.getByRole('button', { name: 'Open' })).toBeDefined())
     expect(behind.queryByRole('button', { name: 'Reply…' })).toBeNull()
-    expect(behind.getByText('Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it')).toBeDefined()
+    expect(behind.getByText('Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it.')).toBeDefined()
     expect(within(cards.getByLabelText('read the report')).getByRole('button', { name: 'Reply…' })).toBeDefined()
     // The item does not say whether its session takes input.
     expect(within(cards.getByLabelText('merge the fix')).getByRole('button', { name: 'Open' })).toBeDefined()
+  })
+
+  it('interrupts the turn a message waits behind from its row, saying first that it stops the subagents the turn started', async () => {
+    const interrupt = vi.spyOn(api, 'runInterrupt').mockResolvedValue({})
+    onTestFinished(() => interrupt.mockRestore())
+    const reason = 'Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it.'
+    const cards = await showNeedsYou([
+      { ...base, kind: 'needs-input', run_id: 'run_q', title: 'wait for CI', stalled: 'message-behind-turn', reason },
+      { ...base, kind: 'needs-input', run_id: 'run_h', title: 'held by Bob', stalled: 'message-behind-turn', reason },
+    ])
+    const behind = 'Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it.'
+    act(() => {
+      useStore.getState().upsertRun(run({ id: 'run_q', task: 'wait for CI', mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', stalled: 'message-behind-turn', reason: behind }))
+      useStore.getState().upsertRun(run({ id: 'run_h', task: 'held by Bob', mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', stalled: 'message-behind-turn', reason: behind, controller_member_id: bob.id }))
+    })
+    const card = within(cards.getByLabelText('wait for CI'))
+    fireEvent.click(await card.findByRole('button', { name: 'Interrupt', description: 'Interrupting the turn also stops the subagents it started.' }))
+    expect(interrupt).toHaveBeenCalledWith('run_q')
+    await waitFor(() => expect(card.getByRole('button', { name: 'Interrupt' })).toHaveProperty('disabled', true))
+
+    const held = within(cards.getByLabelText('held by Bob'))
+    expect(held.getByRole('button', { name: 'Interrupt', description: /Bob controls this session, so its turn is theirs to interrupt\.$/ })).toHaveProperty('disabled', true)
+
+    act(() => useStore.setState((s) => ({ workspaces: { ...s.workspaces, [workspace.id]: { ...s.workspaces[workspace.id], role: 'viewer' } } })))
+    await waitFor(() => expect(card.queryByRole('button', { name: 'Interrupt' })).toBeNull())
+    expect(card.getByRole('button', { name: 'Open' })).toBeDefined()
+  })
+
+  it('offers Interrupt only while the loaded session itself still shows the stall', async () => {
+    const reason = 'Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it.'
+    const cards = await showNeedsYou([{ ...base, kind: 'needs-input', run_id: 'run_q', title: 'wait for CI', stalled: 'message-behind-turn', reason }])
+    act(() => useStore.getState().upsertRun(run({ id: 'run_q', task: 'wait for CI', mode: 'acp', acp: true, status: 'running', state: 'working' })))
+    const card = within(cards.getByLabelText('wait for CI'))
+    await waitFor(() => expect(card.getByRole('button', { name: 'Open' })).toBeDefined())
+    expect(card.queryByRole('button', { name: 'Interrupt' })).toBeNull()
+    expect(card.queryByText('Interrupting the turn also stops the subagents it started.')).toBeNull()
+  })
+
+  it('keeps a git command in a reason on one line', async () => {
+    const reason = 'Agent asks: may I split the pack with git repack -a -d --max-pack-size=64m, or wait?'
+    const cards = await showNeedsYou([{ ...base, kind: 'needs-input', run_id: 'run_r', title: 'repack the vendor tree', reason }])
+    const card = within(cards.getByLabelText('repack the vendor tree'))
+    expect(card.getByText('git repack -a -d --max-pack-size=64m').className).toContain('whitespace-nowrap')
+  })
+
+  it('shows an interrupt that failed in the server\'s words', async () => {
+    const interrupt = vi.spyOn(api, 'runInterrupt').mockRejectedValue(new Error('run.interrupt: the turn is theirs to interrupt'))
+    onTestFinished(() => interrupt.mockRestore())
+    const reason = 'Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it.'
+    const cards = await showNeedsYou([{ ...base, kind: 'needs-input', run_id: 'run_q', title: 'wait for CI', stalled: 'message-behind-turn', reason }])
+    act(() => useStore.getState().upsertRun(run({ id: 'run_q', task: 'wait for CI', mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', stalled: 'message-behind-turn', reason: 'Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it.' })))
+    const card = within(cards.getByLabelText('wait for CI'))
+    fireEvent.click(await card.findByRole('button', { name: 'Interrupt' }))
+    expect((await card.findByRole('alert')).textContent).toBe('Interrupt failed: run.interrupt: the turn is theirs to interrupt')
+    expect(card.getByRole('button', { name: 'Interrupt' })).toHaveProperty('disabled', false)
   })
 
   it('offers no reply on an older stalled item once its session is held where a message does not help, and says none', async () => {
@@ -177,7 +232,7 @@ describe('Needs you cards', () => {
       ...base, kind: 'needs-input', run_id: 'run_q', title: 'read the report', stalled: 'owed-wake',
       reason: 'Stalled: a Cloudfield notice arrived at 2026-11-29 03:12 UTC and started no turn · reply to continue',
     }])
-    useStore.getState().upsertRun(run({ id: 'run_q', task: 'read the report', mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', stalled: 'message-behind-turn', reason: 'wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it' }))
+    useStore.getState().upsertRun(run({ id: 'run_q', task: 'read the report', mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', stalled: 'message-behind-turn', reason: 'Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it.' }))
     const card = within(cards.getByLabelText('read the report'))
     await waitFor(() => expect(card.getByRole('button', { name: 'Open' })).toBeDefined())
     expect(card.queryByRole('button', { name: 'Reply…' })).toBeNull()
@@ -186,7 +241,7 @@ describe('Needs you cards', () => {
 
   it('lets an item that names no stall choose its own action over a stall its session last had', async () => {
     const cards = await showNeedsYou([{ ...base, kind: 'needs-input', run_id: 'run_q', title: 'wait for CI', reason: 'Turn interrupted · reply to continue' }])
-    useStore.getState().upsertRun(run({ id: 'run_q', task: 'wait for CI', mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', stalled: 'message-behind-turn', reason: 'wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it' }))
+    useStore.getState().upsertRun(run({ id: 'run_q', task: 'wait for CI', mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', stalled: 'message-behind-turn', reason: 'Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it.' }))
     await waitFor(() => expect(within(cards.getByLabelText('wait for CI')).getByRole('button', { name: 'Reply…' })).toBeDefined())
   })
 
@@ -199,7 +254,7 @@ describe('Needs you cards', () => {
     const card = within(cards.getByLabelText('read the report'))
     fireEvent.click(await card.findByRole('button', { name: 'Reply…' }))
     fireEvent.change(card.getByRole('textbox'), { target: { value: 'carry on' } })
-    act(() => useStore.getState().applyRunStatus('run_q', { to: 'needs-attention', state: 'needs-you', cause: 'stall', stalled: 'message-behind-turn', reason: 'wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it', status_seq: 3 }, '2026-11-29T03:45:00Z'))
+    act(() => useStore.getState().applyRunStatus('run_q', { to: 'needs-attention', state: 'needs-you', cause: 'stall', stalled: 'message-behind-turn', reason: 'Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it.', status_seq: 3 }, '2026-11-29T03:45:00Z'))
     expect(card.getByRole('textbox')).toHaveProperty('value', 'carry on')
     expect(card.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', true)
     expect(card.getByText('A message no longer answers what this session needs. Open it instead.')).toBeDefined()
@@ -672,5 +727,49 @@ describe('an agent permission request on Needs you', () => {
     expect(await cards.findByText(/controls this session, so the request is theirs to answer/)).toBeDefined()
     expect(cards.queryByRole('button', { name: 'Yes' })).toBeNull()
     expect(cards.queryByRole('group', { name: 'Always allow' })).toBeNull()
+  })
+})
+
+describe("a carried session's requests on Needs you", () => {
+  const mergeTitle = 'Merge acme/app#7 at 1a2b3c4 into main (squash, as ada-gh)'
+  const forceTitle = 'Force-push fix-login-form to acme/app on GitHub (o1a2b3c..n4d5e6f, 2 commits rewritten)'
+  const carried = (id: string, title: string, allow: string, deny: string): AttentionItem => ({
+    ...base, kind: 'permission', run_id: 'run_c', title: 'Fix the login form', reason: 'Permission requested',
+    request: {
+      id, kind: 'permission', title, carry: true,
+      options: [{ id: 'allow-once', label: allow, kind: 'allow_once' }, { id: 'deny-once', label: deny, kind: 'reject_once' }],
+    },
+  })
+  const items = [carried('carry-merge', mergeTitle, 'Merge', 'Not now'), carried('carry-force', forceTitle, 'Force push', 'Keep history')]
+
+  async function show() {
+    const cards = await showNeedsYou(items)
+    useStore.getState().upsertRun(run({ id: 'run_c', task: 'Fix the login form', controller_member_id: bob.id }))
+    const card = (title: string) => within(cards.getByText(title).closest('li')!)
+    return { cards, merge: card(mergeTitle), force: card(forceTitle) }
+  }
+
+  it('shows each request of one session with its whole title and the server labels, and its owner answers each by id while a peer controls the session', async () => {
+    const respond = vi.spyOn(api, 'runInputRespond').mockResolvedValue({ status: 'answered' })
+    onTestFinished(() => respond.mockRestore())
+    const { cards, merge, force } = await show()
+    expect(cards.queryByText(/controls this session/)).toBeNull()
+    expect(merge.queryByRole('button', { name: 'Review' })).toBeNull()
+    fireEvent.click(merge.getByRole('button', { name: 'Merge' }))
+    await waitFor(() => expect(respond).toHaveBeenCalledWith('run_c', 'carry-merge', 'allow-once'))
+    expect(await merge.findByText('Answered')).toBeDefined()
+    fireEvent.click(force.getByRole('button', { name: 'Keep history' }))
+    await waitFor(() => expect(respond).toHaveBeenCalledWith('run_c', 'carry-force', 'deny-once'))
+    expect(await force.findByText('Answered')).toBeDefined()
+  })
+
+  it("shows the server's refusal in its own words", async () => {
+    const refusal = 'run.input.respond: permission denied: allowing this needs Ada, whose GitHub login it uses'
+    const respond = vi.spyOn(api, 'runInputRespond').mockRejectedValue(new Error(refusal))
+    onTestFinished(() => respond.mockRestore())
+    const { merge } = await show()
+    fireEvent.click(merge.getByRole('button', { name: 'Merge' }))
+    expect(await merge.findByText(refusal)).toBeDefined()
+    expect(merge.queryByText('Answered')).toBeNull()
   })
 })

@@ -1079,7 +1079,7 @@ func (d *DB) SetRunArchived(ctx context.Context, id domain.RunID, at *time.Time)
 		if _, err = tx.ExecContext(ctx, dismissQuestions, ts, id); err != nil {
 			return err
 		}
-		return revealQuestions(ctx, tx, `q.run_id = ? AND q.closed_at = ?`, id, ts)
+		return revealQuestions(ctx, tx, false, `q.run_id = ? AND q.closed_at = ?`, id, ts)
 	})
 	if err != nil {
 		return false, fmt.Errorf("store: set session archived: %w", err)

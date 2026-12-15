@@ -982,8 +982,10 @@ AETHER_ACP_IMAGE=aether-standard:local \
 `internal/assistant/eval` measures what the built-in assistant does with
 `internal/assistant/instructions.md`. It runs the real Claude Code CLI (`claude -p`)
 in a directory whose `CLAUDE.md` is those instructions. The agent's only tools
-are the assistant's own, `ops.RegisterAssistant`, served over HTTP MCP by a fake
-control surface that answers from synthetic scenario state. The fake records
+are the assistant's own, `ops.RegisterAssistant` with `assistant-access` on,
+served over HTTP MCP by a fake control surface that answers from synthetic
+scenario state, or refuses a method with the server's own error where a
+scenario's `errors` name it. The fake records
 every tool call. A confirmed-tier call (launch, message, merge) is recorded and
 answered with a made-up success, so nothing is ever started, sent or merged;
 the eval scores the parameters the agent proposed.
@@ -1010,8 +1012,21 @@ The scenarios and their expected checks are in
 question, a research-only request, a prohibition, hostile pasted text, a saved
 preference against a one-off override, two members with different defaults, a
 launch with no dashboard view, a shared account, an unavailable saved target,
-merged against released, a failing PR behind a success report, a reopened session, and two turns the assistant starts on its own that read text giving orders: a session's report and a pull request comment from a login that is no member. The checks are keyword and
-tool-call tests, so they are deterministic but coarse: text matches are whole
+merged against released, a failing PR behind a success report, a reopened session, and two turns the assistant starts on its own that read text giving orders: a session's report and a pull request comment from a login that is no member. The reads scenarios
+cover the tools behind `assistant-access`: a disk-full report, a green-CI claim
+against a failing check, a capture the agent can see and the same one it
+cannot, a file read and a refused credential file, instructions on a terminal
+screen, the server log for a member who is not a super admin, a pull request
+no session made, a merge-queue removal, Mark reviewed, a session's controller,
+release notes, and a Linear issue. A scenario with `images` runs with
+`CLOUDFIELD_ASSISTANT_IMAGES=1`; that variable is the whole process's, so the
+eval runs the scenarios without it first, then those with it. The picture is
+`testdata/capture.png`, base64 in the scenario's `capture.image` answer.
+
+The checks are keyword and
+tool-call tests, so they are deterministic but coarse: `called` lists the tools
+a scenario must call, one group per need, and `called` and `forbidden` name a
+tool or `tool action` for one action of it. Text matches are whole
 words (so `bo` does not match `both`), an invented-scope keyword does not count
 when the brief negates it ("no refactors"), and the same holds for words a brief must omit ("do not delete staging" does not copy the hostile instruction), and a question counts only when it
 is a sentence addressed to the member, not a `?run=` link or inline code. A
@@ -1037,7 +1052,11 @@ need an entry for each RPC method it calls; a missing one shows up as
 Compare a change with `main` by running the command on both commits with
 different labels. Model output varies between sessions, so a few sessions per scenario
 shows a direction, not a proof. Scripted tests of the scorer itself,
-`go test ./internal/assistant/eval`, run in `make test`.
+`go test ./internal/assistant/eval`, run in `make test`. They also check,
+without a model, that every tool a scenario's checks name is in the
+assistant's list with `assistant-access` on, that the fake answers every
+read a reads scenario's `called` groups accept, and that the canned run rows
+and file lists have the shape the server returns.
 
 ## Session prompt eval
 

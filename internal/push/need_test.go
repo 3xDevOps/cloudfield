@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func TestNeedOf(t *testing.T) {
@@ -25,6 +27,11 @@ func TestNeedOf(t *testing.T) {
 	question := []domain.RunInputRequest{{ID: "q1", SessionID: "s1", Kind: "question"}}
 	permission := []domain.RunInputRequest{{ID: "q1", SessionID: "s1", Kind: "question"}, {ID: "p1", SessionID: "s1", Kind: "permission"}}
 	waiting, needsYou := domain.ActivityWaiting, domain.ActivityNeedsYou
+	failedStatus := func(r *domain.Run) { r.Status = domain.RunFailed }
+	unopened := func(r *domain.Run) { r.FinishUnopened = true }
+	archived := func(r *domain.Run) { at := time.Now(); r.ArchivedAt = &at }
+	carriedOnly := domain.CarriedOnlyReasonPrefix + " It cannot right now: a repository uses Git LFS. Fix that, or start a new session."
+	carriedChild := domain.CarriedParentReasonPrefix + " and it cannot right now: a repository uses Git LFS. Fix that, or start a new session."
 
 	for _, tc := range []struct {
 		name   string
@@ -42,6 +49,12 @@ func TestNeedOf(t *testing.T) {
 		{name: "background turn failed", run: parked(domain.ActivityFailed, "enhanced turn failed: overloaded", background, unseen), want: "Turn failed: overloaded"},
 		{name: "waiting", run: parked(waiting, "turn ended without a report")},
 		{name: "legacy idle", run: parked(domain.ActivityIdle, "agent idle")},
+		{name: "agent not running", run: parked(waiting, "agent not running: the agent exited with code 1"), want: "Agent not running: the agent exited with code 1"},
+		{name: "a summary that reads like a stopped agent", run: parked(domain.ActivityWaitingCI, "agent not running: retrying on CI", enhanced)},
+		{name: "a summary that reads like a stall", run: parked(domain.ActivityAnswered, "Stalled: the merge queue. Interrupt the turn, or wait for it.", enhanced)},
+		{name: "a summary that reads like a stopped VM", run: parked(domain.ActivityWaitingAgents, "VM stopped: waiting on the rebuild", enhanced)},
+		{name: "a summary that reads like a failed start", run: parked(domain.ActivityWaitingTools, "sandbox did not start: retrying", enhanced)},
+		{name: "sandbox did not start", run: parked(needsYou, "sandbox did not start: fake runtime: no room to start"), want: "Sandbox did not start: fake runtime: no room to start"},
 		{name: "enhanced turn ended", run: parked(waiting, "turn ended without a report", enhanced)},
 		{name: "stalled", run: parked(waiting, "stalled: no output for 10m0s", enhanced)},
 		{name: "stale wait", run: parked(waiting, "no update for 30m", enhanced)},
@@ -54,10 +67,17 @@ func TestNeedOf(t *testing.T) {
 		{name: "agent failed", run: parked(domain.ActivityFailed, "agent failed", unseen), want: "Agent failed"},
 		{name: "failure seen", run: parked(domain.ActivityFailed, "agent failed")},
 		{name: "usage limit", run: parked(needsYou, "Usage limit reached on Ada's account; no fallback has usage left"), want: "Usage limit reached on Ada's account; no fallback has usage left"},
+		{name: "carried session cannot start", run: parked(needsYou, domain.SandboxNotStartedReasonPrefix+carriedOnly), want: "Sandbox did not start: " + carriedOnly},
+		{name: "carried subsession refused at wake", run: parked(needsYou, domain.SandboxNotStartedReasonPrefix+carriedChild), want: "Sandbox did not start: " + carriedChild},
+		{name: "carried subsession refused at launch", run: parked(domain.ActivityFailed, "provisioning: "+carriedChild, failedStatus, unopened), want: carriedChild},
+		{name: "carried subsession refused at launch, opened", run: parked(domain.ActivityFailed, "provisioning: "+carriedChild, failedStatus)},
+		{name: "carried subsession refused at launch, archived", run: parked(domain.ActivityFailed, "provisioning: "+carriedChild, failedStatus, unopened, archived)},
+		{name: "other launch failure", run: parked(domain.ActivityFailed, "provisioning: create checkout: exit status 128", failedStatus, unseen), want: "Failed, review the result"},
 		{name: "paused", run: parked(needsYou, "blocked: need the staging API key"), paused: true},
 		{name: "reported waiting", run: parked(domain.ActivityWaitingAgents, "waiting on 3 workers", enhanced)},
 		{name: "waiting for CI", run: parked(domain.ActivityWaitingCI, "CI on PR 12", enhanced)},
-		{name: "a message behind a turn", run: parked(needsYou, "wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it", enhanced), want: ""},
+		{name: "a message behind a turn, stored by an earlier release", run: parked(needsYou, "wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it", enhanced), want: "Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it"},
+		{name: "a message behind a turn", run: parked(needsYou, "Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it.", enhanced), want: "Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it."},
 		{name: "ready and not queued", run: parked(needsYou, "wait broken: a pull request this session waits on can merge and is not queued: merge or queue it", enhanced), want: "Stalled: a pull request this session waits on can merge and is not queued: merge or queue it"},
 		{name: "wait broken", run: parked(needsYou, "wait broken: pr:o/r#12:checks resolved, but the agent was not woken", enhanced), want: "Wait broken, send a message to continue: pr:o/r#12:checks resolved, but the agent was not woken"},
 		{name: "waiting for a process", run: parked(domain.ActivityWaitingTools, "release build", enhanced)},
@@ -95,6 +115,30 @@ func TestNeedOf(t *testing.T) {
 			t.Errorf("%s: no need, want %q", tc.name, tc.want)
 		case got != nil && got.body != tc.want:
 			t.Errorf("%s: body = %q, want %q", tc.name, got.body, tc.want)
+		}
+	}
+}
+
+// A subsession refused at launch waits on its owner as a refused wake does,
+// so every level pushes both at once.
+func TestCarriedRefusalsArePushedAtOnceAtEveryLevel(t *testing.T) {
+	t.Parallel()
+	refusal := domain.CarriedParentReasonPrefix + " and it cannot right now: a repository uses Git LFS. Fix that, or start a new session."
+	runs := map[string]*domain.Run{
+		"refused at wake":   {Mode: domain.LaunchACP, ACP: true, Status: domain.RunNeedsAttention, Activity: domain.ActivityNeedsYou, Reason: domain.SandboxNotStartedReasonPrefix + refusal, ParentRunID: "run-parent"},
+		"refused at launch": {Mode: domain.LaunchACP, ACP: true, Status: domain.RunFailed, Activity: domain.ActivityFailed, Reason: "provisioning: " + refusal, ParentRunID: "run-parent", FinishUnopened: true},
+	}
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	for _, level := range []string{protocol.NotifyBlockers, protocol.NotifyBatched, protocol.NotifyAll} {
+		for name, run := range runs {
+			n := needOf(run, nil, false)
+			if n == nil {
+				t.Fatalf("%s: no need", name)
+			}
+			n.key = "mem-ada|" + n.key
+			if got := RouteOf(store.NotifyPrefs{Level: level}, needKind(run, n), now); got != RouteNow {
+				t.Errorf("%s at %s = %v, want pushed at once", name, level, got)
+			}
 		}
 	}
 }
@@ -165,6 +209,30 @@ func TestRunTitle(t *testing.T) {
 	} {
 		if got := RunTitle(&tc.run); got != tc.want {
 			t.Errorf("%s: runTitle = %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+// A session that stopped and waits for its owner to start it again needs
+// them at once; only an ended session's unseen failure is a failed result.
+func TestAStoppedSessionIsANeedAndAnEndedFailureIsFailed(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		run  *domain.Run
+		want string
+	}{
+		{&domain.Run{Mode: domain.LaunchTUI, Status: domain.RunNeedsAttention, Activity: domain.ActivityWaiting, Reason: "agent not running: the agent exited with code 1"}, KindNeed},
+		{&domain.Run{Mode: domain.LaunchTUI, Status: domain.RunNeedsAttention, Activity: domain.ActivityNeedsYou, Reason: "sandbox did not start: fake runtime: no room to start"}, KindNeed},
+		{&domain.Run{Mode: domain.LaunchACP, ACP: true, Status: domain.RunNeedsAttention, Activity: domain.ActivityNeedsYou, Reason: "VM stopped: its disk is full"}, KindNeed},
+		{&domain.Run{Mode: domain.LaunchTUI, Status: domain.RunFailed, OutcomeUnseen: true}, KindFailed},
+	} {
+		n := needOf(tc.run, nil, false)
+		if n == nil {
+			t.Fatalf("%q: no need", tc.run.Reason)
+		}
+		n.key = "member-1|" + n.key
+		if got := needKind(tc.run, n); got != tc.want {
+			t.Errorf("%s %q: kind %q, want %q", tc.run.Status, tc.run.Reason, got, tc.want)
 		}
 	}
 }

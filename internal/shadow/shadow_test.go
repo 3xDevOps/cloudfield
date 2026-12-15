@@ -3,6 +3,7 @@ package shadow_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -80,6 +81,7 @@ type env struct {
 	reach  *fakeReach
 	rec    *shadow.Recorder
 	qs     map[string]string
+	raw    *sql.DB
 }
 
 func newEnv(t *testing.T) *env {
@@ -114,8 +116,32 @@ func newEnv(t *testing.T) *env {
 	}
 	reach := &fakeReach{notMine: map[string]bool{}, unreached: map[string]bool{}, badCites: map[string]bool{}, outside: map[domain.WorkspaceID]bool{}}
 	leases := control.New(control.Config{})
+	raw, rawErr := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(0)")
+	if rawErr != nil {
+		t.Fatal(rawErr)
+	}
+	t.Cleanup(func() { _ = raw.Close() })
 	return &env{t: t, db: db, path: path, member: alice.ID, other: bob.ID, ws: ws.ID, run: rn, leases: leases, reach: reach,
-		rec: &shadow.Recorder{Store: db, Reach: reach, Admit: shadow.LeaseAdmit(leases)}, qs: map[string]string{}}
+		rec: &shadow.Recorder{Store: db, Reach: reach, Admit: shadow.LeaseAdmit(leases)}, qs: map[string]string{}, raw: raw}
+}
+
+// woken puts the member's need in wake's batch, as a claim of that batch
+// leaves it.
+func (e *env) woken(need, wake string) {
+	e.t.Helper()
+	if _, err := e.raw.ExecContext(context.Background(), `INSERT INTO member_events (id, member_id, need_key, kind, priority, payload, state, created_at, batch_id)
+		VALUES (?1, ?2, ?3, 'question', 1, '{}', 'woken', 0, ?4) ON CONFLICT (member_id, need_key) DO UPDATE SET state = 'woken', batch_id = ?4`,
+		"mev-"+need, e.member, need, wake); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// needOf is the need an answer on item key answers.
+func needOf(key string) string {
+	if id, ok := strings.CutPrefix(key, "permission:"); ok {
+		return "input:" + id
+	}
+	return key
 }
 
 // q is the item key of the member's open question named name, asked on
@@ -148,6 +174,7 @@ func (e *env) card(id string) {
 }
 
 func (e *env) answer(key, pick string) shadow.Call {
+	e.woken(needOf(key), "wb-1")
 	return shadow.Call{
 		Item: shadow.Item{Member: e.member, Key: key, Workspace: e.ws, Run: e.run.ID, Tree: e.run.ID, Version: 1},
 		Wake: "wb-1", LevelVerdict: contextlevel.None,
@@ -161,6 +188,7 @@ func (e *env) answer(key, pick string) shadow.Call {
 
 func (e *env) park(card string) shadow.Call {
 	e.card(card)
+	e.woken(domain.StallNeed(e.run.ID, domain.StallOwedWake, 1), "wb-1")
 	return shadow.Call{
 		Item: shadow.Item{Member: e.member, Key: shadow.CallItem(card), Workspace: e.ws, Run: e.run.ID, Tree: e.run.ID},
 		Wake: "wb-1", LevelVerdict: contextlevel.Card,
@@ -329,6 +357,7 @@ func TestHiddenDecisionIsMadeOnceAndKept(t *testing.T) {
 	}
 	second := e.answer(key, "b")
 	second.Wake = "wb-2"
+	e.woken(key, "wb-2")
 	if _, err := e.rec.Record(ctx, second); err != nil {
 		t.Fatal(err)
 	}
@@ -493,6 +522,7 @@ func TestHandledListsThisWakesItems(t *testing.T) {
 	}
 	later := e.answer(e.q("q-2"), "a")
 	later.Wake = "wb-2"
+	e.woken(e.q("q-2"), "wb-2")
 	if _, err := e.rec.Record(ctx, later); err != nil {
 		t.Fatal(err)
 	}
@@ -978,6 +1008,28 @@ func TestRequestIsRecordedOnlyWhileNoOtherMemberControlsItsSession(t *testing.T)
 	e.noRecord(t, "no admission")
 }
 
+// wakeGoing gives the member a claimed wake turn, which keeps a permission
+// close for a pick recorded after it.
+func (e *env) wakeGoing(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	if err := e.db.GrantWorkspace(ctx, e.ws, e.member, ""); err != nil {
+		t.Fatal(err)
+	}
+	ev := &store.MemberEvent{MemberID: e.member, NeedKey: "input:" + string(e.run.ID) + ":going", Kind: "input", State: store.MemberEventOpen,
+		RunID: e.run.ID, TreeRoot: e.run.ID, Level: "own", Priority: store.BlockingPriority, CreatedAt: time.Now(),
+		Payload: store.MemberEventPayload{WorkspaceID: e.ws}}
+	if _, err := e.db.RecordMemberEvent(ctx, ev); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.CloseWakeBatches(ctx, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.ClaimWake(ctx, ev.BatchID, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (e *env) restart(t *testing.T) {
 	t.Helper()
 	if err := e.db.Close(); err != nil {
@@ -1012,6 +1064,7 @@ func TestCloseBeforeTheFirstRecordRevealsThePick(t *testing.T) {
 	at := time.Unix(1_800_000_000, 0).UTC()
 	e := newEnv(t)
 	e.rec.Rand = draws(true, true, false, false)
+	e.wakeGoing(t)
 	key := shadow.PermissionItem(e.run.ID, "req-1")
 	e.reach.checked = func() {
 		if err := e.db.RevealPick(ctx, e.member, key, shadow.Close{As: "answered", Answer: "allow_once", Actor: shadow.ActorPerson, Version: 1, At: at}); err != nil {
@@ -1092,6 +1145,7 @@ func TestParkedCallHandlesTheNeedItAnswers(t *testing.T) {
 	ctx := context.Background()
 	c := e.park("card-1")
 	c.Need = domain.StallNeed(e.run.ID, domain.StallReadyNotQueued, 1)
+	e.woken(c.Need, "wb-1")
 	if _, err := e.rec.Record(ctx, c); err != nil {
 		t.Fatal(err)
 	}

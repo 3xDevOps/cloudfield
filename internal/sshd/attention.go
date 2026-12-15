@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -42,8 +43,10 @@ type attentionRun struct {
 	opened     map[domain.RunInputRequest]time.Time
 	asked      *domain.RunInputRequest
 	controller domain.MemberID
-	inputs     []domain.RunInputRequest
-	pending    []acphost.Request
+	// carry are the requests the carried session raised to a person.
+	carry   []carryRequest
+	inputs  []domain.RunInputRequest
+	pending []acphost.Request
 	// open are the run's open room questions and queued steer requests,
 	// oldest first, read only when a room row can hold.
 	open []*store.RoomMessage
@@ -58,7 +61,8 @@ type attentionViewer struct {
 // attentionList is the server port of the dashboard's Needs you rows
 // (needsYouConditions in web/src/lib/needs-you.ts): each run listed once,
 // under the first row that holds for the caller, worded as that row is,
-// and beside it each question it asked the caller (workspaceAsks).
+// and beside it each question it asked the caller (workspaceAsks) and each
+// carry request the caller may allow (carryItems).
 func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	p, perr := decodeParams[protocol.AttentionListParams](raw)
 	if perr != nil {
@@ -92,6 +96,10 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 			return nil, invalidParams("defaulted_since: " + err.Error())
 		}
 	}
+	kept, err := s.keptRuns(ctx)
+	if err != nil {
+		return nil, rpcError(err)
+	}
 	items := []protocol.AttentionItem{}
 	var defaulted []protocol.AttentionItem
 	asked := false
@@ -123,6 +131,7 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 			if item, ok := attentionItem(r, viewer); ok && (item.Kind != protocol.AttentionKindNeedsInput || !asks.replacesNeedsInput(run)) {
 				items = append(items, item)
 			}
+			items = append(items, carryItems(r, viewer)...)
 			open, late := asks.of(run)
 			items, defaulted = append(items, open...), append(defaulted, late...)
 		}
@@ -151,6 +160,7 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 			}
 			items = append(items, item)
 		}
+		items = s.keptItems(ctx, ws.ID, actor, member, kept, items)
 	}
 	// A finished run asks nothing of anyone, so it follows every row that does.
 	slices.SortStableFunc(items, func(a, b protocol.AttentionItem) int {
@@ -212,13 +222,16 @@ func (s *Server) endedItem(ctx context.Context, run *domain.Run) (protocol.Atten
 	// own repository holds. An open pull request of another repository says
 	// nothing of this branch.
 	reason := lead + " before it finished · open it to see where it stopped"
+	if held, ok := carriedParentRefusal(run.Reason); ok {
+		reason = held
+	}
 	item := func() (protocol.AttentionItem, error) {
 		return protocol.AttentionItem{
 			Kind: protocol.AttentionKindEnded, RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID),
 			Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusChangedAt), Reason: reason,
 		}, nil
 	}
-	if run.LastCommit == "" || run.LastCommit == run.BaseCommit {
+	if _, held := carriedParentRefusal(run.Reason); held || run.LastCommit == "" || run.LastCommit == run.BaseCommit {
 		return item()
 	}
 	prs, err := s.cfg.Store.RunPullRequests(ctx, run.ID)
@@ -273,6 +286,16 @@ func (s *Server) attentionRun(ctx context.Context, run *domain.Run) (*attentionR
 		r.warning = s.cfg.Runs.Warning(run.ID, run.Activity)
 		r.conversationErr = s.cfg.Runs.Sleep(run.ID).ConversationError
 		r.opened = s.cfg.Runs.InputOpened(run.ID)
+		for _, in := range r.inputs {
+			if in.SessionID != domain.CarrySessionID || s.cfg.Carry == nil {
+				continue
+			}
+			req, err := s.cfg.Carry.Get(ctx, in.ID)
+			if err != nil {
+				return nil, err
+			}
+			r.carry = append(r.carry, carryRequest{input: in, kind: req.Kind, since: req.CreatedAt})
+		}
 		if run.ACP && len(r.inputs) > 0 {
 			r.pending = s.cfg.Runs.ACPPending(run.ID)
 		}
@@ -364,11 +387,56 @@ func (r *attentionRun) live() bool {
 // in this list by id.
 func (r *attentionRun) firstInput(kinds ...string) *domain.RunInputRequest {
 	for i := range r.inputs {
-		if r.inputs[i].SessionID != domain.SudoSessionID && slices.Contains(kinds, r.inputs[i].Kind) {
+		if r.inputs[i].SessionID != domain.SudoSessionID && r.inputs[i].SessionID != domain.CarrySessionID &&
+			slices.Contains(kinds, r.inputs[i].Kind) {
 			return &r.inputs[i]
 		}
 	}
 	return nil
+}
+
+type carryRequest struct {
+	input domain.RunInputRequest
+	kind  carry.RequestKind
+	since time.Time
+}
+
+// carryItems are the items of r's carry requests the viewer may allow, one
+// per request, beside whatever row the run holds: a person can answer any
+// of them in any order.
+func carryItems(r *attentionRun, viewer attentionViewer) []protocol.AttentionItem {
+	var out []protocol.AttentionItem
+	for _, c := range r.carry {
+		if c.input.For != viewer.id {
+			continue
+		}
+		out = append(out, protocol.AttentionItem{
+			Kind: protocol.AttentionKindPermission, RunID: string(r.run.ID), WorkspaceID: string(r.run.WorkspaceID),
+			Title: push.RunTitle(r.run), Harness: r.run.Harness, Reason: "Permission requested", Since: since(&c.since),
+			Request: &protocol.AttentionRequest{ID: c.input.ID, Kind: c.input.Kind, Title: c.input.Title, Options: carryOptions(c.kind), Carry: true},
+		})
+	}
+	return out
+}
+
+// carryOptions are the answers to a carried session's request of kind:
+// allow, which only the member it is for may give, and not now.
+func carryOptions(kind carry.RequestKind) []protocol.AttentionOption {
+	allow, deny := "Allow", "Not now"
+	switch kind {
+	case carry.RequestForcePush:
+		allow, deny = "Force push", "Keep history"
+	case carry.RequestMerge:
+		allow = "Merge"
+	case carry.RequestGitHubLogin:
+		allow = "Connect GitHub"
+	case carry.RequestPublish, carry.RequestProtected:
+		allow = "Publish myself"
+	}
+	return []protocol.AttentionOption{
+		{ID: domain.SudoAllow, Label: allow, Kind: "allow_once"},
+		{ID: domain.SudoDeny, Label: deny, Kind: "reject_once"},
+	}
 }
 
 func (r *attentionRun) sudoInput() *domain.RunInputRequest {
@@ -553,10 +621,13 @@ var attentionRows = []attentionRow{
 			switch {
 			case turnCutShort(reason):
 				item.Reason = plainReason(reason) + warning + " · reply to continue"
+			// The reason says what to do, and it is not a reply: one would
+			// wait behind the same turn, and merging is not the agent's. A
+			// stall from an earlier release keeps the wait broken prefix.
+			case r.stalled == domain.StallMessageBehindTurn && strings.HasPrefix(reason, domain.BehindTurnReasonPrefix):
+				item.Stalled = string(r.stalled)
+				item.Reason = reason + warning
 			case (r.stalled == domain.StallMessageBehindTurn || r.stalled == domain.StallReadyNotQueued) && strings.HasPrefix(reason, waitBrokenPrefix):
-				// The reason says what to do, and it is not a reply: one
-				// would wait behind the same turn, and merging is not the
-				// agent's.
 				item.Stalled = string(r.stalled)
 				item.Reason = "Stalled: " + strings.TrimPrefix(reason, waitBrokenPrefix) + warning
 			case r.stalled != "" && strings.HasPrefix(reason, waitBrokenPrefix):
@@ -566,7 +637,8 @@ var attentionRows = []attentionRow{
 				item.Reason = "Wait broken: " + strings.TrimPrefix(reason, waitBrokenPrefix) + warning + " · reply to continue"
 			case strings.HasPrefix(reason, domain.DiskLimitReasonPrefix):
 				item.Reason, item.ReleasedFor = plainReason(reason)+warning, protocol.ReleasedForDisk
-			case strings.HasPrefix(reason, needsInputPrefix), strings.HasPrefix(reason, usageLimitPrefix):
+			case strings.HasPrefix(reason, needsInputPrefix), strings.HasPrefix(reason, usageLimitPrefix), strings.HasPrefix(reason, domain.GuestStoppedReasonPrefix),
+				strings.HasPrefix(reason, domain.SandboxNotStartedReasonPrefix):
 				item.Reason = plainReason(reason) + warning
 			default:
 				item.Reason = "Open the session to see its request"

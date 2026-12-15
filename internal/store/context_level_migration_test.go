@@ -9,13 +9,13 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
-// v174 adds session tree marks. Who took part in a tree before then is not
+// v175 adds session tree marks. Who took part in a tree before then is not
 // all on record, so every tree from before the upgrade counts as team,
 // its children included; a tree started after it, or a spare claimed
 // after it, can be own.
 func TestTreeFromBeforeMarksCountsAsTeam(t *testing.T) {
 	t.Parallel()
-	const previous = 173
+	const previous = 174
 	path := filepath.Join(t.TempDir(), "aether.db")
 	raw := openLegacy(t, path, previous)
 	if _, err := raw.Exec(`

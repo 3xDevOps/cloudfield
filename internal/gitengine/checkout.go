@@ -53,6 +53,9 @@ type runMeta struct {
 	// origin remote the VM sets on its first boot.
 	VM     bool   `json:"vm,omitempty"`
 	Origin string `json:"origin,omitempty"`
+	// Confined marks a VM checkout whose next boot is in a confined
+	// sandbox, as its creation or last reopen of a carried session set.
+	Confined bool `json:"confined,omitempty"`
 	// Target is where the session sees a checkout in a VM, and FinalTree
 	// the tree its last commit recorded since the VM last started.
 	Target    string `json:"target,omitempty"`
@@ -237,10 +240,14 @@ func (e *Engine) checkOutAt(ctx context.Context, run domain.RunID, checkout, com
 	if _, err := e.git(ctx, checkout, "checkout", "-B", meta.Branch, commit); err != nil {
 		return err
 	}
+	// git flushes no loose object by default, so a sandbox that stops
+	// uncleanly can leave one cut short, which the server then refuses.
 	for key, val := range map[string]string{
-		cfgBase:      meta.Base,
-		cfgBranch:    meta.Branch,
-		cfgWorkspace: string(meta.Workspace),
+		cfgBase:            meta.Base,
+		cfgBranch:          meta.Branch,
+		cfgWorkspace:       string(meta.Workspace),
+		"core.fsync":       "objects,derived-metadata",
+		"core.fsyncMethod": "batch",
 	} {
 		if _, err := e.git(ctx, checkout, "config", key, val); err != nil {
 			return err
@@ -886,6 +893,7 @@ func (e *Engine) removeRunCheckout(ctx context.Context, run domain.RunID, keep b
 			return err
 		}
 	}
+	e.forgetChecks(run)
 	if e.IsVMCheckout(run) {
 		return e.removeVMCheckout(ctx, run, checkout, meta)
 	}

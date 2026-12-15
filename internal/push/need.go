@@ -186,6 +186,7 @@ func needOf(run *domain.Run, inputs []domain.RunInputRequest, held bool) *need {
 		return nil
 	}
 	background := run.Mode == domain.LaunchHeadless
+	inputs = withoutCarry(inputs)
 	for i := range inputs {
 		if inputs[i].SessionID == domain.SudoSessionID {
 			return &need{key: inputKey(&inputs[i]), body: "Permission requested", urgency: urgencyHigh, answer: inputs[i].ID}
@@ -238,11 +239,23 @@ func AttentionBody(run *domain.Run) string {
 // (domain.Run.NeedsAttention) or failed with a result nobody has seen.
 // Waiting and working never do; a reported success is finishedOf's.
 func statusBody(run *domain.Run) string {
+	if run.ParkedOn(domain.AgentNotRunningReasonPrefix) {
+		return "Agent not running: " + strings.TrimPrefix(run.Reason, domain.AgentNotRunningReasonPrefix)
+	}
 	if !run.NeedsAttention(false) {
+		if rest, ok := refusedChild(run); ok {
+			return rest
+		}
 		if run.OutcomeHeld() || !run.OutcomeUnseen || run.Status != domain.RunFailed {
 			return ""
 		}
 		return "Failed, review the result"
+	}
+	if strings.HasPrefix(run.Reason, domain.GuestStoppedReasonPrefix) {
+		return run.Reason
+	}
+	if rest, ok := strings.CutPrefix(run.Reason, domain.SandboxNotStartedReasonPrefix); ok {
+		return "Sandbox did not start: " + rest
 	}
 	switch run.Activity {
 	case domain.ActivityNeedsYou:
@@ -261,14 +274,11 @@ func statusBody(run *domain.Run) string {
 		if rest, ok := strings.CutPrefix(run.Reason, turnEndedPrefix); ok {
 			return "Turn ended (" + rest + "), send a message to continue"
 		}
+		if strings.HasPrefix(run.Reason, domain.BehindTurnReasonPrefix) && strings.HasSuffix(run.Reason, domain.InterruptOrWait) {
+			return run.Reason
+		}
 		if rest, ok := strings.CutPrefix(run.Reason, waitBrokenPrefix); ok {
-			// A message behind a turn is shown and not announced: its
-			// stall can end and form again with nothing new to say, and a
-			// repeated push is not harmless.
-			if strings.HasSuffix(rest, domain.InterruptOrWait) {
-				return ""
-			}
-			if strings.HasSuffix(rest, domain.MergeOrQueueIt) {
+			if strings.HasSuffix(rest, domain.LegacyInterruptOrWait) || strings.HasSuffix(rest, domain.MergeOrQueueIt) {
 				return "Stalled: " + rest
 			}
 			return "Wait broken, send a message to continue: " + rest
@@ -289,6 +299,14 @@ func statusBody(run *domain.Run) string {
 		return "Agent failed"
 	}
 	return "Agent reported failure, review the result"
+}
+
+// refusedChild is the refusal of a subsession its carried parent's launch
+// could not start, while nobody has opened or archived it.
+func refusedChild(run *domain.Run) (string, bool) {
+	rest, ok := strings.CutPrefix(run.Reason, "provisioning: ")
+	return rest, ok && strings.HasPrefix(rest, domain.CarriedParentReasonPrefix) && run.Status == domain.RunFailed &&
+		run.FinishUnopened && run.ArchivedAt == nil
 }
 
 func firstInput(inputs []domain.RunInputRequest, kinds ...string) *domain.RunInputRequest {

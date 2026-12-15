@@ -89,6 +89,10 @@ type Decider struct {
 	Scopes         func(method string) []string
 	QuestionScopes func(q *store.Question) []string
 	Now            func() time.Time
+	// Holds is the server's assistant-wake option: only with it on does
+	// the hold since turning the Assistant off keep rules, grants and
+	// auto-approval from passing a call.
+	Holds bool
 }
 
 // RuleMethods are the methods an approval rule or auto-approval may pass.
@@ -194,7 +198,7 @@ func (d *Decider) Decide(ctx context.Context, c Call) (Decision, error) {
 	if !Covers(c.Origin, c.Method, d.Scopes) {
 		return Decision{Kind: CardOnly, Reason: "the connector's scopes do not cover " + c.Method}, nil
 	}
-	if c.Confirmed {
+	if c.Confirmed && d.Holds {
 		st, err := d.Store.AssistantSettings(ctx, c.Member)
 		if err != nil {
 			return Decision{Kind: CardOnly}, fmt.Errorf("grant: read the Assistant hold: %w", err)

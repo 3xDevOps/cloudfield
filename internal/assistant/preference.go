@@ -202,7 +202,7 @@ func shown(p protocol.Preference) protocol.AssistantPreference {
 // card the member approved saves what the card showed, and notes its
 // outcome under the card.
 func (c *preferenceCaller) remember(ctx context.Context, raw json.RawMessage) (any, error) {
-	if held, ok := c.m.actions.take(protocol.MethodAssistantRemember, raw); ok {
+	if held, ok := c.m.approval(ctx, protocol.MethodAssistantRemember, raw); ok {
 		return c.rememberApproved(ctx, held, raw)
 	}
 	conv := c.m.conversation()
@@ -339,7 +339,7 @@ func (c *preferenceCaller) save(ctx context.Context, text, ws, replaces, message
 }
 
 func (c *preferenceCaller) forget(ctx context.Context, raw json.RawMessage) (any, error) {
-	held, ok := c.m.actions.take(protocol.MethodAssistantForget, raw)
+	held, ok := c.m.approval(ctx, protocol.MethodAssistantForget, raw)
 	if !ok {
 		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "the approval for this forget is gone, for example after a new conversation; ask the member again"}
 	}

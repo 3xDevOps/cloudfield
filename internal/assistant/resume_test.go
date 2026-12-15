@@ -76,7 +76,7 @@ func newResumeWorld(t *testing.T) *resumeWorld {
 	w := &resumeWorld{t: t, db: db, member: ada.ID, dana: dana.ID, caller: &resumeCaller{}}
 	w.ws = w.workspace("api")
 	w.share(true)
-	w.svc = New(Config{Dir: filepath.Join(dir, "assistant"), Store: db, Host: &fakeHost{},
+	w.svc = New(Config{Dir: filepath.Join(dir, "assistant"), Store: db, Host: &fakeHost{}, Wake: true,
 		Caller: func(domain.MemberID) tools.Caller { return w.caller }})
 	t.Cleanup(func() { _ = w.svc.Close() })
 	return w

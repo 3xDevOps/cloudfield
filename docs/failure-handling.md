@@ -87,7 +87,7 @@ Quoted server errors on v0.10.0 may use the older executable name
 | A session's sandbox reaches 80% of `--run-disk` (32 GiB) | Timeline note `This session's sandbox holds <size> of its <limit> disk limit: <largest parts>. ...`; the agent gets the same text as mail. | Once per sandbox. In a VM, deletes the least recently used Go build cache entries until 8 GiB are left. | Delete what the work no longer needs ([Disk limit per session](#disk-limit-per-session)). |
 | A session's sandbox reaches `--run-disk` | **Sandbox removed at its disk limit**. The session is under **Needs you** with `disk limit: <size> of <limit>`. | Freezes the session, commits and publishes its work as an end does, then removes the sandbox. The session stays open; messages and mail wait. A turn in flight does not hold it. A Background session ends instead, `failed`. | **Resume** (`cfd resume <session-id>`) starts a new sandbox on its branch ([Disk limit per session](#disk-limit-per-session)). |
 | An agent goes silent | `needs-attention`, reason `stalled: no output or file changes for <duration>`, state **Waiting**. An Enhanced session is **Possibly stalled**: `stalled: possibly — no progress for <duration>, <phase>, transport open`. | Keeps the session supervised. It returns to `running` as soon as the agent writes output, makes progress or changes a file. | Attach (`cfd attach <session-id>`) or send a message. See [Picking a stall threshold](#picking-a-stall-threshold). |
-| A Standard agent exits | **Agent not running**, with `the agent exited with code <n>`. The terminal is a login shell in `/workspace`, and messages wait. | Opens a shell in place of the agent and lists the session under Needs you. It does not restart the agent on its own. | **Resume** or **Start a new conversation** on the session's page, or `cfd resume <session-id>` ([When the agent exits](terminal.md#when-the-agent-exits)). |
+| A Standard agent exits | **Agent not running**, with `the agent exited with code <n>`. The terminal is a login shell in `/workspace`, and messages wait. | Opens a shell in place of the agent, lists the session under Needs you and sends its owner a push, `Agent not running: the agent exited with code <n>`. A subsession's parent is told once, a minute later, and stops waiting on it. It does not restart the agent on its own. | **Resume** or **Start a new conversation** on the session's page, or `cfd resume <session-id>` ([When the agent exits](terminal.md#when-the-agent-exits)). |
 | A Background agent exits | `completed`, or `failed` with `agent exited <code>: <last line of output>`. | Commits and publishes the branch, then removes the container. | Read the full output in the session's transcript. |
 | The agent hits its account's usage limit | `Usage limit reached on <owner>'s account; ...` when it cannot continue. | Moves the session to another account that has usage left. | [Usage limit mid-session](#usage-limit-mid-session). |
 | The owner of the session's shared account revokes the share | `account share revoked: <owner> revoked access to their account; ...` when it cannot continue. | Moves the session to another account the launcher may use, or fails it and removes its container. | [Account sharing](security.md#account-sharing). |
@@ -129,7 +129,7 @@ A live session carries a state that says what it is doing. The dashboard and
 | `waiting-tools` | Waiting for process | The agent waits on a background task it holds, or reported `waiting --for process`. |
 | `answered` | Answered | The agent reported `answered`: it replied or discussed, with nothing pending. Never needs you and sends no notification, unless mail to it then goes unread ([stalled](#stalled)). |
 | `waiting` | Turn ended, or Stale wait for a stale wait (`cfd sessions`: Waiting) | The turn ended with no report (`turn ended without a report`), the session stalled, a turn was cancelled, or a wait on agents went stale (`no update for <duration>`). Nothing is asked of you. |
-| `needs-you` | Needs you | A person is needed: a `needs-input` or `blocked` report, an open permission request or question, a usage limit Cloudfield cannot continue from, an Enhanced turn that waits for a reply, a [broken wait](#waits-cloudfield-can-check), or a [stalled session](#stalled). |
+| `needs-you` | Needs you | A person is needed: a `needs-input` or `blocked` report, an open permission request or question, a usage limit Cloudfield cannot continue from, an Enhanced turn that waits for a reply, a sandbox that did not start, a [broken wait](#waits-cloudfield-can-check), or a [stalled session](#stalled). |
 | `finished` | Finished: review | An interactive session reported `success`. Asks nothing of you. |
 | `failed` | Failed | The session reported `failure`, or its turn failed. |
 | `disconnected` | Disconnected | The Enhanced session failed or ended while the session is open. |
@@ -225,7 +225,7 @@ quiet-turn timer keeps its own label, **Possibly stalled**, under Working
 | --- | --- | --- | --- |
 | `owed-wake` | No turn is running. Mail arrived after the session's last turn started (a wait's result, a subsession's report, another session's message or question), no inbox read has returned it, and 10 minutes have passed since the latest of its arrival, the end of that turn, the end of a hold (below) and the session's return from a state the rule does not replace (disconnected, needs you, finished, failed). A session asleep counts: if waking it for the mail is refused, for want of memory for example, no turn starts and it stalls like any other. | `wait broken: <condition> resolved; the agent was told at <time> and started no turn` (how it ended is in the session's `wait_conditions`, for its owner and admins), or `wait broken: mail from subsession <session-id> arrived at <time> and started no turn`, `wait broken: mail from another session arrived at <time> and started no turn` or `wait broken: a Cloudfield notice arrived at <time> and started no turn`. A sender outside the session's own subsessions is not named: the reason reaches every member of the workspace, who may not reach that session. It names the first item that went unanswered. | Send the session a message: any prompt starts a turn, and the agent reads its inbox in it. |
 | `ready-not-queued` | The session waits on `pr:<owner>/<repo>#<n>:merged`, the condition is being read, and for 30 minutes every read has said the same: GitHub reports the pull request open, not a draft, mergeable with no conflict, no review still required or changes requested, every check it counts passed, not set to merge by itself (auto-merge), and not in the merge queue. Nothing else can wake the session (no live subsession, no background task). | `wait broken: a pull request this session waits on can merge and is not queued: merge or queue it` | Merge the pull request, or queue it where the repository has a merge queue; or send the session a message to have it do so. The stall ends at the next read that finds it queued, merged or no longer mergeable. |
-| `message-behind-turn` | An Enhanced session only, whose turn the stall check has parked as **Possibly stalled**, and then by what its agent session reports, all of: a turn is in flight with no tool call open, no subagent or background task at work and no compaction under way (a long tool call is work, however quiet); the turn has been silent for 30 minutes in the server's current connection to the agent (its last message, thought, tool call or request, its start, or the connection's opening, whichever is latest); and the agent's own queue holds a prompt that has waited 30 minutes. | `wait broken: a message has waited since <time> behind a turn that shows no progress: interrupt the turn, or wait for it` | Open the session and interrupt the turn (the composer's **Interrupt**, or `cfd interrupt <session-id>`), which lets the queued prompt through; a reply would wait behind the same turn. |
+| `message-behind-turn` | An Enhanced session only, whose turn the stall check has parked as **Possibly stalled**, and then by what its agent session reports, all of: a turn is in flight with no tool call open, no subagent or background task at work and no compaction under way (a long tool call is work, however quiet); the turn has been silent for 10 minutes in the server's current connection to the agent (its last message, thought, tool call or request, its start, or the connection's opening, whichever is latest); and a prompt in the agent's own queue, or mail to the session that no inbox read has returned (a subsession's report, another session's message, a wait's result), has waited 10 minutes. Mail held by design, as for `owed-wake` below, does not count. | `Stalled: <what> has waited since <time> behind a turn that shows no progress. Interrupt the turn, or wait for it.`, where `<what>` is `a queued message` or `<n> queued messages`, and `<sender>` or `<n> unread mail items (the oldest: <sender>)`, joined by `and`; `<sender>` is `mail from subsession <session-id>`, `mail from another session` or `a Cloudfield notice`, as for `owed-wake`, and `<time>` is when the oldest arrived. | Open the session and interrupt the turn (the composer's **Interrupt**, or `cfd interrupt <session-id>`), which lets the queued prompt through and starts the wake for the mail; a reply would wait behind the same turn. |
 
 For `ready-not-queued` the 30 minutes run from the first read that found the
 pull request so, and start over when a read finds otherwise. The stall
@@ -283,12 +283,17 @@ notice for a stopped subsession ([teams.md](teams.md#subsessions)), with the
 reason in it. For `ready-not-queued` that notice says to merge or queue the pull
 request, and that the subsession goes on when it merges.
 
-`message-behind-turn` claims only its facts: a prompt has waited in the
-agent's queue, and the agent session reports a turn with no progress. It is
-shown in Needs you and sends no push and no desktop or watch notification:
-it can end and form again with nothing new to say. It ends when the turn
-ends, works or makes progress, or the queue empties. After a server restart
-the 30 minutes of silence start again for a turn not yet flagged; a stall
+`message-behind-turn` claims only its facts: a prompt or mail has waited
+behind the turn, and the agent session reports a turn with no progress. It
+is shown in Needs you, and its push reads the same as its reason. Its Needs you
+row has **Interrupt**, which stops the turn as `cfd interrupt` does, and the
+row says first that interrupting also stops the subagents the turn started.
+Interrupt is not shown to a member who may not steer the session, and is
+disabled while another member controls it. The stall ends when
+the turn ends, works or makes progress, or nothing waits any more: the queue
+is empty and the mail read. A stall that ends and forms again is announced
+again, after another 10 minutes of silence. After a server restart
+the 10 minutes of silence start again for a turn not yet flagged; a stall
 already shown is kept. Its cause stays `stall`, so `cfd wait` exits 3
 for it, as for any other need, and names `cloudfield interrupt <session-id>`.
 
@@ -298,8 +303,6 @@ It does not cover:
   stays **Possibly stalled** under Working, whatever waits behind it;
 - a message waiting on a session the server holds for memory (its VM frozen
   or saved): the server's own memory notice says why it is paused;
-- unread mail behind a turn: it is owed a wake once the turn ends
-  (`owed-wake`, 10 minutes from that end);
 - a turn with a tool call, a subagent or a compaction open, however long it
   runs.
 
@@ -494,6 +497,7 @@ reported to its parent" in a muted check, and `cfd sessions` as
 | `failed`, result not yet seen by the owner | Yes, while the session is live | Once: `Failed, review the result`. |
 | `failed`, result seen | No | No. |
 | `interrupted`, or `failed` with no report from its agent, not opened since | Yes, as Ended, for 7 days, the owner only | No. |
+| Ended, unarchived, with a [kept checkout](#a-kept-checkout) | Yes, as Checkout kept, in place of Ended or Finished: review, the owner only | No. |
 | Review ready, live or `completed` | No: Finished: review | Once per success, quietly: `Finished: review the result`, at normal urgency, never in the desktop badge. |
 | Review marked **Review later**, **Not yet** or complete | No | No. |
 | A broken wait (`wait-fault`), including a [stalled](#stalled) session | Yes | Once: `Wait broken, send a message to continue: <condition> ...`; for `ready-not-queued`, `Stalled: a pull request this session waits on can merge and is not queued: merge or queue it`. |
@@ -2342,6 +2346,27 @@ the session, such as a database client's or a port forward's, can end while
 it sleeps, and the programs holding them see them fail after the wake, as
 after a network outage. The VM's clock is set right on the wake.
 
+A VM whose guest can start no program, where the agent and `cfd ssh`
+fail with `no such file or directory`, fails the sleep's check of its CPU
+use with exit 127. The check runs on an Enhanced session whose agent could
+not start too, which otherwise stays awake. Once the session is idle, the
+server logs
+`scheduler: keep a session awake whose work could not be read` at each
+poll and keeps the VM awake for 10 minutes from the first such failure;
+any other answer to that check, the sleep's or the memory guard's, or a
+server restart, starts the 10 minutes again. Then it
+stops the VM instead of saving it: its disks, checkout and files are kept,
+and the processes it ran stop. The session goes to its owner's **Needs
+you**, with a push, reading `VM stopped: Cloudfield could not start a
+program in it since <time>. Its disks are kept; a message or Resume starts
+it again from its disk.` The timeline notes `Stopped this session's VM:
+since <time>, Cloudfield could not start a program in it.`, what is kept,
+and the last error. A message, mail or **Resume** (`cfd resume
+<session-id>`) starts the VM again from its disk, as after a failed
+restore, and the stop's reason is cleared. A subsession's parent is told
+once, a minute after the stop, who can start it, and does not wait on it
+until it starts again.
+
 The terminals and shell tabs of a VM asleep in memory are let go of as for
 one on disk, so typing in one reconnects it, which wakes the session. The
 wake from memory posts no notice in the Chat view or the terminal.
@@ -3033,13 +3058,33 @@ dates, time zones, names, emails, file modes, `.gitmodules` and
 git that lacks some, as 2.34 lacks the `.gitattributes` ones, skips them. A
 read that needs an object no store holds fails with git's error. A refused
 object fails that session's reads with `the server refused an object of the
-checkout: <git's error>` until its file changes or goes. Checks run apart
+checkout: <git's error>` until its file changes or goes. git does not
+flush loose objects to disk by default, so a sandbox that stops uncleanly
+can leave one cut short; a checkout made since this release sets
+`core.fsync=objects,derived-metadata` and `core.fsyncMethod=batch` in its
+`.git/config` against that. A cut-short object is refused with `the
+checkout's object file .git/objects/<xx>/<rest> is cut short and git writes
+no object over it: delete that file in the session (Resume it first if it
+has ended), then end the session again`: `git add` of the same content
+leaves the file as it is, and `git gc` fails on it. Checks run apart
 from reads, one at a time per session and at most one per four CPUs on the
 server (at least one), each with one thread, in the order asked; a session
 asking again waits behind every session already waiting. A pack's check
 stops after 45 seconds plus a second per 25 KiB of the pack, at most 15
 minutes, which refuses the pack with `the check of the <n>-byte pack passed
-its <limit> limit` until it changes. A pause of a session's VM, whose clock
+its <limit> limit; it is checked again from <time> with a <twice the
+limit> limit` until it changes or that time comes: the next read then
+checks it with twice the limit, up to 2 hours. Checks again run one at a
+time on the server, in the order asked, apart from first checks and their
+turns; while one waits, the pack is refused with `The check of the
+<n>-byte pack passed its <limit> limit. It is waiting its turn to be checked
+again with a <twice the limit> limit: next in line`, or `behind <k> other
+checks` in place of `next in line`, and its limit starts when its turn
+comes. A check past 2 hours is not
+tried again, and refuses the pack with `the check of the <n>-byte pack
+passed its 2h0m0s limit, the longest a check gets: split it in the session
+with git repack -a -d --max-pack-size=64m, or close the session and Discard
+its checkout` until it changes. A pause of a session's VM, whose clock
 goes on, takes at most a 64th of the limit. A pack's check is not bound by a
 read's deadline and runs once; for 5 seconds from its start reads wait for
 it, then they fail with `the session's objects are being checked; try again
@@ -3302,6 +3347,9 @@ capture that fails, keeps them all:
   the session left where git reads `.gitignore`, keeps the checkout with
   `the check for work a commit cannot carry did not finish in time:
   <error>`, and the hourly pass below tries it again after the others.
+  Until a check finishes, the session's own repository is listed as kept
+  with `Cloudfield could not check this checkout for work a commit cannot
+  carry: <error>`, so **Discard…** can delete the checkout.
 - **Commits no ref holds.** The branch is at a commit that does not hold
   the checkout's HEAD (`its branch <branch> is at <commit>, which does not
   hold its HEAD <commit>`), or was deleted and no other ref holds the HEAD
@@ -3332,7 +3380,11 @@ outcome `checkout-kept` and the reason cut to 2 KiB, and the timeline notes
 reason. The session's page shows it in a **Checkout kept** box with
 **Resume** and **Discard…**, and `cfd sessions <session-id>` on an
 `unpublished` line, followed by the commands for both. An open session with
-no sandbox shows it too.
+no sandbox shows it too. An ended session's kept checkout is in its
+owner's **Needs you** as `Checkout kept for branch <branch>: <reason>`,
+since the session ended, with **Resume** and **Discard…** on the row, and
+`attention.list` returns it as kind `checkout-kept`. The item ends when
+the checkout is resumed, discarded or removed, or the session is archived.
 
 At start and then hourly, a pass goes over every ended session with an
 unpublished branch or whose checkout is still on the server, one session
@@ -3487,10 +3539,16 @@ the error and **Retry**, and **Close session** when it had ended before
 this resume: Close session ends it again as it had ended, a Background
 session as a Background one. `cfd sessions
 <session-id>` prints `sandbox  none since <time>; cloudfield resume <id>
-starts a new one` and `start failed  <error>`. Nothing else starts the
-sandbox again, neither mail nor typing; a message sent meanwhile waits for
-the next Resume or Retry. A kill, close or delete during the start stops it
-at its next step.
+starts a new one` and `start failed  <error>`, and its reason is
+`sandbox did not start: <error>` until a start succeeds. It is under
+**Needs you** with `Sandbox did not start: <error>`, and its owner gets one
+push reading the same. A server restart during the start, before the agent
+started, leaves it the same way, with the error `the server restarted while
+the sandbox was starting`. Nothing else starts
+the sandbox again, neither mail nor typing; a message sent meanwhile waits for
+the next Resume or Retry. A subsession's parent is told once, a minute later,
+who can resume it, and stops waiting on it. A kill, close or delete during the
+start stops it at its next step.
 
 ## Tuning
 

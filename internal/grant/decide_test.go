@@ -99,7 +99,7 @@ func questionScopes(q *store.Question) []string {
 }
 
 func decider(f *fakeStore) *Decider {
-	return &Decider{Store: f, Scopes: scopes, QuestionScopes: questionScopes, Now: func() time.Time { return now }}
+	return &Decider{Store: f, Scopes: scopes, QuestionScopes: questionScopes, Now: func() time.Time { return now }, Holds: true}
 }
 
 func covered() *fakeStore {
@@ -416,6 +416,11 @@ func TestHeldCallsGetACard(t *testing.T) {
 		f.heldSince = &since
 		if got, _ = decider(f).Decide(t.Context(), unconfirmed); got.Kind != want.Kind {
 			t.Fatalf("%s unconfirmed held = %+v, want %+v as unheld", c.Method, got, want)
+		}
+		off := decider(f)
+		off.Holds = false
+		if got, err = off.Decide(t.Context(), c); err != nil || got != before {
+			t.Fatalf("%s held with assistant-wake off = %+v, %v; want %+v, as unheld", c.Method, got, err, before)
 		}
 		f.settingsErr = errors.New("disk I/O error")
 		if got, err = decider(f).Decide(t.Context(), c); err == nil || got.Kind != CardOnly {

@@ -153,15 +153,12 @@ func (a *assistantServer) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	check := func(client io.Reader) ([]byte, error) {
-		hello, err := readClientHello(client)
+		hello, err := checkSNI(client, host)
 		if err != nil {
+			a.p.noteAssistant(a.member, host, err.Error())
 			return nil, err
 		}
-		if msg := hello.refusal(host); msg != "" {
-			a.p.noteAssistant(a.member, host, msg)
-			return nil, errors.New(msg)
-		}
-		return hello.raw, nil
+		return hello, nil
 	}
 	watch := func(done <-chan struct{}, end func()) {
 		select {

@@ -740,7 +740,7 @@ func TestRunNeedsAreNotifiedOncePerNeedAndFinishWordsStayApart(t *testing.T) {
 	h.status(run, domain.RunNeedsAttention, domain.ActivityWaiting, "turn ended without a report")
 	h.status(run, domain.RunNeedsAttention, domain.ActivityIdle, "agent idle")
 	// A message behind a turn is shown in Needs you and announced to nobody.
-	h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, domain.WaitBrokenReasonPrefix+"a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress"+domain.InterruptOrWait)
+	h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, domain.BehindTurnReasonPrefix+"a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress"+domain.InterruptOrWait)
 	h.status(run, domain.RunNeedsAttention, domain.ActivityIdle, "agent idle")
 	h.settle()
 	if got := h.notices(w.ID); len(got) != 0 {

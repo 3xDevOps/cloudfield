@@ -57,6 +57,16 @@ function useNoBootCause(run: RunRecord, on: boolean): string | undefined {
   return cause
 }
 
+/** Whether the viewer may discard the checkout the server keeps for the session: whoever may close it, on a server that discards. */
+export function useMayDiscard(run: RunRecord): boolean {
+  const self = useSelf(run.workspace_id)
+  const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
+  const discardServer = useStore((s) => !!s.info?.features?.includes(discardFeature))
+  const cap = useCapability()
+  return Boolean(run.publish_refusals?.some((refusal) => refusal.kept)) && discardServer && cap.hasMethod('run.discard') &&
+    allowed('kill', self, { owner: run.member_id, protected: run.protected, steerOthers })
+}
+
 type Republish = { branch: string; pending: boolean; error?: string }
 
 /**
@@ -73,14 +83,12 @@ export function UnpublishedBranches({ run, className = '' }: { run: RunRecord; c
 function Refusals({ run, refusals, className }: { run: RunRecord; refusals: PublishRefusal[]; className: string }) {
   const self = useSelf(run.workspace_id)
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
-  const discardServer = useStore((s) => !!s.info?.features?.includes(discardFeature))
-  const cap = useCapability()
   const resume = useResumeAction(run)
   const [republish, setRepublish] = useState<Republish | null>(null)
   const mayKill = allowed('kill', self, { owner: run.member_id, protected: run.protected, steerOthers })
   const kept = refusals.some((refusal) => refusal.kept)
   const noBoot = useNoBootCause(run, refusals.some((refusal) => refusal.outcome === 'checkout-kept'))
-  const mayDiscard = kept && mayKill && discardServer && cap.hasMethod('run.discard')
+  const mayDiscard = useMayDiscard(run)
   const again = (branch: string) => {
     const identity = useStore.getState().identityKey
     setRepublish({ branch, pending: true })

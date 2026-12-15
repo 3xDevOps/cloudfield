@@ -265,13 +265,10 @@ func TestBriefListsNameTheirRoutes(t *testing.T) {
 
 func TestBriefAddsRegisteredCounts(t *testing.T) {
 	w := newBriefWorld(t, true)
-	t.Cleanup(func() {
-		briefCounts.mu.Lock()
-		defer briefCounts.mu.Unlock()
-		briefCounts.counts = nil
-	})
-	RegisterBriefCount(protocol.AssistantBriefHandled, func(context.Context, domain.MemberID, time.Time) (int, error) { return 3, nil })
-	RegisterBriefCount(protocol.AssistantBriefAtLimit, func(context.Context, domain.MemberID, time.Time) (int, error) { return 1, nil })
+	w.svc.cfg.BriefCounts = map[string][]BriefCount{
+		protocol.AssistantBriefHandled: {func(context.Context, domain.MemberID, time.Time) (int, error) { return 3, nil }},
+		protocol.AssistantBriefAtLimit: {func(context.Context, domain.MemberID, time.Time) (int, error) { return 1, nil }},
+	}
 	b, err := w.svc.Brief(t.Context(), w.member, w.now)
 	if err != nil {
 		t.Fatal(err)
@@ -279,7 +276,8 @@ func TestBriefAddsRegisteredCounts(t *testing.T) {
 	if b.Handled != 3 || b.AtLimit != 1 || b.Lists[protocol.AssistantBriefHandled] != (protocol.AssistantRoute{Page: "timeline", Tab: "handled"}) {
 		t.Fatalf("brief = %+v", b)
 	}
-	RegisterBriefCount(protocol.AssistantBriefPrepared, func(context.Context, domain.MemberID, time.Time) (int, error) { return 0, errors.New("no picks") })
+	w.svc.cfg.BriefCounts[protocol.AssistantBriefPrepared] = []BriefCount{
+		func(context.Context, domain.MemberID, time.Time) (int, error) { return 0, errors.New("no picks") }}
 	if _, err = w.svc.Brief(t.Context(), w.member, w.now); err == nil || err.Error() != "assistant: count prepared for the brief: no picks" {
 		t.Fatalf("a failing count = %v", err)
 	}

@@ -225,6 +225,21 @@ func (d *DB) OpenMemberEvents(ctx context.Context, member domain.MemberID) ([]*M
 	return out, nil
 }
 
+// WokenMemberEvents lists member's events batch's claimed wake holds,
+// oldest first.
+func (d *DB) WokenMemberEvents(ctx context.Context, member domain.MemberID, batch string) ([]*MemberEvent, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT `+memberEventCols+` FROM member_events WHERE member_id = ? AND batch_id = ? AND state = ?
+		ORDER BY created_at, id`, member, batch, MemberEventWoken)
+	if err != nil {
+		return nil, fmt.Errorf("store: woken member events of %s in %s: %w", member, batch, err)
+	}
+	out, err := collect(rows, scanMemberEvent)
+	if err != nil {
+		return nil, fmt.Errorf("store: woken member events of %s in %s: %w", member, batch, err)
+	}
+	return out, nil
+}
+
 // GetMemberEvent returns member's event for needKey, ErrNotFound for none.
 func (d *DB) GetMemberEvent(ctx context.Context, member domain.MemberID, needKey string) (*MemberEvent, error) {
 	e, err := scanMemberEvent(d.db.QueryRowContext(ctx, `SELECT `+memberEventCols+` FROM member_events WHERE member_id = ? AND need_key = ?`,
@@ -300,8 +315,9 @@ func dropTransferredEvents(ctx context.Context, tx *sql.Tx, run domain.RunID, to
 }
 
 // SettleGoneRunNeeds moves member's open, inbox, woken or over-budget
-// events of run's requests and stalls whose need is not in current to
-// handled, out of their batches: a reading of the run found them gone.
+// events of run's requests and stalls whose need is not in current, and of
+// its reports a later standing superseded, to handled, out of their
+// batches: a reading of the run found them gone.
 func (d *DB) SettleGoneRunNeeds(ctx context.Context, member domain.MemberID, run domain.RunID, current []string, at time.Time) error {
 	when, err := encodeTime(at)
 	if err != nil {
@@ -314,12 +330,32 @@ func (d *DB) SettleGoneRunNeeds(ctx context.Context, member domain.MemberID, run
 	if err != nil {
 		return fmt.Errorf("store: settle gone needs of %s: %w", run, err)
 	}
-	if _, err = d.db.ExecContext(ctx, `UPDATE member_events SET state = ?, handled_at = ?, batch_id = NULL
+	if _, err = d.db.ExecContext(ctx, `UPDATE member_events AS e SET state = ?, handled_at = ?, batch_id = NULL
 		WHERE member_id = ? AND run_id = ?4 AND state IN (?, ?, ?, ?)
-			AND substr(need_key, 1, length(?4) + 7) IN ('input:' || ?4 || ':', 'stall:' || ?4 || ':')
-			AND need_key NOT IN (SELECT value FROM json_each(?))`,
+			AND (substr(need_key, 1, length(?4) + 7) IN ('input:' || ?4 || ':', 'stall:' || ?4 || ':')
+				AND need_key NOT IN (SELECT value FROM json_each(?)) OR `+reportSuperseded+`)`,
 		MemberEventHandled, when, member, run, MemberEventOpen, MemberEventInbox, MemberEventWoken, MemberEventOverBudget, string(keep)); err != nil {
 		return fmt.Errorf("store: settle gone needs of %s: %w", run, err)
 	}
 	return nil
+}
+
+// OpenStallKey is the need key of the newest event of run's stall, of any
+// member, while it is neither handled nor dropped; "" for none. A key with
+// no status sequence, as releases before sequenced stall keys wrote, counts.
+func (d *DB) OpenStallKey(ctx context.Context, run domain.RunID, stall domain.Stall) (string, error) {
+	prefix := domain.StallNeed(run, stall, 0)
+	prefix = prefix[:len(prefix)-1]
+	var key string
+	err := d.db.QueryRowContext(ctx, `SELECT need_key FROM member_events WHERE run_id = ?
+		AND (substr(need_key, 1, length(?2)) = ?2 OR need_key = ?3)
+		AND state NOT IN (?4, ?5) ORDER BY created_at DESC, id DESC LIMIT 1`,
+		run, prefix, prefix[:len(prefix)-1], MemberEventHandled, MemberEventDropped).Scan(&key)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("store: open stall of %s: %w", run, err)
+	}
+	return key, nil
 }

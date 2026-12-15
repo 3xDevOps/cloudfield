@@ -52,12 +52,13 @@ func (s *Server) runInputAnswer(ctx context.Context, member domain.MemberID, raw
 			return err
 		}
 		if err := s.cfg.Runs.ACPAnswer(run, p.RequestID, p.OptionID, p.Values); err != nil {
+			if errors.Is(err, acphost.ErrAlreadyAnswered) {
+				s.revealAnswered(ctx, run, p.RequestID)
+			}
 			return err
 		}
-		if err := s.applyAlways(ctx, member, run, always); err != nil {
-			return err
-		}
-		return s.revealRequest(ctx, member, run, p.RequestID, p.OptionID, always != nil)
+		s.revealRequest(ctx, member, run, p.RequestID, p.OptionID, always != nil)
+		return s.applyAlways(ctx, member, run, always)
 	})
 }
 

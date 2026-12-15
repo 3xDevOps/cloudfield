@@ -177,8 +177,10 @@ type Config struct {
 type Consumer struct {
 	cfg Config
 	wg  sync.WaitGroup
-	// noticeMu keeps one delivery of the pending pushes at a time.
-	noticeMu sync.Mutex
+	// noticeMu keeps one delivery of the pending pushes at a time, and
+	// guards pushTries, the failed sends of each pending push.
+	noticeMu  sync.Mutex
+	pushTries map[string]int
 
 	mu sync.Mutex
 	// live is the cancel list: the wake each member has in progress.
@@ -219,7 +221,7 @@ func New(cfg Config) (*Consumer, error) {
 		cfg.Now = time.Now
 	}
 	return &Consumer{cfg: cfg, live: map[domain.MemberID]*entry{}, busy: map[domain.MemberID]busyMark{},
-		unfinished: map[domain.MemberID]*pending{}}, nil
+		unfinished: map[domain.MemberID]*pending{}, pushTries: map[string]int{}}, nil
 }
 
 // Run ticks until ctx ends, the first tick recovering the wakes a restart

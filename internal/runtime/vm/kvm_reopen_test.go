@@ -59,7 +59,7 @@ func TestKVMAReopenedSessionBootsAtItsBranchTip(t *testing.T) {
 	hostGit(t, upstream, "push", "--quiet", "origin", "HEAD:main")
 	head := hostGit(t, upstream, "rev-parse", "HEAD")
 
-	reopened, err := h.git.ReopenRunCheckout(ctx, &domain.Run{ID: run, WorkspaceID: ws, Branch: branch, BaseBranch: "main", BaseCommit: base}, nil, false)
+	reopened, err := h.git.ReopenRunCheckout(ctx, &domain.Run{ID: run, WorkspaceID: ws, Branch: branch, BaseBranch: "main", BaseCommit: base}, nil, false, false)
 	if err != nil || len(reopened) != 1 || reopened[0].How != gitengine.ReopenAtTip || reopened[0].At != tip {
 		t.Fatalf("ReopenRunCheckout = %+v, %v; want the tip %s", reopened, err, tip)
 	}
@@ -179,7 +179,7 @@ func TestKVMAReopenedSessionBootsEachRepositoryAtItsTip(t *testing.T) {
 	reopened, err := h.git.ReopenRunCheckout(ctx, &domain.Run{
 		ID: run, WorkspaceID: repos[0].ws, Branch: repos[0].branch, BaseBranch: "main", BaseCommit: repos[0].base,
 		Extras: []domain.RunRepo{{WorkspaceID: repos[1].ws, Name: "extra", Path: repos[1].path, Branch: repos[1].branch, BaseBranch: "main", BaseCommit: repos[1].base, Key: repos[1].key}},
-	}, nil, false)
+	}, nil, false, false)
 	if err != nil || len(reopened) != len(repos) {
 		t.Fatalf("ReopenRunCheckout = %+v, %v; want both repositories", reopened, err)
 	}

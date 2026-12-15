@@ -80,7 +80,7 @@ func (s *Service) credentials(ctx context.Context, member domain.MemberID, read 
 	data, err := read(member, credentialPath, credentialLimit)
 	if err != nil {
 		// Native file errors can contain attacker-controlled symlink destinations.
-		return "", Account{}, errors.New("github: cannot read native gh credentials safely")
+		return "", Account{}, unusableLoginError("github: cannot read native gh credentials safely")
 	}
 	token, login, err := parseCredential(data)
 	if err != nil {
@@ -94,7 +94,7 @@ func (s *Service) credentials(ctx context.Context, member domain.MemberID, read 
 		return "", Account{}, errors.New("github: API returned an invalid account identity")
 	}
 	if !strings.EqualFold(login, account.Login) {
-		return "", Account{}, errors.New("github: native gh active account differs from the authenticated account; reconnect GitHub")
+		return "", Account{}, unusableLoginError("github: native gh active account differs from the authenticated account; reconnect GitHub")
 	}
 	return token, account, nil
 }
@@ -142,7 +142,7 @@ func (s *Service) Repositories(ctx context.Context, member domain.MemberID, page
 }
 
 func (s *Service) Repository(ctx context.Context, member domain.MemberID, fullName string) (Account, Repository, error) {
-	if !validFullName(fullName) {
+	if !ValidFullName(fullName) {
 		return Account{}, Repository{}, errors.New("github: repository must be an owner/name on github.com")
 	}
 	token, account, err := s.Credentials(ctx, member)
@@ -188,7 +188,7 @@ func (s *Service) MemberPullRequestSnapshot(ctx context.Context, member domain.M
 }
 
 func (s *Service) PullRequest(ctx context.Context, member domain.MemberID, fullName string, number int) (Account, PullRequest, error) {
-	if !validFullName(fullName) || number <= 0 {
+	if !ValidFullName(fullName) || number <= 0 {
 		return Account{}, PullRequest{}, errors.New("github: pull request must be an owner/name on github.com and a positive number")
 	}
 	token, account, err := s.Credentials(ctx, member)
@@ -271,7 +271,7 @@ func (s *Service) SessionPullRequests(ctx context.Context, member domain.MemberI
 	for _, item := range found.Items {
 		repository := strings.ToLower(strings.TrimPrefix(item.RepositoryURL, "https://api.github.com/repos/"))
 		marked := slices.ContainsFunc(strings.Split(item.Body, "\n"), func(line string) bool { return strings.TrimSpace(line) == marker })
-		if item.PullRequest == nil || item.Number <= 0 || item.State != "open" && item.State != "closed" || !validFullName(repository) ||
+		if item.PullRequest == nil || item.Number <= 0 || item.State != "open" && item.State != "closed" || !ValidFullName(repository) ||
 			!strings.EqualFold(item.User.Login, account.Login) || !marked {
 			continue
 		}
@@ -300,11 +300,11 @@ func parseCredential(data []byte) (string, string, error) {
 	var hosts map[string]host
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	if err := decoder.Decode(&hosts); err != nil {
-		return "", "", errors.New("github: malformed native gh credentials; reconnect GitHub")
+		return "", "", unusableLoginError("github: malformed native gh credentials; reconnect GitHub")
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); err != io.EOF {
-		return "", "", errors.New("github: malformed native gh credentials; reconnect GitHub")
+		return "", "", unusableLoginError("github: malformed native gh credentials; reconnect GitHub")
 	}
 	active, ok := hosts["github.com"]
 	if !ok || !ValidLogin(active.User) {
@@ -317,11 +317,11 @@ func parseCredential(data []byte) (string, string, error) {
 		token = active.Users[active.User].Token
 	}
 	if token == "" || len(token) > 16384 {
-		return "", "", errors.New("github: active native gh account has no usable token; reconnect GitHub")
+		return "", "", unusableLoginError("github: active native gh account has no usable token; reconnect GitHub")
 	}
 	for _, c := range token {
 		if c < 33 || c > 126 {
-			return "", "", errors.New("github: invalid native gh token; reconnect GitHub")
+			return "", "", unusableLoginError("github: invalid native gh token; reconnect GitHub")
 		}
 	}
 	return token, active.User, nil
@@ -403,7 +403,7 @@ type repositoryResponse struct {
 
 func (r repositoryResponse) repository() (Repository, error) {
 	_, name, _ := strings.Cut(r.FullName, "/")
-	if r.ID <= 0 || !validFullName(r.FullName) || r.Name != name {
+	if r.ID <= 0 || !ValidFullName(r.FullName) || r.Name != name {
 		return Repository{}, errors.New("github: API returned invalid repository metadata")
 	}
 	return Repository{
@@ -450,7 +450,8 @@ func validOwner(owner string) bool {
 	return true
 }
 
-func validFullName(fullName string) bool {
+// ValidFullName reports whether fullName is a GitHub owner/repository name.
+func ValidFullName(fullName string) bool {
 	owner, name, ok := strings.Cut(fullName, "/")
 	if !ok || !validOwner(owner) || len(name) < 1 || len(name) > 100 || name == "." || name == ".." {
 		return false

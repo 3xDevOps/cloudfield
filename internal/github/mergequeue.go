@@ -65,7 +65,7 @@ func (s *Service) MergeQueueState(ctx context.Context, token, repo string, numbe
 
 func (s *Service) mergeQueueState(ctx context.Context, token, repo string, number int) (*MergeQueue, error) {
 	owner, name, ok := strings.Cut(repo, "/")
-	if !ok || !validFullName(repo) || number <= 0 {
+	if !ok || !ValidFullName(repo) || number <= 0 {
 		return nil, errors.New("github: pull request must be an owner/name on github.com and a positive number")
 	}
 	query, err := json.Marshal(map[string]any{
@@ -198,7 +198,7 @@ const queueEntriesQuery = `query($owner: String!, $name: String!, $number: Int!,
 // before every request.
 func (s *Service) MemberMergeQueue(ctx context.Context, member domain.MemberID, fullName string, number int, check func(context.Context) error) (Account, PullQueue, error) {
 	owner, name, ok := strings.Cut(fullName, "/")
-	if !ok || !validFullName(fullName) || number <= 0 {
+	if !ok || !ValidFullName(fullName) || number <= 0 {
 		return Account{}, PullQueue{}, errors.New("github: pull request must be an owner/name on github.com and a positive number")
 	}
 	if err := check(ctx); err != nil {

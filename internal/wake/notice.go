@@ -30,24 +30,36 @@ func (c *Consumer) deliver(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// PushTries is how many deliveries a wake's push is tried in before it
+// is given up.
+const PushTries = 20
+
 // notify sends p unless its member was told of its topic within the day.
 // The day's note is taken before the send, so a send whose record fails
-// is not repeated, and given back when the send fails.
+// is not repeated, and given back when the send fails. A push whose send
+// failed PushTries times is given up. The caller holds noticeMu.
 func (c *Consumer) notify(ctx context.Context, p *store.WakePush) error {
 	now := c.cfg.Now()
 	first, err := c.cfg.Store.NoteOnce(ctx, p.Member, p.Topic, now)
 	if err != nil {
 		return err
 	}
+	key := p.BatchID + "/" + p.Topic
 	if first {
 		msg, perr := c.noticePush(ctx, p, now)
 		if perr == nil {
 			perr = c.cfg.Notify.AssistantWake(ctx, p.Member, msg)
 		}
 		if perr != nil {
-			return errors.Join(perr, c.cfg.Store.ForgetNote(ctx, p.Member, p.Topic, now))
+			perr = errors.Join(perr, c.cfg.Store.ForgetNote(ctx, p.Member, p.Topic, now))
+			if c.pushTries[key]++; c.pushTries[key] < PushTries {
+				return perr
+			}
+			delete(c.pushTries, key)
+			return errors.Join(perr, fmt.Errorf("given up after %d tries", PushTries), c.cfg.Store.MarkWakePushed(ctx, p.BatchID, p.Topic, now))
 		}
 	}
+	delete(c.pushTries, key)
 	return c.cfg.Store.MarkWakePushed(ctx, p.BatchID, p.Topic, now)
 }
 

@@ -70,7 +70,7 @@ func (e *CheckNotOnHeadError) Is(target error) bool { return target == ErrNotFou
 // job it keeps the last tailBytes of the job's log. check runs before the
 // sign-in is read, before every request and after the log is read.
 func (s *Service) MemberCheckLog(ctx context.Context, member domain.MemberID, fullName string, number int, checkRunID int64, tailBytes int, check func(context.Context) error) (Account, CheckLog, error) {
-	if !validFullName(fullName) || number <= 0 || checkRunID <= 0 || tailBytes <= 0 {
+	if !ValidFullName(fullName) || number <= 0 || checkRunID <= 0 || tailBytes <= 0 {
 		return Account{}, CheckLog{}, errors.New("github: check log needs an owner/name on github.com, a positive number, check run id and tail")
 	}
 	if err := check(ctx); err != nil {

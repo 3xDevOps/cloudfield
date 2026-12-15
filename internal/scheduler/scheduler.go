@@ -22,6 +22,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
@@ -76,6 +77,18 @@ type EgressProxy interface {
 	Prepare(context.Context) (map[string]string, error)
 }
 
+// Confiner decides at each sandbox start whether a carried session runs
+// confined, and keeps the decision once the sandbox exists.
+type Confiner interface {
+	Confine(ctx context.Context, run *domain.Run, ws *domain.Workspace, f carry.Facts) (carry.Confinement, error)
+	Record(ctx context.Context, run domain.RunID, c carry.Confinement) error
+	Wanted(ctx context.Context, run *domain.Run) (bool, error)
+	EverMarked(ctx context.Context, run domain.RunID) (bool, error)
+	// Sandbox is the stored confinement of run's newest sandbox; ok is
+	// false for an unconfined one.
+	Sandbox(ctx context.Context, run domain.RunID) (c carry.Confinement, ok bool, err error)
+}
+
 type Config struct {
 	Store   store.Store
 	Runtime runtime.Runtime
@@ -118,6 +131,8 @@ type Config struct {
 	// Egress points a run of a workspace with egress control on at the egress
 	// proxy; nil fails such a launch.
 	Egress EgressProxy
+	// Carry confines carried sessions; nil confines none.
+	Carry Confiner
 	// DefaultStandardImage is this build's image; a server update moves the
 	// standard image only when StandardImage still equals it.
 	DefaultStandardImage string
@@ -255,6 +270,9 @@ func defaultHarnesses() map[string]HarnessSpec {
 // Scheduler is the run lifecycle engine behind the sshd.RunController seam.
 type Scheduler struct {
 	setupStarts sync.Map // member whose cache lock is held to starting container ID
+	// recoveredConfined holds, while recovery installs a run, the stored
+	// confinement of its newest sandbox.
+	recoveredConfined sync.Map // domain.RunID to carry.Confinement
 
 	// owners serializes a handoff's transfer of a run with the first
 	// delivery of its launch's context pack (holdForLaunch). launchHolds
@@ -476,6 +494,12 @@ type Scheduler struct {
 	usageFallback *UsageFallback
 	// sudoWait is sudoTimeout outside tests.
 	sudoWait time.Duration
+	// carry are the requests carried sessions raised to a person, by run,
+	// oldest first; guarded by mu.
+	carry map[domain.RunID][]carryInput
+	// carryLogin closes the GitHub login requests of a member who connected
+	// GitHub; nil when no session is carried.
+	carryLogin func(context.Context, domain.MemberID) error
 }
 
 // credentialUserReservation stops ownership changes to the member home and
@@ -552,6 +576,9 @@ type supervised struct {
 	// egress is the workspace's egress control when the run launched; an
 	// account move keeps it, since turning it off applies to new runs only.
 	egress bool
+	// confined is what the current sandbox start decided for a carried
+	// session; mutated only under Scheduler.mu.
+	confined carry.Confinement
 	// Mutated only under Scheduler.mu. reason and activity are the row's
 	// since its last transition; cause is what chose activity and wait is
 	// the evidence behind the reported wait it shows.
@@ -563,6 +590,10 @@ type supervised struct {
 	// waitsFailingSince is when reads of the run's wait conditions started
 	// failing, zero after one succeeds. A restart forgets it.
 	waitsFailingSince time.Time
+	// guestFailingSince is when the sleep's probe of the run's VM began to
+	// fail to start in its guest, zero after any other answer. A restart
+	// forgets it.
+	guestFailingSince time.Time
 	startedAt         time.Time
 	quietFrom         time.Time // a resume or restart; the stall clock starts no earlier
 	stallTurnAt       time.Time // when the Enhanced turn the last stall parked started
@@ -769,8 +800,8 @@ type supervised struct {
 	// reason that need replaced.
 	parkedSince time.Time
 	owedWake    string
-	// behindTurn names what has waited behind the run's quiet turn, as
-	// refreshActivities last read it.
+	// behindTurn is the reason naming what has waited behind the run's
+	// quiet turn, as refreshActivities last read it.
 	behindTurn string
 	// midTurn says the parked run's turn is still in progress (turnShown),
 	// as the last transition's raw reason had it.
@@ -1012,17 +1043,19 @@ func (s *Scheduler) waitPending(ctx context.Context, run domain.RunID) error {
 }
 
 // startSupervision installs exactly one wait owner for a run already in
-// s.runs; two recovery paths may race to adopt the same sidecar.
+// s.runs that has a sandbox; two recovery paths may race to adopt the same
+// sidecar.
 func (s *Scheduler) startSupervision(entry *supervised) {
 	s.mu.Lock()
-	if s.runs[entry.runID] != entry || entry.waitStarted {
+	if s.runs[entry.runID] != entry || entry.waitStarted || entry.containerID == "" {
 		s.mu.Unlock()
 		return
 	}
 	entry.waitStarted = true
+	cid, gen := entry.containerID, entry.sleepGen
 	s.wg.Add(1)
 	s.mu.Unlock()
-	go s.superviseWait(entry)
+	go s.superviseWait(entry, cid, gen)
 }
 
 func (s *Scheduler) closeDone(entry *supervised) {

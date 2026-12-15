@@ -154,9 +154,11 @@ type Engine struct {
 	// observing counts, under mu, each run's checkout reads still running.
 	observing map[domain.RunID]int
 	// objectChecks holds, under mu, each run's record of its checkout's
-	// checked packs; checkTurns runs their checks in turn.
+	// checked packs; checkTurns runs their checks in turn, and retryTurns,
+	// apart from them, one check past its first limit at a time.
 	objectChecks map[domain.RunID]*objectCheck
 	checkTurns   checkTurns
+	retryTurns   retryTurns
 	// captureIDs keeps, under mu, the blob ids of files of at least
 	// hashChunk each run's last snapshot preflight read, by path, with the
 	// stat they were read at.

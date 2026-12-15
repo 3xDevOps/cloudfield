@@ -41,8 +41,13 @@ const (
 // FactsVersion is the schema of the facts a call records.
 const FactsVersion = 1
 
-// ActorPerson is the close actor whose answer is compared with the pick.
-const ActorPerson = "person"
+// The close actors. Only ActorPerson's answer is compared with the pick;
+// "" is another member's.
+const (
+	ActorPerson    = "person"
+	ActorAssistant = "assistant"
+	ActorConnector = "connector"
+)
 
 // QuestionItem, PermissionItem and CallItem are the item keys of a
 // question, a permission request and a parked call's card.
@@ -215,6 +220,10 @@ var ErrNotYours = errors.New("not yours")
 // ErrNotTurn refuses a call that is not from a wake turn of the item's
 // member.
 var ErrNotTurn = errors.New("not from a turn your Assistant started on its own")
+
+// ErrNotThisTurn refuses a call on a need the turn's own batch does not
+// hold for the member.
+var ErrNotThisTurn = errors.New("not a need this turn prepares for")
 
 // Record checks c and writes it with its item's pick, and returns the
 // call's id.

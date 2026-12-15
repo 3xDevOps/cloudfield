@@ -12,7 +12,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -168,10 +167,17 @@ func (s *Scheduler) saveLive(ctx context.Context, entry *supervised, saver runti
 const stoppedOverLimitNote = "Stopped this idle session's VM instead of saving its memory to disk, which would take its sandbox past its disk limit of %s: the processes it ran have stopped, and it starts again from its disk when it next wakes"
 
 // stopOverLimit stops entry's VM instead of saving it, as its saved memory
-// would take the sandbox past its disk limit, and lets go of what this
-// server holds in it. Its next wake starts it from its disks. Caller holds
+// would take the sandbox past its disk limit. Caller holds
 // entry.lifecycleMu and marked the run asleep.
 func (s *Scheduler) stopOverLimit(ctx context.Context, entry *supervised) error {
+	return s.stopVMKeepingDisks(ctx, entry, "whose save would pass its disk limit", fmt.Sprintf(stoppedOverLimitNote, protocol.DiskSize(s.diskLimit())))
+}
+
+// stopVMKeepingDisks stops entry's VM, keeping its disks, lets go of what this
+// server holds in it, and notes why on the timeline. Its next wake starts
+// it from its disks. Caller holds entry.lifecycleMu and marked the run
+// asleep.
+func (s *Scheduler) stopVMKeepingDisks(ctx context.Context, entry *supervised, why, note string) error {
 	s.mu.Lock()
 	cid := entry.containerID
 	// As for a save, exec and terminal recovery leave the VM alone from here.
@@ -180,12 +186,12 @@ func (s *Scheduler) stopOverLimit(ctx context.Context, entry *supervised) error 
 	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wakeTimeout)
 	defer cancel()
 	if err := s.whileLettingGo(stopCtx, entry, func() error { return s.stopSandbox(stopCtx, entry, cid) }); err != nil {
-		return fmt.Errorf("stop the idle session's VM, whose save would pass its disk limit: %w", err)
+		return fmt.Errorf("stop the idle session's VM, %s: %w", why, err)
 	}
 	if err := s.recordSaved(entry, false); err != nil {
 		return err
 	}
-	s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, fmt.Sprintf(stoppedOverLimitNote, protocol.DiskSize(s.diskLimit())))
+	s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, note)
 	return nil
 }
 
@@ -387,7 +393,7 @@ func (s *Scheduler) reattach(ctx context.Context, entry *supervised, restored bo
 
 // resupplyCacheMount gives a resuming session VM the run cache mount the
 // scheduler builds for it from the session's own member, the same mount launch
-// builds: the host path is the member's run pool, and an isolated run keeps its
+// builds: the host path is the member's pool runCachePool names, and an isolated run keeps its
 // cache overlay so a stop does not promote its cache to the pool. The runtime
 // adds the mount when the record has none, as a migrated record does, and
 // overwrites one already present. It is best effort: when it cannot derive a
@@ -406,7 +412,7 @@ func (s *Scheduler) resupplyCacheMount(ctx context.Context, run *domain.Run, cid
 	unlock := s.cfg.Homes.LockCaches(member)
 	defer unlock()
 	mount := runtime.Mount{
-		HostPath:      filepath.Join(s.cfg.Homes.CacheRoot(), string(member), memberhome.CachePoolRuns, "data"),
+		HostPath:      filepath.Join(s.cfg.Homes.CacheRoot(), string(member), s.runCachePool(run.ID, run.WorkspaceID), "data"),
 		ContainerPath: "/aether-cache",
 		Kind:          runtime.MountCache,
 	}
@@ -595,9 +601,10 @@ func (s *Scheduler) superviseWoken(entry *supervised) {
 	entry.asleepSaved, entry.asleepRunning, entry.asleepHeld = false, false, false
 	entry.sleepGen++
 	entry.waitStarted = true
+	cid, gen := entry.containerID, entry.sleepGen
 	s.wg.Add(1)
 	s.mu.Unlock()
-	go s.superviseWait(entry)
+	go s.superviseWait(entry, cid, gen)
 }
 
 // recordSaved records whether entry's sleeping VM holds its saved memory.

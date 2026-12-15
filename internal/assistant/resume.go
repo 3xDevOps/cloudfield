@@ -47,8 +47,11 @@ func (s *Service) Held(ctx context.Context, id domain.MemberID) (bool, error) {
 }
 
 // ResumeList returns what the member's hold keeps from passing; false when
-// nothing is held.
+// nothing is held, as always with the assistant-wake option off.
 func (s *Service) ResumeList(ctx context.Context, id domain.MemberID) (protocol.AssistantResume, bool, error) {
+	if !s.cfg.Wake {
+		return protocol.AssistantResume{}, false, nil
+	}
 	h, err := s.cfg.Store.AssistantHold(ctx, id)
 	if err != nil {
 		return protocol.AssistantResume{}, false, fmt.Errorf("assistant: %w", err)
@@ -74,8 +77,11 @@ func resumeList(h store.AssistantHold) protocol.AssistantResume {
 // m.settings, a resume falls wholly before or after a call's rule check. It
 // refuses with ErrOff while the Assistant is off, read in that transaction.
 // A list that changed is refused with *ResumeChangedError; with nothing
-// held it reports false.
+// held, as always with the assistant-wake option off, it reports false.
 func (s *Service) ResumeHold(ctx context.Context, id domain.MemberID, digest string, w store.GrantWriter) (bool, error) {
+	if !s.cfg.Wake {
+		return false, nil
+	}
 	m := s.member(id)
 	m.settings.Lock()
 	defer m.settings.Unlock()

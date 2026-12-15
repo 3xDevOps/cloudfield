@@ -3907,12 +3907,98 @@ CREATE INDEX connection_requests_expiry ON connection_review_requests(expires_at
 	`
 ALTER TABLE assistant_sessions ADD COLUMN outside_read INTEGER NOT NULL DEFAULT 0;
 `,
-	// v172: the seq floor no new Assistant item log of a member starts
+	// v172: a carried session's sandboxes and whether each was confined,
+	// the lifts of a tree's merge floor, the branches the server forwarded,
+	// what the git endpoint and socket refused, the requests a carried
+	// session raises to its person (store/carry.go), and what GitHub
+	// Actions may write in each repository (store/carry_ci.go).
+	`
+CREATE TABLE carry_sandboxes (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	run_id TEXT NOT NULL,
+	sandbox TEXT NOT NULL,
+	confined INTEGER NOT NULL CHECK (confined IN (0, 1)),
+	reason TEXT NOT NULL DEFAULT '',
+	started_at INTEGER NOT NULL
+);
+CREATE INDEX idx_carry_sandboxes_newest ON carry_sandboxes(run_id, started_at);
+CREATE TABLE carry_lifts (
+	member_id TEXT NOT NULL,
+	root_run_id TEXT NOT NULL,
+	lifted_at INTEGER NOT NULL,
+	lifted_by TEXT NOT NULL,
+	lifted_device TEXT NOT NULL,
+	undone_at INTEGER,
+	undone_by TEXT,
+	undone_device TEXT,
+	PRIMARY KEY (member_id, root_run_id, lifted_at)
+);
+CREATE TABLE carry_forwards (
+	run_id TEXT NOT NULL,
+	workspace_id TEXT NOT NULL,
+	branch TEXT NOT NULL,
+	repository TEXT NOT NULL,
+	head TEXT NOT NULL,
+	forwarded_at INTEGER NOT NULL,
+	PRIMARY KEY (run_id, workspace_id, branch)
+);
+CREATE TABLE carry_refusals (
+	id TEXT PRIMARY KEY,
+	run_id TEXT NOT NULL,
+	tree_root TEXT NOT NULL,
+	workspace_id TEXT NOT NULL,
+	kind TEXT NOT NULL CHECK (kind IN ('ref', 'tag', 'delete', 'push_option', 'rewrite', 'stale',
+		'workflow', 'default_branch', 'foreign_branch', 'forge_refused', 'forge_unreachable',
+		'no_login', 'mail', 'memory', 'method')),
+	ref TEXT NOT NULL DEFAULT '',
+	old TEXT NOT NULL DEFAULT '',
+	new TEXT NOT NULL DEFAULT '',
+	message TEXT NOT NULL,
+	at INTEGER NOT NULL
+);
+CREATE INDEX idx_carry_refusals_tree ON carry_refusals(tree_root, at);
+CREATE TABLE carry_requests (
+	id TEXT PRIMARY KEY,
+	run_id TEXT NOT NULL,
+	workspace_id TEXT NOT NULL,
+	kind TEXT NOT NULL CHECK (kind IN ('force_push', 'merge', 'github_login', 'publish', 'protected')),
+	ref TEXT NOT NULL DEFAULT '',
+	old TEXT NOT NULL DEFAULT '',
+	new TEXT NOT NULL DEFAULT '',
+	pr_number INTEGER NOT NULL DEFAULT 0,
+	repository TEXT NOT NULL DEFAULT '',
+	head TEXT NOT NULL DEFAULT '',
+	base TEXT NOT NULL DEFAULT '',
+	login TEXT NOT NULL DEFAULT '',
+	merge_method TEXT NOT NULL DEFAULT '',
+	state TEXT NOT NULL CHECK (state IN ('waiting', 'allowed', 'denied', 'withdrawn', 'done', 'failed')),
+	created_at INTEGER NOT NULL,
+	decided_at INTEGER,
+	decided_by TEXT,
+	decided_device TEXT,
+	result TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX idx_carry_requests_run ON carry_requests(run_id, state);
+CREATE TABLE carry_repo_ci (
+	repository TEXT PRIMARY KEY,
+	workflow_default TEXT NOT NULL CHECK (workflow_default IN ('read', 'write', 'unknown')),
+	explicit_write INTEGER NOT NULL,
+	unparsed INTEGER NOT NULL,
+	base_commit TEXT NOT NULL,
+	read_by TEXT NOT NULL,
+	read_at INTEGER NOT NULL,
+	error TEXT NOT NULL DEFAULT '',
+	stated TEXT NOT NULL DEFAULT '' CHECK (stated IN ('', 'read', 'write')),
+	stated_by TEXT NOT NULL DEFAULT '',
+	stated_at INTEGER
+);
+`,
+	// v173: the seq floor no new Assistant item log of a member starts
 	// below (store/assistant.go).
 	`
 ALTER TABLE assistant_sessions ADD COLUMN last_seq INTEGER NOT NULL DEFAULT 0;
 `,
-	// v173: what a member's Assistant did without a card, one row per
+	// v174: what a member's Assistant did without a card, one row per
 	// counted thing so a repeat counts once (store/assistant_budget.go),
 	// and the notices a member was sent about it, at most one per topic a
 	// day.
@@ -3933,15 +4019,22 @@ CREATE TABLE assistant_wake_notices (
 	PRIMARY KEY (member_id, topic)
 );
 `,
-	// v174: each member event's session tree and the context level its
+	// v175: each member event's session tree and the context level its
 	// text brings ('' for one recorded with wakes off); when a member first
-	// sent their Assistant a prompt, which enrols them for wakes; and why a
+	// sent their Assistant a prompt, which enrols them for wakes, set now
+	// for a member with a sent prompt or a card already; and why a
 	// member's wakes are held (store/assistant_wake.go).
 	`
 ALTER TABLE member_events ADD COLUMN tree_root TEXT NOT NULL DEFAULT '';
 ALTER TABLE member_events ADD COLUMN level TEXT NOT NULL DEFAULT ''
 	CHECK (level IN ('', 'person', 'server', 'own', 'team', 'outside'));
 ALTER TABLE assistant_sessions ADD COLUMN first_prompt_at INTEGER;
+INSERT INTO assistant_sessions (member_id, agent, harness_session_id, first_prompt_at, updated_at)
+	SELECT m.id, '', '', unixepoch() * 1000000000, unixepoch() FROM members m
+	WHERE EXISTS (SELECT 1 FROM assistant_prompt_keys k WHERE k.member_id = m.id)
+		OR EXISTS (SELECT 1 FROM assistant_queue q WHERE q.member_id = m.id AND q.sent = 1)
+		OR EXISTS (SELECT 1 FROM assistant_cards c WHERE c.member_id = m.id)
+	ON CONFLICT (member_id) DO UPDATE SET first_prompt_at = excluded.first_prompt_at;
 CREATE TABLE assistant_wake_holds (
 	member_id TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
 	reason TEXT NOT NULL CHECK (reason IN ('signed_out', 'unsupported', 'usage_limit')),
@@ -3951,7 +4044,7 @@ CREATE TABLE assistant_wake_holds (
 	until INTEGER
 );
 `,
-	// v175: a member's wake batches are kept per session tree and context
+	// v176: a member's wake batches are kept per session tree and context
 	// level, and a batch of events returned for a retry waits for
 	// not_before. assistant_wakes is the one record of each wake turn,
 	// keyed by its batch (store/assistant_wake.go): sent_at is set once its
@@ -4021,7 +4114,7 @@ CREATE TABLE assistant_wake_revokes (
 	workspace TEXT NOT NULL
 );
 `,
-	// v176: where the text an Assistant context holds came from
+	// v177: where the text an Assistant context holds came from
 	// (store/context_level.go). A context is a conversation at one
 	// generation or one wake turn; level and read_level only drop (5
 	// person, 4 server, 3 own, 2 team, 1 outside), and read_level drops
@@ -4076,7 +4169,7 @@ CREATE TRIGGER context_tree_mark_owner AFTER UPDATE OF member_id ON runs
 			unixepoch() * 1000000000);
 END;
 `,
-	// v177: what the Assistant did in wake turns (store/shadow.go). One
+	// v178: what the Assistant did in wake turns (store/shadow.go). One
 	// pick row per item a wake handled, whose hidden draw is written once
 	// and never updated; one call row per call a wake made on it; dry-run
 	// verdicts per call, authority level and condition version. Agreement
@@ -4176,17 +4269,17 @@ CREATE TABLE shadow_item_closes (
 	PRIMARY KEY (member_id, item_key)
 );
 `,
-	// v178: an audit entry written before its call ran, whose outcome is
+	// v179: an audit entry written before its call ran, whose outcome is
 	// recorded after it (store/audit.go FinishAudit); 1 until then.
 	`
 ALTER TABLE audit ADD COLUMN pending INTEGER NOT NULL DEFAULT 0 CHECK (pending IN (0, 1));
 `,
-	// v179: when the member last saw their brief (store/assistant_brief.go),
+	// v180: when the member last saw their brief (store/assistant_brief.go),
 	// unix seconds; 0 when never.
 	`
 ALTER TABLE assistant_settings ADD COLUMN brief_seen_at INTEGER NOT NULL DEFAULT 0;
 `,
-	// v180: the hold turning the Assistant off writes
+	// v181: the hold turning the Assistant off writes
 	// (store/assistant_hold.go): held_since in unix seconds, NULL when
 	// nothing is held; hold_generation is raised by every hold write. Every
 	// member stored off starts held.
@@ -4195,7 +4288,7 @@ ALTER TABLE assistant_settings ADD COLUMN held_since INTEGER;
 ALTER TABLE assistant_settings ADD COLUMN hold_generation INTEGER NOT NULL DEFAULT 0;
 UPDATE assistant_settings SET held_since = unixepoch(), hold_generation = 1 WHERE assistant_off = 1;
 `,
-	// v181: the assistant-sandbox and assistant-wake options the server
+	// v182: the assistant-sandbox and assistant-wake options the server
 	// last started with (store/context_level.go), so a start that changes
 	// either lowers every open Assistant context.
 	`
