@@ -289,7 +289,7 @@ func (s *Scheduler) retryRefusedPublish(ctx context.Context, run domain.RunID, r
 			}
 			s.setPublishRefusalLocked(ctx, r.WorkspaceID, run, row.Outcome, found[0])
 		case row.Outcome.Failed() && len(found) == 0:
-			row.Failure = boundedError(err.Error())
+			row.Failure = boundedError(gitengine.ReasonText(err))
 			s.setPublishRefusalLocked(ctx, r.WorkspaceID, run, row.Outcome, row)
 			slog.Warn("scheduler: retry a failed publish", "run", run, "repo", row.Key, "error", err)
 		default:

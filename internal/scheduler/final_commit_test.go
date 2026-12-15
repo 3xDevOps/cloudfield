@@ -22,7 +22,7 @@ const gitFailure = "gitengine: git update-ref: exit status 128: fatal: cannot lo
 
 // Each path that makes a session's final commit and publish keeps a failed
 // commit, or a failed publish of the commit it made, as the session's row
-// with git's error once the session has ended.
+// with git's error, as a person reads it, once the session has ended.
 func TestEveryFinalCommitPathRecordsAFailure(t *testing.T) {
 	t.Parallel()
 	paths := []struct {
@@ -104,7 +104,8 @@ func TestEveryFinalCommitPathRecordsAFailure(t *testing.T) {
 				if err != nil || !r.Status.Terminal() {
 					t.Fatalf("session = %+v, %v; want it ended", r, err)
 				}
-				want := domain.PublishRefusal{Run: run, Key: run, Workspace: e.ws.ID, Branch: r.Branch, Outcome: failing, Failure: gitFailure}
+				shownFailure := strings.TrimPrefix(gitFailure, "gitengine: ")
+				want := domain.PublishRefusal{Run: run, Key: run, Workspace: e.ws.ID, Branch: r.Branch, Outcome: failing, Failure: shownFailure}
 				if failing == domain.PublishFailed {
 					want.Head = "commit-1"
 				}
@@ -114,7 +115,7 @@ func TestEveryFinalCommitPathRecordsAFailure(t *testing.T) {
 					t.Fatalf("row %+v, want %+v", got, want)
 				}
 				shown := e.sched.PublishRefusals(t.Context(), r)
-				if len(shown) != 1 || shown[0].Outcome != string(failing) || shown[0].Branch != r.Branch || shown[0].Head != want.Head || shown[0].Error != gitFailure {
+				if len(shown) != 1 || shown[0].Outcome != string(failing) || shown[0].Branch != r.Branch || shown[0].Head != want.Head || shown[0].Error != shownFailure {
 					t.Fatalf("the session's publish_refusals send %+v, want the %s of %s with git's error", shown, failing, r.Branch)
 				}
 			})

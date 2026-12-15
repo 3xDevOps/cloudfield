@@ -3095,7 +3095,10 @@ stands. A push tells of every refusal of the session standing when it
 goes out. A refusal
 standing when the server starts that was never pushed is pushed then. A
 reason longer than a push carries (240 characters) is pushed as `Diff not
-current: open the session's Changes tab to see what to do.` A check still
+current: open the session's Changes tab to see what to do.`, unless a
+session VM reported it (below). In a push that groups several sessions,
+and in a digest, a refusal's line is the whole reason when it is at most
+100 characters, and that same direction otherwise. A check still
 running, and a pack waiting for its next check, neither start an item nor
 end one. The item ends with the next current diff, or when the checkout's
 discard or the removal of the session's history succeeds. `cfd wait`
@@ -3121,7 +3124,9 @@ refused object, or one not yet checked, keeps the checkout as for
 unpublished commits, with the refusal or that error as its reason; when
 the check for work a commit cannot carry meets it first, the reason is
 `Cloudfield could not check this checkout for work a commit cannot carry:`
-followed by the refusal.
+followed by the refusal. When the session's final commit already failed
+on it, the session's page shows that failed commit instead, with the
+refusal as its error.
 Each copy, and each pack indexed, needs its size plus 128 MiB free on that disk beyond other writes in progress. Otherwise that session's snapshots, diffs and
 publishes fail with `snapshot input exceeds storage limit: the disk of
 <folder> has <n> bytes free`; free space on that disk and the next one

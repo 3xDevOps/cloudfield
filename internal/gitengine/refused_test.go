@@ -5,16 +5,89 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
+
+// A reason read back as flat text, as a saved copy refusal is, loses the
+// package's prefix where each error in it begins; a quoted name keeps it.
+func TestAFlatReasonLosesEachPrefixButNotAQuotedName(t *testing.T) {
+	copyRefused := fmt.Errorf("gitengine: session run-1: %w: its new commits are over the %d bytes one copy from a VM may bring: %v",
+		ErrSnapshotStorageLimit, maxVMHistoryBytes, fmt.Errorf("%w: 5368709120 bytes", errPackTooLarge))
+	for flat, want := range map[string]string{
+		copyRefused.Error(): fmt.Sprintf("session run-1: snapshot input exceeds storage limit: its new commits are over the %d bytes one copy from a VM may bring: pack exceeds the workspace's bound: 5368709120 bytes", maxVMHistoryBytes),
+		`gitengine: keep: it holds work a commit cannot carry: linked worktree "gitengine: draft" has uncommitted files`: `keep: it holds work a commit cannot carry: linked worktree "gitengine: draft" has uncommitted files`,
+		`gitengine: a: nested repository "x\": gitengine: y" holds uncommitted changes: gitengine: z`:                    `a: nested repository "x\": gitengine: y" holds uncommitted changes: z`,
+	} {
+		if got := ReasonText(errors.New(flat)); got != want {
+			t.Errorf("ReasonText(%q) = %q, want %q", flat, got, want)
+		}
+	}
+}
+
+// saidGuest is a VM git service whose Stage fails with err.
+type saidGuest struct {
+	guestpb.UnimplementedGitServer
+	err error
+}
+
+func (g saidGuest) Stage(context.Context, *guestpb.StageRequest) (*guestpb.StageReply, error) {
+	return nil, g.err
+}
+
+// A reason the VM's git service gave is its own words, without the call
+// to the VM before them.
+func TestAReasonFromTheVMIsWhatItsGitServiceSaid(t *testing.T) {
+	const said = "snapshot input exceeds storage limit: the staged tree is over 1024 bytes"
+	for name, sent := range map[string]error{
+		"named":   guest.GitStatus(&guest.GitError{Reason: guest.ReasonSnapshotStorageLimit, Message: said}),
+		"unnamed": status.Error(codes.Internal, said),
+	} {
+		t.Run(name, func(t *testing.T) {
+			sockDir, err := os.MkdirTemp("", "vs")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+			socket := filepath.Join(sockDir, "vsock.sock")
+			listener, err := net.Listen("unix", socket)
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv := grpc.NewServer()
+			guestpb.RegisterGitServer(srv, saidGuest{err: sent})
+			go func() { _ = srv.Serve(vsockListener{listener}) }()
+			t.Cleanup(srv.Stop)
+			client, err := guest.DialGit(socket)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = client.Close() })
+			_, _, err = client.Stage(t.Context(), "run-1", false)
+			err = fmt.Errorf("gitengine: commit session run-1: %w", vmErr(err))
+			if got := ReasonText(err); got != said {
+				t.Errorf("ReasonText(%q) = %q, want %q", err, got, said)
+			}
+			if name == "named" && !errors.Is(err, ErrSnapshotStorageLimit) {
+				t.Errorf("%v is not ErrSnapshotStorageLimit", err)
+			}
+		})
+	}
+}
 
 // Only a refusal a person acts on is one: a check still running, a check
 // past its limit that is checked again later and one waiting its turn to

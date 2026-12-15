@@ -86,6 +86,15 @@ func RefusedBody(reason, reported string) string {
 	return body
 }
 
+// lineBody is n's body as one line of a grouped or digest push: a
+// refusal's whole, or refusedTooLong where that line would cut it.
+func lineBody(n *need) string {
+	if _, kind, _ := strings.Cut(n.key, "|"); strings.HasPrefix(kind, "refused:") && utf8.RuneCountInString(plain(n.body)) > digestBodyRunes {
+		return refusedTooLong
+	}
+	return n.body
+}
+
 // keptOf is the need of the checkouts the server keeps for run, an ended
 // session, named by how many are kept, since the oldest of them its owner
 // was not told of.

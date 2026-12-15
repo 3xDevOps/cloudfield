@@ -9,6 +9,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 const ceiling = "the 2048-byte pack's check passed its 2h0m0s maximum: split it in the session with git repack -a -d --max-pack-size=64m, or close it and Discard its checkout"
@@ -139,6 +140,36 @@ func TestARefusedCheckoutIsToldOnce(t *testing.T) {
 	h.clock.advance(refusedEvery)
 	h.refuse(run, run.ID, "git fsck failed. git said: "+strings.Repeat("error in tree "+strings.Repeat("ab", 20)+": hasDotgit: contains '.git' ", 3))
 	phone.expect(t, notification{Title: "Tidy the build", Body: refusedTooLong, Run: string(run.ID)})
+}
+
+// A refusal too long for one line of a grouped push, or of a digest, is
+// that line as where the whole reason is, never cut.
+func TestARefusalTooLongForASummaryLineSaysWhereItIs(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	asking, refused := h.run(h.ada, "Fix login test", domain.LaunchACP), h.run(h.ada, "Tidy the build", domain.LaunchACP)
+	h.status(asking, domain.RunNeedsAttention, domain.ActivityNeedsYou, "needs input: run the migration?")
+	phone.expect(t, notification{Title: "Fix login test", Body: "run the migration?", Run: string(asking.ID)})
+	h.clock.advance(time.Minute)
+	h.refuse(refused, refused.ID, ceiling)
+	phone.expect(t, notification{Title: "2 things need you", Body: "Fix login test: run the migration?\nTidy the build: " + refusedTooLong, Quiet: true})
+
+	quiet := newHarness(t)
+	phone = quiet.subscribe(quiet.ada)
+	now := quiet.clock.now().UTC()
+	if err := quiet.db.PutNotifyPrefs(quiet.ctx, quiet.ada.ID, store.NotifyPrefs{
+		Push: true, Level: protocol.NotifyBlockers, DigestAt: now.Add(6 * time.Hour).Format("15:04"),
+		QuietStart: now.Add(-time.Hour).Format("15:04"), QuietEnd: now.Add(time.Hour).Format("15:04"), QuietTZ: "UTC",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	refused = quiet.run(quiet.ada, "Tidy the build", domain.LaunchACP)
+	quiet.refuse(refused, refused.ID, ceiling)
+	quiet.eventuallyQueued(quiet.ada, 1)
+	quiet.clock.advance(time.Hour + time.Minute)
+	quiet.svc.sendDigests(quiet.ctx)
+	phone.expect(t, notification{Title: "Cloudfield · 1 need you", Body: "Overnight: proj  Tidy the build: " + refusedTooLong + "  [Answer]", Notice: true})
 }
 
 // A session's refusals are pushed at most once an hour, across flips

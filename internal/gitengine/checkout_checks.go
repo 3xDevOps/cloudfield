@@ -575,7 +575,10 @@ func (e *Engine) fsckAlone(ctx context.Context, run domain.RunID, quarantine str
 		} else if fsckErr != nil {
 			// git's notices are of the quarantine's own HEAD and refs.
 			said := slices.DeleteFunc(strings.Split(string(out), "\n"), func(line string) bool { return strings.HasPrefix(line, "notice: ") })
-			return fmt.Errorf("gitengine: %w: git fsck failed. git said: %s", ErrObjectsRefused, sessionText(strings.Join(said, "\n")))
+			if words := sessionText(strings.Join(said, "\n")); words != "" {
+				return fmt.Errorf("gitengine: %w: git fsck failed. git said: %s", ErrObjectsRefused, words)
+			}
+			return fmt.Errorf("gitengine: %w: git fsck failed: %w", ErrObjectsRefused, fsckErr)
 		}
 		return nil
 	}
@@ -806,7 +809,7 @@ func (w *retryWait) err() error {
 	} else if ahead > 1 {
 		place = fmt.Sprintf("behind %d other checks", ahead)
 	}
-	return checkAgain{fmt.Errorf("%w: gitengine: The check of the %d-byte pack passed its %s limit. It is waiting its turn to be checked again with a %s limit: %s",
+	return checkAgain{fmt.Errorf("%w: The check of the %d-byte pack passed its %s limit. It is waiting its turn to be checked again with a %s limit: %s",
 		ErrObjectsRefused, w.size, w.limit, w.after, place)}
 }
 

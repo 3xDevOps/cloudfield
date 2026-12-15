@@ -10,8 +10,12 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 )
 
 // Refusals keeps the refusal of each checkout's objects that stops its
@@ -45,13 +49,14 @@ func (e *Engine) noteRefusal(key domain.RunID, state *events.DiffNotCurrent, sin
 
 // ReasonText is err, a refusal or why a checkout is kept or could not be
 // checked, as a person reads it: from the outermost error that begins with
-// ErrObjectsRefused, without the server's steps before it, or err's whole
-// text when none begins so; either without the package's prefix of each
-// error in it.
+// ErrObjectsRefused, or from a check that runs again, which says when,
+// without the server's steps before it, or err's whole text when none
+// begins so; either without the package's prefix of each error in it. A
+// failure the VM's git service answered with is that service's own words.
 func ReasonText(err error) string {
 	for e := err; e != nil; {
-		if strings.HasPrefix(strings.TrimPrefix(e.Error(), "gitengine: "), ErrObjectsRefused.Error()) {
-			return unprefixed(e)
+		if _, again := e.(checkAgain); again || strings.HasPrefix(strings.TrimPrefix(e.Error(), "gitengine: "), ErrObjectsRefused.Error()) {
+			return unprefixed(e.Error())
 		}
 		var next error
 		for _, inner := range wrapped(e) {
@@ -62,7 +67,15 @@ func ReasonText(err error) string {
 		}
 		e = next
 	}
-	return unprefixed(err)
+	var failure *guest.GitError
+	if errors.As(err, &failure) {
+		return failure.Message
+	}
+	var answer interface{ GRPCStatus() *status.Status }
+	if errors.As(err, &answer) && answer.GRPCStatus().Code() == codes.Internal {
+		return answer.GRPCStatus().Message()
+	}
+	return unprefixed(err.Error())
 }
 
 // reportedText is err, a failed snapshot, as a session VM's guest reports
@@ -72,20 +85,28 @@ func reportedText(err error) string {
 	return strings.TrimPrefix(ReasonText(err), ErrObjectsRefused.Error()+": ")
 }
 
-// unprefixed is err's text without the package's prefix where its own text
-// and that of each error it wraps begin; text quoted in them stays whole.
-func unprefixed(err error) string {
-	text, done := err.Error(), ""
-	for _, inner := range wrapped(err) {
-		if inner == nil {
+// unprefixed is text, an error's, also one read back flat, without the
+// package's prefix at its start and after each ": " outside double
+// quotes, where each error in it begins; a quoted name stays whole.
+func unprefixed(text string) string {
+	const prefix = "gitengine: "
+	var b strings.Builder
+	quoted := false
+	for i := 0; i < len(text); i++ {
+		if !quoted && (i == 0 || strings.HasSuffix(text[:i], ": ")) && strings.HasPrefix(text[i:], prefix) {
+			i += len(prefix) - 1
 			continue
 		}
-		if at := strings.Index(text, inner.Error()); at >= 0 {
-			done += text[:at] + unprefixed(inner)
-			text = text[at+len(inner.Error()):]
+		switch {
+		case quoted && text[i] == '\\' && i+1 < len(text):
+			b.WriteByte(text[i])
+			i++
+		case text[i] == '"':
+			quoted = !quoted
 		}
+		b.WriteByte(text[i])
 	}
-	return strings.TrimPrefix(done+text, "gitengine: ")
+	return b.String()
 }
 
 // wrapped are the errors err wraps.

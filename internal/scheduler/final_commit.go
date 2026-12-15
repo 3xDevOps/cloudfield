@@ -149,11 +149,11 @@ func finalFailures(main domain.PublishRefusal, err error) []domain.PublishRefusa
 	var rows []domain.PublishRefusal
 	for _, f := range gitengine.FinalFailures(err) {
 		row := f.PublishRefusal
-		row.Failure = boundedError(f.Err.Error())
+		row.Failure = boundedError(gitengine.ReasonText(f.Err))
 		rows = append(rows, row)
 	}
 	if len(rows) == 0 && len(gitengine.PublishRefusals(err)) == 0 {
-		main.Failure = boundedError(err.Error())
+		main.Failure = boundedError(gitengine.ReasonText(err))
 		rows = append(rows, main)
 	}
 	return rows

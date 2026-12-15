@@ -1194,6 +1194,19 @@ func TestARefusalsReasonIsBoundedCleanedAndLabelled(t *testing.T) {
 	}
 }
 
+// TestASilentFsckSaysHowItFailed has git fsck fail saying nothing but a
+// notice: the refusal gives the process's error, not empty git words.
+func TestASilentFsckSaysHowItFailed(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	readerSnapshot(t, e, checkout)
+	useGitWrapper(t, e, filepath.Join(t.TempDir(), "git"), `case "$*" in *" fsck "*) echo 'notice: HEAD points to an unborn branch (master)' >&2; exit 4;; esac`)
+	newPack(t, checkout, 1<<10)
+	_, err := refreshReader(t.Context(), e, checkout)
+	if reason := ReasonText(err); reason != ErrObjectsRefused.Error()+": git fsck failed: exit status 4" {
+		t.Fatalf("the refusal of a silent fsck reads %q", reason)
+	}
+}
+
 // TestARefusedCheckoutIsKeptAtRemoval removes the checkout of a session
 // holding a refused pack, and of one holding a loose file that is no
 // object: each removal keeps the checkout with the refusal as its reason.
@@ -1340,7 +1353,7 @@ func TestEachRefusalFitsAPush(t *testing.T) {
 				return
 			}
 			reported := sessionText(reportedText(err))
-			if body := push.RefusedBody(vmSnapshotFailed, worst(reported)); strings.Contains(reported, "gitengine:") || !strings.HasSuffix(body, worst(reported)) {
+			if body := push.RefusedBody(vmSnapshotFailed, worst(reported)); strings.Contains(reported, "gitengine:") || body != "Diff not current: Reported by the session: "+worst(reported) {
 				t.Fatalf("a VM's report %q is pushed as %q; want it whole, with no prefix of the server's", reported, body)
 			}
 		})
@@ -1395,9 +1408,13 @@ func slowPackCheck(t *testing.T, ceiling time.Duration) (count func() int, refre
 func TestACheckPastItsLimitIsCheckedAgain(t *testing.T) {
 	count, refresh := slowPackCheck(t, time.Hour)
 	for range 2 {
-		if err := refresh(); !errors.Is(err, ErrObjectsRefused) ||
+		err := refresh()
+		if !errors.Is(err, ErrObjectsRefused) ||
 			!strings.Contains(err.Error(), "passed its 2s limit; it is checked again from ") || !strings.Contains(err.Error(), "with a 4s limit") {
 			t.Fatalf("refresh with a check past its limit = %v, want a refusal checked again later", err)
+		}
+		if got := reportedText(err); !strings.HasPrefix(got, "the check of the ") || !strings.Contains(got, "; it is checked again from ") {
+			t.Fatalf("a check that runs again reads %q, want it to say so first", got)
 		}
 	}
 	if n := count(); n != 1 {
@@ -1592,6 +1609,12 @@ func TestAWaitingCheckAgainSaysItsPlaceAsItIs(t *testing.T) {
 	queueRetry(t, e, t.Context(), second, "pack")
 	if got := waitingText(second, "pack"); !strings.HasSuffix(got, "with a 4s limit: behind 1 other check") {
 		t.Fatalf("the second in the queue says %q", got)
+	}
+	second.mu.Lock()
+	reported := reportedText(second.checked["pack"].waiting.err())
+	second.mu.Unlock()
+	if !strings.HasPrefix(reported, "The check of the 2048-byte pack") || strings.Contains(reported, "gitengine:") {
+		t.Fatalf("the second in the queue reads %q, want the check's own sentence", reported)
 	}
 	e.retryTurns.release()
 	for i := 0; waitingText(first, "pack") != ""; i++ {
