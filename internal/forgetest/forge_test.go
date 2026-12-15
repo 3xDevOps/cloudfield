@@ -332,6 +332,53 @@ func TestFakeForgeRecordsEveryRequestAndConnection(t *testing.T) {
 	}
 }
 
+func TestFakeForgeGitEnvReachesTheForgeByItsName(t *testing.T) {
+	f := forgetest.New(t)
+	initial := f.CreateRepo("acme/app", forgetest.RepoOptions{Private: true})
+	work := t.TempDir()
+	clone := filepath.Join(work, "clone")
+	git(t, f, work, "-c", "http.extraHeader=Authorization: "+forgetest.BasicAuth(forgetest.Token), "clone", "-q", "https://github.com/acme/app.git", clone)
+	if got := strings.TrimSpace(git(t, f, clone, "rev-parse", "HEAD")); got != initial {
+		t.Fatalf("cloned HEAD = %s, want %s", got, initial)
+	}
+	pairs := f.GitConfig()
+	if len(pairs) != 2 || !strings.HasPrefix(pairs[0], "http.sslCAInfo=") || pairs[1] != "url."+f.URL+"/.insteadOf=https://github.com/" {
+		t.Fatalf("GitConfig = %q", pairs)
+	}
+	requests := f.Requests()
+	if len(requests) == 0 || requests[0].Path != "/acme/app.git/info/refs" {
+		t.Fatalf("requests = %+v", requests)
+	}
+}
+
+func TestFakeForgeExpectOnlyFailsOnAnUnexpectedRequest(t *testing.T) {
+	f := forgetest.New(t)
+	f.CreateRepo("acme/app", forgetest.RepoOptions{})
+	quiet := &recordingTB{TB: t}
+	f.ExpectOnly(quiet)
+	if errs := quiet.errors(); len(errs) != 0 {
+		t.Fatalf("ExpectOnly with no requests failed: %q", errs)
+	}
+	call(t, f, forgetest.Token, http.MethodGet, "/user", nil, http.StatusOK, nil)
+	call(t, f, forgetest.Token, http.MethodGet, "/repos/acme/app", nil, http.StatusOK, nil)
+
+	none := &recordingTB{TB: t}
+	f.ExpectOnly(none)
+	if errs := none.errors(); len(errs) != 2 || !strings.Contains(errs[0], "GET /user") || !strings.Contains(errs[1], "GET /repos/acme/app") {
+		t.Fatalf("ExpectOnly with nothing allowed = %q, want one error per request", errs)
+	}
+	some := &recordingTB{TB: t}
+	f.ExpectOnly(some, forgetest.Route(http.MethodGet, "/user"))
+	if errs := some.errors(); len(errs) != 1 || !strings.Contains(errs[0], "GET /repos/acme/app") {
+		t.Fatalf("ExpectOnly with /user allowed = %q", errs)
+	}
+	all := &recordingTB{TB: t}
+	f.ExpectOnly(all, forgetest.Route(http.MethodGet, "/user"), forgetest.Route(http.MethodGet, "/repos/acme/app"))
+	if errs := all.errors(); len(errs) != 0 {
+		t.Fatalf("ExpectOnly with both allowed = %q", errs)
+	}
+}
+
 func TestWriteHostsYAMLHoldsTheMadeUpLogin(t *testing.T) {
 	home := t.TempDir()
 	forgetest.WriteHostsYAML(t, home)
