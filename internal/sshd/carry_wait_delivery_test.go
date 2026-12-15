@@ -15,10 +15,11 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// TestCarriedWaitDetailReadsTheLineToOutsideAgents: run.wait.cancel of a
-// session that waits on a carried session answers the waiter's owner's
-// Assistant, outside the carried tree, with the line in place of the
-// carried session's reason, and the owner in person with the reason.
+// TestCarriedWaitDetailReadsTheLineToOutsideAgents: run.wait.cancel and
+// the wait conditions of run.get of a session that waits on a carried
+// session answer the waiter's owner's Assistant, outside the carried
+// tree, with the line in place of the carried session's reason, and the
+// owner in person with the reason.
 func TestCarriedWaitDetailReadsTheLineToOutsideAgents(t *testing.T) {
 	c := newLiftEnv(t)
 	carried := c.run.ID
@@ -46,6 +47,23 @@ func TestCarriedWaitDetailReadsTheLineToOutsideAgents(t *testing.T) {
 	}
 	if got := cancel(t.Context()); got != "quokka reason" {
 		t.Errorf("run.wait.cancel by the waiter's owner in person has detail %q, want the carried session's reason", got)
+	}
+	listed := func(ctx context.Context) string {
+		t.Helper()
+		out := make([]protocol.Run, 1)
+		if err := c.srv.fillWaitConditions(ctx, eve.ID, []*domain.Run{waiter}, out); err != nil {
+			t.Fatal(err)
+		}
+		if len(out[0].WaitConditions) != 1 {
+			t.Fatalf("the waiter's wait conditions = %+v, want the one on the carried session", out[0].WaitConditions)
+		}
+		return out[0].WaitConditions[0].Detail
+	}
+	if got, want := listed(context.WithValue(t.Context(), assistantCallKey{}, true)), fmt.Sprintf(carry.HiddenLine, "Ada"); got != want {
+		t.Errorf("run.get by the waiter's owner's Assistant has a wait detail %q, want %q", got, want)
+	}
+	if got := listed(t.Context()); got != "quokka reason" {
+		t.Errorf("run.get by the waiter's owner in person has a wait detail %q, want the carried session's reason", got)
 	}
 }
 

@@ -57,8 +57,14 @@ func (s *Server) fillWaitConditions(ctx context.Context, member domain.MemberID,
 	if err != nil {
 		return err
 	}
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	for i, r := range runs {
 		waits := slices.DeleteFunc(byRun[r.ID], func(w protocol.WaitCondition) bool { return !visible(w, r.MemberID) })
+		for j, w := range waits {
+			if w.RunID != "" {
+				waits[j].Detail, _ = reads.Text(ctx, domain.RunID(w.RunID), w.Detail)
+			}
+		}
 		if r.MemberID != member && (actorErr != nil || !workspaceAdmin(actor, r.WorkspaceID)) {
 			for j := range waits {
 				redactWait(&waits[j])
