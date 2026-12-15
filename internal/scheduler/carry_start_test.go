@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/children"
@@ -407,4 +408,67 @@ func TestCarriedStartWithdrawsHeldStartRequestAndAllowance(t *testing.T) {
 			t.Fatalf("the request: %+v, %v; want it withdrawn", row, err)
 		}
 	})
+}
+
+// TestMoveRefusedAfterRemovalAsksOwner holds that an account move refused
+// after it removed the session's sandbox asks the session's owner to start
+// it as an ordinary session, as a refused wake does, and that their answer
+// starts it.
+func TestMoveRefusedAfterRemovalAsksOwner(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newFallbackEnv(t, func(cfg *Config) {
+		delete(cfg.Harnesses, "claude")
+		cfg.Egress = fakeEgress{}
+	})
+	ctx := t.Context()
+	ci := &ciReason{}
+	svc := carry.NewService(e.db, marksOf{}, nil)
+	svc.SetSessions(e.sched.CarrySessions())
+	svc.SetStarter(e.sched)
+	confiner := carry.NewConfiner(svc, e.db, noLFS{}, noForge{}, ci)
+	e.sched.SetConfiner(confiner)
+	e.sched.SetCarryStarts(svc)
+	e.share(t)
+	run, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchTUI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.sched.ReportAgentState(ctx, run.ID, agentstatus.Report{State: agentstatus.Working, SessionID: "sess-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = confiner.Record(ctx, run.ID, carry.Confinement{Confined: true, Sandbox: e.rt.byName(string(run.ID)).id}); err != nil {
+		t.Fatal(err)
+	}
+	e.confine(run.ID, true)
+	ci.after(reason.CIWrite)
+	limit, _ := agentstatus.FromClaudeHook([]byte(`{"session_id":"sess-1","hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"You've hit your session limit · resets 3pm (UTC)"}`))
+	if err = e.sched.ReportAgentState(ctx, run.ID, limit); err != nil {
+		t.Fatal(err)
+	}
+	var request carry.Request
+	waitFor(t, "the request to start the session", func() bool {
+		waiting, waitErr := svc.Waiting(ctx, run.ID)
+		if waitErr != nil || len(waiting) != 1 {
+			return false
+		}
+		request = waiting[0]
+		return true
+	})
+	if request.Kind != carry.RequestStart || request.Result != string(reason.CIWrite) {
+		t.Fatalf("the refused move raised %+v, want a request to start the session", request)
+	}
+	if row, rowErr := e.db.GetRun(ctx, run.ID); rowErr != nil || !domain.CarriedRefusal(row.Reason) || e.rt.byName(string(run.ID)) != nil {
+		t.Fatalf("the session after the refused move: %+v, %v; want it held with no sandbox", row, rowErr)
+	}
+
+	if err = e.db.DecideCarryRequest(ctx, request.ID, string(carry.RequestAllowed), e.member.ID, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.sched.StartAgain(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the allowed start's sandbox", func() bool { return e.rt.byName(string(run.ID)) != nil })
+	if got := e.sched.confinementOf(run.ID); got.Confined || got.Reason != reason.CIWrite {
+		t.Fatalf("confinement %+v, want an ordinary session for %s", got, reason.CIWrite)
+	}
 }

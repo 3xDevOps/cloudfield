@@ -25,12 +25,12 @@ func (s *Scheduler) carryStarts() CarryStarts {
 	return s.cfg.CarryStarts
 }
 
-// decideStart is decideConfinement for a launch or a sandbox start. A run
-// held to a carried start that cannot be one starts as an ordinary session
-// when its owner allowed one start; otherwise the *carry.HeldError stays
-// the start's error, and its caller asks the owner once the session is
-// held (askToStart). A start that goes ahead carried, or allowed,
-// withdraws the start requests of the held start it ends.
+// decideStart is decideConfinement for a launch, a sandbox start or a
+// move. A run held to a carried start that cannot be one starts as an
+// ordinary session when its owner allowed one start; otherwise the
+// *carry.HeldError stays the start's error, and its caller asks the owner
+// once the session is held (askToStart). A start that goes ahead carried,
+// or allowed, withdraws the start requests of the held start it ends.
 func (s *Scheduler) decideStart(ctx context.Context, entry *supervised, run *domain.Run, ws *domain.Workspace, member *domain.Member) error {
 	err := s.decideConfinement(ctx, entry, run, ws, member)
 	starts := s.carryStarts()
