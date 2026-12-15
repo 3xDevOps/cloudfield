@@ -224,6 +224,9 @@ type Store interface {
 	SetPublishRefusal(ctx context.Context, r domain.PublishRefusal) error
 	DeletePublishRefusal(ctx context.Context, run, key domain.RunID) error
 	ListPublishRefusals(ctx context.Context, run domain.RunID) ([]domain.PublishRefusal, error)
+	// CheckoutRefusal is the refusal of a checkout's objects that stops a
+	// diff of run (store/checkout_refusals.go).
+	CheckoutRefusal(ctx context.Context, run domain.RunID) (CheckoutRefusal, bool, error)
 	// SetRunAgentSession records only the agent's own session id
 	// (Run.HarnessSessionID), leaving every other field untouched.
 	SetRunAgentSession(ctx context.Context, id domain.RunID, session string) error

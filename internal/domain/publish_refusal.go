@@ -41,7 +41,8 @@ func (o PublishOutcome) Failed() bool {
 // it to. Size, Whole and Bound are the refused pack's size, whether that
 // size is whole rather than a lower bound, and the bound it was over; a
 // failed commit or publish has no bound. Failure is git's error for a
-// failed one, at most PublishErrorLimit bytes.
+// failed one, at most PublishErrorLimit bytes. Told is whether a push told
+// the session's owner of a kept checkout, which only the store sets.
 type PublishRefusal struct {
 	Run       RunID
 	Key       RunID
@@ -55,4 +56,5 @@ type PublishRefusal struct {
 	Outcome   PublishOutcome
 	Failure   string
 	UpdatedAt time.Time
+	Told      bool
 }

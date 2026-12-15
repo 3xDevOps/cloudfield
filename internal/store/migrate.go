@@ -3907,6 +3907,24 @@ CREATE INDEX connection_requests_expiry ON connection_review_requests(expires_at
 	`
 ALTER TABLE assistant_sessions ADD COLUMN outside_read INTEGER NOT NULL DEFAULT 0;
 `,
+	// v172: the refusal of a checkout's objects that stopped the diff of
+	// one of a session's repositories, kept while the checkout is, and
+	// when its owner was told of it and last pushed; since is NULL while
+	// the diff is current. A kept checkout's row says when its owner was
+	// told (store/checkout_refusals.go). Times are nanoseconds.
+	`
+CREATE TABLE run_checkout_refusals (
+	run_id    TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	repo_key  TEXT NOT NULL,
+	since     INTEGER,
+	error     TEXT NOT NULL DEFAULT '',
+	reported  TEXT NOT NULL DEFAULT '',
+	told_at   INTEGER,
+	pushed_at INTEGER,
+	PRIMARY KEY (run_id, repo_key)
+);
+ALTER TABLE run_publish_refusals ADD COLUMN told_at INTEGER;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

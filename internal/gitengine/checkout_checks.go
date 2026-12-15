@@ -89,6 +89,18 @@ var (
 	ErrObjectsChecking = errors.New("the session's objects are being checked; try again when the check ends")
 )
 
+// checkAgain is the refusal of a pack whose check passed its limit below
+// checkCeiling: it is checked again later.
+type checkAgain struct{ error }
+
+func (c checkAgain) Unwrap() error { return c.error }
+
+// Refused reports whether err holds a refusal a person must act on: an
+// object the server's check refused, apart from a check checked again later.
+func Refused(err error) bool {
+	return errors.Is(err, ErrObjectsRefused) && !errors.As(err, new(checkAgain))
+}
+
 type engineLocksKey struct{}
 
 // underEngineLocks marks ctx as held under fileWriteMu or repoMaintenanceMu,
@@ -399,8 +411,8 @@ func (e *Engine) checkPacks(ctx context.Context, run domain.RunID, checkout stri
 			passed := fmt.Sprintf("the check of the %d-byte pack passed its %s limit", p.info.Size(), p.limit)
 			if p.limit < checkCeiling {
 				retry = time.Now().Add(p.limit)
-				checkErr = fmt.Errorf("gitengine: %s; it is checked again from %s with a %s limit: %w",
-					passed, retry.UTC().Format(time.RFC3339), min(2*p.limit, checkCeiling), checkErr)
+				checkErr = checkAgain{fmt.Errorf("gitengine: %s; it is checked again from %s with a %s limit: %w",
+					passed, retry.UTC().Format(time.RFC3339), min(2*p.limit, checkCeiling), checkErr)}
 			} else {
 				checkErr = fmt.Errorf("gitengine: %s, the longest a check gets: split it in the session with git repack -a -d --max-pack-size=64m, or close the session and Discard its checkout: %w",
 					passed, checkErr)
@@ -792,8 +804,8 @@ func (w *retryWait) err() error {
 	} else if ahead > 1 {
 		place = fmt.Sprintf("behind %d other checks", ahead)
 	}
-	return fmt.Errorf("%w: gitengine: The check of the %d-byte pack passed its %s limit. It is waiting its turn to be checked again with a %s limit: %s",
-		ErrObjectsRefused, w.size, w.limit, w.after, place)
+	return checkAgain{fmt.Errorf("%w: gitengine: The check of the %d-byte pack passed its %s limit. It is waiting its turn to be checked again with a %s limit: %s",
+		ErrObjectsRefused, w.size, w.limit, w.after, place)}
 }
 
 // drop takes w out of the queue, and reports false when its turn came first.

@@ -891,6 +891,9 @@ func (e *Engine) removeRunCheckout(ctx context.Context, run domain.RunID, keep b
 		}
 	}
 	e.forgetChecks(run)
+	if err = e.forgetNotCurrent(ctx, run); err != nil {
+		return err
+	}
 	if e.IsVMCheckout(run) {
 		return e.removeVMCheckout(ctx, run, checkout, meta)
 	}

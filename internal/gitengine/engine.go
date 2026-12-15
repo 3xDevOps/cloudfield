@@ -58,9 +58,12 @@ type Config struct {
 	Bus               events.Bus      // run.diff + git.branch; may be nil in tests
 	EventLog          events.EventLog // durable run.diff roots for legacy checkout detachment
 	OnBranchPublished func(run domain.RunID, commit string, at time.Time)
-	QuietPeriod       time.Duration // default 2s
-	MinInterval       time.Duration // default 10s
-	MaxInterval       time.Duration // default 60s
+	// Refusals, when set, keeps each checkout's refusal of its objects
+	// that stops its diff (refused.go).
+	Refusals    Refusals
+	QuietPeriod time.Duration // default 2s
+	MinInterval time.Duration // default 10s
+	MaxInterval time.Duration // default 60s
 	// MirrorFetch is an explicit test seam for local-file mirror remotes.
 	// Production leaves it nil; the built-in fetch accepts only HTTPS or SSH.
 	MirrorFetch MirrorFetchFunc
