@@ -73,7 +73,7 @@ func wakeRoute(f Facts) Route {
 	if _, ok := Capability(f); !ok {
 		return Route{store.MemberEventInbox, "only a person lifts a usage limit"}
 	}
-	return Route{store.MemberEventOpen, "waits for a wake turn to prepare a pick"}
+	return Route{store.MemberEventOpen, "waits for a turn your Assistant starts on its own to prepare a pick"}
 }
 
 // Capability is the capability a delegate needs to act on the need f

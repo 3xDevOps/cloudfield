@@ -22,7 +22,7 @@ type Eligibility struct {
 // never decides it.
 func (r *Recorder) Eligible(ctx context.Context, member domain.MemberID, ws domain.WorkspaceID) (Eligibility, error) {
 	if !r.Wake {
-		return Eligibility{Reason: "wakes are off on this server"}, nil
+		return Eligibility{Reason: "your Assistant does not start turns on its own on this server"}, nil
 	}
 	settings, err := r.Store.AssistantSettings(ctx, member)
 	if err != nil {
@@ -88,7 +88,7 @@ func HoldText(h *store.WakeHold) string {
 	case store.WakeHoldSignedOut:
 		return "your Assistant is signed out of " + h.Agent + ": it prepares nothing until you sign it in again"
 	case store.WakeHoldUnsupported:
-		return "wake turns are not available for " + h.Agent + " yet"
+		return "your Assistant cannot start turns on its own for " + h.Agent + " yet"
 	}
 	text := "your Assistant's account hit its usage limit"
 	if h.Until != nil {

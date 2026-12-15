@@ -98,7 +98,7 @@ func TestEveryOwnSessionOfAnAssistantMemberIsRecorded(t *testing.T) {
 	f := newWakeFixture(t)
 	f.question("q1", store.MemberEventPayload{Urgency: "blocking"})
 	e := f.event(domain.QuestionNeed("q1"))
-	if e == nil || e.State != store.MemberEventOpen || e.Payload.Route != "waits for a wake turn to prepare a pick" {
+	if e == nil || e.State != store.MemberEventOpen || e.Payload.Route != "waits for a turn your Assistant starts on its own to prepare a pick" {
 		t.Fatalf("event = %+v; want an open event for a member with no grant and no Pause", e)
 	}
 }
@@ -188,7 +188,7 @@ func TestIneligibleMemberEventsGoToInbox(t *testing.T) {
 	}
 	f := newWakeFixture(t)
 	f.rec.Wake = false
-	if el, err := f.rec.Eligible(f.ctx, f.member, f.ws.ID); err != nil || el.Wake || el.Reason != "wakes are off on this server" {
+	if el, err := f.rec.Eligible(f.ctx, f.member, f.ws.ID); err != nil || el.Wake || el.Reason != "your Assistant does not start turns on its own on this server" {
 		t.Fatalf("switch off: Eligible = %+v, %v; want no wake, with the reason", el, err)
 	}
 }
