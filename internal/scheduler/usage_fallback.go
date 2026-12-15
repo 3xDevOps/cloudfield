@@ -1121,17 +1121,21 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 		}
 		next.MemberID = move.run.MemberID
 	}
+	wasConfined := s.sandboxConfined(run.ID)
 	if err = s.decideConfinement(ctx, entry, &next, ws, home); err != nil {
 		s.finishStandard(ctx, entry, move, err)
 		return failed(err)
 	}
-	origins, err := s.checkoutOrigins(ctx, &next, ws)
-	if err == nil {
-		err = s.cfg.Git.ReoriginRunCheckout(ctx, &next, origins)
-	}
-	if err != nil {
-		s.finishStandard(ctx, entry, move, err)
-		return failed(err)
+	// Only a move into or out of confinement changes the checkouts' origin.
+	if wasConfined || s.sandboxConfined(run.ID) {
+		var origins map[domain.WorkspaceID]string
+		if origins, err = s.checkoutOrigins(ctx, &next, ws); err == nil {
+			err = s.cfg.Git.ReoriginRunCheckout(ctx, &next, origins)
+		}
+		if err != nil {
+			s.finishStandard(ctx, entry, move, err)
+			return failed(err)
+		}
 	}
 	_, err = s.startSandbox(ctx, entry, &next, home, profile, argv, move, func() (*EnvironmentPlan, error) {
 		plan, planErr := s.runPlan(ctx, entry, &next, ws, home, profile)

@@ -7,7 +7,9 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 )
 
 func validateHidden(m Mount) error {
@@ -30,9 +32,27 @@ func validateHidden(m Mount) error {
 // the sandbox left on the way there, a symlink, a file or a whiteout, is
 // replaced by a directory first; no symlink in upper is followed. A
 // directory made in upper takes the owner and mode of the lower one, as an
-// overlay's own copy-up would, so the session can still write in it.
+// overlay's own copy-up would, so the session can still write in it. The
+// paths are recorded beside the layers: a path an earlier start hid and
+// this one does not loses its placeholder, or the whiteout left where the
+// session removed it, so the lower file shows again.
 func WriteHidden(m Mount) error {
-	if m.Hidden == "" {
+	if m.Overlay == "" {
+		return nil
+	}
+	record := filepath.Join(m.Overlay, hiddenRecord)
+	before, err := os.ReadFile(record)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("runtime: read the hidden paths of %s: %w", m.ContainerPath, err)
+	}
+	now := m.HiddenPaths()
+	var shown []string
+	for _, h := range strings.Split(string(before), "\n") {
+		if h != "" && !slices.Contains(now, h) && filepath.IsLocal(h) {
+			shown = append(shown, h)
+		}
+	}
+	if len(now) == 0 && len(shown) == 0 {
 		return nil
 	}
 	upper, err := os.OpenRoot(filepath.Join(m.Overlay, "upper"))
@@ -40,17 +60,57 @@ func WriteHidden(m Mount) error {
 		return fmt.Errorf("runtime: hide paths of %s: %w", m.ContainerPath, err)
 	}
 	defer func() { _ = upper.Close() }()
-	lower, err := os.OpenRoot(m.HostPath)
-	if err != nil {
-		return fmt.Errorf("runtime: hide paths of %s: %w", m.ContainerPath, err)
-	}
-	defer func() { _ = lower.Close() }()
-	for _, h := range m.HiddenPaths() {
-		if err := hideIn(upper, lower, h); err != nil {
-			return fmt.Errorf("runtime: hide %s from the carried session: %w", h, err)
+	for _, h := range shown {
+		if err := unhide(upper, h); err != nil {
+			return fmt.Errorf("runtime: show %s again: %w", h, err)
 		}
 	}
+	if len(now) > 0 {
+		lower, err := os.OpenRoot(m.HostPath)
+		if err != nil {
+			return fmt.Errorf("runtime: hide paths of %s: %w", m.ContainerPath, err)
+		}
+		defer func() { _ = lower.Close() }()
+		for _, h := range now {
+			if err := hideIn(upper, lower, h); err != nil {
+				return fmt.Errorf("runtime: hide %s from the carried session: %w", h, err)
+			}
+		}
+	}
+	if len(now) == 0 {
+		err = os.Remove(record)
+	} else {
+		err = os.WriteFile(record, []byte(m.Hidden), 0o600)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("runtime: record the hidden paths of %s: %w", m.ContainerPath, err)
+	}
 	return nil
+}
+
+// hiddenRecord, beside an overlay's upper and work directories, names the
+// paths the overlay's last start hid.
+const hiddenRecord = "hidden"
+
+// unhide removes from upper the placeholder at rel, or the whiteout the
+// session left by removing it; anything else the session put there stays.
+func unhide(upper *os.Root, rel string) error {
+	info, err := upper.Lstat(rel)
+	switch {
+	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
+		return nil
+	case err != nil:
+		return err
+	case info.Mode()&fs.ModeCharDevice != 0:
+	case info.Mode().IsRegular() && info.Size() == int64(len(HiddenPlaceholder)):
+		data, err := upper.ReadFile(rel)
+		if err != nil || string(data) != HiddenPlaceholder {
+			return err
+		}
+	default:
+		return nil
+	}
+	return upper.Remove(rel)
 }
 
 func hideIn(upper, lower *os.Root, rel string) error {

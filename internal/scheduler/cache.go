@@ -201,8 +201,18 @@ func (s *Scheduler) CacheRetentions(ctx context.Context) (map[string]CacheRetent
 	return out, ownerErr
 }
 
-func (s *Scheduler) touchRunCache(member domain.MemberID) {
-	s.touchCache(member, memberhome.CachePoolRuns)
+// runCachePool is the pool of its member's caches run's sandbox uses: the
+// workspace's carried pool while the sandbox is confined, else the runs
+// pool. Every place that picks a run's pool goes through it.
+func (s *Scheduler) runCachePool(run domain.RunID, ws domain.WorkspaceID) string {
+	if s.sandboxConfined(run) {
+		return memberhome.CarriedCachePool(ws)
+	}
+	return memberhome.CachePoolRuns
+}
+
+func (s *Scheduler) touchRunCache(member domain.MemberID, run domain.RunID, ws domain.WorkspaceID) {
+	s.touchCache(member, s.runCachePool(run, ws))
 }
 func (s *Scheduler) touchTerminalCache(member domain.MemberID) {
 	s.touchCache(member, memberhome.CachePoolTerminal)

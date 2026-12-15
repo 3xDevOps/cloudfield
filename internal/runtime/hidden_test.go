@@ -68,6 +68,49 @@ func TestDockerHiddenPathsAreUpperPlaceholders(t *testing.T) {
 	}
 }
 
+// A start that hides nothing after one that hid paths removes that start's
+// placeholders, and keeps what the session wrote at a hidden path since.
+func TestUnconfinedStartShowsTheHiddenFilesAgain(t *testing.T) {
+	dir := t.TempDir()
+	home, overlay := filepath.Join(dir, "home"), filepath.Join(dir, "overlay")
+	for _, d := range []string{filepath.Join(home, ".ssh"), filepath.Join(overlay, "upper"), filepath.Join(overlay, "work")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, data := range map[string]string{".git-credentials": "made-up\n", ".netrc": "made-up\n", ".ssh/id_ed25519": "made-up key\n"} {
+		if err := os.WriteFile(filepath.Join(home, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	confined := Mount{HostPath: home, ContainerPath: "/root", Overlay: overlay, Hidden: ".git-credentials\n.netrc\n.ssh"}
+	if err := WriteHidden(confined); err != nil {
+		t.Fatal(err)
+	}
+	// The session replaced one placeholder with a file of its own.
+	netrc := filepath.Join(overlay, "upper", ".netrc")
+	if err := os.Remove(netrc); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(netrc, []byte("written by the session\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteHidden(Mount{HostPath: home, ContainerPath: "/root", Overlay: overlay}); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{".git-credentials", ".ssh"} {
+		if _, err := os.Lstat(filepath.Join(overlay, "upper", rel)); !os.IsNotExist(err) {
+			t.Errorf("%s is still in upper: %v", rel, err)
+		}
+	}
+	if data, err := os.ReadFile(netrc); err != nil || string(data) != "written by the session\n" {
+		t.Errorf("the session's .netrc = %q, %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(overlay, hiddenRecord)); !os.IsNotExist(err) {
+		t.Errorf("the record of hidden paths stays: %v", err)
+	}
+}
+
 func TestHiddenNeedsACleanPathUnderAnOverlay(t *testing.T) {
 	for _, m := range []Mount{
 		{HostPath: "/h", Hidden: ".git-credentials"},

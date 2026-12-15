@@ -469,7 +469,7 @@ func (s *Scheduler) finishDestroyPending(ctx context.Context, entry *supervised)
 	}
 	// The caller has confirmed evidence and runtime cleanup. Keep this owner
 	// installed until its release activity is durable in the cache pool.
-	s.touchRunCache(entry.memberID)
+	s.touchRunCache(entry.memberID, entry.runID, entry.workspaceID)
 	s.mu.Lock()
 	if s.runs[entry.runID] != entry || !entry.destroyPending {
 		s.mu.Unlock()

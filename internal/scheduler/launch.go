@@ -741,7 +741,7 @@ func (s *Scheduler) decideConfinement(ctx context.Context, entry *supervised, ru
 		},
 		Home: func(context.Context) (reason.Reason, error) {
 			if s.cfg.Homes == nil {
-				return carry.HomeReason("", nil)
+				return s.viewReason(run, "", nil)
 			}
 			p, err := profile()
 			if err != nil {
@@ -755,7 +755,7 @@ func (s *Scheduler) decideConfinement(ctx context.Context, entry *supervised, ru
 			if err != nil {
 				return "", err
 			}
-			return carry.HomeReason(home, logins)
+			return s.viewReason(run, home, logins)
 		},
 	})
 	if err != nil {

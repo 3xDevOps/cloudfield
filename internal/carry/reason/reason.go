@@ -18,6 +18,9 @@ const (
 	AccountDirLogin Reason = "account_dir_login"
 	Running         Reason = "running"
 	HomeLinks       Reason = "home_links"
+	// CheckoutCredential: a checkout the sandbox keeps holds a credential
+	// in its own git configuration, or cannot be shown to hold none.
+	CheckoutCredential Reason = "checkout_credential"
 )
 
 // A repository whose GitHub Actions can write (C-01f).

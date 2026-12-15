@@ -97,11 +97,6 @@ func (e *engine) checkoutIdentities(rec *record) ([]guest.Checkout, error) {
 		if err != nil {
 			return nil, fmt.Errorf("vm runtime: checkout at %s: %w", c.Target, err)
 		}
-		if ok {
-			// Once the origin moved to or from the carried endpoint, the
-			// guest sets it at every boot, not only the first.
-			now.SetOrigin = c.Checkout.SetOrigin || now.Origin != c.Checkout.Origin && (domain.CarriedOrigin(now.Origin) || domain.CarriedOrigin(c.Checkout.Origin))
-		}
 		if ok && now != c.Checkout {
 			rec.CheckoutDisks[i].Checkout, moved = now, true
 		}

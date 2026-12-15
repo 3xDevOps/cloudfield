@@ -422,7 +422,7 @@ func (s *Scheduler) releaseDone(ctx context.Context, entry *supervised, r *domai
 	entry.branchFinal = false
 	entry.branchMu.Unlock()
 	s.removeSandboxFiles(entry.runID)
-	s.touchRunCache(member)
+	s.touchRunCache(member, entry.runID, entry.workspaceID)
 	s.publishSleep(entry)
 
 	note := fmt.Sprintf(releasedIdleNote, intent.LastUsed.UTC().Format("2006-01-02 15:04 MST"))

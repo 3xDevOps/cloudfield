@@ -186,10 +186,7 @@ type Checkout struct {
 	// head, when set, is the commit the first boot puts the run branch at in
 	// place of the commit the disk was cut at, as for a session reopened on a
 	// new disk. Install brings its objects first; base stays the fork point.
-	Head string `protobuf:"bytes,10,opt,name=head,proto3" json:"head,omitempty"`
-	// set_origin sets origin as the origin remote on every boot, not only the
-	// first.
-	SetOrigin     bool `protobuf:"varint,11,opt,name=set_origin,json=setOrigin,proto3" json:"set_origin,omitempty"`
+	Head          string `protobuf:"bytes,10,opt,name=head,proto3" json:"head,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -292,13 +289,6 @@ func (x *Checkout) GetHead() string {
 		return x.Head
 	}
 	return ""
-}
-
-func (x *Checkout) GetSetOrigin() bool {
-	if x != nil {
-		return x.SetOrigin
-	}
-	return false
 }
 
 type SetupReply struct {
@@ -2917,7 +2907,7 @@ const file_git_proto_rawDesc = "" +
 	"GitFailure\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"G\n" +
 	"\fSetupRequest\x127\n" +
-	"\tcheckouts\x18\x01 \x03(\v2\x19.aether.guest.v1.CheckoutR\tcheckouts\"\x8c\x02\n" +
+	"\tcheckouts\x18\x01 \x03(\v2\x19.aether.guest.v1.CheckoutR\tcheckouts\"\xed\x01\n" +
 	"\bCheckout\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x1c\n" +
 	"\tworkspace\x18\x02 \x01(\tR\tworkspace\x12\x16\n" +
@@ -2930,9 +2920,7 @@ const file_git_proto_rawDesc = "" +
 	"\x03gid\x18\b \x01(\rR\x03gid\x12\x14\n" +
 	"\x05spare\x18\t \x01(\bR\x05spare\x12\x12\n" +
 	"\x04head\x18\n" +
-	" \x01(\tR\x04head\x12\x1d\n" +
-	"\n" +
-	"set_origin\x18\v \x01(\bR\tsetOrigin\"\f\n" +
+	" \x01(\tR\x04head\"\f\n" +
 	"\n" +
 	"SetupReply\"\x8e\x01\n" +
 	"\bWatchAck\x12\x10\n" +

@@ -1030,30 +1030,40 @@ To revoke the connection:
 A carried session is one your Assistant may act on for you. When its sandbox
 starts confined, it holds no GitHub login:
 
-- Its home is an overlay over your member home, as at Isolated: changes it
-  makes to home files are not kept in your home. The agent's own login files
-  are written through, so a token refresh is kept.
+- Its home is an overlay over your member home: changes it makes to home
+  files are not kept in your home. Only the agent's own login files are
+  written through, so a token refresh is kept; nothing else, such as omp's
+  plugins or another agent's login, is shared with your home. Its `/tmp` is
+  its own.
 - It never sees `~/.config/gh/hosts.yml`, `~/.git-credentials`,
-  `~/.config/git/credentials`, `~/.netrc`, the Copilot CLI's
+  `~/.config/git/credentials`, `~/.netrc`, `~/_netrc`, the Copilot CLI's
   `~/.copilot/config.json` unless Copilot is its agent, the sockets of git's
-  credential cache, SSH keys and sockets in `~/.ssh`, or a git configuration
-  file that names its own credential helper, holds a URL with a password, or
-  holds a secret. A Docker session reads a placeholder there; a session VM
-  finds nothing.
+  credential cache, `~/.ssh` and everything in it, or a git configuration
+  file that names its own credential helper, sets an HTTP extra header,
+  holds a URL with a password, or holds a secret. Files an earlier start of
+  the session left in its overlay are read the same way. A Docker session
+  reads a placeholder at each of those paths, and a later unconfined start
+  shows your files again; a session VM finds nothing there.
 - `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`,
-  `GH_HOST`, `GH_CONFIG_DIR`, `XDG_CONFIG_HOME`, `GIT_CONFIG_GLOBAL`,
-  `GIT_ASKPASS`, `SSH_ASKPASS` and `SSH_AUTH_SOCK` are empty, as is any workspace variable or
-  secret whose value is a GitHub, GitLab or Bitbucket token. The session's
-  timeline names the ones it emptied.
+  `GH_HOST`, `GH_CONFIG_DIR`, `XDG_CONFIG_HOME`, `GIT_ASKPASS` and
+  `SSH_ASKPASS` are empty, as is any workspace variable or secret whose
+  value is a GitHub, GitLab or Bitbucket token. The session's timeline names
+  the ones it emptied. `GIT_CONFIG_GLOBAL` names `~/.gitconfig`, which holds
+  your git identity and signing settings, and `SSH_AUTH_SOCK` is
+  Cloudfield's commit signing agent, which holds only the key
+  `cloudfield github connect` registers on GitHub as a signing key.
 - git uses no credential helper, and each checkout's `origin` is
   `http://git.cloudfield.internal/<workspace>.git`.
 - Its tool cache is a pool of its own, shared only by your other confined
   sessions in the same workspace.
 
-When one of those paths is a symlink, lies under a symlink, or has a second
-hard link in your home, or a git configuration file includes one outside
-your home or more than 32 in all, the session starts unconfined instead,
-with the reason `home_links`.
+The session starts unconfined instead, with the reason `home_links`, when
+one of those paths is a symlink, lies under a symlink, or has a second hard
+link in your home, or a git configuration file includes one outside your
+home, more than 32 in all, or one larger than 4 MiB. It starts unconfined
+with the reason `checkout_credential` when a checkout it keeps holds a
+credential in its own `.git/config`, or is on a session VM disk that last
+ran unconfined.
 
 ## Workspace secrets
 
