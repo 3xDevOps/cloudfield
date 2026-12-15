@@ -65,3 +65,9 @@ export const setupApi = {
 export function levelName(form: SetupForm, level: string | undefined): string {
   return form.questions.find((q) => q.kind === 'level')?.options.find((o) => o.id === level)?.label ?? level ?? ''
 }
+
+/** One line on what a saved setup holds: its level and the chips it asks first about. */
+export function savedLine(form: SetupForm, record: Pick<SetupRecord, 'level' | 'chips'>): string {
+  const chips = form.questions.find((q) => q.kind === 'ask_first')?.options.filter((o) => record.chips.includes(o.id)).map((o) => o.label) ?? []
+  return `${levelName(form, record.level)}.${chips.length > 0 ? ` Ask me first about ${chips.join(', ')}.` : ''}`
+}

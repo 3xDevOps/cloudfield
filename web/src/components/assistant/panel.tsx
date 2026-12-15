@@ -23,6 +23,7 @@ import { StateLine } from '@/components/ui/status-dot'
 import type { Tone } from '@/components/ui/status-dot'
 import { api } from '@/lib/api'
 import { transcriptFacts } from '@/lib/assistant-actions'
+import { carryAnswersFeature } from '@/lib/assistant-setup'
 import type { AssistantActionRecord, AssistantConfirmation, AssistantState } from '@/lib/assistant-types'
 import { minReadableWidth, uncoveredWidth, useIsMobile } from '@/lib/breakpoints'
 import { useDrag } from '@/lib/hooks'
@@ -153,6 +154,8 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
   const hasRows = useMemo(() => (session ? assistantRows(session).length > 0 : false), [session]) || waitingPrompts
   const waiting = confirmations.length > 0 || (session?.pending.length ?? 0) > 0
   const setupClaims = useSetupClaims(waiting)
+  // With carried answers on, the setup takes the approval question's place.
+  const unasked = useStore((s) => s.assistantStatus?.approval_chosen === false && !s.info?.features?.includes(carryAnswersFeature))
 
   if (!status) {
     return error ? (
@@ -214,7 +217,7 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
         <p role="status" className="p-4 text-ui-sm text-muted">Connecting…</p>
       ) : setupClaims ? null : hasRows ? (
         <Transcript session={session} />
-      ) : waiting || status.approval_chosen === false ? (
+      ) : waiting || unasked ? (
         <div className="flex-1" />
       ) : (
         <>
@@ -232,7 +235,7 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
       <ApprovalChoice />
       <SetupSlot hold={waiting} />
       <AutoApproveConfirm />
-      {status.approval_chosen !== false && !setupClaims && <AutoApproveSuggestion busy={running || confirmations.length > 0 || (session?.pending.length ?? 0) > 0} hasRows={hasRows} />}
+      {!unasked && !setupClaims && <AutoApproveSuggestion busy={running || confirmations.length > 0 || (session?.pending.length ?? 0) > 0} hasRows={hasRows} />}
       {!failed && (
         <AssistantComposer
           textarea={textarea}

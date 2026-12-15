@@ -1,10 +1,10 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AppShell } from '@/components/shell/app-shell'
 import type * as apiModule from '@/lib/api'
 import { api } from '@/lib/api'
 import type * as setupModule from '@/lib/assistant-setup'
-import { setupApi, type SetupForm } from '@/lib/assistant-setup'
+import { setupApi, type SetupAnswers, type SetupForm, type SetupOutcome, type SetupRecord } from '@/lib/assistant-setup'
 import type { AssistantStatus } from '@/lib/assistant-types'
 import { useStore } from '@/store'
 import { useSetupStore } from '@/store/assistant-setup'
@@ -70,6 +70,39 @@ function form(over: Partial<SetupForm> = {}): SetupForm {
 }
 
 const record = { version: 1, form_version: 1, path: 'new' as const, outcome: 'shown' as const, level: 'carry', chips: [], offers: 1, via: 'dashboard', shown_at: '2026-12-15T10:00:00Z', changed_at: '2026-12-15T10:00:00Z' }
+
+/**
+ * A server that keeps the record and the level as assistant.setup.save does: the offer follows the record, and a save on
+ * an older record or level version is a conflict. `elsewhere` answers from another device.
+ */
+function fakeServer(existing = false) {
+  const s: { record?: SetupRecord; level: string; levelVersion: number } = { level: '', levelVersion: 0 }
+  const offer = (): SetupForm['offer'] => !s.record ? (existing ? 'card' : 'form')
+    : (s.record.outcome === 'shown' || s.record.outcome === 'defaults') && s.record.offers < 2 ? 'form' : 'none'
+  const current = () => form({ offer: offer(), record: s.record, level_version: s.levelVersion,
+    prefill: { level: s.level || (existing ? 'keep_moving' : 'carry'), chips: s.record?.chips ?? [] } })
+  const write = (outcome: SetupOutcome, answers?: SetupAnswers, level?: string) => {
+    if (level !== undefined) {
+      s.level = level
+      s.levelVersion++
+    }
+    const prev = s.record
+    s.record = { ...record, path: existing ? 'existing' : 'new', version: (prev?.version ?? 0) + 1, outcome, level: s.level,
+      chips: answers?.chips ?? prev?.chips ?? [], offers: (prev?.offers ?? 0) + (outcome === 'shown' ? 1 : 0), changed_at: '2026-12-15T11:00:00Z' }
+    return s.record
+  }
+  vi.mocked(setupApi.get).mockImplementation(async () => current())
+  vi.mocked(setupApi.save).mockImplementation(async (f, outcome, answers) => {
+    if ((f.record?.version ?? 0) !== (s.record?.version ?? 0) || f.level_version !== s.levelVersion) {
+      return { state: 'conflict', record: s.record ?? record, form: current() }
+    }
+    const level = outcome === 'answered' ? answers?.level : outcome === 'shown' && !s.record && !s.level ? 'carry' : undefined
+    return { state: 'saved', record: write(outcome, answers, level) }
+  })
+  return { server: s, elsewhere: (level: string, chips: string[]) => write('answered', { level, chips }, level) }
+}
+
+const sentBases = () => vi.mocked(setupApi.save).mock.calls.map((c) => [c[1], c[0].record?.version ?? 0, c[0].level_version])
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', SizedObserver)
@@ -161,6 +194,36 @@ describe('the setup questions', () => {
     expect(within(aside).queryByRole('region', { name: 'How I work' })).toBeNull()
   })
 
+  it('step aside for a prompt the person sends, which goes to the conversation', async () => {
+    const aside = await openPanel()
+    await within(aside).findByRole('region', { name: 'How I work' })
+    await userEvent.type(within(aside).getByRole('textbox', { name: 'Message the assistant' }), 'What is running?{Enter}')
+    await waitFor(() => expect(within(aside).queryByRole('region', { name: 'How I work' })).toBeNull())
+    expect(outcomes()).toEqual(['shown'])
+  })
+
+  it('stay closed after Use defaults for now when a card comes and goes in the same visit', async () => {
+    const aside = await openPanel()
+    await waitFor(() => expect(outcomes()).toEqual(['shown']))
+    vi.mocked(setupApi.get).mockResolvedValue(form({ record: { ...record, outcome: 'defaults' } }))
+    await userEvent.click(within(aside).getByRole('button', { name: 'Use defaults for now' }))
+    await waitFor(() => expect(within(aside).queryByRole('region', { name: 'How I work' })).toBeNull())
+    const card = { id: 'c1', method: 'run.kill', summary: 'Stop session run-8x2', params: { run_id: 'run-8x2' },
+      created_at: '2026-10-14T10:00:00Z', expires_at: '2099-10-14T10:10:00Z' }
+    act(() => useStore.getState().setAssistantStatus(status({ confirmations: [card] })))
+    expect(await within(aside).findByText('Stop session run-8x2')).toBeDefined()
+    act(() => useStore.getState().setAssistantStatus(status()))
+    await waitFor(() => expect(within(aside).queryByText('Stop session run-8x2')).toBeNull())
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(within(aside).queryByRole('region', { name: 'How I work' })).toBeNull()
+  })
+
+  it('leave the empty conversation and its suggestions once closed, though the approval question was never answered', async () => {
+    vi.mocked(setupApi.get).mockResolvedValue(form({ offer: 'none', record: { ...record, outcome: 'answered', offers: 2 } }))
+    const aside = await openPanel()
+    expect(await within(aside).findByRole('region', { name: 'Suggestions' })).toBeDefined()
+  })
+
   it('name the effect on the button and in the example lines as the answers change', async () => {
     const aside = await openPanel()
     const region = await within(aside).findByRole('region', { name: 'How I work' })
@@ -200,9 +263,11 @@ describe('the setup questions', () => {
     const aside = await openPanel()
     await waitFor(() => expect(outcomes()).toEqual(['shown']))
     vi.mocked(setupApi.save).mockResolvedValue({ state: 'conflict', record: { ...record, version: 2, outcome: 'answered', level: 'answer_routine', chips: ['migrations'] },
-      form: form({ record: { ...record, version: 2, outcome: 'answered', level: 'answer_routine', chips: ['migrations'] }, prefill: { level: 'answer_routine', chips: ['migrations'] } }) })
+      form: form({ offer: 'none', record: { ...record, version: 2, outcome: 'answered', level: 'answer_routine', chips: ['migrations'] }, prefill: { level: 'answer_routine', chips: ['migrations'] } }) })
     await userEvent.click(within(aside).getByRole('button', { name: 'Carry my work' }))
     expect(await within(aside).findByText(/Saved on your other device at .*: Answer the routine\. Ask me first about Database migrations\./)).toBeDefined()
+    expect(within(aside).getByRole('region', { name: 'How I work' })).toBeDefined()
+    expect((within(aside).getByRole('checkbox', { name: 'Database migrations' }) as HTMLButtonElement).getAttribute('aria-checked')).toBe('true')
   })
 
   it('show the server’s error when a save fails, with nothing changed', async () => {
@@ -221,6 +286,112 @@ describe('the setup questions', () => {
     await userEvent.click(within(card).getByRole('button', { name: 'Keep current settings' }))
     await waitFor(() => expect(outcomes()).toEqual(['card_shown', 'kept']))
     expect(await within(aside).findByText(/Kept your current settings/)).toBeDefined()
+  })
+})
+
+describe('the setup questions against a server that keeps state', () => {
+  it('keep the second visit’s form after its show is recorded, and save on the versions it committed', async () => {
+    const { server } = fakeServer()
+    server.record = { ...record, version: 2, outcome: 'defaults', offers: 1 }
+    server.level = 'carry'
+    server.levelVersion = 1
+    const aside = await openPanel()
+    const region = await within(aside).findByRole('region', { name: 'How I work' })
+    await waitFor(() => expect(outcomes()).toEqual(['shown']))
+    expect(await setupApi.get()).toHaveProperty('offer', 'none')
+    expect(within(region).getByText('You took the defaults last time. Want to choose?')).toBeDefined()
+    await userEvent.click(within(region).getByRole('radio', { name: /Ask me everything/ }))
+    await userEvent.click(within(region).getByRole('button', { name: 'Ask me about everything' }))
+    expect(await within(aside).findByText('Saved: Ask me everything.')).toBeDefined()
+    expect(sentBases()).toEqual([['shown', 2, 1], ['answered', 3, 1]])
+  })
+
+  it('keep the card after recording it, and keep the settings on the version it committed', async () => {
+    fakeServer(true)
+    const aside = await openPanel()
+    const card = await within(aside).findByRole('group', { name: 'How I work' })
+    await waitFor(() => expect(outcomes()).toEqual(['card_shown']))
+    await userEvent.click(within(card).getByRole('button', { name: 'Keep current settings' }))
+    expect(await within(aside).findByText(/Kept your current settings/)).toBeDefined()
+    expect(sentBases()).toEqual([['card_shown', 0, 0], ['kept', 1, 0]])
+  })
+
+  it('stay open with the other device’s answers on a conflict, and save them again on the newer versions', async () => {
+    const { elsewhere } = fakeServer()
+    const aside = await openPanel()
+    const region = await within(aside).findByRole('region', { name: 'How I work' })
+    await waitFor(() => expect(outcomes()).toEqual(['shown']))
+    elsewhere('answer_routine', ['migrations'])
+    await userEvent.click(within(region).getByRole('button', { name: 'Carry my work' }))
+    expect(await within(aside).findByText(/Saved on your other device at .*: Answer the routine\. Ask me first about Database migrations\./)).toBeDefined()
+    expect(within(aside).getByRole('region', { name: 'How I work' })).toBeDefined()
+    expect(within(aside).getByRole('checkbox', { name: 'Database migrations' }).getAttribute('aria-checked')).toBe('true')
+    await userEvent.click(within(aside).getByRole('button', { name: 'Answer the routine for me' }))
+    expect(await within(aside).findByText('Saved: Answer the routine. Ask me first about Database migrations.')).toBeDefined()
+    expect(sentBases().at(-1)).toEqual(['answered', 2, 2])
+  })
+
+  it('end the visit with the answers saved on another device when the window comes back', async () => {
+    const { elsewhere } = fakeServer()
+    const aside = await openPanel()
+    await within(aside).findByRole('region', { name: 'How I work' })
+    await waitFor(() => expect(outcomes()).toEqual(['shown']))
+    await waitFor(() => expect(setupApi.get).toHaveBeenCalledTimes(2))
+    elsewhere('ask_everything', [])
+    act(() => window.dispatchEvent(new Event('focus')))
+    expect(await within(aside).findByText(/Saved on your other device at .*: Ask me everything\./)).toBeDefined()
+    expect(within(aside).queryByRole('region', { name: 'How I work' })).toBeNull()
+    expect(outcomes()).toEqual(['shown'])
+  })
+
+  it('give a way back when the first show is refused, and claim no default', async () => {
+    fakeServer()
+    vi.mocked(setupApi.save).mockRejectedValue(new Error('assistant.setup.save: changing what the Assistant may do without asking needs the Cloudfield app or CLI on a signed-in device'))
+    const aside = await openPanel()
+    expect((await within(aside).findByRole('alert')).textContent).toContain('needs the Cloudfield app or CLI on a signed-in device')
+    expect(within(aside).queryByRole('region', { name: 'How I work' })).toBeNull()
+    expect(within(aside).queryByText(/Until you choose, I work as/)).toBeNull()
+    await userEvent.click(within(aside).getByRole('button', { name: 'Back to the conversation' }))
+    expect(await within(aside).findByRole('region', { name: 'Suggestions' })).toBeDefined()
+    expect(outcomes()).toEqual(['shown'])
+  })
+
+  it('wait for the next opening when the option comes on while the panel is open', async () => {
+    fakeServer()
+    useStore.setState({ info: serverInfo })
+    const aside = await openPanel()
+    expect(await within(aside).findByRole('group', { name: 'How should your assistant act?' })).toBeDefined()
+    act(() => useStore.setState({ info: { ...serverInfo, features: [...(serverInfo.features ?? []), 'assistant-carry-answers'] } }))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(within(aside).queryByRole('region', { name: 'How I work' })).toBeNull()
+    expect(setupApi.get).not.toHaveBeenCalled()
+    expect(outcomes()).toEqual([])
+  })
+
+  it('wait for the next opening when a card that was waiting is decided', async () => {
+    fakeServer()
+    const card = { id: 'c1', method: 'run.kill', summary: 'Stop session run-8x2', params: { run_id: 'run-8x2' },
+      created_at: '2026-10-14T10:00:00Z', expires_at: '2099-10-14T10:10:00Z' }
+    useStore.setState({ assistantStatus: status({ confirmations: [card] }) })
+    vi.mocked(api.assistantStatus).mockResolvedValue(status({ confirmations: [card] }))
+    const aside = await openPanel()
+    expect(await within(aside).findByText('Stop session run-8x2')).toBeDefined()
+    vi.mocked(api.assistantStatus).mockResolvedValue(status())
+    act(() => useStore.getState().setAssistantStatus(status()))
+    await waitFor(() => expect(within(aside).queryByText('Stop session run-8x2')).toBeNull())
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(within(aside).queryByRole('region', { name: 'How I work' })).toBeNull()
+    expect(outcomes()).toEqual([])
+  })
+
+  it('show a failed read with Try again, and the form once it loads', async () => {
+    fakeServer()
+    vi.mocked(setupApi.get).mockRejectedValueOnce(new Error('assistant.setup.get: read caps: database is locked'))
+    const aside = await openPanel()
+    const alert = await within(aside).findByRole('alert')
+    expect(alert.textContent).toContain('The setup questions did not load · read caps: database is locked')
+    await userEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
+    expect(await within(aside).findByRole('region', { name: 'How I work' })).toBeDefined()
   })
 })
 

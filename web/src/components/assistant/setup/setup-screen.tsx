@@ -2,23 +2,26 @@ import { useState } from 'react'
 import { exampleLines, primaryLabel } from '@/components/assistant/setup/examples'
 import { SetupQuestions } from '@/components/assistant/setup/questions'
 import { Button } from '@/components/ui/button'
-import { levelName, setupApi, type SetupAnswers, type SetupForm, type SetupRecord } from '@/lib/assistant-setup'
+import { levelName, savedLine, setupApi, type SetupAnswers, type SetupForm } from '@/lib/assistant-setup'
 import { clockTime, errorSentence } from '@/lib/format'
 import { useStore } from '@/store'
 import { showSetupForm } from '@/store/assistant-setup'
 
-/** One line on what a saved setup holds: its level and the chips it asks first about. */
-export function savedLine(form: SetupForm, record: Pick<SetupRecord, 'level' | 'chips'>): string {
-  const chips = form.questions.find((q) => q.kind === 'ask_first')?.options.filter((o) => record.chips.includes(o.id)).map((o) => o.label) ?? []
-  return `${levelName(form, record.level)}.${chips.length > 0 ? ` Ask me first about ${chips.join(', ')}.` : ''}`
-}
-
 /**
- * The setup questions as the server wrote them. `onDone` hears a save that stored the answers, and Use defaults for now.
- * A conflict or a changed form shows the server's newer form in place; an error shows the server's own sentence.
+ * The setup questions as the server wrote them. The answers stay bound to the form they started from, so a newer read
+ * elsewhere never re-bases them: their save is a conflict that shows what was saved instead. `onDone` hears a save that
+ * stored the answers, and Use defaults for now. A conflict or a changed form shows the server's newer form in place;
+ * an error shows the server's own sentence.
  */
-export function SetupScreen({ form, onDone, onBack }: { form: SetupForm; onDone: (notice: string) => void; onBack?: () => void }) {
-  const [answers, setAnswers] = useState<SetupAnswers>(form.prefill)
+export function SetupScreen({ form: opened, onDone, onBack, onForm = showSetupForm }: {
+  form: SetupForm
+  onDone: (notice: string) => void
+  onBack?: () => void
+  /** Takes the server's newer form after a conflict or a changed form. */
+  onForm?: (form: SetupForm) => void
+}) {
+  const [form, setForm] = useState(opened)
+  const [answers, setAnswers] = useState<SetupAnswers>(opened.prefill)
   const [busy, setBusy] = useState<'save' | 'defaults' | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [conflict, setConflict] = useState<string | null>(null)
@@ -39,8 +42,9 @@ export function SetupScreen({ form, onDone, onBack }: { form: SetupForm; onDone:
         return
       }
       if (res.form) {
-        showSetupForm(res.form)
-        setAnswers(res.form.prefill)
+        setForm(res.form)
+        if (res.state === 'conflict') setAnswers(res.form.prefill)
+        onForm(res.form)
       }
       if (res.state === 'conflict') {
         setConflict(`Saved on your other device at ${clockTime(res.record.changed_at)}: ${res.form ? savedLine(res.form, res.record) : ''}`)

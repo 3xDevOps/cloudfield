@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type * as levelModule from '@/lib/assistant-level'
 import { levelApi, type LevelGetResult } from '@/lib/assistant-level'
@@ -7,6 +7,7 @@ import { setupApi, type SetupForm } from '@/lib/assistant-setup'
 import { HowIWorkSection } from '@/routes/settings/how-i-work'
 import { useStore } from '@/store'
 import { alice, serverInfo } from '@/test/fixtures'
+import { atViewport } from '@/test/viewport'
 
 vi.mock('@/lib/assistant-setup', async (importOriginal) => {
   const actual = await importOriginal<typeof setupModule>()
@@ -46,7 +47,7 @@ const form: SetupForm = {
 }
 
 function show(features: string[]) {
-  useStore.setState({ ...useStore.getInitialState(), info: { ...serverInfo, features }, members: { [alice.id]: alice } }, true)
+  useStore.setState({ ...useStore.getInitialState(), identityKey: 'alice', info: { ...serverInfo, features }, members: { [alice.id]: alice } }, true)
   render(<HowIWorkSection />)
 }
 
@@ -98,6 +99,115 @@ describe('How I work', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Ask me about everything' }))
     await waitFor(() => expect(setupApi.save).toHaveBeenCalledWith(expect.objectContaining({ digest: 'd1' }), 'answered', { level: 'ask_everything', chips: [] }))
     expect(await screen.findByText('Saved: Ask me everything.')).toBeDefined()
+  })
+
+  it('saves against the newer form after the team’s cap changed, keeping the answers', async () => {
+    vi.mocked(setupApi.get).mockResolvedValue(form)
+    vi.mocked(setupApi.save).mockResolvedValueOnce({ state: 'form_changed', record: form.record!, form: { ...form, digest: 'd2' } })
+    vi.mocked(setupApi.save).mockResolvedValueOnce({ state: 'saved', record: { ...form.record!, version: 3, outcome: 'answered', level: 'ask_everything' } })
+    show(['assistant-carry-answers'])
+    await userEvent.click(await screen.findByRole('button', { name: 'Review all answers' }))
+    await userEvent.click(screen.getByRole('radio', { name: /Ask me everything/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Ask me about everything' }))
+    expect(await screen.findByText(/What your team allows here changed/)).toBeDefined()
+    await userEvent.click(screen.getByRole('button', { name: 'Ask me about everything' }))
+    await waitFor(() => expect(setupApi.save).toHaveBeenLastCalledWith(expect.objectContaining({ digest: 'd2' }), 'answered', { level: 'ask_everything', chips: [] }))
+  })
+
+  it('keeps an open answer form on the versions it opened with when a newer read arrives', async () => {
+    vi.mocked(setupApi.get).mockResolvedValue(form)
+    vi.mocked(setupApi.save).mockResolvedValue({ state: 'saved', record: { ...form.record!, version: 3, outcome: 'answered', level: 'ask_everything' } })
+    show(['assistant-carry-answers'])
+    await userEvent.click(await screen.findByRole('button', { name: 'Review all answers' }))
+    await userEvent.click(screen.getByRole('radio', { name: /Ask me everything/ }))
+    vi.mocked(setupApi.get).mockResolvedValue({ ...form, level_version: 2, record: { ...form.record!, version: 3 } })
+    act(() => window.dispatchEvent(new Event('focus')))
+    await waitFor(() => expect(setupApi.get).toHaveBeenCalledTimes(2))
+    await userEvent.click(screen.getByRole('button', { name: 'Ask me about everything' }))
+    await waitFor(() => expect(setupApi.save).toHaveBeenCalled())
+    const sent = vi.mocked(setupApi.save).mock.calls[0][0]
+    expect([sent.level_version, sent.record?.version]).toEqual([1, 2])
+  })
+
+  it('changes the level on the version the editor opened on', async () => {
+    vi.mocked(setupApi.get).mockResolvedValue(form)
+    vi.mocked(levelApi.set).mockResolvedValue({ level: { ...level.level!, level: 'ask_everything', version: 4 } })
+    show(['assistant-carry-answers'])
+    await userEvent.click(await screen.findByRole('button', { name: 'Change' }))
+    vi.mocked(levelApi.get).mockResolvedValue({ ...level, level: { ...level.level!, version: 4 } })
+    act(() => window.dispatchEvent(new Event('focus')))
+    await waitFor(() => expect(levelApi.get).toHaveBeenCalledTimes(2))
+    await userEvent.click(screen.getByRole('radio', { name: 'Ask me everything' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(levelApi.set).toHaveBeenCalledWith('ask_everything', 3)
+  })
+
+  it('never chooses or saves a level the team caps in every workspace, also after a cap changes', async () => {
+    vi.mocked(setupApi.get).mockResolvedValue(form)
+    const capped = (max: string) => level.workspaces.map((w) => ({ ...w, max }))
+    vi.mocked(levelApi.get).mockResolvedValue({ ...level, level: null, workspaces: capped('answer_routine') })
+    show(['assistant-carry-answers'])
+    await userEvent.click(await screen.findByRole('button', { name: 'Change' }))
+    expect(screen.getByRole('radio', { name: 'Answer the routine' }).getAttribute('aria-checked')).toBe('true')
+    cleanup()
+    vi.mocked(levelApi.get).mockResolvedValue({ ...level, level: { ...level.level!, level: 'ask_everything' } })
+    show(['assistant-carry-answers'])
+    await userEvent.click(await screen.findByRole('button', { name: 'Change' }))
+    await userEvent.click(screen.getByRole('radio', { name: /^Carry it end to end/ }))
+    vi.mocked(levelApi.get).mockResolvedValue({ ...level, level: { ...level.level!, level: 'ask_everything' }, workspaces: capped('answer_routine') })
+    act(() => window.dispatchEvent(new Event('focus')))
+    await waitFor(() => expect((screen.getByRole('radio', { name: /^Carry it end to end/ }) as HTMLButtonElement).disabled).toBe(true))
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('reads the level again after the answers are saved, and the answers after the level is', async () => {
+    vi.mocked(setupApi.get).mockResolvedValue(form)
+    vi.mocked(setupApi.save).mockResolvedValue({ state: 'saved', record: { ...form.record!, version: 3, outcome: 'answered', level: 'ask_everything' } })
+    vi.mocked(levelApi.set).mockResolvedValue({ level: { ...level.level!, level: 'ask_everything', version: 4 } })
+    show(['assistant-carry-answers'])
+    await userEvent.click(await screen.findByRole('button', { name: 'Review all answers' }))
+    vi.mocked(levelApi.get).mockResolvedValue({ ...level, level: { ...level.level!, level: 'ask_everything', version: 4 } })
+    await userEvent.click(screen.getByRole('radio', { name: /Ask me everything/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Ask me about everything' }))
+    const row = await screen.findByText('Saved: Ask me everything.')
+    expect(row).toBeDefined()
+    await waitFor(() => expect(levelApi.get).toHaveBeenCalledTimes(2))
+    expect(await screen.findAllByText('Ask me everything')).not.toHaveLength(0)
+    await userEvent.click(screen.getByRole('button', { name: 'Change' }))
+    await userEvent.click(screen.getByRole('radio', { name: 'Answer the routine' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(setupApi.get).toHaveBeenCalledTimes(3))
+  })
+
+  it('drops another member’s open answers when the signed-in member changes', async () => {
+    vi.mocked(setupApi.get).mockResolvedValue(form)
+    show(['assistant-carry-answers'])
+    await userEvent.click(await screen.findByRole('button', { name: 'Review all answers' }))
+    await userEvent.click(screen.getByRole('radio', { name: /Ask me everything/ }))
+    act(() => useStore.setState({ identityKey: 'bob' }))
+    expect(await screen.findByRole('button', { name: 'Review all answers' })).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Ask me about everything' })).toBeNull()
+    expect(setupApi.save).not.toHaveBeenCalled()
+  })
+
+  it('says when the Assistant is off and lists what it asks first about', async () => {
+    vi.mocked(setupApi.get).mockResolvedValue({ ...form, assistant_off: true,
+      questions: [...form.questions, { id: 'q3', kind: 'ask_first', text: 'Anything I should always ask you about first?', typed: true,
+        options: [{ id: 'ci', label: 'CI changes' }] }],
+      prefill: { level: 'carry', chips: ['ci'], typed: 'billing' } })
+    show(['assistant-carry-answers'])
+    expect(await screen.findByText('The Assistant is off. What you save here applies once you turn it on.')).toBeDefined()
+    expect(screen.getByText('CI changes, “billing”')).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Change what I ask first' })).toBeDefined()
+  })
+
+  it('changes the level in a bottom sheet with Save pinned on a phone', async () => {
+    atViewport(390)
+    vi.mocked(setupApi.get).mockResolvedValue(form)
+    show(['assistant-carry-answers'])
+    await userEvent.click(await screen.findByRole('button', { name: 'Change' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Level' })
+    expect(within(sheet).getByRole('button', { name: 'Save' }).parentElement?.className).toContain('sticky')
   })
 
   it('shows the server’s refusal as it is', async () => {

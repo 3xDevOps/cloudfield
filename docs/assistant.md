@@ -248,14 +248,18 @@ On a server with the option `assistant-carry-answers` on
 ([install.md](install.md#server-options)), the panel shows **How I work** in
 place of that question, the first time you open it after sign-in: how much the
 Assistant does without asking, and what it always asks you first. Closing it or
-**Use defaults for now** keeps **Carry it end to end**; it shows once more on
-your next visit. A member who used the Assistant before gets a card instead,
-**Review how I work** or **Keep current settings**, and nothing changes until
-they save. Only you save these answers, from the Cloudfield app or the
-`cloudfield` CLI on a signed-in device. **Settings > Assistant > How I work**
-shows your level, each workspace where a cap, a Pause or a revoked grant
-changes it, and every change with its words; **Change** sets the level, and
-**Review all answers** opens the setup questions again.
+**Use defaults for now** keeps **Carry it end to end**, or the most your team
+allows where it caps that everywhere; it shows once more on your next visit. An
+open with a card waiting, or from a notification, leaves it for the next. A
+member who used the Assistant before gets a card instead, **Review how I work**
+or **Keep current settings**, and nothing changes until they save. Only you save
+these answers, in the Cloudfield app on a signed-in device.
+
+**Settings > Assistant > How I work** shows your level, each workspace where a
+cap, a Pause or a revoked grant changes it, what the Assistant asks you first
+about, and every change with its words. **Change** sets the level, and
+**Review all answers** opens the setup questions again. With the Assistant off,
+what you save there applies once you turn it on.
 
 ### Same account as your sessions
 

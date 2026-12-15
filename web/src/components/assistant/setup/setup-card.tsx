@@ -1,12 +1,18 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
-import { setupApi, type SetupForm } from '@/lib/assistant-setup'
-import { errorSentence } from '@/lib/format'
+import { savedLine, setupApi, type SetupForm } from '@/lib/assistant-setup'
+import { clockTime, errorSentence } from '@/lib/format'
 import { useStore } from '@/store'
 
 /** The card a member who used the Assistant before gets once in place of the setup questions: nothing changes until they save. */
-export function SetupCard({ form, onReview, onDone }: { form: SetupForm; onReview: () => void; onDone: (notice: string) => void }) {
+export function SetupCard({ form, onReview, onDone, onForm }: {
+  form: SetupForm
+  onReview: () => void
+  onDone: (notice: string) => void
+  /** Opens the form with the server's newer one, and the line saying why, when the card's save no longer fits it. */
+  onForm: (form: SetupForm, notice: string) => void
+}) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const keep = () => {
@@ -15,7 +21,12 @@ export function SetupCard({ form, onReview, onDone }: { form: SetupForm; onRevie
     setError(null)
     setupApi.save(form, 'kept').then((res) => {
       if (useStore.getState().identityKey !== identity) return
-      onDone(res.state === 'saved' ? 'Kept your current settings. Change them in Settings → Assistant → How I work.' : 'Your setup changed on another device.')
+      if (res.state === 'saved') onDone('Kept your current settings. Change them in Settings → Assistant → How I work.')
+      else if (res.form) {
+        onForm(res.form, res.state === 'conflict'
+          ? `Saved on your other device at ${clockTime(res.record.changed_at)}: ${savedLine(res.form, res.record)}`
+          : 'What your team allows here changed since this opened. Check the answers and save again.')
+      }
     }, (err: unknown) => {
       if (useStore.getState().identityKey === identity) setError(`Not saved · ${errorSentence(err)}. Nothing changed.`)
     }).finally(() => setBusy(false))
