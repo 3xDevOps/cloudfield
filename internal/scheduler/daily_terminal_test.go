@@ -3,10 +3,12 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -46,6 +48,38 @@ func TestTerminalOfActsOnlyOnItsContainer(t *testing.T) {
 	}
 	if err = e.sched.StopTerminalOf(t.Context(), e.member.ID, now.Generation); err != nil {
 		t.Fatalf("stop of the current container = %v", err)
+	}
+}
+
+// TestDailyStopRejectsANewTerminalTab: a stop for the environment as it
+// was before a tab was opened, or reopened under the same name, refuses
+// and leaves the tab open.
+func TestDailyStopRejectsANewTerminalTab(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	if _, err := e.sched.EnsureTerminal(t.Context(), e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	tab := ptyhost.TerminalSession(e.member.ID, "logs")
+	for _, reopen := range []bool{false, true} {
+		if reopen {
+			if err := e.pty.StopSession(t.Context(), tab); err != nil {
+				t.Fatal(err)
+			}
+		}
+		card, err := e.sched.TerminalStatus(t.Context(), e.member.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = e.sched.EnsureTerminalTab(t.Context(), e.member.ID, "logs", 80, 24); err != nil {
+			t.Fatal(err)
+		}
+		if err = e.sched.StopTerminalOf(t.Context(), e.member.ID, card.Generation); !errors.Is(err, ErrEnvironmentChanged) {
+			t.Errorf("stop for the tabs before the tab opened (reopened %v) = %v, want ErrEnvironmentChanged", reopen, err)
+		}
+		if !slices.Contains(e.pty.ActiveSessions(terminalPrefix(e.member.ID)), tab) {
+			t.Fatalf("tab after the refused stop (reopened %v) is closed, want it open", reopen)
+		}
 	}
 }
 

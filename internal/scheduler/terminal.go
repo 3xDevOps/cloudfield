@@ -977,6 +977,7 @@ func (s *Scheduler) EnsureTerminalTab(ctx context.Context, member domain.MemberI
 		_ = att.Close()
 		return fmt.Errorf("scheduler: start terminal tab %q: %w", tab, err)
 	}
+	s.changeEnvironment(member)
 	return nil
 }
 

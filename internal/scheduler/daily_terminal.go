@@ -11,7 +11,8 @@ import (
 )
 
 // ErrEnvironmentChanged refuses a stop or reset meant for one generation
-// of the environment once it was opened, stopped, saved or reset again.
+// of the environment once it was opened, stopped, saved or reset again,
+// or a terminal tab was opened in it.
 var ErrEnvironmentChanged = errors.New("scheduler: the environment changed")
 
 // terminalContainer is the container member's terminal runs or keeps: the

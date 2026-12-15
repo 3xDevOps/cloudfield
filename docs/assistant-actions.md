@@ -529,7 +529,8 @@ replaces, and whether the agent is installed. If one changed before you
 approve, nothing runs, for example
 `Not run: the drafted recipe changed after this card was made.`
 The environment version changes whenever the environment is opened,
-stopped, saved or reset, so a `stop` or `reset` card acts only on the
+stopped, saved or reset, or a terminal tab is opened or reopened in it, so
+a `stop` or `reset` card acts only on the
 environment as it showed it; a save still running when you approve a
 reset finishes first, and the reset then does not run. With your
 environment stopped and no saved image, the Assistant makes no `reset`
