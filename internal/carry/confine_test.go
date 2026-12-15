@@ -304,15 +304,15 @@ func TestUnmarkedRestartAfterConfinedIsUnconfined(t *testing.T) {
 	if err = f.conf.Record(ctx, run.ID, c); err != nil {
 		t.Fatal(err)
 	}
-	if got, ok, err := f.conf.Sandbox(ctx, run.ID); err != nil || ok {
-		t.Fatalf("sandbox after the unmarked start: %+v %v %v", got, ok, err)
+	if got, ok, serr := f.conf.Sandbox(ctx, run.ID); serr != nil || ok {
+		t.Fatalf("sandbox after the unmarked start: %+v %v %v", got, ok, serr)
 	}
-	if confined, err := f.svc.Confined(ctx, run.ID); err != nil || confined {
-		t.Fatalf("confined after the unmarked start: %v %v", confined, err)
+	if confined, cerr := f.svc.Confined(ctx, run.ID); cerr != nil || confined {
+		t.Fatalf("confined after the unmarked start: %v %v", confined, cerr)
 	}
 	child := &domain.Run{ID: "run-child", WorkspaceID: run.WorkspaceID, MemberID: f.other.ID, ParentRunID: run.ID}
-	if wanted, err := f.conf.Wanted(ctx, child); err != nil || wanted {
-		t.Fatalf("child after the unmarked start: wanted %v err %v", wanted, err)
+	if wanted, werr := f.conf.Wanted(ctx, child); werr != nil || wanted {
+		t.Fatalf("child after the unmarked start: wanted %v err %v", wanted, werr)
 	}
 	never := f.run(t, f.owner.ID)
 	if err = f.conf.Record(ctx, never.ID, carry.Confinement{Sandbox: "sbx-3"}); err != nil {
