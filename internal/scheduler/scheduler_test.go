@@ -1343,6 +1343,7 @@ func TestLegalTransitions(t *testing.T) {
 	allowed[[2]domain.RunStatus{domain.RunQueued, domain.RunProvisioning}] = true
 	allowed[[2]domain.RunStatus{domain.RunProvisioning, domain.RunRunning}] = true
 	allowed[[2]domain.RunStatus{domain.RunProvisioning, domain.RunFailed}] = true
+	// holdLaunch: a launch held to a carried start waits for its owner.
 	allowed[[2]domain.RunStatus{domain.RunProvisioning, domain.RunNeedsAttention}] = true
 	allowed[[2]domain.RunStatus{domain.RunRunning, domain.RunRunning}] = true
 	allowed[[2]domain.RunStatus{domain.RunRunning, domain.RunNeedsAttention}] = true
