@@ -190,6 +190,9 @@ type Op struct {
 	// connector does.
 	Scope Scope
 	Tier  Tier
+	// Switch is the server switch the Assistant offers the op under; empty
+	// means it is always offered.
+	Switch string
 	// Methods are every RPC method the op may call; a call to another fails.
 	Methods []string
 	// Access marks an op the assistant offers only while the server's
@@ -204,7 +207,10 @@ type Op struct {
 	enums    map[string][]any
 	defaults map[Surface]map[string]fieldDefault
 	hidden   map[Surface][]string
-	add      func(srv *mcp.Server, t *mcp.Tool, c calls, o Op)
+	// closed drops additionalProperties from the input's object
+	// properties too, for an op whose handler checks them itself.
+	closed bool
+	add    func(srv *mcp.Server, t *mcp.Tool, c calls, o Op)
 }
 
 // fieldDefault is an optional input's value on one surface when the
@@ -317,6 +323,17 @@ func (o Op) waiting() Op {
 	return o
 }
 
+func (o Op) closedObjects() Op {
+	o.closed = true
+	return o
+}
+
+// memorySwitched offers o only while -assistant-memory is on.
+func (o Op) memorySwitched() Op {
+	o.Switch = SwitchMemory
+	return o
+}
+
 func (o Op) offer(t Tier) Op {
 	o.Tier = t
 	return o
@@ -399,6 +416,11 @@ func (o Op) shape(s Surface, schema *jsonschema.Schema) {
 	// The handler refuses unknown arguments itself, which keeps the schema
 	// ChatGPT budgets for smaller.
 	schema.AdditionalProperties = nil
+	if o.closed {
+		for _, prop := range schema.Properties {
+			prop.AdditionalProperties = nil
+		}
+	}
 }
 
 // description is what s shows the model: the assistant's names the tier.
@@ -438,6 +460,8 @@ var Ops = slices.Concat(
 	screensOps,
 	pullRequestOps,
 	captureOps,
+	presentOps,
+	myMemoryOps,
 )
 
 // RegisterConnector adds to srv the ops a ChatGPT or Claude connector
@@ -447,10 +471,15 @@ func RegisterConnector(srv *mcp.Server, call Call, granted func(Scope) bool, lon
 	register(srv, Connector, call, long, false, func(o Op) bool { return o.Scope != "" && granted(o.Scope) })
 }
 
-// RegisterAssistant adds to srv every op the assistant offers; those
-// behind the assistant-access option only with access.
-func RegisterAssistant(srv *mcp.Server, call Call, access bool) {
-	register(srv, Assistant, call, nil, access, func(o Op) bool { return o.Tier != TierNone && (access || !o.Access) })
+// SwitchMemory is -assistant-memory.
+const SwitchMemory = "memory"
+
+// RegisterAssistant adds to srv every op the assistant offers whose switch
+// is on; those behind the assistant-access option only with access.
+func RegisterAssistant(srv *mcp.Server, call Call, access bool, on func(name string) bool) {
+	register(srv, Assistant, call, nil, access, func(o Op) bool {
+		return o.Tier != TierNone && (access || !o.Access) && (o.Switch == "" || on(o.Switch))
+	})
 }
 
 func register(srv *mcp.Server, s Surface, call Call, long *LongCalls, access bool, offered func(Op) bool) {

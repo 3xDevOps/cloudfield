@@ -37,7 +37,8 @@ func autoApprovable(c protocol.AssistantConfirmation) bool {
 func settingsOf(st store.AssistantSettings) protocol.AssistantSettings {
 	suggest := !st.AutoApprove && !st.NoSuggest && st.Approvals >= suggestAfter && st.RuleStreak < suggestAfter && !time.Now().Before(st.SnoozedUntil)
 	return protocol.AssistantSettings{AutoApprove: st.AutoApprove, SuggestAutoApprove: suggest, SuggestionOff: st.NoSuggest, ShareView: st.ShareView,
-		PreferencesEnabled: st.PreferencesEnabled, ApprovalChosen: st.ApprovalChosen, Model: st.Model, ModelAgent: st.ModelAgent, UseAssistant: !st.Off}
+		PreferencesEnabled: st.PreferencesEnabled, ApprovalChosen: st.ApprovalChosen, Model: st.Model, ModelAgent: st.ModelAgent, UseAssistant: !st.Off,
+		MemoryHistory: st.MemoryHistory}
 }
 
 // approver passes a confirmed call at once when the member's grant covers
@@ -67,14 +68,25 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 		turn := origin.ForGrant(entry != "")
 		d, derr := s.authority(ctx, grant.Call{Origin: turn, Member: m.id, Method: c.Method,
 			Params: c.Params, Confirmed: true, OtherMember: c.OtherMember})
+		d = s.privateReadGate(ctx, m, &c, d)
 		if derr != nil {
 			slog.Warn("assistant: no grant decision, so no grant passes the call", "member", m.id, "method", c.Method, "error", derr)
+		}
+		// The narrowing gate runs after the grant decision and before any
+		// gate that passes a call; a refusal stays a refusal.
+		var asked *narrowed
+		if d.Kind != grant.Refuse && c.PrivateRead == "" {
+			asked = s.narrowing(ctx, m, &c)
+		}
+		if asked != nil {
+			c.Rule = nil
+			c.AskedBy = &asked.AssistantAskedBy
 		}
 		// In a conversation that read outside text, that text may drive the
 		// call, so neither a grant, a rule nor auto-approval passes it.
 		marked := d.Kind != grant.Refuse && s.outsideRead(ctx, m)
 		switch {
-		case marked:
+		case asked != nil, marked:
 		case d.Kind == grant.Pass:
 			passed, err = s.approveByGrant(ctx, conv, m, c, turn, d, entry)
 		case d.Kind == grant.Rules:
@@ -92,6 +104,11 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 		var generation int64
 		if err == nil {
 			answer, generation, err = s.raise(ctx, m, &c, origin, origin.parks() || d.Kind == grant.Park)
+		}
+		if err == nil {
+			if cerr := s.countNarrowed(context.WithoutCancel(ctx), m, asked); cerr != nil {
+				slog.Warn("assistant: count a rule's match", "member", m.id, "rule", asked.RuleID, "error", cerr)
+			}
 		}
 		if err == nil && entry != "" {
 			// A card its turn's entry does not list cannot be found from it,

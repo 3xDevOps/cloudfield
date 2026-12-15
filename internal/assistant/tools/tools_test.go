@@ -724,3 +724,22 @@ func TestAccountOfQuotesNamesThatAreNotPlain(t *testing.T) {
 		}
 	}
 }
+
+// The member's memory page methods are the dashboard's only: the
+// Assistant reaches its memory through its own tools.
+func TestMemoryMethodsNotOnToolSocket(t *testing.T) {
+	sock, fc := start(t, nil)
+	for _, method := range []string{
+		protocol.MethodAssistantMemoryList, protocol.MethodAssistantMemoryRead, protocol.MethodAssistantMemoryHistory,
+		protocol.MethodAssistantMemoryEdit, protocol.MethodAssistantMemoryForget, protocol.MethodAssistantMemoryShare,
+		protocol.MethodAssistantMemoryQuarantineKeep, protocol.MethodAssistantMemoryQuarantineDrop,
+		protocol.MethodAssistantMemorySearch, protocol.MethodAssistantMemoryUndo, protocol.MethodAssistantMemoryReview,
+	} {
+		if err := coordtransport.Call(t.Context(), sock, method, map[string]any{"id": "mem-1"}, nil); rpcCode(t, err) != protocol.CodeMethodNotFound {
+			t.Errorf("%s on the tool socket: %v", method, err)
+		}
+	}
+	if got := fc.called(); len(got) != 0 {
+		t.Fatalf("caller reached: %v", got)
+	}
+}

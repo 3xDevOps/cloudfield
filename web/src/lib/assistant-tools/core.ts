@@ -67,6 +67,8 @@ export const core: Record<string, ToolRow> = {
     },
   },
   aether_forget: { methods: 'assistant.forget', phrase: { verb: ['Forget', 'Forgotten', 'Forgetting'], object: () => 'a preference' }, target: () => null },
+  aether_my_memory_write: { methods: 'assistant.my_memory.write' },
+  aether_my_memory_retire: { methods: 'assistant.my_memory.retire' },
   aether_memory_add: {
     methods: 'memory.add',
     phrase: { verb: ['Add', 'Added', 'Adding'], object: (a) => (text(a.input.kind) ? `a ${text(a.input.kind)} note` : 'a note') },

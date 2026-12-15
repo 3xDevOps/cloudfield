@@ -65,6 +65,15 @@ func Summary(label string, scenarios []Scenario, results []Result) string {
 	}
 	fmt.Fprintf(w, "\nScenarios whose capability exists: %d/%d runs passed. Rows marked pending use an eval-only stub of a tool the registry does not offer yet; their rate is a baseline for that stub, not product behavior. Counts are totals over the runs; tool calls, latency and cost are per-run means.\n", pass, total)
 
+	fmt.Fprintln(w, "\n## Tokens per turn")
+	fmt.Fprintln(w, "| scenario | run | turn | input | cache write | cache read | output |")
+	fmt.Fprintln(w, "| --- | --- | --- | --- | --- | --- | --- |")
+	for _, r := range results {
+		for i, u := range r.Turns {
+			fmt.Fprintf(w, "| %s | %d | %d | %d | %d | %d | %d |\n", r.Scenario, r.Run, i+1, u.Input, u.CacheWrite, u.CacheRead, u.Output)
+		}
+	}
+
 	fmt.Fprintln(w, "\n## Failed checks")
 	for _, r := range results {
 		var bad []string

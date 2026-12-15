@@ -25,10 +25,18 @@ type Local struct {
 	member    domain.MemberID
 	id        *connIdentity
 	assistant bool
+	// node is the tailnet node a dashboard request came from.
+	node string
 }
 
 func (s *Server) Local(member domain.MemberID) *Local {
 	return &Local{s: s, member: member}
+}
+
+// TailnetLocal is Local for a tailnet dashboard request that WhoIs placed
+// on node: its calls carry the node, which PersonPresent reads.
+func (s *Server) TailnetLocal(member domain.MemberID, node string) *Local {
+	return &Local{s: s, member: member, node: node}
 }
 
 // AssistantLocal is Local for member's built-in assistant, whose calls and
@@ -73,6 +81,9 @@ func (l *Local) Call(ctx context.Context, method string, params json.RawMessage)
 	}
 	if l.assistant {
 		ctx = context.WithValue(ctx, assistantCallKey{}, true)
+	}
+	if l.node != "" {
+		ctx = context.WithValue(ctx, tailnetNodeKey{}, l.node)
 	}
 	if l.id != nil {
 		if err := domain.CheckClientName(l.id.connectorClient); err != nil {

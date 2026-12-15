@@ -185,7 +185,9 @@ func (s *Service) advance(ctx context.Context, m *member, want string) error {
 			return wantErr
 		}
 		next := rows[0]
-		if next.Generation != conv.Generation {
+		// A newer entry means a reset came after conv was read; send checks
+		// the generation again under m.op.
+		if next.Generation < conv.Generation {
 			if _, err = s.cfg.Store.MoveAssistantQueueEntry(ctx, m.id, next.ID, []string{protocol.AssistantQueueQueued},
 				store.AssistantQueueMove{State: protocol.AssistantQueueRemoved, Error: errQueueReset.Error()}); err != nil {
 				return errors.Join(wantErr, fmt.Errorf("assistant: remove queued prompt %s: %w", next.ID, err))
@@ -321,7 +323,7 @@ func (s *Service) onState(m *member, sess func() *acphost.Session) func(acphost.
 // sends the next.
 func (s *Service) turnIdle(m *member, sess *acphost.Session, st acphost.TurnState) {
 	m.mu.Lock()
-	id, sent, after := m.running, m.sentOn != nil && sess != nil && m.sentOn.acp == sess, m.sentAfter
+	id, sent, after, origin := m.running, m.sentOn != nil && sess != nil && m.sentOn.acp == sess, m.sentAfter, m.origin
 	m.mu.Unlock()
 	if id != "" && sent && st.Turn > after {
 		state, move := protocol.AssistantQueueDone, store.AssistantQueueMove{Sent: true}
@@ -338,7 +340,16 @@ func (s *Service) turnIdle(m *member, sess *acphost.Session, st acphost.TurnStat
 		}
 		var err error
 		if move.MessageID, move.Reply, err = s.turnReply(m.id); err != nil {
-			why := "read the turn's reply: " + err.Error()
+			err = fmt.Errorf("read the turn's reply: %w", err)
+		} else if origin.Door == protocol.AssistantDoorConnector {
+			// Withheld as the turn ends, so nothing changed since relaxes
+			// what a later poll of the turn shows.
+			if move.Reply, err = s.ConnectorReply(s.ctx, m.id, move.Reply); err != nil {
+				err = fmt.Errorf("withhold the reply from its connector: %w", err)
+			}
+		}
+		if err != nil {
+			why := err.Error()
 			if move.Error != "" {
 				why = move.Error + "; " + why
 			}

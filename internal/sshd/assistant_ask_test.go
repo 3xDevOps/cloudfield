@@ -208,3 +208,31 @@ func TestAssistantAskWaitsThenPolls(t *testing.T) {
 		t.Fatalf("two modes = %v, want invalid params", perr)
 	}
 }
+
+// hiddenCardAssistant answers GrantCard with card.
+type hiddenCardAssistant struct {
+	AssistantService
+	card assistant.ConnectorCard
+}
+
+func (a hiddenCardAssistant) GrantCard(context.Context, domain.MemberID, string, string) (assistant.ConnectorCard, error) {
+	return a.card, nil
+}
+
+// A connector that tries to decline a card of a conversation that read the
+// member's memory is told that, in the reply's words.
+func TestConnectorDeclineOfMemoryCardSaysWhy(t *testing.T) {
+	id := connIdentity{connector: "con-1", connectorClient: "ChatGPT"}
+	p := protocol.AssistantAskParams{CardID: "card-1", Decision: protocol.AssistantAskDecline, Card: "Message run-1"}
+	for name, c := range map[string]assistant.Card{
+		"memory read":  {AssistantConfirmation: protocol.AssistantConfirmation{ID: "card-1", ConnectorHidden: true}},
+		"private read": {AssistantConfirmation: protocol.AssistantConfirmation{ID: "card-1", PrivateRead: "read a private note"}},
+	} {
+		svc := hiddenCardAssistant{card: assistant.ConnectorCard{Card: c, AetherOnly: true}}
+		_, perr := (&Server{}).askDecide(t.Context(), svc, "member-a", id, p)
+		want := "card card-1 is decided only in Cloudfield: " + assistant.MemoryReadReply
+		if perr == nil || perr.Code != protocol.CodeDenied || perr.Message != want {
+			t.Fatalf("%s: decline = %v; want %q", name, perr, want)
+		}
+	}
+}
