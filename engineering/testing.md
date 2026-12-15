@@ -235,6 +235,17 @@ The merge queue and `main` run the Docker suites on amd64, and a push to
 
 CI sets `GOFLAGS=-v`, so each test's duration is in the job log.
 
+### Wake evals
+
+The evals in `internal/wake/eval_integration_test.go` run real wake turns with
+the scripted assistant as the agent, in Docker. They build with the
+`wakeeval` tag beside `integration`, so `make test-integration` leaves them
+out:
+
+```sh
+go test -count=1 -tags 'integration wakeeval' -run TestWakeEval ./internal/wake/
+```
+
 ### Several processes for one package
 
 A test binary runs its tests one after another unless they call
