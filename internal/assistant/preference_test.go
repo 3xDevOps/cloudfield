@@ -46,6 +46,9 @@ type prefFixture struct {
 	open bool
 	// marked marks the conversation as one that read outside text.
 	marked atomic.Bool
+	// approved, when set, runs once a card's call was approved, before the
+	// call runs.
+	approved func()
 }
 
 func newPrefFixture(t *testing.T) *prefFixture {
@@ -83,7 +86,19 @@ func newPrefFixture(t *testing.T) *prefFixture {
 		defer f.mu.Unlock()
 		return f.msg, f.open
 	}
-	srv := &tools.Server{Caller: caller, Confirm: f.svc.approver(f.m), Member: string(alice.ID), Marked: func(context.Context) bool { return f.marked.Load() }}
+	approve := f.svc.approver(f.m)
+	confirm := func(ctx context.Context, c protocol.AssistantConfirmation) error {
+		err := approve(ctx, c)
+		f.mu.Lock()
+		approved := f.approved
+		f.mu.Unlock()
+		if err == nil && approved != nil {
+			approved()
+		}
+		return err
+	}
+	srv := &tools.Server{Caller: grantGate{Caller: caller, s: f.svc, m: f.m}, Confirm: confirm, Member: string(alice.ID),
+		Marked: func(context.Context) bool { return f.marked.Load() }}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ctx, ln) }()
@@ -886,23 +901,7 @@ func TestMarkedRememberRefusesASecretBeforeItsCard(t *testing.T) {
 	f := newPrefFixture(t)
 	f.marked.Store(true)
 	f.say(1, "remember to always use token="+genericSecret+" for the API")
-	done := f.rememberAsync(protocol.AssistantRememberParams{Text: "always use token=" + genericSecret + " for the API"})
-	var err error
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
-		if cards, _ := f.db.AssistantCards(t.Context(), f.m.id); len(cards) > 0 {
-			_ = f.svc.Confirm(t.Context(), f.m.id, cards[0].ID, false)
-			t.Fatalf("a card shows the preference: %s", cards[0].Card)
-		}
-		select {
-		case err = <-done:
-		default:
-			if time.Now().After(deadline) {
-				t.Fatal("remember neither returned nor showed a card")
-			}
-			continue
-		}
-		break
-	}
+	err := f.refusedBeforeCard(protocol.AssistantRememberParams{Text: "always use token=" + genericSecret + " for the API"})
 	if errCode(err) != protocol.CodeDenied || strings.Contains(err.Error(), genericSecret) {
 		t.Fatalf("remember a secret = %v; want denied without the value", err)
 	}

@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -41,10 +40,6 @@ type preferenceCaller struct {
 	m *member
 	// prompt is the member's message of the turn running now.
 	prompt func() (acphost.UserMessage, bool)
-
-	mu    sync.Mutex
-	turn  int64
-	saves int
 }
 
 func (s *Service) preferenceCaller(m *member, next tools.Caller) *preferenceCaller {
@@ -224,20 +219,10 @@ func (c *preferenceCaller) remember(ctx context.Context, raw json.RawMessage) (a
 	if err != nil {
 		return nil, err
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.turn != msg.Turn {
-		c.turn, c.saves = msg.Turn, 0
-	}
-	if c.saves >= maxSavesPerTurn {
-		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
-			"one message saves at most %d preferences; ask the member which to keep", maxSavesPerTurn)}
-	}
 	res, err := c.save(ctx, p.Text, ws, p.Replaces, msg.MessageID)
 	if err != nil {
 		return nil, err
 	}
-	c.saves++
 	summary := fmt.Sprintf("Saved your preference: %q", res.Preference.Text)
 	if res.Previous != nil {
 		summary = fmt.Sprintf("Updated your preference: %q, was %q", res.Preference.Text, res.Previous.Text)
@@ -289,6 +274,15 @@ func (c *preferenceCaller) check(ctx context.Context, raw json.RawMessage) (any,
 	if p.Text, err = preference.Clean(p.Text); err != nil {
 		return nil, err
 	}
+	if p.Replaces != "" {
+		if _, err = c.s.cfg.Preferences.Get(ctx, c.m.id, p.Replaces); err != nil {
+			var pe *protocol.Error
+			if errors.As(err, &pe) && pe.Code == protocol.CodeNotFound {
+				return nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "replaces names none of the member's preferences; read them with aether_my_preferences"}
+			}
+			return nil, err
+		}
+	}
 	return protocol.AssistantRememberCard{AssistantRememberParams: p, WorkspaceID: ws, MessageID: msg.MessageID}, nil
 }
 
@@ -318,7 +312,24 @@ func (c *preferenceCaller) resolve(p *protocol.AssistantRememberParams) (acphost
 	return msg, ws, nil
 }
 
+// save saves text for message messageID, at most maxSavesPerTurn times a
+// message, whether each save was approved on a card or not. The caller
+// holds m.settings, so saves are counted one at a time.
 func (c *preferenceCaller) save(ctx context.Context, text, ws, replaces, messageID string) (protocol.PreferenceResult, error) {
+	mine, err := c.s.cfg.Preferences.List(ctx, c.m.id, protocol.PreferenceListParams{IncludeDisabled: true})
+	if err != nil {
+		return protocol.PreferenceResult{}, err
+	}
+	saved := 0
+	for _, p := range mine.Preferences {
+		if p.Source == protocol.PreferenceSourceAssistant && p.SourceRef == messageID {
+			saved++
+		}
+	}
+	if saved >= maxSavesPerTurn {
+		return protocol.PreferenceResult{}, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
+			"one message saves at most %d preferences; ask the member which to keep", maxSavesPerTurn)}
+	}
 	if replaces != "" {
 		return c.s.cfg.Preferences.Update(ctx, c.m.id, protocol.PreferenceUpdateParams{
 			ID: replaces, Text: &text, WorkspaceID: ws, ClearWorkspace: ws == "",
