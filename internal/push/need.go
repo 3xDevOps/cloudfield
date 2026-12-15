@@ -64,6 +64,8 @@ type need struct {
 	// request the request a request need waits on.
 	question string
 	request  *domain.RunInputRequest
+	// due is the earliest the need is announced, zero for at once.
+	due time.Time
 }
 
 // loopingDefaults is how many of a run's questions may take their default

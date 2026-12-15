@@ -62,6 +62,11 @@ func (s *Service) carrySeen(ctx context.Context, run domain.RunID, inputs []doma
 
 func isCarry(in domain.RunInputRequest) bool { return in.SessionID == domain.CarrySessionID }
 
+// startAskSettle is how long after a session's status became a refused
+// start it can only make carried that status waits for the request to
+// start it, before it is pushed itself.
+const startAskSettle = time.Minute
+
 // startRepush is how long after a device first took a request to start a
 // session it is pushed once more while it still waits.
 const startRepush = 30 * time.Minute

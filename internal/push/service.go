@@ -483,10 +483,11 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 	}
 }
 
-// pick is the first of needs whose push does not wait on its hold, and how
-// long until the soonest hold of those before it ends: a need that is
-// held is passed over, so each need is pushed on its own. A need announced,
-// or one its member's dashboard still holds back, is not held.
+// pick is the first of needs whose push does not wait on its hold or its
+// due time, and how long until the soonest of those waits before it ends:
+// a need that waits is passed over, so each need is pushed on its own. A
+// need announced, or one its member's dashboard still holds back, does
+// not wait on its hold.
 func (s *Service) pick(ctx context.Context, run *domain.Run, needs []*need, announced, pushNow map[string]bool) (*need, time.Duration) {
 	var holding time.Duration
 	for _, n := range needs {
@@ -494,7 +495,16 @@ func (s *Service) pick(ctx context.Context, run *domain.Run, needs []*need, anno
 		if !announced[n.key] && !n.since.IsZero() && n.since.Before(s.startedAt()) && !s.owed(ctx, run, n) {
 			announced[n.key] = true
 		}
-		if announced[n.key] || s.freeAt(n.member).After(s.now()) {
+		if announced[n.key] {
+			return n, holding
+		}
+		if wait := n.due.Sub(s.now()); wait > 0 {
+			if holding == 0 || wait < holding {
+				holding = wait
+			}
+			continue
+		}
+		if s.freeAt(n.member).After(s.now()) {
 			return n, holding
 		}
 		wait := s.holdFor(ctx, run, n, pushNow)
@@ -740,7 +750,8 @@ func (s *Service) readInputs(ctx context.Context, id domain.RunID) (*domain.Run,
 		}
 	}
 	// A session refused a start it can only make carried is announced by
-	// the request to start it, while one waits.
+	// the request to start it, which is raised after the refusal is
+	// written: its status waits startAskSettle for that request.
 	if len(needs) == 1 && strings.HasPrefix(needs[0].key, "status:") && domain.CarriedRefusal(run.Reason) {
 		waits, werr := s.startWaits(ctx, inputs)
 		if werr != nil {
@@ -748,6 +759,8 @@ func (s *Service) readInputs(ctx context.Context, id domain.RunID) (*domain.Run,
 		}
 		if waits {
 			needs = nil
+		} else if run.StatusChangedAt != nil {
+			needs[0].due = run.StatusChangedAt.Add(startAskSettle)
 		}
 	}
 	// A question follows the agent's own requests and the run's status,

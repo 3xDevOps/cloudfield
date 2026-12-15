@@ -255,3 +255,39 @@ func TestAHeldLaunchIsPushedOnlyAsItsStartRequest(t *testing.T) {
 		domain.SandboxNotStartedReasonPrefix+domain.CarriedOnlyReasonPrefix+" It cannot right now: a repository uses Git LFS.")
 	phone.expectNone(t, testQuiet)
 }
+
+const carriedOnlyLFS = domain.CarriedOnlyReasonPrefix + " It cannot right now: a repository uses Git LFS."
+
+// A launch held for its owner whose request to start it comes after its
+// status is pushed once, as that request.
+func TestAHeldLaunchWhoseRequestFollowsIsPushedOnlyAsItsStartRequest(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	run := h.run(h.ada, "Fix the login form", domain.LaunchACP)
+	h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, domain.SandboxNotStartedReasonPrefix+carriedOnlyLFS)
+	phone.expectNone(t, 2*time.Second)
+	id, title := h.heldStart(run)
+	phone.startPushed(t, id, title)
+	phone.expectNone(t, testQuiet)
+}
+
+// A launch held for its owner with no request to start it is pushed as
+// its status once startAskSettle passed, once.
+func TestAHeldLaunchWithNoStartRequestIsPushedAsItsStatus(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	run := h.run(h.ada, "Fix the login form", domain.LaunchACP)
+	h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, domain.SandboxNotStartedReasonPrefix+carriedOnlyLFS)
+	phone.expectNone(t, testQuiet)
+	h.clock.advance(startAskSettle - time.Second)
+	h.svc.Recheck(run.ID)
+	phone.expectNone(t, testQuiet)
+
+	h.clock.advance(time.Second)
+	h.svc.Recheck(run.ID)
+	phone.expect(t, notification{Title: "Fix the login form", Body: "Sandbox did not start: " + carriedOnlyLFS, Run: string(run.ID)})
+	h.svc.Recheck(run.ID)
+	phone.expectNone(t, testQuiet)
+}
