@@ -120,7 +120,9 @@ func TestPresentRuleThreePerMessage(t *testing.T) {
 func TestRememberCannotReplaceRule(t *testing.T) {
 	f := newStoreMemFixture(t)
 	c := f.svc.preferenceCaller(f.a.m, nil)
-	c.prompt = func() (acphost.UserMessage, bool) { return acphost.UserMessage{Turn: 1, MessageID: "msg-1", Text: ruleMessage}, true }
+	c.prompt = func() (acphost.UserMessage, bool) {
+		return acphost.UserMessage{Turn: 1, MessageID: "msg-1", Text: ruleMessage}, true
+	}
 	for name, p := range map[string]protocol.AssistantRememberParams{
 		"replaces":      {Text: "ask me before you merge anything into main", Replaces: "pref-1"},
 		"lower context": {Text: "ask me before you merge anything into main"},
