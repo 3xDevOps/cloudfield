@@ -1,9 +1,11 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/push"
 )
 
@@ -21,7 +23,13 @@ func init() {
 		if !ok {
 			return nil, errors.New("push: the store does not keep push subscriptions")
 		}
+		holds, ok := d.Store.(carry.HoldStore)
+		if !ok {
+			return nil, errors.New("push: the store does not keep held pushes")
+		}
+		holder := &carry.Holder{Store: holds}
 		cfg := push.Config{
+			Holds:     carryHolds{holder},
 			Store:     st,
 			Bus:       d.Bus,
 			Runs:      d.Runs,
@@ -35,6 +43,9 @@ func init() {
 		}
 		svc, err := push.New(cfg)
 		if err != nil {
+			return nil, err
+		}
+		if err = releaseHoldsAtStart(context.Background(), holder, svc); err != nil {
 			return nil, err
 		}
 		if d.Assistant != nil {

@@ -117,6 +117,21 @@ type AttentionItem struct {
 	Request     *AttentionRequest  `json:"request,omitempty"`
 	Message     *AttentionMessage  `json:"message,omitempty"`
 	Question    *AttentionQuestion `json:"question,omitempty"`
+	Hold        *AttentionHold     `json:"hold,omitempty"`
+}
+
+// AttentionHold is the push of the caller's own item while it waits on
+// what their Assistant may answer, and after. State is holding or
+// released. Until, while holding, is the latest the push goes, in RFC
+// 3339. Waited is the seconds from when the need arose to its release,
+// Why the release in server words, and Error the error a wake ended
+// with, as it was after credential redaction.
+type AttentionHold struct {
+	State  string `json:"state"`
+	Until  string `json:"until,omitempty"`
+	Waited int    `json:"waited,omitempty"`
+	Why    string `json:"why,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
 
 // AttentionQuestion is an ask item's question, answered with
