@@ -408,3 +408,16 @@ them.
 
 No further paper review is planned; each requirement is checked by its named
 test in the build.
+
+## 11. Requirements before any session is marked
+
+Added with the build of C1b. Each is checked by its named test or proof step,
+and `assistant-carry-answers` is not switched on while one is open.
+
+| Requirement | Part | Named test or proof step |
+|---|---|---|
+| A carried session's home view is an allow-list: it holds only the paths the session needs to run, and every other path of the member's home is absent from it | C-01b, in C1b's first part | `TestCarriedHomeViewIsAnAllowList` walks every top-level entry of a seeded home and asserts each is either on the list or absent; `TestCarriedHomeAllowListNamesEveryAgentPath` asserts each supported agent starts with the list alone |
+| A carried session cannot connect to a socket another session of the same member holds open in the home | C-01b, in C1b's first part | `TestCarriedSessionCannotReachAnotherSessionsSocket` listens on a socket in an ordinary session's home view and asserts the connect from a carried session fails; the same connect is a step of the C-15 proof on a private instance |
+| A carried session whose start is refused keeps the question its agent had asked | C-15 | Proof step: a carried session asks, sleeps, its wake is refused, the cause is fixed, it is resumed, and the question is back on Needs you with its first waiting time |
+| A start that cannot be carried waits for the tree owner, who answers in one tap | C-01e, in C1b's first part | `TestUnconfinedStartWaitsForTheOwner` walks both answers and no answer and asserts a push and a Needs you item for each waiting outcome |
+| What a carried session may write where another session or member reads it (reports, the text of a task it gives a subsession) is decided before the mark exists | C-08 | `TestCarriedSessionWritesReachOnlyItsTreeAndOwner` |
