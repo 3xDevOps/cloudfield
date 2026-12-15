@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/cgi"
 	"os"
@@ -153,6 +154,16 @@ func (f *Forge) serveGit(w http.ResponseWriter, r *http.Request, fullName string
 		w.Header().Set("WWW-Authenticate", `Basic realm="GitHub"`)
 		http.Error(w, "Invalid username or token.", http.StatusUnauthorized)
 		return
+	}
+	// net/http/cgi refuses a chunked body, which git sends for a request
+	// larger than http.postBuffer.
+	if r.ContentLength < 0 {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		r.Body, r.ContentLength, r.TransferEncoding = io.NopCloser(bytes.NewReader(body)), int64(len(body)), nil
 	}
 	(&cgi.Handler{Path: f.gitPath, Args: []string{"http-backend"}, Dir: f.root, Env: env}).ServeHTTP(w, r)
 }
