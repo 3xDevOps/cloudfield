@@ -55,22 +55,22 @@ func (c *fakeCarry) Sandbox(_ context.Context, run domain.RunID) (carry.Confinem
 	return carry.Confinement{Confined: true, Sandbox: "sbx-1"}, true, nil
 }
 
-func (c *fakeCarry) allow(ref, old, new string) {
+func (c *fakeCarry) allow(repository, ref, old, new string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.allowed[ref+" "+old+" "+new] = true
+	c.allowed[repository+" "+ref+" "+old+" "+new] = true
 }
 
-func (c *fakeCarry) ForcePushAllowed(_ context.Context, _ domain.RunID, _ domain.WorkspaceID, ref, old, new string) (bool, error) {
+func (c *fakeCarry) ForcePushAllowed(_ context.Context, _ domain.RunID, _ domain.WorkspaceID, repository, ref, old, new string) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.allowed[ref+" "+old+" "+new], nil
+	return c.allowed[repository+" "+ref+" "+old+" "+new], nil
 }
 
-func (c *fakeCarry) ForcePushed(_ context.Context, _ domain.RunID, _ domain.WorkspaceID, ref, old, new string) error {
+func (c *fakeCarry) ForcePushed(_ context.Context, _ domain.RunID, _ domain.WorkspaceID, repository, ref, old, new string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	key := ref + " " + old + " " + new
+	key := repository + " " + ref + " " + old + " " + new
 	if !c.allowed[key] {
 		return fmt.Errorf("no allowed force push %s", key)
 	}

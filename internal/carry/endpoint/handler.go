@@ -27,8 +27,8 @@ import (
 // Carry is what the endpoint asks of the carry service.
 type Carry interface {
 	Sandbox(ctx context.Context, run domain.RunID) (carry.Confinement, bool, error)
-	ForcePushAllowed(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref, old, new string) (bool, error)
-	ForcePushed(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref, old, new string) error
+	ForcePushAllowed(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, repository, ref, old, new string) (bool, error)
+	ForcePushed(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, repository, ref, old, new string) error
 	Accepted(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref string) error
 	Raise(ctx context.Context, r carry.Request) (string, error)
 	RequestLogin(ctx context.Context, run domain.Run, cause error) (string, error)

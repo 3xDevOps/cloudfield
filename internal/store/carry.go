@@ -45,8 +45,8 @@ type CarryStore interface {
 	SetCarryRequestHead(ctx context.Context, id, head string) error
 	DecideCarryRequest(ctx context.Context, id, state string, by domain.MemberID, device string, at time.Time) error
 	FinishCarryRequest(ctx context.Context, id, from, to, result string) error
-	AllowedCarryRewrite(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref, old, new string, notBefore time.Time) (string, error)
-	ConsumeCarryRewrite(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref, old, new string, notBefore time.Time) (string, error)
+	AllowedCarryRewrite(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, repository, ref, old, new string, notBefore time.Time) (string, error)
+	ConsumeCarryRewrite(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, repository, ref, old, new string, notBefore time.Time) (string, error)
 	StaleCarryForcePushes(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref string, at time.Time) ([]CarryRequest, error)
 	WithdrawCarryRequests(ctx context.Context, run domain.RunID, at time.Time) ([]CarryRequest, error)
 	// WithdrawCarryMerges withdraws run's waiting merge requests for pull
@@ -476,27 +476,27 @@ func (d *DB) carryRequestMissed(ctx context.Context, id string) error {
 
 const allowedCarryRewrite = `SELECT id FROM carry_requests
 	WHERE run_id = ? AND workspace_id = ? AND kind = 'force_push' AND state = 'allowed'
-		AND ref = ? AND old = ? AND new = ? AND decided_at >= ?
+		AND repository = ? AND ref = ? AND old = ? AND new = ? AND decided_at >= ?
 	ORDER BY decided_at DESC LIMIT 1`
 
 // AllowedCarryRewrite returns the id of an allowed force-push request of
-// run that names exactly ref, old and new and was allowed at or after
+// run that names exactly repository, ref, old and new and was allowed at or after
 // notBefore; "" when there is none.
-func (d *DB) AllowedCarryRewrite(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref, old, new string, notBefore time.Time) (string, error) {
-	return d.carryRewrite(ctx, "read allowed carry rewrite", allowedCarryRewrite, run, ws, ref, old, new, notBefore)
+func (d *DB) AllowedCarryRewrite(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, repository, ref, old, new string, notBefore time.Time) (string, error) {
+	return d.carryRewrite(ctx, "read allowed carry rewrite", allowedCarryRewrite, run, ws, repository, ref, old, new, notBefore)
 }
 
 // ConsumeCarryRewrite marks done the request AllowedCarryRewrite returns
 // and returns its id; "" when there is none.
-func (d *DB) ConsumeCarryRewrite(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref, old, new string, notBefore time.Time) (string, error) {
+func (d *DB) ConsumeCarryRewrite(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, repository, ref, old, new string, notBefore time.Time) (string, error) {
 	return d.carryRewrite(ctx, "consume carry rewrite",
 		`UPDATE carry_requests SET state = 'done', result = 'pushed' WHERE id = (`+allowedCarryRewrite+`) RETURNING id`,
-		run, ws, ref, old, new, notBefore)
+		run, ws, repository, ref, old, new, notBefore)
 }
 
-func (d *DB) carryRewrite(ctx context.Context, what, query string, run domain.RunID, ws domain.WorkspaceID, ref, old, new string, notBefore time.Time) (string, error) {
+func (d *DB) carryRewrite(ctx context.Context, what, query string, run domain.RunID, ws domain.WorkspaceID, repository, ref, old, new string, notBefore time.Time) (string, error) {
 	var id string
-	err := d.db.QueryRowContext(ctx, query, run, ws, ref, old, new, notBefore.UnixNano()).Scan(&id)
+	err := d.db.QueryRowContext(ctx, query, run, ws, repository, ref, old, new, notBefore.UnixNano()).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}

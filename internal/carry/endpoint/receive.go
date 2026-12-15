@@ -236,7 +236,7 @@ func (c *push1) descends(ctx context.Context, from string, cmd command) (*verdic
 		return nil, err
 	}
 	ref := "refs/heads/" + c.branch
-	allowed, err := c.h.cfg.Carry.ForcePushAllowed(ctx, c.run.ID, c.ws.ID, ref, from, cmd.New)
+	allowed, err := c.h.cfg.Carry.ForcePushAllowed(ctx, c.run.ID, c.ws.ID, c.repoName(), ref, from, cmd.New)
 	if err != nil {
 		return nil, err
 	}
@@ -362,7 +362,7 @@ func (c *push1) accepted(ctx context.Context, repository string, cmd command, li
 		return nil, nil, fmt.Errorf("record the forward: %w", err)
 	}
 	for _, old := range c.forced {
-		if err := h.cfg.Carry.ForcePushed(ctx, c.run.ID, c.ws.ID, "refs/heads/"+c.branch, old, cmd.New); err != nil {
+		if err := h.cfg.Carry.ForcePushed(ctx, c.run.ID, c.ws.ID, c.repoName(), "refs/heads/"+c.branch, old, cmd.New); err != nil {
 			lines = append(lines, "cloudfield: "+err.Error())
 		}
 	}
@@ -398,7 +398,7 @@ func (c *push1) namedAtLaunch() bool {
 func (c *push1) askRewrite(ctx context.Context, ref string, cmd command) *verdict {
 	line := msgRewrite(c.branch, c.memberName(ctx), cmd.Old, cmd.New)
 	n, _ := c.rewritten(ctx, cmd.Old, cmd.New)
-	r := carry.Request{RunID: c.run.ID, WorkspaceID: c.ws.ID, Kind: carry.RequestForcePush, Ref: ref, Old: cmd.Old, New: cmd.New, Base: c.base, Rewritten: n}
+	r := carry.Request{RunID: c.run.ID, WorkspaceID: c.ws.ID, Kind: carry.RequestForcePush, Repository: c.repoName(), Ref: ref, Old: cmd.Old, New: cmd.New, Base: c.base, Rewritten: n}
 	if _, err := c.h.cfg.Carry.Raise(ctx, r); err != nil {
 		return refuse(carry.RefuseRewrite, line, "cloudfield: raise the request: "+err.Error())
 	}

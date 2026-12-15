@@ -15,11 +15,11 @@ import (
 
 func TestRequestDecisions(t *testing.T) {
 	ctx := context.Background()
-	const ref = "refs/heads/fix-login-form"
+	const ref, repo = "refs/heads/fix-login-form", "acme/app"
 	raise := func(t *testing.T, f *fixture, r *domain.Run, kind carry.RequestKind) string {
 		t.Helper()
 		req := carry.Request{RunID: r.ID, WorkspaceID: f.ws.ID, Kind: kind, Ref: ref, Old: "o1", New: "n1",
-			PRNumber: 7, Base: "main", Repository: "acme/app", Head: "n1", Login: "ada-gh", MergeMethod: "squash", Rewritten: 2}
+			PRNumber: 7, Base: "main", Repository: repo, Head: "n1", Login: "ada-gh", MergeMethod: "squash", Rewritten: 2}
 		id, err := f.svc.Raise(ctx, req)
 		if err != nil {
 			t.Fatal(err)
@@ -40,7 +40,7 @@ func TestRequestDecisions(t *testing.T) {
 		if a != b || len(f.sessions.Pushes()) != 1 {
 			t.Fatalf("second raise made another request: %s %s pushes %v", a, b, f.sessions.Pushes())
 		}
-		if title := f.sessions.Shown()[a]; title != "Force-push fix-login-form to GitHub (2 commits rewritten)" {
+		if title := f.sessions.Shown()[a]; title != "Force-push fix-login-form to acme/app on GitHub (2 commits rewritten)" {
 			t.Fatalf("title %q", title)
 		}
 	})
@@ -69,24 +69,24 @@ func TestRequestDecisions(t *testing.T) {
 		if notes := f.sessions.Notes(); len(notes) != 1 || notes[0].Text != "Ada allowed the force push of fix-login-form (o1..n1)." {
 			t.Fatalf("notes %+v", notes)
 		}
-		if ok, _ := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, ref, "o1", "other"); ok {
+		if ok, _ := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, repo, ref, "o1", "other"); ok {
 			t.Fatal("a rewrite to another commit passed")
 		}
 		for range 2 {
-			if ok, err := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, ref, "o1", "n1"); err != nil || !ok {
+			if ok, err := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, repo, ref, "o1", "n1"); err != nil || !ok {
 				t.Fatalf("allowed rewrite before it was pushed: %v %v", ok, err)
 			}
 		}
-		if err := f.svc.ForcePushed(ctx, r.ID, f.ws.ID, ref, "o1", "n1"); err != nil {
+		if err := f.svc.ForcePushed(ctx, r.ID, f.ws.ID, repo, ref, "o1", "n1"); err != nil {
 			t.Fatal(err)
 		}
 		if stored, gerr := f.svc.Get(ctx, id); gerr != nil || stored.State != carry.RequestDone || stored.Result != "pushed" {
 			t.Fatalf("pushed request: %+v %v", stored, gerr)
 		}
-		if ok, _ := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, ref, "o1", "n1"); ok {
+		if ok, _ := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, repo, ref, "o1", "n1"); ok {
 			t.Fatal("one allowance passed after it was pushed")
 		}
-		if err := f.svc.ForcePushed(ctx, r.ID, f.ws.ID, ref, "o1", "n1"); err == nil {
+		if err := f.svc.ForcePushed(ctx, r.ID, f.ws.ID, repo, ref, "o1", "n1"); err == nil {
 			t.Fatal("one allowance was pushed twice")
 		}
 		late := raise(t, f, r, carry.RequestForcePush)
@@ -94,7 +94,7 @@ func TestRequestDecisions(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.now = f.now.Add(time.Hour + time.Second)
-		if ok, _ := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, ref, "o1", "n1"); ok {
+		if ok, _ := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, repo, ref, "o1", "n1"); ok {
 			t.Fatal("an allowance passed after the hour")
 		}
 	})
