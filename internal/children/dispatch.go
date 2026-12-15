@@ -547,11 +547,22 @@ func stopKind(r *domain.Run) string {
 	return stopError
 }
 
-// noticeStopped tells each parent once per kind of stop in a stopped spell
-// about an attached child that stopped for over stoppedNoticeAfter: a stop
-// whose kind changes says again what starts the child.
+// toldAgain is the kind of a stop that only a person or a message ends, and
+// empty for any other.
+func toldAgain(r *domain.Run) string {
+	switch k := stopKind(r); k {
+	case stopAgentNotRunning, stopSandboxNotStarted, stopVMStopped:
+		return k
+	}
+	return ""
+}
+
+// noticeStopped tells each parent once in a stopped spell about an attached
+// child that stopped for over stoppedNoticeAfter, and once more for each
+// toldAgain kind the spell turns into, whose notice says what starts the
+// child now.
 func (s *Service) noticeStopped(ctx context.Context) error {
-	return s.noticeSpells(ctx, "child-stopped:", stoppedNoticeAfter, stopped, stopKind, func(c store.ChildSpell, _ time.Time, cli string) string {
+	return s.noticeSpells(ctx, "child-stopped:", stoppedNoticeAfter, stopped, toldAgain, func(c store.ChildSpell, _ time.Time, cli string) string {
 		id := string(c.Child.RunID)
 		cancel := "\nTo go on without it: " + cli + " subsession cancel --run-id " + id
 		switch stopKind(c.Run) {
@@ -614,7 +625,9 @@ func (s *Service) noticeSpells(ctx context.Context, prefix string, after time.Du
 		// key would be refused as a different message.
 		key := prefix + string(c.Child.RunID) + ":" + c.Since.UTC().Format(time.RFC3339Nano)
 		if kind != nil {
-			key += ":" + kind(c.Run)
+			if k := kind(c.Run); k != "" {
+				key += ":" + k
+			}
 		}
 		if _, err := s.cfg.Store.GetRunMessageByIdempotency(ctx, c.Child.RunID, key); err == nil {
 			continue
