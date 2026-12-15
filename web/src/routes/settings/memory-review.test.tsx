@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemorySection } from '@/routes/settings/memory'
 import { useStore } from '@/store'
 import { fakeApi, serverInfo } from '@/test/fixtures'
-import { listEntries, reviewKey } from '@/routes/settings/memory-folders'
+import { listEntries, reviewKey, unusedDays } from '@/routes/settings/memory-folders'
 import { memoryEntry, memoryServer } from '@/test/memory-fake'
 
 function show(entry: string) {
@@ -27,7 +27,7 @@ describe('Quarantined and Keep or remove', () => {
     expect(within(list).queryByRole('button', { name: 'Keep' })).toBeNull()
     fireEvent.click(within(list).getByRole('button', { name: /context\/payment-api-upgrade\.md/ }))
     const reader = await screen.findByRole('article', { name: 'context/payment-api-upgrade.md' })
-    expect(within(reader).getByText('Read in: a pull request comment on #421')).toBeDefined()
+    expect(within(reader).getByText('Read in: the session run-7d3f55')).toBeDefined()
     const text = reader.querySelector('pre')!
     expect(text.textContent).toContain('**migration**')
     expect(reader.querySelector('a, img, strong')).toBeNull()
@@ -54,8 +54,8 @@ describe('Quarantined and Keep or remove', () => {
   it('lists each entry to review with its reason, Keep and Remove', async () => {
     const server = show(':review')
     const list = await screen.findByRole('list', { name: 'Keep or remove' })
-    expect(screen.getByText('Unused for 60 days, overruled twice, or saying the same as another entry.')).toBeDefined()
-    expect(list.textContent).toContain('Says the same as context/shop-stack.md')
+    expect(screen.getByText('Unused for 60 days.')).toBeDefined()
+    expect(list.textContent).toMatch(/Not used for \d+ days/)
     fireEvent.click(within(list).getByRole('button', { name: 'Remove' }))
     await waitFor(() => expect(server.api.assistantMemoryReview).toHaveBeenCalledWith({ id: 'mem-tech', action: 'retire', expected_version: 1 }))
   })
@@ -67,7 +67,7 @@ describe('Quarantined and Keep or remove', () => {
       memoryEntry({ path: 'procedures/never.md', id: 'mem-never', created_at: '2026-08-01T10:00:00Z' }),
     ])
     const listed = await listEntries(fakeApi({ ...server.api }), reviewKey, Date.parse('2026-12-14T10:00:00Z'))
-    expect(listed.map((e) => [e.id, e.review_reason])).toEqual([['mem-never', { kind: 'unused', days: 135 }], ['mem-old', { kind: 'unused', days: 74 }]])
+    expect(listed.map((e) => [e.id, unusedDays(e, Date.parse('2026-12-14T10:00:00Z'))])).toEqual([['mem-never', 135], ['mem-old', 74]])
     expect(server.api.assistantMemoryList).toHaveBeenCalledWith({ folder: 'context', state: 'active', page: undefined })
   })
 })

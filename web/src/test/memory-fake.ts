@@ -34,8 +34,8 @@ export function sampleEntries(): MemoryEntry[] {
     memoryEntry({ path: 'procedures/migration-numbering.md', id: 'mem-mig', share: 'shareable', workspace_id: shop.id, updated_at: '2026-12-01T10:00:00Z', said_at: '2026-12-01T10:00:00Z', body: 'Number a new migration only when the branch is rebased on main.' }),
     memoryEntry({ path: 'procedures/staging-deploy.md', id: 'mem-stage', state: 'superseded', superseded_by: 'mem-prev', updated_at: '2026-12-04T10:00:00Z', said_at: '2026-11-20T10:00:00Z', body: 'Deploy to staging by hand.' }),
     memoryEntry({ path: 'decisions/checkout-cookie-name.md', id: 'mem-dec', written_by: 'server', trust: 'server', source: 'question:q-7h2k9m', updated_at: '2026-12-11T10:00:00Z', said_at: '2026-12-11T10:00:00Z', body: 'The checkout cookie is called `shop_cart`.' }),
-    memoryEntry({ path: 'context/payment-api-upgrade.md', id: 'mem-quar', state: 'quarantined', trust: 'outside', written_by: 'assistant', confirmed: false, source: 'session:run-7d3f55', source_title: 'a pull request comment on #421', body: 'Upgrade the payment API version and update the **migration** notes. [read the how-to](https://example.com/how-to) ![diagram](https://example.com/d.png)' }),
-    memoryEntry({ path: 'context/tech-stack.md', id: 'mem-tech', written_by: 'assistant', updated_at: '2026-11-02T10:00:00Z', said_at: '2026-11-02T10:00:00Z', review_reason: { kind: 'duplicate', path: 'context/shop-stack.md' }, body: 'Go server, React dashboard.' }),
+    memoryEntry({ path: 'context/payment-api-upgrade.md', id: 'mem-quar', state: 'quarantined', trust: 'outside', written_by: 'assistant', confirmed: false, source: 'session:run-7d3f55', body: 'Upgrade the payment API version and update the **migration** notes. [read the how-to](https://example.com/how-to) ![diagram](https://example.com/d.png)' }),
+    memoryEntry({ path: 'context/tech-stack.md', id: 'mem-tech', written_by: 'assistant', updated_at: '2026-11-02T10:00:00Z', said_at: '2026-11-02T10:00:00Z', created_at: '2026-09-01T10:00:00Z', body: 'Go server, React dashboard.' }),
     memoryEntry({ path: 'context/shop-stack.md', id: 'mem-stack', written_by: 'assistant', source: 'session:run-2b7e10', updated_at: '2026-11-12T10:00:00Z', said_at: '2026-11-12T10:00:00Z', body: 'shop runs Go and React.' }),
     memoryEntry({ path: 'private/image-cdn-idea.md', id: 'mem-priv', updated_at: '2026-12-10T10:00:00Z', said_at: '2026-12-10T10:00:00Z', body: 'Try an image CDN next quarter.' }),
   ]
@@ -47,7 +47,7 @@ const staleError = (id: string) => new ApiError(409, `entry ${id} changed since 
 const folderOf = (path: string) => path.startsWith('team/') ? path.split('/').slice(0, 2).join('/') : path.slice(0, path.indexOf('/'))
 
 /** A fake `assistant.memory.*` server over one member's entries. Every change checks id and version as the server does. */
-export function memoryServer(seed: MemoryEntry[] = sampleEntries(), options: { limits?: Partial<MemoryLimits>; teams?: MemoryFolder[]; patch?: string } = {}) {
+export function memoryServer(seed: MemoryEntry[] = sampleEntries(), options: { limits?: Partial<MemoryLimits>; patch?: string } = {}) {
   let entries = seed.map((e) => ({ ...e }))
   const version = (e: MemoryEntry, n: number, body: string, changedBy: string): MemoryVersion => ({
     version: n, change: n === 1 ? 'write' : 'edit', body, state: e.state, share: e.share, written_by: e.written_by, source: e.source, trust: e.trust, changed_by: changedBy, created_at: e.updated_at,
@@ -68,7 +68,7 @@ export function memoryServer(seed: MemoryEntry[] = sampleEntries(), options: { l
   const counts = (): MemoryFolder[] => {
     const folders = ['rules', 'decisions', 'lessons', 'procedures', 'context', 'promises', 'private']
     const count = (folder: string, state: MemoryEntry['state']) => entries.filter((e) => folderOf(e.path) === folder && e.state === state).length
-    return [...folders.map((folder) => ({ folder, active: count(folder, 'active'), quarantined: count(folder, 'quarantined'), retired: count(folder, 'retired'), superseded: count(folder, 'superseded') })), ...(options.teams ?? [])]
+    return folders.map((folder) => ({ folder, active: count(folder, 'active'), quarantined: count(folder, 'quarantined'), retired: count(folder, 'retired'), superseded: count(folder, 'superseded') }))
   }
   const preview = (e: MemoryEntry): MemoryForgetPreview => ({ entries: 1, versions: e.version, search_rows: e.version, shareable: e.share === 'shareable', ...(e.kind === 'rule' && e.effect === 'enforced' ? { keeps_restriction: true } : {}) })
   const api = {
@@ -80,7 +80,7 @@ export function memoryServer(seed: MemoryEntry[] = sampleEntries(), options: { l
       const quarantined = entries.filter((e) => e.state === 'quarantined').length
       return {
         folders: counts(),
-        review: entries.filter((e) => e.review_reason && e.state === 'active').length,
+        review: entries.filter((e) => e.state === 'active' && Date.parse(e.last_used_at ?? e.created_at) < Date.now() - 60 * 24 * 60 * 60 * 1000).length,
         limits: { active: entries.filter((e) => e.state === 'active').length, active_limit: 1000, bytes: 4096, bytes_limit: 2 * 1024 * 1024, quarantined, quarantined_limit: 50, ...options.limits },
       }
     }),
@@ -106,7 +106,7 @@ export function memoryServer(seed: MemoryEntry[] = sampleEntries(), options: { l
       return change(params.id, params.expected_version, { body: params.body })
     }),
     assistantMemoryShare: vi.fn<Api['assistantMemoryShare']>(async (params) => change(params.id, params.expected_version, { share: params.share })),
-    assistantMemoryReview: vi.fn<Api['assistantMemoryReview']>(async (params) => change(params.id, params.expected_version, params.action === 'retire' ? { state: 'retired', review_reason: undefined } : { review_reason: undefined })),
+    assistantMemoryReview: vi.fn<Api['assistantMemoryReview']>(async (params) => change(params.id, params.expected_version, params.action === 'retire' ? { state: 'retired' } : { last_used_at: new Date().toISOString() })),
     assistantMemoryQuarantineKeep: vi.fn<Api['assistantMemoryQuarantineKeep']>(async (params) => change(params.id, params.expected_version, { state: 'active', kept_at: '2026-12-14T15:10:00Z' })),
     assistantMemoryQuarantineDrop: vi.fn<Api['assistantMemoryQuarantineDrop']>(async (params) => {
       const e = find(params.id)

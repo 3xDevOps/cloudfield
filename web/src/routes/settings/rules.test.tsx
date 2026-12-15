@@ -41,7 +41,7 @@ describe('Settings › Rules', () => {
   })
 
   it('a lapsed rule shows Ended with its date, never the Enforced badge', async () => {
-    showRules([rule({ id: 'rul-lapsed', until_at: '2026-12-11', state: 'retired', ended_reason: 'lapsed', lapsed: true, applied_count: 2 })])
+    showRules([rule({ id: 'rul-lapsed', until_at: '2026-12-12T00:00:00Z', state: 'retired', ended_reason: 'lapsed', lapsed: true, applied_count: 2 })])
     const row = (await screen.findByText('“Never merge into the release branch without me.”')).closest('li')!
     expect(within(row).getByText('Ended 11 Dec')).toBeDefined()
     expect(within(row).queryByText('Enforced')).toBeNull()
@@ -116,11 +116,11 @@ describe('Settings › Rules', () => {
   })
 
   it('a lapsed rule is kept with a new end, or removed from the page', async () => {
-    const lapsed = rule({ id: 'rul-l', words: 'lapsed rule', until_at: '2026-12-11', state: 'retired', ended_reason: 'lapsed', lapsed: true })
-    const edit = vi.fn(async () => ({ rule: rule({ id: 'rul-k', words: 'lapsed rule', until_at: '2026-12-22' }) }))
+    const lapsed = rule({ id: 'rul-l', words: 'lapsed rule', until_at: '2026-12-12T00:00:00Z', state: 'retired', ended_reason: 'lapsed', lapsed: true })
+    const edit = vi.fn(async () => ({ rule: rule({ id: 'rul-k', words: 'lapsed rule', until_at: '2026-12-23T00:00:00Z' }) }))
     const remove = vi.fn(async () => ({ rule: { ...lapsed, reviewed_at: '2026-12-15T10:00:00Z' } }))
     const client = showRules([lapsed, rule({ id: 'rul-l2', words: 'second lapsed', state: 'retired', ended_reason: 'lapsed', lapsed: true, said_at: '2026-12-01T10:00:00Z' })], { assistantMemoryRuleEdit: edit, assistantMemoryRuleRemove: remove })
-    vi.mocked(client.assistantMemoryRules).mockResolvedValue({ rules: [rule({ id: 'rul-k', words: 'lapsed rule', until_at: '2026-12-22' })], budget })
+    vi.mocked(client.assistantMemoryRules).mockResolvedValue({ rules: [rule({ id: 'rul-k', words: 'lapsed rule', until_at: '2026-12-23T00:00:00Z' })], budget })
     const row = (await screen.findByText('“lapsed rule”')).closest('li')!
     await userEvent.click(within(row).getByRole('button', { name: 'Keep…' }))
     await userEvent.click(within(row).getByRole('button', { name: 'Keep' }))

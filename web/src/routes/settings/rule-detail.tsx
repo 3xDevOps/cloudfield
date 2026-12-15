@@ -11,7 +11,7 @@ import type { MemberRule, MemberRuleRead } from '@/lib/member-rule-types'
 import type { MemoryEntry } from '@/lib/memory-types'
 import { useRunTitle } from '@/routes/settings/memory-caption'
 import { ForgetDialog, type ForgetTarget } from '@/routes/settings/memory-forget'
-import { day, ruleCaption, WaitingLine } from '@/routes/settings/rule-row'
+import { day, endDay, ruleCaption, WaitingLine } from '@/routes/settings/rule-row'
 
 const stateWord = { active: 'Active', superseded: 'Superseded', retired: 'Retired', off: 'Off' } as const
 
@@ -91,7 +91,7 @@ function DetailBody({ client, id, onForgotten }: { client: Api; id: string; onFo
       <div className="flex min-w-0 flex-col gap-1.5">
         <p className="text-ui font-medium break-words whitespace-pre-wrap text-text">{rule.held ? 'Restriction kept · Review or lift' : `“${rule.words}”`}</p>
         <span className="flex flex-wrap gap-1.5">
-          {rule.lapsed ? <Badge>Ended {day(rule.until_at ?? rule.changed_at)}</Badge> : <Badge tone={rule.enforcement === 'enforced' ? 'done' : 'neutral'}>{rule.enforcement === 'enforced' ? 'Enforced' : 'Judged'}</Badge>}
+          {rule.lapsed ? <Badge>Ended {rule.until_at ? endDay(rule.until_at) : day(rule.changed_at)}</Badge> : <Badge tone={rule.enforcement === 'enforced' ? 'done' : 'neutral'}>{rule.enforcement === 'enforced' ? 'Enforced' : 'Judged'}</Badge>}
           <Badge>{rule.workspace_id ? rule.workspace_name ?? rule.workspace_id : 'All my workspaces'}</Badge>
           {rule.work_id && <Badge>Only {rule.work_name ?? rule.work_id}</Badge>}
           <Badge>{stateWord[rule.state]}</Badge>

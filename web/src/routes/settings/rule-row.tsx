@@ -29,7 +29,7 @@ export function countPart(rule: MemberRule): string {
 }
 
 function untilPart(rule: MemberRule, title: (id: string) => string): string | undefined {
-  if (rule.until_at) return `until ${day(rule.until_at)}`
+  if (rule.until_at) return `until ${endDay(rule.until_at)}`
   return rule.until_event ? untilEvent(rule.until_event, title) : undefined
 }
 
@@ -85,6 +85,15 @@ export type UntilChoice = 'none' | 'today' | 'friday' | 'week' | 'pick'
 
 const localDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 
+/** The last day a rule applies: a picked date is stored as 00:00 UTC of the day after. */
+export function lastDay(iso: string): string {
+  const t = new Date(iso)
+  if (t.getUTCHours() === 0 && t.getUTCMinutes() === 0) return new Date(t.getTime() - 1).toISOString().slice(0, 10)
+  return localDate(t)
+}
+
+export const endDay = (iso: string) => day(`${lastDay(iso)}T12:00:00`)
+
 export function untilFor(choice: UntilChoice, picked: string, now = new Date()): MemberRuleUntil | null {
   const d = new Date(now)
   switch (choice) {
@@ -124,7 +133,7 @@ function Badges({ rule, workspaceName }: { rule: MemberRule; workspaceName?: str
   return (
     <span className="flex flex-wrap items-center gap-1.5">
       {rule.lapsed
-        ? <Badge>Ended {day(rule.until_at ?? rule.changed_at)}</Badge>
+        ? <Badge>Ended {rule.until_at ? endDay(rule.until_at) : day(rule.changed_at)}</Badge>
         : <Badge tone={rule.enforcement === 'enforced' ? 'done' : 'neutral'}>{rule.enforcement === 'enforced' ? 'Enforced' : 'Judged'}</Badge>}
       <Badge>{rule.workspace_id ? rule.workspace_name ?? workspaceName ?? rule.workspace_id : 'All my workspaces'}</Badge>
       {rule.work_id && <Badge>Only {rule.work_name ?? rule.work_id}</Badge>}
@@ -169,7 +178,7 @@ function RuleEditor({ rule, actions, onDone }: { rule: MemberRule; actions: RowA
   const [words, setWords] = useState(rule.words)
   const [reason, setReason] = useState(rule.reason ?? '')
   const [choice, setChoice] = useState<UntilChoice>(rule.until_at ? 'pick' : 'none')
-  const [picked, setPicked] = useState(rule.until_at?.slice(0, 10) ?? '')
+  const [picked, setPicked] = useState(rule.until_at ? lastDay(rule.until_at) : '')
   const [untilTouched, setUntilTouched] = useState(false)
   const [scope, setScope] = useState<Scope>(rule.workspace_id ? 'workspace' : 'all')
   const { busy, error, run } = useWrite()

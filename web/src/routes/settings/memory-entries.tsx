@@ -40,7 +40,7 @@ export function EntryDate({ at, now = new Date() }: { at: string; now?: Date }) 
 
 function EntryRow({ entry, selected, onOpen }: { entry: MemoryEntry; selected: boolean; onOpen: () => void }) {
   const badges = entryBadges(entry)
-  const second = entry.author ? `by ${entry.author}` : firstLine(entry.body)
+  const second = firstLine(entry.body)
   return (
     <InsetListItem onOpen={onOpen} data-entry={entry.id} aria-current={selected || undefined} className={cn('flex-col items-stretch gap-0.5 py-2 coarse:min-h-15', selected && 'bg-selection')}>
       <span aria-hidden className="flex min-w-0 items-baseline gap-2">
@@ -57,7 +57,7 @@ function EntryRow({ entry, selected, onOpen }: { entry: MemoryEntry; selected: b
 }
 
 /** The folder's header: name and count, who writes it or its read-only note, and New entry where a person may add. */
-export function FolderHeader({ folder, onNew, onTeam }: { folder: Folder; onNew?: () => void; onTeam: () => void }) {
+export function FolderHeader({ folder, onNew }: { folder: Folder; onNew?: () => void }) {
   return (
     <div className="flex flex-col gap-1 px-3 pt-3 pb-2">
       <div className="flex min-h-7 items-center justify-between gap-2">
@@ -67,10 +67,7 @@ export function FolderHeader({ folder, onNew, onTeam }: { folder: Folder; onNew?
       {readOnly(folder) ? (
         <p className="flex items-start gap-1 text-ui-sm text-muted">
           <Lock aria-hidden className="mt-0.5 size-3 shrink-0" />
-          <span>
-            {folder.note}
-            {folder.folder.startsWith('team/') && <> <Button variant="link" className="text-ui-sm" onClick={onTeam}>Open Team memory</Button></>}
-          </span>
+          <span>{folder.note}</span>
         </p>
       ) : (
         <p className="text-ui-sm text-muted">{folder.writer}</p>

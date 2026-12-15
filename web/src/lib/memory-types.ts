@@ -43,21 +43,10 @@ export interface MemoryEntry {
   last_used_at?: string
   created_at: string
   updated_at: string
-  // The page shows these when the server sends them.
-  /** What a quarantined entry was written after reading, such as "a pull request comment on #421". */
-  source_title?: string
-  review_reason?: MemoryReviewReason
-  /** A team note's author. */
-  author?: string
   // The page fills these from the successor's read and the newest version.
   superseded_by_path?: string
   retired_why?: 'expired' | 'removed'
 }
-
-export type MemoryReviewReason =
-  | { kind: 'unused'; days: number }
-  | { kind: 'overruled' }
-  | { kind: 'duplicate'; path: string }
 
 export interface MemoryFolder {
   /** A folder name such as `lessons`, without the slash. */

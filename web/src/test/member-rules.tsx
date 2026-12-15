@@ -15,7 +15,7 @@ export function rule(over: Partial<MemberRule> = {}): MemberRule {
     sentence: 'Asks you before any merge into release/* in shop.',
     workspace_id: workspace.id,
     workspace_name: 'shop',
-    until_at: '2026-12-21',
+    until_at: '2026-12-22T00:00:00Z',
     said_at: '2026-12-14T10:00:00Z',
     source: 'message',
     reason: 'CI is flaky on the release branch this week',

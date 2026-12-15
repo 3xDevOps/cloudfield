@@ -52,9 +52,9 @@ function sessionOf(e: MemoryEntry, title: (id: string) => string): string | unde
   return kind === 'session' && ref ? `the session ${title(ref)}` : undefined
 }
 
-/** What a quarantined entry was written after reading: the server's words for it, else its session. */
+/** What a quarantined entry was written after reading: its session, the one source the server names in M1. */
 export function readIn(e: MemoryEntry, title: (id: string) => string): string | undefined {
-  return e.source_title ?? sessionOf(e, title)
+  return sessionOf(e, title)
 }
 
 function start(e: MemoryEntry, on: string, title: (id: string) => string): string {

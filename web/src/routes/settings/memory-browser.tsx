@@ -289,12 +289,12 @@ export function MemoryBrowser({ client }: { client: Api }) {
     )
   }
 
-  const total = folders.reduce((n, f) => n + (f.folder === 'log/' ? 0 : f.count), 0)
+  const total = folders.reduce((n, f) => n + f.count, 0)
   const quarantined = overview.kind === 'ready' ? overview.value.limits?.quarantined ?? 0 : 0
   const review = overview.kind === 'ready' ? overview.value.review ?? 0 : 0
   const firstUse = overview.kind === 'ready' && total === 0 && quarantined === 0
   const onRules = () => useStore.getState().navigate('settings', { section: 'rules' })
-  const folderProps = { folders, quarantined, review, selected: listKey ?? '', onSelect: (key: string) => go(key), onRules }
+  const folderProps = { folders, quarantined, review, selected: listKey ?? '', onSelect: (key: string) => go(key), onRules, onTeam: () => useStore.getState().navigate('memory') }
   const openPath = (next: string) => {
     setOpened(null)
     focusHeading.current = true
@@ -377,7 +377,7 @@ export function MemoryBrowser({ client }: { client: Api }) {
     }
     if (listKey === reviewKey) {
       return rows
-        ? <ReviewList entries={rows} onOpen={(e) => open(e)} onOpenPath={openPath} onReview={async (e, action) => {
+        ? <ReviewList entries={rows} onOpen={(e) => open(e)} onReview={async (e, action) => {
           await client.assistantMemoryReview({ id: e.id, action, expected_version: e.version })
           reload()
         }} />
@@ -385,7 +385,7 @@ export function MemoryBrowser({ client }: { client: Api }) {
     }
     return (
       <>
-        <FolderHeader folder={{ ...folder, count: rows?.filter((e) => e.state === 'active').length ?? folder.count }} onNew={() => setAdding(true)} onTeam={() => useStore.getState().navigate('memory')} />
+        <FolderHeader folder={{ ...folder, count: rows?.filter((e) => e.state === 'active').length ?? folder.count }} onNew={() => setAdding(true)} />
         {rows ? <EntryList folder={folder} entries={rows} selected={entry?.id} onOpen={(e) => open(e)} /> : <EntriesSkeleton />}
       </>
     )

@@ -36,8 +36,8 @@ describe('Settings › Memory with the Assistant memory', () => {
   })
 
   it('lists every folder with its count in order', async () => {
-    show(memoryServer(sampleEntries(), { teams: [{ folder: 'team/shop', active: 2, quarantined: 0, retired: 0, superseded: 0 }] }))
-    await waitFor(() => expect(folderNames()).toContain('Rules, 0 entries'))
+    show(memoryServer(sampleEntries()))
+    await waitFor(() => expect(folderNames()).toContain('Quarantined, 1 entry'))
     expect(folderNames()).toEqual([
       'Quarantined, 1 entry',
       'Keep or remove, 1 entry',
@@ -48,8 +48,10 @@ describe('Settings › Memory with the Assistant memory', () => {
       'Context, 2 entries',
       'Promises, 0 entries',
       'Private, 1 entry',
-      'Team: shop, 2 entries, read-only',
+      null,
     ])
+    fireEvent.click(screen.getByRole('button', { name: 'Open Team memory' }))
+    expect(useStore.getState().route.name).toBe('memory')
   })
 
   it('hides Quarantined and Keep or remove while they are empty', async () => {
@@ -172,6 +174,5 @@ describe('Settings › Memory with the Assistant memory', () => {
     expect(parseAddress(':quarantined')).toEqual({ list: ':quarantined' })
     expect(parseAddress('procedures/release-checklist.md@2')).toEqual({ list: 'procedures/', path: 'procedures/release-checklist.md', history: true, version: 2 })
     expect(parseAddress('procedures/release-checklist.md@')).toEqual({ list: 'procedures/', path: 'procedures/release-checklist.md', history: true })
-    expect(parseAddress('team/shop/money.md')).toEqual({ list: 'team/shop/', path: 'team/shop/money.md' })
   })
 })
