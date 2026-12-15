@@ -103,28 +103,29 @@ const (
 
 // Screen is the payload of a screen conversation item: a screen the app
 // draws from server records. A later item with the same RequestID replaces
-// the state shown.
+// the state shown. Reason is the Assistant's words; Refusal is the server's.
 type Screen struct {
 	RequestID   string        `json:"request_id,omitempty"`
 	Kind        string        `json:"kind"`
 	State       string        `json:"state"`
 	WorkspaceID string        `json:"workspace_id"`
 	Reason      string        `json:"reason,omitempty"`
+	Refusal     string        `json:"refusal,omitempty"`
 	RuleID      string        `json:"rule_id,omitempty"`
 	Rule        *ScreenRule   `json:"rule,omitempty"`
 	Memory      *ScreenMemory `json:"memory,omitempty"`
 }
 
-// ScreenRule is a parked rule request's validated body as stored, shown on
-// the chip before Save rule. PayloadHash is sent back with Save rule, so the
-// person saves exactly what they read.
+// ScreenRule is what the rule chip shows: the person's words and the
+// server's sentence. A parked request's chip also carries the context level
+// that parked it and the payload hash Save rule sends back, so the person
+// saves exactly what they read.
 type ScreenRule struct {
 	Words       string `json:"words"`
-	Sentence    string `json:"sentence"`
-	Enforcement string `json:"enforcement"`
-	Scope       string `json:"scope"`
-	Until       string `json:"until,omitempty"`
-	PayloadHash string `json:"payload_hash"`
+	Sentence    string `json:"sentence,omitempty"`
+	Enforcement string `json:"enforcement,omitempty"`
+	Level       string `json:"level,omitempty"`
+	PayloadHash string `json:"payload_hash,omitempty"`
 }
 
 // ScreenMemory is one memory write or retire by the Assistant. Undo names
