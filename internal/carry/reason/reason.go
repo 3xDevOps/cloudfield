@@ -32,6 +32,74 @@ const (
 	CIUnknown  Reason = "ci_unknown"
 )
 
+// Why an answer the Assistant would give alone does not pass (the carry
+// Judge, C-06 and C-10). AssistantBring is the class leaf's.
+const (
+	OptionOff       Reason = "option_off"
+	Withheld        Reason = "withheld"
+	Level           Reason = "level"
+	LevelNotApplied Reason = "level_not_applied"
+	WorkspaceCap    Reason = "workspace_cap"
+	Paused          Reason = "paused"
+	WorkspacePaused Reason = "workspace_paused"
+	ServerPaused    Reason = "server_paused"
+	Held            Reason = "held"
+	NotOwn          Reason = "not_own"
+	Controlled      Reason = "controlled"
+	PersonOnly      Reason = "person_only"
+	Floor           Reason = "floor"
+	Fallback        Reason = "fallback"
+	FreeText        Reason = "free_text"
+	NoListedOption  Reason = "no_listed_option"
+	BringClass      Reason = "bring_class"
+	ContextLevel    Reason = "context_level"
+	Repeat          Reason = "repeat"
+	OverBudget      Reason = "over_budget"
+	Narrowed        Reason = "narrowed"
+	Uncertain       Reason = "uncertain"
+	ReadError       Reason = "read_error"
+)
+
+// Info is what a code of the Judge says: Person to the person on Needs you
+// and Handled for you, with <...> filled from the facts; Next to the model
+// in every refusal; Widenable when a widening rule may lift it.
+type Info struct {
+	Widenable bool
+	Person    string
+	Next      string
+}
+
+// leaveIt is the model's next step for a code only the person can clear.
+const leaveIt = "leave it; the person answers it in Needs you"
+
+// Infos holds every code of the Judge.
+var Infos = map[Reason]Info{
+	OptionOff:       {Person: "Your Assistant does not answer alone on this server yet.", Next: leaveIt},
+	Withheld:        {Person: "I can do this alone once you say so.", Next: leaveIt},
+	Level:           {Person: "Your level is <level>, so this one is yours.", Next: leaveIt},
+	LevelNotApplied: {Person: "Your level applies here from your next session's need.", Next: leaveIt},
+	WorkspaceCap:    {Person: "<workspace>'s admin capped Assistants at <level>.", Next: leaveIt},
+	Paused:          {Person: "Your Assistant is paused.", Next: leaveIt},
+	WorkspacePaused: {Person: "Assistants are paused in <workspace>.", Next: leaveIt},
+	ServerPaused:    {Person: "Assistants are paused on this server.", Next: leaveIt},
+	Held:            {Person: "<hold>", Next: leaveIt},
+	NotOwn:          {Person: "This session is not yours, so I never answer for it.", Next: leaveIt},
+	Controlled:      {Person: "<name> controls this session, so it is theirs to answer.", Next: leaveIt},
+	PersonOnly:      {Person: "<floor>", Next: leaveIt},
+	Floor:           {Person: "<floor>", Next: leaveIt},
+	Fallback:        {Person: "This session runs outside its sandbox for now, so I only take its own default.", Next: "answer with the option the question names as its default, or leave it to the person"},
+	FreeText:        {Person: "This needs an answer in words.", Next: "pick a listed option, or leave it to the person"},
+	NoListedOption:  {Person: "None of its options fits.", Next: "answer with one of the option ids the question lists now"},
+	BringClass:      {Widenable: true, Person: "<class>, so it's yours.", Next: leaveIt},
+	ContextLevel:    {Person: "I read text from outside your team before this, so I ask.", Next: leaveIt},
+	AssistantBring:  {Person: "I'm not sure: <reason>", Next: leaveIt},
+	Repeat:          {Person: "The session asked this again after my answer, so it's yours now.", Next: leaveIt},
+	OverBudget:      {Person: "I've answered <n> of this session's needs today; this one is yours. Frees at <time>.", Next: "leave it; the budget frees at <time>"},
+	Narrowed:        {Person: "Asked because of your rule: <words>", Next: leaveIt},
+	Uncertain:       {Person: "My earlier answer was cut off by a restart; I don't send it again.", Next: leaveIt},
+	ReadError:       {Person: "I couldn't check this: <error>", Next: leaveIt},
+}
+
 // ErrTargetGone is the merge error when the workspace's GitHub repository
 // is no longer the one the request named; nothing new waits.
 var ErrTargetGone = errors.New("the pull request's repository is no longer this workspace's")
