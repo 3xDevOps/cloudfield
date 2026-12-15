@@ -85,7 +85,9 @@ type cardWorld struct {
 	// faults and host, set before a restart, replace the store's reads and
 	// the host of the next service.
 	faults *faultyStore
-	host   Host
+	// wrap, set before a restart, wraps the store of the next service.
+	wrap func(Store) Store
+	host Host
 }
 
 // faultyStore fails the next failCards lists of cards, and every read of
@@ -151,6 +153,9 @@ func (w *cardWorld) start() {
 	if w.faults != nil {
 		w.faults.Store = w.db
 		st = w.faults
+	}
+	if w.wrap != nil {
+		st = w.wrap(st)
 	}
 	host := w.host
 	if host == nil {

@@ -20,7 +20,7 @@ const testDaily = "test.daily"
 // one the socket does not serve, is not among the allowed methods, and
 // never reaches the caller.
 func TestDailyMethodsAreNotFoundWhileActionsAreOff(t *testing.T) {
-	t.Cleanup(DailyMethodForTest(testDaily, secretscreen.Shape{}))
+	t.Cleanup(DailyMethodForTest(testDaily, secretscreen.Shape{}, nil))
 	fc := &fakeCaller{}
 	sock := serveServer(t, &Server{Caller: fc, Member: "m1", Access: true, AdmitRead: allowReads})
 	err := coordtransport.Call(t.Context(), sock, testDaily, struct{}{}, nil)

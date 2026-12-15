@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -249,11 +250,11 @@ func (s *Service) raise(ctx context.Context, m *member, c *protocol.AssistantCon
 	}
 	for _, row := range open {
 		held, decodeErr := cardOf(row)
-		// A card that would read differently now, acts on a newer version
-		// of its row, or another connector's turn raised, is not this
-		// call's.
+		// A card that would read differently now, in its summary or its whole
+		// daily card, acts on a newer version of its row, or another
+		// connector's turn raised, is not this call's.
 		if decodeErr != nil || row.Generation != conv.Generation || row.Method != c.Method || row.Params != string(c.Params) ||
-			held.Summary != c.Summary || !row.ShownAt.Equal(c.Shown) || held.Origin.Door != origin.Door || held.Origin.Grant != origin.Grant {
+			held.Summary != c.Summary || !reflect.DeepEqual(held.Daily, c.Daily) || !row.ShownAt.Equal(c.Shown) || held.Origin.Door != origin.Door || held.Origin.Grant != origin.Grant {
 			continue
 		}
 		c.ID, c.CreatedAt, c.ExpiresAt, c.State = row.ID, row.CreatedAt, row.ExpiresAt, row.State
@@ -675,14 +676,18 @@ func (s *Service) runParked(m *member, id string, ready <-chan struct{}) {
 }
 
 // unchanged refuses the call of approved card c when the card would read
-// differently now. A pause or resume card may differ in the session's title
-// alone, which its agent rewrites while it works.
+// differently now, or when a fact its daily card was made on changed. A
+// pause or resume card may differ in the session's title alone, which its
+// agent rewrites while it works.
 func unchanged(ctx context.Context, srv *tools.Server, c protocol.AssistantConfirmation) *protocol.Error {
+	if rpcErr := srv.Recheck(ctx, c); rpcErr != nil {
+		return rpcErr
+	}
 	fresh := protocol.AssistantConfirmation{Method: c.Method, Params: c.Params, Defaults: c.Defaults, Reason: c.Reason}
 	if rpcErr := srv.Resummarize(ctx, &fresh); rpcErr != nil {
 		return rpcErr
 	}
-	same := fresh.Summary == c.Summary
+	same := fresh.Summary == c.Summary && reflect.DeepEqual(fresh.Daily, c.Daily)
 	if !same && (c.Method == protocol.MethodRunPause || c.Method == protocol.MethodRunResume) {
 		p, _ := protocol.DecodeParams[protocol.RunIDParams](c.Params)
 		same = untitled(fresh.Summary, p.RunID) == untitled(c.Summary, p.RunID)

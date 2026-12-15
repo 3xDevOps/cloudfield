@@ -123,6 +123,9 @@ type AssistantConfirmation struct {
 	// Private means the card saves, forgets or sends a saved preference, so
 	// a notification shows only what kind of action it is.
 	Private bool `json:"private,omitempty"`
+	// Daily is the card of an action behind the assistant-actions option,
+	// which shows its whole input.
+	Daily *DailyCard `json:"daily,omitempty"`
 }
 
 // States of an assistant approval card. Approved is the decision; running

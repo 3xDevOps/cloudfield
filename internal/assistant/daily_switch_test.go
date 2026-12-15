@@ -57,7 +57,7 @@ func (w *cardWorld) ran(method string) bool {
 // while assistant-actions is off and assistant-access on, and its call
 // never runs.
 func TestApprovedDailyCardFailsWhileActionsAreOff(t *testing.T) {
-	t.Cleanup(tools.DailyMethodForTest(testDaily, secretscreen.Shape{Fields: []string{"state"}}))
+	t.Cleanup(tools.DailyMethodForTest(testDaily, secretscreen.Shape{Fields: []string{"state"}}, nil))
 	w := newCardWorld(t)
 	w.access = true
 	w.restart()
@@ -76,7 +76,7 @@ func TestApprovedDailyCardFailsWhileActionsAreOff(t *testing.T) {
 // member who turned the Assistant off, the status the dashboard draws and
 // the cards pushes read are the same with assistant-actions on as off.
 func TestActionsSwitchChangesNothingForAMemberWithTheAssistantOff(t *testing.T) {
-	t.Cleanup(tools.DailyMethodForTest(testDaily, secretscreen.Shape{}))
+	t.Cleanup(tools.DailyMethodForTest(testDaily, secretscreen.Shape{}, nil))
 	seen := func(actions bool) (protocol.AssistantStatus, int) {
 		w := newCardWorld(t)
 		w.access, w.actions = true, actions
