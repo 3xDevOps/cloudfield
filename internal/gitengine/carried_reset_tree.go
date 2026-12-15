@@ -1,6 +1,8 @@
 package gitengine
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,16 +18,17 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/rootfs"
 )
 
 // resetGitPaths are the paths under a checkout's .git, beside its config
 // and hooks, that make git run, follow or resume something; ResetCarriedGit
-// removes them, with every BISECT_ file. A new checkout has none of them:
+// removes them, with every BISECT_ file, and sets .git/modules aside. A new checkout has none of them:
 // it is a clone of a workspace repository, which is never shallow.
 var resetGitPaths = []string{
 	"AUTO_MERGE", "CHERRY_PICK_HEAD", "MERGE_HEAD", "MERGE_MODE", "MERGE_MSG", "MERGE_RR", "REVERT_HEAD",
-	"branches", "commondir", "config.worktree", "info/attributes", "info/grafts", "modules",
+	"branches", "commondir", "config.worktree", "info/attributes", "info/grafts",
 	"objects/info/alternates", "objects/info/http-alternates", "rebase-apply", "rebase-merge",
 	"remotes", "rr-cache", "sequencer", "shallow", "worktrees",
 }
@@ -34,33 +38,108 @@ const (
 	// removes anything.
 	resetPlanFile = "cloudfield-reset-plan"
 	// setAsidePrefix starts the name of the folder under .git a reset moves
-	// git directories to, numbered so that it is always a new one.
+	// git directories to; 16 random hex digits end it, so it is always a
+	// new one and no path made before the reset can name it.
 	setAsidePrefix = "cloudfield-set-aside-"
-	// maxResetEntries bounds the entries a reset reads from one listing
-	// and, in all, from the work tree.
-	maxResetEntries = 1 << 20
 	// maxPlanBytes and maxPlanNames bound what a reset reads of a plan
 	// it finds.
 	maxPlanBytes = 1 << 20
 	maxPlanNames = 200
 	// maxNoteName bounds each key or path a reset names.
 	maxNoteName = 120
+	// maxCommandPath bounds a path a note puts in a command.
+	maxCommandPath = 1024
 )
+
+// maxResetEntries bounds the entries a reset reads from one listing and,
+// in all, from the work tree.
+var maxResetEntries = 1 << 20
+
+// errTooManyEntries is listDir's error for a directory over
+// maxResetEntries entries.
+var errTooManyEntries = errors.New("too many entries")
+
+// workTreeTooLarge is the reset's error for a work tree it cannot walk
+// whole.
+func workTreeTooLarge() error {
+	return fmt.Errorf("the work tree holds more than %d files and directories, the most a reset after a carried sandbox reads; the session stays stopped. Start a new session from its branch; work that was not pushed stays in this session's checkout", maxResetEntries)
+}
 
 // planUnread is the note for a plan a reset finds and cannot read.
 const planUnread = "An earlier record in .git/" + resetPlanFile + " could not be read and was dropped."
 
+// setAsideKept follows the notes of a reset that set anything aside.
+const setAsideKept = "What was set aside keeps the git settings and hooks the carried session wrote; read them before you use it."
+
+// The kinds of a moved entry.
+const (
+	movedRepo      = "repo"
+	movedSubmodule = "submodule"
+	movedModules   = "modules"
+)
+
+// setAsideTo matches where a reset moves an entry to.
+var setAsideTo = regexp.MustCompile(`^\.git/` + setAsidePrefix + `[0-9a-f]{16}/[1-9][0-9]{0,6}$`)
+
+// moved is one entry a reset set aside: its kind, the path it had and
+// where it went, relative to the work tree.
+type moved struct {
+	Kind string `json:"kind"`
+	Path string `json:"path"`
+	To   string `json:"to"`
+}
+
+// sentence is the note for m, from a fixed template; a path that cannot go
+// in a command line whole is shown as noteName gives it, with no command.
+func (m moved) sentence() string {
+	to := shellQuote(m.To)
+	if m.Kind == movedModules {
+		return "The commits of this checkout's submodules in .git/modules were moved to " + to + "; mv " + to + " .git/modules puts them back."
+	}
+	prefix, tail := "", ""
+	if m.Kind == movedSubmodule {
+		prefix, tail = "Submodule ", " with any uncommitted work in it"
+	}
+	if !commandPath(m.Path) {
+		return prefix + noteName(m.Path) + " was moved to " + to + tail + "; its name cannot go in a command line here, so move it back by hand."
+	}
+	path := shellQuote(m.Path)
+	if m.Kind == movedSubmodule {
+		return prefix + path + " was moved to " + to + tail + "; git submodule update --init " + path + " checks it out again."
+	}
+	return path + " was moved to " + to + "; mv " + to + " " + path + " puts it back."
+}
+
+// commandPath reports whether s can go in a command line a person
+// copies: UTF-8 of at most maxCommandPath bytes with no control or
+// format character.
+func commandPath(s string) bool {
+	return s != "" && len(s) <= maxCommandPath && utf8.ValidString(s) && strings.IndexFunc(s, unseen) < 0
+}
+
+// unseen reports whether r is a control or format character, which a
+// terminal or page does not show as itself.
+func unseen(r rune) bool {
+	return unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+}
+
+// shellQuote is s in single quotes for a POSIX shell.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 // resetRun is one ResetCarriedGit: the checkout's roots, the owner of its
-// .git, and what it removed and notes so far.
+// .git, and what it removed, set aside and notes so far.
 type resetRun struct {
 	root, git *os.Root
 	owner     *syscall.Stat_t
 	removed   []string
+	moved     []moved
 	notes     []string
 	// aside is the folder under .git this run sets aside to, once made,
-	// and moved how many entries it holds.
+	// and count how many entries it holds.
 	aside string
-	moved int
+	count int
 }
 
 // remove names each of names as removed, once.
@@ -79,10 +158,10 @@ func (r *resetRun) note(s string) {
 	}
 }
 
-// noteName is s as a reset names it: quoted when it holds a control
-// character or is not UTF-8, and cut to maxNoteName bytes.
+// noteName is s as a reset names it: quoted when it holds a control or
+// format character or is not UTF-8, and cut to maxNoteName bytes.
 func noteName(s string) string {
-	if !utf8.ValidString(s) || strings.IndexFunc(s, unicode.IsControl) >= 0 {
+	if !utf8.ValidString(s) || strings.IndexFunc(s, unseen) >= 0 {
 		s = strconv.Quote(s)
 	}
 	if len(s) <= maxNoteName {
@@ -97,12 +176,15 @@ func noteName(s string) string {
 
 type resetPlan struct {
 	Removed []string `json:"removed"`
-	Notes   []string `json:"notes"`
+	Moved   []moved  `json:"moved"`
 }
 
 // readPlan adds the names of a plan an earlier attempt left, at most
-// maxPlanNames of each kind, as noteName gives them; a plan it cannot
-// read adds planUnread. A plan never decides what is removed.
+// maxPlanNames of each kind: removed names as noteName gives them, and
+// each moved entry whose kind is known and whose folder is one a reset
+// makes and is there; a plan it cannot read adds planUnread. A plan never
+// decides what is removed, and its entries become notes only through the
+// fixed templates of moved.sentence.
 func (r *resetRun) readPlan() {
 	f, err := rootfs.Open(r.git, resetPlanFile)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -125,14 +207,36 @@ func (r *resetRun) readPlan() {
 		return
 	}
 	r.remove(plan.Removed[:min(len(plan.Removed), maxPlanNames)]...)
-	for _, n := range plan.Notes[:min(len(plan.Notes), maxPlanNames)] {
-		r.note(noteName(n))
+	for _, m := range plan.Moved[:min(len(plan.Moved), maxPlanNames)] {
+		switch {
+		case m.Kind != movedRepo && m.Kind != movedSubmodule && m.Kind != movedModules,
+			m.Kind == movedModules && m.Path != ".git/modules",
+			!setAsideTo.MatchString(m.To),
+			slices.ContainsFunc(r.moved, func(o moved) bool { return o.To == m.To }):
+			continue
+		}
+		if _, err = r.git.Lstat(strings.TrimPrefix(m.To, ".git/")); err == nil {
+			r.moved = append(r.moved, m)
+		}
 	}
+}
+
+// reset is what the run removed and its notes: a sentence for each entry
+// set aside, then setAsideKept, then its other notes.
+func (r *resetRun) reset() guest.Reset {
+	var notes []string
+	for _, m := range r.moved {
+		notes = append(notes, m.sentence())
+	}
+	if len(r.moved) > 0 {
+		notes = append(notes, setAsideKept)
+	}
+	return guest.Reset{Removed: r.removed, Notes: append(notes, r.notes...)}
 }
 
 // writePlan records what the run removed and notes so far.
 func (r *resetRun) writePlan() error {
-	data, err := json.Marshal(resetPlan{Removed: r.removed, Notes: r.notes})
+	data, err := json.Marshal(resetPlan{Removed: r.removed, Moved: r.moved})
 	if err != nil {
 		return err
 	}
@@ -211,7 +315,7 @@ func listDir(root *os.Root, rel string) ([]fs.DirEntry, error) {
 		return nil, err
 	}
 	if len(entries) > maxResetEntries {
-		return nil, fmt.Errorf("%s holds more than %d entries", rel, maxResetEntries)
+		return nil, fmt.Errorf("%s holds more than %d entries: %w", rel, maxResetEntries, errTooManyEntries)
 	}
 	slices.SortFunc(entries, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 	return entries, nil
@@ -285,11 +389,11 @@ func nestedGitDirs(root *os.Root) ([]nestedGit, error) {
 		dir := queue[0]
 		queue = queue[1:]
 		entries, err := listDir(root, dir)
+		if seen += len(entries); errors.Is(err, errTooManyEntries) || seen > maxResetEntries {
+			return nil, workTreeTooLarge()
+		}
 		if err != nil {
 			return nil, fmt.Errorf("look for git directories in the work tree: %w", err)
-		}
-		if seen += len(entries); seen > maxResetEntries {
-			return nil, fmt.Errorf("look for git directories in the work tree: it holds more than %d entries", maxResetEntries)
 		}
 		for _, e := range entries {
 			rel := path.Join(dir, e.Name())
@@ -341,45 +445,36 @@ func (r *resetRun) dropNested(n nestedGit) error {
 		}
 		return nil
 	}
-	return r.setAside(n.path, func(to string) string {
-		return noteName(n.path) + " was moved to " + to + "; mv " + to + " " + noteName(n.path) + " puts it back."
-	})
+	return r.setAside(movedRepo, n.path)
 }
 
-// setAside moves rel of the work tree to the next numbered entry of this
-// run's folder under .git, made on first use under a name nothing holds,
-// and notes it in the words say gives for where it went. The note goes
-// into the plan before the move.
-func (r *resetRun) setAside(rel string, say func(to string) string) error {
+// setAside moves rel, a path of the work tree, to the next numbered entry
+// of this run's folder under .git, made on first use under a random name,
+// and records it as kind in the plan before the move.
+func (r *resetRun) setAside(kind, rel string) error {
 	if r.aside == "" {
-		for n := 1; ; n++ {
-			if n > 1000 {
-				return fmt.Errorf("set aside %s: .git holds 1000 folders named %s<n>", rel, setAsidePrefix)
-			}
-			name := setAsidePrefix + strconv.Itoa(n)
-			if _, err := r.git.Lstat(name); errors.Is(err, fs.ErrNotExist) {
-				if err = r.git.Mkdir(name, 0o700); err != nil {
-					return fmt.Errorf("set aside %s: %w", rel, err)
-				}
-				if r.owner != nil {
-					if err = r.git.Lchown(name, int(r.owner.Uid), int(r.owner.Gid)); err != nil {
-						return fmt.Errorf("set aside %s: %w", rel, err)
-					}
-				}
-				r.aside = name
-				break
-			} else if err != nil {
+		var random [8]byte
+		if _, err := rand.Read(random[:]); err != nil {
+			return fmt.Errorf("set aside %s: %w", rel, err)
+		}
+		name := setAsidePrefix + hex.EncodeToString(random[:])
+		if err := r.git.Mkdir(name, 0o700); err != nil {
+			return fmt.Errorf("set aside %s: %w", rel, err)
+		}
+		if r.owner != nil {
+			if err := r.git.Lchown(name, int(r.owner.Uid), int(r.owner.Gid)); err != nil {
 				return fmt.Errorf("set aside %s: %w", rel, err)
 			}
 		}
+		r.aside = name
 	}
-	r.moved++
-	to := ".git/" + r.aside + "/" + strconv.Itoa(r.moved)
-	r.note(say(to))
+	r.count++
+	m := moved{Kind: kind, Path: rel, To: ".git/" + r.aside + "/" + strconv.Itoa(r.count)}
+	r.moved = append(r.moved, m)
 	if err := r.writePlan(); err != nil {
 		return err
 	}
-	if err := r.root.Rename(rel, to); err != nil {
+	if err := r.root.Rename(rel, m.To); err != nil {
 		return fmt.Errorf("set aside %s: %w", rel, err)
 	}
 	return nil
@@ -398,10 +493,7 @@ func (r *resetRun) setAsideGitlinks(git ResetGit) error {
 		if !ok || !strings.HasPrefix(meta, "160000 ") || !r.populated(rel) {
 			continue
 		}
-		name := noteName(rel)
-		if err = r.setAside(rel, func(to string) string {
-			return "Submodule " + name + " was moved to " + to + " with any uncommitted work in it; git submodule update --init " + name + " checks it out again."
-		}); err != nil {
+		if err = r.setAside(movedSubmodule, rel); err != nil {
 			return err
 		}
 	}

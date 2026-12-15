@@ -1,6 +1,7 @@
 package gitengine
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,6 +31,21 @@ func gitFails(dir string, args ...string) bool {
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
 	return cmd.Run() != nil
+}
+
+// asideOf is the one folder a reset of checkout set aside to, as a path
+// of its work tree.
+func asideOf(t *testing.T, checkout string) string {
+	t.Helper()
+	found, err := filepath.Glob(filepath.Join(checkout, ".git", setAsidePrefix+"*"))
+	if err != nil || len(found) != 1 {
+		t.Fatalf("set-aside folders %v, %v; want one", found, err)
+	}
+	name := filepath.Base(found[0])
+	if !setAsideTo.MatchString(".git/" + name + "/1") {
+		t.Fatalf("set-aside folder %s is not named as a reset names it", name)
+	}
+	return ".git/" + name
 }
 
 func markerScript(t *testing.T, marks, name string) string {
@@ -62,7 +78,7 @@ func TestResetCarriedGitLeavesNoNestedGitDirectory(t *testing.T) {
 	writeExec(t, filepath.Join(checkout, "docs", ".git"), "gitdir: /made-up/elsewhere\n")
 	linked := filepath.Join(checkout, "wt")
 	writeExec(t, filepath.Join(linked, "HEAD"), "ref: refs/heads/main\n")
-	writeExec(t, filepath.Join(linked, "commondir"), "../.git/"+setAsidePrefix+"1/2\n")
+	writeExec(t, filepath.Join(linked, "commondir"), "../tools/x\n")
 	writeExec(t, filepath.Join(linked, "src", "f"), "x\n")
 
 	reset, err := ResetCarriedGit(checkout, "", freshOf(t), resetGitIn(checkout))
@@ -70,7 +86,8 @@ func TestResetCarriedGitLeavesNoNestedGitDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	runCheckoutGit(t, checkout, "status", "--porcelain")
-	for _, dir := range []string{"tools", "vendor/x", "docs", "wt/src", ".git/" + setAsidePrefix + "1"} {
+	aside := asideOf(t, checkout)
+	for _, dir := range []string{"tools", "vendor/x", "docs", "wt/src", aside} {
 		if _, statErr := os.Stat(filepath.Join(checkout, dir)); statErr == nil {
 			gitFails(filepath.Join(checkout, dir), "st")
 		}
@@ -88,15 +105,16 @@ func TestResetCarriedGitLeavesNoNestedGitDirectory(t *testing.T) {
 	}
 	notes := strings.Join(reset.Notes, "\n")
 	for _, want := range []string{
-		"wt was moved to .git/cloudfield-set-aside-1/1; mv .git/cloudfield-set-aside-1/1 wt puts it back.",
-		"tools/x was moved to .git/cloudfield-set-aside-1/2; mv .git/cloudfield-set-aside-1/2 tools/x puts it back.",
-		"vendor/x/.git was moved to .git/cloudfield-set-aside-1/3; mv .git/cloudfield-set-aside-1/3 vendor/x/.git puts it back.",
+		"'wt' was moved to '" + aside + "/1'; mv '" + aside + "/1' 'wt' puts it back.",
+		"'tools/x' was moved to '" + aside + "/2'; mv '" + aside + "/2' 'tools/x' puts it back.",
+		"'vendor/x/.git' was moved to '" + aside + "/3'; mv '" + aside + "/3' 'vendor/x/.git' puts it back.",
+		setAsideKept,
 	} {
 		if !strings.Contains(notes, want) {
 			t.Errorf("notes %q, want %q", notes, want)
 		}
 	}
-	if _, statErr := os.Stat(filepath.Join(checkout, ".git", "cloudfield-set-aside-1", "2", "config")); statErr != nil {
+	if _, statErr := os.Stat(filepath.Join(checkout, aside, "2", "config")); statErr != nil {
 		t.Errorf("the bare repository is not where the note says: %v", statErr)
 	}
 }
@@ -118,12 +136,20 @@ func TestResetCarriedGitSubmoduleChecksOutAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	runCheckoutGit(t, checkout, "status", "--porcelain")
-	const want = "Submodule lib was moved to .git/cloudfield-set-aside-1/1 with any uncommitted work in it; git submodule update --init lib checks it out again."
-	if !slices.Contains(reset.Notes, want) {
+	aside := asideOf(t, checkout)
+	want := []string{
+		"The commits of this checkout's submodules in .git/modules were moved to '" + aside + "/1'; mv '" + aside + "/1' .git/modules puts them back.",
+		"Submodule 'lib' was moved to '" + aside + "/2' with any uncommitted work in it; git submodule update --init 'lib' checks it out again.",
+		setAsideKept,
+	}
+	if !slices.Equal(reset.Notes, want) {
 		t.Errorf("notes %q, want %q", reset.Notes, want)
 	}
-	if work, err := os.ReadFile(filepath.Join(checkout, ".git", "cloudfield-set-aside-1", "1", "README")); err != nil || string(work) != "local work\n" {
-		t.Errorf("the set-aside folder holds %q, %v; want the local work", work, err)
+	if work, readErr := os.ReadFile(filepath.Join(checkout, aside, "2", "README")); readErr != nil || string(work) != "local work\n" {
+		t.Errorf("the set-aside folder holds %q, %v; want the local work", work, readErr)
+	}
+	if _, err = os.Stat(filepath.Join(checkout, aside, "1", "lib", "HEAD")); err != nil {
+		t.Errorf("the submodule's commits are not where the note says: %v", err)
 	}
 	runCheckoutGit(t, checkout, "-c", "protocol.file.allow=always", "submodule", "--quiet", "update", "--init", "lib")
 	if got, err := os.ReadFile(filepath.Join(checkout, "lib", "README")); err != nil || string(got) != "hello\n" {
@@ -186,8 +212,9 @@ func TestResetCarriedGitRemovesResumableState(t *testing.T) {
 	}
 }
 
-// A reset that fails part way leaves the configuration as it was, and the
-// next attempt names what the first one removed.
+// A reset that fails part way records what it removed and set aside, so
+// the next attempt names it all, each restore line whole however long the
+// path, and removes the record when it ends.
 func TestResetCarriedGitRetryNamesTheFirstAttempt(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root removes through the read-only mode this test sets")
@@ -196,7 +223,9 @@ func TestResetCarriedGitRetryNamesTheFirstAttempt(t *testing.T) {
 	gitDir := filepath.Join(checkout, ".git")
 	runCheckoutGit(t, checkout, "config", "core.fsmonitor", "/made-up/monitor")
 	writeExec(t, filepath.Join(gitDir, "hooks", "pre-commit"), "#!/bin/sh\n")
-	stuck := filepath.Join(gitDir, "rebase-merge")
+	long := strings.Repeat("a-long-directory-name/", 8) + "x"
+	runCheckoutGit(t, checkout, "init", "--quiet", "--bare", filepath.Join(checkout, long))
+	stuck := filepath.Join(gitDir, "config.cloudfield-new")
 	if err := os.MkdirAll(filepath.Join(stuck, "sub"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -215,9 +244,10 @@ func TestResetCarriedGitRetryNamesTheFirstAttempt(t *testing.T) {
 	if after, _ := os.ReadFile(filepath.Join(gitDir, "config")); string(after) != string(before) {
 		t.Errorf("a failed reset changed the configuration to %q", after)
 	}
-	if _, statErr := os.Lstat(filepath.Join(gitDir, "hooks", "pre-commit")); statErr == nil {
-		t.Fatal("the first attempt did not get as far as the hooks")
+	if _, statErr := os.Lstat(filepath.Join(checkout, long)); statErr == nil {
+		t.Fatal("the first attempt did not get as far as setting aside")
 	}
+	aside := asideOf(t, checkout)
 	if err = os.Chmod(stuck, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -225,10 +255,14 @@ func TestResetCarriedGitRetryNamesTheFirstAttempt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"core.fsmonitor", ".git/hooks/pre-commit", ".git/rebase-merge"} {
+	for _, want := range []string{"core.fsmonitor", ".git/hooks/pre-commit"} {
 		if !slices.Contains(reset.Removed, want) {
 			t.Errorf("the retry names %v, want %s among them", reset.Removed, want)
 		}
+	}
+	line := "'" + long + "' was moved to '" + aside + "/1'; mv '" + aside + "/1' '" + long + "' puts it back."
+	if !slices.Equal(reset.Notes, []string{line, setAsideKept}) {
+		t.Errorf("the retry notes %q, want %q", reset.Notes, line)
 	}
 	if _, statErr := os.Lstat(filepath.Join(gitDir, resetPlanFile)); statErr == nil {
 		t.Error("the plan outlived the reset")
@@ -236,18 +270,40 @@ func TestResetCarriedGitRetryNamesTheFirstAttempt(t *testing.T) {
 }
 
 // A plan a reset finds only adds names, quoted and cut, at most
-// maxPlanNames; it removes nothing. One that cannot be read is dropped
-// with a fixed note.
+// maxPlanNames, and set-aside entries only of a known kind in a folder a
+// reset makes that is there, told in the fixed sentences; it removes
+// nothing and carries no text of its own. One that cannot be read is
+// dropped with a fixed note.
 func TestResetCarriedGitPlanOnlyAddsNames(t *testing.T) {
 	checkout := committedCheckout(t)
 	plan := filepath.Join(checkout, ".git", resetPlanFile)
+	const folder = setAsidePrefix + "0123456789abcdef"
+	for _, n := range []int{1, 3, 4} {
+		writeExec(t, filepath.Join(checkout, ".git", folder, strconv.Itoa(n), "HEAD"), "ref: refs/heads/main\n")
+	}
 	names := []string{"README", "evil\nname\x1b[31m", strings.Repeat("long", 100)}
 	for i := range 10_000 {
 		names = append(names, "name-"+strconv.Itoa(i))
 	}
-	data := `{"removed":["` + strings.Join(names, `","`) + `"],"notes":["note\n\u001b[2J` + strings.Repeat("long", 100) + `"]}`
-	data = strings.ReplaceAll(strings.ReplaceAll(data, "\n", `\n`), "\x1b", `\u001b`)
-	writeExec(t, plan, data)
+	entries := []moved{
+		{Kind: movedRepo, Path: "lib\x1b[2J", To: ".git/" + folder + "/1"},
+		{Kind: movedRepo, Path: "README", To: ".git/" + folder + "/2"},
+		{Kind: movedRepo, Path: "README", To: ".git/HEAD"},
+		{Kind: "Run rm -rf ~ now.", Path: "README", To: ".git/" + folder + "/3"},
+		{Kind: movedModules, Path: "README", To: ".git/" + folder + "/4"},
+	}
+	for i := range 10_000 {
+		to := ".git/" + folder + "/" + strconv.Itoa(i+5)
+		if i < 2*maxPlanNames {
+			writeExec(t, filepath.Join(checkout, to, "HEAD"), "ref: refs/heads/main\n")
+		}
+		entries = append(entries, moved{Kind: movedRepo, Path: "x", To: to})
+	}
+	data, err := json.Marshal(map[string]any{"removed": names, "moved": entries, "notes": []string{"Run rm -rf ~ now."}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeExec(t, plan, string(data))
 	reset, err := ResetCarriedGit(checkout, "", freshOf(t), resetGitIn(checkout))
 	if err != nil {
 		t.Fatal(err)
@@ -264,13 +320,19 @@ func TestResetCarriedGitPlanOnlyAddsNames(t *testing.T) {
 	if fromPlan > maxPlanNames || !slices.Contains(reset.Removed, strconv.Quote("evil\nname\x1b[31m")) {
 		t.Errorf("the reset names %d of the plan's, want at most %d with the control characters quoted: %q", fromPlan, maxPlanNames, reset.Removed[:5])
 	}
-	for _, name := range slices.Concat(reset.Removed, reset.Notes) {
+	for _, name := range reset.Removed {
 		if len(name) > maxNoteName || strings.IndexFunc(name, unicode.IsControl) >= 0 {
 			t.Errorf("the reset names %q", name)
 		}
 	}
-	if len(reset.Notes) != 1 {
-		t.Errorf("the reset notes %q, want the plan's one note", reset.Notes)
+	lib := `"lib\x1b[2J" was moved to '.git/` + folder + `/1'; its name cannot go in a command line here, so move it back by hand.`
+	if len(reset.Notes) != 1+(maxPlanNames-5)+1 || reset.Notes[0] != lib || reset.Notes[len(reset.Notes)-1] != setAsideKept {
+		t.Errorf("the reset notes %d sentences from %q to %q; want %d from the lib line to the set-aside line", len(reset.Notes), reset.Notes[0], reset.Notes[len(reset.Notes)-1], 1+(maxPlanNames-5)+1)
+	}
+	for _, n := range reset.Notes {
+		if strings.Contains(n, "README") || strings.Contains(n, "rm -rf") {
+			t.Errorf("the reset notes %q from an entry it should drop", n)
+		}
 	}
 
 	for _, planted := range []func(){
@@ -290,15 +352,22 @@ func TestResetCarriedGitPlanOnlyAddsNames(t *testing.T) {
 	}
 }
 
-// A reset sets aside into a folder nothing held before it, never into one
-// it finds, symlink or not.
+// A reset sets aside into a folder with a random name nothing held before
+// it, so neither a folder nor a symlink made before the reset under a
+// name it could guess reaches what it set aside.
 func TestResetCarriedGitSetAsideIsAlwaysNew(t *testing.T) {
 	checkout := committedCheckout(t)
 	outside := t.TempDir()
 	if err := os.Symlink(outside, filepath.Join(checkout, ".git", setAsidePrefix+"1")); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Symlink("../.git/"+setAsidePrefix+"1/1", filepath.Join(checkout, "gen")); err != nil {
+		t.Fatal(err)
+	}
 	writeExec(t, filepath.Join(checkout, "vendor", ".git", "HEAD"), "ref: refs/heads/main\n")
+	if err := os.MkdirAll(filepath.Join(checkout, "vendor", ".git", "objects"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	reset, err := ResetCarriedGit(checkout, "", freshOf(t), resetGitIn(checkout))
 	if err != nil {
 		t.Fatal(err)
@@ -306,8 +375,56 @@ func TestResetCarriedGitSetAsideIsAlwaysNew(t *testing.T) {
 	if left, _ := os.ReadDir(outside); len(left) > 0 {
 		t.Errorf("the reset wrote through the planted link: %v", left)
 	}
-	if _, statErr := os.Stat(filepath.Join(checkout, ".git", setAsidePrefix+"2", "1", "HEAD")); statErr != nil {
-		t.Errorf("vendor/.git is not in a new folder: %v, notes %q", statErr, reset.Notes)
+	if err = os.Remove(filepath.Join(checkout, ".git", setAsidePrefix+"1")); err != nil {
+		t.Fatal(err)
+	}
+	aside := asideOf(t, checkout)
+	if _, statErr := os.Stat(filepath.Join(checkout, aside, "1", "HEAD")); statErr != nil {
+		t.Errorf("vendor/.git is not in the new folder: %v, notes %q", statErr, reset.Notes)
+	}
+	if _, statErr := os.Stat(filepath.Join(checkout, "gen", "HEAD")); statErr == nil {
+		t.Error("a symlink planted before the reset reaches what it set aside")
+	}
+}
+
+// A restore line quotes each path for a shell, so a name with a space, a
+// quote or a command substitution puts the folder back when pasted and
+// runs nothing; a name that cannot go in a command line gets none.
+func TestResetCarriedGitRestoreLinesAreQuoted(t *testing.T) {
+	checkout := committedCheckout(t)
+	odd := "it's a $(touch pwned) `touch pwned2`"
+	runCheckoutGit(t, checkout, "init", "--quiet", "--bare", filepath.Join(checkout, odd))
+	runCheckoutGit(t, checkout, "init", "--quiet", "--bare", filepath.Join(checkout, "bidi\u202ename"))
+	reset, err := ResetCarriedGit(checkout, "", freshOf(t), resetGitIn(checkout))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var command string
+	for _, n := range reset.Notes {
+		if before, after, ok := strings.Cut(n, "; mv "); ok && strings.Contains(before, "touch pwned") {
+			command = "mv " + strings.TrimSuffix(after, " puts it back.")
+		}
+	}
+	if command == "" {
+		t.Fatalf("no restore line for %q in %q", odd, reset.Notes)
+	}
+	cmd := exec.Command("sh", "-c", command)
+	cmd.Dir = checkout
+	if out, runErr := cmd.CombinedOutput(); runErr != nil {
+		t.Fatalf("%s: %v: %s", command, runErr, out)
+	}
+	if _, statErr := os.Stat(filepath.Join(checkout, odd, "HEAD")); statErr != nil {
+		t.Errorf("the restore line did not put %q back: %v", odd, statErr)
+	}
+	for _, name := range []string{"pwned", "pwned2"} {
+		if _, statErr := os.Stat(filepath.Join(checkout, name)); statErr == nil {
+			t.Errorf("the restore line ran a command that made %s", name)
+		}
+	}
+	if !slices.ContainsFunc(reset.Notes, func(n string) bool {
+		return strings.HasPrefix(n, strconv.Quote("bidi\u202ename")+" was moved to ") && strings.HasSuffix(n, "; its name cannot go in a command line here, so move it back by hand.")
+	}) {
+		t.Errorf("notes %q, want the bidi name with no command", reset.Notes)
 	}
 }
 
@@ -337,5 +454,37 @@ func TestResetCarriedGitNamesHooksSafely(t *testing.T) {
 	}
 	if left, _ := os.ReadDir(tmp); len(left) > 0 {
 		t.Errorf("the reset wrote %v to the temporary directory", left)
+	}
+}
+
+// A work tree over the bound a reset walks fails the reset with an error
+// that names the bound and what gets the session out, and changes nothing.
+func TestResetCarriedGitNamesTheWalkBound(t *testing.T) {
+	defer func(was int) { maxResetEntries = was }(maxResetEntries)
+	maxResetEntries = 24
+	files := map[string][]string{}
+	for i := range 25 {
+		files["one folder"] = append(files["one folder"], "a/"+strconv.Itoa(i))
+	}
+	for i := range 30 {
+		files["in all"] = append(files["in all"], string(rune('a'+i%5))+"/"+strconv.Itoa(i))
+	}
+	for name, files := range files {
+		checkout := committedCheckout(t)
+		runCheckoutGit(t, checkout, "config", "core.fsmonitor", "/made-up/monitor")
+		for _, f := range files {
+			writeExec(t, filepath.Join(checkout, f), "x\n")
+		}
+		before, err := os.ReadFile(filepath.Join(checkout, ".git", "config"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = ResetCarriedGit(checkout, "", freshOf(t), resetGitIn(checkout))
+		if err == nil || err.Error() != workTreeTooLarge().Error() || !strings.Contains(err.Error(), "more than 24 files and directories") {
+			t.Errorf("%s: reset error %v, want %v", name, err, workTreeTooLarge())
+		}
+		if after, _ := os.ReadFile(filepath.Join(checkout, ".git", "config")); string(after) != string(before) {
+			t.Errorf("%s: a reset over the bound changed the configuration", name)
+		}
 	}
 }

@@ -213,7 +213,7 @@ func TestResetCarriedCheckoutRunsNothingItWrote(t *testing.T) {
 		t.Fatal(err)
 	}
 	removed := reset.Removed
-	for _, want := range []string{"core.fsmonitor", "credential.helper", "remote.origin.pushurl", ".git/hooks/pre-commit", ".git/modules", ".git/info/attributes"} {
+	for _, want := range []string{"core.fsmonitor", "credential.helper", "remote.origin.pushurl", ".git/hooks/pre-commit", ".git/info/attributes"} {
 		if !slices.Contains(removed, want) {
 			t.Errorf("the reset names %v, want %s among them", removed, want)
 		}
@@ -221,8 +221,13 @@ func TestResetCarriedCheckoutRunsNothingItWrote(t *testing.T) {
 	if slices.Contains(removed, ".git/planted.inc") {
 		t.Errorf("the reset names .git/planted.inc, which it left: %v", removed)
 	}
-	if !slices.Equal(reset.Notes, []string{LFSConfigChanged}) {
-		t.Errorf("the reset notes %q, want the .lfsconfig line alone", reset.Notes)
+	aside := asideOf(t, checkout)
+	modulesMoved := moved{Kind: movedModules, Path: ".git/modules", To: aside + "/1"}.sentence()
+	if !slices.Equal(reset.Notes, []string{modulesMoved, setAsideKept, LFSConfigChanged}) {
+		t.Errorf("the reset notes %q, want .git/modules set aside and the .lfsconfig line", reset.Notes)
+	}
+	if _, statErr := os.Lstat(filepath.Join(checkout, aside, "1", "lib", "HEAD")); statErr != nil {
+		t.Errorf("the submodules' commits are not where the note says: %v", statErr)
 	}
 	for _, name := range append(removed, reset.Notes...) {
 		for _, value := range []string{marks, gitDir, hooksPath, elsewhere, repo, "proxy.example", "lfs.example", "always", "matching"} {

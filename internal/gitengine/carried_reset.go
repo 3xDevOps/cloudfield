@@ -191,6 +191,13 @@ func ResetCarriedGit(dir, base string, fresh FreshSettings, git ResetGit) (guest
 	if err != nil {
 		return guest.Reset{}, err
 	}
+	modules, err := gitRoot.Lstat("modules")
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return guest.Reset{}, err
+	}
+	if err == nil && !modules.IsDir() {
+		state = append(state, "modules")
+	}
 	for _, rel := range state {
 		r.remove(".git/" + rel)
 	}
@@ -214,6 +221,11 @@ func ResetCarriedGit(dir, base string, fresh FreshSettings, git ResetGit) (guest
 	}
 	for _, n := range nested {
 		if err = r.dropNested(n); err != nil {
+			return guest.Reset{}, err
+		}
+	}
+	if modules != nil && modules.IsDir() {
+		if err = r.setAside(movedModules, ".git/modules"); err != nil {
 			return guest.Reset{}, err
 		}
 	}
@@ -246,7 +258,7 @@ func ResetCarriedGit(dir, base string, fresh FreshSettings, git ResetGit) (guest
 	if err = gitRoot.Remove(resetPlanFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return guest.Reset{}, err
 	}
-	return guest.Reset{Removed: r.removed, Notes: r.notes}, nil
+	return r.reset(), nil
 }
 
 // lfsConfigChanged reports whether the .lfsconfig in root, the work tree,

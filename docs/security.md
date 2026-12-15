@@ -1150,20 +1150,22 @@ checkout the session keeps before the agent runs:
   the old one or the new one, never part of both.
 - It removes the hooks other than git's `*.sample` files,
   `.git/config.worktree`, `.git/info/attributes`, `.git/info/grafts`,
-  `.git/modules`, `.git/worktrees`, `.git/commondir`,
+  `.git/worktrees`, `.git/commondir`,
   `.git/objects/info/alternates` and `http-alternates`, `.git/shallow`,
   `.git/branches`, `.git/remotes`, `.git/refs/replace`, the state of an
   unfinished merge, rebase, cherry-pick, revert or bisect, and `rr-cache`.
   A new checkout is never shallow.
-- It clears the assume-unchanged and skip-worktree marks in the index,
-  so `git status` shows every change to a tracked file.
+- It clears the assume-unchanged and skip-worktree marks in the index.
 - A `.git` directory anywhere in the work tree, any other directory git
-  takes for a repository, such as a bare one, and a submodule's
-  directory with files in it, are moved under a new
-  `.git/cloudfield-set-aside-<n>/`, with any uncommitted work in them.
-  The note gives the command that puts each back:
-  `mv <to> <path>`, or `git submodule update --init <path>` for a
-  submodule. A `.git` file below the top of the work tree is removed.
+  takes for a repository, such as a bare one, a submodule's directory
+  with files in it and `.git/modules`, which holds the submodules'
+  commits, are moved under a new `.git/cloudfield-set-aside-<random>/`,
+  with any uncommitted work in them. The note gives, with each path in
+  single quotes, the command that puts each back: `mv <to> <path>`, or
+  `git submodule update --init <path>` for a submodule; a path with a
+  control character gets no command. What was set aside keeps the git
+  settings and hooks the carried session wrote; read them before you use
+  it. A `.git` file below the top of the work tree is removed.
 
 Nothing a carried session wrote there runs, or decides where git sends
 your credentials, in the ordinary session. A timeline note names the
@@ -1171,7 +1173,10 @@ keys and paths removed, never their values; a key whose subsection is
 not a plain name, such as `url.<base>.insteadOf`, shows as
 `url.*.insteadof`. A failed reset fails the start with its error; the
 next start runs the reset again, and its note also names what the failed
-attempt removed. Settings git reads from tracked files, `.lfsconfig` and
+attempt removed and set aside. A work tree of more than 1,048,576 files and
+directories fails the reset and the start with an error saying so, and
+the session stays stopped: start a new session from its branch. Work
+that was not pushed stays in the stopped session's checkout. Settings git reads from tracked files, `.lfsconfig` and
 `.gitmodules`, stay in the work tree; the note says `.lfsconfig in the
 work tree differs from the base commit.` when that file is new or
 changed, since git-lfs takes its server from it.
