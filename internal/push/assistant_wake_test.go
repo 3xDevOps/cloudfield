@@ -66,3 +66,17 @@ func TestAssistantWakePushReachesTheSinkWithNoDevice(t *testing.T) {
 		t.Fatal("a member with a linked sink and no device did not hear the limit notice")
 	}
 }
+
+func TestStartFailurePushCarriesNoErrorText(t *testing.T) {
+	t.Parallel()
+	if p := WakeStartFailed(); p.Title != "Assistant could not start" || p.Body != "Open Cloudfield to see why." || p.URL != AssistantLink {
+		t.Fatalf("push = %+v; want the fixed sentence", p)
+	}
+	if p := WakeUsageLimit(time.Date(2026, 12, 15, 10, 15, 0, 0, time.UTC)); p.Body !=
+		"Your Assistant's account hit its usage limit. It tries again at 10:15 UTC; your sessions' questions come to you meanwhile." {
+		t.Fatalf("usage limit push = %+v", p)
+	}
+	if p := WakeSignedOut(); p.Title != "Assistant signed out" || p.Body != "It cannot prepare picks until you sign it in again." {
+		t.Fatalf("signed out push = %+v", p)
+	}
+}

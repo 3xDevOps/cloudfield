@@ -19,6 +19,14 @@ const (
 	TopicWakeBudgetOver = "budget:wake:over"
 )
 
+// The topics of the pushes about a member's Assistant turns that could not
+// start or run.
+const (
+	TopicWakeSignedOut   = "fault:signed_out"
+	TopicWakeUsageLimit  = "fault:usage_limit"
+	TopicWakeStartFailed = "fault:start"
+)
+
 // AssistantWakePush is a push about a member's Assistant preparing picks
 // while they are away. Topic tags it on the device; URL is what a tap opens.
 type AssistantWakePush struct {
@@ -45,6 +53,27 @@ func WakeBudgetReached(limit int, frees time.Time) AssistantWakePush {
 			limit, frees.UTC().Format("15:04 UTC")),
 		URL: AssistantLink,
 	}
+}
+
+// WakeSignedOut is the push when the member's Assistant is signed out.
+func WakeSignedOut() AssistantWakePush {
+	return AssistantWakePush{Topic: TopicWakeSignedOut, Title: "Assistant signed out",
+		Body: "It cannot prepare picks until you sign it in again.", URL: AssistantLink}
+}
+
+// WakeUsageLimit is the push when the Assistant's account hit its usage
+// limit; next is when it tries again.
+func WakeUsageLimit(next time.Time) AssistantWakePush {
+	return AssistantWakePush{Topic: TopicWakeUsageLimit, Title: "Assistant usage limit",
+		Body: fmt.Sprintf("Your Assistant's account hit its usage limit. It tries again at %s; your sessions' questions come to you meanwhile.",
+			next.UTC().Format("15:04 UTC")),
+		URL: AssistantLink}
+}
+
+// WakeStartFailed is the push when a turn could not start. It carries no
+// error text: the app shows the error.
+func WakeStartFailed() AssistantWakePush {
+	return AssistantWakePush{Topic: TopicWakeStartFailed, Title: "Assistant could not start", Body: "Open Cloudfield to see why.", URL: AssistantLink}
 }
 
 // AssistantWake sends p to member's devices at once, as a notice, then
