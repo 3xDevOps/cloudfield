@@ -327,7 +327,7 @@ func (c *Consumer) notStarted(f fence, member domain.MemberID, batch string, err
 
 // ended is how batch's wake ends whose one-off started and returned res.
 func (c *Consumer) ended(f fence, member domain.MemberID, batch string, state *store.WakeState, res Result) func(context.Context) error {
-	e := store.WakeEnd{Ended: res.Ended, Error: res.Error, Agent: res.Agent, Reply: res.Reply, Refund: true}
+	e := store.WakeEnd{Ended: res.Ended, Error: res.Error, Agent: res.Agent, Reply: res.Reply, Refund: true, Unsent: res.Unsent}
 	switch res.Ended {
 	case EndedDone:
 		return func(ctx context.Context) error {

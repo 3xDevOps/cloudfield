@@ -204,14 +204,15 @@ func (s *Service) parkedNeed(ctx context.Context, m *member, origin Origin, c *p
 	return needs[0], nil
 }
 
-// pick is the option c's answer names, or its words.
+// pick is the option c's answer names, or its words; a permission's pick
+// is its option alone.
 func pick(c *protocol.AssistantConfirmation) string {
 	var p struct {
 		OptionID string `json:"option_id"`
 		Text     string `json:"text"`
 	}
 	_ = json.Unmarshal(c.Params, &p)
-	if p.Text != "" {
+	if p.Text != "" && c.Method != protocol.MethodRunInputRespond {
 		return p.Text
 	}
 	return p.OptionID

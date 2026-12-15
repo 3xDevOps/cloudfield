@@ -58,9 +58,10 @@ type Spec struct {
 }
 
 // Result is how a one-off that started ended: Error is the real error, as
-// is, for a failed one.
+// is, for a failed one. Unsent says none of its prompt was written.
 type Result struct {
 	Agent, Ended, Error, Reply string
+	Unsent                     bool
 }
 
 // The errors of a one-off that did not start.

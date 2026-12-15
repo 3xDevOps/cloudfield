@@ -251,21 +251,28 @@ func TestAPickCarriesItsReasonOffTheCall(t *testing.T) {
 // question.answer with both option_id and text before any card or door,
 // with the server's own message.
 func TestAnAnswerNamesAnOptionOrWordsNotBoth(t *testing.T) {
-	for _, wake := range []bool{true, false} {
-		caller := &attentionCaller{}
-		var doors int
-		s := &Server{Caller: caller, Member: "m1", Wake: wake, Delegates: func(context.Context) (bool, error) { return true, nil },
-			Confirm: func(context.Context, protocol.AssistantConfirmation) error {
-				doors++
-				return nil
-			}}
-		_, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodQuestionAnswer,
-			Params: json.RawMessage(`{"question_id":"q-1","option_id":"merge","text":"long names read better"}`)})
-		if perr == nil || perr.Code != protocol.CodeInvalidParams || perr.Message != "one of option_id and text is required" {
-			t.Fatalf("an option with words, wake %v = %v; want the server's refusal", wake, perr)
-		}
-		if doors != 0 || slices.Contains(caller.calls, protocol.MethodQuestionAnswer) {
-			t.Fatalf("wake %v: %d door calls and session calls %v; want none", wake, doors, caller.calls)
+	for _, tc := range []struct {
+		method, params, refusal string
+	}{
+		{protocol.MethodQuestionAnswer, `{"question_id":"q-1","option_id":"merge","text":"long names read better"}`, "one of option_id and text is required"},
+		{protocol.MethodRunInputRespond, `{"run_id":"r-1","request_id":"p-1","option_id":"allow","text":"why"}`,
+			"run.input.respond: a request is answered by option_id alone; it takes no text"},
+	} {
+		for _, wake := range []bool{true, false} {
+			caller := &attentionCaller{}
+			var doors int
+			s := &Server{Caller: caller, Member: "m1", Wake: wake, Delegates: func(context.Context) (bool, error) { return true, nil },
+				Confirm: func(context.Context, protocol.AssistantConfirmation) error {
+					doors++
+					return nil
+				}}
+			_, perr := s.dispatch(t.Context(), protocol.Request{Method: tc.method, Params: json.RawMessage(tc.params)})
+			if perr == nil || perr.Code != protocol.CodeInvalidParams || perr.Message != tc.refusal {
+				t.Fatalf("%s with an option and words, wake %v = %v; want %q", tc.method, wake, perr, tc.refusal)
+			}
+			if doors != 0 || slices.Contains(caller.calls, tc.method) {
+				t.Fatalf("%s, wake %v: %d door calls and session calls %v; want none", tc.method, wake, doors, caller.calls)
+			}
 		}
 	}
 }

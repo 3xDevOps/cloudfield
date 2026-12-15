@@ -99,6 +99,8 @@ type OneOffResult struct {
 	Spend     acphost.Spend
 	StartedAt time.Time
 	EndedAt   time.Time
+	// Unsent says the session refused the prompt before writing any of it.
+	Unsent bool
 }
 
 var (
@@ -578,6 +580,7 @@ func (s *Service) oneOff(run context.Context, m *member, agent string, spec OneO
 				res = OneOffResult{Ended: OneOffUsageLimit, Error: message}
 			} else {
 				res = failed(fmt.Errorf("assistant: send the one-off's prompt%s: %w", stderr.suffix(), promptErr))
+				res.Unsent = errors.Is(promptErr, acphost.ErrPromptUnsent)
 			}
 		case st := <-idle:
 			if wrote != nil || st.Turn < turn {
@@ -593,6 +596,13 @@ func (s *Service) oneOff(run context.Context, m *member, agent string, spec OneO
 		case <-sess.Done():
 			over = true
 			res = OneOffResult{Ended: OneOffFailed, Error: "the adapter exited" + stderr.suffix()}
+			if prompted != nil {
+				select {
+				case promptErr := <-prompted:
+					res.Unsent = errors.Is(promptErr, acphost.ErrPromptUnsent)
+				case <-time.After(callbackGrace):
+				}
+			}
 			// The stop at the end of run ends the adapter too.
 			if run.Err() != nil {
 				res = ended(run)

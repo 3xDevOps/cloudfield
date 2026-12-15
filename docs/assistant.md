@@ -277,12 +277,13 @@ With the server option `assistant-wake` on ([While you are away](#while-you-are-
 turning it off also holds your [approval rules](#approval-rules),
 [grants](#grants-and-pause) and [auto-approval](#auto-approval): until you
 resume them, none of them passes a call, and a call one of them would have
-passed shows you a card instead. With the option off, turning the
+passed shows you a card instead. The card does not name the hold; only
+`cfd member assistant resume` does, with the time it began and what it
+keeps. With the option off, turning the
 assistant off and on changes none of them, and `cfd member assistant resume`
 prints `nothing is held`. Once a server turns the option on, a hold written
 while it was off applies, to a member who turned the assistant off or had it
-off when the server was upgraded, until they resume: their cards name it and
-the list below shows it. Turning it on again lifts the hold at once
+off when the server was upgraded, until they resume. Turning it on again lifts the hold at once
 only when you keep no rule, no grant, revoked or not, and auto-approval is
 off. Otherwise list what waits, then resume that list:
 
@@ -302,7 +303,7 @@ want first. The resume is refused while the assistant is off. If anything
 the list shows changed since you printed it, or you turned the assistant
 off and on again, the resume fails with
 `what resumes changed since you looked; review the new list` and prints
-the new list. Only you can resume, from the Cloudfield app or the CLI; the
+the new list. Only you can resume, with the CLI; the
 assistant and connectors are refused. Each resume is a security entry in
 the audit log.
 

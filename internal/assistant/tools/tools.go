@@ -488,15 +488,22 @@ func refusedAnswerVersion(req protocol.Request) *protocol.Error {
 }
 
 // refusedOptionWithWords refuses, before any card or door, a
-// question.answer naming both an option and words, as the server does.
+// question.answer or run.input.respond naming both an option and words.
 func refusedOptionWithWords(req protocol.Request) *protocol.Error {
-	if req.Method != protocol.MethodQuestionAnswer {
+	if req.Method != protocol.MethodQuestionAnswer && req.Method != protocol.MethodRunInputRespond {
 		return nil
 	}
-	if p, err := protocol.DecodeParams[protocol.QuestionAnswerParams](req.Params); err == nil && p.OptionID != "" && p.Text != "" {
-		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: "one of option_id and text is required"}
+	var p struct {
+		OptionID string `json:"option_id"`
+		Text     string `json:"text"`
 	}
-	return nil
+	switch {
+	case json.Unmarshal(req.Params, &p) != nil || p.OptionID == "" || p.Text == "":
+		return nil
+	case req.Method == protocol.MethodRunInputRespond:
+		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: req.Method + ": a request is answered by option_id alone; it takes no text"}
+	}
+	return &protocol.Error{Code: protocol.CodeInvalidParams, Message: "one of option_id and text is required"}
 }
 
 // refusedWatch refuses, before any card is made, a watch.create the server

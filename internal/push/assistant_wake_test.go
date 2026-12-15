@@ -2,10 +2,12 @@ package push
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -120,8 +123,63 @@ func TestAssistantWakeLogsNoProviderText(t *testing.T) {
 	}
 }
 
-// A notice no device took only for now, with no sink, is ErrBusy and
+// A notice no device took only for now, with no sink, is ErrNotTaken and
 // carries no provider text; sent again, it arrives once.
+// unlinked is a sink installed for the server that has no way to reach
+// any member.
+type unlinked struct{}
+
+func (unlinked) Need(context.Context, *domain.Run, Need) error         { return nil }
+func (unlinked) Clear(context.Context, domain.RunID) error             { return nil }
+func (unlinked) Notice(context.Context, domain.MemberID, Notice) error { return ErrNoRecipient }
+
+// A notice nothing took, where nothing was sent, is ErrNotTaken: a sole
+// device that answered 503 beside a sink with no link for the member, or a
+// device that could not be connected to.
+func TestAssistantWakeThatNothingTookIsSentAgain(t *testing.T) {
+	t.Run("busy device, sink with no link", func(t *testing.T) {
+		h := newHarness(t)
+		h.svc.UseSink(unlinked{})
+		phone := newBrowser(t)
+		var tries, taken atomic.Int32
+		service := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if tries.Add(1) == 1 {
+				http.Error(w, "busy at /send/marker-path-4d2", http.StatusServiceUnavailable)
+				return
+			}
+			taken.Add(1)
+			w.WriteHeader(http.StatusCreated)
+		}))
+		t.Cleanup(service.Close)
+		if err := h.svc.Subscribe(h.ctx, h.ada.ID, service.URL+"/send/marker-path-4d2", phone.p256dh(), phone.authKey()); err != nil {
+			t.Fatalf("Subscribe: %v", err)
+		}
+		err := h.svc.AssistantWake(h.ctx, h.ada.ID, WakeSignedOut())
+		if !errors.Is(err, ErrNotTaken) || strings.Contains(err.Error(), "marker-path-4d2") {
+			t.Fatalf("AssistantWake on a busy device beside an unlinked sink = %v; want ErrNotTaken with no provider text", err)
+		}
+		if err = h.svc.AssistantWake(h.ctx, h.ada.ID, WakeSignedOut()); err != nil || taken.Load() != 1 {
+			t.Fatalf("AssistantWake again = %v, taken %d times; want nil, once", err, taken.Load())
+		}
+	})
+	t.Run("no connection", func(t *testing.T) {
+		h := newHarness(t)
+		phone := newBrowser(t)
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		addr := l.Addr().String()
+		_ = l.Close()
+		if err = h.svc.Subscribe(h.ctx, h.ada.ID, "https://"+addr+"/send/marker-path-7e3", phone.p256dh(), phone.authKey()); err != nil {
+			t.Fatalf("Subscribe: %v", err)
+		}
+		if err = h.svc.AssistantWake(h.ctx, h.ada.ID, WakeSignedOut()); !errors.Is(err, ErrNotTaken) {
+			t.Fatalf("AssistantWake on a device that could not be connected to = %v; want ErrNotTaken", err)
+		}
+	})
+}
+
 func TestAssistantWakeOnABusyDeviceIsSentAgain(t *testing.T) {
 	h := newHarness(t)
 	phone := newBrowser(t)
@@ -139,8 +197,8 @@ func TestAssistantWakeOnABusyDeviceIsSentAgain(t *testing.T) {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	err := h.svc.AssistantWake(h.ctx, h.ada.ID, WakeSignedOut())
-	if !errors.Is(err, ErrBusy) || strings.Contains(err.Error(), "marker-path-9c1") {
-		t.Fatalf("AssistantWake on a busy device = %v; want ErrBusy with no provider text", err)
+	if !errors.Is(err, ErrNotTaken) || strings.Contains(err.Error(), "marker-path-9c1") {
+		t.Fatalf("AssistantWake on a busy device = %v; want ErrNotTaken with no provider text", err)
 	}
 	if err = h.svc.AssistantWake(h.ctx, h.ada.ID, WakeSignedOut()); err != nil {
 		t.Fatalf("AssistantWake again: %v", err)

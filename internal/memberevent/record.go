@@ -100,6 +100,18 @@ func (r *Recorder) Record(ctx context.Context, e Event) error {
 		}
 	}
 	now := r.Now()
+	if e.Kind == KindReport && e.Run != nil {
+		// Read after now: a change from here on is later than the event,
+		// which a wake then finds superseded.
+		cur, cerr := r.Store.GetRun(ctx, e.Run.ID)
+		if cerr != nil {
+			return fmt.Errorf("record event %s: read session %s: %w", e.NeedKey, e.Run.ID, cerr)
+		}
+		was, is := e.Run.StatusChangedAt, cur.StatusChangedAt
+		if (was == nil) != (is == nil) || was != nil && !was.Equal(*is) {
+			return nil
+		}
+	}
 	f := Facts{Kind: e.Kind, Own: true, UsageLimit: e.UsageLimit, Payload: e.Payload}
 	if run := e.Run; run != nil {
 		f.Own = run.MemberID == e.Member && !run.AdoptionNeeded

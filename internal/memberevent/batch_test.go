@@ -2,6 +2,7 @@ package memberevent
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -149,6 +150,37 @@ func TestWakeBatchCloses(t *testing.T) {
 // A finish never opens a batch; it rides along with an open one without
 // moving its close. A blocking item that joins later brings the close
 // forward to 2 minutes after the batch opened.
+func TestAReportReadBeforeTheSessionMovedOnRecordsNothing(t *testing.T) {
+	t.Parallel()
+	f := newBatchFixture(t)
+	read, err := f.db.GetRun(f.ctx, f.run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := func(run *domain.Run) string {
+		t.Helper()
+		key := domain.ReportNeed(run.ID, run.StatusSeq)
+		if err := f.rec.Record(f.ctx, Event{Member: f.member, NeedKey: key, Kind: KindReport, Run: run}); err != nil {
+			t.Fatal(err)
+		}
+		return key
+	}
+	if _, err = f.db.UpdateRunStatus(f.ctx, f.run.ID, domain.RunCompleted, "", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	stale := report(read)
+	if e, err := f.db.GetMemberEvent(f.ctx, f.member, stale); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("event of a report read before the session moved on = %+v, %v; want none", e, err)
+	}
+	now, err := f.db.GetRun(f.ctx, f.run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.db.GetMemberEvent(f.ctx, f.member, report(now)); err != nil {
+		t.Fatalf("event of the session's current report: %v; want it recorded", err)
+	}
+}
+
 func TestAFinishRidesAlongAndNeverOpensABatch(t *testing.T) {
 	t.Parallel()
 	f := newBatchFixture(t)

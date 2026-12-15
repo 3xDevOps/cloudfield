@@ -110,7 +110,8 @@ type Need struct {
 // Clear whenever the run is read needing nothing. Either is called again
 // after retry while it fails and the run stays as it was. Notice is a
 // member's news of a workspace, after their devices, called again after
-// retry while it fails with other than Final and the news still stands.
+// retry while it fails with other than Final and the news still stands;
+// ErrNoRecipient for a member it cannot reach.
 type Sink interface {
 	Need(ctx context.Context, run *domain.Run, n Need) error
 	Clear(ctx context.Context, run domain.RunID) error
@@ -125,11 +126,15 @@ type Final struct{ Err error }
 func (f Final) Error() string { return f.Err.Error() }
 func (f Final) Unwrap() error { return f.Err }
 
+// ErrNoRecipient is a Sink's Notice for a member it has no way to reach,
+// such as one with no Slack link: nothing was sent, and nothing failed.
+var ErrNoRecipient = errors.New("push: the member is not reachable this way")
+
 type noSink struct{}
 
 func (noSink) Need(context.Context, *domain.Run, Need) error         { return nil }
 func (noSink) Clear(context.Context, domain.RunID) error             { return nil }
-func (noSink) Notice(context.Context, domain.MemberID, Notice) error { return nil }
+func (noSink) Notice(context.Context, domain.MemberID, Notice) error { return ErrNoRecipient }
 
 // Service announces needs and manages subscriptions.
 type Service struct {

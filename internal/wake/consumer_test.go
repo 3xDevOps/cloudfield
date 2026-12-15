@@ -412,6 +412,42 @@ func TestHundredAndFirstWakeGoesToInboxWithOnePush(t *testing.T) {
 	}
 }
 
+func TestAPromptRefusedBeforeItsWriteLeavesTheLastTurnForItsRetry(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	for i := range 99 {
+		c := store.BudgetCharge{Member: h.member, Kind: store.BudgetWake, Ref: "old-" + string(rune('a'+i%26)) + string(rune('a'+i/26)), At: t0}
+		if _, _, err := h.db.ChargeBudget(h.ctx, c, 100); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.runner.run = func(_ context.Context, spec Spec) (Result, error) {
+		if err := spec.Started("exec-" + spec.Batch); err != nil {
+			return Result{}, err
+		}
+		if err := spec.Sent(); err != nil {
+			return Result{}, err
+		}
+		return Result{Agent: "claude", Ended: EndedFailed, Error: "the adapter exited", Unsent: true}, nil
+	}
+	need := h.question()
+	h.tick()
+	if h.charges() != 99 || h.event(need).State != store.MemberEventOpen || h.notify.count(push.TopicWakeBudgetOver) != 0 {
+		t.Fatalf("charges %d, event %s, pushes %+v after a prompt that was never written; want 99, open, no limit push",
+			h.charges(), h.event(need).State, h.notify.sent)
+	}
+	h.runner.run = nil
+	h.advance(5 * time.Minute)
+	h.tick()
+	if w := h.lastWake(); h.runner.calls() != 2 || h.runner.prompts() != 1 || w.State != store.WakeDone || h.event(need).State != store.MemberEventWoken {
+		t.Fatalf("turns %d, prompts %d, wake %s, event %s; want the retry to run and handle it",
+			h.runner.calls(), h.runner.prompts(), w.State, h.event(need).State)
+	}
+	if h.charges() != 100 || h.notify.count(push.TopicWakeBudgetOver) != 1 || h.notify.total() != 1 {
+		t.Fatalf("charges %d, pushes %+v; want 100 and one limit push", h.charges(), h.notify.sent)
+	}
+}
+
 func TestWakeThatCouldNotStartIsNotCounted(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

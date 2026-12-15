@@ -375,6 +375,11 @@ func (d *DB) AssistantOptionsAtStart(ctx context.Context, sandbox, wake bool) er
 		if txErr != nil && !errors.Is(txErr, sql.ErrNoRows) {
 			return txErr
 		}
+		if !wake {
+			if _, txErr = tx.ExecContext(ctx, `DELETE FROM shadow_item_closes`); txErr != nil {
+				return txErr
+			}
+		}
 		if was.sandbox == sandbox && was.wake == wake {
 			return nil
 		}

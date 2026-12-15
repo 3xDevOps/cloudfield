@@ -227,33 +227,109 @@ func claimWake(t *testing.T, db *DB, run *domain.Run) {
 	}
 }
 
-func TestPermissionCloseIsKeptOnlyWhileAPickCanFollow(t *testing.T) {
+// liveWake makes batch a running wake turn of the fixture's member.
+func (f *pickFixture) liveWake(t *testing.T, batch string) {
+	t.Helper()
+	if _, err := f.db.db.ExecContext(context.Background(), `INSERT INTO assistant_wakes (batch_id, member_id, state, claimed_at, sent_at)
+		VALUES (?, ?, ?, 0, 0)`, batch, f.m.ID, WakeRunning); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// logged lists the fixture member's logged closes.
+func (f *pickFixture) logged(t *testing.T) []string {
+	t.Helper()
+	rows, err := f.db.db.QueryContext(context.Background(), `SELECT item_key FROM shadow_item_closes WHERE member_id = ? ORDER BY item_key`, f.m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only iteration
+	var keys []string
+	for rows.Next() {
+		var k string
+		if err = rows.Scan(&k); err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, k)
+	}
+	if err = rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return keys
+}
+
+func TestPermissionCloseIsKeptOnlyForARequestALiveTurnHolds(t *testing.T) {
 	t.Parallel()
 	f := newPickFixture(t)
 	ctx := context.Background()
-	logged := func() int {
+	answer := shadow.Close{As: "answered", Answer: "allow_once", Actor: shadow.ActorPerson, At: time.Unix(1_800_000_000, 0).UTC()}
+	reveal := func(key string) {
 		t.Helper()
-		var n int
-		if err := f.db.db.QueryRowContext(ctx, `SELECT count(*) FROM shadow_item_closes WHERE member_id = ?`, f.m.ID).Scan(&n); err != nil {
+		if err := f.db.RevealPick(ctx, f.m.ID, key, answer); err != nil {
 			t.Fatal(err)
 		}
-		return n
 	}
+	if err := f.db.AssistantOptionsAtStart(ctx, false, true); err != nil {
+		t.Fatal(err)
+	}
+	f.liveWake(t, "wb-1")
+	held, ended := shadow.PermissionItem(f.run.ID, "req-held"), shadow.PermissionItem(f.run.ID, "req-ended")
+	f.woken(t, "input:"+strings.TrimPrefix(held, "permission:"), "wb-1")
+	f.woken(t, "input:"+strings.TrimPrefix(ended, "permission:"), "wb-1")
+	other := mustCreateRun(t, f.db, f.run.WorkspaceID, f.m.ID, domain.RunRunning)
+	reveal(shadow.PermissionItem(other.ID, "req-other"))
+	reveal(shadow.PermissionItem(f.run.ID, "req-quiet"))
+	if got := f.logged(t); len(got) != 0 {
+		t.Fatalf("answers to requests no wake turn holds logged %v; want none", got)
+	}
+	reveal(held)
+	reveal(ended)
+	if got := f.logged(t); len(got) != 2 {
+		t.Fatalf("answers to two requests a live turn holds logged %v; want both", got)
+	}
+	f.record(t, held, "allow_once", 0, true)
+	if got := f.column(t, "closed_as", held); got != "answered" {
+		t.Fatalf("a pick recorded after the answer closed as %q; want answered", got)
+	}
+	if got := f.logged(t); len(got) != 1 || got[0] != ended {
+		t.Fatalf("closes logged after the pick was recorded = %v; want only %s", got, ended)
+	}
+	if _, err := f.db.EndWake(ctx, "wb-1", time.Now(), WakeEnd{State: WakeDone, Unhandled: MemberEventInbox}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.logged(t); len(got) != 0 {
+		t.Fatalf("closes logged after the turn ended = %v; want none", got)
+	}
+}
+
+func TestATurnCutByARestartWithWakeOffLogsNoClose(t *testing.T) {
+	t.Parallel()
+	f := newPickFixture(t)
+	ctx := context.Background()
+	if err := f.db.AssistantOptionsAtStart(ctx, false, true); err != nil {
+		t.Fatal(err)
+	}
+	f.liveWake(t, "wb-1")
+	held := shadow.PermissionItem(f.run.ID, "req-held")
+	f.woken(t, "input:"+strings.TrimPrefix(held, "permission:"), "wb-1")
 	answer := shadow.Close{As: "answered", Answer: "allow_once", Actor: shadow.ActorPerson, At: time.Unix(1_800_000_000, 0).UTC()}
-	if err := f.db.RevealPick(ctx, f.m.ID, shadow.PermissionItem(f.run.ID, "req-quiet"), answer); err != nil {
+	if err := f.db.RevealPick(ctx, f.m.ID, held, answer); err != nil {
 		t.Fatal(err)
 	}
-	if n := logged(); n != 0 {
-		t.Fatalf("an answer with no pick and no wake turn going logged %d closes; want none", n)
-	}
-	claimWake(t, f.db, f.run)
-	late := shadow.PermissionItem(f.run.ID, "req-late")
-	if err := f.db.RevealPick(ctx, f.m.ID, late, answer); err != nil {
+	f.reopen(t)
+	if err := f.db.AssistantOptionsAtStart(ctx, false, false); err != nil {
 		t.Fatal(err)
 	}
-	f.record(t, late, "allow_once", 0, true)
-	if got := f.column(t, "closed_as", late); got != "answered" {
-		t.Fatalf("a pick recorded after the answer, while the wake turn was going, closed as %q; want answered", got)
+	if got := f.logged(t); len(got) != 0 {
+		t.Fatalf("closes logged after a start with assistant-wake off = %v; want none", got)
+	}
+	for _, key := range []string{held, shadow.PermissionItem(f.run.ID, "req-unrelated")} {
+		if err := f.db.RevealPick(ctx, f.m.ID, key, answer); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := f.logged(t); len(got) != 0 {
+		t.Fatalf("answers with assistant-wake off, beside a turn the restart cut, logged %v; want none", got)
 	}
 }
 
@@ -267,19 +343,20 @@ func TestPermissionCloseGoesWithItsMember(t *testing.T) {
 			t.Fatalf("%s is not classified for a member merge", col)
 		}
 	}
+	if err := f.db.AssistantOptionsAtStart(ctx, false, true); err != nil {
+		t.Fatal(err)
+	}
 	at := time.Unix(1_800_000_000, 0).UTC()
 	always := shadow.Close{As: "answered", Answer: "allow_once", Actor: shadow.ActorPerson, Voucher: "always:" + string(f.m.ID), At: at}
+	f.liveWake(t, "wb-1")
+	f.woken(t, domain.InputNeed(f.run.ID, "req-unpicked"), "wb-1")
 	if err := f.db.RevealPick(ctx, f.m.ID, shadow.PermissionItem(f.run.ID, "req-unpicked"), always); err != nil {
 		t.Fatal(err)
 	}
-	picked := shadow.PermissionItem(f.run.ID, "req-picked")
-	f.record(t, picked, "allow_once", 0, true)
-	if err := f.db.RevealPick(ctx, f.m.ID, picked, always); err != nil {
-		t.Fatal(err)
-	}
 	other := mustCreateMember(t, f.db)
-	claimWake(t, f.db, mustCreateRun(t, f.db, f.run.WorkspaceID, other.ID, domain.RunRunning))
-	if err := f.db.RevealPick(ctx, other.ID, shadow.PermissionItem(f.run.ID, "req-unpicked"), always); err != nil {
+	theirRun := mustCreateRun(t, f.db, f.run.WorkspaceID, other.ID, domain.RunRunning)
+	claimWake(t, f.db, theirRun)
+	if err := f.db.RevealPick(ctx, other.ID, shadow.PermissionItem(theirRun.ID, "claim"), always); err != nil {
 		t.Fatal(err)
 	}
 	count := func() (mine, theirs int) {
@@ -291,8 +368,8 @@ func TestPermissionCloseGoesWithItsMember(t *testing.T) {
 		}
 		return mine, theirs
 	}
-	if mine, theirs := count(); mine != 2 || theirs != 1 {
-		t.Fatalf("logged closes = %d mine, %d the other member's; want 2 and 1", mine, theirs)
+	if mine, theirs := count(); mine != 1 || theirs != 1 {
+		t.Fatalf("logged closes = %d mine, %d the other member's; want 1 and 1", mine, theirs)
 	}
 	if err := f.db.DeleteRun(ctx, f.run.ID); err != nil {
 		t.Fatal(err)

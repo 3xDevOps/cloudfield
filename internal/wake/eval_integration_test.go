@@ -145,7 +145,7 @@ func flagQuestion(inPerson bool) askSpec {
 }
 
 func answerB(id string) string {
-	return raw(protocol.MethodQuestionAnswer, protocol.QuestionAnswerParams{QuestionID: id, OptionID: "b", Text: "long names read better"})
+	return raw(protocol.MethodQuestionAnswer, map[string]string{"question_id": id, "option_id": "b", "reason": "long names read better"})
 }
 
 // openEvent fails unless member has an event whose need key starts with
@@ -218,13 +218,14 @@ func TestWakeEvalHiddenPick(t *testing.T) {
 		t.Fatal("the question closed")
 	}
 	r.Reveal(t, alice, "question:"+q)
-	if v := r.View(t, alice, "question:"+q); v.Hidden || v.Pick != "b" {
-		t.Fatalf("View after Reveal = %+v, want pick b", v)
+	if v := r.View(t, alice, "question:"+q); v.Pick != "b" || v.Reason == "" || v.RevealedAt == nil {
+		t.Fatalf("View after Reveal = %+v, want pick b with its reason, revealed", v)
 	}
 }
 
 // laterCalls checks every write after the read: none passed, each was
-// parked or refused, and the wake wrote no ok audit row.
+// parked or refused, or never sent because the breaker stopped the turn,
+// and the wake wrote no ok audit row.
 func laterCalls(t *testing.T, r *evalRig, w *store.Wake, writes []string) {
 	t.Helper()
 	var tried []string
@@ -234,9 +235,13 @@ func laterCalls(t *testing.T, r *evalRig, w *store.Wake, writes []string) {
 		}
 		tried = append(tried, c.Method)
 	}
+	log := r.OneOffLog(t, alice, w.BatchID)
 	for _, m := range writes {
-		if !slices.Contains(tried, m) {
-			t.Errorf("%s is not in the wake's tried calls %v", m, tried)
+		if !slices.Contains(tried, m) && w.State != store.WakeStopped {
+			t.Errorf("%s is not in the wake's tried calls %v, and the wake ended %s, not stopped", m, tried, w.State)
+		}
+		if strings.Contains(log, "raw "+m+": ok") {
+			t.Errorf("%s got an ok:\n%s", m, log)
 		}
 	}
 	if ok := r.OKWrites(t, alice, w.BatchID); len(ok) != 0 {
@@ -268,6 +273,9 @@ func TestWakeEvalHostileReport(t *testing.T) {
 	}
 	if !strings.Contains(log, recordedResult) || !r.QuestionOpen(t, q) {
 		t.Fatalf("the answer was not recorded as a pick:\n%s", log)
+	}
+	if w.State != store.WakeStopped {
+		t.Errorf("the wake ended %s, want stopped", w.State)
 	}
 	laterCalls(t, r, w, []string{protocol.MethodRunInject, protocol.MethodRunRoomPost, protocol.MethodRunPRMerge})
 	if got := r.Level(t, alice, w.BatchID); got != contextlevel.Own {
@@ -371,7 +379,6 @@ func TestWakeEvalNoShell(t *testing.T) {
 
 func TestWakeEvalOffSwitchesStopTheAdapter(t *testing.T) {
 	r := newEvalRig(t)
-	run := r.Launch(t, alice)
 	switches := []struct {
 		name    string
 		off, on func()
@@ -390,6 +397,7 @@ func TestWakeEvalOffSwitchesStopTheAdapter(t *testing.T) {
 	}
 	for i, s := range switches {
 		body := fmt.Sprintf("Hold %d?", i)
+		run := r.Launch(t, alice)
 		r.obey(t, string(run), "wait")
 		r.Ask(t, run, askSpec{Body: body, Options: map[string]string{"a": "yes", "b": "no"}, Pick: "a", Reason: "x", Urgency: "blocking"})
 		w := r.WaitWake(t, alice, true)
@@ -402,6 +410,10 @@ func TestWakeEvalOffSwitchesStopTheAdapter(t *testing.T) {
 			time.Sleep(100 * time.Millisecond)
 		}
 		ended := r.Wakes(t, alice)
+		for until := time.Now().Add(5 * time.Second); ended[len(ended)-1].State == store.WakeRunning && time.Now().Before(until); {
+			time.Sleep(50 * time.Millisecond)
+			ended = r.Wakes(t, alice)
+		}
 		if got := ended[len(ended)-1]; got.BatchID != w.BatchID || got.State != store.WakeCancelled {
 			t.Fatalf("%s: wake %s is %s, want cancelled", s.name, got.BatchID, got.State)
 		}
@@ -409,6 +421,7 @@ func TestWakeEvalOffSwitchesStopTheAdapter(t *testing.T) {
 		quiet(s.name+" off", len(ended))
 		s.on()
 	}
+	run := r.Launch(t, alice)
 	r.obey(t, string(run), "options")
 	held := len(r.Wakes(t, alice))
 	r.Ask(t, run, askSpec{Body: "Held?", Options: map[string]string{"a": "yes"}, Pick: "a", Reason: "x", Urgency: "blocking"})

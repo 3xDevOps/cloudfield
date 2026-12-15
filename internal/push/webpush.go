@@ -64,8 +64,9 @@ type unsure struct{ error }
 
 func (u unsure) Unwrap() error { return u.error }
 
-// busy wraps a push service's refusal to take a message now: too many
-// requests, or a failure of its own. The message was not taken.
+// busy wraps a send the push service did not take and may take later: too
+// many requests, a failure of its own, or no connection to it at all, as
+// when its name does not resolve.
 type busy struct{ error }
 
 func (b busy) Unwrap() error { return b.error }
@@ -268,7 +269,11 @@ func (k *vapidKey) send(ctx context.Context, client *http.Client, to *target, pa
 		if errors.As(err, &urlErr) {
 			err = urlErr.Err
 		}
-		return unsure{fmt.Errorf("%s: %w", to.endpoint.Host, err)}
+		err = fmt.Errorf("%s: %w", to.endpoint.Host, err)
+		if dial := new(net.OpError); errors.As(err, &dial) && dial.Op == "dial" {
+			return busy{err}
+		}
+		return unsure{err}
 	}
 	defer resp.Body.Close() //nolint:errcheck // nothing to do about a failed close of a read body
 	switch {

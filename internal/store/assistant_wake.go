@@ -104,6 +104,9 @@ type WakeEnd struct {
 	NotBefore *time.Time
 	Handled   []string
 	Refund    bool
+	// Unsent says the prompt marked sent was never written: Refund then
+	// also refunds it and drops the budget push its send queued.
+	Unsent bool
 	// Attempt, when set, ends only that try of the wake, and From, when
 	// set, only a wake in that state.
 	Attempt int
@@ -394,9 +397,11 @@ func (d *DB) StartWake(ctx context.Context, batch string, at time.Time, limit in
 		}
 		if left == 0 {
 			out.State = WakeSkipped
-			_, terr := tx.ExecContext(ctx, `UPDATE assistant_wakes SET state = ?, ended_at = ?, end_reason = ? WHERE batch_id = ?`,
-				WakeSkipped, when, "nothing left to prepare", batch)
-			return terr
+			if _, terr := tx.ExecContext(ctx, `UPDATE assistant_wakes SET state = ?, ended_at = ?, end_reason = ? WHERE batch_id = ?`,
+				WakeSkipped, when, "nothing left to prepare", batch); terr != nil {
+				return terr
+			}
+			return dropWakeCloses(ctx, tx, member)
 		}
 		charged, used, terr := chargeBudget(ctx, tx, BudgetCharge{Member: member, Kind: BudgetWake, Ref: batch, At: at}, limit)
 		if terr != nil {
@@ -412,9 +417,11 @@ func (d *DB) StartWake(ctx context.Context, batch string, at time.Time, limit in
 			if terr = addWakePush(ctx, tx, batch, WakePush{Topic: WakeNoticeBudgetOver}); terr != nil {
 				return terr
 			}
-			_, terr = tx.ExecContext(ctx, `UPDATE member_events SET state = ?, handled_at = ? WHERE batch_id = ? AND state = ?`,
-				MemberEventOverBudget, when, batch, MemberEventWoken)
-			return terr
+			if _, terr = tx.ExecContext(ctx, `UPDATE member_events SET state = ?, handled_at = ? WHERE batch_id = ? AND state = ?`,
+				MemberEventOverBudget, when, batch, MemberEventWoken); terr != nil {
+				return terr
+			}
+			return dropWakeCloses(ctx, tx, member)
 		}
 		if terr = tx.QueryRowContext(ctx, `UPDATE assistant_wakes SET state = ?, started_at = ?, attempt = attempt + 1 WHERE batch_id = ? RETURNING attempt`,
 			WakeStarting, when, batch).Scan(&out.Attempt); terr != nil {
@@ -488,12 +495,16 @@ func (d *DB) RecordWakeExec(ctx context.Context, batch string, attempt int, iden
 // push the send calls for, if any, to go once the wake ends. It decides against the member's Pause, Off,
 // hold and revokes in the same transaction: a *WakeHeldError when one
 // holds the wake, ErrConflict when the wake is not starting in that try or
-// was stopped, as after a cancel. On either the one-off sends nothing.
+// was stopped, as after a cancel. A wake none of whose needs is left, as
+// after a closed question or a report the session moved past, ends skipped
+// with its charge returned: ErrWakeNothingLeft. On any of these the one-off
+// sends nothing.
 func (d *DB) MarkWakeSent(ctx context.Context, batch string, attempt int, at time.Time, promptBytes int, push WakePush) error {
 	when, err := encodeTime(at)
 	if err != nil {
 		return fmt.Errorf("store: mark turn %s sent: %w", batch, err)
 	}
+	nothingLeft := false
 	err = d.inTx(ctx, func(tx *sql.Tx) error {
 		held, terr := wakeHeld(ctx, tx, batch, at)
 		if terr != nil {
@@ -501,6 +512,21 @@ func (d *DB) MarkWakeSent(ctx context.Context, batch string, attempt int, at tim
 		}
 		if held != nil {
 			return held
+		}
+		if terr = settleStaleWoken(ctx, tx, batch, at); terr != nil {
+			return terr
+		}
+		var left int
+		if terr = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM member_events WHERE batch_id = ? AND state = ?`, batch, MemberEventWoken).Scan(&left); terr != nil {
+			return terr
+		}
+		if left == 0 {
+			nothingLeft, terr = endWake(ctx, tx, batch, at, WakeEnd{State: WakeSkipped, Reason: "nothing left to prepare", Unhandled: MemberEventInbox,
+				Refund: true, Attempt: attempt, From: WakeStarting})
+			if terr == nil && !nothingLeft {
+				terr = ErrConflict
+			}
+			return terr
 		}
 		res, terr := tx.ExecContext(ctx, `UPDATE assistant_wakes SET state = ?, sent_at = ?, prompt_bytes = ?
 			WHERE batch_id = ? AND state = ? AND attempt = ? AND stop_state = ''`,
@@ -515,6 +541,9 @@ func (d *DB) MarkWakeSent(ctx context.Context, batch string, attempt int, at tim
 	})
 	if err != nil {
 		return fmt.Errorf("store: mark turn %s sent: %w", batch, err)
+	}
+	if nothingLeft {
+		return ErrWakeNothingLeft
 	}
 	return nil
 }
@@ -651,12 +680,21 @@ func endWake(ctx context.Context, tx *sql.Tx, batch string, at time.Time, e Wake
 		} else if terr = addWakePush(ctx, tx, batch, WakePush{Topic: e.Notice}); terr != nil {
 			return terr
 		}
-		if e.Refund && sent == nil {
+		if e.Refund && (sent == nil || e.Unsent) {
 			if terr = refundBudget(ctx, tx, member, BudgetWake, batch); terr != nil {
 				return terr
 			}
 		}
-		return releaseWokenEvents(ctx, tx, batch, at, e)
+		if e.Refund && sent != nil && e.Unsent {
+			if _, terr = tx.ExecContext(ctx, `DELETE FROM assistant_wake_pushes WHERE batch_id = ? AND topic IN (?, ?) AND noticed_at IS NULL`,
+				batch, WakeNoticeBudgetWarn, WakeNoticeBudgetOver); terr != nil {
+				return terr
+			}
+		}
+		if terr = releaseWokenEvents(ctx, tx, batch, at, e); terr != nil {
+			return terr
+		}
+		return dropWakeCloses(ctx, tx, member)
 	}()
 	return ended, err
 }

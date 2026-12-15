@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"path/filepath"
 	"slices"
@@ -12,13 +13,17 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/grant"
+	"github.com/3xDevOps/cloudfield/internal/mcpbridge"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/shadow"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/wake"
 )
 
 // doorFacts is the wake door's view of a running wake whose member owns
@@ -271,6 +276,71 @@ func TestAPickIsRecordedWithTheReasonItWasSentWith(t *testing.T) {
 	}
 	if len(log.calls) != 1 || log.calls[0].Pick != "merge" || log.calls[0].Reason != "the tests pass" || strings.Contains(string(log.calls[0].Params), "reason") {
 		t.Fatalf("recorded calls = %+v; want the pick merge with its reason, off its params", log.calls)
+	}
+	if server.ran(protocol.MethodQuestionAnswer) {
+		t.Fatal("the pick reached the session")
+	}
+}
+
+// A permission's pick is the option it names, never words beside it.
+func TestAPermissionsPickIsItsOption(t *testing.T) {
+	c := &protocol.AssistantConfirmation{Method: protocol.MethodRunInputRespond,
+		Params: json.RawMessage(`{"run_id":"run-1","request_id":"p-1","option_id":"allow","text":"why"}`)}
+	if got := pick(c); got != "allow" {
+		t.Fatalf("pick of a permission with words = %q, want its option %q", got, "allow")
+	}
+}
+
+// inPersonServer is actionServer whose Needs you holds in-person question
+// q-1 of run-1.
+type inPersonServer struct{ *actionServer }
+
+func (a inPersonServer) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+	if method == protocol.MethodAttentionList {
+		return json.RawMessage(`{"items":[{"kind":"ask","run_id":"run-1","workspace_id":"ws-1","question":{"id":"q-1","version":1,"text":"Merge #12 now?",
+			"source":"ask","in_person":true,"options":[{"id":"wait","label":"Wait"},{"id":"merge","label":"Merge now"}],"state":"open"}}]}`), nil
+	}
+	return a.actionServer.Call(ctx, method, params)
+}
+
+// Through the MCP tools of a turn the Assistant started on its own, a pick
+// on an in-person question is recorded with the reason it was sent with,
+// and nothing reaches the session.
+func TestAnInPersonPickAndItsReasonGoThroughTheTurnsTools(t *testing.T) {
+	svc, m, log, server, ctx := newWakeGateService(t)
+	sock := filepath.Join(t.TempDir(), "w.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &tools.Server{Caller: inPersonServer{server}, Confirm: svc.approver(m), Member: string(m.id), Wake: true}
+	serveCtx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(serveCtx, ln) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	toBridge, fromClient := io.Pipe()
+	toClient, fromBridge := io.Pipe()
+	go func() {
+		_ = mcpbridge.Run(t.Context(), mcpbridge.Config{Socket: sock, Assistant: true, Methods: wake.Methods, In: toBridge, Out: fromBridge})
+	}()
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "v0"}, nil).Connect(t.Context(), &mcp.IOTransport{Reader: toClient, Writer: fromClient}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "aether_answer",
+		Arguments: map[string]any{"run_id": "run-1", "answer_id": "q-1", "option_id": "merge", "reason": "the release notes are ready"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := res.Content[0].(*mcp.TextContent).Text; !res.IsError || !strings.Contains(text, fmt.Sprintf(recordedText, "question q-1")) {
+		t.Fatalf("aether_answer with a reason = %q, want the pick recorded", text)
+	}
+	if len(log.calls) != 1 || log.calls[0].Pick != "merge" || log.calls[0].Reason != "the release notes are ready" {
+		t.Fatalf("recorded calls = %+v; want the pick merge with its reason", log.calls)
 	}
 	if server.ran(protocol.MethodQuestionAnswer) {
 		t.Fatal("the pick reached the session")

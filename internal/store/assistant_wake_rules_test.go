@@ -833,3 +833,66 @@ func TestSupersededReportStartsNoTurn(t *testing.T) {
 		t.Fatalf("a report the session moved past = %s after a reading; want handled", state)
 	}
 }
+
+func TestATurnWhoseNeedsWentAfterPackingIsNotSent(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		kind string
+		gone func(f *wakeFixture, e *MemberEvent, at time.Time)
+	}{
+		"report superseded": {"report", func(f *wakeFixture, _ *MemberEvent, _ time.Time) {
+			if _, err := f.db.UpdateRunStatus(f.ctx, f.run.ID, domain.RunCompleted, "", "", nil, nil); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"request answered": {"input", func(f *wakeFixture, e *MemberEvent, at time.Time) {
+			if err := f.db.SettleGoneRunNeeds(f.ctx, f.member.ID, e.RunID, nil, at); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newWakeStoreFixture(t)
+			stamp, err := f.db.UpdateRunStatus(f.ctx, f.run.ID, domain.RunNeedsAttention, "needs-input: which database?", "", nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := domain.ReportNeed(f.run.ID, stamp.StatusSeq)
+			if c.kind == "input" {
+				key = domain.InputNeed(f.run.ID, "req-1")
+			}
+			e := &MemberEvent{MemberID: f.member.ID, NeedKey: key, Kind: c.kind, State: MemberEventOpen,
+				RunID: f.run.ID, TreeRoot: f.run.ID, Level: "own", Priority: BlockingPriority, CreatedAt: time.Now().UTC(),
+				Payload: MemberEventPayload{WorkspaceID: f.ws.ID}}
+			if _, err = f.db.RecordMemberEvent(f.ctx, e); err != nil {
+				t.Fatal(err)
+			}
+			later := time.Now().Add(time.Hour)
+			if _, err = f.db.CloseWakeBatches(f.ctx, later); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = f.db.ClaimWake(f.ctx, e.BatchID, later); err != nil {
+				t.Fatal(err)
+			}
+			start, err := f.db.StartWake(f.ctx, e.BatchID, later, 100)
+			if err != nil || !start.Started {
+				t.Fatalf("start = %+v, %v; want started", start, err)
+			}
+			if _, err = f.db.WakeState(f.ctx, f.member.ID, e.BatchID); err != nil {
+				t.Fatal(err)
+			}
+			c.gone(f, e, later)
+			if err = f.db.MarkWakeSent(f.ctx, e.BatchID, start.Attempt, later, 10, WakePush{}); !errors.Is(err, ErrWakeNothingLeft) {
+				t.Fatalf("send after the turn's only need went = %v; want ErrWakeNothingLeft", err)
+			}
+			if w := f.wake(e.BatchID); w.State != WakeSkipped || w.SentAt != nil {
+				t.Fatalf("turn after its only need went = %s, sent %v; want skipped, never sent", w.State, w.SentAt)
+			}
+			use, err := f.db.BudgetUse(f.ctx, f.member.ID, later)
+			if err != nil || use.Wakes != 0 {
+				t.Fatalf("turns charged = %d, %v; want the charge returned", use.Wakes, err)
+			}
+		})
+	}
+}

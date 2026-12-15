@@ -25,6 +25,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/wake"
 )
 
 func (w *queueWorld) lastExec() *mockExec {
@@ -118,6 +119,36 @@ func TestSentDecidesBeforeThePromptIsWritten(t *testing.T) {
 		}
 		if sent.Load() != 1 {
 			t.Fatalf("Sent ran %d times before a write that failed, want once", sent.Load())
+		}
+		if o.res.Unsent {
+			t.Fatalf("RunOneOff whose write failed = %+v; want it not marked unsent", o.res)
+		}
+	})
+	t.Run("adapter gone before the write", func(t *testing.T) {
+		w := wakeWorld(t)
+		var prompts atomic.Int32
+		w.host.set(func() {
+			w.host.write = func(p []byte) error {
+				if isPrompt(p) {
+					prompts.Add(1)
+				}
+				return nil
+			}
+		})
+		spec := wakeSpec("hello")
+		spec.Sent = func() error {
+			e := w.lastExec()
+			_ = e.agentOut.Close()
+			_ = e.agentIn.Close()
+			<-e.done
+			time.Sleep(100 * time.Millisecond)
+			return nil
+		}
+		res, err := WakeRunner{S: w.svc}.RunOneOff(t.Context(), w.member, wake.Spec{Batch: spec.Ref, Prompt: spec.Prompt,
+			Methods: spec.Methods, Deadline: spec.Deadline, Started: func(string) error { return nil }, Sent: spec.Sent})
+		if err != nil || res.Ended != wake.EndedFailed || !res.Unsent || prompts.Load() != 0 {
+			t.Fatalf("RunOneOff whose adapter went away before the write = %+v, %v, %d prompts written; want failed, unsent, none",
+				res, err, prompts.Load())
 		}
 	})
 	t.Run("adapter gone before acceptance", func(t *testing.T) {

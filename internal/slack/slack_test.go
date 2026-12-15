@@ -472,8 +472,8 @@ func TestAMessageTheBotCannotEditDoesNotHoldUpTheNextOne(t *testing.T) {
 func TestNoticeIsANewMessageInTheLinkedDM(t *testing.T) {
 	h := newHarness(t)
 	n := push.Notice{Workspace: h.ws.ID, Title: "<!channel> aether", Body: "Budget warning: $8.50 of $10.00 spent"}
-	if err := h.svc.Notice(bg, h.ada.ID, n); err != nil {
-		t.Fatalf("Notice without a link: %v", err)
+	if err := h.svc.Notice(bg, h.ada.ID, n); !errors.Is(err, push.ErrNoRecipient) {
+		t.Fatalf("Notice without a link = %v; want ErrNoRecipient", err)
 	}
 	if posts := h.slack.posts(); len(posts) != 0 {
 		t.Fatalf("an unlinked member got %d posts, want none", len(posts))

@@ -342,7 +342,7 @@ func TestAnEndingLinkSaysSoInSlackFirst(t *testing.T) {
 		t.Fatalf("last message = %q, want it to say the link ended, how, and what no longer arrives", got)
 	}
 	posted := len(h.slack.posts())
-	if err = h.svc.Notice(ctx, h.ada.ID, notice); err != nil || len(h.slack.posts()) != posted {
+	if err = h.svc.Notice(ctx, h.ada.ID, notice); !errors.Is(err, push.ErrNoRecipient) || len(h.slack.posts()) != posted {
 		t.Fatalf("an export's notice after the unlink = %v, %d new posts; want no link and no post", err, len(h.slack.posts())-posted)
 	}
 

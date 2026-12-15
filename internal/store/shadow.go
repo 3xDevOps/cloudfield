@@ -85,7 +85,11 @@ func (d *DB) RecordCall(ctx context.Context, r shadow.Row) error {
 		if closed == nil {
 			return nil
 		}
-		return revealPick(ctx, tx, it.Member, it.Key, *closed)
+		if txErr = revealPick(ctx, tx, it.Member, it.Key, *closed); txErr != nil {
+			return txErr
+		}
+		_, txErr = tx.ExecContext(ctx, `DELETE FROM shadow_item_closes WHERE member_id = ? AND item_key = ?`, it.Member, it.Key)
+		return txErr
 	})
 	if err != nil {
 		return fmt.Errorf("store: record shadow call on %s for %s: %w", it.Key, it.Member, err)
@@ -103,8 +107,7 @@ func inWakeBatch(ctx context.Context, tx *sql.Tx, r shadow.Row) error {
 		kind, id, _ := strings.Cut(r.Item.Key, ":")
 		need = kind + ":" + id
 		if kind == "permission" {
-			run, request, _ := strings.Cut(id, ":")
-			need = domain.InputNeed(domain.RunID(run), request)
+			need = permissionNeed(id)
 		}
 	default:
 		return nil
@@ -118,6 +121,23 @@ func inWakeBatch(ctx context.Context, tx *sql.Tx, r shadow.Row) error {
 		return fmt.Errorf("%s is %w", need, shadow.ErrNotThisTurn)
 	}
 	return nil
+}
+
+// permissionNeed is the need key of the permission request whose item id,
+// after "permission:", is id.
+func permissionNeed(id string) string {
+	run, request, _ := strings.Cut(id, ":")
+	return domain.InputNeed(domain.RunID(run), request)
+}
+
+// dropWakeCloses deletes member's logged permission closes that no live
+// wake turn holds the request of: no pick can follow them.
+func dropWakeCloses(ctx context.Context, tx *sql.Tx, member domain.MemberID) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM shadow_item_closes WHERE member_id = ?1 AND substr(item_key, 1, 11) = 'permission:'
+		AND NOT EXISTS (SELECT 1 FROM member_events e JOIN assistant_wakes w ON w.batch_id = e.batch_id
+			WHERE e.member_id = ?1 AND e.need_key = 'input:' || substr(item_key, 12) AND e.state = ?2 AND w.state IN (?3, ?4, ?5))`,
+		member, MemberEventWoken, WakeClaimed, WakeStarting, WakeRunning)
+	return err
 }
 
 func shadowJSON(r shadow.Row) (evidence, cites, loaded, facts string, err error) {
@@ -423,9 +443,9 @@ func (d *DB) WakeItems(ctx context.Context, member domain.MemberID, wake string,
 }
 
 // RevealPick closes the member's pick of key as c, in its own transaction.
-// A permission request's close is also logged for the member while a pick
-// of it is open or one of their wake turns is going, so a pick recorded
-// after it is revealed with it.
+// A permission request with no pick yet that a live wake turn of the
+// member holds has its close logged, so a pick recorded after it is
+// revealed with it.
 func (d *DB) RevealPick(ctx context.Context, member domain.MemberID, key string, c shadow.Close) error {
 	if err := d.inTx(ctx, func(tx *sql.Tx) error { return revealPick(ctx, tx, member, key, c) }); err != nil {
 		return fmt.Errorf("store: reveal pick %s for %s: %w", key, member, err)
@@ -455,15 +475,18 @@ func revealPick(ctx context.Context, tx *sql.Tx, member domain.MemberID, key str
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if strings.HasPrefix(key, "permission:") {
-		// Kept only while a pick of the request is open or a wake turn of
-		// the member could still record one.
-		if _, err = tx.ExecContext(ctx, `INSERT INTO shadow_item_closes (member_id, item_key, closed_as, answer, answer_actor, answer_voucher,
-			answer_version, closed_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?
-			WHERE ? OR EXISTS (SELECT 1 FROM assistant_wakes WHERE member_id = ? AND state IN (?, ?, ?)) ON CONFLICT DO NOTHING`,
-			member, key, c.As, c.Answer, c.Actor, c.Voucher, c.Version, at, picked, member, WakeClaimed, WakeStarting, WakeRunning); err != nil {
-			return err
-		}
+	if id, ok := strings.CutPrefix(key, "permission:"); ok && !picked {
+		// Logged for a pick still to come: only while assistant-wake is on
+		// and a live wake turn of the member holds the request; the turn's
+		// end or the pick deletes it.
+		_, err = tx.ExecContext(ctx, `INSERT INTO shadow_item_closes (member_id, item_key, closed_as, answer, answer_actor, answer_voucher,
+			answer_version, closed_at) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+			WHERE EXISTS (SELECT 1 FROM assistant_context_options WHERE id = 1 AND wake = 1)
+			AND EXISTS (SELECT 1 FROM member_events e JOIN assistant_wakes w ON w.batch_id = e.batch_id
+				WHERE e.member_id = ?1 AND e.need_key = ?9 AND e.state = ?10 AND w.state IN (?11, ?12, ?13))
+			ON CONFLICT DO NOTHING`,
+			member, key, c.As, c.Answer, c.Actor, c.Voucher, c.Version, at, permissionNeed(id), MemberEventWoken, WakeClaimed, WakeStarting, WakeRunning)
+		return err
 	}
 	if !picked {
 		return nil

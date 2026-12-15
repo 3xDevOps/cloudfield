@@ -34,7 +34,7 @@ func (r WakeRunner) RunOneOff(ctx context.Context, member domain.MemberID, spec 
 	case err != nil:
 		return wake.Result{}, err
 	}
-	return wake.Result{Agent: res.Agent, Ended: string(res.Ended), Error: res.Error, Reply: res.Reply}, nil
+	return wake.Result{Agent: res.Agent, Ended: string(res.Ended), Error: res.Error, Reply: res.Reply, Unsent: res.Unsent}, nil
 }
 
 // StopOneOffExec stops the one-off exec identity names; with "" it removes

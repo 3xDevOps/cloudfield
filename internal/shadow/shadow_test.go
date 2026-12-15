@@ -1008,24 +1008,16 @@ func TestRequestIsRecordedOnlyWhileNoOtherMemberControlsItsSession(t *testing.T)
 	e.noRecord(t, "no admission")
 }
 
-// wakeGoing gives the member a claimed wake turn, which keeps a permission
-// close for a pick recorded after it.
+// wakeGoing starts the server with assistant-wake on and makes wb-1 a
+// running wake turn of the member, which keeps the close of a request it
+// holds for a pick recorded after it.
 func (e *env) wakeGoing(t *testing.T) {
 	t.Helper()
-	ctx := context.Background()
-	if err := e.db.GrantWorkspace(ctx, e.ws, e.member, ""); err != nil {
+	if err := e.db.AssistantOptionsAtStart(context.Background(), false, true); err != nil {
 		t.Fatal(err)
 	}
-	ev := &store.MemberEvent{MemberID: e.member, NeedKey: "input:" + string(e.run.ID) + ":going", Kind: "input", State: store.MemberEventOpen,
-		RunID: e.run.ID, TreeRoot: e.run.ID, Level: "own", Priority: store.BlockingPriority, CreatedAt: time.Now(),
-		Payload: store.MemberEventPayload{WorkspaceID: e.ws}}
-	if _, err := e.db.RecordMemberEvent(ctx, ev); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.db.CloseWakeBatches(ctx, time.Now().Add(time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.db.ClaimWake(ctx, ev.BatchID, time.Now().Add(time.Hour)); err != nil {
+	if _, err := e.raw.ExecContext(context.Background(), `INSERT INTO assistant_wakes (batch_id, member_id, state, claimed_at, sent_at)
+		VALUES ('wb-1', ?, 'running', 0, 0)`, e.member); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -1082,6 +1074,7 @@ func TestCloseBeforeTheFirstRecordRevealsThePick(t *testing.T) {
 	}
 
 	always := shadow.PermissionItem(e.run.ID, "req-2")
+	e.woken(needOf(always), "wb-1")
 	if err := e.db.RevealPick(ctx, e.member, always, shadow.Close{As: "answered", Answer: "allow_once", Actor: shadow.ActorPerson,
 		Voucher: "always:" + string(e.member), Version: 1, At: at}); err != nil {
 		t.Fatal(err)

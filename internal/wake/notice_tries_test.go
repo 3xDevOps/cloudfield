@@ -16,7 +16,7 @@ func TestAPushIsTriedAgainAFewTimesThenGivenUp(t *testing.T) {
 		h := newHarness(t)
 		h.agents.set("claude", nil)
 		h.notify.mu.Lock()
-		h.notify.fail = push.ErrBusy
+		h.notify.fail = push.ErrNotTaken
 		h.notify.mu.Unlock()
 		h.question()
 		h.tickThrough()

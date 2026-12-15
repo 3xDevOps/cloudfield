@@ -76,6 +76,7 @@ type answerInput struct {
 	// IdempotencyKey repeats a teammate answer safely; an agent's
 	// question takes one answer, so a repeat finds nothing pending.
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
+	Reason         string `json:"reason,omitempty" jsonschema:"one line on why, kept with your pick"`
 }
 
 type reviewInput struct {
@@ -91,6 +92,7 @@ type decideInput struct {
 	Action   string `json:"action,omitempty" jsonschema:"the item's untrusted.text, word for word"`
 	Digest   string `json:"digest,omitempty" jsonschema:"for a long item, instead of action: from aether_read_request"`
 	Always   bool   `json:"always,omitempty" jsonschema:"with allow: also allow later requests to use a tool, in this session and every subsession under it, without asking"`
+	Reason   string `json:"reason,omitempty" jsonschema:"one line on why, kept with your pick"`
 }
 
 type stopInput struct {
@@ -120,7 +122,7 @@ var writeOps = []Op{
 			idempotencyRule+"aether_get_session with it later reads the message's state, such as accepted while delivery runs. Without one, a repeat within 60s of a message not refused is sent once.", messageRun).hints(true, true).
 		offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodRunInject),
 	opOf("aether_answer", "Answer question", ScopeWrite, true, nextAttention,
-		"Use this when an aether_needs_attention item's answer_with is aether_answer: option_id (and values) for an agent's question, else answer.", answer).hints(true, true).
+		"Use this when an aether_needs_attention item's answer_with is aether_answer: option_id (and values) for an agent's question, else answer.", answer).hints(true, true).inWake("reason").
 		offer(TierConfirmed).calling(protocol.MethodAttentionList, protocol.MethodRunRoomPost, protocol.MethodRunInputRespond, protocol.MethodRunGet,
 		protocol.MethodRunRoomList, protocol.MethodQuestionAnswer),
 	opOf("aether_pause_session", "Pause session", ScopeWrite, true, nextRuns,
@@ -140,7 +142,7 @@ var writeOps = []Op{
 var controlOps = []Op{
 	opOf("aether_decide_approval", "Decide approval", ScopeControl, true, nextAttention,
 		"Use this when the user allows or denies a permission item from aether_needs_attention; an allowed action cannot be taken back. always only when the user asks for it in those words.", decideApproval).
-		enum("decision", "allow", "deny").hints(true, true).hide(Assistant, "always", "digest").
+		enum("decision", "allow", "deny").hints(true, true).hide(Assistant, "always", "digest").inWake("reason").
 		offer(TierConfirmed).calling(protocol.MethodAttentionList, protocol.MethodServerInfo, protocol.MethodRunInputRespond),
 	opOf("aether_stop_session", "Kill or close session", ScopeControl, true, nextRuns,
 		"Use this when the user wants a session ended: its work is committed to its branch and its sandbox removed; aether_resume_session reopens it in a new one. Without outcome it is killed and ends abandoned, never a way to park one; with outcome it closes as merged or abandoned."+closeRule+killRule, stopRun).
@@ -499,14 +501,14 @@ func launchRun(ctx context.Context, c calls, in connectorLaunchInput) (string, a
 	return fmt.Sprintf("Launched session %s (%s) on %s.", res.Run.ID, res.Run.Status, accountName(receipt)), out, nil
 }
 
-// withReason adds the assistant's stated reason to a launch's params, for
-// the member's confirmation card; the assistant's socket takes it off
-// before the call reaches the server.
+// withReason adds the assistant's stated reason to a call's params, for
+// the member's confirmation card or its recorded pick; the assistant's
+// socket takes it off before the call reaches the server.
 func withReason(params any, reason string) any {
 	if reason == "" {
 		return params
 	}
-	// params are a launch's own params struct, which always encodes as an
+	// params are a method's own params struct, which always encodes as an
 	// object.
 	b, _ := json.Marshal(params)
 	var fields map[string]json.RawMessage
@@ -790,8 +792,8 @@ func answer(ctx context.Context, c calls, in answerInput) (string, any, error) {
 			return "", nil, invalid("an agent's question takes option_id, one of the item's options")
 		}
 		var res protocol.RunInputRespondResult
-		if err := c.act(ctx, protocol.MethodRunInputRespond, protocol.RunInputRespondParams{RunID: in.RunID, RequestID: in.AnswerID,
-			OptionID: in.OptionID, Values: in.Values}, &res); err != nil {
+		if err := c.act(ctx, protocol.MethodRunInputRespond, withReason(protocol.RunInputRespondParams{RunID: in.RunID, RequestID: in.AnswerID,
+			OptionID: in.OptionID, Values: in.Values}, in.Reason), &res); err != nil {
 			return "", nil, controlHeld(err)
 		}
 		return fmt.Sprintf("Session %s's question: %s.", in.RunID, res.Status), map[string]any{"run_id": in.RunID, "status": res.Status}, nil
@@ -799,7 +801,9 @@ func answer(ctx context.Context, c calls, in answerInput) (string, any, error) {
 		if (in.OptionID == "") == (in.Answer == "") || in.Values != nil {
 			return "", nil, invalid("a session's question takes option_id, one of the item's options, or answer, in words")
 		}
-		if personOnly(it.Question) {
+		// A turn the Assistant started on its own only records its pick on
+		// an in-person question; the person still answers it.
+		if personOnly(it.Question) && (!c.wake || pinned(it.Question)) {
 			return "", nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
 				"question %s has pictures, a group or the in-person mark, so only a person answers it: under Needs you in the Cloudfield dashboard, or with `cloudfield answer`", in.AnswerID)}
 		}
@@ -807,8 +811,8 @@ func answer(ctx context.Context, c calls, in answerInput) (string, any, error) {
 			return "", nil, invalid("question %s has a later version, so aether_answer takes version, the one its aether_needs_attention item lists", in.AnswerID)
 		}
 		var res protocol.QuestionAnswerResult
-		if err := c.act(ctx, protocol.MethodQuestionAnswer, protocol.QuestionAnswerParams{QuestionID: in.AnswerID, OptionID: in.OptionID, Text: in.Answer,
-			Version: in.Version, IdempotencyKey: cmp.Or(in.IdempotencyKey, fmt.Sprintf("connector-answer-%s-v%d", in.AnswerID, in.Version))}, &res); err != nil {
+		if err := c.act(ctx, protocol.MethodQuestionAnswer, withReason(protocol.QuestionAnswerParams{QuestionID: in.AnswerID, OptionID: in.OptionID, Text: in.Answer,
+			Version: in.Version, IdempotencyKey: cmp.Or(in.IdempotencyKey, fmt.Sprintf("connector-answer-%s-v%d", in.AnswerID, in.Version))}, in.Reason), &res); err != nil {
 			return "", nil, controlHeld(err)
 		}
 		return fmt.Sprintf("Session %s's question %s: %s.", in.RunID, in.AnswerID, res.State), map[string]any{"run_id": in.RunID, "question_id": in.AnswerID, "state": res.State}, nil
@@ -1192,7 +1196,7 @@ func decideApproval(ctx context.Context, c calls, in decideInput) (string, any, 
 			params.Always = protocol.AlwaysSession
 		}
 		var res protocol.RunInputRespondResult
-		if err := c.act(ctx, protocol.MethodRunInputRespond, params, &res); err != nil {
+		if err := c.act(ctx, protocol.MethodRunInputRespond, withReason(params, in.Reason), &res); err != nil {
 			return "", nil, controlHeld(err)
 		}
 		if res.Status == protocol.RunInputRespondAlreadyAnswered {
