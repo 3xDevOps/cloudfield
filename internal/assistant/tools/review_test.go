@@ -71,10 +71,12 @@ func TestMarkReviewedCardNamesTheOwner(t *testing.T) {
 	for _, tc := range []struct {
 		member, action, want string
 	}{
-		{"m1", protocol.RunReviewComplete, `Mark session run-1 ("Fix login"), owned by Grace, reviewed: complete, which closes it`},
-		{"m2", protocol.RunReviewComplete, `Mark session run-1 ("Fix login") reviewed: complete, which closes it`},
-		{"m2", protocol.RunReviewLater, `Mark session run-1 ("Fix login") reviewed: later, which puts its review off`},
-		{"m2", protocol.RunReviewNotYet, `Mark session run-1 ("Fix login") reviewed: not yet, which says its work is not finished`},
+		{"m1", protocol.RunReviewComplete, `Mark session run-1 ("Fix login"), owned by Grace, complete, which closes it`},
+		{"m2", protocol.RunReviewComplete, `Mark session run-1 ("Fix login") complete, which closes it`},
+		{"m2", protocol.RunReviewLater, `Put off the review of session run-1 ("Fix login")`},
+		{"m2", protocol.RunReviewNotYet, `Mark session run-1 ("Fix login") not finished`},
+		{"m1", protocol.RunReviewLater, `Put off the review of session run-1 ("Fix login"), owned by Grace`},
+		{"m1", protocol.RunReviewNotYet, `Mark session run-1 ("Fix login"), owned by Grace, not finished`},
 	} {
 		s := &Server{Caller: &fakeCaller{}, Member: tc.member, Access: true, AdmitRead: allowReads, Confirm: confirm}
 		got = protocol.AssistantConfirmation{}
@@ -128,7 +130,7 @@ func TestMarkReviewedCardScreensItsText(t *testing.T) {
 		t.Fatalf("card summary %q, owner %q; want the token screened and the task cut", got.Summary, got.OtherOwner)
 	}
 	label := firstLine(secretscreen.Text(caller.title))
-	want := fmt.Sprintf("Mark session run-1 (%q), owned by %s, reviewed: complete, which closes it", label, secretscreen.Text(caller.owner))
+	want := fmt.Sprintf("Mark session run-1 (%q), owned by %s, complete, which closes it", label, secretscreen.Text(caller.owner))
 	if got.Summary != want {
 		t.Fatalf("card summary %q, want %q", got.Summary, want)
 	}
