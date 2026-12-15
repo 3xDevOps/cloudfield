@@ -3,6 +3,7 @@ package secretscreen
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -49,38 +50,81 @@ func TestTruncatedReadIsRefused(t *testing.T) {
 	}
 }
 
+// TestTextRuleReplacesKnownShapes holds every input a review of the text
+// rule raised, with the plain text the rule keeps.
 func TestTextRuleReplacesKnownShapes(t *testing.T) {
-	for in, want := range map[string]string{
-		"push with " + token + " now":                                        "push with [secret] now",
-		"github_pat_TESTONLY_abc123":                                         "[secret]",
-		"key sk-TESTONLYabcdefghijklmnop":                                    "key [secret]",
-		"slack xoxb-TESTONLY-123":                                            "slack [secret]",
-		"Authorization: Bearer abcdefgh.ijklmnop":                            "Authorization: Bearer [secret]",
-		"a\n-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\nb": "a\n[secret]\nb",
-		"DB_PASSWORD=hunter22":                                               "DB_PASSWORD=[secret]",
-		`"apiKey": "x"`:                                                      `"apiKey": [secret]`,
-		`"api_key": "abc"`:                                                   `"api_key": [secret]`,
-		"GITHUB_TOKEN: abc, next":                                            "GITHUB_TOKEN: [secret]",
-		"client_credential=xyz":                                              "client_credential=[secret]",
-		"task-runner-abcdefghijklmnopqr and risk-level":                      "task-runner-abcdefghijklmnopqr and risk-level",
-		"the bearer token is missing":                                        "the bearer token is missing",
+	for _, c := range []struct{ in, want string }{
+		{"push with " + token + " now", "push with [secret] now"},
+		{"github_pat_TESTONLY_abc123", "[secret]"},
+		{"key sk-TESTONLYabcdefghijklmnop", "key [secret]"},
+		{"slack xoxb-TESTONLY-123", "slack [secret]"},
+		{"archive_xoxb-TESTONLY-123.txt", "archive_[secret].txt"},
+		{"build_sk-TESTONLYabcdefghijklmnop.log", "build_[secret].log"},
+		{"a\n-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\nb", "a\n[secret]\nb"},
+		{"Authorization: Bearer abcdefgh.ijklmnop", "Authorization: Bearer [secret]"},
+		{"Authorization: Bearer abc123", "Authorization: Bearer [secret]"},
+		{"Authorization: Bearer secret", "Authorization: Bearer [secret]"},
+		{"Authorization: Basic dXNlcjpwYXNz", "Authorization: Basic [secret]"},
+		{"Authorization: secret", "Authorization: [secret]"},
+		{`"Authorization": "Token abc"`, `"Authorization": [secret]`},
+		{"the bearer token is missing", "the bearer token is missing"},
+		{"DB_PASSWORD=hunter22", "DB_PASSWORD=[secret]"},
+		{"DB_PASSWORD=,abcd", "DB_PASSWORD=[secret]"},
+		{"DB_PASSWORD=abc;defXYZ", "DB_PASSWORD=[secret]"},
+		{"password: two words XYZ\nnext", "password: [secret]\nnext"},
+		{`"apiKey": "x"`, `"apiKey": [secret]`},
+		{`"api_key": "abc"`, `"api_key": [secret]`},
+		{`{"password":"ab\"cdXYZ"}`, `{"password":[secret]}`},
+		{`password='a\'tailXYZ' rest`, "password=[secret] rest"},
+		{`password="a""tailXYZ" rest`, "password=[secret] rest"},
+		{`password='a''tailXYZ' rest`, "password=[secret] rest"},
+		{"password=\"unclosed tailXYZ\nnext", "password=[secret]\nnext"},
+		{"GITHUB_TOKEN: abc, next", "GITHUB_TOKEN: [secret]"},
+		{"client_credential=xyz", "client_credential=[secret]"},
+		{"task-runner-abcdefghijklmnopqr and risk-level", "task-runner-abcdefghijklmnopqr and risk-level"},
+		{"https://x-access-token:abc@github.com/acme/api.git", "https://github.com/acme/api.git"},
+		{"see https://example.com/reset/3f9ac2?token=abc#frag.", "see https://example.com/reset/*."},
+		{"https://example.com/a/averyveryverylongsegmentnamehere/b", "https://example.com/a/*/b"},
+		{"(https://user@host.example/path)", "(https://host.example/path)"},
+		{"ftp://files.example.com/pub", "ftp://files.example.com/pub"},
+		{"postgres://o'neil:sampleXYZ@db.example/app", "postgres://db.example/app"},
+		{"https://a.test/a,https://user:sampleXYZ@b.test/c", "https://a.test/*//*/c"},
+		{"https://login.example/start?next=https://app.example&sig=sample12345678", "https://login.example/start"},
+		{"https://app.example&sig=sample12345678/x", "[secret]"},
+		{"https://x.test/a)?sig=abcdef", "https://x.test/*"},
+		{"https://[::1]", "https://[::1]"},
+		{"(see https://[::1])", "(see https://[::1])"},
+		{"http://[2001:db8::1]:8080/api", "http://[2001:db8::1]:8080/api"},
 	} {
-		if got := Text(in); got != want {
-			t.Errorf("Text(%q) = %q, want %q", in, got, want)
+		if got := Text(c.in); got != c.want {
+			t.Errorf("Text(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}
 }
 
-func TestURLRuleDropsUserinfoQueryFragmentAndTokenSegments(t *testing.T) {
-	for in, want := range map[string]string{
-		"https://x-access-token:abc@github.com/acme/api.git":       "https://github.com/acme/api.git",
-		"see https://example.com/reset/3f9ac2?token=abc#frag.":     "see https://example.com/reset/*.",
-		"https://example.com/a/averyveryverylongsegmentnamehere/b": "https://example.com/a/*/b",
-		"(https://user@host.example/path)":                         "(https://host.example/path)",
-		"ftp://files.example.com/pub":                              "ftp://files.example.com/pub",
-	} {
-		if got := Text(in); got != want {
-			t.Errorf("Text(%q) = %q, want %q", in, got, want)
+// TestNoMarkedSecretSurvivesTheTextRule: a secret placed anywhere in a URL
+// but its host, or in the value of an assignment or an authentication
+// header, quoted or not, never survives, whatever text is around it.
+func TestNoMarkedSecretSurvivesTheTextRule(t *testing.T) {
+	const marker = "Qz7mark"
+	places := []string{
+		"https://%s@h.example/p", "https://u:%s@h.example/p", "https://u:o'%s@h.example/", "https://h.example/%s",
+		"https://h.example/p?%s", "https://h.example/p?k=%s&z=1", "https://h.example/p#%s",
+		"https://h.example/p?next=https://i.example&sig=%s", "https://h.example/p?next=https://u:%s@i.example/",
+		"https://[::1]/p?k=%s", "https://[::1]:80/%s", "https://h.example,https://u:%s@i.example/",
+		"https://h.example&sig=%s", "https://h.example/a)?sig=%s", "https://h.example/a]?sig=%s",
+		"password=%s", "password = x %s tail", `password="%s"`, `password="a\"%s"`, `password="a""%s"`,
+		`password='%s'`, `password='a\'%s'`, `password='a''%s'`, `password="a %s`, `password='a %s`,
+		`"password": "x%s"`, "api_key: %s", "token=%s", "Bearer %s",
+		"Authorization: Bearer %s", "Authorization: Basic %s", "Authorization: Token %s", "Authorization: %s",
+	}
+	around := []string{"%s", "(%s)", "[%s]", `"%s"`, "'%s'", "`%s`", "{%s}", "<%s>", "see %s.", "x %s, y", "a\n%s\nb"}
+	for _, place := range places {
+		for _, outer := range around {
+			in := fmt.Sprintf(outer, fmt.Sprintf(place, marker))
+			if got := Text(in); strings.Contains(got, marker) {
+				t.Errorf("Text(%q) = %q", in, got)
+			}
 		}
 	}
 }
@@ -122,24 +166,6 @@ func TestFileWithAnyBeginLineIsRefusedWhole(t *testing.T) {
 	}
 	if got := Text("log " + key + " end"); strings.Contains(got, "TESTONLY") {
 		t.Fatalf("Text of an OpenVPN key = %q", got)
-	}
-}
-
-func TestTextRuleCoversEmbeddedTokensAndWholeValues(t *testing.T) {
-	for in, want := range map[string]string{
-		"archive_xoxb-TESTONLY-123.txt":                    "archive_[secret].txt",
-		"build_sk-TESTONLYabcdefghijklmnop.log":            "build_[secret].log",
-		"Authorization: Bearer abc123":                     "Authorization: Bearer [secret]",
-		"DB_PASSWORD=,abcd":                                "DB_PASSWORD=[secret]",
-		"DB_PASSWORD=abc;defXYZ":                           "DB_PASSWORD=[secret]",
-		`{"password":"ab\"cdXYZ"}`:                         `{"password":[secret]}`,
-		"password: two words XYZ\nnext":                    "password: [secret]\nnext",
-		"postgres://o'neil:sampleXYZ@db.example/app":       "postgres://db.example/app",
-		"https://a.test/a,https://user:sampleXYZ@b.test/c": "https://a.test/a,https://b.test/c",
-	} {
-		if got := Text(in); got != want {
-			t.Errorf("Text(%q) = %q, want %q", in, got, want)
-		}
 	}
 }
 

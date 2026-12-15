@@ -425,11 +425,16 @@ sign-in file such as `credentials.json` or `oauth_creds.json`, `hosts.yml` in a
 `gh` folder, or anything in a `.ssh` folder but `*.pub`; reading one answers
 `credential file: not read`, and so does a file holding a `-----BEGIN` line
 or one the server returns cut short.
-Text such as `ghp_…`, `github_pat_…`, `sk-…`, `xoxb-…`, `Bearer …`, a PEM block
-or the value of `DB_PASSWORD=…` reads `[secret]`. A link keeps its host and
-path; its user name, password, query and fragment are dropped, and a path part
-longer than 24 characters or holding a digit reads `*`. Each read returns only
-the fields it lists.
+Text such as `ghp_…`, `github_pat_…`, `sk-…`, `xoxb-…`, `Bearer …`, a PEM block,
+the value of an `Authorization:` header or the value of `DB_PASSWORD=…` reads
+`[secret]`; an unquoted value, or a quoted one whose closing quote is missing,
+is blanked to the end of its line. A link keeps its host and path; its user
+name, password, query and fragment are dropped, a path part longer than 24
+characters or holding anything but letters, `.`, `-`, `_` and `~` reads `*`,
+and a link whose host is not a plain name or address reads `[secret]` whole.
+The screen blanks too much rather than let a secret through, so terminal and
+log text the assistant reads may have whole lines or parts of lines replaced
+by `[secret]` or `*`. Each read returns only the fields it lists.
 
 After one of these reads returns text to the assistant, a result or an error,
 it asks before every action for the rest of that conversation: grants, approval

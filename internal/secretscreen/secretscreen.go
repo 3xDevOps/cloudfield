@@ -298,46 +298,49 @@ var (
 	}
 	// prefixed are token shapes that start a word, which _ ends too.
 	prefixed = regexp.MustCompile(`(^|[^A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{16,}|xox[abposr]-[A-Za-z0-9-]+)`)
+	// authorization takes an authentication header's whole value, after
+	// its scheme word, whatever its length or shape.
+	authorization = regexp.MustCompile(`(?im)\b((?:proxy-)?authorization["']?[ \t]*[:=][ \t]*(?:(?:bearer|basic|token|digest|negotiate|ntlm)[ \t]+)?)[^\n]+`)
 	// bearer takes a credential of eight characters or more, or one that is
 	// not a plain word, so "the bearer token is" stays prose.
 	bearer = regexp.MustCompile(`(?i)\b(bearer[ \t]+)(?:[A-Za-z0-9._~+/=-]{8,}|[A-Za-z0-9._~+/=-]*[0-9._~+/=-][A-Za-z0-9._~+/=-]*)`)
-	// pair takes a quoted value to its closing quote, past escaped quotes,
-	// and any other value to the end of the line.
+	// pair takes a quoted value to its closing quote, past quotes escaped
+	// by a backslash or doubled, or to the end of the line when it has
+	// none, and any other value to the end of the line.
 	pair = regexp.MustCompile(`(?im)([A-Za-z0-9_.-]*(?:token|secret|password|passwd|api_key|apikey|private_key|credential)[A-Za-z0-9_.-]*["']?[ \t]*[:=][ \t]*)` +
-		`("(?:[^"\\\n]|\\.)*(?:"|$)|'(?:[^'\n]|'')*(?:'|$)|[^\n]+)`)
+		`("(?:[^"\\\n]|\\.|"")*(?:"|$)|'(?:[^'\\\n]|\\.|'')*(?:'|$)|[^\n]+)`)
 )
 
 // Text is s with every URL cut to its scheme, host and plain path
 // segments, then each known secret shape replaced by [secret]: GitHub,
-// OpenAI-style and Slack tokens, a Bearer credential, a PEM block or key
-// material framed like one, and the value of a NAME=value or NAME: value
-// pair whose name says it is a token, secret, password, API key, private
-// key or credential.
+// OpenAI-style and Slack tokens, an Authorization header's value, a
+// Bearer credential, a PEM block or key material framed like one, and the
+// value of a NAME=value or NAME: value pair whose name says it is a token,
+// secret, password, API key, private key or credential.
 func Text(s string) string {
 	s = screenURLs(s)
 	for _, re := range shapes {
 		s = re.ReplaceAllString(s, secret)
 	}
 	s = prefixed.ReplaceAllString(s, "${1}"+secret)
+	s = authorization.ReplaceAllString(s, "${1}"+secret)
 	s = bearer.ReplaceAllString(s, "${1}"+secret)
 	return pair.ReplaceAllString(s, "${1}"+secret)
 }
 
 // screenURLs passes each URL in s through screenURL. A URL runs from its
-// scheme to the next space, double quote, angle bracket or URL.
+// scheme to the next space, double quote or angle bracket, so one URL
+// holds any other scheme that follows it.
 func screenURLs(s string) string {
 	starts := scheme.FindAllStringIndex(s, -1)
-	if starts == nil {
-		return s
-	}
 	var b strings.Builder
 	last := 0
-	for i, m := range starts {
-		end := len(s)
-		if i+1 < len(starts) {
-			end = starts[i+1][0]
+	for _, m := range starts {
+		if m[0] < last {
+			continue
 		}
-		if j := strings.IndexFunc(s[m[0]:end], func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(`"<>`, r) }); j >= 0 {
+		end := len(s)
+		if j := strings.IndexFunc(s[m[0]:], func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(`"<>`, r) }); j >= 0 {
 			end = m[0] + j
 		}
 		b.WriteString(s[last:m[0]])
@@ -348,21 +351,37 @@ func screenURLs(s string) string {
 	return b.String()
 }
 
-// screenURL keeps raw's scheme, host and path, with each path segment
-// longer than 24 characters or holding a digit replaced by *; userinfo,
-// query and fragment are dropped, and a URL that does not parse is
-// [secret] whole. Punctuation that ends a sentence stays outside the URL.
+// screenURL rebuilds raw from its scheme, host and path alone, with each
+// path segment that is not a plain word of at most 24 letters, '.', '-',
+// '_' or '~' replaced by *. A URL that does not parse, or whose host is
+// not a name, an address or a bracketed IPv6 address, is [secret] whole.
+// Punctuation that ends a sentence stays outside the URL, but for the ']'
+// closing a bracketed host.
 func screenURL(raw string) string {
-	trimmed := strings.TrimRight(raw, ".,;:!?)]}'")
+	trimmed := raw
+	for strings.ContainsAny(trimmed[len(trimmed)-1:], ".,;:!?)]}'`") && !closesHost(trimmed) {
+		trimmed = trimmed[:len(trimmed)-1]
+	}
 	u, err := url.Parse(trimmed)
-	if err != nil || u.Host == "" {
+	if err != nil || !plainHost.MatchString(u.Host) {
 		return secret + raw[len(trimmed):]
 	}
 	segments := strings.Split(u.EscapedPath(), "/")
 	for i, seg := range segments {
-		if utf8.RuneCountInString(seg) > 24 || strings.ContainsAny(seg, "0123456789") {
+		if utf8.RuneCountInString(seg) > 24 || strings.IndexFunc(seg, func(r rune) bool { return !unicode.IsLetter(r) && !strings.ContainsRune(".-_~", r) }) >= 0 {
 			segments[i] = "*"
 		}
 	}
 	return u.Scheme + "://" + u.Host + strings.Join(segments, "/") + raw[len(trimmed):]
+}
+
+// plainHost is a host name or address with an optional port, or a
+// bracketed IPv6 address with one.
+var plainHost = regexp.MustCompile(`^(?:[\pL\pN._-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]*)?$`)
+
+// closesHost reports whether raw ends with the ']' of a bracketed host
+// with nothing after it.
+func closesHost(raw string) bool {
+	rest := raw[strings.Index(raw, "://")+3:]
+	return strings.HasSuffix(rest, "]") && strings.LastIndex(rest, "[") >= 0 && !strings.ContainsAny(rest, "/?#")
 }
