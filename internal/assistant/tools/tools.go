@@ -274,7 +274,7 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (_ json.Raw
 		return nil, rpcErr, received
 	}
 	shape, screened := accessShape(req.Method)
-	if addition, used := dailyAdditionUsed(req.Method, req.Params); used {
+	if addition, used := s.dailyAdditionUsed(req.Method, req.Params); used {
 		shape, screened = addition.shape, true
 	}
 	var admitted func()
@@ -921,13 +921,20 @@ func (n launchNames) options(order []string, off bool, extras []string, c *proto
 		out = ", falling back to " + named(accounts) + " in order"
 	}
 	if len(extras) > 0 {
-		repos := make([]string, len(extras))
-		for i, id := range extras {
-			repos[i] = fmt.Sprintf("%q", truncate(cmp.Or(n.workspaces[id], id)))
-		}
-		out += ", with repositories " + named(repos)
+		out += reposPrefix + named(n.repos(extras))
 	}
 	return out
+}
+
+const reposPrefix = ", with repositories "
+
+// repos names each extra repository a launch's card shows.
+func (n launchNames) repos(extras []string) []string {
+	repos := make([]string, len(extras))
+	for i, id := range extras {
+		repos[i] = fmt.Sprintf("%q", truncate(cmp.Or(n.workspaces[id], id)))
+	}
+	return repos
 }
 
 func (s *Server) summarizeLaunch(ctx context.Context, req protocol.Request, c *protocol.AssistantConfirmation) *protocol.Error {

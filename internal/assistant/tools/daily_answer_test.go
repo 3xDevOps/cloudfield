@@ -13,12 +13,14 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-// askCaller answers attention.list with one question of run-1 and run.get
-// with run-1, its controller set to controller.
+// askCaller answers attention.list with one question of run-1, run.get
+// with run-1, its controller set to controller and its parent to parent,
+// or with run-0, and member.list with m1 and m2.
 type askCaller struct {
 	fakeCaller
 	question   protocol.AttentionQuestion
 	controller string
+	parent     string
 }
 
 func (c *askCaller) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
@@ -28,13 +30,18 @@ func (c *askCaller) Call(ctx context.Context, method string, params json.RawMess
 		b, _ := json.Marshal(protocol.AttentionListResult{Items: []protocol.AttentionItem{{Kind: protocol.AttentionKindAsk, RunID: "run-1", Title: "Fix login", Question: &c.question}}})
 		return b, nil
 	case protocol.MethodRunGet:
-		return json.RawMessage(fmt.Sprintf(`{"run":{"id":"run-1","title":"Fix login","task":"t","member_id":"m1","controller_member_id":%q}}`, c.controller)), nil
+		if p, _ := protocol.DecodeParams[protocol.RunIDParams](params); p.RunID == "run-0" {
+			return json.RawMessage(`{"run":{"id":"run-0","title":"Release train","task":"t","member_id":"m1"}}`), nil
+		}
+		return json.RawMessage(fmt.Sprintf(`{"run":{"id":"run-1","title":"Fix login","task":"t","member_id":"m1","controller_member_id":%q,"parent_run_id":%q}}`, c.controller, c.parent)), nil
+	case protocol.MethodMemberList:
+		return json.RawMessage(`{"members":[{"id":"m1","display_name":"Ada"},{"id":"m2","display_name":"Grace"}]}`), nil
 	}
 	return c.fakeCaller.Call(ctx, method, params)
 }
 
 func openQuestion() protocol.AttentionQuestion {
-	return protocol.AttentionQuestion{ID: "q-1", Text: "Merge #12 now?", Source: "coord", State: protocol.QuestionOpen, Answers: true,
+	return protocol.AttentionQuestion{ID: "q-1", Text: "Merge #12 now?", Source: "coord", State: protocol.QuestionOpen, Answers: true, Version: 1,
 		Options: []protocol.CoordQuestionOption{{ID: "wait", Label: "Wait for the review"}, {ID: "merge", Label: "Merge now"}}}
 }
 
@@ -42,8 +49,14 @@ func openQuestion() protocol.AttentionQuestion {
 // who uses no grants, on a server whose assistant-actions option is actions.
 func answerCard(t *testing.T, actions bool, caller *askCaller, p protocol.QuestionAnswerParams) (*protocol.AssistantConfirmation, *protocol.Error) {
 	t.Helper()
+	return answerCardAdmitted(t, actions, allowReads, caller, p)
+}
+
+// answerCardAdmitted is answerCard in a turn admit admits reads in.
+func answerCardAdmitted(t *testing.T, actions bool, admit func(context.Context, string) (func(), *protocol.Error), caller *askCaller, p protocol.QuestionAnswerParams) (*protocol.AssistantConfirmation, *protocol.Error) {
+	t.Helper()
 	var card *protocol.AssistantConfirmation
-	s := &Server{Caller: caller, Member: "m1", Access: actions, Actions: actions,
+	s := &Server{Caller: caller, Member: "m1", Access: actions, Actions: actions, AdmitRead: admit,
 		Delegates: func(context.Context) (bool, error) { return false, nil },
 		Confirm: func(_ context.Context, c protocol.AssistantConfirmation) error {
 			card = &c
@@ -69,12 +82,15 @@ func TestDailyAnswerWithoutGrantsRaisesCard(t *testing.T) {
 	}
 	d := card.Daily
 	want := []protocol.DailyLine{{Label: "Question", Value: "Merge #12 now?"}, {Label: "Answer", Value: "merge · Merge now"},
-		{Label: "Goes to", Value: "Fix login's inbox"}, {Label: "Sent as", Value: "your answer"}}
+		{Label: "Goes to", Value: "Fix login's inbox (session run-1)"}, {Label: "Sent as", Value: "your answer"}}
 	if d.Title != "Answer Fix login's question" || !slices.Equal(d.Lines, want) || d.Confirm != "Send answer" {
 		t.Fatalf("card = %+v, want lines %+v", d, want)
 	}
 	if !slices.Contains(d.Facts, protocol.DailyFact{Name: "answer_goes", Label: "Goes to", Value: "mail"}) ||
-		!slices.Contains(d.Facts, protocol.DailyFact{Name: "recipient", Label: "Answered by", Value: "m1"}) {
+		!slices.Contains(d.Facts, protocol.DailyFact{Name: "answer_reader", Label: "Read by", Value: "run-1"}) ||
+		!slices.Contains(d.Facts, protocol.DailyFact{Name: "question_version", Label: "Version", Value: "1"}) ||
+		!slices.Contains(d.Facts, protocol.DailyFact{Name: "recipient", Label: "Answered by", Value: "Ada"}) ||
+		!slices.Contains(d.Facts, protocol.DailyFact{Name: "question_state", Label: "Question", Value: protocol.QuestionOpen}) {
 		t.Fatalf("facts = %+v", d.Facts)
 	}
 
@@ -82,9 +98,16 @@ func TestDailyAnswerWithoutGrantsRaisesCard(t *testing.T) {
 	q.Source, q.State = "needs-input", protocol.QuestionDefaulted
 	words := strings.Repeat("retry with backoff\n", 40)
 	card, perr = answerCard(t, true, &askCaller{question: q}, protocol.QuestionAnswerParams{QuestionID: "q-1", Text: words})
-	if perr != nil || card.Daily.Body == nil || card.Daily.Body.Text != words || !slices.Contains(card.Daily.Lines, protocol.DailyLine{Label: "Goes to", Value: "Fix login, as its next prompt"}) ||
+	if perr != nil || card.Daily.Body == nil || card.Daily.Body.Text != words || !slices.Contains(card.Daily.Lines, protocol.DailyLine{Label: "Goes to", Value: "Fix login, as its next prompt (session run-1)"}) ||
 		!slices.ContainsFunc(card.Daily.Lines, func(l protocol.DailyLine) bool { return l.Label == "Late" }) {
 		t.Fatalf("late answer in words = %v, card %+v", perr, card)
+	}
+
+	q = openQuestion()
+	q.Ended, q.ToParent = true, true
+	card, perr = answerCard(t, true, &askCaller{question: q, parent: "run-0"}, protocol.QuestionAnswerParams{QuestionID: "q-1", OptionID: "merge"})
+	if perr != nil || !slices.Contains(card.Daily.Lines, protocol.DailyLine{Label: "Goes to", Value: "Release train, which Fix login reports to (session run-0)"}) {
+		t.Fatalf("answer to an ended subsession's question = %v, card %+v", perr, card)
 	}
 }
 
@@ -97,6 +120,24 @@ func TestDailyAnswerSwitchOffKeepsGrantRefusal(t *testing.T) {
 		"give it one with `cloudfield grant set --workspace <name> --allow answer.questions`, or answer the question yourself in Needs you or with `cloudfield answer`"
 	if perr == nil || perr.Code != protocol.CodeDenied || perr.Message != want || card != nil || slices.Contains(caller.called(), protocol.MethodQuestionAnswer) {
 		t.Fatalf("answer with the option off = %v, card %+v, calls %v", perr, card, caller.called())
+	}
+}
+
+// TestDailyAnswerScreenedAsADailyAction: with assistant-actions on, an
+// answer runs only in a turn that admits reads, as the other daily actions
+// do; with it off, the turn is not asked.
+func TestDailyAnswerScreenedAsADailyAction(t *testing.T) {
+	refuse := func(context.Context, string) (func(), *protocol.Error) {
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "question.answer needs a turn the member started"}
+	}
+	caller := &askCaller{question: openQuestion()}
+	card, perr := answerCardAdmitted(t, true, refuse, caller, protocol.QuestionAnswerParams{QuestionID: "q-1", OptionID: "merge"})
+	if perr == nil || perr.Message != "question.answer needs a turn the member started" || card != nil {
+		t.Fatalf("answer outside a member's turn = %v, card %+v; want it refused", perr, card)
+	}
+	_, perr = answerCardAdmitted(t, false, refuse, caller, protocol.QuestionAnswerParams{QuestionID: "q-1", OptionID: "merge"})
+	if perr == nil || !strings.Contains(perr.Message, "only for a member who uses grants") {
+		t.Fatalf("answer with the option off = %v; want the refusal it gets without the option", perr)
 	}
 }
 
@@ -156,5 +197,24 @@ func TestDailyFollowUpMethodsAreCardOnly(t *testing.T) {
 		if !slices.Contains(coordtransport.ConfirmedMethods, method) {
 			t.Errorf("%s is not in ConfirmedMethods", method)
 		}
+	}
+}
+
+// TestAssistantCannotDismissAPersonOnlyQuestion: a question for a person
+// is refused before any dismiss card, with its Needs you link.
+func TestAssistantCannotDismissAPersonOnlyQuestion(t *testing.T) {
+	q := openQuestion()
+	q.InPerson, q.Ended = true, true
+	caller := &askCaller{question: q}
+	var card *protocol.AssistantConfirmation
+	s := &Server{Caller: caller, Member: "m1", Access: true, Actions: true, AdmitRead: allowReads, Confirm: func(_ context.Context, c protocol.AssistantConfirmation) error {
+		card = &c
+		return nil
+	}}
+	raw, _ := json.Marshal(protocol.QuestionDismissParams{QuestionID: "q-1"})
+	_, perr, _ := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodQuestionDismiss, Params: raw})
+	want := "question.dismiss: question q-1 is for a person, so the Assistant cannot dismiss it, even on a card; open it in Needs you: /?page=needs-you&id=q-1"
+	if perr == nil || perr.Code != protocol.CodeDenied || perr.Message != want || card != nil {
+		t.Fatalf("dismiss of a person-only question = %v, card %+v; want %q", perr, card, want)
 	}
 }

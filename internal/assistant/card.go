@@ -800,7 +800,7 @@ func (s *Service) Resume(ctx context.Context) error {
 			}
 		}
 	}
-	return nil
+	return s.watchQuestions(ctx)
 }
 
 // spawn runs f in the background unless the service is closing, and

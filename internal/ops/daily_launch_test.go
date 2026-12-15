@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -114,5 +115,42 @@ func TestDailyLaunchPromptsNeedServerFeature(t *testing.T) {
 		map[string]any{"workspace_id": "ws-1", "harness": "claude", "task": "t", "permission_prompts": "allow"})
 	if !failed || !strings.Contains(text, "has no Always allow") || len(called(f, protocol.MethodRunLaunch)) != 0 {
 		t.Fatalf("permission_prompts on a server without Always allow = %q, run.launch %v", text, called(f, protocol.MethodRunLaunch))
+	}
+}
+
+// TestAssistantLaunchRejectsBlankBranchBeforeRules: a branch of only
+// spaces is refused before anything reaches run.launch, never read as no
+// branch.
+func TestAssistantLaunchRejectsBlankBranchBeforeRules(t *testing.T) {
+	f := newFake(t)
+	f.answers[protocol.MethodRunLaunch] = returns(protocol.RunLaunchResult{Run: protocol.Run{ID: "run-9", Status: "queued"}})
+	text, _, failed := try(t, dailyAssistantSession(t, f.call, true), "aether_launch_session",
+		map[string]any{"workspace_id": "ws-1", "harness": "claude", "task": "t", "branch": " \t "})
+	if !failed || !strings.Contains(text, "branch is blank") || len(called(f, protocol.MethodRunLaunch)) != 0 {
+		t.Fatalf("launch with a blank branch = %q, run.launch %v", text, called(f, protocol.MethodRunLaunch))
+	}
+}
+
+// TestLaunchHonorsExplicitEffort: a launch naming an effort is never
+// answered with a recent session of another effort, and a template launch
+// refuses an effort rather than dropping it.
+func TestLaunchHonorsExplicitEffort(t *testing.T) {
+	f := newFake(t)
+	recent := testRun
+	recent.Effort, recent.CreatedAt = "low", time.Now().UTC().Add(-10*time.Second).Format(time.RFC3339)
+	f.answers[protocol.MethodRunList] = returns(protocol.RunListResult{Runs: []protocol.Run{recent}})
+	f.answers[protocol.MethodRunLaunch] = returns(protocol.RunLaunchResult{Run: protocol.Run{ID: "run-9", Status: "queued"}})
+	cs := dailyAssistantSession(t, f.call, true)
+	args := map[string]any{"workspace_id": "ws-1", "harness": "claude", "task": testRun.Task, "effort": "high"}
+	if _, out := run(t, cs, "aether_launch_session", args); out["run_id"] != "run-9" {
+		t.Fatalf("the same task at effort high after one at low = %v, want a new session", out)
+	}
+	args["effort"] = "low"
+	if _, out := run(t, cs, "aether_launch_session", args); out["duplicate"] != true {
+		t.Fatalf("the same task at the same effort = %v, want the first session", out)
+	}
+	text, _, failed := try(t, cs, "aether_launch_session", map[string]any{"workspace_id": "ws-1", "template": "triage", "effort": "high"})
+	if !failed || !strings.Contains(text, "so effort cannot be given") {
+		t.Fatalf("template launch with an effort = %q, want it refused naming effort", text)
 	}
 }

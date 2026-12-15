@@ -14,19 +14,23 @@ var dailyMethods = map[string]bool{}
 
 // dailyAddition is an addition behind assistant-actions to a method of
 // tiers: used names the field a call of it uses, empty for none, and shape
-// screens such a call as a method of accessTiers is screened.
+// screens such a call as a method of accessTiers is screened. An addition
+// that is a way of running the method rather than a field has always set:
+// every call is screened while both options are on, and none is refused
+// while they are not.
 type dailyAddition struct {
-	used  func(params json.RawMessage) string
-	shape secretscreen.Shape
+	used   func(params json.RawMessage) string
+	shape  secretscreen.Shape
+	always bool
 }
 
 // dailyAdditions are the additions to methods of tiers, filled from init in
 // each daily file.
 var dailyAdditions = map[string]dailyAddition{}
 
-func dailyAdditionUsed(method string, params json.RawMessage) (dailyAddition, bool) {
+func (s *Server) dailyAdditionUsed(method string, params json.RawMessage) (dailyAddition, bool) {
 	a, ok := dailyAdditions[method]
-	return a, ok && a.used(params) != ""
+	return a, ok && (a.always && s.Access && s.Actions || a.used(params) != "")
 }
 
 // dailyAdditionOff refuses a call that uses an addition behind
@@ -40,19 +44,6 @@ func (s *Server) dailyAdditionOff(method string, params json.RawMessage) *protoc
 		return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": " + field + " needs the server option assistant-actions, which is off"}
 	}
 	return nil
-}
-
-// DailyAdditionForTest makes field of method's params an addition behind
-// assistant-actions, screened with shape, until restore.
-func DailyAdditionForTest(method, field string, shape secretscreen.Shape) (restore func()) {
-	dailyAdditions[method] = dailyAddition{shape: shape, used: func(params json.RawMessage) string {
-		var p map[string]json.RawMessage
-		if json.Unmarshal(params, &p) == nil && p[field] != nil {
-			return field
-		}
-		return ""
-	}}
-	return func() { delete(dailyAdditions, method) }
 }
 
 // dailyDraws change the card of a method DailyMethodForTest registers.

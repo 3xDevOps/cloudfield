@@ -157,6 +157,9 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	if p.WorkspaceID == "" || p.Harness == "" {
 		return nil, invalidParams("workspace_id and harness are required")
 	}
+	if perr = s.launchAdditions(ctx, p); perr != nil {
+		return nil, perr
+	}
 	assistantCard := fromAssistant(ctx) && s.assistantActions()
 	if assistantCard {
 		if perr = s.assistantLaunchCard(ctx, member, params, p); perr != nil {

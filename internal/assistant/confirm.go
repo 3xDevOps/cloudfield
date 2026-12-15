@@ -30,9 +30,9 @@ const (
 
 // autoApprovable reports whether auto-approval may pass c: a listed method
 // that does not act on another member's run, and not a launch only a card
-// passes.
-func autoApprovable(c protocol.AssistantConfirmation) bool {
-	return !c.OtherMember && slices.Contains(grant.RuleMethods, c.Method) && !grant.LaunchNeedsCard(c.Method, c.Params)
+// passes while assistant-actions is on.
+func (s *Service) autoApprovable(c protocol.AssistantConfirmation) bool {
+	return !c.OtherMember && slices.Contains(grant.RuleMethods, c.Method) && (!s.cfg.Actions || !grant.LaunchNeedsCard(c.Method, c.Params))
 }
 
 func settingsOf(st store.AssistantSettings) protocol.AssistantSettings {
@@ -205,7 +205,7 @@ func refusal(err error) string {
 // highlighting that rule instead; a decline, expiry or withdrawal of any
 // card starts both counts over.
 func (s *Service) countApproval(ctx context.Context, m *member, c protocol.AssistantConfirmation, approved bool) error {
-	if approved && !autoApprovable(c) {
+	if approved && !s.autoApprovable(c) {
 		return nil
 	}
 	m.settings.Lock()
@@ -260,7 +260,7 @@ func (s *Service) autoApprove(ctx, conv context.Context, m *member, c protocol.A
 	if err != nil {
 		return false, fmt.Errorf("read the auto-approval setting: %w", err)
 	}
-	if !st.AutoApprove || !autoApprovable(c) || s.carriesPreference(ctx, m.id, c) {
+	if !st.AutoApprove || !s.autoApprovable(c) || s.carriesPreference(ctx, m.id, c) {
 		return false, nil
 	}
 	if err = ctx.Err(); err != nil {

@@ -152,7 +152,6 @@ func TestActionsSwitchChangesNothingForAMemberWithTheAssistantOff(t *testing.T) 
 // assistant-actions fails at a restart while the option is off, and runs
 // nothing.
 func TestDailyAdditionsToSharedMethodsFollowTheSwitch(t *testing.T) {
-	t.Cleanup(tools.DailyAdditionForTest(protocol.MethodRunKill, "test_field", secretscreen.Shape{}))
 	w := newCardWorld(t)
 	w.access = true
 	w.restart()
@@ -165,24 +164,24 @@ func TestDailyAdditionsToSharedMethodsFollowTheSwitch(t *testing.T) {
 	if err = json.Unmarshal([]byte(row.Card), &c); err != nil {
 		t.Fatal(err)
 	}
-	c.ID, c.Params = "card-added", json.RawMessage(`{"run_id":"run-1","test_field":"x"}`)
+	c.ID, c.Method, c.Params = "card-added", protocol.MethodRunLaunch, json.RawMessage(`{"workspace_id":"ws-1","harness":"claude","branch":"fix/login-flake"}`)
 	card, err := json.Marshal(c)
 	if err != nil {
 		t.Fatal(err)
 	}
 	added := *row
-	added.ID, added.Params, added.Card, added.State = c.ID, string(c.Params), string(card), protocol.AssistantCardApproved
+	added.ID, added.Method, added.Params, added.Card, added.State = c.ID, c.Method, string(c.Params), string(card), protocol.AssistantCardApproved
 	if err = w.db.AddAssistantCard(t.Context(), &added); err != nil {
 		t.Fatal(err)
 	}
 	w.restart()
 	got := w.settled(added.ID)
-	want := "run.kill: test_field needs the server option assistant-actions, which is off"
+	want := "run.launch: branch needs the server option assistant-actions, which is off"
 	if got.State != protocol.AssistantCardFailed || got.Error != want {
-		t.Fatalf("approved card using test_field after a restart = %s %q, want failed: %q", got.State, got.Error, want)
+		t.Fatalf("approved card using branch after a restart = %s %q, want failed: %q", got.State, got.Error, want)
 	}
-	if w.caller.kills() != 0 {
-		t.Fatal("run.kill ran")
+	if w.caller.count(protocol.MethodRunLaunch) != 0 {
+		t.Fatal("run.launch ran")
 	}
 }
 

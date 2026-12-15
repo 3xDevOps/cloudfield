@@ -152,7 +152,7 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 		}
 	}
 	if p.WorkspaceID == "" {
-		cards, err := s.dailyCardItems(ctx, member)
+		cards, err := s.dailyCardItems(ctx, member, slices.Concat(items, defaulted))
 		if err != nil {
 			return nil, rpcError(err)
 		}

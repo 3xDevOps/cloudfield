@@ -128,14 +128,15 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 	if perr != nil {
 		return nil, perr
 	}
-	if perr = s.dailyAnswerAuthority(ctx, member, raw, q); perr != nil {
+	readBy, perr := s.dailyAnswerAuthority(ctx, member, raw, q)
+	if perr != nil {
 		return nil, perr
 	}
 	caller := notAPerson(ctx)
 	if perr = personAnswersRefusal(caller, q); perr != nil {
 		return nil, perr
 	}
-	answer := store.QuestionAnswer{ID: q.ID, OptionID: p.OptionID, Text: p.Text, Version: p.Version, Key: p.IdempotencyKey, By: member, Device: connDevice(ctx)}
+	answer := store.QuestionAnswer{ID: q.ID, OptionID: p.OptionID, Text: p.Text, Version: p.Version, Key: p.IdempotencyKey, By: member, Device: connDevice(ctx), ReadBy: readBy}
 	if caller != "" {
 		// No version means version 1. Pinned to the version judged here: a
 		// replacement before the write raises the version, and the write
@@ -364,6 +365,9 @@ func (s *Server) questionChangeError(ctx context.Context, method string, q, afte
 	case errors.Is(err, store.ErrQuestionRunLive):
 		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
 			"%s: session %s is live, so question %s may still be answered; answer it instead", method, q.RunID, q.ID)}
+	case errors.Is(err, store.ErrQuestionReaderChanged):
+		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
+			"Nothing was run: the session that reads an answer to question %s changed after the card was made; ask again for a new card", q.ID)}
 	case errors.Is(err, store.ErrQuestionNoReader):
 		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
 			"%s: session %s ended and no session it reports to is live, so nothing would read an answer to question %s; launch a follow-up session with your answer, or dismiss the question", method, q.RunID, q.ID)}
@@ -388,6 +392,9 @@ func (s *Server) questionDismiss(ctx context.Context, member domain.MemberID, ra
 	q, perr := s.question(ctx, method, p.QuestionID)
 	if perr != nil {
 		return nil, perr
+	}
+	if q.InPerson && fromAssistant(ctx) {
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + ": question " + q.ID + " is for a person, so the Assistant cannot dismiss it, even on a card; open it in Needs you"}
 	}
 	svc, perr := s.questionService()
 	if perr != nil {

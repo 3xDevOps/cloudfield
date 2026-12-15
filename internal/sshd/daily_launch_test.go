@@ -129,23 +129,12 @@ func TestDailyLaunchRefusesLoginLimitsCachedBaseFromAssistant(t *testing.T) {
 }
 
 // TestDailyLaunchSwitchOff: with assistant-actions off, an Assistant launch
-// gets what it gets without the option: Always allow stays a person's,
-// even under a running card, and the other fields follow the launch's own
-// rules.
+// naming effort, login, limits or cached_base follows the launch's own rules.
 func TestDailyLaunchSwitchOff(t *testing.T) {
 	t.Parallel()
 	e := newDailyEnv(t, false)
 	assistant := e.srv.AssistantLocal(e.member.ID)
-	for _, prompts := range []string{protocol.PermissionPromptsAllow, protocol.PermissionPromptsAsk} {
-		raw := dailyLaunch(t, e, func(p *protocol.RunLaunchParams) { p.PermissionPrompts = prompts })
-		ctx := dailyCardCtx(t, e, "card-"+prompts, protocol.AssistantCardRunning, protocol.MethodRunLaunch, raw)
-		_, perr := assistant.Call(ctx, protocol.MethodRunLaunch, raw)
-		if want := "run.launch: the assistant cannot turn Always allow on; a person does, on the permission card"; perr == nil || perr.Code != protocol.CodeDenied || perr.Message != want {
-			t.Fatalf("permission_prompts %s with the option off = %v; want %q", prompts, perr, want)
-		}
-	}
 	for _, change := range []func(*protocol.RunLaunchParams){
-		func(p *protocol.RunLaunchParams) { p.Branch = "fix/login-flake" },
 		func(p *protocol.RunLaunchParams) { p.Effort = "high" },
 		func(p *protocol.RunLaunchParams) { p.Limits = &protocol.RunLimits{CPUs: 1} },
 	} {

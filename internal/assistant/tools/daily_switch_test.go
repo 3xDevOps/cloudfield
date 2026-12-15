@@ -86,42 +86,38 @@ func TestDailyMethodsAreRestricted(t *testing.T) {
 	}
 }
 
-// testAdditionParams is run.kill's params with test_field, an addition
-// behind assistant-actions in these tests.
-type testAdditionParams struct {
-	RunID     string `json:"run_id"`
-	TestField string `json:"test_field"`
-}
-
 // TestDailyAdditionsToSharedMethodsFollowTheSwitch: a call of a method
 // always served that uses an addition behind assistant-actions is refused,
 // before any card and on an approved card's run, while the option is off;
 // with it on, its params pass the screen of the addition.
 func TestDailyAdditionsToSharedMethodsFollowTheSwitch(t *testing.T) {
-	t.Cleanup(DailyAdditionForTest(protocol.MethodRunKill, "test_field", secretscreen.Shape{Params: testAdditionParams{}}))
-	fc := &fakeCaller{}
-	off := serveServer(t, &Server{Caller: fc, Member: "m1", Access: true, AdmitRead: allowReads})
-	err := coordtransport.Call(t.Context(), off, protocol.MethodRunKill, testAdditionParams{RunID: "run-1", TestField: "x"}, nil)
-	want := "run.kill: test_field needs the server option assistant-actions, which is off"
-	if rpcCode(t, err) != protocol.CodeDenied || !strings.Contains(err.Error(), want) {
-		t.Fatalf("run.kill with test_field while actions are off = %v, want %q", err, want)
+	for field, used := range map[string]json.RawMessage{
+		"branch":             json.RawMessage(`{"workspace_id":"ws-1","harness":"claude","branch":"fix/login-flake"}`),
+		"permission_prompts": json.RawMessage(`{"workspace_id":"ws-1","harness":"claude","permission_prompts":"ask"}`),
+	} {
+		fc := &fakeCaller{}
+		off := serveServer(t, &Server{Caller: fc, Member: "m1", Access: true, AdmitRead: allowReads})
+		err := coordtransport.Call(t.Context(), off, protocol.MethodRunLaunch, used, nil)
+		want := "run.launch: " + field + " needs the server option assistant-actions, which is off"
+		if rpcCode(t, err) != protocol.CodeDenied || !strings.Contains(err.Error(), want) {
+			t.Fatalf("run.launch with %s while actions are off = %v, want %q", field, err, want)
+		}
+		if got := fc.called(); len(got) != 0 {
+			t.Fatalf("caller reached with actions off: %v", got)
+		}
+		if rpcErr := (&Server{Access: true}).Reachable(protocol.MethodRunLaunch, used); rpcErr == nil || rpcErr.Message != want {
+			t.Fatalf("Reachable with %s while actions are off = %v, want %q", field, rpcErr, want)
+		}
+		if rpcErr := (&Server{Access: true, Actions: true}).Reachable(protocol.MethodRunLaunch, used); rpcErr != nil {
+			t.Fatalf("Reachable with %s and both on = %v", field, rpcErr)
+		}
 	}
-	if got := fc.called(); len(got) != 0 {
-		t.Fatalf("caller reached with actions off: %v", got)
+	if rpcErr := (&Server{Access: true}).Reachable(protocol.MethodRunLaunch, json.RawMessage(`{"workspace_id":"ws-1","harness":"claude"}`)); rpcErr != nil {
+		t.Fatalf("Reachable without an addition = %v", rpcErr)
 	}
-	used := json.RawMessage(`{"run_id":"run-1","test_field":"x"}`)
-	if rpcErr := (&Server{Access: true}).Reachable(protocol.MethodRunKill, used); rpcErr == nil || rpcErr.Message != want {
-		t.Fatalf("Reachable with test_field while actions are off = %v, want %q", rpcErr, want)
-	}
-	if rpcErr := (&Server{Access: true}).Reachable(protocol.MethodRunKill, json.RawMessage(`{"run_id":"run-1"}`)); rpcErr != nil {
-		t.Fatalf("Reachable without test_field = %v", rpcErr)
-	}
-	if rpcErr := (&Server{Access: true, Actions: true}).Reachable(protocol.MethodRunKill, used); rpcErr != nil {
-		t.Fatalf("Reachable with both on = %v", rpcErr)
-	}
-	on := serveServer(t, &Server{Caller: fc, Member: "m1", Access: true, Actions: true, AdmitRead: allowReads})
-	err = coordtransport.Call(t.Context(), on, protocol.MethodRunKill, map[string]string{"run_id": "run-1", "test_field": "x", "other": "y"}, nil)
+	on := serveServer(t, &Server{Caller: &agentsCaller{}, Member: "m1", Access: true, Actions: true, AdmitRead: allowReads})
+	err := coordtransport.Call(t.Context(), on, protocol.MethodRunLaunch, map[string]string{"workspace_id": "ws-1", "harness": "claude", "branch": "b", "other": "y"}, nil)
 	if rpcCode(t, err) != protocol.CodeInvalidParams {
-		t.Fatalf("run.kill with test_field and a field the addition's screen lacks = %v, want invalid params", err)
+		t.Fatalf("run.launch with branch and a field the addition's screen lacks = %v, want invalid params", err)
 	}
 }

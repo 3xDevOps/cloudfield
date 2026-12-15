@@ -3,6 +3,8 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -27,7 +29,7 @@ func dailyLaunchCard(t *testing.T, actions bool, p protocol.RunLaunchParams) (*p
 	t.Helper()
 	fc := &agentsCaller{}
 	var card *protocol.AssistantConfirmation
-	s := &Server{Caller: fc, Member: "m1", Access: actions, Actions: actions, Confirm: func(_ context.Context, c protocol.AssistantConfirmation) error {
+	s := &Server{Caller: fc, Member: "m1", Access: actions, Actions: actions, AdmitRead: allowReads, Confirm: func(_ context.Context, c protocol.AssistantConfirmation) error {
 		card = &c
 		return nil
 	}}
@@ -149,5 +151,54 @@ func TestDailyLaunchCardShowsBranchEffortAndPromptsWhole(t *testing.T) {
 	}
 	if card, perr, _ = dailyLaunchCard(t, true, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "t", Effort: "high"}); perr != nil || card.Daily != nil {
 		t.Fatalf("effort-only launch = %v, daily %+v", perr, card.Daily)
+	}
+}
+
+// TestDailyLaunchShowsEveryRepoAndIssue: with assistant-actions on, a
+// launch's card names every extra repository and its Linear issue whole,
+// beside its branch or alone, and refuses a list no line holds whole.
+func TestDailyLaunchShowsEveryRepoAndIssue(t *testing.T) {
+	extras := []string{"ws-2", "ws-3", "ws-4", "ws-5", "ws-6", "ws-7", "ws-8"}
+	issue := "https://linear.app/acme/issue/ENG-42/fix-login"
+	for _, branch := range []string{"fix/login", ""} {
+		card, perr, _ := dailyLaunchCard(t, true, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "t",
+			Branch: branch, ExtraWorkspaceIDs: extras, LinearIssueURL: issue})
+		if perr != nil || card == nil || card.Daily == nil {
+			t.Fatalf("launch with branch %q = %v, card %+v", branch, perr, card)
+		}
+		want := []protocol.DailyLine{{Label: "Repositories", Value: "\"web\", \"ws-3\", \"ws-4\", \"ws-5\", \"ws-6\", \"ws-7\", \"ws-8\""},
+			{Label: "Linear issue", Value: issue}}
+		for _, l := range want {
+			if !slices.Contains(card.Daily.Lines, l) {
+				t.Fatalf("lines = %+v; want %+v", card.Daily.Lines, l)
+			}
+		}
+		for _, l := range card.Daily.Lines {
+			if strings.Contains(l.Value, " more") {
+				t.Fatalf("line %+v names a count, not every repository", l)
+			}
+		}
+	}
+	many := make([]string, 200)
+	for i := range many {
+		many[i] = fmt.Sprintf("ws-%03d-with-a-long-name", i)
+	}
+	card, perr, fc := dailyLaunchCard(t, true, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "t", ExtraWorkspaceIDs: many})
+	if perr == nil || card != nil || ranLaunch(fc) || !strings.Contains(perr.Message, "Repositories") {
+		t.Fatalf("launch with %d repositories = %v, card %v; want it refused whole", len(many), perr, card)
+	}
+}
+
+// TestDailyLaunchCardRefusesUnlistedAgent: a launch naming an effort or a
+// branch for an agent the account does not list is refused before any
+// card, so its effort is never left unchecked.
+func TestDailyLaunchCardRefusesUnlistedAgent(t *testing.T) {
+	for _, p := range []protocol.RunLaunchParams{{Effort: "high"}, {Branch: "fix/login"}} {
+		p.WorkspaceID, p.Harness, p.Task = "ws-1", "codex", "t"
+		card, perr, fc := dailyLaunchCard(t, true, p)
+		want := "run.launch: agent codex is not one aether_launch_options lists for this account"
+		if perr == nil || perr.Code != protocol.CodeInvalidParams || perr.Message != want || card != nil || ranLaunch(fc) {
+			t.Fatalf("launch %+v = %v, card %v; want %q", p, perr, card, want)
+		}
 	}
 }

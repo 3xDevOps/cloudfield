@@ -14,12 +14,19 @@ import (
 )
 
 // answerCardCtx adds a card of the Assistant's in state for an answer with
-// params whose answer_goes fact is goes, and returns a context a running
-// turn and that card vouch for.
-func answerCardCtx(t *testing.T, e *testEnv, id, state string, params json.RawMessage, goes string) context.Context {
+// params, made on an open question whose answer goes to goes, and returns
+// a context a running turn and that card vouch for. The card showed
+// version 1 read by e.run unless reader names another session.
+func answerCardCtx(t *testing.T, e *testEnv, id, state string, params json.RawMessage, goes string, reader ...domain.RunID) context.Context {
 	t.Helper()
+	readBy := e.run.ID
+	if len(reader) > 0 {
+		readBy = reader[0]
+	}
 	card, _ := json.Marshal(protocol.AssistantConfirmation{Method: protocol.MethodQuestionAnswer, Params: params,
-		Daily: &protocol.DailyCard{Title: "Answer the question", Facts: []protocol.DailyFact{{Name: "answer_goes", Label: "Goes to", Value: goes}}}})
+		Daily: &protocol.DailyCard{Title: "Answer the question", Facts: []protocol.DailyFact{{Name: "question_state", Label: "Question", Value: protocol.QuestionOpen},
+			{Name: "answer_goes", Label: "Goes to", Value: goes}, {Name: "answer_reader", Label: "Read by", Value: string(readBy)},
+			{Name: "question_version", Label: "Version", Value: "1"}}}})
 	now := time.Now()
 	if err := e.db.AddAssistantCard(t.Context(), &store.AssistantCard{ID: id, MemberID: e.member.ID, Method: protocol.MethodQuestionAnswer,
 		Params: string(params), Card: string(card), Origin: "{}", State: state, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
@@ -85,8 +92,36 @@ func TestAnswerCardRunsOnlyToTheDestinationItShows(t *testing.T) {
 	if want := "Nothing was run: Goes to changed after the card was made. It was parent_mail; it is now mail."; perr == nil || perr.Code != protocol.CodeConflict || perr.Message != want {
 		t.Fatalf("answer whose destination changed = %v; want %q", perr, want)
 	}
+	_, perr = e.srv.AssistantLocal(e.member.ID).Call(answerCardCtx(t, e, "card-2", protocol.AssistantCardRunning, raw, "mail", "run-other"), protocol.MethodQuestionAnswer, raw)
+	if want := "Nothing was run: Read by changed after the card was made. It was run-other; it is now " + string(e.run.ID) + "."; perr == nil || perr.Code != protocol.CodeConflict || perr.Message != want {
+		t.Fatalf("answer whose reader changed = %v; want %q", perr, want)
+	}
 	if q, err := e.db.QuestionByID(t.Context(), id); err != nil || q.State != protocol.QuestionOpen {
 		t.Fatalf("question = %+v, %v; want it still open", q, err)
+	}
+}
+
+// TestDailyAnswerCardRefusesAReplacedQuestion: an answer card made on a
+// question's version runs nothing once the session replaced the question,
+// and says so in the server's words.
+func TestDailyAnswerCardRefusesAReplacedQuestion(t *testing.T) {
+	t.Parallel()
+	e := newDailyEnv(t, true)
+	svc := questionService(t, e)
+	id := askOwner(t, svc, e.run.ID, "k1", protocol.CoordQuestionChoice{})
+	raw, _ := json.Marshal(protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge"})
+	ctx := answerCardCtx(t, e, "card-1", protocol.AssistantCardRunning, raw, "mail")
+	if _, perr := svc.Ask(t.Context(), e.run.ID, protocol.CoordAskParams{To: protocol.CoordAskOwner, Body: "Merge #12 now? (k1)",
+		IdempotencyKey: "k1-2", Replaces: id, CoordQuestionChoice: protocol.CoordQuestionChoice{Default: "wait", Pick: "merge", Reason: "the review passed",
+			Options: []protocol.CoordQuestionOption{{ID: "wait", Label: "Wait for the review"}, {ID: "merge", Label: "Merge now"}}}}); perr != nil {
+		t.Fatal(perr)
+	}
+	_, perr := e.srv.AssistantLocal(e.member.ID).Call(ctx, protocol.MethodQuestionAnswer, raw)
+	if perr == nil || perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, "changed: it is at version 2 now") {
+		t.Fatalf("answer card after the question was replaced = %v; want the server's version refusal", perr)
+	}
+	if q, err := e.db.QuestionByID(t.Context(), id); err != nil || q.State != protocol.QuestionOpen || q.Version != 2 {
+		t.Fatalf("question = %+v, %v; want version 2 still open", q, err)
 	}
 }
 

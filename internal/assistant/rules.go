@@ -102,7 +102,7 @@ func ruleStreakKey(offer *protocol.AssistantRuleOffer) string {
 // preference, and every method auto-approval does not cover is never
 // covered by a rule.
 func (s *Service) ruleKey(ctx context.Context, m *member, c protocol.AssistantConfirmation) (protocol.AssistantRuleKey, bool) {
-	if !autoApprovable(c) {
+	if !s.autoApprovable(c) {
 		return protocol.AssistantRuleKey{}, false
 	}
 	key := protocol.AssistantRuleKey{Method: c.Method}

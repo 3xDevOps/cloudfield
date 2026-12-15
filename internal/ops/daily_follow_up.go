@@ -2,7 +2,7 @@ package ops
 
 import (
 	"context"
-	"crypto/sha256"
+	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 
@@ -38,8 +38,11 @@ func followUp(ctx context.Context, c calls, in followUpInput) (string, any, erro
 	case "dismiss_question":
 		method, params = protocol.MethodQuestionDismiss, protocol.QuestionDismissParams{QuestionID: in.QuestionID}
 	case "side_ask":
-		key := sha256.Sum256([]byte(in.RunID + "\x00" + in.Question))
-		method, params = protocol.MethodRunSideAsk, protocol.RunSideAskParams{RunID: in.RunID, Question: in.Question, IdempotencyKey: "assistant-side-" + hex.EncodeToString(key[:8])}
+		// One key per request: the card that request raises runs once, and
+		// the same question asked again is asked again.
+		key := make([]byte, 16)
+		_, _ = rand.Read(key)
+		method, params = protocol.MethodRunSideAsk, protocol.RunSideAskParams{RunID: in.RunID, Question: in.Question, IdempotencyKey: "assistant-side-" + hex.EncodeToString(key)}
 	case "resolve_message":
 		method, params = protocol.MethodRunRoomResolve, protocol.RunRoomResolveParams{MessageID: in.MessageID, Outcome: protocol.RoomResolution(in.Outcome)}
 	case "take_back_message":

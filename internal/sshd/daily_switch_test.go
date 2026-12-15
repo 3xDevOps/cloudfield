@@ -1,29 +1,34 @@
 package sshd
 
 import (
-	"context"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-// TestDailyAdditionsToSharedMethodsFollowTheSwitch: a handler refuses the
-// Assistant an addition behind assistant-actions while the option is off,
-// and a person never.
+// TestDailyAdditionsToSharedMethodsFollowTheSwitch: run.launch refuses the
+// Assistant branch and permission_prompts while assistant-actions
+// is off, and a person never.
 func TestDailyAdditionsToSharedMethodsFollowTheSwitch(t *testing.T) {
 	t.Parallel()
-	assistant := context.WithValue(context.Background(), assistantCallKey{}, true)
-	off := newTestEnv(t, nil)
-	perr := off.srv.dailyAddition(assistant, protocol.MethodRunLaunch, "permission_prompts")
-	want := "run.launch: permission_prompts needs the server option assistant-actions, which is off"
-	if perr == nil || perr.Code != protocol.CodeDenied || perr.Message != want {
-		t.Fatalf("the Assistant's addition with actions off = %v, want %q", perr, want)
-	}
-	if perr = off.srv.dailyAddition(context.Background(), protocol.MethodRunLaunch, "permission_prompts"); perr != nil {
-		t.Fatalf("a person's call with actions off = %v", perr)
-	}
-	on := newTestEnv(t, func(c *Config) { c.AssistantActions = true })
-	if perr = on.srv.dailyAddition(assistant, protocol.MethodRunLaunch, "permission_prompts"); perr != nil {
-		t.Fatalf("the Assistant's addition with actions on = %v", perr)
+	off := newDailyEnv(t, false)
+	on := newDailyEnv(t, true)
+	for field, change := range map[string]func(*protocol.RunLaunchParams){
+		"branch":             func(p *protocol.RunLaunchParams) { p.Branch = "fix/login-flake" },
+		"permission_prompts": func(p *protocol.RunLaunchParams) { p.PermissionPrompts = protocol.PermissionPromptsAsk },
+	} {
+		want := "run.launch: " + field + " needs the server option assistant-actions, which is off"
+		raw := dailyLaunch(t, off, change)
+		_, perr := off.srv.AssistantLocal(off.member.ID).Call(t.Context(), protocol.MethodRunLaunch, raw)
+		if perr == nil || perr.Code != protocol.CodeDenied || perr.Message != want {
+			t.Fatalf("the Assistant's launch with %s and the option off = %v, want %q", field, perr, want)
+		}
+		if _, perr = off.srv.Local(off.member.ID).Call(t.Context(), protocol.MethodRunLaunch, raw); perr != nil && perr.Message == want {
+			t.Fatalf("a person's launch with %s and the option off = %v", field, perr)
+		}
+		raw = dailyLaunch(t, on, change)
+		if _, perr = on.srv.AssistantLocal(on.member.ID).Call(t.Context(), protocol.MethodRunLaunch, raw); perr != nil && perr.Message == "run.launch: "+field+" needs the server option assistant-actions, which is off" {
+			t.Fatalf("the Assistant's launch with %s and the option on = %v", field, perr)
+		}
 	}
 }

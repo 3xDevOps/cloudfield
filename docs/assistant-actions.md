@@ -148,12 +148,19 @@ takes:
 
 A launch that names `branch` or `permission_prompts` runs only from its
 card, after you tap **Approve**: no approval rule, grant or auto-approval
-passes it, and its card offers no **Always approve**. The card shows the
+passes it, and its card offers no **Always approve**. With
+`assistant-actions` off, the server refuses both from the Assistant:
+`run.launch: branch needs the server option assistant-actions, which is off`. The card shows the
 branch, the effort, the choice and the whole task. For `allow` it reads
 "Always allow: Cloudfield answers this session's tool requests, and its
 subsessions', with allow once, without asking you" and warns "This session
 will run tools without asking you." A launch that names `effort` alone
 passes a rule whose key names the same effort, as before.
+
+The card of a launch with extra repositories (`extra_workspace_ids`) or a
+`linear_issue_url` lists every repository and the issue link whole, on
+their own lines. A list too long for one card line (1000 characters) is
+refused before any card, naming the `Repositories` line.
 
 The server refuses `login`, `limits` and `cached_base` from the Assistant:
 
@@ -167,7 +174,13 @@ refused before any card:
 ```text
 run.launch: effort max is not one of Claude Code's levels: low, medium, high
 run.launch: branch is 201 bytes; a branch name takes at most 200 bytes
+run.launch: agent codex is not one aether_launch_options lists for this account
 ```
+
+A `branch` of only spaces is refused as `branch is blank`, not read as no
+branch. A launch with an `effort` is never answered with a recent session
+of another effort, and a launch from a `template` refuses `effort`, as it
+refuses `model`.
 
 Every other rule for a branch name is the server's when the launch runs;
 its refusal, such as a branch that already exists, is the card's outcome.
@@ -178,8 +191,11 @@ With `assistant-actions` on, the Assistant answers a question that is open
 in Needs you on a card, whether or not you use grants. The card shows the
 question, the answer (an option as `id · label`, or the words whole), where
 the answer goes (the session's next prompt, its inbox, or the session it
-reports to) and that it is sent as your answer. A question that already took
-its default says the answer arrives late. **Send answer** runs it.
+reports to), with the id of the session that reads it, and that it is sent
+as your answer. A question that already took its default says the answer
+arrives late. **Send answer** runs it. Like the other actions here, an
+answer runs only in a turn you started, and the Assistant reads back only
+the question's state and version.
 
 The Assistant does not answer, even on a card:
 
@@ -189,9 +205,19 @@ The Assistant does not answer, even on a card:
   `question.answer: session <id> is <name>'s to answer now; ask them, or take control in the dashboard`.
 - words over 4096 bytes.
 
-If where the answer goes changed between the card and **Send answer**,
-nothing runs:
-`Nothing was run: Goes to changed after the card was made. It was <before>; it is now <after>.`
+If the question was answered or took its default, or where the answer goes
+changed, between the card and **Send answer**, nothing runs and the card
+says which:
+`Nothing was run: Question changed after the card was made. It was open; it is now answered.`
+A teammate who takes control of the session before then gets the question,
+and the card is refused.
+If the session that reads the answer changes while the answer is being
+written, for example because a subsession ended and its parent would read it
+instead, nothing is written:
+`Nothing was run: the session that reads an answer to question <id> changed after the card was made; ask again for a new card`.
+If the session replaced the question with a new version, the card is
+refused with the server's version error,
+`question.answer: question <id> changed: it is at version 2 now; review it again and answer that version`.
 
 ### Follow up on a session
 
@@ -201,7 +227,7 @@ card you approve, and no approval rule, grant or auto-approval passes it.
 | Action | Takes | Calls | Button |
 |---|---|---|---|
 | `mark_reviewed` | `run_id`, `outcome` `complete`, `later` or `not-yet` | `run.review` | **Mark reviewed** |
-| `dismiss_question` | `question_id` of a question open in Needs you | `question.dismiss` | **Dismiss question** |
+| `dismiss_question` | `question_id` of a question open in Needs you, not one for a person | `question.dismiss` | **Dismiss question** |
 | `side_ask` | `run_id`, `question` | `run.side.ask`, answered by the session's own agent | **Ask** |
 | `resolve_message` | `message_id`, `outcome` `done` or `deleted` | `run.room.resolve` | **Mark resolved** |
 | `take_back_message` | `message_id` of a message you posted | `run.room.take_back` | **Take back** |
@@ -209,4 +235,11 @@ card you approve, and no approval rule, grant or auto-approval passes it.
 `mark_reviewed` with `complete` closes only a session whose reported
 success awaits review; any other is refused:
 `run.review complete: session <id> has no reported success awaiting review`.
-`run.side.ask` from the Assistant refuses `use_assistant`.
+The card pins the session's owner and its close warnings; if the session
+was handed to another member or a warning changed before **Approve**,
+nothing runs, for example
+`Nothing was run: Session owner changed after the card was made. It was <member id>; it is now <member id>.`
+`run.side.ask` from the Assistant refuses `use_assistant`. The
+`resolve_message` and `take_back_message` cards show the message whole, who
+wrote it and its session; if the message changed before **Approve**, nothing
+runs.

@@ -3,11 +3,13 @@ package tools
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/secretscreen"
 )
 
 // maxBranchBytes is the longest branch name run.launch takes.
@@ -20,11 +22,35 @@ const (
 	promptsAllowNote = "This session will run tools without asking you."
 )
 
+func init() {
+	dailyAdditions[protocol.MethodRunLaunch] = dailyAddition{
+		used: func(params json.RawMessage) string {
+			p, _ := protocol.DecodeParams[protocol.RunLaunchParams](params)
+			return launchAddition(p)
+		},
+		shape: secretscreen.Shape{Params: protocol.RunLaunchParams{},
+			Fields: []string{"run", "replayed", "skipped_fallback_accounts", "waiting", "limits", "limits_asked"}},
+	}
+}
+
+// launchAddition names the first field of p only a launch made while
+// assistant-actions is on may set, or is empty.
+func launchAddition(p protocol.RunLaunchParams) string {
+	switch {
+	case p.PermissionPrompts != "":
+		return "permission_prompts"
+	case p.Branch != "":
+		return "branch"
+	}
+	return ""
+}
+
 // summarizeDailyLaunch is a launch's card while assistant-actions is on:
 // login, limits and cached_base stay a person's, effort must be one of the
 // agent's levels, and a branch must fit. A launch naming branch or
-// permission_prompts, which only its card passes, shows them whole with
-// its effort and its whole task.
+// permission_prompts, which only its card passes, or naming extra
+// repositories or a Linear issue, shows them whole with its effort and its
+// whole task; a list no line holds whole is refused.
 func (s *Server) summarizeDailyLaunch(ctx context.Context, req protocol.Request, c *protocol.AssistantConfirmation) *protocol.Error {
 	p, err := protocol.DecodeParams[protocol.RunLaunchParams](req.Params)
 	if err != nil || p.WorkspaceID == "" || p.Harness == "" {
@@ -47,16 +73,18 @@ func (s *Server) summarizeDailyLaunch(ctx context.Context, req protocol.Request,
 		if rpcErr := s.call(ctx, protocol.MethodAgentList, protocol.AgentListParams{AccountMemberID: p.AccountMemberID}, &agents); rpcErr != nil {
 			return rpcErr
 		}
-		if i := slices.IndexFunc(agents.Agents, func(a protocol.AgentInfo) bool { return a.Name == p.Harness }); i >= 0 {
-			a := agents.Agents[i]
-			agent = cmp.Or(a.DisplayName, a.Name)
-			if p.Effort != "" && !slices.Contains(a.EffortLevels, p.Effort) {
-				return &protocol.Error{Code: protocol.CodeInvalidParams, Message: fmt.Sprintf("%s: effort %s is not one of %s's levels: %s",
-					req.Method, p.Effort, agent, strings.Join(a.EffortLevels, ", "))}
-			}
+		i := slices.IndexFunc(agents.Agents, func(a protocol.AgentInfo) bool { return a.Name == p.Harness })
+		if i < 0 {
+			return &protocol.Error{Code: protocol.CodeInvalidParams, Message: fmt.Sprintf("%s: agent %s is not one aether_launch_options lists for this account", req.Method, p.Harness)}
+		}
+		a := agents.Agents[i]
+		agent = cmp.Or(a.DisplayName, a.Name)
+		if p.Effort != "" && !slices.Contains(a.EffortLevels, p.Effort) {
+			return &protocol.Error{Code: protocol.CodeInvalidParams, Message: fmt.Sprintf("%s: effort %s is not one of %s's levels: %s",
+				req.Method, p.Effort, agent, strings.Join(a.EffortLevels, ", "))}
 		}
 	}
-	if rpcErr := s.summarizeLaunch(ctx, req, c); rpcErr != nil || !cardOnly {
+	if rpcErr := s.summarizeLaunch(ctx, req, c); rpcErr != nil || !cardOnly && len(p.ExtraWorkspaceIDs) == 0 && p.LinearIssueURL == "" {
 		return rpcErr
 	}
 	head := strings.TrimSuffix(c.Summary, ": \""+firstLine(p.Task)+"\"")
@@ -64,8 +92,25 @@ func (s *Server) summarizeDailyLaunch(ctx context.Context, req protocol.Request,
 	if rpcErr != nil {
 		return rpcErr
 	}
+	var repos []string
+	if len(p.ExtraWorkspaceIDs) > 0 {
+		n, nameErr := s.launchNames(ctx)
+		if nameErr != nil {
+			return nameErr
+		}
+		repos = n.repos(p.ExtraWorkspaceIDs)
+		head = strings.Replace(head, reposPrefix+named(repos), "", 1)
+	}
 	lines := []protocol.DailyLine{{Label: "Launch", Value: head}}
 	extra := ""
+	if len(repos) > 0 {
+		lines = append(lines, protocol.DailyLine{Label: "Repositories", Value: strings.Join(repos, ", ")})
+		extra += reposPrefix + strings.Join(repos, ", ")
+	}
+	if p.LinearIssueURL != "" {
+		lines = append(lines, protocol.DailyLine{Label: "Linear issue", Value: p.LinearIssueURL})
+		extra += ", Linear issue " + p.LinearIssueURL
+	}
 	if p.Effort != "" {
 		lines = append(lines, protocol.DailyLine{Label: "Effort", Value: p.Effort})
 	}

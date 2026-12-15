@@ -110,3 +110,39 @@ func TestCardWhoseFactChangedLeavesNeedsYouAtOnce(t *testing.T) {
 		t.Fatalf("Needs you lists %+v, want the card whose fact changed gone", items)
 	}
 }
+
+// TestDailyAnswerCardLeavesOneNeedsYouRow: a waiting card that answers a
+// question listed in Needs you adds no row beside the question's own.
+func TestDailyAnswerCardLeavesOneNeedsYouRow(t *testing.T) {
+	t.Parallel()
+	e := newDailyEnv(t, true)
+	id := askOwner(t, questionService(t, e), e.run.ID, "k1", protocol.CoordQuestionChoice{})
+	now := time.Now().UTC()
+	for card, target := range map[string]string{"card-answer": id, "card-gone": "q-not-listed"} {
+		raw, err := json.Marshal(protocol.AssistantConfirmation{ID: card, Method: protocol.MethodQuestionAnswer,
+			Daily: &protocol.DailyCard{Title: "Answer Fix login's question", Target: protocol.DailyTarget{Kind: protocol.DailyTargetQuestion, ID: target, Label: "Fix login"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = e.db.AddAssistantCard(t.Context(), &store.AssistantCard{ID: card, MemberID: e.member.ID, Method: protocol.MethodQuestionAnswer, Params: "{}",
+			Card: string(raw), Origin: "{}", State: protocol.AssistantCardPending, CreatedAt: now, ExpiresAt: now.Add(10 * time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, perr := e.srv.attentionList(t.Context(), e.member.ID, json.RawMessage(`{}`))
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	var asks, cards []string
+	for _, it := range res.(protocol.AttentionListResult).Items {
+		switch {
+		case it.Kind == protocol.AttentionKindAsk && it.Question != nil:
+			asks = append(asks, it.Question.ID)
+		case it.Kind == protocol.AttentionKindAssistantCard:
+			cards = append(cards, it.Card.ID)
+		}
+	}
+	if len(asks) != 1 || asks[0] != id || len(cards) != 1 || cards[0] != "card-gone" {
+		t.Fatalf("Needs you lists questions %v and cards %v; want question %s alone and the card of an unlisted question", asks, cards, id)
+	}
+}

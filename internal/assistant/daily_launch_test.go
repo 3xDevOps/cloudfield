@@ -1,9 +1,14 @@
 package assistant
 
 import (
+	"context"
 	"encoding/json"
+	"net"
+	"path/filepath"
 	"testing"
 
+	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -13,7 +18,7 @@ import (
 // covers the same launch without them and auto-approval is on, and its
 // card offers no rule.
 func TestDailyLaunchCardOnlyNeverPassedByRuleOrAutoApproval(t *testing.T) {
-	svc, m, db, sock, _ := newRuleService(t)
+	svc, m, db, sock := newDailyRuleService(t)
 	plain := protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Mode: "acp", NoFallback: true, Task: "fix the login flake"}
 	c, done := card(t, svc, sock, m, protocol.MethodRunLaunch, plain)
 	if _, err := svc.ApproveAlways(t.Context(), "m1", c.ID); err != nil {
@@ -38,7 +43,7 @@ func TestDailyLaunchCardOnlyNeverPassedByRuleOrAutoApproval(t *testing.T) {
 		if _, ok := svc.ruleKey(t.Context(), m, protocol.AssistantConfirmation{Method: protocol.MethodRunLaunch, Params: raw}); ok {
 			t.Errorf("%s: ruleKey offers a rule", name)
 		}
-		if autoApprovable(protocol.AssistantConfirmation{Method: protocol.MethodRunLaunch, Params: raw}) {
+		if svc.autoApprovable(protocol.AssistantConfirmation{Method: protocol.MethodRunLaunch, Params: raw}) {
 			t.Errorf("%s: auto-approvable", name)
 		}
 		if err := svc.Confirm(t.Context(), "m1", c.ID, false); err != nil {
@@ -53,7 +58,7 @@ func TestDailyLaunchCardOnlyNeverPassedByRuleOrAutoApproval(t *testing.T) {
 // TestDailyLaunchEffortKeepsRuleKey: a launch naming effort alone stays
 // one a rule whose key names that effort passes.
 func TestDailyLaunchEffortKeepsRuleKey(t *testing.T) {
-	svc, m, _, sock, _ := newRuleService(t)
+	svc, m, _, sock := newDailyRuleService(t)
 	launch := protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Mode: "acp", NoFallback: true, Effort: "high", Task: "fix the login flake"}
 	c, done := card(t, svc, sock, m, protocol.MethodRunLaunch, launch)
 	if c.Rule == nil || c.Rule.Key.Effort != "high" {
@@ -72,5 +77,57 @@ func TestDailyLaunchEffortKeepsRuleKey(t *testing.T) {
 	launch.Effort = "low"
 	if err := callTool(t, svc, sock, m, protocol.MethodRunLaunch, launch, true, false); err == nil {
 		t.Fatal("launch with another effort passed without its card")
+	}
+}
+
+// newDailyRuleService is newRuleService on a server with assistant-access
+// and assistant-actions on.
+// launchAgents answers agent.list with Claude Code and its effort levels.
+type launchAgents struct{ *ruleServer }
+
+func (f launchAgents) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+	if method == protocol.MethodAgentList {
+		return json.RawMessage(`{"agents":[{"name":"claude","display_name":"Claude Code","effort_levels":["low","medium","high"]}]}`), nil
+	}
+	return f.ruleServer.Call(ctx, method, params)
+}
+
+func newDailyRuleService(t *testing.T) (*Service, *member, *memStore, string) {
+	t.Helper()
+	db := newMemStore()
+	svc := New(Config{Dir: t.TempDir(), Store: db, Host: &fakeHost{}, Access: true, Actions: true})
+	t.Cleanup(func() { _ = svc.Close() })
+	m := inTurn(svc.member("m1"))
+	fake := launchAgents{&ruleServer{gone: map[string]bool{}, broken: map[string]bool{}}}
+	svc.cfg.Caller = func(domain.MemberID) tools.Caller { return fake }
+	srv := svc.toolServer(m)
+	srv.Caller = actionCaller{Caller: fake, s: svc, m: m}
+	sock := filepath.Join(t.TempDir(), "a.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ctx, ln) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("Serve: %v", err)
+		}
+	})
+	return svc, m, db, sock
+}
+
+// TestCardOnlyLaunchRuleFollowsTheSwitch: auto-approval and approval rules
+// take a launch naming branch or permission_prompts as any launch while
+// assistant-actions is off, and never while it is on.
+func TestCardOnlyLaunchRuleFollowsTheSwitch(t *testing.T) {
+	raw, _ := json.Marshal(protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Branch: "fix/login-flake", PermissionPrompts: protocol.PermissionPromptsAllow})
+	c := protocol.AssistantConfirmation{Method: protocol.MethodRunLaunch, Params: raw}
+	off, _, _ := newActionService(t)
+	on, _, _, _ := newDailyRuleService(t)
+	if !off.autoApprovable(c) || on.autoApprovable(c) {
+		t.Fatalf("auto-approvable with the option off = %v, on = %v; want true, false", off.autoApprovable(c), on.autoApprovable(c))
 	}
 }

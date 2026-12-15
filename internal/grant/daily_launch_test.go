@@ -32,7 +32,7 @@ func TestCardOnlyLaunchIsNeverGranted(t *testing.T) {
 				f := covered()
 				f.engaged = engaged
 				f.authority.Grant.Capabilities = append(f.authority.Grant.Capabilities, store.CapActLaunch)
-				got, err := decider(f).Decide(t.Context(), Call{Origin: origin, Member: "m1", Method: protocol.MethodRunLaunch, Params: json.RawMessage(params), Confirmed: true})
+				got, err := cardDecider(f).Decide(t.Context(), Call{Origin: origin, Member: "m1", Method: protocol.MethodRunLaunch, Params: json.RawMessage(params), Confirmed: true})
 				if err != nil || got.Kind != CardOnly {
 					t.Fatalf("Decide(%s) from %+v, engaged %v = %+v, %v; want CardOnly", params, origin, engaged, got, err)
 				}
@@ -40,7 +40,7 @@ func TestCardOnlyLaunchIsNeverGranted(t *testing.T) {
 		}
 		f := covered()
 		f.engaged = true
-		got, err := decider(f).Decide(t.Context(), Call{Origin: Origin{Name: "dashboard"}, Member: "m1", Method: protocol.MethodRunLaunch, Params: json.RawMessage(params), Confirmed: true})
+		got, err := cardDecider(f).Decide(t.Context(), Call{Origin: Origin{Name: "dashboard"}, Member: "m1", Method: protocol.MethodRunLaunch, Params: json.RawMessage(params), Confirmed: true})
 		if err != nil || got.Kind == Pass || got.Kind == Rules {
 			t.Fatalf("Decide(%s) with no turn = %+v, %v; want a card or a refusal", params, got, err)
 		}
@@ -57,9 +57,49 @@ func TestCardOnlyLaunchIsNeverGranted(t *testing.T) {
 			t.Fatalf("LaunchNeedsCard(%s %s) = true", tc.method, tc.params)
 		}
 	}
-	got, err := decider(covered()).Decide(t.Context(), Call{Origin: person, Member: "m1", Method: protocol.MethodRunLaunch,
+	got, err := cardDecider(covered()).Decide(t.Context(), Call{Origin: person, Member: "m1", Method: protocol.MethodRunLaunch,
 		Params: json.RawMessage(`{"workspace_id":"ws-1","harness":"claude","effort":"high"}`), Confirmed: true})
 	if err != nil || got.Kind != Rules {
 		t.Fatalf("Decide of a launch naming effort alone = %+v, %v; want Rules", got, err)
+	}
+}
+
+// cardDecider decides with the server's assistant-actions option on.
+func cardDecider(f *fakeStore) *Decider {
+	d := decider(f)
+	d.Actions = true
+	return d
+}
+
+// TestCardOnlyLaunchRuleFollowsTheSwitch: a launch naming
+// permission_prompts or branch runs only from a card while
+// assistant-actions is on; with it off, it is decided as the same launch
+// without them.
+func TestCardOnlyLaunchRuleFollowsTheSwitch(t *testing.T) {
+	t.Parallel()
+	plain := `{"workspace_id":"ws-1","harness":"claude"}`
+	for _, params := range []string{
+		`{"workspace_id":"ws-1","harness":"claude","branch":"fix/login-flake"}`,
+		`{"workspace_id":"ws-1","harness":"claude","permission_prompts":"allow"}`,
+	} {
+		for _, origin := range []Origin{{Name: "phone", Running: true}, {Name: "dashboard"}} {
+			for _, engaged := range []bool{false, true} {
+				f := covered()
+				f.engaged = engaged
+				decide := func(d *Decider, p string) Decision {
+					got, err := d.Decide(t.Context(), Call{Origin: origin, Member: "m1", Method: protocol.MethodRunLaunch, Params: json.RawMessage(p), Confirmed: true})
+					if err != nil {
+						t.Fatal(err)
+					}
+					return got
+				}
+				if on := decide(cardDecider(f), params); on.Kind == Pass || on.Kind == Rules {
+					t.Errorf("%s from %+v, engaged %v, option on = %+v; want a card or a refusal", params, origin, engaged, on)
+				}
+				if off, want := decide(decider(f), params), decide(decider(f), plain); off != want {
+					t.Errorf("%s from %+v, engaged %v, option off = %+v; want %+v, as without them", params, origin, engaged, off, want)
+				}
+			}
+		}
 	}
 }
