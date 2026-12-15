@@ -2,7 +2,8 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemorySection } from '@/routes/settings/memory'
 import { useStore } from '@/store'
 import { fakeApi, serverInfo } from '@/test/fixtures'
-import { memoryServer } from '@/test/memory-fake'
+import { listEntries, reviewKey } from '@/routes/settings/memory-folders'
+import { memoryEntry, memoryServer } from '@/test/memory-fake'
 
 function show(entry: string) {
   useStore.setState({
@@ -57,5 +58,16 @@ describe('Quarantined and Keep or remove', () => {
     expect(list.textContent).toContain('Says the same as context/shop-stack.md')
     fireEvent.click(within(list).getByRole('button', { name: 'Remove' }))
     await waitFor(() => expect(server.api.assistantMemoryReview).toHaveBeenCalledWith({ id: 'mem-tech', action: 'retire', expected_version: 1 }))
+  })
+
+  it('lists active entries neither used nor kept for 60 days, with the days unused', async () => {
+    const server = memoryServer([
+      memoryEntry({ path: 'context/old.md', id: 'mem-old', created_at: '2026-09-01T10:00:00Z', last_used_at: '2026-10-01T10:00:00Z' }),
+      memoryEntry({ path: 'context/used.md', id: 'mem-used', created_at: '2026-09-01T10:00:00Z', last_used_at: '2026-12-01T10:00:00Z' }),
+      memoryEntry({ path: 'procedures/never.md', id: 'mem-never', created_at: '2026-08-01T10:00:00Z' }),
+    ])
+    const listed = await listEntries(fakeApi({ ...server.api }), reviewKey, Date.parse('2026-12-14T10:00:00Z'))
+    expect(listed.map((e) => [e.id, e.review_reason])).toEqual([['mem-never', { kind: 'unused', days: 135 }], ['mem-old', { kind: 'unused', days: 74 }]])
+    expect(server.api.assistantMemoryList).toHaveBeenCalledWith({ folder: 'context', state: 'active', page: undefined })
   })
 })

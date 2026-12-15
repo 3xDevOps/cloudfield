@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode, type RefObject, useId, useMemo, useRef, useState } from 'react'
+import { Fragment, type ReactNode, type RefObject, useId, useRef, useState } from 'react'
 import type { Components } from 'react-markdown'
 import { ExternalLink, History, Pencil, Trash2 } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
@@ -12,7 +12,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { errorSentence } from '@/lib/format'
 import type { MemoryEntry, MemoryShare } from '@/lib/memory-types'
 import { cn } from '@/lib/utils'
-import { memoryCaption, memoryDate, sourceOf } from '@/routes/settings/memory-caption'
+import { memoryCaption, memoryDate, readIn, sourceOf, useRunTitle } from '@/routes/settings/memory-caption'
 import { entryBadges } from '@/routes/settings/memory-entries'
 import type { Folder } from '@/routes/settings/memory-folders'
 import { ShareControl } from '@/routes/settings/memory-share'
@@ -151,7 +151,9 @@ export function MemoryDocument({ entry, folder, phone, assistantOn, workspace, l
   actions: DocumentActions
 }) {
   const editButton = useRef<HTMLButtonElement>(null)
-  const caption = useMemo(() => memoryCaption(entry), [entry])
+  const title = useRunTitle()
+  const caption = memoryCaption(entry, new Date(), title)
+  const read = readIn(entry, title)
   const source = sourceRoute(entry, assistantOn)
   const quarantined = entry.state === 'quarantined'
   const current = entry.state === 'active'
@@ -167,9 +169,9 @@ export function MemoryDocument({ entry, folder, phone, assistantOn, workspace, l
           <PathHeading entry={entry} heading={heading} />
           <p className="text-ui-sm text-muted">{caption}</p>
         </div>
-        {entry.source_title && (
+        {read && (
           <p className="flex flex-wrap items-center gap-x-3 text-ui-sm text-text">
-            {`Read in: ${entry.source_title}`}
+            {`Read in: ${read}`}
             {source && <Button variant="link" className="text-ui-sm" onClick={() => actions.onOpen(source)}><ExternalLink />Open the source</Button>}
           </p>
         )}

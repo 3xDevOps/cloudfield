@@ -99,7 +99,7 @@ class MemorySearch {
   constructor(private readonly page: Page) {}
 
   get box(): Locator {
-    return this.page.getByRole('searchbox', { name: 'Search memory, the log and earlier conversations' })
+    return this.page.getByRole('searchbox', { name: 'Search memory' })
   }
 
   get results(): Locator {

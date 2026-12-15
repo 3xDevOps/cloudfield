@@ -92,4 +92,11 @@ describe('MemoryDocument', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open the current one' }))
     expect(await screen.findByRole('heading', { name: 'procedures/preview-deploys.md' })).toBeDefined()
   })
+
+  it('says a retired entry was removed or that its end date passed, from its newest version', async () => {
+    const server = memoryServer([memoryEntry({ path: 'context/gone.md', id: 'mem-gone', state: 'retired', version: 2, updated_at: '2026-11-30T10:00:00Z' })])
+    show('context/gone.md', server)
+    expect(await screen.findByText('Retired on 30 Nov: you removed it.')).toBeDefined()
+    expect(server.api.assistantMemoryHistory).toHaveBeenCalledWith({ id: 'mem-gone' })
+  })
 })

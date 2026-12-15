@@ -48,7 +48,6 @@ describe('Settings › Memory with the Assistant memory', () => {
       'Context, 2 entries',
       'Promises, 0 entries',
       'Private, 1 entry',
-      'Log, 0 entries, read-only',
       'Team: shop, 2 entries, read-only',
     ])
   })

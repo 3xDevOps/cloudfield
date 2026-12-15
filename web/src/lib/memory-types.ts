@@ -44,12 +44,14 @@ export interface MemoryEntry {
   created_at: string
   updated_at: string
   // The page shows these when the server sends them.
+  /** What a quarantined entry was written after reading, such as "a pull request comment on #421". */
   source_title?: string
-  until_title?: string
+  review_reason?: MemoryReviewReason
+  /** A team note's author. */
+  author?: string
+  // The page fills these from the successor's read and the newest version.
   superseded_by_path?: string
   retired_why?: 'expired' | 'removed'
-  review_reason?: MemoryReviewReason
-  author?: string
 }
 
 export type MemoryReviewReason =

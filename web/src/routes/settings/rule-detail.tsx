@@ -10,11 +10,10 @@ import type { Api } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
 import type { MemberRule, MemberRuleRead } from '@/lib/member-rule-types'
 import type { MemoryEntry } from '@/lib/memory-types'
+import { useRunTitle } from '@/routes/settings/memory-caption'
 import { ForgetDialog, type ForgetTarget } from '@/routes/settings/memory-forget'
 import { VersionPatch } from '@/routes/settings/memory-history'
 import { day, ruleCaption, WaitingLine } from '@/routes/settings/rule-row'
-import { useStore } from '@/store'
-import { runLabel } from '@/lib/status'
 
 const stateWord = { active: 'Active', superseded: 'Superseded', retired: 'Retired', off: 'Off' } as const
 
@@ -77,7 +76,7 @@ function Versions({ client, rule, chain }: { client: Api; rule: MemberRule; chai
 }
 
 function DetailBody({ client, id, onForgotten }: { client: Api; id: string; onForgotten: (path: string) => void }) {
-  const runs = useStore((s) => s.runs)
+  const title = useRunTitle()
   const [read, setRead] = useState<MemberRuleRead | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [forget, setForget] = useState<ForgetTarget | null>(null)
@@ -97,7 +96,6 @@ function DetailBody({ client, id, onForgotten }: { client: Api; id: string; onFo
   if (error) return <Callout tone="neutral">That rule does not exist. It may have been forgotten.</Callout>
   if (!read) return <Skeleton className="h-24" />
   const { rule, chain } = read
-  const title = (run: string) => (runs[run] ? runLabel(runs[run]) : run)
 
   const askForget = async () => {
     setForgetError(null)

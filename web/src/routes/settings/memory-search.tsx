@@ -11,7 +11,7 @@ import { errorSentence } from '@/lib/format'
 import type { MemoryEntry } from '@/lib/memory-types'
 import { memoryDate, trustWords } from '@/routes/settings/memory-caption'
 
-const label = 'Search memory, the log and earlier conversations'
+const label = 'Search memory'
 const pageSize = 20
 const debounceMs = 250
 

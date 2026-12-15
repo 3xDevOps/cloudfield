@@ -11,7 +11,7 @@ import { type Api, ApiError } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
 import { errorSentence } from '@/lib/format'
 import { useDelayed, useMediaQuery } from '@/lib/hooks'
-import type { MemoryEntry, MemoryListResult } from '@/lib/memory-types'
+import type { MemoryEntry, MemoryListResult, MemoryVersion } from '@/lib/memory-types'
 import { cn } from '@/lib/utils'
 import { EntryEditor, MemoryDocument } from '@/routes/settings/memory-document'
 import { EntryList, FolderHeader, nameOf } from '@/routes/settings/memory-entries'
@@ -56,6 +56,20 @@ function focusSoon(selector: string, frames = 10) {
 }
 
 const listTitles: Record<string, string> = { [quarantinedKey]: 'Quarantined', [reviewKey]: 'Keep or remove' }
+
+/** A superseded entry's successor path, and why a retired one ended, from the successor and the newest version. */
+async function withEnd(client: Api, e: MemoryEntry): Promise<MemoryEntry> {
+  if (e.state === 'superseded' && e.superseded_by) {
+    const { entry: next } = await client.assistantMemoryRead({ id: e.superseded_by })
+    return { ...e, superseded_by_path: next.path }
+  }
+  if (e.state === 'retired') {
+    const { versions } = await client.assistantMemoryHistory({ id: e.id })
+    const last = versions.reduce<MemoryVersion | undefined>((a, v) => (!a || v.version > a.version ? v : a), undefined)
+    return { ...e, retired_why: last?.change === 'expire' ? 'expired' : 'removed' }
+  }
+  return e
+}
 
 /** Settings › Memory with the Assistant's memory on: folders, a folder's entries and the open entry as a document. */
 export function MemoryBrowser({ client }: { client: Api }) {
@@ -136,8 +150,8 @@ export function MemoryBrowser({ client }: { client: Api }) {
     if (!path) return
     let live = true
     setDoc((current) => (current.kind === 'ready' && current.value.path === path ? current : { kind: 'loading' }))
-    client.assistantMemoryRead(byID ? { id: byID } : { path }).then(
-      ({ entry }) => {
+    client.assistantMemoryRead(byID ? { id: byID } : { path }).then(({ entry }) => withEnd(client, entry)).then(
+      (entry) => {
         if (!live) return
         setDoc({ kind: 'ready', value: entry })
         setShownVersion((v) => (v?.id === entry.id ? v : { id: entry.id, version: entry.version }))

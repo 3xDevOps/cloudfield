@@ -5,7 +5,7 @@ import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { ListRow } from '@/components/ui/list-row'
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import type { Api } from '@/lib/api'
-import type { MemoryEntry, MemoryFolder, MemoryListResult } from '@/lib/memory-types'
+import type { MemoryEntry, MemoryFolder, MemoryListParams, MemoryListResult } from '@/lib/memory-types'
 
 export type Folder = {
   folder: string
@@ -56,18 +56,42 @@ function team(count: MemoryFolder): Folder {
 export function memoryFolders(list: MemoryListResult | null): Folder[] {
   const counts = new Map((list?.folders ?? []).map((f) => [`${f.folder}/`, f]))
   const teams = (list?.folders ?? []).filter((f) => f.folder.startsWith('team/')).map(team).sort((a, b) => a.label.localeCompare(b.label))
-  return [...fixed.map((f) => ({ ...f, count: counts.get(f.folder)?.active ?? 0 })), ...teams]
+  const shown = fixed.filter((f) => f.folder !== 'log/' || counts.has('log/'))
+  return [...shown.map((f) => ({ ...f, count: counts.get(f.folder)?.active ?? 0 })), ...teams]
+}
+
+const dayMs = 24 * 60 * 60 * 1000
+/** As the server counts Keep or remove: active entries neither used nor kept for 60 days. */
+const reviewDays = 60
+
+async function listAll(client: Api, params: MemoryListParams): Promise<MemoryEntry[]> {
+  const out: MemoryEntry[] = []
+  let page: string | undefined
+  do {
+    const listed = await client.assistantMemoryList({ ...params, page })
+    out.push(...(listed.entries ?? []))
+    page = listed.next_page
+  } while (page)
+  return out
 }
 
 /** A list's entries: a folder's without its quarantined ones, every folder's quarantined ones, or the Keep or remove list. */
-export async function listEntries(client: Api, key: string): Promise<MemoryEntry[]> {
-  if (key === quarantinedKey) {
+export async function listEntries(client: Api, key: string, now = Date.now()): Promise<MemoryEntry[]> {
+  if (key === quarantinedKey || key === reviewKey) {
+    const quarantined = key === quarantinedKey
     const { folders = [] } = await client.assistantMemoryList()
-    const lists = await Promise.all(folders.filter((f) => f.quarantined > 0).map((f) => client.assistantMemoryList({ folder: f.folder, state: 'quarantined' })))
-    return lists.flatMap((l) => l.entries ?? []).sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+    const lists = await Promise.all(folders
+      .filter((f) => (quarantined ? f.quarantined : f.active) > 0)
+      .map((f) => listAll(client, { folder: f.folder, state: quarantined ? 'quarantined' : 'active' })))
+    const all = lists.flat().sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+    if (quarantined) return all
+    return all.flatMap((e) => {
+      if (e.review_reason) return [e]
+      const days = Math.floor((now - Date.parse(e.last_used_at ?? e.created_at)) / dayMs)
+      return days >= reviewDays ? [{ ...e, review_reason: { kind: 'unused' as const, days } }] : []
+    })
   }
-  if (key === reviewKey) return (await client.assistantMemoryList({ folder: key })).entries ?? []
-  const { entries = [] } = await client.assistantMemoryList({ folder: key.slice(0, -1) })
+  const entries = await listAll(client, { folder: key.slice(0, -1) })
   return entries.filter((e) => e.state !== 'quarantined')
 }
 

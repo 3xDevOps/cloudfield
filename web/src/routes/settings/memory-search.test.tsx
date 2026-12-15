@@ -35,7 +35,7 @@ describe('memory search', () => {
     vi.useFakeTimers()
     const onQuery = vi.fn()
     render(<MemorySearchBox onQuery={onQuery} />)
-    const box = screen.getByRole('searchbox', { name: 'Search memory, the log and earlier conversations' })
+    const box = screen.getByRole('searchbox', { name: 'Search memory' })
     fireEvent.change(box, { target: { value: 'migration' } })
     act(() => vi.advanceTimersByTime(249))
     expect(onQuery).not.toHaveBeenCalledWith('migration')

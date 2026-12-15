@@ -13,20 +13,14 @@ import { Textarea } from '@/components/ui/textarea'
 import type { Api } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
 import type { MemberRule, MemberRuleScope, MemberRuleUntil, MemberRuleWaiting } from '@/lib/member-rule-types'
-import { runLabel } from '@/lib/status'
 import { cn } from '@/lib/utils'
-import { memoryDate, saidLine } from '@/routes/settings/memory-caption'
+import { memoryDate, saidLine, untilEvent, useRunTitle } from '@/routes/settings/memory-caption'
 import { type Scope, ScopePills } from '@/routes/settings/memory-row'
 import { useStore } from '@/store'
 
 export const day = (iso: string) => memoryDate(iso, new Date(), false)
 
 const undoMs = 8000
-
-function useRunTitle(): (id: string) => string {
-  const runs = useStore((s) => s.runs)
-  return (id) => (runs[id] ? runLabel(runs[id]) : id)
-}
 
 const times = (n: number, verb: string) => (n === 1 ? `${verb} once` : `${verb} ${n} times`)
 
@@ -38,9 +32,7 @@ export function countPart(rule: MemberRule): string {
 
 function untilPart(rule: MemberRule, title: (id: string) => string): string | undefined {
   if (rule.until_at) return `until ${day(rule.until_at)}`
-  const [kind, session] = rule.until_event?.split(':') ?? []
-  if (!session) return undefined
-  return kind === 'session_merged' ? `until ${title(session)}'s work is merged` : `until ${title(session)} ends`
+  return rule.until_event ? untilEvent(rule.until_event, title) : undefined
 }
 
 /** The caption under a rule's words: where it was said, why, until when, and how often it applied. */
