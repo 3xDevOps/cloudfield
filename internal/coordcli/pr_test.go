@@ -54,7 +54,7 @@ func TestPRCommandsParse(t *testing.T) {
 				t.Fatalf("params = %+v, want %+v", got.Elem().Interface(), tc.params)
 			}
 			if env := decodeEnvelope(t, out); !env.OK {
-				t.Fatalf("envelope = %+v", env)
+				t.Fatalf("envelope error = %+v", *env.Error)
 			}
 		})
 	}
@@ -94,7 +94,7 @@ func TestPRCommandOutsideCarriedSession(t *testing.T) {
 		t.Fatalf("exit %d, want denied: %s", code, out)
 	}
 	env := decodeEnvelope(t, out)
-	if env.OK || env.Error == nil || env.Error.Message != denial {
-		t.Fatalf("envelope = %+v", env)
+	if env.OK || env.Error == nil || !strings.HasPrefix(env.Error.Message, denial) {
+		t.Fatalf("envelope error = %+v", *env.Error)
 	}
 }

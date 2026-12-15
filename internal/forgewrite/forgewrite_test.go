@@ -192,7 +192,7 @@ func TestMergePRSendsExpectedHead(t *testing.T) {
 		{"own branch", pullJSON(12, "acme:cloudfield/fix-it", "open", head), target(), ""},
 		{"other branch", pullJSON(12, "acme:someone-else", "open", head), target(), "not this session's branch"},
 		{"closed", pullJSON(12, "acme:cloudfield/fix-it", "closed", head), target(), "is closed"},
-		{"head moved", pullJSON(12, "acme:cloudfield/fix-it", "open", "3333333333333333333333333333333333333333"), target(), "head moved"},
+		{"head changed", pullJSON(12, "acme:cloudfield/fix-it", "open", "3333333333333333333333333333333333333333"), target(), "head moved"},
 		{"base changed", retargeted, target(), "now merges into dev"},
 		{"login changed", pullJSON(12, "acme:cloudfield/fix-it", "open", head), otherLogin, "login is now octocat"},
 	} {
