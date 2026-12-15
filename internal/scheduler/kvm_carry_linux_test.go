@@ -16,8 +16,9 @@ import (
 // TestKVMCarriedHomeMountedAsDockerMountsIt mounts a carried home as Docker
 // does, an overlay over its empty lower layer with each listed path bound
 // over it, and reads it: it holds only the listed paths, its copy of the
-// member's instructions cannot be written, and a socket another session
-// holds open in the member home cannot be reached through it.
+// member's instructions and its install cannot be written, and a socket
+// another session holds open in the member home cannot be reached through
+// it.
 func TestKVMCarriedHomeMountedAsDockerMountsIt(t *testing.T) {
 	e := newTestEnv(t, nil)
 	h, err := e.cfg.Homes.Path(e.member.ID)
@@ -26,7 +27,7 @@ func TestKVMCarriedHomeMountedAsDockerMountsIt(t *testing.T) {
 	}
 	writeCarryHome(t, h)
 	for _, rel := range socketPlaces {
-		if err := os.Remove(filepath.Join(h, rel)); err != nil {
+		if err = os.Remove(filepath.Join(h, rel)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -53,7 +54,7 @@ func TestKVMCarriedHomeMountedAsDockerMountsIt(t *testing.T) {
 	}
 	writeHomeFile(t, h, ".claude/CLAUDE.md", "Be brief.\n")
 	writeHomeFile(t, h, ".claude/rules/tabs.md", "Use tabs.\n")
-	plan := carriedClaudePlan(t, e, "run-carried")
+	plan := carriedClaudePlan(t, e)
 
 	merged := filepath.Join(t.TempDir(), "merged")
 	if err := os.MkdirAll(merged, 0o755); err != nil {
@@ -113,6 +114,9 @@ func TestKVMCarriedHomeMountedAsDockerMountsIt(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(merged, rel), []byte("changed\n"), 0o644); err == nil {
 			t.Errorf("~/%s of the mounted home is writable", rel)
 		}
+	}
+	if err := os.WriteFile(filepath.Join(merged, claudeVersion), []byte("changed\n"), 0o755); err == nil {
+		t.Errorf("the install at ~/%s of the mounted home is writable", claudeVersion)
 	}
 	for _, rel := range socketPlaces {
 		if c, err := net.Dial("unix", at(filepath.Join(merged, path.Dir(rel)), path.Base(rel))); err == nil {

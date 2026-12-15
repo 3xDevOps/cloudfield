@@ -107,22 +107,37 @@ func TestLoginReason(t *testing.T) {
 		}, want: reason.HomeLinks},
 		"login that is a directory": {setup: func(t *testing.T, home string) {
 			mkdirIn(t, home, login)
+		}, want: reason.AccountDirLogin},
+		"login with a second name": {setup: func(t *testing.T, home string) {
+			writeIn(t, home, "elsewhere", "{}\n")
+			mkdirIn(t, home, ".claude")
+			if err := os.Link(filepath.Join(home, "elsewhere"), filepath.Join(home, login)); err != nil {
+				t.Fatal(err)
+			}
 		}, want: reason.HomeLinks},
+		"login holding a forge token": {setup: func(t *testing.T, home string) {
+			writeIn(t, home, login, `{"token":"`+madeUpGitHubToken()+`"}`)
+		}, want: reason.AgentForgeLogin},
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
 			tc.setup(t, home)
-			got, detail, err := LoginReason(home, []string{login})
-			if got != tc.want || err != nil {
-				t.Errorf("LoginReason = %q, %v; want %q", got, err, tc.want)
+			got, detail := LoginReason(home, []string{login})
+			if got != tc.want {
+				t.Errorf("LoginReason = %q; want %q", got, tc.want)
 			}
 			if want := map[bool]string{true: "File: ~/" + login}[tc.want != ""]; detail != want {
 				t.Errorf("detail = %q, want %q", detail, want)
 			}
 		})
 	}
-	if got, _, err := LoginReason("", []string{login}); got != "" || err != nil {
-		t.Errorf("no home: LoginReason = %q, %v", got, err)
+	if got, _ := LoginReason("", []string{login}); got != "" {
+		t.Errorf("no home: LoginReason = %q", got)
+	}
+	home := t.TempDir()
+	writeIn(t, home, login, strings.Repeat("x", maxLoginBytes+1))
+	if got, detail := LoginReason(home, []string{login}); got != reason.HomeLinks || !strings.HasPrefix(detail, "Detail: read ~/"+login+": ") {
+		t.Errorf("a login larger than the cap: LoginReason = %q, %q; want %q with the error", got, detail, reason.HomeLinks)
 	}
 }
 

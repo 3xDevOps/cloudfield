@@ -70,7 +70,7 @@ func TestConfinedStartEmptiesForgeTokens(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, confined := range []bool{true, false} {
-		run := &domain.Run{ID: domain.RunID(fmt.Sprintf("run-confined-%v", confined)), Permission: domain.PermissionDefault}
+		run := &domain.Run{ID: domain.RunID(fmt.Sprintf("run-confined-%v", confined)), MemberID: e.member.ID, Permission: domain.PermissionDefault}
 		e.confine(run.ID, confined)
 		plan, err := e.sched.BuildEnvironmentPlan(ctx, run, e.ws, e.member, harness.Profile{}, EnvironmentPurposeRun)
 		if err != nil {
@@ -282,7 +282,7 @@ func TestCarriedCachePoolOnlyInConfinedSandboxes(t *testing.T) {
 		t.Helper()
 		var r *domain.Run
 		if purpose == EnvironmentPurposeRun {
-			r = &domain.Run{ID: run, Permission: domain.PermissionDefault}
+			r = &domain.Run{ID: run, MemberID: e.member.ID, Permission: domain.PermissionDefault}
 			e.confine(run, confined)
 		}
 		plan, err := e.sched.BuildEnvironmentPlan(ctx, r, ws, e.member, harness.Profile{}, purpose)
@@ -356,7 +356,7 @@ func TestConfinedScratchExcludesHomeLayers(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	for _, permission := range []domain.Permission{domain.PermissionDefault, domain.PermissionRoot, domain.PermissionIsolated} {
-		run := &domain.Run{ID: domain.RunID("run-" + string(permission)), Permission: permission}
+		run := &domain.Run{ID: domain.RunID("run-" + string(permission)), MemberID: e.member.ID, Permission: permission}
 		e.confine(run.ID, true)
 		plan, err := e.sched.BuildEnvironmentPlan(t.Context(), run, e.ws, e.member, harness.Profile{}, EnvironmentPurposeRun)
 		if err != nil {
@@ -480,14 +480,14 @@ func TestCarryReopenWithLocalGitAuthorization(t *testing.T) {
 		{"VM disk last started unconfined", gitengine.KeptRunCheckout{Kept: true, VM: true}, reason.CheckoutCredential},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			run := &domain.Run{ID: domain.RunID("run-" + strings.ReplaceAll(tc.name, " ", "-")), WorkspaceID: e.ws.ID}
+			run := &domain.Run{ID: domain.RunID("run-" + strings.ReplaceAll(tc.name, " ", "-")), WorkspaceID: e.ws.ID, MemberID: e.member.ID}
 			e.git.mu.Lock()
 			if e.git.keptCheckouts == nil {
 				e.git.keptCheckouts = map[domain.RunID]gitengine.KeptRunCheckout{}
 			}
 			e.git.keptCheckouts[run.ID] = tc.kept
 			e.git.mu.Unlock()
-			got, _, err := e.sched.viewReason(run, "", harness.Profile{})
+			got, _, err := e.sched.viewReason(run, harness.Profile{})
 			if err != nil || got != tc.want {
 				t.Errorf("reason = %q, %v; want %q", got, err, tc.want)
 			}

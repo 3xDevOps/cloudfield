@@ -36,9 +36,6 @@ func (c Confinement) marked() bool { return c.Confined || c.Reason != "" }
 // Facts are what the scheduler knows of a start that carry cannot read.
 type Facts struct {
 	HasProxy bool
-	// DirLogin reports whether Isolated's mount rules would refuse the
-	// run's login; it is called only for a marked run.
-	DirLogin func(context.Context) (bool, error)
 	// Home returns why the run's home cannot be given the confined view, or
 	// "", and a line naming its cause; it is called only for a marked run.
 	Home func(context.Context) (reason.Reason, string, error)
@@ -199,15 +196,6 @@ func (c *Confiner) Confinable(ctx context.Context, run *domain.Run, wss []*domai
 		}
 		if def, err := c.forge.DefaultBranch(ctx, owner, repo.ws.Origin); err == nil && def == repo.branch {
 			return reason.DefaultBranch, "", nil
-		}
-	}
-	if f.DirLogin != nil {
-		dir, err := f.DirLogin(ctx)
-		if err != nil {
-			return "", "", err
-		}
-		if dir {
-			return reason.AccountDirLogin, "", nil
 		}
 	}
 	if f.Home != nil {

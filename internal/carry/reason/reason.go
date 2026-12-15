@@ -20,8 +20,13 @@ const (
 	HomeLinks       Reason = "home_links"
 	// A kept checkout whose own git configuration holds a credential.
 	CheckoutCredential Reason = "checkout_credential"
-	// An agent whose login is a forge token.
+	// An agent whose login is or holds a forge token.
 	AgentForgeLogin Reason = "agent_forge_login"
+	// An agent that is not a shipped profile with its shipped login paths.
+	AgentNotShipped Reason = "agent_not_shipped"
+	// A sign-in the agent keeps in its settings, which a carried home does
+	// not hold.
+	LoginSettings Reason = "login_settings"
 	// An agent install the start cannot link into the home view.
 	InstallLink Reason = "install_link"
 )
@@ -57,7 +62,11 @@ func (r Reason) Words() string {
 	case HomeLinks:
 		return "a login file of its agent is a link"
 	case AgentForgeLogin:
-		return "its agent signs in with a GitHub token"
+		return "its agent's login holds a GitHub, GitLab or Bitbucket token"
+	case AgentNotShipped:
+		return "its agent is not one Cloudfield ships"
+	case LoginSettings:
+		return "its agent signs in through its settings file"
 	case InstallLink:
 		return "its agent's install cannot be linked into its home"
 	case CheckoutCredential:

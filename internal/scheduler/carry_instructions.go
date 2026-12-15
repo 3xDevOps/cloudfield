@@ -223,6 +223,19 @@ func (s *Scheduler) carriedInstructionMounts(run domain.RunID, homePath, home st
 	return mounts, c.left, nil
 }
 
+// carriedTextReason is why instruction text outside the allow list's
+// files, such as Codex's developer_instructions, is left out of a carried
+// session, or "": the limits and screen of an instruction file.
+func carriedTextReason(text string) string {
+	switch {
+	case len(text) > portable.MaxAgentFileBytes:
+		return "over the 256 KiB limit"
+	case portable.Binary([]byte(text)):
+		return "binary file"
+	}
+	return portable.Secret(text)
+}
+
 // instructionsNote is the timeline note a carried start writes when it
 // left instruction files out of the session's home.
 func instructionsNote(left []string) string {

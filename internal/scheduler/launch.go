@@ -5,10 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"maps"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -24,6 +25,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -711,46 +713,103 @@ func (s *Scheduler) leaveIfRevoked(ctx context.Context, entry *supervised, run *
 	})
 }
 
-// sharedDirLogin reports whether run uses another member's login that is a
-// whole directory, which Isolated's mount rules refuse.
-func (s *Scheduler) sharedDirLogin(ctx context.Context, run *domain.Run, member *domain.Member, profile harness.Profile) (bool, error) {
-	if s.cfg.Homes == nil || run.AccountMemberID == "" || run.AccountMemberID == member.ID || run.AccountLogin.Added() {
-		return false, nil
-	}
-	shared, err := s.accountLogins(ctx, run.AccountMemberID, profile)
+// agentReason is why run's agent, profile, cannot run in a carried home,
+// with a line naming its cause. The agent must be a shipped profile with
+// its shipped login paths and no forge login. Its login must not be a
+// Codex login directory added to the account or a sign-in kept in the
+// agent's settings, each login file of the account the run signs in with
+// must pass carry.LoginReason, and a settings key a carried home copies
+// must be readable. A file it cannot read gives a reason, with the error.
+func (s *Scheduler) agentReason(run *domain.Run, profile harness.Profile) (reason.Reason, string, error) {
+	logins, err := profile.LoginPaths()
 	if err != nil {
-		return false, err
+		return "", "", fmt.Errorf("scheduler: %w", err)
 	}
-	return slices.ContainsFunc(shared, func(l accountLogin) bool { return l.dir }), nil
+	shipped, ok := harness.Lookup(profile.Name)
+	if !ok {
+		return reason.AgentNotShipped, "", nil
+	}
+	if shippedLogins, shippedErr := shipped.LoginPaths(); shippedErr != nil || !slices.Equal(shippedLogins, logins) {
+		return reason.AgentNotShipped, "", shippedErr
+	}
+	if shipped.ForgeLogin || profile.ForgeLogin {
+		return reason.AgentForgeLogin, "", nil
+	}
+	if s.cfg.Homes == nil {
+		return "", "", nil
+	}
+	if run.AccountLogin.Added() {
+		return s.addedLoginReason(run, profile, logins)
+	}
+	account := run.AccountMember()
+	home, err := s.cfg.Homes.Path(account)
+	if err != nil {
+		return "", "", fmt.Errorf("scheduler: %w", err)
+	}
+	if why, detail := carry.LoginReason(home, logins); why != "" {
+		return why, detail, nil
+	}
+	if setting, ok := carriedSetting[profile.Name]; ok {
+		if _, settingErr := carriedSettingValue(home, setting); settingErr != nil {
+			return reason.LoginSettings, "Detail: " + settingErr.Error(), nil
+		}
+	}
+	if slices.ContainsFunc(logins, func(rel string) bool {
+		_, statErr := os.Lstat(filepath.Join(home, rel))
+		return statErr == nil
+	}) {
+		return "", "", nil
+	}
+	own, err := s.cfg.Homes.OwnerLogin(account, profile.Name)
+	if err != nil {
+		return reason.LoginSettings, "Detail: " + err.Error(), nil
+	}
+	if own != nil {
+		return reason.LoginSettings, "File: ~/" + own.File, nil
+	}
+	return "", "", nil
 }
 
-// agentReason is why run's agent, profile, cannot run in a carried home:
-// its login is a forge token (reason.AgentForgeLogin), or, on member's own
-// account, a whole directory of member's home (reason.AccountDirLogin).
-func (s *Scheduler) agentReason(run *domain.Run, member *domain.Member, profile harness.Profile) (reason.Reason, error) {
-	if profile.ForgeLogin {
-		return reason.AgentForgeLogin, nil
+// addedLoginReason is agentReason for a login added to run's account: a
+// Codex login is a whole directory, a Console or API key sign-in is kept
+// in the agent's settings, and a subscription login file must pass
+// carry.LoginReason.
+func (s *Scheduler) addedLoginReason(run *domain.Run, profile harness.Profile, logins []string) (reason.Reason, string, error) {
+	if profile.Name == "codex" {
+		return reason.AccountDirLogin, "", nil
 	}
-	if s.cfg.Homes == nil || run.AccountMemberID != "" && run.AccountMemberID != member.ID || run.AccountLogin.Added() {
-		return "", nil
+	if s.cfg.Logins == nil {
+		return "", "", fmt.Errorf("scheduler: %w", ErrNoAddedLogins)
 	}
-	paths, err := profile.LoginPaths()
+	shape, err := s.cfg.Logins.Inspect(run.AccountMemberID, profile.Name, run.AccountLogin)
 	if err != nil {
-		return "", fmt.Errorf("scheduler: %w", err)
+		return "", "", err
 	}
-	for _, rel := range paths {
-		dir, err := s.cfg.Homes.LoginPathIsDir(member.ID, rel)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return "", fmt.Errorf("scheduler: %w", err)
-		}
-		if dir {
-			return reason.AccountDirLogin, nil
-		}
+	if shape.PerUse() {
+		return reason.LoginSettings, "", nil
 	}
-	return "", nil
+	dir, err := s.cfg.Logins.Path(run.AccountMemberID, profile.Name, run.AccountLogin)
+	if err != nil {
+		return "", "", err
+	}
+	why, detail := carry.LoginReason(dir, []string{memberhome.LoginCredentials})
+	if strings.HasPrefix(detail, "File: ") && len(logins) > 0 {
+		detail = "File: ~/" + logins[0]
+	}
+	return why, detail, nil
+}
+
+// CarryReason is why a session of agent that member starts on their own
+// account cannot run as a carried session, from the agent and the login
+// files in member's home, with a line naming its cause; "" when neither
+// stops it. A start also checks the agent's install, the session's
+// checkouts and the workspace, which can still refuse it.
+func (s *Scheduler) CarryReason(ctx context.Context, member domain.MemberID, agent string) (reason.Reason, string, error) {
+	p, _, err := s.launchProfile(ctx, member, member, agent)
+	if err != nil {
+		return "", "", err
+	}
+	return s.agentReason(&domain.Run{MemberID: member, Harness: agent}, p)
 }
 
 // decideConfinement decides once per sandbox start whether run's sandbox
@@ -784,29 +843,15 @@ func (s *Scheduler) confine(ctx context.Context, run *domain.Run, ws *domain.Wor
 	})
 	conf, err := confiner.Confine(ctx, run, ws, carry.Facts{
 		HasProxy: s.cfg.Egress != nil,
-		DirLogin: func(ctx context.Context) (bool, error) {
-			p, err := profile()
-			if err != nil {
-				return false, err
-			}
-			return s.sharedDirLogin(ctx, run, member, p)
-		},
 		Home: func(context.Context) (reason.Reason, string, error) {
 			p, err := profile()
 			if err != nil {
 				return "", "", err
 			}
-			if why, agentErr := s.agentReason(run, member, p); why != "" || agentErr != nil {
-				return why, "", agentErr
+			if why, detail, agentErr := s.agentReason(run, p); why != "" || agentErr != nil {
+				return why, detail, agentErr
 			}
-			if s.cfg.Homes == nil {
-				return s.viewReason(run, "", p)
-			}
-			home, err := s.cfg.Homes.Path(run.HomeMember())
-			if err != nil {
-				return "", "", err
-			}
-			return s.viewReason(run, home, p)
+			return s.viewReason(run, p)
 		},
 	})
 	if _, held := errors.AsType[*carry.HeldError](err); held {

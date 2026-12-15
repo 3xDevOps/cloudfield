@@ -826,21 +826,17 @@ func (s *Scheduler) checkoutOrigins(ctx context.Context, run *domain.Run, ws *do
 	return origins, nil
 }
 
-// viewReason is why run's sandbox cannot be given the carried home: a
-// login of profile in the member home at home that is not a plain file
-// (carry.LoginReason), an install that cannot be linked
-// (linkCarriedInstall), or a checkout it keeps (checkoutReason).
-func (s *Scheduler) viewReason(run *domain.Run, home string, profile harness.Profile) (reason.Reason, string, error) {
+// viewReason is why run's sandbox cannot be given the carried home: an
+// install that cannot be linked (linkCarriedInstall), or a checkout it
+// keeps (checkoutReason).
+func (s *Scheduler) viewReason(run *domain.Run, profile harness.Profile) (reason.Reason, string, error) {
+	home, err := s.carriedInstallHome(run, profile)
+	if err != nil {
+		return reason.InstallLink, "Detail: " + err.Error(), nil
+	}
 	if home != "" {
-		logins, err := profile.LoginPaths()
-		if err != nil {
-			return "", "", fmt.Errorf("scheduler: %w", err)
-		}
-		if why, detail, err := carry.LoginReason(home, logins); why != "" || err != nil {
-			return why, detail, err
-		}
-		if why, detail, err := s.linkCarriedInstall(run.ID, home, profile); why != "" || err != nil {
-			return why, detail, err
+		if why, detail, linkErr := s.linkCarriedInstall(run.ID, home, profile); why != "" || linkErr != nil {
+			return why, detail, linkErr
 		}
 	}
 	why, err := s.checkoutReason(run)

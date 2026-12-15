@@ -3,12 +3,14 @@ package carry
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/secretscan"
@@ -44,48 +46,83 @@ func HomeView(env map[string]string, confined bool) (View, error) {
 	return v, nil
 }
 
-// LoginReason is reason.HomeLinks when one of logins, relative to the home
-// at homePath, is a symlink, lies under one, or is not a regular file: a
-// confined start writes each through by its path. It is "" for no home and
-// for logins the home does not hold. The line it returns names the login.
-func LoginReason(homePath string, logins []string) (reason.Reason, string, error) {
+// maxLoginBytes bounds a login file LoginReason reads.
+const maxLoginBytes = 1 << 20
+
+// LoginReason is why the logins, relative to the home at homePath, cannot
+// be written through to a confined sandbox, with a line naming the login:
+// reason.AccountDirLogin for a directory, reason.HomeLinks for a symlink,
+// one under a symlink, another type, a file with another name, or one that
+// cannot be read or is larger than maxLoginBytes, with the error, and
+// reason.AgentForgeLogin for a file holding a forge token. It is "" for
+// no home and for logins the home does not hold.
+func LoginReason(homePath string, logins []string) (reason.Reason, string) {
 	if homePath == "" {
-		return "", "", nil
+		return "", ""
 	}
 	root, err := os.OpenRoot(homePath)
 	if err != nil {
-		return "", "", fmt.Errorf("open the home: %w", err)
+		return reason.HomeLinks, "Detail: open the home: " + err.Error()
 	}
 	defer func() { _ = root.Close() }()
 	for _, rel := range logins {
-		plain, err := plainFile(root, rel)
+		why, err := loginReason(root, rel)
 		if err != nil {
-			return "", "", fmt.Errorf("read ~/%s: %w", rel, err)
+			return reason.HomeLinks, "Detail: read ~/" + rel + ": " + err.Error()
 		}
-		if !plain {
-			return reason.HomeLinks, "File: ~/" + rel, nil
+		if why != "" {
+			return why, "File: ~/" + rel
 		}
 	}
-	return "", "", nil
+	return "", ""
 }
 
-// plainFile reports whether rel in root is absent or a regular file reached
-// through directories alone.
-func plainFile(root *os.Root, rel string) (bool, error) {
+func loginReason(root *os.Root, rel string) (reason.Reason, error) {
 	parts := strings.Split(rel, "/")
 	for i := range parts {
 		info, err := root.Lstat(strings.Join(parts[:i+1], "/"))
-		if errors.Is(err, fs.ErrNotExist) {
-			return true, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		if i < len(parts)-1 && !info.IsDir() || i == len(parts)-1 && !info.Mode().IsRegular() {
-			return false, nil
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return "", nil
+		case err != nil:
+			return "", err
+		case i < len(parts)-1 && !info.IsDir():
+			return reason.HomeLinks, nil
+		case i < len(parts)-1:
+		case info.IsDir():
+			return reason.AccountDirLogin, nil
+		case !info.Mode().IsRegular():
+			return reason.HomeLinks, nil
 		}
 	}
-	return true, nil
+	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() || hasOtherNames(info) {
+		return reason.HomeLinks, nil
+	}
+	content, err := io.ReadAll(io.LimitReader(f, maxLoginBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if len(content) > maxLoginBytes {
+		return "", fmt.Errorf("larger than %d bytes", maxLoginBytes)
+	}
+	if forgeToken(string(content)) {
+		return reason.AgentForgeLogin, nil
+	}
+	return "", nil
+}
+
+func hasOtherNames(info fs.FileInfo) bool {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && st.Nlink > 1
 }
 
 // ClearForgeTokens sets empty, in env, the ForgeTokenVariables and every

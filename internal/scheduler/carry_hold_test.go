@@ -68,6 +68,24 @@ func (c *ciReason) CheckMode(context.Context, string, domain.WorkspaceID, string
 	return carry.ModeConfined, "", nil
 }
 
+// carriedFake is the shipped agent the fake agent runs as where a test
+// carries it: only a shipped agent can be carried.
+const carriedFake = "pi"
+
+func withCarriedFake(cfg *Config) { cfg.Harnesses[carriedFake] = cfg.Harnesses["fake"] }
+
+func (e *testEnv) launchCarriedFake(t *testing.T, task string, mode domain.LaunchMode) *domain.Run {
+	t.Helper()
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, task, carriedFake, mode)
+	if err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if mode == domain.LaunchACP {
+		e.opened(t, run.ID)
+	}
+	return run
+}
+
 // TestMustStayConfinedGateWalk walks the starts of the hold rule: a session
 // that started confined, or whose parent runs confined, starts confined or
 // not at all; any other session still starts in fallback.
@@ -92,10 +110,10 @@ func TestMustStayConfinedGateWalk(t *testing.T) {
 
 	t.Run("never confined with a reason starts in fallback", func(t *testing.T) {
 		t.Parallel()
-		e := newTestEnv(t, func(cfg *Config) { cfg.Egress = fakeEgress{} })
+		e := newTestEnv(t, func(cfg *Config) { cfg.Egress = fakeEgress{}; withCarriedFake(cfg) })
 		ci := &ciReason{why: reason.CIWrite}
 		e.sched.SetConfiner(carry.NewConfiner(carry.NewService(e.db, allMarked{}, nil), e.db, noLFS{}, noForge{}, ci))
-		run, _ := e.launchFake(t, "fix it")
+		run := e.launchCarriedFake(t, "fix it", domain.LaunchTUI)
 		if got := e.sched.confinementOf(run.ID); got.Confined || got.Reason != reason.CIWrite {
 			t.Fatalf("confinement %+v, want fallback for %s", got, reason.CIWrite)
 		}
@@ -106,24 +124,24 @@ func TestMustStayConfinedGateWalk(t *testing.T) {
 
 	t.Run("child of a confined parent with a reason is refused at launch", func(t *testing.T) {
 		t.Parallel()
-		e := newTestEnv(t, func(cfg *Config) { cfg.Egress = fakeEgress{} })
+		e := newTestEnv(t, func(cfg *Config) { cfg.Egress = fakeEgress{}; withCarriedFake(cfg) })
 		ci := &ciReason{}
 		confiner := carry.NewConfiner(carry.NewService(e.db, marksOf{}, nil), e.db, noLFS{}, noForge{}, ci)
 		e.sched.SetConfiner(confiner)
-		parent, _ := e.launchFake(t, "parent")
+		parent := e.launchCarriedFake(t, "parent", domain.LaunchTUI)
 		if err := confiner.Record(t.Context(), parent.ID, carry.Confinement{Confined: true, Sandbox: "sbx-parent"}); err != nil {
 			t.Fatal(err)
 		}
 		ci.set(reason.CIWrite)
 		reserved, _, err := e.db.ReserveChild(t.Context(), &domain.ChildReservation{
 			ParentRunID: parent.ID, RootRunID: parent.ID, TreeKey: string(parent.ID), WorkspaceID: e.ws.ID,
-			OwnerID: e.member.ID, AccountID: e.member.ID, Harness: "fake", Mode: domain.LaunchTUI,
+			OwnerID: e.member.ID, AccountID: e.member.ID, Harness: carriedFake, Mode: domain.LaunchTUI,
 			Purpose: "say pong", Task: "say pong", IdempotencyKey: "k", RequestHash: "h",
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchTUI,
+		_, err = e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", carriedFake, domain.LaunchTUI,
 			domain.LaunchOptions{ReservedRunID: reserved.RunID})
 		if err == nil || !strings.HasSuffix(err.Error(), "provisioning: "+childText) {
 			t.Fatalf("child launch = %v, want the refusal naming its parent and the reason", err)
@@ -147,9 +165,10 @@ func TestMustStayConfinedGateWalk(t *testing.T) {
 			cfg.RunSleepAfter = time.Nanosecond
 			cfg.sleepAnyAgent = true
 			cfg.Egress = fakeEgress{}
+			withCarriedFake(cfg)
 		})
 		e.sched.SetConfiner(carry.NewConfiner(carry.NewService(e.db, marksOf{}, nil), e.db, noLFS{}, noForge{}, ci))
-		run := e.launchACP(t, "say pong")
+		run := e.launchCarriedFake(t, "say pong", domain.LaunchACP)
 		waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 		first := e.container(t, run.ID)
 		if err := e.sched.confiner().Record(t.Context(), run.ID, carry.Confinement{Confined: true, Sandbox: first.id}); err != nil {
@@ -231,20 +250,21 @@ func TestMustStayConfinedGateWalk(t *testing.T) {
 			cfg.RunSleepAfter = time.Nanosecond
 			cfg.sleepAnyAgent = true
 			cfg.Egress = fakeEgress{}
+			withCarriedFake(cfg)
 		})
 		confiner := carry.NewConfiner(carry.NewService(e.db, marksOf{}, nil), e.db, noLFS{}, noForge{}, ci)
 		e.sched.SetConfiner(confiner)
-		parent := e.launchACP(t, "parent")
+		parent := e.launchCarriedFake(t, "parent", domain.LaunchACP)
 		waitItems(t, e.sched, parent.ID, "the parent's turn", turnEnded("end_turn", 1))
 		reserved, _, err := e.db.ReserveChild(t.Context(), &domain.ChildReservation{
 			ParentRunID: parent.ID, RootRunID: parent.ID, TreeKey: string(parent.ID), WorkspaceID: e.ws.ID,
-			OwnerID: e.member.ID, AccountID: e.member.ID, Harness: "fake", Mode: domain.LaunchACP,
+			OwnerID: e.member.ID, AccountID: e.member.ID, Harness: carriedFake, Mode: domain.LaunchACP,
 			Purpose: "say pong", Task: "say pong", IdempotencyKey: "k", RequestHash: "h",
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP,
+		child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", carriedFake, domain.LaunchACP,
 			domain.LaunchOptions{ReservedRunID: reserved.RunID})
 		if err != nil {
 			t.Fatal(err)
@@ -504,9 +524,10 @@ func TestCarriedWakeRefusalKeepsTheAgentsQuestion(t *testing.T) {
 		cfg.RunSleepAfter = time.Nanosecond
 		cfg.sleepAnyAgent = true
 		cfg.Egress = fakeEgress{}
+		withCarriedFake(cfg)
 	})
 	e.sched.SetConfiner(carry.NewConfiner(carry.NewService(e.db, marksOf{}, nil), e.db, noLFS{}, noForge{}, ci))
-	run := e.launchACP(t, "say pong")
+	run := e.launchCarriedFake(t, "say pong", domain.LaunchACP)
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	if err := e.sched.confiner().Record(t.Context(), run.ID, carry.Confinement{Confined: true, Sandbox: e.container(t, run.ID).id}); err != nil {
 		t.Fatal(err)

@@ -67,6 +67,9 @@ func writeCarryHome(t *testing.T, h string) {
 			t.Fatal(err)
 		}
 	}
+	if err := unix.Mkfifo(filepath.Join(h, ".claude/made-up.fifo"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // socketPlaces are where another session of the member can hold a socket
@@ -93,7 +96,8 @@ func homeSymlink(t *testing.T, h, target, rel string) {
 }
 
 // homeView is a sandbox's home as the session reads it: regular files by
-// path, the targets of its symlinks and the paths of its sockets.
+// path, the targets of its symlinks and the paths of its sockets and other
+// special files.
 type homeView struct {
 	files   map[string]string
 	links   map[string]string
@@ -132,7 +136,7 @@ func (v homeView) add(t *testing.T, rel, host string) homeView {
 		sub, _ := filepath.Rel(host, p)
 		at := path.Join(rel, filepath.ToSlash(sub))
 		switch {
-		case d.Type()&fs.ModeSocket != 0:
+		case d.Type()&(fs.ModeSocket|fs.ModeNamedPipe|fs.ModeDevice|fs.ModeCharDevice) != 0:
 			v.sockets = append(v.sockets, at)
 		case d.Type()&fs.ModeSymlink != 0:
 			target, err := os.Readlink(p)
@@ -200,13 +204,13 @@ func hostPathOf(plan *EnvironmentPlan, rel string) string {
 
 // carriedClaudePlan starts a carried Claude Code sandbox of e's member and
 // returns its plan.
-func carriedClaudePlan(t *testing.T, e *testEnv, id domain.RunID) *EnvironmentPlan {
+func carriedClaudePlan(t *testing.T, e *testEnv) *EnvironmentPlan {
 	t.Helper()
 	claude, ok := harness.Lookup("claude")
 	if !ok {
 		t.Fatal("no claude profile")
 	}
-	run := &domain.Run{ID: id, Harness: "claude", Permission: domain.PermissionDefault}
+	run := &domain.Run{ID: "run-carried", MemberID: e.member.ID, Harness: "claude", Permission: domain.PermissionDefault}
 	e.confine(run.ID, true)
 	plan, err := e.sched.BuildEnvironmentPlan(t.Context(), run, e.ws, e.member, claude, EnvironmentPurposeRun)
 	if err != nil {
@@ -226,9 +230,18 @@ func TestCarriedHomeViewIsAnAllowList(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeCarryHome(t, h)
-	plan := carriedClaudePlan(t, e, "run-carried")
-	if entries, err := os.ReadDir(plan.Mounts[0].HostPath); err != nil || len(entries) != 0 || plan.Mounts[0].Overlay == "" {
-		t.Fatalf("home mount %+v holds %v, %v; want an overlay over an empty directory", plan.Mounts[0], entries, err)
+	plan := carriedClaudePlan(t, e)
+	if plan.Mounts[0].Overlay == "" {
+		t.Fatalf("home mount %+v is no overlay", plan.Mounts[0])
+	}
+	err = filepath.WalkDir(plan.Mounts[0].HostPath, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			t.Errorf("the lower layer holds %s", p)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 	v := viewOf(t, plan)
 	listed := func(rel string) bool {
@@ -266,13 +279,42 @@ func TestCarriedHomeViewIsAnAllowList(t *testing.T) {
 		if (m.HostPath == h && m.Subpath != agentLogin) || strings.HasPrefix(m.HostPath, h+"/") {
 			t.Errorf("mount %+v reaches into the member home", m)
 		}
+		if m.Subpath != "" && m.Subpath != agentLogin {
+			t.Errorf("mount %+v takes a subpath other than the login's", m)
+		}
+		if m.Subpath != "" && !m.NoSymlinks {
+			t.Errorf("mount %+v follows symlinks in its subpath", m)
+		}
+		if strings.Contains(m.HostPath, "/"+carriedInstallPrefix) && !m.ReadOnly {
+			t.Errorf("install mount %+v is writable", m)
+		}
 	}
 }
 
+// expectedInstall is what p's launch needs from the home: each launcher a
+// launch command names, its install directories, and the npm packages of
+// it and of its ACP adapter.
+func expectedInstall(p harness.Profile) []string {
+	rels := slices.Clone(p.InstallPaths)
+	for _, argv := range [][]string{p.TUIArgs, p.HeadlessArgs, p.ACPArgs, p.ResumeArgs} {
+		if len(argv) > 0 && !strings.Contains(argv[0], "/") {
+			rels = append(rels, path.Join(".local/bin", argv[0]))
+		}
+	}
+	if p.NPMPackage != "" {
+		rels = append(rels, path.Join(".local/lib/node_modules", p.NPMPackage))
+	}
+	if p.ACPInstall != nil {
+		rels = append(rels, path.Join(".local/lib/node_modules", p.ACPInstall.Package))
+	}
+	slices.Sort(rels)
+	return slices.Compact(rels)
+}
+
 // TestCarriedHomeAllowListNamesEveryAgentPath holds, for each shipped
-// agent, that the carried home holds every path its profile names for
-// starting it: its login files, its install, its launchers and its account
-// settings; or that the agent cannot be carried.
+// agent, that the carried home holds every path its launch needs: its
+// login files, each launcher its launch commands name, its install and its
+// account settings; or that the agent cannot be carried.
 func TestCarriedHomeAllowListNamesEveryAgentPath(t *testing.T) {
 	t.Parallel()
 	for _, p := range harness.Profiles() {
@@ -293,16 +335,16 @@ func TestCarriedHomeAllowListNamesEveryAgentPath(t *testing.T) {
 			for _, rel := range logins {
 				writeHomeFile(t, h, rel, "made-up login\n")
 			}
-			install := carriedInstall(p)
+			install := expectedInstall(p)
 			for _, rel := range install {
-				if path.Dir(rel) == carriedBin {
+				if path.Dir(rel) == ".local/bin" {
 					writeHomeFile(t, h, rel, "#!/bin/sh\n")
 				} else {
 					writeHomeFile(t, h, path.Join(rel, "made-up"), "made-up install\n")
 				}
 			}
-			run := &domain.Run{ID: "run-carried", Harness: p.Name, Permission: domain.PermissionDefault}
-			why, err := e.sched.agentReason(run, e.member, p)
+			run := &domain.Run{ID: "run-carried", MemberID: e.member.ID, Harness: p.Name, Permission: domain.PermissionDefault}
+			why, _, err := e.sched.agentReason(run, p)
 			switch {
 			case err != nil:
 				t.Fatal(err)
@@ -326,15 +368,12 @@ func TestCarriedHomeAllowListNamesEveryAgentPath(t *testing.T) {
 				}
 			}
 			for _, rel := range install {
-				if path.Dir(rel) != carriedBin {
+				if path.Dir(rel) != ".local/bin" {
 					rel = path.Join(rel, "made-up")
 				}
 				if _, ok := v.files[rel]; !ok {
 					t.Errorf("install ~/%s is not in the carried home", rel)
 				}
-			}
-			if len(p.TUIArgs) > 0 && !strings.Contains(p.TUIArgs[0], "/") && !slices.Contains(install, path.Join(carriedBin, p.TUIArgs[0])) {
-				t.Errorf("launcher %s is not on the list", p.TUIArgs[0])
 			}
 			if ac := p.AccountConfig; ac != nil {
 				if _, ok := v.files[path.Join(ac.Dir, path.Base(ac.File))]; !ok || plan.Env[ac.Env] != path.Join(plan.Home, ac.Dir) {
@@ -350,13 +389,19 @@ func TestCarriedHomeAllowListNamesEveryAgentPath(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p, ok := harness.Lookup("omp")
-		if !ok {
-			t.Fatal("no omp profile")
-		}
+		p, _ := harness.Lookup("omp")
 		writeHomeFile(t, h, ".omp/agent/auth.json", "made-up login\n")
-		run := &domain.Run{ID: "run-carried", Harness: p.Name}
-		if why, err := e.sched.agentReason(run, e.member, p); why != reason.AccountDirLogin || err != nil {
+		run := &domain.Run{ID: "run-carried", MemberID: e.member.ID, Harness: p.Name}
+		if why, _, err := e.sched.agentReason(run, p); why != reason.AccountDirLogin || err != nil {
+			t.Errorf("reason = %q, %v; want %q", why, err, reason.AccountDirLogin)
+		}
+	})
+	t.Run("named Codex login", func(t *testing.T) {
+		t.Parallel()
+		e := newTestEnv(t, nil)
+		p, _ := harness.Lookup("codex")
+		run := &domain.Run{ID: "run-carried", MemberID: e.member.ID, AccountMemberID: e.member.ID, AccountLogin: "lgn-work000000", Harness: p.Name}
+		if why, _, err := e.sched.agentReason(run, p); why != reason.AccountDirLogin || err != nil {
 			t.Errorf("reason = %q, %v; want %q", why, err, reason.AccountDirLogin)
 		}
 	})
@@ -374,8 +419,8 @@ func TestCarriedInstallAcrossFilesystems(t *testing.T) {
 	}
 	writeCarryHome(t, h)
 	claude, _ := harness.Lookup("claude")
-	run := &domain.Run{ID: "run-carried", Harness: "claude"}
-	why, detail, err := e.sched.viewReason(run, h, claude)
+	run := &domain.Run{ID: "run-carried", MemberID: e.member.ID, Harness: "claude"}
+	why, detail, err := e.sched.viewReason(run, claude)
 	if why != reason.InstallLink || err != nil {
 		t.Errorf("reason = %q, %v; want %q", why, err, reason.InstallLink)
 	}
@@ -450,7 +495,7 @@ func TestCarriedSessionCannotReachAnotherSessionsSocket(t *testing.T) {
 			}
 		}()
 	}
-	carriedPlan := carriedClaudePlan(t, e, "run-carried")
+	carriedPlan := carriedClaudePlan(t, e)
 	for _, rel := range socketPlaces {
 		if c, err := net.Dial("unix", at(hostPathOf(ordinaryPlan, rel))); err != nil {
 			t.Errorf("the ordinary session cannot reach its own ~/%s: %v", rel, err)

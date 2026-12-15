@@ -234,8 +234,14 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 		}
 		homeMount := runtime.Mount{HostPath: homePath, ContainerPath: home}
 		if isolated || confined {
+			// A carried start never takes the writable layer an ordinary
+			// start of the same run wrote.
+			layer := "home"
+			if confined {
+				layer = carriedUpperName
+			}
 			var overlayErr error
-			if homeMount.Overlay, overlayErr = s.ensureOverlay(run.ID, "home"); overlayErr != nil {
+			if homeMount.Overlay, overlayErr = s.ensureOverlay(run.ID, layer); overlayErr != nil {
 				return nil, overlayErr
 			}
 		}
@@ -253,7 +259,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 		confineGitConfig(env, home, confined)
 		plan.Mounts = append(plan.Mounts, homeMount)
 		if confined {
-			carried, carriedErr := s.carriedHomeMounts(run, member, profile, homePath, home, env)
+			carried, carriedErr := s.carriedHomeMounts(run, member, profile, home, env)
 			if carriedErr != nil {
 				return nil, carriedErr
 			}
@@ -303,6 +309,9 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 				return nil, err
 			}
 			if run.AccountLogin.Added() {
+				if confined {
+					logins = withoutAccountConfig(logins, profile, home)
+				}
 				plan.Mounts = append(plan.Mounts, logins...)
 			} else if len(logins) > 0 {
 				plan.Mounts = append(plan.Mounts, logins...)
@@ -334,6 +343,9 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			if loginErr != nil {
 				return nil, loginErr
 			}
+			if confined {
+				logins = withoutAccountConfig(logins, profile, home)
+			}
 			plan.Mounts = append(plan.Mounts, logins...)
 		}
 		pins, err := s.pinnedLogins(ctx, member.ID, homePath, home, plan.Mounts, isolated || view.Overlay)
@@ -351,16 +363,18 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 				return nil, stateErr
 			}
 			plan.Mounts = append(plan.Mounts, state...)
-			plan.Programs = vmPrograms(homePath, home, install, profile, run.ACP)
+			if !confined {
+				plan.Programs = vmPrograms(homePath, home, install, profile, run.ACP)
+			}
 		}
-		if s.ompFront != nil && purpose != EnvironmentPurposeLogin {
+		if s.ompFront != nil && purpose != EnvironmentPurposeLogin && !confined {
 			broker, brokerErr := s.ompBrokerMount(member.ID, run, profile, home, env)
 			if brokerErr != nil {
 				return nil, brokerErr
 			}
 			plan.Mounts = append(plan.Mounts, broker)
-			// An isolated or confined session's writes stay in its overlay, so
-			// it does not share the home's omp plugins and sessions.
+			// An isolated session's writes stay in its overlay, so it does not
+			// share the home's omp plugins and sessions.
 			if !isolated && !view.Overlay {
 				shared, sharedErr := s.ompSharedMounts(member.ID, homePath, home)
 				if sharedErr != nil {
@@ -372,6 +386,14 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 		nestings = make(map[string]string, len(plan.Mounts)-1)
 		for _, m := range plan.Mounts[1:] {
 			nestings[m.ContainerPath] = home
+		}
+		if confined {
+			for i := range plan.Mounts {
+				plan.Mounts[i].NoSymlinks = plan.Mounts[i].Subpath != ""
+			}
+			if fillErr := fillCarriedLower(homeMount.HostPath, home, plan.Mounts[1:]); fillErr != nil {
+				return nil, fillErr
+			}
 		}
 		pool := memberhome.CachePoolTerminal
 		if purpose == EnvironmentPurposeRun {

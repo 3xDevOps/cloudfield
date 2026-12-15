@@ -146,7 +146,7 @@ func TestConfinementGateWalk(t *testing.T) {
 			f.conf = carry.NewConfiner(f.svc, f.db, lfsOf{}, defaultsOf{appOrigin: "cloudfield/fix-login"}, f.ci)
 		}, reason.DefaultBranch},
 		{"account_dir_login", func(_ *confineFix, _ *domain.Run, facts *carry.Facts) {
-			facts.DirLogin = func(context.Context) (bool, error) { return true, nil }
+			facts.Home = func(context.Context) (reason.Reason, string, error) { return reason.AccountDirLogin, "", nil }
 		}, reason.AccountDirLogin},
 		{"home_links", func(_ *confineFix, _ *domain.Run, facts *carry.Facts) {
 			facts.Home = func(context.Context) (reason.Reason, string, error) { return reason.HomeLinks, "", nil }
@@ -208,9 +208,9 @@ func TestConfinementGateWalk(t *testing.T) {
 		f, run := confineFixture(t)
 		f.marks.Mark(run.ID, false)
 		dirAsked := false
-		c, err := f.conf.Confine(ctx, run, f.ws, carry.Facts{HasProxy: true, DirLogin: func(context.Context) (bool, error) {
+		c, err := f.conf.Confine(ctx, run, f.ws, carry.Facts{HasProxy: true, Home: func(context.Context) (reason.Reason, string, error) {
 			dirAsked = true
-			return false, nil
+			return "", "", nil
 		}})
 		if err != nil {
 			t.Fatal(err)

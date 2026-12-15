@@ -48,6 +48,8 @@ type Share struct {
 	Source   string `json:"source"`
 	Subpath  string `json:"subpath,omitempty"`
 	ReadOnly bool   `json:"read_only,omitempty"`
+	// NoSymlinks refuses Subpath when any part of it is a symlink.
+	NoSymlinks bool `json:"no_symlinks,omitempty"`
 }
 
 // Config is what one VM's service serves. Every file the VM sees is owned

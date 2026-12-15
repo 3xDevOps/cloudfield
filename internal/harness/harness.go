@@ -262,6 +262,7 @@ func (d Definition) Profile() Profile {
 		p.ConversationID = registered.ConversationID
 		p.VMCacheEnv = maps.Clone(registered.VMCacheEnv)
 		p.LoginBroker = registered.LoginBroker
+		p.ForgeLogin = registered.ForgeLogin
 		if p.ACPMode == "" {
 			p.ACPMode = registered.ACPMode
 		}

@@ -18,7 +18,7 @@ import (
 // returns its plan.
 func carriedPlan(t *testing.T, e *testEnv, p harness.Profile) *EnvironmentPlan {
 	t.Helper()
-	run := &domain.Run{ID: "run-carried", Harness: p.Name, Permission: domain.PermissionDefault}
+	run := &domain.Run{ID: "run-carried", MemberID: e.member.ID, Harness: p.Name, Permission: domain.PermissionDefault}
 	e.confine(run.ID, true)
 	plan, err := e.sched.BuildEnvironmentPlan(t.Context(), run, e.ws, e.member, p, EnvironmentPurposeRun)
 	if err != nil {

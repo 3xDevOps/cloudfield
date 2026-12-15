@@ -1034,10 +1034,14 @@ session holds no GitHub login. Its home holds only:
   is kept;
 - a read-only copy of its agent's install: the agent's directories under
   `~/.local`, its npm package and its ACP adapter's under
-  `~/.local/lib/node_modules`, and their launchers in `~/.local/bin`;
+  `~/.local/lib/node_modules`, and their launchers in `~/.local/bin`,
+  from your home, or on a shared account whose owner has the agent
+  installed and you do not, from theirs;
 - its own copy of its agent's account settings, holding only what the
   agent needs to start signed in: for Claude Code,
-  `~/.claude/.claude.json` with its setup marked done;
+  `~/.claude/.claude.json` with its setup marked done, and for Gemini CLI,
+  `~/.gemini/settings.json` holding only `security.auth.selectedType`
+  from yours;
 - `~/.gitconfig`, holding your git name and email and, once
   `cloudfield github connect` made you a signing key, the settings that
   sign commits with it;
@@ -1052,7 +1056,8 @@ session holds no GitHub login. Its home holds only:
   scanner finds something in it or its path, or its frontmatter declares
   `hooks`, `mcpServers`, `permissionMode`, `allowed-tools` or
   `initialPrompt`; the session's timeline names each file left out and
-  why.
+  why. Codex's `developer_instructions` in `~/.codex/config.toml` pass
+  the same limits and scanner, or are left out the same way.
 
 Nothing else of your home is in it. What the session writes in its home
 stays in the session, not in your home. A carried session has none of
@@ -1086,8 +1091,10 @@ session, with your GitHub login, and gives the reason:
 | `no_proxy` | The server has no egress proxy. |
 | `lfs` | A repository uses Git LFS. |
 | `default_branch` | It works on the default branch. |
-| `account_dir_login` | Its agent's login is a directory, as omp's is. |
-| `agent_forge_login` | Its agent signs in with a GitHub token, as the Copilot CLI does. |
+| `account_dir_login` | Its agent's login is a directory, as omp's is or a Codex login added to an account is. |
+| `agent_forge_login` | Its agent's login holds a GitHub, GitLab or Bitbucket token, as the Copilot CLI's does. |
+| `agent_not_shipped` | Its agent is not one Cloudfield ships, or names other login files. |
+| `login_settings` | Its agent signs in through its settings file, as Claude Code does with an Anthropic Console sign-in or API key. |
 | `home_links` | A login file of its agent is a link (below). |
 | `install_link` | Its agent's install cannot be linked into its home (below). |
 | `checkout_credential` | A checkout holds its own credential (below). |
@@ -1096,8 +1103,14 @@ session, with your GitHub login, and gives the reason:
 | `ci_unknown` | GitHub did not say whether Actions can write. |
 
 It gives `home_links` when one of its agent's login files in your home is
-a symlink, lies under a symlink, or is not a regular file. A refusal names
-that file on a line of its own, `File: ~/<path>`.
+a symlink, lies under a symlink, has a second name, or is neither a
+regular file nor a directory. A refusal for `home_links`,
+`account_dir_login`, `agent_forge_login` or `login_settings` names the
+file on a line of its own, `File: ~/<path>`, when there is one. A login
+file that cannot be read, or is larger than 1 MiB, gives `home_links`,
+and a settings file it reads that cannot be read or parsed gives
+`login_settings`; the refusal shows the error on a line of its own,
+`Detail: <error>`.
 
 It gives `install_link` when your home and the server's `scratch`
 directory are on different filesystems, or a symlink stands at or on the

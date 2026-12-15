@@ -1,15 +1,20 @@
 package scheduler
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
@@ -18,17 +23,20 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
-// A carried sandbox's home is an overlay over an empty directory: it holds
-// the agent's login files, written through, the agent's install, read-only,
-// its own copy of the agent's account settings and a git configuration
-// holding the member's identity and signing settings. Nothing else of the
-// member home is in it.
+// A carried sandbox's home is an overlay over a directory holding no file:
+// it holds the agent's login files, written through, the agent's install,
+// read-only, its own copy of the agent's account settings and a git
+// configuration holding the member's identity and signing settings.
+// Nothing else of the member home is in it.
 const (
-	carriedEmptyDirName   = "home-empty"
-	carriedInstallPrefix  = "install-"
-	carriedGitConfigName  = "gitconfig"
-	carriedAccountDirName = "carried-account"
-	carriedBin            = ".local/bin"
+	carriedEmptyDirName    = "home-empty"
+	carriedUpperName       = "home-carried"
+	carriedInstallPrefix   = "install-"
+	carriedGitConfigName   = "gitconfig"
+	carriedAccountDirName  = "carried-account"
+	carriedSettingsDirName = "carried-settings"
+	maxSettingsBytes       = 1 << 20
+	carriedBin             = ".local/bin"
 )
 
 // carriedInstall lists the home-relative paths of profile's install a
@@ -54,21 +62,66 @@ func carriedInstall(profile harness.Profile) []string {
 	return slices.Compact(rels)
 }
 
-// carriedEmptyDir is the empty directory a carried home's overlay has for
-// its lower layer.
+// carriedInstallHome is the home a carried start of run links profile's
+// install from: the one admission finds the agent in, the launcher's or
+// the account owner's, else the launcher's.
+func (s *Scheduler) carriedInstallHome(run *domain.Run, profile harness.Profile) (string, error) {
+	if s.cfg.Homes == nil {
+		return "", nil
+	}
+	installation := runLauncher(run)
+	if len(profile.TUIArgs) > 0 {
+		found, err := s.cfg.Homes.Installation(installation, run.AccountMember(), profile.TUIArgs[0], profile.InstallPaths)
+		if err != nil {
+			return "", fmt.Errorf("scheduler: find %s: %w", profile.TUIArgs[0], err)
+		}
+		installation = cmp.Or(found, installation)
+	}
+	home, err := s.cfg.Homes.Path(installation)
+	if err != nil {
+		return "", fmt.Errorf("scheduler: %w", err)
+	}
+	return home, nil
+}
+
+// carriedEmptyDir is the directory a carried home's overlay has for its
+// lower layer, emptied at each start; fillCarriedLower adds directories.
 func (s *Scheduler) carriedEmptyDir(run domain.RunID) (string, error) {
 	dir := filepath.Join(s.scratchRoot(), string(run), carriedEmptyDirName)
+	if err := os.RemoveAll(dir); err != nil {
+		return "", fmt.Errorf("scheduler: clear the carried home's lower layer: %w", err)
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("scheduler: create the carried home's lower layer: %w", err)
 	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return "", fmt.Errorf("scheduler: read the carried home's lower layer: %w", err)
-	}
-	if len(entries) > 0 {
-		return "", fmt.Errorf("scheduler: the carried home's lower layer %s is not empty", dir)
-	}
 	return dir, nil
+}
+
+// fillCarriedLower creates in the carried home's lower layer at lower each
+// directory on the way to a mount under the sandbox home, and each
+// writable directory a mount covers, so the runtime creates none of them
+// as root and the ownership pass gives them to the session's user. It
+// writes no file.
+func fillCarriedLower(lower, home string, mounts []runtime.Mount) error {
+	for _, m := range mounts {
+		rel, ok := strings.CutPrefix(m.ContainerPath, home+"/")
+		if !ok {
+			continue
+		}
+		dir := path.Dir(rel)
+		if !m.ReadOnly {
+			if info, err := os.Stat(filepath.Join(m.HostPath, m.Subpath)); err == nil && info.IsDir() {
+				dir = rel
+			}
+		}
+		if dir == "." {
+			continue
+		}
+		if err := os.MkdirAll(filepath.Join(lower, filepath.FromSlash(dir)), 0o755); err != nil {
+			return fmt.Errorf("scheduler: create ~/%s in the carried home: %w", dir, err)
+		}
+	}
+	return nil
 }
 
 // linkCarriedInstall links profile's install, from the member home at
@@ -126,7 +179,8 @@ func installMountRels(dir string, profile harness.Profile) ([]string, error) {
 
 // carriedInstallMounts mounts, read-only, the install linkCarriedInstall
 // linked last for run, and removes the ones it linked before. A run with
-// none links one from the member home at homePath.
+// none links one from the home at homePath, or has none when homePath is
+// "".
 func (s *Scheduler) carriedInstallMounts(run domain.RunID, homePath, home string, profile harness.Profile) ([]runtime.Mount, error) {
 	runDir := filepath.Join(s.scratchRoot(), string(run))
 	entries, err := os.ReadDir(runDir)
@@ -140,6 +194,9 @@ func (s *Scheduler) carriedInstallMounts(run domain.RunID, homePath, home string
 				linked = append(linked, at)
 			}
 		}
+	}
+	if len(linked) == 0 && homePath == "" {
+		return nil, nil
 	}
 	if len(linked) == 0 {
 		at := time.Now().UnixNano()
@@ -161,7 +218,7 @@ func (s *Scheduler) carriedInstallMounts(run domain.RunID, homePath, home string
 	}
 	mounts := make([]runtime.Mount, 0, len(rels))
 	for _, rel := range rels {
-		mounts = append(mounts, runtime.Mount{HostPath: dir, Subpath: rel, ContainerPath: path.Join(home, rel), ReadOnly: true})
+		mounts = append(mounts, runtime.Mount{HostPath: filepath.Join(dir, filepath.FromSlash(rel)), ContainerPath: path.Join(home, rel), ReadOnly: true})
 	}
 	return mounts, nil
 }
@@ -170,8 +227,12 @@ func (s *Scheduler) carriedInstallMounts(run domain.RunID, homePath, home string
 // agent's login files: the install linkCarriedInstall linked, the git
 // configuration, and the session's own copy of the agent's account settings,
 // which env then points the agent at.
-func (s *Scheduler) carriedHomeMounts(run *domain.Run, member *domain.Member, profile harness.Profile, homePath, home string, env map[string]string) ([]runtime.Mount, error) {
-	mounts, err := s.carriedInstallMounts(run.ID, homePath, home, profile)
+func (s *Scheduler) carriedHomeMounts(run *domain.Run, member *domain.Member, profile harness.Profile, home string, env map[string]string) ([]runtime.Mount, error) {
+	installHome, err := s.carriedInstallHome(run, profile)
+	if err != nil {
+		return nil, err
+	}
+	mounts, err := s.carriedInstallMounts(run.ID, installHome, home, profile)
 	if err != nil {
 		return nil, err
 	}
@@ -180,6 +241,11 @@ func (s *Scheduler) carriedHomeMounts(run *domain.Run, member *domain.Member, pr
 		return nil, err
 	}
 	mounts = append(mounts, git)
+	settings, err := s.carriedSettingsMount(run, profile, home)
+	if err != nil {
+		return nil, err
+	}
+	mounts = append(mounts, settings...)
 	if ac := profile.AccountConfig; ac != nil {
 		data, err := json.Marshal(profile.BorrowedState[ac.File])
 		if err != nil {
@@ -197,6 +263,114 @@ func (s *Scheduler) carriedHomeMounts(run *domain.Run, member *domain.Member, pr
 		env[ac.Env] = path.Join(home, ac.Dir)
 	}
 	return mounts, nil
+}
+
+// carriedSetting is the one key of an agent's settings file a carried
+// home holds a copy of, from the account's own file. Gemini CLI reads the
+// kind of sign-in from it (docs/harnesses.md).
+var carriedSetting = map[string]carriedSettingKey{
+	"gemini": {".gemini/settings.json", []string{"security", "auth", "selectedType"}},
+}
+
+type carriedSettingKey struct {
+	file string
+	key  []string
+}
+
+// settingName is a value carriedSetting copies: a name, not text.
+var settingName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
+
+// carriedSettingValue is the value setting's key has in the settings file
+// of the home at homePath, or "" when the file or key is absent. A file
+// that cannot be read or parsed, or a value that is not a name, is an
+// error.
+func carriedSettingValue(homePath string, setting carriedSettingKey) (string, error) {
+	root, err := os.OpenRoot(homePath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("open the home: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	f, err := root.OpenFile(setting.file, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read ~/%s: %w", setting.file, err)
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxSettingsBytes+1))
+	if err != nil || len(data) > maxSettingsBytes {
+		return "", fmt.Errorf("read ~/%s: %w", setting.file, cmp.Or(err, errors.New("larger than 1 MiB")))
+	}
+	var doc any
+	if err = json.Unmarshal(data, &doc); err != nil {
+		return "", fmt.Errorf("read ~/%s: %w", setting.file, err)
+	}
+	for _, k := range setting.key {
+		obj, isObj := doc.(map[string]any)
+		if !isObj {
+			return "", nil
+		}
+		var ok bool
+		if doc, ok = obj[k]; !ok {
+			return "", nil
+		}
+	}
+	value, isString := doc.(string)
+	if !isString || !settingName.MatchString(value) {
+		return "", fmt.Errorf("~/%s sets %s to a value that is not a name", setting.file, strings.Join(setting.key, "."))
+	}
+	return value, nil
+}
+
+// carriedSettingsMount writes, for profile's agent, a settings file holding
+// only carriedSetting's key as the account's file sets it, and mounts it
+// at the file's path; none when the account's file or key is absent.
+func (s *Scheduler) carriedSettingsMount(run *domain.Run, profile harness.Profile, home string) ([]runtime.Mount, error) {
+	setting, ok := carriedSetting[profile.Name]
+	if !ok || s.cfg.Homes == nil {
+		return nil, nil
+	}
+	accountHome, err := s.cfg.Homes.Path(run.AccountMember())
+	if err != nil {
+		return nil, fmt.Errorf("scheduler: %w", err)
+	}
+	value, err := carriedSettingValue(accountHome, setting)
+	if err != nil || value == "" {
+		return nil, err
+	}
+	var copied any = value
+	for i := len(setting.key) - 1; i >= 0; i-- {
+		copied = map[string]any{setting.key[i]: copied}
+	}
+	out, err := json.Marshal(copied)
+	if err != nil {
+		return nil, fmt.Errorf("scheduler: write the carried session's ~/%s: %w", setting.file, err)
+	}
+	dir := filepath.Join(s.scratchRoot(), string(run.ID), carriedSettingsDirName)
+	if err = os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("scheduler: create the carried session's settings directory: %w", err)
+	}
+	name := path.Base(setting.file)
+	if err = writeFileIn(dir, name, out); err != nil {
+		return nil, fmt.Errorf("scheduler: write the carried session's ~/%s: %w", setting.file, err)
+	}
+	return []runtime.Mount{{HostPath: filepath.Join(dir, name), ContainerPath: path.Join(home, setting.file)}}, nil
+}
+
+// withoutAccountConfig drops from an added login's mounts its copy of the
+// agent's account settings, of which a carried home holds its own.
+func withoutAccountConfig(mounts []runtime.Mount, profile harness.Profile, home string) []runtime.Mount {
+	ac := profile.AccountConfig
+	if ac == nil {
+		return mounts
+	}
+	return slices.DeleteFunc(mounts, func(m runtime.Mount) bool {
+		return m.ContainerPath == path.Join(home, ac.Dir, path.Base(ac.File)) || m.ContainerPath == path.Join(home, ac.Legacy)
+	})
 }
 
 // carriedGitConfig writes run's git configuration, the member's identity

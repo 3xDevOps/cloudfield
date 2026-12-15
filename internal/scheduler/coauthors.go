@@ -144,6 +144,11 @@ func (s *Scheduler) launchInstructions(ctx context.Context, run *domain.Run, pro
 	if kept == "" {
 		return text, nil
 	}
+	if why := carriedTextReason(kept); why != "" && s.sandboxConfined(run.ID) {
+		s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote,
+			instructionsNote([]string{"developer_instructions in ~/" + profile.InstructionsConfig + " (" + why + ")"}))
+		return text, nil
+	}
 	return kept + "\n\n" + text, nil
 }
 

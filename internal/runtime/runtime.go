@@ -243,6 +243,10 @@ type Mount struct {
 	// Port, for a directory holding one socket, is where programs in a
 	// session VM also reach that socket: 127.0.0.1:Port. Docker ignores it.
 	Port uint16 `json:",omitempty"`
+	// NoSymlinks refuses Subpath when any part of it is a symlink, at every
+	// lookup a session VM makes. Docker resolves Subpath once, at container
+	// start, and ignores it.
+	NoSymlinks bool `json:",omitempty"`
 }
 
 // MountKind names what a mount holds.
