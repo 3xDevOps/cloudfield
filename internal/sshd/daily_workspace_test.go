@@ -159,6 +159,41 @@ func TestWorkspaceCardNeverSetsASignInVariable(t *testing.T) {
 	setEnvironment(t, e, remove)
 }
 
+// TestDailyWorkspaceLeavesProviderIdentityAndRoutingToPeople: a variable
+// that chooses a provider's credentials, profile, project, region,
+// endpoint or proxy is set, removed, added and imported only by a person.
+func TestDailyWorkspaceLeavesProviderIdentityAndRoutingToPeople(t *testing.T) {
+	t.Parallel()
+	e := workspaceCardEnv(t)
+	ws := string(e.ws.ID)
+	want := func(name string) string {
+		return name + ": only you change which sign-in your sessions use and bill, in the workspace's environment settings."
+	}
+	for _, name := range []string{"AWS_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_REGION", "AWS_BEARER_TOKEN_BEDROCK", "ANTHROPIC_BEDROCK_BASE_URL",
+		"ANTHROPIC_VERTEX_PROJECT_ID", "ANTHROPIC_VERTEX_BASE_URL", "CLOUD_ML_REGION", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT",
+		"CLOUDSDK_CORE_PROJECT", "CLAUDE_CODE_SKIP_BEDROCK_AUTH", "NEW_AGENT_BASE_URL", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "no_proxy"} {
+		set := protocol.WorkspaceEnvironmentSetParams{WorkspaceID: ws, Set: []protocol.WorkspaceVariable{{Name: name, Value: "x"}}}
+		_, perr := adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceEnvironmentSet, set)
+		refusedWith(t, "card setting "+name, perr, want(name))
+		refusedWith(t, "the Assistant setting "+name, runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceEnvironmentSet, set, anyCard), want(name))
+		setEnvironment(t, e, set)
+		unset := protocol.WorkspaceEnvironmentSetParams{WorkspaceID: ws, Unset: []string{name}}
+		_, perr = adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceEnvironmentSet, unset)
+		refusedWith(t, "card removing "+name, perr, want(name))
+		setEnvironment(t, e, unset)
+		env := protocol.WorkspaceEnvironment{Variables: map[string]string{name: "x"}}
+		_, perr = adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceAdd, protocol.WorkspaceAddParams{Name: "web", Environment: env})
+		refusedWith(t, "add card "+name, perr, want(name))
+		imp := protocol.WorkspaceImportParams{Name: "web", SourceURL: "https://example.com/acme/web.git", BaseBranch: "main", Auth: string(domain.MirrorAuthPublic), Environment: env}
+		_, perr = adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceImport, imp)
+		refusedWith(t, "import card "+name, perr, want(name))
+	}
+	plain := protocol.WorkspaceEnvironmentSetParams{WorkspaceID: ws, Set: []protocol.WorkspaceVariable{{Name: "MODE", Value: "dev"}}}
+	if _, perr := adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceEnvironmentSet, plain); perr != nil {
+		t.Fatalf("a plain variable was refused: %v", perr)
+	}
+}
+
 func TestSecretValueRefusedFromAssistant(t *testing.T) {
 	t.Parallel()
 	e := workspaceCardEnv(t)

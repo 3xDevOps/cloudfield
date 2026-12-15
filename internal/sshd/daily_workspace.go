@@ -297,9 +297,8 @@ func environmentFromAssistant(p protocol.WorkspaceEnvironmentSetParams, secrets 
 // signInFromAssistant refuses a variable that chooses or makes the sign-in
 // of a session.
 func signInFromAssistant(names []string) *protocol.Error {
-	signIn := scheduler.SignInVariables()
 	for _, name := range names {
-		if slices.ContainsFunc(signIn, func(v string) bool { return strings.EqualFold(v, name) }) {
+		if scheduler.SignInVariable(name) {
 			return denied(fmt.Sprintf(signInRefused, name))
 		}
 	}

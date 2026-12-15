@@ -3,6 +3,7 @@ package scheduler
 import (
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
@@ -37,4 +38,25 @@ func SignInVariables() []string {
 	}
 	slices.Sort(keys)
 	return slices.Compact(keys)
+}
+
+// providerPrefixes, providerParts and providerSuffixes name, by pattern,
+// the variables that choose a provider's credentials, profile, project,
+// region, endpoint or proxy for any agent: AWS and Google Cloud, Bedrock,
+// Vertex and Foundry, every base URL, API key and proxy.
+var (
+	providerPrefixes = []string{"AWS_", "GOOGLE_", "GCLOUD_", "GCP_", "CLOUDSDK_", "CLOUD_ML_", "CLAUDE_CODE_USE_"}
+	providerParts    = []string{"BEDROCK", "VERTEX", "FOUNDRY"}
+	providerSuffixes = []string{"_BASE_URL", "_API_KEY", "_PROXY"}
+)
+
+// SignInVariable reports whether name, in any case, is in SignInVariables
+// or chooses a provider's identity or route by providerPrefixes,
+// providerParts or providerSuffixes.
+func SignInVariable(name string) bool {
+	upper := strings.ToUpper(name)
+	return slices.Contains(SignInVariables(), upper) ||
+		slices.ContainsFunc(providerPrefixes, func(p string) bool { return strings.HasPrefix(upper, p) }) ||
+		slices.ContainsFunc(providerParts, func(p string) bool { return strings.Contains(upper, p) }) ||
+		slices.ContainsFunc(providerSuffixes, func(p string) bool { return strings.HasSuffix(upper, p) })
 }

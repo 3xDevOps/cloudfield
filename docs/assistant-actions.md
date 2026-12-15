@@ -141,9 +141,13 @@ The Assistant does not change these; it refuses each before any card:
   text shaped like a secret, so the Assistant cannot make this change. Make
   it yourself."
 - A variable that chooses or makes the sign-in a session uses and bills,
-  set, changed or removed, also in a workspace it adds: the Bedrock, Vertex
-  and other `CLAUDE_CODE_USE_` switches, each agent's API key, auth token
-  and base URL variables, and the variables that move where an agent finds
+  set, changed or removed, also in a workspace it adds or imports: the
+  Bedrock, Vertex and other `CLAUDE_CODE_USE_` switches, each agent's API
+  key and auth token, any name ending in `_BASE_URL`, `_API_KEY` or
+  `_PROXY` (in any case, so `HTTPS_PROXY` and `no_proxy` too), any name
+  holding `BEDROCK`, `VERTEX` or `FOUNDRY`, any name starting with `AWS_`,
+  `GOOGLE_`, `GCLOUD_`, `GCP_`, `CLOUDSDK_` or `CLOUD_ML_` (such as
+  `AWS_PROFILE` and `GOOGLE_APPLICATION_CREDENTIALS`), and the variables that move where an agent finds
   its config, login or profile, such as `HOME`, the `XDG_` directories,
   `CLAUDE_CONFIG_DIR`, `ANTHROPIC_CONFIG_DIR`, `ANTHROPIC_PROFILE`,
   `CODEX_HOME`, `COPILOT_HOME`, `GEMINI_CLI_HOME`, `OPENCODE_CONFIG_DIR` and
