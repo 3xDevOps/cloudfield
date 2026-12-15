@@ -69,12 +69,15 @@ func (d *DB) RecordCarryRepoScan(ctx context.Context, repository, baseCommit str
 	return nil
 }
 
-// RecordCarryRepoRead keeps the default GitHub reported to by's login, or
-// "unknown" with readErr's text.
+// RecordCarryRepoRead keeps the default GitHub reported to by's login. A
+// failed read, readErr not empty, keeps the default and reader an earlier
+// read stored and records only its time and readErr.
 func (d *DB) RecordCarryRepoRead(ctx context.Context, repository, workflowDefault string, by domain.MemberID, at time.Time, readErr string) error {
 	_, err := d.db.ExecContext(ctx, `INSERT INTO carry_repo_ci (repository, workflow_default, explicit_write, unparsed, base_commit, read_by, read_at, error)
 		VALUES (?, ?, 0, 0, '', ?, ?, ?)
-		ON CONFLICT (repository) DO UPDATE SET workflow_default = excluded.workflow_default, read_by = excluded.read_by,
+		ON CONFLICT (repository) DO UPDATE SET
+			workflow_default = CASE WHEN excluded.error = '' THEN excluded.workflow_default ELSE carry_repo_ci.workflow_default END,
+			read_by = CASE WHEN excluded.error = '' THEN excluded.read_by ELSE carry_repo_ci.read_by END,
 			read_at = excluded.read_at, error = excluded.error`,
 		repository, workflowDefault, by, at.UnixMilli(), readErr)
 	if err != nil {

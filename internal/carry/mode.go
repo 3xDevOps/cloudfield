@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
@@ -36,6 +37,9 @@ type Service struct {
 	sessions Sessions
 	merger   Merger
 	now      func() time.Time
+	// liftMu orders a lift, its undo and a merge made while lifted, so no
+	// merge runs after an undo returned.
+	liftMu sync.Mutex
 }
 
 // NewService returns a Service reading marks from marks. A nil sink records

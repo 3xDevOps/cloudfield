@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/forgewrite"
 	githubservice "github.com/3xDevOps/cloudfield/internal/github"
@@ -35,6 +37,19 @@ type CarryRuns interface {
 	// return its id.
 	RequestMerge(ctx context.Context, run domain.Run, ws domain.WorkspaceID, m carry.Request) (string, error)
 	RequestLogin(ctx context.Context, run domain.Run, cause error) (string, error)
+	// Owner is the member who owns the run's session tree and answers its
+	// requests.
+	Owner(ctx context.Context, run domain.RunID) (domain.MemberID, error)
+	// WhileLifted runs fn under the lock a lift and its undo take, only
+	// while the run is confined and its tree lifted, and reports whether fn
+	// ran.
+	WhileLifted(ctx context.Context, run domain.RunID, fn func(context.Context) error) (bool, error)
+	// WithdrawMerges withdraws the run's waiting merge requests for pull
+	// request number in repository, all but keep, because of result
+	// (carry.MergesMerged or carry.MergesReplaced).
+	WithdrawMerges(ctx context.Context, run domain.RunID, repository string, number int, keep, result string) error
+	// Waiting is the run's requests that wait for an answer.
+	Waiting(ctx context.Context, run domain.RunID) ([]carry.Request, error)
 }
 
 // ForgeWriter is forgewrite.Service as the server calls it.
@@ -70,7 +85,7 @@ func (s *Server) SessionPR(ctx context.Context, run domain.Run, method string, r
 		if err != nil {
 			return nil, carryMethodError(method, err)
 		}
-		pr, err := s.carryCreate(ctx, method, run, repo, target, p.Title, p.Body, p.Draft)
+		pr, err := s.carryCreate(ctx, method, run, repo, target, p.Head, p.Title, p.Body, p.Draft)
 		if err != nil {
 			return nil, s.carryForgeError(ctx, method, run, err)
 		}
@@ -86,7 +101,7 @@ func (s *Server) SessionPR(ctx context.Context, run domain.Run, method string, r
 		}
 		pr, _, snap, err := s.carrySnapshot(ctx, method, run, repo)
 		if err != nil {
-			return nil, carryMethodError(method, err)
+			return nil, s.carryForgeError(ctx, method, run, err)
 		}
 		result := protocol.CarryPRResult{Repo: p.Repo, Repository: pr.Repository, Number: pr.Number, URL: cmp.Or(snap.URL, pr.URL), State: snap.State, HeadOID: snap.HeadSHA}
 		if p.Checks {
@@ -98,6 +113,9 @@ func (s *Server) SessionPR(ctx context.Context, run domain.Run, method string, r
 		if perr := decodeRunRepo(raw, &p); perr != nil {
 			return nil, perr
 		}
+		if err := carryMergeMethod(method, p.Method); err != nil {
+			return nil, err
+		}
 		repo, err := repoView(&run, p.Repo)
 		if err != nil {
 			return nil, err
@@ -107,38 +125,53 @@ func (s *Server) SessionPR(ctx context.Context, run domain.Run, method string, r
 			return nil, err
 		}
 		result := protocol.CarryPRResult{Repo: p.Repo, Repository: pr.Repository, Number: pr.Number, URL: pr.URL, State: pr.State}
-		lifted, err := s.cfg.Services.Carry.Lifted(ctx, run.ID)
+		shown, _, err := s.carryShown(ctx, run, repo, pr, p.Method)
 		if err != nil {
-			return nil, carryMethodError(method, err)
+			return nil, s.carryForgeError(ctx, method, run, err)
 		}
-		shown, err := s.carryShown(ctx, run, repo, pr, p.Method)
+		var merged forgewrite.PR
+		ran, err := s.cfg.Services.Carry.WhileLifted(ctx, run.ID, func(ctx context.Context) error {
+			var mergeErr error
+			merged, mergeErr = s.carryMerge(ctx, run, repo, shown)
+			return mergeErr
+		})
 		if err != nil {
-			return nil, carryMethodError(method, err)
+			return nil, s.carryForgeError(ctx, method, run, err)
 		}
-		if !lifted {
-			result.Requested, err = s.cfg.Services.Carry.RequestMerge(ctx, run, repo.WorkspaceID, shown)
+		if !ran {
+			result.Requested, err = s.carryAskMerge(ctx, run, repo, shown)
 			if err != nil {
 				return nil, carryMethodError(method, err)
 			}
 			return result, nil
 		}
-		merged, err := s.carryMerge(ctx, protocol.MethodCarryPRMerge, run, repo, shown)
-		if err != nil {
-			return nil, s.carryForgeError(ctx, method, run, err)
-		}
+		s.carryMerged(ctx, run, pr, "")
 		result.State, result.HeadOID = merged.State, merged.HeadOID
 		return result, nil
 	}
 	return nil, &protocol.Error{Code: protocol.CodeMethodNotFound, Message: "method not found: " + method}
 }
 
-// MergeCarriedPR merges, on the server, the pull request merge request r
-// names, for the person who allowed it, and returns the line the session is
-// told. It merges only while the repository, number, head, base, login and
-// method r stored still hold; otherwise its error matches
-// forgewrite.ErrShownChanged.
+// MergeCarriedPR merges, on the server, the pull request of the allowed
+// merge request r, which the owner of the session tree allowed, and returns
+// the line the session is told. It merges only while the repository,
+// number, head, base and login r stored still hold; when they changed, it
+// asks again and its error matches forgewrite.ErrShownChanged.
 func (s *Server) MergeCarriedPR(ctx context.Context, r carry.Request) (string, error) {
-	if err := carryPersonOnly(ctx, protocol.MethodCarryPRMerge); err != nil {
+	const method = protocol.MethodCarryPRMerge
+	if err := carryNotConnector(ctx, method); err != nil {
+		return "", err
+	}
+	if s.cfg.Services.Carry == nil || s.cfg.Services.ForgeWrite == nil {
+		return "", errors.New("this server does not merge for carried sessions")
+	}
+	if r.Kind != carry.RequestMerge || r.State != carry.RequestAllowed {
+		return "", fmt.Errorf("request %s is %s, not an allowed merge", r.ID, r.State)
+	}
+	if err := s.carryOwnerOnly(ctx, method, r.RunID, r.DecidedBy); err != nil {
+		return "", err
+	}
+	if err := carryMergeMethod(method, r.MergeMethod); err != nil {
 		return "", err
 	}
 	run, err := s.cfg.Store.GetRun(ctx, r.RunID)
@@ -153,46 +186,87 @@ func (s *Server) MergeCarriedPR(ctx context.Context, r carry.Request) (string, e
 	if err != nil {
 		return "", err
 	}
-	pr, err := s.carryRecorded(ctx, protocol.MethodCarryPRMerge, *run, repo, r.Repository, r.PRNumber)
+	repository, err := s.carryRepository(ctx, repo)
 	if err != nil {
 		return "", err
 	}
-	now, err := s.carryShown(ctx, *run, repo, pr, r.MergeMethod)
+	if repository != r.Repository {
+		return "", fmt.Errorf("%w: the workspace's GitHub repository is now %s, not %s", reason.ErrTargetGone, repository, r.Repository)
+	}
+	pr, err := s.carryRecorded(ctx, method, *run, repo, r.Repository, r.PRNumber)
 	if err != nil {
 		return "", err
+	}
+	now, merged, err := s.carryShown(ctx, *run, repo, pr, r.MergeMethod)
+	if err != nil {
+		return "", s.carryForgeError(ctx, method, *run, err)
+	}
+	if merged {
+		s.carryMerged(ctx, *run, pr, r.ID)
+		return "", fmt.Errorf("%w: #%d", reason.ErrAlreadyMerged, r.PRNumber)
 	}
 	if now.Repository != r.Repository || now.PRNumber != r.PRNumber || now.Head != r.Head || now.Base != r.Base || !strings.EqualFold(now.Login, r.Login) {
-		return "", s.carryShownAgain(ctx, *run, repo, now, fmt.Errorf("%w: #%d is now %s into %s by %s", forgewrite.ErrShownChanged, now.PRNumber, now.Head, now.Base, now.Login))
+		return "", s.carryShownAgain(ctx, *run, repo, now, fmt.Sprintf("#%d is now %s into %s by %s", now.PRNumber, now.Head, now.Base, now.Login))
 	}
-	merged, err := s.carryMerge(ctx, protocol.MethodCarryPRMerge, *run, repo, r)
+	done, err := s.carryMerge(ctx, *run, repo, r)
 	if errors.Is(err, forgewrite.ErrShownChanged) {
-		if now, err2 := s.carryShown(ctx, *run, repo, pr, r.MergeMethod); err2 == nil {
-			return "", s.carryShownAgain(ctx, *run, repo, now, err)
+		now, _, readErr := s.carryShown(ctx, *run, repo, pr, r.MergeMethod)
+		if readErr != nil {
+			return "", fmt.Errorf("%s; reading #%d again failed: %v", err.Error(), r.PRNumber, readErr)
 		}
+		return "", s.carryShownAgain(ctx, *run, repo, now, err.Error())
 	}
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("merged #%d into %s", merged.Number, merged.BaseBranch), nil
+	s.carryMerged(ctx, *run, pr, r.ID)
+	return fmt.Sprintf("merged #%d into %s", done.Number, done.BaseBranch), nil
+}
+
+// carryAskMerge raises a merge request for shown, or returns the one that
+// already waits showing the same six fields.
+func (s *Server) carryAskMerge(ctx context.Context, run, repo domain.Run, shown carry.Request) (string, error) {
+	waiting, err := s.cfg.Services.Carry.Waiting(ctx, run.ID)
+	if err != nil {
+		return "", err
+	}
+	for _, r := range waiting {
+		if r.Kind == carry.RequestMerge && r.Repository == shown.Repository && r.PRNumber == shown.PRNumber &&
+			r.Head == shown.Head && r.Base == shown.Base && r.Login == shown.Login && r.MergeMethod == shown.MergeMethod {
+			return r.ID, nil
+		}
+	}
+	return s.carryRaiseMerge(ctx, run, repo, shown)
+}
+
+// carryRaiseMerge raises a merge request for shown and withdraws every other
+// waiting merge request for the same pull request, so one waits per pull
+// request.
+func (s *Server) carryRaiseMerge(ctx context.Context, run, repo domain.Run, shown carry.Request) (string, error) {
+	id, err := s.cfg.Services.Carry.RequestMerge(ctx, run, repo.WorkspaceID, shown)
+	if err != nil {
+		return "", err
+	}
+	if err := s.cfg.Services.Carry.WithdrawMerges(ctx, run.ID, shown.Repository, shown.PRNumber, id, carry.MergesReplaced); err != nil {
+		slog.Warn("sshd: withdraw the older merge requests of a pull request", "run", run.ID, "pull_request", shown.PRNumber, "error", err)
+	}
+	return id, nil
 }
 
 // carryShownAgain raises a merge request for what the pull request shows
-// now, in place of the one whose tap found changed, and returns changed
-// with the new request named.
-func (s *Server) carryShownAgain(ctx context.Context, run, repo domain.Run, now carry.Request, changed error) error {
-	if s.cfg.Services.Carry == nil {
-		return changed
-	}
-	id, err := s.cfg.Services.Carry.RequestMerge(ctx, run, repo.WorkspaceID, now)
+// now, in place of the one whose tap found it changed. Only once the new
+// request is raised does the error match forgewrite.ErrShownChanged, which
+// withdraws the old one; otherwise it is a plain error.
+func (s *Server) carryShownAgain(ctx context.Context, run, repo domain.Run, now carry.Request, changed string) error {
+	id, err := s.carryRaiseMerge(ctx, run, repo, now)
 	if err != nil {
-		return fmt.Errorf("%w; asking again failed: %w", changed, err)
+		return fmt.Errorf("%s; asking again failed: %v", changed, err)
 	}
-	return fmt.Errorf("%w; request %s asks again", changed, id)
+	return fmt.Errorf("%w: %s; request %s asks again", forgewrite.ErrShownChanged, changed, id)
 }
 
-// carryPersonOnly refuses a merge on a carried run's behalf to a connector
-// and to the Assistant.
-func carryPersonOnly(ctx context.Context, method string) error {
+// carryNotConnector refuses a connector and the Assistant.
+func carryNotConnector(ctx context.Context, method string) error {
 	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
 	if fromAssistant(ctx) || id.connector != "" {
 		return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": a person merges a carried session's pull request in Cloudfield, not a connector or the Assistant"}
@@ -200,8 +274,68 @@ func carryPersonOnly(ctx context.Context, method string) error {
 	return nil
 }
 
+// carryPerson admits only member's own connection: not a connector, not the
+// Assistant and not a call that names no member.
+func carryPerson(ctx context.Context, method string, member domain.MemberID) error {
+	if err := carryNotConnector(ctx, method); err != nil {
+		return err
+	}
+	if id, _ := ctx.Value(connIdentityKey{}).(connIdentity); id.member == "" || id.member != member {
+		return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": a person merges a carried session's pull request from their own signed-in connection"}
+	}
+	return nil
+}
+
+// carryMergeMethod refuses a merge method GitHub does not offer.
+func carryMergeMethod(method, merge string) error {
+	switch merge {
+	case "", "merge", "squash", "rebase":
+		return nil
+	}
+	return &protocol.Error{Code: protocol.CodeInvalidParams, Message: method + ": the merge method must be merge, squash or rebase"}
+}
+
+// carryMerged withdraws the other waiting merge requests of a pull request
+// the server merged.
+func (s *Server) carryMerged(ctx context.Context, run domain.Run, pr *store.RunPullRequest, keep string) {
+	if err := s.cfg.Services.Carry.WithdrawMerges(ctx, run.ID, pr.Repository, pr.Number, keep, carry.MergesMerged); err != nil {
+		slog.Warn("sshd: withdraw the merge requests of a merged pull request", "run", run.ID, "pull_request", pr.Number, "error", err)
+	}
+}
+
+// carryOwnerOnly refuses a merge of a carried run's pull request to any
+// member but the owner of its session tree.
+func (s *Server) carryOwnerOnly(ctx context.Context, method string, run domain.RunID, member domain.MemberID) error {
+	owner, err := s.cfg.Services.Carry.Owner(ctx, run)
+	if err != nil {
+		return err
+	}
+	if member == owner {
+		return nil
+	}
+	name := string(owner)
+	if m, memberErr := s.cfg.Store.GetMember(ctx, owner); memberErr == nil && m.DisplayName != "" {
+		name = m.DisplayName
+	}
+	return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": permission denied: only " + name + ", who owns this carried session, merges its pull request"}
+}
+
+// carryRepository is the GitHub repository of repo's workspace origin.
+func (s *Server) carryRepository(ctx context.Context, repo domain.Run) (string, error) {
+	workspace, err := s.cfg.Store.GetWorkspace(ctx, repo.WorkspaceID)
+	if err != nil {
+		return "", err
+	}
+	repository := strings.ToLower(protocol.GitHubRemoteRepository(workspace.Origin))
+	if repository == "" {
+		return "", errors.New("this repository has no GitHub origin, so a person publishes its branch")
+	}
+	return repository, nil
+}
+
 // carryTarget is the GitHub repository and branches a confined run's forge
-// write acts on, from the workspace origin and the run's own branch.
+// write acts on, from the workspace origin and the run's own branch, with
+// the login of the owner of the session tree.
 func (s *Server) carryTarget(ctx context.Context, run domain.Run, repoID, base string) (domain.Run, forgewrite.Target, error) {
 	repo, err := repoView(&run, repoID)
 	if err != nil {
@@ -211,24 +345,30 @@ func (s *Server) carryTarget(ctx context.Context, run domain.Run, repoID, base s
 	if err != nil {
 		return repo, forgewrite.Target{}, err
 	}
-	repository := strings.ToLower(protocol.GitHubRemoteRepository(workspace.Origin))
-	if repository == "" {
-		return repo, forgewrite.Target{}, errors.New("this repository has no GitHub origin, so a person publishes its branch")
+	repository, err := s.carryRepository(ctx, repo)
+	if err != nil {
+		return repo, forgewrite.Target{}, err
+	}
+	owner, err := s.cfg.Services.Carry.Owner(ctx, run.ID)
+	if err != nil {
+		return repo, forgewrite.Target{}, err
 	}
 	return repo, forgewrite.Target{Repository: repository, HeadBranch: repo.Branch, BaseBranch: cmp.Or(base, repo.BaseBranch, workspace.BaseBranch),
-		Member: run.HomeMember(), Run: run.ID}, nil
+		Member: owner, Run: run.ID}, nil
 }
 
-func (s *Server) carryCreate(ctx context.Context, method string, run, repo domain.Run, t forgewrite.Target, title, body string, draft bool) (forgewrite.PR, error) {
+// carryCreate opens the pull request only when head, the commit the
+// caller has, is the tip last forwarded to GitHub for the run's branch.
+func (s *Server) carryCreate(ctx context.Context, method string, run, repo domain.Run, t forgewrite.Target, head, title, body string, draft bool) (forgewrite.PR, error) {
 	if title == "" || len(title) > 512 || !utf8.ValidString(title) || strings.ContainsFunc(title, unicode.IsControl) ||
 		len(body) > protocol.MaxRunPRBodyBytes || strings.ContainsRune(body, 0) {
 		return forgewrite.PR{}, &protocol.Error{Code: protocol.CodeInvalidParams, Message: method + ": the title must be one line of at most 512 bytes and the body at most 32 KiB"}
 	}
-	head, err := s.cfg.Services.Carry.Forwarded(ctx, run.ID, repo.WorkspaceID, t.HeadBranch)
+	forwarded, err := s.cfg.Services.Carry.Forwarded(ctx, run.ID, repo.WorkspaceID, t.HeadBranch)
 	if err != nil {
 		return forgewrite.PR{}, err
 	}
-	if head == "" {
+	if forwarded == "" || forwarded != head {
 		return forgewrite.PR{}, &protocol.Error{Code: protocol.CodeInvalidState, Message: method + ": push first: git push origin HEAD:" + t.HeadBranch}
 	}
 	pr, err := s.cfg.Services.ForgeWrite.CreatePR(ctx, t, title, body, draft)
@@ -240,24 +380,32 @@ func (s *Server) carryCreate(ctx context.Context, method string, run, repo domai
 }
 
 // carryShown is the merge request for pr as it stands now: its head and base
-// as GitHub reports them to the run's home login, that login, and method.
-func (s *Server) carryShown(ctx context.Context, run, repo domain.Run, pr *store.RunPullRequest, method string) (carry.Request, error) {
-	account, snap, err := s.cfg.Services.GitHub.MemberPullRequestSnapshot(ctx, run.HomeMember(), pr.Repository, pr.Number, func(context.Context) error { return nil })
+// as GitHub reports them to the login of the owner of the session tree, that
+// login, and method; merged reports whether GitHub has merged it already.
+func (s *Server) carryShown(ctx context.Context, run, repo domain.Run, pr *store.RunPullRequest, method string) (shown carry.Request, merged bool, err error) {
+	owner, err := s.cfg.Services.Carry.Owner(ctx, run.ID)
+	if err != nil {
+		return carry.Request{}, false, err
+	}
+	account, snap, err := s.cfg.Services.GitHub.MemberPullRequestSnapshot(ctx, owner, pr.Repository, pr.Number, func(context.Context) error { return nil })
 	var reviewsErr *githubservice.ReviewsError
 	if err != nil && !errors.As(err, &reviewsErr) {
-		return carry.Request{}, err
+		return carry.Request{}, false, err
 	}
 	return carry.Request{RunID: run.ID, WorkspaceID: repo.WorkspaceID, Kind: carry.RequestMerge, Repository: pr.Repository, PRNumber: pr.Number,
-		Head: snap.HeadSHA, Base: snap.BaseRef, Login: account.Login, MergeMethod: cmp.Or(method, "squash")}, nil
+		Head: snap.HeadSHA, Base: snap.BaseRef, Login: account.Login, MergeMethod: cmp.Or(method, "squash")}, snap.MergedAt != nil || snap.State == "merged", nil
 }
 
-// carryMerge merges what m names, with the forge checking its head, base and
-// login again at the write. Only a person reaches the write.
-func (s *Server) carryMerge(ctx context.Context, method string, run, repo domain.Run, m carry.Request) (forgewrite.PR, error) {
-	if err := carryPersonOnly(ctx, method); err != nil {
+// carryMerge merges what m names with the login of the owner of the session
+// tree, the forge checking its head, base and login again at the write.
+// Its callers admit only that owner, the owner's allowed request, or the
+// lifted session.
+func (s *Server) carryMerge(ctx context.Context, run, repo domain.Run, m carry.Request) (forgewrite.PR, error) {
+	owner, err := s.cfg.Services.Carry.Owner(ctx, run.ID)
+	if err != nil {
 		return forgewrite.PR{}, err
 	}
-	t := forgewrite.Target{Repository: m.Repository, HeadBranch: repo.Branch, BaseBranch: m.Base, Member: run.HomeMember(), Run: run.ID, Login: m.Login}
+	t := forgewrite.Target{Repository: m.Repository, HeadBranch: repo.Branch, BaseBranch: m.Base, Member: owner, Run: run.ID, Login: m.Login}
 	merged, err := s.cfg.Services.ForgeWrite.MergePR(ctx, t, m.PRNumber, m.MergeMethod, m.Head)
 	if err != nil {
 		return merged, err
@@ -286,14 +434,18 @@ func (s *Server) carryRecorded(ctx context.Context, method string, run, repo dom
 	return prs[i], nil
 }
 
-// carrySnapshot reads the run's pull request with its home member's login,
-// stopping when the run is no longer confined.
+// carrySnapshot reads the run's pull request with the login of the owner of
+// its session tree, stopping when the run is no longer confined.
 func (s *Server) carrySnapshot(ctx context.Context, method string, run, repo domain.Run) (*store.RunPullRequest, githubservice.Account, githubservice.Snapshot, error) {
 	pr, err := s.carryRecorded(ctx, method, run, repo, "", 0)
 	if err != nil {
 		return nil, githubservice.Account{}, githubservice.Snapshot{}, err
 	}
-	account, snap, err := s.cfg.Services.GitHub.MemberPullRequestSnapshot(ctx, run.HomeMember(), pr.Repository, pr.Number, func(ctx context.Context) error {
+	owner, err := s.cfg.Services.Carry.Owner(ctx, run.ID)
+	if err != nil {
+		return pr, githubservice.Account{}, githubservice.Snapshot{}, err
+	}
+	account, snap, err := s.cfg.Services.GitHub.MemberPullRequestSnapshot(ctx, owner, pr.Repository, pr.Number, func(ctx context.Context) error {
 		confined, confinedErr := s.confined(ctx, run.ID)
 		if confinedErr == nil && !confined {
 			confinedErr = errors.New("the session is no longer carried")
@@ -332,16 +484,20 @@ func carryRepoOwner(run, repo domain.Run) domain.WorkspaceID {
 // used also raises a request to the person to connect GitHub.
 func (s *Server) carryForgeError(ctx context.Context, method string, run domain.Run, err error) error {
 	var login *forgewrite.LoginError
-	if !errors.As(err, &login) {
+	if !errors.As(err, &login) && !errors.Is(err, githubservice.ErrNoLogin) && !errors.Is(err, githubservice.ErrUnauthorized) {
 		return carryMethodError(method, err)
 	}
-	name := string(run.HomeMember())
-	if member, memberErr := s.cfg.Store.GetMember(ctx, run.HomeMember()); memberErr == nil && member.DisplayName != "" {
+	owner, ownerErr := s.cfg.Services.Carry.Owner(ctx, run.ID)
+	if ownerErr != nil {
+		return carryMethodError(method, fmt.Errorf("%w; reading who connects GitHub failed: %w", err, ownerErr))
+	}
+	name := string(owner)
+	if member, memberErr := s.cfg.Store.GetMember(ctx, owner); memberErr == nil && member.DisplayName != "" {
 		name = member.DisplayName
 	}
-	message := method + ": " + login.Error() + "; " + name + " has been asked to connect GitHub"
-	if _, requestErr := s.cfg.Services.Carry.RequestLogin(ctx, run, login.Err); requestErr != nil {
-		message = method + ": " + login.Error() + "; asking " + name + " to connect GitHub failed: " + requestErr.Error()
+	message := method + ": " + err.Error() + "; " + name + " has been asked to connect GitHub"
+	if _, requestErr := s.cfg.Services.Carry.RequestLogin(ctx, run, err); requestErr != nil {
+		message = method + ": " + err.Error() + "; asking " + name + " to connect GitHub failed: " + requestErr.Error()
 	}
 	return &protocol.Error{Code: protocol.CodeDenied, Message: message}
 }
@@ -369,7 +525,7 @@ func (s *Server) carriedRunPRCreate(ctx context.Context, call runRepoCall, p pro
 	repo, target, err := s.carryTarget(ctx, call.run, p.Repo, p.Target.BaseBranch)
 	if err == nil {
 		var pr forgewrite.PR
-		pr, err = s.carryCreate(ctx, protocol.MethodRunPRCreate, call.run, repo, target, p.Title, p.Body, p.Draft)
+		pr, err = s.carryCreate(ctx, protocol.MethodRunPRCreate, call.run, repo, target, p.Expected.Head, p.Title, p.Body, p.Draft)
 		result.PullRequest, result.Created = carryPublicPR(target.Repository, pr), pr.Created
 	}
 	if err != nil {
@@ -387,7 +543,7 @@ func (s *Server) carriedRunPRRead(ctx context.Context, call runRepoCall, method,
 		Checks: []protocol.RunPRCheck{}, Comments: []protocol.RunPRComment{}, Reviews: []protocol.RunPRReview{}, ReviewComments: []protocol.RunPRReviewComment{}, CommentsUnavailable: true}
 	pr, account, snap, err := s.carrySnapshot(ctx, method, call.run, call.repo)
 	if err != nil {
-		result.Error = carryMethodError(method, err).Error()
+		result.Error = s.carryForgeError(ctx, method, call.run, err).Error()
 		return result, true, nil
 	}
 	result.Identity = account.Login
@@ -397,30 +553,49 @@ func (s *Server) carriedRunPRRead(ctx context.Context, call runRepoCall, method,
 	return result, true, nil
 }
 
-func (s *Server) carriedRunPRMerge(ctx context.Context, call runRepoCall, p protocol.RunPRMergeParams) (protocol.RunPRMergeResult, bool, error) {
+// carriedRunPRMerge merges a carried run's pull request for the owner of
+// its session tree, at the head commit the owner names.
+func (s *Server) carriedRunPRMerge(ctx context.Context, member domain.MemberID, call runRepoCall, p protocol.RunPRMergeParams) (protocol.RunPRMergeResult, bool, error) {
+	const method = protocol.MethodRunPRMerge
 	if confined, err := s.confined(ctx, call.run.ID); err != nil || !confined {
 		return protocol.RunPRMergeResult{}, confined, err
 	}
-	if err := carryPersonOnly(ctx, protocol.MethodRunPRMerge); err != nil {
+	if err := carryPerson(ctx, method, member); err != nil {
 		return protocol.RunPRMergeResult{}, true, err
 	}
+	if err := s.carryOwnerOnly(ctx, method, call.run.ID, member); err != nil {
+		return protocol.RunPRMergeResult{}, true, err
+	}
+	if err := carryMergeMethod(method, p.Method); err != nil {
+		return protocol.RunPRMergeResult{}, true, err
+	}
+	if !fullCommit(p.ExpectedHead) {
+		return protocol.RunPRMergeResult{}, true, &protocol.Error{Code: protocol.CodeInvalidParams,
+			Message: method + ": name the head commit you saw with expected_head; a carried session's pull request merges only at that head"}
+	}
 	result := protocol.RunPRMergeResult{Repo: p.Repo, AccountMemberID: string(call.account)}
-	pr, err := s.carryRecorded(ctx, protocol.MethodRunPRMerge, call.run, call.repo, p.Repository, p.Number)
+	pr, err := s.carryRecorded(ctx, method, call.run, call.repo, p.Repository, p.Number)
 	var shown carry.Request
 	if err == nil {
-		shown, err = s.carryShown(ctx, call.run, call.repo, pr, p.Method)
+		shown, _, err = s.carryShown(ctx, call.run, call.repo, pr, p.Method)
 	}
 	if err == nil {
-		shown.Head, shown.Base, shown.Login = cmp.Or(p.ExpectedHead, shown.Head), cmp.Or(p.ExpectedBase, shown.Base), cmp.Or(p.ExpectedLogin, shown.Login)
+		shown.Head, shown.Base, shown.Login = p.ExpectedHead, cmp.Or(p.ExpectedBase, shown.Base), cmp.Or(p.ExpectedLogin, shown.Login)
 		var merged forgewrite.PR
-		merged, err = s.carryMerge(ctx, protocol.MethodRunPRMerge, call.run, call.repo, shown)
+		merged, err = s.carryMerge(ctx, call.run, call.repo, shown)
 		result.PullRequest, result.Merged = carryPublicPR(pr.Repository, merged), err == nil && merged.State == "merged"
 	}
 	if err != nil {
 		result.PullRequest = nil
-		result.Error = s.carryForgeError(ctx, protocol.MethodRunPRMerge, call.run, err).Error()
+		result.Error = s.carryForgeError(ctx, method, call.run, err).Error()
+		return result, true, nil
 	}
+	s.carryMerged(ctx, call.run, pr, "")
 	return result, true, nil
+}
+
+func fullCommit(sha string) bool {
+	return len(sha) == 40 && strings.Trim(sha, "0123456789abcdef") == ""
 }
 
 // carriedPushTarget refuses a confined run's push to anywhere but its
