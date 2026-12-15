@@ -182,8 +182,8 @@ export const wakeCard = (runID: string, label: string): Card => ({
   daily: {
     title: 'Wake session',
     target: { kind: 'run', id: runID, label },
-    lines: [{ label: 'Sandbox', value: 'No sandbox: a new one starts on your account.' }],
-    facts: [],
+    lines: [{ label: 'Then', value: 'A new sandbox starts on your account.' }],
+    facts: [{ name: 'sandbox', label: 'Sandbox', value: 'none' }],
     confirm: 'Wake',
   },
 })

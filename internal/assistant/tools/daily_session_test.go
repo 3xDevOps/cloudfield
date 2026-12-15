@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -202,45 +203,44 @@ func TestDailyCancelLaunchShowsWholeTask(t *testing.T) {
 // TestReleaseCardShowsTheSandboxStateOnce: a release card shows the
 // sandbox's state in one row, with the time the session fell asleep when
 // it did, and no value twice.
-func TestReleaseCardShowsTheSandboxStateOnce(t *testing.T) {
+// TestSessionCardsShowTheSandboxStateOnce: every session card, of a
+// session awake, asleep or with no sandbox, shows the sandbox's state in
+// one row, with the time the session fell asleep, and shows no value twice.
+func TestSessionCardsShowTheSandboxStateOnce(t *testing.T) {
 	for _, tc := range []struct{ over, want string }{
 		{`"asleep_since":null`, "awake"},
-		{`"asleep_since":"2026-12-01T09:00:00Z","sandbox":{"state":"asleep","instance":"0123456789abcdef0123456789abcdef"}`, "asleep since 2026-12-01T09:00:00Z"},
+		{"", "awake, session asleep since 2026-12-01T09:00:00Z"},
+		{`"sandbox":{"state":"asleep","instance":"0123456789abcdef0123456789abcdef"}`, "asleep since 2026-12-01T09:00:00Z"},
+		{`"sandbox":{"state":"none"}`, "none, session asleep since 2026-12-01T09:00:00Z"},
 	} {
-		card, _, facts, rpcErr := cardOf(t, sessionRun(tc.over), protocol.MethodRunRelease, `{"run_id":"run-1"}`)
-		if rpcErr != nil {
-			t.Fatal(rpcErr)
-		}
-		if got := factOf(facts, "sandbox"); got == nil || *got != tc.want {
-			t.Errorf("release card of %s: facts %+v, want sandbox %q", tc.over, facts, tc.want)
-		}
-		var values []string
-		for _, l := range card.Lines {
-			values = append(values, l.Value)
-		}
-		for _, f := range facts {
-			values = append(values, f.Value)
-		}
-		if len(slices.Compact(slices.Sorted(slices.Values(values)))) != len(values) {
-			t.Errorf("release card of %s shows a value twice: lines %+v, facts %+v", tc.over, card.Lines, facts)
+		for method := range sessionActions {
+			card, _, facts, rpcErr := cardOf(t, sessionRun(tc.over), method, cmp.Or(sessionCalls[method], `{"run_id":"run-1"}`))
+			if rpcErr != nil {
+				continue
+			}
+			var labels, values []string
+			for _, l := range card.Lines {
+				labels, values = append(labels, l.Label), append(values, l.Value)
+			}
+			for _, f := range facts {
+				labels, values = append(labels, f.Label), append(values, f.Value)
+			}
+			if slices.Contains(labels, "Sleep state") || slices.Contains(labels, "Asleep since") {
+				t.Errorf("%s card of %s has a sleep row: lines %+v, facts %+v", method, tc.over, card.Lines, facts)
+			}
+			if i := slices.Index(labels, "Sandbox"); i >= 0 && (values[i] != tc.want || slices.Index(labels[i+1:], "Sandbox") >= 0) {
+				t.Errorf("%s card of %s: lines %+v, facts %+v, want one Sandbox row %q", method, tc.over, card.Lines, facts, tc.want)
+			}
+			if len(slices.Compact(slices.Sorted(slices.Values(values)))) != len(values) {
+				t.Errorf("%s card of %s shows a value twice: lines %+v, facts %+v", method, tc.over, card.Lines, facts)
+			}
 		}
 	}
-}
-
-func TestWakeCardShowsWhenTheSessionFellAsleepOnce(t *testing.T) {
-	card, _, facts, rpcErr := cardOf(t, sessionRun(""), protocol.MethodRunWake, `{"run_id":"run-1"}`)
-	if rpcErr != nil {
-		t.Fatal(rpcErr)
-	}
-	shown := 0
-	for _, l := range card.Lines {
-		shown += strings.Count(l.Label+l.Value, "2026-12-01T09:00:00Z")
-	}
-	for _, f := range facts {
-		shown += strings.Count(f.Label+f.Value, "2026-12-01T09:00:00Z")
-	}
-	if got := factOf(facts, "asleep"); got == nil || *got != "2026-12-01T09:00:00Z" || shown != 1 {
-		t.Errorf("wake card shows the time asleep %d times: lines %+v, facts %+v", shown, card.Lines, facts)
+	for _, method := range []string{protocol.MethodRunWake, protocol.MethodRunRelease} {
+		_, _, facts, rpcErr := cardOf(t, sessionRun(""), method, `{"run_id":"run-1"}`)
+		if got := factOf(facts, "sandbox"); rpcErr != nil || got == nil {
+			t.Errorf("%s card = %v, facts %+v; want the sandbox's state pinned", method, rpcErr, facts)
+		}
 	}
 }
 
@@ -350,7 +350,7 @@ func TestDailySessionFactsNameWhatChanged(t *testing.T) {
 	for _, tc := range []struct{ method, params, after, fact string }{
 		{protocol.MethodRunInterrupt, sessionCalls[protocol.MethodRunInterrupt], `"controller_member_id":"m2"`, "controller"},
 		{protocol.MethodRunOptionSet, sessionCalls[protocol.MethodRunOptionSet], `"model":"haiku"`, "model"},
-		{protocol.MethodRunWake, sessionCalls[protocol.MethodRunWake], `"asleep_since":null`, "asleep"},
+		{protocol.MethodRunWake, sessionCalls[protocol.MethodRunWake], `"asleep_since":null`, "sandbox"},
 		{protocol.MethodRunRelease, sessionCalls[protocol.MethodRunRelease], `"sandbox":{"state":"none"}`, "sandbox"},
 		{protocol.MethodRunWaitCancel, sessionCalls[protocol.MethodRunWaitCancel], `"wait_conditions":[{"id":"w-1","state":"resolved"}]`, "wait"},
 		{protocol.MethodRunConversation, sessionCalls[protocol.MethodRunConversation], `"conversation_error":""`, "conversation_error"},
@@ -432,25 +432,6 @@ func factOf(facts []protocol.DailyFact, name string) *string {
 	return nil
 }
 
-// TestSleepFactLabelAgreesWithItsValue: an awake session's sleep fact
-// reads as a state, a sleeping one's names the time it fell asleep, and
-// both pin the same fact.
-func TestSleepFactLabelAgreesWithItsValue(t *testing.T) {
-	for _, tc := range []struct{ over, label, value string }{
-		{`"asleep_since":null`, "Sleep state", "awake"},
-		{"", "Asleep since", "2026-12-01T09:00:00Z"},
-	} {
-		facts, rpcErr := dailyFacts[protocol.MethodRunWake](&Server{Caller: &sessionCaller{run: sessionRun(tc.over)}, Member: "m1"}, t.Context(), json.RawMessage(`{"run_id":"run-1"}`))
-		if rpcErr != nil {
-			t.Fatal(rpcErr)
-		}
-		i := slices.IndexFunc(facts, func(f protocol.DailyFact) bool { return f.Name == "asleep" })
-		if i < 0 || facts[i].Label != tc.label || facts[i].Value != tc.value {
-			t.Errorf("facts = %+v, want %s: %s", facts, tc.label, tc.value)
-		}
-	}
-}
-
 // wipHead is a commit id of a repository that names objects by SHA-256.
 const wipHead = "4567ef01aa5e3f6b0c1d2e3f405162738495a6b7c8d9eaf0b1c2d3e4f5061728"
 
@@ -506,7 +487,7 @@ func init() {
 	who := []protocol.DailyFact{{Name: "owner", Label: "Owner", Value: "you"}, {Name: "controller", Label: "In control", Value: "nobody"}}
 	facts := func(extra ...protocol.DailyFact) []protocol.DailyFact { return append(slices.Clone(who), extra...) }
 	sleep := facts(protocol.DailyFact{Name: "status", Label: "Status", Value: "running"},
-		protocol.DailyFact{Name: "asleep", Label: "Asleep since", Value: "2026-12-01T09:00:00Z"}, protocol.DailyFact{Name: "sandbox", Label: "Sandbox", Value: "awake"})
+		protocol.DailyFact{Name: "sandbox", Label: "Sandbox", Value: "awake, session asleep since 2026-12-01T09:00:00Z"})
 	id := map[string]string{"run_id": "run-1"}
 	ended := `"status":"abandoned","publish_refusals":[{"branch":"fix-login","head":"0123abcd","outcome":"failed","retry":true}]`
 	for method, tc := range map[string]dailyCase{
@@ -532,7 +513,7 @@ func init() {
 			Body:   &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "Task", Text: "triage the flaky test\nthen fix it"},
 			Facts:  []protocol.DailyFact{{Name: "launch", Label: "Launch", Value: "waiting"}}}},
 		protocol.MethodRunConversation: {map[string]string{"run_id": "run-1", "action": "retry"}, run(""), protocol.DailyCard{Title: "Retry the conversation", Confirm: "Retry", Target: target,
-			Lines: []protocol.DailyLine{{Label: "Error", Value: "agent did not restore it"}, {Label: "Effect", Value: "Restores the conversation the session recorded."}},
+			Lines: []protocol.DailyLine{{Label: "Effect", Value: "Restores the conversation the session recorded."}},
 			Facts: facts(protocol.DailyFact{Name: "conversation_error", Label: "Conversation", Value: "agent did not restore it"})}},
 		protocol.MethodRunChildrenAllow: {map[string]string{"run_id": "run-1", "children": "off"}, run(""), protocol.DailyCard{Title: "Turn subsessions off", Confirm: "Turn off", Target: target,
 			Lines: []protocol.DailyLine{{Label: "Now", Value: "off, as your setting is"}, {Label: "After", Value: "off"}},

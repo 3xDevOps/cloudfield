@@ -54,7 +54,7 @@ test('a waiting daily card opens full height from Needs you, and Approve runs it
 
   const { sheet, waiting } = await openFromNeedsYou(page, card)
   await expect(waiting).toContainText('Wake session')
-  await expect(waiting).toContainText('No sandbox: a new one starts on your account.')
+  await expect(waiting).toContainText('A new sandbox starts on your account.')
   await inReach(page, waiting, 'Wake')
 
   await waiting.getByRole('button', { name: 'Wake', exact: true }).tap()
@@ -62,7 +62,7 @@ test('a waiting daily card opens full height from Needs you, and Approve runs it
   planted.end(card, 'succeeded')
   const done = sheet.getByRole('group', { name: 'Wake session', exact: true })
   await expect(done).toContainText(/Done · \S/)
-  await expect(done.getByRole('region', { name: 'Before it ran' })).toContainText('No sandbox: a new one starts on your account.')
+  await expect(done.getByRole('region', { name: 'Before it ran' })).toContainText('A new sandbox starts on your account.')
   await expect(done.getByRole('button', { name: 'Open session' })).toBeVisible()
   await expect(waiting).toBeHidden()
   await expect(page.getByRole('button', { name: /^Needs you, 1/ })).toBeHidden()
