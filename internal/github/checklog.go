@@ -18,6 +18,10 @@ import (
 
 // logLimit is how much of a job log one read streams; annotationsMax,
 // summaryMax and annotationMax bound what it returns of a check run.
+// keyBlockTail is LogError for a tail that would start inside a key block
+// whose END line it does not hold.
+const keyBlockTail = "the log's tail starts inside a key block"
+
 const (
 	logLimit       = 8 * 1024 * 1024
 	annotationsMax = 50
@@ -34,8 +38,9 @@ type Annotation struct {
 // CheckLog is a check run on a pull request's head: its output, its first
 // annotations, and for a GitHub Actions job the last bytes of its log.
 // LogCut says the log ran past logLimit, so Log is the end of its first
-// logLimit bytes. LogError is GitHub's answer for a job log it does not
-// find or no longer keeps.
+// logLimit bytes. LogError says why an Actions job has no Log: GitHub's
+// answer for a job log it does not find or no longer keeps, or
+// keyBlockTail.
 type CheckLog struct {
 	ID                            int64
 	Name, Status, Conclusion, App string
@@ -152,7 +157,7 @@ func (s *Service) MemberCheckLog(ctx context.Context, member domain.MemberID, fu
 	if err = check(ctx); err != nil {
 		return Account{}, CheckLog{}, err
 	}
-	l.Log, l.LogCut, err = s.logTail(ctx, location, tailBytes)
+	l.Log, l.LogCut, l.LogError, err = s.logTail(ctx, location, tailBytes)
 	if err != nil {
 		return Account{}, CheckLog{}, err
 	}
@@ -190,52 +195,135 @@ func (s *Service) jobLogLocation(ctx context.Context, token, path string) (*url.
 }
 
 // logTail streams at most logLimit bytes of the log at location and keeps
-// the whole lines of their last tail bytes, past the END line of a key
-// block whose BEGIN line is not kept. cut says the log was longer.
-func (s *Service) logTail(ctx context.Context, location *url.URL, tail int) (string, bool, error) {
+// the whole lines of their last tail bytes. A tail that would start inside
+// a key block starts after its END line, and is empty with why set when it
+// holds none. cut says the log was longer.
+func (s *Service) logTail(ctx context.Context, location *url.URL, tail int) (string, bool, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, location.String(), nil)
 	if err != nil {
-		return "", false, errors.New("github: invalid job log request")
+		return "", false, "", errors.New("github: invalid job log request")
 	}
 	response, err := s.client.Do(req)
 	if err != nil {
-		return "", false, transportError(ctx, err)
+		return "", false, "", transportError(ctx, err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
-		return "", false, fmt.Errorf("github: job log: %s", statusLine(response.StatusCode, ""))
+		return "", false, "", fmt.Errorf("github: job log: %s", statusLine(response.StatusCode, ""))
 	}
 	body := io.LimitReader(response.Body, logLimit)
 	// One byte more than the tail shows whether the tail starts a line.
 	kept := make([]byte, 0, 2*(tail+1))
 	chunk := make([]byte, 32*1024)
+	var lines keyLines
 	for {
 		n, err := body.Read(chunk)
+		lines.scan(chunk[:n])
 		kept = append(kept, chunk[:n]...)
 		if len(kept) > tail+1 {
 			kept = append(kept[:0], kept[len(kept)-tail-1:]...)
+			lines.forget(lines.read - int64(len(kept)))
 		}
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return "", false, transportError(ctx, err)
+			return "", false, "", transportError(ctx, err)
 		}
 	}
 	n, _ := io.ReadFull(response.Body, make([]byte, 1))
 	cut := n == 1
 	if len(kept) > tail {
 		kept = afterLine(kept)
-		if end := bytes.Index(kept, []byte("-----END ")); end >= 0 && !bytes.Contains(kept[:end], []byte("-----BEGIN ")) {
+		if lines.openAt(lines.read - int64(len(kept))) {
+			end := bytes.Index(kept, []byte(endMarker))
+			if end < 0 {
+				return "", cut, keyBlockTail, nil
+			}
 			kept = afterLine(kept[end:])
 		}
 	}
 	if cut {
 		kept = kept[:bytes.LastIndexByte(kept, '\n')+1]
 	}
-	return strings.ToValidUTF8(string(kept), "\uFFFD"), cut, nil
+	return strings.ToValidUTF8(string(kept), "\uFFFD"), cut, "", nil
+}
+
+const (
+	beginMarker = "-----BEGIN "
+	endMarker   = "-----END "
+)
+
+// keyLines follows, line by line, whether a log is inside a key block: a
+// line holding a BEGIN marker opens one and a line holding an END marker
+// closes it; on a line holding both, the later one counts.
+type keyLines struct {
+	read int64
+	// line is the end of the current line so far, long enough to hold a
+	// marker that a read splits.
+	line   []byte
+	marker int
+	open   bool
+	// starts are the offsets of the lines that start in the kept bytes,
+	// each with whether a key block is open there.
+	starts []lineStart
+}
+
+type lineStart struct {
+	offset int64
+	open   bool
+}
+
+func (k *keyLines) scan(b []byte) {
+	for len(b) > 0 {
+		i := bytes.IndexByte(b, '\n')
+		part := b
+		if i >= 0 {
+			part = b[:i]
+		}
+		k.line = append(k.line, part...)
+		if begin, end := bytes.LastIndex(k.line, []byte(beginMarker)), bytes.LastIndex(k.line, []byte(endMarker)); begin > end {
+			k.marker = 1
+		} else if end > begin {
+			k.marker = -1
+		}
+		if keep := len(beginMarker) - 1; len(k.line) > keep {
+			k.line = append(k.line[:0], k.line[len(k.line)-keep:]...)
+		}
+		if i < 0 {
+			k.read += int64(len(b))
+			return
+		}
+		if k.marker != 0 {
+			k.open = k.marker > 0
+		}
+		k.line, k.marker = k.line[:0], 0
+		k.read += int64(i + 1)
+		k.starts = append(k.starts, lineStart{offset: k.read, open: k.open})
+		b = b[i+1:]
+	}
+}
+
+// forget drops the line starts before offset.
+func (k *keyLines) forget(offset int64) {
+	i := 0
+	for i < len(k.starts) && k.starts[i].offset < offset {
+		i++
+	}
+	k.starts = append(k.starts[:0], k.starts[i:]...)
+}
+
+// openAt reports whether a key block is open at the line that starts at
+// offset.
+func (k *keyLines) openAt(offset int64) bool {
+	for _, s := range k.starts {
+		if s.offset == offset {
+			return s.open
+		}
+	}
+	return false
 }
 
 // afterLine is what follows b's first line break, nil without one.

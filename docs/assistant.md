@@ -643,7 +643,9 @@ returns the check's title, its summary up to 4,096 characters, up to 50
 annotations with each message up to 300 characters, and for a GitHub Actions
 job the whole lines in the last `tail_bytes` of its log: 16 KiB unless you ask
 for up to 64 KiB. A key block whose BEGIN line falls before them is left out up
-to its END line. It reads at most the first 8 MiB of a log; `log_cut` says the
+to its END line; when they hold no such END line, `no_log` says
+`log not read: the log's tail starts inside a key block` and no log text is
+returned. It reads at most the first 8 MiB of a log; `log_cut` says the
 log was longer and the tail ends at the last whole line before there. A check
 from another app has no log: `no_log` says `log not on GitHub Actions` and
 `details_url` links to it, cut as any link is. When GitHub finds

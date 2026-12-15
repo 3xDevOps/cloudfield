@@ -187,6 +187,21 @@ func TestCheckLogTailStartsOnAWholeLine(t *testing.T) {
 	if err != nil || l.Log != strings.Repeat("y\n", 22) || !l.LogCut {
 		t.Fatalf("tail of a log cut inside a token = %q, cut %t, %v; want only the whole lines before it", l.Log, l.LogCut, err)
 	}
+	const stamp = "2026-12-15T05:04:26.0000000Z "
+	body := stamp + "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\n"
+	for name, c := range map[string]struct {
+		log string
+		cut bool
+	}{
+		"END never arrives":       {log: stamp + "step 1\n" + stamp + "-----BEGIN OPENSSH PRIVATE KEY-----\n" + strings.Repeat(body, 50)},
+		"END past the read limit": {log: stamp + "-----BEGIN OPENSSH PRIVATE KEY-----\n" + strings.Repeat(body, logLimit/len(body)+1) + stamp + "-----END OPENSSH PRIVATE KEY-----\n" + last, cut: true},
+	} {
+		f.log = c.log
+		_, l, err := s.MemberCheckLog(t.Context(), "member-1", "acme/app", 7, 11, 3*len(body)+10, pass)
+		if err != nil || l.Log != "" || l.LogError != keyBlockTail || l.LogCut != c.cut {
+			t.Fatalf("%s: tail = %q, log error %q, cut %t, %v; want no log, %q", name, l.Log, l.LogError, l.LogCut, err, keyBlockTail)
+		}
+	}
 }
 
 // TestCheckLogChecksAuthorityAfterTheLog: authority the caller loses while
