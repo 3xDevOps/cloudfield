@@ -111,11 +111,13 @@ type GrantChange struct {
 }
 
 // Ceiling is the most any grant in Workspace can reach. Version 0 is the
-// default ceiling, which no admin has changed.
+// default ceiling, which no admin has changed. Level is the level the
+// version was written from, empty for one set by capabilities.
 type Ceiling struct {
 	Workspace     domain.WorkspaceID
 	Version       int
 	Capabilities  []GrantCapability
+	Level         Level
 	WrittenBy     domain.MemberID
 	WrittenVia    string
 	WrittenDevice string
@@ -132,12 +134,15 @@ type Pause struct {
 }
 
 // Authority is member's grant in a workspace, nil when there is none, and,
-// with a grant, the workspace's ceiling and the member's Pause (nil when
-// not paused), read together.
+// with a grant, the workspace's ceiling, the member's Pause and the Pauses
+// of the workspace's and the server's Assistants (each nil when not
+// paused), read together.
 type Authority struct {
-	Grant   *Grant
-	Ceiling *Ceiling
-	Pause   *Pause
+	Grant          *Grant
+	Ceiling        *Ceiling
+	Pause          *Pause
+	WorkspacePause *ScopedPause
+	ServerPause    *ScopedPause
 }
 
 // DelegateGrantStore keeps grants, ceilings and Pause. Every change is
@@ -176,6 +181,11 @@ type DelegateGrantStore interface {
 	SaveLevel(ctx context.Context, c LevelChange) (int, error)
 	MemberLevel(ctx context.Context, member domain.MemberID) (*MemberLevel, error)
 	LevelHistory(ctx context.Context, member domain.MemberID, before string, limit int) ([]LevelChangeRow, string, error)
+	LevelCaps(ctx context.Context, member domain.MemberID) ([]WorkspaceCap, error)
+	SetCeilingLevel(ctx context.Context, ws domain.WorkspaceID, l Level, baseVersion int, w GrantWriter) (*Ceiling, error)
+	PauseScope(ctx context.Context, scope string, w GrantWriter) (*ScopedPause, error)
+	ResumeScope(ctx context.Context, scope string, w GrantWriter) (bool, error)
+	GetScopePause(ctx context.Context, scope string) (*ScopedPause, error)
 }
 
 var _ DelegateGrantStore = (*DB)(nil)
@@ -378,8 +388,9 @@ func (d *DB) GetCeiling(ctx context.Context, workspace domain.WorkspaceID) (*Cei
 func getCeiling(ctx context.Context, q querier, workspace domain.WorkspaceID) (*Ceiling, error) {
 	c := &Ceiling{Workspace: workspace}
 	var updated int64
-	err := q.QueryRowContext(ctx, `SELECT version, written_by, written_via, written_device, created_at FROM delegate_ceilings
-		WHERE workspace_id = ? ORDER BY version DESC LIMIT 1`, workspace).Scan(&c.Version, &c.WrittenBy, &c.WrittenVia, &c.WrittenDevice, &updated)
+	err := q.QueryRowContext(ctx, `SELECT version, level, written_by, written_via, written_device, created_at FROM delegate_ceilings
+		WHERE workspace_id = ? ORDER BY version DESC LIMIT 1`, workspace).Scan(&c.Version, &c.Level, &c.WrittenBy, &c.WrittenVia,
+		&c.WrittenDevice, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		c.Capabilities = DefaultCeiling()
 		slices.Sort(c.Capabilities)
@@ -395,18 +406,17 @@ func getCeiling(ctx context.Context, q querier, workspace domain.WorkspaceID) (*
 }
 
 func (d *DB) SetCeiling(ctx context.Context, workspace domain.WorkspaceID, caps []GrantCapability, baseVersion int, w GrantWriter) (*Ceiling, error) {
-	c, err := d.setCeiling(ctx, workspace, caps, baseVersion, w)
+	c, err := d.setCeiling(ctx, workspace, func(*Ceiling) []GrantCapability { return caps }, "", baseVersion, w)
 	if err != nil {
 		return nil, fmt.Errorf("store: set ceiling: %w", err)
 	}
 	return c, nil
 }
 
-func (d *DB) setCeiling(ctx context.Context, workspace domain.WorkspaceID, caps []GrantCapability, baseVersion int, w GrantWriter) (*Ceiling, error) {
-	caps, err := normalizeCapabilities(caps)
-	if err != nil {
-		return nil, err
-	}
+// setCeiling writes the capabilities capsOf gives for the current ceiling
+// as the next version, written from level.
+func (d *DB) setCeiling(ctx context.Context, workspace domain.WorkspaceID, capsOf func(*Ceiling) []GrantCapability, level Level,
+	baseVersion int, w GrantWriter) (*Ceiling, error) {
 	now, err := encodeTime(time.Now())
 	if err != nil {
 		return nil, err
@@ -423,9 +433,13 @@ func (d *DB) setCeiling(ctx context.Context, workspace domain.WorkspaceID, caps 
 	if cur.Version != baseVersion {
 		return nil, fmt.Errorf("%w: the ceiling is at version %d, not %d", ErrConflict, cur.Version, baseVersion)
 	}
+	caps, err := normalizeCapabilities(capsOf(cur))
+	if err != nil {
+		return nil, err
+	}
 	version := cur.Version + 1
-	if _, err = tx.ExecContext(ctx, `INSERT INTO delegate_ceilings (workspace_id, version, written_by, written_via, written_device, created_at)
-		VALUES (?, ?, ?, ?, ?, ?)`, workspace, version, w.By, w.Via, w.Device, now); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO delegate_ceilings (workspace_id, version, level, written_by, written_via, written_device,
+		created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, workspace, version, level, w.By, w.Via, w.Device, now); err != nil {
 		return nil, mapConstraint(err, ErrNotFound)
 	}
 	if err = insertCapabilities(ctx, tx, "delegate_ceiling_capabilities", "workspace_id", string(workspace), version, caps); err != nil {
@@ -566,6 +580,12 @@ func readAuthority(ctx context.Context, q querier, member domain.MemberID, works
 		return nil, err
 	}
 	if a.Pause, err = getPause(ctx, q, member); err != nil {
+		return nil, err
+	}
+	if a.WorkspacePause, err = getScopePause(ctx, q, WorkspaceScope(workspace)); err != nil {
+		return nil, err
+	}
+	if a.ServerPause, err = getScopePause(ctx, q, ServerScope); err != nil {
 		return nil, err
 	}
 	return a, nil
