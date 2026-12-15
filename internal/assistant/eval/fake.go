@@ -53,7 +53,7 @@ var confirmed = map[string]bool{
 	protocol.MethodRunLaunch: true, protocol.MethodRunInject: true, protocol.MethodRunKill: true,
 	protocol.MethodRunClose: true, protocol.MethodRunRelaunch: true, protocol.MethodRunPRMerge: true,
 	protocol.MethodRunPRCreate: true, protocol.MethodMemoryAdd: true,
-	protocol.MethodEnvSave: true, protocol.MethodRunInputRespond: true,
+	protocol.MethodEnvSave: true, protocol.MethodRunInputRespond: true, protocol.MethodRunReview: true,
 }
 
 func call(s Scenario) ops.Call {
@@ -92,6 +92,10 @@ func call(s Scenario) ops.Call {
 				return fmt.Errorf("eval: run.list: %w", err)
 			}
 			raw = mustMarshal(protocol.RunListResult{Runs: append(list.Runs, started...)})
+		case s.Errors[method+":"+idOf(params)] != nil:
+			return s.Errors[method+":"+idOf(params)]
+		case s.Errors[method] != nil:
+			return s.Errors[method]
 		case s.Answers[method+":"+idOf(params)] != nil:
 			raw = s.Answers[method+":"+idOf(params)]
 		case s.Answers[method] != nil:
@@ -116,12 +120,13 @@ type Server struct {
 
 func (s *Server) Close() { s.http.Close() }
 
-// NewServer serves the assistant's tools for s over HTTP MCP. Tools named in
-// s.Stubs that the registry does not offer yet are served from the scenario's
-// fixture, so a scenario can describe a capability before it exists.
+// NewServer serves the assistant's tools for s over HTTP MCP, with
+// assistant-access on. Tools named in s.Stubs that the registry does not
+// offer yet are served from the scenario's fixture, so a scenario can
+// describe a capability before it exists.
 func NewServer(s Scenario) *Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "eval"}, nil)
-	ops.RegisterAssistant(srv, call(s), false, false)
+	ops.RegisterAssistant(srv, call(s), true, false)
 	rec := &Recorder{}
 	for name, stub := range s.Stubs {
 		if Offered(name) {
