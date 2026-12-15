@@ -873,8 +873,11 @@ func (s *Server) runReview(ctx context.Context, member domain.MemberID, params j
 	default:
 		return nil, invalidParams(`action must be "complete", "later" or "not-yet"`)
 	}
-	reportedOnly := p.Action == protocol.RunReviewComplete && connectorReviewReportedOnly(ctx)
+	reportedOnly := p.Action == protocol.RunReviewComplete && (connectorReviewReportedOnly(ctx) || fromAssistant(ctx))
 	run, err := s.cfg.Runs.Review(ctx, domain.RunID(p.RunID), member, p.Action, reportedOnly)
+	if errors.Is(err, scheduler.ErrReviewNotReported) && fromAssistant(ctx) {
+		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s complete: session %s has no reported success awaiting review", protocol.MethodRunReview, p.RunID)}
+	}
 	if errors.Is(err, scheduler.ErrReviewNotReported) {
 		id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
 		return nil, scopeRefusal(id, protocol.MethodRunReview+" complete of a session with no reported success awaiting review", scopeControl)
