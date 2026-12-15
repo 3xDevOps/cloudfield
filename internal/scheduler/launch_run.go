@@ -93,7 +93,7 @@ func (s *Scheduler) launchBranch(ctx context.Context, run *domain.Run, opts doma
 	}
 	branch, err := s.cfg.Git.CheckLaunchBranch(ctx, run.WorkspaceID, run.BaseBranch, opts.Branch)
 	if err != nil {
-		return opts, branchNameError(err)
+		return opts, launchBranchError(err)
 	}
 	opts.Branch, run.BranchSource = branch, domain.BranchLaunch
 	return opts, nil

@@ -22,8 +22,10 @@ test('a protected branch name is refused in the server\'s words and a free one i
   await dialog.getByRole('button', { name: 'Launch', exact: true }).click()
   await expect(dialog.getByRole('alert').filter({ hasText: 'Launch failed' })).toContainText('invalid branch name "main": it is a protected branch name')
   await expect(dialog.getByLabel('Task')).toHaveValue('fix the login redirect')
+  await expect(dialog.getByLabel('New branch name')).toHaveAttribute('aria-invalid', 'true')
 
   await dialog.getByLabel('New branch name').fill('fix/Login-redirect')
+  await expect(dialog.getByLabel('New branch name')).not.toHaveAttribute('aria-invalid')
   const answered = page.waitForResponse((response) => response.url().endsWith('/api/v1/run.launch'))
   await dialog.getByRole('button', { name: 'Launch', exact: true }).click()
   const response = await answered
