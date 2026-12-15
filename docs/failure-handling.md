@@ -3401,7 +3401,8 @@ owner's **Needs you** as `Checkout kept for branch <branch>: <reason>`,
 since the session ended, with **Resume** and **Discard…** on the row, and
 `attention.list` returns it as kind `checkout-kept`. Its owner gets one
 push each time a repository's checkout is first kept, naming how many are
-kept; the hourly pass, a publish and a server restart do not repeat it.
+kept; the hourly pass and a server restart do not repeat it, and a
+checkout kept again at the end of a resumed session is pushed again.
 A checkout kept just before the server stopped, and not yet pushed, is
 pushed when it starts; checkouts kept before the server had these pushes
 are not pushed. The item ends when the checkout is resumed, discarded or

@@ -697,7 +697,7 @@ func (s *Scheduler) dropCheckout(ctx context.Context, entry *supervised, evidenc
 	}
 	r, err := s.cfg.Store.GetRun(ctx, entry.runID)
 	if err == nil {
-		err = s.removeCheckoutByRule(ctx, r, evidenceKey)
+		err = s.removeCheckoutByRule(ctx, r, evidenceKey, nil)
 	}
 	if err != nil {
 		slog.Warn("scheduler: remove the checkout of an ended session", "run", entry.runID, "error", err)

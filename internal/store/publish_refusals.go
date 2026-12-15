@@ -9,7 +9,8 @@ import (
 )
 
 // SetPublishRefusal records r, replacing the row of its run and repository.
-// A row whose outcome stays the same keeps whether its owner was told.
+// A row whose outcome stays the same keeps whether its owner was told;
+// otherwise r.Told says whether it is told already.
 func (d *DB) SetPublishRefusal(ctx context.Context, r domain.PublishRefusal) error {
 	at, err := encodeTime(r.UpdatedAt)
 	if err != nil {
@@ -20,14 +21,14 @@ func (d *DB) SetPublishRefusal(ctx context.Context, r domain.PublishRefusal) err
 		whole = 1
 	}
 	if _, err = d.db.ExecContext(ctx,
-		`INSERT INTO run_publish_refusals (run_id, repo_key, workspace_id, branch, refused_tip, head, size, whole, bound, outcome, error, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO run_publish_refusals (run_id, repo_key, workspace_id, branch, refused_tip, head, size, whole, bound, outcome, error, updated_at, told_at)
+		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, CASE WHEN ?13 THEN ?12 END)
 		 ON CONFLICT (run_id, repo_key) DO UPDATE SET
 		   workspace_id = excluded.workspace_id, branch = excluded.branch, refused_tip = excluded.refused_tip,
 		   head = excluded.head, size = excluded.size, whole = excluded.whole, bound = excluded.bound,
-		   told_at = CASE WHEN outcome = excluded.outcome THEN told_at END,
+		   told_at = CASE WHEN outcome = excluded.outcome THEN told_at ELSE excluded.told_at END,
 		   outcome = excluded.outcome, error = excluded.error, updated_at = excluded.updated_at`,
-		r.Run, r.Key, r.Workspace, r.Branch, r.Tip, r.Head, r.Size, whole, r.Bound, r.Outcome, r.Failure, at,
+		r.Run, r.Key, r.Workspace, r.Branch, r.Tip, r.Head, r.Size, whole, r.Bound, r.Outcome, r.Failure, at, r.Told,
 	); err != nil {
 		return fmt.Errorf("store: set publish refusal: %w", mapConstraint(err, ErrNotFound))
 	}

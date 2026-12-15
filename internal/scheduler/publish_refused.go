@@ -106,11 +106,7 @@ func (s *Scheduler) storePublishRefusalsLocked(ctx context.Context, run domain.R
 	})
 	if published {
 		for _, row := range held {
-			// A publish leaves a kept checkout on the server: its row goes
-			// with the checkout (removeCheckoutByRule).
-			if row.Outcome != domain.PublishCheckoutKept {
-				s.dropPublishRefusalLocked(ctx, workspace, row, publishedNote)
-			}
+			s.dropPublishRefusalLocked(ctx, workspace, row, publishedNote)
 		}
 		return
 	}
@@ -152,8 +148,8 @@ func (s *Scheduler) dropPublishRefusalLocked(ctx context.Context, workspace doma
 // last removal kept, r's checkout-kept rows, each noted on the session's
 // timeline when it is new; every other such row goes, with
 // keptRemovedNote. A repository with a row of another outcome keeps it,
-// and its retry.
-func (s *Scheduler) recordKeptCheckouts(ctx context.Context, r *domain.Run, kept []domain.PublishRefusal) {
+// and its retry. A new row of a repository in told is told already.
+func (s *Scheduler) recordKeptCheckouts(ctx context.Context, r *domain.Run, kept []domain.PublishRefusal, told []domain.RunID) {
 	s.publishRefusedMu.Lock()
 	defer s.publishRefusedMu.Unlock()
 	held, err := s.cfg.Store.ListPublishRefusals(ctx, r.ID)
@@ -176,6 +172,7 @@ func (s *Scheduler) recordKeptCheckouts(ctx context.Context, r *domain.Run, kept
 			was = held[i].Outcome
 		}
 		ofRun(r, &k)
+		k.Told = slices.Contains(told, k.Key)
 		s.setPublishRefusalLocked(ctx, r.WorkspaceID, r.ID, was, k)
 	}
 }

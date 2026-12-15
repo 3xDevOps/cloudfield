@@ -116,6 +116,63 @@ func TestAKeptCheckoutStaysToldThroughTheHourlyPass(t *testing.T) {
 	}
 }
 
+// keptRow is run's checkout-kept row, if any.
+func keptRow(t *testing.T, e *testEnv, run domain.RunID) (domain.PublishRefusal, bool) {
+	t.Helper()
+	rows, err := e.db.ListPublishRefusals(t.Context(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(rows, func(r domain.PublishRefusal) bool { return r.Outcome == domain.PublishCheckoutKept })
+	if i < 0 {
+		return domain.PublishRefusal{}, false
+	}
+	return rows[i], true
+}
+
+// A session resumed from a kept checkout and kept again at its next end is
+// a new keeping, untold, so its owner is told again.
+func TestAKeptCheckoutKeptAgainAfterAResumeIsUntold(t *testing.T) {
+	t.Parallel()
+	e, row, _ := endedKeeping(t, keptError)
+	ctx := t.Context()
+	e.sched.sweepKept(t, ctx)
+	if err := e.db.TellKeptCheckouts(ctx, row.ID, []domain.RunID{row.ID}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.sched.ResumeSession(ctx, row.ID, e.member.ID, ResumeOptions{}); err != nil {
+		t.Fatalf("ResumeSession: %v", err)
+	}
+	waitAwake(t, e.sched, row.ID)
+	closeEnded(t, e, row)
+	if kept, ok := keptRow(t, e, row.ID); !ok || kept.Told {
+		t.Fatalf("the checkout kept again at the next end = %+v, %v; want it kept and untold", kept, ok)
+	}
+}
+
+// A person's Publish again that publishes drops the kept checkout's row at
+// once, with the published note, as the session's end does.
+func TestAPersonsPublishDropsTheKeptCheckoutsRow(t *testing.T) {
+	t.Parallel()
+	e, row, _ := endedKeeping(t, keptError)
+	ctx := t.Context()
+	e.sched.sweepKept(t, ctx)
+	if err := e.db.SetPublishRefusal(ctx, domain.PublishRefusal{Run: row.ID, Key: row.ID + "-x", Workspace: row.WorkspaceID, Branch: row.Branch,
+		Outcome: domain.PublishCommitFailed, Failure: "cannot lock ref", UpdatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	sub := e.subscribe(t)
+	if _, err := e.sched.RetryPublish(ctx, row); err != nil {
+		t.Fatalf("RetryPublish: %v", err)
+	}
+	if kept, ok := keptRow(t, e, row.ID); ok {
+		t.Fatalf("after a person's publish the kept checkout's row = %+v; want it dropped", kept)
+	}
+	if note := timelineNote(t, sub, row.ID, "Cloudfield published branch"); !strings.Contains(note, row.Branch) {
+		t.Fatalf("the publish noted %q, want it to name branch %s", note, row.Branch)
+	}
+}
+
 // noNoteSince fails if sub got a timeline note for run before one the test
 // publishes now.
 func noNoteSince(t *testing.T, e *testEnv, sub events.Subscription, run domain.RunID) {
