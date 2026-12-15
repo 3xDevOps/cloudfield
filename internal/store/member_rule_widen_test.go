@@ -387,7 +387,7 @@ func TestWideningOffWritesNoVersionAndOnNamesTheGrantsAgain(t *testing.T) {
 // active again only as On does.
 func TestKeepOfALapsedWideningNeedsAGrant(t *testing.T) {
 	t.Parallel()
-	db, _ := openRulesDB(t)
+	db := openTestDB(t)
 	ctx := context.Background()
 	m := mustCreateMember(t, db).ID
 	ws := mustCreateWorkspace(t, db).ID
