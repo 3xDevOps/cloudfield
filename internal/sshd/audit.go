@@ -374,6 +374,12 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 	if p, ok := grants.PassOf(ctx); ok && via == ViaAssistant {
 		e.Origin, e.NeedKey, e.Approval, e.GrantID, e.GrantVersion = p.Origin, p.NeedKey, store.ApprovalGrant, p.GrantID, p.GrantVersion
 	}
+	if card := s.dailyCardOf(ctx, member, method, params); card != "" {
+		e.Approval, e.CardID = store.ApprovalCard, card
+		if perr == nil && protocol.DailyFailure(result) != "" {
+			e.Code = protocol.CodeInternal
+		}
+	}
 	s.recordAudit(ctx, e)
 }
 

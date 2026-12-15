@@ -108,6 +108,9 @@ func (s *Server) workspaceMirrorConfigure(ctx context.Context, member domain.Mem
 	if auth != domain.MirrorAuthGitHub && p.GitHubAccountID != 0 {
 		return nil, invalidParams("github_account_id requires github authentication")
 	}
+	if perr = publicFromAssistant(ctx, auth); perr != nil {
+		return nil, perr
+	}
 	svc, perr := s.mirrors()
 	if perr != nil {
 		return nil, perr

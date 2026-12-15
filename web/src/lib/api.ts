@@ -850,8 +850,8 @@ export const api = {
   assistantCancel: (signal?: AbortSignal) => call<unknown>('assistant.cancel', {}, signal),
   assistantAnswer: (requestID: string, optionID: string, values?: Record<string, unknown>) =>
     call<unknown>('assistant.answer', { request_id: requestID, option_id: optionID, ...(values ? { values } : {}) }),
-  assistantConfirm: (confirmationID: string, approve: boolean) =>
-    call<unknown>('assistant.confirm', { confirmation_id: confirmationID, approve }),
+  assistantConfirm: (confirmationID: string, approve: boolean, dailyDigest?: string) =>
+    call<unknown>('assistant.confirm', { confirmation_id: confirmationID, approve, ...(dailyDigest ? { daily_digest: dailyDigest } : {}) }),
   assistantApproveAlways: (confirmationID: string) =>
     call<{ rule?: AssistantRule }>('assistant.confirm', { confirmation_id: confirmationID, approve: true, always: true }),
   assistantRules: () => call<{ rules: AssistantRule[] }>('assistant.rules', {}).then((r) => r.rules),

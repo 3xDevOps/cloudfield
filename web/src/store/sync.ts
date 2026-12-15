@@ -850,6 +850,10 @@ export async function applyEvent(
       // Needs you reads questions on the server; the event carries no text.
       store.getState().noteQuestionEvent()
       break
+    case 'assistant.cards':
+      // Needs you reads the viewer's Assistant cards on the server too.
+      store.getState().noteCardEvent()
+      break
     case 'run.side_question':
       // Nor does a side question's: an open panel reads its list again.
       if (ev.run_id) store.getState().noteSideQuestionEvent(ev.run_id, (ev.payload as { state?: SideQuestion['state'] } | null)?.state)

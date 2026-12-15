@@ -245,11 +245,11 @@ func (s *Scheduler) tryRelease(e *supervised, now time.Time) bool {
 	if !e.lifecycleMu.TryLock() {
 		return false
 	}
-	done, err := s.startRelease(e, "", func() bool {
-		if e.releaseDue != "" {
-			return !e.asleepSince.IsZero()
+	done, err := s.startRelease(e, "", func() error {
+		if e.releaseDue != "" && !e.asleepSince.IsZero() || e.releaseDue == "" && s.idleLocked(e, now) {
+			return nil
 		}
-		return s.idleLocked(e, now)
+		return fmt.Errorf("%w: the session was used since its release was due", ErrInvalidTransition)
 	})
 	if done == nil {
 		e.lifecycleMu.Unlock()
@@ -264,9 +264,9 @@ func (s *Scheduler) tryRelease(e *supervised, now time.Time) bool {
 // none, for its clock or the host sweep's mark, and starts its job, which
 // lets go of entry's lifecycle lock, held by the caller, once it stops. It
 // records nothing, and the lock stays the caller's, for a session with no
-// sandbox, one releaseHold holds, and one due, asked under Scheduler.mu,
-// says is no longer due: the first answers no done and no error.
-func (s *Scheduler) startRelease(entry *supervised, actor domain.MemberID, due func() bool) (<-chan struct{}, error) {
+// sandbox, one releaseHold holds, and one still, asked under Scheduler.mu,
+// refuses: the first answers no done and no error.
+func (s *Scheduler) startRelease(entry *supervised, actor domain.MemberID, still func() error) (<-chan struct{}, error) {
 	if hold := s.releaseHold(entry); hold != "" {
 		return nil, fmt.Errorf("%w: a sandbox is not released during %s", ErrInvalidTransition, hold)
 	}
@@ -280,10 +280,11 @@ func (s *Scheduler) startRelease(entry *supervised, actor domain.MemberID, due f
 		refused = entry.endingErrLocked()
 	case entry.releaseHoldLocked() != "":
 		refused = fmt.Errorf("%w: a sandbox is not released during %s", ErrInvalidTransition, entry.releaseHoldLocked())
-	case due != nil && !due():
-		refused = fmt.Errorf("%w: the session was used since its release was due", ErrInvalidTransition)
 	case s.superCtx.Err() != nil:
 		refused = fmt.Errorf("release the sandbox of session %s: the server is stopping: %w", entry.runID, s.superCtx.Err())
+	}
+	if refused == nil && still != nil {
+		refused = still()
 	}
 	if refused != nil {
 		s.mu.Unlock()

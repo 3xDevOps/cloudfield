@@ -156,7 +156,7 @@ func (s *Server) grantSet(ctx context.Context, member domain.MemberID, raw json.
 }
 
 func (s *Server) grantRevoke(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
-	if perr := memberOnly(ctx, protocol.MethodGrantRevoke); perr != nil {
+	if perr := s.narrowFromAssistant(ctx, member, protocol.MethodGrantRevoke, raw); perr != nil {
 		return nil, perr
 	}
 	p, perr := decodeLaunchParams[protocol.GrantWorkspaceParams](raw)
@@ -167,7 +167,7 @@ func (s *Server) grantRevoke(ctx context.Context, member domain.MemberID, raw js
 	if perr != nil {
 		return nil, perr
 	}
-	g, err := s.cfg.Store.RevokeGrant(ctx, member, ws, grantWriter(ctx, member))
+	g, err := s.revokeGrant(ctx, member, ws, raw)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: "you hold no grant in workspace " + string(ws)}
 	}

@@ -4211,7 +4211,13 @@ CREATE TABLE run_checkout_refusals (
 ALTER TABLE run_publish_refusals ADD COLUMN told_at INTEGER;
 UPDATE run_publish_refusals SET told_at = updated_at WHERE outcome = 'checkout-kept';
 `,
-	// v177: revoke saved Team answers in the transaction that changes
+	// v177: the assistant cards a push joined to a summary or queued for
+	// the digest are recorded too, with own 0: a restarted server neither
+	// tells of them again nor withdraws a notification they never had.
+	`
+ALTER TABLE push_cards ADD COLUMN own INTEGER NOT NULL DEFAULT 1 CHECK (own IN (0, 1));
+`,
+	// v178: revoke saved Team answers in the transaction that changes
 	// their sources, including reads omitted from an answer's citations.
 	`
 CREATE INDEX peer_quote_session ON peer_request(json_extract(subject, '$.run_id'))
@@ -4275,7 +4281,7 @@ BEGIN
 	);
 END;
 `,
-	// v178: only the owner's device matches a completed empty search.
+	// v179: only the owner's device matches a completed empty search.
 	`
 ALTER TABLE peer_request ADD COLUMN suggestion_id TEXT;
 ALTER TABLE peer_request ADD COLUMN suggestion_version INTEGER CHECK (suggestion_version > 0);

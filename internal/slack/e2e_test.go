@@ -264,6 +264,9 @@ func (r *slackRef) Code(grant sshd.ConnectorGrant) (protocol.SlackLinkResult, er
 func (r *slackRef) Unlink(ctx context.Context, member domain.MemberID) (protocol.SlackLink, error) {
 	return r.s.Unlink(ctx, member)
 }
+func (r *slackRef) UnlinkShown(ctx context.Context, member domain.MemberID, shown func(protocol.SlackLink) bool, why, from string) (protocol.SlackUnlinkResult, error) {
+	return r.s.UnlinkShown(ctx, member, shown, why, from)
+}
 func (r *slackRef) Farewell(ctx context.Context, member domain.MemberID, devices []domain.DeviceID, why, from string) error {
 	working := false
 	if link, err := r.db.GetSlackLink(ctx, member); err == nil {

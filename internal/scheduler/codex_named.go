@@ -158,8 +158,12 @@ func (e *loginError) Error() string { return e.text }
 
 func (e *loginError) Is(target error) bool { return target == e.kind }
 
+// codexLoginKeys are the variables that would sign Codex in apart from
+// its named login.
+var codexLoginKeys = []string{"CODEX_HOME", "CODEX_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL", "CODEX_SQLITE_HOME", "CODEX_AUTH_JSON", "CODEX_REFRESH_TOKEN_URL_OVERRIDE", "CODEX_LOGIN_BASE_URL"}
+
 func codexConflict(env map[string]string) string {
-	for _, key := range []string{"CODEX_HOME", "CODEX_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL", "CODEX_SQLITE_HOME", "CODEX_AUTH_JSON", "CODEX_REFRESH_TOKEN_URL_OVERRIDE", "CODEX_LOGIN_BASE_URL"} {
+	for _, key := range codexLoginKeys {
 		if env[key] != "" {
 			return key + " conflicts with the named Codex login"
 		}
