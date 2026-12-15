@@ -1,15 +1,16 @@
 Board, session page and Needs you, Assistant never opened.
 Run 1: server without the two options (pictures 01-03). Its serve line has no Assistant option:
-  aether-server serve --data-dir <run>/data --addr 127.0.0.1:22500 --config <run>/server-options --standard-image busybox:1.36
+  aether-server serve --data-dir <run>/data --addr 127.0.0.1:20500 --config <run>/server-options --standard-image busybox:1.36
 Run 2: server with the two options (pictures 04-06):
-  aether-server serve --data-dir <run>/data --addr 127.0.0.1:22500 --config <run>/server-options --standard-image busybox:1.36 --assistant-access --assistant-actions
+  aether-server serve --data-dir <run>/data --addr 127.0.0.1:10500 --config <run>/server-options --standard-image busybox:1.36 --assistant-access --assistant-actions
+Neither run has --assistant-memory.
 Pixel comparison of the same screen in both runs (PIL ImageChops.difference):
 
-desktop board        1440x900   0 pixels differ
-desktop session      1440x900   71 pixels differ, all in one digit of a time in Details (x 1248-1257, y 660-670)
+desktop board        1440x900   28 pixels differ, in the member's avatar circle at the bottom left (x 18-32, y 866-880); the same by eye
+desktop session      1440x900   808 pixels differ, all in relative times: "N seconds ago" lines in Chat and Created and Changed in Details (x 955-1333, y 202-670)
 desktop Needs you    1440x900   0 pixels differ
 phone board          390x844    0 pixels differ
-phone session        390x844    0 pixels differ
+phone session        390x844    9725 pixels differ, all in the "N seconds ago" lines in Chat (11 vs 12 seconds ago)
 phone Needs you      390x844    0 pixels differ
 
 ARIA snapshots: identical except relative times and the session row's launch time.
