@@ -146,15 +146,45 @@ func TestCheckLogFollowsOneRedirectWithoutTheToken(t *testing.T) {
 func TestCheckLogKeepsOnlyTheTail(t *testing.T) {
 	s, _ := newTestService(t, nativeCredentials(), nil)
 	f := newLogGitHub(t, s)
-	f.log = strings.Repeat("x", 100_000) + "FAIL TestLogin\n"
+	f.log = strings.Repeat("x\n", 50_000) + "FAIL TestLogin\n"
 	_, l, err := s.MemberCheckLog(t.Context(), "member-1", "acme/app", 7, 11, 16, pass)
-	if err != nil || l.Log != "xFAIL TestLogin\n" || l.LogCut {
-		t.Fatalf("tail = %q, cut %t, %v; want the last 16 bytes", l.Log, l.LogCut, err)
+	if err != nil || l.Log != "FAIL TestLogin\n" || l.LogCut {
+		t.Fatalf("tail = %q, cut %t, %v; want the whole lines of the last 16 bytes", l.Log, l.LogCut, err)
 	}
-	f.log = strings.Repeat("y", logLimit) + "after the limit"
+	f.log = strings.Repeat("y\n", logLimit/2) + "after the limit"
 	_, l, err = s.MemberCheckLog(t.Context(), "member-1", "acme/app", 7, 11, 16, pass)
-	if err != nil || l.Log != strings.Repeat("y", 16) || !l.LogCut {
+	if err != nil || l.Log != strings.Repeat("y\n", 8) || !l.LogCut {
 		t.Fatalf("tail of a log past the limit = %q, cut %t, %v; want the limit's last 16 bytes, cut", l.Log, l.LogCut, err)
+	}
+}
+
+// TestCheckLogTailStartsOnAWholeLine: a tail that starts inside a key
+// block or inside a line holding a token keeps nothing of either; it
+// starts on the first whole line after them.
+func TestCheckLogTailStartsOnAWholeLine(t *testing.T) {
+	s, _ := newTestService(t, nativeCredentials(), nil)
+	f := newLogGitHub(t, s)
+	const last = "FAIL TestLogin\n"
+	block := "-----BEGIN OPENSSH PRIVATE KEY-----\n" +
+		"b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\n" +
+		"QyNTUxOQAAACDtestonlytestonlytestonlytestonlytestonlytestonlyAAAA\n" +
+		"-----END OPENSSH PRIVATE KEY-----\n"
+	token := "push with ghp_" + strings.Repeat("T", 36) + "\n"
+	for name, middle := range map[string]string{"key block": block, "token": token} {
+		f.log = "step 1\n" + middle + last
+		tail := len(last) + len(middle) - len("step 1\n") - 20
+		if name == "token" {
+			tail = len(last) + 20
+		}
+		_, l, err := s.MemberCheckLog(t.Context(), "member-1", "acme/app", 7, 11, tail, pass)
+		if err != nil || l.Log != last {
+			t.Fatalf("%s: tail of %d bytes = %q, %v; want %q", name, tail, l.Log, err, last)
+		}
+	}
+	f.log = strings.Repeat("y\n", logLimit/2-10) + "ghp_" + strings.Repeat("T", 36)
+	_, l, err := s.MemberCheckLog(t.Context(), "member-1", "acme/app", 7, 11, 64, pass)
+	if err != nil || l.Log != strings.Repeat("y\n", 22) || !l.LogCut {
+		t.Fatalf("tail of a log cut inside a token = %q, cut %t, %v; want only the whole lines before it", l.Log, l.LogCut, err)
 	}
 }
 

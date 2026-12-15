@@ -1,6 +1,7 @@
 package github
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
@@ -180,7 +180,8 @@ func (s *Service) jobLogLocation(ctx context.Context, token, path string) (*url.
 }
 
 // logTail streams at most logLimit bytes of the log at location and keeps
-// the last tail of them, from a rune's start. cut says the log was longer.
+// the whole lines of their last tail bytes, past the END line of a key
+// block whose BEGIN line is not kept. cut says the log was longer.
 func (s *Service) logTail(ctx context.Context, location *url.URL, tail int) (string, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
@@ -197,13 +198,14 @@ func (s *Service) logTail(ctx context.Context, location *url.URL, tail int) (str
 		return "", false, fmt.Errorf("github: job log: %s", statusLine(response.StatusCode, ""))
 	}
 	body := io.LimitReader(response.Body, logLimit)
-	kept := make([]byte, 0, 2*tail)
+	// One byte more than the tail shows whether the tail starts a line.
+	kept := make([]byte, 0, 2*(tail+1))
 	chunk := make([]byte, 32*1024)
 	for {
 		n, err := body.Read(chunk)
 		kept = append(kept, chunk[:n]...)
-		if len(kept) > tail {
-			kept = append(kept[:0], kept[len(kept)-tail:]...)
+		if len(kept) > tail+1 {
+			kept = append(kept[:0], kept[len(kept)-tail-1:]...)
 		}
 		if errors.Is(err, io.EOF) {
 			break
@@ -214,10 +216,25 @@ func (s *Service) logTail(ctx context.Context, location *url.URL, tail int) (str
 	}
 	n, _ := io.ReadFull(response.Body, make([]byte, 1))
 	cut := n == 1
-	for len(kept) > 0 && !utf8.RuneStart(kept[0]) {
-		kept = kept[1:]
+	if len(kept) > tail {
+		kept = afterLine(kept)
+		if end := bytes.Index(kept, []byte("-----END ")); end >= 0 && !bytes.Contains(kept[:end], []byte("-----BEGIN ")) {
+			kept = afterLine(kept[end:])
+		}
+	}
+	if cut {
+		kept = kept[:bytes.LastIndexByte(kept, '\n')+1]
 	}
 	return strings.ToValidUTF8(string(kept), "\uFFFD"), cut, nil
+}
+
+// afterLine is what follows b's first line break, nil without one.
+func afterLine(b []byte) []byte {
+	i := bytes.IndexByte(b, '\n')
+	if i < 0 {
+		return nil
+	}
+	return b[i+1:]
 }
 
 func transportError(ctx context.Context, err error) error {
