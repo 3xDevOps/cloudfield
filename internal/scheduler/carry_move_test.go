@@ -27,12 +27,12 @@ func TestAccountMoveGivesTheStartedSandboxsOrigin(t *testing.T) {
 			e.share(t)
 			e.sched.UseUsageFallback(UsageFallback{Usage: claudeUsage{e.owner.ID: 10}, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
 			startScheduler(t, e.sched)
+			<-e.sched.RecoveryReady()
 			run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchHeadless)
 			if err != nil {
 				t.Fatal(err)
 			}
 			e.waitStoreStatus(t, run.ID, domain.RunRunning)
-			<-e.sched.RecoveryReady()
 			e.confine(run.ID, confined)
 			if _, err = e.bus.Publish(t.Context(), events.Event{WorkspaceID: e.ws.ID, RunID: run.ID, Payload: events.RunUsageLimitPayload{
 				Message: "You've hit your session limit · resets 3pm (UTC)", SessionID: "sess-1",

@@ -341,12 +341,12 @@ func TestAccountMoveAfterConfinedStartKeepsWorkspaceEgress(t *testing.T) {
 	e.share(t)
 	ctx := t.Context()
 	startScheduler(t, e.sched)
+	<-e.sched.RecoveryReady()
 	run, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchHeadless)
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.waitStoreStatus(t, run.ID, domain.RunRunning)
-	<-e.sched.RecoveryReady()
 	if spec := e.rt.byName(string(run.ID)).spec; !spec.Egress {
 		t.Fatal("the confined start is not behind the proxy")
 	}
