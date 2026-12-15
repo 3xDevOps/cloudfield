@@ -158,6 +158,10 @@ func (s PeerStore) Reserve(ctx context.Context, b peer.Binding, r peer.Request) 
 		if policyErr != nil && !errors.Is(policyErr, peer.ErrUnavailable) {
 			return policyErr
 		}
+		source, err := peer.Check(ctx, tx, b, r, p.EffectiveKind, now)
+		if err != nil {
+			return err
+		}
 		subject, err := json.Marshal(r.Subject)
 		if err != nil {
 			return err
@@ -186,6 +190,27 @@ func (s PeerStore) Reserve(ctx context.Context, b peer.Binding, r peer.Request) 
 			receipt = PeerReceipt{ID: id, State: "unavailable"}
 			return closePeer(ctx, tx, p, now, false)
 		}
+		if source != "" {
+			original, err := peerByID(ctx, tx, b, source, now)
+			if err != nil {
+				return err
+			}
+			replay, err := s.receipt(ctx, tx, b, original, now)
+			if err != nil {
+				return err
+			}
+			if replay.Answer == nil {
+				receipt = PeerReceipt{ID: id, State: "unavailable"}
+				return closePeer(ctx, tx, p, now, false)
+			}
+			p.ReuseOf, p.AnsweredBy = source, replay.AnsweredBy
+			if err := closePeer(ctx, tx, p, now, true); err != nil {
+				return err
+			}
+			replay.ID = p.ID
+			receipt = replay
+			return nil
+		}
 		receipt = PeerReceipt{ID: id, State: p.State, ExpiresAt: p.ExpiresAt}
 		fresh = true
 		return nil
@@ -199,14 +224,17 @@ func (s PeerStore) Reserve(ctx context.Context, b peer.Binding, r peer.Request) 
 func closePeer(ctx context.Context, tx *sql.Tx, p peer.Record, now time.Time, answered bool) error {
 	p.State = "unavailable"
 	if answered {
-		p.State, p.AnsweredBy = "answered", "server"
+		p.State = "answered"
+		if p.ReuseOf == "" {
+			p.AnsweredBy = "server"
+		}
 	}
 	at, err := encodeTime(now)
 	if err != nil {
 		return err
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE peer_request SET state=?,answered_by=?,recipient_visible=?,closed_at=?,expires_at=NULL
-		WHERE id=? AND state='pending'`, p.State, p.AnsweredBy, answered, at, p.ID)
+	res, err := tx.ExecContext(ctx, `UPDATE peer_request SET state=?,answered_by=?,recipient_visible=?,closed_at=?,expires_at=NULL,reuse_of=NULLIF(?, '')
+		WHERE id=? AND state='pending'`, p.State, p.AnsweredBy, answered, at, p.ReuseOf, p.ID)
 	if err != nil {
 		return err
 	}
@@ -299,9 +327,7 @@ func (s PeerStore) Finish(ctx context.Context, b peer.Binding, id string, reads 
 		if p.State != "pending" {
 			return peer.ErrConflict
 		}
-		switch p.EffectiveKind {
-		case "working_on", "owner_of", "status", "may_i", "decision", "preference", "why", "prefers", "doing":
-		default:
+		if !peer.ReadOnly(p.EffectiveKind) {
 			return peer.ErrInvalid
 		}
 		if p.revoked || !now.Before(*p.ExpiresAt) {
