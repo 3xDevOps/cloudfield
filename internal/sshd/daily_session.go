@@ -66,3 +66,19 @@ func (s *Server) assistantRelease(ctx context.Context, member domain.MemberID, p
 	}
 	return struct{}{}, nil
 }
+
+// retryPublish publishes run's branches again: for the Assistant, only the
+// branches its card showed, as run.republish's branches name them.
+func (s *Server) retryPublish(ctx context.Context, run *domain.Run, params json.RawMessage) ([]protocol.PublishRefusal, error) {
+	if !fromAssistant(ctx) {
+		return s.cfg.Runs.RetryPublish(ctx, run)
+	}
+	p, perr := decodeParams[protocol.RunRepublishParams](params)
+	if perr != nil {
+		return nil, perr
+	}
+	if p.Branches == nil {
+		return nil, invalidParams(protocol.MethodRunRepublish + ": branches is required from the Assistant: it publishes only the branches its card showed")
+	}
+	return s.cfg.Runs.RetryPublishAsShown(ctx, run, p.Branches)
+}

@@ -35,6 +35,19 @@ func (f *fakeRuns) setTurn(t *testing.T, run domain.RunID, at time.Time) {
 	t.Cleanup(func() { fakeTurns.Delete(f) })
 }
 
+// fakeShown holds, per fakeRuns, the branches each RetryPublishAsShown
+// was given.
+var fakeShown sync.Map
+
+func (f *fakeRuns) RetryPublishAsShown(ctx context.Context, run *domain.Run, shown []protocol.RepublishBranch) ([]protocol.PublishRefusal, error) {
+	got, _ := fakeShown.LoadOrStore(f, &[][]protocol.RepublishBranch{})
+	all, _ := got.(*[][]protocol.RepublishBranch)
+	f.mu.Lock()
+	*all = append(*all, shown)
+	f.mu.Unlock()
+	return f.RetryPublish(ctx, run)
+}
+
 func assistantCall(t *testing.T, e *testEnv, member domain.MemberID, method string, params any) *protocol.Error {
 	t.Helper()
 	raw, err := json.Marshal(params)
@@ -148,7 +161,12 @@ func TestDailyRepublishRunsOnlyFromItsCard(t *testing.T) {
 	e := newTestEnv(t, nil)
 	ctx := t.Context()
 	ended := createRunWithStatus(t, e, domain.RunAbandoned)
-	params := json.RawMessage(`{"run_id":"` + string(ended.ID) + `"}`)
+	shown := []protocol.RepublishBranch{{Branch: "cloudfield/x", Head: "abc123", Outcome: "push-failed", Retry: true}}
+	params, err := json.Marshal(protocol.RunRepublishParams{RunID: string(ended.ID), Branches: shown})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { fakeShown.Delete(e.runs) })
 	assistant := e.srv.AssistantLocal(e.member.ID)
 	card := func(id, method, state, params string) context.Context {
 		now := time.Now()
@@ -179,8 +197,20 @@ func TestDailyRepublishRunsOnlyFromItsCard(t *testing.T) {
 	if tried() != 0 {
 		t.Fatalf("refused calls tried %d publishes", tried())
 	}
+	bare := `{"run_id":"` + string(ended.ID) + `"}`
+	if _, perr := assistant.Call(card("card-bare", protocol.MethodRunRepublish, protocol.AssistantCardRunning, bare), protocol.MethodRunRepublish, json.RawMessage(bare)); perr == nil ||
+		perr.Code != protocol.CodeInvalidParams || !strings.Contains(perr.Message, "branches is required") {
+		t.Fatalf("the Assistant's run.republish naming no branches = %v, want it refused", perr)
+	}
+	if tried() != 0 {
+		t.Fatalf("refused calls tried %d publishes", tried())
+	}
 	if _, perr := assistant.Call(card("card-running", protocol.MethodRunRepublish, protocol.AssistantCardRunning, string(params)), protocol.MethodRunRepublish, params); perr != nil || tried() != 1 {
 		t.Fatalf("the Assistant's run.republish of its approved card = %v, %d tries", perr, tried())
+	}
+	got, _ := fakeShown.Load(e.runs)
+	if all, _ := got.(*[][]protocol.RepublishBranch); all == nil || len(*all) != 1 || len((*all)[0]) != 1 || (*all)[0][0] != shown[0] {
+		t.Fatalf("the branches the try was given = %v, want the card's %v", got, shown)
 	}
 	if _, perr := e.srv.Local(e.member.ID).Call(ctx, protocol.MethodRunRepublish, params); perr != nil || tried() != 2 {
 		t.Fatalf("a person's run.republish = %v, %d tries", perr, tried())

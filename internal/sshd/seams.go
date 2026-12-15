@@ -270,6 +270,10 @@ type RunController interface {
 	// sandbox on this server, again now and answers those still
 	// unpublished.
 	RetryPublish(ctx context.Context, run *domain.Run) ([]protocol.PublishRefusal, error)
+	// RetryPublishAsShown is RetryPublish of the branches a card showed,
+	// refused when they read otherwise under the try's hold, or when the try
+	// would commit.
+	RetryPublishAsShown(ctx context.Context, run *domain.Run, shown []protocol.RepublishBranch) ([]protocol.PublishRefusal, error)
 	// DiscardKept deletes the checkouts Cloudfield keeps for run's
 	// unpublished branches, and the work only they hold, while run has no
 	// sandbox.

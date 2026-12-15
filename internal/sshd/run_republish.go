@@ -28,7 +28,7 @@ func (s *Server) runRepublish(ctx context.Context, member domain.MemberID, param
 	if perr != nil {
 		return nil, perr
 	}
-	refusals, err := s.cfg.Runs.RetryPublish(ctx, run)
+	refusals, err := s.retryPublish(ctx, run, params)
 	noteChange(ctx)
 	if err != nil {
 		return nil, rpcError(err)

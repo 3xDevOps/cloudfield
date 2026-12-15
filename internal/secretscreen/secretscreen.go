@@ -98,11 +98,9 @@ func decoded(typ any, raw json.RawMessage) (json.RawMessage, error) {
 }
 
 // Reply is reply as the assistant may receive it: the files rule, then
-// only s's fields, then the text rule on every string and key.
+// only s's fields, then the text rule on every string and key. A method
+// that lists no fields answers only an empty object.
 func Reply(s Shape, params, reply json.RawMessage) (json.RawMessage, error) {
-	if len(s.Fields) == 0 {
-		return nil, errors.New("secretscreen: the method lists no fields")
-	}
 	dec := json.NewDecoder(bytes.NewReader(reply))
 	dec.UseNumber()
 	var v any
@@ -112,6 +110,12 @@ func Reply(s Shape, params, reply json.RawMessage) (json.RawMessage, error) {
 	root, _ := v.(map[string]any)
 	if root == nil {
 		return nil, errors.New("secretscreen: the reply is not an object")
+	}
+	if len(s.Fields) == 0 {
+		if len(root) > 0 {
+			return nil, errors.New("secretscreen: the method lists no fields")
+		}
+		return json.RawMessage(`{}`), nil
 	}
 	if err := s.Files.apply(params, root); err != nil {
 		return nil, err

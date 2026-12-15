@@ -28,8 +28,8 @@ func (s *Server) runInterrupt(ctx context.Context, member domain.MemberID, raw j
 	}
 	var stopped func() error
 	perr = s.admitWithoutLease(ctx, member, run.ID, protocol.MethodRunInterrupt, "the turn is theirs to interrupt", func() error {
-		if perr := s.turnStill(ctx, run.ID, p.Turn); perr != nil {
-			return perr
+		if turnErr := s.turnStill(ctx, run.ID, p.Turn); turnErr != nil {
+			return turnErr
 		}
 		stopped, err = s.cfg.Runs.Interrupt(ctx, run, member)
 		return err

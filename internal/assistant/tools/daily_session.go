@@ -30,8 +30,13 @@ var sessionActions = map[string]sessionAction{
 	protocol.MethodLaunchWaitingCancel: {secretscreen.Shape{Params: protocol.LaunchWaitingCancelParams{}, Fields: []string{"id", "state", "refusal"}}, launchCard, launchFacts},
 	protocol.MethodRunConversation:     {secretscreen.Shape{Params: protocol.RunConversationParams{}, Fields: []string{"opened"}}, conversationCard, sessionFacts(conversationFact)},
 	protocol.MethodRunChildrenAllow:    {secretscreen.Shape{Params: protocol.RunChildrenAllowParams{}, Fields: []string{"children"}}, subsessionsCard, sessionFacts(childrenFact)},
-	protocol.MethodRunRepublish:        {secretscreen.Shape{Params: protocol.RunIDParams{}, Fields: []string{"publish_refusals"}}, republishCard, sessionFacts(republishFact)},
+	protocol.MethodRunRepublish:        {secretscreen.Shape{Params: protocol.RunRepublishParams{}, Fields: republishFields}, republishCard, sessionFacts(republishFact)},
 }
+
+// republishFields are publish-again's result rows without git's error and
+// the note quoting it, which a commit hook can write.
+var republishFields = []string{"publish_refusals[].branch", "publish_refusals[].outcome", "publish_refusals[].head", "publish_refusals[].size",
+	"publish_refusals[].bound", "publish_refusals[].command", "publish_refusals[].retry", "publish_refusals[].retry_reason", "publish_refusals[].kept"}
 
 func init() {
 	for method, a := range sessionActions {
@@ -143,6 +148,13 @@ func modelCard(s *Server, ctx context.Context, req protocol.Request, c *protocol
 	run, card, rpcErr := s.sessionTarget(ctx, req.Method, p.RunID, c)
 	if rpcErr != nil {
 		return card, rpcErr
+	}
+	switch {
+	case run.Mode == string(domain.LaunchTUI):
+		return card, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: session %[2]s is a Standard session, where the model and effort change only inside the agent's own terminal: "+
+			"run cloudfield attach %[2]s and change them there", req.Method, run.ID)}
+	case !run.ACP:
+		return card, &protocol.Error{Code: protocol.CodeInvalidParams, Message: fmt.Sprintf("%s: session %s does not run its agent over ACP", req.Method, run.ID)}
 	}
 	change := func(before, after string) string {
 		if after == "" {
@@ -261,21 +273,24 @@ func launchCard(s *Server, ctx context.Context, req protocol.Request, _ *protoco
 	}, nil
 }
 
-// waitingLaunch reads the launch a launch.waiting.cancel names, as its
-// member's own list shows it.
+// waitingLaunch reads the launch a launch.waiting.cancel names from the
+// member's own list, which holds none of another member's.
 func (s *Server) waitingLaunch(ctx context.Context, req protocol.Request) (protocol.LaunchWaiting, *protocol.Error) {
 	p, err := protocol.DecodeParams[protocol.LaunchWaitingCancelParams](req.Params)
 	if err != nil || p.ID == "" {
 		return protocol.LaunchWaiting{}, &protocol.Error{Code: protocol.CodeInvalidParams, Message: req.Method + ": id is required"}
 	}
 	var list protocol.LaunchWaitingListResult
-	if rpcErr := s.call(ctx, protocol.MethodLaunchWaitingList, protocol.LaunchWaitingListParams{ID: p.ID}, &list); rpcErr != nil {
+	if rpcErr := s.call(ctx, protocol.MethodLaunchWaitingList, protocol.LaunchWaitingListParams{}, &list); rpcErr != nil {
 		return protocol.LaunchWaiting{}, rpcErr
 	}
-	if len(list.Waiting) != 1 {
-		return protocol.LaunchWaiting{}, &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("%s: no waiting launch %s", req.Method, p.ID)}
+	for _, in := range list.Waiting {
+		if in.ID == p.ID {
+			return in, nil
+		}
 	}
-	return list.Waiting[0], nil
+	return protocol.LaunchWaiting{}, &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf(
+		"%s: you have no waiting launch %s; the Assistant cancels only your own waiting launches", req.Method, p.ID)}
 }
 
 func conversationCard(s *Server, ctx context.Context, req protocol.Request, c *protocol.AssistantConfirmation) (protocol.DailyCard, *protocol.Error) {
@@ -354,19 +369,29 @@ func sessionFacts(extra func(run protocol.Run, params json.RawMessage) []protoco
 		if rpcErr != nil {
 			return nil, rpcErr
 		}
-		owner, rpcErr := s.whoIs(ctx, run.MemberID)
+		owner, rpcErr := s.pinnedMember(ctx, run.MemberID)
 		if rpcErr != nil {
 			return nil, rpcErr
 		}
 		controller := "nobody"
 		if run.ControllerMemberID != "" {
-			if controller, rpcErr = s.whoIs(ctx, run.ControllerMemberID); rpcErr != nil {
+			if controller, rpcErr = s.pinnedMember(ctx, run.ControllerMemberID); rpcErr != nil {
 				return nil, rpcErr
 			}
 		}
 		return append([]protocol.DailyFact{{Name: "owner", Label: "Owner", Value: owner}, {Name: "controller", Label: "In control", Value: controller}},
 			extra(run, params)...), nil
 	}
+}
+
+// pinnedMember is member as a fact pins it: you, or their name and member
+// id, since two members may share a name.
+func (s *Server) pinnedMember(ctx context.Context, member string) (string, *protocol.Error) {
+	name, rpcErr := s.whoIs(ctx, member)
+	if rpcErr != nil || member == s.Member {
+		return name, rpcErr
+	}
+	return name + " (" + member + ")", nil
 }
 
 func turnFact(run protocol.Run, _ json.RawMessage) []protocol.DailyFact {
@@ -443,11 +468,20 @@ func republishCard(s *Server, ctx context.Context, req protocol.Request, c *prot
 	if tried == 0 {
 		return card, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: session %s has no branch this try would publish: %s", req.Method, run.ID, republishRows(run.PublishRefusals))}
 	}
+	if protocol.RepublishCommits(run.PublishRefusals) {
+		return card, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
+			"%s: session %s has a failed commit, and publishing again from a card publishes only commits already made; use Publish again in the dashboard, or cloudfield republish %s", req.Method, run.ID, run.ID)}
+	}
+	c.Params, _ = json.Marshal(protocol.RunRepublishParams{RunID: run.ID, Branches: protocol.RepublishBranches(run.PublishRefusals)})
 	card.Title, card.Confirm = "Publish branches again", "Publish again"
-	card.Lines = append(card.Lines, protocol.DailyLine{Label: "Effect", Value: fmt.Sprintf("Runs the hourly try now, for at most %d minutes.", int(protocol.RunRepublishTimeout.Minutes()))})
+	card.Lines = append(card.Lines,
+		protocol.DailyLine{Label: "Effect", Value: fmt.Sprintf("Runs the hourly try now, for at most %d minutes.", int(protocol.RunRepublishTimeout.Minutes()))},
+		protocol.DailyLine{Label: "Commits", Value: republishNoCommit})
 	card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyTable, Label: "Branches", Rows: rows}
 	return card, nil
 }
+
+const republishNoCommit = "Commits nothing: only the heads listed are published, and nothing runs if they changed."
 
 // republishRows is a session's unpublished branches as its republish card
 // pins them.
