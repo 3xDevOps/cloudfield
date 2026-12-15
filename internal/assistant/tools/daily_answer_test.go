@@ -35,7 +35,7 @@ func (c *askCaller) Call(ctx context.Context, method string, params json.RawMess
 
 func openQuestion() protocol.AttentionQuestion {
 	return protocol.AttentionQuestion{ID: "q-1", Text: "Merge #12 now?", Source: "coord", State: protocol.QuestionOpen, Answers: true,
-		Options: []protocol.AttentionOption{{ID: "wait", Label: "Wait for the review"}, {ID: "merge", Label: "Merge now"}}}
+		Options: []protocol.CoordQuestionOption{{ID: "wait", Label: "Wait for the review"}, {ID: "merge", Label: "Merge now"}}}
 }
 
 // answerCard dispatches the Assistant's question.answer with p for a member
@@ -95,7 +95,7 @@ func TestDailyAnswerSwitchOffKeepsGrantRefusal(t *testing.T) {
 	card, perr := answerCard(t, false, caller, protocol.QuestionAnswerParams{QuestionID: "q-1", OptionID: "merge"})
 	want := protocol.MethodQuestionAnswer + ": the Assistant answers a session's question only for a member who uses grants; " +
 		"give it one with `cloudfield grant set --workspace <name> --allow answer.questions`, or answer the question yourself in Needs you or with `cloudfield answer`"
-	if perr == nil || perr.Code != protocol.CodeDenied || perr.Message != want || card != nil || len(caller.called()) != 0 {
+	if perr == nil || perr.Code != protocol.CodeDenied || perr.Message != want || card != nil || slices.Contains(caller.called(), protocol.MethodQuestionAnswer) {
 		t.Fatalf("answer with the option off = %v, card %+v, calls %v", perr, card, caller.called())
 	}
 }

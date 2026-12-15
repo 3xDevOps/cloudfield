@@ -73,7 +73,10 @@ scheduler: harness "custom" has no command for mode "acp"
 ```
 
 The launch returns once the session's sandbox runs, without waiting for the
-agent to start. A message sent while the agent starts is held: `run.inject`
+agent to start. If you pause before the first conversation opens, **Resume**
+reuses the agent if the server connected to its keeper during startup.
+
+The server holds messages sent while the agent starts. `run.inject`
 answers `outcome: "queued"`, the message reads **Queued**, and the agent gets
 the task first, then each held message in the order sent. If the agent does
 not start, each held message reads `not_sent` with the error that stopped it
@@ -489,7 +492,8 @@ and the button sends. The button changes with the turn:
 
 `Enter` never interrupts. `Mod+Shift+Enter` always queues, except a `/btw`
 message. `/` lists the agent's commands, led by `/btw` where the agent answers
-side questions, and `@` completes a path in the session's checkout. The menus under the box
+side questions, and `@` completes a path in the session's checkout. Pick a
+suggestion to insert it at the cursor and keep typing after it. The menus under the box
 set the agent's mode, and its model and effort together (**Fable 5.2 / High**). The footer shows context window use, such
 as **43%**, and turns the needs-you colour from 90%; click it for the breakdown, and for
 **Compact** when the agent has a `/compact` command.

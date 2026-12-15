@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -9,24 +10,34 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
-// A launch that claims a spare returns as a cold launch does, before its
-// agent has the task: an agent that sends nothing for a prompt counts as
-// having it after 1.5 s, which the launch does not wait for. The task still
-// reaches the agent once, ahead of a message sent right after the launch.
+// Hold the model change that precedes the task. The claim must return
+// while the agent cannot have taken the task, and the task must reach
+// the agent once, ahead of a message sent right after the launch.
 func TestAClaimReturnsBeforeItsAgentTakesTheTask(t *testing.T) {
 	t.Parallel()
 	e, rt := newSpareEnv(t)
+	model := make(chan struct{})
+	rt.fixture.HoldSetOption = model
+	release := sync.OnceFunc(func() { close(model) })
+	t.Cleanup(release)
 	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
 	spare := e.waitSpare(t)
-	agent := rt.all()[len(rt.all())-1]
-	began := time.Now()
+	agents := rt.all()
+	agent := agents[len(agents)-1]
+	timeout := time.AfterFunc(waitTimeout, release)
+	defer timeout.Stop()
 	claimed := e.launchClaude(t, acpmock.PromptWait, domain.LaunchOptions{Model: "opus"})
-	if took := time.Since(began); claimed.ID != spare || took >= 1500*time.Millisecond {
-		t.Fatalf("the launch made %s after %s, want the spare %s before its agent's 1.5 s to take the task ran out", claimed.ID, took, spare)
+	if !timeout.Stop() {
+		t.Fatal("the claim did not return while the agent waited for its model")
 	}
-	if _, err := e.sched.Inject(t.Context(), spare, e.member.ID, domain.AgentPrompt{Text: "say pong"}, false, nil); err != nil {
-		t.Fatalf("a message right after the launch: %v", err)
+	if claimed.ID != spare {
+		t.Fatalf("the launch made %s, want the spare %s", claimed.ID, spare)
 	}
+	e.holdPrompt(t, spare, "say pong")
+	if got := sentPrompts(t, agent); len(got) != 0 {
+		t.Fatalf("the spare's agent got %q before it accepted the model", got)
+	}
+	release()
 	e.opened(t, spare)
 	row, err := e.db.GetRun(t.Context(), spare)
 	if err != nil || row.HarnessSessionID == "" {

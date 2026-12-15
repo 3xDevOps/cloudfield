@@ -73,6 +73,7 @@ type answerInput struct {
 	Answer   string         `json:"answer,omitempty"`
 	OptionID string         `json:"option_id,omitempty"`
 	Values   map[string]any `json:"values,omitempty"`
+	Version  int            `json:"version,omitempty" jsonschema:"item's version"`
 	// IdempotencyKey repeats a teammate answer safely; an agent's
 	// question takes one answer, so a repeat finds nothing pending.
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
@@ -101,7 +102,7 @@ type stopInput struct {
 
 const idempotencyRule = " Reuse idempotency_key on a retry; "
 
-const closeRule = " With close warnings it is refused with them; show them to the user, then retry with acknowledge true."
+const closeRule = " Refused with any close warnings; show them to the user, then retry with acknowledge true."
 
 // killRule follows closeRule in the description of the op that kills.
 const killRule = " A kill without acknowledge is refused, with what it loses."
@@ -117,14 +118,14 @@ var writeOps = []Op{
 		protocol.MethodRunGet, protocol.MethodRunLaunch, protocol.MethodTemplateLaunch),
 	opOf("aether_message_session", "Message session", ScopeWrite, false, nextRuns,
 		"Use this when the user wants to tell a session's agent something, which cannot be taken back; it waits up to 45s if another member controls the session."+
-			idempotencyRule+"aether_get_session with it reads the message's state later, as for state accepted, a delivery still running. Without one, a repeat within 60s of a message not refused is sent once.", messageRun).hints(true, true).
+			idempotencyRule+"aether_get_session with it later reads the message's state, such as accepted while delivery runs. Without one, a repeat within 60s of a message not refused is sent once.", messageRun).hints(true, true).
 		offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodRunInject),
 	opOf("aether_answer", "Answer question", ScopeWrite, true, nextAttention,
 		"Use this when an aether_needs_attention item's answer_with is aether_answer: option_id (and values) for an agent's question, else answer.", answer).hints(true, true).
 		offer(TierConfirmed).calling(protocol.MethodAttentionList, protocol.MethodRunRoomPost, protocol.MethodRunInputRespond, protocol.MethodRunGet,
 		protocol.MethodRunRoomList, protocol.MethodQuestionAnswer),
 	opOf("aether_pause_session", "Pause session", ScopeWrite, true, nextRuns,
-		"Use this when the user wants an awake live session frozen until aether_resume_session. It keeps its memory. A pause is not use: after 48 hours without use the server removes a paused Standard or Enhanced session's sandbox, and the session stays open and paused until aether_resume_session starts a new one.", pauseRun(protocol.MethodRunPause, "Paused")).
+		"Use this when the user wants an awake live session frozen until aether_resume_session. It keeps its memory. A pause is not use: after 48 hours unused the server removes a paused Standard or Enhanced session's sandbox; it stays open and paused until aether_resume_session starts a new one.", pauseRun(protocol.MethodRunPause, "Paused")).
 		offer(TierReversible).calling(protocol.MethodServerInfo, protocol.MethodRunPause, protocol.MethodRunGet),
 	opOf("aether_resume_session", "Resume session", ScopeWrite, true, nextRuns,
 		"Use this when the user wants a paused, ended or no-sandbox session going again (an ended Background one as Standard), "+
@@ -142,7 +143,7 @@ var controlOps = []Op{
 		enum("decision", "allow", "deny").hints(true, true).hide(Assistant, "always", "digest").
 		offer(TierConfirmed).calling(protocol.MethodAttentionList, protocol.MethodServerInfo, protocol.MethodRunInputRespond),
 	opOf("aether_stop_session", "Kill or close session", ScopeControl, true, nextRuns,
-		"Use this when the user wants a session ended: its work is committed to its branch and its sandbox removed, and aether_resume_session reopens it in a new one. Without outcome it is killed and ends abandoned, never a way to park one. With outcome it is closed as merged or abandoned."+closeRule+killRule, stopRun).
+		"Use this when the user wants a session ended: its work is committed to its branch and its sandbox removed; aether_resume_session reopens it in a new one. Without outcome it is killed and ends abandoned, never a way to park one; with outcome it closes as merged or abandoned."+closeRule+killRule, stopRun).
 		enum("outcome", "merged", "abandoned").hints(true, false).
 		offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodRunKill, protocol.MethodRunCloseCheck, protocol.MethodRunClose, protocol.MethodRunGet),
 }
@@ -734,7 +735,7 @@ func pendingItem(ctx context.Context, read Call, runID, id string) (protocol.Att
 		return protocol.AttentionItem{}, err
 	}
 	for _, it := range items {
-		if it.RunID == runID && attentionRowOf(it, "").AnswerID == id {
+		if it.RunID == runID && attentionRowOf(it, "", Connector).AnswerID == id {
 			return it, nil
 		}
 	}
@@ -798,8 +799,16 @@ func answer(ctx context.Context, c calls, in answerInput) (string, any, error) {
 		if (in.OptionID == "") == (in.Answer == "") || in.Values != nil {
 			return "", nil, invalid("a session's question takes option_id, one of the item's options, or answer, in words")
 		}
+		if personOnly(it.Question) {
+			return "", nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
+				"question %s has pictures, a group or the in-person mark, so only a person answers it: under Needs you in the Cloudfield dashboard, or with `cloudfield answer`", in.AnswerID)}
+		}
+		if in.Version == 0 && pinned(it.Question) && c.surface != Assistant {
+			return "", nil, invalid("question %s has a later version, so aether_answer takes version, the one its aether_needs_attention item lists", in.AnswerID)
+		}
 		var res protocol.QuestionAnswerResult
-		if err := c.act(ctx, protocol.MethodQuestionAnswer, protocol.QuestionAnswerParams{QuestionID: in.AnswerID, OptionID: in.OptionID, Text: in.Answer}, &res); err != nil {
+		if err := c.act(ctx, protocol.MethodQuestionAnswer, protocol.QuestionAnswerParams{QuestionID: in.AnswerID, OptionID: in.OptionID, Text: in.Answer,
+			Version: in.Version, IdempotencyKey: cmp.Or(in.IdempotencyKey, fmt.Sprintf("connector-answer-%s-v%d", in.AnswerID, in.Version))}, &res); err != nil {
 			return "", nil, controlHeld(err)
 		}
 		return fmt.Sprintf("Session %s's question %s: %s.", in.RunID, in.AnswerID, res.State), map[string]any{"run_id": in.RunID, "question_id": in.AnswerID, "state": res.State}, nil

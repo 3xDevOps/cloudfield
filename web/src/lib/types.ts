@@ -117,9 +117,12 @@ export type AttentionKind =
  */
 export interface AttentionQuestion {
   id: string
+  /** What `question.answer` names as `version`; absent from a server without versioned questions. */
+  version?: number
+  group?: QuestionGroup
   text: string
   source: 'ask' | 'report' | 'needs-input'
-  options?: { id: string; label: string }[]
+  options?: QuestionOption[]
   pick?: string
   reason?: string
   default?: string
@@ -131,10 +134,60 @@ export interface AttentionQuestion {
   to_parent?: boolean
   /** The viewer may answer it now; on a defaulted question, only when the server would admit a late answer. */
   answers?: boolean
+  /** The session's checkout now; empty while the server cannot read it soundly. */
+  current_revision?: string
+  /** The checkout at current_revision has uncommitted changes. */
+  current_dirty?: boolean
+  /** Set while new pictures were asked for this version, by anyone. */
+  pictures_requested?: { at: string; by_name: string }
+}
+
+/** The checkout a person saw a decision against when confirming: the list's current_revision and current_dirty. */
+export interface ShownCheckout {
+  revision: string
+  dirty?: boolean
+}
+
+/** A retained capture an option shows. `revision` is the checkout it was taken at; `verified` is false when that was dirty or unknown. */
+export interface QuestionPicture {
+  packet_id: string
+  artifact_id: string
+  viewport: 'desktop' | 'phone'
+  caption: string
+  alt: string
+  digest?: string
+  revision?: string
+  verified?: boolean
+  width?: number
+  height?: number
+  /** The session no longer keeps this capture. */
+  expired?: boolean
+}
+
+export interface QuestionOption {
+  id: string
+  label: string
+  pictures?: QuestionPicture[]
+}
+
+/** Questions one session asked under the same group id; each keeps its own id and answer. */
+export interface QuestionGroup {
+  id: string
+  name?: string
 }
 
 export interface QuestionAnswerResult {
   state: string
+  version?: number
+}
+
+/** A version of a question that a later one replaced. */
+export interface QuestionVersion {
+  version: number
+  asked_at: string
+  options?: QuestionOption[]
+  pick?: string
+  reason?: string
 }
 
 /** A closed question of one of the caller's sessions, from `question.history`. */
@@ -153,6 +206,11 @@ export interface QuestionHistoryItem {
   answered_by?: string
   /** The connector that answered, or the grant an Assistant's answer passed under; absent for the app, the CLI and an Assistant answer a person approved. */
   answered_through?: string
+  /** Empty for a question closed before kinds were kept. */
+  answer_kind?: 'option' | 'words' | 'default'
+  answer_version?: number
+  /** The versions a replacement retired, oldest first. */
+  earlier?: QuestionVersion[]
 }
 
 /** One session that waits on the caller, under the first Needs you row that holds for it; an `ask` item is one question of it. */

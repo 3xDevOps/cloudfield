@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AppShell } from '@/components/shell/app-shell'
 import { api, ApiError, codeMethodNotFound } from '@/lib/api'
@@ -214,5 +214,123 @@ describe('History', () => {
     await panel().findByText(/\(q-new\)/)
     await act(async () => answer({ items: [entry('q-old', 'defaulted')] }))
     expect(panel().queryByText(/\(q-old\)/)).toBeNull()
+  })
+
+  it('keeps the earlier versions a replacement retired under the answered one', async () => {
+    readHistory(async () => ({
+      items: [entry('q-v', 'answered', {
+        answer_option: 'merge', answer_kind: 'option', answer_version: 3, answered_by: bob.id,
+        earlier: [
+          { version: 1, asked_at: '2026-12-04T10:00:00Z', options: [{ id: 'wait', label: 'Wait' }, { id: 'skip', label: 'Skip the review' }], pick: 'skip' },
+          { version: 2, asked_at: '2026-12-04T11:00:00Z', options },
+        ],
+      })],
+    }))
+    await showNeedsYou({ tab: 'history' })
+    fireEvent.click(await panel().findByText('Asked earlier · 2'))
+    const rows = () => panel().getAllByRole('listitem').map((row) => row.textContent)
+    await waitFor(() => expect(rows()).toContainEqual(expect.stringMatching(/^Asked .* · A Wait, B Skip the reviewAgent picks B$/)))
+    expect(panel().getByText('Agent picks B')).toBeDefined()
+    expect(panel().queryByText(/[Vv]ersion/)).toBeNull()
+    expect(rows()).toContainEqual(expect.stringMatching(/^Asked .* · A Wait for the review, B Merge now$/))
+  })
+
+  it('names a decision\'s options by letter, as Focus showed them, and a plain question\'s by label', async () => {
+    const grouped = (id: string) => {
+      const item = entry(id, 'answered', { answer_option: 'merge', answer_kind: 'option', answer_version: 1, answered_by: bob.id })
+      return { ...item, question: { ...item.question, group: { id: 'g' } } }
+    }
+    const pictured = (id: string) => {
+      const item = entry(id, 'answered', { answer_option: 'merge', answer_kind: 'option', answer_version: 1, answered_by: bob.id })
+      const picture = { packet_id: 'pkt-d', artifact_id: 'art-d', viewport: 'desktop' as const, caption: 'd', alt: 'd', expired: true }
+      return { ...item, question: { ...item.question, options: [options[0], { ...options[1], pictures: [picture] }] } }
+    }
+    readHistory(async () => ({
+      items: [grouped('q-g'), pictured('q-d'), entry('q-plain', 'answered', { answer_option: 'merge', answer_kind: 'option', answer_version: 1, answered_by: bob.id })],
+    }))
+    await showNeedsYou({ tab: 'history' })
+    expect(await panel().findAllByText('You answered: B · Merge now')).toHaveLength(2)
+    expect(panel().getAllByText('Its pick: A · Wait for the review')).toHaveLength(2)
+    expect(panel().getByText('You answered: Merge now')).toBeDefined()
+    expect(panel().getByText('Its pick: Wait for the review')).toBeDefined()
+  })
+
+  it('zooms an earlier picture from its thumbnail, and offers no zoom for an expired one', async () => {
+    vi.spyOn(api, 'devArtifactDownload').mockResolvedValue(new Blob(['png']))
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() }))
+    const shot = (artifact_id: string, over = {}) => ({ packet_id: 'pkt-z', artifact_id, viewport: 'desktop' as const, caption: artifact_id, alt: artifact_id, width: 1440, height: 900, ...over })
+    readHistory(async () => ({
+      items: [entry('q-z', 'answered', {
+        answer_option: 'merge', answer_kind: 'option', answer_version: 2, answered_by: bob.id,
+        earlier: [{ version: 1, asked_at: '2026-12-04T10:00:00Z', options: [
+          { id: 'wait', label: 'Wait', pictures: [shot('art-live')] },
+          { id: 'skip', label: 'Skip', pictures: [shot('art-gone', { expired: true })] },
+        ] }],
+      })],
+    }))
+    await showNeedsYou({ tab: 'history' })
+    fireEvent.click(await panel().findByText('Asked earlier · 1'))
+    const zoom = await panel().findByRole('button', { name: 'Zoom Wait, Desktop, picture 1' })
+    expect(panel().getByText('B, Skip, Desktop, picture 1: This picture has expired.')).toBeDefined()
+    expect(panel().queryByRole('button', { name: 'Zoom Skip, Desktop, picture 1' })).toBeNull()
+    fireEvent.click(zoom)
+    const dialog = await screen.findByRole('dialog', { name: 'A · Wait' })
+    expect(within(dialog).getByText('Desktop · 1440 × 900 · Revision unknown')).toBeDefined()
+  })
+
+  it('reads the pictures of an earlier version only once opened, and shows expired and denied ones as such', async () => {
+    const download = vi.spyOn(api, 'devArtifactDownload').mockImplementation(async ({ artifact_id }) => {
+      if (artifact_id === 'art-denied') throw new ApiError(200, 'bob owns this capture', -32001)
+      return new Blob(['png'])
+    })
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() }))
+    onTestFinished(() => download.mockRestore())
+    const shot = (artifact_id: string, over = {}) => ({ packet_id: 'pkt-h', artifact_id, viewport: 'desktop' as const, caption: artifact_id, alt: artifact_id, ...over })
+    readHistory(async () => ({
+      items: [entry('q-p', 'answered', {
+        answer_option: 'merge', answer_kind: 'option', answer_version: 2, answered_by: bob.id,
+        earlier: [{ version: 1, asked_at: '2026-12-04T10:00:00Z', options: [
+          { id: 'wait', label: 'Wait', pictures: [shot('art-live')] },
+          { id: 'skip', label: 'Skip', pictures: [shot('art-gone', { expired: true }), shot('art-denied')] },
+        ] }],
+      })],
+    }))
+    await showNeedsYou({ tab: 'history' })
+    const summary = await panel().findByText('Asked earlier · 1')
+    expect(download).not.toHaveBeenCalled()
+    fireEvent.click(summary)
+    expect(await panel().findByRole('img', { name: 'A, Wait, Desktop, picture 1' })).toBeDefined()
+    expect(panel().getByText('B, Skip, Desktop, picture 1: This picture has expired.')).toBeDefined()
+    expect(await panel().findByText('You can’t view this picture.')).toBeDefined()
+    expect(download.mock.calls.map(([params]) => params.artifact_id).sort()).toEqual(['art-denied', 'art-live'])
+  })
+
+  it.each([
+    ['an access change', () => useStore.getState().noteReachChange()],
+    ['a snapshot without one of their workspaces', () => useStore.getState().setWorkspaces([workspace])],
+  ])('reads past questions and their earlier pictures again after %s', async (_, change) => {
+    const download = vi.spyOn(api, 'devArtifactDownload').mockResolvedValue(new Blob(['png']))
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() }))
+    onTestFinished(() => download.mockRestore())
+    const page = async () => ({
+      items: [entry('q-r', 'answered', {
+        answer_option: 'merge', answer_kind: 'option', answer_version: 2, answered_by: bob.id,
+        earlier: [{ version: 1, asked_at: '2026-12-04T10:00:00Z', options: [
+          { id: 'wait', label: 'Wait', pictures: [{ packet_id: 'pkt-r', artifact_id: 'art-reach', viewport: 'desktop' as const, caption: 'reach', alt: 'reach' }] },
+        ] }],
+      })],
+    })
+    const read = readHistory(page, page)
+    await showNeedsYou({ tab: 'history' })
+    act(() => useStore.setState({ workspaces: { [workspace.id]: workspace, 'ws-other': { ...workspace, id: 'ws-other', name: 'other' } } }))
+    const summary = await panel().findByText('Asked earlier · 1')
+    fireEvent.click(summary)
+    expect(await panel().findByRole('img', { name: 'A, Wait, Desktop, picture 1' })).toBeDefined()
+    act(change)
+    expect(screen.queryByRole('img', { name: 'A, Wait, Desktop, picture 1' })).toBeNull()
+    fireEvent.click(await panel().findByText('Asked earlier · 1'))
+    expect(await panel().findByRole('img', { name: 'A, Wait, Desktop, picture 1' })).toBeDefined()
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(download.mock.calls.map(([params]) => params.artifact_id)).toEqual(['art-reach', 'art-reach'])
   })
 })

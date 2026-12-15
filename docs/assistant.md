@@ -709,8 +709,9 @@ uses grants`. The session gets the answer as inbox mail:
 chose option merge: "Merge now"`, then `This is not Ada's consent for
 releases, credentials, repository settings or other restricted actions.` An
 answer the grant does not cover waits on a card, and once you approve it the
-mail names you. A question asked `in_person` is refused to the assistant,
-card or not. The assistant answers each question once: a second answer is
+mail names you. A question with pictures, in a group, past version 1 or
+asked `in_person` is refused to the assistant before any card, with a
+grant or without, and the refusal suggests no grant. The assistant answers each question once: a second answer is
 refused with `your Assistant's answer to question q-… is already done since
 <time>`. An answer a server restart cut off is marked uncertain and never
 sent again.

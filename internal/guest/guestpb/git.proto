@@ -42,6 +42,9 @@ service Git {
   rpc Patch(PatchRequest) returns (PatchReply);
   // Head returns the commit the checkout's HEAD names.
   rpc Head(HeadRequest) returns (HeadReply);
+  // Observe reads the checkout now: the commit HEAD names, and whether
+  // its files are exactly that commit's.
+  rpc Observe(ObserveRequest) returns (ObserveReply);
   // Stage writes a tree of the whole checkout, as a snapshot does: for the
   // server's final commit over a copy of the checkout's own index, which
   // Install can then make the checkout's, or, for a server older than
@@ -225,6 +228,15 @@ message HeadRequest {
 
 message HeadReply {
   string commit = 1;
+}
+
+message ObserveRequest {
+  string key = 1;
+}
+
+message ObserveReply {
+  string head = 1;
+  bool clean = 2;
 }
 
 message StageRequest {

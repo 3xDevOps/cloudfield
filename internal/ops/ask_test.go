@@ -15,7 +15,7 @@ import (
 func TestConnectorAnswersASessionsQuestion(t *testing.T) {
 	ask := protocol.AttentionItem{Kind: protocol.AttentionKindAsk, RunID: "run-1", WorkspaceID: "ws-1", Reason: "Asks you",
 		Question: &protocol.AttentionQuestion{ID: "q-1", Text: "Merge #12 now?", Source: "ask", Pick: "merge", Reason: "checks are green",
-			Options: []protocol.AttentionOption{{ID: "wait", Label: "Wait"}, {ID: "merge", Label: "Merge"}}, Default: "wait",
+			Options: []protocol.CoordQuestionOption{{ID: "wait", Label: "Wait"}, {ID: "merge", Label: "Merge"}}, Default: "wait",
 			Deadline: "2026-12-04T15:00:00Z", Urgency: protocol.QuestionUrgencySoon, State: protocol.QuestionOpen}}
 	f := newFake(t)
 	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{ask}})
@@ -33,8 +33,8 @@ func TestConnectorAnswersASessionsQuestion(t *testing.T) {
 	for _, c := range []struct {
 		field, value, params string
 	}{
-		{"option_id", "merge", `{"question_id":"q-1","option_id":"merge"}`},
-		{"answer", "use staging", `{"question_id":"q-1","text":"use staging"}`},
+		{"option_id", "merge", `{"question_id":"q-1","option_id":"merge","idempotency_key":"connector-answer-q-1-v0"}`},
+		{"answer", "use staging", `{"question_id":"q-1","text":"use staging","idempotency_key":"connector-answer-q-1-v0"}`},
 	} {
 		f.calls = nil
 		if text, _ := run(t, cs, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-1", c.field: c.value}); text != "Session run-1's question q-1: answered." {
@@ -61,8 +61,118 @@ func TestConnectorAnswersASessionsQuestion(t *testing.T) {
 	if text, _ := run(t, as, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-1", "option_id": "merge"}); text != "Session run-1's question q-1: answered." {
 		t.Fatalf("assistant's answer = %q", text)
 	}
-	if got := f.acted(); got.method != protocol.MethodQuestionAnswer || got.params != `{"question_id":"q-1","option_id":"merge"}` {
+	if got := f.acted(); got.method != protocol.MethodQuestionAnswer || got.params != `{"question_id":"q-1","option_id":"merge","idempotency_key":"connector-answer-q-1-v0"}` {
 		t.Fatalf("the assistant's aether_answer called %s %s, want question.answer, which its tool socket and grant decide", got.method, got.params)
+	}
+}
+
+// A question with pictures, a group or the in-person mark points a
+// connector at a person, and aether_answer refuses it before calling the
+// server, with or without a version. A plain question past version 1
+// lists its version, and aether_answer sends the version named, with a
+// key, refusing to answer without one before calling the server.
+func TestConnectorAnswersAQuestionByVersion(t *testing.T) {
+	pictured := protocol.AttentionItem{Kind: protocol.AttentionKindAsk, RunID: "run-1", WorkspaceID: "ws-1", Reason: "Asks you",
+		Question: &protocol.AttentionQuestion{ID: "q-1", Version: 2, Text: "Which chart?", Source: "ask", State: protocol.QuestionOpen,
+			Options: []protocol.CoordQuestionOption{{ID: "a", Label: "Bars", Pictures: []protocol.QuestionPicture{
+				{PacketID: "pkt-1", ArtifactID: "art-1", Viewport: "desktop", Caption: "Bars", Alt: "Bars"},
+				{PacketID: "pkt-1", ArtifactID: "art-2", Viewport: "phone", Caption: "Bars", Alt: "Bars"}}}, {ID: "b", Label: "Line"}}}}
+	plain := pictured
+	plain.Question = &protocol.AttentionQuestion{ID: "q-2", Version: 2, Text: "Which chart?", Source: "ask", State: protocol.QuestionOpen,
+		Options: []protocol.CoordQuestionOption{{ID: "a", Label: "Bars"}, {ID: "b", Label: "Line"}}}
+	f := newFake(t)
+	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{pictured, plain}})
+	f.answers[protocol.MethodQuestionAnswer] = returns(protocol.QuestionAnswerResult{State: protocol.QuestionAnswered, Version: 2})
+	cs := connectorSession(t, f, ScopeWrite)
+
+	_, out := run(t, cs, "aether_needs_attention", map[string]any{})
+	rows := out["items"].([]any)
+	if row := rows[0].(map[string]any); row["answer_with"] != "a person in Needs you in the Cloudfield dashboard or cloudfield answer; a connector may not answer it" {
+		t.Fatalf("pictured ask row = %v, want a person to answer", row)
+	}
+	if row := rows[1].(map[string]any); row["version"] != float64(2) || row["answer_with"] != "aether_answer with version and option_id or answer" {
+		t.Fatalf("plain ask row = %v, want its version", row)
+	}
+	f.calls = nil
+	for _, version := range []any{nil, 2} {
+		args := map[string]any{"run_id": "run-1", "answer_id": "q-1", "option_id": "a"}
+		if version != nil {
+			args["version"] = version
+		}
+		text, _, failed := try(t, cs, "aether_answer", args)
+		if !failed || !strings.HasPrefix(text, "question q-1 has pictures, a group or the in-person mark, so only a person answers it: under Needs you in the Cloudfield dashboard, or with `cloudfield answer`") {
+			t.Fatalf("answer naming version %v to a pictured question = %q", version, text)
+		}
+	}
+	text, _, failed := try(t, cs, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-2", "option_id": "a"})
+	if !failed || !strings.HasPrefix(text, "question q-2 has a later version, so aether_answer takes version, the one its aether_needs_attention item lists") {
+		t.Fatalf("answer without a version = %q", text)
+	}
+	for _, c := range f.calls {
+		if c.method == protocol.MethodQuestionAnswer {
+			t.Fatalf("a refused answer called %s %s", c.method, c.params)
+		}
+	}
+	if _, _, failed = try(t, cs, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-2", "option_id": "a", "version": 1}); failed {
+		t.Fatal("an answer naming an older version failed before the server judged it")
+	}
+	if got := f.acted(); got.method != protocol.MethodQuestionAnswer || got.params != `{"question_id":"q-2","option_id":"a","version":1,"idempotency_key":"connector-answer-q-2-v1"}` {
+		t.Fatalf("aether_answer called %s %s, want the version named and a key", got.method, got.params)
+	}
+	grouped := *plain.Question
+	grouped.Version, grouped.Group = 1, &protocol.QuestionGroup{ID: "charts"}
+	marked := *plain.Question
+	marked.Version, marked.InPerson = 1, true
+	for _, q := range []*protocol.AttentionQuestion{&grouped, &marked} {
+		if got := answerWith(protocol.AttentionItem{Kind: protocol.AttentionKindAsk, Question: q}); got != "a person in Needs you in the Cloudfield dashboard or cloudfield answer; a connector may not answer it" {
+			t.Fatalf("answer_with of %+v = %q", q, got)
+		}
+	}
+}
+
+// The Assistant names no version, so its row of a question with pictures or
+// past version 1 lists none and points at the person. Its aether_answer to
+// one with pictures is refused before the server is called; to a plain one
+// past version 1 it goes to question.answer, where its tool socket gives
+// its own refusal.
+func TestAssistantLeavesAQuestionByVersionToThePerson(t *testing.T) {
+	pictured := protocol.AttentionItem{Kind: protocol.AttentionKindAsk, RunID: "run-1", WorkspaceID: "ws-1", Reason: "Asks you",
+		Question: &protocol.AttentionQuestion{ID: "q-1", Version: 2, Text: "Which chart?", Source: "ask", State: protocol.QuestionOpen,
+			Options: []protocol.CoordQuestionOption{{ID: "a", Label: "Bars", Pictures: []protocol.QuestionPicture{
+				{PacketID: "pkt-1", ArtifactID: "art-1", Viewport: "desktop", Caption: "Bars", Alt: "Bars"}}}, {ID: "b", Label: "Line"}}}}
+	plain := pictured
+	plain.Question = &protocol.AttentionQuestion{ID: "q-2", Version: 2, Text: "Which chart?", Source: "ask", State: protocol.QuestionOpen,
+		Options: []protocol.CoordQuestionOption{{ID: "a", Label: "Bars"}, {ID: "b", Label: "Line"}}}
+	f := newFake(t)
+	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{pictured, plain}})
+	refusal := "question.answer: question q-2 has a later version, so the Assistant cannot answer it, even on a card"
+	f.errs[protocol.MethodQuestionAnswer] = &protocol.Error{Code: protocol.CodeDenied, Message: refusal}
+	as := assistantSession(t, f.call)
+
+	_, out := run(t, as, "aether_needs_attention", map[string]any{})
+	for _, r := range out["items"].([]any) {
+		row := r.(map[string]any)
+		_, version := row["version"]
+		_, pictures := row["pictures"]
+		if version || pictures || row["answer_with"] != "a person in Needs you in the Cloudfield dashboard or cloudfield answer; the Assistant may not answer it" {
+			t.Fatalf("assistant's ask row = %v, want no version, no pictures and the person to answer", row)
+		}
+	}
+	f.calls = nil
+	if text, _, failed := try(t, as, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-1", "option_id": "a"}); !failed ||
+		!strings.HasPrefix(text, "question q-1 has pictures, a group or the in-person mark, so only a person answers it") {
+		t.Fatalf("assistant's answer to a pictured question = %q", text)
+	}
+	for _, c := range f.calls {
+		if c.method == protocol.MethodQuestionAnswer {
+			t.Fatalf("a refused answer called %s %s", c.method, c.params)
+		}
+	}
+	if text, _, failed := try(t, as, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-2", "option_id": "a"}); !failed || !strings.Contains(text, refusal) {
+		t.Fatalf("assistant's answer = %q, want the Assistant's own refusal", text)
+	}
+	if got := f.acted(); got.method != protocol.MethodQuestionAnswer || got.params != `{"question_id":"q-2","option_id":"a","idempotency_key":"connector-answer-q-2-v0"}` {
+		t.Fatalf("assistant's aether_answer called %s %s, want question.answer with no version", got.method, got.params)
 	}
 }
 

@@ -240,6 +240,16 @@ export function refreshAttention(): Promise<boolean> {
   return inFlight
 }
 
+/** One list read whose result goes only to its caller: it neither takes nor waits for the shared read, and writes nothing. */
+export async function readOnce(): Promise<{ items: AttentionItem[]; defaulted?: AttentionItem[] } | undefined> {
+  try {
+    const { items, defaulted } = await api.attentionList(cutoff?.since ? { defaulted_since: cutoff.since } : {})
+    return { items, defaulted }
+  } catch {
+    return undefined
+  }
+}
+
 /** Whether a read that starts after this call succeeds: one already in flight began before it and does not count. */
 export async function freshAttention(): Promise<boolean> {
   while (inFlight) await inFlight

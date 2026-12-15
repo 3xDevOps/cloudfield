@@ -192,15 +192,28 @@ func (p *gitPair) serve(t *testing.T, server func(*gitService) guestpb.GitServer
 // nextDiff waits for a run.diff event that ok accepts.
 func (p *gitPair) nextDiff(t *testing.T, ok func(events.RunDiffPayload) bool) events.RunDiffPayload {
 	t.Helper()
-	timeout := time.After(15 * time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	return p.waitDiff(t, ctx, ok)
+}
+
+func (p *gitPair) waitDiff(t *testing.T, ctx context.Context, ok func(events.RunDiffPayload) bool) events.RunDiffPayload {
+	t.Helper()
+	var last events.RunDiffPayload
 	for {
 		select {
-		case ev := <-p.diffs:
-			if payload, isDiff := ev.Payload.(events.RunDiffPayload); isDiff && ok(payload) {
-				return payload
+		case ev, open := <-p.diffs:
+			if !open {
+				t.Fatal("run.diff subscription closed")
 			}
-		case <-timeout:
-			t.Fatal("no matching run.diff event")
+			if payload, isDiff := ev.Payload.(events.RunDiffPayload); isDiff {
+				if ok(payload) {
+					return payload
+				}
+				last = payload
+			}
+		case <-ctx.Done():
+			t.Fatalf("no matching run.diff event: %v; last tree %q, left out %v, not current %+v", ctx.Err(), last.Tree, last.LeftOut, last.NotCurrent)
 		}
 	}
 }

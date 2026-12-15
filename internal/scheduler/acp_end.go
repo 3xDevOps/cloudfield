@@ -346,6 +346,7 @@ func (d *acpDriver) stopAdapter(ctx context.Context, run domain.RunID) error {
 // stopAdapterLocked keeps the adapter's exec identity in the sidecar when the
 // adapter may still be running, so a later open stops it.
 func (d *acpDriver) stopAdapterLocked(ctx context.Context, run domain.RunID) error {
+	d.dropKeeperAhead(run, d.takeKeeperAhead(run))
 	d.mu.Lock()
 	r := d.runs[run]
 	delete(d.runs, run)
@@ -437,6 +438,8 @@ func (d *acpDriver) letGo(run domain.RunID) *acpRun {
 func (d *acpDriver) shutdown() {
 	d.mu.Lock()
 	d.closed = true
+	ahead := d.ahead
+	d.ahead = make(map[domain.RunID]*keeperAhead)
 	type detaching struct {
 		run  domain.RunID
 		r    *acpRun
@@ -453,6 +456,9 @@ func (d *acpDriver) shutdown() {
 	ctx, cancel := context.WithTimeout(context.Background(), acpStopGrace)
 	defer cancel()
 	var wg sync.WaitGroup
+	for run, k := range ahead {
+		wg.Go(func() { d.dropKeeperAhead(run, k) })
+	}
 	for _, x := range all {
 		wg.Go(func() {
 			if x.r.keeper == nil {

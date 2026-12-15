@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/collab"
@@ -19,8 +20,29 @@ import (
 )
 
 func init() {
-	registerGuarded(protocol.MethodQuestionAnswer, permissions.Steer, questionTarget, (*Server).questionAnswer)
-	registerGuarded(protocol.MethodQuestionDismiss, permissions.Steer, questionTarget, (*Server).questionDismiss)
+	registerMethod(protocol.MethodQuestionAnswer, questionMethod(protocol.MethodQuestionAnswer, (*Server).questionAnswer))
+	registerMethod(protocol.MethodQuestionDismiss, questionMethod(protocol.MethodQuestionDismiss, (*Server).questionDismiss))
+}
+
+// questionMethod is h behind the steer check on the asking session. Until
+// h runs, one not-found stands for a question that does not exist and one
+// in a workspace the caller cannot reach; h's own refusals pass unchanged.
+func questionMethod(method string, h methodHandler) methodHandler {
+	return func(s *Server, ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
+		ran := false
+		out, perr := guarded(method, permissions.Steer, questionTarget, func(s *Server, ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
+			ran = true
+			return h(s, ctx, member, params)
+		})(s, ctx, member, params)
+		if perr != nil && perr.Code == protocol.CodeNotFound && !ran {
+			var p struct {
+				QuestionID string `json:"question_id"`
+			}
+			_ = json.Unmarshal(params, &p)
+			return nil, unknownQuestion(method, p.QuestionID)
+		}
+		return out, perr
+	}
 }
 
 // QuestionService keeps the questions sessions ask their owners (the
@@ -44,7 +66,11 @@ func (s *Server) questionService() (QuestionService, *protocol.Error) {
 	return s.cfg.Services.Questions, nil
 }
 
-func (s *Server) question(ctx context.Context, id string) (*store.Question, *protocol.Error) {
+func unknownQuestion(method, id string) *protocol.Error {
+	return &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("%s: unknown question %s", method, id)}
+}
+
+func (s *Server) question(ctx context.Context, method, id string) (*store.Question, *protocol.Error) {
 	if id == "" {
 		return nil, invalidParams("question_id is required")
 	}
@@ -54,7 +80,7 @@ func (s *Server) question(ctx context.Context, id string) (*store.Question, *pro
 	}
 	q, err := svc.Question(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
-		return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("%s: unknown question %s", protocol.MethodQuestionAnswer, id)}
+		return nil, unknownQuestion(method, id)
 	}
 	if err != nil {
 		return nil, rpcError(err)
@@ -68,7 +94,7 @@ func questionTarget(s *Server, ctx context.Context, raw json.RawMessage) (permis
 	if perr != nil {
 		return permissions.Target{}, perr
 	}
-	q, perr := s.question(ctx, p.QuestionID)
+	q, perr := s.question(ctx, protocol.MethodQuestionAnswer, p.QuestionID)
 	if perr != nil {
 		return permissions.Target{}, perr
 	}
@@ -93,15 +119,32 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 		return nil, invalidParams("one of option_id and text is required")
 	case len(p.Text) > protocol.CoordMaxBodyBytes:
 		return nil, invalidParams(fmt.Sprintf("text exceeds %d bytes", protocol.CoordMaxBodyBytes))
+	case p.Version < 0:
+		return nil, invalidParams("version must be a question version from 1")
+	case len(p.IdempotencyKey) > protocol.CoordMaxIdempotencyKeyBytes || strings.ContainsAny(p.IdempotencyKey, "\x00\r\n"):
+		return nil, invalidParams("idempotency_key is invalid")
 	}
-	q, perr := s.question(ctx, p.QuestionID)
+	q, perr := s.question(ctx, method, p.QuestionID)
 	if perr != nil {
 		return nil, perr
 	}
 	if perr = s.dailyAnswerAuthority(ctx, member, raw, q); perr != nil {
 		return nil, perr
 	}
-	answer := store.QuestionAnswer{ID: q.ID, OptionID: p.OptionID, Text: p.Text, By: member, Device: connDevice(ctx)}
+	caller := notAPerson(ctx)
+	if perr = personAnswersRefusal(caller, q); perr != nil {
+		return nil, perr
+	}
+	answer := store.QuestionAnswer{ID: q.ID, OptionID: p.OptionID, Text: p.Text, Version: p.Version, Key: p.IdempotencyKey, By: member, Device: connDevice(ctx)}
+	if caller != "" {
+		// No version means version 1. Pinned to the version judged here: a
+		// replacement before the write raises the version, and the write
+		// refuses it.
+		if max(p.Version, 1) != q.Version {
+			return nil, s.questionChangeError(ctx, method, q, q, store.ErrQuestionChanged)
+		}
+		answer.Version = q.Version
+	}
 	if perr = s.connectorQuestionRefusal(ctx, q, &answer); perr != nil {
 		return nil, perr
 	}
@@ -118,11 +161,35 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 		return nil, perr
 	}
 	var answered *store.Question
+	var expired *protocol.Error
+	// The answer records the checkout its Needs you list showed, when the
+	// server kept that reading, and reads none itself.
 	act := func() error {
+		var live []string
+		if live, expired = s.judgePictures(ctx, svc, answer); expired != nil {
+			return expired
+		}
+		if seen, ok := s.shownObservation(q.RunID, p.ShownCheckout); live != nil && ok {
+			answer.Checkout, answer.CheckoutDirty, answer.CheckoutObservedAt = seen.Head, !seen.Clean, seen.at
+			answer.PictureRevisions = live
+		}
 		answered, err = svc.AnswerQuestion(ctx, answer)
 		return err
 	}
 	err = s.admitRecipient(ctx, member, q.RunID, method, act)
+	if expired != nil {
+		return nil, s.failDelegateAnswer(ctx, answer, expired)
+	}
+	if errors.Is(err, store.ErrAnswerReplayed) && answered != nil {
+		// A needs-input answer's delivery is not recorded with it, so its
+		// retry learns the question is answered, never that the prompt
+		// arrived. The Assistant's answer never replays its own: one it
+		// repeats is a person's, which landed instead.
+		if q.Source == store.QuestionFromNeedsInput || answer.Delegate != nil {
+			return nil, s.failDelegateAnswer(ctx, answer, s.questionClosed(ctx, answered))
+		}
+		return protocol.QuestionAnswerResult{State: answered.State, Version: answered.AnswerVersion}, nil
+	}
 	if perr = s.questionChangeError(ctx, method, q, answered, err); perr != nil {
 		return nil, s.failDelegateAnswer(ctx, answer, perr)
 	}
@@ -149,12 +216,13 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 		}
 		svc.QuestionSettled(ctx, answered)
 	}
-	return protocol.QuestionAnswerResult{State: answered.State}, nil
+	return protocol.QuestionAnswerResult{State: answered.State, Version: answered.AnswerVersion}, nil
 }
 
-// intendDelegateAnswer refuses the Assistant a question for a person, and
-// records its answer to any other in delegate_actions as intended before it
-// runs, refusing a second one for the question, and marks a with it. An
+// intendDelegateAnswer refuses the Assistant a question for a person or
+// one with pictures, a group or a later version, and records its answer to
+// any other in delegate_actions as intended before it runs, refusing a
+// second one for the question, and marks a with it. An
 // answer a grant passed names the grant in a.Through; one a person approved
 // on a card stays theirs.
 func (s *Server) intendDelegateAnswer(ctx context.Context, member domain.MemberID, q *store.Question, a *store.QuestionAnswer) *protocol.Error {
@@ -162,10 +230,13 @@ func (s *Server) intendDelegateAnswer(ctx context.Context, member domain.MemberI
 	if !fromAssistant(ctx) {
 		return nil
 	}
-	if q.InPerson {
+	if q.Version > 1 {
 		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
-			"%s: question %s is for a person in the Cloudfield app or CLI, so the Assistant cannot answer it, even on a card", method, q.ID)}
+			"%s: question %s has a later version, so the Assistant cannot answer it, even on a card", method, q.ID)}
 	}
+	// Pinned to the version judged here: a replacement before the answer
+	// is written raises the version, and the write refuses it.
+	a.Version = q.Version
 	st, ok := s.cfg.Store.(store.DelegateActionStore)
 	if !ok {
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": this server keeps no record of the Assistant's answers, so the Assistant cannot answer"}
@@ -278,8 +349,15 @@ func (s *Server) questionChangeError(ctx context.Context, method string, q, afte
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, store.ErrUnknownOption), errors.Is(err, store.ErrAnswerTooLong):
+	case errors.Is(err, store.ErrUnknownOption), errors.Is(err, store.ErrAnswerTooLong), errors.Is(err, store.ErrQuestionVersionRequired):
 		return invalidParams(err.Error())
+	case errors.Is(err, store.ErrQuestionChanged) && after != nil:
+		data, _ := json.Marshal(protocol.QuestionRefusal{Reason: protocol.ErrorReasonVersionChanged, Version: after.Version, State: after.State})
+		return &protocol.Error{Code: protocol.CodeConflict, Data: data, Message: fmt.Sprintf(
+			"%s: question %s changed: it is at version %d now; review it again and answer that version", method, q.ID, after.Version)}
+	case errors.Is(err, store.ErrAnswerKeyConflict):
+		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
+			"%s: idempotency_key already answered question %s with another answer; use a new key for a new answer", method, q.ID)}
 	case errors.Is(err, store.ErrQuestionsOff):
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf(
 			"%s: workspace %s has the questions setting off (a workspace admin turns it on with `cloudfield workspace settings --questions on`)", method, q.WorkspaceID)}
@@ -291,7 +369,9 @@ func (s *Server) questionChangeError(ctx context.Context, method string, q, afte
 			"%s: session %s ended and no session it reports to is live, so nothing would read an answer to question %s; launch a follow-up session with your answer, or dismiss the question", method, q.RunID, q.ID)}
 	case errors.Is(err, store.ErrQuestionClosed) && after != nil:
 		return s.questionClosed(ctx, after)
-	case errors.Is(err, permissions.ErrDenied), errors.Is(err, permissions.ErrNoAccess):
+	case errors.Is(err, store.ErrNotFound), errors.Is(err, permissions.ErrNoAccess):
+		return unknownQuestion(method, q.ID)
+	case errors.Is(err, permissions.ErrDenied):
 		return checkError(method, err)
 	}
 	return acpError(err)
@@ -305,7 +385,7 @@ func (s *Server) questionDismiss(ctx context.Context, member domain.MemberID, ra
 	if perr != nil {
 		return nil, perr
 	}
-	q, perr := s.question(ctx, p.QuestionID)
+	q, perr := s.question(ctx, method, p.QuestionID)
 	if perr != nil {
 		return nil, perr
 	}
@@ -329,14 +409,18 @@ func (s *Server) questionDismiss(ctx context.Context, member domain.MemberID, ra
 // questionClosed refuses an answer that lost to an earlier change of q.
 func (s *Server) questionClosed(ctx context.Context, q *store.Question) *protocol.Error {
 	msg := fmt.Sprintf("question %s is already %s", q.ID, q.State)
+	refusal := protocol.QuestionRefusal{Reason: protocol.ErrorReasonAlreadyAnswered, Version: q.Version, State: q.State,
+		AnsweredBy: string(q.AnsweredBy), AnsweredThrough: q.AnsweredThrough}
 	if q.ClosedAt != nil {
 		msg += " since " + q.ClosedAt.UTC().Format("2006-01-02 15:04 UTC")
+		refusal.ClosedAt = q.ClosedAt.UTC().Format(time.RFC3339)
 	}
 	if q.AnsweredBy != "" {
 		name := string(q.AnsweredBy)
 		if m, err := s.cfg.Store.GetMember(ctx, q.AnsweredBy); err == nil {
 			name = m.DisplayName
 		}
+		refusal.AnsweredByName = name
 		msg += " by " + name
 		if q.AnsweredThrough != "" {
 			msg += " through " + q.AnsweredThrough
@@ -358,7 +442,11 @@ func (s *Server) questionClosed(ctx context.Context, q *store.Question) *protoco
 	case protocol.QuestionWithdrawn:
 		msg += ": the session withdrew it"
 	}
-	return &protocol.Error{Code: protocol.CodeConflict, Message: msg}
+	if q.State != protocol.QuestionAnswered && q.State != protocol.QuestionAnsweredLate {
+		return &protocol.Error{Code: protocol.CodeConflict, Message: msg}
+	}
+	data, _ := json.Marshal(refusal)
+	return &protocol.Error{Code: protocol.CodeConflict, Message: msg, Data: data}
 }
 
 // QuestionAnswerScopes are the connector scopes, any one of which lets a
@@ -380,13 +468,45 @@ func (s *Server) connectorQuestionRefusal(ctx context.Context, q *store.Question
 	if !ok || id.connector == "" {
 		return nil
 	}
-	label := ConnectorLabel(id.connectorClient, id.connector)
-	if q.InPerson {
-		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
-			"%s: question %s is for a person in the Cloudfield app or CLI, so %s cannot answer it", protocol.MethodQuestionAnswer, q.ID, label)}
-	}
-	a.Through = label
+	a.Through = ConnectorLabel(id.connectorClient, id.connector)
 	return scopeRefusal(id, protocol.MethodQuestionAnswer, QuestionAnswerScopes(q))
+}
+
+// notAPerson names the connector or the Assistant the call behind ctx
+// comes from, "" for a person's own client.
+func notAPerson(ctx context.Context) string {
+	if id, ok := ctx.Value(connIdentityKey{}).(connIdentity); ok && id.connector != "" {
+		return ConnectorLabel(id.connectorClient, id.connector)
+	}
+	if fromAssistant(ctx) {
+		return "the Assistant"
+	}
+	return ""
+}
+
+// personAnswersRefusal refuses an answer from caller, a connector or the
+// Assistant, to a question only a person answers: one with pictures, in a
+// group, or marked in_person. Scopes, grants and always-allow do not
+// change it.
+func personAnswersRefusal(caller string, q *store.Question) *protocol.Error {
+	if caller == "" {
+		return nil
+	}
+	var why string
+	switch {
+	case q.InPerson:
+		why = "is marked for a person"
+	case q.GroupID != "":
+		why = "is part of a group"
+	case slices.ContainsFunc(q.Options, func(o store.QuestionOption) bool { return len(o.Pictures) > 0 }):
+		why = "has pictures"
+	default:
+		return nil
+	}
+	return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
+		"%s: question %s %s, so only a person answers it, on their own signed-in device; %s cannot answer it. "+
+			"Answer it under Needs you in the Cloudfield dashboard, or with `cloudfield answer`",
+		protocol.MethodQuestionAnswer, q.ID, why, caller)}
 }
 
 // connDevice is the device the call behind ctx came from, "" when the

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/cli"
@@ -20,6 +21,14 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
+
+// Root can write to a mode 0555 directory. Run the read-only update
+// without its privileges even when the test runs as root.
+func init() {
+	if os.Geteuid() == 0 {
+		readOnlyUpdateUser = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 65534, Gid: 65534}}
+	}
+}
 
 func TestWarnShadowedNamesADifferentAetherInPath(t *testing.T) {
 	dir := t.TempDir()
