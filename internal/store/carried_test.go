@@ -185,6 +185,44 @@ func TestSubsessionOfAnotherOwnerIsNotCarried(t *testing.T) {
 	mustMarked(t, db, root.ID, true, "ada's root")
 }
 
+func TestCarryWriteIsTheHomeMembersOwnTree(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := openTestDB(t)
+	ws := mustCreateWorkspace(t, db)
+	ada, bob := mustCreateMember(t, db), mustCreateTeammate(t, db)
+	write := func(member domain.MemberID, run domain.RunID) error {
+		_, err := db.SetCarriedTree(ctx, CarryWrite{Member: member, Run: run, To: CarriedCarried, Source: CarrySourcePerson,
+			Device: "dev-1", At: time.Unix(1_800_000_000, 0)})
+		return err
+	}
+	handed := mustCreateRun(t, db, ws.ID, ada.ID, domain.RunRunning)
+	if err := db.TransferRun(ctx, handed.ID, bob.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := write(bob.ID, handed.ID); !errors.Is(err, ErrCarryNotOwn) {
+		t.Fatalf("a received root before its adoption: %v, want ErrCarryNotOwn", err)
+	}
+	if err := db.AdoptRun(ctx, handed.ID, bob.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := write(bob.ID, handed.ID); !errors.Is(err, ErrCarryNotOwn) {
+		t.Fatalf("an adopted root of another member's home: %v, want ErrCarryNotOwn", err)
+	}
+	root := mustCreateRun(t, db, ws.ID, ada.ID, domain.RunRunning)
+	child := childOf(t, db, root, bob.ID, "bobs")
+	if err := write(bob.ID, child.ID); !errors.Is(err, ErrCarryNotOwn) {
+		t.Fatalf("a subsession of another member's root: %v, want ErrCarryNotOwn", err)
+	}
+	if err := write(bob.ID, root.ID); !errors.Is(err, ErrCarryNotOwn) {
+		t.Fatalf("another member's root: %v, want ErrCarryNotOwn", err)
+	}
+	if n := carriedRows(t, db); n != 0 {
+		t.Fatalf("%d carried rows after refused writes", n)
+	}
+	mustSetCarried(t, db, ada.ID, root.ID, CarriedCarried, 0)
+}
+
 func TestCarryWriteIsVersionedWithAudit(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

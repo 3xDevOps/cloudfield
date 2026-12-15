@@ -121,6 +121,8 @@ func (s *Server) assistantCarrySet(ctx context.Context, member domain.MemberID, 
 	row, err := trees.SetCarriedTree(ctx, store.CarryWrite{Member: member, Run: run.ID, To: p.State, Source: store.CarrySourcePerson,
 		Device: string(connDevice(ctx)), Version: p.ExpectedVersion, At: time.Now()})
 	switch {
+	case errors.Is(err, store.ErrCarryNotOwn):
+		return nil, notOwner
 	case errors.Is(err, store.ErrConflict):
 		return nil, carryConflict(ctx, trees, member, run.ID, root)
 	case errors.Is(err, store.ErrCarryTransition):

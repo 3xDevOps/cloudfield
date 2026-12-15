@@ -32,6 +32,11 @@ const (
 // allowed from its current state.
 var ErrCarryTransition = errors.New("store: carried tree state change not allowed")
 
+// ErrCarryNotOwn is a change of a carried tree by a member whose own
+// session, of their own home and not waiting to be adopted, its root or
+// the named session is not.
+var ErrCarryNotOwn = errors.New("store: not the member's own session tree")
+
 // CarryAdoptError names the first session AdoptCarriedTrees cannot carry.
 type CarryAdoptError struct{ Run domain.RunID }
 
@@ -214,10 +219,21 @@ type CarryWrite struct {
 
 // SetCarriedTree applies w to the tree of w.Run and returns the row. It
 // returns the current row with ErrConflict when w.Version is not its
-// version, and ErrCarryTransition when the state cannot change to w.To.
+// version, ErrCarryTransition when the state cannot change to w.To, and
+// ErrCarryNotOwn when w.Run or its tree's root is not w.Member's own.
 func (d *DB) SetCarriedTree(ctx context.Context, w CarryWrite) (*CarriedTree, error) {
 	var out *CarriedTree
 	err := d.inTx(ctx, func(tx *sql.Tx) error {
+		var own bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM visible_runs WHERE id = ?1) AND NOT EXISTS (
+			SELECT 1 FROM visible_runs o WHERE o.id IN (?1, COALESCE((SELECT root_run_id FROM run_children WHERE run_id = ?1 AND detached = 0), ?1))
+			AND (o.member_id <> ?2 OR COALESCE(NULLIF(o.home_member_id, ''), o.member_id) <> ?2 OR o.adoption_needed <> 0))`,
+			w.Run, w.Member).Scan(&own); err != nil {
+			return fmt.Errorf("store: read whose session %s is: %w", w.Run, err)
+		}
+		if !own {
+			return ErrCarryNotOwn
+		}
 		cur, err := getCarriedTree(ctx, tx, w.Member, w.Run)
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return err

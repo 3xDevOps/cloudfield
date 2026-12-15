@@ -116,6 +116,11 @@ func TestCarrySetOnlyByTheOwnerFromASignedInDevice(t *testing.T) {
 	}
 	_, perr = set(fromDevice(t, bob.ID), bob.ID, received.ID, store.CarriedCarried, 0)
 	wantCarryError(t, "a received session", perr, protocol.CodeDenied, "you received this session; adopt it first")
+	if err := e.db.AdoptRun(t.Context(), received.ID, bob.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, perr = set(fromDevice(t, bob.ID), bob.ID, received.ID, store.CarriedCarried, 0)
+	wantCarryError(t, "an adopted session of another member's home", perr, protocol.CodeDenied, notOwner)
 
 	controlled := newCarryRun(t, e, ada)
 	if _, _, err := e.srv.cfg.Control.Acquire(string(controlled.ID), string(bob.ID), "bob-tab", false); err != nil {
