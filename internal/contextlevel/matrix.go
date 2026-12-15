@@ -101,5 +101,5 @@ func Decide(s State, class string, ownCarried bool, texts []AudienceOf, named fu
 
 // WakeNote is a card note as a wake's parked card says it.
 func WakeNote(note string) string {
-	return strings.Replace(note, "this conversation", "this wake", 1)
+	return strings.Replace(note, "this conversation", "this turn your Assistant started on its own", 1)
 }

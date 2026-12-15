@@ -103,7 +103,7 @@ func TestCardNotesSayWhy(t *testing.T) {
 			t.Errorf("%s: note %q; want %q", c.state.Level, note, c.want)
 		}
 		wake := WakeNote(note)
-		if !strings.Contains(wake, "this wake") || strings.Contains(wake, "this conversation") {
+		if wake != strings.Replace(c.want, "this conversation", "this turn your Assistant started on its own", 1) || strings.Contains(wake, "wake") {
 			t.Errorf("wake note %q", wake)
 		}
 	}
