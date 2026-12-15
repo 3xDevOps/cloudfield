@@ -64,6 +64,9 @@ func (s *Sessions) Name(_ context.Context, member domain.MemberID) (string, erro
 func (s *Sessions) ShowRequest(_ context.Context, _ domain.RunID, id, title string, to domain.MemberID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, ok := s.shown[id]; ok {
+		return nil
+	}
 	if s.shown == nil {
 		s.shown = map[string]string{}
 	}

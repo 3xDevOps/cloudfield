@@ -123,7 +123,8 @@ type Sessions interface {
 	// Name is how a member is named to others.
 	Name(ctx context.Context, member domain.MemberID) (string, error)
 	// ShowRequest makes request id a Needs you item of run for member to,
-	// pushed to them at once.
+	// pushed to them at once. Showing an item already showing changes
+	// nothing and pushes nothing.
 	ShowRequest(ctx context.Context, run domain.RunID, id, title string, to domain.MemberID) error
 	// HideRequest closes the item ShowRequest made.
 	HideRequest(ctx context.Context, run domain.RunID, id string) error
@@ -213,7 +214,8 @@ func sessionName(run *domain.Run) string { return cmp.Or(run.Title, string(run.I
 // Raise records r as waiting and shows it to the owner of the run's
 // session tree, who may allow it. Except for a merge, a waiting request of
 // the same run, workspace, kind and ref is returned and shown again instead
-// of a second one; a publish request takes r's head.
+// of a second one, shown again only where it is not showing; a publish
+// request takes r's head.
 func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 	run, err := s.sessions.Run(ctx, r.RunID)
 	if err != nil {
