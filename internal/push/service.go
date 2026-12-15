@@ -703,6 +703,17 @@ func (s *Service) readInputs(ctx context.Context, id domain.RunID) (*domain.Run,
 			break
 		}
 	}
+	// A session refused a start it can only make carried is announced by
+	// the request to start it, while one waits.
+	if n != nil && strings.HasPrefix(n.key, "status:") && domain.CarriedRefusal(run.Reason) {
+		asked, err := s.startWaits(ctx, inputs)
+		if err != nil {
+			return nil, nil, nil, false, err
+		}
+		if asked {
+			n = nil
+		}
+	}
 	// A question follows the agent's own requests and the run's status,
 	// and comes before a finished run's notice.
 	if !held {

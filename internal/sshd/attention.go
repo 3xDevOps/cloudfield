@@ -382,6 +382,13 @@ func (r *attentionRun) live() bool {
 	return r.run.Status.Live()
 }
 
+// startAsked reports whether r is a session refused a start it can only
+// make carried while a request to start it waits: that request is its
+// one item.
+func (r *attentionRun) startAsked() bool {
+	return domain.CarriedRefusal(r.run.Reason) && slices.ContainsFunc(r.carry, func(c carryRequest) bool { return c.kind == carry.RequestStart })
+}
+
 // firstInput is the agent's own first request of one of kinds, in the order
 // push.needOf announces them: the Slack sink finds the request it announced
 // in this list by id.
@@ -603,7 +610,7 @@ var attentionRows = []attentionRow{
 	{
 		kind:       protocol.AttentionKindNeedsInput,
 		background: true,
-		holds:      func(r *attentionRun) bool { return r.run.Activity == domain.ActivityNeedsYou },
+		holds:      func(r *attentionRun) bool { return r.run.Activity == domain.ActivityNeedsYou && !r.startAsked() },
 		resolvers:  owner,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
 			reason, warning := r.run.Reason, warned(r.warning)

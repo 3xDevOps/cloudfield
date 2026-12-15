@@ -154,6 +154,26 @@ func TestLiftGateWalk(t *testing.T) {
 	denied("a lift of a session that is not confined", perr, "lift: session "+string(unconfined.ID)+" is not a carried session")
 }
 
+// A launch held for its owner holds one Needs you item: the request to
+// start it.
+func TestAHeldLaunchIsOneItemItsStartRequest(t *testing.T) {
+	c := newLiftEnv(t)
+	run := c.run.ID
+	id, err := c.svc.RequestStart(t.Context(), *c.run, reason.LFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.store.UpdateRunStatus(t.Context(), run, domain.RunNeedsAttention,
+		domain.SandboxNotStartedReasonPrefix+domain.CarriedOnlyReasonPrefix+" It cannot right now: a repository uses Git LFS.",
+		domain.ActivityNeedsYou, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	item, ok := attentionItems(t, c.testEnv, c.member.ID, protocol.AttentionListParams{})[run]
+	if !ok || item.Request == nil || item.Request.ID != id {
+		t.Fatalf("owner's Needs you item = %+v (shown %v), want the request %s", item, ok, id)
+	}
+}
+
 func TestCarryRequestReachesAuthorizedResponder(t *testing.T) {
 	c := newLiftEnv(t)
 	run := c.run.ID

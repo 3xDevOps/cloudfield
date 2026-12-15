@@ -242,3 +242,16 @@ func TestUnconfinedStartPushesOnceMoreThirtyMinutesAfterADelayedFirstPush(t *tes
 	phone.expectNone(t, testQuiet)
 	h.startPushes(id, 2)
 }
+
+// A launch held for its owner is pushed once, as the request to start it.
+func TestAHeldLaunchIsPushedOnlyAsItsStartRequest(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	run := h.run(h.ada, "Fix the login form", domain.LaunchACP)
+	id, title := h.heldStart(run)
+	phone.startPushed(t, id, title)
+	h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou,
+		domain.SandboxNotStartedReasonPrefix+domain.CarriedOnlyReasonPrefix+" It cannot right now: a repository uses Git LFS.")
+	phone.expectNone(t, testQuiet)
+}

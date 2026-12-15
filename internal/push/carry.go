@@ -189,6 +189,20 @@ func (s *Service) startRequest(ctx context.Context, id string) (*store.CarryRequ
 	return r, err
 }
 
+// startWaits reports whether a request to start a session is among inputs.
+func (s *Service) startWaits(ctx context.Context, inputs []domain.RunInputRequest) (bool, error) {
+	for _, in := range inputs {
+		if !isCarry(in) {
+			continue
+		}
+		start, err := s.startRequest(ctx, in.ID)
+		if err != nil || start != nil {
+			return start != nil, err
+		}
+	}
+	return false, nil
+}
+
 // readCarry is run and its carry request id while it waits on a member who
 // still reaches run; nil when it no longer does.
 func (s *Service) readCarry(ctx context.Context, run domain.RunID, id string) (*domain.Run, *domain.RunInputRequest, error) {
