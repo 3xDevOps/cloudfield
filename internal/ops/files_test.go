@@ -115,6 +115,22 @@ func TestEvidenceGetLeavesOutCredentialFiles(t *testing.T) {
 	}
 }
 
+// TestEvidenceGetListsEveryChangedFile: get lists all of a packet's
+// changed files, as many as the server keeps.
+func TestEvidenceGetListsEveryChangedFile(t *testing.T) {
+	var changed []protocol.ChangedFileFact
+	for i := range 512 {
+		changed = append(changed, protocol.ChangedFileFact{Path: fmt.Sprintf("src/f%03d.go", i)})
+	}
+	f := newFake(t)
+	f.answers[protocol.MethodRunEvidenceGet] = returns(protocol.RunEvidenceGetResult{Packet: protocol.EvidencePacket{ID: "pkt-1", RunID: "run-1", ChangedFiles: changed}})
+	cs := accessSession(t, f.call)
+	_, got := run(t, cs, "aether_session_evidence", map[string]any{"action": "get", "run_id": "run-1", "packet_id": "pkt-1"})
+	if files := got["changed_files"].([]any); len(files) != len(changed) || files[511].(map[string]any)["path"] != "src/f511.go" {
+		t.Fatalf("changed_files = %d files, want all %d", len(files), len(changed))
+	}
+}
+
 // TestEvidenceGetReadsOnlyTheSessionsPacket: get refuses a packet the
 // server answers for another session than run_id.
 func TestEvidenceGetReadsOnlyTheSessionsPacket(t *testing.T) {

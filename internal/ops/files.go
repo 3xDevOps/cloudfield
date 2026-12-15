@@ -169,7 +169,6 @@ func sessionEvidence(ctx context.Context, c calls, in sessionEvidenceInput) (str
 
 func evidencePacket(p protocol.EvidencePacket) map[string]any {
 	p.ChangedFiles = slices.DeleteFunc(p.ChangedFiles, func(f protocol.ChangedFileFact) bool { return secretscreen.CredentialFile(f.Path) })
-	files, _ := pageOf(p.ChangedFiles, 0, maxTreeEntries)
 	captures := make([]map[string]any, 0, len(p.Captures))
 	for _, a := range p.Captures {
 		captures = append(captures, map[string]any{"id": a.ID, "source": a.Source, "captured_at": a.CapturedAt, "content_type": a.ContentType,
@@ -180,7 +179,7 @@ func evidencePacket(p protocol.EvidencePacket) map[string]any {
 		facts = append(facts, clip(f, maxText))
 	}
 	return map[string]any{"id": p.ID, "run_id": p.RunID, "trigger": p.Trigger, "captured_at": p.CapturedAt, "availability": p.Availability,
-		"expires_at": p.ExpiresAt, "expired_at": p.ExpiredAt, "changed_files": files, "changed_files_total": len(p.ChangedFiles),
+		"expires_at": p.ExpiresAt, "expired_at": p.ExpiredAt, "changed_files": p.ChangedFiles,
 		"sources": p.Sources, "captures": captures,
 		"untrusted": map[string]any{"objective": clip(p.Objective, maxText), "verification_notes": clip(p.VerificationNotes, maxText),
 			"unresolved_facts": facts, "next_action": clip(p.NextAction, maxText)}}
