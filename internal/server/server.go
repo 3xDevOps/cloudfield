@@ -690,6 +690,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	}); err != nil {
 		return nil, err
 	}
+	if err = s.wireCarry(&sshCfg); err != nil {
+		return nil, err
+	}
 	rooms := sshCfg.Services.Rooms
 	s.sched.UseUsageFallback(scheduler.UsageFallback{
 		Usage:           sshCfg.Services.Usage,
