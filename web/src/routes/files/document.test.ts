@@ -1,7 +1,10 @@
 import { LanguageDescription } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
 import { highlightCode } from '@lezer/highlight'
-import { editorHighlight } from '@/routes/files/document'
+import type { EditorView } from '@codemirror/view'
+import { act, render } from '@testing-library/react'
+import { createElement } from 'react'
+import { EditableDocument, editorHighlight } from '@/routes/files/document'
 
 async function coloured(file: string, code: string) {
   const { language } = await LanguageDescription.matchFilename(languages, file)!.load()
@@ -19,5 +22,28 @@ describe('editorHighlight', () => {
     expect(await coloured('main.go', 'func total(rows []Row) int {\n\treturn len(rows) + 1\n}\n')).toEqual(
       ['func', 'total', '(', '[', ']', 'Row', ')', 'int', '{', 'return', 'len', '(', ')', '+', '1', '}'],
     )
+  })
+})
+
+describe('EditableDocument', () => {
+  it('unmarks the line a search result opened at while text on it is selected, so the selection shows', () => {
+    const editor: { view?: EditorView } = {}
+    const content = 'first line\nconst total = sum(rows)\nlast line\n'
+    const { container } = render(createElement(EditableDocument, {
+      path: 'src/total.js',
+      document: { content, truncated: false },
+      canEdit: true,
+      reveal: { path: 'src/total.js', line: 2, match: { text: 'const total = sum(rows)', start: 6, end: 11 } },
+      onChange: () => {},
+      onSave: () => {},
+      onView: (view: EditorView | null) => { editor.view = view ?? undefined },
+    }))
+    const marked = () => container.querySelector('.cm-marked-line')
+    expect(editor.view!.state.sliceDoc(editor.view!.state.selection.main.from, editor.view!.state.selection.main.to)).toBe('total')
+    expect(marked()).toBeNull()
+    act(() => editor.view!.dispatch({ selection: { anchor: editor.view!.state.selection.main.to } }))
+    expect(marked()?.textContent).toBe('const total = sum(rows)')
+    act(() => editor.view!.dispatch({ selection: { anchor: 0, head: 5 } }))
+    expect(marked()?.textContent).toBe('const total = sum(rows)')
   })
 })

@@ -395,6 +395,18 @@ describe('run frame', () => {
     expect(screen.getByRole('tab', { name: 'Changes' }).getAttribute('aria-selected')).toBe('true')
   })
 
+  it('closes the phone Details sheet when a button in it switches the view behind it', async () => {
+    xterm.enabled = false
+    atViewport(390, { pointer: 'coarse' })
+    follow({ mode: 'acp', acp: true, status: 'needs-attention', state: 'failed', outcome_unseen: true }, 'session')
+    fireEvent.pointerDown(within(screen.getByRole('banner')).getByRole('button', { name: 'More' }), { button: 0, ctrlKey: false })
+    await userEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Session details' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Session details' })
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Review' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Session details' })).toBeNull())
+    expect(screen.getByRole('tab', { name: /^Changes/ }).getAttribute('aria-selected')).toBe('true')
+  })
+
   it('keeps the chosen view across a mode switch while the session still has it', () => {
     const View = lookupRoute('run')!
     useStore.setState({ runViewMemory: { run_1: 'changes' } })

@@ -45,3 +45,23 @@ test('mobile Files opens a second file from the tree swapped in for the editor',
   await expect(viewer.locator('header')).toContainText('agent.sh')
   await expect(viewer.locator('.cm-content')).toContainText('echo agent-ready')
 })
+
+for (const colorScheme of ['dark', 'light'] as const) {
+  test(`the editor's line numbers are opaque in ${colorScheme}, so text scrolled sideways does not show through them`, async ({ page, aether }) => {
+    const alice = await aether.member('alice')
+    await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+    // The dashboard follows the system only once its Theme setting says so.
+    await page.addInitScript(() => localStorage.setItem('aether.ui', JSON.stringify({ state: { theme: 'system' }, version: 15 })))
+    await page.emulateMedia({ colorScheme })
+    await page.goto(alice.url)
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'More' }).tap()
+    await page.getByRole('dialog', { name: 'More' }).getByRole('button', { name: 'Files', exact: true }).tap()
+    await page.getByRole('complementary', { name: 'Files' }).getByRole('treeitem', { name: 'agent.sh', exact: true }).tap()
+    const editor = page.getByRole('article').locator('.cm-editor')
+    await expect(editor.locator('.cm-content')).toContainText('echo agent-ready')
+    const background = (selector: string) => page.getByRole('article').locator(selector).evaluate((el) => getComputedStyle(el).backgroundColor)
+    expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe(colorScheme)
+    expect(await background('.cm-gutters')).toBe(await background('.cm-editor'))
+    expect(await background('.cm-gutters')).not.toBe('rgba(0, 0, 0, 0)')
+  })
+}
