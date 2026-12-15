@@ -267,12 +267,9 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
     if (inline) setDetailsPreference(open)
     else setOverlayDetails(open)
   }, [inline, setDetailsPreference, inspecting, closeInspector])
-  // A change to what is on screen from inside a sheet, such as the git card's Review changes opening Changes, leaves the sheet.
+  // A change to what is on screen from inside the sheet, such as the git card's Review changes opening Changes, leaves the sheet.
   const onScreen = shown.join()
-  useEffect(() => {
-    setOverlayWorkflow(false)
-    setOverlayDetails(false)
-  }, [onScreen])
+  useEffect(() => setOverlayWorkflow(false), [onScreen])
   const setWorkflow = useCallback((open: boolean) => {
     if (!workflowInline) {
       setOverlayWorkflow(open)
@@ -395,8 +392,20 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   // otherwise Details must keep showing them, or they appear nowhere.
   const notesShownInRail = view === 'session' && notesWide
   const pullRequest = useRunPullRequest(run, agent, agentName, nav)
+  // Every view Details opens shows behind it, in this tile or another, so the sheet over it closes first.
+  const detailsNav: RunNavigation = {
+    ...nav,
+    go: (...args) => {
+      setOverlayDetails(false)
+      nav.go(...args)
+    },
+    focusComposer: () => {
+      setOverlayDetails(false)
+      nav.focusComposer()
+    },
+  }
   const details = (inset: boolean) => (
-    <RunDetails run={run} shown={shown} agent={agent} agentName={agentName} room={room} nav={nav} inset={inset} noteFocus={noteFocus} onNoteFocused={() => setNoteFocus(false)} notesWide={notesShownInRail} pullRequest={pullRequest} />
+    <RunDetails run={run} shown={shown} agent={agent} agentName={agentName} room={room} nav={detailsNav} inset={inset} noteFocus={noteFocus} onNoteFocused={() => setNoteFocus(false)} notesWide={notesShownInRail} pullRequest={pullRequest} />
   )
 
   return (
@@ -657,7 +666,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
             className={mobile ? 'flex flex-col overflow-clip' : undefined}
           >
             <div className={cn('flex min-h-0 flex-col gap-1 px-4 pt-4 max-md:p-0', !mobile && 'overflow-y-auto')}>
-              <DialogTitle>Session details</DialogTitle>
+              <DialogTitle className={mobile ? 'border-b border-seam pb-3' : undefined}>Session details</DialogTitle>
               {mobile ? <div className="-mx-4 min-h-0 overflow-y-auto px-4">{details(false)}</div> : details(false)}
             </div>
             {!mobile && <ResizeDetails width={detailsWidth} max={detailsMaxWidth} onResize={setRunDetailsWidth} className="left-0 coarse:w-4" />}

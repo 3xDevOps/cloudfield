@@ -817,6 +817,23 @@ describe('the header row', () => {
     expect(frames.get('run_1:session')).toMatchObject({ alone: false })
   })
 
+  it('closes the Details sheet whose Review opens Changes in the tile beside it', async () => {
+    sized(1600, 900)
+    // Set in place: a snapshot never raises outcome_unseen on a run the store already holds.
+    act(() => useStore.setState((s) => ({ runs: { ...s.runs, run_1: { ...s.runs.run_1!, status: 'needs-attention', state: 'failed', outcome_unseen: true } } })))
+    show('run_1', 'session')
+    beside('run_1', 'changes')
+    await settled()
+    fireEvent.pointerDown(tiles()[0])
+    fireEvent.pointerUp(tiles()[0])
+    await settled()
+    await userEvent.click(tile(1).getByRole('button', { name: 'Show details' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Session details' })
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Review' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Session details' })).toBeNull())
+    expect(names()).toEqual([`${first}, Chat, tile 1 of 2`, `${first}, Changes, tile 2 of 2`])
+  })
+
   it('offers Open sidebar on the first strip while the sidebar is hidden', () => {
     useStore.setState({ sidebarCollapsed: true })
     show()

@@ -47,7 +47,7 @@ test('mobile Files opens a second file from the tree swapped in for the editor',
 })
 
 for (const colorScheme of ['dark', 'light'] as const) {
-  test(`the editor's line numbers are opaque in ${colorScheme}, so text scrolled sideways does not show through them`, async ({ page, aether }) => {
+  test(`the editor's line numbers are opaque in ${colorScheme} and stand clear of text scrolled sideways under them`, async ({ page, aether }) => {
     const alice = await aether.member('alice')
     await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
     // The dashboard follows the system only once its Theme setting says so.
@@ -63,5 +63,8 @@ for (const colorScheme of ['dark', 'light'] as const) {
     expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe(colorScheme)
     expect(await background('.cm-gutters')).toBe(await background('.cm-editor'))
     expect(await background('.cm-gutters')).not.toBe('rgba(0, 0, 0, 0)')
+    // Room between the numbers and the first glyph of text scrolled under them.
+    const room = await page.getByRole('article').locator('.cm-lineNumbers .cm-gutterElement').last().evaluate((el) => Number.parseFloat(getComputedStyle(el).paddingRight))
+    expect(room).toBeGreaterThanOrEqual(6)
   })
 }

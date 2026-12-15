@@ -46,4 +46,19 @@ describe('EditableDocument', () => {
     act(() => editor.view!.dispatch({ selection: { anchor: 0, head: 5 } }))
     expect(marked()?.textContent).toBe('const total = sum(rows)')
   })
+
+  it('keeps the mark while the whole line before it is selected, a selection that ends where the marked line starts', () => {
+    const editor: { view?: EditorView } = {}
+    const { container } = render(createElement(EditableDocument, {
+      path: 'notes.txt',
+      document: { content: 'one\ntwo\nthree', truncated: false },
+      canEdit: true,
+      reveal: { path: 'notes.txt', line: 2 },
+      onChange: () => {},
+      onSave: () => {},
+      onView: (view: EditorView | null) => { editor.view = view ?? undefined },
+    }))
+    act(() => editor.view!.dispatch({ selection: { anchor: 0, head: 4 } }))
+    expect(container.querySelector('.cm-marked-line')?.textContent).toBe('two')
+  })
 })

@@ -59,6 +59,8 @@ export const editorTheme = EditorView.theme({
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--text)' },
   // Opaque, so text scrolled sideways under the line numbers does not show through them.
   '.cm-gutters': { backgroundColor: 'var(--canvas)', border: 'none', color: 'var(--text-muted)' },
+  // Room between the numbers and the first glyph of text scrolled sideways, which would read as a stray character.
+  '.cm-lineNumbers .cm-gutterElement': { paddingRight: '8px' },
   '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--text)' },
   '.cm-activeLine': { backgroundColor: 'color-mix(in srgb, var(--hover) 60%, transparent)' },
   '.cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { backgroundColor: 'var(--selection)' },
@@ -93,7 +95,7 @@ const markedLine = StateField.define<number | null>({
       const at = state.field(field)
       if (at === null) return Decoration.none
       const line = state.doc.lineAt(at)
-      const selected = state.selection.ranges.some((range) => !range.empty && range.from <= line.to && range.to >= line.from)
+      const selected = state.selection.ranges.some((range) => !range.empty && range.from <= line.to && range.to > line.from)
       return selected ? Decoration.none : Decoration.set(lineMark.range(at))
     }),
 })

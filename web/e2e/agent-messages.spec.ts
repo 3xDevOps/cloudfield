@@ -90,6 +90,8 @@ for (const { where, width, height, phone } of [
       const sheet = page.getByRole('dialog', { name: 'Session details' })
       await expect(sheet.getByRole('heading', { name: 'Session details' })).toBeInViewport({ ratio: 1 })
       await expect(sheet.getByRole('button', { name: 'Close', exact: true })).toBeInViewport({ ratio: 1 })
+      // A line under the title parts it from the rows scrolling under it.
+      expect(await sheet.getByRole('heading', { name: 'Session details' }).evaluate((el) => getComputedStyle(el).borderBottomWidth)).toBe('1px')
     }
     const before = (await reading.boundingBox())!.y
     deliver()
