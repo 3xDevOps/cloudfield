@@ -226,7 +226,7 @@ func (s *Server) memberRemove(ctx context.Context, member domain.MemberID, param
 	// recreate an owner between stopping the terminal and deleting its home.
 	// Lock order is terminal lifecycle -> cache; never call StopTerminal while
 	// holding the cache lock.
-	var keyErr, linearErr, slackErr error
+	var keyErr, linearErr, slackErr, connectionErr error
 	remove := func() error {
 		stopped := false
 		err := s.cfg.Runs.WithStoppedTerminal(ctx, id, func() error {
@@ -261,6 +261,7 @@ func (s *Server) memberRemove(ctx context.Context, member domain.MemberID, param
 			if s.cfg.Signing != nil {
 				keyErr = s.cfg.Signing.Remove(id)
 			}
+			connectionErr = s.removeConnectionSignIns(ctx, id)
 			linearErr = s.disconnectLinear(id)
 			loginsLeft := false
 			if s.cfg.LoginSignIns != nil {
@@ -335,6 +336,9 @@ func (s *Server) memberRemove(ctx context.Context, member domain.MemberID, param
 	}
 	if keyErr != nil {
 		errs = append(errs, fmt.Errorf("its signing key is not: %w", keyErr))
+	}
+	if connectionErr != nil {
+		errs = append(errs, connectionErr)
 	}
 	if linearErr != nil {
 		errs = append(errs, fmt.Errorf("its Linear key is not: %w", linearErr))

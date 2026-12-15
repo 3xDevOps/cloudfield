@@ -337,12 +337,12 @@ export const needsYouConditions: NeedsYouCondition[] = [
   condition({
     id: 'disconnected',
     state: 'disconnected',
-    target: 'terminal',
+    target: (run) => (run && isEnhanced(run) ? 'chat' : 'terminal'),
     background: true,
     holds: (run) => run.state === 'disconnected',
     resolvers: (run) => [run.member_id],
     reason: (run) => (run.reason ? plainReason(run.reason) : 'Agent disconnected'),
-    action: () => terminalAction,
+    action: (run) => answerIn(run, 'Open chat'),
   }),
   condition({
     id: 'blocked',

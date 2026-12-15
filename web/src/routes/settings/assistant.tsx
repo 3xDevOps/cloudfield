@@ -28,7 +28,7 @@ const scope: [string, string][] = [
   ['Not affected', 'The assistant’s own shell and file tools, which run without asking either way.'],
 ]
 
-export function AssistantSection({ client }: { client: Api }) {
+export function AssistantSection({ client, onSettings }: { client: Api; onSettings?: (settings: AssistantSettings) => void }) {
   const available = useAssistantAllowed()
   const cap = useCapability()
   const [loaded, setLoaded] = useState<AssistantSettings | null>(null)
@@ -38,6 +38,10 @@ export function AssistantSection({ client }: { client: Api }) {
   const [confirming, setConfirming] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    if (loaded) onSettings?.(loaded)
+  }, [loaded, onSettings])
 
   useEffect(() => {
     if (!available) return

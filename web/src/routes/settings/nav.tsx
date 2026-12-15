@@ -7,15 +7,20 @@ import { SlidingIndicator } from '@/components/ui/sliding-indicator'
 import { type Category, categories, groups, search, type SettingEntry } from '@/routes/settings/registry'
 import { useStore } from '@/store'
 
-export function SettingsNav({ input, shown, visible, current, phone }: {
+export function SettingsNav({ input, shown, visible, current, phone, onSearch }: {
   input: RefObject<HTMLInputElement | null>
   shown: SettingEntry[]
   visible: Category[]
   current?: string
   phone: boolean
+  onSearch: (query: string) => void
 }) {
   const navigate = useStore((s) => s.navigate)
-  const [query, setQuery] = useState('')
+  const [query, setInput] = useState('')
+  const setQuery = (value: string) => {
+    setInput(value)
+    onSearch(value)
+  }
   const results = useRef<HTMLDivElement>(null)
   const id = useId()
   const hits = query.trim() ? search(query, shown) : null

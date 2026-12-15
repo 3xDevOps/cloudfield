@@ -504,13 +504,15 @@ helper only reads the session's status, so the mail stays unread and the next
 call announces it.
 
 Wake admission rechecks the live session, including protection and control. A
-session that is protected or controlled by a member keeps its mail; ending
-either allows a later bounded observer response to admit still-unread mail,
-and does not restart an agent. The admitted response is dispatched inside the
+protected session keeps its mail. A session a member controls is woken like
+any other, except an attached subsession, whose mail waits until they let go
+([Subsessions](#subsessions)), and a typed line, which waits for them as
+item 6 above says. Ending protection or that control allows a later bounded
+observer response to admit still-unread mail, and does not restart an agent. The admitted response is dispatched inside the
 same per-session control boundary as human input, with a write bound of at most
-three seconds, not while holding control through the long wait. Control taken
-first prevents dispatch; input already accepted before it may still be
-processed.
+three seconds, not while holding control through the long wait. For the
+attached subsession and the typed line, control taken first prevents
+dispatch; input already accepted before it may still be processed.
 
 Inbox-consumer registration is ordered against that final write: an earlier
 registered consumer keeps priority, but a consumer registered after an
@@ -1337,7 +1339,7 @@ around it trimmed and its case kept; no prefix is added, and the name is
 final at once. A name that is not a valid branch name, is `main`, `master`,
 `HEAD` or the base branch, or that an existing branch holds or nests with
 (`x` beside `x/y`) refuses the launch with `-32602` and the reason, such as
-`invalid branch name "main": it is a protected branch name`, and nothing
+`cannot name the branch "main": it is a protected branch name. Choose another name.`, and nothing
 starts. So does a name holding any of ``$ ` ; | & < > ( ) ' " ! # { }``.
 Extra repositories keep automatic names. Left blank, the agent names
 the branch as above. The full rules are under `run.launch` in
@@ -1366,6 +1368,12 @@ session whose name is not final yet takes the prefix in force when it is
 named, by its agent or at the end of its first turn. A name typed at launch
 takes no prefix. When a branch pushed after the change gets in
 the prefix's way, new names start with `aether/run-` instead.
+
+With no prefix, an agent cannot name its branch `main`, `master`, the base
+branch, or `release`, `develop`, `staging`, `production` or
+`trunk` in any case: `run.branch.name` refuses it with `-32602` and
+`cannot name the branch "release": it is a protected branch name. Choose
+another name.` A name typed at launch may be one of those five.
 
 Custom or argv-overridden agents still receive the staged CLI and run socket
 but no guessed vendor startup flags. In taskless mode their authors must invoke

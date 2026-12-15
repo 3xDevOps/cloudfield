@@ -721,6 +721,16 @@ type RunLaunchParams struct {
 	Branch string `json:"branch,omitempty"`
 }
 
+// ErrorReasonInvalidBranchName is the data.reason of the -32602 run.launch
+// returns for a refused branch; data.field is "branch".
+const ErrorReasonInvalidBranchName = "invalid_branch_name"
+
+// BranchNameRefusal is the Data of that refusal.
+type BranchNameRefusal struct {
+	Reason string `json:"reason"`
+	Field  string `json:"field"`
+}
+
 // RunLaunchResult is a RunResult; Replayed is true when IdempotencyKey
 // matched an earlier launch, whose run it is.
 // SkippedFallbackAccounts are the fallback accounts the launch left out

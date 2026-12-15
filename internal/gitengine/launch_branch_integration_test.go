@@ -128,6 +128,9 @@ func TestALaunchNameThatCannotBeHeldIsRefused(t *testing.T) {
 		name := "feat/a" + string(c) + "b" + string(c)
 		refused[name] = fmt.Sprintf("invalid branch name %q: it contains %c, which is not allowed in a session branch name", name, c)
 	}
+	// Well-formed names that are taken, reserved or in the way of a branch.
+	usable := map[string]bool{other: true, "team/x": true, "Main": true, "main": true, "master": true, "HEAD": true, "HEAD/task": true,
+		PreparedBranch: true, PreparedBranch + "/x": true, "develop": true, "release": true, "team": true, "fix/deep": true, "fix/" + other + "/nested ": true}
 	for name, why := range refused {
 		before := heldRefs(t, e)
 		_, checkErr := e.CheckLaunchBranch(ctx, "ws1", "develop", name)
@@ -135,6 +138,9 @@ func TestALaunchNameThatCannotBeHeldIsRefused(t *testing.T) {
 		for _, err := range []error{checkErr, err} {
 			if !errors.Is(err, ErrBranchName) || !strings.Contains(err.Error(), why) {
 				t.Fatalf("launch named %q = %q, %v; want ErrBranchName saying %q", name, branch, err, why)
+			}
+			if usable[name] && (strings.Contains(err.Error(), "invalid") || !strings.Contains(err.Error(), "cannot name the branch")) {
+				t.Fatalf("launch named %q = %v; want it refused without calling the name invalid", name, err)
 			}
 		}
 		if after := heldRefs(t, e); after != before {
