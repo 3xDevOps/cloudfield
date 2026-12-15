@@ -100,7 +100,7 @@ export const core: Record<string, ToolRow> = {
   aether_mark_reviewed: {
     methods: 'run.review',
     phrase: {
-      verb: (a) => (a.input.action === 'later' ? ['Could not put off review of', 'Put off review of', 'Putting off review of'] : ['Could not mark', 'Marked', 'Marking']),
+      verb: (a) => (a.input.action === 'later' ? ['Put off review of', 'Put off review of', 'Putting off review of'] : ['Mark', 'Marked', 'Marking']),
       object: (a, n) => {
         const name = runName(a, n)
         const quoted = name ? `"${name}"` : 'the session'
