@@ -53,6 +53,16 @@ func BuildStatePack(ctx context.Context, st StatePackStore, carried *carry.Servi
 	for _, r := range s.Runs {
 		reads.DomainRun(ctx, r)
 	}
+	for _, q := range s.Questions {
+		line := reads.Line(ctx, q.RunID)
+		if line == "" {
+			continue
+		}
+		q.Text, q.Reason = line, ""
+		for i := range q.Options {
+			q.Options[i].Label = line
+		}
+	}
 	return statePack(s, now), nil
 }
 
