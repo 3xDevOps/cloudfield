@@ -47,6 +47,7 @@ type HoldStore interface {
 	CarryHoldOwed(ctx context.Context, member domain.MemberID, needKey string) (bool, error)
 	OwedCarryHoldRuns(ctx context.Context, since time.Time) ([]domain.RunID, error)
 	DueCarryHolds(ctx context.Context, now time.Time, limit int) ([]*store.CarryHold, error)
+	CarriedTreeOf(ctx context.Context, member domain.MemberID, run domain.RunID) (*store.CarriedTree, error)
 }
 
 // WakeStatus is whether the Assistant's status holds every wake of a
@@ -195,13 +196,22 @@ func codeUnless(err error, code string) string {
 	return code
 }
 
-// held decides for a need that has a row.
+// held decides for a need that has a row. A holding need whose tree its
+// member no longer carries is released, whether or not carry.set
+// released it.
 func (h *Holder) held(ctx context.Context, row *store.CarryHold, need HoldNeed) (HoldDecision, error) {
 	if row.State != store.CarryHolding {
 		return HoldDecision{Code: row.ReleasedWhy}, nil
 	}
 	why := Release("")
-	if need.Question != "" {
+	tree, treeErr := h.Store.CarriedTreeOf(ctx, row.MemberID, row.RunID)
+	if treeErr != nil && !errors.Is(treeErr, store.ErrNotFound) {
+		return HoldDecision{}, fmt.Errorf("carry: read the carried tree of a held push: %w", treeErr)
+	}
+	if tree != nil && tree.State != store.CarriedCarried {
+		why = ReleaseCarryChanged
+	}
+	if why == "" && need.Question != "" {
 		q, err := h.Store.QuestionByID(ctx, need.Question)
 		if err != nil {
 			return HoldDecision{}, fmt.Errorf("carry: read question %s of a held push: %w", need.Question, err)

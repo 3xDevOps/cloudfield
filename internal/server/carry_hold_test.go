@@ -244,6 +244,9 @@ func (b *brokenHolds) OwedCarryHoldRuns(context.Context, time.Time) ([]domain.Ru
 func (b *brokenHolds) DueCarryHolds(context.Context, time.Time, int) ([]*store.CarryHold, error) {
 	return nil, b.fail()
 }
+func (b *brokenHolds) CarriedTreeOf(context.Context, domain.MemberID, domain.RunID) (*store.CarriedTree, error) {
+	return nil, b.fail()
+}
 
 // With the Assistant's reads unwired, as on a server with
 // assistant-carry-answers off, the push path neither reads nor writes a
@@ -324,6 +327,27 @@ func TestGateWalkHeldPush(t *testing.T) {
 			w.released(why)
 		})
 	}
+
+	t.Run("released at the next recheck once the tree is no longer carried", func(t *testing.T) {
+		w := newHeldWalk(t, open)
+		mark := func(state string, version int) {
+			t.Helper()
+			if _, err := w.db.SetCarriedTree(w.ctx, store.CarryWrite{Member: w.ada.ID, Run: w.run.ID, To: state,
+				Source: store.CarrySourcePerson, Device: "dev-laptop", Version: version, At: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		mark(store.CarriedCarried, 0)
+		w.ask()
+		w.notPushed()
+		mark(store.CarriedTakenOver, 1)
+		if h := w.row(); h.State != store.CarryHolding {
+			t.Fatalf("hold after the mark changed with no release = %+v, want still holding", h)
+		}
+		w.svc.Recheck(w.run.ID)
+		w.pushed()
+		w.released(carry.ReleaseCarryChanged)
+	})
 
 	t.Run("a carry request is never held", func(t *testing.T) {
 		w := newHeldWalk(t, open)
