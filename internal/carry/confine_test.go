@@ -264,7 +264,9 @@ func TestChildOfConfinedSessionIsWanted(t *testing.T) {
 	if wanted, err := f.conf.Wanted(ctx, child); err != nil || wanted {
 		t.Fatalf("child of a session with no sandbox row: wanted %v err %v", wanted, err)
 	}
-	f.start(t, parent.ID, "sbx-1", true, "")
+	if err := f.conf.Record(ctx, parent.ID, carry.Confinement{Confined: true, Sandbox: "sbx-1"}); err != nil {
+		t.Fatal(err)
+	}
 	if wanted, err := f.conf.Wanted(ctx, child); err != nil || !wanted {
 		t.Fatalf("child of a confined session: wanted %v err %v", wanted, err)
 	}
