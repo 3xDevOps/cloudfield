@@ -215,7 +215,7 @@ func (s *Service) merge(ctx context.Context, token string, t Target, number int,
 }
 
 func (s *Service) token(ctx context.Context, t Target) (string, error) {
-	if owner, name, ok := strings.Cut(t.Repository, "/"); !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+	if !github.ValidFullName(t.Repository) {
 		return "", errors.New("repository must be an owner/name on github.com")
 	}
 	if t.HeadBranch == "" || t.BaseBranch == "" || t.Member == "" || t.Run == "" {
@@ -315,20 +315,18 @@ func forgeMessage(data []byte, token string) string {
 	return message
 }
 
-// redact removes token from text in the forms it can take on the wire: as
-// is, URL-escaped, and in base64 alone or as Basic credentials.
+// redact removes token from text in github.TokenForms and also in base64
+// alone or as Basic credentials with x-oauth-basic, padded or not.
 func redact(text, token string) string {
 	if token == "" {
 		return text
 	}
-	forms := []string{token, url.QueryEscape(token), base64.StdEncoding.EncodeToString([]byte(token)),
-		base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token)), base64.StdEncoding.EncodeToString([]byte(token + ":x-oauth-basic"))}
-	var pairs []string
-	for _, form := range forms {
-		pairs = append(pairs, form, "[redacted]")
-		pairs = append(pairs, strings.TrimRight(form, "="), "[redacted]")
+	forms := github.TokenForms(token)
+	for _, raw := range []string{token, token + ":x-oauth-basic", "x-access-token:" + token} {
+		encoded := base64.StdEncoding.EncodeToString([]byte(raw))
+		forms = append(forms, encoded, strings.TrimRight(encoded, "="))
 	}
-	return strings.NewReplacer(pairs...).Replace(text)
+	return github.Redact(text, forms...)
 }
 
 // scrub is err with token removed from its text; errors.Is still sees
