@@ -746,9 +746,8 @@ type noPeers struct{}
 
 func (noPeers) Overlaps(context.Context) ([]overlap.Entry, error) { return nil, nil }
 
-// evalReach, evalContexts, heldSince and eventLevel are internal/server's
-// wakeReach, wakeContexts, heldSince and eventLevel (internal/server/wake.go),
-// which that package does not export.
+// evalReach is wakeReach in internal/server/wake.go, which that package
+// does not export.
 type evalReach struct {
 	db      *store.DB
 	control *control.Service
@@ -834,6 +833,7 @@ func (r evalReach) ReachesWorkspace(ctx context.Context, member domain.MemberID,
 	return a.Owned[ws] || a.Granted[ws], err
 }
 
+// evalContexts is wakeContexts in internal/server/wake.go.
 type evalContexts struct{ db *store.DB }
 
 func (c evalContexts) OpenWake(ctx context.Context, member domain.MemberID, batch, level string, tree domain.RunID) error {
@@ -848,6 +848,7 @@ func (c evalContexts) OpenWake(ctx context.Context, member domain.MemberID, batc
 	return c.db.Open(ctx, contextlevel.Ref{Member: member, Kind: contextlevel.KindWake, Wake: batch}, seen)
 }
 
+// heldSince is heldSince in internal/server/wake.go.
 func heldSince(db *store.DB) func(context.Context, domain.MemberID) (*time.Time, error) {
 	return func(ctx context.Context, member domain.MemberID) (*time.Time, error) {
 		st, err := db.AssistantSettings(ctx, member)
@@ -855,6 +856,7 @@ func heldSince(db *store.DB) func(context.Context, domain.MemberID) (*time.Time,
 	}
 }
 
+// eventLevel is eventLevel in internal/server/wake.go.
 func eventLevel(r *contextlevel.Resolver) func(context.Context, domain.MemberID, string, *domain.Run) (string, error) {
 	return func(ctx context.Context, member domain.MemberID, kind string, run *domain.Run) (string, error) {
 		seen, err := r.EventLevel(ctx, member, kind, run)

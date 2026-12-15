@@ -402,6 +402,10 @@ func TestWakeEvalOffSwitchesStopTheAdapter(t *testing.T) {
 			time.Sleep(100 * time.Millisecond)
 		}
 		ended := r.Wakes(t, alice)
+		for until := time.Now().Add(5 * time.Second); ended[len(ended)-1].State == store.WakeRunning && time.Now().Before(until); {
+			time.Sleep(50 * time.Millisecond)
+			ended = r.Wakes(t, alice)
+		}
 		if got := ended[len(ended)-1]; got.BatchID != w.BatchID || got.State != store.WakeCancelled {
 			t.Fatalf("%s: wake %s is %s, want cancelled", s.name, got.BatchID, got.State)
 		}
