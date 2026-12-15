@@ -353,7 +353,7 @@ func TestQueueOfAViewersSessionPRReadsWithTheViewersSignIn(t *testing.T) {
 
 // TestCheckLogReadsATailWithinItsBounds: pr.check_log reads 16 KiB of
 // tail unless asked for up to 64 KiB, needs a check run id, follows the
-// target rules of pr.details, and says when a check has no log.
+// target rules of pr.details, and says when and why a check has no log.
 func TestCheckLogReadsATailWithinItsBounds(t *testing.T) {
 	w := newPRWorld(t)
 	w.gh.checkLog = githubservice.CheckLog{ID: 11, Name: "test", Status: "completed", Conclusion: "failure", App: "CI", DetailsURL: "https://ci.example/runs/11",
@@ -364,6 +364,11 @@ func TestCheckLogReadsATailWithinItsBounds(t *testing.T) {
 	if perr != nil || res.CheckRunID != 11 || res.NoLog != "log not on GitHub Actions" || res.Account != "you" || len(res.Annotations) != 1 ||
 		reads[len(reads)-1] != fmt.Sprintf("check log %s acme/app#7 check 11 tail %d", w.u.ID, protocol.DefaultCheckLogTail) {
 		t.Fatalf("pr.check_log = %+v, %+v, reads %q; want the default tail and no log", res, perr, reads)
+	}
+	w.gh.checkLog.OnActions, w.gh.checkLog.LogError = true, "github: API request: HTTP 410 Gone"
+	perr = w.call(t, w.u.ID, protocol.MethodPRCheckLog, protocol.PRCheckLogParams{PRTarget: protocol.PRTarget{Repository: "acme/app", Number: 7}, CheckRunID: 11}, &res)
+	if perr != nil || res.NoLog != "log not read: github: API request: HTTP 410 Gone" || len(res.Annotations) != 1 {
+		t.Fatalf("pr.check_log of a job without its log = %+v, %+v; want the annotations and why there is no log", res, perr)
 	}
 	for _, p := range []protocol.PRCheckLogParams{{PRTarget: protocol.PRTarget{Repository: "acme/app", Number: 7}},
 		{PRTarget: protocol.PRTarget{Repository: "acme/app", Number: 7}, CheckRunID: 11, TailBytes: protocol.MaxCheckLogTail + 1}} {

@@ -34,13 +34,14 @@ type Annotation struct {
 // CheckLog is a check run on a pull request's head: its output, its first
 // annotations, and for a GitHub Actions job the last bytes of its log.
 // LogCut says the log ran past logLimit, so Log is the end of its first
-// logLimit bytes.
+// logLimit bytes. LogError is GitHub's answer for a job log it does not
+// find or no longer keeps.
 type CheckLog struct {
 	ID                            int64
 	Name, Status, Conclusion, App string
 	DetailsURL, Title, Summary    string
 	Annotations                   []Annotation
-	Log                           string
+	Log, LogError                 string
 	LogCut, OnActions             bool
 }
 
@@ -137,8 +138,14 @@ func (s *Service) MemberCheckLog(ctx context.Context, member domain.MemberID, fu
 	if err := check(ctx); err != nil {
 		return Account{}, CheckLog{}, err
 	}
-	// A GitHub Actions check run's id is its job's id.
+	// A GitHub Actions check run's id is its job's id, but for a check run
+	// an action creates.
 	location, err := s.jobLogLocation(ctx, token, "/repos/"+fullName+"/actions/jobs/"+strconv.FormatInt(checkRunID, 10)+"/logs")
+	var apiErr *APIError
+	if errors.As(err, &apiErr) && (apiErr.Status == http.StatusNotFound || apiErr.Status == http.StatusGone) {
+		l.LogError = err.Error()
+		return account, l, nil
+	}
 	if err != nil {
 		return Account{}, CheckLog{}, err
 	}

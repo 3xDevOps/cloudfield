@@ -236,6 +236,31 @@ func TestCheckLogFetchesWithEachCallsToken(t *testing.T) {
 	}
 }
 
+// TestActionsCheckWithoutAJobLogKeepsItsOutput: an Actions check run whose
+// job log GitHub does not find or no longer keeps returns its output and
+// annotations, with GitHub's answer as the reason it has no log.
+func TestActionsCheckWithoutAJobLogKeepsItsOutput(t *testing.T) {
+	s, _ := newTestService(t, nativeCredentials(), nil)
+	f := newLogGitHub(t, s)
+	f.bodies[checkRunPath] = strings.Replace(checkRunBody(headSHA, "github-actions"), `"annotations_count":0`, `"annotations_count":1`, 1)
+	f.bodies[checkRunPath+"/annotations?per_page=50"] = `[{"path":"src/login.go","start_line":12,"message":"TestLogin failed"}]`
+	for status, want := range map[int]string{
+		http.StatusNotFound: "github: API request: HTTP 404 Not Found",
+		http.StatusGone:     "github: API request: HTTP 410 Gone",
+	} {
+		s.client.Transport = transportFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == jobLogPath {
+				return jsonResponse(status, fmt.Sprintf(`{"message":%q}`, http.StatusText(status))), nil
+			}
+			return f.serve(r)
+		})
+		_, l, err := s.MemberCheckLog(t.Context(), "member-1", "acme/app", 7, 11, 1024, pass)
+		if err != nil || !l.OnActions || l.Log != "" || l.LogError != want || len(l.Annotations) != 1 || l.Title != "2 tests failed" {
+			t.Fatalf("check log with job log HTTP %d = %+v, %v; want its output and annotations, log error %q", status, l, err, want)
+		}
+	}
+}
+
 // TestNonActionsCheckHasNoLog: a check run of another app returns its
 // output, annotations and details link, and reads no log.
 func TestNonActionsCheckHasNoLog(t *testing.T) {

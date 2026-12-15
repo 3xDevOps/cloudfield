@@ -42,8 +42,11 @@ func (s *Server) prCheckLog(ctx context.Context, member domain.MemberID, raw jso
 	for _, a := range l.Annotations {
 		out.Annotations = append(out.Annotations, protocol.PRAnnotation{Path: a.Path, StartLine: a.StartLine, Message: a.Message})
 	}
-	if !l.OnActions {
+	switch {
+	case !l.OnActions:
 		out.NoLog = "log not on GitHub Actions"
+	case l.LogError != "":
+		out.NoLog = "log not read: " + l.LogError
 	}
 	return out, nil
 }
