@@ -50,6 +50,13 @@ var cannedReplies = map[string]string{
 	protocol.MethodWorkspaceMirrorStatus: `{"source_url":"https://x:` + screenToken + `@github.com/acme/api.git","branch":"` + screenToken + `","auth":"` + screenToken + `","status":"` + screenToken + `",` +
 		`"observed_commit":"` + screenToken + `","accepted_commit":"` + screenToken + `","last_error":"` + screenToken + `","updated_at":"` + screenToken + `",` +
 		`"last_attempt_at":"` + screenToken + `","last_success_at":"` + screenToken + `","warning":"` + screenToken + `"}`,
+
+	protocol.MethodLinearStatus: `{"name":"` + screenToken + `","organization":"` + screenToken + `","url_key":"` + screenToken + `"}`,
+	protocol.MethodLinearTeams:  `{"teams":[{"key":"` + screenToken + `","name":"` + screenToken + `"}]}`,
+	protocol.MethodLinearIssues: `{"issues":[{"identifier":"` + screenToken + `","title":"` + screenToken + `","url":"https://linear.app/` + screenToken + `","state":{"name":"` + screenToken + `"},` +
+		`"team":{"key":"` + screenToken + `"},"assignee":{"name":"` + screenToken + `"},"updated_at":"` + screenToken + `"}]}`,
+	protocol.MethodLinearIssue: `{"identifier":"` + screenToken + `","title":"` + screenToken + `","url":"https://linear.app/` + screenToken + `","state":{"name":"` + screenToken + `"},` +
+		`"team":{"name":"` + screenToken + `"},"assignee":{"name":"` + screenToken + `"},"updated_at":"` + screenToken + `"}`,
 }
 
 // cannedCaller is fakeCaller, answering a method of cannedReplies with

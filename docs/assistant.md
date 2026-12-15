@@ -456,6 +456,15 @@ workspace's environment values or setup script, a config file's contents, or
 your home folder: `workspace.environment.get`, `config.read` and every
 `home.*` method answer `method not found`.
 
+**Linear** (`aether_linear`): with the personal API key you saved in
+**Settings → Connections → Linear** ([linear.md](linear.md)), your connection,
+your teams, up to 50 open issues assigned to you with each one's title, link,
+state, team, assignee and last update, and one issue by identifier with its
+title, link and state. It never reads an issue's description. The key stays
+on the server, and a Linear key in any reply reads `[secret]`. Without a key,
+the read answers `Linear is not connected: save a personal API key in Settings
+→ Connections → Linear`. Only you save or remove the key.
+
 ## Approve an action
 
 An action that asks waits for you. The panel shows a card, **Approve this

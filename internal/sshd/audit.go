@@ -107,6 +107,11 @@ var assistantReads = map[string]bool{
 	protocol.MethodConfigTree:            true,
 	protocol.MethodMemoryBrief:           true,
 	protocol.MethodWorkspaceMirrorStatus: true,
+
+	protocol.MethodLinearStatus: true,
+	protocol.MethodLinearTeams:  true,
+	protocol.MethodLinearIssues: true,
+	protocol.MethodLinearIssue:  true,
 }
 
 type auditNoteKey struct{}

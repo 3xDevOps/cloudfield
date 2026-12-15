@@ -297,7 +297,7 @@ var (
 		regexp.MustCompile(`gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+`),
 	}
 	// prefixed are token shapes that start a word, which _ ends too.
-	prefixed = regexp.MustCompile(`(^|[^A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{16,}|xox[abposr]-[A-Za-z0-9-]+)`)
+	prefixed = regexp.MustCompile(`(^|[^A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{16,}|xox[abposr]-[A-Za-z0-9-]+|lin_api_[A-Za-z0-9]{16,})`)
 	// bearer takes a credential of eight characters or more, or one that is
 	// not a plain word, so "the bearer token is" stays prose.
 	bearer = regexp.MustCompile(`(?i)\b(bearer[ \t]+)(?:[A-Za-z0-9._~+/=-]{8,}|[A-Za-z0-9._~+/=-]*[0-9._~+/=-][A-Za-z0-9._~+/=-]*)`)
@@ -309,7 +309,7 @@ var (
 
 // Text is s with every URL cut to its scheme, host and plain path
 // segments, then each known secret shape replaced by [secret]: GitHub,
-// OpenAI-style and Slack tokens, a Bearer credential, a PEM block or key
+// OpenAI-style, Slack and Linear tokens, a Bearer credential, a PEM block or key
 // material framed like one, and the value of a NAME=value or NAME: value
 // pair whose name says it is a token, secret, password, API key, private
 // key or credential.

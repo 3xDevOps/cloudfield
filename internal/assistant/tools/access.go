@@ -29,6 +29,11 @@ var accessTiers = map[string]string{
 	protocol.MethodConfigTree:            tierRead,
 	protocol.MethodMemoryBrief:           tierRead,
 	protocol.MethodWorkspaceMirrorStatus: tierRead,
+
+	protocol.MethodLinearStatus: tierRead,
+	protocol.MethodLinearTeams:  tierRead,
+	protocol.MethodLinearIssues: tierRead,
+	protocol.MethodLinearIssue:  tierRead,
 }
 
 // fields is, per method of accessTiers, its params type and what
@@ -53,6 +58,12 @@ var fields = map[string]secretscreen.Shape{
 	protocol.MethodMemoryBrief: {Params: protocol.MemoryBriefParams{}, Fields: []string{"text", "context"}},
 	protocol.MethodWorkspaceMirrorStatus: {Params: protocol.WorkspaceMirrorParams{}, Fields: []string{"enabled", "source_url", "branch", "auth", "status",
 		"observed_commit", "accepted_commit", "last_error", "updated_at", "last_attempt_at", "last_success_at", "warning"}},
+
+	protocol.MethodLinearStatus: {Fields: []string{"connected", "name", "organization", "url_key"}},
+	protocol.MethodLinearTeams:  {Fields: []string{"teams"}},
+	protocol.MethodLinearIssues: {Params: protocol.LinearIssuesParams{}, Fields: []string{"issues"}},
+	protocol.MethodLinearIssue: {Params: protocol.LinearIssueParams{}, Fields: []string{"identifier", "title", "url", "state", "team", "assignee",
+		"updated_at"}},
 }
 
 // tier is method's tier and whether the socket serves it: tiers always,
