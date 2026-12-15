@@ -657,7 +657,7 @@ func (s *Service) runParked(m *member, id string, ready <-chan struct{}) {
 		return
 	}
 	srv := s.toolServer(m)
-	rpcErr := srv.Reachable(c.Method)
+	rpcErr := srv.Reachable(c.Method, c.Params)
 	if rpcErr == nil {
 		rpcErr = unchanged(ctx, srv, c)
 	}

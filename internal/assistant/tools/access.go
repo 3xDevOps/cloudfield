@@ -35,11 +35,11 @@ func (s *Server) tier(method string) (string, bool) {
 	return tier, ok && s.Access && (!dailyMethods[method] || s.Actions)
 }
 
-// Reachable refuses a method the socket does not serve, as dispatch does,
+// Reachable refuses a call the socket does not serve, as dispatch does,
 // for a call that runs outside dispatch, such as an approved card's.
-func (s *Server) Reachable(method string) *protocol.Error {
+func (s *Server) Reachable(method string, params json.RawMessage) *protocol.Error {
 	if _, ok := s.tier(method); ok {
-		return nil
+		return s.dailyAdditionOff(method, params)
 	}
 	return &protocol.Error{Code: protocol.CodeMethodNotFound, Message: fmt.Sprintf(
 		"method not found: %s; allowed methods: %s", method, strings.Join(s.allowedMethods(), ", "))}

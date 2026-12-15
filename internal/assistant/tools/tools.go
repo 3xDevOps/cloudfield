@@ -267,9 +267,16 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (_ json.Raw
 	tier, allowed := s.tier(req.Method)
 	if !allowed {
 		slog.Info("assistant tool", "method", req.Method, "tier", "none", "outcome", "method_not_found")
-		return nil, s.Reachable(req.Method), received
+		return nil, s.Reachable(req.Method, req.Params), received
+	}
+	if rpcErr := s.dailyAdditionOff(req.Method, req.Params); rpcErr != nil {
+		slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", "refused")
+		return nil, rpcErr, received
 	}
 	shape, screened := accessShape(req.Method)
+	if addition, used := dailyAdditionUsed(req.Method, req.Params); used {
+		shape, screened = addition.shape, true
+	}
 	var admitted func()
 	if screened {
 		passed, rpcErr := s.admitRead(ctx, req.Method)

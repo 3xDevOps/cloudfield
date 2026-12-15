@@ -113,6 +113,9 @@ type Config struct {
 	// member who is no admin, and a connector authorized by signing in
 	// with it act as that member. False refuses both.
 	EdgeReviewer bool
+	// AssistantActions is the server's assistant-actions option; a handler
+	// serves what it adds for the Assistant only with it on.
+	AssistantActions bool
 	// Name is the server's host name, as its edge refusals name it.
 	Name string
 

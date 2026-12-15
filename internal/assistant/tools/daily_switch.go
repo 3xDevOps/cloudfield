@@ -12,6 +12,49 @@ import (
 // the server's assistant-actions option is on as well. Each is confirmed.
 var dailyMethods = map[string]bool{}
 
+// dailyAddition is an addition behind assistant-actions to a method of
+// tiers: used names the field a call of it uses, empty for none, and shape
+// screens such a call as a method of accessTiers is screened.
+type dailyAddition struct {
+	used  func(params json.RawMessage) string
+	shape secretscreen.Shape
+}
+
+// dailyAdditions are the additions to methods of tiers, filled from init in
+// each daily file.
+var dailyAdditions = map[string]dailyAddition{}
+
+func dailyAdditionUsed(method string, params json.RawMessage) (dailyAddition, bool) {
+	a, ok := dailyAdditions[method]
+	return a, ok && a.used(params) != ""
+}
+
+// dailyAdditionOff refuses a call that uses an addition behind
+// assistant-actions unless both options are on.
+func (s *Server) dailyAdditionOff(method string, params json.RawMessage) *protocol.Error {
+	a, ok := dailyAdditions[method]
+	if !ok || s.Access && s.Actions {
+		return nil
+	}
+	if field := a.used(params); field != "" {
+		return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": " + field + " needs the server option assistant-actions, which is off"}
+	}
+	return nil
+}
+
+// DailyAdditionForTest makes field of method's params an addition behind
+// assistant-actions, screened with shape, until restore.
+func DailyAdditionForTest(method, field string, shape secretscreen.Shape) (restore func()) {
+	dailyAdditions[method] = dailyAddition{shape: shape, used: func(params json.RawMessage) string {
+		var p map[string]json.RawMessage
+		if json.Unmarshal(params, &p) == nil && p[field] != nil {
+			return field
+		}
+		return ""
+	}}
+	return func() { delete(dailyAdditions, method) }
+}
+
 // DailyMethodForTest adds method to accessTiers as a confirmed method
 // behind assistant-actions, with its shape, until restore. With facts, its
 // card shows its params as one line and is made on what facts reads.
