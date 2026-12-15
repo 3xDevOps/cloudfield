@@ -6,10 +6,12 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
@@ -437,6 +439,37 @@ var sweepPersonReads = map[string]bool{
 	protocol.MethodRunEvidenceTranscript: true, protocol.MethodTerminalHistory: true, protocol.MethodRunACPHistory: true,
 	protocol.MethodRunACPItem: true, protocol.MethodWorkspaceTimeline: true, protocol.MethodChangesList: true,
 }
+
+// sweepWrites are the methods whose call can change the planted sessions'
+// state or text, by what they do to them. Each reader calls them after every
+// reader has called the rest, so no reader's read follows another's write.
+var sweepWrites = map[string]string{
+	protocol.MethodRunKill: "lifecycle", protocol.MethodRunRelease: "lifecycle", protocol.MethodRunClose: "lifecycle",
+	protocol.MethodRunArchive: "lifecycle", protocol.MethodRunReview: "lifecycle", protocol.MethodRunPause: "lifecycle",
+	protocol.MethodRunResume: "lifecycle", protocol.MethodRunWake: "lifecycle", protocol.MethodRunRelaunch: "lifecycle",
+	protocol.MethodRunInterrupt: "lifecycle", protocol.MethodRunACPCancel: "lifecycle", protocol.MethodRunWaitCancel: "lifecycle",
+	protocol.MethodRunModeSwitch: "lifecycle", protocol.MethodRunSubscriptionSwitch: "lifecycle",
+	protocol.MethodRunOptionSet: "lifecycle", protocol.MethodRunACPSetOption: "lifecycle",
+	protocol.MethodQuestionAnswer: "answers", protocol.MethodQuestionDismiss: "answers", protocol.MethodRunInputAnswer: "answers",
+	protocol.MethodRunInputRespond: "answers", protocol.MethodRunRoomDecide: "answers", protocol.MethodRunRoomResolve: "answers",
+	protocol.MethodRunRoomTakeBack: "answers", protocol.MethodAssistantConfirm: "answers",
+	protocol.MethodRunInject: "mails", protocol.MethodRunRoomPost: "mails", protocol.MethodQuestionPicturesRequest: "mails",
+	protocol.MethodCarryLift: "carry", protocol.MethodCarryLiftUndo: "carry", protocol.MethodAssistantCarrySet: "carry",
+	protocol.MethodAssistantCarryAdopt: "carry",
+}
+
+// sweepDigestQuery is one line per planted session of what the sweep's
+// checks read: its title, status, task and carry, and what it holds.
+const sweepDigestQuery = `SELECT COALESCE(group_concat(line, char(10)), '') FROM (SELECT r.id ||
+	' title=' || r.title || ' status=' || r.status || ' task=' || r.task || ' archived=' || (r.archived_at IS NOT NULL) ||
+	' carried=' || COALESCE((SELECT group_concat(state) FROM (SELECT state FROM carried_trees WHERE root_run_id = r.id ORDER BY member_id)), '') ||
+	' reports=' || (SELECT COUNT(*) FROM coord_reports WHERE run_id = r.id AND superseded_at IS NULL) ||
+	' state_reports=' || (SELECT COUNT(*) FROM coord_state_reports WHERE run_id = r.id) ||
+	' messages=' || (SELECT COUNT(*) FROM run_messages WHERE from_run = r.id OR to_run = r.id) ||
+	' questions=' || COALESCE((SELECT group_concat(state) FROM (SELECT state FROM questions WHERE run_id = r.id ORDER BY id)), '') ||
+	' room=' || COALESCE((SELECT group_concat(state) FROM (SELECT state || ':' || resolution AS state FROM room_messages WHERE run_id = r.id ORDER BY id)), '') ||
+	' requests=' || COALESCE((SELECT group_concat(state) FROM (SELECT state FROM carry_requests WHERE run_id = r.id ORDER BY id)), '')
+	AS line FROM runs r WHERE r.id IN (?, ?, ?, ?, ?) ORDER BY r.id)`
 
 // sessionTypes are the types that carry what a session wrote; Reads
 // gates each where a method answers with it.
@@ -908,6 +941,24 @@ func TestCarriedTextSweep(t *testing.T) {
 			t.Errorf("sweepPersonReads names %s, which the registry does not serve", m)
 		}
 	}
+	for m := range sweepWrites {
+		if _, ok := sweepParams[m]; !ok {
+			t.Errorf("sweepWrites names %s, which sweepParams does not", m)
+		}
+	}
+	raw, err := sql.Open("sqlite", "file:"+url.PathEscape(StorePath(e.dataDir))+"?mode=ro&_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = raw.Close() }()
+	digest := func() string {
+		t.Helper()
+		var d string
+		if err := raw.QueryRowContext(ctx, sweepDigestQuery, root.ID, child.RunID, child2.RunID, other.ID, cySession.ID).Scan(&d); err != nil {
+			t.Fatalf("read the planted sessions: %v", err)
+		}
+		return d
+	}
 	runs := []string{root.ID, child.RunID, child2.RunID}
 	paramsOf := func(method string, member domain.MemberID) []any {
 		var out []any
@@ -933,13 +984,14 @@ func TestCarriedTextSweep(t *testing.T) {
 			ownerReads[method] = append(ownerReads[method], local(e.ada.id, method, params))
 		}
 	}
-	readers := []struct {
+	type sweepReader struct {
 		name   string
 		client *sshd.Local
 		member domain.MemberID
 		person bool
 		events bool
-	}{
+	}
+	readers := []sweepReader{
 		{"another member", srv.srv.ssh.Local(cy.ID), cy.ID, true, true},
 		{"a member who controls the session", srv.srv.ssh.Local(di.ID), di.ID, true, true},
 		{"a workspace admin who is not the owner", srv.srv.ssh.Local(e.bo.id), e.bo.id, true, true},
@@ -959,7 +1011,61 @@ func TestCarriedTextSweep(t *testing.T) {
 			leaks = append(leaks, fmt.Sprintf("%s: %s, a person, reads the line in %s: %.300s", pass, who, where, text))
 		}
 	}
+	// calls calls as r the methods of the registry the sweep does not skip:
+	// with writes false those not in sweepWrites, each of which must leave
+	// the planted sessions as it found them; with writes true those in it.
+	calls := func(pass string, r sweepReader, writes bool) {
+		t.Helper()
+		for _, method := range registry {
+			if _, skip := sweepSkips[method]; skip {
+				continue
+			}
+			if _, write := sweepWrites[method]; write != writes {
+				continue
+			}
+			if _, ok := sweepParams[method]; !ok {
+				t.Errorf("method %s has no row in sweepParams or sweepSkips", method)
+				continue
+			}
+			member := r.member
+			if r.person && sweepPersonReads[method] {
+				member = e.ada.id
+			}
+			for i, params := range paramsOf(method, member) {
+				var before string
+				if !writes {
+					before = digest()
+				}
+				text, refused := read(r.client, r.person, method, params)
+				if !writes && digest() != before {
+					t.Fatalf("%s called by %s changed the planted sessions; list it in sweepWrites", method, r.name)
+				}
+				where := method + " on " + runs[i]
+				if !r.person {
+					agentLeak(pass, r.name, where, text)
+					continue
+				}
+				personRead(pass, r.name, where, text)
+				if sweepPersonReads[method] && !refused && strings.Contains(ownerReads[method][i], sweepCanary) && !strings.Contains(text, sweepCanary) {
+					leaks = append(leaks, fmt.Sprintf("%s: %s, a person, does not read in %s what the owner reads: %.300s", pass, r.name, where, text))
+				}
+			}
+		}
+	}
 	sweep := func(pass string) {
+		// What the last pass's writes started, and what the planting did,
+		// settles before the first read.
+		for deadline, last := time.Now().Add(time.Minute), digest(); ; {
+			time.Sleep(time.Second)
+			now := digest()
+			if now == last {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: the planted sessions keep changing: %s", pass, now)
+			}
+			last = now
+		}
 		for _, r := range readers {
 			if r.events {
 				stream := drainAs(r.client)
@@ -972,31 +1078,7 @@ func TestCarriedTextSweep(t *testing.T) {
 					agentLeak(pass, r.name, "the event stream", stream)
 				}
 			}
-			for _, method := range registry {
-				if _, skip := sweepSkips[method]; skip {
-					continue
-				}
-				if _, ok := sweepParams[method]; !ok {
-					t.Errorf("method %s has no row in sweepParams or sweepSkips", method)
-					continue
-				}
-				member := r.member
-				if r.person && sweepPersonReads[method] {
-					member = e.ada.id
-				}
-				for i, params := range paramsOf(method, member) {
-					text, refused := read(r.client, r.person, method, params)
-					where := method + " on " + runs[i]
-					if !r.person {
-						agentLeak(pass, r.name, where, text)
-						continue
-					}
-					personRead(pass, r.name, where, text)
-					if sweepPersonReads[method] && !refused && strings.Contains(ownerReads[method][i], sweepCanary) && !strings.Contains(text, sweepCanary) {
-						leaks = append(leaks, fmt.Sprintf("%s: %s, a person, does not read in %s what the owner reads: %.300s", pass, r.name, where, text))
-					}
-				}
-			}
+			calls(pass, r, false)
 			// Search: the params above search by a word no session holds;
 			// these search by the canary.
 			for q, run := range map[string]string{branchWord: child.RunID, "quokkatask": child.RunID, "quokkatitle": root.ID} {
@@ -1009,6 +1091,9 @@ func TestCarriedTextSweep(t *testing.T) {
 					leaks = append(leaks, fmt.Sprintf("%s: %s finds %s by %q in run.list = %v, want %v", pass, r.name, run, q, finds, r.person))
 				}
 			}
+		}
+		for _, r := range readers {
+			calls(pass, r, true)
 		}
 		// Sessions outside the tree, another member's and the owner's own,
 		// read over their tool socket.
