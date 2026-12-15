@@ -43,6 +43,9 @@ type CarryStore interface {
 	ConsumeCarryRewrite(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref, old, new string, notBefore time.Time) (string, error)
 	StaleCarryForcePushes(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref string, at time.Time) ([]CarryRequest, error)
 	WithdrawCarryRequests(ctx context.Context, run domain.RunID, at time.Time) ([]CarryRequest, error)
+	// WithdrawCarryMerges withdraws run's waiting merge requests for pull
+	// request number in repository, all but keep, and returns them.
+	WithdrawCarryMerges(ctx context.Context, run domain.RunID, repository string, number int, keep string, at time.Time) ([]CarryRequest, error)
 	CloseCarryLoginRequests(ctx context.Context, member domain.MemberID, at time.Time) ([]CarryRequest, error)
 	// WaitingCarryRequestsOf returns the waiting requests of run, oldest
 	// first; every run's when run is empty.
@@ -481,6 +484,13 @@ func (d *DB) WithdrawCarryRequests(ctx context.Context, run domain.RunID, at tim
 		`UPDATE carry_requests SET state = 'withdrawn', result = 'closed', decided_at = COALESCE(decided_at, ?)
 		WHERE run_id = ? AND state IN ('waiting', 'allowed')
 		RETURNING `+carryRequestColumns, at.UnixNano(), run)
+}
+
+func (d *DB) WithdrawCarryMerges(ctx context.Context, run domain.RunID, repository string, number int, keep string, at time.Time) ([]CarryRequest, error) {
+	return d.queryCarryRequests(ctx, "withdraw carry merge requests",
+		`UPDATE carry_requests SET state = 'withdrawn', result = 'merged', decided_at = ?
+		WHERE run_id = ? AND kind = 'merge' AND state = 'waiting' AND repository = ? AND pr_number = ? AND id != ?
+		RETURNING `+carryRequestColumns, at.UnixNano(), run, repository, number, keep)
 }
 
 // CloseCarryLoginRequests marks done the waiting GitHub login requests of
