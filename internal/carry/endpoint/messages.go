@@ -36,8 +36,8 @@ func msgRewrite(branch, member, old, new string) string {
 	return fmt.Sprintf("cloudfield: a carried session does not rewrite %s; %s has been asked to allow this force push (%s..%s). You get a message when they decide. To go on now, add commits on top instead (git merge or git revert).", branch, member, short(old), short(new))
 }
 
-func msgWorkflow(paths []string, base string) string {
-	return fmt.Sprintf("cloudfield: a carried session does not change .github/workflows (changed: %s). Keep them as they are on %s, and say in your report what should change.", strings.Join(paths, ", "), base)
+func msgWorkflow(paths []string) string {
+	return "cloudfield: A carried session cannot push a change to a file under `.github/workflows/`. Changed: " + strings.Join(paths, ", ") + "."
 }
 
 func msgDefaultBranch(branch, repo string) string {

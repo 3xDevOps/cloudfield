@@ -1075,11 +1075,11 @@ names the reason: `machine`, `no_proxy`, `lfs`, `default_branch`,
 `account_dir_login`, `home_links`, `checkout_credential`, `ci_write`,
 `ci_unparsed` or `ci_unknown`. Fix that cause, or start a new session.
 
-A confined session's push that adds, changes or deletes a file under
-`.github/workflows/` is refused, except where the file then matches the
-same path on the base branch as the server last read it from GitHub (from
-its own copy, for a branch kept in Cloudfield), so a branch can take the
-base branch's workflow changes.
+A carried session cannot push a change to a file under `.github/workflows/`.
+One exception: the file may be brought in line with the same file on the
+base branch, so a branch can take the base branch's workflow changes. The
+base branch is compared as the server last read it from GitHub, or from
+Cloudfield's own copy for a branch kept in Cloudfield.
 
 ## Workspace secrets
 
