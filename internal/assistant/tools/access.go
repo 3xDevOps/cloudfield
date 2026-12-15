@@ -229,11 +229,29 @@ var plainFields = []struct{ method, path, reason string }{
 	{protocol.MethodLinearIssue, "team.key", "a team's short key, such as CLO"},
 }
 
+// digestFields are the only fields of fields that keep a value of exactly
+// 40 or 64 hex digits, which the text rule would otherwise blank, each with
+// what digest it holds.
+var digestFields = []struct{ method, path, reason string }{
+	{protocol.MethodFilesRead, "revision", "the file's SHA-256, which files.write takes back"},
+	{protocol.MethodRunGitStatus, "head", "the checkout's commit, 64 digits in a SHA-256 repository"},
+	{protocol.MethodPRDetails, "head", "the pull request's head commit"},
+	{protocol.MethodPRQueue, "head", "the pull request's head commit"},
+	{protocol.MethodServerUpdateStatus, "latest_commit", "the commit the newest release was built from"},
+	{protocol.MethodWorkspaceMirrorStatus, "observed_commit", "the source branch's commit the mirror last saw"},
+	{protocol.MethodWorkspaceMirrorStatus, "accepted_commit", "the commit the mirror's base was last moved to"},
+}
+
 func init() {
 	for _, p := range plainFields {
 		shape := fields[p.method]
 		shape.Plain = append(shape.Plain, p.path)
 		fields[p.method] = shape
+	}
+	for _, d := range digestFields {
+		shape := fields[d.method]
+		shape.Digests = append(shape.Digests, d.path)
+		fields[d.method] = shape
 	}
 }
 

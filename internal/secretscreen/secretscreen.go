@@ -42,6 +42,10 @@ type Shape struct {
 	// alone: neither their own name nor a name field beside them blanks
 	// them. The text rule still runs on them.
 	Plain []string
+	// Digests are fields, as paths like Plain's, whose string the text rule
+	// leaves alone when it is exactly 40 or 64 hex digits, as a content
+	// digest or a git commit is; any other value there gets the text rule.
+	Digests []string
 	// Picture is a top-level field of Fields holding a PNG in standard
 	// base64, which passes whole, unscreened by the text and name rules;
 	// anything else there refuses the reply.
@@ -114,8 +118,8 @@ func decoded(typ any, raw json.RawMessage) (json.RawMessage, error) {
 // Reply is reply as the assistant may receive it: refused whole when any of
 // its strings or keys holds a BEGIN line, then the files rule, then
 // only s's fields, with its environment fields blanked, then the text rule
-// on every string and key, and every value a secret's name holds blanked
-// but Plain's.
+// on every string and key but Digests' digests, and every value a secret's
+// name holds blanked but Plain's.
 func Reply(s Shape, params, reply json.RawMessage) (json.RawMessage, error) {
 	dec := json.NewDecoder(bytes.NewReader(reply))
 	dec.UseNumber()
@@ -152,7 +156,7 @@ func Reply(s Shape, params, reply json.RawMessage) (json.RawMessage, error) {
 	for _, p := range s.Environment {
 		kept = at(kept, steps(p), blankWhole)
 	}
-	screened := screen(kept, tree(s.Plain))
+	screened := screen(kept, tree(s.Plain), tree(s.Digests))
 	if picture != "" {
 		screened.(map[string]any)[s.Picture] = picture
 	}
@@ -351,38 +355,52 @@ func blank(v any) any {
 }
 
 // screen is v through the text rule and the name rule, which leaves alone
-// each field at a leaf of plain, a trie of Plain paths at v.
-func screen(v any, plain node) any {
+// each field at a leaf of plain, a trie of Plain paths at v; the text rule
+// leaves alone a digest at a leaf of digests, a trie of Digests paths at v.
+func screen(v any, plain, digests node) any {
 	switch v := v.(type) {
 	case string:
+		if keptDigest(v, digests) {
+			return v
+		}
 		return Text(v)
 	case []any:
 		items, ok := plain["[]"]
 		if !ok {
 			items = plain
 		}
-		return screenItems(v, items)
+		digestItems, ok := digests["[]"]
+		if !ok {
+			digestItems = digests
+		}
+		return screenItems(v, items, digestItems)
 	case map[string]any:
-		return screenMap(v, plain)
+		return screenMap(v, plain, digests)
 	}
 	return v
 }
 
+// keptDigest reports whether s is exactly 40 or 64 hex digits at a leaf of
+// digests.
+func keptDigest(s string, digests node) bool {
+	return digests != nil && len(digests) == 0 && (len(s) == 40 || len(s) == 64) && strings.Trim(s, "0123456789abcdefABCDEF") == ""
+}
+
 // screenItems screens each run of adjacent strings of items as one text, a
 // line each, so a secret split across them is judged whole, then splits it
-// back into as many items.
-func screenItems(items []any, plain node) []any {
+// back into as many items. A kept digest ends a run.
+func screenItems(items []any, plain, digests node) []any {
 	for i := 0; i < len(items); {
 		var run []string
 		for j := i; j < len(items); j++ {
 			s, ok := items[j].(string)
-			if !ok {
+			if !ok || keptDigest(s, digests) {
 				break
 			}
 			run = append(run, s)
 		}
 		if len(run) == 0 {
-			items[i] = screen(items[i], plain)
+			items[i] = screen(items[i], plain, digests)
 			i++
 			continue
 		}
@@ -406,7 +424,7 @@ var nameKeys = []string{"name", "key", "variable", "var"}
 // by a name field beside it whose value is a secret's name. A name field
 // beside a value field is a name whatever its own key says. A field at a
 // leaf of plain is never blanked.
-func screenMap(m map[string]any, plain node) map[string]any {
+func screenMap(m map[string]any, plain, digests node) map[string]any {
 	var names []string
 	named, valued := false, false
 	for key, value := range m {
@@ -426,7 +444,7 @@ func screenMap(m map[string]any, plain node) map[string]any {
 		if !left && !number && (named && !isName || secretName(key) && (!isName || !valued)) {
 			out[Text(key)] = blank(value)
 		} else {
-			out[Text(key)] = screen(value, below)
+			out[Text(key)] = screen(value, below, digests[key])
 		}
 	}
 	return out

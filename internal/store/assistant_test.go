@@ -2,8 +2,11 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -179,5 +182,154 @@ func TestApprovalChosenMigrationKeepsEarlierChoices(t *testing.T) {
 		if err != nil || st.ApprovalChosen != want {
 			t.Errorf("%s: approval chosen = %v, %v; want %v", member, st.ApprovalChosen, err, want)
 		}
+	}
+}
+
+// markLog records, for each update of a conversation's outside-read mark,
+// the synchronous level of the connection that wrote it.
+func markLog(t *testing.T, db *DB) func() []int64 {
+	t.Helper()
+	ctx := t.Context()
+	if _, err := db.db.ExecContext(ctx, `CREATE TABLE mark_log (sync INTEGER NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.db.ExecContext(ctx, `CREATE TRIGGER mark_logged AFTER UPDATE OF outside_read ON assistant_sessions
+		BEGIN INSERT INTO mark_log SELECT synchronous FROM pragma_synchronous; END`); err != nil {
+		t.Fatal(err)
+	}
+	return func() []int64 {
+		t.Helper()
+		rows, err := db.db.QueryContext(ctx, `SELECT sync FROM mark_log`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close() //nolint:errcheck // read-only
+		var got []int64
+		for rows.Next() {
+			var s int64
+			if err = rows.Scan(&s); err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, s)
+		}
+		if err = rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+}
+
+// TestOutsideReadMarkIsWrittenThroughToDisk: the mark commits at
+// synchronous FULL, and the connection goes back to the pool at NORMAL.
+func TestOutsideReadMarkIsWrittenThroughToDisk(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := t.Context()
+	ada := mustCreateMember(t, db).ID
+	if err := db.PutAssistantSession(ctx, &AssistantSession{MemberID: ada, Agent: "claude", HarnessSessionID: "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	logged := markLog(t, db)
+	if err := db.MarkAssistantOutsideRead(ctx, ada); err != nil {
+		t.Fatal(err)
+	}
+	if got := logged(); len(got) != 1 || got[0] != 2 {
+		t.Fatalf("synchronous levels of the mark's writes = %v, want [2] (FULL)", got)
+	}
+	wantPoolNormal(t, db)
+}
+
+// wantPoolNormal fails t unless every pooled connection of db commits at
+// synchronous NORMAL. It holds every idle connection at once, so each one
+// used before is among them.
+func wantPoolNormal(t *testing.T, db *DB) {
+	t.Helper()
+	ctx := t.Context()
+	conns := make([]*sql.Conn, 16)
+	for i := range conns {
+		c, err := db.db.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close() //nolint:errcheck // returns it to the pool
+		conns[i] = c
+		var level int64
+		if err = c.QueryRowContext(ctx, `PRAGMA synchronous`).Scan(&level); err != nil || level != 1 {
+			t.Fatalf("pooled connection %d synchronous = %d, %v; want 1 (NORMAL)", i, level, err)
+		}
+	}
+}
+
+// cancelledInStatements is a context the driver's statements see as
+// cancelled, while taking a connection from the pool sees it live: a
+// cancellation that lands once the connection is taken. SQLite applies
+// PRAGMA synchronous when it prepares the statement, before the driver
+// checks the context.
+type cancelledInStatements struct{ context.Context }
+
+var closedDone = func() chan struct{} { c := make(chan struct{}); close(c); return c }()
+
+func inStatement() bool {
+	pcs := make([]uintptr, 32)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(3, pcs)])
+	for {
+		f, more := frames.Next()
+		if strings.HasPrefix(f.Function, "modernc.org/sqlite.(*stmt).") {
+			return true
+		}
+		if !more {
+			return false
+		}
+	}
+}
+
+func (c cancelledInStatements) Done() <-chan struct{} {
+	if inStatement() {
+		return closedDone
+	}
+	return c.Context.Done()
+}
+
+func (c cancelledInStatements) Err() error {
+	if inStatement() {
+		return context.Canceled
+	}
+	return c.Context.Err()
+}
+
+// TestACancelledMarkLeavesThePoolAtNormal: a mark whose context is
+// cancelled once its connection is taken returns the error and leaves no
+// pooled connection at synchronous FULL.
+func TestACancelledMarkLeavesThePoolAtNormal(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ada := mustCreateMember(t, db).ID
+	if err := db.MarkAssistantOutsideRead(cancelledInStatements{t.Context()}, ada); !errors.Is(err, context.Canceled) {
+		t.Fatalf("mark with its context cancelled = %v, want %v", err, context.Canceled)
+	}
+	wantPoolNormal(t, db)
+}
+
+// TestASecondOutsideReadMarkWritesNothing: marking a conversation already
+// marked changes no row.
+func TestASecondOutsideReadMarkWritesNothing(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := t.Context()
+	ada := mustCreateMember(t, db).ID
+	if err := db.PutAssistantSession(ctx, &AssistantSession{MemberID: ada, Agent: "claude", HarnessSessionID: "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	logged := markLog(t, db)
+	for range 2 {
+		if err := db.MarkAssistantOutsideRead(ctx, ada); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := logged(); len(got) != 1 {
+		t.Fatalf("updates of the mark after two marks = %d, want 1", len(got))
+	}
+	if row, err := db.GetAssistantSession(ctx, ada); err != nil || !row.OutsideRead {
+		t.Fatalf("session after two marks = %+v, %v; want marked", row, err)
 	}
 }

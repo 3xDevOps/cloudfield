@@ -142,6 +142,44 @@ func TestCheckRefusesAPlainFieldItCannotKeep(t *testing.T) {
 	}
 }
 
+// TestDigestFieldsKeepAHexDigest: a value of exactly 40 or 64 hex digits
+// at a Digests path is kept; the same at another path, and anything else at
+// a Digests path, gets the text rule.
+func TestDigestFieldsKeepAHexDigest(t *testing.T) {
+	const (
+		sha256 = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+		sha1   = "A94A8FE5CCB19BA61C4C0873D391E987982FBBD3"
+		token  = "ghp_TESTONLYnotarealtoken0123456789abcd"
+	)
+	s := Shape{Fields: []string{"revision", "head", "other", "pulls"}, Digests: []string{"revision", "head", "pulls[].head"}}
+	for _, c := range []struct{ reply, want string }{
+		{`{"revision":"` + sha256 + `","head":"` + sha1 + `","other":"` + sha256 + `","pulls":[{"head":"` + sha256 + `"}]}`,
+			`{"head":"` + sha1 + `","other":"[secret]","pulls":[{"head":"` + sha256 + `"}],"revision":"` + sha256 + `"}`},
+		{`{"revision":"` + token + `","head":"` + sha256 + `f","pulls":[{"head":"rev ` + sha256 + `"}]}`,
+			`{"head":"[secret]","pulls":[{"head":"rev [secret]"}],"revision":"[secret]"}`},
+	} {
+		if got := screened(t, s, c.reply); got != c.want {
+			t.Errorf("Reply(%s) = %s, want %s", c.reply, got, c.want)
+		}
+	}
+}
+
+// TestCheckRefusesADigestFieldItCannotKeep: a Digests path must be kept by
+// Fields and not lie under Environment.
+func TestCheckRefusesADigestFieldItCannotKeep(t *testing.T) {
+	if err := Check(Shape{Fields: []string{"revision", "pr"}, Digests: []string{"revision", "pr.head"}}); err != nil {
+		t.Errorf("Check = %v, want nil", err)
+	}
+	for _, s := range []Shape{
+		{Fields: []string{"pr.title"}, Digests: []string{"pr.head"}},
+		{Fields: []string{"launch"}, Environment: []string{"launch.env"}, Digests: []string{"launch.env.HEAD"}},
+	} {
+		if err := Check(s); err == nil {
+			t.Errorf("Check(%+v) = nil, want an error", s)
+		}
+	}
+}
+
 // TestAnEnvironmentFieldIsBlankedWhole: a field the shape marks as an
 // environment reads [secret] whole, names and values, true, false and null
 // too, in every shape it takes and wherever its path meets an array or a

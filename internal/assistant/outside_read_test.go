@@ -2,6 +2,8 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net"
 	"path/filepath"
 	"strings"
@@ -130,16 +132,148 @@ func TestOutsideReadRaisesReversibleCallsToACard(t *testing.T) {
 	}
 }
 
-// TestConversationFromBeforeARestartCountsAsMarked: a conversation that
-// had a turn before the server started is marked, read or not.
-func TestConversationFromBeforeARestartCountsAsMarked(t *testing.T) {
+// TestNoReadThenRestartKeepsAutoApproval: a conversation
+// from before the server started that called no read keeps auto-approval
+// and passes reversible calls.
+func TestNoReadThenRestartKeepsAutoApproval(t *testing.T) {
 	w := newAccessWorld(t)
 	if err := w.db.PutAssistantSession(t.Context(), &store.AssistantSession{MemberID: w.member, Agent: "claude", HarnessSessionID: "harness-1"}); err != nil {
 		t.Fatal(err)
 	}
+	w.autoApprove()
+	w.restart()
+	if !w.passes(protocol.MethodRunPause, run1) || !w.passes(protocol.MethodRunKill, run1) {
+		t.Fatal("a call in a conversation from before the restart that read nothing raised a card")
+	}
+}
+
+// TestReadThenRestartStaysMarked: a conversation that called a read shows
+// a card for each call after the server restarts.
+func TestReadThenRestartStaysMarked(t *testing.T) {
+	w := newAccessWorld(t)
+	if err := w.db.PutAssistantSession(t.Context(), &store.AssistantSession{MemberID: w.member, Agent: "claude", HarnessSessionID: "harness-1"}); err != nil {
+		t.Fatal(err)
+	}
+	w.autoApprove()
+	w.read()
+	w.restart()
+	if w.passes(protocol.MethodRunPause, run1) || w.passes(protocol.MethodRunKill, run1) {
+		t.Fatal("a call in a conversation that read before the restart passed without a card")
+	}
+}
+
+// TestReadWithNoReplyThenRestartStaysMarked: a read admitted marks its
+// conversation even when its caller left before the reply.
+func TestReadWithNoReplyThenRestartStaysMarked(t *testing.T) {
+	w := newAccessWorld(t)
+	entered := make(chan struct{})
+	w.caller.mu.Lock()
+	w.caller.entered, w.caller.release = entered, make(chan struct{})
+	w.caller.mu.Unlock()
+	ctx, hangUp := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- coordtransport.Call(ctx, w.sock, testRead, struct{}{}, nil) }()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the read did not reach the server")
+	}
+	hangUp()
+	if err := wait(t, done); err == nil {
+		t.Fatal("the read returned a reply after its caller left")
+	}
 	w.restart()
 	if w.passes(protocol.MethodRunPause, run1) {
-		t.Fatal("run.pause in a conversation from before the restart passed without a card")
+		t.Fatal("run.pause after a restart passed without a card in a conversation that admitted a read")
+	}
+}
+
+// TestReadIsRefusedWhenItsMarkIsNotStored: a read runs only once its mark
+// is stored; when the store refuses the mark, the read fails, does not
+// run, and returns nothing.
+func TestReadIsRefusedWhenItsMarkIsNotStored(t *testing.T) {
+	w := newAccessWorld(t)
+	w.faults = &faultyStore{}
+	w.restart()
+	w.faults.failMark.Store(true)
+	var reply json.RawMessage
+	err := coordtransport.Call(t.Context(), w.sock, testRead, struct{}{}, &reply)
+	if err == nil || !strings.Contains(err.Error(), testRead+": database is busy") || (reply != nil && string(reply) != "null") {
+		t.Fatalf("%s with its mark refused = %s, %v; want refused with no reply", testRead, reply, err)
+	}
+	if n := w.caller.count(testRead); n != 0 {
+		t.Fatalf("%s ran %d times with its mark refused", testRead, n)
+	}
+}
+
+// TestAReadWaitsForItsMarkToBeStored: a read runs, and so has a reply,
+// only once its mark's write has returned.
+func TestAReadWaitsForItsMarkToBeStored(t *testing.T) {
+	w := newAccessWorld(t)
+	w.faults = &faultyStore{markHeld: make(chan struct{}), markRelease: make(chan struct{})}
+	w.restart()
+	done := make(chan error, 1)
+	var reply json.RawMessage
+	go func() { done <- coordtransport.Call(t.Context(), w.sock, testRead, struct{}{}, &reply) }()
+	select {
+	case <-w.faults.markHeld:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the read did not write its mark")
+	}
+	time.Sleep(50 * time.Millisecond)
+	select {
+	case err := <-done:
+		t.Fatalf("%s returned %s, %v while its mark was not stored", testRead, reply, err)
+	default:
+	}
+	if n := w.caller.count(testRead); n != 0 {
+		t.Fatalf("%s ran %d times while its mark was not stored", testRead, n)
+	}
+	close(w.faults.markRelease)
+	if err := wait(t, done); err != nil {
+		t.Fatal(err)
+	}
+	if n := w.caller.count(testRead); n != 1 {
+		t.Fatalf("%s ran %d times after its mark was stored, want 1", testRead, n)
+	}
+	if row, err := w.db.GetAssistantSession(t.Context(), w.member); err != nil || !row.OutsideRead {
+		t.Fatalf("session after the read = %+v, %v; want marked", row, err)
+	}
+}
+
+// TestUnreadableMarkCountsAsMarked: when the conversation's record cannot
+// be read, the conversation counts as one that read: a call shows its card
+// and a connector cannot ask.
+func TestUnreadableMarkCountsAsMarked(t *testing.T) {
+	w := newAccessWorld(t)
+	w.faults = &faultyStore{}
+	w.restart()
+	w.faults.failSession.Store(true)
+	if !w.svc.outsideRead(t.Context(), w.m()) {
+		t.Fatal("a conversation whose record cannot be read counts as unmarked")
+	}
+	if err := w.svc.refuseConnectorAsk(t.Context(), w.m(), chatGPT()); !errors.Is(err, ErrConversationRead) {
+		t.Fatalf("connector prompt with the record unreadable = %v, want refused", err)
+	}
+}
+
+// TestAResetThenRestartGivesEachConversationItsOwnMark: a reset ends the
+// mark of the conversation that read, across a restart, and a read in the
+// next conversation marks it on its own.
+func TestAResetThenRestartGivesEachConversationItsOwnMark(t *testing.T) {
+	w := newAccessWorld(t)
+	w.read()
+	if _, err := w.svc.Reset(t.Context(), w.member); err != nil {
+		t.Fatal(err)
+	}
+	w.restart()
+	if !w.passes(protocol.MethodRunPause, run1) {
+		t.Fatal("run.pause after a reset and a restart raised a card for the earlier conversation's read")
+	}
+	w.read()
+	w.restart()
+	if w.passes(protocol.MethodRunPause, run1) {
+		t.Fatal("run.pause after a read in the new conversation and a restart passed without a card")
 	}
 }
 

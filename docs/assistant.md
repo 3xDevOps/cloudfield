@@ -411,7 +411,7 @@ page; assistants connected from outside Cloudfield, such as ChatGPT, do not.
 ## What it reads
 
 Some reads sit behind the server option `assistant-access`
-([install.md](install.md#server-options)), off by default. Each gives the
+([install.md](install.md#server-options)), on by default. Each gives the
 assistant only what you could see yourself in the dashboard or CLI with your
 role, checked on every call. With the option off, the assistant's tools do not
 list them, its tool socket answers `method not found: <method>`, and a card
@@ -504,7 +504,9 @@ password in `-u user:…` or `user:…@host`, and the value of `--password …`,
 `<password>…</password>`, `DB_PASSWORD=…` or `X-Api-Key: …`, or of any flag,
 element or `NAME=` or `NAME:` whose name has one of the words above, reads
 `[secret]`. A 40-character git commit hash stays; a 64-character SHA-256
-digest does not. A quoted value is blanked to its closing quote, on a later line
+digest does not, but for a few listed fields that hold one: a file's
+`revision`, a checkout's or pull request's `head`, a release's
+`latest_commit` and a mirror's commits. A quoted value is blanked to its closing quote, on a later line
 too, or to the end of its line when the quote is missing; an unquoted value to
 the end of its line, a YAML block value (`password: |`) with its indented
 lines, and a line ending in `\` with the line after it. A link keeps its host
@@ -524,10 +526,10 @@ before every action for the rest of the conversation the read started in, even
 when the call that made the read hung up before the reply was sent: grants,
 approval rules and auto-approval pass nothing in it, and a pause, resume, watch
 or saved preference shows its card too. A read refused whole, such as
-`credential file: not read`, returns none. A conversation that had a turn
-before the server last started counts as one that did. After a restart with
-the option off, a conversation that called one of these reads, whatever it
-returned, still counts. **New conversation** starts one that has not.
+`credential file: not read`, returns none. The mark is stored with the
+conversation: after a restart, with the option on or off, a conversation that
+called one of these reads, whatever it returned, still counts, and one that
+called none does not. **New conversation** starts one that has not.
 
 Only a turn you started reads: a turn a connector such as ChatGPT started gets
 `<method> is not available to connector turns`. A connector cannot ask in a
@@ -644,7 +646,7 @@ annotations with each message up to 300 characters, and for a GitHub Actions
 job the whole lines in the last `tail_bytes` of its log: 16 KiB unless you ask
 for up to 64 KiB. A key block whose BEGIN line falls before them is left out up
 to its END line; when they hold no such END line, `no_log` says
-`log not read: the log's tail starts inside a key block` and no log text is
+`log not read: the end of this log begins inside a key or certificate block, so none of it is returned` and no log text is
 returned. It reads at most the first 8 MiB of a log; `log_cut` says the
 log was longer and the tail ends at the last whole line before there. A check
 from another app has no log: `no_log` says `log not on GitHub Actions` and

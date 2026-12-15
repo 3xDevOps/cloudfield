@@ -373,7 +373,7 @@ describe('the reads behind assistant-access', () => {
     ['aether_server_state', { action: 'disk' }, ['server status', 'server statuses']],
     ['aether_server_state', { action: 'log' }, ['server log', 'server logs']],
     ['aether_pull_request', { action: 'details', repository: 'acme/shop', number: 42 }, ['pull request', 'pull requests']],
-    ['aether_team_state', { action: 'roster' }, ['team state read', 'team state reads']],
+    ['aether_team_state', { action: 'roster' }, ['team status', 'team statuses']],
     ['aether_my_settings', { action: 'notifications' }, ['setting', 'settings']],
     ['aether_linear', { action: 'issue', id: 'ENG-12' }, ['Linear record', 'Linear records']],
     ['aether_read_request', { attention_id: 'a1' }, ['pending request', 'pending requests']],

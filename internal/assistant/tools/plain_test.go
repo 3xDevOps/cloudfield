@@ -13,25 +13,36 @@ import (
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/secretscreen"
 )
 
-// TestPlainFieldsComeFromOneTable: every shape's Plain is exactly the rows
-// of plainFields for its method, each row names a method behind the option
-// and gives a reason, and no other Go file sets a Plain field.
+// TestPlainFieldsComeFromOneTable: every shape's Plain and Digests are
+// exactly the rows of plainFields and digestFields for its method, each row
+// names a method behind the option and gives a reason, and no other Go file
+// sets a Plain or Digests field.
 func TestPlainFieldsComeFromOneTable(t *testing.T) {
-	want := map[string][]string{}
-	for _, p := range plainFields {
-		if _, ok := accessTiers[p.method]; !ok {
-			t.Errorf("plainFields row %s %s names no method of accessTiers", p.method, p.path)
+	for _, table := range []struct {
+		name string
+		rows []struct{ method, path, reason string }
+		of   func(secretscreen.Shape) []string
+	}{
+		{"plainFields", plainFields, func(s secretscreen.Shape) []string { return s.Plain }},
+		{"digestFields", digestFields, func(s secretscreen.Shape) []string { return s.Digests }},
+	} {
+		want := map[string][]string{}
+		for _, p := range table.rows {
+			if _, ok := accessTiers[p.method]; !ok {
+				t.Errorf("%s row %s %s names no method of accessTiers", table.name, p.method, p.path)
+			}
+			if strings.TrimSpace(p.reason) == "" {
+				t.Errorf("%s row %s %s has no reason", table.name, p.method, p.path)
+			}
+			want[p.method] = append(want[p.method], p.path)
 		}
-		if strings.TrimSpace(p.reason) == "" {
-			t.Errorf("plainFields row %s %s has no reason", p.method, p.path)
-		}
-		want[p.method] = append(want[p.method], p.path)
-	}
-	for method, shape := range fields {
-		if !slices.Equal(shape.Plain, want[method]) {
-			t.Errorf("%s Plain = %v, want %v from plainFields", method, shape.Plain, want[method])
+		for method, shape := range fields {
+			if got := table.of(shape); !slices.Equal(got, want[method]) {
+				t.Errorf("%s fields = %v, want %v from %s", method, got, want[method], table.name)
+			}
 		}
 	}
 	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
@@ -53,23 +64,24 @@ func TestPlainFieldsComeFromOneTable(t *testing.T) {
 			return nil
 		}
 		src, err := os.ReadFile(path)
-		if err != nil || !strings.Contains(string(src), "Plain") {
+		if err != nil || !strings.Contains(string(src), "Plain") && !strings.Contains(string(src), "Digests") {
 			return err
 		}
 		file, err := parser.ParseFile(token.NewFileSet(), path, src, parser.SkipObjectResolution)
 		if err != nil {
 			return err
 		}
+		table := map[string]string{"Plain": "plainFields", "Digests": "digestFields"}
 		ast.Inspect(file, func(n ast.Node) bool {
 			switch n := n.(type) {
 			case *ast.KeyValueExpr:
-				if key, ok := n.Key.(*ast.Ident); ok && key.Name == "Plain" {
-					t.Errorf("%s sets Plain in a literal; list the field in plainFields", path)
+				if key, ok := n.Key.(*ast.Ident); ok && table[key.Name] != "" {
+					t.Errorf("%s sets %s in a literal; list the field in %s", path, key.Name, table[key.Name])
 				}
 			case *ast.AssignStmt:
 				for _, lhs := range n.Lhs {
-					if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "Plain" && path != self {
-						t.Errorf("%s assigns Plain; list the field in plainFields", path)
+					if sel, ok := lhs.(*ast.SelectorExpr); ok && table[sel.Sel.Name] != "" && path != self {
+						t.Errorf("%s assigns %s; list the field in %s", path, sel.Sel.Name, table[sel.Sel.Name])
 					}
 				}
 			}
@@ -107,5 +119,17 @@ func TestPlainFieldsLeaveTheNameRule(t *testing.T) {
 		if perr != nil || string(out) != c.want {
 			t.Errorf("%s(%s) = %s, %v; want %s", c.method, c.reply, out, perr, c.want)
 		}
+	}
+}
+
+// TestDigestFieldsComeThrough: a file's SHA-256 revision comes through the
+// screen, while the same digest in its content still reads [secret].
+func TestDigestFieldsComeThrough(t *testing.T) {
+	const digest = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+	out, perr := ScreenedReply(protocol.MethodFilesRead, json.RawMessage(`{"workspace_id":"w","path":"a.txt"}`),
+		json.RawMessage(`{"content":"sum `+digest+`","truncated":false,"binary":false,"size":68,"revision":"`+digest+`","writable":true}`), nil)
+	want := `{"binary":false,"content":"sum [secret]","revision":"` + digest + `","size":68,"truncated":false}`
+	if perr != nil || string(out) != want {
+		t.Errorf("files.read = %s, %v; want %s", out, perr, want)
 	}
 }

@@ -62,10 +62,9 @@ func (m *member) admitRead(method string) (passed func(), _ *protocol.Error) {
 
 // outsideRead reports whether m's conversation read outside text, so no
 // call in it passes without a card. It does once a read behind the
-// assistant-access option passed in it, and a conversation that had a turn
-// before this server process started counts as one that did: the mark is
-// kept in memory. With the option off, only a conversation whose stored
-// mark says it called such a read is marked.
+// assistant-access option passed in it; for a conversation this process
+// has not seen, the stored mark, which admitRead writes before the read
+// runs, says whether it called such a read.
 func (s *Service) outsideRead(ctx context.Context, m *member) bool {
 	m.mu.Lock()
 	conv, fresh, read := m.conv, m.fresh, m.read
@@ -81,7 +80,7 @@ func (s *Service) outsideRead(ctx context.Context, m *member) bool {
 		slog.Warn("assistant: no conversation record, so it counts as having read outside text", "member", m.id, "error", err)
 		return true
 	}
-	if (s.cfg.Access && row.HarnessSessionID != "") || (!s.cfg.Access && row.OutsideRead) {
+	if row.OutsideRead {
 		return true
 	}
 	m.mu.Lock()

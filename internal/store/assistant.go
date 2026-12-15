@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"time"
@@ -190,11 +191,32 @@ func (d *DB) SetAssistantTemporary(ctx context.Context, member domain.MemberID, 
 	return nil
 }
 
+// MarkAssistantOutsideRead commits at synchronous FULL, so the mark
+// outlasts a power loss that the agent's saved session may survive. That
+// commit holds the write lock across one fsync; only a conversation's
+// first mark writes, so later reads in it pay nothing.
 func (d *DB) MarkAssistantOutsideRead(ctx context.Context, member domain.MemberID) error {
-	_, err := d.db.ExecContext(ctx,
+	conn, err := d.db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("store: mark assistant outside read: %w", err)
+	}
+	defer conn.Close() //nolint:errcheck // returns the connection to the pool
+	// Registered first: the pragma takes effect when SQLite prepares it, so
+	// it can apply even when the call returns an error.
+	defer func() {
+		if _, resetErr := conn.ExecContext(context.WithoutCancel(ctx), `PRAGMA synchronous = NORMAL`); resetErr != nil {
+			// Never hand a connection that fsyncs every commit back to the pool.
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		}
+	}()
+	if _, err = conn.ExecContext(ctx, `PRAGMA synchronous = FULL`); err != nil {
+		return fmt.Errorf("store: mark assistant outside read: commit at synchronous FULL: %w", err)
+	}
+	_, err = conn.ExecContext(ctx,
 		`INSERT INTO assistant_sessions (member_id, agent, harness_session_id, outside_read, updated_at)
 		 VALUES (?, '', '', 1, unixepoch())
-		 ON CONFLICT(member_id) DO UPDATE SET outside_read = 1, updated_at = excluded.updated_at`,
+		 ON CONFLICT(member_id) DO UPDATE SET outside_read = 1, updated_at = excluded.updated_at
+		 WHERE assistant_sessions.outside_read = 0`,
 		member)
 	if err != nil {
 		return fmt.Errorf("store: mark assistant outside read: %w", mapConstraint(err, ErrNotFound))
