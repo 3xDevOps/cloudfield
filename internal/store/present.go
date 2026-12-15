@@ -1,0 +1,194 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+// PresentRequest is one screen the Assistant asked to show its member, kept
+// under the member's idempotency key. Subject and Body are JSON as accepted.
+type PresentRequest struct {
+	ID           string
+	MemberID     domain.MemberID
+	WorkspaceID  string
+	Kind         string
+	Key          string
+	PayloadHash  string
+	Subject      string
+	Reason       string
+	Body         string
+	State        string
+	Refusal      string
+	RefusalLimit string
+	Origin       string
+	ContextLevel string
+	ItemSeq      int64
+	CreatedAt    time.Time
+	ClosedAt     time.Time
+}
+
+const presentRequestColumns = `id, member_id, workspace_id, kind, idempotency_key, payload_hash, subject, reason, body, state,
+	refusal, refusal_limit, origin, context_level, item_seq, created_at, closed_at`
+
+func scanPresentRequest(row interface{ Scan(...any) error }) (PresentRequest, error) {
+	var r PresentRequest
+	var created int64
+	var seq, closed sql.NullInt64
+	if err := row.Scan(&r.ID, &r.MemberID, &r.WorkspaceID, &r.Kind, &r.Key, &r.PayloadHash, &r.Subject, &r.Reason, &r.Body, &r.State,
+		&r.Refusal, &r.RefusalLimit, &r.Origin, &r.ContextLevel, &seq, &created, &closed); err != nil {
+		return PresentRequest{}, err
+	}
+	r.ItemSeq = seq.Int64
+	r.CreatedAt = time.Unix(created, 0).UTC()
+	if closed.Valid {
+		r.ClosedAt = time.Unix(closed.Int64, 0).UTC()
+	}
+	return r, nil
+}
+
+func (d *DB) presentRequest(ctx context.Context, op, where string, args ...any) (PresentRequest, error) {
+	r, err := scanPresentRequest(d.db.QueryRowContext(ctx, `SELECT `+presentRequestColumns+` FROM present_requests WHERE `+where, args...))
+	if errors.Is(err, sql.ErrNoRows) {
+		return PresentRequest{}, fmt.Errorf("store: %s: %w", op, ErrNotFound)
+	}
+	if err != nil {
+		return PresentRequest{}, fmt.Errorf("store: %s: %w", op, err)
+	}
+	return r, nil
+}
+
+// PresentRequestByKey is the member's request stored under key.
+func (d *DB) PresentRequestByKey(ctx context.Context, member domain.MemberID, key string) (PresentRequest, error) {
+	return d.presentRequest(ctx, "present request by key", `member_id = ? AND idempotency_key = ?`, member, key)
+}
+
+// PresentRequest is the member's request id; another member's reads as
+// missing.
+func (d *DB) PresentRequest(ctx context.Context, member domain.MemberID, id string) (PresentRequest, error) {
+	return d.presentRequest(ctx, "present request", `member_id = ? AND id = ?`, member, id)
+}
+
+// PresentRequestsSince counts the member's requests created at or after
+// since, except those the hour limit refused.
+func (d *DB) PresentRequestsSince(ctx context.Context, member domain.MemberID, since time.Time, limit string) (int, error) {
+	var n int
+	err := d.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM present_requests WHERE member_id = ? AND created_at >= ? AND refusal_limit <> ?`,
+		member, since.Unix(), limit).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("store: count present requests: %w", err)
+	}
+	return n, nil
+}
+
+// AddPresentRequest stores r under a new id. A key the member already used
+// is ErrConflict.
+func (d *DB) AddPresentRequest(ctx context.Context, r *PresentRequest) error {
+	id, err := newID("prs")
+	if err != nil {
+		return err
+	}
+	_, err = d.db.ExecContext(ctx, `INSERT INTO present_requests (id, member_id, workspace_id, kind, idempotency_key, payload_hash, subject,
+		reason, body, state, refusal, refusal_limit, origin, context_level, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, r.MemberID, r.WorkspaceID, r.Kind, r.Key, r.PayloadHash, r.Subject, r.Reason, r.Body, r.State, r.Refusal, r.RefusalLimit,
+		r.Origin, r.ContextLevel, r.CreatedAt.Unix())
+	if err != nil {
+		return fmt.Errorf("store: add present request: %w", mapConstraint(err, ErrNotFound))
+	}
+	r.ID = id
+	return nil
+}
+
+// SettlePresentRequest stores what was decided for the member's request
+// while it held its key: its state, body and refusal.
+func (d *DB) SettlePresentRequest(ctx context.Context, r PresentRequest) error {
+	res, err := d.db.ExecContext(ctx, `UPDATE present_requests SET state = ?, body = ?, refusal = ?, refusal_limit = ?
+		WHERE member_id = ? AND id = ?`, r.State, r.Body, r.Refusal, r.RefusalLimit, r.MemberID, r.ID)
+	if err != nil {
+		return fmt.Errorf("store: settle present request: %w", err)
+	}
+	return requireRow(res, "settle present request")
+}
+
+// DropPresentRequest removes the member's request that holds its key while
+// nothing was decided, so its key is free again.
+func (d *DB) DropPresentRequest(ctx context.Context, member domain.MemberID, id string) error {
+	_, err := d.db.ExecContext(ctx, `DELETE FROM present_requests WHERE member_id = ? AND id = ? AND item_seq IS NULL`, member, id)
+	if err != nil {
+		return fmt.Errorf("store: drop present request: %w", err)
+	}
+	return nil
+}
+
+// SetPresentRequestItem records the screen item written for the member's
+// request.
+func (d *DB) SetPresentRequestItem(ctx context.Context, member domain.MemberID, id string, seq int64) error {
+	res, err := d.db.ExecContext(ctx, `UPDATE present_requests SET item_seq = ? WHERE member_id = ? AND id = ?`, seq, member, id)
+	if err != nil {
+		return fmt.Errorf("store: set present request item: %w", err)
+	}
+	return requireRow(res, "set present request item")
+}
+
+// ParkedPresentRuleTx is the member's parked rule request id, only while its
+// stored payload hash is hash: the person saves exactly what they read. Any
+// other request reads as missing.
+func ParkedPresentRuleTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, id, hash string) (PresentRequest, error) {
+	r, err := scanPresentRequest(tx.QueryRowContext(ctx, `SELECT `+presentRequestColumns+` FROM present_requests
+		WHERE member_id = ? AND id = ? AND kind = 'rule' AND state = 'parked' AND payload_hash = ? AND payload_hash <> ''`, member, id, hash))
+	if errors.Is(err, sql.ErrNoRows) {
+		return PresentRequest{}, fmt.Errorf("store: parked rule request: %w", ErrNotFound)
+	}
+	if err != nil {
+		return PresentRequest{}, fmt.Errorf("store: parked rule request: %w", err)
+	}
+	return r, nil
+}
+
+// SavePresentRuleTx marks the member's rule request shown once its rule is
+// saved, keeping only body, which names the rule and holds no words.
+func SavePresentRuleTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, id, body string) error {
+	res, err := tx.ExecContext(ctx, `UPDATE present_requests SET state = 'shown', body = ? WHERE member_id = ? AND id = ? AND kind = 'rule'`,
+		body, member, id)
+	if err != nil {
+		return fmt.Errorf("store: save present rule request: %w", err)
+	}
+	return requireRow(res, "save present rule request")
+}
+
+// ClosePresentRulesTx closes every rule request of the member whose body
+// names one of ruleIDs and clears its reason, body and payload hash, so no
+// copy of a forgotten rule's words stays. It returns the requests closed.
+func ClosePresentRulesTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, ruleIDs []string, now time.Time) ([]PresentRequest, error) {
+	if len(ruleIDs) == 0 {
+		return nil, nil
+	}
+	args := []any{now.Unix(), member}
+	for _, id := range ruleIDs {
+		args = append(args, id)
+	}
+	rows, err := tx.QueryContext(ctx, `UPDATE present_requests SET state = 'closed', closed_at = ?, reason = '', body = '{}', payload_hash = ''
+		WHERE member_id = ? AND kind = 'rule' AND json_extract(body, '$.rule_id') IN (?`+strings.Repeat(", ?", len(ruleIDs)-1)+`)
+		RETURNING `+presentRequestColumns, args...)
+	if err != nil {
+		return nil, fmt.Errorf("store: close present rule requests: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []PresentRequest
+	for rows.Next() {
+		r, serr := scanPresentRequest(rows)
+		if serr != nil {
+			return nil, fmt.Errorf("store: close present rule requests: %w", serr)
+		}
+		out = append(out, r)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: close present rule requests: %w", err)
+	}
+	return out, nil
+}
