@@ -160,6 +160,9 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 			t.Errorf("session %s listed for Ada: %+v", id, item)
 		}
 	}
+	if r := got[permission.ID].Request; r == nil || r.Carry {
+		t.Errorf("an agent's permission request = %+v, want it unmarked as carry", r)
+	}
 	if got[overDisk.ID].ReleasedFor != protocol.ReleasedForDisk || got[asks.ID].ReleasedFor != "" {
 		t.Errorf("released for = %q on the session removed at its disk limit and %q on a question, want it on the first only", got[overDisk.ID].ReleasedFor, got[asks.ID].ReleasedFor)
 	}

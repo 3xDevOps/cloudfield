@@ -14,6 +14,7 @@ import (
 // confinement, the lifts of a tree's merge floor, forwarded branches,
 // refusals and the requests a carried session raises to its person.
 type CarryStore interface {
+	GetWorkspace(ctx context.Context, id domain.WorkspaceID) (*domain.Workspace, error)
 	// CarryTreeOwner returns the root of run's session tree and the member
 	// whose home the root uses: whose GitHub login forwards and merges.
 	CarryTreeOwner(ctx context.Context, run domain.RunID) (root domain.RunID, owner domain.MemberID, err error)
@@ -44,6 +45,9 @@ type CarryStore interface {
 	// SetCarryRequestCommits sets the old and new commits a waiting
 	// request names.
 	SetCarryRequestCommits(ctx context.Context, id, old, head string) error
+	// ReplaceCarryRequest withdraws waiting request old as replaced and
+	// creates r in its place in one transaction.
+	ReplaceCarryRequest(ctx context.Context, old string, r *CarryRequest, at time.Time) error
 	DecideCarryRequest(ctx context.Context, id, state string, by domain.MemberID, device string, at time.Time) error
 	FinishCarryRequest(ctx context.Context, id, from, to, result string) error
 	AllowedCarryRewrite(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, repository, ref, old, new string, notBefore time.Time) (string, error)
@@ -386,11 +390,30 @@ func (d *DB) queryCarryRequests(ctx context.Context, op, query string, args ...a
 // CreateCarryRequest writes r as waiting and sets its ID, which starts
 // with "carry-".
 func (d *DB) CreateCarryRequest(ctx context.Context, r *CarryRequest) error {
+	return insertCarryRequest(ctx, d.db, r)
+}
+
+// ReplaceCarryRequest withdraws waiting request old as replaced and creates
+// r in its place, together. A request decided meanwhile stays as decided.
+func (d *DB) ReplaceCarryRequest(ctx context.Context, old string, r *CarryRequest, at time.Time) error {
+	return d.inTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE carry_requests SET state = 'withdrawn', result = 'replaced', decided_at = ? WHERE id = ? AND state = 'waiting'`,
+			at.UnixNano(), old); err != nil {
+			return fmt.Errorf("store: withdraw carry request: %w", err)
+		}
+		return insertCarryRequest(ctx, tx, r)
+	})
+}
+
+func insertCarryRequest(ctx context.Context, db interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}, r *CarryRequest) error {
 	id, err := newID("carry")
 	if err != nil {
 		return err
 	}
-	if _, err = d.db.ExecContext(ctx,
+	if _, err = db.ExecContext(ctx,
 		`INSERT INTO carry_requests (id, run_id, workspace_id, kind, ref, old, new, pr_number,
 			repository, head, base, login, merge_method, state, created_at, result)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?)`,

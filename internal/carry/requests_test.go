@@ -283,7 +283,10 @@ func TestMergeWhileLiftedMergesAndAfterUndoRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 	lifted(true)
-	if msgs := f.sessions.Messages(); len(msgs) != 1 || msgs[0].Text != "Ada let this session merge; cloudfield-internal pr merge now merges." {
+	if notes := f.sessions.Notes(); len(notes) != 1 || notes[0].Text != "Ada let this session tree merge with their GitHub login." {
+		t.Fatalf("lift timeline %+v", notes)
+	}
+	if msgs := f.sessions.Messages(); len(msgs) != 1 || msgs[0].Text != "Ada let this session tree merge with their GitHub login; cloudfield-internal pr merge now merges." {
 		t.Fatalf("lift messages %+v", msgs)
 	}
 	if err := f.svc.Undo(ctx, r.ID, person(f.owner)); err != nil {
@@ -336,8 +339,18 @@ func TestCarriedMailRule(t *testing.T) {
 	// A takeover clears the mark; the sandbox that started confined still
 	// runs, so its mail stays within confined sessions.
 	f.marks.Mark(confined.ID, false)
-	if refused, err := f.svc.RefuseMail(ctx, confined.ID, plain.ID, method); err != nil || refused == "" {
+	if refused, err = f.svc.RefuseMail(ctx, confined.ID, plain.ID, method); err != nil || refused == "" {
 		t.Fatalf("after a takeover: refused %q err %v", refused, err)
+	}
+	memory, err := f.svc.RefuseMemory(ctx, confined.ID, "memory.add")
+	if err != nil || memory != "memory.add: a carried session writes no team memory; ask the person with cloudfield-internal ask" {
+		t.Fatalf("team memory from a confined sandbox: %q %v", memory, err)
+	}
+	if sunk := f.sink.Refusals(); sunk[len(sunk)-1].Kind != carry.RefuseMemory || sunk[len(sunk)-1].Ref != "memory.add" {
+		t.Fatalf("memory refusal not recorded: %+v", sunk)
+	}
+	if memory, err = f.svc.RefuseMemory(ctx, plain.ID, "memory.add"); err != nil || memory != "" {
+		t.Fatalf("team memory from an uncarried session: %q %v", memory, err)
 	}
 	// Both ends of a taken-over tree still run in sandboxes that started
 	// confined: mail between them passes either way.
@@ -365,11 +378,11 @@ func (m *changedMerger) MergePR(ctx context.Context, r carry.Request) (string, e
 	return "", fmt.Errorf("merge #%d: %w", r.PRNumber, reason.ErrShownChanged)
 }
 
-// TestAmendWhileForcePushWaitsReplacesPair holds that a force push asked
-// for again with other commits while the first waits replaces the waiting
-// one: the same item shows the new commits and is pushed again once, and
-// allowing it allows only the new commits.
-func TestAmendWhileForcePushWaitsReplacesPair(t *testing.T) {
+// TestAnAnswerAllowsOnlyThePairItWasShown holds that a force push asked
+// for again with other commits while the first waits is a new request: a
+// tap on the first item allows nothing and says it was replaced, and
+// allowing the new one allows only the new commits.
+func TestAnAnswerAllowsOnlyThePairItWasShown(t *testing.T) {
 	ctx := context.Background()
 	const ref = "refs/heads/fix-login-form"
 	f := newFixture(t)
@@ -383,27 +396,33 @@ func TestAmendWhileForcePushWaitsReplacesPair(t *testing.T) {
 		}
 		return id
 	}
-	first := ask("n1")
-	if again := ask("n2"); again != first {
-		t.Fatalf("amended force push made request %s beside %s", again, first)
+	allowed := func(new string) bool {
+		t.Helper()
+		ok, err := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, "acme/app", ref, "o1", new)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
 	}
-	ask("n2")
-	if title := f.sessions.Shown()[first]; title != "Force-push fix-login-form to acme/app on GitHub (o1..n2, history rewritten)" {
+	first := ask("n1")
+	second := ask("n2")
+	if second == first {
+		t.Fatalf("other commits reused request %s", first)
+	}
+	if title := f.sessions.Shown()[second]; title != "Force-push fix-login-form to acme/app on GitHub (o1..n2, history rewritten)" {
 		t.Fatalf("title %q", title)
 	}
-	if pushes := f.sessions.Pushes(); len(pushes) != 2 {
-		t.Fatalf("pushes %v, want the first and one for the new commits", pushes)
+	_, err := f.svc.Decide(ctx, r.ID, first, true, person(f.owner))
+	if !errors.Is(err, carry.ErrNotWaiting) || err.Error() != "run.input.respond: request "+first+" was replaced by a newer request; answer that one" {
+		t.Fatalf("a tap on the replaced item: %v", err)
 	}
-	if stored, err := f.svc.Get(ctx, first); err != nil || stored.Old != "o1" || stored.New != "n2" {
-		t.Fatalf("stored %+v %v, want o1..n2", stored, err)
+	if allowed("n1") || allowed("n2") {
+		t.Fatal("a tap on the replaced item allowed a force push")
 	}
-	if _, err := f.svc.Decide(ctx, r.ID, first, true, person(f.owner)); err != nil {
+	if _, err = f.svc.Decide(ctx, r.ID, second, true, person(f.owner)); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, "acme/app", ref, "o1", "n2"); err != nil || !ok {
-		t.Fatalf("the new commits: allowed %v %v", ok, err)
-	}
-	if ok, _ := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, "acme/app", ref, "o1", "n1"); ok {
-		t.Fatal("the replaced commits passed")
+	if !allowed("n2") || allowed("n1") {
+		t.Fatal("allowing the new item did not allow exactly its commits")
 	}
 }

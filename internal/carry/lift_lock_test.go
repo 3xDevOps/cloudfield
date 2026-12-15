@@ -179,3 +179,47 @@ func TestAnAllowedMergeIsCarriedOutWhenItsItemFailsToClose(t *testing.T) {
 		t.Fatalf("stored: %+v %v", stored, getErr)
 	}
 }
+
+func TestAMergeInOneTreeDoesNotHoldAnotherTreesLift(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	a, b := f.confined(t, f.owner.ID), f.confined(t, f.owner.ID)
+	if err := f.svc.Lift(ctx, a.ID, person(f.owner)); err != nil {
+		t.Fatal(err)
+	}
+	entered, release, merged := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		_, err := f.svc.WhileLifted(ctx, a.ID, func(context.Context) error {
+			close(entered)
+			<-release
+			return nil
+		})
+		merged <- err
+	}()
+	<-entered
+	defer func() {
+		close(release)
+		if err := <-merged; err != nil {
+			t.Error(err)
+		}
+	}()
+	for _, c := range []struct {
+		name string
+		step func() error
+	}{
+		{"lift", func() error { return f.svc.Lift(ctx, b.ID, person(f.owner)) }},
+		{"undo", func() error { return f.svc.Undo(ctx, b.ID, person(f.owner)) }},
+	} {
+		name, step := c.name, c.step
+		done := make(chan error, 1)
+		go func() { done <- step() }()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("%s of another tree: %v", name, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("the %s of another tree waited for a merge in this one", name)
+		}
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -23,8 +24,9 @@ func (s *Service) Lift(ctx context.Context, run domain.RunID, by Caller) error {
 	if err != nil {
 		return err
 	}
-	s.liftMu.Lock()
-	defer s.liftMu.Unlock()
+	tree := s.treeLock(root)
+	tree.Lock()
+	defer tree.Unlock()
 	mode, lifted, err := s.mode(ctx, run)
 	if err != nil {
 		return fmt.Errorf("%s: %w", MethodLift, err)
@@ -44,8 +46,8 @@ func (s *Service) Lift(ctx context.Context, run domain.RunID, by Caller) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", MethodLift, err)
 	}
-	return s.tellTree(ctx, run, root, by.Member, "%s let this session merge.",
-		"%s let this session merge; cloudfield-internal pr merge now merges.", "lift")
+	return s.tellTree(ctx, run, root, by.Member, "%s let this session tree merge with their GitHub login.",
+		"%s let this session tree merge with their GitHub login; cloudfield-internal pr merge now merges.", "lift")
 }
 
 // Undo ends the lift of run's tree, in any mode: its merges are requests
@@ -55,8 +57,9 @@ func (s *Service) Undo(ctx context.Context, run domain.RunID, by Caller) error {
 	if err != nil {
 		return err
 	}
-	s.liftMu.Lock()
-	defer s.liftMu.Unlock()
+	tree := s.treeLock(root)
+	tree.Lock()
+	defer tree.Unlock()
 	err = s.store.UndoCarryLift(ctx, owner, root, by.Member, string(by.Device), s.now())
 	if errors.Is(err, store.ErrNotFound) {
 		return refused(ErrNotLifted, "%s: session %s is not allowed to merge", MethodLiftUndo, run)
@@ -64,16 +67,24 @@ func (s *Service) Undo(ctx context.Context, run domain.RunID, by Caller) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", MethodLiftUndo, err)
 	}
-	return s.tellTree(ctx, run, root, by.Member, "%s stopped letting this session merge.",
-		"%s stopped letting this session merge; cloudfield-internal pr merge asks again.", "undo")
+	return s.tellTree(ctx, run, root, by.Member, "%s stopped letting this session tree merge.",
+		"%s stopped letting this session tree merge; cloudfield-internal pr merge asks again.", "undo")
 }
 
 // WhileLifted runs fn while run is confined and its tree lifted, and
-// reports whether fn ran. A lift and its undo wait for fn, so fn never runs
-// after an undo returned.
+// reports whether fn ran. A lift and its undo of run's tree wait for fn,
+// so fn never runs after an undo returned; other trees do not wait.
 func (s *Service) WhileLifted(ctx context.Context, run domain.RunID, fn func(context.Context) error) (bool, error) {
-	s.liftMu.Lock()
-	defer s.liftMu.Unlock()
+	root, _, err := s.store.CarryTreeOwner(ctx, run)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("carry: read the session tree of %s: %w", run, err)
+	}
+	tree := s.treeLock(root)
+	tree.RLock()
+	defer tree.RUnlock()
 	mode, lifted, err := s.mode(ctx, run)
 	if err != nil {
 		return false, err
@@ -82,6 +93,19 @@ func (s *Service) WhileLifted(ctx context.Context, run domain.RunID, fn func(con
 		return false, nil
 	}
 	return true, fn(ctx)
+}
+
+// treeLock is the lock of the tree whose root is root.
+func (s *Service) treeLock(root domain.RunID) *sync.RWMutex {
+	s.liftMu.Lock()
+	defer s.liftMu.Unlock()
+	if s.trees == nil {
+		s.trees = map[domain.RunID]*sync.RWMutex{}
+	}
+	if s.trees[root] == nil {
+		s.trees[root] = &sync.RWMutex{}
+	}
+	return s.trees[root]
 }
 
 // liftCheck refuses everyone but a person who owns run's tree.

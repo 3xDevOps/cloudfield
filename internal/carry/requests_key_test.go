@@ -113,7 +113,7 @@ func TestALoginRequestComesBackWhenTheSessionNeedsTheLoginAgain(t *testing.T) {
 	}
 }
 
-func TestAForcePushRequestTakesEachNewPair(t *testing.T) {
+func TestAmendedRewriteRequiresFreshDecisionID(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
 	r := f.confined(t, f.owner.ID)
@@ -126,28 +126,75 @@ func TestAForcePushRequestTakesEachNewPair(t *testing.T) {
 		}
 		return id
 	}
-	id := rewrite("o1", "n1", 2)
+	first := rewrite("o1", "n1", 2)
+	since, err := f.svc.Get(ctx, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.Add(10 * time.Minute)
+	ids := []string{first}
 	for i, c := range []struct {
 		old, head string
 		rewritten int
-		pushes    int
+		same      bool
 	}{
-		{"o1", "n2", 3, 2},
-		{"o2", "n2", 4, 3},
-		{"o2", "n2", 4, 3},
+		{"o1", "n2", 3, false},
+		{"o2", "n2", 4, false},
+		{"o2", "n2", 4, true},
 	} {
-		if again := rewrite(c.old, c.head, c.rewritten); again != id {
-			t.Fatalf("step %d raised %s, want %s", i, again, id)
+		id := rewrite(c.old, c.head, c.rewritten)
+		if prev := ids[len(ids)-1]; (id == prev) != c.same {
+			t.Fatalf("step %d raised %s after %s, same request %v", i, id, prev, c.same)
 		}
-		got, err := f.svc.Get(ctx, id)
-		if err != nil || got.Old != c.old || got.New != c.head || got.State != carry.RequestWaiting {
-			t.Fatalf("step %d: %+v %v, want waiting %s..%s", i, got, err, c.old, c.head)
+		if !c.same {
+			replaced, getErr := f.svc.Get(ctx, ids[len(ids)-1])
+			if getErr != nil || replaced.State != carry.RequestWithdrawn || replaced.Result != carry.ResultReplaced {
+				t.Fatalf("step %d: the request before %+v %v, want withdrawn as replaced", i, replaced, getErr)
+			}
+			ids = append(ids, id)
 		}
-		if pushes := f.sessions.Pushes(); len(pushes) != c.pushes {
-			t.Fatalf("step %d: pushes %v, want %d", i, pushes, c.pushes)
+		got, getErr := f.svc.Get(ctx, id)
+		if getErr != nil || got.Old != c.old || got.New != c.head || got.State != carry.RequestWaiting || !got.CreatedAt.Equal(since.CreatedAt) {
+			t.Fatalf("step %d: %+v %v, want waiting %s..%s since %s", i, got, getErr, c.old, c.head, since.CreatedAt)
 		}
 	}
-	if title := f.sessions.Shown()[id]; title != "Force-push fix-login-form to acme/app on GitHub (o2..n2, 4 commits rewritten)" {
-		t.Fatalf("title %q", title)
+	if pushes := f.sessions.Pushes(); len(pushes) != len(ids) {
+		t.Fatalf("pushes %v, want one per request %v", pushes, ids)
+	}
+	shown, newest := f.sessions.Shown(), ids[len(ids)-1]
+	if len(shown) != 1 || shown[newest] != "Force-push fix-login-form to acme/app on GitHub (o2..n2, 4 commits rewritten)" {
+		t.Fatalf("shown %v, want only the newest request", shown)
+	}
+	if got := f.sessions.Since(newest); !got.Equal(since.CreatedAt) {
+		t.Fatalf("the newest item waits since %s, want the first request's %s", got, since.CreatedAt)
+	}
+}
+
+func TestKeptRewriteTitleNamesCloudfield(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	notes := &domain.Workspace{Name: "notes"}
+	if err := f.db.CreateWorkspace(ctx, notes); err != nil {
+		t.Fatal(err)
+	}
+	r := f.confined(t, f.owner.ID)
+	id, err := f.svc.Raise(ctx, carry.Request{RunID: r.ID, WorkspaceID: notes.ID, Kind: carry.RequestForcePush,
+		Ref: "refs/heads/fix-login-form", Repository: "notes", Old: "o1", New: "n1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "Force-push fix-login-form to notes in Cloudfield (o1..n1, history rewritten)"
+	if title := f.sessions.Shown()[id]; title != want {
+		t.Fatalf("title %q, want %q", title, want)
+	}
+	// After a restart the item is shown again from the stored request.
+	if err = f.sessions.HideRequest(ctx, r.ID, id); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.svc.ShowWaiting(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if title := f.sessions.Shown()[id]; title != want {
+		t.Fatalf("title after a restart %q, want %q", title, want)
 	}
 }

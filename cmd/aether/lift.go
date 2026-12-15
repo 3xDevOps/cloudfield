@@ -9,13 +9,13 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-const runLiftUsage = "usage: cloudfield session lift [--undo] <session-id>"
+const runLiftUsage = "usage: cloudfield session lift [--undo] <session-id>   (every session of its tree)"
 
-// runLift lets a carried session merge its own pull request, or with
-// --undo makes its merges requests to you again.
+// runLift lets the sessions of a carried session's tree merge their pull
+// requests, or with --undo makes their merges requests to you again.
 func runLift(args []string) error {
 	fs := newFlagSet("session lift")
-	undo := fs.Bool("undo", false, "make the session ask you before merging again")
+	undo := fs.Bool("undo", false, "make the sessions of its tree ask you before merging again")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -28,9 +28,9 @@ func runLift(args []string) error {
 }
 
 func liftSession(c *protocol.Client, w io.Writer, runID string, undo bool) error {
-	method, done := protocol.MethodCarryLift, "Session %s may merge its pull request; it stays carried.\n"
+	method, done := protocol.MethodCarryLift, "Session %[1]s and every other session of its tree may merge their pull requests with your GitHub login; they stay carried. To stop: cloudfield session lift --undo %[1]s\n"
 	if undo {
-		method, done = protocol.MethodCarryLiftUndo, "Session %s asks you before merging again.\n"
+		method, done = protocol.MethodCarryLiftUndo, "Session %[1]s and every other session of its tree ask you before merging again.\n"
 	}
 	if err := c.Call(method, protocol.RunIDParams{RunID: runID}, nil); err != nil {
 		return runNotFound(runID, err)

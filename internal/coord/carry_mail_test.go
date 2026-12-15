@@ -2,6 +2,7 @@ package coord
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"testing"
 
@@ -25,6 +26,15 @@ func (f *fakeCarryMail) RefuseMail(_ context.Context, run, to domain.RunID, meth
 		return "", nil
 	}
 	return method + ": a carried session messages only carried sessions; ask the person with cloudfield-internal ask", nil
+}
+
+func (f *fakeCarryMail) RefuseMemory(_ context.Context, run domain.RunID, method string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.confined[run] {
+		return "", nil
+	}
+	return method + ": a carried session writes no team memory; ask the person with cloudfield-internal ask", nil
 }
 
 func (f *fakeCarryMail) Confined(_ context.Context, run domain.RunID) (bool, error) {
@@ -71,6 +81,13 @@ func TestCarriedMailGateWalk(t *testing.T) {
 	if err := h.dial(t, plain).Call(protocol.MethodCoordSend, sendParams(confined, "status?"), nil); err != nil {
 		t.Fatalf("send from an uncarried session: %v", err)
 	}
+	for method, params := range map[string]any{
+		protocol.MethodMemoryAdd:        protocol.MemoryAddParams{Kind: "fact", Text: "the login form posts twice"},
+		protocol.MethodKnowledgeWrite:   protocol.KnowledgeWriteParams{Type: "rule", Text: "the login form posts twice"},
+		protocol.MethodKnowledgePropose: protocol.KnowledgeWriteParams{Type: "rule", Text: "the login form posts twice"},
+	} {
+		wantRPCError(t, client.Call(method, params, nil), protocol.CodeDenied, method+": a carried session writes no team memory; ask the person with cloudfield-internal ask")
+	}
 	carried.mu.Lock()
 	defer carried.mu.Unlock()
 	want := []domain.RunID{plain, plain, plain, peer, "", confined}
@@ -102,6 +119,20 @@ func TestConfinedStatusSelectsCarriedGitSkill(t *testing.T) {
 		}
 		if status.Carried != (r == confined) {
 			t.Errorf("%s: carried = %v", r, status.Carried)
+		}
+	}
+}
+
+// A session's own tools reach only its run socket, which answers no carry
+// request and lifts no merge floor: those are a person's, on the member
+// socket.
+func TestRunsCannotAnswerTheirCarryRequestsOrLiftThemselves(t *testing.T) {
+	h := newHarness(t, 1, func(c *Config) { c.CarryMail = &fakeCarryMail{confined: map[domain.RunID]bool{}} })
+	for _, method := range []string{protocol.MethodRunInputRespond, protocol.MethodCarryLift, protocol.MethodCarryLiftUndo} {
+		params := json.RawMessage(`{"run_id":"` + string(h.run(0)) + `","request_id":"carry-1","option_id":"allow-once"}`)
+		resp := h.svc.handleParsed(t.Context(), h.run(0), protocol.Request{JSONRPC: "2.0", ID: json.RawMessage("1"), Method: method, Params: params}, protocol.Response{})
+		if resp.Error == nil || resp.Error.Code != protocol.CodeMethodNotFound {
+			t.Errorf("%s from a session = %+v, want method not found", method, resp.Error)
 		}
 	}
 }

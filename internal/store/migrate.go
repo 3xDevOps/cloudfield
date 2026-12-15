@@ -3878,7 +3878,7 @@ CREATE TABLE carry_refusals (
 	workspace_id TEXT NOT NULL,
 	kind TEXT NOT NULL CHECK (kind IN ('ref', 'tag', 'delete', 'push_option', 'rewrite', 'stale',
 		'workflow', 'default_branch', 'foreign_branch', 'forge_refused', 'forge_unreachable',
-		'no_login', 'mail', 'method')),
+		'no_login', 'mail', 'memory', 'method')),
 	ref TEXT NOT NULL DEFAULT '',
 	old TEXT NOT NULL DEFAULT '',
 	new TEXT NOT NULL DEFAULT '',

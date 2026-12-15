@@ -12,11 +12,13 @@ import (
 )
 
 // CarryMail refuses mail from a confined carried session to a session that
-// is not confined, returning the line the sender reads. An empty to is the
-// session's person. Confined reports whether run's newest sandbox started
-// confined, which coord.status answers as carried.
+// is not confined, and its team memory and knowledge writes, returning the line the
+// sender reads. An empty to is the session's person. Confined reports
+// whether run's newest sandbox started confined, which coord.status answers
+// as carried.
 type CarryMail interface {
 	RefuseMail(ctx context.Context, run, to domain.RunID, method string) (refused string, err error)
+	RefuseMemory(ctx context.Context, run domain.RunID, method string) (refused string, err error)
 	Confined(ctx context.Context, run domain.RunID) (bool, error)
 }
 
@@ -27,6 +29,15 @@ func (s *Service) refuseCarriedMail(ctx context.Context, run domain.RunID, req p
 	}
 	var to domain.RunID
 	switch req.Method {
+	case protocol.MethodMemoryAdd, protocol.MethodKnowledgeWrite, protocol.MethodKnowledgePropose:
+		refused, err := s.cfg.CarryMail.RefuseMemory(ctx, run, req.Method)
+		if err != nil {
+			return &protocol.Error{Code: protocol.CodeInternal, Message: err.Error()}
+		}
+		if refused != "" {
+			return &protocol.Error{Code: protocol.CodeDenied, Message: refused}
+		}
+		return nil
 	case protocol.MethodCoordSend:
 		var p protocol.CoordSendParams
 		if json.Unmarshal(req.Params, &p) != nil {
