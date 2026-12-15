@@ -65,17 +65,17 @@ export interface Catalog {
   tab?: string
   next_cursor?: string
   images?: string[]
-  image_error?: string
+  image_error?: { message: string; code: number }
 }
 
 export class ConnectionError extends Error {
-  constructor(message: string, readonly code?: number, readonly action?: string) {
+  constructor(message: string, readonly code?: number, readonly action?: string, readonly diagnostic?: string) {
     super(message)
   }
 }
 
 export function connectionMessage(error: unknown) {
-  return error instanceof ConnectionError ? error.message : 'Request failed. Check the connection before trying again.'
+  return error instanceof ConnectionError ? error : new ConnectionError('Request failed. Check the connection before trying again.')
 }
 
 export type ConnectionOptions = { local?: boolean; signal?: AbortSignal; keepalive?: boolean }

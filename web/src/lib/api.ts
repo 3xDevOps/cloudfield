@@ -488,11 +488,12 @@ export async function connectionRequest<T>(method: string, params: object, optio
     const send = options.local ? local : call
     return await send<T>(method, params, options.signal, options.keepalive)
   } catch (error) {
-    if (!(error instanceof ApiError)) throw new ConnectionError(connectionMessage(error))
+    if (!(error instanceof ApiError)) throw connectionMessage(error)
     const code = error.code ?? error.status
     const detail = typeof error.data?.detail === 'string' ? error.data.detail : 'Request refused.'
     const action = typeof error.data?.action === 'string' ? error.data.action : undefined
-    throw new ConnectionError(`${code} ${detail}`, code, action)
+    const diagnostic = typeof error.data?.diagnostic === 'string' ? error.data.diagnostic : undefined
+    throw new ConnectionError(`Request failed. ${detail}`, code, action, diagnostic)
   }
 }
 

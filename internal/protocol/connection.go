@@ -33,7 +33,7 @@ type ConnectionEntry struct {
 
 type ConnectionCatalogResult struct {
 	Target      *ConnectionEntry `json:"target,omitempty"`
-	ImageError  string           `json:"image_error,omitempty"`
+	ImageError  *Error           `json:"image_error,omitempty"`
 	Tab         string           `json:"tab,omitempty"`
 	Admin       bool             `json:"admin"`
 	Connections []ConnectionRow  `json:"connections,omitempty"`

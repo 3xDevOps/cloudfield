@@ -1,6 +1,7 @@
 import { type RefObject, useEffect, useRef, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { ConnectionFailure } from './connection-failure'
 import { Callout } from '@/components/ui/callout'
 import type { Api } from '@/lib/api'
 import {
@@ -52,10 +53,10 @@ function Connections({ page, removalOnly, onEmpty, entry, reopen }: {
 }) {
   const [catalog, setCatalog] = useState<Catalog>()
   const [saved, setSaved] = useState<{ target: ConnectionTarget; generation: number }>()
-  const [error, setError] = useState('')
+  const [error, setError] = useState<ConnectionError>()
   const [adding, setAdding] = useState(false)
   const [pending, setPending] = useState<Set<string> | null>(() => new Set())
-  const [notice, setNotice] = useState<{ id: string; message: string }>()
+  const [notice, setNotice] = useState<{ id: string; message: ConnectionError }>()
   const localReads = useRef(Promise.resolve())
   const [alternatives, setAlternatives] = useState<string>()
   const list = useRef<HTMLDivElement>(null)
@@ -80,7 +81,7 @@ function Connections({ page, removalOnly, onEmpty, entry, reopen }: {
     void read().catch((err) => { if (live) setError(connectionMessage(err)) })
     return () => { live = false }
   }, [page, pending, removalOnly, onEmpty, entry])
-  const refresh = (id = '', message?: string) => {
+  const refresh = (id = '', message?: ConnectionError) => {
     setAdding(false)
     setNotice(message ? { id, message } : undefined)
     setPending((ids) => new Set(ids).add(id))
@@ -92,7 +93,7 @@ function Connections({ page, removalOnly, onEmpty, entry, reopen }: {
   if (removalOnly && !error && !rows?.length) return null
   return (
     <SettingsSection id={removalOnly ? 'saved-connection-signins' : 'assistant-connections'} title={removalOnly ? 'Saved sign-ins' : 'Tools for your Assistant'}>
-      {error ? <Callout role="alert" tone="failed" actions={<TryAgain onClick={reopen} />}>{error}</Callout> :
+      {error ? <Callout role="alert" tone="failed" actions={<TryAgain onClick={reopen} />}><ConnectionFailure error={error} /></Callout> :
         !catalog ? <SettingRow label="Loading…" /> : <>
           {!removalOnly && <SettingRow
             label="Your connections"
@@ -123,14 +124,14 @@ function Connections({ page, removalOnly, onEmpty, entry, reopen }: {
 }
 
 function ConnectionRow({ page, row, admin, images, imageError, removalOnly, target, reviewed, refresh, pending, notice, localReads, choose }: {
-  page: ConnectionPage; row: Connection; admin: boolean; images: string[]; imageError?: string; removalOnly: boolean; target?: ConnectionTarget
-  reviewed: () => void; refresh: (message?: string) => void; pending: boolean; notice?: string; localReads?: RefObject<Promise<void>>; choose: () => void
+  page: ConnectionPage; row: Connection; admin: boolean; images: string[]; imageError?: Catalog['image_error']; removalOnly: boolean; target?: ConnectionTarget
+  reviewed: () => void; refresh: (message?: ConnectionError) => void; pending: boolean; notice?: ConnectionError; localReads?: RefObject<Promise<void>>; choose: () => void
 }) {
   const [expanded, setExpanded] = useState(target?.action === 'review')
   const [tools, setTools] = useState<Tool[]>()
   const [edit, setEdit] = useState<'edit' | 'enable'>()
   const [disable, setDisable] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<ConnectionError>()
   const [busy, setBusy] = useState(false)
   const [resolved, setResolved] = useState(target?.settled)
   const id = 'connection-' + row.id
@@ -169,7 +170,7 @@ function ConnectionRow({ page, row, admin, images, imageError, removalOnly, targ
   }, [expanded, detail, page, row.id, row.list_revision, pending, localReads, busy, error])
 
   async function change(verb: 'refresh' | 'update') {
-    setError('')
+    setError(undefined)
     setBusy(true)
     try {
       const send = () => page.call(verb, { id: row.id, generation: row.generation, ...(verb === 'update' ? { disabled: !row.disabled } : { epoch: row.epoch }) })
@@ -210,16 +211,16 @@ function ConnectionRow({ page, row, admin, images, imageError, removalOnly, targ
           {row.signed_in && <Button variant="secondary" size="sm" disabled={busy || pending || (expanded && !tools && !error)} onClick={() => change('refresh')}>Refresh tools</Button>}
         </div>}
         <div className="flex min-w-0 flex-wrap items-center gap-1 empty:hidden">
-          {admin && <Button variant="ghost" size="sm" onClick={() => setEdit(edit ? undefined : 'edit')}>Edit</Button>}
+          {admin && <Button variant="ghost" size="sm" disabled={busy || !!edit || disable} onClick={() => setEdit('edit')}>Edit</Button>}
           {!canSignIn && signIn}
-          {admin && <Button variant="ghost" size="sm" disabled={busy} onClick={() => row.disabled ? row.has_client_secret || row.configuration_required ? setEdit('enable') : change('update') : setDisable(true)}>{row.disabled ? 'Enable' : 'Disable'}</Button>}
+          {admin && <Button variant="ghost" size="sm" disabled={busy || !!edit} onClick={() => row.disabled ? row.has_client_secret || row.configuration_required ? setEdit('enable') : change('update') : setDisable(true)}>{row.disabled ? 'Enable' : 'Disable'}</Button>}
         </div>
         {target && (resolved || (target.action === 'sign_in' && available && row.signed_in)) &&
           <Button size="sm" onClick={() => useStore.getState().setAssistantOpen(true)}>Try again</Button>}
         {target?.action === 'alternative' && <p className="text-ui-sm">No super admin is available to review this tool.</p>}
         {target && (target.action === 'alternative' || !available) && <Button variant="secondary" size="sm" onClick={choose}>Choose another connection</Button>}
       </div>
-      {notice && <Callout role="alert" tone="failed">{notice}</Callout>}
+      {notice && <Callout role="alert" tone="failed"><ConnectionFailure error={notice} /></Callout>}
       {!removalOnly && row.configuration_required && <Callout tone="neutral">{admin ? 'Choose Edit to set up OAuth again.' : 'Ask a super admin to set up OAuth again.'}</Callout>}
       {disable && <Callout tone="neutral" actions={<>
         <Button size="sm" variant="danger" disabled={busy} onClick={() => change('update')}>Disable connection</Button>
@@ -227,7 +228,7 @@ function ConnectionRow({ page, row, admin, images, imageError, removalOnly, targ
       </>}>Disable {row.label} for everyone? Members will need to sign in again and tools will need review.</Callout>}
       {edit && <ConnectionEditor page={page} row={row} images={images} imageError={imageError} enable={edit === 'enable'} cancel={() => setEdit(undefined)} done={() => { setEdit(undefined); refresh() }} />}
       {detail && <p className="text-ui-sm text-muted">{row.reviewed} reviewed · {row.awaiting_review} awaiting review{admin && row.requests > 0 && ` · ${row.requests} shared`}</p>}
-      {error && <Callout role="alert" tone="failed" actions={<Button variant="secondary" size="sm" onClick={() => { setError(''); refresh() }}>Review changes</Button>}>{error}</Callout>}
+      {error && <Callout role="alert" tone="failed" actions={<Button variant="secondary" size="sm" onClick={() => { setError(undefined); refresh() }}>Review changes</Button>}><ConnectionFailure error={error} /></Callout>}
       {expanded && detail && !error && (pending || tools === undefined ? <p>Loading…</p> : tools.length === 0 ? <p>Refresh tools to check this connection.</p> :
         tools.map((tool) => <ToolDecision key={JSON.stringify([tool.pin, tool.tool_revision, tool.review_revision, tool.request_id])} tool={tool} admin={admin}
           focused={Boolean(target && (target.request_id ? target.request_id === tool.request_id : target.tool === tool.name && (!target.pin || target.pin === tool.pin)))}
@@ -238,11 +239,11 @@ function ConnectionRow({ page, row, admin, images, imageError, removalOnly, targ
 
 function ToolDecision({ tool, admin, page, row, focused, choose, refresh, conflict, resolved }: {
   tool: Tool; admin: boolean; page: ConnectionPage; row: Connection; focused: boolean
-  choose: () => void; refresh: () => void; conflict: (message: string) => void; resolved: () => void
+  choose: () => void; refresh: () => void; conflict: (message: ConnectionError) => void; resolved: () => void
 }) {
   const [classification, setClassification] = useState<string>(tool.class)
   const [consent, setConsent] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<ConnectionError>()
   const [alternative, setAlternative] = useState(false)
   const [busy, setBusy] = useState(false)
   const decision = useRef<HTMLDivElement>(null)
@@ -252,7 +253,7 @@ function ToolDecision({ tool, admin, page, row, focused, choose, refresh, confli
 
   async function save(verb: 'review' | 'review.request' | 'review.withdraw') {
     setBusy(true)
-    setError('')
+    setError(undefined)
     try {
       await page.call(verb, {
         id: row.id, generation: row.generation, name: tool.name, pin: tool.pin,
@@ -265,7 +266,7 @@ function ToolDecision({ tool, admin, page, row, focused, choose, refresh, confli
     } catch (err) {
       setConsent(false)
       if (err instanceof ConnectionError && (err.action === 'review_changes' || err.action === 'sign_in')) {
-        conflict(err.message)
+        conflict(err)
         refresh()
         return
       }
@@ -303,7 +304,7 @@ function ToolDecision({ tool, admin, page, row, focused, choose, refresh, confli
             <Button size="sm" variant="ghost" onClick={() => setConsent(false)}>Cancel</Button>
           </> : <Button size="sm" variant="secondary" onClick={() => setConsent(true)}>Request review</Button>)}
       </div>
-      {error && <Callout role="alert" tone="failed" actions={alternative && <Button variant="secondary" size="sm" onClick={choose}>Choose another connection</Button>}>{error}</Callout>}
+      {error && <Callout role="alert" tone="failed" actions={alternative && <Button variant="secondary" size="sm" onClick={choose}>Choose another connection</Button>}><ConnectionFailure error={error} /></Callout>}
     </article>
   )
 }

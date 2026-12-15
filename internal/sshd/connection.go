@@ -63,7 +63,7 @@ func registerConnection[P any](name string, capability permissions.Capability, h
 		catalog := name == protocol.MethodConnectionCatalog
 		removal := catalog && binding.RemovalOnly && binding.ID == ""
 		if !removal && (s.cfg.ConnectionAccess == nil || !s.cfg.ConnectionAccess(ctx, actor)) {
-			return nil, settingsError(protocol.CodeDenied, "Use your Assistant first.", "open")
+			return nil, settingsError(protocol.CodeDenied, "Turn on your Assistant to use Connections.", "open")
 		}
 		person, perr := s.connectionPerson(ctx, actor, binding.Tab, catalog)
 		if perr != nil {
@@ -156,7 +156,9 @@ func settingsFailure(err error) *protocol.Error {
 	case errors.As(err, &stdio):
 		return settingsError(protocol.CodeInvalidState, stdio.Error(), stdio.Action)
 	case errors.As(err, &remote):
-		return settingsError(protocol.CodeUnavailable, remote.Error(), "refresh")
+		const detail = "Could not read the connection. Try again."
+		data, _ := json.Marshal(map[string]string{"action": "refresh", "detail": detail, "diagnostic": remote.Error()})
+		return &protocol.Error{Code: protocol.CodeUnavailable, Message: detail, Data: data}
 	case errors.Is(err, store.ErrNotFound):
 		return settingsChanged()
 	default:
@@ -443,7 +445,7 @@ func (a *settingsCall) catalog(p protocol.ConnectionCatalogParams) (any, error) 
 			out.Images, err = a.Images.Images(a.ctx, member)
 			if err != nil {
 				out.Images = nil
-				out.ImageError = settingsFailure(err).Error()
+				out.ImageError = settingsFailure(err)
 			}
 		}
 	}

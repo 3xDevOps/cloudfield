@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { ConnectionFailure } from './connection-failure'
 import { Callout } from '@/components/ui/callout'
 import { Input } from '@/components/ui/input'
-import { type Connection, type ConnectionPage, type Destination, connectionMessage, ConnectionError } from '@/lib/connection'
+import { type Catalog, type Connection, type ConnectionPage, type Destination, connectionMessage, ConnectionError } from '@/lib/connection'
 import { field } from '@/lib/utils'
 
 export function DestinationSummary({ destination: d }: { destination: Destination }) {
@@ -20,7 +21,7 @@ export function DestinationSummary({ destination: d }: { destination: Destinatio
 }
 
 export function ConnectionEditor({ page, row, images, imageError, done, cancel, enable }: {
-  page: ConnectionPage; row?: Connection; images: string[]; imageError?: string; enable?: boolean; done: () => void; cancel: () => void
+  page: ConnectionPage; row?: Connection; images: string[]; imageError?: Catalog['image_error']; enable?: boolean; done: () => void; cancel: () => void
 }) {
   const [label, setLabel] = useState(row?.label ?? '')
   const [endpoint, setEndpoint] = useState(row?.endpoint ?? '')
@@ -33,7 +34,7 @@ export function ConnectionEditor({ page, row, images, imageError, done, cancel, 
   const [hasSecret, setHasSecret] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<ConnectionError>()
   const [changed, setChanged] = useState(false)
   const secret = useRef<HTMLInputElement>(null)
   const oauth = method === 'dynamic' || method === 'registered'
@@ -58,7 +59,7 @@ export function ConnectionEditor({ page, row, images, imageError, done, cancel, 
 
   async function save() {
     setBusy(true)
-    setError('')
+    setError(undefined)
     try {
       if (review) {
         setPreview(await page.call<Destination>('preview', oauthParams))
@@ -100,7 +101,7 @@ export function ConnectionEditor({ page, row, images, imageError, done, cancel, 
           </select>
         </label>
         {stdio ? <>
-          {imageError && <Callout role="alert" tone="failed">{imageError}</Callout>}
+          {imageError && <Callout role="alert" tone="failed"><ConnectionFailure error={new ConnectionError(`Request failed. ${imageError.message}`, imageError.code)} /></Callout>}
           <label>Image ID
             <select className={field} value={image} onChange={(e) => setImage(e.target.value)}>
               <option value="">Choose an approved image</option>
@@ -131,13 +132,13 @@ export function ConnectionEditor({ page, row, images, imageError, done, cancel, 
         {row?.has_client_secret && <p>Enter the client secret again to save this configuration.</p>}
       </>}
       {confirm && <Callout tone="neutral">Saving this configuration clears members’ sign-ins and tool reviews.</Callout>}
-      {error && <Callout role="alert" tone="failed">{error}</Callout>}
+      {error && <Callout role="alert" tone="failed"><ConnectionFailure error={error} /></Callout>}
       <div className="flex flex-wrap gap-2">
         {changed ? <Button size="sm" onClick={done}>Review changes</Button> :
           <Button size="sm" disabled={busy || !label.trim() || (stdio ? !images.includes(image) : !endpoint.trim()) || (registered && !clientID.trim()) || (confidential && !review && !hasSecret)} onClick={save}>
             {review ? 'Review destination' : row && !confirm ? 'Review changes' : enable ? 'Save and enable' : 'Save'}
           </Button>}
-        <Button size="sm" variant="ghost" onClick={cancel}>Cancel</Button>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={cancel}>Cancel</Button>
       </div>
     </div>
   )

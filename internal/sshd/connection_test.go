@@ -89,12 +89,26 @@ func TestConnectionSettingsRequireAssistantUse(t *testing.T) {
 	e, ctx, _, _ := connectionFixture(t)
 	e.srv.cfg.ConnectionAccess = func(context.Context, domain.MemberID) bool { return false }
 	for _, method := range []string{"catalog", "preview", "refresh", "add", "update", "review", "review.request", "review.withdraw"} {
-		if _, err := connectionRPC(t, e, ctx, e.member.ID, "connection."+method, struct{}{}); err == nil || err.Code != protocol.CodeDenied {
+		if _, err := connectionRPC(t, e, ctx, e.member.ID, "connection."+method, struct{}{}); err == nil || err.Code != protocol.CodeDenied || err.Message != "Turn on your Assistant to use Connections." {
 			t.Errorf("%s: %v", method, err)
 		}
 	}
 	if raw, err := connectionRPC(t, e, ctx, e.member.ID, "connection.catalog", map[string]bool{"removal_only": true}); err != nil || strings.Contains(string(raw), "catalog.example") {
 		t.Fatalf("removal catalog %s: %v", raw, err)
+	}
+}
+
+func TestConnectionMCPDetailsSeparateFromRecovery(t *testing.T) {
+	for _, status := range []int{0, 503} {
+		remote := &connection.Error{Stage: "list", StatusCode: status, Cause: connection.ErrInvalidList}
+		perr := settingsFailure(remote)
+		var data map[string]string
+		if err := json.Unmarshal(perr.Data, &data); err != nil {
+			t.Fatal(err)
+		}
+		if perr.Message != "Could not read the connection. Try again." || data["detail"] != perr.Message || data["diagnostic"] != remote.Error() || data["action"] != "refresh" {
+			t.Fatalf("message %q, data %v", perr.Message, data)
+		}
 	}
 }
 
@@ -386,7 +400,7 @@ func TestConnectionCatalogKeepsHTTPIndependentOfImages(t *testing.T) {
 	e.srv.cfg.Services.Connections.Images = unavailableImages{}
 	raw, err := connectionRPC(t, e, ctx, e.member.ID, "connection.catalog", struct{}{})
 	var out protocol.ConnectionCatalogResult
-	if err != nil || json.Unmarshal(raw, &out) != nil || len(out.Connections) != 1 || out.Connections[0].Endpoint != c.Endpoint || out.ImageError == "" || strings.Contains(string(raw), "synthetic") {
+	if err != nil || json.Unmarshal(raw, &out) != nil || len(out.Connections) != 1 || out.Connections[0].Endpoint != c.Endpoint || out.ImageError == nil || out.ImageError.Message != "Could not read the connection. Try again." || out.ImageError.Code != protocol.CodeUnavailable || strings.Contains(string(raw), "synthetic") {
 		t.Fatalf("catalog %s %v", raw, err)
 	}
 }

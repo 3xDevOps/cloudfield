@@ -39,11 +39,19 @@ describe('personal connection requests', () => {
     vi.stubGlobal('fetch', fetch)
     for (const local of [true, false]) {
       const result = connectionRequest('connection.add', { client_secret: 'synthetic input' }, { local })
-      await expect(result).rejects.toMatchObject({ code: -32002, message: '-32002 Review changes', action: 'review_changes' })
+      await expect(result).rejects.toMatchObject({ code: -32002, message: 'Request failed. Review changes', action: 'review_changes' })
       expect(fetch).toHaveBeenLastCalledWith(expect.stringContaining(local ? '/local/' : '/api/'), expect.objectContaining({ redirect: 'error', cache: 'no-store' }))
     }
     fetch.mockRejectedValueOnce(new Error('synthetic input'))
     await expect(connectionRequest('connection.add', {}, {})).rejects.toEqual(new ConnectionError('Request failed. Check the connection before trying again.'))
+  })
+
+  it('separates MCP diagnostics from the recovery message', async () => {
+    const data = { action: 'refresh', detail: 'Could not read the connection. Try again.', diagnostic: 'list: invalid MCP tool list' }
+    vi.stubGlobal('fetch', async () => Response.json({ error: { code: -32002, message: 'synthetic', data } }, { status: 503 }))
+    await expect(connectionRequest('connection.refresh', {}, {})).rejects.toMatchObject({
+      code: -32002, message: 'Request failed. Could not read the connection. Try again.', diagnostic: data.diagnostic, action: 'refresh',
+    })
   })
 
   it('keeps upgrade responses within the initiating connection page', async () => {
@@ -52,7 +60,7 @@ describe('personal connection requests', () => {
     onTestFinished(() => onUpgradeRequired(() => {}))
     vi.stubGlobal('fetch', async () => Response.json({ error: { code: -32005, message: 'synthetic' } }, { status: 426 }))
     for (const local of [true, false]) {
-      await expect(connectionRequest('connection.signin.collect', {}, { local })).rejects.toMatchObject({ message: '-32005 Request refused.' })
+      await expect(connectionRequest('connection.signin.collect', {}, { local })).rejects.toMatchObject({ code: -32005, message: 'Request failed. Request refused.' })
     }
     expect(upgrade).not.toHaveBeenCalled()
   })

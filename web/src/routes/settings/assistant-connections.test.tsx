@@ -270,15 +270,15 @@ it('withdraws the displayed personal request without sending its definition', as
 
 it('confines image configuration errors to the local image picker', async () => {
   const request = fixture(true)
-  request.mockResolvedValueOnce({ admin: true, connections: [tracker], tab: 'here', image_error: 'Check image approval.' })
+  request.mockResolvedValueOnce({ admin: true, connections: [tracker], tab: 'here', image_error: { message: 'Check image approval.', code: -32002 } })
   await act(async () => { render(<AssistantConnections {...page(request)} />) })
   expect(screen.getByText('Sign in')).toBeTruthy()
   fireEvent.click(screen.getByText('Add connection'))
-  expect(screen.queryByText('Check image approval.')).toBeNull()
+  expect(screen.queryByText('Request failed. Check image approval.')).toBeNull()
   fireEvent.change(screen.getByLabelText('Sign-in method'), { target: { value: 'stdio' } })
-  expect(screen.getByText('Check image approval.')).toBeTruthy()
+  expect(screen.getByText('Request failed. Check image approval.')).toBeTruthy()
   fireEvent.change(screen.getByLabelText('Sign-in method'), { target: { value: 'bearer' } })
-  expect(screen.queryByText('Check image approval.')).toBeNull()
+  expect(screen.queryByText('Request failed. Check image approval.')).toBeNull()
 })
 
 it.each([true, false])('reserves OAuth setup for admins and keeps personal sign-out available (admin %s)', async (admin) => {
@@ -415,4 +415,37 @@ it('waits for a local detail read before refreshing a collapsed row', async () =
   await act(async () => { detail.resolve({ tools: [tool] }) })
   expect(request.mock.calls.map(([method]) => method)).toEqual(['connection.catalog', 'connection.catalog', 'connection.refresh', 'connection.catalog', 'connection.catalog'])
   expect(screen.getByText(tool.description)).toBeDefined()
+})
+
+it('shows the recovery action first and discloses the code and diagnostic together', async () => {
+  const request = fixture()
+  const message = 'Request failed. Could not read the connection. Try again.'
+  request.mockRejectedValueOnce(new ConnectionError(message, -32002, 'refresh', 'list: invalid MCP tool list'))
+  render(<AssistantConnections {...page(request)} />)
+  const alert = await screen.findByRole('alert')
+  expect(within(alert).getByText(message)).toBeTruthy()
+  const summary = within(alert).getByText('View details')
+  const details = summary.closest('details')!
+  expect(details.open).toBe(false)
+  expect(within(details).getByText('-32002')).toBeTruthy()
+  expect(within(details).getByText('list: invalid MCP tool list')).toBeTruthy()
+  fireEvent.click(summary)
+  expect(details.open).toBe(true)
+})
+
+it('keeps the confirmed configuration on screen until saving finishes', async () => {
+  const request = fixture(true)
+  render(<AssistantConnections {...page(request)} />)
+  await screen.findByText('Add connection')
+  const row = within(document.getElementById('connection-tracker')!)
+  fireEvent.click(row.getByText('Edit'))
+  fireEvent.click(row.getByText('Review changes'))
+  const update = Promise.withResolvers<object>()
+  request.mockReturnValueOnce(update.promise)
+  fireEvent.click(await row.findByText('Save'))
+  expect(row.getByText('Cancel')).toHaveProperty('disabled', true)
+  expect(row.getByText('Edit')).toHaveProperty('disabled', true)
+  expect(row.getByText('Disable')).toHaveProperty('disabled', true)
+  await act(async () => update.resolve({}))
+  expect(row.queryByText('Cancel')).toBeNull()
 })

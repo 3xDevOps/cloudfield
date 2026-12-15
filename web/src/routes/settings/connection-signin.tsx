@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, buttonVariants } from '@/components/ui/button'
+import { ConnectionFailure } from './connection-failure'
 import { Callout } from '@/components/ui/callout'
 import { Input } from '@/components/ui/input'
 import { type Connection, type ConnectionPage, ConnectionError, connectionMessage, personal } from '@/lib/connection'
@@ -9,11 +10,11 @@ type Attempt = { handle: string; state: string; authorization_url: string; expir
 type Callback = { pending?: boolean; state?: string; code?: string; iss?: string; error?: string }
 
 export function ConnectionSignIn({ page, row, done, removalOnly, pending }: {
-  page: ConnectionPage; row: Connection; done: (notice?: string) => void; removalOnly: boolean; pending: boolean
+  page: ConnectionPage; row: Connection; done: (notice?: ConnectionError) => void; removalOnly: boolean; pending: boolean
 }) {
   const [open, setOpen] = useState<'in' | 'out'>()
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<ConnectionError>()
   const [url, setURL] = useState('')
   const [expired, setExpired] = useState(false)
   const field = useRef<HTMLInputElement>(null)
@@ -105,7 +106,7 @@ export function ConnectionSignIn({ page, row, done, removalOnly, pending }: {
     }
 
     setBusy(true)
-    setError('')
+    setError(undefined)
     if (immediate) submitted.current = true
     else stop.current = dispose
     try {
@@ -150,9 +151,9 @@ export function ConnectionSignIn({ page, row, done, removalOnly, pending }: {
   }
 
   if (!open) return <>
-    <Button size="sm" variant={out ? 'ghost' : 'secondary'} disabled={pending} onClick={() => { setError(''); setOpen('in') }}>{action}</Button>
-    {!out && row.epoch && <Button variant="ghost" size="sm" disabled={pending} onClick={() => { setError(''); setOpen('out') }}>Sign out</Button>}
-    {error && <Callout role="alert" tone="failed">{error}</Callout>}
+    <Button size="sm" variant={out ? 'ghost' : 'secondary'} disabled={pending} onClick={() => { setError(undefined); setOpen('in') }}>{action}</Button>
+    {!out && row.epoch && <Button variant="ghost" size="sm" disabled={pending} onClick={() => { setError(undefined); setOpen('out') }}>Sign out</Button>}
+    {error && <Callout role="alert" tone="failed"><ConnectionFailure error={error} /></Callout>}
   </>
   return (
     <div className="flex min-w-0 basis-full flex-col gap-2 text-ui">
@@ -169,11 +170,11 @@ export function ConnectionSignIn({ page, row, done, removalOnly, pending }: {
           setBusy(false)
           setOpen(undefined)
           setURL('')
-          setError('')
+          setError(undefined)
           if (busy) done()
         }}>Cancel</Button>}
       </div>
-      {error && <Callout role="alert" tone="failed">{error}</Callout>}
+      {error && <Callout role="alert" tone="failed"><ConnectionFailure error={error} /></Callout>}
     </div>
   )
 }
