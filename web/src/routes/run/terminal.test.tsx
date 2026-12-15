@@ -1381,6 +1381,8 @@ describe('terminal view', () => {
     fireEvent.click(within(document.querySelector<HTMLElement>('[data-slot="pane-header"]')!).getByRole('button', { name: 'Resume' }))
     const alert = await within(screen.getByRole('tabpanel', { name: 'Terminal' })).findByRole('alert')
     expect(within(alert).getByRole('button', { name: 'Resume failed · disk is 92% full' })).toBeDefined()
+    // Four lines on a phone too: the terminal needs the room more than a composer.
+    expect(within(alert).getByText('disk is 92% full', { selector: 'p' }).className).not.toContain('12lh')
     fireEvent.click(within(alert).getByRole('button', { name: 'Dismiss' }))
     expect(within(screen.getByRole('tabpanel', { name: 'Terminal' })).queryByRole('alert')).toBeNull()
     view.unmount()

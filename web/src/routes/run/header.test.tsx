@@ -144,6 +144,15 @@ describe('the header state of an open session with no sandbox', () => {
   })
 })
 
+describe('the header state of a session marked complete', () => {
+  it('says Completed once', () => {
+    const done = runRecords(run({ id: 'run_1', status: 'completed', state: 'finished', review: 'accepted', mode: 'acp', acp: true })).run_1!
+    render(<StateLine run={done} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls />)
+    expect(screen.getByRole('status').textContent).toBe('Completed')
+    expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe('·Claude Code · Enhanced')
+  })
+})
+
 describe('the phone Changes tab', () => {
   const record = runRecords(run({ id: 'run_1', status: 'running' })).run_1!
   const nav = { go: vi.fn(), reveal: vi.fn(), focusComposer: vi.fn(), focusRequest: vi.fn() }

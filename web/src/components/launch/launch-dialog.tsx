@@ -172,6 +172,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   )
   const [error, setError] = useState<string | null>(null)
   const [setup, setSetup] = useState<string | null>(null)
+  const [branchRefused, setBranchRefused] = useState(false)
   const [holding, setHolding] = useState<ReturnType<typeof holdingSandboxes>>(null)
   const [holdingFreed, setHoldingFreed] = useState(false)
   const [unadopted, setUnadopted] = useState<{ workspace: string; command: string } | null>(null)
@@ -475,6 +476,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       setLaunching(false)
       setError(message(err))
       setSetup(setupOutput(err))
+      setBranchRefused(err instanceof ApiError && err.data?.reason === 'invalid_branch_name')
       setHolding(holdingSandboxes(err))
       const command = adoptCommand(err)
       setUnadopted(command ? { workspace: workspaceID, command } : null)
@@ -631,7 +633,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   )
   const permissionChoice = permissionOffered && <PermissionControl value={permission} onChange={choosePermission} disabled={launching} />
   const childRunsChoice = childRunsOffered && <ChildRunsSwitch value={childRuns} onChange={setChildRuns} enabled={childSettings?.enabled} settings={childSettings} readError={childReadError} unavailable={mode === 'headless' ? 'Background sessions cannot start subsessions.' : undefined} disabled={launching} />
-  const branchChoice = <BranchField value={branch} onChange={(next) => { setError(null); setBranch(next) }} base={workspace?.base_branch} extras={reposOffered && pickedExtras.length > 0} disabled={launching} />
+  const branchChoice = <BranchField value={branch} onChange={(next) => { setError(null); setBranch(next) }} base={workspace?.base_branch} extras={reposOffered && pickedExtras.length > 0} refused={branchRefused && error !== null} disabled={launching} />
   const reposChoice = reposOffered && <ExtraRepos options={extraOptions} value={extras} onChange={setExtras} disabled={launching} />
   const limitsChoice = limitsOffered && <RunLimitsOption value={limits} onChange={setLimits} effective={serverLimits.limits?.effective} disabled={launching} />
   const launchLabel = (

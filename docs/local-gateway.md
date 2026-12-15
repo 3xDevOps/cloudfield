@@ -889,8 +889,9 @@ base, or that an existing branch holds or nests with (`x` beside `x/y`) is
 `cannot name the branch "fix/login": a branch of that name already exists. Choose another name.`,
 while a name that is not a branch name reads `invalid branch name "<name>": <why>`, and
 the launch starts nothing. A name holding any of
-``$ ` ; | & < > ( ) ' " ! # { }`` is refused the same way. Empty or blank
-lets the server name the branch.
+``$ ` ; | & < > ( ) ' " ! # { }`` is refused the same way. Each such refusal
+carries error data `{"reason":"invalid_branch_name","field":"branch"}`.
+Empty or blank lets the server name the branch.
 
 Servers before this release also sent `container_retained_until`,
 `cleanup_pending` and `cleanup_error`, and `run.retention` events, for the
