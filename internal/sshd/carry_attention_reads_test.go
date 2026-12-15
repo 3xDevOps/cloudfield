@@ -14,11 +14,12 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// TestCarriedRequestsAndAsksReadByKind: in attention.list, every person
-// reads a carried session's agent's request (its title, its options'
-// labels, its form and its link), its questions' options' labels and the
-// label of a default it took. An outsider's Assistant reads the line in
-// their place, while that it went ahead on its default still reads.
+// TestCarriedRequestsAndAsksReadByKind: in attention.list, a person who
+// controls a carried session reads its agent's request (its title, its
+// options' labels, its form and its link), its questions' options' labels
+// and the label of a default it took, and no person reads the line. An
+// outsider's Assistant reads the line in their place, while that it went
+// ahead on its default still reads.
 func TestCarriedRequestsAndAsksReadByKind(t *testing.T) {
 	c := newLiftEnv(t)
 	svc := questionService(t, c.testEnv)
@@ -83,7 +84,13 @@ func TestCarriedRequestsAndAsksReadByKind(t *testing.T) {
 	line := fmt.Sprintf(carry.HiddenLine, "Ada")
 	outsiders := carryOutsiders(t, c, run.ID)
 	for who, member := range outsiders {
-		reads(who, attentionResult(t, c.testEnv, member))
+		person := attentionResult(t, c.testEnv, member)
+		if who == "a member who controls the session" {
+			reads(who, person)
+		}
+		if raw, err := json.Marshal(person); err != nil || strings.Contains(string(raw), line) {
+			t.Errorf("%s, a person, reads the line in attention.list: %s (%v)", who, raw, err)
+		}
 		raw, perr := c.srv.AssistantLocal(member).Call(t.Context(), protocol.MethodAttentionList, json.RawMessage(`{}`))
 		if perr != nil {
 			t.Fatalf("%s's Assistant: attention.list: %v", who, perr)
