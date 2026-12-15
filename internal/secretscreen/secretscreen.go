@@ -133,6 +133,15 @@ func Reply(s Shape, params, reply json.RawMessage) (json.RawMessage, error) {
 	return out, nil
 }
 
+// ErrorText is msg, an error a read returned, as the assistant may receive
+// it: refused whole when it holds a BEGIN line, else through the text rule.
+func ErrorText(msg string) (string, error) {
+	if pemBegin.MatchString(msg) {
+		return "", ErrCredentialFile
+	}
+	return Text(msg), nil
+}
+
 // beginLine is the BEGIN line of a PEM block or of key material framed the
 // same way, whatever its label.
 const beginLine = `-----BEGIN [^\n]*?-----`

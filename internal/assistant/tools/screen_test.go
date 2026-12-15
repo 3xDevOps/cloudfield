@@ -171,6 +171,23 @@ func TestAReadsErrorIsScreenedAndMarks(t *testing.T) {
 	}
 }
 
+// TestAReadsErrorWithABeginLineIsRefusedWhole: an error a read returns
+// that holds a BEGIN line anywhere is refused whole, as a reply holding one
+// is, and does not mark the conversation.
+func TestAReadsErrorWithABeginLineIsRefusedWhole(t *testing.T) {
+	withTestRead(t)
+	s := &Server{Caller: errorCaller{&protocol.Error{Code: protocol.CodeInternal,
+		Message: "Qp4before\r\n-----BEGIN TESTONLY KEY-----\r\nQp4body\n-----END TESTONLY KEY-----\nQp4after"}}, Member: "m1", Access: true}
+	marks := countMarks(s)
+	_, perr := s.dispatch(t.Context(), protocol.Request{Method: testRead, Params: json.RawMessage(`{}`)})
+	if perr == nil || perr.Code != protocol.CodeDenied || strings.Contains(perr.Message, "Qp4") || !strings.Contains(perr.Message, "credential file: not read") {
+		t.Fatalf("error of a read holding a BEGIN line = %+v, want it refused whole", perr)
+	}
+	if marks.Load() != 0 {
+		t.Fatalf("marks after a refused error = %d, want 0", marks.Load())
+	}
+}
+
 // TestAReadTheScreenRefusesDoesNotMark: a read whose reply the screen
 // refuses whole gives the assistant no text the read returned, so it does
 // not mark the conversation.
