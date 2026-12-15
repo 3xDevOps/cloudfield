@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
+	"github.com/3xDevOps/cloudfield/internal/memberrule"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/secretscan"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -327,6 +328,11 @@ func Rules(a protocol.SetupAnswers) ([]store.SetupRule, error) {
 		}
 		if slices.ContainsFunc(rules, func(r store.SetupRule) bool { return r.Key == id }) {
 			continue
+		}
+		if len(c.Globs) > 0 {
+			if err := memberrule.Validate(protocol.MemberRulePredicate{PathGlob: c.Globs}); err != nil {
+				return nil, fmt.Errorf("chip %s: %w", c.ID, err)
+			}
 		}
 		rules = append(rules, store.SetupRule{Key: c.ID, Words: c.Words, SourceRef: fmt.Sprintf("setup:v%d:q3:%s", FormVersion, c.ID), PathGlobs: c.Globs})
 	}

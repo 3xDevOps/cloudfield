@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -19,7 +20,7 @@ type fakeSetupTx struct {
 	levelErr, ruleErr error
 	levels            []SetupLevel
 	added             []SetupRule
-	off               []string
+	off, on           []string
 	version           int
 }
 
@@ -47,6 +48,11 @@ func (f *fakeSetupTx) AddRule(ctx context.Context, tx *sql.Tx, m domain.MemberID
 
 func (f *fakeSetupTx) RuleOff(_ context.Context, _ *sql.Tx, _ domain.MemberID, ruleID string, _ GrantWriter) error {
 	f.off = append(f.off, ruleID)
+	return nil
+}
+
+func (f *fakeSetupTx) RuleOn(_ context.Context, _ *sql.Tx, _ domain.MemberID, ruleID string, _ GrantWriter) error {
+	f.on = append(f.on, ruleID)
 	return nil
 }
 
@@ -159,12 +165,13 @@ func TestSetupUntickedChipTurnsRuleOff(t *testing.T) {
 	if !slices.Equal(x.off, []string{"rule-migrations-" + mig.Words}) {
 		t.Fatalf("rules turned off = %v, want the migrations rule alone", x.off)
 	}
-	if len(r.RuleIDs) != 1 || r.RuleIDs["ci"] != "rule-ci-"+ci.Words || !slices.Equal(r.Chips, []string{"ci"}) {
-		t.Fatalf("record = %+v, want the CI rule alone", r)
+	if !maps.Equal(r.RuleIDs, map[string]string{"ci": "rule-ci-" + ci.Words, RuleOffPrefix + "migrations": "rule-migrations-" + mig.Words}) ||
+		!slices.Equal(r.Chips, []string{"ci"}) {
+		t.Fatalf("record = %+v, want the CI rule on and the migrations rule kept as off", r)
 	}
 	r, err = db.SaveAssistantSetup(ctx, x, SetupSave{Member: m, BaseVersion: r.Version, FormVersion: 1, Path: SetupPathNew, Outcome: "answered",
 		Level: &SetupLevel{Level: "carry", BaseVersion: 2}, Rules: []SetupRule{}, Wording: []byte("{}"), Digest: "d", Writer: GrantWriter{By: m, Via: "cli"}, At: time.Now()})
-	if err != nil || len(r.RuleIDs) != 0 || len(r.Chips) != 0 || !slices.Contains(x.off, "rule-ci-"+ci.Words) {
+	if err != nil || len(r.Chips) != 0 || r.RuleIDs["ci"] != "" || !slices.Contains(x.off, "rule-ci-"+ci.Words) {
 		t.Fatalf("save with no chip = %+v, %v, off %v; want every setup rule off", r, err, x.off)
 	}
 }
@@ -351,6 +358,14 @@ func (x *ruleStoreSetupTx) AddRule(ctx context.Context, tx *sql.Tx, m domain.Mem
 	return x.db.AddSetupRule(ctx, tx, m, r, w)
 }
 
+func (x *ruleStoreSetupTx) RuleOff(ctx context.Context, tx *sql.Tx, m domain.MemberID, id string, w GrantWriter) error {
+	return x.db.SetupRuleOff(ctx, tx, m, id, w)
+}
+
+func (x *ruleStoreSetupTx) RuleOn(ctx context.Context, tx *sql.Tx, m domain.MemberID, id string, w GrantWriter) error {
+	return x.db.SetupRuleOn(ctx, tx, m, id, w)
+}
+
 // TestSetupRuleOnTheRuleStore: a setup save writes each ticked chip as the
 // member's own enforced rule, from the setup and with its paths, and the
 // typed line as a judged one; saving the same answers again writes no
@@ -397,5 +412,44 @@ func TestSetupRuleOnTheRuleStore(t *testing.T) {
 	}
 	if again, _ := db.ListMemberRules(ctx, m, RuleList{}); len(again) != 2 {
 		t.Fatalf("rules after the same answers = %d, want 2", len(again))
+	}
+}
+
+// TestSetupRetickTurnsTheRuleBackOn: unticking a chip turns its rule off;
+// ticking it again turns that same rule back on rather than writing a
+// second one.
+func TestSetupRetickTurnsTheRuleBackOn(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	m := mustCreateMember(t, db).ID
+	ctx := context.Background()
+	x := &ruleStoreSetupTx{db: db}
+	ci := SetupRule{Key: "ci", Words: "Ask me first about CI changes", SourceRef: "setup:v1:q3:ci", PathGlobs: []string{".github/workflows/**"}}
+	r, err := db.SaveAssistantSetup(ctx, x, setupSave(m, 0, nil, ci))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := r.RuleIDs["ci"]
+	if r, err = db.SaveAssistantSetup(ctx, x, setupSave(m, r.Version, nil, []SetupRule{}...)); err != nil {
+		t.Fatal(err)
+	}
+	if got, gerr := db.GetMemberRule(ctx, m, id); gerr != nil || got.State != "off" {
+		t.Fatalf("rule after untick = %+v, %v; want off", got, gerr)
+	}
+	if r, err = db.SaveAssistantSetup(ctx, x, setupSave(m, r.Version, nil, ci)); err != nil {
+		t.Fatal(err)
+	}
+	if r.RuleIDs["ci"] != id {
+		t.Fatalf("rule ids = %v, want ci → %s again", r.RuleIDs, id)
+	}
+	rules, err := db.ListMemberRules(ctx, m, RuleList{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rules) != 1 || rules[0].ID != id || rules[0].State != "active" {
+		t.Fatalf("rules = %+v, want %s alone and active", rules, id)
+	}
+	if !slices.Contains(auditMethods(t, db, m), AuditRuleOn) {
+		t.Fatalf("audit = %v, want the rule turned on", auditMethods(t, db, m))
 	}
 }

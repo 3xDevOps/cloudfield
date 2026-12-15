@@ -100,8 +100,26 @@ func TestStoreSetupSavesRules(t *testing.T) {
 	if err != nil || len(rules) != 2 {
 		t.Fatalf("rules = %+v, %v; want the chip and the typed line", rules, err)
 	}
-	if again := se.get(t, m); !slices.Equal(again.Prefill.Chips, []string{"ci"}) || again.Prefill.Typed != "Ask me before touching billing" {
+	again := se.get(t, m)
+	if !slices.Equal(again.Prefill.Chips, []string{"ci"}) || again.Prefill.Typed != "Ask me before touching billing" {
 		t.Fatalf("prefill = %+v, want the saved chip and line", again.Prefill)
+	}
+	ciRule := ""
+	for _, r := range rules {
+		if r.Words == "Ask me first about CI changes" {
+			ciRule = r.ID
+		}
+	}
+	for _, chips := range [][]string{{}, {"ci"}} {
+		f = se.get(t, m)
+		res, perr = se.save(se.device(m), m, saveParams(f, res.Record.Version, "answered", &protocol.SetupAnswers{Level: setup.LevelCarry, Chips: chips}))
+		if perr != nil || res.State != protocol.SetupStateSaved {
+			t.Fatalf("save with chips %v = %+v, %v; want saved", chips, res, perr)
+		}
+		got, err := se.e.db.GetMemberRule(ctx, m, ciRule)
+		if want := map[bool]string{false: "off", true: "active"}[len(chips) > 0]; err != nil || got.State != want {
+			t.Fatalf("CI rule after chips %v = %+v, %v; want %s", chips, got, err, want)
+		}
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -52,6 +53,9 @@ type SetupRule struct {
 	PathGlobs []string
 }
 
+// RuleOffPrefix marks a RuleIDs key whose rule the setup turned off.
+const RuleOffPrefix = "off:"
+
 // SetupTx writes the level and the rules of a setup save inside its
 // transaction. ApplyLevel refuses a level whose version is not
 // l.BaseVersion, 0 included, with an error matching ErrConflict. AddRule
@@ -60,26 +64,7 @@ type SetupTx interface {
 	ApplyLevel(ctx context.Context, tx *sql.Tx, m domain.MemberID, l SetupLevel, w GrantWriter) (int, error)
 	AddRule(ctx context.Context, tx *sql.Tx, m domain.MemberID, r SetupRule, w GrantWriter) (string, error)
 	RuleOff(ctx context.Context, tx *sql.Tx, m domain.MemberID, ruleID string, w GrantWriter) error
-}
-
-// AddSetupRule is SetupTx's AddRule on the member's rules: a chip with
-// paths is an enforced narrowing on them, the typed line a judged one, both
-// from the setup. An identical active rule is returned unwritten.
-func (d *DB) AddSetupRule(ctx context.Context, tx *sql.Tx, m domain.MemberID, r SetupRule, w GrantWriter) (string, error) {
-	rw := RuleWrite{Member: m, Words: r.Words, Source: "setup", SourceRef: r.SourceRef, SaidAt: time.Now().UTC(),
-		Actor: RuleActor{Via: w.Via, Device: w.Device}}
-	if len(r.PathGlobs) > 0 {
-		p, err := json.Marshal(map[string][]string{"path_glob": r.PathGlobs})
-		if err != nil {
-			return "", err
-		}
-		rw.Predicate = p
-	}
-	rule, err := d.addMemberRuleTx(ctx, tx, rw)
-	if err != nil {
-		return "", fmt.Errorf("store: add setup rule %s: %w", r.Key, err)
-	}
-	return rule.ID, nil
+	RuleOn(ctx context.Context, tx *sql.Tx, m domain.MemberID, ruleID string, w GrantWriter) error
 }
 
 // ApplySetupLevel is SetupTx's ApplyLevel on the level store: base 0 is a
@@ -110,13 +95,15 @@ type SetupSave struct {
 // SetupRecord is what a member's setup holds: the answers live in their
 // level and rules, so it keeps no words of the member.
 type SetupRecord struct {
-	Member        domain.MemberID
-	Version       int
-	FormVersion   int
-	Path          string
-	Outcome       string
-	Merge         string
-	Chips         []string
+	Member      domain.MemberID
+	Version     int
+	FormVersion int
+	Path        string
+	Outcome     string
+	Merge       string
+	Chips       []string
+	// RuleIDs maps each answer's key to the rule it saved; a key under
+	// RuleOffPrefix holds the rule of a chip the member unticked.
 	RuleIDs       map[string]string
 	Wording       []byte
 	WordingDigest string
@@ -284,7 +271,13 @@ func (d *DB) SaveAssistantSetup(ctx context.Context, x SetupTx, s SetupSave) (*S
 		if err := putSetup(ctx, tx, &next); err != nil {
 			return err
 		}
-		ruleIDs := slices.Sorted(maps.Values(next.RuleIDs))
+		var ruleIDs []string
+		for key, id := range next.RuleIDs {
+			if !strings.HasPrefix(key, RuleOffPrefix) {
+				ruleIDs = append(ruleIDs, id)
+			}
+		}
+		slices.Sort(ruleIDs)
 		target := s.Outcome
 		if s.Level != nil {
 			target += " " + s.Level.Level
@@ -311,19 +304,35 @@ func (d *DB) SaveAssistantSetup(ctx context.Context, x SetupTx, s SetupSave) (*S
 // replaceSetupRules adds each rule of s (an unchanged one keeps its id)
 // and turns off each earlier setup rule s no longer holds.
 func replaceSetupRules(ctx context.Context, tx *sql.Tx, x SetupTx, s SetupSave, before map[string]string) (map[string]string, error) {
-	after := make(map[string]string, len(s.Rules))
+	after := make(map[string]string, len(before))
 	for _, r := range s.Rules {
+		// A chip ticked again turns its own rule back on; AddRule then
+		// returns it as the identical active rule.
+		if off := before[RuleOffPrefix+r.Key]; off != "" && before[r.Key] == "" {
+			if err := x.RuleOn(ctx, tx, s.Member, off, s.Writer); err != nil {
+				return nil, fmt.Errorf("turn on rule %s: %w", r.Key, err)
+			}
+		}
 		id, err := x.AddRule(ctx, tx, s.Member, r, s.Writer)
 		if err != nil {
 			return nil, fmt.Errorf("add rule %s: %w", r.Key, err)
 		}
 		after[r.Key] = id
 	}
-	kept := slices.Collect(maps.Values(after))
 	for _, key := range slices.Sorted(maps.Keys(before)) {
-		if id := before[key]; !slices.Contains(kept, id) {
+		id := before[key]
+		switch {
+		case strings.HasPrefix(key, RuleOffPrefix):
+			if _, ticked := after[strings.TrimPrefix(key, RuleOffPrefix)]; !ticked {
+				after[key] = id
+			}
+		case after[key] == id:
+		default:
 			if err := x.RuleOff(ctx, tx, s.Member, id, s.Writer); err != nil {
 				return nil, fmt.Errorf("turn off rule %s: %w", key, err)
+			}
+			if _, ticked := after[key]; !ticked {
+				after[RuleOffPrefix+key] = id
 			}
 		}
 	}

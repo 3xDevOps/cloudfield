@@ -3,7 +3,6 @@ package sshd
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 
 	"github.com/3xDevOps/cloudfield/internal/assistant/setup"
@@ -12,10 +11,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
-
-// errRuleOff refuses turning a setup rule off until the rule writer can
-// in the save's transaction.
-var errRuleOff = errors.New("turning a setup rule off is not available on this server yet")
 
 // StoreSetup is the setup methods' wiring over the server's store. Carry
 // answers CarryReason; nil reports every agent as carried, so the form
@@ -39,8 +34,12 @@ func (w StoreSetup) AddRule(ctx context.Context, tx *sql.Tx, m domain.MemberID, 
 	return w.DB.AddSetupRule(ctx, tx, m, r, gw)
 }
 
-func (w StoreSetup) RuleOff(context.Context, *sql.Tx, domain.MemberID, string, store.GrantWriter) error {
-	return errRuleOff
+func (w StoreSetup) RuleOff(ctx context.Context, tx *sql.Tx, m domain.MemberID, id string, gw store.GrantWriter) error {
+	return w.DB.SetupRuleOff(ctx, tx, m, id, gw)
+}
+
+func (w StoreSetup) RuleOn(ctx context.Context, tx *sql.Tx, m domain.MemberID, id string, gw store.GrantWriter) error {
+	return w.DB.SetupRuleOn(ctx, tx, m, id, gw)
 }
 
 func (w StoreSetup) RuleWords(ctx context.Context, m domain.MemberID, ruleID string) (string, error) {

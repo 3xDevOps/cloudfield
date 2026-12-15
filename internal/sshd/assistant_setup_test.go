@@ -82,6 +82,11 @@ func (f *fakeSetupTx) RuleOff(ctx context.Context, tx *sql.Tx, m domain.MemberID
 	return err
 }
 
+func (f *fakeSetupTx) RuleOn(ctx context.Context, tx *sql.Tx, m domain.MemberID, id string, w store.GrantWriter) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO audit (ts, member_id, via, method, target, code, security) VALUES (?, ?, ?, 'fake.rule_on', ?, 0, 0)`, time.Now().UnixNano(), m, w.Via, id)
+	return err
+}
+
 func (f *fakeSetupTx) MemberLevel(ctx context.Context, m domain.MemberID) (string, int, error) {
 	entries, err := f.db.ListAudit(ctx, store.AuditQuery{Member: m, Method: "fake.level", Limit: 1})
 	if err != nil || len(entries) == 0 && f.outside == 0 {

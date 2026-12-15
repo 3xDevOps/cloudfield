@@ -204,3 +204,16 @@ func TestOrdinaryLine(t *testing.T) {
 		t.Fatalf("line = %+v", l)
 	}
 }
+
+// TestRulesRefuseAChipWithABadGlob: a chip whose paths are not a valid rule
+// predicate refuses the answers, so the save writes nothing. It swaps the
+// chips, so it does not run in parallel.
+func TestRulesRefuseAChipWithABadGlob(t *testing.T) {
+	saved := Chips
+	t.Cleanup(func() { Chips = saved })
+	Chips = append(slices.Clone(saved), Chip{ID: "bad", Label: "Bad", Words: "Ask me first about bad paths", Globs: []string{"/etc/**"}})
+	_, err := Rules(protocol.SetupAnswers{Level: LevelCarry, Chips: []string{"ci", "bad"}})
+	if err == nil || !strings.Contains(err.Error(), "chip bad") || !strings.Contains(err.Error(), "absolute") {
+		t.Fatalf("rules with a bad glob = %v; want refused naming the chip", err)
+	}
+}
