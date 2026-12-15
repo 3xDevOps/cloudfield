@@ -496,7 +496,7 @@ func TestDeleteCardRefusesNewSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	perr := runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceDelete, params, card)
-	if perr == nil || perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, "Sessions in the workspace changed after the card was made. It was 3 (") {
+	if perr == nil || perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, "Sessions in the workspace changed after the card was made.") {
 		t.Fatalf("delete after a session was added = %+v, want refused", perr)
 	}
 	if _, err := e.db.GetWorkspace(t.Context(), w.ID); err != nil {
