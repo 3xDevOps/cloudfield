@@ -43,9 +43,9 @@ func auditRows(t *testing.T, e *testEnv, method, via string) []*store.AuditEntry
 // daily card runs.
 func dailyMethodsAudited(t *testing.T) []string {
 	t.Helper()
-	methods := []string{protocol.MethodRunLaunch, protocol.MethodQuestionAnswer}
+	methods := []string{protocol.MethodQuestionAnswer}
 	for method := range methodHandlers {
-		if tools.Rechecks(method) {
+		if tools.Rechecks(protocol.AssistantConfirmation{Method: method, Daily: &protocol.DailyCard{}}) {
 			methods = append(methods, method)
 		}
 	}

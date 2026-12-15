@@ -31,6 +31,34 @@ func init() {
 		shape: secretscreen.Shape{Params: protocol.RunLaunchParams{},
 			Fields: []string{"run", "replayed", "skipped_fallback_accounts", "waiting", "limits", "limits_asked"}},
 	}
+	dailyFacts[protocol.MethodRunLaunch] = func(s *Server, ctx context.Context, params json.RawMessage) ([]protocol.DailyFact, *protocol.Error) {
+		p, err := protocol.DecodeParams[protocol.RunLaunchParams](params)
+		if err != nil {
+			return nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: protocol.MethodRunLaunch + ": " + err.Error()}
+		}
+		n, rpcErr := s.launchNames(ctx)
+		if rpcErr != nil {
+			return nil, rpcErr
+		}
+		return n.fallbackFacts(p), nil
+	}
+}
+
+// fallbackFacts pins the accounts launch p may fall back to: those it
+// lists that are still yours or shared with you, else every account shared
+// with you.
+func (n launchNames) fallbackFacts(p protocol.RunLaunchParams) []protocol.DailyFact {
+	if p.NoFallback {
+		return []protocol.DailyFact{}
+	}
+	ids := slices.Sorted(slices.Values(n.shared))
+	if len(p.FallbackAccountMemberIDs) > 0 {
+		ids = slices.DeleteFunc(slices.Clone(p.FallbackAccountMemberIDs), func(id string) bool {
+			_, ok := n.accounts[id]
+			return !ok && id != n.member
+		})
+	}
+	return []protocol.DailyFact{{Name: "fallback_accounts", Label: "Accounts it may fall back to", Value: cmp.Or(strings.Join(ids, ", "), "none")}}
 }
 
 // launchAddition names the first field of p only a launch made while
@@ -145,7 +173,7 @@ func (s *Server) summarizeDailyLaunch(ctx context.Context, req protocol.Request,
 		extra += ", tool requests ask you"
 	}
 	card := &protocol.DailyCard{Title: truncate("Launch " + agent + " in " + ws), Target: protocol.DailyTarget{Kind: protocol.DailyTargetWorkspace, ID: p.WorkspaceID, Label: truncate(ws)},
-		Lines: lines, Facts: []protocol.DailyFact{}, Confirm: "Launch"}
+		Lines: lines, Facts: n.fallbackFacts(p), Confirm: "Launch"}
 	if p.PermissionPrompts == protocol.PermissionPromptsAllow {
 		card.Warning, card.Confirm = promptsAllowNote, "Launch with always allow"
 	}

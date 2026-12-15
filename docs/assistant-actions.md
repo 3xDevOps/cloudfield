@@ -386,7 +386,10 @@ and every account the session may fall back to, each with its member id:
 in order under **Falls back to** for `fallback_account_member_ids`, or
 the accounts shared with you under **May fall back to**. A list too long
 for one card line (1000 characters) is refused before any card, naming
-its line.
+its line. The card pins those accounts: if the accounts it may fall back to
+differ when you approve, nothing launches and the card says
+`Nothing was run: Accounts it may fall back to changed after the card was
+made.`, with the account ids before and after.
 This card offers no **Always approve**, and no approval rule passes it.
 
 The server refuses `login`, `limits` and `cached_base` from the Assistant:

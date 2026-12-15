@@ -22,11 +22,11 @@ type factReader func(s *Server, ctx context.Context, params json.RawMessage) ([]
 // dailyFacts is the fact reader of each method of dailyMethods.
 var dailyFacts = map[string]factReader{}
 
-// Rechecks reports whether the facts of method's card are read again
-// before its call runs.
-func Rechecks(method string) bool {
-	_, ok := dailyFacts[method]
-	return ok
+// Rechecks reports whether the facts of card c are read again before its
+// call runs: c is a daily card of a method that declares its facts.
+func Rechecks(c protocol.AssistantConfirmation) bool {
+	_, ok := dailyFacts[c.Method]
+	return ok && c.Daily != nil
 }
 
 // dailyCard sets c's card to card, with the facts the method's reader
@@ -55,15 +55,11 @@ func (s *Server) dailyCard(ctx context.Context, req protocol.Request, c *protoco
 // Recheck reads the facts of approved card c again and refuses its call,
 // naming the first fact that changed since the card was made.
 func (s *Server) Recheck(ctx context.Context, c protocol.AssistantConfirmation) *protocol.Error {
-	read, ok := dailyFacts[c.Method]
-	if !ok {
+	if !Rechecks(c) {
 		return nil
 	}
-	var was []protocol.DailyFact
-	if c.Daily != nil {
-		was = c.Daily.Facts
-	}
-	now, rpcErr := read(s, ctx, c.Params)
+	was := c.Daily.Facts
+	now, rpcErr := dailyFacts[c.Method](s, ctx, c.Params)
 	if rpcErr != nil {
 		labels := make([]string, len(was))
 		for i, f := range was {

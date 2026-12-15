@@ -149,9 +149,9 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 		// or reported success, and a daily card its facts, which can change
 		// while it waits. A daily card is checked as it was stored, the card
 		// the person approved.
-		if err == nil && (rereads(c.Method) || tools.Rechecks(c.Method)) {
+		if err == nil && (rereads(c.Method) || tools.Rechecks(c)) {
 			approved, rpcErr := c, (*protocol.Error)(nil)
-			if tools.Rechecks(c.Method) {
+			if tools.Rechecks(c) {
 				stored, readErr := s.Card(context.WithoutCancel(ctx), m.id, c.ID)
 				if readErr != nil {
 					rpcErr = &protocol.Error{Code: protocol.CodeInternal, Message: "Nothing was run: " + readErr.Error()}

@@ -227,6 +227,64 @@ func TestDailyLaunchShowsEveryFallbackAccountAndFullModel(t *testing.T) {
 	}
 }
 
+// accountsCaller answers account.list with accounts, and the rest as
+// agentsCaller does.
+type accountsCaller struct {
+	agentsCaller
+	accounts string
+}
+
+func (c *accountsCaller) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+	if method == protocol.MethodAccountList {
+		return json.RawMessage(c.accounts), nil
+	}
+	return c.agentsCaller.Call(ctx, method, params)
+}
+
+// TestLaunchCardRefusesAnAccountSharedAfterIt: a launch card pins the
+// accounts it may fall back to, listed or shared, and refuses to launch
+// when they differ at approval.
+func TestLaunchCardRefusesAnAccountSharedAfterIt(t *testing.T) {
+	const (
+		ada   = `{"id":"m1","display_name":"Ada"}`
+		grace = `{"id":"m2","display_name":"Grace"}`
+		alan  = `{"id":"m3","display_name":"Alan"}`
+	)
+	for _, tc := range []struct {
+		name         string
+		order        []string
+		now, was, is string
+	}{
+		{"shared", nil, `{"accounts":[` + ada + `,` + grace + `,` + alan + `]}`, "m2", "m2, m3"},
+		{"listed", []string{"m2"}, `{"accounts":[` + ada + `]}`, "m2", "none"},
+	} {
+		fc := &accountsCaller{accounts: `{"accounts":[` + ada + `,` + grace + `]}`}
+		s := &Server{Caller: fc, Member: "m1", Access: true, Actions: true, AdmitRead: allowReads}
+		params, err := json.Marshal(protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "t", Branch: "fix", FallbackAccountMemberIDs: tc.order})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := protocol.AssistantConfirmation{Method: protocol.MethodRunLaunch, Params: params}
+		if rpcErr := s.Summarize(t.Context(), &c); rpcErr != nil || c.Daily == nil || !Rechecks(c) {
+			t.Fatalf("%s: card = %+v, %v; want a daily card that is checked again", tc.name, c.Daily, rpcErr)
+		}
+		if rpcErr := s.Recheck(t.Context(), c); rpcErr != nil {
+			t.Fatalf("%s: nothing changed, Recheck = %v", tc.name, rpcErr)
+		}
+		fc.accounts = tc.now
+		rpcErr := s.Recheck(t.Context(), c)
+		want := "Nothing was run: Accounts it may fall back to changed after the card was made. It was " + tc.was + "; it is now " + tc.is + "."
+		if rpcErr == nil || rpcErr.Message != want || !FactChanged(rpcErr) {
+			t.Errorf("%s: Recheck after the accounts changed = %v, want %q", tc.name, rpcErr, want)
+		}
+	}
+	plain := protocol.AssistantConfirmation{Method: protocol.MethodRunLaunch, Params: json.RawMessage(`{"workspace_id":"ws-1","harness":"claude","task":"t"}`)}
+	s := &Server{Caller: &agentsCaller{}, Member: "m1", Access: true, Actions: true, AdmitRead: allowReads}
+	if rpcErr := s.Summarize(t.Context(), &plain); rpcErr != nil || plain.Daily != nil || Rechecks(plain) {
+		t.Errorf("plain launch card = %+v, %v; want no daily card and no check again", plain.Daily, rpcErr)
+	}
+}
+
 // TestDailyLaunchCardRefusesUnlistedAgent: a launch naming an effort or a
 // branch for an agent the account does not list is refused before any
 // card, so its effort is never left unchecked.

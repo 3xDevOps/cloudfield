@@ -70,7 +70,7 @@ func TestEveryDailyMethodDeclaresItsFacts(t *testing.T) {
 		if _, ok := actSummaries[method]; !ok {
 			t.Errorf("%s has no summary", method)
 		}
-		if !Rechecks(method) {
+		if _, ok := dailyFacts[method]; !ok {
 			t.Errorf("%s declares no facts", method)
 		}
 	}
