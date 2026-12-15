@@ -167,6 +167,8 @@ export interface AssistantSettings {
   model_agent?: string
   /** Absent from a server without the switch, which reads as on. */
   use_assistant?: boolean
+  /** Rules and entries from before memory keep versions on Edit; it cannot be turned back off. */
+  memory_history?: boolean
 }
 
 /** Fields left out are not changed; none reads the settings. */
@@ -182,6 +184,7 @@ export interface AssistantSettingsParams {
   model_agent?: string
   /** Off stops the assistant, ending a turn that runs, and refuses to start it until it is turned on. */
   use_assistant?: boolean
+  memory_history?: true
 }
 
 export interface AssistantStartParams {

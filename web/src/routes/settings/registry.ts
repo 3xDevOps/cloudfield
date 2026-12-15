@@ -1,10 +1,10 @@
 import type { ComponentType } from 'react'
-import { Bell, Bot, Brain, Cable, Eye, Gauge, Globe, Monitor, Network, Rocket, Server, ServerCog, Settings, Sparkles } from '@/components/icons'
+import { Bell, Bot, Brain, Cable, Eye, Gauge, Globe, Monitor, Network, Rocket, Server, ServerCog, Settings, Shield, Sparkles } from '@/components/icons'
 import type { Capability } from '@/lib/capability'
 
-export type CategoryID = 'general' | 'launch' | 'agents' | 'connections' | 'notifications' | 'watches' | 'memory' | 'assistant' | 'children' | 'usage' | 'this-computer' | 'server' | 'machines' | 'remote-access'
+export type CategoryID = 'general' | 'launch' | 'agents' | 'connections' | 'notifications' | 'watches' | 'memory' | 'rules' | 'assistant' | 'children' | 'usage' | 'this-computer' | 'server' | 'machines' | 'remote-access'
 
-export type Gates = { cap: Capability; admin: boolean; superAdmin: boolean; assistant: boolean; onboarding: boolean; member: boolean; workspace: boolean; autoUpdate: boolean; branchPrefix: boolean; memory: boolean }
+export type Gates = { cap: Capability; admin: boolean; superAdmin: boolean; assistant: boolean; onboarding: boolean; member: boolean; workspace: boolean; autoUpdate: boolean; branchPrefix: boolean; memory: boolean; rules: boolean }
 
 export type Category = {
   id: CategoryID
@@ -32,6 +32,7 @@ export const categories: Category[] = [
   { id: 'notifications', group: 'You', title: 'Notifications', purpose: 'Where and how often Cloudfield pushes to you.', Icon: Bell },
   { id: 'watches', group: 'You', title: 'Watches', purpose: 'Sessions and pull requests the server watches for you, and what it told you.', Icon: Eye },
   { id: 'memory', group: 'You', title: 'Memory', purpose: 'What your Assistant remembers for you.', Icon: Brain },
+  { id: 'rules', group: 'You', title: 'Rules', purpose: 'Your own words that change what your Assistant asks you about.', Icon: Shield },
   { id: 'assistant', group: 'You', title: 'Assistant', purpose: 'Whether you use the built-in assistant, its model and what it may do without asking.', Icon: Sparkles },
   { id: 'children', group: 'You', title: 'Subsessions', purpose: 'Whether agents in your sessions may start other agents, and on which accounts.', Icon: Network },
   { id: 'usage', group: 'You', title: 'Usage', purpose: 'Subscription usage of your agent accounts.', Icon: Gauge },
@@ -66,6 +67,8 @@ export const entries: SettingEntry[] = [
   { id: 'memory-browser', category: 'memory', label: 'What your Assistant remembers', help: 'Read, edit, share and forget what your Assistant remembers.', keywords: 'memory remember forget share private history entries folders quarantined', visible: (g) => g.member && g.memory },
   { id: 'memory-search', category: 'memory', label: 'Search memory', help: 'Search memory, the log and earlier conversations.', keywords: 'memory search find log conversations', visible: (g) => g.member && g.memory },
   { id: 'export-import', category: 'memory', label: 'Export and import', help: 'One file with your preferences, the team-memory notes you typed and your environment recipe.', keywords: 'export import download backup move file portable json recipe environment', visible: (g) => g.member && g.cap.hasMethod('member.export') },
+  { id: 'rule-list', category: 'rules', label: 'Rules', help: 'Your rules, with Off, Edit and History.', keywords: 'rules ask me before never without me enforced judged lapsed restriction lift', visible: (g) => g.member && (g.memory || g.rules) },
+  { id: 'rule-add', category: 'rules', label: 'Add a rule', help: 'Type a rule your Assistant applies from your words.', keywords: 'rules add ask me before', visible: (g) => g.member && g.memory },
   { id: 'assistant-use', category: 'assistant', label: 'Use the Assistant', help: 'Off hides the assistant everywhere but here and starts nothing for it.', keywords: 'assistant turn on turn off enable disable show assistant hide panel button shortcut', visible: (g) => g.assistant },
   { id: 'assistant-model', category: 'assistant', label: 'Model', help: 'The model the assistant answers with, or its agent’s default.', keywords: 'model claude codex opus sonnet llm', visible: (g) => g.assistant },
   { id: 'auto-approve', category: 'assistant', label: 'Let the assistant act without asking', help: 'Launch, message and stop your runs without an approval card.', keywords: 'auto approve approval card', visible: (g) => g.assistant },
