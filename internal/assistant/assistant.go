@@ -387,6 +387,15 @@ func (s *Service) Status(ctx context.Context, id domain.MemberID) (protocol.Assi
 		PreferencesEnabled: settings.PreferencesEnabled, Temporary: settings.Temporary, ApprovalChosen: settings.ApprovalChosen,
 		SignInRecorded: recorded, UseAssistant: settings.UseAssistant,
 	}
+	if settings.UseAssistant {
+		list, held, rerr := s.ResumeList(ctx, id)
+		if rerr != nil {
+			return protocol.AssistantStatus{}, rerr
+		}
+		if held {
+			status.Resume = &list
+		}
+	}
 	switch {
 	case live != nil:
 		status.Agent = live.agent

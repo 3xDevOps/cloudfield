@@ -3631,6 +3631,20 @@ ALTER TABLE runs ADD COLUMN last_used_at INTEGER;
 	`
 ALTER TABLE assistant_sessions ADD COLUMN last_seq INTEGER NOT NULL DEFAULT 0;
 `,
+	// v167: when the member last saw their brief (store/assistant_brief.go),
+	// unix seconds; 0 when never.
+	`
+ALTER TABLE assistant_settings ADD COLUMN brief_seen_at INTEGER NOT NULL DEFAULT 0;
+`,
+	// v168: the hold turning the Assistant off writes
+	// (store/assistant_hold.go): held_since in unix seconds, NULL when
+	// nothing is held; hold_generation is raised by every hold write. Every
+	// member stored off starts held.
+	`
+ALTER TABLE assistant_settings ADD COLUMN held_since INTEGER;
+ALTER TABLE assistant_settings ADD COLUMN hold_generation INTEGER NOT NULL DEFAULT 0;
+UPDATE assistant_settings SET held_since = unixepoch(), hold_generation = 1 WHERE assistant_off = 1;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

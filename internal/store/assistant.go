@@ -67,6 +67,9 @@ type AssistantSettings struct {
 	// Off means the member turned the assistant off: nothing of it starts
 	// for them.
 	Off bool
+	// HeldSince is when turning the assistant off wrote the hold that
+	// still stands; nil when nothing is held.
+	HeldSince *time.Time
 }
 
 // AssistantStore persists each member's assistant session. Removing a member
@@ -77,6 +80,8 @@ type AssistantStore interface {
 	// RaiseAssistantSeqFloor raises the member's floor to seq, never lowers
 	// it.
 	RaiseAssistantSeqFloor(ctx context.Context, member domain.MemberID, seq int64) error
+	AssistantBriefStore
+	AssistantHoldStore
 	// GetAssistantSession returns ErrNotFound when the member has none.
 	GetAssistantSession(ctx context.Context, member domain.MemberID) (*AssistantSession, error)
 	// PutAssistantSession stores everything but the generation.
@@ -229,12 +234,13 @@ func (d *DB) AddAssistantPromptKey(ctx context.Context, member domain.MemberID, 
 func (d *DB) AssistantSettings(ctx context.Context, member domain.MemberID) (AssistantSettings, error) {
 	var settings AssistantSettings
 	var until int64
+	var held sql.NullInt64
 	err := d.db.QueryRowContext(ctx,
 		`SELECT auto_approve, manual_approvals, suggest_snoozes, suggest_after, suggest_off, share_view, preferences_enabled, rule_streak_key, rule_streak,
-		   approval_chosen, model, model_agent, assistant_off
+		   approval_chosen, model, model_agent, assistant_off, held_since
 		 FROM assistant_settings WHERE member_id = ?`, member).
 		Scan(&settings.AutoApprove, &settings.Approvals, &settings.Snoozes, &until, &settings.NoSuggest, &settings.ShareView, &settings.PreferencesEnabled,
-			&settings.RuleStreakKey, &settings.RuleStreak, &settings.ApprovalChosen, &settings.Model, &settings.ModelAgent, &settings.Off)
+			&settings.RuleStreakKey, &settings.RuleStreak, &settings.ApprovalChosen, &settings.Model, &settings.ModelAgent, &settings.Off, &held)
 	if errors.Is(err, sql.ErrNoRows) {
 		return AssistantSettings{ShareView: true, PreferencesEnabled: true}, nil
 	}
@@ -243,6 +249,10 @@ func (d *DB) AssistantSettings(ctx context.Context, member domain.MemberID) (Ass
 	}
 	if until > 0 {
 		settings.SnoozedUntil = time.Unix(until, 0).UTC()
+	}
+	if held.Valid {
+		since := time.Unix(held.Int64, 0).UTC()
+		settings.HeldSince = &since
 	}
 	return settings, nil
 }
@@ -267,6 +277,8 @@ func (d *DB) AssistantOffMembers(ctx context.Context) ([]domain.MemberID, error)
 	return out, nil
 }
 
+// PutAssistantSettings stores settings; storing the switch off when it was
+// on writes a hold in the same statement. HeldSince is not written.
 func (d *DB) PutAssistantSettings(ctx context.Context, member domain.MemberID, settings AssistantSettings) error {
 	var until int64
 	if !settings.SnoozedUntil.IsZero() {
@@ -274,9 +286,12 @@ func (d *DB) PutAssistantSettings(ctx context.Context, member domain.MemberID, s
 	}
 	_, err := d.db.ExecContext(ctx,
 		`INSERT INTO assistant_settings (member_id, auto_approve, manual_approvals, suggest_snoozes, suggest_after, suggest_off, share_view, preferences_enabled,
-		   rule_streak_key, rule_streak, approval_chosen, model, model_agent, assistant_off, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, unixepoch())
+		   rule_streak_key, rule_streak, approval_chosen, model, model_agent, assistant_off, held_since, hold_generation, updated_at)
+		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
+		   CASE WHEN ?14 THEN unixepoch() END, CASE WHEN ?14 THEN 1 ELSE 0 END, unixepoch())
 		 ON CONFLICT(member_id) DO UPDATE SET auto_approve = excluded.auto_approve,
+		   held_since = CASE WHEN excluded.assistant_off AND NOT assistant_settings.assistant_off THEN unixepoch() ELSE assistant_settings.held_since END,
+		   hold_generation = assistant_settings.hold_generation + (excluded.assistant_off AND NOT assistant_settings.assistant_off),
 		   manual_approvals = excluded.manual_approvals, suggest_snoozes = excluded.suggest_snoozes,
 		   suggest_after = excluded.suggest_after, suggest_off = excluded.suggest_off,
 		   share_view = excluded.share_view, preferences_enabled = excluded.preferences_enabled,
