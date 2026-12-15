@@ -58,7 +58,10 @@ export async function agentRules(page: Page, rows: MemberRule[]) {
     const method = new URL(route.request().url()).pathname.split('/').pop()!
     const params = (route.request().postDataJSON() ?? {}) as Record<string, unknown>
     if (method === 'assistant.memory.rules.list') {
-      const real = await (await route.fetch()).json()
+      // A list still in flight when the test ends finds the server gone.
+      const response = await route.fetch().catch(() => null)
+      if (!response) return route.abort().catch(() => {})
+      const real = await response.json()
       return route.fulfill({ json: { ...real, rules: [...listed, ...real.rules] } })
     }
     const row = listed.find((r) => r.id === params.id)
