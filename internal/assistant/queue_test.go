@@ -272,6 +272,9 @@ func (e *mockExec) Status(context.Context) (runtime.ExecState, error) {
 	if e.gone.Load() {
 		return runtime.ExecState{}, e.goneErr
 	}
+	if e.stopErr != nil {
+		return runtime.ExecState{Running: true}, nil
+	}
 	select {
 	case <-e.done:
 		return runtime.ExecState{Exited: true}, nil
