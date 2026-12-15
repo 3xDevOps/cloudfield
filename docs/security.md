@@ -1108,9 +1108,12 @@ are not looked for.
 
 A session that ran as a carried session before, or whose parent session
 runs as one, never starts as an ordinary session. When it cannot run as a
-carried session, its launch is refused, a wake or resume leaves it with no
-sandbox and shows it on Needs you, and a move to another account leaves it
-on the account it is on. A move decides again once the old sandbox is
+carried session, its launch, wake or resume leaves it open with no sandbox
+and shows it on its owner's Needs you, where the owner may start it once
+as an ordinary session with their GitHub login (Start with my GitHub
+login) or keep it stopped (Keep it stopped). The request is pushed when it
+is raised and once more 30 minutes later. A move to another account leaves
+it on the account it is on. A move decides again once the old sandbox is
 gone; refused then, the session stays on the new account with no sandbox
 and shows on Needs you. The refusal says the reason in the words of the
 table; for `home_links` or `home_token`, a second line names the file, such
