@@ -383,9 +383,12 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 	// pushNow is every need whose push no longer waits on a hold.
 	pushNow := map[string]bool{}
 	for {
-		run, n, inputs, held, err := s.readInputs(ctx, id)
+		run, needs, inputs, held, err := s.readInputs(ctx, id)
+		var n *need
+		var holding time.Duration
 		if err == nil {
 			s.carrySeen(ctx, id, inputs)
+			n, holding = s.pick(ctx, run, needs, announced, pushNow)
 			s.markRefused(id, run, n)
 		}
 		var wake <-chan time.Time
@@ -393,6 +396,8 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 		case err != nil:
 			slog.Warn("push: read session; trying again later", "run", id, "in", retry, "error", err)
 			wake = time.After(retry)
+		case n == nil && holding > 0:
+			wake = time.After(holding)
 		case n == nil:
 			// Devices and the sink are cleared independently, each tried
 			// again while it fails.
@@ -447,10 +452,6 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 				continue
 			}
 		}
-		// A need whose hold a restart released is still owed its push.
-		if n != nil && !announced[n.key] && !n.since.IsZero() && n.since.Before(s.startedAt()) && !s.owed(ctx, run, n) {
-			announced[n.key] = true
-		}
 		if n != nil && (!announced[n.key] || shown != "" && shown != n.key) {
 			wait := s.freeAt(n.member).Sub(s.now())
 			if wait <= 0 && !announced[n.key] {
@@ -470,6 +471,9 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 				announced[n.key], shown = true, n.key
 			}
 		}
+		if wake == nil && holding > 0 {
+			wake = time.After(holding)
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -477,6 +481,31 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 		case <-wake:
 		}
 	}
+}
+
+// pick is the first of needs whose push does not wait on its hold, and how
+// long until the soonest hold of those before it ends: a need that is
+// held is passed over, so each need is pushed on its own. A need announced,
+// or one its member's dashboard still holds back, is not held.
+func (s *Service) pick(ctx context.Context, run *domain.Run, needs []*need, announced, pushNow map[string]bool) (*need, time.Duration) {
+	var holding time.Duration
+	for _, n := range needs {
+		// A need whose hold a restart released is still owed its push.
+		if !announced[n.key] && !n.since.IsZero() && n.since.Before(s.startedAt()) && !s.owed(ctx, run, n) {
+			announced[n.key] = true
+		}
+		if announced[n.key] || s.freeAt(n.member).After(s.now()) {
+			return n, holding
+		}
+		wait := s.holdFor(ctx, run, n, pushNow)
+		if wait <= 0 {
+			return n, holding
+		}
+		if holding == 0 || wait < holding {
+			holding = wait
+		}
+	}
+	return nil, holding
 }
 
 // withdraw sends every device that took a need of the run, except those of
@@ -677,12 +706,16 @@ func (s *Service) routed(ctx context.Context, run *domain.Run, n *need) bool {
 // another member is theirs to hear about. held is whether the same read
 // found the run's needs held.
 func (s *Service) read(ctx context.Context, id domain.RunID) (*domain.Run, *need, bool, error) {
-	run, n, _, held, err := s.readInputs(ctx, id)
-	return run, n, held, err
+	run, needs, _, held, err := s.readInputs(ctx, id)
+	if len(needs) == 0 {
+		return run, nil, held, err
+	}
+	return run, needs[0], held, err
 }
 
-// readInputs is read, with the run's open requests it read the need from.
-func (s *Service) readInputs(ctx context.Context, id domain.RunID) (*domain.Run, *need, []domain.RunInputRequest, bool, error) {
+// readInputs is each need read reads, in its order, with the run's open
+// requests it read them from.
+func (s *Service) readInputs(ctx context.Context, id domain.RunID) (*domain.Run, []*need, []domain.RunInputRequest, bool, error) {
 	run, err := s.store.GetRun(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, nil, nil, false, nil
@@ -690,7 +723,7 @@ func (s *Service) readInputs(ctx context.Context, id domain.RunID) (*domain.Run,
 	if err != nil {
 		return nil, nil, nil, false, err
 	}
-	var n *need
+	var needs []*need
 	var held bool
 	var inputs []domain.RunInputRequest
 	for {
@@ -702,40 +735,50 @@ func (s *Service) readInputs(ctx context.Context, id domain.RunID) (*domain.Run,
 			return nil, nil, nil, false, fmt.Errorf("read session %s: %w", id, err)
 		}
 		if needFactsOf(run) == before {
-			n = needOf(run, inputs, held)
+			needs = needsOf(run, inputs, held)
 			break
 		}
 	}
 	// A session refused a start it can only make carried is announced by
 	// the request to start it, while one waits.
-	if n != nil && strings.HasPrefix(n.key, "status:") && domain.CarriedRefusal(run.Reason) {
-		asked, err := s.startWaits(ctx, inputs)
-		if err != nil {
-			return nil, nil, nil, false, err
+	if len(needs) == 1 && strings.HasPrefix(needs[0].key, "status:") && domain.CarriedRefusal(run.Reason) {
+		waits, werr := s.startWaits(ctx, inputs)
+		if werr != nil {
+			return nil, nil, nil, false, werr
 		}
-		if asked {
-			n = nil
+		if waits {
+			needs = nil
 		}
 	}
 	// A question follows the agent's own requests and the run's status,
 	// and comes before a finished run's notice.
 	if !held {
-		if n, err = s.asked(ctx, run, n); err != nil {
+		if needs, err = s.asked(ctx, run, needs); err != nil {
 			return nil, nil, nil, false, err
 		}
 	}
-	if n == nil {
+	if len(needs) == 0 {
 		return run, nil, inputs, held, nil
 	}
-	if n.member == "" {
-		n.member = run.MemberID
+	reaches := map[domain.MemberID]bool{}
+	kept := make([]*need, 0, len(needs))
+	for _, n := range needs {
+		if n.member == "" {
+			n.member = run.MemberID
+		}
+		n.key = string(n.member) + "|" + n.key
+		reached, ok := reaches[n.member]
+		if !ok {
+			if reached, err = s.reachesRun(ctx, n.member, run); err != nil {
+				return run, nil, inputs, false, err
+			}
+			reaches[n.member] = reached
+		}
+		if reached {
+			kept = append(kept, n)
+		}
 	}
-	n.key = string(n.member) + "|" + n.key
-	reaches, err := s.reachesRun(ctx, n.member, run)
-	if err != nil || !reaches {
-		return run, nil, inputs, false, err
-	}
-	return run, n, inputs, false, nil
+	return run, kept, inputs, false, nil
 }
 
 // needFacts is every field of a run's row that read and needOf depend on.

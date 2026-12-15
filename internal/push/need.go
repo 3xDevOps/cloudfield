@@ -1,6 +1,7 @@
 package push
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/url"
@@ -77,59 +78,68 @@ const loopingWithdrawals = 3
 
 var questionRank = map[string]int{protocol.QuestionUrgencyBlocking: 0, protocol.QuestionUrgencySoon: 1, protocol.QuestionUrgencyFYI: 2}
 
-// asked is what run's questions make of its need n, while run's workspace
+// asked is what run's questions make of its needs, while run's workspace
 // has the questions setting on. A needs-input status whose report filed
 // a question that is still open goes to that question's recipient, and to
 // nobody when no member may answer it. With no other need, or a finished
-// run's notice, the run's most urgent open question, the oldest of those,
-// is its recipient's need. An fyi question goes to the digest, and so does
-// any question of a run whose questions took their default
-// loopingDefaults times, or were withdrawn loopingWithdrawals times, in
-// the last hour.
-func (s *Service) asked(ctx context.Context, run *domain.Run, n *need) (*need, error) {
+// run's notice, each open question is its recipient's need, the most
+// urgent first and the oldest of those first. An fyi question goes to the
+// digest, and so does any question of a run whose questions took their
+// default loopingDefaults times, or were withdrawn loopingWithdrawals
+// times, in the last hour.
+func (s *Service) asked(ctx context.Context, run *domain.Run, needs []*need) ([]*need, error) {
+	var n *need
+	if len(needs) > 0 {
+		n = needs[0]
+	}
 	inputStatus := n != nil && strings.HasPrefix(n.key, "status:") && strings.HasPrefix(run.Reason, needsInputPrefix)
 	if n != nil && !inputStatus && !strings.HasPrefix(n.key, "finished:") {
-		return n, nil
+		return needs, nil
 	}
 	recipient, on, err := s.questionRecipient(ctx, run)
 	if err != nil || !on {
-		return n, err
+		return needs, err
 	}
 	asked, err := s.store.RunQuestions(ctx, []domain.RunID{run.ID}, s.now().Add(-time.Hour))
 	if err != nil {
 		return nil, err
 	}
 	defaulted, input := 0, false
-	var first *store.Question
+	var open []*store.Question
 	for _, q := range asked {
 		switch {
 		case q.State == protocol.QuestionDefaulted:
 			defaulted++
 		case q.Source == store.QuestionFromNeedsInput:
 			input = true
-		case first == nil || questionRank[q.Urgency] < questionRank[first.Urgency]:
-			first = q
+		default:
+			open = append(open, q)
 		}
 	}
 	if inputStatus {
 		if !input {
-			return n, nil
+			return needs, nil
 		}
 		if recipient == "" {
 			return nil, nil
 		}
 		n.member = recipient
-		return n, nil
+		return needs, nil
 	}
-	if first == nil || recipient == "" {
-		return n, nil
+	if len(open) == 0 || recipient == "" {
+		return needs, nil
 	}
 	withdrawn, err := s.store.WithdrawnQuestions(ctx, run.ID, s.now().Add(-time.Hour))
 	if err != nil {
 		return nil, err
 	}
-	return &need{key: "question:" + first.ID, body: clip("Asks you: "+first.Text, maxBodyRunes), urgency: urgencyHigh, since: first.CreatedAt,
-		member: recipient, url: QuestionLink(first.ID), question: first.ID, digest: first.Urgency == protocol.QuestionUrgencyFYI || defaulted >= loopingDefaults || withdrawn >= loopingWithdrawals}, nil
+	slices.SortStableFunc(open, func(a, b *store.Question) int { return cmp.Compare(questionRank[a.Urgency], questionRank[b.Urgency]) })
+	out := make([]*need, 0, len(open))
+	for _, q := range open {
+		out = append(out, &need{key: "question:" + q.ID, body: clip("Asks you: "+q.Text, maxBodyRunes), urgency: urgencyHigh, since: q.CreatedAt,
+			member: recipient, url: QuestionLink(q.ID), question: q.ID, digest: q.Urgency == protocol.QuestionUrgencyFYI || defaulted >= loopingDefaults || withdrawn >= loopingWithdrawals})
+	}
+	return out, nil
 }
 
 // questionRecipient is the member run's questions go to as question.answer
@@ -182,43 +192,60 @@ func (s *Service) stillAsks(ctx context.Context, run *domain.Run, id string, mem
 // QuestionLink is the dashboard path that opens Needs you at question id.
 func QuestionLink(id string) string { return "/?page=needs-you&id=" + url.QueryEscape(id) }
 
-// needOf is the owner's rows of the dashboard's Needs you table
-// (web/src/lib/needs-you.ts), in its order, from what the server knows about
-// the run alone.
+// needOf is the foremost of needsOf.
 func needOf(run *domain.Run, inputs []domain.RunInputRequest, held bool) *need {
+	if needs := needsOf(run, inputs, held); len(needs) > 0 {
+		return needs[0]
+	}
+	return nil
+}
+
+// needsOf is the owner's rows of the dashboard's Needs you table
+// (web/src/lib/needs-you.ts), in its order, from what the server knows about
+// the run alone: each of the agent's requests, else its status.
+func needsOf(run *domain.Run, inputs []domain.RunInputRequest, held bool) []*need {
 	if held {
 		return nil
 	}
 	background := run.Mode == domain.LaunchHeadless
 	inputs = withoutCarry(inputs)
+	var needs []*need
 	for i := range inputs {
 		if inputs[i].SessionID == domain.SudoSessionID {
-			return &need{key: inputKey(&inputs[i]), body: "Permission requested", urgency: urgencyHigh, answer: inputs[i].ID, request: &inputs[i]}
+			needs = append(needs, &need{key: inputKey(&inputs[i]), body: "Permission requested", urgency: urgencyHigh, answer: inputs[i].ID, request: &inputs[i]})
 		}
 	}
-	if request := firstInput(inputs, "permission"); request != nil {
+	for _, request := range agentInputs(inputs, "permission") {
 		body := "Permission: answer in the terminal"
 		if run.ACP {
 			body = "Permission requested"
 		}
-		return &need{key: inputKey(request), body: body, urgency: urgencyHigh, answer: request.ID, request: request}
+		needs = append(needs, &need{key: inputKey(request), body: body, urgency: urgencyHigh, answer: request.ID, request: request})
 	}
-	if request := firstInput(inputs, "question", "form", "extension_ui"); request != nil && !background {
-		body := "Question: answer in the terminal"
-		if run.ACP {
-			body = "Question from the agent"
+	if !background {
+		for _, request := range agentInputs(inputs, "question", "form", "extension_ui") {
+			body := "Question: answer in the terminal"
+			if run.ACP {
+				body = "Question from the agent"
+			}
+			needs = append(needs, &need{key: inputKey(request), body: body, urgency: urgencyHigh, answer: request.ID, request: request})
 		}
-		return &need{key: inputKey(request), body: body, urgency: urgencyHigh, answer: request.ID, request: request}
+	}
+	if len(needs) > 0 {
+		return needs
 	}
 	body := statusBody(run)
 	if body == "" {
-		return finishedOf(run)
+		if n := finishedOf(run); n != nil {
+			return []*need{n}
+		}
+		return nil
 	}
 	n := &need{key: "status:" + run.NeedKey(), body: clip(body, maxBodyRunes), urgency: urgencyHigh}
 	if run.StatusChangedAt != nil {
 		n.since = *run.StatusChangedAt
 	}
-	return n
+	return []*need{n}
 }
 
 // finishedOf announces a success ready for review once and quietly: it asks
@@ -313,15 +340,16 @@ func refusedChild(run *domain.Run) (string, bool) {
 		run.FinishUnopened && run.ArchivedAt == nil
 }
 
-func firstInput(inputs []domain.RunInputRequest, kinds ...string) *domain.RunInputRequest {
+// agentInputs is the agent's own requests among inputs of one of kinds, in
+// their order.
+func agentInputs(inputs []domain.RunInputRequest, kinds ...string) []*domain.RunInputRequest {
+	var out []*domain.RunInputRequest
 	for i := range inputs {
-		for _, kind := range kinds {
-			if inputs[i].Kind == kind {
-				return &inputs[i]
-			}
+		if inputs[i].SessionID != domain.SudoSessionID && slices.Contains(kinds, inputs[i].Kind) {
+			out = append(out, &inputs[i])
 		}
 	}
-	return nil
+	return out
 }
 
 func inputKey(request *domain.RunInputRequest) string {

@@ -248,3 +248,44 @@ func TestReleasedHoldIsPushedOnceAfterARestart(t *testing.T) {
 	phone.expectNone(t, testQuiet)
 	holds.pushedOnce(t, key)
 }
+
+// While a first permission's push is held, a second one that needs a
+// person is pushed at once, on its own.
+func TestASecondPermissionIsPushedWhileTheFirstIsHeld(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	holds := newFakeHolds()
+	h.withHolds(holds)
+	phone := h.subscribe(h.ada)
+	run := h.run(h.ada, "Upgrade the linter", domain.LaunchACP)
+	holds.set(domain.InputNeed(run.ID, "r1"), time.Now().Add(time.Hour))
+	first := domain.RunInputRequest{ID: "r1", SessionID: "s1", Kind: "permission"}
+	h.runs.set(run.ID, first)
+	h.publish(run, events.RunInputPayload{PendingInputs: h.runs.PendingInputs(run.ID)})
+	phone.expectNone(t, 2*testQuiet)
+
+	h.runs.set(run.ID, first, domain.RunInputRequest{ID: "r2", SessionID: "s1", Kind: "permission"})
+	h.publish(run, events.RunInputPayload{PendingInputs: h.runs.PendingInputs(run.ID)})
+	phone.expect(t, notification{Title: "Upgrade the linter", Body: "Permission requested", Run: string(run.ID)})
+	holds.pushedOnce(t, domain.InputNeed(run.ID, "r2"))
+}
+
+// While a first question's push is held, a second one that needs a person
+// is pushed at once, on its own.
+func TestASecondQuestionIsPushedWhileTheFirstIsHeld(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	holds := newFakeHolds()
+	h.withHolds(holds)
+	if err := h.db.SetWorkspaceQuestions(h.ctx, h.ws.ID, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	phone := h.subscribe(h.ada)
+	run := h.run(h.ada, "Ship the release notes", domain.LaunchACP)
+	h.askHeld(run, holds, time.Now().Add(time.Hour))
+	phone.expectNone(t, 2*testQuiet)
+
+	second := h.ask(run, "k2", protocol.QuestionUrgencyBlocking)
+	phone.expect(t, notification{Title: "Ship the release notes", Body: "Asks you: " + second.Text, Run: string(run.ID)})
+	holds.pushedOnce(t, domain.QuestionNeed(second.ID))
+}
