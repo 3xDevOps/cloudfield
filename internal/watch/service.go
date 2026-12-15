@@ -71,6 +71,7 @@ type Store interface {
 	ListLiveRunsOwnedBy(ctx context.Context, member domain.MemberID) ([]*domain.Run, error)
 	MemberOpenQuestions(ctx context.Context, member domain.MemberID) ([]*store.Question, error)
 	AssistantSettings(ctx context.Context, member domain.MemberID) (store.AssistantSettings, error)
+	SettleGoneRunNeeds(ctx context.Context, member domain.MemberID, run domain.RunID, current []string, at time.Time) error
 }
 
 // Runs is what the scheduler knows about a live run that its row does not.

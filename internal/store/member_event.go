@@ -295,3 +295,28 @@ func dropTransferredEvents(ctx context.Context, tx *sql.Tx, run domain.RunID, to
 	_, err = tx.ExecContext(ctx, `UPDATE member_events SET batch_id = NULL WHERE run_id = ? AND member_id <> ? AND batch_id IS NOT NULL`, run, to)
 	return err
 }
+
+// SettleGoneRunNeeds moves member's open, inbox, woken or over-budget
+// events of run's requests and stalls whose need is not in current to
+// handled, out of their batches: a reading of the run found them gone.
+func (d *DB) SettleGoneRunNeeds(ctx context.Context, member domain.MemberID, run domain.RunID, current []string, at time.Time) error {
+	when, err := encodeTime(at)
+	if err != nil {
+		return fmt.Errorf("store: settle gone needs of %s: %w", run, err)
+	}
+	if current == nil {
+		current = []string{}
+	}
+	keep, err := json.Marshal(current)
+	if err != nil {
+		return fmt.Errorf("store: settle gone needs of %s: %w", run, err)
+	}
+	if _, err = d.db.ExecContext(ctx, `UPDATE member_events SET state = ?, handled_at = ?, batch_id = NULL
+		WHERE member_id = ? AND run_id = ?4 AND state IN (?, ?, ?, ?)
+			AND substr(need_key, 1, length(?4) + 7) IN ('input:' || ?4 || ':', 'stall:' || ?4 || ':')
+			AND need_key NOT IN (SELECT value FROM json_each(?))`,
+		MemberEventHandled, when, member, run, MemberEventOpen, MemberEventInbox, MemberEventWoken, MemberEventOverBudget, string(keep)); err != nil {
+		return fmt.Errorf("store: settle gone needs of %s: %w", run, err)
+	}
+	return nil
+}

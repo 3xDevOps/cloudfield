@@ -140,6 +140,9 @@ func (s *Service) commit(ctx context.Context, w *store.Watch) error {
 		if err := s.recordQuietStall(ctx, w, r); err != nil {
 			return err
 		}
+		if err := s.settleGoneNeeds(ctx, w, r); err != nil {
+			return err
+		}
 	}
 	if len(notes) == 0 && !visiblyChanged(&before, w) && maps.Equal(before.Fired, w.Fired) &&
 		(before.NextCheckAt == nil) == (w.NextCheckAt == nil) && (w.NextCheckAt == nil || w.NextCheckAt.Equal(*before.NextCheckAt)) {

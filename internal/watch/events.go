@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -88,6 +89,28 @@ func (s *Service) recordQuietStall(ctx context.Context, w *store.Watch, r readin
 		return nil
 	}
 	if err := s.events.Record(ctx, s.stallEvent(w.MemberID, r.run, r.quiet)); err != nil {
+		return fmt.Errorf("watch %s: %w", w.ID, err)
+	}
+	return nil
+}
+
+// settleGoneNeeds settles the events of w's run's requests and stalls that
+// r, a reading with its needs not held, no longer finds, for a watch that
+// records events: an answered request or a cleared stall needs no turn.
+func (s *Service) settleGoneNeeds(ctx context.Context, w *store.Watch, r reading) error {
+	if s.events == nil || !followed(w) && !w.Held || r.run == nil || r.held || !slices.Contains(w.Conditions, protocol.WatchNeedsYou) {
+		return nil
+	}
+	var current []string
+	for _, n := range r.notices {
+		if e, ok := s.eventOf(w.MemberID, r, &store.WatchNotification{Condition: n.Condition, Key: n.Key}); ok {
+			current = append(current, e.NeedKey)
+		}
+	}
+	if r.quiet != "" {
+		current = append(current, s.stallEvent(w.MemberID, r.run, r.quiet).NeedKey)
+	}
+	if err := s.store.SettleGoneRunNeeds(ctx, w.MemberID, r.run.ID, current, s.now()); err != nil {
 		return fmt.Errorf("watch %s: %w", w.ID, err)
 	}
 	return nil

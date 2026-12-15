@@ -254,3 +254,35 @@ func TestAFollowWritesNothingOnASessionHandedOnMeanwhile(t *testing.T) {
 		t.Fatalf("Ada's phone after Bob's session asked = %d pushes; want none", n)
 	}
 }
+
+// A request answered, or a stall cleared, before a turn starts settles
+// its event out of its batch, so it costs no turn and is not packed.
+func TestANeedGoneBeforeATurnIsSettled(t *testing.T) {
+	t.Parallel()
+	h := newWakeEventsHarness(t)
+	gone := func(need string) {
+		t.Helper()
+		h.eventually("the event settled", func() bool {
+			e, err := h.db.GetMemberEvent(h.ctx, h.ada.ID, need)
+			return err == nil && e.State == store.MemberEventHandled && e.BatchID == ""
+		})
+	}
+
+	asked := h.run(h.ada, "Fix the login redirect")
+	h.eventually("a held watch on the session", func() bool { return h.heldWatch(h.ada, asked) != nil })
+	h.runs.ask(asked.ID, "p1", "Run the migration?")
+	h.publish(asked.ID, events.RunInputPayload{PendingInputs: h.runs.PendingInputs(asked.ID)})
+	input := domain.InputNeed(asked.ID, "p1")
+	h.eventually("the request's event", func() bool { return h.event(h.ada.ID, input) != nil })
+	h.runs.answer(asked.ID)
+	h.publish(asked.ID, events.RunInputPayload{PendingInputs: h.runs.PendingInputs(asked.ID)})
+	gone(input)
+
+	stalled := h.run(h.ada, "Rotate the keys")
+	h.eventually("a held watch on the session", func() bool { return h.heldWatch(h.ada, stalled) != nil })
+	stall := domain.StallNeed(stalled.ID, domain.StallOwedWake, h.stalled(stalled, domain.StallOwedWake, "mail unread"))
+	h.eventually("the stall's event", func() bool { return h.event(h.ada.ID, stall) != nil })
+	h.runs.stall(stalled.ID, "")
+	h.status(stalled, domain.RunRunning, domain.ActivityWorking, "")
+	gone(stall)
+}
