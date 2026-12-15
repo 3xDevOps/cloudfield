@@ -293,14 +293,15 @@ func TestARestoreStopsWaitingForTheGuestWithItsContext(t *testing.T) {
 	g.mu.Unlock()
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	var lastStep string
-	ctx = runtime.WithStepObserver(ctx, func(name string) { lastStep = name })
 	restored := make(chan error, 1)
 	go func() { restored <- h.engine.restore(ctx, "run-a") }()
 	select {
 	case err := <-restored:
-		if lastStep != "helper" || !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("restore after step %q = %v, want the deadline while waiting for the helper", lastStep, err)
+		g.mu.Lock()
+		held := g.pingHeld
+		g.mu.Unlock()
+		if !held || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("restore = %v, held a live ping = %t, want the deadline while waiting for the helper", err, held)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the restore still waits for its guest after its context ended")
