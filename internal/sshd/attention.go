@@ -382,7 +382,7 @@ func carryItems(r *attentionRun, viewer attentionViewer) []protocol.AttentionIte
 		out = append(out, protocol.AttentionItem{
 			Kind: protocol.AttentionKindPermission, RunID: string(r.run.ID), WorkspaceID: string(r.run.WorkspaceID),
 			Title: push.RunTitle(r.run), Harness: r.run.Harness, Reason: "Permission requested", Since: since(&c.since),
-			Request: &protocol.AttentionRequest{ID: c.input.ID, Kind: c.input.Kind, Title: c.input.Title, Options: carryOptions(c.kind)},
+			Request: &protocol.AttentionRequest{ID: c.input.ID, Kind: c.input.Kind, Title: c.input.Title, Options: carryOptions(c.kind), Carry: true},
 		})
 	}
 	return out

@@ -186,6 +186,9 @@ func TestCarryRequestReachesAuthorizedResponder(t *testing.T) {
 				item.Request.Options[0].ID != domain.SudoAllow || item.Request.Options[1].ID != domain.SudoDeny {
 				t.Fatalf("owner's Needs you item = %+v (shown %v)", item, ok)
 			}
+			if !item.Request.Carry {
+				t.Fatalf("a carry request's item is not marked carry: %+v", item.Request)
+			}
 			if got := [2]string{item.Request.Options[0].Label, item.Request.Options[1].Label}; got != labels[kind] {
 				t.Fatalf("options %v, want %v", got, labels[kind])
 			}
