@@ -17,6 +17,7 @@ import { optimisticDeadlineMs } from '@/store/optimistic'
 import { diffSnapshot, initialDiff } from '@/store/diff'
 import { emptyTiles } from '@/store/tiles'
 import { applyEvent } from '@/store/sync'
+import { batchNotifications } from '@/store/batch'
 import { agentInfo, alice, assistantOn, bob, fakeApi, roomMessage, run, serverInfo, workspace } from '@/test/fixtures'
 import { ApiError } from '@/lib/api'
 import { StubSocket } from '@/test/stub-socket'
@@ -395,26 +396,57 @@ describe('run frame', () => {
     expect(screen.getByRole('tab', { name: 'Changes' }).getAttribute('aria-selected')).toBe('true')
   })
 
-  it('closes the phone Details sheet when a button in it switches the view behind it', async () => {
+  /** A phone frame following the route, with its Details sheet open from the header's More. */
+  async function phoneSheet(over: Partial<Run>, view: string) {
     xterm.enabled = false
     atViewport(390, { pointer: 'coarse' })
-    follow({ mode: 'acp', acp: true, status: 'needs-attention', state: 'failed', outcome_unseen: true }, 'session')
-    fireEvent.pointerDown(within(screen.getByRole('banner')).getByRole('button', { name: 'More' }), { button: 0, ctrlKey: false })
+    follow(over, view)
+    fireEvent.pointerDown(within(document.querySelector<HTMLElement>('header[data-slot="pane-header"]')!).getByRole('button', { name: 'More' }), { button: 0, ctrlKey: false })
     await userEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Session details' }))
-    const sheet = await screen.findByRole('dialog', { name: 'Session details' })
-    await userEvent.click(within(sheet).getByRole('button', { name: 'Review' }))
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Session details' })).toBeNull())
-    expect(screen.getByRole('tab', { name: /^Changes/ }).getAttribute('aria-selected')).toBe('true')
+    return within(await screen.findByRole('dialog', { name: 'Session details' }))
+  }
+  const failedUnseen = { mode: 'acp', acp: true, status: 'needs-attention', state: 'failed', outcome_unseen: true } as const
+  const sheetGone = () => waitFor(() => expect(screen.queryByRole('dialog', { name: 'Session details' })).toBeNull())
+
+  it('closes the phone Details sheet when a button in it switches the view behind it, and leaves the keyboard on the view tab', async () => {
+    const sheet = await phoneSheet(failedUnseen, 'session')
+    await userEvent.click(sheet.getByRole('button', { name: 'Review' }))
+    await sheetGone()
+    const changes = screen.getByRole('tab', { name: /^Changes/ })
+    expect(changes.getAttribute('aria-selected')).toBe('true')
+    // Past the dialog's deferred return of focus.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(document.activeElement).toBe(changes)
   })
 
+  it('closes the phone Details sheet on Review while the store holds its notifications for a frame', async () => {
+    const sheet = await phoneSheet(failedUnseen, 'session')
+    let release = () => {}
+    const batch = batchNotifications(useStore, () => new Promise<void>((resolve) => {
+      release = resolve
+    }))
+    fireEvent.click(sheet.getByRole('button', { name: 'Review' }))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    release()
+    await act(() => batch)
+    expect(screen.queryByRole('dialog', { name: 'Session details' })).toBeNull()
+    expect(useStore.getState().route.params.view).toBe('changes')
+  })
+
+  it('notices the view a press in Details changes even when a handler stops the click on its way', async () => {
+    const sheet = await phoneSheet(failedUnseen, 'session')
+    const stop = (event: Event) => event.stopPropagation()
+    document.body.addEventListener('click', stop)
+    onTestFinished(() => document.body.removeEventListener('click', stop))
+    fireEvent.click(sheet.getByRole('button', { name: 'Review' }))
+    await sheetGone()
+  })
+
+  const live = { mode: 'acp', acp: true, status: 'running' } as const
+
   it('keeps the phone Details sheet and the note being typed when the session, not the reader, changes the view', async () => {
-    xterm.enabled = false
-    atViewport(390, { pointer: 'coarse' })
-    const live = { mode: 'acp' as const, acp: true, status: 'running' as const }
-    follow(live, 'browser')
-    fireEvent.pointerDown(within(screen.getByRole('banner')).getByRole('button', { name: 'More' }), { button: 0, ctrlKey: false })
-    await userEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Session details' }))
-    const note = within(await screen.findByRole('dialog', { name: 'Session details' })).getByRole('textbox', { name: 'Add a note' })
+    const sheet = await phoneSheet(live, 'browser')
+    const note = sheet.getByRole('textbox', { name: 'Add a note' })
     await userEvent.click(note)
     await userEvent.keyboard('half a thought')
     // A finished session has no Browser, so the tab falls back to Chat.
@@ -425,24 +457,40 @@ describe('run frame', () => {
     expect(document.activeElement).toBe(note)
   })
 
-  it('closes the phone Details sheet when it opens Changes for another repository over Changes', async () => {
-    xterm.enabled = false
-    atViewport(390, { pointer: 'coarse' })
-    const docs = { ...workspace, id: 'ws_docs', name: 'docs-site' }
+  it('keeps the phone Details sheet when the session changes the view right after a press in it that went nowhere', async () => {
+    const sheet = await phoneSheet(live, 'browser')
+    fireEvent.click(sheet.getByRole('textbox', { name: 'Add a note' }))
+    act(() => useStore.getState().upsertRun(run({ ...live, status: 'completed', status_seq: 1 })))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(screen.getByRole('tab', { name: 'Chat', hidden: true }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('dialog', { name: 'Session details' })).toBeDefined()
+  })
+
+  const docs = { ...workspace, id: 'ws_docs', name: 'docs-site' }
+  async function twoRepoSheet() {
     useStore.setState((s) => ({ workspaces: { ...s.workspaces, [docs.id]: docs } }))
-    follow({
+    return phoneSheet({
       mode: 'acp', acp: true, status: 'needs-attention', state: 'waiting',
       repos: [
         { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: 'aether/run-1-checkout', primary: true },
         { workspace_id: docs.id, name: docs.name, path: '/repos/docs-site', branch: 'aether/run-1-checkout', primary: false },
       ],
     }, 'changes')
-    fireEvent.pointerDown(within(document.querySelector<HTMLElement>('header[data-slot="pane-header"]')!).getByRole('button', { name: 'More' }), { button: 0, ctrlKey: false })
-    await userEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Session details' }))
-    const sheet = await screen.findByRole('dialog', { name: 'Session details' })
-    await userEvent.click(within(sheet).getByRole('button', { name: 'Open changes in docs-site' }))
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Session details' })).toBeNull())
+  }
+
+  it('closes the phone Details sheet when it opens Changes for another repository over Changes', async () => {
+    const sheet = await twoRepoSheet()
+    await userEvent.click(sheet.getByRole('button', { name: 'Open changes in docs-site' }))
+    await sheetGone()
     expect(useStore.getState().route.params).toMatchObject({ view: 'changes', repo: docs.id })
+  })
+
+  it('keeps the phone Details sheet when it names the primary repository whose Changes already show', async () => {
+    const sheet = await twoRepoSheet()
+    await userEvent.click(sheet.getByRole('button', { name: `Open changes in ${workspace.name}` }))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(useStore.getState().route.params).toMatchObject({ view: 'changes', repo: workspace.id })
+    expect(screen.getByRole('dialog', { name: 'Session details' })).toBeDefined()
   })
 
   it('keeps the chosen view across a mode switch while the session still has it', () => {
@@ -1418,6 +1466,40 @@ describe('run details', () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
     expect(screen.getByRole('dialog', { name: 'Session details' })).toBeDefined()
     expect(within(card()).getByRole('button', { name: 'Approve' })).toBeDefined()
+  })
+
+  /** A 1000px frame on `view` with Changes open beside it, where Details opens over the tile. */
+  async function besideChanges(over: Partial<Run>, view: string) {
+    xterm.enabled = view === 'terminal'
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 1000, height: 800 }))
+    follow(over, view)
+    fireEvent.click(panelSwitch('Changes'))
+    expect(useStore.getState().route.params.view).toBe('changes')
+    expect(current()).toBe(view === 'terminal' ? 'Terminal' : 'Chat')
+    return details()
+  }
+
+  it('keeps Details open when Take control to decide asks for the Terminal already shown beside Changes', async () => {
+    vi.mocked(api.runRoomList).mockResolvedValue({ messages: [roomMessage({
+      id: 'steer_1', kind: 'steer_request', state: 'queued', actor_id: bob.id, body: 'add a test', deliver_after: '2099-01-01T00:00:00Z',
+    })] })
+    const panel = await besideChanges({}, 'terminal')
+    const card = () => panel.getByText('Bob sent the agent a message').closest('[data-slot=request-card]') as HTMLElement
+    await waitFor(() => expect(card()).toBeTruthy())
+    await userEvent.click(within(card()).getByRole('button', { name: 'Take control to decide' }))
+    attached(true)
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(screen.getByRole('dialog', { name: 'Session details' })).toBeDefined()
+    expect(within(card()).getByRole('button', { name: 'Approve' })).toBeDefined()
+    expect(within(card()).getByRole('button', { name: 'Deny' })).toBeDefined()
+  })
+
+  it('keeps Details open when its Reply asks for the Chat already shown beside Changes', async () => {
+    vi.mocked(api.runRoomList).mockResolvedValue({ messages: [] })
+    const panel = await besideChanges({ mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', reason: 'turn interrupted' }, 'session')
+    await userEvent.click(await panel.findByRole('button', { name: 'Reply' }))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(screen.getByRole('dialog', { name: 'Session details' })).toBeDefined()
   })
 
   it('closes Details when the checks dialog it opened sends the person to Chat', async () => {

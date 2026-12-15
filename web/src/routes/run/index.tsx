@@ -393,32 +393,34 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   const notesShownInRail = view === 'session' && notesWide
   const runPullRequest = useRunPullRequest(run, agent, agentName, nav)
   // A press in the Details sheet, or in the checks dialog it opens, that moves the person elsewhere closes the sheet, which
-  // would otherwise cover where they went. Closed as the store changes, in the same render, so the place gone to keeps focus.
-  // The press is forgotten in a task, not a microtask: a browser runs microtasks between React's capture and bubble listeners.
-  const place = useCallback(() => {
+  // would otherwise cover where they went. The place is what the focused tile shows, read from the store, whose writes
+  // apply at once even while its listeners wait for a frame; the route's spelling of it, such as an explicit primary repo, is not.
+  const place = () => {
     const s = useStore.getState()
     const tile = tileList(s.tiles.root).find((each) => each.id === s.tiles.focused)
     const tab = tile && activeTab(tile)
-    const resolved = (view?: string) => resolveView({ runId: run.id, view: isRunView(view) ? view : undefined }, run, cap, s.runViewMemory)
+    const own = tab?.runId === run.id
+    const primary = run.repos?.find((each) => each.primary)?.workspace_id ?? run.workspace_id
+    const view = own ? resolveView({ runId: run.id, view: tab.view }, run, cap, s.runViewMemory) : tab?.view
     return JSON.stringify([
-      s.route.name, s.route.params.runId, s.route.params.agent, s.route.params.runId === run.id ? resolved(s.route.params.view) : s.route.params.view, s.route.params.repo,
-      s.tiles.focused, tab?.runId, tab?.runId === run.id ? resolved(tab.view) : tab?.view, tab?.repo, tab?.panels && [...tab.panels].sort(),
+      s.route.name, s.route.params.agent, s.tiles.focused, tab?.runId, view, [...(tab?.panels ?? [])].sort(), own && tab.repo === primary ? undefined : tab?.repo,
     ])
-  }, [run, cap])
-  const pressedAt = useRef<string | null>(null)
+  }
   const leftByPress = useRef(false)
-  useEffect(() => useStore.subscribe(() => {
-    if (pressedAt.current === null || place() === pressedAt.current) return
-    pressedAt.current = null
-    leftByPress.current = true
-    setOverlayDetails(false)
-  }), [place])
-  const pressInDetails = () => {
-    if (inline || !overlayDetails) return
-    pressedAt.current = place()
-    setTimeout(() => {
-      pressedAt.current = null
-    })
+  const pressInDetails = (event: React.MouseEvent) => {
+    const host = event.nativeEvent.currentTarget
+    if (inline || !overlayDetails || !host) return
+    const before = place()
+    const press = event.nativeEvent
+    // Added during the press to the node whose listener React is dispatching it from, so it runs after React's bubble
+    // listener there, in the same task: no microtask runs between them, and an inner stopPropagation stops neither.
+    const after = (event: Event) => {
+      host.removeEventListener('click', after)
+      if (event !== press || place() === before) return
+      leftByPress.current = true
+      setOverlayDetails(false)
+    }
+    host.addEventListener('click', after)
   }
   const pullRequest = { ...runPullRequest, panel: runPullRequest.panel && <div className="contents" onClickCapture={pressInDetails}>{runPullRequest.panel}</div> }
   const details = (inset: boolean) => (
@@ -677,7 +679,10 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
                 leftByPress.current = false
                 event.preventDefault()
                 // Where nothing at the place gone to took the keyboard, its tile's heading does, as when focus moves between tiles.
-                if (document.activeElement === document.body) focusHeading(useStore.getState().tiles.focused)
+                // A phone has no tiles and focuses no heading on a view change; its selected view tab names where the person is.
+                if (document.activeElement !== document.body) return
+                if (mobile) rowNode.current?.querySelector<HTMLElement>('[role=tablist][aria-label="Session views"] [role=tab][aria-selected=true]')?.focus()
+                else focusHeading(useStore.getState().tiles.focused)
                 return
               }
               if (!returnTo.current?.isConnected) return
