@@ -77,6 +77,7 @@ func (w *briefWorld) run(t *testing.T, name string, status domain.RunStatus, rea
 func TestBriefCountsFromRecords(t *testing.T) {
 	w := newBriefWorld(t, true)
 	w.run(t, "done", domain.RunCompleted, "", w.now.Add(-time.Hour))
+	w.run(t, "merged", domain.RunMerged, "", w.now.Add(-2*time.Hour))
 	w.run(t, "failed", domain.RunFailed, "", w.now.Add(-2*time.Hour))
 	w.run(t, "old", domain.RunCompleted, "", w.now.Add(-48*time.Hour))
 	w.run(t, "limited", domain.RunNeedsAttention, domain.UsageLimitReasonPrefix+"claude", time.Time{})
@@ -141,9 +142,9 @@ func TestBriefListsNameTheirRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]protocol.AssistantRoute{
-		protocol.AssistantBriefFinished: {Page: "activity"},
+		protocol.AssistantBriefFinished: {Page: "timeline"},
 		protocol.AssistantBriefWaiting:  {Page: "needs-you"},
-		protocol.AssistantBriefAtLimit:  {Run: string(w.runs["limited"])},
+		protocol.AssistantBriefAtLimit:  {Page: "run", Run: string(w.runs["limited"])},
 	}
 	if len(b.Lists) != len(want) {
 		t.Fatalf("lists = %+v, want %+v", b.Lists, want)
@@ -168,7 +169,7 @@ func TestBriefAddsRegisteredCounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b.Handled != 3 || b.AtLimit != 1 || b.Lists[protocol.AssistantBriefHandled] != (protocol.AssistantRoute{Page: "activity", Tab: "handled"}) {
+	if b.Handled != 3 || b.AtLimit != 1 || b.Lists[protocol.AssistantBriefHandled] != (protocol.AssistantRoute{Page: "timeline", Tab: "handled"}) {
 		t.Fatalf("brief = %+v", b)
 	}
 	RegisterBriefCount(protocol.AssistantBriefPrepared, func(context.Context, domain.MemberID, time.Time) (int, error) { return 0, errors.New("no picks") })
