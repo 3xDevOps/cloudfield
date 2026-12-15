@@ -3626,6 +3626,7 @@ ALTER TABLE workspaces ADD COLUMN branch_prefix TEXT;
 	`
 ALTER TABLE runs ADD COLUMN last_used_at INTEGER;
 `,
+	connectionSchema,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
