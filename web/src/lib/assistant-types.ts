@@ -54,6 +54,8 @@ export interface AssistantConfirmation {
   private?: boolean
   /** A daily action's card: drawn in place of the param rows. */
   daily?: DailyCard
+  /** The server's digest of `daily`, echoed when approving so the server approves only the card drawn. */
+  daily_digest?: string
 }
 
 /** One prompt of the member's queue; its id names the turn it runs. */
@@ -128,6 +130,10 @@ export interface AssistantActionRecord {
   created_at: string
   decided_at?: string
   finished_at?: string
+  /** A daily action's card, kept with how it ended. */
+  daily?: DailyCard
+  /** A fact of the card changed, so a new card could run. */
+  again?: boolean
 }
 
 export interface AssistantStatus {

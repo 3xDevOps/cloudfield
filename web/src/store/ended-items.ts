@@ -15,7 +15,7 @@ export interface EndedItemsSlice {
   /** Bumped on every `run.question` event: a question opened or changed state, which moves nothing on its session. */
   questionEvents: number
   noteQuestionEvent: () => void
-  /** Bumped on every `assistant.card` event: one of the viewer's Assistant cards was raised or stopped waiting. */
+  /** Bumped on every `assistant.cards` event: one of the viewer's Assistant cards was raised or stopped waiting. */
   cardEvents: number
   noteCardEvent: () => void
 }

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { DailyCardBody, DailyOpen, DailySource, DailyWarning, dailyAction } from '@/components/assistant/daily-card'
+import { DailyCardBody, DailyLeft, DailyOpen, DailySource, DailyWarning, dailyAction } from '@/components/assistant/daily-card'
 import { originLabel } from '@/components/assistant/labels'
 import { isLaunch, launchTitle, useLaunchRows } from '@/components/assistant/launch-summary'
 import { AssistantSettingsLink } from '@/components/assistant/suggestion'
@@ -14,7 +14,6 @@ import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/re
 import { RequestRows, RequestSection } from '@/components/ui/request-section'
 import { api } from '@/lib/api'
 import type { AssistantConfirmation, AssistantQueueEntry } from '@/lib/assistant-types'
-import { dailyApproval } from '@/lib/daily-card'
 import { message } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useSecondsUntil } from '@/lib/hooks'
@@ -135,8 +134,8 @@ export function queuedHeading(count: number): string {
 export function ConfirmationCard({ confirmation }: { confirmation: AssistantConfirmation }) {
   const { busy, error, run } = useAction()
   const { harness } = useAssistantAgent()
-  const confirm = async (approve: boolean) => approve && confirmation.daily
-    ? api.assistantConfirm(confirmation.id, approve, await dailyApproval(confirmation.daily))
+  const confirm = (approve: boolean) => approve && confirmation.daily_digest
+    ? api.assistantConfirm(confirmation.id, approve, confirmation.daily_digest)
     : api.assistantConfirm(confirmation.id, approve)
   const decide = (approve: boolean) => void run(approve ? 'approve' : 'decline', () => confirm(approve))
   const rule = confirmation.rule
@@ -168,6 +167,7 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
         // scrolls inside it, so its actions stay pinned below.
         <RequestFooter className={daily ? undefined : 'static'}>
           {daily && <DailyWarning daily={daily} />}
+          {daily && <DailyLeft daily={daily} />}
           <RequestActions extras={daily && <DailyOpen daily={daily} />}>
             <RequestAction label={busy === 'decline' ? 'Declining…' : daily?.keep ?? 'Decline'} className={daily && dailyAction} disabled={busy !== null} onClick={() => decide(false)} />
             <RequestAction

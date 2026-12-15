@@ -1,10 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { ActionCard } from '@/components/assistant/action-card'
 import { ConfirmationCard } from '@/components/assistant/cards'
 import { DailyEndedCard } from '@/components/assistant/daily-card'
 import { AppShell } from '@/components/shell/app-shell'
 import type * as xtermHostModule from '@/components/xterm-host'
 import type * as apiModule from '@/lib/api'
 import { api } from '@/lib/api'
+import type { AssistantAction } from '@/lib/assistant-actions'
 import type { AssistantConfirmation } from '@/lib/assistant-types'
 import type { DailyBody, DailyCard } from '@/lib/daily-card'
 import { clockTime, formatBytes } from '@/lib/format'
@@ -33,6 +35,7 @@ afterEach(() => cleanup())
 
 const created = '2026-12-15T10:41:00Z'
 const expires = '2099-12-15T10:51:00Z'
+const digest = '5f0c2e9a1b7d4c3e8f6a0b2d4e6f8a1c3e5b7d9f0a2c4e6b8d0f2a4c6e8b0d2f'
 
 const pushCard: DailyCard = {
   title: 'Push 2 commits to cloudfield/fix-login-redirect',
@@ -60,6 +63,7 @@ function card(daily: Partial<DailyCard> = {}, extra: Partial<AssistantConfirmati
     expires_at: expires,
     reason: 'The tests pass on 7c41e0d, and you asked to push when they pass.',
     daily: { ...pushCard, ...daily },
+    daily_digest: digest,
     ...extra,
   }
 }
@@ -136,18 +140,39 @@ describe('daily card', () => {
   it('approval names the digest of the card drawn', async () => {
     const confirm = vi.spyOn(api, 'assistantConfirm').mockResolvedValue(undefined as never)
     onTestFinished(() => confirm.mockRestore())
-    const shown = card()
-    render(<ConfirmationCard confirmation={shown} />)
+    render(<ConfirmationCard confirmation={card()} />)
     fireEvent.click(screen.getByRole('button', { name: 'Push 2 commits' }))
-    const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(shown.daily)))
-    const digest = Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('')
-    await waitFor(() => expect(confirm).toHaveBeenCalledWith('card_1', true, { daily_digest: digest }))
-    expect(digest).toMatch(/^[0-9a-f]{64}$/)
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith('card_1', true, digest))
     cleanup()
     confirm.mockClear()
     render(<ConfirmationCard confirmation={card()} />)
     fireEvent.click(screen.getByRole('button', { name: 'Decline' }))
     await waitFor(() => expect(confirm).toHaveBeenCalledWith('card_1', false))
+  })
+
+  it.each([
+    `card card_1 shows its whole input only in Cloudfield 0.9.0 or later: update this app and open the card again`,
+    `card card_1 is not the card this app drew: open it again and approve what it shows`,
+  ])('shows the server refusal as returned: %s', async (refusal) => {
+    const confirm = vi.spyOn(api, 'assistantConfirm').mockRejectedValue(new Error(refusal))
+    onTestFinished(() => confirm.mockRestore())
+    render(<ConfirmationCard confirmation={card()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Push 2 commits' }))
+    expect((await screen.findByRole('alert')).textContent).toBe(refusal)
+  })
+
+  it('tells a phone how much of a long diff the buttons apply', () => {
+    atViewport(390, { pointer: 'coarse' })
+    render(<ConfirmationCard confirmation={card({ body: { kind: 'diff', label: 'The whole change', text: diffOf(42) } })} />)
+    const bar = screen.getByRole('button', { name: 'Push 2 commits' }).closest('[data-slot="request-footer"]') as HTMLElement
+    expect(within(bar).getByText('42 changed lines in all. Scroll to read them before you apply.')).toBeTruthy()
+  })
+
+  it('draws a line value with its line breaks', () => {
+    const message = 'Limit next to same-origin paths\n\nThe login page is no redirect target.'
+    render(<ConfirmationCard confirmation={card({ lines: [{ label: 'Message', value: message }] })} />)
+    const value = screen.getByText((_, node) => node?.tagName === 'DD' && node.textContent === message)
+    expect(value.className).toMatch(/whitespace-pre-wrap/)
   })
 
   it('irreversible card warns beside a danger button and offers no rule', () => {
@@ -220,7 +245,7 @@ describe('a daily card that no longer waits', () => {
     const askAgain = vi.fn()
     const dismiss = vi.fn()
     const end = { state: 'stale', why: 'The branch moved after this card was made.', detail: 'fix-login-redirect committed 9d0e6aa at 10:39, after the pinned head 7c41e0d. Nothing was pushed.' } as const
-    render(<DailyEndedCard confirmation={card()} end={end} onDismiss={dismiss} onAskAgain={askAgain} />)
+    render(<DailyEndedCard card={card()} end={end} onDismiss={dismiss} onAskAgain={askAgain} />)
     expect(screen.getByText('Can no longer run.')).toBeTruthy()
     expect(screen.getByText(end.why)).toBeTruthy()
     expect(screen.getByText(asOf)).toBeTruthy()
@@ -229,7 +254,7 @@ describe('a daily card that no longer waits', () => {
     expect(askAgain).toHaveBeenCalled()
     expect(screen.queryByRole('button', { name: 'Push 2 commits' })).toBeNull()
     cleanup()
-    render(<DailyEndedCard confirmation={card()} end={end} onDismiss={dismiss} />)
+    render(<DailyEndedCard card={card()} end={end} onDismiss={dismiss} />)
     expect(screen.queryByRole('button', { name: 'Ask again' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
     expect(dismiss).toHaveBeenCalled()
@@ -237,7 +262,7 @@ describe('a daily card that no longer waits', () => {
 
   it('base branch push refused', () => {
     const end = { state: 'stale', why: 'Pushes to main, the repository’s base branch, are refused.', detail: 'Push to the session’s branch and open a pull request instead. Nothing was pushed.' } as const
-    render(<DailyEndedCard confirmation={card({ title: 'Push 1 commit to main' })} end={end} onDismiss={vi.fn()} />)
+    render(<DailyEndedCard card={card({ title: 'Push 1 commit to main' })} end={end} onDismiss={vi.fn()} />)
     expect(screen.getByText(end.why)).toBeTruthy()
     expect(screen.getByText(end.detail)).toBeTruthy()
     const bar = screen.getByRole('button', { name: 'Dismiss' }).closest('[data-slot="request-footer"]')!
@@ -248,7 +273,7 @@ describe('a daily card that no longer waits', () => {
     ['changed file stops the edit', 'The file changed after this card was made.', 'web/src/auth/redirect.ts is now blob 5c09d1f; the card was made on e41a0c7. Nothing was written.'],
     ['version change stops the answer', 'You read version 2 · the question is now at version 3.', 'billing-export added option D at 10:40. Nothing was sent.'],
   ])('%s', (_name, why, detail) => {
-    render(<DailyEndedCard confirmation={card()} end={{ state: 'stale', why, detail }} onDismiss={vi.fn()} onAskAgain={vi.fn()} />)
+    render(<DailyEndedCard card={card()} end={{ state: 'stale', why, detail }} onDismiss={vi.fn()} onAskAgain={vi.fn()} />)
     expect(screen.getByText(why)).toBeTruthy()
     expect(screen.getByText(detail)).toBeTruthy()
     expect(screen.getByText(asOf)).toBeTruthy()
@@ -257,7 +282,7 @@ describe('a daily card that no longer waits', () => {
 
   it('expired card offers Ask again', () => {
     const askAgain = vi.fn()
-    render(<DailyEndedCard confirmation={card()} end={{ state: 'expired' }} onDismiss={vi.fn()} onAskAgain={askAgain} />)
+    render(<DailyEndedCard card={card()} end={{ state: 'expired' }} onDismiss={vi.fn()} onAskAgain={askAgain} />)
     expect(screen.getByText('Expired.')).toBeTruthy()
     expect(screen.getByText('No answer in 10 minutes.')).toBeTruthy()
     expect(screen.getByText('Asking again makes a new card from the current state.')).toBeTruthy()
@@ -269,16 +294,44 @@ describe('a daily card that no longer waits', () => {
 
   it('done card says where and when it ran', () => {
     const at = '2026-12-15T10:42:00Z'
-    render(<DailyEndedCard confirmation={card()} end={{ state: 'done', where: 'your phone', at, result: 'origin/cloudfield/fix-login-redirect is at 7c41e0d.' }} onDismiss={vi.fn()} />)
+    render(<DailyEndedCard card={card()} end={{ state: 'done', where: 'your phone', at, result: 'origin/cloudfield/fix-login-redirect is at 7c41e0d.' }} onDismiss={vi.fn()} />)
     expect(screen.getByText(`Done on your phone · ${clockTime(at)}`)).toBeTruthy()
     expect(screen.getByText('origin/cloudfield/fix-login-redirect is at 7c41e0d.')).toBeTruthy()
     expect(screen.queryByText(asOf)).toBeNull()
   })
 })
 
+describe('a daily card in the transcript', () => {
+  const failed: AssistantAction = {
+    id: 'a1', tool: 'aether_checkout_change', read: false, at: created, state: 'failed', input: { action: 'push', run_id: 'run_push' }, result: {},
+    daily: {
+      id: 'rec1', method: 'daily.checkout.change', summary: pushCard.title, target: { run_id: 'run_push' }, outcome: 'failed', created_at: created,
+      error: 'Nothing was run: Head pinned changed after the card was made. It was 7c41e0d; it is now 9d0e6aa.', daily: pushCard, again: true,
+    },
+  }
+
+  it('draws the record of a card whose fact changed, with Ask again into the composer and Dismiss to its line', () => {
+    useStore.setState({ assistantDraft: '' })
+    render(<ActionCard action={failed} />)
+    expect(screen.getByText('Can no longer run.')).toBeTruthy()
+    expect(screen.getByText(failed.daily!.error!)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Ask again' }))
+    expect(useStore.getState().assistantDraft).toBe(`Ask again: ${pushCard.title}`)
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByText('Can no longer run.')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Details' })).toBeTruthy()
+  })
+
+  it('offers no Ask again when no fact changed', () => {
+    render(<ActionCard action={{ ...failed, id: 'a2', daily: { ...failed.daily!, again: false, error: 'run.release: the sandbox is busy' } }} />)
+    expect(screen.getByText('run.release: the sandbox is busy')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Ask again' })).toBeNull()
+  })
+})
+
 describe('a waiting card in Needs you', () => {
   const item: AttentionItem = {
-    kind: 'assistant_card', run_id: 'run_push', workspace_id: workspace.id, harness: 'claude',
+    kind: 'assistant_card', run_id: '', workspace_id: '', harness: '',
     title: 'Push 2 commits to cloudfield/fix-login-redirect', reason: 'fix-login-redirect · atlas', since: created,
     card: { id: 'card_1', expires_at: expires },
   }
@@ -310,7 +363,7 @@ describe('a waiting card in Needs you', () => {
     const cards = within(await screen.findByRole('list', { name: 'Needs you' }))
     expect(screen.getByRole('button', { name: 'Needs you, 1' })).toBeTruthy()
     list.mockResolvedValue({ items: [item, later] })
-    await act(async () => void (await applyEvent(useStore, { id: 'e1', seq: 0, time: '', workspace_id: workspace.id, run_id: '', actor_id: '', type: 'assistant.card', payload: null })))
+    await act(async () => void (await applyEvent(useStore, { id: 'e1', seq: 0, time: '', workspace_id: workspace.id, run_id: '', actor_id: '', type: 'assistant.cards', payload: null })))
     expect(await cards.findByRole('group', { name: 'Push 2 commits to cloudfield/fix-login-redirect' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Needs you, 2' })).toBeTruthy()
   })

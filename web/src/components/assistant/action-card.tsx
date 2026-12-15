@@ -1,5 +1,6 @@
 import { useContext, useEffect, useMemo, useState } from 'react'
 import { paramRows } from '@/components/assistant/cards'
+import { askAgainDraft, dailyEnd, DailyEndedCard } from '@/components/assistant/daily-card'
 import { PreferenceDetail, PreferenceUndo, UsedPreferences } from '@/components/assistant/preference-notice'
 import { hearBack } from '@/components/assistant/launch-summary'
 import { AssistantSheet } from '@/components/assistant/suggestion'
@@ -139,9 +140,22 @@ export function ActionCard({ action }: { action: AssistantAction }) {
   const background = useBackground(action)
   const details = useStore((s) => s.expandedRows[assistantSessionID]?.[action.id] ?? false)
   const setRow = useStore((s) => s.setSessionRow)
+  const dismissed = useStore((s) => s.expandedRows[assistantSessionID]?.[`${action.id}:daily`] ?? false)
   const summary = actionSummary(action, names)
   const tone = background ? 'working' : actionTone[action.state]
   const state = stateLine(action, background)
+  const ended = action.daily && !dismissed ? dailyEnd(action.daily) : undefined
+  if (action.daily && ended) {
+    const card = action.daily
+    return (
+      <DailyEndedCard
+        card={card}
+        end={ended}
+        onDismiss={() => setRow(assistantSessionID, `${action.id}:daily`, true)}
+        onAskAgain={ended.state === 'expired' || card.again ? () => askAgainDraft(card.daily.title) : undefined}
+      />
+    )
+  }
   if (action.state === 'approval') {
     return (
       <div data-slot="action-card" data-state={action.state} role="group" aria-label={`${summary}. ${state}`} className="flex min-w-0 items-start gap-2 px-3 text-ui-sm">

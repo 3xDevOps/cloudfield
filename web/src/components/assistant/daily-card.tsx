@@ -9,7 +9,7 @@ import { IconTile } from '@/components/ui/icon-tile'
 import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/request-choice'
 import { RequestSection } from '@/components/ui/request-section'
-import type { AssistantConfirmation } from '@/lib/assistant-types'
+import type { AssistantActionRecord } from '@/lib/assistant-types'
 import { bodyBytes, type DailyBody, type DailyCard, type DailyEnd, lineCount } from '@/lib/daily-card'
 import { clockTime, formatBytes } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -138,6 +138,14 @@ export function DailyWarning({ daily }: { daily: DailyCard }) {
   ))
 }
 
+/** On a phone, how much of a long diff the bar's buttons apply. */
+export function DailyLeft({ daily }: { daily: DailyCard }) {
+  const text = daily.body?.kind === 'diff' ? daily.body.text ?? '' : ''
+  if (lineCount(text) <= shownLines) return null
+  const [added, deleted] = diffCounts(text)
+  return <p className="text-ui-xs text-muted md:hidden">{`${added + deleted} changed lines in all. Scroll to read them before you apply.`}</p>
+}
+
 /** Open session, beside the buttons of a card that acts on a session. */
 export function DailyOpen({ daily }: { daily: DailyCard }) {
   const open = useOpenTarget()
@@ -153,20 +161,36 @@ export function DailyOpen({ daily }: { daily: DailyCard }) {
 /** Buttons a person reaches with a thumb on a phone. */
 export const dailyAction = 'max-md:min-h-11'
 
+/** How a daily card's record ended, for the states its card draws; undefined for one declined or withdrawn. */
+export function dailyEnd(saved: AssistantActionRecord): DailyEnd | undefined {
+  if (saved.outcome === 'succeeded') return { state: 'done', at: saved.finished_at ?? saved.decided_at ?? saved.created_at }
+  if (saved.outcome === 'failed') return { state: 'stale', why: saved.error ?? '' }
+  if (saved.outcome === 'expired') return { state: 'expired' }
+  return undefined
+}
+
+/** Puts "Ask again" with the card's title in the Assistant's composer, which makes a new card from the current state. */
+export function askAgainDraft(title: string): void {
+  const ask = `Ask again: ${title}`
+  const typed = useStore.getState().assistantDraft.trimEnd()
+  useStore.getState().setAssistantDraft(typed ? `${typed}\n\n${ask}` : ask)
+  document.querySelector<HTMLTextAreaElement>('#assistant textarea')?.focus()
+}
+
 const endMeta = (end: DailyEnd) => (end.state === 'done' ? clockTime(end.at) : end.state === 'stale' ? 'can no longer run' : 'expired')
 
 /**
  * A daily card that no longer waits: done, where and when; or it can no longer run or expired, with its
  * input and facts as of when the card was made. Ask again shows only with `onAskAgain`.
  */
-export function DailyEndedCard({ confirmation, end, onDismiss, onAskAgain }: {
-  confirmation: AssistantConfirmation & { daily: DailyCard }
+export function DailyEndedCard({ card, end, onDismiss, onAskAgain }: {
+  card: { method: string; daily: DailyCard; created_at: string; reason?: string }
   end: DailyEnd
   onDismiss: () => void
   onAskAgain?: () => void
 }) {
   const harness = useStore((s) => s.assistantStatus?.agent ?? '')
-  const { daily } = confirmation
+  const { daily } = card
   const past = end.state !== 'done'
   return (
     <RequestCard
@@ -174,13 +198,13 @@ export function DailyEndedCard({ confirmation, end, onDismiss, onAskAgain }: {
       tone={past ? 'ended' : 'done'}
       avatar={<IconTile aria-hidden><AgentGlyph agent={harness} className="size-4" /></IconTile>}
       title={daily.title}
-      source={<DailySource method={confirmation.method} daily={daily} />}
+      source={<DailySource method={card.method} daily={daily} />}
       meta={endMeta(end)}
       footer={(
         <RequestFooter className="static">
           {end.state === 'done' ? (
             <div className="text-ui-sm">
-              <p className="font-medium text-state-done">{`Done on ${end.where} · ${clockTime(end.at)}`}</p>
+              <p className="font-medium text-state-done">{`${end.where ? `Done on ${end.where}` : 'Done'} · ${clockTime(end.at)}`}</p>
               {end.result && <p className="break-words text-muted">{end.result}</p>}
             </div>
           ) : (
@@ -209,11 +233,11 @@ export function DailyEndedCard({ confirmation, end, onDismiss, onAskAgain }: {
     >
       {past && (
         <RequestSection>
-          <p className="text-ui-sm text-muted">{`As of ${clockTime(confirmation.created_at)}, out of date.${end.state === 'expired' ? ' Nothing ran.' : ''}`}</p>
+          <p className="text-ui-sm text-muted">{`As of ${clockTime(card.created_at)}, out of date.${end.state === 'expired' ? ' Nothing ran.' : ''}`}</p>
         </RequestSection>
       )}
       <div className={cn('flex min-w-0 flex-col', past && 'opacity-70')}>
-        <DailyCardBody daily={daily} reason={confirmation.reason} />
+        <DailyCardBody daily={daily} reason={card.reason} />
       </div>
     </RequestCard>
   )

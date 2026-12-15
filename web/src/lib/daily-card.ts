@@ -45,15 +45,9 @@ export interface DailyCard {
 
 /** How a card that no longer waits ended. */
 export type DailyEnd =
-  | { state: 'done'; where: string; at: string; result?: string }
+  | { state: 'done'; where?: string; at: string; result?: string }
   | { state: 'stale'; why: string; detail?: string }
   | { state: 'expired' }
-
-/** What approving a daily card adds to `assistant.confirm`: the SHA-256 of the payload drawn, so the server approves only the card the person saw. */
-export async function dailyApproval(daily: DailyCard): Promise<Record<string, string>> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(daily)))
-  return { daily_digest: Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('') }
-}
 
 export function bodyBytes(text: string): number {
   return new TextEncoder().encode(text).length

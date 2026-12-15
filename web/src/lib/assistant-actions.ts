@@ -1,5 +1,6 @@
 import type { Tone } from '@/components/ui/status-dot'
 import type { AssistantActionRecord, AssistantConfirmation } from '@/lib/assistant-types'
+import type { DailyCard } from '@/lib/daily-card'
 import { phrases, readTools, toolMethods, toolRows } from '@/lib/assistant-tools'
 import { record, text, type Phrase } from '@/lib/assistant-tools/row'
 import { routeFromQuery } from '@/lib/url-state'
@@ -33,6 +34,8 @@ export interface AssistantAction {
   target?: ActionTarget
   /** The log holds a cut-down item; `assistant.item` reads the whole one. */
   seq?: number
+  /** The record of a daily action's card, which keeps the card with how it ended. */
+  daily?: AssistantActionRecord & { daily: DailyCard }
 }
 
 export type ActionGroup =
@@ -520,6 +523,7 @@ export function assistantView(rows: SessionRow[], confirmations: AssistantConfir
       action.error ??= text(watched.error)
     }
     action.target = target(action.tool, action.input, record(action.result), saved)
+    if (saved?.daily) action.daily = { ...saved, daily: saved.daily }
   }
   // The live line would name the running call by its raw tool title; its card already says what it does, and the approval card asks for a call waiting on it.
   const running = new Map(drafts.filter((d) => d.entry.status === 'running').map((d) => [d.entry.label, d.action]))

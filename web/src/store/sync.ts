@@ -840,7 +840,7 @@ export async function applyEvent(
       // Needs you reads questions on the server; the event carries no text.
       store.getState().noteQuestionEvent()
       break
-    case 'assistant.card':
+    case 'assistant.cards':
       // Needs you reads the viewer's Assistant cards on the server too.
       store.getState().noteCardEvent()
       break
