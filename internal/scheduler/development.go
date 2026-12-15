@@ -290,7 +290,7 @@ func (s *Scheduler) developmentAuthorization(ctx context.Context, id domain.RunI
 		if p.RunID != id || p.MemberID != "" {
 			return control.ErrInvalid
 		}
-	case control.PrincipalMember:
+	case control.PrincipalMember, control.PrincipalAssistant:
 		if p.MemberID == "" || p.RunID != "" {
 			return control.ErrInvalid
 		}
