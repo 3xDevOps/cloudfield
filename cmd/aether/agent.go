@@ -69,15 +69,34 @@ func runAgent(args []string) error {
 	case "models":
 		return agentModels(args[1:])
 	case "login":
-		return agentLogin(args[1:])
+		return serverWords(agentLogin(args[1:]))
 	case "logins":
-		return agentLogins(args[1:])
+		return serverWords(agentLogins(args[1:]))
 	case "remove":
 		return agentRemove(args[1:])
 	default:
 		return fmt.Errorf("unknown agent command %q", args[0])
 	}
 }
+
+// serverWords prints a server's refusal in err as its message alone, without
+// the "rpc error <code>: " in front; err stays in the chain for the exit
+// status.
+func serverWords(err error) error {
+	var refusal *protocol.Error
+	if !errors.As(err, &refusal) {
+		return err
+	}
+	return &reworded{err: err, text: strings.Replace(err.Error(), refusal.Error(), refusal.Message, 1)}
+}
+
+type reworded struct {
+	err  error
+	text string
+}
+
+func (e *reworded) Error() string { return e.text }
+func (e *reworded) Unwrap() error { return e.err }
 
 func agentRemove(args []string) error {
 	if len(args) != 1 || args[0] == "" {

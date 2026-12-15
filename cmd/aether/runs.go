@@ -308,7 +308,7 @@ func printRunView(w io.Writer, v runView, controller string) error {
 		case v.AsleepSaved:
 			held = "it is saved to disk with every process"
 		}
-		_, _ = fmt.Fprintf(tw, "asleep\tsince %s; %s until %s\n", *v.AsleepSince, held, named("a message, a typed terminal, cloudfield ssh or cloudfield resume wakes it"))
+		_, _ = fmt.Fprintf(tw, "asleep\tsince %s; %s until %s\n", *v.AsleepSince, held, named("a message, opening its terminal (the dashboard's Terminal view, or cloudfield attach without --read-only), cloudfield ssh or cloudfield resume wakes it"))
 	case s != nil:
 		line := s.State
 		if s.Step != "" {
