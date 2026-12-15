@@ -989,6 +989,9 @@ type supervised struct {
 	startStop  context.CancelCauseFunc
 	startClaim func()
 	startErr   string
+	// heldReason is the carry reason of startErr when it holds the start
+	// for the run's owner.
+	heldReason reason.Reason
 	releasedAt time.Time
 	// personPaused is a person's pause. It outlives the sandbox, and only
 	// Resume ends it.

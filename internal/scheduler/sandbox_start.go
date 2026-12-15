@@ -220,6 +220,10 @@ func (s *Scheduler) sandboxGoneLocked(entry *supervised, why error) {
 	entry.disk = diskMeasure{}
 	if why != nil {
 		entry.startErr = publicRunStatusReason(why.Error())
+		entry.heldReason = ""
+		if held, ok := errors.AsType[*carry.HeldError](why); ok {
+			entry.heldReason = held.Reason
+		}
 	}
 	if entry.releasedAt.IsZero() {
 		entry.releasedAt = time.Now().UTC()

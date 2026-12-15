@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // legalTransition encodes the run lifecycle table. Any state that holds a
@@ -303,7 +304,13 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 	case causeParent:
 		write = s.cfg.Store.FinishRunForParent
 	case causeHeld:
-		write = s.cfg.Store.HoldRunForOwner
+		held := ""
+		if e != nil {
+			held = string(e.heldReason)
+		}
+		write = func(c context.Context, id domain.RunID, st domain.RunStatus, why string, act domain.RunActivity, began, ended *time.Time) (store.RunStatusStamp, error) {
+			return s.cfg.Store.HoldRunForOwner(c, id, st, why, act, began, ended, held)
+		}
 	}
 	stamp, err := write(ctx, run, to, public, activity, startedAt, finishedAt)
 	if err != nil {

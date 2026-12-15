@@ -1104,6 +1104,10 @@ type Run struct {
 	// HeldForOwnerAt is when a start of the run was first held for its
 	// owner; nil while none was.
 	HeldForOwnerAt *time.Time
+	// HeldReason is the carry reason code of the last start of the run held
+	// for its owner; empty while none was, or for a row held before it was
+	// recorded.
+	HeldReason string
 	// LastUsedAt is when a person last used the run, as the server last
 	// stored it; nil until its first write. An open run unused for long
 	// enough gives up its sandbox.

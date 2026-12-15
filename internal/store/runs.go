@@ -195,7 +195,7 @@ func scanRun(row interface{ Scan(...any) error }) (*domain.Run, error) {
 		&r.BaseSource, &baseCheckedAt, &archivedAt, &r.OutcomeUnseen, &r.FinishUnopened, &statusChangedAt,
 		&r.Review, &reviewChangedAt, &r.ACP,
 		&r.RequestedAccountMemberID, &r.Fallback.Disabled, &fallbackOrder, &r.Model, &r.RefusedModel, &r.ModelError, &r.Effort, &r.Permission, &r.PromptPolicy, &r.Via,
-		&r.Children, &r.ChildrenSetBy, &r.Limits.CPUs, &r.Limits.MemoryBytes, &r.Limits.Pids, &r.LinearIssueURL, &r.AccountLogin, &r.AccountLoginPerUse, &r.Spare, &r.Machine, &r.VMGeneration, &r.AdoptionNeeded, &sandboxReleasedAt, &lastUsedAt, &heldForOwnerAt, &r.UnansweredQuestions,
+		&r.Children, &r.ChildrenSetBy, &r.Limits.CPUs, &r.Limits.MemoryBytes, &r.Limits.Pids, &r.LinearIssueURL, &r.AccountLogin, &r.AccountLoginPerUse, &r.Spare, &r.Machine, &r.VMGeneration, &r.AdoptionNeeded, &sandboxReleasedAt, &lastUsedAt, &heldForOwnerAt, &r.HeldReason, &r.UnansweredQuestions,
 		&r.UnackedMessages, &oldestUnacked,
 		&r.ParentRunID, &r.RootRunID, &r.ChildPurpose, &r.Detached); err != nil {
 		return nil, err
@@ -228,7 +228,7 @@ const runCols = `runs.id, runs.workspace_id, runs.member_id, runs.account_member
 	runs.base_checked_at, runs.archived_at, runs.outcome_unseen, runs.finish_unopened, runs.status_changed_at,
 	runs.review, runs.review_changed_at, runs.acp, COALESCE(runs.requested_account_member_id, ''), runs.fallback_disabled, runs.fallback_order, runs.model, runs.refused_model, runs.model_error, runs.effort, runs.permission, runs.prompt_policy, runs.via,
 	runs.children, runs.children_set_by,
-	runs.cpu_limit, runs.memory_limit_bytes, runs.pids_limit, runs.linear_issue_url, runs.account_login, runs.account_login_per_use, runs.spare, runs.machine, runs.vm_generation, runs.adoption_needed, runs.sandbox_released_at, runs.last_used_at, runs.held_for_owner_at`
+	runs.cpu_limit, runs.memory_limit_bytes, runs.pids_limit, runs.linear_issue_url, runs.account_login, runs.account_login_per_use, runs.spare, runs.machine, runs.vm_generation, runs.adoption_needed, runs.sandbox_released_at, runs.last_used_at, runs.held_for_owner_at, runs.held_reason`
 
 // runSnapshotQuery returns one grouped query for a snapshot of the runs in
 // table, visible_runs or runs. Questions with a denied/cancelled state are
@@ -748,28 +748,28 @@ func (d *DB) SetRunCheckout(ctx context.Context, id domain.RunID, worktree, bran
 }
 
 func (d *DB) UpdateRunStatus(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time) (RunStatusStamp, error) {
-	return d.updateRunStatus(ctx, id, status, reason, activity, startedAt, finishedAt, false, false, false, "")
+	return d.updateRunStatus(ctx, id, status, reason, activity, startedAt, finishedAt, false, false, false, "", "")
 }
 
 // FinishRunReported records an agent's success/failure outcome, either
 // parking an interactive run or finishing a background run, and marks it
 // unseen and unopened.
 func (d *DB) FinishRunReported(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time) (RunStatusStamp, error) {
-	return d.updateRunStatus(ctx, id, status, reason, activity, startedAt, finishedAt, true, false, false, "")
+	return d.updateRunStatus(ctx, id, status, reason, activity, startedAt, finishedAt, true, false, false, "", "")
 }
 
 // FinishRunByMember records a close or kill a member asked for. The member
 // has dealt with the run, so it ends opened whatever it was before.
 func (d *DB) FinishRunByMember(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time) (RunStatusStamp, error) {
-	return d.updateRunStatus(ctx, id, status, reason, activity, startedAt, finishedAt, false, true, false, "")
+	return d.updateRunStatus(ctx, id, status, reason, activity, startedAt, finishedAt, false, true, false, "", "")
 }
 
-func (d *DB) HoldRunForOwner(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time) (RunStatusStamp, error) {
-	return d.updateRunStatus(ctx, id, status, reason, activity, startedAt, finishedAt, false, false, true, "")
+func (d *DB) HoldRunForOwner(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time, heldReason string) (RunStatusStamp, error) {
+	return d.updateRunStatus(ctx, id, status, reason, activity, startedAt, finishedAt, false, false, true, heldReason, "")
 }
 
 func (d *DB) FinishRunForParent(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time) (RunStatusStamp, error) {
-	stamp, err := d.updateRunStatus(ctx, id, status, reason, activity, startedAt, finishedAt, false, true, false, attachedRun)
+	stamp, err := d.updateRunStatus(ctx, id, status, reason, activity, startedAt, finishedAt, false, true, false, "", attachedRun)
 	if errors.Is(err, ErrNotFound) {
 		err = fmt.Errorf("store: finish session %s: %w", id, ErrConflict)
 	}
@@ -786,7 +786,7 @@ const attachedRun = ` AND NOT EXISTS (SELECT 1 FROM run_children WHERE run_id = 
 // it. status_changed_at moves to now on the changes that do not keep the
 // flags. Every write increases status_seq, since each is published. SET
 // expressions see the row before the update.
-func (d *DB) updateRunStatus(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time, reported, byMember, held bool, attached string) (RunStatusStamp, error) {
+func (d *DB) updateRunStatus(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time, reported, byMember, held bool, heldReason, attached string) (RunStatusStamp, error) {
 	if !status.Valid() {
 		return RunStatusStamp{}, fmt.Errorf("store: update session status: invalid status %q", status)
 	}
@@ -836,13 +836,14 @@ func (d *DB) updateRunStatus(ctx context.Context, id domain.RunID, status domain
 		     review_changed_at = CASE WHEN `+review+` = review THEN review_changed_at ELSE ? END,
 		     review = `+review+`,
 		     branch_source = CASE WHEN ? AND branch_source = '' AND spare = 0 THEN 'fallback' ELSE branch_source END,
-		     held_for_owner_at = CASE WHEN ? THEN COALESCE(held_for_owner_at, ?) ELSE held_for_owner_at END
+		     held_for_owner_at = CASE WHEN ? THEN COALESCE(held_for_owner_at, ?) ELSE held_for_owner_at END,
+		     held_reason = CASE WHEN ? THEN ? ELSE held_reason END
 		 WHERE id = ?`+attached+` RETURNING status_seq, outcome_unseen, finish_unopened, review, review_changed_at`,
 		status, reason, activity, started, finished, reported, status, reason,
 		reported, byMember, status, reason, status.Terminal(),
 		status, reason, changed,
 		success, reason, status, reason, success, changed,
-		success, reason, status, reason, success, status.Terminal(), held, changed, id).Scan(&stamp.StatusSeq, &stamp.OutcomeUnseen, &stamp.FinishUnopened, &stamp.Review, &reviewChangedAt)
+		success, reason, status, reason, success, status.Terminal(), held, changed, held, heldReason, id).Scan(&stamp.StatusSeq, &stamp.OutcomeUnseen, &stamp.FinishUnopened, &stamp.Review, &reviewChangedAt)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return RunStatusStamp{}, ErrNotFound

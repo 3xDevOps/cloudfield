@@ -31,13 +31,10 @@ func (s *Service) RequestStart(ctx context.Context, run domain.Run, why reason.R
 	return s.Raise(ctx, Request{RunID: run.ID, WorkspaceID: run.WorkspaceID, Kind: RequestStart, Result: string(why)})
 }
 
-// RequestHeldStart raises the start request of run, held for its owner,
-// when none was raised for its held start: since its status last changed.
+// RequestHeldStart raises the start request of run, held for its owner
+// because of run.HeldReason, when none was raised for its held start:
+// since its status last changed.
 func (s *Service) RequestHeldStart(ctx context.Context, run domain.Run) error {
-	why, ok := HeldReason(run.Reason)
-	if !ok {
-		return fmt.Errorf("carry: session %s holds no carried refusal", run.ID)
-	}
 	var since time.Time
 	if run.StatusChangedAt != nil {
 		since = *run.StatusChangedAt
@@ -49,7 +46,7 @@ func (s *Service) RequestHeldStart(ctx context.Context, run domain.Run) error {
 	case !errors.Is(err, store.ErrNotFound):
 		return fmt.Errorf("carry: read the start requests of %s: %w", run.ID, err)
 	}
-	_, err = s.RequestStart(ctx, run, why)
+	_, err = s.RequestStart(ctx, run, reason.Reason(run.HeldReason))
 	return err
 }
 

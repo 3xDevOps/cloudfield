@@ -349,27 +349,6 @@ func (e *HeldError) FileLine() string {
 	return "\nFile: ~/" + e.File
 }
 
-// heldReasons are the reasons Confine holds a start for.
-var heldReasons = []reason.Reason{
-	reason.Machine, reason.NoProxy, reason.LFS, reason.DefaultBranch, reason.AccountDirLogin,
-	reason.HomeLinks, reason.HomeToken, reason.CheckoutCredential,
-	reason.CIWrite, reason.CIUnparsed, reason.CIUnknown,
-}
-
-// HeldReason is the Reason of the HeldError a run's reason holds, as its
-// start error or after domain.SandboxNotStartedReasonPrefix.
-func HeldReason(text string) (reason.Reason, bool) {
-	text = strings.TrimPrefix(text, domain.SandboxNotStartedReasonPrefix)
-	for _, why := range heldReasons {
-		for _, parent := range []bool{false, true} {
-			if strings.HasPrefix(text, (&HeldError{Reason: why, Parent: parent}).Error()) {
-				return why, true
-			}
-		}
-	}
-	return "", false
-}
-
 // Sandbox returns the confinement of run's newest sandbox; ok is false for
 // an unconfined one. The forge set is read from the workspaces as they are
 // now.

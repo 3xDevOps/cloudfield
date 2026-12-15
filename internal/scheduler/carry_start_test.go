@@ -533,44 +533,58 @@ func (unasked) RequestStart(context.Context, domain.Run, reason.Reason) (string,
 }
 
 // TestRestartAsksTheOwnerOfAnUnaskedHeldStart holds that a restart asks
-// the owner of a session held for them with no request to start it, and
-// that the request is pushed.
+// the owner of a session held for them with no request to start it, for
+// the reason its row records, and that the request is pushed. A row that
+// records no reason is asked with none.
 func TestRestartAsksTheOwnerOfAnUnaskedHeldStart(t *testing.T) {
 	t.Parallel()
-	h := launchHeldChild(t, func(_ *testEnv, svc *carry.Service) CarryStarts { return unasked{svc} })
-	e, ctx := h.e, t.Context()
-	if waiting, err := h.svc.Waiting(ctx, h.child); err != nil || len(waiting) != 0 {
-		t.Fatalf("waiting requests before the restart %+v, %v; want none", waiting, err)
-	}
-	if row, err := e.db.GetRun(ctx, h.child); err != nil || row.HeldForOwnerAt == nil {
-		t.Fatalf("the session before the restart: %+v, %v; want it held for its owner", row, err)
-	}
+	for name, recorded := range map[string]bool{"reason recorded": true, "no reason recorded": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := launchHeldChild(t, func(_ *testEnv, svc *carry.Service) CarryStarts { return unasked{svc} })
+			e, ctx := h.e, t.Context()
+			if waiting, err := h.svc.Waiting(ctx, h.child); err != nil || len(waiting) != 0 {
+				t.Fatalf("waiting requests before the restart %+v, %v; want none", waiting, err)
+			}
+			row, err := e.db.GetRun(ctx, h.child)
+			if err != nil || row.HeldForOwnerAt == nil || row.HeldReason != string(reason.CIWrite) {
+				t.Fatalf("the session before the restart: %+v, %v; want it held for its owner for %s", row, err, reason.CIWrite)
+			}
+			want := reason.CIWrite
+			if !recorded {
+				want = ""
+				if _, err = e.db.HoldRunForOwner(ctx, h.child, row.Status, row.Reason, row.Activity, nil, nil, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
 
-	if err := e.sched.Close(); err != nil {
-		t.Fatal(err)
+			if err = e.sched.Close(); err != nil {
+				t.Fatal(err)
+			}
+			next := e.newScheduler(t, e.rt, newFakePTY())
+			svc := carry.NewService(e.db, marksOf{}, nil)
+			svc.SetSessions(next.CarrySessions())
+			next.SetCarryStarts(svc)
+			sink := startPushOn(t, e, next)
+			if err = next.recoverRuns(ctx); err != nil {
+				t.Fatal(err)
+			}
+			waiting, err := svc.Waiting(ctx, h.child)
+			if err != nil || len(waiting) != 1 || waiting[0].Kind != carry.RequestStart || waiting[0].Result != string(want) {
+				t.Fatalf("waiting requests after the restart %+v, %v; want one to start the session for %q", waiting, err, want)
+			}
+			var title string
+			for in := range next.InputOpened(h.child) {
+				if in.ID == waiting[0].ID {
+					title = in.Title
+				}
+			}
+			if title == "" {
+				t.Fatalf("the session shows %v, want the request %s", next.InputOpened(h.child), waiting[0].ID)
+			}
+			sink.expect(t, "need: "+title)
+		})
 	}
-	next := e.newScheduler(t, e.rt, newFakePTY())
-	svc := carry.NewService(e.db, marksOf{}, nil)
-	svc.SetSessions(next.CarrySessions())
-	next.SetCarryStarts(svc)
-	sink := startPushOn(t, e, next)
-	if err := next.recoverRuns(ctx); err != nil {
-		t.Fatal(err)
-	}
-	waiting, err := svc.Waiting(ctx, h.child)
-	if err != nil || len(waiting) != 1 || waiting[0].Kind != carry.RequestStart || waiting[0].Result != string(reason.CIWrite) {
-		t.Fatalf("waiting requests after the restart %+v, %v; want one to start the session", waiting, err)
-	}
-	var title string
-	for in := range next.InputOpened(h.child) {
-		if in.ID == waiting[0].ID {
-			title = in.Title
-		}
-	}
-	if title == "" {
-		t.Fatalf("the session shows %v, want the request %s", next.InputOpened(h.child), waiting[0].ID)
-	}
-	sink.expect(t, "need: "+title)
 }
 
 // TestMoveRefusedAfterRemovalAsksOwner holds that an account move refused
