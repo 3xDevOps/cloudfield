@@ -73,7 +73,7 @@ func filesCat(target, path string) error {
 			return err
 		}
 		var result protocol.FilesDownloadResult
-		if err := c.Call(protocol.MethodFilesDownload, params, &result); err != nil {
+		if err = c.Call(protocol.MethodFilesDownload, params, &result); err != nil {
 			return err
 		}
 		_, err = os.Stdout.Write(result.Content)
