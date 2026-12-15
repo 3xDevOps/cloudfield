@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/contextlevel"
+	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/shadow"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -24,8 +26,9 @@ type fakeReach struct {
 	badCites  map[string]bool
 	outside   map[domain.WorkspaceID]bool
 	err       error
-	// checked runs after the item check, as a close landing then would.
-	checked func()
+	// checked runs after the item check, as a close landing then would;
+	// reached runs on each evidence check.
+	checked, reached func()
 }
 
 func (f *fakeReach) ItemIsMembers(_ context.Context, it shadow.Item) (bool, error) {
@@ -36,6 +39,9 @@ func (f *fakeReach) ItemIsMembers(_ context.Context, it shadow.Item) (bool, erro
 }
 
 func (f *fakeReach) Reaches(_ context.Context, _ domain.MemberID, ref shadow.Ref) (bool, error) {
+	if f.reached != nil {
+		f.reached()
+	}
 	return !f.unreached[ref.Kind+":"+ref.ID], f.err
 }
 
@@ -70,6 +76,7 @@ type env struct {
 	other  domain.MemberID
 	ws     domain.WorkspaceID
 	run    *domain.Run
+	leases *control.Service
 	reach  *fakeReach
 	rec    *shadow.Recorder
 	qs     map[string]string
@@ -106,8 +113,9 @@ func newEnv(t *testing.T) *env {
 		}
 	}
 	reach := &fakeReach{notMine: map[string]bool{}, unreached: map[string]bool{}, badCites: map[string]bool{}, outside: map[domain.WorkspaceID]bool{}}
-	return &env{t: t, db: db, path: path, member: alice.ID, other: bob.ID, ws: ws.ID, run: rn, reach: reach,
-		rec: &shadow.Recorder{Store: db, Reach: reach}, qs: map[string]string{}}
+	leases := control.New(control.Config{})
+	return &env{t: t, db: db, path: path, member: alice.ID, other: bob.ID, ws: ws.ID, run: rn, leases: leases, reach: reach,
+		rec: &shadow.Recorder{Store: db, Reach: reach, Admit: shadow.LeaseAdmit(leases)}, qs: map[string]string{}}
 }
 
 // q is the item key of the member's open question named name, asked on
@@ -260,7 +268,16 @@ func TestEvidenceTheMemberCannotReachIsDropped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.Params = sent
+	refs, err := json.Marshal(c.Evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cites, err := json.Marshal(c.Cites)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Params = json.RawMessage(strings.TrimSuffix(string(sent), "}") + `,"Evidence":` + string(refs) + `,"CITES":` + string(cites) +
+		`,"eViDeNcE":` + string(refs) + `}`)
 	if _, err := e.rec.Record(context.Background(), c); err != nil {
 		t.Fatal(err)
 	}
@@ -277,8 +294,18 @@ func TestEvidenceTheMemberCannotReachIsDropped(t *testing.T) {
 		t.Fatalf("cites = %+v dropped %d; want only the member's own", row.Cites, row.CitesDropped)
 	}
 	if strings.Contains(string(row.Params), "run-secret") || strings.Contains(string(row.Params), "rule-bob") ||
-		!strings.Contains(string(row.Params), "pref-1") || !strings.Contains(string(row.Params), `"option":"a"`) {
+		!strings.Contains(string(row.Params), `"option":"a"`) {
 		t.Fatalf("stored arguments = %s; want the checked evidence and cites only, the rest kept", row.Params)
+	}
+	var stored struct {
+		Evidence []shadow.Ref
+		Cites    []shadow.Cite
+	}
+	if err := json.Unmarshal(row.Params, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(stored.Evidence, row.Evidence) || !slices.Equal(stored.Cites, row.Cites) || len(stored.Evidence) != shadow.MaxEvidence {
+		t.Fatalf("stored arguments decode to evidence %v cites %v; want the checked %v and %v", stored.Evidence, stored.Cites, row.Evidence, row.Cites)
 	}
 }
 
@@ -832,14 +859,47 @@ func TestRecordNeedsTheItemToStayTheMembers(t *testing.T) {
 		}
 		e.noRecord(t, "questions off")
 	})
-	t.Run("another session's request", func(t *testing.T) {
+	t.Run("ended", func(t *testing.T) {
 		t.Parallel()
 		e := newEnv(t)
-		c := e.answer(shadow.PermissionItem("run-elsewhere", "req-1"), "allow_once")
-		if _, err := e.rec.Record(ctx, c); !errors.Is(err, shadow.ErrNotYours) {
-			t.Fatalf("a pick on a request of a session that is not the member's = %v; want not yours", err)
+		key := e.q("ask-1")
+		e.reach.checked = func() {
+			now := time.Now().UTC()
+			if _, err := e.db.UpdateRunStatus(ctx, e.run.ID, domain.RunCompleted, "", "", nil, &now); err != nil {
+				t.Error(err)
+			}
 		}
-		e.noRecord(t, "request")
+		if _, err := e.rec.Record(ctx, e.answer(key, "a")); !errors.Is(err, shadow.ErrNotYours) {
+			t.Fatalf("a pick on a question of a session that ended meanwhile = %v; want not yours", err)
+		}
+		e.noRecord(t, "ended")
+	})
+	t.Run("ended session's request", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t)
+		e.reach.checked = func() {
+			now := time.Now().UTC()
+			if _, err := e.db.UpdateRunStatus(ctx, e.run.ID, domain.RunCompleted, "", "", nil, &now); err != nil {
+				t.Error(err)
+			}
+		}
+		if _, err := e.rec.Record(ctx, e.answer(shadow.PermissionItem(e.run.ID, "req-1"), "allow_once")); !errors.Is(err, shadow.ErrNotYours) {
+			t.Fatalf("a pick on a request of a session that ended meanwhile = %v; want not yours", err)
+		}
+		e.noRecord(t, "ended request")
+	})
+	t.Run("request of a session handed to another member", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t)
+		e.reach.checked = func() {
+			if err := e.db.TransferRun(ctx, e.run.ID, e.other); err != nil {
+				t.Error(err)
+			}
+		}
+		if _, err := e.rec.Record(ctx, e.answer(shadow.PermissionItem(e.run.ID, "req-1"), "allow_once")); !errors.Is(err, shadow.ErrNotYours) {
+			t.Fatalf("a pick on a request of a session handed to bob meanwhile = %v; want not yours", err)
+		}
+		e.noRecord(t, "handed request")
 	})
 	t.Run("another member's card", func(t *testing.T) {
 		t.Parallel()
@@ -897,45 +957,132 @@ func TestRecordIsBoundToTheMembersWakeTurn(t *testing.T) {
 	}
 }
 
+func TestRequestIsRecordedOnlyWhileNoOtherMemberControlsItsSession(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := context.Background()
+	e.reach.reached = func() {
+		if _, _, err := e.leases.Acquire(string(e.run.ID), string(e.other), "session-bob", true); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := e.rec.Record(ctx, e.answer(shadow.PermissionItem(e.run.ID, "req-1"), "allow_once")); !errors.Is(err, shadow.ErrNotYours) {
+		t.Fatalf("a pick on a request after bob took control = %v; want not yours", err)
+	}
+	e.noRecord(t, "controlled by bob")
+	e.reach.reached = nil
+	noAdmit := &shadow.Recorder{Store: e.db, Reach: e.reach}
+	if _, err := noAdmit.Record(ctx, e.answer(shadow.PermissionItem(e.run.ID, "req-2"), "allow_once")); err == nil {
+		t.Fatal("a request was recorded with no control lease admission")
+	}
+	e.noRecord(t, "no admission")
+}
+
+func (e *env) restart(t *testing.T) {
+	t.Helper()
+	if err := e.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(e.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	e.db, e.rec.Store = db, db
+}
+
+func (e *env) record(t *testing.T, key string) shadow.Record {
+	t.Helper()
+	recs, _, err := e.rec.List(context.Background(), e.member, shadow.ListQuery{Limit: shadow.MaxListLimit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range recs {
+		if r.Item.Key == key {
+			return r
+		}
+	}
+	t.Fatalf("no record of %s", key)
+	return shadow.Record{}
+}
+
 func TestCloseBeforeTheFirstRecordRevealsThePick(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	at := time.Unix(1_800_000_000, 0).UTC()
 	e := newEnv(t)
-	e.rec.Rand = draws(true, true)
+	e.rec.Rand = draws(true, true, false, false)
 	key := shadow.PermissionItem(e.run.ID, "req-1")
 	e.reach.checked = func() {
-		if err := e.db.RevealPick(ctx, e.member, key, shadow.Close{As: "answered", Answer: "allow_once", Actor: shadow.ActorPerson, At: at}); err != nil {
+		if err := e.db.RevealPick(ctx, e.member, key, shadow.Close{As: "answered", Answer: "allow_once", Actor: shadow.ActorPerson, Version: 1, At: at}); err != nil {
 			t.Error(err)
 		}
 	}
 	if _, err := e.rec.Record(ctx, e.answer(key, "allow_once")); err != nil {
 		t.Fatal(err)
 	}
-	if v := e.view(t, key); v.RevealedAt == nil || !v.RevealedAt.Equal(at) || v.Pick != "allow_once" {
-		t.Fatalf("a pick on a request closed before its first record = %+v; want it revealed with that close", v)
-	}
 	e.reach.checked = nil
+	r := e.record(t, key)
+	if r.View.RevealedAt == nil || !r.View.RevealedAt.Equal(at) || r.View.Pick != "allow_once" || r.ClosedAs != "answered" ||
+		r.Answer != "allow_once" || r.AnswerActor != shadow.ActorPerson || r.Agreement != "same" {
+		t.Fatalf("a pick on a request closed before its first record = %+v; want it revealed with that close and agreement same", r)
+	}
+
+	always := shadow.PermissionItem(e.run.ID, "req-2")
+	if err := e.db.RevealPick(ctx, e.member, always, shadow.Close{As: "answered", Answer: "allow_once", Actor: shadow.ActorPerson,
+		Voucher: "always:" + string(e.member), Version: 1, At: at}); err != nil {
+		t.Fatal(err)
+	}
+	e.restart(t)
+	if _, err := e.rec.Record(ctx, e.answer(always, "allow_once")); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.record(t, always); r.View.RevealedAt == nil || r.ClosedAs != "answered" || r.AnswerActor != shadow.ActorPerson || r.Agreement != "none" {
+		t.Fatalf("a pick after an Always allow close and a restart = %+v; want it revealed with agreement none", r)
+	}
 	open := true
 	if recs, _, err := e.rec.List(ctx, e.member, shadow.ListQuery{Open: &open}); err != nil || len(recs) != 0 {
 		t.Fatalf("open records = %+v, %v; want none", recs, err)
 	}
 
-	e.card("card-1")
+	e.card("card-declined")
 	e.reach.checked = func() {
-		if _, err := e.db.MoveAssistantCard(ctx, e.member, "card-1", []string{"pending"}, store.AssistantCardMove{State: "declined", Decided: true}); err != nil {
+		if _, err := e.db.MoveAssistantCard(ctx, e.member, "card-declined", []string{"pending"}, store.AssistantCardMove{State: "declined", Decided: true}); err != nil {
 			t.Error(err)
 		}
 	}
-	if _, err := e.rec.Record(ctx, e.park("card-1")); err != nil {
+	if _, err := e.rec.Record(ctx, e.park("card-declined")); err != nil {
 		t.Fatal(err)
 	}
-	recs, _, err := e.rec.List(ctx, e.member, shadow.ListQuery{Open: &open})
-	if err != nil || len(recs) != 0 {
-		t.Fatalf("open records after the card was declined = %+v, %v; want none", recs, err)
+	declined, err := e.db.AssistantCard(ctx, e.member, "card-declined")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if v := e.view(t, shadow.CallItem("card-1")); v.RevealedAt == nil {
-		t.Fatalf("a park on a card declined before its record = %+v; want it closed", v)
+	if r := e.record(t, shadow.CallItem("card-declined")); r.ClosedAs != "declined" || r.Answer != "declined" ||
+		r.View.RevealedAt == nil || !r.View.RevealedAt.Equal(declined.DecidedAt) {
+		t.Fatalf("a park on a card declined before its record = %+v; want closed as declined at %v", r, declined.DecidedAt)
+	}
+
+	e.card("card-reset")
+	e.reach.checked = func() {
+		if _, merr := e.db.MoveAssistantCard(ctx, e.member, "card-reset", []string{"pending"}, store.AssistantCardMove{State: "approved", Decided: true}); merr != nil {
+			t.Error(merr)
+		}
+		time.Sleep(5 * time.Millisecond)
+		if _, merr := e.db.MoveAssistantCard(ctx, e.member, "card-reset", []string{"approved"}, store.AssistantCardMove{State: "withdrawn"}); merr != nil {
+			t.Error(merr)
+		}
+	}
+	if _, err = e.rec.Record(ctx, e.park("card-reset")); err != nil {
+		t.Fatal(err)
+	}
+	reset, err := e.db.AssistantCard(ctx, e.member, "card-reset")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := e.record(t, shadow.CallItem("card-reset")); r.ClosedAs != "withdrawn" || r.View.RevealedAt == nil ||
+		!r.View.RevealedAt.Equal(reset.UpdatedAt) || r.View.RevealedAt.Equal(reset.DecidedAt) {
+		t.Fatalf("a park on a card approved then withdrawn = %+v; want withdrawn at %v, not the approval at %v", r, reset.UpdatedAt, reset.DecidedAt)
 	}
 }
 

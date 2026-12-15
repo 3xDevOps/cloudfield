@@ -168,7 +168,7 @@ type Drop struct {
 }
 
 // ErrStale refuses to open a conversation at a generation earlier than
-// the member's latest.
+// the member's latest, opened or reset to.
 var ErrStale = errors.New("contextlevel: a later conversation was opened")
 
 // Store keeps contexts. A context with no row counts as Unknown.

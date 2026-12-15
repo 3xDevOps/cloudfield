@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/contextlevel"
+	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
@@ -187,6 +188,25 @@ type Recorder struct {
 	// Rand is the hidden draw's source: crypto/rand.Reader unless a test or
 	// the proof's seed tool sets it. No server option sets it.
 	Rand io.Reader
+	// Admit writes a permission request's call while its session's
+	// controller cannot change; a request is never recorded without it.
+	Admit Admit
+}
+
+// Admit runs write while run's controller cannot change, and refuses
+// ErrNotYours while a member other than member controls run.
+type Admit func(run domain.RunID, member domain.MemberID, write func() error) error
+
+// LeaseAdmit admits through the server's control leases.
+func LeaseAdmit(leases *control.Service) Admit {
+	return func(run domain.RunID, member domain.MemberID, write func() error) error {
+		return leases.AdmitSnapshot(string(run), func(s control.Snapshot, held bool) error {
+			if held && s.MemberID != member {
+				return fmt.Errorf("%s is controlled by another member, so it is %w", run, ErrNotYours)
+			}
+			return write()
+		})
+	}
 }
 
 // ErrNotYours refuses a call on an item that is not the member's.
@@ -276,7 +296,16 @@ func (r *Recorder) Record(ctx context.Context, c Call) (string, error) {
 	if row.ID, err = newCallID(); err != nil {
 		return failed(err)
 	}
-	if err := r.Store.RecordCall(ctx, row); err != nil {
+	write := func() error { return r.Store.RecordCall(ctx, row) }
+	if strings.HasPrefix(c.Item.Key, "permission:") {
+		if r.Admit == nil {
+			return failed(errors.New("no control lease admission for a session's request"))
+		}
+		err = r.Admit(c.Item.Run, c.Item.Member, write)
+	} else {
+		err = write()
+	}
+	if err != nil {
 		return failed(err)
 	}
 	return row.ID, nil
@@ -292,8 +321,11 @@ func checkedParams(params json.RawMessage, evidence []Ref, cites []Cite) (json.R
 	if err := json.Unmarshal(params, &fields); err != nil || fields == nil {
 		return nil, errors.New("the call's arguments are not a JSON object")
 	}
-	delete(fields, "evidence")
-	delete(fields, "cites")
+	for name := range fields {
+		if strings.EqualFold(name, "evidence") || strings.EqualFold(name, "cites") {
+			delete(fields, name)
+		}
+	}
 	if len(evidence) > 0 {
 		b, err := json.Marshal(evidence)
 		if err != nil {

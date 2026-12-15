@@ -282,7 +282,11 @@ func TestTreeRunsAndMarks(t *testing.T) {
 
 func TestTreeMarkedWhenASessionChangesOwner(t *testing.T) {
 	t.Parallel()
-	db := openTestDB(t)
+	path := templateDBPath(t)
+	db, openErr := Open(path)
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
 	ctx := context.Background()
 	w := mustCreateWorkspace(t, db)
 	ada, bob := mustCreateMember(t, db), mustCreateMember(t, db)
@@ -311,6 +315,36 @@ func TestTreeMarkedWhenASessionChangesOwner(t *testing.T) {
 		if l := level(rn); l != contextlevel.Team {
 			t.Fatalf("a session bob handed to ada = %s; want team", l)
 		}
+	}
+	root := mustCreateRun(t, db, w.ID, ada.ID, domain.RunRunning)
+	c, _, err := db.ReserveChild(ctx, &domain.ChildReservation{ParentRunID: root.ID, RootRunID: root.ID, TreeKey: string(root.ID),
+		WorkspaceID: w.ID, OwnerID: ada.ID, AccountID: ada.ID, Harness: "claude", Mode: domain.LaunchTUI, Purpose: "p", Task: "t",
+		IdempotencyKey: "k", RequestHash: "h"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := &domain.Run{ID: c.RunID, WorkspaceID: w.ID, MemberID: ada.ID, Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunQueued, Task: "t"}
+	if err = db.CreateRunWithID(ctx, child); err != nil {
+		t.Fatal(err)
+	}
+	if l := level(root); l != contextlevel.Own {
+		t.Fatalf("ada's tree before any transfer = %s; want own", l)
+	}
+	for _, to := range []domain.MemberID{bob.ID, ada.ID} {
+		if err = db.TransferRun(ctx, child.ID, to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if db, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	r.Trees = db
+	if l := level(root); l != contextlevel.Team {
+		t.Fatalf("after a restart, a tree whose child went to bob and back = %s; want team", l)
 	}
 	kept := mustCreateRun(t, db, w.ID, ada.ID, domain.RunRunning)
 	if err := db.TransferRun(ctx, kept.ID, ada.ID); err != nil {
@@ -355,5 +389,25 @@ func TestStaleConversationOpenIsRefused(t *testing.T) {
 	}
 	if got, cerr := db.Current(ctx, first); cerr != nil || got.Level != contextlevel.Server {
 		t.Fatalf("generation 1 = %+v, %v; want it ended and unchanged", got, cerr)
+	}
+
+	reset := mustCreateMember(t, db)
+	for range 2 {
+		if _, rerr := db.ResetAssistantSession(ctx, reset.ID); rerr != nil {
+			t.Fatal(rerr)
+		}
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if db, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if oerr := db.Open(ctx, conversationRef(reset.ID, 1), start); !errors.Is(oerr, contextlevel.ErrStale) {
+		t.Fatalf("Open of generation 1 after a reset to 2 = %v; want ErrStale", oerr)
+	}
+	if oerr := db.Open(ctx, conversationRef(reset.ID, 2), start); oerr != nil {
+		t.Fatalf("Open of the generation reset to = %v", oerr)
 	}
 }

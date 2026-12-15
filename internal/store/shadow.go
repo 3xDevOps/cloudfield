@@ -117,7 +117,8 @@ func itemState(ctx context.Context, tx *sql.Tx, it shadow.Item) (*shadow.Close, 
 			closedAt      *int64
 		)
 		err := tx.QueryRowContext(ctx, `SELECT q.workspace_id IN (SELECT id FROM workspaces WHERE questions = 1), q.state, q.answer, q.closed_at
-			FROM questions q WHERE q.id = ? AND q.owner_member_id = ? AND q.run_id = ? AND q.workspace_id = ?`,
+			FROM questions q WHERE q.id = ? AND q.owner_member_id = ? AND q.run_id = ? AND q.workspace_id = ?
+			AND q.run_id IN (SELECT id FROM visible_runs WHERE `+liveRunStatus+`)`,
 			id, it.Member, it.Run, it.Workspace).Scan(&on, &state, &answer, &closedAt)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, notYours
@@ -142,18 +143,19 @@ func itemState(ctx context.Context, tx *sql.Tx, it shadow.Item) (*shadow.Close, 
 	case "permission":
 		run, _, _ := strings.Cut(id, ":")
 		var owned bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM visible_runs WHERE id = ? AND member_id = ? AND workspace_id = ?)`,
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM visible_runs WHERE id = ? AND member_id = ? AND workspace_id = ? AND `+liveRunStatus+`)`,
 			run, it.Member, it.Workspace).Scan(&owned); err != nil {
 			return nil, err
 		}
 		if !owned || domain.RunID(run) != it.Run {
 			return nil, notYours
 		}
-		return loggedClose(ctx, tx, it.Key)
+		return loggedClose(ctx, tx, it.Member, it.Key)
 	case "call":
 		var state string
-		var decided int64
-		err := tx.QueryRowContext(ctx, `SELECT state, decided_at FROM assistant_cards WHERE id = ? AND member_id = ?`, id, it.Member).Scan(&state, &decided)
+		var decided, updated int64
+		err := tx.QueryRowContext(ctx, `SELECT state, decided_at, updated_at FROM assistant_cards WHERE id = ? AND member_id = ?`,
+			id, it.Member).Scan(&state, &decided, &updated)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, notYours
 		}
@@ -167,11 +169,11 @@ func itemState(ctx context.Context, tx *sql.Tx, it shadow.Item) (*shadow.Close, 
 		if as == "" {
 			return nil, nil
 		}
-		c := shadow.Close{As: as, Answer: as, At: time.Now().UTC()}
-		if decided > 0 {
-			c.At = time.UnixMilli(decided).UTC()
+		at := decided
+		if as == "withdrawn" || as == "expired" || at == 0 {
+			at = updated
 		}
-		return &c, nil
+		return &shadow.Close{As: as, Answer: as, At: time.UnixMilli(at).UTC()}, nil
 	}
 	return nil, fmt.Errorf("item %q is not a question, permission request or card", it.Key)
 }
@@ -181,13 +183,13 @@ func itemState(ctx context.Context, tx *sql.Tx, it shadow.Item) (*shadow.Close, 
 var cardCloses = map[string]string{"pending": "", "approved": "approved", "running": "approved", "succeeded": "approved",
 	"failed": "approved", "declined": "declined", "expired": "expired", "withdrawn": "withdrawn"}
 
-func loggedClose(ctx context.Context, tx *sql.Tx, key string) (*shadow.Close, error) {
+func loggedClose(ctx context.Context, tx *sql.Tx, member domain.MemberID, key string) (*shadow.Close, error) {
 	var (
 		c  shadow.Close
 		at int64
 	)
 	err := tx.QueryRowContext(ctx, `SELECT closed_as, answer, answer_actor, answer_voucher, answer_version, closed_at
-		FROM shadow_item_closes WHERE item_key = ?`, key).Scan(&c.As, &c.Answer, &c.Actor, &c.Voucher, &c.Version, &at)
+		FROM shadow_item_closes WHERE member_id = ? AND item_key = ?`, member, key).Scan(&c.As, &c.Answer, &c.Actor, &c.Voucher, &c.Version, &at)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -391,8 +393,8 @@ func (d *DB) WakeItems(ctx context.Context, member domain.MemberID, wake string,
 }
 
 // RevealPick closes the member's pick of key as c, in its own transaction.
-// A permission request's close is also logged by key, so a pick recorded
-// after it is revealed with it.
+// A permission request's close is also logged for the member, so a pick
+// recorded after it is revealed with it.
 func (d *DB) RevealPick(ctx context.Context, member domain.MemberID, key string, c shadow.Close) error {
 	if err := d.inTx(ctx, func(tx *sql.Tx) error { return revealPick(ctx, tx, member, key, c) }); err != nil {
 		return fmt.Errorf("store: reveal pick %s for %s: %w", key, member, err)
@@ -412,9 +414,9 @@ func revealPick(ctx context.Context, tx *sql.Tx, member domain.MemberID, key str
 		return err
 	}
 	if strings.HasPrefix(key, "permission:") {
-		if _, err = tx.ExecContext(ctx, `INSERT INTO shadow_item_closes (item_key, closed_as, answer, answer_actor, answer_voucher,
-			answer_version, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-			key, c.As, c.Answer, c.Actor, c.Voucher, c.Version, at); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO shadow_item_closes (member_id, item_key, closed_as, answer, answer_actor, answer_voucher,
+			answer_version, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+			member, key, c.As, c.Answer, c.Actor, c.Voucher, c.Version, at); err != nil {
 			return err
 		}
 	}

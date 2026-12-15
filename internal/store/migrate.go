@@ -3673,7 +3673,7 @@ CREATE TABLE context_tree_marks (
 );
 INSERT OR IGNORE INTO context_tree_marks (root_run_id, kind, member_id, at)
 	SELECT COALESCE(c.root_run_id, r.id), 'upgrade', r.member_id, unixepoch() * 1000000000
-	FROM runs r LEFT JOIN run_children c ON c.run_id = r.id;
+	FROM runs r LEFT JOIN run_children c ON c.run_id = r.id WHERE r.spare = 0;
 CREATE TRIGGER context_tree_mark_owner AFTER UPDATE OF member_id ON runs
 	WHEN OLD.member_id <> NEW.member_id BEGIN
 	INSERT OR IGNORE INTO context_tree_marks (root_run_id, kind, member_id, at)
@@ -3691,8 +3691,8 @@ END;
 	// that is the member's in the same transaction; on an item that closed
 	// meanwhile it is revealed with that close there. A call keeps the
 	// item version it was made at, and a park the need it answers. A
-	// permission request's close is logged by item key, so a call recorded
-	// after it is revealed too.
+	// permission request's close is logged for its member, so a call
+	// recorded after it is revealed too.
 	`
 CREATE TABLE assistant_picks (
 	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
@@ -3770,13 +3770,15 @@ CREATE TABLE shadow_verdicts (
 	PRIMARY KEY (call_id, authority_level, condition, condition_version)
 );
 CREATE TABLE shadow_item_closes (
-	item_key TEXT PRIMARY KEY,
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	item_key TEXT NOT NULL,
 	closed_as TEXT NOT NULL,
 	answer TEXT NOT NULL,
 	answer_actor TEXT NOT NULL,
 	answer_voucher TEXT NOT NULL,
 	answer_version INTEGER NOT NULL,
-	closed_at INTEGER NOT NULL
+	closed_at INTEGER NOT NULL,
+	PRIMARY KEY (member_id, item_key)
 );
 `,
 }

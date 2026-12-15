@@ -121,6 +121,9 @@ var memberRefs = map[string]bool{
 	"context_tree_marks.member_id":             false,
 	"assistant_picks.member_id":                false,
 	"shadow_calls.member_id":                   false,
+	"assistant_picks.answer_voucher":           false,
+	"shadow_item_closes.member_id":             false,
+	"shadow_item_closes.answer_voucher":        false,
 }
 
 // notMemberRefs are the columns a member-reference name pattern matches

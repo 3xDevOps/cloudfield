@@ -13,15 +13,21 @@ import (
 )
 
 type pickFixture struct {
-	db  *DB
-	m   *domain.Member
-	run *domain.Run
-	n   int
+	db   *DB
+	path string
+	m    *domain.Member
+	run  *domain.Run
+	n    int
 }
 
 func newPickFixture(t *testing.T) *pickFixture {
 	t.Helper()
-	db := openTestDB(t)
+	path := templateDBPath(t)
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
 	w := mustCreateWorkspace(t, db)
 	m := mustCreateMember(t, db)
 	run := mustCreateRun(t, db, w.ID, m.ID, domain.RunRunning)
@@ -29,7 +35,20 @@ func newPickFixture(t *testing.T) *pickFixture {
 	if err := db.Open(context.Background(), wake, contextlevel.Seen{Level: contextlevel.Own, Trees: []domain.RunID{run.ID}, Method: "event:question"}); err != nil {
 		t.Fatal(err)
 	}
-	return &pickFixture{db: db, m: m, run: run}
+	return &pickFixture{db: db, path: path, m: m, run: run}
+}
+
+func (f *pickFixture) reopen(t *testing.T) {
+	t.Helper()
+	if err := f.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := Open(f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	f.db = db
 }
 
 func (f *pickFixture) question(t *testing.T) string {
@@ -156,5 +175,74 @@ func TestStandingAnswerAndOverruleCloseAsThemselves(t *testing.T) {
 		if got := f.column(t, "agreement", key); got != "none" {
 			t.Fatalf("a pick on a question closed as %s recorded agreement %q; want none", state, got)
 		}
+	}
+}
+
+func TestPermissionCloseGoesWithItsMember(t *testing.T) {
+	t.Parallel()
+	f := newPickFixture(t)
+	ctx := context.Background()
+	for _, col := range []string{"shadow_item_closes.member_id", "shadow_item_closes.answer_voucher", "assistant_picks.answer_voucher"} {
+		if _, ok := memberRefs[col]; !ok {
+			t.Fatalf("%s is not classified for a member merge", col)
+		}
+	}
+	at := time.Unix(1_800_000_000, 0).UTC()
+	always := shadow.Close{As: "answered", Answer: "allow_once", Actor: shadow.ActorPerson, Voucher: "always:" + string(f.m.ID), At: at}
+	if err := f.db.RevealPick(ctx, f.m.ID, shadow.PermissionItem(f.run.ID, "req-unpicked"), always); err != nil {
+		t.Fatal(err)
+	}
+	picked := shadow.PermissionItem(f.run.ID, "req-picked")
+	f.record(t, picked, "allow_once", 0, true)
+	if err := f.db.RevealPick(ctx, f.m.ID, picked, always); err != nil {
+		t.Fatal(err)
+	}
+	other := mustCreateMember(t, f.db)
+	if err := f.db.RevealPick(ctx, other.ID, shadow.PermissionItem(f.run.ID, "req-unpicked"), always); err != nil {
+		t.Fatal(err)
+	}
+	count := func() (mine, theirs int) {
+		t.Helper()
+		for m, n := range map[domain.MemberID]*int{f.m.ID: &mine, other.ID: &theirs} {
+			if err := f.db.db.QueryRowContext(ctx, `SELECT count(*) FROM shadow_item_closes WHERE member_id = ?`, m).Scan(n); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return mine, theirs
+	}
+	if mine, theirs := count(); mine != 2 || theirs != 1 {
+		t.Fatalf("logged closes = %d mine, %d the other member's; want 2 and 1", mine, theirs)
+	}
+	if err := f.db.DeleteRun(ctx, f.run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.DeleteMember(ctx, f.m.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	f.reopen(t)
+	if mine, theirs := count(); mine != 0 || theirs != 1 {
+		t.Fatalf("after the member was removed the log holds %d of theirs, %d of the other member's; want 0 and 1", mine, theirs)
+	}
+}
+
+func TestCallKeepsTheExactContextOfItsTurn(t *testing.T) {
+	t.Parallel()
+	f := newPickFixture(t)
+	ctx := context.Background()
+	other := contextlevel.Ref{Member: f.m.ID, Kind: contextlevel.KindWake, Wake: "wb-2"}
+	if err := f.db.Open(ctx, other, contextlevel.Seen{Level: contextlevel.Team, Method: "event:report"}); err != nil {
+		t.Fatal(err)
+	}
+	key := f.question(t)
+	f.record(t, key, "opt-a", 1, false)
+	var stored, want string
+	if err := f.db.db.QueryRowContext(ctx, `SELECT context_id FROM shadow_calls WHERE member_id = ? AND item_key = ?`, f.m.ID, key).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.db.QueryRowContext(ctx, `SELECT id FROM assistant_contexts WHERE member_id = ? AND kind = 'wake' AND wake_id = 'wb-1'`, f.m.ID).Scan(&want); err != nil {
+		t.Fatal(err)
+	}
+	if stored == "" || stored != want {
+		t.Fatalf("the call's context = %q; want wb-1's context %q", stored, want)
 	}
 }

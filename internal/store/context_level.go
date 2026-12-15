@@ -53,7 +53,9 @@ func (d *DB) Open(ctx context.Context, r contextlevel.Ref, start contextlevel.Se
 	err = d.inTx(ctx, func(tx *sql.Tx) error {
 		if r.Kind == contextlevel.KindConversation {
 			var latest sql.NullInt64
-			if txErr := tx.QueryRowContext(ctx, `SELECT max(generation) FROM assistant_contexts WHERE member_id = ? AND kind = 'conversation'`,
+			if txErr := tx.QueryRowContext(ctx, `SELECT max(generation) FROM (
+				SELECT generation FROM assistant_contexts WHERE member_id = ?1 AND kind = 'conversation'
+				UNION ALL SELECT generation FROM assistant_sessions WHERE member_id = ?1)`,
 				r.Member).Scan(&latest); txErr != nil {
 				return txErr
 			}
