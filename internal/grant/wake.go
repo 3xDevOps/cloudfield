@@ -224,6 +224,12 @@ func (d *Doors) wake(ctx context.Context, c DoorCall) (DoorDecision, error) {
 	if item.state != protocol.QuestionOpen {
 		return refused(item.name + " is " + item.state + "; nothing to prepare"), nil
 	}
+	if c.Method == protocol.MethodRunInputRespond {
+		p, _ := protocol.DecodeParams[protocol.RunInputRespondParams](c.Params)
+		if p.Always != "" || len(p.Values) > 0 {
+			return refused("a choice that lasts is made only by a person"), nil
+		}
+	}
 	option := pickedOption(c)
 	if !item.fits || option == "" || !slices.Contains(item.options, option) {
 		if option == "" {

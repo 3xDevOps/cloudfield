@@ -369,3 +369,16 @@ func TestWakePickMustNameACurrentOption(t *testing.T) {
 	w.wantRefused(t, wakeCall(protocol.MethodRunInputRespond, `{"run_id":"run-1","request_id":"req-1","option_id":"allow-always"}`),
 		"allow-always is not an option of permission request req-1 now")
 }
+
+// TestWakePickSetsNoStandingChoice: an answer that would also set a
+// standing choice is refused, never recorded.
+func TestWakePickSetsNoStandingChoice(t *testing.T) {
+	t.Parallel()
+	const refusal = "a choice that lasts is made only by a person"
+	w := wakeSetup()
+	w.wantRefused(t, wakeCall(protocol.MethodRunInputRespond,
+		`{"run_id":"run-1","request_id":"req-1","option_id":"allow-once","always":"session"}`), refusal)
+	w.wantRefused(t, wakeCall(protocol.MethodRunInputRespond,
+		`{"run_id":"run-1","request_id":"req-1","option_id":"allow-once","values":{"remember":true}}`), refusal)
+	w.wantRecorded(t, wakeCall(protocol.MethodRunInputRespond, permissionAnswer), "permission:run-1:req-1")
+}
