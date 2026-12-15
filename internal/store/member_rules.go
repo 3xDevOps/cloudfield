@@ -80,9 +80,10 @@ type RuleActor struct {
 
 // RuleWrite saves a narrowing rule. A Predicate makes it enforced; without
 // one it is judged. The predicate is JSON the rules package validated. Supersedes with BaseChangedAt makes it the person's
-// Edit of that rule; Merges turns the listed judged rules off. widen,
-// set only by AddWideningTx, saves a widening under id and the grant
-// version that names it.
+// Edit of that rule; Merges turns the listed judged rules off. ownRule,
+// set only by a setup save, writes a rule of its own rather than returning
+// an identical one saved another way. widen, set only by AddWideningTx,
+// saves a widening under id and the grant version that names it.
 type RuleWrite struct {
 	Member        domain.MemberID
 	Words         string
@@ -100,6 +101,7 @@ type RuleWrite struct {
 	BaseChangedAt time.Time
 	Merges        []string
 	Actor         RuleActor
+	ownRule       bool
 	widen         *widenRow
 }
 
@@ -314,7 +316,7 @@ func (d *DB) addMemberRuleTx(ctx context.Context, tx *sql.Tx, w RuleWrite) (*Mem
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM member_rules WHERE member_id = ? AND state = 'active'`, w.Member).Scan(&active); err != nil {
 		return nil, err
 	}
-	if w.Supersedes == "" && w.widen == nil {
+	if w.Supersedes == "" && !w.ownRule && w.widen == nil {
 		if same, err := identicalRule(ctx, tx, w, predicate); err != nil || same != nil {
 			return same, err
 		}

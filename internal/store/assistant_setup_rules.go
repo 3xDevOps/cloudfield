@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -32,6 +33,19 @@ func (d *DB) AddSetupRule(ctx context.Context, tx *sql.Tx, m domain.MemberID, r 
 		}
 		rw.Predicate = raw
 	}
+	prior, err := priorSetupRule(ctx, tx, rw)
+	if err != nil {
+		return "", err
+	}
+	if prior != nil && prior.State != "retired" {
+		if prior.State == "off" && !prior.Held {
+			if err = d.setupRuleState(ctx, tx, m, prior.ID, "active", w); err != nil {
+				return "", err
+			}
+		}
+		return prior.ID, nil
+	}
+	rw.ownRule = true
 	added, err := d.addMemberRuleTx(ctx, tx, rw)
 	if err != nil {
 		return "", err
@@ -39,8 +53,28 @@ func (d *DB) AddSetupRule(ctx context.Context, tx *sql.Tx, m domain.MemberID, r 
 	return added.ID, nil
 }
 
+// priorSetupRule is the member's newest rule a setup save wrote for w's
+// source_ref with w's words, or, once its words were forgotten, w's
+// predicate. An active, held or edited one stands, an off one is turned
+// back on, and a retired one is written again.
+func priorSetupRule(ctx context.Context, tx *sql.Tx, w RuleWrite) (*MemberRule, error) {
+	rules, err := queryMemberRules(ctx, tx, `SELECT `+memberRuleColumns+` FROM member_rules
+		WHERE member_id = ? AND source = 'setup' AND source_ref = ? ORDER BY created_at DESC, id DESC`, w.Member, w.SourceRef)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rules {
+		if (r.Held && w.Predicate != nil && string(r.Predicate) == string(w.Predicate)) ||
+			(!r.Held && normalizeWords(r.Words) == normalizeWords(w.Words)) {
+			return &r, nil
+		}
+	}
+	return nil, nil
+}
+
 // SetupRuleOff is SetupTx's RuleOff: it turns member's active rule off. A
-// rule the member edited or turned off since is left as it is.
+// rule the member edited, turned off or kept since, or one a setup save did
+// not write, is left as it is.
 func (d *DB) SetupRuleOff(ctx context.Context, tx *sql.Tx, m domain.MemberID, ruleID string, w GrantWriter) error {
 	return d.setupRuleState(ctx, tx, m, ruleID, "off", w)
 }
@@ -55,11 +89,11 @@ func (d *DB) setupRuleState(ctx context.Context, tx *sql.Tx, m domain.MemberID, 
 	if err != nil {
 		return err
 	}
-	if r.Held {
-		return ErrRuleHeld
-	}
 	if r.Direction != "narrow" {
 		return fmt.Errorf("%w: rule %s is not a narrowing", ErrConflict, r.ID)
+	}
+	if r.Held || r.Source != "setup" || !strings.HasPrefix(r.SourceRef, "setup:") {
+		return nil
 	}
 	method, from := AuditRuleOff, "active"
 	if state == "active" {

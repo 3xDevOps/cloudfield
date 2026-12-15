@@ -192,9 +192,9 @@ func TestSetupRuleOffLeavesTheMembersLaterChange(t *testing.T) {
 	}
 }
 
-// TestSetupRuleStateRefusesAnotherMembersOrAHeldRule: a setup save changes
-// only its own member's rules, and never a restriction the member kept.
-func TestSetupRuleStateRefusesAnotherMembersOrAHeldRule(t *testing.T) {
+// TestSetupRuleStateRefusesAnotherMembersRule: a setup save changes only
+// its own member's rules.
+func TestSetupRuleStateRefusesAnotherMembersRule(t *testing.T) {
 	t.Parallel()
 	db, _ := openRulesDB(t)
 	ctx := context.Background()
@@ -210,12 +210,102 @@ func TestSetupRuleStateRefusesAnotherMembersOrAHeldRule(t *testing.T) {
 	if r, _ := db.GetMemberRule(ctx, m, id); r.State != "active" {
 		t.Fatalf("another member's Off left the rule %s", r.State)
 	}
+}
 
+// TestSetupSaveLeavesAKeptRestriction: once the member forgot a setup
+// rule's words and kept its restriction, a later setup save goes through,
+// chip ticked or not, and leaves the restriction as it is.
+func TestSetupSaveLeavesAKeptRestriction(t *testing.T) {
+	t.Parallel()
+	db, _ := openRulesDB(t)
+	ctx := context.Background()
+	m := mustCreateMember(t, db).ID
+	id := addSetupRule(t, db, m, migrationsChip)
 	r, _ := db.GetMemberRule(ctx, m, id)
 	if err := commitTx(t, db, true, func(tx *sql.Tx) error { return HoldRuleForForgetTx(ctx, tx, m, r.EntryID) }); err != nil {
 		t.Fatal(err)
 	}
-	if err := setupRuleState(t, db, m, id, "off", true); !errors.Is(err, ErrRuleHeld) {
-		t.Fatalf("Off of a kept restriction = %v, want ErrRuleHeld", err)
+	if again := addSetupRule(t, db, m, migrationsChip); again != id {
+		t.Fatalf("ticked chip over a kept restriction = %s, want %s", again, id)
+	}
+	if err := setupRuleState(t, db, m, id, "off", true); err != nil {
+		t.Fatalf("unticked chip over a kept restriction = %v", err)
+	}
+	if r, _ = db.GetMemberRule(ctx, m, id); r.State != "active" || !r.Held {
+		t.Fatalf("kept restriction = %+v", r)
+	}
+	if n := count(t, db, `SELECT COUNT(*) FROM member_rules WHERE member_id = ?`, m); n != 1 {
+		t.Fatalf("rules = %d, want the kept restriction only", n)
+	}
+}
+
+// TestSetupSaveKeepsTheMembersChanges: a chip rule the member turned off
+// stays off unless the save ticks the chip, which turns that same rule back
+// on; a chip rule the member edited stands as edited.
+func TestSetupSaveKeepsTheMembersChanges(t *testing.T) {
+	t.Parallel()
+	db, _ := openRulesDB(t)
+	ctx := context.Background()
+	m := mustCreateMember(t, db).ID
+	id := addSetupRule(t, db, m, migrationsChip)
+	r, _ := db.GetMemberRule(ctx, m, id)
+	if _, err := db.SetMemberRuleState(ctx, m, id, r.ChangedAt, "off", device, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if err := setupRuleState(t, db, m, id, "off", true); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ = db.GetMemberRule(ctx, m, id); r.State != "off" {
+		t.Fatalf("unticked save left the rule %s, want off", r.State)
+	}
+	if again := addSetupRule(t, db, m, migrationsChip); again != id {
+		t.Fatalf("ticked save = %s, want the same rule %s", again, id)
+	}
+	if r, _ = db.GetMemberRule(ctx, m, id); r.State != "active" {
+		t.Fatalf("ticked save left the rule %s, want active", r.State)
+	}
+	if n := count(t, db, `SELECT COUNT(*) FROM audit WHERE method = ? AND target = ?`, AuditRuleOn, id); n != 1 {
+		t.Fatalf("on audit rows = %d", n)
+	}
+
+	edit := enforced(m, "Ask me before changing any migration or schema", `{"path_glob":["**/migrations/**","**/schema/**"]}`)
+	edit.Supersedes, edit.BaseChangedAt = id, r.ChangedAt
+	edited, err := db.AddMemberRule(ctx, edit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again := addSetupRule(t, db, m, migrationsChip); again != id {
+		t.Fatalf("save after an edit = %s, want the edited rule's original %s", again, id)
+	}
+	if n := count(t, db, `SELECT COUNT(*) FROM member_rules WHERE member_id = ? AND state = 'active'`, m); n != 1 {
+		t.Fatalf("active rules = %d, want the edit only", n)
+	}
+	if r, _ = db.GetMemberRule(ctx, m, edited.ID); r.State != "active" {
+		t.Fatalf("edit is %s", r.State)
+	}
+}
+
+// TestSetupNeverChangesARuleSavedAnotherWay: a setup line equal to a rule
+// the member saved in Settings is a rule of the setup's own, and a setup
+// save never turns the Settings rule off.
+func TestSetupNeverChangesARuleSavedAnotherWay(t *testing.T) {
+	t.Parallel()
+	db, _ := openRulesDB(t)
+	ctx := context.Background()
+	m := mustCreateMember(t, db).ID
+	words := "Ask me before anything touches billing"
+	msg, err := db.AddMemberRule(ctx, judged(m, words))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := addSetupRule(t, db, m, SetupRule{Key: "typed", Words: words, SourceRef: "setup:v1:q3:typed"})
+	if id == msg.ID {
+		t.Fatal("the setup line took over the member's own rule")
+	}
+	if err = setupRuleState(t, db, m, msg.ID, "off", true); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := db.GetMemberRule(ctx, m, msg.ID); r.State != "active" {
+		t.Fatalf("the member's own rule is %s after a setup Off", r.State)
 	}
 }
