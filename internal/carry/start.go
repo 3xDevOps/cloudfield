@@ -33,7 +33,7 @@ func (s *Service) RequestStart(ctx context.Context, run domain.Run, why reason.R
 
 // RequestHeldStart raises the start request of run, held for its owner
 // because of run.HeldReason, when none was raised for its held start:
-// since its status last changed.
+// since its status last changed, which each held start moves.
 func (s *Service) RequestHeldStart(ctx context.Context, run domain.Run) error {
 	var since time.Time
 	if run.StatusChangedAt != nil {

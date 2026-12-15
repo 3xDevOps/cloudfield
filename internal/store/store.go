@@ -194,7 +194,8 @@ type Store interface {
 	// HoldRunForOwner is UpdateRunStatus that also records, in the same
 	// write, that a start of the run was held for its owner because of
 	// heldReason: the run's HeldForOwnerAt keeps the first such write's
-	// time, and its HeldReason the last write's reason.
+	// time, its HeldReason the last write's reason, and its StatusChangedAt
+	// moves to each write's time.
 	HoldRunForOwner(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time, heldReason string) (RunStatusStamp, error)
 	// FinishRunForParent is FinishRunByMember for a child still attached to
 	// its parent; for a detached one, or a missing run, it is ErrConflict.

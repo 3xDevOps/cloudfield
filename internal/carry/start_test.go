@@ -141,3 +141,50 @@ func TestUnconfinedStartWaitsForTheOwner(t *testing.T) {
 		}
 	})
 }
+
+// TestAStartHeldAgainAfterKeepItStoppedIsAskedAgain: the owner keeps a
+// held start stopped, a resume holds it again with the same status and
+// reason, and the server stops before it asks; recovery asks the owner
+// again, and the new request, like the session's row, waits since the
+// first hold.
+func TestAStartHeldAgainAfterKeepItStoppedIsAskedAgain(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.svc.SetStarter(&starts{})
+	r := f.confined(t, f.owner.ID)
+	held := domain.SandboxNotStartedReasonPrefix + (&carry.HeldError{Reason: reason.LFS}).Error()
+	hold := func() *domain.Run {
+		t.Helper()
+		if _, err := f.db.HoldRunForOwner(ctx, r.ID, domain.RunNeedsAttention, held, domain.ActivityNeedsYou, nil, nil, string(reason.LFS)); err != nil {
+			t.Fatal(err)
+		}
+		row, err := f.db.GetRun(ctx, r.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.now = time.Now()
+		return row
+	}
+	first := hold()
+	denied, err := f.svc.RequestStart(ctx, *first, reason.LFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.svc.Decide(ctx, r.ID, denied, false, person(f.owner)); err != nil {
+		t.Fatal(err)
+	}
+	again := hold()
+	if err = f.svc.RequestHeldStart(ctx, *again); err != nil {
+		t.Fatal(err)
+	}
+	waiting, err := f.svc.Waiting(ctx, r.ID)
+	if err != nil || len(waiting) != 1 || waiting[0].ID == denied || waiting[0].Kind != carry.RequestStart {
+		t.Fatalf("waiting requests after recovery %+v, %v; want a new request to start the session", waiting, err)
+	}
+	if since := f.sessions.Since(waiting[0].ID); !since.Equal(*first.HeldForOwnerAt) {
+		t.Fatalf("the new request waits since %s, want the first hold %s", since, first.HeldForOwnerAt)
+	}
+	if again.HeldForOwnerAt == nil || !again.HeldForOwnerAt.Equal(*first.HeldForOwnerAt) {
+		t.Fatalf("the session's row waits since %v, want the first hold %s", again.HeldForOwnerAt, first.HeldForOwnerAt)
+	}
+}

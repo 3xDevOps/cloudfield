@@ -781,8 +781,10 @@ const attachedRun = ` AND NOT EXISTS (SELECT 1 FROM run_children WHERE run_id = 
 // retention relabels keep it. finish_unopened follows the same rule, except
 // that byMember clears it and any other change into a terminal status sets
 // it. status_changed_at moves to now on the changes that do not keep the
-// flags. Every write increases status_seq, since each is published. SET
-// expressions see the row before the update.
+// flags and on every write that holds a start for the run's owner, so each
+// held start is its own while held_for_owner_at keeps the first. Every
+// write increases status_seq, since each is published. SET expressions see
+// the row before the update.
 func (d *DB) updateRunStatus(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time, reported, byMember, held bool, heldReason, attached string) (RunStatusStamp, error) {
 	if !status.Valid() {
 		return RunStatusStamp{}, fmt.Errorf("store: update session status: invalid status %q", status)
@@ -826,7 +828,7 @@ func (d *DB) updateRunStatus(ctx context.Context, id domain.RunID, status domain
 		     finished_at = COALESCE(?, finished_at),
 		     outcome_unseen = CASE WHEN ? THEN 1 WHEN status = ? AND (status <> 'needs-attention' OR reason = ?) THEN outcome_unseen ELSE 0 END,
 		     finish_unopened = CASE WHEN ? THEN 1 WHEN ? THEN 0 WHEN status = ? AND (status <> 'needs-attention' OR reason = ?) THEN finish_unopened ELSE ? END,
-		     status_changed_at = CASE WHEN status = ? AND (status <> 'needs-attention' OR reason = ?) THEN status_changed_at ELSE ? END,
+		     status_changed_at = CASE WHEN ? THEN ? WHEN status = ? AND (status <> 'needs-attention' OR reason = ?) THEN status_changed_at ELSE ? END,
 		     review_changed_at = CASE WHEN `+review+` = review THEN review_changed_at ELSE ? END,
 		     review = `+review+`,
 		     branch_source = CASE WHEN ? AND branch_source = '' AND spare = 0 THEN 'fallback' ELSE branch_source END,
@@ -835,7 +837,7 @@ func (d *DB) updateRunStatus(ctx context.Context, id domain.RunID, status domain
 		 WHERE id = ?`+attached+` RETURNING status_seq, outcome_unseen, finish_unopened, review, review_changed_at`,
 		status, reason, activity, started, finished, reported, status, reason,
 		reported, byMember, status, reason, status.Terminal(),
-		status, reason, changed,
+		held, changed, status, reason, changed,
 		success, reason, status, reason, success, changed,
 		success, reason, status, reason, success, status.Terminal(), held, changed, held, heldReason, id).Scan(&stamp.StatusSeq, &stamp.OutcomeUnseen, &stamp.FinishUnopened, &stamp.Review, &reviewChangedAt)
 	switch {
