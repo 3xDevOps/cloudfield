@@ -224,6 +224,10 @@ func TestCouldPassIgnoresOnlyTheChoice(t *testing.T) {
 	if ok, code := carry.CouldPass(store.CapAnswerPermissions, p, carry.Assume{}); ok || code != reason.Fallback {
 		t.Fatalf("permission in fallback: %v %s", ok, code)
 	}
+	none := permissionFacts(t, passing(), nil)
+	if ok, code := carry.CouldPass(store.CapAnswerPermissions, none, carry.Assume{}); ok || code != reason.NoListedOption {
+		t.Fatalf("permission with no options: %v %s", ok, code)
+	}
 }
 
 func TestEveryCodeHasWordsNextAndAWidenableFlag(t *testing.T) {
