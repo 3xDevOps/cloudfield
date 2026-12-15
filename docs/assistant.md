@@ -252,7 +252,8 @@ Assistant does without asking, and what it always asks you first. Closing it or
 your next visit. A member who used the Assistant before gets a card instead,
 **Review how I work** or **Keep current settings**, and nothing changes until
 they save. Only you save these answers, from the Cloudfield app or the
-`cloudfield` CLI on a signed-in device.
+`cloudfield` CLI on a signed-in device. **Settings > Assistant > How I work**
+shows whether you answered them, and **Review all answers** opens them again.
 
 ### Same account as your sessions
 

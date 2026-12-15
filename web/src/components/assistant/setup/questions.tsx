@@ -1,0 +1,94 @@
+import { useId } from 'react'
+import { AskAdmin } from '@/components/assistant/setup/ask-admin'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Input } from '@/components/ui/input'
+import { Radio, RadioGroup } from '@/components/ui/radio'
+import type { SetupAnswers, SetupQuestion } from '@/lib/assistant-setup'
+
+type QuestionProps = { question: SetupQuestion; answers: SetupAnswers; onChange: (a: SetupAnswers) => void; disabled: boolean }
+
+function Heading({ question, id }: { question: SetupQuestion; id: string }) {
+  return (
+    <p id={id} className="text-ui font-medium">
+      {question.text}
+      {question.tag && <span className="ml-2 text-ui-sm font-normal text-muted">{question.tag}</span>}
+    </p>
+  )
+}
+
+function LevelQuestion({ question, answers, onChange, disabled }: QuestionProps) {
+  const id = useId()
+  return (
+    <fieldset className="flex flex-col gap-2" aria-labelledby={id}>
+      <Heading question={question} id={id} />
+      <RadioGroup value={answers.level} onValueChange={(level) => onChange({ ...answers, level })} disabled={disabled}>
+        {question.options.map((o) => (
+          <div key={o.id} className="flex items-start gap-2">
+            <Radio id={`${id}-${o.id}`} value={o.id} disabled={o.cap?.disabled} aria-describedby={`${id}-${o.id}-line`} className="mt-1" />
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <label htmlFor={`${id}-${o.id}`} className="text-ui-sm">
+                {o.label}
+                {o.tag && <span className="ml-2 text-muted">{o.tag}</span>}
+              </label>
+              <p id={`${id}-${o.id}-line`} className="text-ui-sm text-muted">{o.line}</p>
+              {o.cap && (
+                <div className="flex flex-wrap items-center gap-x-2 text-ui-sm text-muted">
+                  <span>{o.cap.reason}</span>
+                  <AskAdmin cap={o.cap} />
+                </div>
+              )}
+            </div>
+          </div>
+        ))}
+      </RadioGroup>
+      {question.note && <p className="text-ui-sm text-muted">{question.note}</p>}
+    </fieldset>
+  )
+}
+
+function AskFirstQuestion({ question, answers, onChange, disabled }: QuestionProps) {
+  const id = useId()
+  const toggle = (chip: string, on: boolean) =>
+    onChange({ ...answers, chips: on ? [...answers.chips, chip] : answers.chips.filter((c) => c !== chip) })
+  return (
+    <fieldset className="flex flex-col gap-2" aria-labelledby={id}>
+      <Heading question={question} id={id} />
+      <div className="flex flex-wrap gap-x-4 gap-y-2">
+        {question.options.map((o) => (
+          <label key={o.id} className="flex items-center gap-2 text-ui-sm">
+            <Checkbox checked={answers.chips.includes(o.id)} disabled={disabled} onCheckedChange={(on) => toggle(o.id, on === true)} />
+            {o.label}
+          </label>
+        ))}
+      </div>
+      {question.typed && (
+        <Input
+          aria-label={question.placeholder}
+          placeholder={question.placeholder}
+          maxLength={500}
+          disabled={disabled}
+          value={answers.typed ?? ''}
+          onChange={(e) => onChange({ ...answers, typed: e.target.value })}
+        />
+      )}
+      {question.note && <p className="text-ui-sm text-muted">{question.note}</p>}
+    </fieldset>
+  )
+}
+
+/** Renders each question by its kind; a later form version adds its kinds here. */
+const renderers: Record<string, (p: QuestionProps) => React.ReactNode> = {
+  level: (p) => <LevelQuestion {...p} />,
+  ask_first: (p) => <AskFirstQuestion {...p} />,
+}
+
+export function SetupQuestions({ questions, ...rest }: Omit<QuestionProps, 'question'> & { questions: SetupQuestion[] }) {
+  return (
+    <div className="flex flex-col gap-4">
+      {questions.map((question) => {
+        const render = renderers[question.kind]
+        return render ? <div key={question.id}>{render({ question, ...rest })}</div> : null
+      })}
+    </div>
+  )
+}

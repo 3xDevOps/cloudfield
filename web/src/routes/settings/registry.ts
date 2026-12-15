@@ -29,6 +29,7 @@ export type Gates = {
   workspace: boolean
   autoUpdate: boolean
   branchPrefix: boolean
+  carryAnswers?: boolean
 }
 
 export type Category = {
@@ -92,6 +93,7 @@ export const entries: SettingEntry[] = [
   { id: 'assistant-use', category: 'assistant', label: 'Use the Assistant', help: 'Off hides the assistant everywhere but here and starts nothing for it.', keywords: 'assistant turn on turn off enable disable show assistant hide panel button shortcut', visible: (g) => g.assistant },
   { id: 'saved-connection-signins', category: 'assistant', label: 'Saved sign-ins', help: 'Sign out of a tool server.', keywords: 'mcp connections', visible: (g) => g.connections === 'removal' },
   { id: 'assistant-model', category: 'assistant', label: 'Model', help: 'The model the assistant answers with, or its agent’s default.', keywords: 'model claude codex opus sonnet llm', visible: (g) => g.assistant },
+  { id: 'how-i-work', category: 'assistant', label: 'How I work', help: 'How much your Assistant does without asking, and what it always asks you first.', keywords: 'level carry setup ask first rules', visible: (g) => g.assistant && g.carryAnswers === true },
   { id: 'auto-approve', category: 'assistant', label: 'Let the assistant act without asking', help: 'Launch, message and stop your runs without an approval card.', keywords: 'auto approve approval card', visible: (g) => g.assistant },
   { id: 'approval-rules', category: 'assistant', label: 'Approval rules', help: 'The kinds of action the assistant does without asking, and Revoke for each.', keywords: 'always approve rule revoke approval card', visible: (g) => g.assistant && g.cap.hasMethod('assistant.rules') },
   { id: 'child-runs', category: 'children', label: 'Let my sessions start subsessions', help: 'Agents in your sessions start other agents, such as a reviewer on another model.', keywords: 'subsessions delegate subagent review agent', visible: (g) => g.member && g.cap.hasMethod('child.settings') },
