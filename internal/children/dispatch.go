@@ -491,10 +491,25 @@ func stopped(activity domain.RunActivity, reason string) bool {
 		return !strings.HasPrefix(reason, domain.ReportedFailureReason)
 	case domain.ActivityNeedsYou:
 		return reason == domain.InterruptedReason || strings.HasPrefix(reason, domain.StoppedShortReasonPrefix) ||
-			strings.HasPrefix(reason, domain.UsageLimitReasonPrefix) || strings.HasPrefix(reason, domain.WaitBrokenReasonPrefix) ||
+			strings.HasPrefix(reason, domain.UsageLimitReasonPrefix) || strings.HasPrefix(reason, domain.WaitBrokenReasonPrefix) || behindTurn(reason) ||
 			strings.HasPrefix(reason, domain.DiskLimitReasonPrefix) || strings.HasPrefix(reason, domain.GuestStoppedReasonPrefix) || agentstatus.IsUsageLimitMessage(reason)
 	}
 	return false
+}
+
+// ownerName is the display name of run's owner, its member id when no name
+// is known.
+func (s *Service) ownerName(ctx context.Context, run *domain.Run) string {
+	name, err := s.memberName(ctx, run.MemberID)
+	if err != nil {
+		slog.Warn("subsessions: read a subsession owner's name", "run", run.ID, "error", err)
+	}
+	return cmp.Or(name, string(run.MemberID))
+}
+
+func behindTurn(reason string) bool {
+	return strings.HasPrefix(reason, domain.BehindTurnReasonPrefix) && strings.HasSuffix(reason, domain.InterruptOrWait) ||
+		strings.HasPrefix(reason, domain.WaitBrokenReasonPrefix) && strings.HasSuffix(reason, domain.LegacyInterruptOrWait)
 }
 
 // noticeStopped tells each parent once per stopped spell about an attached
@@ -503,7 +518,7 @@ func (s *Service) noticeStopped(ctx context.Context) error {
 	return s.noticeSpells(ctx, "child-stopped:", stoppedNoticeAfter, stopped, func(c store.ChildSpell, _ time.Time, cli string) string {
 		id := string(c.Child.RunID)
 		msg := fmt.Sprintf("Subsession %s (%s) stopped (%s) and does not continue on its own.", id, c.Child.Purpose, c.Run.Activity)
-		if c.Run.Activity == domain.ActivityNeedsYou && strings.HasPrefix(c.Run.Reason, domain.WaitBrokenReasonPrefix) && strings.HasSuffix(c.Run.Reason, domain.InterruptOrWait) {
+		if c.Run.Activity == domain.ActivityNeedsYou && behindTurn(c.Run.Reason) {
 			// A message to it would wait behind the same turn.
 			return fmt.Sprintf("Subsession %s (%s) has a message waiting behind a turn that shows no progress (%s).", id, c.Child.Purpose, c.Run.Activity) +
 				"\nAnother message waits behind that turn too. It goes on when the turn ends, or when a person interrupts the turn." +
@@ -517,12 +532,12 @@ func (s *Service) noticeStopped(ctx context.Context) error {
 		}
 		if strings.HasPrefix(c.Run.Reason, domain.AgentNotRunningReasonPrefix) {
 			return fmt.Sprintf("Subsession %s (%s) stopped: its agent is not running, so it will not report, and messages to it wait unread.", id, c.Child.Purpose) +
-				"\nIts owner " + string(c.Run.MemberID) + ", or another member who may steer it, can start the agent again with Resume or Start a new conversation on its page, or cloudfield resume " + id + "." +
+				"\nIts owner " + s.ownerName(ctx, c.Run) + ", or another member who may steer it, can start the agent again with Resume or Start a new conversation on its page, or cloudfield resume " + id + "." +
 				"\nTo go on without it: " + cli + " subsession cancel --run-id " + id
 		}
 		if strings.HasPrefix(c.Run.Reason, domain.SandboxNotStartedReasonPrefix) {
 			return fmt.Sprintf("Subsession %s (%s) stopped: its sandbox did not start, and Cloudfield does not start it on its own again, so it will not report, and messages to it wait unread.", id, c.Child.Purpose) +
-				"\nIts owner " + string(c.Run.MemberID) + ", or another member who may steer it, can try again with Resume on its page, or cloudfield resume " + id + "." +
+				"\nIts owner " + s.ownerName(ctx, c.Run) + ", or another member who may steer it, can try again with Resume on its page, or cloudfield resume " + id + "." +
 				"\nTo go on without it: " + cli + " subsession cancel --run-id " + id
 		}
 		if strings.HasPrefix(c.Run.Reason, domain.DiskLimitReasonPrefix) {

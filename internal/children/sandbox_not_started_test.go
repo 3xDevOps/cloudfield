@@ -39,7 +39,7 @@ func TestParentIsToldOnceWhenASubsessionsSandboxDidNotStart(t *testing.T) {
 	if len(told) != 1 {
 		t.Fatalf("notices = %q, want one", told)
 	}
-	for _, want := range []string{"review", "its sandbox did not start", "cloudfield resume " + child.RunID, string(h.ada.ID), reason,
+	for _, want := range []string{"review", "its sandbox did not start", "cloudfield resume " + child.RunID, "Its owner Ada, ", reason,
 		"cloudfield-internal subsession cancel --run-id " + child.RunID} {
 		if !strings.Contains(told[0], want) {
 			t.Fatalf("notice %q lacks %q", told[0], want)

@@ -201,6 +201,7 @@ const turnCutShort = (run: RunRecord) => run.reason === 'turn interrupted' || ru
 // Mirrors waitBrokenReasonPrefix in internal/scheduler/wait.go.
 const waitBrokenPrefix = 'wait broken: '
 const waitBroken = (run: RunRecord) => run.reason?.startsWith(waitBrokenPrefix) === true
+const behindTurn = (run: RunRecord) => run.reason !== undefined && stallInReason(run.reason) === 'message-behind-turn'
 // Mirrors endedShownFor in internal/sshd/attention.go.
 const endedShownForMs = 7 * 24 * 60 * 60 * 1000
 // Only a parent the store holds says it ended: the server reads the parent, so a guess could list one the server does not.
@@ -208,8 +209,8 @@ const parentEnded = (run: RunRecord, ctx: StateContext) => {
   const parent = ctx.runs[run.parent_run_id!]
   return parent !== undefined && isTerminal(parent.status)
 }
-// Mirrors domain.InterruptOrWait and stallReadyNotQueued: these reasons end with what to do.
-const stallSuffixes: [string, string][] = [[': interrupt the turn, or wait for it', 'message-behind-turn'], [': merge or queue it', 'ready-not-queued']]
+// Mirrors domain.InterruptOrWait, domain.LegacyInterruptOrWait and stallReadyNotQueued: these reasons end with what to do.
+const stallSuffixes: [string, string][] = [['. Interrupt the turn, or wait for it.', 'message-behind-turn'], [': interrupt the turn, or wait for it', 'message-behind-turn'], [': merge or queue it', 'ready-not-queued']]
 
 /** The stalled rule a broken wait's reason names by what to do; attention.list words it "Stalled: " or "Wait broken: ". */
 export function stallInReason(reason: string): string | undefined {
@@ -230,7 +231,7 @@ export function replyRefused(run: RunRecord): boolean {
 
 /** A needs-input run's action as it is without a stall. */
 export function plainNeedsInputAction(run: RunRecord): PrimaryAction {
-  return (asks(run) || turnCutShort(run) || waitBroken(run) || guestStopped(run)) && run.mode !== 'headless' ? { kind: 'reply', label: 'Reply' } : openAction
+  return (asks(run) || turnCutShort(run) || waitBroken(run) || behindTurn(run) || guestStopped(run)) && run.mode !== 'headless' ? { kind: 'reply', label: 'Reply' } : openAction
 }
 
 /** The branch whose checkout the server keeps for the session, which Resume takes up and Discard deletes. */
@@ -363,7 +364,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
       if (turnCutShort(run)) return `${plainReason(run.reason!)} · reply to continue`
       const stalled = stallOf(run)
       // Only owed-wake's reason leaves out what to do, and a Background session takes no reply.
-      if (stalled) return `Stalled: ${waitBroken(run) ? run.reason!.slice(waitBrokenPrefix.length) : run.reason ?? ''}${stalled === 'owed-wake' && run.mode !== 'headless' ? ' · reply to continue' : ''}`
+      if (stalled) return `Stalled: ${(run.reason ?? '').replace(/^(wait broken|Stalled): /, '')}${stalled === 'owed-wake' && run.mode !== 'headless' ? ' · reply to continue' : ''}`
       if (waitBroken(run)) return `Wait broken: ${run.reason!.slice(waitBrokenPrefix.length)} · reply to continue`
       return asks(run) || leftAccount(run) || diskLimited(run) || guestStopped(run) ? plainReason(run.reason!) : 'Open the session to see its request'
     },

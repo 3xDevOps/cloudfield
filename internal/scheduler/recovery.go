@@ -1285,9 +1285,10 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	// A broken wait's reason, or the turnEndedReason of an outranked one,
 	// stands in for a shown wait, never for another outcome.
 	shownWait, _, _ := cutWaiting(sc.IdleReason)
+	behindShown := sc.Stalled == domain.StallMessageBehindTurn && sc.StalledReason == r.Reason
 	if sc.IdleShown && (r.Status != domain.RunNeedsAttention ||
 		r.Reason != publicRunStatusReason(sc.IdleReason) &&
-			(shownWait == "" || !strings.HasPrefix(r.Reason, waitBrokenReasonPrefix) && r.Reason != turnEndedReason)) {
+			(shownWait == "" || !strings.HasPrefix(r.Reason, waitBrokenReasonPrefix) && !behindShown && r.Reason != turnEndedReason)) {
 		sc.IdleShown = false
 	}
 	var asleepSince, lastUsedSaved time.Time
@@ -1312,7 +1313,9 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	}
 	switch {
 	case stalled == domain.StallMessageBehindTurn:
-		parkedSince, behind = time.Time{}, strings.TrimPrefix(r.Reason, waitBrokenReasonPrefix)
+		// A release before this one wrote the reason with other words; it
+		// stands as stored while the stall lasts, so it is not told again.
+		parkedSince, behind = time.Time{}, r.Reason
 	case stalled == domain.StallOwedWake:
 		parkedSince, owed = time.Time{}, strings.TrimPrefix(r.Reason, waitBrokenReasonPrefix)
 	case r.StatusChangedAt != nil && r.StatusChangedAt.After(parkedSince):

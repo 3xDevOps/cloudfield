@@ -90,8 +90,10 @@ func TestARefusedCheckoutIsToldOnce(t *testing.T) {
 	h.publish(run, events.RunDiffPayload{Files: []events.FileDiffStat{}})
 	phone.expect(t, notification{Title: "Tidy the build", Body: clearedBody, Run: string(run.ID), Clear: true})
 
+	// One too long for a push says where the whole reason is, not a cut one.
 	again := time.Now().UTC()
-	refused.set(&events.DiffNotCurrent{Since: again, Error: ceiling})
-	h.publish(run, events.RunDiffPayload{NotCurrent: &events.DiffNotCurrent{Since: again, Error: ceiling}})
-	phone.expect(t, want)
+	long := "gitengine: " + ceiling + ": git verify-pack: signal: killed"
+	refused.set(&events.DiffNotCurrent{Since: again, Error: long})
+	h.publish(run, events.RunDiffPayload{NotCurrent: &events.DiffNotCurrent{Since: again, Error: long}})
+	phone.expect(t, notification{Title: "Tidy the build", Body: "Diff not current: open the session's Changes tab to see what to do.", Run: string(run.ID)})
 }

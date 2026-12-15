@@ -757,8 +757,8 @@ type supervised struct {
 	// reason that need replaced.
 	parkedSince time.Time
 	owedWake    string
-	// behindTurn names what has waited behind the run's quiet turn, as
-	// refreshActivities last read it.
+	// behindTurn is the reason naming what has waited behind the run's
+	// quiet turn, as refreshActivities last read it.
 	behindTurn string
 	// midTurn says the parked run's turn is still in progress (turnShown),
 	// as the last transition's raw reason had it.

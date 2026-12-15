@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -28,9 +29,17 @@ func (s *Service) checkoutNeed(ctx context.Context, run *domain.Run, n *need, he
 	if !ok {
 		return n, nil
 	}
-	return &need{key: fmt.Sprintf("refused:%s:%d", repo, state.Since.UnixNano()), body: clip(RefusedReason(state), maxBodyRunes),
+	body := RefusedReason(state)
+	if utf8.RuneCountInString(body) > maxBodyRunes {
+		body = refusedTooLong
+	}
+	return &need{key: fmt.Sprintf("refused:%s:%d", repo, state.Since.UnixNano()), body: body,
 		urgency: urgencyHigh, since: state.Since}, nil
 }
+
+// refusedTooLong is a refused checkout's push when its reason would be cut:
+// a cut one can lose what to do.
+const refusedTooLong = "Diff not current: open the session's Changes tab to see what to do."
 
 // RefusedReason words a diff a refusal of its checkout's objects stopped,
 // as Needs you and a push give it; a session VM's own error is marked as

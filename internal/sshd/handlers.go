@@ -570,7 +570,7 @@ func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
 		opened := s.cfg.Runs.InputOpened(run.ID)
 		out.Cause = string(s.cfg.Runs.Cause(run.ID, run.Activity))
 		// The row may be older than the scheduler's answer.
-		if strings.HasPrefix(run.Reason, domain.WaitBrokenReasonPrefix) {
+		if strings.HasPrefix(run.Reason, domain.WaitBrokenReasonPrefix) || strings.HasPrefix(run.Reason, domain.BehindTurnReasonPrefix) {
 			out.Stalled = string(s.cfg.Runs.Stalled(run.ID, run.Activity))
 		}
 		out.Warning = s.cfg.Runs.Warning(run.ID, run.Activity)

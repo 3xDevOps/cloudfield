@@ -175,8 +175,8 @@ func (e *supervised) quietTurn() bool {
 // What was read before stands.
 var errTurnUnread = errors.New("scheduler: the session's turn could not be read")
 
-// behindTurn names the prompt that has waited behindTurnAfter behind an
-// Enhanced run's turn, empty when none has. The stall check's parking of
+// behindTurn is the reason naming the prompt that has waited
+// behindTurnAfter behind an Enhanced run's turn, empty when none has. The stall check's parking of
 // the turn only says which runs to ask; the rule rests on what the agent
 // session itself reports: a turn is in
 // flight with no tool call open, no subagent or background task at work
@@ -267,7 +267,7 @@ func (s *Scheduler) behindTurn(ctx context.Context, run domain.RunID, standing b
 	if plural {
 		verb = " have"
 	}
-	return strings.Join(parts, " and ") + verb + " waited since " + oldest.UTC().Format("2006-01-02 15:04 UTC") +
+	return domain.BehindTurnReasonPrefix + strings.Join(parts, " and ") + verb + " waited since " + oldest.UTC().Format("2006-01-02 15:04 UTC") +
 		" behind a turn that shows no progress" + domain.InterruptOrWait, nil
 }
 

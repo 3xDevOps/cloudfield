@@ -107,8 +107,8 @@ func TestAPromptBehindAQuietEnhancedTurnNeedsYou(t *testing.T) {
 	}
 	prompts.later.Store(queued.UnixNano())
 	stalled := refreshed(t, e, e.sched, run.ID)
-	want := waitBrokenReasonPrefix + "a queued message has waited since " + queued.Format("2006-01-02 15:04 UTC") +
-		" behind a turn that shows no progress: interrupt the turn, or wait for it"
+	want := domain.BehindTurnReasonPrefix + "a queued message has waited since " + queued.Format("2006-01-02 15:04 UTC") +
+		" behind a turn that shows no progress. Interrupt the turn, or wait for it."
 	if stalled.Activity != domain.ActivityNeedsYou || stalled.Reason != want || e.sched.Stalled(run.ID, stalled.Activity) != domain.StallMessageBehindTurn ||
 		e.sched.Cause(run.ID, stalled.Activity) != events.CauseStall {
 		t.Fatalf("thirty-one minutes on: %s %q stalled %q, want needs-you %q", stalled.Activity, stalled.Reason, e.sched.Stalled(run.ID, stalled.Activity), want)
@@ -172,6 +172,66 @@ func TestARestartAnnouncesNoMessageBehindATurnAgain(t *testing.T) {
 			t.Fatalf("after the restart: %s %q seq %d, want %q seq %d still", after.Activity, after.Reason, after.StatusSeq, before.Reason, before.StatusSeq)
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// A stall an earlier release stored, with its own words, stays as it was
+// across an upgrade: still the same stall, not told again, and it ends
+// when nothing waits any more.
+func TestAnUpgradeKeepsAMessageBehindATurnStoredInEarlierWords(t *testing.T) {
+	t.Parallel()
+	e, run, prompts, ahead := quietEnhancedTurn(t)
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptWait}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	prompts.later.Store(time.Now().UnixNano())
+	ahead.Store(int64(31 * time.Minute))
+	stalled := refreshed(t, e, e.sched, run.ID)
+	if e.sched.Stalled(run.ID, stalled.Activity) != domain.StallMessageBehindTurn {
+		t.Fatalf("got %s %q, want the stall", stalled.Activity, stalled.Reason)
+	}
+	old := domain.WaitBrokenReasonPrefix + strings.TrimSuffix(strings.TrimPrefix(stalled.Reason, domain.BehindTurnReasonPrefix), domain.InterruptOrWait) +
+		": interrupt the turn, or wait for it"
+	ahead.Store(0)
+	next := e.restartAfter(t, func() {
+		if _, err := e.db.UpdateRunStatus(t.Context(), run.ID, domain.RunNeedsAttention, old, domain.ActivityNeedsYou, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		sc, err := e.sched.readSidecar(run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sc.Stalled != domain.StallMessageBehindTurn {
+			t.Fatalf("stored stall %q, want %q", sc.Stalled, domain.StallMessageBehindTurn)
+		}
+		sc.StalledReason = old
+		if err := e.sched.writeSidecar(sc); err != nil {
+			t.Fatal(err)
+		}
+	})
+	before, err := e.db.GetRun(t.Context(), run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the adopted session", func() bool {
+		sess := next.acp.session(run.ID)
+		return sess != nil && sess.State().TurnInFlight
+	})
+	for range 3 {
+		after := refreshed(t, e, next, run.ID)
+		if after.StatusSeq != before.StatusSeq || after.Reason != old || after.Activity != domain.ActivityNeedsYou ||
+			next.Stalled(run.ID, after.Activity) != domain.StallMessageBehindTurn {
+			t.Fatalf("after the upgrade: %s %q seq %d stalled %q, want needs-you %q seq %d still",
+				after.Activity, after.Reason, after.StatusSeq, next.Stalled(run.ID, after.Activity), old, before.StatusSeq)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	// Past the restart's grace for prompts to come back, nothing waits.
+	ahead.Store(int64(restartWakeGrace + time.Minute))
+	prompts.since.Store(0)
+	prompts.later.Store(0)
+	if r := refreshed(t, e, next, run.ID); r.NeedsAttention(false) || !strings.HasPrefix(r.Reason, stalledReasonPrefix) {
+		t.Fatalf("nothing waits any more: %s %q, want the quiet turn again", r.Activity, r.Reason)
 	}
 }
 

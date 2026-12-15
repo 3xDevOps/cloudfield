@@ -354,7 +354,7 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 	// behind it is a fact, and with it the run needs a member. What chose
 	// the state is still the stall, which a late start notice is told by.
 	if entry != nil && parked && stalled && entry.behindTurn != "" && d.activity == domain.ActivityWaiting && !entry.paused {
-		d.activity, d.reason = domain.ActivityNeedsYou, publicRunStatusReason(waitBrokenReasonPrefix+entry.behindTurn)
+		d.activity, d.reason = domain.ActivityNeedsYou, publicRunStatusReason(entry.behindTurn)
 		d.stalled, d.under = domain.StallMessageBehindTurn, reason
 	}
 	if entry != nil {

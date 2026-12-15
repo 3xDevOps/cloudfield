@@ -32,7 +32,8 @@ func TestACheckoutKeptForAFailedCheckShowsAndDiscards(t *testing.T) {
 			t.Fatalf("the checkout of %s went: %v", run.ID, err)
 		}
 		rows := e.refusals(t, run.ID)
-		if len(rows) != 1 || rows[0].Outcome != domain.PublishCheckoutKept || !strings.Contains(rows[0].Failure, "FIFO named .gitignore") {
+		if len(rows) != 1 || rows[0].Outcome != domain.PublishCheckoutKept ||
+			!strings.HasPrefix(rows[0].Failure, "Cloudfield could not check this checkout for work a commit cannot carry: ") || !strings.Contains(rows[0].Failure, "FIFO named .gitignore") {
 			t.Fatalf("rows of %s after the end = %+v; want the checkout kept with the check's error", run.ID, rows)
 		}
 	}

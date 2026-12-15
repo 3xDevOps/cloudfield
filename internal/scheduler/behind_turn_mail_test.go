@@ -26,8 +26,8 @@ func TestMailBehindAQuietEnhancedTurnNeedsYou(t *testing.T) {
 	}
 	ahead.Store(int64(31 * time.Minute))
 	stalled := refreshed(t, e, e.sched, run.ID)
-	want := waitBrokenReasonPrefix + "2 unread mail items (the oldest: a Cloudfield notice) have waited since " + arrived.Format("2006-01-02 15:04 UTC") +
-		" behind a turn that shows no progress: interrupt the turn, or wait for it"
+	want := domain.BehindTurnReasonPrefix + "2 unread mail items (the oldest: a Cloudfield notice) have waited since " + arrived.Format("2006-01-02 15:04 UTC") +
+		" behind a turn that shows no progress. Interrupt the turn, or wait for it."
 	if stalled.Activity != domain.ActivityNeedsYou || stalled.Reason != want || e.sched.Stalled(run.ID, stalled.Activity) != domain.StallMessageBehindTurn {
 		t.Fatalf("thirty-one minutes on: %s %q stalled %q, want needs-you %q", stalled.Activity, stalled.Reason, e.sched.Stalled(run.ID, stalled.Activity), want)
 	}

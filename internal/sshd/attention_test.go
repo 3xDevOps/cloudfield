@@ -73,7 +73,7 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 	late := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "wait broken: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn", domain.ActivityNeedsYou)
 	e.runs.mu.Lock()
 	unqueued := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "wait broken: a pull request this session waits on can merge and is not queued: merge or queue it", domain.ActivityNeedsYou)
-	behind := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it", domain.ActivityNeedsYou)
+	behind := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it.", domain.ActivityNeedsYou)
 	e.runs.stalls = map[domain.RunID]domain.Stall{late.ID: domain.StallOwedWake, unqueued.ID: domain.StallReadyNotQueued, behind.ID: domain.StallMessageBehindTurn}
 	e.runs.warnings = map[domain.RunID]string{warned.ID: "Codex dismissed questions that could not be recorded for you to see: no space left on device"}
 	e.runs.mu.Unlock()
@@ -140,7 +140,7 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 		stranded.ID:     {protocol.AttentionKindNeedsInput, "Wait broken: pr:o/r#12:checks resolved, but the agent was not woken · reply to continue"},
 		late.ID:         {protocol.AttentionKindNeedsInput, "Stalled: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn · reply to continue"},
 		unqueued.ID:     {protocol.AttentionKindNeedsInput, "Stalled: a pull request this session waits on can merge and is not queued: merge or queue it"},
-		behind.ID:       {protocol.AttentionKindNeedsInput, "Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it"},
+		behind.ID:       {protocol.AttentionKindNeedsInput, "Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it."},
 		disconnected.ID: {protocol.AttentionKindDisconnected, "Agent disconnected: eof"},
 		lost.ID:         {protocol.AttentionKindConversation, "Conversation not restored: open the agent conversation: restore conversation sess-1: Session not found"},
 		exited.ID:       {protocol.AttentionKindConversation, "Agent not running: the agent exited with code 0"},

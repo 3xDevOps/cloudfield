@@ -544,10 +544,13 @@ var attentionRows = []attentionRow{
 			switch {
 			case turnCutShort(reason):
 				item.Reason = plainReason(reason) + warning + " · reply to continue"
+			// The reason says what to do, and it is not a reply: one would
+			// wait behind the same turn, and merging is not the agent's. A
+			// stall from an earlier release keeps the wait broken prefix.
+			case r.stalled == domain.StallMessageBehindTurn && strings.HasPrefix(reason, domain.BehindTurnReasonPrefix):
+				item.Stalled = string(r.stalled)
+				item.Reason = reason + warning
 			case (r.stalled == domain.StallMessageBehindTurn || r.stalled == domain.StallReadyNotQueued) && strings.HasPrefix(reason, waitBrokenPrefix):
-				// The reason says what to do, and it is not a reply: one
-				// would wait behind the same turn, and merging is not the
-				// agent's.
 				item.Stalled = string(r.stalled)
 				item.Reason = "Stalled: " + strings.TrimPrefix(reason, waitBrokenPrefix) + warning
 			case r.stalled != "" && strings.HasPrefix(reason, waitBrokenPrefix):

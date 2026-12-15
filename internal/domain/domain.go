@@ -137,10 +137,18 @@ const (
 // merge and is not queued: what unsticks it is not a message to the agent.
 const MergeOrQueueIt = ": merge or queue it"
 
-// InterruptOrWait ends the reason of a run with a message behind a turn that
-// shows no progress: what unsticks it is not a message, which would wait
-// behind the same turn.
-const InterruptOrWait = ": interrupt the turn, or wait for it"
+// BehindTurnReasonPrefix starts, and InterruptOrWait ends, the reason of a
+// run with a message behind a turn that shows no progress: what unsticks it
+// is not a message, which would wait behind the same turn.
+const (
+	BehindTurnReasonPrefix = "Stalled: "
+	InterruptOrWait        = ". Interrupt the turn, or wait for it."
+)
+
+// LegacyInterruptOrWait ended that reason, after WaitBrokenReasonPrefix, in
+// earlier releases; a run stalled across an upgrade keeps it until the stall
+// ends.
+const LegacyInterruptOrWait = ": interrupt the turn, or wait for it"
 
 // WaitNoticeLead starts the mail that tells a run its wait resolved.
 const WaitNoticeLead = "Cloudfield: your wait "
