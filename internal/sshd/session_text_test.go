@@ -198,7 +198,7 @@ func init() {
 		"writes what the caller gave into a session's checkout and answers with its revision or nothing": {
 			protocol.MethodFilesWrite, protocol.MethodFilesUpload, protocol.MethodFilesRename, protocol.MethodFilesRemove,
 		},
-		"team memory and knowledge, which a carried session cannot write (carry RefuseMemory)": {
+		"team memory and knowledge, which a carried session cannot write (carry RefuseMemory); what it wrote before its tree was carried stays as written": {
 			protocol.MethodMemoryAdd, protocol.MethodMemoryPin, protocol.MethodMemoryUnpin, protocol.MethodMemoryRm,
 			protocol.MethodMemorySearch, protocol.MethodMemoryShow, protocol.MethodKnowledgeList, protocol.MethodKnowledgeSearch,
 			protocol.MethodKnowledgeShow, protocol.MethodKnowledgeWrite, protocol.MethodKnowledgePropose,

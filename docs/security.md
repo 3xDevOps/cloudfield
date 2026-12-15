@@ -1140,7 +1140,8 @@ member's session, Assistant or connector, reads this line instead: "Only
 carried session writes." A title the session set reads as "<your
 name>'s carried session". The rule covers its reports, status, titles,
 subsession tasks, questions, requests, mail and transcripts. It also
-covers what the session wrote before its tree was carried. It holds
+covers what the session wrote before its tree was carried, except team
+memory and knowledge, which stay as they were written. It holds
 after the tree stops being carried. After a handoff, the new owner reads
 the text in person, but only the first owner's agents read it. An agent
 that uses your teammate's signed-in CLI on their own machine reads as
