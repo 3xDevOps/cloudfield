@@ -72,11 +72,22 @@ func TestRequestDecisions(t *testing.T) {
 		if ok, _ := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, ref, "o1", "other"); ok {
 			t.Fatal("a rewrite to another commit passed")
 		}
-		if ok, err := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, ref, "o1", "n1"); err != nil || !ok {
-			t.Fatalf("allowed rewrite: %v %v", ok, err)
+		for range 2 {
+			if ok, err := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, ref, "o1", "n1"); err != nil || !ok {
+				t.Fatalf("allowed rewrite before it was pushed: %v %v", ok, err)
+			}
+		}
+		if err := f.svc.ForcePushed(ctx, r.ID, f.ws.ID, ref, "o1", "n1"); err != nil {
+			t.Fatal(err)
+		}
+		if stored, gerr := f.svc.Get(ctx, id); gerr != nil || stored.State != carry.RequestDone || stored.Result != "pushed" {
+			t.Fatalf("pushed request: %+v %v", stored, gerr)
 		}
 		if ok, _ := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, ref, "o1", "n1"); ok {
-			t.Fatal("one allowance passed twice")
+			t.Fatal("one allowance passed after it was pushed")
+		}
+		if err := f.svc.ForcePushed(ctx, r.ID, f.ws.ID, ref, "o1", "n1"); err == nil {
+			t.Fatal("one allowance was pushed twice")
 		}
 		late := raise(t, f, r, carry.RequestForcePush)
 		if _, err := f.svc.Decide(ctx, r.ID, late, true, person(f.owner)); err != nil {
