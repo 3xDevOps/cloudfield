@@ -106,12 +106,16 @@ func (s *Server) assistantCarrySet(ctx context.Context, member domain.MemberID, 
 			return nil, received
 		}
 	}
-	name, err := s.controller(ctx, member, run.ID)
-	if err != nil {
-		return nil, rpcError(err)
-	}
-	if name != "" {
-		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: name + " controls this session now"}
+	// The named session and its tree's root are written as one row: another
+	// member in control of either refuses it.
+	for _, id := range []domain.RunID{run.ID, root} {
+		name, cerr := s.controller(ctx, member, id)
+		if cerr != nil {
+			return nil, rpcError(cerr)
+		}
+		if name != "" {
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: name + " controls this session now"}
+		}
 	}
 
 	row, err := trees.SetCarriedTree(ctx, store.CarryWrite{Member: member, Run: run.ID, To: p.State, Source: store.CarrySourcePerson,

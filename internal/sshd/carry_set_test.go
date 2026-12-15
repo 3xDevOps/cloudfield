@@ -156,6 +156,22 @@ func TestCarrySetOnlyByTheOwnerFromASignedInDevice(t *testing.T) {
 	}
 }
 
+// Another member in control of a tree's root refuses carry.set on the tree
+// by any of its sessions.
+func TestCarrySetRefusedWhileAnotherMemberControlsTheRoot(t *testing.T) {
+	e := newCarrySetEnv(t, carryOn)
+	ada := e.member.ID
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	child := newCarryChild(t, e, e.run, ada, "own")
+	if _, _, err := e.srv.cfg.Control.Acquire(string(e.run.ID), string(bob.ID), "bob-tab", false); err != nil {
+		t.Fatal(err)
+	}
+	_, perr := carryCall(t, e, fromDevice(t, ada), ada, protocol.MethodAssistantCarrySet,
+		protocol.CarrySetParams{RunID: string(child.ID), State: store.CarriedCarried})
+	wantCarryError(t, "a subsession whose root another member controls", perr, protocol.CodeDenied, "Bob controls this session now")
+	wantNoMark(t, e, ada, e.run.ID)
+}
+
 func TestCarryMethodsRefusedFromAssistantAndConnector(t *testing.T) {
 	e := newCarrySetEnv(t, carryOn)
 	ada := e.member.ID
