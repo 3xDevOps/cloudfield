@@ -3,7 +3,7 @@
 // as the member decides it. The card itself is planted (daily-cards.ts).
 
 import type { Locator, Page } from '@playwright/test'
-import { type Card, dailyOptions, launchCard, plantDaily, shop, wakeCard } from './daily-cards'
+import { type Card, dailyOptions, editCard, headerHolds, launchCard, plantDaily, shop, wakeCard } from './daily-cards'
 import { expect } from './fixtures'
 import { test } from './mobile'
 
@@ -90,4 +90,16 @@ test('allow warning visible with Confirm', async ({ page, aether }) => {
   await expect(bar.getByText('This session will run tools without asking you.')).toBeInViewport()
   await expect(bar.getByRole('button', { name: 'Launch', exact: true })).toBeInViewport()
   await inReach(page, waiting, 'Launch')
+})
+
+test('a checkout card keeps its target label on a line and its diff on the first screen', async ({ page, aether }) => {
+  const { alice } = await shop(aether)
+  const planted = await plantDaily(page)
+  await page.goto(alice.url)
+  await planted.eventsOpen()
+  planted.raise(editCard)
+
+  const { waiting } = await openFromNeedsYou(page, editCard)
+  await headerHolds(waiting, editCard.daily)
+  await expect(waiting.locator('[data-slot="request-footer"]').getByRole('button', { name: 'Save edit' })).toBeInViewport()
 })

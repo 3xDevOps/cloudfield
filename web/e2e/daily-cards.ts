@@ -8,7 +8,7 @@
 // workspace and every other call are the real ones. The server's cards are
 // covered by the daily_* tests in internal/sshd and internal/assistant.
 
-import type { Page, WebSocketRoute } from '@playwright/test'
+import type { Locator, Page, WebSocketRoute } from '@playwright/test'
 import { type Aether, expect, type Member } from './fixtures'
 import { seedWorkspace } from './harness/setup'
 import type { ServerOptions } from './harness/server'
@@ -37,6 +37,16 @@ export interface Card {
   summary: string
   daily: DailyCard
   reason?: string
+}
+
+/**
+ * The card's target label keeps a line of its own beside or below the method, and the
+ * card's input starts on the first screen, not below a header the label stretched.
+ */
+export async function headerHolds(card: Locator, daily: DailyCard) {
+  const label = (await card.getByText(daily.target.label, { exact: true }).boundingBox())!
+  expect(label.width).toBeGreaterThanOrEqual(100)
+  if (daily.body) await expect(card.getByRole('region', { name: new RegExp(`^${daily.body.label}`) }).getByRole('heading')).toBeInViewport()
 }
 
 const at = (offset = 0) => new Date(Date.now() + offset).toISOString()
@@ -200,4 +210,44 @@ export const launchCard = (workspace: { id: string; name: string }): Card => {
       warning: 'This session will run tools without asking you.',
     },
   }
+}
+
+const editRun = 'run-login-redirect'
+const editLabel = 'Limit the login redirect to same-origin paths'
+
+export const editDiff = [
+  '--- a/web/src/auth/redirect.ts',
+  '+++ b/web/src/auth/redirect.ts',
+  '@@ -1,9 +1,13 @@',
+  ' export function nextPath(next: string | null): string {',
+  '-  if (!next) return \'/\'',
+  '-  return next',
+  '+  if (!next || !next.startsWith(\'/\') || next.startsWith(\'//\')) return \'/\'',
+  '+  const url = new URL(next, window.location.origin)',
+  '+  if (url.origin !== window.location.origin) return \'/\'',
+  '+  if (url.pathname === \'/login\') return \'/\'',
+  '+  return url.pathname + url.search + url.hash',
+  ' }',
+  ' ',
+  ' export function loginURL(next: string): string {',
+  '   return `/login?next=${encodeURIComponent(next)}`',
+  ' }',
+  ' ',
+].join('\n')
+
+export const editCard: Card = {
+  id: 'card-edit',
+  method: 'daily.checkout.change',
+  tool: 'aether_checkout_change',
+  input: { action: 'write', run_id: editRun, path: 'web/src/auth/redirect.ts' },
+  summary: `Edit web/src/auth/redirect.ts: ${editLabel}`,
+  reason: 'The redirect test fails on an absolute URL; this keeps next to same-origin paths.',
+  daily: {
+    title: 'Edit web/src/auth/redirect.ts',
+    target: { kind: 'run', id: editRun, label: editLabel },
+    lines: [{ label: 'Session', value: 'yours' }, { label: 'File', value: 'web/src/auth/redirect.ts' }],
+    body: { kind: 'diff', label: 'Diff', text: editDiff },
+    facts: [{ name: 'file_sha256', label: 'SHA-256 of web/src/auth/redirect.ts', value: 'b4c1e0f6a2d9c7e3815f0a4b6d2e9c1f7a3b5d8e0c2f4a6b8d0e2f4a6c8e0b2d' }],
+    confirm: 'Save edit',
+  },
 }

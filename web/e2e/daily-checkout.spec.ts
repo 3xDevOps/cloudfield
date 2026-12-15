@@ -3,50 +3,13 @@
 // Assistant's line for the call. The cards are planted (daily-cards.ts) in
 // the shapes internal/sshd/daily_checkout.go writes.
 
-import { type Card, dailyOptions, plantDaily, shop } from './daily-cards'
+import { type Card, dailyOptions, editCard, editDiff, headerHolds, plantDaily, shop } from './daily-cards'
 import { expect, test } from './fixtures'
 
 test.use({ serverOptions: dailyOptions, viewport: { width: 1440, height: 900 }, colorScheme: 'dark' })
 
 const runID = 'run-login-redirect'
 const label = 'Limit the login redirect to same-origin paths'
-
-const diff = [
-  '--- a/web/src/auth/redirect.ts',
-  '+++ b/web/src/auth/redirect.ts',
-  '@@ -1,9 +1,13 @@',
-  ' export function nextPath(next: string | null): string {',
-  '-  if (!next) return \'/\'',
-  '-  return next',
-  '+  if (!next || !next.startsWith(\'/\') || next.startsWith(\'//\')) return \'/\'',
-  '+  const url = new URL(next, window.location.origin)',
-  '+  if (url.origin !== window.location.origin) return \'/\'',
-  '+  if (url.pathname === \'/login\') return \'/\'',
-  '+  return url.pathname + url.search + url.hash',
-  ' }',
-  ' ',
-  ' export function loginURL(next: string): string {',
-  '   return `/login?next=${encodeURIComponent(next)}`',
-  ' }',
-  ' ',
-].join('\n')
-
-const editCard: Card = {
-  id: 'card-edit',
-  method: 'daily.checkout.change',
-  tool: 'aether_checkout_change',
-  input: { action: 'write', run_id: runID, path: 'web/src/auth/redirect.ts' },
-  summary: `Edit web/src/auth/redirect.ts: ${label}`,
-  reason: 'The redirect test fails on an absolute URL; this keeps next to same-origin paths.',
-  daily: {
-    title: 'Edit web/src/auth/redirect.ts',
-    target: { kind: 'run', id: runID, label },
-    lines: [{ label: 'Session', value: 'yours' }, { label: 'File', value: 'web/src/auth/redirect.ts' }],
-    body: { kind: 'diff', label: 'Diff', text: diff },
-    facts: [{ name: 'file_sha256', label: 'SHA-256 of web/src/auth/redirect.ts', value: 'b4c1e0f6a2d9c7e3815f0a4b6d2e9c1f7a3b5d8e0c2f4a6b8d0e2f4a6c8e0b2d' }],
-    confirm: 'Save edit',
-  },
-}
 
 const removed = ['docs/old-export.md', 'scripts/export-legacy.sh', 'web/src/export/legacy.ts']
 
@@ -77,11 +40,12 @@ test('an edit card shows its whole diff, and once approved shows that it was don
   const assistant = page.locator('#assistant')
   const waiting = assistant.getByRole('group', { name: `Approve this action? ${editCard.summary}` })
   const input = waiting.getByRole('region', { name: /^Diff/ })
-  const lines = diff.split('\n')
-  await expect(input).toContainText(`+5 −2 · ${lines.length} lines · ${Buffer.byteLength(diff)} B · whole`)
+  const lines = editDiff.split('\n')
+  await expect(input).toContainText(`+5 −2 · ${lines.length} lines · ${Buffer.byteLength(editDiff)} B · whole`)
   await expect(input.locator('[data-slot="daily-input"] code')).toHaveCount(lines.length)
   await expect(input.locator('[data-slot="daily-input"]')).toContainText('return url.pathname + url.search + url.hash')
   await expect(waiting).toContainText('SHA-256 of web/src/auth/redirect.ts')
+  await headerHolds(waiting, editCard.daily)
 
   await waiting.getByRole('button', { name: 'Save edit' }).click()
   await expect.poll(() => planted.confirmed).toEqual([{ confirmation_id: editCard.id, approve: true, daily_digest: `digest-${editCard.id}` }])

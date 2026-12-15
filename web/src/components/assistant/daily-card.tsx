@@ -119,11 +119,12 @@ export function DailyCardBody({ daily, reason }: { daily: DailyCard; reason?: st
 
 export function DailySource({ method, daily, origin }: { method: string; daily: DailyCard; origin?: string }) {
   return (
-    <>
+    // Wraps instead of shrinking: on a narrow card the target label takes its own line below the method.
+    <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5">
       <Code>{method}</Code>
       <span className="min-w-0 break-words">{daily.target.label}</span>
       {origin && <span className="text-ui-xs text-muted">{origin}</span>}
-    </>
+    </span>
   )
 }
 
