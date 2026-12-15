@@ -76,6 +76,8 @@ type GitHubService interface {
 	MemberPullRequestSnapshot(context.Context, domain.MemberID, string, int, func(context.Context) error) (githubservice.Account, githubservice.Snapshot, error)
 	SessionPullRequests(context.Context, domain.MemberID, domain.RunID) ([]githubservice.SessionPullRequest, error)
 	MemberPullDetails(context.Context, domain.MemberID, string, int, int, func(context.Context) error) (githubservice.Account, githubservice.PullDetails, error)
+	MemberCheckLog(context.Context, domain.MemberID, string, int, int64, int, func(context.Context) error) (githubservice.Account, githubservice.CheckLog, error)
+	MemberMergeQueue(context.Context, domain.MemberID, string, int, func(context.Context) error) (githubservice.Account, githubservice.PullQueue, error)
 }
 
 // snapshotFeedback is run.pr.feedback's checks and reviews from a snapshot,

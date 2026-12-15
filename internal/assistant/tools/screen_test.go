@@ -99,6 +99,14 @@ var cannedReplies = map[string]string{
 	protocol.MethodPRDetails: `{"repository":"acme/` + screenToken + `","state":"open ` + screenToken + `","title":"T ` + screenToken + `","head":"` + screenToken + `",` +
 		`"checks":[{"id":11,"name":"test ` + screenToken + `","status":"` + screenToken + `","conclusion":"` + screenToken + `","app":"` + screenToken + `"}],` +
 		`"files":[{"path":"src/` + screenToken + `.go","status":"` + screenToken + `"}],"read_as":"` + screenToken + `","account":"` + screenToken + `"}`,
+
+	protocol.MethodPRCheckLog: `{"repository":"acme/` + screenToken + `","check_run_id":11,"name":"test ` + screenToken + `","status":"` + screenToken + `",` +
+		`"conclusion":"` + screenToken + `","app":"` + screenToken + `","details_url":"https://ci.example/` + screenToken + `","title":"` + screenToken + `",` +
+		`"summary":"` + screenToken + `","annotations":[{"path":"src/` + screenToken + `.go","start_line":1,"message":"` + screenToken + `"}],` +
+		`"log_tail":"export TOKEN=` + screenToken + `\n","no_log":"` + screenToken + `","read_as":"` + screenToken + `","account":"` + screenToken + `"}`,
+	protocol.MethodPRQueue: `{"repository":"acme/` + screenToken + `","head":"` + screenToken + `","removal":{"at":"` + screenToken + `","reason":"` + screenToken + `"},` +
+		`"entries":[{"position":1,"number":7,"state":"` + screenToken + `","enqueued_at":"` + screenToken + `","title":"Fix ` + screenToken + `"}],` +
+		`"read_as":"` + screenToken + `","account":"` + screenToken + `"}`,
 }
 
 // cannedParams are the params a method of cannedReplies is called with

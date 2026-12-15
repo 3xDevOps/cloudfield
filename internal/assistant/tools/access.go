@@ -56,6 +56,9 @@ var accessTiers = map[string]string{
 	protocol.MethodLinearIssue:  tierRead,
 
 	protocol.MethodPRDetails: tierRead,
+
+	protocol.MethodPRCheckLog: tierRead,
+	protocol.MethodPRQueue:    tierRead,
 }
 
 // fields is, per method of accessTiers, its params type and what
@@ -148,6 +151,14 @@ var fields = map[string]secretscreen.Shape{
 		Fields: []string{"repository", "number", "state", "title", "head", "additions", "deletions", "changed_files",
 			"checks", "checks_total", "files", "next_files_page", "read_as", "account"},
 		Files: secretscreen.Files{List: "files", Keys: []string{"path"}}},
+
+	protocol.MethodPRCheckLog: {Params: protocol.PRCheckLogParams{},
+		Fields: []string{"repository", "number", "check_run_id", "name", "status", "conclusion", "app", "details_url", "title", "summary",
+			"annotations[].path", "annotations[].start_line", "annotations[].message", "log_tail", "log_cut", "no_log", "read_as", "account"},
+		Files: secretscreen.Files{List: "annotations", Keys: []string{"path"}}},
+	protocol.MethodPRQueue: {Params: protocol.PRTarget{},
+		Fields: []string{"repository", "number", "head", "queued", "can_merge", "computing", "removal.at", "removal.reason",
+			"entries[].position", "entries[].number", "entries[].state", "entries[].enqueued_at", "entries[].title", "entries_total", "read_as", "account"}},
 }
 
 // updateStatusRead is server.update_status's params without refresh,

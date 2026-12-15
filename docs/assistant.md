@@ -575,6 +575,23 @@ sign-in. Without one it fails with the real error and `connect GitHub in
 Settings → GitHub or with cloudfield github connect`
 ([Connect GitHub](environment-home.md#connect-github)).
 
+The same tool reads, for the same pull request and with the same rules, a
+check's log (method `pr.check_log`) and the merge queue (method `pr.queue`).
+`check_log` takes a `check_run_id` from the details' checks and refuses any
+other with `not found: check run <id> is not on <repo>#<n>'s head`. It
+returns the check's title, its summary up to 4,096 characters, up to 50
+annotations with each message up to 300 characters, and for a GitHub Actions
+job the last `tail_bytes` of its log: 16 KiB unless you ask for up to 64 KiB.
+It reads at most the first 8 MiB of a log; `log_cut` says the log was longer
+and the tail ends there. A check from another app has no log: `no_log` says
+`log not on GitHub Actions` and `details_url` links to it. The log is fetched
+again on every call. GitHub masks the secrets a workflow registers; a secret a
+job prints some other way is screened only when the text rule knows its shape.
+`queue` returns whether the pull request is queued, whether GitHub says it can
+merge, its last removal from the queue and why, and up to 50 entries of its
+base branch's queue with each one's position, number, state and time queued.
+A GitHub rate limit fails with the time to retry after.
+
 ## Approve an action
 
 An action that asks waits for you. The panel shows a card, **Approve this
