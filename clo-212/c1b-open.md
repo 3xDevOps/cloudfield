@@ -16,11 +16,11 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Grant store | landed, in `7a6950725` | 0 | 2 done | 0 |
 | Setup | landed, in `7a6950725` | 0 | 2 and design done | 0 |
 | Main merge (M1) | landed, `7a6950725` | 0 | none: a merge | 0 |
-| Setup rules, store side | `f12290719`, fixes not pushed | 14 fixed locally, in their landing run | round 2 next | 3-5 |
-| Widening writer, store side | `8fe565455` | counted in the row above | round 1 done by two readers | with the row above |
+| Setup rules, store side | `029f65d07` on `cloudfield/c1b-setup-rules-1` | 0 known | round 2 running | 2-3 |
+| Widening writer, store side | `3aa89ce9b` | 0 known | round 2 running | 2-3 |
 | Setup: production wiring and rules half | `fb92ab20c` | 0 | not reviewed; waits on the rule writer | 2-3 after it |
 | Home view | `1d3ab4d7f`, fixes not pushed | 9 fixed locally, in their landing run | round 2 of the reset fixes next, then the security pass | 5-7 |
-| Carried sets and owner request | `f127230e1` | 0 known | read rule: round 2 running with two readers, then the security pass | 6-9 |
+| Carried sets and owner request | `f127230e1` | 21 from round 2, triage owed | round 2 done by two readers; fixes, then the security pass | 10-14 |
 
 Migrations on the release branch, by position: main v173 to v175, grant store
 v176, setup v177. They move behind W1's when it merges.
@@ -34,6 +34,7 @@ v176, setup v177. They move behind W1's when it merges.
 | 43 | May `assistant-carry-answers` take effect on a server where the rules gate is not live? | No: carry answers takes effect only where the rules gate is live, and the server says so when the option is set. Until ruled, the setup screen shows "Ask me first about" only while the gate is live. | open |
 | 45 | in chat | in chat | open |
 | 46 | in chat | in chat | open |
+| 47 | May the security pass on the carried sets read the whole read rule again after the round 2 fixes, in place of a third round? | Yes: each real finding gets a test that fails without its fix, and the sweep plants each case. | open |
 | 44 | Where do a widening rule's classes live: a table beside the rule, or a field of the rule's predicate? | A table beside the rule, in this release's own migration; moved to the predicate before widenings ship if the rules' owner prefers it. | with the rules' owner |
 
 ## Wording awaiting a ruling
