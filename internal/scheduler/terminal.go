@@ -480,6 +480,7 @@ func (s *Scheduler) destroyKeptTerminalLocked(ctx context.Context, member domain
 	if err := s.destroyTerminalContainer(ctx, cid); err != nil {
 		return false, fmt.Errorf("scheduler: destroy kept terminal: %w", err)
 	}
+	s.changeEnvironment(member)
 	return true, nil
 }
 
@@ -565,6 +566,7 @@ func (s *Scheduler) registerTerminal(terminal *domain.Terminal, reservation *cre
 		reservation.pending = false
 	}
 	s.terminals[terminal.Member] = sup
+	delete(s.environments, terminal.Member)
 	s.mu.Unlock()
 	s.wg.Add(1)
 	go s.superviseTerminal(sup)
@@ -881,6 +883,7 @@ func (s *Scheduler) cleanupExitedTerminalLocked(ctx context.Context, sup *termin
 	owned := s.terminals[sup.member] == sup
 	if owned {
 		delete(s.terminals, sup.member)
+		delete(s.environments, sup.member)
 	}
 	s.mu.Unlock()
 	// The staged CLI is released once the matching durable terminal row is
@@ -979,6 +982,7 @@ func (s *Scheduler) EnsureTerminalTab(ctx context.Context, member domain.MemberI
 
 // TerminalStatus returns the current terminal and tab state for a member.
 func (s *Scheduler) TerminalStatus(ctx context.Context, member domain.MemberID) (domain.TerminalStatus, error) {
+	generation := s.environmentGeneration(member)
 	m, err := s.cfg.Store.GetMember(ctx, member)
 	if err != nil {
 		return domain.TerminalStatus{}, fmt.Errorf("scheduler: get member for terminal status: %w", err)
@@ -989,7 +993,7 @@ func (s *Scheduler) TerminalStatus(ctx context.Context, member domain.MemberID) 
 	}
 	row, err := s.cfg.Store.GetTerminal(ctx, member)
 	if errors.Is(err, store.ErrNotFound) {
-		return domain.TerminalStatus{SavedImage: m.Image, Container: container}, nil
+		return domain.TerminalStatus{SavedImage: m.Image, Container: container, Generation: generation}, nil
 	}
 	if err != nil {
 		return domain.TerminalStatus{}, fmt.Errorf("scheduler: get terminal status: %w", err)
@@ -997,7 +1001,7 @@ func (s *Scheduler) TerminalStatus(ctx context.Context, member domain.MemberID) 
 	tabs := terminalTabs(s.cfg.PTY.ActiveSessions(terminalPrefix(member)), member)
 	sup, cleanupPending := s.terminalSnapshot(member)
 	running := !cleanupPending && (len(tabs) > 0 || sup != nil)
-	return domain.TerminalStatus{Running: running, Image: row.Image, SavedImage: m.Image, StartedAt: row.StartedAt, Tabs: tabs, Container: container}, nil
+	return domain.TerminalStatus{Running: running, Image: row.Image, SavedImage: m.Image, StartedAt: row.StartedAt, Tabs: tabs, Container: container, Generation: generation}, nil
 }
 
 func terminalTabs(keys []ptyhost.SessionKey, member domain.MemberID) []string {
@@ -1068,6 +1072,7 @@ func (s *Scheduler) stopTerminalLocked(ctx context.Context, member domain.Member
 	if current := s.terminals[member]; current == sup {
 		delete(s.terminals, member)
 	}
+	delete(s.environments, member)
 	s.mu.Unlock()
 	s.releaseTerminalReservation(sup)
 	return nil

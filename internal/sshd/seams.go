@@ -314,9 +314,9 @@ type RunController interface {
 	// running environment terminal, and starts nothing.
 	DraftRunningEnvironment(ctx context.Context, member domain.MemberID, at time.Time) (string, error)
 	// StopTerminalOf and ResetEnvironmentOf stop or reset member's
-	// environment only while its container is still container.
-	StopTerminalOf(ctx context.Context, member domain.MemberID, container string) error
-	ResetEnvironmentOf(ctx context.Context, member domain.MemberID, container string) error
+	// environment only while it is still the generation its status named.
+	StopTerminalOf(ctx context.Context, member domain.MemberID, generation string) error
+	ResetEnvironmentOf(ctx context.Context, member domain.MemberID, generation string) error
 	// InstallAgent returns the end of the install command's output and its
 	// exit code.
 	InstallAgent(ctx context.Context, member domain.MemberID, command string) (string, int, error)

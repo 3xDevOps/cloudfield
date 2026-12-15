@@ -35,15 +35,15 @@ var personOnlyEnvironment = []string{"config_write", "profile_push", "profile_ro
 
 // environmentChange is a daily.environment as its card shows it, with
 // what its run writes: the recipe and the SHA-256 it replaces, the agent
-// it installs, or the container a stop or reset is for.
+// it installs, or the environment generation a stop or reset is for.
 type environmentChange struct {
-	p         protocol.DailyEnvironmentParams
-	card      protocol.DailyCard
-	what      string
-	content   []byte
-	revision  string
-	agent     harness.Profile
-	container string
+	p          protocol.DailyEnvironmentParams
+	card       protocol.DailyCard
+	what       string
+	content    []byte
+	revision   string
+	agent      harness.Profile
+	generation string
 }
 
 // decodeEnvironment decodes params as the card shows them, and refuses an
@@ -171,8 +171,8 @@ func (s *Server) runEnvironmentChange(ctx context.Context, member domain.MemberI
 		if p.Action == protocol.DailyEnvironmentReset {
 			run = s.cfg.Runs.ResetEnvironmentOf
 		}
-		err := run(ctx, member, c.container)
-		if errors.Is(err, scheduler.ErrTerminalReplaced) {
+		err := run(ctx, member, c.generation)
+		if errors.Is(err, scheduler.ErrEnvironmentChanged) {
 			return nil, notRun(c.what)
 		}
 		if err != nil {
@@ -204,8 +204,9 @@ func (s *Server) terminalCard(ctx context.Context, member domain.MemberID, c *en
 		return rpcError(err)
 	}
 	running := map[bool]string{true: "yes", false: "no"}[status.Running]
-	c.container = status.Container
+	c.generation = status.Generation
 	container := protocol.DailyFact{Name: "container", Label: "Container", Value: cmp.Or(status.Container, "none")}
+	generation := protocol.DailyFact{Name: "generation", Label: "Environment version", Value: status.Generation}
 	if c.p.Action == protocol.DailyEnvironmentStop {
 		if !status.Running {
 			return invalidParams(environmentMethod + ": your environment is not running; there is nothing to stop")
@@ -214,14 +215,17 @@ func (s *Server) terminalCard(ctx context.Context, member domain.MemberID, c *en
 		c.card.Title, c.card.Confirm = "Stop your environment", "Stop"
 		c.card.Lines = []protocol.DailyLine{{Label: "Terminal tabs", Value: tabs}}
 		c.card.Warning = "Stops the container and every terminal tab in it. Your home, saved image and unsaved changes stay."
-		c.card.Facts = []protocol.DailyFact{{Name: "running", Label: "Running", Value: running}, {Name: "tabs", Label: "Terminal tabs", Value: tabs}, container}
+		c.card.Facts = []protocol.DailyFact{{Name: "running", Label: "Running", Value: running}, {Name: "tabs", Label: "Terminal tabs", Value: tabs}, container, generation}
 		return nil
+	}
+	if !status.Running && status.SavedImage == "" {
+		return invalidParams(environmentMethod + ": your environment is not running and has no saved image; reset a stopped sandbox yourself with cloudfield env reset")
 	}
 	saved := cmp.Or(status.SavedImage, "none")
 	c.card.Title, c.card.Confirm = "Reset your environment", "Reset"
 	c.card.Lines = []protocol.DailyLine{{Label: "Saved image", Value: saved}, {Label: "Running", Value: running}}
 	c.card.Lost = "Deletes the sandbox, unsaved changes and your saved image."
-	c.card.Facts = []protocol.DailyFact{{Name: "saved_image", Label: "Saved image", Value: saved}, {Name: "running", Label: "Running", Value: running}, container}
+	c.card.Facts = []protocol.DailyFact{{Name: "saved_image", Label: "Saved image", Value: saved}, {Name: "running", Label: "Running", Value: running}, container, generation}
 	return nil
 }
 

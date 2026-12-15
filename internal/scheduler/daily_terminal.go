@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 
@@ -9,9 +10,9 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// ErrTerminalReplaced refuses a stop or reset meant for one environment
-// container once another has replaced it.
-var ErrTerminalReplaced = errors.New("scheduler: the environment's container changed")
+// ErrEnvironmentChanged refuses a stop or reset meant for one generation
+// of the environment once it was opened, stopped, saved or reset again.
+var ErrEnvironmentChanged = errors.New("scheduler: the environment changed")
 
 // terminalContainer is the container member's terminal runs or keeps: the
 // supervised one, else the stored row's, else the sidecar's. Empty for
@@ -36,26 +37,44 @@ func (s *Scheduler) terminalContainer(ctx context.Context, member domain.MemberI
 	return "", nil
 }
 
-// sameTerminal refuses, under member's terminal lock, once the terminal's
-// container is no longer container.
-func (s *Scheduler) sameTerminal(ctx context.Context, member domain.MemberID, container string) error {
-	current, err := s.terminalContainer(ctx, member)
-	if err != nil {
-		return err
+// environmentGeneration names member's environment as it is now. It is
+// read before what it names, and changes after any change, so a reader
+// never pairs an old view with a new generation. A server restart starts
+// every generation anew.
+func (s *Scheduler) environmentGeneration(member domain.MemberID) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.environments == nil {
+		s.environments = make(map[domain.MemberID]string)
 	}
-	if current != container {
-		return ErrTerminalReplaced
+	if s.environments[member] == "" {
+		s.environments[member] = rand.Text()
+	}
+	return s.environments[member]
+}
+
+func (s *Scheduler) changeEnvironment(member domain.MemberID) {
+	s.mu.Lock()
+	delete(s.environments, member)
+	s.mu.Unlock()
+}
+
+// sameEnvironment refuses, under member's terminal lock, once the
+// environment is no longer generation.
+func (s *Scheduler) sameEnvironment(member domain.MemberID, generation string) error {
+	if generation == "" || s.environmentGeneration(member) != generation {
+		return ErrEnvironmentChanged
 	}
 	return nil
 }
 
-// StopTerminalOf is StopTerminal while member's terminal is still
-// container.
-func (s *Scheduler) StopTerminalOf(ctx context.Context, member domain.MemberID, container string) error {
+// StopTerminalOf is StopTerminal while member's environment is still
+// generation.
+func (s *Scheduler) StopTerminalOf(ctx context.Context, member domain.MemberID, generation string) error {
 	lock := s.terminalLock(member)
 	lock.Lock()
 	defer lock.Unlock()
-	if err := s.sameTerminal(ctx, member, container); err != nil {
+	if err := s.sameEnvironment(member, generation); err != nil {
 		return err
 	}
 	if err := s.stopTerminalLocked(ctx, member); err != nil {
@@ -65,13 +84,14 @@ func (s *Scheduler) StopTerminalOf(ctx context.Context, member domain.MemberID, 
 	return nil
 }
 
-// ResetEnvironmentOf is ResetEnvironment while member's terminal is still
-// container.
-func (s *Scheduler) ResetEnvironmentOf(ctx context.Context, member domain.MemberID, container string) error {
+// ResetEnvironmentOf is ResetEnvironment while member's environment is
+// still generation. A save in flight holds the same lock, so it finishes
+// and changes the generation first.
+func (s *Scheduler) ResetEnvironmentOf(ctx context.Context, member domain.MemberID, generation string) error {
 	lock := s.terminalLock(member)
 	lock.Lock()
 	defer lock.Unlock()
-	if err := s.sameTerminal(ctx, member, container); err != nil {
+	if err := s.sameEnvironment(member, generation); err != nil {
 		return err
 	}
 	return s.resetEnvironmentLocked(ctx, member)

@@ -125,6 +125,21 @@ func TestDailyResetAndStopRejectReplacement(t *testing.T) {
 	}
 }
 
+// TestNothingToResetMakesNoCard: with the environment stopped and no
+// saved image there is no stop or reset card.
+func TestNothingToResetMakesNoCard(t *testing.T) {
+	t.Parallel()
+	e, runs, _ := newEnvironmentEnv(t)
+	runs.mu.Lock()
+	runs.running, runs.saved = false, ""
+	runs.mu.Unlock()
+	for _, action := range []string{protocol.DailyEnvironmentStop, protocol.DailyEnvironmentReset} {
+		if card, perr := envCard(t, e, e.member.ID, protocol.DailyEnvironmentParams{Action: action}); perr == nil {
+			t.Errorf("%s card with nothing running or saved = %+v, want refused", action, card.Card)
+		}
+	}
+}
+
 // TestEnvironmentCardsRenderAndMatch: every environment card holds the
 // shape the dashboard reads: lists, never null, and known kinds.
 func TestEnvironmentCardsRenderAndMatch(t *testing.T) {

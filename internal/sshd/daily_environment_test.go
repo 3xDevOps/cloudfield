@@ -21,8 +21,8 @@ import (
 )
 
 // envRuns is fakeRuns with an environment that runs or not and drafts
-// recipe. Its status names container; current is the container the
-// scheduler holds when a stop or reset runs.
+// recipe. Its status names container, as its generation too, and saved;
+// current is the container the scheduler holds when a stop or reset runs.
 type envRuns struct {
 	*fakeRuns
 	mu          sync.Mutex
@@ -30,6 +30,7 @@ type envRuns struct {
 	recipe      string
 	container   string
 	current     string
+	saved       string
 	installErr  error
 	installOut  string
 	installCode int
@@ -56,7 +57,7 @@ func (r *envRuns) set(running bool, recipe string) {
 func (r *envRuns) TerminalStatus(context.Context, domain.MemberID) (domain.TerminalStatus, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return domain.TerminalStatus{Running: r.running, SavedImage: "cloudfield-env:saved-1", Tabs: []string{"main"}, Container: r.container}, nil
+	return domain.TerminalStatus{Running: r.running, SavedImage: r.saved, Tabs: []string{"main"}, Container: r.container, Generation: r.container}, nil
 }
 
 // DraftEnvironment starts the environment when it is not running.
@@ -86,14 +87,14 @@ func (r *envRuns) DraftRunningEnvironment(_ context.Context, member domain.Membe
 
 func (r *envRuns) StopTerminalOf(_ context.Context, member domain.MemberID, container string) error {
 	if r.held() != container {
-		return scheduler.ErrTerminalReplaced
+		return scheduler.ErrEnvironmentChanged
 	}
 	return r.record("terminal-stop:" + string(member))
 }
 
 func (r *envRuns) ResetEnvironmentOf(_ context.Context, member domain.MemberID, container string) error {
 	if r.held() != container {
-		return scheduler.ErrTerminalReplaced
+		return scheduler.ErrEnvironmentChanged
 	}
 	return r.record("env-reset:" + string(member))
 }
@@ -128,7 +129,7 @@ func newEnvironmentEnv(t *testing.T) (*testEnv, *envRuns, *memberhome.Manager) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runs := &envRuns{running: true, recipe: recipeA, container: "container-1", current: "container-1"}
+	runs := &envRuns{running: true, recipe: recipeA, container: "container-1", current: "container-1", saved: "cloudfield-env:saved-1"}
 	e := newTestEnv(t, func(c *Config) {
 		withProfiles(t)(c)
 		c.Homes, c.Config, c.AssistantActions = homes, NewConfigBackend(homes, c.Store), true

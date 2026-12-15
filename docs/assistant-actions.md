@@ -476,13 +476,17 @@ never starts one:
 The recipe's `# Drafted by Cloudfield on` line holds the minute the server
 first made the card; the Assistant cannot set it.
 
-The card pins what it shows: your member id, the environment's container,
-the SHA-256 of the drafted recipe and of the recipe it replaces, and
-whether the agent is installed. If one changed
-before you approve, nothing runs, for example
+The card pins what it shows: your member id, the environment's container
+and version, the SHA-256 of the drafted recipe and of the recipe it
+replaces, and whether the agent is installed. If one changed before you
+approve, nothing runs, for example
 `Not run: the drafted recipe changed after this card was made.`
-A `stop` or `reset` card acts only on the container it was made for, never
-on one that replaced it. The Assistant reads back only what the change did,
+The environment version changes whenever the environment is opened,
+stopped, saved or reset, so a `stop` or `reset` card acts only on the
+environment as it showed it; a save still running when you approve a
+reset finishes first, and the reset then does not run. With your
+environment stopped and no saved image, the Assistant makes no `reset`
+card; reset a stopped sandbox yourself with `cloudfield env reset`. The Assistant reads back only what the change did,
 such as the first 32 hex digits of the recipe's new SHA-256, never an install's output: an install
 that does not finish answers
 `daily.environment: the install did not finish. Run it in the environment terminal to see its output.`
