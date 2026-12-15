@@ -35,8 +35,8 @@ func setup(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := server.Close(); err != nil {
-			t.Error(err)
+		if closeErr := server.Close(); closeErr != nil {
+			t.Error(closeErr)
 		}
 	})
 	db, err := sql.Open("sqlite", "file:"+url.PathEscape(path)+"?_txlock=immediate&_pragma=foreign_keys(1)")

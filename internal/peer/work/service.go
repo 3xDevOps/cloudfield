@@ -74,7 +74,8 @@ func (s Service) Ask(ctx context.Context, b peer.Binding, r peer.Request) (resul
 	if err == nil && r.Kind == "owner_of" {
 		if s.Controller == nil {
 			err = peer.ErrUnavailable
-		} else {
+		} else if err = db.RecordOwnerRead(ctx, b, rec.ID, reads); err == nil {
+			reads = nil
 			var controller domain.MemberID
 			controller, err = s.Controller(ctx, r.Subject.Run)
 			if err == nil {

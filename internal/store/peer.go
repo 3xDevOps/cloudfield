@@ -268,7 +268,7 @@ func peerReads(ctx context.Context, tx *sql.Tx, id string) ([]peer.Read, error) 
 	return reads, rows.Err()
 }
 
-func savePeerEvidence(ctx context.Context, tx *sql.Tx, p peer.Record, reads []peer.Read, answer *peer.Answer, now time.Time) error {
+func savePeerReads(ctx context.Context, tx *sql.Tx, p peer.Record, reads []peer.Read, now time.Time) error {
 	for i, r := range reads {
 		if r.AsMember != p.Binding.Member || r.Method == "" || r.Target == "" || r.At.Before(p.CreatedAt) || r.At.After(now) {
 			return peer.ErrInvalid
@@ -278,6 +278,10 @@ func savePeerEvidence(ctx context.Context, tx *sql.Tx, p peer.Record, reads []pe
 			return err
 		}
 	}
+	return nil
+}
+
+func savePeerAnswer(ctx context.Context, tx *sql.Tx, p peer.Record, reads []peer.Read, answer *peer.Answer, now time.Time) error {
 	if answer == nil {
 		return nil
 	}
@@ -331,6 +335,17 @@ func (s PeerStore) Finish(ctx context.Context, b peer.Binding, id string, reads 
 		if !peer.ReadOnly(p.EffectiveKind) {
 			return peer.ErrInvalid
 		}
+		if p.EffectiveKind == "owner_of" && answer != nil {
+			if len(reads) != 0 {
+				return peer.ErrInvalid
+			}
+			reads, err = peerReads(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+		} else if err = savePeerReads(ctx, tx, p.Record, reads, now); err != nil {
+			return err
+		}
 		if p.revoked || !now.Before(*p.ExpiresAt) {
 			answer = nil
 		} else {
@@ -346,7 +361,7 @@ func (s PeerStore) Finish(ctx context.Context, b peer.Binding, id string, reads 
 				answer = nil
 			}
 		}
-		if err = savePeerEvidence(ctx, tx, p.Record, reads, answer, now); err != nil {
+		if err = savePeerAnswer(ctx, tx, p.Record, reads, answer, now); err != nil {
 			return err
 		}
 		return closePeer(ctx, tx, p.Record, now, answer != nil)

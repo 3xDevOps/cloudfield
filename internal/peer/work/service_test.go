@@ -38,7 +38,7 @@ func TestEveryWorkReadCommitsBeforeReturn(t *testing.T) {
 		t.Fatalf("answer %+v, %v", got, err)
 	}
 	var target string
-	if err := f.db.QueryRow("SELECT target FROM peer_read WHERE request_id=? AND as_member=?", got.ID, f.asker).Scan(&target); err != nil || target != "run-live" {
+	if err = f.db.QueryRow("SELECT target FROM peer_read WHERE request_id=? AND as_member=?", got.ID, f.asker).Scan(&target); err != nil || target != "run-live" {
 		t.Fatalf("recorded %q, %v", target, err)
 	}
 	f.exec(t, "UPDATE runs SET member_id=?", f.asker)
@@ -114,10 +114,10 @@ func TestWorkDeadlineAndRestartLeaveNoWait(t *testing.T) {
 	}
 	f.now = *rec.ExpiresAt
 	var path string
-	if err := f.db.QueryRow("SELECT file FROM pragma_database_list WHERE name='main'").Scan(&path); err != nil {
+	if err = f.db.QueryRow("SELECT file FROM pragma_database_list WHERE name='main'").Scan(&path); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.server.Close(); err != nil {
+	if err = f.server.Close(); err != nil {
 		t.Fatal(err)
 	}
 	db, err := store.Open(path)
@@ -126,8 +126,8 @@ func TestWorkDeadlineAndRestartLeaveNoWait(t *testing.T) {
 	}
 	f.server, s.DB = db, db
 	t.Cleanup(func() {
-		if err := db.Close(); err != nil {
-			t.Error(err)
+		if closeErr := db.Close(); closeErr != nil {
+			t.Error(closeErr)
 		}
 	})
 	got, err = s.Result(t.Context(), r.Binding, rec.ID)
@@ -173,5 +173,44 @@ func TestPeerBusyControllerHonorsLookupDeadline(t *testing.T) {
 	got, err := s.Ask(t.Context(), r.Binding, r.Request)
 	if !called || err != nil || got.State != "unavailable" || got.Answer != nil {
 		t.Fatalf("controller called=%v, result %+v, %v", called, got, err)
+	}
+	var count int
+	if err = f.db.QueryRow("SELECT count(*) FROM peer_read WHERE as_member=? AND target='run-live'", f.asker).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("recorded reads at deadline %d, %v", count, err)
+	}
+}
+
+func TestPeerControllerRequiresCommittedRead(t *testing.T) {
+	f := setup(t)
+	s := f.service(t)
+	f.run(t, "run-live", false)
+	r := f.request("owner_of", peer.Subject{Run: "run-live"})
+	f.exec(t, `CREATE TRIGGER record_read BEFORE INSERT ON peer_read BEGIN SELECT RAISE(ABORT,'record read'); END`)
+	called := false
+	s.Controller = func(context.Context, domain.RunID) (domain.MemberID, error) {
+		called = true
+		return f.owner, nil
+	}
+	got, err := s.Ask(t.Context(), r.Binding, r.Request)
+	if called || err == nil || got.Answer != nil {
+		t.Fatalf("controller called=%v, result %+v, %v", called, got, err)
+	}
+}
+
+func TestPeerControllerUsesOneRecordedRead(t *testing.T) {
+	f := setup(t)
+	s := f.service(t)
+	f.run(t, "run-live", false)
+	r := f.request("owner_of", peer.Subject{Run: "run-live"})
+	s.Controller = func(context.Context, domain.RunID) (domain.MemberID, error) {
+		var count int
+		if err := f.db.QueryRow("SELECT count(*) FROM peer_read WHERE target='run-live'").Scan(&count); err != nil || count != 1 {
+			t.Fatalf("reads before sampling %d, %v", count, err)
+		}
+		return f.owner, nil
+	}
+	got, err := s.Ask(t.Context(), r.Binding, r.Request)
+	if err != nil || got.Answer == nil || got.State != "answered" {
+		t.Fatalf("owner result %+v, %v", got, err)
 	}
 }
