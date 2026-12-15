@@ -3,7 +3,9 @@
 Status: a design to review, for release W of the Assistant overhaul. It
 details section H.2 (W) of `clo-212/plan-v2.md` (branch
 `reports/clo-212-plan-v2`, `848b27f7d`). Where this design and the plan
-differ, section 2 says so and why. Nothing here is built.
+differ, section 2 says so and why. Parts of W1 are built: where a part has
+"Interfaces as built", those shapes stand over the designed ones in that part,
+and other releases build on them.
 
 Facts about today's code are from `main` at `77f8ddec7` and cite `file:line`.
 Facts about the CLO-177 decision components are from branch
@@ -36,20 +38,21 @@ reason beside every question their sessions ask; open Handled for you and
 Activity; keep the conversation history across New conversation; open a home
 with decisions and running work with the Assistant off. Nothing is done alone.
 
-**Two release pull requests.** The detailed design comes to about 25,500
+**Two release pull requests.** The detailed design comes to about 26,500
 lines against the plan's 15,500 (reasons per part, in each part's Size). W is
 therefore cut at one seam into two release pull requests. Each merges
 switched off, with its own whole-release pass and security pass.
 
 | Pull request | Holds | Waits for | Lines |
 |---|---|---|---|
-| **W1 runtime and engine** | W-18, W-01, W-02, W-19, W-04, W-09, W-10, W-12, W-17, W-13 (record, hidden draw, reads), W-05 (server), W-11 (standing block; the brief's method), W-07 (server half), W-16 (evals) | Release 1 merged, the seams | about 16,100 |
-| **W2 record and surfaces** | W-03, W-13 (reveal and read sites), W-14, W-15, W-06, W-08, W-07 (home and resume card), W-05 and W-11 (panel pieces), W-17 (panel line), W-09 (a replaced question wakes again), W-16 (the proof) | W1, CLO-177 merged, the onboarding changes merged, seam S5 | about 9,400 |
+| **W1 runtime and engine** | W-18, W-01, W-02, W-19, W-04, W-09, W-10, W-12, W-17, W-13 (record, hidden draw, reads), W-05 (sequence floor, replace hook, protocol types), W-11 (standing block; the brief's method), W-07 (server half), W-16 (evals) | Release 1 merged, the seams | about 15,100 |
+| **W2 record and surfaces** | W-03, W-13 (reveal and read sites), W-14, W-15, W-05 history (the history table and reader, rotation, retention, Delete history, temporary conversations, the divider, the panel pieces), W-06, W-08, W-07 (home and resume card), W-11 (panel pieces), W-17 (panel line), W-09 (a replaced question wakes again), W-16 (the proof) | W1, CLO-177 merged, the onboarding changes merged, seam S5 | about 11,300 |
 
 - Nothing in W1 edits the panel, the Needs you page or the question store, so
   W1 waits for neither CLO-177 nor the onboarding changes.
-- M and C1 build on W1: M-04 on W-17, M-10 on W-05, M-07 and C-06 on W-12,
-  M-03 on W-11's sections.
+- M and C1 build on W1: M-04 on W-17, M's flush turn on W-05's replace hook,
+  M-07 and C-06 on W-12, M-03 on W-11's sections.
+- M's search part (M-10) reads W-05's history table, so it builds after W2.
 - **Neither option is switched on before W2 has merged and the proof has
   passed on a private instance.** W1 alone records no who-answered (W-03), so
   the wake option stays off between the two merges. The sandbox option
@@ -64,8 +67,9 @@ switched off, with its own whole-release pass and security pass.
 | W-02 | A one-off agent session for a wake turn | 1,220 | | +170 / | 600 | high | W-01 |
 | W-03 | A typed actor on answers, replies, notes, messages | | 1,780 | / +250 | 1,300 | high | CLO-177 merged |
 | W-04 | Budget ledger and counts | 995 | | +115 / | 900 | high | |
-| W-05 | History across New conversation; Delete history | 1,685 | 460 | +95 / | 850 | high | |
-| W-06 | Items in the conversation; reply marks; result cards | | 2,195 | / +95 | 1,300 | high (was normal: stored data and an access check) | W-05 |
+| W-05 | Sequence floor; the replace hook; history protocol types | about 730 | | +0 / | 850 (with W-05 history) | high | |
+| W-05 history | History across New conversation; Delete history; retention; temporary conversations; the divider | | about 2,360 | / +95 | | high | W-05 |
+| W-06 | Items in the conversation; reply marks; result cards | | 2,195 | / +95 | 1,300 | high (was normal: stored data and an access check) | W-05 history |
 | W-07 | The hold while off; the home with the Assistant off | 780 | 600 | +170 / +80 | 900 | high | Floor; S3; onboarding, S5 for the web half |
 | W-08 | Push opens the item it is about | | 600 | / +110 | 250 | normal | W-06 |
 | W-09 | Events for every own session; stalls; eligibility | 525 | 60 | +45 / +60 | 350 | high | CLO-177 for the W2 piece |
@@ -79,10 +83,13 @@ switched off, with its own whole-release pass and security pass.
 | W-17 | Context levels | 1,845 | 120 | +245 / | 900 | high | S1, S3, Release 1 |
 | W-18 | The two options | 200 | | +40 / | 100 | high | |
 | W-19 | The Assistant's directory is sized and counted | 680 | | +30 / | 600 | high | |
-| | | **16,097** | **9,425** | +1,847 / +895 | 15,450 | | |
+| | | **about 15,100** | **about 11,300** | +1,752 / +990 | 15,450 | | |
 
-W-05's W1 figure includes dropping tool result bodies at close (D-1 of
-section 5). The requirements column is what section 6's
+W-05's W1 figure is the floor, the hook and the protocol types as built.
+W-05 history is its own part in W2: the 460 lines of panel pieces and about
+1,900 lines of server and divider work, which is the history work this design
+first placed in W1 and the requirements its section adds. It includes
+dropping tool result bodies at close (D-1 of section 5). The requirements column is what section 6's
 requirements add to each part's own size estimate; the part sections keep
 their own estimates and list the additions under "Requirements added before
 the build".
@@ -137,8 +144,8 @@ Where a part section and this section differ, this section stands.
     line per handled item is written through it under the key
     `pick:<item key>`.
 11. **Small interface points settled here.**
-    - `contextlevel.EventLevel(ctx, member, kind string, run *domain.Run)`
-      takes the member event's kind and session, not a bus event.
+    - `contextlevel.Resolver.EventLevel(ctx, member, kind, run)` takes the
+      member event's kind and session, not a bus event.
     - `contextlevel.Store` gains `Drops(ctx, ref) ([]Drop, error)`; W-05
       reads levels for history frames through it.
     - `wake.Consumer` takes a clock, as `memberevent.Recorder` does
@@ -193,7 +200,7 @@ set them. Then four lanes at once; no two lanes edit one file.
 | A runtime | W-01 → W-02 → W-19 | `internal/egress/`, `internal/runtime/` spec field, `internal/scheduler/assistant_*`, `internal/assistant/oneoff.go`, `internal/disk/`, `internal/scheduler/reclaim.go` | yes, all of it; W-02's one `dispatch` check rides in lane C |
 | B engine | W-04 → W-09 → W-10 (store) → W-10 (consumer) | `internal/store/assistant_budget.go`, `assistant_wake.go`, `wake_batch.go`, `member_event.go`, `internal/memberevent/`, `internal/watch/`, `internal/wake/`, `internal/push/assistant_wake.go` | yes, with a fake runner in place of `RunOneOff`; the pack section waits for S4 |
 | C trust | W-17 (package, stores) → W-13 (core) → W-12 (door file) → after S1, S2, S3 and Release 1: W-17 rows, `dispatch`, gate; W-12 wiring; W-07 server half | `internal/contextlevel/`, `internal/shadow/`, `internal/store/context_level.go`, `forge_login.go`, `shadow.go`, `internal/grant/wake.go`, then `tools.go`, `confirm.go`, `connector.go`, `decide.go` | the packages and stores, yes; every edit to `tools.go`, `confirm.go`, `decide.go` waits |
-| D conversation | W-05 (server) → W-11 | `internal/acphost/`, `internal/assistant/history.go`, `assistant.go` `resetLocked` and `send`, `internal/assistant/standing/` sections, `brief.go` | W-05 yes; W-11's block waits for S4, its brief method does not |
+| D conversation | W-05 (floor, hook, protocol types) → W-11 | `internal/acphost/`, `internal/assistant/replace.go`, `assistant.go` `resetLocked` and `send`, `internal/protocol/assistant_history.go`, `internal/assistant/standing/` sections, `brief.go` | W-05 yes; W-11's block waits for S4, its brief method does not |
 
 Then W-16's evals, the whole-release pass, the security pass, CI on the final
 head.
@@ -202,7 +209,7 @@ head.
 land**: W-18's fields; all of lane A (W-01, W-02, W-19); W-04; W-09; W-10's
 store and its consumer against a fake runner; the `contextlevel` and `shadow`
 packages with their stores (W-17 and W-13 core); W-12's door in its own file
-with its grant tests; W-05's server; W-11's brief method; W-07's
+with its grant tests; W-05's floor and hook; W-11's brief method; W-07's
 `resume.go`, `assistant.resume` and store column; W-16's wake script.
 
 **W2**, after W1 merges. Two lanes wait on other work:
@@ -210,7 +217,7 @@ with its grant tests; W-05's server; W-11's brief method; W-07's
 | Lane | Parts, in order | Waits for |
 |---|---|---|
 | E record | W-03 → W-13 reveal and read sites → W-14 → W-15 | CLO-177 merged |
-| F conversation and home | W-05 panel pieces → W-06 → W-08; W-11 brief in the panel; W-07 home and resume card; W-17 panel line | onboarding changes merged, S5 |
+| F conversation and home | W-05 history (server and divider, then its panel pieces) → W-06 → W-08; W-11 brief in the panel; W-07 home and resume card; W-17 panel line | onboarding changes merged, S5 (W-05 history's server and divider wait only for W1) |
 
 Then W-16's proof on the W2 head, the whole-release pass, the security pass.
 W-03's store, domain and item-log work can be written early on a branch off
@@ -222,7 +229,7 @@ One whole-release reviewer and one security-minded pass per release pull
 request. Findings are fixed on the same branch.
 
 **Mobile gate** (plan J): W-05's protocol types are stable from W1; W-03,
-W-06, W-07, W-08 and W-14's shapes are in W2. A phone client may start
+W-05 history, W-06, W-07, W-08 and W-14's shapes are in W2. A phone client may start
 against the W2 branch once those parts pass their second review round.
 
 ## 4. Proof and off switches
@@ -318,7 +325,7 @@ authority, secrets and feasibility. It added the requirements listed under
 | W-02 | W1 | R-02-1 to R-02-3 | `TestKVMReadyAssistantVMReachesEverySocket`, `TestOneOffCallbacksBracketTheExecAndThePrompt`, `TestStopOnAOneOffSendsTheWaitingPromptAtOnce` | +170 |
 | W-03 | W2 | R-03-1 to R-03-6 | `TestReversibleCallRecordsItsTurn`, `TestWatchSourceIsSetByTheServer`, `TestActorMigrationOnAPopulatedDatabase`, `TestPermissionAnswerFromEitherMethodRecordsItsActor`, `TestApprovedParkedCardAuditsItsWakeOrigin`, `TestAnswerActorIsSetByTheServer`, `TestRuleApprovedInjectRecordsAssistantRule` | +250 |
 | W-04 | W1 | R-04-1, R-04-2 | `TestPassesWithoutACardAreCounted`, `TestBudgetPushesFollowSentWakes` | +115 |
-| W-05 | W1 | R-05-1, R-05-2 | `TestSeqFloorStoredBeforeLogRemoved`, `TestTemporaryConversationCardsDeletedAtItsEnd` | +95 |
+| W-05 history | W2 | R-05-1, R-05-2 | `TestSeqFloorStoredBeforeLogRemoved`, `TestTemporaryConversationCardsDeletedAtItsEnd` | +95 |
 | W-06 | W2 | R-06-1 to R-06-3 | `TestSubjectKeyHoldsIdsOnly`, `TestWakeSubjectShapeAccepted`, `TestTwoReadsInOneTurnWriteTwoCards` | +95 |
 | W-07 | W1, W2 | R-07-1 to R-07-5 (W1), R-07-6 (W2) | `TestResumeBindsToHoldGeneration`, `TestResumeComparesAndClearsInOneTransaction`, `TestResumeListHoldsInactiveRules`, `TestResumeLiftsTheHold`, `TestHeldCallsRaisePushedCardsWithTheHoldTime`, `assistant-wake-line.spec.ts` | +170 W1, +80 W2 |
 | W-08 | W2 | R-08-1 | `TestWakeCardPushNamesItsCard`, `assistant-card-from-push.spec.ts` (and `.mobile`) | +110 |
@@ -332,7 +339,7 @@ authority, secrets and feasibility. It added the requirements listed under
 | W-17 | W1 | R-17-1 to R-17-8 | `TestConnectorPromptRefusedAfterAReadThatFollowsAConnectorPrompt`, `TestStandingBlockHoldsNoSessionTitle`, `TestWatchListResolvesByItsTargetsTree`, `TestMemoryAddResolvesSimilarNotesByAuthor`, `TestTreeAnotherMemberOnceControlledStaysTeam`, `TestCloseCheckAndViewContextResolveByTheirText`, `TestForgeAuthorMapsOnlyThroughSignIn`, `TestOptionChangeLowersOpenContexts`, `TestRetriedWakeKeepsItsOneContext` | +245 (net of −40) |
 | W-18 | W1 | R-18-1 | `TestWakeOffAtStartMarksRunningWakesInterrupted` | +40 |
 | W-19 | W1 | R-19-1 | `TestAssistantStartRemeasuresBeforeRefusing` | +30 |
-| **All** | | 67 requirements | | **+1,847 W1, +895 W2** |
+| **All** | | 67 requirements | | **+1,752 W1, +990 W2** |
 
 A second pass checked every hold, card, refusal and budget against the rule that nothing waits unseen; its requirements are R-02-3, R-07-5, R-07-6, R-08-1, R-10-10, R-10-11 and R-14-1.
 
@@ -529,6 +536,11 @@ Row numbers are stable; removed rows leave a gap.
 | 184 | W-17 | Card line | … has read more than one of your sessions, and these words would go to another. |
 | 185 | W-17 | Card line | … would send words from one session to another. |
 | 186 | W-17 | Park reason in a turn the Assistant started on its own (shown on the parked card) | the same sentence with "this turn your Assistant started on its own" for "this conversation" |
+| 277 | W-10 | End reason, and its entry in the status's held list (to confirm) | the daily limit of <n> was reached |
+| 279 | W-07 | Resume item, revoked grant (to confirm) | In <workspace>: revoked (grant v<n>) |
+| 280 | W-07 | Resume item, grant that only observes (to confirm) | In <workspace>: observe only |
+| 281 | W-07 | Resume item, expired grant (to confirm) | In <workspace>: expired <time> |
+| 282 | W-07 | Resume item in a workspace the member no longer reaches (to confirm) | In a workspace you no longer reach: ... |
 
 ### Push notifications
 | # | Part | Title | Body |
@@ -588,6 +600,19 @@ Row numbers are stable; removed rows leave a gap.
 | 235 | W-18 | `cloudfield-server: assistant-wake needs assistant-sandbox: wake turns run only in the Assistant's sandbox; set assistant-sandbox=true or assistant-wake=false` (alternative) |
 | 236 | W-19 | `scheduler: your Assistant's files take <size>, over their <limit> limit (conversation files <size>, history <size>, measured <time> UTC). New turns start again below it: New conversation deletes the conversation files; Delete history deletes the history` |
 | 237 | W-19 | `scheduler: your Assistant's files are too many to measure (more than 2000000 files and folders, or nested more than 256 deep); New conversation deletes the conversation files` |
+| 265 | W-12 | `a choice that lasts is made only by a person` (to confirm) |
+| 266 | W-12 | `the call names no session of your own` (to confirm) |
+| 267 | W-12 | `the call names no workspace of your own` (to confirm) |
+| 268 | W-12 | `watch <id> is not your own` (to confirm) |
+| 269 | W-12 | `question <id> is not your own` (to confirm) |
+| 270 | W-12 | `request <id> is not your own` (to confirm) |
+| 271 | W-12 | `workspace <ws> not found` (to confirm) |
+| 272 | W-12 | `workspace <ws> is not your own` (to confirm) |
+| 273 | W-12 | `the launch may move to an account that is not your own` (to confirm) |
+| 274 | W-12 | `the call does not name session <run>'s workspace` (to confirm) |
+| 275 | W-12 | `the call acts for another member` (to confirm) |
+| 276 | W-12 | `an answer in words is not an option of question <id> now` (to confirm) |
+| 278 | W-19 | `too many files and folders to measure` (to confirm) |
 
 ### CLI output and server options
 | # | Part | Text |
@@ -820,7 +845,7 @@ With `assistant-wake` off nothing calls it, and `RunOneOff` refuses a `wake` one
 - Lock order as side questions: `m.queue`, then `m.op`, each with `TryLock`; busy (a person turn, a queued prompt in the store, a side question, a sign-in, a live session with open work as `side_question.go:141-142` reads it, another one-off) returns `ErrOneOffBusy`, and W-10 retries at its next tick. No slot of W-10's own.
 - While it runs `m.oneOff` holds its cancel and kind; `advance` treats it as busy, so a person's prompt queues and is sent when it ends. `Service.Cancel(member)` (the panel's **Stop**) cancels a running one-off; `AssistantStatus.OneOff` says one runs (W2 draws the line).
 - Its start: `s.stop` on the idle conversation adapter (which closes the conversation listener), then its own listener at `<tools-dir>/one-off.sock` with `tools.Server{Only: spec.Methods, Bind: spec binding}`, then `StartAssistantExec` (fresh container, swept home, verified sign-in), then `acphost.Start` with `SessionID ""`, `ClaudeOptions` from W-01, the bridge `mcp --assistant --socket /run/aether-assistant/one-off.sock --methods <list>`, and the log at `<assistant-dir>/<member>/one-offs/<kind>-<ref>.items.jsonl`. `spec.Started` is called with the exec identity after the exec is created and before it starts; `spec.Sent` after the prompt is written.
-- Every Assistant container, ready or new, is created with `tools.sock`, `one-off.sock` and `egress.sock` present in the tool-socket directory; listeners bind at those paths and leave them when they close.
+- Every Assistant container, ready or new, is created with `assistant.sock`, `one-off.sock` and `egress.sock` present in the tool-socket directory; listeners bind at those paths and leave them when they close.
 - The instructions directory holds exactly the one-off's `CLAUDE.md` and `AGENTS.md` while it runs; the next conversation open writes the conversation's (`assistant.go:524-527`). So the responder gets no `MEMORY.md`.
 - Its end: `acp.Close`, stop the exec, remove its `ConversationFiles` by its session id, close its listener, `StopAssistantContainers`, then `prepare` a ready container so the next conversation start is fast.
 
@@ -843,17 +868,14 @@ No table: the caller keeps the record (W-10's `assistant_wakes`, T-12's request 
 
 type OneOffKind string
 
-const (
-	OneOffWake      OneOffKind = "wake"
-	OneOffResponder OneOffKind = "responder"
-)
+const OneOffWake OneOffKind = "wake"   // the only kind in W; T-12 adds its own
 
 // OneOffSpec is one agent session the server starts with no person present.
 type OneOffSpec struct {
 	Kind         OneOffKind
 	Ref          string             // wake id (the batch id) or peer request id; names the log
 	Origin       Origin             // W-12's wake origin, or T-12's responder origin
-	Context      contextlevel.Ref   // W-17: {Kind: wake, WakeID} for a wake
+	Context      contextlevel.Ref   // W-17: {Member, Kind: wake, Wake: <wake id>} for a wake
 	Prompt       string             // server-written; untrusted text already under its heading
 	Instructions string             // written as CLAUDE.md and AGENTS.md; nothing else in /assistant
 	Methods      []string           // the only Cloudfield methods offered and answered
@@ -874,7 +896,6 @@ type OneOffResult struct {
 	Agent     string
 	Ended     OneOffEnd
 	Error     string    // the agent's or runtime's real error
-	ResetsAt  time.Time // with usage_limit, when the agent named it
 	Reply     string
 	Spend     acphost.Spend
 	StartedAt time.Time
@@ -908,7 +929,7 @@ type Server struct {
 
 **Server checks** (in `RunOneOff`, in order)
 
-1. Kind switch off (`wake` with `assistant-wake` off; `responder` with T-15 off): `assistant: turns your Assistant starts on its own are switched off on this server`.
+1. Kind switch off (`wake` with `assistant-wake` off; T-12's kind with T-15 off): `assistant: turns your Assistant starts on its own are switched off on this server`.
 2. `refuseOff`: the existing `ErrOff`. `m.removing`: `ErrRemoving`. Service closing: `ErrClosed`.
 3. `TryLock` `m.queue` and `m.op`, then the busy checks: `ErrOneOffBusy`.
 4. Resolve the stored agent with `resolve` (never switch agents): `ErrNoAgent` or `AgentNotReadyError`.
@@ -935,7 +956,18 @@ type Server struct {
 
 **Order**: needs W-01 (session options). Can start before the seams except the `dispatch` and `confirm.go` lines, which wait for S1 and S3 and go with W-17's series. Needed by W-10 and T-12. One builder for `oneoff.go`, `assistant.go`, `queue.go`, `mcp.go`, the ops file and tests; the `tools.go` lines by W-17's builder.
 
-**Interfaces**: offers `RunOneOff`, `OneOffSpec`, `OneOffResult`, `StopOneOffExec`, `ErrOneOffBusy`, `NoOneOffError`, `Service.Cancel` covering one-offs. To W-10: the wake id is `Ref`; `Started` gives `assistant_wakes.exec_identity`; `Sent` is where W-10 moves the wake to `running`, and an error from it stops the one-off; `NoOneOffError` is the `unsupported` hold; `usage_limit` with `ResetsAt` is the 60-minute hold; `ErrOneOffBusy` is retried at the next tick; at restart W-10 calls `StopOneOffExec` for a `starting` or `running` wake. To W-17: `spec.Context` bound to the listener; a call is counted only against that context. To T-12: `Methods` of three, `Deadline` 2 minutes, `Instructions` without memory. Needs W-12 for the `wake` origin's door and W-17's `contextlevel.Ref`.
+**Interfaces**: offers `RunOneOff`, `OneOffSpec`, `OneOffResult`, `StopOneOffExec`, `ErrOneOffBusy`, `NoOneOffError`, `Service.Cancel` covering one-offs. To W-10: the wake id is `Ref`; `Started` gives `assistant_wakes.exec_identity`; `Sent` is where W-10 moves the wake to `running`, and an error from it stops the one-off; `NoOneOffError` is the `unsupported` hold; `usage_limit` is the 60-minute hold; `ErrOneOffBusy` is retried at the next tick; at restart W-10 calls `StopOneOffExec` for a `starting` or `running` wake. To W-17: `spec.Context` bound to the listener; a call is counted only against that context. To T-12: `Methods` of three, `Deadline` 2 minutes, `Instructions` without memory. Needs W-12 for the `wake` origin's door and W-17's `contextlevel.Ref`.
+
+**Interfaces as built** (W1; these stand where the text above differs)
+
+- `RunOneOff(ctx, member, OneOffSpec) (OneOffResult, error)`.
+- The socket names are `assistant.sock` and `one-off.sock`, the constants
+  `AssistantToolSocket` and `AssistantOneOffSocket` in `internal/scheduler`.
+- The only kind is `OneOffWake`; T-12 adds its own.
+- `OneOffResult` has no `ResetsAt`.
+- A one-off's method list holds every method of each tool it offers.
+- `boundOneOff(ctx)` returns the call's one-off binding: its `Kind`, `Ref`
+  and `Origin`.
 
 **Left out of W: Codex one-offs.** A later, separate change needs: the one-off as its own `codex-acp` process with a server-written `CODEX_CONFIG` (configuration is per process, spike a); the model catalog entry without `apply_patch_tool_type` for the member's model; the pin test of W-01 for the one-off's tool list; the refusal of `request_user_input`; and a run proving that `tool_search` or the code-mode `exec` reach nothing but Cloudfield's tools. Then `NoOneOffError` is dropped for Codex and W-10 releases the `unsupported` hold.
 
@@ -953,7 +985,7 @@ type Server struct {
 
 **Requirements added before the build**
 
-- R-02-1: Before any Assistant container or VM of a member is created, ready or not, `createAssistantContainer` makes sure `tools.sock`, `one-off.sock` and `egress.sock` each exist as a socket in the member's tool-socket directory. A listener that closes leaves its path, and the next listener of that name binds at the same path. So every container reaches all three, whichever kind of session it was prepared for. Test: `TestKVMReadyAssistantVMReachesEverySocket` (`internal/scheduler`, KVM shard): a ready VM is prepared during a conversation, and a one-off run in it calls a method over `one-off.sock`; a ready VM prepared after that one-off then serves a conversation turn whose call arrives on `tools.sock`; both calls are answered and the egress forwarder reaches `egress.sock` in both. (W1, +80)
+- R-02-1: Before any Assistant container or VM of a member is created, ready or not, `createAssistantContainer` makes sure `assistant.sock`, `one-off.sock` and `egress.sock` each exist as a socket in the member's tool-socket directory. A listener that closes leaves its path, and the next listener of that name binds at the same path. So every container reaches all three, whichever kind of session it was prepared for. Test: `TestKVMReadyAssistantVMReachesEverySocket` (`internal/scheduler`, KVM shard): a ready VM is prepared during a conversation, and a one-off run in it calls a method over `one-off.sock`; a ready VM prepared after that one-off then serves a conversation turn whose call arrives on `assistant.sock`; both calls are answered and the egress forwarder reaches `egress.sock` in both. (W1, +80)
 - R-02-2: The one-off's callbacks: `Started` is called once, with the adapter's exec identity, after the exec is created and before it starts; `Sent` is called once, after the prompt is written. An error from `Started` stops the one-off before the exec starts; an error from `Sent` stops the one-off; in both cases `RunOneOff` returns that error. `StopOneOffExec` with an empty identity removes the member's Assistant containers. Test: `TestOneOffCallbacksBracketTheExecAndThePrompt` (`internal/assistant`): with `acpmock`, `Started` runs before the exec starts and `Sent` after the `session/prompt` reaches the adapter; when `Started` returns an error, no exec starts and `RunOneOff` returns the error; when `Sent` returns an error, the exec stops and `RunOneOff` returns the error. (W1, +40)
 - R-02-3: A person's prompt never waits behind a one-off unseen or past its deadline. `AssistantStatus.OneOff` carries the one-off's kind, its start and `ends_by` (start plus its deadline); an `assistant.ask` for a prompt queued behind a one-off returns `queued` with `Waiting behind a turn your Assistant started on its own. It starts by <ends_by> at the latest.`; `Service.Cancel` (**Stop**) ends the one-off and the waiting prompt is sent in the same `advance`, without waiting for the next tick. Test: `TestStopOnAOneOffSendsTheWaitingPromptAtOnce` (`internal/assistant`): with `acpmock`, a running wake one-off, a dashboard prompt and a connector prompt queued behind it; asserts the status's `ends_by` is start plus 10 minutes, the connector's poll returns `queued` with that sentence, `Cancel` ends the one-off `cancelled` and the dashboard prompt reaches the adapter before any consumer tick; with no `Cancel`, the prompt is sent at the deadline. (W1, +50)
 
@@ -1173,7 +1205,6 @@ W-18: `assistant-sandbox` and `assistant-wake`; with wake off all of the above i
 **Files** (all W1)
 
 - New `internal/store/assistant_budget.go` (W-04 only).
-- New `internal/events/assistant_wake.go` (payload; W-04 writes it, W-10 uses it).
 - New `internal/push/assistant_wake.go` (the pushes of W-04 and W-10; W-04
   writes it, W-10 adds its topics in its own block).
 - `internal/store/migrate.go`: one provisional migration (everyone; numbered last).
@@ -1264,16 +1295,13 @@ so two callers cannot both take the last unit.
 not terminal (`domain.RunStatus.Terminal`). A launch charge of a live run is
 never pruned, so a session launched alone 3 days ago still counts.
 
-Bus payload, also used by W-10:
+No bus payload: a push goes through an interface, as built in W-10's
+consumer:
 
 ```go
-// internal/events/assistant_wake.go
-type AssistantWakePayload struct {
-	MemberID domain.MemberID
-	Topic    string // the notice topic, as in assistant_wake_notices
-	Title    string // server words, shown as is
-	Body     string
-	URL      string // dashboard path the push opens
+// internal/wake
+type Notifier interface {
+	AssistantWake(ctx context.Context, member domain.MemberID, p push.AssistantWakePush) error
 }
 ```
 
@@ -1293,8 +1321,8 @@ T-12 adds `BudgetResponder` with `ref` = lookup request id and its own limit.
 1. `StartWake` (W-10): `ChargeBudget(kind wake, ref batch, limit Wakes)`. Not
    charged: the wake ends `over_budget` and its events move `woken → over_budget`.
 2. After `MarkWakeSent`: `used*5 >= limit*4` with `NoteOnce(budget:wake:warn)`
-   publishes the warning; `used >= limit` with `NoteOnce(budget:wake:over)`
-   publishes the limit push; a refused start publishes it under the same
+   sends the warning; `used >= limit` with `NoteOnce(budget:wake:over)`
+   sends the limit push; a refused start sends it under the same
    `NoteOnce`.
 3. The answer and launch checks are C-06's and C-18's; W-04 offers the counts.
 
@@ -1328,7 +1356,7 @@ One builder; the push file is handed to W-10 after W-04's commit.
 **Interfaces**
 
 - Offers: `store.AssistantBudgetStore`, `chargeBudget` (tx helper),
-  `DefaultBudgetLimits`, `events.AssistantWakePayload`, the push handler.
+  `DefaultBudgetLimits`, the push through `wake.Notifier`.
 - W-11 (g4): its `Budgets(member)` is `BudgetUse(ctx, member, now)`; the
   `limits` section (128 bytes) prints wakes, answers in the busiest tree,
   launches and live sessions from it, and W-11's
@@ -1740,16 +1768,20 @@ type AssistantWakeStore interface {
 	ClaimWake(ctx context.Context, batch string, at time.Time) (*Wake, error)   // ErrConflict when claimed
 	ClaimedWakes(ctx context.Context) ([]*Wake, error)                         // claimed, not started
 	// StartWake charges the wake budget and moves claimed -> starting, or
-	// claimed -> over_budget with the events.
-	StartWake(ctx context.Context, batch string, at time.Time, limit int) (started bool, used int, err error)
-	RecordWakeExec(ctx context.Context, batch string, execIdentity string) error
-	MarkWakeSent(ctx context.Context, batch string, at time.Time) error
+	// claimed -> over_budget with the events. A member has one live started
+	// turn: a second start is refused before any charge.
+	StartWake(ctx context.Context, batch string, at time.Time, limit int) (WakeStart, error)   // WakeStart{Started, Attempt, Used, State}
+	RequeueWake(ctx context.Context, batch string, attempt int) error
+	RecordWakeExec(ctx context.Context, batch string, attempt int, execIdentity string) error
+	MarkWakeSent(ctx context.Context, batch string, attempt int, at time.Time, promptBytes int) error
+	PlaceUnplacedEvents(ctx context.Context, at time.Time) error
+	SettleMemberEvent(ctx context.Context, member domain.MemberID, needKey string, at time.Time) (bool, error)
 	NoteWakeCall(ctx context.Context, batch string, t WakeTry, card string) (inRow, total int, err error)
 	EndWake(ctx context.Context, batch string, at time.Time, e WakeEnd) (bool, error)
 	LiveWakes(ctx context.Context) ([]*Wake, error)   // starting and running, for restart
 	HoldWakes(ctx context.Context, h WakeHold) error
 	WakeHold(ctx context.Context, member domain.MemberID) (*WakeHold, error)
-	ReleaseWakeHold(ctx context.Context, member domain.MemberID) error
+	ReleaseWakeHold(ctx context.Context, h *WakeHold) error
 	SeeWake(ctx context.Context, member domain.MemberID, batch string, at time.Time) error
 	PruneWakes(ctx context.Context, before time.Time) (int64, error) // terminal wakes, batches, events
 }
@@ -1773,13 +1805,13 @@ assistant.OneOffSpec{
 	Kind:         assistant.OneOffWake,
 	Ref:          batchID,
 	Origin:       wakeOrigin(batchID),            // W-12: door "wake", Batch = batch id
-	Context:      contextlevel.Ref{Kind: contextlevel.Wake, ID: batchID, Member: member},
+	Context:      contextlevel.Ref{Member: member, Kind: contextlevel.KindWake, Wake: batchID},
 	Prompt:       block.Text,                     // standing.Render(Input{Mode: Open, Wake: state})
 	Instructions: wakeInstructions,               // S8's wake file (W-11/W-16 own the text)
 	Methods:      wake.Methods,                   // below
 	Deadline:     10 * time.Minute,
-	Started:      func(id string) error { return store.RecordWakeExec(ctx, batchID, id) },
-	Sent:         func() error { return store.MarkWakeSent(ctx, batchID, now()) },
+	Started:      func(id string) error { return store.RecordWakeExec(ctx, batchID, start.Attempt, id) },
+	Sent:         func() error { return store.MarkWakeSent(ctx, batchID, start.Attempt, now(), len(block.Text)) },
 }
 ```
 
@@ -1894,7 +1926,7 @@ agent changed, or `until` passed.
 5. `ClaimWake`.
 6. `StartWake` (W-04 charge).
 7. `WakeState` (events in `woken` of runs the member owns now, in one read transaction), then `standing.Render` (W-11) in `Open` mode for the pack.
-8. `contextlevel.Store.Open(ctx, Ref{Kind: wake, ID: batch, Member: member}, Seen{Level: batch level, Trees: [tree root]})` (W-17).
+8. `contextlevel.Store.Open(ctx, Ref{Member: member, Kind: wake, Wake: batch}, Seen{Level: batch level, Trees: [tree root]})` (W-17).
 9. `RunOneOff` with the spec above, under the context the consumer added to its cancel list (keyed by member) before step 4.
 10. Each call: the gate list; every call on the wake's listener calls
     `NoteWakeCall` with its outcome (park, refuse and not offered count; a
@@ -1952,7 +1984,7 @@ and hooks 110, sshd/off/server wiring 50, protocol 60, tests 790, docs 70,
 migration 30). Plan: 1,900. The slot code moved to W-02; the result mapping,
 the restart stop and the method list came in. W2: 0.
 
-**Order**: needs W-04 (`chargeBudget`, notices, payload), W-09 (columns,
+**Order**: needs W-04 (`chargeBudget`, notices), W-09 (columns,
 `Eligible`), W-02 (`RunOneOff`, `StopOneOffExec`), W-17 (`contextlevel.Store`),
 W-11 (`standing.Render`), W-13 (`shadow.Handled`), W-07's server half
 (`AssistantHeld`). Store and consumer can start before the seams against a
@@ -1974,13 +2006,13 @@ and `Service.Cancel` cancelling a running one-off (**Stop**). Each one-off
 has its own listener bound to its origin and context, so W-10 passes the
 origin in the spec and reads nothing from the member's slot.
 
-Hands to W-17 (g3): `contextlevel.Store.Open(Ref{Kind: wake, ID: batch}, seen)`
+Hands to W-17 (g3): `contextlevel.Store.Open(Ref{Member: member, Kind: wake, Wake: batch}, seen)`
 before `RunOneOff`; the batch's level is `Seen.Level` from `EventLevel`.
 Needs back: that a wake context only drops from there.
 
 Hands to W-13 (g3): the wake id (batch id) on every call's origin;
 `Call.Wake`; the batch's item keys. Needs back:
-`shadow.Handled(ctx, member, wakeID) (map[string]bool, error)`.
+`shadow.Recorder.Handled(ctx, member, wake) (map[string]bool, error)`.
 
 Hands to W-11 (g4): the batch's `store.WakeState` in `standing.Input.Wake`.
 
@@ -1988,6 +2020,19 @@ Offers: the consumer's `Cancel(member, cause error)`, which ends the member's wa
 (set as `assistant.Config.WakeCancel` and `sshd.Services.Wakes`),
 `memberevent.ReleaseAt` (C-07), `AssistantStatus.Wake` (W-14's Needs you row
 and W-07's home, W2), and `NoteWakeCall` that W-12's door gate calls.
+
+**Interfaces as built** (W1, W-10 and W-04; these stand where the text above differs)
+
+- No bus payload: W-04's and W-10's pushes go through `wake.Notifier`.
+- The status type is in `internal/protocol/assistant_wake.go`.
+- `StartWake` returns `WakeStart{Started, Attempt, Used, State}`; the
+  attempt is passed to `RequeueWake(ctx, batch, attempt)`,
+  `RecordWakeExec(ctx, batch, attempt, identity)` and
+  `MarkWakeSent(ctx, batch, attempt, at, promptBytes)`.
+- `PlaceUnplacedEvents(ctx, at)`, `SettleMemberEvent(ctx, member, needKey,
+  at)` and `ReleaseWakeHold(ctx, h)`, which takes the hold it releases.
+- A member has one live started turn: a second start is refused before any
+  charge.
 
 **Decisions for the liaison**
 
@@ -2015,7 +2060,7 @@ the restart rule, and that these turns run for Claude Code only in this release.
 
 - R-10-1: The consumer adds the wake to its cancel list, keyed by member, before it reads eligibility, and reads Pause, revoke, Off and W-07's hold after adding it. Pause, Off and a grant revoke in any workspace of the member cancel that member's wake, whether it is claimed, starting or running; a cancelled claimed or starting wake sends no prompt. Test: `TestPauseOrRevokeAtEveryStepCancelsTheWake` (`internal/wake`): with a fake `RunOneOff`, a Pause, an Off and a revoke in a workspace the batch does not name are each written at every step boundary from claim to `Sent`; asserts that the wake ends `cancelled` or `skipped`, that no prompt is sent after the write, and that the events go to the inbox. (W1, +40)
 - R-10-2: The pack of a wake is built from the batch's events in state `woken` whose session the member owns at the moment of reading, in the same read transaction. A handed-off or settled event, and a run owned by another member, are left out of `standing.Input.Wake`. A handoff or a settle clears the event's `batch_id`. The pack is read after `StartWake` and immediately before `RunOneOff`. Test: `TestWakePackHoldsOnlyTheMembersWokenEvents` (`internal/store`): a batch of two runs in one tree; after the claim one run is handed to another member and the other event is settled; asserts that `WakeState` returns neither event, nor the handed-off run's title, status reason or workspace authority. (W1, +50)
-- R-10-3: The wake's spec carries `Context: contextlevel.Ref{Kind: wake, ID: <batch id>, Member: <member>}`. That same reference is opened, bound to the listener and reused on every try of the wake; opening it again keeps its stored level and trees (W-17). Test: `TestRetriedWakeKeepsItsOneContext` (`internal/wake`): a busy try, then a started one; asserts a single `assistant_contexts` row for the wake id, that its level never rises, and that both specs carry the same `Context`. (W1, +20)
+- R-10-3: The wake's spec carries `Context: contextlevel.Ref{Member: <member>, Kind: wake, Wake: <batch id>}`. That same reference is opened, bound to the listener and reused on every try of the wake; opening it again keeps its stored level and trees (W-17). Test: `TestRetriedWakeKeepsItsOneContext` (`internal/wake`): a busy try, then a started one; asserts a single `assistant_contexts` row for the wake id, that its level never rises, and that both specs carry the same `Context`. (W1, +20)
 - R-10-4: A claimed wake whose events were all settled before it starts ends `skipped` with the reason `nothing left to prepare`; it sends nothing and charges nothing. Test: `TestWakeWithNothingLeftEndsSkipped` (`internal/wake`): the batch's events are settled between claim and start; asserts state `skipped`, no charge, no prompt. (W1, +10)
 - R-10-5: Every call that arrives on a wake's listener is noted on the wake once, after its outcome is known. A park, a refusal, or a method the listener does not offer adds one to both counts; a read or a recorded pick sets the in-a-row count to 0. The wake stops at 3 in a row or 10 in all. The note for door-decided calls is made in W-12's door gate; reads and listener refusals are noted in the one-off listener's `dispatch` (W-17's edit). Test: `TestReadsAndPicksBreakTheParkStreak` (`internal/wake`): park, read, park, recorded, park keeps running; ten parks with a read between each stops at the tenth with `stopped after 10 steps needed you`; three parks in a row stop it. (W1, +40)
 - R-10-6: `wake.Methods` is built from the protocol method constants, and every entry is a method of the Assistant's tool tiers. Test: `TestWakeMethodsAreToolMethods` (`internal/wake`): every entry of `wake.Methods` is a key of the tool tiers; a wake's `run.mode.switch` parks over the one-off listener. (W1, +15)
@@ -2138,7 +2183,7 @@ that applies decides:
 | 9 | `question.answer` or `run.input.respond` on an item that is not open | Refuse | `<item> is <state>; nothing to prepare` |
 | 9a | the answer names an option the item does not offer now, or the method does not fit the item | Refuse | `<option> is not an option of <item> now` |
 | 10 | `question.answer` or `run.input.respond` on the member's own open item (for a person only, pictured, grouped or a later version included) | **Recorded** | — (tool result below) |
-| 11 | **slot**: capability in `released`, its condition holds, the grant holds it (`Holds`, `decide.go:276-295`), its budget (W-04) has room, not held, and the `level` verdict is `None` | Pass | — |
+| 11 | **slot**, left to release C1: capability in `released`, its condition holds, the grant holds it (`Holds`, `decide.go:276-295`), its budget (W-04) has room, not held, and the `level` verdict is `None` | not built in W | — |
 | 12 | otherwise | Park | the card's `parkedText` (`card.go:51`) |
 
 Then the door gate writes the outcome: a Park raises or reuses its card and
@@ -2219,6 +2264,18 @@ slot. One builder.
   `shadow.Recorder.Record`, the item key of a question or permission request.
   From W-17 (g3): the `level` verdict on the call. From W-07 (g5):
   `AssistantHeld`.
+
+**Interfaces as built** (W1; these stand where the text above differs)
+
+- `grant.Doors.Decide(ctx, DoorCall{Call, Door, Batch}) (DoorDecision{Decision, ItemKey}, error)`.
+  A person's or a connector's door goes to `Decide`; the wake door decides
+  a wake's call; any other door is refused. `ItemKey` is set for Recorded:
+  `question:<id>` or `permission:<run>:<request>`.
+- A wake's call is decided Recorded, Park or Refuse; nothing passes.
+- `grant.WakeFacts`: `WakeState`, `AssistantOff`, `AssistantHeld`,
+  `InputRequest` (its options as `[]InputOption{ID, Kind}`), `OwnsWorkspace`,
+  `Watch`, `RunPullRequests`.
+- Row 11 of the door table is left to release C1.
 
 **Wording to confirm**: the refusal texts in the door table above (rows 0 to
 9a); the recorded tool result (W-13's text, quoted above).
@@ -2827,9 +2884,10 @@ assistant_picks            one row per item a wake handled
   PRIMARY KEY (member_id, item_key)
   CHECK ((revealed_at IS NULL) = (closed_as = ''))
   CHECK (item_key NOT LIKE 'call:%' OR hidden = 0)
-  CHECK (agreement IN ('same', 'different') = (answer_actor = 'person' AND revealed_at IS NOT NULL
-                                               AND answer_voucher NOT LIKE 'always:%'
-                                               AND answer_version = item_version AND seen = 0))
+  CHECK ((revealed_at IS NULL) = (agreement = ''))
+  CHECK (agreement NOT IN ('same', 'different') OR (answer_actor = 'person' AND answer_voucher NOT LIKE 'always:%'
+         AND answer_version = item_version AND seen = 0 AND item_key NOT LIKE 'call:%'
+         AND closed_as IN ('answered', 'answered_late')))
   INDEX (member_id, revealed_at) WHERE revealed_at IS NULL
   INDEX (member_id, hidden, agreement, updated_at)           -- C-11's agreement read
 
@@ -2845,10 +2903,12 @@ shadow_calls               one row per call a wake made on an item
   params          TEXT NOT NULL             -- the call as made, <= 16 KiB, else refused before the card
   door            TEXT NOT NULL CHECK (door IN ('pass', 'park', 'refuse', 'recorded'))  -- W-12's answer
   card_id         TEXT NOT NULL DEFAULT ''
+  pick            TEXT NOT NULL DEFAULT ''     -- the pick this call made
   reason          TEXT NOT NULL DEFAULT ''
   evidence        TEXT NOT NULL DEFAULT '[]'   -- checked refs, <= 8
   evidence_dropped INTEGER NOT NULL DEFAULT 0
   cites           TEXT NOT NULL DEFAULT '[]'   -- model-named rule/entry/preference ids@version, checked
+  cites_dropped   INTEGER NOT NULL DEFAULT 0
   loaded          TEXT NOT NULL DEFAULT '[]'   -- what the server loaded into the turn (W-11)
   facts           TEXT NOT NULL                -- server snapshot, schema-versioned JSON
   facts_version   INTEGER NOT NULL
@@ -2900,6 +2960,7 @@ type Call struct {
 }
 type Recorder struct {
     Store Store
+    Reach Reach   // ItemIsMembers, Reaches, Cites, ReachesWorkspace: what a member may see
     // Rand is the hidden draw's source: crypto/rand.Reader unless a test or
     // the proof's seed tool sets it. No server option sets it.
     Rand io.Reader
@@ -2907,12 +2968,12 @@ type Recorder struct {
 func (r *Recorder) Record(ctx context.Context, c Call) (callID string, err error)  // picks + calls in one tx
 
 type PickView struct { Pick, Reason string; Evidence []Ref; Hidden bool; RevealedAt *time.Time; CallID string }
-func View(ctx context.Context, viewer domain.MemberID, keys []string) (map[string]PickView, error)
+func (r *Recorder) View(ctx context.Context, viewer domain.MemberID, keys []string) (map[string]PickView, error)
 
 // Handled answers W-10's "handled": the need keys this wake recorded a pick
 // or parked a card for (wake_id = the batch id; door recorded or park), with
 // question:<id> as is and permission:<run>:<request> as input:<run>:<request>.
-func Handled(ctx context.Context, member domain.MemberID, wakeID string) (map[string]bool, error)
+func (r *Recorder) Handled(ctx context.Context, member domain.MemberID, wake string) (map[string]bool, error)
 
 // List pages the member's records for Handled for you (W-14) and Activity (W-15).
 type ListQuery struct {
@@ -2928,12 +2989,12 @@ type Record struct {
     Door string; CardID string; ClosedAs, Answer string; AnswerActor domain.Actor
     Agreement string; CreatedAt, UpdatedAt time.Time
 }
-func List(ctx context.Context, member domain.MemberID, q ListQuery) ([]Record, string, error)
+func (r *Recorder) List(ctx context.Context, member domain.MemberID, q ListQuery) ([]Record, string, error)
 
-// Reveal takes the close's actor as a parameter, so W1 ships it with no
-// caller; W2's callers pass the W-03 actor.
-type Close struct { As, Answer string; Actor domain.Actor; Voucher string; Version int; At time.Time }
-func Reveal(ctx context.Context, tx *sql.Tx, member domain.MemberID, key string, c Close) error
+// The reveal is the store's DB.RevealPick; it takes the close's actor as a
+// parameter, so W1 ships it with no caller; W2's callers pass the W-03 actor.
+type Close struct { As, Answer, Actor, Voucher string; Version int; At time.Time }
+func (d *DB) RevealPick(ctx context.Context, member domain.MemberID, key string, c shadow.Close) error   // internal/store
 func Sweep(ctx context.Context) error   // W2: reveals items whose item closed with no caller yet
 
 type Condition interface {
@@ -3122,6 +3183,17 @@ About 1,440 lines (plan 1,000; +44%):
   `assistant_picks` through the same recorder with `hidden = 0`: the person
   asked for it.
 
+**Interfaces as built** (W1; these stand where the text above differs)
+
+- The reveal is the store's `DB.RevealPick(ctx, member, key, shadow.Close)`.
+- `shadow.Close.Actor` is a string (W-03's actor text).
+- `shadow_calls` has `pick` and `cites_dropped`.
+- `View`, `List` and `Handled` are methods of `shadow.Recorder`, which holds
+  a `Reach` interface (`ItemIsMembers`, `Reaches`, `Cites`,
+  `ReachesWorkspace`) for what a member may see.
+- Agreement is `same` or `different` only when a person answered: the close
+  is `answered` or `answered_late`, besides the conditions of R-13-5.
+
 **Decisions for the liaison**
 
 - Retention 365 days. Pick: a year covers two switch-ons at the H.5 pace.
@@ -3242,7 +3314,7 @@ New (leaf, can start before the seams):
 - `internal/contextlevel/event.go`: `EventLevel`, which W-10 (g2) calls for
   each batch item; it replaces `memberevent.Level`.
 - `internal/store/context_level.go`: contexts, drops.
-- `internal/store/forge_login.go`: the login map.
+- `internal/store/forge_login.go`: the login map, read from `member_identities`; it adds no table.
 - `internal/assistant/level_gate.go`: the gate (a named gate after S3).
 - Rows file for today's methods in S1's table (file name set by S1).
 
@@ -3298,20 +3370,11 @@ context_tree_marks         a tree another member took part in; never removed whi
   member_id   TEXT NOT NULL
   at          INTEGER NOT NULL
   PRIMARY KEY (root_run_id, kind, member_id)
-
-forge_logins
-  forge       TEXT NOT NULL CHECK (forge = 'github')
-  user_id     INTEGER NOT NULL           -- the forge's numeric id, never the login
-  member_id   TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE
-  login       TEXT NOT NULL              -- as last reported, for display
-  source      TEXT NOT NULL CHECK (source = 'sign_in')
-  observed_at INTEGER NOT NULL
-  PRIMARY KEY (forge, user_id, member_id, source)
-  INDEX (member_id)
 ```
 
-`sign_in` rows are read from `member_identities` (GitHub subject is the user
-id). Only sign-in rows map an id to a member; the identity a session's
+There is no login table: a forge user id maps to a member by reading
+`member_identities` (GitHub subject is the user id). Only sign-ins map an id
+to a member; the identity a session's
 account reports is shown and raises no level. A user id that maps to several
 members counts at the lowest of them for the reader. The map changes no past
 level.
@@ -3325,21 +3388,23 @@ lease) and when a teammate's room message or mail reaches a run in the tree
 package contextlevel
 
 type Level int // Outside=1, Team, Own, Server, Person
-type Ref struct { ID string; Member domain.MemberID; Kind string /* conversation|wake */ }
-type Seen struct { Level Level; Trees []domain.RunID; Several bool; Method, Ref string }
+type Ref struct { Member domain.MemberID; Kind string /* conversation|wake */; Generation int64; Wake string }
+type Seen struct { Level Level; Trees []domain.RunID; Several bool; Method, Ref string }   // one input
+type State struct { Level, ReadLevel Level; Trees []domain.RunID; Several bool }          // a context's stored state
 type Audience int // Member, OwnTree, OwnAny, Team, Outward
 type Verdict int  // None (the level does not stop it), Card (card in a conversation, park in a wake)
 
 type Store interface {
-    Open(ctx context.Context, r Ref, start Seen) error       // a new context; ends the previous of its kind; for a wake Ref that exists, keeps it and returns nil
-    Lower(ctx context.Context, r Ref, s Seen) (Seen, error)  // returns the level after
-    Current(ctx context.Context, r Ref) (Seen, error)        // no row -> Outside
+    Open(ctx context.Context, r Ref, start Seen) error       // a new context; ends the member's open conversation context of an earlier generation; a wake Ref that exists keeps its stored state and returns nil
+    Lower(ctx context.Context, r Ref, s Seen) (State, error) // returns the state after
+    Current(ctx context.Context, r Ref) (State, error)       // no row -> Outside
+    Drops(ctx context.Context, r Ref) ([]Drop, error)        // what brought the context down, oldest first
 }
 // A row of S1's method table gains:
 //   Source  func(ctx, member, params, result) (Seen, error)   (required; nil = Outside)
 //   Text    []TextParam{Name string; Audience func(ctx, member, params) (Audience, domain.RunID, error)}
 func Decide(s Seen, typed bool, class string, ownCarried bool, texts []AudienceOf, named func(AudienceOf) bool) (Verdict, string)
-func EventLevel(ctx context.Context, member domain.MemberID, ev events.Event) (Seen, error)   // for W-10's batches
+func (r *Resolver) EventLevel(ctx context.Context, member domain.MemberID, kind string, run *domain.Run) (Seen, error)   // for W-10's batches
 ```
 
 Protocol:
@@ -3642,7 +3707,7 @@ evals 60, docs 60.
   `memberevent.Level`; g2 calls it. The `level` columns on `member_events`
   and `wake_batches` store `Level`'s text form (`person`, `server`, `own`,
   `team`, `outside`). Batches are keyed by `(tree, Seen.Level)`; W-10 opens the
-  wake's context with `Store.Open(Ref{Kind: wake, wake_id: batch id}, seen)`.
+  wake's context with `Store.Open(Ref{Member, Kind: wake, Wake: batch id}, seen)`.
   The wake id is the batch id everywhere (`shadow_calls.wake_id`,
   `assistant_contexts.wake_id`).
 - To g1 (`RunOneOff`, W-02): the one-off's own listener is bound to the
@@ -3662,6 +3727,20 @@ evals 60, docs 60.
 - To T: a lookup answer's server facts are `server`, a quoted entry or a
   responder reply `team` (E.3).
 - To D-09: `assistant_context_drops` names what brought the level down.
+
+**Interfaces as built** (W1; these stand where the text above differs)
+
+- `contextlevel.Ref{Member, Kind, Generation, Wake}`: a conversation context
+  is named by its generation, a wake context by its wake id (the batch id).
+- `contextlevel.State{Level, ReadLevel, Trees, Several}` is a context's stored
+  state; `Store.Lower` and `Store.Current` return it, and `Store.Drops`
+  lists what brought it down. `Seen` is one input.
+- `contextlevel.Resolver.EventLevel(ctx, member, kind, run)` takes the member
+  event's kind and session and returns its `Seen`.
+- No `forge_logins` table: the forge user id is mapped through
+  `member_identities`.
+- Opening a context that already exists keeps its state.
+- A session tree that cannot be found reads as `team`.
 
 **Decisions for the liaison**
 
@@ -3757,6 +3836,25 @@ it already draws (`reset` for the divider, `notice` for an item).
 
 ### W-05 History kept across New conversation; Delete history; earlier conversations paged
 
+**Cut.** W-05 is two parts. **W-05 in W1** holds the sequence floor, the
+replace hook and the protocol types:
+
+- The sequence floor: `assistant_sessions.last_seq`, a stored floor that only
+  rises; item sequence numbers continue across conversations; the item log
+  opens with a continuation record that holds the floor (rule 2).
+- The hook `OnBeforeContextReplaced(f func(ctx, member, reason
+  ContextReplaceReason) error)`, with reasons `ReplaceNewConversation` and
+  `ReplaceAgentSwitch`; each hook gets 60 seconds; an error is logged and
+  never blocks the replacement.
+- The protocol types: `internal/protocol/assistant_history.go`,
+  `ACPFrame.Level`, `RunACPHistoryResult.V` and `.Conversations`,
+  `RunACPItemResult.Level`, `AssistantStatus.History`.
+
+**W-05 history in W2** holds the rest: the history table and its reader,
+rotation, retention, Delete history, temporary conversations, the divider in
+the dashboard, and the panel pieces. Rules 1 and 3 to 8 below are W-05
+history's; rule 2 is W1's.
+
 **Rule the part adds**
 
 1. **New conversation** and an agent switch keep the member's conversation history. The next conversation starts below a divider that names when it started and why (new conversation or agent switch).
@@ -3783,30 +3881,33 @@ it already draws (`reset` for the divider, `notice` for an item).
 
 **Files**
 
-W1 (server, protocol, the divider row; no `panel.tsx` edit):
-- New `internal/acphost/log_continue.go`: `CreateLogAfter(path string, seq int64) (*Log, error)`, writing the continuation record.
-- New `internal/assistant/history.go`: rotation, segment reads, retention, Delete history, temporary deletion, the level of each frame.
-- New `internal/store/assistant_history.go`: the table below.
-- New `internal/protocol/assistant_history.go`: the types below.
+W1 (W-05: floor, hook, protocol types; no history table and no history reads or writes):
+- `internal/acphost`: `ReplaceLogAfter(path string, seq int64)`, which writes a synced temporary file that opens with the continuation record and renames it over the log, so the path always holds one whole log; `OpenLog` and `OpenLogReadOnly` read the record.
+- `internal/store`: one migration, `ALTER TABLE assistant_sessions ADD COLUMN last_seq`; `AssistantSession.LastSeq`; `RaiseAssistantSeqFloor`, which only raises it.
+- New `internal/assistant/replace.go`: `OnBeforeContextReplaced` and its reasons; `resetLocked(ctx, m, reason)` runs the hooks first, then raises the floor to the higher of the stored floor and the log's last seq before `ResetAssistantSession`, retires the ended conversation, then calls `ReplaceLogAfter`.
+- New `internal/protocol/assistant_history.go`: the types below, and the additions to `ACPFrame`, `RunACPHistoryResult`, `RunACPItemResult` and `AssistantStatus`.
+
+W2, W-05 history (server and divider first; they wait only for W1):
+- New `internal/assistant/history.go`: rotation, segment reads, retention, Delete history, temporary deletion, the level of each frame. A new log is written with W1's `ReplaceLogAfter`.
+- New `internal/store/assistant_history.go`: the table below, without the `last_seq` column W1 adds.
 - New `internal/sshd/assistant_history.go`: `assistant.conversations`, `assistant.history.delete`, registered from `init` like `internal/sshd/assistant.go:60`.
 - New `web/src/components/assistant/divider.tsx`: the divider row, drawn from the `reset` item's `conversation` mark.
-- Changed `internal/acphost/log.go` (index the continuation record): nobody else in H.4.
 - Changed `internal/acphost/items.go` (`Item.Conversation`): nobody else in H.4; W-06 adds `Notice.Subject` to it in W2.
-- Changed `internal/assistant/assistant.go` `resetLocked`: W owns (H.4); W-17 also edits `resetLocked` in W1 (end the old context, open the new), so one builder makes both edits or W-05's lands first.
+- Changed `internal/assistant/assistant.go` `resetLocked`: W owns (H.4); rotation goes after W1's floor step.
 - Changed `internal/assistant/stream.go` `History`, `Item`, `Subscribe` oldest-seq: W only.
 - Changed `internal/sshd/assistant.go` `assistantHistory` result fields: W only.
 - Changed `internal/store/migrate.go`: provisional migration (H.1 last-commit rule).
 - Changed `web/src/store/session-rows.ts`, `web/src/components/assistant/transcript.tsx` (the divider row in place of "New agent conversation"): W only; needs no `panel.tsx` and no S5.
 - Changed `internal/scheduler/assistant_container.go` only for the test below (no code change if the mounts stay as listed).
 
-W2 (panel pieces, after S5, CLO-177 and the onboarding merges):
+W2, W-05 history's panel pieces (after S5, CLO-177 and the onboarding merges):
 - New `web/src/components/assistant/history-sheet.tsx`: Earlier conversations and Delete history.
 - Changed `web/src/components/assistant/panel.tsx`: the **Earlier conversations** header button and the New conversation confirmation text. Waits for S5 and #2727, #2728; CLO-177, M, C1, T also want it.
 - Changed `web/src/lib/api.ts` calls for `assistant.conversations` and `assistant.history.delete`: after S6 (in place before W1; the calls land with their first caller in W2).
 - New `web/e2e/assistant-history.spec.ts`, `web/e2e/assistant-history.mobile.spec.ts`.
 - Docs: `docs/assistant.md` "Conversations", `docs/privacy.md` "The assistant" (with the surfaces a person uses, since W1 ships switched off and adds nothing a person sees).
 
-What W1 ships of W-05: with W's switch on, history is kept, paged by `assistant.history` with dividers drawn in the transcript, listed by `assistant.conversations`, deleted by `assistant.history.delete` (callable from the dashboard's API client and the CLI's raw call), and bounded by retention. What waits for W2: the sheet, the header button, the confirmation wording and the guides.
+What W1 ships of W-05: item seqs that continue across New conversation and agent switches above a stored floor, the replace hook, and the protocol types; New conversation still removes the ended conversation's items. What W2 ships as W-05 history: with W's switch on, history is kept, paged by `assistant.history` with dividers drawn in the transcript, listed by `assistant.conversations`, deleted by `assistant.history.delete` (callable from the dashboard's API client and the CLI's raw call), bounded by retention, and shown in the sheet, the header button, the confirmation wording and the guides.
 
 **Data shapes**
 
@@ -3863,7 +3964,7 @@ CREATE TABLE assistant_conversations (
   CHECK (state = 'open' OR last_seq >= first_seq - 1)
 );
 CREATE INDEX idx_assistant_conversations_seq ON assistant_conversations(member_id, first_seq);
-ALTER TABLE assistant_sessions ADD COLUMN last_seq INTEGER NOT NULL DEFAULT 0;  -- the floor no new log starts below
+-- W1 (W-05): ALTER TABLE assistant_sessions ADD COLUMN last_seq, the floor no new log starts below
 ```
 
 `assistant_conversations` holds no text. Delete history leaves its rows with
@@ -3879,7 +3980,7 @@ with the time `at` of the read that first brought it there):
 - No context row (a conversation older than W-17, or one whose row is gone) reads `outside`.
 - The level is computed per page with one query per conversation on the page; it is never written into the log.
 
-Protocol (`internal/protocol/assistant_history.go`):
+Protocol (`internal/protocol/assistant_history.go`, W1; the methods are served in W2):
 
 ```go
 const (
@@ -3939,14 +4040,14 @@ type AssistantHistoryDeleteResult struct {
 }
 ```
 
-Additions to existing types:
+Additions to existing types (W1; filled in W2):
 
 - `acphost.Item.Conversation *protocol.AssistantConversationMark` (`json:"conversation,omitempty"`), set on the `reset` item that opens a conversation. An older dashboard draws it as today's "New agent conversation" boundary.
 - `ACPFrame.Level string` (`json:"level,omitempty"`): the level of rule 8, text form of `contextlevel.Level` (`person`, `server`, `own`, `team`, `outside`), set on Assistant frames only (stream and history). M-10's search reads it.
 - `RunACPHistoryResult` gains `V int` (`json:"v,omitempty"`, 2 for the Assistant) and `Conversations []AssistantConversation` (those whose items the page holds, plus a removed one directly before them). `OldestSeq` becomes the oldest retained seq across all segments; `TruncatedBefore` is true when items before it were removed.
 - `AssistantStatus.History *AssistantHistoryInfo{V, On bool, Conversations int, Bytes int64, OldestAt time.Time}` so a client knows whether history is kept on this server.
 
-Go boundary (offered to M-10 and M's flush turn):
+Go boundary (`HistoryReader` and `HistoryRemoved` W2, offered to M-10; the hook W1, offered to M's flush turn):
 
 ```go
 // internal/assistant/history.go
@@ -3955,26 +4056,26 @@ type HistoryReader interface {
     Items(ctx context.Context, member domain.MemberID, generation int64) (iter.Seq2[acphost.Item, error], error)
     LevelAt(ctx context.Context, member domain.MemberID, it acphost.Item) (contextlevel.Level, error)
 }
-// internal/assistant/assistant.go (W1). M's flush turn registers here.
+// internal/assistant/replace.go (W1, as built). M's flush turn registers here.
 type ContextReplaceReason string
 const (
     ReplaceNewConversation ContextReplaceReason = "new-conversation"
     ReplaceAgentSwitch     ContextReplaceReason = "agent-switch"
 )
-// resetLocked calls every registered f before the session stops, each under
-// its own 60-second limit, and ignores the error: the replacement always
-// proceeds.
+// resetLocked calls every registered f first, before the reset lock and the
+// queue drop, each under its own 60-second limit; an error is logged and the
+// replacement always proceeds.
 func (s *Service) OnBeforeContextReplaced(f func(ctx context.Context, member domain.MemberID, reason ContextReplaceReason) error)
 // Called after Delete history, retention and a temporary conversation's end; M-10 drops its index rows.
 type HistoryRemoved func(ctx context.Context, member domain.MemberID, generations []int64) error
 ```
 
-**Server checks** (rotation in `resetLocked`, under `m.op` and `m.reset`, after the session stops and before the generation bumps)
+**Server checks** (W2; rotation in `resetLocked`, under `m.op` and `m.reset`, after the session stops and before the generation bumps)
 
 1. Read the last seq and byte size of `items.jsonl` (read-only open) and store that seq as `assistant_sessions.last_seq`. Failure: `assistant: keep the conversation: read items.jsonl: <err>` or `assistant: keep the conversation: store the last seq: <err>`; nothing is moved and the reset stops there.
 2. A temporary conversation: remove `items.jsonl` and go to 3 with `removed_by = 'temporary'`. Otherwise copy `items.jsonl` without tool result bodies to `history/<generation>.jsonl`, sync it and the directory, and remove `items.jsonl`. Failure: `assistant: keep the conversation: move it to history: <err>`.
 3. One transaction: close the conversation row (`last_seq`, `bytes`, `ended_at`, `end_reason`, and `state = 'removed'` for a temporary one), delete a temporary conversation's card rows that are not running, bump the generation, delete prompt keys (`ResetAssistantSession`), insert the next conversation row. Failure: `assistant: keep the conversation: record it: <err>`.
-4. `CreateLogAfter(items.jsonl, last_seq)` and append the `reset` item with its `AssistantConversationMark`.
+4. `ReplaceLogAfter(items.jsonl, last_seq)` (W1) and append the `reset` item with its `AssistantConversationMark`.
 5. Retention runs after the reset, outside the member's lock; a failure is logged and shown in Settings → Assistant (W2) as the real error, and is tried again at the next reset.
 
 At service start, a segment file whose row is still `open` (a crash between 2 and 3) is closed from the file; an `items.jsonl` missing while `last_seq > 0` is recreated after the highest of `last_seq` and every segment's last seq.
@@ -3986,15 +4087,15 @@ At service start, a segment file whose row is still `open` (a crash between 2 an
 
 With W's switch off, New conversation removes the live log as today, but the next log still starts after `last_seq` (rule 2 is not switched). `assistant.conversations` answers `assistant: conversation history is off on this server`.
 
-**Named tests** (all W1 unless marked W2)
+**Named tests** (W2, W-05 history, unless marked W1)
 
-- `internal/acphost` `TestLogContinuesAfterContinuationRecord`: appends after the record get `seq + 1`; `TruncatedBefore` is false.
+- `internal/acphost` `TestLogContinuesAfterContinuationRecord` (W1): appends after the record get `seq + 1`; `TruncatedBefore` is false.
 - `internal/assistant` `TestNewConversationKeepsHistoryBehindDivider`.
 - `internal/assistant` `TestAgentSwitchKeepsHistoryBehindDivider`.
 - `internal/assistant` `TestAssistantItemSeqNeverReused`: across New conversation, Delete history, retention, a temporary conversation's end and a restart.
 - `internal/assistant` `TestHistoryPagesAcrossConversations`.
 - `internal/assistant` `TestHistoryRotationRecoversAfterCrash`.
-- `internal/assistant` `TestContextReplacedHookRunsBeforeStopAndNeverBlocks`: a hook that fails, and one that outlasts 60 seconds (fake clock), each still leave New conversation and an agent switch completed; the hook saw the old conversation and its reason.
+- `internal/assistant` `TestContextReplacedHookRunsBeforeStopAndNeverBlocks` (W1): a hook that fails, and one that outlasts 60 seconds (fake clock), each still leave New conversation and an agent switch completed; the hook saw the old conversation and its reason.
 - `internal/assistant` `TestDeleteHistoryRemovesEveryConversation`: files, queue rows and decided card rows are gone; rows keep counts only.
 - `internal/assistant` `TestHistoryRetentionRemovesOldestWholeAndCounts`.
 - `internal/assistant` `TestTemporaryConversationDeletedAtItsEnd`.
@@ -4006,18 +4107,19 @@ With W's switch off, New conversation removes the live log as today, but the nex
 - `internal/assistant` `TestFrameLevelFollowsContextDrops`: an item before a drop reads the start level, one in the drop's second and after reads the drop's level; a wake line reads its wake context; no context row reads `outside`.
 - `internal/sshd` `TestAssistantHistoryDeleteIsPersonOnly`: the tool socket and a connector origin are refused.
 - `internal/scheduler` `TestAssistantContainerMountsNoHistory`: no mount of `items.jsonl`, `history/` or `one-offs/`.
-- `web/src/store/session-rows.test.ts` (W1): "a reset item with a conversation mark is drawn as its divider".
+- `web/src/store/session-rows.test.ts`: "a reset item with a conversation mark is drawn as its divider".
 - `web/e2e/assistant-history.spec.ts` (W2): "New conversation keeps the earlier conversation behind a divider and Show earlier messages pages through it"; "Delete history asks once, names the count, and empties every conversation".
 - `web/e2e/assistant-history.mobile.spec.ts` (W2): the same in the phone sheet at 360 and 430.
 - Dark-mode screenshots (W2): desktop docked panel (1440 x 900) with a divider and the Earlier conversations sheet; 360 and 430 with the divider, the sheet and the Delete history confirmation.
+- W1 also holds the tests its requirements name (R-05-3 to R-05-8 below), and `TestResetStartsANewGeneration` checks that the log continues after seq 3 and the next items start at 4.
 
 The e2e specs run the server with R1-b's scripted Assistant (`AETHER_FAKE_ASSISTANT`, `acp-mock --assistant`) so rotation happens on the real server; whether the dashboard suite's harness passes that variable is **not verified**; if it cannot, the specs play frames as `web/e2e/assistant-script.ts` does and the Go tests above hold the server rules.
 
-**Size**: about 2,050 lines. W1 about 1,590 (Go 700, Go tests 650, divider row and its unit test 90, the copy without bodies at rotation and its test 150); W2 about 460 (sheet and panel 240, specs 140, docs 80). Plan: 850. The plan carried the first plan's figure for "keep the log and page it"; this adds the segments and seq floor (one growing file is indexed from its first byte on each read-only open), retention, temporary deletion, crash recovery and Delete history across four stores.
+**Size**: W1 about 730 as built (the floor, the hook, the protocol types and their tests). W-05 history in W2 about 2,360: about 1,900 for the server, the divider and the requirements below, and about 460 for the panel pieces (sheet and panel 240, specs 140, docs 80). Plan: 850. The plan carried the first plan's figure for "keep the log and page it"; this adds the segments and seq floor (one growing file is indexed from its first byte on each read-only open), retention, temporary deletion, crash recovery and Delete history across four stores.
 
-**Order**: needs nothing in W. Needed by W-06 (item seqs), W-08 (links to seqs), M-10 (`HistoryReader`), M's flush turn (`OnBeforeContextReplaced`), W-19 (layout). Reads W-17's store for levels (both in W1; without W-17's rows every frame reads `outside`). Server part can start before the seams (acphost, new files, a new table; `assistant.go` is W's). One builder owns `internal/acphost/*` and `internal/assistant/history.go`; the W2 web builder owns `history-sheet.tsx` and the panel edit.
+**Order**: W-05 in W1 needs nothing in W; it is needed by M's flush turn (`OnBeforeContextReplaced`). W-05 history needs W1 and is needed by W-06 (item seqs), W-08 (links to seqs), M-10 (`HistoryReader` and the history table, so M-10 builds after W2) and W-19 (layout). It reads W-17's store for levels (without W-17's rows every frame reads `outside`). Its server and divider can start as soon as W1 merges. One builder owns `internal/acphost/*` and `internal/assistant/history.go`; the W2 web builder owns `history-sheet.tsx` and the panel edit.
 
-**Interfaces**: offers `HistoryReader`, `Service.OnBeforeContextReplaced`, `HistoryRemoved`, `AssistantConversation`, `ACPFrame.Level`. Needs from W-17: `contextlevel.Level` and its text form; a read of `assistant_contexts` by `(member, generation)` and by `wake_id`, and of `assistant_context_drops` by context (a `Store` method `Drops(ctx, Ref) ([]Drop, error)`, which g3's `Store` would add). Needs from W-19: that `items.jsonl`, `history/` and `one-offs/` are counted in the member's disk use, with the bytes in `assistant_conversations` as the history input.
+**Interfaces**: W1 offers `Service.OnBeforeContextReplaced`, `ContextReplaceReason` (`ReplaceNewConversation`, `ReplaceAgentSwitch`), `ReplaceLogAfter`, `RaiseAssistantSeqFloor`, `AssistantConversation` and the other types of `internal/protocol/assistant_history.go`, `ACPFrame.Level`, `RunACPHistoryResult.V` and `.Conversations`, `RunACPItemResult.Level`, `AssistantStatus.History`. W-05 history offers `HistoryReader` and `HistoryRemoved`. Needs from W-17: `contextlevel.Level` and its text form; a read of `assistant_contexts` by `(member, generation)` and by `wake_id`, and of `assistant_context_drops` by context (a `Store` method `Drops(ctx, Ref) ([]Drop, error)`, which g3's `Store` would add). Needs from W-19: that `items.jsonl`, `history/` and `one-offs/` are counted in the member's disk use, with the bytes in `assistant_conversations` as the history input.
 
 **Decisions for the liaison**
 
@@ -4037,8 +4139,38 @@ The e2e specs run the server with R1-b's scripted Assistant (`AETHER_FAKE_ASSIST
 
 **Requirements added before the build**
 
-- R-05-1: Before any conversation file is renamed, copied or removed, the live log's last seq is stored as `assistant_sessions.last_seq` in its own committed write; a new log never starts below the highest of that floor, the last seq of any `history/` segment and the last seq of `items.jsonl`. This holds with W's switch off too. Test: `TestSeqFloorStoredBeforeLogRemoved` (`internal/assistant`): for a temporary conversation, a kept one and the switch-off path, the reset stops after the file step (injected failure of the record transaction, then a service restart); the next item's seq is above every seq the ended conversation used. (W1, +45)
-- R-05-2: When a temporary conversation ends, after its cards are withdrawn, every `assistant_cards` row of its generation that is not running is deleted in step 3's transaction; a row of that generation that is running is deleted when it leaves running. Its queued prompts are removed as the reset already drops the queue. Test: `TestTemporaryConversationCardsDeletedAtItsEnd` (`internal/assistant`): a temporary conversation with a declined card, a pending card and a running card ends with New conversation; the first two rows are gone at once, the third is gone when its call finishes, and a kept conversation's decided card is still there. (W1, +50)
+- R-05-1: Before any conversation file is renamed, copied or removed, the live log's last seq is stored as `assistant_sessions.last_seq` in its own committed write; a new log never starts below the highest of that floor, the last seq of any `history/` segment and the last seq of `items.jsonl`. This holds with W's switch off too. Test: `TestSeqFloorStoredBeforeLogRemoved` (`internal/assistant`): for a temporary conversation, a kept one and the switch-off path, the reset stops after the file step (injected failure of the record transaction, then a service restart); the next item's seq is above every seq the ended conversation used. (W2, W-05 history, +45)
+- R-05-2: When a temporary conversation ends, after its cards are withdrawn, every `assistant_cards` row of its generation that is not running is deleted in step 3's transaction; a row of that generation that is running is deleted once it leaves running, whatever state it ends in. Its queued prompts are removed as the reset already drops the queue. Test: `TestTemporaryConversationCardsDeletedAtItsEnd` (`internal/assistant`): a temporary conversation with a declined card, a pending card and a running card ends with New conversation; the first two rows are gone at once, the third is gone when its call finishes, and a kept conversation's decided card is still there. (W2, W-05 history, +50)
+
+W1 (W-05):
+
+- R-05-3: The replace hooks run first, before the member's reset lock is taken and before the queue is dropped; a connector turn reads no view context while its conversation is being replaced. Test: `TestConnectorTurnSeesNoViewContextWhileReplaced` (`internal/assistant`). (W1, as built)
+- R-05-4: The ended conversation is retired right after `ResetAssistantSession` commits and takes no writes after that, also when the next log cannot be written. Test: `TestEndedConversationTakesNoWritesWhenItsNextLogFails` (`internal/assistant`). (W1, as built)
+- R-05-5: Starting another agent runs the hooks with `ReplaceAgentSwitch`, and the next conversation's item seqs continue above the last one. Test: `TestStartingAnotherAgentTellsHooksAndContinuesSeqs` (`internal/assistant`). (W1, as built)
+- R-05-6: The next log is a synced temporary file renamed over the log, so the log's path always holds one whole log and no second name of it remains. Test: `TestLogContinuesAfterContinuationRecord` (`internal/acphost`), which also checks that no second name remains. (W1, as built)
+- R-05-7: The floor only rises. It is stored in `assistant_sessions.last_seq` and also in the continuation record of the log, which exists after the first reset; a new log starts above the higher of the two. Tests: `TestAssistantSeqFloorOnlyRises` (`internal/store`), `TestItemSeqsContinueAcrossConversations` (`internal/assistant`). (W1, as built)
+- R-05-8: When raising the floor fails, the conversation stays whole: nothing is reset and the log is unchanged. Test: `TestFailedSeqFloorLeavesTheConversationWhole` (`internal/assistant`). (W1, as built)
+
+W2 (W-05 history):
+
+- R-05-9: A start removes leftover staging files of the item log and of `history/`; no second name of a log survives. Test: `TestStagedItemLogLeavesNoSecondName` (`internal/assistant`). (W2)
+- R-05-10: Before any log is removed, a synced end record holds the floor, and `ensureItemLog` starts a log above the highest of the stored floor, the continuation record and the end record, so the floor holds through a store commit that did not reach the disk. Test: `TestSeqFloorSurvivesALostStoreCommit` (`internal/assistant`). (W2)
+- R-05-11: When raising the floor fails, in each mode (kept, temporary, history off) the log stays byte-equal and no copy of it exists. Test: `TestFailedSeqFloorLeavesTheConversationWhole` (`internal/assistant`, `history_end_test.go`). (W2)
+- R-05-12: A queue entry for a generation that has ended is refused with `ErrConflict` and added again in the current generation; a reset deletes the queue rows of older generations. Tests: `TestPromptAddedAcrossAResetJoinsTheNextConversation` (`internal/assistant`), `TestEnqueueRefusesAnEndedGenerationAndTheBumpDeletesItsQueue` (`internal/store`). (W2)
+- R-05-13: An end is refused when `Temporary` changed after the end read it, and is tried again with the new value. Test: `TestTemporarySwitchDuringAResetDeletesTheConversation` (`internal/assistant`). (W2)
+- R-05-14: A card is added only to the member's current generation; a card for an ended generation is refused. Test: `TestCardOfAnEndedGenerationIsRefused` (`internal/store`). (W2)
+- R-05-15: `History` and `Items` read one generation under the reset read lock, taken when the iteration starts. Test: `TestItemsKeptAcrossAResetReadTheirOwnGeneration` (`internal/assistant`). (W2)
+- R-05-16: A start finishes an end that a stop interrupted, whether the generation is still current or a Delete history did not finish. Test: `TestStartFinishesAnInterruptedEnd` (`internal/assistant`). (W2)
+- R-05-17: With history off, a start removes an interrupted copy, and the live log is removed with the end. Test: `TestInterruptedCopyIsRemovedWithHistoryOff` (`internal/assistant`). (W2)
+- R-05-18: The first conversation has a row in `assistant_conversations` once its log holds an item. Test: `TestFirstConversationIsListedBeforeAnyEnd` (`internal/assistant`). (W2)
+- R-05-19: Delete history hands every removed generation to the removal hooks (`HistoryRemoved`) each time it runs, so a hook that failed gets the generation again. Test: `TestFailedRemovalHookGetsTheGenerationAgain` (`internal/assistant`). (W2)
+- R-05-20: A closed conversation's row records the agent that ran it; the next row's agent is set only by an agent switch. Test: `TestNewConversationRecordsTheAgentThatRan` (`internal/assistant`). (W2)
+- R-05-21: `run.acp.item` on the Assistant returns the item's context level in `RunACPItemResult.Level`, as history frames carry it. Test: `TestFrameLevelFollowsContextDrops` (`internal/assistant`). (W2)
+- R-05-22: A closed conversation keeps no tool result body, action description or error. Tests: `TestClosedItemKeepsNoToolResultBody` (`internal/acphost`), `TestClosedConversationKeepsNoToolResultBody` (`internal/assistant`). (W2)
+- R-05-23: A closed conversation keeps only a workflow's phases and agents (`ToolTask.brief`). Test: `TestClosedItemKeepsNoToolResultBody` (`internal/acphost`). (W2)
+- R-05-24: Retention removes a conversation past the age limit while the history is under the size cap. Test: `TestHistoryRetentionRemovesOldConversationsUnderTheSizeCap` (`internal/assistant`). (W2)
+- R-05-25: An empty item log is treated as absent when the floor is above zero, so the next log starts above the floor. Test: `TestEmptyItemLogStartsAboveTheFloor` (`internal/assistant`). (W2)
+- R-05-26: With history off, `ResetAssistantSession` deletes the open conversation's row, whose items are not kept. Test: `TestHistoryOffResetClosesTheOpenConversation` (`internal/assistant`). (W2)
 
 ---
 
@@ -4540,13 +4672,14 @@ refused with `assistant.brief.seen: at is after the server's time`.
 
 | Part | W1 | W2 | Total (plan) | Risk | Needs | Earliest start |
 |---|---|---|---|---|---|---|
-| W-05 | 1,590 | 460 | 2,050 (850) | high | W-17 store (W1) for levels; S5 for W2 | wave 1 day 1 (server) |
+| W-05 | about 730 | 0 | about 730 (850 with W-05 history) | high | nothing in W | built |
+| W-05 history | 0 | about 2,360 | about 2,360 | high | W1; W-17 store for levels; S5 for the panel pieces | W2, as soon as W1 merges (server and divider) |
 | W-06 | 0 | 2,100 | 2,100 (1,300) | normal in the plan; stored data and an access check, so two reviewers advised | W-05, W-13 core, W-03 | W2, after CLO-177 for question versions |
 | W-08 | 0 | 600 | 600 (250) | normal | W-06, W-05 | W2, after W-06's writer |
 | W-11 | 800 | 250 | 1,050 (700) | normal | S4, W-04, W-17; S5 for W2 | after S4 |
-| **Group** | **2,390** | **3,410** | **5,800 (3,100)** | | | |
+| **Group** | **about 1,530** | **about 5,310** | **about 6,840 (3,100)** | | | |
 
-The requirements added before the build add 155 lines in W1 and 205 in W2 to these sizes (section 1 has the totals).
+The requirements added before the build add 60 lines in W1 and 205 in W2 to these sizes; W-05 history's figure includes its own (section 1 has the totals).
 
 **Risks specific to the group**
 
