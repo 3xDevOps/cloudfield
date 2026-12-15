@@ -20,7 +20,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Widening writer, store side | landed, in `76a58580f` | 0 | 2 done | 0 |
 | Setup: production wiring and rules half | landed, in `76a58580f` | 0 | 2 done | 0 |
 | Home view | landed, `76a58580f` | 0 | 2 and the security pass done | 0 |
-| Carried sets and owner request | `019599923`, fixes not pushed | 5 from the security pass being fixed; mutation checks done, none survived | security pass done; its fixes, then landing | 3-5 |
+| Carried sets and owner request | `019599923` pushed; `c691ec890` in its landing run | 3 small additions from the lane's own notes | security pass fixes built; landing run | 2-4 |
 
 Migrations on the release branch move behind main's at each merge of main. Main now holds
 v173 to v177; the grant store and setup follow by position, then the carried sets. They move behind W1's when it merges.
@@ -58,6 +58,7 @@ a ruling.
 5. `[!]` Reason words, `taken_over`: "you took this session over"
 97. `[!]` Refusal: "run.input.respond: only you can answer a request to start a carried session, from the Cloudfield app or the cloudfield CLI on a signed-in device"
 98. `[!]` Start request after an allowed start failed: "Start <session> as an ordinary session, with your GitHub login? It cannot start as a carried session: <reason>. The start you allowed before failed: <error>."
+99. `[!]` Guide: "An allowed start counts once: when it fails, such as on the checkout reset, the next start asks again, and that request ends with `The start you allowed before failed:` and the error."
 
 ### Work strip
 
