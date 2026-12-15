@@ -188,6 +188,9 @@ type RunController interface {
 	// Liveness is the live or provisioning Enhanced run's turn phase, last
 	// agent progress and connection state; ok is false for any other run.
 	Liveness(run domain.RunID) (domain.RunLiveness, bool)
+	// CurrentTurn is when the turn the live run's agent is in started; ok
+	// is false while it is in none.
+	CurrentTurn(run domain.RunID) (time.Time, bool)
 	// Owned lists the runs the scheduler holds runtime state for, finished
 	// ones whose end has not removed their sandbox yet included.
 	Owned() ([]domain.RunID, error)

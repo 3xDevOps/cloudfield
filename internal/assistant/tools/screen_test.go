@@ -17,10 +17,11 @@ import (
 )
 
 // TestEveryAccessMethodHasAFieldList: every method behind the option names
-// the fields of its reply the assistant receives.
+// the fields of its reply the assistant receives; a write whose reply is
+// empty names its params.
 func TestEveryAccessMethodHasAFieldList(t *testing.T) {
-	for method := range accessTiers {
-		if shape, ok := fields[method]; !ok || len(shape.Fields) == 0 {
+	for method, tier := range accessTiers {
+		if shape, ok := fields[method]; !ok || len(shape.Fields) == 0 && (tier == tierRead || shape.Params == nil) {
 			t.Errorf("%s has no field list in fields", method)
 		}
 	}
@@ -53,7 +54,10 @@ func (c *cannedCaller) Call(ctx context.Context, method string, params json.RawM
 func TestEveryStringOfANewReadIsScreened(t *testing.T) {
 	withTestRead(t)
 	s := &Server{Caller: &cannedCaller{}, Member: "m1", Access: true, AdmitRead: allowReads}
-	for method := range accessTiers {
+	for method, tier := range accessTiers {
+		if tier != tierRead {
+			continue
+		}
 		reply, ok := cannedReplies[method]
 		if !ok || !strings.Contains(reply, screenToken) {
 			t.Errorf("%s has no canned reply holding the token", method)
