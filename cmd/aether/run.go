@@ -229,10 +229,10 @@ func runRun(args []string) error {
 }
 
 // launchedLine is the line a launch prints: the session and its status,
-// or for a session left needing attention, such as one whose start waits
-// on its owner, its status line with the reason.
+// or for a session whose start waits on its owner, its status line with
+// the reason.
 func launchedLine(run protocol.Run) string {
-	if run.Status == string(domain.RunNeedsAttention) {
+	if domain.CarriedRefusal(run.Reason) {
 		return statusLine(viewOf(run, "", nil, nil))
 	}
 	return fmt.Sprintf("session %s %s", run.ID, run.Status)
