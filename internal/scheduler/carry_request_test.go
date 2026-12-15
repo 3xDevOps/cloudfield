@@ -199,8 +199,27 @@ func TestRequestGateWalk(t *testing.T) {
 		})
 	}
 
+	// Two requests of one session wait at once: each has its item from the
+	// moment it is raised, and either is answered first.
+	force, publish := c.raise(t, run, carry.RequestForcePush), c.raise(t, run, carry.RequestPublish)
+	raised = append(raised, force, publish)
+	for _, id := range []string{force, publish} {
+		if _, ok := c.shown(run.ID, id); !ok {
+			t.Fatalf("request %s raised beside another is not shown", id)
+		}
+	}
+	if _, err := c.svc.Decide(ctx, run.ID, publish, false, person); err != nil {
+		t.Fatalf("answer the second first: %v", err)
+	}
+	if _, ok := c.shown(run.ID, force); !ok {
+		t.Fatal("answering the second request hid the first")
+	}
+	if _, err := c.svc.Decide(ctx, run.ID, force, false, person); err != nil {
+		t.Fatalf("answer the first: %v", err)
+	}
+
 	for _, closes := range closing {
-		if err := c.db.UpdateRunStatus(ctx, closes.ID, domain.RunCompleted, "closed", "", nil, nil); err != nil {
+		if _, err := c.db.UpdateRunStatus(ctx, closes.ID, domain.RunCompleted, "closed", "", nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
