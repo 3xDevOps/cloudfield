@@ -38,10 +38,10 @@ func init() {
 	registerGuarded(protocol.MethodRunGitCommit, permissions.Push, runTarget, (*Server).runGitCommit)
 	registerGuarded(protocol.MethodRunGitPush, permissions.Push, runTarget, (*Server).runGitPush)
 	registerGuarded(protocol.MethodRunGitLog, permissions.View, runTarget, (*Server).runGitLog)
-	registerGuarded(protocol.MethodRunPRStatus, permissions.View, runTarget, (*Server).runPRStatus)
-	registerGuarded(protocol.MethodRunPRCreate, permissions.Push, runTarget, (*Server).runPRCreate)
-	registerGuarded(protocol.MethodRunPRFeedback, permissions.View, runTarget, (*Server).runPRFeedback)
-	registerGuarded(protocol.MethodRunPRMerge, permissions.Push, runTarget, (*Server).runPRMerge)
+	registerGuarded(protocol.MethodRunPRStatus, permissions.View, runTarget, prReads((*Server).runPRStatus))
+	registerGuarded(protocol.MethodRunPRCreate, permissions.Push, runTarget, prReads((*Server).runPRCreate))
+	registerGuarded(protocol.MethodRunPRFeedback, permissions.View, runTarget, prReads((*Server).runPRFeedback))
+	registerGuarded(protocol.MethodRunPRMerge, permissions.Push, runTarget, prReads((*Server).runPRMerge))
 }
 
 func decodeRunRepo(raw json.RawMessage, dst any) *protocol.Error {

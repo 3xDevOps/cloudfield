@@ -229,6 +229,18 @@ func (v *Reads) Branch(ctx context.Context, run domain.RunID, branch string, sou
 	return "", true
 }
 
+// Head is the head branch of a pull request run opened as reader reads it:
+// run's own branch, or one of its repos', as Branch reads it; any other
+// branch as one its agent named.
+func (v *Reads) Head(ctx context.Context, run *domain.Run, head string) string {
+	var source domain.BranchSource
+	if head == run.Branch || slices.ContainsFunc(run.Extras, func(r domain.RunRepo) bool { return r.Branch == head }) {
+		source = run.BranchSource
+	}
+	head, _ = v.Branch(ctx, run.ID, head, source)
+	return head
+}
+
 // branchShown reports whether an agent that does not read a session's text
 // reads its branch, named by source: a name a person typed at launch, but
 // not one its agent gave or the server made from its task or title.

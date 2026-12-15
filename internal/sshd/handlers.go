@@ -542,9 +542,11 @@ func (s *Server) runGet(ctx context.Context, member domain.MemberID, params json
 		return nil, rpcError(err)
 	}
 	out := protocol.RunResult{Run: snap[0]}
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	for _, pr := range prs {
+		title, _ := reads.Text(ctx, run.ID, pr.Title)
 		out.PullRequests = append(out.PullRequests, protocol.RecordedPullRequest{Repo: string(pr.RepoWorkspace), Repository: pr.Repository,
-			Number: pr.Number, URL: pr.URL, State: pr.State, Title: pr.Title, HeadBranch: pr.HeadBranch, BaseBranch: pr.BaseBranch,
+			Number: pr.Number, URL: pr.URL, State: pr.State, Title: title, HeadBranch: reads.Head(ctx, run, pr.HeadBranch), BaseBranch: pr.BaseBranch,
 			Draft: pr.Draft != nil && *pr.Draft, MergedAt: pr.MergedAt, CheckedAt: pr.ObservedAt})
 	}
 	return out, nil
