@@ -30,7 +30,9 @@ func (s *Scheduler) carryStarts() CarryStarts {
 // ordinary session when its owner allowed one start; otherwise the
 // *carry.HeldError stays the start's error, and its caller asks the owner
 // once the session is held (askToStart). A start that goes ahead carried,
-// or allowed, withdraws the start requests of the held start it ends.
+// allowed or after a held start withdraws the start requests of the held
+// start it ends; it reads only what is in memory to tell whether it ends
+// one, so an ordinary start makes no carry read or write.
 func (s *Scheduler) decideStart(ctx context.Context, entry *supervised, run *domain.Run, ws *domain.Workspace, member *domain.Member) error {
 	err := s.decideConfinement(ctx, entry, run, ws, member)
 	starts := s.carryStarts()
@@ -42,7 +44,7 @@ func (s *Scheduler) decideStart(ctx context.Context, entry *supervised, run *dom
 		s.mu.Lock()
 		carried := entry.confined.Confined
 		s.mu.Unlock()
-		if err == nil && carried {
+		if err == nil && (carried || run.HeldForOwnerAt != nil || domain.CarriedRefusal(run.Reason)) {
 			s.withdrawStarts(ctx, starts, run.ID)
 		}
 		return err

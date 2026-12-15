@@ -26,12 +26,13 @@ import (
 // CI check whose reason holds it, the carry service that asks the owner,
 // its parent, itself and the request it raised.
 type heldStart struct {
-	e       *testEnv
-	ci      *ciReason
-	svc     *carry.Service
-	parent  domain.RunID
-	child   domain.RunID
-	request carry.Request
+	e        *testEnv
+	ci       *ciReason
+	svc      *carry.Service
+	confiner *carry.Confiner
+	parent   domain.RunID
+	child    domain.RunID
+	request  carry.Request
 }
 
 // heldChild launches a subsession of a carried parent while GitHub Actions
@@ -84,7 +85,7 @@ func heldChildAsking(t *testing.T, starts func(*testEnv, *carry.Service) CarrySt
 	if len(waiting) != 1 || waiting[0].Kind != carry.RequestStart || waiting[0].Result != string(reason.CIWrite) {
 		t.Fatalf("waiting requests %+v, want one to start the session", waiting)
 	}
-	return heldStart{e: e, ci: ci, svc: svc, parent: parent.ID, child: reserved.RunID, request: waiting[0]}
+	return heldStart{e: e, ci: ci, svc: svc, confiner: confiner, parent: parent.ID, child: reserved.RunID, request: waiting[0]}
 }
 
 func TestUnconfinedStartShowsItsWait(t *testing.T) {
@@ -480,6 +481,39 @@ func TestCarriedStartWithdrawsHeldStartRequestAndAllowance(t *testing.T) {
 			t.Fatalf("the request: %+v, %v; want it withdrawn", row, err)
 		}
 	})
+}
+
+// TestOrdinaryStartAfterAHeldStartWithdrawsItsRequest holds that a held
+// session that starts as an ordinary session, as its parent no longer runs
+// carried, withdraws the start request of its held start.
+func TestOrdinaryStartAfterAHeldStartWithdrawsItsRequest(t *testing.T) {
+	t.Parallel()
+	h := heldChild(t)
+	e, ctx := h.e, t.Context()
+	if err := h.confiner.Record(ctx, h.parent, carry.Confinement{Reason: reason.CIWrite, Sandbox: "sbx-parent-ordinary"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.Resume(ctx, h.child, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.sched.confinementOf(h.child); got.Confined {
+		t.Fatalf("confinement %+v, want an ordinary session", got)
+	}
+	row, err := e.db.GetCarryRequest(ctx, h.request.ID)
+	if err != nil || row.State != string(carry.RequestWithdrawn) {
+		t.Fatalf("the request after the ordinary start: %+v, %v; want it withdrawn", row, err)
+	}
+	if waiting, err := h.svc.Waiting(ctx, h.child); err != nil || len(waiting) != 0 {
+		t.Fatalf("waiting requests %+v, %v; want none", waiting, err)
+	}
+	for in := range e.sched.InputOpened(h.child) {
+		if in.ID == h.request.ID {
+			t.Fatalf("the session still shows the request %s", h.request.ID)
+		}
+	}
+	if ok, err := h.svc.TakeStart(ctx, h.child); err != nil || ok {
+		t.Fatalf("TakeStart after the ordinary start = %v, %v; want no allowed start", ok, err)
+	}
 }
 
 // TestMoveRefusedAfterRemovalAsksOwner holds that an account move refused
