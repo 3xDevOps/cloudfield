@@ -180,6 +180,39 @@ func TestScriptedAssistantCallsAToolThroughTheBridge(t *testing.T) {
 	}
 }
 
+type refusingCaller struct{ message string }
+
+func (c refusingCaller) Call(context.Context, string, json.RawMessage) (json.RawMessage, *protocol.Error) {
+	return nil, &protocol.Error{Code: protocol.CodeDenied, Message: c.message}
+}
+
+// TestScriptedAssistantReportsARefusalAsClaudeAgentACPDoes: a failed MCP
+// call updates its tool call with the refusal as rawOutput and, fenced,
+// as content, as claude-agent-acp does for a client that is not AIR.
+func TestScriptedAssistantReportsARefusalAsClaudeAgentACPDoes(t *testing.T) {
+	const refusal = "workspace.list: only you list these"
+	s := startScripted(t)
+	s.request("initialize", map[string]any{"protocolVersion": 1})
+	s.request("session/new", map[string]any{"cwd": "/", "mcpServers": bridgeServers(toolSocket(t, refusingCaller{refusal}))})
+	var update map[string]any
+	for _, line := range s.request("session/prompt", map[string]any{"sessionId": "s",
+		"prompt": []map[string]string{{"type": "text", "text": "call aether_list_workspaces {}"}}}) {
+		var msg struct {
+			Params struct {
+				Update map[string]any `json:"update"`
+			} `json:"params"`
+		}
+		if json.Unmarshal([]byte(line), &msg) == nil && msg.Params.Update["sessionUpdate"] == "tool_call_update" {
+			update = msg.Params.Update
+		}
+	}
+	content, _ := json.Marshal(update["content"])
+	if update["status"] != "failed" || update["rawOutput"] != refusal ||
+		string(content) != `[{"content":{"text":"`+"```\\n"+refusal+"\\n```"+`","type":"text"},"type":"content"}]` {
+		t.Fatalf("tool_call_update = %+v, content %s", update, content)
+	}
+}
+
 // answeringCaller answers each method from answers and records the
 // parameters it was called with, in order.
 type answeringCaller struct {

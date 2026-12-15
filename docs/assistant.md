@@ -728,6 +728,25 @@ dashboard link, without a SHA-256, with `the picture is over 3670016 bytes or
 its details and expiry. Pictures are not screened for secrets. The conversation's
 record keeps a picture's size, never its bytes.
 
+## What it does on a card
+
+Some actions sit behind the server option `assistant-actions`
+([install.md](install.md#server-options)), off by default, which needs
+`assistant-access` on. Each always shows its card and waits for your
+**Approve**: no approval rule, grant or auto-approval passes it. With the
+option off, the assistant's tools do not list them, its tool socket answers
+`method not found: <method>`, and a card approved for one fails with that
+error and runs nothing.
+
+Such a card also shows in **Needs you** while it waits; a connector's
+`aether_needs_attention` and the assistant's own read of Needs you do not
+list it. It is made on facts it names, such as a session's head commit.
+When one changes before the action runs, nothing runs: the card fails, leaves Needs you, and the
+conversation gets one line, `Nothing was run: <fact> changed after the card
+was made. It was <old>; it is now <new>.` A card that expires, or that **New
+conversation** or turning the Assistant off withdraws, also ends with one
+line in the conversation that says why.
+
 ## Approve an action
 
 An action that asks waits for you. The panel shows a card, **Approve this
@@ -873,6 +892,8 @@ These cards never offer a rule, and a rule never passes them:
   any account is shared with you, or with a fallback order, extra
   repositories, a subsession setting or resource limits.
 - A card whose text holds one of your saved [preferences](#preferences).
+- With `assistant-actions` on, a launch with a Linear issue and every other
+  card in [What the Assistant does on a card](assistant-actions.md).
 - Everything auto-approval does not cover: template launches, merges,
   closes, handoffs, memory notes and pins, forgetting a preference, saving
   launch choices, and answering a session's question.
@@ -911,9 +932,13 @@ times in a row.`
 ## Grants and Pause
 
 A grant says what your assistant may do in one workspace without a card.
-You write only your own grants. The server refuses setting or revoking a
-grant, setting a ceiling and resuming when the call comes from the
-assistant or a connector.
+You write only your own grants. The server refuses setting a grant,
+setting a ceiling and resuming when the call comes from the assistant or a
+connector, and revoking a grant from a connector. With `assistant-actions`
+on, the assistant revokes your grant in a workspace and removes an
+approval rule only on a card you approve
+([assistant-actions.md](assistant-actions.md#your-own-settings)); it never
+grants.
 
 This release grants two capabilities. Any other name is refused with
 `<capability> is not granted in this release`.
@@ -1014,7 +1039,9 @@ call waiting for your approval is one line above the approval card. It also
 says whether you approved it or auto-approval passed it, and links to the session,
 pull request or environment. A failure shows the server's error as is.
 **Retry** adds `Retry: <what it tried>` to the message box for you to edit and
-send. A launch card adds what started, such as `session · api · Claude Code opus ·
+send. A call the server refuses for what was asked, such as an action only you
+take, has no **Retry**; a refusal over content or settings that can change,
+such as a card that would show text shaped like a secret, keeps it. A launch card adds what started, such as `session · api · Claude Code opus ·
 your account`. A session the assistant launched that is still going reads
 **Working in the background** with how you hear back; it keeps running after
 you close the panel. Reads fold
@@ -1291,7 +1318,7 @@ A failed start shows **The assistant stopped** with the error and **Retry**.
 | `assistant: 5 prompts are already queued; wait or remove one` | Five messages already wait. **Remove** one, or wait for the running turn |
 | `the server restarted while this turn ran; it was not sent again` | The turn may have done part of its work. Check, then send it again |
 | `assistant: open the claude session; stderr: ...` | The adapter failed to start. Read stderr, then **Retry** |
-| `the member did not answer before the card expired` | The card timed out. Ask again |
+| `the member did not answer before the card expired` | The card timed out. Tap **Ask again** on it for a new card |
 | `The card changed after you approved it, so nothing was run.` followed by `You approved: ...` and `It now reads: ...` | The target changed while the card waited. Read the new text and ask again |
 | `the server restarted while it ran; check before retrying` | The call may or may not have taken effect. Check the session before you ask again |
 | `<method> was not approved: record the approval: <error>` | The approval could not be saved, so the action did not run. Try again |

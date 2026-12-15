@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
@@ -29,6 +31,8 @@ type countingCaller struct {
 	mu    sync.Mutex
 	runs  map[string]int
 	owner string
+	// title, when set, is run-1's title.
+	title string
 	// entered and release, when set, hold each read of testRead: it sends
 	// on entered, then waits for release to close, or for the call's end,
 	// which stopping the socket brings.
@@ -42,7 +46,7 @@ func (c *countingCaller) Call(ctx context.Context, method string, params json.Ra
 		c.runs = map[string]int{}
 	}
 	c.runs[method+" "+string(params)]++
-	owner, entered, release := c.owner, c.entered, c.release
+	owner, title, entered, release := c.owner, cmp.Or(c.title, "Fix login"), c.entered, c.release
 	c.mu.Unlock()
 	if method == testRead && entered != nil {
 		select {
@@ -55,7 +59,7 @@ func (c *countingCaller) Call(ctx context.Context, method string, params json.Ra
 		}
 	}
 	if method == protocol.MethodRunGet && owner != "" {
-		return json.RawMessage(`{"run":{"id":"run-1","member_id":"` + owner + `","workspace_id":"ws-1","title":"Fix login"}}`), nil
+		return json.RawMessage(`{"run":{"id":"run-1","member_id":"` + owner + `","workspace_id":"ws-1","title":"` + title + `"}}`), nil
 	}
 	return c.actionServer.Call(ctx, method, params)
 }
@@ -80,10 +84,16 @@ type cardWorld struct {
 	stop   func()
 	// access is the server's assistant-access option.
 	access bool
+	// actions is the server's assistant-actions option.
+	actions bool
 	// faults and host, set before a restart, replace the store's reads and
 	// the host of the next service.
 	faults *faultyStore
-	host   Host
+	// wrap, set before a restart, wraps the store of the next service.
+	wrap func(Store) Store
+	// bus, set before a restart, is the next service's bus.
+	bus  events.Bus
+	host Host
 }
 
 // faultyStore fails the next failCards lists of cards, and every read of
@@ -150,12 +160,15 @@ func (w *cardWorld) start() {
 		w.faults.Store = w.db
 		st = w.faults
 	}
+	if w.wrap != nil {
+		st = w.wrap(st)
+	}
 	host := w.host
 	if host == nil {
 		host = &fakeHost{}
 	}
 	w.svc = New(Config{Dir: filepath.Join(w.dir, "assistant"), Store: st, Host: host,
-		Caller: func(domain.MemberID) tools.Caller { return w.caller }, Access: w.access})
+		Caller: func(domain.MemberID) tools.Caller { return w.caller }, Access: w.access, Actions: w.actions, Bus: w.bus})
 	if err := w.svc.Resume(w.t.Context()); err != nil {
 		w.t.Fatal(err)
 	}

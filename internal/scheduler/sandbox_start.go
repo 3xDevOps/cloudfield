@@ -120,7 +120,7 @@ func (s *Scheduler) Sandbox(run domain.RunID) SandboxState {
 	if entry == nil {
 		return SandboxState{State: protocol.SandboxNone}
 	}
-	state := SandboxState{State: protocol.SandboxAwake, Error: entry.startErr, Disk: s.sandboxDiskLocked(entry)}
+	state := SandboxState{State: protocol.SandboxAwake, Error: entry.startErr, Disk: s.sandboxDiskLocked(entry), Instance: sandboxInstance(entry)}
 	if entry.endedBefore != nil {
 		state.EndedBefore = string(entry.endedBefore.Status)
 	}

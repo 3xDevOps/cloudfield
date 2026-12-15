@@ -21,7 +21,7 @@ func TestAccessOpsAreListedOnlyWithAccess(t *testing.T) {
 	t.Cleanup(func() { Ops = saved })
 	for _, access := range []bool{false, true} {
 		srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "v0"}, nil)
-		RegisterAssistant(srv, func(context.Context, string, any, any) error { return nil }, access, func(string) bool { return false })
+		RegisterAssistant(srv, func(context.Context, string, any, any) error { return nil }, access, false, func(string) bool { return false })
 		st, ct := mcp.NewInMemoryTransports()
 		if _, err := srv.Connect(t.Context(), st, nil); err != nil {
 			t.Fatal(err)

@@ -16,10 +16,11 @@ import (
 )
 
 // TestEveryAccessMethodHasAFieldList: every method behind the option names
-// the fields of its reply the assistant receives.
+// the fields of its reply the assistant receives; a write whose reply is
+// empty names its params.
 func TestEveryAccessMethodHasAFieldList(t *testing.T) {
-	for method := range accessTiers {
-		if shape, ok := fields[method]; !ok || len(shape.Fields) == 0 {
+	for method, tier := range accessTiers {
+		if shape, ok := fields[method]; !ok || len(shape.Fields) == 0 && (tier == tierRead || shape.Params == nil) {
 			t.Errorf("%s has no field list in fields", method)
 		}
 	}
@@ -173,12 +174,16 @@ func (c *cannedCaller) Call(ctx context.Context, method string, params json.RawM
 
 // TestEveryStringOfANewReadIsScreened: every method of accessTiers, given
 // a reply with a token in every string and key of its listed fields,
-// returns none of it through dispatch.
+// returns none of it through dispatch. A write behind assistant-actions is
+// TestEveryDailyWriteIsScreened's.
 func TestEveryStringOfANewReadIsScreened(t *testing.T) {
 	withTestRead(t)
-	s := &Server{Caller: &cannedCaller{}, Member: "m1", Access: true, AdmitRead: allowReads,
+	s := &Server{Caller: &cannedCaller{}, Member: "m1", Access: true, Actions: true, AdmitRead: allowReads,
 		Confirm: func(context.Context, protocol.AssistantConfirmation) error { return nil }}
 	for method := range accessTiers {
+		if dailyMethods[method] {
+			continue
+		}
 		reply, ok := cannedReplies[method]
 		if !ok || !strings.Contains(reply, screenToken) {
 			t.Errorf("%s has no canned reply holding the token", method)
@@ -193,6 +198,60 @@ func TestEveryStringOfANewReadIsScreened(t *testing.T) {
 			t.Errorf("%s = %s, %v; want every token screened", method, out, perr)
 		}
 	}
+}
+
+// TestEveryDailyWriteIsScreened: a method behind assistant-actions is not
+// served with the option off; with it on, its params pass the params
+// screen before any card, and the reply of its write, every field its
+// shape keeps holding a token, reaches the assistant screened.
+func TestEveryDailyWriteIsScreened(t *testing.T) {
+	off := &Server{Caller: &cannedCaller{}, Member: "m1", Access: true, AdmitRead: allowReads}
+	on := &Server{Caller: &cannedCaller{}, Member: "m1", Access: true, Actions: true, AdmitRead: allowReads}
+	for method := range dailyMethods {
+		if _, perr := off.dispatch(t.Context(), protocol.Request{Method: method, Params: json.RawMessage(`{}`)}); perr == nil || perr.Code != protocol.CodeMethodNotFound {
+			t.Errorf("%s with actions off = %v, want method not found", method, perr)
+		}
+		if _, perr := on.dispatch(t.Context(), protocol.Request{Method: method, Params: json.RawMessage(`{"not_a_param":"x"}`)}); perr == nil || perr.Code != protocol.CodeInvalidParams {
+			t.Errorf("%s with a field its params lack = %v, want refused by the params screen", method, perr)
+		}
+		shape := fields[method]
+		if len(shape.Fields) == 0 {
+			continue
+		}
+		reply := map[string]any{}
+		for _, path := range shape.Fields {
+			tokenAt(reply, strings.Split(path, "."))
+		}
+		raw, _ := json.Marshal(reply)
+		out, perr, _ := screenReply(method, shape, json.RawMessage(`{}`), raw, nil)
+		if perr != nil || strings.Contains(string(out), "ghp_") || !strings.Contains(string(out), "[secret]") {
+			t.Errorf("%s reply %s = %s, %v; want every token screened", method, raw, out, perr)
+		}
+	}
+}
+
+// tokenAt sets the field at path of m to screenToken, inside the first
+// item of a list for each part ending in [].
+func tokenAt(m map[string]any, path []string) {
+	name, list := strings.CutSuffix(path[0], "[]")
+	if len(path) == 1 {
+		m[name] = any(screenToken)
+		if list {
+			m[name] = []any{screenToken}
+		}
+		return
+	}
+	next := map[string]any{}
+	if items, ok := m[name].([]any); ok && list {
+		next = items[0].(map[string]any)
+	} else if have, ok := m[name].(map[string]any); ok {
+		next = have
+	}
+	m[name] = next
+	if list {
+		m[name] = []any{next}
+	}
+	tokenAt(next, path[1:])
 }
 
 // TestRawSocketCallIsScreened: a raw socket call, with no bridge, gets the

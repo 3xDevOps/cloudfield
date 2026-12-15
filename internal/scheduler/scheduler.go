@@ -413,7 +413,10 @@ type Scheduler struct {
 	assistantLoginLocks   map[domain.MemberID]*sync.Mutex
 	loginLocks            map[domain.MemberID]*sync.Mutex
 	terminals             map[domain.MemberID]*terminalSupervision
-	credentialUsers       map[*credentialUserReservation]struct{}
+	// environments maps a member to their environment's generation; any
+	// open, stop, exit, save or reset of it drops the entry.
+	environments    map[domain.MemberID]string
+	credentialUsers map[*credentialUserReservation]struct{}
 	// assistantReady holds each member's ready assistant container. Guarded
 	// by mu; an entry changes only under the member's assistantLock.
 	assistantReady map[domain.MemberID]*readyAssistant

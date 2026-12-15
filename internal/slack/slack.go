@@ -218,10 +218,40 @@ func (s *Service) Farewell(ctx context.Context, member domain.MemberID, devices 
 	if devices != nil && !slices.Contains(devices, link.Device) {
 		return nil
 	}
+	return s.farewell(ctx, link, why, from)
+}
+
+func (s *Service) farewell(ctx context.Context, link *store.SlackLink, why, from string) error {
 	text := fmt.Sprintf("Slack is no longer linked to Cloudfield: %s, at %s from %s. Notices of sign-in exports and imports no longer arrive here.",
 		why, s.now().UTC().Format("2006-01-02 15:04 UTC"), from)
-	_, err = s.post(ctx, message{Channel: link.Channel, Text: escape(text), Blocks: []block{section("plain_text", text)}})
+	_, err := s.post(ctx, message{Channel: link.Channel, Text: escape(text), Blocks: []block{section("plain_text", text)}})
 	return err
+}
+
+// UnlinkShown removes member's link while shown accepts it as it is now.
+// The link's last message goes to that link, and only that link is
+// removed: one replaced since is kept, and the error is
+// sshd.ErrSlackLinkChanged.
+func (s *Service) UnlinkShown(ctx context.Context, member domain.MemberID, shown func(protocol.SlackLink) bool, why, from string) (protocol.SlackUnlinkResult, error) {
+	link, err := s.cfg.Store.GetSlackLink(ctx, member)
+	if err != nil {
+		return protocol.SlackUnlinkResult{}, err
+	}
+	out := protocol.SlackUnlinkResult{Link: linkToWire(link)}
+	if !shown(out.Link) {
+		return protocol.SlackUnlinkResult{}, sshd.ErrSlackLinkChanged
+	}
+	if err = s.farewell(ctx, link, why, from); err != nil {
+		out.LastMessageError = "the last message to your Slack link failed: " + err.Error()
+	}
+	err = s.cfg.Store.DeleteSlackLinkIf(ctx, link)
+	if errors.Is(err, store.ErrNotFound) {
+		return protocol.SlackUnlinkResult{}, sshd.ErrSlackLinkChanged
+	}
+	if err != nil {
+		return protocol.SlackUnlinkResult{}, err
+	}
+	return out, nil
 }
 
 func (s *Service) Unlink(ctx context.Context, member domain.MemberID) (protocol.SlackLink, error) {

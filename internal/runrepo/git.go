@@ -203,6 +203,10 @@ type CommitRequest struct {
 	Expected Expected `json:"expected"`
 	Paths    []string `json:"paths"`
 	Message  string   `json:"message"`
+	// Blobs, when set, is the object ID each committed path's content must
+	// have, as a regular file; empty for a path the commit deletes. Every
+	// committed path needs one.
+	Blobs map[string]string `json:"-"`
 }
 type CommitResult struct {
 	Committed    bool          `json:"committed"`
@@ -264,14 +268,28 @@ func (s *Service) Commit(ctx context.Context, run Execution, req CommitRequest) 
 				break
 			}
 		}
+		// A card's commit names both sides of a rename; it may name the old
+		// side first.
+		for i := range state.Changes {
+			if found != nil || req.Blobs == nil {
+				break
+			}
+			if change := &state.Changes[i]; change.Renamed() && change.OriginalPath == p {
+				found = change
+			}
+		}
 		if found == nil {
 			return result, fmt.Errorf("runrepo: selected path %q is not a changed file; refresh status", p)
 		}
 		selected[p] = true
 		paths = append(paths, p)
-		if found.OriginalPath != "" && (found.Index == "R" || found.Worktree == "R") && !selected[found.OriginalPath] {
-			selected[found.OriginalPath] = true
-			paths = append(paths, found.OriginalPath)
+		if found.Renamed() {
+			for _, side := range []string{found.Path, found.OriginalPath} {
+				if !selected[side] {
+					selected[side] = true
+					paths = append(paths, side)
+				}
+			}
 		}
 	}
 	if err = validatePaths(paths, true); err != nil {
@@ -331,6 +349,11 @@ func (s *Service) Commit(ctx context.Context, run Execution, req CommitRequest) 
 	for _, path := range strings.Split(changed, "\x00") {
 		if path != "" && !selected[path] {
 			return result, fmt.Errorf("runrepo: selected paths changed while staging; unexpected path %q; refresh before committing", path)
+		}
+	}
+	if req.Blobs != nil {
+		if err = s.checkBlobs(ctx, run, tree, paths, req.Blobs); err != nil {
+			return result, err
 		}
 	}
 	out, err = s.git(ctx, run, false, "rev-parse", "--verify", req.Expected.Head+"^{tree}")
@@ -589,4 +612,30 @@ func (s *Service) Push(ctx context.Context, run Execution, req PushRequest) (Pus
 	result.Output = out
 	result.Pushed = err == nil
 	return result, err
+}
+
+// checkBlobs refuses tree unless each of paths is in it as a regular file
+// with the object ID blobs gives it, or is absent where that is empty.
+func (s *Service) checkBlobs(ctx context.Context, run Execution, tree string, paths []string, blobs map[string]string) error {
+	out, err := s.git(ctx, run, false, append([]string{"ls-tree", "-r", "-z", "--full-tree", tree, "--"}, paths...)...)
+	listed, err := complete(out, err)
+	if err != nil {
+		return err
+	}
+	staged := make(map[string]string, len(paths))
+	for _, entry := range strings.Split(listed, "\x00") {
+		info, name, ok := strings.Cut(entry, "\t")
+		if fields := strings.Fields(info); ok && len(fields) == 3 && fields[1] == "blob" && (fields[0] == "100644" || fields[0] == "100755") {
+			staged[name] = fields[2]
+		} else if entry != "" {
+			staged[name] = "not a regular file"
+		}
+	}
+	for _, p := range paths {
+		want, ok := blobs[p]
+		if !ok || staged[p] != want {
+			return fmt.Errorf("runrepo: %s changed while staging; refresh before committing", p)
+		}
+	}
+	return nil
 }

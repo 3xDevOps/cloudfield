@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/grant"
@@ -249,11 +251,11 @@ func (s *Service) raise(ctx context.Context, m *member, c *protocol.AssistantCon
 	}
 	for _, row := range open {
 		held, decodeErr := cardOf(row)
-		// A card that would read differently now, acts on a newer version
-		// of its row, or another connector's turn raised, is not this
-		// call's.
+		// A card that would read differently now, in its summary or its whole
+		// daily card, acts on a newer version of its row, or another
+		// connector's turn raised, is not this call's.
 		if decodeErr != nil || row.Generation != conv.Generation || row.Method != c.Method || row.Params != string(c.Params) ||
-			held.Summary != c.Summary || !row.ShownAt.Equal(c.Shown) || held.Origin.Door != origin.Door || held.Origin.Grant != origin.Grant {
+			held.Summary != c.Summary || !reflect.DeepEqual(held.Daily, c.Daily) || !row.ShownAt.Equal(c.Shown) || held.Origin.Door != origin.Door || held.Origin.Grant != origin.Grant {
 			continue
 		}
 		c.ID, c.CreatedAt, c.ExpiresAt, c.State = row.ID, row.CreatedAt, row.ExpiresAt, row.State
@@ -326,6 +328,9 @@ func cardOf(row store.AssistantCard) (Card, error) {
 	out.DecidedAt = row.DecidedAt
 	out.Origin.Door = cmp.Or(out.Origin.Door, protocol.AssistantDoorDashboard)
 	out.AssistantConfirmation.Origin = out.Origin.AssistantOrigin
+	if out.Daily != nil {
+		out.DailyDigest = protocol.DailyDigest(out.Daily)
+	}
 	return out, nil
 }
 
@@ -495,14 +500,21 @@ func (s *Service) current(ctx context.Context, m *member, generation int64) (boo
 // withdraw withdraws card id unless something started it, and ends the
 // wait of its call with cause.
 func (s *Service) withdraw(ctx context.Context, m *member, id string, cause error) error {
-	if _, err := s.cfg.Store.MoveAssistantCard(ctx, m.id, id, []string{protocol.AssistantCardPending, protocol.AssistantCardApproved},
-		store.AssistantCardMove{State: protocol.AssistantCardWithdrawn}); err != nil {
-		return fmt.Errorf("assistant: withdraw card %s: %w", id, err)
+	_, err := s.withdrawCard(ctx, m, id, cause)
+	return err
+}
+
+// withdrawCard is withdraw that reports whether it moved the card.
+func (s *Service) withdrawCard(ctx context.Context, m *member, id string, cause error) (bool, error) {
+	moved, err := s.cfg.Store.MoveAssistantCard(ctx, m.id, id, []string{protocol.AssistantCardPending, protocol.AssistantCardApproved},
+		store.AssistantCardMove{State: protocol.AssistantCardWithdrawn, Error: cause.Error()})
+	if err != nil {
+		return false, fmt.Errorf("assistant: withdraw card %s: %w", id, err)
 	}
 	m.confirms.answer(id, cause)
 	m.notify()
 	s.cardsChanged(m.id)
-	return nil
+	return moved, nil
 }
 
 // endCard withdraws card id, claimed for a call that a reset discarded
@@ -522,20 +534,26 @@ func (s *Service) endCard(m *member, id string) error {
 	return nil
 }
 
-// withdrawAll withdraws the member's cards nothing has started, with cause.
-// A card decided or raised while a reset runs belongs to the old
+// withdrawAll withdraws the member's cards nothing has started, with cause,
+// and returns the lines that end the daily ones among them, for the caller
+// to record. A card decided or raised while a reset runs belongs to the old
 // generation, which claim and Confirm refuse.
-func (s *Service) withdrawAll(ctx context.Context, m *member, cause error) error {
+func (s *Service) withdrawAll(ctx context.Context, m *member, cause error) ([]acphost.Notice, error) {
 	rows, err := s.cfg.Store.AssistantCards(ctx, m.id, protocol.AssistantCardPending, protocol.AssistantCardApproved)
 	if err != nil {
-		return fmt.Errorf("assistant: list the cards to withdraw: %w", err)
+		return nil, fmt.Errorf("assistant: list the cards to withdraw: %w", err)
 	}
+	var lines []acphost.Notice
 	for _, row := range rows {
-		if err = s.withdraw(ctx, m, row.ID, cause); err != nil {
-			return err
+		moved, err := s.withdrawCard(ctx, m, row.ID, cause)
+		if err != nil {
+			return lines, err
+		}
+		if moved {
+			lines = append(lines, withdrawnLines(row, cause)...)
 		}
 	}
-	return nil
+	return lines, nil
 }
 
 // claim takes the run of approved card c for action a, which records it.
@@ -654,7 +672,7 @@ func (s *Service) runParked(m *member, id string, ready <-chan struct{}) {
 		return
 	}
 	srv := s.toolServer(m)
-	rpcErr := srv.Reachable(c.Method)
+	rpcErr := srv.Reachable(c.Method, c.Params)
 	if rpcErr == nil {
 		rpcErr = unchanged(ctx, srv, c)
 	}
@@ -666,6 +684,7 @@ func (s *Service) runParked(m *member, id string, ready <-chan struct{}) {
 	}
 	if rpcErr != nil {
 		a.Outcome, a.Approval, a.Error, a.FinishedAt = protocol.AssistantActionFailed, "", rpcErr.Message, time.Now().UTC()
+		a.Again = tools.FactChanged(rpcErr)
 		if nerr := s.noteOutcome(conv, m, a, rpcErr.Message); nerr != nil {
 			slog.Warn("assistant: record the approved card's failure", "member", m.id, "card", id, "error", nerr)
 		}
@@ -682,14 +701,21 @@ func rereads(method string) bool {
 }
 
 // unchanged refuses the call of approved card c when the card would read
-// differently now. A card rereads names may differ in the session's title
+// differently now, or when a fact its daily card was made on changed. A
+// card rereads names, or a daily card, may differ in the session's title
 // alone, which its agent rewrites while it works.
 func unchanged(ctx context.Context, srv *tools.Server, c protocol.AssistantConfirmation) *protocol.Error {
+	if rpcErr := srv.Recheck(ctx, c); rpcErr != nil {
+		return rpcErr
+	}
 	fresh := protocol.AssistantConfirmation{Method: c.Method, Params: c.Params, Defaults: c.Defaults, Reason: c.Reason}
 	if rpcErr := srv.Resummarize(ctx, &fresh); rpcErr != nil {
 		return rpcErr
 	}
 	same := fresh.Summary == c.Summary
+	if c.Daily != nil || fresh.Daily != nil {
+		same = protocol.SameDailyCard(fresh.Daily, c.Daily)
+	}
 	if !same && rereads(c.Method) {
 		p, _ := protocol.DecodeParams[protocol.RunIDParams](c.Params)
 		same = untitled(fresh.Summary, p.RunID) == untitled(c.Summary, p.RunID)
@@ -781,7 +807,7 @@ func (s *Service) Resume(ctx context.Context) error {
 			}
 		}
 	}
-	return nil
+	return s.watchQuestions(ctx)
 }
 
 // spawn runs f in the background unless the service is closing, and

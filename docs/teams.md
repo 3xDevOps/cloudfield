@@ -624,8 +624,9 @@ The session's page shows each failed commit or publish in the same
 `cloudfield republish <session-id>`, runs the hourly try now for every
 unpublished branch of the session that try covers and shows what is still
 not published; the command exits non-zero while any is. Whoever may close the
-session may ask, from the dashboard or the CLI; a connector and the
-assistant may not. The try runs for at most 5 minutes. A VM's failed
+session may ask, from the dashboard or the CLI, or approve the Assistant's
+card ([assistant-actions.md](assistant-actions.md#sessions)); a connector may
+not. The try runs for at most 5 minutes. A VM's failed
 commit, and a checkout the server keeps because it holds work its branch
 lacks ([A kept checkout](failure-handling.md#a-kept-checkout)), are not in that try:
 their box has no **Publish again** and says why, as does the CLI.

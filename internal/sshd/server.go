@@ -134,6 +134,9 @@ type Config struct {
 	// Setup is what the setup methods read and write beside their own
 	// record; nil refuses them.
 	Setup SetupWiring
+	// AssistantActions is the server's assistant-actions option; a handler
+	// serves what it adds for the Assistant only with it on.
+	AssistantActions bool
 	// Name is the server's host name, as its edge refusals name it.
 	Name string
 
@@ -309,6 +312,7 @@ type Server struct {
 	controlAttaches map[string]map[string]controlAttach
 	controlAttachID atomic.Uint64
 	takeovers       takeoverCoordinator
+	draftNow        func() time.Time
 	acpViewersMu    sync.Mutex
 	acpViewers      map[domain.RunID]int
 

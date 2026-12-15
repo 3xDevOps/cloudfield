@@ -1,5 +1,6 @@
 import { createContext, useContext, useState } from 'react'
 import { toast } from 'sonner'
+import { DailyCardBody, DailyLeft, DailyOpen, DailySource, DailyWarning, dailyAction, slashed } from '@/components/assistant/daily-card'
 import { originLabel } from '@/components/assistant/labels'
 import { isLaunch, launchTitle, useLaunchRows } from '@/components/assistant/launch-summary'
 import { AssistantSettingsLink } from '@/components/assistant/suggestion'
@@ -141,11 +142,14 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
   const { busy, error, run } = useAction()
   const startFresh = useContext(NewConversation)
   const { harness } = useAssistantAgent()
-  const decide = (approve: boolean) => void run(approve ? 'approve' : 'decline', () => api.assistantConfirm(confirmation.id, approve))
+  const confirm = (approve: boolean) => approve && confirmation.daily_digest
+    ? api.assistantConfirm(confirmation.id, approve, confirmation.daily_digest)
+    : api.assistantConfirm(confirmation.id, approve)
+  const decide = (approve: boolean) => void run(approve ? 'approve' : 'decline', () => confirm(approve))
   const rule = confirmation.rule
   const approveEverything = () => void run('everything', async () => {
     const identity = useStore.getState().identityKey
-    await api.assistantConfirm(confirmation.id, true)
+    await confirm(true)
     if (useStore.getState().identityKey === identity) useStore.getState().setAssistantConfirmAutoApprove(true)
   })
   const reason: [string, string][] = confirmation.reason ? [['Reason', confirmation.reason]] : []
@@ -157,17 +161,20 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
   const total = Date.parse(confirmation.expires_at) - Date.parse(confirmation.created_at)
   const pending = cardPending(confirmation)
   const origin = originLabel(confirmation.origin)
+  const daily = confirmation.daily
   return (
     <RequestCard
       aria-label={pending ? `Approve this action? ${confirmation.summary}` : `Approved, running: ${confirmation.summary}`}
       avatar={<IconTile aria-hidden><AgentGlyph agent={harness} className="size-4" /></IconTile>}
-      title={launch || confirmation.task ? launchTitle(confirmation) : confirmation.summary}
-      source={<><Code>{confirmation.method}</Code>{origin && <span className="text-ui-xs text-muted">{origin}</span>}</>}
-      meta={pending ? <>expires <RelativeTime at={confirmation.expires_at} /></> : undefined}
+      title={daily ? slashed(daily.title) : launch || confirmation.task ? launchTitle(confirmation) : confirmation.summary}
+      source={daily ? <DailySource method={confirmation.method} daily={daily} origin={origin} expires={pending ? confirmation.expires_at : undefined} /> : <><Code>{confirmation.method}</Code>{origin && <span className="text-ui-xs text-muted">{origin}</span>}</>}
+      meta={pending && !daily ? <>expires <RelativeTime at={confirmation.expires_at} /></> : undefined}
       timeBar={pending && remaining > 0 && total > 0 && <RequestTimeBar left={remaining * 1000} total={total} />}
       footer={pending && (
-        // The dock scrolls the whole card: its actions come after every row they approve.
-        <RequestFooter className="static">
+        // The dock scrolls the whole card: its actions come after every row they approve. A daily card's input
+        // scrolls inside it, so its actions stay pinned below.
+        // While the dock has more below, a fade over the card's last rows shows that they go on under the buttons.
+        <RequestFooter className={daily ? "before:pointer-events-none before:absolute before:inset-x-0 before:-top-10 before:hidden before:h-10 before:bg-linear-to-t before:from-raised before:to-transparent before:content-[''] group-data-[more]/dock:before:block" : 'static'}>
           {confirmation.private_read && (
             <p className="text-ui-sm text-muted">
               {confirmation.private_read}
@@ -175,11 +182,19 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
             </p>
           )}
           {confirmation.asked_by?.line && <p className="text-ui-sm text-muted">{confirmation.asked_by.line}</p>}
-          <RequestActions>
-            <RequestAction label={busy === 'decline' ? 'Declining…' : 'Decline'} disabled={busy !== null} onClick={() => decide(false)} />
-            <RequestAction label={busy === 'approve' ? 'Approving…' : 'Approve'} variant="primary" disabled={busy !== null} onClick={() => decide(true)} />
+          {daily && <DailyWarning daily={daily} />}
+          {daily && <DailyLeft daily={daily} />}
+          <RequestActions extras={daily && <DailyOpen daily={daily} />}>
+            <RequestAction label={busy === 'decline' ? 'Declining…' : daily?.keep ?? 'Decline'} className={daily && dailyAction} disabled={busy !== null} onClick={() => decide(false)} />
+            <RequestAction
+              label={busy === 'approve' ? 'Approving…' : daily?.confirm ?? 'Approve'}
+              variant={daily?.lost ? 'danger' : 'primary'}
+              className={daily && dailyAction}
+              disabled={busy !== null}
+              onClick={() => decide(true)}
+            />
           </RequestActions>
-          {rule && (
+          {rule && !daily && (
             <div className="flex min-w-0 flex-col items-stretch gap-1.5">
               <p className="text-ui-xs text-muted">
                 {rule.suggested ? 'You approved this kind three times in a row. Or save a rule:' : 'Or save a rule:'}
@@ -212,7 +227,7 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
                 ? `${confirmation.other_owner}'s account pays for this launch, so this asks even with auto-approval on.`
                 : `${confirmation.other_owner} owns this session, so this asks even with auto-approval on.`}
             </p>
-          ) : !autoApprove && !rule && skippable.has(confirmation.method) && (
+          ) : !autoApprove && !rule && !daily && skippable.has(confirmation.method) && (
             <p className="text-ui-xs"><AssistantSettingsLink>Skip these cards…</AssistantSettingsLink></p>
           )}
         </RequestFooter>
@@ -223,7 +238,7 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
         </RequestFooter>
       )}
     >
-      {launch ? (
+      {daily ? <DailyCardBody daily={daily} reason={confirmation.reason} waiting={pending} /> : launch ? (
         <RequestSection label="What starts">
           <dl className="flex min-w-0 flex-col text-ui-sm">
             {launch.map(([key, value]) => (

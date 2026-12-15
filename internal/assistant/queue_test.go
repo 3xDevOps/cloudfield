@@ -44,6 +44,8 @@ type queueWorld struct {
 	config func(*Config)
 	// access is the server's assistant-access option.
 	access bool
+	// actions is the server's assistant-actions option.
+	actions bool
 }
 
 func newQueueWorld(t *testing.T) *queueWorld {
@@ -94,7 +96,7 @@ func (w *queueWorld) boot() {
 		st = w.wrap(st)
 	}
 	cfg := Config{Dir: w.dir, Store: st, Host: w.host,
-		Caller: func(domain.MemberID) tools.Caller { return agentLister{} }, Access: w.access}
+		Caller: func(domain.MemberID) tools.Caller { return agentLister{} }, Access: w.access, Actions: w.actions}
 	if w.config != nil {
 		w.config(&cfg)
 	}

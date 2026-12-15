@@ -31,6 +31,9 @@ func (s *Server) memberGit(ctx context.Context, member domain.MemberID, params j
 	if p.MemberID != "" {
 		target = domain.MemberID(p.MemberID)
 	}
+	if perr := ownFromAssistant(ctx, member, target, profileOthers); perr != nil {
+		return nil, perr
+	}
 	if aerr := s.editing(ctx, member, target, protocol.MethodMemberGit); aerr != nil {
 		return nil, aerr
 	}

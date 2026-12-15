@@ -61,6 +61,9 @@ func (s *Server) workspaceAdd(ctx context.Context, member domain.MemberID, param
 	if perr != nil {
 		return nil, perr
 	}
+	if perr = setupFromAssistant(ctx, protocol.MethodWorkspaceAdd, p.Environment); perr != nil {
+		return nil, perr
+	}
 	s.authorizationMu.Lock()
 	defer s.authorizationMu.Unlock()
 	if err := s.requireIn(ctx, member, permissions.CreateWorkspace, "", protocol.MethodWorkspaceAdd); err != nil {
@@ -109,12 +112,16 @@ func (s *Server) workspaceDelete(ctx context.Context, member domain.MemberID, pa
 		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: "workspace operations are in progress; retry deletion when they finish"}
 	}
 	defer lock.Unlock()
+	defer s.assistantDeleteLock(ctx)()
 	if !s.authorizationMu.TryLock() {
 		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: "session admission is in progress; retry workspace deletion when it finishes"}
 	}
 	defer s.authorizationMu.Unlock()
 	if err := s.requireIn(ctx, member, permissions.WorkspaceAdmin, ws, protocol.MethodWorkspaceDelete); err != nil {
 		return nil, err
+	}
+	if perr := s.dailyDelete(ctx, member, params, ws); perr != nil {
+		return nil, perr
 	}
 	if s.cfg.DeleteWorkspace == nil {
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "workspace deletion is not configured"}

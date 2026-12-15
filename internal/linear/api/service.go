@@ -55,7 +55,8 @@ func (s *Service) Disconnect(member domain.MemberID) error {
 	return nil
 }
 
-// DisconnectKey deletes member's key only while it is still key.
+// DisconnectKey deletes member's key only while it is still key, and
+// returns ErrKeyChanged while another key is saved.
 func (s *Service) DisconnectKey(member domain.MemberID, key string) error {
 	if err := s.Keys.DeleteIfUnchanged(member, key); err != nil && !errors.Is(err, ErrNotConnected) {
 		return err
