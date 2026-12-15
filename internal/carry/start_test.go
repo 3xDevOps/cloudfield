@@ -167,7 +167,8 @@ func TestAFailedStartShowsItsErrorScreenedAndCut(t *testing.T) {
 	if err = f.db.DecideCarryRequest(ctx, first, string(carry.RequestAllowed), f.owner.ID, "", f.now); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := f.svc.TakeStart(ctx, r.ID); err != nil || !ok {
+	ok, err := f.svc.TakeStart(ctx, r.ID)
+	if err != nil || !ok {
 		t.Fatalf("take the allowed start = %v, %v", ok, err)
 	}
 	token := "ghp_" + strings.Repeat("Zq7w", 9)
