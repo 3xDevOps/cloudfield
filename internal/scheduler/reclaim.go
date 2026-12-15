@@ -326,8 +326,8 @@ func (s *Scheduler) reclaimRelease(ctx context.Context, level diskLevel, rank ma
 // diskShares is what a pass reads of the members' use of the disk as it
 // starts. use is each member's sum of the disk guard's last measure of
 // the sandboxes of the sessions they launched, saved memory in and the
-// prepared checkout base left out; a member with no measured sandbox is
-// absent. rank is, for a session with a measured sandbox, its member's use
+// prepared checkout base left out, and of the last measure of their
+// Assistant's directory; a member with neither is absent. rank is, for a session with a measured sandbox, its member's use
 // when that is at least the average over use and -1, left alone, when it
 // is below. A session with no measured sandbox ranks 0, so with no measure
 // at all every one does.
@@ -346,6 +346,10 @@ func (s *Scheduler) diskSharesLocked() diskShares {
 			shares.use[e.memberID] += n
 			total += n
 		}
+	}
+	for member, d := range s.assistantDisks {
+		shares.use[member] += d.TotalBytes
+		total += d.TotalBytes
 	}
 	for id, e := range s.runs {
 		if e.containerID != "" && !e.disk.at.IsZero() {

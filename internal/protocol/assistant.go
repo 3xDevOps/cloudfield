@@ -242,6 +242,31 @@ type AssistantStatus struct {
 	SignInRecorded bool `json:"sign_in_recorded"`
 	// UseAssistant is false once the member turned the assistant off.
 	UseAssistant bool `json:"use_assistant"`
+	// Disk is the last measure of the Assistant's directory; nil before the
+	// first one or with the assistant-sandbox option off.
+	Disk *AssistantDisk `json:"disk,omitempty"`
+}
+
+// AssistantDisk is a measure of a member's Assistant directory. Bytes, the
+// conversation files and history, is held to LimitBytes; TotalBytes, the
+// whole directory, counts in the member's disk use. Uncounted means the
+// files were too many or nested too deep to measure, so the sizes are
+// partial and new turns are refused.
+type AssistantDisk struct {
+	Bytes      int64              `json:"bytes"`
+	TotalBytes int64              `json:"total_bytes"`
+	LimitBytes int64              `json:"limit_bytes"`
+	Uncounted  bool               `json:"uncounted,omitempty"`
+	Parts      AssistantDiskParts `json:"parts"`
+	MeasuredAt string             `json:"measured_at"`
+}
+
+type AssistantDiskParts struct {
+	Home        int64 `json:"home"`
+	History     int64 `json:"history"`
+	Install     int64 `json:"install"`
+	VMDatabases int64 `json:"vm_databases"`
+	Other       int64 `json:"other"`
 }
 
 // Answers to the suggestion to turn auto-approval on.
