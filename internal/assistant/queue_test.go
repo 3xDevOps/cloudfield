@@ -42,6 +42,8 @@ type queueWorld struct {
 	wrap func(Store) Store
 	// access is the server's assistant-access option.
 	access bool
+	// actions is the server's assistant-actions option.
+	actions bool
 }
 
 func newQueueWorld(t *testing.T) *queueWorld {
@@ -92,7 +94,7 @@ func (w *queueWorld) boot() {
 		st = w.wrap(st)
 	}
 	svc := New(Config{Dir: w.dir, Store: st, Host: w.host,
-		Caller: func(domain.MemberID) tools.Caller { return agentLister{} }, Access: w.access})
+		Caller: func(domain.MemberID) tools.Caller { return agentLister{} }, Access: w.access, Actions: w.actions})
 	w.svc = svc
 	w.crash = func() {
 		svc.mu.Lock()

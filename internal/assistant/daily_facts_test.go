@@ -13,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/secretscreen"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -244,5 +245,38 @@ func TestRecheckReadsTheFactsOfTheApprovedCard(t *testing.T) {
 	}
 	if w.ran(testDaily) {
 		t.Fatalf("%s ran", testDaily)
+	}
+}
+
+// TestWaitingCardIsInNeedsYouAtOnceWithADashboardOpen: raising a daily
+// card stores it waiting and announces the change to its member's devices
+// at once, whether or not a dashboard is open, so an open dashboard lists
+// it in Needs you without waiting for a push.
+func TestWaitingCardIsInNeedsYouAtOnceWithADashboardOpen(t *testing.T) {
+	w, _ := dailyWorld(t)
+	bus, err := events.NewInProc(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = bus.Close() })
+	sub, err := bus.Subscribe(t.Context(), events.SubscribeOptions{Buffer: 16})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sub.Close() })
+	w.bus = bus
+	w.restart()
+	c, _ := w.callDaily(t.Context())
+	row, err := w.db.AssistantCard(t.Context(), w.member, c.ID)
+	if err != nil || row.State != protocol.AssistantCardPending {
+		t.Fatalf("the raised card = %+v, %v; want it stored waiting", row, err)
+	}
+	select {
+	case e := <-sub.Events():
+		if p, ok := e.Payload.(events.AssistantCardsPayload); !ok || p.MemberID != w.member {
+			t.Fatalf("event %s %+v, want the member's cards changed", e.Type, e.Payload)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("raising the card announced nothing")
 	}
 }

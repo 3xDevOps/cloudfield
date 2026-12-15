@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"context"
 	"encoding/json"
 	"reflect"
 	"strings"
@@ -137,5 +138,20 @@ func TestDailyAdditionsToSharedMethodsFollowTheSwitch(t *testing.T) {
 	}
 	if w.caller.kills() != 0 {
 		t.Fatal("run.kill ran")
+	}
+}
+
+// TestConnectorTurnRaisesNoDailyCard: a method behind assistant-actions is
+// refused in a connector's turn before any card, so no daily card waits a
+// connector's day.
+func TestConnectorTurnRaisesNoDailyCard(t *testing.T) {
+	t.Cleanup(tools.DailyMethodForTest(testDaily, secretscreen.Shape{Fields: []string{"state"}}, func(context.Context) ([]protocol.DailyFact, error) { return nil, nil }))
+	w := newIdleWorld(t)
+	w.access, w.actions = true, true
+	w.start()
+	w.running("k0", chatGPT())
+	wantRefused(t, w.call(testDaily), testDaily+" is not available to connector turns")
+	if cards, err := w.svc.openCards(t.Context(), w.member); err != nil || len(cards) != 0 {
+		t.Fatalf("cards = %+v, %v; want none", cards, err)
 	}
 }

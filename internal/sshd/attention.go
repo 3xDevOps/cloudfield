@@ -151,6 +151,13 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 			items = append(items, item)
 		}
 	}
+	if p.WorkspaceID == "" {
+		cards, err := s.dailyCardItems(ctx, member)
+		if err != nil {
+			return nil, rpcError(err)
+		}
+		items = append(items, cards...)
+	}
 	// A finished run asks nothing of anyone, so it follows every row that does.
 	slices.SortStableFunc(items, func(a, b protocol.AttentionItem) int {
 		finished := func(it protocol.AttentionItem) int {

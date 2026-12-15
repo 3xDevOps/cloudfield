@@ -17,6 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
@@ -87,6 +88,8 @@ type cardWorld struct {
 	faults *faultyStore
 	// wrap, set before a restart, wraps the store of the next service.
 	wrap func(Store) Store
+	// bus, set before a restart, is the next service's bus.
+	bus  events.Bus
 	host Host
 }
 
@@ -162,7 +165,7 @@ func (w *cardWorld) start() {
 		host = &fakeHost{}
 	}
 	w.svc = New(Config{Dir: filepath.Join(w.dir, "assistant"), Store: st, Host: host,
-		Caller: func(domain.MemberID) tools.Caller { return w.caller }, Access: w.access, Actions: w.actions})
+		Caller: func(domain.MemberID) tools.Caller { return w.caller }, Access: w.access, Actions: w.actions, Bus: w.bus})
 	if err := w.svc.Resume(w.t.Context()); err != nil {
 		w.t.Fatal(err)
 	}
