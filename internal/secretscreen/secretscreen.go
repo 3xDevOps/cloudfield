@@ -50,8 +50,8 @@ type Files struct {
 }
 
 var (
-	// ErrCredentialFile refuses a credential file, or a read whose content
-	// the files rule cannot clear whole.
+	// ErrCredentialFile refuses a credential file, a read whose content the
+	// files rule cannot clear whole, or a reply holding a BEGIN line.
 	ErrCredentialFile = errors.New("credential file: not read")
 	// ErrParams refuses params the method's handler does not decode.
 	ErrParams = errors.New("invalid params")
@@ -98,7 +98,8 @@ func decoded(typ any, raw json.RawMessage) (json.RawMessage, error) {
 	return json.Marshal(target)
 }
 
-// Reply is reply as the assistant may receive it: the files rule, then
+// Reply is reply as the assistant may receive it: refused whole when any of
+// its strings or keys holds a BEGIN line, then the files rule, then
 // only s's fields, with its environment fields blanked, then the text rule
 // on every string and key, and every value a secret's name holds blanked.
 func Reply(s Shape, params, reply json.RawMessage) (json.RawMessage, error) {
@@ -110,6 +111,9 @@ func Reply(s Shape, params, reply json.RawMessage) (json.RawMessage, error) {
 	var v any
 	if err := dec.Decode(&v); err != nil {
 		return nil, fmt.Errorf("secretscreen: decode the reply: %w", err)
+	}
+	if holdsBegin(v) {
+		return nil, ErrCredentialFile
 	}
 	root, _ := v.(map[string]any)
 	if root == nil {
@@ -135,12 +139,26 @@ const beginLine = `-----BEGIN [^\n]*?-----`
 
 var pemBegin = regexp.MustCompile(beginLine)
 
-func (f Files) apply(params json.RawMessage, root map[string]any) error {
-	if f.Read != "" {
-		content, _ := root["content"].(string)
-		if truncated, _ := root["truncated"].(bool); truncated || pemBegin.MatchString(content) {
-			return ErrCredentialFile
+// holdsBegin reports whether any string or key in v holds a BEGIN line.
+func holdsBegin(v any) bool {
+	switch v := v.(type) {
+	case string:
+		return pemBegin.MatchString(v)
+	case []any:
+		return slices.ContainsFunc(v, holdsBegin)
+	case map[string]any:
+		for key, value := range v {
+			if pemBegin.MatchString(key) || holdsBegin(value) {
+				return true
+			}
 		}
+	}
+	return false
+}
+
+func (f Files) apply(params json.RawMessage, root map[string]any) error {
+	if truncated, _ := root["truncated"].(bool); f.Read != "" && truncated {
+		return ErrCredentialFile
 	}
 	if f.List == "" {
 		return nil
