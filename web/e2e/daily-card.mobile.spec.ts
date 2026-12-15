@@ -20,7 +20,7 @@ async function openFromNeedsYou(page: Page, card: Card) {
   return { sheet, waiting }
 }
 
-/** The sheet fills the phone with the card in place of the conversation, and its buttons sit in its bar, at least 44 px tall, over none of the card. */
+/** The sheet fills the phone with the card in place of the conversation, and its buttons sit in its bar, at least 44 px tall, right after the card's last row and over none of it. */
 async function inReach(page: Page, waiting: Locator, primary: string) {
   const viewport = page.viewportSize()!
   const sheet = (await page.locator('#assistant').boundingBox())!
@@ -39,6 +39,9 @@ async function inReach(page: Page, waiting: Locator, primary: string) {
   const line = (await last.boundingBox())!
   const top = (await bar.boundingBox())!.y
   expect(line.y + line.height).toBeLessThanOrEqual(top)
+  // The bar follows the card's last row, with no empty band between them.
+  const end = (await waiting.locator('[data-slot="request-section"]').last().locator(':scope > *').last().boundingBox())!
+  expect(top - (end.y + end.height)).toBeLessThan(32)
 }
 
 test('a waiting daily card opens full height from Needs you, and Approve runs it and reads Done with its time', async ({ page, aether }) => {

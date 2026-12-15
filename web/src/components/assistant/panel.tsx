@@ -84,7 +84,7 @@ function useAnnouncement(agentName: string): string {
   return text
 }
 
-/** A card a tapped notification named: brought into view, outlined and focused once. */
+/** A card a tapped notification named: brought into view, outlined and focused once. `fill` sets it on the bottom of the height it is given, its buttons above the composer. */
 function NotifiedCard({ confirmation, fill }: { confirmation: AssistantConfirmation; fill?: boolean }) {
   const notified = useStore((s) => s.assistantCard === confirmation.id)
   const ref = useRef<HTMLDivElement>(null)
@@ -103,10 +103,10 @@ function NotifiedCard({ confirmation, fill }: { confirmation: AssistantConfirmat
       tabIndex={notified ? -1 : undefined}
       aria-label={notified ? `From your notification: ${confirmation.summary}. Approve or decline below.` : undefined}
       // The ring is drawn on the card's own edge, inside it, so a scrolling parent never clips it.
-      className={cn('rounded-panel', fill && 'flex flex-1 flex-col', notified && 'outline-2 -outline-offset-2 outline-accent')}
+      className={cn('rounded-panel', fill && 'mt-auto', notified && 'outline-2 -outline-offset-2 outline-accent')}
       onBlur={(event) => notified && !event.currentTarget.contains(event.relatedTarget) && useStore.getState().setAssistantCard(null)}
     >
-      <ConfirmationCard confirmation={confirmation} fill={fill} />
+      <ConfirmationCard confirmation={confirmation} />
     </div>
   )
 }
@@ -193,7 +193,7 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
   }
 
   const failed = status.state === 'failed'
-  // On a phone a waiting daily card takes the panel's height, its buttons pinned below its input.
+  // On a phone a waiting daily card takes the panel's place, set on its bottom with its buttons pinned below its input.
   const fullCard = phone && !failed && confirmations.some((c) => cardPending(c) && c.daily)
   const connection = session && connectionWord[session.stream]
   return (

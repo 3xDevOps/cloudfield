@@ -135,8 +135,7 @@ export function queuedHeading(count: number): string {
 // lists them (internal/grant/decide.go); no setting passes any other card.
 const skippable = new Set(['run.launch', 'run.inject', 'run.kill', 'env.save'])
 
-/** `fill` stretches a waiting daily card to the height it is given, its buttons at the bottom. */
-export function ConfirmationCard({ confirmation, fill }: { confirmation: AssistantConfirmation; fill?: boolean }) {
+export function ConfirmationCard({ confirmation }: { confirmation: AssistantConfirmation }) {
   const { busy, error, run } = useAction()
   const { harness } = useAssistantAgent()
   const confirm = (approve: boolean) => approve && confirmation.daily_digest
@@ -163,7 +162,6 @@ export function ConfirmationCard({ confirmation, fill }: { confirmation: Assista
     <RequestCard
       aria-label={pending ? `Approve this action? ${confirmation.summary}` : `Approved, running: ${confirmation.summary}`}
       avatar={<IconTile aria-hidden><AgentGlyph agent={harness} className="size-4" /></IconTile>}
-      className={cn(fill && daily && 'flex-1')}
       title={daily ? slashed(daily.title) : launch || confirmation.task ? launchTitle(confirmation) : confirmation.summary}
       source={daily ? <DailySource method={confirmation.method} daily={daily} origin={origin} expires={pending ? confirmation.expires_at : undefined} /> : <><Code>{confirmation.method}</Code>{origin && <span className="text-ui-xs text-muted">{origin}</span>}</>}
       meta={pending && !daily ? <>expires <RelativeTime at={confirmation.expires_at} /></> : undefined}
@@ -171,7 +169,7 @@ export function ConfirmationCard({ confirmation, fill }: { confirmation: Assista
       footer={pending && (
         // The dock scrolls the whole card: its actions come after every row they approve. A daily card's input
         // scrolls inside it, so its actions stay pinned below.
-        <RequestFooter className={daily ? cn(fill && 'mt-auto') : 'static'}>
+        <RequestFooter className={daily ? undefined : 'static'}>
           {daily && <DailyWarning daily={daily} />}
           {daily && <DailyLeft daily={daily} />}
           <RequestActions extras={daily && <DailyOpen daily={daily} />}>
