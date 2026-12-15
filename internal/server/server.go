@@ -648,6 +648,8 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		ConnectorScopes: sshd.ConnectorScopes,
 		QuestionScopes:  sshd.QuestionAnswerScopes,
 		Events:          memberevent.New(s.db),
+		Rules:           s.db,
+		Snapshots:       s.git,
 		ConnectorGrant: func(ctx context.Context, member domain.MemberID, id string) ([]string, error) {
 			return s.ssh.ConnectorGrantScopes(ctx, member, id)
 		},

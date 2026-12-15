@@ -85,6 +85,10 @@ type Config struct {
 	// Events records each failed card as its member's event; nil records
 	// none.
 	Events Events
+	// Rules are the members' rules the narrowing gate reads, and Snapshots
+	// what reads a session's changed paths for a path rule.
+	Rules     RuleGate
+	Snapshots RunSnapshots
 }
 
 // Events records a member's events. Satisfied by *memberevent.Recorder.

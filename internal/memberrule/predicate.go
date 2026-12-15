@@ -60,6 +60,10 @@ func GatedMethods(capability string) []string { return gated[capability] }
 // raisedOnly are methods the gate sees only when the call asks the member.
 var raisedOnly = []string{protocol.MethodRunPause, protocol.MethodRunResume, protocol.MethodWatchCreate, protocol.MethodWatchUpdate}
 
+// GatedCapability is the capability of a confirmed call of method, and
+// false for a method the gate never sees.
+func GatedCapability(method string) (string, bool) { return capabilityOf(method, true) }
+
 // capabilityOf is the capability of a call the gate sees; ok is false for a
 // call it never sees.
 func capabilityOf(method string, confirmed bool) (string, bool) {
