@@ -672,7 +672,7 @@ func TestRecordOnAQuestionClosedMeanwhileIsRevealed(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.reach.checked = func() {
-		if _, err := e.db.DismissQuestion(ctx, q.ID, e.member, "", time.Now().UTC()); err != nil {
+		if _, err := e.db.WithdrawQuestion(ctx, q.ID, rn.ID, time.Now().UTC()); err != nil {
 			t.Error(err)
 		}
 	}
@@ -683,10 +683,10 @@ func TestRecordOnAQuestionClosedMeanwhileIsRevealed(t *testing.T) {
 	}
 	v := e.view(t, key)
 	if v.RevealedAt == nil || v.Pick != "a" {
-		t.Fatalf("a pick recorded on a question dismissed meanwhile = %+v; want it revealed, never an open hidden row", v)
+		t.Fatalf("a pick recorded on a question withdrawn meanwhile = %+v; want it revealed, never an open hidden row", v)
 	}
 	recs, _, err := e.rec.List(ctx, e.member, shadow.ListQuery{})
-	if err != nil || len(recs) != 1 || recs[0].ClosedAs != "dismissed" || recs[0].Agreement != "none" {
-		t.Fatalf("record = %+v, %v; want closed as dismissed with no agreement", recs, err)
+	if err != nil || len(recs) != 1 || recs[0].ClosedAs != "withdrawn" || recs[0].Agreement != "none" {
+		t.Fatalf("record = %+v, %v; want closed as withdrawn with no agreement", recs, err)
 	}
 }
