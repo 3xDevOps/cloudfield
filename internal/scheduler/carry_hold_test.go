@@ -422,3 +422,55 @@ func TestAccountMoveRefusedAfterOldSandboxGoneKeepsSession(t *testing.T) {
 		t.Fatalf("after the resume: reason %q, %v; want the refusal gone", row.Reason, err)
 	}
 }
+
+// TestCarriedWakeRefusalKeepsTheAgentsQuestion holds that a refused carried
+// start does not lose the question the agent asked before it: once a start
+// succeeds, the session asks it again.
+func TestCarriedWakeRefusalKeepsTheAgentsQuestion(t *testing.T) {
+	t.Parallel()
+	ci := &ciReason{}
+	e, _ := newACPEnv(t, func(cfg *Config) {
+		cfg.RunSleepAfter = time.Nanosecond
+		cfg.sleepAnyAgent = true
+		cfg.Egress = fakeEgress{}
+	})
+	e.sched.SetConfiner(carry.NewConfiner(carry.NewService(e.db, marksOf{}, nil), e.db, noLFS{}, noForge{}, ci))
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	if err := e.sched.confiner().Record(t.Context(), run.ID, carry.Confinement{Confined: true, Sandbox: e.container(t, run.ID).id}); err != nil {
+		t.Fatal(err)
+	}
+	asked := needsInputReasonPrefix + "Which branch should the fix go on?"
+	if err := e.sched.ReportNeedsInput(t.Context(), run.ID, "ask-1", "Which branch should the fix go on?", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	reasonIs := func(want string) func() bool {
+		return func() bool {
+			row, err := e.db.GetRun(t.Context(), run.ID)
+			return err == nil && row.Reason == want && row.Activity == domain.ActivityNeedsYou
+		}
+	}
+	waitFor(t, "the agent's question", reasonIs(asked))
+	e.sleepRun(t, run.ID)
+	asleep := e.rt.byName(string(run.ID))
+	e.rt.mu.Lock()
+	delete(e.rt.containers, asleep.id)
+	e.rt.mu.Unlock()
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	e.sched.mu.Unlock()
+
+	ci.set(reason.CIWrite)
+	if err := e.sched.wake(context.WithValue(t.Context(), resuming{}, true), entry); err == nil {
+		t.Fatal("a wake with a reason started the carried session")
+	}
+	waitFor(t, "the refusal", func() bool {
+		row, err := e.db.GetRun(t.Context(), run.ID)
+		return err == nil && domain.CarriedRefusal(row.Reason)
+	})
+	ci.set("")
+	if err := e.sched.wake(context.WithValue(t.Context(), resuming{}, true), entry); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the agent's question again", reasonIs(asked))
+}
