@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -49,6 +50,7 @@ const (
 	setupRefused       = "The setup script is changed only by you, in the workspace's environment settings."
 	secretRefused      = "Only you set a secret, in the workspace's environment settings."
 	secretNameRefused  = "%s holds a secret; only you change or remove it."
+	signInRefused      = "%s: only you change which sign-in your sessions use and bill, in the workspace's environment settings."
 	publicOnly         = "auth %s: a GitHub or deploy-key source is set up only by you, by hand; the Assistant sets up public sources."
 	pushesHere         = "Sessions push here from their next push."
 	deleteOverCard     = "A delete card lists every session it deletes, and the %d sessions of %s do not fit on one. Delete %s from its page in the dashboard."
@@ -176,7 +178,8 @@ func (s *Server) originCard(ctx context.Context, a *adminCard, p protocol.Worksp
 }
 
 // environmentFromAssistant refuses a change that sets the setup script or
-// a secret, or that sets or removes a variable that holds a secret.
+// a secret, or that sets or removes a variable that holds a secret or
+// chooses a session's sign-in.
 func environmentFromAssistant(p protocol.WorkspaceEnvironmentSetParams, secrets map[string]string) *protocol.Error {
 	if p.SetupScript != nil {
 		return denied(setupRefused)
@@ -193,6 +196,18 @@ func environmentFromAssistant(p protocol.WorkspaceEnvironmentSetParams, secrets 
 	for _, name := range names {
 		if _, secret := secrets[name]; secret {
 			return denied(fmt.Sprintf(secretNameRefused, name))
+		}
+	}
+	return signInFromAssistant(names)
+}
+
+// signInFromAssistant refuses a variable that chooses or makes the sign-in
+// of a session.
+func signInFromAssistant(names []string) *protocol.Error {
+	signIn := scheduler.SignInVariables()
+	for _, name := range names {
+		if slices.ContainsFunc(signIn, func(v string) bool { return strings.EqualFold(v, name) }) {
+			return denied(fmt.Sprintf(signInRefused, name))
 		}
 	}
 	return nil
@@ -517,13 +532,20 @@ func publicFromAssistant(ctx context.Context, auth domain.MirrorAuth) *protocol.
 	return nil
 }
 
-// setupFromAssistant refuses a setup script in a workspace the Assistant
-// adds.
+// setupFromAssistant refuses a setup script, or a variable that chooses a
+// session's sign-in, in a workspace the Assistant adds.
 func setupFromAssistant(ctx context.Context, env protocol.WorkspaceEnvironment) *protocol.Error {
-	if fromAssistant(ctx) && env.SetupPolicy.Script != "" {
+	if !fromAssistant(ctx) {
+		return nil
+	}
+	return newEnvironmentFromAssistant(env)
+}
+
+func newEnvironmentFromAssistant(env protocol.WorkspaceEnvironment) *protocol.Error {
+	if env.SetupPolicy.Script != "" {
 		return denied(setupRefused)
 	}
-	return nil
+	return signInFromAssistant(slices.Sorted(maps.Keys(env.Variables)))
 }
 
 func (s *Server) mirrorConfigureCard(ctx context.Context, a *adminCard, p protocol.WorkspaceMirrorConfigureParams) (protocol.DailyCard, *protocol.Error) {
@@ -548,8 +570,8 @@ func (s *Server) newWorkspaceCard(ctx context.Context, member domain.MemberID, m
 	if perr := s.requireIn(ctx, member, permissions.CreateWorkspace, "", method); perr != nil {
 		return protocol.DailyCard{}, perr
 	}
-	if env.SetupPolicy.Script != "" {
-		return protocol.DailyCard{}, denied(setupRefused)
+	if perr := newEnvironmentFromAssistant(env); perr != nil {
+		return protocol.DailyCard{}, perr
 	}
 	if !env.Valid() {
 		return protocol.DailyCard{}, invalidParams("name and valid environment are required")

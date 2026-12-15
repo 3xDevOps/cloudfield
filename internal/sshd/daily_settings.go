@@ -90,6 +90,16 @@ func (s *Server) narrowFromAssistant(ctx context.Context, member domain.MemberID
 	return s.factsHold(ctx, member, method, params)
 }
 
+// rulesFromAssistant lets the Assistant, while assistant-actions is on,
+// read the member's approval rules, so that it can name the one to remove.
+func (s *Server) rulesFromAssistant(ctx context.Context) *protocol.Error {
+	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
+	if fromAssistant(ctx) && id.connector == "" && s.cfg.AssistantActions {
+		return nil
+	}
+	return memberOnly(ctx, protocol.MethodAssistantRules)
+}
+
 func fact(name, label, value string) protocol.DailyFact {
 	return protocol.DailyFact{Name: name, Label: label, Value: value}
 }

@@ -81,8 +81,8 @@ func TestAssistantConfirmStaysRefusedFromAssistant(t *testing.T) {
 	staysClosed(t, protocol.MethodAssistantConfirm)
 }
 
-// TestNarrowingMethodsAreCards: every method of aether_workspace_admin is a
-// card behind assistant-actions, and none is a widening one.
+// TestNarrowingMethodsAreCards: every method of aether_workspace_admin but
+// its reads is a card behind assistant-actions, and none is a widening one.
 func TestNarrowingMethodsAreCards(t *testing.T) {
 	i := slices.IndexFunc(ops.Ops, func(o ops.Op) bool { return o.Name == "aether_workspace_admin" })
 	if i < 0 {
@@ -90,6 +90,9 @@ func TestNarrowingMethodsAreCards(t *testing.T) {
 	}
 	on := &Server{Access: true, Actions: true}
 	for _, method := range ops.Ops[i].Methods {
+		if dailyReads[method] {
+			continue
+		}
 		if tier, ok := on.tier(method); !ok || tier != tierConfirmed || !dailyMethods[method] {
 			t.Errorf("%s resolves to %q, %v; want a card behind assistant-actions", method, tier, ok)
 		}

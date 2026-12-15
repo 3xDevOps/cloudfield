@@ -105,6 +105,7 @@ export const daily: Record<string, ToolRow> = {
     connector_revoke: ['connector.revoke', ['Revoke', 'Revoked', 'Revoking'], () => 'a connector'],
     invitation_revoke: ['member.invitation.revoke', ['Revoke', 'Revoked', 'Revoking'], () => 'an invitation'],
     grant_revoke: ['grant.revoke', ['Revoke', 'Revoked', 'Revoking'], (a, n) => `my grant in ${workspaceName(a, n)}`],
+    rules: ['assistant.rules', ['List', 'Listed', 'Listing'], () => 'your approval rules'],
     rule_revoke: ['assistant.rules.revoke', ['Remove', 'Removed', 'Removing'], () => 'an approval rule'],
   }),
   aether_team_knowledge: actions({

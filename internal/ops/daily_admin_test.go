@@ -19,8 +19,8 @@ func TestWorkspaceAdminActionsCallTheirMethod(t *testing.T) {
 			t.Errorf("%s called %+v, want only %s %s", a[0], f.calls, a[1], want)
 		}
 	}
-	if len(adminActions) != 29 {
-		t.Errorf("aether_workspace_admin has %d actions, want 29", len(adminActions))
+	if len(adminActions) != 30 {
+		t.Errorf("aether_workspace_admin has %d actions, want 30", len(adminActions))
 	}
 }
 

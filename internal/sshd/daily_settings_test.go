@@ -79,6 +79,16 @@ func TestNarrowingPassesOnlyWithSwitch(t *testing.T) {
 				t.Errorf("%s from the Assistant on its card = %+v", method, perr)
 			}
 		}
+		if perr := connectorCtxCall(t, e, protocol.MethodAssistantRules, struct{}{}); perr == nil || perr.Code != protocol.CodeDenied {
+			t.Errorf("assistant.rules from a connector with assistant-actions %v = %+v, want refused", actions, perr)
+		}
+		_, perr := e.srv.AssistantLocal(e.member.ID).Call(t.Context(), protocol.MethodAssistantRules, nil)
+		if !actions && (perr == nil || !strings.Contains(perr.Message, memberOnlyText)) {
+			t.Errorf("assistant.rules from the Assistant with assistant-actions off = %+v, want refused", perr)
+		}
+		if actions && perr != nil {
+			t.Errorf("assistant.rules from the Assistant with assistant-actions on = %+v", perr)
+		}
 	}
 }
 

@@ -21,4 +21,7 @@ func init() {
 	} {
 		addAdminMethod(method, shape)
 	}
+	rules := protocol.MethodAssistantRules
+	accessTiers[rules], dailyReads[rules] = tierRead, true
+	fields[rules] = secretscreen.Shape{Params: struct{}{}, Fields: []string{"rules[].id", "rules[].wording"}}
 }

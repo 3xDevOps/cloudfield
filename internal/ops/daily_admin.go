@@ -45,6 +45,7 @@ var adminActions = [][2]string{
 	{"connector_revoke", protocol.MethodConnectorRevoke},
 	{"invitation_revoke", protocol.MethodMemberInvitationRevoke},
 	{"grant_revoke", protocol.MethodGrantRevoke},
+	{"rules", protocol.MethodAssistantRules},
 	{"rule_revoke", protocol.MethodAssistantRuleRevoke},
 }
 

@@ -98,6 +98,11 @@ The Assistant does not change these; it refuses each before any card:
 - A secret, and a variable that holds a secret now: "Only you set a secret,
   in the workspace's environment settings." and "NAME holds a secret; only
   you change or remove it." No card shows a secret's value.
+- A variable that chooses or makes the sign-in a session uses and bills,
+  set, changed or removed, also in a workspace it adds: the Bedrock, Vertex
+  and other `CLAUDE_CODE_USE_` switches and each agent's API key, auth token
+  and base URL variables. "NAME: only you change which sign-in your sessions
+  use and bill, in the workspace's environment settings."
 - A GitHub or deploy-key source for an import or a mirror: "auth deploy-key:
   a GitHub or deploy-key source is set up only by you, by hand; the
   Assistant sets up public sources."
@@ -129,7 +134,9 @@ same step that writes. If one changed, nothing runs and the card names it.
 ## Your own settings
 
 `aether_workspace_admin` also changes your own settings and has the
-Assistant do less on its own. Each action is a card.
+Assistant do less on its own. Each action but `rules` is a card. `rules`
+runs at once, with `assistant-actions` on, and lists each of your approval
+rules as its `id` and `wording`, so that `rule_revoke` can name one.
 
 | Action | Method | The card shows | Button |
 |---|---|---|---|
@@ -140,6 +147,7 @@ Assistant do less on its own. Each action is a card.
 | `connector_revoke` | `connector.revoke` | The connector, its client and scopes | **Revoke** |
 | `invitation_revoke` | `member.invitation.revoke` | Who was invited, as what, and who made the invitation | **Revoke** |
 | `grant_revoke` | `grant.revoke` | The grant's capabilities now and after | **Revoke** |
+| `rules` | `assistant.rules` | No card; runs at once | |
 | `rule_revoke` | `assistant.rules.revoke` | The rule's whole wording, what it covers and its method | **Remove rule** |
 
 A notification card that turns pushes off says `Cards waiting for you still

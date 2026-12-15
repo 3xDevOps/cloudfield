@@ -58,6 +58,7 @@ const designed: Record<string, Record<string, string>> = {
     connector_revoke: 'connector.revoke',
     invitation_revoke: 'member.invitation.revoke',
     grant_revoke: 'grant.revoke',
+    rules: 'assistant.rules',
     rule_revoke: 'assistant.rules.revoke',
   },
   aether_team_knowledge: {

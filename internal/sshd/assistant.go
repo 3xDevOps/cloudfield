@@ -256,7 +256,7 @@ func memberOnly(ctx context.Context, what string) *protocol.Error {
 }
 
 func (s *Server) assistantRules(ctx context.Context, member domain.MemberID, _ json.RawMessage) (any, *protocol.Error) {
-	if perr := memberOnly(ctx, protocol.MethodAssistantRules); perr != nil {
+	if perr := s.rulesFromAssistant(ctx); perr != nil {
 		return nil, perr
 	}
 	svc := s.cfg.Services.Assistant

@@ -115,6 +115,44 @@ func TestSetupScriptChangedOnlyByAPerson(t *testing.T) {
 	setEnvironment(t, e, params)
 }
 
+// TestWorkspaceCardNeverSetsASignInVariable: a variable that chooses or
+// makes a session's sign-in is set, changed and removed only by a person.
+func TestWorkspaceCardNeverSetsASignInVariable(t *testing.T) {
+	t.Parallel()
+	e := workspaceCardEnv(t)
+	setEnvironment(t, e, protocol.WorkspaceEnvironmentSetParams{Set: []protocol.WorkspaceVariable{{Name: "CLAUDE_CODE_USE_BEDROCK", Value: "1"}}})
+	ws := string(e.ws.ID)
+	want := func(name string) string {
+		return name + ": only you change which sign-in your sessions use and bill, in the workspace's environment settings."
+	}
+	for name, params := range map[string]protocol.WorkspaceEnvironmentSetParams{
+		"ANTHROPIC_BASE_URL":      {WorkspaceID: ws, Set: []protocol.WorkspaceVariable{{Name: "MODE", Value: "dev"}, {Name: "ANTHROPIC_BASE_URL", Value: "https://llm.example.com"}}},
+		"CLAUDE_CODE_USE_BEDROCK": {WorkspaceID: ws, Set: []protocol.WorkspaceVariable{{Name: "CLAUDE_CODE_USE_BEDROCK", Value: "0"}}},
+		"CLAUDE_CODE_USE_VERTEX":  {WorkspaceID: ws, Set: []protocol.WorkspaceVariable{{Name: "CLAUDE_CODE_USE_VERTEX", Value: "1"}}},
+		"OPENAI_BASE_URL":         {WorkspaceID: ws, Set: []protocol.WorkspaceVariable{{Name: "OPENAI_BASE_URL", Value: "https://llm.example.com"}}},
+	} {
+		_, perr := adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceEnvironmentSet, params)
+		refusedWith(t, "card setting "+name, perr, want(name))
+		refusedWith(t, "the Assistant setting "+name, runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceEnvironmentSet, params, anyCard), want(name))
+	}
+	remove := protocol.WorkspaceEnvironmentSetParams{WorkspaceID: ws, Unset: []string{"CLAUDE_CODE_USE_BEDROCK"}}
+	_, perr := adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceEnvironmentSet, remove)
+	refusedWith(t, "card removing", perr, want("CLAUDE_CODE_USE_BEDROCK"))
+	refusedWith(t, "the Assistant removing", runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceEnvironmentSet, remove, anyCard), want("CLAUDE_CODE_USE_BEDROCK"))
+
+	env := protocol.WorkspaceEnvironment{Variables: map[string]string{"MODE": "dev", "ANTHROPIC_API_KEY": "plain"}}
+	add := protocol.WorkspaceAddParams{Name: "web", Environment: env}
+	_, perr = adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceAdd, add)
+	refusedWith(t, "add card", perr, want("ANTHROPIC_API_KEY"))
+	refusedWith(t, "the Assistant's add", runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceAdd, add, anyCard), want("ANTHROPIC_API_KEY"))
+	imp := protocol.WorkspaceImportParams{Name: "web", SourceURL: "https://example.com/acme/web.git", BaseBranch: "main", Auth: string(domain.MirrorAuthPublic), Environment: env}
+	_, perr = adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceImport, imp)
+	refusedWith(t, "import card", perr, want("ANTHROPIC_API_KEY"))
+	refusedWith(t, "the Assistant's import", runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceImport, imp, anyCard), want("ANTHROPIC_API_KEY"))
+
+	setEnvironment(t, e, remove)
+}
+
 func TestSecretValueRefusedFromAssistant(t *testing.T) {
 	t.Parallel()
 	e := workspaceCardEnv(t)
