@@ -3626,6 +3626,111 @@ ALTER TABLE workspaces ADD COLUMN branch_prefix TEXT;
 	`
 ALTER TABLE runs ADD COLUMN last_used_at INTEGER;
 `,
+	// Provisional (release M1, M-02): each member's Assistant memory
+	// (store/assistant_memory.go). Creates only; member_preferences stays
+	// the source of truth until -assistant-memory syncs it in.
+	`
+CREATE TABLE assistant_memory (
+	rowid           INTEGER PRIMARY KEY,
+	id              TEXT NOT NULL UNIQUE,
+	member_id       TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	kind            TEXT NOT NULL CHECK (kind IN ('rule','decision','lesson','procedure','context','promise','private')),
+	slug            TEXT NOT NULL CHECK (length(slug) BETWEEN 1 AND 48 AND slug NOT GLOB '*[^a-z0-9-]*'
+	                                    AND slug NOT GLOB '-*' AND slug NOT GLOB '*-'),
+	rule_id         TEXT UNIQUE CHECK (rule_id IS NULL OR kind = 'rule'),
+	workspace_id    TEXT,
+	share           TEXT NOT NULL DEFAULT 'mine' CHECK (share IN ('private','mine','shareable')),
+	state           TEXT NOT NULL CHECK (state IN ('active','superseded','retired','quarantined')),
+	written_by      TEXT NOT NULL CHECK (written_by IN ('person','assistant','server')),
+	source_kind     TEXT NOT NULL CHECK (source_kind IN ('message','question','card','grant','session','lookup','setup','import','settings','wake')),
+	source_ref      TEXT NOT NULL DEFAULT '',
+	pref_origin     TEXT NOT NULL DEFAULT '',
+	person_only     INTEGER NOT NULL DEFAULT 0 CHECK (person_only IN (0,1)),
+	trust           TEXT NOT NULL CHECK (trust IN ('person','server','own','team','outside')),
+	confirmed       INTEGER NOT NULL CHECK (confirmed IN (0,1)),
+	touched_private INTEGER NOT NULL DEFAULT 0 CHECK (touched_private IN (0,1)),
+	kept_at         INTEGER,
+	said_at         INTEGER,
+	reason          TEXT NOT NULL DEFAULT '' CHECK (length(CAST(reason AS BLOB)) <= 500),
+	reason_by       TEXT NOT NULL DEFAULT '' CHECK (reason_by IN ('','person','assistant')),
+	until_at        INTEGER,
+	until_event     TEXT CHECK (until_event IS NULL OR until_event GLOB 'session_ended:*' OR until_event GLOB 'session_merged:*'),
+	supersedes      TEXT NOT NULL DEFAULT '',
+	superseded_by   TEXT NOT NULL DEFAULT '',
+	version         INTEGER NOT NULL CHECK (version >= 1),
+	body            TEXT NOT NULL CHECK (length(CAST(body AS BLOB)) BETWEEN 1 AND 8192),
+	erase_on_edit   INTEGER NOT NULL DEFAULT 0 CHECK (erase_on_edit IN (0,1)),
+	use_count       INTEGER NOT NULL DEFAULT 0,
+	last_used_at    INTEGER,
+	created_at      INTEGER NOT NULL,
+	updated_at      INTEGER NOT NULL,
+	CHECK ((kind = 'private') = (share = 'private')),
+	CHECK (share <> 'shareable' OR (touched_private = 0 AND state = 'active' AND workspace_id IS NOT NULL AND person_only = 0)),
+	CHECK (state <> 'quarantined' OR trust IN ('team','outside')),
+	CHECK (trust NOT IN ('team','outside') OR state <> 'active' OR kept_at IS NOT NULL),
+	CHECK (kind <> 'rule' OR trust = 'person'),
+	CHECK (kind <> 'decision' OR written_by = 'server'),
+	CHECK (until_at IS NULL OR until_event IS NULL),
+	CHECK (reason = '' OR reason_by <> '')
+);
+CREATE UNIQUE INDEX idx_assistant_memory_active ON assistant_memory(member_id, kind, slug) WHERE state = 'active';
+CREATE UNIQUE INDEX idx_assistant_memory_quarantined ON assistant_memory(member_id, kind, slug) WHERE state = 'quarantined';
+CREATE UNIQUE INDEX idx_assistant_memory_pref_origin ON assistant_memory(pref_origin) WHERE pref_origin <> '' AND state <> 'superseded';
+CREATE INDEX idx_assistant_memory_member ON assistant_memory(member_id, state, kind, updated_at);
+CREATE INDEX idx_assistant_memory_until ON assistant_memory(until_at) WHERE until_at IS NOT NULL AND state = 'active';
+CREATE INDEX idx_assistant_memory_event ON assistant_memory(member_id) WHERE until_event IS NOT NULL AND state = 'active';
+
+CREATE TABLE assistant_memory_versions (
+	entry_id        TEXT NOT NULL REFERENCES assistant_memory(id) ON DELETE CASCADE,
+	version         INTEGER NOT NULL,
+	change          TEXT NOT NULL CHECK (change IN ('create','edit','retire','restore','keep','share','unshare','supersede','expire','off','on')),
+	body            TEXT NOT NULL,
+	reason          TEXT NOT NULL DEFAULT '',
+	reason_by       TEXT NOT NULL DEFAULT '',
+	state           TEXT NOT NULL,
+	share           TEXT NOT NULL,
+	written_by      TEXT NOT NULL,
+	source_kind     TEXT NOT NULL,
+	source_ref      TEXT NOT NULL DEFAULT '',
+	trust           TEXT NOT NULL,
+	touched_private INTEGER NOT NULL DEFAULT 0,
+	workspace_id    TEXT,
+	until_at        INTEGER,
+	until_event     TEXT,
+	changed_by      TEXT NOT NULL CHECK (changed_by IN ('person','assistant','server')),
+	device          TEXT NOT NULL DEFAULT '',
+	created_at      INTEGER NOT NULL,
+	PRIMARY KEY (entry_id, version)
+);
+CREATE INDEX idx_assistant_memory_versions_age ON assistant_memory_versions(created_at);
+
+CREATE VIRTUAL TABLE assistant_memory_fts USING fts5(slug, body, tokenize = 'porter unicode61');
+INSERT INTO assistant_memory_fts (assistant_memory_fts, rank) VALUES ('secure-delete', 1);
+CREATE TRIGGER assistant_memory_fts_insert AFTER INSERT ON assistant_memory BEGIN
+	INSERT INTO assistant_memory_fts (rowid, slug, body) VALUES (new.rowid, replace(new.slug, '-', ' '), new.body);
+END;
+CREATE TRIGGER assistant_memory_fts_update AFTER UPDATE OF slug, body ON assistant_memory BEGIN
+	DELETE FROM assistant_memory_fts WHERE rowid = old.rowid;
+	INSERT INTO assistant_memory_fts (rowid, slug, body) VALUES (new.rowid, replace(new.slug, '-', ' '), new.body);
+END;
+CREATE TRIGGER assistant_memory_fts_delete AFTER DELETE ON assistant_memory BEGIN
+	DELETE FROM assistant_memory_fts WHERE rowid = old.rowid;
+END;
+
+CREATE TABLE assistant_memory_purges (
+	entry_id   TEXT PRIMARY KEY,
+	member_id  TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	kind       TEXT NOT NULL,
+	rule_id    TEXT NOT NULL DEFAULT '',
+	why        TEXT NOT NULL CHECK (why IN ('forget','drop','replay')),
+	versions   INTEGER NOT NULL,
+	device     TEXT NOT NULL DEFAULT '',
+	purged_at  INTEGER NOT NULL
+);
+
+ALTER TABLE assistant_settings ADD COLUMN memory_history INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE assistant_sessions ADD COLUMN private_read_session TEXT NOT NULL DEFAULT '';
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
