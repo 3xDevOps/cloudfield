@@ -1,0 +1,11 @@
+Private instance built from d1484abf6. Two cards planted in its own database, then
+Use the Assistant switched off in the dashboard. States read from that database.
+
+desktop  before  card-proof-approved-000344 approved
+desktop  before  card-proof-pending-000344  pending
+desktop  after   card-proof-approved-000344 withdrawn
+desktop  after   card-proof-pending-000344  withdrawn
+phone    before  card-proof-approved-000357 approved
+phone    before  card-proof-pending-000357  pending
+phone    after   card-proof-approved-000357 withdrawn
+phone    after   card-proof-pending-000357  withdrawn
