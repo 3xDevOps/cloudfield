@@ -195,7 +195,7 @@ func (s *Scheduler) freshAssistantContainer(ctx context.Context, member domain.M
 		if err = s.markAssistantSignIn(member, signIn); err != nil {
 			return "", err
 		}
-		return s.takeAssistantContainer(ctx, member)
+		return s.takeSandboxedAssistant(ctx, member, signIn)
 	}
 	if len(removed) > 0 {
 		return "", fmt.Errorf("scheduler: the assistant's sign-in held what Cloudfield does not keep, and it was removed: %s. Retry starts with the rest; if the agent then reports no sign-in, sign in for the assistant again", strings.Join(removed, "; "))
@@ -203,7 +203,7 @@ func (s *Scheduler) freshAssistantContainer(ctx context.Context, member domain.M
 	if err = s.verifyAssistantSignIn(ctx, member, agent); err != nil {
 		return "", err
 	}
-	return s.takeAssistantContainer(ctx, member)
+	return s.takeSandboxedAssistant(ctx, member, agent)
 }
 
 // AssistantContainerRemoved reports whether the container or VM an
@@ -239,4 +239,15 @@ func (s *Scheduler) StopAssistantExec(ctx context.Context, identity runtime.Exec
 		return fmt.Errorf("stop the assistant's adapter (exec %s): %w", identity.ExecID, err)
 	}
 	return nil
+}
+
+// takeSandboxedAssistant is takeAssistantContainer, after opening the
+// member's proxy listener for agent when the sandbox is on.
+func (s *Scheduler) takeSandboxedAssistant(ctx context.Context, member domain.MemberID, agent string) (runtime.ID, error) {
+	if s.cfg.AssistantSandbox {
+		if err := s.serveAssistantNetwork(member, agent); err != nil {
+			return "", err
+		}
+	}
+	return s.takeAssistantContainer(ctx, member)
 }

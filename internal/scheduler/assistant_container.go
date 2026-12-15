@@ -269,7 +269,7 @@ func (s *Scheduler) assistantContainerPlan(ctx context.Context, member domain.Me
 	if err := s.applyRunOwnership(nil, &domain.Run{}, member, mounts[:1], user); err != nil {
 		return runtime.Spec{}, fmt.Errorf("scheduler: hand the assistant home to its user: %w", err)
 	}
-	return runtime.Spec{
+	spec := runtime.Spec{
 		Name:             strings.Replace(key, ":", "-", 1),
 		Image:            image,
 		Env:              env,
@@ -281,7 +281,11 @@ func (s *Scheduler) assistantContainerPlan(ctx context.Context, member domain.Me
 		CPULimit:         s.cfg.RunCPULimit,
 		MemoryLimitBytes: s.cfg.RunMemoryBytes,
 		PidsLimit:        s.cfg.RunPidsLimit,
-	}, nil
+	}
+	if s.cfg.AssistantSandbox {
+		sandboxAssistantSpec(&spec)
+	}
+	return spec, nil
 }
 
 // assistantVMStateMounts mounts a directory of the disk in dir over each
@@ -336,7 +340,7 @@ func (s *Scheduler) createAssistantContainer(ctx context.Context, member domain.
 // either key, but not the ready one.
 func (s *Scheduler) removeAssistantContainer(ctx context.Context, member domain.MemberID) error {
 	ready := s.readyAssistant(member)
-	var errs []error
+	errs := []error{s.closeAssistantNetwork(member)}
 	for _, key := range assistantKeys(member) {
 		if ready == nil || ready.key != key {
 			errs = append(errs, s.removeByCreationKey(ctx, key))
