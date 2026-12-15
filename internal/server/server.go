@@ -113,6 +113,8 @@ type Config struct {
 	// AssistantIssuer is where assistant sign-ins are checked; the zero
 	// value is the vendors' own sign-in services.
 	AssistantIssuer scheduler.AssistantIssuer
+
+	AssistantConnections bool
 	// Usage overrides the vendor quota reader, primarily for tests.
 	Usage fallback.QuotaReader
 	// WaitConditions replaces the watch service as the reader of the

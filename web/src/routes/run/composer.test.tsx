@@ -3,7 +3,7 @@ import type * as React from 'react'
 import { api } from '@/lib/api'
 import type * as apiModule from '@/lib/api'
 import type { GatewayCapabilities } from '@/lib/types'
-import { Composer } from '@/routes/run/composer'
+import { Composer, DraftFailure } from '@/routes/run/composer'
 import { saveComposerDraft } from '@/routes/run/composer-state'
 import { ResumeChoice } from '@/routes/run/resume-action'
 import { useStore } from '@/store'
@@ -121,6 +121,14 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
     expect(box()).toHaveProperty('value', 'carry on')
     fireEvent.click(within(alert).getByRole('button', { name: 'Dismiss' }))
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('gives an opened refusal more lines on a phone before it scrolls', () => {
+    const reason = "host capacity unavailable: runtime filesystems and host memory: Docker capacity filesystem discovery unavailable: local daemon identity could not be verified: lstat [redacted]: permission denied.\nthe server's operator can check Docker with: sudo systemctl status docker"
+    render(<DraftFailure runID="run_1" failure={`Resume failed: ${reason}`} />)
+    const words = screen.getByText((_, el) => el?.tagName === 'P' && el.textContent === reason)
+    expect(words.className).toMatch(/(^| )max-h-\[4lh\]( |$)/)
+    expect(words.className).toMatch(/(^| )max-sm:max-h-\[12lh\]( |$)/)
   })
 
   it('asks before a subsession of an ended parent resumes, then sends', async () => {

@@ -462,7 +462,7 @@ func (c *carryCalls) NewestCarrySandbox(ctx context.Context, run domain.RunID) (
 	return c.CarryStore.NewestCarrySandbox(ctx, run)
 }
 
-func (c *carryCalls) MarkedCarryRuns(ctx context.Context) ([]domain.RunID, error) {
+func (c *carryCalls) MarkedCarryRuns(ctx context.Context) (map[domain.RunID]bool, error) {
 	c.add()
 	return c.CarryStore.MarkedCarryRuns(ctx)
 }

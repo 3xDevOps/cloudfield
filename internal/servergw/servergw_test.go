@@ -22,11 +22,15 @@ import (
 )
 
 type whoIs struct {
-	id  sshd.WhoIsIdentity
-	err error
+	calls int
+	id    sshd.WhoIsIdentity
+	err   error
 }
 
-func (w *whoIs) WhoIs(context.Context, string) (sshd.WhoIsIdentity, error) { return w.id, w.err }
+func (w *whoIs) WhoIs(context.Context, string) (sshd.WhoIsIdentity, error) {
+	w.calls++
+	return w.id, w.err
+}
 
 type (
 	noGit  struct{ sshd.GitTransport }
@@ -62,6 +66,18 @@ func TestTailnetRequestIdentity(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = g.Close() })
 	g.node = []netip.Addr{netip.MustParseAddr("100.64.0.1"), netip.MustParseAddr("fd7a:115c:a1e0::1")}
+
+	t.Run("connection return with connections off", func(t *testing.T) {
+		before := resolver.calls
+		req := httptest.NewRequest(http.MethodGet, "https://dashboard.example/connection/callback?state="+strings.Repeat("s", 43)+"&code=sample", nil)
+		req.Header.Set("Accept", "text/html")
+		req.RemoteAddr = "100.64.0.2:50000"
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest || resolver.calls != before || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("status %d, lookups %d, headers %v", w.Code, resolver.calls-before, w.Header())
+		}
+	})
 
 	alice := sshd.WhoIsIdentity{Login: "alice@example.com", NodeID: "node-alice"}
 	ownNode := "the server's own tailnet node; the tailnet dashboard is for a person's own machines: open it from another machine signed in to the tailnet as you"

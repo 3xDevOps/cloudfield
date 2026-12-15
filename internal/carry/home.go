@@ -7,9 +7,11 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/3xDevOps/cloudfield/internal/carry/credscan"
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
@@ -35,6 +37,10 @@ var alwaysHidden = []string{
 	".git-credential-cache/socket", ".cache/git/credential/socket",
 	".netrc", "_netrc", ".copilot/config.json",
 }
+
+// hiddenDirs are directories a confined sandbox never sees, whole: SSH and
+// GnuPG keys and agent sockets, and the Cloudfield client's own login.
+var hiddenDirs = []string{".ssh", ".gnupg", ".config/cloudfield", ".config/aether"}
 
 // gitConfigs are the git configuration files of a home; each may include
 // more.
@@ -74,7 +80,7 @@ func HomeView(homePath, upper string, env map[string]string, confined bool, agen
 }
 
 // HiddenHomePaths lists the paths of the member home at homePath that a
-// confined sandbox never sees: alwaysHidden but agentLogins, .ssh whole,
+// confined sandbox never sees: alwaysHidden but agentLogins, hiddenDirs,
 // and each git configuration file credscan.GitConfigs finds a credential
 // in. A path is never followed through a symlink: a symlink on the way to
 // one, one that is a symlink or has another name, or a git configuration
@@ -82,48 +88,42 @@ func HomeView(homePath, upper string, env map[string]string, confined bool, agen
 // *credscan.Unreadable. upper is the upper layer of the home's overlay that
 // earlier starts of the sandbox left, or "" for none: the paths are found
 // in the view the overlay shows, with a placeholder an earlier start left
-// read as the home's own file, and .ssh in the overlay hidden too.
+// read as the home's own file, and a hidden directory in the overlay hidden
+// too.
 func HiddenHomePaths(homePath, upper string, agentLogins []string) ([]string, error) {
-	lower, err := os.OpenRoot(homePath)
+	h, err := openHome(homePath, upper)
 	if err != nil {
-		return nil, fmt.Errorf("open the home: %w", err)
+		return nil, err
 	}
-	defer func() { _ = lower.Close() }()
-	var home credscan.Tree = lower
-	var overlaySSH bool
-	if upper != "" {
-		top, openErr := os.OpenRoot(upper)
-		switch {
-		case openErr == nil:
-			defer func() { _ = top.Close() }()
-			left, leftErr := runtime.HiddenLeftovers(filepath.Dir(upper))
-			if leftErr != nil {
-				return nil, leftErr
+	defer h.close()
+	lower, tree := h.lower, h.tree
+	inOverlay := map[string]bool{}
+	if h.upper != nil {
+		for _, rel := range hiddenDirs {
+			if _, dirErr := h.upper.Lstat(rel); dirErr == nil {
+				inOverlay[rel] = !slices.Contains(h.left, rel)
+			} else if !errors.Is(dirErr, fs.ErrNotExist) && !errors.Is(dirErr, syscall.ENOTDIR) {
+				return nil, fmt.Errorf("read %s in the home overlay: %w", rel, dirErr)
 			}
-			home = credscan.Layers{Upper: top, Lower: lower, Lowered: left}
-			if _, sshErr := top.Lstat(".ssh"); sshErr == nil {
-				overlaySSH = !slices.Contains(left, ".ssh")
-			} else if !errors.Is(sshErr, fs.ErrNotExist) {
-				return nil, fmt.Errorf("read .ssh in the home overlay: %w", sshErr)
-			}
-		case !errors.Is(openErr, fs.ErrNotExist):
-			return nil, fmt.Errorf("open the home overlay: %w", openErr)
 		}
 	}
 	hidden := slices.DeleteFunc(slices.Clone(alwaysHidden), func(rel string) bool { return slices.Contains(agentLogins, rel) })
 	for _, rel := range hidden {
-		if err = credscan.PlainPath(home, rel); err != nil {
+		if err = credscan.PlainPath(tree, rel); err != nil {
 			return nil, &HideError{Path: rel, Err: err}
 		}
 	}
-	ssh, err := sshDir(lower)
-	if err != nil {
-		return nil, &HideError{Path: ".ssh", Err: err}
+	var dirs []string
+	for _, rel := range hiddenDirs {
+		held, dirErr := hiddenDir(lower, rel)
+		if dirErr != nil {
+			return nil, &HideError{Path: rel, Err: dirErr}
+		}
+		if held || inOverlay[rel] {
+			dirs = append(dirs, rel)
+		}
 	}
-	if ssh == nil && overlaySSH {
-		ssh = []string{".ssh"}
-	}
-	configs, err := credscan.GitConfigs(home, gitConfigs, true)
+	configs, err := credscan.GitConfigs(tree, gitConfigs, true)
 	if err != nil {
 		rel := gitConfigs[0]
 		if u, ok := errors.AsType[*credscan.Unreadable](err); ok {
@@ -131,11 +131,13 @@ func HiddenHomePaths(homePath, upper string, agentLogins []string) ([]string, er
 		}
 		return nil, &HideError{Path: rel, Err: err}
 	}
-	return append(append(hidden, ssh...), configs...), nil
+	return append(append(hidden, dirs...), configs...), nil
 }
 
 // HomeReason is reason.HomeLinks when HiddenHomePaths finds a path of the
-// home at homePath, with upper, unreadable; such a home starts its sandbox
+// home at homePath, with upper, unreadable, or one of tokenFiles is, and
+// reason.HomeToken when one of tokenFiles sets one of tokenVariables or
+// holds a forge token; such a home starts its sandbox
 // unconfined. It is "" for a home that can be confined or for no home, and
 // an error when the home cannot be read.
 func HomeReason(homePath, upper string, agentLogins []string) (reason.Reason, error) {
@@ -143,10 +145,148 @@ func HomeReason(homePath, upper string, agentLogins []string) (reason.Reason, er
 		return "", nil
 	}
 	_, err := HiddenHomePaths(homePath, upper, agentLogins)
+	if err == nil {
+		err = scanTokenFiles(homePath, upper)
+	}
 	if _, linked := errors.AsType[*credscan.Unreadable](err); linked {
 		return reason.HomeLinks, nil
 	}
+	if errors.Is(err, errHomeToken) {
+		return reason.HomeToken, nil
+	}
 	return "", err
+}
+
+// tokenFiles are the home files read for a forge token: shell startup
+// files, package and image registry logins, and agent settings that can
+// set an MCP server's environment. None of them is hidden.
+var tokenFiles = []string{
+	".bashrc", ".bash_profile", ".bash_login", ".profile",
+	".zshenv", ".zprofile", ".zshrc", ".zlogin", ".config/fish/config.fish",
+	".npmrc", ".docker/config.json",
+	".claude.json", ".claude/settings.json", ".codex/config.toml",
+	".config/opencode/opencode.json", ".config/opencode/opencode.jsonc",
+	".gemini/settings.json", ".gemini/.env", ".copilot/mcp-config.json",
+}
+
+var errHomeToken = errors.New("a home file sets a forge token")
+
+// tokenVariables are the ForgeTokenVariables a token file must not set: all
+// but SSH_AUTH_SOCK.
+var tokenVariables = slices.DeleteFunc(slices.Clone(ForgeTokenVariables), func(name string) bool { return name == "SSH_AUTH_SOCK" })
+
+// tokenAssignment matches a tokenVariables name given a value: NAME=v,
+// NAME: v and "NAME": "v" in a shell, dotenv, JSON or TOML file, and fish's
+// set -x NAME v or csh's setenv NAME v.
+var tokenAssignment = regexp.MustCompile(`\b(?:` + strings.Join(tokenVariables, "|") + `)\b["']?[ \t]*[:=][ \t]*["']?[^"'\s,}-]|(?:\bset[ \t]+-\S*x\S*|\bsetenv)[ \t]+(?:` + strings.Join(tokenVariables, "|") + `)[ \t]+\S`)
+
+// scanTokenFiles is errHomeToken when one of tokenFiles, read in the view
+// the overlay over the home shows, sets one of tokenVariables or holds
+// a forge token, and a *credscan.Unreadable when one cannot be read whole
+// without following a symlink.
+func scanTokenFiles(homePath, upper string) error {
+	h, err := openHome(homePath, upper)
+	if err != nil {
+		return err
+	}
+	defer h.close()
+	for _, rel := range tokenFiles {
+		if err := credscan.PlainPath(h.tree, rel); err != nil {
+			return err
+		}
+		data, err := credscan.ReadWhole(h.tree, rel)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if tokenAssignment.Match(data) || forgeToken(string(data)) {
+			return fmt.Errorf("%s: %w", rel, errHomeToken)
+		}
+	}
+	return nil
+}
+
+// home is a member home opened for reading: lower, the overlay's upper
+// layer when there is one, and the tree the overlay shows.
+type home struct {
+	lower, upper *os.Root
+	left         []string
+	tree         credscan.Tree
+}
+
+func (h home) close() {
+	_ = h.lower.Close()
+	if h.upper != nil {
+		_ = h.upper.Close()
+	}
+}
+
+// openHome opens the home at homePath with the overlay layer upper, "" or
+// absent for none; a placeholder an earlier start left reads as the
+// home's own file.
+func openHome(homePath, upper string) (home, error) {
+	lower, err := os.OpenRoot(homePath)
+	if err != nil {
+		return home{}, fmt.Errorf("open the home: %w", err)
+	}
+	h := home{lower: lower, tree: lower}
+	if upper == "" {
+		return h, nil
+	}
+	top, err := os.OpenRoot(upper)
+	if errors.Is(err, fs.ErrNotExist) {
+		return h, nil
+	}
+	if err != nil {
+		_ = lower.Close()
+		return home{}, fmt.Errorf("open the home overlay: %w", err)
+	}
+	h.upper = top
+	if h.left, err = runtime.HiddenLeftovers(filepath.Dir(upper)); err != nil {
+		h.close()
+		return home{}, err
+	}
+	if err = resetOverlayLinks(top); err != nil {
+		h.close()
+		return home{}, err
+	}
+	h.tree = credscan.Layers{Upper: top, Lower: lower, Lowered: h.left}
+	return h, nil
+}
+
+// resetOverlayLinks removes from the overlay's upper layer each symlink at,
+// or on the way to, a path a confined start hides or reads, and a second
+// name at one of those paths. The session wrote them; only a link goes, and
+// the home itself is never changed.
+func resetOverlayLinks(upper *os.Root) error {
+	paths := slices.Concat(alwaysHidden, hiddenDirs, gitConfigs, tokenFiles)
+	for _, rel := range paths {
+		parts := strings.Split(rel, "/")
+		for i := range parts {
+			p := strings.Join(parts[:i+1], "/")
+			info, err := upper.Lstat(p)
+			if errors.Is(err, fs.ErrNotExist) {
+				break
+			}
+			if err != nil {
+				return fmt.Errorf("read %s in the home overlay: %w", p, err)
+			}
+			last := i == len(parts)-1
+			link := info.Mode()&fs.ModeSymlink != 0 || last && info.Mode().IsRegular() && credscan.OtherNames(info)
+			if link {
+				if err = upper.Remove(p); err != nil {
+					return fmt.Errorf("remove %s from the home overlay: %w", p, err)
+				}
+				break
+			}
+			if !info.IsDir() {
+				break
+			}
+		}
+	}
+	return nil
 }
 
 // HideError is a hidden path the start could not hide.
@@ -161,20 +301,24 @@ func (e *HideError) Error() string {
 
 func (e *HideError) Unwrap() error { return e.Err }
 
-// sshDir is .ssh, hidden whole, when the home holds it. A file in it
-// with a second name elsewhere would stay in view there.
-func sshDir(home *os.Root) ([]string, error) {
-	info, err := home.Lstat(".ssh")
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+// hiddenDir reports whether the home holds rel, a directory hidden whole.
+// A file in it with a second name elsewhere would stay in view there.
+func hiddenDir(root *os.Root, rel string) (bool, error) {
+	parts := strings.Split(rel, "/")
+	for i := range parts {
+		p := strings.Join(parts[:i+1], "/")
+		info, err := root.Lstat(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if !info.IsDir() {
+			return false, &credscan.Unreadable{Path: rel, Why: p + " is not a plain directory"}
+		}
 	}
-	if err != nil {
-		return nil, err
-	}
-	if !info.IsDir() {
-		return nil, &credscan.Unreadable{Path: ".ssh", Why: "it is not a plain directory"}
-	}
-	err = fs.WalkDir(home.FS(), ".ssh", func(rel string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(root.FS(), rel, func(name string, d fs.DirEntry, err error) error {
 		if err != nil || !d.Type().IsRegular() {
 			return err
 		}
@@ -183,14 +327,11 @@ func sshDir(home *os.Root) ([]string, error) {
 			return err
 		}
 		if credscan.OtherNames(info) {
-			return &credscan.Unreadable{Path: rel, Why: "it has another name in the home"}
+			return &credscan.Unreadable{Path: name, Why: "it has another name in the home"}
 		}
 		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	return []string{".ssh"}, nil
+	return err == nil, err
 }
 
 // ClearForgeTokens sets empty, in env, the ForgeTokenVariables and every

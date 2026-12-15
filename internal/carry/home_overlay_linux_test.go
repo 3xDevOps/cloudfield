@@ -106,3 +106,39 @@ func containsAll(got, want []string) bool {
 	}
 	return true
 }
+
+// Links the session put in the overlay at or on the way to a path a
+// confined start hides or reads are removed before the reasons, so they
+// give none; the home is untouched.
+func TestOverlayLinksAreResetBeforeTheReasons(t *testing.T) {
+	home := writeHome(t, map[string]string{".gitconfig": "[user]\n\tname = Made Up\n", "elsewhere/hosts.yml": "made-up\n"})
+	overlay := newOverlay(t)
+	upper := filepath.Join(overlay, "upper")
+	if err := os.Symlink("elsewhere/hosts.yml", filepath.Join(upper, ".git-credentials")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("elsewhere", filepath.Join(upper, ".config")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(upper, ".gitconfig"), []byte("[user]\n\tname = Made Up\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(upper, ".gitconfig"), filepath.Join(upper, "other-name")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := HomeReason(home, upper, nil)
+	if err != nil || got != "" {
+		t.Fatalf("HomeReason = %q, %v; want none", got, err)
+	}
+	for _, rel := range []string{".git-credentials", ".config", ".gitconfig"} {
+		if _, err := os.Lstat(filepath.Join(upper, rel)); !os.IsNotExist(err) {
+			t.Errorf("upper %s: %v; want it removed", rel, err)
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(upper, "other-name")); err != nil || len(data) == 0 {
+		t.Errorf("upper other-name = %q, %v; want the session's file kept under its other name", data, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(home, ".gitconfig")); err != nil || string(data) != "[user]\n\tname = Made Up\n" {
+		t.Errorf("home .gitconfig = %q, %v; want it untouched", data, err)
+	}
+}

@@ -375,7 +375,7 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 		shown, code = ada.onTerminal(nil, "agent", "login", agent, "--attach", "lgn-test1")
 		t.Logf("$ cloudfield agent login %s --attach lgn-test1\n%s", agent, shown)
 		if code != 1 || shown != "returning to the sign-in of login lgn-test1, which runs in a sandbox of its own; follow its prompts\n"+
-			ada.name()+": cli: terminal: store: not found: no sign-in of a login lgn-test1\n" {
+			ada.name()+": no sign-in of login lgn-test1 is running; check the login id the sign-in printed when it started\n" {
 			t.Fatalf("agent login %s --attach with an unknown id = %d:\n%s", agent, code, shown)
 		}
 	}
@@ -432,6 +432,11 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 	if code == 0 || !strings.Contains(shown, `"default" names the login in your home; choose another name`) {
 		t.Fatalf("--as default = %d:\n%s", code, shown)
 	}
+	shown, code = ada.onTerminal(nil, "agent", "login", "claude", "--as", "work")
+	t.Logf("$ cloudfield agent login claude --as work   (again)\n%s", shown)
+	if code == 0 || !strings.HasSuffix(shown, ada.name()+`: you already have a login named "work"; choose another name`+"\n") {
+		t.Fatalf("--as work again = %d:\n%s", code, shown)
+	}
 
 	if out := logins(); out != "#  LOGIN    KIND          PLAN  EMAIL                  ORGANISATION  USAGE   AUTOMATIC  SHARES  BILLED  YOUR SESSIONS\n"+
 		"1  default  -             -     -                      -             5h 12%  on         on      -       0\n"+
@@ -465,15 +470,17 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 		err  string
 	}{
 		{[]string{"rename", "nope", "x"}, ada.named(`you have no login named "nope"; cloudfield agent logins lists yours`)},
-		{[]string{"order", "job"}, "login_ids must name each of your logins once, default included"},
+		{[]string{"order", "job"}, "name each of your logins once, default included, in the order you want them"},
+		{[]string{"order", "job", "job", "default"}, "name each of your logins once, default included, in the order you want them"},
+		{[]string{"pi"}, `only claude and codex have added logins, not "pi"`},
 		{[]string{"rename", "job", "Bad Name"}, `login name "Bad Name": use lowercase letters, digits and '-', starting with a letter or digit`},
 		{[]string{"remove", "default", "--yes"}, "the default login is the one in your home; it is not renamed or removed here"},
 		{[]string{"remove", "job"}, ada.named("--yes is required because cloudfield agent logins remove deletes the login's files from Cloudfield: cloudfield agent logins remove job --yes")},
 	} {
 		_, stderr, code := ada.cli(append([]string{"agent", "logins"}, refused.args...)...)
 		t.Logf("$ cloudfield agent logins %s\n%s", strings.Join(refused.args, " "), stderr)
-		if code == 0 || !strings.Contains(stderr, refused.err) {
-			t.Errorf("agent logins %v = %d %q; want %q", refused.args, code, stderr, refused.err)
+		if code == 0 || stderr != ada.name()+": "+refused.err+"\n" {
+			t.Errorf("agent logins %v = %d %q; want %q alone", refused.args, code, stderr, refused.err)
 		}
 	}
 
@@ -502,7 +509,7 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 	}
 	shown, code = ada.onTerminal(nil, "agent", "login", "claude", "--as", "other")
 	t.Logf("$ cloudfield agent login claude --as other\n%s", shown)
-	if code == 0 || !strings.Contains(shown, `the sign-in of login "later" (`+attach[2]+`) is still running; finish it first`+"\n"+
+	if code == 0 || !strings.Contains(shown, ada.name()+`: the sign-in of login "later" (`+attach[2]+`) is still running; finish it first`+"\n"+
 		"that sign-in ends by itself about 15 minutes after its terminal opened, or 10 minutes after it was started if none did; "+
 		"to finish it sooner, return to it with:\n  "+attach[1]+"\n") {
 		t.Fatalf("a second add while one runs = %d:\n%s", code, shown)
@@ -799,7 +806,7 @@ func TestIntegrationAgentLoginDefaultOwnTab(t *testing.T) {
 	}
 	shown, code = ada.onTerminal(nil, "agent", "login", "claude")
 	t.Logf("$ cloudfield agent login claude   (six tabs open)\n%s", shown)
-	if code == 0 || !strings.HasSuffix(shown, ada.name()+": cli: terminal: terminal: at most 6 tabs\n"+
+	if code == 0 || !strings.HasSuffix(shown, ada.name()+": at most 6 terminal tabs are open; close one and try again\n"+
 		"the sign-in runs in a terminal tab of its own, never in one already open. "+
 		ada.named("Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, and if you are still in that tab, type exit at its shell prompt. Exiting main stops every tab. ")+
 		ada.named("Then run cloudfield agent login claude again\n")) {
@@ -865,7 +872,7 @@ func TestIntegrationAgentAddOwnTab(t *testing.T) {
 	}
 	shown, code = ada.onTerminal(nil, "agent", "add", "claude", "--enhanced")
 	t.Logf("$ cloudfield agent add claude --enhanced   (six tabs open)\n%s", shown)
-	if code == 0 || !strings.HasSuffix(shown, ada.name()+": cli: terminal: terminal: at most 6 tabs\n"+
+	if code == 0 || !strings.HasSuffix(shown, ada.name()+": at most 6 terminal tabs are open; close one and try again\n"+
 		"the install runs in a terminal tab of its own, never in one already open. "+
 		ada.named("Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, and if you are still in that tab, type exit at its shell prompt. Exiting main stops every tab. ")+
 		ada.named("Then run cloudfield agent add claude --enhanced again\n")) {

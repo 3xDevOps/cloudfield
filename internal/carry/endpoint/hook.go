@@ -101,11 +101,39 @@ func callServer(socket string, req hookRequest) (hookResult, error) {
 
 // Start lets the endpoint serve until ctx ends. It creates nothing: the
 // directories and the hook socket are made when a carried session first
-// reaches the endpoint.
+// reaches the endpoint. Session repositories an earlier server left are
+// swept from now on.
 func (h *Handler) Start(ctx context.Context) {
 	h.startMu.Lock()
 	defer h.startMu.Unlock()
 	h.base = ctx
+	if _, err := os.Stat(h.repos); err == nil {
+		h.sweepLocked(ctx)
+	}
+}
+
+// sweepLocked starts, once, the removal of ended sessions' repositories:
+// one sweep now and one each sweepInterval until ctx ends. The caller
+// holds startMu.
+func (h *Handler) sweepLocked(ctx context.Context) {
+	if h.sweeping {
+		return
+	}
+	h.sweeping = true
+	go func() {
+		ticker := time.NewTicker(sweepInterval)
+		defer ticker.Stop()
+		for {
+			if err := h.Sweep(ctx); err != nil && ctx.Err() == nil {
+				slog.Warn("endpoint: remove ended sessions' repositories", "error", err)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
 }
 
 // ready prepares the endpoint once and returns the hook socket. The socket
@@ -144,20 +172,7 @@ func (h *Handler) ready() (string, error) {
 		_ = ln.Close()
 		_ = os.RemoveAll(sockDir)
 	}()
-	go func() {
-		ticker := time.NewTicker(sweepInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				if err := h.Sweep(ctx); err != nil {
-					slog.Warn("endpoint: remove ended sessions' repositories", "error", err)
-				}
-			}
-		}
-	}()
+	h.sweepLocked(ctx)
 	go func() {
 		for {
 			conn, err := ln.Accept()

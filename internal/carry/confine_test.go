@@ -328,10 +328,10 @@ func TestCarryRebuiltVMReusesRuntimeID(t *testing.T) {
 	}
 }
 
-// TestUnmarkedRestartAfterConfinedIsUnconfined holds that a sandbox started
-// after the run's tree was unmarked is recorded unconfined, and a run that
-// was never marked gets no row.
-func TestUnmarkedRestartAfterConfinedIsUnconfined(t *testing.T) {
+// TestUnmarkedRestartAfterConfinedStaysConfined holds that a sandbox
+// started after the run's tree was unmarked is confined again, as the run
+// started confined before, and a run that was never marked gets no row.
+func TestUnmarkedRestartAfterConfinedStaysConfined(t *testing.T) {
 	ctx := context.Background()
 	f, run := confineFixture(t)
 	start := carry.Facts{HasProxy: true}
@@ -345,21 +345,18 @@ func TestUnmarkedRestartAfterConfinedIsUnconfined(t *testing.T) {
 	}
 	f.marks.Mark(run.ID, false)
 	c, err = f.conf.Confine(ctx, run, f.ws, start)
-	if err != nil || c.Confined || c.Reason != "" {
+	if err != nil || !c.Confined {
 		t.Fatalf("unmarked start: %+v %v", c, err)
 	}
 	c.Sandbox = "sbx-2"
 	if err = f.conf.Record(ctx, run.ID, c); err != nil {
 		t.Fatal(err)
 	}
-	if got, ok, serr := f.conf.Sandbox(ctx, run.ID); serr != nil || ok {
+	if got, ok, serr := f.conf.Sandbox(ctx, run.ID); serr != nil || !ok || got.Sandbox != "sbx-2" {
 		t.Fatalf("sandbox after the unmarked start: %+v %v %v", got, ok, serr)
 	}
-	if confined, cerr := f.svc.Confined(ctx, run.ID); cerr != nil || confined {
-		t.Fatalf("confined after the unmarked start: %v %v", confined, cerr)
-	}
 	child := &domain.Run{ID: "run-child", WorkspaceID: run.WorkspaceID, MemberID: f.other.ID, ParentRunID: run.ID}
-	if wanted, werr := f.conf.Wanted(ctx, child); werr != nil || wanted {
+	if wanted, werr := f.conf.Wanted(ctx, child); werr != nil || !wanted {
 		t.Fatalf("child after the unmarked start: wanted %v err %v", wanted, werr)
 	}
 	never := f.run(t, f.owner.ID)

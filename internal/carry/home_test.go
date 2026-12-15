@@ -230,3 +230,76 @@ func TestHomeViewGateWalk(t *testing.T) {
 		}
 	})
 }
+
+// The Cloudfield client's own login directories are hidden whole, and one
+// reached through a symlink keeps the sandbox unconfined.
+func TestHomeViewHidesTheCloudfieldClientLogin(t *testing.T) {
+	home := writeHome(t, map[string]string{
+		".config/cloudfield/device-key":        "made-up key\n",
+		".config/aether/config.json":           "{}\n",
+		".gnupg/private-keys-v1.d/made-up.key": "made-up key\n",
+	})
+	hidden, err := HiddenHomePaths(home, "", nil)
+	if err != nil || !slices.Contains(hidden, ".config/cloudfield") || !slices.Contains(hidden, ".config/aether") || !slices.Contains(hidden, ".gnupg") {
+		t.Fatalf("hidden = %v, %v; want both client directories and .gnupg", hidden, err)
+	}
+	linked := writeHome(t, map[string]string{"elsewhere/device-key": "made-up key\n"})
+	if err := os.MkdirAll(filepath.Join(linked, ".config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../elsewhere", filepath.Join(linked, ".config", "cloudfield")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := HomeReason(linked, "", nil); err != nil || got != reason.HomeLinks {
+		t.Errorf("HomeReason = %q, %v; want %q", got, err, reason.HomeLinks)
+	}
+}
+
+// A forge token variable set, or a forge token held, in a home file read
+// for tokens keeps the sandbox unconfined; nothing is hidden for it.
+func TestHomeReasonForATokenInAKnownFile(t *testing.T) {
+	mcp := "{\"mcpServers\": {\"github\": {\"env\": {\"GITHUB_PERSONAL_ACCESS_TOKEN\": \"" + madeUpGitHubToken() + "\"}}}}\n"
+	for name, tc := range map[string]struct {
+		files map[string]string
+		upper map[string]string
+		want  reason.Reason
+	}{
+		"bash export":            {files: map[string]string{".bashrc": "export GH_TOKEN=made-up\n"}, want: reason.HomeToken},
+		"zsh quoted":             {files: map[string]string{".zshrc": "GITHUB_TOKEN=\"made-up\"\n"}, want: reason.HomeToken},
+		"fish set":               {files: map[string]string{".config/fish/config.fish": "set -gx GH_TOKEN made-up\n"}, want: reason.HomeToken},
+		"MCP server token":       {files: map[string]string{".claude.json": mcp}, want: reason.HomeToken},
+		"written in the overlay": {upper: map[string]string{".profile": "export GITHUB_TOKEN=made-up\n"}, want: reason.HomeToken},
+		"emptied or only read":   {files: map[string]string{".bashrc": "export GH_TOKEN=\nexport GITHUB_TOKEN=\"\"\necho ${GH_TOKEN:-none}\nexport MY_GH_TOKEN=made-up\n"}},
+		"ssh-agent socket":       {files: map[string]string{".bashrc": "export SSH_AUTH_SOCK=\"$XDG_RUNTIME_DIR/ssh-agent.socket\"\n"}},
+		"npm registry token":     {files: map[string]string{".npmrc": "//registry.npmjs.org/:_authToken=made-up-npm\n"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := writeHome(t, tc.files)
+			upper := ""
+			if tc.upper != nil {
+				upper = filepath.Join(writeHome(t, map[string]string{"upper/.keep": ""}), "upper")
+				for rel, data := range tc.upper {
+					if err := os.WriteFile(filepath.Join(upper, rel), []byte(data), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			got, err := HomeReason(home, upper, nil)
+			if err != nil || got != tc.want {
+				t.Fatalf("HomeReason = %q, %v; want %q", got, err, tc.want)
+			}
+			if hidden, err := HiddenHomePaths(home, upper, nil); err != nil || slices.ContainsFunc(hidden, func(rel string) bool { return slices.Contains(tokenFiles, rel) }) {
+				t.Errorf("hidden = %v, %v; want no token file hidden", hidden, err)
+			}
+		})
+	}
+	t.Run("symlinked startup file", func(t *testing.T) {
+		home := writeHome(t, map[string]string{"elsewhere": "export GH_TOKEN=made-up\n"})
+		if err := os.Symlink("elsewhere", filepath.Join(home, ".bashrc")); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := HomeReason(home, "", nil); err != nil || got != reason.HomeLinks {
+			t.Errorf("HomeReason = %q, %v; want %q", got, err, reason.HomeLinks)
+		}
+	})
+}

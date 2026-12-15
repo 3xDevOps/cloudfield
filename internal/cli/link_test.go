@@ -344,3 +344,12 @@ func TestLinkByANewAddressIsRefused(t *testing.T) {
 		}
 	}
 }
+
+func TestRelinkNamedAddressKeepsActiveProfile(t *testing.T) {
+	saved := Config{Addr: "default:2222", GUIServer: "work", Links: []NamedLink{{Name: "work", Addr: "work:2222", Repo: "/src/app"}}}
+	active, _ := saved.Named("work")
+	got := linkConfig(Config{Addr: active.Addr, User: "aether"}, active, "")
+	if got.Active != "work" || got.GUIServer != "work" || got.Repo != active.Repo {
+		t.Fatalf("named address relink = %+v, want work to stay active", got)
+	}
+}

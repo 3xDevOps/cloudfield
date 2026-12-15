@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -242,6 +243,16 @@ func branchNameError(err error) error {
 		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: strings.TrimPrefix(err.Error(), "gitengine: ")}
 	}
 	return err
+}
+
+// launchBranchError is branchNameError for run.launch's branch, with data
+// naming the param.
+func launchBranchError(err error) error {
+	out := branchNameError(err)
+	if perr, ok := out.(*protocol.Error); ok {
+		perr.Data, _ = json.Marshal(protocol.BranchNameRefusal{Reason: protocol.ErrorReasonInvalidBranchName, Field: "branch"})
+	}
+	return out
 }
 
 // settleBranch brings the store and the checkout of row's session, entry's,

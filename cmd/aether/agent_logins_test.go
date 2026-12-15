@@ -32,7 +32,7 @@ func TestPrintLoginsInPriorityOrder(t *testing.T) {
 		},
 		{
 			AgentLogin: protocol.AgentLogin{ID: "default", Name: "default", Kind: "subscription", Plan: "pro", Email: "ada@home.example.test", Automatic: true, Shared: false, Position: 0},
-			UsageError: "rpc error -32010: account.usage: usage service not configured",
+			UsageError: "account.usage: usage service not configured",
 			Sessions:   []string{},
 		},
 		{
@@ -48,7 +48,7 @@ func TestPrintLoginsInPriorityOrder(t *testing.T) {
 2  default  subscription  pro   ada@home.example.test  -             not read        on         off     -        0
 3  console  console       -     ada@org.example.test   org-test2     unavailable     off        on      per use  -
 usage of login work: usage endpoint answered 429; showing the last read
-usage of login default: rpc error -32010: account.usage: usage service not configured
+usage of login default: account.usage: usage service not configured
 usage of login console: no usage for a Console login
 `
 	if out.String() != want {
@@ -162,12 +162,13 @@ func TestFollowSignInWaitsAfterALostTerminal(t *testing.T) {
 }
 
 func TestFollowSignInRefusesAnUnknownIDWithoutWaiting(t *testing.T) {
+	const notRunning = "no sign-in of login lgn-test1 is running; check the login id the sign-in printed when it started"
 	result := &fakeReply{result: protocol.AgentLogin{ID: "lgn-test1", Name: "work"}}
 	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodAgentLoginResult: result})
 	var out, errOut bytes.Buffer
 	var opened atomic.Int32
-	err := followSignIn(&out, &errOut, c, "claude", "lgn-test1", refusedTerminal(&opened, protocol.CodeNotFound, "store: not found: no sign-in of a login lgn-test1"), noRedial(t))
-	if err == nil || err.Error() != "cli: terminal: store: not found: no sign-in of a login lgn-test1" {
+	err := followSignIn(&out, &errOut, c, "claude", "lgn-test1", refusedTerminal(&opened, protocol.CodeNotFound, notRunning), noRedial(t))
+	if err == nil || err.Error() != notRunning {
 		t.Errorf("followSignIn = %v; want the server's refusal alone", err)
 	}
 	if opened.Load() != 1 || out.Len() != 0 || errOut.Len() != 0 {
@@ -180,7 +181,7 @@ func TestFollowSignInReportsASignInThatEndedOnce(t *testing.T) {
 	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodAgentLoginResult: result})
 	var out, errOut bytes.Buffer
 	var opened atomic.Int32
-	ended := refusedTerminal(&opened, protocol.CodeConflict, "store: conflict: the sign-in of login lgn-test1 has ended; add the login again")
+	ended := refusedTerminal(&opened, protocol.CodeConflict, "the sign-in of login lgn-test1 has ended; add the login again")
 	if err := followSignIn(&out, &errOut, c, "claude", "lgn-test1", ended, noRedial(t)); err != nil {
 		t.Fatal(err)
 	}
@@ -265,12 +266,12 @@ func TestFollowSignInRetriesASignInStillStarting(t *testing.T) {
 	retryTimes(t, time.Millisecond, 30*time.Millisecond)
 	var out, errOut bytes.Buffer
 	var opened atomic.Int32
-	starting := refusedTerminal(&opened, protocol.CodeConflict, "store: conflict: the sign-in of login lgn-test1 is starting; open its terminal again in a moment")
+	starting := refusedTerminal(&opened, protocol.CodeConflict, "the sign-in of login lgn-test1 is starting; open its terminal again in a moment")
 	err := followSignIn(&out, &errOut, silentControl(t), "claude", "lgn-test1", starting, noRedial(t))
 	if err == nil || err.Error() != named("the sign-in of login lgn-test1 is still starting after 30ms; open its terminal again with:\n  cloudfield agent login claude --attach lgn-test1") {
 		t.Errorf("followSignIn = %v; want the command to run again", err)
 	}
-	if got, want := errOut.String(), "cli: terminal: store: conflict: the sign-in of login lgn-test1 is starting; open its terminal again in a moment\n"+
+	if got, want := errOut.String(), "the sign-in of login lgn-test1 is starting; open its terminal again in a moment\n"+
 		"trying again every 1ms for up to 30ms; Ctrl-C stops trying and leaves the sign-in running\n"; got != want {
 		t.Errorf("stderr = %q, want %q", got, want)
 	}
@@ -285,7 +286,7 @@ func TestFollowSignInRetriesOnceAfterAFirstPauseAsLongAsItsLimit(t *testing.T) {
 	retryTimes(t, 20*time.Millisecond, 20*time.Millisecond)
 	var out, errOut bytes.Buffer
 	var opened atomic.Int32
-	starting := refusedTerminal(&opened, protocol.CodeConflict, "store: conflict: the sign-in of login lgn-test1 is starting; open its terminal again in a moment")
+	starting := refusedTerminal(&opened, protocol.CodeConflict, "the sign-in of login lgn-test1 is starting; open its terminal again in a moment")
 	err := followSignIn(&out, &errOut, silentControl(t), "claude", "lgn-test1", starting, noRedial(t))
 	if err == nil || !strings.HasPrefix(err.Error(), "the sign-in of login lgn-test1 is still starting after 20ms;") {
 		t.Errorf("followSignIn = %v; want it to give up at the deadline", err)
@@ -303,7 +304,7 @@ func TestFollowSignInStopsRetryingAtItsDeadlineWhileAnOpenHangs(t *testing.T) {
 	hang := make(chan struct{})
 	t.Cleanup(func() { close(hang) })
 	var opened atomic.Int32
-	refused := refusedTerminal(&opened, protocol.CodeConflict, "store: conflict: the sign-in of login lgn-test1 is starting; open its terminal again in a moment")
+	refused := refusedTerminal(&opened, protocol.CodeConflict, "the sign-in of login lgn-test1 is starting; open its terminal again in a moment")
 	open := func() (*cli.TerminalStream, protocol.TerminalResponse, error) {
 		if opened.Load() == 0 {
 			return refused()
@@ -490,20 +491,26 @@ func lateResult(t *testing.T, release <-chan struct{}, login protocol.AgentLogin
 
 func TestFollowSignInWaitsForASignInThatIsEnding(t *testing.T) {
 	retryTimes(t, time.Millisecond, time.Minute)
-	release := make(chan struct{})
-	c := lateResult(t, release, protocol.AgentLogin{ID: "lgn-test1", Name: "work", Kind: "subscription", Plan: "max"})
-	time.AfterFunc(100*time.Millisecond, func() { close(release) })
-	var out, errOut bytes.Buffer
-	var opened atomic.Int32
-	ending := refusedTerminal(&opened, protocol.CodeUnavailable, "ptyhost: terminal ended")
-	if err := followSignIn(&out, &errOut, c, "claude", "lgn-test1", ending, noRedial(t)); err != nil {
-		t.Fatalf("followSignIn = %v; want it to wait for the result", err)
-	}
-	if got, want := errOut.String(), "cli: terminal: ptyhost: terminal ended\nwaiting for the sign-in of login lgn-test1 to end; Ctrl-C stops waiting and leaves it running\n"; got != want {
-		t.Errorf("stderr = %q, want %q", got, want)
-	}
-	if out.String() != named(addedWork) || opened.Load() != 1 {
-		t.Errorf("opened %d times, stdout %q; want the added login after one open", opened.Load(), out.String())
+	// Another unavailable refusal keeps the server's words.
+	for refusal, shown := range map[string]string{
+		"ptyhost: terminal ended":          "the sign-in's terminal ended",
+		"ptyhost: no terminal for session": "ptyhost: no terminal for session",
+	} {
+		release := make(chan struct{})
+		c := lateResult(t, release, protocol.AgentLogin{ID: "lgn-test1", Name: "work", Kind: "subscription", Plan: "max"})
+		time.AfterFunc(100*time.Millisecond, func() { close(release) })
+		var out, errOut bytes.Buffer
+		var opened atomic.Int32
+		ending := refusedTerminal(&opened, protocol.CodeUnavailable, refusal)
+		if err := followSignIn(&out, &errOut, c, "claude", "lgn-test1", ending, noRedial(t)); err != nil {
+			t.Fatalf("followSignIn = %v; want it to wait for the result", err)
+		}
+		if got, want := errOut.String(), shown+"\nwaiting for the sign-in of login lgn-test1 to end; Ctrl-C stops waiting and leaves it running\n"; got != want {
+			t.Errorf("stderr = %q, want %q", got, want)
+		}
+		if out.String() != named(addedWork) || opened.Load() != 1 {
+			t.Errorf("opened %d times, stdout %q; want the added login after one open", opened.Load(), out.String())
+		}
 	}
 }
 
@@ -613,7 +620,7 @@ func TestFollowSignInAsksAgainAfterARefusedTerminalLostItsResult(t *testing.T) {
 	redial := redialTo(fakeControlMethods(t, map[string]*fakeReply{protocol.MethodAgentLoginResult: result}), &dialed)
 	var out, errOut bytes.Buffer
 	var opened atomic.Int32
-	ended := refusedTerminal(&opened, protocol.CodeConflict, "store: conflict: the sign-in of login lgn-test1 has ended; add the login again")
+	ended := refusedTerminal(&opened, protocol.CodeConflict, "the sign-in of login lgn-test1 has ended; add the login again")
 	if err := followSignIn(&out, &errOut, lostControl(t), "claude", "lgn-test1", ended, redial); err != nil {
 		t.Fatalf("followSignIn = %v; want the login the new connection collected", err)
 	}
@@ -849,7 +856,7 @@ func TestReadLoginsListsLoginsWhoseSessionsCouldNotBeRead(t *testing.T) {
 	if err != nil {
 		t.Fatalf("readLogins = %v; want the logins without their sessions", err)
 	}
-	if got, want := errOut.String(), "your sessions on each login could not be read: rpc error -32603: run.list: database is locked\n"; got != want {
+	if got, want := errOut.String(), "your sessions on each login could not be read: run.list: database is locked\n"; got != want {
 		t.Errorf("stderr = %q, want %q", got, want)
 	}
 	var out bytes.Buffer
@@ -862,6 +869,19 @@ func TestReadLoginsListsLoginsWhoseSessionsCouldNotBeRead(t *testing.T) {
 `
 	if out.String() != want {
 		t.Errorf("printLogins =\n%s\nwant\n%s", out.String(), want)
+	}
+}
+
+func TestReadLoginsKeepsTheServersWordsForAnUnreadUsage(t *testing.T) {
+	c := fakeControlMethods(t, map[string]*fakeReply{
+		protocol.MethodAgentLoginList: {result: protocol.AgentLoginListResult{Agent: "claude", Logins: []protocol.AgentLogin{{ID: "default", Name: "default"}}}},
+		protocol.MethodServerInfo:     {result: protocol.ServerInfoResult{Member: protocol.Member{ID: "m-ada"}}},
+		protocol.MethodRunList:        {result: protocol.RunListResult{}},
+		protocol.MethodAccountUsage:   {err: &protocol.Error{Code: protocol.CodeUnavailable, Message: "account.usage: usage service not configured"}},
+	})
+	logins, err := readLogins(c, "claude", io.Discard)
+	if err != nil || len(logins) != 1 || logins[0].UsageError != "account.usage: usage service not configured" {
+		t.Fatalf("readLogins = %+v, %v; want the usage refusal without its code", logins, err)
 	}
 }
 

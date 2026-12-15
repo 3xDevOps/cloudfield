@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useId, useState } from 'react'
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { kindWords, loginAgent } from '@/components/agents/agent-logins'
 import { Coins, Plus } from '@/components/icons'
 import { Label } from '@/components/ui/label'
@@ -90,6 +90,8 @@ export function LoginPicker({ logins, value, onChange, onAdd, addRefused, usage 
   const pickedLimit = picked && limitWords(usage[picked.id], now)
   const detail = (login: AgentLogin) => [kindWords(login), login.per_use && 'billed per use', !login.automatic && 'Automatic off', limitWords(usage[login.id], now)].filter(Boolean).join(' · ')
   // The automatic logins billed per use a move could reach from the login the session starts on.
+  // Radix's typeahead on the closed field picks items too, and Add a login… is an action, not a value.
+  const listOpen = useRef(false)
   const start = picked ?? first
   const reach = logins.filter((login) => login.automatic && login.per_use && login !== start)
   const never = reach.length ? `: it never moves to ${orList(reach.map((login) => login.name))}` : ''
@@ -107,7 +109,7 @@ export function LoginPicker({ logins, value, onChange, onAdd, addRefused, usage 
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <Label htmlFor="launch-login">Login</Label>
-      <Select value={known ? value || automatic : ''} onValueChange={(next) => next === addLogin ? onAdd?.() : onChange(next === automatic ? '' : next)} disabled={disabled}>
+      <Select value={known ? value || automatic : ''} onOpenChange={(open) => { listOpen.current = open }} onValueChange={(next) => next === addLogin ? listOpen.current && onAdd?.() : onChange(next === automatic ? '' : next)} disabled={disabled}>
         <SelectTrigger id="launch-login" className="w-full min-w-0">
           <SelectValue placeholder="Pick a login" />
         </SelectTrigger>

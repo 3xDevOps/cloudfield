@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -301,13 +302,20 @@ func (s *gitService) setup(ctx context.Context, checkouts []*guestpb.Checkout) e
 }
 
 // reorigin points a booted checkout's origin at origin when one of the two
-// is the carried endpoint and they differ, on every boot, and removes an
-// origin at the endpoint when origin is empty: a kept disk carries the
-// origin of the sandbox before. Any other origin stays what the session
-// made it.
+// is the carried endpoint and they differ, on every boot, adding it when
+// the checkout has none, and removes an origin at the endpoint when origin
+// is empty: a kept disk carries the origin of the sandbox before. Any
+// other origin stays what the session made it.
 func reorigin(ctx context.Context, dir, origin string) error {
 	current, err := ownerGitOutput(ctx, dir, nil, "remote", "get-url", "origin")
 	if err != nil {
+		remotes, listErr := ownerGitOutput(ctx, dir, nil, "remote")
+		if listErr != nil {
+			return fmt.Errorf("list remotes: %w", listErr)
+		}
+		if slices.Contains(strings.Fields(remotes), "origin") {
+			return fmt.Errorf("read origin: %w", err)
+		}
 		current = ""
 	}
 	current = strings.TrimSpace(current)
@@ -320,7 +328,11 @@ func reorigin(ctx context.Context, dir, origin string) error {
 		}
 		return nil
 	}
-	if _, err = ownerGitOutput(ctx, dir, nil, "remote", "set-url", "origin", origin); err != nil {
+	verb := "set-url"
+	if current == "" {
+		verb = "add"
+	}
+	if _, err = ownerGitOutput(ctx, dir, nil, "remote", verb, "origin", origin); err != nil {
 		msg := strings.ReplaceAll(err.Error(), origin, "<origin>")
 		if current != "" {
 			msg = strings.ReplaceAll(msg, current, "<origin>")

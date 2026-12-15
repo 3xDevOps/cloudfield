@@ -63,7 +63,8 @@ type Services struct {
 	// in a repository may write.
 	CarryCI CarryCIStatement
 	// Assistant hosts each member's built-in assistant.
-	Assistant AssistantService
+	Assistant   AssistantService
+	Connections *ConnectionService
 	// Push notifies a run's owner on their subscribed devices.
 	Push PushService
 	// Slack is the server's Slack bot, which members link their Slack

@@ -194,7 +194,7 @@ func (s *Scheduler) checkNewLoginName(ctx context.Context, member domain.MemberI
 			if agent == "codex" {
 				return codexLoginNameTaken(name)
 			}
-			return fmt.Errorf("%w: you already have a login named %q", store.ErrConflict, name)
+			return &loginError{store.ErrConflict, fmt.Sprintf("you already have a login named %q; choose another name", name)}
 		}
 	}
 	return nil
@@ -216,7 +216,7 @@ func (s *Scheduler) BeginLoginReplace(ctx context.Context, member domain.MemberI
 	}
 	i := slices.IndexFunc(logins, func(l domain.AgentLogin) bool { return l.ID == replaces && l.ID.Added() })
 	if i < 0 {
-		return "", fmt.Errorf("%w: you have no login %q", store.ErrNotFound, replaces)
+		return "", &loginError{store.ErrNotFound, fmt.Sprintf("you have no login %q", replaces)}
 	}
 	if agent == "codex" {
 		if err = s.codexReplaceReady(ctx, member, replaces, memberhome.LoginSubscription); err != nil {
@@ -264,12 +264,12 @@ func (s *Scheduler) beginLoginSignIn(sign *loginSignIn) (domain.LoginID, error) 
 	for _, other := range s.loginSignIns {
 		if other.member == member && !other.ended {
 			if other.apiKey {
-				return "", fmt.Errorf("%w: a Codex API key sign-in is in progress. Wait for it to finish, then check cloudfield agent logins codex", store.ErrConflict)
+				return "", &loginError{store.ErrConflict, "a Codex API key sign-in is in progress. Wait for it to finish, then check cloudfield agent logins codex"}
 			}
 			if sign.apiKey || other.agent != sign.agent {
-				return "", fmt.Errorf("%w: finish the pending sign-in with cloudfield agent login %s --attach %s", store.ErrConflict, other.agent, other.id)
+				return "", &loginError{store.ErrConflict, fmt.Sprintf("finish the pending sign-in with cloudfield agent login %s --attach %s", other.agent, other.id)}
 			}
-			return "", fmt.Errorf("%w: the sign-in of login %q (%s) is still running; finish it first", store.ErrConflict, other.name, other.id)
+			return "", &loginError{store.ErrConflict, fmt.Sprintf("the sign-in of login %q (%s) is still running; finish it first", other.name, other.id)}
 		}
 	}
 	if s.loginSignIns == nil {
@@ -298,7 +298,7 @@ func (s *Scheduler) beginLoginSignIn(sign *loginSignIn) (domain.LoginID, error) 
 func (s *Scheduler) signInOf(member domain.MemberID, id domain.LoginID) (*loginSignIn, error) {
 	sign := s.loginSignIns[id]
 	if sign == nil || sign.member != member {
-		return nil, fmt.Errorf("%w: no sign-in of a login %s", store.ErrNotFound, id)
+		return nil, &loginError{store.ErrNotFound, fmt.Sprintf("no sign-in of login %s is running; check the login id the sign-in printed when it started", id)}
 	}
 	return sign, nil
 }
@@ -318,12 +318,12 @@ func (s *Scheduler) StartLoginSignIn(ctx context.Context, member domain.MemberID
 	case sign.apiKey:
 		err = errors.New("an API key sign-in has no terminal")
 	case sign.ended:
-		err = fmt.Errorf("%w: the sign-in of login %s has ended; add the login again", store.ErrConflict, id)
+		err = &loginError{store.ErrConflict, fmt.Sprintf("the sign-in of login %s has ended; add the login again", id)}
 	case sign.started && slices.Contains(s.cfg.PTY.ActiveSessions(string(key)), key):
 		s.mu.Unlock()
 		return key, nil
 	case sign.started:
-		err = fmt.Errorf("%w: the sign-in of login %s is starting; open its terminal again in a moment", store.ErrConflict, id)
+		err = &loginError{store.ErrConflict, fmt.Sprintf("the sign-in of login %s is starting; open its terminal again in a moment", id)}
 	}
 	if err != nil {
 		s.mu.Unlock()
@@ -636,7 +636,7 @@ func (s *Scheduler) CancelLoginSignIn(ctx context.Context, member domain.MemberI
 	s.mu.Lock()
 	sign, err := s.signInOf(member, id)
 	if err == nil && sign.agent != agent {
-		err = fmt.Errorf("%w: no sign-in of a %s login %s", store.ErrNotFound, agent, id)
+		err = &loginError{store.ErrNotFound, fmt.Sprintf("no sign-in of a %s login %s", agent, id)}
 	}
 	ending := err == nil && sign.ended
 	s.mu.Unlock()
@@ -665,9 +665,9 @@ func (s *Scheduler) CancelLoginSignIn(ctx context.Context, member domain.MemberI
 	defer s.mu.Unlock()
 	switch {
 	case sign.err == nil && sign.replaces != "":
-		return fmt.Errorf("%w: the sign-in of login %s finished first and signed your login %q in again", store.ErrConflict, id, sign.login.Name)
+		return &loginError{store.ErrConflict, fmt.Sprintf("the sign-in of login %s finished first and signed your login %q in again", id, sign.login.Name)}
 	case sign.err == nil:
-		return fmt.Errorf("%w: the sign-in of login %s finished first and added login %q; remove that login to undo it", store.ErrConflict, id, sign.name)
+		return &loginError{store.ErrConflict, fmt.Sprintf("the sign-in of login %s finished first and added login %q; remove that login to undo it", id, sign.name)}
 	case sign.left != nil:
 		return fmt.Errorf("scheduler: the sign-in of login %s was cancelled, but %w", id, sign.left)
 	}
@@ -800,7 +800,7 @@ func (s *Scheduler) LoginSignInResult(ctx context.Context, member domain.MemberI
 	s.mu.Lock()
 	sign, err := s.signInOf(member, id)
 	if err == nil && sign.agent != agent {
-		err = fmt.Errorf("%w: no sign-in of a %s login %s", store.ErrNotFound, agent, id)
+		err = &loginError{store.ErrNotFound, fmt.Sprintf("no sign-in of a %s login %s", agent, id)}
 	}
 	s.mu.Unlock()
 	if err != nil {

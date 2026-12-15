@@ -24,7 +24,7 @@ type CarryStore interface {
 	RecordCarrySandbox(ctx context.Context, s CarrySandbox) error
 	// NewestCarrySandbox returns run's newest sandbox, or ErrNotFound.
 	NewestCarrySandbox(ctx context.Context, run domain.RunID) (CarrySandbox, error)
-	MarkedCarryRuns(ctx context.Context) ([]domain.RunID, error)
+	MarkedCarryRuns(ctx context.Context) (map[domain.RunID]bool, error)
 
 	LiftCarry(ctx context.Context, l CarryLift) error
 	UndoCarryLift(ctx context.Context, member domain.MemberID, root domain.RunID, by domain.MemberID, device string, at time.Time) error
@@ -185,20 +185,23 @@ func (d *DB) RecordCarrySandbox(ctx context.Context, s CarrySandbox) error {
 }
 
 // MarkedCarryRuns returns every run with a sandbox row that is confined or
-// names a reason.
-func (d *DB) MarkedCarryRuns(ctx context.Context) ([]domain.RunID, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT DISTINCT run_id FROM carry_sandboxes WHERE confined = 1 OR reason != ''`)
+// names a reason, and whether one of its rows is confined.
+func (d *DB) MarkedCarryRuns(ctx context.Context) (map[domain.RunID]bool, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT run_id, MAX(confined) FROM carry_sandboxes WHERE confined = 1 OR reason != '' GROUP BY run_id`)
 	if err != nil {
 		return nil, fmt.Errorf("store: read marked carry runs: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	var runs []domain.RunID
+	runs := map[domain.RunID]bool{}
 	for rows.Next() {
-		var run domain.RunID
-		if err = rows.Scan(&run); err != nil {
+		var (
+			run      domain.RunID
+			confined bool
+		)
+		if err = rows.Scan(&run, &confined); err != nil {
 			return nil, fmt.Errorf("store: read marked carry runs: %w", err)
 		}
-		runs = append(runs, run)
+		runs[run] = confined
 	}
 	if err = rows.Err(); err != nil {
 		return nil, fmt.Errorf("store: read marked carry runs: %w", err)

@@ -130,7 +130,7 @@ func TestInstallInOwnTabAtTheTabLimit(t *testing.T) {
 	codex := protocol.AgentInfo{Name: "codex", InstallScript: "npm install codex", EnhancedInstallScript: "npm install codex && npm install codex-acp"}
 	var out strings.Builder
 	err := installInOwnTab(&out, codex, true)
-	want := "cli: terminal: terminal: at most 6 tabs\nthe install runs in a terminal tab of its own, never in one already open. " +
+	want := "at most 6 terminal tabs are open; close one and try again\nthe install runs in a terminal tab of its own, never in one already open. " +
 		named("Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, and if you are still in that tab, type exit at its shell prompt. Exiting main stops every tab. ") +
 		named("Then run cloudfield agent add codex --enhanced again")
 	if err == nil || err.Error() != want || out.Len() != 0 {

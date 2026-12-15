@@ -69,7 +69,7 @@ func TestEndpointReceiveGateWalk(t *testing.T) {
 		t.Parallel()
 		e := newEnv(t, envOptions{})
 		e.commit(t, ".github/workflows/ci.yml", "on: push\n")
-		e.mustRefuse(t, carry.RefuseWorkflow, ".github/workflows/ci.yml", "origin", "HEAD:"+testBranch)
+		e.mustRefuse(t, carry.RefuseWorkflow, "A carried session cannot push a change to a file under `.github/workflows/`. Changed: .github/workflows/ci.yml.", "origin", "HEAD:"+testBranch)
 	})
 }
 

@@ -318,7 +318,7 @@ func (c *push1) toForge(ctx context.Context, fullName string, cmd command) ([]st
 		return nil, nil, err
 	}
 	if len(changed) > 0 {
-		return nil, refuse(carry.RefuseWorkflow, msgWorkflow(changed, c.base)), nil
+		return nil, refuse(carry.RefuseWorkflow, msgWorkflow(changed)), nil
 	}
 	protected, err := h.protected(ctx, fullName, token, c.branch)
 	if err != nil {
@@ -352,7 +352,7 @@ func (c *push1) keep(ctx context.Context, cmd command) ([]string, *verdict, erro
 		return nil, nil, err
 	}
 	if len(changed) > 0 {
-		return nil, refuse(carry.RefuseWorkflow, msgWorkflow(changed, c.base)), nil
+		return nil, refuse(carry.RefuseWorkflow, msgWorkflow(changed)), nil
 	}
 	if _, err = c.publish(ctx, cmd); err != nil {
 		return nil, nil, err
