@@ -108,3 +108,45 @@ When the call runs, the server also refuses:
 - `run.republish` from the Assistant unless it is the call of a card you
   approved for that session:
   `run.republish: the Assistant runs this only from a card you approve in the Cloudfield app`.
+
+## Questions and launches
+
+These need the server options `assistant-access` and `assistant-actions`
+([assistant.md](assistant.md#what-it-does-on-a-card)).
+
+### Launch on a branch, with an effort or a tool-request choice
+
+With `assistant-actions` on, the Assistant's `aether_launch_session` also
+takes:
+
+| Field | Takes |
+|---|---|
+| `effort` | One of the agent's `effort_levels`, as `aether_launch_options` lists them |
+| `branch` | The session's branch name, used as typed, at most 200 bytes |
+| `permission_prompts` | `ask` or `allow`, for the tool requests of an Enhanced session |
+
+A launch that names `branch` or `permission_prompts` runs only from its
+card, after you tap **Approve**: no approval rule, grant or auto-approval
+passes it, and its card offers no **Always approve**. The card shows the
+branch, the effort, the choice and the whole task. For `allow` it reads
+"Always allow: Cloudfield answers this session's tool requests, and its
+subsessions', with allow once, without asking you" and warns "This session
+will run tools without asking you." A launch that names `effort` alone
+passes a rule whose key names the same effort, as before.
+
+The server refuses `login`, `limits` and `cached_base` from the Assistant:
+
+```text
+run.launch: login, limits and cached_base are not accepted from the Assistant; launch from the dashboard or `cfd session` to set them
+```
+
+An effort the agent does not list, and a branch over 200 bytes, are
+refused before any card:
+
+```text
+run.launch: effort max is not one of Claude Code's levels: low, medium, high
+run.launch: branch is 201 bytes; a branch name takes at most 200 bytes
+```
+
+Every other rule for a branch name is the server's when the launch runs;
+its refusal, such as a branch that already exists, is the card's outcome.

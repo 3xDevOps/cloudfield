@@ -187,6 +187,9 @@ func (d *Decider) Decide(ctx context.Context, c Call) (Decision, error) {
 			return d.Unattended(ctx, c)
 		}
 	}
+	if LaunchNeedsCard(c.Method, c.Params) {
+		return Decision{Kind: CardOnly, Reason: c.Method + " with permission_prompts or branch runs only from a card you approve"}, nil
+	}
 	if !Covers(c.Origin, c.Method, d.Scopes) {
 		return Decision{Kind: CardOnly, Reason: "the connector's scopes do not cover " + c.Method}, nil
 	}

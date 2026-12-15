@@ -157,6 +157,12 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	if p.WorkspaceID == "" || p.Harness == "" {
 		return nil, invalidParams("workspace_id and harness are required")
 	}
+	assistantCard := fromAssistant(ctx) && s.assistantActions()
+	if assistantCard {
+		if perr = s.assistantLaunchCard(ctx, member, params, p); perr != nil {
+			return nil, perr
+		}
+	}
 	mode := domain.LaunchMode(p.Mode)
 	if mode != "" && !mode.Valid() {
 		return nil, invalidParams("invalid mode: " + p.Mode)
@@ -205,7 +211,7 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	// A launch that waited for room is tried again with the client its
 	// first try recorded here.
 	switch {
-	case prompts == "":
+	case prompts == "" || assistantCard:
 		p.Client = ""
 	case attemptOf(ctx) == nil:
 		if p.Client, perr = autoAllowClient(ctx, protocol.MethodRunLaunch, p.Client); perr != nil {

@@ -29,9 +29,10 @@ const (
 )
 
 // autoApprovable reports whether auto-approval may pass c: a listed method
-// that does not act on another member's run.
+// that does not act on another member's run, and not a launch only a card
+// passes.
 func autoApprovable(c protocol.AssistantConfirmation) bool {
-	return !c.OtherMember && slices.Contains(grant.RuleMethods, c.Method)
+	return !c.OtherMember && slices.Contains(grant.RuleMethods, c.Method) && !grant.LaunchNeedsCard(c.Method, c.Params)
 }
 
 func settingsOf(st store.AssistantSettings) protocol.AssistantSettings {

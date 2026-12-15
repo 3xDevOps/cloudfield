@@ -46,6 +46,7 @@ type connectorLaunchInput struct {
 	TemplateVersion string `json:"template_version,omitempty" jsonschema:"refused if the template changed"`
 	Mode            string `json:"mode,omitempty" jsonschema:"default acp if installed"`
 	Model           string `json:"model,omitempty"`
+	Effort          string `json:"effort,omitempty" jsonschema:"one of the agent's effort_levels"`
 	Children        string `json:"children,omitempty" jsonschema:"may it start subsessions; default your setting"`
 	Permission      string `json:"permission,omitempty" jsonschema:"default your saved tier"`
 	Prompts         string `json:"permission_prompts,omitempty" jsonschema:"ask or allow ACP tool requests. Agent bypass stays on. Omit for user setting."`
@@ -111,7 +112,7 @@ var writeOps = []Op{
 			idempotencyRule+"without one, a repeat within 60s, of a template still starting or a launch waiting for room, returns the first, unless it sets permission_prompts or the first is an Enhanced session still starting. state waiting has no session yet: repeat the call.", launchRun).
 		enum("mode", "tui", "headless", "acp").enum("children", "on", "off").
 		enum("permission", string(domain.PermissionRoot), string(domain.PermissionDefault), string(domain.PermissionIsolated)).enum("saved_defaults", savedApply, savedIgnore).
-		enum("permission_prompts", protocol.PermissionPromptsAsk, protocol.PermissionPromptsAllow).hints(false, true).hide(Connector, "reason").hide(Assistant, "permission_prompts", "branch").
+		enum("permission_prompts", protocol.PermissionPromptsAsk, protocol.PermissionPromptsAllow).hints(false, true).hide(Connector, "reason", "effort").dailyOnly("permission_prompts", "branch", "effort").
 		waiting().offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodAccountList, protocol.MethodLaunchDefaultsGet, protocol.MethodAgentList, protocol.MethodRunList,
 		protocol.MethodRunGet, protocol.MethodRunLaunch, protocol.MethodTemplateLaunch),
 	opOf("aether_message_session", "Message session", ScopeWrite, false, nextRuns,
@@ -424,7 +425,7 @@ func launchRun(ctx context.Context, c calls, in connectorLaunchInput) (string, a
 		return "", nil, invalid("permission_prompts: server %s has no Always allow and asks every time; its administrator updates it", info.ServerVersion)
 	}
 	l := links(info.DashboardURL)
-	params := protocol.RunLaunchParams{WorkspaceID: in.WorkspaceID, Task: in.Task, Harness: in.Harness, Mode: in.Mode, Model: in.Model,
+	params := protocol.RunLaunchParams{WorkspaceID: in.WorkspaceID, Task: in.Task, Harness: in.Harness, Mode: in.Mode, Model: in.Model, Effort: in.Effort,
 		AccountMemberID: in.AccountMemberID, FallbackAccountMemberIDs: in.FallbackAccountMemberIDs, NoFallback: in.NoFallback,
 		ExtraWorkspaceIDs: in.ExtraWorkspaceIDs, Children: in.Children, Permission: in.Permission, IdempotencyKey: in.IdempotencyKey,
 		LinearIssueURL: in.LinearIssueURL, PermissionPrompts: in.Prompts, Branch: in.Branch}

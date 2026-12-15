@@ -581,6 +581,9 @@ func (s *Server) summarize(ctx context.Context, req protocol.Request, c *protoco
 		c.Summary = "Save your environment as a new image; new sessions and terminals start from it"
 		return nil
 	case protocol.MethodRunLaunch:
+		if s.Actions {
+			return s.summarizeDailyLaunch(ctx, req, c)
+		}
 		return s.summarizeLaunch(ctx, req, c)
 	case protocol.MethodTemplateLaunch:
 		return s.summarizeTemplate(ctx, req, c)
