@@ -34,6 +34,7 @@ v176, setup v177. They move behind W1's when it merges.
 | 43 | May `assistant-carry-answers` take effect on a server where the rules gate is not live? | No: carry answers takes effect only where the rules gate is live, and the server says so when the option is set. Until ruled, the setup screen shows "Ask me first about" only while the gate is live. | open |
 | 45 | in chat | in chat | open |
 | 46 | in chat | in chat | open |
+| 48 | in chat | in chat | open |
 | 47 | May the security pass on the carried sets read the whole read rule again after the round 2 fixes, in place of a third round? | Yes: each real finding gets a test that fails without its fix, and the sweep plants each case. | open |
 | 44 | Where do a widening rule's classes live: a table beside the rule, or a field of the rule's predicate? | A table beside the rule, in this release's own migration; moved to the predicate before widenings ship if the rules' owner prefers it. | with the rules' owner |
 
