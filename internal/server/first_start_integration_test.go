@@ -106,7 +106,31 @@ func TestIntegrationAFirstStartDrainsOldKeptSandboxes(t *testing.T) {
 	}
 	// Migrations run from the highest version applied, so v163 runs again
 	// only with every later one undone.
-	if _, err = raw.Exec(`ALTER TABLE runs DROP COLUMN last_used_at; ALTER TABLE workspaces DROP COLUMN branch_prefix; DELETE FROM schema_migrations WHERE version >= 163`); err != nil {
+	// A column another column's CHECK names is dropped after that column.
+	if _, err = raw.Exec(`
+ALTER TABLE questions DROP COLUMN answer_checkout_observed_at;
+ALTER TABLE questions DROP COLUMN answer_out_of_date;
+ALTER TABLE questions DROP COLUMN answer_checkout_dirty;
+ALTER TABLE questions DROP COLUMN answer_checkout;
+ALTER TABLE questions DROP COLUMN pictures_requested_at;
+ALTER TABLE questions DROP COLUMN pictures_requested_by;
+ALTER TABLE questions DROP COLUMN pictures_requested_by_name;
+ALTER TABLE questions DROP COLUMN pictures_requested_key;
+ALTER TABLE questions DROP COLUMN pictures_requested_version;
+DROP TABLE question_keys;
+DROP TABLE question_versions;
+ALTER TABLE questions DROP COLUMN deadline_minutes;
+ALTER TABLE questions DROP COLUMN answer_key;
+ALTER TABLE questions DROP COLUMN answer_version;
+ALTER TABLE questions DROP COLUMN answer_words;
+ALTER TABLE questions DROP COLUMN answer_option;
+ALTER TABLE questions DROP COLUMN answer_kind;
+ALTER TABLE questions DROP COLUMN group_name;
+ALTER TABLE questions DROP COLUMN group_id;
+ALTER TABLE questions DROP COLUMN version;
+ALTER TABLE runs DROP COLUMN last_used_at;
+ALTER TABLE workspaces DROP COLUMN branch_prefix;
+DELETE FROM schema_migrations WHERE version >= 163`); err != nil {
 		t.Fatal(err)
 	}
 	if err = raw.Close(); err != nil {
