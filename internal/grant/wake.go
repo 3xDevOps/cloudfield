@@ -385,15 +385,15 @@ func (d *Doors) targets(ctx context.Context, c DoorCall, run *domain.Run) (*Door
 			dec, ferr := readFault(err, "the pull requests of session "+string(run.ID))
 			return &dec, ferr
 		}
-		prs = slices.DeleteFunc(prs, func(pr *store.RunPullRequest) bool { return pr.RepoWorkspace != checkout })
-		if p.Repository == "" && p.Number == 0 && len(prs) > 0 {
-			prs = prs[:1]
-		} else {
-			prs = slices.DeleteFunc(prs, func(pr *store.RunPullRequest) bool {
-				return !strings.EqualFold(pr.Repository, p.Repository) || pr.Number != p.Number
-			})
+		var chosen *store.RunPullRequest
+		for _, pr := range prs {
+			implicit := p.Repository == "" && p.Number == 0
+			if pr.RepoWorkspace == checkout && (implicit || strings.EqualFold(pr.Repository, p.Repository) && pr.Number == p.Number) {
+				chosen = pr
+				break
+			}
 		}
-		if len(prs) == 0 || !strings.EqualFold(prs[0].State, "open") {
+		if chosen == nil || !strings.EqualFold(chosen.State, "open") {
 			return no("the call does not name an open pull request of session " + string(run.ID))
 		}
 	}
