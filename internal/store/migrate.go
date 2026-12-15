@@ -3671,6 +3671,85 @@ CREATE TABLE context_tree_marks (
 	PRIMARY KEY (root_run_id, kind, member_id)
 );
 `,
+	// v167: what the Assistant did in wake turns (store/shadow.go). One
+	// pick row per item a wake handled, whose hidden draw is written once
+	// and never updated; one call row per call a wake made on it; dry-run
+	// verdicts per call, authority level and condition version. Agreement
+	// is same or different only for a person's answer, never a standing
+	// choice, at the version picked from, on an item not revealed before.
+	`
+CREATE TABLE assistant_picks (
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	item_key TEXT NOT NULL,
+	workspace_id TEXT NOT NULL,
+	run_id TEXT NOT NULL DEFAULT '',
+	tree_id TEXT NOT NULL DEFAULT '',
+	item_version INTEGER NOT NULL DEFAULT 0,
+	hidden INTEGER NOT NULL CHECK (hidden IN (0, 1)),
+	pick TEXT NOT NULL DEFAULT '',
+	reason TEXT NOT NULL DEFAULT '',
+	call_id TEXT NOT NULL,
+	revealed_at INTEGER,
+	closed_as TEXT NOT NULL DEFAULT '' CHECK (closed_as IN ('', 'answered', 'answered_late', 'defaulted', 'dismissed',
+		'withdrawn', 'superseded', 'cancelled', 'approved', 'declined', 'expired')),
+	answer TEXT NOT NULL DEFAULT '',
+	answer_actor TEXT NOT NULL DEFAULT '',
+	answer_voucher TEXT NOT NULL DEFAULT '',
+	answer_version INTEGER NOT NULL DEFAULT 0,
+	seen INTEGER NOT NULL DEFAULT 0 CHECK (seen IN (0, 1)),
+	agreement TEXT NOT NULL DEFAULT '' CHECK (agreement IN ('', 'same', 'different', 'none')),
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL,
+	PRIMARY KEY (member_id, item_key),
+	CHECK ((revealed_at IS NULL) = (closed_as = '')),
+	CHECK ((revealed_at IS NULL) = (agreement = '')),
+	CHECK (item_key NOT LIKE 'call:%' OR hidden = 0),
+	CHECK (agreement NOT IN ('same', 'different') OR (answer_actor = 'person' AND answer_voucher NOT LIKE 'always:%'
+		AND answer_version = item_version AND seen = 0 AND item_key NOT LIKE 'call:%'))
+);
+CREATE INDEX idx_assistant_picks_open ON assistant_picks(member_id) WHERE revealed_at IS NULL;
+CREATE INDEX idx_assistant_picks_agreement ON assistant_picks(member_id, hidden, agreement, updated_at);
+CREATE INDEX idx_assistant_picks_updated ON assistant_picks(member_id, updated_at, item_key);
+CREATE TABLE shadow_calls (
+	id TEXT PRIMARY KEY,
+	member_id TEXT NOT NULL,
+	item_key TEXT NOT NULL,
+	wake_id TEXT NOT NULL,
+	context_id TEXT NOT NULL,
+	context_level TEXT NOT NULL CHECK (context_level IN ('person', 'server', 'own', 'team', 'outside')),
+	context_trees TEXT NOT NULL DEFAULT '[]',
+	level_verdict TEXT NOT NULL CHECK (level_verdict IN ('none', 'card')),
+	method TEXT NOT NULL,
+	params TEXT NOT NULL CHECK (length(CAST(params AS BLOB)) <= 16384),
+	door TEXT NOT NULL CHECK (door IN ('pass', 'park', 'refuse', 'recorded')),
+	card_id TEXT NOT NULL DEFAULT '',
+	pick TEXT NOT NULL DEFAULT '',
+	reason TEXT NOT NULL DEFAULT '',
+	evidence TEXT NOT NULL DEFAULT '[]',
+	evidence_dropped INTEGER NOT NULL DEFAULT 0,
+	cites TEXT NOT NULL DEFAULT '[]',
+	cites_dropped INTEGER NOT NULL DEFAULT 0,
+	loaded TEXT NOT NULL DEFAULT '[]',
+	facts TEXT NOT NULL,
+	facts_version INTEGER NOT NULL,
+	created_at INTEGER NOT NULL,
+	FOREIGN KEY (member_id, item_key) REFERENCES assistant_picks(member_id, item_key) ON DELETE CASCADE
+);
+CREATE INDEX idx_shadow_calls_member ON shadow_calls(member_id, created_at);
+CREATE INDEX idx_shadow_calls_wake ON shadow_calls(member_id, wake_id);
+CREATE TABLE shadow_verdicts (
+	call_id TEXT NOT NULL REFERENCES shadow_calls(id) ON DELETE CASCADE,
+	authority_level INTEGER NOT NULL CHECK (authority_level IN (1, 2, 3)),
+	condition TEXT NOT NULL,
+	condition_version INTEGER NOT NULL CHECK (condition_version >= 1),
+	verdict TEXT NOT NULL CHECK (verdict IN ('pass', 'card', 'park', 'refuse', 'unknown')),
+	reason TEXT NOT NULL,
+	floor_refused INTEGER NOT NULL DEFAULT 0 CHECK (floor_refused IN (0, 1)),
+	evaluated_at INTEGER NOT NULL,
+	CHECK (floor_refused = 0 OR verdict <> 'pass'),
+	PRIMARY KEY (call_id, authority_level, condition, condition_version)
+);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
