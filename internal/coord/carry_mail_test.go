@@ -27,6 +27,15 @@ func (f *fakeCarryMail) RefuseMail(_ context.Context, run, to domain.RunID, meth
 	return method + ": a carried session messages only carried sessions; ask the person with cloudfield-internal ask", nil
 }
 
+func (f *fakeCarryMail) RefuseMemory(_ context.Context, run domain.RunID, method string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.confined[run] {
+		return "", nil
+	}
+	return method + ": a carried session writes no team memory; ask the person with cloudfield-internal ask", nil
+}
+
 func (f *fakeCarryMail) Confined(_ context.Context, run domain.RunID) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -71,6 +80,8 @@ func TestCarriedMailGateWalk(t *testing.T) {
 	if err := h.dial(t, plain).Call(protocol.MethodCoordSend, sendParams(confined, "status?"), nil); err != nil {
 		t.Fatalf("send from an uncarried session: %v", err)
 	}
+	err = client.Call(protocol.MethodMemoryAdd, protocol.MemoryAddParams{Kind: "fact", Text: "the login form posts twice"}, nil)
+	wantRPCError(t, err, protocol.CodeDenied, protocol.MethodMemoryAdd+": a carried session writes no team memory; ask the person with cloudfield-internal ask")
 	carried.mu.Lock()
 	defer carried.mu.Unlock()
 	want := []domain.RunID{plain, plain, plain, peer, "", confined}
