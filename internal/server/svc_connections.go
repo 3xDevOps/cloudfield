@@ -118,7 +118,7 @@ func (s *connectionRuntime) list(ctx context.Context, m domain.ConnectionMember,
 		return nil, err
 	}
 	defer cancel()
-	if err := check(ctx); err != nil {
+	if err = check(ctx); err != nil {
 		return nil, err
 	}
 	c, err := s.db.GetConnection(ctx, m.MemberID, m.ConnectionID)

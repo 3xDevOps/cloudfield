@@ -67,7 +67,7 @@ func testGuardedSSE(t *testing.T, prime string) {
 				case "tools/call":
 					calls.Add(1)
 					w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-					fmt.Fprint(w, prime+"data: "+`{"jsonrpc":"2.0","id":"check","method":"ping"}`+"\r\n\r\n")
+					_, _ = fmt.Fprint(w, prime+"data: "+`{"jsonrpc":"2.0","id":"check","method":"ping"}`+"\r\n\r\n")
 					w.(http.Flusher).Flush()
 					select {
 					case <-pong:
@@ -85,13 +85,13 @@ func testGuardedSSE(t *testing.T, prime string) {
 						}
 						return
 					case "limit":
-						fmt.Fprintf(w, ": %s\n\n: %s\n\n", strings.Repeat("a", 1<<19), strings.Repeat("b", 1<<19))
+						_, _ = fmt.Fprintf(w, ": %s\n\n: %s\n\n", strings.Repeat("a", 1<<19), strings.Repeat("b", 1<<19))
 					case "literal":
 						text = token
 					case "escaped":
 						text = `ma\u0064e-up-access`
 					}
-					fmt.Fprintf(w, "data: "+`{"jsonrpc":"2.0","id":%s,`+"\n"+"data: "+`"result":{"content":[{"type":"text","text":"%s"}]}}`+"\n\n", msg.ID, text)
+					_, _ = fmt.Fprintf(w, "data: "+`{"jsonrpc":"2.0","id":%s,`+"\n"+"data: "+`"result":{"content":[{"type":"text","text":"%s"}]}}`+"\n\n", msg.ID, text)
 				default:
 					r.Body = io.NopCloser(bytes.NewReader(body))
 					tracker.ServeHTTP(w, r)
@@ -177,11 +177,11 @@ func TestConnectionGuardedListPing401StopsBeforeWrite(t *testing.T) {
 				return
 			}
 			w.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprint(w, "data: "+`{"jsonrpc":"2.0","id":"check","method":"ping"}`+"\n\n")
+			_, _ = fmt.Fprint(w, "data: "+`{"jsonrpc":"2.0","id":"check","method":"ping"}`+"\n\n")
 			w.(http.Flusher).Flush()
 			select {
 			case <-replied:
-				fmt.Fprintf(w, "data: "+`{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"comment","inputSchema":{"type":"object"}}]}}`+"\n\n", msg.ID)
+				_, _ = fmt.Fprintf(w, "data: "+`{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"comment","inputSchema":{"type":"object"}}]}}`+"\n\n", msg.ID)
 			case <-ctx.Done():
 				t.Error("expected a ping reply")
 			}
@@ -206,11 +206,11 @@ func TestConnectionGuardedListPing401StopsBeforeWrite(t *testing.T) {
 	client := tr.(*mcp.StreamableClientTransport).HTTPClient
 	base := client.Transport
 	client.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
-		resp, err := base.RoundTrip(r)
+		resp, roundTripErr := base.RoundTrip(r)
 		if r.Method == http.MethodPost && r.Header.Get("Mcp-Method") == "" {
 			close(replied)
 		}
-		return resp, err
+		return resp, roundTripErr
 	})
 	s, err := Open(ctx, tr)
 	if err != nil {

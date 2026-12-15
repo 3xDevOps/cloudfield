@@ -88,13 +88,13 @@ func stdioFixture(t *testing.T, f *stdioFake) (*Stdio, string) {
 
 func stdioAllowed(context.Context) error { return nil }
 
-func wantStdioError(t *testing.T, err error, code string) *StdioError {
+func wantStdioError(t *testing.T, err error, code string) StdioError {
 	t.Helper()
 	var e *StdioError
 	if !errors.As(err, &e) || e.Code != code || e.Action == "" || e.Error() == "" {
 		t.Fatalf("want %s action, got %v", code, err)
 	}
-	return e
+	return *e
 }
 
 func TestConnectionImageRequiresOperatorAndSuperAdmin(t *testing.T) {
@@ -328,8 +328,8 @@ func TestConnectionStdioLostWrite(t *testing.T) {
 		if !errors.Is(cleanup, cleanupErr) {
 			t.Fatalf("cleanup: %v", cleanup)
 		}
-		if err := s.Sweep(t.Context()); err != nil {
-			t.Fatal(err)
+		if sweepErr := s.Sweep(t.Context()); sweepErr != nil {
+			t.Fatal(sweepErr)
 		}
 		if revoke {
 			if wantStdioError(t, err, "stdio_access").Dispatched {
@@ -506,7 +506,7 @@ func TestConnectionStdioSlowCleanupPreservesLimit(t *testing.T) {
 				return err
 			}
 			defer func() { _ = c.Close() }()
-			if err := c.Write(ctx, &jsonrpc.Request{Method: "tools/call"}); err != nil {
+			if err = c.Write(ctx, &jsonrpc.Request{Method: "tools/call"}); err != nil {
 				return err
 			}
 			_, err = c.Read(ctx)

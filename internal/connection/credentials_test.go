@@ -28,14 +28,14 @@ func fakeStore(kind string) *testStore {
 	return s
 }
 
-var changed = errors.New("binding changed")
+var errChanged = errors.New("binding changed")
 
 func (s *testStore) GetConnection(ctx context.Context, actor domain.MemberID, id string) (domain.Connection, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, ok := s.configs[id]
 	if !ok {
-		return c, changed
+		return c, errChanged
 	}
 	return c, nil
 }
@@ -45,7 +45,7 @@ func (s *testStore) GetConnectionMember(ctx context.Context, actor domain.Member
 	defer s.mu.Unlock()
 	m := s.members[owner{actor, id}]
 	if s.configs[id].Generation != g {
-		return m, changed
+		return m, errChanged
 	}
 	return m, nil
 }
@@ -56,7 +56,7 @@ func (s *testStore) SignInConnection(ctx context.Context, actor domain.MemberID,
 	k := owner{actor, id}
 	m := s.members[k]
 	if s.configs[id].Generation != g || s.configs[id].Disabled || m.Epoch != old {
-		return m, changed
+		return m, errChanged
 	}
 	m = domain.ConnectionMember{MemberID: actor, ConnectionID: id, Generation: g, Epoch: epoch, State: "active", ListRevision: 1}
 	s.members[k] = m
@@ -68,7 +68,7 @@ func (s *testStore) SignOutConnection(ctx context.Context, actor domain.MemberID
 	defer s.mu.Unlock()
 	k := owner{actor, id}
 	if s.members[k].Epoch != old {
-		return changed
+		return errChanged
 	}
 	delete(s.members, k)
 	return nil
@@ -79,7 +79,7 @@ func (s *testStore) ConnectionNeedsSignIn(ctx context.Context, actor domain.Memb
 	defer s.mu.Unlock()
 	k := owner{actor, m.ConnectionID}
 	if s.members[k].Epoch != m.Epoch {
-		return changed
+		return errChanged
 	}
 	m.State = "needs_signin"
 	s.members[k] = m

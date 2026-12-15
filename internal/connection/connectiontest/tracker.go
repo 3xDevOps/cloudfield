@@ -199,7 +199,7 @@ func (tr *Tracker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if tr.SSE {
 		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprintf(w, "event: message\ndata: %s\n\n", data)
+		_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", data)
 	} else {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Length", strconv.Itoa(len(data)))

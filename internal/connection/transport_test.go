@@ -46,7 +46,7 @@ func TestConnectionPublicTLSOnEveryRequest(t *testing.T) {
 		calls.Add(1)
 		switch r.URL.Path {
 		case "/redirect":
-			http.Redirect(w, r, "/other", 307)
+			http.Redirect(w, r, "/other", http.StatusTemporaryRedirect)
 		case "/large":
 			w.Header().Set("Content-Encoding", "gzip")
 			z := gzip.NewWriter(w)

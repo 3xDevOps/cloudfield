@@ -37,7 +37,7 @@ func open(t *testing.T, srv *httptest.Server, account string) *connection.Sessio
 		if err == nil {
 			connection.RecordStatus(r.Context(), res.StatusCode)
 			if res.ContentLength > 2<<20 {
-				res.Body.Close()
+				_ = res.Body.Close()
 				return nil, connection.ErrLimit
 			}
 		}
@@ -350,7 +350,7 @@ func TestConnectionOAuthAccountsStaySeparate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if resp.StatusCode != 200 {
 			t.Fatal(resp.Status)
 		}
@@ -360,7 +360,7 @@ func TestConnectionOAuthAccountsStaySeparate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	var registration struct {
 		ID string `json:"client_id"`
 	}
@@ -377,7 +377,7 @@ func TestConnectionOAuthAccountsStaySeparate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		location, err := resp.Location()
 		if err != nil || location.Query().Get("state") != "state" {
 			t.Fatal("expected callback")
@@ -389,7 +389,7 @@ func TestConnectionOAuthAccountsStaySeparate(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 			if resp.StatusCode != status {
 				t.Fatal(resp.Status)
 			}
@@ -439,7 +439,7 @@ func TestConnectionDiscoveryStopsForInput(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"resultType":"input_required","inputRequests":{}}}`, req.ID)
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"resultType":"input_required","inputRequests":{}}}`, req.ID)
 	}))
 	defer srv.Close()
 	s, err := connection.Open(t.Context(), &mcp.StreamableClientTransport{Endpoint: srv.URL, HTTPClient: srv.Client(), DisableStandaloneSSE: true, MaxRetries: -1})
@@ -479,7 +479,7 @@ func TestConnectionCallKeepsOutsideTextAndStructuredData(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"<i>outside</i>"},{"type":"resource_link","name":"file","uri":"https://%s/file"},{"type":"text","text":"detail"}],"structuredContent":{"n":9007199254740993}}}`, req.ID, r.Host)
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"<i>outside</i>"},{"type":"resource_link","name":"file","uri":"https://%s/file"},{"type":"text","text":"detail"}],"structuredContent":{"n":9007199254740993}}}`, req.ID, r.Host)
 	}))
 	defer srv.Close()
 	s := open(t, srv, "blue")

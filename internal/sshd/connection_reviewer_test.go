@@ -19,9 +19,9 @@ func TestConnectionReviewLastReviewerLeavesBeforeCommit(t *testing.T) {
 			requested := make(chan struct{}, 1)
 			e.srv.cfg.Services.Connections.ReviewRequested = requested
 			p["consent"] = true
-			before, err := e.db.GetConnectionMember(ctx, reader.ID, c.ID, c.Generation)
-			if err != nil {
-				t.Fatal(err)
+			before, memberErr := e.db.GetConnectionMember(ctx, reader.ID, c.ID, c.Generation)
+			if memberErr != nil {
+				t.Fatal(memberErr)
 			}
 			changed := false
 			e.srv.cfg.ConnectionAccess = func(ctx context.Context, id domain.MemberID) bool {

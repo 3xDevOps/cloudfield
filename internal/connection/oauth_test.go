@@ -195,7 +195,7 @@ func TestConnectionReturnToOriginalDeviceOnce(t *testing.T) {
 	if finish(other, p, allow) == nil {
 		t.Fatal("wrong device")
 	}
-	if finish(f.p, p, func(context.Context) error { return changed }) == nil {
+	if finish(f.p, p, func(context.Context) error { return errChanged }) == nil {
 		t.Fatal("revoked")
 	}
 	for _, what := range []string{"state", "issuer", "missing", "cancel", "expired", "denied"} {
@@ -685,7 +685,7 @@ func TestConnectionTransientRefreshPreservesGrant(t *testing.T) {
 			}
 			original := f.net
 			if failure == "dns" {
-				f.net.lookup = func(context.Context, string, string) ([]netip.Addr, error) { return nil, changed }
+				f.net.lookup = func(context.Context, string, string) ([]netip.Addr, error) { return nil, errChanged }
 			} else {
 				f.net = testNetwork(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					if r.URL.Path != "/token" || r.PostFormValue("refresh_token") != before.Refresh {
@@ -704,11 +704,11 @@ func TestConnectionTransientRefreshPreservesGrant(t *testing.T) {
 			if failure != "dns" && (auth.StatusCode != http.StatusServiceUnavailable || auth.Code != failure) {
 				t.Fatal(auth)
 			}
-			if got, err := f.db.GetConnectionMember(ctx, m.MemberID, m.ConnectionID, m.Generation); err != nil || got != m {
-				t.Fatal(got, err)
+			if got, memberErr := f.db.GetConnectionMember(ctx, m.MemberID, m.ConnectionID, m.Generation); memberErr != nil || got != m {
+				t.Fatal(got, memberErr)
 			}
-			if saved, err := f.readMember(m); err != nil || saved.Refresh != before.Refresh || saved.Access != before.Access {
-				t.Fatal("retained grant", err)
+			if saved, readErr := f.readMember(m); readErr != nil || saved.Refresh != before.Refresh || saved.Access != before.Access {
+				t.Fatal("retained grant", readErr)
 			}
 			f.net = original
 			after, err := f.credential(op, m, before.Access)

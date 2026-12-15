@@ -251,8 +251,8 @@ func (s *SignIns) reconcile(ctx context.Context) error {
 				keep[memberFile(m)] = true
 				continue
 			}
-			rec, err := s.readMember(m)
-			if err != nil {
+			rec, readErr := s.readMember(m)
+			if readErr != nil {
 				if s.store.ConnectionNeedsSignIn(ctx, m.MemberID, m) != nil {
 					return errStorage
 				}
@@ -337,7 +337,7 @@ func (s *SignIns) Configure(ctx context.Context, resource string, options OAuthC
 	if err != nil {
 		return c, err
 	}
-	if c.AuthKind == "oauth" && !(disabled && c.Disabled && options.ClientMode == "") {
+	if c.AuthKind == "oauth" && (!disabled || !c.Disabled || options.ClientMode != "") {
 		if c.Disabled {
 			secret = ""
 		}
@@ -469,7 +469,7 @@ func (s *SignIns) credential(ctx context.Context, m domain.ConnectionMember, fai
 	defer l.rotation.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, now, err := s.current(ctx, m); err != nil || now != l {
+	if _, now, currentErr := s.current(ctx, m); currentErr != nil || now != l {
 		return empty, errBinding
 	}
 	r, err := s.readMember(m)

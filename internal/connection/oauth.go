@@ -117,8 +117,8 @@ func (n network) discover(ctx context.Context, resource string, o OAuthConfig) (
 	_ = resp.Body.Close()
 	var metadata string
 	if resp.StatusCode == 401 {
-		challenges, err := oauthex.ParseWWWAuthenticate(resp.Header.Values("WWW-Authenticate"))
-		if err != nil {
+		challenges, parseErr := oauthex.ParseWWWAuthenticate(resp.Header.Values("WWW-Authenticate"))
+		if parseErr != nil {
 			return empty, invalid
 		}
 		for _, challenge := range challenges {
@@ -253,8 +253,8 @@ func (s *SignIns) registration(ctx context.Context, c domain.Connection, o OAuth
 			GrantTypes:              []string{"authorization_code", "refresh_token"},
 			Scope:                   strings.Join(o.Scopes, " "),
 		}
-		resp, err := oauthex.RegisterClient(ctx, o.RegistrationEndpoint, meta, s.net.oauthClient(nil))
-		if err != nil ||
+		resp, registrationErr := oauthex.RegisterClient(ctx, o.RegistrationEndpoint, meta, s.net.oauthClient(nil))
+		if registrationErr != nil ||
 			len(resp.ClientID) > 1024 ||
 			resp.ClientSecret != "" ||
 			resp.TokenEndpointAuthMethod != "none" ||
@@ -393,7 +393,7 @@ type attempt struct {
 
 func randomValue() string {
 	var raw [32]byte
-	rand.Read(raw[:])
+	_, _ = rand.Read(raw[:])
 	return base64.RawURLEncoding.EncodeToString(raw[:])
 }
 
@@ -448,8 +448,8 @@ func (s *SignIns) start(ctx context.Context, p Person, params protocol.Connectio
 		return empty, errBinding
 	}
 	if c.AuthKind == "none" && params.Port == 0 {
-		m, err := s.connect(ctx, p, params.ConnectionID, params.Generation, params.Epoch, "none", "", check)
-		return status(m, "none"), err
+		m, connectErr := s.connect(ctx, p, params.ConnectionID, params.Generation, params.Epoch, "none", "", check)
+		return status(m, "none"), connectErr
 	}
 	callback := p.Origin + protocol.ConnectionCallbackPath
 	if p.Device != "" {

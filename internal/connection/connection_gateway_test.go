@@ -50,7 +50,7 @@ func newOAuthGateway(t *testing.T, methods ...string) oauthGateway {
 	admin := domain.Member{DisplayName: "Admin", TailnetLogin: "admin@example.com", Role: domain.RoleSuperAdmin}
 	reader := domain.Member{DisplayName: "Reader", TailnetLogin: "reader@example.com", Role: domain.RoleCollaborator}
 	for _, member := range []*domain.Member{&admin, &reader} {
-		if err := db.CreateMember(ctx, member); err != nil {
+		if err = db.CreateMember(ctx, member); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -143,9 +143,9 @@ func TestConnectionHTTPSReturnThroughGateway(t *testing.T) {
 			Tab: first.Tab, Handle: start.Handle, ConnectionID: "other",
 		}, nil, http.StatusOK)
 		for _, method := range []string{protocol.MethodConnectionSignInStart, protocol.MethodConnectionSignInCancel} {
-			entries, err := db.ListAudit(ctx, store.AuditQuery{Member: reader.ID, Method: method, Limit: 1})
-			if err != nil || len(entries) != 1 || entries[0].Target != c.ID {
-				t.Fatalf("%s: %v %v", method, entries, err)
+			entries, auditErr := db.ListAudit(ctx, store.AuditQuery{Member: reader.ID, Method: method, Limit: 1})
+			if auditErr != nil || len(entries) != 1 || entries[0].Target != c.ID {
+				t.Fatalf("%s: %v %v", method, entries, auditErr)
 			}
 		}
 	})

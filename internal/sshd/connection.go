@@ -265,7 +265,6 @@ func (a *settingsCall) configure(p protocol.ConnectionConfigParams) (any, error)
 	} else if p.Disabled != nil || p.ID != "" || p.Generation != 0 {
 		return nil, settingsChanged()
 	}
-	var err error
 	if (cfg.AuthKind != "oauth" || retainDestination) && (len(p.Scopes) != 0 || p.AuthMethod != "" || p.ClientID != "" || p.ClientSecret != "") {
 		return nil, settingsChanged()
 	}
@@ -283,6 +282,7 @@ func (a *settingsCall) configure(p protocol.ConnectionConfigParams) (any, error)
 			if !retainDestination {
 				preview := p.ConnectionPreviewParams
 				preview.Endpoint, preview.OAuthMode = cfg.Endpoint, cfg.OAuthMode
+				var err error
 				options, err = a.discover(preview)
 				if err != nil {
 					return nil, err
@@ -377,18 +377,18 @@ func (a *settingsCall) catalog(p protocol.ConnectionCatalogParams) (any, error) 
 		for _, c := range configs {
 			row := protocol.ConnectionRow{ID: c.ID, Label: c.Label, Generation: c.Generation, Disabled: c.Disabled}
 			if !c.Disabled {
-				m, err := a.DB.GetConnectionMember(a.ctx, a.actor, c.ID, c.Generation)
-				if err != nil {
-					return nil, err
+				m, memberErr := a.DB.GetConnectionMember(a.ctx, a.actor, c.ID, c.Generation)
+				if memberErr != nil {
+					return nil, memberErr
 				}
 				row.Epoch = m.Epoch
 				if !a.removal {
 					row.SignedIn = m.State == "active"
 					row.ListRevision = m.ListRevision
 					if row.SignedIn && !m.ListedAt.IsZero() {
-						targets, err := a.DB.ListConnectionTools(a.ctx, a.actor, m)
-						if err != nil {
-							return nil, err
+						targets, listErr := a.DB.ListConnectionTools(a.ctx, a.actor, m)
+						if listErr != nil {
+							return nil, listErr
 						}
 						for _, t := range targets {
 							if t.ReviewRevision > 0 {
@@ -406,8 +406,8 @@ func (a *settingsCall) catalog(p protocol.ConnectionCatalogParams) (any, error) 
 			if !a.removal {
 				row.Endpoint, row.ImageID, row.Transport, row.AuthKind, row.OAuthMode = c.Endpoint, c.RunnerRef, c.Transport, c.AuthKind, c.OAuthMode
 				if c.AuthKind == "oauth" && (!c.Disabled || out.Admin) {
-					options, err := a.server.cfg.ConnectionSignIn.OAuth(a.ctx, c)
-					if err != nil {
+					options, oauthErr := a.server.cfg.ConnectionSignIn.OAuth(a.ctx, c)
+					if oauthErr != nil {
 						row.ConfigurationRequired = true
 					} else {
 						destination := connectionDestination(c.Endpoint, a.callback(), options)
@@ -706,8 +706,8 @@ func (a *settingsCall) review(p protocol.ConnectionReviewParams) (any, error) {
 				reviewers = append(reviewers, member.ID)
 			}
 		}
-		if err := a.check(a.ctx); err != nil {
-			return nil, err
+		if checkErr := a.check(a.ctx); checkErr != nil {
+			return nil, checkErr
 		}
 		_, err = a.DB.RequestConnectionReview(a.ctx, a.actor, m, target, descriptor, reviewers)
 		var conflict *domain.ConnectionError

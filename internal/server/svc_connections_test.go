@@ -36,7 +36,7 @@ func TestConnectionServicePurgesExpiredReviewText(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = raw.Close() })
 		admin := &domain.Member{DisplayName: "Reviewer", Role: domain.RoleSuperAdmin}
-		if err := db.CreateMember(ctx, admin); err != nil {
+		if err = db.CreateMember(ctx, admin); err != nil {
 			t.Fatal(err)
 		}
 		c, err := db.CreateConnection(ctx, admin.ID, domain.ConnectionConfig{

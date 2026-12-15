@@ -81,7 +81,7 @@ func TestConnectionDiscoveryFallbackByStatus(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				w.Header().Set("WWW-Authenticate", "Bearer")
 				w.WriteHeader(tc.status)
-				fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"use initialize"}}`, req.ID)
+				_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"use initialize"}}`, req.ID)
 			}))
 			defer srv.Close()
 			client := srv.Client()
@@ -97,7 +97,7 @@ func TestConnectionDiscoveryFallbackByStatus(t *testing.T) {
 				Endpoint: srv.URL, HTTPClient: client, DisableStandaloneSSE: true, MaxRetries: -1,
 			})
 			if s != nil {
-				defer s.Close()
+				defer func() { _ = s.Close() }()
 			}
 			count := tr.Count("", "initialize")
 			if tc.plain != "" {
@@ -147,7 +147,7 @@ func TestConnectionOpenKeepsNotificationStatus(t *testing.T) {
 		Endpoint: srv.URL, HTTPClient: client, DisableStandaloneSSE: true, MaxRetries: -1,
 	})
 	if s != nil {
-		defer s.Close()
+		defer func() { _ = s.Close() }()
 	}
 	var e *connection.Error
 	if !errors.As(err, &e) || e.StatusCode != http.StatusUnauthorized || !closed.Load() {
@@ -194,14 +194,14 @@ func TestConnectionDiscoveryMethodNotFoundHTTP404(t *testing.T) {
 				}
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusNotFound)
-				fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":%d,"message":"not found"}}`, msg.ID, code)
+				_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":%d,"message":"not found"}}`, msg.ID, code)
 				return true
 			})
 			s, err := connection.Open(t.Context(), &mcp.StreamableClientTransport{
 				Endpoint: srv.URL, HTTPClient: srv.Client(), DisableStandaloneSSE: true, MaxRetries: -1,
 			})
 			if s != nil {
-				defer s.Close()
+				defer func() { _ = s.Close() }()
 				var tools []connection.Tool
 				tools, err = s.List(t.Context())
 				if err == nil && len(tools) != 4 {
@@ -235,7 +235,7 @@ func TestConnectionOpenLostInitializedReplyHasNoStatus(t *testing.T) {
 		Endpoint: srv.URL, HTTPClient: srv.Client(), DisableStandaloneSSE: true, MaxRetries: -1,
 	})
 	if s != nil {
-		defer s.Close()
+		defer func() { _ = s.Close() }()
 	}
 	var e *connection.Error
 	if !sent.Load() || s != nil || !errors.As(err, &e) || e.Stage != "open" || e.StatusCode != 0 || !errors.Is(err, connection.ErrTransport) {

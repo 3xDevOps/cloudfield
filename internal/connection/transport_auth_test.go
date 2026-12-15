@@ -58,19 +58,19 @@ func TestConnectionCredentialEchoAfterReadRotation(t *testing.T) {
 					return
 				}
 				var req struct{ ID json.RawMessage }
-				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-					t.Error(err)
+				if decodeErr := json.NewDecoder(r.Body).Decode(&req); decodeErr != nil {
+					t.Error(decodeErr)
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
 				switch format {
 				case "json":
-					fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":%q}]}}`, req.ID, before.Access)
+					_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":%q}]}}`, req.ID, before.Access)
 				case "sse":
 					w.Header().Set("Content-Type", "text/event-stream")
-					fmt.Fprintf(w, "data: "+`{"jsonrpc":"2.0","id":%s,"result":{"content":[],"structuredContent":{"value":%q}}}`+"\n\n", req.ID, before.Access)
+					_, _ = fmt.Fprintf(w, "data: "+`{"jsonrpc":"2.0","id":%s,"result":{"content":[],"structuredContent":{"value":%q}}}`+"\n\n", req.ID, before.Access)
 				case "page":
-					fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"read","description":%q,"inputSchema":{"type":"object"}}]}}`, req.ID, before.Access)
+					_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"read","description":%q,"inputSchema":{"type":"object"}}]}}`, req.ID, before.Access)
 				}
 			}))
 			tr, err := f.Transport(ctx, m, false)
@@ -194,27 +194,27 @@ func TestConnectionWrite401PreparesNextOperation(t *testing.T) {
 					w.Header().Set("WWW-Authenticate", "Bearer")
 					w.WriteHeader(tc.status)
 					if tc.kind == "bearer" {
-						fmt.Fprint(w, before.Access)
+						_, _ = fmt.Fprint(w, before.Access)
 					}
 					return
 				}
 				tracker.ServeHTTP(w, r)
 			}))
 			write := func() error {
-				tr, err := service.Transport(ctx, m, true)
-				if err != nil {
-					return err
+				tr, writeErr := service.Transport(ctx, m, true)
+				if writeErr != nil {
+					return writeErr
 				}
-				s, err := Open(ctx, tr)
-				if err != nil {
-					return err
+				s, writeErr := Open(ctx, tr)
+				if writeErr != nil {
+					return writeErr
 				}
 				defer func() { _ = s.Close() }()
-				if _, err = s.List(ctx); err != nil {
-					return err
+				if _, writeErr = s.List(ctx); writeErr != nil {
+					return writeErr
 				}
-				_, err = s.Call(ctx, "create_issue", json.RawMessage(`{"title":"test"}`))
-				return err
+				_, writeErr = s.Call(ctx, "create_issue", json.RawMessage(`{"title":"test"}`))
+				return writeErr
 			}
 			err = write()
 			var auth *AuthError
@@ -272,7 +272,7 @@ func testTemporaryRefresh(t *testing.T, stage string, status int) {
 			if refreshes.Add(1) == 1 {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(status)
-				fmt.Fprint(w, `{"error":"temporarily_unavailable"}`)
+				_, _ = fmt.Fprint(w, `{"error":"temporarily_unavailable"}`)
 				return
 			}
 			f.auth.ServeHTTP(w, r)
@@ -303,16 +303,16 @@ func testTemporaryRefresh(t *testing.T, stage string, status int) {
 		f.tracker.ServeHTTP(w, r)
 	}))
 	list := func() error {
-		tr, err := f.Transport(ctx, m, false)
-		if err != nil {
-			return err
+		tr, listErr := f.Transport(ctx, m, false)
+		if listErr != nil {
+			return listErr
 		}
-		s, err := Open(ctx, tr)
-		if err != nil {
-			return err
+		s, listErr := Open(ctx, tr)
+		if listErr != nil {
+			return listErr
 		}
-		_, err = s.List(ctx)
-		return errors.Join(err, s.Close())
+		_, listErr = s.List(ctx)
+		return errors.Join(listErr, s.Close())
 	}
 	err = list()
 	var e *Error
@@ -379,20 +379,20 @@ func TestConnectionExchangeRejectsBasicWireCredentialEcho(t *testing.T) {
 						w.WriteHeader(http.StatusUnauthorized)
 					}
 				case testOrigin + "/.well-known/oauth-protected-resource/mcp":
-					fmt.Fprintf(w, `{"resource":%q,"authorization_servers":[%q]}`, c.Endpoint, issuer)
+					_, _ = fmt.Fprintf(w, `{"resource":%q,"authorization_servers":[%q]}`, c.Endpoint, issuer)
 				case issuer + "/.well-known/oauth-authorization-server":
-					fmt.Fprintf(w, `{"issuer":%q,"authorization_endpoint":%q,"token_endpoint":%q,"response_types_supported":["code"],"code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["client_secret_basic"]}`, issuer, issuer+"/authorize", issuer+"/token")
+					_, _ = fmt.Fprintf(w, `{"issuer":%q,"authorization_endpoint":%q,"token_endpoint":%q,"response_types_supported":["code"],"code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["client_secret_basic"]}`, issuer, issuer+"/authorize", issuer+"/token")
 				case issuer + "/token":
 					value, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Basic ")
 					if !ok || value == "" {
 						t.Error("expected Basic client authentication")
 					}
 					if operation == "refresh" && r.PostFormValue("grant_type") == "authorization_code" {
-						fmt.Fprint(w, `{"token_type":"Bearer","access_token":"sample-access","refresh_token":"sample-refresh","expires_in":1}`)
+						_, _ = fmt.Fprint(w, `{"token_type":"Bearer","access_token":"sample-access","refresh_token":"sample-refresh","expires_in":1}`)
 						return
 					}
 					echoes.Add(1)
-					fmt.Fprintf(w, `{"token_type":"Bearer","access_token":%q}`, value)
+					_, _ = fmt.Fprintf(w, `{"token_type":"Bearer","access_token":%q}`, value)
 				default:
 					w.WriteHeader(http.StatusNotFound)
 				}

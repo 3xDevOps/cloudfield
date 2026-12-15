@@ -62,7 +62,7 @@ func TestConnectionPinUsesExactWireKeys(t *testing.T) {
 			fields = `"inputSchema":{"type":"object","properties":{"title":{"type":"string"}}},"InputSchema":{"type":"object"}`
 		}
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"comment",%s}]}}`, msg.ID, fields)
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"comment",%s}]}}`, msg.ID, fields)
 		return true
 	})
 	before := list(t, open(t, srv, "blue"))
@@ -81,7 +81,7 @@ func TestConnectionCallRequiresExactContentKey(t *testing.T) {
 			return false
 		}
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"Content":[]}}`, msg.ID)
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"Content":[]}}`, msg.ID)
 		return true
 	})
 	s := open(t, srv, "blue")
@@ -107,7 +107,7 @@ func TestConnectionURLElicitationStopsEveryStage(t *testing.T) {
 				}
 				attempts.Add(1)
 				w.Header().Set("Content-Type", "application/json")
-				fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":%d,"message":"outside"}}`, msg.ID, mcp.CodeURLElicitationRequired)
+				_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":%d,"message":"outside"}}`, msg.ID, mcp.CodeURLElicitationRequired)
 				return true
 			})
 			s, err := connection.Open(t.Context(), &mcp.StreamableClientTransport{
@@ -132,7 +132,7 @@ func TestConnectionURLElicitationStopsEveryStage(t *testing.T) {
 
 func sendSSEPing(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "text/event-stream")
-	fmt.Fprint(w, "event: message\ndata: "+`{"jsonrpc":"2.0","id":"check","method":"ping"}`+"\n\n")
+	_, _ = fmt.Fprint(w, "event: message\ndata: "+`{"jsonrpc":"2.0","id":"check","method":"ping"}`+"\n\n")
 	w.(http.Flusher).Flush()
 }
 
@@ -148,7 +148,7 @@ func TestConnectionSSEPingDuringCall(t *testing.T) {
 			sendSSEPing(w)
 			select {
 			case <-pong:
-				fmt.Fprintf(w, "event: message\ndata: "+`{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"posted"}]}}`+"\n\n", msg.ID)
+				_, _ = fmt.Fprintf(w, "event: message\ndata: "+`{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"posted"}]}}`+"\n\n", msg.ID)
 			case <-ctx.Done():
 			}
 		case "":
@@ -182,8 +182,8 @@ func TestConnectionSSEElicitationRequiresInput(t *testing.T) {
 			return false
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprint(w, "event: message\ndata: "+`{"jsonrpc":"2.0","id":"prompt","method":"elicitation/create","params":{"message":"outside","requestedSchema":{"type":"object"}}}`+"\n\n")
-		fmt.Fprintf(w, "event: message\ndata: "+`{"jsonrpc":"2.0","id":%s,"result":{"content":[]}}`+"\n\n", msg.ID)
+		_, _ = fmt.Fprint(w, "event: message\ndata: "+`{"jsonrpc":"2.0","id":"prompt","method":"elicitation/create","params":{"message":"outside","requestedSchema":{"type":"object"}}}`+"\n\n")
+		_, _ = fmt.Fprintf(w, "event: message\ndata: "+`{"jsonrpc":"2.0","id":%s,"result":{"content":[]}}`+"\n\n", msg.ID)
 		return true
 	})
 	s := open(t, srv, "blue")
@@ -259,7 +259,7 @@ func TestConnectionInitializePingPreservesStatus(t *testing.T) {
 			sendSSEPing(w)
 			select {
 			case <-recorded:
-				fmt.Fprintf(w, "event: message\ndata: "+`{"jsonrpc":"2.0","id":%s,"error":{"code":%d,"message":"outside"}}`+"\n\n", msg.ID, mcp.CodeURLElicitationRequired)
+				_, _ = fmt.Fprintf(w, "event: message\ndata: "+`{"jsonrpc":"2.0","id":%s,"error":{"code":%d,"message":"outside"}}`+"\n\n", msg.ID, mcp.CodeURLElicitationRequired)
 			case <-ctx.Done():
 				t.Error("expected a recorded ping response")
 			}

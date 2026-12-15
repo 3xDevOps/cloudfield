@@ -87,9 +87,9 @@ func TestConnectionPersonalStatusAndRelease(t *testing.T) {
 	who := &fakeWhoIs{id: WhoIsIdentity{Login: "member@example.com", NodeID: "node"}}
 	var enabled atomic.Bool
 	dir := t.TempDir()
-	homes, err := memberhome.New(filepath.Join(dir, "homes"), filepath.Join(dir, "caches"), nil)
-	if err != nil {
-		t.Fatal(err)
+	homes, homesErr := memberhome.New(filepath.Join(dir, "homes"), filepath.Join(dir, "caches"), nil)
+	if homesErr != nil {
+		t.Fatal(homesErr)
 	}
 	e := newScopedTestEnv(t, func(cfg *Config) {
 		cfg.WhoIs = who

@@ -110,7 +110,7 @@ func (s *Server) connectionPerson(ctx context.Context, member domain.MemberID, t
 			s.connectionTabs = map[string]connectionTab{}
 		}
 		var key [32]byte
-		rand.Read(key[:])
+		_, _ = rand.Read(key[:])
 		tab = base64.RawURLEncoding.EncodeToString(key[:])
 		s.connectionTabs[tab] = connectionTab{person: p, expires: now.Add(time.Hour)}
 	}

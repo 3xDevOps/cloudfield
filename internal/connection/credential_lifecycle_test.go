@@ -26,7 +26,7 @@ func activeConnection(t *testing.T) (*SignIns, *store.DB, domain.Connection, dom
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	admin := &domain.Member{DisplayName: "Test", Role: domain.RoleSuperAdmin}
-	if err := db.CreateMember(ctx, admin); err != nil {
+	if err = db.CreateMember(ctx, admin); err != nil {
 		t.Fatal(err)
 	}
 	c, err := db.CreateConnection(ctx, admin.ID, domain.ConnectionConfig{
@@ -94,7 +94,7 @@ func TestConnectionActivationRechecksAccessAfterWait(t *testing.T) {
 		checks := 0
 		_, err := s.Token(ctx, p, "one", 1, "", "sample", func(context.Context) error {
 			if revoked.Load() {
-				return changed
+				return errChanged
 			}
 			checks++
 			if checks == 2 {
@@ -114,7 +114,7 @@ func TestConnectionActivationRechecksAccessAfterWait(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("post-probe check timed out")
 	}
-	if err := <-done; !errors.Is(err, changed) {
+	if err := <-done; !errors.Is(err, errChanged) {
 		t.Fatal("activation", err)
 	}
 	if m, err := db.GetConnectionMember(ctx, p.Member, "one", 1); err != nil || m.Epoch != "" {

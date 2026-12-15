@@ -574,11 +574,11 @@ func validConnectionDescriptor(descriptor []byte, pin string) bool {
 
 func (d *DB) RequestConnectionReview(ctx context.Context, actor domain.MemberID, m domain.ConnectionMember, target domain.ConnectionTarget, descriptor []byte, reviewers []domain.MemberID) (domain.ConnectionReviewRequest, error) {
 	var r domain.ConnectionReviewRequest
-	candidates, err := json.Marshal(reviewers)
-	if err != nil {
-		return r, err
+	candidates, marshalErr := json.Marshal(reviewers)
+	if marshalErr != nil {
+		return r, marshalErr
 	}
-	err = d.inTx(ctx, func(tx *sql.Tx) error {
+	err := d.inTx(ctx, func(tx *sql.Tx) error {
 		if err := matchConnectionTarget(ctx, tx, actor, m, target); err != nil {
 			return err
 		}

@@ -410,7 +410,7 @@ func TestConnectionCatalogSurvivesInterruptedOAuthSave(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.srv.cfg.ConnectionSignIn.Close(); err != nil {
+	if err = e.srv.cfg.ConnectionSignIn.Close(); err != nil {
 		t.Fatal(err)
 	}
 	s, err := connection.OpenSignIns(ctx, t.TempDir(), e.db, nil)

@@ -270,7 +270,7 @@ func (s *Stdio) Run(ctx context.Context, member domain.MemberID, imageID string,
 	if s.sweeping != nil || s.startupPending || s.active[member] != nil || s.retained[member] || len(s.active)+len(s.retained) >= 4 {
 		if s.sweeping == nil && len(s.active) == 0 && s.sweep != nil {
 			retry := s.reserveSweepLocked(context.WithoutCancel(ctx), true)
-			go retry()
+			go func() { _ = retry() }()
 		}
 		s.mu.Unlock()
 		return stdioError("stdio_capacity", nil), nil
