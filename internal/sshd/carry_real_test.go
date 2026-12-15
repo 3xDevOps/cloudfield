@@ -172,8 +172,9 @@ func (m *meet) arrive() {
 	}
 }
 
-// meetingCarry is the real service with every merge lookup and raise
-// meeting the other caller's.
+// meetingCarry is the real service with each caller's merge lookup, the
+// start of its raise and the end of its raise meeting the other caller's.
+// A meet that already closed lets a later arrival through at once.
 type meetingCarry struct {
 	*carry.Service
 	looked, raised *meet
@@ -188,6 +189,9 @@ func (m meetingCarry) Waiting(ctx context.Context, run domain.RunID) ([]carry.Re
 }
 
 func (m meetingCarry) RequestMerge(ctx context.Context, run domain.Run, ws domain.WorkspaceID, r carry.Request) (string, error) {
+	if m.looked != nil {
+		m.looked.arrive()
+	}
 	id, err := m.Service.RequestMerge(ctx, run, ws, r)
 	m.raised.arrive()
 	return id, err
@@ -219,6 +223,7 @@ func TestConcurrentCarryMergeAsksLeaveOneWaiting(t *testing.T) {
 		{"a session ask and a tap", func(t *testing.T, e realCarryEnv, m meetingCarry) []func() error {
 			id := e.ask(t)
 			e.github.snap.BaseRef = "dev"
+			m.looked = newMeet()
 			e.srv.cfg.Services.Carry = m
 			return []func() error{ask(e), func() error {
 				_, err := e.svc.Decide(e.person(t), e.run.ID, id, true, carry.Caller{Member: e.member.ID, Device: "dev-laptop", Person: true})
