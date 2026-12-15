@@ -115,6 +115,57 @@ func TestMemoryDeltaNamesStoredChanges(t *testing.T) {
 	}
 }
 
+// A rule saved, turned Off and forgotten after the conversation opened is
+// named in the next delta block: the added rule with its words, the rule
+// off by its path, and the forgotten one with no words.
+func TestMemoryDeltaNamesRuleChanges(t *testing.T) {
+	f := newStoreMemFixture(t)
+	ctx := t.Context()
+	files := f.files(t)
+	conv, err := files.open(ctx, f.a.m.id, false, "open")
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	add := func(words string) *store.MemberRule {
+		t.Helper()
+		r, aerr := f.db.AddMemberRule(ctx, store.RuleWrite{Member: f.a.m.id, Words: words, Source: "settings", SaidAt: time.Now(),
+			Actor: store.RuleActor{Via: "dashboard"}})
+		if aerr != nil {
+			t.Fatal(aerr)
+		}
+		return r
+	}
+	kept := add("keep every summary under five lines")
+	delta, _, err := files.delta(ctx, conv, f.a.m.id, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(delta, "- rule added: ") || !strings.Contains(delta, kept.Words) {
+		t.Fatalf("delta after a rule was saved:\n%s", delta)
+	}
+	if _, err = f.db.SetMemberRuleState(ctx, f.a.m.id, kept.ID, kept.ChangedAt, "off", store.RuleActor{Via: "dashboard"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	gone := add("ask me about database migrations first")
+	e, err := f.db.GetMemoryEntry(ctx, f.a.m.id, gone.EntryID, memstore.AudiencePage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.db.ForgetMemoryEntry(ctx, f.a.m.id, e.ID, e.Version, memstore.PurgeForget, "dev-a",
+		func([]memstore.PurgedEntry) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	delta, _, err = files.delta(ctx, conv, f.a.m.id, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(delta, "- rule off: rules/") || !strings.Contains(delta, "- forgotten: one entry; its words are gone") ||
+		strings.Contains(delta, gone.Words) || strings.Contains(delta, "- rule added: ") {
+		t.Fatalf("delta after Off and Forget:\n%s", delta)
+	}
+}
+
 func TestMemoryUndoNeverPurges(t *testing.T) {
 	f := newStoreMemFixture(t)
 	ctx := t.Context()
