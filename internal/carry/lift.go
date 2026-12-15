@@ -32,7 +32,7 @@ func (s *Service) Lift(ctx context.Context, run domain.RunID, by Caller) error {
 		return fmt.Errorf("%s: %w", MethodLift, err)
 	}
 	if mode != ModeConfined {
-		return refused(ErrNotConfined, "%s: session %s is not a confined carried session", MethodLift, run)
+		return refused(ErrNotConfined, "lift: session %s is not a carried session", run)
 	}
 	if lifted {
 		return refused(ErrAlreadyLifted, "%s: session %s may already merge", MethodLift, run)
