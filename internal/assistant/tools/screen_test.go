@@ -43,6 +43,20 @@ var cannedReplies = map[string]string{
 		`","changed_files":[{"path":"` + screenToken + `","status":"` + screenToken + `"}],"sources":[{"name":"` + screenToken + `","reason":"` + screenToken +
 		`"}],"captures":[{"id":"` + screenToken + `","source":"` + screenToken + `","captured_at":"` + screenToken + `","content_type":"` + screenToken +
 		`"}],"verification_notes":"` + screenToken + `","unresolved_facts":["` + screenToken + `"],"next_action":"` + screenToken + `"}}`,
+
+	protocol.MethodPresenceRoster: `{"members":[{"member_id":"m-` + screenToken + `","state":"watching ` + screenToken + `","watching":["run-` + screenToken + `"],"last_seen":"` + screenToken + `"}]}`,
+	protocol.MethodQuestionHistory: `{"items":[{"run_id":"run-` + screenToken + `","workspace_id":"` + screenToken + `","title":"Fix ` + screenToken + `","harness":"` + screenToken + `",` +
+		`"asked_at":"` + screenToken + `","closed_at":"` + screenToken + `","question":{"id":"` + screenToken + `","text":"Which database? ` + screenToken + `",` +
+		`"options":[{"id":"` + screenToken + `","label":"` + screenToken + `"}],"reason":"` + screenToken + `","state":"` + screenToken + `"},` +
+		`"answer_option":"` + screenToken + `","answer_text":"Which database? ` + screenToken + `","answered_by":"` + screenToken + `","answered_through":"` + screenToken + `"}],"next":"` + screenToken + `"}`,
+	protocol.MethodRunSideList: `{"side_questions":[{"id":"` + screenToken + `","run_id":"` + screenToken + `","asker_member_id":"` + screenToken + `","question":"Why this fix? ` + screenToken + `",` +
+		`"answer":"Why this fix? ` + screenToken + `","state":"` + screenToken + `","error":"` + screenToken + `","created_at":"` + screenToken + `","answered_at":"` + screenToken + `"}]}`,
+	protocol.MethodRunRoomStatus: `{"workspace_id":"` + screenToken + `","run_id":"` + screenToken + `","protected":true,"controller":{"member_id":"` + screenToken + `","connected":true,` +
+		`"acquired_at":"` + screenToken + `","expires_at":"` + screenToken + `"},"watchers":["` + screenToken + `"],"queued_steers":1}`,
+	protocol.MethodLaunchWaitingList: `{"waiting":[{"id":"` + screenToken + `","workspace_id":"` + screenToken + `","harness":"` + screenToken + `","task":"deploy with ` + screenToken + `",` +
+		`"state":"` + screenToken + `","refusal":"` + screenToken + `","attempts":1,"passed":0,"created_at":"` + screenToken + `","expires_at":"` + screenToken + `","ended_at":"` + screenToken + `"}]}`,
+	protocol.MethodScheduleList: `{"schedules":[{"id":"` + screenToken + `","workspace_id":"` + screenToken + `","template":"` + screenToken + `","cron":"` + screenToken + `",` +
+		`"member_id":"` + screenToken + `","created_at":"` + screenToken + `","last_fire_at":"` + screenToken + `","next_fire_at":"` + screenToken + `"}]}`,
 }
 
 // cannedParams are the params a method of cannedReplies is called with

@@ -514,6 +514,17 @@ and diffs are not offered.
 packet's changed files, sources, capture details, expiry, objective,
 verification notes and open facts; not its patch or transcript.
 
+Session rows, from the assistant and from connectors, carry `owner_id`,
+`controller_id` and `launched_by_id`; with the option on, the assistant's rows
+also name those members. The tool `aether_team_state` reads who is online and
+which sessions they watch (`roster`), the closed questions of your sessions and
+how each was answered (`questions`), a session's side questions (`side`), who
+controls a session and who watches it (`room`), your own launches waiting for
+room (`waiting`), and a workspace's schedules (`schedules`), at most 30 rows an
+answer. It reads no one else's waiting launch: the tool socket refuses
+`launch.waiting.list` with any params, as
+`launch.waiting.list: invalid params: this method takes no params`.
+
 ## Approve an action
 
 An action that asks waits for you. The panel shows a card, **Approve this
