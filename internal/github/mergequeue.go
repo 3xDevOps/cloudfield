@@ -204,7 +204,7 @@ func (s *Service) MemberMergeQueue(ctx context.Context, member domain.MemberID, 
 	if err := check(ctx); err != nil {
 		return Account{}, PullQueue{}, err
 	}
-	token, account, err := s.Credentials(ctx, member)
+	token, account, err := s.existingCredentials(ctx, member)
 	if err != nil {
 		return Account{}, PullQueue{}, err
 	}

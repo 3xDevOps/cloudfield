@@ -71,7 +71,7 @@ func (s *Service) MemberCheckLog(ctx context.Context, member domain.MemberID, fu
 	if err := check(ctx); err != nil {
 		return Account{}, CheckLog{}, err
 	}
-	token, account, credErr := s.Credentials(ctx, member)
+	token, account, credErr := s.existingCredentials(ctx, member)
 	if credErr != nil {
 		return Account{}, CheckLog{}, credErr
 	}

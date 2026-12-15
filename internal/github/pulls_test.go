@@ -146,6 +146,15 @@ func TestPRReadMakesNoHome(t *testing.T) {
 	if _, err := os.Stat(home); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("home after the read: %v, want none", err)
 	}
+	if _, _, err := s.MemberCheckLog(t.Context(), "member-2", "acme/app", 7, 11, 1024, pass); !errors.Is(err, ErrNoLogin) {
+		t.Fatalf("check log without a home = %v, want no login", err)
+	}
+	if _, _, err := s.MemberMergeQueue(t.Context(), "member-2", "acme/app", 7, pass); !errors.Is(err, ErrNoLogin) {
+		t.Fatalf("merge queue without a home = %v, want no login", err)
+	}
+	if _, err := os.Stat(home); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("home after the check log and merge queue reads: %v, want none", err)
+	}
 }
 
 // TestEnterpriseOnlySignInIsNoLogin: a sign-in with no github.com account
