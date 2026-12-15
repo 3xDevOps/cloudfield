@@ -529,14 +529,14 @@ func TestCarryMergeTapBindsShownTarget(t *testing.T) {
 		{"base", func() { c.github.snap.BaseRef = "dev" }, func(r carry.Request) bool { return r.Base == "dev" && r.Head == carryHead }},
 		{"head", func() { c.github.snap.HeadSHA = moved }, func(r carry.Request) bool { return r.Head == moved && r.Base == "main" }},
 		{"login", func() { c.github.account.Login = "someone" }, func(r carry.Request) bool { return r.Login == "someone" }},
-		{"at the write", func() { c.forge.err = fmt.Errorf("%w: head moved", forgewrite.ErrShownChanged) }, func(r carry.Request) bool { return r == shown }},
+		{"at the write", func() { c.forge.err = fmt.Errorf("%w: head moved", forgewrite.ErrShownChanged) }, func(r carry.Request) bool { return r.Head == carryHead && r.Base == "main" && r.Login == "octocat" && r.ID == "" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c.github.snap.BaseRef, c.github.snap.HeadSHA, c.github.account.Login, c.forge.err = "main", carryHead, "octocat", nil
-			before := len(c.carry.requests)
+			before, next := len(c.carry.requests), len(c.carry.waiting)+1
 			tc.change()
 			_, err := c.srv.MergeCarriedPR(t.Context(), shown)
-			if !errors.Is(err, forgewrite.ErrShownChanged) || !strings.Contains(err.Error(), fmt.Sprintf("request carry-merge-%d asks again", len(c.carry.waiting))) {
+			if !errors.Is(err, forgewrite.ErrShownChanged) || !strings.Contains(err.Error(), fmt.Sprintf("request carry-merge-%d asks again", next)) {
 				t.Fatalf("changed merge: %v", err)
 			}
 			if len(c.carry.requests) != before+1 || !tc.want(c.carry.shown) {

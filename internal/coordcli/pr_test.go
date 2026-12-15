@@ -80,7 +80,7 @@ func TestPRCommandsParse(t *testing.T) {
 
 	s := newCLISocket(t, func(protocol.Request) protocol.Response { return protocol.Response{} })
 	code, out := runCLI(t, s.path, []string{"pr", "create", "--help"}, "")
-	if code != ExitOK || !strings.Contains(out, "pr create --title <title> (--body <text> | --body-file <file>) [--base <branch>] [--draft] [--repo <workspace>]") {
+	if code != ExitOK || !strings.Contains(out, "pr create --title <title> (--body <text> | --body-file <file>) [--head <commit>] [--base <branch>] [--draft] [--repo <workspace>]") {
 		t.Fatalf("help exit %d: %s", code, out)
 	}
 }
