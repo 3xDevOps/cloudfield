@@ -266,6 +266,8 @@ type envOptions struct {
 	launch bool
 	// files are committed on the forge's main before the session starts.
 	files map[string]string
+	// state is the server's data directory; a new temporary one when empty.
+	state string
 }
 
 func newEnv(t testing.TB, opts envOptions) *env {
@@ -303,12 +305,10 @@ func newEnv(t testing.TB, opts envOptions) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A unix socket path is short; t.TempDir under a long test name is not.
-	state, err := os.MkdirTemp("", "cfe-")
-	if err != nil {
-		t.Fatal(err)
+	state := opts.state
+	if state == "" {
+		state = t.TempDir()
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(state) })
 	e.h, err = New(Config{
 		Carry: e.carry, Store: e.store, Repos: e.repos, Credentials: e.creds, Bus: e.bus,
 		StateDir: state, HookCommand: self,
@@ -319,9 +319,7 @@ func newEnv(t testing.TB, opts envOptions) *env {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	if err = e.h.Listen(ctx); err != nil {
-		t.Fatal(err)
-	}
+	e.h.Start(ctx)
 	e.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		run, err := e.store.GetRun(r.Context(), testRun)
 		if err != nil {

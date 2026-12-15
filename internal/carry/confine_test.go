@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
@@ -319,6 +320,59 @@ func TestUnmarkedRestartAfterConfinedIsUnconfined(t *testing.T) {
 	}
 	if row, err := f.db.NewestCarrySandbox(ctx, never.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("a run never marked has a row %+v (err %v)", row, err)
+	}
+}
+
+// newestReads counts the newest-sandbox reads a Confiner makes.
+type newestReads struct {
+	store.CarryStore
+	mu sync.Mutex
+	n  int
+}
+
+func (s *newestReads) NewestCarrySandbox(ctx context.Context, run domain.RunID) (store.CarrySandbox, error) {
+	s.mu.Lock()
+	s.n++
+	s.mu.Unlock()
+	return s.CarryStore.NewestCarrySandbox(ctx, run)
+}
+
+func (s *newestReads) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.n
+}
+
+// TestNeverMarkedRunReadsNoSandbox holds that the proxy's and the
+// endpoint's question about a run never marked, and the record of its
+// sandbox start, read no sandbox row.
+func TestNeverMarkedRunReadsNoSandbox(t *testing.T) {
+	ctx := context.Background()
+	f, run := confineFixture(t)
+	reads := &newestReads{CarryStore: f.db}
+	conf := carry.NewConfiner(carry.NewService(reads, f.marks, nil), f.db, lfsOf{}, defaultsOf{appOrigin: "main"}, f.ci)
+	never := f.run(t, f.owner.ID)
+	for range 3 {
+		if c, ok, err := conf.Sandbox(ctx, never.ID); err != nil || ok {
+			t.Fatalf("sandbox of a run never marked: %+v %v %v", c, ok, err)
+		}
+	}
+	if err := conf.Record(ctx, never.ID, carry.Confinement{Sandbox: "sbx-0"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := reads.count(); n != 0 {
+		t.Fatalf("a run never marked made %d sandbox reads, want none", n)
+	}
+	c, err := conf.Confine(ctx, run, f.ws, carry.Facts{HasProxy: true})
+	if err != nil || !c.Confined {
+		t.Fatalf("marked start: %+v %v", c, err)
+	}
+	c.Sandbox = "sbx-1"
+	if err = conf.Record(ctx, run.ID, c); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, err := conf.Sandbox(ctx, run.ID); err != nil || !ok || got.Sandbox != "sbx-1" {
+		t.Fatalf("sandbox of the confined run: %+v %v %v", got, ok, err)
 	}
 }
 

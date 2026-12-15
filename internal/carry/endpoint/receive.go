@@ -50,7 +50,12 @@ func (h *Handler) serveReceive(w http.ResponseWriter, r *http.Request, run *doma
 	}
 	h.addPush(nonce, &push{run: string(run.ID), ws: string(ws.ID), repo: repo})
 	defer h.dropPush(nonce)
-	h.rpc(w, r, repo, "receive-pack", []string{envSocket + "=" + h.socket, envNonce + "=" + nonce})
+	socket, err := h.ready()
+	if err != nil {
+		http.Error(w, "cloudfield: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	h.rpc(w, r, repo, "receive-pack", []string{envSocket + "=" + socket, envNonce + "=" + nonce})
 }
 
 func newNonce() (string, error) {

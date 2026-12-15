@@ -99,21 +99,50 @@ func callServer(socket string, req hookRequest) (hookResult, error) {
 	return res, nil
 }
 
-// Listen serves the hooks of the session repositories' pushes until ctx
-// ends. The socket is in a directory only the server can enter.
-func (h *Handler) Listen(ctx context.Context) error {
-	_ = os.Remove(h.socket)
-	ln, err := net.Listen("unix", h.socket)
-	if err != nil {
-		return fmt.Errorf("endpoint: listen on %s: %w", h.socket, err)
+// Start lets the endpoint serve until ctx ends. It creates nothing: the
+// directories and the hook socket are made when a carried session first
+// reaches the endpoint.
+func (h *Handler) Start(ctx context.Context) {
+	h.startMu.Lock()
+	defer h.startMu.Unlock()
+	h.base = ctx
+}
+
+// ready prepares the endpoint once and returns the hook socket. The socket
+// is in a new directory under the system's temporary directory that only
+// the server can enter, so its path stays within a unix socket's limit.
+func (h *Handler) ready() (string, error) {
+	h.startMu.Lock()
+	defer h.startMu.Unlock()
+	if h.socket != "" {
+		return h.socket, nil
 	}
-	if err = os.Chmod(h.socket, 0o600); err != nil {
-		_ = ln.Close()
-		return fmt.Errorf("endpoint: %w", err)
+	ctx := h.base
+	if ctx == nil {
+		return "", errors.New("endpoint: not started")
+	}
+	for _, dir := range []string{h.dir, h.home, h.repos} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return "", fmt.Errorf("endpoint: create %s: %w", dir, err)
+		}
+		if err := os.Chmod(dir, 0o700); err != nil {
+			return "", fmt.Errorf("endpoint: %w", err)
+		}
+	}
+	sockDir, err := os.MkdirTemp("", "cf-carry-")
+	if err != nil {
+		return "", fmt.Errorf("endpoint: create the hook socket's directory: %w", err)
+	}
+	socket := filepath.Join(sockDir, "hook.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		_ = os.RemoveAll(sockDir)
+		return "", fmt.Errorf("endpoint: listen on %s: %w", socket, err)
 	}
 	go func() {
 		<-ctx.Done()
 		_ = ln.Close()
+		_ = os.RemoveAll(sockDir)
 	}()
 	go func() {
 		ticker := time.NewTicker(sweepInterval)
@@ -141,7 +170,8 @@ func (h *Handler) Listen(ctx context.Context) error {
 			go h.serveHook(ctx, conn)
 		}
 	}()
-	return nil
+	h.socket = socket
+	return socket, nil
 }
 
 func (h *Handler) serveHook(ctx context.Context, conn net.Conn) {

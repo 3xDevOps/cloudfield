@@ -626,3 +626,30 @@ func TestCarryOriginChangeInvalidatesForwardAndTap(t *testing.T) {
 		t.Fatalf("recorded forward %+v, %v; want %s at %s", fwd, err, moved, head)
 	}
 }
+
+// TestCarryOffLongDataDir holds that the endpoint creates nothing and
+// listens on nothing until a carried session first reaches it, and that a
+// data directory too long for a unix socket path still serves pushes.
+func TestCarryOffLongDataDir(t *testing.T) {
+	t.Parallel()
+	state := filepath.Join(t.TempDir(), strings.Repeat("long-data-directory-", 8))
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	idle, err := New(Config{StateDir: state})
+	if err != nil {
+		t.Fatal(err)
+	}
+	idle.Start(t.Context())
+	if entries, err := os.ReadDir(state); err != nil || len(entries) != 0 {
+		t.Fatalf("the data directory holds %v (err %v) before any carried session reached the endpoint", entries, err)
+	}
+	e := newEnv(t, envOptions{state: state})
+	head := e.commit(t, "a.txt", "a")
+	if out, err := e.push("origin", "HEAD:"+testBranch); err != nil {
+		t.Fatalf("push with a long data directory: %v\n%s", err, out)
+	}
+	if got := e.f.Ref(e.fullName, "refs/heads/"+testBranch); got != head {
+		t.Fatalf("the forge's branch is %q, want %s", got, head)
+	}
+}

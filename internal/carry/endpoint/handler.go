@@ -78,8 +78,8 @@ type Config struct {
 	Repos       Repos
 	Credentials Credentials
 	Bus         Publisher
-	// StateDir holds the hook socket and the session repositories, in a
-	// directory only the server enters and no sandbox mounts.
+	// StateDir holds the session repositories, in a directory only the
+	// server enters and no sandbox mounts.
 	StateDir string
 	// HookCommand is the server binary the pre-receive hook runs.
 	HookCommand string
@@ -89,13 +89,19 @@ type Config struct {
 
 type Handler struct {
 	cfg      Config
+	dir      string
 	home     string
 	repos    string
-	socket   string
 	lockWait time.Duration
 	client   *http.Client
 	// exec runs a git child that talks to the forge.
 	exec func(*exec.Cmd) error
+
+	// startMu guards base and socket: the endpoint prepares its
+	// directories and hook socket when a carried session first reaches it.
+	startMu sync.Mutex
+	base    context.Context
+	socket  string
 
 	mu     sync.Mutex
 	slots  map[string]chan struct{}
@@ -108,26 +114,12 @@ func New(cfg Config) (*Handler, error) {
 	cfg.Forge.GitURL = strings.TrimSuffix(cmp.Or(cfg.Forge.GitURL, "https://github.com"), "/")
 	cfg.Forge.APIURL = strings.TrimSuffix(cmp.Or(cfg.Forge.APIURL, "https://api.github.com"), "/")
 	dir := filepath.Join(cfg.StateDir, "carry")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("endpoint: create %s: %w", dir, err)
-	}
-	if err := os.Chmod(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("endpoint: %w", err)
-	}
-	home := filepath.Join(dir, "home")
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		return nil, fmt.Errorf("endpoint: create %s: %w", home, err)
-	}
-	repos := filepath.Join(dir, "repos")
-	if err := os.MkdirAll(repos, 0o700); err != nil {
-		return nil, fmt.Errorf("endpoint: create %s: %w", repos, err)
-	}
 	client, err := forgeClient(cfg.Forge)
 	if err != nil {
 		return nil, err
 	}
 	return &Handler{
-		cfg: cfg, home: home, repos: repos, socket: filepath.Join(dir, "hook.sock"), lockWait: lockWait, client: client, exec: (*exec.Cmd).Run,
+		cfg: cfg, dir: dir, home: filepath.Join(dir, "home"), repos: filepath.Join(dir, "repos"), lockWait: lockWait, client: client, exec: (*exec.Cmd).Run,
 		slots: map[string]chan struct{}{}, pushes: map[string]*push{}, noted: map[string]bool{},
 	}, nil
 }
@@ -147,6 +139,10 @@ func (h *Handler) ServeGit(w http.ResponseWriter, r *http.Request, run *domain.R
 	}
 	if !confined {
 		http.Error(w, msgNotCarried, http.StatusForbidden)
+		return
+	}
+	if _, err = h.ready(); err != nil {
+		http.Error(w, "cloudfield: "+err.Error(), http.StatusBadGateway)
 		return
 	}
 	target, rest, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), ".git/")

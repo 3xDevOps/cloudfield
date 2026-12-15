@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -74,6 +75,11 @@ type Confiner struct {
 	repos Repos
 	forge Forge
 	ci    CIChecker
+
+	// marked holds every run with a marked sandbox row, read from the store
+	// once and kept by Record, so a run never marked costs no store read.
+	mu     sync.Mutex
+	marked map[domain.RunID]bool
 }
 
 func NewConfiner(svc *Service, wss Workspaces, repos Repos, forge Forge, ci CIChecker) *Confiner {
@@ -199,6 +205,9 @@ func (c *Confiner) Confinable(ctx context.Context, run *domain.Run, wss []*domai
 // unconfined.
 func (c *Confiner) Record(ctx context.Context, run domain.RunID, d Confinement) error {
 	if !d.marked() {
+		if ever, err := c.everMarked(ctx, run); err != nil || !ever {
+			return err
+		}
 		row, err := c.svc.store.NewestCarrySandbox(ctx, run)
 		if errors.Is(err, store.ErrNotFound) {
 			return nil
@@ -213,16 +222,46 @@ func (c *Confiner) Record(ctx context.Context, run domain.RunID, d Confinement) 
 	if d.Sandbox == "" {
 		return fmt.Errorf("record the confinement of %s: no sandbox", run)
 	}
-	return c.svc.store.RecordCarrySandbox(ctx, store.CarrySandbox{
+	if err := c.svc.store.RecordCarrySandbox(ctx, store.CarrySandbox{
 		RunID: run, Sandbox: string(d.Sandbox), Confined: d.Confined,
 		Reason: string(d.Reason), StartedAt: c.svc.now(),
-	})
+	}); err != nil {
+		return err
+	}
+	if d.marked() {
+		c.mu.Lock()
+		if c.marked != nil {
+			c.marked[run] = true
+		}
+		c.mu.Unlock()
+	}
+	return nil
+}
+
+// everMarked reports whether run has a marked sandbox row.
+func (c *Confiner) everMarked(ctx context.Context, run domain.RunID) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.marked == nil {
+		runs, err := c.svc.store.MarkedCarryRuns(ctx)
+		if err != nil {
+			return false, fmt.Errorf("read the carried sessions: %w", err)
+		}
+		c.marked = make(map[domain.RunID]bool, len(runs))
+		for _, r := range runs {
+			c.marked[r] = true
+		}
+	}
+	return c.marked[run], nil
 }
 
 // Sandbox returns the confinement of run's newest sandbox; ok is false for
 // an unconfined one. The forge set is read from the workspaces as they are
 // now.
 func (c *Confiner) Sandbox(ctx context.Context, id domain.RunID) (Confinement, bool, error) {
+	if ever, err := c.everMarked(ctx, id); err != nil || !ever {
+		return Confinement{}, false, err
+	}
 	row, err := c.svc.store.NewestCarrySandbox(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return Confinement{}, false, nil
