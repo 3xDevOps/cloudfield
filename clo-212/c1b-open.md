@@ -19,7 +19,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Setup rules, store side | landed, in `3aa89ce9b` | 1 low, fixed with the setup follow-ups | 2 done | 0 |
 | Widening writer, store side | landed, `3aa89ce9b` | 0 | 2 done | 0 |
 | Setup: production wiring and rules half | `fb92ab20c` | 0 | not reviewed; waits on the rule writer | 2-3 after it |
-| Home view | `1d3ab4d7f`, fixes not pushed | 9 fixed locally, in their landing run | round 2 of the reset fixes next, then the security pass | 5-7 |
+| Home view | `b1c2d23c4` | 0 known | round 2 of the reset fixes running, then the security pass | 3-5 |
 | Carried sets and owner request | `f127230e1` | 21 from round 2, triage owed | round 2 done by two readers; fixes, then the security pass | 10-14 |
 
 Migrations on the release branch, by position: main v173 to v175, grant store
@@ -137,6 +137,13 @@ a ruling.
 72. `[!]` In that note: ".lfsconfig in the work tree differs from the base commit"
 73. `[!]` Guide: "The first start of a session as an ordinary session after a carried sandbox gives each checkout it keeps the `.git/config` a new checkout of the session gets [...] Nothing a carried session wrote there runs, or decides where git sends your credentials, in the ordinary session. A timeline note names the keys and paths removed, never their values." The whole paragraph is in `docs/security.md` on `cloudfield/c1b-home-view`; its list of what is removed will change with the round's fixes.
 74. Error: "guest: set up checkouts: the VM's helper did not reset the git settings of checkout <key>"
+
+78. `[!]` Reset note: "Submodule <path> was moved to .git/cloudfield-set-aside-<n>/<k> with any uncommitted work in it; git submodule update --init <path> checks it out again."
+79. `[!]` Reset note: "<path> was moved to .git/cloudfield-set-aside-<n>/<k>; mv .git/cloudfield-set-aside-<n>/<k> <path> puts it back."
+80. Reset note: "An earlier record in .git/cloudfield-reset-plan could not be read and was dropped."
+81. `[!]` Guide: "A failed reset fails the start with its error; the next start runs the reset again, and its note also names what the failed attempt removed."
+82. `[!]` Guide, Codex in a carried session: "They reach Codex only in its launch's `developer_instructions` setting; each start removes the session's own `~/.codex/config.toml`, so what Codex saves there lasts until the next start."
+83. Guide, instructions table, Codex row: "In a carried session this setting alone carries them, after the same screen as an instruction file; the session's own `~/.codex/config.toml` holds none."
 
 ### Setup, added since
 
