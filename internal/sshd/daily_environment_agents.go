@@ -36,6 +36,20 @@ func agentLinks(prof harness.Profile) []string {
 	return bins
 }
 
+// agentRoots are the home paths an install or removal of prof writes: its
+// links, its install folders and the npm package trees it and its
+// Enhanced adapter install into.
+func agentRoots(prof harness.Profile) []string {
+	roots := slices.Concat(agentLinks(prof), prof.InstallPaths)
+	if prof.NPMPackage != "" {
+		roots = append(roots, ".local/lib/node_modules/"+prof.NPMPackage)
+	}
+	if prof.ACPInstall != nil {
+		roots = append(roots, ".local/lib/node_modules/"+prof.ACPInstall.Package)
+	}
+	return roots
+}
+
 func (s *Server) agentInstallCard(ctx context.Context, member domain.MemberID, c *environmentChange) *protocol.Error {
 	p := c.p
 	prof, ok := harness.Lookup(p.Agent)
@@ -45,7 +59,7 @@ func (s *Server) agentInstallCard(ctx context.Context, member domain.MemberID, c
 	if p.Enhanced && prof.EnhancedSupport() == harness.EnhancedNone {
 		return invalidParams(fmt.Sprintf("agent %q has no enhanced mode", p.Agent))
 	}
-	if perr := s.signInPaths(ctx, member, slices.Concat(agentLinks(prof), prof.InstallPaths)...); perr != nil {
+	if perr := s.signInPaths(ctx, member, agentRoots(prof)...); perr != nil {
 		return perr
 	}
 	installed, acp, err := s.agentInstalled(member, member, prof.TUIArgs[0], prof)
@@ -75,7 +89,7 @@ func (s *Server) agentRemoveCard(ctx context.Context, member domain.MemberID, c 
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: "persistent homes are not enabled"}
 	}
 	bins := agentLinks(prof)
-	if perr := s.signInPaths(ctx, member, slices.Concat(bins, prof.InstallPaths)...); perr != nil {
+	if perr := s.signInPaths(ctx, member, agentRoots(prof)...); perr != nil {
 		return perr
 	}
 	installed, acp, err := s.agentInstalled(member, member, prof.TUIArgs[0], prof)

@@ -555,8 +555,10 @@ The Assistant does not:
 
 - run a command of its own in your environment, or change any other file
   of your home.
-- read or change a recipe, a `~/.local/bin` link or an agent's install
-  folder that is or holds a place where a sign-in is kept:
+- read or change a recipe, a `~/.local/bin` link, an agent's install
+  folder or the npm package under `~/.local/lib/node_modules` that the
+  agent or its Enhanced adapter installs into, when it is or holds a place
+  where a sign-in is kept:
   a place in your home (`.ssh/`, `.netrc`, `.git-credentials`,
   `.config/gh/hosts.yml`, `.config/anthropic/`), every shipped agent's
   login and account config, the logins of agents your administrator

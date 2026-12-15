@@ -181,6 +181,29 @@ func TestEnvironmentCardsRenderAndMatch(t *testing.T) {
 	}
 }
 
+// TestAgentInstallGuardsNpmPackageCredentialPaths: an install or removal
+// of an agent is refused where a definition declares a login inside the
+// npm package the agent or its Enhanced adapter installs into.
+func TestAgentInstallGuardsNpmPackageCredentialPaths(t *testing.T) {
+	t.Parallel()
+	e, _, homes := newEnvironmentEnv(t)
+	installedClaude(t, homes, e.member.ID)
+	defineAgent(t, e, "mine", `{"Name":"mine","Executable":"mine","TUIArgs":["mine"],"HeadlessArgs":["mine"],"CredentialPaths":["/home/aether/.local/lib/node_modules/@openai/codex/login.json","/root/.local/lib/node_modules/@agentclientprotocol/claude-agent-acp/token.json"]}`)
+	for _, p := range []protocol.DailyEnvironmentParams{
+		{Action: protocol.DailyEnvironmentAgentInstall, Agent: "codex"},
+		{Action: protocol.DailyEnvironmentAgentInstall, Agent: "claude", Enhanced: true},
+		{Action: protocol.DailyEnvironmentAgentRemove, Agent: "claude"},
+	} {
+		if _, perr := envCard(t, e, e.member.ID, p); perr == nil || !strings.Contains(perr.Message, "is where a sign-in is kept") {
+			t.Errorf("%s %s over a login in its npm package = %+v, want refused", p.Action, p.Agent, perr)
+		}
+	}
+	if got := runsRecorded(e, "agent-install"); len(got) != 0 {
+		t.Errorf("an install ran: %v", got)
+	}
+	mustEnvCard(t, e, protocol.DailyEnvironmentParams{Action: protocol.DailyEnvironmentAgentInstall, Agent: "gemini"})
+}
+
 // TestDailyTouchesNoOtherLogin: a recipe draft, an agent install and an
 // agent remove read or delete nothing where a sign-in is kept: the recipe
 // and an agent's links and install folders, where a definition declares
