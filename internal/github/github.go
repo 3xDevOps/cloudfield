@@ -71,7 +71,7 @@ func (s *Service) Credentials(ctx context.Context, member domain.MemberID) (stri
 	data, err := s.homes.ReadCredential(member, credentialPath, credentialLimit)
 	if err != nil {
 		// Native file errors can contain attacker-controlled symlink destinations.
-		return "", Account{}, errors.New("github: cannot read native gh credentials safely")
+		return "", Account{}, unusableLoginError("github: cannot read native gh credentials safely")
 	}
 	token, login, err := parseCredential(data)
 	if err != nil {
@@ -85,7 +85,7 @@ func (s *Service) Credentials(ctx context.Context, member domain.MemberID) (stri
 		return "", Account{}, errors.New("github: API returned an invalid account identity")
 	}
 	if !strings.EqualFold(login, account.Login) {
-		return "", Account{}, errors.New("github: native gh active account differs from the authenticated account; reconnect GitHub")
+		return "", Account{}, unusableLoginError("github: native gh active account differs from the authenticated account; reconnect GitHub")
 	}
 	return token, account, nil
 }
@@ -291,15 +291,15 @@ func parseCredential(data []byte) (string, string, error) {
 	var hosts map[string]host
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	if err := decoder.Decode(&hosts); err != nil {
-		return "", "", errors.New("github: malformed native gh credentials; reconnect GitHub")
+		return "", "", unusableLoginError("github: malformed native gh credentials; reconnect GitHub")
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); err != io.EOF {
-		return "", "", errors.New("github: malformed native gh credentials; reconnect GitHub")
+		return "", "", unusableLoginError("github: malformed native gh credentials; reconnect GitHub")
 	}
 	active, ok := hosts["github.com"]
 	if !ok || !ValidLogin(active.User) {
-		return "", "", errors.New("github: no active github.com account in native gh credentials; connect GitHub")
+		return "", "", unusableLoginError("github: no active github.com account in native gh credentials; connect GitHub")
 	}
 	// gh keeps the active token at the host root. Some multi-account stores
 	// keep it only under users; never choose an arbitrary saved account.
@@ -308,11 +308,11 @@ func parseCredential(data []byte) (string, string, error) {
 		token = active.Users[active.User].Token
 	}
 	if token == "" || len(token) > 16384 {
-		return "", "", errors.New("github: active native gh account has no usable token; reconnect GitHub")
+		return "", "", unusableLoginError("github: active native gh account has no usable token; reconnect GitHub")
 	}
 	for _, c := range token {
 		if c < 33 || c > 126 {
-			return "", "", errors.New("github: invalid native gh token; reconnect GitHub")
+			return "", "", unusableLoginError("github: invalid native gh token; reconnect GitHub")
 		}
 	}
 	return token, active.User, nil

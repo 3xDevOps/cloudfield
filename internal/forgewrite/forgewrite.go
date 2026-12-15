@@ -40,10 +40,12 @@ type Logins interface {
 }
 
 // Target is a session's own branch in its repository, and whose login acts.
-// A Login that is set must be the member's active GitHub login.
+// A Login that is set must be the member's active GitHub login. Head is the
+// commit a pull request opens at.
 type Target struct {
 	Repository             string
 	HeadBranch, BaseBranch string
+	Head                   string
 	Member                 domain.MemberID
 	Run                    domain.RunID
 	Login                  string
@@ -52,6 +54,10 @@ type Target struct {
 // ErrShownChanged is a merge refused because the pull request's head, base
 // or the login no longer is what the caller expected.
 var ErrShownChanged = reason.ErrShownChanged
+
+// ErrHeadNotPushed is a pull request refused because the branch on the forge,
+// or the pull request opened for it, is not at the target's head.
+var ErrHeadNotPushed = errors.New("the branch on github.com is not at the pushed head")
 
 type PR struct {
 	Number                 int
@@ -108,9 +114,13 @@ func New(logins Logins, options ...Option) *Service {
 }
 
 // CreatePR opens a pull request from t's head branch into its base in the
-// same repository, or returns the one already open for that head. The body
-// ends with the session's marker line.
+// same repository, or returns the one already open for that head, only while
+// the branch on the forge is at t.Head. The body ends with the session's
+// marker line.
 func (s *Service) CreatePR(ctx context.Context, t Target, title, body string, draft bool) (PR, error) {
+	if !fullSHA.MatchString(t.Head) {
+		return PR{}, errors.New("a pull request needs the full head commit")
+	}
 	token, err := s.token(ctx, t)
 	if err != nil {
 		return PR{}, err
@@ -120,11 +130,30 @@ func (s *Service) CreatePR(ctx context.Context, t Target, title, body string, dr
 }
 
 func (s *Service) create(ctx context.Context, token string, t Target, title, body string, draft bool) (PR, error) {
+	var ref struct {
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	refPath := repoPath(t) + "/git/ref/heads/" + escapeBranch(t.HeadBranch)
+	if err := s.call(ctx, token, http.MethodGet, refPath, nil, http.StatusOK, &ref); err != nil {
+		var forge *Error
+		if errors.As(err, &forge) && forge.Status == http.StatusNotFound {
+			return PR{}, fmt.Errorf("%s is not on github.com: %w", t.HeadBranch, ErrHeadNotPushed)
+		}
+		return PR{}, err
+	}
+	if ref.Object.SHA != t.Head {
+		return PR{}, fmt.Errorf("%s is at %s on github.com, not %s: %w", t.HeadBranch, ref.Object.SHA, t.Head, ErrHeadNotPushed)
+	}
 	open, err := s.findOpen(ctx, token, t)
 	if err != nil {
 		return PR{}, err
 	}
 	if open != nil {
+		if open.HeadOID != t.Head {
+			return PR{}, fmt.Errorf("#%d is at %s, not %s: %w", open.Number, open.HeadOID, t.Head, ErrHeadNotPushed)
+		}
 		return *open, nil
 	}
 	if strings.TrimSpace(title) == "" {
@@ -141,8 +170,14 @@ func (s *Service) create(ctx context.Context, token string, t Target, title, bod
 		return PR{}, err
 	}
 	pr, err := record.pr()
+	if err != nil {
+		return PR{}, err
+	}
 	pr.Created = true
-	return pr, err
+	if pr.HeadOID != t.Head {
+		return pr, fmt.Errorf("github.com opened #%d at %s, not %s: %w", pr.Number, pr.HeadOID, t.Head, ErrHeadNotPushed)
+	}
+	return pr, nil
 }
 
 // FindOpenPR is the open pull request of t's head branch, nil when none.
@@ -255,6 +290,14 @@ func (s *Service) findOpen(ctx context.Context, token string, t Target) (*PR, er
 		}
 	}
 	return nil, nil
+}
+
+func escapeBranch(branch string) string {
+	parts := strings.Split(branch, "/")
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
+	}
+	return strings.Join(parts, "/")
 }
 
 func repoPath(t Target) string {

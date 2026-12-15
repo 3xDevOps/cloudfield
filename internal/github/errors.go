@@ -36,7 +36,16 @@ var (
 	// ErrNoLogin matches credentials missing from the member's home: they
 	// never connected GitHub.
 	ErrNoLogin = errors.New("github: no native gh login found")
+	// ErrLoginUnusable matches a member's native gh login that is there but
+	// cannot be used: no active github.com account, no usable token, or a
+	// file that does not read or parse.
+	ErrLoginUnusable = errors.New("github: native gh login unusable")
 )
+
+type unusableLoginError string
+
+func (e unusableLoginError) Error() string        { return string(e) }
+func (e unusableLoginError) Is(target error) bool { return target == ErrLoginUnusable }
 
 type unreachableError string
 

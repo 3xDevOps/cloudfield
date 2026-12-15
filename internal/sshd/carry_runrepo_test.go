@@ -26,7 +26,7 @@ type carryFake struct {
 	mu        sync.Mutex
 	confined  bool
 	forwarded string
-	// forwardedTo is the repository forwarded was pushed to.
+	// forwardedTo is the GitHub repository the head was forwarded to.
 	forwardedTo string
 	lifted      bool
 	owner       domain.MemberID
@@ -257,7 +257,7 @@ func TestCarryPRMethodsGateWalk(t *testing.T) {
 		t.Fatalf("opened = %+v, %+v", opened, perr)
 	}
 	target := c.forge.targets[len(c.forge.targets)-1]
-	if target != (forgewrite.Target{Repository: "acme/app", HeadBranch: "aether/run-x-do-things", BaseBranch: "main", Member: c.run.HomeMember(), Run: c.run.ID}) {
+	if target != (forgewrite.Target{Repository: "acme/app", HeadBranch: "aether/run-x-do-things", BaseBranch: "main", Head: carryHead, Member: c.run.HomeMember(), Run: c.run.ID}) {
 		t.Fatalf("create target = %+v", target)
 	}
 	recorded, err := c.store.RunPullRequests(t.Context(), c.run.ID)
