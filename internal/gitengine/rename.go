@@ -49,6 +49,10 @@ func NormalizeBranchName(name string) (string, error) {
 	return name, nil
 }
 
+// agentReservedNames are refused as an agent's own branch name with no
+// prefix: the branch it names is a session branch, which nobody can delete.
+var agentReservedNames = []string{"release", "develop", "staging", "production", "trunk"}
+
 // reservedBranch reports why branch, a full name under refs/heads, may not
 // be a session's, or "" when it may.
 func (e *Engine) reservedBranch(ctx context.Context, repo, branch, baseBranch string) string {
@@ -129,6 +133,9 @@ func (e *Engine) RenameRunBranch(ctx context.Context, run domain.RunID, prefix, 
 		return old, nil
 	}
 	why := e.reservedBranch(ctx, repo, candidates[0], meta.BaseBranch)
+	if why == "" && !automatic && prefix == "" && slices.ContainsFunc(agentReservedNames, func(n string) bool { return strings.EqualFold(n, candidates[0]) }) {
+		why = "it is a protected branch name"
+	}
 	if why != "" && automatic {
 		candidates, why = candidates[1:], ""
 	}
