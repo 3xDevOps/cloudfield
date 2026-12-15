@@ -16,6 +16,8 @@ type Call struct {
 	Member domain.MemberID
 	Run    domain.RunID
 	Method string
+	// Item is the question id or permission request id answered.
+	Item string
 	// Option is the option id chosen; Text and Values are an answer in
 	// words or with form values, which never pass alone.
 	Option string

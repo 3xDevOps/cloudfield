@@ -2,6 +2,7 @@ package carry
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
@@ -31,13 +32,17 @@ var unread = map[reason.Reason]bool{
 
 // Lift is the id of the rule that lifts bring_class from a call of
 // capability in ws classed v, "" when none does. A rule lifts only when it
-// names every class in v's set; the narrower scope wins, then the newer.
+// names every class in v's set and every raise of v has a known reason read
+// in full; the narrower scope wins, then the newer.
 func Lift(rules []Widening, capability store.GrantCapability, ws domain.WorkspaceID, v class.Verdict) string {
 	if v.Kind() != class.Bring {
 		return ""
 	}
+	if len(v.Reasons) == 0 {
+		return ""
+	}
 	for _, r := range v.Reasons {
-		if unread[r.Code] {
+		if _, known := reason.ClassWords(r.Code, r.Detail); unread[r.Code] || !known {
 			return ""
 		}
 	}
@@ -90,24 +95,27 @@ type Decisions interface {
 const wouldChangeOf = 20
 
 // WouldChange counts, of the member's last 20 decisions in ws, those that
-// rule would have lifted: their condition, run again over their stored
-// facts, gives bring_class and rule matches. A decision whose facts are
-// older than its condition's version, or whose condition is gone, is not
-// counted in of.
+// adding rule to the member's rules would turn from bring_class into a
+// pass: each is decided again by its condition over its stored facts, with
+// and without rule. A decision whose facts are of another version than its
+// condition's, or whose condition is gone, is not counted in of.
 func WouldChange(ctx context.Context, st Decisions, member domain.MemberID, rule Widening, ws domain.WorkspaceID) (changed, of int, err error) {
 	ds, err := st.Newest(ctx, member, ws, wouldChangeOf)
 	if err != nil {
 		return 0, 0, err
 	}
 	for _, d := range ds {
-		cond, ok := ConditionOf(rule.Capability)
-		if !ok || cond.Name() != d.Condition || d.Facts.Version < cond.Version() {
+		cond, ok := ConditionOf(store.GrantCapability(d.Condition))
+		if !ok || cond.Name() != d.Condition || d.Facts.Version != cond.Version() {
 			continue
 		}
 		of++
 		f := d.Facts
-		f.Common.Widening = nil
-		if v := cond.Check(f.Call, f); v.Code == reason.BringClass && Lift([]Widening{rule}, rule.Capability, f.Common.Workspace, f.Common.Class) != "" {
+		if cond.Check(f.Call, f).Code != reason.BringClass {
+			continue
+		}
+		f.Common.Widening = append(slices.Clone(f.Common.Widening), rule)
+		if cond.Check(f.Call, f).Kind == VerdictPass {
 			changed++
 		}
 	}

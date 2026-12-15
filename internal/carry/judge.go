@@ -2,6 +2,7 @@ package carry
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
@@ -18,12 +19,16 @@ const stepAnswers = 1
 // is not final: a widening rule may lift it further down the chain.
 type own func() (reason.Reason, string)
 
-// Judge runs the chain for capability over the facts com; the first code
+// judge runs the chain for capability over the facts com; the first code
 // that applies decides. A widening rule lifts only bring_class, and only
-// after every code that it never beats.
-func Judge(capability store.GrantCapability, step int, com Common, check own) Verdict {
+// after every code that it never beats. Only a registered condition's
+// Check calls it, with its own capability, step and check.
+func judge(capability store.GrantCapability, step int, com Common, check own) Verdict {
 	if !com.stepOn(step) {
 		return refuse(reason.OptionOff, "")
+	}
+	if fact := unset(com); fact != "" {
+		return refuse(reason.ReadError, fact)
 	}
 	switch com.Pause {
 	case PauseMember:
@@ -41,6 +46,9 @@ func Judge(capability store.GrantCapability, step int, com Common, check own) Ve
 	}
 	if r, ok := firstOf(com.Class, reason.TeammateControl); ok {
 		return refuse(reason.Controlled, r.Detail)
+	}
+	if r, ok := firstOf(com.Class, reason.FactsUnreadable); ok {
+		return refuse(reason.ReadError, r.Detail)
 	}
 	if f := class.Floor(class.ActorAssistantLevel, "", class.Item{Kind: com.ItemKind, Verdict: com.Class}, true); f != nil {
 		if f.PersonOnly {
@@ -67,7 +75,7 @@ func Judge(capability store.GrantCapability, step int, com Common, check own) Ve
 	if code != "" && code != reason.BringClass {
 		return refuse(code, detail)
 	}
-	if com.LevelVerdict == "card" {
+	if com.LevelVerdict == LevelCard {
 		return refuse(reason.ContextLevel, "")
 	}
 	if r, ok := firstOf(com.Class, reason.AssistantBring); ok {
@@ -85,10 +93,30 @@ func Judge(capability store.GrantCapability, step int, com Common, check own) Ve
 			return refuse(reason.BringClass, detail)
 		}
 	}
-	if com.BudgetLimit > 0 && com.BudgetUsed >= com.BudgetLimit {
+	if com.BudgetUsed >= com.BudgetLimit {
 		return refuse(reason.OverBudget, "")
 	}
 	return Verdict{Kind: VerdictPass, RuleID: rule}
+}
+
+// unset names the first fact com holds no known value for, "" when every
+// one is read: a fact a reader left unset never lets a call through.
+func unset(com Common) string {
+	switch {
+	case !slices.Contains([]string{PauseNone, PauseMember, PauseWorkspace, PauseServer}, com.Pause):
+		return "pause " + strconv.Quote(com.Pause)
+	case com.LevelVerdict != LevelNone && com.LevelVerdict != LevelCard:
+		return "context level " + strconv.Quote(com.LevelVerdict)
+	case !slices.Contains(levels, com.Level):
+		return "level " + strconv.Quote(com.Level)
+	case com.BudgetLimit <= 0:
+		return "budget limit " + strconv.Itoa(com.BudgetLimit)
+	case com.BudgetUsed < 0:
+		return "budget used " + strconv.Itoa(com.BudgetUsed)
+	case com.State.Carried && !slices.Contains([]Mode{ModeOff, ModeFallback, ModeConfined}, com.State.Mode):
+		return "carry mode " + strconv.Quote(string(com.State.Mode))
+	}
+	return ""
 }
 
 // aloneCode maps class.Alone's refusal of v onto the Judge's codes.
@@ -114,17 +142,17 @@ func firstOf(v class.Verdict, codes ...reason.Reason) (class.Reason, bool) {
 }
 
 // answer is the own check of an answer a to q with the listed options:
-// the carried state, then the answer, then more, then the class.
-func answer(com Common, q class.QuestionFacts, a class.AnswerFacts, c Call, listed []string, more own) own {
+// the carried state, then the answer, then the class.
+func answer(com Common, q class.QuestionFacts, a class.AnswerFacts, c Call, listed []string) own {
 	return func() (reason.Reason, string) {
 		if ok, r := class.Alone(class.Verdict{}, com.carryFacts(), q, a); !ok {
 			return aloneCode(class.Verdict{}, r)
 		}
+		if com.State.Mode == ModeFallback && com.Class.Max() != class.Plain {
+			return reason.Fallback, ""
+		}
 		if code := chosen(c, listed); code != "" {
 			return code, c.Option
-		}
-		if code, detail := more(); code != "" {
-			return code, detail
 		}
 		if ok, r := class.Alone(com.Class, com.carryFacts(), q, a); !ok {
 			return aloneCode(com.Class, r)

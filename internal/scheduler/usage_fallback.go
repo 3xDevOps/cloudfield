@@ -1081,7 +1081,7 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 		}
 		s.mu.Unlock()
 		if held, ok := errors.AsType[*carry.HeldError](err); ok {
-			return usageNoFallback, m.cannotCarry(fromName, held.Reason)
+			return usageNoFallback, m.cannotCarry(fromName, held.Reason) + held.FileLine()
 		}
 		return usageNoFallback, m.cannotContinue(fromName, err.Error())
 	}

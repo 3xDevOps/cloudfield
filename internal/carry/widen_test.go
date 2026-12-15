@@ -2,6 +2,7 @@ package carry_test
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"testing"
 	"time"
@@ -115,7 +116,7 @@ func TestNarrowerWideningWins(t *testing.T) {
 }
 
 func TestUnknownPathCannotWiden(t *testing.T) {
-	for _, code := range []reason.Reason{reason.FactsUnreadable, reason.Backfill, reason.NoRow} {
+	for _, code := range []reason.Reason{reason.FactsUnreadable, reason.Backfill, reason.NoRow, "no_such_code"} {
 		com := passing()
 		raise(&com, class.Irreversible, reason.NoOptions)
 		raise(&com, class.Irreversible, code)
@@ -126,6 +127,18 @@ func TestUnknownPathCannotWiden(t *testing.T) {
 		if v := check(t, com); v.Kind == carry.VerdictPass {
 			t.Fatalf("%s: %+v", code, v)
 		}
+	}
+	bare := class.Verdict{Set: classes(class.Outward)}
+	if id := carry.Lift(everything(), store.CapAnswerQuestions, "ws-shop", bare); id != "" {
+		t.Fatalf("a class with no reason lifted by %s", id)
+	}
+	partial := passing()
+	raise(&partial, class.Outward, reason.TouchesUsers)
+	partial.Widening = []carry.Widening{rule("rul-out", "", class.Outward)}
+	own := openQuestion()
+	own.Question.Touches = []class.Touch{class.TouchUsers, class.TouchSpend}
+	if v := (carry.AnswerQuestions{}).Check(ask("a"), withOwn(t, ask("a"), partial, own)); v.Code != reason.BringClass {
+		t.Fatalf("a rule for part of the question's classes: %+v", v)
 	}
 }
 
@@ -152,7 +165,7 @@ func TestWouldChangeCountsTheLastTwenty(t *testing.T) {
 		rec.Record(carry.Decision{Condition: name, Facts: questionFacts(t, spend)})
 	}
 	rec.Record(carry.Decision{Condition: name, Facts: questionFacts(t, elsewhere)})
-	rec.Record(carry.Decision{Condition: string(store.CapAnswerPermissions), Facts: questionFacts(t, bring)})
+	rec.Record(carry.Decision{Condition: string(store.CapAnswerPermissions), Facts: permissionFacts(t, bring, map[string]string{"y": "allow_once"})})
 	rec.Record(carry.Decision{Condition: name, Facts: stale})
 	rec.Record(carry.Decision{Condition: name, Facts: stale})
 
@@ -160,52 +173,112 @@ func TestWouldChangeCountsTheLastTwenty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if changed != 5 || of != 17 {
-		t.Fatalf("changed %d of %d, want 5 of 17", changed, of)
+	if changed != 5 || of != 18 {
+		t.Fatalf("changed %d of %d, want 5 of 18", changed, of)
 	}
 	changed, of, err = carry.WouldChange(ctx, rec, "mem-a", rule("rul-out", "ws-shop", class.Outward), "ws-shop")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if changed != 4 || of != 17 {
-		t.Fatalf("in ws-shop: changed %d of %d, want 4 of 17", changed, of)
+	if changed != 4 || of != 18 {
+		t.Fatalf("in ws-shop: changed %d of %d, want 4 of 18", changed, of)
+	}
+
+	limits := &carrytest.Decisions{}
+	lifted := bring
+	lifted.Widening = []carry.Widening{rule("rul-old", "", class.Outward)}
+	spent := bring
+	spent.BudgetUsed = spent.BudgetLimit
+	limits.Record(carry.Decision{Condition: name, Facts: questionFacts(t, lifted)})
+	limits.Record(carry.Decision{Condition: name, Facts: questionFacts(t, spent)})
+	changed, of, err = carry.WouldChange(ctx, limits, "mem-a", rule("rul-out", "", class.Outward), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed != 0 || of != 2 {
+		t.Fatalf("already lifted or over budget: changed %d of %d, want 0 of 2", changed, of)
 	}
 }
 
+// preset gives rank 1 the questions and every higher rank both answers.
+func preset(rank int, _ []int) []store.GrantCapability {
+	if rank == 1 {
+		return bothCaps[:1]
+	}
+	return bothCaps
+}
+
+var rankLevel = map[int]string{1: "answer_routine", 2: "keep_moving", 3: "carry"}
+
 func TestDryRunEqualsLiveCheck(t *testing.T) {
-	preset := func(rank int, _ []int) []store.GrantCapability { return bothCaps[:min(rank-1, len(bothCaps))] }
+	cond, _ := carry.ConditionOf(store.CapAnswerPermissions)
 	for _, l := range chain {
-		com := passing()
-		com.HasGrant = false
-		f := questionFacts(t, com)
+		switch l.code {
+		case reason.OptionOff, reason.LevelNotApplied, reason.Level, reason.NotCarried:
+			continue
+		}
+		f := permissionFacts(t, passing(), map[string]string{"y": "allow_once"})
 		l.set(&f.Common, &f.Call)
-		got := carry.DryRun(carry.AnswerQuestions{}, f, preset)
-		for _, rank := range (carry.AnswerQuestions{}).Levels() {
+		got := carry.DryRun(cond, f, preset)
+		for _, rank := range cond.Levels() {
 			live := f
-			live.Common.HasGrant = true
+			live.Common.Level = rankLevel[rank]
 			live.Common.GrantCaps = preset(rank, f.Common.StepsOn)
-			if want := (carry.AnswerQuestions{}).Check(live.Call, live); got[rank] != want {
+			if want := cond.Check(live.Call, live); got[rank] != want {
 				t.Fatalf("%s at %d: dry %+v, live %+v", l.code, rank, got[rank], want)
 			}
 		}
 	}
-	f := questionFacts(t, passing())
-	got := carry.DryRun(carry.AnswerQuestions{}, f, preset)
+	got := carry.DryRun(cond, permissionFacts(t, passing(), map[string]string{"y": "allow_once"}), preset)
 	if got[1].Code != reason.Level || got[2].Kind != carry.VerdictPass || got[3].Kind != carry.VerdictPass {
 		t.Fatalf("levels: %+v", got)
 	}
 }
 
+func TestDryRunSimulatesTheSwitchLevelAndCarriedState(t *testing.T) {
+	cond, _ := carry.ConditionOf(store.CapAnswerQuestions)
+	before := passing()
+	before.StepsOn, before.Level, before.HasGrant, before.GrantCaps = nil, "", false, nil
+	before.State = carry.State{Code: reason.NotCarried, Mode: carry.ModeOff, Sandbox: carry.ModeConfined}
+	for rank, v := range carry.DryRun(cond, questionFacts(t, before), preset) {
+		if v.Kind != carry.VerdictPass {
+			t.Fatalf("confined sandbox, rank %d: %+v", rank, v)
+		}
+	}
+	before.State.Sandbox = carry.ModeFallback
+	f := questionFacts(t, before)
+	f.Call.Option = "b"
+	for rank, v := range carry.DryRun(cond, f, preset) {
+		if v.Code != reason.Fallback {
+			t.Fatalf("sandbox in fallback, rank %d: %+v", rank, v)
+		}
+	}
+	if len(before.StepsOn) != 0 || before.State.Carried {
+		t.Fatal("the dry run changed the stored facts")
+	}
+}
+
 func TestDryRunOnOlderFactsIsUnknown(t *testing.T) {
-	preset := func(int, []int) []store.GrantCapability { return bothCaps }
+	cond, _ := carry.ConditionOf(store.CapAnswerQuestions)
 	old := questionFacts(t, passing())
 	old.Version = 0
 	missing := questionFacts(t, passing())
 	missing.Own = nil
-	for _, f := range []carry.CallFacts{old, missing} {
-		for rank, v := range carry.DryRun(carry.AnswerQuestions{}, f, preset) {
+	null := questionFacts(t, passing())
+	null.Own = json.RawMessage("null")
+	noCommon := questionFacts(t, carry.Common{})
+	unsetPause := passing()
+	unsetPause.Pause = ""
+	unknownSandbox := passing()
+	unknownSandbox.State = carry.State{Code: reason.NotCarried, Mode: carry.ModeOff}
+	for name, f := range map[string]carry.CallFacts{
+		"older version": old, "no own facts": missing, "null own facts": null,
+		"no common facts": noCommon, "sandbox mode not known": questionFacts(t, unknownSandbox),
+		"an unset fact": questionFacts(t, unsetPause),
+	} {
+		for rank, v := range carry.DryRun(cond, f, preset) {
 			if v.Kind != carry.VerdictUnknown {
-				t.Fatalf("rank %d: %+v", rank, v)
+				t.Fatalf("%s, rank %d: %+v", name, rank, v)
 			}
 		}
 	}
@@ -225,23 +298,35 @@ func TestConditionSlotServesPassDoorAndDryRun(t *testing.T) {
 			t.Fatalf("%s: %v", capability, c)
 		}
 	}
-	now := questionFacts(t, passing())
-	cond := carry.AnswerQuestions{Read: func(context.Context, carry.Call) (carry.CallFacts, error) { return now, nil }}
-	f, err := cond.Facts(ctx, carry.Call{Option: "a"})
+	cond, _ := carry.ConditionOf(store.CapAnswerQuestions)
+	slotNow = questionFacts(t, passing())
+	f, err := cond.Facts(ctx, ask("a"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if v := cond.Check(f.Call, f); v.Kind != carry.VerdictPass {
 		t.Fatalf("pass door: %+v", v)
 	}
+	for rank, v := range carry.DryRun(cond, f, preset) {
+		if v.Kind != carry.VerdictPass {
+			t.Fatalf("dry run at %d: %+v", rank, v)
+		}
+	}
 	shown := f
 	if changed, err := cond.Recheck(ctx, f, shown); err != nil || len(changed) != 0 {
 		t.Fatalf("unchanged: %v %v", changed, err)
 	}
-	now.Common.Held = true
-	now.Common.BudgetUsed = 3
-	if changed, err := cond.Recheck(ctx, f, shown); err != nil || !slices.Equal(changed, []string{"BudgetUsed", "Held"}) {
+	slotNow.Common.Held = true
+	slotNow.Common.GrantVersion = 2
+	slotNow.Common.BudgetUsed = 3
+	if changed, err := cond.Recheck(ctx, f, shown); err != nil || !slices.Equal(changed, []string{"BudgetUsed", "GrantVersion", "Held"}) {
 		t.Fatalf("changed: %v %v", changed, err)
+	}
+	closed := openQuestion()
+	closed.Open = false
+	slotNow = withOwn(t, ask("a"), passing(), closed)
+	if changed, err := cond.Recheck(ctx, f, shown); err != nil || !slices.Equal(changed, []string{"own"}) {
+		t.Fatalf("closed: %v %v", changed, err)
 	}
 	if _, err := (carry.AnswerPermissions{}).Facts(ctx, carry.Call{}); err == nil {
 		t.Fatal("facts without a reader")

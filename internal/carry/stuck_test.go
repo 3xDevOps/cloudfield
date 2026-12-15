@@ -12,10 +12,28 @@ import (
 
 var t0 = time.Unix(1_800_000_000, 0)
 
+func repeat(t *testing.T, q carry.Asked, answered []carry.Asked) bool {
+	t.Helper()
+	ok, err := carry.Repeat(q, answered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ok
+}
+
+func quiet(t *testing.T, now, since time.Time, acts []carry.Activity, waiting bool) bool {
+	t.Helper()
+	ok, err := carry.Quiet(now, since, acts, waiting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ok
+}
+
 func TestRepeatQuestionAfterAnAnswerIsStuck(t *testing.T) {
 	answered := []carry.Asked{{Tree: "run-1", Text: "Deploy  to staging?", Options: []string{"yes", "no"}, At: t0}}
 	q := carry.Asked{Tree: "run-1", Text: "deploy to Staging?", Options: []string{"no", "yes"}, At: t0.Add(time.Hour)}
-	if !carry.Repeat(q, answered) {
+	if !repeat(t, q, answered) {
 		t.Fatal("the same question again is not a repeat")
 	}
 	for name, other := range map[string]carry.Asked{
@@ -25,9 +43,15 @@ func TestRepeatQuestionAfterAnAnswerIsStuck(t *testing.T) {
 		"after 24 hours":    {Tree: "run-1", Text: q.Text, Options: q.Options, At: t0.Add(25 * time.Hour)},
 		"before the answer": {Tree: "run-1", Text: q.Text, Options: q.Options, At: t0.Add(-time.Minute)},
 	} {
-		if carry.Repeat(other, answered) {
+		if repeat(t, other, answered) {
 			t.Fatalf("%s is a repeat", name)
 		}
+	}
+	if _, err := carry.Repeat(carry.Asked{Tree: "run-1", Text: q.Text}, answered); err == nil {
+		t.Fatal("a question with no time")
+	}
+	if _, err := carry.Repeat(q, []carry.Asked{{Tree: "run-1", Text: q.Text, Options: q.Options}}); err == nil {
+		t.Fatal("an answer with no time")
 	}
 	com := passing()
 	com.Stuck = reason.Repeat
@@ -65,17 +89,17 @@ func TestSameFailureTwiceIsStuck(t *testing.T) {
 func TestQuietNinetyMinutesOutsideAWaitIsStuck(t *testing.T) {
 	now := t0.Add(2 * time.Hour)
 	recent := now.Add(-30 * time.Minute)
-	if !carry.Quiet(now, t0, nil, false) {
+	if !quiet(t, now, t0, nil, false) {
 		t.Fatal("two hours with nothing is not quiet")
 	}
-	if carry.Quiet(t0.Add(89*time.Minute), t0, nil, false) {
+	if quiet(t, t0.Add(89*time.Minute), t0, nil, false) {
 		t.Fatal("quiet before 90 minutes")
 	}
 	notProgress := []carry.Activity{
 		{At: recent, Kind: carry.ActivityMessage, Actor: "assistant_level"},
 		{At: recent, Kind: carry.ActivityMessage, Actor: "connector"},
 	}
-	if !carry.Quiet(now, t0, notProgress, false) {
+	if !quiet(t, now, t0, notProgress, false) {
 		t.Fatal("a message from another member's Assistant counted as progress")
 	}
 	for _, a := range []carry.Activity{
@@ -85,8 +109,21 @@ func TestQuietNinetyMinutesOutsideAWaitIsStuck(t *testing.T) {
 		{At: recent, Kind: carry.ActivityMessage, Actor: "person"},
 		{At: recent, Kind: carry.ActivityMessage, FromSession: true},
 	} {
-		if carry.Quiet(now, t0, append(slices.Clone(notProgress), a), false) {
+		if quiet(t, now, t0, append(slices.Clone(notProgress), a), false) {
 			t.Fatalf("%+v is not progress", a)
+		}
+	}
+	for name, c := range map[string]struct {
+		now, since time.Time
+		acts       []carry.Activity
+	}{
+		"no clock":          {time.Time{}, t0, nil},
+		"no start":          {now, time.Time{}, nil},
+		"an untimed change": {now, t0, []carry.Activity{{Kind: carry.ActivityStatus}}},
+		"an unknown kind":   {now, t0, []carry.Activity{{At: recent, Kind: ""}}},
+	} {
+		if _, err := carry.Quiet(c.now, c.since, c.acts, false); err == nil {
+			t.Fatalf("%s: no error", name)
 		}
 	}
 	if got := carry.StuckLine(carry.StuckQuiet, "shop api"); got != "“shop api” has shown no progress for 90 minutes and isn't waiting on anything." {
@@ -95,7 +132,7 @@ func TestQuietNinetyMinutesOutsideAWaitIsStuck(t *testing.T) {
 }
 
 func TestDeclaredWaitIsNotStuck(t *testing.T) {
-	if carry.Quiet(t0.Add(5*time.Hour), t0, nil, true) {
+	if quiet(t, t0.Add(5*time.Hour), t0, nil, true) {
 		t.Fatal("a session in a declared wait is stuck")
 	}
 }

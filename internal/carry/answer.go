@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 
@@ -13,14 +14,19 @@ import (
 )
 
 // QuestionOwn are the answer.questions condition's own facts: the question
-// as classed and the option ids it lists now.
+// as classed, its session, whether it is open and the option ids it lists
+// now.
 type QuestionOwn struct {
+	ID       string              `json:"id"`
+	Open     bool                `json:"open"`
 	Question class.QuestionFacts `json:"question"`
+	Run      class.RunFacts      `json:"run"`
 	Options  []string            `json:"options"`
 }
 
 // PermissionOwn are the answer.permissions condition's own facts.
 type PermissionOwn struct {
+	Open       bool                  `json:"open"`
 	Permission class.PermissionFacts `json:"permission"`
 }
 
@@ -73,33 +79,64 @@ func (a AnswerPermissions) Recheck(ctx context.Context, facts, shown CallFacts) 
 
 func (a AnswerQuestions) Check(c Call, f CallFacts) Verdict {
 	var own QuestionOwn
-	if err := json.Unmarshal(f.Own, &own); err != nil {
-		return refuse(reason.ReadError, err.Error())
+	if bad := decode(a, f, &own); bad != "" {
+		return refuse(reason.ReadError, bad)
 	}
-	a2 := class.AnswerFacts{Kind: class.AnswerQuestion, Option: c.Option}
-	return Judge(a.Capability(), a.Step(), f.Common, answer(f.Common, own.Question, a2, c, own.Options, none))
+	if bad := bound(c, f.Common, own.ID); bad != "" {
+		return refuse(reason.ReadError, bad)
+	}
+	com := f.Common
+	com.Class = class.QuestionClass(com.Class.Raise(class.OfQuestion(own.Question)), own.Run, com.Member, class.Reading{})
+	listed := own.Options
+	if !own.Open {
+		listed = nil
+	}
+	an := class.AnswerFacts{Kind: class.AnswerQuestion, Option: c.Option}
+	return judge(a.Capability(), a.Step(), com, answer(com, own.Question, an, c, listed))
 }
-
-// onceKinds are the only permission options answered alone.
-var onceKinds = []string{"allow_once", "reject_once"}
 
 func (a AnswerPermissions) Check(c Call, f CallFacts) Verdict {
 	var own PermissionOwn
-	if err := json.Unmarshal(f.Own, &own); err != nil {
-		return refuse(reason.ReadError, err.Error())
+	if bad := decode(a, f, &own); bad != "" {
+		return refuse(reason.ReadError, bad)
 	}
+	if bad := bound(c, f.Common, own.Permission.RequestID); bad != "" {
+		return refuse(reason.ReadError, bad)
+	}
+	com := f.Common
+	com.Class = com.Class.Raise(class.PermissionClass(own.Permission, com.Member, c.Option, class.Reading{}))
 	kinds := own.Permission.OptionKinds
-	once := func() (reason.Reason, string) {
-		if kind := kinds[c.Option]; !slices.Contains(onceKinds, kind) {
-			return reason.Floor, kind
-		}
-		return "", ""
+	var listed []string
+	if own.Open {
+		listed = slices.Collect(maps.Keys(kinds))
 	}
-	a2 := class.AnswerFacts{Kind: class.AnswerPermission, Option: c.Option}
-	return Judge(a.Capability(), a.Step(), f.Common, answer(f.Common, class.QuestionFacts{}, a2, c, slices.Collect(maps.Keys(kinds)), once))
+	an := class.AnswerFacts{Kind: class.AnswerPermission, Option: c.Option}
+	return judge(a.Capability(), a.Step(), com, answer(com, class.QuestionFacts{}, an, c, listed))
 }
 
-func none() (reason.Reason, string) { return "", "" }
+// decode reads f's own facts into own, or says why they cannot be used:
+// facts of an older condition version, or no own section.
+func decode(cond Condition, f CallFacts, own any) string {
+	if f.Version != cond.Version() {
+		return fmt.Sprintf("facts of version %d, condition version %d", f.Version, cond.Version())
+	}
+	if len(f.Own) == 0 || string(f.Own) == "null" {
+		return "no facts of the " + cond.Name() + " condition"
+	}
+	if err := json.Unmarshal(f.Own, own); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+// bound says why facts read for one call cannot decide c: another member,
+// session or item.
+func bound(c Call, com Common, item string) string {
+	if c.Member != com.Member || c.Run != com.Run || c.Item != item || item == "" {
+		return fmt.Sprintf("facts of %s/%s/%s, call %s/%s/%s", com.Member, com.Run, item, c.Member, c.Run, c.Item)
+	}
+	return ""
+}
 
 // chosen is the code of an answer that is not one listed option alone.
 func chosen(c Call, listed []string) reason.Reason {

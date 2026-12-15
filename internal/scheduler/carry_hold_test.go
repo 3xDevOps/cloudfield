@@ -380,7 +380,7 @@ func TestAccountMoveLeavesTheLiveHomeOverlayAlone(t *testing.T) {
 	if err = e.sched.ReportAgentState(t.Context(), run.ID, limit); err != nil {
 		t.Fatal(err)
 	}
-	want := "Usage limit reached on Ada's account. The session cannot continue on another account because it can only run as a carried session, and it cannot right now: " + reason.HomeLinks.Words() + "."
+	want := "Usage limit reached on Ada's account. The session cannot continue on another account because it can only run as a carried session, and it cannot right now: " + reason.HomeLinks.Words() + ".\nFile: ~/.bashrc"
 	waitFor(t, "the refused move's reason", func() bool {
 		row, rowErr := e.db.GetRun(t.Context(), run.ID)
 		return rowErr == nil && row.Reason == want

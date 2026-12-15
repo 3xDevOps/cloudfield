@@ -1,12 +1,11 @@
 package carry
 
 import (
-	"encoding/json"
 	"maps"
 	"slices"
+	"strconv"
 
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
-	"github.com/3xDevOps/cloudfield/internal/class"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -15,22 +14,41 @@ import (
 type Preset func(rank int, stepsOn []int) []store.GrantCapability
 
 // DryRun is cond's verdict at each of its level ranks over the stored
-// facts f, as if the member's level were that rank and its grant written.
-// Facts older than the condition, or with no own section, are unknown at
+// facts f, as if the condition's step were on, the session carried in the
+// mode its sandbox has, and the member's level that rank with its grant
+// written. Facts of another condition version, with no own section, with
+// a fact left unset, or whose sandbox mode is not known are unknown at
 // every rank.
 func DryRun(cond Condition, f CallFacts, preset Preset) map[int]Verdict {
 	out := make(map[int]Verdict, len(cond.Levels()))
+	state, known := carried(f.Common.State)
 	for _, rank := range cond.Levels() {
-		if f.Version < cond.Version() || len(f.Own) == 0 {
+		if !known || rank < 0 || rank+1 >= len(levels) || f.Version != cond.Version() ||
+			len(f.Own) == 0 || string(f.Own) == "null" || unset(f.Common) != "" {
 			out[rank] = Verdict{Kind: VerdictUnknown}
 			continue
 		}
 		at := f
+		at.Common.State = state
+		at.Common.StepsOn = append(slices.Clone(f.Common.StepsOn), cond.Step())
+		at.Common.Level = levels[rank+1]
 		at.Common.HasGrant = true
-		at.Common.GrantCaps = preset(rank, f.Common.StepsOn)
+		at.Common.GrantCaps = preset(rank, at.Common.StepsOn)
 		out[rank] = cond.Check(at.Call, at)
 	}
 	return out
+}
+
+// carried is s as it would be if the tree were carried, false when the
+// mode its sandbox would have is not known.
+func carried(s State) (State, bool) {
+	if s.Carried {
+		return s, true
+	}
+	if s.Sandbox != ModeConfined && s.Sandbox != ModeFallback {
+		return s, false
+	}
+	return State{Carried: true, Mode: s.Sandbox, Sandbox: s.Sandbox}, true
 }
 
 // ShadowVerdict is how v is written in the shadow record: a brought call
@@ -48,44 +66,50 @@ func ShadowVerdict(v Verdict, wake bool) VerdictKind {
 // Assume is what CouldPass takes as true of the tree.
 type Assume struct{ Carried bool }
 
-// CouldPass reports whether any answer to the item could pass alone: the
-// chain with no answer chosen, class.Answerable in place of class.Alone.
-func CouldPass(capability store.GrantCapability, f CallFacts, a Assume) (bool, reason.Reason) {
+// CouldPass reports whether any answer to the item could pass alone: Check
+// passes for some option it lists. When none does, the verdict is that of
+// its default, else of its first option.
+func CouldPass(capability store.GrantCapability, f CallFacts, a Assume) (bool, Verdict) {
 	cond, ok := ConditionOf(capability)
-	if !ok {
-		return false, reason.OptionOff
+	if !ok || (capability != store.CapAnswerQuestions && capability != store.CapAnswerPermissions) {
+		return false, refuse(reason.OptionOff, string(capability))
 	}
-	if a.Carried && (!f.Common.State.Carried || f.Common.State.Mode == ModeOff) {
-		f.Common.State = State{Carried: true, Mode: ModeConfined}
+	if a.Carried {
+		state, known := carried(f.Common.State)
+		if !known {
+			return false, refuse(reason.ReadError, "sandbox mode "+strconv.Quote(string(f.Common.State.Sandbox)))
+		}
+		f.Common.State = state
 	}
-	var q class.QuestionFacts
+	var item, first string
 	var listed []string
-	kind := class.AnswerPermission
 	if capability == store.CapAnswerQuestions {
 		var own QuestionOwn
-		if err := json.Unmarshal(f.Own, &own); err != nil {
-			return false, reason.ReadError
+		if bad := decode(cond, f, &own); bad != "" {
+			return false, refuse(reason.ReadError, bad)
 		}
-		q, kind, listed = own.Question, class.AnswerQuestion, own.Options
+		item, first, listed = own.ID, own.Question.Default, own.Options
 	} else {
 		var own PermissionOwn
-		if err := json.Unmarshal(f.Own, &own); err != nil {
-			return false, reason.ReadError
+		if bad := decode(cond, f, &own); bad != "" {
+			return false, refuse(reason.ReadError, bad)
 		}
-		listed = slices.Sorted(maps.Keys(own.Permission.OptionKinds))
+		item, listed = own.Permission.RequestID, slices.Sorted(maps.Keys(own.Permission.OptionKinds))
 	}
-	offered := make([]class.Offer, len(listed))
-	for i, o := range listed {
-		offered[i] = class.Offer{Option: o, Verdict: f.Common.Class}
+	listed = slices.DeleteFunc(listed, func(o string) bool { return o == "" })
+	if len(listed) == 0 {
+		return false, refuse(reason.NoListedOption, "")
 	}
-	v := Judge(cond.Capability(), cond.Step(), f.Common, func() (reason.Reason, string) {
-		if class.Answerable(f.Common.carryFacts(), q, kind, offered) {
-			return "", ""
+	if !slices.Contains(listed, first) {
+		first = listed[0]
+	}
+	call := Call{Member: f.Common.Member, Run: f.Common.Run, Item: item}
+	for _, o := range listed {
+		call.Option = o
+		if cond.Check(call, f).Kind == VerdictPass {
+			return true, Verdict{Kind: VerdictPass}
 		}
-		if code, detail := answer(f.Common, q, class.AnswerFacts{Kind: kind, Option: q.Default}, Call{Option: q.Default}, []string{q.Default}, none)(); code != "" {
-			return code, detail
-		}
-		return reason.NoListedOption, ""
-	})
-	return v.Kind == VerdictPass, v.Code
+	}
+	call.Option = first
+	return false, cond.Check(call, f)
 }

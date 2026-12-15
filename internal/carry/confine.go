@@ -337,10 +337,16 @@ func (e *HeldError) Error() string {
 		}
 		text = domain.CarriedParentReasonPrefix + " and it cannot right now: " + e.Reason.Words() + ". " + fix
 	}
-	if e.File != "" {
-		text += "\nFile: ~/" + e.File
+	return text + e.FileLine()
+}
+
+// FileLine is the line naming the home file that gave Reason, after the
+// refusal's sentence; "" when no file gave it.
+func (e *HeldError) FileLine() string {
+	if e.File == "" {
+		return ""
 	}
-	return text
+	return "\nFile: ~/" + e.File
 }
 
 // Sandbox returns the confinement of run's newest sandbox; ok is false for

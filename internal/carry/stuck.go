@@ -1,6 +1,7 @@
 package carry
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -37,15 +38,22 @@ const repeatWindow = 24 * time.Hour
 
 // Repeat reports whether q asks again a question of its tree that the
 // Assistant answered alone in the 24 hours before q: the same words, up to
-// case and spacing, and the same option ids.
-func Repeat(q Asked, answeredAlone []Asked) bool {
+// case and spacing, and the same option ids. A question with no time is an
+// error: it cannot be placed in the window.
+func Repeat(q Asked, answeredAlone []Asked) (bool, error) {
+	if q.At.IsZero() {
+		return false, errors.New("carry: a question with no time asked")
+	}
 	for _, a := range answeredAlone {
+		if a.At.IsZero() {
+			return false, fmt.Errorf("carry: an answered question of %s with no time", a.Tree)
+		}
 		if a.Tree == q.Tree && !a.At.After(q.At) && q.At.Sub(a.At) <= repeatWindow &&
 			normal(a.Text) == normal(q.Text) && slices.Equal(sorted(a.Options), sorted(q.Options)) {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 func normal(s string) string { return strings.Join(strings.Fields(strings.ToLower(s)), " ") }
@@ -98,26 +106,42 @@ type Activity struct {
 
 const actorPerson = "person"
 
-func (a Activity) progress() bool {
-	return a.Kind != ActivityMessage || a.Actor == actorPerson || a.FromSession
+func (a Activity) progress() (bool, error) {
+	switch {
+	case a.At.IsZero():
+		return false, fmt.Errorf("carry: a %s activity with no time", a.Kind)
+	case a.Kind == ActivityStatus || a.Kind == ActivityItem || a.Kind == ActivityCommit:
+		return true, nil
+	case a.Kind == ActivityMessage:
+		return a.Actor == actorPerson || a.FromSession, nil
+	}
+	return false, fmt.Errorf("carry: activity of unknown kind %q", a.Kind)
 }
 
 // QuietFor is how long a live session shows no progress before it is stuck.
 const QuietFor = 90 * time.Minute
 
 // Quiet reports whether a live session that started at since has shown no
-// progress for QuietFor at now, while it declared no wait.
-func Quiet(now, since time.Time, acts []Activity, waiting bool) bool {
+// progress for QuietFor at now, while it declared no wait. A missing time
+// or an activity of unknown kind is an error, never quiet or progress.
+func Quiet(now, since time.Time, acts []Activity, waiting bool) (bool, error) {
+	if now.IsZero() || since.IsZero() {
+		return false, errors.New("carry: quiet check with no clock")
+	}
 	if waiting {
-		return false
+		return false, nil
 	}
 	last := since
 	for _, a := range acts {
-		if a.progress() && a.At.After(last) {
+		progress, err := a.progress()
+		if err != nil {
+			return false, err
+		}
+		if progress && a.At.After(last) {
 			last = a.At
 		}
 	}
-	return now.Sub(last) >= QuietFor
+	return now.Sub(last) >= QuietFor, nil
 }
 
 // TreeEvent is a refused push or an accepted one, of a run in Root's tree.
