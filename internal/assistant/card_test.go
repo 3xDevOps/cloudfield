@@ -86,12 +86,30 @@ type cardWorld struct {
 	host   Host
 }
 
-// faultyStore fails the next failCards lists of cards, and every read of
-// the settings while failSettings is set.
+// faultyStore fails the next failCards lists of cards, every read of the
+// settings while failSettings is set, every read of the conversation's
+// record while failSession is set, and every write of its outside-read
+// mark while failMark is set.
 type faultyStore struct {
 	Store
 	failCards    atomic.Int32
 	failSettings atomic.Bool
+	failSession  atomic.Bool
+	failMark     atomic.Bool
+}
+
+func (f *faultyStore) GetAssistantSession(ctx context.Context, member domain.MemberID) (*store.AssistantSession, error) {
+	if f.failSession.Load() {
+		return nil, errors.New("database is busy")
+	}
+	return f.Store.GetAssistantSession(ctx, member)
+}
+
+func (f *faultyStore) MarkAssistantOutsideRead(ctx context.Context, member domain.MemberID) error {
+	if f.failMark.Load() {
+		return errors.New("database is busy")
+	}
+	return f.Store.MarkAssistantOutsideRead(ctx, member)
 }
 
 func (f *faultyStore) AssistantCards(ctx context.Context, member domain.MemberID, states ...string) ([]store.AssistantCard, error) {

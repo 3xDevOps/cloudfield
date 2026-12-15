@@ -162,6 +162,59 @@ func TestConnectorStaysRefusedWithAccessTurnedOff(t *testing.T) {
 	w.until(e.ID, protocol.AssistantQueueDone)
 }
 
+// TestNoConversationRecordAdmitsTheConnector: a member with no
+// conversation record, so no read ever admitted, takes a connector's
+// prompt as their first.
+func TestNoConversationRecordAdmitsTheConnector(t *testing.T) {
+	w := newIdleWorld(t)
+	w.access = true
+	w.boot()
+	e, err := w.svc.Prompt(t.Context(), w.member, "run echo hi", "k1", nil, chatGPT())
+	if err != nil {
+		t.Fatalf("first connector prompt of a member with no conversation record = %v", err)
+	}
+	w.until(e.ID, protocol.AssistantQueueDone)
+}
+
+// TestNoReadThenRestartAdmitsTheConnector: with assistant-access on, a
+// conversation whose turns called no read takes a connector's prompt
+// after the server restarts.
+func TestNoReadThenRestartAdmitsTheConnector(t *testing.T) {
+	w := newAccessQueueWorld(t)
+	member := w.running("k0", Door(protocol.AssistantDoorPhone))
+	if err := w.svc.Cancel(t.Context(), w.member); err != nil {
+		t.Fatal(err)
+	}
+	w.until(member.ID, protocol.AssistantQueueFailed)
+	w.crash()
+	w.start()
+	e, err := w.svc.Prompt(t.Context(), w.member, "run echo hi", "k1", nil, chatGPT())
+	if err != nil {
+		t.Fatalf("connector prompt after a restart in a conversation that read nothing = %v", err)
+	}
+	w.until(e.ID, protocol.AssistantQueueDone)
+}
+
+// TestReadThenRestartRefusesTheConnector: with assistant-access on, a
+// conversation that read outside text keeps refusing a connector's prompt
+// after the server restarts.
+func TestReadThenRestartRefusesTheConnector(t *testing.T) {
+	w := newAccessQueueWorld(t)
+	member := w.running("k0", Door(protocol.AssistantDoorPhone))
+	if err := w.call(testRead); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.svc.Cancel(t.Context(), w.member); err != nil {
+		t.Fatal(err)
+	}
+	w.until(member.ID, protocol.AssistantQueueFailed)
+	w.crash()
+	w.start()
+	if _, err := w.svc.Prompt(t.Context(), w.member, "run echo hi", "k1", nil, chatGPT()); !errors.Is(err, ErrConversationRead) {
+		t.Fatalf("connector prompt on a marked conversation after a restart = %v, want refused", err)
+	}
+}
+
 // TestConnectorPromptQueuedBeforeAReadIsRefusedWhenSent: a connector's
 // prompt queued behind the member's turn fails when its turn would start,
 // once that member turn read outside text.

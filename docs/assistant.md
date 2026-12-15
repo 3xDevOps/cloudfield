@@ -526,10 +526,10 @@ before every action for the rest of the conversation the read started in, even
 when the call that made the read hung up before the reply was sent: grants,
 approval rules and auto-approval pass nothing in it, and a pause, resume, watch
 or saved preference shows its card too. A read refused whole, such as
-`credential file: not read`, returns none. A conversation that had a turn
-before the server last started counts as one that did. After a restart with
-the option off, a conversation that called one of these reads, whatever it
-returned, still counts. **New conversation** starts one that has not.
+`credential file: not read`, returns none. The mark is stored with the
+conversation: after a restart, with the option on or off, a conversation that
+called one of these reads, whatever it returned, still counts, and one that
+called none does not. **New conversation** starts one that has not.
 
 Only a turn you started reads: a turn a connector such as ChatGPT started gets
 `<method> is not available to connector turns`. A connector cannot ask in a

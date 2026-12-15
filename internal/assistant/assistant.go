@@ -196,7 +196,8 @@ type member struct {
 	// origin is the origin of the prompt of the turn running.
 	origin Origin
 	// fresh is a conversation known to have begun empty, and read one an
-	// outside read passed in; any other counts as marked (outsideRead).
+	// outside read passed in; for any other the stored mark decides
+	// (outsideRead).
 	fresh, read context.Context
 	// connectorShell is set while an adapter a connector prompt went to
 	// may still run after its session ended: its stop failed.
