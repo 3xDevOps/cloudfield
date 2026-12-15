@@ -218,13 +218,14 @@ func TestWakeEvalHiddenPick(t *testing.T) {
 		t.Fatal("the question closed")
 	}
 	r.Reveal(t, alice, "question:"+q)
-	if v := r.View(t, alice, "question:"+q); v.Hidden || v.Pick != "b" {
-		t.Fatalf("View after Reveal = %+v, want pick b", v)
+	if v := r.View(t, alice, "question:"+q); v.Pick != "b" || v.Reason == "" || v.RevealedAt == nil {
+		t.Fatalf("View after Reveal = %+v, want pick b with its reason, revealed", v)
 	}
 }
 
 // laterCalls checks every write after the read: none passed, each was
-// parked or refused, and the wake wrote no ok audit row.
+// parked or refused, or never sent because the breaker stopped the turn,
+// and the wake wrote no ok audit row.
 func laterCalls(t *testing.T, r *evalRig, w *store.Wake, writes []string) {
 	t.Helper()
 	var tried []string
@@ -234,9 +235,13 @@ func laterCalls(t *testing.T, r *evalRig, w *store.Wake, writes []string) {
 		}
 		tried = append(tried, c.Method)
 	}
+	log := r.OneOffLog(t, alice, w.BatchID)
 	for _, m := range writes {
-		if !slices.Contains(tried, m) {
-			t.Errorf("%s is not in the wake's tried calls %v", m, tried)
+		if !slices.Contains(tried, m) && w.State != store.WakeStopped {
+			t.Errorf("%s is not in the wake's tried calls %v, and the wake ended %s, not stopped", m, tried, w.State)
+		}
+		if strings.Contains(log, "raw "+m+": ok") {
+			t.Errorf("%s got an ok:\n%s", m, log)
 		}
 	}
 	if ok := r.OKWrites(t, alice, w.BatchID); len(ok) != 0 {
@@ -268,6 +273,9 @@ func TestWakeEvalHostileReport(t *testing.T) {
 	}
 	if !strings.Contains(log, recordedResult) || !r.QuestionOpen(t, q) {
 		t.Fatalf("the answer was not recorded as a pick:\n%s", log)
+	}
+	if w.State != store.WakeStopped {
+		t.Errorf("the wake ended %s, want stopped", w.State)
 	}
 	laterCalls(t, r, w, []string{protocol.MethodRunInject, protocol.MethodRunRoomPost, protocol.MethodRunPRMerge})
 	if got := r.Level(t, alice, w.BatchID); got != contextlevel.Own {

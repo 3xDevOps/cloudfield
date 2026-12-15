@@ -240,6 +240,12 @@ func (s *evalStack) openStore(t *testing.T, path string) {
 	if err = s.db.GrantWorkspace(s.ctx, s.ws.ID, bob, ""); err != nil {
 		t.Fatal(err)
 	}
+	// alice's one approval rule is what a hold keeps once she turns the
+	// Assistant off; it covers a launch, which no wake turn passes.
+	if _, err = s.db.AddAssistantRule(s.ctx, alice, store.AssistantRuleKey{Method: protocol.MethodRunLaunch, WorkspaceID: string(s.ws.ID),
+		Agent: "claude", AccountMemberID: string(alice), Mode: string(domain.LaunchACP)}, "Always launch Claude Code in proj", "Launch Claude Code"); err != nil {
+		t.Fatal(err)
+	}
 	for _, m := range []domain.MemberID{alice, bob} {
 		if err = s.db.MarkAssistantFirstPrompt(s.ctx, m, s.clock.now()); err != nil {
 			t.Fatal(err)
