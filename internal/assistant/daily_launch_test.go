@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"path/filepath"
 	"testing"
@@ -55,7 +56,37 @@ func TestDailyLaunchCardOnlyNeverPassedByRuleOrAutoApproval(t *testing.T) {
 	}
 }
 
-// TestDailyLaunchEffortKeepsRuleKey: a launch naming effort alone stays
+// TestDailyCardOffersNoRule: a launch whose card has a daily payload raises
+// that card although a saved rule covers the same launch without it, the
+// card offers no rule, and saving one from it is refused.
+func TestDailyCardOffersNoRule(t *testing.T) {
+	svc, m, _, sock := newDailyRuleService(t)
+	plain := protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Mode: "acp", NoFallback: true, Task: "fix the login flake"}
+	c, done := card(t, svc, sock, m, protocol.MethodRunLaunch, plain)
+	if _, err := svc.ApproveAlways(t.Context(), "m1", c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := wait(t, done); err != nil {
+		t.Fatal(err)
+	}
+	linked := plain
+	linked.LinearIssueURL = "https://linear.app/example/issue/ENG-12"
+	c, done = card(t, svc, sock, m, protocol.MethodRunLaunch, linked)
+	if c.Daily == nil || c.Rule != nil {
+		t.Fatalf("card daily = %+v, rule = %+v; want a daily card offering no rule", c.Daily, c.Rule)
+	}
+	if _, err := svc.ApproveAlways(t.Context(), "m1", c.ID); !errors.Is(err, ErrNoRule) {
+		t.Fatalf("always approve on a daily card = %v, want %v", err, ErrNoRule)
+	}
+	if err := svc.Confirm(t.Context(), "m1", c.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := wait(t, done); err == nil {
+		t.Fatal("declined daily card's call passed")
+	}
+}
+
+// TestDailyLaunchEffortKeepsRuleKey:a launch naming effort alone stays
 // one a rule whose key names that effort passes.
 func TestDailyLaunchEffortKeepsRuleKey(t *testing.T) {
 	svc, m, _, sock := newDailyRuleService(t)

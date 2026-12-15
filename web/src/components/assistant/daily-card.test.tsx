@@ -192,12 +192,12 @@ describe('daily card', () => {
     expect(screen.queryByText('Approve everything from now on')).toBeNull()
   })
 
-  it('rule row only on reversible cards', () => {
+  it('daily card offers no rule and no approve everything', () => {
     const rule = { wording: 'Always approve pushes in fix-login-redirect' }
     render(<ConfirmationCard confirmation={card({}, { rule } as Partial<AssistantConfirmation>)} />)
-    expect(screen.getByText('Or save a rule:')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Always approve pushes in fix-login-redirect' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Approve everything from now on' })).toBeTruthy()
+    expect(screen.queryByText('Or save a rule:')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Always approve pushes in fix-login-redirect' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Approve everything from now on' })).toBeNull()
   })
 
   it('allow warning sits above the buttons', () => {

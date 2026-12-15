@@ -99,10 +99,10 @@ func ruleStreakKey(offer *protocol.AssistantRuleOffer) string {
 // never from the task, message, reason or other text the assistant wrote.
 // A card on another member's session, one with automatic fallback while an
 // account is shared with the member (both OtherMember), one carrying a saved
-// preference, and every method auto-approval does not cover is never
-// covered by a rule.
+// preference, a card with a daily payload, and every method auto-approval
+// does not cover is never covered by a rule.
 func (s *Service) ruleKey(ctx context.Context, m *member, c protocol.AssistantConfirmation) (protocol.AssistantRuleKey, bool) {
-	if !s.autoApprovable(c) {
+	if c.Daily != nil || !s.autoApprovable(c) {
 		return protocol.AssistantRuleKey{}, false
 	}
 	key := protocol.AssistantRuleKey{Method: c.Method}

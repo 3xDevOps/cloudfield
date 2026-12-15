@@ -184,7 +184,7 @@ export function ConfirmationCard({ confirmation, fill }: { confirmation: Assista
               onClick={() => decide(true)}
             />
           </RequestActions>
-          {rule && !daily?.lost && (
+          {rule && !daily && (
             <div className="flex min-w-0 flex-col items-stretch gap-1.5">
               <p className="text-ui-xs text-muted">
                 {rule.suggested ? 'You approved this kind three times in a row. Or save a rule:' : 'Or save a rule:'}

@@ -324,6 +324,7 @@ The card of a launch with extra repositories (`extra_workspace_ids`) or a
 `linear_issue_url` lists every repository and the issue link whole, on
 their own lines. A list too long for one card line (1000 characters) is
 refused before any card, naming the `Repositories` line.
+This card offers no **Always approve**, and no approval rule passes it.
 
 The server refuses `login`, `limits` and `cached_base` from the Assistant:
 

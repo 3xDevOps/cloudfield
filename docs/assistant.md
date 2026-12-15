@@ -866,6 +866,8 @@ These cards never offer a rule, and a rule never passes them:
   any account is shared with you, or with a fallback order, extra
   repositories, a subsession setting or resource limits.
 - A card whose text holds one of your saved [preferences](#preferences).
+- With `assistant-actions` on, a launch with a Linear issue and every other
+  card in [What the Assistant does on a card](assistant-actions.md).
 - Everything auto-approval does not cover: template launches, merges,
   closes, handoffs, memory notes and pins, forgetting a preference, saving
   launch choices, and answering a session's question.
