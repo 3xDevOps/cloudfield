@@ -9,6 +9,7 @@
 // session/resume and session/load, as an agent does whose conversation
 // files are gone.
 // Run as claude-agent-acp --cli or omp --mode=rpc it answers side questions.
+// With --assistant it plays the scripted assistant (acpmock.Fixture.Assistant).
 package main
 
 import (
@@ -69,7 +70,7 @@ func main() {
 			return
 		}
 	default:
-		if len(os.Args) > 1 {
+		if len(os.Args) > 1 && os.Args[1] != "--assistant" {
 			name = os.Args[1]
 		}
 	}
@@ -78,6 +79,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	fix.Assistant = slices.Contains(os.Args[1:], "--assistant")
 	fix.Timing = os.Stderr
 	if ms, _ := strconv.Atoi(os.Getenv("ACP_MOCK_SESSION_NEW_MS")); ms > 0 {
 		fix.SessionNewDelay = time.Duration(ms) * time.Millisecond

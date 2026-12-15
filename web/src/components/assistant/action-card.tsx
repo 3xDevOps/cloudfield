@@ -277,7 +277,7 @@ function ReadEntry({ action }: { action: AssistantAction }) {
       <WholeItem seq={action.seq} />
       <span className="flex min-w-0 items-center gap-1.5">
         <StatusDot tone={actionTone[action.state]} />
-        <span className="min-w-0 break-words text-text">{readNoun(action.tool)[0]}</span>
+        <span className="min-w-0 break-words text-text">{readNoun(action.tool, action.input)[0]}</span>
         {params && <span className="min-w-0 break-all">{params}</span>}
       </span>
       {action.error

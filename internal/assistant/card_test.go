@@ -29,6 +29,11 @@ type countingCaller struct {
 	mu    sync.Mutex
 	runs  map[string]int
 	owner string
+	// entered and release, when set, hold each read of testRead: it sends
+	// on entered, then waits for release to close, or for the call's end,
+	// which stopping the socket brings.
+	entered chan struct{}
+	release chan struct{}
 }
 
 func (c *countingCaller) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
@@ -37,8 +42,18 @@ func (c *countingCaller) Call(ctx context.Context, method string, params json.Ra
 		c.runs = map[string]int{}
 	}
 	c.runs[method+" "+string(params)]++
-	owner := c.owner
+	owner, entered, release := c.owner, c.entered, c.release
 	c.mu.Unlock()
+	if method == testRead && entered != nil {
+		select {
+		case entered <- struct{}{}:
+		case <-ctx.Done():
+		}
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+	}
 	if method == protocol.MethodRunGet && owner != "" {
 		return json.RawMessage(`{"run":{"id":"run-1","member_id":"` + owner + `","workspace_id":"ws-1","title":"Fix login"}}`), nil
 	}
@@ -63,6 +78,8 @@ type cardWorld struct {
 	svc    *Service
 	sock   string
 	stop   func()
+	// access is the server's assistant-access option.
+	access bool
 	// faults and host, set before a restart, replace the store's reads and
 	// the host of the next service.
 	faults *faultyStore
@@ -138,7 +155,7 @@ func (w *cardWorld) start() {
 		host = &fakeHost{}
 	}
 	w.svc = New(Config{Dir: filepath.Join(w.dir, "assistant"), Store: st, Host: host,
-		Caller: func(domain.MemberID) tools.Caller { return w.caller }})
+		Caller: func(domain.MemberID) tools.Caller { return w.caller }, Access: w.access})
 	if err := w.svc.Resume(w.t.Context()); err != nil {
 		w.t.Fatal(err)
 	}

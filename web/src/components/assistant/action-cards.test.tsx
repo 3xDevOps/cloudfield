@@ -141,6 +141,18 @@ describe('action cards', () => {
     expect(await card(aside, /^Launched session on main-repo with Claude Code\. Done · approved by you$/)).toBeDefined()
   })
 
+  it('names a declined mark-reviewed call in the imperative and retries it so', async () => {
+    const aside = await openPanel([
+      item('turn_start', 1),
+      say(1, 'user', 'Close fix-login'),
+      aether(1, 't1', 'aether_mark_reviewed', 'failed', { raw_input: { run_id: 'run_fix', action: 'complete' }, content: [{ type: 'text', text: 'run.review was not approved: the member declined this action' }] }),
+      item('turn_end', 1, { stop_reason: 'end_turn' }),
+    ])
+    const declined = await card(aside, /^Mark "fix-login" complete\. You declined$/)
+    await userEvent.click(within(declined).getByRole('button', { name: 'Retry' }))
+    expect(useStore.getState().assistantDraft).toBe('Retry: Mark "fix-login" complete')
+  })
+
   it('says a declined action was declined and retries only into the composer', async () => {
     const aside = await openPanel([
       item('turn_start', 1),

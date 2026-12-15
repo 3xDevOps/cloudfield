@@ -127,8 +127,13 @@ there too if the file may have been copied or backed up.
 
 ## RPC methods
 
-These methods use the caller's own key, and only the member's own control
-channel (the dashboard uses it; no CLI command calls them) reaches them. A [connector](connectors.md) is refused every one. None returns the key.
+These methods use the caller's own key. The member's own control channel
+reaches every one (the dashboard uses it; no CLI command calls them). With the
+server's `assistant-access` option on, the member's assistant also reaches
+`linear.status`, `linear.teams`, `linear.issues` and `linear.issue` through its
+tool socket ([assistant.md](assistant.md#what-it-reads)), never
+`linear.connect` or `linear.disconnect`. A [connector](connectors.md) is
+refused every one. None returns the key.
 
 | Method | Parameters | Result |
 | --- | --- | --- |

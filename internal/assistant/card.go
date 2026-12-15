@@ -504,6 +504,23 @@ func (s *Service) withdraw(ctx context.Context, m *member, id string, cause erro
 	return nil
 }
 
+// endCard withdraws card id, claimed for a call that a reset discarded
+// the conversation of before the call ran.
+func (s *Service) endCard(m *member, id string) error {
+	if id == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := s.cfg.Store.MoveAssistantCard(ctx, m.id, id, []string{protocol.AssistantCardRunning},
+		store.AssistantCardMove{State: protocol.AssistantCardWithdrawn, Error: errConversationEnded.Error() + " before its call ran"}); err != nil {
+		return fmt.Errorf("assistant: withdraw card %s: %w", id, err)
+	}
+	m.notify()
+	s.cardsChanged(m.id)
+	return nil
+}
+
 // withdrawAll withdraws the member's cards nothing has started, with cause.
 // A card decided or raised while a reset runs belongs to the old
 // generation, which claim and Confirm refuse.
@@ -636,7 +653,10 @@ func (s *Service) runParked(m *member, id string, ready <-chan struct{}) {
 		return
 	}
 	srv := s.toolServer(m)
-	rpcErr := unchanged(ctx, srv, c)
+	rpcErr := srv.Reachable(c.Method)
+	if rpcErr == nil {
+		rpcErr = unchanged(ctx, srv, c)
+	}
 	if rpcErr == nil {
 		a.Outcome, a.Approval = protocol.AssistantActionApproved, "card"
 		if err = s.noteAction(ctx, conv, m, a, c.Method+" runs now: you approved its card after the call that asked stopped waiting."); err != nil {
@@ -654,8 +674,14 @@ func (s *Service) runParked(m *member, id string, ready <-chan struct{}) {
 	_, _ = srv.Call(ctx, c.Method, c.Params)
 }
 
+// rereads is whether an approved card of method is built again before
+// its call runs, as well as when it was parked.
+func rereads(method string) bool {
+	return method == protocol.MethodRunPause || method == protocol.MethodRunResume || method == protocol.MethodRunReview
+}
+
 // unchanged refuses the call of approved card c when the card would read
-// differently now. A pause or resume card may differ in the session's title
+// differently now. A card rereads names may differ in the session's title
 // alone, which its agent rewrites while it works.
 func unchanged(ctx context.Context, srv *tools.Server, c protocol.AssistantConfirmation) *protocol.Error {
 	fresh := protocol.AssistantConfirmation{Method: c.Method, Params: c.Params, Defaults: c.Defaults, Reason: c.Reason}
@@ -663,7 +689,7 @@ func unchanged(ctx context.Context, srv *tools.Server, c protocol.AssistantConfi
 		return rpcErr
 	}
 	same := fresh.Summary == c.Summary
-	if !same && (c.Method == protocol.MethodRunPause || c.Method == protocol.MethodRunResume) {
+	if !same && rereads(c.Method) {
 		p, _ := protocol.DecodeParams[protocol.RunIDParams](c.Params)
 		same = untitled(fresh.Summary, p.RunID) == untitled(c.Summary, p.RunID)
 	}

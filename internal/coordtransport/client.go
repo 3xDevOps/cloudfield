@@ -42,7 +42,13 @@ var ConfirmedMethods = []string{protocol.MethodRunKill, protocol.MethodRunClose,
 	protocol.MethodRunRelaunch, protocol.MethodRunPause, protocol.MethodRunResume, protocol.MethodRunModeSwitch, protocol.MethodRunProtect, protocol.MethodRunArchive, protocol.MethodRunHandoff,
 	protocol.MethodRunPRCreate, protocol.MethodRunPRMerge,
 	protocol.MethodMemoryAdd, protocol.MethodMemoryPin, protocol.MethodMemoryUnpin, protocol.MethodTemplateLaunch, protocol.MethodLaunchDefaultsSet,
-	protocol.MethodWatchCreate, protocol.MethodWatchUpdate, protocol.MethodWatchDelete, protocol.MethodAssistantForget, protocol.MethodQuestionAnswer}
+	protocol.MethodWatchCreate, protocol.MethodWatchUpdate, protocol.MethodWatchDelete, protocol.MethodAssistantForget, protocol.MethodQuestionAnswer,
+	protocol.MethodRunReview}
+
+// MarkedMethods are confirmed only in a conversation that read outside
+// text, which only the reads behind assistant-access make, so a call
+// outlasts the card only from a bridge with AssistantAccessEnv set.
+var MarkedMethods = []string{protocol.MethodAssistantRemember}
 
 func callTimeout(method string, params any) time.Duration {
 	timeout := callDefaultTimeout
@@ -65,7 +71,7 @@ func callTimeout(method string, params any) time.Duration {
 		// First launch includes image acquisition and companion readiness.
 		timeout = 90*time.Second + callMargin
 	}
-	if slices.Contains(ConfirmedMethods, method) {
+	if slices.Contains(ConfirmedMethods, method) || slices.Contains(MarkedMethods, method) && os.Getenv(AssistantAccessEnv) == "1" {
 		timeout = callConfirmedTimeout
 	}
 	if timeout > callDeadlineCeiling && !longPoll(method) && timeout != callConfirmedTimeout {

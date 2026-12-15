@@ -86,6 +86,9 @@ func TestReadCheckoutFileRejectsSymlinks(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(checkout, ".git", "config"), []byte("url = ssh://host/data\n"), 0o600); err != nil {
 		t.Fatalf("write git config: %v", err)
 	}
+	if err := os.WriteFile(filepath.Join(checkout, ".env"), []byte("TOKEN=x\n"), 0o600); err != nil {
+		t.Fatalf("write .env: %v", err)
+	}
 	for _, test := range []struct {
 		name   string
 		target string
@@ -93,6 +96,7 @@ func TestReadCheckoutFileRejectsSymlinks(t *testing.T) {
 	}{
 		{name: "git metadata alias", target: ".git", path: "gitlink/config"},
 		{name: "absolute escape", target: "/etc", path: "escape/passwd"},
+		{name: "link in the checkout to a credential file", target: ".env", path: "notes.txt"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if err := os.Symlink(test.target, filepath.Join(checkout, strings.Split(test.path, "/")[0])); err != nil {

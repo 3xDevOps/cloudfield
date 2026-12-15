@@ -1265,7 +1265,9 @@ printf '%s\n' "$capture"
 The previous boot's logs need a persistent journal. Keep the capture out of
 the repository and redact it before you share it: log lines, command lines,
 paths and socket names can be sensitive. Do not send `SIGQUIT` to get a stack
-dump; it stops the server.
+dump; it stops the server. With `assistant-access` on, a super admin's assistant
+reads the newest lines of the running server's log, redacted, without the
+journal ([assistant.md](assistant.md#what-it-reads)).
 
 ## Recover from a failed server update
 

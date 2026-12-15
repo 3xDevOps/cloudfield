@@ -131,9 +131,26 @@ type ServerUpdateResult struct {
 
 // ServerUpdateStatusParams are the params of server.update_status.
 // Refresh runs the server's release check before answering instead of
-// reporting the last background check.
+// reporting the last background check. Notes adds the notes of the latest
+// release, or of the running one when no check found a release.
 type ServerUpdateStatusParams struct {
 	Refresh bool `json:"refresh,omitempty"`
+	Notes   bool `json:"notes,omitempty"`
+}
+
+// ReleaseNotesMax is the most of a release's notes server.update_status
+// returns, in bytes.
+const ReleaseNotesMax = 16 << 10
+
+// ReleaseNotes is the body of a release's GitHub release, which is not
+// signed. Cut says Text stops at ReleaseNotesMax; Error is why the server
+// could not fetch it, which it tries again an hour later at the earliest.
+type ReleaseNotes struct {
+	Tag       string `json:"tag"`
+	Text      string `json:"text,omitempty"`
+	FetchedAt string `json:"fetched_at,omitempty"`
+	Cut       bool   `json:"cut,omitempty"`
+	Error     string `json:"error,omitempty"`
 }
 
 // PendingServerUpdate is one recorded update waiting for an idle server.
@@ -188,9 +205,11 @@ type ServerUpdateAttempt struct {
 // Waiting is set when a pending update has not applied yet because the
 // server is busy; it names what it is waiting for.
 //
-// LatestVersion, NotesURL, CheckedAt, and CheckError come from the
-// server's own background release check; Latest repeats LatestVersion for
-// older clients. Phase is where the current or last update is; Error,
+// LatestVersion, LatestCommit, LatestPublishedAt, NotesURL, CheckedAt,
+// and CheckError come from the server's own background release check,
+// the commit and publication time from the signed manifest it verified;
+// Latest repeats LatestVersion for older clients. Notes is set only when
+// the params ask for it. Phase is where the current or last update is; Error,
 // FromVersion, and ToVersion describe that update.
 //
 // Channel is the release channel the server follows; ChannelPending is
@@ -213,38 +232,41 @@ type ServerUpdateAttempt struct {
 // one of the AutoUpdateNote values until a super admin calls
 // server.auto_update_set.
 type ServerUpdateStatusResult struct {
-	ServerVersion   string                    `json:"server_version"`
-	ServerBuild     int                       `json:"server_build,omitempty"`
-	ServerHotfix    int                       `json:"server_hotfix,omitempty"`
-	Channel         string                    `json:"channel,omitempty"`
-	AutoUpdate      string                    `json:"auto_update,omitempty"`
-	AutoUpdateNote  string                    `json:"auto_update_note,omitempty"`
-	Prompt          string                    `json:"prompt,omitempty"`
-	ChannelPending  bool                      `json:"channel_pending,omitempty"`
-	ChannelWait     bool                      `json:"channel_wait,omitempty"`
-	Declined        *ReleaseBuild             `json:"declined,omitempty"`
-	DeclineNote     string                    `json:"decline_note,omitempty"`
-	ScheduleError   string                    `json:"schedule_error,omitempty"`
-	ChannelPointers map[string]ChannelPointer `json:"channel_pointers,omitempty"`
-	LatestVersion   string                    `json:"latest_version,omitempty"`
-	LatestChannel   string                    `json:"latest_channel,omitempty"`
-	LatestBuild     int                       `json:"latest_build,omitempty"`
-	LatestHotfix    int                       `json:"latest_hotfix,omitempty"`
-	NotesURL        string                    `json:"notes_url,omitempty"`
-	CheckedAt       string                    `json:"checked_at,omitempty"`
-	CheckError      string                    `json:"check_error,omitempty"`
-	Phase           string                    `json:"phase"`
-	Error           string                    `json:"error,omitempty"`
-	FromVersion     string                    `json:"from_version,omitempty"`
-	ToVersion       string                    `json:"to_version,omitempty"`
-	Latest          string                    `json:"latest,omitempty"`
-	UpdateAvailable bool                      `json:"update_available"`
-	Capable         bool                      `json:"capable"`
-	Incapable       string                    `json:"incapable,omitempty"`
-	Pending         *PendingServerUpdate      `json:"pending,omitempty"`
-	Waiting         *ServerUpdateWaiting      `json:"waiting,omitempty"`
-	Last            *ServerUpdateAttempt      `json:"last,omitempty"`
-	ManualCommands  []string                  `json:"manual_commands,omitempty"`
+	ServerVersion     string                    `json:"server_version"`
+	ServerBuild       int                       `json:"server_build,omitempty"`
+	ServerHotfix      int                       `json:"server_hotfix,omitempty"`
+	Channel           string                    `json:"channel,omitempty"`
+	AutoUpdate        string                    `json:"auto_update,omitempty"`
+	AutoUpdateNote    string                    `json:"auto_update_note,omitempty"`
+	Prompt            string                    `json:"prompt,omitempty"`
+	ChannelPending    bool                      `json:"channel_pending,omitempty"`
+	ChannelWait       bool                      `json:"channel_wait,omitempty"`
+	Declined          *ReleaseBuild             `json:"declined,omitempty"`
+	DeclineNote       string                    `json:"decline_note,omitempty"`
+	ScheduleError     string                    `json:"schedule_error,omitempty"`
+	ChannelPointers   map[string]ChannelPointer `json:"channel_pointers,omitempty"`
+	LatestVersion     string                    `json:"latest_version,omitempty"`
+	LatestChannel     string                    `json:"latest_channel,omitempty"`
+	LatestBuild       int                       `json:"latest_build,omitempty"`
+	LatestHotfix      int                       `json:"latest_hotfix,omitempty"`
+	LatestCommit      string                    `json:"latest_commit,omitempty"`
+	LatestPublishedAt string                    `json:"latest_published_at,omitempty"`
+	NotesURL          string                    `json:"notes_url,omitempty"`
+	Notes             *ReleaseNotes             `json:"notes,omitempty"`
+	CheckedAt         string                    `json:"checked_at,omitempty"`
+	CheckError        string                    `json:"check_error,omitempty"`
+	Phase             string                    `json:"phase"`
+	Error             string                    `json:"error,omitempty"`
+	FromVersion       string                    `json:"from_version,omitempty"`
+	ToVersion         string                    `json:"to_version,omitempty"`
+	Latest            string                    `json:"latest,omitempty"`
+	UpdateAvailable   bool                      `json:"update_available"`
+	Capable           bool                      `json:"capable"`
+	Incapable         string                    `json:"incapable,omitempty"`
+	Pending           *PendingServerUpdate      `json:"pending,omitempty"`
+	Waiting           *ServerUpdateWaiting      `json:"waiting,omitempty"`
+	Last              *ServerUpdateAttempt      `json:"last,omitempty"`
+	ManualCommands    []string                  `json:"manual_commands,omitempty"`
 }
 
 // ChannelPointer is what a channel's signed pointer named at the server's
