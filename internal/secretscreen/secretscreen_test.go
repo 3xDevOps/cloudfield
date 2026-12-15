@@ -100,7 +100,7 @@ func TestUnlistedFieldsAreDropped(t *testing.T) {
 }
 
 func TestListedPathsOfCredentialFilesAreDropped(t *testing.T) {
-	tree := Shape{Fields: []string{"entries"}, Files: Files{List: "entries", Key: "name", Dir: "path"}}
+	tree := Shape{Fields: []string{"entries"}, Files: Files{List: "entries", Keys: []string{"name"}, Dir: "path"}}
 	out, err := Reply(tree, json.RawMessage(`{"path":"x/.ssh"}`), json.RawMessage(`{"entries":[{"name":"id_ed25519"},{"name":"id_ed25519.pub"}]}`))
 	if err != nil || string(out) != `{"entries":[{"name":"id_ed25519.pub"}]}` {
 		t.Fatalf("tree of x/.ssh = %s, %v; want only the public key", out, err)
@@ -115,5 +115,26 @@ func TestListedPathsOfCredentialFilesAreDropped(t *testing.T) {
 func TestAShapeWithNoFieldsKeepsNothing(t *testing.T) {
 	if out, err := Reply(Shape{}, nil, json.RawMessage(`{"content":"x","extra":"y"}`)); err == nil {
 		t.Fatalf("Reply with no field list = %s; want it refused", out)
+	}
+}
+
+// TestFileWithAnyBeginLineIsRefusedWhole: a BEGIN line of any label, such
+// as an OpenVPN static key's, refuses the file and is a secret in text.
+func TestFileWithAnyBeginLineIsRefusedWhole(t *testing.T) {
+	key := "-----BEGIN OpenVPN Static key V1-----\nTESTONLYabcd\n-----END OpenVPN Static key V1-----"
+	reply, _ := json.Marshal(map[string]string{"content": "client\n" + key + "\n"})
+	if out, err := Reply(readShape, json.RawMessage(`{"path":"vpn/client.ovpn"}`), reply); !errors.Is(err, ErrCredentialFile) {
+		t.Fatalf("a file holding an OpenVPN key = %s, %v; want it refused whole", out, err)
+	}
+	if got := Text("log " + key + " end"); strings.Contains(got, "TESTONLY") {
+		t.Fatalf("Text of an OpenVPN key = %q", got)
+	}
+}
+
+func TestEveryPathOfAListedEntryIsJudged(t *testing.T) {
+	status := Shape{Fields: []string{"changes"}, Files: Files{List: "changes", Keys: []string{"path", "original_path"}}}
+	out, err := Reply(status, nil, json.RawMessage(`{"changes":[{"path":"example","original_path":"deploy/.env.local"},{"path":"a.go"}]}`))
+	if err != nil || strings.Contains(string(out), ".env") || !strings.Contains(string(out), "a.go") {
+		t.Fatalf("status with a rename from .env.local = %s, %v; want the rename dropped", out, err)
 	}
 }

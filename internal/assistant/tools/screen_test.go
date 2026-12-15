@@ -69,7 +69,7 @@ func TestRawSocketCallIsScreened(t *testing.T) {
 	t.Cleanup(AccessMethodForTest(protocol.MethodFilesRead, false, secretscreen.Shape{Params: protocol.FilesReadParams{},
 		Fields: []string{"content", "truncated", "binary", "size", "revision"}, Files: secretscreen.Files{Read: "path"}}))
 	t.Cleanup(AccessMethodForTest(protocol.MethodRunGitStatus, false, secretscreen.Shape{Params: protocol.RunIDParams{},
-		Fields: []string{"branch", "head", "detached", "unborn", "changes", "truncated", "upstream"}, Files: secretscreen.Files{List: "changes", Key: "path"}}))
+		Fields: []string{"branch", "head", "detached", "unborn", "changes", "truncated", "upstream"}, Files: secretscreen.Files{List: "changes", Keys: []string{"path", "original_path"}}}))
 	remote := "https://x-access-token:" + screenToken + "@github.com/acme/api.git"
 	cannedReplies[protocol.MethodRunGitStatus] = `{"branch":"main","head":"abc","changes":[{"path":".env","status":"M"},{"path":"a.go","status":"M"}],` +
 		`"remotes":[{"name":"origin","url":"` + remote + `"}],"output":{"stdout":"` + remote + `"},"upstream":{"remote":"origin","branch":"main"}}`
@@ -102,7 +102,7 @@ func TestScreenJudgesTheParamsTheHandlerDecodes(t *testing.T) {
 	t.Cleanup(AccessMethodForTest(protocol.MethodFilesRead, false, secretscreen.Shape{Params: protocol.FilesReadParams{},
 		Fields: []string{"content"}, Files: secretscreen.Files{Read: "path"}}))
 	t.Cleanup(AccessMethodForTest(protocol.MethodFilesTree, false, secretscreen.Shape{Params: protocol.FilesTreeParams{},
-		Fields: []string{"entries"}, Files: secretscreen.Files{List: "entries", Key: "name", Dir: "path"}}))
+		Fields: []string{"entries"}, Files: secretscreen.Files{List: "entries", Keys: []string{"name"}, Dir: "path"}}))
 	cannedReplies[protocol.MethodFilesTree] = `{"entries":[{"name":"config"},{"name":"id_ed25519.pub"}]}`
 	t.Cleanup(func() { delete(cannedReplies, protocol.MethodFilesTree) })
 	fc := &cannedCaller{}

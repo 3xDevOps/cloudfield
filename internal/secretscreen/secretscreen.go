@@ -41,9 +41,10 @@ type Files struct {
 	// Read is the params field naming a file the reply holds whole, under
 	// content.
 	Read string
-	// List is the reply field listing paths, or entries whose Key field is
-	// a path; Dir is the params field those paths are relative to.
-	List, Key, Dir string
+	// List is the reply field listing paths, or entries whose Keys fields
+	// are paths; Dir is the params field those paths are relative to.
+	List, Dir string
+	Keys      []string
 }
 
 var (
@@ -122,7 +123,11 @@ func Reply(s Shape, params, reply json.RawMessage) (json.RawMessage, error) {
 	return out, nil
 }
 
-var pemBegin = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*-----`)
+// beginLine is the BEGIN line of a PEM block or of key material framed the
+// same way, whatever its label.
+const beginLine = `-----BEGIN [^\n]*?-----`
+
+var pemBegin = regexp.MustCompile(beginLine)
 
 func (f Files) apply(params json.RawMessage, root map[string]any) error {
 	if f.Read != "" {
@@ -138,11 +143,7 @@ func (f Files) apply(params json.RawMessage, root map[string]any) error {
 	dir := stringField(params, f.Dir)
 	kept := make([]any, 0, len(items))
 	for _, item := range items {
-		p, _ := item.(string)
-		if entry, ok := item.(map[string]any); ok && f.Key != "" {
-			p, _ = entry[f.Key].(string)
-		}
-		if !CredentialFile(path.Join(dir, p)) {
+		if !f.credential(dir, item) {
 			kept = append(kept, item)
 		}
 	}
@@ -150,6 +151,24 @@ func (f Files) apply(params json.RawMessage, root map[string]any) error {
 		root[f.List] = kept
 	}
 	return nil
+}
+
+// credential reports whether a listed item, a path or an entry, names a
+// credential file in any of its path fields.
+func (f Files) credential(dir string, item any) bool {
+	paths := []any{item}
+	if entry, ok := item.(map[string]any); ok {
+		paths = paths[:0]
+		for _, key := range f.Keys {
+			paths = append(paths, entry[key])
+		}
+	}
+	for _, p := range paths {
+		if p, ok := p.(string); ok && CredentialFile(path.Join(dir, p)) {
+			return true
+		}
+	}
+	return false
 }
 
 func stringField(raw json.RawMessage, field string) string {
@@ -273,7 +292,7 @@ const secret = "[secret]"
 var (
 	urlPattern = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>]+`)
 	shapes     = []*regexp.Regexp{
-		regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*-----.*?(?:-----END [A-Z0-9 ]*-----|$)`),
+		regexp.MustCompile(`(?s)` + beginLine + `.*?(?:-----END [^\n]*?-----|$)`),
 		regexp.MustCompile(`gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+`),
 		regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}`),
 		regexp.MustCompile(`\bxox[abposr]-[A-Za-z0-9-]+`),
@@ -284,9 +303,10 @@ var (
 
 // Text is s with every URL cut to its scheme, host and plain path
 // segments, then each known secret shape replaced by [secret]: GitHub,
-// OpenAI-style and Slack tokens, a Bearer credential, a PEM block, and the
-// value of a NAME=value or NAME: value pair whose name says it is a token,
-// secret, password, API key, private key or credential.
+// OpenAI-style and Slack tokens, a Bearer credential, a PEM block or key
+// material framed like one, and the value of a NAME=value or NAME: value
+// pair whose name says it is a token, secret, password, API key, private
+// key or credential.
 func Text(s string) string {
 	s = urlPattern.ReplaceAllStringFunc(s, screenURL)
 	for _, re := range shapes {
