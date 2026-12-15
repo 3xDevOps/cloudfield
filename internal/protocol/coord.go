@@ -239,6 +239,9 @@ type CoordStatusResult struct {
 	Overlaps         []CoordOverlap `json:"overlaps,omitempty"`
 	// VMHeldBack is run.held's lines for the caller's own VM.
 	VMHeldBack []string `json:"vm_held_back,omitempty"`
+	// Carried is true when the caller's sandbox started confined: it
+	// reaches GitHub only through Cloudfield.
+	Carried bool `json:"carried,omitempty"`
 	// ContextPack is the whole context pack the caller was last given,
 	// set only for a coord.hook.status that asks for it, and only while
 	// the workspace's knowledge switch is on, the pack was given, is the

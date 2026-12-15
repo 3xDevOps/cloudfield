@@ -1,0 +1,184 @@
+package carry
+
+import (
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+// madeUpGitHubToken has the shape of a GitHub token and was never issued.
+func madeUpGitHubToken() string {
+	return "ghp_" + fmt.Sprintf("%x", sha256.Sum256([]byte("made-up")))[:36]
+}
+
+func writeHome(t *testing.T, files map[string]string) string {
+	t.Helper()
+	home := t.TempDir()
+	for name, data := range files {
+		p := filepath.Join(home, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return home
+}
+
+func TestHomeViewGateWalk(t *testing.T) {
+	ws := &domain.Workspace{ID: "ws-carried", Origin: "https://github.com/example/project.git"}
+	files := map[string]string{
+		".config/gh/hosts.yml": "github.com:\n    user: made-up\n",
+		".git-credentials":     "https://made-up:made-up@example.invalid\n",
+		".ssh/id_ed25519":      "made-up key\n",
+		".ssh/id_ed25519.pub":  "ssh-ed25519 made-up\n",
+		".ssh/known_hosts":     "example.invalid ssh-ed25519 made-up\n",
+		".claude/.credentials": "{}\n",
+		".gitconfig":           "[user]\n\tname = Made Up\n[credential]\n\thelper = store\n",
+	}
+	workspaceEnv := func() map[string]string {
+		return map[string]string{
+			"GITHUB_TOKEN": "made-up", "GH_HOST": "github.example.invalid", "NPM_TOKEN": madeUpGitHubToken(),
+			"PLAIN": "kept", "XDG_CONFIG_HOME": "/root/elsewhere", "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.pager", "GIT_CONFIG_VALUE_0": "cat",
+		}
+	}
+
+	t.Run("confined", func(t *testing.T) {
+		home := writeHome(t, files)
+		env := workspaceEnv()
+		v, err := HomeView(home, env, true, []string{".claude/.credentials"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !v.Overlay {
+			t.Error("a confined home is not an overlay")
+		}
+		wantHidden := []string{
+			".config/gh/hosts.yml", ".git-credentials", ".config/git/credentials",
+			".git-credential-cache/socket", ".cache/git/credential/socket",
+			".netrc", "_netrc", ".copilot/config.json",
+			".ssh/id_ed25519", ".ssh/id_ed25519.pub",
+		}
+		if !slices.Equal(v.Hidden, wantHidden) {
+			t.Errorf("hidden = %v, want %v", v.Hidden, wantHidden)
+		}
+		if want := []string{"GH_HOST", "GITHUB_TOKEN", "NPM_TOKEN", "XDG_CONFIG_HOME"}; !slices.Equal(v.Emptied, want) {
+			t.Errorf("emptied = %v, want %v", v.Emptied, want)
+		}
+		for _, name := range ForgeTokenVariables {
+			if value, set := env[name]; !set || value != "" {
+				t.Errorf("%s = %q, set %v; want set empty", name, value, set)
+			}
+		}
+		if env["NPM_TOKEN"] != "" || env["PLAIN"] != "kept" {
+			t.Errorf("NPM_TOKEN = %q, PLAIN = %q", env["NPM_TOKEN"], env["PLAIN"])
+		}
+		if env["GIT_CONFIG_COUNT"] != "3" || env["GIT_CONFIG_KEY_0"] != "core.pager" ||
+			env["GIT_CONFIG_KEY_1"] != "credential.helper" || env["GIT_CONFIG_VALUE_1"] != "" ||
+			env["GIT_CONFIG_KEY_2"] != "url.http://git.cloudfield.internal/github.com/.insteadOf" || env["GIT_CONFIG_VALUE_2"] != "https://github.com/" {
+			t.Errorf("git configuration = %v", env)
+		}
+		if got := Origin(ws, true); got != "http://git.cloudfield.internal/ws-carried.git" {
+			t.Errorf("origin = %q", got)
+		}
+		note := EmptiedNote(v.Emptied)
+		if note != "Carried: this session started without your GitHub login. Emptied: GH_HOST, GITHUB_TOKEN, NPM_TOKEN, XDG_CONFIG_HOME." || strings.Contains(note, madeUpGitHubToken()) {
+			t.Errorf("note = %q", note)
+		}
+	})
+
+	t.Run("unconfined", func(t *testing.T) {
+		home := writeHome(t, files)
+		env := workspaceEnv()
+		v, err := HomeView(home, env, false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v.Overlay || v.Hidden != nil || v.Emptied != nil {
+			t.Errorf("view = %+v, want none", v)
+		}
+		if !maps.Equal(env, workspaceEnv()) {
+			t.Errorf("env = %v, want it unchanged", env)
+		}
+		if got := Origin(ws, false); got != ws.Origin {
+			t.Errorf("origin = %q, want the workspace's", got)
+		}
+	})
+
+	t.Run("no home", func(t *testing.T) {
+		env := workspaceEnv()
+		v, err := HomeView("", env, true, nil)
+		if err != nil || v.Hidden != nil || env["GITHUB_TOKEN"] != "" {
+			t.Errorf("view = %+v, %v; env = %v", v, err, env)
+		}
+	})
+
+	for name, setup := range map[string]func(t *testing.T, home string){
+		"symlinked .ssh": func(t *testing.T, home string) {
+			other := t.TempDir()
+			if err := os.WriteFile(filepath.Join(other, "id_rsa"), []byte("made-up key\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(other, filepath.Join(home, ".ssh")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"symlinked .config": func(t *testing.T, home string) {
+			if err := os.Symlink(t.TempDir(), filepath.Join(home, ".config")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"symlinked hosts.yml": func(t *testing.T, home string) {
+			if err := os.MkdirAll(filepath.Join(home, ".config", "gh"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("../../notes", filepath.Join(home, ".config", "gh", "hosts.yml")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"hard-linked .git-credentials": func(t *testing.T, home string) {
+			if err := os.WriteFile(filepath.Join(home, "notes"), []byte("made-up\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Link(filepath.Join(home, "notes"), filepath.Join(home, ".git-credentials")); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name+" starts unconfined", func(t *testing.T) {
+			home := t.TempDir()
+			setup(t, home)
+			logins := []string{".claude/.credentials"}
+			if reason, err := HomeReason(home, logins); reason != ReasonHomeLinks || err != nil {
+				t.Errorf("reason = %q, %v; want %q", reason, err, ReasonHomeLinks)
+			}
+			// A link made after the decision fails the confined start.
+			_, err := HomeView(home, workspaceEnv(), true, logins)
+			var hide *HideError
+			if !errors.As(err, &hide) || !strings.HasPrefix(err.Error(), "hide ") || !strings.Contains(err.Error(), " from the carried session: ") {
+				t.Fatalf("err = %v, want a hide error", err)
+			}
+		})
+	}
+
+	t.Run("plain home starts confined", func(t *testing.T) {
+		home := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for _, h := range []string{"", home} {
+			if reason, err := HomeReason(h, nil); reason != "" || err != nil {
+				t.Errorf("home %q: reason = %q, %v; want none", h, reason, err)
+			}
+		}
+	})
+}

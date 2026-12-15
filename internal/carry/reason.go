@@ -11,4 +11,8 @@ const (
 	ReasonDefaultBranch   Reason = "default_branch"
 	ReasonAccountDirLogin Reason = "account_dir_login"
 	ReasonRunning         Reason = "running"
+
+	// ReasonHomeLinks: a path the confined home hides is a symlink, lies
+	// under a symlink or a non-directory, or has another name in the home.
+	ReasonHomeLinks Reason = "home_links"
 )

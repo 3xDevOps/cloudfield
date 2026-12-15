@@ -1122,6 +1122,15 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 		next.MemberID = move.run.MemberID
 	}
 	if err = s.decideConfinement(ctx, entry, &next, ws, home); err != nil {
+		s.finishStandard(ctx, entry, move, err)
+		return failed(err)
+	}
+	origins, err := s.checkoutOrigins(ctx, &next, ws)
+	if err == nil {
+		err = s.cfg.Git.ReoriginRunCheckout(ctx, &next, origins)
+	}
+	if err != nil {
+		s.finishStandard(ctx, entry, move, err)
 		return failed(err)
 	}
 	_, err = s.startSandbox(ctx, entry, &next, home, profile, argv, move, func() (*EnvironmentPlan, error) {
@@ -1130,7 +1139,7 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 			return nil, planErr
 		}
 		s.mu.Lock()
-		plan.Egress = entry.egress
+		plan.Egress = entry.egress || plan.Confined
 		s.mu.Unlock()
 		return plan, nil
 	})

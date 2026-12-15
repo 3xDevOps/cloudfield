@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/github"
 )
@@ -65,7 +66,7 @@ func (h *Handler) servePublic(w http.ResponseWriter, r *http.Request, run *domai
 			}
 		}
 		if name, ok := githubRepo(own.Origin); ok && strings.EqualFold(name, fullName) {
-			http.Error(w, fmt.Sprintf(msgOwnByPublic, fullName, "http://git.cloudfield.internal/"+string(id)+".git"), http.StatusForbidden)
+			http.Error(w, fmt.Sprintf(msgOwnByPublic, fullName, carry.OriginURL(id)), http.StatusForbidden)
 			return
 		}
 	}

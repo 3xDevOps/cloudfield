@@ -109,7 +109,8 @@ func (g *Git) Close() error { return g.conn.Close() }
 // files. Spare marks a spare session's checkout, whose first boot also
 // refreshes its index for the Switch of a claim. A Head other than "" is
 // where the first boot puts Branch in place of the commit the disk was cut
-// at; Base stays the fork point.
+// at; Base stays the fork point. SetOrigin sets Origin as the origin remote
+// on every boot, not only the first.
 type Checkout struct {
 	Key        string
 	Workspace  string
@@ -120,6 +121,7 @@ type Checkout struct {
 	UID, GID   int
 	Spare      bool
 	Head       string
+	SetOrigin  bool
 }
 
 // Setup sets up the checkouts, which must come before the session's first
@@ -129,7 +131,7 @@ func (g *Git) Setup(ctx context.Context, checkouts []Checkout) error {
 	for _, c := range checkouts {
 		req.Checkouts = append(req.Checkouts, &guestpb.Checkout{
 			Key: c.Key, Workspace: c.Workspace, Branch: c.Branch, Base: c.Base, BaseBranch: c.BaseBranch, Origin: c.Origin,
-			Uid: uint32(c.UID), Gid: uint32(c.GID), Spare: c.Spare, Head: c.Head,
+			Uid: uint32(c.UID), Gid: uint32(c.GID), Spare: c.Spare, Head: c.Head, SetOrigin: c.SetOrigin,
 		})
 	}
 	if _, err := retry(ctx, func() (*guestpb.SetupReply, error) { return g.api.Setup(ctx, req) }); err != nil {

@@ -94,6 +94,9 @@ func (e *Engine) reopenCheckout(ctx context.Context, r domain.RunRepo, last, ori
 		return ReopenedCheckout{}, err
 	}
 	if kept {
+		if err = e.reoriginKept(ctx, r.Key, checkout, origin); err != nil {
+			return ReopenedCheckout{}, err
+		}
 		return ReopenedCheckout{Key: r.Key, How: ReopenReused, Path: checkout}, nil
 	}
 	if err = e.checkBranchName(ctx, r.Branch); err != nil {
@@ -202,6 +205,57 @@ func (e *Engine) removeReopenStaging() {
 			slog.Warn("gitengine: cannot remove an unfinished reopen", "path", dir, "error", err)
 		}
 	}
+}
+
+// ReoriginRunCheckout gives each of run's checkouts still on disk the
+// origin origins names for its workspace, as a reopen gives a checkout it
+// keeps.
+func (e *Engine) ReoriginRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string) error {
+	repos := append([]domain.RunRepo{{WorkspaceID: run.WorkspaceID, Key: run.ID}}, run.Extras...)
+	for _, r := range repos {
+		checkout, err := e.checkoutPath(r.Key)
+		if err != nil {
+			return err
+		}
+		kept, err := e.keptCheckout(r.Key, checkout)
+		if err != nil {
+			return err
+		}
+		if kept {
+			if err = e.reoriginKept(ctx, r.Key, checkout, origins[r.WorkspaceID]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// reoriginKept gives a checkout a reopen keeps the origin it is given when
+// that origin or the checkout's own is the carried endpoint; any other kept
+// checkout keeps its origin. A VM checkout's origin is its metadata's,
+// which its VM applies at the next boot.
+func (e *Engine) reoriginKept(ctx context.Context, key domain.RunID, checkout, origin string) error {
+	if origin == "" {
+		return nil
+	}
+	if meta, err := e.readRunMeta(key); err == nil && meta.VM {
+		if meta.Origin == origin || !domain.CarriedOrigin(origin) && !domain.CarriedOrigin(meta.Origin) {
+			return nil
+		}
+		meta.Origin = origin
+		return e.writeRunMeta(key, meta)
+	}
+	current, err := e.git(ctx, checkout, "remote", "get-url", "origin")
+	if err != nil {
+		current = ""
+	}
+	if current == origin || !domain.CarriedOrigin(origin) && !domain.CarriedOrigin(current) {
+		return nil
+	}
+	if _, err = e.git(ctx, checkout, "remote", "set-url", "origin", origin); err != nil {
+		return fmt.Errorf("gitengine: point session %s at its origin: %s", key, strings.ReplaceAll(err.Error(), origin, "<origin>"))
+	}
+	return nil
 }
 
 // keptCheckout reports whether key's checkout is still there: its

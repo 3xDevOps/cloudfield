@@ -721,44 +721,43 @@ func (s *Scheduler) sharedDirLogin(ctx context.Context, run *domain.Run, member 
 // starts confined, and keeps the decision on entry for the plan and the
 // record.
 func (s *Scheduler) decideConfinement(ctx context.Context, entry *supervised, run *domain.Run, ws *domain.Workspace, member *domain.Member) error {
-	var conf carry.Confinement
-	if s.cfg.Carry != nil {
-		var err error
-		profile := sync.OnceValues(func() (harness.Profile, error) {
-			p, _, err := s.launchProfile(ctx, member.ID, run.AccountMember(), run.Harness)
-			return p, err
-		})
-		conf, err = s.cfg.Carry.Confine(ctx, run, ws, carry.Facts{
-			HasProxy: s.cfg.Egress != nil,
-			DirLogin: func(ctx context.Context) (bool, error) {
-				p, err := profile()
-				if err != nil {
-					return false, err
-				}
-				return s.sharedDirLogin(ctx, run, member, p)
-			},
-			Home: func(context.Context) (carry.Reason, error) {
-				if s.cfg.Homes == nil {
-					return carry.HomeReason("", nil)
-				}
-				p, err := profile()
-				if err != nil {
-					return "", err
-				}
-				home, err := s.cfg.Homes.Path(run.HomeMember())
-				if err != nil {
-					return "", err
-				}
-				logins, err := p.LoginPaths()
-				if err != nil {
-					return "", err
-				}
-				return carry.HomeReason(home, logins)
-			},
-		})
-		if err != nil {
-			return fmt.Errorf("scheduler: decide the session's confinement: %w", err)
-		}
+	if s.cfg.Carry == nil {
+		return nil
+	}
+	profile := sync.OnceValues(func() (harness.Profile, error) {
+		p, _, err := s.launchProfile(ctx, member.ID, run.AccountMember(), run.Harness)
+		return p, err
+	})
+	conf, err := s.cfg.Carry.Confine(ctx, run, ws, carry.Facts{
+		HasProxy: s.cfg.Egress != nil,
+		DirLogin: func(ctx context.Context) (bool, error) {
+			p, err := profile()
+			if err != nil {
+				return false, err
+			}
+			return s.sharedDirLogin(ctx, run, member, p)
+		},
+		Home: func(context.Context) (carry.Reason, error) {
+			if s.cfg.Homes == nil {
+				return carry.HomeReason("", nil)
+			}
+			p, err := profile()
+			if err != nil {
+				return "", err
+			}
+			home, err := s.cfg.Homes.Path(run.HomeMember())
+			if err != nil {
+				return "", err
+			}
+			logins, err := p.LoginPaths()
+			if err != nil {
+				return "", err
+			}
+			return carry.HomeReason(home, logins)
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("scheduler: decide the session's confinement: %w", err)
 	}
 	s.mu.Lock()
 	entry.confined = conf

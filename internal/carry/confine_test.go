@@ -114,8 +114,8 @@ func TestConfinementGateWalk(t *testing.T) {
 			facts.DirLogin = func(context.Context) (bool, error) { return true, nil }
 		}, carry.ReasonAccountDirLogin},
 		{"home_links", func(_ *fixture, _ *domain.Run, facts *carry.Facts) {
-			facts.Home = func(context.Context) (carry.Reason, error) { return "home_links", nil }
-		}, "home_links"},
+			facts.Home = func(context.Context) (carry.Reason, error) { return carry.ReasonHomeLinks, nil }
+		}, carry.ReasonHomeLinks},
 	}
 	for _, tc := range reasons {
 		t.Run(tc.name, func(t *testing.T) {

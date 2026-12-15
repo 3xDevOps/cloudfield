@@ -1240,6 +1240,17 @@ type RunRepo struct {
 
 const PrimaryRepoPath = "/workspace"
 
+// CarriedGitHost is the reserved host a confined sandbox reaches its git
+// endpoint at; a checkout's origin there is
+// http://git.cloudfield.internal/<workspace>.git.
+const CarriedGitHost = "git.cloudfield.internal"
+
+// CarriedOrigin reports whether origin is a checkout origin at
+// CarriedGitHost.
+func CarriedOrigin(origin string) bool {
+	return strings.HasPrefix(origin, "http://"+CarriedGitHost+"/")
+}
+
 const ExtraReposRoot = "/repos"
 
 // RepoKey is the checkout key of the position-th extra repository (1-based) of run.

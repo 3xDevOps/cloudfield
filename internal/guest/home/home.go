@@ -43,11 +43,29 @@ const Port = 1023
 
 // Share is one host file or directory the service exposes. With Subpath set
 // it is Source/Subpath, resolved beneath Source on every request, so a
-// symlink there never leads out of Source.
+// symlink there never leads out of Source. Hidden are paths relative to
+// Source that the service answers as absent: a lookup, a listing, an open
+// or a rename onto one finds nothing there.
 type Share struct {
-	Source   string `json:"source"`
-	Subpath  string `json:"subpath,omitempty"`
-	ReadOnly bool   `json:"read_only,omitempty"`
+	Source   string   `json:"source"`
+	Subpath  string   `json:"subpath,omitempty"`
+	ReadOnly bool     `json:"read_only,omitempty"`
+	Hidden   []string `json:"hidden,omitempty"`
+}
+
+// hides reports whether rel, a clean path relative to the share's root,
+// names one of its hidden paths.
+func (s Share) hides(rel string) bool {
+	if len(s.Hidden) == 0 || rel == "" {
+		return false
+	}
+	full := path.Join(s.Subpath, rel)
+	for _, h := range s.Hidden {
+		if path.Clean(h) == full {
+			return true
+		}
+	}
+	return false
 }
 
 // Config is what one VM's service serves. Every file the VM sees is owned

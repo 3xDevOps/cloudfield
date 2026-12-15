@@ -8,15 +8,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
-// GitHost is the name a confined sandbox reaches its repositories by. The
-// egress proxy serves it itself; no resolver knows it.
-const GitHost = "git.cloudfield.internal"
-
-// OriginURL is the origin a confined sandbox's checkout of ws points at.
-func OriginURL(ws domain.WorkspaceID) string {
-	return "http://" + GitHost + "/" + string(ws) + ".git"
-}
-
 // forgeHosts are the forge's hosts whatever a workspace's origin is.
 var forgeHosts = []string{"github.com", "*.github.com"}
 
