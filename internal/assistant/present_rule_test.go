@@ -103,6 +103,27 @@ func TestPresentRuleJudgedNearest(t *testing.T) {
 	}
 }
 
+// A refusal names the field and what is wrong with it, never the value the
+// request sent there.
+func TestPresentRuleRefusalNamesFieldNotValue(t *testing.T) {
+	f := newStoreMemFixture(t)
+	const value = "member-a-private-notes"
+	for body, field := range map[string]string{
+		`{"words":"ask me before you merge anything into main","predicate":{"path_glob":["/home/` + value + `/**"]},"scope":{}}`:         "predicate.path_glob",
+		`{"words":"ask me before you merge anything into main","predicate":{"path_glob":["../` + value + `"]},"scope":{}}`:               "predicate.path_glob",
+		`{"words":"ask me before you merge anything into main","nearest":{"branch":"` + value + `[x]"},"scope":{}}`:                      "nearest.branch",
+		`{"words":"ask me before you merge anything into main","predicate":{"capability":"` + value + `"},"scope":{}}`:                   "predicate.capability",
+		`{"words":"ask me before you merge anything into main","direction":"` + value + `","scope":{}}`:                                  "direction",
+		`{"words":"ask me before you merge anything into main","until":{"at":"` + value + `"},"scope":{}}`:                               "until.at",
+		`{"words":"ask me before you merge anything into main","until":{"event":{"kind":"` + value + `","session":"run-1"}},"scope":{}}`: "until.event.kind",
+	} {
+		got := f.a.saveRule(t, appPrompt, true, body)
+		if got.State != protocol.PresentRefused || !strings.HasPrefix(got.Reason, field+": ") || strings.Contains(got.Reason, value) {
+			t.Errorf("%s = %+v; want refused naming %s without its value", body, got, field)
+		}
+	}
+}
+
 func TestPresentRuleRefusesFieldsTheSchemaDoesNotName(t *testing.T) {
 	f := newStoreMemFixture(t)
 	for body, field := range map[string]string{

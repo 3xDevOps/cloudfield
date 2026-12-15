@@ -150,34 +150,34 @@ func Validate(p protocol.MemberRulePredicate) error {
 		if p.Capability == "observe" {
 			return fieldErr("capability", "observe gates no call")
 		}
-		return fieldErr("capability", "%q is not one of %s", p.Capability, strings.Join(Capabilities, ", "))
+		return fieldErr("capability", "is not one of %s", strings.Join(Capabilities, ", "))
 	}
 	if p.Branch != "" {
 		if len(p.Branch) > maxBranchByte {
 			return fieldErr("branch", "is longer than %d bytes", maxBranchByte)
 		}
 		if strings.ContainsAny(p.Branch, "?[]\\") {
-			return fieldErr("branch", "%q: a branch is a name, or a pattern whose only wildcard is *", p.Branch)
+			return fieldErr("branch", "a branch is a name, or a pattern whose only wildcard is *")
 		}
 		if _, err := path.Match(p.Branch, ""); err != nil {
-			return fieldErr("branch", "%q: %v", p.Branch, err)
+			return fieldErr("branch", "%v", err)
 		}
 	}
 	if p.PathGlob != nil && (len(p.PathGlob) == 0 || len(p.PathGlob) > maxGlobs) {
 		return fieldErr("path_glob", "holds 1 to %d globs, not %d", maxGlobs, len(p.PathGlob))
 	}
-	for _, g := range p.PathGlob {
+	for i, g := range p.PathGlob {
 		switch {
 		case g == "":
 			return fieldErr("path_glob", "a glob is empty")
 		case len(g) > maxGlobBytes:
-			return fieldErr("path_glob", "%q is longer than %d bytes", g, maxGlobBytes)
+			return fieldErr("path_glob", "glob %d is longer than %d bytes", i+1, maxGlobBytes)
 		case strings.HasPrefix(g, "/"):
-			return fieldErr("path_glob", "%q is absolute: globs are relative to the repository", g)
+			return fieldErr("path_glob", "glob %d is absolute: globs are relative to the repository", i+1)
 		case slices.Contains(strings.Split(g, "/"), ".."):
-			return fieldErr("path_glob", "%q holds ..", g)
+			return fieldErr("path_glob", "glob %d holds ..", i+1)
 		case !doublestar.ValidatePattern(g):
-			return fieldErr("path_glob", "%q: %v", g, doublestar.ErrBadPattern)
+			return fieldErr("path_glob", "glob %d: %v", i+1, doublestar.ErrBadPattern)
 		}
 	}
 	return nil
@@ -192,7 +192,7 @@ func CheckDirection(direction string) error {
 	case protocol.MemberRuleWiden:
 		return ErrWidening
 	}
-	return fieldErr("direction", "%q is not narrow or widen", direction)
+	return fieldErr("direction", "is not narrow or widen")
 }
 
 // Enforcement is enforced for a predicate that names calls the gate sees,
@@ -218,7 +218,7 @@ func ParseUntil(u *protocol.MemberRuleUntil, now time.Time) (*time.Time, string,
 		return nil, "", fieldErr("until", "set at or event, not both")
 	case u.Event != nil:
 		if u.Event.Kind != protocol.MemberRuleUntilSessionEnded && u.Event.Kind != protocol.MemberRuleUntilSessionMerged {
-			return nil, "", fieldErr("until.event.kind", "%q is not session_ended or session_merged", u.Event.Kind)
+			return nil, "", fieldErr("until.event.kind", "is not session_ended or session_merged")
 		}
 		if u.Event.Session == "" {
 			return nil, "", fieldErr("until.event.session", "names no session")
@@ -231,16 +231,16 @@ func ParseUntil(u *protocol.MemberRuleUntil, now time.Time) (*time.Time, string,
 	if err != nil {
 		day, derr := time.Parse(time.DateOnly, u.At)
 		if derr != nil {
-			return nil, "", fieldErr("until.at", "%q is not a date (2006-01-02) or a time (RFC 3339)", u.At)
+			return nil, "", fieldErr("until.at", "is not a date (2006-01-02) or a time (RFC 3339)")
 		}
 		at = day.AddDate(0, 0, 1)
 	}
 	at = at.UTC()
 	if !at.After(now) {
-		return nil, "", fieldErr("until.at", "%s has passed", u.At)
+		return nil, "", fieldErr("until.at", "has passed")
 	}
 	if at.Sub(now) > maxUntil {
-		return nil, "", fieldErr("until.at", "%s is more than a year ahead", u.At)
+		return nil, "", fieldErr("until.at", "is more than a year ahead")
 	}
 	return &at, "", nil
 }

@@ -170,7 +170,7 @@ function RulesBody({ client }: { client: Api }) {
       setAttempt((n) => n + 1)
     },
     onOpen: openDetail,
-    approvalWording: (id) => approvalRules.find((r) => r.id === id)?.wording ?? id,
+    approvalWording: (id) => approvalRules.find((r) => r.id === id && !r.inactive)?.wording,
     onLeft: (id) => {
       const row = document.getElementById(`rule-${id}`)
       const next = (row?.nextElementSibling ?? row?.previousElementSibling) as HTMLElement | null

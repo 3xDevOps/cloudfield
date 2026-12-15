@@ -81,9 +81,9 @@ func (f *fakeMemoryIndex) MemoryRules(_ context.Context, m domain.MemberID) ([]m
 	return slices.Clone(f.rules[m]), nil
 }
 
-func (f *fakeMemoryIndex) MemberWorkspaces(_ context.Context, m domain.MemberID) (domain.WorkspaceAccess, error) {
+func (f *fakeMemoryIndex) ReachedWorkspaces(_ context.Context, m domain.MemberID) ([]domain.WorkspaceID, error) {
 	f.read(m)
-	return domain.WorkspaceAccess{Owned: map[domain.WorkspaceID]bool{"ws-shop": true}, Granted: map[domain.WorkspaceID]bool{"ws-docs": true}}, nil
+	return []domain.WorkspaceID{"ws-docs", "ws-shop"}, nil
 }
 
 func (f *fakeMemoryIndex) GetPause(_ context.Context, m domain.MemberID) (*store.Pause, error) {

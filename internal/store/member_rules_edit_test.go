@@ -110,3 +110,53 @@ func TestRuleKeepRestoresALapsedRule(t *testing.T) {
 		t.Fatalf("kept entry = %+v, %v", e, err)
 	}
 }
+
+// A member merge gives each moved entry a path of its own, whatever its
+// state, so Keep of a lapsed rule that came with the merge applies again.
+func TestRuleKeepAfterMemberMerge(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	aID, bID := memoryMembers(t, db)
+	soon := time.Now().UTC().Add(-time.Minute)
+	w := judged(bID, "ask before merges")
+	w.UntilAt = &soon
+	theirs, err := db.AddMemberRule(ctx, w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.lapse(ctx, bID, soon.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	mine, err := db.AddMemberRule(ctx, judged(aID, "ask before merges"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := db.GetMember(ctx, aID)
+	b, _ := db.GetMember(ctx, bID)
+	tx, err := db.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = mergeRows(ctx, tx, *a, *b, a.Role, false, time.Now()); err != nil {
+		_ = tx.Rollback()
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	lapsed, err := db.GetMemberRule(ctx, aID, theirs.ID)
+	if err != nil || lapsed.EndedReason != "lapsed" {
+		t.Fatalf("the merged rule = %+v, %v", lapsed, err)
+	}
+	now := time.Now().UTC()
+	next := now.Add(7 * 24 * time.Hour)
+	if _, err = db.KeepLapsedRule(ctx, aID, theirs.ID, lapsed.ChangedAt, &next, "", device, now); err != nil {
+		t.Fatalf("Keep of the merged rule = %v", err)
+	}
+	for _, r := range []*MemberRule{mine, theirs} {
+		if e, gerr := db.GetMemoryEntry(ctx, aID, r.EntryID, memstore.AudiencePage); gerr != nil || e.State != memstore.StateActive {
+			t.Fatalf("entry of %s = %+v, %v; want active", r.ID, e, gerr)
+		}
+	}
+}

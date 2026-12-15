@@ -11,9 +11,9 @@ import (
 )
 
 // rule has r, already holding its key, decided by the rule saver from raw,
-// then stores the outcome and shows its chip. A saver error frees the key,
-// so a retry decides afresh.
-func (s *Service) rule(ctx context.Context, c Call, r store.PresentRequest, raw json.RawMessage) (protocol.PresentResult, *protocol.Error) {
+// then stores the outcome, with reason once accepted, and shows its chip.
+// A saver error frees the key, so a retry decides afresh.
+func (s *Service) rule(ctx context.Context, c Call, r store.PresentRequest, reason string, raw json.RawMessage) (protocol.PresentResult, *protocol.Error) {
 	var body struct {
 		Words   string          `json:"words"`
 		Nearest json.RawMessage `json:"nearest,omitempty"`
@@ -28,7 +28,7 @@ func (s *Service) rule(ctx context.Context, c Call, r store.PresentRequest, raw 
 	if err != nil {
 		return protocol.PresentResult{}, s.drop(ctx, r, internal(err))
 	}
-	screen := protocol.Screen{RequestID: r.ID, Kind: protocol.ScreenRuleKind, WorkspaceID: r.WorkspaceID, Reason: r.Reason,
+	screen := protocol.Screen{RequestID: r.ID, Kind: protocol.ScreenRuleKind, WorkspaceID: r.WorkspaceID,
 		Rule: &protocol.ScreenRule{Words: body.Words, Sentence: got.Sentence, Enforcement: got.Enforcement}}
 	switch got.State {
 	case protocol.PresentShown:
@@ -40,8 +40,9 @@ func (s *Service) rule(ctx context.Context, c Call, r store.PresentRequest, raw 
 			return protocol.PresentResult{}, s.drop(ctx, r, internal(encErr))
 		}
 		r.State, r.Body, screen.RuleID = protocol.PresentShown, string(saved), got.RuleID
+		r.Reason, screen.Reason = reason, reason
 	case protocol.PresentParked:
-		r.Body = string(raw)
+		r.Body, r.Reason, screen.Reason = string(raw), reason, reason
 		screen.Rule.Level, screen.Rule.PayloadHash, screen.Rule.ParkedBy = r.ContextLevel, r.PayloadHash, got.Reason
 		got.Reason = ""
 	case protocol.PresentRefused:

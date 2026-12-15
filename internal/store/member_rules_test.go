@@ -453,9 +453,6 @@ func TestMemberRuleForgetKeepsHold(t *testing.T) {
 		t.Fatal(err)
 	}
 	j, _ := db.AddMemberRule(ctx, judged(m.ID, "ask me before merging anything"))
-	if err = db.SetUnloadedRules(ctx, m.ID, nil); err != nil {
-		t.Fatal(err)
-	}
 	for range 2 {
 		tx, berr := db.db.BeginTx(ctx, nil)
 		if berr != nil {

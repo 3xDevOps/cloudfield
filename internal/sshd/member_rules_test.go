@@ -184,10 +184,6 @@ func TestDeviceLessCannotAuthorize(t *testing.T) {
 			t.Errorf("%s recorded device %q", call, actors[i].Device)
 		}
 	}
-	on := json.RawMessage(`{"id":"rul-1","expected_changed_at":"2026-12-15T10:00:00Z","state":"active"}`)
-	if _, perr := e.srv.dispatch(onDevice(e, ""), e.member.ID, protocol.MethodMemberRulesSetState, on); perr != nil {
-		t.Errorf("On, which only narrows, from no device = %v", perr)
-	}
 }
 
 func TestRulesAddTypedIsJudgedNarrowing(t *testing.T) {

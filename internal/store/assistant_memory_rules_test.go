@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -44,10 +45,6 @@ func TestRuleEntriesFollowTheirRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	if err = db.SetUnloadedRules(ctx, m.ID, nil); err != nil {
-		t.Fatal(err)
-	}
 	for id, keeps := range map[string]bool{cur.EntryID: true, judgedRule.EntryID: false} {
 		e := entry(id)
 		if p, perr := db.MemoryForgetPreview(ctx, m.ID, id, e.Version); perr != nil || p.KeepsRestriction != keeps {
@@ -79,9 +76,9 @@ func TestRuleEntriesFollowTheirRules(t *testing.T) {
 	}
 }
 
-// A judged rule no MEMORY.md has loaded since it was saved or turned back
-// on holds its scope, so Forget of its words keeps the hold.
-func TestForgetHoldsAJudgedRuleNotYetLoaded(t *testing.T) {
+// A judged rule saved or turned back on counts as loaded until a MEMORY.md
+// leaves it out, so Forget of its words retires it.
+func TestNewJudgedRuleCountsAsLoaded(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
 	ctx := context.Background()
@@ -90,20 +87,35 @@ func TestForgetHoldsAJudgedRuleNotYetLoaded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, left, lerr := db.RulesForMemory(ctx, m.ID, time.Now()); lerr != nil || len(left) != 0 {
+		t.Fatalf("left out after add = %v, %v; want none", left, lerr)
+	}
+	if err = db.SetUnloadedRules(ctx, m.ID, []string{r.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err = db.SetMemberRuleState(ctx, m.ID, r.ID, r.ChangedAt, "off", device, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if r, err = db.SetMemberRuleState(ctx, m.ID, r.ID, r.ChangedAt, "active", device, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, left, lerr := db.RulesForMemory(ctx, m.ID, time.Now()); lerr != nil || len(left) != 0 {
+		t.Fatalf("left out after turning back on = %v, %v; want none", left, lerr)
+	}
 	e, err := db.GetMemoryEntry(ctx, m.ID, r.EntryID, memstore.AudiencePage)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p, perr := db.MemoryForgetPreview(ctx, m.ID, e.ID, e.Version); perr != nil || !p.KeepsRestriction {
-		t.Fatalf("preview = %+v, %v; want the restriction kept", p, perr)
+	if p, perr := db.MemoryForgetPreview(ctx, m.ID, e.ID, e.Version); perr != nil || p.KeepsRestriction {
+		t.Fatalf("preview = %+v, %v; want no restriction kept", p, perr)
 	}
 	if _, err = db.ForgetMemoryEntry(ctx, m.ID, e.ID, e.Version, memstore.PurgeForget, "dev-phone",
 		func([]memstore.PurgedEntry) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	held, err := db.GetMemberRule(ctx, m.ID, r.ID)
-	if err != nil || held.State != "active" || !held.Held {
-		t.Fatalf("after Forget = %+v, %v; want the restriction held until Lift", held, err)
+	gone, err := db.GetMemberRule(ctx, m.ID, r.ID)
+	if err != nil || gone.State != "retired" || gone.EndedReason != "forgotten" || gone.Held {
+		t.Fatalf("after Forget = %+v, %v; want it retired", gone, err)
 	}
 }
 
@@ -170,6 +182,38 @@ func TestForgetScrubsRuleRequests(t *testing.T) {
 	}
 	got, err := db.PresentRequestByKey(ctx, m.ID, "k1")
 	if err != nil || got.State != "closed" || got.Body != "{}" || got.Reason != "" || got.PayloadHash != "" {
+		t.Fatalf("the request after Forget = %+v, %v; want it closed with no words", got, err)
+	}
+}
+
+func TestForgetRuleIgnoresRefusedRequests(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	m, w := mustCreateMember(t, db), mustCreateWorkspace(t, db)
+	refused := PresentRequest{MemberID: m.ID, WorkspaceID: string(w.ID), Kind: "rule", Key: "k0", PayloadHash: "hash-k0",
+		Subject: `{"workspace":"` + string(w.ID) + `"}`, State: "refused", Refusal: "present: the rule was refused",
+		Origin: "conversation", ContextLevel: "outside", CreatedAt: time.Now()}
+	if err := db.AddPresentRequest(ctx, &refused); err != nil {
+		t.Fatal(err)
+	}
+	req := addParkedRule(t, db, m.ID, w.ID, "k1")
+	r, _, err := db.AddMemberRuleFromRequest(ctx, judged(m.ID, "ask me about database migrations first"), req.ID, req.PayloadHash, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := db.GetMemoryEntry(ctx, m.ID, r.EntryID, memstore.AudiencePage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ForgetMemoryEntry(ctx, m.ID, e.ID, e.Version, memstore.PurgeForget, "dev-phone", noPurgeCommit); err != nil {
+		t.Fatalf("Forget with a refused request stored: %v", err)
+	}
+	if _, err = db.GetMemoryEntry(ctx, m.ID, e.ID, memstore.AudiencePage); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("the forgotten entry reads %v; want not found", err)
+	}
+	got, err := db.PresentRequestByKey(ctx, m.ID, "k1")
+	if err != nil || got.State != "closed" || got.Body != "{}" {
 		t.Fatalf("the request after Forget = %+v, %v; want it closed with no words", got, err)
 	}
 }

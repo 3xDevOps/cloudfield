@@ -256,6 +256,63 @@ func TestPresentRefusalIsFinalForItsKey(t *testing.T) {
 	}
 }
 
+// The caller's reason is stored and shown only with a request that was
+// accepted: never while it is decided, never with a refusal.
+func TestRuleRequestReasonKeptOnlyOnceAccepted(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	var held []string
+	f.saver.during = func(id string) {
+		row, err := f.db.PresentRequest(ctx, f.a, id)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		held = append(held, row.Reason)
+	}
+	f.saver.result = protocol.PresentRuleResult{State: protocol.PresentRefused, Reason: "predicate.path_glob: glob 1 is absolute: globs are relative to the repository"}
+	refused, perr := f.svc.Present(ctx, f.call(f.a), f.params("k1", "ask me about database migrations first"))
+	if perr != nil || refused.State != protocol.PresentRefused {
+		t.Fatalf("got %+v, %+v", refused, perr)
+	}
+	row, err := f.db.PresentRequest(ctx, f.a, refused.RequestID)
+	if err != nil || row.Reason != "" || row.Refusal != refused.Reason {
+		t.Fatalf("stored %+v, %v; want the refusal and no reason", row, err)
+	}
+	if chip := f.screens[len(f.screens)-1]; chip.Reason != "" || chip.Refusal != refused.Reason {
+		t.Fatalf("refused chip = %+v; want the refusal and no reason", chip)
+	}
+
+	f.saver.result = protocol.PresentRuleResult{State: protocol.PresentParked}
+	parked, perr := f.svc.Present(ctx, f.call(f.a), f.params("k2", "ask me about database migrations first"))
+	if perr != nil || parked.State != protocol.PresentParked {
+		t.Fatalf("got %+v, %+v", parked, perr)
+	}
+	if row, err = f.db.PresentRequest(ctx, f.a, parked.RequestID); err != nil || row.Reason != "You asked to be asked first." {
+		t.Fatalf("stored %+v, %v; want the reason", row, err)
+	}
+	if chip := f.screens[len(f.screens)-1]; chip.Reason != "You asked to be asked first." {
+		t.Fatalf("parked chip = %+v; want the reason", chip)
+	}
+	if len(held) != 2 || held[0] != "" || held[1] != "" {
+		t.Fatalf("reasons held while deciding = %q, want none", held)
+	}
+
+	f.saver.during = nil
+	for i := range protocol.PresentMaxPerHour {
+		if _, nperr := f.svc.Present(ctx, f.call(f.a), f.params("n"+string(rune('a'+i)), "ask me about database migrations first")); nperr != nil {
+			t.Fatal(nperr)
+		}
+	}
+	limited, perr := f.svc.Present(ctx, f.call(f.a), f.params("late", "ask me about database migrations first"))
+	if perr != nil || limited.Limit != protocol.PresentLimitPerHour {
+		t.Fatalf("got %+v, %+v", limited, perr)
+	}
+	if row, err = f.db.PresentRequest(ctx, f.a, limited.RequestID); err != nil || row.Reason != "" {
+		t.Fatalf("stored over the limit %+v, %v; want no reason", row, err)
+	}
+}
+
 // A refused rule request keeps its refusal and payload hash, never its
 // body, and holds no body while it is decided.
 func TestRuleRequestRefusedKeepsNoBody(t *testing.T) {

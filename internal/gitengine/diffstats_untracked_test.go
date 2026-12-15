@@ -33,3 +33,22 @@ func TestUntrackedStatsListEveryPath(t *testing.T) {
 		t.Fatalf("stats = %+v, truncated %v; want one line counted", files, truncated)
 	}
 }
+
+// An untracked path that is not a regular file, such as a cloned
+// repository, or one gone before it is read, is listed at zero lines and
+// leaves the stat set whole.
+func TestUntrackedPathThatIsNotAFileIsListedWhole(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "ref", ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	files, truncated := statUntracked(t.Context(), root, "ref/\x00gone.txt\x00")
+	if truncated || len(files) != 2 || files[0].Path != "ref/" || files[1].Path != "gone.txt" {
+		t.Fatalf("stats = %+v, truncated %v; want both paths listed and the set whole", files, truncated)
+	}
+}

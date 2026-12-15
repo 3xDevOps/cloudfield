@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -34,7 +33,7 @@ type MemoryStore interface {
 	MarkPrivateRead(ctx context.Context, member domain.MemberID) error
 	MarkMemoryRead(ctx context.Context, member domain.MemberID) error
 	MemoryRead(ctx context.Context, member domain.MemberID) (bool, error)
-	MemberWorkspaces(ctx context.Context, member domain.MemberID) (domain.WorkspaceAccess, error)
+	ReachedWorkspaces(ctx context.Context, member domain.MemberID) ([]domain.WorkspaceID, error)
 }
 
 const (
@@ -217,6 +216,18 @@ func (c *memoryCaller) audience(ctx context.Context, t memoryTurn) (memstore.Aud
 	return memstore.AudienceConversation(row.HarnessSessionID), nil
 }
 
+// lookupAudience is audience for one entry by id or path, read with no
+// mark: a conversation's lookup finds what a page lookup finds, and only a
+// read that passes its checks and returns the entry marks the
+// conversation.
+func (c *memoryCaller) lookupAudience(ctx context.Context, t memoryTurn) (memstore.Audience, error) {
+	a, err := c.audience(ctx, t)
+	if err == nil && a.Kind == memstore.AudienceKindConversation {
+		a = memstore.AudiencePage
+	}
+	return a, err
+}
+
 // writable runs check 3 on path: the folder the tools may change, and
 // private/ only outside a wake turn.
 func writable(path string, wake bool) (memstore.Kind, error) {
@@ -281,7 +292,7 @@ func (c *memoryCaller) rate(ctx context.Context, st *memoryState, t memoryTurn) 
 // current reads the entry at path and runs check 7: an entry there must be
 // the version this context read.
 func (c *memoryCaller) current(ctx context.Context, st *memoryState, t memoryTurn, k memstore.Kind, slug, path string) (memstore.Entry, bool, error) {
-	a, err := c.audience(ctx, t)
+	a, err := c.lookupAudience(ctx, t)
 	if err != nil {
 		return memstore.Entry{}, false, err
 	}
@@ -421,19 +432,13 @@ func (c *memoryCaller) scope(ctx context.Context) (domain.WorkspaceID, error) {
 	return "", nil
 }
 
-// reached is the workspaces the member owns or was granted now.
+// reached is the workspaces the member reaches now.
 func (c *memoryCaller) reached(ctx context.Context) ([]domain.WorkspaceID, error) {
-	access, err := c.s.cfg.MemoryStore.MemberWorkspaces(ctx, c.m.id)
+	ws, err := c.s.cfg.MemoryStore.ReachedWorkspaces(ctx, c.m.id)
 	if err != nil {
 		return nil, fmt.Errorf("read your workspaces: %w", err)
 	}
-	out := slices.Collect(maps.Keys(access.Owned))
-	for id := range access.Granted {
-		if !access.Owned[id] {
-			out = append(out, id)
-		}
-	}
-	return out, nil
+	return ws, nil
 }
 
 func (c *memoryCaller) retire(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -530,7 +535,7 @@ func (c *memoryCaller) read(ctx context.Context, raw json.RawMessage) (any, erro
 	if k == memstore.KindPrivate && t.wake {
 		return nil, refusePrivate
 	}
-	a, err := c.audience(ctx, t)
+	a, err := c.lookupAudience(ctx, t)
 	if err != nil {
 		return nil, err
 	}

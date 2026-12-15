@@ -167,7 +167,7 @@ func (d *DB) KeepLapsedRule(ctx context.Context, member domain.MemberID, id stri
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, `UPDATE member_rules SET state = 'active', ended_reason = '', until_at = ?,
-			left_out = enforcement = 'judged' AND from_preference = 0,
+			left_out = 0,
 			until_event = NULLIF(?, ''), reviewed_at = NULL, changed_at = ? WHERE member_id = ? AND id = ?`,
 			until, untilEvent, at, member, r.ID); err != nil {
 			return fmt.Errorf("store: keep rule %s: %w", r.ID, err)

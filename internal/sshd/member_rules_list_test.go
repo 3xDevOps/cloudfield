@@ -93,3 +93,43 @@ func TestRulesListOverrides(t *testing.T) {
 		t.Fatalf("waiting = %+v; want %+v", got.Waiting, want)
 	}
 }
+
+// A rule lists as overridden only the approval rules of workspaces the
+// member reaches.
+func TestRulesListOverridesOnlyReachedWorkspaces(t *testing.T) {
+	t.Parallel()
+	var db *store.DB
+	e := newScopedTestEnv(t, rulesStoreConfig(t, &db))
+	ctx := t.Context()
+	_, owner := addMember(t, e, "Member B", domain.RoleAdmin, false)
+	_, a := addMember(t, e, "Member A", domain.RoleCollaborator, false)
+	shop := &domain.Workspace{Name: "shop", BaseBranch: "main", OwnerID: owner.ID}
+	billing := &domain.Workspace{Name: "billing", BaseBranch: "main", OwnerID: owner.ID}
+	for _, ws := range []*domain.Workspace{shop, billing} {
+		if err := db.CreateWorkspace(ctx, ws); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.GrantWorkspace(ctx, shop.ID, a.ID, owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, ws := range []*domain.Workspace{shop, billing} {
+		r, err := db.AddAssistantRule(ctx, a.ID, store.AssistantRuleKey{Method: protocol.MethodRunInject, WorkspaceID: string(ws.ID)}, "messages in "+ws.Name, "s")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, r.ID)
+	}
+	if _, err := db.AddMemberRule(ctx, store.RuleWrite{Member: a.ID, Words: "ask me before you message any session", Source: "message",
+		SaidAt: time.Now(), Predicate: json.RawMessage(`{"capability":"act.message"}`), Actor: store.RuleActor{Via: "dashboard"}}); err != nil {
+		t.Fatal(err)
+	}
+	var list protocol.RulesListResult
+	if perr := memoryCaller(t, e, a.ID, "dev-a")(protocol.MethodMemberRulesList, protocol.RulesListParams{}, &list); perr != nil {
+		t.Fatal(perr)
+	}
+	if len(list.Rules) != 1 || !slices.Equal(list.Rules[0].Overrides, ids[:1]) {
+		t.Fatalf("rules = %+v; want overrides %v, the approval in shop only", list.Rules, ids[:1])
+	}
+}

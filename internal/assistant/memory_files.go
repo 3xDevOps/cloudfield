@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -30,7 +29,7 @@ type MemoryIndex interface {
 	SetUnloadedRules(ctx context.Context, member domain.MemberID, ids []string) error
 	// MemoryRules are the member's active rules, held ones included.
 	MemoryRules(ctx context.Context, member domain.MemberID) ([]memfile.Rule, error)
-	MemberWorkspaces(ctx context.Context, member domain.MemberID) (domain.WorkspaceAccess, error)
+	ReachedWorkspaces(ctx context.Context, member domain.MemberID) ([]domain.WorkspaceID, error)
 	GetPause(ctx context.Context, member domain.MemberID) (*store.Pause, error)
 	DelegateAuthority(ctx context.Context, member domain.MemberID, workspace domain.WorkspaceID) (*store.Authority, error)
 	AssistantRules(ctx context.Context, member domain.MemberID) ([]store.AssistantRule, error)
@@ -90,7 +89,7 @@ func (f *memoryFiles) open(ctx context.Context, member domain.MemberID, memoryOf
 	if !ok {
 		return nil, f.plain(member)
 	}
-	if err = f.write(ctx, member, file, turnKind); err != nil {
+	if err = f.write(ctx, member, file, turnKind, true); err != nil {
 		return nil, err
 	}
 	loaded := make(map[string]bool, len(file.Loaded))
@@ -101,7 +100,9 @@ func (f *memoryFiles) open(ctx context.Context, member domain.MemberID, memoryOf
 }
 
 // rewrite renders the member's files again without starting a context,
-// so words just forgotten leave every file before the Forget returns.
+// so words just forgotten leave every file before the Forget returns. The
+// rules left out stay those of the last context opened, which is what the
+// running conversation loaded.
 func (f *memoryFiles) rewrite(ctx context.Context, member domain.MemberID, memoryOff bool) error {
 	defer f.lock(member)()
 	_, file, ok, err := f.render(ctx, member, memoryOff, f.now())
@@ -111,7 +112,7 @@ func (f *memoryFiles) rewrite(ctx context.Context, member domain.MemberID, memor
 	if !ok {
 		return f.plain(member)
 	}
-	return f.write(ctx, member, file, "forget")
+	return f.write(ctx, member, file, "forget", false)
 }
 
 // plain writes today's instruction files and removes a MEMORY.md left
@@ -163,7 +164,7 @@ func (f *memoryFiles) render(ctx context.Context, member domain.MemberID, memory
 	return mode, memfile.Render(in), true, nil
 }
 
-func (f *memoryFiles) write(ctx context.Context, member domain.MemberID, file memfile.File, turnKind string) error {
+func (f *memoryFiles) write(ctx context.Context, member domain.MemberID, file memfile.File, turnKind string, opens bool) error {
 	dir := scheduler.AssistantInstructionsDir(f.dir, member)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("assistant: create the instructions directory: %w", err)
@@ -171,8 +172,10 @@ func (f *memoryFiles) write(ctx context.Context, member domain.MemberID, file me
 	if err := memfile.WriteFiles(dir, Instructions, file.Text); err != nil {
 		return fmt.Errorf("assistant: %w", err)
 	}
-	if err := f.index.SetUnloadedRules(ctx, member, file.Unloaded); err != nil {
-		return fmt.Errorf("assistant: record rules left out of MEMORY.md: %w", err)
+	if opens {
+		if err := f.index.SetUnloadedRules(ctx, member, file.Unloaded); err != nil {
+			return fmt.Errorf("assistant: record rules left out of MEMORY.md: %w", err)
+		}
 	}
 	slog.Info("assistant memory", "member", member, "turn_kind", turnKind, "bytes", len(file.Text), "rules", len(file.Loaded),
 		"entries", file.Entries, "unloaded_rules", len(file.Unloaded))
@@ -196,17 +199,10 @@ func (f *memoryFiles) entries(ctx context.Context, member domain.MemberID) ([]me
 }
 
 func (f *memoryFiles) workspaces(ctx context.Context, member domain.MemberID) ([]domain.WorkspaceID, error) {
-	access, err := f.index.MemberWorkspaces(ctx, member)
+	ws, err := f.index.ReachedWorkspaces(ctx, member)
 	if err != nil {
 		return nil, fmt.Errorf("assistant: read workspaces for MEMORY.md: %w", err)
 	}
-	ws := slices.Collect(maps.Keys(access.Owned))
-	for id := range access.Granted {
-		if !access.Owned[id] {
-			ws = append(ws, id)
-		}
-	}
-	slices.Sort(ws)
 	return ws, nil
 }
 

@@ -233,6 +233,15 @@ func setRuleEntryStateTx(ctx context.Context, tx *sql.Tx, member domain.MemberID
 	if change == "" {
 		return fmt.Errorf("store: set rule entry state: %s", state)
 	}
+	// A preference has one current entry: the entry an Undo brings back
+	// takes the origin from its successor, which stays in the lineage by
+	// its supersedes link.
+	if state == memstore.StateActive && memstore.State(stored) == memstore.StateSuperseded && cur.PrefOrigin != "" {
+		if _, err = tx.ExecContext(ctx, `UPDATE assistant_memory SET pref_origin = '' WHERE member_id = ? AND pref_origin = ?
+			AND id <> ? AND state <> 'superseded'`, member, cur.PrefOrigin, entryID); err != nil {
+			return fmt.Errorf("store: set rule entry state: %w", err)
+		}
+	}
 	next := cur
 	next.State = state
 	if state != memstore.StateActive && next.Share == memstore.ShareShareable {

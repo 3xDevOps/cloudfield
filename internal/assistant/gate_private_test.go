@@ -348,3 +348,28 @@ func TestConnectorCardHiddenAfterMemoryReadOrRuleWords(t *testing.T) {
 		t.Fatalf("card with nothing remembered = %+v; want its text shown", got)
 	}
 }
+
+// Rule words and the text shown are compared in one normal form, NFKC,
+// so a card or reply quoting a rule in another form of the same letters
+// shows the rule's words.
+func TestRuleWordsCompareInOneNormalForm(t *testing.T) {
+	f := newStoreMemFixture(t)
+	ctx := t.Context()
+	b := f.b.m.id
+	for _, words := range []string{"Ask before ＡＰＩ releases", "keep the café menu short"} {
+		if _, err := f.db.AddMemberRule(ctx, store.RuleWrite{Member: b, Words: words, Source: "settings",
+			SaidAt: time.Now(), Actor: store.RuleActor{Via: "dashboard"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := New(Config{Dir: t.TempDir(), Store: f.db, Host: &fakeHost{}, Memory: true, MemoryStore: StoreMemory{DB: f.db}, Rules: f.db})
+	t.Cleanup(func() { _ = svc.Close() })
+	for _, text := range []string{"I will ask before API releases", "I will keep the café menu short"} {
+		if hidden, err := svc.hiddenFromConnector(ctx, b, text); err != nil || !hidden {
+			t.Fatalf("card showing %q: hidden = %v, %v; want hidden", text, hidden, err)
+		}
+		if got, err := svc.ConnectorReply(ctx, b, text); err != nil || got != "I will [memory withheld]" {
+			t.Fatalf("reply %q = %q, %v; want the rule withheld", text, got, err)
+		}
+	}
+}

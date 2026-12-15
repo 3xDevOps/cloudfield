@@ -106,10 +106,10 @@ func (d *DB) AddPresentRequest(ctx context.Context, r *PresentRequest) error {
 }
 
 // SettlePresentRequest stores what was decided for the member's request
-// while it held its key: its state, body and refusal.
+// while it held its key: its state, reason, body and refusal.
 func (d *DB) SettlePresentRequest(ctx context.Context, r PresentRequest) error {
-	res, err := d.db.ExecContext(ctx, `UPDATE present_requests SET state = ?, body = ?, refusal = ?, refusal_limit = ?
-		WHERE member_id = ? AND id = ?`, r.State, r.Body, r.Refusal, r.RefusalLimit, r.MemberID, r.ID)
+	res, err := d.db.ExecContext(ctx, `UPDATE present_requests SET state = ?, reason = ?, body = ?, refusal = ?, refusal_limit = ?
+		WHERE member_id = ? AND id = ?`, r.State, r.Reason, r.Body, r.Refusal, r.RefusalLimit, r.MemberID, r.ID)
 	if err != nil {
 		return fmt.Errorf("store: settle present request: %w", err)
 	}
@@ -197,7 +197,7 @@ func ClosePresentRulesTx(ctx context.Context, tx *sql.Tx, member domain.MemberID
 		args = append(args, id)
 	}
 	rows, err := tx.QueryContext(ctx, `UPDATE present_requests SET state = 'closed', closed_at = ?, reason = '', body = '{}', payload_hash = ''
-		WHERE member_id = ? AND kind = 'rule' AND json_extract(body, '$.rule_id') IN (?`+strings.Repeat(", ?", len(ruleIDs)-1)+`)
+		WHERE member_id = ? AND kind = 'rule' AND json_extract(CASE WHEN json_valid(body) THEN body END, '$.rule_id') IN (?`+strings.Repeat(", ?", len(ruleIDs)-1)+`)
 		RETURNING `+presentRequestColumns, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: close present rule requests: %w", err)

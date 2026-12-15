@@ -81,8 +81,8 @@ type Config struct {
 	// it and Memory.
 	MemoryStore MemoryStore
 	// MemoryNeverOn means -assistant-memory was never on: no entry, rule or
-	// conversation mark exists, so connector replies and confirmed calls
-	// read none.
+	// conversation mark exists, so connector replies, confirmed calls and
+	// instruction files read none.
 	MemoryNeverOn bool
 	// ConnectorScopes names the connector scopes, any one of which lets a
 	// connector call method; none for a method no connector may call.
@@ -157,7 +157,7 @@ func New(cfg Config) *Service {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Service{cfg: cfg, ctx: ctx, cancel: cancel, members: make(map[domain.MemberID]*member),
 		grants: &grant.Decider{Store: cfg.Store, Scopes: cfg.ConnectorScopes, QuestionScopes: cfg.QuestionScopes, Now: time.Now}}
-	if cfg.MemoryIndex != nil {
+	if cfg.MemoryIndex != nil && !cfg.MemoryNeverOn {
 		s.memory = &memoryFiles{index: cfg.MemoryIndex, dir: cfg.Dir, switchOn: cfg.Memory, now: time.Now}
 	}
 	return s

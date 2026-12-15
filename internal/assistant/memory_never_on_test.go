@@ -9,6 +9,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memfile"
 	"github.com/3xDevOps/cloudfield/internal/memstore"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
@@ -52,9 +53,15 @@ func (i countedIndex) ListMemoryEntries(ctx context.Context, m domain.MemberID, 
 	return i.StoreMemory.ListMemoryEntries(ctx, m, q)
 }
 
-// On a server where -assistant-memory was never on, a connector reply and
-// a confirmed call read neither M's tables nor the conversation marks, and
-// answer as before.
+func (i countedIndex) MemoryRules(ctx context.Context, m domain.MemberID) ([]memfile.Rule, error) {
+	i.reads.n.Add(1)
+	return i.StoreMemory.MemoryRules(ctx, m)
+}
+
+// On a server where -assistant-memory was never on, a connector reply, a
+// confirmed call, a conversation's instruction files and a preference
+// change read neither M's tables nor the conversation marks, and answer as
+// before.
 func TestMemoryNeverOnReadsNoMemoryTable(t *testing.T) {
 	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
 	if err != nil {
@@ -86,6 +93,12 @@ func TestMemoryNeverOnReadsNoMemoryTable(t *testing.T) {
 	c := pendingCards(t, svc, m)[0]
 	if c.ConnectorHidden || c.PrivateRead != "" || c.AskedBy != nil {
 		t.Fatalf("card = %+v; want today's card", c)
+	}
+	if _, err = svc.writeInstructions(t.Context(), dm.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = svc.RewriteMemoryFiles(t.Context(), dm.ID); err != nil {
+		t.Fatalf("rewrite after a preference change = %v", err)
 	}
 	if n := reads.n.Load(); n != 0 {
 		t.Fatalf("%d reads of memory tables or marks on a server where memory was never on", n)

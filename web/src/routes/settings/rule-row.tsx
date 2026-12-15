@@ -156,7 +156,7 @@ export type RowActions = {
   /** After Remove or Lift: the next row's first control, else the group heading. */
   onLeft: (id: string) => void
   /** An approval rule's wording by id, once read; else its id. */
-  approvalWording: (id: string) => string
+  approvalWording: (id: string) => string | undefined
 }
 
 function useWrite() {
@@ -201,17 +201,19 @@ function RuleEditor({ rule, actions, onDone }: { rule: MemberRule; actions: RowA
     onDone()
     toast('Rule saved', {
       duration: undoMs,
-      action: {
-        label: 'Undo',
-        onClick: () => {
-          client.assistantMemoryRuleUndo(result.rule.id).then(
-            (undone) => {
-              onReplaced(result.rule.id, undone.restored)
-            },
-            (err: unknown) => toast(errorSentence(err)),
-          )
+      ...(result.rule.keeps_history && {
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            client.assistantMemoryRuleUndo(result.rule.id).then(
+              (undone) => {
+                onReplaced(result.rule.id, undone.restored)
+              },
+              (err: unknown) => toast(errorSentence(err)),
+            )
+          },
         },
-      },
+      }),
     })
   })
   return (
@@ -319,7 +321,10 @@ export function RuleRow({ rule, actions, workspaceName, selectable, selected, on
             <Badges rule={rule} workspaceName={workspaceName} />
             <p id={captionID} className="text-ui-sm text-muted">{ruleCaption(rule, title)}</p>
             {rule.enforcement === 'enforced' && rule.sentence && !lapsed && <p className="text-ui-sm text-text">Enforced as: {rule.sentence}</p>}
-            {!lapsed && rule.overrides?.map((id) => <p key={id} className="text-ui-sm text-muted">{`Asks even where your approval rule "${actions.approvalWording(id)}" would pass`}</p>)}
+            {!lapsed && rule.overrides?.map((id) => {
+              const wording = actions.approvalWording(id)
+              return wording && <p key={id} className="text-ui-sm text-muted">{`Asks even where your approval rule "${wording}" would pass`}</p>
+            })}
             <WaitingLine rule={rule.id} />
             {lapsed
               ? mode === 'keep'

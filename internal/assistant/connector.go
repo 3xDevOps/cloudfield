@@ -182,7 +182,7 @@ func (s *Service) savedPreferences(ctx context.Context, member domain.MemberID) 
 	}
 	out := make([][]preference.Word, 0, len(listed.Preferences))
 	for _, p := range listed.Preferences {
-		if w := preference.Words(p.Text); len(w) > 0 {
+		if w := preference.Words(clean(p.Text)); len(w) > 0 {
 			out = append(out, w)
 		}
 	}
@@ -293,7 +293,7 @@ func (s *Service) memoryWords(ctx context.Context, member domain.MemberID) ([][]
 	}
 	out := make([][]preference.Word, 0, len(texts))
 	for _, t := range texts {
-		if w := preference.Words(t); len(w) > 0 {
+		if w := preference.Words(clean(t)); len(w) > 0 {
 			out = append(out, w)
 		}
 	}

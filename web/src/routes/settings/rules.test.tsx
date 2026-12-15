@@ -123,6 +123,19 @@ describe('Settings › Rules', () => {
     expect(screen.queryByText('“Never merge into release without me.”')).toBeNull()
   })
 
+  it('Edit of a rule that keeps no versions offers no Undo', async () => {
+    const kept = rule({ from_preference: true, keeps_history: false })
+    const edited = { ...kept, words: 'Never merge into release without me.', changed_at: '2026-12-15T10:00:00Z' }
+    const undo = vi.fn()
+    showRules([kept], { assistantMemoryRuleEdit: vi.fn(async () => ({ rule: edited })), assistantMemoryRuleUndo: undo })
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Rule words' }), { target: { value: edited.words } })
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findAllByText('Rule saved')
+    const saved = screen.getAllByText('Rule saved').map((t) => t.closest<HTMLElement>('[data-sonner-toast]')!).find((t) => t.dataset.index === '0')!
+    expect(within(saved).queryByRole('button', { name: 'Undo' })).toBeNull()
+  })
+
   it('Keep on a lapsed rule sends only its id, version time and new end, and the rule comes back active', async () => {
     const lapsed = rule({ id: 'rul-l', words: 'lapsed rule', until_at: '2026-12-12T00:00:00Z', state: 'retired', ended_reason: 'lapsed', lapsed: true })
     const edit = vi.fn(async () => ({ rule: rule({ id: 'rul-l', words: 'lapsed rule', until_at: '2026-12-23T00:00:00Z' }) }))
@@ -312,6 +325,17 @@ describe('Settings › Rules', () => {
     const approval = { id: 'ar-1', method: 'run.launch', wording: 'Launch sessions in shop', summary: 'Launch', created_at: '2026-12-01T10:00:00Z', uses: 3 }
     showRules([rule({ overrides: ['ar-1'] })], { assistantRules: vi.fn(async () => [approval]) })
     expect(await screen.findByText('Asks even where your approval rule "Launch sessions in shop" would pass')).toBeDefined()
+  })
+
+  it('an enforced rule names only active approval rules it asks before', async () => {
+    const approvals = [
+      { id: 'ar-1', method: 'run.inject', wording: 'Always approve messages to your own sessions in shop', summary: 'Message', created_at: '2026-12-01T10:00:00Z', uses: 3 },
+      { id: 'ar-2', method: 'run.inject', wording: 'Always approve messages to your own sessions in billing', summary: 'Message', created_at: '2026-12-01T10:00:00Z', uses: 1, inactive: 'workspace ws-2 no longer exists or you lost access to it' },
+    ]
+    showRules([rule({ overrides: ['ar-1', 'ar-2', 'ar-3'] })], { assistantRules: vi.fn(async () => approvals) })
+    expect(await screen.findByText('Asks even where your approval rule "Always approve messages to your own sessions in shop" would pass')).toBeDefined()
+    expect(screen.queryByText(/billing/)).toBeNull()
+    expect(screen.queryByText(/ar-2|ar-3/)).toBeNull()
   })
 
   it('Forget the words works on the read-mostly page, where memory lists are refused', async () => {

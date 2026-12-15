@@ -24,6 +24,9 @@ type PreferenceService interface {
 	// RecordDeleted tombstones ids before a purge commits; Scrub clears
 	// the log after.
 	RecordDeleted(ids ...string) error
+	// RecordEdit runs commit, which changes preference id's text outside
+	// Update, recording the change as Update does.
+	RecordEdit(ctx context.Context, member domain.MemberID, id string, commit func() error) error
 	Scrub()
 }
 

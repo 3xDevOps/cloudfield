@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memstore"
@@ -26,6 +27,28 @@ func memberReachesTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, ws
 	}
 	m.Access = access
 	return permissions.ActorOf(m).Reaches(ws), nil
+}
+
+// ReachedWorkspaces are the workspaces member reaches now, by the same
+// check as every scope check, sorted.
+func (d *DB) ReachedWorkspaces(ctx context.Context, member domain.MemberID) ([]domain.WorkspaceID, error) {
+	m, err := d.GetMember(ctx, member)
+	if err != nil {
+		return nil, err
+	}
+	all, err := d.ListWorkspaces(ctx)
+	if err != nil {
+		return nil, err
+	}
+	actor := permissions.ActorOf(m)
+	var out []domain.WorkspaceID
+	for _, w := range all {
+		if actor.Reaches(w.ID) {
+			out = append(out, w.ID)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
 }
 
 // SetMemoryShare sets the person's share of an entry to mine or

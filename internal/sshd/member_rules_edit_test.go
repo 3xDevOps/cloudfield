@@ -3,7 +3,10 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -53,6 +56,35 @@ func TestRulesAddWithMergesNeedsThePerson(t *testing.T) {
 	}
 	if perr := noDevice(protocol.MethodMemberRulesAdd, protocol.RulesAddParams{Words: "ask me before merging anything"}, nil); perr != nil {
 		t.Fatalf("add with no device = %v", perr)
+	}
+}
+
+// Turning a rule on needs the person present on a signed-in device, as
+// turning it off does.
+func TestRulesOnNeedsThePerson(t *testing.T) {
+	t.Parallel()
+	e, db := newRulesStoreEnv(t)
+	_, a := addMember(t, e, "Member A", domain.RoleCollaborator, false)
+	asA, noDevice := memoryCaller(t, e, a.ID, "dev-a"), memoryCaller(t, e, a.ID, "")
+	rule, err := db.AddMemberRule(t.Context(), store.RuleWrite{Member: a.ID, Words: "ask me before merging anything", Source: "settings",
+		SaidAt: time.Now().UTC(), Actor: store.RuleActor{Via: "dashboard"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var off protocol.MemberRuleResult
+	if perr := asA(protocol.MethodMemberRulesSetState, map[string]any{"id": rule.ID, "expected_changed_at": rule.ChangedAt, "state": "off"}, &off); perr != nil {
+		t.Fatalf("Off from a device = %v", perr)
+	}
+	on := map[string]any{"id": off.Rule.ID, "expected_changed_at": off.Rule.ChangedAt, "state": "active"}
+	if perr := noDevice(protocol.MethodMemberRulesSetState, on, nil); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Fatalf("On with no device = %v; want denied", perr)
+	}
+	if got, gerr := db.GetMemberRule(t.Context(), a.ID, off.Rule.ID); gerr != nil || got.State != "off" {
+		t.Fatalf("rule after a refused On = %+v, %v; want off", got, gerr)
+	}
+	var res protocol.MemberRuleResult
+	if perr := asA(protocol.MethodMemberRulesSetState, on, &res); perr != nil || res.Rule.State != "active" {
+		t.Fatalf("On from a device = %+v, %v; want active", res.Rule, perr)
 	}
 }
 
@@ -136,5 +168,47 @@ func TestPreferenceChangesRewriteInstructionFiles(t *testing.T) {
 	}
 	if n := rewrites.Load(); n != 2 {
 		t.Fatalf("rewrites after a delete = %d; want 2", n)
+	}
+}
+
+// An Edit of a rule that came from a preference and keeps no versions
+// records the replaced text as an edit of the preference does, so a
+// restored older database file does not bring the replaced words back.
+func TestRulesEditOfAPreferenceRecordsTheReplacedText(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	var db *store.DB
+	stones := filepath.Join(t.TempDir(), "preference-tombstones")
+	e := newTestEnv(t, func(c *Config) {
+		rulesStoreConfig(t, &db)(c)
+		c.Services.Preferences = preference.New(db, stones)
+	})
+	_, a := addMember(t, e, "Member A", domain.RoleCollaborator, false)
+	p := store.Preference{MemberID: a.ID, Text: "Call me Avery Example", Enabled: true, Source: "settings"}
+	if err := db.AddPreference(ctx, &p); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SyncAllPreferencesIntoMemory(ctx); err != nil {
+		t.Fatal(err)
+	}
+	was, err := db.GetPreference(ctx, a.ID, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := db.GetMemberRule(ctx, a.ID, "rul-"+strings.TrimPrefix(p.ID, "pref-"))
+	if err != nil || r.KeepsHistory {
+		t.Fatalf("imported rule = %+v, %v; want one that keeps no versions", r, err)
+	}
+	edit := map[string]any{"id": r.ID, "expected_changed_at": r.ChangedAt, "words": "Call me Sam Example"}
+	if perr := memoryCaller(t, e, a.ID, "dev-a")(protocol.MethodMemberRulesEdit, edit, nil); perr != nil {
+		t.Fatalf("Edit = %v", perr)
+	}
+	raw, err := os.ReadFile(stones)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := p.ID + " edited " + strconv.FormatInt(was.UpdatedAt.UnixMilli(), 10)
+	if !strings.Contains(string(raw), want) {
+		t.Fatalf("tombstones = %q; want the line %q", raw, want)
 	}
 }

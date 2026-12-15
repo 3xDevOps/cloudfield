@@ -324,6 +324,27 @@ func (s *Service) RecordDeleted(ids ...string) error { return s.tombstones.delet
 // Scrub clears the write-ahead log of text a delete removed.
 func (s *Service) Scrub() { s.scrub() }
 
+// RecordEdit records a change of preference id's text that commit makes
+// outside Update, as Update records its own, so no restored copy of the
+// database brings the replaced text back.
+func (s *Service) RecordEdit(ctx context.Context, member domain.MemberID, id string, commit func() error) error {
+	old, err := s.store.GetPreference(ctx, member, id)
+	if err != nil {
+		return fmt.Errorf("preference: %w", err)
+	}
+	if err = s.tombstones.settle(old); err != nil {
+		return err
+	}
+	if err = s.tombstones.edit(id, old.UpdatedAt); err != nil {
+		return err
+	}
+	if err = commit(); err != nil {
+		return err
+	}
+	s.scrub()
+	return s.tombstones.edited(id, old.UpdatedAt)
+}
+
 func (s *Service) scrub() {
 	err := s.store.CheckpointWAL(context.Background())
 	if err == nil {

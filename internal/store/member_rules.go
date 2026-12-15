@@ -328,8 +328,10 @@ func (d *DB) addMemberRuleTx(ctx context.Context, tx *sql.Tx, w RuleWrite) (*Mem
 		if !old.ChangedAt.Equal(w.BaseChangedAt) {
 			return nil, fmt.Errorf("%w: rule %s changed since it was read", ErrConflict, old.ID)
 		}
-		if err := d.setRuleState(ctx, tx, old, "superseded", "edit", now); err != nil {
-			return nil, err
+		if old.KeepsHistory {
+			if err := d.setRuleState(ctx, tx, old, "superseded", "edit", now); err != nil {
+				return nil, err
+			}
 		}
 		active--
 	}
@@ -350,6 +352,9 @@ func (d *DB) addMemberRuleTx(ctx context.Context, tx *sql.Tx, w RuleWrite) (*Mem
 		if err := addRuleEvent(ctx, tx, m, "off", now, w.Actor); err != nil {
 			return nil, err
 		}
+	}
+	if old != nil && !old.KeepsHistory {
+		return d.replaceRuleTx(ctx, tx, old, w, enforcement, predicate, now)
 	}
 	id, err := newID("rul")
 	if err != nil {
@@ -398,6 +403,56 @@ func (d *DB) addMemberRuleTx(ctx context.Context, tx *sql.Tx, w RuleWrite) (*Mem
 	return r, nil
 }
 
+// replaceRuleTx is an Edit of old, a rule that keeps no history: its row,
+// its entry and its preference take w in place, and no copy of the
+// replaced words stays.
+func (d *DB) replaceRuleTx(ctx context.Context, tx *sql.Tx, old *MemberRule, w RuleWrite, enforcement string, predicate *string, now time.Time) (*MemberRule, error) {
+	saidAt, err := encodeTime(w.SaidAt)
+	if err != nil {
+		return nil, err
+	}
+	untilAt, err := encodeTimePtr(w.UntilAt)
+	if err != nil {
+		return nil, err
+	}
+	at, err := encodeTime(now)
+	if err != nil {
+		return nil, err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE member_rules SET workspace_id = NULLIF(?, ''), work_id = NULLIF(?, ''), words = ?,
+		source = ?, source_ref = ?, said_at = ?, reason = ?, reason_by = ?, until_at = ?, until_event = NULLIF(?, ''),
+		enforcement = ?, predicate = ?, confirmed_via = ?, confirmed_device = ?, changed_at = ?
+		WHERE member_id = ? AND id = ?`,
+		w.Workspace, w.WorkID, w.Words, w.Source, w.SourceRef, saidAt, w.Reason, w.ReasonBy, untilAt, w.UntilEvent,
+		enforcement, predicate, w.Actor.Via, w.Actor.Device, at, w.Member, old.ID); err != nil {
+		return nil, fmt.Errorf("store: edit rule %s: %w", old.ID, err)
+	}
+	if old.EntryID != "" {
+		ew := RuleEntryWrite{Body: w.Words, Workspace: w.Workspace, SourceKind: w.Source, SourceRef: w.SourceRef,
+			SaidAt: w.SaidAt, Reason: w.Reason, ReasonBy: w.ReasonBy, UntilAt: w.UntilAt, UntilEvent: w.UntilEvent}
+		if _, err = d.entries().putRuleEntryTx(ctx, tx, w.Member, old.ID, ew); err != nil {
+			return nil, fmt.Errorf("store: rule %s entry: %w", old.ID, err)
+		}
+		if old.FromPreference {
+			if err = d.entries().mirrorPreferenceTx(ctx, tx, w.Member, old.EntryID, RuleMirror{Words: &w.Words, Workspace: &w.Workspace}); err != nil {
+				return nil, fmt.Errorf("store: rule %s preference: %w", old.ID, err)
+			}
+		}
+	}
+	r, err := getMemberRule(ctx, tx, w.Member, old.ID)
+	if err != nil {
+		return nil, err
+	}
+	if err = addRuleEvent(ctx, tx, r, "edited", now, w.Actor); err != nil {
+		return nil, err
+	}
+	if err = addAudit(ctx, tx, &AuditEntry{At: now, Member: w.Member, Via: w.Actor.Via, Method: AuditRuleEdit,
+		WorkspaceID: string(w.Workspace), Target: r.ID, Security: true}); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
 // importPreferenceRuleTx writes preference p's judged narrow rule rul-X,
 // naming its entry entryID, off for a disabled preference. It skips the
 // rule limit and the identical-rule check: every preference is its own
@@ -441,11 +496,10 @@ func insertMemberRule(ctx context.Context, tx *sql.Tx, id, entryID string, w Rul
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO member_rules (id, member_id, workspace_id, work_id, entry_id, words, source, source_ref,
 		said_at, reason, reason_by, until_at, until_event, direction, enforcement, predicate, state, supersedes, from_preference,
-		keeps_history, confirmed_via, confirmed_device, created_at, changed_at, left_out)
-		VALUES (?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), 'narrow', ?, ?, 'active', NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?)`,
+		keeps_history, confirmed_via, confirmed_device, created_at, changed_at)
+		VALUES (?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), 'narrow', ?, ?, 'active', NULLIF(?, ''), ?, ?, ?, ?, ?, ?)`,
 		id, w.Member, w.Workspace, w.WorkID, entryID, w.Words, w.Source, w.SourceRef, saidAt, w.Reason, w.ReasonBy, untilAt,
-		w.UntilEvent, enforcement, predicate, w.Supersedes, fromPreference, keepsHistory, w.Actor.Via, w.Actor.Device, at, at,
-		enforcement == "judged" && !fromPreference)
+		w.UntilEvent, enforcement, predicate, w.Supersedes, fromPreference, keepsHistory, w.Actor.Via, w.Actor.Device, at, at)
 	if err != nil {
 		return fmt.Errorf("store: save rule: %w", mapConstraint(err, ErrNotFound))
 	}
@@ -555,7 +609,7 @@ func (d *DB) setRuleState(ctx context.Context, tx *sql.Tx, r *MemberRule, state,
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE member_rules SET state = ?, ended_reason = ?, changed_at = ?,
-		left_out = CASE WHEN ?1 = 'active' THEN enforcement = 'judged' AND from_preference = 0 ELSE left_out END
+		left_out = CASE WHEN ?1 = 'active' THEN 0 ELSE left_out END
 		WHERE member_id = ? AND id = ?`,
 		state, reason, at, r.Member, r.ID); err != nil {
 		return fmt.Errorf("store: change rule %s: %w", r.ID, err)

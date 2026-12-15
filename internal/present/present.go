@@ -113,10 +113,11 @@ func (s *Service) Present(ctx context.Context, c Call, raw json.RawMessage) (pro
 		return protocol.PresentResult{}, internal(err)
 	}
 	now := s.now()
-	// The body is stored only once the request is parked: a refused one,
-	// such as one that looks like a secret, keeps its refusal and hash.
+	// The body and reason are stored only once the request is accepted: a
+	// refused one, such as one that looks like a secret, keeps its refusal
+	// and hash.
 	r := store.PresentRequest{MemberID: c.Member, WorkspaceID: p.Subject.Workspace, Kind: p.Kind, Key: p.Key, PayloadHash: hash,
-		Subject: string(subject), Reason: p.Reason, State: protocol.PresentParked,
+		Subject: string(subject), State: protocol.PresentParked,
 		Origin: "conversation", ContextLevel: contextLevel(ctx), CreatedAt: now}
 	if c.Wake {
 		r.Origin = "wake"
@@ -137,7 +138,7 @@ func (s *Service) Present(ctx context.Context, c Call, raw json.RawMessage) (pro
 	if res, fresh, perr := s.add(ctx, &r); perr != nil || !fresh {
 		return res, perr
 	}
-	return s.rule(ctx, c, r, p.Body)
+	return s.rule(ctx, c, r, p.Reason, p.Body)
 }
 
 func (s *Service) now() time.Time {

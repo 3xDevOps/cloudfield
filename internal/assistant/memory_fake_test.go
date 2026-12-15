@@ -169,16 +169,16 @@ func (f *fakeMemory) SearchAssistantMemory(_ context.Context, member domain.Memb
 	return out, nil
 }
 
-func (f *fakeMemory) MemberWorkspaces(_ context.Context, member domain.MemberID) (domain.WorkspaceAccess, error) {
+func (f *fakeMemory) ReachedWorkspaces(_ context.Context, member domain.MemberID) ([]domain.WorkspaceID, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	access := domain.WorkspaceAccess{Owned: map[domain.WorkspaceID]bool{}, Granted: map[domain.WorkspaceID]bool{}}
+	var out []domain.WorkspaceID
 	for _, e := range f.entries {
-		if e.Member == member && e.WorkspaceID != "" {
-			access.Owned[e.WorkspaceID] = true
+		if e.Member == member && e.WorkspaceID != "" && !slices.Contains(out, e.WorkspaceID) {
+			out = append(out, e.WorkspaceID)
 		}
 	}
-	return access, nil
+	return out, nil
 }
 
 func (f *fakeMemory) TouchMemoryEntries(_ context.Context, _ domain.MemberID, ids []string, _ time.Time) error {

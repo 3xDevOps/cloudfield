@@ -22,6 +22,8 @@ import (
 // to read.
 var errCountBudget = errors.New("gitengine: untracked content exceeds the stat set's read budget")
 
+var errNotRegular = errors.New("gitengine: not a regular file")
+
 var rawStatus = map[byte]string{'A': "added", 'D': "deleted"}
 
 // diffStats builds the snapshot stat set: raw status and numstat against
@@ -71,8 +73,8 @@ func (e *Engine) diffStats(ctx context.Context, run domain.RunID, checkout, base
 
 // statUntracked lists each NUL-separated untracked path at its line count,
 // reading at most MaxSnapshotInputBytes. A path it cannot count is listed
-// at zero and makes the set truncated: a reader of the paths, such as a
-// rule on changed files, needs every one.
+// at zero; one whose content could not be read in full, rather than one
+// that is not a regular file or is gone, makes the set truncated.
 func statUntracked(ctx context.Context, root *os.Root, untracked string) (files []events.FileDiffStat, truncated bool) {
 	budget := int64(MaxSnapshotInputBytes)
 	for path := range strings.SplitSeq(untracked, "\x00") {
@@ -81,7 +83,8 @@ func statUntracked(ctx context.Context, root *os.Root, untracked string) (files 
 		}
 		lines, read, err := countLines(ctx, root, path, budget)
 		if err != nil {
-			lines, read, truncated = 0, 0, true
+			lines, read = 0, 0
+			truncated = truncated || !errors.Is(err, errNotRegular) && !errors.Is(err, fs.ErrNotExist)
 		}
 		budget -= read
 		files = append(files, events.FileDiffStat{Path: path, Additions: lines, Status: "added"})
@@ -133,7 +136,7 @@ func countLines(ctx context.Context, root *os.Root, path string, budget int64) (
 		return 1, 0, nil
 	}
 	if !fi.Mode().IsRegular() {
-		return 0, 0, fmt.Errorf("gitengine: not a regular file: %s", path)
+		return 0, 0, fmt.Errorf("%w: %s", errNotRegular, path)
 	}
 	need := min(fi.Size(), countBytesCap)
 	if need > budget {

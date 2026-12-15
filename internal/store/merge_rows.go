@@ -121,8 +121,8 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 		{"pushed cards", `DELETE FROM push_cards WHERE member_id = ?1`},
 		{"assistant preferences", `UPDATE member_preferences SET member_id = ?2 WHERE member_id = ?1`},
 		{"assistant memory paths", `UPDATE assistant_memory SET slug = rtrim(substr(slug, 1, 41), '-') || '-' || substr(id, -6)
-			WHERE member_id = ?1 AND state IN ('active', 'quarantined') AND EXISTS (SELECT 1 FROM assistant_memory s
-				WHERE s.member_id = ?2 AND s.kind = assistant_memory.kind AND s.slug = assistant_memory.slug AND s.state = assistant_memory.state)`},
+			WHERE member_id = ?1 AND EXISTS (SELECT 1 FROM assistant_memory s
+				WHERE s.member_id = ?2 AND s.kind = assistant_memory.kind AND s.slug = assistant_memory.slug)`},
 		{"assistant memory", `UPDATE assistant_memory SET member_id = ?2 WHERE member_id = ?1`},
 		{"assistant memory purges", `UPDATE assistant_memory_purges SET member_id = ?2 WHERE member_id = ?1`},
 		{"rules", `UPDATE member_rules SET member_id = ?2 WHERE member_id = ?1`},

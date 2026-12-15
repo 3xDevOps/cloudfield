@@ -337,7 +337,29 @@ func (s *Server) rulesEdit(svc MemberRuleService, ctx context.Context, member do
 		w.Predicate = old.Predicate
 	}
 	w.Supersedes, w.BaseChangedAt = old.ID, p.ExpectedChangedAt
-	r, err := svc.AddMemberRule(ctx, w)
+	var r *store.MemberRule
+	save := func() (err error) {
+		r, err = svc.AddMemberRule(ctx, w)
+		return err
+	}
+	// A rule from a preference that keeps no versions is changed in place,
+	// so its preference's replaced text is recorded as a preference edit's.
+	origin := ""
+	if old.FromPreference && !old.KeepsHistory && old.EntryID != "" && w.Words != old.Words {
+		e, gerr := s.cfg.Store.GetMemoryEntry(ctx, member, old.EntryID, memstore.AudiencePage)
+		if gerr != nil {
+			return nil, gerr
+		}
+		origin = e.PrefOrigin
+	}
+	switch prefs := s.cfg.Services.Preferences; {
+	case origin == "":
+		err = save()
+	case prefs == nil:
+		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "preference service not configured"}
+	default:
+		err = prefs.RecordEdit(ctx, member, origin, save)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -422,6 +444,9 @@ func (s *Server) rulesSetState(svc MemberRuleService, ctx context.Context, membe
 	case "active":
 		if !svc.AssistantMemoryOn() {
 			return nil, errMemoryOff
+		}
+		if _, ok := s.PersonPresent(ctx); !ok {
+			return nil, errNoDevice
 		}
 	default:
 		return nil, &memberrule.FieldError{Field: "state", Reason: p.State + " is not off or active"}
@@ -618,7 +643,8 @@ func (v ruleView) overrides(r *store.MemberRule) []string {
 		if !gated || p.Capability != "" && p.Capability != capability {
 			continue
 		}
-		if r.Workspace != "" && a.Key.WorkspaceID != string(r.Workspace) {
+		if r.Workspace != "" && a.Key.WorkspaceID != string(r.Workspace) ||
+			a.Key.WorkspaceID != "" && !v.actor.Reaches(domain.WorkspaceID(a.Key.WorkspaceID)) {
 			continue
 		}
 		out = append(out, a.ID)
