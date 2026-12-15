@@ -61,6 +61,9 @@ func (s *Server) workspaceAdd(ctx context.Context, member domain.MemberID, param
 	if perr != nil {
 		return nil, perr
 	}
+	if perr = setupFromAssistant(ctx, p.Environment); perr != nil {
+		return nil, perr
+	}
 	s.authorizationMu.Lock()
 	defer s.authorizationMu.Unlock()
 	if err := s.requireIn(ctx, member, permissions.CreateWorkspace, "", protocol.MethodWorkspaceAdd); err != nil {
@@ -115,6 +118,9 @@ func (s *Server) workspaceDelete(ctx context.Context, member domain.MemberID, pa
 	defer s.authorizationMu.Unlock()
 	if err := s.requireIn(ctx, member, permissions.WorkspaceAdmin, ws, protocol.MethodWorkspaceDelete); err != nil {
 		return nil, err
+	}
+	if perr := s.dailyDelete(ctx, member, params, ws); perr != nil {
+		return nil, perr
 	}
 	if s.cfg.DeleteWorkspace == nil {
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "workspace deletion is not configured"}

@@ -18,20 +18,25 @@ func init() {
 		protocol.MethodScheduleDelete: {Params: protocol.ScheduleDeleteParams{}, Fields: scheduleReply},
 		protocol.MethodMemoryRm:       {Params: protocol.MemoryRmParams{}, Fields: []string{"ids", "warnings"}},
 	} {
-		accessTiers[method] = tierConfirmed
-		fields[method] = shape
-		dailyMethods[method] = true
-		actSummaries[method] = summarizeAdmin
-		dailyFacts[method] = func(s *Server, ctx context.Context, params json.RawMessage) ([]protocol.DailyFact, *protocol.Error) {
-			card, rpcErr := s.adminCard(ctx, method, params)
-			return card.Facts, rpcErr
-		}
+		addAdminMethod(method, shape)
 	}
 }
 
-// summarizeAdmin writes the card the server makes of a template, schedule
-// or note call, which refuses what the call's handler would refuse the
-// member.
+// addAdminMethod serves method behind assistant-actions, confirmed on the
+// card daily.admin.card writes of it, with shape.
+func addAdminMethod(method string, shape secretscreen.Shape) {
+	accessTiers[method] = tierConfirmed
+	fields[method] = shape
+	dailyMethods[method] = true
+	actSummaries[method] = summarizeAdmin
+	dailyFacts[method] = func(s *Server, ctx context.Context, params json.RawMessage) ([]protocol.DailyFact, *protocol.Error) {
+		card, rpcErr := s.adminCard(ctx, method, params)
+		return card.Facts, rpcErr
+	}
+}
+
+// summarizeAdmin writes the card the server makes of an administration
+// call, which refuses what the call's handler would refuse the member.
 func summarizeAdmin(s *Server, ctx context.Context, req protocol.Request, c *protocol.AssistantConfirmation) *protocol.Error {
 	card, rpcErr := s.adminCard(ctx, req.Method, req.Params)
 	if rpcErr != nil {

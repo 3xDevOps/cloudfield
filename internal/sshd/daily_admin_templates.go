@@ -37,6 +37,7 @@ const (
 // schedules.
 type adminCard struct {
 	member    domain.MemberID
+	params    json.RawMessage
 	workspace domain.WorkspaceID
 	name      string
 	role      string
@@ -73,6 +74,9 @@ func (s *Server) adminCardNow(ctx context.Context, member domain.MemberID, p pro
 	case protocol.MethodMemoryRm:
 		return adminCardOf(s, ctx, member, p, permissions.Push, func(p protocol.MemoryRmParams) string { return p.WorkspaceID }, s.noteRemoveCard)
 	}
+	if write, ok := adminCards[p.Method]; ok {
+		return write(s, ctx, member, p)
+	}
 	return protocol.DailyCard{}, invalidParams(fmt.Sprintf("%s: no card for %q", protocol.MethodDailyAdminCard, p.Method))
 }
 
@@ -101,8 +105,8 @@ func adminCardOf[P any](s *Server, ctx context.Context, member domain.MemberID, 
 		return protocol.DailyCard{}, rpcError(err)
 	}
 	role, _ := actor.RoleIn(workspace)
-	a := &adminCard{member: member, workspace: workspace, name: ws.Name, role: string(role)}
-	if call.Method != protocol.MethodMemoryRm {
+	a := &adminCard{member: member, workspace: workspace, name: ws.Name, role: string(role), params: call.Params}
+	if _, other := adminCards[call.Method]; call.Method != protocol.MethodMemoryRm && !other {
 		svc, terr := s.templates()
 		if terr != nil {
 			return protocol.DailyCard{}, terr
@@ -392,37 +396,52 @@ func (s *Server) asShown(ctx context.Context, member domain.MemberID, method str
 }
 
 func (s *Server) factsHold(ctx context.Context, member domain.MemberID, method string, params json.RawMessage) *protocol.Error {
-	refuse := &protocol.Error{Code: protocol.CodeDenied, Message: method + ": the Assistant runs this only from a card you approve in the Cloudfield app"}
-	v := grants.VoucherOf(ctx)
-	if v.Card == "" {
-		return refuse
-	}
-	row, err := s.cfg.Store.AssistantCard(ctx, member, v.Card)
-	if errors.Is(err, store.ErrNotFound) {
-		return refuse
-	}
-	if err != nil {
-		return &protocol.Error{Code: protocol.CodeInternal, Message: method + ": read the approved card " + v.Card + ": " + err.Error()}
-	}
-	var shown protocol.AssistantConfirmation
-	if err = json.Unmarshal([]byte(row.Card), &shown); err != nil {
-		return &protocol.Error{Code: protocol.CodeInternal, Message: method + ": decode the approved card " + v.Card + ": " + err.Error()}
-	}
-	if row.State != protocol.AssistantCardRunning || row.Method != method || row.Params != string(params) || shown.Daily == nil {
-		return refuse
+	shown, perr := s.approvedCard(ctx, member, method, params)
+	if perr != nil {
+		return perr
 	}
 	now, perr := s.adminCardNow(ctx, member, protocol.DailyAdminCardParams{Method: method, Params: params})
 	if perr != nil {
 		return perr
 	}
-	for _, was := range shown.Daily.Facts {
-		i := slices.IndexFunc(now.Facts, func(f protocol.DailyFact) bool { return f.Name == was.Name })
-		if i < 0 || now.Facts[i].Value != was.Value {
+	return factsStill(shown.Facts, now.Facts)
+}
+
+// approvedCard is the card of member's running card behind ctx, made for
+// exactly method and params, which it refuses otherwise.
+func (s *Server) approvedCard(ctx context.Context, member domain.MemberID, method string, params json.RawMessage) (*protocol.DailyCard, *protocol.Error) {
+	refuse := &protocol.Error{Code: protocol.CodeDenied, Message: method + ": the Assistant runs this only from a card you approve in the Cloudfield app"}
+	v := grants.VoucherOf(ctx)
+	if v.Card == "" {
+		return nil, refuse
+	}
+	row, err := s.cfg.Store.AssistantCard(ctx, member, v.Card)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, refuse
+	}
+	if err != nil {
+		return nil, &protocol.Error{Code: protocol.CodeInternal, Message: method + ": read the approved card " + v.Card + ": " + err.Error()}
+	}
+	var shown protocol.AssistantConfirmation
+	if err = json.Unmarshal([]byte(row.Card), &shown); err != nil {
+		return nil, &protocol.Error{Code: protocol.CodeInternal, Message: method + ": decode the approved card " + v.Card + ": " + err.Error()}
+	}
+	if row.State != protocol.AssistantCardRunning || row.Method != method || row.Params != string(params) || shown.Daily == nil {
+		return nil, refuse
+	}
+	return shown.Daily, nil
+}
+
+// factsStill refuses when a fact of was reads otherwise in now.
+func factsStill(was, now []protocol.DailyFact) *protocol.Error {
+	for _, f := range was {
+		i := slices.IndexFunc(now, func(n protocol.DailyFact) bool { return n.Name == f.Name })
+		if i < 0 || now[i].Value != f.Value {
 			is := "gone"
 			if i >= 0 {
-				is = now.Facts[i].Value
+				is = now[i].Value
 			}
-			return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Nothing was run: %s changed after the card was made. It was %s; it is now %s.", was.Label, was.Value, is)}
+			return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Nothing was run: %s changed after the card was made. It was %s; it is now %s.", f.Label, f.Value, is)}
 		}
 	}
 	return nil

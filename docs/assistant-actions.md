@@ -70,6 +70,113 @@ and budget hint, its schedule, your role in the workspace and a removed
 note's text. A template save or delete checks them again in the same step
 that writes. If one changed, nothing runs and the card names it.
 
+## Workspaces
+
+`aether_workspace_admin` also adds, changes and deletes workspaces. Each
+action is a card; who may ask is who may make the call by hand.
+
+| Action | Method | The card shows | Button |
+|---|---|---|---|
+| `workspace_add` | `workspace.add` | The name, base branch and every variable | **Add** |
+| `workspace_import` | `workspace.import` with `auth: public` | The name, source, branch, origin and every variable | **Add** |
+| `workspace_delete` | `workspace.delete` | What is deleted, and every session with its unmerged work | **Delete *name*** |
+| `settings` | `workspace.settings` with `questions`, `knowledge` or `branch_prefix` | Each switch it sets, before and after | **Save** |
+| `origin` | `workspace.origin` | The origin before and after | **Set origin** |
+| `environment` | `workspace.environment.set` without `setup_script` | Each plain variable and egress host it sets or removes, before and after, and the egress switch | **Save** |
+| `mirror_warm`, `mirror_refresh`, `mirror_disable` | `workspace.mirror.warm`, `.refresh`, `.disable` | The mirror as it is | **Warm**, **Refresh**, **Turn off** |
+| `mirror_adopt` | `workspace.mirror.adopt` | The candidate commit and generation, and the base it replaces | **Use this commit** |
+| `mirror_configure` | `workspace.mirror.configure` with `auth: public` | The mirror as it is, and the new source and branch | **Save** |
+| `access_revoke` | `workspace.access.revoke` with `member_id` | The member and their role | **Remove *name*** |
+| `subsessions` | `child.settings` turning subsessions or a choice off | Your subsession default before and after | **Save** |
+
+The Assistant does not change these; it refuses each before any card:
+
+- `steer_others`, in any letter case and with any value: "steer_others is
+  changed only by you, in the workspace's settings."
+- The setup script, also in a workspace it adds: "The setup script is
+  changed only by you, in the workspace's environment settings."
+- A secret, and a variable that holds a secret now: "Only you set a secret,
+  in the workspace's environment settings." and "NAME holds a secret; only
+  you change or remove it." No card shows a secret's value.
+- A GitHub or deploy-key source for an import or a mirror: "auth deploy-key:
+  a GitHub or deploy-key source is set up only by you, by hand; the
+  Assistant sets up public sources."
+- Turning subsessions, or one choice of them, on, since subsessions may cost
+  money: "child.settings: only you turn subsessions on, in Settings →
+  Subsessions; the Assistant turns them off"
+
+The delete card puts unmerged work first: "N sessions have work on no
+branch the server knows is merged." A session with commits on no merged
+branch, or with a pull request that was open when Cloudfield last checked,
+counts, and its row names them. The card is refused while a session is not
+ended: "Session ID is STATUS; close or stop unfinished sessions before
+deleting the workspace." The button names the workspace; there is no name to
+type. A delete card lists every session it deletes. A workspace whose list
+does not fit a card, over 199 sessions or past the card's 32 KiB size limit,
+which long titles and unmerged work reach sooner, is refused: "A delete card
+lists every session it deletes, and the N sessions of NAME do not fit on
+one. Delete NAME from its page in the dashboard."
+
+`access_revoke` is refused before the card while the member has a session
+or a schedule in the workspace, naming each.
+
+A card reads again when you approve it the values it shows: the switches,
+origin, variables and egress hosts, the mirror, the member's access and
+role, your subsession settings, the workspace's sessions and your role. A
+settings change, an environment change and a delete check them again in the
+same step that writes. If one changed, nothing runs and the card names it.
+
+## Your own settings
+
+`aether_workspace_admin` also changes your own settings and has the
+Assistant do less on its own. Each action is a card.
+
+| Action | Method | The card shows | Button |
+|---|---|---|---|
+| `notifications` | `notify.prefs.set` | Each setting it changes, before and after | **Change** |
+| `rename`, `color`, `git_identity` | `member.rename`, `member.color`, `member.git` | Your name, color or git name and email, before and after | **Change** |
+| `login_rename` | `agent.login.rename` with `agent: claude` | The login's name before and after | **Change** |
+| `linear_disconnect`, `slack_unlink` | `linear.disconnect`, `slack.unlink` | What is disconnected | **Disconnect** |
+| `connector_revoke` | `connector.revoke` | The connector, its client and scopes | **Revoke** |
+| `invitation_revoke` | `member.invitation.revoke` | Who was invited, as what, and who made the invitation | **Revoke** |
+| `grant_revoke` | `grant.revoke` | The grant's capabilities now and after | **Revoke** |
+| `rule_revoke` | `assistant.rules.revoke` | The rule's whole wording, what it covers and its method | **Remove rule** |
+
+A notification card that turns pushes off says `Cards waiting for you still
+push.`
+
+The Assistant acts only on you. It refuses, before any card and again when
+the call runs:
+
+- another member's name, color or git identity: "Only you change another
+  member's profile, from Members."
+- another member's connector, also for a super admin: "Only the connector's
+  owner revokes it from the Assistant."
+- a Codex login: "only you change your codex logins; the Assistant changes
+  Claude logins".
+
+What decides which login a session uses and bills stays with you, even on a
+card: the order and automatic use of your logins, removing a login, and
+stopping an account share, which moves a teammate's sessions to another
+login. The Assistant is not offered these, and the server refuses them from
+it: "agent.login.order: only you change which login your sessions use and
+bill, on the Agents page; the Assistant does not" and "account.revoke: only
+you stop sharing your account, with cloudfield account revoke; the Assistant
+does not".
+
+It never widens what it may do alone. `grant.set`, `ceiling.set`,
+`delegate.resume`, `assistant.settings` and `assistant.confirm` are not
+served to it with every option on, and their handlers refuse it: "only you
+can change what the Assistant may do without asking, from the Cloudfield app
+or the cloudfield CLI". `grant.revoke` and `assistant.rules.revoke` run from
+the Assistant only on the card you approved for that call, with
+`assistant-actions` on; from a connector they stay refused.
+
+A card reads its facts again when you approve it: your settings as shown,
+your logins, the grant's version and the rule. If one changed, nothing runs and the card
+names it, for example `Nothing was run: Your grant changed after the card
+was made. It was version 1; it is now version 2.`
+
 ## Sessions
 
 With the server option `assistant-actions` on

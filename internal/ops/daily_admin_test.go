@@ -1,40 +1,35 @@
 package ops
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 // TestWorkspaceAdminActionsCallTheirMethod: each action of the registered
 // aether_workspace_admin tool takes its params as an object and calls its
 // method with them, and only it.
 func TestWorkspaceAdminActionsCallTheirMethod(t *testing.T) {
-	for _, tc := range []struct {
-		args   map[string]any
-		method string
-		params string
-	}{
-		{map[string]any{"action": "template_save", "params": map[string]any{"workspace_id": "ws-1", "name": "nightly", "task": "run the tests"}},
-			"template.save", `{"name":"nightly","task":"run the tests","workspace_id":"ws-1"}`},
-		{map[string]any{"action": "template_delete", "params": map[string]any{"workspace_id": "ws-1", "name": "nightly"}},
-			"template.delete", `{"name":"nightly","workspace_id":"ws-1"}`},
-		{map[string]any{"action": "schedule_save", "params": map[string]any{"workspace_id": "ws-1", "template": "nightly", "cron": "0 3 * * 1-5"}},
-			"schedule.save", `{"cron":"0 3 * * 1-5","template":"nightly","workspace_id":"ws-1"}`},
-		{map[string]any{"action": "schedule_delete", "params": map[string]any{"workspace_id": "ws-1", "template": "nightly"}},
-			"schedule.delete", `{"template":"nightly","workspace_id":"ws-1"}`},
-		{map[string]any{"action": "note_remove", "params": map[string]any{"workspace_id": "ws-1", "id": "note-1"}},
-			"memory.rm", `{"id":"note-1","workspace_id":"ws-1"}`},
-	} {
+	params := map[string]any{"workspace_id": "ws-1", "name": "nightly"}
+	want, _ := json.Marshal(params)
+	for _, a := range adminActions {
 		f := newFake(t)
-		f.answers[tc.method] = returns(struct{}{})
-		run(t, sessionControlTools(t, f), "aether_workspace_admin", tc.args)
-		if len(f.calls) != 1 || f.calls[0].method != tc.method || f.calls[0].params != tc.params {
-			t.Errorf("%v called %+v, want only %s %s", tc.args, f.calls, tc.method, tc.params)
+		f.answers[a[1]] = returns(struct{}{})
+		run(t, sessionControlTools(t, f), "aether_workspace_admin", map[string]any{"action": a[0], "params": params})
+		if len(f.calls) != 1 || f.calls[0].method != a[1] || f.calls[0].params != string(want) {
+			t.Errorf("%s called %+v, want only %s %s", a[0], f.calls, a[1], want)
 		}
+	}
+	if len(adminActions) != 29 {
+		t.Errorf("aether_workspace_admin has %d actions, want 29", len(adminActions))
 	}
 }
 
-func TestWorkspaceAdminToolFitsItsBudget(t *testing.T) {
+// TestWorkspaceAdminToolBytes measures aether_workspace_admin as the
+// tool list counts it.
+func TestWorkspaceAdminToolBytes(t *testing.T) {
 	n := dailyToolBytes(t, "aether_workspace_admin")
 	t.Logf("aether_workspace_admin: %d bytes", n)
-	if n > 750 {
-		t.Errorf("aether_workspace_admin is %d bytes, want at most 750", n)
+	if n > 1225 {
+		t.Errorf("aether_workspace_admin is %d bytes, want at most 1225", n)
 	}
 }

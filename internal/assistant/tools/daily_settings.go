@@ -1,0 +1,24 @@
+package tools
+
+import (
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/secretscreen"
+)
+
+func init() {
+	for method, shape := range map[string]secretscreen.Shape{
+		protocol.MethodNotifyPrefsSet:         {Params: protocol.NotifyPrefs{}, Fields: []string{"push", "level", "digest", "quiet_hours"}},
+		protocol.MethodMemberRename:           {Params: protocol.MemberRenameParams{}, Fields: []string{"member.display_name"}},
+		protocol.MethodMemberColor:            {Params: protocol.MemberColorParams{}, Fields: []string{"member.color"}},
+		protocol.MethodMemberGit:              {Params: protocol.MemberGitParams{}},
+		protocol.MethodAgentLoginRename:       {Params: protocol.AgentLoginRenameParams{}},
+		protocol.MethodLinearDisconnect:       {Params: struct{}{}},
+		protocol.MethodSlackUnlink:            {Params: struct{}{}, Fields: []string{"link.user_id", "link.team_id"}},
+		protocol.MethodConnectorRevoke:        {Params: protocol.ConnectorRevokeParams{}},
+		protocol.MethodMemberInvitationRevoke: {Params: protocol.MemberInvitationRevokeParams{}},
+		protocol.MethodGrantRevoke:            {Params: protocol.GrantWorkspaceParams{}},
+		protocol.MethodAssistantRuleRevoke:    {Params: protocol.AssistantRuleRevokeParams{}},
+	} {
+		addAdminMethod(method, shape)
+	}
+}

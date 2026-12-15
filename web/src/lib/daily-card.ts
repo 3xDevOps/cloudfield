@@ -1,6 +1,6 @@
 /** What a daily card acts on, as the server read it (protocol.DailyTarget). */
 export interface DailyTarget {
-  kind: 'run' | 'workspace' | 'question' | 'environment' | 'terminal' | 'memory'
+  kind: 'run' | 'workspace' | 'question' | 'environment' | 'terminal' | 'memory' | 'server' | 'member'
   id: string
   label: string
 }

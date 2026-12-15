@@ -403,6 +403,9 @@ func (s *Server) agentLoginRename(ctx context.Context, member domain.MemberID, r
 // under the launch authorization lock and the scheduler's lock on the
 // member's logins. It does not sign the login out at Anthropic.
 func (s *Server) agentLoginRemove(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	if perr := paysInPerson(ctx, protocol.MethodAgentLoginRemove); perr != nil {
+		return nil, perr
+	}
 	p, perr := decodeParams[protocol.AgentLoginParams](raw)
 	if perr != nil {
 		return nil, perr
@@ -459,6 +462,9 @@ func (s *Server) agentLoginRemove(ctx context.Context, member domain.MemberID, r
 }
 
 func (s *Server) agentLoginOrder(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	if perr := paysInPerson(ctx, protocol.MethodAgentLoginOrder); perr != nil {
+		return nil, perr
+	}
 	p, perr := decodeParams[protocol.AgentLoginOrderParams](raw)
 	if perr != nil {
 		return nil, perr
@@ -488,6 +494,9 @@ func (s *Server) agentLoginOrder(ctx context.Context, member domain.MemberID, ra
 }
 
 func (s *Server) agentLoginAutomatic(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	if perr := paysInPerson(ctx, protocol.MethodAgentLoginAutomatic); perr != nil {
+		return nil, perr
+	}
 	p, perr := decodeParams[protocol.AgentLoginAutomaticParams](raw)
 	if perr != nil {
 		return nil, perr

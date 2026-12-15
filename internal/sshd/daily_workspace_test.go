@@ -1,0 +1,455 @@
+package sshd
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	mirrorservice "github.com/3xDevOps/cloudfield/internal/mirror"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/secretstore"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// anyCard is a card with no facts: a call under it is held only to the
+// rules its handler adds for the Assistant.
+var anyCard = protocol.DailyCard{Title: "test"}
+
+func workspaceCardEnv(t *testing.T) *testEnv {
+	t.Helper()
+	return newTestEnv(t, func(c *Config) {
+		c.AssistantActions = true
+		c.Secrets = secretstore.New(t.TempDir())
+		c.Services.Mirrors = &mirrorRPCFake{}
+	})
+}
+
+func setEnvironment(t *testing.T, e *testEnv, p protocol.WorkspaceEnvironmentSetParams) {
+	t.Helper()
+	p.WorkspaceID = string(e.ws.ID)
+	if _, perr := e.srv.Local(e.member.ID).Call(t.Context(), protocol.MethodWorkspaceEnvironmentSet, repoParams(t, p)); perr != nil {
+		t.Fatal(perr)
+	}
+}
+
+func refusedWith(t *testing.T, what string, perr *protocol.Error, want string) {
+	t.Helper()
+	if perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, want) {
+		t.Errorf("%s = %+v, want denied: %s", what, perr, want)
+	}
+}
+
+func TestSteerOthersRefusedFromAssistant(t *testing.T) {
+	t.Parallel()
+	e := workspaceCardEnv(t)
+	ws := string(e.ws.ID)
+	for _, params := range []map[string]any{
+		{"workspace_id": ws, "steer_others": "admins_only"},
+		{"workspace_id": ws, "steer_others": nil, "questions": true},
+		{"workspace_id": ws, "STEER_OTHERS": "", "knowledge": true},
+	} {
+		_, perr := adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceSettings, params)
+		refusedWith(t, "card", perr, steerOthersRefused)
+		refusedWith(t, "the Assistant's call", runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceSettings, params, anyCard), steerOthersRefused)
+	}
+	if _, perr := e.srv.Local(e.member.ID).Call(t.Context(), protocol.MethodWorkspaceSettings, repoParams(t, map[string]any{"workspace_id": ws, "steer_others": "admins_only"})); perr != nil {
+		t.Fatalf("a person's steer_others = %+v", perr)
+	}
+}
+
+func TestAssistantSettingsChangeOnlyTheNamedSwitches(t *testing.T) {
+	t.Parallel()
+	e := workspaceCardEnv(t)
+	ws := string(e.ws.ID)
+	if _, perr := e.srv.Local(e.member.ID).Call(t.Context(), protocol.MethodWorkspaceSettings, repoParams(t, map[string]any{"workspace_id": ws, "steer_others": "admins_only"})); perr != nil {
+		t.Fatal(perr)
+	}
+	if _, perr := adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceSettings, map[string]any{"workspace_id": ws}); perr == nil || perr.Code != protocol.CodeInvalidParams {
+		t.Fatalf("card that sets nothing = %+v, want refused", perr)
+	}
+	params := map[string]any{"workspace_id": ws, "questions": false, "branch_prefix": "team/"}
+	card := mustAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceSettings, params)
+	if cardLine(card, "Questions") != "on → off" || cardLine(card, "Branch prefix") != `"cloudfield/" → "team/"` || cardLine(card, "Knowledge") != "" {
+		t.Fatalf("card lines = %+v", card.Lines)
+	}
+	if perr := runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceSettings, params, card); perr != nil {
+		t.Fatal(perr)
+	}
+	w, err := e.db.GetWorkspace(t.Context(), e.ws.ID)
+	if err != nil || w.Questions || w.BranchPrefix != "team/" || w.SteerOthers != domain.SteerOthersAdminsOnly {
+		t.Fatalf("workspace = %+v, %v; want questions and the prefix set, steer_others kept", w, err)
+	}
+}
+
+func TestWorkspaceSettingsCardRefusesChangedValue(t *testing.T) {
+	t.Parallel()
+	e := workspaceCardEnv(t)
+	params := protocol.WorkspaceSettingsParams{WorkspaceID: string(e.ws.ID), Knowledge: new(true)}
+	card := mustAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceSettings, params)
+	if _, perr := e.srv.Local(e.member.ID).Call(t.Context(), protocol.MethodWorkspaceSettings, repoParams(t, protocol.WorkspaceSettingsParams{WorkspaceID: string(e.ws.ID), Questions: new(false)})); perr != nil {
+		t.Fatal(perr)
+	}
+	perr := runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceSettings, params, card)
+	if perr == nil || perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, "Questions changed after the card was made. It was on; it is now off.") {
+		t.Fatalf("settings after another change = %+v, want refused", perr)
+	}
+	if w, _ := e.db.GetWorkspace(t.Context(), e.ws.ID); w.Knowledge {
+		t.Fatal("knowledge was turned on")
+	}
+}
+
+func TestSetupScriptChangedOnlyByAPerson(t *testing.T) {
+	t.Parallel()
+	e := workspaceCardEnv(t)
+	params := protocol.WorkspaceEnvironmentSetParams{WorkspaceID: string(e.ws.ID), SetupScript: new("make deps")}
+	_, perr := adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceEnvironmentSet, params)
+	refusedWith(t, "card", perr, setupRefused)
+	refusedWith(t, "the Assistant's call", runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceEnvironmentSet, params, anyCard), setupRefused)
+	add := protocol.WorkspaceAddParams{Name: "web", Environment: protocol.WorkspaceEnvironment{SetupPolicy: protocol.SetupPolicy{Script: "make deps"}}}
+	_, perr = adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceAdd, add)
+	refusedWith(t, "add card", perr, setupRefused)
+	refusedWith(t, "the Assistant's add", runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceAdd, add, anyCard), setupRefused)
+	setEnvironment(t, e, params)
+}
+
+func TestSecretValueRefusedFromAssistant(t *testing.T) {
+	t.Parallel()
+	e := workspaceCardEnv(t)
+	params := protocol.WorkspaceEnvironmentSetParams{WorkspaceID: string(e.ws.ID), Set: []protocol.WorkspaceVariable{{Name: "API_TOKEN", Value: "value-1", Secret: true}}}
+	_, perr := adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceEnvironmentSet, params)
+	refusedWith(t, "card", perr, secretRefused)
+	refusedWith(t, "the Assistant's call", runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceEnvironmentSet, params, anyCard), secretRefused)
+	setEnvironment(t, e, params)
+}
+
+func TestSecretNameNotOverwrittenFromAssistant(t *testing.T) {
+	t.Parallel()
+	e := workspaceCardEnv(t)
+	setEnvironment(t, e, protocol.WorkspaceEnvironmentSetParams{Set: []protocol.WorkspaceVariable{{Name: "API_TOKEN", Value: "value-1", Secret: true}}})
+	for _, params := range []protocol.WorkspaceEnvironmentSetParams{
+		{WorkspaceID: string(e.ws.ID), Set: []protocol.WorkspaceVariable{{Name: "API_TOKEN", Value: "plain"}}},
+		{WorkspaceID: string(e.ws.ID), Unset: []string{"API_TOKEN"}},
+	} {
+		want := "API_TOKEN holds a secret; only you change or remove it."
+		_, perr := adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceEnvironmentSet, params)
+		refusedWith(t, "card", perr, want)
+		refusedWith(t, "the Assistant's call", runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceEnvironmentSet, params, anyCard), want)
+	}
+	if secrets, err := e.srv.workspaceSecrets(e.ws.ID); err != nil || secrets["API_TOKEN"] != "value-1" {
+		t.Fatalf("secrets = %v, %v; want the secret kept", secrets, err)
+	}
+}
+
+func TestEnvironmentCardNeverShowsSecretValue(t *testing.T) {
+	t.Parallel()
+	e := workspaceCardEnv(t)
+	setEnvironment(t, e, protocol.WorkspaceEnvironmentSetParams{Set: []protocol.WorkspaceVariable{{Name: "API_TOKEN", Value: "value-of-the-secret", Secret: true}, {Name: "MODE", Value: "dev"}}})
+	card := mustAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceEnvironmentSet, protocol.WorkspaceEnvironmentSetParams{WorkspaceID: string(e.ws.ID),
+		Set: []protocol.WorkspaceVariable{{Name: "MODE", Value: "test"}}, EgressAllow: []string{"example.com"}})
+	raw, _ := json.Marshal(card)
+	if strings.Contains(string(raw), "value-of-the-secret") || card.Body == nil || len(card.Body.Rows) != 3 || strings.Join(card.Body.Rows[1], "|") != "set|MODE|dev|test" {
+		t.Fatalf("card = %s", raw)
+	}
+}
+
+func TestEnvironmentCardRefusesChangedValue(t *testing.T) {
+	t.Parallel()
+	e := workspaceCardEnv(t)
+	setEnvironment(t, e, protocol.WorkspaceEnvironmentSetParams{Set: []protocol.WorkspaceVariable{{Name: "MODE", Value: "dev"}}})
+	params := protocol.WorkspaceEnvironmentSetParams{WorkspaceID: string(e.ws.ID), Set: []protocol.WorkspaceVariable{{Name: "MODE", Value: "test"}}}
+	card := mustAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceEnvironmentSet, params)
+	setEnvironment(t, e, protocol.WorkspaceEnvironmentSetParams{Set: []protocol.WorkspaceVariable{{Name: "MODE", Value: "prod"}}})
+	if perr := runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceEnvironmentSet, params, card); perr == nil || perr.Code != protocol.CodeConflict {
+		t.Fatalf("environment change after another = %+v, want refused", perr)
+	}
+	if w, _ := e.db.GetWorkspace(t.Context(), e.ws.ID); w.Environment.Variables["MODE"] != "prod" {
+		t.Fatalf("MODE = %q, want the other change kept", w.Environment.Variables["MODE"])
+	}
+}
+
+func TestOriginCardRefusesChangedOrigin(t *testing.T) {
+	t.Parallel()
+	e := workspaceCardEnv(t)
+	params := protocol.WorkspaceOriginParams{WorkspaceID: string(e.ws.ID), Origin: "https://example.com/acme/web.git"}
+	card := mustAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceOrigin, params)
+	if cardLine(card, "Origin") != "none → https://example.com/acme/web.git" || card.Warning != pushesHere {
+		t.Fatalf("card = %+v", card)
+	}
+	if _, perr := e.srv.Local(e.member.ID).Call(t.Context(), protocol.MethodWorkspaceOrigin, repoParams(t, protocol.WorkspaceOriginParams{WorkspaceID: string(e.ws.ID), Origin: "https://example.com/acme/other.git"})); perr != nil {
+		t.Fatal(perr)
+	}
+	if again := mustAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceOrigin, params); factsStill(card.Facts, again.Facts) == nil {
+		t.Fatalf("origin fact %q did not follow the origin", cardFact(again, "origin"))
+	}
+}
+
+func TestImportAndMirrorFromAssistantArePublicOnly(t *testing.T) {
+	t.Parallel()
+	e := workspaceCardEnv(t)
+	for _, auth := range []string{"deploy-key", "github"} {
+		want := "auth " + auth + ": a GitHub or deploy-key source is set up only by you, by hand"
+		imp := protocol.WorkspaceImportParams{Name: "web", SourceURL: "git@example.com:acme/web.git", BaseBranch: "main", Auth: auth}
+		_, perr := adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceImport, imp)
+		refusedWith(t, "import card", perr, want)
+		refusedWith(t, "the Assistant's import", runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceImport, imp, anyCard), want)
+		conf := protocol.WorkspaceMirrorConfigureParams{WorkspaceID: string(e.ws.ID), SourceURL: "git@example.com:acme/web.git", Branch: "main", Auth: auth}
+		_, perr = adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceMirrorConfigure, conf)
+		refusedWith(t, "mirror card", perr, want)
+		refusedWith(t, "the Assistant's mirror", runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceMirrorConfigure, conf, anyCard), want)
+	}
+	if _, perr := adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceMirrorConfigure, protocol.WorkspaceMirrorConfigureParams{
+		WorkspaceID: string(e.ws.ID), SourceURL: "https://example.com/acme/web.git", Branch: "main", Auth: "public"}); perr != nil {
+		t.Fatalf("public mirror card = %+v", perr)
+	}
+}
+
+// TestDeployKeyRefusedFromAssistant: a deploy key is a credential the
+// server holds; the Assistant sets up none, even for a super admin.
+func TestDeployKeyRefusedFromAssistant(t *testing.T) {
+	t.Parallel()
+	e := workspaceCardEnv(t)
+	conf := protocol.WorkspaceMirrorConfigureParams{WorkspaceID: string(e.ws.ID), SourceURL: "git@example.com:acme/web.git", Branch: "main", Auth: "deploy-key"}
+	refusedWith(t, "the Assistant's mirror", runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceMirrorConfigure, conf, anyCard), "deploy-key")
+	if calls := e.srv.cfg.Services.Mirrors.(*mirrorRPCFake).calls; len(calls) != 0 {
+		t.Fatalf("mirror service called: %v", calls)
+	}
+}
+
+// deleteEnv is an ended workspace "web" with two ended sessions: one with
+// commits on no merged branch, one with an open pull request.
+func deleteEnv(t *testing.T) (*testEnv, *domain.Workspace, []*domain.Run) {
+	t.Helper()
+	e := workspaceCardEnv(t)
+	w := &domain.Workspace{Name: "web", BaseBranch: "main", OwnerID: e.member.ID}
+	if err := e.db.CreateWorkspace(t.Context(), w); err != nil {
+		t.Fatal(err)
+	}
+	var runs []*domain.Run
+	for i, title := range []string{"Fix login", "Add search", "Tidy docs"} {
+		r := &domain.Run{WorkspaceID: w.ID, MemberID: e.member.ID, Task: title, Title: title, Harness: "claude", Mode: domain.LaunchTUI,
+			Status: domain.RunCompleted, Branch: "cf/" + title, CreatedAt: time.Now().Add(time.Duration(i) * time.Minute)}
+		if i == 0 {
+			r.BaseCommit, r.LastCommit, r.LastCommitAt = "aaaa", "bbbb", time.Now().Add(-time.Hour)
+		}
+		if err := e.db.CreateRun(t.Context(), r); err != nil {
+			t.Fatal(err)
+		}
+		runs = append(runs, r)
+	}
+	if err := e.db.RecordRunPullRequest(t.Context(), &store.RunPullRequest{RunID: runs[1].ID, Repository: "acme/web", Number: 12,
+		URL: "https://github.com/acme/web/pull/12", State: "open", ObservedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	return e, w, runs
+}
+
+func TestDeleteCardCountsSessionsAndUnmergedWork(t *testing.T) {
+	t.Parallel()
+	e, w, runs := deleteEnv(t)
+	card := mustAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceDelete, protocol.WorkspaceDeleteParams{WorkspaceID: string(w.ID)})
+	if card.Lines[0].Label != "Unmerged work" || card.Lines[0].Value != "2 sessions have work on no branch the server knows is merged." ||
+		cardLine(card, "Sessions deleted") != "3, all ended" || card.Confirm != "Delete web" || card.Keep != "Keep it" || !strings.Contains(card.Lost, "its 3 sessions") {
+		t.Fatalf("card = %+v", card)
+	}
+	if card.Body == nil || len(card.Body.Rows) != 4 {
+		t.Fatalf("body = %+v, want a row for every session", card.Body)
+	}
+	if row := card.Body.Rows[3]; row[0] != string(runs[0].ID) || !strings.Contains(row[2], "Commits on cf/Fix login are not merged") {
+		t.Errorf("oldest row = %v", row)
+	}
+	if row := card.Body.Rows[1]; row[0] != string(runs[2].ID) || row[2] != "none" {
+		t.Errorf("newest row = %v", row)
+	}
+}
+
+func TestDeleteCardCountsOpenPullRequestsAsUnmerged(t *testing.T) {
+	t.Parallel()
+	e, w, runs := deleteEnv(t)
+	card := mustAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceDelete, protocol.WorkspaceDeleteParams{WorkspaceID: string(w.ID)})
+	if row := card.Body.Rows[2]; row[0] != string(runs[1].ID) || !strings.Contains(row[2], "Pull request acme/web#12 was open, not merged") {
+		t.Fatalf("pull request row = %v", row)
+	}
+}
+
+func TestDeleteCardRefusesLiveSession(t *testing.T) {
+	t.Parallel()
+	e := workspaceCardEnv(t)
+	_, perr := adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceDelete, protocol.WorkspaceDeleteParams{WorkspaceID: string(e.ws.ID)})
+	want := "Session " + string(e.run.ID) + " is running; close or stop unfinished sessions before deleting the workspace."
+	if perr == nil || perr.Code != protocol.CodeConflict || perr.Message != want {
+		t.Fatalf("card = %+v, want %q", perr, want)
+	}
+}
+
+func TestDeleteCardRefusesNewSession(t *testing.T) {
+	t.Parallel()
+	e, w, _ := deleteEnv(t)
+	params := protocol.WorkspaceDeleteParams{WorkspaceID: string(w.ID)}
+	card := mustAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceDelete, params)
+	if err := e.db.CreateRun(t.Context(), &domain.Run{WorkspaceID: w.ID, MemberID: e.member.ID, Task: "late", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunCompleted}); err != nil {
+		t.Fatal(err)
+	}
+	perr := runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceDelete, params, card)
+	if perr == nil || perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, "Sessions in the workspace changed after the card was made. It was 3 (") {
+		t.Fatalf("delete after a session was added = %+v, want refused", perr)
+	}
+	if _, err := e.db.GetWorkspace(t.Context(), w.ID); err != nil {
+		t.Fatalf("workspace gone: %v", err)
+	}
+}
+
+func TestAccessRevokeCardNamesPerson(t *testing.T) {
+	t.Parallel()
+	e := workspaceCardEnv(t)
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	params := protocol.WorkspaceAccessRevokeParams{WorkspaceID: string(e.ws.ID), MemberID: string(bob.ID)}
+	if _, perr := adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceAccessRevoke, params); perr == nil || perr.Code != protocol.CodeNotFound {
+		t.Fatalf("card for a member with no grant = %+v, want not found", perr)
+	}
+	if err := e.db.GrantWorkspace(t.Context(), e.ws.ID, bob.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	card := mustAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceAccessRevoke, params)
+	if card.Title != "Remove Bob from proj" || card.Confirm != "Remove Bob" || cardLine(card, "Member") != "Bob, collaborator" || card.Warning != "Bob loses access to proj. Their sessions there must be ended first." {
+		t.Fatalf("card = %+v", card)
+	}
+	if err := e.db.CreateRun(t.Context(), &domain.Run{WorkspaceID: e.ws.ID, MemberID: bob.ID, Task: "x", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}); err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceAccessRevoke, params); perr == nil || perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, "Bob still has session ") {
+		t.Fatalf("card while Bob has a session = %+v, want refused", perr)
+	}
+}
+
+func TestMirrorAdoptCardPinsGeneration(t *testing.T) {
+	t.Parallel()
+	e := workspaceCardEnv(t)
+	fake := e.srv.cfg.Services.Mirrors.(*mirrorRPCFake)
+	commit := strings.Repeat("c", 40)
+	fake.result = mirrorservice.Result{Mirror: domain.WorkspaceMirror{WorkspaceID: e.ws.ID, SourceURL: "https://example.com/acme/web.git", Branch: "main",
+		Auth: domain.MirrorAuthPublic, Generation: 3, ObservedCommit: commit, AcceptedCommit: strings.Repeat("a", 40)}}
+	params := protocol.WorkspaceMirrorAdoptParams{WorkspaceID: string(e.ws.ID), Generation: 3, ExpectedCommit: commit}
+	card := mustAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceMirrorAdopt, params)
+	if card.Title != "Use commit cccccccccccc as proj's base" || cardLine(card, "Generation") != "3" || cardLine(card, "Replaces") != strings.Repeat("a", 40) {
+		t.Fatalf("card = %+v", card)
+	}
+	params.Generation = 2
+	if _, perr := adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceMirrorAdopt, params); perr == nil || perr.Code != protocol.CodeConflict {
+		t.Fatalf("card for an old generation = %+v, want refused", perr)
+	}
+	params.Generation = 3
+	fake.result.Mirror.Generation = 4
+	fake.result.Mirror.ObservedCommit = commit
+	if _, perr := adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceMirrorAdopt, params); perr == nil {
+		t.Fatal("card after the generation moved was made")
+	}
+}
+
+func TestWorkspaceCardRefusesLostRole(t *testing.T) {
+	t.Parallel()
+	e := workspaceCardEnv(t)
+	_, bob := addMember(t, e, "Bob", domain.RoleSuperAdmin, false)
+	_, cody := addMember(t, e, "Cody", domain.RoleSuperAdmin, false)
+	params := protocol.WorkspaceSettingsParams{WorkspaceID: string(e.ws.ID), Questions: new(false)}
+	card := mustAdminCard(t, e, bob.ID, protocol.MethodWorkspaceSettings, params)
+	if _, err := e.db.SetMemberRole(t.Context(), bob.ID, domain.RoleCollaborator, cody.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.GrantWorkspace(t.Context(), e.ws.ID, bob.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := adminCardFor(t, e, bob.ID, protocol.MethodWorkspaceSettings, params); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Fatalf("card after Bob lost his role = %+v, want denied", perr)
+	}
+	if perr := runAdminCard(t, e, bob.ID, protocol.MethodWorkspaceSettings, params, card); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Fatalf("call after Bob lost his role = %+v, want denied", perr)
+	}
+}
+
+// TestWorkspaceAdditionsLeaveAPersonsCallsAlone: the rules the Assistant's
+// workspace calls follow refuse nothing a person sends, with the option on
+// or off.
+func TestWorkspaceAdditionsLeaveAPersonsCallsAlone(t *testing.T) {
+	t.Parallel()
+	for _, actions := range []bool{false, true} {
+		e := workspaceCardEnv(t)
+		e.srv.cfg.AssistantActions = actions
+		setEnvironment(t, e, protocol.WorkspaceEnvironmentSetParams{SetupScript: new("make"), Set: []protocol.WorkspaceVariable{{Name: "T", Value: "v", Secret: true}}})
+		setEnvironment(t, e, protocol.WorkspaceEnvironmentSetParams{Unset: []string{"T"}})
+		for method, params := range map[string]any{
+			protocol.MethodWorkspaceSettings:        map[string]any{"workspace_id": string(e.ws.ID), "steer_others": nil},
+			protocol.MethodWorkspaceAdd:             protocol.WorkspaceAddParams{Name: "web", Environment: protocol.WorkspaceEnvironment{SetupPolicy: protocol.SetupPolicy{Script: "make"}}},
+			protocol.MethodWorkspaceMirrorConfigure: protocol.WorkspaceMirrorConfigureParams{WorkspaceID: string(e.ws.ID), SourceURL: "git@example.com:a/b.git", Branch: "main", Auth: "deploy-key"},
+		} {
+			if _, perr := e.srv.Local(e.member.ID).Call(t.Context(), method, repoParams(t, params)); perr != nil && strings.Contains(perr.Message, "only you") {
+				t.Errorf("a person's %s with assistant-actions %v = %+v", method, actions, perr)
+			}
+		}
+	}
+}
+
+type settingsChildren struct {
+	ChildService
+	now protocol.ChildSettings
+}
+
+func (c settingsChildren) Settings(context.Context, domain.MemberID) (protocol.ChildSettings, error) {
+	return c.now, nil
+}
+
+func (c settingsChildren) SetSettings(context.Context, domain.MemberID, protocol.ChildSettingsParams) (protocol.ChildSettings, error) {
+	return c.now, nil
+}
+
+// TestSubsessionsCardOnlyTurnsOff: subsessions may cost money, so the
+// Assistant only turns them off; turning them or a choice on is refused
+// before any card and in the handler.
+func TestSubsessionsCardOnlyTurnsOff(t *testing.T) {
+	t.Parallel()
+	e := workspaceCardEnv(t)
+	e.srv.cfg.Services.Children = settingsChildren{now: protocol.ChildSettings{Enabled: true}}
+	off := mustAdminCard(t, e, e.member.ID, protocol.MethodChildSettings, protocol.ChildSettingsParams{Enabled: new(false)})
+	if cardLine(off, "Subsessions") != "on → off" {
+		t.Fatalf("off card = %+v", off)
+	}
+	mustAdminCard(t, e, e.member.ID, protocol.MethodChildSettings, protocol.ChildSettingsParams{Choice: &protocol.ChildChoiceSetting{Harness: "claude"}})
+	const want = "child.settings: only you turn subsessions on, in Settings → Subsessions; the Assistant turns them off"
+	for _, p := range []protocol.ChildSettingsParams{
+		{Enabled: new(true)},
+		{Choice: &protocol.ChildChoiceSetting{Harness: "claude", On: true}},
+		{Enabled: new(false), Choice: &protocol.ChildChoiceSetting{Harness: "codex", On: true}},
+	} {
+		_, perr := adminCardFor(t, e, e.member.ID, protocol.MethodChildSettings, p)
+		refusedWith(t, "card", perr, want)
+		refusedWith(t, "call", runAdminCard(t, e, e.member.ID, protocol.MethodChildSettings, p, anyCard), want)
+		if _, perr := e.srv.Local(e.member.ID).Call(t.Context(), protocol.MethodChildSettings, repoParams(t, p)); perr != nil {
+			t.Errorf("%+v by hand: %v", p, perr)
+		}
+	}
+}
+
+// TestDeleteCardRefusesWhatACardCannotList: a delete card lists every
+// session it deletes; when the list does not fit a card, the refusal says
+// to delete the workspace from its page in the dashboard.
+func TestDeleteCardRefusesWhatACardCannotList(t *testing.T) {
+	t.Parallel()
+	e := workspaceCardEnv(t)
+	w := &domain.Workspace{Name: "web", BaseBranch: "main", OwnerID: e.member.ID}
+	if err := e.db.CreateWorkspace(t.Context(), w); err != nil {
+		t.Fatal(err)
+	}
+	title := strings.Repeat("a long session title ", 50)
+	for range 40 {
+		if err := e.db.CreateRun(t.Context(), &domain.Run{WorkspaceID: w.ID, MemberID: e.member.ID, Task: "x", Title: title, Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunCompleted}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, perr := adminCardFor(t, e, e.member.ID, protocol.MethodWorkspaceDelete, protocol.WorkspaceDeleteParams{WorkspaceID: string(w.ID)})
+	want := "A delete card lists every session it deletes, and the 40 sessions of web do not fit on one. Delete web from its page in the dashboard."
+	if perr == nil || perr.Code != protocol.CodeConflict || perr.Message != want {
+		t.Fatalf("card = %+v, want %q", perr, want)
+	}
+}

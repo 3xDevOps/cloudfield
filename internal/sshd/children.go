@@ -48,6 +48,9 @@ func (s *Server) childSettings(ctx context.Context, member domain.MemberID, raw 
 	if perr != nil {
 		return nil, perr
 	}
+	if perr = subsessionsOnFromAssistant(ctx, p); perr != nil {
+		return nil, perr
+	}
 	if p.Enabled == nil && p.Choice == nil {
 		out, err := svc.Settings(ctx, member)
 		return childResult(out, err)

@@ -271,7 +271,7 @@ func (s *Server) assistantRules(ctx context.Context, member domain.MemberID, _ j
 }
 
 func (s *Server) assistantRuleRevoke(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
-	if perr := memberOnly(ctx, protocol.MethodAssistantRuleRevoke); perr != nil {
+	if perr := s.narrowFromAssistant(ctx, member, protocol.MethodAssistantRuleRevoke, raw); perr != nil {
 		return nil, perr
 	}
 	svc := s.cfg.Services.Assistant

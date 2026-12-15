@@ -36,6 +36,12 @@ func (s *Server) workspaceImport(ctx context.Context, member domain.MemberID, pa
 	if auth != domain.MirrorAuthGitHub && p.GitHubAccountID != 0 {
 		return nil, invalidParams("github_account_id requires github authentication")
 	}
+	if perr := publicFromAssistant(ctx, auth); perr != nil {
+		return nil, perr
+	}
+	if perr := setupFromAssistant(ctx, p.Environment); perr != nil {
+		return nil, perr
+	}
 	// Validate before normalizing, just as workspace.origin does. In particular,
 	// the read-only mirror source never supplies a missing checkout Origin.
 	if !domain.ValidOrigin(p.Origin) {

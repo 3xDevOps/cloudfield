@@ -1308,7 +1308,8 @@ func truncate(text string) string {
 // names one as the actor. It may name the agent accounts a call runs on or
 // reads, the accountFields, which the server checks member may use;
 // run.list takes member_id as a read filter, where "mine" selects member;
-// and run.handoff names the teammate it hands the run to.
+// run.handoff names the teammate it hands the run to; and a method of
+// namedMembers names the member its card names.
 func Prepare(member, method string, params json.RawMessage) (json.RawMessage, error) {
 	if len(params) == 0 || string(params) == "null" {
 		return params, nil
@@ -1319,7 +1320,7 @@ func Prepare(member, method string, params json.RawMessage) (json.RawMessage, er
 	}
 	for name := range fields {
 		if strings.Contains(strings.ToLower(name), "member_id") && !slices.Contains(accountFields[method], name) &&
-			(method != protocol.MethodRunList || name != "member_id") && (method != protocol.MethodRunHandoff || name != "to_member_id") {
+			(method != protocol.MethodRunList || name != "member_id") && (method != protocol.MethodRunHandoff || name != "to_member_id") && namedMembers[method] != name {
 			return nil, fmt.Errorf("%s is not accepted: calls act as the member this socket belongs to", name)
 		}
 	}
@@ -1339,6 +1340,10 @@ func Prepare(member, method string, params json.RawMessage) (json.RawMessage, er
 	}
 	return json.Marshal(fields)
 }
+
+// namedMembers is the param, by method behind assistant-actions, naming the
+// member a call acts on, whom its card names.
+var namedMembers = map[string]string{}
 
 // accountFields are the params, by method, that name an agent account to
 // launch on or read; the server refuses one not shared with the caller.

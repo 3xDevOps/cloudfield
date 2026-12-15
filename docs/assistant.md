@@ -651,9 +651,13 @@ times in a row.`
 ## Grants and Pause
 
 A grant says what your assistant may do in one workspace without a card.
-You write only your own grants. The server refuses setting or revoking a
-grant, setting a ceiling and resuming when the call comes from the
-assistant or a connector.
+You write only your own grants. The server refuses setting a grant,
+setting a ceiling and resuming when the call comes from the assistant or a
+connector, and revoking a grant from a connector. With `assistant-actions`
+on, the assistant revokes your grant in a workspace and removes an
+approval rule only on a card you approve
+([assistant-actions.md](assistant-actions.md#your-own-settings)); it never
+grants.
 
 This release grants two capabilities. Any other name is refused with
 `<capability> is not granted in this release`.
