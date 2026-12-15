@@ -283,6 +283,10 @@ func TestSettingsAloneDoNotEnrolWakes(t *testing.T) {
 	if err := f.db.SetAssistantTemporary(f.ctx, other.ID, true); err != nil {
 		t.Fatal(err)
 	}
+	// A conversation from before this release is no prompt sent since.
+	if err := f.db.PutAssistantSession(f.ctx, &store.AssistantSession{MemberID: other.ID, Agent: "claude", HarnessSessionID: "older"}); err != nil {
+		t.Fatal(err)
+	}
 	run := &domain.Run{WorkspaceID: f.ws.ID, MemberID: other.ID, Task: "rotate keys", Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning}
 	if err := f.db.CreateRun(f.ctx, run); err != nil {
 		t.Fatal(err)
@@ -290,7 +294,7 @@ func TestSettingsAloneDoNotEnrolWakes(t *testing.T) {
 	f.member = other.ID
 	f.record(Event{NeedKey: domain.QuestionNeed("q1"), Kind: KindQuestion, RunID: run.ID})
 	if e := f.event(domain.QuestionNeed("q1")); e != nil {
-		t.Fatalf("event of a member who only set temporary mode = %+v; want none", e)
+		t.Fatalf("event of a member who only set temporary mode and has an older conversation = %+v; want none", e)
 	}
 	if err := f.db.MarkAssistantFirstPrompt(f.ctx, other.ID, f.now); err != nil {
 		t.Fatal(err)

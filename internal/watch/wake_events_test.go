@@ -96,13 +96,15 @@ func TestRepeatedStallIsANewNeed(t *testing.T) {
 	run := h.run(h.ada, "Fix the login redirect")
 	h.eventually("a held watch on the session", func() bool { return h.heldWatch(h.ada, run) != nil })
 	first := h.stalled(run, domain.StallOwedWake, "mail unread")
-	h.eventually("the first stall's event", func() bool { return h.event(h.ada.ID, domain.StallNeed(run.ID, domain.StallOwedWake, first)) != nil })
+	var one *store.MemberEvent
+	h.eventually("the first stall's event", func() bool { one = h.event(h.ada.ID, domain.StallNeed(run.ID, domain.StallOwedWake, first)); return one != nil })
 	h.runs.stall(run.ID, "")
 	h.status(run, domain.RunRunning, domain.ActivityWorking, "")
 	h.settle()
 	second := h.stalled(run, domain.StallOwedWake, "mail unread again")
-	if second == first {
-		t.Fatalf("status sequence did not move: %d", second)
+	var two *store.MemberEvent
+	h.eventually("the second stall's event", func() bool { two = h.event(h.ada.ID, domain.StallNeed(run.ID, domain.StallOwedWake, second)); return two != nil })
+	if one.ID == two.ID || one.NeedKey == two.NeedKey {
+		t.Fatalf("stall events %s (%s) and %s (%s); want two events with two keys", one.ID, one.NeedKey, two.ID, two.NeedKey)
 	}
-	h.eventually("the second stall's event", func() bool { return h.event(h.ada.ID, domain.StallNeed(run.ID, domain.StallOwedWake, second)) != nil })
 }
