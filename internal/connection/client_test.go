@@ -75,6 +75,9 @@ func TestConnectionListsJSONAndSSEAcrossProtocols(t *testing.T) {
 				srv := httptest.NewTLSServer(tr)
 				defer srv.Close()
 				s := open(t, srv, "blue")
+				if legacy && tr.Count("blue", "notifications/initialized") != 1 {
+					t.Fatal("expected initialized notification")
+				}
 				if tools := list(t, s); len(tools) != 4 || tools[3].Name != "set_status" || tr.Count("blue", "tools/list") != 2 || (tr.Count("blue", "initialize") == 1) != legacy {
 					t.Fatalf("tools = %+v", tools)
 				}
@@ -161,6 +164,7 @@ func TestConnectionListAllOrError(t *testing.T) {
 	}{
 		{"cursor", 3, 1, 0, connection.ErrInvalidList},
 		{"duplicate", 2, 1, 0, connection.ErrInvalidList},
+		{"filtered", 2, 2, 0, connection.ErrInvalidList},
 		{"schema", 2, 1, 0, connection.ErrInvalidList},
 		{"interrupted", 2, 1, 0, connection.ErrTransport},
 		{"pages", 33, 1, 0, connection.ErrLimit},
@@ -183,6 +187,8 @@ func TestConnectionListAllOrError(t *testing.T) {
 				tr.RepeatCursor = true
 			case "duplicate":
 				all[1] = all[0]
+			case "filtered":
+				all[1].InputSchema = json.RawMessage(`{"type":"object","properties":{"x":{"type":"string","x-mcp-header":""}}}`)
 			case "schema":
 				all[1].InputSchema = nil
 			case "interrupted":
@@ -237,8 +243,7 @@ func TestConnectionClientOffersOnlyToolRequests(t *testing.T) {
 		var req struct {
 			Method string
 			Params struct {
-				Capabilities json.RawMessage
-				Meta         map[string]json.RawMessage `json:"_meta"`
+				Meta map[string]json.RawMessage `json:"_meta"`
 			}
 		}
 		if err = json.Unmarshal(body, &req); err != nil {
@@ -292,7 +297,11 @@ func TestConnectionCallReportsLimitAndDeadline(t *testing.T) {
 			defer srv.Close()
 			s := open(t, srv, "a")
 			list(t, s)
-			ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+			timeout := 5 * time.Second
+			if tc.delay > 0 {
+				timeout = 250 * time.Millisecond
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), timeout)
 			defer cancel()
 			result, err := s.Call(ctx, "create_issue", json.RawMessage("{}"))
 			var e *connection.Error
@@ -315,7 +324,7 @@ func TestConnectionWriteSendsOnce(t *testing.T) {
 			list(t, s)
 			_, err := s.Call(t.Context(), "create_issue", json.RawMessage("{}"))
 			var e *connection.Error
-			if !errors.As(err, &e) || !e.Dispatched || e.StatusCode != status || e.Stage != "call" || strings.Contains(err.Error(), "outside") {
+			if !errors.As(err, &e) || !e.Dispatched || e.StatusCode != status || e.Stage != "call" || strings.Contains(err.Error(), "outside") || status != 0 && e.Outside != "outside" {
 				t.Fatal(err)
 			}
 			if _, err = s.Call(t.Context(), "create_issue", json.RawMessage("{}")); !errors.Is(err, connection.ErrInvalidCall) || tr.Count("a", "create_issue") != 1 {
@@ -406,5 +415,68 @@ func TestConnectionOAuthAccount(t *testing.T) {
 	list(t, open(t, resource, access))
 	if tr.Count("blue", "tools/list") != 1 {
 		t.Fatal("expected blue account")
+	}
+}
+
+func TestConnectionDiscoveryStopsForInput(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Method string
+			ID     json.RawMessage
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Method != "server/discover" {
+			t.Error("expected only discovery")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"resultType":"input_required","inputRequests":{}}}`, req.ID)
+	}))
+	defer srv.Close()
+	s, err := connection.Open(t.Context(), &mcp.StreamableClientTransport{Endpoint: srv.URL, HTTPClient: srv.Client(), DisableStandaloneSSE: true, MaxRetries: -1})
+	if s != nil {
+		_ = s.Close()
+	}
+	var e *connection.Error
+	if !errors.As(err, &e) || e.Stage != "open" || !errors.Is(err, connection.ErrInputRequired) {
+		t.Fatal(err)
+	}
+}
+
+func TestConnectionCallKeepsOutsideTextAndStructuredData(t *testing.T) {
+	tr := connectiontest.NewTracker()
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Error("expected POST")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		var req struct {
+			Method string
+			ID     json.RawMessage
+		}
+		if err = json.Unmarshal(body, &req); err != nil {
+			t.Error(err)
+			return
+		}
+		if req.Method != "tools/call" {
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			tr.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"<i>outside</i>"},{"type":"resource_link","name":"file","uri":"https://%s/file"},{"type":"text","text":"detail"}],"structuredContent":{"n":9007199254740993}}}`, req.ID, r.Host)
+	}))
+	defer srv.Close()
+	s := open(t, srv, "blue")
+	list(t, s)
+	result, err := s.Call(t.Context(), "comment", json.RawMessage("{}"))
+	if err != nil || result.Outcome != "tool_error" || strings.Join(result.Text, " ") != "<i>outside</i> detail" || string(result.Structured) != `{"n":9007199254740993}` {
+		t.Fatalf("result = %+v, %v", result, err)
 	}
 }

@@ -12,9 +12,10 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/3xDevOps/cloudfield/internal/version"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
 var (
@@ -92,6 +93,29 @@ func Open(ctx context.Context, transport mcp.Transport) (*Session, error) {
 		Capabilities:   &mcp.ClientCapabilities{},
 		MultiRoundTrip: &mcp.MultiRoundTripOptions{Disabled: true},
 	})
+	client.AddSendingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		var stop error
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if stop != nil {
+				return nil, stop
+			}
+			if p, ok := req.GetParams().(*mcp.InitializedParams); ok {
+				p.Meta = mcp.Meta{mcp.MetaKeyProtocolVersion: req.GetSession().(*mcp.ClientSession).InitializeResult().ProtocolVersion}
+			}
+			res, err := next(ctx, method, req)
+			// Only protocol negotiation may continue from discovery to initialize.
+			if method == "server/discover" && err != nil {
+				var rpc *jsonrpc.Error
+				if !errors.As(err, &rpc) {
+					stop = err
+				}
+			}
+			if page, ok := res.(*mcp.ListToolsResult); ok && slices.Contains(page.Tools, nil) {
+				return nil, ErrInvalidList
+			}
+			return res, err
+		}
+	})
 	op := new(operation)
 	w := &wire{transport: transport}
 	cs, err := client.Connect(context.WithValue(ctx, operationKey{}, op), w, nil)
@@ -140,7 +164,7 @@ func (s *Session) List(ctx context.Context) ([]Tool, error) {
 			return nil, op.failure("list", ErrLimit)
 		}
 		for i, tool := range raw.Tools {
-			if names[tool.Name] || tool.Name != page.Tools[i].Name {
+			if names[tool.Name] || tool.Name != page.Tools[i].Name || page.Tools[i].InputSchema == nil {
 				return nil, op.failure("list", ErrInvalidList)
 			}
 			size, err := tool.pin()
@@ -152,7 +176,7 @@ func (s *Session) List(ctx context.Context) ([]Tool, error) {
 				return nil, op.failure("list", ErrLimit)
 			}
 			names[tool.Name] = true
-			tools = append(tools, *tool)
+			tools = append(tools, tool)
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, op.failure("list", err)
@@ -214,7 +238,7 @@ func (s *Session) meta() mcp.Meta {
 // Retain exact schema numbers, annotations and structured output before SDK
 // decoding. Compare list lengths after the SDK applies its tool filter.
 type reply struct {
-	Tools         []*Tool           `json:"tools"`
+	Tools         []Tool            `json:"tools"`
 	Content       []json.RawMessage `json:"content"`
 	Structured    json.RawMessage   `json:"structuredContent"`
 	ResultType    string            `json:"resultType"`
@@ -258,13 +282,19 @@ func (w *wire) Read(ctx context.Context) (jsonrpc.Message, error) {
 	}
 	r, ok := msg.(*jsonrpc.Response)
 	req := w.pending.Load()
-	if !ok || req == nil || r.ID != req.ID || !w.pending.CompareAndSwap(req, nil) || r.Error != nil {
+	if !ok {
+		return msg, nil
+	}
+	if req == nil || r.ID != req.ID || !w.pending.CompareAndSwap(req, nil) {
+		return nil, ErrTransport
+	}
+	if r.Error != nil {
 		return msg, nil
 	}
 	var data reply
 	switch {
-	case json.Unmarshal(r.Result, &data) != nil || slices.Contains(data.Tools, nil):
-		r.Error = ErrInvalidList
+	case json.Unmarshal(r.Result, &data) != nil:
+		r.Error = ErrTransport
 	case data.ResultType == "input_required" || data.InputRequests != nil:
 		r.Error = ErrInputRequired
 	default:
