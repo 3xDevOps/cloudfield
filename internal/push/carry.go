@@ -62,12 +62,23 @@ func (s *Service) carrySeen(ctx context.Context, run domain.RunID, inputs []doma
 
 func isCarry(in domain.RunInputRequest) bool { return in.SessionID == domain.CarrySessionID }
 
+// startRepush is how long after a request to start a session was raised it
+// is pushed once more while it still waits.
+const startRepush = 30 * time.Minute
+
+// carryPushed is what the watcher of a carry request pushed: to whom, with
+// which title, and how often, counted for a request to start a session.
+type carryPushed struct {
+	to    domain.MemberID
+	title string
+	sent  int
+}
+
 // watchCarry pushes carry request id of run to the member it waits on once
 // they are away from the dashboard and outside quiet hours, and clears it
 // from their devices once it no longer waits.
 func (s *Service) watchCarry(ctx context.Context, run domain.RunID, id string, signal chan struct{}) {
-	var pushed domain.MemberID
-	var title string
+	var pushed carryPushed
 	for {
 		r, in, err := s.readCarry(ctx, run, id)
 		var wake <-chan time.Time
@@ -76,35 +87,19 @@ func (s *Service) watchCarry(ctx context.Context, run domain.RunID, id string, s
 			slog.Warn("push: read a carry request; trying again later", "run", run, "request", id, "in", retry, "error", err)
 			wake = time.After(retry)
 		case in == nil:
-			if pushed != "" {
-				if results, clearErr := s.Deliver(ctx, pushed, Message{Title: RunTitle(r), Run: run, Topic: id, Clear: true}); failed(results, clearErr) {
+			if pushed.to != "" {
+				if results, clearErr := s.Deliver(ctx, pushed.to, Message{Title: RunTitle(r), Run: run, Topic: id, Clear: true}); failed(results, clearErr) {
 					slog.Warn("push: a device was not told a carry request ended; trying again later", "run", run, "request", id, "in", retry, "error", errors.Join(clearErr, deviceErrors(results)))
 					wake = time.After(retry)
 					break
 				}
-				pushed = ""
+				pushed.to = ""
 			}
 			if s.unwatchCarry(run, id, signal) {
 				return
 			}
-		case pushed == "" || in.Title != title:
-			if at, dueErr := s.carryDue(ctx, in.For); dueErr != nil {
-				slog.Warn("push: read notification settings for a carry request; trying again later", "member", in.For, "error", dueErr)
-				wake = time.After(retry)
-			} else if wait := at.Sub(s.now()); wait > 0 {
-				wake = time.After(wait)
-			} else if answer, answerErr := s.carryAnswer(ctx, run, id); answerErr != nil {
-				slog.Warn("push: read a carry request; trying again later", "run", run, "request", id, "in", retry, "error", answerErr)
-				wake = time.After(retry)
-			} else if results, sendErr := s.Deliver(ctx, in.For, Message{Title: RunTitle(r), Body: in.Title, Run: run, Topic: id, Urgent: true, Answer: answer}); sendErr != nil {
-				slog.Warn("push: list subscriptions for a carry request; trying again later", "member", in.For, "error", sendErr)
-				wake = time.After(retry)
-			} else {
-				if failed(results, nil) {
-					slog.Warn("push: a carry request was not delivered", "member", in.For, "error", deviceErrors(results))
-				}
-				pushed, title = in.For, in.Title
-			}
+		default:
+			wake = s.pushCarry(ctx, r, in, &pushed)
 		}
 		select {
 		case <-ctx.Done():
@@ -115,18 +110,71 @@ func (s *Service) watchCarry(ctx context.Context, run domain.RunID, id string, s
 	}
 }
 
-// carryAnswer is the answers a device offers for carry request id of run;
-// nil for every kind but a request to start the session.
-func (s *Service) carryAnswer(ctx context.Context, run domain.RunID, id string) (*Answer, error) {
+// pushCarry pushes waiting carry request in of run r once it is due, and
+// returns when to look again, nil for at the next signal. A request is
+// pushed when it is first seen and when its title changes; a request to
+// start a session once more startRepush after it was raised. The pushes of
+// a request to start a session are stored, so a restart pushes it no more
+// often.
+func (s *Service) pushCarry(ctx context.Context, r *domain.Run, in *domain.RunInputRequest, pushed *carryPushed) <-chan time.Time {
+	start, err := s.startRequest(ctx, in.ID)
+	if err != nil {
+		slog.Warn("push: read a carry request; trying again later", "run", r.ID, "request", in.ID, "in", retry, "error", err)
+		return time.After(retry)
+	}
+	if start != nil && pushed.sent < start.Pushes {
+		pushed.to, pushed.title, pushed.sent = in.For, in.Title, start.Pushes
+	}
+	again := start != nil && pushed.sent == 1 && pushed.to != "" && in.Title == pushed.title
+	if pushed.to != "" && in.Title == pushed.title && !again {
+		return nil
+	}
+	at, err := s.carryDue(ctx, in.For)
+	if err != nil {
+		slog.Warn("push: read notification settings for a carry request; trying again later", "member", in.For, "error", err)
+		return time.After(retry)
+	}
+	if again && start.CreatedAt.Add(startRepush).After(at) {
+		at = start.CreatedAt.Add(startRepush)
+	}
+	if wait := at.Sub(s.now()); wait > 0 {
+		return time.After(wait)
+	}
+	var answer *Answer
+	if start != nil {
+		allow, deny := carry.Answers(carry.RequestStart)
+		answer = &Answer{Run: string(r.ID), Request: in.ID, Allow: allow, Deny: deny}
+	}
+	results, err := s.Deliver(ctx, in.For, Message{Title: RunTitle(r), Body: in.Title, Run: r.ID, Topic: in.ID, Urgent: true, Answer: answer})
+	if err != nil {
+		slog.Warn("push: list subscriptions for a carry request; trying again later", "member", in.For, "error", err)
+		return time.After(retry)
+	}
+	if failed(results, nil) {
+		slog.Warn("push: a carry request was not delivered", "member", in.For, "error", deviceErrors(results))
+	}
+	pushed.to, pushed.title = in.For, in.Title
+	if start == nil {
+		return nil
+	}
+	pushed.sent++
+	if err = s.store.SetCarryRequestPushes(ctx, in.ID, pushed.sent); err != nil {
+		slog.Warn("push: record that a carry request was pushed", "run", r.ID, "request", in.ID, "error", err)
+	}
+	if pushed.sent > 1 {
+		return nil
+	}
+	return time.After(start.CreatedAt.Add(startRepush).Sub(s.now()))
+}
+
+// startRequest is carry request id when it asks to start a session; nil
+// for every other kind.
+func (s *Service) startRequest(ctx context.Context, id string) (*store.CarryRequest, error) {
 	r, err := s.store.GetCarryRequest(ctx, id)
 	if errors.Is(err, store.ErrNotFound) || err == nil && carry.RequestKind(r.Kind) != carry.RequestStart {
 		return nil, nil
 	}
-	if err != nil {
-		return nil, err
-	}
-	allow, deny := carry.Answers(carry.RequestStart)
-	return &Answer{Run: string(run), Request: id, Allow: allow, Deny: deny}, nil
+	return r, err
 }
 
 // readCarry is run and its carry request id while it waits on a member who

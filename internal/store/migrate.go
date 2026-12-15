@@ -3994,7 +3994,7 @@ CREATE TABLE carry_repo_ci (
 );
 `,
 	// v173: a carried session's owner may be asked to start it as an
-	// ordinary session.
+	// ordinary session; the pushes of that request are counted.
 	`
 CREATE TABLE carry_requests_v173 (
 	id TEXT PRIMARY KEY,
@@ -4015,9 +4015,11 @@ CREATE TABLE carry_requests_v173 (
 	decided_at INTEGER,
 	decided_by TEXT,
 	decided_device TEXT,
-	result TEXT NOT NULL DEFAULT ''
+	result TEXT NOT NULL DEFAULT '',
+	pushes INTEGER NOT NULL DEFAULT 0
 );
-INSERT INTO carry_requests_v173 SELECT id, run_id, workspace_id, kind, ref, old, new, pr_number, repository, head, base, login,
+INSERT INTO carry_requests_v173 (id, run_id, workspace_id, kind, ref, old, new, pr_number, repository, head, base, login,
+	merge_method, state, created_at, decided_at, decided_by, decided_device, result) SELECT id, run_id, workspace_id, kind, ref, old, new, pr_number, repository, head, base, login,
 	merge_method, state, created_at, decided_at, decided_by, decided_device, result FROM carry_requests;
 DROP TABLE carry_requests;
 ALTER TABLE carry_requests_v173 RENAME TO carry_requests;

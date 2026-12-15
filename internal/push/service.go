@@ -58,6 +58,7 @@ type Store interface {
 	RunQuestions(ctx context.Context, runs []domain.RunID, defaultedSince time.Time) ([]*store.Question, error)
 	WithdrawnQuestions(ctx context.Context, run domain.RunID, since time.Time) (int, error)
 	GetCarryRequest(ctx context.Context, id string) (*store.CarryRequest, error)
+	SetCarryRequestPushes(ctx context.Context, id string, pushes int) error
 	store.PushStore
 }
 
