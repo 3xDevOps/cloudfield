@@ -254,7 +254,8 @@ import type {
   WorkspaceImportResult,
 } from '@/lib/run-repository-types'
 import type { AssistantAccount, AssistantRule, AssistantSettings, AssistantSettingsParams, AssistantStartParams, AssistantStatus, ViewContext } from '@/lib/assistant-types'
-import type { MemberRule, MemberRuleAddParams, MemberRuleEditParams, MemberRuleRead, MemberRuleReadParams, MemberRuleUndoResult } from '@/lib/member-rule-types'
+import { memoryMethods } from '@/lib/api-memory'
+import type { MemberRuleAddParams, MemberRuleEditParams, MemberRuleRead, MemberRuleReadParams, MemberRuleResult, MemberRulesList, MemberRulesListParams, MemberRuleStateParams, MemberRuleUndoResult } from '@/lib/member-rule-types'
 import type { KnowledgeItemResult, KnowledgeListResult, KnowledgeShowResult, KnowledgeState, KnowledgeSupersedeParams, KnowledgeWriteParams } from '@/lib/knowledge-types'
 import type { SessionHistory, SessionItem, SessionLease } from '@/lib/session-types'
 
@@ -839,10 +840,14 @@ export const api = {
   assistantRules: () => call<{ rules: AssistantRule[] }>('assistant.rules', {}).then((r) => r.rules),
   assistantRuleRevoke: (id: string) => call<unknown>('assistant.rules.revoke', { id }),
 
+  assistantMemoryRules: (params: MemberRulesListParams = {}) => call<MemberRulesList>('assistant.memory.rules.list', params),
   assistantMemoryRule: (params: MemberRuleReadParams) => call<MemberRuleRead>('assistant.memory.rules.read', params),
-  assistantMemoryRuleAdd: (params: MemberRuleAddParams) => call<MemberRule>('assistant.memory.rules.add', params),
-  assistantMemoryRuleEdit: (params: MemberRuleEditParams) => call<MemberRule>('assistant.memory.rules.edit', params),
+  assistantMemoryRuleAdd: (params: MemberRuleAddParams) => call<MemberRuleResult>('assistant.memory.rules.add', params),
+  assistantMemoryRuleEdit: (params: MemberRuleEditParams) => call<MemberRuleResult>('assistant.memory.rules.edit', params),
+  assistantMemoryRuleState: (params: MemberRuleStateParams) => call<MemberRuleResult>('assistant.memory.rules.set_state', params),
   assistantMemoryRuleUndo: (id: string) => call<MemberRuleUndoResult>('assistant.memory.rules.undo', { id }),
+  assistantMemoryRuleRemove: (id: string) => call<MemberRuleResult>('assistant.memory.rules.remove', { id }),
+  assistantMemoryRuleLiftHold: (id: string) => call<MemberRuleResult>('assistant.memory.rules.lift_hold', { id }),
 
   assistantItem: (seq: number) => call<{ item: SessionItem }>('assistant.item', { seq }).then((r) => r.item),
   assistantReset: () => call<AssistantStatus>('assistant.reset', {}),
@@ -1241,7 +1246,7 @@ export const api = {
   preferenceAdd: (params: PreferenceAddParams) => call<PreferenceResult>('preference.add', params),
   preferenceUpdate: (params: PreferenceUpdateParams) => call<PreferenceResult>('preference.update', params),
   preferenceDelete: (id: string, expect: PreferenceExpect = {}) => call<PreferenceDeleteResult>('preference.delete', { id, ...expect }),
-  assistantMemoryUndo: (params: { id: string; version: number }) => call<{ entry: { id: string; version: number; state: string } }>('assistant.memory.undo', params),
+  ...memoryMethods(call),
   memberExport: (params: MemberExportParams) => call<MemberExportResult>('member.export', params),
   memberImport: (params: MemberImportParams) => call<MemberImportResult>('member.import', params),
   memberSignInsExport: (params: MemberSignInsExportParams) => call<MemberSignInsExportResult>('member.signins.export', params),

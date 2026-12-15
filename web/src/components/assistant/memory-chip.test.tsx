@@ -3,6 +3,7 @@ import { MemoryChip, type MemoryChipFacts } from '@/components/assistant/memory-
 import { api, ApiError } from '@/lib/api'
 import { useStore } from '@/store'
 import { serverInfo } from '@/test/fixtures'
+import { memoryEntry } from '@/test/memory-fake'
 
 vi.mock('@/lib/api', async () => {
   const { fakeApi } = await import('@/test/fixtures')
@@ -39,7 +40,7 @@ describe('the memory chip', () => {
   })
 
   it('Undo sends the item’s entry id and version', async () => {
-    vi.mocked(api.assistantMemoryUndo).mockResolvedValue({ entry: { id: 'mem-k3x9a2', version: 5, state: 'active' } })
+    vi.mocked(api.assistantMemoryUndo).mockResolvedValue({ entry: memoryEntry({ path: 'procedures/release-checklist.md', id: 'mem-k3x9a2', version: 5 }) })
     render(<MemoryChip memory={chip({ version: 4 })} />)
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
     await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Undone'))

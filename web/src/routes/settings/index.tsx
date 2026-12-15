@@ -25,12 +25,13 @@ import { MemorySection } from '@/routes/settings/memory'
 import { NotificationSections } from '@/routes/settings/notifications'
 import { type CategoryID, categoryOf, visibleCategories, visibleEntries } from '@/routes/settings/registry'
 import { RemoteAccessSection } from '@/routes/settings/remote-access'
+import { RulesSection } from '@/routes/settings/rules'
 import { ServerSection } from '@/routes/settings/server'
 import { ThisComputerSections } from '@/routes/settings/this-computer'
 import { UsageSection } from '@/routes/settings/usage'
 import { WatchesSection } from '@/routes/settings/watches'
 import { useStore } from '@/store'
-import { useCapability, useIsAdmin, useIsSuperAdmin } from '@/store/hooks'
+import { useAssistantMemory, useAssistantRules, useCapability, useIsAdmin, useIsSuperAdmin } from '@/store/hooks'
 
 const bodies: Record<CategoryID, (client: Api) => ReactNode> = {
   general: () => <GeneralSections />,
@@ -40,6 +41,7 @@ const bodies: Record<CategoryID, (client: Api) => ReactNode> = {
   notifications: (client) => <NotificationSections client={client} />,
   watches: (client) => <WatchesSection client={client} />,
   memory: (client) => <MemorySection client={client} />,
+  rules: (client) => <RulesSection client={client} />,
   assistant: (client) => <AssistantSection client={client} />,
   children: (client) => <ChildRunsSection client={client} />,
   usage: (client) => <UsageSection client={client} />,
@@ -69,10 +71,12 @@ export function SettingsRoute({ params, client = api }: RouteProps & { client?: 
   const workspace = useStore((s) => s.activeWorkspace !== '')
   const autoUpdate = useStore((s) => s.serverUpdate?.auto_update !== undefined)
   const branchPrefix = useStore((s) => s.workspaces[s.activeWorkspace]?.branch_prefix !== undefined)
+  const memory = useAssistantMemory()
   const navigate = useStore((s) => s.navigate)
   const hydrated = useStore((s) => s.hydrated)
+  const rules = useAssistantRules()
   const onboarding = surfaces(cap).some((surface) => surface.name === 'onboarding')
-  const shown = useMemo(() => visibleEntries({ cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate, branchPrefix }), [cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate, branchPrefix])
+  const shown = useMemo(() => visibleEntries({ cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate, branchPrefix, memory, rules }), [cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate, branchPrefix, memory, rules])
   const visible = visibleCategories(shown)
   const target = params.section
   const linked = target ? categoryOf(target, shown) : undefined
@@ -142,8 +146,8 @@ export function SettingsRoute({ params, client = api }: RouteProps & { client?: 
         )}
         {current && (
           <section aria-labelledby={headingID} className="min-w-0 flex-1 overflow-y-auto">
-            <PageBody key={current.id}>
-              <div className="flex min-w-0 flex-col items-start gap-1">
+            <PageBody key={current.id} width={current.id === 'memory' && memory ? 'xl' : 'md'}>
+              {!(phone && memory && current.id === 'memory' && params.entry) && <div className="flex min-w-0 flex-col items-start gap-1">
                 {phone && (
                   <Button
                     variant="ghost"
@@ -157,7 +161,7 @@ export function SettingsRoute({ params, client = api }: RouteProps & { client?: 
                 {notice}
                 <h2 ref={heading} id={headingID} tabIndex={-1} className="text-title text-text outline-none">{current.title}</h2>
                 <p className="text-ui text-muted">{current.purpose}</p>
-              </div>
+              </div>}
               {bodies[current.id](client)}
             </PageBody>
           </section>

@@ -61,7 +61,7 @@ export function RuleChip({ screen }: { screen: SessionScreen }) {
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" disabled={busy} onClick={() => act(async () => ({
             kind: 'saved',
-            rule: await api.assistantMemoryRuleAdd({ request_id: requestID, payload_hash: screen.rule?.payload_hash ?? '' }),
+            rule: (await api.assistantMemoryRuleAdd({ request_id: requestID, payload_hash: screen.rule?.payload_hash ?? '' })).rule,
           }))}>
             Save rule
           </Button>
@@ -93,7 +93,7 @@ export function RuleChip({ screen }: { screen: SessionScreen }) {
         {nearest && (
           <Button size="sm" disabled={busy} onClick={() => act(async () => {
             const { rule: current } = await api.assistantMemoryRule({ id: rule.id })
-            return { kind: 'saved', rule: await api.assistantMemoryRuleEdit({ id: rule.id, expected_changed_at: current.changed_at, nearest_of: requestID }) }
+            return { kind: 'saved', rule: (await api.assistantMemoryRuleEdit({ id: rule.id, expected_changed_at: current.changed_at, nearest_of: requestID })).rule }
           })}>
             Enforce this
           </Button>

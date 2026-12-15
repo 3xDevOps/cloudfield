@@ -43,6 +43,8 @@ export interface AssistantConfirmation {
   defaults?: { applied?: string[]; skipped?: { field: string; reason: string }[] }
   /** The approval rule approving with always saves, in the server's wording; absent when the card cannot become one. */
   rule?: AssistantRuleOffer
+  /** The member's rule that made this call a card; its words are read when the card is served. */
+  asked_by?: { rule_id?: string; overflow?: boolean; error?: string; path_read?: boolean; words?: string; held?: boolean }
   /** Pending until decided; approved and running cards stay listed until their call's outcome is in the transcript. Absent from a server without durable cards. */
   state?: 'pending' | 'approved' | 'running'
   /** When an approved or running card was decided. */
@@ -167,6 +169,8 @@ export interface AssistantSettings {
   model_agent?: string
   /** Absent from a server without the switch, which reads as on. */
   use_assistant?: boolean
+  /** Rules and entries from before memory keep versions on Edit; it cannot be turned back off. */
+  memory_history?: boolean
 }
 
 /** Fields left out are not changed; none reads the settings. */
@@ -182,6 +186,7 @@ export interface AssistantSettingsParams {
   model_agent?: string
   /** Off stops the assistant, ending a turn that runs, and refuses to start it until it is turned on. */
   use_assistant?: boolean
+  memory_history?: true
 }
 
 export interface AssistantStartParams {
