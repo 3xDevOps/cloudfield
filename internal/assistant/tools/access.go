@@ -225,14 +225,14 @@ func screenReply(method string, shape secretscreen.Shape, params, result json.Ra
 	return result, nil, true
 }
 
-// ScreenedText is text, an error a call of method returned or reported in
-// its result, through the text rule when method is one of accessTiers,
-// before anything stores or shows it.
-func ScreenedText(method, text string) string {
-	if _, ok := accessTiers[method]; ok {
-		return secretscreen.Text(text)
+// ScreenedReply is what a call of method with params returned, through the
+// screen when method is one of accessTiers, before anything stores or
+// shows it.
+func ScreenedReply(method string, params, result json.RawMessage, rpcErr *protocol.Error) (json.RawMessage, *protocol.Error) {
+	if shape, ok := accessShape(method); ok {
+		result, rpcErr, _ = screenReply(method, shape, params, result, rpcErr)
 	}
-	return text
+	return result, rpcErr
 }
 
 // AccessMethodForTest adds method to accessTiers, confirmed or a read, and

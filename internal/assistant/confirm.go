@@ -524,7 +524,7 @@ func (c actionCaller) Call(ctx context.Context, method string, params json.RawMe
 		a.Summary = tools.ReversibleSummary(method, params, a.Target.RunID, owner)
 		if rpcErr != nil {
 			rpcErr = &protocol.Error{Code: rpcErr.Code, Message: "look up the owner of session " + a.Target.RunID + ": " + rpcErr.Message}
-			c.record(conv, method, a, nil, rpcErr)
+			c.record(conv, method, a, params, nil, rpcErr)
 			return nil, rpcErr
 		}
 	}
@@ -532,18 +532,19 @@ func (c actionCaller) Call(ctx context.Context, method string, params json.RawMe
 		ctx = grant.WithPass(ctx, *held.pass)
 	}
 	result, rpcErr := c.Caller.Call(ctx, method, params)
-	c.record(conv, method, a, result, rpcErr)
+	c.record(conv, method, a, params, result, rpcErr)
 	return result, rpcErr
 }
 
-// record notes the outcome of a's call in conv.
-func (c actionCaller) record(conv context.Context, method string, a protocol.AssistantAction, result json.RawMessage, rpcErr *protocol.Error) {
+// record notes the outcome of a's call in conv, from what the screen passes
+// of it alone.
+func (c actionCaller) record(conv context.Context, method string, a protocol.AssistantAction, params, result json.RawMessage, rpcErr *protocol.Error) {
+	result, rpcErr = tools.ScreenedReply(method, params, result, rpcErr)
 	a.FinishedAt = time.Now().UTC()
 	body := ""
 	if rpcErr != nil {
-		msg := tools.ScreenedText(method, rpcErr.Message)
-		a.Outcome, a.Error, body = protocol.AssistantActionFailed, msg, msg
-	} else if refused := tools.ScreenedText(method, refusedIn(result)); refused != "" {
+		a.Outcome, a.Error, body = protocol.AssistantActionFailed, rpcErr.Message, rpcErr.Message
+	} else if refused := refusedIn(result); refused != "" {
 		a.Outcome, a.Error, body = protocol.AssistantActionFailed, refused, refused
 	} else {
 		a.Outcome, a.Result = protocol.AssistantActionSucceeded, created(result, a.Target)
