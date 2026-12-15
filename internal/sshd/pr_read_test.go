@@ -268,3 +268,92 @@ func TestNoGitHubSignInIsTheRealError(t *testing.T) {
 		t.Fatalf("pr.details without a sign-in = %+v; want %q", perr, want)
 	}
 }
+
+// MemberCheckLog reads in one step, calling check first as the real
+// reader does.
+func (f *githubRepositoryFixture) MemberCheckLog(ctx context.Context, member domain.MemberID, fullName string, number int, checkRunID int64, tailBytes int,
+	check func(context.Context) error) (githubservice.Account, githubservice.CheckLog, error) {
+	if err := check(ctx); err != nil {
+		return githubservice.Account{}, githubservice.CheckLog{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lookups = append(f.lookups, fmt.Sprintf("check log %s %s#%d check %d tail %d", member, fullName, number, checkRunID, tailBytes))
+	return f.account, f.checkLog, f.err
+}
+
+// MemberMergeQueue reads in one step, calling check first as the real
+// reader does.
+func (f *githubRepositoryFixture) MemberMergeQueue(ctx context.Context, member domain.MemberID, fullName string, number int,
+	check func(context.Context) error) (githubservice.Account, githubservice.PullQueue, error) {
+	if err := check(ctx); err != nil {
+		return githubservice.Account{}, githubservice.PullQueue{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lookups = append(f.lookups, fmt.Sprintf("queue %s %s#%d", member, fullName, number))
+	return f.account, f.queue, f.err
+}
+
+func (w *prWorld) call(t *testing.T, who domain.MemberID, method string, p, res any) *protocol.Error {
+	t.Helper()
+	raw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, perr := w.srv.dispatch(t.Context(), who, method, raw)
+	if perr == nil {
+		if err := json.Unmarshal(out, res); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return perr
+}
+
+// TestQueueOfAViewersSessionPRReadsWithTheViewersSignIn: a viewer reads
+// the merge queue of a session's pull request with their own sign-in, and
+// the launcher with the session's.
+func TestQueueOfAViewersSessionPRReadsWithTheViewersSignIn(t *testing.T) {
+	w := newPRWorld(t)
+	if _, err := w.db.ShareAccount(t.Context(), w.a.ID, w.u.ID); err != nil {
+		t.Fatal(err)
+	}
+	w.gh.queue = githubservice.PullQueue{MergeQueue: githubservice.MergeQueue{Head: w.gh.details.HeadSHA, Queued: true}, EntriesTotal: 1,
+		Entries: []githubservice.QueueEntry{{Position: 1, Number: 9, State: "QUEUED", Title: "Fix login"}}}
+	target := protocol.PRTarget{RunID: string(w.run.ID)}
+	for who, account := range map[domain.MemberID]string{w.u.ID: "you", w.a.ID: "session"} {
+		var res protocol.PRQueueResult
+		perr := w.call(t, who, protocol.MethodPRQueue, target, &res)
+		reads := w.gh.searches()
+		if perr != nil || res.Account != account || res.ReadAs != "octocat" || res.Repository != "upstream/app" || res.Number != 9 || !res.Queued ||
+			len(res.Entries) != 1 || res.Entries[0].Title != "Fix login" || reads[len(reads)-1] != "queue "+string(who)+" upstream/app#9" {
+			t.Fatalf("pr.queue by %s = %+v, %+v, reads %q; want upstream/app#9 read with their own sign-in as %s", who, res, perr, reads, account)
+		}
+	}
+	var res protocol.PRQueueResult
+	wantOnlyOwnRepository(t, w.call(t, w.u.ID, protocol.MethodPRQueue, protocol.PRTarget{Repository: "acme/secret", Number: 4}, &res), "pr.queue of acme/secret")
+}
+
+// TestCheckLogReadsATailWithinItsBounds: pr.check_log reads 16 KiB of
+// tail unless asked for up to 64 KiB, needs a check run id, follows the
+// target rules of pr.details, and says when a check has no log.
+func TestCheckLogReadsATailWithinItsBounds(t *testing.T) {
+	w := newPRWorld(t)
+	w.gh.checkLog = githubservice.CheckLog{ID: 11, Name: "test", Status: "completed", Conclusion: "failure", App: "CI", DetailsURL: "https://ci.example/runs/11",
+		Annotations: []githubservice.Annotation{{Path: "src/login.go", StartLine: 12, Message: "boom"}}}
+	var res protocol.PRCheckLogResult
+	perr := w.call(t, w.u.ID, protocol.MethodPRCheckLog, protocol.PRCheckLogParams{PRTarget: protocol.PRTarget{Repository: "acme/app", Number: 7}, CheckRunID: 11}, &res)
+	reads := w.gh.searches()
+	if perr != nil || res.CheckRunID != 11 || res.NoLog != "log not on GitHub Actions" || res.Account != "you" || len(res.Annotations) != 1 ||
+		reads[len(reads)-1] != fmt.Sprintf("check log %s acme/app#7 check 11 tail %d", w.u.ID, protocol.DefaultCheckLogTail) {
+		t.Fatalf("pr.check_log = %+v, %+v, reads %q; want the default tail and no log", res, perr, reads)
+	}
+	for _, p := range []protocol.PRCheckLogParams{{PRTarget: protocol.PRTarget{Repository: "acme/app", Number: 7}},
+		{PRTarget: protocol.PRTarget{Repository: "acme/app", Number: 7}, CheckRunID: 11, TailBytes: protocol.MaxCheckLogTail + 1}} {
+		if perr := w.call(t, w.u.ID, protocol.MethodPRCheckLog, p, &res); perr == nil || perr.Code != protocol.CodeInvalidParams {
+			t.Fatalf("pr.check_log with %+v = %+v; want invalid params", p, perr)
+		}
+	}
+	wantOnlyOwnRepository(t, w.call(t, w.u.ID, protocol.MethodPRCheckLog,
+		protocol.PRCheckLogParams{PRTarget: protocol.PRTarget{Repository: "acme/secret", Number: 4}, CheckRunID: 11}, &res), "pr.check_log of acme/secret")
+}

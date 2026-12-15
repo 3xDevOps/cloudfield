@@ -71,6 +71,9 @@ var accessTiers = map[string]string{
 	protocol.MethodServerLogTail: tierRead,
 
 	protocol.MethodRunReview: tierConfirmed,
+
+	protocol.MethodPRCheckLog: tierRead,
+	protocol.MethodPRQueue:    tierRead,
 }
 
 // fields is, per method of accessTiers, its params type and what
@@ -187,6 +190,14 @@ var fields = map[string]secretscreen.Shape{
 		Fields: []string{"lines[].t", "lines[].level", "lines[].msg", "lines[].attrs", "started_at", "dropped_before"}},
 
 	protocol.MethodRunReview: {Params: protocol.RunReviewParams{}, Fields: []string{"run.id", "run.status", "run.review"}},
+
+	protocol.MethodPRCheckLog: {Params: protocol.PRCheckLogParams{},
+		Fields: []string{"repository", "number", "check_run_id", "name", "status", "conclusion", "app", "details_url", "title", "summary",
+			"annotations[].path", "annotations[].start_line", "annotations[].message", "log_tail", "log_cut", "no_log", "read_as", "account"},
+		Files: secretscreen.Files{List: "annotations", Keys: []string{"path"}}},
+	protocol.MethodPRQueue: {Params: protocol.PRTarget{},
+		Fields: []string{"repository", "number", "head", "queued", "can_merge", "computing", "removal.at", "removal.reason",
+			"entries[].position", "entries[].number", "entries[].state", "entries[].enqueued_at", "entries[].title", "entries_total", "read_as", "account"}},
 }
 
 // plainFields are the only fields of fields the name rule leaves alone,

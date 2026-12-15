@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -334,30 +333,16 @@ func (s *Service) fetch(ctx context.Context, token, path, etag string, dst any) 
 func (s *Service) request(ctx context.Context, token, method, path string, payload []byte, etag string, dst any) (header http.Header, notModified bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, method, "https://api.github.com"+path, bytes.NewReader(payload))
-	if err != nil || req.URL.Scheme != "https" || req.URL.Host != "api.github.com" || req.URL.User != nil {
-		return nil, false, errors.New("github: invalid API request")
+	req, err := apiRequest(ctx, token, method, path, payload)
+	if err != nil {
+		return nil, false, err
 	}
-	if payload != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	req.Header.Set("User-Agent", "Aether")
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
 	}
 	response, err := s.client.Do(req)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, false, fmt.Errorf("github: API request: %w", ctx.Err())
-		}
-		var timeout net.Error
-		if errors.As(err, &timeout) && timeout.Timeout() {
-			return nil, false, unreachableError("github: API request timed out")
-		}
-		return nil, false, unreachableError("github: API request failed")
+		return nil, false, transportError(ctx, err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode == http.StatusNotModified && etag != "" {
@@ -377,6 +362,22 @@ func (s *Service) request(ctx context.Context, token, method, path string, paylo
 		return nil, false, errors.New("github: invalid API response")
 	}
 	return response.Header, false, nil
+}
+
+// apiRequest is a request for path on GitHub's API host with token.
+func apiRequest(ctx context.Context, token, method, path string, payload []byte) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, "https://api.github.com"+path, bytes.NewReader(payload))
+	if err != nil || req.URL.Scheme != "https" || req.URL.Host != "api.github.com" || req.URL.User != nil {
+		return nil, errors.New("github: invalid API request")
+	}
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	req.Header.Set("User-Agent", "Aether")
+	return req, nil
 }
 
 type repositoryResponse struct {
