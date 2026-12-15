@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/grant"
@@ -119,6 +120,9 @@ type Config struct {
 	// housekeeping close wake batches, follow the runs grants cover and
 	// sweep for needs with no event; nil does none of it.
 	Events Events
+	// Carried hides from the Assistant and the sessions a watch relays to
+	// what a carried session outside their tree wrote; nil hides nothing.
+	Carried *carry.Service
 
 	// Recovered closes once the scheduler has reconciled the runs a restart
 	// left. Until then a run's open requests are not known yet, and its
@@ -141,6 +145,7 @@ type Service struct {
 	notifier RunNotifier
 	grants   *grant.Decider
 	events   Events
+	carried  *carry.Service
 
 	assistant Assistant
 	amu       sync.Mutex
@@ -188,7 +193,7 @@ func New(cfg Config) (*Service, error) {
 	return &Service{
 		store: cfg.Store, bus: cfg.Bus, runs: cfg.Runs, push: cfg.Push, head: cfg.Head, recovered: cfg.Recovered,
 		debounce: cfg.Debounce, tick: cfg.Tick, waitPoll: cfg.WaitPoll, now: cfg.Now, kick: make(chan struct{}, 1),
-		transcribing: map[domain.MemberID]bool{}, grants: cfg.Grants, events: cfg.Events,
+		transcribing: map[domain.MemberID]bool{}, grants: cfg.Grants, events: cfg.Events, carried: cfg.Carried,
 	}, nil
 }
 

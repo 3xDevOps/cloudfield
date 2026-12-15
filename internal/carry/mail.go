@@ -42,15 +42,16 @@ func (s *Service) RefuseMail(ctx context.Context, run, to domain.RunID, method s
 }
 
 // RefuseMemory refuses a write by method to team memory or team knowledge
-// from run when run's sandbox started confined, a takeover since included:
-// sessions that are not confined read both. It returns the line run reads; "" lets it
-// pass. The refusal is recorded.
+// from run when what run writes is a carried session's (store
+// WroteCarried), confined or in fallback: sessions that are not carried
+// read both. It returns the line run reads; "" lets it pass. The refusal
+// is recorded.
 func (s *Service) RefuseMemory(ctx context.Context, run domain.RunID, method string) (string, error) {
-	confined, err := s.Confined(ctx, run)
+	carried, err := s.store.WroteCarried(ctx, run)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", method, err)
 	}
-	if !confined {
+	if !carried {
 		return "", nil
 	}
 	refused := method + ": a carried session writes no team memory; ask the person with cloudfield-internal ask"

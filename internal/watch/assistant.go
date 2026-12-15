@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -295,9 +296,10 @@ func (s *Service) transcribe(ctx context.Context, n *store.WatchNotification) er
 	if st.Off {
 		err = errAssistantOff
 	} else if err = s.allowed(ctx, w); err == nil {
+		title, body := s.carriedNotice(ctx, carry.Viewer{Member: n.MemberID}, w, w.TargetTitle, n.Body)
 		err = s.assistant.Transcribe(ctx, n.MemberID, AssistantNotice{
 			WatchID: w.ID, WorkspaceID: w.WorkspaceID, TargetKind: w.TargetKind, RunID: w.RunID,
-			Condition: n.Condition, Key: n.Key, Title: w.TargetTitle, Body: n.Body, Link: n.Link, WatchLink: WatchLink(w.ID),
+			Condition: n.Condition, Key: n.Key, Title: title, Body: body, Link: n.Link, WatchLink: WatchLink(w.ID),
 		})
 	} else if !errors.Is(err, errRevoked) {
 		return err
@@ -353,4 +355,20 @@ func (s *Service) assistantPaused(ctx context.Context, w *store.Watch) (bool, er
 		return false, fmt.Errorf("watch %s: %w", w.ID, err)
 	}
 	return st.Off, nil
+}
+
+// carriedNotice is a notice's title and body as reader, an agent, reads
+// them: of a run a carried session outside reader's tree runs, its title
+// as carry.Reads.Title reads it and the line in place of the body, which
+// may hold what the session wrote.
+func (s *Service) carriedNotice(ctx context.Context, reader carry.Viewer, w *store.Watch, title, body string) (string, string) {
+	if w.TargetKind != protocol.WatchTargetRun {
+		return title, body
+	}
+	reads := s.carried.Reads(reader)
+	if line := reads.Line(ctx, w.RunID); line != "" {
+		title, _ = reads.Title(ctx, w.RunID, title)
+		return title, line
+	}
+	return title, body
 }

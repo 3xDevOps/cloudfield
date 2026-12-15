@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
@@ -200,7 +201,9 @@ func (s *Service) relay(ctx context.Context, r *store.WatchRelay) error {
 		}
 		return err
 	}
-	written, err := s.notifier.NotifyRun(ctx, r.RunID, r.RunID, relayBody(w, member, n), w.ID, key)
+	shown := *n
+	shown.Title, shown.Body = s.carriedNotice(ctx, carry.Viewer{Member: run.MemberID, Run: run.ID}, w, n.Title, n.Body)
+	written, err := s.notifier.NotifyRun(ctx, r.RunID, r.RunID, relayBody(w, member, &shown), w.ID, key)
 	if err != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}
