@@ -272,6 +272,23 @@ func TestAssistantGitStatusRunsOnlyGit(t *testing.T) {
 	}
 }
 
+// TestAssistantGitStatusFailureCarriesNoCommandOutput: when a git command
+// of run.git.status fails, the assistant's socket returns which command
+// failed and its exit code, without what it printed.
+func TestAssistantGitStatusFailureCarriesNoCommandOutput(t *testing.T) {
+	e, _ := statusSession(t, func(ctx context.Context, id runtime.ID, argv []string, dir string) (int, string, string, error) {
+		if slices.Contains(argv, "remote") {
+			return 128, "printed-out", "fatal: bad config line 1 in file .git/config printed-err", nil
+		}
+		return repoLocalExec(ctx, id, argv, dir)
+	})
+	var raw json.RawMessage
+	err := coordtransport.Call(t.Context(), assistantSocket(t, e, e.member.ID), protocol.MethodRunGitStatus, protocol.RunGitStatusParams{RunID: string(e.run.ID)}, &raw)
+	if err == nil || len(raw) != 0 || strings.Contains(err.Error(), "printed") || !strings.Contains(err.Error(), "run.git.status: git exited 128") {
+		t.Fatalf("run.git.status = %s, %v; want the exit code without the command's output", raw, err)
+	}
+}
+
 // TestAssistantGitStatusRefusedMidwayReturnsOnlyTheRefusal: when the
 // account share ends between run.git.status's git commands, the
 // assistant's socket returns the refusal and no branch, head or change.
