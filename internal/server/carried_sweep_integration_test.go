@@ -1053,8 +1053,8 @@ func TestCarriedTextSweep(t *testing.T) {
 		}
 	}
 	sweep := func(pass string) {
-		// What the last pass's writes started, and what the planting did,
-		// settles before the first read.
+		// What the planting and the last pass started settles before the
+		// first read.
 		for deadline, last := time.Now().Add(time.Minute), digest(); ; {
 			time.Sleep(time.Second)
 			now := digest()
@@ -1092,9 +1092,6 @@ func TestCarriedTextSweep(t *testing.T) {
 				}
 			}
 		}
-		for _, r := range readers {
-			calls(pass, r, true)
-		}
 		// Sessions outside the tree, another member's and the owner's own,
 		// read over their tool socket.
 		for who, socket := range map[string]string{"another member's session": cySocket, "the owner's session outside the tree": otherSocket} {
@@ -1120,6 +1117,10 @@ func TestCarriedTextSweep(t *testing.T) {
 		t.Fatalf("take the tree over: %v", err)
 	}
 	sweep("taken over")
+	// The writes run once, after every read of both passes.
+	for _, r := range readers {
+		calls("taken over", r, true)
+	}
 	for method, why := range badParams {
 		if !handled[method] {
 			t.Errorf("%s refused every sweep call for its params (%s): fix its row in sweepParams", method, why)
