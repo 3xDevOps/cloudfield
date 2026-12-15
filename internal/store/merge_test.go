@@ -22,6 +22,10 @@ import (
 var memberRefs = map[string]bool{
 	"account_shares.owner_member_id":           true,
 	"account_shares.grantee_member_id":         true,
+	"connection_members.member_id":             false,
+	"connection_tools.member_id":               false,
+	"connection_review_requests.member_id":     false,
+	"connection_reviews.reviewed_by":           false,
 	"connectors.member_id":                     true,
 	"member_devices.member_id":                 true,
 	"member_identities.member_id":              true,
@@ -52,6 +56,15 @@ var memberRefs = map[string]bool{
 	"schedules.member_id":                      true,
 	"slack_links.member_id":                    true,
 	"audit.member_id":                          false,
+	"peer_request.from_member":                 false,
+	"peer_request.to_member":                   false,
+	"peer_read.as_member":                      false,
+	"peer_hold.owner_member":                   false,
+	"peer_hold.asker_member":                   false,
+	"peer_hold.lifted_by":                      false,
+	"peer_member_policy.member_id":             false,
+	"peer_mute.recipient":                      false,
+	"peer_mute.asker":                          false,
 	"assistant_sessions.member_id":             false,
 	"assistant_prompt_keys.member_id":          false,
 	"watches.member_id":                        true,
@@ -123,6 +136,7 @@ var memberRefs = map[string]bool{
 // notMemberRefs are the columns a member-reference name pattern matches
 // that hold no member id.
 var notMemberRefs = map[string]string{
+	"peer_request.answered_by":           "the kind of answer provider",
 	"member_merges.confirmed_by":         "describes the accepting connection",
 	"evidence_packets.publication_owner": "an enum, not a member",
 	"knowledge_items.superseded_by":      "an item id, not a member",

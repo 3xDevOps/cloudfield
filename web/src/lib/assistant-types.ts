@@ -162,6 +162,8 @@ export interface AssistantStatus {
 }
 
 export interface AssistantSettings {
+  connections_enabled?: boolean
+  connections_removable?: boolean
   auto_approve: boolean
   suggest_auto_approve: boolean
   /** The suggestion will not show again. */
