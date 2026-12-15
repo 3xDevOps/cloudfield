@@ -165,6 +165,11 @@ function summaryLine(raw: unknown, result: unknown): string | undefined {
   return end > 0 && !/^[[{]/.test(said) ? said.slice(0, end) : undefined
 }
 
+/** The text of a failed call, which claude-agent-acp sends fenced as "```\n<error>\n```". */
+function unfenced(said: string | undefined): string | undefined {
+  return said?.match(/^```\n([\s\S]*)\n```$/)?.[1] ?? said
+}
+
 function contentText(call: SessionToolCall): string | undefined {
   return (call.content ?? []).filter((c) => c.type === 'text' && c.text).map((c) => c.text).join('\n\n') || undefined
 }
@@ -189,7 +194,8 @@ function callValues(call: SessionToolCall | undefined, entry: WorkItem): { input
     const result = out.error ? out.error : mcp.structuredContent ?? parsed(said) ?? out.result
     return { input, result, said: out.error ? undefined : summaryLine(said, result) }
   }
-  const wrote = contentText(call) ?? call.raw_output
+  const said = contentText(call)
+  const wrote = (call.status === 'failed' ? unfenced(said) : said) ?? call.raw_output
   const result = parsed(wrote)
   return { input, result, said: summaryLine(wrote, result) }
 }

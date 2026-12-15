@@ -222,7 +222,7 @@ describe('action cards', () => {
     for (const other of failed.slice(refusals.length)) expect(within(other).getByRole('button', { name: 'Retry' })).toBeDefined()
   })
 
-  it('keeps Retry on a refusal over content that can change between tries, and hides it on one fixed by what was asked', async () => {
+  it('keeps Retry on a refusal over content that can change between tries or a failure with no text, and hides it on one fixed by what was asked', async () => {
     const changing = [
       'daily.environment: the card would show text shaped like a secret, so the Assistant cannot make this change. Make it yourself.',
       "daily.edit: the Assistant cannot show or make this change. Each edit's old text must be found exactly once in a text file with LF line endings, and the change must alter the file, keep it within 1 MiB, fit a card of 32 KiB or 600 lines, change no sign-in setting and show no control character and nothing shaped like a secret. Make this change yourself.",
@@ -234,13 +234,18 @@ describe('action cards', () => {
     const aside = await openPanel([
       item('turn_start', 1),
       say(1, 'user', 'Change it'),
-      ...[...changing, ...fixed].map((error, i) => aether(1, `c${i}`, 'aether_message_session', 'failed', { raw_input: { run_id: 'run_fix', message: `change ${i}` }, raw_output: error })),
+      // claude-agent-acp sends a failed MCP call's error as rawOutput and, fenced, as its content.
+      ...[...changing, ...fixed].map((error, i) => aether(1, `c${i}`, 'aether_message_session', 'failed', {
+        raw_input: { run_id: 'run_fix', message: `change ${i}` }, raw_output: error, content: [{ type: 'text', text: `\`\`\`\n${error}\n\`\`\`` }],
+      })),
+      aether(1, 'silent', 'aether_message_session', 'failed', { raw_input: { run_id: 'run_fix', message: 'change silently' } }),
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
     const failed = await within(aside).findAllByRole('group', { name: /^Message session fix-login\. Failed$/ })
-    expect(failed).toHaveLength(changing.length + fixed.length)
-    for (const card of failed.slice(0, changing.length)) expect(within(card).getByRole('button', { name: 'Retry' })).toBeDefined()
-    for (const card of failed.slice(changing.length)) expect(within(card).queryByRole('button', { name: 'Retry' })).toBeNull()
+    expect(failed).toHaveLength(changing.length + fixed.length + 1)
+    for (const [i, error] of [...changing, ...fixed].entries()) expect(within(failed[i]!).getByRole('alert').textContent).toBe(error)
+    for (const card of [...failed.slice(0, changing.length), failed.at(-1)!]) expect(within(card).getByRole('button', { name: 'Retry' })).toBeDefined()
+    for (const card of failed.slice(changing.length, -1)) expect(within(card).queryByRole('button', { name: 'Retry' })).toBeNull()
   })
 
   it('marks an auto-approved action and keeps the note of a call it cannot match', async () => {
