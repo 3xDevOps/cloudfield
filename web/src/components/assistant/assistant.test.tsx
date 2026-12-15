@@ -907,6 +907,15 @@ describe('the approval card', () => {
     expect(useStore.getState().route).toEqual({ name: 'settings', params: { section: 'assistant' } })
   })
 
+  it('offers no link on a card no setting can skip', async () => {
+    const review = { ...stop, method: 'run.review', summary: 'Mark session run-8x2 ("Fix flaky login test") complete, which closes it', params: { run_id: 'run-8x2', action: 'complete' } }
+    const aside = await openPanel()
+    acpOpen()
+    assistantSocket().send({ status: status({ confirmations: [review] }) })
+    const card = await within(aside).findByRole('group', { name: `Approve this action? ${review.summary}` })
+    expect(within(card).queryByRole('button', { name: 'Skip these cards…' })).toBeNull()
+  })
+
   it("says why another member's run still asks, with no link", async () => {
     const aside = await openPanel()
     acpOpen()
