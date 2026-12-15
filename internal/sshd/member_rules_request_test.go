@@ -158,6 +158,17 @@ func TestSavedJudgedRuleChipOffersItsNearest(t *testing.T) {
 	if res.Rule.Enforcement != protocol.MemberRuleEnforced || res.Rule.Sentence != chip.Rule.Sentence {
 		t.Fatalf("enforced = %+v; want enforced with the chip's sentence %q", res.Rule, chip.Rule.Sentence)
 	}
+	was, err := db.GetMemberRule(ctx, a.ID, judged.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now, err := db.GetMemberRule(ctx, a.ID, res.Rule.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if now.Source != was.Source || now.SourceRef != was.SourceRef || !now.SaidAt.Equal(was.SaidAt) || now.Source != "message" {
+		t.Fatalf("enforced said %s/%s at %v; want the judged version's %s/%s at %v", now.Source, now.SourceRef, now.SaidAt, was.Source, was.SourceRef, was.SaidAt)
+	}
 }
 
 // Save rule refuses a predicate.repo the member does not reach, and the

@@ -333,6 +333,9 @@ func (s *Server) rulesEdit(svc MemberRuleService, ctx context.Context, member do
 	switch {
 	case nearest != nil:
 		w.Predicate = nearest
+		if p.Words == nil {
+			w.Source, w.SourceRef, w.SaidAt = old.Source, old.SourceRef, old.SaidAt
+		}
 	case !p.Judged:
 		w.Predicate = old.Predicate
 	}
