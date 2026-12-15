@@ -326,12 +326,16 @@ export const test = base.extend<{ aether: Aether; serverOptions: ServerOptions }
       await testInfo.attach('aether-server output', { body: server.output() })
     }
   },
-  // The page depends on `aether` so its routes are dropped before the server
-  // stops: a handler still forwarding a request then cannot fail a test that
-  // has ended. A handler that throws while the test runs fails it as before.
-  page: async ({ page, aether: _ }, use) => {
+  // The page depends on `aether` so every open page's routes are dropped
+  // before the server stops: a handler still forwarding a request then cannot
+  // fail a test that has ended. A handler that throws while the test runs
+  // fails it as before.
+  page: async ({ page, browser, aether: _ }, use) => {
     await use(page)
-    await page.unrouteAll({ behavior: 'ignoreErrors' })
+    for (const context of browser.contexts()) {
+      await context.unrouteAll({ behavior: 'ignoreErrors' })
+      await Promise.all(context.pages().map((p) => p.unrouteAll({ behavior: 'ignoreErrors' })))
+    }
   },
 })
 
