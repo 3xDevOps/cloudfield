@@ -156,3 +156,19 @@ func TestConnectionCallbackUsesConfiguredOriginOrLoopback(t *testing.T) {
 		}
 	}
 }
+
+func TestConnectionLinkChangeShowsSafeRecovery(t *testing.T) {
+	useTempConfigDir(t)
+	g, err := New(Config{CLI: cli.Config{Addr: "test"}, Backend: &verbStubBackend{}, Connections: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = g.Close() }()
+	rec := do(g, "POST", "/local/v1/connection.signin.listen", `{"gateway_link":"other"}`, true)
+	var response struct {
+		Error struct{ Data struct{ Detail string } }
+	}
+	if rec.Code == 200 || json.Unmarshal(rec.Body.Bytes(), &response) != nil || response.Error.Data.Detail != "The server changed. Reopen Settings to sign in." {
+		t.Fatalf("relink: %s", rec.Body.String())
+	}
+}

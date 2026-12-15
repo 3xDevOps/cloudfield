@@ -1,13 +1,15 @@
 package connection
 
 import (
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/connection/connectiontest"
 )
 
-func UseGatewayOAuthFake(t *testing.T, s *SignIns) (*connectiontest.OAuth, OAuthConfig) {
+func UseGatewayOAuthFake(t *testing.T, s *SignIns, methods []string) *connectiontest.OAuth {
 	t.Helper()
 	auth := connectiontest.NewOAuth()
 	auth.BaseURL, auth.Resource, auth.Account = testOrigin, testOrigin+"/mcp", "reader"
@@ -15,11 +17,28 @@ func UseGatewayOAuthFake(t *testing.T, s *SignIns) (*connectiontest.OAuth, OAuth
 	tracker.Account = auth.Authorize
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", tracker)
-	mux.Handle("/", auth)
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/.well-known/oauth-authorization-server" && r.URL.Path != "/token" {
+			auth.ServeHTTP(w, r)
+			return
+		}
+		rec := httptest.NewRecorder()
+		auth.ServeHTTP(rec, r)
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Error(err)
+			return
+		}
+		if r.URL.Path == "/token" {
+			body["scope"] = "read"
+		} else {
+			body["token_endpoint_auth_methods_supported"] = methods
+			body["scopes_supported"] = []string{"read", "write"}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(rec.Code)
+		_ = json.NewEncoder(w).Encode(body)
+	})
 	s.net = testNetwork(t, mux)
-	options, err := s.net.discover(t.Context(), auth.Resource, OAuthConfig{ClientMode: "dynamic", Scopes: []string{"read"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return auth, options
+	return auth
 }

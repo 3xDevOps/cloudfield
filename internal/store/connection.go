@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -119,6 +120,8 @@ func connectionError(reason string) error {
 		action = "Check the current tool definition and start a new call."
 	case "review_needed":
 		action = "Request a super admin review of this tool, then start a new call."
+	case "no_reviewer":
+		action = "Choose another connection."
 	case "request_changed":
 		action = "Reload the review requests or ask the member to share the tool again."
 	}
@@ -569,14 +572,29 @@ func validConnectionDescriptor(descriptor []byte, pin string) bool {
 	return len(descriptor) > 0 && len(descriptor) <= 1<<20 && fmt.Sprintf("%x", sha256.Sum256(descriptor)) == pin
 }
 
-func (d *DB) RequestConnectionReview(ctx context.Context, actor domain.MemberID, m domain.ConnectionMember, target domain.ConnectionTarget, descriptor []byte) (domain.ConnectionReviewRequest, error) {
+func (d *DB) RequestConnectionReview(ctx context.Context, actor domain.MemberID, m domain.ConnectionMember, target domain.ConnectionTarget, descriptor []byte, reviewers []domain.MemberID) (domain.ConnectionReviewRequest, error) {
 	var r domain.ConnectionReviewRequest
-	err := d.inTx(ctx, func(tx *sql.Tx) error {
+	candidates, err := json.Marshal(reviewers)
+	if err != nil {
+		return r, err
+	}
+	err = d.inTx(ctx, func(tx *sql.Tx) error {
 		if err := matchConnectionTarget(ctx, tx, actor, m, target); err != nil {
 			return err
 		}
 		if !validConnectionDescriptor(descriptor, target.Pin) {
 			return connectionError("invalid")
+		}
+		var eligible bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM members m LEFT JOIN assistant_settings s ON s.member_id=m.id
+			WHERE m.id IN (SELECT value FROM json_each(?))
+			AND m.role='super_admin' AND m.pending=0 AND m.merged_into=''
+			AND COALESCE(s.assistant_off,0)=0)`, string(candidates)).Scan(&eligible); err != nil {
+			return err
+		}
+		if !eligible {
+			return connectionError("no_reviewer")
 		}
 		id, err := newID("review")
 		if err != nil {
@@ -615,11 +633,28 @@ func (d *DB) WithdrawConnectionReview(ctx context.Context, actor domain.MemberID
 	})
 }
 
-func (d *DB) ExpireConnectionReviewRequests(ctx context.Context) error {
-	return d.inTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM connection_review_requests WHERE expires_at<=?`, time.Now().UnixNano())
-		return err
-	})
+// ExpireConnectionReviewRequests returns the next deadline, or zero when idle.
+func (d *DB) ExpireConnectionReviewRequests(ctx context.Context) (time.Time, error) {
+	next := func() (time.Time, error) {
+		var expiry int64
+		err := d.db.QueryRowContext(ctx, `SELECT expires_at FROM connection_review_requests ORDER BY expires_at LIMIT 1`).Scan(&expiry)
+		if errors.Is(err, sql.ErrNoRows) {
+			return time.Time{}, nil
+		}
+		if err != nil {
+			return time.Time{}, err
+		}
+		return decodeTime(expiry), nil
+	}
+	expiry, err := next()
+	now := time.Now()
+	if err != nil || expiry.IsZero() || expiry.After(now) {
+		return expiry, err
+	}
+	if _, err := d.db.ExecContext(ctx, `DELETE FROM connection_review_requests WHERE expires_at<=?`, now.UnixNano()); err != nil {
+		return time.Time{}, err
+	}
+	return next()
 }
 
 const connectionRequestSQL = `SELECT q.id,q.member_id,q.connection_id,q.generation,q.epoch,q.name,q.tool_revision,q.pin,

@@ -92,8 +92,19 @@ func (s *Server) connectionPerson(ctx context.Context, member domain.MemberID, t
 	now := time.Now()
 	if catalog && tab == "" {
 		maps.DeleteFunc(s.connectionTabs, func(_ string, t connectionTab) bool { return !now.Before(t.expires) })
-		if len(s.connectionTabs) >= 4096 {
-			return connection.Person{}, denied
+		const maxMemberTabs = 32
+		count, oldest := 0, ""
+		for key, lease := range s.connectionTabs {
+			if lease.person.Member != member {
+				continue
+			}
+			count++
+			if oldest == "" || lease.expires.Before(s.connectionTabs[oldest].expires) {
+				oldest = key
+			}
+		}
+		if count >= maxMemberTabs {
+			delete(s.connectionTabs, oldest)
 		}
 		if s.connectionTabs == nil {
 			s.connectionTabs = map[string]connectionTab{}
@@ -156,6 +167,9 @@ func init() {
 				}
 			}
 			result, err := s.cfg.ConnectionSignIn.Handle(ctx, person, method, p, check)
+			if note, ok := ctx.Value(auditNoteKey{}).(*auditNote); ok {
+				note.connectionID = result.AuditTarget
+			}
 			if err != nil {
 				msg, action := "Connection sign-in failed.", "View details"
 				var auth *connection.AuthError

@@ -1,8 +1,10 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { connectionRequest } from '@/lib/api'
 import { type Connection, type ConnectionRequest, ConnectionError } from '@/lib/connection'
 import { useStore } from '@/store'
 import { fakeApi } from '@/test/fixtures'
-import { AssistantConnections, type ConnectionTarget } from './assistant-connections'
+import type { ConnectionTarget } from '@/lib/connection'
+import { AssistantConnections } from './assistant-connections'
 
 const tracker: Connection = {
   id: 'tracker', label: 'Tracker', endpoint: 'https://tracker.example/mcp', transport: 'http', generation: 2,
@@ -12,7 +14,7 @@ const catalog: Connection = {
   ...tracker, id: 'catalog', label: 'Catalog', endpoint: 'https://catalog.example/mcp',
   auth_kind: 'none', signed_in: true, epoch: 'lee', awaiting_review: 1, list_revision: 3,
 }
-const tool = { name: 'find_book', description: '<a href="https://catalog.example">Find</a>', input_schema: { type: 'object' },
+const tool = { name: 'find_book', description: '<a href="https://catalog.example">Find</a>', input_schema_text: '{"type":"object"}',
   pin: 'book-edition', class: 'write', reviewed: false, review_revision: 0, tool_revision: 1 }
 
 function fixture(admin = false, row = tracker) {
@@ -27,7 +29,12 @@ function fixture(admin = false, row = tracker) {
 }
 
 function page(request: ReturnType<typeof fixture>, target?: ConnectionTarget) {
-  return { client: fakeApi({}), request: request as unknown as ConnectionRequest, enabled: true, participating: true, target }
+  const send = request as unknown as ConnectionRequest
+  const read: ConnectionRequest = async <T,>(method: string, params: object, options: Parameters<ConnectionRequest>[2]) => {
+    const response = await send<T>(method, params, options)
+    return method === 'connection.catalog' ? { ...response, target } : response
+  }
+  return { client: fakeApi({}), request: target ? read : send, enabled: true, participating: true, entry: target ? 'item' : undefined }
 }
 
 beforeEach(() => useStore.setState({ identityKey: 'lee', capabilities: { gateway: 'remote', methods: ['*'], ws: [] } }))
@@ -125,20 +132,67 @@ it('presents the approved issuer and permissions before accepting client credent
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Books' } })
   fireEvent.change(screen.getByLabelText('Sign-in method'), { target: { value: 'registered' } })
   fireEvent.change(screen.getByLabelText('Server URL'), { target: { value: 'https://books.example/mcp' } })
+  fireEvent.change(screen.getByLabelText('Client ID'), { target: { value: 'example' } })
+  fireEvent.change(screen.getByLabelText('Send client secret'), { target: { value: 'client_secret_basic' } })
+  fireEvent.change(screen.getByLabelText('Scopes'), { target: { value: 'catalog.read' } })
   expect(screen.queryByLabelText('Client secret')).toBeNull()
   request.mockResolvedValueOnce({ issuer: 'https://issuer.example', scopes: ['catalog.read'], digest: 'edition' })
   fireEvent.click(screen.getByText('Review destination'))
   await screen.findByText('https://issuer.example')
   expect(screen.getByText('catalog.read')).toBeTruthy()
-  expect(request.mock.calls[1][1]).toEqual({ endpoint: 'https://books.example/mcp', oauth_mode: 'registered', tab: 'tab' })
-  fireEvent.change(screen.getByLabelText('Client ID'), { target: { value: 'example' } })
+  const preview = { endpoint: 'https://books.example/mcp', oauth_mode: 'registered', scopes: ['catalog.read'], client_id: 'example', auth_method: 'client_secret_basic', tab: 'tab' }
+  expect(request.mock.calls[1][1]).toEqual(preview)
+  expect(screen.getByText('Save')).toHaveProperty('disabled', true)
   fireEvent.change(screen.getByLabelText('Client secret'), { target: { value: 'synthetic' } })
   request.mockRejectedValueOnce(new ConnectionError('Review changes', -32002, 'review_changes'))
   fireEvent.click(screen.getByText('Save'))
   await screen.findByRole('alert')
-  expect(request.mock.calls[2][1]).toMatchObject({ digest: 'edition', client_secret: 'synthetic', client_id: 'example' })
+  expect(request.mock.calls[2][1]).toMatchObject({ ...preview, digest: 'edition', client_secret: 'synthetic' })
   expect(screen.queryByLabelText('Client secret')).toBeNull()
   expect(screen.queryByText('Save')).toBeNull()
+})
+
+it.each(['dynamic', 'registered'])('saves the selected scopes for a public %s client', async (oauth_mode) => {
+  const request = fixture(true)
+  render(<AssistantConnections {...page(request)} />)
+  fireEvent.click(await screen.findByText('Add connection'))
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Books' } })
+  fireEvent.change(screen.getByLabelText('Sign-in method'), { target: { value: oauth_mode } })
+  const endpoint = 'https://books.example/mcp'
+  fireEvent.change(screen.getByLabelText('Server URL'), { target: { value: endpoint } })
+  if (oauth_mode === 'registered') fireEvent.change(screen.getByLabelText('Client ID'), { target: { value: 'public' } })
+  const scopes = ['catalog.read', 'books.read']
+  fireEvent.change(screen.getByLabelText('Scopes'), { target: { value: scopes.join(' ') } })
+  request.mockResolvedValueOnce({ issuer: 'https://issuer.example', scopes, digest: 'edition' })
+  fireEvent.click(screen.getByText('Review destination'))
+  await screen.findByText('https://issuer.example')
+  const preview = { endpoint, oauth_mode, scopes, tab: 'tab', ...(oauth_mode === 'registered' && { client_id: 'public', auth_method: 'none' }) }
+  expect(request.mock.calls[1][1]).toEqual(preview)
+  expect(screen.queryByLabelText('Client secret')).toBeNull()
+  await act(async () => { fireEvent.click(screen.getByText('Save')) })
+  expect(request.mock.calls[2][1]).toMatchObject({ ...preview, digest: 'edition' })
+  expect(request.mock.calls[2][1]).not.toHaveProperty('client_secret')
+})
+
+it('reviews registered settings again after changes to the client, secret method or scopes', async () => {
+  const destination = { endpoint: tracker.endpoint!, issuer: 'https://issuer.example', authorization_endpoint: '', token_endpoint: '', scopes: ['catalog.read'], callback: '', digest: 'edition' }
+  const request = fixture(true, { ...tracker, auth_kind: 'oauth', oauth_mode: 'registered', client_id: 'books',
+    auth_method: 'client_secret_post', has_client_secret: true, destination })
+  render(<AssistantConnections {...page(request)} />)
+  fireEvent.click((await screen.findAllByText('Edit'))[0])
+  expect(screen.getByLabelText('Client ID')).toHaveProperty('value', 'books')
+  expect(screen.getByLabelText('Send client secret')).toHaveProperty('value', 'client_secret_post')
+  expect(screen.getByLabelText('Scopes')).toHaveProperty('value', 'catalog.read')
+  for (const [label, value] of [['Client ID', 'books2'], ['Send client secret', 'client_secret_basic'], ['Scopes', 'books.read']]) {
+    request.mockResolvedValueOnce(destination)
+    fireEvent.click(screen.getByText('Review destination'))
+    const secret = await screen.findByLabelText('Client secret')
+    expect(screen.getByText('Review changes')).toHaveProperty('disabled', true)
+    fireEvent.change(secret, { target: { value: 'synthetic' } })
+    fireEvent.change(screen.getByLabelText(label), { target: { value } })
+    expect(screen.queryByLabelText('Client secret')).toBeNull()
+    expect(screen.getByText('Review destination')).toBeTruthy()
+  }
 })
 
 it('resolves a settled item with a fresh prompt and no automatic tool call', async () => {
@@ -196,4 +250,108 @@ it('confines image configuration errors to the local image picker', async () => 
   expect(screen.getByText('Check image approval.')).toBeTruthy()
   fireEvent.change(screen.getByLabelText('Sign-in method'), { target: { value: 'bearer' } })
   expect(screen.queryByText('Check image approval.')).toBeNull()
+})
+
+it.each([true, false])('reserves OAuth setup for admins and keeps personal sign-out available (admin %s)', async (admin) => {
+  const request = fixture(admin, { ...tracker, auth_kind: 'oauth', configuration_required: true, epoch: 'old' })
+  render(<AssistantConnections {...page(request)} />)
+  const row = within((await screen.findByText(/Tracker ·/)).closest('#connection-tracker') as HTMLElement)
+  expect(row.getByText(/OAuth/)).toBeTruthy()
+  expect(row.queryByText('Sign in again')).toBeNull()
+  expect(row.getByText('Sign out')).toBeTruthy()
+  expect(Boolean(row.queryByText('Edit'))).toBe(admin)
+  expect(Boolean(row.queryByText('Disable'))).toBe(admin)
+  expect(screen.getByText('Catalog · Signed in')).toBeTruthy()
+  if (admin) {
+    fireEvent.click(row.getByText('Edit'))
+    expect(row.getByLabelText('Sign-in method')).toHaveProperty('value', 'dynamic')
+    expect(row.getByText('Review destination')).toBeTruthy()
+  }
+})
+
+it('reads one local definition after refresh and serializes expanded local rows', async () => {
+  const first = { ...catalog, transport: 'stdio' as const }
+  const second = { ...first, id: 'other', label: 'Other' }
+  const summary = Promise.withResolvers<object>()
+  const detail = Promise.withResolvers<object>()
+  const request = fixture()
+  request.mockResolvedValueOnce({ connections: [first, second], tab: 'tab' })
+    .mockResolvedValueOnce({}).mockReturnValueOnce(summary.promise).mockReturnValueOnce(detail.promise)
+  render(<AssistantConnections {...page(request)} />)
+  const refresh = (await screen.findAllByText('Refresh tools'))[0]
+  await act(async () => { fireEvent.click(refresh) })
+  expect(request.mock.calls.map(([method]) => method)).toEqual(['connection.catalog', 'connection.refresh', 'connection.catalog'])
+  await act(async () => { summary.resolve({ connections: [{ ...first, list_revision: 4 }, second], tab: 'tab' }) })
+  expect(request.mock.calls[3][1].id).toBe(first.id)
+  await act(async () => { fireEvent.click(screen.getAllByText('Tools')[1]) })
+  expect(request).toHaveBeenCalledTimes(4)
+  await act(async () => { detail.resolve({ tools: [tool] }) })
+  expect(screen.getAllByText(tool.description)).toHaveLength(2)
+  expect(request.mock.calls.slice(3).map(([, params]) => params.id)).toEqual([first.id, second.id])
+  request.mockResolvedValueOnce({}).mockResolvedValueOnce({ connections: [{ ...first, list_revision: 5 }, second], tab: 'tab' })
+  await act(async () => { fireEvent.click(screen.getAllByText('Refresh tools')[0]) })
+  expect(request.mock.calls.slice(5).filter(([method]) => method === 'connection.catalog').map(([, params]) => params.id)).toEqual([undefined, first.id])
+  expect(screen.getAllByText(tool.description)).toHaveLength(2)
+})
+
+it.each([true, false])('shows exact schema numbers from the wire at the review decision (admin %s)', async (admin) => {
+  const exact = { input_schema_text: '{"const":9007199254740993}', output_schema_text: '{"enum":[9007199254740995]}', annotations_text: '{"rank":1.234567890123456789}' }
+  const fetched = vi.fn(async (_url: string, init: RequestInit) => Response.json(JSON.parse(String(init.body)).id
+    ? { tools: [{ ...tool, ...exact, ...(admin && { request_id: 'share', shared: true }) }] }
+    : { connections: [catalog], admin, tab: 'tab' }))
+  vi.stubGlobal('fetch', fetched)
+  onTestFinished(() => vi.unstubAllGlobals())
+  render(<AssistantConnections client={fakeApi()} enabled participating request={connectionRequest} />)
+  fireEvent.click(await screen.findByText(admin ? 'Review tools' : 'Tools'))
+  if (!admin) fireEvent.click(await screen.findByText('Request review'))
+  const choice = await screen.findByText(admin ? 'Save review' : 'Share definition')
+  const text = choice.closest('article')?.querySelector('pre')?.textContent
+  for (const field of Object.values(exact)) expect(text).toContain(field)
+  expect(fetched).toHaveBeenCalledTimes(2)
+})
+
+it.each(['bearer', 'none'] as const)('keeps a submitted %s connection visible until the probe settles', async (auth_kind) => {
+  const row = { ...tracker, auth_kind }
+  const request = fixture(false, row)
+  const probe = Promise.withResolvers<object>()
+  render(<AssistantConnections {...page(request)} />)
+  fireEvent.click(await screen.findByText(auth_kind === 'none' ? 'Connect' : 'Sign in'))
+  if (auth_kind === 'bearer') fireEvent.change(screen.getByLabelText('Bearer token'), { target: { value: 'synthetic' } })
+  request.mockReturnValueOnce(probe.promise).mockResolvedValueOnce({ connections: [{ ...row, epoch: 'fresh', signed_in: true }], tab: 'tab' })
+  fireEvent.click(screen.getByText('Connect'))
+  expect(screen.queryByText('Cancel')).toBeNull()
+  fireEvent(window, new Event('pagehide'))
+  expect(screen.getByText('Connecting…')).toBeTruthy()
+  expect(request).toHaveBeenCalledTimes(2)
+  await act(async () => { probe.resolve({}) })
+  expect(screen.getByText('Tracker · Signed in')).toBeTruthy()
+  expect(request).toHaveBeenCalledTimes(3)
+})
+
+it('asks for a fresh sign-out decision on a changed account', async () => {
+  const request = fixture()
+  render(<AssistantConnections {...page(request)} />)
+  fireEvent.click(await screen.findByText('Sign out'))
+  request.mockRejectedValueOnce(new ConnectionError('Account changed.', -32002, 'View details'))
+    .mockResolvedValueOnce({ tab: 'tab', connections: [{ ...catalog, epoch: 'fresh' }] })
+  await act(async () => { fireEvent.click(screen.getByText('Sign out')) })
+  expect(screen.queryByText(/Sign out of Catalog/)).toBeNull()
+  expect(request).toHaveBeenCalledTimes(3)
+  expect(screen.getByText('Account changed.')).toBeTruthy()
+  fireEvent.click(screen.getByText('Sign out'))
+  await act(async () => { fireEvent.click(screen.getByText('Sign out')) })
+  expect(request.mock.calls.filter(([method]) => method === 'connection.signout').map(([, p]) => p.epoch)).toEqual(['lee', 'fresh'])
+})
+
+it('offers sign-in again when a review needs a new login and sends the decision once', async () => {
+  const request = fixture()
+  render(<AssistantConnections {...page(request)} />)
+  fireEvent.click(await screen.findByText('Tools'))
+  fireEvent.click(await screen.findByText('Request review'))
+  request.mockRejectedValueOnce(new ConnectionError('Sign in again.', -32002, 'sign_in'))
+    .mockResolvedValueOnce({ connections: [{ ...catalog, signed_in: false }], tab: 'tab' })
+  await act(async () => { fireEvent.click(screen.getByText('Share definition')) })
+  expect(screen.getByText('Sign in again')).toBeTruthy()
+  expect(screen.queryByText('Request review')).toBeNull()
+  expect(request.mock.calls.map(([method]) => method)).toEqual(['connection.catalog', 'connection.catalog', 'connection.review.request', 'connection.catalog'])
 })

@@ -7,14 +7,17 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/connection"
+	"github.com/3xDevOps/cloudfield/internal/connection/connectiontest"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/servergw"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
@@ -24,7 +27,18 @@ func (who *gatewayWhoIs) WhoIs(context.Context, string) (sshd.WhoIsIdentity, err
 	return sshd.WhoIsIdentity{Login: who.login, NodeID: "test-node"}, nil
 }
 
-func TestConnectionHTTPSReturnThroughGateway(t *testing.T) {
+type oauthGateway struct {
+	db            *store.DB
+	admin, reader domain.Member
+	signIns       *connection.SignIns
+	auth          *connectiontest.OAuth
+	who           *gatewayWhoIs
+	gateway       *servergw.Gateway
+	post          func(string, any, any, int)
+}
+
+func newOAuthGateway(t *testing.T, methods ...string) oauthGateway {
+	t.Helper()
 	ctx := t.Context()
 	dir := t.TempDir()
 	db, err := storetest.Open(filepath.Join(dir, "state.db"))
@@ -44,16 +58,7 @@ func TestConnectionHTTPSReturnThroughGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = signIns.Close() })
-	auth, options := connection.UseGatewayOAuthFake(t, signIns)
-	c, err := signIns.Configure(ctx, auth.Resource, options, "", false, func() (domain.Connection, error) {
-		return db.CreateConnection(ctx, admin.ID, domain.ConnectionConfig{
-			Label: "Tracker", Transport: "http", Endpoint: auth.Resource,
-			AuthKind: "oauth", OAuthMode: options.ClientMode, OAuthDigest: connection.OAuthDigest(options),
-		})
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	auth := connection.UseGatewayOAuthFake(t, signIns, methods)
 	bus, err := events.NewInProc(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -99,6 +104,26 @@ func TestConnectionHTTPSReturnThroughGateway(t *testing.T) {
 			}
 		}
 	}
+	return oauthGateway{db, admin, reader, signIns, auth, who, gateway, post}
+}
+
+func TestConnectionHTTPSReturnThroughGateway(t *testing.T) {
+	g := newOAuthGateway(t, "none")
+	ctx, admin, reader, db, who := t.Context(), g.admin, g.reader, g.db, g.who
+	auth, post, gateway := g.auth, g.post, g.gateway
+	options, err := g.signIns.Discover(ctx, auth.Resource, connection.OAuthConfig{ClientMode: "dynamic", Scopes: []string{"read"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := g.signIns.Configure(ctx, auth.Resource, options, "", false, func() (domain.Connection, error) {
+		return db.CreateConnection(ctx, admin.ID, domain.ConnectionConfig{
+			Label: "Tracker", Transport: "http", Endpoint: auth.Resource,
+			AuthKind: "oauth", OAuthMode: options.ClientMode, OAuthDigest: connection.OAuthDigest(options),
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	var first, second protocol.ConnectionCatalogResult
 	post(protocol.MethodConnectionCatalog, protocol.ConnectionCatalogParams{}, &first, http.StatusOK)
 	post(protocol.MethodConnectionCatalog, protocol.ConnectionCatalogParams{}, &second, http.StatusOK)
@@ -112,6 +137,20 @@ func TestConnectionHTTPSReturnThroughGateway(t *testing.T) {
 	if start.Handle == "" || start.AuthorizationURL == "" {
 		t.Fatal("expected a sign-in handle and authorization URL")
 	}
+	t.Run("audit resolves the sign-in attempt", func(t *testing.T) {
+		post(protocol.MethodConnectionSignInCancel, protocol.ConnectionSignInParams{
+			Tab: first.Tab, Handle: start.Handle, ConnectionID: "other",
+		}, nil, http.StatusOK)
+		for _, method := range []string{protocol.MethodConnectionSignInStart, protocol.MethodConnectionSignInCancel} {
+			entries, err := db.ListAudit(ctx, store.AuditQuery{Member: reader.ID, Method: method, Limit: 1})
+			if err != nil || len(entries) != 1 || entries[0].Target != c.ID {
+				t.Fatalf("%s: %v %v", method, entries, err)
+			}
+		}
+	})
+	post(protocol.MethodConnectionSignInStart, protocol.ConnectionSignInParams{
+		ConnectionID: c.ID, Generation: c.Generation, Tab: first.Tab,
+	}, &start, http.StatusOK)
 	original := protocol.ConnectionSignInParams{Tab: first.Tab, Handle: start.Handle}
 	post(protocol.MethodConnectionSignInFinish, original, &poll, http.StatusOK)
 	if !poll.Pending {
@@ -154,5 +193,132 @@ func TestConnectionHTTPSReturnThroughGateway(t *testing.T) {
 	member, err := db.GetConnectionMember(ctx, reader.ID, c.ID, c.Generation)
 	if err != nil || member.State != "active" || member.Epoch != finish.Epoch {
 		t.Fatalf("expected an active sign-in for the initiating member, got %q (%v)", member.State, err)
+	}
+}
+
+func (g oauthGateway) preview(t *testing.T, method string) protocol.ConnectionConfigParams {
+	t.Helper()
+	g.who.login = g.admin.TailnetLogin
+	var catalog protocol.ConnectionCatalogResult
+	g.post(protocol.MethodConnectionCatalog, protocol.ConnectionCatalogParams{}, &catalog, http.StatusOK)
+	p := protocol.ConnectionPreviewParams{
+		ConnectionBinding: protocol.ConnectionBinding{Tab: catalog.Tab},
+		Endpoint:          g.auth.Resource, OAuthMode: "dynamic", Scopes: []string{"read"},
+	}
+	if method != "" {
+		p.OAuthMode, p.ClientID, p.AuthMethod = "registered", "catalog", method
+	}
+	var dest protocol.ConnectionDestination
+	g.post(protocol.MethodConnectionPreview, p, &dest, http.StatusOK)
+	if dest.Digest == "" || dest.Endpoint != p.Endpoint || dest.Issuer != g.auth.BaseURL || !slices.Equal(dest.Scopes, p.Scopes) {
+		t.Fatal("expected exact discovery preview")
+	}
+	return protocol.ConnectionConfigParams{
+		ConnectionPreviewParams: p, Digest: dest.Digest,
+		Label: "Catalog", Transport: "http", AuthKind: "oauth",
+	}
+}
+
+func (g oauthGateway) saved(t *testing.T, p protocol.ConnectionConfigParams) protocol.ConnectionRow {
+	t.Helper()
+	var catalog protocol.ConnectionCatalogResult
+	g.post(protocol.MethodConnectionCatalog, protocol.ConnectionCatalogParams{ConnectionBinding: p.ConnectionBinding}, &catalog, http.StatusOK)
+	if len(catalog.Connections) != 1 {
+		t.Fatalf("expected one connection, got %d", len(catalog.Connections))
+	}
+	row := catalog.Connections[0]
+	if row.Destination == nil || row.Destination.Digest != p.Digest || !slices.Equal(row.Destination.Scopes, p.Scopes) ||
+		row.OAuthMode != p.OAuthMode || row.ClientID != p.ClientID || row.HasClientSecret != (p.ClientSecret != "") ||
+		p.OAuthMode == "registered" && row.AuthMethod != p.AuthMethod {
+		t.Fatal("expected the approved OAuth configuration")
+	}
+	return row
+}
+
+func TestConnectionRegisteredPreviewThroughSave(t *testing.T) {
+	for _, method := range []string{"none", "client_secret_basic", "client_secret_post"} {
+		t.Run(method, func(t *testing.T) {
+			methods := []string{method}
+			if method == "client_secret_basic" {
+				methods = append(methods, "client_secret_post")
+			}
+			g := newOAuthGateway(t, methods...)
+			p := g.preview(t, method)
+			g.post(protocol.MethodConnectionPreview, protocol.ConnectionConfigParams{
+				ConnectionPreviewParams: p.ConnectionPreviewParams, ClientSecret: "synthetic",
+			}, nil, http.StatusBadRequest)
+			if method != "none" {
+				p.ClientSecret = "synthetic"
+			}
+			other := p
+			other.ClientID = "another-client"
+			g.post(protocol.MethodConnectionAdd, other, nil, http.StatusConflict)
+			if method == "client_secret_basic" {
+				other = p
+				other.AuthMethod = "client_secret_post"
+				g.post(protocol.MethodConnectionAdd, other, nil, http.StatusConflict)
+			}
+			g.post(protocol.MethodConnectionAdd, p, nil, http.StatusOK)
+			g.saved(t, p)
+		})
+	}
+}
+
+func TestConnectionUpdateRequiresSecretForConfidentialClient(t *testing.T) {
+	g := newOAuthGateway(t, "none", "client_secret_post")
+	p := g.preview(t, "client_secret_post")
+	p.ClientSecret = "synthetic"
+	g.post(protocol.MethodConnectionAdd, p, nil, http.StatusOK)
+	before := g.saved(t, p)
+	edit := p
+	edit.ID, edit.Generation, edit.ClientSecret = before.ID, before.Generation, ""
+	g.post(protocol.MethodConnectionUpdate, edit, nil, http.StatusBadRequest)
+	edit.AuthMethod = "none"
+	g.post(protocol.MethodConnectionUpdate, edit, nil, http.StatusConflict)
+	if after := g.saved(t, p); after.Generation != before.Generation {
+		t.Fatal("expected original configuration generation")
+	}
+	public := g.preview(t, "none")
+	public.ID, public.Generation = before.ID, before.Generation
+	g.post(protocol.MethodConnectionUpdate, public, nil, http.StatusOK)
+	g.saved(t, public)
+}
+
+func TestConnectionSettingsApprovesRequestedScopes(t *testing.T) {
+	g := newOAuthGateway(t, "none")
+	p := g.preview(t, "")
+	other := p
+	other.Scopes = []string{"write"}
+	g.post(protocol.MethodConnectionAdd, other, nil, http.StatusConflict)
+	other.Scopes = []string{"admin"}
+	g.post(protocol.MethodConnectionPreview, other.ConnectionPreviewParams, nil, http.StatusConflict)
+	g.post(protocol.MethodConnectionAdd, p, nil, http.StatusOK)
+	row := g.saved(t, p)
+	var start, finish protocol.ConnectionSignInResult
+	g.post(protocol.MethodConnectionSignInStart, protocol.ConnectionSignInParams{
+		ConnectionID: row.ID, Generation: row.Generation, Tab: p.Tab,
+	}, &start, http.StatusOK)
+	req := httptest.NewRequest(http.MethodGet, start.AuthorizationURL, nil)
+	if req.URL.Query().Get("scope") != "read" {
+		t.Fatal("expected approved authorization scope")
+	}
+	redirect := httptest.NewRecorder()
+	g.auth.ServeHTTP(redirect, req)
+	if redirect.Code != http.StatusFound {
+		t.Fatalf("authorization returned HTTP %d", redirect.Code)
+	}
+	callback := httptest.NewRequest(http.MethodGet, redirect.Header().Get("Location"), nil)
+	callback.RemoteAddr = "100.64.0.7:4321"
+	callback.Header.Set("Accept", "text/html")
+	rec := httptest.NewRecorder()
+	g.gateway.ServeHTTP(rec, callback)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("callback returned HTTP %d", rec.Code)
+	}
+	g.post(protocol.MethodConnectionSignInFinish, protocol.ConnectionSignInParams{
+		Tab: p.Tab, Handle: start.Handle,
+	}, &finish, http.StatusOK)
+	if finish.Status != "active" || g.auth.Count(g.auth.Account, "authorization_code") != 1 {
+		t.Fatal("expected a completed scoped exchange")
 	}
 }

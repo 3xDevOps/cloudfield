@@ -93,8 +93,8 @@ func (n network) oauthClient(status *int) *http.Client {
 	return client
 }
 
-func Discover(ctx context.Context, resource string, options OAuthConfig) (OAuthConfig, error) {
-	return (network{}).discover(ctx, resource, options)
+func (s *SignIns) Discover(ctx context.Context, resource string, options OAuthConfig) (OAuthConfig, error) {
+	return s.net.discover(ctx, resource, options)
 }
 
 func (n network) discover(ctx context.Context, resource string, o OAuthConfig) (OAuthConfig, error) {
@@ -105,6 +105,9 @@ func (n network) discover(ctx context.Context, resource string, o OAuthConfig) (
 		return empty, err
 	}
 	invalid := refusal("discovery", "invalid_metadata")
+	if !subset(o.Scopes, o.Scopes) {
+		return empty, refusal("discovery", "invalid_scope")
+	}
 	req, _ := http.NewRequestWithContext(ctx, "GET", resource, nil)
 	req.Header.Set("Accept", "application/json")
 	resp, err := n.client().Do(req)
@@ -504,7 +507,7 @@ func (s *SignIns) start(ctx context.Context, p Person, params protocol.Connectio
 	cfg := oauth2.Config{ClientID: reg.ClientID, RedirectURL: callback, Endpoint: oauth2.Endpoint{AuthURL: o.AuthorizationEndpoint}, Scopes: o.Scopes}
 	authURL := cfg.AuthCodeURL(a.state, oauth2.S256ChallengeOption(a.verifier), oauth2.SetAuthURLParam("resource", reg.Resource))
 	keep = true
-	return protocol.ConnectionSignInResult{Mode: "oauth", Handle: handle, State: a.state, AuthorizationURL: authURL, ExpiresAt: a.expires.UTC().Format(time.RFC3339)}, nil
+	return protocol.ConnectionSignInResult{AuditTarget: a.config.ID, Mode: "oauth", Handle: handle, State: a.state, AuthorizationURL: authURL, ExpiresAt: a.expires.UTC().Format(time.RFC3339)}, nil
 }
 
 func (a *attempt) matches(r protocol.ConnectionReturn) bool {
@@ -532,7 +535,7 @@ func (s *SignIns) Return(browser Person, r protocol.ConnectionReturn) bool {
 	return false
 }
 
-func (s *SignIns) take(p Person, params protocol.ConnectionSignInParams, cancel bool) (*attempt, error) {
+func (s *SignIns) take(p Person, params protocol.ConnectionSignInParams, cancel bool, target *string) (*attempt, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	hash := sha256.Sum256([]byte(params.Handle))
@@ -540,6 +543,7 @@ func (s *SignIns) take(p Person, params protocol.ConnectionSignInParams, cancel 
 		if a.person != p || a.handle != hash || params.Handle == "" {
 			continue
 		}
+		*target = a.config.ID
 		if cancel {
 			s.drop(k)
 			return nil, nil
@@ -592,12 +596,13 @@ func (s *SignIns) verify(ctx context.Context, a *attempt, check func(context.Con
 
 func (s *SignIns) finish(ctx context.Context, p Person, params protocol.ConnectionSignInParams, check func(context.Context) error) (protocol.ConnectionSignInResult, error) {
 	var empty protocol.ConnectionSignInResult
-	a, err := s.take(p, params, false)
+	a, err := s.take(p, params, false, &empty.AuditTarget)
 	if err != nil {
 		return empty, err
 	}
 	if a == nil {
-		return protocol.ConnectionSignInResult{Pending: true}, nil
+		empty.Pending = true
+		return empty, nil
 	}
 	defer s.end(a)
 	ctx, cancel := a.operation(ctx)
@@ -615,7 +620,7 @@ func (s *SignIns) finish(ctx context.Context, p Person, params protocol.Connecti
 }
 
 func status(m domain.ConnectionMember, mode string) protocol.ConnectionSignInResult {
-	return protocol.ConnectionSignInResult{Mode: mode, Status: m.State, Epoch: m.Epoch}
+	return protocol.ConnectionSignInResult{AuditTarget: m.ConnectionID, Mode: mode, Status: m.State, Epoch: m.Epoch}
 }
 
 func (s *SignIns) Handle(ctx context.Context, p Person, method string, params protocol.ConnectionSignInParams, check func(context.Context) error) (protocol.ConnectionSignInResult, error) {
@@ -632,7 +637,7 @@ func (s *SignIns) Handle(ctx context.Context, p Person, method string, params pr
 	case protocol.MethodConnectionSignInFinish:
 		return s.finish(ctx, p, params, check)
 	case protocol.MethodConnectionSignInCancel:
-		_, err := s.take(p, params, true)
+		_, err := s.take(p, params, true, &empty.AuditTarget)
 		return empty, err
 	case protocol.MethodConnectionSignOut:
 		changed, err := s.signOut(ctx, p, params.ConnectionID, params.Epoch)

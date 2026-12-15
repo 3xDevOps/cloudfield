@@ -87,7 +87,7 @@ func (f connectionFixture) publish(t *testing.T, m domain.ConnectionMember, desc
 
 func (f connectionFixture) share(t *testing.T, m domain.ConnectionMember, target domain.ConnectionTarget) domain.ConnectionReviewRequest {
 	t.Helper()
-	r, err := f.RequestConnectionReview(f.Context, m.MemberID, m, target, []byte(firstTool))
+	r, err := f.RequestConnectionReview(f.Context, m.MemberID, m, target, []byte(firstTool), []domain.MemberID{f.admin})
 	connectionOK(t, err)
 	return r
 }
@@ -255,18 +255,48 @@ func TestConnectionReviewPerAccountAndRollingPins(t *testing.T) {
 	}
 }
 
+func TestConnectionReviewRequiresCurrentReviewer(t *testing.T) {
+	f := newConnectionFixture(t)
+	ctx := f.Context
+	m, tools := f.publish(t, f.signIn(t, f.user), firstTool)
+	request := func(reviewers ...domain.MemberID) error {
+		_, err := f.RequestConnectionReview(ctx, f.user, m, tools[0], []byte(firstTool), reviewers)
+		return err
+	}
+	other := &domain.Member{DisplayName: "Other", Role: domain.RoleSuperAdmin, Pending: true}
+	connectionOK(t, f.CreateMember(ctx, other))
+	connectionReason(t, request(), "no_reviewer")
+	connectionReason(t, request(f.user, other.ID), "no_reviewer")
+	connectionOK(t, f.PutAssistantSettings(ctx, f.admin, AssistantSettings{Off: true}))
+	connectionReason(t, request(f.admin), "no_reviewer")
+	other.Pending = false
+	connectionOK(t, f.UpdateMember(ctx, other))
+	connectionOK(t, f.PutAssistantSettings(ctx, f.admin, AssistantSettings{}))
+	_, err := f.SetMemberRole(ctx, f.admin, domain.RoleAdmin, "")
+	connectionOK(t, err)
+	connectionReason(t, request(f.admin), "no_reviewer")
+	f.pending(t, 0)
+	connectionOK(t, request(f.admin, other.ID))
+	f.pending(t, 1)
+}
+
 func TestConnectionReviewWithoutReviewerAccount(t *testing.T) {
 	f := newConnectionFixture(t)
 	ctx := f.Context
 	m, tools := f.publish(t, f.signIn(t, f.user), firstTool)
 	for _, descriptor := range [][]byte{nil, []byte(nextTool)} {
-		if _, err := f.RequestConnectionReview(ctx, f.user, m, tools[0], descriptor); err == nil {
+		if _, err := f.RequestConnectionReview(ctx, f.user, m, tools[0], descriptor, []domain.MemberID{f.admin}); err == nil {
 			t.Fatal("expected descriptor check")
 		}
 	}
 	r := f.share(t, m, tools[0])
 	if r.ID == "" || time.Until(r.ExpiresAt) > 24*time.Hour || time.Until(r.ExpiresAt) < 23*time.Hour {
 		t.Fatal(r)
+	}
+	next, err := f.ExpireConnectionReviewRequests(ctx)
+	connectionOK(t, err)
+	if !next.Equal(r.ExpiresAt) {
+		t.Fatalf("next expiry %v, want %v", next, r.ExpiresAt)
 	}
 	got, err := f.ListConnectionReviewRequests(ctx, f.admin)
 	connectionOK(t, err)
@@ -301,7 +331,7 @@ func TestConnectionReviewDescriptorBound(t *testing.T) {
 		descriptor := append([]byte(firstTool), bytes.Repeat([]byte(" "), size-len(firstTool))...)
 		var tools []domain.ConnectionTarget
 		m, tools = f.publish(t, m, string(descriptor))
-		_, err := f.RequestConnectionReview(f.Context, f.user, m, tools[0], descriptor)
+		_, err := f.RequestConnectionReview(f.Context, f.user, m, tools[0], descriptor, []domain.MemberID{f.admin})
 		if size == 1<<20 {
 			connectionOK(t, err)
 		} else {
@@ -370,7 +400,11 @@ func TestConnectionReviewSnapshotLifetime(t *testing.T) {
 				if len(got) > 0 {
 					t.Fatal(got)
 				}
-				connectionOK(t, f.ExpireConnectionReviewRequests(ctx))
+				next, err := f.ExpireConnectionReviewRequests(ctx)
+				connectionOK(t, err)
+				if !next.IsZero() {
+					t.Fatalf("expected idle cleanup, got %v", next)
+				}
 			}
 			f.pending(t, keep)
 		})

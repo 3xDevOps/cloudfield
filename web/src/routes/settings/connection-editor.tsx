@@ -25,10 +25,12 @@ export function ConnectionEditor({ page, row, images, imageError, done, cancel, 
   const [label, setLabel] = useState(row?.label ?? '')
   const [endpoint, setEndpoint] = useState(row?.endpoint ?? '')
   const [image, setImage] = useState(row?.image_id ?? '')
-  const [method, setMethod] = useState(row?.transport === 'stdio' ? 'stdio' : row?.oauth_mode || row?.auth_kind || 'dynamic')
+  const [method, setMethod] = useState(row?.transport === 'stdio' ? 'stdio' : row?.auth_kind === 'oauth' ? row.oauth_mode || 'dynamic' : row?.auth_kind || 'dynamic')
   const [preview, setPreview] = useState<Destination>()
   const [clientID, setClientID] = useState(row?.client_id ?? '')
-  const [authMethod, setAuthMethod] = useState(row?.auth_method === 'client_secret_post' ? 'client_secret_post' : 'client_secret_basic')
+  const [authMethod, setAuthMethod] = useState(row?.auth_method || (row?.has_client_secret ? 'client_secret_basic' : 'none'))
+  const [scopeText, setScopeText] = useState(row?.destination?.scopes?.join(' ') ?? '')
+  const [hasSecret, setHasSecret] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -37,9 +39,16 @@ export function ConnectionEditor({ page, row, images, imageError, done, cancel, 
   const oauth = method === 'dynamic' || method === 'registered'
   const stdio = method === 'stdio'
   const review = oauth && !preview
+  const registered = method === 'registered'
+  const confidential = registered && authMethod !== 'none'
+  const oauthParams = {
+    endpoint, oauth_mode: method, scopes: scopeText.trim() ? scopeText.trim().split(/\s+/) : [],
+    ...(registered && { client_id: clientID.trim(), auth_method: authMethod }),
+  }
   const invalidate = () => {
     setPreview(undefined)
     setConfirm(false)
+    setHasSecret(false)
     if (secret.current) secret.current.value = ''
   }
   useEffect(() => {
@@ -52,7 +61,7 @@ export function ConnectionEditor({ page, row, images, imageError, done, cancel, 
     setError('')
     try {
       if (review) {
-        setPreview(await page.call<Destination>('preview', { endpoint, oauth_mode: method }))
+        setPreview(await page.call<Destination>('preview', oauthParams))
         return
       }
       if (row && !confirm) {
@@ -65,8 +74,8 @@ export function ConnectionEditor({ page, row, images, imageError, done, cancel, 
         id: row?.id, generation: row?.generation, label: label.trim(), transport: stdio ? 'stdio' : 'http',
         ...(enable && { disabled: false }),
         ...(stdio ? { image_id: image, auth_kind: 'none' } : { endpoint, auth_kind: oauth ? 'oauth' : method }),
-        ...(oauth && { oauth_mode: method, digest: preview?.digest }),
-        ...(method === 'registered' && { client_id: clientID.trim(), client_secret: value, auth_method: value ? authMethod : 'none' }),
+        ...(oauth && { ...oauthParams, digest: preview?.digest }),
+        ...(confidential && { client_secret: value }),
       })
       done()
     } catch (err) {
@@ -101,24 +110,31 @@ export function ConnectionEditor({ page, row, images, imageError, done, cancel, 
           {image && <code className="break-all">{image}</code>}
           <p className="text-ui-sm text-muted">Each operation starts a fresh container with a read-only filesystem, no network and no saved sign-ins.</p>
         </> : <label>Server URL<Input value={endpoint} type="url" onChange={(e) => setEndpoint(e.target.value)} /></label>}
+        {registered && <>
+          <label>Client ID<Input value={clientID} onChange={(e) => setClientID(e.target.value)} /></label>
+          <label>Send client secret
+            <select className={field} value={authMethod} onChange={(e) => setAuthMethod(e.target.value)}>
+              <option value="none">No client secret</option>
+              <option value="client_secret_basic">HTTP Basic</option>
+              <option value="client_secret_post">Request body</option>
+            </select>
+          </label>
+        </>}
+        {oauth && <>
+          <label>Scopes<Input value={scopeText} onChange={(e) => setScopeText(e.target.value)} /></label>
+          <p className="text-ui-sm text-muted">Separate scopes with spaces.</p>
+        </>}
       </fieldset>
       {preview && <DestinationSummary destination={preview} />}
-      {method === 'registered' && preview && <>
-        <label>Client ID<Input disabled={busy || confirm} value={clientID} onChange={(e) => setClientID(e.target.value)} /></label>
-        <label>Client secret<Input disabled={busy || confirm} ref={secret} type="password" autoComplete="off" /></label>
-        <label>Send client secret
-          <select className={field} value={authMethod} disabled={busy || confirm} onChange={(e) => setAuthMethod(e.target.value)}>
-            <option value="client_secret_basic">HTTP Basic</option>
-            <option value="client_secret_post">Request body</option>
-          </select>
-        </label>
+      {confidential && preview && <>
+        <label>Client secret<Input disabled={busy || confirm} ref={secret} type="password" autoComplete="off" onChange={(e) => setHasSecret(!!e.target.value)} /></label>
         {row?.has_client_secret && <p>Enter the client secret again to save this configuration.</p>}
       </>}
       {confirm && <Callout tone="neutral">Saving this configuration clears members’ sign-ins and tool reviews.</Callout>}
       {error && <Callout role="alert" tone="failed">{error}</Callout>}
       <div className="flex flex-wrap gap-2">
         {changed ? <Button size="sm" onClick={done}>Review changes</Button> :
-          <Button size="sm" disabled={busy || !label.trim() || (stdio ? !images.includes(image) : !endpoint.trim()) || (method === 'registered' && !review && !clientID.trim())} onClick={save}>
+          <Button size="sm" disabled={busy || !label.trim() || (stdio ? !images.includes(image) : !endpoint.trim()) || (registered && !clientID.trim()) || (confidential && !review && !hasSecret)} onClick={save}>
             {review ? 'Review destination' : row && !confirm ? 'Review changes' : enable ? 'Save and enable' : 'Save'}
           </Button>}
         <Button size="sm" variant="ghost" onClick={cancel}>Cancel</Button>

@@ -8,8 +8,8 @@ import { DestinationSummary } from './connection-editor'
 type Attempt = { handle: string; state: string; authorization_url: string; expires_at: string }
 type Callback = { pending?: boolean; state?: string; code?: string; iss?: string; error?: string }
 
-export function ConnectionSignIn({ page, row, done, removalOnly }: {
-  page: ConnectionPage; row: Connection; done: () => void; removalOnly: boolean
+export function ConnectionSignIn({ page, row, done, removalOnly, pending }: {
+  page: ConnectionPage; row: Connection; done: (notice?: string) => void; removalOnly: boolean; pending: boolean
 }) {
   const [open, setOpen] = useState<'in' | 'out'>()
   const [busy, setBusy] = useState(false)
@@ -17,11 +17,13 @@ export function ConnectionSignIn({ page, row, done, removalOnly }: {
   const [url, setURL] = useState('')
   const [expired, setExpired] = useState(false)
   const field = useRef<HTMLInputElement>(null)
+  const submitted = useRef(false)
   const stop = useRef<(() => void) | undefined>(undefined)
   useEffect(() => {
     const leave = () => {
-      stop.current?.()
       if (field.current) field.current.value = ''
+      if (submitted.current) return
+      stop.current?.()
       setURL('')
       setOpen(undefined)
       setBusy(false)
@@ -36,6 +38,7 @@ export function ConnectionSignIn({ page, row, done, removalOnly }: {
   const out = row.signed_in || removalOnly || open === 'out'
   const action = out ? 'Sign out' : row.epoch || expired ? 'Sign in again' : row.auth_kind === 'none' ? 'Connect' : 'Sign in'
   const params = personal(row)
+  const immediate = out || row.auth_kind !== 'oauth'
 
   async function submit() {
     let listener = ''
@@ -61,15 +64,19 @@ export function ConnectionSignIn({ page, row, done, removalOnly }: {
     }
     const finish = (error?: unknown) => {
       if (stopped) return
+      submitted.current = false
       dispose(Boolean(error))
       setBusy(false)
       setURL('')
       if (error) {
-        setError(connectionMessage(error))
-        if (handle || (error instanceof ConnectionError && error.action === 'sign_in')) {
-          setExpired(true)
+        const action = error instanceof ConnectionError ? error.action : undefined
+        const again = action === 'sign_in' || action === 'Sign in again'
+        if (handle || again || action === 'View details' || action === 'review_changes') {
+          setExpired(again || Boolean(handle))
           setOpen(undefined)
-          done()
+          done(connectionMessage(error))
+        } else {
+          setError(connectionMessage(error))
         }
       } else {
         setOpen(undefined)
@@ -99,7 +106,8 @@ export function ConnectionSignIn({ page, row, done, removalOnly }: {
 
     setBusy(true)
     setError('')
-    stop.current = dispose
+    if (immediate) submitted.current = true
+    else stop.current = dispose
     try {
       if (out) {
         await page.call('signout', params)
@@ -142,8 +150,8 @@ export function ConnectionSignIn({ page, row, done, removalOnly }: {
   }
 
   if (!open) return <>
-    <Button size="sm" variant="secondary" onClick={() => { setError(''); setOpen('in') }}>{action}</Button>
-    {!out && row.epoch && <Button variant="secondary" size="sm" onClick={() => { setError(''); setOpen('out') }}>Sign out</Button>}
+    <Button size="sm" variant="secondary" disabled={pending} onClick={() => { setError(''); setOpen('in') }}>{action}</Button>
+    {!out && row.epoch && <Button variant="secondary" size="sm" disabled={pending} onClick={() => { setError(''); setOpen('out') }}>Sign out</Button>}
     {error && <Callout role="alert" tone="failed">{error}</Callout>}
   </>
   return (
@@ -156,14 +164,14 @@ export function ConnectionSignIn({ page, row, done, removalOnly }: {
       <div className="flex flex-wrap gap-2">
         {url ? <a href={url} target="_blank" rel="noreferrer" className={buttonVariants({ size: 'sm' })}>Continue in browser</a> :
           <Button size="sm" disabled={busy} onClick={submit}>{out ? 'Sign out' : row.auth_kind === 'oauth' ? 'Continue in browser' : 'Connect'}</Button>}
-        <Button size="sm" variant="ghost" onClick={() => {
+        {busy && immediate ? <span role="status">{out ? 'Signing out…' : 'Connecting…'}</span> : <Button size="sm" variant="ghost" onClick={() => {
           stop.current?.()
           setBusy(false)
           setOpen(undefined)
           setURL('')
           setError('')
           if (busy) done()
-        }}>Cancel</Button>
+        }}>Cancel</Button>}
       </div>
       {error && <Callout role="alert" tone="failed">{error}</Callout>}
     </div>

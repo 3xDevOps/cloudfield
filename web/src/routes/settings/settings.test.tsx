@@ -1,3 +1,4 @@
+import { routeFromQuery } from '@/lib/url-state'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ThemeEffect } from '@/components/theme'
 import type { GatewayCapabilities } from '@/lib/types'
@@ -565,6 +566,32 @@ describe('settings view', () => {
       })
       return send
     }
+
+    it('opens the current review for each opaque settings entry from the URL', async () => {
+      const send = connections()
+      const client = fakeApi({ assistantSettings: vi.fn(async () => ({ ...settings, connections_enabled: true })) })
+      const rows = ['Books', 'Tracker'].map((label, index) => ({
+        id: String(index), generation: 1, label, requests: 1, transport: 'http', auth_kind: 'none', signed_in: false,
+      }))
+      send.mockImplementation(async (_url, init) => {
+        const { id, entry } = JSON.parse(String(init.body))
+        const request_id = id === '1' ? 'one' : 'two'
+        if (id) return Response.json({ tab: 'here', tools: [{
+          request_id, name: 'read', description: 'Definition ' + request_id, input_schema_text: '{}', shared: true,
+          pin: 'pin', class: 'write', review_revision: 0, tool_revision: 1,
+        }] })
+        return Response.json({ tab: 'here', admin: true, connections: rows, target: {
+          connection_id: entry === 'one' ? '1' : '0', request_id: entry, action: 'review', settled: false,
+        } })
+      })
+      const route = (entry: string) => routeFromQuery(new URLSearchParams(`page=settings&id=assistant-connections&entry=${entry}`))
+      const view = render(<SettingsRoute params={route('one').params} client={client} />)
+      expect(await screen.findByText('Definition one')).toBeDefined()
+      expect(screen.getByLabelText('Classification')).toBeDefined()
+      view.rerender(<SettingsRoute params={route('two').params} client={client} />)
+      expect(await screen.findByText('Definition two')).toBeDefined()
+      expect(screen.queryByText('Definition one')).toBeNull()
+    })
 
     it('lists tools for the participating member in search and opens their Connections section', async () => {
       const send = connections()

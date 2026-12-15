@@ -1,7 +1,5 @@
 package protocol
 
-import "encoding/json"
-
 const (
 	MethodConnectionCatalog        = "connection.catalog"
 	MethodConnectionPreview        = "connection.preview"
@@ -19,13 +17,22 @@ type ConnectionBinding struct {
 }
 
 type ConnectionCatalogParams struct {
+	Entry string `json:"entry,omitempty"`
 	ConnectionBinding
 	ID          string `json:"id,omitempty"`
 	Cursor      string `json:"cursor,omitempty"`
 	RemovalOnly bool   `json:"removal_only,omitempty"`
 }
 
+type ConnectionEntry struct {
+	ConnectionID string `json:"connection_id"`
+	RequestID    string `json:"request_id,omitempty"`
+	Action       string `json:"action"`
+	Settled      bool   `json:"settled"`
+}
+
 type ConnectionCatalogResult struct {
+	Target      *ConnectionEntry `json:"target,omitempty"`
 	ImageError  string           `json:"image_error,omitempty"`
 	Tab         string           `json:"tab,omitempty"`
 	Admin       bool             `json:"admin"`
@@ -47,48 +54,52 @@ type ConnectionDestination struct {
 }
 
 type ConnectionRow struct {
-	ID              string                 `json:"id"`
-	Generation      int64                  `json:"generation"`
-	Label           string                 `json:"label"`
-	Transport       string                 `json:"transport"`
-	Endpoint        string                 `json:"endpoint,omitempty"`
-	ImageID         string                 `json:"image_id,omitempty"`
-	AuthKind        string                 `json:"auth_kind"`
-	OAuthMode       string                 `json:"oauth_mode,omitempty"`
-	AuthMethod      string                 `json:"auth_method,omitempty"`
-	ClientID        string                 `json:"client_id,omitempty"`
-	HasClientSecret bool                   `json:"has_client_secret,omitempty"`
-	Destination     *ConnectionDestination `json:"destination,omitempty"`
-	Disabled        bool                   `json:"disabled"`
-	SignedIn        bool                   `json:"signed_in"`
-	Epoch           string                 `json:"epoch,omitempty"`
-	ListRevision    int64                  `json:"list_revision"`
-	Reviewed        int                    `json:"reviewed"`
-	AwaitingReview  int                    `json:"awaiting_review"`
-	Requests        int                    `json:"requests"`
+	ConfigurationRequired bool                   `json:"configuration_required,omitempty"`
+	ID                    string                 `json:"id"`
+	Generation            int64                  `json:"generation"`
+	Label                 string                 `json:"label"`
+	Transport             string                 `json:"transport"`
+	Endpoint              string                 `json:"endpoint,omitempty"`
+	ImageID               string                 `json:"image_id,omitempty"`
+	AuthKind              string                 `json:"auth_kind"`
+	OAuthMode             string                 `json:"oauth_mode,omitempty"`
+	AuthMethod            string                 `json:"auth_method,omitempty"`
+	ClientID              string                 `json:"client_id,omitempty"`
+	HasClientSecret       bool                   `json:"has_client_secret,omitempty"`
+	Destination           *ConnectionDestination `json:"destination,omitempty"`
+	Disabled              bool                   `json:"disabled"`
+	SignedIn              bool                   `json:"signed_in"`
+	Epoch                 string                 `json:"epoch,omitempty"`
+	ListRevision          int64                  `json:"list_revision"`
+	Reviewed              int                    `json:"reviewed"`
+	AwaitingReview        int                    `json:"awaiting_review"`
+	Requests              int                    `json:"requests"`
 }
 
 type ConnectionTool struct {
-	Name           string          `json:"name"`
-	Title          string          `json:"title,omitempty"`
-	Description    string          `json:"description,omitempty"`
-	InputSchema    json.RawMessage `json:"input_schema"`
-	OutputSchema   json.RawMessage `json:"output_schema,omitempty"`
-	Annotations    json.RawMessage `json:"annotations,omitempty"`
-	Pin            string          `json:"pin"`
-	Class          string          `json:"class"`
-	ToolRevision   int64           `json:"tool_revision"`
-	ReviewRevision int64           `json:"review_revision"`
-	Reviewed       bool            `json:"reviewed"`
-	RequestID      string          `json:"request_id,omitempty"`
-	Shared         bool            `json:"shared,omitempty"`
-	ExpiresAt      string          `json:"expires_at,omitempty"`
+	Name             string `json:"name"`
+	Title            string `json:"title,omitempty"`
+	Description      string `json:"description,omitempty"`
+	InputSchemaText  string `json:"input_schema_text"`
+	OutputSchemaText string `json:"output_schema_text,omitempty"`
+	AnnotationsText  string `json:"annotations_text,omitempty"`
+	Pin              string `json:"pin"`
+	Class            string `json:"class"`
+	ToolRevision     int64  `json:"tool_revision"`
+	ReviewRevision   int64  `json:"review_revision"`
+	Reviewed         bool   `json:"reviewed"`
+	RequestID        string `json:"request_id,omitempty"`
+	Shared           bool   `json:"shared,omitempty"`
+	ExpiresAt        string `json:"expires_at,omitempty"`
 }
 
 type ConnectionPreviewParams struct {
 	ConnectionBinding
-	Endpoint  string `json:"endpoint"`
-	OAuthMode string `json:"oauth_mode"`
+	Endpoint   string   `json:"endpoint"`
+	OAuthMode  string   `json:"oauth_mode"`
+	AuthMethod string   `json:"auth_method,omitempty"`
+	ClientID   string   `json:"client_id,omitempty"`
+	Scopes     []string `json:"scopes,omitempty"`
 }
 
 type ConnectionConfigParams struct {
@@ -100,8 +111,6 @@ type ConnectionConfigParams struct {
 	ImageID      string `json:"image_id,omitempty"`
 	AuthKind     string `json:"auth_kind,omitempty"`
 	Digest       string `json:"digest,omitempty"`
-	AuthMethod   string `json:"auth_method,omitempty"`
-	ClientID     string `json:"client_id,omitempty"`
 	ClientSecret string `json:"client_secret,omitempty"`
 	Disabled     *bool  `json:"disabled,omitempty"`
 }

@@ -26,6 +26,8 @@ type ConnectionService struct {
 		CheckImage(context.Context, *domain.Member, string) error
 	}
 	List func(context.Context, domain.ConnectionMember, func(context.Context) error) ([]connection.Tool, error)
+
+	ReviewRequested chan<- struct{}
 }
 
 type settingsCall struct {
@@ -59,11 +61,15 @@ func registerConnection[P any](name string, capability permissions.Capability, h
 			return nil, settingsError(protocol.CodeInvalidParams, "Check the connection settings.", "open")
 		}
 		catalog := name == protocol.MethodConnectionCatalog
+		removal := catalog && binding.RemovalOnly && binding.ID == ""
+		if !removal && (s.cfg.ConnectionAccess == nil || !s.cfg.ConnectionAccess(ctx, actor)) {
+			return nil, settingsError(protocol.CodeDenied, "Use your Assistant first.", "open")
+		}
 		person, perr := s.connectionPerson(ctx, actor, binding.Tab, catalog)
 		if perr != nil {
 			return nil, perr
 		}
-		a := &settingsCall{ConnectionService: svc, server: s, ctx: ctx, actor: actor, method: name, tab: cmp.Or(person.Tab, binding.Tab), removal: catalog && binding.RemovalOnly && binding.ID == "", device: person.Device != ""}
+		a := &settingsCall{ConnectionService: svc, server: s, ctx: ctx, actor: actor, method: name, tab: cmp.Or(person.Tab, binding.Tab), removal: removal, device: person.Device != ""}
 		member, err := s.memberFor(ctx, actor)
 		if err != nil {
 			return nil, settingsFailure(err)
@@ -71,9 +77,6 @@ func registerConnection[P any](name string, capability permissions.Capability, h
 		a.admin = !a.removal && permissions.Check(permissions.ServerAdmin, permissions.ActorOf(member), permissions.Target{}) == nil
 		if capability == permissions.ServerAdmin && !a.admin {
 			return nil, settingsError(protocol.CodeDenied, "Super admin access is required.", "open")
-		}
-		if !a.removal && !a.access(ctx, actor) {
-			return nil, settingsError(protocol.CodeDenied, "Use your Assistant first.", "open")
 		}
 		var p P
 		if name == protocol.MethodConnectionPreview {
@@ -189,10 +192,24 @@ func connectionDestination(endpoint, callback string, c connection.OAuthConfig) 
 }
 
 func (a *settingsCall) discover(p protocol.ConnectionPreviewParams) (connection.OAuthConfig, error) {
-	if p.OAuthMode != "dynamic" && p.OAuthMode != "registered" {
+	options := connection.OAuthConfig{ClientMode: p.OAuthMode, AuthMethod: "none", Scopes: p.Scopes}
+	switch p.OAuthMode {
+	case "registered":
+		if strings.TrimSpace(p.ClientID) == "" || len(p.ClientID) > 1024 {
+			return connection.OAuthConfig{}, settingsError(protocol.CodeInvalidParams, "Enter the client ID.", "open")
+		}
+		if p.AuthMethod != "none" && p.AuthMethod != "client_secret_basic" && p.AuthMethod != "client_secret_post" {
+			return connection.OAuthConfig{}, settingsError(protocol.CodeInvalidParams, "Choose how to send the client secret.", "open")
+		}
+		options.ClientID, options.AuthMethod, options.AnyPort = p.ClientID, p.AuthMethod, a.device
+	case "dynamic":
+		if p.ClientID != "" || p.AuthMethod != "" {
+			return connection.OAuthConfig{}, settingsError(protocol.CodeInvalidParams, "Choose Registered client.", "open")
+		}
+	default:
 		return connection.OAuthConfig{}, settingsError(protocol.CodeInvalidParams, "Choose a sign-in method.", "open")
 	}
-	return connection.Discover(a.ctx, p.Endpoint, connection.OAuthConfig{ClientMode: p.OAuthMode, AnyPort: a.device && p.OAuthMode == "registered", AuthMethod: "none"})
+	return a.server.cfg.ConnectionSignIn.Discover(a.ctx, p.Endpoint, options)
 }
 
 func (a *settingsCall) preview(p protocol.ConnectionPreviewParams) (any, error) {
@@ -237,7 +254,7 @@ func (a *settingsCall) configure(p protocol.ConnectionConfigParams) (any, error)
 			cfg.OAuthDigest = old.OAuthDigest
 			if cfg.AuthKind == "oauth" {
 				options, err = a.server.cfg.ConnectionSignIn.OAuth(a.ctx, old)
-				if err != nil {
+				if err != nil && !cfg.Disabled {
 					return nil, err
 				}
 				if !cfg.Disabled && options.AuthMethod != "" && options.AuthMethod != "none" {
@@ -249,6 +266,9 @@ func (a *settingsCall) configure(p protocol.ConnectionConfigParams) (any, error)
 		return nil, settingsChanged()
 	}
 	var err error
+	if (cfg.AuthKind != "oauth" || retainDestination) && (len(p.Scopes) != 0 || p.AuthMethod != "" || p.ClientID != "" || p.ClientSecret != "") {
+		return nil, settingsChanged()
+	}
 	switch cfg.Transport {
 	case "stdio":
 		if cfg.AuthKind != "none" || cfg.Endpoint != "" || cfg.OAuthMode != "" || a.Images == nil {
@@ -261,24 +281,20 @@ func (a *settingsCall) configure(p protocol.ConnectionConfigParams) (any, error)
 		switch cfg.AuthKind {
 		case "oauth":
 			if !retainDestination {
-				options, err = a.discover(protocol.ConnectionPreviewParams{Endpoint: cfg.Endpoint, OAuthMode: cfg.OAuthMode})
+				preview := p.ConnectionPreviewParams
+				preview.Endpoint, preview.OAuthMode = cfg.Endpoint, cfg.OAuthMode
+				options, err = a.discover(preview)
 				if err != nil {
 					return nil, err
 				}
 				if p.Digest != connectionDestination(cfg.Endpoint, a.callback(), options).Digest {
 					return nil, settingsChanged()
 				}
-				if cfg.OAuthMode == "registered" {
-					if p.ClientID == "" {
-						return nil, settingsError(protocol.CodeInvalidParams, "Enter the client ID.", "open")
-					}
-					options.ClientID = p.ClientID
-					if p.ClientSecret != "" {
-						options.AuthMethod = cmp.Or(p.AuthMethod, "client_secret_basic")
-						if options.AuthMethod != "client_secret_basic" && options.AuthMethod != "client_secret_post" {
-							return nil, settingsChanged()
-						}
-					}
+				if options.AuthMethod != "none" && p.ClientSecret == "" {
+					return nil, settingsError(protocol.CodeInvalidParams, "Enter the client secret.", "open")
+				}
+				if options.AuthMethod == "none" && p.ClientSecret != "" {
+					return nil, settingsError(protocol.CodeInvalidParams, "Choose how to send the client secret.", "open")
 				}
 				cfg.OAuthDigest = connection.OAuthDigest(options)
 			}
@@ -291,9 +307,6 @@ func (a *settingsCall) configure(p protocol.ConnectionConfigParams) (any, error)
 		}
 	default:
 		return nil, settingsError(protocol.CodeInvalidParams, "Choose an HTTPS server or local image.", "open")
-	}
-	if (cfg.OAuthMode != "registered" || retainDestination) && (p.ClientSecret != "" || p.ClientID != "") {
-		return nil, settingsError(protocol.CodeInvalidParams, "Choose Registered client.", "open")
 	}
 	saved, err := a.server.cfg.ConnectionSignIn.Configure(a.ctx, cfg.Endpoint, options, p.ClientSecret, cfg.Disabled, func() (domain.Connection, error) {
 		if cfg.Transport == "stdio" && !cfg.Disabled {
@@ -327,7 +340,7 @@ func (a *settingsCall) configure(p protocol.ConnectionConfigParams) (any, error)
 
 func (a *settingsCall) catalog(p protocol.ConnectionCatalogParams) (any, error) {
 	out := protocol.ConnectionCatalogResult{Tab: a.tab, Admin: a.admin}
-	if p.RemovalOnly != a.removal {
+	if p.RemovalOnly != a.removal || p.Entry != "" && (a.removal || p.ID != "" || len(p.Entry) > 256) {
 		return nil, settingsChanged()
 	}
 	if p.ID != "" {
@@ -395,19 +408,23 @@ func (a *settingsCall) catalog(p protocol.ConnectionCatalogParams) (any, error) 
 				if c.AuthKind == "oauth" && (!c.Disabled || out.Admin) {
 					options, err := a.server.cfg.ConnectionSignIn.OAuth(a.ctx, c)
 					if err != nil {
-						return nil, err
-					}
-					destination := connectionDestination(c.Endpoint, a.callback(), options)
-					row.Destination = &destination
-					if out.Admin {
-						row.ClientID = options.ClientID
-						row.AuthMethod = options.AuthMethod
-						row.HasClientSecret = options.AuthMethod != "" && options.AuthMethod != "none"
+						row.ConfigurationRequired = true
+					} else {
+						destination := connectionDestination(c.Endpoint, a.callback(), options)
+						row.Destination = &destination
+						if out.Admin {
+							row.ClientID = options.ClientID
+							row.AuthMethod = options.AuthMethod
+							row.HasClientSecret = options.AuthMethod != "" && options.AuthMethod != "none"
+						}
 					}
 				}
 				for _, r := range requests {
 					if r.Target.ConnectionID == c.ID && r.Target.Generation == c.Generation {
 						row.Requests++
+						if p.Entry == r.ID {
+							out.Target = &protocol.ConnectionEntry{ConnectionID: c.ID, RequestID: r.ID, Action: "review"}
+						}
 					}
 				}
 			}
@@ -533,7 +550,7 @@ func (a *settingsCall) tools(m domain.ConnectionMember) ([]protocol.ConnectionTo
 }
 
 func connectionDefinition(target domain.ConnectionTarget, def connection.Tool) protocol.ConnectionTool {
-	return protocol.ConnectionTool{Name: target.Name, Title: def.Title, Description: def.Description, InputSchema: def.InputSchema, OutputSchema: def.OutputSchema, Annotations: def.Annotations, Pin: target.Pin, Class: target.Class, ToolRevision: target.ToolRevision, ReviewRevision: target.ReviewRevision, Reviewed: target.ReviewRevision != 0}
+	return protocol.ConnectionTool{Name: target.Name, Title: def.Title, Description: def.Description, InputSchemaText: string(def.InputSchema), OutputSchemaText: string(def.OutputSchema), AnnotationsText: string(def.Annotations), Pin: target.Pin, Class: target.Class, ToolRevision: target.ToolRevision, ReviewRevision: target.ReviewRevision, Reviewed: target.ReviewRevision != 0}
 }
 
 func (a *settingsCall) invalidate(m domain.ConnectionMember, cause error) error {
@@ -675,23 +692,31 @@ func (a *settingsCall) review(p protocol.ConnectionReviewParams) (any, error) {
 	if !matchesDefinition(p, target) {
 		return nil, settingsChanged()
 	}
+	if err := a.check(a.ctx); err != nil {
+		return nil, err
+	}
 	if request {
 		members, err := a.server.cfg.Store.ListMembers(a.ctx)
 		if err != nil {
 			return nil, err
 		}
-		eligible := slices.ContainsFunc(members, func(m *domain.Member) bool {
-			return !m.Pending && m.Role == domain.RoleSuperAdmin && a.access(a.ctx, m.ID)
-		})
-		if !eligible {
+		var reviewers []domain.MemberID
+		for _, member := range members {
+			if !member.Pending && member.Role == domain.RoleSuperAdmin && a.access(a.ctx, member.ID) {
+				reviewers = append(reviewers, member.ID)
+			}
+		}
+		_, err = a.DB.RequestConnectionReview(a.ctx, a.actor, m, target, descriptor, reviewers)
+		var conflict *domain.ConnectionError
+		if errors.As(err, &conflict) && conflict.Reason == "no_reviewer" {
 			return nil, settingsError(protocol.CodeInvalidState, "No super admin is available to review this tool.", "alternative")
 		}
-	}
-	if err := a.check(a.ctx); err != nil {
-		return nil, err
-	}
-	if request {
-		_, err := a.DB.RequestConnectionReview(a.ctx, a.actor, m, target, descriptor)
+		if err == nil {
+			select {
+			case a.ReviewRequested <- struct{}{}:
+			default:
+			}
+		}
 		return struct{}{}, err
 	}
 	_, err := a.DB.ReviewConnectionTool(a.ctx, a.actor, m, target, p.RequestID, p.Class)

@@ -87,13 +87,13 @@ function useConnectionSettings(client: Api, allowed: boolean, target?: string) {
   return { mode, viewer, update, removed, pending, onSearch }
 }
 
-const bodies: Record<CategoryID, (client: Api, access: ReturnType<typeof useConnectionSettings>) => ReactNode> = {
+const bodies: Record<CategoryID, (client: Api, access: ReturnType<typeof useConnectionSettings>, entry?: string) => ReactNode> = {
   general: () => <GeneralSections />,
   launch: (client) => <LaunchDefaultsSection client={client} />,
   agents: (client) => <AgentsSection client={client} />,
-  connections: (client, access) => <>
+  connections: (client, access, entry) => <>
     <ConnectorsSection client={client} />
-    {access.mode === 'tools' && <AssistantConnections client={client} request={connectionRequest} enabled participating />}
+    {access.mode === 'tools' && <AssistantConnections client={client} request={connectionRequest} entry={entry} enabled participating />}
     <LinearSection client={client} />
     <GitHubSection client={client} />
   </>,
@@ -223,7 +223,7 @@ export function SettingsRoute({ params, client = api }: RouteProps & { client?: 
                 <h2 ref={heading} id={headingID} tabIndex={-1} className="text-title text-text outline-none">{current.title}</h2>
                 <p className="text-ui text-muted">{current.purpose}</p>
               </div>
-              {bodies[current.id](client, access)}
+              {bodies[current.id](client, access, target === 'assistant-connections' ? params.entry : undefined)}
             </PageBody>
           </section>
         )}

@@ -22,6 +22,7 @@ export interface Connection {
   auth_method?: string
   has_client_secret?: boolean
   destination?: Destination
+  configuration_required?: boolean
   disabled: boolean
   signed_in: boolean
   epoch?: string
@@ -35,9 +36,9 @@ export interface Tool {
   name: string
   title?: string
   description?: string
-  input_schema: unknown
-  output_schema?: unknown
-  annotations?: unknown
+  input_schema_text: string
+  output_schema_text?: string
+  annotations_text?: string
   pin: string
   class: 'read' | 'write'
   tool_revision: number
@@ -48,7 +49,17 @@ export interface Tool {
   expires_at?: string
 }
 
+export interface ConnectionTarget {
+  connection_id: string
+  request_id?: string
+  tool?: string
+  pin?: string
+  action: 'sign_in' | 'review' | 'open' | 'alternative'
+  settled: boolean
+}
+
 export interface Catalog {
+  target?: ConnectionTarget
   connections: Connection[]
   admin: boolean
   tab?: string

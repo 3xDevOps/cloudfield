@@ -2,15 +2,151 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"database/sql"
 	"errors"
+	"fmt"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/3xDevOps/cloudfield/internal/connection/connectiontest"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
+
+func TestConnectionServicePurgesExpiredReviewText(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, dir := t.Context(), t.TempDir()
+		path := filepath.Join(dir, "state.db")
+		db, err := storetest.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = db.Close() })
+		raw, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = raw.Close() })
+		admin := &domain.Member{DisplayName: "Reviewer", Role: domain.RoleSuperAdmin}
+		if err := db.CreateMember(ctx, admin); err != nil {
+			t.Fatal(err)
+		}
+		c, err := db.CreateConnection(ctx, admin.ID, domain.ConnectionConfig{
+			Label: "Catalog", Transport: "http", Endpoint: "https://catalog.example/mcp", AuthKind: "none",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := db.SignInConnection(ctx, admin.ID, c.ID, c.Generation, "", "test-epoch")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var tools []domain.ConnectionTool
+		for _, name := range []string{"first", "second", "third"} {
+			pin := fmt.Sprintf("%x", sha256.Sum256([]byte(`{"name":"`+name+`"}`)))
+			tools = append(tools, domain.ConnectionTool{Name: name, Pin: pin})
+		}
+		m, err = db.ReplaceConnectionTools(ctx, admin.ID, m, tools)
+		if err != nil {
+			t.Fatal(err)
+		}
+		targets, err := db.ListConnectionTools(ctx, admin.ID, m)
+		if err != nil || len(targets) != 3 {
+			t.Fatalf("listed %d tools: %v", len(targets), err)
+		}
+		var requested chan<- struct{}
+		share := func(target domain.ConnectionTarget) {
+			t.Helper()
+			descriptor := []byte(`{"name":"` + target.Name + `"}`)
+			if _, err := db.RequestConnectionReview(ctx, admin.ID, m, target, descriptor, []domain.MemberID{admin.ID}); err != nil {
+				t.Fatal(err)
+			}
+			if requested != nil {
+				requested <- struct{}{}
+				synctest.Wait()
+			}
+		}
+		for _, target := range targets {
+			share(target)
+			time.Sleep(time.Minute)
+		}
+		stored := func(want int) {
+			t.Helper()
+			var count int
+			if err := raw.QueryRow(`SELECT count(descriptor) FROM connection_review_requests`).Scan(&count); err != nil || count != want {
+				t.Fatalf("stored %d descriptors, want %d: %v", count, want, err)
+			}
+		}
+		start := func() Service {
+			t.Helper()
+			for _, b := range serviceBuilders {
+				if b.name != "connections" {
+					continue
+				}
+				ssh := &sshd.Config{}
+				svc, err := b.build(Deps{DataDir: dir, Store: db, Runtime: struct{ runtime.Runtime }{}, SSH: ssh})
+				if err != nil || svc == nil {
+					t.Fatalf("build service: %v", err)
+				}
+				t.Cleanup(func() { _ = svc.Close() })
+				requested = ssh.Services.Connections.ReviewRequested
+				if cap(requested) != 1 {
+					t.Fatal("expected a single pending expiry signal")
+				}
+				setup, cancel := context.WithCancel(ctx)
+				defer cancel()
+				if err := svc.Start(setup); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				return svc
+			}
+			t.Fatal("expected the connections service")
+			return nil
+		}
+		time.Sleep(24*time.Hour - 3*time.Minute)
+		stored(3)
+		svc := start()
+		stored(2)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		stored(1)
+		if err := svc.Close(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Minute)
+		stored(1)
+		svc = start()
+		stored(0)
+		time.Sleep(24*time.Hour + 7*time.Second)
+		stored(0)
+		for _, target := range targets[:2] {
+			share(target)
+			time.Sleep(24*time.Hour - time.Nanosecond)
+			stored(1)
+			time.Sleep(time.Nanosecond)
+			synctest.Wait()
+			stored(0)
+			time.Sleep(13 * time.Second)
+		}
+		share(targets[2])
+		if err := svc.Close(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(24 * time.Hour)
+		stored(1)
+		start()
+		stored(0)
+	})
+}
 
 func TestConnectionProbeChecksAdmissionAndListsOneAccount(t *testing.T) {
 	catalog := connectiontest.NewCatalog()

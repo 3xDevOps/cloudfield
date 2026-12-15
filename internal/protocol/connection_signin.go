@@ -42,6 +42,7 @@ type ConnectionReturn struct {
 }
 
 type ConnectionSignInResult struct {
+	AuditTarget      string `json:"-"`
 	Changed          bool   `json:"changed,omitempty"`
 	Mode             string `json:"mode,omitempty"`
 	AuthorizationURL string `json:"authorization_url,omitempty"`

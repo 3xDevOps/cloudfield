@@ -8,10 +8,7 @@ Tracker. To call Cloudfield from ChatGPT or Claude, use a
 
 ## Turn on connections
 
-The server operator enables this optional feature in
-`/etc/aether/server.conf` and restarts the server. The three settings are
-`assistant-sandbox = true`, `assistant-wake = true` and
-`assistant-connections = true`. The last defaults to `false`.
+The server operator must enable Assistant connections first.
 
 Each member, including a super admin, turns on **Settings → Assistant →
 Use the Assistant**, [signs in](assistant.md#first-use) and sends the
@@ -25,8 +22,9 @@ Assistant** on your linked device or the server's
    **Server URL**, for example `https://catalog.example/mcp`.
 2. Choose the **Sign-in method** supported by the server.
    - **OAuth** registers a client automatically. For a **Registered
-     client**, use the client ID from the issuer and, if required, the
-     client secret and the method for sending it.
+     client**, enter the client ID from the issuer and choose how to
+     authenticate the client. In **Scopes**, list the permissions to request,
+     separated by spaces.
    - **Bearer token** lets each member enter a personal token.
    - **No sign-in** lets members explicitly connect without a credential.
 3. For OAuth, choose **Review destination**. Verify the server, issuer,
@@ -34,6 +32,7 @@ Assistant** on your linked device or the server's
    callback and permissions requested. Register the callback with the issuer
    for a registered client. The app needs a loopback callback on any port.
    The HTTPS dashboard uses its own origin and `/connection/callback`.
+   After reviewing the destination, enter the client secret if required.
 4. Choose **Save**. Each member connects separately.
 
 **Edit** changes the server for everyone. **Disable** takes it out of use.

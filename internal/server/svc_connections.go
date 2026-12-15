@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/connection"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -17,7 +19,7 @@ func init() {
 		if d.DataDir == "" || d.Runtime == nil {
 			return nil, nil
 		}
-		svc := &connectionRuntime{images: connection.NewStdio(d.Runtime, d.DataDir)}
+		svc := &connectionRuntime{images: connection.NewStdio(d.Runtime, d.DataDir), reviewRequested: make(chan struct{}, 1)}
 		db, ok := d.Store.(*store.DB)
 		if !ok {
 			return nil, errors.New("connections require a persistent store")
@@ -29,7 +31,9 @@ func init() {
 		}
 		svc.signIns = signIns
 		d.SSH.ConnectionSignIn = signIns
-		d.SSH.Services.Connections = &sshd.ConnectionService{DB: db, Images: svc.images, List: svc.list}
+		d.SSH.Services.Connections = &sshd.ConnectionService{
+			DB: db, Images: svc.images, List: svc.list, ReviewRequested: svc.reviewRequested,
+		}
 		return svc, nil
 	})
 }
@@ -38,16 +42,69 @@ type connectionRuntime struct {
 	db      *store.DB
 	images  *connection.Stdio
 	signIns *connection.SignIns
+
+	reviewRequested chan struct{}
+
+	mu     sync.Mutex
+	closed bool
+	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 func (s *connectionRuntime) Start(ctx context.Context) error {
+	s.mu.Lock()
+	if s.closed || s.cancel != nil {
+		s.mu.Unlock()
+		return nil
+	}
+	deadline := s.expireReviews(ctx)
+	run, cancel := context.WithCancel(context.Background())
+	s.cancel = cancel
+	s.done = make(chan struct{})
+	s.mu.Unlock()
+	go func() {
+		defer close(s.done)
+		for {
+			select {
+			case <-run.Done():
+				return
+			case <-s.reviewRequested:
+			case <-deadline:
+			}
+			deadline = s.expireReviews(run)
+		}
+	}()
 	if err := s.images.Sweep(ctx); err != nil {
 		slog.Error("connections: clean up local images", "error", err)
 	}
 	return nil
 }
 
+func (s *connectionRuntime) expireReviews(ctx context.Context) <-chan time.Time {
+	attempt, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	next, err := s.db.ExpireConnectionReviewRequests(attempt)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Error("connections: expire review requests", "error", err)
+		}
+		return time.After(time.Minute)
+	}
+	if next.IsZero() {
+		return nil
+	}
+	return time.After(time.Until(next))
+}
+
 func (s *connectionRuntime) Close() error {
+	s.mu.Lock()
+	s.closed = true
+	cancel, done := s.cancel, s.done
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+		<-done
+	}
 	var err error
 	if s.signIns != nil {
 		err = s.signIns.Close()

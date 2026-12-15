@@ -1,6 +1,7 @@
 package localgw
 
 import (
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net"
@@ -46,8 +47,13 @@ func (s *localState) endPickups() {
 	}
 }
 
+func localSignInError(code int, message string) *protocol.Error {
+	data, _ := json.Marshal(map[string]string{"detail": message})
+	return &protocol.Error{Code: code, Message: message, Data: data}
+}
+
 func linkChanged() *protocol.Error {
-	return &protocol.Error{Code: protocol.CodeInvalidState, Message: "The server changed. Reopen Settings to sign in."}
+	return localSignInError(protocol.CodeInvalidState, "The server changed. Reopen Settings to sign in.")
 }
 
 func (g *Gateway) listenSignIn(_ *http.Request, data []byte) (any, *protocol.Error) {
@@ -65,7 +71,7 @@ func (g *Gateway) listenSignIn(_ *http.Request, data []byte) (any, *protocol.Err
 	}
 	handle, err := mintToken()
 	if err != nil || len(s.pickups) >= 32 {
-		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "Cannot start another sign-in."}
+		return nil, localSignInError(protocol.CodeUnavailable, "Cannot start another sign-in.")
 	}
 	if s.listener == nil {
 		ln, err := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(s.callbackPort))
@@ -73,7 +79,7 @@ func (g *Gateway) listenSignIn(_ *http.Request, data []byte) (any, *protocol.Err
 			ln, err = net.Listen("tcp4", "127.0.0.1:0")
 		}
 		if err != nil {
-			return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "Cannot open the loopback sign-in listener."}
+			return nil, localSignInError(protocol.CodeUnavailable, "Cannot open the loopback sign-in listener.")
 		}
 		s.listener = ln
 		s.callbackPort = ln.Addr().(*net.TCPAddr).Port
@@ -114,7 +120,7 @@ func (g *Gateway) listenSignIn(_ *http.Request, data []byte) (any, *protocol.Err
 }
 
 func invalidSignIn() *protocol.Error {
-	return &protocol.Error{Code: protocol.CodeInvalidParams, Message: "Invalid sign-in parameters."}
+	return localSignInError(protocol.CodeInvalidParams, "Invalid sign-in parameters.")
 }
 
 func (g *Gateway) collectSignIn(_ *http.Request, data []byte) (any, *protocol.Error) {
@@ -136,7 +142,7 @@ func (g *Gateway) collectSignIn(_ *http.Request, data []byte) (any, *protocol.Er
 	pickup := s.pickups[p.Handle]
 	if pickup == nil || !time.Now().Before(pickup.expires) {
 		s.dropPickup(p.Handle)
-		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: "Sign-in expired. Start again."}
+		return nil, localSignInError(protocol.CodeInvalidState, "Sign-in expired. Start again.")
 	}
 	if p.Cancel {
 		s.dropPickup(p.Handle)

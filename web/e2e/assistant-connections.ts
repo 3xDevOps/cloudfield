@@ -8,7 +8,7 @@ export async function openConnections(page: Page, member: Member, admin: boolean
     use_assistant: true, connections_enabled: true,
   } }))
   const tools = [{
-    name: 'find_book', description: 'Look up a book by title.', input_schema: { type: 'object', description: 'chapter'.repeat(500) },
+    name: 'find_book', description: 'Look up a book by title.', input_schema_text: JSON.stringify({ type: 'object', description: 'chapter'.repeat(500) }),
     reviewed: false, class: 'write', pin: 'book', tool_revision: 1, review_revision: 0,
   }]
   let connected = false

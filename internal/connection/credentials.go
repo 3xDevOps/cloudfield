@@ -337,7 +337,7 @@ func (s *SignIns) Configure(ctx context.Context, resource string, options OAuthC
 	if err != nil {
 		return c, err
 	}
-	if c.AuthKind == "oauth" {
+	if c.AuthKind == "oauth" && !(disabled && c.Disabled && options.ClientMode == "") {
 		if c.Disabled {
 			secret = ""
 		}

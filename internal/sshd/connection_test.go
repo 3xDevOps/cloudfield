@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/connection"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -398,4 +399,127 @@ func TestConnectionSettingsReserveConfigurationForSuperAdmins(t *testing.T) {
 			t.Fatalf("%s: %v", method, err)
 		}
 	}
+}
+
+func TestConnectionCatalogSurvivesInterruptedOAuthSave(t *testing.T) {
+	e, ctx, healthy, _ := connectionFixture(t)
+	c, err := e.db.CreateConnection(ctx, e.member.ID, domain.ConnectionConfig{
+		Label: "Tracker", Endpoint: "https://tracker.example/mcp", Transport: "http",
+		AuthKind: "oauth", OAuthMode: "dynamic", OAuthDigest: strings.Repeat("a", 64),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.srv.cfg.ConnectionSignIn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := connection.OpenSignIns(ctx, t.TempDir(), e.db, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	e.srv.cfg.ConnectionSignIn = s
+	for _, disabled := range []bool{false, true} {
+		raw, perr := connectionRPC(t, e, ctx, e.member.ID, "connection.catalog", struct{}{})
+		var catalog protocol.ConnectionCatalogResult
+		if perr != nil || json.Unmarshal(raw, &catalog) != nil || len(catalog.Connections) != 2 {
+			t.Fatalf("catalog %s %v", raw, perr)
+		}
+		for _, row := range catalog.Connections {
+			if row.ConfigurationRequired != (row.ID == c.ID) || row.Disabled != (row.ID == c.ID && disabled) || row.ID != c.ID && row.ID != healthy.ID {
+				t.Fatalf("row %+v", row)
+			}
+		}
+		if !disabled {
+			if _, perr := connectionRPC(t, e, ctx, e.member.ID, "connection.signin.start", map[string]any{"connection_id": c.ID, "generation": c.Generation, "port": 45987}); perr == nil {
+				t.Fatal("expected configuration check")
+			}
+			if _, perr := connectionRPC(t, e, ctx, e.member.ID, "connection.update", map[string]any{"id": c.ID, "generation": c.Generation, "disabled": true}); perr != nil {
+				t.Fatal(perr)
+			}
+		}
+	}
+}
+
+func TestConnectionReviewShowsExactSchemaNumbers(t *testing.T) {
+	const schema = `{"type":"integer","const":9007199254740993}`
+	raw, err := json.Marshal(connectionDefinition(domain.ConnectionTarget{Name: "read"}, connection.Tool{
+		InputSchema: json.RawMessage(schema), OutputSchema: json.RawMessage(schema), Annotations: json.RawMessage(schema),
+	}))
+	var got map[string]any
+	if err != nil || json.Unmarshal(raw, &got) != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"input_schema_text", "output_schema_text", "annotations_text"} {
+		if got[name] != schema {
+			t.Fatalf("%s: %v", name, got[name])
+		}
+	}
+}
+
+func TestConnectionTabsAreBoundedPerMember(t *testing.T) {
+	e, _, _, _ := connectionFixture(t)
+	e.srv.cfg.WhoIs = &fakeWhoIs{}
+	_, member := signInByTailnet(t, e, "reader", domain.RoleCollaborator, false)
+	const origin = "https://cloud.example"
+	e.srv.SetTailnetDashboard(origin, nil)
+	ctx := WithConnectionDashboard(t.Context(), member.ID, "100.64.0.5:443", origin)
+	e.srv.cfg.ConnectionAccess = func(context.Context, domain.MemberID) bool { return false }
+	if _, perr := connectionRPC(t, e, ctx, member.ID, "connection.catalog", struct{}{}); perr == nil || len(e.srv.connectionTabs) != 0 {
+		t.Fatal("expected access check before opening tab")
+	}
+	e.srv.cfg.ConnectionAccess = func(context.Context, domain.MemberID) bool { return true }
+	e.srv.connectionTabs = map[string]connectionTab{"other": {person: connection.Person{Member: e.member.ID}, expires: time.Now().Add(time.Minute)}}
+	var first, last string
+	for i := 0; i <= 32; i++ {
+		person, perr := e.srv.connectionPerson(ctx, member.ID, "", true)
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		if i == 0 {
+			first = person.Tab
+		}
+		last = person.Tab
+	}
+	if _, ok := e.srv.connectionTabs["other"]; !ok || len(e.srv.connectionTabs) != 33 {
+		t.Fatal("expected independent tab budgets")
+	}
+	if _, perr := e.srv.connectionPerson(ctx, member.ID, first, false); perr == nil {
+		t.Fatal("expected oldest tab to expire")
+	}
+	if _, perr := e.srv.connectionPerson(ctx, member.ID, last, false); perr != nil {
+		t.Fatal(perr)
+	}
+}
+
+func TestConnectionSettingsEntryResolvesCurrentReview(t *testing.T) {
+	e, admin, c, tool := connectionFixture(t)
+	_, reader := addMember(t, e, "reader", domain.RoleCollaborator, false)
+	ctx, p := connectionReader(t, e, reader.ID, c, tool)
+	p["consent"] = true
+	if _, err := connectionRPC(t, e, ctx, reader.ID, "connection.review.request", p); err != nil {
+		t.Fatal(err)
+	}
+	requests, err := e.db.ListConnectionReviewRequests(ctx, e.member.ID)
+	if err != nil || len(requests) != 1 {
+		t.Fatal(requests, err)
+	}
+	id := requests[0].ID
+	check := func(ctx context.Context, actor domain.MemberID, want bool) {
+		t.Helper()
+		raw, perr := connectionRPC(t, e, ctx, actor, "connection.catalog", map[string]string{"entry": id})
+		var catalog protocol.ConnectionCatalogResult
+		if perr != nil || json.Unmarshal(raw, &catalog) != nil || (catalog.Target != nil) != want {
+			t.Fatal(string(raw), perr)
+		}
+		if want && (catalog.Target.ConnectionID != c.ID || catalog.Target.RequestID != id || catalog.Target.Action != "review") {
+			t.Fatal(catalog.Target)
+		}
+	}
+	check(admin, e.member.ID, true)
+	check(ctx, reader.ID, false)
+	if err := e.db.WithdrawConnectionReview(ctx, reader.ID, id); err != nil {
+		t.Fatal(err)
+	}
+	check(admin, e.member.ID, false)
 }
