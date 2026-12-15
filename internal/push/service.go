@@ -429,9 +429,9 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 		if n != nil && n.stamp == nil {
 			settled = false
 		}
-		// A need the store keeps was told when it says so; any other one
-		// entered before this server started was told by the one before.
-		if n != nil && !stamped[n.key] && (n.told || n.stamp == nil && !n.since.IsZero() && n.since.Before(s.startedAt())) {
+		// A need the store keeps was told when it says so; pick judges any
+		// other one entered before this server started.
+		if n != nil && !stamped[n.key] && n.told {
 			announced[n.key] = true
 		}
 		// A stamped need is shown once: for what was shown in its place
@@ -566,7 +566,7 @@ func (s *Service) pick(ctx context.Context, run *domain.Run, needs []*need, anno
 	var holding time.Duration
 	for _, n := range needs {
 		// A need whose hold a restart released is still owed its push.
-		if began := cmp.Or(n.began, n.since); !announced[n.key] && !began.IsZero() && began.Before(s.startedAt()) && !s.owed(ctx, run, n) {
+		if began := cmp.Or(n.began, n.since); n.stamp == nil && !announced[n.key] && !began.IsZero() && began.Before(s.startedAt()) && !s.owed(ctx, run, n) {
 			announced[n.key] = true
 		}
 		if announced[n.key] {
