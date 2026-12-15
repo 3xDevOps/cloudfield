@@ -41,7 +41,10 @@ test('an edit card shows its whole diff, and once approved shows that it was don
   const waiting = assistant.getByRole('group', { name: `Approve this action? ${editCard.summary}` })
   const input = waiting.getByRole('region', { name: /^Diff/ })
   const lines = editDiff.split('\n')
-  await expect(input).toContainText(`+5 −2 · ${lines.length} lines · ${Buffer.byteLength(editDiff)} B · whole`)
+  // A short input states only its change, not a size, and says it scrolls only when it does.
+  await expect(input.getByRole('heading')).toHaveText('Diff+5 −2')
+  await expect(input.getByText('Scrolls inside the card. Nothing is cut.')).toBeHidden()
+  await expect.poll(() => input.locator('[data-slot="daily-input"]').evaluate((box) => box.scrollWidth <= box.clientWidth)).toBe(true)
   await expect(input.locator('[data-slot="daily-input"] code')).toHaveCount(lines.length)
   await expect(input.locator('[data-slot="daily-input"]')).toContainText('return url.pathname + url.search + url.hash')
   await expect(waiting).toContainText('SHA-256 of web/src/auth/redirect.ts')

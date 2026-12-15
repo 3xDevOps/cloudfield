@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { DailyCardBody, DailyLeft, DailyOpen, DailySource, DailyWarning, dailyAction } from '@/components/assistant/daily-card'
+import { DailyCardBody, DailyLeft, DailyOpen, DailySource, DailyWarning, dailyAction, slashed } from '@/components/assistant/daily-card'
 import { originLabel } from '@/components/assistant/labels'
 import { isLaunch, launchTitle, useLaunchRows } from '@/components/assistant/launch-summary'
 import { AssistantSettingsLink } from '@/components/assistant/suggestion'
@@ -131,7 +131,8 @@ export function queuedHeading(count: number): string {
   return `${count} queued, ${count === 1 ? 'runs' : 'run'} after this turn`
 }
 
-export function ConfirmationCard({ confirmation }: { confirmation: AssistantConfirmation }) {
+/** `fill` stretches a waiting daily card to the height it is given, its buttons at the bottom. */
+export function ConfirmationCard({ confirmation, fill }: { confirmation: AssistantConfirmation; fill?: boolean }) {
   const { busy, error, run } = useAction()
   const { harness } = useAssistantAgent()
   const confirm = (approve: boolean) => approve && confirmation.daily_digest
@@ -158,14 +159,15 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
     <RequestCard
       aria-label={pending ? `Approve this action? ${confirmation.summary}` : `Approved, running: ${confirmation.summary}`}
       avatar={<IconTile aria-hidden><AgentGlyph agent={harness} className="size-4" /></IconTile>}
-      title={daily ? daily.title : launch || confirmation.task ? launchTitle(confirmation) : confirmation.summary}
-      source={daily ? <DailySource method={confirmation.method} daily={daily} origin={origin} /> : <><Code>{confirmation.method}</Code>{origin && <span className="text-ui-xs text-muted">{origin}</span>}</>}
-      meta={pending ? <>expires <RelativeTime at={confirmation.expires_at} /></> : undefined}
+      className={cn(fill && daily && 'flex-1')}
+      title={daily ? slashed(daily.title) : launch || confirmation.task ? launchTitle(confirmation) : confirmation.summary}
+      source={daily ? <DailySource method={confirmation.method} daily={daily} origin={origin} expires={pending ? confirmation.expires_at : undefined} /> : <><Code>{confirmation.method}</Code>{origin && <span className="text-ui-xs text-muted">{origin}</span>}</>}
+      meta={pending && !daily ? <>expires <RelativeTime at={confirmation.expires_at} /></> : undefined}
       timeBar={pending && remaining > 0 && total > 0 && <RequestTimeBar left={remaining * 1000} total={total} />}
       footer={pending && (
         // The dock scrolls the whole card: its actions come after every row they approve. A daily card's input
         // scrolls inside it, so its actions stay pinned below.
-        <RequestFooter className={daily ? undefined : 'static'}>
+        <RequestFooter className={daily ? cn(fill && 'mt-auto') : 'static'}>
           {daily && <DailyWarning daily={daily} />}
           {daily && <DailyLeft daily={daily} />}
           <RequestActions extras={daily && <DailyOpen daily={daily} />}>

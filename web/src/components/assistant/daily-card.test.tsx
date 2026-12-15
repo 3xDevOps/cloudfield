@@ -85,6 +85,20 @@ describe('daily card', () => {
     expect(within(group).queryByText('Details')).toBeNull()
   })
 
+  it('names the expiry under the title, and leaves out a target the title names', () => {
+    render(<ConfirmationCard confirmation={card({ title: 'Launch Claude Code in atlas', target: { kind: 'workspace', id: 'ws1', label: 'atlas' } })} />)
+    const group = screen.getByRole('group', { name: /^Approve this action/ })
+    expect(within(group).queryByText('atlas')).toBeNull()
+    const source = within(group).getByText('daily.checkout.change').parentElement!
+    expect(source.textContent).toMatch(/expires /)
+  })
+
+  it('breaks a path in the title only after a slash', () => {
+    render(<ConfirmationCard confirmation={card({ title: 'Edit web/src/auth/redirect.ts' })} />)
+    const title = screen.getByText('Edit web/src/auth/redirect.ts')
+    expect(title.querySelectorAll('wbr')).toHaveLength(3)
+  })
+
   it('input renders before facts and reason', () => {
     render(<ConfirmationCard confirmation={card()} />)
     const input = screen.getByRole('region', { name: /The 2 commits/ })
@@ -102,8 +116,7 @@ describe('daily card', () => {
     const input = screen.getByRole('region', { name: /The whole change/ })
     expect(within(input).getByText('line 1')).toBeTruthy()
     expect(within(input).getByText('line 1000')).toBeTruthy()
-    expect(within(input).getByText(`+1000 −0 · 1001 lines · ${formatBytes(new TextEncoder().encode(text).length)} · whole`)).toBeTruthy()
-    expect(within(input).getByText('Scrolls inside the card. Nothing is cut.')).toBeTruthy()
+    expect(within(input).getByText(`+1000 −0 · 1001 lines · ${formatBytes(new TextEncoder().encode(text).length)}`)).toBeTruthy()
     expect(input.querySelector('.bg-diff-add-bg')).not.toBeNull()
     // The buttons sit outside the box that scrolls.
     const scroller = input.querySelector('[data-slot="daily-input"]')!
@@ -112,13 +125,13 @@ describe('daily card', () => {
   })
 
   it.each([
-    ['text', { kind: 'text', label: 'Commit message', text: 'Limit next to same-origin paths\n\nThe login page is no redirect target.' }, '3 lines · 70 B · whole'],
-    ['command', { kind: 'command', label: 'What runs', text: 'git push origin 7c41e0d:refs/heads/cloudfield/fix-login-redirect' }, '1 line · 64 B · whole'],
-    ['table', pushCard.body!, '2 rows · whole'],
-  ] as [string, DailyBody, string][])('draws a %s body whole with its size', (_kind, body, size) => {
+    ['text', { kind: 'text', label: 'Commit message', text: 'Limit next to same-origin paths\n\nThe login page is no redirect target.' }],
+    ['command', { kind: 'command', label: 'What runs', text: 'git push origin 7c41e0d:refs/heads/cloudfield/fix-login-redirect' }],
+    ['table', pushCard.body!],
+  ] as [string, DailyBody][])('draws a short %s body whole, without a size', (_kind, body) => {
     render(<ConfirmationCard confirmation={card({ body })} />)
     const input = screen.getByRole('region', { name: new RegExp(body.label) })
-    expect(within(input).getByText(size)).toBeTruthy()
+    expect(within(input).getByRole('heading').textContent).toBe(body.label)
     if (body.kind === 'table') {
       expect(within(input).getByRole('columnheader', { name: 'Subject' })).toBeTruthy()
       expect(within(input).getAllByRole('row')).toHaveLength(3)
@@ -159,13 +172,6 @@ describe('daily card', () => {
     render(<ConfirmationCard confirmation={card()} />)
     fireEvent.click(screen.getByRole('button', { name: 'Push 2 commits' }))
     expect((await screen.findByRole('alert')).textContent).toBe(refusal)
-  })
-
-  it('tells a phone how much of a long diff the buttons apply', () => {
-    atViewport(390, { pointer: 'coarse' })
-    render(<ConfirmationCard confirmation={card({ body: { kind: 'diff', label: 'The whole change', text: diffOf(42) } })} />)
-    const bar = screen.getByRole('button', { name: 'Push 2 commits' }).closest('[data-slot="request-footer"]') as HTMLElement
-    expect(within(bar).getByText('42 changed lines in all. Scroll to read them before you apply.')).toBeTruthy()
   })
 
   it('draws a line value with its line breaks', () => {
@@ -298,6 +304,14 @@ describe('a daily card that no longer waits', () => {
     expect(screen.getByText(`Done on your phone · ${clockTime(at)}`)).toBeTruthy()
     expect(screen.getByText('origin/cloudfield/fix-login-redirect is at 7c41e0d.')).toBeTruthy()
     expect(screen.queryByText(asOf)).toBeNull()
+  })
+
+  it('done card keeps one time, its lines as they were before it ran, and Open session', () => {
+    const at = '2026-12-15T10:42:00Z'
+    render(<DailyEndedCard card={card()} end={{ state: 'done', at }} onDismiss={vi.fn()} />)
+    expect(screen.getAllByText(new RegExp(clockTime(at)))).toHaveLength(1)
+    expect(screen.getByRole('region', { name: 'Before it ran' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Open session' })).toBeTruthy()
   })
 })
 

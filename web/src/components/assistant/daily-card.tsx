@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { Fragment, type RefObject, useLayoutEffect, useRef, useState } from 'react'
 import { useOpenTarget } from '@/components/assistant/action-card'
 import { TriangleAlert } from '@/components/icons'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Code, CodeBlock } from '@/components/ui/code'
 import { CopyButton } from '@/components/ui/copy-button'
 import { IconTile } from '@/components/ui/icon-tile'
+import { RelativeTime } from '@/components/ui/relative-time'
 import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/request-choice'
 import { RequestSection } from '@/components/ui/request-section'
@@ -15,8 +16,8 @@ import { clockTime, formatBytes } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 
-/** Over this many lines or rows, the input says it scrolls. */
-const shownLines = 10
+/** Up to this many lines or rows, the input's size is left out: the whole of it is in sight. */
+const sizedOver = 20
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
@@ -29,13 +30,15 @@ function diffCounts(text: string): [number, number] {
 }
 
 function bodySize(body: DailyBody): string {
-  if (body.kind === 'table') return `${plural(Math.max((body.rows?.length ?? 0) - 1, 0), 'row')} · whole`
   const text = body.text ?? ''
-  const size = `${plural(lineCount(text), 'line')} · ${formatBytes(bodyBytes(text))} · whole`
+  const count = body.kind === 'table' ? Math.max((body.rows?.length ?? 0) - 1, 0) : lineCount(text)
+  const size = count <= sizedOver ? '' : body.kind === 'table' ? plural(count, 'row') : `${plural(count, 'line')} · ${formatBytes(bodyBytes(text))}`
   if (body.kind !== 'diff') return size
   const [added, deleted] = diffCounts(text)
-  return `+${added} −${deleted} · ${size}`
+  return [`+${added} −${deleted}`, size].filter(Boolean).join(' · ')
 }
+
+const changed = (line: string) => (line.startsWith('+') && !line.startsWith('+++')) || (line.startsWith('-') && !line.startsWith('---'))
 
 const diffLine = (line: string) =>
   line.startsWith('+') && !line.startsWith('+++') ? 'bg-diff-add-bg'
@@ -45,30 +48,55 @@ const diffLine = (line: string) =>
 
 const box = 'max-h-[60dvh] overflow-auto rounded-control border border-seam bg-chrome'
 
+/** A path breaks only after a slash, never inside a file name. */
+export function slashed(text: string) {
+  return text.split('/').map((part, index, parts) => <Fragment key={index}>{part}{index < parts.length - 1 && <>/<wbr /></>}</Fragment>)
+}
+
+/** Whether the element's content is larger than the element, so it scrolls. */
+function useScrolls(ref: RefObject<HTMLElement | null>): boolean {
+  const [scrolls, setScrolls] = useState(false)
+  useLayoutEffect(() => {
+    const element = ref.current
+    if (!element) return
+    const check = () => setScrolls(element.scrollHeight > element.clientHeight + 1 || element.scrollWidth > element.clientWidth + 1)
+    check()
+    const observer = new ResizeObserver(check)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [ref])
+  return scrolls
+}
+
 function Input({ body }: { body: DailyBody }) {
   const code = useRef<HTMLElement>(null)
+  const input = useRef<HTMLDivElement>(null)
+  const scrolls = useScrolls(input)
   const text = body.text ?? ''
   const rows = body.rows ?? []
-  const long = body.kind === 'table' ? rows.length - 1 > shownLines : lineCount(text) > shownLines
+  const size = bodySize(body)
   return (
-    <RequestSection label={<><span className="min-w-0 flex-1 break-words">{body.label}</span><span className="shrink-0 tabular-nums">{bodySize(body)}</span></>}>
-      {body.kind === 'diff' ? (
-        <pre data-slot="daily-input" className={cn(box, 'font-code text-ui-sm text-text')}>
-          {text.split('\n').map((line, index) => (
-            <code key={index} className={cn('block min-w-max px-2 whitespace-pre', diffLine(line))}>
-              {/^[+\- ]/.test(line) && !/^(\+\+\+|---)/.test(line)
-                ? <><span className="select-none">{line[0]}</span>{line.slice(1) || <br />}</>
-                : line || <br />}
-            </code>
-          ))}
-        </pre>
-      ) : body.kind === 'command' ? (
-        <div className="flex min-w-0 items-start gap-1">
-          <CodeBlock data-slot="daily-input" className={cn(box, 'min-w-0 flex-1 px-2 py-1')}><code ref={code}>{text}</code></CodeBlock>
-          <CopyButton text={text} label="Copy the command" source={code} />
-        </div>
-      ) : body.kind === 'table' ? (
-        <div data-slot="daily-input" className={cn(box, 'bg-transparent')}>
+    <RequestSection label={<><span className="min-w-0 flex-1 break-words">{body.label}</span>{size && <span className="shrink-0 tabular-nums">{size}</span>}</>}>
+      <div ref={input} data-slot="daily-input" className={body.kind === 'command' ? 'flex min-w-0 items-start gap-1' : cn(box, body.kind === 'table' && 'bg-transparent')}>
+        {body.kind === 'diff' ? (
+          <pre className="font-code text-ui-sm text-text">
+            {text.split('\n').map((line, index) => {
+              const marked = /^[+\- ]/.test(line) && !/^(\+\+\+|---)/.test(line)
+              return (
+                // A long line wraps under its own text, after the marker column.
+                <code key={index} data-changed={changed(line) || undefined} className={cn('flex px-2', diffLine(line))}>
+                  <span className="w-3 shrink-0 select-none">{marked ? line[0] : ''}</span>
+                  <span className="min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{(marked ? line.slice(1) : line) || <br />}</span>
+                </code>
+              )
+            })}
+          </pre>
+        ) : body.kind === 'command' ? (
+          <>
+            <CodeBlock className={cn(box, 'min-w-0 flex-1 px-2 py-1')}><code ref={code}>{text}</code></CodeBlock>
+            <CopyButton text={text} label="Copy the command" source={code} />
+          </>
+        ) : body.kind === 'table' ? (
           <table className="w-max min-w-full text-left text-ui-sm">
             <thead className="sticky top-0 bg-chrome text-muted">
               <tr>{rows[0]?.map((cell, index) => <th key={index} scope="col" className="px-2 py-1 font-normal">{cell}</th>)}</tr>
@@ -81,28 +109,32 @@ function Input({ body }: { body: DailyBody }) {
               ))}
             </tbody>
           </table>
-        </div>
-      ) : (
-        <div data-slot="daily-input" className={cn(box, 'px-2 py-1 text-ui-sm break-words whitespace-pre-wrap')}>{text}</div>
-      )}
-      {long && <p className="text-ui-xs text-muted">Scrolls inside the card. Nothing is cut.</p>}
+        ) : (
+          <div className="px-2 py-1 text-ui-sm break-words whitespace-pre-wrap">{text}</div>
+        )}
+      </div>
+      {scrolls && <p className="text-ui-xs text-muted">Scrolls inside the card. Nothing is cut.</p>}
     </RequestSection>
   )
 }
 
-/** A daily card's content in its order: the input first, then the lines and facts the server read, then the Assistant's reason. */
-export function DailyCardBody({ daily, reason }: { daily: DailyCard; reason?: string }) {
-  const rows = [...daily.lines, ...daily.facts]
+/**
+ * A daily card's content in its order: the input first, then the lines and facts the server read, then the Assistant's reason.
+ * `before` heads the lines of a card that ran, which the server read before it did.
+ */
+export function DailyCardBody({ daily, reason, before }: { daily: DailyCard; reason?: string; before?: boolean }) {
+  const rows = [...daily.lines.map((row) => ({ ...row, fact: false })), ...daily.facts.map((row) => ({ ...row, fact: true }))]
   return (
     <>
       {daily.body && <Input body={daily.body} />}
       {rows.length > 0 && (
-        <RequestSection>
+        <RequestSection label={before ? 'Before it ran' : undefined}>
           <dl className="flex min-w-0 flex-col gap-1 text-ui-sm">
             {rows.map((row, index) => (
-              <div key={index} className="flex min-w-0 flex-col @min-[21rem]:flex-row @min-[21rem]:gap-3">
-                <dt className="shrink-0 text-muted @min-[21rem]:w-28">{row.label}</dt>
-                <dd className="min-w-0 flex-1 break-words whitespace-pre-wrap">{row.value}</dd>
+              // Below 480 px a label sits over its value, so neither runs under the other.
+              <div key={index} className="flex min-w-0 flex-col @min-[30rem]:flex-row @min-[30rem]:gap-3">
+                <dt className="shrink-0 text-muted [overflow-wrap:anywhere] @min-[30rem]:w-36">{row.label}</dt>
+                <dd className={cn('min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]', row.fact && 'font-code')}>{row.value}</dd>
               </div>
             ))}
           </dl>
@@ -117,34 +149,64 @@ export function DailyCardBody({ daily, reason }: { daily: DailyCard; reason?: st
   )
 }
 
-export function DailySource({ method, daily, origin }: { method: string; daily: DailyCard; origin?: string }) {
+/** The line under a daily card's title: the method, the target unless the title names it, and while it waits, its expiry. */
+export function DailySource({ method, daily, origin, expires }: { method: string; daily: DailyCard; origin?: string; expires?: string }) {
+  const label = daily.title.includes(daily.target.label) ? undefined : daily.target.label
   return (
     // Wraps instead of shrinking: on a narrow card the target label takes its own line below the method.
     <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5">
       <Code>{method}</Code>
-      <span className="min-w-0 break-words">{daily.target.label}</span>
+      {label && <span className="min-w-0 break-words">{label}</span>}
       {origin && <span className="text-ui-xs text-muted">{origin}</span>}
+      {expires && <span className="whitespace-nowrap">expires <RelativeTime at={expires} /></span>}
     </span>
   )
 }
 
-/** The one-line warnings beside the buttons: what an irreversible action loses, and the card's own warning. */
+/** The warnings beside the buttons, each on a tinted band: what an irreversible action loses, and the card's own warning. */
 export function DailyWarning({ daily }: { daily: DailyCard }) {
-  const lines = [daily.lost && { tone: 'text-state-failed', text: `Cannot be undone: ${daily.lost}` }, daily.warning && { tone: 'text-state-needs-you', text: daily.warning }].filter(Boolean) as { tone: string; text: string }[]
+  const lines = [
+    daily.lost && { tone: 'bg-state-failed-soft text-state-failed', text: `Cannot be undone: ${daily.lost}` },
+    daily.warning && { tone: 'bg-state-needs-you-soft text-state-needs-you', text: daily.warning },
+  ].filter(Boolean) as { tone: string; text: string }[]
   return lines.map((line) => (
-    <p key={line.text} className={cn('flex min-w-0 items-start gap-1.5 text-ui-sm', line.tone)}>
+    <p key={line.text} data-slot="daily-warning" className={cn('flex min-w-0 items-start gap-1.5 rounded-control p-2 text-ui-sm font-medium', line.tone)}>
       <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
       <span className="min-w-0 break-words">{line.text}</span>
     </p>
   ))
 }
 
-/** On a phone, how much of a long diff the bar's buttons apply. */
+/** On a phone, how many changed lines of the diff are below what is in sight, named with the button that applies them. */
 export function DailyLeft({ daily }: { daily: DailyCard }) {
-  const text = daily.body?.kind === 'diff' ? daily.body.text ?? '' : ''
-  if (lineCount(text) <= shownLines) return null
-  const [added, deleted] = diffCounts(text)
-  return <p className="text-ui-xs text-muted md:hidden">{`${added + deleted} changed lines in all. Scroll to read them before you apply.`}</p>
+  const ref = useRef<HTMLParagraphElement>(null)
+  const [left, setLeft] = useState(0)
+  const diff = daily.body?.kind === 'diff'
+  useLayoutEffect(() => {
+    const element = ref.current
+    if (!diff || !element) return
+    const count = () => {
+      const bar = element.closest('[data-slot="request-footer"]')
+      const input = bar?.parentElement?.querySelector('[data-slot="daily-input"]')
+      if (!bar || !input) return
+      const fold = Math.min(bar.getBoundingClientRect().top, input.getBoundingClientRect().bottom)
+      setLeft([...input.querySelectorAll('[data-changed]')].filter((line) => line.getBoundingClientRect().top >= fold - 1).length)
+    }
+    count()
+    const observer = new ResizeObserver(count)
+    observer.observe(document.documentElement)
+    document.addEventListener('scroll', count, true)
+    return () => {
+      observer.disconnect()
+      document.removeEventListener('scroll', count, true)
+    }
+  }, [diff])
+  if (!diff) return null
+  return (
+    <p ref={ref} className={cn('text-ui-xs text-muted md:hidden', left === 0 && 'hidden')}>
+      {left > 0 && `${plural(left, 'more changed line')} below. Read them before you tap ${daily.confirm ?? 'Approve'}.`}
+    </p>
+  )
 }
 
 /** Open session, beside the buttons of a card that acts on a session. */
@@ -178,11 +240,9 @@ export function askAgainDraft(title: string): void {
   document.querySelector<HTMLTextAreaElement>('#assistant textarea')?.focus()
 }
 
-const endMeta = (end: DailyEnd) => (end.state === 'done' ? clockTime(end.at) : end.state === 'stale' ? 'can no longer run' : 'expired')
-
 /**
- * A daily card that no longer waits: done, where and when; or it can no longer run or expired, with its
- * input and facts as of when the card was made. Ask again shows only with `onAskAgain`.
+ * A daily card that no longer waits: done, where and when, with its lines as they were before it ran; or it can
+ * no longer run or expired, with its input and facts as of when the card was made. Ask again shows only with `onAskAgain`.
  */
 export function DailyEndedCard({ card, end, onDismiss, onAskAgain }: {
   card: { method: string; daily: DailyCard; created_at: string; reason?: string }
@@ -198,15 +258,18 @@ export function DailyEndedCard({ card, end, onDismiss, onAskAgain }: {
       aria-label={daily.title}
       tone={past ? 'ended' : 'done'}
       avatar={<IconTile aria-hidden><AgentGlyph agent={harness} className="size-4" /></IconTile>}
-      title={daily.title}
+      title={slashed(daily.title)}
       source={<DailySource method={card.method} daily={daily} />}
-      meta={endMeta(end)}
+      meta={end.state === 'stale' ? 'can no longer run' : end.state === 'expired' ? 'expired' : undefined}
       footer={(
         <RequestFooter className="static">
           {end.state === 'done' ? (
-            <div className="text-ui-sm">
-              <p className="font-medium text-state-done">{`${end.where ? `Done on ${end.where}` : 'Done'} · ${clockTime(end.at)}`}</p>
-              {end.result && <p className="break-words text-muted">{end.result}</p>}
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-ui-sm">
+              <div className="min-w-0">
+                <p className="font-medium text-state-done">{`${end.where ? `Done on ${end.where}` : 'Done'} · ${clockTime(end.at)}`}</p>
+                {end.result && <p className="break-words text-muted">{end.result}</p>}
+              </div>
+              <DailyOpen daily={daily} />
             </div>
           ) : (
             <div className="text-ui-sm break-words">
@@ -238,7 +301,7 @@ export function DailyEndedCard({ card, end, onDismiss, onAskAgain }: {
         </RequestSection>
       )}
       <div className={cn('flex min-w-0 flex-col', past && 'opacity-70')}>
-        <DailyCardBody daily={daily} reason={card.reason} />
+        <DailyCardBody daily={daily} reason={card.reason} before={!past} />
       </div>
     </RequestCard>
   )
