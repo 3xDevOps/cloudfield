@@ -9,6 +9,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
@@ -723,13 +724,38 @@ func (s *Scheduler) decideConfinement(ctx context.Context, entry *supervised, ru
 	var conf carry.Confinement
 	if s.cfg.Carry != nil {
 		var err error
-		conf, err = s.cfg.Carry.Confine(ctx, run, ws, carry.Facts{HasProxy: s.cfg.Egress != nil, DirLogin: func(ctx context.Context) (bool, error) {
-			profile, _, err := s.launchProfile(ctx, member.ID, run.AccountMember(), run.Harness)
-			if err != nil {
-				return false, err
-			}
-			return s.sharedDirLogin(ctx, run, member, profile)
-		}})
+		profile := sync.OnceValues(func() (harness.Profile, error) {
+			p, _, err := s.launchProfile(ctx, member.ID, run.AccountMember(), run.Harness)
+			return p, err
+		})
+		conf, err = s.cfg.Carry.Confine(ctx, run, ws, carry.Facts{
+			HasProxy: s.cfg.Egress != nil,
+			DirLogin: func(ctx context.Context) (bool, error) {
+				p, err := profile()
+				if err != nil {
+					return false, err
+				}
+				return s.sharedDirLogin(ctx, run, member, p)
+			},
+			Home: func(context.Context) (carry.Reason, error) {
+				if s.cfg.Homes == nil {
+					return carry.HomeReason("", nil)
+				}
+				p, err := profile()
+				if err != nil {
+					return "", err
+				}
+				home, err := s.cfg.Homes.Path(run.HomeMember())
+				if err != nil {
+					return "", err
+				}
+				logins, err := p.LoginPaths()
+				if err != nil {
+					return "", err
+				}
+				return carry.HomeReason(home, logins)
+			},
+		})
 		if err != nil {
 			return fmt.Errorf("scheduler: decide the session's confinement: %w", err)
 		}
