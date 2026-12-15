@@ -310,6 +310,25 @@ func factOf(facts []protocol.DailyFact, name string) *string {
 	return nil
 }
 
+// TestSleepFactLabelAgreesWithItsValue: an awake session's sleep fact
+// reads as a state, a sleeping one's names the time it fell asleep, and
+// both pin the same fact.
+func TestSleepFactLabelAgreesWithItsValue(t *testing.T) {
+	for _, tc := range []struct{ over, label, value string }{
+		{`"asleep_since":null`, "Sleep state", "awake"},
+		{"", "Asleep since", "2026-12-01T09:00:00Z"},
+	} {
+		_, _, facts, rpcErr := cardOf(t, sessionRun(tc.over), protocol.MethodRunRelease, `{"run_id":"run-1"}`)
+		if rpcErr != nil {
+			t.Fatal(rpcErr)
+		}
+		i := slices.IndexFunc(facts, func(f protocol.DailyFact) bool { return f.Name == "asleep" })
+		if i < 0 || facts[i].Label != tc.label || facts[i].Value != tc.value {
+			t.Errorf("facts = %+v, want %s: %s", facts, tc.label, tc.value)
+		}
+	}
+}
+
 // TestDailyRepublishCardRows: the republish card lists each unpublished
 // branch with whether this try covers it, names a teammate owner, pins the
 // rows, and is refused for a live session or one with nothing to try.

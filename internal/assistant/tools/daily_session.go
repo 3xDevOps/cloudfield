@@ -407,8 +407,11 @@ func sleepFacts(run protocol.Run, _ json.RawMessage) []protocol.DailyFact {
 	if run.Sandbox != nil {
 		sandbox = run.Sandbox.State
 	}
-	return []protocol.DailyFact{{Name: "status", Label: "Status", Value: run.Status}, {Name: "asleep", Label: "Asleep since", Value: cmp.Or(deref(run.AsleepSince), "awake")},
-		{Name: "sandbox", Label: "Sandbox", Value: sandbox}}
+	asleep := protocol.DailyFact{Name: "asleep", Label: "Sleep state", Value: "awake"}
+	if at := deref(run.AsleepSince); at != "" {
+		asleep.Label, asleep.Value = "Asleep since", at
+	}
+	return []protocol.DailyFact{{Name: "status", Label: "Status", Value: run.Status}, asleep, {Name: "sandbox", Label: "Sandbox", Value: sandbox}}
 }
 
 func waitFact(run protocol.Run, params json.RawMessage) []protocol.DailyFact {
