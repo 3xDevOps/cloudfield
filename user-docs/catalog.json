@@ -1,0 +1,50 @@
+{
+  "release": "v0.10.0",
+  "guides": [
+    {
+      "file": "README.md",
+      "slug": "overview",
+      "order": 1,
+      "wordCap": 180,
+      "title": "Overview",
+      "group": "Start here",
+      "description": "Choose whether to set up a server or join your team."
+    },
+    {
+      "file": "quickstart.md",
+      "slug": "quickstart",
+      "order": 2,
+      "wordCap": 650,
+      "title": "Quickstart",
+      "group": "Start here",
+      "description": "Run Cloudfield on Linux and review your first change with Codex."
+    },
+    {
+      "file": "join.md",
+      "slug": "join",
+      "order": 3,
+      "wordCap": 300,
+      "title": "Join your team",
+      "group": "Start here",
+      "description": "Accept an invitation and find your project."
+    },
+    {
+      "file": "review.md",
+      "slug": "review",
+      "order": 8,
+      "wordCap": 450,
+      "title": "Review and publish",
+      "group": "Work on a project",
+      "description": "Comment on a diff and open a GitHub pull request."
+    },
+    {
+      "file": "failure-handling.md",
+      "slug": "failure-handling",
+      "order": 14,
+      "wordCap": 650,
+      "title": "Troubleshooting",
+      "group": "Access and help",
+      "description": "Find the next step when a connection, sign-in or launch fails."
+    }
+  ]
+}
