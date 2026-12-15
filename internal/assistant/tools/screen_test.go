@@ -105,6 +105,12 @@ var cannedReplies = map[string]string{
 		`"team":{"key":"` + screenToken + `"},"assignee":{"name":"` + screenToken + `"},"updated_at":"` + screenToken + `"}]}`,
 	protocol.MethodLinearIssue: `{"identifier":"` + screenToken + `","title":"` + screenToken + `","url":"https://linear.app/` + screenToken + `","state":{"name":"` + screenToken + `"},` +
 		`"team":{"name":"` + screenToken + `"},"assignee":{"name":"` + screenToken + `"},"updated_at":"` + screenToken + `"}`,
+
+	protocol.MethodDevArtifactList: `{"artifacts":[{"id":"` + screenToken + `","source":"` + screenToken + `","terminal_id":"` + screenToken + `","page_id":"` + screenToken + `",` +
+		`"url":"https://app.example/` + screenToken + `","captured_at":"` + screenToken + `","content_type":"` + screenToken + `","bytes":1}],"next":"` + screenToken + `","truncated":true}`,
+	protocol.MethodCaptureImage: `{"artifact":{"id":"` + screenToken + `","source":"` + screenToken + `","terminal_id":"` + screenToken + `","page_id":"` + screenToken + `",` +
+		`"url":"https://app.example/` + screenToken + `","captured_at":"` + screenToken + `","content_type":"` + screenToken + `","bytes":1},` +
+		`"sha256":"` + screenToken + `","refusal":"` + screenToken + `","data":"` + capturePNG + `"}`,
 }
 
 // cannedParams are the params a method of cannedReplies is called with

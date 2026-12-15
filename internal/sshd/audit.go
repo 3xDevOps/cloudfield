@@ -131,6 +131,9 @@ var assistantReads = map[string]bool{
 	protocol.MethodLinearTeams:  true,
 	protocol.MethodLinearIssues: true,
 	protocol.MethodLinearIssue:  true,
+
+	protocol.MethodDevArtifactList: true,
+	protocol.MethodCaptureImage:    true,
 }
 
 type auditNoteKey struct{}

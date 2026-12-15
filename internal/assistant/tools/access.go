@@ -54,6 +54,9 @@ var accessTiers = map[string]string{
 	protocol.MethodLinearTeams:  tierRead,
 	protocol.MethodLinearIssues: tierRead,
 	protocol.MethodLinearIssue:  tierRead,
+
+	protocol.MethodDevArtifactList: tierRead,
+	protocol.MethodCaptureImage:    tierRead,
 }
 
 // fields is, per method of accessTiers, its params type and what
@@ -141,6 +144,14 @@ var fields = map[string]secretscreen.Shape{
 	protocol.MethodLinearIssues: {Params: protocol.LinearIssuesParams{}, Fields: []string{"issues"}},
 	protocol.MethodLinearIssue: {Params: protocol.LinearIssueParams{}, Fields: []string{"identifier", "title", "url", "state", "team", "assignee",
 		"updated_at"}},
+
+	protocol.MethodDevArtifactList: {Params: protocol.DevArtifactListParams{}, Fields: []string{"artifacts[].id", "artifacts[].source",
+		"artifacts[].terminal_id", "artifacts[].page_id", "artifacts[].url", "artifacts[].captured_at", "artifacts[].content_type",
+		"artifacts[].bytes", "artifacts[].width", "artifacts[].height", "artifacts[].truncated", "next", "truncated"}},
+	// The picture is not screened; see the guide's residual.
+	protocol.MethodCaptureImage: {Params: protocol.CaptureImageParams{}, Fields: []string{"artifact.id", "artifact.source", "artifact.terminal_id",
+		"artifact.page_id", "artifact.url", "artifact.captured_at", "artifact.content_type", "artifact.bytes", "artifact.width",
+		"artifact.height", "artifact.truncated", "sha256", "refusal"}, Picture: "data"},
 }
 
 // plainFields are the only fields of fields the name rule leaves alone,

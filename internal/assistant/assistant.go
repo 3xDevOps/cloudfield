@@ -639,6 +639,9 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 	env := []acp.EnvVariable{}
 	if s.cfg.Access {
 		env = append(env, acp.EnvVariable{Name: coordtransport.AssistantAccessEnv, Value: "1"})
+		if profile.Capabilities.Pictures {
+			env = append(env, acp.EnvVariable{Name: coordtransport.AssistantImagesEnv, Value: "1"})
+		}
 	}
 	cfg := acphost.Config{
 		LogPath: s.logPath(m.id),

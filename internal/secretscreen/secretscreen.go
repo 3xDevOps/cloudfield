@@ -7,9 +7,11 @@ package secretscreen
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/png"
 	"io"
 	"net/url"
 	"path"
@@ -39,6 +41,9 @@ type Shape struct {
 	// alone: neither their own name nor a name field beside them blanks
 	// them. The text rule still runs on them.
 	Plain []string
+	// Picture is a top-level reply field holding a PNG in standard base64,
+	// which passes whole, unscreened; anything else there refuses the reply.
+	Picture string
 }
 
 // Files says where a call names files of a checkout, for the files rule.
@@ -132,15 +137,43 @@ func Reply(s Shape, params, reply json.RawMessage) (json.RawMessage, error) {
 	if err := s.Files.apply(params, root); err != nil {
 		return nil, err
 	}
+	picture, err := s.picture(root)
+	if err != nil {
+		return nil, err
+	}
 	kept, _ := keep(root, tree(s.Fields))
 	for _, p := range s.Environment {
 		kept = at(kept, steps(p), blankWhole)
 	}
-	out, err := json.Marshal(screen(kept, tree(s.Plain)))
+	screened := screen(kept, tree(s.Plain))
+	if picture != "" {
+		screened.(map[string]any)[s.Picture] = picture
+	}
+	out, err := json.Marshal(screened)
 	if err != nil {
 		return nil, fmt.Errorf("secretscreen: encode the reply: %w", err)
 	}
 	return out, nil
+}
+
+var errNotPicture = errors.New("secretscreen: the picture field holds no PNG")
+
+// picture is the value of root's picture field, or "" with none: a PNG
+// in standard base64 exactly as it encodes.
+func (s Shape) picture(root map[string]any) (string, error) {
+	v, ok := root[s.Picture]
+	if s.Picture == "" || !ok {
+		return "", nil
+	}
+	encoded, _ := v.(string)
+	data, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil || base64.StdEncoding.EncodeToString(data) != encoded {
+		return "", errNotPicture
+	}
+	if _, err = png.DecodeConfig(bytes.NewReader(data)); err != nil {
+		return "", errNotPicture
+	}
+	return encoded, nil
 }
 
 // ErrorText is msg, an error a read returned, as the assistant may receive
