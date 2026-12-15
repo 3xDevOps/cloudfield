@@ -504,7 +504,9 @@ password in `-u user:…` or `user:…@host`, and the value of `--password …`,
 `<password>…</password>`, `DB_PASSWORD=…` or `X-Api-Key: …`, or of any flag,
 element or `NAME=` or `NAME:` whose name has one of the words above, reads
 `[secret]`. A 40-character git commit hash stays; a 64-character SHA-256
-digest does not. A quoted value is blanked to its closing quote, on a later line
+digest does not, but for a few listed fields that hold one: a file's
+`revision`, a checkout's or pull request's `head`, a release's
+`latest_commit` and a mirror's commits. A quoted value is blanked to its closing quote, on a later line
 too, or to the end of its line when the quote is missing; an unquoted value to
 the end of its line, a YAML block value (`password: |`) with its indented
 lines, and a line ending in `\` with the line after it. A link keeps its host
