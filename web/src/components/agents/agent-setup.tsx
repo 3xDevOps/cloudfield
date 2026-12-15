@@ -1,6 +1,7 @@
-import { type ReactNode, type Ref, useRef, useState } from 'react'
+import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react'
 import { enhancedSupported, label, loginFor, ready, setupMode, signedOutState } from '@/components/agents/agent-copy'
 import { ModeComparison, type SetupMode } from '@/components/agents/mode-comparison'
+import { loginAgent } from '@/components/agents/agent-logins'
 import { codexCheckFailure, serverChanged, useCodexLogin, useNamedCodex } from '@/components/agents/codex-login'
 import type { CodexMethod } from '@/components/agents/codex-sign-in'
 import { DefaultSignIn } from '@/components/agents/sign-in-default'
@@ -128,6 +129,11 @@ export function AgentSetup({
   const [installError, setInstallError] = useState<string | null>(null)
   const [checking, setChecking] = useState(false)
   const [checked, setChecked] = useState(false)
+  const [signingIn, setSigningIn] = useState<{ wasReady: boolean } | null>(null)
+  const signInButton = useRef<HTMLButtonElement>(null)
+  const [landed, setLanded] = useState(0)
+  // The install output pushes the next action below the sticky action row.
+  useEffect(() => { if (landed) signInButton.current?.scrollIntoView({ block: 'center' }) }, [landed])
   const name = label(agent)
   const first = requireEnhanced ? 1 : 2
   const enhanced = mode === 'acp'
@@ -149,13 +155,17 @@ export function AgentSetup({
   const check = async () => {
     setChecking(true)
     setError(null)
+    const at = useStore.getState().identityKey
     try {
       const list = isCodex ? await read() : await client.agentList()
       if (!list) return
+      // The sign-in dialog reads the agent from the store list, not from setup.
+      if (!isCodex && useStore.getState().identityKey === at) useStore.getState().setAgentList(at, list)
       const listed = list.find((item) => item.name === agent.name)
       if (!listed) throw new Error(`agent.list no longer lists ${agent.name}`)
       setAgent(listed)
       setChecked(true)
+      return listed
     } catch (err) {
       setError(isCodex ? codexCheckFailure(err) : message(err))
     } finally {
@@ -172,7 +182,10 @@ export function AgentSetup({
       setResult(answer)
       setAgent((current) => ({ ...current, installed: answer.installed, enhanced_installed: answer.enhanced_installed }))
       if (answer.error) setInstallError(answer.error)
-      else await check()
+      else {
+        await check()
+        setLanded((n) => n + 1)
+      }
     } catch (err) {
       setInstallError(message(err))
     } finally {
@@ -180,16 +193,60 @@ export function AgentSetup({
     }
   }
 
-  const finish = () => {
-    if (!requireEnhanced) rememberChoice(agent.name, enhanced && agent.enhanced_installed ? 'acp' : 'tui')
-    onDone(agent)
+  const finish = (done = agent) => {
+    if (!requireEnhanced) rememberChoice(done.name, enhanced && done.enhanced_installed ? 'acp' : 'tui')
+    onDone(done)
   }
 
-  const installed = agent.installed === true && (!enhanced || agent.enhanced_installed === true)
-  const done = checked && installed && ready(agent)
+  const runnable = (read: AgentInfo) => read.installed === true && (!enhanced || read.enhanced_installed === true) && ready(read)
+  const done = checked && runnable(agent)
+  const guided = showLogin && hasTerminal && shipped && agent.name === loginAgent && !!agent.login_command
+  // A guided sign-in that makes the agent ready finishes setup without a second Done.
+  const signedIn = async () => {
+    const wasReady = signingIn?.wasReady
+    setSigningIn(null)
+    const read = await check()
+    if (read && !wasReady && runnable(read)) finish(read)
+  }
   useHeaderPrimary(!changed && ((canInstall && needsInstall) || done))
 
   if (changed) return <Callout tone="needs-you" role="alert">{serverChanged}</Callout>
+
+  const manual = (
+    <>
+      {showLogin && agent.console_login_command && <SignInKindChoice value={kind} onChange={setKind} use="default" />}
+      {showLogin && login?.alternative && <LoginAlternative text={login.alternative} />}
+      {(!codex || !showLogin) && (agent.installed === true || !canInstall) && (
+        hasTerminal ? (
+          <>
+            {showLogin && login && (
+              <p className="text-ui text-text">
+                Log in once by running <Code ref={commandSource}>{loginCommand}</Code> in your environment terminal. {!agent.console_login_command && login.hint}
+              </p>
+            )}
+            {setupCommand && (
+              <>
+                <p className="text-ui text-text">Paste the command at a shell prompt, review it, then press Enter.</p>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => void copyText(setupCommand, commandSource.current)}
+                >
+                  {showLogin ? 'Copy login command' : 'Copy install command'}
+                </Button>
+              </>
+            )}
+            <TerminalDock client={client} openOnMount />
+          </>
+        ) : (
+          <>
+            <p className="text-ui text-text">Open your environment terminal from a computer with the CLI, then {showLogin ? `log in. ${agent.console_login_command ? '' : login?.hint ?? ''}` : 'install the agent:'}</p>
+            <CodeBlock>{[`${cli} terminal`, setupCommand].filter(Boolean).join('\n')}</CodeBlock>
+          </>
+        )
+      )}
+    </>
+  )
 
   const title = (
     <h2 className="flex items-center gap-2 text-title text-text">
@@ -267,36 +324,25 @@ export function AgentSetup({
           </Collapsible>
         )}
         {codex && !installing && <CodexSetup key={identity} agent={agent} client={client} check={check} />}
-        {showLogin && agent.console_login_command && <SignInKindChoice value={kind} onChange={setKind} use="default" />}
-        {showLogin && login?.alternative && <LoginAlternative text={login.alternative} />}
-        {(!codex || !showLogin) && (agent.installed === true || !canInstall) && (
-          hasTerminal ? (
-            <>
-              {showLogin && login && (
-                <p className="text-ui text-text">
-                  Log in once by running <Code ref={commandSource}>{loginCommand}</Code> in your environment terminal. {!agent.console_login_command && login.hint}
-                </p>
-              )}
-              {setupCommand && (
-                <>
-                  <p className="text-ui text-text">Paste the command at a shell prompt, review it, then press Enter.</p>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={() => void copyText(setupCommand, commandSource.current)}
-                  >
-                    {showLogin ? 'Copy login command' : 'Copy install command'}
-                  </Button>
-                </>
-              )}
-              <TerminalDock client={client} openOnMount />
-            </>
-          ) : (
-            <>
-              <p className="text-ui text-text">Open your environment terminal from a computer with the CLI, then {showLogin ? `log in. ${agent.console_login_command ? '' : login?.hint ?? ''}` : 'install the agent:'}</p>
-              <CodeBlock>{[`${cli} terminal`, setupCommand].filter(Boolean).join('\n')}</CodeBlock>
-            </>
-          )
+        {guided ? (
+          <>
+            <Button ref={signInButton} className="self-start" variant={(canInstall && needsInstall) || done ? 'secondary' : 'primary'} onClick={() => setSigningIn({ wasReady: runnable(agent) })}>Sign in to {name}</Button>
+            <Collapsible>
+              <CollapsibleTrigger>Use the terminal instead</CollapsibleTrigger>
+              <CollapsibleContent className="flex min-w-0 flex-col gap-3 pt-3">{manual}</CollapsibleContent>
+            </Collapsible>
+          </>
+        ) : manual}
+        {signingIn && (
+          <SignInSheet onClose={() => void signedIn()}>
+            <DefaultSignIn
+              client={client}
+              target={agent.login_found === true && !agent.login_problem
+                ? { agent: loginAgent, mode: 'again', switching: true }
+                : { agent: loginAgent, mode: agent.login_problem ? 'again' : 'first' }}
+              onClose={() => void signedIn()}
+            />
+          </SignInSheet>
         )}
       </SetupStep>
 
@@ -316,7 +362,7 @@ export function AgentSetup({
         {error && <Callout tone="failed" role="alert">{error}</Callout>}
         <div className="flex flex-wrap items-center gap-2">
           {done ? (
-            <Button onClick={finish}>Done</Button>
+            <Button onClick={() => finish()}>Done</Button>
           ) : (
             <Button variant="secondary" disabled={checking} onClick={() => void check()}>
               {checking ? 'Checking…' : checked ? 'Check again' : 'Check'}

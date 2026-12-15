@@ -997,7 +997,7 @@ read the stream sends no status. With
 the switch off the panel, the sidebar and top-bar buttons, the phone tab, the
 session menu's **Assistant** item, the shortcut, the palette's assistant
 commands, `AskAssistantButton`, the empty board's **Ask Cloudfield** and
-setup's **Stuck? Ask Cloudfield** render nothing; the actions beside each stay.
+setup's **Ask the Assistant (optional)** render nothing; the actions beside each stay.
 The panel still reads the status, which is how it learns the switch, and
 reads it again whenever the window regains focus or becomes visible, so a
 switch turned in another tab or on another device shows here without a
@@ -1008,7 +1008,8 @@ cell where the Assistant tab was, so **New** stays on the centre line.
 - **Desktop, docked:** an `aside` named "Assistant", 400px by default and
   resizable from 320px to 640px by a `separator` on its left edge (same keys
   as the sidebar's, mirrored: Left grows). **Close assistant** returns focus
-  to the Assistant button. The saved width is a preference: the rendered width
+  to the control that opened the panel, or the Assistant button when that
+  control is gone. The saved width is a preference: the rendered width
   is capped to what the window leaves after the sidebar and
   `minReadableWidth` (560px, `lib/breakpoints.ts`) of `main`.
 - **Desktop, floating:** below 320px of that room, the same `aside` floats
@@ -1019,7 +1020,7 @@ cell where the Assistant tab was, so **New** stays on the centre line.
   uncovered on its left, but never below 320px. It has no backdrop, no focus
   trap and no resize handle, so the session keeps its full width, and the part
   the panel does not cover stays interactive. `Esc` inside it, outside an IME
-  composition, closes it and returns focus to the Assistant button, unless
+  composition, closes it and returns focus the same way, unless
   something inside it, such as the **New conversation** confirmation, handled
   the key first; so does `Mod+Shift+Space` from anywhere. Crossing between
   docked and floating restyles the one `aside` rather than remounting it, so
@@ -1324,7 +1325,7 @@ room), or the top bar's first row while the sidebar is hidden; under 768px the
 **Assistant** tab of the [phone tab bar](#phone-layout) replaces it; keeping
 it out of the top bar's row leaves that row to the header destinations),
 `Mod+Shift+Space`, the palette's **Ask Cloudfield**, a secondary **Ask
-Cloudfield** in the board's empty states, and **Stuck? Ask Cloudfield** under
+Cloudfield** in the board's empty states, and **Ask the Assistant (optional)** under
 each onboarding step.
 
 ### Landmarks and headers
@@ -2280,7 +2281,10 @@ that failed with its error.
 **Empty board.** With no sessions in scope the board names the first unmet
 requirement, with one sentence and one button:
 
-1. no workspace: **Add your repository** (onboarding, Repository step);
+1. no workspace: **Add your repository** (onboarding, Repository step); a
+   collaborator on a server with workspace access, whose live list is empty,
+   gets **Ask for workspace access** with **Check workspace access** (the
+   same step) and, with no agent installed, **Set up an agent** (Agents);
 2. `files.tree` answers `CodeUnavailable` (no repository yet): **Push your
    base branch**, with the server's error (onboarding, Repository step); any
    other failure shows as an error instead. The check repeats when the window
@@ -9009,6 +9013,9 @@ in the login list and Codex offers **Sign in to default** on its agent row
 when sign-in is available. When the server
 refuses added logins, only the default login can make **Run** available
 on the agent row or in the login panel.
+The onboarding Agent step passes `signInOnly="claude"`, so only Claude Code's
+row offers **Sign in** there; other rows keep **Log in**, which opens setup.
+The step reads `agent.list` again when the dialog closes, as Agents does.
 The first setup action is primary before any install.
 Missing logins get equally prominent **Sign in** actions. A running sign-in takes precedence over both.
 
@@ -9492,6 +9499,14 @@ Closing it refreshes **Check**. A gateway without a terminal can still
 serve the key method. Even a gateway that only lists agents offers setup
 for installed shipped agents so the CLI instructions stay reachable.
 
+An installed shipped Claude Code with a `login_command`, on a gateway with a
+terminal socket, gets **Sign in to Claude Code** first: the same local sheet
+runs `DefaultSignIn`, as a signed-in default login's switch when one is
+found. When the sheet closes, setup checks. If the agent could not run when
+the sheet opened and now can, setup finishes at once (`signedIn` in
+`agent-setup.tsx`); otherwise it stays, with **Check** or **Done**.
+The manual steps below sit in **Use the terminal instead**.
+
 For other agents setup mounts an Environment dock. Claude Code offers
 **Claude subscription** or **Anthropic Console** when both commands are
 available. The login or install command appears above the dock.
@@ -9821,7 +9836,10 @@ and server setting.". **Workspaces** is a checklist of the workspaces the
 inviter administers with **Select all**.
 An admin who is not a super admin may invite only a viewer or a collaborator
 and must tick a workspace, which the line under the label says; a super
-admin may tick none ("Leave all unchecked to choose later."), and a super
+admin may tick none ("Leave all unchecked to choose later."; for a
+collaborator with none ticked, "No workspaces selected. They can join, but
+they need access to a workspace to start a session. You can grant access
+later."), and a super
 admin invitee takes none. A refusal shows above **Create invite** under
 **Couldn't create the invite**, with the server's text unchanged. The
 answer turns
@@ -10380,7 +10398,9 @@ Categories:
   code** calls `connector.code` and shows its code with `useCountdown`. A
   `url` other than `universal_url` adds how to link a GitHub account. Without
   a `url`, `server.edge` only says whether the server has an edge or is
-  connected to it. While a code or watch lives, `connector.list` is polled
+  connected to it. When `server.edge` answers with no edge URL, the section
+  shows only that explanation and the Edge guide link in a neutral callout,
+  without the tabs, steps, **Get a code** or the **No connectors yet** row. While a code or watch lives, `connector.list` is polled
   every 3 s, and once more when it ends; a
   connector of the tab's app at the URL shown, absent at mint time, or for a
   sign-in absent from the list shown before **Watch for the connection**,
@@ -10408,8 +10428,8 @@ Categories:
   a server without `connector.list` (`-32601`) gets the update command and
   hides the steps, the no-edge and not-connected errors link `docs/edge.md`,
   anything else links the connector troubleshooting. The palette's **Connect
-  ChatGPT or Claude** and the first session step's optional **Finish setup and
-  connect ChatGPT or Claude**, both shown only where the gateway serves
+  ChatGPT or Claude** and the first session step's optional **Open connector
+  settings for ChatGPT or Claude**, both shown only where the gateway serves
   `connector.list`, navigate with `{section: "connectors"}`.
 - **GitHub**, in **Connections** for admins when the GitHub OAuth methods
   are available: a **Connection** row holding the same `GitHubConnection` used in
@@ -10900,8 +10920,8 @@ says to sign in with the GitHub account the invitation names, a claim link
 that claiming makes you its admin. The button runs the gateway's GitHub
 sign-in (`src/routes/onboarding/edge-link.tsx`), which keeps the device
 token: it opens the sign-in page, then the line says `Enter this code in
-your browser.` over the code in `text-stat`, one primary button, **Copy
-code and open sign-in page**, `Waiting for you to confirm the code` while
+your browser.` over the code in `text-stat`, a primary **Copy code** and a
+secondary **Open sign-in page**, `Waiting for you to confirm the code` while
 it polls `edge.status` every 2s, and a quiet **Cancel** back to the button,
 which calls `edge.login.cancel` so the gateway stops polling and the code
 signs nothing in.
@@ -10914,7 +10934,7 @@ sign-in the edge revoked is titled `Signed out.`. While no server is linked, the
 terminal moves it on to the wizard.
 
 When the state changes because of a control the person used, focus moves to
-the new state's primary control: **Copy code and open sign-in page** after
+the new state's primary control: **Copy code** after
 **Sign in with GitHub**, and the sign-in button after **Cancel** or a
 sign-out. `Waiting for you to confirm the code` is a status region that stays
 mounted through every state, so screen readers announce it.
@@ -11055,7 +11075,8 @@ starts it over.
 
 Git identity is the name and email the member's commits are authored as,
 saved on the server with `member.git` by **Save identity**. Repository shows
-it at the top. Where the gateway serves `git.identity` it prefills
+it after the workspace choices; with a workspace chosen, `WorkspaceRepository`
+takes it as children and shows it above the Continue row. Where the gateway serves `git.identity` it prefills
 them from this machine's own `git config`, without overwriting a field the
 user has typed in; what the member already saved wins over both. Moving on
 without saving leaves the server's fallback in place, so it never blocks the
@@ -11070,7 +11091,10 @@ gateway; manual remote import and local-clone creation remain alternatives.
 After explicit GitHub revision acceptance, onboarding continues to Agent.
 A member who cannot add one and finds
 none gets **Ask an admin to add a workspace** and **Continue to Agent**,
-because Agent setup does not depend on a workspace. Once a workspace is chosen
+because Agent setup does not depend on a workspace. A collaborator on a
+server with workspace access gets **Ask for workspace access** instead, with
+**Check again** beside **Continue to Agent**, which reads the list again and
+is disabled while it does; a failed read shows its error and retry only. Once a workspace is chosen
 the step shows it as one row with **Change**, then the **Local clone** section
 and one **Advanced** disclosure holding the server-fetched source status, the
 checkout origin and the mode-specific source authorization details. The source status stays mounted while
@@ -11181,7 +11205,9 @@ Versions before 15 could stop on Connect, which became the sign-in screen
 ahead of the wizard, so a walk saved there, or on Link or Git identity,
 resumes at Repository. Anything it cannot place starts over. Repository without a workspace opens on
 the workspace list; Agent never needs one; First session without one says so and
-offers **Choose a repository**.
+offers **Choose a repository**, or, for a collaborator with an empty live list
+on a server with workspace access, asks for access and offers **Check
+workspace access**.
 
 Hydration reads `link.status` first for a local gateway. A linked machine with
 no in-progress workspace is marked onboarded on initial hydration. An

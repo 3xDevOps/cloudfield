@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -79,6 +80,46 @@ type cardWorld struct {
 	stop   func()
 	// access is the server's assistant-access option.
 	access bool
+	// faults and host, set before a restart, replace the store's reads and
+	// the host of the next service.
+	faults *faultyStore
+	host   Host
+}
+
+// faultyStore fails the next failCards lists of cards, and every read of
+// the settings while failSettings is set.
+type faultyStore struct {
+	Store
+	failCards    atomic.Int32
+	failSettings atomic.Bool
+}
+
+func (f *faultyStore) AssistantCards(ctx context.Context, member domain.MemberID, states ...string) ([]store.AssistantCard, error) {
+	if f.failCards.Add(-1) >= 0 {
+		return nil, errors.New("database is busy")
+	}
+	return f.Store.AssistantCards(ctx, member, states...)
+}
+
+func (f *faultyStore) AssistantSettings(ctx context.Context, member domain.MemberID) (store.AssistantSettings, error) {
+	if f.failSettings.Load() {
+		return store.AssistantSettings{}, errors.New("database is busy")
+	}
+	return f.Store.AssistantSettings(ctx, member)
+}
+
+// stallingHost counts the removals of the assistant's containers and holds
+// each until release is closed.
+type stallingHost struct {
+	fakeHost
+	stops   atomic.Int32
+	release chan struct{}
+}
+
+func (h *stallingHost) StopAssistantContainers(context.Context, domain.MemberID) error {
+	h.stops.Add(1)
+	<-h.release
+	return nil
 }
 
 func newCardWorld(t *testing.T) *cardWorld {
@@ -104,7 +145,16 @@ func newCardWorld(t *testing.T) *cardWorld {
 // tool socket.
 func (w *cardWorld) start() {
 	w.t.Helper()
-	w.svc = New(Config{Dir: filepath.Join(w.dir, "assistant"), Store: w.db, Host: &fakeHost{},
+	var st Store = w.db
+	if w.faults != nil {
+		w.faults.Store = w.db
+		st = w.faults
+	}
+	host := w.host
+	if host == nil {
+		host = &fakeHost{}
+	}
+	w.svc = New(Config{Dir: filepath.Join(w.dir, "assistant"), Store: st, Host: host,
 		Caller: func(domain.MemberID) tools.Caller { return w.caller }, Access: w.access})
 	if err := w.svc.Resume(w.t.Context()); err != nil {
 		w.t.Fatal(err)
@@ -343,6 +393,201 @@ func TestResetWithdrawsOpenCards(t *testing.T) {
 	}
 	if err := w.svc.Confirm(t.Context(), w.member, c.ID, true); !errors.Is(err, ErrNoConfirmation) {
 		t.Fatalf("approving a withdrawn card = %v, want ErrNoConfirmation", err)
+	}
+}
+
+// approveInStore approves card id as a decision does, without running it.
+func approveInStore(w *cardWorld, id string) {
+	w.t.Helper()
+	if ok, err := w.db.MoveAssistantCard(w.t.Context(), w.member, id, []string{protocol.AssistantCardPending},
+		store.AssistantCardMove{State: protocol.AssistantCardApproved}); err != nil || !ok {
+		w.t.Fatalf("approve = %v, %v", ok, err)
+	}
+}
+
+func TestTurningTheAssistantOffWithdrawsCardsThatHaveNotStarted(t *testing.T) {
+	w := newCardWorld(t)
+	approved := w.leaveCard()
+	approveInStore(w, approved.ID)
+	pending := w.leaveCard()
+	off := false
+	if _, err := w.svc.SetSettings(t.Context(), w.member, protocol.AssistantSettingsParams{UseAssistant: &off}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{approved.ID, pending.ID} {
+		if row, err := w.db.AssistantCard(t.Context(), w.member, id); err != nil || row.State != protocol.AssistantCardWithdrawn {
+			t.Fatalf("card %s after the assistant was turned off = %+v, %v, want withdrawn", id, row, err)
+		}
+	}
+	w.svc.runParked(w.m(), approved.ID, nil)
+	if n := w.caller.kills(); n != 0 {
+		t.Fatalf("run.kill ran %d times, want never", n)
+	}
+}
+
+// The switch is stored before the cards are withdrawn, so a card claimed in
+// between must not start either.
+func TestApprovedCardStartsNothingOnceTheAssistantIsOff(t *testing.T) {
+	w := newCardWorld(t)
+	c := w.leaveCard()
+	approveInStore(w, c.ID)
+	if err := w.db.PutAssistantSettings(t.Context(), w.member, store.AssistantSettings{Off: true}); err != nil {
+		t.Fatal(err)
+	}
+	w.svc.runParked(w.m(), c.ID, nil)
+	if row := w.settled(c.ID); row.State != protocol.AssistantCardWithdrawn {
+		t.Fatalf("card = %+v, want withdrawn", row)
+	}
+	if n := w.caller.kills(); n != 0 {
+		t.Fatalf("run.kill ran %d times, want never", n)
+	}
+}
+
+// storedOff waits until the member's switch is stored off.
+func (w *cardWorld) storedOff() {
+	w.t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		if st, err := w.db.AssistantSettings(w.t.Context(), w.member); err != nil {
+			w.t.Fatal(err)
+		} else if st.Off {
+			return
+		}
+		if time.Now().After(deadline) {
+			w.t.Fatal("the switch was not stored off")
+		}
+	}
+}
+
+func (w *cardWorld) turn(on bool) error {
+	_, err := w.svc.SetSettings(context.WithoutCancel(w.t.Context()), w.member, protocol.AssistantSettingsParams{UseAssistant: &on})
+	return err
+}
+
+// Turning the assistant off stores the switch at once, waits for a decision
+// in flight, then withdraws the card it approved, so the card does not run
+// once the assistant is on again either.
+func TestTurningTheAssistantOffWaitsForADecisionAndWithdrawsItsCard(t *testing.T) {
+	w := newCardWorld(t)
+	c := w.leaveCard()
+	m := w.m()
+	m.raising.Lock()
+	done := make(chan error, 1)
+	go func() { done <- w.turn(false) }()
+	w.storedOff()
+	select {
+	case err := <-done:
+		t.Fatalf("turning off returned %v while a decision was in flight", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	approveInStore(w, c.ID)
+	m.raising.Unlock()
+	if err := wait(t, done); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.turn(true); err != nil {
+		t.Fatal(err)
+	}
+	w.svc.runParked(m, c.ID, nil)
+	if row := w.settled(c.ID); row.State != protocol.AssistantCardWithdrawn {
+		t.Fatalf("card = %+v, want withdrawn", row)
+	}
+	if n := w.caller.kills(); n != 0 {
+		t.Fatalf("run.kill ran %d times, want never", n)
+	}
+}
+
+func TestTurningTheAssistantOnWaitsUntilATurnOffHasStoppedIt(t *testing.T) {
+	w := newCardWorld(t)
+	host := &stallingHost{release: make(chan struct{})}
+	w.host = host
+	w.restart()
+	done := make(chan error, 1)
+	go func() { done <- w.turn(false) }()
+	w.storedOff()
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	on := true
+	if _, err := w.svc.SetSettings(ctx, w.member, protocol.AssistantSettingsParams{UseAssistant: &on}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("turning on during a turn-off = %v, want it to wait", err)
+	}
+	close(host.release)
+	if err := wait(t, done); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.turn(true); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := w.db.AssistantSettings(t.Context(), w.member); err != nil || st.Off {
+		t.Fatalf("settings = %+v, %v, want on", st, err)
+	}
+}
+
+func TestAFailedWithdrawalDoesNotSkipTheRestOfTurningOff(t *testing.T) {
+	w := newCardWorld(t)
+	host := &stallingHost{release: make(chan struct{})}
+	close(host.release)
+	w.faults, w.host = &faultyStore{}, host
+	w.restart()
+	c := w.leaveCard()
+	w.faults.failCards.Store(1)
+	if err := w.turn(false); err == nil || !strings.Contains(err.Error(), "database is busy") {
+		t.Fatalf("turning off = %v, want the failed list reported", err)
+	}
+	if row, err := w.db.AssistantCard(t.Context(), w.member, c.ID); err != nil || row.State != protocol.AssistantCardWithdrawn {
+		t.Fatalf("card = %+v, %v, want withdrawn", row, err)
+	}
+	if n := host.stops.Load(); n != 2 {
+		t.Fatalf("the containers were removed %d times, want 2", n)
+	}
+}
+
+func TestAnApprovedCardWhoseStartCannotReadTheSwitchFails(t *testing.T) {
+	w := newCardWorld(t)
+	w.faults = &faultyStore{}
+	w.restart()
+	c := w.leaveCard()
+	approveInStore(w, c.ID)
+	card, err := w.svc.Card(t.Context(), w.member, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.faults.failSettings.Store(true)
+	if ok, err := w.svc.claim(t.Context(), w.m(), card, newAction(c)); ok || err == nil {
+		t.Fatalf("claim = %v, %v, want an error", ok, err)
+	}
+	if row, err := w.db.AssistantCard(t.Context(), w.member, c.ID); err != nil || row.State != protocol.AssistantCardFailed {
+		t.Fatalf("card = %+v, %v, want failed", row, err)
+	}
+}
+
+func TestACallWaitingOnItsCardLearnsTheAssistantIsOff(t *testing.T) {
+	w := newCardWorld(t)
+	done := make(chan error, 1)
+	go func() {
+		done <- coordtransport.Call(t.Context(), w.sock, protocol.MethodRunKill, protocol.RunIDParams{RunID: "run-1"}, nil)
+	}()
+	pendingCards(t, w.svc, w.m())
+	if err := w.turn(false); err != nil {
+		t.Fatal(err)
+	}
+	if err := wait(t, done); err == nil || !strings.Contains(err.Error(), ErrOff.Error()) {
+		t.Fatalf("the waiting call = %v, want %v", err, ErrOff)
+	}
+}
+
+func TestACallRaisesNoCardWhileTheAssistantIsOff(t *testing.T) {
+	w := newCardWorld(t)
+	if err := w.db.PutAssistantSettings(t.Context(), w.member, store.AssistantSettings{Off: true}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	err := coordtransport.Call(ctx, w.sock, protocol.MethodRunKill, protocol.RunIDParams{RunID: "run-1"}, nil)
+	if err == nil || !strings.Contains(err.Error(), ErrOff.Error()) {
+		t.Fatalf("call while the assistant is off = %v, want %v", err, ErrOff)
+	}
+	if ids := pendingIDs(w); len(ids) != 0 {
+		t.Fatalf("cards raised while the assistant is off = %v, want none", ids)
 	}
 }
 

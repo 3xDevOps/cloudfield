@@ -5,26 +5,34 @@ import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Code } from '@/components/ui/code'
 import { Spinner } from '@/components/ui/spinner'
-import type { Api } from '@/lib/api'
+import { type Api, ApiError, codeUnavailable } from '@/lib/api'
 import { canLaunch } from '@/lib/commands'
 import { message } from '@/lib/format'
+import type { Capability } from '@/lib/capability'
 import type { Workspace } from '@/lib/types'
 import { Step } from '@/routes/onboarding/layout'
 import { CONNECTORS_SECTION_ID } from '@/routes/settings/connectors'
 import { sameIdentity, useStore } from '@/store'
 import { rememberChoice, useLaunchDefaultsRead } from '@/store/launch-defaults'
-import { useCapability, useIsAdmin, useSelfRole } from '@/store/hooks'
+import { useCapability, useIsAdmin, useSelfRole, useWaitingForGrant } from '@/store/hooks'
 
-function useSourceCheck(client: Api, workspaceID: string | undefined) {
-  const caps = useCapability()
+/** The server's files.tree refusal for a workspace without a base. The gateway's transport failures share its code. */
+const noBase = 'files.tree: workspace has no repository yet'
+
+/** A re-check keeps the last `missing` until it answers, so what shows it stays mounted. `treeError` is a files.tree failure other than the missing base: the mirror state has its own screen. */
+export function useSourceCheck(client: Api, workspaceID: string | undefined, given?: Capability) {
+  const gateway = useCapability()
+  const caps = given ?? gateway
   const isAdmin = useIsAdmin()
-  const [check, setCheck] = useState<{ workspace: string; error: string | null } | null>(null)
+  const [check, setCheck] = useState<{ workspace: string; error: string | null; missing: boolean; tree?: boolean; pending?: boolean } | null>(null)
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     let live = true
-    setCheck(null)
+    setCheck((last) => (last && last.workspace === workspaceID ? { ...last, pending: true } : null))
     if (!workspaceID) return
     void (async () => {
+      let missing = false
+      let tree = false
       try {
         if (caps.hasMethod('workspace.mirror.status')) {
           const source = await client.workspaceMirrorStatus(workspaceID)
@@ -32,16 +40,24 @@ function useSourceCheck(client: Api, workspaceID: string | undefined) {
             throw new Error(source.last_error || `Source is ${source.status ?? 'pending'}; ${isAdmin ? 'verify and adopt the candidate' : 'ask an administrator to verify and adopt the candidate'} before launching: Review source mirror → Adopt candidate under Advanced on the workspace settings page.`)
           }
         }
-        if (caps.hasMethod('files.tree')) await client.filesTree({ workspace_id: workspaceID, path: '' })
-        if (live) setCheck({ workspace: workspaceID, error: null })
+        if (caps.hasMethod('files.tree')) {
+          await client.filesTree({ workspace_id: workspaceID, path: '' }).catch((cause: unknown) => {
+            tree = true
+            missing = cause instanceof ApiError && cause.code === codeUnavailable && cause.message === noBase
+            throw cause
+          })
+        }
+        if (live) setCheck({ workspace: workspaceID, error: null, missing: false })
       } catch (cause) {
-        if (live) setCheck({ workspace: workspaceID, error: message(cause) })
+        if (live) setCheck({ workspace: workspaceID, error: message(cause), missing, tree })
       }
     })()
     return () => { live = false }
   }, [client, caps, isAdmin, workspaceID, attempt])
   const current = check?.workspace === workspaceID ? check : null
-  return { checked: current !== null, error: current?.error ?? null, retry: () => setAttempt((n) => n + 1) }
+  const settled = current?.pending ? null : current
+  const treeError = settled?.tree && !settled.missing ? settled.error : null
+  return { checked: settled !== null, error: settled?.error ?? null, missing: current?.missing ?? false, treeError, checking: !!current?.pending, retry: () => setAttempt((n) => n + 1) }
 }
 
 export function FirstRunStep({
@@ -70,6 +86,7 @@ export function FirstRunStep({
   const dictating = useDictating()
   const choice = useAgentChoice({ account: '', ownAccountID: '', saved, preferred: draft.harness, preferredModel: draft.model, preferredEffort: draft.effort, client })
   const source = useSourceCheck(client, workspace?.id)
+  const waitingForGrant = useWaitingForGrant()
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const { harness, mode, model, effort, agentError, noAgents } = choice
@@ -99,8 +116,8 @@ export function FirstRunStep({
       <Step
         label="First session"
         title="Start your first session"
-        lead="A session is one agent working on its own branch in its own sandbox, a container or virtual machine on the server. It starts from a workspace's base branch, so choose a workspace first."
-        actions={<><Button onClick={onBackToRepository}>Choose a repository</Button><Button variant="secondary" onClick={goToBoard}>Go to board</Button>{back}</>}
+        lead={`A session is one agent working on its own branch in its own sandbox, a container or virtual machine on the server. ${waitingForGrant ? 'Ask the workspace owner or a super admin for access before you start a session.' : "It starts from a workspace's base branch, so choose a workspace first."}`}
+        actions={<><Button onClick={onBackToRepository}>{waitingForGrant ? 'Check workspace access' : 'Choose a repository'}</Button><Button variant="secondary" onClick={goToBoard}>Go to board</Button>{back}</>}
       />
     )
   }
@@ -194,7 +211,7 @@ export function FirstRunStep({
       {caps.hasMethod('connector.list') && (
         <p className="text-ui-sm text-muted">
           Optional:{' '}
-          <Button variant="link" size="sm" onClick={() => navigate('settings', { section: CONNECTORS_SECTION_ID })}>Finish setup and connect ChatGPT or Claude</Button>
+          <Button variant="link" size="sm" onClick={() => navigate('settings', { section: CONNECTORS_SECTION_ID })}>Open connector settings for ChatGPT or Claude</Button>
           {' '}to launch sessions and answer agents from a chat, on your phone too. Settings has it any time.
         </p>
       )}

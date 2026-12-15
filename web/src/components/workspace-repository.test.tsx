@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { WorkspaceRepository } from '@/components/workspace-repository'
+import { ApiError } from '@/lib/api'
 import type { GatewayCapabilities, WorkspaceMirrorResult } from '@/lib/types'
 import { useStore, type RootState } from '@/store'
 import { capability } from '@/lib/capability'
@@ -245,5 +246,128 @@ describe('workspace repository ownership', () => {
     })
     expect(client.localLinkRepo).not.toHaveBeenCalled()
     expect(client.localLinkStatus).not.toHaveBeenCalled()
+  })
+})
+
+describe('the base branch on the server', () => {
+  const noBase = () => new ApiError(200, 'files.tree: workspace has no repository yet', -32004)
+  // The innermost element whose text, across its <code>, is the sentence.
+  const sentence = (text: string) => (_: string, element: Element | null) =>
+    element?.textContent === text && !Array.from(element.children).some((child) => child.textContent === text)
+  const askToPush = sentence('Push main before you start a session. You can set up an agent first.')
+  const ready = sentence('main is ready on the server. You can continue without linking a local clone.')
+
+  it.each(['Push now', 'Check again'] as const)('asks for a push while the server has no base, and checks again after %s', async (action) => {
+    const filesTree = vi.fn().mockRejectedValueOnce(noBase()).mockResolvedValue({ entries: [] })
+    const client = fakeApi({ filesTree })
+    seed()
+    render(<WorkspaceRepository client={client} caps={caps} workspace={workspace} initialLocal onNext={() => {}} />)
+    expect(await screen.findByText(askToPush)).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: action }))
+    await waitFor(() => expect(filesTree).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.queryByText(askToPush)).toBeNull())
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDefined()
+  })
+
+  it('keeps Check again focused while the check runs again', async () => {
+    let answer: (error: ApiError) => void = () => {}
+    const filesTree = vi.fn().mockRejectedValueOnce(noBase()).mockReturnValueOnce(new Promise((_, reject) => { answer = reject }))
+    seed()
+    render(<WorkspaceRepository client={fakeApi({ filesTree })} caps={caps} workspace={workspace} initialLocal onNext={() => {}} />)
+    await screen.findByText(askToPush)
+    const again = screen.getByRole('button', { name: 'Check again' })
+    again.focus()
+    fireEvent.click(again)
+    await waitFor(() => expect(filesTree).toHaveBeenCalledTimes(2))
+    expect(again.getAttribute('aria-disabled')).toBe('true')
+    expect(again.getAttribute('aria-busy')).toBe('true')
+    expect(again.querySelector('[data-slot=spinner]')).not.toBeNull()
+    expect(document.activeElement).toBe(again)
+    await act(async () => answer(noBase()))
+    expect(again.getAttribute('aria-disabled')).toBeNull()
+    expect(again.getAttribute('aria-busy')).toBeNull()
+    expect(document.activeElement).toBe(again)
+  })
+
+  it('puts the push callout after the push command, with Push now right after its sentence', async () => {
+    seed()
+    render(<WorkspaceRepository client={fakeApi({ filesTree: vi.fn(async () => { throw noBase() }) })} caps={caps} workspace={workspace} initialLocal onNext={() => {}} />)
+    const callout = await screen.findByText(askToPush)
+    const command = screen.getByLabelText('Push command')
+    expect(command.compareDocumentPosition(callout) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(callout.compareDocumentPosition(screen.getByRole('button', { name: 'Continue without pushing' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('makes Continue the primary action once the check finds the base on the server', async () => {
+    seed()
+    render(<WorkspaceRepository client={fakeApi()} caps={caps} workspace={workspace} initialLocal onNext={() => {}} />)
+    const push = await screen.findByRole('button', { name: 'Push now' })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Continue' }).className).toContain('bg-action'))
+    expect(push.className).not.toContain('bg-action')
+  })
+
+  it.each([
+    { state: 'files.tree fails', mirror: { enabled: false }, shown: true },
+    { state: 'the mirror is not adopted yet', mirror: { ...mirrored, status: 'pending' as const }, shown: false },
+  ])('shows the failed check where the ready line goes only when $state', async ({ mirror, shown }) => {
+    const failure = 'server unreachable: dial tcp: connection refused'
+    seed({ onboardingRepo: null })
+    const client = fakeApi({
+      workspaceMirrorStatus: vi.fn(async () => mirror),
+      filesTree: vi.fn(async () => { throw new ApiError(200, failure, -32004) }),
+    })
+    render(<WorkspaceRepository client={client} caps={caps} workspace={workspace} onNext={() => {}} />)
+    await waitFor(() => expect(client.workspaceMirrorStatus).toHaveBeenCalled())
+    await act(async () => {})
+    expect(!!screen.queryByText(failure)).toBe(shown)
+  })
+
+  it('checks nothing on the workspace settings page', async () => {
+    const filesTree = vi.fn(async () => { throw noBase() })
+    seed()
+    render(<WorkspaceRepository client={fakeApi({ filesTree })} caps={caps} workspace={workspace} initialLocal />)
+    await screen.findByRole('button', { name: 'Use a different repository' })
+    await act(async () => {})
+    expect(filesTree).not.toHaveBeenCalled()
+    expect(screen.queryByText(askToPush)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDefined()
+  })
+
+  it('labels Continue before the push', async () => {
+    seed()
+    render(<WorkspaceRepository client={fakeApi({ filesTree: vi.fn(async () => { throw noBase() }) })} caps={caps} workspace={workspace} initialLocal onNext={() => {}} />)
+    expect(await screen.findByRole('button', { name: 'Continue without pushing' })).toBeDefined()
+  })
+
+  it.each([
+    { check: 'failed', filesTree: vi.fn(async () => { throw new Error('connection refused') }), methods: ['*'] },
+    { check: 'could not reach the server', filesTree: vi.fn(async () => { throw new ApiError(200, 'server unreachable: dial tcp: connection refused', -32004) }), methods: ['*'] },
+    { check: 'unsupported', filesTree: vi.fn(async () => ({ entries: [] })), methods: ['workspace.mirror.status'] },
+  ])('claims nothing about the base when the check $check', async ({ filesTree, methods }) => {
+    seed({ capabilities: { ...localCaps, methods } })
+    render(<WorkspaceRepository client={fakeApi({ filesTree })} caps={capability({ ...localCaps, methods })} workspace={workspace} initialLocal onNext={() => {}} />)
+    await screen.findByRole('button', { name: 'Use a different repository' })
+    await act(async () => {})
+    expect(screen.queryByText(askToPush)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Use a different repository' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByText(ready)).toBeNull()
+  })
+
+  it('says a verified base is ready beside the clone choice, which the packaged gateway leaves out', async () => {
+    seed({ onboardingRepo: null })
+    const view = render(<WorkspaceRepository client={fakeApi()} caps={caps} workspace={workspace} onNext={() => {}} />)
+    expect(await screen.findByText(ready)).toBeDefined()
+    expect(screen.getByText(sentence('Linking adds an aether remote to your clone. Your history and origin stay as they are. To send main to the server, choose Push now or run the Git command.'))).toBeDefined()
+    view.unmount()
+
+    const packaged = { ...localCaps, local: ['link.status'] }
+    seed({ onboardingRepo: null, capabilities: packaged })
+    render(<WorkspaceRepository client={fakeApi()} caps={capability(packaged)} workspace={workspace} onNext={() => {}} />)
+    await screen.findByRole('button', { name: 'Continue' })
+    await act(async () => {})
+    expect(screen.queryByText(ready)).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Local clone' })).toBeNull()
   })
 })

@@ -1,7 +1,7 @@
 package protocol
 
 // MethodAssistantAsk is a connector's door to the member's assistant: it
-// sends a prompt, reads the turn it started, or decides a card that turn
+// sends a prompt, reads the turn it started, or declines a card that turn
 // raised. Only a connector may call it.
 const MethodAssistantAsk = "assistant.ask"
 
@@ -17,11 +17,9 @@ type AssistantAskParams struct {
 	Card           string `json:"card,omitempty"`
 }
 
-// Decisions on a card from a connector.
-const (
-	AssistantAskApprove = "approve"
-	AssistantAskDecline = "decline"
-)
+// AssistantAskDecline is the one decision a connector makes on a card: only
+// the member approves, from a signed-in device.
+const AssistantAskDecline = "decline"
 
 // States of a connector turn.
 const (

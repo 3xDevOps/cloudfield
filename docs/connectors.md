@@ -39,8 +39,9 @@ In the app, open **Settings → Connections → ChatGPT and Claude**, or pick
 **Connect ChatGPT or Claude** in the command palette (Ctrl+K or ⌘K). The link
 `?page=settings&id=connectors` opens the same section, and the last onboarding
 step links to it. Pick **ChatGPT** or **Claude** for that app's steps. The
-section shows the URL at once. What the third step asks depends on your
-sign-ins:
+section shows the URL when the server has an edge. On a developer nightly,
+if you see the Edge guide instead, ask an admin to enable the edge. What the
+third step asks depends on your sign-ins:
 
 - With a GitHub account linked to you: no code. The page that opens signs you
   in at the edge. **Watch for the connection** waits up to 10 minutes for it.
@@ -410,7 +411,7 @@ The connector has these tools and no others:
 | `aether_pause_session`, `aether_resume_session`, `aether_mark_reviewed` | Freeze an awake live session, which keeps its memory, or resume it, which also reopens an ended session in a new sandbox on its branch, an ended Background session as a Standard one; accept a reported success, which closes the session, put it off, or say the work is not finished | `write` |
 | `aether_session_lifecycle` | Protect or unprotect a session, archive or restore it; its `relaunch` action stays accepted and does what `aether_resume_session` does for an ended session | `write` |
 | `aether_memory_add`, `aether_memory_pin` | Add a team memory note; pin or unpin one | `write` |
-| `aether_ask_assistant`, `aether_decide_assistant_card` | Send a prompt to your [assistant](assistant.md) and read its reply; approve or decline a card its turn raised ([Ask your assistant](#ask-your-assistant)) | `write` |
+| `aether_ask_assistant`, `aether_decide_assistant_card` | Send a prompt to your [assistant](assistant.md) and read its reply; decline a card its turn raised ([Ask your assistant](#ask-your-assistant)) | `write` |
 | `aether_watch`, `aether_unwatch` | Watch a session (`run_id`) or pull request (`pr`: `owner/name#7` or its GitHub URL) for `conditions`, optionally relaying each notice into up to 4 sessions (`relay_to`), or with `watch_id` change its conditions, `relay_to` or `expires_at`, or pause or resume it; delete a watch and its notices | `write` |
 | `aether_decide_approval` | Allow or deny a permission request, once, or with `always` allow it and the session's later ones | `control` |
 | `aether_stop_session` | End a session: its work is committed to its branch and its sandbox removed, and resuming it builds a new one on its branch. Without `outcome` it is killed, a live session normally ending abandoned, and without `acknowledge` that is refused with what a kill loses. With `outcome` it is closed as merged or abandoned | `control` |
@@ -1097,23 +1098,27 @@ with, whole, and a template launch's rendered task. A value holding a line
 break or a character not printed as itself, such as a bidi override, is
 shown quoted with escapes.
 
-`aether_decide_assistant_card` decides one: `card_id`, `decision` (`approve`
-or `decline`) and `card`, byte for byte. Anything else fails with `card text
-does not match card <id>; show the person the card and pass its text
-exactly` and decides nothing. It is a separate tool so the host asks before
-each decision; an **Always allow** on it lets the external model approve
-cards without asking you, so allow it once at a time. Approving needs the
-scope of the method's own tool: `write` for launches, messages, answers,
-pauses, session lifecycle, memory notes and watches, `control` for stops,
-closes, merges, pull requests, mode switches and handoffs. A method no
-connector tool calls, such as saving the environment or your launch
-defaults, is decided only in Cloudfield. Declining needs no scope. Only a card a turn of this
-connector raised can be decided. A card reads `Waiting for your approval in
-Cloudfield` and is decided only there when its text is over 2,000 characters,
-its summary holds a line break or a character not printed as itself, it forgets a
-preference or shows a saved one, or approving it needs a scope the
-connector lacks now or lacked when the turn ran. The connector offers only
-**Approve** and **Decline**; rules and auto-approval change only in Cloudfield.
+You approve a card only in the Cloudfield app, on a device signed in to
+Cloudfield: open the Assistant there and select **Approve**. No connector
+approves one.
+
+`aether_decide_assistant_card` declines one: `card_id`, `decision`
+(`decline`, the only value) and `card`, byte for byte. A `card` that differs
+fails with `card text does not match card <id>; show the person the card and
+pass its text exactly` and decides nothing. Declining needs the tool's own `write`
+scope and nothing more for a card the connector was shown. Only a card a turn
+of this connector raised can be declined. A card reads `Waiting for your
+approval in Cloudfield` and is decided only there, approval and decline
+alike, when its text is over
+2,000 characters, its summary holds a line break or a character not printed
+as itself, it forgets a preference or shows a saved one, or its method needs
+a scope the connector lacks now or lacked when the turn ran: `write` for
+launches, messages, answers, pauses, session lifecycle, memory notes and
+watches, `control` for stops, closes, merges, pull requests, mode switches
+and handoffs. A card of a method no connector tool calls, such as
+saving the environment or your launch defaults, is always decided in
+Cloudfield. Rules and auto-approval
+change only in Cloudfield.
 
 Your [approval rules and auto-approval](assistant.md#auto-approval) apply to
 connector turns as to dashboard turns, within the connector's scopes: a
