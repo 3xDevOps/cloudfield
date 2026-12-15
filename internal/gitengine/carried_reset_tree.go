@@ -133,9 +133,11 @@ func shellQuote(s string) string {
 type resetRun struct {
 	root, git *os.Root
 	owner     *syscall.Stat_t
-	removed   []string
-	moved     []moved
-	notes     []string
+	// token is the one a plan must carry to count.
+	token   string
+	removed []string
+	moved   []moved
+	notes   []string
 	// aside is the folder under .git this run sets aside to, once made,
 	// and count how many entries it holds.
 	aside string
@@ -175,14 +177,17 @@ func noteName(s string) string {
 }
 
 type resetPlan struct {
+	Token   string   `json:"token"`
 	Removed []string `json:"removed"`
 	Moved   []moved  `json:"moved"`
 }
 
-// readPlan adds the names of a plan an earlier attempt left, at most
-// maxPlanNames of each kind: removed names as noteName gives them, and
-// each moved entry whose kind is known and whose folder is one a reset
-// makes and is there; a plan it cannot read adds planUnread. A plan never
+// readPlan adds the names of a plan an earlier attempt of this reset left,
+// one that carries its token, at most maxPlanNames of each kind: removed
+// names as noteName gives them, and each moved entry whose kind is known,
+// whose path is one a reset moves from and whose folder is one a reset
+// makes and is there; a plan it cannot read or that carries another token
+// adds planUnread. A plan never
 // decides what is removed, and its entries become notes only through the
 // fixed templates of moved.sentence.
 func (r *resetRun) readPlan() {
@@ -202,6 +207,9 @@ func (r *resetRun) readPlan() {
 			err = json.Unmarshal(data, &plan)
 		}
 	}
+	if err == nil && (r.token == "" || plan.Token != r.token) {
+		err = errors.New("not this reset's")
+	}
 	if err != nil {
 		r.note(planUnread)
 		return
@@ -211,6 +219,7 @@ func (r *resetRun) readPlan() {
 		switch {
 		case m.Kind != movedRepo && m.Kind != movedSubmodule && m.Kind != movedModules,
 			m.Kind == movedModules && m.Path != ".git/modules",
+			m.Kind != movedModules && (!canonicalPath(m.Path) || m.Path == ".git" || strings.HasPrefix(m.Path, ".git/")),
 			!setAsideTo.MatchString(m.To),
 			slices.ContainsFunc(r.moved, func(o moved) bool { return o.To == m.To }):
 			continue
@@ -236,7 +245,7 @@ func (r *resetRun) reset() guest.Reset {
 
 // writePlan records what the run removed and notes so far.
 func (r *resetRun) writePlan() error {
-	data, err := json.Marshal(resetPlan{Removed: r.removed, Moved: r.moved})
+	data, err := json.Marshal(resetPlan{Token: r.token, Removed: r.removed, Moved: r.moved})
 	if err != nil {
 		return err
 	}

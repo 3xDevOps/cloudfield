@@ -2,6 +2,8 @@ package gitengine
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -27,9 +29,12 @@ const maxResetConfig = 4 << 20
 type ResetGit func(inCheckout bool, input []byte, args ...string) (string, error)
 
 // FreshSettings are the .git/config and .git/info/exclude a new checkout
-// of a session gets.
+// of a session gets, and the token of the reset that puts them in place:
+// a plan an earlier attempt left counts only when it carries that token,
+// which the server keeps outside the checkout.
 type FreshSettings struct {
 	Config, Exclude []byte
+	Token           string
 }
 
 // LFSConfigChanged is the note ResetCarriedGit adds for a work-tree
@@ -101,6 +106,9 @@ func (e *Engine) resetKept(ctx context.Context, key domain.RunID, checkout, orig
 	if err != nil {
 		return err
 	}
+	if fresh.Token, err = e.resetToken(key, &meta, after); err != nil {
+		return err
+	}
 	reset, err := ResetCarriedGit(checkout, meta.Base, fresh, func(inCheckout bool, input []byte, args ...string) (string, error) {
 		dir := ""
 		if inCheckout {
@@ -113,6 +121,24 @@ func (e *Engine) resetKept(ctx context.Context, key domain.RunID, checkout, orig
 	}
 	meta.ResetAfter, meta.ResetRemoved, meta.ResetNotes = after, reset.Removed, reset.Notes
 	return e.writeRunMeta(key, meta)
+}
+
+// resetToken is the token of key's reset after the confined sandbox
+// after, made and kept in its metadata on the first attempt, so a retry
+// has the same one.
+func (e *Engine) resetToken(key domain.RunID, meta *runMeta, after string) (string, error) {
+	if meta.ResetTokenFor == after && meta.ResetToken != "" {
+		return meta.ResetToken, nil
+	}
+	var random [16]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		return "", fmt.Errorf("gitengine: make the reset token of session %s: %w", key, err)
+	}
+	meta.ResetToken, meta.ResetTokenFor = hex.EncodeToString(random[:]), after
+	if err := e.writeRunMeta(key, *meta); err != nil {
+		return "", err
+	}
+	return meta.ResetToken, nil
 }
 
 // CheckoutReset records that the boot of key's VM checkout put its reset
@@ -178,7 +204,7 @@ func ResetCarriedGit(dir, base string, fresh FreshSettings, git ResetGit) (guest
 	if err != nil {
 		return guest.Reset{}, err
 	}
-	r := &resetRun{root: root, git: gitRoot}
+	r := &resetRun{root: root, git: gitRoot, token: fresh.Token}
 	r.owner, _ = info.Sys().(*syscall.Stat_t)
 	r.readPlan()
 

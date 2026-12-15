@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"errors"
 	"io/fs"
 	"net"
 	"os"
@@ -427,8 +428,8 @@ func TestCarriedInstallAcrossFilesystems(t *testing.T) {
 	if !strings.HasPrefix(detail, "Detail: ") || !strings.Contains(detail, unix.EXDEV.Error()) {
 		t.Errorf("detail = %q, want the link error", detail)
 	}
-	entries, err := os.ReadDir(filepath.Join(e.sched.scratchRoot(), string(run.ID)))
-	if err != nil {
+	entries, err := os.ReadDir(e.sched.carriedDir(run.ID))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		t.Fatal(err)
 	}
 	for _, entry := range entries {

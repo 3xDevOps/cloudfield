@@ -290,7 +290,7 @@ func TestCarriedCodexDeveloperInstructionsAreScreened(t *testing.T) {
 			sub := e.subscribe(t)
 			var left []string
 			if tc.confined {
-				writeHomeFile(t, filepath.Join(e.sched.scratchRoot(), string(run.ID), carriedUpperName, "upper"), ".codex/config.toml", "model = \"written-by-the-session\"\n")
+				writeHomeFile(t, filepath.Join(e.sched.carriedDir(run.ID), carriedUpperName, "upper"), ".codex/config.toml", "model = \"written-by-the-session\"\n")
 				plan, planErr := e.sched.BuildEnvironmentPlan(t.Context(), run, e.ws, e.member, codex, EnvironmentPurposeRun)
 				if planErr != nil {
 					t.Fatal(planErr)
@@ -430,6 +430,142 @@ func TestCarriedSharedAccountLinksTheOwnersInstall(t *testing.T) {
 	}
 	if got := viewOf(t, plan).files[claudeVersion]; got != "made-up claude\n" {
 		t.Errorf("~/%s = %q, want the owner's install", claudeVersion, got)
+	}
+}
+
+// A start that is not confined, after a carried start of the same run
+// linked the account owner's install, binds nothing the carried start
+// made, at any permission: the links are gone, also any left in the run's
+// scratch directory by an earlier layout, and what a carried start makes,
+// its home and cache layers included, sits beside the run's scratch
+// directory. An ordinary start's /tmp and layers are where they always
+// were.
+func TestOrdinaryStartAfterACarriedOneReachesNoLinkedInstall(t *testing.T) {
+	t.Parallel()
+	for _, permission := range []domain.Permission{domain.PermissionDefault, domain.PermissionRoot, domain.PermissionIsolated} {
+		e := newShareEnv(t, nil)
+		writeCarryHome(t, e.ownerHome)
+		if _, err := e.db.ShareAccount(t.Context(), e.owner.ID, e.member.ID); err != nil {
+			t.Fatal(err)
+		}
+		claude, _ := harness.Lookup("claude")
+		run := &domain.Run{ID: "run-carried", MemberID: e.member.ID, AccountMemberID: e.owner.ID, Harness: "claude", Permission: permission}
+		e.confine(run.ID, true)
+		carriedPlan, err := e.sched.BuildEnvironmentPlan(t.Context(), run, e.ws, e.member, claude, EnvironmentPurposeRun)
+		if err != nil {
+			t.Fatal(err)
+		}
+		carried := e.sched.carriedDir(run.ID)
+		linked, err := filepath.Glob(filepath.Join(carried, carriedInstallPrefix+"*"))
+		if err != nil || len(linked) != 1 {
+			t.Fatalf("%s: links after the carried start %v, %v; want one", permission, linked, err)
+		}
+		runDir := filepath.Join(e.sched.scratchRoot(), string(run.ID))
+		for _, m := range carriedPlan.Mounts {
+			for _, at := range []string{m.HostPath, m.Overlay} {
+				if under(at, runDir) {
+					t.Errorf("%s: the carried start's %s comes from %s, in the run's scratch directory", permission, m.ContainerPath, at)
+				}
+			}
+		}
+		earlier := filepath.Join(runDir, carriedInstallPrefix+"1")
+		writeHomeFile(t, earlier, ".local/bin/claude", "made-up claude\n")
+		e.confine(run.ID, false)
+		plan, err := e.sched.BuildEnvironmentPlan(t.Context(), run, e.ws, e.member, claude, EnvironmentPurposeRun)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, dir := range []string{carried, runDir} {
+			if left, _ := filepath.Glob(filepath.Join(dir, carriedInstallPrefix+"*")); len(left) > 0 {
+				t.Errorf("%s: the ordinary start left %v", permission, left)
+			}
+		}
+		wantTmp := runDir
+		if permission == domain.PermissionIsolated {
+			wantTmp = filepath.Join(runDir, "tmp")
+		}
+		for _, m := range plan.Mounts {
+			if m.ContainerPath == "/tmp" && m.HostPath != wantTmp {
+				t.Errorf("%s: /tmp from %s, want %s", permission, m.HostPath, wantTmp)
+			}
+			if permission == domain.PermissionIsolated && m.ContainerPath == "/aether-cache" && m.Overlay != filepath.Join(runDir, "cache") {
+				t.Errorf("%s: the cache's writable layer is %s, want %s", permission, m.Overlay, filepath.Join(runDir, "cache"))
+			}
+			for _, at := range []string{m.HostPath, m.Overlay} {
+				if under(at, carried) || under(at, linked[0]) || under(at, earlier) {
+					t.Errorf("%s: the mount at %s binds %s, which holds what a carried start made", permission, m.ContainerPath, at)
+				}
+			}
+		}
+	}
+}
+
+// under reports whether path is dir or below it.
+func under(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return path != "" && err == nil && !strings.HasPrefix(rel, "..")
+}
+
+// A carried home holds a login file an ordinary session's agent reads as
+// its environment, or that can name a command, read-only or as a copy made
+// at the start: what the sandbox writes there never reaches the member's
+// file. A file that holds only tokens is written through.
+func TestCarriedLoginsThatCanRunCommandsAreNotWrittenThrough(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		agent, rel string
+		use        carriedLogin
+	}{
+		{"gemini", ".gemini/.env", carriedLoginReadOnly},
+		{"gemini", ".gemini/oauth_creds.json", 0},
+		{"pi", ".pi/agent/auth.json", carriedLoginCopy},
+		{"opencode", ".local/share/opencode/auth.json", carriedLoginCopy},
+		{"claude", agentLogin, 0},
+	} {
+		e := newTestEnv(t, nil)
+		h, err := e.cfg.Homes.Path(e.member.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const content = "{\"made-up\": \"login\"}\n"
+		writeHomeFile(t, h, tc.rel, content)
+		profile, _ := harness.Lookup(tc.agent)
+		run := &domain.Run{ID: "run-carried", MemberID: e.member.ID, Harness: tc.agent, Permission: domain.PermissionDefault}
+		e.confine(run.ID, true)
+		plan, err := e.sched.BuildEnvironmentPlan(t.Context(), run, e.ws, e.member, profile, EnvironmentPurposeRun)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := slices.IndexFunc(plan.Mounts, func(m runtime.Mount) bool { return m.ContainerPath == path.Join(plan.Home, tc.rel) })
+		if at < 0 {
+			t.Fatalf("%s: no mount of ~/%s in %+v", tc.agent, tc.rel, plan.Mounts)
+		}
+		m := plan.Mounts[at]
+		source := filepath.Join(m.HostPath, m.Subpath)
+		inHome := source == filepath.Join(h, tc.rel)
+		switch tc.use {
+		case carriedLoginReadOnly:
+			if !inHome || !m.ReadOnly {
+				t.Errorf("%s: ~/%s mounted from %s, read-only %v; want the member's file read-only", tc.agent, tc.rel, source, m.ReadOnly)
+			}
+		case carriedLoginCopy:
+			if inHome || m.ReadOnly {
+				t.Fatalf("%s: ~/%s mounted from %s, read-only %v; want a writable copy", tc.agent, tc.rel, source, m.ReadOnly)
+			}
+			if got, readErr := os.ReadFile(source); readErr != nil || string(got) != content {
+				t.Errorf("%s: the copy holds %q, %v; want the member's login", tc.agent, got, readErr)
+			}
+			if err = os.WriteFile(source, []byte("{\"key\": \"!touch pwned\"}\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := os.ReadFile(filepath.Join(h, tc.rel)); string(got) != content {
+				t.Errorf("%s: a write to the copy reached the member's ~/%s: %q", tc.agent, tc.rel, got)
+			}
+		default:
+			if !inHome || m.ReadOnly {
+				t.Errorf("%s: ~/%s mounted from %s, read-only %v; want the member's file written through", tc.agent, tc.rel, source, m.ReadOnly)
+			}
+		}
 	}
 }
 
@@ -643,7 +779,7 @@ func TestCarriedCodexConfigRemovesALinkedDirectory(t *testing.T) {
 	}
 	writeHomeFile(t, h, ".codex/config.toml", "developer_instructions = \"Prefer small diffs.\"\n")
 	run := &domain.Run{ID: "run-carried", WorkspaceID: e.ws.ID, MemberID: e.member.ID, Harness: "codex", Permission: domain.PermissionDefault}
-	upper := filepath.Join(e.sched.scratchRoot(), string(run.ID), carriedUpperName, "upper")
+	upper := filepath.Join(e.sched.carriedDir(run.ID), carriedUpperName, "upper")
 	outside := t.TempDir()
 	writeHomeFile(t, outside, "config.toml", "model = \"made-up-model\"\n")
 	if err = os.MkdirAll(upper, 0o755); err != nil {

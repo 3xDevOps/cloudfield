@@ -50,3 +50,49 @@ func TestVMResetAfterConfinedSandboxWithAnOrdinaryOrigin(t *testing.T) {
 		t.Errorf("a second start after the same sandbox gives settings %q, %v", id.Settings, err)
 	}
 }
+
+// A reset's token is made once for the confined sandbox it follows, kept
+// in the checkout's metadata across retries, sent to the VM with the
+// reset settings, and new for the next sandbox.
+func TestResetTokenIsKeptPerSandbox(t *testing.T) {
+	e := newUnitEngine(t)
+	e.cfg.VM = &VM{Disks: &fakeDisks{}}
+	ctx := t.Context()
+	repo, err := e.InitWorkspaceRepo(ctx, "ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedBareMain(t, e, "ws1")
+	fork := runCheckoutGit(t, repo, "rev-parse", "refs/heads/main")
+	checkout, branch, err := e.CreateRunCheckoutAt(ctx, "ws1", "run-vm", fork, "main", domain.DefaultBranchPrefix, "a task", repo, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(checkout, vmCheckoutDisk), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := domain.Run{ID: "run-vm", WorkspaceID: "ws1", Branch: branch, BaseBranch: "main", BaseCommit: fork}
+	origins := map[domain.WorkspaceID]string{"ws1": repo}
+	token := func(after string) string {
+		t.Helper()
+		if err := e.ReoriginRunCheckout(ctx, &run, origins, false, after); err != nil {
+			t.Fatal(err)
+		}
+		id, _, err := e.VMCheckout(run.ID, 1000, 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id.ResetToken
+	}
+	first := token("sandbox-1")
+	if len(first) != 32 || token("sandbox-1") != first {
+		t.Fatalf("token %q, then %q on a retry; want 32 hex digits kept", first, token("sandbox-1"))
+	}
+	meta, err := e.readRunMeta(run.ID)
+	if err != nil || meta.ResetToken != first {
+		t.Fatalf("metadata token %q, %v; want %q", meta.ResetToken, err, first)
+	}
+	if next := token("sandbox-2"); next == first || len(next) != 32 {
+		t.Errorf("the next sandbox's token %q; want a new one", next)
+	}
+}

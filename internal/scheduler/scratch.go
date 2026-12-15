@@ -53,9 +53,13 @@ func (s *Scheduler) ensureScratch(name string) (string, error) {
 }
 
 // ensureOverlay makes the upper and work directories of an isolated run's
-// overlay over layer, beside its /tmp in the run's scratch directory.
-func (s *Scheduler) ensureOverlay(run domain.RunID, layer string) (string, error) {
+// overlay over layer, beside its /tmp in the run's scratch directory, or
+// in its carried directory for a carried start.
+func (s *Scheduler) ensureOverlay(run domain.RunID, layer string, carried bool) (string, error) {
 	dir := filepath.Join(s.scratchRoot(), string(run), layer)
+	if carried {
+		dir = filepath.Join(s.carriedDir(run), layer)
+	}
 	for _, sub := range []string{"upper", "work"} {
 		if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
 			return "", fmt.Errorf("scheduler: create %s overlay: %w", layer, err)
@@ -113,7 +117,7 @@ func (s *Scheduler) sweepScratch(ctx context.Context) {
 	}
 	s.mu.Unlock()
 	orphan := func(entry os.DirEntry) bool {
-		if owned[entry.Name()] {
+		if owned[strings.TrimSuffix(entry.Name(), carriedScratchSuffix)] {
 			return false
 		}
 		info, err := entry.Info()
@@ -128,7 +132,7 @@ func (s *Scheduler) sweepScratch(ctx context.Context) {
 			s.sweepTerminalScratch(ctx, domain.MemberID(member))
 			continue
 		}
-		if _, err := os.Stat(s.sidecarPath(domain.RunID(name))); err == nil {
+		if _, err := os.Stat(s.sidecarPath(domain.RunID(strings.TrimSuffix(name, carriedScratchSuffix)))); err == nil {
 			continue
 		}
 		s.removeScratch(name)

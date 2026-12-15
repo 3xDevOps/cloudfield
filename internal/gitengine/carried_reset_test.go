@@ -46,11 +46,14 @@ func resetGitIn(dir string) ResetGit {
 }
 
 // freshOf is what a new repository gets from git init.
+// testResetToken is the reset token freshOf gives.
+const testResetToken = "made-up-reset-token"
+
 func freshOf(t *testing.T) FreshSettings {
 	t.Helper()
 	dir := t.TempDir()
 	runCheckoutGit(t, dir, "init", "--quiet")
-	var fresh FreshSettings
+	fresh := FreshSettings{Token: testResetToken}
 	var err error
 	if fresh.Config, err = os.ReadFile(filepath.Join(dir, ".git", "config")); err != nil {
 		t.Fatal(err)

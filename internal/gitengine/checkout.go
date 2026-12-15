@@ -87,6 +87,10 @@ type runMeta struct {
 	ResetExclude  string   `json:"reset_exclude,omitempty"`
 	ResetRemoved  []string `json:"reset_removed,omitempty"`
 	ResetNotes    []string `json:"reset_notes,omitempty"`
+	// ResetToken is the token of the reset after ResetTokenFor, which its
+	// plan in the checkout must carry (FreshSettings).
+	ResetToken    string `json:"reset_token,omitempty"`
+	ResetTokenFor string `json:"reset_token_for,omitempty"`
 }
 
 func (e *Engine) runMetaPath(run domain.RunID) (string, error) {

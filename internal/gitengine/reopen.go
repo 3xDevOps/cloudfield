@@ -295,6 +295,9 @@ func (e *Engine) reoriginKept(ctx context.Context, key domain.RunID, checkout, o
 				return freshErr
 			}
 			meta.ResetAfter, meta.ResetSettings, meta.ResetExclude = resetAfter, string(fresh.Config), string(fresh.Exclude)
+			if _, err = e.resetToken(key, &meta, resetAfter); err != nil {
+				return err
+			}
 		}
 		return e.writeRunMeta(key, meta)
 	}

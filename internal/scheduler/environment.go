@@ -241,7 +241,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 				layer = carriedUpperName
 			}
 			var overlayErr error
-			if homeMount.Overlay, overlayErr = s.ensureOverlay(run.ID, layer); overlayErr != nil {
+			if homeMount.Overlay, overlayErr = s.ensureOverlay(run.ID, layer, confined); overlayErr != nil {
 				return nil, overlayErr
 			}
 		}
@@ -258,6 +258,11 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 		plan.Emptied = view.Emptied
 		confineGitConfig(env, home, confined)
 		plan.Mounts = append(plan.Mounts, homeMount)
+		if !confined && purpose == EnvironmentPurposeRun && run != nil {
+			if removeErr := s.removeCarriedInstalls(run.ID); removeErr != nil {
+				return nil, removeErr
+			}
+		}
 		if confined {
 			carried, carriedErr := s.carriedHomeMounts(run, member, profile, home, env)
 			if carriedErr != nil {
@@ -357,6 +362,11 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			pins = slices.DeleteFunc(pins, func(m runtime.Mount) bool { return !slices.Contains(agentLogins, m.Subpath) })
 		}
 		plan.Mounts = append(plan.Mounts, pins...)
+		if confined {
+			if err = s.carriedLogins(run.ID, profile, home, plan.Mounts); err != nil {
+				return nil, err
+			}
+		}
 		if purpose == EnvironmentPurposeRun && run != nil && s.sessionVMs() {
 			state, stateErr := s.vmStateMounts(run.ID, member.ID, profile, home, env)
 			if stateErr != nil {
@@ -421,8 +431,10 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 				}
 			}
 			if isolated {
+				// A carried start never takes the writable layer an
+				// ordinary start of the same run wrote, nor leaves one to it.
 				var overlayErr error
-				if cacheMount.Overlay, overlayErr = s.ensureOverlay(run.ID, "cache"); overlayErr != nil {
+				if cacheMount.Overlay, overlayErr = s.ensureOverlay(run.ID, "cache", confined); overlayErr != nil {
 					return nil, overlayErr
 				}
 			}
@@ -433,7 +445,9 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 		case purpose == EnvironmentPurposeLogin:
 		case purpose == EnvironmentPurposeTerminal:
 			scratch = terminalScratchName(member.ID)
-		case isolated || confined:
+		case confined:
+			scratch = filepath.Join(string(run.ID)+carriedScratchSuffix, "tmp")
+		case isolated:
 			// Beside the home overlay's layers, never over them.
 			scratch = filepath.Join(string(run.ID), "tmp")
 		case run != nil && run.ID != "":

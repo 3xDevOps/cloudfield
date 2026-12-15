@@ -1031,7 +1031,16 @@ A carried session is one your Assistant may act on for you. A carried
 session holds no GitHub login. Its home holds only:
 
 - its agent's login files, written back to your home, so a token refresh
-  is kept;
+  is kept. The exceptions are files that a later session's agent reads as
+  its environment, or that can name a command:
+  - Gemini's `~/.gemini/.env` is read-only, so a carried session cannot
+    change it.
+  - Pi's `~/.pi/agent/auth.json` is a copy made at each start, so a token
+    refresh in a carried Pi session does not reach your home, and you may
+    need to sign in to Pi again.
+  - opencode's `~/.local/share/opencode/auth.json` is a copy made at each
+    start, so a token refresh in a carried opencode session does not reach
+    your home, and you may need to sign in to opencode again.
 - a read-only copy of its agent's install: the agent's directories under
   `~/.local`, its npm package and its ACP adapter's under
   `~/.local/lib/node_modules`, and their launchers in `~/.local/bin`,

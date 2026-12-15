@@ -128,6 +128,9 @@ message Checkout {
   bytes settings = 11;
   // exclude is the .git/info/exclude that goes with settings.
   bytes exclude = 12;
+  // reset_token is the token of that reset, which a record the reset left
+  // in the checkout must carry to count.
+  string reset_token = 13;
 }
 
 message SetupReply {

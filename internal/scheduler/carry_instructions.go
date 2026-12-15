@@ -344,9 +344,9 @@ func (s *Scheduler) carriedInstructionMounts(ctx context.Context, run domain.Run
 	if profile.InstructionsConfig != "" {
 		c.configured(root, profile.InstructionsConfig)
 	}
-	runDir := filepath.Join(s.scratchRoot(), string(run))
+	runDir := s.carriedDir(run)
 	if err = os.MkdirAll(runDir, 0o755); err != nil {
-		return nil, nil, fmt.Errorf("scheduler: create the session's scratch directory: %w", err)
+		return nil, nil, fmt.Errorf("scheduler: create the carried session's directory: %w", err)
 	}
 	entries, err := os.ReadDir(runDir)
 	if err != nil {
@@ -396,7 +396,7 @@ func (s *Scheduler) carriedInstructionMounts(ctx context.Context, run domain.Run
 // on a VM, whose upper layer is new at each start. The developer
 // instructions the start kept reach Codex only in its launch's setting.
 func (s *Scheduler) removeCarriedConfig(run domain.RunID, rel string) error {
-	upper, err := os.OpenRoot(filepath.Join(s.scratchRoot(), string(run), carriedUpperName, "upper"))
+	upper, err := os.OpenRoot(filepath.Join(s.carriedDir(run), carriedUpperName, "upper"))
 	if err != nil {
 		return fmt.Errorf("scheduler: open the carried session's home layer: %w", err)
 	}
@@ -432,7 +432,7 @@ func (s *Scheduler) removeCarriedConfig(run domain.RunID, rel string) error {
 // carriedCopy is the directory of the copy run's latest carried start
 // made, or "".
 func (s *Scheduler) carriedCopy(run domain.RunID) (string, error) {
-	runDir := filepath.Join(s.scratchRoot(), string(run))
+	runDir := s.carriedDir(run)
 	entries, err := os.ReadDir(runDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", nil
