@@ -270,6 +270,54 @@ func TestDailyEnvironmentScreensVariableNamesWithValues(t *testing.T) {
 	}
 }
 
+// TestDailyEnvironmentPinsSecretNamedVariableByNameAlone: a removal card
+// shows a variable named like a secret as "set, not shown" and pins only
+// that it is set. Its card, reply and changed-message are the same for any
+// value; a changed value is removed as approved, and a removed variable
+// runs nothing.
+func TestDailyEnvironmentPinsSecretNamedVariableByNameAlone(t *testing.T) {
+	t.Parallel()
+	e := workspaceCardEnv(t)
+	ws := string(e.ws.ID)
+	params := protocol.WorkspaceEnvironmentSetParams{WorkspaceID: ws, Unset: []string{"DB_PASSWORD", "MODE"}}
+	cardWith := func(value string) protocol.DailyCard {
+		t.Helper()
+		setEnvironment(t, e, protocol.WorkspaceEnvironmentSetParams{Set: []protocol.WorkspaceVariable{{Name: "DB_PASSWORD", Value: value}, {Name: "MODE", Value: "dev"}}})
+		return mustAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceEnvironmentSet, params)
+	}
+	type outcome struct{ card, reply, changed string }
+	of := func(value string) outcome {
+		t.Helper()
+		card := cardWith(value)
+		if card.Body == nil || strings.Join(card.Body.Rows[1], "|") != "remove|DB_PASSWORD|set, not shown|not set" {
+			t.Fatalf("card body = %+v", card.Body)
+		}
+		shown, _ := json.Marshal(card)
+		setEnvironment(t, e, protocol.WorkspaceEnvironmentSetParams{Unset: []string{"DB_PASSWORD"}})
+		perr := runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceEnvironmentSet, params, card)
+		if perr == nil || perr.Code != protocol.CodeConflict {
+			t.Fatalf("removal after DB_PASSWORD was removed = %+v, want refused", perr)
+		}
+		card = cardWith(value)
+		setEnvironment(t, e, protocol.WorkspaceEnvironmentSetParams{Set: []protocol.WorkspaceVariable{{Name: "DB_PASSWORD", Value: value + "-changed"}}})
+		reply, rerr := runAdminCardReply(t, e, e.member.ID, protocol.MethodWorkspaceEnvironmentSet, params, card)
+		if rerr != nil {
+			t.Fatalf("removal after the value changed = %+v, want removed", rerr)
+		}
+		if w, _ := e.db.GetWorkspace(t.Context(), e.ws.ID); len(w.Environment.Variables) != 0 {
+			t.Fatalf("variables = %v, want both removed", w.Environment.Variables)
+		}
+		o := outcome{string(shown), string(reply), perr.Message}
+		if strings.Contains(o.card+o.reply+o.changed, value) {
+			t.Errorf("the value shows: %+v", o)
+		}
+		return o
+	}
+	if a, b := of("swordfish"), of("hunter2"); a != b {
+		t.Fatalf("outcome for one value = %+v\nfor another = %+v; want the same", a, b)
+	}
+}
+
 func TestSecretValueRefusedFromAssistant(t *testing.T) {
 	t.Parallel()
 	e := workspaceCardEnv(t)

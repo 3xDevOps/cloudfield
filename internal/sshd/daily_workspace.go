@@ -392,7 +392,11 @@ func (s *Server) environmentCard(ctx context.Context, a *adminCard, p protocol.W
 	slices.Sort(pinned)
 	var values strings.Builder
 	for _, name := range slices.Compact(pinned) {
-		fmt.Fprintf(&values, "%s=%q\n", name, valueOf(name))
+		if secretscreen.SecretName(name) {
+			fmt.Fprintf(&values, "%s set\n", name)
+		} else {
+			fmt.Fprintf(&values, "%s=%q\n", name, valueOf(name))
+		}
 	}
 	card.Facts = []protocol.DailyFact{
 		{Name: "variables", Label: "The variables it changes (SHA-256)", Value: cardDigest(sha256Hex([]byte(values.String())))},

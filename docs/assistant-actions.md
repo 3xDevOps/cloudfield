@@ -142,7 +142,11 @@ The Assistant does not change these; it refuses each before any card:
   it yourself." A variable whose name holds a word such as `password`,
   `token`, `key`, `secret` or `session` counts as a secret on every card:
   the Assistant does not set it or add a workspace with it, and a card that
-  removes it shows "set, not shown" in place of its value.
+  removes it shows "set, not shown" in place of its value. The card carries
+  nothing derived from its value: "The variables it changes (SHA-256)"
+  pins only that it is set. You approve removing it without its value, so
+  the card removes it whatever its value is now; once it is no longer set,
+  or holds a secret, the card runs nothing.
 - A variable that chooses or makes the sign-in a session uses and bills,
   set, changed or removed, also in a workspace it adds or imports: the
   Bedrock, Vertex and other `CLAUDE_CODE_USE_` switches, each agent's API
