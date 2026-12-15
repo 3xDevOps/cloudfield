@@ -446,6 +446,18 @@ session content; start a new conversation in Cloudfield to ask from <connector>`
 and a connector prompt already queued fails with that error when its turn
 comes.
 
+**Server state** (`aether_server_state`) reads, each as it answers you in the
+dashboard or CLI: the version and update state (`server.update_status`), disk
+(`server.disk`), capacity (`server.capacity`), load (`system.stats`), what
+held a session's VM back for CPU (`run.held`), hosts (`host.list`), the edge
+(`server.edge`), Sysbox (`server.sysbox.status`, server admins only), a
+workspace's cost and budget (`cost.report`, `budget.get`) and audit history
+(`audit.list`, at most 50 rows). Load is the latest sample and the last
+hour's least, mean and greatest load, CPU, available memory and pressure, with
+the ten busiest containers you can see; it never returns the samples. The
+assistant never forces a release check: its socket answers
+`server.update_status: invalid params: json: unknown field "refresh"`.
+
 ## Approve an action
 
 An action that asks waits for you. The panel shows a card, **Approve this
