@@ -101,7 +101,7 @@ func (e *Engine) recordedFileDiff(ctx context.Context, run domain.RunID, path st
 		return Patch{}, err
 	}
 	text, truncated, err := e.gitBareBoundedEnv(ctx, store, append(e.gitEnv(), "GIT_ATTR_SOURCE="+emptyTree), MaxPatchBytes,
-		"diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", base, tree, "--", path)
+		"diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", base, tree, "--", ":(literal)"+path)
 	if err != nil {
 		return Patch{}, err
 	}

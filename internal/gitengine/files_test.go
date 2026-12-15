@@ -360,6 +360,42 @@ func TestListTreeAndFileDiff(t *testing.T) {
 	}
 }
 
+// A path that reads as a Git pattern is diffed as the file of that name.
+func TestFileDiffTakesThePathLiterally(t *testing.T) {
+	e := newUnitEngine(t)
+	ctx := context.Background()
+	repo, err := e.InitWorkspaceRepo(ctx, domain.WorkspaceID("ws1"))
+	if err != nil {
+		t.Fatalf("InitWorkspaceRepo: %v", err)
+	}
+	source := t.TempDir()
+	gitFileTest(t, source, "init", "-q", "-b", "main")
+	gitFileTest(t, source, "config", "user.name", "Files Test")
+	gitFileTest(t, source, "config", "user.email", "files@example.test")
+	if err := os.WriteFile(filepath.Join(source, "README.md"), []byte("seed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitFileTest(t, source, "add", "-A")
+	gitFileTest(t, source, "commit", "-q", "-m", "seed")
+	gitFileTest(t, source, "push", "-q", repo, "main")
+	checkout, _, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "diff files", "")
+	if err != nil {
+		t.Fatalf("CreateRunCheckout: %v", err)
+	}
+	for name, body := range map[string]string{"big file1.bin": "plain one\n", "big file[1].bin": "bracket two\n"} {
+		if err := os.WriteFile(filepath.Join(checkout, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	patch, err := e.FileDiff(ctx, "run1", "big file[1].bin")
+	if err != nil {
+		t.Fatalf("FileDiff: %v", err)
+	}
+	if !strings.Contains(patch.Text, "+bracket two") || strings.Contains(patch.Text, "plain one") {
+		t.Fatalf("FileDiff of big file[1].bin = %q, want that file's diff alone", patch.Text)
+	}
+}
+
 func TestFilesWriteCheckoutIsAtomicAndRevisionChecked(t *testing.T) {
 	e := newUnitEngine(t)
 	ctx := context.Background()
