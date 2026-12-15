@@ -59,6 +59,9 @@ type Services struct {
 	// ForgeWrite opens and merges a confined session's pull request with its
 	// home member's login.
 	ForgeWrite ForgeWriter
+	// CarryCI keeps a workspace admin's statement of whether GitHub Actions
+	// in a repository may write.
+	CarryCI CarryCIStatement
 	// Assistant hosts each member's built-in assistant.
 	Assistant AssistantService
 	// Push notifies a run's owner on their subscribed devices.

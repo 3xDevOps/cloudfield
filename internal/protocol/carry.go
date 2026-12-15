@@ -45,3 +45,19 @@ type CarryPRResult struct {
 	Checks     []RunPRCheck `json:"checks,omitempty"`
 	Requested  string       `json:"requested,omitempty"`
 }
+
+// MethodCarryCIState is a workspace admin's statement of whether GitHub
+// Actions in the workspace's repository may write; an empty Default clears
+// it.
+const MethodCarryCIState = "carry.ci.state"
+
+type CarryCIStateParams struct {
+	WorkspaceID string `json:"workspace_id"`
+	Repository  string `json:"repository"`
+	Default     string `json:"default"`
+}
+
+type CarryCIStateResult struct {
+	Repository string `json:"repository"`
+	Default    string `json:"default"`
+}
