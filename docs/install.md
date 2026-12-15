@@ -1249,6 +1249,11 @@ from the moment it commits until the new server is up
 starting then is cut. `sudo cfd-server update` restarts the service
 without that: a launch in flight ends `failed`.
 
+A release's notes, which the assistant reads with `server.update_status`
+`notes`, come from GitHub's API without a sign-in, once per release and again
+at most hourly after a failed fetch; a dev build or `CLOUDFIELD_NO_UPDATE_CHECK`
+fetches none.
+
 When a rollback puts the database copy back, the error it records says so:
 `database restored to the copy taken at <time>; everything the server
 stored in the <duration> since is lost, including what sessions reported`.

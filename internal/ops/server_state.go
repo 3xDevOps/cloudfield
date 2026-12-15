@@ -21,9 +21,8 @@ const (
 )
 
 // serverStateMethods is the method each action of aether_server_state
-// reads, except load, which reads system.stats and summarizes it.
+// reads, but for load, which summarizes system.stats, and version.
 var serverStateMethods = map[string]string{
-	"version":  protocol.MethodServerUpdateStatus,
 	"disk":     protocol.MethodServerDisk,
 	"capacity": protocol.MethodServerCapacity,
 	"held":     protocol.MethodRunHeld,
@@ -54,6 +53,9 @@ func serverState(ctx context.Context, c calls, in serverStateInput) (string, any
 		}
 		return "", summarizeLoad(stats), nil
 	}
+	if in.Action == "version" {
+		return versionState(ctx, c)
+	}
 	var params any
 	switch in.Action {
 	case "held":
@@ -70,6 +72,21 @@ func serverState(ctx context.Context, c calls, in serverStateInput) (string, any
 		return "", nil, err
 	}
 	return "", map[string]any{in.Action: out}, nil
+}
+
+// versionState is server.update_status with the newest release's notes,
+// whose text, unsigned, goes under untrusted.
+func versionState(ctx context.Context, c calls) (string, any, error) {
+	var status map[string]any
+	if err := c.read(ctx, protocol.MethodServerUpdateStatus, protocol.ServerUpdateStatusParams{Notes: true}, &status); err != nil {
+		return "", nil, err
+	}
+	out := map[string]any{"version": status}
+	if notes, ok := status["notes"].(map[string]any); ok && notes["text"] != nil {
+		out["untrusted"] = map[string]any{"release_notes": notes["text"]}
+		delete(notes, "text")
+	}
+	return "", out, nil
 }
 
 // span is the least, mean and greatest of a measure over the samples.

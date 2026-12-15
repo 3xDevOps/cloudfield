@@ -54,3 +54,21 @@ func TestLoadIsSummarizedNotRaw(t *testing.T) {
 		t.Fatalf("load = %s (%d bytes); want no raw samples, ten containers and their titles only under untrusted", all, len(all))
 	}
 }
+
+// TestNotesAreClippedAndUntrusted: the version action asks for the
+// release notes, which are not signed, and returns their text, as the
+// server cut it, only under untrusted, with cut saying it was cut.
+func TestNotesAreClippedAndUntrusted(t *testing.T) {
+	f := newFake(t)
+	f.answers[protocol.MethodServerUpdateStatus] = returns(protocol.ServerUpdateStatusResult{ServerVersion: "v1.0.0", LatestVersion: "v1.1.0",
+		Notes: &protocol.ReleaseNotes{Tag: "v1.1.0", Text: injection, Cut: true}})
+	_, out := run(t, accessSession(t, f.call), "aether_server_state", map[string]any{"action": "version"})
+	if calls := called(f, protocol.MethodServerUpdateStatus); len(calls) != 1 || calls[0].params != `{"notes":true}` {
+		t.Fatalf("server.update_status calls = %+v, want one asking for the notes", calls)
+	}
+	plain := trusted(t, out)
+	if strings.Contains(plain, injection) || !strings.Contains(plain, `"cut":true`) || !strings.Contains(plain, `"latest_version":"v1.1.0"`) ||
+		jsonOf(t, out["untrusted"]) != `{"release_notes":"`+injection+`"}` {
+		t.Fatalf("version = %s, want the notes' text only under untrusted", jsonOf(t, out))
+	}
+}
