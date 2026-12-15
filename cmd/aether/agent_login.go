@@ -180,8 +180,11 @@ func signInOnTerminal(out io.Writer, agent protocol.AgentInfo, as string, consol
 	return runInOwnTab(out, newAgentTab("login", agent.Name), "sign-in", command, "exec env "+command, ", and the tab closes when it ends", again)
 }
 
-// tabLimitRefusal is the server's scheduler.ErrTerminalTabLimit.
+// tabLimitRefusal is the server's scheduler.ErrTerminalTabLimit, whose code
+// it shares with other refusals, so only its text tells it apart.
 const tabLimitRefusal = "terminal: at most 6 tabs"
+
+const tabLimitReached = "at most 6 terminal tabs are open; close one and try again"
 
 // runInOwnTab types typed into a new terminal tab named tab and attaches
 // this terminal to it until the tab closes. Typed into a tab already open,
@@ -202,9 +205,9 @@ func runInOwnTab(out io.Writer, tab, step, command, typed, ends, again string) e
 	cols, rows := termSize()
 	stream, ack, err := conn.TerminalStream(protocol.TerminalRequest{Tab: tab, Cols: cols, Rows: rows})
 	if err != nil && ack.Error == tabLimitRefusal {
-		return fmt.Errorf(named("%w\nthe %s runs in a terminal tab of its own, never in one already open. "+
+		return &reworded{err: err, text: fmt.Sprintf(named("%s\nthe %s runs in a terminal tab of its own, never in one already open. "+
 			"Close a tab other than main that you no longer need: cloudfield terminal status lists them; in cloudfield terminal --tab <name>, quit the program it runs, and if you are still in that tab, type exit at its shell prompt. Exiting main stops every tab. "+
-			"Then run %s again"), err, step, again)
+			"Then run %s again"), tabLimitReached, step, again)}
 	}
 	if err != nil {
 		return err
