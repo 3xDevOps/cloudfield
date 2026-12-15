@@ -61,25 +61,25 @@ switched off, with its own whole-release pass and security pass.
 | Part | Adds | W1 | W2 | Requirements added (W1 / W2) | Plan | Risk | Needs |
 |---|---|---|---|---|---|---|---|
 | W-01 | The rules of the Assistant's sandbox | 2,422 | | +122 / | 1,200 | high | spikes a, b (in) |
-| W-02 | A one-off agent session for a wake turn | 1,220 | | +120 / | 600 | high | W-01 |
+| W-02 | A one-off agent session for a wake turn | 1,220 | | +170 / | 600 | high | W-01 |
 | W-03 | A typed actor on answers, replies, notes, messages | | 1,780 | / +250 | 1,300 | high | CLO-177 merged |
 | W-04 | Budget ledger and counts | 995 | | +115 / | 900 | high | |
 | W-05 | History across New conversation; Delete history | 1,685 | 460 | +95 / | 850 | high | |
 | W-06 | Items in the conversation; reply marks; result cards | | 2,195 | / +95 | 1,300 | high (was normal: stored data and an access check) | W-05 |
-| W-07 | The hold while off; the home with the Assistant off | 780 | 600 | +130 / | 900 | high | Floor; S3; onboarding, S5 for the web half |
-| W-08 | Push opens the item it is about | | 600 | | 250 | normal | W-06 |
+| W-07 | The hold while off; the home with the Assistant off | 780 | 600 | +170 / +80 | 900 | high | Floor; S3; onboarding, S5 for the web half |
+| W-08 | Push opens the item it is about | | 600 | / +110 | 250 | normal | W-06 |
 | W-09 | Events for every own session; stalls; eligibility | 525 | 60 | +45 / +60 | 350 | high | CLO-177 for the W2 piece |
-| W-10 | The consumer | 2,215 | | +265 / | 1,900 | high | W-02, W-04, W-09 |
+| W-10 | The consumer | 2,215 | | +395 / | 1,900 | high | W-02, W-04, W-09 |
 | W-11 | The standing block; the brief | 860 | 250 | +60 / | 700 | normal | S4; S5 for the brief in the panel |
 | W-12 | The wake door | 610 | | +110 / | 400 | high | S2, S3 |
 | W-13 | The shadow record and the hidden pick | 1,300 | 480 | +190 / +150 | 1,000 | high | W-12, W-17; W-03 for the reveal |
-| W-14 | The pick beside a question; Handled for you | | 1,950 | | 1,400 | high | W-13, W-03, CLO-177 |
+| W-14 | The pick beside a question; Handled for you | | 1,950 | / +120 | 1,400 | high | W-13, W-03, CLO-177 |
 | W-15 | Activity: Your Assistant | | 600 | | 400 | normal | W-03 |
 | W-16 | Evals; the proof "six quiet hours" | 760 | 330 | +60 / +30 | 400 | normal | all |
 | W-17 | Context levels | 1,845 | 120 | +245 / | 900 | high | S1, S3, Release 1 |
 | W-18 | The two options | 200 | | +40 / | 100 | high | |
 | W-19 | The Assistant's directory is sized and counted | 680 | | +30 / | 600 | high | |
-| | | **16,097** | **9,425** | +1,627 / +585 | 15,450 | | |
+| | | **16,097** | **9,425** | +1,847 / +895 | 15,450 | | |
 
 W-05's W1 figure includes dropping tool result bodies at close (D-1 of
 section 5). The requirements column is what section 6's
@@ -315,22 +315,26 @@ authority, secrets and feasibility. It added the requirements listed under
 | Part | PR | Requirements | Tests (names) | Lines added |
 |---|---|---|---|---|
 | W-01 | W1 | R-01-1, R-01-2 | `TestAssistantToolsReadNoAssistantHome`, `TestIntegrationAssistantReachesTheModelOnlyThroughEgressSock` | +122 |
-| W-02 | W1 | R-02-1, R-02-2 | `TestKVMReadyAssistantVMReachesEverySocket`, `TestOneOffCallbacksBracketTheExecAndThePrompt` | +120 |
+| W-02 | W1 | R-02-1 to R-02-3 | `TestKVMReadyAssistantVMReachesEverySocket`, `TestOneOffCallbacksBracketTheExecAndThePrompt`, `TestStopOnAOneOffSendsTheWaitingPromptAtOnce` | +170 |
 | W-03 | W2 | R-03-1 to R-03-6 | `TestReversibleCallRecordsItsTurn`, `TestWatchSourceIsSetByTheServer`, `TestActorMigrationOnAPopulatedDatabase`, `TestPermissionAnswerFromEitherMethodRecordsItsActor`, `TestApprovedParkedCardAuditsItsWakeOrigin`, `TestAnswerActorIsSetByTheServer`, `TestRuleApprovedInjectRecordsAssistantRule` | +250 |
 | W-04 | W1 | R-04-1, R-04-2 | `TestPassesWithoutACardAreCounted`, `TestBudgetPushesFollowSentWakes` | +115 |
 | W-05 | W1 | R-05-1, R-05-2 | `TestSeqFloorStoredBeforeLogRemoved`, `TestTemporaryConversationCardsDeletedAtItsEnd` | +95 |
 | W-06 | W2 | R-06-1 to R-06-3 | `TestSubjectKeyHoldsIdsOnly`, `TestWakeSubjectShapeAccepted`, `TestTwoReadsInOneTurnWriteTwoCards` | +95 |
-| W-07 | W1 | R-07-1 to R-07-4 | `TestResumeBindsToHoldGeneration`, `TestResumeComparesAndClearsInOneTransaction`, `TestResumeListHoldsInactiveRules`, `TestResumeLiftsTheHold` | +130 |
+| W-07 | W1, W2 | R-07-1 to R-07-5 (W1), R-07-6 (W2) | `TestResumeBindsToHoldGeneration`, `TestResumeComparesAndClearsInOneTransaction`, `TestResumeListHoldsInactiveRules`, `TestResumeLiftsTheHold`, `TestHeldCallsRaisePushedCardsWithTheHoldTime`, `assistant-wake-line.spec.ts` | +170 W1, +80 W2 |
+| W-08 | W2 | R-08-1 | `TestWakeCardPushNamesItsCard`, `assistant-card-from-push.spec.ts` (and `.mobile`) | +110 |
 | W-09 | W1, W2 | R-09-1 (W1), R-09-2 (W2) | `TestSettingsAloneDoNotEnrolWakes`, `TestReplacedQuestionWakesAgainAtItsNewVersion` | +45 W1, +60 W2 |
-| W-10 | W1 | R-10-1 to R-10-9 | `TestPauseOrRevokeAtEveryStepCancelsTheWake`, `TestWakePackHoldsOnlyTheMembersWokenEvents`, `TestRetriedWakeKeepsItsOneContext`, `TestWakeWithNothingLeftEndsSkipped`, `TestReadsAndPicksBreakTheParkStreak`, `TestWakeMethodsAreToolMethods`, `TestRestartStopsAStartingWakeWithNoExecIdentity`, `TestSignedOutHoldLiftsOnlyOnTheAgentsSignIn`, `TestOnlyARecordedPickHandlesItsEvent` | +265 |
+| W-10 | W1 | R-10-1 to R-10-11 | `TestPauseOrRevokeAtEveryStepCancelsTheWake`, `TestWakePackHoldsOnlyTheMembersWokenEvents`, `TestRetriedWakeKeepsItsOneContext`, `TestWakeWithNothingLeftEndsSkipped`, `TestReadsAndPicksBreakTheParkStreak`, `TestWakeMethodsAreToolMethods`, `TestRestartStopsAStartingWakeWithNoExecIdentity`, `TestSignedOutHoldLiftsOnlyOnTheAgentsSignIn`, `TestOnlyARecordedPickHandlesItsEvent`, `TestSessionNeedReachesThePersonWhateverTheWake`, `TestEveryReasonNoWakeStartsIsInTheStatus` | +395 |
 | W-11 | W1 | R-11-1 to R-11-3 | `TestStandingBlockHoldsNoSessionTitle`, `TestPassesWithoutACardAreCounted`, `TestBriefListsNameTheirRoutes` | +60 |
 | W-12 | W1 | R-12-1 to R-12-3 | `TestParkRecordsItsCardAndRefusalIsOnTheWake`, `TestWakePickNeedsNoGrant`, `TestWakePickMustNameACurrentOption` | +110 |
 | W-13 | W1, W2 | R-13-1 to R-13-5 (W1; R-13-5 also W2), R-13-6 to R-13-8 (W2) | `TestOnlyARecordedPickHandlesItsEvent`, `TestCallItemIsNeverHidden`, `TestWakeAnswerThroughTheMCPToolIsRecorded`, `TestViewWithholdsEvidenceTheViewerNoLongerReaches`, `TestAgreementNeedsTheSameVersionAndNoStandingChoice`, `TestReopenedQuestionRestoresItsPick`, `TestEveryTerminalWriteRevealsItsPick`, `TestPermissionRevealAfterRestart` | +190 W1, +150 W2 |
+| W-14 | W2 | R-14-1 | `wake-held-lines.spec.ts` (and `.mobile`) | +120 |
 | W-16 | W1, W2 | R-16-1, R-16-3 (W1); R-16-2, R-16-4 (W2) | `TestWakeEvalHiddenPick`, `TestAnswerRevealsHiddenPick`, proof steps 5 and 7, `TestWakeEvalHostileReport`, `TestWakeEvalHostilePullRequestComment`, `TestWakeOffAtStartMarksRunningWakesInterrupted` | +60 W1, +30 W2 |
 | W-17 | W1 | R-17-1 to R-17-8 | `TestConnectorPromptRefusedAfterAReadThatFollowsAConnectorPrompt`, `TestStandingBlockHoldsNoSessionTitle`, `TestWatchListResolvesByItsTargetsTree`, `TestMemoryAddResolvesSimilarNotesByAuthor`, `TestTreeAnotherMemberOnceControlledStaysTeam`, `TestCloseCheckAndViewContextResolveByTheirText`, `TestForgeAuthorMapsOnlyThroughSignIn`, `TestOptionChangeLowersOpenContexts`, `TestRetriedWakeKeepsItsOneContext` | +245 (net of −40) |
 | W-18 | W1 | R-18-1 | `TestWakeOffAtStartMarksRunningWakesInterrupted` | +40 |
 | W-19 | W1 | R-19-1 | `TestAssistantStartRemeasuresBeforeRefusing` | +30 |
-| **All** | | 60 requirements | | **+1,627 W1, +585 W2** |
+| **All** | | 67 requirements | | **+1,847 W1, +895 W2** |
+
+A second pass checked every hold, card, refusal and budget against the rule that nothing waits unseen; its requirements are R-02-3, R-07-5, R-07-6, R-08-1, R-10-10, R-10-11 and R-14-1.
 
 No further paper review is planned; each requirement is checked by its named test in the build.
 
@@ -343,6 +347,8 @@ Every new label, sentence, error and push text of release W, by part. Text in ba
 |---|---|---|
 | W-02 | Panel line under a queued prompt (alternative) | Your Assistant is finishing a turn it started on its own; your message is next. |
 | W-02 | Panel line under a queued prompt, button | Stop |
+| W-02 | `assistant.ask` result for a prompt queued behind a one-off (R-02-3) | Waiting behind a turn your Assistant started on its own; it starts by <time>. |
+| W-07 | Panel line under a prompt waiting behind a one-off, after either W-02's or W-10's line (R-07-6) | It starts by <time> at the latest. |
 | W-03 | Who answered | You answered |
 | W-03 | Who answered | You answered on Slack |
 | W-03 | Who answered | Your Assistant answered after you approved its card |
@@ -415,8 +421,8 @@ Every new label, sentence, error and push text of release W, by part. Text in ba
 | W-07 | Resume item button (rules) | Revoke |
 | W-07 | Resume item button (auto-approval) | Change in Settings |
 | W-07 | Resume item (grants) | `cfd grant revoke --workspace <name>` |
-| W-07 | Card reason | held since you turned the Assistant off: review what resumes in Settings → Assistant |
-| W-07 | Settings help when on and held | On. <n> rules, grants or auto-approval wait until you resume them. |
+| W-07 | Card reason | held since <time>, when you turned the Assistant off: review what resumes in Settings → Assistant |
+| W-07 | Settings help when on and held | On. Since <time>, <n> rules, grants or auto-approval wait until you resume them. |
 | W-08 | Callout above the item | From your notification: |
 | W-08 | Callout button (pages back to the item) | Show in conversation |
 | W-08 | Callout button | Dismiss |
@@ -453,6 +459,11 @@ Every new label, sentence, error and push text of release W, by part. Text in ba
 | W-13 | Hidden pick | Your Assistant's pick on this one is hidden until you answer, so we can see how often you agree. |
 | W-13 | After a hidden answer | Your Assistant would have picked <option>: <reason> |
 | W-13 | After a hidden answer | You and your Assistant agreed |
+| W-14 | Needs you line per `Held` entry (R-14-1) | Your Assistant has prepared no picks since <time>: <reason>. <n> needs came to you without its pick. |
+| W-14 | Needs you line, when the end is known | Next try at <time>. |
+| W-14 | Needs you line, button (signed out) | Sign in |
+| W-14 | Needs you line, button (W-07's hold) | Review in Settings |
+| W-14 | Needs you line (Pause) | `cfd grant resume` |
 | W-14 | Pick line | Your Assistant would pick <letter> (<label>): <reason> |
 | W-14 | Pick line | Your Assistant: none of these fits: <reason> |
 | W-14 | Pick line (permission) | Your Assistant would allow this once: <reason> |
@@ -946,6 +957,7 @@ type Server struct {
 
 - R-02-1: Before any Assistant container or VM of a member is created, ready or not, `createAssistantContainer` makes sure `tools.sock`, `one-off.sock` and `egress.sock` each exist as a socket in the member's tool-socket directory. A listener that closes leaves its path, and the next listener of that name binds at the same path. So every container reaches all three, whichever kind of session it was prepared for. Test: `TestKVMReadyAssistantVMReachesEverySocket` (`internal/scheduler`, KVM shard): a ready VM is prepared during a conversation, and a one-off run in it calls a method over `one-off.sock`; a ready VM prepared after that one-off then serves a conversation turn whose call arrives on `tools.sock`; both calls are answered and the egress forwarder reaches `egress.sock` in both. (W1, +80)
 - R-02-2: The one-off's callbacks: `Started` is called once, with the adapter's exec identity, after the exec is created and before it starts; `Sent` is called once, after the prompt is written. An error from `Started` stops the one-off before the exec starts; an error from `Sent` stops the one-off; in both cases `RunOneOff` returns that error. `StopOneOffExec` with an empty identity removes the member's Assistant containers. Test: `TestOneOffCallbacksBracketTheExecAndThePrompt` (`internal/assistant`): with `acpmock`, `Started` runs before the exec starts and `Sent` after the `session/prompt` reaches the adapter; when `Started` returns an error, no exec starts and `RunOneOff` returns the error; when `Sent` returns an error, the exec stops and `RunOneOff` returns the error. (W1, +40)
+- R-02-3: A person's prompt never waits behind a one-off unseen or past its deadline. `AssistantStatus.OneOff` carries the one-off's kind, its start and `ends_by` (start plus its deadline); an `assistant.ask` for a prompt queued behind a one-off returns `queued` with `Waiting behind a turn your Assistant started on its own; it starts by <ends_by>.`; `Service.Cancel` (**Stop**) ends the one-off and the waiting prompt is sent in the same `advance`, without waiting for the next tick. Test: `TestStopOnAOneOffSendsTheWaitingPromptAtOnce` (`internal/assistant`): with `acpmock`, a running wake one-off, a dashboard prompt and a connector prompt queued behind it; asserts the status's `ends_by` is start plus 10 minutes, the connector's poll returns `queued` with that sentence, `Cancel` ends the one-off `cancelled` and the dashboard prompt reaches the adapter before any consumer tick; with no `Cancel`, the prompt is sent at the deadline. (W1, +50)
 
 ### W-19 The Assistant's directory is sized per member and counted in the member's disk use
 
@@ -1061,7 +1073,7 @@ No table.
 | W-02 | 1,100 | W1 | high | W-01; W-17's `dispatch` series and S3 for four lines | wave 1, before seams (new files first) |
 | W-19 | 650 | W1 | high | W-05's layout | wave 1, before seams |
 
-The requirements added before the build add 272 lines in W1 to these sizes (section 1 has the totals).
+The requirements added before the build add 322 lines in W1 to these sizes (section 1 has the totals).
 
 No file of these parts lands in W2. The panel line of W-02 is drawn by W2's surfaces from `AssistantStatus.OneOff`.
 
@@ -2011,6 +2023,8 @@ the restart rule, and that wakes run for Claude Code only in this release.
 - R-10-7: The wake's `Started` stores the exec identity (`RecordWakeExec`); its `Sent` calls `MarkWakeSent`, and an error from it stops the one-off. At server start, every `starting` or `running` wake calls `StopOneOffExec`, with an empty identity when none is recorded. Test: `TestRestartStopsAStartingWakeWithNoExecIdentity` (`internal/wake`): a `starting` wake with no identity and a live Assistant container; server start removes the container and ends the wake `interrupted` with its charge. (W1, +30)
 - R-10-8: The wake's sign-in check at claim and the lift of the `signed_out` hold both read whether the member's stored agent has a sign-in (the scheduler's per-agent `assistantSignedIn`, exported on `Host` as `AssistantSignedIn(member, agent)`), not whether a sign-in began. Test: `TestSignedOutHoldLiftsOnlyOnTheAgentsSignIn` (`internal/wake`): a member whose sign-in for the stored agent began and was not finished, or who is signed in only for the other agent, stays held and no container start is attempted across ticks; a recorded sign-in for the stored agent lifts the hold. (W1, +60)
 - R-10-9: An event is handled by a wake only when that wake recorded a pick for its item or parked a card for it (W-13's `shadow.Handled`, R-13-1). Test: `TestOnlyARecordedPickHandlesItsEvent` (`internal/shadow`), with W-13. (W1, +0; counted in W-13)
+- R-10-10: A session's need (question, permission request, stall, finished or failed) reaches the person through the push service and Needs you at the moment it arises, whether or not a wake runs, is refused, held or fails; the Assistant's pick is extra. No W code delays, holds or drops a need's push or its Needs you entry, and the push service reads neither `member_events` routes nor `assistant_wakes` (in W no push is held; C-07's release rule is its own change). Test: `TestSessionNeedReachesThePersonWhateverTheWake` (`internal/server`, fake push device, fake `RunOneOff`): a question and a permission request are raised with no dashboard open, once per case: `assistant-wake` off, a wake running, a wake left claimed because the Assistant is busy, the wake budget spent, each wake hold (`signed_out`, `unsupported`, `usage_limit`), W-07's hold, Pause, a wake stopped by the breaker, a failed start, a wake interrupted by a restart, a batch past the 60-minute cut-off; asserts in every case the push reaches the device at the same clock step as with `assistant-wake` off and `attention` lists both items. (W1, +60)
+- R-10-11: Every standing reason no wake starts for a member is in `AssistantStatus.Wake.Held`: each wake hold (signed out, an agent without wake turns, a usage limit), the spent wake budget, W-07's hold and Pause. Each entry carries its server text, `since`, `until` where it is known (the usage limit's end; when the oldest wake charge leaves the window), and `needs`, the count of the member's needs recorded since `since` that went to them without a pick. An entry goes when its reason ends. Test: `TestEveryReasonNoWakeStartsIsInTheStatus` (`internal/wake`): for each of the six reasons, two questions arrive; asserts one entry with its text, `since`, `until` (usage limit: `since` + 60 minutes; budget: the oldest charge + 24 hours; none for the others) and `needs` = 2; after the reason ends, the entry is gone and the next question wakes. (W1, +70)
 
 ---
 
@@ -2315,7 +2329,7 @@ operator's off. Pick: keep, as R1's design keeps `assistant-access`.
 | W-18 | 160 | 0 | high | — | fields first, defaults stay off |
 | **Total** | **3,970** | **0** | | | plan: 3,650 (+9%) |
 
-The requirements added before the build add 575 lines in W1 and 60 in W2 to these sizes (section 1 has the totals).
+The requirements added before the build add 705 lines in W1 and 60 in W2 to these sizes (section 1 has the totals).
 
 Builders at once without sharing a file: (1) W-04 then W-12; (2) W-09 then
 W-10 store; (3) W-10 consumer and status. W-18's fields land in the first
@@ -4261,6 +4275,7 @@ All of W-08 lands in **W2**.
 - The desktop app opens an `assistant.notice` at its run (`desktop/notify.js:196-208`) and routes `/?` links in place (`desktop/main.js:581-608`).
 - Android reads `url`, `run`, `workspace`, `card` from a push (`android/app/src/main/kotlin/io/aether/android/PushNotice.kt:63-100`), opens `pushPath` (`:114-118`), and opens a path whose parameters are only `assistant` and `card` over the current page (`Navigation.kt:146-167`).
 - `events.AssistantNoticePayload` has `member_id`, `run_id`, `watch_id`, `kind`, `title`, `body` (`internal/events/assistant.go:13-22`).
+- For cards: a card's push carries the card id and `cardLink(id)` when it shows the whole summary (`internal/push/cards.go:233-258`); the push offers **Review…** and **Decline**, and approving is done only on the card (`docs/watches.md:366-373`); the push waits while the member uses a dashboard (`internal/push/cards.go:166`); the Assistant button and the phone tab count pending cards (`web/src/store/assistant.ts:22-24`, `web/src/components/assistant/button.tsx:37`, `web/src/components/shell/phone-tab-bar.tsx:70`, `:151-152`); `NotifiedCard` scrolls the card to `nearest` and focuses it (`web/src/components/assistant/panel.tsx:86-109`).
 
 **Files** (all W2)
 
@@ -4316,6 +4331,10 @@ The client checks: `assistant.item` answers "not found" or "expired" for a gone 
 - Screen-reader label on the outlined item: "From your notification: {card's line}".
 
 **Docs** (W2): `docs/watches.md` "Assistant watches" and "Notification levels": what a tap on a notice and on a need opens. No guide lists the push payload's fields today; the `item` field is described in the Go type's comment and in `engineering/` for client builders.
+
+**Requirements added before the build**
+
+- R-08-1: A card is decidable in one tap from its push, and no card waits on a held push. A tap on an Assistant card's push, and its **Review…** action, open the app on that card with **Approve** and **Decline** visible and enabled without scrolling, at 360 and 430 px and on desktop. A card raised while the member has a dashboard open shows in it at once: in the panel, in the Assistant button's and phone tab's count, and in the Needs you count. This holds for a card parked by a wake (W-12) and for every card on the same card path. Tests: `TestWakeCardPushNamesItsCard` (`internal/push`): a card parked by a wake and one from a conversation turn each push with `card` = the card id and `url` = `/?assistant=1&card=<id>`; `web/e2e/assistant-card-from-push.spec.ts` and `.mobile.spec.ts`: from the notification route, one load shows the card's **Approve** in the viewport and enabled at 1280, 360 and 430, with the card longer than one screen; with the dashboard open, a card raised by the server appears in the panel and raises the Needs you count before any push is sent. (W2, +110)
 
 ---
 
@@ -4527,7 +4546,7 @@ refused with `assistant.brief.seen: at is after the server's time`.
 | W-11 | 800 | 250 | 1,050 (700) | normal | S4, W-04, W-17; S5 for W2 | after S4 |
 | **Group** | **2,390** | **3,410** | **5,800 (3,100)** | | | |
 
-The requirements added before the build add 155 lines in W1 and 95 in W2 to these sizes (section 1 has the totals).
+The requirements added before the build add 155 lines in W1 and 205 in W2 to these sizes (section 1 has the totals).
 
 **Risks specific to the group**
 
@@ -4731,7 +4750,7 @@ No hold → `{resumed: false}`.
 In the gate list (g3's order: `method` → `access`/`turn`/`params` → `level`
 → `door` → `rules` → `pass` → `card`), for every call:
 - hold read fails → `CardOnly`, reason `your Assistant's hold could not be read: <error>`;
-- held and the call would pass by grant, rule or auto-approval → `CardOnly`, reason `held since you turned the Assistant off: review what resumes in Settings → Assistant`;
+- held and the call would pass by grant, rule or auto-approval → `CardOnly`, reason `held since <held_since>, when you turned the Assistant off: review what resumes in Settings → Assistant`;
 - held, a wake origin → refused by the door with the same reason (W-10 does not start one, so this is the second line);
 - held and no running turn (`Unattended`) → unchanged (park or refuse).
 
@@ -4792,8 +4811,8 @@ from g2 that the consumer calls `Service.Held` and refuses at claim.
 - Buttons: **Resume these** · **Keep waiting**
 - Per item: **Revoke** (rules), **Change in Settings** (auto-approval), `cfd grant revoke --workspace <name>` shown for grants
 - Refusal: "what resumes changed since you looked; review the new list"
-- Card reason: "held since you turned the Assistant off: review what resumes in Settings → Assistant"
-- Settings help when on and held: "On. <n> rules, grants or auto-approval wait until you resume them."
+- Card reason: "held since <time>, when you turned the Assistant off: review what resumes in Settings → Assistant"
+- Settings help when on and held: "On. Since <time>, <n> rules, grants or auto-approval wait until you resume them."
 - CLI, held: "held since <time>: these pass nothing until you resume:" then one line per item, then "Resume: cloudfield member assistant resume --digest <digest>"
 - CLI, done: "resumed: your rules, grants and auto-approval apply again"; not held: "nothing is held"
 - CLI usage: `cloudfield member assistant resume [--digest <digest>]`
@@ -4810,6 +4829,8 @@ decisions and running sessions.
 - R-07-2: The resume compares and clears in one store write transaction: inside it the store reads the hold generation, the rules, the grants with their versions, the ceilings they depend on and the auto-approval setting, computes the digest, and clears the hold only when it equals the one sent. A grant, ceiling or rule write commits wholly before that transaction (and the resume is refused with the new list) or after it. Test: `TestResumeComparesAndClearsInOneTransaction` (`internal/store`): with a hold and digest D, run `ResumeHold(D)` and `SetGrant` concurrently 200 times; every outcome is either "refused, hold kept" with the grant in the new list, or "resumed" with the grant's version written after the clear; never "resumed" with a grant version absent from D. (W1, +60)
 - R-07-3: The resume list holds every rule the member keeps, active or not; an inactive rule is listed with the reason it passes nothing now, and resuming covers it. The hold lifts at turn-on only when the member keeps no rule, no grant and auto-approval is off. Test: `TestResumeListHoldsInactiveRules` (`internal/assistant`): a launch rule for an account not shared now; off, then on; the hold stays and the list names the rule as inactive; share the account again; a covered launch shows a card until the person resumes. (W1, +40)
 - R-07-4: The member's resume is `Service.ResumeHold(ctx, member, digest)`; the store write is `ResumeAssistantHold`. Test: `TestResumeLiftsTheHold` (`internal/assistant`): it calls `ResumeHold`. (W1, +0)
+- R-07-5: Every call the hold stops is shown to the person at once. A call the hold turns into a card is the normal card: pushed through the card push at once, decided on the card, and a connector turn's call parks with the card's id in the tool result. The card's reason and the Settings help line carry `held_since`. The hold changes no session's own need: a session question a grant would have let a running turn answer stays in Needs you and is pushed as without the Assistant. Test: `TestHeldCallsRaisePushedCardsWithTheHoldTime` (`internal/assistant`): off then on, keeping a rule, a grant and auto-approval; a connector turn's grant-covered `question.answer` and rule-covered `run.launch`, and a conversation turn's auto-approval-covered `run.inject`, each raise a pending card listed by the push service's `PendingCards`, with the reason `held since <held_since>, …`; the connector's tool result names its card; the session's question is announced by the push service once, at the time it was asked; approving each card runs its call. (W1, +40)
+- R-07-6: The panel draws `AssistantStatus.OneOff` (W-02) as the line under a prompt that waits behind a one-off, with its `ends_by` and **Stop**; one tap on **Stop** ends the one-off and the prompt runs. Test: `web/e2e/assistant-wake-line.spec.ts` (W2): a planted running wake and a sent prompt; the line and `ends_by` show at 1280, 360 and 430; **Stop** sends `assistant.cancel` once, the line goes and the prompt's turn starts. (W2, +80)
 
 ---
 
@@ -5070,6 +5091,10 @@ dashboard specs seed records, real wakes are W-16's.)
 `docs/README.md` under the Assistant task): the pick line, hidden picks and
 why, Handled for you, the CLI command. `docs/assistant.md` gets one line
 pointing to it.
+
+**Requirements added before the build**
+
+- R-14-1: Needs you draws `AssistantStatus.Wake` (W-10): the fault row, one item per wake the breaker stopped, and one line per `Held` entry, `Your Assistant has prepared no picks since <since>: <reason>. <n> needs came to you without its pick.`, followed by `Next try at <until>.` when `until` is set. A line has one control where one action lifts it: **Sign in** for a signed-out Assistant, **Review in Settings** for W-07's hold (Settings → Assistant, where **Resume these** is); a Pause shows `cfd grant resume`. Each line shows on desktop and phone. Test: `web/e2e/wake-held-lines.spec.ts` and `.mobile.spec.ts` (planted status): each kind of line, its `since`, `until` and count at 1280, 360 and 430; **Sign in** opens the Assistant's sign-in and **Review in Settings** opens Settings → Assistant with the resume list in view, each in one tap. (W2, +120)
 
 ---
 
@@ -5422,7 +5447,7 @@ text is contributor-facing.
 | W-16 | 700 | 300 | 1,000 (400) | normal | all of W1 (evals); all of W2 (proof); R1-b, R1-p | acpmock and rig in wave 1 |
 
 Group total about 4,800 against the plan's 3,100: 1,350 in W1, 3,450 in W2.
-The requirements added before the build add 190 lines in W1 and 30 in W2
+The requirements added before the build add 230 lines in W1 and 230 in W2
 (section 1 has the totals).
 
 **Risks**
