@@ -25,9 +25,6 @@ type peerFixture struct {
 func newPeerFixture(t *testing.T) *peerFixture {
 	t.Helper()
 	db := openTestDB(t)
-	if _, err := db.db.Exec(peer.Schema + peer.AccessSchema); err != nil {
-		t.Fatal(err)
-	}
 	ws := mustCreateWorkspace(t, db)
 	a, b := mustCreateMember(t, db), mustCreateTeammate(t, db)
 	for _, member := range []domain.MemberID{a.ID, b.ID} {

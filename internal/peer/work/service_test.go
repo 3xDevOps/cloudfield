@@ -13,9 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-func (f *fixture) service(t *testing.T) Service {
-	t.Helper()
-	f.exec(t, peer.Schema+peer.AccessSchema)
+func (f *fixture) service() Service {
 	return Service{DB: f.server, Now: func() time.Time { return f.now }, Eligible: func(context.Context, *sql.Tx, peer.Binding, peer.Record, permissions.Actor, permissions.Actor, []peer.Read) error {
 		return nil
 	}}
@@ -23,7 +21,7 @@ func (f *fixture) service(t *testing.T) Service {
 
 func TestEveryWorkReadCommitsBeforeReturn(t *testing.T) {
 	f := setup(t)
-	s := f.service(t)
+	s := f.service()
 	f.run(t, "run-live", false)
 	r := f.request("working_on", peer.Subject{Run: "run-live"})
 	f.exec(t, `CREATE TRIGGER record_read BEFORE INSERT ON peer_read BEGIN SELECT RAISE(ABORT,'record read'); END`)
@@ -50,7 +48,7 @@ func TestEveryWorkReadCommitsBeforeReturn(t *testing.T) {
 
 func TestPeerWorkChecksBeforeSnapshot(t *testing.T) {
 	f := setup(t)
-	s := f.service(t)
+	s := f.service()
 	r := f.request("working_on", peer.Subject{Run: "run-live"})
 	calls := 0
 	s.Eligible = func(context.Context, *sql.Tx, peer.Binding, peer.Record, permissions.Actor, permissions.Actor, []peer.Read) error {
@@ -69,7 +67,7 @@ func TestPeerWorkChecksBeforeSnapshot(t *testing.T) {
 
 func TestPeerControllerSampleRechecksBeforePublication(t *testing.T) {
 	f := setup(t)
-	s := f.service(t)
+	s := f.service()
 	f.run(t, "run-live", false)
 	r := f.request("owner_of", peer.Subject{Run: "run-live"})
 	called := false
@@ -86,7 +84,7 @@ func TestPeerControllerSampleRechecksBeforePublication(t *testing.T) {
 
 func TestPeerWorkRequiresEligibility(t *testing.T) {
 	f := setup(t)
-	s := f.service(t)
+	s := f.service()
 	r := f.request("working_on", peer.Subject{Run: "run-live"})
 	s.Eligible = nil
 	if _, err := s.Ask(t.Context(), r.Binding, r.Request); !errors.Is(err, peer.ErrInvalid) {
@@ -96,7 +94,7 @@ func TestPeerWorkRequiresEligibility(t *testing.T) {
 
 func TestWorkDeadlineAndRestartLeaveNoWait(t *testing.T) {
 	f := setup(t)
-	s := f.service(t)
+	s := f.service()
 	f.run(t, "run-live", false)
 	r := f.request("owner_of", peer.Subject{Run: "run-live"})
 	s.Controller = func(context.Context, domain.RunID) (domain.MemberID, error) {
@@ -138,7 +136,7 @@ func TestWorkDeadlineAndRestartLeaveNoWait(t *testing.T) {
 
 func TestPeerLookupTimeoutIsUnavailable(t *testing.T) {
 	f := setup(t)
-	s := f.service(t)
+	s := f.service()
 	r := f.request("working_on", peer.Subject{Run: "run-live"})
 	s.Eligible = func(context.Context, *sql.Tx, peer.Binding, peer.Record, permissions.Actor, permissions.Actor, []peer.Read) error {
 		return context.DeadlineExceeded
@@ -151,7 +149,7 @@ func TestPeerLookupTimeoutIsUnavailable(t *testing.T) {
 
 func TestPeerBusyControllerHonorsLookupDeadline(t *testing.T) {
 	f := setup(t)
-	s := f.service(t)
+	s := f.service()
 	f.run(t, "run-live", false)
 	r := f.request("owner_of", peer.Subject{Run: "run-live"})
 	blocked := make(chan struct{})
@@ -182,7 +180,7 @@ func TestPeerBusyControllerHonorsLookupDeadline(t *testing.T) {
 
 func TestPeerControllerRequiresCommittedRead(t *testing.T) {
 	f := setup(t)
-	s := f.service(t)
+	s := f.service()
 	f.run(t, "run-live", false)
 	r := f.request("owner_of", peer.Subject{Run: "run-live"})
 	f.exec(t, `CREATE TRIGGER record_read BEFORE INSERT ON peer_read BEGIN SELECT RAISE(ABORT,'record read'); END`)
@@ -199,7 +197,7 @@ func TestPeerControllerRequiresCommittedRead(t *testing.T) {
 
 func TestPeerControllerUsesOneRecordedRead(t *testing.T) {
 	f := setup(t)
-	s := f.service(t)
+	s := f.service()
 	f.run(t, "run-live", false)
 	r := f.request("owner_of", peer.Subject{Run: "run-live"})
 	s.Controller = func(context.Context, domain.RunID) (domain.MemberID, error) {
@@ -217,11 +215,10 @@ func TestPeerControllerUsesOneRecordedRead(t *testing.T) {
 
 func TestPeerMuteDuringControllerSample(t *testing.T) {
 	f := setup(t)
-	s := f.service(t)
+	s := f.service()
 	f.run(t, "run-live", false)
 	ctx := t.Context()
 	r := f.request("owner_of", peer.Subject{Run: "run-live"})
-	f.exec(t, peer.PolicySchema)
 	d := &domain.Device{Member: f.owner, Provider: "github", Subject: "owner", Label: "phone", Credential: "test-device", Status: domain.DeviceApproved}
 	if err := f.server.BindIdentity(ctx, &domain.Identity{Member: f.owner, Provider: d.Provider, Subject: d.Subject, Login: d.Subject}); err != nil {
 		t.Fatal(err)

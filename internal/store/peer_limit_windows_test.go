@@ -1,4 +1,4 @@
-package peer
+package store
 
 import (
 	"context"
@@ -10,31 +10,30 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
-
-	_ "modernc.org/sqlite"
+	"github.com/3xDevOps/cloudfield/internal/peer"
 )
 
 func limitsTx(t *testing.T) *sql.Tx {
 	t.Helper()
-	db, err := sql.Open("sqlite", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	tx, err := db.BeginTx(t.Context(), nil)
+	db := openTestDB(t)
+	tx, err := db.db.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = tx.Rollback() })
-	if _, err := tx.Exec(Schema); err != nil {
+	if _, err = tx.Exec(`
+		INSERT INTO workspaces (id, name, created_at, environment, base_branch, steer_others, origin) VALUES
+			('ws-one', 'one', 1, '{}', 'main', '', ''), ('ws-two', 'two', 1, '{}', 'main', '', '');
+		INSERT INTO members (id, display_name, color, role, created_at) VALUES
+			('mem-a', 'A', '', 'collaborator', 1), ('mem-b', 'B', '', 'collaborator', 1);`); err != nil {
 		t.Fatal(err)
 	}
 	return tx
 }
 
 type limitRow struct {
-	binding           Binding
-	request           Request
+	binding           peer.Binding
+	request           peer.Request
 	effective, state  string
 	visible           bool
 	expires, observed time.Time
@@ -81,16 +80,16 @@ func (s limitRow) insert(t *testing.T, tx *sql.Tx, at time.Time) {
 
 func (s limitRow) check(t *testing.T, tx *sql.Tx, now time.Time, want string, wantErr error) {
 	t.Helper()
-	got, err := Check(t.Context(), tx, s.binding, s.request, s.effective, now)
+	got, err := peer.Check(t.Context(), tx, s.binding, s.request, s.effective, now)
 	if got != want || !errors.Is(err, wantErr) {
-		t.Fatalf("Check(%+v) = %q, %v, want %q, %v", s, got, err, want, wantErr)
+		t.Fatalf("peer.Check(%+v) = %q, %v, want %q, %v", s, got, err, want, wantErr)
 	}
 }
 
 func limitRequest() limitRow {
 	return limitRow{
-		binding:   Binding{Member: "mem-a", Turn: "turn-a"},
-		request:   Request{Workspace: "ws-one", To: "mem-b", Topic: "release", Kind: "decision", Key: "prq-next"},
+		binding:   peer.Binding{Member: "mem-a", Turn: "turn-a"},
+		request:   peer.Request{Workspace: "ws-one", To: "mem-b", Topic: "release", Kind: "decision", Key: "prq-next"},
 		effective: "decision", state: "unavailable",
 	}
 }
@@ -126,9 +125,9 @@ func TestPeerRollingLimits(t *testing.T) {
 				}
 				row.insert(t, tx, now)
 			}
-			next.check(t, tx, now.Add(24*time.Hour-time.Nanosecond), "", ErrUnavailable)
+			next.check(t, tx, now.Add(24*time.Hour-time.Nanosecond), "", peer.ErrUnavailable)
 			if c.name == "turn" {
-				next.check(t, tx, now.Add(24*time.Hour), "", ErrUnavailable)
+				next.check(t, tx, now.Add(24*time.Hour), "", peer.ErrUnavailable)
 				next.binding.Turn = "turn-b"
 			}
 			next.check(t, tx, now.Add(24*time.Hour), "", nil)
@@ -149,13 +148,13 @@ func TestPeerTopicBoundIgnoresRequestsHiddenFromAsker(t *testing.T) {
 	row := limitRequest()
 	row.insert(t, tx, now)
 	row.request.Key = "prq-other"
-	row.check(t, tx, now, "", ErrUnavailable)
+	row.check(t, tx, now, "", peer.ErrUnavailable)
 	row.binding.Member, row.request.To = row.request.To, row.binding.Member
 	row.check(t, tx, now, "", nil)
 	if _, err := tx.Exec(`UPDATE peer_request SET recipient_visible = 1`); err != nil {
 		t.Fatal(err)
 	}
-	row.check(t, tx, now, "", ErrUnavailable)
+	row.check(t, tx, now, "", peer.ErrUnavailable)
 	if _, err := tx.Exec(`UPDATE peer_request SET revoked = 1`); err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +184,7 @@ func TestPeerTopicBothDirections(t *testing.T) {
 				end = row.expires
 			}
 			for range 2 {
-				next.check(t, tx, end.Add(-time.Nanosecond), "", ErrUnavailable)
+				next.check(t, tx, end.Add(-time.Nanosecond), "", peer.ErrUnavailable)
 				next.check(t, tx, end, "", nil)
 				next.binding.Member, next.request.To = next.request.To, next.binding.Member
 			}
@@ -202,18 +201,22 @@ func TestPeerLimitReturnsWithoutWaiting(t *testing.T) {
 	row.insert(t, tx, now)
 	row.request.Key = "prq-another"
 
+	var before int
+	if err := tx.QueryRow("SELECT total_changes()").Scan(&before); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	id, err := Check(ctx, tx, row.binding, row.request, row.effective, now.Add(time.Hour))
-	if id != "" || !errors.Is(err, ErrUnavailable) {
+	id, err := peer.Check(ctx, tx, row.binding, row.request, row.effective, now.Add(time.Hour))
+	if id != "" || !errors.Is(err, peer.ErrUnavailable) {
 		t.Fatalf("pending topic: got %q, %v", id, err)
 	}
 	var changes int
 	if err := tx.QueryRow("SELECT total_changes()").Scan(&changes); err != nil {
 		t.Fatal(err)
 	}
-	if changes != 1 {
-		t.Fatalf("got %d changes, want only the original request", changes)
+	if changes != before {
+		t.Fatalf("limit check made %d changes", changes-before)
 	}
 }
 
@@ -226,7 +229,7 @@ func TestPeerFYILimitFollowsEffectiveKind(t *testing.T) {
 	row.insert(t, tx, now)
 	row.request.Workspace, row.request.To = "ws-two", "mem-c"
 	row.request.Key = "prq-another"
-	row.check(t, tx, row.expires.Add(-time.Nanosecond), "", ErrUnavailable)
+	row.check(t, tx, row.expires.Add(-time.Nanosecond), "", peer.ErrUnavailable)
 	row.check(t, tx, row.expires, "", nil)
 	row.effective = "ask_person"
 	row.check(t, tx, now, "", nil)
@@ -253,7 +256,7 @@ func TestPeerCacheScopeAndOriginalClock(t *testing.T) {
 	} {
 		other := next
 		change(&other)
-		other.check(t, tx, at, "", ErrUnavailable)
+		other.check(t, tx, at, "", peer.ErrUnavailable)
 	}
 	other := next
 	other.binding.Member = "mem-c"
@@ -265,12 +268,12 @@ func TestPeerCacheScopeAndOriginalClock(t *testing.T) {
 	next.reuse, next.observed = original.request.Key, time.Time{}
 	next.insert(t, tx, at)
 	next.request.Key = "prq-third"
-	next.check(t, tx, now.Add(10*time.Minute), "", ErrUnavailable)
+	next.check(t, tx, now.Add(10*time.Minute), "", peer.ErrUnavailable)
 	next.check(t, tx, now.Add(30*time.Minute-time.Second), "", nil)
 	if _, err := tx.Exec(`DELETE FROM peer_answer`); err != nil {
 		t.Fatal(err)
 	}
-	next.check(t, tx, at, "", ErrUnavailable)
+	next.check(t, tx, at, "", peer.ErrUnavailable)
 }
 
 func TestPeerCacheChargesEveryFreshKey(t *testing.T) {
@@ -286,7 +289,7 @@ func TestPeerCacheChargesEveryFreshKey(t *testing.T) {
 		row.insert(t, tx, now)
 	}
 	row.request.Key = "prq-fourth"
-	row.check(t, tx, now, "", ErrUnavailable)
+	row.check(t, tx, now, "", peer.ErrUnavailable)
 }
 
 func TestPeerCacheReadOnly(t *testing.T) {
@@ -298,11 +301,11 @@ func TestPeerCacheReadOnly(t *testing.T) {
 			row.visible, row.state, row.observed = true, "answered", now
 			row.request.Kind, row.effective = kind, kind
 			if kind == "hold" {
-				row.request.Subject = Subject{Run: "run-demo", Until: now.Add(time.Hour).UnixNano()}
+				row.request.Subject = peer.Subject{Run: "run-demo", Until: now.Add(time.Hour).UnixNano()}
 			}
 			row.insert(t, tx, now)
 			row.request.Key = "prq-another"
-			row.check(t, tx, now, "", ErrUnavailable)
+			row.check(t, tx, now, "", peer.ErrUnavailable)
 		})
 	}
 }

@@ -20,9 +20,6 @@ func newPeerPolicyFixture(t *testing.T) *peerPolicyFixture {
 	t.Helper()
 	f := &peerPolicyFixture{peerFixture: newPeerFixture(t), signed: make(map[domain.MemberID]bool)}
 	ctx := t.Context()
-	if _, err := f.DB.db.ExecContext(ctx, peer.PolicySchema); err != nil {
-		t.Fatal(err)
-	}
 	admin := &domain.Member{DisplayName: "Workspace owner", Role: domain.RoleAdmin, PublicKey: testKey(t, "owner")}
 	if err := f.DB.CreateMember(ctx, admin); err != nil {
 		t.Fatal(err)
