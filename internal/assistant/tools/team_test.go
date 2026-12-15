@@ -94,7 +94,7 @@ func TestWaitingLaunchByIDIsRefusedOnTheSocket(t *testing.T) {
 	if got := fc.called(); len(got) != 0 {
 		t.Fatalf("launch.waiting.list by id reached the server: %v", got)
 	}
-	if err := coordtransport.Call(t.Context(), sock, protocol.MethodLaunchWaitingList, struct{}{}, nil); err != nil {
+	if err = coordtransport.Call(t.Context(), sock, protocol.MethodLaunchWaitingList, struct{}{}, nil); err != nil {
 		t.Fatalf("launch.waiting.list = %v", err)
 	}
 	res, err := bridgeSession(t, sock).CallTool(t.Context(), &mcp.CallToolParams{Name: "aether_team_state", Arguments: map[string]any{"action": "waiting", "id": "run-other"}})
