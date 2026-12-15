@@ -16,10 +16,21 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-// floorStore refuses every seq floor write when fail is set.
+// floorStore refuses every seq floor write when fail is set, and runs
+// afterReset once after the next reset.
 type floorStore struct {
 	*memStore
-	fail bool
+	fail       bool
+	afterReset func()
+}
+
+func (f *floorStore) ResetAssistantSession(ctx context.Context, id domain.MemberID) (int64, error) {
+	generation, err := f.memStore.ResetAssistantSession(ctx, id)
+	if hook := f.afterReset; err == nil && hook != nil {
+		f.afterReset = nil
+		hook()
+	}
+	return generation, err
 }
 
 func (f *floorStore) RaiseAssistantSeqFloor(ctx context.Context, id domain.MemberID, seq int64) error {
@@ -195,5 +206,31 @@ func TestConnectorTurnSeesNoViewContextWhileReplaced(t *testing.T) {
 	}
 	if len(during) != 1 || during[0].ViewContext != nil {
 		t.Fatalf("view read while the conversation is replaced in a connector turn = %+v, want none", during)
+	}
+}
+
+func TestEndedConversationTakesNoWritesWhenItsNextLogFails(t *testing.T) {
+	w := newReplaceWorld(t)
+	w.add(1)
+	old := w.m.conversation()
+	logPath := w.svc.logPath(w.m.id)
+	w.db.afterReset = func() {
+		if err := errors.Join(os.Remove(logPath), os.Mkdir(logPath, 0o700)); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := w.reset(ReplaceNewConversation); err == nil {
+		t.Fatal("reset with the next log's path taken succeeded")
+	}
+	if err := os.Remove(logPath); err != nil {
+		t.Fatal(err)
+	}
+	err := w.svc.noteAction(t.Context(), old, w.m, protocol.AssistantAction{ConfirmationID: "card-1", Outcome: protocol.AssistantActionSucceeded,
+		Summary: "marker-41aa"}, "marker-41aa")
+	if !errors.Is(err, errConversationEnded) {
+		t.Fatalf("action of the ended conversation = %v, want errConversationEnded", err)
+	}
+	if _, statErr := os.Stat(logPath); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("item log after the ended conversation's action: %v, want none written", statErr)
 	}
 }
