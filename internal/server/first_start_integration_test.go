@@ -106,7 +106,10 @@ func TestIntegrationAFirstStartDrainsOldKeptSandboxes(t *testing.T) {
 	}
 	// Migrations run from the highest version applied, so v163 runs again
 	// only with every later one undone.
-	if _, err = raw.Exec(`ALTER TABLE runs DROP COLUMN last_used_at; ALTER TABLE workspaces DROP COLUMN branch_prefix; DELETE FROM schema_migrations WHERE version >= 163`); err != nil {
+	if _, err = raw.Exec(`DROP TABLE assistant_memory_fts; DROP TABLE assistant_memory_versions; DROP TABLE assistant_memory_purges;
+		DROP TABLE assistant_memory; ALTER TABLE assistant_settings DROP COLUMN memory_history;
+		ALTER TABLE assistant_sessions DROP COLUMN private_read_session;
+		ALTER TABLE runs DROP COLUMN last_used_at; ALTER TABLE workspaces DROP COLUMN branch_prefix; DELETE FROM schema_migrations WHERE version >= 163`); err != nil {
 		t.Fatal(err)
 	}
 	if err = raw.Close(); err != nil {
