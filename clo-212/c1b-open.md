@@ -21,6 +21,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Setup: production wiring and rules half | landed, in `76a58580f` | 0 | 2 done | 0 |
 | Home view | landed, `76a58580f` | 0 | 2 and the security pass done | 0 |
 | Carried sets and owner request | `019599923` pushed; `c691ec890` in its landing run | 3 small additions from the lane's own notes | security pass fixes built; landing run | 2-4 |
+| Agent project settings at the reset (ASK 46) | not started | 0 | not reviewed | 6-9 |
 
 Migrations on the release branch move behind main's at each merge of main. Main now holds
 v173 to v177; the grant store and setup follow by position, then the carried sets. They move behind W1's when it merges.
@@ -30,15 +31,9 @@ v173 to v177; the grant store and setup follow by position, then the carried set
 | ASK | Question | Lead's pick | State |
 |---|---|---|---|
 | 35 | in chat | in chat | waits on the owner |
-| 39 | in chat | in chat | open |
-| 45 | in chat | in chat | open |
-| 46 | in chat | in chat | open |
-| 49 | in chat | in chat | open |
-| 50 | in chat | in chat | open |
-| 48 | in chat | in chat | open |
 | 44 | Where do a widening rule's classes live: a table beside the rule, or a field of the rule's predicate? | A table beside the rule, in this release's own migration; moved to the predicate before widenings ship if the rules' owner prefers it. | with the rules' owner |
 
-Ruled since the last list: 43 (the lead's pick), 47 (yes, on its conditions).
+Ruled since the last list: 43 (the lead's pick, refined: where memory is on now or was used before), 47 (yes), 39, 45, 48, 49 and 50 (the lead's picks), 46 (build it), and a signed-in device for allowing a force-push or a merge on a carried session (build it).
 
 ## Wording awaiting a ruling
 
