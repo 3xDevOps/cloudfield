@@ -222,10 +222,20 @@ func runRun(args []string) error {
 		if res.Replayed {
 			_, _ = fmt.Fprintf(os.Stderr, "idempotency key %s already launched session %s; nothing new was launched\n", params.IdempotencyKey, res.Run.ID)
 		}
-		fmt.Printf("session %s %s\n", res.Run.ID, res.Run.Status)
+		fmt.Println(launchedLine(res.Run))
 		printLanded(c, res, *login)
 		return nil
 	})
+}
+
+// launchedLine is the line a launch prints: the session and its status,
+// or for a session left needing attention, such as one whose start waits
+// on its owner, its status line with the reason.
+func launchedLine(run protocol.Run) string {
+	if run.Status == string(domain.RunNeedsAttention) {
+		return statusLine(viewOf(run, "", nil, nil))
+	}
+	return fmt.Sprintf("session %s %s", run.ID, run.Status)
 }
 
 // waitingLaunchEvery is how often a launch the server keeps for want of
