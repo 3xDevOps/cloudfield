@@ -353,6 +353,8 @@ type sink struct {
 	heard chan string
 	// fail is how many of the next needs the sink refuses.
 	fail atomic.Int32
+	// stays is what the last clear left shown.
+	stays atomic.Value
 }
 
 func (s *sink) Need(_ context.Context, run *domain.Run, n Need) error {
@@ -363,7 +365,8 @@ func (s *sink) Need(_ context.Context, run *domain.Run, n Need) error {
 	return nil
 }
 
-func (s *sink) Clear(_ context.Context, run domain.RunID) error {
+func (s *sink) Clear(_ context.Context, run domain.RunID, stays string) error {
+	s.stays.Store(stays)
 	s.heard <- string(run) + " needs nothing"
 	return nil
 }

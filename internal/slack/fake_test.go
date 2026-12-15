@@ -379,7 +379,7 @@ func (h *harness) need(run *domain.Run, n push.Need) {
 
 func (h *harness) clear(run *domain.Run) {
 	h.t.Helper()
-	if err := h.svc.Clear(bg, run.ID); err != nil {
+	if err := h.svc.Clear(bg, run.ID, ""); err != nil {
 		h.t.Fatalf("Clear: %v", err)
 	}
 }

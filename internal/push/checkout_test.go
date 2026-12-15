@@ -440,6 +440,138 @@ func TestAToldRefusalClearsWhatWasShownInItsPlace(t *testing.T) {
 	})
 }
 
+// A request joined into a summary over a told refusal leaves the summary
+// when it is answered, as it does when nothing else stands.
+func TestAToldRefusalLetsAnAnsweredRequestLeaveItsSummary(t *testing.T) {
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	run, other, later := h.run(h.ada, "Tidy the build", domain.LaunchACP), h.run(h.ada, "Fix login test", domain.LaunchACP), h.run(h.ada, "Bump deps", domain.LaunchACP)
+	h.refuse(run, run.ID, ceiling)
+	phone.expect(t, notification{Title: "Tidy the build", Body: clip("Diff not current: "+ceiling, maxBodyRunes), Run: string(run.ID)})
+	h.clock.advance(time.Hour)
+
+	h.status(other, domain.RunNeedsAttention, domain.ActivityNeedsYou, "needs input: run the migration?")
+	phone.expect(t, notification{Title: "Fix login test", Body: "run the migration?", Run: string(other.ID)})
+	h.clock.advance(time.Minute)
+	h.runs.set(run.ID, domain.RunInputRequest{ID: "p1", SessionID: "s1", Kind: "permission"})
+	h.publish(run, events.RunInputPayload{PendingInputs: h.runs.PendingInputs(run.ID)})
+	phone.expect(t, notification{Title: "2 things need you", Body: "Fix login test: run the migration?\nTidy the build: Permission requested", Quiet: true})
+	h.runs.set(run.ID)
+	h.publish(run, events.RunInputPayload{})
+	phone.expect(t, notification{Title: "1 thing needs you", Body: "Fix login test: run the migration?", Quiet: true})
+
+	h.status(other, domain.RunRunning, domain.ActivityWorking, "")
+	phone.expect(t, notification{Title: "Fix login test", Body: clearedBody, Run: string(other.ID), Clear: true})
+	phone.expect(t, notification{Body: clearedBody, Clear: true})
+	h.clock.advance(burstWindow)
+	h.status(later, domain.RunNeedsAttention, domain.ActivityNeedsYou, "blocked: lockfile conflict")
+	phone.expect(t, notification{Title: "Bump deps", Body: "Blocked: lockfile conflict", Run: string(later.ID)})
+	phone.expectNone(t, testQuiet)
+}
+
+// A request that overtakes a refusal's push before the sink has it is
+// cleared when answered, and the refusal reaches the sink then, once.
+func TestARequestOvertakingARefusalsPushIsCleared(t *testing.T) {
+	h := newHarness(t)
+	if err := h.svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	heard := &sink{heard: make(chan string, 64)}
+	h.sink = heard
+	h.start()
+	phone := h.subscribe(h.ada)
+	h.level(h.ada, protocol.NotifyAll)
+	run := h.run(h.ada, "Tidy the build", domain.LaunchACP)
+	want := notification{Title: "Tidy the build", Body: clip("Diff not current: "+ceiling, maxBodyRunes), Run: string(run.ID)}
+	refusal := fmt.Sprintf("%s needs %q, answered by %q", run.ID, want.Body, "")
+
+	phone.slow.Store(true)
+	h.refuse(run, run.ID, ceiling)
+	phone.expect(t, want)
+	h.runs.set(run.ID, domain.RunInputRequest{ID: "p1", SessionID: "s1", Kind: "permission"})
+	h.publish(run, events.RunInputPayload{PendingInputs: h.runs.PendingInputs(run.ID)})
+	phone.slow.Store(false)
+	close(phone.release)
+	phone.expect(t, notification{Title: "Tidy the build", Body: "Permission requested", Run: string(run.ID)})
+	heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", run.ID, "Permission requested", "p1"))
+
+	h.runs.set(run.ID)
+	h.publish(run, events.RunInputPayload{})
+	phone.expect(t, notification{Title: "Tidy the build", Body: clearedBody, Run: string(run.ID), Clear: true})
+	heard.expect(t, refusal)
+	phone.expectNone(t, testQuiet)
+	select {
+	case got := <-heard.heard:
+		t.Fatalf("after the refusal the sink heard %q, want nothing more", got)
+	case <-time.After(testQuiet):
+	}
+}
+
+// A request shown over a told refusal before a restart is cleared from the
+// sink when it is answered after it, as it is when nothing else stands.
+func TestAToldRefusalLetsTheSinkClearAfterARestart(t *testing.T) {
+	h := newHarness(t)
+	if err := h.svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	heard := &sink{heard: make(chan string, 64)}
+	h.sink = heard
+	h.start()
+	run := h.run(h.ada, "Tidy the build", domain.LaunchACP)
+	h.refuse(run, run.ID, ceiling)
+	heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", run.ID, clip("Diff not current: "+ceiling, maxBodyRunes), ""))
+	h.runs.set(run.ID, domain.RunInputRequest{ID: "p1", SessionID: "s1", Kind: "permission"})
+	h.publish(run, events.RunInputPayload{PendingInputs: h.runs.PendingInputs(run.ID)})
+	heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", run.ID, "Permission requested", "p1"))
+
+	h.restart()
+	h.runs.set(run.ID)
+	h.publish(run, events.RunInputPayload{})
+	heard.cleared(t, run.ID)
+	if got, want := heard.stays.Load(), string(h.ada.ID)+"|refused:"; got != want {
+		t.Fatalf("the clear left shown %v, want the refusal's %q", got, want)
+	}
+}
+
+// A request shown while a refusal waits for its hour is cleared when it is
+// answered, at once; the refusal is pushed once when the hour ends.
+func TestARefusalWaitingForItsHourLetsAnAnsweredRequestClear(t *testing.T) {
+	h := newHarness(t)
+	if err := h.svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	heard := &sink{heard: make(chan string, 64)}
+	h.sink = heard
+	h.start()
+	phone := h.subscribe(h.ada)
+	h.level(h.ada, protocol.NotifyAll)
+	run := h.run(h.ada, "Tidy the build", domain.LaunchACP)
+	want := notification{Title: "Tidy the build", Body: clip("Diff not current: "+ceiling, maxBodyRunes), Run: string(run.ID)}
+	h.refuse(run, run.ID, ceiling)
+	phone.expect(t, want)
+	heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", run.ID, want.Body, ""))
+	h.current(run, run.ID)
+	phone.expect(t, notification{Title: "Tidy the build", Body: clearedBody, Run: string(run.ID), Clear: true})
+	heard.expect(t, string(run.ID)+" needs nothing")
+
+	// The hour of the last push ends in a few seconds.
+	h.clock.advance(refusedEvery - 6*time.Second)
+	h.refuse(run, run.ID+"-extra", ceiling)
+	h.runs.set(run.ID, domain.RunInputRequest{ID: "p1", SessionID: "s1", Kind: "permission"})
+	h.publish(run, events.RunInputPayload{PendingInputs: h.runs.PendingInputs(run.ID)})
+	phone.expect(t, notification{Title: "Tidy the build", Body: "Permission requested", Run: string(run.ID)})
+	heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", run.ID, "Permission requested", "p1"))
+	h.runs.set(run.ID)
+	h.publish(run, events.RunInputPayload{})
+	phone.expect(t, notification{Title: "Tidy the build", Body: clearedBody, Run: string(run.ID), Clear: true})
+	heard.expect(t, string(run.ID)+" needs nothing")
+
+	phone.expect(t, want)
+	heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", run.ID, want.Body, ""))
+	h.publish(run, events.TimelinePayload{Kind: events.TimelineNote, Message: "Paused"})
+	phone.expectNone(t, testQuiet)
+}
+
 // At most one refusal push an hour for a session, on every device.
 func TestNoDeviceGetsASecondRefusalPushWithinTheHour(t *testing.T) {
 	h := newHarness(t)

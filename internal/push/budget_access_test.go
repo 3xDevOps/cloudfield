@@ -14,8 +14,8 @@ import (
 
 type noticeSink struct{ heard chan string }
 
-func (noticeSink) Need(context.Context, *domain.Run, Need) error { return nil }
-func (noticeSink) Clear(context.Context, domain.RunID) error     { return nil }
+func (noticeSink) Need(context.Context, *domain.Run, Need) error     { return nil }
+func (noticeSink) Clear(context.Context, domain.RunID, string) error { return nil }
 func (s noticeSink) Notice(_ context.Context, member domain.MemberID, n Notice) error {
 	s.heard <- fmt.Sprintf("%s hears %s", member, n.Workspace)
 	return nil

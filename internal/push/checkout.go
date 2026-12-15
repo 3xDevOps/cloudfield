@@ -56,6 +56,14 @@ func (s *Service) checkoutNeed(ctx context.Context, run *domain.Run, n *need, he
 	}, nil
 }
 
+// needClass is the start of a need's key that its member and kind share,
+// such as "<member>|refused:".
+func needClass(key string) string {
+	member, rest, _ := strings.Cut(key, "|")
+	kind, _, _ := strings.Cut(rest, ":")
+	return member + "|" + kind + ":"
+}
+
 // RefusedReason words a diff a refusal of its checkout's objects stopped,
 // as Needs you and a push give it: the server's error, then a session VM's
 // own, marked as the session's (SessionReported in the dashboard).
