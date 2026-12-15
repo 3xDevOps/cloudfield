@@ -107,6 +107,9 @@ type Facts struct {
 	PreSetupLive int
 	// NoRules leaves the third question out: no rule would be checked.
 	NoRules bool
+	// RulesReadOnly shows the third question as it is: rules are checked
+	// but the server takes no new ones.
+	RulesReadOnly bool
 }
 
 // Build writes the form for f. Offer, Prefill, LevelVersion, Record and
@@ -120,7 +123,7 @@ func Build(f Facts) protocol.SetupForm {
 		Steps:       slices.Clone(f.Steps),
 	}
 	if !f.NoRules {
-		form.Questions = append(form.Questions, askFirstQuestion())
+		form.Questions = append(form.Questions, askFirstQuestion(f.RulesReadOnly))
 	}
 	if form.Steps == nil {
 		form.Steps = []int{}
@@ -192,10 +195,13 @@ func levelQuestion(f Facts) protocol.SetupQuestion {
 	return q
 }
 
-func askFirstQuestion() protocol.SetupQuestion {
+func askFirstQuestion(readOnly bool) protocol.SetupQuestion {
 	q := protocol.SetupQuestion{ID: "q3", Kind: "ask_first", Text: "Anything I should always ask you about first?", Tag: "Optional",
 		Note:     "Migrations, dependencies and CI are checked against each session's changed files. Anything else I judge from what I read, and I can miss it.",
 		Optional: true, Typed: true, Placeholder: "Something else, in your words"}
+	if readOnly {
+		q.ReadOnly, q.Note = true, "The Assistant's memory is off on this server, so these answers stay as they are."
+	}
 	for _, c := range Chips {
 		q.Options = append(q.Options, protocol.SetupOption{ID: c.ID, Label: c.Label})
 	}

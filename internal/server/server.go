@@ -715,7 +715,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	sshCfg.EdgeReviewer = cfg.EdgeReviewer
 	sshCfg.CarryAnswers = cfg.AssistantCarryAnswers
 	if cfg.AssistantCarryAnswers {
-		sshCfg.Setup = sshd.StoreSetup{DB: s.db, RulesGate: !assistantCfg.MemoryNeverOn}
+		sshCfg.Setup = sshd.StoreSetup{DB: s.db, RulesGate: !assistantCfg.MemoryNeverOn, MemoryOn: cfg.AssistantMemory}
 	}
 	sshCfg.ConfigPath = cfg.ConfigPath
 	sshCfg.Services.Usage = cfg.Usage

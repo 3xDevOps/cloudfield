@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // TestServerWiresSetupWithCarryAnswers: with assistant-carry-answers on,
@@ -42,6 +44,39 @@ func TestServerWiresSetupWithCarryAnswers(t *testing.T) {
 		var f protocol.SetupForm
 		if perr != nil || json.Unmarshal(raw, &f) != nil || f.FormVersion == 0 || len(f.Questions) != tc.questions {
 			t.Fatalf("setup get with carried answers on, memory %v = %s, %v; want the form with %d questions", tc.memory, raw, perr, tc.questions)
+		}
+	}
+}
+
+// TestServerSetupRulesReadOnlyAfterMemoryOff: a restart with
+// assistant-memory off after rules were saved keeps the question of what
+// to check first, shown as it is, since the server takes no new rules.
+func TestServerSetupRulesReadOnlyAfterMemoryOff(t *testing.T) {
+	root, err := os.MkdirTemp("", "cf-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	ada := &domain.Member{DisplayName: "Ada", TailnetLogin: "ada@example.test", Role: domain.RoleSuperAdmin}
+	for _, memory := range []bool{true, false} {
+		s, err := New(t.Context(), Config{DataDir: root, Runtime: carryRuntime{}, StandardImage: "busybox:1.36", AssistantCarryAnswers: true, AssistantMemory: memory})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if memory {
+			if err = s.db.CreateMember(t.Context(), ada); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = s.db.AddMemberRule(t.Context(), store.RuleWrite{Member: ada.ID, Words: "ask me before touching billing", Source: "settings",
+				SaidAt: time.Now(), Actor: store.RuleActor{Via: "dashboard"}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		raw, perr := s.ssh.Local(ada.ID).Call(t.Context(), protocol.MethodAssistantSetupGet, nil)
+		_ = s.Close()
+		var f protocol.SetupForm
+		if perr != nil || json.Unmarshal(raw, &f) != nil || len(f.Questions) != 2 || f.Questions[1].ReadOnly == memory {
+			t.Fatalf("setup get with memory %v = %s, %v; want the question of what to check first, read-only only with memory off", memory, raw, perr)
 		}
 	}
 }

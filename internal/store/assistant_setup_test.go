@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -48,6 +49,15 @@ func (f *fakeSetupTx) AddRule(ctx context.Context, tx *sql.Tx, m domain.MemberID
 func (f *fakeSetupTx) RuleOff(_ context.Context, _ *sql.Tx, _ domain.MemberID, ruleID string, _ GrantWriter) error {
 	f.off = append(f.off, ruleID)
 	return nil
+}
+
+// RuleSeen reads a fake rule from its id, "rule-<key>-<words>".
+func (f *fakeSetupTx) RuleSeen(_ context.Context, _ *sql.Tx, _ domain.MemberID, ruleID string) (RuleSeen, error) {
+	state := "active"
+	if slices.Contains(f.off, ruleID) {
+		state = "off"
+	}
+	return RuleSeen{Words: strings.SplitN(ruleID, "-", 3)[2], State: state}, nil
 }
 
 func setupSave(m domain.MemberID, base int, level *SetupLevel, rules ...SetupRule) SetupSave {
@@ -139,7 +149,8 @@ func TestSetupSecondDeviceGetsSavedAnswers(t *testing.T) {
 }
 
 // TestSetupUntickedChipTurnsRuleOff: a save without a chip it held before
-// turns that chip's rule off; a chip kept keeps its rule.
+// turns that chip's rule off and keeps it mapped; a chip kept keeps its
+// rule.
 func TestSetupUntickedChipTurnsRuleOff(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
@@ -159,12 +170,13 @@ func TestSetupUntickedChipTurnsRuleOff(t *testing.T) {
 	if !slices.Equal(x.off, []string{"rule-migrations-" + mig.Words}) {
 		t.Fatalf("rules turned off = %v, want the migrations rule alone", x.off)
 	}
-	if len(r.RuleIDs) != 1 || r.RuleIDs["ci"] != "rule-ci-"+ci.Words || !slices.Equal(r.Chips, []string{"ci"}) {
-		t.Fatalf("record = %+v, want the CI rule alone", r)
+	want := map[string]string{"ci": "rule-ci-" + ci.Words, "migrations": "rule-migrations-" + mig.Words}
+	if !maps.Equal(r.RuleIDs, want) || !slices.Equal(r.Chips, []string{"ci"}) {
+		t.Fatalf("record = %+v, want the CI chip alone and both rules mapped", r)
 	}
 	r, err = db.SaveAssistantSetup(ctx, x, SetupSave{Member: m, BaseVersion: r.Version, FormVersion: 1, Path: SetupPathNew, Outcome: "answered",
 		Level: &SetupLevel{Level: "carry", BaseVersion: 2}, Rules: []SetupRule{}, Wording: []byte("{}"), Digest: "d", Writer: GrantWriter{By: m, Via: "cli"}, At: time.Now()})
-	if err != nil || len(r.RuleIDs) != 0 || len(r.Chips) != 0 || !slices.Contains(x.off, "rule-ci-"+ci.Words) {
+	if err != nil || !maps.Equal(r.RuleIDs, want) || len(r.Chips) != 0 || !slices.Contains(x.off, "rule-ci-"+ci.Words) {
 		t.Fatalf("save with no chip = %+v, %v, off %v; want every setup rule off", r, err, x.off)
 	}
 }
@@ -355,6 +367,10 @@ func (x *ruleStoreSetupTx) RuleOff(ctx context.Context, tx *sql.Tx, m domain.Mem
 	return x.db.SetupRuleOff(ctx, tx, m, id, w)
 }
 
+func (x *ruleStoreSetupTx) RuleSeen(ctx context.Context, tx *sql.Tx, m domain.MemberID, id string) (RuleSeen, error) {
+	return x.db.SetupRuleSeen(ctx, tx, m, id)
+}
+
 // TestSetupRuleOnTheRuleStore: a setup save writes each ticked chip as the
 // member's own enforced rule, from the setup and with its paths, and the
 // typed line as a judged one; saving the same answers again writes no
@@ -440,5 +456,119 @@ func TestSetupRetickTurnsTheRuleBackOn(t *testing.T) {
 	}
 	if !slices.Contains(auditMethods(t, db, m), AuditRuleOn) {
 		t.Fatalf("audit = %v, want the rule turned on", auditMethods(t, db, m))
+	}
+}
+
+// TestSetupSaveLeavesALockedRule: a save carries a locked answer's rule
+// into the record as it is, so a judged chip kept as a restriction, whose
+// words are gone, is not written again.
+func TestSetupSaveLeavesALockedRule(t *testing.T) {
+	t.Parallel()
+	db, _ := openRulesDB(t)
+	m := mustCreateMember(t, db).ID
+	ctx := context.Background()
+	x := &ruleStoreSetupTx{db: db}
+	api := SetupRule{Key: "public_api", Words: "Ask me first about public API changes", SourceRef: "setup:v1:q3:public_api"}
+	r, err := db.SaveAssistantSetup(ctx, x, setupSave(m, 0, nil, api))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := r.RuleIDs["public_api"]
+	rule, err := db.GetMemberRule(ctx, m, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.db.ExecContext(ctx, `UPDATE member_rules SET left_out = 1 WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	if err = commitTx(t, db, true, func(tx *sql.Tx) error { return HoldRuleForForgetTx(ctx, tx, m, rule.EntryID) }); err != nil {
+		t.Fatal(err)
+	}
+	if rule, _ = db.GetMemberRule(ctx, m, id); !rule.Held {
+		t.Fatalf("rule = %+v, want a kept restriction", rule)
+	}
+	mig := SetupRule{Key: "migrations", Words: "Ask me first about database migrations", SourceRef: "setup:v1:q3:migrations", PathGlobs: []string{"**/migrations/**"}}
+	s := setupSave(m, r.Version, nil, mig)
+	s.Locked, s.Chips = map[string]string{"public_api": id}, []string{"migrations", "public_api"}
+	if r, err = db.SaveAssistantSetup(ctx, x, s); err != nil {
+		t.Fatal(err)
+	}
+	if r.RuleIDs["public_api"] != id || r.RuleIDs["migrations"] == "" {
+		t.Fatalf("rule ids = %v, want public_api → %s and the migrations rule", r.RuleIDs, id)
+	}
+	if n := count(t, db, `SELECT COUNT(*) FROM member_rules WHERE member_id = ?`, m); n != 2 {
+		t.Fatalf("rules = %d, want the kept restriction and the migrations rule", n)
+	}
+	if rule, _ = db.GetMemberRule(ctx, m, id); rule.State != "active" || !rule.Held {
+		t.Fatalf("kept restriction = %+v, want it as it was", rule)
+	}
+}
+
+// TestSetupSaveSeesARuleChangedInItsTransaction: a rule turned off after
+// the form read it makes the save a conflict that writes nothing, though
+// the record did not move.
+func TestSetupSaveSeesARuleChangedInItsTransaction(t *testing.T) {
+	t.Parallel()
+	db, _ := openRulesDB(t)
+	m := mustCreateMember(t, db).ID
+	ctx := context.Background()
+	x := &ruleStoreSetupTx{db: db}
+	ci := SetupRule{Key: "ci", Words: "Ask me first about CI changes", SourceRef: "setup:v1:q3:ci", PathGlobs: []string{".github/workflows/**"}}
+	r, err := db.SaveAssistantSetup(ctx, x, setupSave(m, 0, nil, ci))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := r.RuleIDs["ci"]
+	rule, err := db.GetMemberRule(ctx, m, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]RuleSeen{id: {Words: rule.Words, State: rule.State, Held: rule.Held}}
+	if _, err = db.SetMemberRuleState(ctx, m, id, rule.ChangedAt, "off", RuleActor{Via: "dashboard"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	s := setupSave(m, r.Version, nil, ci)
+	s.Seen = seen
+	if _, err = db.SaveAssistantSetup(ctx, x, s); !errors.Is(err, ErrSetupConflict) {
+		t.Fatalf("save over a rule changed since the form = %v, want ErrSetupConflict", err)
+	}
+	if rule, _ = db.GetMemberRule(ctx, m, id); rule.State != "off" {
+		t.Fatalf("rule = %s, want it left off", rule.State)
+	}
+	if again, _ := db.AssistantSetup(ctx, m); again.Version != r.Version {
+		t.Fatalf("record version = %d, want %d", again.Version, r.Version)
+	}
+}
+
+// TestSetupSwapAtTheRuleLimit: with 200 active rules, a new typed line in
+// place of the old one is saved; one more rule is still refused.
+func TestSetupSwapAtTheRuleLimit(t *testing.T) {
+	t.Parallel()
+	db, _ := openRulesDB(t)
+	m := mustCreateMember(t, db).ID
+	ctx := context.Background()
+	x := &ruleStoreSetupTx{db: db}
+	typed := SetupRule{Key: TypedRuleKey, Words: "Ask me before touching billing", SourceRef: "setup:v1:q3:typed"}
+	r, err := db.SaveAssistantSetup(ctx, x, setupSave(m, 0, nil, typed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.db.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+		INSERT INTO member_rules (id, member_id, entry_id, words, source, said_at, direction, enforcement, state, created_at, changed_at)
+		SELECT 'rul-fill' || i, ?, 'mem-fill' || i, 'ask me before step ' || i, 'settings', 1, 'narrow', 'judged', 'active', 1, 1 FROM n`,
+		maxActiveRules-1, m); err != nil {
+		t.Fatal(err)
+	}
+	old := r.RuleIDs[TypedRuleKey]
+	swap := SetupRule{Key: TypedRuleKey, Words: "Ask me before deploys", SourceRef: "setup:v1:q3:typed"}
+	if r, err = db.SaveAssistantSetup(ctx, x, setupSave(m, r.Version, nil, swap)); err != nil {
+		t.Fatalf("swap at the limit = %v", err)
+	}
+	if rule, _ := db.GetMemberRule(ctx, m, old); rule.State != "off" || r.RuleIDs[TypedRuleKey] == old {
+		t.Fatalf("old line %s, ids %v; want it off and the new line saved", rule.State, r.RuleIDs)
+	}
+	ci := SetupRule{Key: "ci", Words: "Ask me first about CI changes", SourceRef: "setup:v1:q3:ci", PathGlobs: []string{".github/workflows/**"}}
+	if _, err = db.SaveAssistantSetup(ctx, x, setupSave(m, r.Version, nil, swap, ci)); !errors.Is(err, ErrRuleLimit) {
+		t.Fatalf("a 201st rule = %v, want ErrRuleLimit", err)
 	}
 }

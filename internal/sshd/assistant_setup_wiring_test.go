@@ -19,7 +19,7 @@ import (
 func storeSetupEnv(t *testing.T, carry func(context.Context, domain.MemberID, string) (reason.Reason, string, error)) (*setupEnv, StoreSetup) {
 	t.Helper()
 	se := newSetupEnv(t, true)
-	w := StoreSetup{DB: se.e.db, Carry: carry, RulesGate: true}
+	w := StoreSetup{DB: se.e.db, Carry: carry, RulesGate: true, MemoryOn: true}
 	se.e.srv.cfg.Setup = w
 	return se, w
 }
@@ -215,5 +215,74 @@ func TestStoreSetupWithoutCarryListsNoAgents(t *testing.T) {
 				t.Fatalf("ordinary = %+v, want %d lines", f.Ordinary, tc.want)
 			}
 		})
+	}
+}
+
+// TestStoreSetupLeavesAGrantSetAnotherWay: a save that keeps the member's
+// level applies no level, so a grant set by capabilities stays as it was.
+func TestStoreSetupLeavesAGrantSetAnotherWay(t *testing.T) {
+	t.Parallel()
+	se, _ := storeSetupEnv(t, nil)
+	m := se.e.member.ID
+	ctx := context.Background()
+	app := &domain.Workspace{Name: "app", BaseBranch: "main", OwnerID: m}
+	if err := se.e.db.CreateWorkspace(ctx, app); err != nil {
+		t.Fatal(err)
+	}
+	f := se.get(t, m)
+	res, perr := se.save(se.device(m), m, saveParams(f, 0, "answered", &protocol.SetupAnswers{Level: setup.LevelCarry, Chips: []string{}}))
+	if perr != nil || res.State != protocol.SetupStateSaved {
+		t.Fatalf("save = %+v, %v; want saved", res, perr)
+	}
+	g, err := se.e.db.GetGrant(ctx, m, app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expires := time.Now().Add(72 * time.Hour)
+	if g, err = se.e.db.SetGrant(ctx, store.GrantChange{Member: m, Workspace: app.ID, Capabilities: []store.GrantCapability{store.CapObserve},
+		ExpiresAt: &expires, BaseVersion: g.Version, Writer: store.GrantWriter{By: m, Via: "cli"}}); err != nil {
+		t.Fatal(err)
+	}
+	f = se.get(t, m)
+	res, perr = se.save(se.device(m), m, saveParams(f, res.Record.Version, "answered", &protocol.SetupAnswers{Level: setup.LevelCarry, Chips: []string{"ci"}}))
+	if perr != nil || res.State != protocol.SetupStateSaved {
+		t.Fatalf("chips-only save = %+v, %v; want saved", res, perr)
+	}
+	after, err := se.e.db.GetGrant(ctx, m, app.ID)
+	if err != nil || after.Version != g.Version || !slices.Equal(after.Capabilities, []store.GrantCapability{store.CapObserve}) || after.ExpiresAt == nil {
+		t.Fatalf("grant = %+v, %v; want the grant set by capabilities as it was", after, err)
+	}
+}
+
+// TestStoreSetupFollowsARuleTurnedOnInRules: a chip unticked in the setup
+// whose rule is turned back on in Settings > Rules arrives ticked.
+func TestStoreSetupFollowsARuleTurnedOnInRules(t *testing.T) {
+	t.Parallel()
+	se, _ := storeSetupEnv(t, nil)
+	m := se.e.member.ID
+	ctx := context.Background()
+	f := se.get(t, m)
+	res, perr := se.save(se.device(m), m, saveParams(f, 0, "answered", &protocol.SetupAnswers{Level: setup.LevelCarry, Chips: []string{"ci"}}))
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	rules, err := se.e.db.ListMemberRules(ctx, m, store.RuleList{})
+	if err != nil || len(rules) != 1 {
+		t.Fatalf("rules = %+v, %v; want the CI rule", rules, err)
+	}
+	id := rules[0].ID
+	f = se.get(t, m)
+	if res, perr = se.save(se.device(m), m, saveParams(f, res.Record.Version, "answered", &protocol.SetupAnswers{Level: setup.LevelCarry, Chips: []string{}})); perr != nil {
+		t.Fatal(perr)
+	}
+	r, err := se.e.db.GetMemberRule(ctx, m, id)
+	if err != nil || r.State != "off" {
+		t.Fatalf("rule after untick = %+v, %v; want off", r, err)
+	}
+	if _, err = se.e.db.SetMemberRuleState(ctx, m, id, r.ChangedAt, "active", store.RuleActor{Via: "dashboard"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if f = se.get(t, m); !slices.Equal(f.Prefill.Chips, []string{"ci"}) || len(f.Locked) != 0 {
+		t.Fatalf("prefill = %+v, locked = %v; want the CI chip ticked", f.Prefill, f.Locked)
 	}
 }

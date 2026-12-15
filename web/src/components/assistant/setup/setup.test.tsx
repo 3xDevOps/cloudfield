@@ -66,7 +66,8 @@ function form(over: Partial<SetupForm> = {}): SetupForm {
     level_version: 0,
     assistant_off: false,
     ordinary: [],
-    kept: {},
+    locked: {},
+    rules_digest: 'r1',
     ...over,
   }
 }
@@ -243,17 +244,46 @@ describe('the setup questions', () => {
     expect(await within(aside).findByText('Saved: Ask me everything. Ask me first about CI changes.')).toBeDefined()
   })
 
-  it('keep a kept restriction ticked and send the member to Rules to lift it', async () => {
-    vi.mocked(setupApi.get).mockResolvedValue(form({ prefill: { level: 'carry', chips: ['ci'] }, kept: { ci: 'rule-ci' } }))
+  it('lock a kept restriction ticked and an edited rule unticked, each with its reason and the way to Rules', async () => {
+    vi.mocked(setupApi.get).mockResolvedValue(form({ prefill: { level: 'carry', chips: ['ci'] },
+      locked: { ci: { rule: 'rul-ci0000001', why: 'kept' }, migrations: { rule: 'rul-mig000001', why: 'edited' }, typed: { rule: 'rul-typ000001', why: 'edited' } } }))
     const aside = await openPanel()
     const region = await within(aside).findByRole('region', { name: 'How I work' })
     const ci = within(region).getByRole('checkbox', { name: 'CI changes' })
     expect(ci.getAttribute('aria-checked')).toBe('true')
     expect(ci.hasAttribute('disabled')).toBe(true)
-    expect(within(region).getByRole('checkbox', { name: 'Database migrations' }).hasAttribute('disabled')).toBe(false)
-    expect(within(region).getByText(/Restriction kept/)).toBeDefined()
-    await userEvent.click(within(region).getByRole('button', { name: 'Review or lift in Rules' }))
-    expect(useStore.getState().route).toEqual({ name: 'settings', params: { section: 'rules', entry: 'rule-ci' } })
+    expect(document.getElementById(ci.getAttribute('aria-describedby')!)?.textContent).toMatch(/^Restriction kept · Review or lift in Rules/)
+    const mig = within(region).getByRole('checkbox', { name: 'Database migrations' })
+    expect(mig.getAttribute('aria-checked')).toBe('false')
+    expect(mig.hasAttribute('disabled')).toBe(true)
+    expect(document.getElementById(mig.getAttribute('aria-describedby')!)?.textContent).toMatch(/^Edited in Rules · Open Rules/)
+    const typed = within(region).getByRole('textbox', { name: 'Something else, in your words' }) as HTMLInputElement
+    expect(typed.disabled).toBe(true)
+    expect(within(region).getByRole('button', { name: 'Open Rules: Database migrations' })).toBeDefined()
+    expect(within(region).getByRole('button', { name: 'Open Rules: Something else, in your words' })).toBeDefined()
+    await userEvent.click(within(region).getByRole('button', { name: 'Review or lift in Rules: CI changes' }))
+    expect(useStore.getState().route).toEqual({ name: 'settings', params: { section: 'rules' } })
+  })
+
+  it('show the answers read-only, with the server’s reason, where it takes no new rules', async () => {
+    const [level, askFirst] = form().questions
+    vi.mocked(setupApi.get).mockResolvedValue(form({ prefill: { level: 'carry', chips: ['ci'] },
+      questions: [level, { ...askFirst, read_only: true, note: 'The Assistant’s memory is off on this server, so these answers stay as they are.' }] }))
+    const aside = await openPanel()
+    const region = await within(aside).findByRole('region', { name: 'How I work' })
+    for (const name of ['CI changes', 'Database migrations']) expect(within(region).getByRole('checkbox', { name }).hasAttribute('disabled')).toBe(true)
+    expect((within(region).getByRole('textbox', { name: 'Something else, in your words' }) as HTMLInputElement).disabled).toBe(true)
+    expect(within(region).getByText('The Assistant’s memory is off on this server, so these answers stay as they are.')).toBeDefined()
+    expect(within(region).getByRole('radio', { name: /Ask me everything/ }).hasAttribute('disabled')).toBe(false)
+  })
+
+  it('say the rules changed when a rule moved in Settings > Rules while the form was open', async () => {
+    vi.mocked(setupApi.get).mockResolvedValue(form({ record, prefill: { level: 'carry', chips: ['ci'] } }))
+    const aside = await openPanel()
+    vi.mocked(setupApi.save).mockResolvedValue({ state: 'conflict', record, form: form({ record, rules_digest: 'r2', prefill: { level: 'carry', chips: [] } }) })
+    await userEvent.click(within(aside).getByRole('button', { name: 'Carry my work' }))
+    expect(await within(aside).findByText('Your rules changed in Settings > Rules since this opened. Check the answers and save again.')).toBeDefined()
+    expect(within(aside).getByRole('checkbox', { name: 'CI changes' }).getAttribute('aria-checked')).toBe('false')
   })
 
   it('keep a capped option a choice, tagged with the limit, and say why once it is chosen, with who can change it', async () => {
@@ -292,11 +322,12 @@ describe('the setup questions', () => {
     expect(within(sheet).getByRole('button', { name: 'Copy request' })).toBeDefined()
   })
 
-  it('show the answers saved on another device on a conflict', async () => {
+  it('show the answers saved on another device on a conflict, as their rules now stand', async () => {
     const aside = await openPanel()
     await waitFor(() => expect(outcomes()).toEqual(['shown']))
-    vi.mocked(setupApi.save).mockResolvedValue({ state: 'conflict', record: { ...record, version: 2, outcome: 'answered', level: 'answer_routine', chips: ['migrations'] },
-      form: form({ offer: 'none', record: { ...record, version: 2, outcome: 'answered', level: 'answer_routine', chips: ['migrations'] }, prefill: { level: 'answer_routine', chips: ['migrations'] } }) })
+    const saved = { ...record, version: 2, outcome: 'answered' as const, level: 'answer_routine', chips: ['migrations', 'ci'] }
+    vi.mocked(setupApi.save).mockResolvedValue({ state: 'conflict', record: saved,
+      form: form({ offer: 'none', record: saved, prefill: { level: 'answer_routine', chips: ['migrations'] } }) })
     await userEvent.click(within(aside).getByRole('button', { name: 'Carry my work' }))
     const notice = await within(aside).findByText(/Saved on your other device at .*: Answer the routine\. Ask me first about Database migrations\./)
     const region = within(aside).getByRole('region', { name: 'How I work' })

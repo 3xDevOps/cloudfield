@@ -14,6 +14,8 @@ export type SetupQuestion = {
   placeholder?: string
   optional?: boolean
   typed?: boolean
+  /** The answers show as they are: the server takes no new rules. */
+  read_only?: boolean
   options: SetupOption[]
 }
 export type SetupLine = { id: string; text: string; action?: { label: string; target: string } }
@@ -48,8 +50,11 @@ export type SetupForm = {
   record?: SetupRecord
   assistant_off: boolean
   ordinary: SetupAgentLine[]
-  kept: Record<string, string>
+  locked: Record<string, SetupLock>
+  rules_digest: string
 }
+/** An answer only Settings > Rules changes: a restriction the member kept, or a rule they edited there. */
+export type SetupLock = { rule: string; why: 'kept' | 'edited' }
 export type SetupSaveResult = { state: 'saved' | 'conflict' | 'form_changed'; record: SetupRecord; form?: SetupForm }
 
 export const setupApi = {
@@ -60,6 +65,7 @@ export const setupApi = {
       digest: form.digest,
       base_version: form.record?.version ?? 0,
       level_version: form.level_version,
+      rules_digest: form.rules_digest,
       outcome,
       ...(answers && { answers }),
     }),
@@ -71,7 +77,7 @@ export function levelName(form: SetupForm, level: string | undefined): string {
 }
 
 /** One line on what a saved setup holds: its level and the chips it asks first about. */
-export function savedLine(form: SetupForm, record: Pick<SetupRecord, 'level' | 'chips'>): string {
+export function savedLine(form: SetupForm, record: Pick<SetupAnswers, 'level' | 'chips'>): string {
   const chips = form.questions.find((q) => q.kind === 'ask_first')?.options.filter((o) => record.chips.includes(o.id)).map((o) => o.label) ?? []
   return `${levelName(form, record.level)}.${chips.length > 0 ? ` Ask me first about ${chips.join(', ')}.` : ''}`
 }

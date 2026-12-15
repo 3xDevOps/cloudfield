@@ -258,9 +258,17 @@ or **Keep current settings**, and nothing changes until they save. Only you save
 these answers, in the Cloudfield app on a signed-in device. A level above your
 team's limit in every workspace stays a choice, tagged with the most any
 workspace allows. It is saved, and in each workspace the Assistant works at
-that workspace's limit. A topic whose rule you forgot but kept as a
-[restriction](assistant-memory.md#change-a-rule) stays ticked, with
-`Restriction kept · Review or lift in Rules`; lift it there.
+that workspace's limit. A save that keeps your level leaves your workspace
+grants as they are.
+
+The ask-first answers follow your rules in **Settings > Rules**: one you turn
+off there shows unticked, and one you turn on shows ticked. A topic whose rule
+you forgot but kept as a [restriction](assistant-memory.md#change-a-rule)
+stays ticked, with `Restriction kept · Review or lift in Rules`. One you edited
+there shows `Edited in Rules · Open Rules`, and the setup leaves it to Rules. A
+rule changed in Rules while the questions are open makes **Save** say so and
+show the answers again. With `assistant-memory` off, the answers show as they
+are and only the level changes.
 
 **Settings > Assistant > How I work** shows your level, each workspace where a
 cap, a Pause or a revoked grant changes it, what the Assistant asks you first

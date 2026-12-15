@@ -20,9 +20,14 @@ type StoreSetup struct {
 	DB        *store.DB
 	Carry     func(ctx context.Context, m domain.MemberID, agent string) (reason.Reason, string, error)
 	RulesGate bool
+	// MemoryOn is whether the Assistant's memory is on, so the server
+	// accepts new rules.
+	MemoryOn bool
 }
 
 func (w StoreSetup) RulesLive() bool { return w.RulesGate }
+
+func (w StoreSetup) RulesWritable() bool { return w.MemoryOn }
 
 var _ SetupWiring = StoreSetup{}
 
@@ -38,12 +43,16 @@ func (w StoreSetup) RuleOff(ctx context.Context, tx *sql.Tx, m domain.MemberID, 
 	return w.DB.SetupRuleOff(ctx, tx, m, id, gw)
 }
 
-func (w StoreSetup) RuleState(ctx context.Context, m domain.MemberID, ruleID string) (string, bool, bool, error) {
+func (w StoreSetup) RuleState(ctx context.Context, m domain.MemberID, ruleID string) (store.RuleSeen, error) {
 	r, err := w.DB.GetMemberRule(ctx, m, ruleID)
 	if err != nil {
-		return "", false, false, err
+		return store.RuleSeen{}, err
 	}
-	return r.Words, r.State == "active", r.Held, nil
+	return store.RuleSeen{Words: r.Words, State: r.State, Held: r.Held}, nil
+}
+
+func (w StoreSetup) RuleSeen(ctx context.Context, tx *sql.Tx, m domain.MemberID, ruleID string) (store.RuleSeen, error) {
+	return w.DB.SetupRuleSeen(ctx, tx, m, ruleID)
 }
 
 func (w StoreSetup) MemberLevel(ctx context.Context, m domain.MemberID) (string, int, error) {

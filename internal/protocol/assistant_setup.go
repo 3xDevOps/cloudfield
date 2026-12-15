@@ -56,10 +56,25 @@ type SetupForm struct {
 	// ordinary sessions rather than carried ones, read when the form was;
 	// it is outside the digest, since no answer depends on it.
 	Ordinary []SetupAgentLine `json:"ordinary"`
-	// Kept maps each ticked chip whose rule is a restriction the member
-	// kept to that rule's id: it stays ticked, and only Settings > Rules
-	// lifts it.
-	Kept map[string]string `json:"kept"`
+	// Locked holds each answer, a chip or "typed", whose rule only
+	// Settings > Rules changes; a save leaves it as it is.
+	Locked map[string]SetupLock `json:"locked"`
+	// RulesDigest is the digest of the rules the form shows; a save
+	// against another one is a conflict.
+	RulesDigest string `json:"rules_digest"`
+}
+
+// Why an answer is locked.
+const (
+	SetupLockKept   = "kept"
+	SetupLockEdited = "edited"
+)
+
+// SetupLock is a locked answer: its rule and why only Settings > Rules
+// changes it, a restriction the member kept or a rule they edited there.
+type SetupLock struct {
+	Rule string `json:"rule"`
+	Why  string `json:"why"`
 }
 
 // SetupAgentLine says why one agent's sessions start as ordinary sessions:
@@ -80,10 +95,13 @@ type SetupQuestion struct {
 	Tag  string `json:"tag,omitempty"`
 	Note string `json:"note,omitempty"`
 	// Placeholder is the typed line's hint, on a question with Typed.
-	Placeholder string        `json:"placeholder,omitempty"`
-	Optional    bool          `json:"optional,omitempty"`
-	Typed       bool          `json:"typed,omitempty"`
-	Options     []SetupOption `json:"options"`
+	Placeholder string `json:"placeholder,omitempty"`
+	Optional    bool   `json:"optional,omitempty"`
+	Typed       bool   `json:"typed,omitempty"`
+	// ReadOnly shows the answers as they are: the server takes no new
+	// rules.
+	ReadOnly bool          `json:"read_only,omitempty"`
+	Options  []SetupOption `json:"options"`
 }
 
 // SetupOption is one answer to a question, with its one line.
@@ -158,6 +176,7 @@ type SetupSaveParams struct {
 	LevelVersion int           `json:"level_version"`
 	Outcome      string        `json:"outcome"`
 	Answers      *SetupAnswers `json:"answers,omitempty"`
+	RulesDigest  string        `json:"rules_digest,omitempty"`
 }
 
 // SetupSaveResult is a save's result: saved, or why nothing was written.
