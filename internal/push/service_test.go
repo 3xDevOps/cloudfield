@@ -1147,7 +1147,7 @@ func TestAFailedReadDoesNotClearTheSink(t *testing.T) {
 // or shown in the sink, whatever the parent does.
 // TestARefusedSubsessionIsClearedOnceOpenedOrArchived holds that a
 // subsession refused at launch, which only a carried session could run, is
-// pushed until the person opens or archives it.
+// pushed at once at any level until the person opens or archives it.
 func TestARefusedSubsessionIsClearedOnceOpenedOrArchived(t *testing.T) {
 	t.Parallel()
 	refusal := domain.CarriedParentReasonPrefix + " and it cannot right now: a repository uses Git LFS. Fix that, or start a new session."
@@ -1169,7 +1169,7 @@ func TestARefusedSubsessionIsClearedOnceOpenedOrArchived(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t)
-			h.level(h.ada, protocol.NotifyAll)
+			h.level(h.ada, protocol.NotifyBlockers)
 			phone := h.subscribe(h.ada)
 			parent := h.run(h.ada, "Lead the migration", domain.LaunchACP)
 			reserved, _, err := h.db.ReserveChild(h.ctx, &domain.ChildReservation{

@@ -240,8 +240,7 @@ func AttentionBody(run *domain.Run) string {
 // Waiting and working never do; a reported success is finishedOf's.
 func statusBody(run *domain.Run) string {
 	if !run.NeedsAttention(false) {
-		if rest, ok := strings.CutPrefix(run.Reason, "provisioning: "); ok && strings.HasPrefix(rest, domain.CarriedParentReasonPrefix) && run.Status == domain.RunFailed &&
-			run.FinishUnopened && run.ArchivedAt == nil {
+		if rest, ok := refusedChild(run); ok {
 			return rest
 		}
 		if run.OutcomeHeld() || !run.OutcomeUnseen || run.Status != domain.RunFailed {
@@ -294,6 +293,14 @@ func statusBody(run *domain.Run) string {
 		return "Agent failed"
 	}
 	return "Agent reported failure, review the result"
+}
+
+// refusedChild is the refusal of a subsession its carried parent's launch
+// could not start, while nobody has opened or archived it.
+func refusedChild(run *domain.Run) (string, bool) {
+	rest, ok := strings.CutPrefix(run.Reason, "provisioning: ")
+	return rest, ok && strings.HasPrefix(rest, domain.CarriedParentReasonPrefix) && run.Status == domain.RunFailed &&
+		run.FinishUnopened && run.ArchivedAt == nil
 }
 
 func firstInput(inputs []domain.RunInputRequest, kinds ...string) *domain.RunInputRequest {
