@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -74,7 +75,7 @@ func dispatchCard(t *testing.T, run, method, params string) ([]protocol.Assistan
 	t.Helper()
 	var cards []protocol.AssistantConfirmation
 	caller := &launchListCaller{sessionCaller{run: run}}
-	s := &Server{Caller: caller, Member: "m1", Access: true, AdmitRead: allowReads, Confirm: func(_ context.Context, c protocol.AssistantConfirmation) error {
+	s := &Server{Caller: caller, Member: "m1", Access: true, Actions: true, AdmitRead: allowReads, Confirm: func(_ context.Context, c protocol.AssistantConfirmation) error {
 		cards = append(cards, c)
 		return errors.New("declined")
 	}}
@@ -252,5 +253,64 @@ func TestDailyRepublishCardRows(t *testing.T) {
 	again, _ := dailyFacts[protocol.MethodRunRepublish](&Server{Caller: &sessionCaller{run: strings.Replace(ended, "0123abcd", "89abcdef", 1)}, Member: "m1"}, t.Context(), json.RawMessage(`{"run_id":"run-1"}`))
 	if after := factOf(again, "publish_refusals"); after == nil || *after == *before {
 		t.Fatalf("republish facts after a new head = %+v, want them changed from %q", again, *before)
+	}
+}
+
+func init() {
+	run := func(over string) Caller { return &launchListCaller{sessionCaller{run: sessionRun(over)}} }
+	target := protocol.DailyTarget{Kind: protocol.DailyTargetRun, ID: "run-1", Label: "Fix login"}
+	who := []protocol.DailyFact{{Name: "owner", Label: "Owner", Value: "you"}, {Name: "controller", Label: "In control", Value: "nobody"}}
+	facts := func(extra ...protocol.DailyFact) []protocol.DailyFact { return append(slices.Clone(who), extra...) }
+	sleep := facts(protocol.DailyFact{Name: "status", Label: "Status", Value: "running"},
+		protocol.DailyFact{Name: "asleep", Label: "Asleep since", Value: "2026-12-01T09:00:00Z"}, protocol.DailyFact{Name: "sandbox", Label: "Sandbox", Value: "awake"})
+	id := map[string]string{"run_id": "run-1"}
+	ended := `"status":"abandoned","publish_refusals":[{"branch":"fix-login","head":"0123abcd","outcome":"failed","retry":true}]`
+	for method, tc := range map[string]dailyCase{
+		protocol.MethodRunInterrupt: {id, run(""), protocol.DailyCard{Title: "Stop the current turn", Confirm: "Stop the turn", Target: target,
+			Lines: []protocol.DailyLine{{Label: "Turn", Value: "Started 2026-12-01T10:00:00Z"}, {Label: "Effect", Value: "Its agent stops what it is doing and waits for your next message."}},
+			Facts: facts(protocol.DailyFact{Name: "turn", Label: "Current turn", Value: "2026-12-01T10:00:00Z"})}},
+		protocol.MethodRunOptionSet: {map[string]string{"run_id": "run-1", "model": "sonnet"}, run(""), protocol.DailyCard{Title: "Change model and effort", Confirm: "Change", Target: target,
+			Lines: []protocol.DailyLine{{Label: "Model", Value: "opus → sonnet"}, {Label: "Effort", Value: "unchanged"},
+				{Label: "Effect", Value: "The agent may report a value under another name; the session's page shows what it took."}},
+			Facts: facts(protocol.DailyFact{Name: "model", Label: "Model", Value: "opus"}, protocol.DailyFact{Name: "effort", Label: "Effort", Value: "high"})}},
+		protocol.MethodRunWake: {id, run(""), protocol.DailyCard{Title: "Wake session", Confirm: "Wake", Target: target,
+			Lines: []protocol.DailyLine{{Label: "Asleep", Value: "Asleep since 2026-12-01T09:00:00Z"}}, Facts: sleep}},
+		protocol.MethodRunRelease: {id, run(""), protocol.DailyCard{Title: "Free the sandbox", Confirm: "Free the sandbox", Lost: "Its running processes and terminals stop.", Target: target,
+			Lines: []protocol.DailyLine{{Label: "Freed", Value: "Freed: the sandbox, its running processes and terminals."},
+				{Label: "Kept", Value: "Kept: the session, its checkout, branch and conversation."}, {Label: "Then", Value: "Resume starts a new sandbox."}}, Facts: sleep}},
+		protocol.MethodRunWaitCancel: {map[string]string{"run_id": "run-1", "wait_id": "w-1"}, run(""), protocol.DailyCard{Title: "Cancel a wait", Confirm: "Cancel the wait", Target: target,
+			Lines: []protocol.DailyLine{{Label: "Waits for", Value: "pr:acme/shop#7 merged"}, {Label: "Effect", Value: "The session's wait returns cancelled."}},
+			Facts: facts(protocol.DailyFact{Name: "wait", Label: "Wait", Value: "pending"})}},
+		protocol.MethodLaunchWaitingCancel: {map[string]string{"id": "run-9"}, run(""), protocol.DailyCard{Title: "Cancel a waiting launch", Confirm: "Cancel the launch",
+			Target: protocol.DailyTarget{Kind: protocol.DailyTargetRun, ID: "run-9", Label: "triage the flaky test…"},
+			Lines:  []protocol.DailyLine{{Label: "Workspace", Value: "shop"}, {Label: "Agent", Value: "claude"}, {Label: "Waiting since", Value: "2026-12-01T08:00:00Z"}},
+			Body:   &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "Task", Text: "triage the flaky test\nthen fix it"},
+			Facts:  []protocol.DailyFact{{Name: "launch", Label: "Launch", Value: "waiting"}}}},
+		protocol.MethodRunConversation: {map[string]string{"run_id": "run-1", "action": "retry"}, run(""), protocol.DailyCard{Title: "Retry the conversation", Confirm: "Retry", Target: target,
+			Lines: []protocol.DailyLine{{Label: "Error", Value: "agent did not restore it"}, {Label: "Effect", Value: "Restores the conversation the session recorded."}},
+			Facts: facts(protocol.DailyFact{Name: "conversation_error", Label: "Conversation", Value: "agent did not restore it"})}},
+		protocol.MethodRunChildrenAllow: {map[string]string{"run_id": "run-1", "children": "off"}, run(""), protocol.DailyCard{Title: "Turn subsessions off", Confirm: "Turn off", Target: target,
+			Lines: []protocol.DailyLine{{Label: "Now", Value: "the owner's setting"}, {Label: "After", Value: "off"}},
+			Facts: facts(protocol.DailyFact{Name: "children", Label: "Subsessions", Value: "the owner's setting"})}},
+		protocol.MethodRunRepublish: {id, run(ended), protocol.DailyCard{Title: "Publish branches again", Confirm: "Publish again", Target: target,
+			Lines: []protocol.DailyLine{{Label: "Effect", Value: "Runs the hourly try now, for at most 5 minutes."}},
+			Body:  &protocol.DailyBody{Kind: protocol.DailyBodyTable, Label: "Branches", Rows: [][]string{{"Branch", "Head", "This try"}, {"fix-login", "0123abcd", "will be tried"}}},
+			Facts: facts(protocol.DailyFact{Name: "publish_refusals", Label: "Unpublished branches", Value: "fix-login at 0123abcd (failed, retry true)"})}},
+	} {
+		dailyCases[method] = tc
+	}
+}
+
+// TestDailySessionOffNotServed: with assistant-actions off, no session
+// action is served, and none reaches the server.
+func TestDailySessionOffNotServed(t *testing.T) {
+	methods := append(slices.Collect(maps.Keys(sessionCalls)), protocol.MethodRunRepublish)
+	for _, method := range methods {
+		caller := &launchListCaller{sessionCaller{run: sessionRun("")}}
+		s := &Server{Caller: caller, Member: "m1", Access: true, AdmitRead: allowReads, Confirm: func(context.Context, protocol.AssistantConfirmation) error { return nil }}
+		_, rpcErr, _ := s.dispatch(t.Context(), protocol.Request{Method: method, Params: json.RawMessage(`{"run_id":"run-1"}`)})
+		if rpcErr == nil || rpcErr.Code != protocol.CodeMethodNotFound || len(caller.called()) != 0 || s.Reachable(method) == nil {
+			t.Errorf("%s with assistant-actions off = %v, called %v; want method not found", method, rpcErr, caller.called())
+		}
 	}
 }

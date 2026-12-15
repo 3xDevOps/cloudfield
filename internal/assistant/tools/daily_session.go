@@ -120,7 +120,7 @@ func interruptCard(s *Server, ctx context.Context, req protocol.Request, c *prot
 	}
 	p.Turn = *run.TurnStartedAt
 	c.Params, _ = json.Marshal(p)
-	card.Title = "Stop the current turn"
+	card.Title, card.Confirm = "Stop the current turn", "Stop the turn"
 	card.Lines = append(card.Lines,
 		protocol.DailyLine{Label: "Turn", Value: "Started " + p.Turn},
 		protocol.DailyLine{Label: "Effect", Value: "Its agent stops what it is doing and waits for your next message."})
@@ -150,7 +150,7 @@ func modelCard(s *Server, ctx context.Context, req protocol.Request, c *protocol
 		}
 		return cmp.Or(before, "default") + " → " + after
 	}
-	card.Title = "Change model and effort"
+	card.Title, card.Confirm = "Change model and effort", "Change"
 	card.Lines = append(card.Lines,
 		protocol.DailyLine{Label: "Model", Value: change(run.Model, p.Model)},
 		protocol.DailyLine{Label: "Effort", Value: change(run.Effort, p.Effort)},
@@ -163,7 +163,7 @@ func wakeCard(s *Server, ctx context.Context, req protocol.Request, c *protocol.
 	if rpcErr != nil {
 		return card, rpcErr
 	}
-	card.Title = "Wake session"
+	card.Title, card.Confirm = "Wake session", "Wake"
 	switch {
 	case domain.RunStatus(run.Status).Terminal():
 		return card, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: session %s has ended; resume it instead", req.Method, run.ID)}
@@ -194,7 +194,8 @@ func releaseCard(s *Server, ctx context.Context, req protocol.Request, c *protoc
 	if run.Sandbox != nil && run.Sandbox.State == protocol.SandboxNone {
 		return card, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: session %s has no sandbox to free", req.Method, run.ID)}
 	}
-	card.Title = "Free the sandbox"
+	card.Title, card.Confirm = "Free the sandbox", "Free the sandbox"
+	card.Lost = "Its running processes and terminals stop."
 	card.Lines = append(card.Lines,
 		protocol.DailyLine{Label: "Freed", Value: "Freed: the sandbox, its running processes and terminals."},
 		protocol.DailyLine{Label: "Kept", Value: "Kept: the session, its checkout, branch and conversation."},
@@ -215,7 +216,7 @@ func waitCard(s *Server, ctx context.Context, req protocol.Request, c *protocol.
 	if rpcErr != nil {
 		return card, rpcErr
 	}
-	card.Title = "Cancel a wait"
+	card.Title, card.Confirm = "Cancel a wait", "Cancel the wait"
 	card.Lines = append(card.Lines,
 		protocol.DailyLine{Label: "Waits for", Value: w.Spec},
 		protocol.DailyLine{Label: "Effect", Value: "The session's wait returns cancelled."})
@@ -248,8 +249,9 @@ func launchCard(s *Server, ctx context.Context, req protocol.Request, _ *protoco
 		return protocol.DailyCard{}, rpcErr
 	}
 	return protocol.DailyCard{
-		Title:  "Cancel a waiting launch",
-		Target: protocol.DailyTarget{Kind: protocol.DailyTargetRun, ID: in.ID, Label: cardLabel(firstLine(in.Task))},
+		Title:   "Cancel a waiting launch",
+		Confirm: "Cancel the launch",
+		Target:  protocol.DailyTarget{Kind: protocol.DailyTargetRun, ID: in.ID, Label: cardLabel(firstLine(in.Task))},
 		Lines: []protocol.DailyLine{
 			{Label: "Workspace", Value: ws},
 			{Label: "Agent", Value: in.Harness},
@@ -298,9 +300,10 @@ func conversationCard(s *Server, ctx context.Context, req protocol.Request, c *p
 		return card, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: session %s has its conversation open; there is nothing to retry or replace", req.Method, run.ID)}
 	}
 	effect := "Restores the conversation the session recorded."
-	card.Title = "Retry the conversation"
+	card.Title, card.Confirm = "Retry the conversation", "Retry"
 	if p.Action == protocol.RunConversationNew {
-		card.Title, effect = "Start a new conversation", "Replaces it with a new conversation that starts with a brief of the old one. The sandbox is not touched."
+		card.Title, card.Confirm, effect = "Start a new conversation", "Start a new conversation", "Replaces it with a new conversation that starts with a brief of the old one. The sandbox is not touched."
+		card.Lost = "The old conversation is replaced."
 	}
 	if standard {
 		effect = "Starts the agent in place of the shell in its terminal."
@@ -329,12 +332,12 @@ func subsessionsCard(s *Server, ctx context.Context, req protocol.Request, c *pr
 		protocol.DailyLine{Label: "After", Value: setting(p.Children)})
 	switch p.Children {
 	case domain.ChildrenOn:
-		card.Title = "Turn subsessions on"
+		card.Title, card.Confirm = "Turn subsessions on", "Turn on"
 		card.Lines = append(card.Lines, protocol.DailyLine{Label: "Spend", Value: "Subsessions it starts spend your accounts."})
 	case domain.ChildrenOff:
-		card.Title = "Turn subsessions off"
+		card.Title, card.Confirm = "Turn subsessions off", "Turn off"
 	default:
-		card.Title = "Follow your subsession setting"
+		card.Title, card.Confirm = "Follow your subsession setting", "Follow the setting"
 		if c.OtherMember {
 			card.Title = "Follow the owner's subsession setting"
 		}
@@ -440,7 +443,7 @@ func republishCard(s *Server, ctx context.Context, req protocol.Request, c *prot
 	if tried == 0 {
 		return card, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: session %s has no branch this try would publish: %s", req.Method, run.ID, republishRows(run.PublishRefusals))}
 	}
-	card.Title = "Publish branches again"
+	card.Title, card.Confirm = "Publish branches again", "Publish again"
 	card.Lines = append(card.Lines, protocol.DailyLine{Label: "Effect", Value: fmt.Sprintf("Runs the hourly try now, for at most %d minutes.", int(protocol.RunRepublishTimeout.Minutes()))})
 	card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyTable, Label: "Branches", Rows: rows}
 	return card, nil

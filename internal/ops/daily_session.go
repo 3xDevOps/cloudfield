@@ -53,7 +53,7 @@ var sessionControls = map[string]struct {
 func runIDOnly(in sessionControlInput) any { return protocol.RunIDParams{RunID: in.RunID} }
 
 func init() {
-	Ops = append(Ops, opOf("aether_session_control", "Control a session", "", false, "",
+	op := opOf("aether_session_control", "Control a session", "", false, "",
 		"Use this when the user wants a live session's turn stopped (interrupt), its model or effort changed (set_model), a sleeping session woken (wake), "+
 			"its sandbox freed while it stays open (release), a wait cancelled (cancel_wait), a launch waiting for room cancelled (cancel_launch), "+
 			"its lost conversation retried or replaced (conversation), its subsessions turned on or off (subsessions), "+
@@ -65,7 +65,9 @@ func init() {
 		hints(true, false).offer(TierConfirmed).behindAccess().
 		calling(protocol.MethodRunInterrupt, protocol.MethodRunOptionSet, protocol.MethodRunWake, protocol.MethodRunRelease,
 			protocol.MethodRunWaitCancel, protocol.MethodLaunchWaitingCancel, protocol.MethodRunConversation, protocol.MethodRunChildrenAllow,
-			protocol.MethodRunRepublish))
+			protocol.MethodRunRepublish)
+	op.Daily = true
+	Ops = append(Ops, op)
 }
 
 func controlSession(ctx context.Context, c calls, in sessionControlInput) (string, any, error) {

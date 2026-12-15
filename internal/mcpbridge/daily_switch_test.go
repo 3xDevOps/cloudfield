@@ -18,13 +18,18 @@ func TestBridgeListsR1ToolsWhileActionsAreOff(t *testing.T) {
 	saved := ops.Ops
 	ops.Ops = append(slices.Clone(saved), daily)
 	t.Cleanup(func() { ops.Ops = saved })
-	var want []string
+	var want, all []string
 	for _, o := range ops.Ops {
-		if o.Tier != ops.TierNone && !o.Daily {
+		if o.Tier == ops.TierNone {
+			continue
+		}
+		all = append(all, o.Name)
+		if !o.Daily {
 			want = append(want, o.Name)
 		}
 	}
 	slices.Sort(want)
+	slices.Sort(all)
 	t.Setenv(coordtransport.AssistantAccessEnv, "1")
 	for _, value := range []string{"", "0", "1"} {
 		t.Setenv(coordtransport.AssistantActionsEnv, value)
@@ -39,8 +44,7 @@ func TestBridgeListsR1ToolsWhileActionsAreOff(t *testing.T) {
 		slices.Sort(names)
 		expect := want
 		if value == "1" {
-			expect = append(slices.Clone(want), daily.Name)
-			slices.Sort(expect)
+			expect = all
 		}
 		if !slices.Equal(names, expect) {
 			t.Fatalf("%s=%q lists %q, want %q", coordtransport.AssistantActionsEnv, value, names, expect)
