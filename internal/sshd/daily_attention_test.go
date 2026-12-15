@@ -13,9 +13,9 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-func cardItems(t *testing.T, e *testEnv, member domain.MemberID, params string) []protocol.AttentionItem {
+func cardItems(t *testing.T, e *testEnv, member domain.MemberID) []protocol.AttentionItem {
 	t.Helper()
-	res, perr := e.srv.attentionList(context.Background(), member, json.RawMessage(params))
+	res, perr := e.srv.attentionList(context.Background(), member, json.RawMessage(`{}`))
 	if perr != nil {
 		t.Fatal(perr)
 	}
@@ -56,13 +56,13 @@ func TestDailyCardIsANeedsYouItemOfItsMemberOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	items := cardItems(t, e, e.member.ID, `{}`)
+	items := cardItems(t, e, e.member.ID)
 	want := protocol.AttentionItem{Kind: protocol.AttentionKindAssistantCard, Title: "Commit in session run-1", Reason: "Fix login",
 		Since: now.Format(time.RFC3339), Card: &protocol.AttentionCard{ID: "card-daily", ExpiresAt: now.Add(10 * time.Minute).Format(time.RFC3339)}}
 	if len(items) != 1 || items[0].Title != want.Title || items[0].Reason != want.Reason || *items[0].Card != *want.Card {
 		t.Fatalf("the member's card items = %+v, want %+v", items, want)
 	}
-	if items := cardItems(t, e, other.ID, `{}`); len(items) != 0 {
+	if items := cardItems(t, e, other.ID); len(items) != 0 {
 		t.Fatalf("another member lists %+v", items)
 	}
 }
@@ -99,7 +99,7 @@ func TestConnectorAndAssistantListNoAssistantCard(t *testing.T) {
 		Card: string(raw), Origin: "{}", State: protocol.AssistantCardPending, CreatedAt: now, ExpiresAt: now.Add(10 * time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
-	if len(cardItems(t, e, e.member.ID, `{}`)) != 1 {
+	if len(cardItems(t, e, e.member.ID)) != 1 {
 		t.Fatal("the person's own Needs you does not list the card")
 	}
 	for name, got := range read() {
@@ -134,7 +134,7 @@ func TestNeedsYouReadRunsNothingInTheMembersEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	drafts := len(runsRecorded(e, "env-draft:"))
-	if items := cardItems(t, e, e.member.ID, `{}`); len(items) != 1 || items[0].Card.ID != "card-recipe" {
+	if items := cardItems(t, e, e.member.ID); len(items) != 1 || items[0].Card.ID != "card-recipe" {
 		t.Fatalf("Needs you lists %+v, want the recipe card", items)
 	}
 	if got := runsRecorded(e, "env-draft:"); len(got) != drafts {
