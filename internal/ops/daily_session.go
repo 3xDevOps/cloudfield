@@ -29,7 +29,7 @@ var sessionControls = map[string]struct {
 	"set_model": {protocol.MethodRunOptionSet, func(in sessionControlInput) any {
 		return protocol.RunOptionSetParams{RunID: in.RunID, Model: in.Model, Effort: in.Effort}
 	}, "Changed the model or effort of session %s."},
-	"wake":    {protocol.MethodRunWake, runIDOnly, "Woke session %s."},
+	"wake":    {protocol.MethodRunWake, runIDOnly, "Resumed session %s."},
 	"release": {protocol.MethodRunRelease, runIDOnly, "Freed the sandbox of session %s."},
 	"cancel_wait": {protocol.MethodRunWaitCancel, func(in sessionControlInput) any {
 		return protocol.RunWaitCancelParams{RunID: in.RunID, WaitID: in.WaitID}
