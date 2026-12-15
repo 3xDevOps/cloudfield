@@ -233,7 +233,7 @@ func (d *DB) PutMemoryEntry(ctx context.Context, member domain.MemberID, w memst
 		return memstore.Entry{}, fmt.Errorf("store: put memory entry: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
-	e, err := putMemoryEntryTx(ctx, tx, member, "", w)
+	e, err := putMemoryEntryTx(ctx, tx, member, "", w, d.memory.team.Load())
 	if err != nil {
 		return memstore.Entry{}, err
 	}
@@ -246,7 +246,7 @@ func (d *DB) PutMemoryEntry(ctx context.Context, member domain.MemberID, w memst
 // putMemoryEntryTx creates the entry at w's path, or writes a new version
 // of the one there in the same state group. id names the new entry; ""
 // makes a mem- id.
-func putMemoryEntryTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, id string, w memstore.Write) (memstore.Entry, error) {
+func putMemoryEntryTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, id string, w memstore.Write, team bool) (memstore.Entry, error) {
 	if err := memstore.CheckWrite(w); err != nil {
 		return memstore.Entry{}, err
 	}
@@ -291,7 +291,7 @@ func putMemoryEntryTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, i
 		next.Confirmed = memstore.Confirmed(w.WrittenBy)
 		next.TouchedPrivate = next.TouchedPrivate || w.TouchedPrivate
 		next.WorkspaceID, next.UntilAt, next.UntilEvent = w.WorkspaceID, w.UntilAt, w.UntilEvent
-		if next.TouchedPrivate && next.Share == memstore.ShareShareable {
+		if (team || next.TouchedPrivate) && next.Share == memstore.ShareShareable {
 			next.Share = memstore.ShareMine
 		}
 		return writeMemoryVersionTx(ctx, tx, cur, next, memstore.ChangeEdit, changedBy, w.Device)
@@ -395,6 +395,9 @@ func (d *DB) changeMemoryEntry(ctx context.Context, member domain.MemberID, id s
 	next, kind, err := change(tx, old)
 	if err != nil {
 		return old, cur, err
+	}
+	if d.memory.team.Load() && next.Share == memstore.ShareShareable && kind != memstore.ChangeShare {
+		next.Share = memstore.ShareMine
 	}
 	if cur, err = writeMemoryVersionTx(ctx, tx, old, next, kind, changedBy, device); err != nil {
 		return old, cur, err

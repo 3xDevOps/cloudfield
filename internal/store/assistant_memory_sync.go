@@ -16,6 +16,7 @@ import (
 // memorySettings is shared by every handle on one database.
 type memorySettings struct {
 	on         atomic.Bool
+	team       atomic.Bool
 	purgeHooks []MemoryPurgeHook
 	holdChecks []MemoryHoldCheck
 }
@@ -24,6 +25,9 @@ type memorySettings struct {
 // serves. While it is off, member_preferences is the only source of
 // truth and M's tables take no new row.
 func (d *DB) SetAssistantMemory(on bool) { d.memory.on.Store(on) }
+
+// SetAssistantTeam binds a share to one version when Team is enabled.
+func (d *DB) SetAssistantTeam(on bool) { d.memory.team.Store(on) }
 
 // AssistantMemoryOn reports -assistant-memory.
 func (d *DB) AssistantMemoryOn() bool { return d.memory.on.Load() }
@@ -219,7 +223,7 @@ func createPreferenceEntryTx(ctx context.Context, tx *sql.Tx, p Preference) erro
 		Kind: memstore.KindRule, Slug: preferenceSlug(p.ID), Body: p.Text, WrittenBy: memstore.ByPerson,
 		SourceKind: source, SourceRef: p.SourceRef, Trust: memstore.LevelPerson, State: prefState(p.Enabled),
 		WorkspaceID: domain.WorkspaceID(p.WorkspaceID), SaidAt: p.CreatedAt,
-	})
+	}, false)
 	if err != nil {
 		return err
 	}

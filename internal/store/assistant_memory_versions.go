@@ -181,7 +181,7 @@ func putRuleEntryTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, rul
 		if supersedes != "" {
 			_, e, err = supersedeMemoryEntryTx(ctx, tx, member, supersedes, w)
 		} else {
-			e, err = putMemoryEntryTx(ctx, tx, member, "", w)
+			e, err = putMemoryEntryTx(ctx, tx, member, "", w, false)
 		}
 		if err != nil {
 			return e, err
@@ -297,7 +297,7 @@ func supersedeMemoryEntryTx(ctx context.Context, tx *sql.Tx, member domain.Membe
 		return old, cur, err
 	}
 	w.ExpectedVersion, w.State = 0, memstore.StateActive
-	if cur, err = putMemoryEntryTx(ctx, tx, member, succ, w); err != nil {
+	if cur, err = putMemoryEntryTx(ctx, tx, member, succ, w, false); err != nil {
 		return old, cur, err
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE assistant_memory SET supersedes = ?, pref_origin = ?, erase_on_edit = ? WHERE member_id = ? AND id = ?`,

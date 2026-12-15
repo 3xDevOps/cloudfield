@@ -4,8 +4,9 @@
 the server option `assistant-memory`, which is off by default.
 
 With the option on, the [Assistant](assistant.md) keeps a **memory** for
-each member: Markdown documents, called entries, that only that member and
-their own Assistant read. A **rule** is a sentence in your own words that
+each member. These Markdown documents, called entries, belong to you and
+your Assistant. You choose which entries to share in a workspace.
+A **rule** is a sentence in your own words that
 makes the Assistant ask you before it acts, such as "ask me before merging
 anything".
 
@@ -70,8 +71,12 @@ not used`. Its buttons:
   **Whole text**. Versions are kept for a year.
 - **Who can read it**: **Private** (only for entries in Private), **Mine**
   (you and your Assistant) or **Shareable** (a teammate's Assistant asking
-  about your work in that workspace). No teammate's Assistant asks yet, so
-  Shareable changes nothing today.
+  about your work in that workspace). With [Team lookups](install.md#server-options)
+  off, teammates’ Assistants receive no entries. With lookups on, sharing
+  applies to the version you chose. Editing or restoring the entry returns
+  it to **Mine**. Share the new version separately.
+- Unsharing or forgetting an entry removes saved answers that used it,
+  including reused answers. Words already delivered cannot be recalled.
 - **Forget** is below.
 
 **New entry** in Procedures, Context or Private asks for a name of `a-z`,

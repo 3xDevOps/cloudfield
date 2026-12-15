@@ -4190,6 +4190,42 @@ CREATE TABLE present_requests (
 );
 CREATE INDEX idx_present_requests_hour ON present_requests(member_id, created_at);
 `,
+	// v176: revoke saved Team answers in the transaction that changes
+	// their sources, including reads omitted from an answer's citations.
+	`
+CREATE TRIGGER peer_entry_changed AFTER UPDATE OF version, share ON assistant_memory
+WHEN OLD.share = 'shareable'
+BEGIN
+	UPDATE peer_request SET revoked = 1 WHERE id IN (
+		SELECT request_id FROM peer_read WHERE method = 'assistant.memory.shared' AND target = OLD.id
+	);
+END;
+CREATE TRIGGER peer_entry_removed AFTER DELETE ON assistant_memory
+BEGIN
+	UPDATE peer_request SET revoked = 1 WHERE id IN (
+		SELECT request_id FROM peer_read WHERE method = 'assistant.memory.shared' AND target = OLD.id
+	);
+END;
+CREATE TRIGGER peer_note_changed AFTER UPDATE ON memory
+BEGIN
+	UPDATE peer_request SET revoked = 1 WHERE id IN (
+		SELECT request_id FROM peer_read WHERE method = 'memory.search' AND target = OLD.id
+	);
+END;
+CREATE TRIGGER peer_note_removed AFTER DELETE ON memory
+BEGIN
+	UPDATE peer_request SET revoked = 1 WHERE id IN (
+		SELECT request_id FROM peer_read WHERE method = 'memory.search' AND target = OLD.id
+	);
+END;
+CREATE TRIGGER peer_note_session_removed AFTER DELETE ON runs
+BEGIN
+	UPDATE peer_request SET revoked = 1 WHERE id IN (
+		SELECT r.request_id FROM memory m JOIN peer_read r ON r.target = m.id
+		WHERE r.method = 'memory.search' AND m.run_id = OLD.id
+	);
+END;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
