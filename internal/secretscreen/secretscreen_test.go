@@ -27,6 +27,41 @@ func TestFilesRuleMatchesAtAnyDepth(t *testing.T) {
 	}
 }
 
+// TestCredentialFilesAreRefusedByNameAndPattern holds a name of each family
+// of credential files, at some depth and in another case, and ordinary
+// files whose names look like them.
+func TestCredentialFilesAreRefusedByNameAndPattern(t *testing.T) {
+	for _, p := range []string{
+		"a/.NETRC", "_netrc", "x/.htpasswd", "home/.vault-token", ".pgpass", "db/.my.cnf", ".mylogin.cnf", ".s3cfg", ".boto", ".dockercfg",
+		"u/.docker/config.json", "op/config",
+		"keys/deploy.PPK", "a/id_ecdsa_sk", "id_ed25519_sk", "b/id_xmss", "app/release.jks", "android/debug.keystore", "vault.kdbx",
+		"k/signing.p8", "u/.gnupg/secring.gpg", "u/.gnupg/private-keys-v1.d/x.key", "sops/age/keys.txt", "vpn/client.ovpn", "etc/wg0.conf",
+		"u/.npmrc", ".yarnrc", ".yarnrc.yml", ".pypirc", "u/.config/pip/pip.conf", "pip.ini", ".m2/settings.xml", ".m2/settings-security.xml",
+		"u/.gradle/gradle.properties", "u/.nuget/NuGet/NuGet.Config", "u/.cargo/credentials.toml", ".bundle/config", ".gem/credentials",
+		"u/.kube/config", "ops/kubeconfig", "prod.kubeconfig", "u/.aws/credentials", "u/.aws/sso/cache/a.json", "u/.azure/msal_token_cache.json",
+		".config/gcloud/application_default_credentials.json", "gcloud/access_tokens.db", ".wrangler/config/default.toml", "u/.config/doctl/config.yaml",
+		"infra/terraform.tfstate", "infra/terraform.tfstate.backup", "infra/prod.tfvars", "infra/x.auto.tfvars.json", ".terraformrc",
+		"u/.terraform.d/credentials.tfrc.json",
+		"u/.bash_history", ".zsh_history", ".psql_history", ".mysql_history", ".python_history", ".node_repl_history", ".rediscli_history",
+		".local/share/fish/fish_history", ".history",
+		"deploy/.env", ".ENV.local", ".env-prod", ".env_local", "prod.env", ".envrc", ".flaskenv", "worker/.dev.vars", "env.local",
+		"config/secrets.yml", "secrets.json", ".streamlit/secrets.toml", ".secrets", "fn/local.settings.json", ".idea/dataSources.local.xml",
+		".vscode/sftp.json",
+		"data/app.db", "app.db-wal", "x.sqlite", "x.SQLITE3", "legacy.mdb",
+	} {
+		if !CredentialFile(p) {
+			t.Errorf("%s is not a credential file, want one", p)
+		}
+	}
+	for _, p := range []string{"settings.go", "config/config.yaml", "src/keys.go", "tokens.go", "secrets.go", "session.go", "history.go",
+		"env.go", "environment.ts", ".envoy.yaml", "db/migrations/001_init.sql", "gradle.properties", "nuget.config", "appsettings.Development.json",
+		"certs/server.crt", "wget.conf", "docs/history/README.md", "order_history/list.go", "x/.ssh/id_rsa.pub", "op/README.md"} {
+		if CredentialFile(p) {
+			t.Errorf("%s is a credential file, want none", p)
+		}
+	}
+}
+
 var readShape = Shape{Params: protocol.FilesReadParams{}, Fields: []string{"content", "truncated", "binary", "size", "revision"}, Files: Files{Read: "path"}}
 
 func TestFileWithAPEMBlockIsRefusedWhole(t *testing.T) {

@@ -15,13 +15,9 @@ import (
 	"path"
 	"reflect"
 	"regexp"
-	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	"github.com/3xDevOps/cloudfield/internal/profile"
 )
 
 // Shape is what Reply keeps of a method's reply.
@@ -177,33 +173,6 @@ func stringField(raw json.RawMessage, field string) string {
 	_ = json.Unmarshal(raw, &fields)
 	s, _ := fields[field].(string)
 	return s
-}
-
-// keyFiles are credential files named by an exact path component.
-var keyFiles = []string{".netrc", ".git-credentials", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"}
-
-// CredentialFile reports whether p, a slash-separated path in a checkout,
-// is a credential file. Every component counts, at any depth: one the
-// member home's deny names cover, .netrc, .git-credentials, gh/hosts.yml,
-// anything below .ssh but *.pub, a private key's name, or *.key, *.p12 or
-// *.pfx.
-func CredentialFile(p string) bool {
-	p = path.Clean(p)
-	if profile.DeniedBasename(p, memberhome.ShippedDenyNames()) {
-		return true
-	}
-	parts := strings.Split(strings.ToLower(p), "/")
-	last := parts[len(parts)-1]
-	for i, part := range parts {
-		switch {
-		case slices.Contains(keyFiles, part),
-			strings.HasSuffix(part, ".key"), strings.HasSuffix(part, ".p12"), strings.HasSuffix(part, ".pfx"),
-			part == "hosts.yml" && i > 0 && parts[i-1] == "gh",
-			part == ".ssh" && i < len(parts)-1 && !strings.HasSuffix(last, ".pub"):
-			return true
-		}
-	}
-	return false
 }
 
 // node is a trie of field paths; a node without children keeps everything

@@ -418,13 +418,42 @@ approved for one fails with that error and runs nothing.
 Before a read reaches your model provider, Cloudfield removes credential files
 and text shaped like known tokens, keys and passwords; a secret printed in
 another form, in a terminal, a log or a page, and anything in a picture, is not
-removed. A credential file is one whose path, at any depth, has a part named
-`.env`, `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `.netrc`,
-`.git-credentials`, `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, an agent's
-sign-in file such as `credentials.json` or `oauth_creds.json`, `hosts.yml` in a
-`gh` folder, or anything in a `.ssh` folder but `*.pub`; reading one answers
-`credential file: not read`, and so does a file holding a `-----BEGIN` line
-or one the server returns cut short.
+removed. A credential file is one whose path, at any depth and in any case,
+has a part that is:
+
+- a login file: `.netrc`, `_netrc`, `.git-credentials`, `hosts.yml` in a `gh`
+  folder, `.htpasswd`, `.vault-token`, `.pgpass`, `.my.cnf`, `.mylogin.cnf`,
+  `.s3cfg`, `.boto`, `.dockercfg`, `.docker/config.json`, 1Password's
+  `op/config`
+- a private key or key store: anything in `.ssh` but `*.pub`, anything in
+  `.gnupg`, `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519` and their `_sk`
+  forms, `*.key`, `*.pem`, `*.p8`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`,
+  `*.ppk`, `*.kdbx`, `*.ovpn`, `wg0.conf` and the like, age's `keys.txt`
+- a package manager's credentials: `.npmrc`, `.yarnrc`, `.yarnrc.yml`,
+  `.pypirc`, `pip.conf`, `pip.ini`, `.m2/settings.xml`,
+  `settings-security.xml`, `.gradle/gradle.properties`, NuGet's user
+  `NuGet.Config`, `credentials.toml`, `.bundle/config`
+- a cloud CLI's credentials: anything in `.kube`, `.aws`, `.azure`, `gcloud`
+  or `.oci`, `kubeconfig`, `*.kubeconfig`,
+  `application_default_credentials.json`, `.wrangler/config`,
+  `doctl/config.yaml`
+- infrastructure state or variables: `*.tfstate`, `*.tfstate.backup`,
+  `*.tfvars`, `*.tfvars.json`, `.terraformrc`, `terraform.rc`,
+  `credentials.tfrc.json`
+- a shell or REPL history: `.bash_history` and every other `.*_history`,
+  `fish_history`, `.history`
+- a dotenv file: `.env`, `.env.*`, `.env-*`, `.env_*`, `*.env`, `.envrc`,
+  `.flaskenv`, `.dev.vars`, `env.local`
+- an app's secrets: `secrets.yml`, `secrets.yaml`, `secrets.json`,
+  `secrets.toml`, `.secrets`, `local.settings.json`,
+  `.idea/dataSources.local.xml`, `.vscode/sftp.json`
+- a database: `*.db`, `*.sqlite`, `*.sqlite3`, `*.mdb` and their side files
+- an agent's sign-in file, such as `credentials.json` or `oauth_creds.json`
+
+Reading one answers `credential file: not read`, and so does a file holding a
+`-----BEGIN` line or one the server returns cut short. Source and config files
+with ordinary names, such as `settings.go`, `config.yaml`,
+`gradle.properties` or `*.sql`, stay readable.
 Text such as `ghp_…`, `github_pat_…`, `sk-…`, `xoxb-…`, `Bearer …`, a PEM block,
 the value of an `Authorization:` header or the value of `DB_PASSWORD=…` reads
 `[secret]`; an unquoted value, or a quoted one whose closing quote is missing,
