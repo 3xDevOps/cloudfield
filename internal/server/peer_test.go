@@ -6,9 +6,13 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memstore"
+	"github.com/3xDevOps/cloudfield/internal/peer"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func TestTeamSwitchMatrix(t *testing.T) {
@@ -81,4 +85,54 @@ func TestTeamOffPreservesNonparticipant(t *testing.T) {
 	s = memoryServer(t, root, true)
 	t.Cleanup(func() { _ = s.Close() })
 	check(s, true)
+}
+
+func TestPeerPreviewUsesSignedInOwnerAndSharedVersion(t *testing.T) {
+	s, _, m, ws := newWorkspaceDeletionServer(t)
+	db, ctx := s.db, t.Context()
+	db.SetAssistantMemory(true)
+	if err := db.EnableAssistantTeam(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.BindIdentity(ctx, &domain.Identity{Member: m.ID, Provider: "github", Subject: "owner", Login: "owner"}); err != nil {
+		t.Fatal(err)
+	}
+	dev := &domain.Device{Member: m.ID, Provider: "github", Subject: "owner", Credential: "made-up-device", Label: "laptop", Status: domain.DeviceApproved}
+	if err := db.RegisterDevice(ctx, dev); err != nil {
+		t.Fatal(err)
+	}
+	device := peer.Device{Member: m.ID, ID: dev.ID}
+	signed := true
+	policy := store.PeerPolicyStore{DB: db, Now: time.Now, SignedIn: teamSignIn(func(id domain.MemberID, agent string) (bool, error) {
+		if id != m.ID || agent != "mock" {
+			t.Fatal("unexpected member or agent")
+		}
+		return signed, nil
+	})}
+	if err := policy.Enroll(ctx, device, ws.ID); !errors.Is(err, peer.ErrUnavailable) {
+		t.Fatalf("enrollment before setup: %v", err)
+	}
+	if err := db.PutAssistantSession(ctx, &store.AssistantSession{MemberID: m.ID, Agent: "mock", HarnessSessionID: "synthetic"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := policy.Enroll(ctx, device, ws.ID); err != nil {
+		t.Fatal(err)
+	}
+	entry, err := db.PutMemoryEntry(ctx, m.ID, memstore.Write{Kind: memstore.KindContext, Slug: "queue", WorkspaceID: ws.ID, Body: "Use the queue.", WrittenBy: memstore.ByPerson, SourceKind: memstore.SourceSettings, Trust: memstore.LevelPerson})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, err = db.SetMemoryShare(ctx, m.ID, entry.ID, memstore.ShareShareable, entry.Version, string(dev.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview := teamPreview(policy)
+	got, err := preview(ctx, device, ws.ID, entry.ID, entry.Version)
+	if err != nil || got == nil || got.ID != entry.ID || got.Version != entry.Version || got.Body != entry.Body || got.SourceKind != entry.SourceKind || got.WrittenBy != entry.WrittenBy || !got.UpdatedAt.Equal(entry.UpdatedAt) {
+		t.Fatalf("projection %+v, %v", got, err)
+	}
+	signed = false
+	if q, err := preview(ctx, device, ws.ID, entry.ID, entry.Version); q != nil || !errors.Is(err, peer.ErrUnavailable) {
+		t.Fatalf("signed out = %+v, %v", q, err)
+	}
 }

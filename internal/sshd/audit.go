@@ -110,10 +110,11 @@ var questionAuditMethods = []string{protocol.MethodQuestionAnswer, protocol.Meth
 // assistantReads are the read-only methods the assistant calls that no
 // connector may; with connectorMethodScopes' reads they are not audited.
 var assistantReads = map[string]bool{
-	protocol.MethodMemberList:     true,
-	protocol.MethodTerminalStatus: true,
-	protocol.MethodGrantGet:       true,
-	protocol.MethodCeilingGet:     true,
+	protocol.MethodAssistantMemoryPeerPreview: true,
+	protocol.MethodMemberList:                 true,
+	protocol.MethodTerminalStatus:             true,
+	protocol.MethodGrantGet:                   true,
+	protocol.MethodCeilingGet:                 true,
 
 	protocol.MethodFilesTree:             true,
 	protocol.MethodFilesRead:             true,

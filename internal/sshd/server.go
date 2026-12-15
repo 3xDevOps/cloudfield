@@ -108,6 +108,7 @@ type Config struct {
 	// AssistantMemory is -assistant-memory, announced as
 	// protocol.FeatureAssistantMemory.
 	AssistantMemory bool
+	PeerPreview     PeerPreviewFunc
 	// RewriteMemoryFiles re-renders the member's instruction files from
 	// memory. A Forget or Drop calls it after the purge commits, before it
 	// answers.

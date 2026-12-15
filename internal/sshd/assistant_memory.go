@@ -24,6 +24,7 @@ import (
 const memoryExcerpt = 2048
 
 func init() {
+	registerGuarded(protocol.MethodAssistantMemoryPeerPreview, permissions.View, nil, peerPreview(func(s *Server) PeerPreviewFunc { return s.cfg.PeerPreview }))
 	memoryMethod(protocol.MethodAssistantMemoryList, memoryList)
 	memoryMethod(protocol.MethodAssistantMemoryRead, memoryRead)
 	memoryMethod(protocol.MethodAssistantMemoryHistory, memoryHistory)

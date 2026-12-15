@@ -305,7 +305,8 @@ func (s *Server) dispatch(ctx context.Context, member domain.MemberID, method st
 		}
 	}
 	handler, ok := methodHandlers[method]
-	if !ok || s.cfg.ConnectionSignIn == nil && strings.HasPrefix(method, "connection.") {
+	if !ok || s.cfg.ConnectionSignIn == nil && strings.HasPrefix(method, "connection.") ||
+		method == protocol.MethodAssistantMemoryPeerPreview && (!s.cfg.AssistantMemory || s.cfg.PeerPreview == nil) {
 		return nil, &protocol.Error{Code: protocol.CodeMethodNotFound, Message: "method not found: " + method}
 	}
 	// Re-validate the caller per request. Pending members may call only

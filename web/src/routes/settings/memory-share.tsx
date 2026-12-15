@@ -5,6 +5,7 @@ import { Radio, RadioGroup } from '@/components/ui/radio'
 import { errorSentence } from '@/lib/format'
 import type { MemoryEntry, MemoryShare } from '@/lib/memory-types'
 import { cn } from '@/lib/utils'
+import { PeerPreview } from '@/routes/settings/peer-preview'
 
 const names: Record<MemoryShare, string> = { private: 'Private', mine: 'Mine', shareable: 'Shareable' }
 
@@ -28,11 +29,12 @@ function who(option: MemoryShare, workspace: string, lookups: boolean): string {
 }
 
 /** Who can read the entry: each option says who before anything is chosen; one that cannot be chosen says why. A choice saves at once. */
-export function ShareControl({ entry, workspace, lookups, readOnly, onShare }: {
+export function ShareControl({ entry, workspace, lookups, preview, readOnly, onShare }: {
   entry: MemoryEntry
   workspace: string
   /** A teammate's Assistant can ask (release T's lookups are served). */
   lookups: boolean
+  preview?: boolean
   readOnly: boolean
   onShare: (share: Exclude<MemoryShare, 'private'>) => Promise<void>
 }) {
@@ -41,9 +43,15 @@ export function ShareControl({ entry, workspace, lookups, readOnly, onShare }: {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const value = shown ?? entry.share
+  const peerPreview = preview && !saving && entry.workspace_id && !unavailable(entry, 'shareable') && (
+    <PeerPreview key={entry.workspace_id} workspaceID={entry.workspace_id} workspace={workspace} id={entry.id} version={entry.version} />
+  )
   if (readOnly) {
     return (
-      <p className="flex items-center gap-2 text-ui text-text">Who can read it<Badge>{names[entry.share]}</Badge></p>
+      <>
+        <p className="flex items-center gap-2 text-ui text-text">Who can read it<Badge>{names[entry.share]}</Badge></p>
+        {entry.kind === 'decision' && entry.state === 'active' && entry.share === 'shareable' && peerPreview}
+      </>
     )
   }
   const choose = async (next: string) => {
@@ -78,6 +86,7 @@ export function ShareControl({ entry, workspace, lookups, readOnly, onShare }: {
           )
         })}
       </RadioGroup>
+      {peerPreview}
       {error && <Callout tone="failed" role="alert">{error}</Callout>}
     </div>
   )

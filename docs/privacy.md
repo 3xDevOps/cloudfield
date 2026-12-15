@@ -797,10 +797,15 @@ member's memory and rules in `<data-dir>/aether.db`:
 `MEMORY.md` in `<data-dir>/assistant/<member>/instructions/` holds your
 rules and an index of your entries, written from these tables.
 
-Your entries and rules are yours alone. Teammates and admins cannot read
-or list them through Cloudfield; anyone with access to the database file
-can. Only you change them, in the Cloudfield app or CLI on a signed-in
-device; any other caller gets
+Only you can browse your memory and rules in Cloudfield. Anyone with
+access to the database file can read them. With Team lookups enabled, a
+teammate's Assistant can receive a whole quote from a version you marked
+**Shareable** for a workspace you both use. Rules stay personal.
+**Preview as teammate** shows the quote. Unsharing or forgetting an entry
+removes saved answers that used it. This cannot recall text already delivered.
+
+Only you change entries and rules, in the Cloudfield app or CLI on a
+signed-in device. Any other caller gets
 `memory is changed only by you in the Cloudfield app or CLI on a signed-in device`
 or `rules are changed only by you in the Cloudfield app or CLI on a signed-in device`.
 Connectors such as ChatGPT get

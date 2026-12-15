@@ -372,6 +372,8 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		if err = s.db.EnableAssistantTeam(ctx); err != nil {
 			return nil, err
 		}
+	} else if err = (store.PeerStore{DB: s.db, Now: time.Now}).Drain(ctx); err != nil {
+		return nil, err
 	}
 	preferences := preference.New(s.db, filepath.Join(cfg.DataDir, "preference-tombstones"))
 	s.prefs = preferences
@@ -675,6 +677,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 
 		StagingGitUnconfined: !cfg.GitView,
 		AssistantMemory:      cfg.AssistantMemory,
+	}
+	if cfg.AssistantTeam {
+		sshCfg.PeerPreview = teamPreview(store.PeerPolicyStore{DB: s.db, Now: time.Now, SignedIn: teamSignIn(s.sched.AssistantLoginFound)})
 	}
 	assistantCfg := assistant.Config{
 		Dir:             filepath.Join(cfg.DataDir, "assistant"),

@@ -75,6 +75,10 @@ not used`. Its buttons:
   off, teammates’ Assistants receive no entries. With lookups on, sharing
   applies to the version you chose. Editing or restoring the entry returns
   it to **Mine**. Share the new version separately.
+- With lookups on, select **Preview as teammate** from a signed-in device
+  to check the whole quote for this workspace and version. The quote
+  includes the text, source, writer, date and version. A whole quote must
+  fit in a 4 KiB answer. Rules stay personal.
 - Unsharing or forgetting an entry removes saved answers that used it,
   including reused answers. Words already delivered cannot be recalled.
 - **Forget** is below.

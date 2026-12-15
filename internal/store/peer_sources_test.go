@@ -274,3 +274,18 @@ func TestTeamRulesStayPersonalAcrossPreferenceEdits(t *testing.T) {
 		t.Fatalf("edited preference %+v, %v", edited, err)
 	}
 }
+
+func TestTeamDisabledAtRestartLeavesNoPendingNeed(t *testing.T) {
+	f := newPeerFixture(t)
+	id := f.reserve(t)
+	if err := f.Drain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Drain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.Result(t.Context(), f.b, id)
+	if err != nil || got.State != "unavailable" || got.Answer != nil || got.ExpiresAt != nil {
+		t.Fatalf("restart receipt = %+v, %v", got, err)
+	}
+}

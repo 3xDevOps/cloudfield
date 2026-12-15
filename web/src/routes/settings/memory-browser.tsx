@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { type Api, ApiError } from '@/lib/api'
+import { peerPreviewMethod } from '@/lib/api-peer-preview'
 import { useIsMobile } from '@/lib/breakpoints'
 import { errorSentence } from '@/lib/format'
 import { redirectRoute } from '@/lib/url-state'
@@ -82,7 +83,10 @@ export function MemoryBrowser({ client }: { client: Api }) {
   const assistantOn = assistantAllowed && status?.use_assistant !== false
   const workspaces = useStore((s) => s.workspaces)
   const cap = useCapability()
-  const lookups = cap.hasMethod('lookup.ask')
+  const team = useStore((s) => s.info?.features?.includes('assistant-memory-peer-preview') === true)
+  const live = useStore((s) => s.hydrated && s.identityKey !== null && s.staleSince === null)
+  const preview = team && live && cap.hasMethod(peerPreviewMethod) && status?.preferences_enabled !== false && !status?.temporary
+  const lookups = team || cap.hasMethod('lookup.ask')
   const portable = cap.hasMethod('member.export')
   const entryParam = useStore((s) => (s.route.name === 'settings' ? s.route.params.entry : undefined))
   const address = parseAddress(entryParam)
@@ -262,19 +266,23 @@ export function MemoryBrowser({ client }: { client: Api }) {
 
   const workspaceName = (e: MemoryEntry) => (e.workspace_id ? workspaces[e.workspace_id]?.name ?? e.workspace_id : '')
 
+  const title = team ? 'Assistant memory' : 'Assistant memory · only you can read it.'
+  const privacy = team
+    ? 'Teammates’ Assistants can receive notes you share. Server operators can read the server database.'
+    : 'Teammates and admins cannot read it. Server operators can read the server database.'
   const header = (
     <div className={cn('flex min-w-0 gap-x-3', phone ? 'flex-col' : 'min-h-11 items-center justify-between')}>
       {phone
         ? (
           <div className="flex min-w-0 flex-col gap-0.5 text-ui-sm text-muted">
-            <p>Assistant memory · only you can read it.</p>
-            <p>Teammates and admins cannot read it. Server operators can read the server database.</p>
+            <p>{title}</p>
+            <p>{privacy}</p>
           </div>
         )
         : (
           <p className="flex min-w-0 items-center gap-1 text-ui-sm text-muted">
-            Assistant memory · only you can read it.
-            <Button variant="ghost" size="icon-sm" label="Teammates and admins cannot read it. Server operators can read the server database." className="text-muted"><CircleHelp /></Button>
+            {title}
+            <Button variant="ghost" size="icon-sm" label={privacy} className="text-muted"><CircleHelp /></Button>
           </p>
         )}
       {assistantAllowed && (
@@ -362,6 +370,7 @@ export function MemoryBrowser({ client }: { client: Api }) {
         />
       )
     }
+    const scope = entry.workspace_id && workspaces[entry.workspace_id]
     return (
       <MemoryDocument
         entry={entry}
@@ -370,6 +379,7 @@ export function MemoryBrowser({ client }: { client: Api }) {
         assistantOn={assistantOn}
         workspace={workspaceName(entry)}
         lookups={lookups}
+        preview={preview && !!scope && scope.role !== 'viewer' && !entry.unreached && enabled !== false}
         changed={!!newer && !editing}
         editing={editing}
         setEditing={setEditing}

@@ -508,6 +508,15 @@ func (s PeerStore) Result(ctx context.Context, b peer.Binding, id string) (PeerR
 }
 
 func (s PeerStore) Prune(ctx context.Context) error {
+	return s.prune(ctx, false)
+}
+
+// Drain also closes unexpired requests when the server starts with Team off.
+func (s PeerStore) Drain(ctx context.Context) error {
+	return s.prune(ctx, true)
+}
+
+func (s PeerStore) prune(ctx context.Context, drain bool) error {
 	err := s.DB.inTx(ctx, func(tx *sql.Tx) error {
 		now := s.Now().UTC()
 		cutoff, err := encodeTime(now.Add(-peerRetention))
@@ -518,7 +527,7 @@ func (s PeerStore) Prune(ctx context.Context) error {
 			return err
 		}
 		rows, err := tx.QueryContext(ctx, `UPDATE peer_request SET state='unavailable', expires_at=NULL, closed_at=?
-			WHERE state='pending' AND expires_at<=? RETURNING id,from_member`, now.UnixNano(), now.UnixNano())
+			WHERE state='pending' AND (? OR expires_at<=?) RETURNING id,from_member`, now.UnixNano(), drain, now.UnixNano())
 		if err != nil {
 			return err
 		}

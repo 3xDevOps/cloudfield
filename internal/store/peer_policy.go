@@ -20,7 +20,7 @@ type PeerPolicyStore struct {
 }
 
 func (s PeerPolicyStore) device(ctx context.Context, d peer.Device, ws domain.WorkspaceID, op func(*sql.Tx, permissions.Actor) error) error {
-	err := s.DB.inTx(ctx, func(tx *sql.Tx) error {
+	err := (PeerStore{DB: s.DB}).inTx(ctx, func(tx *sql.Tx) error {
 		var ok bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM member_devices
 			WHERE id=? AND member_id=? AND status=?)`, d.ID, d.Member, domain.DeviceApproved).Scan(&ok); err != nil {

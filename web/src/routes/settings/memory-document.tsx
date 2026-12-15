@@ -139,13 +139,14 @@ export type DocumentActions = {
 }
 
 /** The open entry: path, caption, actions, who can read it, then the body and its header. */
-export function MemoryDocument({ entry, folder, phone, assistantOn, workspace, lookups, changed, editing, setEditing, heading, actions }: {
+export function MemoryDocument({ entry, folder, phone, assistantOn, workspace, lookups, preview, changed, editing, setEditing, heading, actions }: {
   entry: MemoryEntry
   folder: Folder
   phone: boolean
   assistantOn: boolean
   workspace: string
   lookups: boolean
+  preview: boolean
   /** A newer version was written since this one opened. */
   changed: boolean
   editing: boolean
@@ -252,7 +253,15 @@ export function MemoryDocument({ entry, folder, phone, assistantOn, workspace, l
               <Button variant="link" className="text-ui-sm" onClick={actions.onShowNew}>Show the new version</Button>
             </p>
           )}
-          <ShareControl key={`${entry.id}@${entry.version}`} entry={entry} workspace={workspace} lookups={lookups} readOnly={readOnly || !current || entry.kind === 'rule'} onShare={actions.onShare} />
+          <ShareControl
+            key={`${entry.id}@${entry.version}`}
+            entry={entry}
+            workspace={workspace}
+            lookups={lookups}
+            preview={preview && !changed}
+            readOnly={readOnly || !current || entry.kind === 'rule'}
+            onShare={actions.onShare}
+          />
           <div className="border-t border-seam pt-4">
             <Markdown text={entry.body} overrides={bodyOverrides} />
           </div>

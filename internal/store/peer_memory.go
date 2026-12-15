@@ -43,12 +43,6 @@ func (s PeerPolicyStore) PreviewMemory(ctx context.Context, d peer.Device, ws do
 	defer cancel()
 	var preview *peer.Quote
 	err := s.device(ctx, d, ws, func(tx *sql.Tx, _ permissions.Actor) error {
-		if err := s.ready(ctx, tx, d.Member, false); err != nil {
-			return err
-		}
-		if err := s.memoryReady(ctx, tx, d.Member); err != nil {
-			return err
-		}
 		policy, err := peerMemberPolicy(ctx, tx, d.Member, ws)
 		if err != nil {
 			return err
@@ -63,6 +57,12 @@ func (s PeerPolicyStore) PreviewMemory(ctx context.Context, d peer.Device, ws do
 		}
 		if !workspace.Enabled || policy.Mode != "automatic" || pause != nil {
 			return nil
+		}
+		if err := s.ready(ctx, tx, d.Member, false); err != nil {
+			return err
+		}
+		if err := s.memoryReady(ctx, tx, d.Member); err != nil {
+			return err
 		}
 		quotes, err := sharedQuotes(ctx, tx, d.Member, ws, s.Now(), " AND m.id=? AND m.version=?", id, expectedVersion)
 		if err != nil || len(quotes) == 0 {
