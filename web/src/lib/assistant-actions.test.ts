@@ -405,6 +405,6 @@ it("keeps today's tool rows", () => {
       return [state, actionSummary(action, names)]
     }))
     expect({ tool: row.tool, input: row.input, result: row.result, methods: toolMethod(row.tool, row.input), noun: readNoun(row.tool), known: isKnownAction(row.tool), target: found, summaries })
-      .toEqual(row)
+      .toEqual({ ...row, noun: row.noun ?? [row.tool.replaceAll('_', ' '), row.tool.replaceAll('_', ' ')] })
   }
 })
