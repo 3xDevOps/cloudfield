@@ -18,6 +18,7 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // ErrClosed is returned once the agent connection has ended.
@@ -709,6 +710,22 @@ func (s *Session) NoticeQueued(tag string, n Notice) (bool, error) {
 	}
 	s.queue[i].noticed = true
 	return true, nil
+}
+
+// RecordScreen writes sc as a screen item of the current turn and returns
+// its sequence number.
+func (s *Session) RecordScreen(sc protocol.Screen) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.silent {
+		return 0, ErrClosed
+	}
+	it := Item{Kind: KindScreen, Screen: &sc, Turn: s.turn}
+	if err := s.log.Append(&it); err != nil {
+		return 0, fmt.Errorf("acphost: record screen: %w", err)
+	}
+	s.fanoutLocked(it)
+	return it.Seq, nil
 }
 
 func (s *Session) recordLocked(n Notice) error {

@@ -115,18 +115,25 @@ func (g *Gateway) ownNode(r *http.Request) bool {
 }
 
 func (g *Gateway) member(r *http.Request) (*domain.Member, error) {
+	m, _, err := g.tailnetNode(r)
+	return m, err
+}
+
+// tailnetNode is the member behind r and the stable ID of the tailnet node
+// it came from; the server's own node is refused.
+func (g *Gateway) tailnetNode(r *http.Request) (*domain.Member, string, error) {
 	if g.ownNode(r) {
-		return nil, errOwnNode
+		return nil, "", errOwnNode
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), identityTimeout)
 	defer cancel()
-	return g.ssh.TailnetMember(ctx, r.RemoteAddr)
+	return g.ssh.TailnetNode(ctx, r.RemoteAddr)
 }
 
 // authorize resolves every request afresh so revocation follows the tailnet
 // immediately, with no session to outlive it.
 func (g *Gateway) authorize(r *http.Request, _ bool) (webgate.Backend, *webgate.Refusal) {
-	m, err := g.member(r)
+	m, node, err := g.tailnetNode(r)
 	var notMember *sshd.NotMemberError
 	if errors.As(err, &notMember) {
 		return nil, &webgate.Refusal{
@@ -158,7 +165,7 @@ func (g *Gateway) authorize(r *http.Request, _ bool) (webgate.Backend, *webgate.
 			},
 		}
 	}
-	b := backend{local: g.ssh.Local(m.ID)}
+	b := backend{local: g.ssh.TailnetLocal(m.ID, node)}
 	if r.TLS != nil && g.ssh.ConnectionSignInEnabled() {
 		peer, origin := r.RemoteAddr, "https://"+r.Host
 		b.dashboard = func(ctx context.Context) context.Context {

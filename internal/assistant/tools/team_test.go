@@ -20,7 +20,7 @@ func bridgeSession(t *testing.T, sock string) *mcp.ClientSession {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "v0"}, nil)
 	ops.RegisterAssistant(srv, func(ctx context.Context, method string, params, out any) error {
 		return coordtransport.ProtocolError(coordtransport.Call(ctx, sock, method, params, out))
-	}, true)
+	}, true, func(string) bool { return false })
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(t.Context(), st, nil); err != nil {
 		t.Fatal(err)

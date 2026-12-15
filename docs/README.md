@@ -55,6 +55,7 @@ Press **Ctrl+K** (**Cmd+K** on macOS) to search for a command.
 - **Developer nightly** - [Check which workspace rules reached a session](knowledge.md).
 - [Ask the assistant](assistant.md) about your work. It has its own sandbox
   and sign-in.
+- **Developer nightly** - [Give the assistant a memory and your own rules](assistant-memory.md).
 - [Link a Linear issue](linear.md), [answer from Slack](slack.md) or
   [connect ChatGPT or Claude](connectors.md).
 - [Check usage](insights.md), [see who bills for agent use](insights.md#pricing-and-limits)

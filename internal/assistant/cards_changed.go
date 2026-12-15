@@ -31,7 +31,12 @@ func (s *Service) PendingCards(ctx context.Context, member domain.MemberID) ([]p
 			return nil, err
 		}
 		card := push.Card{ID: c.ID, Summary: c.Summary, CreatedAt: c.CreatedAt}
-		if s.privateCard(ctx, member, c.AssistantConfirmation) {
+		switch {
+		case c.PrivateRead != "":
+			card.Summary, card.Private, card.SaysWhy = privateReadSummary(c.Method), true, true
+		case c.AskedBy != nil:
+			card.Summary, card.Private, card.SaysWhy = ruleSummary(c.Method), true, true
+		case s.privateCard(ctx, member, c.AssistantConfirmation):
 			card.Summary, card.Private = privateSummary(c.Method), true
 		}
 		out = append(out, card)
@@ -44,6 +49,18 @@ func (s *Service) PendingCards(ctx context.Context, member domain.MemberID) ([]p
 var privateSummaries = map[string]string{
 	protocol.MethodAssistantRemember: "Save a preference",
 	protocol.MethodAssistantForget:   "Forget a saved preference",
+}
+
+// privateReadSummary is what a notification and the Needs you item show
+// for a card a private read raised: the kind of action and why it waits.
+func privateReadSummary(method string) string {
+	return method + " waits for you: this conversation read a private note"
+}
+
+// ruleSummary is what a notification and the Needs you item show for a
+// card one of the member's rules raised.
+func ruleSummary(method string) string {
+	return method + " waits for you because of one of your rules"
 }
 
 func privateSummary(method string) string {
@@ -60,6 +77,12 @@ func (s *Service) CardState(ctx context.Context, member domain.MemberID, id stri
 	if err != nil {
 		return "", "", err
 	}
+	if c.PrivateRead != "" {
+		return c.State, privateReadSummary(c.Method), nil
+	}
+	if c.AskedBy != nil {
+		return c.State, ruleSummary(c.Method), nil
+	}
 	if s.privateCard(ctx, member, c.AssistantConfirmation) {
 		return c.State, privateSummary(c.Method), nil
 	}
@@ -67,22 +90,37 @@ func (s *Service) CardState(ctx context.Context, member domain.MemberID, id stri
 }
 
 // privateCard reports whether c saves, forgets or sends a saved preference,
-// in its parameters or in the text the card shows, which a template
+// or shows a saved rule's words, in its parameters or in the text the card
+// shows, which a template
 // launch renders from parameters nested in its own. Disabled preferences
 // count, and a card found private stays so: disabling a preference while
 // its card waits must not let the card's text reach a locked screen.
 func (s *Service) privateCard(ctx context.Context, member domain.MemberID, c protocol.AssistantConfirmation) bool {
+	if c.PrivateRead != "" {
+		return true
+	}
 	if _, ok := privateSummaries[c.Method]; ok {
 		return true
 	}
 	if _, ok := s.privateCards.Load(c.ID); ok {
 		return true
 	}
-	if !s.sendsPreference(ctx, member, c) {
+	if !s.sendsPreference(ctx, member, c) && !s.showsRuleWords(ctx, member, c) {
 		return false
 	}
 	s.privateCards.Store(c.ID, true)
 	return true
+}
+
+// showsRuleWords reports whether the text c shows holds the words of one of
+// the member's rules or a title the index lists, as a connector compares
+// them. A failed read counts as holding them.
+func (s *Service) showsRuleWords(ctx context.Context, member domain.MemberID, c protocol.AssistantConfirmation) bool {
+	if s.cfg.MemoryNeverOn {
+		return false
+	}
+	words, err := s.memoryWords(ctx, member)
+	return err != nil || showsAny(words, Card{AssistantConfirmation: c}.shownValues())
 }
 
 // sendsPreference reports whether c's parameters or shown text hold the

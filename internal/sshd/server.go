@@ -24,6 +24,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/secretstore"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/serverunit"
@@ -104,6 +105,16 @@ type Config struct {
 	TailnetAddr string
 	// StagingGitUnconfined is reported by server.info: git-view is off.
 	StagingGitUnconfined bool
+	// AssistantMemory is -assistant-memory, announced as
+	// protocol.FeatureAssistantMemory.
+	AssistantMemory bool
+	// RewriteMemoryFiles re-renders the member's instruction files from
+	// memory. A Forget or Drop calls it after the purge commits, before it
+	// answers.
+	RewriteMemoryFiles func(ctx context.Context, member domain.MemberID) error
+	// RecordScreens appends screen items to the member's Assistant
+	// conversation, replacing the chips of the rule requests they name.
+	RecordScreens func(ctx context.Context, member domain.MemberID, screens []protocol.Screen) error
 
 	// MergedDir receives the home of each member a merge absorbs, in
 	// <MergedDir>/<merge id>/home (<data>/merged). Empty leaves homes in

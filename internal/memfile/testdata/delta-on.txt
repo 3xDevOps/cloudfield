@@ -1,0 +1,8 @@
+<cloudfield-memory-changes>
+- added procedures/mem-p0q1 (2026-12-14)
+- updated procedures/release.md · Release steps, version 3
+- retired lessons/mem-x8c2
+- rule added: enforced · "ask me about database migrations first" · workspace ws-shop · until 2026-12-19
+- rule off: rules/i-prefer-squash-merges.md
+- forgotten: one entry; its words are gone
+</cloudfield-memory-changes>
