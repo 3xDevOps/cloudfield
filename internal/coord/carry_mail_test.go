@@ -2,6 +2,7 @@ package coord
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"testing"
 
@@ -118,6 +119,20 @@ func TestConfinedStatusSelectsCarriedGitSkill(t *testing.T) {
 		}
 		if status.Carried != (r == confined) {
 			t.Errorf("%s: carried = %v", r, status.Carried)
+		}
+	}
+}
+
+// A session's own tools reach only its run socket, which answers no carry
+// request and lifts no merge floor: those are a person's, on the member
+// socket.
+func TestRunsCannotAnswerTheirCarryRequestsOrLiftThemselves(t *testing.T) {
+	h := newHarness(t, 1, func(c *Config) { c.CarryMail = &fakeCarryMail{confined: map[domain.RunID]bool{}} })
+	for _, method := range []string{protocol.MethodRunInputRespond, protocol.MethodCarryLift, protocol.MethodCarryLiftUndo} {
+		params := json.RawMessage(`{"run_id":"` + string(h.run(0)) + `","request_id":"carry-1","option_id":"allow-once"}`)
+		resp := h.svc.handleParsed(t.Context(), h.run(0), protocol.Request{JSONRPC: "2.0", ID: json.RawMessage("1"), Method: method, Params: params}, protocol.Response{})
+		if resp.Error == nil || resp.Error.Code != protocol.CodeMethodNotFound {
+			t.Errorf("%s from a session = %+v, want method not found", method, resp.Error)
 		}
 	}
 }
