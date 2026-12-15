@@ -40,16 +40,16 @@ func (c carrySessions) HideRequest(ctx context.Context, run domain.RunID, id str
 	return c.Sessions.HideRequest(ctx, run, id)
 }
 
-type carryEnv struct {
+type liftEnv struct {
 	*testEnv
 	svc      *carry.Service
 	marks    *carrytest.Marks
 	sessions carrySessions
 }
 
-func newCarryEnv(t *testing.T) *carryEnv {
+func newLiftEnv(t *testing.T) *liftEnv {
 	t.Helper()
-	c := &carryEnv{marks: &carrytest.Marks{}}
+	c := &liftEnv{marks: &carrytest.Marks{}}
 	c.testEnv = newTestEnv(t, func(cfg *Config) {
 		cfg.Control = control.New(control.Config{})
 	})
@@ -62,7 +62,7 @@ func newCarryEnv(t *testing.T) *carryEnv {
 }
 
 // carried marks run's tree and records a sandbox start, confined or not.
-func (c *carryEnv) carried(t *testing.T, run domain.RunID, confined bool, code reason.Reason) {
+func (c *liftEnv) carried(t *testing.T, run domain.RunID, confined bool, code reason.Reason) {
 	t.Helper()
 	c.marks.Mark(run, true)
 	if err := c.db.RecordCarrySandbox(t.Context(), store.CarrySandbox{
@@ -72,7 +72,7 @@ func (c *carryEnv) carried(t *testing.T, run domain.RunID, confined bool, code r
 	}
 }
 
-func (c *carryEnv) lifted(t *testing.T, run domain.RunID) bool {
+func (c *liftEnv) lifted(t *testing.T, run domain.RunID) bool {
 	t.Helper()
 	lifted, err := c.svc.Lifted(t.Context(), run)
 	if err != nil {
@@ -82,7 +82,7 @@ func (c *carryEnv) lifted(t *testing.T, run domain.RunID) bool {
 }
 
 func TestLiftGateWalk(t *testing.T) {
-	c := newCarryEnv(t)
+	c := newLiftEnv(t)
 	run := c.run.ID
 	c.carried(t, run, true, "")
 	_, bob := addMember(t, c.testEnv, "Bob", domain.RoleCollaborator, false)
@@ -153,7 +153,7 @@ func TestLiftGateWalk(t *testing.T) {
 }
 
 func TestCarryRequestReachesAuthorizedResponder(t *testing.T) {
-	c := newCarryEnv(t)
+	c := newLiftEnv(t)
 	run := c.run.ID
 	c.carried(t, run, true, "")
 	_, bob := addMember(t, c.testEnv, "Bob", domain.RoleCollaborator, false)

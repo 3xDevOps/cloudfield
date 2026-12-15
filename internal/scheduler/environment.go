@@ -186,7 +186,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 		}
 	}
 	if run != nil {
-		if err := harness.MergeEnv(env, profile.ModelLaunchEnv(run.Model)); err != nil {
+		if err = harness.MergeEnv(env, profile.ModelLaunchEnv(run.Model)); err != nil {
 			return nil, fmt.Errorf("scheduler: apply the session's model over the workspace variables: %w", err)
 		}
 	}

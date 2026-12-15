@@ -323,6 +323,17 @@ func newEnv(t testing.TB, opts envOptions) *env {
 	return e
 }
 
+// noForgeWrite fails t when the forge received a push or an API call;
+// fetches are not counted.
+func (e *env) noForgeWrite(t testing.TB) {
+	t.Helper()
+	for _, r := range e.f.Requests() {
+		if strings.HasSuffix(r.Path, "/git-receive-pack") || r.Query == "service=git-receive-pack" || strings.HasPrefix(r.Path, "/repos/") {
+			t.Errorf("the forge received %s %s?%s", r.Method, r.Path, r.Query)
+		}
+	}
+}
+
 // hostGit runs git as the test itself, reaching the fake forge with its
 // login.
 func hostGit(t testing.TB, f *forgetest.Forge, dir string, args ...string) string {
@@ -382,8 +393,8 @@ func (e *env) push(args ...string) (string, error) {
 	return e.gitErr(e.work, append([]string{"push"}, args...)...)
 }
 
-// forwarded records head as the session's last forward of its branch, as
-// an earlier accepted push would have.
+// forwarded records head as the session's last forward of its branch and
+// puts it on the forge's branch, as an earlier accepted push would have.
 func (e *env) forwarded(t testing.TB, head string) {
 	t.Helper()
 	if err := e.store.PutCarryForward(t.Context(), store.CarryForward{
@@ -391,6 +402,7 @@ func (e *env) forwarded(t testing.TB, head string) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	hostGit(t, e.f, e.wsRepo, "push", "--quiet", e.f.GitURL(e.fullName), head+":refs/heads/"+testBranch)
 }
 
 // forgeCommit commits files on the forge's branch as another person would,

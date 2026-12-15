@@ -91,6 +91,7 @@ func (h *Handler) pass(w http.ResponseWriter, r *http.Request, fullName, rest, t
 		http.Error(w, "cloudfield: "+err.Error(), http.StatusBadGateway)
 		return
 	}
+	req.ContentLength = r.ContentLength
 	for _, name := range passHeaders {
 		if v := r.Header.Get(name); v != "" {
 			req.Header.Set(name, v)

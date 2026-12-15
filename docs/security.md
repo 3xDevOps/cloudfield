@@ -1051,8 +1051,9 @@ starts confined, it holds no GitHub login:
   sessions in the same workspace.
 
 When one of those paths is a symlink, lies under a symlink, or has a second
-hard link in your home, the session starts unconfined instead, with the
-reason `home_links`.
+hard link in your home, or a git configuration file includes one outside
+your home or more than 32 in all, the session starts unconfined instead,
+with the reason `home_links`.
 
 ## Workspace secrets
 

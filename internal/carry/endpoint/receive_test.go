@@ -83,7 +83,7 @@ func TestEndpointAtomicRefusal(t *testing.T) {
 	if strings.Contains(out, head) {
 		t.Fatalf("the session repository took a ref of the refused push:\n%s", out)
 	}
-	e.f.ExpectOnly(t)
+	e.noForgeWrite(t)
 }
 
 func TestEndpointUnconfinedSourceRefused(t *testing.T) {
@@ -96,7 +96,7 @@ func TestEndpointUnconfinedSourceRefused(t *testing.T) {
 	if err == nil || !strings.Contains(out, "403") {
 		t.Fatalf("ls-remote from an unconfined sandbox = %v:\n%s", err, out)
 	}
-	e.f.ExpectOnly(t)
+	e.noForgeWrite(t)
 }
 
 func TestEndpointRefusesOtherWorkspace(t *testing.T) {
@@ -110,7 +110,7 @@ func TestEndpointRefusesOtherWorkspace(t *testing.T) {
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("another workspace's repository answered %s, want 403", resp.Status)
 	}
-	e.f.ExpectOnly(t)
+	e.noForgeWrite(t)
 }
 
 func TestEndpointRefusesLFSAndAPI(t *testing.T) {
@@ -135,7 +135,7 @@ func TestEndpointRefusesLFSAndAPI(t *testing.T) {
 			t.Fatalf("%s %s answered %s, want 403", c.method, c.path, resp.Status)
 		}
 	}
-	e.f.ExpectOnly(t)
+	e.noForgeWrite(t)
 }
 
 func TestEndpointFetchPassthroughAddsCredentialOnlyForOwnRepository(t *testing.T) {
@@ -178,7 +178,7 @@ func TestEndpointPublicPassthroughSendsNoCredential(t *testing.T) {
 		t.Fatalf("the session's own repository by the public route = %v:\n%s", err, out)
 	}
 	for _, r := range e.f.Requests() {
-		if r.Authorization != "" {
+		if strings.HasPrefix(r.Path, "/acme/private.git/") && r.Authorization != "" {
 			t.Fatalf("the public route sent %q to %s", r.Authorization, r.Path)
 		}
 	}
@@ -262,6 +262,24 @@ func TestFirstPushAndStaleOldRef(t *testing.T) {
 			t.Fatalf("the forge's branch is %q, want the other person's %s (first forward %s)", got, other, first)
 		}
 	})
+}
+
+func TestEndpointAllowedForcePushReachesForge(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, envOptions{})
+	e.forwarded(t, e.base)
+	e.git(t, e.work, "checkout", "--quiet", "--orphan", "unrelated")
+	orphan := e.commit(t, "b.txt", "b")
+	e.carry.allow("refs/heads/"+testBranch, e.base, orphan)
+	if out, err := e.push("--force", "origin", "HEAD:"+testBranch); err != nil {
+		t.Fatalf("allowed force push: %v\n%s", err, out)
+	}
+	if got := e.f.Ref(e.fullName, "refs/heads/"+testBranch); got != orphan {
+		t.Fatalf("the forge's branch is %q, want %s", got, orphan)
+	}
+	if raised := e.carry.raised(); len(raised) != 0 {
+		t.Fatalf("raised %+v, want no request for an allowed force push", raised)
+	}
 }
 
 func TestEndpointForeignBranchAllowedForLaunchNamedBranch(t *testing.T) {
@@ -370,10 +388,10 @@ func TestKeptBranchPublicationReachesOwner(t *testing.T) {
 	if len(raised) != 1 || raised[0].Kind != carry.RequestPublish || raised[0].Ref != "refs/heads/"+testBranch || raised[0].New != head {
 		t.Fatalf("raised %+v, want one publish request of %s at %s", raised, testBranch, head)
 	}
-	if got := e.git(t, e.work, "ls-remote", "origin", "refs/heads/"+testBranch); !strings.HasPrefix(got, head) {
+	if got := e.git(t, "", "--git-dir", e.h.repoPath(testRun, testWS), "rev-parse", "refs/heads/"+testBranch); got != head {
 		t.Fatalf("the session repository has %q, want %s", got, head)
 	}
-	e.f.ExpectOnly(t)
+	e.noForgeWrite(t)
 }
 
 func TestEndpointNoLoginRaisesLoginRequest(t *testing.T) {

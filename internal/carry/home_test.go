@@ -44,7 +44,8 @@ func TestHomeViewGateWalk(t *testing.T) {
 		".ssh/id_ed25519.pub":  "ssh-ed25519 made-up\n",
 		".ssh/known_hosts":     "example.invalid ssh-ed25519 made-up\n",
 		".claude/.credentials": "{}\n",
-		".gitconfig":           "[user]\n\tname = Made Up\n[credential]\n\thelper = store\n",
+		".gitconfig":           "[user]\n\tname = Made Up\n[credential]\n\thelper = store\n[includeIf \"gitdir:~/work/\"]\n\tpath = .config/git/work\n[submodule \"lib\"]\n\tpath = /elsewhere\n",
+		".config/git/work":     "[url \"https://made-up:made-up@example.invalid/\"]\n\tinsteadOf = https://example.invalid/\n",
 	}
 	workspaceEnv := func() map[string]string {
 		return map[string]string{
@@ -67,7 +68,7 @@ func TestHomeViewGateWalk(t *testing.T) {
 			".config/gh/hosts.yml", ".git-credentials", ".config/git/credentials",
 			".git-credential-cache/socket", ".cache/git/credential/socket",
 			".netrc", "_netrc", ".copilot/config.json",
-			".ssh/id_ed25519", ".ssh/id_ed25519.pub",
+			".ssh/id_ed25519", ".ssh/id_ed25519.pub", ".config/git/work",
 		}
 		if !slices.Equal(v.Hidden, wantHidden) {
 			t.Errorf("hidden = %v, want %v", v.Hidden, wantHidden)
@@ -144,6 +145,22 @@ func TestHomeViewGateWalk(t *testing.T) {
 			}
 			if err := os.Symlink("../../notes", filepath.Join(home, ".config", "gh", "hosts.yml")); err != nil {
 				t.Fatal(err)
+			}
+		},
+		"git configuration including a file outside the home": func(t *testing.T, home string) {
+			if err := os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[include]\n\tpath = /etc/made-up\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"git configuration includes past the bound": func(t *testing.T, home string) {
+			for i := range maxGitConfigs {
+				name := filepath.Join(home, fmt.Sprintf("inc%d", i))
+				if i == 0 {
+					name = filepath.Join(home, ".gitconfig")
+				}
+				if err := os.WriteFile(name, fmt.Appendf(nil, "[include]\n\tpath = ~/inc%d\n", i+1), 0o600); err != nil {
+					t.Fatal(err)
+				}
 			}
 		},
 		"hard-linked .git-credentials": func(t *testing.T, home string) {

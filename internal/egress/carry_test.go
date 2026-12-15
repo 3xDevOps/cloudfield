@@ -85,7 +85,7 @@ func (h *hostLog) all() []string {
 
 // newCarriedProxy serves the proxy to run-1 at 127.0.0.1 whose workspace
 // allows allowed.test, *.wild.test, the forge's hosts and its content
-// hosts. github.com, api.github.com and shared.wild.test resolve to
+// hosts. github.com, api.github.com, git.example.test and shared.wild.test resolve to
 // forgeAddr; every other name to a plain upstream and a TLS upstream.
 func newCarriedProxy(t *testing.T, conf carry.Confinement, ok bool) carriedProxy {
 	t.Helper()
@@ -117,7 +117,7 @@ func newCarriedProxy(t *testing.T, conf carry.Confinement, ok bool) carriedProxy
 	p.recheck = 10 * time.Millisecond
 	p.lookup = func(_ context.Context, host string) ([]netip.Addr, []netip.Addr, error) {
 		switch host {
-		case "github.com", "api.github.com", "shared.wild.test":
+		case "github.com", "api.github.com", "git.example.test", "shared.wild.test":
 			return []netip.Addr{forgeAddr}, []netip.Addr{forgeAddr}, nil
 		}
 		return []netip.Addr{upstreamAddr.Addr()}, []netip.Addr{upstreamAddr.Addr()}, nil
@@ -154,7 +154,7 @@ func TestCarriedListDropsForgeHosts(t *testing.T) {
 		{"egress off", domain.Run{}, domain.Workspace{Environment: domain.WorkspaceEnvironment{Egress: domain.EgressPolicy{Hosts: list}}},
 			map[string]bool{"raw.githubusercontent.com": true, "registry.npmjs.org": true}},
 		{"egress off, default list", domain.Run{}, domain.Workspace{},
-			map[string]bool{"raw.githubusercontent.com": true, "registry.npmjs.org": true}},
+			map[string]bool{"raw.githubusercontent.com": true, "registry.npmjs.org": true, "api.anthropic.com": true}},
 		{"isolated", domain.Run{Permission: domain.PermissionIsolated}, domain.Workspace{Environment: domain.WorkspaceEnvironment{Egress: domain.EgressPolicy{Hosts: list}}},
 			map[string]bool{"api.anthropic.com": true}},
 	} {
@@ -253,7 +253,8 @@ func TestCarriedTunnelRequiresSNIToMatch(t *testing.T) {
 		t.Fatalf("the upstream got %q", hosts)
 	}
 	notes := strings.Join(cp.bus.notes(), "\n")
-	if !strings.Contains(notes, "egress to raw.githubusercontent.com denied: the TLS connection") {
+	// The timeline notes a host's refusal once, whichever case came first.
+	if !strings.Contains(notes, "egress to raw.githubusercontent.com denied: the ") {
 		t.Fatalf("timeline notes = %q, want the refusal", notes)
 	}
 }

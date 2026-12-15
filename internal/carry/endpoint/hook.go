@@ -153,8 +153,8 @@ func (h *Handler) serveHook(ctx context.Context, conn net.Conn) {
 	res := hookResult{Lines: []string{msgNotCurrent}}
 	if err := json.NewDecoder(conn).Decode(&req); err == nil {
 		if p := h.takePush(req.Nonce); p != nil {
-			ctx, cancel := context.WithTimeout(ctx, hookTimeout)
-			res = h.check(ctx, p, req)
+			pctx, cancel := context.WithTimeout(ctx, hookTimeout)
+			res = h.check(pctx, p, req)
 			cancel()
 		}
 	}
@@ -191,6 +191,10 @@ func (h *Handler) takePush(nonce string) *push {
 // quarantineEnv makes the objects of a push being received visible to a
 // git child. The object directory must be the repository's own quarantine.
 func quarantineEnv(repo string, req hookRequest) ([]string, error) {
+	// A push that sends no objects, such as a delete, has no quarantine.
+	if req.ObjectDir == "" {
+		return nil, nil
+	}
 	// git names the quarantine from its working directory, symlinks resolved.
 	objects, err := filepath.EvalSymlinks(filepath.Join(repo, "objects"))
 	if err != nil {
