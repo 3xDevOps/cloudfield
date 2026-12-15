@@ -350,7 +350,8 @@ export function RuleRow({ rule, actions, workspaceName, selectable, selected, on
   )
 }
 
-const lowerSentence = (sentence: string) => (sentence.charAt(0).toLowerCase() + sentence.slice(1)).replace(/\.$/, '')
+// The server's sentence reads "Asks you before …"; after "will no longer" it takes the verb's base form.
+const lowerSentence = (sentence: string) => (sentence.charAt(0).toLowerCase() + sentence.slice(1)).replace(/^asks\b/, 'ask').replace(/\.$/, '')
 
 /** A restriction kept after its words were forgotten: no words, the server's sentence, and Lift behind a confirmation. */
 export function HoldRow({ rule, actions }: { rule: MemberRule; actions: RowActions }) {
