@@ -119,8 +119,8 @@ func (s *replacingQuestions) AnswerQuestion(ctx context.Context, a store.Questio
 // A connector's answer is held to the version its question was judged
 // at: one naming another version gets the version refusal, and one that a
 // replacement adding pictures overtakes before it is written is refused
-// with nothing recorded, whatever version it named. A plain question
-// still takes a connector's answer with no version or its own.
+// with nothing recorded, whatever version it named. No version means
+// version 1: a plain question takes it there, and refuses it once replaced.
 func TestAConnectorAnswerIsHeldToTheVersionJudged(t *testing.T) {
 	e, svc := newQuestionEnv(t)
 	connector := e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "ChatGPT",
@@ -145,6 +145,25 @@ func TestAConnectorAnswerIsHeldToTheVersionJudged(t *testing.T) {
 		t.Fatalf("connector's answer naming version 2 of a question at 1 = %v, want the version refusal", perr)
 	}
 	if _, err := svc.Withdraw(context.Background(), e.run.ID, protocol.CoordWithdrawParams{QuestionID: ahead}); err != nil {
+		t.Fatal(err)
+	}
+
+	later := askOwner(t, svc, e.run.ID, "later", protocol.CoordQuestionChoice{})
+	if _, perr := svc.Ask(context.Background(), e.run.ID, protocol.CoordAskParams{To: protocol.CoordAskOwner, Body: "Merge #12 now? (later)",
+		IdempotencyKey: "later-2", Replaces: later, CoordQuestionChoice: protocol.CoordQuestionChoice{Default: "wait", Pick: "merge", Reason: "the review passed",
+			Options: []protocol.CoordQuestionOption{{ID: "wait", Label: "Wait for the review"}, {ID: "merge", Label: "Merge now"}}}}); perr != nil {
+		t.Fatal(perr)
+	}
+	perr := answer(later, 0)
+	q, err := e.db.QuestionByID(t.Context(), later)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perr == nil || perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, "is at version 2 now; review it again and answer that version") ||
+		q.State != protocol.QuestionOpen || q.AnswerKind != "" || q.AnsweredBy != "" {
+		t.Fatalf("connector's answer naming no version to a plain question at version 2 = %v, question %+v; want the version refusal with nothing recorded", perr, q)
+	}
+	if _, err := svc.Withdraw(context.Background(), e.run.ID, protocol.CoordWithdrawParams{QuestionID: later}); err != nil {
 		t.Fatal(err)
 	}
 

@@ -798,8 +798,12 @@ func answer(ctx context.Context, c calls, in answerInput) (string, any, error) {
 		if (in.OptionID == "") == (in.Answer == "") || in.Values != nil {
 			return "", nil, invalid("a session's question takes option_id, one of the item's options, or answer, in words")
 		}
+		if personOnly(it.Question) {
+			return "", nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
+				"question %s has pictures, a group or the in-person mark, so only a person answers it: under Needs you in the Cloudfield dashboard, or with `cloudfield answer`", in.AnswerID)}
+		}
 		if in.Version == 0 && pinned(it.Question) && c.surface != Assistant {
-			return "", nil, invalid("question %s has pictures, a group or a later version, so aether_answer takes version, the one its aether_needs_attention item lists", in.AnswerID)
+			return "", nil, invalid("question %s has a later version, so aether_answer takes version, the one its aether_needs_attention item lists", in.AnswerID)
 		}
 		var res protocol.QuestionAnswerResult
 		if err := c.act(ctx, protocol.MethodQuestionAnswer, protocol.QuestionAnswerParams{QuestionID: in.AnswerID, OptionID: in.OptionID, Text: in.Answer,

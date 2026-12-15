@@ -134,9 +134,10 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 	}
 	answer := store.QuestionAnswer{ID: q.ID, OptionID: p.OptionID, Text: p.Text, Version: p.Version, Key: p.IdempotencyKey, By: member, Device: connDevice(ctx)}
 	if caller != "" {
-		// Pinned to the version judged here: a replacement before the
-		// answer is written raises the version, and the write refuses it.
-		if p.Version != 0 && p.Version != q.Version {
+		// No version means version 1. Pinned to the version judged here: a
+		// replacement before the write raises the version, and the write
+		// refuses it.
+		if max(p.Version, 1) != q.Version {
 			return nil, s.questionChangeError(ctx, method, q, q, store.ErrQuestionChanged)
 		}
 		answer.Version = q.Version
