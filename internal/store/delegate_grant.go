@@ -133,16 +133,17 @@ type Pause struct {
 	Device   string
 }
 
-// Authority is member's grant in a workspace, nil when there is none, and,
-// with a grant, the workspace's ceiling, the member's Pause and the Pauses
-// of the workspace's and the server's Assistants (each nil when not
-// paused), read together.
+// Authority is member's grant in a workspace, nil when there is none, the
+// Pauses of the workspace's and the server's Assistants and, with a grant,
+// the workspace's ceiling and the member's Pause (each Pause nil when not
+// paused), read together. StepsOn is the steps switched on as it was read.
 type Authority struct {
 	Grant          *Grant
 	Ceiling        *Ceiling
 	Pause          *Pause
 	WorkspacePause *ScopedPause
 	ServerPause    *ScopedPause
+	StepsOn        []int
 }
 
 // DelegateGrantStore keeps grants, ceilings and Pause. Every change is
@@ -178,7 +179,7 @@ type DelegateGrantStore interface {
 	DelegateEngagedMembers(ctx context.Context) ([]domain.MemberID, error)
 
 	StepsOn() []int
-	SaveLevel(ctx context.Context, c LevelChange) (int, error)
+	SaveLevel(ctx context.Context, c LevelChange) (*MemberLevel, error)
 	MemberLevel(ctx context.Context, member domain.MemberID) (*MemberLevel, error)
 	LevelHistory(ctx context.Context, member domain.MemberID, before string, limit int) ([]LevelChangeRow, string, error)
 	LevelCaps(ctx context.Context, member domain.MemberID) ([]WorkspaceCap, error)
@@ -553,14 +554,14 @@ func (d *DB) delegateAuthority(ctx context.Context, member domain.MemberID, work
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	a, err := readAuthority(ctx, tx, member, workspace)
+	a, err := readAuthority(ctx, tx, member, workspace, d.StepsOn())
 	if err != nil {
 		return nil, err
 	}
 	return a, tx.Commit()
 }
 
-func readAuthority(ctx context.Context, q querier, member domain.MemberID, workspace domain.WorkspaceID) (*Authority, error) {
+func readAuthority(ctx context.Context, q querier, member domain.MemberID, workspace domain.WorkspaceID, stepsOn []int) (*Authority, error) {
 	// getCeiling returns the default ceiling for any id, so a missing
 	// workspace is refused first.
 	var one int
@@ -570,9 +571,15 @@ func readAuthority(ctx context.Context, q querier, member domain.MemberID, works
 	} else if err != nil {
 		return nil, err
 	}
-	a := &Authority{}
+	a := &Authority{StepsOn: stepsOn}
+	if a.WorkspacePause, err = getScopePause(ctx, q, WorkspaceScope(workspace)); err != nil {
+		return nil, err
+	}
+	if a.ServerPause, err = getScopePause(ctx, q, ServerScope); err != nil {
+		return nil, err
+	}
 	if a.Grant, err = getGrant(ctx, q, member, workspace); errors.Is(err, ErrNotFound) {
-		return &Authority{}, nil
+		return a, nil
 	} else if err != nil {
 		return nil, err
 	}
@@ -580,12 +587,6 @@ func readAuthority(ctx context.Context, q querier, member domain.MemberID, works
 		return nil, err
 	}
 	if a.Pause, err = getPause(ctx, q, member); err != nil {
-		return nil, err
-	}
-	if a.WorkspacePause, err = getScopePause(ctx, q, WorkspaceScope(workspace)); err != nil {
-		return nil, err
-	}
-	if a.ServerPause, err = getScopePause(ctx, q, ServerScope); err != nil {
 		return nil, err
 	}
 	return a, nil

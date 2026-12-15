@@ -85,6 +85,11 @@ func TestOnlyAdminsSetCapAndPause(t *testing.T) {
 	if perr := as(noDevice, admin, protocol.MethodDelegateScopePause, serverScope, &paused); perr != nil || !paused.Pause.Server {
 		t.Fatalf("server pause by a super admin = %+v, %v", paused, perr)
 	}
+	ceiling = protocol.CeilingResult{}
+	if perr := as(noDevice, admin, protocol.MethodCeilingGet, protocol.GrantWorkspaceParams{WorkspaceID: ws}, &ceiling); perr != nil ||
+		ceiling.Pause != nil || ceiling.ServerPause == nil || !ceiling.ServerPause.Server {
+		t.Fatalf("ceiling.get while the server is paused = %+v, %v", ceiling, perr)
+	}
 	if perr := as(noDevice, admin, protocol.MethodDelegateScopePause, protocol.DelegateScopeParams{WorkspaceID: ws, Server: true}, nil); perr == nil ||
 		perr.Code != protocol.CodeInvalidParams {
 		t.Fatalf("pause naming both = %v", perr)
@@ -165,18 +170,22 @@ func TestAssistantLevelSetAndGet(t *testing.T) {
 		set.Level.Level != "carry" || set.Level.Version != 1 {
 		t.Fatalf("level set = %+v, %v", set, perr)
 	}
-	if perr := call(protocol.MethodAssistantLevelSet, protocol.AssistantLevelSetParams{Level: "ask_everything", BaseVersion: 0}, nil); perr == nil ||
-		perr.Code != protocol.CodeConflict {
-		t.Fatalf("a first save after a level is saved = %v, want a conflict", perr)
+	conflictSaved := func(perr *protocol.Error, step, level string, version int) {
+		t.Helper()
+		var saved protocol.AssistantLevel
+		if perr == nil || perr.Code != protocol.CodeConflict || json.Unmarshal(perr.Data, &saved) != nil ||
+			saved.Level != level || saved.Version != version {
+			t.Fatalf("%s = %v (data %+v); want a conflict naming %s v%d", step, perr, saved, level, version)
+		}
 	}
+	conflictSaved(call(protocol.MethodAssistantLevelSet, protocol.AssistantLevelSetParams{Level: "ask_everything", BaseVersion: 0}, nil),
+		"a first save after a level is saved", "carry", 1)
 	if perr := call(protocol.MethodAssistantLevelSet, protocol.AssistantLevelSetParams{Level: "keep_moving", BaseVersion: 1}, &set); perr != nil ||
 		set.Level.Version != 2 {
 		t.Fatalf("level set from base 1 = %+v, %v", set, perr)
 	}
-	if perr := call(protocol.MethodAssistantLevelSet, protocol.AssistantLevelSetParams{Level: "carry", BaseVersion: 1}, nil); perr == nil ||
-		perr.Code != protocol.CodeConflict {
-		t.Fatalf("level set from a stale base = %v, want a conflict", perr)
-	}
+	conflictSaved(call(protocol.MethodAssistantLevelSet, protocol.AssistantLevelSetParams{Level: "carry", BaseVersion: 1}, nil),
+		"level set from a stale base", "keep_moving", 2)
 	if perr := call(protocol.MethodAssistantLevelSet, protocol.AssistantLevelSetParams{Level: "most", BaseVersion: 2}, nil); perr == nil ||
 		perr.Code != protocol.CodeInvalidParams {
 		t.Fatalf("unknown level = %v", perr)
@@ -264,5 +273,57 @@ func TestWorkspaceOwnerCapsAndPausesOnlyTheirWorkspace(t *testing.T) {
 	}
 	if p, err := e.db.GetScopePause(ctx, store.ServerScope); err != nil || p != nil {
 		t.Fatalf("server pause = %+v, %v; want none", p, err)
+	}
+}
+
+// TestRaisingANamedCapNeedsADevice: raising a cap to a higher level, even
+// one with the same capabilities, and replacing a named cap by
+// capabilities both need a signed-in device; lowering does not.
+func TestRaisingANamedCapNeedsADevice(t *testing.T) {
+	t.Parallel()
+	e := newScopedTestEnv(t, nil)
+	ws := string(e.run.WorkspaceID)
+	admin := e.member.ID
+	set := func(ctx context.Context, p protocol.CeilingSetParams) (protocol.CeilingResult, *protocol.Error) {
+		t.Helper()
+		raw, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out protocol.CeilingResult
+		res, perr := e.srv.dispatch(ctx, admin, protocol.MethodCeilingSet, raw)
+		if perr == nil {
+			if err = json.Unmarshal(res, &out); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return out, perr
+	}
+	device := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: admin, device: "dev-laptop"})
+	noDevice := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: admin})
+	lift := "lifting a limit on Assistants needs the Cloudfield app or CLI on a signed-in device"
+	routine, perr := set(noDevice, protocol.CeilingSetParams{WorkspaceID: ws, Level: "answer_routine"})
+	if perr != nil || routine.Ceiling.Version != 1 {
+		t.Fatalf("cap set to answer_routine = %+v, %v", routine, perr)
+	}
+	for name, p := range map[string]protocol.CeilingSetParams{
+		"raised to carry":              {WorkspaceID: ws, Level: "carry", BaseVersion: 1},
+		"replaced by its capabilities": {WorkspaceID: ws, Capabilities: routine.Ceiling.Capabilities, BaseVersion: 1},
+	} {
+		if _, perr = set(noDevice, p); perr == nil || !strings.Contains(perr.Message, lift) {
+			t.Errorf("cap %s without a device = %v; want refused", name, perr)
+		}
+	}
+	if got, lerr := set(noDevice, protocol.CeilingSetParams{WorkspaceID: ws, Level: "ask_everything", BaseVersion: 1}); lerr != nil ||
+		got.Ceiling.Version != 2 {
+		t.Fatalf("cap lowered without a device = %+v, %v", got, lerr)
+	}
+	if got, rerr := set(device, protocol.CeilingSetParams{WorkspaceID: ws, Level: "carry", BaseVersion: 2}); rerr != nil ||
+		got.Ceiling.Level != "carry" {
+		t.Fatalf("cap raised from a device = %+v, %v", got, rerr)
+	}
+	if _, perr = set(device, protocol.CeilingSetParams{WorkspaceID: ws, Level: "keep_moving", BaseVersion: 1}); perr == nil ||
+		perr.Code != protocol.CodeConflict {
+		t.Fatalf("cap set from a stale version = %v; want a conflict", perr)
 	}
 }

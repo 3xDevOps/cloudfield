@@ -88,11 +88,12 @@ type GrantResult struct {
 	Grant Grant `json:"grant"`
 }
 
-// CeilingResult is a workspace's ceiling and the Pause of its Assistants,
-// nil when not paused.
+// CeilingResult is a workspace's ceiling, the Pause of its Assistants and
+// the Pause of the server's, each nil when not paused.
 type CeilingResult struct {
-	Ceiling GrantCeiling        `json:"ceiling"`
-	Pause   *DelegateScopePause `json:"pause,omitempty"`
+	Ceiling     GrantCeiling        `json:"ceiling"`
+	Pause       *DelegateScopePause `json:"pause,omitempty"`
+	ServerPause *DelegateScopePause `json:"server_pause,omitempty"`
 }
 
 type DelegatePauseResult struct {

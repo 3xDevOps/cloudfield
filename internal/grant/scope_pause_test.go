@@ -1,11 +1,15 @@
 package grant
 
 import (
+	"context"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 func workspacePause() *store.ScopedPause {
@@ -94,5 +98,109 @@ func scopedPauseStops(t *testing.T, pause func(*store.Authority), code string) {
 	}
 	if got, err = decider(f).Relay(t.Context(), "m1", &domain.Run{ID: "run-1", MemberID: "m1", WorkspaceID: "ws-1"}); err != nil || got.Kind != Refuse {
 		t.Fatalf("a relay under the Pause = %+v, %v; want Refuse", got, err)
+	}
+}
+
+// TestScopedPauseStopsEveryDoorInItsScope: on a real store, a workspace's
+// Pause stops answers, rule calls, calls with no running turn and relays
+// in that workspace, for a member with a grant there and one without,
+// and leaves another workspace as it was; the server's Pause stops both.
+func TestScopedPauseStopsEveryDoorInItsScope(t *testing.T) {
+	t.Parallel()
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := context.Background()
+	type place struct {
+		ws  *domain.Workspace
+		run map[domain.MemberID]*domain.Run
+		q   map[domain.MemberID]*store.Question
+	}
+	var places []*place
+	for _, name := range []string{"paused", "other"} {
+		ws := &domain.Workspace{Name: name}
+		if err = db.CreateWorkspace(ctx, ws); err != nil {
+			t.Fatal(err)
+		}
+		places = append(places, &place{ws: ws, run: map[domain.MemberID]*domain.Run{}, q: map[domain.MemberID]*store.Question{}})
+	}
+	var members []domain.MemberID
+	for _, name := range []string{"ada", "bob"} {
+		m := &domain.Member{DisplayName: name, TailnetLogin: name + "@example.com", Color: "#e6194b", Role: domain.RoleCollaborator}
+		if err = db.CreateMember(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+		members = append(members, m.ID)
+	}
+	granted, plain := members[0], members[1]
+	for _, p := range places {
+		if _, err = db.SetGrant(ctx, store.GrantChange{Member: granted, Workspace: p.ws.ID,
+			Capabilities: []store.GrantCapability{store.CapAnswerQuestions}, Writer: store.GrantWriter{By: granted, Via: "dashboard"}}); err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range members {
+			run := &domain.Run{WorkspaceID: p.ws.ID, MemberID: m, Task: "fix the auth bug", Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning}
+			if err = db.CreateRun(ctx, run); err != nil {
+				t.Fatal(err)
+			}
+			q := &store.Question{RunID: run.ID, WorkspaceID: p.ws.ID, OwnerMemberID: m, IdempotencyKey: "q-" + string(run.ID), Source: store.QuestionFromAsk,
+				Text: "Ship it?", Options: []store.QuestionOption{{ID: "yes", Label: "Yes"}, {ID: "no", Label: "No"}}}
+			if _, err = db.CreateQuestion(ctx, q, 0); err != nil {
+				t.Fatal(err)
+			}
+			p.run[m], p.q[m] = run, q
+		}
+	}
+	d := &Decider{Store: db, QuestionScopes: questionScopes, Now: time.Now}
+	type kinds struct{ answer, rule, unattended, relay Kind }
+	check := func(step string, p *place, m domain.MemberID, want kinds) {
+		t.Helper()
+		running := Origin{Name: "person", Running: true}
+		answer := []byte(`{"question_id":"` + p.q[m].ID + `","option_id":"yes"}`)
+		kill := []byte(`{"run_id":"` + string(p.run[m].ID) + `"}`)
+		for _, tc := range []struct {
+			door string
+			call Call
+			want Kind
+		}{
+			{"answer", Call{Origin: running, Member: m, Method: protocol.MethodQuestionAnswer, Params: answer}, want.answer},
+			{"rule", Call{Origin: running, Member: m, Method: protocol.MethodRunKill, Params: kill, Confirmed: true}, want.rule},
+			{"unattended", Call{Origin: Origin{Name: "wake"}, Member: m, Method: protocol.MethodRunKill, Params: kill, Confirmed: true}, want.unattended},
+		} {
+			got, derr := d.Decide(ctx, tc.call)
+			if derr != nil || got.Kind != tc.want {
+				t.Errorf("%s, %s in %s, %s: %v (%s), %v; want %v", step, m, p.ws.Name, tc.door, got.Kind, got.Reason, derr, tc.want)
+			}
+		}
+		got, derr := d.Relay(ctx, m, p.run[m])
+		if derr != nil || got.Kind != want.relay {
+			t.Errorf("%s, %s in %s, relay: %v (%s), %v; want %v", step, m, p.ws.Name, got.Kind, got.Reason, derr, want.relay)
+		}
+	}
+	free := map[domain.MemberID]kinds{granted: {Pass, Rules, Park, Rules}, plain: {Rules, Rules, Rules, Rules}}
+	stopped := kinds{CardOnly, CardOnly, Refuse, Refuse}
+	for _, m := range members {
+		check("no Pause", places[0], m, free[m])
+		check("no Pause", places[1], m, free[m])
+	}
+	admin := store.GrantWriter{By: granted, Via: "cli"}
+	if _, err = db.PauseScope(ctx, store.WorkspaceScope(places[0].ws.ID), admin); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range members {
+		check("workspace Pause", places[0], m, stopped)
+		check("workspace Pause", places[1], m, free[m])
+	}
+	if _, err = db.ResumeScope(ctx, store.WorkspaceScope(places[0].ws.ID), admin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.PauseScope(ctx, store.ServerScope, admin); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range members {
+		check("server Pause", places[0], m, stopped)
+		check("server Pause", places[1], m, stopped)
 	}
 }

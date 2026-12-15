@@ -15,7 +15,8 @@ const (
 
 // AssistantLevelSetParams saves the caller's level. BaseVersion is the
 // level's version the caller read, 0 when it had none; either is refused
-// once the level has moved on.
+// once the level has moved on, with the saved AssistantLevel as the
+// conflict's data.
 type AssistantLevelSetParams struct {
 	Level       string `json:"level"`
 	BaseVersion int    `json:"base_version"`

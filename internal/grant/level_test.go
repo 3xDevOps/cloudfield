@@ -41,6 +41,9 @@ func TestCapLowersTheEffectiveLevel(t *testing.T) {
 		{"level saved, no grant written here yet", carryMember, &store.Authority{Ceiling: &store.Ceiling{Capabilities: moving}}, store.LevelKeepMoving},
 		{"grant set by capabilities after the level", carryMember, &store.Authority{Grant: &store.Grant{Capabilities: []store.GrantCapability{store.CapObserve}},
 			Ceiling: &store.Ceiling{Capabilities: carry}}, LevelByCapabilities},
+		{"grant set by capabilities after ask_everything", member(store.LevelAskEverything), &store.Authority{
+			Grant:   &store.Grant{Capabilities: []store.GrantCapability{store.CapAnswerQuestions}},
+			Ceiling: &store.Ceiling{Capabilities: carry}}, LevelByCapabilities},
 		{"level grant whose capabilities were changed", member(store.LevelAnswerRoutine), &store.Authority{
 			Grant:   &store.Grant{Level: store.LevelAnswerRoutine, Capabilities: carry},
 			Ceiling: &store.Ceiling{Capabilities: carry}}, LevelByCapabilities},

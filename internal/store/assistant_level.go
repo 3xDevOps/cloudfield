@@ -76,11 +76,12 @@ func LevelCapabilities(l Level, stepsOn, accept []int) []GrantCapability {
 	return Preset(l, steps)
 }
 
-// WithStepsOn returns a handle on the same database whose level writes use
-// steps as the steps switched on. A handle without it has step 1 on.
+// WithStepsOn returns a handle on the same database whose level writes and
+// authority reads use steps as the steps switched on, none when steps is
+// empty. A handle without it has step 1 on.
 func (d *DB) WithStepsOn(steps []int) *DB {
 	c := *d
-	c.stepsOn = slices.Sorted(slices.Values(steps))
+	c.stepsOn = append([]int{}, slices.Sorted(slices.Values(steps))...)
 	return &c
 }
 
@@ -92,21 +93,25 @@ func (d *DB) StepsOn() []int {
 	return slices.Clone(d.stepsOn)
 }
 
-// SaveLevel is ApplyLevelTx in a transaction of its own.
-func (d *DB) SaveLevel(ctx context.Context, c LevelChange) (int, error) {
+// SaveLevel is ApplyLevelTx in a transaction of its own; it returns the
+// level it saved.
+func (d *DB) SaveLevel(ctx context.Context, c LevelChange) (*MemberLevel, error) {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, fmt.Errorf("store: apply level: %w", err)
+		return nil, fmt.Errorf("store: apply level: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	version, err := d.ApplyLevelTx(ctx, tx, c)
+	if _, err = d.ApplyLevelTx(ctx, tx, c); err != nil {
+		return nil, err
+	}
+	saved, err := memberLevel(ctx, tx, c.Member)
 	if err != nil {
-		return 0, err
+		return nil, fmt.Errorf("store: apply level: %w", err)
 	}
 	if err = tx.Commit(); err != nil {
-		return 0, fmt.Errorf("store: apply level: %w", err)
+		return nil, fmt.Errorf("store: apply level: %w", err)
 	}
-	return version, nil
+	return saved, nil
 }
 
 // MemberLevel is the level a member saved and the steps they accepted.
@@ -172,7 +177,8 @@ type LevelChangeRow struct {
 
 // ApplyLevelTx saves c as the member's next level version, records the
 // change, and writes the level's grant in every workspace the member
-// reaches, all in tx. A workspace whose grant is revoked keeps it, and a
+// reaches and over every grant a level wrote where they no longer reach,
+// all in tx. A workspace whose grant is revoked keeps it, and a
 // grant that already holds the level's capabilities at that level is not
 // written again. It returns the new level version.
 func (d *DB) ApplyLevelTx(ctx context.Context, tx *sql.Tx, c LevelChange) (int, error) {
@@ -196,15 +202,15 @@ func (d *DB) applyLevel(ctx context.Context, tx *sql.Tx, c LevelChange) (int, er
 	if on := slices.Sorted(slices.Values(c.StepsOn)); !slices.Equal(on, d.StepsOn()) {
 		return 0, fmt.Errorf("%w: the steps switched on are %v, not %v", ErrConflict, d.StepsOn(), on)
 	}
-	accept := slices.Compact(slices.Sorted(slices.Values(c.Accept)))
-	for _, step := range accept {
-		if !slices.Contains(c.StepsOn, step) {
-			return 0, fmt.Errorf("step %d is not switched on", step)
-		}
-	}
 	cur, err := memberLevel(ctx, tx, c.Member)
 	if err != nil {
 		return 0, err
+	}
+	accept := slices.Compact(slices.Sorted(slices.Values(c.Accept)))
+	for _, step := range accept {
+		if !slices.Contains(c.StepsOn, step) && (cur == nil || !slices.Contains(cur.Accept, step)) {
+			return 0, fmt.Errorf("step %d is not switched on", step)
+		}
 	}
 	version, from := 1, Level("")
 	if cur != nil {
@@ -236,9 +242,21 @@ func (d *DB) applyLevel(ctx context.Context, tx *sql.Tx, c LevelChange) (int, er
 	if err != nil {
 		return 0, err
 	}
+	held, err := grantWorkspaces(ctx, tx, c.Member)
+	if err != nil {
+		return 0, err
+	}
 	caps := LevelCapabilities(c.Level, d.StepsOn(), accept)
 	for _, ws := range workspaces {
-		if err = writeLevelGrant(ctx, tx, c.Member, ws, c.Level, version, caps, c.Writer); err != nil {
+		if err = writeLevelGrant(ctx, tx, c.Member, ws, c.Level, version, caps, c.Writer, false); err != nil {
+			return 0, fmt.Errorf("workspace %s: %w", ws, err)
+		}
+	}
+	for _, ws := range held {
+		if slices.Contains(workspaces, ws) {
+			continue
+		}
+		if err = writeLevelGrant(ctx, tx, c.Member, ws, c.Level, version, caps, c.Writer, true); err != nil {
 			return 0, fmt.Errorf("workspace %s: %w", ws, err)
 		}
 	}
@@ -246,15 +264,19 @@ func (d *DB) applyLevel(ctx context.Context, tx *sql.Tx, c LevelChange) (int, er
 }
 
 // writeLevelGrant writes level's grant in ws unless the grant there is
-// revoked or already holds caps at level.
+// revoked or already holds caps at level. With onlyLevel, as in a
+// workspace the member no longer reaches, it rewrites only a grant a level
+// wrote.
 func writeLevelGrant(ctx context.Context, tx *sql.Tx, member domain.MemberID, ws domain.WorkspaceID, level Level, version int,
-	caps []GrantCapability, w GrantWriter) error {
+	caps []GrantCapability, w GrantWriter, onlyLevel bool) error {
 	cur, err := getGrant(ctx, tx, member, ws)
 	switch {
+	case errors.Is(err, ErrNotFound) && onlyLevel:
+		return nil
 	case errors.Is(err, ErrNotFound):
 	case err != nil:
 		return err
-	case cur.Revoked, cur.Level == level && slices.Equal(cur.Capabilities, caps):
+	case cur.Revoked, cur.Level == level && slices.Equal(cur.Capabilities, caps), onlyLevel && cur.Level == "":
 		return nil
 	}
 	w.Via = LevelVia
@@ -270,6 +292,24 @@ func levelWorkspaces(ctx context.Context, tx *sql.Tx, member domain.MemberID) ([
 		OR id IN (SELECT workspace_id FROM workspace_grants WHERE member_id = ?1)
 		OR EXISTS (SELECT 1 FROM members WHERE id = ?1 AND role = 'super_admin')
 		ORDER BY id`, member)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // read-only iteration
+	var out []domain.WorkspaceID
+	for rows.Next() {
+		var ws domain.WorkspaceID
+		if err = rows.Scan(&ws); err != nil {
+			return nil, err
+		}
+		out = append(out, ws)
+	}
+	return out, rows.Err()
+}
+
+// grantWorkspaces lists the workspaces where member holds a grant.
+func grantWorkspaces(ctx context.Context, tx *sql.Tx, member domain.MemberID) ([]domain.WorkspaceID, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT workspace_id FROM delegate_grants WHERE member_id = ? ORDER BY workspace_id`, member)
 	if err != nil {
 		return nil, err
 	}

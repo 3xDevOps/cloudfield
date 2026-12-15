@@ -380,3 +380,131 @@ func TestEnsureLevelGrantIsIdempotent(t *testing.T) {
 		t.Fatalf("grant in the joined workspace = %+v, %v", g, err)
 	}
 }
+
+// TestNarrowingReachesAWorkspaceTheMemberLeft: a level saved while the
+// member is out of a workspace rewrites the grant a level wrote there, so
+// a rejoin finds the narrower level; a grant set by capabilities and a
+// revoked one there stay as they are.
+func TestNarrowingReachesAWorkspaceTheMemberLeft(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	m, _ := levelMember(t, db, 0)
+	var left []domain.WorkspaceID
+	for range 3 {
+		w := mustCreateWorkspace(t, db)
+		if err := db.GrantWorkspace(ctx, w.ID, m.ID, ""); err != nil {
+			t.Fatal(err)
+		}
+		left = append(left, w.ID)
+	}
+	level, custom, revoked := left[0], left[1], left[2]
+	if _, err := applyLevel(t, db, levelChange(m.ID, LevelCarry)); err != nil {
+		t.Fatal(err)
+	}
+	w := GrantWriter{By: m.ID, Via: "cli"}
+	if _, err := db.SetGrant(ctx, GrantChange{Member: m.ID, Workspace: custom, Capabilities: []GrantCapability{CapAnswerQuestions},
+		BaseVersion: 1, Writer: w}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.RevokeGrant(ctx, m.ID, revoked, w); err != nil {
+		t.Fatal(err)
+	}
+	for _, ws := range left {
+		if err := db.RevokeWorkspaceGrant(ctx, ws, m.ID, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	narrow := levelChange(m.ID, LevelAskEverything)
+	narrow.BaseVersion = 1
+	if _, err := applyLevel(t, db, narrow); err != nil {
+		t.Fatal(err)
+	}
+	check := func(step string) {
+		t.Helper()
+		g, err := db.GetGrant(ctx, m.ID, level)
+		if err != nil || g.Level != LevelAskEverything || g.LevelVersion != 2 || len(g.Capabilities) != 0 || g.Revoked {
+			t.Fatalf("%s: level grant = %+v, %v; want ask_everything with no capability", step, g, err)
+		}
+		g, err = db.GetGrant(ctx, m.ID, custom)
+		if err != nil || g.Level != "" || !slices.Equal(g.Capabilities, []GrantCapability{CapAnswerQuestions}) {
+			t.Fatalf("%s: grant set by capabilities = %+v, %v; want it unchanged", step, g, err)
+		}
+		g, err = db.GetGrant(ctx, m.ID, revoked)
+		if err != nil || !g.Revoked {
+			t.Fatalf("%s: revoked grant = %+v, %v; want it revoked", step, g, err)
+		}
+	}
+	check("out of the workspaces")
+	for _, ws := range left {
+		if err := db.GrantWorkspace(ctx, ws, m.ID, ""); err != nil {
+			t.Fatal(err)
+		}
+		if wrote, err := db.EnsureLevelGrant(ctx, m.ID, ws); err != nil || wrote {
+			t.Fatalf("EnsureLevelGrant after the rejoin = %v, %v; want no write", wrote, err)
+		}
+	}
+	check("rejoined")
+}
+
+// TestNoStepSwitchedOnWritesNoCapability: with every step switched off, a
+// level save and a first need in a joined workspace write a level grant
+// that holds nothing.
+func TestNoStepSwitchedOnWritesNoCapability(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t).WithStepsOn([]int{})
+	ctx := context.Background()
+	if on := db.StepsOn(); on == nil || len(on) != 0 {
+		t.Fatalf("StepsOn with every step off = %v; want none", on)
+	}
+	m, ws := levelMember(t, db, 1)
+	c := levelChange(m.ID, LevelCarry)
+	c.StepsOn = nil
+	if _, err := applyLevel(t, db, c); err != nil {
+		t.Fatal(err)
+	}
+	later := mustCreateWorkspace(t, db)
+	if err := db.GrantWorkspace(ctx, later.ID, m.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if wrote, err := db.EnsureLevelGrant(ctx, m.ID, later.ID); err != nil || !wrote {
+		t.Fatalf("EnsureLevelGrant = %v, %v", wrote, err)
+	}
+	for _, w := range []domain.WorkspaceID{ws[0], later.ID} {
+		if g, err := db.GetGrant(ctx, m.ID, w); err != nil || g.Level != LevelCarry || len(g.Capabilities) != 0 {
+			t.Fatalf("grant in %s = %+v, %v; want carry with no capability", w, g, err)
+		}
+	}
+}
+
+// TestStepSwitchedOffKeepsItsAcceptance: after a step the member accepted
+// is switched off, Settings saves a level with the acceptance it kept; a
+// step switched off that they never accepted is still refused.
+func TestStepSwitchedOffKeepsItsAcceptance(t *testing.T) {
+	t.Parallel()
+	base := openTestDB(t)
+	ctx := context.Background()
+	m, ws := levelMember(t, base, 1)
+	both := levelChange(m.ID, LevelCarry)
+	both.StepsOn, both.Accept = []int{1, 2}, []int{1, 2}
+	if _, err := applyLevel(t, base.WithStepsOn([]int{1, 2}), both); err != nil {
+		t.Fatal(err)
+	}
+	one := base.WithStepsOn([]int{1})
+	narrow := levelChange(m.ID, LevelAskEverything)
+	narrow.Accept, narrow.BaseVersion = []int{1, 2}, 1
+	if _, err := applyLevel(t, one, narrow); err != nil {
+		t.Fatalf("a level saved with the kept acceptance of a step switched off: %v", err)
+	}
+	if l, err := one.MemberLevel(ctx, m.ID); err != nil || !slices.Equal(l.Accept, []int{1, 2}) {
+		t.Fatalf("level = %+v, %v; want steps 1 and 2 still accepted", l, err)
+	}
+	if g, err := one.GetGrant(ctx, m.ID, ws[0]); err != nil || len(g.Capabilities) != 0 {
+		t.Fatalf("grant = %+v, %v; want ask_everything with no capability", g, err)
+	}
+	wider := levelChange(m.ID, LevelCarry)
+	wider.Accept, wider.BaseVersion = []int{1, 2, 3}, 2
+	if _, err := applyLevel(t, one, wider); err == nil || !strings.Contains(err.Error(), "step 3 is not switched on") {
+		t.Fatalf("accepting a step switched off that was never accepted = %v; want refused", err)
+	}
+}

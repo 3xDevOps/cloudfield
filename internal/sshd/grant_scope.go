@@ -3,6 +3,7 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -151,12 +152,18 @@ func (s *Server) assistantLevelSet(ctx context.Context, member domain.MemberID, 
 	if cur != nil {
 		accept = cur.Accept
 	}
-	if _, err = st.SaveLevel(ctx, store.LevelChange{Member: member, Level: level, StepsOn: on, Accept: accept,
+	saved, err := st.SaveLevel(ctx, store.LevelChange{Member: member, Level: level, StepsOn: on, Accept: accept,
 		Words: levelLabels[level], SourceRef: "settings", Writer: grantWriter(ctx, member), BaseVersion: p.BaseVersion,
-		FirstSave: p.BaseVersion == 0}); err != nil {
-		return nil, rpcError(err)
+		FirstSave: p.BaseVersion == 0})
+	if conflict := (*store.LevelConflictError)(nil); errors.As(err, &conflict) {
+		out := &protocol.Error{Code: protocol.CodeConflict, Message: conflict.Error()}
+		if conflict.Saved != nil {
+			if data, merr := json.Marshal(levelWire(conflict.Saved)); merr == nil {
+				out.Data = data
+			}
+		}
+		return nil, out
 	}
-	saved, err := st.MemberLevel(ctx, member)
 	if err != nil {
 		return nil, rpcError(err)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -199,6 +200,14 @@ func (s *Server) ceilingGet(ctx context.Context, member domain.MemberID, raw jso
 		wire := scopePauseWire(pause)
 		res.Pause = &wire
 	}
+	server, err := s.cfg.Store.GetScopePause(ctx, store.ServerScope)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	if server != nil {
+		wire := scopePauseWire(server)
+		res.ServerPause = &wire
+	}
 	return res, nil
 }
 
@@ -229,10 +238,16 @@ func (s *Server) ceilingSet(ctx context.Context, member domain.MemberID, raw jso
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	if p.Level != "" {
-		caps = store.Preset(level, s.cfg.Store.StepsOn())
+	if cur.Version != p.BaseVersion {
+		return nil, rpcError(fmt.Errorf("%w: the ceiling is at version %d, not %d", store.ErrConflict, cur.Version, p.BaseVersion))
 	}
-	if slices.ContainsFunc(caps, func(c store.GrantCapability) bool { return !slices.Contains(cur.Capabilities, c) }) {
+	steps := s.cfg.Store.StepsOn()
+	if p.Level != "" {
+		caps = store.Preset(level, steps)
+	}
+	raises := store.CapLevel(&store.Ceiling{Level: level, Capabilities: caps}, steps).Rank() > store.CapLevel(cur, steps).Rank() ||
+		slices.ContainsFunc(caps, func(c store.GrantCapability) bool { return !slices.Contains(cur.Capabilities, c) })
+	if raises {
 		if perr := liftNeedsDevice(ctx, protocol.MethodCeilingSet); perr != nil {
 			return nil, perr
 		}
