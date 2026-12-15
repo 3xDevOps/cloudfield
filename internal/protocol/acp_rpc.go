@@ -111,9 +111,14 @@ type RunACPHistoryParams struct {
 
 // RunACPHistoryResult is one page, oldest first, as stream frames.
 type RunACPHistoryResult struct {
+	// V is 2 on the Assistant's history.
+	V               int        `json:"v,omitempty"`
 	Frames          []ACPFrame `json:"frames"`
 	OldestSeq       int64      `json:"oldest_seq"`
 	TruncatedBefore bool       `json:"truncated_before,omitempty"`
+	// Conversations are the Assistant conversations the page's items belong
+	// to, and a removed one directly before them.
+	Conversations []AssistantConversation `json:"conversations,omitempty"`
 }
 
 type RunACPItemParams struct {
@@ -123,4 +128,7 @@ type RunACPItemParams struct {
 
 type RunACPItemResult struct {
 	Item json.RawMessage `json:"item"`
+	// Level is an Assistant item's context level, as its history frame
+	// carries it.
+	Level string `json:"level,omitempty"`
 }

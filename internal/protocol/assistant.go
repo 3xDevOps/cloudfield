@@ -242,6 +242,8 @@ type AssistantStatus struct {
 	SignInRecorded bool `json:"sign_in_recorded"`
 	// UseAssistant is false once the member turned the assistant off.
 	UseAssistant bool `json:"use_assistant"`
+	// History says whether this server keeps conversation history.
+	History *AssistantHistoryInfo `json:"history,omitempty"`
 }
 
 // Answers to the suggestion to turn auto-approval on.
