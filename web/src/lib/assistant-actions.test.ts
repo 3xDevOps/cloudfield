@@ -371,15 +371,16 @@ describe('the reads behind assistant-access', () => {
     ['aether_session_evidence', { run_id: 'r1', action: 'list' }, ['evidence packet', 'evidence packets']],
     ['aether_session_screens', { run_id: 'r1', action: 'screen' }, ['session screen', 'session screens']],
     ['aether_server_state', { action: 'disk' }, ['server status', 'server statuses']],
+    ['aether_server_state', { action: 'log' }, ['server log', 'server logs']],
     ['aether_pull_request', { action: 'details', repository: 'acme/shop', number: 42 }, ['pull request', 'pull requests']],
-    ['aether_team_state', { action: 'roster' }, ['team status', 'team statuses']],
+    ['aether_team_state', { action: 'roster' }, ['team state read', 'team state reads']],
     ['aether_my_settings', { action: 'notifications' }, ['setting', 'settings']],
     ['aether_linear', { action: 'issue', id: 'ENG-12' }, ['Linear record', 'Linear records']],
-    ['aether_read_request', { attention_id: 'a1' }, ['long request', 'long requests']],
+    ['aether_read_request', { attention_id: 'a1' }, ['pending request', 'pending requests']],
     ['aether_view_capture', { run_id: 'r1', action: 'show', artifact_id: 'c1' }, ['session capture', 'session captures']],
   ])('counts %s as a read', (tool, input, noun) => {
     const view = assistantView([block({ id: '1:t0', name: `mcp__aether__${tool}`, input, result: {} }, { id: '1:t1', name: tool, input, result: {} })], [])
-    expect([view.actions, readNoun(tool), readSummary([...view.groups.values()].flat().flatMap((g) => (g.kind === 'reads' ? g.actions : [])))])
+    expect([view.actions, readNoun(tool, input), readSummary([...view.groups.values()].flat().flatMap((g) => (g.kind === 'reads' ? g.actions : [])))])
       .toEqual([[], noun, `Read 2 ${noun[1]}`])
   })
 })
