@@ -9,6 +9,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 type ciFake struct {
@@ -207,5 +208,23 @@ func TestLiftSurvivesRebuildWithoutOpeningSandbox(t *testing.T) {
 	}
 	if err := f.svc.Undo(ctx, r.ID, person(f.owner)); !errors.Is(err, carry.ErrNotLifted) {
 		t.Fatalf("undo of a tree not lifted: %v", err)
+	}
+}
+
+func TestForwardedNamesTheHeadAndItsRepository(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	r := f.confined(t, f.owner.ID)
+	for _, c := range []struct{ branch, repository string }{{"fix-login-form", "acme/app"}, {"kept", ""}} {
+		if err := f.db.PutCarryForward(ctx, store.CarryForward{RunID: r.ID, WorkspaceID: f.ws.ID, Branch: c.branch, Repository: c.repository, Head: "h-" + c.branch, ForwardedAt: f.now}); err != nil {
+			t.Fatal(err)
+		}
+		head, repository, err := f.svc.Forwarded(ctx, r.ID, f.ws.ID, c.branch)
+		if err != nil || head != "h-"+c.branch || repository != c.repository {
+			t.Fatalf("%s: %q %q %v, want h-%s %q", c.branch, head, repository, err, c.branch, c.repository)
+		}
+	}
+	if head, repository, err := f.svc.Forwarded(ctx, r.ID, f.ws.ID, "never"); err != nil || head != "" || repository != "" {
+		t.Fatalf("never forwarded: %q %q %v", head, repository, err)
 	}
 }
