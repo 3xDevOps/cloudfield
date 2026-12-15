@@ -25,6 +25,18 @@ func pushHolds(holder *carry.Holder) push.Holds {
 	return carryHolds{holder}
 }
 
+// releaseOnCarryChange is the sshd hook that releases a member's held
+// pushes in a tree carry.set left no longer carried: nil unless holder is
+// wired.
+func releaseOnCarryChange(holder *carry.Holder) func(context.Context, domain.MemberID, domain.RunID) error {
+	if !holder.Wired() {
+		return nil
+	}
+	return func(ctx context.Context, member domain.MemberID, root domain.RunID) error {
+		return holder.ReleaseHeldTree(ctx, member, root, carry.ReleaseCarryChanged)
+	}
+}
+
 // releaseHoldsAtStart has a wired holder's releases read their runs again
 // in svc, and releases every hold a former start left: a restart ends
 // every wake.

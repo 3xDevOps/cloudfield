@@ -139,6 +139,10 @@ type Config struct {
 	// CarryAnswersOn reports whether assistant-carry-answers is on; nil is
 	// off, and the assistant.carry methods answer CodeUnavailable.
 	CarryAnswersOn func(context.Context) bool
+	// ReleaseHeldTree releases member's held pushes in the session tree
+	// rooted at root, once carry.set left it no longer carried, and has the
+	// push path read their sessions again; nil releases none.
+	ReleaseHeldTree func(ctx context.Context, member domain.MemberID, root domain.RunID) error
 	// HostStreams takes each tunnel stream a host opens from a VM: it
 	// accepts or rejects nc. Nil refuses them.
 	HostStreams func(ctx context.Context, host domain.HostID, nc ssh.NewChannel)

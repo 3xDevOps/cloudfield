@@ -132,6 +132,11 @@ func (s *Server) assistantCarrySet(ctx context.Context, member domain.MemberID, 
 	case err != nil:
 		return nil, rpcError(err)
 	}
+	if row.State != store.CarriedCarried && s.cfg.ReleaseHeldTree != nil {
+		if err = s.cfg.ReleaseHeldTree(ctx, member, root); err != nil {
+			return nil, rpcError(fmt.Errorf("release the pushes held in session tree %s: %w", root, err))
+		}
+	}
 	return runCarry(run.ID, root, row), nil
 }
 

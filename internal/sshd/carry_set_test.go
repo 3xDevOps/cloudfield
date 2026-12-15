@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -170,6 +172,59 @@ func TestCarrySetRefusedWhileAnotherMemberControlsTheRoot(t *testing.T) {
 		protocol.CarrySetParams{RunID: string(child.ID), State: store.CarriedCarried})
 	wantCarryError(t, "a subsession whose root another member controls", perr, protocol.CodeDenied, "Bob controls this session now")
 	wantNoMark(t, e, ada, e.run.ID)
+}
+
+// Taking a carried tree over releases the caller's pushes held in it at
+// once, and their Needs you item says so.
+func TestCarrySetTakeOverReleasesTheTreesHeldPushes(t *testing.T) {
+	var holder *carry.Holder
+	e := newTestEnv(t, func(cfg *Config) {
+		cfg.Control = control.New(control.Config{})
+		cfg.CarryAnswersOn = carryOn
+		cfg.ReleaseHeldTree = func(ctx context.Context, member domain.MemberID, root domain.RunID) error {
+			return holder.ReleaseHeldTree(ctx, member, root, carry.ReleaseCarryChanged)
+		}
+	})
+	var rechecked []domain.RunID
+	holder = &carry.Holder{Store: e.db, Recheck: func(run domain.RunID) { rechecked = append(rechecked, run) }}
+	ada, run := e.member.ID, e.run.ID
+	set := func(state string, version int) {
+		t.Helper()
+		if _, perr := carryCall(t, e, fromDevice(t, ada), ada, protocol.MethodAssistantCarrySet,
+			protocol.CarrySetParams{RunID: string(run), State: state, ExpectedVersion: version}); perr != nil {
+			t.Fatalf("set %s: %v", state, perr)
+		}
+	}
+	set(store.CarriedCarried, 0)
+
+	e.runs.mu.Lock()
+	if e.runs.sudo == nil {
+		e.runs.sudo = map[domain.RunID][]domain.RunInputRequest{}
+	}
+	e.runs.sudo[run] = []domain.RunInputRequest{{ID: "p1", SessionID: "s1", Kind: "permission"}}
+	e.runs.mu.Unlock()
+	key := domain.InputNeed(run, "p1")
+	arose := time.Now().Truncate(time.Second)
+	if err := e.db.InsertCarryHold(t.Context(), &store.CarryHold{MemberID: ada, NeedKey: key, RunID: run, AroseAt: arose,
+		ClaimBy: arose.Add(5 * time.Minute), CapAt: arose.Add(15 * time.Minute), UntilAt: arose.Add(5 * time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	item := attentionItems(t, e, ada, protocol.AttentionListParams{})[run]
+	if want := (protocol.AttentionHold{State: store.CarryHolding, Until: arose.Add(5 * time.Minute).UTC().Format(time.RFC3339)}); item.Hold == nil || *item.Hold != want {
+		t.Fatalf("hold of the held item = %+v, want %+v", item.Hold, want)
+	}
+
+	set(store.CarriedTakenOver, 1)
+	if h, err := e.db.GetCarryHold(t.Context(), ada, key); err != nil || h.State != store.CarryHoldReleased || h.ReleasedWhy != string(carry.ReleaseCarryChanged) {
+		t.Fatalf("hold = %+v, %v; want released for %s", h, err, carry.ReleaseCarryChanged)
+	}
+	if len(rechecked) != 1 || rechecked[0] != run {
+		t.Fatalf("read again %v, want %s", rechecked, run)
+	}
+	item = attentionItems(t, e, ada, protocol.AttentionListParams{})[run]
+	if item.Hold == nil || item.Hold.State != store.CarryHoldReleased || item.Hold.Why != string(carry.ReleaseCarryChanged) {
+		t.Fatalf("hold of the released item = %+v, want released for %s", item.Hold, carry.ReleaseCarryChanged)
+	}
 }
 
 func TestCarryMethodsRefusedFromAssistantAndConnector(t *testing.T) {

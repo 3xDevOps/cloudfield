@@ -176,6 +176,9 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 	if revErr != nil {
 		return nil, rpcError(revErr)
 	}
+	if err = s.withHolds(ctx, member, items); err != nil {
+		return nil, rpcError(err)
+	}
 	result := protocol.AttentionListResult{Items: items, Defaulted: defaulted}
 	if asked {
 		result.ReadAt = readAt.UTC().Format(time.RFC3339Nano)

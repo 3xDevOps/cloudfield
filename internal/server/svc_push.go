@@ -52,6 +52,7 @@ func init() {
 			svc.UseCards(d.Assistant)
 		}
 		d.SSH.Services.Push = svc
+		d.SSH.ReleaseHeldTree = releaseOnCarryChange(holder)
 		return svc, nil
 	})
 }
