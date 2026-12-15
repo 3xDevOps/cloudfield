@@ -280,6 +280,84 @@ func TestEndpointAllowedForcePushReachesForge(t *testing.T) {
 	if raised := e.carry.raised(); len(raised) != 0 {
 		t.Fatalf("raised %+v, want no request for an allowed force push", raised)
 	}
+	if got := e.carry.forcePushed(); len(got) != 1 {
+		t.Fatalf("force pushes used %v, want the one allowed", got)
+	}
+}
+
+// TestDroppedPushThenAmendIsNotForwardedAsRewrite holds that a push must
+// descend from the branch's last recorded forward, whatever the session
+// repository's branch holds, or it is a force push that needs a request.
+func TestDroppedPushThenAmendIsNotForwardedAsRewrite(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, envOptions{})
+	first := e.commit(t, "a.txt", "a")
+	if out, err := e.push("origin", "HEAD:"+testBranch); err != nil {
+		t.Fatalf("first push: %v\n%s", err, out)
+	}
+	second := e.commit(t, "b.txt", "b")
+	e.forwarded(t, second)
+	e.git(t, e.work, "commit", "--quiet", "--amend", "-m", "amended")
+	amended := e.git(t, e.work, "rev-parse", "HEAD")
+	if parent := e.git(t, e.work, "rev-parse", "HEAD^"); parent != first {
+		t.Fatalf("the amended commit's parent is %s, want %s", parent, first)
+	}
+	e.mustRefuse(t, carry.RefuseRewrite, "has been asked to allow this force push", "origin", "HEAD:"+testBranch)
+	raised := e.carry.raised()
+	if len(raised) != 1 || raised[0].Kind != carry.RequestForcePush || raised[0].Old != second || raised[0].New != amended {
+		t.Fatalf("raised %+v, want one force-push request %s..%s", raised, second, amended)
+	}
+}
+
+// TestAllowedForcePushOverLaunchNamedForgeBranch holds that an allowed
+// force push replaces the forge's branch of a branch named at launch that
+// the session never pushed.
+func TestAllowedForcePushOverLaunchNamedForgeBranch(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, envOptions{launch: true})
+	theirs := e.forgeCommit(t, testBranch, map[string]string{"other.txt": "o"})
+	mine := e.commit(t, "a.txt", "a")
+	e.mustRefuse(t, carry.RefuseRewrite, "has been asked to allow this force push", "origin", "HEAD:"+testBranch)
+	if raised := e.carry.raised(); len(raised) != 1 || raised[0].Old != theirs || raised[0].New != mine {
+		t.Fatalf("raised %+v, want one force-push request %s..%s", raised, theirs, mine)
+	}
+	e.carry.allow("refs/heads/"+testBranch, theirs, mine)
+	if out, err := e.push("--force", "origin", "HEAD:"+testBranch); err != nil {
+		t.Fatalf("allowed force push: %v\n%s", err, out)
+	}
+	if got := e.f.Ref(e.fullName, "refs/heads/"+testBranch); got != mine {
+		t.Fatalf("the forge's branch is %q, want %s", got, mine)
+	}
+}
+
+// TestAllowedForcePushSurvivesUnreachableForge holds that an allowed force
+// push is used only by the push that reaches the forge.
+func TestAllowedForcePushSurvivesUnreachableForge(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, envOptions{})
+	e.forwarded(t, e.base)
+	e.git(t, e.work, "checkout", "--quiet", "--orphan", "unrelated")
+	orphan := e.commit(t, "b.txt", "b")
+	e.carry.allow("refs/heads/"+testBranch, e.base, orphan)
+	rules := "/repos/" + e.fullName + "/rules/branches/" + testBranch
+	e.f.Fail(http.MethodGet, rules, http.StatusBadGateway)
+	e.mustRefuse(t, carry.RefuseForgeUnreachable, "could not be read", "--force", "origin", "HEAD:"+testBranch)
+	if got := e.carry.forcePushed(); len(got) != 0 {
+		t.Fatalf("a refused push used the allowed force push: %v", got)
+	}
+	e.f.Fail(http.MethodGet, rules, 0)
+	if out, err := e.push("--force", "origin", "HEAD:"+testBranch); err != nil {
+		t.Fatalf("allowed force push after the forge answered again: %v\n%s", err, out)
+	}
+	if got := e.f.Ref(e.fullName, "refs/heads/"+testBranch); got != orphan {
+		t.Fatalf("the forge's branch is %q, want %s", got, orphan)
+	}
+	if got := e.carry.forcePushed(); len(got) != 1 {
+		t.Fatalf("force pushes used %v, want the one allowed", got)
+	}
+	if raised := e.carry.raised(); len(raised) != 0 {
+		t.Fatalf("raised %+v, want no request for an allowed force push", raised)
+	}
 }
 
 func TestEndpointForeignBranchAllowedForLaunchNamedBranch(t *testing.T) {

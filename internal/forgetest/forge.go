@@ -243,10 +243,14 @@ func (f *Forge) Conns() int {
 
 // Fail makes every later API request with method and path (without query)
 // answer status, with a message that echoes the request's Authorization
-// header as a careless forge would.
+// header as a careless forge would. Status 0 ends the failure.
 func (f *Forge) Fail(method, path string, status int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if status == 0 {
+		delete(f.failures, method+" "+path)
+		return
+	}
 	f.failures[method+" "+path] = status
 }
 

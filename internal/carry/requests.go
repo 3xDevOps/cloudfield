@@ -327,13 +327,14 @@ func (s *Service) decided(ctx context.Context, run *domain.Run, r Request, by do
 		message = fmt.Sprintf("%s kept the history of %s; add commits on top instead.", name, branch)
 		note = message
 	case r.Kind == RequestMerge && allowed:
-		r, message = s.mergeAllowed(ctx, r)
+		var why string
+		r, message, why = s.mergeAllowed(ctx, r)
 		note = fmt.Sprintf("%s merged #%d for this session.", name, r.PRNumber)
 		switch r.State {
 		case RequestFailed:
 			note = fmt.Sprintf("%s allowed merging #%d; the merge failed: %s", name, r.PRNumber, r.Result)
 		case RequestWithdrawn:
-			note = fmt.Sprintf("%s allowed merging #%d; it changed after it was shown, so it waits for a new answer.", name, r.PRNumber)
+			note = fmt.Sprintf("%s allowed merging #%d; %s", name, r.PRNumber, why)
 		}
 	case r.Kind == RequestMerge:
 		message = fmt.Sprintf("%s did not merge #%d; leave it for them to merge.", name, r.PRNumber)
@@ -357,36 +358,64 @@ func (s *Service) decided(ctx context.Context, run *domain.Run, r Request, by do
 		s.sessions.Note(ctx, run.ID, by, note))
 }
 
-func (s *Service) mergeAllowed(ctx context.Context, r Request) (Request, string) {
-	if s.merger == nil {
-		r.State, r.Result = RequestFailed, "this server cannot merge for a carried session"
-	} else if result, err := s.merger.MergePR(ctx, r); errors.Is(err, reason.ErrShownChanged) {
+// mergeAllowed merges r and gives the session's message; why is the cause
+// of a withdrawn merge, worded for the note.
+func (s *Service) mergeAllowed(ctx context.Context, r Request) (_ Request, message, why string) {
+	result, err := "", errors.New("this server cannot merge for a carried session")
+	if s.merger != nil {
+		result, err = s.merger.MergePR(ctx, r)
+	}
+	switch {
+	case errors.Is(err, reason.ErrShownChanged):
 		r.State, r.Result = RequestWithdrawn, err.Error()
-	} else if err != nil {
+		message = fmt.Sprintf("#%d changed after it was shown, so it was not merged; it waits for a new answer.", r.PRNumber)
+		why = "it changed after it was shown, so it waits for a new answer."
+	case errors.Is(err, reason.ErrAlreadyMerged):
+		r.State, r.Result = RequestWithdrawn, err.Error()
+		message = fmt.Sprintf("#%d is already merged.", r.PRNumber)
+		why = "it was already merged."
+	case errors.Is(err, reason.ErrTargetGone):
+		r.State, r.Result = RequestWithdrawn, err.Error()
+		message = fmt.Sprintf("#%d was not merged: %s", r.PRNumber, err)
+		why = "it was not merged: " + err.Error()
+	case err != nil:
 		r.State, r.Result = RequestFailed, err.Error()
-	} else {
+	default:
 		r.State, r.Result = RequestDone, result
 	}
-	if err := s.store.FinishCarryRequest(ctx, r.ID, string(RequestAllowed), string(r.State), r.Result); err != nil {
-		r.Result += "; " + err.Error()
+	if finishErr := s.store.FinishCarryRequest(ctx, r.ID, string(RequestAllowed), string(r.State), r.Result); finishErr != nil {
+		r.Result += "; " + finishErr.Error()
 	}
 	switch r.State {
 	case RequestFailed:
-		return r, fmt.Sprintf("Merging #%d failed: %s", r.PRNumber, r.Result)
-	case RequestWithdrawn:
-		return r, fmt.Sprintf("#%d changed after it was shown, so it was not merged; it waits for a new answer.", r.PRNumber)
+		message = fmt.Sprintf("Merging #%d failed: %s", r.PRNumber, r.Result)
+	case RequestDone:
+		message = fmt.Sprintf("#%d merged: %s", r.PRNumber, r.Result)
 	}
-	return r, fmt.Sprintf("#%d merged: %s", r.PRNumber, r.Result)
+	return r, message, why
 }
 
 // ForcePushAllowed reports whether a force push of ref from old to new was
-// allowed within the hour, and uses that allowance up.
+// allowed within the hour.
 func (s *Service) ForcePushAllowed(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref, old, new string) (bool, error) {
-	id, err := s.store.ConsumeCarryRewrite(ctx, run, ws, ref, old, new, s.now().Add(-rewriteWindow))
+	id, err := s.store.AllowedCarryRewrite(ctx, run, ws, ref, old, new, s.now().Add(-rewriteWindow))
 	if err != nil {
 		return false, fmt.Errorf("carry: read allowed force pushes: %w", err)
 	}
 	return id != "", nil
+}
+
+// ForcePushed uses up the allowance of a force push of ref from old to new
+// once the push went through.
+func (s *Service) ForcePushed(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref, old, new string) error {
+	id, err := s.store.ConsumeCarryRewrite(ctx, run, ws, ref, old, new, s.now().Add(-rewriteWindow))
+	if err != nil {
+		return fmt.Errorf("carry: record the force push: %w", err)
+	}
+	if id == "" {
+		return fmt.Errorf("carry: the force push of %s from %s is no longer allowed", branchOf(ref), old)
+	}
+	return nil
 }
 
 // Accepted withdraws the force-push requests of ref that a push the
@@ -417,6 +446,20 @@ func (s *Service) LoginWorked(ctx context.Context, member domain.MemberID) error
 		errs = append(errs,
 			s.sessions.HideRequest(ctx, r.RunID, r.ID),
 			s.sessions.Message(ctx, r.RunID, "GitHub is connected again; push again.", r.ID+":connected"))
+	}
+	return errors.Join(errs...)
+}
+
+// WithdrawMerges withdraws run's waiting merge requests for pull request
+// number in repository, all but keep: the pull request was merged.
+func (s *Service) WithdrawMerges(ctx context.Context, run domain.RunID, repository string, number int, keep string) error {
+	gone, err := s.store.WithdrawCarryMerges(ctx, run, repository, number, keep, s.now())
+	if err != nil {
+		return fmt.Errorf("carry: withdraw merge requests of %s#%d: %w", repository, number, err)
+	}
+	var errs []error
+	for _, r := range gone {
+		errs = append(errs, s.sessions.HideRequest(ctx, run, r.ID))
 	}
 	return errors.Join(errs...)
 }
