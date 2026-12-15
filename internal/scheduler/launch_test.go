@@ -714,3 +714,53 @@ func TestHandoffAndProtectionDuringProvisioningSurvive(t *testing.T) {
 			got.MemberID, got.Protected, got.Worktree, got.Branch, to.ID)
 	}
 }
+
+// A session a person launches while the server's startup recovery runs is
+// theirs, not one the last server left: it starts and keeps running, and is
+// never shown as ended on the way.
+func TestLaunchDuringStartupRecoveryKeepsRunning(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	sub := e.subscribe(t)
+	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix tests", "fake", domain.LaunchTUI,
+		domain.LaunchOptions{Admitted: func() {
+			startScheduler(t, e.sched)
+			select {
+			case <-e.sched.RecoveryReady():
+			case <-time.After(waitTimeout):
+				t.Error("startup recovery did not finish")
+			}
+		}})
+	if err != nil {
+		t.Fatalf("launch during startup recovery: %v", err)
+	}
+	deadline := time.After(waitTimeout)
+	for {
+		var ev events.Event
+		select {
+		case ev = <-sub.Events():
+		case <-deadline:
+			t.Fatal("timed out waiting for the session's status events")
+		}
+		p, isStatus := ev.Payload.(events.RunStatusPayload)
+		if !isStatus || ev.RunID != run.ID {
+			continue
+		}
+		if p.To.Terminal() {
+			t.Fatalf("session launched during startup recovery went %s -> %s (%q) before it ran", p.From, p.To, p.Reason)
+		}
+		if p.To == domain.RunRunning {
+			break
+		}
+	}
+	got, err := e.db.GetRun(t.Context(), run.ID)
+	if err != nil {
+		t.Fatalf("GetRun: %v", err)
+	}
+	if got.Status != domain.RunRunning || got.FinishedAt != nil {
+		t.Fatalf("session launched during startup recovery is %s (%q), finished at %v; want %s, not finished", got.Status, got.Reason, got.FinishedAt, domain.RunRunning)
+	}
+	if c := e.rt.byName(string(run.ID)); c == nil || c.currentState() != "running" {
+		t.Fatalf("container of the session launched during startup recovery = %v, want running", c)
+	}
+}
