@@ -195,3 +195,49 @@ func TestCarriedAskGroupAndPicturesReadByKind(t *testing.T) {
 		t.Errorf("the Assistant reads the ask %+v, want the line in its group name, caption and alt text", q)
 	}
 }
+
+// TestCarriedSudoRequestReadsByKind: a carried session's sudo request,
+// which lists for every workspace admin, holds the agent's command in its
+// title: an admin reads it in attention.list, and an admin's Assistant
+// reads the line in its place, with the server's options.
+func TestCarriedSudoRequestReadsByKind(t *testing.T) {
+	c := newLiftEnv(t)
+	run := c.run.ID
+	if _, err := c.db.AdoptCarriedTrees(t.Context(), c.member.ID, []domain.RunID{run}, "dev-test", time.Now()); err != nil {
+		t.Fatalf("carry the tree: %v", err)
+	}
+	const title = "Run as 'root' in /work: echo quokka"
+	id := domain.SudoRequestPrefix + "r1"
+	c.runs.mu.Lock()
+	c.runs.sudo = map[domain.RunID][]domain.RunInputRequest{run: {{ID: id, SessionID: domain.SudoSessionID, Kind: "permission", Title: title}}}
+	c.runs.mu.Unlock()
+	_, ann := addMember(t, c.testEnv, "Ann", domain.RoleAdmin, false)
+	request := func(who string, list protocol.AttentionListResult) *protocol.AttentionRequest {
+		t.Helper()
+		for _, it := range list.Items {
+			if it.RunID == string(run) && it.Request != nil && it.Request.ID == id {
+				return it.Request
+			}
+		}
+		t.Fatalf("%s's attention.list holds no sudo request: %+v", who, list.Items)
+		return nil
+	}
+	if got := request("Ann", attentionResult(t, c.testEnv, ann.ID)); got.Title != title {
+		t.Errorf("Ann reads the sudo request %+v, want its command", got)
+	}
+	raw, perr := c.srv.AssistantLocal(ann.ID).Call(t.Context(), protocol.MethodAttentionList, json.RawMessage(`{}`))
+	if perr != nil {
+		t.Fatalf("Ann's Assistant: attention.list: %v", perr)
+	}
+	if strings.Contains(string(raw), "quokka") {
+		t.Errorf("Ann's Assistant reads the carried agent's command in attention.list: %s", raw)
+	}
+	var list protocol.AttentionListResult
+	if err := json.Unmarshal(raw, &list); err != nil {
+		t.Fatal(err)
+	}
+	got := request("Ann's Assistant", list)
+	if line := fmt.Sprintf(carry.HiddenLine, "Ada"); got.Title != line || len(got.Options) != 2 || got.Options[0].Label != "Allow once" {
+		t.Errorf("Ann's Assistant reads the sudo request %+v, want the line as its title with the server's options", got)
+	}
+}

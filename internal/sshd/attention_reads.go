@@ -66,7 +66,9 @@ func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, lis
 			case r == nil:
 			case r.Carry:
 				r.Title = reads.Name(ctx, id)
-			case !strings.HasPrefix(r.ID, domain.SudoRequestPrefix):
+			case strings.HasPrefix(r.ID, domain.SudoRequestPrefix):
+				r.Title = line
+			default:
 				r.Title, r.Schema, r.URL = line, nil, ""
 				for o := range r.Options {
 					r.Options[o].Label = line

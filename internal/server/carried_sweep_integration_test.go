@@ -838,6 +838,18 @@ func TestCarriedTextSweep(t *testing.T) {
 	if err != nil {
 		t.Fatalf("raise a request to start: %v", err)
 	}
+	// A sudo request lists for every workspace admin, its title the
+	// agent's command.
+	sudoCtx, endSudo := context.WithCancel(ctx)
+	defer endSudo()
+	go func() {
+		_, _ = srv.srv.sched.Sudo(sudoCtx, domain.RunID(root.ID), time.Now(), protocol.RunSudoParams{Argv: []string{"echo", transcript + "sudo"}, Dir: "/work"}, nil, io.Discard, io.Discard)
+	}()
+	waitFor(t, 10*time.Second, "the root's sudo request", func() bool {
+		return slices.ContainsFunc(srv.srv.sched.PendingInputs(domain.RunID(root.ID)), func(in domain.RunInputRequest) bool {
+			return in.SessionID == domain.SudoSessionID
+		})
+	})
 	if _, err = srv.srv.Bus().Publish(ctx, events.Event{WorkspaceID: e.ws.ID, RunID: domain.RunID(root.ID),
 		Payload: events.AgentEventPayload{Kind: events.AgentToolCall, Tool: "Bash", ToolUseID: "sweep-tool", Detail: transcript + "detail ls"}}); err != nil {
 		t.Fatalf("publish the root's agent activity: %v", err)
