@@ -183,8 +183,8 @@ Turning it off also holds your [approval rules](#approval-rules),
 [grants](#grants-and-pause) and [auto-approval](#auto-approval): until you
 resume them, none of them passes a call, and a call one of them would have
 passed shows you a card instead. Turning it on again lifts the hold at once
-only when you keep no rule, no grant and auto-approval is off. Otherwise
-list what waits, then resume that list:
+only when you keep no rule, no grant, revoked or not, and auto-approval is
+off. Otherwise list what waits, then resume that list:
 
 ```sh
 cfd member assistant resume                     # list what the hold keeps
@@ -192,8 +192,11 @@ cfd member assistant resume --digest <digest>   # resume the list printed
 ```
 
 The list names each rule, with why an inactive one passes nothing now, each
-grant by workspace and version, and auto-approval. Resuming is all or
-nothing; revoke what you do not want first. If the list changed since you
+grant by workspace and version, revoked, expired and observe-only grants as
+well, and auto-approval. A grant in a workspace you no longer reach is
+listed without its workspace. Resuming is all or nothing; revoke what you
+do not want first. The resume is refused while the assistant is off. If
+the list changed since you
 printed it, or you turned the assistant off and on again, the resume fails
 with `what resumes changed since you looked; review the new list` and prints
 the new list. Only you can resume, from the Cloudfield app or the CLI; the

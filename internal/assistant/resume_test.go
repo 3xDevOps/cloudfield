@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -16,19 +17,28 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
-// resumeCaller answers the read the resume list makes: the accounts
-// shared with the member.
+// resumeCaller answers the reads the resume list and status make: the
+// accounts shared with the member, the workspaces they reach and the
+// agents.
 type resumeCaller struct {
 	mu     sync.Mutex
 	shared bool
-	// down fails the read, as a server that cannot list accounts does.
-	down bool
+	// down fails the account read, as a server that cannot list accounts
+	// does.
+	down  bool
+	reach []protocol.Workspace
 }
 
 func (c *resumeCaller) share(on bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.shared = on
+}
+
+func (c *resumeCaller) reachOnly(ws ...protocol.Workspace) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.reach = ws
 }
 
 func (c *resumeCaller) Call(_ context.Context, method string, _ json.RawMessage) (json.RawMessage, *protocol.Error) {
@@ -43,6 +53,14 @@ func (c *resumeCaller) Call(_ context.Context, method string, _ json.RawMessage)
 			return json.RawMessage(`{"accounts":[{"id":"m2","display_name":"Dana"}]}`), nil
 		}
 		return json.RawMessage(`{"accounts":[]}`), nil
+	case protocol.MethodWorkspaceList:
+		raw, err := json.Marshal(protocol.WorkspaceListResult{Workspaces: append([]protocol.Workspace{}, c.reach...)})
+		if err != nil {
+			return nil, &protocol.Error{Code: protocol.CodeInternal, Message: err.Error()}
+		}
+		return raw, nil
+	case protocol.MethodAgentList:
+		return json.RawMessage(`{"agents":[]}`), nil
 	}
 	return nil, &protocol.Error{Code: protocol.CodeMethodNotFound, Message: method}
 }
@@ -73,7 +91,7 @@ func newResumeWorld(t *testing.T) *resumeWorld {
 		t.Fatal(err)
 	}
 	w := &resumeWorld{t: t, db: db, member: ada.ID, ws: ws.ID,
-		caller: &resumeCaller{shared: true}}
+		caller: &resumeCaller{shared: true, reach: []protocol.Workspace{{ID: string(ws.ID), Name: ws.Name}}}}
 	w.svc = New(Config{Dir: filepath.Join(dir, "assistant"), Store: db, Host: &fakeHost{},
 		Caller: func(domain.MemberID) tools.Caller { return w.caller }})
 	t.Cleanup(func() { _ = w.svc.Close() })
@@ -144,6 +162,15 @@ func (w *resumeWorld) held() bool {
 	return held
 }
 
+func (w *resumeWorld) statusResume() *protocol.AssistantResume {
+	w.t.Helper()
+	st, err := w.svc.Status(w.t.Context(), w.member)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return st.Resume
+}
+
 func (w *resumeWorld) resume(digest string) (bool, error) {
 	return w.svc.ResumeHold(w.t.Context(), w.member, digest, store.GrantWriter{By: w.member, Via: "dashboard"})
 }
@@ -186,6 +213,9 @@ func TestResumeLiftsTheHold(t *testing.T) {
 	}
 	if w.held() {
 		t.Fatal("still held after the resume")
+	}
+	if r := w.statusResume(); r != nil {
+		t.Fatalf("status resume after the resume = %+v; want none", r)
 	}
 	if _, held, err := w.svc.ResumeList(t.Context(), w.member); held || err != nil {
 		t.Fatalf("resume list after the resume: held %v, %v", held, err)
@@ -281,6 +311,9 @@ func TestTurningOnWithNothingToResumeLiftsTheHold(t *testing.T) {
 	if _, err := w.resume("any"); !errors.Is(err, ErrOff) {
 		t.Fatalf("resume while off = %v; want ErrOff", err)
 	}
+	if r := w.statusResume(); r != nil {
+		t.Fatalf("status resume while off = %+v; want none", r)
+	}
 	w.use(true)
 	if w.held() {
 		t.Fatal("turning on with no rule, grant or auto-approval kept the hold")
@@ -295,12 +328,55 @@ func TestTurningOnWithNothingToResumeLiftsTheHold(t *testing.T) {
 	}
 }
 
-func (*memStore) AssistantHold(context.Context, domain.MemberID) (store.AssistantHold, error) {
+func TestResumeListsAGrantOutOfReachWithoutItsWorkspace(t *testing.T) {
+	w := newResumeWorld(t)
+	g := w.grant(0)
+	w.offAndOn()
+	in := w.list()
+	w.caller.reachOnly()
+	out := w.list()
+	want := protocol.AssistantResumeItem{Kind: protocol.AssistantResumeGrant, ID: g.ID, Version: 1,
+		Wording: "In a workspace you no longer reach: answer your own sessions' questions with one of their options (grant v1)"}
+	if len(out.Items) != 1 || out.Items[0] != want || out.Digest == in.Digest {
+		t.Fatalf("resume list out of reach = %+v; want %+v and another digest", out, want)
+	}
+	if ok, err := w.resume(in.Digest); ok || !errors.As(err, new(*ResumeChangedError)) {
+		t.Fatalf("resume with the in-reach digest once out of reach = %v, %v; want ResumeChangedError", ok, err)
+	}
+	if ok, err := w.resume(out.Digest); err != nil || !ok {
+		t.Fatalf("resume of the list out of reach = %v, %v; want resumed", ok, err)
+	}
+}
+
+func TestResumeListsRevokedAndObserveOnlyGrants(t *testing.T) {
+	w := newResumeWorld(t)
+	g := w.grant(0)
+	gone, err := w.db.RevokeGrant(t.Context(), w.member, w.ws, store.GrantWriter{By: w.member, Via: "dashboard"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.offAndOn()
+	if !w.held() {
+		t.Fatal("turning on lifted a hold that keeps a revoked grant")
+	}
+	if items := w.list().Items; len(items) != 1 || items[0].ID != g.ID || items[0].Wording != fmt.Sprintf("In api: revoked (grant v%d)", gone.Version) {
+		t.Fatalf("resume list = %+v; want the revoked grant", items)
+	}
+	if _, err = w.db.SetGrant(t.Context(), store.GrantChange{Member: w.member, Workspace: w.ws, Capabilities: []store.GrantCapability{store.CapObserve},
+		BaseVersion: gone.Version, Writer: store.GrantWriter{By: w.member, Via: "dashboard"}}); err != nil {
+		t.Fatal(err)
+	}
+	if items := w.list().Items; len(items) != 1 || items[0].Wording != fmt.Sprintf("In api: observe only (grant v%d)", gone.Version+1) {
+		t.Fatalf("resume list = %+v; want the observe-only grant", items)
+	}
+}
+
+func (*memStore) AssistantHold(context.Context, domain.MemberID, []domain.WorkspaceID) (store.AssistantHold, error) {
 	return store.AssistantHold{}, nil
 }
 
 func (*memStore) AssistantHeld(context.Context, domain.MemberID) (bool, error) { return false, nil }
 
-func (*memStore) ResumeAssistantHold(context.Context, domain.MemberID, string, store.GrantWriter) (store.AssistantHold, bool, error) {
+func (*memStore) ResumeAssistantHold(context.Context, domain.MemberID, string, []domain.WorkspaceID, store.GrantWriter) (store.AssistantHold, bool, error) {
 	return store.AssistantHold{}, false, nil
 }

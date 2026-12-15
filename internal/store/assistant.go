@@ -278,13 +278,25 @@ func (d *DB) AssistantOffMembers(ctx context.Context) ([]domain.MemberID, error)
 }
 
 // PutAssistantSettings stores settings; storing the switch off when it was
-// on writes a hold in the same statement. HeldSince is not written.
+// on writes a hold in the same statement, and storing it on when it was off
+// lifts a hold that keeps nothing in the same transaction. HeldSince is not
+// written.
 func (d *DB) PutAssistantSettings(ctx context.Context, member domain.MemberID, settings AssistantSettings) error {
 	var until int64
 	if !settings.SnoozedUntil.IsZero() {
 		until = settings.SnoozedUntil.Unix()
 	}
-	_, err := d.db.ExecContext(ctx,
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: begin put assistant settings: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	var wasOff bool
+	err = tx.QueryRowContext(ctx, `SELECT assistant_off FROM assistant_settings WHERE member_id = ?`, member).Scan(&wasOff)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("store: put assistant settings: %w", err)
+	}
+	_, err = tx.ExecContext(ctx,
 		`INSERT INTO assistant_settings (member_id, auto_approve, manual_approvals, suggest_snoozes, suggest_after, suggest_off, share_view, preferences_enabled,
 		   rule_streak_key, rule_streak, approval_chosen, model, model_agent, assistant_off, held_since, hold_generation, updated_at)
 		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
@@ -302,6 +314,14 @@ func (d *DB) PutAssistantSettings(ctx context.Context, member domain.MemberID, s
 		settings.RuleStreakKey, settings.RuleStreak, settings.ApprovalChosen, settings.Model, settings.ModelAgent, settings.Off)
 	if err != nil {
 		return fmt.Errorf("store: put assistant settings: %w", mapConstraint(err, ErrNotFound))
+	}
+	if wasOff && !settings.Off {
+		if err = liftEmptyAssistantHold(ctx, tx, member); err != nil {
+			return fmt.Errorf("store: put assistant settings: lift the hold: %w", err)
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("store: put assistant settings: %w", err)
 	}
 	return nil
 }

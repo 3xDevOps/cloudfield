@@ -37,21 +37,10 @@ func (s *Service) refuseOff(ctx context.Context, id domain.MemberID) error {
 // member's adapter, ending a turn that runs, withdraws the cards that wait
 // for a decision, so no push announces them, and destroys the container
 // the assistant ran in and the one kept ready for the next start; the
-// conversation stays. Turning it on starts nothing, and lifts the hold
-// turning it off wrote only when that hold keeps nothing from passing.
+// conversation stays. Turning it on starts nothing.
 func (s *Service) SetSettings(ctx context.Context, id domain.MemberID, p protocol.AssistantSettingsParams) (protocol.AssistantSettings, error) {
-	if p.UseAssistant == nil {
+	if p.UseAssistant == nil || *p.UseAssistant {
 		return s.setSettings(ctx, id, p)
-	}
-	if *p.UseAssistant {
-		out, err := s.setSettings(ctx, id, p)
-		if err != nil {
-			return out, err
-		}
-		if err = s.liftEmptyHold(ctx, id); err != nil {
-			return protocol.AssistantSettings{}, fmt.Errorf("the assistant is on, but reading what waits to resume failed: %w", err)
-		}
-		return out, nil
 	}
 	defer s.member(id).blockSideQuestions(ErrOff)()
 	// A request that ends once "off" is stored must not leave the
