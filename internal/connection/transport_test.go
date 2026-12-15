@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -121,6 +122,47 @@ func TestConnectionPublicTLSOnEveryRequest(t *testing.T) {
 		if err := get(ctx, c, "/"); (err == nil) != (address == "8.8.8.8") {
 			t.Errorf("peer %s: %v", address, err)
 		}
+	}
+}
+
+func TestConnectionCancelStopsPendingDials(t *testing.T) {
+	for _, reason := range []error{context.Canceled, context.DeadlineExceeded} {
+		t.Run(reason.Error(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				release := make(chan struct{})
+				defer close(release)
+				var attempts int
+				var stopped error
+				n := network{
+					lookup: func(context.Context, string, string) ([]netip.Addr, error) {
+						return []netip.Addr{netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("8.8.4.4")}, nil
+					},
+					dial: func(dialCtx context.Context, _, _ string) (net.Conn, error) {
+						attempts++
+						if reason == context.Canceled {
+							cancel()
+						}
+						select {
+						case <-dialCtx.Done():
+							stopped = dialCtx.Err()
+						case <-release:
+						}
+						return nil, errors.New("dial stopped")
+					},
+				}
+				req, _ := http.NewRequestWithContext(ctx, http.MethodGet, testOrigin, nil)
+				resp, err := n.client().Do(req)
+				if err == nil {
+					_ = resp.Body.Close()
+				}
+				synctest.Wait()
+				if !errors.Is(err, reason) || stopped != reason || attempts != 1 {
+					t.Fatalf("request = %v, dial = %v, attempts = %d", err, stopped, attempts)
+				}
+			})
+		})
 	}
 }
 

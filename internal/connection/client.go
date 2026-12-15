@@ -379,14 +379,19 @@ func (w *wire) Write(ctx context.Context, msg jsonrpc.Message) error {
 
 func (w *wire) Read(ctx context.Context) (jsonrpc.Message, error) {
 	msg, err := w.Connection.Read(ctx)
+	req := w.pending.Load()
 	if err != nil {
+		if req != nil {
+			if cause := req.streamErr.Load(); cause != nil {
+				return nil, *cause
+			}
+		}
 		return nil, err
 	}
 	if req, ok := msg.(*jsonrpc.Request); ok && req.IsCall() && req.Method != "ping" {
 		return nil, ErrInputRequired
 	}
 	r, ok := msg.(*jsonrpc.Response)
-	req := w.pending.Load()
 	if !ok {
 		return msg, nil
 	}

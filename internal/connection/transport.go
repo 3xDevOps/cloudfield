@@ -16,8 +16,10 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -181,6 +183,9 @@ func (n network) dialContext(ctx context.Context, network, addr string) (net.Con
 		dial = (&net.Dialer{Timeout: 10 * time.Second}).DialContext
 	}
 	for _, ip := range ips {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		conn, err := dial(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
 		if err == nil {
 			return conn, nil
@@ -194,32 +199,48 @@ type roundTrip func(*http.Request) (*http.Response, error)
 func (f roundTrip) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
 func (n network) client() *http.Client {
-	transport := &http.Transport{DialContext: n.dialContext, TLSClientConfig: &tls.Config{RootCAs: n.roots, MinVersion: tls.VersionTLS12},
-		TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: operationLimit, MaxResponseHeaderBytes: 64 << 10, DisableKeepAlives: true}
 	return &http.Client{Timeout: operationLimit, Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
 		if err := ValidateEndpoint(req.URL.String()); err != nil {
 			return nil, err
 		}
+		// Each dial shares the request's deadline and cancellation.
+		transport := &http.Transport{
+			DialContext: func(_ context.Context, network, addr string) (net.Conn, error) {
+				return n.dialContext(req.Context(), network, addr)
+			},
+			TLSClientConfig:        &tls.Config{RootCAs: n.roots, MinVersion: tls.VersionTLS12},
+			TLSHandshakeTimeout:    10 * time.Second,
+			ResponseHeaderTimeout:  operationLimit,
+			MaxResponseHeaderBytes: 64 << 10,
+			DisableKeepAlives:      true,
+		}
 		resp, err := transport.RoundTrip(req)
 		if err != nil {
+			transport.CloseIdleConnections()
 			if req.Context().Err() != nil {
 				return nil, req.Context().Err()
 			}
 			return nil, refusal("request", "unavailable")
 		}
 		RecordStatus(req.Context(), resp.StatusCode)
+		guard, mcpRequest := req.Context().Value(confidentialKey{}).(*responseGuard)
+		if mcpRequest && (resp.StatusCode == 401 || resp.StatusCode == 403) {
+			_ = resp.Body.Close()
+			resp.Body = http.NoBody
+			resp.ContentLength = 0
+			return resp, nil
+		}
 		if resp.StatusCode >= 300 && resp.StatusCode < 400 || resp.Header.Get("Content-Encoding") != "" {
 			_ = resp.Body.Close()
 			return nil, &AuthError{Operation: "request", StatusCode: resp.StatusCode}
 		}
-		secrets, mcpRequest := req.Context().Value(confidentialKey{}).([]string)
-		if secret, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer "); ok {
-			secrets = append(secrets, secret)
+		if secret, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer "); ok && !mcpRequest {
+			guard = &responseGuard{secrets: []string{secret}}
 		}
 		input := &io.LimitedReader{R: resp.Body, N: 1<<20 + 1}
 		media, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 		if mcpRequest && resp.StatusCode >= 200 && resp.StatusCode < 300 && media == "text/event-stream" {
-			resp.Body = &guardedEvents{body: resp.Body, ctx: req.Context(), secrets: secrets, input: input, lines: bufio.NewReader(input)}
+			resp.Body = &guardedEvents{body: resp.Body, ctx: req.Context(), guard: guard, input: input, lines: bufio.NewReader(input)}
 			return resp, nil
 		}
 		defer func() { _ = resp.Body.Close() }()
@@ -233,7 +254,7 @@ func (n network) client() *http.Client {
 			}
 			return nil, refusal("request", "unavailable")
 		}
-		if len(secrets) > 0 && echoes(body, secrets...) {
+		if guard != nil && guard.echoes(body) {
 			return nil, refusal("response", "credential")
 		}
 		out := *resp
@@ -248,7 +269,7 @@ func (n network) client() *http.Client {
 type guardedEvents struct {
 	body    io.ReadCloser
 	ctx     context.Context
-	secrets []string
+	guard   *responseGuard
 	input   *io.LimitedReader
 	lines   *bufio.Reader
 	frame   []byte
@@ -279,7 +300,7 @@ func (s *guardedEvents) Read(p []byte) (int, error) {
 		if len(s.frame) == 0 {
 			return 0, io.EOF
 		}
-		if echoes(s.frame, s.secrets...) {
+		if s.guard.echoes(s.frame) {
 			return s.stop(refusal("response", "credential"))
 		}
 	}
@@ -302,6 +323,29 @@ func (s *guardedEvents) Close() error {
 }
 
 type confidentialKey struct{}
+
+// Ping replies can add credentials while the operation's stream is open.
+type responseGuard struct {
+	mu      sync.Mutex
+	secrets []string
+}
+
+func (g *responseGuard) remember(r credential) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, secret := range []string{r.Access, r.Refresh, r.clientSecret, r.code, r.verifier} {
+		if secret != "" && !slices.Contains(g.secrets, secret) {
+			g.secrets = append(g.secrets, secret)
+		}
+	}
+}
+
+func (g *responseGuard) echoes(body []byte) bool {
+	g.mu.Lock()
+	secrets := g.secrets
+	g.mu.Unlock()
+	return len(secrets) != 0 && echoes(body, secrets...)
+}
 
 func echoes(body []byte, secrets ...string) bool {
 	for _, secret := range secrets {
@@ -347,7 +391,8 @@ type operationAuth struct {
 	member   domain.ConnectionMember
 	resource string
 	write    bool
-	retry    atomic.Bool
+	rejected atomic.Bool
+	guard    responseGuard
 	probe    func(context.Context) (credential, error)
 }
 
@@ -365,9 +410,11 @@ func (s *SignIns) Transport(ctx context.Context, m domain.ConnectionMember, writ
 	a := &operationAuth{parent: ctx, deadline: deadline, lifetime: life.ctx, service: s, member: m, resource: c.Endpoint, write: write}
 	bounded, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	if _, err = s.credential(bounded, m, ""); err != nil {
+	r, err := s.credential(bounded, m, "")
+	if err != nil {
 		return nil, err
 	}
+	a.guard.remember(r)
 	return a.transport(), nil
 }
 
@@ -385,6 +432,9 @@ func (a *operationAuth) transport() *mcp.StreamableClientTransport {
 	client.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
 		if req.URL.String() != a.resource || a.lifetime.Err() != nil || a.parent.Err() != nil {
 			return nil, errBinding
+		}
+		if a.write && a.rejected.Load() {
+			return nil, &AuthError{Operation: "request", StatusCode: 401}
 		}
 		ctx, cancel := context.WithDeadline(req.Context(), a.deadline)
 		stop := context.AfterFunc(a.parent, cancel)
@@ -412,7 +462,8 @@ func (a *operationAuth) transport() *mcp.StreamableClientTransport {
 		if ctx.Err() != nil || a.lifetime.Err() != nil {
 			return nil, errBinding
 		}
-		ctx = context.WithValue(ctx, confidentialKey{}, []string{r.Refresh, r.clientSecret, r.code, r.verifier})
+		a.guard.remember(r)
+		ctx = context.WithValue(ctx, confidentialKey{}, &a.guard)
 		resp, err := base.RoundTrip(req.WithContext(ctx))
 		if err != nil {
 			return nil, err
@@ -420,27 +471,36 @@ func (a *operationAuth) transport() *mcp.StreamableClientTransport {
 		if events, ok := resp.Body.(*guardedEvents); ok {
 			events.release, release = release, nil
 		}
-		if resp.StatusCode == 401 || resp.StatusCode == 403 {
-			if resp.StatusCode == 401 && !a.write && a.probe == nil && !a.retry.Load() {
-				return resp, nil
-			}
-			_ = resp.Body.Close()
-			failure := &AuthError{Operation: "request", StatusCode: resp.StatusCode}
-			if resp.StatusCode == 401 && a.probe == nil {
-				s := a.service
-				s.mu.Lock()
-				defer s.mu.Unlock()
-				if s.directory == nil {
-					return nil, errStorage
-				}
-				if current, err := s.readMember(a.member); err == nil && current.Access == r.Access && !a.write {
-					return nil, s.needsSignIn(ctx, a.member, failure)
-				}
-				failure.NeedsSignIn = true
-			}
+		if resp.StatusCode != 401 && resp.StatusCode != 403 {
+			return resp, nil
+		}
+		if resp.StatusCode == 401 && !a.write && a.probe == nil && !a.rejected.Load() {
+			return resp, nil
+		}
+		failure := &AuthError{Operation: "request", StatusCode: resp.StatusCode}
+		if resp.StatusCode == 403 || a.probe != nil || r.Access == "" {
 			return nil, failure
 		}
-		return resp, nil
+		a.rejected.Store(true)
+		s := a.service
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.directory == nil {
+			return nil, errStorage
+		}
+		current, err := s.readMember(a.member)
+		if err != nil || current.Access != r.Access {
+			return nil, failure
+		}
+		if a.write && current.Refresh != "" {
+			// The next operation rotates under the member's refresh lock.
+			current.Expiry = time.Now()
+			if s.write(memberFile(a.member), current) == nil {
+				return nil, failure
+			}
+			failure.Code = errStorage.Code
+		}
+		return nil, s.needsSignIn(ctx, a.member, failure)
 	})
 	t := &mcp.StreamableClientTransport{Endpoint: a.resource, HTTPClient: client, DisableStandaloneSSE: true, MaxRetries: -1}
 	if !a.write && a.probe == nil {
@@ -454,7 +514,7 @@ func (a *operationAuth) TokenSource(context.Context) (oauth2.TokenSource, error)
 
 func (a *operationAuth) Authorize(ctx context.Context, _ *http.Request, resp *http.Response) error {
 	_ = resp.Body.Close()
-	if resp.StatusCode != 401 || !a.retry.CompareAndSwap(false, true) {
+	if resp.StatusCode != 401 || !a.rejected.CompareAndSwap(false, true) {
 		return &AuthError{Operation: "request", StatusCode: resp.StatusCode}
 	}
 	token := strings.TrimPrefix(resp.Request.Header.Get("Authorization"), "Bearer ")
@@ -465,6 +525,10 @@ func (a *operationAuth) Authorize(ctx context.Context, _ *http.Request, resp *ht
 	defer cancel()
 	stop := context.AfterFunc(a.parent, cancel)
 	defer stop()
-	_, err := a.service.credential(ctx, a.member, token)
-	return err
+	r, err := a.service.credential(ctx, a.member, token)
+	if err != nil {
+		return err
+	}
+	a.guard.remember(r)
+	return nil
 }

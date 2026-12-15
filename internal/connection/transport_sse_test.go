@@ -17,6 +17,15 @@ import (
 )
 
 func TestConnectionGuardedSSE(t *testing.T) {
+	testGuardedSSE(t, "")
+}
+
+func TestConnectionGuardedSSEAfterPrimingID(t *testing.T) {
+	testGuardedSSE(t, "id: 42\r\n\r\n")
+}
+
+func testGuardedSSE(t *testing.T, prime string) {
+	t.Helper()
 	const token = "made-up-access"
 	for _, scenario := range []string{"ping", "cancel", "limit", "literal", "escaped"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -56,7 +65,7 @@ func TestConnectionGuardedSSE(t *testing.T) {
 				case "tools/call":
 					calls.Add(1)
 					w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-					fmt.Fprint(w, "data: "+`{"jsonrpc":"2.0","id":"check","method":"ping"}`+"\r\n\r\n")
+					fmt.Fprint(w, prime+"data: "+`{"jsonrpc":"2.0","id":"check","method":"ping"}`+"\r\n\r\n")
 					w.(http.Flusher).Flush()
 					select {
 					case <-pong:
