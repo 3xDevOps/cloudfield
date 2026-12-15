@@ -58,7 +58,7 @@ type Chip struct {
 }
 
 // TypedKey is the rule key of the member's own line.
-const TypedKey = store.TypedRuleKey
+const TypedKey = "typed"
 
 // TypedMax is the most characters the member's own line may hold.
 const TypedMax = 500

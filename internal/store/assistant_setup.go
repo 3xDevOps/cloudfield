@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -53,13 +52,6 @@ type SetupRule struct {
 	PathGlobs []string
 }
 
-// RuleOffPrefix marks a RuleIDs key whose rule the setup turned off.
-const RuleOffPrefix = "off:"
-
-// TypedRuleKey is the RuleIDs key of the member's own typed line, whose
-// words change from save to save.
-const TypedRuleKey = "typed"
-
 // SetupTx writes the level and the rules of a setup save inside its
 // transaction. ApplyLevel refuses a level whose version is not
 // l.BaseVersion, 0 included, with an error matching ErrConflict. AddRule
@@ -68,7 +60,6 @@ type SetupTx interface {
 	ApplyLevel(ctx context.Context, tx *sql.Tx, m domain.MemberID, l SetupLevel, w GrantWriter) (int, error)
 	AddRule(ctx context.Context, tx *sql.Tx, m domain.MemberID, r SetupRule, w GrantWriter) (string, error)
 	RuleOff(ctx context.Context, tx *sql.Tx, m domain.MemberID, ruleID string, w GrantWriter) error
-	RuleOn(ctx context.Context, tx *sql.Tx, m domain.MemberID, ruleID string, w GrantWriter) error
 }
 
 // ApplySetupLevel is SetupTx's ApplyLevel on the level store: base 0 is a
@@ -99,15 +90,13 @@ type SetupSave struct {
 // SetupRecord is what a member's setup holds: the answers live in their
 // level and rules, so it keeps no words of the member.
 type SetupRecord struct {
-	Member      domain.MemberID
-	Version     int
-	FormVersion int
-	Path        string
-	Outcome     string
-	Merge       string
-	Chips       []string
-	// RuleIDs maps each answer's key to the rule it saved; a key under
-	// RuleOffPrefix holds the rule of a chip the member unticked.
+	Member        domain.MemberID
+	Version       int
+	FormVersion   int
+	Path          string
+	Outcome       string
+	Merge         string
+	Chips         []string
 	RuleIDs       map[string]string
 	Wording       []byte
 	WordingDigest string
@@ -275,13 +264,7 @@ func (d *DB) SaveAssistantSetup(ctx context.Context, x SetupTx, s SetupSave) (*S
 		if err := putSetup(ctx, tx, &next); err != nil {
 			return err
 		}
-		var ruleIDs []string
-		for key, id := range next.RuleIDs {
-			if !strings.HasPrefix(key, RuleOffPrefix) {
-				ruleIDs = append(ruleIDs, id)
-			}
-		}
-		slices.Sort(ruleIDs)
+		ruleIDs := slices.Sorted(maps.Values(next.RuleIDs))
 		target := s.Outcome
 		if s.Level != nil {
 			target += " " + s.Level.Level
@@ -308,40 +291,19 @@ func (d *DB) SaveAssistantSetup(ctx context.Context, x SetupTx, s SetupSave) (*S
 // replaceSetupRules adds each rule of s (an unchanged one keeps its id)
 // and turns off each earlier setup rule s no longer holds.
 func replaceSetupRules(ctx context.Context, tx *sql.Tx, x SetupTx, s SetupSave, before map[string]string) (map[string]string, error) {
-	after := make(map[string]string, len(before))
+	after := make(map[string]string, len(s.Rules))
 	for _, r := range s.Rules {
-		// A chip ticked again turns its own rule back on, whoever turned it
-		// off; AddRule then returns it as the identical active rule. The
-		// typed line's words may differ, so it is written as AddRule finds.
-		prev := before[r.Key]
-		if prev == "" {
-			prev = before[RuleOffPrefix+r.Key]
-		}
-		if prev != "" && r.Key != TypedRuleKey {
-			if err := x.RuleOn(ctx, tx, s.Member, prev, s.Writer); err != nil {
-				return nil, fmt.Errorf("turn on rule %s: %w", r.Key, err)
-			}
-		}
 		id, err := x.AddRule(ctx, tx, s.Member, r, s.Writer)
 		if err != nil {
 			return nil, fmt.Errorf("add rule %s: %w", r.Key, err)
 		}
 		after[r.Key] = id
 	}
+	kept := slices.Collect(maps.Values(after))
 	for _, key := range slices.Sorted(maps.Keys(before)) {
-		id := before[key]
-		switch {
-		case strings.HasPrefix(key, RuleOffPrefix):
-			if _, ticked := after[strings.TrimPrefix(key, RuleOffPrefix)]; !ticked {
-				after[key] = id
-			}
-		case after[key] == id:
-		default:
+		if id := before[key]; !slices.Contains(kept, id) {
 			if err := x.RuleOff(ctx, tx, s.Member, id, s.Writer); err != nil {
 				return nil, fmt.Errorf("turn off rule %s: %w", key, err)
-			}
-			if _, ticked := after[key]; !ticked {
-				after[RuleOffPrefix+key] = id
 			}
 		}
 	}

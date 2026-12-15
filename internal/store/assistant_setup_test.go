@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -20,7 +19,7 @@ type fakeSetupTx struct {
 	levelErr, ruleErr error
 	levels            []SetupLevel
 	added             []SetupRule
-	off, on           []string
+	off               []string
 	version           int
 }
 
@@ -48,11 +47,6 @@ func (f *fakeSetupTx) AddRule(ctx context.Context, tx *sql.Tx, m domain.MemberID
 
 func (f *fakeSetupTx) RuleOff(_ context.Context, _ *sql.Tx, _ domain.MemberID, ruleID string, _ GrantWriter) error {
 	f.off = append(f.off, ruleID)
-	return nil
-}
-
-func (f *fakeSetupTx) RuleOn(_ context.Context, _ *sql.Tx, _ domain.MemberID, ruleID string, _ GrantWriter) error {
-	f.on = append(f.on, ruleID)
 	return nil
 }
 
@@ -165,13 +159,12 @@ func TestSetupUntickedChipTurnsRuleOff(t *testing.T) {
 	if !slices.Equal(x.off, []string{"rule-migrations-" + mig.Words}) {
 		t.Fatalf("rules turned off = %v, want the migrations rule alone", x.off)
 	}
-	if !maps.Equal(r.RuleIDs, map[string]string{"ci": "rule-ci-" + ci.Words, RuleOffPrefix + "migrations": "rule-migrations-" + mig.Words}) ||
-		!slices.Equal(r.Chips, []string{"ci"}) {
-		t.Fatalf("record = %+v, want the CI rule on and the migrations rule kept as off", r)
+	if len(r.RuleIDs) != 1 || r.RuleIDs["ci"] != "rule-ci-"+ci.Words || !slices.Equal(r.Chips, []string{"ci"}) {
+		t.Fatalf("record = %+v, want the CI rule alone", r)
 	}
 	r, err = db.SaveAssistantSetup(ctx, x, SetupSave{Member: m, BaseVersion: r.Version, FormVersion: 1, Path: SetupPathNew, Outcome: "answered",
 		Level: &SetupLevel{Level: "carry", BaseVersion: 2}, Rules: []SetupRule{}, Wording: []byte("{}"), Digest: "d", Writer: GrantWriter{By: m, Via: "cli"}, At: time.Now()})
-	if err != nil || len(r.Chips) != 0 || r.RuleIDs["ci"] != "" || !slices.Contains(x.off, "rule-ci-"+ci.Words) {
+	if err != nil || len(r.RuleIDs) != 0 || len(r.Chips) != 0 || !slices.Contains(x.off, "rule-ci-"+ci.Words) {
 		t.Fatalf("save with no chip = %+v, %v, off %v; want every setup rule off", r, err, x.off)
 	}
 }
@@ -360,10 +353,6 @@ func (x *ruleStoreSetupTx) AddRule(ctx context.Context, tx *sql.Tx, m domain.Mem
 
 func (x *ruleStoreSetupTx) RuleOff(ctx context.Context, tx *sql.Tx, m domain.MemberID, id string, w GrantWriter) error {
 	return x.db.SetupRuleOff(ctx, tx, m, id, w)
-}
-
-func (x *ruleStoreSetupTx) RuleOn(ctx context.Context, tx *sql.Tx, m domain.MemberID, id string, w GrantWriter) error {
-	return x.db.SetupRuleOn(ctx, tx, m, id, w)
 }
 
 // TestSetupRuleOnTheRuleStore: a setup save writes each ticked chip as the
