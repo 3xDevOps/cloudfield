@@ -7,7 +7,7 @@
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { test as base } from '@playwright/test'
+import { type BrowserContext, type Page, test as base } from '@playwright/test'
 
 import { GatewayClient } from './harness/client'
 import {
@@ -332,9 +332,13 @@ export const test = base.extend<{ aether: Aether; serverOptions: ServerOptions }
   // fails it as before.
   page: async ({ page, browser, aether: _ }, use) => {
     await use(page)
+    // A page or context the body left closing has no routes to drop.
+    const drop = (target: Page | BrowserContext) =>
+      target.unrouteAll({ behavior: 'ignoreErrors' }).catch((err: Error) => {
+        if (!err.message.includes('has been closed')) throw err
+      })
     for (const context of browser.contexts()) {
-      await context.unrouteAll({ behavior: 'ignoreErrors' })
-      await Promise.all(context.pages().map((p) => p.unrouteAll({ behavior: 'ignoreErrors' })))
+      await Promise.all([context, ...context.pages()].map(drop))
     }
   },
 })
