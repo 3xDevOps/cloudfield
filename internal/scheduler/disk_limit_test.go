@@ -210,6 +210,70 @@ func TestASessionAtItsLimitIsSavedAndReleased(t *testing.T) {
 	}
 }
 
+// A supervision started for a sandbox that a release at its disk limit has
+// since taken away ends without recording an end, so the session stays open.
+func TestASupervisionStartedBeforeAReleaseLeavesTheSessionOpen(t *testing.T) {
+	t.Parallel()
+	e, sizes, _, _ := diskEnv(t)
+	run := e.idleSession(t)
+	entry := e.entryOf(run.ID)
+	e.sched.mu.Lock()
+	cid, gen := entry.containerID, entry.sleepGen
+	e.sched.wg.Add(1)
+	e.sched.mu.Unlock()
+
+	releaseAtLimit(t, e, sizes, run.ID)
+	e.sched.superviseWait(entry, cid, gen)
+
+	if got := e.sched.Sandbox(run.ID); got.ReleasedFor != protocol.ReleasedForDisk || got.State != protocol.SandboxNone {
+		t.Fatalf("sandbox %+v; want none, released for its disk", got)
+	}
+	if row, err := e.db.GetRun(t.Context(), run.ID); err != nil || row.Status != domain.RunNeedsAttention || !strings.HasPrefix(row.Reason, domain.DiskLimitReasonPrefix) {
+		t.Fatalf("row %+v, %v; want the session open, needing a person for its disk", row, err)
+	}
+}
+
+// A sleep the sweep chose before a release at the disk limit, which runs
+// once the release is done, starts no wait on the missing sandbox, so the
+// session stays open and the sandbox a Resume builds has its exit recorded.
+func TestASleepAfterAReleaseStartsNoWaitOnTheMissingSandbox(t *testing.T) {
+	t.Parallel()
+	e, sizes, _, _ := diskEnv(t)
+	ctx := t.Context()
+	run := e.idleSession(t)
+	entry := e.entryOf(run.ID)
+
+	releaseAtLimit(t, e, sizes, run.ID)
+	// As Docker, which refuses an empty container id.
+	e.rt.mu.Lock()
+	e.rt.execHandler = func(runtime.ID, []string) (int, string, error) {
+		return 0, "", errors.New("invalid container name or ID: value is empty")
+	}
+	e.rt.mu.Unlock()
+	if err := e.sched.sleepLive(ctx, entry); !errors.Is(err, errStayAwake) {
+		t.Fatalf("sleep after the release = %v; want %v", err, errStayAwake)
+	}
+	e.rt.mu.Lock()
+	e.rt.execHandler = nil
+	e.rt.mu.Unlock()
+
+	e.sched.mu.Lock()
+	claimed := entry.waitStarted
+	e.sched.mu.Unlock()
+	if claimed {
+		t.Fatal("the sleep started a wait on the released sandbox")
+	}
+	if row, err := e.db.GetRun(ctx, run.ID); err != nil || row.Status != domain.RunNeedsAttention || !strings.HasPrefix(row.Reason, domain.DiskLimitReasonPrefix) {
+		t.Fatalf("row %+v, %v; want the session open, needing a person for its disk", row, err)
+	}
+	if err := e.sched.Resume(ctx, run.ID, e.member.ID); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	waitAwake(t, e.sched, run.ID)
+	e.rt.byName(string(run.ID)).exitNow(42)
+	e.waitStoreStatus(t, run.ID, domain.RunFailed)
+}
+
 // A sandbox whose files the gauge could not count is kept at its first
 // measure and released at the next, with that reason, while another one
 // is still judged on each reading.

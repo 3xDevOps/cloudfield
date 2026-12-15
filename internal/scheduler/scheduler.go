@@ -1000,17 +1000,19 @@ func (s *Scheduler) waitPending(ctx context.Context, run domain.RunID) error {
 }
 
 // startSupervision installs exactly one wait owner for a run already in
-// s.runs; two recovery paths may race to adopt the same sidecar.
+// s.runs that has a sandbox; two recovery paths may race to adopt the same
+// sidecar.
 func (s *Scheduler) startSupervision(entry *supervised) {
 	s.mu.Lock()
-	if s.runs[entry.runID] != entry || entry.waitStarted {
+	if s.runs[entry.runID] != entry || entry.waitStarted || entry.containerID == "" {
 		s.mu.Unlock()
 		return
 	}
 	entry.waitStarted = true
+	cid, gen := entry.containerID, entry.sleepGen
 	s.wg.Add(1)
 	s.mu.Unlock()
-	go s.superviseWait(entry)
+	go s.superviseWait(entry, cid, gen)
 }
 
 func (s *Scheduler) closeDone(entry *supervised) {
