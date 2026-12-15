@@ -333,9 +333,13 @@ func describeLevel(l protocol.AssistantLevelGetResult, ws string) string {
 		if row.WorkspaceID != ws || row.Effective == "" {
 			continue
 		}
-		s += " effective " + row.Effective
-		if row.Effective != l.Level.Level && row.Effective != "paused" {
-			s += " (capped)"
+		switch row.Effective {
+		case "capabilities":
+			s += "; the grant here is set by capabilities"
+		case l.Level.Level, "paused":
+			s += " effective " + row.Effective
+		default:
+			s += " effective " + row.Effective + " (capped)"
 		}
 	}
 	return s

@@ -138,3 +138,14 @@ func TestGrantLevelAndScopeCommands(t *testing.T) {
 		t.Fatal("grant pause took --workspace and --server")
 	}
 }
+
+func TestDescribeLevelNamesAGrantSetByCapabilities(t *testing.T) {
+	l := protocol.AssistantLevelGetResult{Level: &protocol.AssistantLevel{Level: "carry", Version: 2},
+		Workspaces: []protocol.AssistantLevelWorkspace{{WorkspaceID: "ws-1", Effective: "capabilities"}, {WorkspaceID: "ws-2", Effective: "carry"}}}
+	if got := describeLevel(l, "ws-1"); got != "carry (v2); the grant here is set by capabilities" {
+		t.Fatalf("describeLevel ws-1 = %q", got)
+	}
+	if got := describeLevel(l, "ws-2"); got != "carry (v2) effective carry" {
+		t.Fatalf("describeLevel ws-2 = %q", got)
+	}
+}

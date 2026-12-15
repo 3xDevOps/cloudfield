@@ -14,7 +14,8 @@ const (
 )
 
 // AssistantLevelSetParams saves the caller's level. BaseVersion is the
-// level's version the caller read, 0 when it had none.
+// level's version the caller read, 0 when it had none; either is refused
+// once the level has moved on.
 type AssistantLevelSetParams struct {
 	Level       string `json:"level"`
 	BaseVersion int    `json:"base_version"`
@@ -36,9 +37,10 @@ type AssistantLevel struct {
 }
 
 // AssistantLevelWorkspace is the level in one workspace the member reaches.
-// Effective is the level that holds there, "paused" while a Pause holds, and
-// empty while Pending (the level's grant is not written there yet) or
-// Revoked. Max is the most its ceiling lets a level do.
+// Effective is the level that holds there, "paused" while a Pause holds,
+// "capabilities" when the grant there was set by capabilities, and empty
+// while Pending (the level's grant is not written there yet) or Revoked.
+// Max is the most its ceiling lets a level do.
 type AssistantLevelWorkspace struct {
 	WorkspaceID string              `json:"workspace_id"`
 	Name        string              `json:"name"`
