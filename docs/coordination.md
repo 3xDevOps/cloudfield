@@ -505,9 +505,9 @@ any other, except an attached subsession, whose mail waits until they let go
 item 6 above says. Ending protection or that control allows a later bounded
 observer response to admit still-unread mail, and does not restart an agent. The admitted response is dispatched inside the
 same per-session control boundary as human input, with a write bound of at most
-three seconds, not while holding control through the long wait. Control taken
-first prevents dispatch; input already accepted before it may still be
-processed.
+three seconds, not while holding control through the long wait. For the
+attached subsession and the typed line, control taken first prevents
+dispatch; input already accepted before it may still be processed.
 
 Inbox-consumer registration is ordered against that final write: an earlier
 registered consumer keeps priority, but a consumer registered after an
