@@ -40,6 +40,9 @@ func (d *DB) DeleteWorkspace(ctx context.Context, id domain.WorkspaceID) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err = d.keepWorkspaceWideningsTx(ctx, tx, id); err != nil {
+		return err
+	}
 	for _, query := range []string{
 		`DELETE FROM workspace_budgets WHERE workspace_id = ?`,
 		`DELETE FROM templates WHERE workspace_id = ?`,

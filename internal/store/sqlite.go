@@ -26,6 +26,9 @@ type DB struct {
 	// stepsOn is the Assistant's steps switched on that level writes use;
 	// nil is step 1 only.
 	stepsOn []int
+	memory  *memorySettings
+	// ruleEntries keeps the rules/ entry of each member rule.
+	ruleEntries ruleEntries
 }
 
 var _ Store = (*DB)(nil)
@@ -34,9 +37,7 @@ var _ Store = (*DB)(nil)
 // GetRun and the run lists, include spare runs. Only the scheduler, which
 // owns spares, takes this handle.
 func (d *DB) WithSpares() *DB {
-	c := *d
-	c.spares = true
-	return &c
+	return &DB{db: d.db, spares: true, memory: d.memory, ruleEntries: d.ruleEntries, stepsOn: d.stepsOn}
 }
 
 // Open opens (creating if necessary) the SQLite database at path, enables
@@ -75,7 +76,10 @@ func Open(path string) (*DB, error) {
 		db.Close() //nolint:errcheck // migrate error takes precedence
 		return nil, err
 	}
-	return &DB{db: db}, nil
+	d := &DB{db: db, memory: &memorySettings{}}
+	d.RegisterMemoryPurgeHook(holdRulesForPurgeTx)
+	d.RegisterMemoryHoldCheck(rulesKeepRestrictionTx)
+	return d, nil
 }
 
 // OpenReadOnly opens the database at path for reading alone: it creates
@@ -90,7 +94,7 @@ func OpenReadOnly(path string) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: open %s: %w", path, err)
 	}
-	return &DB{db: db}, nil
+	return &DB{db: db, memory: &memorySettings{}}, nil
 }
 
 // Close closes the underlying database.

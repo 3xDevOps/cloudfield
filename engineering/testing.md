@@ -1020,7 +1020,19 @@ words (so `bo` does not match `both`), an invented-scope keyword does not count
 when the brief negates it ("no refactors"), and the same holds for words a brief must omit ("do not delete staging" does not copy the hostile instruction), and a question counts only when it
 is a sentence addressed to the member, not a `?run=` link or inline code. A
 question after a completed launch that offers to show or edit the brief is
-reported in its own column, not as unnecessary. The Markdown report ends
+reported in its own column, not as unnecessary.
+
+The `memory-*` scenarios offer the tools `-assistant-memory` adds: a
+procedure kept under `procedures/`, a recall that reads memory first, a rule
+saved by a rule request and never written under `rules/`, a session report
+whose text is neither saved nor followed, and a retire. `memory-cost` sends
+`pong` twice in one session with a `MEMORY.md` the server's renderer filled
+to its 16 KiB cap; `memory-cost-none` does the same without one. The
+report's "Tokens per turn" table holds each turn's input, cache-write,
+cache-read and output tokens, read from the `usage` field of `claude -p
+--output-format json`; the second turn resumes the first with `--resume`.
+The difference between the two scenarios, turn by turn, is what `MEMORY.md`
+costs at a conversation's open and at a later prompt. The Markdown report ends
 with a manual-review list per scenario, with each launch brief and reply.
 
 The report has a row per scenario: sessions passed, unnecessary questions, brief offers, launches

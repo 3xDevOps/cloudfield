@@ -54,6 +54,7 @@ interface ReviewTarget {
 export const FilePatch = memo(function FilePatch({
   file,
   wrap,
+  wrapWords = false,
   lineNumbers = false,
   collapsed = false,
   onCollapsedChange,
@@ -63,6 +64,8 @@ export const FilePatch = memo(function FilePatch({
 }: {
   file: PatchFile
   wrap: boolean
+  /** With `wrap`, lines break between words; only a token longer than the line breaks inside. */
+  wrapWords?: boolean
   lineNumbers?: boolean
   collapsed?: boolean
   onCollapsedChange?: (path: string, collapsed: boolean) => void
@@ -95,6 +98,7 @@ export const FilePatch = memo(function FilePatch({
           line={line}
           index={index}
           wrap={wrap}
+          wrapWords={wrapWords}
           gutter={gutter}
           review={review !== undefined}
           marked={picker.marked.has(index)}
@@ -332,6 +336,7 @@ const Line = memo(function Line({
   line,
   index,
   wrap,
+  wrapWords,
   gutter,
   review,
   marked,
@@ -340,6 +345,7 @@ const Line = memo(function Line({
   line: PatchLine
   index: number
   wrap: boolean
+  wrapWords: boolean
   gutter?: string
   /** The gutter keeps room for the `+`, and takes a click on a line that takes comments. */
   review: boolean
@@ -360,7 +366,7 @@ const Line = memo(function Line({
           {numbers}
         </LineGutter>
       ) : numbers}
-      <code className={cn('min-w-0 flex-1 px-2', wrap ? 'break-all whitespace-pre-wrap' : 'whitespace-pre')}>
+      <code className={cn('min-w-0 flex-1 px-2', wrap ? cn('whitespace-pre-wrap', wrapWords ? '[overflow-wrap:anywhere]' : 'break-all') : 'whitespace-pre')}>
         <span className="select-none">{linePrefix[line.kind]}</span>
         {line.text.length > longLine ? line.text.slice(0, longLine) : line.text || <br />}
         {line.text.length > longLine && (

@@ -567,6 +567,20 @@ var noReplay = map[string]bool{
 	protocol.MethodCeilingSet:          true,
 	protocol.MethodDelegateScopePause:  true,
 	protocol.MethodDelegateScopeResume: true,
+
+	protocol.MethodAssistantMemoryEdit:           true,
+	protocol.MethodAssistantMemoryForget:         true,
+	protocol.MethodAssistantMemoryShare:          true,
+	protocol.MethodAssistantMemoryQuarantineKeep: true,
+	protocol.MethodAssistantMemoryQuarantineDrop: true,
+	protocol.MethodAssistantMemoryUndo:           true,
+	protocol.MethodAssistantMemoryReview:         true,
+	protocol.MethodMemberRulesAdd:                true,
+	protocol.MethodMemberRulesEdit:               true,
+	protocol.MethodMemberRulesSetState:           true,
+	protocol.MethodMemberRulesUndo:               true,
+	protocol.MethodMemberRulesLiftHold:           true,
+	protocol.MethodMemberRulesRemove:             true,
 	// A replay after a write that landed answers that the preview changed.
 	protocol.MethodMemberImport: true,
 	// A replayed sign-ins import answers that the plan changed after it

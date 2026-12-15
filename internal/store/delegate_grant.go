@@ -293,10 +293,12 @@ func (d *DB) writeGrant(ctx context.Context, member domain.MemberID, workspace d
 	return g, tx.Commit()
 }
 
-// grantLevel is the level, at its version, that writes a grant version.
+// grantLevel is the level, at its version, and the widening rule that
+// write a grant version.
 type grantLevel struct {
 	level   Level
 	version int
+	rule    string
 }
 
 // writeGrantTx appends the grant's next version and its audit entry. A nil
@@ -343,8 +345,8 @@ func writeGrantTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, works
 		return nil, mapConstraint(err, ErrNotFound)
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO delegate_grant_versions (grant_id, version, revoked, expires_at, level,
-		level_version, written_by, written_via, written_device, from_card, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, version, revoke, exp, lv.level, lv.version, w.By, w.Via, w.Device, w.Card, now); err != nil {
+		level_version, rule_id, written_by, written_via, written_device, from_card, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, version, revoke, exp, lv.level, lv.version, lv.rule, w.By, w.Via, w.Device, w.Card, now); err != nil {
 		return nil, err
 	}
 	if err = insertCapabilities(ctx, tx, "delegate_grant_capabilities", "grant_id", id, version, caps); err != nil {
