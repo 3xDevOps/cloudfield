@@ -330,7 +330,7 @@ export function DictationButton({ textarea, onInsert, hints }: {
           variant="ghost"
           label="Cancel dictation"
           hint="Cancel dictation (Escape)"
-          className="self-center coarse:size-5 coarse:after:-inset-y-3 coarse:after:-left-6 coarse:after:right-0"
+          className="self-center pointer-fine:mr-0.5 coarse:size-5 coarse:after:-inset-y-3 coarse:after:-left-6 coarse:after:right-0"
           onMouseDown={(event) => event.preventDefault()}
           onClick={cancel}
         >
