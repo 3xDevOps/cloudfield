@@ -636,15 +636,17 @@ Settings → GitHub or with cloudfield github connect`
 
 The same tool reads, for the same pull request and with the same rules, a
 check's log (method `pr.check_log`) and the merge queue (method `pr.queue`).
-`check_log` takes a `check_run_id` from the details' checks and refuses any
-other with `not found: check run <id> is not on <repo>#<n>'s head`. It
+`check_log` takes a `check_run_id` from the details' checks and refuses a
+check run not on the pull request's head with `not found: check run <id> is
+not on <repo>#<n>'s head`. It
 returns the check's title, its summary up to 4,096 characters, up to 50
 annotations with each message up to 300 characters, and for a GitHub Actions
 job the whole lines in the last `tail_bytes` of its log: 16 KiB unless you ask
 for up to 64 KiB. A key block whose BEGIN line falls before them is left out up
 to its END line. It reads at most the first 8 MiB of a log; `log_cut` says the
-log was longer and the tail ends at the last whole line before there. A check from another app has no log: `no_log` says
-`log not on GitHub Actions` and `details_url` links to it. When GitHub finds
+log was longer and the tail ends at the last whole line before there. A check
+from another app has no log: `no_log` says `log not on GitHub Actions` and
+`details_url` links to it, cut as any link is. When GitHub finds
 no job log for an Actions check, as for a check run an action creates or a log
 past its retention, `no_log` says `log not read: ` and GitHub's answer, such as
 `github: API request: HTTP 410 Gone`. The log is fetched
