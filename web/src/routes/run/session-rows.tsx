@@ -1,5 +1,6 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
+import { ScreenStep } from '@/components/assistant/screens/screen-step'
 import { MessageRow as AgentMessage } from '@/components/messages/message-row'
 import { MessageAttachments } from '@/components/messages/message-images'
 import { DecisionButtons, type DecisionAnswers } from '@/components/decision-buttons'
@@ -406,6 +407,8 @@ function Row({ row, open, ctx }: { row: SessionRow; open: boolean; ctx: RowConte
       return <EventRow tone={row.tone} trailing={<RelativeTime at={row.at} />}>{row.text}</EventRow>
     case 'agent-message':
       return <MailRow messageID={row.messageID} runID={ctx.runID} />
+    case 'screen':
+      return <ScreenStep screen={row.screen} />
   }
 }
 

@@ -167,6 +167,9 @@ func (d *DB) AddPreference(ctx context.Context, p *Preference) error {
 		id, p.MemberID, p.WorkspaceID, p.Text, p.Enabled, p.Source, p.SourceRef, now.UnixMilli(), now.UnixMilli()); err != nil {
 		return fmt.Errorf("store: add preference: %w", mapConstraint(err, ErrNotFound))
 	}
+	if err = d.syncPreferenceTx(ctx, tx, p.MemberID, id, d.AssistantMemoryOn()); err != nil {
+		return err
+	}
 	if err = tx.Commit(); err != nil {
 		return fmt.Errorf("store: add preference: %w", err)
 	}
@@ -207,6 +210,9 @@ func (d *DB) UpdatePreference(ctx context.Context, member domain.MemberID, id st
 		cur.WorkspaceID, cur.Text, cur.Enabled, cur.Source, cur.SourceRef, cur.UpdatedAt.UnixMilli(), member, id); err != nil {
 		return Preference{}, Preference{}, fmt.Errorf("store: update preference: %w", err)
 	}
+	if err = d.syncPreferenceTx(ctx, tx, member, id, d.AssistantMemoryOn()); err != nil {
+		return Preference{}, Preference{}, err
+	}
 	if err = tx.Commit(); err != nil {
 		return Preference{}, Preference{}, fmt.Errorf("store: update preference: %w", err)
 	}
@@ -226,6 +232,9 @@ func (d *DB) DeletePreference(ctx context.Context, member domain.MemberID, id st
 	}
 	if err != nil {
 		return Preference{}, fmt.Errorf("store: delete preference: %w", err)
+	}
+	if err = d.syncPreferenceTx(ctx, tx, member, id, d.AssistantMemoryOn()); err != nil {
+		return Preference{}, err
 	}
 	if err = commit(p); err != nil {
 		return Preference{}, err
@@ -248,7 +257,8 @@ func (d *DB) DeleteMemberWithPreferences(ctx context.Context, member, by domain.
 		}
 		return fmt.Errorf("store: delete member: %w", err)
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM member_preferences WHERE member_id = ?`, member)
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM member_preferences WHERE member_id = ?1
+		UNION SELECT id FROM assistant_memory WHERE member_id = ?1`, member)
 	if err != nil {
 		return fmt.Errorf("store: delete member: %w", err)
 	}
@@ -306,7 +316,9 @@ func (d *DB) PreferenceTimes(ctx context.Context, ids []string) (map[string]time
 		args[i] = id
 	}
 	rows, err := d.db.QueryContext(ctx,
-		`SELECT id, updated_at FROM member_preferences WHERE id IN (?`+strings.Repeat(", ?", len(ids)-1)+`)`, args...)
+		`SELECT id, updated_at FROM member_preferences WHERE id IN (?`+strings.Repeat(", ?", len(ids)-1)+`)
+		 UNION ALL SELECT id, updated_at FROM assistant_memory WHERE id IN (?`+strings.Repeat(", ?", len(ids)-1)+`)
+		   AND id NOT IN (SELECT id FROM member_preferences)`, append(args, args...)...)
 	if err != nil {
 		return nil, fmt.Errorf("store: preference times: %w", err)
 	}
@@ -365,15 +377,26 @@ func (d *DB) ApplyPreferenceTombstones(ctx context.Context, deleted []string, re
 			break
 		}
 	}
+	// A preference a replayed edit removes takes its memory copy with it.
+	gone := append([]string{}, deleted...)
 	for id, at := range replaced {
 		if err != nil {
 			break
 		}
+		before := removed
 		err = exec(`DELETE FROM member_preferences WHERE id = ? AND updated_at <= ?`, id, at.UnixMilli())
+		if removed > before {
+			gone = append(gone, id)
+		}
 	}
 	if err != nil {
 		return 0, fmt.Errorf("store: apply preference tombstones: %w", err)
 	}
+	n, err := d.replayMemoryTombstonesTx(ctx, tx, gone, replaced)
+	if err != nil {
+		return 0, err
+	}
+	removed += n
 	if err = tx.Commit(); err != nil {
 		return 0, fmt.Errorf("store: apply preference tombstones: %w", err)
 	}

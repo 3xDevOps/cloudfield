@@ -40,6 +40,8 @@ type queueWorld struct {
 	crash func()
 	// wrap, when set before boot, stands between the service and db.
 	wrap func(Store) Store
+	// config, when set before boot, changes the service's config.
+	config func(*Config)
 	// access is the server's assistant-access option.
 	access bool
 }
@@ -91,8 +93,12 @@ func (w *queueWorld) boot() {
 	if w.wrap != nil {
 		st = w.wrap(st)
 	}
-	svc := New(Config{Dir: w.dir, Store: st, Host: w.host,
-		Caller: func(domain.MemberID) tools.Caller { return agentLister{} }, Access: w.access})
+	cfg := Config{Dir: w.dir, Store: st, Host: w.host,
+		Caller: func(domain.MemberID) tools.Caller { return agentLister{} }, Access: w.access}
+	if w.config != nil {
+		w.config(&cfg)
+	}
+	svc := New(cfg)
 	w.svc = svc
 	w.crash = func() {
 		svc.mu.Lock()
