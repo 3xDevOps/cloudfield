@@ -149,6 +149,8 @@ it('wraps a long branch name in full instead of cutting it short', async () => {
   expect(name.className).not.toMatch(/\btruncate\b/)
   expect(name.className).toMatch(/\bbreak-all\b/)
   expect(name.closest('button')!.className).toMatch(/\bwhitespace-normal\b/)
+  // The copy icon sits by the first line, beside the Branch label, not by the middle of the name.
+  expect(name.closest('button')!.className).toMatch(/(^| )items-start( |$)/)
 })
 
 it('groups a multi-repo session by repo, each with its changes and its own checks', async () => {
