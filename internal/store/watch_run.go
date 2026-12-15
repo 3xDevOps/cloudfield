@@ -161,7 +161,7 @@ func (d *DB) RecordWaitingReport(ctx context.Context, report *CoordStateReport, 
 	} else if err != nil {
 		return false, err
 	}
-	inserted, err := recordCoordStateReport(ctx, tx, report)
+	inserted, err := d.recordCoordStateReport(ctx, tx, report)
 	if err != nil || !inserted {
 		return false, err
 	}

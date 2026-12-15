@@ -422,7 +422,7 @@ func (d *DB) UpdateRun(ctx context.Context, r *domain.Run) error {
 			return fmt.Errorf("store: update session: %w", err)
 		}
 	}
-	if err = updateRun(ctx, tx, r); err != nil {
+	if err = d.updateRun(ctx, tx, r); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -432,7 +432,7 @@ func (d *DB) UpdateRun(ctx context.Context, r *domain.Run) error {
 }
 
 // updateRun is UpdateRun's write in tx, without the live session limit.
-func updateRun(ctx context.Context, tx *sql.Tx, r *domain.Run) error {
+func (d *DB) updateRun(ctx context.Context, tx *sql.Tx, r *domain.Run) error {
 	if err := validateRun(r, "update"); err != nil {
 		return err
 	}
@@ -476,7 +476,7 @@ func updateRun(ctx context.Context, tx *sql.Tx, r *domain.Run) error {
 	if err = recordTransition(ctx, tx, r.ID, r.Status, r.Reason, activity, changed, now); err != nil {
 		return fmt.Errorf("store: update session: %w", err)
 	}
-	if err = noteCarriedWrite(ctx, tx, r.ID); err != nil {
+	if err = d.noteCarriedWrite(ctx, tx, r.ID); err != nil {
 		return err
 	}
 	err = tx.QueryRowContext(ctx,
@@ -674,7 +674,7 @@ func (d *DB) SetRunTitle(ctx context.Context, id domain.RunID, title string) err
 			}
 			return err
 		}
-		return noteCarriedWrite(ctx, tx, id)
+		return d.noteCarriedWrite(ctx, tx, id)
 	})
 }
 
@@ -813,7 +813,7 @@ func (d *DB) updateRunStatus(ctx context.Context, id domain.RunID, status domain
 	if err = recordTransition(ctx, tx, id, status, reason, activity, changed, changed); err != nil {
 		return RunStatusStamp{}, fmt.Errorf("store: update session status: %w", err)
 	}
-	if err = noteCarriedWrite(ctx, tx, id); err != nil {
+	if err = d.noteCarriedWrite(ctx, tx, id); err != nil {
 		return RunStatusStamp{}, err
 	}
 	// A write that keeps the run's standing keeps its review, so a replayed

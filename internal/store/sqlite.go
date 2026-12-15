@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -24,6 +25,10 @@ type DB struct {
 	db     *sql.DB
 	spares bool
 	launch *launchMark
+	// carrying is set once a tree is carried or a sandbox starts confined
+	// on this database, and never cleared: until then no write of a
+	// session's text can be a carried session's (noteCarriedWrite).
+	carrying *atomic.Bool
 }
 
 var _ Store = (*DB)(nil)
@@ -31,7 +36,9 @@ var _ Store = (*DB)(nil)
 // WithSpares returns a handle on the same database whose run snapshot reads,
 // GetRun and the run lists, include spare runs. Only the scheduler, which
 // owns spares, takes this handle.
-func (d *DB) WithSpares() *DB { return &DB{db: d.db, spares: true, launch: d.launch} }
+func (d *DB) WithSpares() *DB {
+	return &DB{db: d.db, spares: true, launch: d.launch, carrying: d.carrying}
+}
 
 // Open opens (creating if necessary) the SQLite database at path, enables
 // foreign keys and WAL, and applies any pending migrations. The file is
@@ -69,7 +76,12 @@ func Open(path string) (*DB, error) {
 		db.Close() //nolint:errcheck // migrate error takes precedence
 		return nil, err
 	}
-	return &DB{db: db, launch: &launchMark{}}, nil
+	carrying, err := readCarrying(db)
+	if err != nil {
+		db.Close() //nolint:errcheck // the read error takes precedence
+		return nil, fmt.Errorf("store: open %s: %w", path, err)
+	}
+	return &DB{db: db, launch: &launchMark{}, carrying: carrying}, nil
 }
 
 // OpenReadOnly opens the database at path for reading alone: it creates
@@ -84,7 +96,7 @@ func OpenReadOnly(path string) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: open %s: %w", path, err)
 	}
-	return &DB{db: db, launch: &launchMark{}}, nil
+	return &DB{db: db, launch: &launchMark{}, carrying: &atomic.Bool{}}, nil
 }
 
 // Close closes the underlying database.

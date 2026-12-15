@@ -125,6 +125,7 @@ func (d *DB) markCarriedAtLaunch(ctx context.Context, tx *sql.Tx, r *domain.Run)
 	if err != nil || !ok {
 		return err
 	}
+	d.carrying.Store(true)
 	t := CarriedTree{MemberID: r.MemberID, RootRunID: r.ID, WorkspaceID: r.WorkspaceID, State: CarriedCarried,
 		Source: CarrySourceLaunch, SetBy: CarrySourceLaunch, SetAt: time.Now(), GrantID: grant, GrantVersion: version, Version: 1}
 	if err = insertCarriedTree(ctx, tx, &t); err != nil {
@@ -174,9 +175,10 @@ const treeOwner = `SELECT COALESCE(NULLIF(o.home_member_id, ''), o.member_id) FR
 // noteCarriedWrite records, as run writes, the owner of its tree when it
 // first writes as a carried session: its tree is carried (Marked) or its
 // newest sandbox started confined. Every write of text a reader reads
-// calls it in the write's own transaction.
-func noteCarriedWrite(ctx context.Context, q execer, run domain.RunID) error {
-	if run == "" {
+// calls it in the write's own transaction; it runs no statement before
+// this database carried a tree or confined a sandbox (DB.carrying).
+func (d *DB) noteCarriedWrite(ctx context.Context, q execer, run domain.RunID) error {
+	if run == "" || !d.carrying.Load() {
 		return nil
 	}
 	if _, err := q.ExecContext(ctx, `UPDATE runs SET carried_writer = (`+treeOwner+`) WHERE id = ?1 AND carried_writer IS NULL AND (`+markedRun+`
@@ -185,6 +187,19 @@ func noteCarriedWrite(ctx context.Context, q execer, run domain.RunID) error {
 		return fmt.Errorf("store: record that %s writes as a carried session: %w", run, err)
 	}
 	return nil
+}
+
+// readCarrying reads whether db carried a tree or confined a sandbox, the
+// start of DB.carrying.
+func readCarrying(db *sql.DB) (*atomic.Bool, error) {
+	var carrying atomic.Bool
+	var any bool
+	if err := db.QueryRow(`SELECT EXISTS (SELECT 1 FROM carried_trees WHERE state IN ('carried', 'ask_first'))
+		OR EXISTS (SELECT 1 FROM carry_sandboxes WHERE confined = 1)`).Scan(&any); err != nil {
+		return nil, fmt.Errorf("read whether any session tree is carried: %w", err)
+	}
+	carrying.Store(any)
+	return &carrying, nil
 }
 
 // carriedWriter reports whether run writes as a carried session: its tree
@@ -260,6 +275,9 @@ type CarryWrite struct {
 // version, ErrCarryTransition when the state cannot change to w.To, and
 // ErrCarryNotOwn when w.Run or its tree's root is not w.Member's own.
 func (d *DB) SetCarriedTree(ctx context.Context, w CarryWrite) (*CarriedTree, error) {
+	if w.To != CarriedTakenOver {
+		d.carrying.Store(true)
+	}
 	var out *CarriedTree
 	err := d.inTx(ctx, func(tx *sql.Tx) error {
 		var own bool
@@ -315,6 +333,7 @@ func (d *DB) SetCarriedTree(ctx context.Context, w CarryWrite) (*CarriedTree, er
 // must be a live root of member's own with no row. The first that is not
 // is named in the error and nothing is written.
 func (d *DB) AdoptCarriedTrees(ctx context.Context, member domain.MemberID, roots []domain.RunID, device string, at time.Time) ([]CarriedTree, error) {
+	d.carrying.Store(true)
 	var out []CarriedTree
 	err := d.inTx(ctx, func(tx *sql.Tx) error {
 		out = out[:0]

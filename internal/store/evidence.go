@@ -111,7 +111,7 @@ func (d *DB) CreateEvidencePacket(ctx context.Context, p *EvidencePacket) error 
 	if err != nil {
 		return fmt.Errorf("store: create evidence packet: %w", mapConstraint(err, ErrNotFound))
 	}
-	if err = noteCarriedWrite(ctx, tx, p.RunID); err != nil {
+	if err = d.noteCarriedWrite(ctx, tx, p.RunID); err != nil {
 		return err
 	}
 	inserted, err := res.RowsAffected()

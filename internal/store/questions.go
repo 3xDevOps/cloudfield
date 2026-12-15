@@ -405,7 +405,7 @@ func (d *DB) CreateQuestion(ctx context.Context, q *Question, maxOpen int) (bool
 		if txErr != nil {
 			return mapConstraint(txErr, ErrNotFound)
 		}
-		if txErr = noteCarriedWrite(ctx, tx, q.RunID); txErr != nil {
+		if txErr = d.noteCarriedWrite(ctx, tx, q.RunID); txErr != nil {
 			return txErr
 		}
 		q.ID, q.CreatedAt, q.State, q.Version = id, ts, "open", 1
@@ -566,7 +566,7 @@ func (d *DB) CloseQuestion(ctx context.Context, c QuestionClose) (*Question, *Ru
 			}
 			return nil
 		}
-		if wrote, txErr = questionReply(ctx, tx, q.RunID, c.Reply, c.ParentReply); txErr != nil || c.Delegate == nil {
+		if wrote, txErr = d.questionReply(ctx, tx, q.RunID, c.Reply, c.ParentReply); txErr != nil || c.Delegate == nil {
 			return txErr
 		}
 		return doneDelegateAction(ctx, tx, c.Delegate.Member, c.Delegate.NeedKey, at)
@@ -591,7 +591,7 @@ func workspaceQuestionsOn(ctx context.Context, tx *sql.Tx, ws domain.WorkspaceID
 // questionReply writes reply to run while it is live, else parentReply to
 // its live parent while run is that parent's attached subsession, as its
 // reports go, else refuses with ErrQuestionNoReader.
-func questionReply(ctx context.Context, tx *sql.Tx, run domain.RunID, reply, parentReply *RunMessage) (*RunMessage, error) {
+func (d *DB) questionReply(ctx context.Context, tx *sql.Tx, run domain.RunID, reply, parentReply *RunMessage) (*RunMessage, error) {
 	var live bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM visible_runs WHERE id = ? AND `+liveRunStatus+`)`, run).Scan(&live); err != nil {
 		return nil, err
@@ -615,7 +615,7 @@ func questionReply(ctx context.Context, tx *sql.Tx, run domain.RunID, reply, par
 			return nil, err
 		}
 	}
-	if err := insertQuestionMail(ctx, tx, m, RunMessageKindReply); err != nil {
+	if err := d.insertQuestionMail(ctx, tx, m, RunMessageKindReply); err != nil {
 		return nil, err
 	}
 	return m, nil
@@ -626,7 +626,7 @@ func questionReply(ctx context.Context, tx *sql.Tx, run domain.RunID, reply, par
 // request for pictures per version, and the cap would refuse a change that
 // already won. Mail whose key is taken fails the change, so no change is
 // recorded without its mail.
-func insertQuestionMail(ctx context.Context, tx *sql.Tx, m *RunMessage, kind RunMessageKind) error {
+func (d *DB) insertQuestionMail(ctx context.Context, tx *sql.Tx, m *RunMessage, kind RunMessageKind) error {
 	id, ts, err := prepareCreate("msg", m.CreatedAt)
 	if err != nil {
 		return err
@@ -642,7 +642,7 @@ func insertQuestionMail(ctx context.Context, tx *sql.Tx, m *RunMessage, kind Run
 	if err != nil {
 		return fmt.Errorf("question mail: %w", err)
 	}
-	if err = noteCarriedWrite(ctx, tx, m.FromRun); err != nil {
+	if err = d.noteCarriedWrite(ctx, tx, m.FromRun); err != nil {
 		return err
 	}
 	n, err := res.RowsAffected()

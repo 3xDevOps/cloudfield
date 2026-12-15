@@ -38,10 +38,10 @@ type queryExecer interface {
 // new. A retry with the same inputs loads the original receipt into report;
 // the same key with other inputs fails ErrCoordReportIdempotencyConflict.
 func (d *DB) RecordCoordStateReport(ctx context.Context, report *CoordStateReport) (bool, error) {
-	return recordCoordStateReport(ctx, d.db, report)
+	return d.recordCoordStateReport(ctx, d.db, report)
 }
 
-func recordCoordStateReport(ctx context.Context, db queryExecer, report *CoordStateReport) (bool, error) {
+func (d *DB) recordCoordStateReport(ctx context.Context, db queryExecer, report *CoordStateReport) (bool, error) {
 	ts := report.CreatedAt
 	if ts.IsZero() {
 		ts = time.Now().UTC()
@@ -58,7 +58,7 @@ func recordCoordStateReport(ctx context.Context, db queryExecer, report *CoordSt
 	if err != nil {
 		return false, fmt.Errorf("store: record coord state report: %w", mapConstraint(err, ErrNotFound))
 	}
-	if err = noteCarriedWrite(ctx, db, report.RunID); err != nil {
+	if err = d.noteCarriedWrite(ctx, db, report.RunID); err != nil {
 		return false, err
 	}
 	inserted, err := res.RowsAffected()
