@@ -40,7 +40,7 @@ func TestRegistry(t *testing.T) {
 func assistantSession(t *testing.T, call Call) *mcp.ClientSession {
 	t.Helper()
 	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "v0"}, nil)
-	RegisterAssistant(srv, call)
+	RegisterAssistant(srv, call, func(string) bool { return true })
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(t.Context(), st, nil); err != nil {
 		t.Fatal(err)
