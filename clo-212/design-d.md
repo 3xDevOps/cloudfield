@@ -251,4 +251,23 @@ authority and feasibility, and one design critique of the mockups. The
 requirements they added are listed here; each is checked by its named test in
 the build.
 
-The table is added with the second commit of this branch.
+| Review | Reviewer | Confirmed as requirements | Where |
+|---|---|---|---|
+| Authority and feasibility | Codex, gpt-6.3-astra; each point then traced in the code by an Opus reader | 24 requirements | [requirements-a.md](design-d/requirements-a.md) (D-01, D-02, D-03, D-05, D-15, D-16), [requirements-b.md](design-d/requirements-b.md) (D-07, D-08, D-12) |
+| Mockups | Opus, from pictures at 1440 and 390 | 32 requirements | [screens.md](design-d/screens.md); `cards.html` redrawn to them |
+
+Where a requirement and a part section differ, the requirement stands. The
+ones that change what a part opens:
+
+- R-07b-2: the setup script is changed by a person.
+- R-07b-3: import and mirror configuration from the Assistant take public sources.
+- R-08b-1: text, paste and key steps in a development terminal are sent by a person; D-08b is about 300 lines.
+- R-16-4: `cardCall` reads the running card and no separate device record.
+- R-16-2: approving a D card names the digest of the card the dashboard drew.
+
+Also settled since the first commit: subscription switch and `terminal.exec`
+are not opened (section 5, decisions 2 and 3), so their cards are gone from
+`cards.html`.
+
+No further paper review is planned; each requirement is checked by its named
+test in the build.
