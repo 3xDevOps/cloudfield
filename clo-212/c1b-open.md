@@ -18,7 +18,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Main merge (M1) | landed, `7a6950725` | 0 | none: a merge | 0 |
 | Setup rules, store side | landed, in `3aa89ce9b` | 1 low, fixed with the setup follow-ups | 2 done | 0 |
 | Widening writer, store side | landed, `3aa89ce9b` | 0 | 2 done | 0 |
-| Setup: production wiring and rules half | `284ee7aa8` | 0 known | round 1 running with two readers | 3-5 |
+| Setup: production wiring and rules half | `284ee7aa8` | 12 from round 1 (4 overlap), triage owed | round 1 done by two readers | 5-8 |
 | Home view | `b1c2d23c4` | 0 known | round 2 of the reset fixes running, then the security pass | 3-5 |
 | Carried sets and owner request | `548949165` | 17 from round 2 being fixed; 4 fixed | round 2 done; fixes, then the security pass | 8-12 |
 
