@@ -886,7 +886,8 @@ a branch name to `git check-ref-format`, starts with `-` or `refs/`, is longer
 than 200 bytes, is `main`, `master`, `HEAD`, the base branch or the mirrored
 base, or that an existing branch holds or nests with (`x` beside `x/y`) is
 `-32602`, such as
-`invalid branch name "fix/login": a branch of that name already exists`, and
+`cannot name the branch "fix/login": a branch of that name already exists. Choose another name.`,
+while a name that is not a branch name reads `invalid branch name "<name>": <why>`, and
 the launch starts nothing. A name holding any of
 ``$ ` ; | & < > ( ) ' " ! # { }`` is refused the same way. Empty or blank
 lets the server name the branch.

@@ -163,8 +163,12 @@ func TestSessionBranchesWithNoPrefix(t *testing.T) {
 		t.Fatalf("launch with no prefix = %q, %v", branch, err)
 	}
 	for name, why := range map[string]string{"main": "it is a protected branch name", "refs/aether/x": "it starts with refs/"} {
-		if renamed, renameErr := e.RenameRunBranch(ctx, "run-dddd4", "", name, false, renameInCheckout(t, e, "run-dddd4")); !errors.Is(renameErr, ErrBranchName) || !strings.Contains(renameErr.Error(), why) {
+		renamed, renameErr := e.RenameRunBranch(ctx, "run-dddd4", "", name, false, renameInCheckout(t, e, "run-dddd4"))
+		if !errors.Is(renameErr, ErrBranchName) || !strings.Contains(renameErr.Error(), why) {
 			t.Fatalf("RenameRunBranch to %q with no prefix = %q, %v; want ErrBranchName saying %q", name, renamed, renameErr, why)
+		}
+		if want := `cannot name the branch "` + name + `": `; !strings.Contains(renameErr.Error(), want) || strings.Contains(renameErr.Error(), "invalid") {
+			t.Fatalf("RenameRunBranch to %q with no prefix = %v; want %q, the name not called invalid", name, renameErr, want)
 		}
 	}
 	renamed, err := e.RenameRunBranch(ctx, "run-dddd4", "", "develop", false, renameInCheckout(t, e, "run-dddd4"))

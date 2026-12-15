@@ -238,7 +238,7 @@ before, and so do a server that does not keep launches and
 typed: no prefix is added, and the agent cannot rename it. The server
 refuses a name that is taken, protected or not a valid branch name, and the
 command prints its error, such as
-`rpc error -32602: invalid branch name "main": it is a protected branch name`.
+`rpc error -32602: cannot name the branch "main": it is a protected branch name. Choose another name.`
 Without `--branch`, the agent
 [names the branch](coordination.md#name-the-session-branch).
 

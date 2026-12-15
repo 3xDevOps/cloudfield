@@ -23,6 +23,17 @@ var branchNamePattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*(/[a-z0-9]+(-
 // ErrBranchName refuses a name a session branch may not take.
 var ErrBranchName = errors.New("gitengine: invalid branch name")
 
+// branchRefusal is ErrBranchName for a well-formed name that is taken,
+// reserved or in the way of another branch, so it does not call the name
+// invalid.
+type branchRefusal struct{ name, why string }
+
+func (e *branchRefusal) Error() string {
+	return fmt.Sprintf("gitengine: cannot name the branch %q: %s. Choose another name.", e.name, e.why)
+}
+
+func (e *branchRefusal) Is(target error) bool { return target == ErrBranchName }
+
 // errBranchMoved fails a publish that read the session's branch before a
 // rename moved it.
 var errBranchMoved = errors.New("its branch was renamed")
@@ -122,12 +133,12 @@ func (e *Engine) RenameRunBranch(ctx context.Context, run domain.RunID, prefix, 
 		candidates, why = candidates[1:], ""
 	}
 	if why != "" {
-		return "", fmt.Errorf("%w %q: %s", ErrBranchName, candidates[0], why)
+		return "", &branchRefusal{candidates[0], why}
 	}
 	// Git cannot hold x and x/y at once, and one ref transaction cannot
 	// move a branch to a name below or above its own.
 	if strings.HasPrefix(candidates[0], old+"/") || strings.HasPrefix(old, candidates[0]+"/") {
-		return "", fmt.Errorf("%w %q: it nests with the session's branch %s", ErrBranchName, candidates[0], old)
+		return "", &branchRefusal{candidates[0], "it nests with the session's branch " + old}
 	}
 	e.mu.Lock()
 	info := e.registry[run]
@@ -235,7 +246,7 @@ func (e *Engine) moveBranch(ctx context.Context, run domain.RunID, repo string, 
 		return name, e.writeRunMeta(run, meta)
 	}
 	meta.Rename = ""
-	return "", errors.Join(fmt.Errorf("%w %q: it and its forms with the session's id are taken, or another branch is in their way", ErrBranchName, candidates[0]), e.writeRunMeta(run, meta))
+	return "", errors.Join(&branchRefusal{candidates[0], "it and its forms with the session's id are taken, or another branch is in their way"}, e.writeRunMeta(run, meta))
 }
 
 // nestingBranch is a branch of repo that is a directory or file in the way
