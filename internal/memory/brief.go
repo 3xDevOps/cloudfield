@@ -52,7 +52,7 @@ func (s *Service) buildBrief(ctx context.Context, workspace domain.WorkspaceID, 
 		return "", fail(method, err)
 	}
 	var runs []string
-	hidden := s.hideTasks(ctx, carry.Reader{Member: reader, Run: self}, in.Runs)
+	hidden := s.hideTasks(ctx, carry.Viewer{Member: reader, Run: self}, in.Runs)
 	for _, r := range in.Runs {
 		if r.ID != self && len(runs) < protocol.MemoryBriefMaxRuns {
 			runs = append(runs, runLine(r, hidden[r.ID], now))
@@ -134,7 +134,7 @@ func (b brief) String() string {
 // hideTasks puts in place of each run's task its parent session wrote
 // that reader does not read the line that says who does, and reports
 // which.
-func (s *Service) hideTasks(ctx context.Context, reader carry.Reader, runs []*store.MemoryBriefRun) map[domain.RunID]bool {
+func (s *Service) hideTasks(ctx context.Context, reader carry.Viewer, runs []*store.MemoryBriefRun) map[domain.RunID]bool {
 	reads := s.carried.Reads(reader)
 	hidden := make(map[domain.RunID]bool, len(runs))
 	for _, r := range runs {

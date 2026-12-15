@@ -72,7 +72,7 @@ func (s *Server) runChildren(ctx context.Context, member domain.MemberID, raw js
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	reads := s.cfg.Carry.Reads(carry.Reader{Member: member})
+	reads := s.cfg.Carry.Reads(carry.Viewer{Member: member})
 	for i := range out.Children {
 		c := &out.Children[i]
 		var run *domain.Run

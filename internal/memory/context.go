@@ -148,7 +148,7 @@ func (s *Service) resolveContext(ctx context.Context, reader domain.MemberID, p 
 	if err != nil {
 		return nil, fail(method, err)
 	}
-	sc.hidden = s.hideTasks(ctx, carry.Reader{Member: reader, Run: run.ID}, brief.Runs)
+	sc.hidden = s.hideTasks(ctx, carry.Viewer{Member: reader, Run: run.ID}, brief.Runs)
 	var named []domain.MemberID
 	for _, item := range authority {
 		named = append(named, item.Current.ApprovedBy)

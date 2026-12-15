@@ -297,7 +297,7 @@ func (s *Server) awaitedWarnings(ctx context.Context, actor permissions.Actor, k
 // was deleted and is left out.
 func (s *Server) visibleRuns(ctx context.Context, actor permissions.Actor, known map[domain.RunID]*domain.Run, ids []domain.RunID, queued bool) ([]string, string) {
 	visible, labels := []string{}, []string{}
-	reads := s.cfg.Carry.Reads(carry.Reader{Member: actor.ID})
+	reads := s.cfg.Carry.Reads(carry.Viewer{Member: actor.ID})
 	for _, id := range ids {
 		r, read := known[id]
 		if !read {

@@ -151,7 +151,7 @@ func (s *Service) statusPeers(ctx context.Context, self *domain.Run, lineage []d
 	}
 	seen := make(map[domain.RunID]bool)
 	actor := permissions.ActorOf(owner)
-	reads := s.cfg.CarriedReads.Reads(carry.Reader{Member: self.MemberID, Run: self.ID})
+	reads := s.cfg.CarriedReads.Reads(carry.Viewer{Member: self.MemberID, Run: self.ID})
 	var addErr error
 	add := func(r *store.RunSummary, state string, overlap authorizedPeer) {
 		if r == nil || r.ID == self.ID || seen[r.ID] {

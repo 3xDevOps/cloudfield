@@ -68,7 +68,7 @@ func (s *Server) systemStats(ctx context.Context, member domain.MemberID, params
 		result.ContainersAtMS = snap.ContainersAt.UnixMilli()
 	}
 	admin := s.superAdmin(ctx, member)
-	reads := s.cfg.Carry.Reads(carry.Reader{Member: member})
+	reads := s.cfg.Carry.Reads(carry.Viewer{Member: member})
 	var others protocol.SystemOtherContainers
 	for _, c := range snap.Containers {
 		// No member is shown a spare session, their own included: only a

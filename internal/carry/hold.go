@@ -82,9 +82,9 @@ type HoldItem struct {
 	Request  *domain.RunInputRequest
 }
 
-// Decision is when a need's push goes, the zero time for now, and the
+// HoldDecision is when a need's push goes, the zero time for now, and the
 // code of why it does not wait, empty while it waits.
-type Decision struct {
+type HoldDecision struct {
 	Until time.Time
 	Code  string
 }
@@ -121,38 +121,38 @@ func (h *Holder) Hold(ctx context.Context, member domain.MemberID, run *domain.R
 // permission request outside a carry request, a wake can run, its event
 // is routed to a wake, the grant could pass it and its claim time is
 // after now. Any read error means push now.
-func (h *Holder) Decide(ctx context.Context, member domain.MemberID, run *domain.Run, need HoldNeed) (Decision, error) {
+func (h *Holder) Decide(ctx context.Context, member domain.MemberID, run *domain.Run, need HoldNeed) (HoldDecision, error) {
 	row, err := h.Store.GetCarryHold(ctx, member, need.Key)
 	if err == nil {
 		return h.held(ctx, row, need)
 	}
 	if !errors.Is(err, store.ErrNotFound) {
-		return Decision{}, err
+		return HoldDecision{}, err
 	}
 	item := HoldItem{Key: need.Key, Run: run, Request: need.Request}
 	switch {
 	case need.Request != nil && (need.Request.SessionID == domain.CarrySessionID || strings.HasPrefix(need.Request.ID, domain.CarryRequestPrefix)):
-		return Decision{Code: CodeCarryRequest}, nil
+		return HoldDecision{Code: CodeCarryRequest}, nil
 	case need.Request != nil && need.Request.Kind != "permission", need.Request == nil && need.Question == "":
-		return Decision{Code: CodeNeedKind}, nil
+		return HoldDecision{Code: CodeNeedKind}, nil
 	case h.Wakes == nil || h.Events == nil || h.Passes == nil:
-		return Decision{Code: CodeUnwired}, nil
+		return HoldDecision{Code: CodeUnwired}, nil
 	}
 	if need.Question != "" {
 		if item.Question, err = h.Store.QuestionByID(ctx, need.Question); err != nil {
-			return Decision{}, fmt.Errorf("carry: read question %s to hold its push: %w", need.Question, err)
+			return HoldDecision{}, fmt.Errorf("carry: read question %s to hold its push: %w", need.Question, err)
 		}
 	}
 	held, err := h.Wakes.WakeHeld(ctx, member)
 	if err != nil || held {
-		return Decision{Code: codeUnless(err, CodeNoWake)}, err
+		return HoldDecision{Code: codeUnless(err, CodeNoWake)}, err
 	}
 	open, err := h.Events.RoutedOpen(ctx, member, item)
 	if err != nil || !open {
-		return Decision{Code: codeUnless(err, CodeNotRouted)}, err
+		return HoldDecision{Code: codeUnless(err, CodeNotRouted)}, err
 	}
 	if pass, code := h.Passes.CouldPass(ctx, member, item); !pass {
-		return Decision{Code: code}, nil
+		return HoldDecision{Code: code}, nil
 	}
 	now := h.now()
 	row = &store.CarryHold{MemberID: member, NeedKey: need.Key, RunID: run.ID, AroseAt: need.Since}
@@ -168,16 +168,16 @@ func (h *Holder) Decide(ctx context.Context, member domain.MemberID, run *domain
 		}
 	}
 	if !row.ClaimBy.After(now) {
-		return Decision{Code: CodeTooLate}, nil
+		return HoldDecision{Code: CodeTooLate}, nil
 	}
 	row.UntilAt = row.ClaimBy
 	if err = h.Store.InsertCarryHold(ctx, row); errors.Is(err, store.ErrConflict) {
 		return h.Decide(ctx, member, run, need)
 	}
 	if err != nil {
-		return Decision{}, err
+		return HoldDecision{}, err
 	}
-	return Decision{Until: row.UntilAt}, nil
+	return HoldDecision{Until: row.UntilAt}, nil
 }
 
 func codeUnless(err error, code string) string {
@@ -188,15 +188,15 @@ func codeUnless(err error, code string) string {
 }
 
 // held decides for a need that has a row.
-func (h *Holder) held(ctx context.Context, row *store.CarryHold, need HoldNeed) (Decision, error) {
+func (h *Holder) held(ctx context.Context, row *store.CarryHold, need HoldNeed) (HoldDecision, error) {
 	if row.State != store.CarryHolding {
-		return Decision{Code: row.ReleasedWhy}, nil
+		return HoldDecision{Code: row.ReleasedWhy}, nil
 	}
 	why := Release("")
 	if need.Question != "" {
 		q, err := h.Store.QuestionByID(ctx, need.Question)
 		if err != nil {
-			return Decision{}, fmt.Errorf("carry: read question %s of a held push: %w", need.Question, err)
+			return HoldDecision{}, fmt.Errorf("carry: read question %s of a held push: %w", need.Question, err)
 		}
 		if q.Version > row.ItemVersion {
 			why = ReleaseReplaced
@@ -206,13 +206,13 @@ func (h *Holder) held(ctx context.Context, row *store.CarryHold, need HoldNeed) 
 		why = dueRelease(row)
 	}
 	if why == "" {
-		return Decision{Until: row.UntilAt}, nil
+		return HoldDecision{Until: row.UntilAt}, nil
 	}
 	if _, err := h.Store.ReleaseCarryHolds(ctx, store.CarryHoldRelease{Member: row.MemberID, NeedKey: row.NeedKey,
 		Why: string(why), At: h.now()}); err != nil {
-		return Decision{}, err
+		return HoldDecision{}, err
 	}
-	return Decision{Code: string(why)}, nil
+	return HoldDecision{Code: string(why)}, nil
 }
 
 // dueRelease is the release of a hold whose until passed: its claim time

@@ -49,7 +49,7 @@ func BuildStatePack(ctx context.Context, st StatePackStore, carried *carry.Servi
 	if err != nil {
 		return nil, fmt.Errorf("build the state pack: %w", err)
 	}
-	reads := carried.Reads(carry.Reader{Member: member})
+	reads := carried.Reads(carry.Viewer{Member: member})
 	for _, r := range s.Runs {
 		reads.DomainRun(ctx, r)
 	}

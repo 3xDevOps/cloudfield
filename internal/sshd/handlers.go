@@ -542,7 +542,7 @@ func (s *Server) runGet(ctx context.Context, member domain.MemberID, params json
 // learned from the stream.
 func (s *Server) runSnapshot(ctx context.Context, member domain.MemberID, run *domain.Run) protocol.Run {
 	out := protocol.RunFromDomain(run)
-	s.cfg.Carry.Reads(carry.Reader{Member: member}).WireRun(ctx, &out)
+	s.cfg.Carry.Reads(carry.Viewer{Member: member}).WireRun(ctx, &out)
 	out.AutoAllow, out.AutoAllowOff, out.AutoAllowLostBy = s.runAutoAllow(context.Background(), run)
 	if run.AccountLogin.Added() {
 		logins, err := s.cfg.Store.ListAgentLogins(context.Background(), run.AccountMember(), run.Harness)

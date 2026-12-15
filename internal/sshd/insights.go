@@ -196,7 +196,7 @@ func (s *Server) insightsGet(ctx context.Context, member domain.MemberID, raw js
 			Harness: a.Harness, Model: a.Model, Launched: a.Launched, Finished: a.Finished, Failed: a.Failed,
 		})
 	}
-	reads := s.cfg.Carry.Reads(carry.Reader{Member: member})
+	reads := s.cfg.Carry.Reads(carry.Viewer{Member: member})
 	for _, r := range got.Recent {
 		start := r.CreatedAt
 		if r.StartedAt != nil {

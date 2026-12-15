@@ -92,7 +92,7 @@ func (s *Server) serveEvents(ctx context.Context, member domain.MemberID, ch sub
 		Run:       func(id domain.RunID) bool { return access.runs.reaches(streamCtx, access.current(streamCtx), id) },
 		Sees:      func(id domain.MemberID) bool { return access.seesMember(streamCtx, id) },
 		Carried: func(ev events.Event) events.Event {
-			return s.cfg.Carry.Reads(carry.Reader{Member: member}).Event(streamCtx, ev)
+			return s.cfg.Carry.Reads(carry.Viewer{Member: member}).Event(streamCtx, ev)
 		},
 	}
 	_ = events.StreamWire(sub, member, scope, func(ev protocol.Event) error { return writeJSONLine(ch, ev) })

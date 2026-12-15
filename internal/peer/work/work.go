@@ -298,7 +298,7 @@ func (p *projection) matchPath(ctx context.Context, id domain.RunID) (*time.Time
 	}
 	ev := events.Event{WorkspaceID: p.request.Workspace, RunID: id, Type: events.TypeRunDiff, Payload: diff}
 	for _, actor := range []permissions.Actor{p.asker, p.owner} {
-		reads := p.carried.Reads(carry.Reader{Member: actor.ID})
+		reads := p.carried.Reads(carry.Viewer{Member: actor.ID})
 		scope := events.Scope{Workspace: actor.Reaches, Run: func(run domain.RunID) bool { return run == id },
 			Carried: func(e events.Event) events.Event { return reads.Event(ctx, e) }}
 		if !events.VisibleTo(ev, actor.ID) || !events.Reachable(ev, scope) {

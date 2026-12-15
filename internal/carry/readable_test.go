@@ -27,26 +27,26 @@ func TestReadableIsTheTreeAndItsOwner(t *testing.T) {
 	}
 	for _, c := range []struct {
 		name   string
-		reader carry.Reader
+		reader carry.Viewer
 		run    domain.RunID
 		want   bool
 	}{
-		{"the owner", carry.Reader{Member: f.owner.ID}, root.ID, true},
-		{"another member", carry.Reader{Member: f.other.ID}, root.ID, false},
-		{"a session of the tree", carry.Reader{Member: f.owner.ID, Run: root.ID}, root.ID, true},
-		{"the owner's session outside the tree", carry.Reader{Member: f.owner.ID, Run: outside.ID}, root.ID, false},
-		{"another member, of a tree nobody carries", carry.Reader{Member: f.other.ID}, outside.ID, true},
+		{"the owner", carry.Viewer{Member: f.owner.ID}, root.ID, true},
+		{"another member", carry.Viewer{Member: f.other.ID}, root.ID, false},
+		{"a session of the tree", carry.Viewer{Member: f.owner.ID, Run: root.ID}, root.ID, true},
+		{"the owner's session outside the tree", carry.Viewer{Member: f.owner.ID, Run: outside.ID}, root.ID, false},
+		{"another member, of a tree nobody carries", carry.Viewer{Member: f.other.ID}, outside.ID, true},
 	} {
 		if got := f.svc.Readable(ctx, c.reader, c.run); got != c.want {
 			t.Errorf("%s reads = %v, want %v", c.name, got, c.want)
 		}
 	}
 	line := fmt.Sprintf(carry.HiddenLine, "Ada")
-	if got, hidden := f.svc.Reads(carry.Reader{Member: f.other.ID}).Text(ctx, root.ID, "a summary"); got != line || !hidden {
+	if got, hidden := f.svc.Reads(carry.Viewer{Member: f.other.ID}).Text(ctx, root.ID, "a summary"); got != line || !hidden {
 		t.Errorf("another member reads %q (hidden %v), want %q", got, hidden, line)
 	}
 	unread := carry.NewService(unreadableMarks{f.db}, &carrytest.Marks{}, nil)
-	if unread.Readable(ctx, carry.Reader{Member: f.owner.ID}, outside.ID) {
+	if unread.Readable(ctx, carry.Viewer{Member: f.owner.ID}, outside.ID) {
 		t.Error("a failed read of the mark lets the text be read")
 	}
 }

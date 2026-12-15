@@ -27,10 +27,10 @@ const hiddenOwner = "its owner"
 // (its waitedReasonPrefix); after the span, ": " and the agent's summary.
 const waitedSummary = "no update for "
 
-// Reader is who reads what a session wrote: a member, or, with Run set, a
+// Viewer is who reads what a session wrote: a member, or, with Run set, a
 // session, which reads as a session of its own tree whatever member it
 // runs for.
-type Reader struct {
+type Viewer struct {
 	Member domain.MemberID
 	Run    domain.RunID
 }
@@ -38,7 +38,7 @@ type Reader struct {
 // Readable reports whether reader may read what run wrote: always, unless
 // run's tree is carried, and then only the tree's owner and the sessions
 // of the tree. A failed read answers false.
-func (s *Service) Readable(ctx context.Context, reader Reader, run domain.RunID) bool {
+func (s *Service) Readable(ctx context.Context, reader Viewer, run domain.RunID) bool {
 	if s == nil {
 		return true
 	}
@@ -84,12 +84,12 @@ func SessionReason(reason string, activity domain.RunActivity) bool {
 // session's answer once; a long-lived reader takes a new Reads per read.
 type Reads struct {
 	s      *Service
-	reader Reader
+	reader Viewer
 	owners map[domain.RunID]string
 }
 
 // Reads returns reader's Reads; a nil Service hides nothing.
-func (s *Service) Reads(reader Reader) *Reads {
+func (s *Service) Reads(reader Viewer) *Reads {
 	return &Reads{s: s, reader: reader, owners: map[domain.RunID]string{}}
 }
 
