@@ -145,6 +145,7 @@ function AutoApproveLine() {
 
 function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | null> }) {
   const { status, session, confirmations, running } = useAssistantState()
+  const phone = useIsMobile()
   const error = useStore((s) => s.assistantStatusError)
   const setDraft = useStore((s) => s.setAssistantDraft)
   const waitingPrompts = useStore((s) => unsent(s.assistantStatus?.queue ?? [], undefined).length > 0)
@@ -188,6 +189,8 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
   }
 
   const failed = status.state === 'failed'
+  // On a phone a waiting daily card takes the panel's height, its buttons pinned below its input.
+  const fullCard = phone && !failed && confirmations.some((c) => cardPending(c) && c.daily)
   const connection = session && connectionWord[session.stream]
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -205,7 +208,11 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
           Earlier conversation has expired. Retained items remain.
         </Callout>
       )}
-      {!session ? (
+      {fullCard ? (
+        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 pt-3">
+          {confirmations.map((confirmation) => <NotifiedCard key={confirmation.id} confirmation={confirmation} />)}
+        </div>
+      ) : !session ? (
         <p role="status" className="p-4 text-ui-sm text-muted">Connecting…</p>
       ) : hasRows ? (
         <Transcript session={session} />
@@ -230,7 +237,7 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
         <AssistantComposer
           textarea={textarea}
           running={running}
-          dock={waiting && (
+          dock={waiting && !fullCard && (
             <div className={cn('flex flex-col gap-2 overflow-y-auto', hasRows ? 'max-h-[40dvh] [@media(min-height:50rem)]:max-h-[50dvh]' : 'max-h-[65dvh]')}>
               {confirmations.length > 1 && <p className="text-ui-xs text-muted">{cardsHeading(confirmations)}</p>}
               {confirmations.map((confirmation) => <NotifiedCard key={confirmation.id} confirmation={confirmation} />)}
