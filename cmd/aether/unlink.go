@@ -29,7 +29,7 @@ func runUnlink(args []string) error {
 	name := args[0]
 	i := slices.IndexFunc(cfg.Links, func(link cli.NamedLink) bool { return link.Name == name })
 	if i < 0 {
-		return fmt.Errorf("no saved server named %q. Check the name and try again.", name)
+		return fmt.Errorf("no saved server named %q. Check the name and try again", name)
 	}
 	cfg.Links = slices.Delete(cfg.Links, i, i+1)
 	if cfg.GUIServer == name {
