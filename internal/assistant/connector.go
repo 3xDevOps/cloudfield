@@ -18,8 +18,10 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/grant"
+	"github.com/3xDevOps/cloudfield/internal/memfile"
 	"github.com/3xDevOps/cloudfield/internal/preference"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 const (
@@ -30,6 +32,8 @@ const (
 	maxConnectorReply = 4 << 10
 
 	preferenceWithheld = "[preference withheld]"
+	memoryWithheld     = "[memory withheld]"
+	memoryReadReply    = "This conversation has read your memory, so the reply is shown only in Cloudfield."
 )
 
 // ConnectorCard is a card as a connector is shown it: Text is its FullText,
@@ -189,22 +193,45 @@ func (s *Service) savedPreferences(ctx context.Context, member domain.MemberID) 
 
 // ConnectorReply is a connector turn's reply as the connector gets it: each
 // run of words matching a saved preference replaced, then cut to
-// maxConnectorReply bytes with a note of where.
+// maxConnectorReply bytes with a note of where. With memory switched on, a
+// conversation whose memory tools returned an entry gives only
+// memoryReadReply, and each run of a rule's words or a title the index
+// lists is replaced too.
 func (s *Service) ConnectorReply(ctx context.Context, member domain.MemberID, reply string) (string, error) {
 	prefs, err := s.savedPreferences(ctx, member)
 	if err != nil {
 		return "", err
 	}
+	runs := []withheldRuns{{prefs, preferenceWithheld}}
+	if ms := s.cfg.MemoryStore; ms != nil {
+		read, rerr := ms.MemoryRead(ctx, member)
+		if rerr != nil {
+			return "", fmt.Errorf("assistant: read the memory mark: %w", rerr)
+		}
+		if read {
+			return memoryReadReply, nil
+		}
+		memory, merr := s.memoryWords(ctx, member)
+		if merr != nil {
+			return "", merr
+		}
+		runs = append(runs, withheldRuns{memory, memoryWithheld})
+	}
 	reply = clean(reply)
 	words := preference.Words(reply)
-	// Every match of every preference is withheld, overlapping ones as one
-	// span, so no part of a preference shows next to the marker.
-	withheld := make([]bool, len(words))
+	// Every match is withheld, overlapping ones as one span under the
+	// first marker that matched, so no part of one shows next to it.
+	marker := make([]string, len(words))
 	for i := range words {
-		for _, p := range prefs {
-			if preference.Index(words[i:min(i+len(p), len(words))], p) == 0 {
+		for _, r := range runs {
+			for _, p := range r.words {
+				if preference.Index(words[i:min(i+len(p), len(words))], p) != 0 {
+					continue
+				}
 				for j := i; j < i+len(p); j++ {
-					withheld[j] = true
+					if marker[j] == "" {
+						marker[j] = r.marker
+					}
 				}
 			}
 		}
@@ -212,14 +239,14 @@ func (s *Service) ConnectorReply(ctx context.Context, member domain.MemberID, re
 	var out strings.Builder
 	last := 0
 	for i := 0; i < len(words); i++ {
-		if !withheld[i] {
+		if marker[i] == "" {
 			continue
 		}
 		j := i
-		for j+1 < len(words) && withheld[j+1] {
+		for j+1 < len(words) && marker[j+1] != "" {
 			j++
 		}
-		out.WriteString(reply[last:words[i].Start] + preferenceWithheld)
+		out.WriteString(reply[last:words[i].Start] + marker[i])
 		last, i = words[j].End, j
 	}
 	out.WriteString(reply[last:])
@@ -233,6 +260,46 @@ func (s *Service) ConnectorReply(ctx context.Context, member domain.MemberID, re
 		end--
 	}
 	return reply[:end] + fmt.Sprintf(note, end), nil
+}
+
+type withheldRuns struct {
+	words  [][]preference.Word
+	marker string
+}
+
+// memoryWords are the words of each of the member's rules that keeps them
+// and each title the index lists.
+func (s *Service) memoryWords(ctx context.Context, member domain.MemberID) ([][]preference.Word, error) {
+	var texts []string
+	if s.cfg.Rules != nil {
+		rules, err := s.cfg.Rules.ListMemberRules(ctx, member, store.RuleList{View: "all"})
+		if err != nil {
+			return nil, fmt.Errorf("assistant: read the rules: %w", err)
+		}
+		for _, r := range rules {
+			texts = append(texts, r.Words)
+		}
+	}
+	if s.memory != nil {
+		entries, err := s.memory.entries(ctx, member)
+		if err != nil {
+			return nil, err
+		}
+		workspaces, err := s.memory.workspaces(ctx, member)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range entries {
+			texts = append(texts, memfile.ListedTitle(e, workspaces))
+		}
+	}
+	out := make([][]preference.Word, 0, len(texts))
+	for _, t := range texts {
+		if w := preference.Words(t); len(w) > 0 {
+			out = append(out, w)
+		}
+	}
+	return out, nil
 }
 
 // clean is text in the form preferences are compared in, NFKC without

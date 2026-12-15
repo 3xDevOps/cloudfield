@@ -30,6 +30,8 @@ type MemoryStore interface {
 	AssistantWritesSince(ctx context.Context, member domain.MemberID, since time.Time) (int, error)
 	UndoMemoryWrite(ctx context.Context, member domain.MemberID, id string, version int, device string) (memstore.Entry, error)
 	MarkPrivateRead(ctx context.Context, member domain.MemberID) error
+	MarkMemoryRead(ctx context.Context, member domain.MemberID) error
+	MemoryRead(ctx context.Context, member domain.MemberID) (bool, error)
 }
 
 const (
@@ -529,6 +531,9 @@ func (c *memoryCaller) read(ctx context.Context, raw json.RawMessage) (any, erro
 			return nil, err
 		}
 	}
+	if err = ms.MarkMemoryRead(ctx, c.m.id); err != nil {
+		return nil, err
+	}
 	if err = ms.TouchMemoryEntries(ctx, c.m.id, []string{e.ID}, c.now()); err != nil {
 		return nil, err
 	}
@@ -593,6 +598,9 @@ func (c *memoryCaller) search(ctx context.Context, raw json.RawMessage) (any, er
 		if err = c.s.cfg.MemoryStore.MarkPrivateRead(ctx, c.m.id); err != nil {
 			return nil, err
 		}
+	}
+	if err = ms.MarkMemoryRead(ctx, c.m.id); err != nil {
+		return nil, err
 	}
 	if err = ms.TouchMemoryEntries(ctx, c.m.id, ids, c.now()); err != nil {
 		return nil, err

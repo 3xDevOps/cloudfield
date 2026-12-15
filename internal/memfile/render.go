@@ -401,6 +401,18 @@ func PersonOrServer(e memstore.Entry) bool {
 	return e.WrittenBy == memstore.ByPerson || e.WrittenBy == memstore.ByServer
 }
 
+// ListedTitle is the title MEMORY.md's index shows for e, empty when it
+// shows none.
+func ListedTitle(e memstore.Entry, workspaces []domain.WorkspaceID) string {
+	if !Listed(e, workspaces) || !PersonOrServer(e) {
+		return ""
+	}
+	if t := title(e); t != e.Path() {
+		return t
+	}
+	return ""
+}
+
 // title is the entry's first Markdown heading, else its path.
 func title(e memstore.Entry) string {
 	for line := range strings.Lines(e.Body) {

@@ -4005,6 +4005,7 @@ CREATE TABLE assistant_memory_purges (
 
 ALTER TABLE assistant_settings ADD COLUMN memory_history INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE assistant_sessions ADD COLUMN private_read_session TEXT NOT NULL DEFAULT '';
+ALTER TABLE assistant_sessions ADD COLUMN memory_read_session TEXT NOT NULL DEFAULT '';
 `,
 	// M-07 (provisional, numbered at the release's rebase): a member's
 	// rules (store/member_rules.go) and what happened to each, holding no

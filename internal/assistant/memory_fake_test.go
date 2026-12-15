@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -28,12 +29,13 @@ type fakeMemory struct {
 	next     int
 	written  map[domain.MemberID]int
 	// extra adds to a member's counts, for the limits.
-	extra   map[domain.MemberID]memstore.Counts
-	day     map[domain.MemberID]int
-	touched []string
-	marks   []string
-	markErr error
-	puts    int
+	extra       map[domain.MemberID]memstore.Counts
+	day         map[domain.MemberID]int
+	touched     []string
+	marks       []string
+	memoryMarks []string
+	markErr     error
+	puts        int
 }
 
 func newFakeMemory() *fakeMemory {
@@ -200,6 +202,19 @@ func (f *fakeMemory) UndoMemoryWrite(_ context.Context, member domain.MemberID, 
 	return next, nil
 }
 
+func (f *fakeMemory) MarkMemoryRead(_ context.Context, member domain.MemberID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.memoryMarks = append(f.memoryMarks, string(member))
+	return nil
+}
+
+func (f *fakeMemory) MemoryRead(_ context.Context, member domain.MemberID) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Contains(f.memoryMarks, string(member)), nil
+}
+
 func (f *fakeMemory) MarkPrivateRead(_ context.Context, member domain.MemberID) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -313,6 +328,9 @@ func (f *memFixture) member(name string) *memberCtx {
 	f.t.Helper()
 	dm := &domain.Member{DisplayName: name, TailnetLogin: name + "@example.com", Color: "#3cb44b", Role: domain.RoleCollaborator}
 	if err := f.db.CreateMember(context.Background(), dm); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := f.db.PutAssistantSession(context.Background(), &store.AssistantSession{MemberID: dm.ID, Agent: "claude", HarnessSessionID: "sess-" + name}); err != nil {
 		f.t.Fatal(err)
 	}
 	mc := &memberCtx{f: f, m: inTurn(f.svc.member(dm.ID)), level: &fakeLevel{level: protocol.ContextLevelOwn}}

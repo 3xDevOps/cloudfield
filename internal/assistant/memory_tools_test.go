@@ -525,6 +525,52 @@ func TestConnectorCannotRecall(t *testing.T) {
 	}
 }
 
+// With the switch on, a reply holding a rule's words or a title the index
+// lists reaches a connector withheld, and once the conversation's memory
+// tools returned an entry a connector gets only the in-Cloudfield line;
+// with the switch off the reply is today's, byte for byte.
+func TestConnectorReplyWithholdsMemory(t *testing.T) {
+	f := newStoreMemFixture(t)
+	ctx := t.Context()
+	member := f.a.m.id
+	if _, err := f.db.AddMemberRule(ctx, store.RuleWrite{Member: member, Words: "keep every summary under five lines", Source: "settings",
+		SaidAt: time.Now(), Actor: store.RuleActor{Via: "dashboard"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.PutMemoryEntry(ctx, member, memstore.Write{Kind: memstore.KindProcedure, Slug: "release",
+		Body: "# Release steps for the shop\ntag, wait for CI, promote", WrittenBy: memstore.ByPerson,
+		SourceKind: memstore.SourceSettings, Trust: memstore.LevelPerson}); err != nil {
+		t.Fatal(err)
+	}
+	reply := "Done. I will keep every summary under five lines and follow Release steps for the shop."
+	memory := StoreMemory{DB: f.db}
+	on := New(Config{Dir: t.TempDir(), Store: f.db, Memory: true, MemoryStore: memory, MemoryIndex: memory, Rules: f.db})
+	t.Cleanup(func() { _ = on.Close() })
+	off := New(Config{Dir: t.TempDir(), Store: f.db, MemoryIndex: memory, Rules: f.db})
+	t.Cleanup(func() { _ = off.Close() })
+
+	if got, err := off.ConnectorReply(ctx, member, reply); err != nil || got != reply {
+		t.Fatalf("switch off: %q, %v; want the reply unchanged", got, err)
+	}
+	want := "Done. I will [memory withheld] and follow [memory withheld]."
+	if got, err := on.ConnectorReply(ctx, member, reply); err != nil || got != want {
+		t.Fatalf("switch on: %q, %v; want %q", got, err, want)
+	}
+	if got, err := on.ConnectorReply(ctx, f.b.m.id, reply); err != nil || got != reply {
+		t.Fatalf("another member's reply: %q, %v; want it unchanged", got, err)
+	}
+	if _, perr := f.a.read("procedures/release.md"); perr != nil {
+		t.Fatal(perr)
+	}
+	if got, err := on.ConnectorReply(ctx, member, "nothing remembered here"); err != nil ||
+		got != "This conversation has read your memory, so the reply is shown only in Cloudfield." {
+		t.Fatalf("after a memory read: %q, %v; want only the in-Cloudfield line", got, err)
+	}
+	if got, err := on.ConnectorReply(ctx, f.b.m.id, "nothing remembered here"); err != nil || got != "nothing remembered here" {
+		t.Fatalf("another member after member-a's read: %q, %v", got, err)
+	}
+}
+
 func TestMemoryReadOfAnotherMembersPathReadsAsMissing(t *testing.T) {
 	f := newMemFixture(t)
 	res := f.a.mustWrite("lessons/a.md", "lesson", "member-a's lesson")
