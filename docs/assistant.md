@@ -253,7 +253,9 @@ your next visit. A member who used the Assistant before gets a card instead,
 **Review how I work** or **Keep current settings**, and nothing changes until
 they save. Only you save these answers, from the Cloudfield app or the
 `cloudfield` CLI on a signed-in device. **Settings > Assistant > How I work**
-shows whether you answered them, and **Review all answers** opens them again.
+shows your level, each workspace where a cap, a Pause or a revoked grant
+changes it, and every change with its words; **Change** sets the level, and
+**Review all answers** opens the setup questions again.
 
 ### Same account as your sessions
 
