@@ -38,6 +38,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/server"
+	"github.com/3xDevOps/cloudfield/internal/serverlog"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
 	"github.com/3xDevOps/cloudfield/internal/serverunit"
 	"github.com/3xDevOps/cloudfield/internal/serverupdate"
@@ -455,6 +456,7 @@ var (
 )
 
 func serve(args []string) error {
+	logRing := serverlog.Install()
 	host := hostProcess()
 	if host.UnderSystemd() {
 		lowerOOMScore()
@@ -575,6 +577,8 @@ func serve(args []string) error {
 		SessionRuntime:   *o.sessionRuntime,
 		VMKernel:         *o.vmKernel,
 		SysboxInstaller:  true,
+
+		Log: logRing,
 	})
 	if err != nil {
 		return trial.Fail(err)

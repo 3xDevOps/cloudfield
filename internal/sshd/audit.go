@@ -87,6 +87,8 @@ var auditedMethods = map[string]bool{
 
 	protocol.MethodQuestionAnswer:  true,
 	protocol.MethodQuestionDismiss: true,
+
+	protocol.MethodServerLogTail: true,
 }
 
 // assistantReads are the read-only methods the assistant calls that no
@@ -144,6 +146,8 @@ var assistantReads = map[string]bool{
 	protocol.MethodDevPortList:       true,
 
 	protocol.MethodPRDetails: true,
+
+	protocol.MethodServerLogTail: true,
 }
 
 type auditNoteKey struct{}

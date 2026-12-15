@@ -67,6 +67,8 @@ var accessTiers = map[string]string{
 	protocol.MethodDevPortList:       tierRead,
 
 	protocol.MethodPRDetails: tierRead,
+
+	protocol.MethodServerLogTail: tierRead,
 }
 
 // fields is, per method of accessTiers, its params type and what
@@ -177,6 +179,9 @@ var fields = map[string]secretscreen.Shape{
 		Fields: []string{"repository", "number", "state", "title", "head", "additions", "deletions", "changed_files",
 			"checks", "checks_total", "files[].path", "files[].status", "files[].additions", "files[].deletions", "next_files_page", "read_as", "account"},
 		Files: secretscreen.Files{List: "files", Keys: []string{"path"}}},
+
+	protocol.MethodServerLogTail: {Params: protocol.ServerLogTailParams{},
+		Fields: []string{"lines[].t", "lines[].level", "lines[].msg", "lines[].attrs", "started_at", "dropped_before"}},
 }
 
 // plainFields are the only fields of fields the name rule leaves alone,
