@@ -497,6 +497,9 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err != nil {
 		return err
 	}
+	if !resumable(run) {
+		return fmt.Errorf("%w: a background session of %s has no conversation to take up again", ErrInvalidTransition, run.Harness)
+	}
 	var argv []string
 	switch {
 	case run.ACP:
@@ -538,8 +541,6 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 			notice = bootNotice{text: shell + " " + line, shell: true}
 		}
 		ctx = context.WithValue(ctx, bootNoticeKey{}, notice)
-	default:
-		return fmt.Errorf("%w: a background session of %s has no conversation to take up again", ErrInvalidTransition, run.Harness)
 	}
 	s.mu.Lock()
 	entry.gitAuthorEmail = home.GitIdentity().Email
@@ -659,6 +660,12 @@ func (s *Scheduler) supersedeReport(ctx context.Context, run domain.RunID) {
 			slog.Warn("scheduler: supersede the resumed session's last report", "run", run, "error", err)
 		}
 	}
+}
+
+// resumable reports whether a new sandbox can take up run's conversation:
+// a background session's agent cannot be started again.
+func resumable(run *domain.Run) bool {
+	return run.ACP || run.Mode == domain.LaunchTUI
 }
 
 // startFailed leaves entry's session with no sandbox after a build that

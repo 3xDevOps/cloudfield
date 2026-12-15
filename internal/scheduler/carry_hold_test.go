@@ -14,7 +14,9 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
+	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/push"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -480,6 +482,49 @@ func TestAccountMoveRefusedAfterKillEndsSession(t *testing.T) {
 	}
 	if c := e.rt.byName(string(run.ID)); c != nil {
 		t.Fatalf("the ended session kept the container %s", c.id)
+	}
+}
+
+// TestHeadlessAccountMoveRefusedEndsSession holds that a background
+// session, whose sandbox cannot be started again, ends failed with the
+// refusal as its reason when its account move is refused.
+func TestHeadlessAccountMoveRefusedEndsSession(t *testing.T) {
+	t.Parallel()
+	e, _, notes := newFallbackEnv(t, func(cfg *Config) {
+		delete(cfg.Harnesses, "claude")
+		cfg.Egress = fakeEgress{}
+	})
+	ci := &ciReason{}
+	confiner := carry.NewConfiner(carry.NewService(e.db, marksOf{}, nil), e.db, noLFS{}, noForge{}, ci)
+	e.sched.SetConfiner(confiner)
+	e.share(t)
+	e.sched.UseUsageFallback(UsageFallback{Usage: claudeUsage{e.owner.ID: 10}, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
+	startScheduler(t, e.sched)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchHeadless)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.waitStoreStatus(t, run.ID, domain.RunRunning)
+	<-e.sched.RecoveryReady()
+	if err = confiner.Record(t.Context(), run.ID, carry.Confinement{Confined: true, Sandbox: e.rt.byName(string(run.ID)).id}); err != nil {
+		t.Fatal(err)
+	}
+	e.confine(run.ID, true)
+	ci.after(reason.CIWrite)
+	if _, err = e.bus.Publish(t.Context(), events.Event{WorkspaceID: e.ws.ID, RunID: run.ID, Payload: events.RunUsageLimitPayload{
+		Message: "You've hit your session limit · resets 3pm (UTC)", SessionID: "sess-1",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the usage limit recorded", func() bool {
+		sc, scErr := e.sched.readSidecar(run.ID)
+		return scErr == nil && sc.UsageLimit != ""
+	})
+	e.rt.byName(string(run.ID)).exitNow(1)
+	row := e.waitStoreStatus(t, run.ID, domain.RunFailed)
+	want := "This session ran as a carried session before and can only run that way. It cannot right now: " + reason.CIWrite.Words() + ". Fix that, or start a new session."
+	if !strings.Contains(row.Reason, want) {
+		t.Fatalf("reason %q, want it to give %q", row.Reason, want)
 	}
 }
 

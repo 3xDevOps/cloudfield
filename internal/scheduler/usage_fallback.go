@@ -621,10 +621,10 @@ func (s *Scheduler) consumeUsageLimits(ctx context.Context, sub events.Subscript
 // not start it again, for err, as a refused wake leaves one: open on the
 // account the move recorded, with no sandbox, needing its member. It
 // reports false, and leaves the move to end the run, when a stop or kill
-// came during the move.
+// came during the move or the run's sandbox cannot be started again.
 func (s *Scheduler) moveRefused(ctx context.Context, entry *supervised, run *domain.Run, from domain.Account, err error) bool {
 	s.mu.Lock()
-	if entry.killRequested {
+	if entry.killRequested || !resumable(run) {
 		s.mu.Unlock()
 		return false
 	}
