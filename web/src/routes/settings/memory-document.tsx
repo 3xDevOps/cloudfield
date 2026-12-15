@@ -187,7 +187,7 @@ export function MemoryDocument({ entry, folder, phone, assistantOn, workspace, l
   const forgetLabel = `Forget ${entry.path}`
   const barButton = 'h-14 flex-1 flex-col gap-0.5 text-ui-sm [&_svg]:size-5'
   return (
-    <article aria-label={entry.path} className="flex min-w-0 flex-col gap-4">
+    <article aria-label={entry.path} className={cn('flex min-w-0 flex-col gap-4', phone && 'pb-16')}>
       {entry.state === 'superseded' && (
         <Callout tone="neutral" actions={entry.superseded_by_path && <Button size="sm" variant="secondary" onClick={() => actions.onOpenPath(entry.superseded_by_path!)}>Open the current one</Button>}>
           {`Superseded on ${memoryDate(entry.updated_at, new Date(), false)} by ${entry.superseded_by_path ?? ''}. Your Assistant no longer loads it.`}
@@ -241,7 +241,7 @@ export function MemoryDocument({ entry, folder, phone, assistantOn, workspace, l
           </div>
           <HeaderFields entry={entry} workspace={workspace} />
           {phone && (canEdit || hasHistory || canForget) && (
-            <div role="toolbar" aria-label="Entry actions" className="sticky bottom-0 -mx-4 mt-auto flex border-t border-seam bg-chrome px-2 pb-[env(safe-area-inset-bottom)]">
+            <div role="toolbar" aria-label="Entry actions" className="fixed inset-x-0 bottom-0 z-10 flex border-t border-seam bg-chrome px-2 pb-[env(safe-area-inset-bottom)]">
               {canEdit && <Button ref={editButton} variant="ghost" className={barButton} onClick={() => setEditing(true)}><Pencil />Edit</Button>}
               {hasHistory && <Button variant="ghost" className={barButton} aria-label={historyLabel} onClick={actions.onHistory} data-history><History />History</Button>}
               {canForget && <Button variant="ghost" className={barButton} aria-label={forgetLabel} onClick={actions.onForget} data-forget><Trash2 />Forget</Button>}
