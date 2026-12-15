@@ -80,6 +80,10 @@ func TestAgreementNeedsTheSameVersionAndNoStandingChoice(t *testing.T) {
 		m.ID, shadow.QuestionItem("q-opt-a")); err == nil {
 		t.Fatal("the store kept agreement same on an answer that was not a person's")
 	}
+	if _, err := db.db.ExecContext(ctx, `UPDATE assistant_picks SET closed_as = 'dismissed' WHERE member_id = ? AND item_key = ?`,
+		m.ID, shadow.QuestionItem("q-opt-a")); err == nil {
+		t.Fatal("the store kept agreement same on a dismissal")
+	}
 }
 
 func TestCallItemCannotBeHidden(t *testing.T) {

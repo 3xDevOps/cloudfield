@@ -21,6 +21,9 @@ type PickView struct {
 	Note string
 }
 
+// answers are the closes that answer an item.
+var answers = map[string]bool{"answered": true, "answered_late": true}
+
 const noteUnreached = "Your Assistant's reason cites a workspace you no longer reach."
 
 // View returns the viewer's picks for keys. It is the only way a surface
@@ -178,9 +181,9 @@ func (r *Recorder) Handled(ctx context.Context, member domain.MemberID, wake str
 // Agreement compares a close with the pick of an item picked at version
 // picked: same or different only for a person's own answer at that
 // version to a question or permission item never revealed before;
-// otherwise none.
+// otherwise none. A dismissal, withdrawal or replacement answers nothing.
 func Agreement(key, pick string, picked int, seen bool, c Close) string {
-	if !drawable(key) || c.Actor != ActorPerson || strings.HasPrefix(c.Voucher, "always:") || c.Version != picked || seen {
+	if !drawable(key) || !answers[c.As] || c.Actor != ActorPerson || strings.HasPrefix(c.Voucher, "always:") || c.Version != picked || seen {
 		return "none"
 	}
 	if c.Answer == pick {

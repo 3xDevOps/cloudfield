@@ -119,6 +119,8 @@ var memberRefs = map[string]bool{
 	"wake_batches.member_id":                   false,
 	"assistant_contexts.member_id":             false,
 	"context_tree_marks.member_id":             false,
+	"assistant_picks.member_id":                false,
+	"shadow_calls.member_id":                   false,
 }
 
 // notMemberRefs are the columns a member-reference name pattern matches

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/contextlevel"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -60,12 +61,14 @@ func (d *DB) RecordCall(ctx context.Context, r shadow.Row) error {
 		if n == 0 {
 			return ErrItemClosed
 		}
-		_, txErr = tx.ExecContext(ctx, `INSERT INTO shadow_calls (id, member_id, item_key, wake_id, context_id, context_level, context_trees,
+		if _, txErr = tx.ExecContext(ctx, `INSERT INTO shadow_calls (id, member_id, item_key, wake_id, context_id, context_level, context_trees,
 			level_verdict, method, params, door, card_id, pick, reason, evidence, evidence_dropped, cites, cites_dropped, loaded,
 			facts, facts_version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			r.ID, it.Member, it.Key, r.Wake, r.Context, r.Level.String(), trees, r.LevelVerdict.String(), r.Method, string(r.Params),
-			r.Door, r.CardID, r.Pick, r.Reason, evidence, r.EvidenceDropped, cites, r.CitesDropped, loaded, facts, shadow.FactsVersion, created)
-		return txErr
+			r.Door, r.CardID, r.Pick, r.Reason, evidence, r.EvidenceDropped, cites, r.CitesDropped, loaded, facts, shadow.FactsVersion, created); txErr != nil {
+			return txErr
+		}
+		return revealClosedQuestion(ctx, tx, it)
 	})
 	if err != nil {
 		return fmt.Errorf("store: record shadow call on %s for %s: %w", it.Key, it.Member, err)
@@ -301,6 +304,36 @@ func revealPick(ctx context.Context, tx *sql.Tx, member domain.MemberID, key str
 		answer_version = ?, agreement = ?, updated_at = ? WHERE member_id = ? AND item_key = ? AND revealed_at IS NULL`,
 		at, c.As, c.Answer, c.Actor, c.Voucher, c.Version, shadow.Agreement(key, pick, version, seen == 1, c), at, member, key)
 	return err
+}
+
+// revealClosedQuestion reveals the pick of a question that closed before
+// its pick was recorded, so no pick of a closed question stays hidden.
+// The actor is not known here, so the close never counts as agreement.
+func revealClosedQuestion(ctx context.Context, tx *sql.Tx, it shadow.Item) error {
+	id, ok := strings.CutPrefix(it.Key, "question:")
+	if !ok {
+		return nil
+	}
+	var (
+		state, answer string
+		closedAt      *int64
+	)
+	err := tx.QueryRowContext(ctx, `SELECT state, answer, closed_at FROM questions WHERE id = ?`, id).Scan(&state, &answer, &closedAt)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && state == "open" {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	as := state
+	if !closeKinds[as] {
+		as = "answered"
+	}
+	at := time.Now().UTC()
+	if closedAt != nil {
+		at = decodeTime(*closedAt)
+	}
+	return revealPick(ctx, tx, it.Member, it.Key, shadow.Close{As: as, Answer: answer, At: at})
 }
 
 var closeKinds = map[string]bool{"answered": true, "answered_late": true, "defaulted": true, "dismissed": true, "withdrawn": true,

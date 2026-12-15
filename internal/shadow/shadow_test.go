@@ -24,9 +24,14 @@ type fakeReach struct {
 	badCites  map[string]bool
 	outside   map[domain.WorkspaceID]bool
 	err       error
+	// checked runs after the item check, as a close landing then would.
+	checked func()
 }
 
 func (f *fakeReach) ItemIsMembers(_ context.Context, it shadow.Item) (bool, error) {
+	if f.checked != nil {
+		f.checked()
+	}
 	return !f.notMine[it.Key], f.err
 }
 
@@ -502,15 +507,18 @@ func TestPickIsRevealedWhenTheItemCloses(t *testing.T) {
 func TestAgreementCountsOnlyAPersonsAnswer(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		actor, voucher, answer string
-		want                   string
+		as, actor, voucher, answer string
+		want                       string
 	}{
-		{shadow.ActorPerson, "", "a", "same"},
-		{shadow.ActorPerson, "", "b", "different"},
-		{shadow.ActorPerson, "always:mem-alice", "a", "none"},
-		{"connector", "", "a", "none"},
-		{"assistant", "", "a", "none"},
-		{"none", "", "", "none"},
+		{"answered", shadow.ActorPerson, "", "a", "same"},
+		{"answered_late", shadow.ActorPerson, "", "b", "different"},
+		{"answered", shadow.ActorPerson, "always:mem-alice", "a", "none"},
+		{"answered", "connector", "", "a", "none"},
+		{"answered", "assistant", "", "a", "none"},
+		{"answered", "none", "", "", "none"},
+		{"dismissed", shadow.ActorPerson, "", "a", "none"},
+		{"withdrawn", shadow.ActorPerson, "", "a", "none"},
+		{"superseded", shadow.ActorPerson, "", "a", "none"},
 	}
 	for _, c := range cases {
 		e := newEnv(t)
@@ -520,12 +528,12 @@ func TestAgreementCountsOnlyAPersonsAnswer(t *testing.T) {
 		if _, err := e.rec.Record(ctx, e.answer(key, "a")); err != nil {
 			t.Fatal(err)
 		}
-		if err := e.db.RevealPick(ctx, e.member, key, shadow.Close{As: "answered", Answer: c.answer, Actor: c.actor, Voucher: c.voucher, Version: 1, At: time.Now()}); err != nil {
+		if err := e.db.RevealPick(ctx, e.member, key, shadow.Close{As: c.as, Answer: c.answer, Actor: c.actor, Voucher: c.voucher, Version: 1, At: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
 		recs, _, err := e.rec.List(ctx, e.member, shadow.ListQuery{})
 		if err != nil || recs[0].Agreement != c.want || recs[0].AnswerActor != c.actor {
-			t.Errorf("%s %q answering %q: agreement %q actor %q, %v; want %q", c.actor, c.voucher, c.answer, recs[0].Agreement, recs[0].AnswerActor, err, c.want)
+			t.Errorf("%s by %s %q answering %q: agreement %q actor %q, %v; want %q", c.as, c.actor, c.voucher, c.answer, recs[0].Agreement, recs[0].AnswerActor, err, c.want)
 		}
 	}
 	e := newEnv(t)
@@ -647,5 +655,38 @@ func TestListPagesAndWithholdsHiddenPicks(t *testing.T) {
 	e.reach.outside[e.ws] = true
 	if recs, _, err := e.rec.List(ctx, e.member, shadow.ListQuery{}); err != nil || len(recs) != 0 {
 		t.Fatalf("records in a workspace the member no longer reaches = %d, %v; want none", len(recs), err)
+	}
+}
+
+func TestRecordOnAQuestionClosedMeanwhileIsRevealed(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := context.Background()
+	rn := &domain.Run{WorkspaceID: e.ws, MemberID: e.member, Task: "fix the parser", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	if err := e.db.CreateRun(ctx, rn); err != nil {
+		t.Fatal(err)
+	}
+	q := &store.Question{RunID: rn.ID, Source: "ask", IdempotencyKey: "ask-1", Text: "Merge now?", Urgency: "blocking",
+		Options: []store.QuestionOption{{ID: "a", Label: "Yes"}, {ID: "b", Label: "No"}}}
+	if _, err := e.db.CreateQuestion(ctx, q, 0); err != nil {
+		t.Fatal(err)
+	}
+	e.reach.checked = func() {
+		if _, err := e.db.DismissQuestion(ctx, q.ID, e.member, "", time.Now().UTC()); err != nil {
+			t.Error(err)
+		}
+	}
+	e.rec.Rand = draws(true)
+	key := shadow.QuestionItem(q.ID)
+	if _, err := e.rec.Record(ctx, e.answer(key, "a")); err != nil {
+		t.Fatal(err)
+	}
+	v := e.view(t, key)
+	if v.RevealedAt == nil || v.Pick != "a" {
+		t.Fatalf("a pick recorded on a question dismissed meanwhile = %+v; want it revealed, never an open hidden row", v)
+	}
+	recs, _, err := e.rec.List(ctx, e.member, shadow.ListQuery{})
+	if err != nil || len(recs) != 1 || recs[0].ClosedAs != "dismissed" || recs[0].Agreement != "none" {
+		t.Fatalf("record = %+v, %v; want closed as dismissed with no agreement", recs, err)
 	}
 }

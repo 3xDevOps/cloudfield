@@ -3677,6 +3677,8 @@ CREATE TABLE context_tree_marks (
 	// verdicts per call, authority level and condition version. Agreement
 	// is same or different only for a person's answer, never a standing
 	// choice, at the version picked from, on an item not revealed before.
+	// A call recorded on a question that closed meanwhile is revealed with
+	// that close in the same transaction.
 	`
 CREATE TABLE assistant_picks (
 	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
@@ -3705,7 +3707,8 @@ CREATE TABLE assistant_picks (
 	CHECK ((revealed_at IS NULL) = (agreement = '')),
 	CHECK (item_key NOT LIKE 'call:%' OR hidden = 0),
 	CHECK (agreement NOT IN ('same', 'different') OR (answer_actor = 'person' AND answer_voucher NOT LIKE 'always:%'
-		AND answer_version = item_version AND seen = 0 AND item_key NOT LIKE 'call:%'))
+		AND answer_version = item_version AND seen = 0 AND item_key NOT LIKE 'call:%'
+		AND closed_as IN ('answered', 'answered_late')))
 );
 CREATE INDEX idx_assistant_picks_open ON assistant_picks(member_id) WHERE revealed_at IS NULL;
 CREATE INDEX idx_assistant_picks_agreement ON assistant_picks(member_id, hidden, agreement, updated_at);
