@@ -372,8 +372,15 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 			if devicesErr == nil {
 				s.unjoin(ctx, string(id), "")
 			}
-			if err = s.sink.Clear(ctx, id); err != nil {
-				slog.Warn("push: the sink did not clear a need; trying again later", "run", id, "in", retry, "error", err)
+			// The sink keeps one message per run: with no need of the run's
+			// own, it shows the oldest carry request that waits.
+			if c := s.sinkCarry(run); c != nil {
+				err = s.sink.Need(ctx, run, *c)
+			} else {
+				err = s.sink.Clear(ctx, id)
+			}
+			if err != nil {
+				slog.Warn("push: the sink did not take a session's need; trying again later", "run", id, "in", retry, "error", err)
 			}
 			if devicesErr != nil || err != nil {
 				wake = time.After(retry)

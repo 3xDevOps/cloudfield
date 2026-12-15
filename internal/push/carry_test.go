@@ -1,6 +1,8 @@
 package push
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -93,4 +95,38 @@ func TestARunsOwnNeedIsPushedAsBeforeBesideACarryRequest(t *testing.T) {
 		t.Fatalf("pushes = %v, want the run's permission and the carry request", got)
 	}
 	phone.expectNone(t, testQuiet)
+}
+
+// The sink keeps one message per run: a run that needs nothing of its own
+// shows its oldest waiting carry request there, until none waits.
+func TestASinkShowsTheOldestCarryRequestOfARun(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	heard := &sink{heard: make(chan string, 64)}
+	h.sink = heard
+	h.start()
+	run := h.run(h.ada, "Fix the login form", domain.LaunchACP)
+	merge := carryInput("carry-merge", "Merge #7 into main", h.ada.ID)
+	publish := carryInput("carry-publish", "Publish fix-login-form: it was kept here", h.ada.ID)
+	changed := func(inputs ...domain.RunInputRequest) {
+		h.runs.set(run.ID, inputs...)
+		h.publish(run, events.RunInputPayload{PendingInputs: inputs})
+	}
+
+	changed(merge, publish)
+	heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", run.ID, merge.Title, merge.ID))
+	changed(publish)
+	heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", run.ID, publish.Title, publish.ID))
+	changed()
+	select {
+	case got := <-heard.heard:
+		for got != string(run.ID)+" needs nothing" {
+			if !strings.HasPrefix(got, string(run.ID)+" needs \"Publish") {
+				t.Fatalf("sink heard %q, want the request cleared", got)
+			}
+			got = <-heard.heard
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the sink was not cleared when the last carry request closed")
+	}
 }

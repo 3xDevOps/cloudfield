@@ -54,8 +54,8 @@ func (s *Service) watchCarry(ctx context.Context, run domain.RunID, id string, s
 			wake = time.After(retry)
 		case in == nil:
 			if pushed != "" {
-				if results, err := s.Deliver(ctx, pushed, Message{Title: RunTitle(r), Run: run, Topic: id, Clear: true}); failed(results, err) {
-					slog.Warn("push: a device was not told a carry request ended; trying again later", "run", run, "request", id, "in", retry, "error", errors.Join(err, deviceErrors(results)))
+				if results, clearErr := s.Deliver(ctx, pushed, Message{Title: RunTitle(r), Run: run, Topic: id, Clear: true}); failed(results, clearErr) {
+					slog.Warn("push: a device was not told a carry request ended; trying again later", "run", run, "request", id, "in", retry, "error", errors.Join(clearErr, deviceErrors(results)))
 					wake = time.After(retry)
 					break
 				}
@@ -65,13 +65,13 @@ func (s *Service) watchCarry(ctx context.Context, run domain.RunID, id string, s
 				return
 			}
 		case pushed == "":
-			if at, err := s.carryDue(ctx, in.For); err != nil {
-				slog.Warn("push: read notification settings for a carry request; trying again later", "member", in.For, "error", err)
+			if at, dueErr := s.carryDue(ctx, in.For); dueErr != nil {
+				slog.Warn("push: read notification settings for a carry request; trying again later", "member", in.For, "error", dueErr)
 				wake = time.After(retry)
 			} else if wait := at.Sub(s.now()); wait > 0 {
 				wake = time.After(wait)
-			} else if results, err := s.Deliver(ctx, in.For, Message{Title: RunTitle(r), Body: in.Title, Run: run, Topic: id, Urgent: true}); err != nil {
-				slog.Warn("push: list subscriptions for a carry request; trying again later", "member", in.For, "error", err)
+			} else if results, sendErr := s.Deliver(ctx, in.For, Message{Title: RunTitle(r), Body: in.Title, Run: run, Topic: id, Urgent: true}); sendErr != nil {
+				slog.Warn("push: list subscriptions for a carry request; trying again later", "member", in.For, "error", sendErr)
 				wake = time.After(retry)
 			} else {
 				if failed(results, nil) {
@@ -107,9 +107,9 @@ func (s *Service) readCarry(ctx context.Context, run domain.RunID, id string) (*
 		if inputs[i].ID != id || inputs[i].SessionID != domain.CarrySessionID {
 			continue
 		}
-		reaches, err := s.reachesRun(ctx, inputs[i].For, r)
-		if err != nil || !reaches {
-			return r, nil, err
+		reaches, reachErr := s.reachesRun(ctx, inputs[i].For, r)
+		if reachErr != nil || !reaches {
+			return r, nil, reachErr
 		}
 		return r, &inputs[i], nil
 	}
@@ -141,4 +141,22 @@ func (s *Service) unwatchCarry(run domain.RunID, id string, signal chan struct{}
 		delete(s.carryWatched, run)
 	}
 	return true
+}
+
+// sinkCarry is the sink's need for run while it needs nothing of its own:
+// its oldest carry request that waits, nil when none does.
+func (s *Service) sinkCarry(run *domain.Run) *Need {
+	if run == nil {
+		return nil
+	}
+	inputs, held := s.runs.InputState(run.ID)
+	if held || run.Status.Terminal() {
+		return nil
+	}
+	for i := range inputs {
+		if inputs[i].SessionID == domain.CarrySessionID {
+			return &Need{Key: string(inputs[i].For) + "|" + inputKey(&inputs[i]), Body: clip(inputs[i].Title, maxBodyRunes), Answer: inputs[i].ID, Member: inputs[i].For}
+		}
+	}
+	return nil
 }
