@@ -25,6 +25,17 @@ func TestQueueEntryTitlesAreUntrusted(t *testing.T) {
 	}
 }
 
+// TestQueueSummarySaysWhenMergeabilityIsPending: while GitHub computes
+// whether the pull request can merge, the summary says so.
+func TestQueueSummarySaysWhenMergeabilityIsPending(t *testing.T) {
+	f := newFake(t)
+	f.answers[protocol.MethodPRQueue] = returns(protocol.PRQueueResult{Repository: "acme/app", Number: 7, Computing: true, ReadAs: "octocat", Account: "you"})
+	text, _ := run(t, accessSession(t, f.call), "aether_pull_request", map[string]any{"action": "queue", "repository": "acme/app", "number": 7})
+	if summary := strings.SplitN(text, "\n", 2)[0]; !strings.Contains(summary, "can merge not yet known") {
+		t.Fatalf("summary = %q; want can merge not yet known", summary)
+	}
+}
+
 // TestCheckLogPutsOutsideTextUnderUntrusted: the check_log action calls
 // pr.check_log with the check run id and tail, and returns the output,
 // annotations, log tail and the check's name and app under untrusted,
