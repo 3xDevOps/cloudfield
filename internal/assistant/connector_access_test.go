@@ -42,14 +42,26 @@ func (w *queueWorld) call(method string) error {
 }
 
 // running sends a prompt that waits from origin, and waits until its turn
-// runs.
+// runs and has its origin, which the entry's running state can precede.
 func (w *queueWorld) running(key string, origin Origin) Entry {
 	w.t.Helper()
 	e, err := w.svc.Prompt(w.t.Context(), w.member, acpmock.PromptWait, key, nil, origin)
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	return w.until(e.ID, protocol.AssistantQueueRunning)
+	e = w.until(e.ID, protocol.AssistantQueueRunning)
+	m := w.svc.member(w.member)
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		m.mu.Lock()
+		sent := m.running == e.ID && m.origin.Door != ""
+		m.mu.Unlock()
+		if sent {
+			return e
+		}
+		if time.Now().After(deadline) {
+			w.t.Fatalf("entry %s runs without its origin", e.ID)
+		}
+	}
 }
 
 func wantRefused(t *testing.T, err error, want string) {
@@ -197,6 +209,7 @@ func TestConnectorTurnsShellCannotReadAfterTheTurnEnds(t *testing.T) {
 	w := newAccessQueueWorld(t)
 	m := w.svc.member(w.member)
 	turn := w.running("k0", chatGPT())
+	old := m.live()
 	adapter := w.host.started()[w.from]
 	adapter.stopErr = errors.New("stop refused")
 	asMember := func() {
@@ -221,13 +234,12 @@ func TestConnectorTurnsShellCannotReadAfterTheTurnEnds(t *testing.T) {
 		return w.call(testRead)
 	}
 	wantRefused(t, betweenEndEntryAndEndTurn(), testRead+" is not available to connector turns")
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		if m.live() == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the session whose adapter would not stop did not end")
-		}
+	// Its connection closes before its record is cleared: only then does
+	// the refusal rest on the adapter that would not stop.
+	select {
+	case <-old.ended:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the session whose adapter would not stop did not end")
 	}
 	// The old adapter's shell can reach the next socket.
 	sock := filepath.Join(w.dir, "next.sock")
