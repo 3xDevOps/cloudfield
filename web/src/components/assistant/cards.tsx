@@ -226,7 +226,7 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
         </RequestFooter>
       )}
     >
-      {daily ? <DailyCardBody daily={daily} reason={confirmation.reason} /> : launch ? (
+      {daily ? <DailyCardBody daily={daily} reason={confirmation.reason} waiting={pending} /> : launch ? (
         <RequestSection label="What starts">
           <dl className="flex min-w-0 flex-col text-ui-sm">
             {launch.map(([key, value]) => (

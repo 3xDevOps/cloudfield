@@ -245,6 +245,17 @@ func (s *Server) settingsCard(ctx context.Context, a *adminCard, p protocol.Work
 		prefix = &v
 	}
 	field("branch_prefix", "Branch prefix", quoted(ws.BranchPrefix), prefix)
+	if len(card.Lines) == 1 {
+		switch {
+		case p.Questions != nil:
+			card.Confirm = "Turn Questions " + onOff(*p.Questions)
+		case p.Knowledge != nil:
+			card.Confirm = "Turn Knowledge " + onOff(*p.Knowledge)
+		default:
+			card.Confirm = "Change the branch prefix"
+		}
+		card.Title = card.Confirm + " in " + a.name
+	}
 	return card, nil
 }
 

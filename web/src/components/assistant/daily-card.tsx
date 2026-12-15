@@ -118,28 +118,46 @@ function Input({ body }: { body: DailyBody }) {
   )
 }
 
+type Row = { label: string; value: string; fact: boolean }
+
+function Rows({ rows, label }: { rows: Row[]; label?: string }) {
+  if (rows.length === 0) return null
+  return (
+    <RequestSection label={label}>
+      <dl className="flex min-w-0 flex-col gap-1 text-ui-sm">
+        {rows.map((row, index) => (
+          // Below 480 px a label sits over its value, so neither runs under the other.
+          <div key={index} className="flex min-w-0 flex-col @min-[30rem]:flex-row @min-[30rem]:gap-3">
+            <dt className="shrink-0 text-muted [overflow-wrap:anywhere] @min-[30rem]:w-36">{row.label}</dt>
+            <dd className={cn('min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]', row.fact && 'font-code')}>{row.value}</dd>
+          </div>
+        ))}
+      </dl>
+    </RequestSection>
+  )
+}
+
+/** Whether a line shows the fact already: the same label, with the fact's value as the line's value or as the side a change starts from. */
+const shownBy = (fact: { label: string; value: string }, lines: { label: string; value: string }[]) =>
+  lines.some((line) => line.label === fact.label && [fact.value, `${fact.value} (unchanged)`].includes(line.value.split(' → ')[0]!))
+
 /**
  * A daily card's content in its order: the input first, then the lines and facts the server read, then the Assistant's reason.
- * `before` heads the lines of a card that ran, which the server read before it did.
+ * A fact a line already shows is left out. While the card waits, its facts follow its lines under Now; `before` heads the
+ * lines and facts of a card that ran, which the server read before it did.
  */
-export function DailyCardBody({ daily, reason, before }: { daily: DailyCard; reason?: string; before?: boolean }) {
-  const rows = [...daily.lines.map((row) => ({ ...row, fact: false })), ...daily.facts.map((row) => ({ ...row, fact: true }))]
+export function DailyCardBody({ daily, reason, before, waiting }: { daily: DailyCard; reason?: string; before?: boolean; waiting?: boolean }) {
+  const lines = daily.lines.map((row) => ({ ...row, fact: false }))
+  const facts = daily.facts.filter((fact) => !shownBy(fact, daily.lines)).map((row) => ({ ...row, fact: true }))
   return (
     <>
       {daily.body && <Input body={daily.body} />}
-      {rows.length > 0 && (
-        <RequestSection label={before ? 'Before it ran' : undefined}>
-          <dl className="flex min-w-0 flex-col gap-1 text-ui-sm">
-            {rows.map((row, index) => (
-              // Below 480 px a label sits over its value, so neither runs under the other.
-              <div key={index} className="flex min-w-0 flex-col @min-[30rem]:flex-row @min-[30rem]:gap-3">
-                <dt className="shrink-0 text-muted [overflow-wrap:anywhere] @min-[30rem]:w-36">{row.label}</dt>
-                <dd className={cn('min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]', row.fact && 'font-code')}>{row.value}</dd>
-              </div>
-            ))}
-          </dl>
-        </RequestSection>
-      )}
+      {waiting && lines.length > 0 ? (
+        <>
+          <Rows rows={lines} />
+          <Rows rows={facts} label="Now" />
+        </>
+      ) : <Rows rows={[...lines, ...facts]} label={before ? 'Before it ran' : undefined} />}
       {reason && (
         <RequestSection>
           <p className="text-ui-sm break-words text-muted"><b className="font-medium text-text">Assistant's reason:</b> {reason}</p>

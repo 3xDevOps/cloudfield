@@ -75,6 +75,9 @@ func TestAssistantSettingsChangeOnlyTheNamedSwitches(t *testing.T) {
 	if cardLine(card, "Questions") != "on → off" || cardLine(card, "Branch prefix") != `"cloudfield/" → "team/"` || cardLine(card, "Knowledge") != "" {
 		t.Fatalf("card lines = %+v", card.Lines)
 	}
+	if card.Title != "Change "+e.ws.Name+" settings" || card.Confirm != "Save" {
+		t.Fatalf("card of two changes = %q, %q", card.Title, card.Confirm)
+	}
 	if perr := runAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceSettings, params, card); perr != nil {
 		t.Fatal(perr)
 	}
@@ -89,6 +92,9 @@ func TestWorkspaceSettingsCardRefusesChangedValue(t *testing.T) {
 	e := workspaceCardEnv(t)
 	params := protocol.WorkspaceSettingsParams{WorkspaceID: string(e.ws.ID), Knowledge: new(true)}
 	card := mustAdminCard(t, e, e.member.ID, protocol.MethodWorkspaceSettings, params)
+	if card.Title != "Turn Knowledge on in "+e.ws.Name || card.Confirm != "Turn Knowledge on" {
+		t.Fatalf("card of one switch = %q, %q", card.Title, card.Confirm)
+	}
 	if _, perr := e.srv.Local(e.member.ID).Call(t.Context(), protocol.MethodWorkspaceSettings, repoParams(t, protocol.WorkspaceSettingsParams{WorkspaceID: string(e.ws.ID), Questions: new(false)})); perr != nil {
 		t.Fatal(perr)
 	}

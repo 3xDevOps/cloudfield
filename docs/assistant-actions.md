@@ -15,6 +15,10 @@ names objects by SHA-256 shows as its first 40 hex digits, and a
 container id as its first 32. The change still compares the whole commit
 id.
 
+A waiting card shows what the action changes first and, under **Now**, the
+values it was made on; a value a change already shows as where it starts
+is not repeated.
+
 ## Checkouts
 
 With `-assistant-actions` on, the Assistant changes a session's checkout
@@ -122,7 +126,7 @@ action is a card; who may ask is who may make the call by hand.
 | `workspace_add` | `workspace.add` | The name, base branch and every variable | **Add** |
 | `workspace_import` | `workspace.import` with `auth: public` | The name, source, branch, origin and every variable | **Add** |
 | `workspace_delete` | `workspace.delete` | What is deleted, and every session with its unmerged work | **Delete *name*** |
-| `settings` | `workspace.settings` with `questions`, `knowledge` or `branch_prefix` | Each switch it sets, before and after | **Save** |
+| `settings` | `workspace.settings` with `questions`, `knowledge` or `branch_prefix` | Each switch it sets, before and after | **Turn *switch* on** or **off**, or **Change the branch prefix**, for one change; **Save** for more |
 | `origin` | `workspace.origin` | The origin before and after | **Set origin** |
 | `environment` | `workspace.environment.set` without `setup_script` | Each plain variable and egress host it sets or removes, before and after, and the egress switch | **Save** |
 | `mirror_warm`, `mirror_refresh`, `mirror_disable` | `workspace.mirror.warm`, `.refresh`, `.disable` | The mirror as it is | **Warm**, **Refresh**, **Turn off** |

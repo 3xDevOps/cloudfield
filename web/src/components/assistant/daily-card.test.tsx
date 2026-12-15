@@ -110,6 +110,21 @@ describe('daily card', () => {
     expect(follows(reason, fact)).toBe(true)
   })
 
+  it('shows a change first and what it was made on under Now, each setting once', () => {
+    render(<ConfirmationCard confirmation={card({
+      title: 'Turn Knowledge on in atlas',
+      body: undefined,
+      lines: [{ label: 'Knowledge', value: 'off → on' }],
+      facts: [{ name: 'questions', label: 'Questions', value: 'on' }, { name: 'knowledge', label: 'Knowledge', value: 'off' }],
+      confirm: 'Turn Knowledge on',
+    })} />)
+    const now = screen.getByRole('region', { name: 'Now' })
+    expect(follows(now, screen.getByText('off → on'))).toBe(true)
+    expect(within(now).getByText('Questions')).toBeTruthy()
+    expect(screen.getAllByText('Knowledge')).toHaveLength(1)
+    expect(screen.getByRole('button', { name: 'Turn Knowledge on' })).toBeTruthy()
+  })
+
   it('long input is whole and sized', () => {
     const text = diffOf(1000)
     render(<ConfirmationCard confirmation={card({ body: { kind: 'diff', label: 'The whole change', text } })} />)
