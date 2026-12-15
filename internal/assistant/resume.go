@@ -121,12 +121,14 @@ func resumeAutoApprove(_ context.Context, _ *Service, _ *member, h store.Assista
 		Wording: autoApproveWording}}, nil
 }
 
+// resumeRules lists every rule; one whose check fails is listed with the
+// error as why it may pass nothing now, so the list still shows.
 func resumeRules(ctx context.Context, s *Service, m *member, h store.AssistantHold) ([]protocol.AssistantResumeItem, error) {
 	out := make([]protocol.AssistantResumeItem, 0, len(h.Rules))
 	for _, r := range h.Rules {
 		inactive, err := s.inactive(ctx, m, r)
 		if err != nil {
-			return nil, fmt.Errorf("check approval rule %s: %w", r.ID, err)
+			inactive = "could not check whether it applies now: " + err.Error()
 		}
 		out = append(out, protocol.AssistantResumeItem{Kind: protocol.AssistantResumeRule, ID: r.ID, Workspace: r.Key.WorkspaceID,
 			Wording: r.Wording, Inactive: inactive})
@@ -134,16 +136,12 @@ func resumeRules(ctx context.Context, s *Service, m *member, h store.AssistantHo
 	return out, nil
 }
 
-func resumeGrants(ctx context.Context, s *Service, m *member, h store.AssistantHold) ([]protocol.AssistantResumeItem, error) {
+func resumeGrants(_ context.Context, _ *Service, _ *member, h store.AssistantHold) ([]protocol.AssistantResumeItem, error) {
 	out := make([]protocol.AssistantResumeItem, 0, len(h.Grants))
 	for _, hg := range h.Grants {
 		g := hg.Grant
-		ws, err := callAs(ctx, s, m, protocol.MethodWorkspaceGet, protocol.WorkspaceGetParams{WorkspaceID: string(g.Workspace)}, new(protocol.WorkspaceGetResult))
-		if err != nil {
-			return nil, fmt.Errorf("read workspace %s of grant %s: %w", g.Workspace, g.ID, err)
-		}
 		out = append(out, protocol.AssistantResumeItem{Kind: protocol.AssistantResumeGrant, ID: g.ID, Version: g.Version,
-			Workspace: string(g.Workspace), Wording: grantWording(ws.Workspace.Name, g, h.Paused), Paused: h.Paused})
+			Workspace: string(g.Workspace), Wording: grantWording(hg.WorkspaceName, g, h.Paused), Paused: h.Paused})
 	}
 	return out, nil
 }
