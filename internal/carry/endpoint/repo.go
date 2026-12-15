@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -62,6 +63,11 @@ func (h *Handler) Sweep(ctx context.Context) error {
 // server forwarded.
 func (h *Handler) ensureRepo(ctx context.Context, run *domain.Run, ws *domain.Workspace, branch string) (string, error) {
 	path := h.repoPath(run.ID, ws.ID)
+	stripe := fnv.New32a()
+	_, _ = stripe.Write([]byte(path))
+	mu := &h.openMu[stripe.Sum32()%uint32(len(h.openMu))]
+	mu.Lock()
+	defer mu.Unlock()
 	ws0, err := h.cfg.Repos.CarryRepo(ctx, ws.ID)
 	if err != nil {
 		return "", fmt.Errorf("read the workspace repository of %s: %w", ws.ID, err)

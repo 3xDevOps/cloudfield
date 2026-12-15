@@ -3,6 +3,7 @@ package endpoint
 import (
 	"os"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -62,5 +63,44 @@ func TestRebuiltRepositoryWithoutTheForwardStartsTheBranchAgain(t *testing.T) {
 	}
 	if got := e.f.Ref(e.fullName, "refs/heads/"+testBranch); got != head {
 		t.Fatalf("the forge's branch is %q, want %s", got, head)
+	}
+}
+
+// TestConcurrentRequestsOpenOneSessionRepository holds that requests that
+// reach one session repository at once all open it, whether it is there or
+// is rebuilt.
+func TestConcurrentRequestsOpenOneSessionRepository(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, envOptions{})
+	e.commit(t, "a.txt", "a")
+	if out, err := e.push("origin", "HEAD:"+testBranch); err != nil {
+		t.Fatalf("first push: %v\n%s", err, out)
+	}
+	run, err := e.store.GetRun(t.Context(), testRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := e.store.GetWorkspace(t.Context(), testWS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for round := range 10 {
+		if round%2 == 1 {
+			e.sweep(t)
+		}
+		var wg sync.WaitGroup
+		errs := make(chan error, 8)
+		for range 8 {
+			wg.Go(func() {
+				if _, err := e.h.ensureRepo(t.Context(), run, ws, testBranch); err != nil {
+					errs <- err
+				}
+			})
+		}
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			t.Fatalf("round %d: open the session repository: %v", round, err)
+		}
 	}
 }

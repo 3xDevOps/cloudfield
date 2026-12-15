@@ -105,6 +105,10 @@ type Handler struct {
 	base    context.Context
 	socket  string
 
+	// openMu serializes opening a session repository, which may build it
+	// and writes its config, by a stripe of its path.
+	openMu [32]sync.Mutex
+
 	mu     sync.Mutex
 	slots  map[string]chan struct{}
 	pushes map[string]*push
