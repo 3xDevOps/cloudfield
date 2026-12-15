@@ -437,7 +437,10 @@ func (s *Scheduler) sweepCaches(ctx context.Context, pressure bool) {
 		if ctx.Err() != nil {
 			return
 		}
-		used := bytes[cacheKey(member, memberhome.CachePoolRuns)] + bytes[cacheKey(member, memberhome.CachePoolTerminal)]
+		var used uint64
+		for _, pool := range pools {
+			used += bytes[cacheKey(member, pool)]
+		}
 		excess := uint64(math.MaxUint64)
 		if !pressure {
 			if used <= memberCacheCap {
