@@ -107,7 +107,8 @@ export function usePrimaryAction(run: RunRecord, shown: RunView[], agent: AgentT
   switch (condition.target(run)) {
     // Chat and Terminal show the form that answers it.
     case 'chat':
-      return shown.includes('session') || shown.includes('terminal') ? null : { label: action.label, act: () => nav.go('session', { remember: false }) }
+      // Only Chat has Retry Enhanced for a disconnected session.
+      return shown.includes('session') || (condition.id !== 'disconnected' && shown.includes('terminal')) ? null : { label: action.label, act: () => nav.go('session', { remember: false }) }
     case 'changes':
       return shown.includes('changes') ? null : { label: action.label, act: () => nav.go('changes', { remember: false }) }
     case 'notes': {

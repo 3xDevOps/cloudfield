@@ -248,6 +248,22 @@ describe('the header of a Standard session whose agent is not running', () => {
   })
 })
 
+describe('the header of a disconnected Enhanced session', () => {
+  const nav = { go: vi.fn(), reveal: vi.fn(), focusComposer: vi.fn(), focusRequest: vi.fn() }
+  const agent = { hasAgentTerminal: true } as AgentTerminal
+
+  it('offers Open chat, where Retry Enhanced is, from Terminal too, and nothing on Chat', () => {
+    useStore.setState({ info: { member: { id: alice.id, role: 'collaborator' } }, pausedRuns: {} } as never)
+    act(() => useStore.getState().upsertRun(run({ id: 'run_2', mode: 'acp', acp: true, status: 'needs-attention', state: 'disconnected', reason: 'enhanced session ended: the agent exited' })))
+    const primary = (shown: Parameters<typeof usePrimaryAction>[1]) => renderHook(() => usePrimaryAction(useStore((s) => s.runs.run_2)!, shown, agent, nav))
+    const fromTerminal = primary(['terminal'])
+    expect(fromTerminal.result.current?.label).toBe('Open chat')
+    act(() => fromTerminal.result.current!.act())
+    expect(nav.go).toHaveBeenCalledWith('session', { remember: false })
+    expect(primary(['session']).result.current).toBeNull()
+  })
+})
+
 describe('Resume in the header of an ended session or one with no sandbox', () => {
   const nav = { go: vi.fn(), reveal: vi.fn(), focusComposer: vi.fn(), focusRequest: vi.fn() }
   const agent = { hasAgentTerminal: true } as AgentTerminal
