@@ -128,6 +128,9 @@ type Run struct {
 	// from Reason, of a session that has ended or whose sandbox is none or
 	// ending.
 	PublishRefusals []PublishRefusal `json:"publish_refusals,omitempty"`
+	// CheckoutRefused is an open session's diff that a refusal of its
+	// checkout's objects stopped, which its owner's Needs you lists.
+	CheckoutRefused *RunCheckoutRefused `json:"checkout_refused,omitempty"`
 	// ControllerMemberID holds the run's control lease; empty means nobody
 	// does. No omitempty, so absence still means a gateway too old to say.
 	ControllerMemberID string `json:"controller_member_id"`
@@ -344,6 +347,15 @@ type PublishRefusal struct {
 	Retry       bool   `json:"retry"`
 	RetryReason string `json:"retry_reason,omitempty"`
 	Kept        bool   `json:"kept,omitempty"`
+}
+
+// RunCheckoutRefused is when a refusal of a session's checkout began to
+// stop its diff (RFC 3339), the server's error, and what a session VM
+// reported, which is the session's own words.
+type RunCheckoutRefused struct {
+	Since    string `json:"since"`
+	Error    string `json:"error"`
+	Reported string `json:"reported,omitempty"`
 }
 
 // RunRepublishTimeout bounds the try of one run.republish: a failed
