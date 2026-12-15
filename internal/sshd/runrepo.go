@@ -237,6 +237,7 @@ func (s *Server) runGitStatus(ctx context.Context, member domain.MemberID, raw j
 	if err != nil {
 		return nil, rpcError(err)
 	}
+	call.execution.NoOptionalLocks = fromAssistant(ctx)
 	state, err := call.native.Status(ctx, call.execution)
 	result := protocol.RunGitStatusResult{Repo: p.Repo, Branch: state.Branch, Head: state.Head, Detached: state.Detached, Unborn: state.Unborn, Changes: state.Changes, AccountMemberID: string(call.account), AccountName: call.accountName, Remotes: []protocol.RunGitRemote{}}
 	if err == nil && !state.Unborn {

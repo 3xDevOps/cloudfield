@@ -272,6 +272,26 @@ func TestAssistantGitStatusRunsOnlyGit(t *testing.T) {
 	}
 }
 
+// TestAssistantGitStatusTakesNoOptionalLocks: every git command of the
+// assistant's run.git.status runs with GIT_OPTIONAL_LOCKS=0, so reading
+// the status writes nothing in the session's checkout.
+func TestAssistantGitStatusTakesNoOptionalLocks(t *testing.T) {
+	e, commands := statusSession(t, repoLocalExec)
+	sock := assistantSocket(t, e, e.member.ID)
+	if err := coordtransport.Call(t.Context(), sock, protocol.MethodRunGitStatus, protocol.RunGitStatusParams{RunID: string(e.run.ID)}, nil); err != nil {
+		t.Fatal(err)
+	}
+	ran := commands()
+	if len(ran) == 0 {
+		t.Fatal("run.git.status ran no command")
+	}
+	for _, c := range ran {
+		if !strings.Contains(c, " GIT_OPTIONAL_LOCKS=0 ") {
+			t.Errorf("run.git.status ran %q, want GIT_OPTIONAL_LOCKS=0", c)
+		}
+	}
+}
+
 // TestAssistantGitStatusFailureCarriesNoCommandOutput: when a git command
 // of run.git.status fails, the assistant's socket returns which command
 // failed and its exit code, without what it printed.
