@@ -127,12 +127,16 @@ func TestLoginReason(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
 			tc.setup(t, home)
-			if got, err := LoginReason(home, []string{login}); got != tc.want || err != nil {
+			got, detail, err := LoginReason(home, []string{login})
+			if got != tc.want || err != nil {
 				t.Errorf("LoginReason = %q, %v; want %q", got, err, tc.want)
+			}
+			if want := map[bool]string{true: "File: ~/" + login}[tc.want != ""]; detail != want {
+				t.Errorf("detail = %q, want %q", detail, want)
 			}
 		})
 	}
-	if got, err := LoginReason("", []string{login}); got != "" || err != nil {
+	if got, _, err := LoginReason("", []string{login}); got != "" || err != nil {
 		t.Errorf("no home: LoginReason = %q, %v", got, err)
 	}
 }

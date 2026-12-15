@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -78,23 +77,22 @@ func (s *Scheduler) carriedEmptyDir(run domain.RunID) (string, error) {
 // install cannot be linked: the home and the scratch directory are on
 // different filesystems, or a symlink stands at or on the way to an install
 // directory.
-func (s *Scheduler) linkCarriedInstall(run domain.RunID, homePath string, profile harness.Profile) (reason.Reason, error) {
+func (s *Scheduler) linkCarriedInstall(run domain.RunID, homePath string, profile harness.Profile) (reason.Reason, string, error) {
 	dir := filepath.Join(s.scratchRoot(), string(run), carriedInstallPrefix+strconv.FormatInt(time.Now().UnixNano(), 10))
 	err := linkTree(homePath, dir, carriedInstall(profile), s.link())
 	if err == nil {
 		_, err = installMountRels(dir, profile)
 	}
 	if err == nil {
-		return "", nil
+		return "", "", nil
 	}
 	if removeErr := os.RemoveAll(dir); removeErr != nil {
-		return "", errors.Join(err, removeErr)
+		return "", "", errors.Join(err, removeErr)
 	}
 	if errors.Is(err, errInstallUnlinkable) {
-		slog.Warn("scheduler: link the agent's install into the carried session's home", "run", run, "error", err)
-		return reason.InstallLink, nil
+		return reason.InstallLink, "Detail: " + err.Error(), nil
 	}
-	return "", fmt.Errorf("scheduler: link the agent's install into the carried session's home: %w", err)
+	return "", "", fmt.Errorf("scheduler: link the agent's install into the carried session's home: %w", err)
 }
 
 // installMountRels are the home-relative paths of the install linked at dir

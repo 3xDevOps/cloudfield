@@ -194,6 +194,16 @@ func TestConfinementGateWalk(t *testing.T) {
 		})
 	}
 
+	t.Run("home reason with its detail", func(t *testing.T) {
+		f, run := confineFixture(t)
+		c, err := f.conf.Confine(ctx, run, f.ws, carry.Facts{HasProxy: true, Home: func(context.Context) (reason.Reason, string, error) {
+			return reason.InstallLink, "Detail: made-up link error", nil
+		}})
+		if err != nil || c.Confined || c.Reason != reason.InstallLink || c.Detail != "Detail: made-up link error" {
+			t.Fatalf("got %+v, %v; want install_link with its detail", c, err)
+		}
+	})
+
 	t.Run("no mark", func(t *testing.T) {
 		f, run := confineFixture(t)
 		f.marks.Mark(run.ID, false)
@@ -490,5 +500,18 @@ func TestDefaultBranchReadWithTreeOwnersLogin(t *testing.T) {
 	c, err := f.conf.Confine(ctx, child, f.ws, carry.Facts{HasProxy: true})
 	if err != nil || c.Confined || c.Reason != reason.DefaultBranch {
 		t.Fatalf("child start on the forge's default branch: %+v %v, want fallback for %s", c, err, reason.DefaultBranch)
+	}
+}
+
+func TestHeldErrorPutsTheDetailOnItsOwnLine(t *testing.T) {
+	for _, parent := range []bool{false, true} {
+		err := &carry.HeldError{Reason: reason.HomeLinks, Detail: "File: ~/.claude/.credentials.json", Parent: parent}
+		sentence, detail, ok := strings.Cut(err.Error(), "\n")
+		if !ok || detail != "File: ~/.claude/.credentials.json" || !strings.Contains(sentence, reason.HomeLinks.Words()) {
+			t.Errorf("parent %v: %q", parent, err.Error())
+		}
+		if got := (&carry.HeldError{Reason: reason.HomeLinks, Parent: parent}).Error(); strings.Contains(got, "\n") {
+			t.Errorf("parent %v, no detail: %q", parent, got)
+		}
 	}
 }

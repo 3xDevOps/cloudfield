@@ -791,20 +791,20 @@ func (s *Scheduler) confine(ctx context.Context, run *domain.Run, ws *domain.Wor
 			}
 			return s.sharedDirLogin(ctx, run, member, p)
 		},
-		Home: func(context.Context) (reason.Reason, error) {
+		Home: func(context.Context) (reason.Reason, string, error) {
 			p, err := profile()
 			if err != nil {
-				return "", err
+				return "", "", err
 			}
 			if why, err := s.agentReason(run, member, p); why != "" || err != nil {
-				return why, err
+				return why, "", err
 			}
 			if s.cfg.Homes == nil {
 				return s.viewReason(run, "", p)
 			}
 			home, err := s.cfg.Homes.Path(run.HomeMember())
 			if err != nil {
-				return "", err
+				return "", "", err
 			}
 			return s.viewReason(run, home, p)
 		},

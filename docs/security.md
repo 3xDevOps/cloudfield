@@ -1083,12 +1083,13 @@ session, with your GitHub login, and gives the reason:
 | `ci_unknown` | GitHub did not say whether Actions can write. |
 
 It gives `home_links` when one of its agent's login files in your home is
-a symlink, lies under a symlink, or is not a regular file.
+a symlink, lies under a symlink, or is not a regular file. A refusal names
+that file on a line of its own, `File: ~/<path>`.
 
 It gives `install_link` when your home and the server's `scratch`
 directory are on different filesystems, or a symlink stands at or on the
-way to one of its agent's install directories. The server log has the
-error.
+way to one of its agent's install directories. A refusal shows the error
+on a line of its own, `Detail: <error>`.
 
 It gives `checkout_credential` when a checkout it keeps holds a
 credential in its own `.git/config`, sets a push URL or a URL rewrite

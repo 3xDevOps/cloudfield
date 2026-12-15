@@ -827,20 +827,21 @@ func (s *Scheduler) checkoutOrigins(ctx context.Context, run *domain.Run, ws *do
 // login of profile in the member home at home that is not a plain file
 // (carry.LoginReason), an install that cannot be linked
 // (linkCarriedInstall), or a checkout it keeps (checkoutReason).
-func (s *Scheduler) viewReason(run *domain.Run, home string, profile harness.Profile) (reason.Reason, error) {
+func (s *Scheduler) viewReason(run *domain.Run, home string, profile harness.Profile) (reason.Reason, string, error) {
 	if home != "" {
 		logins, err := profile.LoginPaths()
 		if err != nil {
-			return "", fmt.Errorf("scheduler: %w", err)
+			return "", "", fmt.Errorf("scheduler: %w", err)
 		}
-		if why, err := carry.LoginReason(home, logins); why != "" || err != nil {
-			return why, err
+		if why, detail, err := carry.LoginReason(home, logins); why != "" || err != nil {
+			return why, detail, err
 		}
-		if why, err := s.linkCarriedInstall(run.ID, home, profile); why != "" || err != nil {
-			return why, err
+		if why, detail, err := s.linkCarriedInstall(run.ID, home, profile); why != "" || err != nil {
+			return why, detail, err
 		}
 	}
-	return s.checkoutReason(run)
+	why, err := s.checkoutReason(run)
+	return why, "", err
 }
 
 // checkoutReason is reason.CheckoutCredential when a checkout of run that

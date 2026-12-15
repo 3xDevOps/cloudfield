@@ -383,8 +383,12 @@ func TestCarriedInstallAcrossFilesystems(t *testing.T) {
 	writeCarryHome(t, h)
 	claude, _ := harness.Lookup("claude")
 	run := &domain.Run{ID: "run-carried", Harness: "claude"}
-	if why, err := e.sched.viewReason(run, h, claude); why != reason.InstallLink || err != nil {
+	why, detail, err := e.sched.viewReason(run, h, claude)
+	if why != reason.InstallLink || err != nil {
 		t.Errorf("reason = %q, %v; want %q", why, err, reason.InstallLink)
+	}
+	if !strings.HasPrefix(detail, "Detail: ") || !strings.Contains(detail, unix.EXDEV.Error()) {
+		t.Errorf("detail = %q, want the link error", detail)
 	}
 	entries, err := os.ReadDir(filepath.Join(e.sched.scratchRoot(), string(run.ID)))
 	if err != nil {

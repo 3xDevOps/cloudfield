@@ -47,26 +47,26 @@ func HomeView(env map[string]string, confined bool) (View, error) {
 // LoginReason is reason.HomeLinks when one of logins, relative to the home
 // at homePath, is a symlink, lies under one, or is not a regular file: a
 // confined start writes each through by its path. It is "" for no home and
-// for logins the home does not hold.
-func LoginReason(homePath string, logins []string) (reason.Reason, error) {
+// for logins the home does not hold. The line it returns names the login.
+func LoginReason(homePath string, logins []string) (reason.Reason, string, error) {
 	if homePath == "" {
-		return "", nil
+		return "", "", nil
 	}
 	root, err := os.OpenRoot(homePath)
 	if err != nil {
-		return "", fmt.Errorf("open the home: %w", err)
+		return "", "", fmt.Errorf("open the home: %w", err)
 	}
 	defer func() { _ = root.Close() }()
 	for _, rel := range logins {
 		plain, err := plainFile(root, rel)
 		if err != nil {
-			return "", fmt.Errorf("read ~/%s: %w", rel, err)
+			return "", "", fmt.Errorf("read ~/%s: %w", rel, err)
 		}
 		if !plain {
-			return reason.HomeLinks, nil
+			return reason.HomeLinks, "File: ~/" + rel, nil
 		}
 	}
-	return "", nil
+	return "", "", nil
 }
 
 // plainFile reports whether rel in root is absent or a regular file reached

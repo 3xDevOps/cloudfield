@@ -487,7 +487,7 @@ func TestCarryReopenWithLocalGitAuthorization(t *testing.T) {
 			}
 			e.git.keptCheckouts[run.ID] = tc.kept
 			e.git.mu.Unlock()
-			got, err := e.sched.viewReason(run, "", harness.Profile{})
+			got, _, err := e.sched.viewReason(run, "", harness.Profile{})
 			if err != nil || got != tc.want {
 				t.Errorf("reason = %q, %v; want %q", got, err, tc.want)
 			}
