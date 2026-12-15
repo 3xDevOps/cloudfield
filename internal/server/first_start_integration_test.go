@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
@@ -100,38 +102,32 @@ func TestIntegrationAFirstStartDrainsOldKeptSandboxes(t *testing.T) {
 	if err = db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := sql.Open("sqlite", filepath.Join(env.dataDir, "aether.db"))
+	// Project the fixture into the old schema. Rewinding the migration
+	// number on today's tables would replay every later ADD COLUMN.
+	path := filepath.Join(env.dataDir, "aether.db")
+	if err = os.Rename(path, path+".current"); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Migrations run from the highest version applied, so v163 runs again
-	// only with every later one undone.
-	// A column another column's CHECK names is dropped after that column.
-	if _, err = raw.Exec(`
-ALTER TABLE questions DROP COLUMN answer_checkout_observed_at;
-ALTER TABLE questions DROP COLUMN answer_out_of_date;
-ALTER TABLE questions DROP COLUMN answer_checkout_dirty;
-ALTER TABLE questions DROP COLUMN answer_checkout;
-ALTER TABLE questions DROP COLUMN pictures_requested_at;
-ALTER TABLE questions DROP COLUMN pictures_requested_by;
-ALTER TABLE questions DROP COLUMN pictures_requested_by_name;
-ALTER TABLE questions DROP COLUMN pictures_requested_key;
-ALTER TABLE questions DROP COLUMN pictures_requested_version;
-DROP TABLE question_keys;
-DROP TABLE question_versions;
-ALTER TABLE questions DROP COLUMN deadline_minutes;
-ALTER TABLE questions DROP COLUMN answer_key;
-ALTER TABLE questions DROP COLUMN answer_version;
-ALTER TABLE questions DROP COLUMN answer_words;
-ALTER TABLE questions DROP COLUMN answer_option;
-ALTER TABLE questions DROP COLUMN answer_kind;
-ALTER TABLE questions DROP COLUMN group_name;
-ALTER TABLE questions DROP COLUMN group_id;
-ALTER TABLE questions DROP COLUMN version;
-ALTER TABLE runs DROP COLUMN last_used_at;
-ALTER TABLE workspaces DROP COLUMN branch_prefix;
-DELETE FROM schema_migrations WHERE version >= 163`); err != nil {
+	defer func() { _ = raw.Close() }()
+	raw.SetMaxOpenConns(1)
+	if err = store.MigrateForIntegration(raw, 162); err != nil {
 		t.Fatal(err)
+	}
+	if _, err = raw.Exec(`ATTACH DATABASE ? AS fixture`, path+".current"); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"members", "member_identities", "member_devices", "workspaces", "runs"} {
+		var columns string
+		if err = raw.QueryRow(`SELECT group_concat(printf('"%w"', name)) FROM pragma_table_info(?)`, table).Scan(&columns); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = raw.Exec(fmt.Sprintf("INSERT INTO main.%[1]s (%[2]s) SELECT %[2]s FROM fixture.%[1]s", table, columns)); err != nil {
+			t.Fatalf("copy %s into v162: %v", table, err)
+		}
 	}
 	if err = raw.Close(); err != nil {
 		t.Fatal(err)

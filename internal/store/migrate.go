@@ -3790,6 +3790,10 @@ func (e *newerSchemaError) Error() string {
 }
 
 func migrateOnce(db *sql.DB) error {
+	return migrateTo(db, len(migrations))
+}
+
+func migrateTo(db *sql.DB, target int) error {
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
 		version    INTEGER PRIMARY KEY,
 		applied_at INTEGER NOT NULL
@@ -3808,7 +3812,7 @@ func migrateOnce(db *sql.DB) error {
 		return fmt.Errorf("store: read database birth marker: %w", err)
 	}
 	existing := current > 0 && born == 0
-	for current < len(migrations) {
+	for current < target {
 		var err error
 		current, err = applyMigration(db, current+1, existing)
 		if err != nil {

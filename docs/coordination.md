@@ -251,7 +251,9 @@ last start failed or its terminal's agent would not come back, the status
 goes on: ``needs-attention, with no sandbox, and this message starts none: it
 is read once its owner <id>, or another member who may steer it, resumes the
 session with Resume or `cloudfield resume <to>` ``, with `whose sandbox did
-not start` in place of `with no sandbox` after a failed start. An idempotent retry reports the current status, which is a
+not start` in place of `with no sandbox` after a failed start. If the message
+has already started the sandbox, the receipt gives the plain lifecycle status.
+An idempotent retry reports the current status, which is a
 terminal status if the recipient has since finished. The message waits in the
 inbox whatever the status. A refused send names its reason:
 
