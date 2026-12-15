@@ -301,6 +301,37 @@ func claudeMeta(meta map[string]any) (parent, toolName string) {
 	return parent, toolName
 }
 
+// presentCall reports whether c calls the Assistant's aether_present, which
+// Claude Code names mcp__<server>__aether_present and other adapters title
+// <server>.aether_present or <server>_aether_present.
+func presentCall(c *ToolCall) bool {
+	return strings.HasSuffix(c.ToolName, "aether_present") || strings.HasSuffix(c.Title, "aether_present")
+}
+
+// presentInput is what a screen request's item keeps of its input: its
+// version and kind, no text the agent wrote. Codex wraps the input as
+// {server, tool, arguments}.
+func presentInput(raw json.RawMessage) json.RawMessage {
+	var in map[string]json.RawMessage
+	if json.Unmarshal(raw, &in) != nil {
+		return nil
+	}
+	if args, ok := in["arguments"]; ok {
+		in = nil
+		if json.Unmarshal(args, &in) != nil {
+			return nil
+		}
+	}
+	kept := map[string]json.RawMessage{}
+	for _, key := range []string{"v", "kind"} {
+		if v, ok := in[key]; ok {
+			kept[key] = v
+		}
+	}
+	b, _ := json.Marshal(kept)
+	return b
+}
+
 // launchedTask is the id of the background task a Claude Code tool result
 // reports starting: a backgrounded command's backgroundTaskId, or the taskId
 // or agentId of a workflow or subagent launched in the background.
@@ -530,6 +561,9 @@ func (p *projector) tool(id string, patch toolPatch) {
 		var cut bool
 		c.RawOutput, cut = capRaw(withoutPictures(patch.rawOutput, false), maxRawBytes)
 		st.truncated = st.truncated || cut
+	}
+	if presentCall(c) {
+		c.RawInput, c.RawOutput, c.Content = presentInput(c.RawInput), nil, nil
 	}
 	for _, key := range []string{"terminal_output", "terminal_output_delta"} {
 		if out, ok := patch.meta[key].(map[string]any); ok {

@@ -6,15 +6,24 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	acp "github.com/coder/acp-go-sdk"
+
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/assistant"
+	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/mcpbridge"
 	"github.com/3xDevOps/cloudfield/internal/preference"
 	"github.com/3xDevOps/cloudfield/internal/present"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -78,26 +87,125 @@ func requireNoWords(t *testing.T, db *store.DB, member domain.MemberID, id, stat
 	}
 }
 
+// bridgeEnv makes the test binary serve the real assistant bridge, as
+// cloudfield-server mcp --assistant --memory does, on the socket after --socket.
+const bridgeEnv = "SSHD_TEST_BRIDGE"
+
+func TestMain(m *testing.M) {
+	if os.Getenv(bridgeEnv) == "1" {
+		i := slices.Index(os.Args, "--socket")
+		if err := mcpbridge.Run(context.Background(), mcpbridge.Config{Assistant: true, Memory: true, Socket: os.Args[i+1]}); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+// presentCaller serves assistant.present on the member's tool socket as
+// the Assistant does, recording the chip in the live conversation, and
+// passes every other call to the server.
+type presentCaller struct {
+	ps     *present.Service
+	next   *Local
+	member domain.MemberID
+	prompt string
+	got    chan protocol.PresentResult
+}
+
+func (c presentCaller) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+	if method != protocol.MethodAssistantPresent {
+		return c.next.Call(ctx, method, params)
+	}
+	res, perr := c.ps.Present(ctx, present.Call{Member: c.member, Caller: c.next, Origin: protocol.AssistantOrigin{Door: protocol.AssistantDoorDashboard},
+		Prompt: acphost.UserMessage{Turn: 1, MessageID: "msg-1", Text: c.prompt}, HavePrompt: true}, params)
+	if perr != nil {
+		return nil, perr
+	}
+	c.got <- res
+	raw, _ := json.Marshal(res)
+	return raw, nil
+}
+
 // presentWaitingRule has the member's Assistant raise a rule request that
-// waits for Save rule, through the present service, the Assistant's rule
-// check and its conversation log.
-func presentWaitingRule(t *testing.T, e *testEnv, db *store.DB, member domain.MemberID) store.PresentRequest {
+// waits for Save rule: the scripted agent calls aether_present through the
+// real assistant bridge and tool socket, and the conversation log records
+// the member's prompt, the tool call and the chip.
+func presentWaitingRule(t *testing.T, e *testEnv, db *store.DB, dir string, member domain.MemberID) store.PresentRequest {
 	t.Helper()
-	svc := e.srv.cfg.Services.Assistant.(*assistant.Service)
-	ps := present.Service{Store: db, Rules: svc, Memory: true,
-		Record: func(ctx context.Context, m domain.MemberID, sc protocol.Screen) (int64, error) {
-			return 0, svc.RecordScreens(ctx, m, []protocol.Screen{sc})
-		}}
-	params, err := json.Marshal(map[string]any{"v": 1, "kind": "rule", "key": waitingWords, "subject": map[string]string{"workspace": string(e.ws.ID)},
+	input, err := json.Marshal(map[string]any{"v": 1, "kind": "rule", "key": waitingWords, "subject": map[string]string{"workspace": string(e.ws.ID)},
 		"reason": waitingReason, "body": map[string]any{"words": waitingWords, "scope": map[string]string{}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, perr := ps.Present(t.Context(), present.Call{Member: member, Caller: e.srv.AssistantLocal(member),
-		Origin: protocol.AssistantOrigin{Door: protocol.AssistantDoorDashboard},
-		Prompt: acphost.UserMessage{Turn: 1, MessageID: "msg-1", Text: "please " + waitingWords}, HavePrompt: true}, params)
-	if perr != nil || res.State != protocol.PresentParked {
-		t.Fatalf("present = %+v, %v; want it waiting", res, perr)
+	prompt := "call aether_present " + string(input)
+	var sess *acphost.Session
+	svc := e.srv.cfg.Services.Assistant.(*assistant.Service)
+	caller := presentCaller{next: e.srv.AssistantLocal(member), member: member, prompt: prompt, got: make(chan protocol.PresentResult, 1),
+		ps: &present.Service{Store: db, Rules: svc, Memory: true,
+			Record: func(_ context.Context, _ domain.MemberID, sc protocol.Screen) (int64, error) {
+				return sess.RecordScreen(sc)
+			}}}
+	sockDir, err := os.MkdirTemp("", "sshd-tools")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.RemoveAll(sockDir) }()
+	socket := filepath.Join(sockDir, "assistant.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		_ = (&tools.Server{Caller: caller, Member: string(member)}).Serve(ctx, ln)
+	}()
+	defer func() { cancel(); <-served }()
+
+	fix, err := acpmock.Load("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fix.Assistant = true
+	agentIn, hostOut := io.Pipe()
+	hostIn, agentOut := io.Pipe()
+	go acpmock.New(fix).Serve(agentIn, agentOut)
+	if err = os.MkdirAll(filepath.Join(dir, string(member)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sess, err = acphost.Start(t.Context(), hostIn, hostOut, acphost.Config{LogPath: filepath.Join(dir, string(member), "items.jsonl"), Cwd: "/", Logger: slog.Default(),
+		MCPServers: []acp.McpServer{{Stdio: &acp.McpServerStdio{Name: "aether", Command: os.Args[0], Args: []string{"mcp", "--assistant", "--memory", "--socket", socket},
+			Env: []acp.EnvVariable{{Name: bridgeEnv, Value: "1"}}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = sess.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock(prompt)}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	var res protocol.PresentResult
+	select {
+	case res = <-caller.got:
+	case <-time.After(30 * time.Second):
+		b, _ := os.ReadFile(filepath.Join(dir, string(member), "items.jsonl"))
+		t.Fatalf("the agent's aether_present call never reached the tool socket: %s", b)
+	}
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, ended := sess.TurnStop(sess.Turn()); ended {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the agent's turn never ended")
+		}
+	}
+	_ = sess.Close()
+	_ = agentOut.Close()
+	_ = agentIn.Close()
+	<-sess.Done()
+	if res.State != protocol.PresentParked {
+		t.Fatalf("present = %+v; want it waiting", res)
 	}
 	req, err := db.PresentRequest(t.Context(), member, res.RequestID)
 	if err != nil || req.Reason != waitingReason {
@@ -107,14 +215,16 @@ func presentWaitingRule(t *testing.T, e *testEnv, db *store.DB, member domain.Me
 }
 
 // requireChipsWithoutWords fails unless the member's conversation holds
-// the request's chips in states and none holds the words or the reason,
-// as history, item and the log's replay read it and as its file stores it.
+// the request's chips in states and the agent's aether_present call, and
+// no item but the member's own message holds the words or the reason, as
+// history, item and the log's replay read it and as its file stores it.
 func requireChipsWithoutWords(t *testing.T, e *testEnv, dir string, member domain.MemberID, id string, states ...string) {
 	t.Helper()
 	svc := e.srv.cfg.Services.Assistant.(*assistant.Service)
-	clean := func(where string, b []byte) {
+	clean := func(where string, it acphost.Item, b []byte) {
 		t.Helper()
-		if bytes.Contains(b, []byte(waitingWords)) || bytes.Contains(b, []byte(waitingReason)) {
+		own := it.Message != nil && it.Message.Role == "user"
+		if !own && (bytes.Contains(b, []byte(waitingWords)) || bytes.Contains(b, []byte(waitingReason))) {
 			t.Fatalf("%s holds the words or the reason: %s", where, b)
 		}
 	}
@@ -123,22 +233,28 @@ func requireChipsWithoutWords(t *testing.T, e *testEnv, dir string, member domai
 		t.Fatal(err)
 	}
 	var got []string
+	calls := 0
 	for _, it := range page.Items {
-		if it.Screen == nil || it.Screen.RequestID != id {
-			continue
+		if it.Screen != nil && it.Screen.RequestID == id {
+			got = append(got, it.Screen.State)
 		}
-		got = append(got, it.Screen.State)
+		if tc := it.ToolCall; tc != nil && strings.HasSuffix(tc.ToolName, "aether_present") {
+			calls++
+			if string(tc.RawInput) != `{"kind":"rule","v":1}` {
+				t.Fatalf("aether_present input = %s; want only its kind and version", tc.RawInput)
+			}
+		}
 		raw, _ := json.Marshal(it)
-		clean("assistant.history", raw)
+		clean("assistant.history", it, raw)
 		one, ierr := svc.Item(member, it.Seq)
 		if ierr != nil {
 			t.Fatal(ierr)
 		}
 		raw, _ = json.Marshal(one)
-		clean("assistant.item", raw)
+		clean("assistant.item", it, raw)
 	}
-	if strings.Join(got, ",") != strings.Join(states, ",") {
-		t.Fatalf("chips = %v; want %v", got, states)
+	if strings.Join(got, ",") != strings.Join(states, ",") || calls == 0 {
+		t.Fatalf("chips = %v and %d aether_present items; want %v and the call", got, calls, states)
 	}
 	log, err := acphost.OpenLogReadOnly(filepath.Join(dir, string(member), "items.jsonl"))
 	if err != nil {
@@ -150,19 +266,19 @@ func requireChipsWithoutWords(t *testing.T, e *testEnv, dir string, member domai
 		t.Fatal(err)
 	}
 	for _, it := range replay.Items {
-		if it.Screen != nil && it.Screen.RequestID == id {
-			raw, _ := json.Marshal(it)
-			clean("replay", raw)
-		}
+		raw, _ := json.Marshal(it)
+		clean("replay", it, raw)
 	}
 	file, err := os.ReadFile(filepath.Join(dir, string(member), "items.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, line := range bytes.Split(file, []byte("\n")) {
-		if bytes.Contains(line, []byte(`"request_id":"`+id+`"`)) {
-			clean("items.jsonl", line)
+	for line := range bytes.SplitSeq(bytes.TrimSpace(file), []byte("\n")) {
+		var it acphost.Item
+		if err := json.Unmarshal(line, &it); err != nil {
+			t.Fatalf("items.jsonl line %s: %v", line, err)
 		}
+		clean("items.jsonl", it, line)
 	}
 }
 
@@ -204,7 +320,7 @@ func TestDismissedRuleRequestKeepsNoWords(t *testing.T) {
 	e, db, dir := ruleRequestEnv(t)
 	_, a := addMember(t, e, "member-a", domain.RoleCollaborator, false)
 	_, b := addMember(t, e, "member-b", domain.RoleCollaborator, false)
-	req := presentWaitingRule(t, e, db, a.ID)
+	req := presentWaitingRule(t, e, db, dir, a.ID)
 	params := protocol.RulesDismissParams{RequestID: req.ID}
 	notFound := protocol.MethodMemberRulesDismiss + ": request " + req.ID + " not found"
 
@@ -329,7 +445,7 @@ func TestForgetClearsUnsavedRuleRequests(t *testing.T) {
 	e, db, dir := ruleRequestEnv(t)
 	_, a := addMember(t, e, "member-a", domain.RoleCollaborator, false)
 	_, b := addMember(t, e, "member-b", domain.RoleCollaborator, false)
-	req := presentWaitingRule(t, e, db, a.ID)
+	req := presentWaitingRule(t, e, db, dir, a.ID)
 	other := addWaitingRuleRequest(t, e, db, b.ID, "k1")
 	saved := addWaitingRuleRequest(t, e, db, a.ID, "k2")
 	rule, _, err := db.AddMemberRuleFromRequest(t.Context(), store.RuleWrite{Member: a.ID, Words: waitingWords, Source: "message", SourceRef: saved.ID,
