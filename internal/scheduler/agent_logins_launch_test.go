@@ -499,6 +499,8 @@ func TestALoginTurnedOffAfterAdmissionDoesNotStart(t *testing.T) {
 // Code in empty, so an image's ENV cannot fill them, and its plan refuses
 // the login when a workspace variable added after admission would pay.
 func TestAnAddedLoginSessionLeavesNoVariableToPay(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	t.Setenv("ANTHROPIC_BASE_URL", "")
 	e := newLoginShareEnv(t)
 	e.sched.cfg.Secrets = secretstore.New(t.TempDir())
 	ctx := t.Context()

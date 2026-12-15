@@ -67,6 +67,7 @@ import {
   FoldVertical as LucideFoldVertical,
   ListFilter as LucideListFilter,
   CircleHelp as LucideCircleHelp,
+  Info as LucideInfo,
   Reply as LucideReply,
   ArrowRight as LucideArrowRight,
   WrapText as LucideWrapText,
@@ -101,6 +102,7 @@ import {
   MonitorCog as LucideMonitorCog,
   Moon as LucideMoon,
   ZoomIn as LucideZoomIn,
+  ZoomOut as LucideZoomOut,
   PackageX as LucidePackageX,
   Rocket as LucideRocket,
   Server as LucideServer,
@@ -286,6 +288,7 @@ export const Folder = icon(LucideFolder)
 export const FoldVertical = icon(LucideFoldVertical)
 export const ListFilter = icon(LucideListFilter)
 export const CircleHelp = icon(LucideCircleHelp)
+export const Info = icon(LucideInfo)
 export const Reply = icon(LucideReply)
 export const ArrowRight = icon(LucideArrowRight)
 export const Pencil = icon(LucidePencil)
@@ -320,6 +323,7 @@ export const Monitor = icon(LucideMonitor)
 export const MonitorCog = icon(LucideMonitorCog)
 export const Moon = icon(LucideMoon)
 export const ZoomIn = icon(LucideZoomIn)
+export const ZoomOut = icon(LucideZoomOut)
 export const PackageX = icon(LucidePackageX)
 export const Rocket = icon(LucideRocket)
 export const Server = icon(LucideServer)

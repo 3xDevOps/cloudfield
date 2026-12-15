@@ -17,6 +17,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/evidence"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -194,10 +195,46 @@ type retainedArtifactTestService struct {
 	handlerEvidenceService
 	artifact protocol.DevArtifact
 	source   io.ReadCloser
+	err      error
 }
 
 func (s *retainedArtifactTestService) OpenArtifact(context.Context, domain.WorkspaceID, string, string) (protocol.DevArtifact, io.ReadCloser, error) {
-	return s.artifact, s.source, nil
+	return s.artifact, s.source, s.err
+}
+
+// The member a question goes to loads its pictures, the retained captures
+// of the asking run; bytes that differ from their digest are an error
+// that says so, never a picture.
+func TestQuestionPictureLoadsForItsRecipientUnlessItsBytesChanged(t *testing.T) {
+	e := newTestEnv(t, nil)
+	packet := handlerPacket("question-pictures", e.ws.ID, e.run.ID, e.member.ID)
+	packet.Captures = []protocol.DevArtifact{{ID: "capture", RunID: string(e.run.ID), ContentType: "image/png", Bytes: 3, Digest: "sha256:00"}}
+	if err := e.store.CreateEvidencePacket(t.Context(), packet); err != nil {
+		t.Fatal(err)
+	}
+	service := &retainedArtifactTestService{artifact: packet.Captures[0], source: io.NopCloser(strings.NewReader("png"))}
+	e.srv.cfg.Services.Evidence = service
+	req := protocol.DevArtifactDownloadRequest{
+		DevArtifactGetParams: protocol.DevArtifactGetParams{DevRunParams: protocol.DevRunParams{RunID: string(e.run.ID)}, ArtifactID: "capture"},
+		EvidencePacketID:     packet.ID,
+	}
+	if e.run.MemberID != e.member.ID {
+		t.Fatalf("run owner = %s, want the recipient %s", e.run.MemberID, e.member.ID)
+	}
+	stream, _, err := e.srv.Local(e.member.ID).Artifact(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(stream)
+	_ = stream.Close()
+	if err != nil || string(data) != "png" {
+		t.Fatalf("picture = %q, %v", data, err)
+	}
+	service.artifact, service.source, service.err = protocol.DevArtifact{}, nil, evidence.ErrCaptureChanged
+	_, _, _, err = e.srv.openDevelopmentArtifact(t.Context(), e.member.ID, req)
+	if perr := rpcError(err); perr == nil || perr.Code != protocol.CodeInternal || perr.Message != evidence.ErrCaptureChanged.Error() {
+		t.Fatalf("changed bytes = %v, want the digest error", err)
+	}
 }
 
 func TestRetainedArtifactUsesEvidenceViewAfterRunShutdown(t *testing.T) {

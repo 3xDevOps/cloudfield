@@ -334,6 +334,9 @@ func (s *collabStore) CreateEvidencePacket(context.Context, *store.EvidencePacke
 func (s *collabStore) GetEvidencePacket(context.Context, string) (*store.EvidencePacket, error) {
 	return nil, store.ErrNotFound
 }
+func (s *collabStore) GetRunEvidencePacket(context.Context, domain.WorkspaceID, domain.RunID, string) (*store.EvidencePacket, error) {
+	return nil, store.ErrNotFound
+}
 func (s *collabStore) ListEvidencePackets(context.Context, domain.WorkspaceID, domain.RunID, string, int) (*store.EvidencePacketPage, error) {
 	return &store.EvidencePacketPage{}, nil
 }

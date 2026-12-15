@@ -683,6 +683,7 @@ type fakeHelper struct {
 	pingErr error
 	// pingHold, when set, holds Ping until it is closed.
 	pingHold chan struct{}
+	pingHeld bool
 	redials  atomic.Int32
 	output   map[string]string
 	ignoreTE bool
@@ -735,6 +736,9 @@ type fakeHelper struct {
 func (g *fakeHelper) Ping(ctx context.Context) (guest.Info, error) {
 	g.mu.Lock()
 	pingErr, hold := g.pingErr, g.pingHold
+	if hold != nil && pingErr == nil && ctx.Err() == nil {
+		g.pingHeld = true
+	}
 	g.mu.Unlock()
 	if pingErr != nil {
 		<-ctx.Done()

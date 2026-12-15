@@ -394,7 +394,7 @@ func TestVMCountAcrossVersions(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(p.checkout, "notes.txt"), []byte("a change\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		p.nextDiff(t, hasFile("notes.txt"))
+		p.waitDiff(t, ctx, hasFile("notes.txt"))
 		if _, err := p.host.CaptureEvidence(ctx, testRun, "packet-old"); err != nil {
 			t.Fatalf("evidence from an old guest = %v", err)
 		}
@@ -488,7 +488,7 @@ func TestVMCountAcrossVersions(t *testing.T) {
 	t.Run("a new guest with an old server refuses only what needs an answer", func(t *testing.T) {
 		liar := &lyingGit{oldServer: true}
 		p := newGitPair(t, func(real *gitService) guestpb.GitServer { liar.gitService = real; return liar })
-		ctx := testContext(t)
+		ctx := heavyContext(t)
 		if err := p.host.StartDiffWatch(ctx, testWorkspace, testRun); err != nil {
 			t.Fatal(err)
 		}
@@ -522,9 +522,9 @@ func TestVMCountAcrossVersions(t *testing.T) {
 		if err := os.Rename(filepath.Join(p.guestDir, "snapshot.part"), filepath.Join(p.checkout, "snapshot.bin")); err != nil {
 			t.Fatal(err)
 		}
-		p.nextDiff(t, func(d events.RunDiffPayload) bool { return d.LeftOut != nil })
+		p.waitDiff(t, ctx, func(d events.RunDiffPayload) bool { return d.LeftOut != nil })
 		runGit(t, p.checkout, "add", "snapshot.bin")
-		gap := p.nextDiff(t, func(d events.RunDiffPayload) bool { return d.NotCurrent != nil })
+		gap := p.waitDiff(t, ctx, func(d events.RunDiffPayload) bool { return d.NotCurrent != nil })
 		if !strings.Contains(gap.NotCurrent.Reported, "exceeds storage limit") {
 			t.Fatalf("snapshot past the limit for an old server = %+v, want the diff not current for its size", gap.NotCurrent)
 		}

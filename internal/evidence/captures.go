@@ -1,7 +1,9 @@
 package evidence
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -213,11 +215,12 @@ func (s *Service) retainCaptures(ctx context.Context, run *domain.Run, key strin
 		if reader == nil {
 			return nil, errors.New("evidence: selected capture has no bytes")
 		}
-		copyErr := s.copyCapture(ctx, dir, run.ID, id, artifact, reader, MaxRunCaptureBytes-bytes)
+		digest, copyErr := s.copyCapture(ctx, dir, run.ID, id, artifact, reader, MaxRunCaptureBytes-bytes)
 		closeErr := reader.Close()
 		if err := errors.Join(copyErr, closeErr); err != nil {
 			return nil, err
 		}
+		artifact.Digest = digest
 		bytes += artifact.Bytes
 		out = append(out, artifact)
 	}
@@ -239,30 +242,31 @@ func (r captureContextReader) Read(p []byte) (int, error) {
 	return r.Reader.Read(p)
 }
 
-func (s *Service) copyCapture(ctx context.Context, dir string, run domain.RunID, id string, artifact protocol.DevArtifact, reader io.Reader, remaining int64) error {
+func (s *Service) copyCapture(ctx context.Context, dir string, run domain.RunID, id string, artifact protocol.DevArtifact, reader io.Reader, remaining int64) (string, error) {
 	if artifact.ID != id || artifact.RunID != string(run) || artifact.ContentType != "image/png" || artifact.Bytes <= 0 || artifact.Bytes > MaxCaptureBytes {
-		return fmt.Errorf("%w: selected capture identity, content type or size mismatch", ErrInvalidRequest)
+		return "", fmt.Errorf("%w: selected capture identity, content type or size mismatch", ErrInvalidRequest)
 	}
 	metadata, err := json.Marshal(artifact)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if len(metadata) >= 16<<10 {
-		return fmt.Errorf("%w: capture metadata exceeds limit", ErrInvalidRequest)
+		return "", fmt.Errorf("%w: capture metadata exceeds limit", ErrInvalidRequest)
 	}
 	if artifact.Bytes > remaining {
-		return errors.New("evidence: session retained capture byte limit reached")
+		return "", errors.New("evidence: session retained capture byte limit reached")
 	}
 	tmp, err := s.fs.CreateTemp(dir, ".capture-*")
 	if err != nil {
-		return err
+		return "", err
 	}
 	named, ok := tmp.(namedFile)
 	if !ok {
-		return errors.Join(errors.New("evidence: capture file has no name"), tmp.Close())
+		return "", errors.Join(errors.New("evidence: capture file has no name"), tmp.Close())
 	}
 	reader = captureContextReader{ctx: ctx, Reader: reader}
-	n, copyErr := io.Copy(tmp, io.LimitReader(reader, artifact.Bytes))
+	hash := sha256.New()
+	n, copyErr := io.Copy(io.MultiWriter(tmp, hash), io.LimitReader(reader, artifact.Bytes))
 	if copyErr == nil && n != artifact.Bytes {
 		copyErr = errors.New("evidence: selected capture bytes changed")
 	}
@@ -276,21 +280,21 @@ func (s *Service) copyCapture(ctx context.Context, dir string, run domain.RunID,
 	syncErr := tmp.Sync()
 	closeErr := tmp.Close()
 	if writeErr := errors.Join(copyErr, syncErr, closeErr); writeErr != nil {
-		return writeErr
+		return "", writeErr
 	}
 	image, err := s.fs.Open(named.Name())
 	if err != nil {
-		return err
+		return "", err
 	}
 	config, decodeErr := png.DecodeConfig(image)
 	closeErr = image.Close()
 	if imageErr := errors.Join(decodeErr, closeErr); imageErr != nil {
-		return fmt.Errorf("evidence: invalid PNG capture: %w", imageErr)
+		return "", fmt.Errorf("evidence: invalid PNG capture: %w", imageErr)
 	}
 	if config.Width != artifact.Width || config.Height != artifact.Height {
-		return fmt.Errorf("%w: PNG dimensions mismatch", ErrInvalidRequest)
+		return "", fmt.Errorf("%w: PNG dimensions mismatch", ErrInvalidRequest)
 	}
-	return s.fs.Rename(named.Name(), filepath.Join(dir, id+".png"))
+	return "sha256:" + hex.EncodeToString(hash.Sum(nil)), s.fs.Rename(named.Name(), filepath.Join(dir, id+".png"))
 }
 
 // OpenArtifact opens the original capture under retained evidence authority.
@@ -342,13 +346,27 @@ func (s *Service) OpenArtifact(ctx context.Context, workspace domain.WorkspaceID
 			return empty, nil, err
 		}
 		if !info.Mode().IsRegular() || info.Size() != artifact.Bytes {
+			if artifact.Digest != "" && info.Mode().IsRegular() {
+				return empty, nil, ErrCaptureChanged
+			}
 			return empty, nil, errors.New("evidence: retained capture missing or changed")
 		}
 		reader, err := s.fs.Open(path)
 		if errors.Is(err, os.ErrNotExist) {
 			return empty, nil, store.ErrNotFound
 		}
-		return artifact, reader, err
+		if err != nil || artifact.Digest == "" {
+			return artifact, reader, err
+		}
+		data, readErr := io.ReadAll(io.LimitReader(reader, artifact.Bytes+1))
+		if err = errors.Join(readErr, reader.Close()); err != nil {
+			return empty, nil, err
+		}
+		sum := sha256.Sum256(data)
+		if "sha256:"+hex.EncodeToString(sum[:]) != artifact.Digest {
+			return empty, nil, ErrCaptureChanged
+		}
+		return artifact, io.NopCloser(bytes.NewReader(data)), nil
 	}
 	return empty, nil, store.ErrNotFound
 }

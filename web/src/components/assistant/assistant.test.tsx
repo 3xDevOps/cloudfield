@@ -207,10 +207,32 @@ describe('entry points', () => {
     expect(await panel()).toBeDefined()
   })
 
-  it('offers Stuck? Ask Aether on an onboarding step', async () => {
+  it('offers the Assistant on an onboarding step, and closing it returns focus to the offer', async () => {
     render(<><Step label="Agent" title="Set up an agent" /><AppShell /></>)
-    await userEvent.click(screen.getByRole('button', { name: 'Stuck? Ask Cloudfield' }))
-    expect(await panel()).toBeDefined()
+    const offer = screen.getByRole('button', { name: 'Ask the Assistant (optional)' })
+    await userEvent.click(offer)
+    await userEvent.click(within(await panel()).getByRole('button', { name: 'Close assistant' }))
+    await waitFor(() => expect(document.activeElement).toBe(offer))
+  })
+
+  it('leaves the wizard on its step with the task draft when the panel closes', async () => {
+    useStore.setState({
+      onboarded: false,
+      route: { name: 'onboarding', params: {} },
+      onboardingStep: 'First session',
+      onboardingFurthest: 'First session',
+      onboardingWorkspace: workspace.id,
+      onboardingFirstRun: { harness: 'claude', task: 'Fix the flaky login test' },
+      assistantStatus: status({ state: 'setup', agent: undefined, agents: [{ name: 'claude', display_name: 'Claude Code', ready: false, reason: 'Not signed in for the assistant' }] }),
+    })
+    vi.mocked(api.assistantStatus).mockResolvedValue(useStore.getState().assistantStatus!)
+    render(<AppShell />)
+    const step = await screen.findByRole('region', { name: 'First session' })
+    await userEvent.click(within(step).getByRole('button', { name: 'Ask the Assistant (optional)' }))
+    await userEvent.click(within(await panel()).getByRole('button', { name: 'Close assistant' }))
+    expect(screen.getByRole('region', { name: 'First session' })).toBe(step)
+    expect(within(step).getByRole('textbox', { name: 'Task' })).toHaveProperty('value', 'Fix the flaky login test')
+    expect(StubSocket.opened.filter((socket) => socket.url.includes('assistant_login='))).toHaveLength(0)
   })
 })
 
@@ -227,14 +249,14 @@ describe('states', () => {
       ],
     }))
     const aside = await openPanel()
-    expect(await within(aside).findByText(/with a sign-in of its own/)).toBeDefined()
+    expect(await within(aside).findByText('The Assistant can help you manage sessions and answer questions. It uses a separate sign-in. Choose an agent below, or close this panel to keep working without the Assistant.')).toBeDefined()
     const agents = within(within(aside).getByRole('list', { name: 'Agents' }))
     expect(agents.getByText('No login was found')).toBeDefined()
     expect(agents.getByText('The Enhanced adapter is not installed')).toBeDefined()
     expect(StubSocket.opened).toHaveLength(0)
   })
 
-  it('starts the first agent\'s sign-in on its own only on the first open, without the terminal', async () => {
+  it('starts no sign-in on the first open until the member picks an agent, then signs in without the terminal', async () => {
     vi.mocked(api.assistantStatus).mockResolvedValue(status({
       state: 'setup',
       agent: undefined,
@@ -246,6 +268,10 @@ describe('states', () => {
     }))
     const signIns = () => StubSocket.opened.filter((socket) => socket.url.includes('assistant_login='))
     const aside = await openPanel()
+    const list = await within(aside).findByRole('list', { name: 'Agents' })
+    await act(async () => {})
+    expect(signIns()).toHaveLength(0)
+    await userEvent.click(within(within(list).getByText('Claude Code').closest('li')!).getByRole('button', { name: 'Sign in' }))
     const region = await within(aside).findByRole('region', { name: 'Sign in to Claude Code' })
     await waitFor(() => expect(signIns().map((socket) => socket.url)).toEqual([expect.stringMatching(/assistant_login=claude$/)]))
     expect(region.querySelector('.xterm')).toBeNull()
@@ -267,9 +293,6 @@ describe('states', () => {
 
     await userEvent.click(within(region).getByRole('button', { name: 'Close' }))
     expect(await within(aside).findByRole('list', { name: 'Agents' })).toBeDefined()
-    await userEvent.click(within(aside).getByRole('button', { name: 'Close assistant' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Assistant' }))
-    expect(await within(await panel()).findByRole('list', { name: 'Agents' })).toBeDefined()
     expect(signIns()).toHaveLength(1)
   })
 
@@ -279,6 +302,7 @@ describe('states', () => {
       agents: [{ name: 'codex', display_name: 'Codex', ready: false, reason: 'Not signed in for the assistant' }],
     }))
     const aside = await openPanel()
+    await userEvent.click(await within(aside).findByRole('button', { name: 'Sign in' }))
     const region = await within(aside).findByRole('region', { name: 'Sign in to Codex' })
     const socket = await waitFor(() => StubSocket.opened.find((s) => s.url.includes('assistant_login=codex'))!)
     const screen = new TextEncoder().encode('\x1b[H\x1b[2J')
@@ -293,34 +317,6 @@ describe('states', () => {
     await userEvent.click(within(region).getByRole('button', { name: 'Choose another agent' }))
     expect(socket.frames().filter((frame) => (frame as { type?: string }).type === 'input')).toEqual([{ type: 'input', data: '\x03' }])
     expect(await within(aside).findByRole('list', { name: 'Agents' })).toBeDefined()
-  })
-
-  it('keeps the sign-in the member chose over an automatic start still waiting on its read', async () => {
-    const agents = [
-      { name: 'claude', display_name: 'Claude Code', ready: false, reason: 'Not signed in for the assistant' },
-      { name: 'codex', display_name: 'Codex', ready: false, reason: 'Not signed in for the assistant' },
-    ]
-    const setup = status({ state: 'setup', agent: undefined, sign_in_recorded: false, agents })
-    useStore.getState().setAssistantStatus(setup)
-    const waiting: ((value: typeof setup) => void)[] = []
-    vi.mocked(api.assistantStatus).mockImplementation(() => new Promise((resolve) => { waiting.push(resolve) }))
-    const aside = await openPanel()
-    const list = await within(aside).findByRole('list', { name: 'Agents' })
-    await userEvent.click(within(within(list).getByText('Codex').closest('li')!).getByRole('button', { name: 'Sign in' }))
-    expect(waiting.length).toBeGreaterThan(0)
-    await act(async () => waiting.forEach((resolve) => resolve(setup)))
-    expect(await within(aside).findByRole('region', { name: 'Sign in to Codex' })).toBeDefined()
-    expect(StubSocket.opened.filter((socket) => socket.url.includes('assistant_login=claude'))).toHaveLength(0)
-  })
-
-  it('starts no sign-in on its own when the status read on load is stale', async () => {
-    const agents = [{ name: 'claude', display_name: 'Claude Code', ready: false, reason: 'Not signed in for the assistant' }]
-    useStore.getState().setAssistantStatus(status({ state: 'setup', agent: undefined, sign_in_recorded: false, agents }))
-    vi.mocked(api.assistantStatus).mockResolvedValue(status({ state: 'setup', agent: undefined, sign_in_recorded: true, agents }))
-    const aside = await openPanel()
-    await waitFor(() => expect(useStore.getState().assistantStatus?.sign_in_recorded).toBe(true))
-    expect(await within(aside).findByRole('list', { name: 'Agents' })).toBeDefined()
-    expect(StubSocket.opened.filter((socket) => socket.url.includes('assistant_login='))).toHaveLength(0)
   })
 
   it('signs an agent in for the assistant alone and leaves setup once it is ready', async () => {
@@ -351,7 +347,7 @@ describe('states', () => {
   it('hides New conversation until there is a conversation', async () => {
     vi.mocked(api.assistantStatus).mockResolvedValue(status({ state: 'setup', agent: undefined }))
     const aside = await openPanel()
-    await within(aside).findByText(/with a sign-in of its own/)
+    await within(aside).findByText(/It uses a separate sign-in/)
     expect(within(aside).queryByRole('button', { name: 'New conversation' })).toBeNull()
   })
 

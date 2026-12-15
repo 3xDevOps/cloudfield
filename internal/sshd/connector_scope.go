@@ -118,8 +118,12 @@ func connectorScopeRefusal(ctx context.Context, method string) *protocol.Error {
 	label := ConnectorLabel(id.connectorClient, id.connector)
 	scopes, listed := connectorMethodScopes[method]
 	if !listed {
-		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
+		perr := &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
 			"%s: %s cannot call this method; no connector can, so use the Cloudfield app or the cloudfield CLI", method, label)}
+		if method == protocol.MethodQuestionPicturesRequest {
+			perr.Data = notAllowedData
+		}
+		return perr
 	}
 	return scopeRefusal(id, method, scopes)
 }

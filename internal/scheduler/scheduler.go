@@ -312,6 +312,9 @@ type Scheduler struct {
 	pressureSkipLog sync.Once
 	// memoryClaims is guarded by capacityGate.
 	memoryClaims []*memoryClaim
+	// Only one start saves idle VMs at a time, under vmMemoryMu. Other
+	// probes need to count its claim without waiting for the saves.
+	savingFor atomic.Pointer[memoryClaim]
 	// startsClosed refuses every admission once a server update is
 	// committed (CloseStarts). Guarded by capacityGate.
 	startsClosed bool
