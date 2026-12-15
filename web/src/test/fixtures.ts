@@ -1,4 +1,5 @@
 import type { Api } from '@/lib/api'
+import { memoryMethods } from '@/lib/api-memory'
 import type {
   AgentInfo,
   BudgetReport,
@@ -864,6 +865,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     preferenceAdd: vi.fn<Api['preferenceAdd']>(async () => needsOverride('preferenceAdd')),
     preferenceUpdate: vi.fn<Api['preferenceUpdate']>(async () => needsOverride('preferenceUpdate')),
     preferenceDelete: vi.fn<Api['preferenceDelete']>(async () => needsOverride('preferenceDelete')),
+    ...(Object.fromEntries(Object.entries(memoryMethods(async (method) => needsOverride(method))).map(([name, method]) => [name, vi.fn(method)])) as unknown as ReturnType<typeof memoryMethods>),
     memberExport: vi.fn<Api['memberExport']>(async () => needsOverride('memberExport')),
     memberImport: vi.fn<Api['memberImport']>(async () => needsOverride('memberImport')),
     memberSignInsExport: vi.fn<Api['memberSignInsExport']>(async () => needsOverride('memberSignInsExport')),
