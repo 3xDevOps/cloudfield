@@ -449,6 +449,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		RemoveCheckout: removeAgentFiles,
 		VM:             vmCheckouts,
 		View:           s.gitView,
+		Refusals:       s.db,
 		OnBranchPublished: func(run domain.RunID, commit string, at time.Time) {
 			if s.sched == nil {
 				return

@@ -429,7 +429,14 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		}
 	}
 	run.Spare = sp != nil
-	if err := s.createRun(ctx, run, reservedID, opts.Intent); err != nil {
+	s.launchRows.RLock()
+	err = s.createRun(ctx, run, reservedID, opts.Intent)
+	var pending *pendingRun
+	if err == nil {
+		pending = s.beginPending(run.ID)
+	}
+	s.launchRows.RUnlock()
+	if err != nil {
 		if reservedID != "" {
 			existing, getErr := s.cfg.Store.GetRun(ctx, reservedID)
 			if getErr == nil && sameReservedRun(existing, run) && (opts.CachedBase == "" || opts.CachedBase == existing.BaseCommit) {
@@ -438,6 +445,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		}
 		return nil, err
 	}
+	defer s.finishPending(run.ID, pending)
 	for i := range run.Extras {
 		run.Extras[i].Key = domain.RepoKey(run.ID, i+1)
 	}
@@ -461,8 +469,6 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		opts.Created(run.ID)
 	}
 	launched = run.ID
-	pending := s.beginPending(run.ID)
-	defer s.finishPending(run.ID, pending)
 	if opts.Admitted != nil {
 		opts.Admitted()
 	}
@@ -513,6 +519,14 @@ func (s *Scheduler) provision(ctx context.Context, run *domain.Run, ws *domain.W
 	}
 	s.mu.Unlock()
 	if err != nil {
+		// Recovery leaves a launch's row to the launch, so a row still queued
+		// here has nobody else to end it.
+		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		r, getErr := s.cfg.Store.GetRun(readCtx, run.ID)
+		cancel()
+		if getErr == nil && r.Status == domain.RunQueued {
+			s.failProvisioning(run, actor.ID, err)
+		}
 		return err
 	}
 	run.Status = domain.RunProvisioning

@@ -277,7 +277,7 @@ func TestDecodeVMDiffBoundsLeftOut(t *testing.T) {
 	data := []byte(`{"files":null,"left_out":[` +
 		`{"path":"","size":1},{"path":"` + strings.Repeat("a", maxLeftOutPathBytes+1) + `","size":1},{"path":"neg","size":-1},` +
 		"{\"path\":\"bad\xffname\",\"size\":4},{\"path\":\"b\",\"size\":3},{\"path\":\"c\",\"size\":0},{\"path\":\"d\",\"size\":1}]}")
-	p, _, err := decodeVMDiff(data)
+	p, _, _, err := decodeVMDiff(data)
 	if err != nil {
 		t.Fatal(err)
 	}
