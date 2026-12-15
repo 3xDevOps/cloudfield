@@ -465,9 +465,14 @@ keeps its names. The lines of an array are judged together, so key material
 returned a line at a time reads `[secret]` from its `-----BEGIN` line to its
 `-----END` line, or to the last line when it has none.
 
-Text such as `ghp_…`, `github_pat_…`, `sk-…`, `xoxb-…`, `Bearer …`, a PEM block,
-the value of an `Authorization:` header or the value of `DB_PASSWORD=…` reads
-`[secret]`. A quoted value is blanked to its closing quote, on a later line
+Text such as `ghp_…`, `github_pat_…`, `sk-…`, `sk_live_…`, `xoxb-…`, `glpat-…`,
+`npm_…`, `AKIA…`, `AIza…`, a JWT, `Bearer …`, a PEM block, a run of 48 or more
+base64 or hex characters, the value of an `Authorization:` header, the
+password in `-u user:…` or `user:…@host`, and the value of `--password …`,
+`<password>…</password>`, `DB_PASSWORD=…` or `X-Api-Key: …`, or of any flag,
+element or `NAME=` or `NAME:` whose name has one of the words above, reads
+`[secret]`. A 40-character git commit hash stays; a 64-character SHA-256
+digest does not. A quoted value is blanked to its closing quote, on a later line
 too, or to the end of its line when the quote is missing; an unquoted value to
 the end of its line, a YAML block value (`password: |`) with its indented
 lines, and a line ending in `\` with the line after it. A link keeps its host

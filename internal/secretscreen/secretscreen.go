@@ -417,34 +417,81 @@ const secret = "[secret]"
 
 var (
 	scheme = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://`)
-	shapes = []*regexp.Regexp{
-		regexp.MustCompile(`(?s)` + beginLine + `.*?(?:-----END [^\n]*?-----|$)`),
-		regexp.MustCompile(`gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+`),
+	// rules are the shapes Text replaces, in order; each is replaced after
+	// its first group, when it has one, up to its tail group, when it has
+	// one.
+	rules = []rule{
+		{re: regexp.MustCompile(`(?s)` + beginLine + `.*?(?:-----END [^\n]*?-----|$)`)},
+		{re: regexp.MustCompile(`gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+`)},
+		{re: regexp.MustCompile(`eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*`)},
+		// Token shapes start a word, which _ ends too.
+		{re: regexp.MustCompile(`(^|[^A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{16,}|xox[abposre]-[A-Za-z0-9-]+|xapp-[A-Za-z0-9-]{10,}|` +
+			`(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9]{16,}|(?:glpat|glrt|pypi)-[A-Za-z0-9_-]{16,}|` +
+			`(?:npm|hf|shpat|shpss|dop_v1)_[A-Za-z0-9]{16,}|hv[sb]\.[A-Za-z0-9_-]{16,}|AGE-SECRET-KEY-1[A-Z0-9]{16,}|` +
+			`(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,})`)},
+		// An authentication header's whole value, after its scheme word,
+		// whatever its length or shape.
+		{re: regexp.MustCompile(`(?im)\b((?:proxy-)?authorization["']?[ \t]*[:=][ \t]*(?:(?:bearer|basic|token|digest|negotiate|ntlm)[ \t]+)?)[^\n]+`)},
+		// A Bearer credential of eight characters or more, or one that is
+		// not a plain word, so "the bearer token is" stays prose.
+		{re: regexp.MustCompile(`(?i)\b(bearer[ \t]+)(?:[A-Za-z0-9._~+/=-]{8,}|[A-Za-z0-9._~+/=-]*[0-9._~+/=-][A-Za-z0-9._~+/=-]*)`)},
+		// The value of a command-line flag with a secret's name.
+		{re: regexp.MustCompile(`((?:^|[^A-Za-z0-9_-])--?([A-Za-z0-9][A-Za-z0-9_-]*)(?:[ \t]+|=))(?:"(?:[^"\\\n]|\\.)*"?|'[^'\n]*'?|[^\s"'-]\S*)`),
+			when: func(s string, m []int) bool { return secretName(s[m[4]:m[5]]) }},
+		// -p, a password only after these commands.
+		{re: regexp.MustCompile(`(?i)((?:^|[^A-Za-z0-9_-])(?:sshpass|login|mysql|mysqldump|mysqladmin|mariadb)\b[^\n]*?[ \t]-p[ \t]*)\S+`)},
+		{re: regexp.MustCompile(`((?:^|[^A-Za-z0-9_-])(?:-u|--user)(?:[ \t]+|=)[^\s:]+:)\S+`)},
+		// A user and password before a host, without a scheme.
+		{re: regexp.MustCompile(`((?:^|[^A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+:)[^\s:@/"']+(?P<tail>@)`)},
+		// An XML element with a secret's name.
+		{re: regexp.MustCompile(`(<([A-Za-z][A-Za-z0-9_.:-]*)(?:[ \t][^>\n]*)?>)[^<]*`),
+			when: func(s string, m []int) bool {
+				name := s[m[4]:m[5]]
+				return secretName(name) && strings.HasPrefix(s[m[1]:], "</"+name+">")
+			}},
+		// A run of 48 or more base64 or hex characters: longer than a git
+		// commit's hash, with a margin.
+		{re: regexp.MustCompile(`(^|[^A-Za-z0-9+/=_-])[A-Za-z0-9+/_-]{48,}={0,2}`), when: encoded},
 	}
-	// prefixed are token shapes that start a word, which _ ends too.
-	prefixed = regexp.MustCompile(`(^|[^A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{16,}|xox[abposr]-[A-Za-z0-9-]+)`)
-	// authorization takes an authentication header's whole value, after
-	// its scheme word, whatever its length or shape.
-	authorization = regexp.MustCompile(`(?im)\b((?:proxy-)?authorization["']?[ \t]*[:=][ \t]*(?:(?:bearer|basic|token|digest|negotiate|ntlm)[ \t]+)?)[^\n]+`)
-	// bearer takes a credential of eight characters or more, or one that is
-	// not a plain word, so "the bearer token is" stays prose.
-	bearer = regexp.MustCompile(`(?i)\b(bearer[ \t]+)(?:[A-Za-z0-9._~+/=-]{8,}|[A-Za-z0-9._~+/=-]*[0-9._~+/=-][A-Za-z0-9._~+/=-]*)`)
 	// pair takes a quoted value to its closing quote, on a later line too,
 	// past quotes escaped by a backslash or doubled, or to the end of the
 	// line when it has none; a YAML block value with its indented lines;
 	// and any other value to the end of the line, and of each line after
 	// one that ends in a backslash.
-	pair = regexp.MustCompile(`(?im)([A-Za-z0-9_.-]*(?:token|secret|password|passwd|api_key|apikey|private_key|credential)[A-Za-z0-9_.-]*["']?[ \t]*[:=][ \t]*)` +
+	pair = regexp.MustCompile(`(?im)(([A-Za-z0-9_.-]+)(?:\\?["'])?[ \t]*([:=])[ \t]*)` +
 		`(?:"(?:[^"\\]|\\.|"")*"|"(?:[^"\\\n]|\\.|"")*$|'(?:[^'\\]|\\.|'')*'|'(?:[^'\\\n]|\\.|'')*$|` +
 		`[|>][-+0-9]*[ \t]*(?:\n[ \t]+[^\n]*)+|(?:[^\n]*\\\n)*[^\n]+)`)
 )
 
+type rule struct {
+	re *regexp.Regexp
+	// when, if set, says whether a match is a secret.
+	when func(s string, m []int) bool
+}
+
+// encoded reports whether the run m matched is hex, or base64 with upper-
+// and lower-case letters and a digit and a part between slashes of 24
+// characters or more, which a path rarely has.
+func encoded(s string, m []int) bool {
+	run := strings.TrimRight(s[m[3]:m[1]], "=")
+	if strings.Trim(run, "0123456789abcdefABCDEF") == "" {
+		return true
+	}
+	longest := 0
+	for part := range strings.SplitSeq(run, "/") {
+		longest = max(longest, len(part))
+	}
+	return longest >= 24 && strings.ContainsAny(run, "0123456789") &&
+		strings.IndexFunc(run, unicode.IsUpper) >= 0 && strings.IndexFunc(run, unicode.IsLower) >= 0
+}
+
 // Text is s with every URL cut to its scheme, host and plain path
-// segments, then each known secret shape replaced by [secret]: GitHub,
-// OpenAI-style and Slack tokens, an Authorization header's value, a
-// Bearer credential, a PEM block or key material framed like one, and the
-// value of a NAME=value or NAME: value pair whose name says it is a token,
-// secret, password, API key, private key or credential.
+// segments, then each known secret shape replaced by [secret]: known
+// token prefixes, a JWT, an Authorization header's value, a Bearer
+// credential, a PEM block or key material framed like one, a long base64
+// or hex run, the value of a flag, an XML element or a NAME=value or
+// NAME: value pair whose name is a secret's, and a password in user:pass
+// before a host.
 func Text(s string) string {
 	return text(s, false)
 }
@@ -453,34 +500,66 @@ func Text(s string) string {
 // set, so lines joined into s split into as many lines again.
 func text(s string, lines bool) string {
 	s = screenURLs(s)
-	for _, re := range shapes {
-		s = redact(re, s, lines)
+	for _, r := range rules {
+		s = r.redact(s, lines)
 	}
-	for _, re := range []*regexp.Regexp{prefixed, authorization, bearer, pair} {
-		s = redact(re, s, lines)
-	}
-	return s
+	return pairs(s, lines)
 }
 
-// redact replaces each match of re in s, after its first group when it
-// has one, by [secret].
-func redact(re *regexp.Regexp, s string, lines bool) string {
+func (r rule) redact(s string, lines bool) string {
+	tail := r.re.SubexpIndex("tail")
 	var b strings.Builder
 	last := 0
-	for _, m := range re.FindAllStringSubmatchIndex(s, -1) {
-		from := m[0]
+	for _, m := range r.re.FindAllStringSubmatchIndex(s, -1) {
+		if r.when != nil && !r.when(s, m) {
+			continue
+		}
+		from, to := m[0], m[1]
 		if len(m) > 2 {
 			from = m[3]
 		}
-		b.WriteString(s[last:from])
-		b.WriteString(secret)
-		if lines {
-			b.WriteString(strings.Repeat("\n", strings.Count(s[from:m[1]], "\n")))
+		if tail > 0 {
+			to = m[2*tail]
 		}
-		last = m[1]
+		b.WriteString(s[last:from])
+		b.WriteString(blanked(s[from:to], lines))
+		last = to
 	}
 	b.WriteString(s[last:])
 	return b.String()
+}
+
+// pairs replaces the value of each pair whose name is a secret's. Another
+// pair is passed at its name, so a pair in its value is judged too; so is
+// an authorization header, whose rule keeps its scheme word, and PASS:, a
+// test runner's.
+func pairs(s string, lines bool) string {
+	var b strings.Builder
+	for {
+		m := pair.FindStringSubmatchIndex(s)
+		if m == nil {
+			break
+		}
+		name := s[m[4]:m[5]]
+		if !secretName(name) || strings.HasSuffix(strings.ToLower(name), "authorization") || s[m[6]:m[7]] == ":" && strings.EqualFold(name, "pass") {
+			b.WriteString(s[:m[5]])
+			s = s[m[5]:]
+			continue
+		}
+		b.WriteString(s[:m[3]])
+		b.WriteString(blanked(s[m[3]:m[1]], lines))
+		s = s[m[1]:]
+	}
+	b.WriteString(s)
+	return b.String()
+}
+
+// blanked is [secret] for s, with s's line breaks when lines is set.
+func blanked(s string, lines bool) string {
+	if !lines {
+		return secret
+	}
+	return secret + strings.Repeat("\n", strings.Count(s, "\n"))
 }
 
 // screenURLs passes each URL in s through screenURL. A URL runs from its
