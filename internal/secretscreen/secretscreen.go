@@ -122,7 +122,9 @@ func Reply(s Shape, params, reply json.RawMessage) (json.RawMessage, error) {
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return nil, errNotJSON
 	}
-	if holdsBegin(v) {
+	if begin, err := holdsBegin(reply); err != nil {
+		return nil, err
+	} else if begin {
 		return nil, ErrCredentialFile
 	}
 	root, _ := v.(map[string]any)
@@ -158,21 +160,22 @@ const beginLine = `-----BEGIN [^\n]*?-----`
 
 var pemBegin = regexp.MustCompile(beginLine)
 
-// holdsBegin reports whether any string or key in v holds a BEGIN line.
-func holdsBegin(v any) bool {
-	switch v := v.(type) {
-	case string:
-		return pemBegin.MatchString(v)
-	case []any:
-		return slices.ContainsFunc(v, holdsBegin)
-	case map[string]any:
-		for key, value := range v {
-			if pemBegin.MatchString(key) || holdsBegin(value) {
-				return true
-			}
+// holdsBegin reports whether any string or key in raw holds a BEGIN line,
+// read as tokens so a value or key a later duplicate key replaces counts.
+func holdsBegin(raw json.RawMessage) (bool, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return false, nil
+		}
+		if err != nil {
+			return false, errNotJSON
+		}
+		if s, ok := tok.(string); ok && pemBegin.MatchString(s) {
+			return true, nil
 		}
 	}
-	return false
 }
 
 func (f Files) apply(params json.RawMessage, root map[string]any) error {

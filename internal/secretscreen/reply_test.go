@@ -162,7 +162,7 @@ func TestAnEnvironmentFieldIsBlankedWhole(t *testing.T) {
 
 // TestABeginLineAnywhereRefusesTheReply: a key-material BEGIN line in any
 // string or key of a reply, at any depth and in any shape, listed or not,
-// refuses the whole reply.
+// replaced by a later duplicate key or not, refuses the whole reply.
 func TestABeginLineAnywhereRefusesTheReply(t *testing.T) {
 	const begin = "-----BEGIN TESTONLY PRIVATE KEY-----"
 	s := Shape{Fields: []string{"a"}}
@@ -176,6 +176,9 @@ func TestABeginLineAnywhereRefusesTheReply(t *testing.T) {
 		`{"a":[[{"deep":{"x":["` + begin + `"]}}]]}`,
 		`{"a":{"` + begin + `":1}}`,
 		`{"a":"x","b":"` + begin + `"}`,
+		`{"a":"kept","x":{"` + begin + `":1},"x":0}`,
+		`{"a":"kept","x":"` + begin + `","x":0}`,
+		`{"a":"kept","a":"` + begin + `","a":"kept"}`,
 	} {
 		if out, err := Reply(s, nil, json.RawMessage(reply)); !errors.Is(err, ErrCredentialFile) || out != nil {
 			t.Errorf("Reply(%s) = %s, %v; want it refused whole", reply, out, err)
