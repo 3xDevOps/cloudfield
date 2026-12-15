@@ -149,11 +149,14 @@ export function useWaitingCards(): number {
   return useAttention((s) => s.items?.filter((item) => item.kind === 'assistant_card').length ?? 0)
 }
 
-/** Per workspace, what asks the viewer; null until the list loads. */
+/** What asks the viewer in a session: an Assistant card is in no session. */
+const sessionAsks = (items: AttentionItem[]) => asking(items).filter((item) => item.kind !== 'assistant_card')
+
+/** Per workspace, what asks the viewer in a session; null until the list loads. */
 export function askingByWorkspace(items: AttentionItem[] | null): Record<string, number> | undefined {
   if (!items) return undefined
   const counts: Record<string, number> = {}
-  for (const item of asking(items)) counts[item.workspace_id] = (counts[item.workspace_id] ?? 0) + 1
+  for (const item of sessionAsks(items)) counts[item.workspace_id] = (counts[item.workspace_id] ?? 0) + 1
   return counts
 }
 
@@ -165,7 +168,7 @@ export function askingByWorkspace(items: AttentionItem[] | null): Record<string,
  */
 export function byAttention(groups: SidebarGroup[], items: AttentionItem[] | null, accountNeeds: number): SidebarGroup[] {
   if (!items) return groups
-  const asks = asking(items)
+  const asks = sessionAsks(items)
   const order = new Map(asks.map((item, index) => [item.run_id, index]))
   const asked = (tree: RunTree) => [tree, ...tree.children].some((row) => order.has(row.run.id))
   // A session the server lists as asking joins Needs you from whichever group the dashboard put it in.
