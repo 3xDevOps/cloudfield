@@ -60,7 +60,7 @@ type GitEngine interface {
 	// reopen would.
 	ReoriginRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, carried bool) error
 	// KeptCheckoutOf reports a checkout a reopen would keep.
-	KeptCheckoutOf(key domain.RunID) (gitengine.KeptCheckout, error)
+	KeptCheckoutOf(key domain.RunID) (gitengine.KeptRunCheckout, error)
 	// CreateSpareCheckoutAt is CreateRunCheckoutAt for a spare session,
 	// which has no branch in the workspace's repository until a launch
 	// claims it.

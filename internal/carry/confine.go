@@ -59,12 +59,12 @@ type Forge interface {
 	DefaultBranch(ctx context.Context, member domain.MemberID, origin string) (string, error)
 }
 
-// CIChecker scans a confined start's workflow files and reads GitHub's
-// workflow default, and gives the mode a repository's GitHub Actions allow;
-// repository is "" for an origin not on GitHub.
+// CIChecker scans a confined start's workflow files at commit and gives
+// the mode the repository's GitHub Actions allow, reading GitHub's workflow
+// default with member's login; repository is "" for an origin not on
+// GitHub.
 type CIChecker interface {
-	Check(ctx context.Context, repository string, ws domain.WorkspaceID, base, baseCommit string, member domain.MemberID) error
-	CIMode(ctx context.Context, repository string) (Mode, reason.Reason, error)
+	CheckMode(ctx context.Context, repository string, ws domain.WorkspaceID, commit string, member domain.MemberID) (Mode, reason.Reason, error)
 }
 
 // Confiner decides and keeps the confinement of carried sessions'
@@ -134,15 +134,16 @@ func (c *Confiner) checkCI(ctx context.Context, run *domain.Run, wss []*domain.W
 	if c.ci == nil {
 		return "", errors.New("carry: no CI check is set")
 	}
+	owner, err := c.svc.Owner(ctx, run.ID)
+	if err != nil {
+		slog.Warn("carry: read the owner whose login reads GitHub Actions", "run", run.ID, "error", err)
+		return reason.CIUnknown, nil
+	}
 	for _, repo := range repos(run, wss) {
 		name := strings.ToLower(protocol.GitHubRemoteRepository(repo.ws.Origin))
-		if err := c.ci.Check(ctx, name, repo.ws.ID, repo.base, repo.commit, run.HomeMember()); err != nil {
-			slog.Warn("carry: check a repository's GitHub Actions", "run", run.ID, "workspace", repo.ws.ID, "error", err)
-			return reason.CIUnknown, nil
-		}
-		mode, why, err := c.ci.CIMode(ctx, name)
+		mode, why, err := c.ci.CheckMode(ctx, name, repo.ws.ID, repo.commit, owner)
 		if err != nil {
-			slog.Warn("carry: read a repository's GitHub Actions mode", "run", run.ID, "workspace", repo.ws.ID, "error", err)
+			slog.Warn("carry: check a repository's GitHub Actions", "run", run.ID, "workspace", repo.ws.ID, "error", err)
 			return reason.CIUnknown, nil
 		}
 		if mode == ModeFallback {
@@ -236,6 +237,20 @@ func (c *Confiner) Record(ctx context.Context, run domain.RunID, d Confinement) 
 		c.mu.Unlock()
 	}
 	return nil
+}
+
+// Load reads the runs with a marked sandbox, which EverMarked, Sandbox and
+// Record otherwise read at their first call.
+func (c *Confiner) Load(ctx context.Context) error {
+	_, err := c.everMarked(ctx, "")
+	return err
+}
+
+// EverMarked reports whether run ever had a marked sandbox: one confined,
+// or in fallback for a reason. It reads no sandbox row for a run that
+// never had one.
+func (c *Confiner) EverMarked(ctx context.Context, run domain.RunID) (bool, error) {
+	return c.everMarked(ctx, run)
 }
 
 // everMarked reports whether run has a marked sandbox row.

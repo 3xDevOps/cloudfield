@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -446,6 +447,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		// The row names its parent once it exists.
 		if stored, getErr := s.cfg.Store.GetRun(ctx, run.ID); getErr == nil {
 			parent = stored.ParentRunID
+			run.ParentRunID = parent
 		}
 		if kind, spareable := spareTargetOf(run, ws, opts, profile, parent != ""); spareable {
 			target = &kind
@@ -539,7 +541,10 @@ type SetupFailure struct {
 func (e *SetupFailure) Error() string { return fmt.Sprintf("session %s failed: %s", e.run, e.reason) }
 
 func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *domain.Run, ws *domain.Workspace, actor *domain.Member, argv []string, profile harness.Profile, named string) error {
-	if err := s.decideConfinement(ctx, entry, run, ws, actor); err != nil {
+	// The checkout gives a named branch that very name; the decision reads it.
+	decided := *run
+	decided.Branch = cmp.Or(decided.Branch, named)
+	if err := s.decideConfinement(ctx, entry, &decided, ws, actor); err != nil {
 		return err
 	}
 	checkout, branch, err := s.createCheckouts(ctx, run, ws, named)

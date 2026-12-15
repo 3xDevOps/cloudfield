@@ -70,6 +70,13 @@ func (f *fakeConfiner) Wanted(context.Context, *domain.Run) (bool, error) {
 	return f.on, f.err
 }
 
+func (f *fakeConfiner) EverMarked(_ context.Context, run domain.RunID) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, ok := f.newest[run]
+	return ok, nil
+}
+
 func (f *fakeConfiner) records() []carry.Confinement {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -92,11 +99,7 @@ func (noLFS) UsesLFS(context.Context, domain.WorkspaceID, string) (bool, error) 
 
 type noCI struct{}
 
-func (noCI) Check(context.Context, string, domain.WorkspaceID, string, string, domain.MemberID) error {
-	return nil
-}
-
-func (noCI) CIMode(context.Context, string) (carry.Mode, reason.Reason, error) {
+func (noCI) CheckMode(context.Context, string, domain.WorkspaceID, string, domain.MemberID) (carry.Mode, reason.Reason, error) {
 	return carry.ModeConfined, "", nil
 }
 
@@ -349,5 +352,124 @@ func TestAccountMoveAfterConfinedStartKeepsWorkspaceEgress(t *testing.T) {
 
 	if spec := e.assertMovedToOwner(t, run.ID, notes); spec.Egress {
 		t.Fatal("the unconfined replacement went behind the proxy with the workspace's egress control off")
+	}
+}
+
+// TestColdChildOfConfinedTakenOverParent holds that a subsession started
+// cold, with no mark of its own, runs confined while its parent's newest
+// sandbox is confined.
+func TestColdChildOfConfinedTakenOverParent(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(cfg *Config) {
+		cfg.Egress = fakeEgress{"HTTPS_PROXY": "http://172.30.0.1:3128"}
+	})
+	e.sched.SetConfiner(confinerOver(e.db, marksOf{}))
+	parent, _ := e.launchFake(t, "parent")
+	if err := e.db.RecordCarrySandbox(t.Context(), store.CarrySandbox{RunID: parent.ID, Sandbox: "sbx-parent", Confined: true, StartedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	child := launchChildRun(t, e, parent, "fake", domain.LaunchTUI)
+	c := e.rt.byName(string(child.ID))
+	if c == nil {
+		t.Fatalf("no container for the child %s", child.ID)
+	}
+	if !c.spec.Egress {
+		t.Fatal("the child of a confined session started outside the proxy")
+	}
+	if confined := e.sched.confinementOf(child.ID); !confined.Confined {
+		t.Fatalf("child confinement %+v, want confined", confined)
+	}
+}
+
+type allMarked struct{}
+
+func (allMarked) Marked(context.Context, domain.RunID) (bool, error) { return true, nil }
+
+type forgeDefault string
+
+func (d forgeDefault) DefaultBranch(context.Context, domain.MemberID, string) (string, error) {
+	return string(d), nil
+}
+
+// TestColdNamedForgeDefault holds that a launch naming the forge's default
+// branch, which the workspace does not have, starts in fallback for it.
+func TestColdNamedForgeDefault(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(cfg *Config) {
+		cfg.Egress = fakeEgress{"HTTPS_PROXY": "http://172.30.0.1:3128"}
+	})
+	e.sched.SetConfiner(carry.NewConfiner(carry.NewService(e.db, allMarked{}, nil), e.db, noLFS{}, forgeDefault("trunk"), noCI{}))
+	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "fake", domain.LaunchTUI,
+		domain.LaunchOptions{Branch: "trunk"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := e.sched.confinementOf(run.ID); got.Confined || got.Reason != reason.DefaultBranch {
+		t.Fatalf("confinement %+v, want fallback for %s", got, reason.DefaultBranch)
+	}
+	if c := e.rt.byName(string(run.ID)); c == nil || c.spec.Egress {
+		t.Fatal("the fallback start went behind the proxy or has no container")
+	}
+}
+
+// carryCalls counts the carry store calls a confinement decision can make.
+type carryCalls struct {
+	store.CarryStore
+	mu sync.Mutex
+	n  int
+}
+
+func (c *carryCalls) add() {
+	c.mu.Lock()
+	c.n++
+	c.mu.Unlock()
+}
+
+func (c *carryCalls) count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.n
+}
+
+func (c *carryCalls) NewestCarrySandbox(ctx context.Context, run domain.RunID) (store.CarrySandbox, error) {
+	c.add()
+	return c.CarryStore.NewestCarrySandbox(ctx, run)
+}
+
+func (c *carryCalls) MarkedCarryRuns(ctx context.Context) ([]domain.RunID, error) {
+	c.add()
+	return c.CarryStore.MarkedCarryRuns(ctx)
+}
+
+func (c *carryCalls) RecordCarrySandbox(ctx context.Context, sb store.CarrySandbox) error {
+	c.add()
+	return c.CarryStore.RecordCarrySandbox(ctx, sb)
+}
+
+func (c *carryCalls) CarryTreeOwner(ctx context.Context, run domain.RunID) (domain.RunID, domain.MemberID, error) {
+	c.add()
+	return c.CarryStore.CarryTreeOwner(ctx, run)
+}
+
+// TestUnmarkedStartMakesNoCarryStoreCall holds that with the confinement
+// decision set and loaded, a start of a session no tree marks makes no
+// carry store call.
+func TestUnmarkedStartMakesNoCarryStoreCall(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(cfg *Config) {
+		cfg.Egress = fakeEgress{"HTTPS_PROXY": "http://172.30.0.1:3128"}
+	})
+	calls := &carryCalls{CarryStore: e.db}
+	confiner := carry.NewConfiner(carry.NewService(calls, marksOf{}, nil), e.db, noLFS{}, noForge{}, noCI{})
+	if err := confiner.Load(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.SetConfiner(confiner)
+	before := calls.count()
+	if _, c := e.launchFake(t, "plain"); c.spec.Egress {
+		t.Fatal("an unmarked start went behind the proxy")
+	}
+	if n := calls.count() - before; n != 0 {
+		t.Fatalf("an unmarked start made %d carry store calls, want none", n)
 	}
 }

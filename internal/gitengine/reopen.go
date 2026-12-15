@@ -209,9 +209,9 @@ func (e *Engine) removeReopenStaging() {
 	}
 }
 
-// KeptCheckout is a session's checkout still on disk: its directory, and
+// KeptRunCheckout is a session's checkout still on disk: its directory, and
 // for one on a VM disk the origin its VM sets.
-type KeptCheckout struct {
+type KeptRunCheckout struct {
 	Kept   bool
 	Path   string
 	VM     bool
@@ -219,16 +219,16 @@ type KeptCheckout struct {
 }
 
 // KeptCheckoutOf reports key's checkout as a reopen would keep it.
-func (e *Engine) KeptCheckoutOf(key domain.RunID) (KeptCheckout, error) {
+func (e *Engine) KeptCheckoutOf(key domain.RunID) (KeptRunCheckout, error) {
 	checkout, err := e.checkoutPath(key)
 	if err != nil {
-		return KeptCheckout{}, err
+		return KeptRunCheckout{}, err
 	}
 	kept, err := e.keptCheckout(key, checkout)
 	if err != nil || !kept {
-		return KeptCheckout{}, err
+		return KeptRunCheckout{}, err
 	}
-	out := KeptCheckout{Kept: true, Path: checkout}
+	out := KeptRunCheckout{Kept: true, Path: checkout}
 	if meta, err := e.readRunMeta(key); err == nil && meta.VM {
 		out.VM, out.Origin = true, meta.Origin
 	}

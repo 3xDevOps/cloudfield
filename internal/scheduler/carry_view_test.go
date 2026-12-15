@@ -219,6 +219,56 @@ func TestUnconfinedStartAfterConfinedRestoresOrigin(t *testing.T) {
 	}
 }
 
+// TestUnconfinedReopenAfterConfinedRestoresKeptOrigin holds that a reopen
+// that starts unconfined after a confined sandbox of the same session asks
+// for its kept checkout's origin back, and a session never carried asks
+// for nothing.
+func TestUnconfinedReopenAfterConfinedRestoresKeptOrigin(t *testing.T) {
+	t.Parallel()
+	confiner := &fakeConfiner{}
+	e := newReportingEnv(t, func(cfg *Config) {
+		cfg.RunReleaseAfter = time.Hour
+		cfg.captureAnswer = 50 * time.Millisecond
+		cfg.Egress = fakeEgress{"HTTPS_PROXY": "http://172.30.0.1:3128"}
+		cfg.Carry = confiner
+	})
+	ctx := t.Context()
+	e.ws.Origin = "https://github.com/example/project.git"
+	if err := e.db.UpdateWorkspace(ctx, e.ws); err != nil {
+		t.Fatal(err)
+	}
+	run := e.idleSession(t)
+	reopen := func(confined bool) (string, bool) {
+		t.Helper()
+		if err := e.sched.Release(ctx, run.ID, e.member.ID); err != nil {
+			t.Fatal(err)
+		}
+		e.waitReleased(t, run.ID)
+		confiner.set(confined, nil)
+		if err := e.sched.Resume(ctx, run.ID, e.member.ID); err != nil {
+			t.Fatal(err)
+		}
+		waitAwake(t, e.sched, run.ID)
+		e.git.mu.Lock()
+		origin, carried := e.git.reopenOrigins[e.ws.ID], e.git.reopenCarried
+		e.git.mu.Unlock()
+		if err := e.sched.ReportAgentState(ctx, run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle}); err != nil {
+			t.Fatal(err)
+		}
+		e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
+		return origin, carried
+	}
+	if origin, carried := reopen(false); carried || origin != e.ws.Origin {
+		t.Fatalf("reopen of a session never carried: origin %q, carried %v; want %q and not carried", origin, carried, e.ws.Origin)
+	}
+	if origin, carried := reopen(true); !carried || origin != carry.Origin(e.ws, true) {
+		t.Fatalf("confined reopen: origin %q, carried %v; want the endpoint and carried", origin, carried)
+	}
+	if origin, carried := reopen(false); !carried || origin != e.ws.Origin {
+		t.Fatalf("unconfined reopen after a confined one: origin %q, carried %v; want %q and carried", origin, carried, e.ws.Origin)
+	}
+}
+
 func TestCarriedCachePoolOnlyInConfinedSandboxes(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
@@ -377,23 +427,23 @@ func TestCarryReopenWithLocalGitAuthorization(t *testing.T) {
 	plain := "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = https://github.com/example/project.git\n"
 	for _, tc := range []struct {
 		name string
-		kept gitengine.KeptCheckout
+		kept gitengine.KeptRunCheckout
 		want reason.Reason
 	}{
-		{"no checkout kept", gitengine.KeptCheckout{}, ""},
-		{"plain configuration", gitengine.KeptCheckout{Kept: true, Path: checkout(plain)}, ""},
-		{"authorization header", gitengine.KeptCheckout{Kept: true, Path: checkout(plain + "[http \"https://github.com/\"]\n\textraHeader = AUTHORIZATION: basic bWFkZS11cDptYWRlLXVw\n")}, reason.CheckoutCredential},
-		{"URL with a password", gitengine.KeptCheckout{Kept: true, Path: checkout("[remote \"origin\"]\n\turl = https://made-up:made-up@github.com/example/project.git\n")}, reason.CheckoutCredential},
-		{"credential helper", gitengine.KeptCheckout{Kept: true, Path: checkout(plain + "[credential]\n\thelper = !made-up-helper\n")}, reason.CheckoutCredential},
-		{"include outside the repository", gitengine.KeptCheckout{Kept: true, Path: checkout(plain + "[include]\n\tpath = ~/made-up\n")}, reason.CheckoutCredential},
-		{"VM disk last started confined", gitengine.KeptCheckout{Kept: true, VM: true, Origin: carry.OriginURL(e.ws.ID)}, ""},
-		{"VM disk last started unconfined", gitengine.KeptCheckout{Kept: true, VM: true, Origin: "https://github.com/example/project.git"}, reason.CheckoutCredential},
+		{"no checkout kept", gitengine.KeptRunCheckout{}, ""},
+		{"plain configuration", gitengine.KeptRunCheckout{Kept: true, Path: checkout(plain)}, ""},
+		{"authorization header", gitengine.KeptRunCheckout{Kept: true, Path: checkout(plain + "[http \"https://github.com/\"]\n\textraHeader = AUTHORIZATION: basic bWFkZS11cDptYWRlLXVw\n")}, reason.CheckoutCredential},
+		{"URL with a password", gitengine.KeptRunCheckout{Kept: true, Path: checkout("[remote \"origin\"]\n\turl = https://made-up:made-up@github.com/example/project.git\n")}, reason.CheckoutCredential},
+		{"credential helper", gitengine.KeptRunCheckout{Kept: true, Path: checkout(plain + "[credential]\n\thelper = !made-up-helper\n")}, reason.CheckoutCredential},
+		{"include outside the repository", gitengine.KeptRunCheckout{Kept: true, Path: checkout(plain + "[include]\n\tpath = ~/made-up\n")}, reason.CheckoutCredential},
+		{"VM disk last started confined", gitengine.KeptRunCheckout{Kept: true, VM: true, Origin: carry.OriginURL(e.ws.ID)}, ""},
+		{"VM disk last started unconfined", gitengine.KeptRunCheckout{Kept: true, VM: true, Origin: "https://github.com/example/project.git"}, reason.CheckoutCredential},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			run := &domain.Run{ID: domain.RunID("run-" + strings.ReplaceAll(tc.name, " ", "-")), WorkspaceID: e.ws.ID}
 			e.git.mu.Lock()
 			if e.git.kept == nil {
-				e.git.kept = map[domain.RunID]gitengine.KeptCheckout{}
+				e.git.kept = map[domain.RunID]gitengine.KeptRunCheckout{}
 			}
 			e.git.kept[run.ID] = tc.kept
 			e.git.mu.Unlock()
