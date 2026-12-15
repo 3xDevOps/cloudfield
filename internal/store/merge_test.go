@@ -127,6 +127,10 @@ var memberRefs = map[string]bool{
 	"carry_repo_ci.read_by":                    false,
 	"carry_repo_ci.stated_by":                  false,
 	"carry_requests.decided_by":                false,
+	"carried_trees.member_id":                  false,
+	"carried_trees.set_by":                     false,
+	"carry_holds.member_id":                    false,
+	"carry_proposals.member_id":                false,
 	"host_workspaces.allowed_by":               false,
 	"hosts.enabled_by":                         false,
 	"delegate_grants.member_id":                false,
@@ -148,6 +152,7 @@ var notMemberRefs = map[string]string{
 	"knowledge_items.superseded_by":      "an item id, not a member",
 	"memory.superseded_by":               "a note id, not a member",
 	"watches.owner_run_id":               "a run id, not a member",
+	"carry_holds.claim_by":               "a time, not a member",
 }
 
 // TestMergeClassifiesEveryMemberColumn fails when a column that can hold a
