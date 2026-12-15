@@ -123,6 +123,68 @@ func TestStoreSetupSavesRules(t *testing.T) {
 	}
 }
 
+// TestStoreSetupTurnsOnOnlyRulesTheMemberTicks: a rule the member turned
+// off on the Rules page arrives unticked, stays off through a save that
+// changes only the level, and comes back on when the member ticks it.
+func TestStoreSetupTurnsOnOnlyRulesTheMemberTicks(t *testing.T) {
+	t.Parallel()
+	se, _ := storeSetupEnv(t, nil)
+	m := se.e.member.ID
+	ctx := context.Background()
+	const billing = "Ask me before touching billing"
+	f := se.get(t, m)
+	res, perr := se.save(se.device(m), m, saveParams(f, 0, "answered", &protocol.SetupAnswers{Level: setup.LevelCarry, Chips: []string{"migrations"}, Typed: billing}))
+	if perr != nil || res.State != protocol.SetupStateSaved {
+		t.Fatalf("save = %+v, %v; want saved", res, perr)
+	}
+	rules, err := se.e.db.ListMemberRules(ctx, m, store.RuleList{})
+	if err != nil || len(rules) != 2 {
+		t.Fatalf("rules = %+v, %v; want the chip and the typed line", rules, err)
+	}
+	for _, r := range rules {
+		if _, err := se.e.db.SetMemberRuleState(ctx, m, r.ID, r.ChangedAt, "off", store.RuleActor{Via: "dashboard"}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	states := func() []string {
+		var out []string
+		for _, r := range rules {
+			got, err := se.e.db.GetMemberRule(ctx, m, r.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, got.State)
+		}
+		return out
+	}
+	audits := func() int {
+		entries, err := se.e.db.ListAudit(ctx, store.AuditQuery{Member: m, Method: store.AuditRuleOn, Limit: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(entries)
+	}
+	f = se.get(t, m)
+	if len(f.Prefill.Chips) != 0 || f.Prefill.Typed != "" {
+		t.Fatalf("prefill = %+v, want nothing ticked: both rules are off", f.Prefill)
+	}
+	res, perr = se.save(se.device(m), m, saveParams(f, res.Record.Version, "answered", &protocol.SetupAnswers{Level: setup.LevelRoutine}))
+	if perr != nil || res.State != protocol.SetupStateSaved {
+		t.Fatalf("level-only save = %+v, %v; want saved", res, perr)
+	}
+	if got := states(); !slices.Equal(got, []string{"off", "off"}) || audits() != 0 {
+		t.Fatalf("after a level-only save states = %v, %d on entries; want both off, none", got, audits())
+	}
+	f = se.get(t, m)
+	res, perr = se.save(se.device(m), m, saveParams(f, res.Record.Version, "answered", &protocol.SetupAnswers{Level: setup.LevelRoutine, Chips: []string{"migrations"}, Typed: billing}))
+	if perr != nil || res.State != protocol.SetupStateSaved {
+		t.Fatalf("retick save = %+v, %v; want saved", res, perr)
+	}
+	if got := states(); !slices.Equal(got, []string{"active", "active"}) || audits() != 2 {
+		t.Fatalf("after ticking again states = %v, %d on entries; want both active, two", got, audits())
+	}
+}
+
 // TestStoreSetupWithoutCarryListsNoAgents: until the scheduler answers
 // CarryReason, no agent is listed as starting ordinary sessions; with it,
 // its answer is listed.
