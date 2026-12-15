@@ -42,14 +42,26 @@ func (w *queueWorld) call(method string) error {
 }
 
 // running sends a prompt that waits from origin, and waits until its turn
-// runs.
+// runs and has its origin, which the entry's running state can precede.
 func (w *queueWorld) running(key string, origin Origin) Entry {
 	w.t.Helper()
 	e, err := w.svc.Prompt(w.t.Context(), w.member, acpmock.PromptWait, key, nil, origin)
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	return w.until(e.ID, protocol.AssistantQueueRunning)
+	e = w.until(e.ID, protocol.AssistantQueueRunning)
+	m := w.svc.member(w.member)
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		m.mu.Lock()
+		sent := m.running == e.ID && m.origin.Door != ""
+		m.mu.Unlock()
+		if sent {
+			return e
+		}
+		if time.Now().After(deadline) {
+			w.t.Fatalf("entry %s runs without its origin", e.ID)
+		}
+	}
 }
 
 func wantRefused(t *testing.T, err error, want string) {
@@ -197,6 +209,7 @@ func TestConnectorTurnsShellCannotReadAfterTheTurnEnds(t *testing.T) {
 	w := newAccessQueueWorld(t)
 	m := w.svc.member(w.member)
 	turn := w.running("k0", chatGPT())
+	old := m.live()
 	adapter := w.host.started()[w.from]
 	adapter.stopErr = errors.New("stop refused")
 	asMember := func() {
@@ -221,13 +234,12 @@ func TestConnectorTurnsShellCannotReadAfterTheTurnEnds(t *testing.T) {
 		return w.call(testRead)
 	}
 	wantRefused(t, betweenEndEntryAndEndTurn(), testRead+" is not available to connector turns")
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		if m.live() == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the session whose adapter would not stop did not end")
-		}
+	// Its connection closes before its record is cleared: only then does
+	// the refusal rest on the adapter that would not stop.
+	select {
+	case <-old.ended:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the session whose adapter would not stop did not end")
 	}
 	// The old adapter's shell can reach the next socket.
 	sock := filepath.Join(w.dir, "next.sock")
@@ -245,6 +257,46 @@ func TestConnectorTurnsShellCannotReadAfterTheTurnEnds(t *testing.T) {
 	next := w.running("k1", Door(protocol.AssistantDoorPhone))
 	if err := w.call(testRead); err != nil {
 		t.Fatalf("%s in the member's turn after the next start stopped the adapter = %v", testRead, err)
+	}
+	if err := w.svc.Cancel(t.Context(), w.member); err != nil {
+		t.Fatal(err)
+	}
+	w.until(next.ID, protocol.AssistantQueueFailed)
+}
+
+// TestReadAfterAConnectorTurnWaitsForAMemberTurn: once a connector turn's
+// adapter is stopped and the next one started, the tool socket serves no
+// read behind assistant-access until a turn the member started has its
+// origin.
+func TestReadAfterAConnectorTurnWaitsForAMemberTurn(t *testing.T) {
+	w := newAccessQueueWorld(t)
+	m := w.svc.member(w.member)
+	turn := w.running("k0", chatGPT())
+	old := m.live()
+	if err := w.svc.Cancel(t.Context(), w.member); err != nil {
+		t.Fatal(err)
+	}
+	w.until(turn.ID, protocol.AssistantQueueFailed)
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if live := m.live(); live != nil && live != old {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no adapter started after the connector turn")
+		}
+	}
+	wantRefused(t, w.call(testRead), testRead+" needs a turn the member started")
+	m.mu.Lock()
+	m.running = "entry-next"
+	m.mu.Unlock()
+	err := w.call(testRead)
+	m.mu.Lock()
+	m.running = ""
+	m.mu.Unlock()
+	wantRefused(t, err, testRead+" needs a turn the member started")
+	next := w.running("k1", Door(protocol.AssistantDoorPhone))
+	if err := w.call(testRead); err != nil {
+		t.Fatalf("%s in the member's turn = %v", testRead, err)
 	}
 	if err := w.svc.Cancel(t.Context(), w.member); err != nil {
 		t.Fatal(err)

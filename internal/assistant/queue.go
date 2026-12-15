@@ -186,7 +186,9 @@ func (s *Service) advance(ctx context.Context, m *member, want string) error {
 			return wantErr
 		}
 		next := rows[0]
-		if next.Generation != conv.Generation {
+		// A newer entry means a reset came after conv was read; send checks
+		// the generation again under m.op.
+		if next.Generation < conv.Generation {
 			if _, err = s.cfg.Store.MoveAssistantQueueEntry(ctx, m.id, next.ID, []string{protocol.AssistantQueueQueued},
 				store.AssistantQueueMove{State: protocol.AssistantQueueRemoved, Error: errQueueReset.Error()}); err != nil {
 				return errors.Join(wantErr, fmt.Errorf("assistant: remove queued prompt %s: %w", next.ID, err))
