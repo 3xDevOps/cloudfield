@@ -21,6 +21,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -164,10 +166,42 @@ func (f *Forge) Client() *http.Client {
 	}
 }
 
-// GitEnv is the environment a git child needs to reach the forge with no
-// system or global configuration and no prompt.
+// GitConfig is the git configuration, as key=value pairs, that sends
+// https://github.com/ URLs to the forge and trusts its certificate. git
+// matches http.<url>.* keys against the rewritten URL, f.URL.
+func (f *Forge) GitConfig() []string {
+	return []string{"http.sslCAInfo=" + f.CAFile, "url." + f.URL + "/.insteadOf=https://github.com/"}
+}
+
+// GitEnv is the environment a git child needs to reach the forge by its
+// https://github.com/ URLs, with no system or global configuration and no
+// prompt. It sets GIT_CONFIG_COUNT to carry GitConfig; a caller that sets
+// its own GIT_CONFIG_* pairs appends GitConfig to them instead.
 func (f *Forge) GitEnv() []string {
-	return []string{"GIT_SSL_CAINFO=" + f.CAFile, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0"}
+	env := []string{"GIT_SSL_CAINFO=" + f.CAFile, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0"}
+	pairs := f.GitConfig()
+	env = append(env, "GIT_CONFIG_COUNT="+strconv.Itoa(len(pairs)))
+	for i, pair := range pairs {
+		key, value, _ := strings.Cut(pair, "=")
+		env = append(env, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", i, key), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", i, value))
+	}
+	return env
+}
+
+// Route matches requests with method and path, the path without its query.
+func Route(method, path string) func(Request) bool {
+	return func(r Request) bool { return r.Method == method && r.Path == path }
+}
+
+// ExpectOnly fails tb once for each request received that none of allowed
+// matches. With nothing allowed it asserts the forge received no request.
+func (f *Forge) ExpectOnly(tb testing.TB, allowed ...func(Request) bool) {
+	tb.Helper()
+	for _, r := range f.Requests() {
+		if !slices.ContainsFunc(allowed, func(match func(Request) bool) bool { return match(r) }) {
+			tb.Errorf("forgetest: unexpected request on %s: %s %s (host %s, query %q, status %d)", r.Listener, r.Method, r.Path, r.Host, r.Query, r.Status)
+		}
+	}
 }
 
 // GitURL is fullName's clone URL on the forge.
