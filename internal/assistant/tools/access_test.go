@@ -27,7 +27,7 @@ func withTestRead(t *testing.T) {
 
 // allowReads lets every call of accessTiers through, as a turn the member
 // started does.
-func allowReads(string) *protocol.Error { return nil }
+func allowReads(context.Context, string) (func(), *protocol.Error) { return func() {}, nil }
 
 // serveServer serves s on a new tool socket and returns its path.
 func serveServer(t *testing.T, s *Server) string {
@@ -63,7 +63,7 @@ func TestNewReadsAreNotFoundWhileAccessIsOff(t *testing.T) {
 	if got := fc.called(); len(got) != 0 {
 		t.Fatalf("caller reached with access off: %v", got)
 	}
-	on := serveServer(t, &Server{Caller: fc, Member: "m1", Access: true, RefuseAccess: allowReads})
+	on := serveServer(t, &Server{Caller: fc, Member: "m1", Access: true, AdmitRead: allowReads})
 	if err := coordtransport.Call(t.Context(), on, testRead, struct{}{}, nil); err != nil {
 		t.Fatalf("%s with access on = %v", testRead, err)
 	}

@@ -142,13 +142,12 @@ type Server struct {
 	// accessTiers passed in it. Then every call that changes state shows
 	// its card. Nil marks none.
 	Marked func(ctx context.Context) bool
-	// AdmitRead is called as a read of accessTiers starts; once the read
-	// returned text, a result or an error, to the assistant, the func it
-	// returns marks the conversation the read started in.
-	AdmitRead func(ctx context.Context) (passed func())
-	// RefuseAccess refuses a call of accessTiers no turn the member started
-	// may make now, before any card. Nil refuses every one.
-	RefuseAccess func(method string) *protocol.Error
+	// AdmitRead admits a call of accessTiers in one step: it refuses one no
+	// turn the member started may make now, before any card, or returns
+	// passed, which marks the conversation it admitted the call in. A
+	// read's passed runs once its reply, a result or an error, was written
+	// to the socket. Nil refuses every one.
+	AdmitRead func(ctx context.Context, method string) (passed func(), refused *protocol.Error)
 }
 
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
@@ -212,8 +211,11 @@ func (s *Server) serve(ctx context.Context, conn net.Conn) {
 			continue
 		}
 		req, resp, ok := protocol.ParseRequest(line)
+		received := func() {}
 		if ok {
-			result, rpcErr := s.dispatchWatched(ctx, conn, r, req)
+			var result json.RawMessage
+			var rpcErr *protocol.Error
+			result, rpcErr, received = s.dispatchWatched(ctx, conn, r, req)
 			if rpcErr != nil {
 				resp.Error = rpcErr
 			} else {
@@ -224,7 +226,11 @@ func (s *Server) serve(ctx context.Context, conn net.Conn) {
 		if err != nil || conn.SetWriteDeadline(time.Now().Add(idleTimeout)) != nil {
 			return
 		}
-		if _, err := conn.Write(append(out, '\n')); err != nil {
+		n, err := conn.Write(append(out, '\n'))
+		if n > 0 {
+			received()
+		}
+		if err != nil {
 			return
 		}
 	}
@@ -233,7 +239,7 @@ func (s *Server) serve(ctx context.Context, conn net.Conn) {
 // dispatchWatched runs req with a context that ends when the caller hangs up,
 // so a call nobody can read the result of stops waiting for its card. The
 // wait for a card outlasts the idle deadline, which is lifted meanwhile.
-func (s *Server) dispatchWatched(ctx context.Context, conn net.Conn, r *bufio.Reader, req protocol.Request) (json.RawMessage, *protocol.Error) {
+func (s *Server) dispatchWatched(ctx context.Context, conn net.Conn, r *bufio.Reader, req protocol.Request) (json.RawMessage, *protocol.Error, func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	_ = conn.SetReadDeadline(time.Time{})
@@ -244,62 +250,67 @@ func (s *Server) dispatchWatched(ctx context.Context, conn net.Conn, r *bufio.Re
 			cancel()
 		}
 	}()
-	result, rpcErr := s.dispatch(ctx, req)
+	result, rpcErr, received := s.dispatch(ctx, req)
 	_ = conn.SetReadDeadline(time.Now())
 	<-watching
-	return result, rpcErr
+	return result, rpcErr, received
 }
 
-func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMessage, *protocol.Error) {
+// dispatch serves req. received, which serve runs once the reply was
+// written to the socket, marks the conversation a read of accessTiers was
+// admitted in when the reply holds text the read returned.
+func (s *Server) dispatch(ctx context.Context, req protocol.Request) (_ json.RawMessage, _ *protocol.Error, received func()) {
+	received = func() {}
 	tier, allowed := s.tier(req.Method)
 	if !allowed {
 		slog.Info("assistant tool", "method", req.Method, "tier", "none", "outcome", "method_not_found")
-		return nil, s.Reachable(req.Method)
+		return nil, s.Reachable(req.Method), received
 	}
 	shape, screened := accessShape(req.Method)
+	var admitted func()
 	if screened {
-		if rpcErr := s.refuseAccess(req.Method); rpcErr != nil {
+		passed, rpcErr := s.admitRead(ctx, req.Method)
+		if rpcErr != nil {
 			slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", "refused")
-			return nil, rpcErr
+			return nil, rpcErr, received
+		}
+		if tier == tierRead {
+			admitted = passed
 		}
 		params, err := secretscreen.Request(shape, req.Params)
 		if err != nil {
-			return nil, screenError(req.Method, err)
+			return nil, screenError(req.Method, err), received
 		}
 		req.Params = params
 	}
 	if req.Method == protocol.MethodQuestionAnswer {
 		if rpcErr := s.answersQuestions(ctx); rpcErr != nil {
 			slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", "no_grants")
-			return nil, rpcErr
+			return nil, rpcErr, received
 		}
 	}
 	if rpcErr := refusedWatch(req); rpcErr != nil {
-		return nil, rpcErr
+		return nil, rpcErr, received
 	}
 	if rpcErr := refusedLease(req); rpcErr != nil {
-		return nil, rpcErr
+		return nil, rpcErr, received
 	}
 	relay, rpcErr := s.relayed(ctx, req)
 	if rpcErr != nil {
-		return nil, rpcErr
+		return nil, rpcErr, received
 	}
 	asks, ended, rpcErr := s.pausesOrResumes(ctx, req)
 	if rpcErr != nil {
-		return nil, rpcErr
+		return nil, rpcErr, received
 	}
 	if len(relay) > 0 || asks || tier == tierReversible && s.marked(ctx) {
 		tier = tierConfirmed
 	}
-	passed := func() {}
-	if screened && tier == tierRead && s.AdmitRead != nil {
-		passed = s.AdmitRead(ctx)
-	}
 	result, rpcErr := s.run(ctx, req, tier)
 	if screened {
-		var received bool
-		if result, rpcErr, received = screenReply(req.Method, shape, req.Params, result, rpcErr); received {
-			passed()
+		var returned bool
+		if result, rpcErr, returned = screenReply(req.Method, shape, req.Params, result, rpcErr); returned && admitted != nil {
+			received = admitted
 		}
 	}
 	outcome := "ok"
@@ -309,7 +320,7 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMe
 		s.Follow(context.WithoutCancel(ctx), ended)
 	}
 	slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", outcome)
-	return result, rpcErr
+	return result, rpcErr, received
 }
 
 // pausesOrResumes reports whether a run.pause or run.resume asks the member

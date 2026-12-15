@@ -2,6 +2,8 @@ package assistant
 
 import (
 	"context"
+	"net"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -202,5 +204,43 @@ func TestOutsideReadRuleChangesNothingWhileAccessIsOff(t *testing.T) {
 	}
 	if err := coordtransport.Call(t.Context(), w.sock, testRead, struct{}{}, nil); err == nil || !strings.Contains(err.Error(), "method not found") {
 		t.Fatalf("%s with access off = %v, want method not found", testRead, err)
+	}
+}
+
+// TestAResetRightAfterAReadWasAdmittedLeavesTheNewConversationUnmarked: a
+// read belongs to the conversation its admission saw, so a reset that
+// falls right after the admission leaves the next conversation unmarked.
+func TestAResetRightAfterAReadWasAdmittedLeavesTheNewConversationUnmarked(t *testing.T) {
+	w := newAccessWorld(t)
+	srv := w.svc.toolServer(w.m())
+	admit := srv.AdmitRead
+	srv.AdmitRead = func(ctx context.Context, method string) (func(), *protocol.Error) {
+		passed, refused := admit(ctx, method)
+		if _, err := w.svc.Reset(context.Background(), w.member); err != nil {
+			t.Error(err)
+		}
+		inTurn(w.m())
+		return passed, refused
+	}
+	sock := filepath.Join(t.TempDir(), "reset.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = srv.Serve(ctx, ln)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	if err = coordtransport.Call(t.Context(), sock, testRead, struct{}{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !w.passes(protocol.MethodRunPause, run1) {
+		t.Fatal("run.pause in the new conversation raised a card after a read the old conversation admitted")
 	}
 }

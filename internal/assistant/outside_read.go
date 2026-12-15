@@ -22,20 +22,29 @@ func (s *Service) refuseConnectorAsk(ctx context.Context, m *member, origin Orig
 	return fmt.Errorf("%w; start a new conversation in Cloudfield to ask from %s", ErrConversationRead, origin.Client)
 }
 
-// refuseAccess refuses a call of a read behind assistant-access unless the
-// turn running is one the member started, and no adapter a connector's
-// prompt went to may still run: that adapter, and any shell its turn
-// left, can reach the tool socket.
-func (m *member) refuseAccess(method string) *protocol.Error {
+// admitRead admits a call of a read behind assistant-access, or refuses
+// it unless the turn running is one the member started, and no adapter a
+// connector's prompt went to may still run: that adapter, and any shell
+// its turn left, can reach the tool socket. passed marks the conversation
+// current as the call was admitted, under the same lock as the check, so
+// a reset after it leaves the next conversation unmarked.
+func (m *member) admitRead(method string) (passed func(), _ *protocol.Error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	switch {
 	case m.connectorShell, m.sess != nil && m.sess.connector, m.origin.Door == protocol.AssistantDoorConnector:
-		return &protocol.Error{Code: protocol.CodeDenied, Message: method + " is not available to connector turns"}
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + " is not available to connector turns"}
 	case m.running == "" || m.origin.Door == "":
-		return &protocol.Error{Code: protocol.CodeDenied, Message: method + " needs a turn the member started"}
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + " needs a turn the member started"}
 	}
-	return nil
+	conv := m.conv
+	return func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.conv == conv {
+			m.read = conv
+		}
+	}, nil
 }
 
 // outsideRead reports whether m's conversation read outside text, so no

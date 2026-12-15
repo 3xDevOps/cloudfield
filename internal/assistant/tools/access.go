@@ -57,11 +57,11 @@ func (s *Server) marked(ctx context.Context) bool {
 	return s.Marked != nil && s.Marked(ctx)
 }
 
-func (s *Server) refuseAccess(method string) *protocol.Error {
-	if s.RefuseAccess == nil {
-		return &protocol.Error{Code: protocol.CodeDenied, Message: method + " needs a turn the member started"}
+func (s *Server) admitRead(ctx context.Context, method string) (func(), *protocol.Error) {
+	if s.AdmitRead == nil {
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + " needs a turn the member started"}
 	}
-	return s.RefuseAccess(method)
+	return s.AdmitRead(ctx, method)
 }
 
 // accessShape is what the screen keeps of method's reply, for a method of

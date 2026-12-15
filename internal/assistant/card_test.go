@@ -29,7 +29,8 @@ type countingCaller struct {
 	runs  map[string]int
 	owner string
 	// entered and release, when set, hold each read of testRead: it sends
-	// on entered, then waits for release to close.
+	// on entered, then waits for release to close, or for the call's end,
+	// which stopping the socket brings.
 	entered chan struct{}
 	release chan struct{}
 }
@@ -43,8 +44,14 @@ func (c *countingCaller) Call(ctx context.Context, method string, params json.Ra
 	owner, entered, release := c.owner, c.entered, c.release
 	c.mu.Unlock()
 	if method == testRead && entered != nil {
-		entered <- struct{}{}
-		<-release
+		select {
+		case entered <- struct{}{}:
+		case <-ctx.Done():
+		}
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
 	}
 	if method == protocol.MethodRunGet && owner != "" {
 		return json.RawMessage(`{"run":{"id":"run-1","member_id":"` + owner + `","workspace_id":"ws-1","title":"Fix login"}}`), nil
