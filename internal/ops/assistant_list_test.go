@@ -6,7 +6,7 @@ import (
 )
 
 // TestAssistantToolListStaysInBudget holds the assistant's tools/list to a
-// budget: with assistant-access on, at most 52 tools, whose names,
+// budget: with assistant-access on, at most 51 tools, whose names,
 // descriptions and compact input schemas total at most 29000 bytes and 2500
 // per tool; with it off, exactly the tools the assistant had before the
 // option. A release that needs more raises the budget in its own diff.
@@ -41,8 +41,8 @@ func TestAssistantToolListStaysInBudget(t *testing.T) {
 				t.Errorf("%s is %d bytes, want at most 2500", name, size)
 			}
 		}
-		if len(res.Tools) > 52 || sum > 29000 {
-			t.Errorf("tools/list has %d tools in %d bytes, want at most 52 in 29000", len(res.Tools), sum)
+		if len(res.Tools) > 51 || sum > 29000 {
+			t.Errorf("tools/list has %d tools in %d bytes, want at most 51 in 29000", len(res.Tools), sum)
 		}
 	}
 }
