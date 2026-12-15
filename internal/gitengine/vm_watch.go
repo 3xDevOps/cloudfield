@@ -59,6 +59,9 @@ type vmWatch struct {
 	notCurrent *events.DiffNotCurrent
 	kept       bool
 	unlisted   bool
+	// noted is whether the engine's Refusals holds whether notCurrent is a
+	// refusal; false from the watch's start until it is noted.
+	noted bool
 	// leftOut is the files the VM claimed the last published tree left out.
 	leftOut []events.DiffLeftOut
 	// held answers the VM's held events of one count; the next count's
@@ -200,7 +203,7 @@ func (w *vmWatch) loop() {
 	// The last event may say current if the server stopped before
 	// publishing the state it kept.
 	if w.notCurrent != nil {
-		if err := w.markNotCurrent(w.notCurrent.Error, "", w.notCurrent.Reported); err != nil {
+		if err := w.markNotCurrent(w.notCurrent.Error, "", w.notCurrent.Reported, w.notCurrent.Refused); err != nil {
 			slog.Warn("gitengine: publish the kept not-current diff of a session VM", "run", string(w.run), "error", err)
 		}
 	}
@@ -303,10 +306,10 @@ func (w *vmWatch) answerHeld(ids []string, start bool) ([]string, error) {
 // or one the server could not record, leaves the last recorded interval's
 // server-verified files as they were and marks the diff not current.
 func (w *vmWatch) record(data []byte) error {
-	payload, reported, err := decodeVMDiff(data)
+	payload, reported, refused, err := decodeVMDiff(data)
 	if err == nil && payload.Tree == "" {
 		w.historyGap = true
-		return w.markNotCurrent(vmSnapshotFailed, "", reported)
+		return w.markNotCurrent(vmSnapshotFailed, "", reported, refused)
 	}
 	if err == nil {
 		err = w.recordTree(payload)
@@ -318,7 +321,7 @@ func (w *vmWatch) record(data []byte) error {
 		if errors.Is(err, ErrSnapshotStorageLimit) {
 			shown = "The snapshot exceeds 128 MiB or the server's free disk headroom."
 		}
-		return errors.Join(err, w.markNotCurrent(shown, err.Error(), ""))
+		return errors.Join(err, w.markNotCurrent(shown, err.Error(), "", false))
 	}
 	return nil
 }
@@ -342,16 +345,28 @@ func (n errVMTooManyFiles) Error() string {
 // publishNotCurrent does for a checkout on the server's disk: since is the
 // server's time of the first failure, which a restarted watch reads back.
 // shown is the server's own sentence; detail, the failure as it happened,
-// is only logged; reported, the VM's own error, is only shown and logged.
-func (w *vmWatch) markNotCurrent(shown, detail, reported string) error {
-	state := &events.DiffNotCurrent{Since: time.Now().UTC(), Error: shown, Reported: reported}
+// is only logged; reported, the VM's own error, is only shown and logged;
+// refused is the VM's mark of a refusal of the checkout's objects, which it
+// notes first. A state the watch read back is a refusal since that state's
+// time.
+func (w *vmWatch) markNotCurrent(shown, detail, reported string, refused bool) error {
+	state := &events.DiffNotCurrent{Since: time.Now().UTC(), Error: shown, Reported: reported, Refused: refused}
+	refusedAt := state.Since
 	if w.notCurrent != nil {
-		if w.kept && w.notCurrent.Error == state.Error && w.notCurrent.Reported == reported {
+		same := w.notCurrent.Error == state.Error && w.notCurrent.Reported == reported
+		if w.kept && w.noted && same && w.notCurrent.Refused == refused {
 			return nil
 		}
 		if !w.notCurrent.Since.IsZero() {
 			state.Since = w.notCurrent.Since
 		}
+		if !w.noted && same {
+			refusedAt = state.Since
+		}
+	}
+	noteErr := w.e.noteRefusal(w.run, state, refusedAt)
+	if w.noted = noteErr == nil; noteErr != nil {
+		slog.Warn("gitengine: record whether a session VM's diff is refused", "run", string(w.run), "error", noteErr)
 	}
 	slog.Warn("gitengine: diff of a session VM is not current", "run", string(w.run), "error", shown, "detail", fmt.Sprintf("%q", detail), "reported", fmt.Sprintf("%q", reported))
 	w.notCurrent, w.kept = state, false
@@ -407,7 +422,7 @@ func (w *vmWatch) recordTree(payload events.RunDiffPayload) error {
 		files, filesErr := w.e.vmSnapshotFiles(next(), store, base, tree)
 		var tooMany errVMTooManyFiles
 		if errors.As(filesErr, &tooMany) {
-			if markErr := w.markNotCurrent(fmt.Sprintf("%d files changed: too many to list.", int(tooMany)), filesErr.Error(), ""); markErr != nil {
+			if markErr := w.markNotCurrent(fmt.Sprintf("%d files changed: too many to list.", int(tooMany)), filesErr.Error(), "", false); markErr != nil {
 				return markErr
 			}
 			w.unlisted = true
@@ -424,6 +439,12 @@ func (w *vmWatch) recordTree(payload events.RunDiffPayload) error {
 				return rmErr
 			}
 			w.kept = false
+		}
+		if w.notCurrent != nil || !w.noted {
+			noteErr := w.e.noteRefusal(w.run, nil, time.Time{})
+			if w.noted = noteErr == nil; noteErr != nil {
+				slog.Warn("gitengine: record that a session VM's diff is current", "run", string(w.run), "error", noteErr)
+			}
 		}
 		shown := payload
 		shown.Base, shown.Tree, shown.ParentTree, shown.HistoryGap = base, tree, w.lastTree, w.historyGap
@@ -524,27 +545,27 @@ var vmSnapshotErrors = map[string]bool{
 }
 
 // decodeVMDiff reads the run.diff payload a VM sent, refusing anything a
-// diffWatch could not have produced, and the error it reports for a failed
-// snapshot as sessionText.
-func decodeVMDiff(data []byte) (events.RunDiffPayload, string, error) {
+// diffWatch could not have produced, the error it reports for a failed
+// snapshot as sessionText, and whether it marks that failure a refusal.
+func decodeVMDiff(data []byte) (events.RunDiffPayload, string, bool, error) {
 	var p events.RunDiffPayload
 	if len(data) > guest.MaxDiffEventBytes {
-		return p, "", fmt.Errorf("gitengine: diff snapshot of %d bytes exceeds %d", len(data), guest.MaxDiffEventBytes)
+		return p, "", false, fmt.Errorf("gitengine: diff snapshot of %d bytes exceeds %d", len(data), guest.MaxDiffEventBytes)
 	}
 	if err := json.Unmarshal(data, &p); err != nil {
-		return p, "", fmt.Errorf("gitengine: decode diff snapshot: %w", err)
+		return p, "", false, fmt.Errorf("gitengine: decode diff snapshot: %w", err)
 	}
 	for _, id := range []string{p.Base, p.Head, p.Tree} {
 		if id != "" && !validObjectID(id) {
-			return p, "", fmt.Errorf("%w: %q", ErrInvalidObjectID, id)
+			return p, "", false, fmt.Errorf("%w: %q", ErrInvalidObjectID, id)
 		}
 	}
 	if p.SnapshotError != "" && !vmSnapshotErrors[p.SnapshotError] {
 		p.SnapshotError = "Snapshot history unavailable; current change statistics remain live."
 	}
-	reported := p.SnapshotError
+	reported, refused := p.SnapshotError, false
 	if p.NotCurrent != nil {
-		reported = p.NotCurrent.Error
+		reported, refused = p.NotCurrent.Error, p.NotCurrent.Refused
 	}
 	// The server computes the file set itself from the snapshot tree, so the
 	// guest's claimed list is dropped rather than validated and trusted.
@@ -566,7 +587,7 @@ func decodeVMDiff(data []byte) (events.RunDiffPayload, string, error) {
 		}
 	}
 	p.Repo = ""
-	return p, sessionText(reported), nil
+	return p, sessionText(reported), refused, nil
 }
 
 // maxLeftOutPathBytes bounds a path the server takes from a VM's left-out
@@ -576,7 +597,8 @@ const maxLeftOutPathBytes = 4096
 // maxSessionTextBytes bounds what sessionText keeps.
 const maxSessionTextBytes = 1024
 
-// sessionText is text a session reports, made plain: valid UTF-8 with no
+// sessionText is text a session reports, or git says of its checkout's
+// objects, made plain: valid UTF-8 with no
 // control, format (invisible and direction), private-use or other
 // default-ignorable characters, each run of white space one space, cut to
 // maxSessionTextBytes at a character boundary.

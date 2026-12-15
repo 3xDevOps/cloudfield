@@ -395,6 +395,10 @@ type Scheduler struct {
 	// pending holds runs whose row exists but whose provisioning has not reached
 	// runs yet; Delete waits on it and Kill records its request for the handoff.
 	pending map[domain.RunID]*pendingRun
+	// launchRows is held for reading from a launch's row write until the
+	// run is in pending, and for writing while recovery lists active runs,
+	// so recovery never lists a launch's row that pending does not name.
+	launchRows sync.RWMutex
 	// runShellLocks serialize shell lifecycle within one run.
 	runShellLocks map[domain.RunID]*sync.Mutex
 	// runShellReservationMu protects the cross-run reservation map. A Go map

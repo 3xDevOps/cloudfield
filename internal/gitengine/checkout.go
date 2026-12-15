@@ -921,7 +921,10 @@ func (e *Engine) removeRunCheckout(ctx context.Context, run domain.RunID, keep b
 	}
 	e.forgetChecks(run)
 	if e.IsVMCheckout(run) {
-		return e.removeVMCheckout(ctx, run, checkout, meta)
+		if err = e.removeVMCheckout(ctx, run, checkout, meta); err != nil {
+			return err
+		}
+		return e.forgetNotCurrent(ctx, run)
 	}
 	// The checkout goes while source/evidence maintenance is excluded.
 	release, detachErr := e.detachSnapshotStore(ctx, run, checkout)
@@ -945,5 +948,5 @@ func (e *Engine) removeRunCheckout(ctx context.Context, run domain.RunID, keep b
 	if metaErr := os.Remove(meta); metaErr != nil && !errors.Is(metaErr, os.ErrNotExist) {
 		return fmt.Errorf("gitengine: remove session metadata for %s: %w", run, metaErr)
 	}
-	return nil
+	return e.forgetNotCurrent(ctx, run)
 }
