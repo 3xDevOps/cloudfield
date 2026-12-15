@@ -356,7 +356,7 @@ func TestLateEndExecLeavesNewerRowAlone(t *testing.T) {
 	}
 
 	db.rows["m1"] = &store.AssistantSession{MemberID: "m1", Generation: 1}
-	if err := s.endExec(old(), "m1"); err != nil {
+	if err := s.endExec(old(), s.member("m1")); err != nil {
 		t.Fatal(err)
 	}
 	if row := db.rows["m1"]; row.HarnessSessionID != "" || row.Agent != "" || row.Generation != 1 {
@@ -364,7 +364,7 @@ func TestLateEndExecLeavesNewerRowAlone(t *testing.T) {
 	}
 
 	db.rows["m1"] = &store.AssistantSession{MemberID: "m1", Agent: "claude", HarnessSessionID: "new", ExecIdentity: "NEW"}
-	if err := s.endExec(old(), "m1"); err != nil {
+	if err := s.endExec(old(), s.member("m1")); err != nil {
 		t.Fatal(err)
 	}
 	if row := db.rows["m1"]; row.ExecIdentity != "NEW" {
@@ -372,7 +372,7 @@ func TestLateEndExecLeavesNewerRowAlone(t *testing.T) {
 	}
 
 	db.rows["m1"] = &store.AssistantSession{MemberID: "m1", ExecIdentity: "OLD"}
-	if err := s.endExec(old(), "m1"); err != nil {
+	if err := s.endExec(old(), s.member("m1")); err != nil {
 		t.Fatal(err)
 	}
 	if row := db.rows["m1"]; row.ExecIdentity != "" {

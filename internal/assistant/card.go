@@ -496,6 +496,23 @@ func (s *Service) withdraw(ctx context.Context, m *member, id string) error {
 	return nil
 }
 
+// endCard withdraws card id, claimed for a call that a reset discarded
+// the conversation of before the call ran.
+func (s *Service) endCard(m *member, id string) error {
+	if id == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := s.cfg.Store.MoveAssistantCard(ctx, m.id, id, []string{protocol.AssistantCardRunning},
+		store.AssistantCardMove{State: protocol.AssistantCardWithdrawn, Error: errConversationEnded.Error() + " before its call ran"}); err != nil {
+		return fmt.Errorf("assistant: withdraw card %s: %w", id, err)
+	}
+	m.notify()
+	s.cardsChanged(m.id)
+	return nil
+}
+
 // withdrawAll withdraws the member's cards nothing has started: a reset
 // discarded the conversation they belong to. A card decided or raised while
 // the reset runs belongs to the old generation, which claim and Confirm
@@ -617,7 +634,10 @@ func (s *Service) runParked(m *member, id string, ready <-chan struct{}) {
 		return
 	}
 	srv := s.toolServer(m)
-	rpcErr := unchanged(ctx, srv, c)
+	rpcErr := srv.Reachable(c.Method)
+	if rpcErr == nil {
+		rpcErr = unchanged(ctx, srv, c)
+	}
 	if rpcErr == nil {
 		a.Outcome, a.Approval = protocol.AssistantActionApproved, "card"
 		if err = s.noteAction(ctx, conv, m, a, c.Method+" runs now: you approved its card after the call that asked stopped waiting."); err != nil {

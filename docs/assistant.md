@@ -338,8 +338,10 @@ connector's client name and the word connector, such as
 refused.
 
 Installing a toolchain or editing a file is not a Cloudfield action. The
-assistant does it in its own shell in your environment, then offers to save the
-environment.
+assistant does it in its own shell, in its [own sandbox](#where-it-runs), which
+your environment does not see. **Save environment** saves your environment as
+it is, not the assistant's sandbox: to change your environment, run the
+commands the assistant gives you in `cfd terminal`, then let it offer the save.
 
 ## What a launch's task holds
 
@@ -403,6 +405,51 @@ you open another page. Before acting on a session it resolves the target from id
 you wrote, then the page, then recent pages, and asks when more than one fits
 or you moved away from the session it last discussed. Only this assistant sees your
 page; assistants connected from outside Cloudfield, such as ChatGPT, do not.
+
+## What it reads
+
+Some reads sit behind the server option `assistant-access`
+([install.md](install.md#server-options)), off by default. Each gives the
+assistant only what you could see yourself in the dashboard or CLI with your
+role, checked on every call. With the option off, the assistant's tools do not
+list them, its tool socket answers `method not found: <method>`, and a card
+approved for one fails with that error and runs nothing.
+
+Before a read reaches your model provider, Cloudfield removes credential files
+and text shaped like known tokens, keys and passwords; a secret printed in
+another form, in a terminal, a log or a page, and anything in a picture, is not
+removed. A credential file is one whose path, at any depth, has a part named
+`.env`, `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `.netrc`,
+`.git-credentials`, `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, an agent's
+sign-in file such as `credentials.json` or `oauth_creds.json`, `hosts.yml` in a
+`gh` folder, or anything in a `.ssh` folder but `*.pub`; reading one answers
+`credential file: not read`, and so does a file holding a `-----BEGIN` line
+or one the server returns cut short.
+Text such as `ghp_…`, `github_pat_…`, `sk-…`, `xoxb-…`, `Bearer …`, a PEM block,
+the value of an `Authorization:` header or the value of `DB_PASSWORD=…` reads
+`[secret]`; an unquoted value, or a quoted one whose closing quote is missing,
+is blanked to the end of its line. A link keeps its host and path; its user
+name, password, query and fragment are dropped, a path part longer than 24
+characters or holding anything but letters, `.`, `-`, `_` and `~` reads `*`,
+and a link whose host is not a plain name or address reads `[secret]` whole.
+The screen blanks too much rather than let a secret through, so terminal and
+log text the assistant reads may have whole lines or parts of lines replaced
+by `[secret]` or `*`. Each read returns only the fields it lists.
+
+After one of these reads returns text to the assistant, a result or an error,
+it asks before every action for the rest of that conversation: grants, approval
+rules and auto-approval pass nothing in it, and a pause, resume, watch or saved
+preference shows its card too. A read refused whole, such as
+`credential file: not read`, returns none. A conversation that had a turn
+before the server last started counts as one that did. **New conversation**
+starts one that has not.
+
+Only a turn you started reads: a turn a connector such as ChatGPT started gets
+`<method> is not available to connector turns`. A connector cannot ask in a
+conversation that read: `assistant.ask` answers `this conversation has read
+session content; start a new conversation in Cloudfield to ask from <connector>`,
+and a connector prompt already queued fails with that error when its turn
+comes.
 
 ## Approve an action
 
@@ -707,8 +754,8 @@ not covered   the assistant's own shell and file tools, which never ask
 > With auto-approval on, nothing checks a launch, a message to your own session or
 > a save before it happens. Text the assistant reads from sessions, files and web
 > pages can carry injected instructions. The assistant is told to treat it as
-> data, and nothing enforces that. Any program in your environment can also
-> call the assistant's tools and gets the same pass. See
+> data, and nothing enforces that. Any program in its sandbox, such as a
+> command it runs, can also call the assistant's tools and gets the same pass. See
 > [security.md](security.md#the-assistant).
 
 After you approve three cards in a row that auto-approval would have passed,
@@ -723,7 +770,7 @@ then never. **Don't suggest again** stops it.
 The assistant's own shell and file tools run without asking, with or without
 auto-approval. The session starts in the same mode Enhanced sessions use: Claude
 Code `bypassPermissions`, Codex `agent-full-access`. Installing a tool, editing
-a file or running a command in your environment needs no click. A question the
+a file or running a command in its sandbox needs no click. A question the
 agent asks you still appears as a card.
 
 ## Notifications
@@ -844,7 +891,10 @@ and connected apps such as ChatGPT cannot reach them.
 
 - **Save one:** say "remember", "from now on" or "always". The assistant
   saves your own words from that message without a card, and the transcript
-  shows **Saved** or **Updated** with the text. A preference is at least 3
+  shows **Saved** or **Updated** with the text. In a conversation that read
+  through the reads of [What it reads](#what-it-reads), it shows a card
+  first, with the words it saves and the workspace, and approving it saves
+  exactly those. A preference is at least 3
   words and 12 characters and at most 500 characters; the assistant saves at
   most 3 per message and you keep at most 200. Saving text you already keep
   for the same workspace, or for all of them, fails with

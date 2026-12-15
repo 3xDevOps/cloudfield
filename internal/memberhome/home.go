@@ -49,7 +49,8 @@ func refusePath(raw string) error {
 	return refuse(ErrConfigDenied, "%q is not a path inside the home", raw)
 }
 
-var shippedDenyNames = sync.OnceValue(func() []string {
+// ShippedDenyNames are every shipped harness's credential basenames.
+var ShippedDenyNames = sync.OnceValue(func() []string {
 	var names []string
 	for _, p := range harness.Profiles() {
 		names = append(names, p.DenyNames...)
@@ -68,7 +69,7 @@ func homeLocked(rel string) bool {
 			return true
 		}
 	}
-	return profilesvc.DeniedBasename(rel, shippedDenyNames())
+	return profilesvc.DeniedBasename(rel, ShippedDenyNames())
 }
 
 // pinnedLoginPaths are the home paths a session mounts a login over: a

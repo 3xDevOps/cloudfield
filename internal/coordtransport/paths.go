@@ -74,6 +74,10 @@ const (
 	// context it keeps through compaction, so hooks and the MCP bridge do
 	// not repeat it.
 	RoleCardEnv = "AETHER_ROLE_CARD"
+	// AssistantAccessEnv is "1" in the assistant's bridge while the
+	// server's assistant-access option is on, so it lists the reads behind
+	// it.
+	AssistantAccessEnv = "CLOUDFIELD_ASSISTANT_ACCESS"
 	// HarnessEnv names the run's harness in its container.
 	HarnessEnv = "AETHER_HARNESS"
 	// SubsessionEnv is "1" in the container of a run another run started.

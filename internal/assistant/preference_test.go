@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -43,6 +44,11 @@ type prefFixture struct {
 	mu   sync.Mutex
 	msg  acphost.UserMessage
 	open bool
+	// marked marks the conversation as one that read outside text.
+	marked atomic.Bool
+	// approved, when set, runs once a card's call was approved, before the
+	// call runs.
+	approved func()
 }
 
 func newPrefFixture(t *testing.T) *prefFixture {
@@ -80,7 +86,19 @@ func newPrefFixture(t *testing.T) *prefFixture {
 		defer f.mu.Unlock()
 		return f.msg, f.open
 	}
-	srv := &tools.Server{Caller: caller, Confirm: f.svc.approver(f.m), Member: string(alice.ID)}
+	approve := f.svc.approver(f.m)
+	confirm := func(ctx context.Context, c protocol.AssistantConfirmation) error {
+		err := approve(ctx, c)
+		f.mu.Lock()
+		approved := f.approved
+		f.mu.Unlock()
+		if err == nil && approved != nil {
+			approved()
+		}
+		return err
+	}
+	srv := &tools.Server{Caller: grantGate{Caller: caller, s: f.svc, m: f.m}, Confirm: confirm, Member: string(alice.ID),
+		Marked: func(context.Context) bool { return f.marked.Load() }}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ctx, ln) }()
@@ -863,5 +881,99 @@ func TestPromptThatWaitedThroughAResetIsRefused(t *testing.T) {
 	}
 	if err = wait(t, waiting); !errors.Is(err, errConversationEnded) {
 		t.Fatalf("prompt that waited through a reset = %v; want it refused", err)
+	}
+}
+
+// rememberAsync saves p on the tool socket and returns where the call ends.
+func (f *prefFixture) rememberAsync(p protocol.AssistantRememberParams) <-chan error {
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.remember(p)
+		done <- err
+	}()
+	return done
+}
+
+// TestMarkedRememberRefusesASecretBeforeItsCard: in a conversation that
+// read outside text, a preference holding a secret is refused before any
+// card shows it or stores it.
+func TestMarkedRememberRefusesASecretBeforeItsCard(t *testing.T) {
+	f := newPrefFixture(t)
+	f.marked.Store(true)
+	f.say(1, "remember to always use token="+genericSecret+" for the API")
+	err := f.refusedBeforeCard(protocol.AssistantRememberParams{Text: "always use token=" + genericSecret + " for the API"})
+	if errCode(err) != protocol.CodeDenied || strings.Contains(err.Error(), genericSecret) {
+		t.Fatalf("remember a secret = %v; want denied without the value", err)
+	}
+}
+
+// TestMarkedRememberCardShowsWhatItSaves: the card of a save shows the
+// member's own words it saves, which can differ in symbols from the text
+// the assistant asked for, and the approved save stores exactly those.
+func TestMarkedRememberCardShowsWhatItSaves(t *testing.T) {
+	f := newPrefFixture(t)
+	f.marked.Store(true)
+	f.say(1, "from now on prefer C# for tools")
+	done := f.rememberAsync(protocol.AssistantRememberParams{Text: "prefer C++ for tools"})
+	card := pendingCards(t, f.svc, f.m)[0]
+	if err := f.svc.Confirm(t.Context(), f.m.id, card.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := wait(t, done); err != nil {
+		t.Fatal(err)
+	}
+	list, err := f.mine()
+	if err != nil || len(list) != 1 {
+		t.Fatalf("preferences = %+v, %v", list, err)
+	}
+	if !strings.Contains(card.Summary, fmt.Sprintf("%q", list[0].Text)) {
+		t.Fatalf("card %q saved %q; want the card to show the saved text", card.Summary, list[0].Text)
+	}
+}
+
+// TestApprovedRememberCardFinishes: the card of a save reaches its final
+// state whether the save succeeds or is refused, and records its outcome
+// under the card.
+func TestApprovedRememberCardFinishes(t *testing.T) {
+	f := newPrefFixture(t)
+	f.marked.Store(true)
+	f.say(1, "always remember: prefer table output")
+	save := func(text string, before func()) (protocol.AssistantConfirmation, error) {
+		t.Helper()
+		done := f.rememberAsync(protocol.AssistantRememberParams{Text: text})
+		card := pendingCards(t, f.svc, f.m)[0]
+		before()
+		if err := f.svc.Confirm(t.Context(), f.m.id, card.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		return card, wait(t, done)
+	}
+	card, err := save("prefer table output", func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused, err := save("prefer table output", func() {
+		if perr := f.db.PutAssistantSettings(t.Context(), f.m.id, store.AssistantSettings{ShareView: true}); perr != nil {
+			t.Fatal(perr)
+		}
+	})
+	if errCode(err) != protocol.CodeDenied {
+		t.Fatalf("save approved after memory was turned off = %v; want refused", err)
+	}
+	for id, want := range map[string]string{card.ID: protocol.AssistantCardSucceeded, refused.ID: protocol.AssistantCardFailed} {
+		got, err := f.svc.Card(t.Context(), f.m.id, id)
+		if err != nil || got.State != want {
+			t.Errorf("card %s = %q, %v; want %s", id, got.State, err, want)
+		}
+	}
+	var done []protocol.AssistantAction
+	for _, records := range actions(t, f.svc, f.m) {
+		last := records[len(records)-1]
+		if last.ConfirmationID == card.ID || last.ConfirmationID == refused.ID {
+			done = append(done, last)
+		}
+	}
+	if len(done) != 2 || done[0].Outcome != protocol.AssistantActionSucceeded || done[1].Outcome != protocol.AssistantActionFailed {
+		t.Fatalf("outcomes recorded under the cards = %+v; want succeeded, then failed", done)
 	}
 }

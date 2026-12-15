@@ -157,6 +157,9 @@ func (s *Scheduler) assistantSignedIn(member domain.MemberID, agent string) (boo
 // AssistantSignInRecorded reports whether a sign-in for the member's
 // assistant ever began, or any agent has a sign-in record.
 func (s *Scheduler) AssistantSignInRecorded(member domain.MemberID) (bool, error) {
+	if fakeAssistant("claude") {
+		return true, nil
+	}
 	_, err := os.Stat(filepath.Join(assistantSignInDir(s.cfg.AssistantDir, member), signInStarted))
 	if err == nil {
 		return true, nil

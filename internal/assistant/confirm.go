@@ -70,15 +70,19 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 		if derr != nil {
 			slog.Warn("assistant: no grant decision, so no grant passes the call", "member", m.id, "method", c.Method, "error", derr)
 		}
-		switch d.Kind {
-		case grant.Pass:
+		// In a conversation that read outside text, that text may drive the
+		// call, so neither a grant, a rule nor auto-approval passes it.
+		marked := d.Kind != grant.Refuse && s.outsideRead(ctx, m)
+		switch {
+		case marked:
+		case d.Kind == grant.Pass:
 			passed, err = s.approveByGrant(ctx, conv, m, c, turn, d, entry)
-		case grant.Rules:
+		case d.Kind == grant.Rules:
 			passed, err = s.approveByRule(ctx, conv, m, &c, entry)
 			if !passed && err == nil {
 				passed, err = s.autoApprove(ctx, conv, m, c, entry)
 			}
-		case grant.Refuse:
+		case d.Kind == grant.Refuse:
 			err = &protocol.Error{Code: protocol.CodeDenied, Message: c.Method + " was not run: " + d.Reason}
 		}
 		if passed {
@@ -517,7 +521,7 @@ func (c actionCaller) Call(ctx context.Context, method string, params json.RawMe
 			owner, rpcErr = tools.OwnerName(ctx, c.Caller, string(c.m.id), a.Target.RunID)
 		}
 		a.OtherOwner = owner
-		a.Summary = reversibleSummary(method, params, a.Target.RunID, owner)
+		a.Summary = tools.ReversibleSummary(method, params, a.Target.RunID, owner)
 		if rpcErr != nil {
 			rpcErr = &protocol.Error{Code: rpcErr.Code, Message: "look up the owner of session " + a.Target.RunID + ": " + rpcErr.Message}
 			c.record(conv, method, a, nil, rpcErr)
@@ -584,52 +588,4 @@ func created(result json.RawMessage, target protocol.AssistantActionTarget) *pro
 		return nil
 	}
 	return &protocol.AssistantActionTarget{RunID: ids.Run.ID, WorkspaceID: ids.Run.WorkspaceID}
-}
-
-const unreadableWatch = "Watch (unreadable parameters)"
-
-func reversibleSummary(method string, params json.RawMessage, run, owner string) string {
-	switch method {
-	case protocol.MethodWatchCreate:
-		p, err := protocol.DecodeParams[protocol.WatchCreateParams](params)
-		if err != nil {
-			return unreadableWatch
-		}
-		t := p.Target
-		var target string
-		switch {
-		case t.Kind == protocol.WatchTargetRun && t.RunID != "":
-			target = "session " + t.RunID
-		case t.Kind == protocol.WatchTargetPR && t.Repo != "":
-			target = fmt.Sprintf("pull request %s#%d", t.Repo, t.Number)
-		default:
-			raw, _ := json.Marshal(t)
-			target = "target " + string(raw)
-		}
-		conditions := "its default conditions"
-		if len(p.Conditions) > 0 {
-			conditions = strings.Join(p.Conditions, ", ")
-		}
-		return fmt.Sprintf("Watch %s for %s", target, conditions)
-	case protocol.MethodWatchUpdate:
-		p, err := protocol.DecodeParams[protocol.WatchUpdateParams](params)
-		if err != nil || p.WatchID == "" {
-			return unreadableWatch
-		}
-		switch {
-		case p.Paused == nil || len(p.Conditions) > 0 || p.ExpiresAt != "" || p.Label != nil:
-			return "Change watch " + p.WatchID
-		case *p.Paused:
-			return "Pause watch " + p.WatchID
-		}
-		return "Resume watch " + p.WatchID
-	}
-	verb := "Pause"
-	if method == protocol.MethodRunResume {
-		verb = "Resume"
-	}
-	if owner != "" {
-		return fmt.Sprintf("%s session %s, owned by %s", verb, run, owner)
-	}
-	return verb + " session " + run
 }

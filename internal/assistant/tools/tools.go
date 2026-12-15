@@ -24,6 +24,7 @@ import (
 	"github.com/3xDevOps/cloudfield/docs"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/secretscreen"
 	"github.com/3xDevOps/cloudfield/internal/templates"
 )
 
@@ -134,6 +135,19 @@ type Server struct {
 	// Delegates reports whether the member uses grants (store.DelegateEngaged);
 	// question.answer is refused to anyone else. Nil refuses it.
 	Delegates func(ctx context.Context) (bool, error)
+	// Access is the server's assistant-access option: with it off, the
+	// methods of accessTiers are not served.
+	Access bool
+	// Marked reports whether the conversation read outside text: a read of
+	// accessTiers passed in it. Then every call that changes state shows
+	// its card. Nil marks none.
+	Marked func(ctx context.Context) bool
+	// AdmitRead admits a call of accessTiers in one step: it refuses one no
+	// turn the member started may make now, before any card, or returns
+	// passed, which marks the conversation it admitted the call in. A
+	// read's passed runs once its reply, a result or an error, was written
+	// to the socket. Nil refuses every one.
+	AdmitRead func(ctx context.Context, method string) (passed func(), refused *protocol.Error)
 }
 
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
@@ -197,8 +211,11 @@ func (s *Server) serve(ctx context.Context, conn net.Conn) {
 			continue
 		}
 		req, resp, ok := protocol.ParseRequest(line)
+		received := func() {}
 		if ok {
-			result, rpcErr := s.dispatchWatched(ctx, conn, r, req)
+			var result json.RawMessage
+			var rpcErr *protocol.Error
+			result, rpcErr, received = s.dispatchWatched(ctx, conn, r, req)
 			if rpcErr != nil {
 				resp.Error = rpcErr
 			} else {
@@ -209,7 +226,11 @@ func (s *Server) serve(ctx context.Context, conn net.Conn) {
 		if err != nil || conn.SetWriteDeadline(time.Now().Add(idleTimeout)) != nil {
 			return
 		}
-		if _, err := conn.Write(append(out, '\n')); err != nil {
+		n, err := conn.Write(append(out, '\n'))
+		if n > 0 {
+			received()
+		}
+		if err != nil {
 			return
 		}
 	}
@@ -218,7 +239,7 @@ func (s *Server) serve(ctx context.Context, conn net.Conn) {
 // dispatchWatched runs req with a context that ends when the caller hangs up,
 // so a call nobody can read the result of stops waiting for its card. The
 // wait for a card outlasts the idle deadline, which is lifted meanwhile.
-func (s *Server) dispatchWatched(ctx context.Context, conn net.Conn, r *bufio.Reader, req protocol.Request) (json.RawMessage, *protocol.Error) {
+func (s *Server) dispatchWatched(ctx context.Context, conn net.Conn, r *bufio.Reader, req protocol.Request) (json.RawMessage, *protocol.Error, func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	_ = conn.SetReadDeadline(time.Time{})
@@ -229,43 +250,69 @@ func (s *Server) dispatchWatched(ctx context.Context, conn net.Conn, r *bufio.Re
 			cancel()
 		}
 	}()
-	result, rpcErr := s.dispatch(ctx, req)
+	result, rpcErr, received := s.dispatch(ctx, req)
 	_ = conn.SetReadDeadline(time.Now())
 	<-watching
-	return result, rpcErr
+	return result, rpcErr, received
 }
 
-func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMessage, *protocol.Error) {
-	tier, allowed := tiers[req.Method]
+// dispatch serves req. received, which serve runs once the reply was
+// written to the socket, marks the conversation a read of accessTiers was
+// admitted in when the reply holds text the read returned.
+func (s *Server) dispatch(ctx context.Context, req protocol.Request) (_ json.RawMessage, _ *protocol.Error, received func()) {
+	received = func() {}
+	tier, allowed := s.tier(req.Method)
 	if !allowed {
 		slog.Info("assistant tool", "method", req.Method, "tier", "none", "outcome", "method_not_found")
-		return nil, &protocol.Error{Code: protocol.CodeMethodNotFound, Message: fmt.Sprintf(
-			"method not found: %s; allowed methods: %s", req.Method, strings.Join(allowedMethods(), ", "))}
+		return nil, s.Reachable(req.Method), received
+	}
+	shape, screened := accessShape(req.Method)
+	var admitted func()
+	if screened {
+		passed, rpcErr := s.admitRead(ctx, req.Method)
+		if rpcErr != nil {
+			slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", "refused")
+			return nil, rpcErr, received
+		}
+		if tier == tierRead {
+			admitted = passed
+		}
+		params, err := secretscreen.Request(shape, req.Params)
+		if err != nil {
+			return nil, screenError(req.Method, err), received
+		}
+		req.Params = params
 	}
 	if req.Method == protocol.MethodQuestionAnswer {
 		if rpcErr := s.answersQuestions(ctx); rpcErr != nil {
 			slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", "no_grants")
-			return nil, rpcErr
+			return nil, rpcErr, received
 		}
 	}
 	if rpcErr := refusedWatch(req); rpcErr != nil {
-		return nil, rpcErr
+		return nil, rpcErr, received
 	}
 	if rpcErr := refusedLease(req); rpcErr != nil {
-		return nil, rpcErr
+		return nil, rpcErr, received
 	}
 	relay, rpcErr := s.relayed(ctx, req)
 	if rpcErr != nil {
-		return nil, rpcErr
+		return nil, rpcErr, received
 	}
 	asks, ended, rpcErr := s.pausesOrResumes(ctx, req)
 	if rpcErr != nil {
-		return nil, rpcErr
+		return nil, rpcErr, received
 	}
-	if len(relay) > 0 || asks {
+	if len(relay) > 0 || asks || tier == tierReversible && s.marked(ctx) {
 		tier = tierConfirmed
 	}
 	result, rpcErr := s.run(ctx, req, tier)
+	if screened {
+		var returned bool
+		if result, rpcErr, returned = screenReply(req.Method, shape, req.Params, result, rpcErr); returned && admitted != nil {
+			received = admitted
+		}
+	}
 	outcome := "ok"
 	if rpcErr != nil {
 		outcome = fmt.Sprintf("error %d", rpcErr.Code)
@@ -273,7 +320,7 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMe
 		s.Follow(context.WithoutCancel(ctx), ended)
 	}
 	slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", outcome)
-	return result, rpcErr
+	return result, rpcErr, received
 }
 
 // pausesOrResumes reports whether a run.pause or run.resume asks the member
@@ -411,6 +458,13 @@ func (s *Server) run(ctx context.Context, req protocol.Request, tier string) (js
 		if result, ok := s.replayTemplateLaunch(ctx, req); ok {
 			return result, nil
 		}
+		if req.Method == protocol.MethodAssistantRemember {
+			var pinned protocol.AssistantRememberCard
+			if rpcErr := s.call(ctx, protocol.MethodAssistantRememberCheck, req.Params, &pinned); rpcErr != nil {
+				return nil, rpcErr
+			}
+			req.Params, _ = json.Marshal(pinned)
+		}
 		c := protocol.AssistantConfirmation{Method: req.Method, Params: req.Params, CreatedAt: time.Now().UTC(), Reason: reason}
 		if rpcErr := s.Summarize(ctx, &c); rpcErr != nil {
 			return nil, rpcErr
@@ -471,9 +525,11 @@ func (s *Server) Call(ctx context.Context, method string, params json.RawMessage
 // replayTemplateLaunch returns the run a keyed template.launch already
 // started, without a card: a retry after a lost reply must get it even when
 // the template has since changed or gone, which the card would refuse. It
-// launches nothing, so a key with no run falls through to the card.
+// launches nothing, so a key with no run falls through to the card, as
+// every call does in a marked conversation: the replay reserves the key
+// and follows the run before anyone approves.
 func (s *Server) replayTemplateLaunch(ctx context.Context, req protocol.Request) (json.RawMessage, bool) {
-	if req.Method != protocol.MethodTemplateLaunch {
+	if req.Method != protocol.MethodTemplateLaunch || s.marked(ctx) {
 		return nil, false
 	}
 	var fields map[string]json.RawMessage
@@ -1010,6 +1066,10 @@ func (s *Server) summarizeRelay(ctx context.Context, req protocol.Request, c *pr
 	if rpcErr != nil {
 		return rpcErr
 	}
+	if len(relay) == 0 {
+		c.Summary = ReversibleSummary(req.Method, req.Params, "", "")
+		return nil
+	}
 	var watched string
 	if req.Method == protocol.MethodWatchCreate {
 		p, _ := protocol.DecodeParams[protocol.WatchCreateParams](req.Params)
@@ -1252,15 +1312,6 @@ func docTopics() ([]string, error) {
 		}
 	}
 	return topics, nil
-}
-
-func allowedMethods() []string {
-	names := make([]string, 0, len(tiers))
-	for name := range tiers {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	return names
 }
 
 // capReader fails the read past left bytes so one oversized line cannot
