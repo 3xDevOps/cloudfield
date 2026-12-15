@@ -165,6 +165,9 @@ func (d *DB) GetMemoryEntry(ctx context.Context, member domain.MemberID, id stri
 	if err != nil {
 		return memstore.Entry{}, fmt.Errorf("store: get memory entry: %w", err)
 	}
+	if err = d.markIfPrivate(ctx, member, a, e); err != nil {
+		return memstore.Entry{}, err
+	}
 	return e, nil
 }
 
@@ -183,6 +186,9 @@ func (d *DB) GetMemoryEntryByPath(ctx context.Context, member domain.MemberID, k
 	}
 	if err != nil {
 		return memstore.Entry{}, fmt.Errorf("store: get memory entry: %w", err)
+	}
+	if err = d.markIfPrivate(ctx, member, a, e); err != nil {
+		return memstore.Entry{}, err
 	}
 	return e, nil
 }
@@ -234,6 +240,11 @@ func putMemoryEntryTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, i
 	if err := memstore.CheckWrite(w); err != nil {
 		return memstore.Entry{}, err
 	}
+	touched, err := touchedPrivateTx(ctx, tx, member, w)
+	if err != nil {
+		return memstore.Entry{}, err
+	}
+	w.TouchedPrivate = touched
 	state := w.State
 	if state == "" {
 		state = memstore.StateOnWrite(w.Trust)

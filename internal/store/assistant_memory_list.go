@@ -58,6 +58,9 @@ func (d *DB) ListMemoryEntries(ctx context.Context, member domain.MemberID, q me
 	if offset+len(out) < page.Total {
 		page.Next = strconv.Itoa(offset + len(out))
 	}
+	if err = d.markIfPrivate(ctx, member, q.Audience, out...); err != nil {
+		return nil, memstore.Page{}, err
+	}
 	return out, page, nil
 }
 
@@ -185,6 +188,9 @@ func (d *DB) SearchAssistantMemory(ctx context.Context, member domain.MemberID, 
 	}
 	if q.Limit > 0 && len(out) > q.Limit {
 		out = out[:q.Limit]
+	}
+	if err = d.markIfPrivate(ctx, member, q.Audience, out...); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

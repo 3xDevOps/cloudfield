@@ -177,9 +177,14 @@ func putRuleEntryTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, rul
 	case err != nil:
 		return memstore.Entry{}, fmt.Errorf("store: put rule entry: %w", err)
 	}
+	touched, err := touchedPrivateTx(ctx, tx, member, w)
+	if err != nil {
+		return memstore.Entry{}, err
+	}
 	next := cur
 	next.Body, next.Reason, next.ReasonBy, next.WorkspaceID = w.Body, w.Reason, w.ReasonBy, w.WorkspaceID
 	next.UntilAt, next.UntilEvent, next.SourceKind, next.SourceRef = w.UntilAt, w.UntilEvent, w.SourceKind, w.SourceRef
+	next.TouchedPrivate = cur.TouchedPrivate || touched
 	changedBy := w.ChangedBy
 	if changedBy == "" {
 		changedBy = w.WrittenBy

@@ -85,6 +85,9 @@ func (s *Service) grantRaised(ctx context.Context, member domain.MemberID, grant
 }
 
 func (s *Service) connectorCard(ctx context.Context, member domain.MemberID, c Card) (ConnectorCard, error) {
+	if c.PrivateRead != "" {
+		return ConnectorCard{Card: c, AetherOnly: true}, nil
+	}
 	text := c.FullText()
 	shows, err := s.showsPreference(ctx, member, c.shownValues())
 	if err != nil {

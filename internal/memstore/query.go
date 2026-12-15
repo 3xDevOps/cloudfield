@@ -79,7 +79,10 @@ type Write struct {
 	// TouchedPrivate marks a write from a context that read a private
 	// entry (M-05).
 	TouchedPrivate bool
-	Device         string
+	// FromConversation is a write from the member's conversation: it is
+	// stored touched_private while that conversation is marked.
+	FromConversation bool
+	Device           string
 }
 
 // Edit changes an entry's body, reason, until or scope; nil leaves one as

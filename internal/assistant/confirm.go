@@ -67,6 +67,7 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 		turn := origin.ForGrant(entry != "")
 		d, derr := s.authority(ctx, grant.Call{Origin: turn, Member: m.id, Method: c.Method,
 			Params: c.Params, Confirmed: true, OtherMember: c.OtherMember})
+		d = s.privateReadGate(ctx, m, &c, d)
 		if derr != nil {
 			slog.Warn("assistant: no grant decision, so no grant passes the call", "member", m.id, "method", c.Method, "error", derr)
 		}
