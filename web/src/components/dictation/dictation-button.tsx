@@ -323,14 +323,14 @@ export function DictationButton({ textarea, onInsert, hints }: {
   return (
     <span ref={mine} data-dictation className="inline-flex shrink-0">
       {phase.kind !== 'idle' && (
-        // Drawn small beside the pill on a touch screen; its target reaches 44 px up, down and to the left, never over the pill.
+        // On a touch screen the 44 px box is its own room in the row, with the cross at the pill's side.
         <Button
           type="button"
           size="icon-sm"
           variant="ghost"
           label="Cancel dictation"
           hint="Cancel dictation (Escape)"
-          className="self-center pointer-fine:mr-0.5 coarse:size-5 coarse:after:-inset-y-3 coarse:after:-left-6 coarse:after:right-0"
+          className="self-center pointer-fine:mr-0.5 coarse:justify-end coarse:pr-px coarse:after:inset-0"
           onMouseDown={(event) => event.preventDefault()}
           onClick={cancel}
         >
