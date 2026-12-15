@@ -30,6 +30,8 @@ type AssistantSession struct {
 	// Temporary keeps the conversation from reading or saving preferences
 	// until a reset.
 	Temporary bool
+	// LastSeq is the floor no new item log of the member starts below.
+	LastSeq   int64
 	UpdatedAt time.Time
 }
 
@@ -72,6 +74,7 @@ type AssistantSettings struct {
 type AssistantStore interface {
 	AssistantCardStore
 	AssistantQueueStore
+	AssistantHistoryStore
 	// GetAssistantSession returns ErrNotFound when the member has none.
 	GetAssistantSession(ctx context.Context, member domain.MemberID) (*AssistantSession, error)
 	// PutAssistantSession stores everything but the generation.
@@ -106,10 +109,10 @@ func (d *DB) GetAssistantSession(ctx context.Context, member domain.MemberID) (*
 	var session AssistantSession
 	var updatedAt int64
 	err := d.db.QueryRowContext(ctx,
-		`SELECT member_id, agent, harness_session_id, exec_identity, default_model, generation, temporary, updated_at
+		`SELECT member_id, agent, harness_session_id, exec_identity, default_model, generation, temporary, last_seq, updated_at
 		 FROM assistant_sessions WHERE member_id = ?`, member).
 		Scan(&session.MemberID, &session.Agent, &session.HarnessSessionID, &session.ExecIdentity, &session.DefaultModel, &session.Generation, &session.Temporary,
-			&updatedAt)
+			&session.LastSeq, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -153,21 +156,29 @@ func (d *DB) ResetAssistantSession(ctx context.Context, member domain.MemberID) 
 		return 0, fmt.Errorf("store: reset assistant session: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	generation, err := resetAssistantSession(ctx, tx, member)
+	if err != nil {
+		return 0, fmt.Errorf("store: reset assistant session: %w", err)
+	}
+	if err = tx.Commit(); err != nil {
+		return 0, fmt.Errorf("store: reset assistant session: %w", err)
+	}
+	return generation, nil
+}
+
+func resetAssistantSession(ctx context.Context, tx *sql.Tx, member domain.MemberID) (int64, error) {
 	var generation int64
-	err = tx.QueryRowContext(ctx,
+	err := tx.QueryRowContext(ctx,
 		`INSERT INTO assistant_sessions (member_id, agent, harness_session_id, generation, updated_at)
 		 VALUES (?, '', '', 1, unixepoch())
 		 ON CONFLICT(member_id) DO UPDATE SET
 		   agent = '', harness_session_id = '', default_model = '', generation = generation + 1, temporary = 0, updated_at = excluded.updated_at
 		 RETURNING generation`, member).Scan(&generation)
 	if err != nil {
-		return 0, fmt.Errorf("store: reset assistant session: %w", mapConstraint(err, ErrNotFound))
+		return 0, mapConstraint(err, ErrNotFound)
 	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM assistant_prompt_keys WHERE member_id = ?`, member); err != nil {
-		return 0, fmt.Errorf("store: reset assistant session: %w", err)
-	}
-	if err = tx.Commit(); err != nil {
-		return 0, fmt.Errorf("store: reset assistant session: %w", err)
+		return 0, err
 	}
 	return generation, nil
 }

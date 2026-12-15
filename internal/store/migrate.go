@@ -3626,6 +3626,38 @@ ALTER TABLE workspaces ADD COLUMN branch_prefix TEXT;
 	`
 ALTER TABLE runs ADD COLUMN last_used_at INTEGER;
 `,
+	// v166: each member's Assistant conversations, kept across New
+	// conversation (store/assistant_history.go); last_seq is the floor no
+	// new item log starts below. A temporary conversation's card that was
+	// running when it ended goes once it stops running.
+	`
+CREATE TABLE assistant_conversations (
+	member_id   TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	generation  INTEGER NOT NULL,
+	agent       TEXT NOT NULL,
+	first_seq   INTEGER NOT NULL,
+	last_seq    INTEGER NOT NULL DEFAULT 0,
+	started_at  INTEGER NOT NULL,
+	ended_at    INTEGER NOT NULL DEFAULT 0,
+	end_reason  TEXT NOT NULL DEFAULT '' CHECK (end_reason IN ('', 'new', 'agent_switch', 'deleted')),
+	state       TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'closed', 'removed')),
+	removed_by  TEXT NOT NULL DEFAULT '' CHECK (removed_by IN ('', 'retention', 'person', 'temporary')),
+	removed_at  INTEGER NOT NULL DEFAULT 0,
+	temporary   INTEGER NOT NULL DEFAULT 0,
+	bytes       INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (member_id, generation),
+	CHECK (state = 'open' OR last_seq >= first_seq - 1)
+);
+CREATE INDEX idx_assistant_conversations_seq ON assistant_conversations(member_id, first_seq);
+ALTER TABLE assistant_sessions ADD COLUMN last_seq INTEGER NOT NULL DEFAULT 0;
+CREATE TRIGGER assistant_cards_temporary_done AFTER UPDATE OF state ON assistant_cards
+WHEN OLD.state = 'running' AND NEW.state NOT IN ('pending', 'approved', 'running')
+	AND EXISTS (SELECT 1 FROM assistant_conversations c WHERE c.member_id = NEW.member_id AND c.generation = NEW.generation
+		AND c.removed_by = 'temporary')
+BEGIN
+	DELETE FROM assistant_cards WHERE member_id = NEW.member_id AND id = NEW.id;
+END;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
