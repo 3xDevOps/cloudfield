@@ -164,6 +164,8 @@ internal/memberevent: reached only through the scheduler, by way of watch; it ro
 internal/selfupdate: the VM engine, gitengine and the scheduler take only the server command name a hint prints, which its unit tests cover
 internal/macinstall: reached only through selfupdate
 internal/serverunit: reached only through the scheduler, for the restart command a hint prints
+internal/ops: reached only through a scheduler unit test of the assistant screen reads, with no VM
+internal/templates: reached only through ops
 '
 cd "$script_dir/.."
 kvm_files=$(grep -rl --include='*_test.go' -E '^//go:build .*kvm' internal)
