@@ -24,8 +24,9 @@ type dailyCase struct {
 var dailyCases = map[string]dailyCase{}
 
 // TestDailyMethodsHaveTheirOwnCard: every method behind assistant-actions
-// gets the card its case names, within the limits, with its facts, and
-// never with the assistant's reason in it.
+// gets the card its case names, within the limits, with its facts, with
+// no line that repeats its label, and never with the assistant's reason
+// in it.
 func TestDailyMethodsHaveTheirOwnCard(t *testing.T) {
 	for method := range dailyMethods {
 		tc, ok := dailyCases[method]
@@ -49,6 +50,11 @@ func TestDailyMethodsHaveTheirOwnCard(t *testing.T) {
 		}
 		if rpcErr := protocol.ValidateDailyCard(method, c.Daily); rpcErr != nil {
 			t.Errorf("%s: %v", method, rpcErr)
+		}
+		for _, l := range c.Daily.Lines {
+			if strings.HasPrefix(strings.ToLower(l.Value), strings.ToLower(l.Label)) {
+				t.Errorf("%s line %q repeats its label: %q", method, l.Label, l.Value)
+			}
 		}
 		raw, _ := json.Marshal(c.Daily)
 		if strings.Contains(string(raw), c.Reason) {

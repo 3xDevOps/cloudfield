@@ -238,9 +238,9 @@ With the server option `assistant-actions` on
 ([assistant.md](assistant.md#what-it-does-on-a-card)), the Assistant's tool
 `aether_session_control` acts on one session. Every action shows its card
 first and runs only when you tap **Approve**; no approval rule, grant or
-auto-approval passes it. On another member's session the card says
-"Owned by <name>.", and when someone else holds the session's control it
-says "Controlled by <name>.".
+auto-approval passes it. On another member's session the card's
+**Owned by** line names its owner, and when someone else holds the
+session's control its **Controlled by** line names them.
 
 | Action | Card title | What it calls | What runs |
 |---|---|---|---|

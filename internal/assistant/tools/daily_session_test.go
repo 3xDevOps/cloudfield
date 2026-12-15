@@ -102,7 +102,7 @@ func TestDailyControlledByOtherNoCard(t *testing.T) {
 	}
 	for _, method := range []string{protocol.MethodRunWaitCancel, protocol.MethodRunWake, protocol.MethodRunChildrenAllow} {
 		card, _, _, rpcErr := cardOf(t, controlled, method, sessionCalls[method])
-		if rpcErr != nil || lineOf(card, "Control") != "Controlled by Grace." {
+		if rpcErr != nil || lineOf(card, "Controlled by") != "Grace" {
 			t.Errorf("%s while Grace controls the session = %v, lines %+v; want a card naming her", method, rpcErr, card.Lines)
 		}
 	}
@@ -181,7 +181,7 @@ func TestDailySubsessionsOnOwnerOnly(t *testing.T) {
 		t.Fatalf("subsessions on for Grace's session = %v, %d cards; want %q and no card", rpcErr, len(cards), want)
 	}
 	card, _, _, rpcErr := cardOf(t, teammate, protocol.MethodRunChildrenAllow, `{"run_id":"run-1","children":""}`)
-	if rpcErr != nil || card.Title != "Follow the owner's subsession setting" || lineOf(card, "Owner") != "Owned by Grace." || lineOf(card, "Now") != "off" {
+	if rpcErr != nil || card.Title != "Follow the owner's subsession setting" || lineOf(card, "Owned by") != "Grace" || lineOf(card, "Now") != "off" {
 		t.Fatalf("Grace's session back to her setting = %v, %+v", rpcErr, card)
 	}
 	card, _, _, rpcErr = cardOf(t, sessionRun(""), protocol.MethodRunChildrenAllow, `{"run_id":"run-1","children":"on"}`)
@@ -198,7 +198,7 @@ func TestSessionControlCardsTeammate(t *testing.T) {
 			continue
 		}
 		card, c, _, rpcErr := cardOf(t, sessionRun(`"member_id":"m2"`), method, params)
-		if rpcErr != nil || !c.OtherMember || c.OtherOwner != "Grace" || lineOf(card, "Owner") != "Owned by Grace." {
+		if rpcErr != nil || !c.OtherMember || c.OtherOwner != "Grace" || lineOf(card, "Owned by") != "Grace" {
 			t.Errorf("%s on Grace's session = %v, other %v %q, lines %+v; want a card naming her", method, rpcErr, c.OtherMember, c.OtherOwner, card.Lines)
 		}
 	}
@@ -337,7 +337,7 @@ func TestDailyRepublishCardRows(t *testing.T) {
 		`{"branch":"fix-login","head":"0123abcd","outcome":"failed","retry":true},` +
 		`{"branch":"wip","head":"4567ef01","outcome":"checkout-kept","retry":false,"retry_reason":"it holds a stash"}]`)
 	card, c, facts, rpcErr := cardOf(t, ended, protocol.MethodRunRepublish, `{"run_id":"run-1","branches":[]}`)
-	if rpcErr != nil || card.Title != "Publish branches again" || lineOf(card, "Owner") != "Owned by Grace." ||
+	if rpcErr != nil || card.Title != "Publish branches again" || lineOf(card, "Owned by") != "Grace" ||
 		lineOf(card, "Effect") != "Runs the hourly try now, for at most 5 minutes." || lineOf(card, "Commits") != republishNoCommit ||
 		card.Body == nil || card.Body.Kind != protocol.DailyBodyTable {
 		t.Fatalf("republish card = %v, %+v", rpcErr, card)
@@ -392,10 +392,10 @@ func init() {
 				{Label: "Effect", Value: "The agent may report a value under another name; the session's page shows what it took."}},
 			Facts: facts(protocol.DailyFact{Name: "model", Label: "Model", Value: "opus"}, protocol.DailyFact{Name: "effort", Label: "Effort", Value: "high"})}},
 		protocol.MethodRunWake: {id, run(""), protocol.DailyCard{Title: "Wake session", Confirm: "Wake", Target: target,
-			Lines: []protocol.DailyLine{{Label: "Asleep", Value: "Asleep since 2026-12-01T09:00:00Z"}}, Facts: sleep}},
+			Lines: []protocol.DailyLine{{Label: "Asleep since", Value: "2026-12-01T09:00:00Z"}}, Facts: sleep}},
 		protocol.MethodRunRelease: {id, run(""), protocol.DailyCard{Title: "Free the sandbox", Confirm: "Free the sandbox", Lost: "Its running processes and terminals stop.", Target: target,
-			Lines: []protocol.DailyLine{{Label: "Freed", Value: "Freed: the sandbox, its running processes and terminals."},
-				{Label: "Kept", Value: "Kept: the session, its checkout, branch and conversation."}, {Label: "Then", Value: "Resume starts a new sandbox."}}, Facts: sleep}},
+			Lines: []protocol.DailyLine{{Label: "Freed", Value: "the sandbox, its running processes and terminals"},
+				{Label: "Kept", Value: "the session, its checkout, branch and conversation"}, {Label: "Then", Value: "Resume starts a new sandbox."}}, Facts: sleep}},
 		protocol.MethodRunWaitCancel: {map[string]string{"run_id": "run-1", "wait_id": "w-1"}, run(""), protocol.DailyCard{Title: "Cancel a wait", Confirm: "Cancel the wait", Target: target,
 			Lines: []protocol.DailyLine{{Label: "Waits for", Value: "pr:acme/shop#7 merged"}, {Label: "Effect", Value: "The session's wait returns cancelled."}},
 			Facts: facts(protocol.DailyFact{Name: "wait", Label: "Wait", Value: "pending"})}},

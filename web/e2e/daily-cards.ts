@@ -190,7 +190,8 @@ export const wakeCard = (runID: string, label: string): Card => ({
 
 export const launchCard = (workspace: { id: string; name: string }): Card => {
   const task = 'Add a retry with backoff to the nightly export job'
-  const head = `Launch Claude Code (Enhanced) in ${workspace.name} on your account`
+  const starts = `Claude Code (Enhanced) in ${workspace.name} on your account`
+  const head = `Launch ${starts}`
   return {
     id: 'card-launch',
     method: 'run.launch',
@@ -202,7 +203,7 @@ export const launchCard = (workspace: { id: string; name: string }): Card => {
       target: { kind: 'workspace', id: workspace.id, label: workspace.name },
       body: { kind: 'text', label: 'Task', text: task },
       lines: [
-        { label: 'Launch', value: head },
+        { label: 'Launch', value: starts },
         { label: 'Tool requests', value: "Always allow: Cloudfield answers this session's tool requests, and its subsessions', with allow once, without asking you" },
       ],
       facts: [],

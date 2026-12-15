@@ -101,7 +101,7 @@ func (s *Server) summarizeDailyLaunch(ctx context.Context, req protocol.Request,
 		repos = n.repos(p.ExtraWorkspaceIDs)
 		head = strings.Replace(head, reposPrefix+named(repos), "", 1)
 	}
-	lines := []protocol.DailyLine{{Label: "Launch", Value: head}}
+	lines := []protocol.DailyLine{{Label: "Launch", Value: strings.TrimPrefix(head, "Launch ")}}
 	extra := ""
 	if len(repos) > 0 {
 		lines = append(lines, protocol.DailyLine{Label: "Repositories", Value: strings.Join(repos, ", ")})

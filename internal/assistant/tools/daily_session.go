@@ -74,7 +74,7 @@ func (s *Server) sessionTarget(ctx context.Context, method, runID string, c *pro
 	}
 	card := protocol.DailyCard{Target: protocol.DailyTarget{Kind: protocol.DailyTargetRun, ID: run.ID, Label: cardLabel(runLabel(run))}}
 	if c.OtherMember {
-		card.Lines = append(card.Lines, protocol.DailyLine{Label: "Owner", Value: "Owned by " + c.OtherOwner + "."})
+		card.Lines = append(card.Lines, protocol.DailyLine{Label: "Owned by", Value: c.OtherOwner})
 	}
 	if run.ControllerMemberID != "" && run.ControllerMemberID != s.Member {
 		name, rpcErr := s.whoIs(ctx, run.ControllerMemberID)
@@ -85,7 +85,7 @@ func (s *Server) sessionTarget(ctx context.Context, method, runID string, c *pro
 			return protocol.Run{}, protocol.DailyCard{}, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
 				"%s: %s controls session %s, so %s; ask them, or take control in the dashboard", method, name, run.ID, theirs)}
 		}
-		card.Lines = append(card.Lines, protocol.DailyLine{Label: "Control", Value: "Controlled by " + name + "."})
+		card.Lines = append(card.Lines, protocol.DailyLine{Label: "Controlled by", Value: name})
 	}
 	return run, card, nil
 }
@@ -191,7 +191,7 @@ func wakeCard(s *Server, ctx context.Context, req protocol.Request, c *protocol.
 		}
 		card.Lines = append(card.Lines, protocol.DailyLine{Label: "Sandbox", Value: "No sandbox: a new one starts on " + account + "."})
 	case run.AsleepSince != nil:
-		card.Lines = append(card.Lines, protocol.DailyLine{Label: "Asleep", Value: "Asleep since " + *run.AsleepSince})
+		card.Lines = append(card.Lines, protocol.DailyLine{Label: "Asleep since", Value: *run.AsleepSince})
 	default:
 		return card, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: session %s is awake; there is nothing to wake", req.Method, run.ID)}
 	}
@@ -209,8 +209,8 @@ func releaseCard(s *Server, ctx context.Context, req protocol.Request, c *protoc
 	card.Title, card.Confirm = "Free the sandbox", "Free the sandbox"
 	card.Lost = "Its running processes and terminals stop."
 	card.Lines = append(card.Lines,
-		protocol.DailyLine{Label: "Freed", Value: "Freed: the sandbox, its running processes and terminals."},
-		protocol.DailyLine{Label: "Kept", Value: "Kept: the session, its checkout, branch and conversation."},
+		protocol.DailyLine{Label: "Freed", Value: "the sandbox, its running processes and terminals"},
+		protocol.DailyLine{Label: "Kept", Value: "the session, its checkout, branch and conversation"},
 		protocol.DailyLine{Label: "Then", Value: "Resume starts a new sandbox."})
 	return card, nil
 }
@@ -484,7 +484,7 @@ func republishCard(s *Server, ctx context.Context, req protocol.Request, c *prot
 	return card, nil
 }
 
-const republishNoCommit = "Commits nothing: only the heads listed are published, and nothing runs if they changed."
+const republishNoCommit = "None: only the heads listed are published, and nothing runs if they changed."
 
 // republishRows is a session's unpublished branches as its republish card
 // pins them.
