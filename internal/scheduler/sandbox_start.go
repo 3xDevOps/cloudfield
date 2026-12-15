@@ -806,9 +806,10 @@ func (s *Scheduler) viewReason(run *domain.Run, home string, logins []string) (r
 
 // checkoutReason is reason.CheckoutCredential when a checkout of run that
 // its next sandbox keeps holds a credential in its own git configuration,
-// or cannot be shown to hold none. A checkout on a VM disk is read only by
+// sends a push or fetch elsewhere than its origin, or cannot be shown to do
+// neither. A checkout on a VM disk is read only by
 // its VM: one is taken to hold none only when its VM last started confined,
-// which its origin at the carried endpoint shows.
+// as the checkout records.
 func (s *Scheduler) checkoutReason(run *domain.Run) (reason.Reason, error) {
 	keys := []domain.RunID{run.ID}
 	for _, extra := range run.Extras {
@@ -823,12 +824,12 @@ func (s *Scheduler) checkoutReason(run *domain.Run) (reason.Reason, error) {
 		case !kept.Kept:
 			continue
 		case kept.VM:
-			if !domain.CarriedOrigin(kept.Origin) {
+			if !kept.Confined {
 				return reason.CheckoutCredential, nil
 			}
 			continue
 		}
-		held, err := checkoutHoldsCredential(kept.Path)
+		held, err := checkoutUnconfinable(kept.Path)
 		if err != nil {
 			return "", fmt.Errorf("read the checkout of %s: %w", key, err)
 		}
@@ -839,15 +840,15 @@ func (s *Scheduler) checkoutReason(run *domain.Run) (reason.Reason, error) {
 	return "", nil
 }
 
-func checkoutHoldsCredential(checkout string) (bool, error) {
+func checkoutUnconfinable(checkout string) (bool, error) {
 	root, err := os.OpenRoot(checkout)
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = root.Close() }()
-	found, err := credscan.GitConfigs(root, []string{".git/config"}, false)
+	found, redirects, err := credscan.CheckoutConfig(root)
 	if _, unreadable := errors.AsType[*credscan.Unreadable](err); unreadable {
 		return true, nil
 	}
-	return len(found) > 0, err
+	return len(found) > 0 || redirects, err
 }

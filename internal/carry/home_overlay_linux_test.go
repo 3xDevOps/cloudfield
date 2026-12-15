@@ -78,7 +78,9 @@ func TestConfinedSecondStartKeepsCredentialGitConfigHidden(t *testing.T) {
 	})
 }
 
-func TestConfinedStartHidesTheOverlaySSHDirectory(t *testing.T) {
+// A key an earlier start wrote to .ssh in the overlay, with no .ssh in the
+// home, is hidden.
+func TestConfinedMoveHidesUpperOnlySSH(t *testing.T) {
 	home := writeHome(t, map[string]string{".gitconfig": "[user]\n\tname = Made Up\n"})
 	overlay := newOverlay(t)
 	key := filepath.Join(overlay, "upper", ".ssh", "id_ed25519")

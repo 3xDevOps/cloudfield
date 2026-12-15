@@ -462,9 +462,11 @@ func TestCarryReopenWithLocalGitAuthorization(t *testing.T) {
 		{"authorization header", gitengine.KeptRunCheckout{Kept: true, Path: checkout(plain + "[http \"https://github.com/\"]\n\textraHeader = AUTHORIZATION: basic bWFkZS11cDptYWRlLXVw\n")}, reason.CheckoutCredential},
 		{"URL with a password", gitengine.KeptRunCheckout{Kept: true, Path: checkout("[remote \"origin\"]\n\turl = https://made-up:made-up@github.com/example/project.git\n")}, reason.CheckoutCredential},
 		{"credential helper", gitengine.KeptRunCheckout{Kept: true, Path: checkout(plain + "[credential]\n\thelper = !made-up-helper\n")}, reason.CheckoutCredential},
+		{"push URL", gitengine.KeptRunCheckout{Kept: true, Path: checkout(plain + "[remote \"origin\"]\n\tpushurl = https://github.com/example/project.git\n")}, reason.CheckoutCredential},
+		{"URL rewrite", gitengine.KeptRunCheckout{Kept: true, Path: checkout(plain + "[url \"https://github.com/\"]\n\tpushInsteadOf = http://git.cloudfield.internal/\n")}, reason.CheckoutCredential},
 		{"include outside the repository", gitengine.KeptRunCheckout{Kept: true, Path: checkout(plain + "[include]\n\tpath = ~/made-up\n")}, reason.CheckoutCredential},
-		{"VM disk last started confined", gitengine.KeptRunCheckout{Kept: true, VM: true, Origin: carry.OriginURL(e.ws.ID)}, ""},
-		{"VM disk last started unconfined", gitengine.KeptRunCheckout{Kept: true, VM: true, Origin: "https://github.com/example/project.git"}, reason.CheckoutCredential},
+		{"VM disk last started confined", gitengine.KeptRunCheckout{Kept: true, VM: true, Confined: true}, ""},
+		{"VM disk last started unconfined", gitengine.KeptRunCheckout{Kept: true, VM: true}, reason.CheckoutCredential},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			run := &domain.Run{ID: domain.RunID("run-" + strings.ReplaceAll(tc.name, " ", "-")), WorkspaceID: e.ws.ID}

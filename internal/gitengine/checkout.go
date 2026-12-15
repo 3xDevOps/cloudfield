@@ -53,6 +53,9 @@ type runMeta struct {
 	// origin remote the VM sets on its first boot.
 	VM     bool   `json:"vm,omitempty"`
 	Origin string `json:"origin,omitempty"`
+	// Confined marks a VM checkout whose next boot is in a confined
+	// sandbox, as its creation or last reopen of a carried session set.
+	Confined bool `json:"confined,omitempty"`
 	// Target is where the session sees a checkout in a VM, and FinalTree
 	// the tree its last commit recorded since the VM last started.
 	Target    string `json:"target,omitempty"`
