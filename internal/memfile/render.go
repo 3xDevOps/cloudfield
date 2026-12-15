@@ -158,10 +158,7 @@ func FitRules(rules []Rule, room int) (loaded, left []Rule) {
 			drop = append(drop, i)
 		}
 	}
-	size := len(rulesHeading)
-	for _, r := range ordered {
-		size += len(ruleLine(r))
-	}
+	size := RulesBytes(ordered)
 	for n := 0; ; n++ {
 		over := size
 		if n > 0 {
@@ -181,6 +178,15 @@ func FitRules(rules []Rule, room int) (loaded, left []Rule) {
 		}
 	}
 	return loaded, left
+}
+
+// RulesBytes is the size of a rules part that loads every one of rules.
+func RulesBytes(rules []Rule) int {
+	size := len(rulesHeading)
+	for _, r := range rules {
+		size += len(ruleLine(r))
+	}
+	return size
 }
 
 func orderRules(rules []Rule) []Rule {

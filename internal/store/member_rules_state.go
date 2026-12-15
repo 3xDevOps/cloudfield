@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memfile"
+	"github.com/3xDevOps/cloudfield/internal/memstore"
 )
 
 // ErrRuleEnded refuses On for a rule whose end has passed; the handler
@@ -180,42 +182,54 @@ func (d *DB) CountRuleApplied(ctx context.Context, member domain.MemberID, id st
 	return nil
 }
 
-// RulesBudget is the part of MEMORY.md that rules fill before they take
-// index space.
-const RulesBudget = 6144
-
-// ruleLineBytes is what a rule takes in the rules part: its words and a
-// line end. A kept restriction has no words; MEMORY.md renders it as one
-// server line, counted here by its predicate.
-func ruleLineBytes(r MemberRule) int {
-	if r.Held {
-		return len(r.Predicate) + 1
-	}
-	return len(r.Words) + 1
-}
-
-// RulesForMemory orders member's active rules for the rules part of
-// MEMORY.md: enforced rules oldest first, then judged rules newest first,
-// then rules that came from preferences newest first. loaded fills
-// RulesBudget in that order; left are the rest.
-func (d *DB) RulesForMemory(ctx context.Context, member domain.MemberID, now time.Time) (loaded, left []MemberRule, bytes int, err error) {
+// RulesForMemory is every active rule of member, held ones included, as
+// MEMORY.md shows it; memfile.FitRules decides which of them load. left
+// are the ids the latest MEMORY.md left out.
+func (d *DB) RulesForMemory(ctx context.Context, member domain.MemberID, now time.Time) (rules []memfile.Rule, left []string, err error) {
 	if err = d.lapse(ctx, member, now); err != nil {
-		return nil, nil, 0, err
+		return nil, nil, err
 	}
-	rules, err := queryMemberRules(ctx, d.db, `SELECT `+memberRuleColumns+` FROM member_rules WHERE member_id = ? AND state = 'active'
-		ORDER BY CASE WHEN enforcement = 'enforced' THEN 0 WHEN from_preference = 0 THEN 1 ELSE 2 END,
-			CASE WHEN enforcement = 'enforced' THEN created_at ELSE -created_at END, id`, member)
+	active, err := queryMemberRules(ctx, d.db, `SELECT `+memberRuleColumns+` FROM member_rules WHERE member_id = ? AND state = 'active' ORDER BY id`, member)
 	if err != nil {
-		return nil, nil, 0, err
+		return nil, nil, fmt.Errorf("store: rules for MEMORY.md: %w", err)
 	}
-	for i, r := range rules {
-		n := ruleLineBytes(r)
-		if bytes+n > RulesBudget {
-			return loaded, rules[i:], bytes, nil
+	rules = make([]memfile.Rule, 0, len(active))
+	for i := range active {
+		r := &active[i]
+		fr := memfile.Rule{ID: r.ID, Enforced: r.Enforcement == "enforced", Held: r.Held, FromPreference: r.FromPreference,
+			Words: r.Words, Workspace: r.Workspace, SaidAt: r.SaidAt, Reason: r.Reason, ReasonBy: r.ReasonBy}
+		if r.UntilAt != nil {
+			fr.UntilAt = *r.UntilAt
 		}
-		loaded, bytes = append(loaded, r), bytes+n
+		if r.UntilEvent != "" {
+			u, perr := memstore.ParseUntilEvent(r.UntilEvent)
+			if perr != nil {
+				return nil, nil, fmt.Errorf("store: rule %s: %w", r.ID, perr)
+			}
+			fr.UntilEvent = &u
+		}
+		if r.EntryID != "" {
+			e, gerr := d.GetMemoryEntry(ctx, member, r.EntryID, memstore.AudiencePage)
+			if gerr != nil {
+				return nil, nil, fmt.Errorf("store: rule %s: %w", r.ID, gerr)
+			}
+			fr.Path = e.Path()
+		}
+		rules = append(rules, fr)
 	}
-	return loaded, nil, bytes, nil
+	rows, err := d.db.QueryContext(ctx, `SELECT id FROM member_rules WHERE member_id = ? AND state = 'active' AND left_out = 1 ORDER BY id`, member)
+	if err != nil {
+		return nil, nil, fmt.Errorf("store: rules left out of MEMORY.md: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only iteration
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			return nil, nil, fmt.Errorf("store: rules left out of MEMORY.md: %w", err)
+		}
+		left = append(left, id)
+	}
+	return rules, left, rows.Err()
 }
 
 // HoldRuleForForgetTx runs in the transaction that forgets member's entry

@@ -9,6 +9,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memberrule"
+	"github.com/3xDevOps/cloudfield/internal/memfile"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -33,7 +34,7 @@ type MemberRuleService interface {
 	UndoMemberRule(ctx context.Context, member domain.MemberID, id string, by store.RuleActor, now time.Time) (*store.MemberRule, *store.MemberRule, error)
 	LiftRuleHold(ctx context.Context, member domain.MemberID, id string, by store.RuleActor) (*store.MemberRule, error)
 	RemoveLapsedRule(ctx context.Context, member domain.MemberID, id string, by store.RuleActor, now time.Time) (*store.MemberRule, error)
-	RulesForMemory(ctx context.Context, member domain.MemberID, now time.Time) (loaded, left []store.MemberRule, bytes int, err error)
+	RulesForMemory(ctx context.Context, member domain.MemberID, now time.Time) (rules []memfile.Rule, left []string, err error)
 }
 
 const (
@@ -132,7 +133,7 @@ func (s *Server) rulesList(svc MemberRuleService, ctx context.Context, member do
 	if err != nil {
 		return nil, err
 	}
-	_, left, bytes, err := svc.RulesForMemory(ctx, member, time.Now().UTC())
+	rules, left, err := svc.RulesForMemory(ctx, member, time.Now().UTC())
 	if err != nil {
 		return nil, err
 	}
@@ -141,12 +142,9 @@ func (s *Server) rulesList(svc MemberRuleService, ctx context.Context, member do
 		return nil, err
 	}
 	out := protocol.RulesListResult{Rules: make([]protocol.MemberRule, 0, len(rows)),
-		Budget: protocol.RulesBudget{Bytes: bytes, Limit: store.RulesBudget, LeftIDs: []string{}}}
+		Budget: protocol.RulesBudget{Bytes: memfile.RulesBytes(rules), Limit: memfile.RulesBudget, LeftIDs: append([]string{}, left...)}}
 	for i := range rows {
 		out.Rules = append(out.Rules, v.wire(&rows[i]))
-	}
-	for _, r := range left {
-		out.Budget.LeftIDs = append(out.Budget.LeftIDs, r.ID)
 	}
 	return out, nil
 }

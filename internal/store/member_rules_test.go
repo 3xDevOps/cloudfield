@@ -372,9 +372,9 @@ func TestMemberRulesNeverCrossMembers(t *testing.T) {
 	if err != nil || len(list) != 0 {
 		t.Fatalf("B's list = %+v, %v", list, err)
 	}
-	loaded, left, n, err := db.RulesForMemory(ctx, b.ID, time.Now())
-	if err != nil || len(loaded)+len(left) != 0 || n != 0 {
-		t.Fatalf("B's RulesForMemory = %v %v %d %v", loaded, left, n, err)
+	rules, left, err := db.RulesForMemory(ctx, b.ID, time.Now())
+	if err != nil || len(rules)+len(left) != 0 {
+		t.Fatalf("B's RulesForMemory = %v %v %v", rules, left, err)
 	}
 	gate, err := db.EnforcedNarrowings(ctx, b.ID, time.Now())
 	if err != nil || len(gate) != 0 {

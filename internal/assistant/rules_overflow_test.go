@@ -2,8 +2,11 @@ package assistant
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,6 +21,16 @@ import (
 // withLoaded gives m a live session whose MEMORY.md loaded the rules ids.
 func withLoaded(t *testing.T, svc *Service, m *member, ids ...string) {
 	t.Helper()
+	mc := &memoryContext{loaded: map[string]bool{}}
+	for _, id := range ids {
+		mc.loaded[id] = true
+	}
+	withContext(t, svc, m, mc)
+}
+
+// withContext gives m a live session with the view of MEMORY.md mc.
+func withContext(t *testing.T, svc *Service, m *member, mc *memoryContext) {
+	t.Helper()
 	fix, err := acpmock.Load("claude")
 	if err != nil {
 		t.Fatal(err)
@@ -28,10 +41,6 @@ func withLoaded(t *testing.T, svc *Service, m *member, ids ...string) {
 	sess, err := acphost.Start(t.Context(), hostIn, hostOut, acphost.Config{LogPath: svc.logPath(m.id), Cwd: t.TempDir(), Logger: slog.Default()})
 	if err != nil {
 		t.Fatal(err)
-	}
-	mc := &memoryContext{loaded: map[string]bool{}}
-	for _, id := range ids {
-		mc.loaded[id] = true
 	}
 	m.mu.Lock()
 	m.sess = &session{acp: sess, ended: make(chan struct{}), memory: mc}
@@ -100,5 +109,43 @@ func TestGateOrderPinned(t *testing.T) {
 	card, _ = confirmCall(t, svc, m, inject())
 	if card == nil || card.AskedBy == nil || card.AskedBy.RuleID != "rul-msg" || st.applied["rul-msg"] != 1 {
 		t.Fatalf("with no private-read gate: card = %+v, applied %v; want the narrowing before auto-approval", card, st.applied)
+	}
+}
+
+// The rules the overflow hold holds are exactly the rules MEMORY.md left
+// out, as the Rules page reads them: one definition of what fits.
+func TestOverflowHoldIsWhatMemoryLeftOut(t *testing.T) {
+	f := newStoreMemFixture(t)
+	ctx := t.Context()
+	f.svc.cfg.Rules = f.db
+	member := f.a.m.id
+	for i := range 90 {
+		words := fmt.Sprintf("rule %02d: ask me before you touch anything about the %s", i, strings.Repeat("billing ledger ", 12))
+		if _, err := f.db.AddMemberRule(ctx, store.RuleWrite{Member: member, Words: words, Source: "settings", SaidAt: time.Now(),
+			Actor: store.RuleActor{Via: "dashboard"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	conv, err := f.files(t).open(ctx, member, false, "open")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, left, err := f.db.RulesForMemory(ctx, member, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	withContext(t, f.svc, f.a.m, conv)
+	held, err := f.svc.overflowRules(ctx, f.a.m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	heldIDs := make([]string, 0, len(held))
+	for _, r := range held {
+		heldIDs = append(heldIDs, r.ID)
+	}
+	slices.Sort(heldIDs)
+	slices.Sort(left)
+	if len(left) == 0 || len(left) == 90 || !slices.Equal(heldIDs, left) {
+		t.Fatalf("held %v, left out of MEMORY.md %v; want the same, some but not all", heldIDs, left)
 	}
 }

@@ -2,7 +2,6 @@ package assistant
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -58,32 +57,6 @@ func (m StoreMemory) MemoryChangesSince(ctx context.Context, member domain.Membe
 // MemoryRules are the member's active rules, held ones included; MEMORY.md
 // decides which of them fit.
 func (m StoreMemory) MemoryRules(ctx context.Context, member domain.MemberID) ([]memfile.Rule, error) {
-	loaded, left, _, err := m.RulesForMemory(ctx, member, time.Now().UTC())
-	if err != nil {
-		return nil, err
-	}
-	out := make([]memfile.Rule, 0, len(loaded)+len(left))
-	for _, r := range append(loaded, left...) {
-		fr := memfile.Rule{ID: r.ID, Enforced: r.Enforcement == "enforced", Held: r.Held, FromPreference: r.FromPreference,
-			Words: r.Words, Workspace: r.Workspace, SaidAt: r.SaidAt, Reason: r.Reason, ReasonBy: r.ReasonBy}
-		if r.UntilAt != nil {
-			fr.UntilAt = *r.UntilAt
-		}
-		if r.UntilEvent != "" {
-			u, perr := memstore.ParseUntilEvent(r.UntilEvent)
-			if perr != nil {
-				return nil, fmt.Errorf("assistant: rule %s: %w", r.ID, perr)
-			}
-			fr.UntilEvent = &u
-		}
-		if r.EntryID != "" {
-			e, gerr := m.GetMemoryEntry(ctx, member, r.EntryID, memstore.AudiencePage)
-			if gerr != nil {
-				return nil, fmt.Errorf("assistant: rule %s: %w", r.ID, gerr)
-			}
-			fr.Path = e.Path()
-		}
-		out = append(out, fr)
-	}
-	return out, nil
+	rules, _, err := m.RulesForMemory(ctx, member, time.Now().UTC())
+	return rules, err
 }

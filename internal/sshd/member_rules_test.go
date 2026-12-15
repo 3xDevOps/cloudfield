@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memfile"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -93,8 +94,8 @@ func (f *fakeRules) RemoveLapsedRule(_ context.Context, _ domain.MemberID, _ str
 	return f.record("remove", by), nil
 }
 
-func (f *fakeRules) RulesForMemory(context.Context, domain.MemberID, time.Time) ([]store.MemberRule, []store.MemberRule, int, error) {
-	return nil, nil, 0, nil
+func (f *fakeRules) RulesForMemory(context.Context, domain.MemberID, time.Time) ([]memfile.Rule, []string, error) {
+	return nil, nil, nil
 }
 
 func (f *fakeRules) took() []string {
