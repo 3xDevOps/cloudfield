@@ -83,13 +83,19 @@ func Sentence(p *protocol.MemberRulePredicate, s Scope, n Names) string {
 	return out + "."
 }
 
+// EndDate is how a rule's end reads: a date for a rule that lasts through
+// a day, else the time in UTC.
+func EndDate(t time.Time) string {
+	t = t.UTC()
+	if t.Hour() == 0 && t.Minute() == 0 {
+		return t.AddDate(0, 0, -1).Format("Mon 2 Jan")
+	}
+	return t.Format("Mon 2 Jan 15:04") + " UTC"
+}
+
 func untilText(s Scope, n Names) string {
 	if s.UntilAt != nil {
-		at := s.UntilAt.UTC()
-		if at.Hour() == 0 && at.Minute() == 0 {
-			return "until " + at.AddDate(0, 0, -1).Format("Mon 2 Jan")
-		}
-		return "until " + at.Format("Mon 2 Jan 15:04") + " UTC"
+		return "until " + EndDate(*s.UntilAt)
 	}
 	kind, session, ok := strings.Cut(s.UntilEvent, ":")
 	if !ok {

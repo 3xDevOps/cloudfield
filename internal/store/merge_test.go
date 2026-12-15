@@ -60,6 +60,8 @@ var memberRefs = map[string]bool{
 	"watch_pr_snapshots.member_id":             false,
 	"watches.wait_ended_by":                    false,
 	"member_preferences.member_id":             true,
+	"member_rules.member_id":                   true,
+	"member_rule_events.member_id":             true,
 	"assistant_settings.member_id":             false,
 	"assistant_rules.member_id":                false,
 	"assistant_rules.account_member_id":        false,
@@ -126,6 +128,7 @@ var notMemberRefs = map[string]string{
 	"evidence_packets.publication_owner": "an enum, not a member",
 	"knowledge_items.superseded_by":      "an item id, not a member",
 	"memory.superseded_by":               "a note id, not a member",
+	"member_rules.reason_by":             "person or assistant, not a member",
 	"watches.owner_run_id":               "a run id, not a member",
 }
 
