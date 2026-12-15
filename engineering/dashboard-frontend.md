@@ -997,7 +997,7 @@ read the stream sends no status. With
 the switch off the panel, the sidebar and top-bar buttons, the phone tab, the
 session menu's **Assistant** item, the shortcut, the palette's assistant
 commands, `AskAssistantButton`, the empty board's **Ask Cloudfield** and
-setup's **Stuck? Ask Cloudfield** render nothing; the actions beside each stay.
+setup's **Ask the Assistant (optional)** render nothing; the actions beside each stay.
 The panel still reads the status, which is how it learns the switch, and
 reads it again whenever the window regains focus or becomes visible, so a
 switch turned in another tab or on another device shows here without a
@@ -1008,7 +1008,8 @@ cell where the Assistant tab was, so **New** stays on the centre line.
 - **Desktop, docked:** an `aside` named "Assistant", 400px by default and
   resizable from 320px to 640px by a `separator` on its left edge (same keys
   as the sidebar's, mirrored: Left grows). **Close assistant** returns focus
-  to the Assistant button. The saved width is a preference: the rendered width
+  to the control that opened the panel, or the Assistant button when that
+  control is gone. The saved width is a preference: the rendered width
   is capped to what the window leaves after the sidebar and
   `minReadableWidth` (560px, `lib/breakpoints.ts`) of `main`.
 - **Desktop, floating:** below 320px of that room, the same `aside` floats
@@ -1019,7 +1020,7 @@ cell where the Assistant tab was, so **New** stays on the centre line.
   uncovered on its left, but never below 320px. It has no backdrop, no focus
   trap and no resize handle, so the session keeps its full width, and the part
   the panel does not cover stays interactive. `Esc` inside it, outside an IME
-  composition, closes it and returns focus to the Assistant button, unless
+  composition, closes it and returns focus the same way, unless
   something inside it, such as the **New conversation** confirmation, handled
   the key first; so does `Mod+Shift+Space` from anywhere. Crossing between
   docked and floating restyles the one `aside` rather than remounting it, so
@@ -1324,7 +1325,7 @@ room), or the top bar's first row while the sidebar is hidden; under 768px the
 **Assistant** tab of the [phone tab bar](#phone-layout) replaces it; keeping
 it out of the top bar's row leaves that row to the header destinations),
 `Mod+Shift+Space`, the palette's **Ask Cloudfield**, a secondary **Ask
-Cloudfield** in the board's empty states, and **Stuck? Ask Cloudfield** under
+Cloudfield** in the board's empty states, and **Ask the Assistant (optional)** under
 each onboarding step.
 
 ### Landmarks and headers
@@ -9012,6 +9013,9 @@ in the login list and Codex offers **Sign in to default** on its agent row
 when sign-in is available. When the server
 refuses added logins, only the default login can make **Run** available
 on the agent row or in the login panel.
+The onboarding Agent step passes `signInOnly="claude"`, so only Claude Code's
+row offers **Sign in** there; other rows keep **Log in**, which opens setup.
+The step reads `agent.list` again when the dialog closes, as Agents does.
 The first setup action is primary before any install.
 Missing logins get equally prominent **Sign in** actions. A running sign-in takes precedence over both.
 
@@ -9494,6 +9498,14 @@ the sheet locally so it also works in onboarding without `AppShell`.
 Closing it refreshes **Check**. A gateway without a terminal can still
 serve the key method. Even a gateway that only lists agents offers setup
 for installed shipped agents so the CLI instructions stay reachable.
+
+An installed shipped Claude Code with a `login_command`, on a gateway with a
+terminal socket, gets **Sign in to Claude Code** first: the same local sheet
+runs `DefaultSignIn`, as a signed-in default login's switch when one is
+found. When the sheet closes, setup checks. If the agent could not run when
+the sheet opened and now can, setup finishes at once (`signedIn` in
+`agent-setup.tsx`); otherwise it stays, with **Check** or **Done**.
+The manual steps below sit in **Use the terminal instead**.
 
 For other agents setup mounts an Environment dock. Claude Code offers
 **Claude subscription** or **Anthropic Console** when both commands are
@@ -11063,7 +11075,8 @@ starts it over.
 
 Git identity is the name and email the member's commits are authored as,
 saved on the server with `member.git` by **Save identity**. Repository shows
-it at the top. Where the gateway serves `git.identity` it prefills
+it after the workspace choices; with a workspace chosen, `WorkspaceRepository`
+takes it as children and shows it above the Continue row. Where the gateway serves `git.identity` it prefills
 them from this machine's own `git config`, without overwriting a field the
 user has typed in; what the member already saved wins over both. Moving on
 without saving leaves the server's fallback in place, so it never blocks the

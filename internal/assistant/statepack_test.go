@@ -3,8 +3,10 @@ package assistant
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -206,5 +208,72 @@ func TestStatePackRefusesOpenAndForeignBatches(t *testing.T) {
 	}
 	if _, err := BuildStatePack(f.ctx, f.db, f.member, e.BatchID, f.now); !errors.Is(err, store.ErrWakeBatchOpen) {
 		t.Errorf("an open batch: err = %v, want ErrWakeBatchOpen", err)
+	}
+}
+
+var storeID = regexp.MustCompile(`\b(wkb|mem|mev|q|run|ws|grant)-[a-z0-9]{10}\b`)
+
+// stableIDs replaces each generated id with its prefix and the order it
+// first appears in.
+func stableIDs(text string) string {
+	seen := map[string]string{}
+	return storeID.ReplaceAllStringFunc(text, func(id string) string {
+		if _, ok := seen[id]; !ok {
+			seen[id] = id[:strings.IndexByte(id, '-')] + "-" + strconv.Itoa(len(seen)+1)
+		}
+		return seen[id]
+	})
+}
+
+// The pack of the fixture's batch; of the same batch with a question and a
+// session it cannot find, a failed card's digest event without a session,
+// a session handed to another member, one awaiting adoption, a workspace
+// without a grant and a paused grant; and of the batch built two hours
+// after it closed, past its grant's expiry; reads as
+// testdata/statepack-sections.golden byte for byte.
+func TestStatePackSectionsKeepTodaysText(t *testing.T) {
+	t.Parallel()
+	f := newPackFixture(t)
+	now := f.now.Add(time.Hour)
+	s, err := f.db.WakeState(f.ctx, f.member, f.batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := statePack(s, now).Text()
+	deadline := now.Add(time.Hour)
+	s.Events = append(s.Events, &store.MemberEvent{ID: "mev-missing", MemberID: f.member, NeedKey: domain.QuestionNeed("q-missing"),
+		Kind: memberevent.KindQuestion, Priority: 1, RunID: "run-missing", State: store.MemberEventOpen, CreatedAt: now,
+		Payload: store.MemberEventPayload{WorkspaceID: "ws--none", InputKind: "permission", Urgency: protocol.QuestionUrgencySoon,
+			Deadline: &deadline, ReasonPrefix: "waiting on", Finished: true, Settled: "answered", Route: "test"}},
+		&store.MemberEvent{ID: "mev-card", MemberID: f.member, NeedKey: domain.CardFailedNeed("card-1"), Kind: memberevent.KindCard,
+			State: store.MemberEventDigest, CreatedAt: now, Payload: store.MemberEventPayload{Route: "test"}})
+	for _, r := range []*domain.Run{
+		{ID: "run-handed", WorkspaceID: f.run.WorkspaceID, MemberID: "mem-other", Status: domain.RunRunning},
+		{ID: "run-adopt", WorkspaceID: f.run.WorkspaceID, MemberID: f.member, Status: domain.RunRunning, AdoptionNeeded: true},
+	} {
+		s.Runs[r.ID] = r
+		s.Events = append(s.Events, &store.MemberEvent{ID: "mev-" + string(r.ID), MemberID: f.member, NeedKey: domain.StallNeed(r.ID, domain.StallOwedWake),
+			Kind: memberevent.KindStall, RunID: r.ID, State: store.MemberEventOpen, CreatedAt: now, Payload: store.MemberEventPayload{Route: "test"}})
+	}
+	for _, a := range s.Authority {
+		a.Pause = &store.Pause{Member: f.member, PausedAt: f.now, PausedBy: f.member, Via: "cli"}
+	}
+	s.Authority["ws--none"] = &store.Authority{}
+	text += "\n" + statePack(s, now).Text()
+	late, err := f.db.WakeState(f.ctx, f.member, f.batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expires := late.Batch.ClosedAt.Add(time.Hour)
+	for _, a := range late.Authority {
+		a.Grant.ExpiresAt = &expires
+	}
+	text += "\n" + statePack(late, late.Batch.ClosedAt.Add(2*time.Hour)).Text()
+	want, err := os.ReadFile(filepath.Join("testdata", "statepack-sections.golden"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := stableIDs(text); got != string(want) {
+		t.Errorf("state pack differs from testdata/statepack-sections.golden:\n%s", got)
 	}
 }

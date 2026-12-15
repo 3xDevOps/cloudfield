@@ -309,6 +309,94 @@ describe('agent setup', () => {
 })
 
 
+describe('guided Claude Code sign-in in setup', () => {
+  const installed = { ...claude, installed: true, login_found: false, login_command: 'claude auth login', console_login_command: 'claude auth login --console' }
+
+  beforeEach(() => useStore.setState({ capabilities: { ...caps, ws: ['terminal'] }, info: serverInfo, hydrated: true }))
+
+  it('offers the sign-in dialog first and keeps the terminal steps behind Use the terminal instead', async () => {
+    setUp(installed, fakeApi({ agentList: vi.fn(async () => [installed]) }))
+    expect(screen.queryByRole('button', { name: 'Copy login command' })).toBeNull()
+    expect(terminalDock).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Use the terminal instead' }))
+    expect(screen.getByRole('radio', { name: 'Anthropic Console' })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Copy login command' })).toBeDefined()
+    expect(terminalDock).toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Claude Code' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(await dialog.findByRole('button', { name: 'Start sign-in' })).toBeDefined()
+  })
+
+  it.each([
+    { read: 'ready', login_found: true },
+    { read: 'not ready', login_found: false },
+  ])('finishes setup when the dialog closes and the server reads it $read', async ({ login_found }) => {
+    const client = fakeApi({ agentList: vi.fn(async () => [installed]) })
+    const { onDone } = setUp(installed, client)
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Claude Code' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    vi.mocked(client.agentList).mockResolvedValue([{ ...installed, login_found }])
+    fireEvent.click(await dialog.findByRole('button', { name: 'Cancel' }))
+    if (login_found) {
+      await waitFor(() => expect(onDone).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ login_found: true })))
+      return
+    }
+    expect(await screen.findByText('No login found')).toBeDefined()
+    expect(onDone).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Use the terminal instead' })).toBeDefined()
+  })
+
+  it('signs a signed-in default login in again only after the server checks it', async () => {
+    const client = fakeApi({ agentList: vi.fn(async () => [{ ...installed, login_found: true }]) })
+    setUp({ ...installed, login_found: true }, client)
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Claude Code' }))
+    await waitFor(() => expect(client.agentLoginCheck).toHaveBeenCalledExactlyOnceWith('claude'))
+  })
+
+  it('signs in right after installing in setup, while the store still lists the agent as not installed', async () => {
+    const fresh = { ...installed, installed: false }
+    useStore.setState({ agentList: { identity: useStore.getState().identityKey, agents: [fresh] } })
+    const client = fakeApi({ agentList: vi.fn(async () => [installed]) })
+    const { onDone } = setUp(fresh, client)
+    fireEvent.click(screen.getByRole('button', { name: 'Install Claude Code' }))
+    const signIn = await screen.findByRole('button', { name: 'Sign in to Claude Code' })
+    await waitFor(() => expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toContain(signIn))
+    fireEvent.click(signIn)
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(await dialog.findByRole('button', { name: 'Start sign-in' })).toBeDefined()
+    expect(dialog.queryByText(/is not installed/)).toBeNull()
+
+    vi.mocked(client.agentList).mockResolvedValue([{ ...installed, login_found: true }])
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(onDone).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ login_found: true })))
+  })
+
+  it('stays in setup when a signed-in agent opens the dialog and cancels', async () => {
+    const signedIn = { ...installed, login_found: true }
+    const client = fakeApi({ agentList: vi.fn(async () => [signedIn]) })
+    const { onDone } = setUp(signedIn, client)
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Claude Code' }))
+    fireEvent.click(await within(await screen.findByRole('dialog')).findByRole('button', { name: 'Cancel' }))
+    expect(await screen.findByRole('button', { name: 'Done' })).toBeDefined()
+    expect(onDone).not.toHaveBeenCalled()
+  })
+
+  it('keeps Sign in secondary while the Enhanced adapter still needs installing', () => {
+    setUp({ ...installed, enhanced_default: true, enhanced_installed: false })
+    expect(screen.getByRole('button', { name: 'Install Claude Code' }).className).toContain('bg-action')
+    expect(screen.getByRole('button', { name: 'Sign in to Claude Code' }).className).not.toContain('bg-action')
+  })
+
+  it('keeps the terminal steps for Claude Code on a gateway without a terminal', () => {
+    useStore.setState({ capabilities: caps })
+    setUp(installed)
+    expect(screen.queryByRole('button', { name: 'Sign in to Claude Code' })).toBeNull()
+    expect(screen.getByText(/cloudfield terminal/).textContent).toContain('claude auth login')
+  })
+})
+
 describe('copying setup commands', () => {
   const opencode = agentInfo({ name: 'opencode', display_name: 'OpenCode' })
   afterEach(() => vi.unstubAllGlobals())
