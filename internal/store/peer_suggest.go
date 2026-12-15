@@ -74,8 +74,7 @@ func (s PeerPolicyStore) suggestionEntry(ctx context.Context, tx *sql.Tx, target
 	filter := `m.workspace_id=? AND m.slug=? AND m.share='mine' AND m.state='active'
 		AND m.kind NOT IN ('private','rule') AND m.person_only=0 AND m.touched_private=0
 		AND (m.until_at IS NULL OR m.until_at>?)
-		AND NOT EXISTS (SELECT 1 FROM peer_request d WHERE d.suggestion_id=m.id
-			AND d.suggestion_version=m.version AND d.to_member=m.member_id AND d.suggestion_disposition='dismissed')`
+		AND NOT EXISTS (SELECT 1 FROM peer_suggestion_dismissal d WHERE d.entry_id=m.id AND d.version=m.version)`
 	args := []any{r.Workspace, r.Topic, s.Now().UnixMilli()}
 	switch r.Kind {
 	case "decision":
@@ -106,10 +105,7 @@ func (s PeerPolicyStore) suggestionEntry(ctx context.Context, tx *sql.Tx, target
 			return e, q, nil
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return none, peer.Quote{}, err
-	}
-	return none, peer.Quote{}, peer.ErrUnavailable
+	return none, peer.Quote{}, rows.Err()
 }
 
 func suggestionQuote(ctx context.Context, tx *sql.Tx, e memstore.Entry) (peer.Quote, bool, error) {
@@ -145,14 +141,17 @@ func (s PeerPolicyStore) Suggestions(ctx context.Context, d peer.Device, ws doma
 		for _, target := range targets {
 			e, q, err := s.suggestionEntry(ctx, tx, target)
 			if errors.Is(err, peer.ErrUnavailable) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if e.ID == "" {
 				if _, err = tx.ExecContext(ctx, `UPDATE peer_request SET suggestion_id=NULL, suggestion_version=NULL,
 					suggestion_disposition=NULL WHERE id=?`, target.request); err != nil {
 					return err
 				}
 				continue
-			}
-			if err != nil {
-				return err
 			}
 			if target.entry == "" {
 				if _, err := tx.ExecContext(ctx, `UPDATE peer_request SET suggestion_id=?,suggestion_version=?,
@@ -195,8 +194,14 @@ func (s PeerPolicyStore) ResolveSuggestion(ctx context.Context, d peer.Device, w
 			if err != nil {
 				return err
 			}
+			if e.ID == "" {
+				continue
+			}
 			if action == "dismiss" {
-				_, err = tx.ExecContext(ctx, `UPDATE peer_request SET suggestion_disposition='dismissed'
+				if _, err = tx.ExecContext(ctx, `INSERT INTO peer_suggestion_dismissal(entry_id,version) VALUES(?,?)`, e.ID, e.Version); err != nil {
+					return err
+				}
+				_, err = tx.ExecContext(ctx, `UPDATE peer_request SET suggestion_id=NULL, suggestion_version=NULL, suggestion_disposition=NULL
 					WHERE to_member=? AND workspace_id=? AND suggestion_id=? AND suggestion_version=?`, d.Member, ws, id, expectedVersion)
 				return err
 			}

@@ -284,7 +284,80 @@ func TestSuggestionDismissalFollowsVersion(t *testing.T) {
 	if _, err := f.DB.ForgetMemoryEntry(ctx, f.r.To, e.ID, e.Version, memstore.PurgeForget, string(f.bDevice.ID), noPurgeCommit); err != nil {
 		t.Fatal(err)
 	}
+	f.count(t, "peer_suggestion_dismissal", 0)
 	f.count(t, "peer_request WHERE suggestion_id IS NOT NULL OR suggestion_version IS NOT NULL OR suggestion_disposition IS NOT NULL", 0)
+}
+
+func TestSuggestionDismissalStaysWithNote(t *testing.T) {
+	for _, transition := range []string{"mute", "workspace", "member", "request expiry"} {
+		t.Run(transition, func(t *testing.T) {
+			f, e := newSuggestion(t)
+			ctx, ws := t.Context(), f.r.Workspace
+			f.checkSuggestions(t, e)
+			if err := f.policy.ResolveSuggestion(ctx, f.bDevice, ws, e.ID, e.Version, "dismiss"); err != nil {
+				t.Fatal(err)
+			}
+			f.count(t, "peer_request WHERE suggestion_disposition IS NOT NULL", 0)
+			if transition == "request expiry" {
+				f.now = f.now.Add(peerRetention + time.Hour)
+				if err := f.Prune(ctx); err != nil {
+					t.Fatal(err)
+				}
+				f.count(t, "peer_request", 0)
+			} else {
+				for i, stopped := range []bool{true, false} {
+					var err error
+					switch transition {
+					case "mute":
+						err = f.policy.SetMute(ctx, f.bDevice, ws, f.b.Member, int64(i), stopped)
+					case "workspace":
+						err = f.policy.SetWorkspace(ctx, f.admin, ws, int64(i), !stopped)
+					case "member":
+						err = f.policy.SetMember(ctx, f.bDevice, ws, int64(i+1), []string{"ask", "automatic"}[i], false)
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			f.r.Key, f.now = "again", f.now.Add(time.Hour)
+			f.finishEmptySearch(t)
+			f.checkSuggestions(t)
+			f.count(t, "peer_suggestion_dismissal", 1)
+			body := "Use the standard queue."
+			_, next, err := f.DB.EditMemoryEntry(ctx, f.r.To, e.ID, e.Version, memstore.Edit{Body: &body, ChangedBy: memstore.ByPerson})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.count(t, "peer_suggestion_dismissal", 0)
+			f.checkSuggestions(t)
+			f.r.Key, f.now = "updated", f.now.Add(time.Hour)
+			f.finishEmptySearch(t)
+			f.checkSuggestions(t, next)
+		})
+	}
+}
+
+func TestSuggestionRequiresCurrentEligibility(t *testing.T) {
+	f, e := newSuggestion(t)
+	ctx, ws := t.Context(), f.r.Workspace
+	f.signed[f.b.Member] = false
+	f.checkSuggestions(t)
+	f.signed[f.b.Member] = true
+	f.checkSuggestions(t, e)
+	if err := f.DB.SetAssistantTemporary(ctx, f.b.Member, true); err != nil {
+		t.Fatal(err)
+	}
+	f.checkSuggestions(t)
+	for _, action := range []string{"share", "dismiss"} {
+		if err := f.policy.ResolveSuggestion(ctx, f.bDevice, ws, e.ID, e.Version, action); !errors.Is(err, peer.ErrUnavailable) {
+			t.Fatalf("%s = %v", action, err)
+		}
+	}
+	if err := f.DB.SetAssistantTemporary(ctx, f.b.Member, false); err != nil {
+		t.Fatal(err)
+	}
+	f.checkSuggestions(t, e)
 }
 
 func TestSuggestionOffLeavesMemoryAndLookupUnchanged(t *testing.T) {

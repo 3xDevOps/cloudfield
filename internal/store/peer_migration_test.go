@@ -9,7 +9,7 @@ import (
 
 func checkPeerOff(t *testing.T, db *DB) {
 	t.Helper()
-	for _, table := range []string{"peer_request", "peer_read", "peer_answer", "peer_hold", "peer_member_policy", "peer_workspace_policy", "peer_mute", "assistant_queue", "push_cards", "push_digest"} {
+	for _, table := range []string{"peer_request", "peer_read", "peer_answer", "peer_hold", "peer_member_policy", "peer_workspace_policy", "peer_mute", "peer_suggestion_dismissal", "assistant_queue", "push_cards", "push_digest"} {
 		var n int
 		if err := db.db.QueryRow("SELECT count(*) FROM " + table).Scan(&n); err != nil || n != 0 {
 			t.Fatalf("%s: got %d rows, %v, want none", table, n, err)

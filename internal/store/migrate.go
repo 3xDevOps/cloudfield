@@ -4233,12 +4233,17 @@ ALTER TABLE peer_request ADD COLUMN suggestion_version INTEGER CHECK (suggestion
 ALTER TABLE peer_request ADD COLUMN suggestion_disposition TEXT CHECK (
 	(suggestion_disposition IS NULL OR suggestion_disposition = 'empty')
 		AND suggestion_id IS NULL AND suggestion_version IS NULL
-	OR suggestion_disposition IS NOT NULL AND suggestion_disposition IN ('offered','dismissed')
+	OR suggestion_disposition IS NOT NULL AND suggestion_disposition = 'offered'
 		AND suggestion_id IS NOT NULL AND suggestion_version IS NOT NULL
 );
 CREATE INDEX peer_suggestion_entry ON peer_request(suggestion_id, suggestion_version) WHERE suggestion_id IS NOT NULL;
+CREATE TABLE peer_suggestion_dismissal (
+	entry_id TEXT NOT NULL PRIMARY KEY REFERENCES assistant_memory(id) ON DELETE CASCADE,
+	version INTEGER NOT NULL CHECK (version > 0)
+);
 CREATE TRIGGER peer_suggestion_changed AFTER UPDATE OF version, share, state, workspace_id, member_id, slug ON assistant_memory
 BEGIN
+	DELETE FROM peer_suggestion_dismissal WHERE entry_id=OLD.id;
 	UPDATE peer_request SET suggestion_id=NULL, suggestion_version=NULL, suggestion_disposition=NULL
 		WHERE suggestion_id=OLD.id;
 END;

@@ -806,8 +806,10 @@ removes saved answers that used it. This cannot recall text already delivered.
 
 After a lookup finds no quote, you can check for a matching **Mine**
 entry on your signed-in device. Only your device receives a proposed
-quote. The server records the entry ID, version and choice with the
-request. Sharing applies to future requests.
+quote. An open suggestion links the entry ID and version to the request.
+If you choose **Not this one**, the server keeps only the entry ID and
+version for that choice until the entry changes or you forget it.
+Sharing applies to future requests.
 
 Only you change entries and rules, in the Cloudfield app or CLI on a
 signed-in device. Any other caller gets
