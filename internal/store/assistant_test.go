@@ -81,8 +81,12 @@ func TestAssistantSettings(t *testing.T) {
 	if _, err := db.ResetAssistantSession(ctx, ada); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := db.AssistantSettings(ctx, ada); err != nil || got != want {
-		t.Fatalf("settings after a new conversation = %+v, %v, want %+v", got, err, want)
+	got, err := db.AssistantSettings(ctx, ada)
+	if err != nil || got.HeldSince == nil {
+		t.Fatalf("settings after a new conversation = %+v, %v, want a hold since turning off", got, err)
+	}
+	if got.HeldSince = nil; got != want {
+		t.Fatalf("settings after a new conversation = %+v, want %+v", got, want)
 	}
 	if off, err := db.AssistantOffMembers(ctx); err != nil || len(off) != 1 || off[0] != ada {
 		t.Fatalf("members with the assistant off = %v, %v, want Ada", off, err)
@@ -179,5 +183,30 @@ func TestApprovalChosenMigrationKeepsEarlierChoices(t *testing.T) {
 		if err != nil || st.ApprovalChosen != want {
 			t.Errorf("%s: approval chosen = %v, %v; want %v", member, st.ApprovalChosen, err, want)
 		}
+	}
+}
+
+func TestAssistantSeqFloorOnlyRises(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	ada := mustCreateMember(t, db).ID
+	for _, step := range []struct{ raise, want int64 }{{40, 40}, {12, 40}, {41, 41}} {
+		if err := db.RaiseAssistantSeqFloor(ctx, ada, step.raise); err != nil {
+			t.Fatal(err)
+		}
+		row, err := db.GetAssistantSession(ctx, ada)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row.LastSeq != step.want {
+			t.Fatalf("floor after raising to %d = %d, want %d", step.raise, row.LastSeq, step.want)
+		}
+	}
+	if _, err := db.ResetAssistantSession(ctx, ada); err != nil {
+		t.Fatal(err)
+	}
+	if row, _ := db.GetAssistantSession(ctx, ada); row == nil || row.LastSeq != 41 {
+		t.Fatalf("session after a reset = %+v, want floor 41", row)
 	}
 }

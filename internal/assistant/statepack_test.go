@@ -54,6 +54,9 @@ func newPackFixture(t *testing.T) *packFixture {
 		t.Fatal(err)
 	}
 	f.member = m.ID
+	if err = db.GrantWorkspace(ctx, ws.ID, m.ID, ""); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = db.SetGrant(ctx, store.GrantChange{Member: m.ID, Workspace: ws.ID,
 		Capabilities: []store.GrantCapability{store.CapAnswerQuestions}, Writer: store.GrantWriter{By: m.ID, Via: "cli"}}); err != nil {
 		t.Fatal(err)
@@ -81,7 +84,7 @@ func newPackFixture(t *testing.T) *packFixture {
 	// The policy step sends a stall and an in-person question to the
 	// inbox today; the pack shows whatever a batch holds.
 	for i, e := range []*store.MemberEvent{
-		{NeedKey: domain.StallNeed(f.run.ID, domain.StallOwedWake), Kind: memberevent.KindStall, Priority: store.BlockingPriority,
+		{NeedKey: domain.StallNeed(f.run.ID, domain.StallOwedWake, 1), Kind: memberevent.KindStall, Priority: store.BlockingPriority,
 			Payload: store.MemberEventPayload{WorkspaceID: ws.ID, Stall: domain.StallOwedWake, Route: "test"}},
 		{NeedKey: domain.QuestionNeed(inPerson.ID), Kind: memberevent.KindQuestion, Priority: 1,
 			Payload: store.MemberEventPayload{WorkspaceID: ws.ID, InPerson: true, Urgency: protocol.QuestionUrgencySoon, Route: "test"}},
@@ -93,12 +96,18 @@ func newPackFixture(t *testing.T) *packFixture {
 			t.Fatal(err)
 		}
 	}
+	if err = db.PlaceUnplacedEvents(ctx, f.now); err != nil {
+		t.Fatal(err)
+	}
 	batches, err := db.WakeBatches(ctx, m.ID)
 	if err != nil || len(batches) != 1 {
 		t.Fatalf("wake batches = %v, %v; want one", batches, err)
 	}
 	f.batch = batches[0].ID
 	if _, err = db.CloseWakeBatches(ctx, f.now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ClaimWake(ctx, f.batch, f.now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	return f
@@ -171,8 +180,8 @@ func TestStatePackFacts(t *testing.T) {
 	p := f.build(t)
 	facts := strings.Join(p.Facts, "\n")
 	for _, want := range []*regexp.Regexp{
-		regexp.MustCompile(`(?m)^- event mev-\S+ need=question:q-\S+ kind=question state=open priority=2 session=` + string(f.run.ID) + ` .*urgency=blocking .*grant=grant-`),
-		regexp.MustCompile(`(?m)^- event mev-\S+ need=stall:` + string(f.run.ID) + `:owed-wake kind=stall state=open .*stall=owed-wake`),
+		regexp.MustCompile(`(?m)^- event mev-\S+ need=question:q-\S+ kind=question state=woken priority=2 session=` + string(f.run.ID) + ` .*urgency=blocking .*grant=grant-`),
+		regexp.MustCompile(`(?m)^- event mev-\S+ need=stall:` + string(f.run.ID) + `:owed-wake:1 kind=stall state=woken .*stall=owed-wake`),
 		regexp.MustCompile(`(?m)^- question q-\S+ .*state=open source=ask urgency=blocking in_person=no deadline=none options=2 `),
 		regexp.MustCompile(`(?m)^- question q-\S+ .*in_person=yes .*options=0 .*\(in person: a person answers it, never a delegate\)$`),
 		regexp.MustCompile(`(?m)^- session ` + string(f.run.ID) + ` workspace=\S+ owner=` + string(f.member) + ` own=yes status=running$`),
@@ -200,7 +209,7 @@ func TestStatePackRefusesOpenAndForeignBatches(t *testing.T) {
 	if _, err := BuildStatePack(f.ctx, f.db, "m-other", f.batch, f.now); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("another member's batch: err = %v, want ErrNotFound", err)
 	}
-	e := &store.MemberEvent{MemberID: f.member, NeedKey: domain.StallNeed(f.run.ID, domain.StallReadyNotQueued), Kind: memberevent.KindStall,
+	e := &store.MemberEvent{MemberID: f.member, NeedKey: domain.StallNeed(f.run.ID, domain.StallReadyNotQueued, 1), Kind: memberevent.KindStall,
 		Priority: store.BlockingPriority, RunID: f.run.ID, State: store.MemberEventOpen, CreatedAt: f.now.Add(2 * time.Hour),
 		Payload: store.MemberEventPayload{Stall: domain.StallReadyNotQueued, Route: "test"}}
 	if _, err := f.db.RecordMemberEvent(f.ctx, e); err != nil {
@@ -252,7 +261,7 @@ func TestStatePackSectionsKeepTodaysText(t *testing.T) {
 		{ID: "run-adopt", WorkspaceID: f.run.WorkspaceID, MemberID: f.member, Status: domain.RunRunning, AdoptionNeeded: true},
 	} {
 		s.Runs[r.ID] = r
-		s.Events = append(s.Events, &store.MemberEvent{ID: "mev-" + string(r.ID), MemberID: f.member, NeedKey: domain.StallNeed(r.ID, domain.StallOwedWake),
+		s.Events = append(s.Events, &store.MemberEvent{ID: "mev-" + string(r.ID), MemberID: f.member, NeedKey: domain.StallNeed(r.ID, domain.StallOwedWake, 1),
 			Kind: memberevent.KindStall, RunID: r.ID, State: store.MemberEventOpen, CreatedAt: now, Payload: store.MemberEventPayload{Route: "test"}})
 	}
 	for _, a := range s.Authority {

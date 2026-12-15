@@ -105,6 +105,14 @@ func (d *Docker) startManagedExec(ctx context.Context, id ID, spec ExecSpec, tty
 		return nil, fmt.Errorf("runtime: attach managed execution: %w", err)
 	}
 	execution.attachment = newExecAttachment(d.cli, created.ID, tty, spec.Lossless, attached.HijackedResponse)
+	if spec.Created != nil {
+		if _, err := execution.control(ctx, "claim", 0); err != nil {
+			return nil, err
+		}
+		if err := spec.Created(execution.identity); err != nil {
+			return nil, err
+		}
+	}
 	if _, err := execution.control(ctx, "start", 0); err != nil {
 		return nil, err
 	}

@@ -540,7 +540,7 @@ func TestAnApprovalThatCannotBeReadOrCountedIsRecordedAsFailed(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("records = %+v, want both failures", got)
 	}
-	for i, want := range []string{"count the approval: database is locked", "read the auto-approval setting: disk I/O error"} {
+	for i, want := range []string{"count the approval: database is locked", "disk I/O error"} {
 		a := got[i][0]
 		if len(got[i]) != 1 || a.Outcome != protocol.AssistantActionFailed || !strings.Contains(a.Error, want) || a.Target.RunID != "run-1" || a.FinishedAt.IsZero() {
 			t.Fatalf("action %d = %+v, want one failed record with %q", i, got[i], want)
@@ -558,7 +558,7 @@ func TestAResetBetweenApprovalAndCallKeepsItsRecordsOutOfTheNewConversation(t *t
 		t.Fatal(err)
 	}
 	m.op.Lock()
-	err := svc.resetLocked(t.Context(), m)
+	err := svc.resetLocked(t.Context(), m, ReplaceNewConversation)
 	m.op.Unlock()
 	if err != nil {
 		t.Fatal(err)
@@ -597,7 +597,7 @@ type resetCaller struct {
 func (r resetCaller) Call(ctx context.Context, _ string, _ json.RawMessage) (json.RawMessage, *protocol.Error) {
 	r.m.op.Lock()
 	defer r.m.op.Unlock()
-	if err := r.svc.resetLocked(ctx, r.m); err != nil {
+	if err := r.svc.resetLocked(ctx, r.m, ReplaceNewConversation); err != nil {
 		return nil, &protocol.Error{Code: protocol.CodeInternal, Message: err.Error()}
 	}
 	return json.RawMessage(`{}`), nil
@@ -611,7 +611,7 @@ func TestRecordsOfADiscardedConversationAreDropped(t *testing.T) {
 	}()
 	pendingCards(t, svc, m)
 	m.op.Lock()
-	err := svc.resetLocked(t.Context(), m)
+	err := svc.resetLocked(t.Context(), m, ReplaceNewConversation)
 	m.op.Unlock()
 	if err != nil {
 		t.Fatal(err)

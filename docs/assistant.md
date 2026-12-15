@@ -70,6 +70,33 @@ mounted. Each VM gets an empty disk,
 name replaces; removing the assistant removes it. Conversations still
 resume, from `~/.codex/sessions`.
 
+With the server option `assistant-sandbox` on, the server measures
+`<data>/assistant/<member>` at each start of the assistant, when an
+adapter or a one-off session ends, and after **New conversation**. The
+conversation files in its home and the history (`items.jsonl`,
+`history/`, and the ended conversation's `items.jsonl.ended-<n>` while
+**New conversation** replaces it) may take 2 GiB together. At or over that, or with more than
+2,000,000 files and folders in one part or folders nested more than 256
+deep, a new turn, one-off or side question is refused with the size it
+measured, for example:
+
+```
+scheduler: your Assistant's files take 2.1 GB, over their 2.0 GB limit (conversation files 1.9 GB, history 0.2 GB, measured 2026-12-15 10:04:00 UTC). New turns start again below it: New conversation deletes the conversation files; Delete history deletes the history
+```
+
+A sign-in is never refused. Each start measures after it deletes what the
+agent left in the home, so only the files it keeps count, and refuses only
+on its own measure: the next start after **New conversation** or **Delete
+history** passes once the files are below the limit. One-off logs
+(`one-offs/`), the adapter install, the managed settings and the VM
+database disks count in your disk use, not in the limit.
+`cfd member assistant` shows the last measure as
+`files  <size> of <limit> (conversation <size>, history <size>; measured <time>)`.
+Disk cleanup counts the whole directory in your use
+([failure-handling.md](failure-handling.md#recover-from-disk-pressure)),
+at least at its last full measure when its files were too many to measure,
+and deletes nothing in it.
+
 The assistant starts again after every turn. When a turn ends, the server
 stops the adapter and everything the turn started, including commands left
 running in the assistant's shell and the agent's own timers, then starts the
@@ -125,6 +152,73 @@ carries the agent itself: the Claude Code binary of its Agent SDK, or the Codex
 version Cloudfield pins with the adapter. Neither updates on its own; both move
 when a server upgrade pins a newer version.
 
+### With `assistant-sandbox` on
+
+The server option `assistant-sandbox` (off by default,
+[install.md](install.md#server-options)) puts the assistant under stricter
+rules. The Assistant has no shell and no file tools. Everything it does is a
+Cloudfield tool call, recorded in the audit log.
+
+- Every Claude Code session it opens offers the model no built-in tool, only
+  Cloudfield's `mcp__aether__*` tools, and loads no user-level settings,
+  `CLAUDE.md` or auto-memory (`tools: []`, `settingSources: ["project"]`,
+  `strictMcpConfig`, `autoMemoryEnabled: false`).
+- Codex runs with no shell, patch, web search, image, goal, sleep, skill,
+  memory or multi-agent tool. The built-in tools Codex keeps under these
+  settings are its MCP resource reads, `request_user_input`, and
+  `tool_search` or its JavaScript `exec`, which reach only Cloudfield's tools.
+  A `request_user_input` question gets `Cloudfield answers no question here;
+  ask in your reply instead.` as its answer. Codex runs only on a model of its
+  pinned catalog whose tool settings Cloudfield checked; any other is refused
+  with `scheduler: Codex <version> has no catalog entry for model <model>, so
+  the Assistant cannot limit its tools; choose another model: <models>`,
+  naming only the models its catalog can run, or ending `no model in its
+  catalog can be used` when there are none.
+- Claude Code's nonessential traffic and claude.ai MCP servers are off
+  (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`,
+  `ENABLE_CLAUDEAI_MCP_SERVERS=false`), as are Codex's analytics, feedback and
+  update checks.
+
+Its sandbox has no network of its own: it reaches only its agent's hosts,
+listed below, through the server. The container or VM has no network device
+but loopback. Its main process, `aether-server egress-forward`, listens on
+`127.0.0.1:3128`, which `HTTPS_PROXY` names, and passes each connection to
+`<data>/assistant/<member>/tools/egress.sock`, where the server's egress proxy
+answers for that member alone. The proxy takes only `CONNECT` to port 443 of
+a host on the list of the agent the sandbox runs, looks the host up as an
+absolute name, connects only to globally reachable addresses other than the
+server's, holds at most 64 connections per member, and requires the TLS
+connection to name that host and not hide its name:
+
+| Agent | Hosts |
+|---|---|
+| Claude Code | `api.anthropic.com`, `platform.claude.com`, `claude.ai` |
+| Codex | `chatgpt.com`, `api.openai.com`, `auth.openai.com` |
+
+The sign-in runs in the same sandbox, so each list holds its sign-in hosts
+too. A connection the rules refuse before the proxy answers `200` gets one
+of:
+
+- `cloudfield: the Assistant's proxy takes CONNECT only`
+- `cloudfield: egress to <host>:<port> denied; the Assistant reaches only <agent>'s hosts: <list>`
+- `cloudfield: egress to <host> denied: it resolves to <addresses>, and the proxy connects only to globally reachable addresses other than this server's`
+
+A name the proxy cannot resolve within 10 seconds gets `502` and
+`cloudfield: resolve <host>: <error>`.
+
+The TLS check runs after the `200`, so the agent sees only a closed
+connection, and the reason goes to the server log:
+`cloudfield: egress to <host> denied: the TLS connection named "<name>"` or
+`cloudfield: egress to <host> denied: the TLS connection hid its name (Encrypted ClientHello)`.
+
+The server logs a member's first refusal of each host, whatever its
+reason, for their first 20 hosts, then one line saying later hosts are not
+logged. A host refused again, for the same reason or another, is not
+logged again. A start whose proxy socket
+cannot open fails with `scheduler: start the Assistant's network: <error>`.
+The adapter install container is not under these rules; it still reaches the
+npm registry.
+
 ## Open it
 
 - Select **Assistant** in the sidebar next to **New session**, in the top bar
@@ -176,6 +270,35 @@ approval rules and grants stay, and turning it on again shows the same
 conversation. Watches the assistant made stay, but send nothing while it
 is off ([Assistant watches](watches.md#assistant-watches)). Turning it on
 again starts nothing until your next message.
+
+### What waits when you turn it on again
+
+Turning it off also holds your [approval rules](#approval-rules),
+[grants](#grants-and-pause) and [auto-approval](#auto-approval): until you
+resume them, none of them passes a call, and a call one of them would have
+passed shows you a card instead. Turning it on again lifts the hold at once
+only when you keep no rule, no grant, revoked or not, and auto-approval is
+off. Otherwise list what waits, then resume that list:
+
+```sh
+cfd member assistant resume                     # list what the hold keeps
+cfd member assistant resume --digest <digest>   # resume the list printed
+```
+
+The list names each rule, each grant by workspace and version, revoked,
+expired and observe-only grants as well, and auto-approval. A rule or
+grant in a workspace you no longer reach is listed without the workspace.
+An item says what stops it even after you resume: your
+[Pause](#grants-and-pause), a revoked grant in the rule's workspace, an
+account no longer shared with you, or a workspace you no longer reach.
+Resuming is all or nothing and lifts only the hold; revoke what you do not
+want first. The resume is refused while the assistant is off. If anything
+the list shows changed since you printed it, or you turned the assistant
+off and on again, the resume fails with
+`what resumes changed since you looked; review the new list` and prints
+the new list. Only you can resume, from the Cloudfield app or the CLI; the
+assistant and connectors are refused. Each resume is a security entry in
+the audit log.
 
 ## Side questions
 
@@ -1021,11 +1144,45 @@ then never. **Don't suggest again** stops it.
 
 ### Shell and file tools never ask
 
-The assistant's own shell and file tools run without asking, with or without
+With `assistant-sandbox` on the assistant has
+[no shell or file tools](#with-assistant-sandbox-on). With it off, the
+assistant's own shell and file tools run without asking, with or without
 auto-approval. The session starts in the same mode Enhanced sessions use: Claude
 Code `bypassPermissions`, Codex `agent-full-access`. Installing a tool, editing
 a file or running a command in its sandbox needs no click. A question the
 agent asks you still appears as a card.
+
+## While you are away
+
+With the server option `assistant-wake` on
+([install.md](install.md#server-options)), the assistant looks at your
+sessions' needs on its own. Once you have sent it one message, each time
+one of your sessions asks a question, waits on a permission request,
+stalls or reports that it needs you, or a card you approved fails, it
+starts a turn of its own: a **one-off session**, separate from your
+conversation, that runs for Claude Code only, for at most 10 minutes, and
+at most 100 times in any 24 hours.
+
+A one-off session reads what the need is about, and it never acts:
+
+- An answer to a question or a permission request is recorded as its
+  pick. You answer as before; the session gets only your answer.
+- Any other action on that session, such as a message to it, shows you
+  a card, even where an [approval rule](#approval-rules), a
+  [grant](#grants-and-pause) or [auto-approval](#auto-approval) would
+  have passed it. An action on any other session, or on one with more
+  than one need at once, is refused.
+- Each need still sends you its notification and is listed in
+  **Needs you**.
+
+Nothing starts while the assistant is off or its
+[hold](#what-waits-when-you-turn-it-on-again) stands, while you
+[Pause](#grants-and-pause), in a workspace whose grant you revoked, while
+its sign-in has ended, or until its account's usage limit resets.
+Turning the assistant off, Pause and revoking a grant stop a one-off
+session that runs. A message you send meanwhile waits behind it. Its
+transcript is kept 30 days under `one-offs/` in your assistant
+directory.
 
 ## Notifications
 

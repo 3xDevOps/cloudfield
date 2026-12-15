@@ -11,6 +11,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/wake"
 )
 
 // ErrOff refuses what would start a member's assistant while they have it
@@ -61,7 +62,10 @@ func (s *Service) SetSettings(ctx context.Context, id domain.MemberID, p protoco
 	if err != nil {
 		return out, err
 	}
-	if err = s.turnOff(ctx, id); err != nil {
+	if s.cfg.CancelWake != nil {
+		err = s.cfg.CancelWake(ctx, id, wake.ErrTurnedOff)
+	}
+	if err = errors.Join(err, s.turnOff(ctx, id)); err != nil {
 		return protocol.AssistantSettings{}, fmt.Errorf("the assistant is off, but stopping it failed: %w", err)
 	}
 	return out, nil

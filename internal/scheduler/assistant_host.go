@@ -22,6 +22,13 @@ type AssistantLaunch struct {
 	Argv []string
 	Mode string
 	Env  []string
+	// ClaudeOptions, with the sandbox on, are sent as
+	// _meta.claudeCode.options on every Claude Code session/new,
+	// session/resume and session/load.
+	ClaudeOptions map[string]any
+	// QuestionRefusal, with the sandbox on, answers Codex's
+	// request_user_input.
+	QuestionRefusal string
 }
 
 // AssistantAdapter resolves agent from the shipped registry only: neither a
@@ -42,6 +49,14 @@ func (s *Scheduler) AssistantAdapter(agent string) (AssistantLaunch, error) {
 	maps.Copy(env, profile.Env)
 	maps.Copy(env, assistantEnv)
 	launch := AssistantLaunch{Argv: profile.ACPArgs, Mode: profile.ACPMode}
+	if s.cfg.AssistantSandbox {
+		switch agent {
+		case "claude":
+			launch.ClaudeOptions = AssistantClaudeOptions()
+		case "codex":
+			launch.QuestionRefusal = AssistantQuestionRefusal
+		}
+	}
 	if fakeAssistant(agent) {
 		launch.Argv = []string{"acp-mock", "--assistant"}
 	}
@@ -67,21 +82,59 @@ var assistantEnv = map[string]string{"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
 
 // StartAssistantExec starts spec in a container no exec ran in for the
 // member, installing agent's adapter first when needed and calling
-// installing before an install. Each start replaces the container and
-// prepares the home, so nothing the agent wrote outside its sign-in and
-// sessions reaches the next one; a sign-in file holding anything else is
-// cleaned and the start refused. The exec runs in AssistantCwd.
-func (s *Scheduler) StartAssistantExec(ctx context.Context, member domain.MemberID, agent string, spec runtime.ExecSpec, installing func()) (runtime.ManagedExec, error) {
+// installing, when set, before an install. A Codex start runs on model, or
+// on Codex's default when model is empty. A start that fails after it
+// took the container destroys that container and closes its proxy
+// listener; the start record keeps the container for
+// ReleaseReadyAssistantContainers until it is gone. Each start replaces the
+// container and prepares the home, so nothing the agent wrote outside its
+// sign-in and sessions reaches the next one; a sign-in file holding anything
+// else is cleaned and the start refused. The exec runs in AssistantCwd.
+func (s *Scheduler) StartAssistantExec(ctx context.Context, member domain.MemberID, agent, model string, spec runtime.ExecSpec, installing func()) (runtime.ManagedExec, error) {
 	managed, ok := s.cfg.Runtime.(runtime.ManagedExecRuntime)
 	if !ok {
 		return nil, fmt.Errorf("%w: the runtime cannot run a managed exec", runtime.ErrExecUnavailable)
 	}
-	cid, err := s.freshAssistantContainer(ctx, member, agent, installing, "")
+	lock := s.assistantLock(member)
+	lock.Lock()
+	defer lock.Unlock()
+	cid, err := s.freshAssistantContainerLocked(ctx, member, agent, installing, "", true)
 	if err != nil {
 		return nil, err
 	}
+	exec, err := s.startAssistantExecIn(ctx, managed, member, agent, model, cid, spec)
+	if err == nil {
+		if err = removeRecord(assistantStartRecord(s.cfg.AssistantDir, member)); err == nil {
+			return exec, nil
+		}
+		err = errors.Join(err, exec.Detach())
+	}
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), terminalCleanupTimeout)
+	defer cancel()
+	return nil, errors.Join(err, s.closeAssistantNetwork(member), s.dropStartingAssistant(cleanup, member, cid))
+}
+
+// startAssistantExecIn starts spec in cid, the container a start just took.
+func (s *Scheduler) startAssistantExecIn(ctx context.Context, managed runtime.ManagedExecRuntime, member domain.MemberID, agent, model string, cid runtime.ID, spec runtime.ExecSpec) (runtime.ManagedExec, error) {
+	if s.cfg.AssistantSandbox && agent == "codex" {
+		config, err := s.codexAssistantConfig(member, model)
+		if err != nil {
+			return nil, err
+		}
+		spec.Env = append(slices.Clone(spec.Env), "CODEX_CONFIG="+config)
+	}
 	spec.WorkingDir = AssistantCwd
 	return managed.StartExecPipe(ctx, cid, spec)
+}
+
+// codexAssistantConfig is CODEX_CONFIG for the member's Codex turns under
+// restriction R, on model or, when it is empty, Codex's default.
+func (s *Scheduler) codexAssistantConfig(member domain.MemberID, model string) (string, error) {
+	binary, err := codexBinary(AssistantInstallDir(s.cfg.AssistantDir, member, "codex"))
+	if err != nil {
+		return "", err
+	}
+	return codexSandboxConfig(binary, model, assistantPolicyDir(s.cfg.AssistantDir, member, codexPolicyPath))
 }
 
 // assistantLoginArgv is each agent's sign-in, run with the adapter's own
@@ -157,13 +210,20 @@ func (s *Scheduler) removeAssistantLoginTranscripts(ctx context.Context, member 
 // sign-in of that agent returns no container and no error. A start, but not a sign-in,
 // is refused once a sign-in file held keys Aether does not keep.
 func (s *Scheduler) freshAssistantContainer(ctx context.Context, member domain.MemberID, agent string, installing func(), signIn string) (runtime.ID, error) {
+	lock := s.assistantLock(member)
+	lock.Lock()
+	defer lock.Unlock()
+	return s.freshAssistantContainerLocked(ctx, member, agent, installing, signIn, false)
+}
+
+// freshAssistantContainerLocked is freshAssistantContainer for a caller
+// that holds assistantLock; with starting, a start's container is in the
+// start record before it is returned.
+func (s *Scheduler) freshAssistantContainerLocked(ctx context.Context, member domain.MemberID, agent string, installing func(), signIn string, starting bool) (runtime.ID, error) {
 	profile, ok := harness.Lookup(agent)
 	if !ok || profile.ACPInstall == nil {
 		return "", fmt.Errorf("agent %q cannot run the assistant", agent)
 	}
-	lock := s.assistantLock(member)
-	lock.Lock()
-	defer lock.Unlock()
 	// A member removed while this waited would get their assistant back.
 	if _, err := s.cfg.Store.GetMember(ctx, member); err != nil {
 		return "", fmt.Errorf("scheduler: the assistant's member: %w", err)
@@ -194,6 +254,9 @@ func (s *Scheduler) freshAssistantContainer(ctx context.Context, member domain.M
 	if err != nil {
 		return "", err
 	}
+	if err = s.checkAssistantDisk(member, signIn); err != nil {
+		return "", err
+	}
 	if err = s.removeAssistantLoginTranscripts(ctx, member); err != nil {
 		return "", err
 	}
@@ -211,7 +274,7 @@ func (s *Scheduler) freshAssistantContainer(ctx context.Context, member domain.M
 		if err = s.markAssistantSignIn(member, signIn); err != nil {
 			return "", err
 		}
-		return s.takeAssistantContainer(ctx, member)
+		return s.takeSandboxedAssistant(ctx, member, signIn, false)
 	}
 	if len(removed) > 0 {
 		return "", fmt.Errorf("scheduler: the assistant's sign-in held what Cloudfield does not keep, and it was removed: %s. Retry starts with the rest; if the agent then reports no sign-in, sign in for the assistant again", strings.Join(removed, "; "))
@@ -221,7 +284,7 @@ func (s *Scheduler) freshAssistantContainer(ctx context.Context, member domain.M
 			return "", err
 		}
 	}
-	return s.takeAssistantContainer(ctx, member)
+	return s.takeSandboxedAssistant(ctx, member, agent, starting)
 }
 
 // AssistantContainerRemoved reports whether the container or VM an
@@ -257,4 +320,20 @@ func (s *Scheduler) StopAssistantExec(ctx context.Context, identity runtime.Exec
 		return fmt.Errorf("stop the assistant's adapter (exec %s): %w", identity.ExecID, err)
 	}
 	return nil
+}
+
+// takeSandboxedAssistant is takeAssistantContainer, after opening the
+// member's proxy listener for agent when the sandbox is on.
+func (s *Scheduler) takeSandboxedAssistant(ctx context.Context, member domain.MemberID, agent string, starting bool) (runtime.ID, error) {
+	if !s.cfg.AssistantSandbox {
+		return s.takeAssistantContainer(ctx, member, starting)
+	}
+	if err := s.serveAssistantNetwork(member, agent); err != nil {
+		return "", err
+	}
+	cid, err := s.takeAssistantContainer(ctx, member, starting)
+	if err != nil {
+		return "", errors.Join(err, s.closeAssistantNetwork(member))
+	}
+	return cid, nil
 }

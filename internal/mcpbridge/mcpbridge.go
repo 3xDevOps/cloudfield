@@ -38,6 +38,9 @@ type Config struct {
 	// Assistant serves the member assistant's tool set instead of the run
 	// coordination tools.
 	Assistant bool
+	// Methods, with Assistant, limits the tools to those calling only
+	// these methods.
+	Methods []string
 	// In and Out are the MCP stdio streams; nil means os.Stdin/os.Stdout.
 	In  io.ReadCloser
 	Out io.WriteCloser
@@ -69,7 +72,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	srv := mcp.NewServer(&mcp.Implementation{Name: ServerName, Version: version.String()}, opts)
 	if cfg.Assistant {
-		registerAssistantTools(srv, cfg.Socket)
+		registerAssistantTools(srv, cfg.Socket, cfg.Methods)
 	} else if err := registerTools(ctx, srv, cfg.Socket, g, cli); err != nil {
 		return err
 	} else {

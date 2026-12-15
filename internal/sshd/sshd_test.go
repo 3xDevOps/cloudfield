@@ -415,6 +415,8 @@ type fakeRuns struct {
 	terminalRelease <-chan struct{}
 	launchStarted   chan<- struct{}
 	launchRelease   <-chan struct{}
+	pauseStarted    chan<- struct{}
+	pauseRelease    <-chan struct{}
 	// reviewFrom, when set, is where Review reads the run it judges.
 	reviewFrom store.Store
 	// admitInto, when set, is where a launch writes its run row before it
@@ -539,6 +541,16 @@ func (f *fakeRuns) blockLaunch() (<-chan struct{}, chan struct{}) {
 	f.mu.Lock()
 	f.launchStarted = started
 	f.launchRelease = release
+	f.mu.Unlock()
+	return started, release
+}
+
+func (f *fakeRuns) blockPause() (<-chan struct{}, chan struct{}) {
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	f.mu.Lock()
+	f.pauseStarted = started
+	f.pauseRelease = release
 	f.mu.Unlock()
 	return started, release
 }
@@ -872,6 +884,13 @@ func (f *fakeRuns) Review(ctx context.Context, run domain.RunID, actor domain.Me
 }
 
 func (f *fakeRuns) Pause(_ context.Context, run domain.RunID, actor domain.MemberID) error {
+	f.mu.Lock()
+	started, release := f.pauseStarted, f.pauseRelease
+	f.mu.Unlock()
+	if release != nil {
+		started <- struct{}{}
+		<-release
+	}
 	return f.record(fmt.Sprintf("pause:%s:%s", run, actor))
 }
 

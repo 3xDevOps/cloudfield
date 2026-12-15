@@ -75,7 +75,7 @@ func (h *backgroundHost) AssistantAdapter(string) (scheduler.AssistantLaunch, er
 	return scheduler.AssistantLaunch{Argv: []string{bgAgentBin, "claude"}, Mode: "auto"}, nil
 }
 
-func (h *backgroundHost) StartAssistantExec(ctx context.Context, member domain.MemberID, _ string, spec runtime.ExecSpec, _ func()) (runtime.ManagedExec, error) {
+func (h *backgroundHost) StartAssistantExec(ctx context.Context, member domain.MemberID, _, _ string, spec runtime.ExecSpec, _ func()) (runtime.ManagedExec, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if err := h.removeLocked(ctx); err != nil {
@@ -170,6 +170,10 @@ func (h *backgroundHost) AssistantAccount(context.Context, domain.MemberID, stri
 }
 
 func (h *backgroundHost) AssistantSignInRecorded(domain.MemberID) (bool, error) { return true, nil }
+
+func (h *backgroundHost) AssistantDisk(domain.MemberID) *protocol.AssistantDisk { return nil }
+
+func (h *backgroundHost) MeasureAssistantDisk(domain.MemberID) error { return nil }
 
 // backgroundCaller is the server behind the tool socket: it lists Claude Code as
 // the member's agent and records every other call.

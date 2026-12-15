@@ -38,6 +38,9 @@ func newBatchFixture(t *testing.T) *batchFixture {
 	if err := f.db.CreateMember(f.ctx, m); err != nil {
 		t.Fatal(err)
 	}
+	if err := f.db.GrantWorkspace(f.ctx, ws.ID, m.ID, ""); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.db.SetGrant(f.ctx, store.GrantChange{Member: m.ID, Workspace: ws.ID,
 		Capabilities: []store.GrantCapability{store.CapAnswerQuestions}, Writer: store.GrantWriter{By: m.ID, Via: "cli"}}); err != nil {
 		t.Fatal(err)

@@ -211,6 +211,9 @@ type Fixture struct {
 	// OnInitialize, when set, runs as the agent answers initialize, as
 	// late as a booting adapter would.
 	OnInitialize func() `json:"-"`
+	// OnRequest, when set, gets each request's method and params as the
+	// agent receives it.
+	OnRequest func(method string, params json.RawMessage) `json:"-"`
 	// Assistant plays the scripted assistant: it starts the stdio MCP
 	// servers each session/new, session/resume and session/load names, and
 	// runs a prompt's call and raw lines (see assistant.go).
@@ -367,6 +370,9 @@ func (a *Agent) handle(ctx context.Context, method string, params json.RawMessag
 	a.mu.Lock()
 	a.methods = append(a.methods, method)
 	a.mu.Unlock()
+	if a.fix.OnRequest != nil {
+		a.fix.OnRequest(method, params)
+	}
 	var p struct {
 		SessionID string `json:"sessionId"`
 		Cwd       string `json:"cwd"`

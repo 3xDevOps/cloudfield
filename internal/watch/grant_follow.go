@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memberevent"
@@ -13,8 +14,8 @@ import (
 )
 
 // keepEvents closes the wake batches that are due, follows the runs
-// grants cover, and once every sweepEvery records the needs that have no
-// event yet.
+// events are recorded for, and once every sweepEvery records the needs
+// that have no event yet.
 func (s *Service) keepEvents(ctx context.Context) {
 	if s.events == nil {
 		return
@@ -34,8 +35,8 @@ func (s *Service) keepEvents(ctx context.Context) {
 }
 
 // granted is run id as read, and whether it is member's own live run, not
-// one they received and have not adopted, in a workspace where their grant
-// observes.
+// one they received and have not adopted, in a workspace where its events
+// are recorded (Events.Follows).
 func (s *Service) granted(ctx context.Context, member domain.MemberID, id domain.RunID) (*domain.Run, bool, error) {
 	if s.events == nil {
 		return nil, false, nil
@@ -44,7 +45,7 @@ func (s *Service) granted(ctx context.Context, member domain.MemberID, id domain
 	if err != nil {
 		return nil, false, fmt.Errorf("session %s: %w", id, err)
 	}
-	ok, err := s.covers(ctx, member, run, s.events.Observes)
+	ok, err := s.covers(ctx, member, run, s.events.Follows)
 	return run, ok, err
 }
 
@@ -59,8 +60,8 @@ func (s *Service) covers(ctx context.Context, member domain.MemberID, run *domai
 
 // followGranted moves each held watch's expiry to DefaultExpiry from now,
 // so it shows when the watch would end if the grant stopped; releases each
-// held watch whose run a grant no longer covers; and follows every run a
-// grant covers that has no held watch.
+// held watch whose run is no longer followed for events; and follows every
+// run that is and has no held watch.
 func (s *Service) followGranted(ctx context.Context) error {
 	type scope struct {
 		member domain.MemberID
@@ -72,7 +73,7 @@ func (s *Service) followGranted(ctx context.Context) error {
 		if ok, read := seen[k]; read {
 			return ok, nil
 		}
-		ok, err := s.events.Observes(ctx, member, ws)
+		ok, err := s.events.Follows(ctx, member, ws)
 		if err == nil {
 			seen[k] = ok
 		}
@@ -115,8 +116,15 @@ func (s *Service) followGranted(ctx context.Context) error {
 				errs = append(errs, rerr)
 			}
 		}
+		// A paused watch is not evaluated and one without needs_you reads
+		// no need, so the needs of its run are recorded here.
+		if w.State == protocol.WatchPaused || !slices.Contains(w.Conditions, protocol.WatchNeedsYou) {
+			if rerr = s.recordNeeds(ctx, w.MemberID, run); rerr != nil {
+				errs = append(errs, rerr)
+			}
+		}
 	}
-	members, err := s.store.DelegateEngagedMembers(ctx)
+	members, err := s.events.Members(ctx)
 	if err != nil {
 		return errors.Join(append(errs, err)...)
 	}
@@ -134,6 +142,9 @@ func (s *Service) followGranted(ctx context.Context) error {
 			if err == nil && ok {
 				_, err = s.Follow(ctx, m, run.ID)
 			}
+			if errors.Is(err, store.ErrNotOwned) {
+				continue
+			}
 			if err != nil {
 				errs = append(errs, fmt.Errorf("follow session %s for %s: %w", run.ID, m, err))
 			}
@@ -142,12 +153,12 @@ func (s *Service) followGranted(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// sweep records, for each member who uses grants, an event for each open
-// question of theirs and each need of their own live runs that has none,
-// through the recorder and need keys the watch path and coord use, so the
-// two cannot make two events of one need.
+// sweep records, for each member whose sessions are followed for events,
+// an event for each open question of theirs and each need of their own
+// live runs that has none, through the recorder and need keys the watch
+// path and coord use, so the two cannot make two events of one need.
 func (s *Service) sweep(ctx context.Context) error {
-	members, err := s.store.DelegateEngagedMembers(ctx)
+	members, err := s.events.Members(ctx)
 	if err != nil {
 		return err
 	}
@@ -176,23 +187,38 @@ func (s *Service) sweep(ctx context.Context) error {
 }
 
 // recordNeeds records member's event for each need run stands in now, as
-// the watch path would for its notices.
+// the watch path would for its notices, and, with its needs not held,
+// settles the events of its requests and stalls it no longer stands in.
 func (s *Service) recordNeeds(ctx context.Context, member domain.MemberID, run *domain.Run) error {
-	run, needs, _, err := s.matchedNeeds(ctx, run)
+	run, needs, held, err := s.matchedNeeds(ctx, run)
 	if err != nil {
 		return err
 	}
+	var events []memberevent.Event
+	if len(needs) == 0 && !held && s.events.Waking() {
+		if stall := s.quietStall(run); stall != "" {
+			events = append(events, s.stallEvent(member, run, stall))
+		}
+	}
 	r := reading{run: run, inputs: map[string]*domain.RunInputRequest{}}
-	var errs []error
 	for _, n := range needs {
 		if n.input != nil {
 			r.inputs[n.key] = n.input
 		}
-		e, ok := s.eventOf(member, r, &store.WatchNotification{Condition: protocol.WatchNeedsYou, Key: n.key})
-		if !ok {
-			continue
+		if e, ok := s.eventOf(member, r, &store.WatchNotification{Condition: protocol.WatchNeedsYou, Key: n.key}); ok {
+			events = append(events, e)
 		}
+	}
+	var errs []error
+	current := make([]string, 0, len(events))
+	for _, e := range events {
+		current = append(current, e.NeedKey)
 		if err = s.events.Record(ctx, e); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if !held {
+		if err = s.store.SettleGoneRunNeeds(ctx, member, run.ID, current, s.now()); err != nil {
 			errs = append(errs, err)
 		}
 	}

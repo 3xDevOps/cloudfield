@@ -43,6 +43,8 @@ type reading struct {
 	// by the key of their notice.
 	run    *domain.Run
 	inputs map[string]*domain.RunInputRequest
+	// quiet is the stall the run waits in with no need announced.
+	quiet domain.Stall
 }
 
 // evaluate reads watch id's target as it stands and commits what it
@@ -131,6 +133,14 @@ func (s *Service) commit(ctx context.Context, w *store.Watch) error {
 	// leaves a delivered need without its clear.
 	if readErr == nil && r.ok && !slices.ContainsFunc(r.notices, func(n Notice) bool { return n.Condition == protocol.WatchNeedsYou }) {
 		if err := s.withdrawEnded(ctx, w, r.held); err != nil {
+			return err
+		}
+	}
+	if readErr == nil && r.ok {
+		if err := s.recordQuietStall(ctx, w, r); err != nil {
+			return err
+		}
+		if err := s.settleGoneNeeds(ctx, w, r); err != nil {
 			return err
 		}
 	}
@@ -263,6 +273,7 @@ func (s *Service) readRun(ctx context.Context, w *store.Watch, prev protocol.Wat
 	if err != nil {
 		return reading{}, fmt.Errorf("read session %s: %w", w.RunID, err)
 	}
+	s.stalled(run)
 	var needs []need
 	var held bool
 	if slices.Contains(w.Conditions, protocol.WatchNeedsYou) {
@@ -271,6 +282,9 @@ func (s *Service) readRun(ctx context.Context, w *store.Watch, prev protocol.Wat
 		}
 	}
 	r := reading{ok: true, title: push.RunTitle(run), final: run.Status.Final(), held: held, run: run, inputs: map[string]*domain.RunInputRequest{}}
+	if slices.Contains(w.Conditions, protocol.WatchNeedsYou) && len(needs) == 0 && !held {
+		r.quiet = s.quietStall(run)
+	}
 	link := RunLink(run.ID)
 	r.observed = protocol.WatchObserved{RunStatus: string(run.Status), Activity: string(run.Activity)}
 	if slices.Contains(w.Conditions, protocol.WatchNeedsYou) {

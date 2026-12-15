@@ -590,14 +590,19 @@ until it is back above:
    ([Sessions in VMs](#sessions-in-vms)). A member's use is what the disk
    guard last measured of the sandboxes of the sessions they launched,
    awake or asleep, with saved memory and without the prepared base of
-   their checkout disks. A session counts toward the member who launched
-   it, also after a handoff. A member's use does not count their home,
-   their environment terminal, cache pools, or [Docker inside
+   their checkout disks, and their Assistant's directory,
+   `<data>/assistant/<member>`, as last measured with the server option
+   `assistant-sandbox` on ([assistant.md](assistant.md#where-it-runs)).
+   Disk cleanup deletes nothing in that directory. A session counts toward
+   the member who launched it, also after a handoff. A member's use does
+   not count their home, their environment terminal, cache pools, or [Docker inside
    sessions](environments.md#docker-inside-sessions) of a container
    session. The order between members does not apply to the
    stopped environments of step 2. A member using less than the average
-   over the members with a measured sandbox keeps the saved memory of
-   their measured sandboxes here, and those sandboxes below. A sandbox the
+   over the members with a measured sandbox or Assistant directory keeps
+   the saved memory of their measured sandboxes here, and those sandboxes
+   below, unless their Assistant's directory held too many files to
+   measure in full. A sandbox the
    guard has not measured yet may go, after the measured ones of the
    members at or above the average. With no measure, as when the runtime
    measures no sandbox, any member's may go, the longest asleep first. The

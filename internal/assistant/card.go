@@ -59,6 +59,15 @@ type Origin struct {
 	// Scopes the scopes it holds.
 	Grant  string   `json:"grant,omitempty"`
 	Scopes []string `json:"scopes,omitempty"`
+	// Batch is the wake batch of a turn the Assistant started on its own,
+	// set only by the server that started it.
+	Batch string `json:"batch,omitempty"`
+}
+
+// WakeOrigin is the origin of the turn the Assistant started on its own
+// for wake batch batch.
+func WakeOrigin(batch string) Origin {
+	return Origin{AssistantOrigin: protocol.AssistantOrigin{Door: protocol.AssistantDoorWake}, Batch: batch}
 }
 
 // Door is the origin of a prompt from an Aether client that names itself
@@ -85,13 +94,19 @@ func (o Origin) String() string {
 }
 
 // parks reports whether a card raised in a turn from o returns at once:
-// nobody watches a connector turn in the panel.
-func (o Origin) parks() bool { return o.Door == protocol.AssistantDoorConnector }
+// nobody watches a connector turn or one the Assistant started on its own
+// in the panel.
+func (o Origin) parks() bool {
+	return o.Door == protocol.AssistantDoorConnector || o.Door == protocol.AssistantDoorWake
+}
 
 // ForGrant is o as grant.Decide reads it; running is whether a queued turn
 // runs. Its name is what the server knows: person for a member's own turn,
-// whatever door the client named, or connector:<id>.
+// whatever door the client named, connector:<id>, or wake:<batch>.
 func (o Origin) ForGrant(running bool) grant.Origin {
+	if o.Door == protocol.AssistantDoorWake {
+		return grant.Origin{Name: "wake:" + o.Batch, Running: true}
+	}
 	if o.Door == protocol.AssistantDoorConnector {
 		return grant.Origin{Name: "connector:" + o.ConnectorID, Connector: true, Scopes: o.Scopes, Running: running}
 	}
@@ -720,6 +735,9 @@ func untitled(summary, id string) string {
 // are recovered; a pending card expires on time. The ready containers an
 // earlier server process left are removed.
 func (s *Service) Resume(ctx context.Context) error {
+	if err := s.recoverLogs(ctx); err != nil {
+		return err
+	}
 	// Not fatal: each member's next start removes what is left.
 	if err := s.cfg.Host.ReleaseReadyAssistantContainers(ctx); err != nil {
 		slog.Warn("assistant: remove the ready containers an earlier server left", "error", err)
@@ -734,6 +752,9 @@ func (s *Service) Resume(ctx context.Context) error {
 		if offErr = s.turnOff(ctx, id); offErr != nil {
 			slog.Warn("assistant: finish turning it off for a member", "member", id, "error", offErr)
 		}
+	}
+	if err := s.pruneAllOneOffLogs(); err != nil {
+		slog.Warn("assistant: remove the one-off logs past their keep", "error", err)
 	}
 	if err := s.resumeQueue(ctx); err != nil {
 		return err

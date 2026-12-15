@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 type AssistantService interface {
@@ -33,6 +34,9 @@ type AssistantService interface {
 	Reset(ctx context.Context, member domain.MemberID) (protocol.AssistantStatus, error)
 	History(member domain.MemberID, beforeSeq int64, limit int) (acphost.HistoryPage, error)
 	Item(member domain.MemberID, seq int64) (acphost.Item, error)
+	ResumeHold(ctx context.Context, member domain.MemberID, digest string, w store.GrantWriter) (bool, error)
+	Brief(ctx context.Context, member domain.MemberID, now time.Time) (protocol.AssistantBrief, error)
+	BriefSeen(ctx context.Context, member domain.MemberID, at, now time.Time) error
 	Remove(ctx context.Context, member domain.MemberID) error
 	Subscribe(ctx context.Context, member domain.MemberID, afterSeq, viewerEpoch int64) (assistant.Stream, error)
 	Generation(ctx context.Context, member domain.MemberID) (int64, error)
@@ -418,7 +422,9 @@ func assistantError(err error) *protocol.Error {
 		return &protocol.Error{Code: protocol.CodeNotFound, Message: err.Error()}
 	case errors.Is(err, assistant.ErrNoRule), errors.Is(err, assistant.ErrOff):
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}
-	case errors.Is(err, assistant.ErrUnknownModel):
+	case errors.Is(err, assistant.ErrBriefOff):
+		return &protocol.Error{Code: protocol.CodeUnavailable, Message: err.Error()}
+	case errors.Is(err, assistant.ErrUnknownModel), errors.Is(err, assistant.ErrBriefSeenAhead):
 		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: err.Error()}
 	case errors.Is(err, assistant.ErrTurnRunning), errors.Is(err, assistant.ErrQueueFull):
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}

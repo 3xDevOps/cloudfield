@@ -55,6 +55,12 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 	return func(ctx context.Context, c protocol.AssistantConfirmation) error {
 		conv := m.conversation()
 		origin, entry := m.turn()
+		if b, ok := boundOneOff(ctx); ok {
+			origin, entry = b.Origin, ""
+		}
+		if origin.Door == protocol.AssistantDoorWake {
+			return s.wakeGate(ctx, m, &c, origin)
+		}
 		var passed bool
 		// In a connector turn, nothing its grant's scopes, as they are now,
 		// do not cover passes without a card: neither a rule nor
@@ -69,6 +75,9 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 			Params: c.Params, Confirmed: true, OtherMember: c.OtherMember})
 		if derr != nil {
 			slog.Warn("assistant: no grant decision, so no grant passes the call", "member", m.id, "method", c.Method, "error", derr)
+		}
+		if d.Held {
+			c.Held = d.Reason
 		}
 		// In a conversation that read outside text, that text may drive the
 		// call, so neither a grant, a rule nor auto-approval passes it.

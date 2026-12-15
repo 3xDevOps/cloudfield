@@ -1,0 +1,248 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/contextlevel"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/shadow"
+)
+
+type pickFixture struct {
+	db   *DB
+	path string
+	m    *domain.Member
+	run  *domain.Run
+	n    int
+}
+
+func newPickFixture(t *testing.T) *pickFixture {
+	t.Helper()
+	path := templateDBPath(t)
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	w := mustCreateWorkspace(t, db)
+	m := mustCreateMember(t, db)
+	run := mustCreateRun(t, db, w.ID, m.ID, domain.RunRunning)
+	wake := contextlevel.Ref{Member: m.ID, Kind: contextlevel.KindWake, Wake: "wb-1"}
+	if err := db.Open(context.Background(), wake, contextlevel.Seen{Level: contextlevel.Own, Trees: []domain.RunID{run.ID}, Method: "event:question"}); err != nil {
+		t.Fatal(err)
+	}
+	return &pickFixture{db: db, path: path, m: m, run: run}
+}
+
+func (f *pickFixture) reopen(t *testing.T) {
+	t.Helper()
+	if err := f.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := Open(f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	f.db = db
+}
+
+func (f *pickFixture) question(t *testing.T) string {
+	t.Helper()
+	f.n++
+	q := &Question{RunID: f.run.ID, Source: "ask", IdempotencyKey: "ask-" + string(rune('a'+f.n)), Text: "Merge " + string(rune('a'+f.n)) + "?", Urgency: "blocking",
+		Options: []QuestionOption{{ID: "opt-a", Label: "Yes"}, {ID: "opt-b", Label: "No"}}}
+	if _, err := f.db.CreateQuestion(context.Background(), q, 0); err != nil {
+		t.Fatal(err)
+	}
+	return shadow.QuestionItem(q.ID)
+}
+
+func (f *pickFixture) card(t *testing.T, id string) string {
+	t.Helper()
+	now := time.Now()
+	if err := f.db.AddAssistantCard(context.Background(), &AssistantCard{ID: id, MemberID: f.m.ID, Generation: 1, Method: "run.launch",
+		Params: "{}", Card: "{}", Origin: "{}", State: "pending", CreatedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	return shadow.CallItem(id)
+}
+
+func (f *pickFixture) record(t *testing.T, key, pick string, version int, hidden bool) {
+	t.Helper()
+	door, card, need := shadow.DoorRecorded, "", ""
+	if id, ok := strings.CutPrefix(key, "call:"); ok {
+		door, card, need = shadow.DoorPark, id, "stall:"+string(f.run.ID)+":idle"
+	}
+	id, err := newID("shc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = f.db.RecordCall(context.Background(), shadow.Row{ID: id, Hidden: hidden, CreatedAt: time.Now().UTC(), Call: shadow.Call{
+		Item: shadow.Item{Member: f.m.ID, Key: key, Workspace: f.run.WorkspaceID, Run: f.run.ID, Version: version}, Wake: "wb-1",
+		Method: "question.answer", Params: json.RawMessage(`{}`), Door: door, CardID: card, Need: need, Pick: pick,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *pickFixture) column(t *testing.T, col, key string) string {
+	t.Helper()
+	var v string
+	if err := f.db.db.QueryRowContext(context.Background(), `SELECT `+col+` FROM assistant_picks WHERE member_id = ? AND item_key = ?`, f.m.ID, key).Scan(&v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func TestAgreementNeedsTheSameVersionAndNoStandingChoice(t *testing.T) {
+	t.Parallel()
+	f := newPickFixture(t)
+	ctx := context.Background()
+	at := time.Unix(1_800_000_000, 0).UTC()
+
+	replaced := f.question(t)
+	f.record(t, replaced, "opt-a", 1, true)
+	if err := f.db.RevealPick(ctx, f.m.ID, replaced, shadow.Close{As: "answered", Answer: "opt-a", Actor: shadow.ActorPerson, Version: 2, At: at}); err != nil {
+		t.Fatalf("the person's answer to the replaced question did not commit: %v", err)
+	}
+	if got := f.column(t, "agreement", replaced); got != "none" {
+		t.Fatalf("an answer at v2 to a v1 pick recorded %q; want none", got)
+	}
+
+	always := shadow.PermissionItem(f.run.ID, "req-1")
+	f.record(t, always, "allow_once", 0, true)
+	if err := f.db.RevealPick(ctx, f.m.ID, always, shadow.Close{As: "answered", Answer: "allow_once", Actor: shadow.ActorPerson,
+		Voucher: "always:" + string(f.m.ID), At: at}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.column(t, "agreement", always); got != "none" {
+		t.Fatalf("a request closed by an Always allow reply recorded %q; want none", got)
+	}
+
+	var same string
+	for pick, want := range map[string]string{"opt-a": "same", "opt-b": "different"} {
+		key := f.question(t)
+		f.record(t, key, pick, 1, true)
+		if err := f.db.RevealPick(ctx, f.m.ID, key, shadow.Close{As: "answered", Answer: "opt-a", Actor: shadow.ActorPerson, Version: 1, At: at}); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.column(t, "agreement", key); got != want {
+			t.Fatalf("a v1 person answer to pick %s recorded %q; want %q", pick, got, want)
+		}
+		if want == "same" {
+			same = key
+		}
+	}
+
+	if _, err := f.db.db.ExecContext(ctx, `UPDATE assistant_picks SET answer_actor = 'connector' WHERE member_id = ? AND item_key = ?`,
+		f.m.ID, same); err == nil {
+		t.Fatal("the store kept agreement same on an answer that was not a person's")
+	}
+	if _, err := f.db.db.ExecContext(ctx, `UPDATE assistant_picks SET closed_as = 'dismissed' WHERE member_id = ? AND item_key = ?`,
+		f.m.ID, same); err == nil {
+		t.Fatal("the store kept agreement same on a dismissal")
+	}
+}
+
+func TestCallItemCannotBeHidden(t *testing.T) {
+	t.Parallel()
+	f := newPickFixture(t)
+	f.record(t, f.card(t, "card-1"), "", 0, false)
+	if _, err := f.db.db.ExecContext(context.Background(), `UPDATE assistant_picks SET hidden = 1 WHERE member_id = ?`, f.m.ID); err == nil {
+		t.Fatal("the store let a call item's pick be hidden")
+	}
+}
+
+func TestStandingAnswerAndOverruleCloseAsThemselves(t *testing.T) {
+	t.Parallel()
+	f := newPickFixture(t)
+	for _, state := range []string{"answered_by_standing", "overruled"} {
+		key := f.question(t)
+		if _, err := f.db.db.ExecContext(context.Background(), `UPDATE questions SET state = ?, answer = 'opt-a', closed_at = 1 WHERE id = ?`,
+			state, strings.TrimPrefix(key, "question:")); err != nil {
+			t.Fatal(err)
+		}
+		f.record(t, key, "opt-a", 0, true)
+		if got := f.column(t, "closed_as", key); got != state {
+			t.Fatalf("a pick on a question closed as %s closed as %q", state, got)
+		}
+		if got := f.column(t, "agreement", key); got != "none" {
+			t.Fatalf("a pick on a question closed as %s recorded agreement %q; want none", state, got)
+		}
+	}
+}
+
+func TestPermissionCloseGoesWithItsMember(t *testing.T) {
+	t.Parallel()
+	f := newPickFixture(t)
+	ctx := context.Background()
+	for _, col := range []string{"shadow_item_closes.member_id", "shadow_item_closes.answer_voucher", "assistant_picks.answer_voucher"} {
+		if _, ok := memberRefs[col]; !ok {
+			t.Fatalf("%s is not classified for a member merge", col)
+		}
+	}
+	at := time.Unix(1_800_000_000, 0).UTC()
+	always := shadow.Close{As: "answered", Answer: "allow_once", Actor: shadow.ActorPerson, Voucher: "always:" + string(f.m.ID), At: at}
+	if err := f.db.RevealPick(ctx, f.m.ID, shadow.PermissionItem(f.run.ID, "req-unpicked"), always); err != nil {
+		t.Fatal(err)
+	}
+	picked := shadow.PermissionItem(f.run.ID, "req-picked")
+	f.record(t, picked, "allow_once", 0, true)
+	if err := f.db.RevealPick(ctx, f.m.ID, picked, always); err != nil {
+		t.Fatal(err)
+	}
+	other := mustCreateMember(t, f.db)
+	if err := f.db.RevealPick(ctx, other.ID, shadow.PermissionItem(f.run.ID, "req-unpicked"), always); err != nil {
+		t.Fatal(err)
+	}
+	count := func() (mine, theirs int) {
+		t.Helper()
+		for m, n := range map[domain.MemberID]*int{f.m.ID: &mine, other.ID: &theirs} {
+			if err := f.db.db.QueryRowContext(ctx, `SELECT count(*) FROM shadow_item_closes WHERE member_id = ?`, m).Scan(n); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return mine, theirs
+	}
+	if mine, theirs := count(); mine != 2 || theirs != 1 {
+		t.Fatalf("logged closes = %d mine, %d the other member's; want 2 and 1", mine, theirs)
+	}
+	if err := f.db.DeleteRun(ctx, f.run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.DeleteMember(ctx, f.m.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	f.reopen(t)
+	if mine, theirs := count(); mine != 0 || theirs != 1 {
+		t.Fatalf("after the member was removed the log holds %d of theirs, %d of the other member's; want 0 and 1", mine, theirs)
+	}
+}
+
+func TestCallKeepsTheExactContextOfItsTurn(t *testing.T) {
+	t.Parallel()
+	f := newPickFixture(t)
+	ctx := context.Background()
+	other := contextlevel.Ref{Member: f.m.ID, Kind: contextlevel.KindWake, Wake: "wb-2"}
+	if err := f.db.Open(ctx, other, contextlevel.Seen{Level: contextlevel.Team, Method: "event:report"}); err != nil {
+		t.Fatal(err)
+	}
+	key := f.question(t)
+	f.record(t, key, "opt-a", 1, false)
+	var stored, want string
+	if err := f.db.db.QueryRowContext(ctx, `SELECT context_id FROM shadow_calls WHERE member_id = ? AND item_key = ?`, f.m.ID, key).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.db.QueryRowContext(ctx, `SELECT id FROM assistant_contexts WHERE member_id = ? AND kind = 'wake' AND wake_id = 'wb-1'`, f.m.ID).Scan(&want); err != nil {
+		t.Fatal(err)
+	}
+	if stored == "" || stored != want {
+		t.Fatalf("the call's context = %q; want wb-1's context %q", stored, want)
+	}
+}

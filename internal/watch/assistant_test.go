@@ -453,7 +453,7 @@ func TestAFollowLeavesAnotherClientsWatchUnderItsKeyAlone(t *testing.T) {
 		Target:         runTarget(run),
 		Source:         protocol.WatchSourceDashboard,
 		IdempotencyKey: followKeyPrefix + string(run.ID),
-	}, true)
+	}, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}

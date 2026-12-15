@@ -54,7 +54,10 @@ func (s *Server) runInputAnswer(ctx context.Context, member domain.MemberID, raw
 		if err := s.cfg.Runs.ACPAnswer(run, p.RequestID, p.OptionID, p.Values); err != nil {
 			return err
 		}
-		return s.applyAlways(ctx, member, run, always)
+		if err := s.applyAlways(ctx, member, run, always); err != nil {
+			return err
+		}
+		return s.revealRequest(ctx, member, run, p.RequestID, p.OptionID, always != nil)
 	})
 }
 

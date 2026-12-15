@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/docs"
@@ -152,6 +153,25 @@ type Server struct {
 	// to its model; without it a reply keeps no picture field. Nil passes
 	// none.
 	Pictures func() bool
+	// Offered, when set, is every method this socket answers.
+	Offered []string
+	// Wake marks a socket of a turn the Assistant started on its own,
+	// whose calls its door decides: question.answer needs no grant here.
+	Wake bool
+	// Note, when set, counts each call that Confirm or the Caller did not
+	// decide (see Decided): refused nil for a read, else the refusal. An
+	// error from it is the call's answer.
+	Note func(ctx context.Context, method string, refused *protocol.Error) *protocol.Error
+}
+
+type decidedKey struct{}
+
+// Decided marks the call ctx serves as counted where it was decided, so
+// dispatch does not count it again.
+func Decided(ctx context.Context) {
+	if d, ok := ctx.Value(decidedKey{}).(*atomic.Bool); ok {
+		d.Store(true)
+	}
 }
 
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
@@ -257,6 +277,30 @@ func (s *Server) dispatchWatched(ctx context.Context, conn net.Conn, r *bufio.Re
 // read returned marks the conversation it was admitted in before dispatch
 // returns, so before any byte of the reply is written.
 func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMessage, *protocol.Error) {
+	if s.Note == nil {
+		return s.serveCall(ctx, req)
+	}
+	decided := new(atomic.Bool)
+	result, rpcErr := s.serveCall(context.WithValue(ctx, decidedKey{}, decided), req)
+	if decided.Load() {
+		return result, rpcErr
+	}
+	refused := rpcErr
+	if tier, _ := s.tier(req.Method); tier == tierRead && slices.Contains(s.Offered, req.Method) {
+		refused = nil
+	}
+	if noteErr := s.Note(ctx, req.Method, refused); noteErr != nil {
+		return nil, noteErr
+	}
+	return result, rpcErr
+}
+
+func (s *Server) serveCall(ctx context.Context, req protocol.Request) (json.RawMessage, *protocol.Error) {
+	if s.Offered != nil && !slices.Contains(s.Offered, req.Method) {
+		slog.Info("assistant tool", "method", req.Method, "tier", "none", "outcome", "not_offered")
+		return nil, &protocol.Error{Code: protocol.CodeMethodNotFound,
+			Message: fmt.Sprintf("method not offered in this session: %s; offered: %s", req.Method, strings.Join(s.Offered, ", "))}
+	}
 	tier, allowed := s.tier(req.Method)
 	if !allowed {
 		slog.Info("assistant tool", "method", req.Method, "tier", "none", "outcome", "method_not_found")
@@ -282,7 +326,7 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMe
 		}
 		req.Params = params
 	}
-	if req.Method == protocol.MethodQuestionAnswer {
+	if req.Method == protocol.MethodQuestionAnswer && !s.Wake {
 		if rpcErr := s.answersQuestions(ctx, req); rpcErr != nil {
 			slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", "no_grants")
 			return nil, rpcErr

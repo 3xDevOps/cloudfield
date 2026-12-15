@@ -28,6 +28,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/codexapp"
 	"github.com/3xDevOps/cloudfield/internal/coordcli"
 	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
+	"github.com/3xDevOps/cloudfield/internal/egress"
 	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/gitview"
 	"github.com/3xDevOps/cloudfield/internal/guest/helper"
@@ -60,6 +61,10 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == scheduler.TerminalChildCommand {
 		exitOn(scheduler.TerminalChild(os.Args[2:]))
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == egress.ForwardCommand {
+		exitOn(egressForward(os.Args[2:]))
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == acpkeeper.Command {
@@ -355,6 +360,8 @@ type serveOptions struct {
 	tailnetSignIn        *bool
 	edgeURL              *edgeURLValue
 	edgeReviewer         *bool
+	assistantSandbox     *bool
+	assistantWake        *bool
 	assistantAccess      *bool
 	conflictCoordination *bool
 	agentUpdate          *bool
@@ -406,6 +413,9 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.edgeReviewer = fs.Bool("edge-reviewer", false,
 		"let a connector authorized by the edge's reviewer account, for an app directory's review, act as the member an admin binds it to "+
 			"with cloudfield member link --reviewer; changed only on this host")
+	o.assistantSandbox = fs.Bool("assistant-sandbox", false, "run every Assistant turn in its sandbox")
+	o.assistantWake = fs.Bool("assistant-wake", false,
+		"let each member's Assistant look at their sessions' needs while they are away and prepare picks (needs assistant-sandbox)")
 	o.assistantAccess = fs.Bool("assistant-access", false,
 		"let each member's assistant use the reads its guide lists under \"What it reads\" (docs/assistant.md)")
 	o.conflictCoordination = fs.Bool("conflict-coordination", true, "let overlapping sessions exchange coordination messages")
@@ -485,6 +495,9 @@ func serve(args []string) error {
 	if configErr != nil {
 		return configErr
 	}
+	if *o.assistantWake && !*o.assistantSandbox {
+		return errors.New("assistant-wake needs assistant-sandbox: the Assistant's own turns run only in its sandbox; set assistant-sandbox=true or assistant-wake=false")
+	}
 
 	var harnesses map[string]scheduler.HarnessSpec
 	if *o.agentDefinitions != "" {
@@ -546,7 +559,9 @@ func serve(args []string) error {
 		EdgeReviewer: *o.edgeReviewer,
 		ConfigPath:   *configPath,
 
-		AssistantAccess: *o.assistantAccess,
+		AssistantSandbox: *o.assistantSandbox,
+		AssistantWake:    *o.assistantWake,
+		AssistantAccess:  *o.assistantAccess,
 
 		CoordinationDisabled: !*o.conflictCoordination,
 

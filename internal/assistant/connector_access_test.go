@@ -35,7 +35,7 @@ func chatGPT() Origin {
 // call calls method on the member's live tool socket.
 func (w *queueWorld) call(method string) error {
 	w.t.Helper()
-	sock := filepath.Join(scheduler.AssistantSocketDir(w.dir, w.member), socketName)
+	sock := filepath.Join(scheduler.AssistantSocketDir(w.dir, w.member), scheduler.AssistantToolSocket)
 	ctx, cancel := context.WithTimeout(w.t.Context(), 5*time.Second)
 	defer cancel()
 	return coordtransport.Call(ctx, sock, method, struct{}{}, nil)

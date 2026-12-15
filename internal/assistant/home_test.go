@@ -12,13 +12,27 @@ import (
 )
 
 // fakeHost records what was discarded and removed, and runs no adapter.
-type fakeHost struct{ discarded, removed []domain.MemberID }
+type fakeHost struct {
+	discarded, removed []domain.MemberID
+	disk               *protocol.AssistantDisk
+	// measure, when set, answers MeasureAssistantDisk.
+	measure func(domain.MemberID) error
+}
+
+func (h *fakeHost) AssistantDisk(domain.MemberID) *protocol.AssistantDisk { return h.disk }
+
+func (h *fakeHost) MeasureAssistantDisk(member domain.MemberID) error {
+	if h.measure == nil {
+		return nil
+	}
+	return h.measure(member)
+}
 
 func (*fakeHost) AssistantAdapter(string) (scheduler.AssistantLaunch, error) {
 	return scheduler.AssistantLaunch{}, errors.New("fakeHost: no adapter")
 }
 
-func (*fakeHost) StartAssistantExec(context.Context, domain.MemberID, string, runtime.ExecSpec, func()) (runtime.ManagedExec, error) {
+func (*fakeHost) StartAssistantExec(context.Context, domain.MemberID, string, string, runtime.ExecSpec, func()) (runtime.ManagedExec, error) {
 	return nil, errors.New("fakeHost: no adapter")
 }
 

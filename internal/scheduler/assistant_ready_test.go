@@ -15,7 +15,7 @@ import (
 // newReadyEnv is a member whose assistant has a sign-in it can start with.
 func newReadyEnv(t *testing.T) (*testEnv, func() runtime.ID) {
 	t.Helper()
-	assistantDir := filepath.Join(t.TempDir(), "assistant")
+	assistantDir := assistantTempDir(t)
 	e := newTestEnv(t, func(c *Config) {
 		c.ServerBinary = fakeServerBinary(t, "current build")
 		c.AssistantDir = assistantDir

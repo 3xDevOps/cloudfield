@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/shadow"
 )
 
 var (
@@ -47,6 +48,7 @@ type Store interface {
 	AgentLoginStore
 	HostStore
 
+	RevealPick(ctx context.Context, member domain.MemberID, key string, c shadow.Close) error
 	CreateWorkspace(ctx context.Context, w *domain.Workspace) error
 	GetWorkspace(ctx context.Context, id domain.WorkspaceID) (*domain.Workspace, error)
 	ListWorkspaces(ctx context.Context) ([]*domain.Workspace, error)

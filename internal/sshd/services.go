@@ -8,6 +8,9 @@ import "github.com/3xDevOps/cloudfield/internal/fallback"
 // Each interface is declared in the file of the feature that owns it, so
 // features extend this seam set without contending for one file.
 type Services struct {
+	// Wake stops the turns the Assistant started on its own; nil with
+	// assistant-wake off.
+	Wake WakeCanceller
 	// Approvals is the presence roster ().
 	Approvals ApprovalService
 	// Overlaps is the cross-run file overlap index ().

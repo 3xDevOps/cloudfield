@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -292,6 +293,18 @@ func (g grantGate) Call(ctx context.Context, method string, params json.RawMessa
 	if !tools.Reversible(method) {
 		return g.Caller.Call(ctx, method, params)
 	}
+	origin, entry := g.m.turn()
+	if b, ok := boundOneOff(ctx); ok {
+		origin, entry = b.Origin, ""
+	}
+	if origin.Door == protocol.AssistantDoorWake {
+		c := protocol.AssistantConfirmation{Method: method, Params: params}
+		var pe *protocol.Error
+		if err := g.s.wakeGate(ctx, g.m, &c, origin); !errors.As(err, &pe) {
+			pe = &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("%s was not run: %v", method, err)}
+		}
+		return nil, pe
+	}
 	ended := g.m.actions.ended(method, params)
 	for _, held := range ended {
 		if err := g.s.endCard(g.m, held.action.ConfirmationID); err != nil {
@@ -302,7 +315,6 @@ func (g grantGate) Call(ctx context.Context, method string, params json.RawMessa
 		if len(ended) > 0 {
 			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + " was not run: " + errConversationEnded.Error() + " before it ran"}
 		}
-		origin, entry := g.m.turn()
 		live, err := g.s.liveOrigin(ctx, g.m.id, origin)
 		if err != nil {
 			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + " was not run: " + err.Error()}

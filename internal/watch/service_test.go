@@ -244,7 +244,8 @@ type fakeRuns struct {
 	pending map[domain.RunID][]acphost.Request
 	paused  map[domain.RunID]bool
 	// held is a hold other than a pause, such as a move's claim.
-	held map[domain.RunID]bool
+	held   map[domain.RunID]bool
+	stalls map[domain.RunID]domain.Stall
 	// afterState runs once, at the next InputState, after it read.
 	afterState atomic.Pointer[func()]
 	// beforeInputs runs once, at the next PendingInputs, before it reads.
@@ -266,8 +267,27 @@ func (f *fakeRuns) ACPPending(run domain.RunID) []acphost.Request {
 	return f.pending[run]
 }
 
-func (f *fakeRuns) Stalled(domain.RunID, domain.RunActivity) domain.Stall { return "" }
-func (f *fakeRuns) UsageLimited(domain.RunID) bool                        { return false }
+// Stalled shows a stall only beside the needs-you activity it is set for,
+// as the scheduler shows one only beside its own activity.
+func (f *fakeRuns) Stalled(run domain.RunID, activity domain.RunActivity) domain.Stall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if activity != domain.ActivityNeedsYou {
+		return ""
+	}
+	return f.stalls[run]
+}
+
+func (f *fakeRuns) UsageLimited(domain.RunID) bool { return false }
+
+func (f *fakeRuns) stall(run domain.RunID, s domain.Stall) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.stalls == nil {
+		f.stalls = map[domain.RunID]domain.Stall{}
+	}
+	f.stalls[run] = s
+}
 
 func (f *fakeRuns) Paused(run domain.RunID) bool {
 	f.mu.Lock()

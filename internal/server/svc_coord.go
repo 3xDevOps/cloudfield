@@ -11,7 +11,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/coord"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/evidence"
-	"github.com/3xDevOps/cloudfield/internal/memberevent"
 	"github.com/3xDevOps/cloudfield/internal/overlap"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
@@ -32,8 +31,8 @@ func init() {
 			return nil, errors.New("coordination needs a store that keeps questions")
 		}
 		var memberEvents coord.Events
-		if es, isEvents := d.Store.(memberevent.Store); isEvents {
-			memberEvents = memberevent.New(es)
+		if rec := d.memberEvents(); rec != nil {
+			memberEvents = rec
 		}
 		childSvc, _ := d.SSH.Services.Children.(*children.Service)
 		var childAuthority coord.ChildService
