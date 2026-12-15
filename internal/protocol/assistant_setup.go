@@ -4,6 +4,11 @@ package protocol
 // setup questions replace the approval card and assistant.setup.* answer.
 const FeatureCarryAnswers = "assistant-carry-answers"
 
+// CarryAnswersNoRules is what the server says, at start and in
+// server.info, while assistant-carry-answers is set but checks no Ask me
+// first rules: assistant-memory is off and its store was never used.
+const CarryAnswersNoRules = "assistant-carry-answers is on but does not take effect. assistant-memory is off and no rule or memory was ever saved on this server, so no Ask me first rule would be checked; turn assistant-memory on to use it."
+
 const (
 	// MethodAssistantSetupGet returns the setup form and what the panel
 	// offers the member: the form, the existing-member card or nothing.
@@ -56,6 +61,25 @@ type SetupForm struct {
 	// ordinary sessions rather than carried ones, read when the form was;
 	// it is outside the digest, since no answer depends on it.
 	Ordinary []SetupAgentLine `json:"ordinary"`
+	// Locked holds each answer, a chip or "typed", whose rule only
+	// Settings > Rules changes; a save leaves it as it is.
+	Locked map[string]SetupLock `json:"locked"`
+	// RulesDigest is the digest of the rules the form shows; a save
+	// against another one is a conflict.
+	RulesDigest string `json:"rules_digest"`
+}
+
+// Why an answer is locked.
+const (
+	SetupLockKept   = "kept"
+	SetupLockEdited = "edited"
+)
+
+// SetupLock is a locked answer: its rule and why only Settings > Rules
+// changes it, a restriction the member kept or a rule they edited there.
+type SetupLock struct {
+	Rule string `json:"rule"`
+	Why  string `json:"why"`
 }
 
 // SetupAgentLine says why one agent's sessions start as ordinary sessions:
@@ -76,10 +100,13 @@ type SetupQuestion struct {
 	Tag  string `json:"tag,omitempty"`
 	Note string `json:"note,omitempty"`
 	// Placeholder is the typed line's hint, on a question with Typed.
-	Placeholder string        `json:"placeholder,omitempty"`
-	Optional    bool          `json:"optional,omitempty"`
-	Typed       bool          `json:"typed,omitempty"`
-	Options     []SetupOption `json:"options"`
+	Placeholder string `json:"placeholder,omitempty"`
+	Optional    bool   `json:"optional,omitempty"`
+	Typed       bool   `json:"typed,omitempty"`
+	// ReadOnly shows the answers as they are: the server takes no new
+	// rules.
+	ReadOnly bool          `json:"read_only,omitempty"`
+	Options  []SetupOption `json:"options"`
 }
 
 // SetupOption is one answer to a question, with its one line.
@@ -154,6 +181,7 @@ type SetupSaveParams struct {
 	LevelVersion int           `json:"level_version"`
 	Outcome      string        `json:"outcome"`
 	Answers      *SetupAnswers `json:"answers,omitempty"`
+	RulesDigest  string        `json:"rules_digest,omitempty"`
 }
 
 // SetupSaveResult is a save's result: saved, or why nothing was written.

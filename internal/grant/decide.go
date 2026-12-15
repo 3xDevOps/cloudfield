@@ -87,6 +87,9 @@ type Decider struct {
 	Scopes         func(method string) []string
 	QuestionScopes func(q *store.Question) []string
 	Now            func() time.Time
+	// Actions is the server's assistant-actions option: while it is on, a
+	// launch naming permission_prompts or branch runs only from a card.
+	Actions bool
 }
 
 // RuleMethods are the methods an approval rule or auto-approval may pass.
@@ -192,6 +195,9 @@ func (d *Decider) Decide(ctx context.Context, c Call) (Decision, error) {
 		if dec, stop, serr := d.scopeRefusal(ctx, c); stop {
 			return dec, serr
 		}
+	}
+	if d.Actions && LaunchNeedsCard(c.Method, c.Params) {
+		return Decision{Kind: CardOnly, Reason: c.Method + " with permission_prompts or branch runs only from a card you approve"}, nil
 	}
 	if !Covers(c.Origin, c.Method, d.Scopes) {
 		return Decision{Kind: CardOnly, Reason: "the connector's scopes do not cover " + c.Method}, nil

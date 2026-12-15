@@ -43,6 +43,8 @@ const form: SetupForm = {
   level_version: 1,
   assistant_off: false,
   ordinary: [],
+  locked: {},
+  rules_digest: 'r1',
   record: { version: 2, form_version: 1, path: 'new', outcome: 'defaults', level: 'carry', chips: [], offers: 1, via: 'dashboard',
     shown_at: '2026-12-15T10:00:00Z', changed_at: '2026-12-15T10:00:00Z' },
 }
@@ -268,6 +270,30 @@ describe('How I work', () => {
     expect(screen.queryByRole('button', { name: 'Use defaults for now' })).toBeNull()
     expect(screen.queryByText(/Until you choose/)).toBeNull()
     await waitFor(() => expect(levelApi.get).toHaveBeenCalledTimes(2))
+  })
+
+  it('links every rule from what it asks first about, only where the Rules page exists', async () => {
+    const asked = { ...form, questions: [...form.questions, { id: 'q3', kind: 'ask_first', text: 'Anything I should always ask you about first?',
+      options: [{ id: 'ci', label: 'CI changes' }] }] }
+    vi.mocked(setupApi.get).mockResolvedValue(asked)
+    show(['assistant-carry-answers'])
+    await screen.findByRole('button', { name: 'Change what I ask first' })
+    expect(screen.queryByRole('button', { name: 'All rules' })).toBeNull()
+    cleanup()
+    for (const feature of ['assistant-memory', 'assistant-rules']) {
+      show(['assistant-carry-answers', feature])
+      await userEvent.click(await screen.findByRole('button', { name: 'All rules' }))
+      expect(useStore.getState().route).toMatchObject({ name: 'settings', params: { section: 'rules' } })
+      cleanup()
+    }
+  })
+
+  it('shows no Ask me first row where the form asks nothing to check first', async () => {
+    vi.mocked(setupApi.get).mockResolvedValue(form)
+    show(['assistant-carry-answers', 'assistant-memory'])
+    expect(await screen.findByText('Using the defaults')).toBeDefined()
+    expect(screen.queryByText('Ask me first about')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'All rules' })).toBeNull()
   })
 
   it('shows the server’s refusal as it is', async () => {

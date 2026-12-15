@@ -1245,8 +1245,10 @@ your permissions, and it uses the account you signed it in to.
   workspace, or saving your environment. The server builds the rule from the
   card's typed parameters, never from text the assistant or a session wrote,
   and checks it on every call. Only your click on a card creates one;
-  `assistant.rules` and `assistant.rules.revoke` refuse the assistant's own
-  calls and connectors, and its tool socket serves none of them. A rule does
+  `assistant.rules` and `assistant.rules.revoke` refuse connectors, and
+  refuse the assistant's own calls unless the server's `assistant-actions`
+  option is on; then the assistant reads each rule's id and wording, and
+  removes a rule only on a card you approve. A rule does
   not limit the task or message: a steered assistant can launch any task
   with the agent a rule covers, or send any message to your own sessions in
   its workspace. Rules never expire; revoke one you no longer use.

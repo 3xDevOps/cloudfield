@@ -11,11 +11,12 @@ import (
 	"github.com/bmatcuk/doublestar/v4"
 
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
+	"github.com/3xDevOps/cloudfield/internal/memberrule"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-// TestChipPredicatesValidate: every enforced chip's globs are valid and
-// match the files the chip names; a judged chip has none.
+// TestChipPredicatesValidate: every enforced chip's globs are a valid rule
+// predicate and match the files the chip names; a judged chip has none.
 func TestChipPredicatesValidate(t *testing.T) {
 	t.Parallel()
 	hits := map[string][]string{
@@ -35,6 +36,9 @@ func TestChipPredicatesValidate(t *testing.T) {
 			if !doublestar.ValidatePattern(g) {
 				t.Errorf("chip %s: glob %q does not parse", c.ID, g)
 			}
+		}
+		if err := memberrule.Validate(protocol.MemberRulePredicate{PathGlob: c.Globs}); err != nil {
+			t.Errorf("chip %s: not a rule predicate: %v", c.ID, err)
 		}
 		match := func(p string) bool {
 			return slices.ContainsFunc(c.Globs, func(g string) bool { ok, _ := doublestar.Match(g, p); return ok })
@@ -198,5 +202,18 @@ func TestOrdinaryLine(t *testing.T) {
 	l = OrdinaryLine("codex", "Codex", "", "", errors.New("read ~/.codex/auth.json: file too large"))
 	if l.Reason != "" || l.Line != "Could not check whether sessions with Codex start as carried sessions: read ~/.codex/auth.json: file too large" {
 		t.Fatalf("line = %+v", l)
+	}
+}
+
+// TestRulesRefuseAChipWithABadGlob: a chip whose paths are not a valid rule
+// predicate refuses the answers, so the save writes nothing. It swaps the
+// chips, so it does not run in parallel.
+func TestRulesRefuseAChipWithABadGlob(t *testing.T) {
+	saved := Chips
+	t.Cleanup(func() { Chips = saved })
+	Chips = append(slices.Clone(saved), Chip{ID: "bad", Label: "Bad", Words: "Ask me first about bad paths", Globs: []string{"/etc/**"}})
+	_, err := Rules(protocol.SetupAnswers{Level: LevelCarry, Chips: []string{"ci", "bad"}})
+	if err == nil || !strings.Contains(err.Error(), "chip bad") || !strings.Contains(err.Error(), "absolute") {
+		t.Fatalf("rules with a bad glob = %v; want refused naming the chip", err)
 	}
 }

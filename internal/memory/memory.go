@@ -554,6 +554,24 @@ func (s *Service) Unpin(ctx context.Context, member domain.MemberID, p protocol.
 	return protocol.MemoryUnpinResult{Item: protocol.MemoryItemFromStore(note), Warnings: warnings}, nil
 }
 
+// MayRemove refuses, as Remove would, member's removal of note id in
+// workspace, removing nothing.
+func (s *Service) MayRemove(ctx context.Context, member domain.MemberID, workspace domain.WorkspaceID, id string) error {
+	const method = protocol.MethodMemoryRm
+	actor, err := s.authorize(ctx, member, workspace)
+	if err != nil {
+		return fail(method, err)
+	}
+	if err = s.visible(ctx, member, workspace, id, ""); err != nil {
+		return fail(method, err)
+	}
+	note, _, err := s.cfg.Store.GetMemory(ctx, workspace, id, nil)
+	if err != nil {
+		return fail(method, err)
+	}
+	return mayChange(method, "remove", actor)(note)
+}
+
 // Remove deletes one note, or every note p.RunID wrote, and returns the
 // IDs it deleted.
 func (s *Service) Remove(ctx context.Context, member domain.MemberID, p protocol.MemoryRmParams) (protocol.MemoryRmResult, error) {

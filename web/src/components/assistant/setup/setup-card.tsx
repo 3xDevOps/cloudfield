@@ -24,7 +24,7 @@ export function SetupCard({ form, onReview, onDone, onForm }: {
       if (res.state === 'saved') onDone('Kept your current settings. Change them in Settings → Assistant → How I work.')
       else if (res.form) {
         onForm(res.form, res.state === 'conflict'
-          ? `Saved on your other device at ${clockTime(res.record.changed_at)}: ${savedLine(res.form, res.record)}`
+          ? `Saved on your other device at ${clockTime(res.record.changed_at)}: ${savedLine(res.form, res.form.prefill)}`
           : 'What your team allows here changed since this opened. Check the answers and save again.')
       }
     }, (err: unknown) => {

@@ -4211,7 +4211,13 @@ CREATE TABLE run_checkout_refusals (
 ALTER TABLE run_publish_refusals ADD COLUMN told_at INTEGER;
 UPDATE run_publish_refusals SET told_at = updated_at WHERE outcome = 'checkout-kept';
 `,
-	// v177: the level a member saved for their Assistant and every change
+	// v177: the assistant cards a push joined to a summary or queued for
+	// the digest are recorded too, with own 0: a restarted server neither
+	// tells of them again nor withdraws a notification they never had.
+	`
+ALTER TABLE push_cards ADD COLUMN own INTEGER NOT NULL DEFAULT 1 CHECK (own IN (0, 1));
+`,
+	// v178: the level a member saved for their Assistant and every change
 	// to it (store/assistant_level.go), the level and rule that wrote a
 	// grant or ceiling version, and the Pauses of a workspace's or the
 	// server's Assistants (store/delegate_scope.go), and the classes each
@@ -4256,7 +4262,7 @@ CREATE TABLE member_rule_widenings (
 	classes TEXT NOT NULL CHECK (json_valid(classes) AND json_array_length(classes) > 0)
 );
 `,
-	// v178: each member's setup answers and how they were saved
+	// v179: each member's setup answers and how they were saved
 	// (store/assistant_setup.go).
 	`
 CREATE TABLE assistant_setup (
@@ -4281,7 +4287,7 @@ CREATE TABLE assistant_setup (
 	CHECK (outcome <> 'answered' OR answered_at IS NOT NULL)
 );
 `,
-	// v179: a carried session's owner may be asked to start it as an
+	// v180: a carried session's owner may be asked to start it as an
 	// ordinary session; the pushes of that request are counted, and the
 	// first one a device took is timed.
 	`
@@ -4315,7 +4321,7 @@ DROP TABLE carry_requests;
 ALTER TABLE carry_requests_v173 RENAME TO carry_requests;
 CREATE INDEX idx_carry_requests_run ON carry_requests(run_id, state);
 `,
-	// v180: the session trees a member carries, the needs whose push waits
+	// v181: the session trees a member carries, the needs whose push waits
 	// for what the Assistant may answer, the proposals to carry more,
 	// the tree owner each session that wrote while carried wrote for, and
 	// when a start of a session was first held for its owner, and why it
@@ -4378,7 +4384,7 @@ ALTER TABLE runs ADD COLUMN carried_writer TEXT;
 ALTER TABLE runs ADD COLUMN held_for_owner_at INTEGER;
 ALTER TABLE runs ADD COLUMN held_reason TEXT NOT NULL DEFAULT '';
 `,
-	// v181: the run a message relays a notice about, whose tree decides
+	// v182: the run a message relays a notice about, whose tree decides
 	// which agents read it.
 	`ALTER TABLE run_messages ADD COLUMN source_run TEXT;`,
 }

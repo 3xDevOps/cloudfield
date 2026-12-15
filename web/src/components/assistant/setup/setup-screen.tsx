@@ -55,8 +55,10 @@ export function SetupScreen({ form: opened, onDone, onBack, onCancel, onForm = s
       if (res.state === 'conflict') {
         const recordMoved = res.record.version !== (form.record?.version ?? 0)
         setConflict(recordMoved
-          ? `Saved on your other device at ${clockTime(res.record.changed_at)}: ${res.form ? savedLine(res.form, res.record) : ''}`
-          : `Your level changed to ${res.form ? levelName(res.form, res.form.prefill.level) : ''} since this opened. Check the answers and save again.`)
+          ? `Saved on your other device at ${clockTime(res.record.changed_at)}: ${res.form ? savedLine(res.form, res.form.prefill) : ''}`
+          : res.form && res.form.level_version === form.level_version
+            ? 'Your rules changed in Settings > Rules since this opened. Check the answers and save again.'
+            : `Your level changed to ${res.form ? levelName(res.form, res.form.prefill.level) : ''} since this opened. Check the answers and save again.`)
       }
       if (res.form) {
         setForm({ ...res.form, offer: form.offer, ordinary: form.ordinary })
@@ -91,7 +93,7 @@ export function SetupScreen({ form: opened, onDone, onBack, onCancel, onForm = s
       {!onCancel && form.opening.length > 0 && (
         <div className="flex flex-col gap-1 text-muted">{form.opening.map((line) => <p key={line}>{line}</p>)}</div>
       )}
-      <SetupQuestions questions={form.questions} answers={answers} onChange={setAnswers} disabled={busy !== null}
+      <SetupQuestions questions={form.questions} answers={answers} onChange={setAnswers} disabled={busy !== null} locked={form.locked}
         after={{ level: <OrdinaryLines lines={form.ordinary} className="mt-2" /> }} />
       <div className="flex flex-col gap-1">
         <p className="font-medium">With these answers</p>

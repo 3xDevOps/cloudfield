@@ -78,6 +78,10 @@ const (
 	// server's assistant-access option is on, so it lists the reads behind
 	// it.
 	AssistantAccessEnv = "CLOUDFIELD_ASSISTANT_ACCESS"
+	// AssistantActionsEnv is "1" in the assistant's bridge while the
+	// server's assistant-actions option is on, so it lists the actions
+	// behind it.
+	AssistantActionsEnv = "CLOUDFIELD_ASSISTANT_ACTIONS"
 	// AssistantImagesEnv is "1" in the assistant's bridge, beside
 	// AssistantAccessEnv, for an agent that passes a tool's image content
 	// to its model, so a capture is shown as a picture, not as text.

@@ -53,6 +53,8 @@ func (s *Server) runSideAsk(ctx context.Context, member domain.MemberID, raw jso
 		return nil, invalidParams("idempotency_key is required")
 	case len(p.IdempotencyKey) > protocol.CollaborationMaxIdempotencyKeyBytes:
 		return nil, invalidParams("idempotency_key is too long")
+	case p.UseAssistant && fromAssistant(ctx):
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: protocol.MethodRunSideAsk + ": use_assistant is not accepted from the Assistant"}
 	}
 	sides, perr := s.sideQuestionStore()
 	if perr != nil {

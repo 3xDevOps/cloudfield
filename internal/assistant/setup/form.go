@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
+	"github.com/3xDevOps/cloudfield/internal/memberrule"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/secretscan"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -104,6 +105,9 @@ type Facts struct {
 	AnswersPerDay int
 	// PreSetupLive counts the member's live sessions started before setup.
 	PreSetupLive int
+	// RulesReadOnly shows the third question as it is: rules are checked
+	// but the server takes no new ones.
+	RulesReadOnly bool
 }
 
 // Build writes the form for f. Offer, Prefill, LevelVersion, Record and
@@ -112,10 +116,11 @@ func Build(f Facts) protocol.SetupForm {
 	form := protocol.SetupForm{
 		FormVersion: FormVersion,
 		Opening:     opening(f.Steps),
-		Questions:   []protocol.SetupQuestion{levelQuestion(f), askFirstQuestion()},
+		Questions:   []protocol.SetupQuestion{levelQuestion(f)},
 		Summary:     SummaryLines(f),
 		Steps:       slices.Clone(f.Steps),
 	}
+	form.Questions = append(form.Questions, askFirstQuestion(f.RulesReadOnly))
 	if form.Steps == nil {
 		form.Steps = []int{}
 	}
@@ -186,10 +191,13 @@ func levelQuestion(f Facts) protocol.SetupQuestion {
 	return q
 }
 
-func askFirstQuestion() protocol.SetupQuestion {
+func askFirstQuestion(readOnly bool) protocol.SetupQuestion {
 	q := protocol.SetupQuestion{ID: "q3", Kind: "ask_first", Text: "Anything I should always ask you about first?", Tag: "Optional",
 		Note:     "Migrations, dependencies and CI are checked against each session's changed files. Anything else I judge from what I read, and I can miss it.",
 		Optional: true, Typed: true, Placeholder: "Something else, in your words"}
+	if readOnly {
+		q.ReadOnly, q.Note = true, "The Assistant's memory is off on this server, so these answers stay as they are."
+	}
 	for _, c := range Chips {
 		q.Options = append(q.Options, protocol.SetupOption{ID: c.ID, Label: c.Label})
 	}
@@ -322,6 +330,11 @@ func Rules(a protocol.SetupAnswers) ([]store.SetupRule, error) {
 		}
 		if slices.ContainsFunc(rules, func(r store.SetupRule) bool { return r.Key == id }) {
 			continue
+		}
+		if len(c.Globs) > 0 {
+			if err := memberrule.Validate(protocol.MemberRulePredicate{PathGlob: c.Globs}); err != nil {
+				return nil, fmt.Errorf("chip %s: %w", c.ID, err)
+			}
 		}
 		rules = append(rules, store.SetupRule{Key: c.ID, Words: c.Words, SourceRef: fmt.Sprintf("setup:v%d:q3:%s", FormVersion, c.ID), PathGlobs: c.Globs})
 	}

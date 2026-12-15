@@ -1,5 +1,6 @@
 import { useContext, useEffect, useMemo, useState } from 'react'
 import { paramRows } from '@/components/assistant/cards'
+import { askAgain, dailyEnd, DailyEndedCard } from '@/components/assistant/daily-card'
 import { PreferenceDetail, PreferenceUndo, UsedPreferences } from '@/components/assistant/preference-notice'
 import { hearBack } from '@/components/assistant/launch-summary'
 import { AssistantSheet } from '@/components/assistant/suggestion'
@@ -9,7 +10,7 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { ToolValue } from '@/components/ui/session-blocks'
 import { StatusDot, type Tone, toneClasses } from '@/components/ui/status-dot'
 import { api } from '@/lib/api'
-import { actionSummary, isKnownAction, launchLine, preferenceFacts, readNoun, readSummary, watchLine, type ActionNames, type ActionState, type ActionTarget, type AssistantAction } from '@/lib/assistant-actions'
+import { actionSummary, isKnownAction, launchLine, preferenceFacts, readNoun, readSummary, refusedAgain, watchLine, type ActionNames, type ActionState, type ActionTarget, type AssistantAction } from '@/lib/assistant-actions'
 import { message } from '@/lib/format'
 import { runLabel } from '@/lib/status'
 import { cn } from '@/lib/utils'
@@ -139,9 +140,22 @@ export function ActionCard({ action }: { action: AssistantAction }) {
   const background = useBackground(action)
   const details = useStore((s) => s.expandedRows[assistantSessionID]?.[action.id] ?? false)
   const setRow = useStore((s) => s.setSessionRow)
+  const dismissed = useStore((s) => s.expandedRows[assistantSessionID]?.[`${action.id}:daily`] ?? false)
   const summary = actionSummary(action, names)
   const tone = background ? 'working' : actionTone[action.state]
   const state = stateLine(action, background)
+  const ended = action.daily && !dismissed ? dailyEnd(action.daily) : undefined
+  if (action.daily && ended) {
+    const card = action.daily
+    return (
+      <DailyEndedCard
+        card={card}
+        end={ended}
+        onDismiss={() => setRow(assistantSessionID, `${action.id}:daily`, true)}
+        onAskAgain={ended.state === 'expired' || card.again ? () => askAgain(card.daily.title) : undefined}
+      />
+    )
+  }
   if (action.state === 'approval') {
     return (
       <div data-slot="action-card" data-state={action.state} role="group" aria-label={`${summary}. ${state}`} className="flex min-w-0 items-start gap-2 px-3 text-ui-sm">
@@ -153,7 +167,7 @@ export function ActionCard({ action }: { action: AssistantAction }) {
   const known = isKnownAction(action.tool)
   const facts = launchLine(action, names) ?? watchLine(action)
   const preference = preferenceFacts(action)
-  const retry = action.state === 'failed' || action.state === 'declined' || action.state === 'expired' || action.state === 'unfinished'
+  const retry = (action.state === 'failed' || action.state === 'declined' || action.state === 'expired' || action.state === 'unfinished') && !refusedAgain(action.error)
   const link = action.target && !gone && (action.target.route || action.target.url) ? action.target : undefined
   const shownError = action.error && !quiet.has(action.state) ? action.error : undefined
   return (
@@ -176,7 +190,7 @@ export function ActionCard({ action }: { action: AssistantAction }) {
       {background && <p className="pl-5 text-ui-sm break-words text-muted">{hearBack.run}</p>}
       {!known && <InputRows input={action.input} />}
       {shownError && (
-        <p role="alert" className="ml-5 rounded-control bg-state-failed-soft px-2 py-1 font-code text-ui-sm break-words whitespace-pre-wrap text-text">
+        <p role="alert" className="ml-5 rounded-control bg-state-failed-soft px-2 py-1 text-ui-sm break-words whitespace-pre-wrap text-text">
           {shownError}
         </p>
       )}

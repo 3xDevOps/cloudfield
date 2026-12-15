@@ -142,17 +142,37 @@ func (a *Agent) callTool(ctx, turn context.Context, name, args string) string {
 	a.update(ctx, claudeUpdate(map[string]any{"sessionUpdate": "tool_call", "toolCallId": id, "kind": "other", "title": tool,
 		"status": "pending", "rawInput": input}, "", tool))
 	res, err := b.session.CallTool(turn, &mcp.CallToolParams{Name: name, Arguments: input})
-	status, out := "completed", head+"ok\n"
+	update := map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "completed"}
+	out := head + "ok\n"
 	switch {
 	case err != nil:
-		status, out = "failed", head+"error: "+clip(err.Error())+"\n"
+		update["status"], out = "failed", head+"error: "+clip(err.Error())+"\n"
 	case res.IsError:
-		status, out = "failed", head+"error\n"+describe(res.Content)
+		said := failedText(res.Content)
+		update["status"], update["rawOutput"] = "failed", said
+		update["content"] = []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": "```\n" + said + "\n```"}}}
+		out = head + "error\n" + describe(res.Content)
 	default:
 		out += describe(res.Content)
 	}
-	a.update(ctx, claudeUpdate(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": id, "status": status}, "", tool))
+	a.update(ctx, claudeUpdate(update, "", tool))
 	return out
+}
+
+// failedText is the text Claude Code gives claude-agent-acp for an MCP
+// result with isError: its text blocks joined by a space, or "Unknown
+// error". The adapter sends it as rawOutput and, fenced, as content.
+func failedText(content []mcp.Content) string {
+	var texts []string
+	for _, c := range content {
+		if t, ok := c.(*mcp.TextContent); ok {
+			texts = append(texts, t.Text)
+		}
+	}
+	if len(texts) == 0 {
+		return "Unknown error"
+	}
+	return strings.Join(texts, " ")
 }
 
 func (a *Agent) rawCall(turn context.Context, method, params string) string {

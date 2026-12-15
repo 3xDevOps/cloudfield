@@ -237,6 +237,14 @@ type RunChildrenAllowParams struct {
 	Children string `json:"children"`
 }
 
+// What run.children.allow from the Assistant refuses: anything that could
+// leave a session's subsessions on, which spend its owner's accounts.
+const (
+	ChildrenOthersOffOnly   = "on another member's session the Assistant only turns subsessions off; its owner changes them by hand"
+	ChildrenOnByHand        = "only you turn a session's subsessions on, from its More menu (Allow subsessions); the Assistant turns them off"
+	ChildrenDefaultOnByHand = "your subsession setting is on, so following it turns this session's subsessions on; only you do that, from its More menu; the Assistant turns them off"
+)
+
 type RunChildrenAllowResult struct {
 	Children string `json:"children"`
 }

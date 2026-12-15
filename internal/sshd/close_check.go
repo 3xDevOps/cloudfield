@@ -206,12 +206,17 @@ const (
 
 type landedByKey struct{}
 
+// fetchlessKey marks a check that only reads what the server holds, as a
+// card's does: it fetches no base branch.
+type fetchlessKey struct{}
+
 // workMerged reports that run's base branch holds its last commit's
 // changes, however they got there, or that a merged pull request recorded
 // for its own repository merged after that commit. With refresh, a base
 // branch that does not hold them is fetched and read again. A repository
 // that cannot be read in time, or at all, leaves the work not merged.
 func (s *Server) workMerged(ctx context.Context, run *domain.Run, prs []*store.RunPullRequest, refresh bool) bool {
+	refresh = refresh && ctx.Value(fetchlessKey{}) == nil
 	if slices.ContainsFunc(prs, func(pr *store.RunPullRequest) bool {
 		return pr.RepoWorkspace == "" && pr.State == "merged" && (pr.MergedAt == nil || !pr.MergedAt.Before(run.LastCommitAt))
 	}) {

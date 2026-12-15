@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
 import { MessageSquarePlus, X } from '@/components/icons'
 import { AssistantAccountCheck } from '@/components/assistant/account-check'
@@ -86,8 +86,8 @@ function useAnnouncement(agentName: string): string {
   return text
 }
 
-/** A card a tapped notification named: brought into view, outlined and focused once. */
-function NotifiedCard({ confirmation }: { confirmation: AssistantConfirmation }) {
+/** A card a tapped notification named: brought into view, outlined and focused once. `fill` sets it on the bottom of the height it is given, its buttons above the composer. */
+function NotifiedCard({ confirmation, fill }: { confirmation: AssistantConfirmation; fill?: boolean }) {
   const notified = useStore((s) => s.assistantCard === confirmation.id)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -104,10 +104,38 @@ function NotifiedCard({ confirmation }: { confirmation: AssistantConfirmation })
       ref={ref}
       tabIndex={notified ? -1 : undefined}
       aria-label={notified ? `From your notification: ${confirmation.summary}. Approve or decline below.` : undefined}
-      className={cn('rounded-panel', notified && 'outline-2 outline-offset-2 outline-accent')}
+      // The ring is drawn on the card's own edge, inside it, so a scrolling parent never clips it.
+      className={cn('rounded-panel', fill && 'mt-auto', notified && 'outline-2 -outline-offset-2 outline-accent')}
       onBlur={(event) => notified && !event.currentTarget.contains(event.relatedTarget) && useStore.getState().setAssistantCard(null)}
     >
       <ConfirmationCard confirmation={confirmation} />
+    </div>
+  )
+}
+
+/** The waiting cards above the composer. Cards taller than its height scroll, and `data-more` says that more is below. */
+function CardDock({ className, children }: { className: string; children: React.ReactNode }) {
+  const dock = useRef<HTMLDivElement>(null)
+  const cards = useRef<HTMLDivElement>(null)
+  const [more, setMore] = useState(false)
+  useLayoutEffect(() => {
+    const outer = dock.current
+    const inner = cards.current
+    if (!outer || !inner) return
+    const check = () => setMore(outer.scrollHeight - outer.scrollTop - outer.clientHeight > 1)
+    check()
+    const observer = new ResizeObserver(check)
+    observer.observe(outer)
+    observer.observe(inner)
+    outer.addEventListener('scroll', check, { passive: true })
+    return () => {
+      observer.disconnect()
+      outer.removeEventListener('scroll', check)
+    }
+  }, [])
+  return (
+    <div ref={dock} data-slot="card-dock" data-more={more || undefined} className={cn('group/dock overflow-y-auto', className)}>
+      <div ref={cards} className="flex flex-col gap-2">{children}</div>
     </div>
   )
 }
@@ -148,6 +176,7 @@ function AutoApproveLine() {
 
 function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | null> }) {
   const { status, session, confirmations, running } = useAssistantState()
+  const phone = useIsMobile()
   const error = useStore((s) => s.assistantStatusError)
   const setDraft = useStore((s) => s.setAssistantDraft)
   const waitingPrompts = useStore((s) => unsent(s.assistantStatus?.queue ?? [], undefined).length > 0)
@@ -196,6 +225,8 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
   }
 
   const failed = status.state === 'failed'
+  // On a phone a waiting daily card takes the panel's place, set on its bottom with its buttons pinned below its input.
+  const fullCard = phone && !failed && confirmations.some((c) => cardPending(c) && c.daily)
   const connection = session && connectionWord[session.stream]
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -213,7 +244,11 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
           Earlier conversation has expired. Retained items remain.
         </Callout>
       )}
-      {!session ? (
+      {fullCard ? (
+        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 pt-3">
+          {confirmations.map((confirmation) => <NotifiedCard key={confirmation.id} confirmation={confirmation} fill={confirmations.length === 1} />)}
+        </div>
+      ) : !session ? (
         <p role="status" className="p-4 text-ui-sm text-muted">Connecting…</p>
       ) : setupClaims ? null : hasRows ? (
         <Transcript session={session} />
@@ -240,12 +275,12 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
         <AssistantComposer
           textarea={textarea}
           running={running}
-          dock={waiting && (
-            <div className={cn('flex flex-col gap-2 overflow-y-auto', hasRows ? 'max-h-[40dvh] [@media(min-height:50rem)]:max-h-[50dvh]' : 'max-h-[65dvh]')}>
+          dock={waiting && !fullCard && (
+            <CardDock className={hasRows ? 'max-h-[40dvh] [@media(min-height:50rem)]:max-h-[50dvh]' : 'max-h-[65dvh]'}>
               {confirmations.length > 1 && <p className="text-ui-xs text-muted">{cardsHeading(confirmations)}</p>}
               {confirmations.map((confirmation) => <NotifiedCard key={confirmation.id} confirmation={confirmation} />)}
               {session?.pending.map((request) => <AssistantRequestCard key={request.id} request={request} />)}
-            </div>
+            </CardDock>
           )}
         />
       )}

@@ -29,9 +29,10 @@ const (
 )
 
 // autoApprovable reports whether auto-approval may pass c: a listed method
-// that does not act on another member's run.
-func autoApprovable(c protocol.AssistantConfirmation) bool {
-	return !c.OtherMember && slices.Contains(grant.RuleMethods, c.Method)
+// that does not act on another member's run, and not a launch only a card
+// passes while assistant-actions is on.
+func (s *Service) autoApprovable(c protocol.AssistantConfirmation) bool {
+	return !c.OtherMember && slices.Contains(grant.RuleMethods, c.Method) && (!s.cfg.Actions || !grant.LaunchNeedsCard(c.Method, c.Params))
 }
 
 func settingsOf(st store.AssistantSettings) protocol.AssistantSettings {
@@ -162,10 +163,24 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 			err = fmt.Errorf("card %s is no longer approved", c.ID)
 		}
 		// A pause, resume or review card reads the session's owner, sandbox
-		// or reported success, which can change while it waits.
-		if err == nil && rereads(c.Method) {
-			if rpcErr := unchanged(context.WithoutCancel(ctx), s.toolServer(m), c); rpcErr != nil {
+		// or reported success, and a daily card its facts, which can change
+		// while it waits. A daily card is checked as it was stored, the card
+		// the person approved.
+		if err == nil && (rereads(c.Method) || tools.Rechecks(c)) {
+			approved, rpcErr := c, (*protocol.Error)(nil)
+			if tools.Rechecks(c) {
+				stored, readErr := s.Card(context.WithoutCancel(ctx), m.id, c.ID)
+				if readErr != nil {
+					rpcErr = &protocol.Error{Code: protocol.CodeInternal, Message: "Nothing was run: " + readErr.Error()}
+				}
+				approved = stored.AssistantConfirmation
+			}
+			if rpcErr == nil {
+				rpcErr = unchanged(context.WithoutCancel(ctx), s.toolServer(m), approved)
+			}
+			if rpcErr != nil {
 				a.Outcome, a.Error, a.FinishedAt = protocol.AssistantActionFailed, rpcErr.Message, time.Now().UTC()
+				a.Again = tools.FactChanged(rpcErr)
 				if nerr := s.noteOutcome(conv, m, a, rpcErr.Message); nerr != nil {
 					slog.Warn("assistant: record the approved card's failure", "member", m.id, "card", c.ID, "error", nerr)
 				}
@@ -208,7 +223,7 @@ func refusal(err error) string {
 // highlighting that rule instead; a decline, expiry or withdrawal of any
 // card starts both counts over.
 func (s *Service) countApproval(ctx context.Context, m *member, c protocol.AssistantConfirmation, approved bool) error {
-	if approved && !autoApprovable(c) {
+	if approved && !s.autoApprovable(c) {
 		return nil
 	}
 	m.settings.Lock()
@@ -263,7 +278,7 @@ func (s *Service) autoApprove(ctx, conv context.Context, m *member, c protocol.A
 	if err != nil {
 		return false, fmt.Errorf("read the auto-approval setting: %w", err)
 	}
-	if !st.AutoApprove || !autoApprovable(c) || s.carriesPreference(ctx, m.id, c) {
+	if !st.AutoApprove || !s.autoApprovable(c) || s.carriesPreference(ctx, m.id, c) {
 		return false, nil
 	}
 	if err = ctx.Err(); err != nil {
@@ -381,7 +396,7 @@ func (s *Service) setSettings(ctx context.Context, id domain.MemberID, p protoco
 }
 
 func newAction(c protocol.AssistantConfirmation) protocol.AssistantAction {
-	a := protocol.AssistantAction{ID: rand.Text(), Method: c.Method, Summary: c.Summary, OtherOwner: c.OtherOwner, CreatedAt: c.CreatedAt.UTC()}
+	a := protocol.AssistantAction{ID: rand.Text(), Method: c.Method, Summary: c.Summary, OtherOwner: c.OtherOwner, CreatedAt: c.CreatedAt.UTC(), Daily: c.Daily}
 	// The socket validated the params, and every action method names its
 	// target with these fields; env.save has none, and watch.create nests
 	// its target.
@@ -405,6 +420,10 @@ func newAction(c protocol.AssistantConfirmation) protocol.AssistantAction {
 // without action records still show. A record of the call's approval also
 // needs ctx, the call's, live; an outcome is recorded whatever ctx.
 func (s *Service) noteAction(ctx, conv context.Context, m *member, a protocol.AssistantAction, body string) error {
+	return s.noteIn(ctx, conv, m, actionNotice(a, body))
+}
+
+func actionNotice(a protocol.AssistantAction, body string) acphost.Notice {
 	severity, verb := "info", map[string]string{
 		protocol.AssistantActionApproved: "Approved", protocol.AssistantActionAutoApproved: "Auto-approved",
 		protocol.AssistantActionDeclined: "Declined", protocol.AssistantActionExpired: "Expired",
@@ -420,7 +439,7 @@ func (s *Service) noteAction(ctx, conv context.Context, m *member, a protocol.As
 	if a.RuleID != "" {
 		verb += " by rule " + a.RuleID
 	}
-	return s.noteIn(ctx, conv, m, acphost.Notice{Severity: severity, Title: verb + ": " + a.Summary, Description: body, Action: &a})
+	return acphost.Notice{Severity: severity, Title: verb + ": " + a.Summary, Description: body, Action: &a}
 }
 
 var errConversationEnded = errors.New("a reset discarded the conversation")
@@ -561,7 +580,7 @@ func (c actionCaller) record(conv context.Context, method string, a protocol.Ass
 	body := ""
 	if rpcErr != nil {
 		a.Outcome, a.Error, body = protocol.AssistantActionFailed, rpcErr.Message, rpcErr.Message
-	} else if refused := refusedIn(result); refused != "" {
+	} else if refused := failureIn(method, result); refused != "" {
 		a.Outcome, a.Error, body = protocol.AssistantActionFailed, refused, refused
 	} else {
 		a.Outcome, a.Result = protocol.AssistantActionSucceeded, created(result, a.Target)
@@ -573,6 +592,18 @@ func (c actionCaller) record(conv context.Context, method string, a protocol.Ass
 	if err := c.s.noteOutcome(conv, c.m, a, body); err != nil {
 		slog.Warn("assistant: record the action's outcome", "member", c.m.id, "method", method, "action", a.ID, "error", err)
 	}
+}
+
+// failureIn is the failure a successful call of method reports in its
+// result. A daily write that made something and then failed, as an import
+// whose mirror could not fetch or a commit or push it made, failed.
+func failureIn(method string, result json.RawMessage) string {
+	if tools.IsDaily(method) {
+		if failed := protocol.DailyFailure(result); failed != "" {
+			return failed
+		}
+	}
+	return refusedIn(result)
 }
 
 // refusedIn is the failure a successful call reports in its result, as

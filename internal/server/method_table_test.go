@@ -41,7 +41,7 @@ func TestServerRegistersEachMethodOnce(t *testing.T) {
 	}
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "v0"}, nil)
-	ops.RegisterAssistant(srv, func(context.Context, string, any, any) error { return nil }, true, func(string) bool { return true })
+	ops.RegisterAssistant(srv, func(context.Context, string, any, any) error { return nil }, true, true, func(string) bool { return true })
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err = srv.Connect(t.Context(), st, nil); err != nil {
 		t.Fatal(err)

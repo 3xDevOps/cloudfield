@@ -105,13 +105,18 @@ func (s *Server) templateSave(ctx context.Context, member domain.MemberID, param
 			return nil, invalidParams(err.Error())
 		}
 	}
-	if err := svc.Save(ctx, t); err != nil {
-		return nil, templateError(err)
+	if perr = s.asShown(ctx, member, protocol.MethodTemplateSave, params, func() *protocol.Error {
+		if err := svc.Save(ctx, t); err != nil {
+			return templateError(err)
+		}
+		return nil
+	}); perr != nil {
+		return nil, perr
 	}
 	return protocol.TemplateSaveResult{Template: templateWire(t)}, nil
 }
 
-func (s *Server) templateDelete(ctx context.Context, _ domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
+func (s *Server) templateDelete(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
 	svc, perr := s.templates()
 	if perr != nil {
 		return nil, perr
@@ -127,8 +132,13 @@ func (s *Server) templateDelete(ctx context.Context, _ domain.MemberID, params j
 	if p.Name == "" {
 		return nil, invalidParams("name is required")
 	}
-	if err := svc.Delete(ctx, workspace, p.Name); err != nil {
-		return nil, rpcError(err)
+	if perr = s.asShown(ctx, member, protocol.MethodTemplateDelete, params, func() *protocol.Error {
+		if err := svc.Delete(ctx, workspace, p.Name); err != nil {
+			return rpcError(err)
+		}
+		return nil
+	}); perr != nil {
+		return nil, perr
 	}
 	return struct{}{}, nil
 }

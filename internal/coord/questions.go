@@ -511,7 +511,7 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 		to = protocol.QuestionAnsweredLate
 	}
 	c := store.QuestionClose{ID: q.ID, To: to, Answer: answer, Kind: kind, OptionID: a.OptionID, Version: version, Key: a.Key,
-		AnsweredBy: a.By, AnsweredThrough: a.Through, AnsweredDevice: a.Device, At: s.now(), Delegate: a.Delegate}
+		AnsweredBy: a.By, AnsweredThrough: a.Through, AnsweredDevice: a.Device, At: s.now(), Delegate: a.Delegate, ReadBy: a.ReadBy}
 	outOfDate, parentOutOfDate := "", ""
 	if kind == protocol.AnswerKindWords {
 		c.Words = a.Text

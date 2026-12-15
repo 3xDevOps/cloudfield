@@ -80,6 +80,10 @@ var ErrAnswerTooLong = errors.New("store: answer too long")
 // ended with no live parent it is attached to: nothing would read it.
 var ErrQuestionNoReader = errors.New("store: no session reads an answer to the question")
 
+// ErrQuestionReaderChanged refuses an answer whose ReadBy is not the session
+// that would read it now.
+var ErrQuestionReaderChanged = errors.New("store: another session reads an answer to the question now")
+
 // ErrQuestionsOff refuses to change a question while its workspace has
 // the questions setting off.
 var ErrQuestionsOff = errors.New("store: the workspace's questions setting is off")
@@ -120,6 +124,10 @@ type QuestionAnswer struct {
 	// option's verified pictures that had not expired when the answer was
 	// judged; the answer is marked out of date by them and Checkout.
 	PictureRevisions []string
+	// ReadBy, when set, is the session the answer must reach: the asking
+	// session while it is live, else its live parent. The answer is refused
+	// with ErrQuestionReaderChanged when another would read it.
+	ReadBy domain.RunID
 }
 
 // AnswerCheckoutMaxAge is the oldest checkout reading an answer records.
@@ -446,6 +454,7 @@ func (d *DB) QuestionByID(ctx context.Context, id string) (*Question, error) {
 // Kind is the answer's kind: option with OptionID, words with Words, or
 // default, which names no member. Version, when not zero, is the version
 // the answer chose from; Key the answer's idempotency key.
+// ReadBy, when set, is the session the change must write its mail to.
 type QuestionClose struct {
 	ID              string
 	To              string
@@ -467,6 +476,7 @@ type QuestionClose struct {
 	// CheckoutObservedAt is when the server saw Checkout; zero with none.
 	CheckoutObservedAt time.Time
 	OutOfDate          bool
+	ReadBy             domain.RunID
 }
 
 const questionRunLive = `EXISTS (SELECT 1 FROM visible_runs WHERE id = questions.run_id AND ` + liveRunStatus + `)`
@@ -563,7 +573,7 @@ func (d *DB) CloseQuestion(ctx context.Context, c QuestionClose) (*Question, *Ru
 			}
 			return nil
 		}
-		if wrote, txErr = questionReply(ctx, tx, q.RunID, c.Reply, c.ParentReply); txErr != nil || c.Delegate == nil {
+		if wrote, txErr = questionReply(ctx, tx, q.RunID, c.ReadBy, c.Reply, c.ParentReply); txErr != nil || c.Delegate == nil {
 			return txErr
 		}
 		return doneDelegateAction(ctx, tx, c.Delegate.Member, c.Delegate.NeedKey, at)
@@ -588,13 +598,16 @@ func workspaceQuestionsOn(ctx context.Context, tx *sql.Tx, ws domain.WorkspaceID
 // questionReply writes reply to run while it is live, else parentReply to
 // its live parent while run is that parent's attached subsession, as its
 // reports go, else refuses with ErrQuestionNoReader.
-func questionReply(ctx context.Context, tx *sql.Tx, run domain.RunID, reply, parentReply *RunMessage) (*RunMessage, error) {
+func questionReply(ctx context.Context, tx *sql.Tx, run, readBy domain.RunID, reply, parentReply *RunMessage) (*RunMessage, error) {
 	var live bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM visible_runs WHERE id = ? AND `+liveRunStatus+`)`, run).Scan(&live); err != nil {
 		return nil, err
 	}
 	m := reply
 	if live {
+		if readBy != "" && readBy != run {
+			return nil, ErrQuestionReaderChanged
+		}
 		if m == nil {
 			return nil, nil
 		}
@@ -610,6 +623,9 @@ func questionReply(ctx context.Context, tx *sql.Tx, run domain.RunID, reply, par
 		}
 		if err != nil {
 			return nil, err
+		}
+		if readBy != "" && readBy != m.ToRun {
+			return nil, ErrQuestionReaderChanged
 		}
 	}
 	if err := insertQuestionMail(ctx, tx, m, RunMessageKindReply); err != nil {

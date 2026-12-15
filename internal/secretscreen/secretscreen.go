@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"image/png"
 	"io"
+	"iter"
 	"net/url"
 	"path"
 	"reflect"
@@ -115,7 +116,7 @@ func decoded(typ any, raw json.RawMessage) (json.RawMessage, error) {
 // its strings or keys holds a BEGIN line, then the files rule, then
 // only s's fields, with its environment fields blanked, then the text rule
 // on every string and key, and every value a secret's name holds blanked
-// but Plain's.
+// but Plain's. A method that lists no fields answers only an empty object.
 func Reply(s Shape, params, reply json.RawMessage) (json.RawMessage, error) {
 	dec := json.NewDecoder(bytes.NewReader(reply))
 	dec.UseNumber()
@@ -131,12 +132,15 @@ func Reply(s Shape, params, reply json.RawMessage) (json.RawMessage, error) {
 	} else if begin {
 		return nil, ErrCredentialFile
 	}
-	if len(s.Fields) == 0 {
-		return nil, errors.New("secretscreen: the method lists no fields")
-	}
 	root, _ := v.(map[string]any)
 	if root == nil {
 		return nil, errors.New("secretscreen: the reply is not an object")
+	}
+	if len(s.Fields) == 0 {
+		if len(root) > 0 {
+			return nil, errors.New("secretscreen: the method lists no fields")
+		}
+		return json.RawMessage(`{}`), nil
 	}
 	if err := s.Files.apply(params, root); err != nil {
 		return nil, err
@@ -414,7 +418,7 @@ func screenMap(m map[string]any, plain node) map[string]any {
 		valued = valued || lower == "value"
 		if s, ok := value.(string); ok && slices.Contains(nameKeys, lower) {
 			names = append(names, key)
-			named = named || secretName(s)
+			named = named || SecretName(s)
 		}
 	}
 	out := make(map[string]any, len(m))
@@ -423,7 +427,7 @@ func screenMap(m map[string]any, plain node) map[string]any {
 		_, number := value.(json.Number)
 		below, ok := plain[key]
 		left := ok && len(below) == 0
-		if !left && !number && (named && !isName || secretName(key) && (!isName || !valued)) {
+		if !left && !number && (named && !isName || SecretName(key) && (!isName || !valued)) {
 			out[Text(key)] = blank(value)
 		} else {
 			out[Text(key)] = screen(value, below)
@@ -440,9 +444,9 @@ var secretWords = []string{"password", "passwd", "pwd", "pass", "passphrase", "p
 
 var identifier = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
-// secretName reports whether name is an identifier with a word of
+// SecretName reports whether name is an identifier with a word of
 // secretWords, in any case or in the plural.
-func secretName(name string) bool {
+func SecretName(name string) bool {
 	if !identifier.MatchString(name) {
 		return false
 	}
@@ -503,7 +507,7 @@ var (
 		{re: regexp.MustCompile(`(?i)\b(bearer[ \t]+)(?:[A-Za-z0-9._~+/=-]{8,}|[A-Za-z0-9._~+/=-]*[0-9._~+/=-][A-Za-z0-9._~+/=-]*)`)},
 		// The value of a command-line flag with a secret's name.
 		{re: regexp.MustCompile(`((?:^|[^A-Za-z0-9_-])--?([A-Za-z0-9][A-Za-z0-9_-]*)(?:[ \t]+|=))(?:"(?:[^"\\\n]|\\.)*"?|'[^'\n]*'?|[^\s"'-]\S*)`),
-			when: func(s string, m []int) bool { return secretName(s[m[4]:m[5]]) }},
+			when: func(s string, m []int) bool { return SecretName(s[m[4]:m[5]]) }},
 		// -p, a password only after these commands.
 		{re: regexp.MustCompile(`(?i)((?:^|[^A-Za-z0-9_-])(?:sshpass|login|mysql|mysqldump|mysqladmin|mariadb)\b[^\n]*?[ \t]-p[ \t]*)\S+`)},
 		{re: regexp.MustCompile(`((?:^|[^A-Za-z0-9_-])(?:-u|--user)(?:[ \t]+|=)[^\s:]+:)\S+`)},
@@ -513,7 +517,7 @@ var (
 		{re: regexp.MustCompile(`(<([A-Za-z][A-Za-z0-9_.:-]*)(?:[ \t][^>\n]*)?>)[^<]*`),
 			when: func(s string, m []int) bool {
 				name := s[m[4]:m[5]]
-				return secretName(name) && strings.HasPrefix(s[m[1]:], "</"+name+">")
+				return SecretName(name) && strings.HasPrefix(s[m[1]:], "</"+name+">")
 			}},
 		// A run of 48 or more base64 or hex characters: longer than a git
 		// commit's hash, with a margin.
@@ -562,6 +566,37 @@ func Text(s string) string {
 	return text(s, false)
 }
 
+// Shaped reports whether s holds text of a secret shape Text replaces.
+// Of a URL's path it counts only a segment shaped like a token, so an
+// ordinary link passes.
+func Shaped(s string) bool {
+	t := s
+	for _, r := range rules {
+		t = r.redact(t, false)
+	}
+	if pairs(t, false) != s {
+		return true
+	}
+	for from, to := range urlSpans(s) {
+		if u, err := url.Parse(s[from:to]); err == nil && slices.ContainsFunc(strings.Split(u.EscapedPath(), "/"), tokenSegment) {
+			return true
+		}
+	}
+	return false
+}
+
+// tokenRun is a run of base64url characters long enough to be a token.
+var tokenRun = regexp.MustCompile(`[A-Za-z0-9_-]{24,}`)
+
+// tokenSegment reports whether a URL path segment holds a run of 24 or
+// more base64url characters with a digit and an upper- and a lower-case
+// letter, as Text's encoded rule judges a part between slashes.
+func tokenSegment(seg string) bool {
+	return slices.ContainsFunc(tokenRun.FindAllString(seg, -1), func(run string) bool {
+		return strings.ContainsAny(run, "0123456789") && strings.IndexFunc(run, unicode.IsUpper) >= 0 && strings.IndexFunc(run, unicode.IsLower) >= 0
+	})
+}
+
 // text is Text, keeping the line breaks of what it replaces when lines is
 // set, so lines joined into s split into as many lines again.
 func text(s string, lines bool) string {
@@ -607,7 +642,7 @@ func pairs(s string, lines bool) string {
 			break
 		}
 		name := s[m[4]:m[5]]
-		if !secretName(name) || strings.HasSuffix(strings.ToLower(name), "authorization") || s[m[6]:m[7]] == ":" && strings.EqualFold(name, "pass") {
+		if !SecretName(name) || strings.HasSuffix(strings.ToLower(name), "authorization") || s[m[6]:m[7]] == ":" && strings.EqualFold(name, "pass") {
 			b.WriteString(s[:m[5]])
 			s = s[m[5]:]
 			continue
@@ -632,23 +667,35 @@ func blanked(s string, lines bool) string {
 // scheme to the next space, double quote or angle bracket, so one URL
 // holds any other scheme that follows it.
 func screenURLs(s string) string {
-	starts := scheme.FindAllStringIndex(s, -1)
 	var b strings.Builder
 	last := 0
-	for _, m := range starts {
-		if m[0] < last {
-			continue
-		}
-		end := len(s)
-		if j := strings.IndexFunc(s[m[0]:], func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(`"<>`, r) }); j >= 0 {
-			end = m[0] + j
-		}
-		b.WriteString(s[last:m[0]])
-		b.WriteString(screenURL(s[m[0]:end]))
-		last = end
+	for from, to := range urlSpans(s) {
+		b.WriteString(s[last:from])
+		b.WriteString(screenURL(s[from:to]))
+		last = to
 	}
 	b.WriteString(s[last:])
 	return b.String()
+}
+
+// urlSpans yields the start and end of each URL in s, as screenURLs cuts
+// them.
+func urlSpans(s string) iter.Seq2[int, int] {
+	return func(yield func(int, int) bool) {
+		last := 0
+		for _, m := range scheme.FindAllStringIndex(s, -1) {
+			if m[0] < last {
+				continue
+			}
+			last = len(s)
+			if j := strings.IndexFunc(s[m[0]:], func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(`"<>`, r) }); j >= 0 {
+				last = m[0] + j
+			}
+			if !yield(m[0], last) {
+				return
+			}
+		}
+	}
 }
 
 // screenURL rebuilds raw from its scheme, host and path alone, with each

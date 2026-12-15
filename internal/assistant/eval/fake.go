@@ -137,7 +137,7 @@ func (s *Server) Close() { s.http.Close() }
 // describe a capability before it exists.
 func NewServer(s Scenario) *Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "eval"}, nil)
-	ops.RegisterAssistant(srv, call(s), true, func(string) bool { return true })
+	ops.RegisterAssistant(srv, call(s), true, false, func(string) bool { return true })
 	rec := &Recorder{}
 	for name, stub := range s.Stubs {
 		if Offered(name) {

@@ -93,6 +93,9 @@ type Run struct {
 	// Liveness comes from the scheduler for a live or provisioning Enhanced
 	// run only.
 	Liveness *RunLiveness `json:"liveness,omitempty"`
+	// TurnStartedAt is when the turn the live run's agent is in started;
+	// absent while it is in none.
+	TurnStartedAt *string `json:"turn_started_at,omitempty"`
 	// RequestedAccountMemberID is the account the launcher asked for, set
 	// only when its usage was exhausted and the run launched on
 	// AccountMemberID instead.
@@ -518,6 +521,10 @@ type ServerInfoResult struct {
 	// StagingGitUnconfined is set when git-view is off: the git that stages
 	// session checkouts runs outside a view.
 	StagingGitUnconfined bool `json:"staging_git_unconfined,omitempty"`
+	// CarryAnswersNote is CarryAnswersNoRules while assistant-carry-answers
+	// is set but does not take effect: the server checks no Ask me first
+	// rules.
+	CarryAnswersNote string `json:"carry_answers_note,omitempty"`
 }
 
 const FeatureMultiRepo = "multi-repo"
@@ -803,6 +810,9 @@ type LaunchWaiting struct {
 type LaunchWaitingListParams struct {
 	// ID returns that one launch, of any state and age.
 	ID string `json:"id,omitempty"`
+	// WholeTask, with ID, returns that launch's whole task as it was
+	// sent, only to the member who launched it.
+	WholeTask bool `json:"whole_task,omitempty"`
 }
 
 type LaunchWaitingListResult struct {

@@ -178,6 +178,9 @@ type calls struct {
 	// access is the server's assistant-access option, on the assistant's
 	// surface.
 	access bool
+	// actions is the server's assistant-actions option, with
+	// assistant-access, on the assistant's surface.
+	actions bool
 }
 
 // Op is one operation. Destructive and OpenWorld are its MCP hints, read
@@ -197,7 +200,10 @@ type Op struct {
 	Methods []string
 	// Access marks an op the assistant offers only while the server's
 	// assistant-access option is on.
-	Access                 bool
+	Access bool
+	// Daily marks an op the assistant offers only while the server's
+	// assistant-actions option is on as well.
+	Daily                  bool
 	Idempotent             bool
 	Destructive, OpenWorld bool
 	// waits marks an op that waits for a person or a launch and is safe
@@ -207,6 +213,9 @@ type Op struct {
 	enums    map[string][]any
 	defaults map[Surface]map[string]fieldDefault
 	hidden   map[Surface][]string
+	// dailyFields are input fields the assistant is offered only with
+	// actions.
+	dailyFields []string
 	// closed drops additionalProperties from the input's object
 	// properties too, for an op whose handler checks them itself.
 	closed bool
@@ -236,7 +245,7 @@ func opOf[In any](name, title string, scope Scope, idempotent bool, next, does s
 		if err != nil {
 			panic(fmt.Errorf("op %s: input schema: %w", name, err))
 		}
-		o.shape(c.surface, schema)
+		o.shape(c, schema)
 		tool.InputSchema = schema
 		defaults := o.defaults[c.surface]
 		mcp.AddTool(srv, tool, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
@@ -385,9 +394,10 @@ func (o Op) hide(s Surface, fields ...string) Op {
 	return o
 }
 
-// shape applies the op's enums, s's defaults and s's hidden fields to its
-// input schema.
-func (o Op) shape(s Surface, schema *jsonschema.Schema) {
+// shape applies the op's enums, its surface's defaults and hidden fields,
+// and its daily fields while c lacks actions, to its input schema.
+func (o Op) shape(c calls, schema *jsonschema.Schema) {
+	s := c.surface
 	for path, values := range o.enums {
 		parent, prop := schema, schema
 		for _, key := range strings.Split(path, ".") {
@@ -412,6 +422,11 @@ func (o Op) shape(s Surface, schema *jsonschema.Schema) {
 	}
 	for _, field := range o.hidden[s] {
 		delete(schema.Properties, field)
+	}
+	if s == Assistant && !c.actions {
+		for _, field := range o.dailyFields {
+			delete(schema.Properties, field)
+		}
 	}
 	// The handler refuses unknown arguments itself, which keeps the schema
 	// ChatGPT budgets for smaller.
@@ -468,21 +483,22 @@ var Ops = slices.Concat(
 // serves whose scope is granted, so tools/list shows none the connector
 // cannot call. long, when set, bounds the calls that run long.
 func RegisterConnector(srv *mcp.Server, call Call, granted func(Scope) bool, long *LongCalls) {
-	register(srv, Connector, call, long, false, func(o Op) bool { return o.Scope != "" && granted(o.Scope) })
+	register(srv, Connector, call, long, false, false, func(o Op) bool { return o.Scope != "" && granted(o.Scope) })
 }
 
 // SwitchMemory is -assistant-memory.
 const SwitchMemory = "memory"
 
 // RegisterAssistant adds to srv every op the assistant offers whose switch
-// is on; those behind the assistant-access option only with access.
-func RegisterAssistant(srv *mcp.Server, call Call, access bool, on func(name string) bool) {
-	register(srv, Assistant, call, nil, access, func(o Op) bool {
-		return o.Tier != TierNone && (access || !o.Access) && (o.Switch == "" || on(o.Switch))
+// is on; those behind the assistant-access option only with access, and
+// those behind assistant-actions only with actions as well.
+func RegisterAssistant(srv *mcp.Server, call Call, access, actions bool, on func(name string) bool) {
+	register(srv, Assistant, call, nil, access, access && actions, func(o Op) bool {
+		return o.Tier != TierNone && (access || !o.Access) && (access && actions || !o.Daily) && (o.Switch == "" || on(o.Switch))
 	})
 }
 
-func register(srv *mcp.Server, s Surface, call Call, long *LongCalls, access bool, offered func(Op) bool) {
+func register(srv *mcp.Server, s Surface, call Call, long *LongCalls, access, actions bool, offered func(Op) bool) {
 	for _, o := range Ops {
 		if !offered(o) {
 			continue
@@ -501,7 +517,7 @@ func register(srv *mcp.Server, s Surface, call Call, long *LongCalls, access boo
 		annotations := &mcp.ToolAnnotations{ReadOnlyHint: o.ReadOnly(), DestructiveHint: new(o.Destructive),
 			IdempotentHint: o.Idempotent, OpenWorldHint: new(o.OpenWorld)}
 		o.add(srv, &mcp.Tool{Name: o.Name, Title: o.Title, Description: o.description(s), Annotations: annotations},
-			calls{read: declared(ScopeRead), act: declared(o.Scope), surface: s, long: long, access: access}, o)
+			calls{read: declared(ScopeRead), act: declared(o.Scope), surface: s, long: long, access: access, actions: actions}, o)
 	}
 }
 

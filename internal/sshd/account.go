@@ -94,6 +94,9 @@ func (s *Server) accountShare(ctx context.Context, member domain.MemberID, raw j
 }
 
 func (s *Server) accountRevoke(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	if perr := paysInPerson(ctx, protocol.MethodAccountRevoke); perr != nil {
+		return nil, perr
+	}
 	grantee, perr := accountMemberParams(raw)
 	if perr != nil {
 		return nil, perr

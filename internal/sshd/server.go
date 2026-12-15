@@ -128,12 +128,19 @@ type Config struct {
 	// member who is no admin, and a connector authorized by signing in
 	// with it act as that member. False refuses both.
 	EdgeReviewer bool
-	// CarryAnswers is the assistant-carry-answers option: off, the setup
-	// methods are refused and server.info does not list the feature.
+	// CarryAnswers is whether the assistant-carry-answers option takes
+	// effect: off, the setup methods are refused and server.info does not
+	// list the feature.
 	CarryAnswers bool
+	// CarryAnswersNote is what server.info says of the option when it is
+	// set but does not take effect.
+	CarryAnswersNote string
 	// Setup is what the setup methods read and write beside their own
 	// record; nil refuses them.
 	Setup SetupWiring
+	// AssistantActions is the server's assistant-actions option; a handler
+	// serves what it adds for the Assistant only with it on.
+	AssistantActions bool
 	// Name is the server's host name, as its edge refusals name it.
 	Name string
 
@@ -316,6 +323,7 @@ type Server struct {
 	controlAttaches map[string]map[string]controlAttach
 	controlAttachID atomic.Uint64
 	takeovers       takeoverCoordinator
+	draftNow        func() time.Time
 	acpViewersMu    sync.Mutex
 	acpViewers      map[domain.RunID]int
 

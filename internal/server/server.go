@@ -42,6 +42,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/ompbroker"
 	"github.com/3xDevOps/cloudfield/internal/preference"
 	"github.com/3xDevOps/cloudfield/internal/profile"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/quota"
 	"github.com/3xDevOps/cloudfield/internal/reachability"
@@ -148,6 +149,10 @@ type Config struct {
 	// AssistantCarryAnswers turns on step 1 of carried work: the setup
 	// questions and the member's answers to them (docs/assistant.md).
 	AssistantCarryAnswers bool
+	// AssistantActions lets each member's assistant offer, each on a card,
+	// the actions behind the assistant-actions option; it needs
+	// AssistantAccess.
+	AssistantActions bool
 	// ConfigPath is the options file the server read at start; server.edge
 	// reads its edge-url again to tell a move waiting for a restart.
 	ConfigPath string
@@ -688,7 +693,8 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		ConnectorGrant: func(ctx context.Context, member domain.MemberID, id string) ([]string, error) {
 			return s.ssh.ConnectorGrantScopes(ctx, member, id)
 		},
-		Access: cfg.AssistantAccess,
+		Access:  cfg.AssistantAccess,
+		Actions: cfg.AssistantActions,
 	}
 	// Rules saved while -assistant-memory was on keep loading and stay on
 	// the Rules page after it is switched off; with none saved, both answer
@@ -714,7 +720,16 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	sshCfg.Services.Log = cfg.Log
 	sshCfg.Services.Preferences = preferences
 	sshCfg.EdgeReviewer = cfg.EdgeReviewer
-	sshCfg.CarryAnswers = cfg.AssistantCarryAnswers
+	// Carried answers take effect only where the Assistant checks the
+	// member's rules: assistant-memory is on, or its store was used.
+	sshCfg.CarryAnswers = cfg.AssistantCarryAnswers && !assistantCfg.MemoryNeverOn
+	if sshCfg.CarryAnswers {
+		sshCfg.Setup = sshd.StoreSetup{DB: s.db, MemoryOn: cfg.AssistantMemory}
+	} else if cfg.AssistantCarryAnswers {
+		sshCfg.CarryAnswersNote = protocol.CarryAnswersNoRules
+		slog.Warn("server: " + protocol.CarryAnswersNoRules)
+	}
+	sshCfg.AssistantActions = cfg.AssistantActions
 	sshCfg.ConfigPath = cfg.ConfigPath
 	sshCfg.Services.Usage = cfg.Usage
 	if sshCfg.Services.Usage == nil {

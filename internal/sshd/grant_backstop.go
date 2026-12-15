@@ -39,7 +39,7 @@ func (s *Server) grantBackstop(ctx context.Context, member domain.MemberID, meth
 			return nil
 		}
 	}
-	d := &grants.Decider{Store: st, Scopes: ConnectorScopes, QuestionScopes: QuestionAnswerScopes, Now: time.Now}
+	d := &grants.Decider{Store: st, Scopes: ConnectorScopes, QuestionScopes: QuestionAnswerScopes, Now: time.Now, Actions: s.cfg.AssistantActions}
 	decision, err := d.Decide(ctx, grants.Call{Member: member, Method: method, Params: params})
 	if err != nil {
 		slog.Warn("sshd: no grant decision for an Assistant call no turn vouches for", "member", member, "method", method, "error", err)

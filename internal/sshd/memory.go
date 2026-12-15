@@ -22,6 +22,7 @@ type MemoryService interface {
 	Pin(ctx context.Context, member domain.MemberID, p protocol.MemoryPinParams) (protocol.MemoryPinResult, error)
 	Unpin(ctx context.Context, member domain.MemberID, p protocol.MemoryUnpinParams) (protocol.MemoryUnpinResult, error)
 	Remove(ctx context.Context, member domain.MemberID, p protocol.MemoryRmParams) (protocol.MemoryRmResult, error)
+	MayRemove(ctx context.Context, member domain.MemberID, workspace domain.WorkspaceID, id string) error
 	Typed(ctx context.Context, member domain.MemberID) ([]*store.KnowledgeItem, error)
 	Match(ctx context.Context, member domain.MemberID, workspace domain.WorkspaceID, text string) (*store.KnowledgeMatch, error)
 	Check(ctx context.Context, member domain.MemberID, p protocol.MemoryAddParams) (string, error)

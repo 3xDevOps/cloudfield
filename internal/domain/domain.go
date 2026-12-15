@@ -1000,6 +1000,12 @@ type TerminalStatus struct {
 	SavedImage string
 	StartedAt  time.Time
 	Tabs       []string
+	// Container is the container the terminal runs or keeps, empty for
+	// none: a reset or restart that replaces it changes it.
+	Container string
+	// Generation changes whenever the environment is opened, stopped,
+	// saved or reset.
+	Generation string
 }
 
 // Run is one agent execution: a task, an isolated worktree and branch, a

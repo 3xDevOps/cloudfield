@@ -812,8 +812,8 @@ it lists `publish_refusals`, each with its `branch`, `outcome`, `head`,
 `retry` (whether publishing again tries it) and `retry_reason` (why not)
 and, for a refusal, `size`, `bound` and `command`, and the error of a failed
 commit or publish or a kept checkout under `untrusted.publish_errors`, by
-branch, since a commit hook can write it. Only a person publishes them
-again, from the dashboard or `cloudfield republish`; no connector can.
+branch, since a commit hook can write it. A person publishes them again
+from the dashboard or `cloudfield republish`; no connector can.
 For a session whose agent did not restore its conversation it says none is
 open, with the agent's error under `untrusted.conversation_error`, and
 `aether_needs_attention` lists it as `conversation`. Only a person retries

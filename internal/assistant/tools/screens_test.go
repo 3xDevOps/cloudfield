@@ -64,7 +64,7 @@ func screensSession(t *testing.T, c Caller) *mcp.ClientSession {
 		return json.Unmarshal(out, result)
 	}
 	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "v0"}, nil)
-	ops.RegisterAssistant(srv, call, true, func(string) bool { return false })
+	ops.RegisterAssistant(srv, call, true, false, func(string) bool { return false })
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(t.Context(), st, nil); err != nil {
 		t.Fatal(err)
