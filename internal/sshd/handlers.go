@@ -85,6 +85,7 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 		MinClientHotfix:       floor.Hotfix,
 		Features:              features,
 		StagingGitUnconfined:  s.cfg.StagingGitUnconfined,
+		CarryAnswersNote:      s.cfg.CarryAnswersNote,
 	}, nil
 }
 

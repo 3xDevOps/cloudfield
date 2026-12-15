@@ -46,7 +46,7 @@ export function loadSetup(adopt = false): Promise<boolean> {
         useSetupStore.setState({ readError: null, visit: { ...form, offer: visit.offer } })
       } else if (!reviewing && form.record && finalOutcome(form) && form.record.version > (visit.record?.version ?? 0)) {
         useSetupStore.setState({ readError: null, dismissed: true,
-          notice: `Saved on your other device at ${clockTime(form.record.changed_at)}: ${savedLine(form, form.record)}` })
+          notice: `Saved on your other device at ${clockTime(form.record.changed_at)}: ${savedLine(form, form.prefill)}` })
       } else {
         useSetupStore.setState({ readError: null })
       }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -52,14 +53,37 @@ type SetupRule struct {
 	PathGlobs []string
 }
 
+// RuleSeen is what a setup form shows of one rule: its words, its state
+// (active, off, superseded by an edit or retired) and whether it is a
+// restriction the member kept.
+type RuleSeen struct {
+	Words string
+	State string
+	Held  bool
+}
+
+// TypedRuleKey is the rule key of the member's own typed line.
+const TypedRuleKey = "typed"
+
 // SetupTx writes the level and the rules of a setup save inside its
 // transaction. ApplyLevel refuses a level whose version is not
 // l.BaseVersion, 0 included, with an error matching ErrConflict. AddRule
 // returns the id of an identical active rule without writing another.
+// RuleSeen reads one of the member's rules in the transaction.
 type SetupTx interface {
 	ApplyLevel(ctx context.Context, tx *sql.Tx, m domain.MemberID, l SetupLevel, w GrantWriter) (int, error)
 	AddRule(ctx context.Context, tx *sql.Tx, m domain.MemberID, r SetupRule, w GrantWriter) (string, error)
 	RuleOff(ctx context.Context, tx *sql.Tx, m domain.MemberID, ruleID string, w GrantWriter) error
+	RuleSeen(ctx context.Context, tx *sql.Tx, m domain.MemberID, ruleID string) (RuleSeen, error)
+}
+
+// SetupRuleSeen is SetupTx's RuleSeen on the rule store.
+func (d *DB) SetupRuleSeen(ctx context.Context, tx *sql.Tx, m domain.MemberID, ruleID string) (RuleSeen, error) {
+	r, err := getMemberRule(ctx, tx, m, ruleID)
+	if err != nil {
+		return RuleSeen{}, err
+	}
+	return RuleSeen{Words: r.Words, State: r.State, Held: r.Held}, nil
 }
 
 // ApplySetupLevel is SetupTx's ApplyLevel on the level store: base 0 is a
@@ -81,10 +105,16 @@ type SetupSave struct {
 	Level       *SetupLevel
 	Chips       []string
 	Rules       []SetupRule
-	Wording     []byte
-	Digest      string
-	Writer      GrantWriter
-	At          time.Time
+	// Locked maps answers whose rule only Settings > Rules changes to
+	// that rule; a save with Rules keeps them as they are.
+	Locked map[string]string
+	// Seen is each rule as the member's form showed it; a rule that reads
+	// otherwise in the save's transaction makes the save a conflict.
+	Seen    map[string]RuleSeen
+	Wording []byte
+	Digest  string
+	Writer  GrantWriter
+	At      time.Time
 }
 
 // SetupRecord is what a member's setup holds: the answers live in their
@@ -220,6 +250,15 @@ func (d *DB) SaveAssistantSetup(ctx context.Context, x SetupTx, s SetupSave) (*S
 		if version != s.BaseVersion {
 			return fmt.Errorf("%w: the setup is at version %d, not %d", ErrSetupConflict, version, s.BaseVersion)
 		}
+		for _, id := range slices.Sorted(maps.Keys(s.Seen)) {
+			now, rerr := x.RuleSeen(ctx, tx, s.Member, id)
+			if rerr != nil {
+				return fmt.Errorf("read rule %s: %w", id, rerr)
+			}
+			if now != s.Seen[id] {
+				return fmt.Errorf("%w: rule %s changed since the form was read", ErrSetupConflict, id)
+			}
+		}
 		next := SetupRecord{Member: s.Member, Version: version + 1, FormVersion: s.FormVersion, Path: s.Path, Outcome: s.Outcome,
 			Merge: "unasked", Chips: slices.Clone(s.Chips), RuleIDs: map[string]string{}, Wording: s.Wording, WordingDigest: s.Digest,
 			Via: s.Writer.Via, Device: s.Writer.Device, ShownAt: s.At, ChangedAt: s.At}
@@ -264,7 +303,18 @@ func (d *DB) SaveAssistantSetup(ctx context.Context, x SetupTx, s SetupSave) (*S
 		if err := putSetup(ctx, tx, &next); err != nil {
 			return err
 		}
-		ruleIDs := slices.Sorted(maps.Values(next.RuleIDs))
+		// The entry names the rules of the answers saved, not those kept
+		// mapped while off.
+		var ruleIDs []string
+		for _, key := range next.Chips {
+			if id := next.RuleIDs[key]; id != "" {
+				ruleIDs = append(ruleIDs, id)
+			}
+		}
+		if slices.ContainsFunc(s.Rules, func(r SetupRule) bool { return r.Key == TypedRuleKey }) {
+			ruleIDs = append(ruleIDs, next.RuleIDs[TypedRuleKey])
+		}
+		slices.Sort(ruleIDs)
 		target := s.Outcome
 		if s.Level != nil {
 			target += " " + s.Level.Level
@@ -291,21 +341,44 @@ func (d *DB) SaveAssistantSetup(ctx context.Context, x SetupTx, s SetupSave) (*S
 // replaceSetupRules adds each rule of s (an unchanged one keeps its id)
 // and turns off each earlier setup rule s no longer holds.
 func replaceSetupRules(ctx context.Context, tx *sql.Tx, x SetupTx, s SetupSave, before map[string]string) (map[string]string, error) {
-	after := make(map[string]string, len(s.Rules))
+	// Every rule the setup wrote stays mapped, so one turned back on in
+	// Settings > Rules shows ticked again.
+	after := maps.Clone(before)
+	if after == nil {
+		after = map[string]string{}
+	}
+	maps.Copy(after, s.Locked)
+	requested := map[string]SetupRule{}
+	for _, r := range s.Rules {
+		requested[r.Key] = r
+	}
+	// What the save drops is turned off before anything is added, so a
+	// swap at the rule limit fits.
+	for _, key := range slices.Sorted(maps.Keys(before)) {
+		if _, locked := s.Locked[key]; locked {
+			continue
+		}
+		r, ok := requested[key]
+		drop := !ok
+		if ok && key == TypedRuleKey {
+			prior, err := x.RuleSeen(ctx, tx, s.Member, before[key])
+			if err != nil {
+				return nil, fmt.Errorf("read rule %s: %w", key, err)
+			}
+			drop = strings.TrimSpace(prior.Words) != strings.TrimSpace(r.Words)
+		}
+		if drop {
+			if err := x.RuleOff(ctx, tx, s.Member, before[key], s.Writer); err != nil {
+				return nil, fmt.Errorf("turn off rule %s: %w", key, err)
+			}
+		}
+	}
 	for _, r := range s.Rules {
 		id, err := x.AddRule(ctx, tx, s.Member, r, s.Writer)
 		if err != nil {
 			return nil, fmt.Errorf("add rule %s: %w", r.Key, err)
 		}
 		after[r.Key] = id
-	}
-	kept := slices.Collect(maps.Values(after))
-	for _, key := range slices.Sorted(maps.Keys(before)) {
-		if id := before[key]; !slices.Contains(kept, id) {
-			if err := x.RuleOff(ctx, tx, s.Member, id, s.Writer); err != nil {
-				return nil, fmt.Errorf("turn off rule %s: %w", key, err)
-			}
-		}
 	}
 	return after, nil
 }

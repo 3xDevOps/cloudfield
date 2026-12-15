@@ -42,6 +42,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/ompbroker"
 	"github.com/3xDevOps/cloudfield/internal/preference"
 	"github.com/3xDevOps/cloudfield/internal/profile"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/quota"
 	"github.com/3xDevOps/cloudfield/internal/reachability"
@@ -718,7 +719,15 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	sshCfg.Services.Log = cfg.Log
 	sshCfg.Services.Preferences = preferences
 	sshCfg.EdgeReviewer = cfg.EdgeReviewer
-	sshCfg.CarryAnswers = cfg.AssistantCarryAnswers
+	// Carried answers take effect only where the Assistant checks the
+	// member's rules: assistant-memory is on, or its store was used.
+	sshCfg.CarryAnswers = cfg.AssistantCarryAnswers && !assistantCfg.MemoryNeverOn
+	if sshCfg.CarryAnswers {
+		sshCfg.Setup = sshd.StoreSetup{DB: s.db, MemoryOn: cfg.AssistantMemory}
+	} else if cfg.AssistantCarryAnswers {
+		sshCfg.CarryAnswersNote = protocol.CarryAnswersNoRules
+		slog.Warn("server: " + protocol.CarryAnswersNoRules)
+	}
 	sshCfg.AssistantActions = cfg.AssistantActions
 	sshCfg.ConfigPath = cfg.ConfigPath
 	sshCfg.Services.Usage = cfg.Usage

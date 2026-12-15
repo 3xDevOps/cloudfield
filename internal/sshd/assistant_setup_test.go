@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,6 +37,14 @@ type fakeSetupTx struct {
 	levelWords          []string
 	carry               map[string]carryCheck
 	carryCalls          int
+	// memoryOff is a server that checks rules but takes no new ones.
+	memoryOff bool
+	// offRules are rules turned off, by the setup or in Settings > Rules.
+	offRules map[string]bool
+	// keptRules are restrictions the member kept.
+	keptRules map[string]bool
+	// editedRules are rules the member edited in Settings > Rules.
+	editedRules map[string]bool
 	// outside is a level version written outside the setup, as from
 	// Settings; 0 for none.
 	outside int
@@ -75,6 +85,7 @@ func (f *fakeSetupTx) RuleOff(ctx context.Context, tx *sql.Tx, m domain.MemberID
 	if f.offErr != nil {
 		return f.offErr
 	}
+	f.offRules[id] = true
 	_, err := tx.ExecContext(ctx, `INSERT INTO audit (ts, member_id, via, method, target, code, security) VALUES (?, ?, ?, 'fake.rule_off', ?, 0, 0)`, time.Now().UnixNano(), m, w.Via, id)
 	return err
 }
@@ -90,8 +101,19 @@ func (f *fakeSetupTx) MemberLevel(ctx context.Context, m domain.MemberID) (strin
 	return entries[0].Target, entries[0].GrantVersion, nil
 }
 
-func (f *fakeSetupTx) RuleWords(_ context.Context, _ domain.MemberID, id string) (string, error) {
-	return f.words[id], nil
+func (f *fakeSetupTx) RuleState(_ context.Context, _ domain.MemberID, id string) (store.RuleSeen, error) {
+	state := "active"
+	switch {
+	case f.editedRules[id]:
+		state = "superseded"
+	case f.offRules[id]:
+		state = "off"
+	}
+	return store.RuleSeen{Words: f.words[id], State: state, Held: f.keptRules[id]}, nil
+}
+
+func (f *fakeSetupTx) RuleSeen(ctx context.Context, _ *sql.Tx, m domain.MemberID, id string) (store.RuleSeen, error) {
+	return f.RuleState(ctx, m, id)
 }
 
 func (f *fakeSetupTx) SetupCaps(context.Context, domain.MemberID) (int, []setup.WorkspaceCap, error) {
@@ -106,6 +128,8 @@ type carryCheck struct {
 	detail string
 	err    error
 }
+
+func (f *fakeSetupTx) RulesWritable() bool { return !f.memoryOff }
 
 func (f *fakeSetupTx) CarryReason(_ context.Context, _ domain.MemberID, agent string) (reason.Reason, string, error) {
 	f.carryCalls++
@@ -152,7 +176,7 @@ func newSetupEnv(t *testing.T, on bool) *setupEnv {
 func newSetupEnvWith(t *testing.T, on bool, mod func(*Config)) *setupEnv {
 	t.Helper()
 	se := &setupEnv{status: &protocol.AssistantStatus{State: protocol.AssistantStateIdle, UseAssistant: true}, informed: new(int)}
-	se.fake = &fakeSetupTx{workspaces: 1, words: map[string]string{}}
+	se.fake = &fakeSetupTx{workspaces: 1, words: map[string]string{}, offRules: map[string]bool{}, keptRules: map[string]bool{}, editedRules: map[string]bool{}}
 	se.e = newTestEnv(t, func(c *Config) {
 		if mod != nil {
 			mod(c)
@@ -213,7 +237,7 @@ func (se *setupEnv) save(ctx context.Context, m domain.MemberID, params string) 
 
 func saveParams(f protocol.SetupForm, base int, outcome string, answers *protocol.SetupAnswers) string {
 	b, _ := json.Marshal(protocol.SetupSaveParams{FormVersion: f.FormVersion, Digest: f.Digest, BaseVersion: base,
-		LevelVersion: f.LevelVersion, Outcome: outcome, Answers: answers})
+		LevelVersion: f.LevelVersion, Outcome: outcome, Answers: answers, RulesDigest: f.RulesDigest})
 	return string(b)
 }
 
@@ -341,7 +365,7 @@ func TestSetupSaveGateWalk(t *testing.T) {
 				t.Fatal(perr)
 			}
 			return se.device(m), saveParams(se.get(t, m), 1, "answered", &protocol.SetupAnswers{Level: setup.LevelCarry, Chips: []string{}})
-		}, state: "saved", writes: "record answered; assistant.setup.save answered carry; fake.rule_off rule-ci-Ask me first about CI changes; fake.level carry; " +
+		}, state: "saved", writes: "record answered; assistant.setup.save answered; fake.rule_off rule-ci-Ask me first about CI changes; " +
 			"assistant.setup.save answered carry rules [rule-ci-Ask me first about CI changes]; fake.rule rule-ci-Ask me first about CI changes; fake.level carry"},
 		{name: "error: turning a rule off fails", prepare: func(t *testing.T, se *setupEnv, m domain.MemberID) (context.Context, string) {
 			if _, perr := se.save(se.device(m), m, saveParams(se.get(t, m), 0, "answered", carry)); perr != nil {
@@ -798,4 +822,154 @@ func TestSetupNamesAgentsThatAreNotCarried(t *testing.T) {
 // member's account is named with the account its sessions start on.
 func TestSetupOrdinaryLineOnAnotherMembersAccount(t *testing.T) {
 	t.Skip("needs the real CarryReason wiring of SetupWiring, which is not built yet")
+}
+
+// TestSetupPrefillFollowsTheRules: the form ticks a chip only while its
+// rule is on, so a rule the member turned off in Settings > Rules shows
+// unticked, and saving the answers as shown changes no rule.
+func TestSetupPrefillFollowsTheRules(t *testing.T) {
+	t.Parallel()
+	se := newSetupEnv(t, true)
+	m := se.e.member.ID
+	f := se.get(t, m)
+	res, perr := se.save(se.device(m), m, saveParams(f, 0, "answered", &protocol.SetupAnswers{Level: setup.LevelCarry, Chips: []string{"ci", "migrations"}, Typed: "Ask me before touching billing"}))
+	if perr != nil || res.State != protocol.SetupStateSaved {
+		t.Fatalf("first save = %+v, %v", res, perr)
+	}
+	se.fake.offRules["rule-ci-Ask me first about CI changes"] = true
+	se.fake.offRules["rule-typed-Ask me before touching billing"] = true
+	f = se.get(t, m)
+	if !slices.Equal(f.Prefill.Chips, []string{"migrations"}) || f.Prefill.Typed != "" {
+		t.Fatalf("prefill = %+v, want migrations alone: the CI rule and the typed line are off", f.Prefill)
+	}
+	ctx := context.Background()
+	count := func(method string) int {
+		entries, err := se.e.db.ListAudit(ctx, store.AuditQuery{Member: m, Method: method, Limit: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(entries)
+	}
+	added, off := count("fake.rule"), count("fake.rule_off")
+	res, perr = se.save(se.device(m), m, saveParams(f, res.Record.Version, "answered", &protocol.SetupAnswers{Level: setup.LevelRoutine, Chips: f.Prefill.Chips}))
+	if perr != nil || res.State != protocol.SetupStateSaved {
+		t.Fatalf("level-only save = %+v, %v", res, perr)
+	}
+	if count("fake.rule") != added || count("fake.rule_off") != off {
+		t.Fatal("a save with the answers as shown changed a rule")
+	}
+	if !se.fake.offRules["rule-ci-Ask me first about CI changes"] {
+		t.Fatal("the CI rule the member turned off came back on")
+	}
+}
+
+// TestSetupLeavesLockedAnswers: a chip or typed line whose rule the
+// member kept as a restriction or edited in Settings > Rules is listed
+// with its rule and why, a kept one ticked and an edited one not, and a
+// save leaves it as it is whatever the answers say about it.
+func TestSetupLeavesLockedAnswers(t *testing.T) {
+	t.Parallel()
+	const (
+		ci    = "rule-ci-Ask me first about CI changes"
+		typed = "rule-typed-Ask me before touching billing"
+	)
+	for _, tc := range []struct {
+		why    string
+		mark   func(f *fakeSetupTx)
+		ticked []string
+		lock   string
+	}{
+		{why: "kept", mark: func(f *fakeSetupTx) { f.keptRules[ci], f.keptRules[typed] = true, true },
+			ticked: []string{"ci", "migrations"}, lock: protocol.SetupLockKept},
+		{why: "edited", mark: func(f *fakeSetupTx) { f.editedRules[ci], f.editedRules[typed] = true, true },
+			ticked: []string{"migrations"}, lock: protocol.SetupLockEdited},
+	} {
+		t.Run(tc.why, func(t *testing.T) {
+			t.Parallel()
+			se := newSetupEnv(t, true)
+			m := se.e.member.ID
+			f := se.get(t, m)
+			res, perr := se.save(se.device(m), m, saveParams(f, 0, "answered", &protocol.SetupAnswers{Level: setup.LevelCarry, Chips: []string{"ci", "migrations"}, Typed: "Ask me before touching billing"}))
+			if perr != nil || res.State != protocol.SetupStateSaved {
+				t.Fatalf("first save = %+v, %v", res, perr)
+			}
+			tc.mark(se.fake)
+			f = se.get(t, m)
+			want := map[string]protocol.SetupLock{"ci": {Rule: ci, Why: tc.lock}, setup.TypedKey: {Rule: typed, Why: tc.lock}}
+			if !maps.Equal(f.Locked, want) || !slices.Equal(f.Prefill.Chips, tc.ticked) {
+				t.Fatalf("locked = %v, prefill = %+v; want %v with %v ticked", f.Locked, f.Prefill, want, tc.ticked)
+			}
+			ruleCount := len(se.fake.words)
+			res, perr = se.save(se.device(m), m, saveParams(f, res.Record.Version, "answered", &protocol.SetupAnswers{Level: setup.LevelRoutine, Chips: []string{"ci"}, Typed: "Ask me before deploys"}))
+			if perr != nil || res.State != protocol.SetupStateSaved {
+				t.Fatalf("save that changes the locked answers = %+v, %v", res, perr)
+			}
+			wantChips := map[string][]string{protocol.SetupLockKept: {"ci"}, protocol.SetupLockEdited: nil}[tc.lock]
+			if !slices.Equal(res.Record.Chips, wantChips) || se.fake.offRules[ci] || se.fake.offRules[typed] || !se.fake.offRules["rule-migrations-Ask me first about database migrations"] {
+				t.Fatalf("record chips = %v, off = %v; want %v, the locked rules as they were and migrations off", res.Record.Chips, se.fake.offRules, wantChips)
+			}
+			if added := len(se.fake.words) - ruleCount; added != 0 {
+				t.Fatalf("rules added = %d; a locked answer takes no new rule", added)
+			}
+		})
+	}
+}
+
+// TestSetupSaveAfterARuleChangeIsAConflict: a rule turned off in Settings
+// > Rules while the form was open makes the save a conflict that writes
+// nothing and returns the form as it now is.
+func TestSetupSaveAfterARuleChangeIsAConflict(t *testing.T) {
+	t.Parallel()
+	se := newSetupEnv(t, true)
+	m := se.e.member.ID
+	f := se.get(t, m)
+	res, perr := se.save(se.device(m), m, saveParams(f, 0, "answered", &protocol.SetupAnswers{Level: setup.LevelCarry, Chips: []string{"ci"}}))
+	if perr != nil || res.State != protocol.SetupStateSaved {
+		t.Fatalf("first save = %+v, %v", res, perr)
+	}
+	f = se.get(t, m)
+	const ci = "rule-ci-Ask me first about CI changes"
+	se.fake.offRules[ci] = true
+	before := se.written(t, m)
+	res, perr = se.save(se.device(m), m, saveParams(f, res.Record.Version, "answered", &protocol.SetupAnswers{Level: setup.LevelRoutine, Chips: f.Prefill.Chips}))
+	if perr != nil || res.State != protocol.SetupStateConflict || res.Form == nil || len(res.Form.Prefill.Chips) != 0 {
+		t.Fatalf("save after the rule was turned off = %+v, %v; want a conflict showing it off", res, perr)
+	}
+	if se.written(t, m) != before || !se.fake.offRules[ci] {
+		t.Fatal("a conflict wrote something")
+	}
+}
+
+// TestSetupRulesReadOnlyWhileMemoryIsOff: with rules checked but the
+// Assistant's memory off, the third question shows the saved answers
+// read-only, a save that changes them is refused with nothing written,
+// and a level change keeps every rule.
+func TestSetupRulesReadOnlyWhileMemoryIsOff(t *testing.T) {
+	t.Parallel()
+	se := newSetupEnv(t, true)
+	m := se.e.member.ID
+	f := se.get(t, m)
+	res, perr := se.save(se.device(m), m, saveParams(f, 0, "answered", &protocol.SetupAnswers{Level: setup.LevelCarry, Chips: []string{"ci"}}))
+	if perr != nil || res.State != protocol.SetupStateSaved {
+		t.Fatalf("save with memory on = %+v, %v", res, perr)
+	}
+	se.fake.memoryOff = true
+	f = se.get(t, m)
+	if len(f.Questions) != 2 || !f.Questions[1].ReadOnly || !slices.Equal(f.Prefill.Chips, []string{"ci"}) {
+		t.Fatalf("form with memory off = %+v, prefill %+v; want the third question read-only with CI ticked", f.Questions, f.Prefill)
+	}
+	before := se.written(t, m)
+	for _, answers := range []protocol.SetupAnswers{{Level: setup.LevelCarry, Chips: []string{"ci", "migrations"}}, {Level: setup.LevelCarry, Chips: []string{}}} {
+		if _, perr = se.save(se.device(m), m, saveParams(f, res.Record.Version, "answered", &answers)); perr == nil ||
+			perr.Message != "assistant.setup.save: the Assistant's memory is not switched on on this server" {
+			t.Fatalf("save of chips %v with memory off = %v; want refused", answers.Chips, perr)
+		}
+	}
+	if se.written(t, m) != before {
+		t.Fatal("a refused save wrote something")
+	}
+	res, perr = se.save(se.device(m), m, saveParams(f, res.Record.Version, "answered", &protocol.SetupAnswers{Level: setup.LevelRoutine, Chips: []string{"ci"}}))
+	if perr != nil || res.State != protocol.SetupStateSaved || !slices.Equal(res.Record.Chips, []string{"ci"}) || se.fake.offRules["rule-ci-Ask me first about CI changes"] {
+		t.Fatalf("level change with memory off = %+v, %v; want saved with the CI rule kept", res, perr)
+	}
 }

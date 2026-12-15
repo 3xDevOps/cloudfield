@@ -247,7 +247,10 @@ the suggestion to turn it on, is not asked.
 On a server with the option `assistant-carry-answers` on
 ([install.md](install.md#server-options)), the panel shows **How I work** in
 place of that question, the first time you open it after sign-in: how much the
-Assistant does without asking, and what it always asks you first. Closing it or
+Assistant does without asking and what it always asks you first, checked
+against your [rules](assistant-memory.md#settings--rules). The option takes
+effect only on a server that checks rules.
+Closing it or
 **Use defaults for now** keeps **Carry it end to end**, or the most your team
 allows where it caps that everywhere; it shows once more on your next visit. An
 open with a card waiting, or from a notification, leaves it for the next. A
@@ -256,15 +259,27 @@ or **Keep current settings**, and nothing changes until they save. Only you save
 these answers, in the Cloudfield app on a signed-in device. A level above your
 team's limit in every workspace stays a choice, tagged with the most any
 workspace allows. It is saved, and in each workspace the Assistant works at
-that workspace's limit.
+that workspace's limit. A save that keeps your level leaves your workspace
+grants as they are.
+
+The ask-first answers follow your rules in **Settings > Rules**: one you turn
+off there shows unticked, and one you turn on shows ticked. A topic whose rule
+you forgot but kept as a [restriction](assistant-memory.md#change-a-rule)
+stays ticked, with `Restriction kept · Review or lift in Rules`. One you edited
+there shows `Edited in Rules · Open Rules`, and the setup leaves it to Rules. A
+rule changed in Rules while the questions are open makes **Save** say so and
+show the answers again. With `assistant-memory` off, the answers show as they
+are and only the level changes.
 
 **Settings > Assistant > How I work** shows your level, each workspace where a
 cap, a Pause or a revoked grant changes it, what the Assistant asks you first
-about, and every change with its words. **Change** sets the level, and
-**Review all answers** opens the setup questions again. With the Assistant off,
-what you save there applies once you turn it on. The setup questions and an
-**Ordinary sessions** row in Settings say which of your agents start sessions as ordinary sessions, with your GitHub
-login, rather than carried sessions, and why. They check your launch-default
+about, and every change with its words. **Change** sets the level,
+**Review all answers** opens the setup questions again, and **All rules** opens
+**Settings > Rules** on a server that keeps them. With the Assistant off, what
+you save there applies once you turn it on. The setup questions and an
+**Ordinary sessions** row in Settings say which of your agents start sessions
+as ordinary sessions, with your GitHub login, rather than carried sessions, and
+why. They check your launch-default
 agent and then each agent you have a login for, five agents at most, and only
 the agent and its login; a reason that comes from a repository, such as Git
 LFS, shows when a session starts there.

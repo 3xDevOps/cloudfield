@@ -11,6 +11,7 @@ import { useIsMobile } from '@/lib/breakpoints'
 import { clockTime, errorSentence } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
+import { useAssistantMemory, useAssistantRules } from '@/store/hooks'
 import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 
 function setupState(form: SetupForm): string {
@@ -194,6 +195,9 @@ export function HowIWorkSection() {
 
 function HowIWork({ identity }: { identity: string | null }) {
   const on = useStore((s) => !!s.info?.features?.includes(carryAnswersFeature))
+  const memory = useAssistantMemory()
+  const rules = useAssistantRules()
+  const rulesPage = memory || rules
   const [form, setForm] = useState<SetupForm | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
@@ -235,9 +239,14 @@ function HowIWork({ identity }: { identity: string | null }) {
       {form && form.ordinary.length > 0 && !open && (
         <SettingRow label="Ordinary sessions"><OrdinaryLines lines={form.ordinary} /></SettingRow>
       )}
-      {form && answered && (
+      {form && answered && form.questions.some((q) => q.kind === 'ask_first') && (
         <SettingRow label="Ask me first about" help={askFirstLine(form)} stackControl
-          control={!open && <Button size="sm" variant="secondary" aria-label="Change what I ask first" onClick={review}>Change</Button>} />
+          control={!open && (
+            <>
+              <Button size="sm" variant="secondary" aria-label="Change what I ask first" onClick={review}>Change</Button>
+              {rulesPage && <Button size="sm" variant="secondary" onClick={() => useStore.getState().navigate('settings', { section: 'rules' })}>All rules</Button>}
+            </>
+          )} />
       )}
       <SettingRow
         label="Setup"

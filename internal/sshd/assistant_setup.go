@@ -2,9 +2,13 @@ package sshd
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/assistant/setup"
@@ -28,8 +32,8 @@ type SetupWiring interface {
 	// MemberLevel is the member's level and its version; "" and 0 when
 	// they have none.
 	MemberLevel(ctx context.Context, m domain.MemberID) (string, int, error)
-	// RuleWords are the words of one of the member's rules.
-	RuleWords(ctx context.Context, m domain.MemberID, ruleID string) (string, error)
+	// RuleState is one of the member's rules as a form shows it.
+	RuleState(ctx context.Context, m domain.MemberID, ruleID string) (store.RuleSeen, error)
 	// SetupCaps counts the workspaces the member works in and lists those
 	// whose team caps the Assistant below the top level.
 	SetupCaps(ctx context.Context, m domain.MemberID) (int, []setup.WorkspaceCap, error)
@@ -40,6 +44,9 @@ type SetupWiring interface {
 	// ordinary sessions, with a detail line; an empty reason when they are
 	// carried. It starts nothing.
 	CarryReason(ctx context.Context, m domain.MemberID, agent string) (reason.Reason, string, error)
+	// RulesWritable reports whether the server accepts new rules; while
+	// rules are checked but not accepted, the setup shows them as they are.
+	RulesWritable() bool
 }
 
 // setupState is what both setup methods read before they act.
@@ -52,6 +59,8 @@ type setupState struct {
 	levelVer int
 	status   *protocol.AssistantStatus
 	form     protocol.SetupForm
+	// seen is each rule of the record as the form shows it.
+	seen map[string]store.RuleSeen
 }
 
 func (s *Server) setupStepsOn() []int {
@@ -127,7 +136,8 @@ func (s *Server) readSetup(ctx context.Context, member domain.MemberID, method s
 	if err != nil {
 		return nil, rpcError(fmt.Errorf("%s: read limits: %w", method, err))
 	}
-	out.form = setup.Build(setup.Facts{Steps: s.setupStepsOn(), Workspaces: workspaces, Caps: caps, AnswersPerDay: perDay})
+	out.form = setup.Build(setup.Facts{Steps: s.setupStepsOn(), Workspaces: workspaces, Caps: caps, AnswersPerDay: perDay,
+		RulesReadOnly: !out.wiring.RulesWritable()})
 	out.form.LevelVersion = out.levelVer
 	out.form.AssistantOff = out.status != nil && !out.status.UseAssistant
 	out.form.Offer = out.offer()
@@ -138,9 +148,10 @@ func (s *Server) readSetup(ctx context.Context, member domain.MemberID, method s
 		// panel never shows a form it cannot record.
 		out.form.Offer = protocol.SetupOfferNone
 	}
-	if out.form.Prefill, err = out.prefill(ctx, member); err != nil {
+	if out.form.Prefill, out.form.Locked, err = out.prefill(ctx, member); err != nil {
 		return nil, rpcError(fmt.Errorf("%s: %w", method, err))
 	}
+	out.form.RulesDigest = rulesDigest(out.form.Prefill, out.form.Locked)
 	if out.record != nil {
 		r := setupRecord(out.record, out.level)
 		out.form.Record = &r
@@ -194,31 +205,46 @@ func (x *setupState) offer() string {
 	return protocol.SetupOfferNone
 }
 
-func (x *setupState) prefill(ctx context.Context, member domain.MemberID) (protocol.SetupAnswers, error) {
+func (x *setupState) prefill(ctx context.Context, member domain.MemberID) (protocol.SetupAnswers, map[string]protocol.SetupLock, error) {
 	a := protocol.SetupAnswers{Level: x.level, Chips: []string{}}
+	locked := map[string]protocol.SetupLock{}
+	// An answer shows while its rule is on; one the member turned off in
+	// Settings > Rules is not the setup's to bring back. A rule they kept
+	// as a restriction or edited there shows locked: Rules changes it.
+	x.seen = map[string]store.RuleSeen{}
 	if x.record != nil {
-		for _, c := range x.record.Chips {
-			if c != setup.TypedKey {
-				a.Chips = append(a.Chips, c)
-			}
-		}
-		if id := x.record.RuleIDs[setup.TypedKey]; id != "" {
-			words, err := x.wiring.RuleWords(ctx, member, id)
+		for _, key := range slices.Sorted(maps.Keys(x.record.RuleIDs)) {
+			id := x.record.RuleIDs[key]
+			r, err := x.wiring.RuleState(ctx, member, id)
 			if err != nil {
-				return a, fmt.Errorf("read typed rule: %w", err)
+				return a, nil, fmt.Errorf("read rule %s: %w", key, err)
 			}
-			a.Typed = words
+			x.seen[id] = r
+			switch {
+			case r.State == "superseded":
+				locked[key] = protocol.SetupLock{Rule: id, Why: protocol.SetupLockEdited}
+				continue
+			case r.State != "active":
+				continue
+			case r.Held:
+				locked[key] = protocol.SetupLock{Rule: id, Why: protocol.SetupLockKept}
+			}
+			if key == setup.TypedKey {
+				a.Typed = r.Words
+			} else {
+				a.Chips = append(a.Chips, key)
+			}
 		}
 	}
 	if a.Level != "" {
-		return a, nil
+		return a, locked, nil
 	}
 	a.Level = setup.DefaultLevel
 	if x.existing {
 		grant, err := x.st.SetupAnswersGrant(ctx, member, time.Now())
 		switch {
 		case err != nil:
-			return a, err
+			return a, nil, err
 		case x.status != nil && x.status.AutoApprove:
 			a.Level = setup.LevelMoving
 		case grant:
@@ -230,7 +256,46 @@ func (x *setupState) prefill(ctx context.Context, member domain.MemberID) (proto
 	if setup.Disabled(x.form, a.Level) {
 		a.Level = allowedLevel(x.form)
 	}
-	return a, nil
+	return a, locked, nil
+}
+
+// unlocked is a without its locked answers, which a save leaves as they
+// are.
+func unlocked(a protocol.SetupAnswers, locked map[string]protocol.SetupLock) protocol.SetupAnswers {
+	a.Chips = slices.DeleteFunc(slices.Clone(a.Chips), func(key string) bool { _, ok := locked[key]; return ok })
+	if _, ok := locked[setup.TypedKey]; ok {
+		a.Typed = ""
+	}
+	return a
+}
+
+// rulesDigest is the digest of the rules a form shows; a save against
+// another one is a conflict, so a rule changed in Settings > Rules while
+// the form was open is never undone.
+func rulesDigest(a protocol.SetupAnswers, locked map[string]protocol.SetupLock) string {
+	b, _ := json.Marshal(struct {
+		C []string
+		T string
+		L map[string]protocol.SetupLock
+	}{slices.Sorted(slices.Values(a.Chips)), a.Typed, locked})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// sameAnswers reports whether rules are the answers the form showed, so
+// the save changes no rule.
+func sameAnswers(rules []store.SetupRule, shown protocol.SetupAnswers) bool {
+	var keys []string
+	typed := ""
+	for _, r := range rules {
+		if r.Key == setup.TypedKey {
+			typed = r.Words
+		} else {
+			keys = append(keys, r.Key)
+		}
+	}
+	slices.Sort(keys)
+	return slices.Equal(keys, slices.Sorted(slices.Values(shown.Chips))) && typed == shown.Typed
 }
 
 func setupRecord(r *store.SetupRecord, level string) protocol.SetupRecord {
@@ -301,12 +366,37 @@ func (s *Server) assistantSetupSave(ctx context.Context, member domain.MemberID,
 		if p.Answers == nil {
 			return nil, invalidParams(method + ": answers are required to save the setup")
 		}
-		rules, err := setup.Rules(*p.Answers)
+		if p.RulesDigest != x.form.RulesDigest {
+			return protocol.SetupSaveResult{State: protocol.SetupStateConflict, Record: recordOrEmpty(x), Form: &x.form}, nil
+		}
+		answers := unlocked(*p.Answers, x.form.Locked)
+		rules, err := setup.Rules(answers)
 		if err != nil {
 			return nil, invalidParams(method + ": " + err.Error())
 		}
-		l := setup.Level(p.Answers.Level, p.LevelVersion, x.form.Steps, "setup", fmt.Sprintf("setup:v%d:q2", setup.FormVersion))
-		save.Level, save.Rules = &l, rules
+		same := sameAnswers(rules, unlocked(x.form.Prefill, x.form.Locked))
+		if !same && !x.wiring.RulesWritable() {
+			return nil, invalidParams(method + ": " + errMemoryOff.Error())
+		}
+		if same {
+			rules = nil
+		} else {
+			save.Seen = x.seen
+		}
+		save.Locked = map[string]string{}
+		for key, l := range x.form.Locked {
+			save.Locked[key] = l.Rule
+			if key != setup.TypedKey && l.Why == protocol.SetupLockKept {
+				save.Chips = append(save.Chips, key)
+			}
+		}
+		// A level the member already has is not applied again: applying
+		// rewrites each workspace's grant, one set another way included.
+		if p.Answers.Level != x.level {
+			l := setup.Level(p.Answers.Level, p.LevelVersion, x.form.Steps, "setup", fmt.Sprintf("setup:v%d:q2", setup.FormVersion))
+			save.Level = &l
+		}
+		save.Rules = rules
 		for _, r := range rules {
 			if r.Key != setup.TypedKey {
 				save.Chips = append(save.Chips, r.Key)
