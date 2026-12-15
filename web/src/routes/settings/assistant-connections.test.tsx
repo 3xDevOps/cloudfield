@@ -300,7 +300,7 @@ it.each([true, false])('shows exact schema numbers from the wire at the review d
     ? { tools: [{ ...tool, ...exact, ...(admin && { request_id: 'share', shared: true }) }] }
     : { connections: [catalog], admin, tab: 'tab' }))
   vi.stubGlobal('fetch', fetched)
-  onTestFinished(() => vi.unstubAllGlobals())
+  onTestFinished(() => { vi.unstubAllGlobals() })
   render(<AssistantConnections client={fakeApi()} enabled participating request={connectionRequest} />)
   fireEvent.click(await screen.findByText(admin ? 'Review tools' : 'Tools'))
   if (!admin) fireEvent.click(await screen.findByText('Request review'))
@@ -354,4 +354,36 @@ it('offers sign-in again when a review needs a new login and sends the decision 
   expect(screen.getByText('Sign in again')).toBeTruthy()
   expect(screen.queryByText('Request review')).toBeNull()
   expect(request.mock.calls.map(([method]) => method)).toEqual(['connection.catalog', 'connection.catalog', 'connection.review.request', 'connection.catalog'])
+})
+
+it('keeps a saved shared review resolved after the catalog retires its request', async () => {
+  const row = { ...catalog, signed_in: false, epoch: undefined, requests: 1 }
+  const request = fixture(true)
+  request.mockResolvedValueOnce({ connections: [row], admin: true, tab: 'tab', target: {
+    connection_id: row.id, action: 'review', request_id: 'share', settled: false,
+  } }).mockResolvedValueOnce({ tools: [{ ...tool, shared: true, request_id: 'share' }] })
+    .mockResolvedValueOnce({}).mockResolvedValueOnce({ admin: true, tab: 'tab', connections: [{ ...row, requests: 0 }] })
+  render(<AssistantConnections {...page(request)} entry="share" />)
+  fireEvent.click(await screen.findByText('Save review'))
+  await waitFor(() => expect(screen.queryByText('Save review')).toBeNull())
+  expect(screen.queryByText('This connection is unavailable.')).toBeNull()
+  expect(screen.getByText('Try again')).toBeDefined()
+  expect(request.mock.calls.map(([method]) => method)).toEqual(['connection.catalog', 'connection.catalog', 'connection.review', 'connection.catalog'])
+})
+
+it('waits for a local detail read before refreshing a collapsed row', async () => {
+  const row = { ...catalog, transport: 'stdio' as const }
+  const detail = Promise.withResolvers<object>()
+  const request = fixture()
+  request.mockResolvedValueOnce({ connections: [row], tab: 'tab' }).mockReturnValueOnce(detail.promise)
+    .mockResolvedValueOnce({}).mockResolvedValueOnce({ connections: [{ ...row, list_revision: 4 }], tab: 'tab' })
+  render(<AssistantConnections {...page(request)} />)
+  const tools = await screen.findByText('Tools')
+  await act(async () => { fireEvent.click(tools) })
+  fireEvent.click(tools)
+  await act(async () => { fireEvent.click(screen.getByText('Refresh tools')) })
+  expect(request).toHaveBeenCalledTimes(2)
+  await act(async () => { detail.resolve({ tools: [tool] }) })
+  expect(request.mock.calls.map(([method]) => method)).toEqual(['connection.catalog', 'connection.catalog', 'connection.refresh', 'connection.catalog', 'connection.catalog'])
+  expect(screen.getByText(tool.description)).toBeDefined()
 })

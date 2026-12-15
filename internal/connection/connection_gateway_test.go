@@ -32,6 +32,7 @@ type oauthGateway struct {
 	admin, reader domain.Member
 	signIns       *connection.SignIns
 	auth          *connectiontest.OAuth
+	tracker       *connectiontest.Tracker
 	who           *gatewayWhoIs
 	gateway       *servergw.Gateway
 	post          func(string, any, any, int)
@@ -58,7 +59,7 @@ func newOAuthGateway(t *testing.T, methods ...string) oauthGateway {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = signIns.Close() })
-	auth := connection.UseGatewayOAuthFake(t, signIns, methods)
+	auth, tracker := connection.UseGatewayOAuthFake(t, signIns, methods)
 	bus, err := events.NewInProc(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -104,7 +105,7 @@ func newOAuthGateway(t *testing.T, methods ...string) oauthGateway {
 			}
 		}
 	}
-	return oauthGateway{db, admin, reader, signIns, auth, who, gateway, post}
+	return oauthGateway{db, admin, reader, signIns, auth, tracker, who, gateway, post}
 }
 
 func TestConnectionHTTPSReturnThroughGateway(t *testing.T) {
@@ -294,9 +295,19 @@ func TestConnectionSettingsApprovesRequestedScopes(t *testing.T) {
 	g.post(protocol.MethodConnectionPreview, other.ConnectionPreviewParams, nil, http.StatusConflict)
 	g.post(protocol.MethodConnectionAdd, p, nil, http.StatusOK)
 	row := g.saved(t, p)
-	var start, finish protocol.ConnectionSignInResult
+	params := g.authorize(t, row, p.Tab)
+	var finish protocol.ConnectionSignInResult
+	g.post(protocol.MethodConnectionSignInFinish, params, &finish, http.StatusOK)
+	if finish.Status != "active" || g.auth.Count(g.auth.Account, "authorization_code") != 1 {
+		t.Fatal("expected a completed scoped exchange")
+	}
+}
+
+func (g oauthGateway) authorize(t *testing.T, row protocol.ConnectionRow, tab string) protocol.ConnectionSignInParams {
+	t.Helper()
+	var start protocol.ConnectionSignInResult
 	g.post(protocol.MethodConnectionSignInStart, protocol.ConnectionSignInParams{
-		ConnectionID: row.ID, Generation: row.Generation, Tab: p.Tab,
+		ConnectionID: row.ID, Generation: row.Generation, Tab: tab,
 	}, &start, http.StatusOK)
 	req := httptest.NewRequest(http.MethodGet, start.AuthorizationURL, nil)
 	if req.URL.Query().Get("scope") != "read" {
@@ -315,10 +326,23 @@ func TestConnectionSettingsApprovesRequestedScopes(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("callback returned HTTP %d", rec.Code)
 	}
-	g.post(protocol.MethodConnectionSignInFinish, protocol.ConnectionSignInParams{
-		Tab: p.Tab, Handle: start.Handle,
-	}, &finish, http.StatusOK)
-	if finish.Status != "active" || g.auth.Count(g.auth.Account, "authorization_code") != 1 {
-		t.Fatal("expected a completed scoped exchange")
+	return protocol.ConnectionSignInParams{Tab: tab, Handle: start.Handle}
+}
+
+func TestConnectionFinishAuditKeepsTargetOnProbeFailure(t *testing.T) {
+	g := newOAuthGateway(t, "none")
+	g.tracker.FailPage = 1
+	p := g.preview(t, "")
+	g.post(protocol.MethodConnectionAdd, p, nil, http.StatusOK)
+	row := g.saved(t, p)
+	params := g.authorize(t, row, p.Tab)
+	params.ConnectionID = "other"
+	g.post(protocol.MethodConnectionSignInFinish, params, nil, http.StatusConflict)
+	if g.auth.Count(g.auth.Account, "authorization_code") != 1 || g.tracker.Count(g.auth.Account, "tools/list") != 1 {
+		t.Fatal("expected one exchange and one probe")
+	}
+	entries, err := g.db.ListAudit(t.Context(), store.AuditQuery{Member: g.admin.ID, Method: protocol.MethodConnectionSignInFinish, Limit: 1})
+	if err != nil || len(entries) != 1 || entries[0].Target != row.ID || entries[0].Code != protocol.CodeInvalidState {
+		t.Fatalf("finish audit: %v, %v", entries, err)
 	}
 }

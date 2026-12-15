@@ -734,3 +734,12 @@ func TestConnectionSignInCommitsInitialToolsWithEpoch(t *testing.T) {
 		t.Fatal(empty)
 	}
 }
+
+func TestConnectionReviewRequiresParticipatingRequester(t *testing.T) {
+	f := newConnectionFixture(t)
+	m, tools := f.publish(t, f.signIn(t, f.user), firstTool)
+	connectionOK(t, f.PutAssistantSettings(f.Context, f.user, AssistantSettings{Off: true}))
+	_, err := f.RequestConnectionReview(f.Context, f.user, m, tools[0], []byte(firstTool), []domain.MemberID{f.admin})
+	connectionReason(t, err, "forbidden")
+	f.pending(t, 0)
+}

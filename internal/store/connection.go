@@ -585,13 +585,17 @@ func (d *DB) RequestConnectionReview(ctx context.Context, actor domain.MemberID,
 		if !validConnectionDescriptor(descriptor, target.Pin) {
 			return connectionError("invalid")
 		}
-		var eligible bool
+		var off, eligible bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM assistant_settings WHERE member_id=? AND assistant_off=1), EXISTS (
 			SELECT 1 FROM members m LEFT JOIN assistant_settings s ON s.member_id=m.id
 			WHERE m.id IN (SELECT value FROM json_each(?))
 			AND m.role='super_admin' AND m.pending=0 AND m.merged_into=''
-			AND COALESCE(s.assistant_off,0)=0)`, string(candidates)).Scan(&eligible); err != nil {
+			AND COALESCE(s.assistant_off,0)=0)`, actor, string(candidates)).Scan(&off, &eligible); err != nil {
 			return err
+		}
+		if off {
+			return connectionError("forbidden")
 		}
 		if !eligible {
 			return connectionError("no_reviewer")

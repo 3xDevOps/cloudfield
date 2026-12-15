@@ -50,6 +50,7 @@ function Connections({ page, removalOnly, onEmpty, entry, reopen }: {
   page: ConnectionPage; removalOnly: boolean; onEmpty?: () => void; entry?: string; reopen: () => void
 }) {
   const [catalog, setCatalog] = useState<Catalog>()
+  const [saved, setSaved] = useState<{ target: ConnectionTarget; generation: number }>()
   const [error, setError] = useState('')
   const [adding, setAdding] = useState(false)
   const [pending, setPending] = useState<Set<string> | null>(() => new Set())
@@ -83,7 +84,9 @@ function Connections({ page, removalOnly, onEmpty, entry, reopen }: {
     setNotice(message ? { id, message } : undefined)
     setPending((ids) => new Set(ids).add(id))
   }
-  const target = catalog?.target
+  const stillCurrent = saved && catalog?.admin && catalog.connections.some((row) =>
+    row.id === saved.target.connection_id && row.generation === saved.generation && !row.disabled)
+  const target = catalog?.target ?? (stillCurrent ? saved.target : undefined)
   const rows = catalog?.connections.filter((row) => !removalOnly || row.epoch)
   if (removalOnly && !error && !rows?.length) return null
   return (
@@ -107,6 +110,7 @@ function Connections({ page, removalOnly, onEmpty, entry, reopen }: {
           {rows?.map((row) => <ConnectionRow key={JSON.stringify([row.id, row.generation, row.epoch, catalog.admin])} page={page}
             row={row} admin={!removalOnly && catalog.admin} images={catalog.images ?? []} imageError={catalog.image_error} removalOnly={removalOnly}
             target={!removalOnly && target?.connection_id === row.id ? target : undefined}
+            reviewed={() => { if (target) setSaved({ target: { ...target, settled: true }, generation: row.generation }) }}
             refresh={(message) => refresh(row.id, message)} pending={pending?.has(row.id) ?? false} notice={notice?.id === row.id ? notice.message : undefined}
             localReads={row.transport === 'stdio' ? localReads : undefined} choose={() => {
               setAlternatives(row.id)
@@ -117,9 +121,9 @@ function Connections({ page, removalOnly, onEmpty, entry, reopen }: {
   )
 }
 
-function ConnectionRow({ page, row, admin, images, imageError, removalOnly, target, refresh, pending, notice, localReads, choose }: {
+function ConnectionRow({ page, row, admin, images, imageError, removalOnly, target, reviewed, refresh, pending, notice, localReads, choose }: {
   page: ConnectionPage; row: Connection; admin: boolean; images: string[]; imageError?: string; removalOnly: boolean; target?: ConnectionTarget
-  refresh: (message?: string) => void; pending: boolean; notice?: string; localReads?: RefObject<Promise<void>>; choose: () => void
+  reviewed: () => void; refresh: (message?: string) => void; pending: boolean; notice?: string; localReads?: RefObject<Promise<void>>; choose: () => void
 }) {
   const [expanded, setExpanded] = useState(target?.action === 'review')
   const [tools, setTools] = useState<Tool[]>()
@@ -167,7 +171,14 @@ function ConnectionRow({ page, row, admin, images, imageError, removalOnly, targ
     setError('')
     setBusy(true)
     try {
-      await page.call(verb, { id: row.id, generation: row.generation, ...(verb === 'update' ? { disabled: !row.disabled } : { epoch: row.epoch }) })
+      const send = () => page.call(verb, { id: row.id, generation: row.generation, ...(verb === 'update' ? { disabled: !row.disabled } : { epoch: row.epoch }) })
+      if (verb === 'refresh' && localReads) {
+        const work = localReads.current.then(send)
+        localReads.current = work.then(() => {}, () => {})
+        await work
+      } else {
+        await send()
+      }
       setDisable(false)
       setExpanded(verb === 'refresh')
       refresh()
@@ -209,7 +220,7 @@ function ConnectionRow({ page, row, admin, images, imageError, removalOnly, targ
       {expanded && detail && !error && (pending || tools === undefined ? <p>Loading…</p> : tools.length === 0 ? <p>Refresh tools to check this connection.</p> :
         tools.map((tool) => <ToolDecision key={JSON.stringify([tool.pin, tool.tool_revision, tool.review_revision, tool.request_id])} tool={tool} admin={admin}
           focused={Boolean(target && (target.request_id ? target.request_id === tool.request_id : target.tool === tool.name && (!target.pin || target.pin === tool.pin)))}
-          page={page} row={row} choose={choose} refresh={refresh} conflict={setError} resolved={() => setResolved(true)} />))}
+          page={page} row={row} choose={choose} refresh={refresh} conflict={setError} resolved={() => { setResolved(true); reviewed() }} />))}
     </SettingRow>
   )
 }

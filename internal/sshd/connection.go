@@ -706,6 +706,9 @@ func (a *settingsCall) review(p protocol.ConnectionReviewParams) (any, error) {
 				reviewers = append(reviewers, member.ID)
 			}
 		}
+		if err := a.check(a.ctx); err != nil {
+			return nil, err
+		}
 		_, err = a.DB.RequestConnectionReview(a.ctx, a.actor, m, target, descriptor, reviewers)
 		var conflict *domain.ConnectionError
 		if errors.As(err, &conflict) && conflict.Reason == "no_reviewer" {

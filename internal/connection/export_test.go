@@ -9,7 +9,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/connection/connectiontest"
 )
 
-func UseGatewayOAuthFake(t *testing.T, s *SignIns, methods []string) *connectiontest.OAuth {
+func UseGatewayOAuthFake(t *testing.T, s *SignIns, methods []string) (*connectiontest.OAuth, *connectiontest.Tracker) {
 	t.Helper()
 	auth := connectiontest.NewOAuth()
 	auth.BaseURL, auth.Resource, auth.Account = testOrigin, testOrigin+"/mcp", "reader"
@@ -40,5 +40,5 @@ func UseGatewayOAuthFake(t *testing.T, s *SignIns, methods []string) *connection
 		_ = json.NewEncoder(w).Encode(body)
 	})
 	s.net = testNetwork(t, mux)
-	return auth
+	return auth, tracker
 }

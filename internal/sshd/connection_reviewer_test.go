@@ -74,3 +74,25 @@ func TestConnectionReviewSignalsExpiryAfterCommit(t *testing.T) {
 		}
 	}
 }
+
+func TestConnectionReviewRequesterLeavesDuringReviewerSelection(t *testing.T) {
+	e, _, c, tool := connectionFixture(t)
+	_, reader := addMember(t, e, "reader", domain.RoleCollaborator, false)
+	ctx, p := connectionReader(t, e, reader.ID, c, tool)
+	p["consent"] = true
+	requested := make(chan struct{}, 1)
+	e.srv.cfg.Services.Connections.ReviewRequested = requested
+	participating := true
+	e.srv.cfg.ConnectionAccess = func(_ context.Context, id domain.MemberID) bool {
+		if id == e.member.ID {
+			participating = false
+			return true
+		}
+		return id == reader.ID && participating
+	}
+	_, perr := connectionRPC(t, e, ctx, reader.ID, protocol.MethodConnectionReviewRequest, p)
+	own, err := e.db.ListOwnConnectionReviewRequests(ctx, reader.ID)
+	if participating || perr == nil || err != nil || len(own) != 0 || len(requested) != 0 {
+		t.Fatalf("sharing after participation changed: %v %v %d %d", perr, err, len(own), len(requested))
+	}
+}

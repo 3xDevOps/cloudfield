@@ -595,28 +595,31 @@ func (s *SignIns) verify(ctx context.Context, a *attempt, check func(context.Con
 }
 
 func (s *SignIns) finish(ctx context.Context, p Person, params protocol.ConnectionSignInParams, check func(context.Context) error) (protocol.ConnectionSignInResult, error) {
-	var empty protocol.ConnectionSignInResult
-	a, err := s.take(p, params, false, &empty.AuditTarget)
+	var result protocol.ConnectionSignInResult
+	a, err := s.take(p, params, false, &result.AuditTarget)
 	if err != nil {
-		return empty, err
+		return result, err
 	}
 	if a == nil {
-		empty.Pending = true
-		return empty, nil
+		result.Pending = true
+		return result, nil
 	}
 	defer s.end(a)
 	ctx, cancel := a.operation(ctx)
 	defer cancel()
 	if err = s.verify(ctx, a, check); err != nil {
-		return empty, err
+		return result, err
 	}
 	r, err := s.net.exchange(ctx, a.reg, a.options.Scopes, url.Values{"code": {a.result.Code}, "code_verifier": {a.verifier}})
 	if err != nil {
-		return empty, err
+		return result, err
 	}
 	r.Registration = regFile(a.config, a.reg.RedirectURI)
 	m, err := s.activate(ctx, a, r, check)
-	return status(m, "oauth"), err
+	if err != nil {
+		return result, err
+	}
+	return status(m, "oauth"), nil
 }
 
 func status(m domain.ConnectionMember, mode string) protocol.ConnectionSignInResult {
