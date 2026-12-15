@@ -70,6 +70,20 @@ func TestATokenInAFilenameIsScreenedInTreeFindAndStatus(t *testing.T) {
 	}
 }
 
+// TestEvidencePacketListsNoCredentialFile: run.evidence.get on the socket
+// leaves credential files out of the packet's changed files.
+func TestEvidencePacketListsNoCredentialFile(t *testing.T) {
+	sock, _ := filesSocket(t, map[string]string{protocol.MethodRunEvidenceGet: `{"packet":{"id":"ev-1","run_id":"run-1",` +
+		`"changed_files":[{"path":"src/app.go","status":"M"},{"path":"config/.env.example","status":"A"},{"path":"certs/server.pem","status":"A"},{"path":"x/.ssh/config","status":"A"}]}}`})
+	var out json.RawMessage
+	if err := coordtransport.Call(t.Context(), sock, protocol.MethodRunEvidenceGet, protocol.RunEvidenceGetParams{WorkspaceID: "ws-1", PacketID: "ev-1"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "src/app.go") || strings.Contains(string(out), ".env") || strings.Contains(string(out), ".pem") || strings.Contains(string(out), ".ssh") {
+		t.Fatalf("run.evidence.get = %s, want src/app.go and no credential file", out)
+	}
+}
+
 // TestGitStatusCarriesNoRemoteURL: run.git.status on the socket returns
 // the branch and upstream name, never a remote's URL, the command's output
 // or the account it ran as.

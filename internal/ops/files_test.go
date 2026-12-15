@@ -101,36 +101,6 @@ func TestEvidenceNeedsNoWorkspaceFromTheCaller(t *testing.T) {
 	}
 }
 
-// TestEvidenceGetLeavesOutCredentialFiles: a packet's changed files list
-// no credential file, at the root or below.
-func TestEvidenceGetLeavesOutCredentialFiles(t *testing.T) {
-	f := newFake(t)
-	f.answers[protocol.MethodRunEvidenceGet] = returns(protocol.RunEvidenceGetResult{Packet: protocol.EvidencePacket{ID: "pkt-1", RunID: "run-1",
-		ChangedFiles: []protocol.ChangedFileFact{{Path: ".env.example"}, {Path: "a.go"}, {Path: "deploy/.npmrc"}, {Path: "x/.ssh/config"}}}})
-	cs := accessSession(t, f.call)
-	_, got := run(t, cs, "aether_session_evidence", map[string]any{"action": "get", "run_id": "run-1", "packet_id": "pkt-1"})
-	files := got["changed_files"].([]any)
-	if len(files) != 1 || files[0].(map[string]any)["path"] != "a.go" {
-		t.Fatalf("changed_files = %v, want a.go only", files)
-	}
-}
-
-// TestEvidenceGetListsEveryChangedFile: get lists all of a packet's
-// changed files, as many as the server keeps.
-func TestEvidenceGetListsEveryChangedFile(t *testing.T) {
-	var changed []protocol.ChangedFileFact
-	for i := range 512 {
-		changed = append(changed, protocol.ChangedFileFact{Path: fmt.Sprintf("src/f%03d.go", i)})
-	}
-	f := newFake(t)
-	f.answers[protocol.MethodRunEvidenceGet] = returns(protocol.RunEvidenceGetResult{Packet: protocol.EvidencePacket{ID: "pkt-1", RunID: "run-1", ChangedFiles: changed}})
-	cs := accessSession(t, f.call)
-	_, got := run(t, cs, "aether_session_evidence", map[string]any{"action": "get", "run_id": "run-1", "packet_id": "pkt-1"})
-	if files := got["changed_files"].([]any); len(files) != len(changed) || files[511].(map[string]any)["path"] != "src/f511.go" {
-		t.Fatalf("changed_files = %d files, want all %d", len(files), len(changed))
-	}
-}
-
 // TestEvidenceGetReadsOnlyTheSessionsPacket: get refuses a packet the
 // server answers for another session than run_id.
 func TestEvidenceGetReadsOnlyTheSessionsPacket(t *testing.T) {

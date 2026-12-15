@@ -2,11 +2,9 @@ package ops
 
 import (
 	"context"
-	"slices"
 	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/secretscreen"
 )
 
 const (
@@ -168,7 +166,6 @@ func sessionEvidence(ctx context.Context, c calls, in sessionEvidenceInput) (str
 }
 
 func evidencePacket(p protocol.EvidencePacket) map[string]any {
-	p.ChangedFiles = slices.DeleteFunc(p.ChangedFiles, func(f protocol.ChangedFileFact) bool { return secretscreen.CredentialFile(f.Path) })
 	captures := make([]map[string]any, 0, len(p.Captures))
 	for _, a := range p.Captures {
 		captures = append(captures, map[string]any{"id": a.ID, "source": a.Source, "captured_at": a.CapturedAt, "content_type": a.ContentType,
