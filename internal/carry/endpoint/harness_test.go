@@ -323,9 +323,8 @@ func newEnv(t testing.TB, opts envOptions) *env {
 	return e
 }
 
-// noForgeWrite fails t when the forge received a push or an API call. The
-// forge logs a request only once its handler returned, so a fetch of the
-// setup can be logged at any time and is not counted.
+// noForgeWrite fails t when the forge received a push or an API call;
+// fetches are not counted.
 func (e *env) noForgeWrite(t testing.TB) {
 	t.Helper()
 	for _, r := range e.f.Requests() {
