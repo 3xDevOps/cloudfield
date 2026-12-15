@@ -136,7 +136,11 @@ func (h *Handler) check(ctx context.Context, p *push, req hookRequest) hookResul
 	if err != nil {
 		return hookResult{Lines: []string{"cloudfield: look up the workspace: " + err.Error()}}
 	}
-	c := push1{h: h, run: run, ws: ws, repo: p.repo, req: req}
+	owner, err := h.cfg.Carry.Owner(ctx, run.ID)
+	if err != nil {
+		return hookResult{Lines: []string{"cloudfield: look up the owner of the session: " + err.Error()}}
+	}
+	c := push1{h: h, run: run, ws: ws, owner: owner, repo: p.repo, req: req}
 	c.branch, c.base, c.baseCommit = branchOf(run, ws.ID)
 	lines, v, err := c.decide(ctx)
 	if err != nil {
@@ -163,6 +167,7 @@ type push1 struct {
 	h                        *Handler
 	run                      *domain.Run
 	ws                       *domain.Workspace
+	owner                    domain.MemberID
 	repo                     string
 	req                      hookRequest
 	branch, base, baseCommit string
@@ -259,8 +264,8 @@ func (c *push1) sessionTip(ctx context.Context) (string, error) {
 // the forge's branch is expected at decides ancestry, the force-push
 // allowance, the workflow diff and the lease.
 func (c *push1) toForge(ctx context.Context, fullName string, cmd command) ([]string, *verdict, error) {
-	h, home := c.h, c.run.HomeMember()
-	token, _, err := h.cfg.Credentials.Credentials(ctx, home)
+	h := c.h
+	token, _, err := h.cfg.Credentials.Credentials(ctx, c.owner)
 	if err != nil {
 		return nil, c.askLogin(ctx, err), nil
 	}
@@ -365,7 +370,7 @@ func (c *push1) accepted(ctx context.Context, repository string, cmd command, li
 		lines = append(lines, "cloudfield: "+err.Error())
 	}
 	if repository != "" {
-		if err := h.cfg.Carry.LoginWorked(ctx, c.run.HomeMember()); err != nil {
+		if err := h.cfg.Carry.LoginWorked(ctx, c.owner); err != nil {
 			lines = append(lines, "cloudfield: "+err.Error())
 		}
 	}
@@ -433,11 +438,10 @@ func (c *push1) raise(ctx context.Context, kind carry.RequestKind, cmd command) 
 }
 
 func (c *push1) memberName(ctx context.Context) string {
-	home := c.run.HomeMember()
-	if m, err := c.h.cfg.Store.GetMember(ctx, home); err == nil && m.DisplayName != "" {
+	if m, err := c.h.cfg.Store.GetMember(ctx, c.owner); err == nil && m.DisplayName != "" {
 		return m.DisplayName
 	}
-	return string(home)
+	return string(c.owner)
 }
 
 // ancestor reports whether old is an ancestor of new, with the push's

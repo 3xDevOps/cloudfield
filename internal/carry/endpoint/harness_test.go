@@ -35,6 +35,7 @@ func TestMain(m *testing.M) {
 
 type fakeCarry struct {
 	mu       sync.Mutex
+	owner    domain.MemberID
 	confined map[domain.RunID]bool
 	allowed  map[string]bool
 	forced   []string
@@ -117,6 +118,12 @@ func (c *fakeCarry) LoginWorked(_ context.Context, member domain.MemberID) error
 	defer c.mu.Unlock()
 	c.worked = append(c.worked, member)
 	return nil
+}
+
+func (c *fakeCarry) Owner(context.Context, domain.RunID) (domain.MemberID, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.owner, nil
 }
 
 func (c *fakeCarry) lastRefusal(t testing.TB) carry.Refusal {
@@ -213,11 +220,13 @@ type fakeCredentials struct {
 	mu    sync.Mutex
 	token string
 	err   error
+	read  []domain.MemberID
 }
 
-func (c *fakeCredentials) Credentials(context.Context, domain.MemberID) (string, github.Account, error) {
+func (c *fakeCredentials) Credentials(_ context.Context, member domain.MemberID) (string, github.Account, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.read = append(c.read, member)
 	return c.token, github.Account{ID: forgetest.UserID, Login: forgetest.Login}, c.err
 }
 
@@ -297,7 +306,7 @@ func newEnv(t testing.TB, opts envOptions) *env {
 		wss:      map[domain.WorkspaceID]domain.Workspace{testWS: {ID: testWS, Name: "app", Origin: origin}},
 		forwards: map[string]store.CarryForward{},
 	}
-	e.carry = &fakeCarry{confined: map[domain.RunID]bool{testRun: true}, allowed: map[string]bool{}}
+	e.carry = &fakeCarry{owner: run.MemberID, confined: map[domain.RunID]bool{testRun: true}, allowed: map[string]bool{}}
 	e.creds = &fakeCredentials{token: forgetest.Token}
 	e.bus = &fakeBus{}
 	e.repos = fakeRepos{testWS: e.wsRepo}

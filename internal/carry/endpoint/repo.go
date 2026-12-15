@@ -124,7 +124,11 @@ func (h *Handler) seedLaunchBranch(ctx context.Context, run *domain.Run, ws *dom
 	if _, ok, err := h.lastForward(ctx, run.ID, ws.ID, branch, fullName); err != nil || ok {
 		return err
 	}
-	token, _, err := h.cfg.Credentials.Credentials(ctx, run.HomeMember())
+	owner, err := h.cfg.Carry.Owner(ctx, run.ID)
+	if err != nil {
+		return err
+	}
+	token, _, err := h.cfg.Credentials.Credentials(ctx, owner)
 	if err != nil {
 		return nil
 	}

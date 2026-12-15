@@ -176,6 +176,7 @@ func (c *Confiner) Confinable(ctx context.Context, run *domain.Run, wss []*domai
 			return reason.LFS, nil
 		}
 	}
+	owner, ownerErr := c.svc.Owner(ctx, run.ID)
 	for _, repo := range repos(run, wss) {
 		if repo.branch == "" {
 			continue
@@ -185,7 +186,10 @@ func (c *Confiner) Confinable(ctx context.Context, run *domain.Run, wss []*domai
 		}
 		// The endpoint checks the forge's default branch again at each push,
 		// so an unread one does not stop the start.
-		if def, err := c.forge.DefaultBranch(ctx, run.HomeMember(), repo.ws.Origin); err == nil && def == repo.branch {
+		if ownerErr != nil {
+			continue
+		}
+		if def, err := c.forge.DefaultBranch(ctx, owner, repo.ws.Origin); err == nil && def == repo.branch {
 			return reason.DefaultBranch, nil
 		}
 	}

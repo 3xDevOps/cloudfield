@@ -459,3 +459,39 @@ func TestCarryGitHub443OriginScans(t *testing.T) {
 		t.Fatalf("CI checks %q, want the first %q", f.ci.checked, want)
 	}
 }
+
+// ownerDefault answers the default branch of origin only to member.
+type ownerDefault struct {
+	member         domain.MemberID
+	origin, branch string
+}
+
+func (d ownerDefault) DefaultBranch(_ context.Context, member domain.MemberID, origin string) (string, error) {
+	if member != d.member || origin != d.origin {
+		return "", nil
+	}
+	return d.branch, nil
+}
+
+// TestDefaultBranchReadWithTreeOwnersLogin holds that the forge's default
+// branch is read with the login of the session tree's owner, not the
+// subsession's own member.
+func TestDefaultBranchReadWithTreeOwnersLogin(t *testing.T) {
+	ctx := context.Background()
+	f, root := confineFixture(t)
+	child := f.run(t, f.other.ID)
+	if _, _, err := f.db.ReserveChild(ctx, &domain.ChildReservation{
+		RunID: child.ID, ParentRunID: root.ID, RootRunID: root.ID, TreeKey: string(root.ID), WorkspaceID: f.ws.ID,
+		OwnerID: f.other.ID, AccountID: f.other.ID, Harness: "claude", Mode: domain.LaunchTUI,
+		Purpose: "p", Task: "t", IdempotencyKey: "k", RequestHash: "h",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	child.Branch, child.BaseBranch, child.BaseCommit = "trunk", "main", "c0ffee"
+	f.marks.Mark(child.ID, true)
+	f.conf = carry.NewConfiner(f.svc, f.db, lfsOf{}, ownerDefault{member: f.owner.ID, origin: appOrigin, branch: "trunk"}, f.ci)
+	c, err := f.conf.Confine(ctx, child, f.ws, carry.Facts{HasProxy: true})
+	if err != nil || c.Confined || c.Reason != reason.DefaultBranch {
+		t.Fatalf("child start on the forge's default branch: %+v %v, want fallback for %s", c, err, reason.DefaultBranch)
+	}
+}

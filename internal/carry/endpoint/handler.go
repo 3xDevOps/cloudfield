@@ -34,6 +34,9 @@ type Carry interface {
 	RequestLogin(ctx context.Context, run domain.Run, cause error) (string, error)
 	Refuse(ctx context.Context, r carry.Refusal) (carry.Refusal, error)
 	LoginWorked(ctx context.Context, member domain.MemberID) error
+	// Owner is the owner of run's session tree, whose login every forge
+	// call of the run uses.
+	Owner(ctx context.Context, run domain.RunID) (domain.MemberID, error)
 }
 
 type Store interface {

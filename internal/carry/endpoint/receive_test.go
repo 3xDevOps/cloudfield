@@ -653,3 +653,43 @@ func TestCarryOffLongDataDir(t *testing.T) {
 		t.Fatalf("the forge's branch is %q, want %s", got, head)
 	}
 }
+
+// TestCarriedForgeCallsUseTheTreeOwnersLogin holds that a push of a session
+// whose home member is not the owner of its session tree reads the forge,
+// forwards and records a working login with the tree owner's login.
+func TestCarriedForgeCallsUseTheTreeOwnersLogin(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, envOptions{})
+	e.store.mu.Lock()
+	run := e.store.runs[testRun]
+	run.HomeMemberID = "member-home"
+	e.store.runs[testRun] = run
+	e.store.mu.Unlock()
+	e.carry.mu.Lock()
+	e.carry.owner = "owner-1"
+	e.carry.mu.Unlock()
+	e.creds.mu.Lock()
+	e.creds.read = nil
+	e.creds.mu.Unlock()
+	e.commit(t, "a.txt", "a")
+	if out, err := e.push("origin", "HEAD:"+testBranch); err != nil || !strings.Contains(out, "forwarded "+testBranch) {
+		t.Fatalf("push = %v:\n%s", err, out)
+	}
+	e.creds.mu.Lock()
+	read := append([]domain.MemberID(nil), e.creds.read...)
+	e.creds.mu.Unlock()
+	if len(read) == 0 {
+		t.Fatal("the push read no forge login")
+	}
+	for _, m := range read {
+		if m != "owner-1" {
+			t.Fatalf("forge logins read for %v, want only the tree owner owner-1", read)
+		}
+	}
+	e.carry.mu.Lock()
+	worked := append([]domain.MemberID(nil), e.carry.worked...)
+	e.carry.mu.Unlock()
+	if len(worked) != 1 || worked[0] != "owner-1" {
+		t.Fatalf("working logins recorded for %v, want owner-1", worked)
+	}
+}
