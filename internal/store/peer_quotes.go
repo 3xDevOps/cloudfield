@@ -24,7 +24,8 @@ func (s PeerPolicyStore) AskShared(ctx context.Context, b peer.Binding, r peer.R
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	// A caller refusal does not revoke an earlier turn's receipt.
+	// Only the lookup admitted by this call may close on a later refusal.
+	var admitted string
 	refused := errors.New("store: team turn unavailable")
 	defer func() {
 		if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, refused) || errors.Is(err, peer.ErrUnavailable) {
@@ -33,7 +34,7 @@ func (s PeerPolicyStore) AskShared(ctx context.Context, b peer.Binding, r peer.R
 	}()
 	db := PeerStore{DB: s.DB, Now: s.Now, Check: func(ctx context.Context, tx *sql.Tx, caller peer.Binding, p peer.Record, a, owner permissions.Actor, reads []peer.Read) error {
 		if authErr := authorize(ctx, tx, caller, p, a, owner, reads); authErr != nil {
-			if errors.Is(authErr, peer.ErrUnavailable) && (p.Binding != caller || p.State != "pending") {
+			if errors.Is(authErr, peer.ErrUnavailable) && (p.ID != admitted || p.State != "pending") {
 				return refused
 			}
 			return authErr
@@ -44,13 +45,14 @@ func (s PeerPolicyStore) AskShared(ctx context.Context, b peer.Binding, r peer.R
 		_, reachErr := s.quoteReach(ctx, tx, p)
 		return reachErr
 	}}
-	rec, fresh, err := db.Reserve(ctx, b, r)
+	rec, fresh, err := db.reserve(ctx, b, r, authorize)
 	if err != nil || !fresh {
 		if rec.State == "pending" {
 			return unavailable, nil
 		}
 		return rec, err
 	}
+	admitted = rec.ID
 	var answer peer.Answer
 	var reads []peer.Read
 	err = db.Snapshot(ctx, b, rec.ID, func(tx *sql.Tx, p peer.Record) error {

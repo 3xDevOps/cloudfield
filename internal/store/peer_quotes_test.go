@@ -111,6 +111,33 @@ func TestSharedLookupDeadlineClosesWithoutWaiting(t *testing.T) {
 	f.count(t, "push_cards", 0)
 }
 
+func TestSharedLookupChargesAuthorizedTurns(t *testing.T) {
+	for _, recipient := range []string{"participant", "absent"} {
+		t.Run(recipient, func(t *testing.T) {
+			f := newPeerMemory(t)
+			enableTeamForTest(t, f.DB)
+			f.share(t, personWrite(memstore.KindContext, f.r.Topic, "Queue"))
+			if recipient == "absent" {
+				f.r.To = "other"
+			}
+			deny := func(context.Context, *sql.Tx, peer.Binding, peer.Record, permissions.Actor, permissions.Actor, []peer.Read) error {
+				return peer.ErrUnavailable
+			}
+			got, err := f.policy.AskShared(t.Context(), f.b, f.r, deny)
+			if err != nil || got != (PeerReceipt{State: "unavailable"}) {
+				t.Fatalf("declined turn = %+v, %v", got, err)
+			}
+			f.count(t, "peer_request", 0)
+			f.count(t, "audit WHERE method IN ('assistant.peer.pending','assistant.peer.unavailable')", 0)
+			got, err = f.policy.AskShared(t.Context(), f.b, f.r, allowQuote)
+			if err != nil || got.ID == "" || (got.Answer != nil) != (recipient == "participant") {
+				t.Fatalf("authorized turn = %+v, %v", got, err)
+			}
+			f.count(t, "peer_request", 1)
+		})
+	}
+}
+
 func TestSharedLookupCallerOwnsOnlyTheirTurn(t *testing.T) {
 	f := newPeerMemory(t)
 	enableTeamForTest(t, f.DB)

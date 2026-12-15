@@ -160,6 +160,10 @@ func peerAudit(ctx context.Context, tx *sql.Tx, p peer.Record, at time.Time) err
 
 // Reserve returns true only to the caller that should perform the work.
 func (s PeerStore) Reserve(ctx context.Context, b peer.Binding, r peer.Request) (PeerReceipt, bool, error) {
+	return s.reserve(ctx, b, r, nil)
+}
+
+func (s PeerStore) reserve(ctx context.Context, b peer.Binding, r peer.Request, authorizeMiss PeerCheck) (PeerReceipt, bool, error) {
 	if err := r.Validate(b); err != nil {
 		return PeerReceipt{}, false, err
 	}
@@ -199,6 +203,12 @@ func (s PeerStore) Reserve(ctx context.Context, b peer.Binding, r peer.Request) 
 		}
 		if policyErr == nil {
 			policyErr = s.Check(ctx, tx, b, p, a, owner, nil)
+		} else if authorizeMiss != nil && errors.Is(policyErr, peer.ErrUnavailable) {
+			// An absent recipient still costs the sender a lookup. Verify the
+			// turn before recording that miss, with no recipient authority.
+			if err = authorizeMiss(ctx, tx, b, p, a, owner, nil); err != nil {
+				return err
+			}
 		}
 		if policyErr != nil && !errors.Is(policyErr, peer.ErrUnavailable) {
 			return policyErr
