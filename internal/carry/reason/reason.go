@@ -18,6 +18,8 @@ const (
 	AccountDirLogin Reason = "account_dir_login"
 	Running         Reason = "running"
 	HomeLinks       Reason = "home_links"
+	// A kept checkout whose own git configuration holds a credential.
+	CheckoutCredential Reason = "checkout_credential"
 )
 
 // A repository whose GitHub Actions can write (C-01f).
