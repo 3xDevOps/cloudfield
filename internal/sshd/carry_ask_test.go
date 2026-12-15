@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func (c carryPREnv) askLocks() int {
@@ -45,5 +48,40 @@ func TestCarryAskLocksEndWithTheRun(t *testing.T) {
 	unlock()
 	if n := c.askLocks(); n != 0 {
 		t.Fatalf("%d ask locks after the last one is released, want 0", n)
+	}
+}
+
+// TestCarryWithdrawFailureLeavesOneActionable: when the older merge
+// requests of a pull request cannot be withdrawn, no new one is raised, so
+// one request waits and the session gets the error.
+func TestCarryWithdrawFailureLeavesOneActionable(t *testing.T) {
+	c := newCarryPREnv(t, true)
+	c.openCarriedPR(t)
+	first, perr := c.session(t, protocol.MethodCarryPRMerge, protocol.CarryPRMergeParams{})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	c.carry.raised()
+	c.carry.withdrawErr = errors.New("the store is read-only")
+	c.github.snap.BaseRef = "dev"
+	if got, perr := c.session(t, protocol.MethodCarryPRMerge, protocol.CarryPRMergeParams{}); perr == nil {
+		t.Fatalf("asked after the base changed with a failing withdrawal: %+v, want an error", got)
+	}
+	waiting, err := c.carry.Waiting(t.Context(), c.run.ID)
+	if err != nil || len(waiting) != 1 || waiting[0].ID != first.Requested {
+		t.Fatalf("waiting = %+v, %v; want only %s", waiting, err, first.Requested)
+	}
+	if raised := c.carry.raised(); len(raised) != 0 {
+		t.Fatalf("raised %v after the failed withdrawal, want none", raised)
+	}
+
+	r := c.carry.shown
+	r.ID, r.State, r.DecidedBy = first.Requested, carry.RequestAllowed, c.member.ID
+	if _, err = c.srv.MergeCarriedPR(t.Context(), r); err == nil {
+		t.Fatal("a tap on a request whose base changed merged")
+	}
+	waiting, err = c.carry.Waiting(t.Context(), c.run.ID)
+	if err != nil || len(waiting) != 1 || waiting[0].ID != first.Requested {
+		t.Fatalf("waiting after the tap = %+v, %v; want only %s", waiting, err, first.Requested)
 	}
 }

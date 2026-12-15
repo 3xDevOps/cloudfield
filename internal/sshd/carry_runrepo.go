@@ -300,18 +300,24 @@ func (s *Server) carryAskLock(ctx context.Context, run domain.RunID, shown carry
 	}, nil
 }
 
-// carryRaiseMerge raises a merge request for shown and withdraws every other
-// waiting merge request for the same pull request, so one waits per pull
-// request. Its callers hold carryAskLock.
+// carryRaiseMerge withdraws every waiting merge request for shown's pull
+// request and then raises one for shown, so one waits per pull request. When
+// a waiting one remains after the withdrawal, it raises none and returns the
+// error. Its callers hold carryAskLock.
 func (s *Server) carryRaiseMerge(ctx context.Context, run, repo domain.Run, shown carry.Request) (string, error) {
-	id, err := s.cfg.Services.Carry.RequestMerge(ctx, run, repo.WorkspaceID, shown)
-	if err != nil {
-		return "", err
-	}
-	if err := s.cfg.Services.Carry.WithdrawMerges(ctx, run.ID, shown.Repository, shown.PRNumber, id, carry.MergesReplaced); err != nil {
+	if err := s.cfg.Services.Carry.WithdrawMerges(ctx, run.ID, shown.Repository, shown.PRNumber, "", carry.MergesReplaced); err != nil {
+		waiting, werr := s.cfg.Services.Carry.Waiting(ctx, run.ID)
+		if werr != nil {
+			return "", errors.Join(err, werr)
+		}
+		for _, r := range waiting {
+			if r.Kind == carry.RequestMerge && r.Repository == shown.Repository && r.PRNumber == shown.PRNumber {
+				return "", err
+			}
+		}
 		slog.Warn("sshd: withdraw the older merge requests of a pull request", "run", run.ID, "pull_request", shown.PRNumber, "error", err)
 	}
-	return id, nil
+	return s.cfg.Services.Carry.RequestMerge(ctx, run, repo.WorkspaceID, shown)
 }
 
 // carryShownAgain raises a merge request for what the pull request shows
