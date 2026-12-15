@@ -55,6 +55,14 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	}
 	if s.cfg.AssistantMemory {
 		features = append(features, protocol.FeatureAssistantMemory)
+	} else if rules := s.cfg.Services.MemberRules; rules != nil {
+		has, err := rules.HasMemberRules(ctx, member)
+		if err != nil {
+			return nil, rpcError(err)
+		}
+		if has {
+			features = append(features, protocol.FeatureAssistantRules)
+		}
 	}
 	floor := s.minClient()
 	return protocol.ServerInfoResult{

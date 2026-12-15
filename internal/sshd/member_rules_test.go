@@ -34,6 +34,8 @@ func (f *fakeRules) record(call string, by store.RuleActor) *store.MemberRule {
 
 func (f *fakeRules) AssistantMemoryOn() bool { return f.on }
 
+func (f *fakeRules) HasMemberRules(context.Context, domain.MemberID) (bool, error) { return true, nil }
+
 func (f *fakeRules) ListMemberRules(context.Context, domain.MemberID, store.RuleList) ([]store.MemberRule, error) {
 	r := f.record("list", store.RuleActor{})
 	if f.rows != nil {

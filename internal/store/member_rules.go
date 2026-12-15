@@ -182,6 +182,16 @@ func getMemberRule(ctx context.Context, q rowQuerier, member domain.MemberID, id
 	return r, err
 }
 
+// HasMemberRules reports whether member saved any rule, in any state:
+// with -assistant-memory off, that member's rules keep applying.
+func (d *DB) HasMemberRules(ctx context.Context, member domain.MemberID) (bool, error) {
+	var has bool
+	if err := d.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM member_rules WHERE member_id = ?)`, member).Scan(&has); err != nil {
+		return false, fmt.Errorf("store: whether rules are saved: %w", err)
+	}
+	return has, nil
+}
+
 // GetMemberRule reads one of member's rules.
 func (d *DB) GetMemberRule(ctx context.Context, member domain.MemberID, id string) (*MemberRule, error) {
 	if err := d.lapse(ctx, member, time.Now().UTC()); err != nil {

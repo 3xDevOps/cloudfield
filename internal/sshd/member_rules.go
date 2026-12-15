@@ -19,6 +19,9 @@ import (
 type MemberRuleService interface {
 	// MemoryOn is whether the server's -assistant-memory switch is on.
 	AssistantMemoryOn() bool
+	// HasMemberRules is whether the member saved any rule; with the switch
+	// off only such a member reaches the Rules page.
+	HasMemberRules(ctx context.Context, member domain.MemberID) (bool, error)
 	ListMemberRules(ctx context.Context, member domain.MemberID, q store.RuleList) ([]store.MemberRule, error)
 	GetMemberRule(ctx context.Context, member domain.MemberID, id string) (*store.MemberRule, error)
 	MemberRuleEvents(ctx context.Context, member domain.MemberID, id string) ([]store.RuleEvent, error)
@@ -65,6 +68,15 @@ func ruleMethod[P any](name string, call ruleCall[P]) {
 		svc := s.cfg.Services.MemberRules
 		if svc == nil {
 			return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: name + ": rules are not available on this server"}
+		}
+		if !svc.AssistantMemoryOn() {
+			has, err := svc.HasMemberRules(ctx, member)
+			if err != nil {
+				return nil, ruleError(name, err)
+			}
+			if !has {
+				return nil, ruleError(name, errMemoryOff)
+			}
 		}
 		p, perr := decodeLaunchParams[P](raw)
 		if perr != nil {

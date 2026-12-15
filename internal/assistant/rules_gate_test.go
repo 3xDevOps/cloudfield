@@ -257,3 +257,33 @@ func TestConnectorCannotEchoNarrowing(t *testing.T) {
 
 // autoApproves turns auto-approval on, so a call no rule narrows passes.
 func autoApproves(st *ruleStore) { st.settings["m1"] = store.AssistantSettings{AutoApprove: true} }
+
+// With -assistant-memory off after a rule was saved, with the member's
+// memory off and in a temporary chat, the rule still turns its call into a
+// card; a new rule request is refused while the switch is off.
+func TestNarrowingWhileSwitchOff(t *testing.T) {
+	svc, m, st, _ := newNarrowingService(t, narrowRule("rul-msg", `{"capability":"act.message"}`))
+	if svc.cfg.Memory {
+		t.Fatal("the service has -assistant-memory on")
+	}
+	st.settings["m1"] = store.AssistantSettings{AutoApprove: true}
+	for _, setup := range []string{"switch off", "memory off", "temporary chat"} {
+		switch setup {
+		case "memory off":
+			st.settings["m1"] = store.AssistantSettings{AutoApprove: true, PreferencesEnabled: false}
+		case "temporary chat":
+			if err := st.SetAssistantTemporary(t.Context(), "m1", true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		card, err := confirmCall(t, svc, m, inject())
+		if card == nil || card.AskedBy == nil || card.AskedBy.RuleID != "rul-msg" {
+			t.Fatalf("%s: card %+v, err %v; want a card asked by rul-msg", setup, card, err)
+		}
+	}
+	_, perr := svc.presentCaller(m, nil).Call(t.Context(), protocol.MethodAssistantPresent,
+		json.RawMessage(`{"v":1,"kind":"rule","key":"k-1","rule":{"words":"ask me before you message a session","scope":{}}}`))
+	if perr == nil || perr.Message != "`assistant.present`: screen requests are not switched on on this server" {
+		t.Fatalf("a rule request while off = %+v; want the off refusal", perr)
+	}
+}

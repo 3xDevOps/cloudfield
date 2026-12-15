@@ -669,10 +669,14 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			return s.ssh.ConnectorGrantScopes(ctx, member, id)
 		},
 	}
+	// Rules saved while -assistant-memory was on keep loading and stay on
+	// the Rules page after it is switched off; with none saved, both answer
+	// as if M1 were not there.
+	memory := assistant.StoreMemory{DB: s.db}
+	assistantCfg.MemoryIndex = memory
+	sshCfg.Services.MemberRules = s.db
 	if cfg.AssistantMemory {
-		memory := assistant.StoreMemory{DB: s.db}
-		assistantCfg.MemoryStore, assistantCfg.MemoryIndex = memory, memory
-		sshCfg.Services.MemberRules = s.db
+		assistantCfg.MemoryStore = memory
 	}
 	s.assistant = assistant.New(assistantCfg)
 	sshCfg.Services.Assistant = s.assistant
