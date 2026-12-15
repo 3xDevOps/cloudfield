@@ -832,3 +832,27 @@ func TestEnhancedRunsReconnectWhileOneIsStuckAfterARestart(t *testing.T) {
 		t.Fatalf("%d agents, want the %d from before the restart adopted", len(execs), len(runs))
 	}
 }
+
+func TestCancelWhileWaitingForTheKeepersWelcome(t *testing.T) {
+	t.Parallel()
+	pr, pw := io.Pipe()
+	att := &fakeAttachment{c: &fakeContainer{}, pr: pr, pw: pw}
+	defer func() { _ = att.Close() }()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := acpkeeper.Attach(ctx, bridgeConn{att}, acpkeeper.Hello{Gen: 1})
+		done <- err
+	}()
+	waitFor(t, "the hello sent to the frozen bridge", func() bool { return att.c.stdinString() != "" })
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("attach = %v, want cancellation", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancelling the handshake still waits for the frozen keeper's welcome")
+	}
+}

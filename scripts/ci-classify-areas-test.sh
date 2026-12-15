@@ -111,6 +111,7 @@ internal/runtime: the Docker runtime; the vm list names the files the VM engine 
 internal/coordtransport: the VM engine reads two of its constants
 internal/protocol: reached only through coordtransport
 internal/store: reached only through coordtransport
+internal/peer: the store uses the same lookup records and limits for every runtime
 internal/domain: data types; the gitengine and guest helper unit tests cover how the guest uses them
 internal/edge/proto: reached only through coordtransport
 internal/hostproto: only TestLockLeaseIsTheHostGrace in internal/guest/home reads it, to compare two constants without a VM

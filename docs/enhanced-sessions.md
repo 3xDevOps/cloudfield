@@ -73,7 +73,10 @@ scheduler: harness "custom" has no command for mode "acp"
 ```
 
 The launch returns once the session's sandbox runs, without waiting for the
-agent to start. A message sent while the agent starts is held: `run.inject`
+agent to start. If you pause before the first conversation opens, **Resume**
+reuses the agent if the server connected to its keeper during startup.
+
+The server holds messages sent while the agent starts. `run.inject`
 answers `outcome: "queued"`, the message reads **Queued**, and the agent gets
 the task first, then each held message in the order sent. If the agent does
 not start, each held message reads `not_sent` with the error that stopped it

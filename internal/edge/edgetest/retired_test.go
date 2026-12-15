@@ -86,6 +86,12 @@ func TestRetiredPair(t *testing.T) {
 	moves.stop()
 	moves.edge = relayB
 	moves.start()
+	eventually(t, "server enrolled at B", func() error {
+		if got := h.relay().Origin(moves.id); got != relayB {
+			return fmt.Errorf("relay origin %q, want %q", got, relayB)
+		}
+		return nil
+	})
 	tokenB := connectAt(t, h, connectors, alA, moves, baseB)
 	sessionA := ""
 	for _, c := range browserA.client.Jar.Cookies(mustURL(t, signinA)) {
