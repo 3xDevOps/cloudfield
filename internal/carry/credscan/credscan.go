@@ -91,7 +91,9 @@ const MaxGitConfigSize = 4 << 20
 // GitConfigs lists, of the git configuration files start in root and the
 // files in root they include, the ones that hold a credential: a
 // credential helper other than one of git's own, an HTTP extra header, a
-// URL with a password, or anything the secret scanner finds. Each file is
+// URL with a password, or anything the secret scanner finds; and the
+// credential stores git's own helpers are told to keep, with --file or
+// --socket, in root. Each file is
 // read whole. tildeIsRoot is true when root is the home an include's "~/"
 // names. An include outside root, past MaxGitConfigs, or larger than
 // MaxGitConfigSize, and a configuration path PlainPath refuses, is an
@@ -131,6 +133,14 @@ func scanGitConfigs(root Tree, start []string, tildeIsRoot bool) (found []string
 		if file.secret {
 			found = append(found, rel)
 		}
+		for _, store := range file.stores {
+			if err = PlainPath(root, store); err != nil {
+				return nil, false, err
+			}
+			if !slices.Contains(found, store) {
+				found = append(found, store)
+			}
+		}
 		redirects = redirects || file.redirects
 		queue = append(queue, file.includes...)
 	}
@@ -138,7 +148,7 @@ func scanGitConfigs(root Tree, start []string, tildeIsRoot bool) (found []string
 }
 
 type gitConfigFile struct {
-	includes          []string
+	includes, stores  []string
 	secret, redirects bool
 }
 
@@ -180,8 +190,18 @@ func scanGitConfig(root Tree, rel string, tildeIsRoot, included bool) (gitConfig
 		key = strings.ToLower(strings.TrimSpace(key))
 		value, parsed := gitValue(value)
 		switch {
-		case key == "helper" && (!parsed || !slices.Contains(gitHelpers, value)):
+		case key == "helper" && !parsed:
 			file.secret = true
+		case key == "helper":
+			store, own, ok := helperStore(value, tildeIsRoot)
+			switch {
+			case !ok:
+				return gitConfigFile{}, &Unreadable{Path: rel, Why: "it names a credential store that cannot be found"}
+			case !own:
+				file.secret = true
+			case store != "":
+				file.stores = append(file.stores, store)
+			}
 		case key == "extraheader":
 			file.secret = true
 		case key == "pushurl" && strings.HasPrefix(section, "remote"),
@@ -251,6 +271,57 @@ func gitValue(raw string) (value string, ok bool) {
 		}
 	}
 	return b.String(), !quoted
+}
+
+// helperStore reads a credential.helper value. own is true for one of
+// git's own helpers, and store is then the file or socket it names with
+// --file or --socket, or "" for its default. ok is false for one of git's
+// own helpers given arguments whose path cannot be found in the tree: a
+// path not written "~/" with tildeIsRoot, one with characters a shell
+// would expand, or an argument other than cache's --timeout.
+func helperStore(value string, tildeIsRoot bool) (store string, own, ok bool) {
+	fields := strings.Fields(value)
+	if len(fields) == 0 {
+		return "", true, true
+	}
+	if !slices.Contains(gitHelpers, fields[0]) {
+		return "", false, true
+	}
+	flag := map[string]string{"store": "--file", "cache": "--socket"}[fields[0]]
+	if flag == "" || len(fields) == 1 {
+		return "", true, true
+	}
+	var args []string
+	for _, f := range fields[1:] {
+		if name, v, cut := strings.Cut(f, "="); cut && strings.HasPrefix(name, "--") {
+			args = append(args, name, v)
+		} else {
+			args = append(args, f)
+		}
+	}
+	named := ""
+	for i := 0; i < len(args); i += 2 {
+		switch {
+		case i+1 == len(args):
+			return "", true, false
+		case args[i] == flag:
+			named = args[i+1]
+		case args[i] != "--timeout" || fields[0] != "cache":
+			return "", true, false
+		}
+	}
+	if named == "" {
+		return "", true, true
+	}
+	p, home := strings.CutPrefix(named, "~/")
+	if !home || !tildeIsRoot || strings.Trim(p, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/-") != "" {
+		return "", true, false
+	}
+	p = path.Clean(p)
+	if p == "." || p == ".." || strings.HasPrefix(p, "../") {
+		return "", true, false
+	}
+	return p, true, true
 }
 
 // gitHelpers are the credential helpers that keep no credential in the

@@ -1040,7 +1040,11 @@ starts confined, it holds no GitHub login:
   `~/.copilot/config.json` unless Copilot is its agent, the sockets of git's
   credential cache, `~/.ssh` and everything in it, or a git configuration
   file that names its own credential helper, sets an HTTP extra header,
-  holds a URL with a password, or holds a secret. Files an earlier start of
+  holds a URL with a password, or holds a secret, or the file or socket
+  git's own `store` or `cache` helper is told to keep credentials in with
+  `--file` or `--socket`. Tokens you keep in any other file of your home,
+  such as a shell startup file, `~/.npmrc`, `~/.docker/config.json` or an
+  agent's MCP server settings, are not hidden. Files an earlier start of
   the session left in its overlay are read the same way. A Docker session
   reads a placeholder at each of those paths, and a later unconfined start
   shows your files again; a session VM finds nothing there.
@@ -1061,7 +1065,8 @@ The session starts unconfined instead, with the reason `home_links`, when
 one of those paths is a symlink, lies under a symlink, or has a second hard
 link in your home, or a git configuration file includes one outside your
 home, one that is missing or whose path git cannot parse, more than 32 in
-all, or one larger than 4 MiB. It starts unconfined with the reason
+all, or one larger than 4 MiB, or names a `store` or `cache` file other
+than a plain `~/` path. It starts unconfined with the reason
 `checkout_credential` when a checkout it keeps holds a credential in its
 own `.git/config`, sets a push URL or a URL rewrite there, has an include
 that cannot be read as above, or is on a session VM disk that last ran
