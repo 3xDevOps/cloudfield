@@ -274,18 +274,25 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (_ json.Raw
 		return nil, rpcErr, received
 	}
 	shape, screened := accessShape(req.Method)
+	admit := screened
 	if addition, used := s.dailyAdditionUsed(req.Method, req.Params); used {
+		var rpcErr *protocol.Error
+		if admit, rpcErr = s.admits(ctx, addition); rpcErr != nil {
+			return nil, &protocol.Error{Code: rpcErr.Code, Message: req.Method + ": " + rpcErr.Message}, received
+		}
 		shape, screened = addition.shape, true
 	}
 	var admitted func()
 	if screened {
-		passed, rpcErr := s.admitRead(ctx, req.Method)
-		if rpcErr != nil {
-			slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", "refused")
-			return nil, rpcErr, received
-		}
-		if tier == tierRead {
-			admitted = passed
+		if admit {
+			passed, rpcErr := s.admitRead(ctx, req.Method)
+			if rpcErr != nil {
+				slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", "refused")
+				return nil, rpcErr, received
+			}
+			if tier == tierRead {
+				admitted = passed
+			}
 		}
 		params, err := secretscreen.Request(shape, req.Params)
 		if err != nil {

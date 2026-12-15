@@ -49,15 +49,16 @@ func openQuestion() protocol.AttentionQuestion {
 // who uses no grants, on a server whose assistant-actions option is actions.
 func answerCard(t *testing.T, actions bool, caller *askCaller, p protocol.QuestionAnswerParams) (*protocol.AssistantConfirmation, *protocol.Error) {
 	t.Helper()
-	return answerCardAdmitted(t, actions, allowReads, caller, p)
+	return answerCardAdmitted(t, actions, false, allowReads, caller, p)
 }
 
-// answerCardAdmitted is answerCard in a turn admit admits reads in.
-func answerCardAdmitted(t *testing.T, actions bool, admit func(context.Context, string) (func(), *protocol.Error), caller *askCaller, p protocol.QuestionAnswerParams) (*protocol.AssistantConfirmation, *protocol.Error) {
+// answerCardAdmitted is answerCard in a turn admit admits reads in, for a
+// member who uses grants when grants is set.
+func answerCardAdmitted(t *testing.T, actions, grants bool, admit func(context.Context, string) (func(), *protocol.Error), caller *askCaller, p protocol.QuestionAnswerParams) (*protocol.AssistantConfirmation, *protocol.Error) {
 	t.Helper()
 	var card *protocol.AssistantConfirmation
 	s := &Server{Caller: caller, Member: "m1", Access: actions, Actions: actions, AdmitRead: admit,
-		Delegates: func(context.Context) (bool, error) { return false, nil },
+		Delegates: func(context.Context) (bool, error) { return grants, nil },
 		Confirm: func(_ context.Context, c protocol.AssistantConfirmation) error {
 			card = &c
 			return nil
@@ -123,21 +124,38 @@ func TestDailyAnswerSwitchOffKeepsGrantRefusal(t *testing.T) {
 	}
 }
 
-// TestDailyAnswerScreenedAsADailyAction: with assistant-actions on, an
-// answer runs only in a turn that admits reads, as the other daily actions
-// do; with it off, the turn is not asked.
+// TestDailyAnswerScreenedAsADailyAction: with assistant-actions on, the
+// card route of a member who uses no grants runs only in a turn the member
+// started, as the other daily actions do; with it off, the turn is not
+// asked.
 func TestDailyAnswerScreenedAsADailyAction(t *testing.T) {
 	refuse := func(context.Context, string) (func(), *protocol.Error) {
 		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "question.answer needs a turn the member started"}
 	}
 	caller := &askCaller{question: openQuestion()}
-	card, perr := answerCardAdmitted(t, true, refuse, caller, protocol.QuestionAnswerParams{QuestionID: "q-1", OptionID: "merge"})
+	card, perr := answerCardAdmitted(t, true, false, refuse, caller, protocol.QuestionAnswerParams{QuestionID: "q-1", OptionID: "merge"})
 	if perr == nil || perr.Message != "question.answer needs a turn the member started" || card != nil {
-		t.Fatalf("answer outside a member's turn = %v, card %+v; want it refused", perr, card)
+		t.Fatalf("card-route answer outside a member's turn = %v, card %+v; want it refused", perr, card)
 	}
-	_, perr = answerCardAdmitted(t, false, refuse, caller, protocol.QuestionAnswerParams{QuestionID: "q-1", OptionID: "merge"})
+	_, perr = answerCardAdmitted(t, false, false, refuse, caller, protocol.QuestionAnswerParams{QuestionID: "q-1", OptionID: "merge"})
 	if perr == nil || !strings.Contains(perr.Message, "only for a member who uses grants") {
 		t.Fatalf("answer with the option off = %v; want the refusal it gets without the option", perr)
+	}
+}
+
+// TestGrantAnswersFromAConnectorTurnWithActionsOn: with assistant-actions
+// on, the answer of a member who uses grants reaches its approval as it
+// does without the option, from a connector turn and from an unattended
+// one, where a grant may pass it or the call parks.
+func TestGrantAnswersFromAConnectorTurnWithActionsOn(t *testing.T) {
+	for _, refusal := range []string{"question.answer is not available to connector turns", "question.answer needs a turn the member started"} {
+		refuse := func(context.Context, string) (func(), *protocol.Error) {
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: refusal}
+		}
+		card, perr := answerCardAdmitted(t, true, true, refuse, &askCaller{question: openQuestion()}, protocol.QuestionAnswerParams{QuestionID: "q-1", OptionID: "merge"})
+		if perr != nil || card == nil {
+			t.Fatalf("grant member's answer in a turn refused with %q = %v, card %+v; want it at its approval", refusal, perr, card)
+		}
 	}
 }
 

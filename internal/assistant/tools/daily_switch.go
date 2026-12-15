@@ -17,11 +17,14 @@ var dailyMethods = map[string]bool{}
 // screens such a call as a method of accessTiers is screened. An addition
 // that is a way of running the method rather than a field has always set:
 // every call is screened while both options are on, and none is refused
-// while they are not.
+// while they are not. With grantable, a call by a member who uses grants,
+// which a grant may pass as it does without the option, has its params
+// screened but its turn left to that grant.
 type dailyAddition struct {
-	used   func(params json.RawMessage) string
-	shape  secretscreen.Shape
-	always bool
+	used      func(params json.RawMessage) string
+	shape     secretscreen.Shape
+	always    bool
+	grantable bool
 }
 
 // dailyAdditions are the additions to methods of tiers, filled from init in
@@ -31,6 +34,19 @@ var dailyAdditions = map[string]dailyAddition{}
 func (s *Server) dailyAdditionUsed(method string, params json.RawMessage) (dailyAddition, bool) {
 	a, ok := dailyAdditions[method]
 	return a, ok && (a.always && s.Access && s.Actions || a.used(params) != "")
+}
+
+// admits reports whether a call using addition a needs a turn that admits
+// reads.
+func (s *Server) admits(ctx context.Context, a dailyAddition) (bool, *protocol.Error) {
+	if !a.grantable || s.Delegates == nil {
+		return true, nil
+	}
+	engaged, err := s.Delegates(ctx)
+	if err != nil {
+		return false, &protocol.Error{Code: protocol.CodeInternal, Message: "read whether you use grants: " + err.Error()}
+	}
+	return !engaged, nil
 }
 
 // dailyAdditionOff refuses a call that uses an addition behind

@@ -13,12 +13,14 @@ import (
 )
 
 // An answer on a card, which members without grants have while
-// assistant-actions is on, is screened as the other daily actions are.
+// assistant-actions is on, is screened as the other daily actions are; a
+// member who uses grants answers as without the option.
 func init() {
 	dailyAdditions[protocol.MethodQuestionAnswer] = dailyAddition{
-		used:   func(json.RawMessage) string { return "" },
-		shape:  secretscreen.Shape{Params: protocol.QuestionAnswerParams{}, Fields: []string{"state", "version"}},
-		always: true,
+		used:      func(json.RawMessage) string { return "" },
+		shape:     secretscreen.Shape{Params: protocol.QuestionAnswerParams{}, Fields: []string{"state", "version"}},
+		always:    true,
+		grantable: true,
 	}
 }
 
