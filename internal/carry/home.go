@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/secretscan"
 )
 
@@ -104,17 +105,17 @@ func HiddenHomePaths(homePath string, agentLogins []string) ([]string, error) {
 	return hidden, nil
 }
 
-// HomeReason is ReasonHomeLinks when a path the confined view of the home
+// HomeReason is reason.HomeLinks when a path the confined view of the home
 // at homePath must hide is linked, as HiddenHomePaths finds; such a home
 // starts its sandbox unconfined. It is "" for a home that can be confined
 // or for no home, and an error when the home cannot be read.
-func HomeReason(homePath string, agentLogins []string) (Reason, error) {
+func HomeReason(homePath string, agentLogins []string) (reason.Reason, error) {
 	if homePath == "" {
 		return "", nil
 	}
 	_, err := HiddenHomePaths(homePath, agentLogins)
 	if _, linked := errors.AsType[linkError](err); linked {
-		return ReasonHomeLinks, nil
+		return reason.HomeLinks, nil
 	}
 	return "", err
 }

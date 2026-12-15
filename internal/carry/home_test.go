@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
@@ -158,8 +159,8 @@ func TestHomeViewGateWalk(t *testing.T) {
 			home := t.TempDir()
 			setup(t, home)
 			logins := []string{".claude/.credentials"}
-			if reason, err := HomeReason(home, logins); reason != ReasonHomeLinks || err != nil {
-				t.Errorf("reason = %q, %v; want %q", reason, err, ReasonHomeLinks)
+			if got, err := HomeReason(home, logins); got != reason.HomeLinks || err != nil {
+				t.Errorf("reason = %q, %v; want %q", got, err, reason.HomeLinks)
 			}
 			// A link made after the decision fails the confined start.
 			_, err := HomeView(home, workspaceEnv(), true, logins)
@@ -176,8 +177,8 @@ func TestHomeViewGateWalk(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, h := range []string{"", home} {
-			if reason, err := HomeReason(h, nil); reason != "" || err != nil {
-				t.Errorf("home %q: reason = %q, %v; want none", h, reason, err)
+			if got, err := HomeReason(h, nil); got != "" || err != nil {
+				t.Errorf("home %q: reason = %q, %v; want none", h, got, err)
 			}
 		}
 	})

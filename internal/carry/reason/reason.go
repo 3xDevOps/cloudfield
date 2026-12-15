@@ -1,0 +1,21 @@
+package reason
+
+import "errors"
+
+// ErrShownChanged is the merge error when the pull request no longer
+// matches what the person was shown; the merger has raised a new request.
+var ErrShownChanged = errors.New("the pull request changed since it was shown")
+
+// Reason is the typed cause of a carry outcome. Each part adds its codes in
+// its own group below.
+type Reason string
+
+const (
+	Machine         Reason = "machine"
+	NoProxy         Reason = "no_proxy"
+	LFS             Reason = "lfs"
+	DefaultBranch   Reason = "default_branch"
+	AccountDirLogin Reason = "account_dir_login"
+	Running         Reason = "running"
+	HomeLinks       Reason = "home_links"
+)
