@@ -200,4 +200,35 @@ func TestCarryRequestReachesAuthorizedResponder(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("two waiting requests are two items", func(t *testing.T) {
+		var ids []string
+		for _, kind := range []carry.RequestKind{carry.RequestForcePush, carry.RequestPublish} {
+			id, err := c.svc.Raise(t.Context(), carry.Request{RunID: run, WorkspaceID: c.ws.ID, Kind: kind,
+				Ref: "refs/heads/" + c.run.Branch, Old: "o1", New: "n1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids = append(ids, id)
+		}
+		raw, perr := callJSON(t, c.testEnv, c.member.ID, protocol.MethodAttentionList, protocol.AttentionListParams{})
+		if perr != nil {
+			t.Fatalf("attention.list: %v", perr)
+		}
+		var result protocol.AttentionListResult
+		if err := json.Unmarshal(raw, &result); err != nil {
+			t.Fatal(err)
+		}
+		var shown []string
+		for _, item := range result.Items {
+			if item.RunID == string(run) && item.Request != nil && item.Since != "" {
+				shown = append(shown, item.Request.ID)
+			}
+		}
+		slices.Sort(shown)
+		slices.Sort(ids)
+		if !slices.Equal(shown, ids) {
+			t.Fatalf("items %v, want one each for %v", shown, ids)
+		}
+	})
 }
