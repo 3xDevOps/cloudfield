@@ -34,13 +34,13 @@ func TestCarryRepoCIKeepsScanReadAndStatementApart(t *testing.T) {
 		t.Fatalf("row = %+v, want %+v", *ci, want)
 	}
 
-	if err := db.RecordCarryRepoRead(ctx, "acme/app", "unknown", "mem-1", at.Add(2*time.Minute), "github.com did not answer"); err != nil {
+	if err = db.RecordCarryRepoRead(ctx, "acme/app", "unknown", "mem-1", at.Add(2*time.Minute), "github.com did not answer"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.RecordCarryRepoScan(ctx, "acme/app", "def456", false, true); err != nil {
+	if err = db.RecordCarryRepoScan(ctx, "acme/app", "def456", false, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.StateCarryRepoCI(ctx, "acme/app", "", "mem-admin", at.Add(3*time.Minute)); err != nil {
+	if err = db.StateCarryRepoCI(ctx, "acme/app", "", "mem-admin", at.Add(3*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	ci, err = db.CarryRepoCI(ctx, "acme/app")

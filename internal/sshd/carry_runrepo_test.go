@@ -107,9 +107,9 @@ func (f *forgeFake) made() []string {
 	return out
 }
 
-// carryEnv is a test server whose run has acme/app as origin; exec fails
+// carryPREnv is a test server whose run has acme/app as origin; exec fails
 // the test when it reaches the session's container with gh.
-type carryEnv struct {
+type carryPREnv struct {
 	*testEnv
 	carry  *carryFake
 	forge  *forgeFake
@@ -118,10 +118,10 @@ type carryEnv struct {
 	dir    string
 }
 
-func newCarryEnv(t *testing.T, confined bool) carryEnv {
+func newCarryPREnv(t *testing.T, confined bool) carryPREnv {
 	t.Helper()
 	fixture, _ := newNativeRepoFixture(t)
-	c := carryEnv{carry: &carryFake{confined: confined}, forge: &forgeFake{created: true}, github: newGitHubRepositoryFixture(), execs: &[]string{}, dir: fixture.dir}
+	c := carryPREnv{carry: &carryFake{confined: confined}, forge: &forgeFake{created: true}, github: newGitHubRepositoryFixture(), execs: &[]string{}, dir: fixture.dir}
 	c.github.snap = githubservice.Snapshot{Repo: "acme/app", Number: 12, State: "open", URL: "https://github.com/acme/app/pull/12", HeadSHA: carryHead,
 		HeadRef: "aether/run-x-do-things", BaseRef: "main"}
 	c.testEnv = newTestEnv(t, func(cfg *Config) {
@@ -144,7 +144,7 @@ func newCarryEnv(t *testing.T, confined bool) carryEnv {
 	return c
 }
 
-func (c carryEnv) session(t *testing.T, method string, params any) (protocol.CarryPRResult, *protocol.Error) {
+func (c carryPREnv) session(t *testing.T, method string, params any) (protocol.CarryPRResult, *protocol.Error) {
 	t.Helper()
 	run, err := c.store.GetRun(t.Context(), c.run.ID)
 	if err != nil {
@@ -161,14 +161,14 @@ func (c carryEnv) session(t *testing.T, method string, params any) (protocol.Car
 	return value.(protocol.CarryPRResult), nil
 }
 
-func (c carryEnv) usedGH() bool {
+func (c carryPREnv) usedGH() bool {
 	return slices.ContainsFunc(*c.execs, func(cmd string) bool { return strings.Contains(cmd, "gh ") })
 }
 
 // TestCarryPRMethodsGateWalk drives every outcome of carry.pr.*: only the
 // merge request and the missing login raise a request to the person.
 func TestCarryPRMethodsGateWalk(t *testing.T) {
-	c := newCarryEnv(t, false)
+	c := newCarryPREnv(t, false)
 	create := protocol.CarryPRCreateParams{Title: "Fix it", Body: "What changed"}
 
 	_, perr := c.session(t, protocol.MethodCarryPRCreate, create)
@@ -261,7 +261,7 @@ func TestCarryPRMethodsGateWalk(t *testing.T) {
 }
 
 func TestConfinedRunPRCreateGoesHostSide(t *testing.T) {
-	c := newCarryEnv(t, true)
+	c := newCarryPREnv(t, true)
 	c.carry.forwarded = carryHead
 	value, perr := c.srv.dispatch(t.Context(), c.member.ID, protocol.MethodRunPRCreate, repoParams(t, map[string]any{"run_id": string(c.run.ID), "title": "Fix it", "body": "Text"}))
 	if perr != nil {
@@ -283,7 +283,7 @@ func TestConfinedRunPRCreateGoesHostSide(t *testing.T) {
 }
 
 func TestConfinedRunPRFeedbackReadsHostSide(t *testing.T) {
-	c := newCarryEnv(t, true)
+	c := newCarryPREnv(t, true)
 	c.carry.forwarded = carryHead
 	if _, perr := c.session(t, protocol.MethodCarryPRCreate, protocol.CarryPRCreateParams{Title: "Fix it", Body: "Text"}); perr != nil {
 		t.Fatal(perr)
@@ -310,7 +310,7 @@ func TestConfinedRunPRFeedbackReadsHostSide(t *testing.T) {
 }
 
 func TestConfinedRunGitPushGoesToTheEndpoint(t *testing.T) {
-	c := newCarryEnv(t, true)
+	c := newCarryPREnv(t, true)
 	head := repoGit(t, c.dir, "rev-parse", "HEAD")
 	push := func(repository string) (protocol.RunGitPushResult, *protocol.Error) {
 		expected := map[string]string{"branch": "aether/run-x-do-things", "head": head}
@@ -341,7 +341,7 @@ func TestConfinedRunGitPushGoesToTheEndpoint(t *testing.T) {
 // TestUnconfinedRunRepoUnchanged: with no confined sandbox the member
 // methods run gh in the session as before and never reach the forge writer.
 func TestUnconfinedRunRepoUnchanged(t *testing.T) {
-	c := newCarryEnv(t, false)
+	c := newCarryPREnv(t, false)
 	params := map[string]any{"run_id": string(c.run.ID), "title": "Fix it", "body": "Text",
 		"expected": map[string]string{"branch": "aether/run-x-do-things", "head": repoGit(t, c.dir, "rev-parse", "HEAD")},
 		"target":   map[string]string{"repository": "acme/app", "base_branch": "main", "head_repository": "acme/app", "head_branch": "aether/run-x-do-things"}}
@@ -361,7 +361,7 @@ func TestUnconfinedRunRepoUnchanged(t *testing.T) {
 }
 
 // openCarriedPR has the confined session open its pull request #12.
-func (c carryEnv) openCarriedPR(t *testing.T) {
+func (c carryPREnv) openCarriedPR(t *testing.T) {
 	t.Helper()
 	c.carry.forwarded = carryHead
 	if _, perr := c.session(t, protocol.MethodCarryPRCreate, protocol.CarryPRCreateParams{Title: "Fix it", Body: "Text"}); perr != nil {
@@ -371,7 +371,7 @@ func (c carryEnv) openCarriedPR(t *testing.T) {
 }
 
 func TestConnectorCannotMergeCarriedRun(t *testing.T) {
-	c := newCarryEnv(t, true)
+	c := newCarryPREnv(t, true)
 	c.openCarriedPR(t)
 	connector := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: c.member.ID, connector: "conn-1", connectorClient: "ChatGPT",
 		scopes: []string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl}})
@@ -410,7 +410,7 @@ func TestConnectorCannotMergeCarriedRun(t *testing.T) {
 // merge request showed. When the pull request changed, nothing is merged
 // and a new request shows what it is now.
 func TestCarryMergeTapBindsShownTarget(t *testing.T) {
-	c := newCarryEnv(t, true)
+	c := newCarryPREnv(t, true)
 	c.openCarriedPR(t)
 	asked, perr := c.session(t, protocol.MethodCarryPRMerge, protocol.CarryPRMergeParams{Method: "merge"})
 	if perr != nil || asked.Requested == "" {

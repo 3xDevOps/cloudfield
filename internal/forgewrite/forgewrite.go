@@ -137,7 +137,7 @@ func (s *Service) create(ctx context.Context, token string, t Target, title, bod
 	owner, _, _ := strings.Cut(t.Repository, "/")
 	payload := map[string]any{"title": title, "body": body, "head": owner + ":" + t.HeadBranch, "base": t.BaseBranch, "draft": draft}
 	var record pullRecord
-	if err := s.call(ctx, token, http.MethodPost, repoPath(t)+"/pulls", payload, http.StatusCreated, &record); err != nil {
+	if err = s.call(ctx, token, http.MethodPost, repoPath(t)+"/pulls", payload, http.StatusCreated, &record); err != nil {
 		return PR{}, err
 	}
 	pr, err := record.pr()
