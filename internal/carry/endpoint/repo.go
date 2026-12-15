@@ -1,0 +1,214 @@
+package endpoint
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/github"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+const (
+	zeroID = "0000000000000000000000000000000000000000"
+	// forgeBaseRef holds the forge's base branch tip a push is compared to;
+	// the session never sees it.
+	forgeBaseRef   = "refs/cloudfield/forge-base"
+	forgeBranchRef = "refs/cloudfield/forge-branch"
+	// lockWait is how long a push waits for the session's push before it.
+	lockWait = 2 * time.Minute
+)
+
+// githubRepo is the owner/name of a github.com origin. Userinfo is dropped.
+func githubRepo(origin string) (string, bool) {
+	origin = domain.NormalizeOrigin(strings.TrimSpace(origin))
+	rest, ok := strings.CutPrefix(origin, "https://")
+	if !ok {
+		return "", false
+	}
+	host, path, ok := strings.Cut(rest, "/")
+	if !ok {
+		return "", false
+	}
+	if _, h, found := strings.Cut(host, "@"); found {
+		host = h
+	}
+	if !strings.EqualFold(strings.TrimSuffix(host, ":443"), "github.com") {
+		return "", false
+	}
+	name := strings.TrimSuffix(strings.TrimSuffix(path, "/"), ".git")
+	if !github.ValidFullName(name) {
+		return "", false
+	}
+	return name, true
+}
+
+// repoPath is the session's repository of ws.
+func (h *Handler) repoPath(run domain.RunID, ws domain.WorkspaceID) string {
+	return filepath.Join(h.repos, string(run), string(ws)+".git")
+}
+
+// Sweep removes the session repositories of sessions that ended or are gone.
+// A repository is made again from the last forward on the next push.
+func (h *Handler) Sweep(ctx context.Context) error {
+	entries, err := os.ReadDir(h.repos)
+	if err != nil {
+		return fmt.Errorf("endpoint: list session repositories: %w", err)
+	}
+	var errs []error
+	for _, e := range entries {
+		run, err := h.cfg.Store.GetRun(ctx, domain.RunID(e.Name()))
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+		case err != nil:
+			errs = append(errs, err)
+			continue
+		case !run.Status.Terminal():
+			continue
+		}
+		if err = os.RemoveAll(filepath.Join(h.repos, e.Name())); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// ensureRepo creates the session's repository of ws on first use, borrowing
+// the workspace repository's objects, with its branch at the last head the
+// server forwarded.
+func (h *Handler) ensureRepo(ctx context.Context, run *domain.Run, ws domain.WorkspaceID, branch string) (string, error) {
+	path := h.repoPath(run.ID, ws)
+	ws0, err := h.cfg.Repos.CarryRepo(ctx, ws)
+	if err != nil {
+		return "", fmt.Errorf("read the workspace repository of %s: %w", ws, err)
+	}
+	if _, err = os.Stat(filepath.Join(path, "HEAD")); err != nil {
+		if !os.IsNotExist(err) {
+			return "", err
+		}
+		if err = h.initRepo(ctx, path, ws0.Objects); err != nil {
+			return "", err
+		}
+		if branch != "" {
+			fwd, err := h.cfg.Store.GetCarryForward(ctx, run.ID, ws, branch)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				return "", fmt.Errorf("read the last forward of %s: %w", branch, err)
+			}
+			if err == nil {
+				if _, err = h.git(ctx, path, nil, "update-ref", "refs/heads/"+branch, fwd.Head); err != nil {
+					return "", err
+				}
+			}
+		}
+	}
+	// The bound follows the workspace repository's, which can change.
+	if _, err = h.git(ctx, path, nil, "config", "receive.maxInputSize", strconv.FormatInt(ws0.Bound, 10)); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+func (h *Handler) initRepo(ctx context.Context, path, objects string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return fmt.Errorf("create the session repository: %w", err)
+	}
+	tmp, err := os.MkdirTemp(filepath.Dir(path), ".new-")
+	if err != nil {
+		return fmt.Errorf("create the session repository: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	if _, err = h.git(ctx, "", nil, "init", "--bare", "--quiet", tmp); err != nil {
+		return err
+	}
+	if err = os.WriteFile(filepath.Join(tmp, "objects", "info", "alternates"), []byte(objects+"\n"), 0o600); err != nil {
+		return fmt.Errorf("create the session repository: %w", err)
+	}
+	hooks := filepath.Join(tmp, "cloudfield-hooks")
+	if err = os.Mkdir(hooks, 0o700); err != nil {
+		return fmt.Errorf("create the session repository: %w", err)
+	}
+	script := "#!/bin/sh\nexec " + shellquote.QuoteAlways(h.cfg.HookCommand) + " carry-hook\n"
+	if err = os.WriteFile(filepath.Join(hooks, "pre-receive"), []byte(script), 0o700); err != nil {
+		return fmt.Errorf("create the session repository: %w", err)
+	}
+	for _, kv := range [][2]string{
+		{"core.hooksPath", hooks},
+		{"receive.denyDeletes", "true"},
+		{"receive.denyNonFastForwards", "false"},
+		{"receive.advertisePushOptions", "true"},
+		{"receive.fsckObjects", "true"},
+		{"transfer.hideRefs", "refs/cloudfield"},
+		{"gc.auto", "0"},
+	} {
+		if _, err = h.git(ctx, tmp, nil, "config", kv[0], kv[1]); err != nil {
+			return err
+		}
+	}
+	if err = os.Rename(tmp, path); err != nil {
+		// Another request of the session created it first.
+		if _, statErr := os.Stat(filepath.Join(path, "HEAD")); statErr == nil {
+			return nil
+		}
+		return fmt.Errorf("create the session repository: %w", err)
+	}
+	return nil
+}
+
+// git runs git in dir with the server's neutral environment plus env.
+func (h *Handler) git(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+	argv := args
+	if dir != "" {
+		argv = append([]string{"-C", dir}, args...)
+	}
+	cmd := exec.CommandContext(ctx, h.cfg.GitPath, argv...)
+	cmd.Env = append(h.baseEnv(), env...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// baseEnv is built from nothing, so no trace or credential setting of the
+// server's own environment reaches a git child.
+func (h *Handler) baseEnv() []string {
+	return []string{
+		"PATH=" + os.Getenv("PATH"),
+		"HOME=" + h.home,
+		"XDG_CONFIG_HOME=" + h.home,
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL=" + os.DevNull,
+		"GIT_TERMINAL_PROMPT=0",
+		"LC_ALL=C",
+	}
+}
+
+// lock takes the one push slot of a session repository, waiting up to
+// lockWait; it returns false when the wait ran out.
+func (h *Handler) lock(ctx context.Context, path string) (func(), bool) {
+	h.mu.Lock()
+	slot, ok := h.slots[path]
+	if !ok {
+		slot = make(chan struct{}, 1)
+		h.slots[path] = slot
+	}
+	h.mu.Unlock()
+	timer := time.NewTimer(h.lockWait)
+	defer timer.Stop()
+	select {
+	case slot <- struct{}{}:
+		return func() { <-slot }, true
+	case <-timer.C:
+		return nil, false
+	case <-ctx.Done():
+		return nil, false
+	}
+}
