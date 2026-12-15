@@ -690,6 +690,9 @@ func (s *Service) Resume(ctx context.Context) error {
 			slog.Warn("assistant: finish turning it off for a member", "member", id, "error", offErr)
 		}
 	}
+	if err := s.recoverHistory(ctx); err != nil {
+		return err
+	}
 	if err := s.resumeQueue(ctx); err != nil {
 		return err
 	}

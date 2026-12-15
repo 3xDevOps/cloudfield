@@ -31,8 +31,11 @@ type AssistantService interface {
 	Rules(ctx context.Context, member domain.MemberID) ([]protocol.AssistantRule, error)
 	RevokeRule(ctx context.Context, member domain.MemberID, ruleID string) error
 	Reset(ctx context.Context, member domain.MemberID) (protocol.AssistantStatus, error)
-	History(member domain.MemberID, beforeSeq int64, limit int) (acphost.HistoryPage, error)
-	Item(member domain.MemberID, seq int64) (acphost.Item, error)
+	History(ctx context.Context, member domain.MemberID, beforeSeq int64, limit int) (assistant.HistoryPage, error)
+	Item(ctx context.Context, member domain.MemberID, seq int64) (acphost.Item, error)
+	FrameLevel(ctx context.Context, member domain.MemberID, generation int64, it acphost.Item) (string, error)
+	Conversations(ctx context.Context, member domain.MemberID, before int64, limit int) ([]protocol.AssistantConversation, bool, error)
+	DeleteHistory(ctx context.Context, member domain.MemberID) (int, int64, error)
 	Remove(ctx context.Context, member domain.MemberID) error
 	Subscribe(ctx context.Context, member domain.MemberID, afterSeq, viewerEpoch int64) (assistant.Stream, error)
 	Generation(ctx context.Context, member domain.MemberID) (int64, error)
@@ -339,7 +342,7 @@ func (s *Server) assistantReset(ctx context.Context, member domain.MemberID, _ j
 	return status, nil
 }
 
-func (s *Server) assistantHistory(_ context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+func (s *Server) assistantHistory(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	svc := s.cfg.Services.Assistant
 	if svc == nil {
 		return nil, errAssistantUnavailable
@@ -351,7 +354,7 @@ func (s *Server) assistantHistory(_ context.Context, member domain.MemberID, raw
 	if p.Limit <= 0 || p.Limit > protocol.ACPHistoryMaxLimit {
 		p.Limit = protocol.ACPHistoryMaxLimit
 	}
-	page, err := svc.History(member, p.BeforeSeq, p.Limit)
+	page, err := svc.History(ctx, member, p.BeforeSeq, p.Limit)
 	if err != nil {
 		return nil, assistantError(err)
 	}
@@ -361,12 +364,13 @@ func (s *Server) assistantHistory(_ context.Context, member domain.MemberID, raw
 		if err != nil {
 			return nil, rpcError(err)
 		}
-		frames[i] = protocol.ACPFrame{Seq: it.Seq, Item: b, Truncated: truncated}
+		frames[i] = protocol.ACPFrame{Seq: it.Seq, Item: b, Truncated: truncated, Level: page.Levels[i]}
 	}
-	return protocol.RunACPHistoryResult{Frames: frames, OldestSeq: page.OldestSeq, TruncatedBefore: page.TruncatedBefore}, nil
+	return protocol.RunACPHistoryResult{V: 2, Frames: frames, OldestSeq: page.OldestSeq, TruncatedBefore: page.TruncatedBefore,
+		Conversations: page.Conversations}, nil
 }
 
-func (s *Server) assistantItem(_ context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+func (s *Server) assistantItem(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	svc := s.cfg.Services.Assistant
 	if svc == nil {
 		return nil, errAssistantUnavailable
@@ -375,7 +379,7 @@ func (s *Server) assistantItem(_ context.Context, member domain.MemberID, raw js
 	if perr != nil {
 		return nil, perr
 	}
-	it, err := svc.Item(member, p.Seq)
+	it, err := svc.Item(ctx, member, p.Seq)
 	if err != nil {
 		return nil, assistantError(err)
 	}
@@ -511,7 +515,11 @@ func (s *Server) serveAssistant(ctx context.Context, member domain.MemberID, ch 
 		if err != nil {
 			return err
 		}
-		return write(protocol.AssistantFrame{ACPFrame: protocol.ACPFrame{Seq: it.Seq, Item: b, Truncated: truncated}})
+		level, err := svc.FrameLevel(ctx, member, stream.Generation, it)
+		if err != nil {
+			return err
+		}
+		return write(protocol.AssistantFrame{ACPFrame: protocol.ACPFrame{Seq: it.Seq, Item: b, Truncated: truncated, Level: level}})
 	}
 	for _, it := range stream.Replay {
 		if item(it) != nil {

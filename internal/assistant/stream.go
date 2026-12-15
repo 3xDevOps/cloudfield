@@ -9,6 +9,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
@@ -70,6 +71,10 @@ func (s *Service) Subscribe(ctx context.Context, id domain.MemberID, afterSeq, v
 				Seq: replay.Seq, OldestSeq: replay.OldestSeq, Items: items, State: &state, Started: changed,
 				Cancel: func() { cancel(); stopWatching() },
 			}
+			if out.OldestSeq, err = s.earlierSeq(ctx, id, live.acp.Log(), replay.OldestSeq); err != nil {
+				out.Cancel()
+				return Stream{}, err
+			}
 			return out, nil
 		}
 		if !errors.Is(subErr, acphost.ErrClosed) {
@@ -93,26 +98,40 @@ func (s *Service) Subscribe(ctx context.Context, id domain.MemberID, afterSeq, v
 		return Stream{}, err
 	}
 	out.Replay, out.Reset, out.TruncatedBefore = replay.Items, replay.Reset, replay.TruncatedBefore
-	out.Epoch, out.Seq, out.OldestSeq = Epoch(generation, replay.Epoch), replay.Seq, replay.OldestSeq
+	out.Epoch, out.Seq = Epoch(generation, replay.Epoch), replay.Seq
+	if out.OldestSeq, err = s.earlierSeq(ctx, id, log, replay.OldestSeq); err != nil {
+		stopWatching()
+		return Stream{}, err
+	}
 	return out, nil
 }
 
-func (s *Service) History(id domain.MemberID, beforeSeq int64, limit int) (acphost.HistoryPage, error) {
-	if beforeSeq <= 0 {
-		beforeSeq = math.MaxInt64
+// earlierSeq is the oldest seq a replay reports: zero when its oldest is
+// the current log's first item and no kept conversation precedes it, as a
+// log that starts after an ended conversation's seqs holds all there is.
+func (s *Service) earlierSeq(ctx context.Context, id domain.MemberID, log *acphost.Log, oldest int64) (int64, error) {
+	if oldest == 0 {
+		return 0, nil
 	}
-	if live := s.member(id).live(); live != nil {
-		page, err := live.acp.Log().History(beforeSeq, limit)
-		if !errors.Is(err, acphost.ErrLogClosed) {
-			return page, err
+	first, err := log.History(math.MaxInt64, 1)
+	if err != nil {
+		return 0, err
+	}
+	if first.OldestSeq != oldest || first.TruncatedBefore {
+		return oldest, nil
+	}
+	if s.cfg.Wake {
+		rows, _, err := s.cfg.Store.AssistantConversations(ctx, id, 0, 0)
+		if err != nil {
+			return 0, fmt.Errorf("assistant: read the conversations: %w", err)
+		}
+		for _, r := range rows {
+			if r.State == protocol.AssistantConversationClosed {
+				return oldest, nil
+			}
 		}
 	}
-	log, err := s.openLog(id)
-	if err != nil || log == nil {
-		return acphost.HistoryPage{}, err
-	}
-	defer func() { _ = log.Close() }()
-	return log.History(beforeSeq, limit)
+	return 0, nil
 }
 
 func (s *Service) openLog(id domain.MemberID) (*acphost.Log, error) {
@@ -123,27 +142,29 @@ func (s *Service) openLog(id domain.MemberID) (*acphost.Log, error) {
 	return log, err
 }
 
-func (s *Service) Item(id domain.MemberID, seq int64) (acphost.Item, error) {
-	read := func(log *acphost.Log) (acphost.Item, error) {
-		it, found, err := log.Item(seq)
-		if err == nil && !found {
-			err = fmt.Errorf("%w: %d", scheduler.ErrACPItemNotFound, seq)
-		}
+// Item reads item seq of the member's current or kept conversations.
+func (s *Service) Item(ctx context.Context, id domain.MemberID, seq int64) (acphost.Item, error) {
+	it, found, err := s.currentItem(id, seq)
+	if err != nil || found {
 		return it, err
 	}
+	if it, found, err = s.keptItem(ctx, id, seq); err != nil || found {
+		return it, err
+	}
+	return acphost.Item{}, fmt.Errorf("%w: %d", scheduler.ErrACPItemNotFound, seq)
+}
+
+func (s *Service) currentItem(id domain.MemberID, seq int64) (acphost.Item, bool, error) {
 	if live := s.member(id).live(); live != nil {
-		it, err := read(live.acp.Log())
+		it, found, err := live.acp.Log().Item(seq)
 		if !errors.Is(err, acphost.ErrLogClosed) {
-			return it, err
+			return it, found, err
 		}
 	}
 	log, err := s.openLog(id)
-	if err != nil {
-		return acphost.Item{}, err
-	}
-	if log == nil {
-		return acphost.Item{}, fmt.Errorf("%w: %d", scheduler.ErrACPItemNotFound, seq)
+	if err != nil || log == nil {
+		return acphost.Item{}, false, err
 	}
 	defer func() { _ = log.Close() }()
-	return read(log)
+	return log.Item(seq)
 }

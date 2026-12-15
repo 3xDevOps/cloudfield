@@ -85,7 +85,7 @@ func TestModelChangeThatNeverAnswersIsBounded(t *testing.T) {
 // member's conversation.
 func (w *queueWorld) modelNotices() []string {
 	w.t.Helper()
-	page, err := w.svc.History(w.member, 0, 200)
+	page, err := w.svc.History(context.Background(), w.member, 0, 200)
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -268,7 +268,7 @@ func TestModelFailureIsNotedOnce(t *testing.T) {
 			w.svc.applyModel(failed, m, live)
 		}
 		m.op.Unlock()
-		page, err := w.svc.History(w.member, 0, 100)
+		page, err := w.svc.History(context.Background(), w.member, 0, 100)
 		if err != nil {
 			t.Fatal(err)
 		}

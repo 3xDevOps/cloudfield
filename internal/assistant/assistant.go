@@ -89,6 +89,9 @@ type Config struct {
 	// assistant-wake options.
 	Sandbox bool
 	Wake    bool
+	// Levels reads the context level of each conversation; nil reads every
+	// one as outside.
+	Levels ContextLevels
 }
 
 // Events records a member's events. Satisfied by *memberevent.Recorder.
@@ -136,11 +139,13 @@ type Service struct {
 
 	watches Watches
 	grants  *grant.Decider
+	hooks   historyHooks
+	now     func() time.Time
 }
 
 func New(cfg Config) *Service {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Service{cfg: cfg, ctx: ctx, cancel: cancel, members: make(map[domain.MemberID]*member),
+	return &Service{cfg: cfg, ctx: ctx, cancel: cancel, members: make(map[domain.MemberID]*member), now: time.Now,
 		grants: &grant.Decider{Store: cfg.Store, Scopes: cfg.ConnectorScopes, QuestionScopes: cfg.QuestionScopes, Now: time.Now}}
 }
 
@@ -386,6 +391,9 @@ func (s *Service) Status(ctx context.Context, id domain.MemberID) (protocol.Assi
 		PreferencesEnabled: settings.PreferencesEnabled, Temporary: settings.Temporary, ApprovalChosen: settings.ApprovalChosen,
 		SignInRecorded: recorded, UseAssistant: settings.UseAssistant,
 	}
+	if status.History, err = s.historyInfo(ctx, id); err != nil {
+		return protocol.AssistantStatus{}, err
+	}
 	switch {
 	case live != nil:
 		status.Agent = live.agent
@@ -489,9 +497,14 @@ func (s *Service) ensureLocked(ctx context.Context, m *member, requested string)
 		return nil, ErrNoAgent
 	}
 	if requested != "" && row.Agent != "" && row.Agent != agent {
-		if err = s.resetLocked(ctx, m); err != nil {
+		if err = s.resetLocked(ctx, m, conversationEnd{reason: protocol.AssistantConversationAgentSwitch, agent: agent}); err != nil {
 			return nil, err
 		}
+		s.spawn(func() {
+			if retainErr := s.retain(s.ctx, id); retainErr != nil {
+				slog.Warn("assistant: remove old conversations; the next new conversation tries again", "member", id, "error", retainErr)
+			}
+		})
 		if row, err = s.stored(ctx, id); err != nil {
 			return nil, err
 		}
@@ -583,6 +596,9 @@ func (s *Service) toolServer(m *member) *tools.Server {
 func (s *Service) openSession(ctx context.Context, m *member, agent string, launch scheduler.AssistantLaunch, row *store.AssistantSession) (*session, error) {
 	argv, mode := launch.Argv, launch.Mode
 	if err := s.stopStale(ctx, m, row); err != nil {
+		return nil, err
+	}
+	if err := s.ensureItemLog(ctx, m.id); err != nil {
 		return nil, err
 	}
 	resume, defaultModel := "", ""
@@ -794,13 +810,16 @@ func resolve(agents []protocol.AssistantAgent, requested, stored string) (string
 	return choose(agents, requested, stored)
 }
 
-// resetLocked discards the conversation and starts the next generation. The
-// caller holds m.op.
-func (s *Service) resetLocked(ctx context.Context, m *member) error {
+// resetLocked ends the conversation for end and starts the next
+// generation. The caller holds m.op.
+func (s *Service) resetLocked(ctx context.Context, m *member, end conversationEnd) error {
 	m.reset.Lock()
 	defer m.reset.Unlock()
 	if err := s.dropQueue(ctx, m); err != nil {
 		return err
+	}
+	if reason, ok := replaceReasons[end.reason]; ok {
+		s.contextReplaced(ctx, m.id, reason)
 	}
 	if err := s.stop(ctx, m); err != nil {
 		return err
@@ -818,11 +837,8 @@ func (s *Service) resetLocked(ctx context.Context, m *member) error {
 	if err = s.cfg.Host.DiscardAssistantState(ctx, m.id); err != nil {
 		return fmt.Errorf("assistant: %w", err)
 	}
-	if _, err := s.cfg.Store.ResetAssistantSession(ctx, m.id); err != nil {
-		return fmt.Errorf("assistant: %w", err)
-	}
-	if err := os.Remove(s.logPath(m.id)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("assistant: remove the item log: %w", err)
+	if err = s.endConversation(ctx, m, end); err != nil {
+		return err
 	}
 	m.mu.Lock()
 	m.endConv()
@@ -886,10 +902,13 @@ func (s *Service) Reset(ctx context.Context, id domain.MemberID) (protocol.Assis
 	m := s.member(id)
 	defer m.blockSideQuestions(ErrNotRunning)()
 	m.op.Lock()
-	err := s.resetLocked(ctx, m)
+	err := s.resetLocked(ctx, m, conversationEnd{reason: protocol.AssistantConversationNew})
 	m.op.Unlock()
 	if err != nil {
 		return protocol.AssistantStatus{}, err
+	}
+	if err = s.retain(ctx, id); err != nil {
+		slog.Warn("assistant: remove old conversations; the next new conversation tries again", "member", id, "error", err)
 	}
 	return s.Status(ctx, id)
 }

@@ -121,7 +121,7 @@ func TestTurningTheAssistantOffKeepsTheConversation(t *testing.T) {
 	}
 	items := func() []string {
 		t.Helper()
-		page, readErr := w.svc.History(w.member, 0, protocol.ACPHistoryMaxLimit)
+		page, readErr := w.svc.History(context.Background(), w.member, 0, protocol.ACPHistoryMaxLimit)
 		if readErr != nil {
 			t.Fatal(readErr)
 		}
