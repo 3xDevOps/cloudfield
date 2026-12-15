@@ -52,7 +52,7 @@ func TestVMResetAfterConfinedSandboxWithAnOrdinaryOrigin(t *testing.T) {
 }
 
 // A reset's token is made once for the confined sandbox it follows, kept
-// in the checkout's metadata across retries, sent to the VM with the
+// in the checkout's metadata across attempts, sent to the VM with the
 // reset settings, and new for the next sandbox.
 func TestResetTokenIsKeptPerSandbox(t *testing.T) {
 	e := newUnitEngine(t)
@@ -75,11 +75,11 @@ func TestResetTokenIsKeptPerSandbox(t *testing.T) {
 	origins := map[domain.WorkspaceID]string{"ws1": repo}
 	token := func(after string) string {
 		t.Helper()
-		if err := e.ReoriginRunCheckout(ctx, &run, origins, false, after); err != nil {
+		if err = e.ReoriginRunCheckout(ctx, &run, origins, false, after); err != nil {
 			t.Fatal(err)
 		}
-		id, _, err := e.VMCheckout(run.ID, 1000, 1000)
-		if err != nil {
+		var id guest.Checkout
+		if id, _, err = e.VMCheckout(run.ID, 1000, 1000); err != nil {
 			t.Fatal(err)
 		}
 		return id.ResetToken
@@ -94,5 +94,21 @@ func TestResetTokenIsKeptPerSandbox(t *testing.T) {
 	}
 	if next := token("sandbox-2"); next == first || len(next) != 32 {
 		t.Errorf("the next sandbox's token %q; want a new one", next)
+	}
+	// A host checkout's reset asks for its token at each attempt.
+	attempt := func() string {
+		t.Helper()
+		meta, err := e.readRunMeta(run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if got, err = e.resetToken(run.ID, &meta, "sandbox-3"); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if once, again := attempt(), attempt(); once != again {
+		t.Errorf("a retry's token %q, want the first attempt's %q", again, once)
 	}
 }

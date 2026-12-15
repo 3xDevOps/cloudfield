@@ -193,7 +193,10 @@ type Checkout struct {
 	// gitengine.ResetCarriedGit does.
 	Settings []byte `protobuf:"bytes,11,opt,name=settings,proto3" json:"settings,omitempty"`
 	// exclude is the .git/info/exclude that goes with settings.
-	Exclude       []byte `protobuf:"bytes,12,opt,name=exclude,proto3" json:"exclude,omitempty"`
+	Exclude []byte `protobuf:"bytes,12,opt,name=exclude,proto3" json:"exclude,omitempty"`
+	// reset_token is the token of that reset, which a record the reset left
+	// in the checkout must carry to count.
+	ResetToken    string `protobuf:"bytes,13,opt,name=reset_token,json=resetToken,proto3" json:"reset_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -310,6 +313,13 @@ func (x *Checkout) GetExclude() []byte {
 		return x.Exclude
 	}
 	return nil
+}
+
+func (x *Checkout) GetResetToken() string {
+	if x != nil {
+		return x.ResetToken
+	}
+	return ""
 }
 
 type SetupReply struct {
@@ -3095,7 +3105,7 @@ const file_git_proto_rawDesc = "" +
 	"GitFailure\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"G\n" +
 	"\fSetupRequest\x127\n" +
-	"\tcheckouts\x18\x01 \x03(\v2\x19.aether.guest.v1.CheckoutR\tcheckouts\"\xa3\x02\n" +
+	"\tcheckouts\x18\x01 \x03(\v2\x19.aether.guest.v1.CheckoutR\tcheckouts\"\xc4\x02\n" +
 	"\bCheckout\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x1c\n" +
 	"\tworkspace\x18\x02 \x01(\tR\tworkspace\x12\x16\n" +
@@ -3110,7 +3120,9 @@ const file_git_proto_rawDesc = "" +
 	"\x04head\x18\n" +
 	" \x01(\tR\x04head\x12\x1a\n" +
 	"\bsettings\x18\v \x01(\fR\bsettings\x12\x18\n" +
-	"\aexclude\x18\f \x01(\fR\aexclude\"D\n" +
+	"\aexclude\x18\f \x01(\fR\aexclude\x12\x1f\n" +
+	"\vreset_token\x18\r \x01(\tR\n" +
+	"resetToken\"D\n" +
 	"\n" +
 	"SetupReply\x126\n" +
 	"\x06resets\x18\x01 \x03(\v2\x1e.aether.guest.v1.CheckoutResetR\x06resets\"Q\n" +
