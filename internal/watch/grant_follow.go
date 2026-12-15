@@ -134,6 +134,9 @@ func (s *Service) followGranted(ctx context.Context) error {
 			if err == nil && ok {
 				_, err = s.Follow(ctx, m, run.ID)
 			}
+			if errors.Is(err, store.ErrNotOwned) {
+				continue
+			}
 			if err != nil {
 				errs = append(errs, fmt.Errorf("follow session %s for %s: %w", run.ID, m, err))
 			}

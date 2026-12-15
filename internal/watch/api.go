@@ -170,13 +170,13 @@ func (s *Service) Create(ctx context.Context, memberID domain.MemberID, p protoc
 	if strings.HasPrefix(p.IdempotencyKey, followKeyPrefix) {
 		return protocol.WatchResult{}, invalid("idempotency_key %q: keys starting %q are the server's own", p.IdempotencyKey, followKeyPrefix)
 	}
-	return s.create(ctx, memberID, p, false)
+	return s.create(ctx, memberID, p, false, false)
 }
 
 // create is Create; with baseline set, for the assistant that just acted
 // on the run, the need it stands in now is taken as already announced, and
 // an end it already reached is announced.
-func (s *Service) create(ctx context.Context, memberID domain.MemberID, p protocol.WatchCreateParams, baseline bool) (protocol.WatchResult, error) {
+func (s *Service) create(ctx context.Context, memberID domain.MemberID, p protocol.WatchCreateParams, baseline, held bool) (protocol.WatchResult, error) {
 	if p.IdempotencyKey != "" {
 		w, err := s.store.GetWatchByIdempotencyKey(ctx, memberID, p.IdempotencyKey)
 		if err == nil {
@@ -227,7 +227,7 @@ func (s *Service) create(ctx context.Context, memberID domain.MemberID, p protoc
 		Repo: p.Target.Repo, Number: p.Target.Number,
 		TargetTitle: title, Conditions: conditions, Label: lbl, Source: source, State: protocol.WatchActive,
 		Fired: fired, IdempotencyKey: p.IdempotencyKey, CreatedAt: now, UpdatedAt: now, ExpiresAt: expires,
-		NextCheckAt: &now, RelayTo: relay,
+		NextCheckAt: &now, RelayTo: relay, Held: held,
 	}
 	if p.Target.Kind == protocol.WatchTargetPR || len(prConditionsOf(conditions)) > 0 {
 		prTitle, verr := s.pr.Validate(ctx, memberID, p.Target)

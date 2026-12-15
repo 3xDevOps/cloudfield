@@ -1,6 +1,8 @@
 package watch
 
 import (
+	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -180,5 +182,75 @@ func TestAHandoffEndsAReleasedFollow(t *testing.T) {
 	}
 	if open, err := h.db.OpenMemberEvents(h.ctx, h.ada.ID); err != nil || len(open) != 0 {
 		t.Fatalf("Ada's events = %+v, %v; want none", open, err)
+	}
+}
+
+// handOnBeforeWrite hands run to member to just before the first watch is
+// written, as a handoff landing between a follow's read of the session
+// and its write.
+type handOnBeforeWrite struct {
+	*passCounter
+	t    *testing.T
+	once sync.Once
+	run  domain.RunID
+	to   domain.MemberID
+}
+
+func (s *handOnBeforeWrite) CreateWatch(ctx context.Context, w *store.Watch) error {
+	s.once.Do(func() {
+		if err := s.TransferRun(ctx, s.run, s.to); err != nil {
+			s.t.Error(err)
+		}
+	})
+	return s.passCounter.CreateWatch(ctx, w)
+}
+
+// A follow of a member's own session writes nothing once the session
+// changed hands after it was read, so the earlier owner hears nothing of
+// the new owner's needs.
+func TestAFollowWritesNothingOnASessionHandedOnMeanwhile(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	_ = h.svc.Close()
+	if err := h.db.MarkAssistantFirstPrompt(h.ctx, h.ada.ID, h.clock.now()); err != nil {
+		t.Fatal(err)
+	}
+	phone := h.subscribe(h.ada)
+	run := h.run(h.ada, "Fix the login redirect")
+	st := &handOnBeforeWrite{passCounter: h.bg, t: t, run: run.ID, to: h.bob.ID}
+	svc, err := New(Config{
+		Store: st, Bus: h.bus, Runs: h.runs, Push: h.push, Head: h.log.LastSeq,
+		Debounce: 50 * time.Millisecond, Tick: 50 * time.Millisecond, Now: h.clock.now,
+		Events: &memberevent.Recorder{Store: h.db, Now: h.clock.now, Wake: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = svc.Start(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	h.svc = svc
+	h.eventually("the session handed to Bob", func() bool {
+		got, gerr := h.db.GetRun(h.ctx, run.ID)
+		return gerr == nil && got.MemberID == h.bob.ID
+	})
+	h.runs.ask(run.ID, "p1", "Run the migration?")
+	h.publish(run.ID, events.RunInputPayload{PendingInputs: h.runs.PendingInputs(run.ID)})
+	h.settle()
+	watches, err := h.db.ListWatches(h.ctx, store.WatchFilter{MemberID: h.ada.ID, RunID: run.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range watches {
+		if w.State != protocol.WatchExpired && w.State != protocol.WatchDone {
+			t.Fatalf("Ada's watch on Bob's session = %s, held %v; want none live", w.State, w.Held)
+		}
+		if notes := h.notices(w.ID); len(notes) != 0 {
+			t.Fatalf("Ada's notices on Bob's session = %q; want none", bodies(notes))
+		}
+	}
+	if n := phone.received.Load(); n != 0 {
+		t.Fatalf("Ada's phone after Bob's session asked = %d pushes; want none", n)
 	}
 }

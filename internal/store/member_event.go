@@ -119,7 +119,7 @@ func (d *DB) RecordMemberEvent(ctx context.Context, e *MemberEvent) (bool, error
 				return txErr
 			}
 			if !owned {
-				return errNotOwned
+				return ErrNotOwned
 			}
 		}
 		res, txErr := tx.ExecContext(ctx, `INSERT INTO member_events (id, member_id, need_key, kind, priority, run_id, payload, state, attempts, created_at, handled_at, tree_root, level)
@@ -147,7 +147,7 @@ func (d *DB) RecordMemberEvent(ctx context.Context, e *MemberEvent) (bool, error
 		*e = *got
 		return nil
 	})
-	if errors.Is(err, errNotOwned) {
+	if errors.Is(err, ErrNotOwned) {
 		return false, nil
 	}
 	if err != nil {
@@ -155,8 +155,6 @@ func (d *DB) RecordMemberEvent(ctx context.Context, e *MemberEvent) (bool, error
 	}
 	return created, nil
 }
-
-var errNotOwned = errors.New("store: the member does not own the session")
 
 func (d *DB) MoveMemberEvent(ctx context.Context, member domain.MemberID, needKey, from, to string, at time.Time) (bool, error) {
 	when, err := encodeTime(at)

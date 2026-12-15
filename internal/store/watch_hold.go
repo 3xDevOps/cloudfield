@@ -3,16 +3,41 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
-// HoldWatch marks watch id as kept by a grant until ReleaseWatch.
+// ErrNotOwned refuses to hold a watch, or record a member's event, on a
+// session the member does not own now, adopted.
+var ErrNotOwned = errors.New("store: the member does not own the session")
+
+// runOwnedNow is whether session ?1 belongs to member ?2, adopted.
+const runOwnedNow = `EXISTS (SELECT 1 FROM runs r WHERE r.id = ? AND r.member_id = ? AND NOT r.adoption_needed)`
+
+// watchRunOwned is whether the watch's session belongs to its member,
+// adopted.
+const watchRunOwned = `EXISTS (SELECT 1 FROM runs r WHERE r.id = watches.run_id AND r.member_id = watches.member_id AND NOT r.adoption_needed)`
+
+// HoldWatch marks watch id as kept by a grant until ReleaseWatch:
+// ErrNotOwned when its member does not own its session now, adopted.
 func (d *DB) HoldWatch(ctx context.Context, id string) error {
-	if _, err := d.db.ExecContext(ctx, `UPDATE watches SET held = 1, version = version + 1 WHERE id = ? AND held = 0`, id); err != nil {
+	res, err := d.db.ExecContext(ctx, `UPDATE watches SET held = 1, version = version + 1 WHERE id = ? AND held = 0 AND `+watchRunOwned, id)
+	if err != nil {
 		return fmt.Errorf("store: hold watch %s: %w", id, err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 1 {
+		return err
+	}
+	var held bool
+	err = d.db.QueryRowContext(ctx, `SELECT held FROM watches WHERE id = ?`, id).Scan(&held)
+	switch {
+	case err != nil:
+		return fmt.Errorf("store: hold watch %s: %w", id, mapNoRows(err))
+	case !held:
+		return fmt.Errorf("store: hold watch %s: %w", id, ErrNotOwned)
 	}
 	return nil
 }
