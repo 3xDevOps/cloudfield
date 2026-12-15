@@ -83,6 +83,12 @@ var readsSessionText = map[string]string{
 // holds no text a session wrote.
 var noSessionText = map[string]string{}
 
+// serverLogMethods are read by super admins only and are judged apart from
+// noSessionText.
+var serverLogMethods = map[string]string{
+	protocol.MethodServerLogTail: "the server's log, for super admins only",
+}
+
 func init() {
 	for reason, methods := range map[string][]string{
 		"answers with members, their devices, identities, invitations, colors, names, git identities, roles and reviewers; names no session": {
@@ -215,6 +221,8 @@ func TestEveryControlMethodSaysHowItReadsCarriedText(t *testing.T) {
 	for _, m := range methods {
 		_, reads := readsSessionText[m]
 		_, none := noSessionText[m]
+		_, logged := serverLogMethods[m]
+		none = none || logged
 		reads = reads || strings.HasPrefix(m, "dev.")
 		switch {
 		case reads && none:
@@ -223,7 +231,7 @@ func TestEveryControlMethodSaysHowItReadsCarriedText(t *testing.T) {
 			t.Errorf("%s is in neither readsSessionText nor noSessionText: say where its result reads a carried session's text through carry.Reads, or why it holds none", m)
 		}
 	}
-	for _, listed := range []map[string]string{readsSessionText, noSessionText} {
+	for _, listed := range []map[string]string{readsSessionText, noSessionText, serverLogMethods} {
 		for m := range listed {
 			if !slices.Contains(methods, m) {
 				t.Errorf("%s is listed but the control channel serves no such method", m)
