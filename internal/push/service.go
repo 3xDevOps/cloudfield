@@ -96,6 +96,9 @@ type Config struct {
 	// re-read Now when they fire, so a clock that jumps does not wake a
 	// waiting notice early.
 	Now func() time.Time
+	// Holds has a question's or a request's push wait while the member's
+	// Assistant may answer it. Nil holds none.
+	Holds Holds
 }
 
 // Need is a need as a Sink hears of it: Key identifies it, Body is the
@@ -146,6 +149,7 @@ type Service struct {
 	sink    Sink
 	sources map[string]DigestSource
 	cards   Cards
+	holds   Holds
 	// recovered is Config.Recovered.
 	recovered <-chan struct{}
 	// started is when Start ran. A run standing in a need it entered before
@@ -156,8 +160,10 @@ type Service struct {
 	stop  context.CancelFunc
 	carry carryWatch
 
-	mu     sync.Mutex
-	sub    events.Subscription
+	mu  sync.Mutex
+	sub events.Subscription
+	// loop is the context the watchers run in, set by Start.
+	loop   context.Context
 	closed bool
 	active map[domain.MemberID]time.Time
 	// watched holds, for every run with a watcher, the signal that has it
@@ -244,6 +250,7 @@ func New(cfg Config) (*Service, error) {
 		client:  cfg.Client,
 		quiet:   cfg.Quiet,
 		now:     cfg.Now,
+		holds:   cfg.Holds,
 
 		recovered: cfg.Recovered,
 		sink:      noSink{},
@@ -278,7 +285,7 @@ func (s *Service) Start(ctx context.Context) error {
 	}
 	loopCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	s.mu.Lock()
-	s.sub, s.stop, s.started = sub, cancel, time.Now()
+	s.sub, s.stop, s.started, s.loop = sub, cancel, time.Now(), loopCtx
 	s.mu.Unlock()
 	restored := s.restoreCards(ctx)
 	s.wg.Go(func() { s.consume(loopCtx, sub) })
@@ -369,6 +376,8 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 	// shown is the need the sink last took, so one announced before and
 	// back after another is shown again.
 	var shown string
+	// pushNow is every need whose push no longer waits on a hold.
+	pushNow := map[string]bool{}
 	for {
 		run, n, inputs, held, err := s.readInputs(ctx, id)
 		if err == nil {
@@ -434,11 +443,16 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 				continue
 			}
 		}
-		if n != nil && !n.since.IsZero() && n.since.Before(s.startedAt()) {
+		// A need whose hold a restart released is still owed its push.
+		if n != nil && !announced[n.key] && !n.since.IsZero() && n.since.Before(s.startedAt()) && !s.owed(ctx, run, n) {
 			announced[n.key] = true
 		}
 		if n != nil && (!announced[n.key] || shown != "" && shown != n.key) {
-			if wait := s.freeAt(n.member).Sub(s.now()); wait > 0 {
+			wait := s.freeAt(n.member).Sub(s.now())
+			if wait <= 0 && !announced[n.key] {
+				wait = s.holdFor(ctx, run, n, pushNow)
+			}
+			if wait > 0 {
 				wake = time.After(wait)
 			} else if !announced[n.key] && s.offer(ctx, run, n, offered) {
 				continue
@@ -446,6 +460,9 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 				slog.Warn("push: the sink did not take a need; trying again later", "run", id, "in", retry, "error", err)
 				wake = time.After(retry)
 			} else {
+				if !announced[n.key] {
+					s.pushed(ctx, run, n)
+				}
 				announced[n.key], shown = true, n.key
 			}
 		}

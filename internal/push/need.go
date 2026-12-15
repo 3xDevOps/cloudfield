@@ -59,6 +59,10 @@ type need struct {
 	digest bool
 	// url is the dashboard path a click opens, empty for the run.
 	url string
+	// question is the id of the question a question need asks, and
+	// request the request a request need waits on.
+	question string
+	request  *domain.RunInputRequest
 }
 
 // loopingDefaults is how many of a run's questions may take their default
@@ -125,7 +129,7 @@ func (s *Service) asked(ctx context.Context, run *domain.Run, n *need) (*need, e
 		return nil, err
 	}
 	return &need{key: "question:" + first.ID, body: clip("Asks you: "+first.Text, maxBodyRunes), urgency: urgencyHigh, since: first.CreatedAt,
-		member: recipient, url: QuestionLink(first.ID), digest: first.Urgency == protocol.QuestionUrgencyFYI || defaulted >= loopingDefaults || withdrawn >= loopingWithdrawals}, nil
+		member: recipient, url: QuestionLink(first.ID), question: first.ID, digest: first.Urgency == protocol.QuestionUrgencyFYI || defaulted >= loopingDefaults || withdrawn >= loopingWithdrawals}, nil
 }
 
 // questionRecipient is the member run's questions go to as question.answer
@@ -189,7 +193,7 @@ func needOf(run *domain.Run, inputs []domain.RunInputRequest, held bool) *need {
 	inputs = withoutCarry(inputs)
 	for i := range inputs {
 		if inputs[i].SessionID == domain.SudoSessionID {
-			return &need{key: inputKey(&inputs[i]), body: "Permission requested", urgency: urgencyHigh, answer: inputs[i].ID}
+			return &need{key: inputKey(&inputs[i]), body: "Permission requested", urgency: urgencyHigh, answer: inputs[i].ID, request: &inputs[i]}
 		}
 	}
 	if request := firstInput(inputs, "permission"); request != nil {
@@ -197,14 +201,14 @@ func needOf(run *domain.Run, inputs []domain.RunInputRequest, held bool) *need {
 		if run.ACP {
 			body = "Permission requested"
 		}
-		return &need{key: inputKey(request), body: body, urgency: urgencyHigh, answer: request.ID}
+		return &need{key: inputKey(request), body: body, urgency: urgencyHigh, answer: request.ID, request: request}
 	}
 	if request := firstInput(inputs, "question", "form", "extension_ui"); request != nil && !background {
 		body := "Question: answer in the terminal"
 		if run.ACP {
 			body = "Question from the agent"
 		}
-		return &need{key: inputKey(request), body: body, urgency: urgencyHigh, answer: request.ID}
+		return &need{key: inputKey(request), body: body, urgency: urgencyHigh, answer: request.ID, request: request}
 	}
 	body := statusBody(run)
 	if body == "" {
