@@ -64,8 +64,12 @@ func (f *ciStoreFake) RecordCarryRepoScan(_ context.Context, repository, baseCom
 func (f *ciStoreFake) RecordCarryRepoRead(_ context.Context, repository, workflowDefault string, by domain.MemberID, at time.Time, readErr string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	_, stored := f.rows[repository]
 	row := f.row(repository)
-	row.Default, row.ReadBy, row.ReadAt, row.Error = workflowDefault, by, at, readErr
+	if readErr == "" || !stored {
+		row.Default, row.ReadBy = workflowDefault, by
+	}
+	row.ReadAt, row.Error = at, readErr
 	f.rows[repository] = row
 	return nil
 }
@@ -202,6 +206,34 @@ func TestRepoFallbackGateWalk(t *testing.T) {
 			t.Fatalf("stale read: reads = %d, mode = %s", reader.reads, mode)
 		}
 	})
+
+	for name, reader := range map[string]*readerFake{
+		"refused re-read keeps write": {value: "unknown"},
+		"failed re-read keeps write":  {value: "", err: errors.New("github: API request failed")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := &ciStoreFake{rows: map[string]store.CarryRepoCI{},
+				runs:       map[domain.RunID]*domain.Run{"run-1": {ID: "run-1", WorkspaceID: "ws-1"}},
+				workspaces: map[domain.WorkspaceID]*domain.Workspace{"ws-1": {ID: "ws-1", Origin: "https://github.com/acme/app.git"}}}
+			ci := NewCI(st, clean, reader)
+			now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+			ci.now = func() time.Time { return now }
+			if err := st.RecordCarryRepoRead(t.Context(), "acme/app", "write", "mem-1", now.Add(-25*time.Hour), ""); err != nil {
+				t.Fatal(err)
+			}
+			if err := ci.Check(t.Context(), "acme/app", "ws-1", "main", "abc123", "mem-2"); err != nil {
+				t.Fatal(err)
+			}
+			ci.reads.Wait()
+			row := st.rows["acme/app"]
+			if reader.reads != 1 || row.Default != "write" || row.ReadBy != "mem-1" || row.Error == "" || !row.ReadAt.Equal(now) {
+				t.Fatalf("reads = %d, row = %+v", reader.reads, row)
+			}
+			if why, fallback, err := ci.Fallback(t.Context(), "run-1"); err != nil || !fallback || why != reason.CIWrite {
+				t.Fatalf("after the failed read: %s, %v, %v", why, fallback, err)
+			}
+		})
+	}
 
 	t.Run("not yet read", func(t *testing.T) {
 		ci := NewCI(&ciStoreFake{rows: map[string]store.CarryRepoCI{}}, clean, &readerFake{})

@@ -175,8 +175,11 @@ func (c *CI) readInBackground(repository string, member domain.MemberID) {
 		defer cancel()
 		workflowDefault, err := c.reader.WorkflowPermission(ctx, member, repository)
 		readErr := ""
-		if err != nil {
+		switch {
+		case err != nil:
 			workflowDefault, readErr = "unknown", err.Error()
+		case workflowDefault != "read" && workflowDefault != "write":
+			workflowDefault, readErr = "unknown", "github.com did not tell this login the default workflow permission"
 		}
 		if err := c.store.RecordCarryRepoRead(ctx, repository, workflowDefault, member, c.now(), readErr); err != nil {
 			slog.Warn("carry: record the workflow permission read", "repository", repository, "error", err)
