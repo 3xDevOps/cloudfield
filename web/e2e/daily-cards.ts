@@ -65,6 +65,7 @@ export async function plantDaily(page: Page) {
   let assistant: WebSocketRoute | undefined
   let events: WebSocketRoute | undefined
   let seq = 0
+  let turn = 0
   let calls = 0
 
   const confirmation = ({ card, created_at, expires_at }: { card: Card; created_at: string; expires_at: string }) => ({
@@ -90,7 +91,7 @@ export async function plantDaily(page: Page) {
   })
   const frame = (kind: string, fields: Record<string, unknown>) => {
     seq++
-    return { seq, item: { seq, epoch: 0, time: at(), turn: 1, kind, ...fields } }
+    return { seq, item: { seq, epoch: 0, time: at(), turn, kind, ...fields } }
   }
   const call = (card: Card, state: string) => frame('tool_call', {
     tool_call: { id: `call-${card.id}`, title: card.tool, tool_kind: 'other', status: state, tool_name: `mcp__aether__${card.tool}`, raw_input: card.input },
@@ -137,14 +138,16 @@ export async function plantDaily(page: Page) {
 
   return {
     confirmed,
-    /** The card waits: its call runs in the Assistant's turn, and Needs you hears of it. */
-    raise: (card: Card) => {
+    /** The card waits: its call runs in a new turn of the Assistant's, after `prompt` when given, and Needs you hears of it. */
+    raise: (card: Card, prompt?: string) => {
       waiting.set(card.id, { card, created_at: at(), expires_at: at(600_000) })
-      stream(frame('turn_start', {}), call(card, 'in_progress'), { status: status('running') })
+      turn++
+      const asked = prompt ? [frame('message', { message: { role: 'user', message_id: `ask-${card.id}`, text: prompt, complete: true } })] : []
+      stream(frame('turn_start', {}), ...asked, call(card, 'in_progress'), { status: status('running') })
       cardsChanged()
     },
-    /** The card ends as the server records it: done, or a fact changed, or declined. */
-    end: (card: Card, outcome: 'succeeded' | 'failed' | 'declined', error?: string) => {
+    /** The card ends as the server records it: done, or a fact changed, or declined; the Assistant then says `reply` when given. */
+    end: (card: Card, outcome: 'succeeded' | 'failed' | 'declined', error?: string, reply?: string) => {
       const was = waiting.get(card.id)
       waiting.delete(card.id)
       const record = {
@@ -157,6 +160,7 @@ export async function plantDaily(page: Page) {
         { status: status('running') },
         frame('notice', { notice: { severity: outcome === 'failed' ? 'error' : 'info', title, action: record } }),
         call(card, outcome === 'succeeded' ? 'completed' : 'failed'),
+        ...(reply ? [frame('message', { message: { role: 'assistant', message_id: `reply-${card.id}`, text: reply, complete: true } })] : []),
         frame('turn_end', { stop_reason: 'end_turn' }),
         { status: status() },
       )

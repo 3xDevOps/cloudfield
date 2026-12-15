@@ -102,3 +102,38 @@ test('a waiting card taller than its room shows a fade above its buttons until i
   await dock.evaluate((box) => box.scrollTo(0, box.scrollHeight))
   await expect.poll(fade).toBe('none')
 })
+
+test('a long conversation stays on its newest row as a card docks and is declined, and no card covers another', async ({ page, aether }) => {
+  const { alice } = await shop(aether)
+  const planted = await plantDaily(page)
+  await page.goto(`${alice.url}&assistant=1`)
+  await planted.connected()
+  const assistant = page.locator('#assistant')
+  const log = assistant.getByRole('log', { name: 'Assistant conversation' })
+  for (let i = 1; i <= 8; i++) {
+    const card: Card = { ...editCard, id: `card-edit-${i}`, summary: `${editCard.summary} (${i})` }
+    planted.raise(card, `Fix the redirect, take ${i}.`)
+    const waiting = assistant.getByRole('group', { name: `Approve this action? ${card.summary}` })
+    await waiting.getByRole('button', { name: 'Save edit' }).click()
+    await expect.poll(() => planted.confirmed.length).toBe(i)
+    planted.end(card, 'succeeded', undefined, `Saved take ${i}; the redirect test passes.`)
+    await expect(waiting).toBeHidden()
+  }
+  await expect(log.getByText('Saved take 8; the redirect test passes.')).toBeInViewport()
+
+  planted.raise(removeCard, 'Remove the legacy export files.')
+  const docked = assistant.getByRole('group', { name: `Approve this action? ${removeCard.summary}` })
+  const row = log.getByRole('group', { name: `Removing ${removed.join(', ')} in session ${runID}. Waiting for your approval` })
+  await expect(docked).toBeVisible()
+  await expect(row).toBeInViewport()
+  const shown = (await log.boundingBox())!
+  const card = (await docked.boundingBox())!
+  expect(shown.y + shown.height).toBeLessThanOrEqual(card.y)
+  const rowBox = (await row.boundingBox())!
+  expect(rowBox.y + rowBox.height).toBeLessThanOrEqual(shown.y + shown.height + 1)
+
+  await docked.getByRole('button', { name: 'Decline' }).click()
+  planted.end(removeCard, 'declined', undefined, 'Kept the legacy export files.')
+  await expect(docked).toBeHidden()
+  await expect(log.getByText('Kept the legacy export files.')).toBeInViewport()
+})
