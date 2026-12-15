@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/3xDevOps/cloudfield/internal/carry/credscan"
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
@@ -57,7 +58,7 @@ func TestHomeViewGateWalk(t *testing.T) {
 	t.Run("confined", func(t *testing.T) {
 		home := writeHome(t, files)
 		env := workspaceEnv()
-		v, err := HomeView(home, env, true, []string{".claude/.credentials"})
+		v, err := HomeView(home, "", env, true, []string{".claude/.credentials"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -68,7 +69,7 @@ func TestHomeViewGateWalk(t *testing.T) {
 			".config/gh/hosts.yml", ".git-credentials", ".config/git/credentials",
 			".git-credential-cache/socket", ".cache/git/credential/socket",
 			".netrc", "_netrc", ".copilot/config.json",
-			".ssh/id_ed25519", ".ssh/id_ed25519.pub", ".config/git/work",
+			".ssh", ".config/git/work",
 		}
 		if !slices.Equal(v.Hidden, wantHidden) {
 			t.Errorf("hidden = %v, want %v", v.Hidden, wantHidden)
@@ -101,7 +102,7 @@ func TestHomeViewGateWalk(t *testing.T) {
 	t.Run("unconfined", func(t *testing.T) {
 		home := writeHome(t, files)
 		env := workspaceEnv()
-		v, err := HomeView(home, env, false, nil)
+		v, err := HomeView(home, "", env, false, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -116,9 +117,21 @@ func TestHomeViewGateWalk(t *testing.T) {
 		}
 	})
 
+	t.Run("credential an earlier start left in the overlay", func(t *testing.T) {
+		home := writeHome(t, map[string]string{".gitconfig": "[user]\n\tname = Made Up\n"})
+		upper := writeHome(t, map[string]string{".gitconfig": "[credential]\n\thelper = \"!f() { echo password=made-up; }; f\"\n"})
+		v, err := HomeView(home, upper, workspaceEnv(), true, nil)
+		if err != nil || !slices.Contains(v.Hidden, ".gitconfig") {
+			t.Errorf("hidden = %v, %v; want the overlay's .gitconfig", v.Hidden, err)
+		}
+		if v, err = HomeView(home, filepath.Join(t.TempDir(), "none"), workspaceEnv(), true, nil); err != nil || slices.Contains(v.Hidden, ".gitconfig") {
+			t.Errorf("no overlay yet: hidden = %v, %v", v.Hidden, err)
+		}
+	})
+
 	t.Run("no home", func(t *testing.T) {
 		env := workspaceEnv()
-		v, err := HomeView("", env, true, nil)
+		v, err := HomeView("", "", env, true, nil)
 		if err != nil || v.Hidden != nil || env["GITHUB_TOKEN"] != "" {
 			t.Errorf("view = %+v, %v; env = %v", v, err, env)
 		}
@@ -153,7 +166,7 @@ func TestHomeViewGateWalk(t *testing.T) {
 			}
 		},
 		"git configuration includes past the bound": func(t *testing.T, home string) {
-			for i := range maxGitConfigs {
+			for i := range credscan.MaxGitConfigs {
 				name := filepath.Join(home, fmt.Sprintf("inc%d", i))
 				if i == 0 {
 					name = filepath.Join(home, ".gitconfig")
@@ -161,6 +174,23 @@ func TestHomeViewGateWalk(t *testing.T) {
 				if err := os.WriteFile(name, fmt.Appendf(nil, "[include]\n\tpath = ~/inc%d\n", i+1), 0o600); err != nil {
 					t.Fatal(err)
 				}
+			}
+		},
+		"git configuration too large to read whole": func(t *testing.T, home string) {
+			big := strings.Repeat("# made-up\n", credscan.MaxGitConfigSize/10+1)
+			if err := os.WriteFile(filepath.Join(home, ".gitconfig"), []byte(big), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"SSH key with a second name in the home": func(t *testing.T, home string) {
+			if err := os.MkdirAll(filepath.Join(home, ".ssh", "keys"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(home, ".ssh", "keys", "deploy"), []byte("made-up key\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Link(filepath.Join(home, ".ssh", "keys", "deploy"), filepath.Join(home, "backup")); err != nil {
+				t.Fatal(err)
 			}
 		},
 		"hard-linked .git-credentials": func(t *testing.T, home string) {
@@ -176,11 +206,11 @@ func TestHomeViewGateWalk(t *testing.T) {
 			home := t.TempDir()
 			setup(t, home)
 			logins := []string{".claude/.credentials"}
-			if got, err := HomeReason(home, logins); got != reason.HomeLinks || err != nil {
+			if got, err := HomeReason(home, "", logins); got != reason.HomeLinks || err != nil {
 				t.Errorf("reason = %q, %v; want %q", got, err, reason.HomeLinks)
 			}
 			// A link made after the decision fails the confined start.
-			_, err := HomeView(home, workspaceEnv(), true, logins)
+			_, err := HomeView(home, "", workspaceEnv(), true, logins)
 			var hide *HideError
 			if !errors.As(err, &hide) || !strings.HasPrefix(err.Error(), "hide ") || !strings.Contains(err.Error(), " from the carried session: ") {
 				t.Fatalf("err = %v, want a hide error", err)
@@ -194,7 +224,7 @@ func TestHomeViewGateWalk(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, h := range []string{"", home} {
-			if got, err := HomeReason(h, nil); got != "" || err != nil {
+			if got, err := HomeReason(h, "", nil); got != "" || err != nil {
 				t.Errorf("home %q: reason = %q, %v; want none", h, got, err)
 			}
 		}

@@ -831,6 +831,10 @@ type fakeGit struct {
 	reopenHook func(context.Context) error
 	// reopenOrigins is the origins the last ReopenRunCheckout was given.
 	reopenOrigins map[domain.WorkspaceID]string
+	// reorigins counts ReoriginRunCheckout calls.
+	reorigins int
+	// kept is what KeptCheckoutOf reports per checkout; absent is not kept.
+	kept map[domain.RunID]gitengine.KeptCheckout
 
 	mu sync.Mutex
 	// historyErr fails RemoveRunHistory.
@@ -1034,16 +1038,23 @@ func (g *fakeGit) CreateRunCheckoutAt(_ context.Context, ws domain.WorkspaceID, 
 	return path, branch, nil
 }
 
-func (g *fakeGit) ReoriginRunCheckout(_ context.Context, run *domain.Run, origins map[domain.WorkspaceID]string) error {
+func (g *fakeGit) ReoriginRunCheckout(_ context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, _ bool) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.reopenOrigins = maps.Clone(origins)
+	g.reorigins++
 	return nil
+}
+
+func (g *fakeGit) KeptCheckoutOf(key domain.RunID) (gitengine.KeptCheckout, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.kept[key], nil
 }
 
 // ReopenRunCheckout reuses a checkout CreateRunCheckoutAt left, and makes
 // any other new at the branch tip.
-func (g *fakeGit) ReopenRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, _ bool) (gitengine.Reopened, error) {
+func (g *fakeGit) ReopenRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, _, _ bool) (gitengine.Reopened, error) {
 	g.mu.Lock()
 	g.reopenOrigins = maps.Clone(origins)
 	hook := g.reopenHook

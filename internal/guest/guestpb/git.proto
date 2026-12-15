@@ -118,9 +118,6 @@ message Checkout {
   // place of the commit the disk was cut at, as for a session reopened on a
   // new disk. Install brings its objects first; base stays the fork point.
   string head = 10;
-  // set_origin sets origin as the origin remote on every boot, not only the
-  // first.
-  bool set_origin = 11;
 }
 
 message SetupReply {}

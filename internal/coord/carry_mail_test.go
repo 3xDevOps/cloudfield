@@ -27,6 +27,12 @@ func (f *fakeCarryMail) RefuseMail(_ context.Context, run, to domain.RunID, meth
 	return method + ": a carried session messages only carried sessions; ask the person with cloudfield-internal ask", nil
 }
 
+func (f *fakeCarryMail) Confined(_ context.Context, run domain.RunID) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.confined[run], nil
+}
+
 func TestCarriedMailGateWalk(t *testing.T) {
 	carried := &fakeCarryMail{confined: map[domain.RunID]bool{}}
 	h := newHarness(t, 3, withQuestions(func(domain.RunID) bool { return true }), func(c *Config) { c.CarryMail = carried })
@@ -74,6 +80,28 @@ func TestCarriedMailGateWalk(t *testing.T) {
 	for i := range want {
 		if carried.asked[i] != want[i] {
 			t.Fatalf("targets checked = %v, want %v", carried.asked, want)
+		}
+	}
+}
+
+// coord.status tells a session whose sandbox started confined that it is
+// carried, which picks the carried text of cloudfield-internal skill git.
+func TestConfinedStatusSelectsCarriedGitSkill(t *testing.T) {
+	carried := &fakeCarryMail{confined: map[domain.RunID]bool{}}
+	h := newHarness(t, 2, func(c *Config) { c.CarryMail = carried })
+	h.start()
+	plain, confined := h.run(0), h.run(1)
+	carried.confined[confined] = true
+	for _, r := range []domain.RunID{plain, confined} {
+		if _, err := h.svc.Provision(t.Context(), r, nil); err != nil {
+			t.Fatal(err)
+		}
+		var status protocol.CoordStatusResult
+		if err := h.dial(t, r).Call(protocol.MethodCoordStatus, nil, &status); err != nil {
+			t.Fatal(err)
+		}
+		if status.Carried != (r == confined) {
+			t.Errorf("%s: carried = %v", r, status.Carried)
 		}
 	}
 }

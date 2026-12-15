@@ -12,7 +12,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -387,7 +386,7 @@ func (s *Scheduler) reattach(ctx context.Context, entry *supervised, restored bo
 
 // resupplyCacheMount gives a resuming session VM the run cache mount the
 // scheduler builds for it from the session's own member, the same mount launch
-// builds: the host path is the member's run pool, and an isolated run keeps its
+// builds: the host path is the member's pool runCachePool names, and an isolated run keeps its
 // cache overlay so a stop does not promote its cache to the pool. The runtime
 // adds the mount when the record has none, as a migrated record does, and
 // overwrites one already present. It is best effort: when it cannot derive a
@@ -406,7 +405,7 @@ func (s *Scheduler) resupplyCacheMount(ctx context.Context, run *domain.Run, cid
 	unlock := s.cfg.Homes.LockCaches(member)
 	defer unlock()
 	mount := runtime.Mount{
-		HostPath:      filepath.Join(s.cfg.Homes.CacheRoot(), string(member), memberhome.CachePoolRuns, "data"),
+		HostPath:      filepath.Join(s.cfg.Homes.CacheRoot(), string(member), s.runCachePool(run.ID, run.WorkspaceID), "data"),
 		ContainerPath: "/aether-cache",
 		Kind:          runtime.MountCache,
 	}

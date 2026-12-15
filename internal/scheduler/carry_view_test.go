@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,9 +13,11 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -83,8 +86,12 @@ func TestConfinedStartEmptiesForgeTokens(t *testing.T) {
 			continue
 		}
 		// Set, and empty: an image's ENV cannot supply one that is absent.
+		// The signing agent and the home's own .gitconfig are set over them.
+		if got := plan.Env["GIT_CONFIG_GLOBAL"]; got != path.Join(plan.Home, ".gitconfig") {
+			t.Errorf("GIT_CONFIG_GLOBAL = %q, want the home's .gitconfig", got)
+		}
 		for _, name := range carry.ForgeTokenVariables {
-			if name == "SSH_AUTH_SOCK" {
+			if name == "SSH_AUTH_SOCK" || name == "GIT_CONFIG_GLOBAL" {
 				continue
 			}
 			if value, set := plan.Env[name]; !set || value != "" {
@@ -290,5 +297,110 @@ func TestCarriedPoolCountsInMemberCaches(t *testing.T) {
 		if _, err := homes.CachePath(e.member.ID, bad); err == nil {
 			t.Errorf("pool %q was admitted", bad)
 		}
+	}
+}
+
+// A confined sandbox's /tmp holds no path to its home overlay's layers.
+func TestConfinedScratchExcludesHomeLayers(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t)
+	for _, permission := range []domain.Permission{domain.PermissionDefault, domain.PermissionRoot, domain.PermissionIsolated} {
+		run := &domain.Run{ID: domain.RunID("run-" + string(permission)), Permission: permission}
+		e.confine(run.ID, true)
+		plan, err := e.sched.BuildEnvironmentPlan(t.Context(), run, e.ws, e.member, harness.Profile{}, EnvironmentPurposeRun)
+		if err != nil {
+			t.Fatalf("%s: %v", permission, err)
+		}
+		layers := plan.Mounts[0].Overlay
+		if layers == "" {
+			t.Fatalf("%s: the home is not an overlay", permission)
+		}
+		for _, m := range plan.Mounts {
+			if m.ContainerPath != "/tmp" {
+				continue
+			}
+			if rel, err := filepath.Rel(m.HostPath, layers); err == nil && !strings.HasPrefix(rel, "..") {
+				t.Errorf("%s: /tmp is %s, which holds the overlay's layers at %s", permission, m.HostPath, layers)
+			}
+		}
+	}
+}
+
+// A confined session VM that wakes gets its workspace's carried pool as the
+// cache mount a later stop promotes to, never the member's runs pool.
+func TestConfinedVMWakeKeepsTheCarriedCachePool(t *testing.T) {
+	t.Parallel()
+	homes := newCacheHomes(t)
+	rt := &cachePathRuntime{}
+	s := &Scheduler{cfg: Config{Homes: homes, Runtime: rt, StateDir: t.TempDir()}, runs: map[domain.RunID]*supervised{
+		"run-carried": {runID: "run-carried", confined: carry.Confinement{Confined: true}},
+	}}
+	member := domain.MemberID("member")
+	for _, run := range []*domain.Run{
+		{ID: "run-carried", MemberID: member, WorkspaceID: "ws-1"},
+		{ID: "run-plain", MemberID: member, WorkspaceID: "ws-1"},
+	} {
+		s.resupplyCacheMount(t.Context(), run, runtime.ID("vm-"+run.ID))
+	}
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	want := map[runtime.ID]string{
+		"vm-run-carried": filepath.Join(homes.CacheRoot(), string(member), memberhome.CarriedCachePool("ws-1"), "data"),
+		"vm-run-plain":   filepath.Join(homes.CacheRoot(), string(member), memberhome.CachePoolRuns, "data"),
+	}
+	if len(rt.calls) != len(want) {
+		t.Fatalf("SetCacheMount calls = %+v", rt.calls)
+	}
+	for _, c := range rt.calls {
+		if c.mount.HostPath != want[c.id] {
+			t.Errorf("%s: cache mount %s, want %s", c.id, c.mount.HostPath, want[c.id])
+		}
+	}
+}
+
+// A kept checkout whose own git configuration holds a credential, or a kept
+// VM disk whose VM last started unconfined, gives its next confined start
+// the reason checkout_credential.
+func TestCarryReopenWithLocalGitAuthorization(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t)
+	checkout := func(config string) string {
+		dir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".git", "config"), []byte(config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	plain := "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = https://github.com/example/project.git\n"
+	for _, tc := range []struct {
+		name string
+		kept gitengine.KeptCheckout
+		want reason.Reason
+	}{
+		{"no checkout kept", gitengine.KeptCheckout{}, ""},
+		{"plain configuration", gitengine.KeptCheckout{Kept: true, Path: checkout(plain)}, ""},
+		{"authorization header", gitengine.KeptCheckout{Kept: true, Path: checkout(plain + "[http \"https://github.com/\"]\n\textraHeader = AUTHORIZATION: basic bWFkZS11cDptYWRlLXVw\n")}, reason.CheckoutCredential},
+		{"URL with a password", gitengine.KeptCheckout{Kept: true, Path: checkout("[remote \"origin\"]\n\turl = https://made-up:made-up@github.com/example/project.git\n")}, reason.CheckoutCredential},
+		{"credential helper", gitengine.KeptCheckout{Kept: true, Path: checkout(plain + "[credential]\n\thelper = !made-up-helper\n")}, reason.CheckoutCredential},
+		{"include outside the repository", gitengine.KeptCheckout{Kept: true, Path: checkout(plain + "[include]\n\tpath = ~/made-up\n")}, reason.CheckoutCredential},
+		{"VM disk last started confined", gitengine.KeptCheckout{Kept: true, VM: true, Origin: carry.OriginURL(e.ws.ID)}, ""},
+		{"VM disk last started unconfined", gitengine.KeptCheckout{Kept: true, VM: true, Origin: "https://github.com/example/project.git"}, reason.CheckoutCredential},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := &domain.Run{ID: domain.RunID("run-" + strings.ReplaceAll(tc.name, " ", "-")), WorkspaceID: e.ws.ID}
+			e.git.mu.Lock()
+			if e.git.kept == nil {
+				e.git.kept = map[domain.RunID]gitengine.KeptCheckout{}
+			}
+			e.git.kept[run.ID] = tc.kept
+			e.git.mu.Unlock()
+			got, err := e.sched.viewReason(run, "", nil)
+			if err != nil || got != tc.want {
+				t.Errorf("reason = %q, %v; want %q", got, err, tc.want)
+			}
+		})
 	}
 }

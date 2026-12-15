@@ -7,34 +7,32 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
 
-func (p *gitPair) boot(t *testing.T, origin string, setOrigin bool) {
+func (p *gitPair) boot(t *testing.T, origin string) {
 	t.Helper()
 	if err := p.git.setup(testContext(t), []*guestpb.Checkout{{
 		Key: string(testRun), Workspace: string(testWorkspace), Branch: p.branch, Base: p.base, BaseBranch: "main",
-		Origin: origin, SetOrigin: setOrigin, Uid: uint32(os.Getuid()), Gid: uint32(os.Getgid()),
+		Origin: origin, Uid: uint32(os.Getuid()), Gid: uint32(os.Getgid()),
 	}}); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestSetOriginAppliesOnEveryBoot(t *testing.T) {
+// Each boot of a kept checkout, as a recreated VM's is, sets origin to the
+// one it is given whenever that or the checkout's own is the carried
+// endpoint, in both directions; any other origin stays the session's.
+func TestRecreatedVMResetsKeptOrigin(t *testing.T) {
 	p := newGitPair(t, nil)
 	const endpoint = "http://git.cloudfield.internal/ws1.git"
-	p.boot(t, endpoint, true)
-	if got := runGit(t, p.checkout, "remote", "get-url", "origin"); got != endpoint {
-		t.Fatalf("origin after the second boot = %q, want %q", got, endpoint)
-	}
-	p.boot(t, p.repo, true)
-	if got := runGit(t, p.checkout, "remote", "get-url", "origin"); got != p.repo {
-		t.Fatalf("origin after the third boot = %q, want %q", got, p.repo)
-	}
-}
-
-func TestOriginUnchangedWithoutSetOrigin(t *testing.T) {
-	p := newGitPair(t, nil)
-	before := runGit(t, p.checkout, "remote", "get-url", "origin")
-	p.boot(t, "http://git.cloudfield.internal/ws1.git", false)
-	if got := runGit(t, p.checkout, "remote", "get-url", "origin"); got != before {
-		t.Fatalf("origin = %q, want %q unchanged", got, before)
+	const fork = "https://git.example.test/made-up/fork.git"
+	for _, step := range []struct{ given, want string }{
+		{endpoint, endpoint},
+		{endpoint, endpoint},
+		{p.repo, p.repo},
+		{fork, p.repo},
+	} {
+		p.boot(t, step.given)
+		if got := runGit(t, p.checkout, "remote", "get-url", "origin"); got != step.want {
+			t.Fatalf("boot given %s: origin = %q, want %q", step.given, got, step.want)
+		}
 	}
 }

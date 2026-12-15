@@ -13,14 +13,17 @@ import (
 
 func TestShareHiddenPathIsAbsent(t *testing.T) {
 	h := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(h, ".config", "gh"), 0o755); err != nil {
-		t.Fatal(err)
+	for _, dir := range []string{".config/gh", ".ssh/keys"} {
+		if err := os.MkdirAll(filepath.Join(h, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	files := map[string]string{
 		".config/gh/hosts.yml":  "github.com:\n    oauth_token: made-up-login\n",
 		".config/gh/config.yml": "git_protocol: https\n",
 		".git-credentials":      "https://made-up:made-up@example.invalid\n",
 		"notes.txt":             "kept\n",
+		".ssh/keys/deploy":      "made-up key\n",
 	}
 	for name, data := range files {
 		if err := os.WriteFile(filepath.Join(h, name), []byte(data), 0o600); err != nil {
@@ -28,7 +31,7 @@ func TestShareHiddenPathIsAbsent(t *testing.T) {
 		}
 	}
 	s := newServer(Config{UID: uint32(os.Getuid()), GID: uint32(os.Getgid()), Shares: []Share{
-		{Source: h, Hidden: []string{".config/gh/hosts.yml", ".git-credentials"}},
+		{Source: h, Hidden: []string{".config/gh/hosts.yml", ".git-credentials", ".ssh"}},
 	}}, Reserve{MinFree: -1})
 	t.Cleanup(s.close)
 	ctx := t.Context()
@@ -38,6 +41,9 @@ func TestShareHiddenPathIsAbsent(t *testing.T) {
 		"0/.git-credentials":      unix.ENOENT,
 		"0/.config/gh/config.yml": 0,
 		"0/notes.txt":             0,
+		"0/.ssh":                  unix.ENOENT,
+		"0/.ssh/keys":             unix.ENOENT,
+		"0/.ssh/keys/deploy":      unix.ENOENT,
 	} {
 		if r, _ := s.Lookup(ctx, &guestpb.HomeNodeRequest{Path: p}); syscall.Errno(r.GetErrno()) != want {
 			t.Errorf("lookup %s = %v, want %v", p, syscall.Errno(r.GetErrno()), want)
@@ -57,7 +63,7 @@ func TestShareHiddenPathIsAbsent(t *testing.T) {
 	if names := listed("0/.config/gh"); names["hosts.yml"] || !names["config.yml"] {
 		t.Errorf("listing of .config/gh = %v, want config.yml without hosts.yml", names)
 	}
-	if names := listed("0"); names[".git-credentials"] || !names["notes.txt"] {
+	if names := listed("0"); names[".git-credentials"] || names[".ssh"] || !names["notes.txt"] {
 		t.Errorf("listing of the home = %v, want notes.txt without .git-credentials", names)
 	}
 	if r, _ := s.Open(ctx, &guestpb.HomeOpenRequest{Path: "0/.config/gh/hosts.yml", Handle: handle(1, unix.O_RDONLY)}); syscall.Errno(r.GetErrno()) != unix.ENOENT {

@@ -161,6 +161,8 @@ type Service struct {
 	// watched holds, for every run with a watcher, the signal that has it
 	// read the run again.
 	watched map[domain.RunID]chan struct{}
+	// carryWatched holds the same for each carry request of a run.
+	carryWatched map[domain.RunID]map[string]chan struct{}
 	// notices holds, for every admin with a workspace's budget notice
 	// to send, what hands its watcher the state to announce.
 	notices map[budgetKey]chan budgetDue
@@ -312,6 +314,7 @@ func (s *Service) consume(ctx context.Context, sub events.Subscription) {
 				s.wg.Go(func() { s.cardsChanged(ctx, p.MemberID) })
 			default:
 				s.changed(ctx, e.RunID)
+				s.carryChanged(ctx, e.RunID)
 			}
 		}
 	}
@@ -368,7 +371,7 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 			if devicesErr == nil {
 				s.unjoin(ctx, string(id), "")
 			}
-			if err = s.sink.Clear(ctx, id); err != nil {
+			if err = s.sinkClear(ctx, run, id); err != nil {
 				slog.Warn("push: the sink did not clear a need; trying again later", "run", id, "in", retry, "error", err)
 			}
 			if devicesErr != nil || err != nil {

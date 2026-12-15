@@ -40,7 +40,7 @@ func TestCarryMountedHomeHasNoForgeCredential(t *testing.T) {
 	canaryHome := func(t *testing.T) (string, []string) {
 		h := filepath.Join(t.TempDir(), "home")
 		writeCanaryHome(t, h)
-		hidden, err := carry.HiddenHomePaths(h, []string{agentLogin})
+		hidden, err := carry.HiddenHomePaths(h, "", []string{agentLogin})
 		if err != nil {
 			t.Fatal(err)
 		}

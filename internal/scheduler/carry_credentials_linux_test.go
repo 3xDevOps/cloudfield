@@ -4,10 +4,12 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -32,6 +34,9 @@ var forgeStores = []struct{ name, rel, content, canary string }{
 	{"credential helper in .gitconfig", ".gitconfig", "[user]\n\tname = Made Up\n[credential]\n\thelper = \"!f() { echo password=canary-helper; }; f\"\n[include]\n\tpath = .config/git/extra\n", "canary-helper"},
 	{"URL with a password in an included config", ".config/git/extra", "[url \"https://made-up:canary-include@github.com/\"]\n\tinsteadOf = https://github.com/\n", "canary-include"},
 	{"netrc", ".netrc", "machine github.com login made-up password canary-netrc\n", "canary-netrc"},
+	{"netrc of the other name", "_netrc", "machine github.com login made-up password canary-netrc-other\n", "canary-netrc-other"},
+	{"credential helper in git's XDG config", ".config/git/config", "[credential]\n\thelper = \"!f() { echo password=canary-xdg-helper; }; f\"\n", "canary-xdg-helper"},
+	{"SSH key in a directory under .ssh", ".ssh/keys/deploy", "made-up key canary-ssh-nested\n", "canary-ssh-nested"},
 	{"SSH key", ".ssh/id_ed25519", "-----BEGIN OPENSSH PRIVATE KEY-----\ncanary-ssh-id\n-----END OPENSSH PRIVATE KEY-----\n", "canary-ssh-id"},
 	{"SSH key of another name", ".ssh/deploy", "-----BEGIN RSA PRIVATE KEY-----\ncanary-ssh-deploy\n-----END RSA PRIVATE KEY-----\n", "canary-ssh-deploy"},
 	{"Copilot CLI login", ".copilot/config.json", "{\"token\": \"canary-copilot\"}\n", "canary-copilot"},
@@ -104,12 +109,23 @@ func dockerView(t *testing.T, m runtime.Mount) homeView {
 	}
 	upper := walkDir(t, filepath.Join(m.Overlay, "upper"))
 	lower := walkDir(t, m.HostPath)
-	v := homeView{files: lower.files}
-	for rel, content := range upper.files {
-		v.files[rel] = content
+	// A file in upper hides the lower entry at its path and all beneath it.
+	shadowed := func(rel string) bool {
+		for p := rel; p != "."; p = filepath.Dir(p) {
+			if _, ok := upper.files[p]; ok {
+				return true
+			}
+		}
+		return false
+	}
+	v := homeView{files: maps.Clone(upper.files)}
+	for rel, content := range lower.files {
+		if !shadowed(rel) {
+			v.files[rel] = content
+		}
 	}
 	for _, rel := range lower.sockets {
-		if _, replaced := upper.files[rel]; !replaced {
+		if !shadowed(rel) {
 			v.sockets = append(v.sockets, rel)
 		}
 	}
@@ -228,9 +244,17 @@ func TestCarryHasNoForgeCredentialInTheView(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeCanaryHome(t, h)
-	run := &domain.Run{ID: "run-carried", Permission: domain.PermissionDefault}
+	run := &domain.Run{ID: "run-carried", Harness: "claude", Permission: domain.PermissionDefault}
 	e.confine(run.ID, true)
-	plan, err := e.sched.BuildEnvironmentPlan(ctx, run, e.ws, e.member, harness.Profile{}, EnvironmentPurposeRun)
+	claude, ok := harness.Lookup("claude")
+	if !ok {
+		t.Fatal("no claude profile")
+	}
+	logins, err := claude.LoginPaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := e.sched.BuildEnvironmentPlan(ctx, run, e.ws, e.member, claude, EnvironmentPurposeRun)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,6 +273,20 @@ func TestCarryHasNoForgeCredentialInTheView(t *testing.T) {
 	homeMount := plan.Mounts[0]
 	if homeMount.HostPath != h || homeMount.Overlay == "" {
 		t.Fatalf("home mount = %+v, want an overlay over %s", homeMount, h)
+	}
+	wantHidden := []string{
+		".config/gh/hosts.yml", ".git-credentials", ".config/git/credentials",
+		".git-credential-cache/socket", ".cache/git/credential/socket",
+		".netrc", "_netrc", ".copilot/config.json",
+		".ssh", ".gitconfig", ".config/git/config", ".config/git/extra",
+	}
+	if !slices.Equal(homeMount.HiddenPaths(), wantHidden) {
+		t.Errorf("hidden = %v, want %v", homeMount.HiddenPaths(), wantHidden)
+	}
+	for _, m := range plan.Mounts[1:] {
+		if (m.HostPath == h && !slices.Contains(logins, m.Subpath)) || strings.HasPrefix(m.HostPath, h+"/") {
+			t.Errorf("mount %+v reaches into the member home beside its overlay", m)
+		}
 	}
 	for _, rt := range []struct {
 		name string
@@ -269,10 +307,57 @@ func TestCarryHasNoForgeCredentialInTheView(t *testing.T) {
 				}
 			})
 			t.Run("what stays visible", func(t *testing.T) {
-				if v.files[agentLogin] != agentLoginContent || v.files["notes.txt"] != "kept\n" || v.files[".ssh/known_hosts"] == "" {
-					t.Errorf("agent login %q, notes %q, known_hosts %q", v.files[agentLogin], v.files["notes.txt"], v.files[".ssh/known_hosts"])
+				if v.files[agentLogin] != agentLoginContent || v.files["notes.txt"] != "kept\n" {
+					t.Errorf("agent login %q, notes %q", v.files[agentLogin], v.files["notes.txt"])
 				}
 			})
+		})
+	}
+}
+
+// TestConfinedNestedKeyAndOversizeConfig hides a key in a directory under
+// .ssh and a git configuration whose credential helper lies past the first
+// 64 KiB, as each runtime shows the home.
+func TestConfinedNestedKeyAndOversizeConfig(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t)
+	h, err := e.cfg.Homes.Path(e.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		".ssh/keys/deploy": "made-up key canary-nested\n",
+		".gitconfig":       strings.Repeat("# made-up padding\n", 5000) + "[credential]\n\thelper = \"!f() { echo password=canary-late; }; f\"\n",
+		"notes.txt":        "kept\n",
+	}
+	for rel, content := range files {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(h, rel)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(h, rel), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := &domain.Run{ID: "run-carried", Permission: domain.PermissionDefault}
+	e.confine(run.ID, true)
+	plan, err := e.sched.BuildEnvironmentPlan(t.Context(), run, e.ws, e.member, harness.Profile{}, EnvironmentPurposeRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rt := range []struct {
+		name string
+		view func(*testing.T, runtime.Mount) homeView
+	}{{"docker", dockerView}, {"vm", vmView}} {
+		t.Run(rt.name, func(t *testing.T) {
+			v := rt.view(t, plan.Mounts[0])
+			for _, canary := range []string{"canary-nested", "canary-late"} {
+				if at := v.shows(canary); len(at) > 0 {
+					t.Errorf("the view shows %s at %v", canary, at)
+				}
+			}
+			if v.files["notes.txt"] != "kept\n" {
+				t.Errorf("notes.txt = %q", v.files["notes.txt"])
+			}
 		})
 	}
 }

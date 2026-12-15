@@ -1,13 +1,16 @@
 package gitengine
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
-// A checkout a reopen keeps takes the origin it is given when the move is
-// to or from the carried endpoint, and keeps its own otherwise.
+// A carried session's checkout a reopen keeps takes the origin it is given
+// when the move is to or from the carried endpoint, and keeps its own
+// otherwise.
 func TestReopenOfAKeptCheckoutMovesItsOriginToAndFromTheEndpoint(t *testing.T) {
 	e := newUnitEngine(t)
 	ctx := t.Context()
@@ -31,7 +34,7 @@ func TestReopenOfAKeptCheckoutMovesItsOriginToAndFromTheEndpoint(t *testing.T) {
 	}
 	t.Run("reopen", func(t *testing.T) {
 		for _, step := range steps {
-			got, err := e.ReopenRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": step.given}, false)
+			got, err := e.ReopenRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": step.given}, false, true)
 			if err != nil || len(got) != 1 || got[0].How != ReopenReused {
 				t.Fatalf("ReopenRunCheckout = %+v, %v; want the checkout reused", got, err)
 			}
@@ -42,7 +45,7 @@ func TestReopenOfAKeptCheckoutMovesItsOriginToAndFromTheEndpoint(t *testing.T) {
 	})
 	t.Run("account move", func(t *testing.T) {
 		for _, step := range steps {
-			if err := e.ReoriginRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": step.given}); err != nil {
+			if err := e.ReoriginRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": step.given}, true); err != nil {
 				t.Fatal(err)
 			}
 			if origin := runCheckoutGit(t, checkout, "remote", "get-url", "origin"); origin != step.want {
@@ -50,4 +53,38 @@ func TestReopenOfAKeptCheckoutMovesItsOriginToAndFromTheEndpoint(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A reopen or an account move of a session never carried runs no git
+// against a checkout it keeps.
+func TestReopenOfANeverCarriedSessionRunsNoGitOnAKeptCheckout(t *testing.T) {
+	e, bin := wrappedGitEngine(t, "remote", "\t\techo \"$*\" >> \"$(dirname \"$0\")/remote\"")
+	ctx := t.Context()
+	repo, err := e.InitWorkspaceRepo(ctx, "ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedBareMain(t, e, "ws1")
+	fork := runCheckoutGit(t, repo, "rev-parse", "refs/heads/main")
+	const workspace = "https://git.example.test/acme/app.git"
+	_, branch, err := e.CreateRunCheckoutAt(ctx, "ws1", "run-kept", fork, "main", domain.DefaultBranchPrefix, "a task", workspace, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := filepath.Join(bin, "remote")
+	if err = os.Remove(calls); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	run := domain.Run{ID: "run-kept", WorkspaceID: "ws1", Branch: branch, BaseBranch: "main", BaseCommit: fork}
+	origins := map[domain.WorkspaceID]string{"ws1": "http://git.cloudfield.internal/ws1.git"}
+	got, err := e.ReopenRunCheckout(ctx, &run, origins, false, false)
+	if err != nil || len(got) != 1 || got[0].How != ReopenReused {
+		t.Fatalf("ReopenRunCheckout = %+v, %v; want the checkout reused", got, err)
+	}
+	if err = e.ReoriginRunCheckout(ctx, &run, origins, false); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(calls); !os.IsNotExist(err) {
+		t.Errorf("git remote ran on the kept checkout: %q, %v", data, err)
+	}
 }

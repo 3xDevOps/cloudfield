@@ -13,9 +13,11 @@ import (
 
 // CarryMail refuses mail from a confined carried session to a session that
 // is not confined, returning the line the sender reads. An empty to is the
-// session's person.
+// session's person. Confined reports whether run's newest sandbox started
+// confined, which coord.status answers as carried.
 type CarryMail interface {
 	RefuseMail(ctx context.Context, run, to domain.RunID, method string) (refused string, err error)
+	Confined(ctx context.Context, run domain.RunID) (bool, error)
 }
 
 // refuseCarriedMail applies CarryMail to a send, an ask or a reply of run.

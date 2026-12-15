@@ -58,8 +58,10 @@ type Reopened []ReopenedCheckout
 // published, or at the fork point once that commit is gone too. A checkout
 // in a VM gets its disk when its VM is made, and the first boot puts the
 // branch there. origins names each workspace's origin remote, and
-// copyObjects is CreateRunCheckoutAt's. A failure leaves nothing it made.
-func (e *Engine) ReopenRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, copyObjects bool) (Reopened, error) {
+// copyObjects is CreateRunCheckoutAt's. carried is true when the session's
+// sandbox is or ever was confined; only then does a kept checkout take its
+// origin from origins. A failure leaves nothing it made.
+func (e *Engine) ReopenRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, copyObjects, carried bool) (Reopened, error) {
 	repos := append([]domain.RunRepo{{WorkspaceID: run.WorkspaceID, Branch: run.Branch, BaseBranch: run.BaseBranch, BaseCommit: run.BaseCommit, Key: run.ID}}, run.Extras...)
 	out := make(Reopened, len(repos))
 	errs := make([]error, len(repos))
@@ -71,7 +73,7 @@ func (e *Engine) ReopenRunCheckout(ctx context.Context, run *domain.Run, origins
 			last = run.LastCommit
 		}
 		wg.Go(func() {
-			out[i], errs[i] = e.reopenCheckout(ctx, r, last, origins[r.WorkspaceID], copyObjects)
+			out[i], errs[i] = e.reopenCheckout(ctx, r, last, origins[r.WorkspaceID], copyObjects, carried)
 			if errs[i] != nil && i > 0 {
 				errs[i] = fmt.Errorf("repo %q (workspace %s): %w", r.Name, r.WorkspaceID, errs[i])
 			}
@@ -84,7 +86,7 @@ func (e *Engine) ReopenRunCheckout(ctx context.Context, run *domain.Run, origins
 	return out, nil
 }
 
-func (e *Engine) reopenCheckout(ctx context.Context, r domain.RunRepo, last, origin string, copyObjects bool) (ReopenedCheckout, error) {
+func (e *Engine) reopenCheckout(ctx context.Context, r domain.RunRepo, last, origin string, copyObjects, carried bool) (ReopenedCheckout, error) {
 	checkout, err := e.checkoutPath(r.Key)
 	if err != nil {
 		return ReopenedCheckout{}, err
@@ -94,7 +96,7 @@ func (e *Engine) reopenCheckout(ctx context.Context, r domain.RunRepo, last, ori
 		return ReopenedCheckout{}, err
 	}
 	if kept {
-		if err = e.reoriginKept(ctx, r.Key, checkout, origin); err != nil {
+		if err = e.reoriginKept(ctx, r.Key, checkout, origin, carried); err != nil {
 			return ReopenedCheckout{}, err
 		}
 		return ReopenedCheckout{Key: r.Key, How: ReopenReused, Path: checkout}, nil
@@ -207,10 +209,36 @@ func (e *Engine) removeReopenStaging() {
 	}
 }
 
+// KeptCheckout is a session's checkout still on disk: its directory, and
+// for one on a VM disk the origin its VM sets.
+type KeptCheckout struct {
+	Kept   bool
+	Path   string
+	VM     bool
+	Origin string
+}
+
+// KeptCheckoutOf reports key's checkout as a reopen would keep it.
+func (e *Engine) KeptCheckoutOf(key domain.RunID) (KeptCheckout, error) {
+	checkout, err := e.checkoutPath(key)
+	if err != nil {
+		return KeptCheckout{}, err
+	}
+	kept, err := e.keptCheckout(key, checkout)
+	if err != nil || !kept {
+		return KeptCheckout{}, err
+	}
+	out := KeptCheckout{Kept: true, Path: checkout}
+	if meta, err := e.readRunMeta(key); err == nil && meta.VM {
+		out.VM, out.Origin = true, meta.Origin
+	}
+	return out, nil
+}
+
 // ReoriginRunCheckout gives each of run's checkouts still on disk the
 // origin origins names for its workspace, as a reopen gives a checkout it
-// keeps.
-func (e *Engine) ReoriginRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string) error {
+// keeps; carried is ReopenRunCheckout's.
+func (e *Engine) ReoriginRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, carried bool) error {
 	repos := append([]domain.RunRepo{{WorkspaceID: run.WorkspaceID, Key: run.ID}}, run.Extras...)
 	for _, r := range repos {
 		checkout, err := e.checkoutPath(r.Key)
@@ -222,7 +250,7 @@ func (e *Engine) ReoriginRunCheckout(ctx context.Context, run *domain.Run, origi
 			return err
 		}
 		if kept {
-			if err = e.reoriginKept(ctx, r.Key, checkout, origins[r.WorkspaceID]); err != nil {
+			if err = e.reoriginKept(ctx, r.Key, checkout, origins[r.WorkspaceID], carried); err != nil {
 				return err
 			}
 		}
@@ -232,10 +260,11 @@ func (e *Engine) ReoriginRunCheckout(ctx context.Context, run *domain.Run, origi
 
 // reoriginKept gives a checkout a reopen keeps the origin it is given when
 // that origin or the checkout's own is the carried endpoint; any other kept
-// checkout keeps its origin. A VM checkout's origin is its metadata's,
-// which its VM applies at the next boot.
-func (e *Engine) reoriginKept(ctx context.Context, key domain.RunID, checkout, origin string) error {
-	if origin == "" {
+// checkout keeps its origin, and a session never carried runs nothing here.
+// A VM checkout's origin is its metadata's, which its VM applies at the
+// next boot.
+func (e *Engine) reoriginKept(ctx context.Context, key domain.RunID, checkout, origin string, carried bool) error {
+	if !carried || origin == "" {
 		return nil
 	}
 	if meta, err := e.readRunMeta(key); err == nil && meta.VM {

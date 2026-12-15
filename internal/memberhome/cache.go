@@ -196,7 +196,7 @@ func (m *Manager) ListCaches() ([]CacheInfo, error) {
 	for _, member := range members {
 		carried, err := m.carriedCachePools(member)
 		if err != nil {
-			return nil, err
+			result = append(result, CacheInfo{Member: member, Pool: disk.CarriedCachePrefix, MetadataError: "carried cache pools cannot be listed"})
 		}
 		for _, pool := range append([]string{CachePoolRuns, CachePoolTerminal}, carried...) {
 			info, err := m.ReadCache(member, pool)

@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/credscan"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
@@ -461,7 +464,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err != nil {
 		return err
 	}
-	if reopened, err = s.cfg.Git.ReopenRunCheckout(ctx, run, origins, run.Permission != domain.PermissionIsolated || serverUnprivileged); err != nil {
+	if reopened, err = s.cfg.Git.ReopenRunCheckout(ctx, run, origins, run.Permission != domain.PermissionIsolated || serverUnprivileged, s.sandboxConfined(run.ID)); err != nil {
 		return fmt.Errorf("check out the session's branch: %w", err)
 	}
 	s.mu.Lock()
@@ -766,4 +769,63 @@ func (s *Scheduler) checkoutOrigins(ctx context.Context, run *domain.Run, ws *do
 		origins[extraWS.ID] = carry.Origin(extraWS, confined)
 	}
 	return origins, nil
+}
+
+// viewReason is why run's sandbox cannot be given the confined view: its
+// member home at home, with what its earlier sandboxes left in the home
+// overlay (carry.HomeReason), or a checkout it keeps (checkoutReason).
+func (s *Scheduler) viewReason(run *domain.Run, home string, logins []string) (reason.Reason, error) {
+	why, err := carry.HomeReason(home, s.homeUpper(run.ID), logins)
+	if why != "" || err != nil {
+		return why, err
+	}
+	return s.checkoutReason(run)
+}
+
+// checkoutReason is reason.CheckoutCredential when a checkout of run that
+// its next sandbox keeps holds a credential in its own git configuration,
+// or cannot be shown to hold none. A checkout on a VM disk is read only by
+// its VM: one is taken to hold none only when its VM last started confined,
+// which its origin at the carried endpoint shows.
+func (s *Scheduler) checkoutReason(run *domain.Run) (reason.Reason, error) {
+	keys := []domain.RunID{run.ID}
+	for _, extra := range run.Extras {
+		keys = append(keys, extra.Key)
+	}
+	for _, key := range keys {
+		kept, err := s.cfg.Git.KeptCheckoutOf(key)
+		if err != nil {
+			return "", fmt.Errorf("read the checkout of %s: %w", key, err)
+		}
+		switch {
+		case !kept.Kept:
+			continue
+		case kept.VM:
+			if !domain.CarriedOrigin(kept.Origin) {
+				return reason.CheckoutCredential, nil
+			}
+			continue
+		}
+		held, err := checkoutHoldsCredential(kept.Path)
+		if err != nil {
+			return "", fmt.Errorf("read the checkout of %s: %w", key, err)
+		}
+		if held {
+			return reason.CheckoutCredential, nil
+		}
+	}
+	return "", nil
+}
+
+func checkoutHoldsCredential(checkout string) (bool, error) {
+	root, err := os.OpenRoot(checkout)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = root.Close() }()
+	found, err := credscan.GitConfigs(root, []string{".git/config"}, false)
+	if _, unreadable := errors.AsType[*credscan.Unreadable](err); unreadable {
+		return true, nil
+	}
+	return len(found) > 0, err
 }

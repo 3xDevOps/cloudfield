@@ -44,8 +44,8 @@ const Port = 1023
 // Share is one host file or directory the service exposes. With Subpath set
 // it is Source/Subpath, resolved beneath Source on every request, so a
 // symlink there never leads out of Source. Hidden are paths relative to
-// Source that the service answers as absent: a lookup, a listing, an open
-// or a rename onto one finds nothing there.
+// Source that the service answers as absent, with everything beneath them:
+// a lookup, a listing, an open or a rename onto one finds nothing there.
 type Share struct {
 	Source   string   `json:"source"`
 	Subpath  string   `json:"subpath,omitempty"`
@@ -54,14 +54,14 @@ type Share struct {
 }
 
 // hides reports whether rel, a clean path relative to the share's root,
-// names one of its hidden paths.
+// names one of its hidden paths or a path beneath one.
 func (s Share) hides(rel string) bool {
 	if len(s.Hidden) == 0 || rel == "" {
 		return false
 	}
 	full := path.Join(s.Subpath, rel)
 	for _, h := range s.Hidden {
-		if path.Clean(h) == full {
+		if h = path.Clean(h); full == h || strings.HasPrefix(full, h+"/") {
 			return true
 		}
 	}
