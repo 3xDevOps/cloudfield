@@ -65,7 +65,9 @@ func (c *attentionCaller) Call(ctx context.Context, method string, params json.R
 			{"kind":"ask","run_id":"run-1","workspace_id":"ws-1","question":{"id":"q-v2","version":2,"text":"Ship?","source":"ask","state":"open",
 				"options":[{"id":"a","label":"Ship"},{"id":"b","label":"Wait"}]}},
 			{"kind":"ask","run_id":"run-1","workspace_id":"ws-1","question":{"id":"q-group","version":1,"text":"Ship?","source":"ask","state":"open",
-				"group":{"id":"release"},"options":[{"id":"a","label":"Ship"},{"id":"b","label":"Wait"}]}}]}`), nil
+				"group":{"id":"release"},"options":[{"id":"a","label":"Ship"},{"id":"b","label":"Wait"}]}},
+			{"kind":"ask","run_id":"run-1","workspace_id":"ws-1","question":{"id":"q-person","version":1,"text":"Tag v1.2?","source":"ask","state":"open",
+				"in_person":true,"options":[{"id":"a","label":"Tag"},{"id":"b","label":"Wait"}]}}]}`), nil
 	case protocol.MethodMemoryShow:
 		return json.RawMessage(`{"item":{"id":"mem-1","kind":"gotcha","scope":"member","title":"CI needs Docker","pinned_by":"m2","pinned_by_name":"Grace","pinned_at":"2026-10-26T10:00:00Z"}}`), nil
 	case protocol.MethodAssistantPreferenceShow:

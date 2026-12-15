@@ -41,7 +41,7 @@ func TestQuestionAnswerOnlyForAMemberWhoUsesGrants(t *testing.T) {
 			t.Fatalf("answer for a member who uses no grants = %v, want it refused naming cloudfield grant set", perr)
 		}
 	}
-	if cards != 0 || len(caller.calls) != 0 {
+	if cards != 0 || slices.Contains(caller.calls, protocol.MethodQuestionAnswer) {
 		t.Fatalf("refused answers raised %d cards and called %v", cards, caller.calls)
 	}
 	s.Delegates = func(context.Context) (bool, error) { return true, nil }
@@ -78,12 +78,42 @@ func TestAssistantAnswersNameNoVersion(t *testing.T) {
 		`{"question_id":"q-v2","option_id":"a"}`, `{"question_id":"q-group","text":"ship"}`} {
 		req := protocol.Request{Method: protocol.MethodQuestionAnswer, Params: json.RawMessage(params)}
 		_, perr := s.dispatch(t.Context(), req)
-		if perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "has pictures, a group or a later version, so the Assistant cannot answer it") {
+		if perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "has pictures, a group, a later version or the in-person mark, so the Assistant cannot answer it") {
 			t.Fatalf("answer %s = %v, want it refused before a card", params, perr)
 		}
 		c := protocol.AssistantConfirmation{Method: req.Method, Params: req.Params}
 		if perr = s.Resummarize(t.Context(), &c); perr == nil || perr.Code != protocol.CodeDenied {
 			t.Fatalf("card of %s written again = %v, want it refused", params, perr)
+		}
+	}
+	if cards != 0 || slices.Contains(caller.calls, protocol.MethodQuestionAnswer) {
+		t.Fatalf("refused answers raised %d cards and called %v", cards, caller.calls)
+	}
+}
+
+// TestAnInPersonQuestionIsLeftToAPerson: the Assistant's answer to a plain
+// question marked in_person is refused naming the mark, for a member with
+// grants or without, before any card and without suggesting a grant; a card
+// written again for one is refused too.
+func TestAnInPersonQuestionIsLeftToAPerson(t *testing.T) {
+	caller := &attentionCaller{}
+	var cards int
+	s := &Server{Caller: caller, Member: "m1", Confirm: func(context.Context, protocol.AssistantConfirmation) error {
+		cards++
+		return nil
+	}}
+	req := protocol.Request{Method: protocol.MethodQuestionAnswer, Params: json.RawMessage(`{"question_id":"q-person","option_id":"a"}`)}
+	for _, engaged := range []bool{false, true} {
+		s.Delegates = func(context.Context) (bool, error) { return engaged, nil }
+		_, perr := s.dispatch(t.Context(), req)
+		if perr == nil || perr.Code != protocol.CodeDenied || strings.Contains(perr.Message, "grant set") ||
+			!strings.Contains(perr.Message, "question q-person has pictures, a group, a later version or the in-person mark, so the Assistant cannot answer it; "+
+				"answer it yourself under Needs you or with `cloudfield answer`") {
+			t.Fatalf("answer to an in-person question, grants %v = %v, want it left to a person", engaged, perr)
+		}
+		c := protocol.AssistantConfirmation{Method: req.Method, Params: req.Params}
+		if perr = s.Resummarize(t.Context(), &c); perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "the in-person mark") {
+			t.Fatalf("card of an in-person answer written again, grants %v = %v, want it refused", engaged, perr)
 		}
 	}
 	if cards != 0 || slices.Contains(caller.calls, protocol.MethodQuestionAnswer) {
