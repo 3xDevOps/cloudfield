@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -113,5 +114,25 @@ func TestPresentRuleThreePerMessage(t *testing.T) {
 		if refused := got.State == protocol.PresentRefused; refused != (i == 3) {
 			t.Fatalf("request %d = %+v", i+1, got)
 		}
+	}
+}
+
+func TestRememberCannotReplaceRule(t *testing.T) {
+	f := newStoreMemFixture(t)
+	c := f.svc.preferenceCaller(f.a.m, nil)
+	c.prompt = func() (acphost.UserMessage, bool) { return acphost.UserMessage{Turn: 1, MessageID: "msg-1", Text: ruleMessage}, true }
+	for name, p := range map[string]protocol.AssistantRememberParams{
+		"replaces":      {Text: "ask me before you merge anything into main", Replaces: "pref-1"},
+		"lower context": {Text: "ask me before you merge anything into main"},
+	} {
+		raw, _ := json.Marshal(p)
+		_, err := c.remember(t.Context(), raw)
+		var perr *protocol.Error
+		if !errors.As(err, &perr) || perr.Code != protocol.CodeDenied {
+			t.Errorf("%s = %v; want denied", name, err)
+		}
+	}
+	if rules, err := f.db.ListMemberRules(t.Context(), f.a.m.id, store.RuleList{View: "all"}); err != nil || len(rules) != 0 {
+		t.Fatalf("a refused remember wrote rules: %v, %v", rules, err)
 	}
 }

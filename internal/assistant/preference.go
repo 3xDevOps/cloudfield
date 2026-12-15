@@ -221,6 +221,9 @@ func (c *preferenceCaller) remember(ctx context.Context, raw json.RawMessage) (a
 	if p.Text, err = quoted(msg.Text, p.Text); err != nil {
 		return nil, err
 	}
+	if err = c.legacySave(ctx, p.Replaces); err != nil {
+		return nil, err
+	}
 	var ws string
 	if p.WorkspaceScoped {
 		if v := promptView(msg.Context); v != nil {
