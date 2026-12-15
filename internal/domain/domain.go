@@ -196,6 +196,10 @@ const DiskLimitReasonPrefix = "disk limit: "
 // terminal runs no agent: mail does not start one, only a person does.
 const AgentNotRunningReasonPrefix = "agent not running: "
 
+// SandboxNotStartedReasonPrefix starts the reason of a session whose sandbox
+// did not start: nothing starts one again until a person resumes it.
+const SandboxNotStartedReasonPrefix = "sandbox did not start: "
+
 // GuestStoppedReasonPrefix starts the reason of a session whose VM was
 // stopped, its disks kept, because it could no longer start a program.
 const GuestStoppedReasonPrefix = "VM stopped: "

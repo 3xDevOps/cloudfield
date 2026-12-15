@@ -13,6 +13,54 @@ import {
 } from '@/test/fixtures'
 
 const record = (over: Parameters<typeof run>[0] = {}): RunRecord => toRecord(run(over))
+const keptRefusal = { branch: 'cloudfield/run_1', outcome: 'checkout-kept', head: '', size: 0, whole: true, bound: 0, error: 'a stash holds work', note: '', retry: false, kept: true } as const
+
+describe('a checkout the server keeps', () => {
+  const ended = (over: Partial<Run> = {}) =>
+    record({ status: 'interrupted', state: '', finish_unopened: true, status_changed_at: '2026-08-14T10:10:00Z', publish_refusals: [keptRefusal], ...over })
+
+  it('stands in for the ended row, since the session ended, offering the session', () => {
+    const kept = ended()
+    const hit = needsYou(kept, stateContext())
+    expect(hit?.id).toBe('checkout-kept')
+    expect(hit?.since(kept, stateContext())).toBe('2026-08-14T10:10:00Z')
+    expect(hit?.action(kept)).toEqual({ kind: 'open', label: 'Open' })
+    expect(groupOf(presentRun(kept, stateContext()))).toBe('needs-you')
+    expect(needsYou(ended({ status: 'completed', review: 'ready' }), stateContext())?.id).toBe('checkout-kept')
+  })
+
+  it.each([
+    ['its checkout is no longer kept', { publish_refusals: [{ ...keptRefusal, kept: false }] }],
+    ['only a branch is unpublished', { publish_refusals: [{ ...keptRefusal, outcome: 'publish-failed' }] }],
+    ['it is archived', { archived_at: '2026-08-14T10:15:00Z', finish_unopened: false }],
+    ["it is someone else's", { member_id: bob.id }],
+    ['it is open again', { status: 'running', state: 'working' }],
+  ] satisfies [string, Partial<Run>][])('is not listed when %s', (_, over) => {
+    expect(needsYou(ended(over), stateContext())?.id).not.toBe('checkout-kept')
+  })
+})
+
+describe("an open session's diff a refusal stopped", () => {
+  const refused = (over: Partial<Run> = {}) =>
+    record({ checkout_refused: { since: '2026-08-14T10:05:00Z', error: 'the check of the 2048-byte pack passed its 2h0m0s limit, the longest a check gets' }, ...over })
+
+  it('is listed for its owner from when the diff stopped, opening its changes', () => {
+    const stopped = refused()
+    const hit = needsYou(stopped, stateContext())
+    expect(hit?.id).toBe('checkout-refused')
+    expect(hit?.since(stopped, stateContext())).toBe('2026-08-14T10:05:00Z')
+    expect(hit?.target(stopped)).toBe('changes')
+    expect(groupOf(presentRun(stopped, stateContext()))).toBe('needs-you')
+  })
+
+  it.each([
+    ['no refusal stopped it', { checkout_refused: undefined }],
+    ["it is someone else's", { member_id: bob.id }],
+    ['it ended', { status: 'interrupted', state: '' }],
+  ] satisfies [string, Partial<Run>][])('is not listed when %s', (_, over) => {
+    expect(needsYou(refused(over), stateContext())?.id).not.toBe('checkout-refused')
+  })
+})
 
 it.each(['tui', 'acp'] as const)('keeps actual requests ahead of a reported %s outcome', (mode) => {
   const parked = record({
@@ -141,6 +189,12 @@ const rows: {
     reason: 'Agent asks: Which database?',
   },
   {
+    id: 'checkout-refused',
+    run: record({ checkout_refused: { since: '2026-08-14T10:05:00Z', error: 'the check of the 2048-byte pack passed its 2h0m0s limit, the longest a check gets', reported: 'git fsck: missing blob' } }),
+    ctx: {},
+    reason: 'Diff not current: the check of the 2048-byte pack passed its 2h0m0s limit, the longest a check gets Reported by the session: git fsck: missing blob',
+  },
+  {
     id: 'failed',
     run: record({
       mode: 'acp', acp: true, status: 'needs-attention', state: 'failed',
@@ -149,6 +203,12 @@ const rows: {
     ctx: {},
     reason: 'Turn failed: acphost: session/prompt: EOF',
     state: 'failed',
+  },
+  {
+    id: 'checkout-kept',
+    run: record({ status: 'merged', state: '', publish_refusals: [keptRefusal] }),
+    ctx: {},
+    reason: 'Checkout kept for branch cloudfield/run_1: a stash holds work',
   },
   {
     id: 'ended',

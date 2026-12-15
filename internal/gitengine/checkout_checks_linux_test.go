@@ -932,8 +932,8 @@ func TestACutShortLooseObjectNamesItsFile(t *testing.T) {
 	}
 	want := "the checkout's object file " + file + " is cut short and git writes no object over it: delete that file in the session (Resume it first if it has ended), then end the session again"
 	for _, step := range []string{"cut short", "written again"} {
-		if _, err = checkedGit(t, e, checkout, "rev-parse", "--git-dir"); !errors.Is(err, ErrObjectsRefused) || !strings.Contains(err.Error(), want) {
-			t.Fatalf("read with the object %s = %v, want %q", step, err, want)
+		if _, err = checkedGit(t, e, checkout, "rev-parse", "--git-dir"); !Refused(err) || !strings.Contains(err.Error(), want) {
+			t.Fatalf("read with the object %s = %v, want a refusal a person acts on: %q", step, err, want)
 		}
 		runCheckoutGit(t, checkout, "hash-object", "-w", "cut.txt")
 	}
@@ -1202,9 +1202,9 @@ func slowPackCheck(t *testing.T, ceiling time.Duration) (count func() int, refre
 func TestACheckPastItsLimitIsCheckedAgain(t *testing.T) {
 	count, refresh := slowPackCheck(t, time.Hour)
 	for range 2 {
-		if err := refresh(); !errors.Is(err, ErrObjectsRefused) ||
+		if err := refresh(); !errors.Is(err, ErrObjectsRefused) || Refused(err) ||
 			!strings.Contains(err.Error(), "passed its 2s limit; it is checked again from ") || !strings.Contains(err.Error(), "with a 4s limit") {
-			t.Fatalf("refresh with a check past its limit = %v", err)
+			t.Fatalf("refresh with a check past its limit = %v, want a refusal checked again later", err)
 		}
 	}
 	if n := count(); n != 1 {
@@ -1225,8 +1225,8 @@ func TestACheckPastItsLimitIsCheckedAgain(t *testing.T) {
 func TestACheckPastTheCeilingIsNotTriedAgain(t *testing.T) {
 	count, refresh := slowPackCheck(t, 2*time.Second)
 	const want = "passed its 2s limit, the longest a check gets: split it in the session with git repack"
-	if err := refresh(); !errors.Is(err, ErrObjectsRefused) || !strings.Contains(err.Error(), want) {
-		t.Fatalf("refresh with a check past the ceiling = %v", err)
+	if err := refresh(); !Refused(err) || !strings.Contains(err.Error(), want) {
+		t.Fatalf("refresh with a check past the ceiling = %v, want a refusal a person acts on", err)
 	}
 	time.Sleep(2 * checkFloor)
 	if err := refresh(); !errors.Is(err, ErrObjectsRefused) || !strings.Contains(err.Error(), want) {

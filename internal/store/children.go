@@ -98,10 +98,12 @@ const childBusy = `(rc.state = 'launching' OR (rc.state = 'started' AND NOT ` + 
 		OR (r.status IN ('running', 'needs-attention') AND r.activity IN ('', 'working', 'waiting-ci', 'waiting-tools', 'disconnected'))))))`
 
 // childUnfinished holds for a reservation its parent still waits on. A
-// child whose agent is not running reports nothing until a person starts it.
+// child whose agent is not running, or whose sandbox did not start, reports
+// nothing until a person starts it.
 const childUnfinished = `(rc.state IN ('queued', 'launching') OR (rc.state = 'started' AND NOT ` + childReported + ` AND EXISTS (
 	SELECT 1 FROM visible_runs r WHERE r.id = rc.run_id AND r.status IN ('queued', 'provisioning', 'running', 'needs-attention')
-		AND r.activity NOT IN ('finished', 'failed', 'answered') AND r.reason NOT LIKE '` + domain.AgentNotRunningReasonPrefix + `%')))`
+		AND r.activity NOT IN ('finished', 'failed', 'answered') AND r.reason NOT LIKE '` + domain.AgentNotRunningReasonPrefix + `%'
+		AND r.reason NOT LIKE '` + domain.SandboxNotStartedReasonPrefix + `%')))`
 
 func scanChild(row interface{ Scan(...any) error }) (*domain.ChildReservation, error) {
 	var (

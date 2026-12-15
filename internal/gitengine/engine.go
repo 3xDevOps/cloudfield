@@ -155,6 +155,9 @@ type Engine struct {
 	// checked packs; checkTurns runs their checks in turn.
 	objectChecks map[domain.RunID]*objectCheck
 	checkTurns   checkTurns
+	// objectsRefused holds, under mu, the not-current state of each watched
+	// checkout whose diff a refusal (Refused) stopped.
+	objectsRefused map[domain.RunID]events.DiffNotCurrent
 	// captureIDs keeps, under mu, the blob ids of files of at least
 	// hashChunk each run's last snapshot preflight read, by path, with the
 	// stat they were read at.

@@ -698,6 +698,9 @@ export async function applyEvent(
       const p = ev.payload as RunDiffPayload
       if (p.repo) store.getState().noteRepoDiff(ev.run_id)
       else store.getState().noteDiffSnapshot(ev.run_id, diffSnapshot(ev.time, p))
+      // The record says whether a refusal stopped any of the session's diffs.
+      const held = store.getState().runs[ev.run_id]
+      if (held && Boolean(p.not_current?.refused) !== Boolean(held.checkout_refused) && !(await readRun(store, client, ev.run_id, signal, { gone: true, held: true }))) return false
       break
     }
     case 'workspace.budget':

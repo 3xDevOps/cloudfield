@@ -582,7 +582,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		slog.Warn("scheduler: persist the session's new sandbox", "run", run.ID, "error", werr)
 	}
 	// An Enhanced agent's restored conversation may report nothing new.
-	if strings.HasPrefix(entry.reason, domain.DiskLimitReasonPrefix) {
+	if strings.HasPrefix(entry.reason, domain.DiskLimitReasonPrefix) || strings.HasPrefix(entry.reason, domain.SandboxNotStartedReasonPrefix) {
 		if terr := s.transitionLocked(ctx, run.ID, run.WorkspaceID, entry.status, domain.RunNeedsAttention, "", ""); terr != nil {
 			slog.Warn("scheduler: take a session with a new sandbox off its disk limit", "run", run.ID, "error", terr)
 		}
@@ -658,6 +658,13 @@ func (s *Scheduler) startFailed(ctx context.Context, entry *supervised, err erro
 		return errStartStopped
 	}
 	s.sandboxGone(entry, err)
+	s.mu.Lock()
+	if s.runs[entry.runID] == entry && entry.status.Live() && entry.startErr != "" {
+		if terr := s.transitionLocked(context.WithoutCancel(ctx), entry.runID, entry.workspaceID, entry.status, domain.RunNeedsAttention, domain.SandboxNotStartedReasonPrefix+entry.startErr, ""); terr != nil {
+			slog.Warn("scheduler: show that a session's sandbox did not start", "run", entry.runID, "error", terr)
+		}
+	}
+	s.mu.Unlock()
 	return err
 }
 

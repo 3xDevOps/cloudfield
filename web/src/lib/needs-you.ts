@@ -55,7 +55,9 @@ export type NeedsYouID =
   | 'disconnected'
   | 'blocked'
   | 'needs-input'
+  | 'checkout-refused'
   | 'failed'
+  | 'checkout-kept'
   | 'ended'
 
 export interface PrimaryAction {
@@ -231,6 +233,9 @@ export function plainNeedsInputAction(run: RunRecord): PrimaryAction {
   return (asks(run) || turnCutShort(run) || waitBroken(run) || guestStopped(run)) && run.mode !== 'headless' ? { kind: 'reply', label: 'Reply' } : openAction
 }
 
+/** The branch whose checkout the server keeps for the session, which Resume takes up and Discard deletes. */
+const keptCheckout = (run: Pick<Run, 'publish_refusals'>) => run.publish_refusals?.find((refusal) => refusal.outcome === 'checkout-kept' && refusal.kept)
+
 // A request can open in a running turn, which moves no status.
 const requestOpened = (run: RunRecord) => run.needs_you_since
 
@@ -369,6 +374,20 @@ export const needsYouConditions: NeedsYouCondition[] = [
       return replyAnswers(stalled) && run.mode !== 'headless' ? { kind: 'reply', label: 'Reply' } : openAction
     },
   }),
+  // Mirrors the checkout-refused row in internal/sshd/attention.go and push.RefusedReason.
+  condition({
+    id: 'checkout-refused',
+    target: 'changes',
+    background: true,
+    holds: (run) => run.checkout_refused !== undefined,
+    resolvers: (run) => [run.member_id],
+    reason: (run) => {
+      const refused = run.checkout_refused!
+      return `Diff not current: ${refused.error}${refused.reported ? ` Reported by the session: ${refused.reported}` : ''}`
+    },
+    since: (run) => run.checkout_refused?.since,
+    action: () => openAction,
+  }),
   condition({
     id: 'failed',
     state: 'failed',
@@ -381,6 +400,21 @@ export const needsYouConditions: NeedsYouCondition[] = [
       run.reason && run.reason !== 'agent reported failure'
         ? plainReason(run.reason)
         : 'Agent reported failure; review the result. Session remains open for follow-up.',
+  }),
+  // Mirrors keptItems in internal/sshd/attention_checkout.go: it stands in for the session's ended or finished row.
+  condition({
+    id: 'checkout-kept',
+    target: 'run',
+    background: true,
+    always: true,
+    holds: (run) => isTerminal(run.status) && !run.archived_at && keptCheckout(run) !== undefined,
+    resolvers: (run) => [run.member_id],
+    reason: (run) => {
+      const kept = keptCheckout(run)!
+      return `Checkout kept for branch ${kept.branch}${kept.error ? `: ${kept.error}` : ''}`
+    },
+    since: (run) => run.stateChangedAt,
+    action: () => openAction,
   }),
   // Mirrors endedItem in internal/sshd/attention.go, which alone can tell
   // unmerged work on the branch apart.

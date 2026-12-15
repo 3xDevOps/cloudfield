@@ -57,6 +57,7 @@ type Store interface {
 	ListMembers(ctx context.Context) ([]*domain.Member, error)
 	RunQuestions(ctx context.Context, runs []domain.RunID, defaultedSince time.Time) ([]*store.Question, error)
 	WithdrawnQuestions(ctx context.Context, run domain.RunID, since time.Time) (int, error)
+	ListPublishRefusals(ctx context.Context, run domain.RunID) ([]domain.PublishRefusal, error)
 	store.PushStore
 }
 
@@ -80,6 +81,9 @@ type Config struct {
 	Runs    Runs
 	Control Control
 	Budgets Budgets
+	// Refused, when set, is the state of a checkout of a session whose diff
+	// a refusal of its objects stopped (gitengine.Engine.ObjectsRefused).
+	Refused func(run domain.RunID) (repo domain.WorkspaceID, state events.DiffNotCurrent, ok bool)
 	// KeyPath is the server's VAPID key file, created on first use.
 	KeyPath string
 	// Client replaces the public-addresses-only client, for tests.
@@ -138,6 +142,7 @@ type Service struct {
 	runs    Runs
 	control Control
 	budgets Budgets
+	refused func(run domain.RunID) (domain.WorkspaceID, events.DiffNotCurrent, bool)
 	key     *vapidKey
 	client  *http.Client
 	quiet   time.Duration
@@ -223,6 +228,7 @@ func New(cfg Config) (*Service, error) {
 		runs:    cfg.Runs,
 		control: cfg.Control,
 		budgets: cfg.Budgets,
+		refused: cfg.Refused,
 		key:     key,
 		client:  cfg.Client,
 		quiet:   cfg.Quiet,
@@ -254,6 +260,7 @@ func (s *Service) Start(ctx context.Context) error {
 		events.TypeRunStatus, events.TypeRunInput, events.TypeRunOutcomeSeen,
 		events.TypeRunReview, events.TypeRunMode, events.TypeTimeline, events.TypeRunDeleted,
 		events.TypeRunArchived, events.TypeBudget, events.TypeAssistantCards, events.TypeRunQuestion, events.TypeRunController,
+		events.TypeRunDiff,
 	}}})
 	if err != nil {
 		return fmt.Errorf("push: subscribe: %w", err)
@@ -310,6 +317,14 @@ func (s *Service) consume(ctx context.Context, sub events.Subscription) {
 				s.budget(ctx, e, p)
 			case events.AssistantCardsPayload:
 				s.wg.Go(func() { s.cardsChanged(ctx, p.MemberID) })
+			case events.RunDiffPayload:
+				// Only a diff not current can start a need; a current one
+				// can end only a need a watcher already follows.
+				if p.NotCurrent != nil {
+					s.changed(ctx, e.RunID)
+				} else {
+					s.signal(e.RunID)
+				}
 			default:
 				s.changed(ctx, e.RunID)
 			}
@@ -330,6 +345,16 @@ func (s *Service) changed(ctx context.Context, id domain.RunID) {
 	}
 	select {
 	case signal <- struct{}{}:
+	default:
+	}
+}
+
+// signal has the run's watcher, if it has one, read it again.
+func (s *Service) signal(id domain.RunID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	select {
+	case s.watched[id] <- struct{}{}:
 	default:
 	}
 }
@@ -632,6 +657,9 @@ func (s *Service) read(ctx context.Context, id domain.RunID) (*domain.Run, *need
 		if n, err = s.asked(ctx, run, n); err != nil {
 			return nil, nil, false, err
 		}
+	}
+	if n, err = s.checkoutNeed(ctx, run, n, held); err != nil {
+		return nil, nil, false, err
 	}
 	if n == nil {
 		return run, nil, held, nil

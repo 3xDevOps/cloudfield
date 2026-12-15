@@ -37,7 +37,7 @@ func (q *queuedPrompts) CountUnackedRunMessages(ctx context.Context, run domain.
 
 // quietEnhancedTurn is an Enhanced session whose turn waits for ever and
 // which the stall check has parked as quiet. ahead moves the scheduler's
-// clock, which is how a test lets thirty minutes pass.
+// clock, which is how a test lets ten minutes pass.
 func quietEnhancedTurn(t *testing.T) (e *testEnv, run *domain.Run, prompts *queuedPrompts, ahead *atomic.Int64) {
 	t.Helper()
 	ahead = &atomic.Int64{}
@@ -71,7 +71,7 @@ func refreshed(t *testing.T, e *testEnv, s *Scheduler, run domain.RunID) *domain
 }
 
 // The rule rests on what the agent session reports: a turn in flight, no
-// progress for thirty minutes, and a prompt its queue still holds that has
+// progress for ten minutes, and a prompt its queue still holds that has
 // waited as long. The turn's own prompt keeps its mark in the store until
 // the turn's first update and is not behind it: interrupting would cancel
 // it.
@@ -123,6 +123,24 @@ func TestAPromptBehindAQuietEnhancedTurnNeedsYou(t *testing.T) {
 	prompts.later.Store(0)
 	if r := refreshed(t, e, e.sched, run.ID); r.NeedsAttention(false) || !strings.HasPrefix(r.Reason, stalledReasonPrefix) {
 		t.Fatalf("nothing waits any more: %s %q, want the quiet turn again", r.Activity, r.Reason)
+	}
+}
+
+// Ten minutes of no progress with a message behind the turn are enough.
+func TestTenQuietMinutesWithAMessageBehindTheTurnNeedYou(t *testing.T) {
+	t.Parallel()
+	e, run, prompts, ahead := quietEnhancedTurn(t)
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptWait}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	prompts.later.Store(time.Now().UnixNano())
+	ahead.Store(int64(9 * time.Minute))
+	if r := refreshed(t, e, e.sched, run.ID); r.NeedsAttention(false) {
+		t.Fatalf("nine minutes on: %s %q, want no need yet", r.Activity, r.Reason)
+	}
+	ahead.Store(int64(11 * time.Minute))
+	if r := refreshed(t, e, e.sched, run.ID); e.sched.Stalled(run.ID, r.Activity) != domain.StallMessageBehindTurn {
+		t.Fatalf("eleven minutes on: %s %q, want the message behind the turn", r.Activity, r.Reason)
 	}
 }
 

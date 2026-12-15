@@ -314,6 +314,7 @@ func (e *Engine) stopDiffWatch(run domain.RunID, final bool) {
 	if w != nil {
 		w.stop(final)
 	}
+	e.noteRefused(run, nil)
 }
 
 // lastFileChange reports the wall-clock time of the last file-change event
@@ -947,6 +948,7 @@ func (w *diffWatch) snapshot() {
 		if w.polling {
 			w.lastChange.Store(time.Now().UnixNano())
 		}
+		w.e.noteRefused(w.run, nil)
 		if err := w.e.publishRunDiff(ctx, w.run, payload); err != nil {
 			return err
 		}
@@ -1010,7 +1012,7 @@ func (w *diffWatch) snapshot() {
 				payload.SnapshotError = "Snapshot history unavailable: visible input exceeds 128 MiB or free disk headroom."
 			}
 			if w.e.cfg.Relay != nil {
-				payload.NotCurrent = &events.DiffNotCurrent{Error: treeErr.Error()}
+				payload.NotCurrent = &events.DiffNotCurrent{Error: treeErr.Error(), Refused: Refused(treeErr)}
 			}
 			if err := publish(payload); err != nil {
 				w.warnSnapshot(err)
@@ -1054,13 +1056,18 @@ func (w *diffWatch) awaitsCheck(err error) bool {
 // snapshot first fails, and again when the error changes. In a VM the guest
 // publishes none: the server records the state itself (vmWatch.notCurrent).
 func (w *diffWatch) publishNotCurrent(cause error) {
-	if w.e.cfg.Relay != nil || (w.notCurrent != nil && w.notCurrent.Error == cause.Error()) {
+	if w.e.cfg.Relay != nil {
 		return
 	}
-	state := &events.DiffNotCurrent{Since: time.Now().UTC(), Error: cause.Error()}
+	if w.notCurrent != nil && w.notCurrent.Error == cause.Error() {
+		w.e.noteRefused(w.run, w.notCurrent)
+		return
+	}
+	state := &events.DiffNotCurrent{Since: time.Now().UTC(), Error: cause.Error(), Refused: Refused(cause)}
 	if w.notCurrent != nil && !w.notCurrent.Since.IsZero() {
 		state.Since = w.notCurrent.Since
 	}
+	w.e.noteRefused(w.run, state)
 	// The failed snapshot may have spent its own deadline.
 	ctx, cancel := context.WithTimeout(context.Background(), snapshotTimeout)
 	defer cancel()

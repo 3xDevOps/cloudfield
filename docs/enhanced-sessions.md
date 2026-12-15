@@ -917,7 +917,7 @@ server read the target and, once the wake is more than 5 minutes old, to read
 it again ([coordination.md](coordination.md#calls-across-a-server-restart)), ending with
 `Report when this turn's work is done, then reply as text: aether_report, or /usr/local/bin/aether-internal report where you have no aether_report tool.`
 Mail that arrives during a turn waits until the turn ends; the agent is not
-told mid-turn. A turn that shows no progress for 30 minutes while mail waits
+told mid-turn. A turn that shows no progress for 10 minutes while mail waits
 puts the session under Needs you
 ([`message-behind-turn`](failure-handling.md#stalled)). Messages that arrive together
 share one prompt, and each set of new unread messages starts at most one turn,

@@ -11,6 +11,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/push"
@@ -36,6 +37,9 @@ type attentionRun struct {
 	// none is for want of a person's choice: an Enhanced agent did not
 	// restore it, or a Standard session's agent is not running.
 	conversationErr string
+	// refused is the not-current state of a checkout of the run whose diff
+	// a refusal of its objects stopped.
+	refused *events.DiffNotCurrent
 	// opened is when each of inputs opened, and asked the one the item
 	// being built carries.
 	opened     map[domain.RunInputRequest]time.Time
@@ -90,6 +94,10 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 		if defaultedSince, err = time.Parse(time.RFC3339Nano, p.DefaultedSince); err != nil {
 			return nil, invalidParams("defaulted_since: " + err.Error())
 		}
+	}
+	kept, err := s.keptRuns(ctx)
+	if err != nil {
+		return nil, rpcError(err)
 	}
 	items := []protocol.AttentionItem{}
 	var defaulted []protocol.AttentionItem
@@ -150,6 +158,7 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 			}
 			items = append(items, item)
 		}
+		items = s.keptItems(ctx, ws.ID, actor, member, kept, items)
 	}
 	// A finished run asks nothing of anyone, so it follows every row that does.
 	slices.SortStableFunc(items, func(a, b protocol.AttentionItem) int {
@@ -248,6 +257,11 @@ func (s *Server) attentionRun(ctx context.Context, run *domain.Run) (*attentionR
 		r.opened = s.cfg.Runs.InputOpened(run.ID)
 		if run.ACP && len(r.inputs) > 0 {
 			r.pending = s.cfg.Runs.ACPPending(run.ID)
+		}
+		if git, ok := s.cfg.Git.(ObjectsRefusals); ok {
+			if _, state, refused := git.ObjectsRefused(run.ID); refused {
+				r.refused = &state
+			}
 		}
 	}
 	if s.cfg.Control != nil {
@@ -544,6 +558,15 @@ var attentionRows = []attentionRow{
 			default:
 				item.Reason = "Open the session to see its request"
 			}
+		},
+	},
+	{
+		kind:       protocol.AttentionKindCheckoutRefused,
+		background: true,
+		holds:      func(r *attentionRun) bool { return r.refused != nil },
+		resolvers:  owner,
+		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
+			item.Reason, item.Since = push.RefusedReason(*r.refused), since(&r.refused.Since)
 		},
 	},
 	{

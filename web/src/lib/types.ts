@@ -107,6 +107,8 @@ export type AttentionKind =
   | 'ready'
   | 'failed'
   | 'ended'
+  | 'checkout-kept'
+  | 'checkout-refused'
   | 'ask'
 
 /**
@@ -483,6 +485,8 @@ export interface Run {
   cleanup_pending?: boolean
   /** The branches Cloudfield has not published, of a session that has ended or whose sandbox is `none` or `ending`. */
   publish_refusals?: PublishRefusal[]
+  /** An open session's diff that a refusal of its checkout's objects stopped: a check past its ceiling or a cut-short loose object, never one that runs or waits to run again. */
+  checkout_refused?: NotCurrent
   /** Holder of the run's control lease; '' means nobody, absent on older gateways. */
   controller_member_id?: string
   /** Latest holder of that lease, the current one included; absent until someone has held it since the server started, and on older gateways. */
@@ -1557,6 +1561,8 @@ export interface NotCurrent {
   error: string
   /** The error a session's VM reported for its failed snapshot, as plain text. */
   reported?: string
+  /** The failure is a refusal of the checkout's objects that only a person ends. */
+  refused?: boolean
 }
 
 /**

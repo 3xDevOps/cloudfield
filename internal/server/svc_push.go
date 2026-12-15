@@ -33,6 +33,9 @@ func init() {
 		if d.Control != nil {
 			cfg.Control = d.Control
 		}
+		if d.Git != nil {
+			cfg.Refused = d.Git.ObjectsRefused
+		}
 		svc, err := push.New(cfg)
 		if err != nil {
 			return nil, err

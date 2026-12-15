@@ -311,8 +311,9 @@ func TestAFailedStartLeavesTheSessionOpenWithNoSandbox(t *testing.T) {
 		t.Fatalf("sandbox after the failed start = %+v; want none, with the runtime's error", sandbox)
 	}
 	row, err := e.db.GetRun(ctx, ended.ID)
-	if err != nil || row.Status != domain.RunNeedsAttention || row.SandboxReleasedAt == nil {
-		t.Fatalf("row after the failed start = %+v, %v; want it open, holding no sandbox", row, err)
+	if err != nil || row.Status != domain.RunNeedsAttention || row.SandboxReleasedAt == nil ||
+		!strings.HasPrefix(row.Reason, domain.SandboxNotStartedReasonPrefix) || !strings.Contains(row.Reason, failure) {
+		t.Fatalf("row after the failed start = %+v, %v; want it open, holding no sandbox, its reason saying the sandbox did not start", row, err)
 	}
 	// The end removed the session's checkout, so the build made it new, and
 	// the failed build removed what it made.
@@ -329,6 +330,10 @@ func TestAFailedStartLeavesTheSessionOpenWithNoSandbox(t *testing.T) {
 	if sandbox = e.sched.Sandbox(ended.ID); sandbox.State != protocol.SandboxAwake || sandbox.Error != "" || sandbox.EndedBefore != "" {
 		t.Fatalf("sandbox after the person's resume = %+v; want it awake, with nothing of the failed start", sandbox)
 	}
+	waitFor(t, "the reason of the failed start gone", func() bool {
+		now, readErr := e.db.GetRun(ctx, ended.ID)
+		return readErr == nil && !strings.HasPrefix(now.Reason, domain.SandboxNotStartedReasonPrefix)
+	})
 }
 
 func TestCloseAfterAFailedStartWritesBackTheEarlierStatus(t *testing.T) {

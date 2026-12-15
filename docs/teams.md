@@ -1357,7 +1357,10 @@ inbox, as does a notice when it has sat idle or waiting for over an hour, or
 stopped on an error such as a signed-out login for a minute, so the parent can
 wake or stop it. A subsession whose agent is not running is not woken by mail:
 its parent is told once that only its owner, or another member who may steer
-it, can start the agent again, and no longer waits on it. A subsession that reported success stays open until its
+it, can start the agent again, and no longer waits on it. So is one whose
+sandbox did not start: Cloudfield does not start it on its own again, and its
+parent is told once that its owner, or another member who may steer it, can
+resume it. A subsession that reported success stays open until its
 parent or a person ends it; after 48 hours without use its sandbox is
 released like any session's, and its parent's mail starts a new one
 ([Idle release](failure-handling.md#idle-release)). A
