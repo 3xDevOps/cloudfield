@@ -32,6 +32,9 @@ type Facts struct {
 	// DirLogin reports whether Isolated's mount rules would refuse the
 	// run's login; it is called only for a marked run.
 	DirLogin func(context.Context) (bool, error)
+	// Home returns why the run's home cannot be given the confined view, or
+	// ""; it is called only for a marked run.
+	Home func(context.Context) (Reason, error)
 }
 
 // Workspaces reads sessions and workspaces.
@@ -138,6 +141,9 @@ func (s *Service) Confinable(ctx context.Context, run *domain.Run, wss []*domain
 		if dir {
 			return ReasonAccountDirLogin, nil
 		}
+	}
+	if f.Home != nil {
+		return f.Home(ctx)
 	}
 	return "", nil
 }
