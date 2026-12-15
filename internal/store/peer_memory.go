@@ -133,14 +133,27 @@ func peerEntryQuote(ctx context.Context, tx *sql.Tx, e memstore.Entry) (peer.Quo
 	}
 	if end := e.UntilEvent; end != nil {
 		var status domain.RunStatus
-		err := tx.QueryRowContext(ctx, `SELECT status FROM visible_runs WHERE id=? AND workspace_id=? AND member_id=?`, end.RunID, e.WorkspaceID, e.Member).Scan(&status)
+		var expired bool
+		onEnd := end.Kind == memstore.UntilSessionEnded
+		// Count resumes since the current end condition was set. A later
+		// share of the same text does not restart that interval.
+		err := tx.QueryRowContext(ctx, `SELECT r.status, EXISTS (
+			SELECT 1 FROM run_state_transitions t WHERE t.run_id=r.id AND t.at>=COALESCE((
+				SELECT v.created_at * 1000000 FROM assistant_memory_versions v
+				JOIN assistant_memory_versions prev ON prev.entry_id=v.entry_id AND prev.version=v.version-1
+				WHERE v.entry_id=? AND v.until_event=? AND prev.until_event IS NOT v.until_event
+				ORDER BY v.version DESC LIMIT 1
+			), ?)
+			AND (t.from_status='merged' OR (? AND t.from_status IN (`+terminalStatuses+`)))
+		) FROM visible_runs r WHERE r.id=? AND r.workspace_id=? AND r.member_id=?`,
+			e.ID, untilEventText(end), e.CreatedAt.UnixNano(), onEnd, end.RunID, e.WorkspaceID, e.Member).Scan(&status, &expired)
 		if errors.Is(err, sql.ErrNoRows) {
 			return peer.Quote{}, false, nil
 		}
 		if err != nil {
 			return peer.Quote{}, false, fmt.Errorf("store: check memory end event: %w", err)
 		}
-		if !status.Valid() || status == domain.RunMerged || end.Kind == memstore.UntilSessionEnded && status.Terminal() {
+		if expired || !status.Valid() || status == domain.RunMerged || onEnd && status.Terminal() {
 			return peer.Quote{}, false, nil
 		}
 	}

@@ -4243,6 +4243,18 @@ BEGIN
 		SELECT request_id FROM peer_read WHERE method = 'assistant.memory.shared' AND target = OLD.id
 	);
 END;
+CREATE INDEX peer_entry_end ON assistant_memory(until_event) WHERE share = 'shareable' AND until_event IS NOT NULL;
+CREATE TRIGGER peer_entry_session_end AFTER UPDATE OF status ON runs
+WHEN NEW.status <> OLD.status AND NEW.status IN ('completed', 'merged', 'abandoned', 'failed', 'interrupted')
+BEGIN
+	UPDATE peer_request SET revoked = 1 WHERE id IN (
+		SELECT request_id FROM peer_read WHERE method = 'assistant.memory.shared' AND target IN (
+			SELECT id FROM assistant_memory WHERE share = 'shareable' AND until_event IN (
+				'session_ended:' || NEW.id, CASE WHEN NEW.status = 'merged' THEN 'session_merged:' || NEW.id END
+			)
+		)
+	);
+END;
 CREATE TRIGGER peer_note_changed AFTER UPDATE ON memory
 BEGIN
 	UPDATE peer_request SET revoked = 1 WHERE id IN (
