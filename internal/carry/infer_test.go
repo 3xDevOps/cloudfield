@@ -94,7 +94,9 @@ type fakePasser struct {
 	err error
 }
 
-func (p *fakePasser) CouldPassCarried(context.Context, carry.Need) (bool, error) { return !p.no, p.err }
+func (p *fakePasser) CouldPassCarried(context.Context, carry.InferNeed) (bool, error) {
+	return !p.no, p.err
+}
 
 type inferFixture struct {
 	*fixture
@@ -151,12 +153,12 @@ func (f *inferFixture) answers(tree domain.RunID, member domain.MemberID, agreem
 	}
 }
 
-func (f *inferFixture) need(member domain.MemberID, tree domain.RunID, key string) carry.Need {
-	return carry.Need{Key: key, Member: member, Workspace: f.ws.ID, Tree: tree, Capability: store.CapAnswerQuestions,
+func (f *inferFixture) need(member domain.MemberID, tree domain.RunID, key string) carry.InferNeed {
+	return carry.InferNeed{Key: key, Member: member, Workspace: f.ws.ID, Tree: tree, Capability: store.CapAnswerQuestions,
 		Title: "Which test runner?"}
 }
 
-func (f *inferFixture) agreement(t *testing.T, n carry.Need) *carry.Proposal {
+func (f *inferFixture) agreement(t *testing.T, n carry.InferNeed) *carry.Proposal {
 	t.Helper()
 	p, err := f.in.Agreement(context.Background(), n)
 	if err != nil {

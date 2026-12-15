@@ -32,8 +32,8 @@ const (
 // the tree would change.
 var streakReasons = map[reason.Reason]bool{"not_carried": true, "ask_first": true}
 
-// Need is the decision being decided for Member in session tree Tree.
-type Need struct {
+// InferNeed is the decision being decided for Member in session tree Tree.
+type InferNeed struct {
 	Key        string
 	Member     domain.MemberID
 	Workspace  domain.WorkspaceID
@@ -113,9 +113,9 @@ type Settings interface {
 	BeforeSetup(ctx context.Context, member domain.MemberID, tree domain.RunID) (bool, error)
 }
 
-// Passer reports whether need would pass alone were its tree carried.
-type Passer interface {
-	CouldPassCarried(ctx context.Context, need Need) (bool, error)
+// CarriedPasser reports whether need would pass alone were its tree carried.
+type CarriedPasser interface {
+	CouldPassCarried(ctx context.Context, need InferNeed) (bool, error)
 }
 
 // ProposalStore holds proposals and the trees members carry.
@@ -133,13 +133,13 @@ type Inference struct {
 	picks    PickReader
 	cards    CardReader
 	settings Settings
-	passer   Passer
+	passer   CarriedPasser
 	now      func() time.Time
 }
 
 // NewInference reads through picks, cards, settings and passer and writes
 // to st.
-func NewInference(st ProposalStore, picks PickReader, cards CardReader, settings Settings, passer Passer) *Inference {
+func NewInference(st ProposalStore, picks PickReader, cards CardReader, settings Settings, passer CarriedPasser) *Inference {
 	return &Inference{st: st, picks: picks, cards: cards, settings: settings, passer: passer, now: time.Now}
 }
 
@@ -152,7 +152,7 @@ type Proposal struct {
 // Agreement writes a proposal to carry need's tree, beside need, when the
 // member's last 5 counted picks there agreed with their Assistant and
 // every condition holds; otherwise none. An error writes none.
-func (in *Inference) Agreement(ctx context.Context, need Need) (*Proposal, error) {
+func (in *Inference) Agreement(ctx context.Context, need InferNeed) (*Proposal, error) {
 	if need.Capability == store.CapMergeWhen {
 		return nil, nil
 	}
