@@ -145,8 +145,11 @@ func (s *Server) readSetup(ctx context.Context, member domain.MemberID, method s
 		r := setupRecord(out.record, out.level)
 		out.form.Record = &r
 	}
-	if out.form.Ordinary, err = out.ordinary(ctx, member); err != nil {
-		return nil, rpcError(fmt.Errorf("%s: %w", method, err))
+	out.form.Ordinary = []protocol.SetupAgentLine{}
+	if method == protocol.MethodAssistantSetupGet {
+		if out.form.Ordinary, err = out.ordinary(ctx, member); err != nil {
+			return nil, rpcError(fmt.Errorf("%s: %w", method, err))
+		}
 	}
 	return out, nil
 }

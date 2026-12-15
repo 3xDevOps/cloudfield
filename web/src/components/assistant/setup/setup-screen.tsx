@@ -48,7 +48,7 @@ export function SetupScreen({ form: opened, onDone, onBack, onForm = showSetupFo
           : `Your level changed to ${res.form ? levelName(res.form, res.form.prefill.level) : ''} since this opened. Check the answers and save again.`)
       }
       if (res.form) {
-        setForm({ ...res.form, offer: form.offer })
+        setForm({ ...res.form, offer: form.offer, ordinary: form.ordinary })
         if (res.state === 'conflict') setAnswers(res.form.prefill)
         onForm(res.form)
       }

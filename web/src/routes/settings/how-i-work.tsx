@@ -195,7 +195,7 @@ function HowIWork({ identity }: { identity: string | null }) {
       {form?.assistant_off && (
         <p role="status" className="text-ui-sm text-muted">The Assistant is off. What you save here applies once you turn it on.</p>
       )}
-      <LevelRows identity={identity} generation={generation} ordinary={form?.ordinary ?? []} onSaved={saved} />
+      <LevelRows identity={identity} generation={generation} ordinary={open ? [] : form?.ordinary ?? []} onSaved={saved} />
       {form && answered && (
         <SettingRow label="Ask me first about" help={askFirstLine(form)}
           control={!open && <Button size="sm" variant="secondary" aria-label="Change what I ask first" onClick={review}>Change</Button>} />

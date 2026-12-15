@@ -207,6 +207,8 @@ describe('How I work', () => {
     vi.mocked(setupApi.get).mockResolvedValue({ ...form, ordinary: [{ agent: 'codex', line }] })
     show(['assistant-carry-answers'])
     expect((await screen.findByRole('list', { name: 'Ordinary sessions' })).textContent).toBe(line)
+    await userEvent.click(screen.getByRole('button', { name: 'Review all answers' }))
+    expect(screen.getAllByRole('list', { name: 'Ordinary sessions' })).toHaveLength(1)
   })
 
   it('changes the level in a bottom sheet with Save pinned on a phone', async () => {

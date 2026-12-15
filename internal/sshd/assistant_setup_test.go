@@ -34,6 +34,7 @@ type fakeSetupTx struct {
 	levelCalls, ruleIDs []string
 	levelWords          []string
 	carry               map[string]carryCheck
+	carryCalls          int
 	// outside is a level version written outside the setup, as from
 	// Settings; 0 for none.
 	outside int
@@ -107,6 +108,7 @@ type carryCheck struct {
 }
 
 func (f *fakeSetupTx) CarryReason(_ context.Context, _ domain.MemberID, agent string) (reason.Reason, string, error) {
+	f.carryCalls++
 	c := f.carry[agent]
 	return c.reason, c.detail, c.err
 }
@@ -781,8 +783,18 @@ func TestSetupNamesAgentsThatAreNotCarried(t *testing.T) {
 		f.Ordinary[1].Agent != "opencode" || !strings.HasSuffix(f.Ordinary[1].Line, "start as carried sessions: read login: file too large") {
 		t.Fatalf("ordinary = %+v", f.Ordinary)
 	}
+	before := se.fake.carryCalls
 	if res, perr := se.save(se.device(m), m, saveParams(carried, 0, "answered", &protocol.SetupAnswers{Level: setup.LevelCarry})); perr != nil ||
 		res.State != protocol.SetupStateSaved {
 		t.Fatalf("save on the form read before the list changed = %+v, %v; want saved", res, perr)
 	}
+	if se.fake.carryCalls != before {
+		t.Fatalf("a save ran %d carry checks, want none", se.fake.carryCalls-before)
+	}
+}
+
+// TestSetupOrdinaryLineOnAnotherMembersAccount: a launch default on another
+// member's account is named with the account its sessions start on.
+func TestSetupOrdinaryLineOnAnotherMembersAccount(t *testing.T) {
+	t.Skip("needs the real CarryReason wiring of SetupWiring, which is not built yet")
 }
