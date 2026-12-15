@@ -83,6 +83,35 @@ it('shows the exact definition before consent and offers another connection when
   expect(screen.getByText('Tracker · Open connection')).toBeTruthy()
 })
 
+it('shows sign-in status beside each server and puts the tools before account actions', async () => {
+  render(<AssistantConnections {...page(fixture(true))} />)
+  expect(await screen.findByText('Each server receives requests under your own sign-in.')).toBeTruthy()
+  const row = within(document.getElementById('connection-catalog')!)
+  expect(row.getByText('Signed in').dataset.tone).toBe('done')
+  expect(screen.getByText('Signed out').dataset.tone).toBe('neutral')
+  expect(row.getAllByRole('button').map((button) => button.textContent)).toEqual([
+    'Review tools', 'Refresh tools', 'Edit', 'Sign out', 'Disable',
+  ])
+})
+
+it.each([true, false])('keeps the approved class visible while reviewing a change (pending request %s)', async (pending) => {
+  const request = fixture(true)
+  request.mockResolvedValueOnce({ admin: true, connections: [catalog], tab: 'tab' })
+    .mockResolvedValueOnce({ tools: [{ ...tool, reviewed: true, review_revision: 1, ...(pending && { request_id: 'share', shared: true }) }] })
+  render(<AssistantConnections {...page(request)} />)
+  fireEvent.click(await screen.findByText('Review tools'))
+  const save = await screen.findByText('Save review')
+  expect(save).toHaveProperty('disabled', !pending)
+  expect(screen.getByText('Definition fingerprint')).toBeTruthy()
+  expect(screen.getByText(tool.pin)).toBeTruthy()
+  const choice = screen.getByLabelText('Classification')
+  fireEvent.change(choice, { target: { value: 'read' } })
+  expect(screen.getByRole('heading', { name: 'find_book · Write' })).toBeTruthy()
+  expect(save).toHaveProperty('disabled', false)
+  fireEvent.change(choice, { target: { value: 'write' } })
+  expect(save).toHaveProperty('disabled', !pending)
+})
+
 it('opens the current shared decision for a super admin with its own review revision', async () => {
   const request = fixture(true)
   await act(async () => {
@@ -255,13 +284,13 @@ it('confines image configuration errors to the local image picker', async () => 
 it.each([true, false])('reserves OAuth setup for admins and keeps personal sign-out available (admin %s)', async (admin) => {
   const request = fixture(admin, { ...tracker, auth_kind: 'oauth', configuration_required: true, epoch: 'old' })
   render(<AssistantConnections {...page(request)} />)
-  const row = within((await screen.findByText(/Tracker ·/)).closest('#connection-tracker') as HTMLElement)
+  const row = within((await screen.findByText('Tracker')).closest('#connection-tracker') as HTMLElement)
   expect(row.getByText(/OAuth/)).toBeTruthy()
   expect(row.queryByText('Sign in again')).toBeNull()
   expect(row.getByText('Sign out')).toBeTruthy()
   expect(Boolean(row.queryByText('Edit'))).toBe(admin)
   expect(Boolean(row.queryByText('Disable'))).toBe(admin)
-  expect(screen.getByText('Catalog · Signed in')).toBeTruthy()
+  expect(within(document.getElementById('connection-catalog')!).getByText('Signed in')).toBeTruthy()
   if (admin) {
     fireEvent.click(row.getByText('Edit'))
     expect(row.getByLabelText('Sign-in method')).toHaveProperty('value', 'dynamic')
@@ -324,7 +353,7 @@ it.each(['bearer', 'none'] as const)('keeps a submitted %s connection visible un
   expect(screen.getByText('Connecting…')).toBeTruthy()
   expect(request).toHaveBeenCalledTimes(2)
   await act(async () => { probe.resolve({}) })
-  expect(screen.getByText('Tracker · Signed in')).toBeTruthy()
+  expect(within(document.getElementById('connection-tracker')!).getByText('Signed in')).toBeTruthy()
   expect(request).toHaveBeenCalledTimes(3)
 })
 

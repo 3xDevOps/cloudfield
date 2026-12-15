@@ -1,4 +1,5 @@
 import { type RefObject, useEffect, useRef, useState } from 'react'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import type { Api } from '@/lib/api'
@@ -95,7 +96,7 @@ function Connections({ page, removalOnly, onEmpty, entry, reopen }: {
         !catalog ? <SettingRow label="Loading…" /> : <>
           {!removalOnly && <SettingRow
             label="Your connections"
-            help="Your Assistant uses your sign-in to send requests to this server."
+            help="Each server receives requests under your own sign-in."
             control={catalog.admin && !adding && <Button variant="secondary" size="sm" onClick={() => setAdding(true)}>Add connection</Button>}
           >
             {adding && catalog.admin && <ConnectionEditor page={page} images={catalog.images ?? []} imageError={catalog.image_error} done={() => refresh()} cancel={() => setAdding(false)} />}
@@ -191,18 +192,28 @@ function ConnectionRow({ page, row, admin, images, imageError, removalOnly, targ
     }
   }
 
+  const signIn = (row.epoch || available) && <ConnectionSignIn page={page} row={row} removalOnly={!available} pending={pending} done={refresh} />
+  const canSignIn = available && !row.signed_in
   return (
-    <SettingRow id={id} label={<span className="[overflow-wrap:anywhere]">{row.label}{!removalOnly && <> · {row.disabled ? 'Disabled' : row.signed_in ? 'Signed in' : 'Signed out'}</>}</span>}
+    <SettingRow id={id} label={<span className="flex min-w-0 flex-wrap items-center gap-2">
+      <span className="[overflow-wrap:anywhere]">{row.label}</span>
+      {!removalOnly && <Badge tone={row.signed_in && !row.disabled ? 'done' : 'neutral'}>
+        {row.disabled ? 'Disabled' : row.signed_in ? 'Signed in' : 'Signed out'}
+      </Badge>}
+    </span>}
       help={!removalOnly && <span className="[overflow-wrap:anywhere]">{row.endpoint ?? row.image_id}</span>}>
       <div className="flex min-w-0 flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
-        {(row.epoch || available) && <ConnectionSignIn page={page} row={row} removalOnly={!available} pending={pending} done={refresh} />}
-        {detail && <Button variant="secondary" size="sm" disabled={busy || pending} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-          {admin ? 'Review tools' : 'Tools'}</Button>}
-        {available && row.signed_in && <Button variant="secondary" size="sm" disabled={busy || pending || (expanded && !tools && !error)} onClick={() => change('refresh')}>Refresh tools</Button>}
-        {admin && <>
-          <Button variant="ghost" size="sm" onClick={() => setEdit(edit ? undefined : 'edit')}>Edit</Button>
-          <Button variant="ghost" size="sm" disabled={busy} onClick={() => row.disabled ? row.has_client_secret || row.configuration_required ? setEdit('enable') : change('update') : setDisable(true)}>{row.disabled ? 'Enable' : 'Disable'}</Button>
-        </>}
+        {canSignIn && signIn}
+        {detail && <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <Button variant="secondary" size="sm" disabled={busy || pending} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            {admin ? 'Review tools' : 'Tools'}</Button>
+          {row.signed_in && <Button variant="secondary" size="sm" disabled={busy || pending || (expanded && !tools && !error)} onClick={() => change('refresh')}>Refresh tools</Button>}
+        </div>}
+        <div className="flex min-w-0 flex-wrap items-center gap-1 empty:hidden">
+          {admin && <Button variant="ghost" size="sm" onClick={() => setEdit(edit ? undefined : 'edit')}>Edit</Button>}
+          {!canSignIn && signIn}
+          {admin && <Button variant="ghost" size="sm" disabled={busy} onClick={() => row.disabled ? row.has_client_secret || row.configuration_required ? setEdit('enable') : change('update') : setDisable(true)}>{row.disabled ? 'Enable' : 'Disable'}</Button>}
+        </div>
         {target && (resolved || (target.action === 'sign_in' && available && row.signed_in)) &&
           <Button size="sm" onClick={() => useStore.getState().setAssistantOpen(true)}>Try again</Button>}
         {target?.action === 'alternative' && <p className="text-ui-sm">No super admin is available to review this tool.</p>}
@@ -266,16 +277,16 @@ function ToolDecision({ tool, admin, page, row, focused, choose, refresh, confli
   }
 
   return (
-    <article className="flex min-w-0 flex-col gap-2 border-t border-seam pt-3 text-ui-sm [overflow-wrap:anywhere]">
+    <article className="flex min-w-0 flex-col gap-2 rounded-panel border border-seam bg-chrome p-3 text-ui-sm [overflow-wrap:anywhere]">
       <h4 className="font-medium text-text">{tool.name} · {tool.reviewed ? tool.class === 'read' ? 'Read' : 'Write' : 'Awaiting review'}</h4>
       {tool.title && <p>{tool.title}</p>}
       {tool.description && <p className="whitespace-pre-wrap">{tool.description}</p>}
-      <pre className="max-h-64 overflow-y-auto whitespace-pre-wrap rounded-control bg-raised p-2">{[
+      <pre className="max-h-64 min-w-0 overflow-y-auto whitespace-pre-wrap rounded-control bg-raised p-2 select-text">{[
         'input_schema: ' + tool.input_schema_text,
         tool.output_schema_text && 'output_schema: ' + tool.output_schema_text,
         tool.annotations_text && 'annotations: ' + tool.annotations_text,
-        'pin: ' + tool.pin,
       ].filter(Boolean).join('\n')}</pre>
+      <p className="text-muted"><span>Definition fingerprint</span> <code className="select-text">{tool.pin}</code></p>
       {!tool.reviewed && <p>The Assistant can use this tool only after a super admin reviews it.</p>}
       {tool.expires_at && <p>Shared until {new Date(tool.expires_at).toLocaleString()}.</p>}
       <div ref={decision} className="flex flex-wrap items-end gap-2">
@@ -283,7 +294,7 @@ function ToolDecision({ tool, admin, page, row, focused, choose, refresh, confli
           <label>Classification<select className={field} value={classification} onChange={(e) => setClassification(e.target.value)}>
             <option value="write">Write</option><option value="read">Read</option>
           </select></label>
-          <Button size="sm" variant="secondary" disabled={busy} onClick={() => save('review')}>Save review</Button>
+          <Button size="sm" variant="secondary" disabled={busy || (tool.reviewed && !tool.request_id && classification === tool.class)} onClick={() => save('review')}>Save review</Button>
         </> : tool.request_id ?
           <Button size="sm" variant="secondary" disabled={busy} onClick={() => save('review.withdraw')}>Withdraw request</Button> :
           !tool.reviewed && (consent ? <>

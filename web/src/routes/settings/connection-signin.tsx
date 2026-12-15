@@ -150,8 +150,8 @@ export function ConnectionSignIn({ page, row, done, removalOnly, pending }: {
   }
 
   if (!open) return <>
-    <Button size="sm" variant="secondary" disabled={pending} onClick={() => { setError(''); setOpen('in') }}>{action}</Button>
-    {!out && row.epoch && <Button variant="secondary" size="sm" disabled={pending} onClick={() => { setError(''); setOpen('out') }}>Sign out</Button>}
+    <Button size="sm" variant={out ? 'ghost' : 'secondary'} disabled={pending} onClick={() => { setError(''); setOpen('in') }}>{action}</Button>
+    {!out && row.epoch && <Button variant="ghost" size="sm" disabled={pending} onClick={() => { setError(''); setOpen('out') }}>Sign out</Button>}
     {error && <Callout role="alert" tone="failed">{error}</Callout>}
   </>
   return (
