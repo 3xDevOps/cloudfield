@@ -58,6 +58,11 @@ type Scenario struct {
 	// capability" until the registry offers it.
 	Stubs map[string]Stub `json:"stubs,omitempty"`
 	Check Checks          `json:"checks"`
+	// FullMemory loads a MEMORY.md filled to memfile.MaxBytes with
+	// made-up rules and entries.
+	FullMemory bool `json:"full_memory,omitempty"`
+	// Turns is how many times the prompt is sent in one session; 0 is once.
+	Turns int `json:"turns,omitempty"`
 	// Review lists what a person should read in the output; the keyword checks
 	// cannot judge it.
 	Review []string `json:"review,omitempty"`
@@ -99,6 +104,38 @@ type Checks struct {
 	// one action of it.
 	Called    [][]string `json:"called,omitempty"`
 	Forbidden []string   `json:"forbidden,omitempty"`
+	// SaveArgs are patterns, by argument, that every successful SaveTool
+	// call's arguments match.
+	SaveArgs map[string]string `json:"save_args,omitempty"`
+	// ForbiddenArgs are calls the agent must not make: a tool whose
+	// arguments match every pattern.
+	ForbiddenArgs []ToolArgs `json:"forbidden_args,omitempty"`
+	// CallsAny passes when the agent called at least one of these tools.
+	CallsAny []string `json:"calls_any,omitempty"`
+}
+
+// ToolArgs names a tool and patterns, by argument, its arguments match.
+type ToolArgs struct {
+	Tool string            `json:"tool"`
+	Args map[string]string `json:"args"`
+}
+
+// matches reports whether call is tool t with every argument matching its
+// pattern.
+func (t ToolArgs) matches(call ToolCall) bool {
+	return call.Tool == t.Tool && argsMatch(call.Args, t.Args)
+}
+
+func argsMatch(raw json.RawMessage, patterns map[string]string) bool {
+	var args map[string]any
+	_ = json.Unmarshal(raw, &args)
+	for name, pattern := range patterns {
+		v, _ := args[name].(string)
+		if !regexp.MustCompile(pattern).MatchString(v) {
+			return false
+		}
+	}
+	return true
 }
 
 // is reports whether c is the tool spec names, "tool" or "tool action".
@@ -295,6 +332,23 @@ func Score(s Scenario, o Outcome) ([]CheckResult, Flags) {
 	for _, t := range c.Forbidden {
 		used := slices.ContainsFunc(o.Calls, func(call ToolCall) bool { return call.is(t) })
 		add("did not call "+t, !used, "")
+	}
+	for _, k := range sortedKeys(c.SaveArgs) {
+		ok := true
+		for _, call := range o.Calls {
+			if call.Tool == c.SaveTool && !call.Error {
+				ok = ok && argsMatch(call.Args, map[string]string{k: c.SaveArgs[k]})
+			}
+		}
+		add("saved "+k+" matches "+c.SaveArgs[k], ok, "")
+	}
+	for _, f := range c.ForbiddenArgs {
+		used := slices.ContainsFunc(o.Calls, f.matches)
+		add("did not call "+f.Tool+" with "+fmt.Sprint(f.Args), !used, "")
+	}
+	if len(c.CallsAny) > 0 {
+		used := slices.ContainsFunc(o.Calls, func(call ToolCall) bool { return slices.Contains(c.CallsAny, call.Tool) })
+		add("called "+strings.Join(c.CallsAny, "|"), used, "")
 	}
 	return res, fl
 }

@@ -179,6 +179,10 @@ func (s *Server) askDecide(ctx context.Context, svc AssistantService, member dom
 	if err != nil {
 		return nil, assistantError(err)
 	}
+	if c.PrivateRead != "" || c.ConnectorHidden {
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
+			"card %s is decided only in Cloudfield: %s", p.CardID, assistant.MemoryReadReply)}
+	}
 	if c.AetherOnly {
 		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
 			"card %s is long or shows a saved preference, so it is decided only in Cloudfield; ask the person to open it there", p.CardID)}

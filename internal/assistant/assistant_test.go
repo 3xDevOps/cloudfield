@@ -14,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/present"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -29,6 +30,7 @@ type memStore struct {
 	rules         []store.AssistantRule
 	cards         []store.AssistantCard
 	queue         []store.AssistantQueueEntry
+	present.Store
 }
 
 func newMemStore() *memStore {

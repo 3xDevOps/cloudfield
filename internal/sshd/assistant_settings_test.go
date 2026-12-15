@@ -76,3 +76,45 @@ func TestAssistantUseSwitchReachesTheService(t *testing.T) {
 		t.Fatalf("start while off = %v, want invalid state with %q", perr, assistant.ErrOff)
 	}
 }
+
+// memory_history is the caller's own setting: it reads back on, and no
+// other member's setting changes.
+func TestMemoryHistorySettingIsTheMembersOwn(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(c *Config) {
+		db, ok := testDBOK(c.Store)
+		if !ok {
+			t.Fatalf("store is %T, want *store.DB", c.Store)
+		}
+		c.AssistantMemory = true
+		db.SetAssistantMemory(true)
+		c.Services.Assistant = assistant.New(assistant.Config{Store: db, Dir: t.TempDir(), Memory: true})
+	})
+	_, a := addMember(t, e, "Member A", domain.RoleCollaborator, false)
+	_, b := addMember(t, e, "Member B", domain.RoleCollaborator, false)
+	settings := func(member domain.MemberID, params string) protocol.AssistantSettings {
+		t.Helper()
+		ctx := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: member, device: "dev-1"})
+		raw, perr := e.srv.dispatch(ctx, member, protocol.MethodAssistantSettings, json.RawMessage(params))
+		if perr != nil {
+			t.Fatalf("settings %s: %v", params, perr)
+		}
+		var out protocol.AssistantSettings
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if got := settings(a.ID, `{}`); got.MemoryHistory {
+		t.Fatal("memory history is on before the member turned it on")
+	}
+	if got := settings(a.ID, `{"memory_history":true}`); !got.MemoryHistory {
+		t.Fatal("turning memory history on did not read back on")
+	}
+	if got := settings(a.ID, `{}`); !got.MemoryHistory {
+		t.Fatal("memory history did not stay on")
+	}
+	if got := settings(b.ID, `{}`); got.MemoryHistory {
+		t.Fatal("another member's memory history changed")
+	}
+}

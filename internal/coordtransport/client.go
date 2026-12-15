@@ -48,7 +48,8 @@ var ConfirmedMethods = []string{protocol.MethodRunKill, protocol.MethodRunClose,
 // MarkedMethods are confirmed only in a conversation that read outside
 // text, which only the reads behind assistant-access make, so a call
 // outlasts the card only from a bridge with AssistantAccessEnv set.
-var MarkedMethods = []string{protocol.MethodAssistantRemember}
+var MarkedMethods = []string{protocol.MethodAssistantRemember, protocol.MethodAssistantMyMemoryWrite, protocol.MethodAssistantMyMemoryRetire,
+	protocol.MethodAssistantPresent}
 
 func callTimeout(method string, params any) time.Duration {
 	timeout := callDefaultTimeout

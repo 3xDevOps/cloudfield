@@ -876,6 +876,9 @@ These cards never offer a rule, and a rule never passes them:
 - Everything auto-approval does not cover: template launches, merges,
   closes, handoffs, memory notes and pins, forgetting a preference, saving
   launch choices, and answering a session's question.
+- With the server option `assistant-memory` on, a card one of your own
+  [rules](assistant-memory.md#rules-on-approval-cards) raised: it asks even
+  where an approval rule covers it.
 
 Only you create rules, by clicking **Always approve** on a card in the
 Cloudfield app. The assistant, its tool socket and connectors cannot create,
@@ -1196,6 +1199,12 @@ assistant to remember, such as "remember that I prefer table output". Only
 you can read, change or forget your preferences; teammates, admins, your sessions
 and connected apps such as ChatGPT cannot reach them.
 
+With the server option `assistant-memory` on, your preferences become judged
+rules in **Settings → Rules**, the assistant cannot save one itself, and
+**Settings → Memory** shows its memory instead of this list
+([Assistant memory and rules](assistant-memory.md)). The rest of this
+section describes the option off.
+
 - **Save one:** say "remember", "from now on" or "always". The assistant
   saves your own words from that message without a card, and the transcript
   shows **Saved** or **Updated** with the text. In a conversation that read
@@ -1248,9 +1257,13 @@ and connected apps such as ChatGPT cannot reach them.
   **Settings → Memory** has both as **Export…** and **Import…**; an
   imported preference reads **Imported**.
 
-The assistant never saves anything you did not ask it to, never imports your
-agent's own memory files or past conversations, and never stores pull
-request, CI or session state. What forgetting does not remove is listed in
+With `assistant-memory` off, the assistant never saves anything you did not
+ask it to, never imports your agent's own memory files or past conversations,
+and never stores pull request, CI or session state. With it on, the assistant
+also writes memory entries without being asked; each waits, unused, until you
+keep it. [What the Assistant writes](assistant-memory.md#what-the-assistant-writes)
+says what keeps pull request, CI and session state out of an entry.
+What forgetting does not remove is listed in
 [Privacy](privacy.md#assistant-preferences).
 
 ## Limits

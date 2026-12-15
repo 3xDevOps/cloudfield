@@ -53,6 +53,13 @@ type prefFixture struct {
 
 func newPrefFixture(t *testing.T) *prefFixture {
 	t.Helper()
+	return newPrefFixtureWith(t, func(*store.DB, *Config) {})
+}
+
+// newPrefFixtureWith builds the fixture with mod applied to the service's
+// config, on the fixture's database.
+func newPrefFixtureWith(t *testing.T, mod func(*store.DB, *Config)) *prefFixture {
+	t.Helper()
 	f := &prefFixture{t: t, dir: t.TempDir()}
 	db, err := storetest.Open(filepath.Join(f.dir, "aether.db"))
 	if err != nil {
@@ -66,7 +73,9 @@ func newPrefFixture(t *testing.T) *prefFixture {
 	f.host = &fakeHost{}
 	f.db, f.prefs = db, preference.New(db, filepath.Join(f.dir, "preference-tombstones"))
 	fake := &actionServer{}
-	f.svc = New(Config{Dir: filepath.Join(f.dir, "assistant"), Store: db, Host: f.host, Preferences: f.prefs, Caller: func(domain.MemberID) tools.Caller { return fake }})
+	cfg := Config{Dir: filepath.Join(f.dir, "assistant"), Store: db, Host: f.host, Preferences: f.prefs, Caller: func(domain.MemberID) tools.Caller { return fake }}
+	mod(db, &cfg)
+	f.svc = New(cfg)
 	t.Cleanup(func() { _ = f.svc.Close() })
 	f.m = inTurn(f.svc.member(alice.ID))
 
@@ -881,6 +890,37 @@ func TestPromptThatWaitedThroughAResetIsRefused(t *testing.T) {
 	}
 	if err = wait(t, waiting); !errors.Is(err, errConversationEnded) {
 		t.Fatalf("prompt that waited through a reset = %v; want it refused", err)
+	}
+}
+
+// With memory on, a preference's words leave the instruction files when
+// the Assistant forgets the preference.
+func TestPreferenceChangeRewritesInstructionFiles(t *testing.T) {
+	f := newPrefFixtureWith(t, func(db *store.DB, c *Config) {
+		db.SetAssistantMemory(true)
+		c.Memory, c.MemoryIndex = true, StoreMemory{DB: db}
+	})
+	ctx := t.Context()
+	saved, err := f.prefs.Add(ctx, f.m.id, "prefer squash merges in shop", "", protocol.PreferenceSourceSettings, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = f.svc.RewriteMemoryFiles(ctx, f.m.id); err != nil {
+		t.Fatal(err)
+	}
+	memory := func() string {
+		t.Helper()
+		text, _, _ := readMemFiles(t, f.svc.memory, f.m.id)
+		return text
+	}
+	if !strings.Contains(memory(), "squash merges") {
+		t.Fatalf("MEMORY.md before:\n%s", memory())
+	}
+	if err = callTool(t, f.svc, f.sock, f.m, protocol.MethodAssistantForget, protocol.PreferenceIDParams{ID: saved.Preference.ID}, true, true); err != nil {
+		t.Fatal(err)
+	}
+	if text := memory(); strings.Contains(text, "squash") {
+		t.Fatalf("MEMORY.md after the forget:\n%s", text)
 	}
 }
 

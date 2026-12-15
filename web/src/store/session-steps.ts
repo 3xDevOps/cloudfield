@@ -1,5 +1,5 @@
 import type { Tone } from '@/components/ui/status-dot'
-import type { SessionRequest } from '@/lib/session-types'
+import type { SessionRequest, SessionScreen } from '@/lib/session-types'
 import type { SessionRow } from '@/store/session-rows'
 
 export type WorkStatus = 'running' | 'done' | 'failed'
@@ -39,6 +39,7 @@ export type Step =
   | { kind: 'answered'; id: string; at: string; request: SessionRequest; command?: string }
   // plain: a notice quoting the agent's own text, shown whole as plain text on its own row.
   | { kind: 'event'; id: string; at: string; text: string; detail?: string; tone?: Tone; full?: true; plain?: true }
+  | { kind: 'screen'; id: string; at: string; seq: number; screen: SessionScreen }
 
 export type StepsRow = Extract<SessionRow, { kind: 'steps' }>
 
@@ -139,6 +140,7 @@ export function stepsBlock(id: string, steps: Step[], start: string, current = f
 export function asRow(step: Step): SessionRow {
   if (step.kind === 'narration') return { kind: 'assistant', id: step.id, at: step.at, text: step.text, streaming: step.streaming }
   if (step.kind === 'event') return { kind: 'event', id: step.id, at: step.at, text: step.text, detail: step.detail, tone: step.tone, ...(step.full ? { full: step.full } : {}), ...(step.plain ? { plain: step.plain } : {}) }
+  if (step.kind === 'screen') return { kind: 'screen', id: step.id, at: step.at, seq: step.seq, screen: step.screen }
   throw new Error(`a ${step.kind} step belongs in a block`)
 }
 
@@ -183,7 +185,7 @@ export function segmentTurn(turn: number, parts: Part[], options: { start?: stri
       run = []
     }
     for (const step of ordered) {
-      if (step.kind !== 'narration' && !(step.kind === 'event' && step.plain)) {
+      if (step.kind !== 'narration' && step.kind !== 'screen' && !(step.kind === 'event' && step.plain)) {
         run.push(step)
         continue
       }

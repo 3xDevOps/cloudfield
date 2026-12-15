@@ -35,6 +35,9 @@ type Card struct {
 	Summary   string
 	CreatedAt time.Time
 	Private   bool
+	// SaysWhy means a private Summary already says what waits and why, so
+	// the push shows it as it is.
+	SaysWhy bool
 }
 
 // Cards is what the assistant knows about a member's approval cards.
@@ -62,8 +65,11 @@ func cardLink(id string) string { return CardLink + "&card=" + url.QueryEscape(i
 // cardBody is what a card's push says: its summary, cut at a word to fit
 // one push with a pointer to the rest, and what a private one needs.
 func cardBody(c Card) string {
-	if c.Private {
+	if c.Private && !c.SaysWhy {
 		return c.Summary + ". Open to review."
+	}
+	if c.Private {
+		return c.Summary
 	}
 	if utf8.RuneCountInString(c.Summary) <= maxBodyRunes {
 		return c.Summary
