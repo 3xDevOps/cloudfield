@@ -48,6 +48,7 @@ export type SetupForm = {
   record?: SetupRecord
   assistant_off: boolean
   ordinary: SetupAgentLine[]
+  kept: Record<string, string>
 }
 export type SetupSaveResult = { state: 'saved' | 'conflict' | 'form_changed'; record: SetupRecord; form?: SetupForm }
 

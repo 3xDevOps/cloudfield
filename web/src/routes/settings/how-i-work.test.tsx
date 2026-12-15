@@ -43,6 +43,7 @@ const form: SetupForm = {
   level_version: 1,
   assistant_off: false,
   ordinary: [],
+  kept: {},
   record: { version: 2, form_version: 1, path: 'new', outcome: 'defaults', level: 'carry', chips: [], offers: 1, via: 'dashboard',
     shown_at: '2026-12-15T10:00:00Z', changed_at: '2026-12-15T10:00:00Z' },
 }

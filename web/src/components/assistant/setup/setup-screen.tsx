@@ -91,7 +91,7 @@ export function SetupScreen({ form: opened, onDone, onBack, onCancel, onForm = s
       {!onCancel && form.opening.length > 0 && (
         <div className="flex flex-col gap-1 text-muted">{form.opening.map((line) => <p key={line}>{line}</p>)}</div>
       )}
-      <SetupQuestions questions={form.questions} answers={answers} onChange={setAnswers} disabled={busy !== null}
+      <SetupQuestions questions={form.questions} answers={answers} onChange={setAnswers} disabled={busy !== null} kept={form.kept}
         after={{ level: <OrdinaryLines lines={form.ordinary} className="mt-2" /> }} />
       <div className="flex flex-col gap-1">
         <p className="font-medium">With these answers</p>

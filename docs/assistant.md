@@ -258,7 +258,9 @@ or **Keep current settings**, and nothing changes until they save. Only you save
 these answers, in the Cloudfield app on a signed-in device. A level above your
 team's limit in every workspace stays a choice, tagged with the most any
 workspace allows. It is saved, and in each workspace the Assistant works at
-that workspace's limit.
+that workspace's limit. A topic whose rule you forgot but kept as a
+[restriction](assistant-memory.md#change-a-rule) stays ticked, with
+`Restriction kept · Review or lift in Rules`; lift it there.
 
 **Settings > Assistant > How I work** shows your level, each workspace where a
 cap, a Pause or a revoked grant changes it, what the Assistant asks you first

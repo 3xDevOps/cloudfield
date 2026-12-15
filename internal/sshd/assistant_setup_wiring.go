@@ -38,12 +38,12 @@ func (w StoreSetup) RuleOff(ctx context.Context, tx *sql.Tx, m domain.MemberID, 
 	return w.DB.SetupRuleOff(ctx, tx, m, id, gw)
 }
 
-func (w StoreSetup) RuleState(ctx context.Context, m domain.MemberID, ruleID string) (string, bool, error) {
+func (w StoreSetup) RuleState(ctx context.Context, m domain.MemberID, ruleID string) (string, bool, bool, error) {
 	r, err := w.DB.GetMemberRule(ctx, m, ruleID)
 	if err != nil {
-		return "", false, err
+		return "", false, false, err
 	}
-	return r.Words, r.State == "active", nil
+	return r.Words, r.State == "active", r.Held, nil
 }
 
 func (w StoreSetup) MemberLevel(ctx context.Context, m domain.MemberID) (string, int, error) {

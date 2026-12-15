@@ -1,11 +1,14 @@
 import { useId } from 'react'
 import { AskAdmin } from '@/components/assistant/setup/ask-admin'
+import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Radio, RadioGroup } from '@/components/ui/radio'
 import type { SetupAnswers, SetupCap, SetupQuestion } from '@/lib/assistant-setup'
+import { useStore } from '@/store'
 
-type QuestionProps = { question: SetupQuestion; answers: SetupAnswers; onChange: (a: SetupAnswers) => void; disabled: boolean }
+/** `kept` maps each chip whose rule is a restriction the member kept to that rule: only Settings > Rules lifts it. */
+type QuestionProps = { question: SetupQuestion; answers: SetupAnswers; onChange: (a: SetupAnswers) => void; disabled: boolean; kept?: Record<string, string> }
 
 function Heading({ question, id }: { question: SetupQuestion; id: string }) {
   return (
@@ -52,7 +55,7 @@ export function CapLine({ cap }: { cap: SetupCap }) {
   )
 }
 
-function AskFirstQuestion({ question, answers, onChange, disabled }: QuestionProps) {
+function AskFirstQuestion({ question, answers, onChange, disabled, kept = {} }: QuestionProps) {
   const id = useId()
   const toggle = (chip: string, on: boolean) =>
     onChange({ ...answers, chips: on ? [...answers.chips, chip] : answers.chips.filter((c) => c !== chip) })
@@ -61,10 +64,20 @@ function AskFirstQuestion({ question, answers, onChange, disabled }: QuestionPro
       <Heading question={question} id={id} />
       <div className="flex flex-wrap gap-x-4 gap-y-2">
         {question.options.map((o) => (
-          <label key={o.id} className="flex items-center gap-2 text-ui-sm">
-            <Checkbox checked={answers.chips.includes(o.id)} disabled={disabled} onCheckedChange={(on) => toggle(o.id, on === true)} />
-            {o.label}
-          </label>
+          <div key={o.id} className="flex flex-wrap items-center gap-x-2 text-ui-sm">
+            <label className="flex items-center gap-2">
+              <Checkbox checked={answers.chips.includes(o.id)} disabled={disabled || o.id in kept} onCheckedChange={(on) => toggle(o.id, on === true)} />
+              {o.label}
+            </label>
+            {kept[o.id] && (
+              <span className="text-muted">
+                Restriction kept ·{' '}
+                <Button variant="link" onClick={() => useStore.getState().navigate('settings', { section: 'rules', entry: kept[o.id] })}>
+                  Review or lift in Rules
+                </Button>
+              </span>
+            )}
+          </div>
         ))}
       </div>
       {question.typed && (

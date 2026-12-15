@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -40,6 +41,8 @@ type fakeSetupTx struct {
 	noRules bool
 	// offRules are rules turned off, by the setup or in Settings > Rules.
 	offRules map[string]bool
+	// keptRules are restrictions the member kept.
+	keptRules map[string]bool
 	// outside is a level version written outside the setup, as from
 	// Settings; 0 for none.
 	outside int
@@ -96,8 +99,8 @@ func (f *fakeSetupTx) MemberLevel(ctx context.Context, m domain.MemberID) (strin
 	return entries[0].Target, entries[0].GrantVersion, nil
 }
 
-func (f *fakeSetupTx) RuleState(_ context.Context, _ domain.MemberID, id string) (string, bool, error) {
-	return f.words[id], !f.offRules[id], nil
+func (f *fakeSetupTx) RuleState(_ context.Context, _ domain.MemberID, id string) (string, bool, bool, error) {
+	return f.words[id], !f.offRules[id], f.keptRules[id], nil
 }
 
 func (f *fakeSetupTx) SetupCaps(context.Context, domain.MemberID) (int, []setup.WorkspaceCap, error) {
@@ -160,7 +163,7 @@ func newSetupEnv(t *testing.T, on bool) *setupEnv {
 func newSetupEnvWith(t *testing.T, on bool, mod func(*Config)) *setupEnv {
 	t.Helper()
 	se := &setupEnv{status: &protocol.AssistantStatus{State: protocol.AssistantStateIdle, UseAssistant: true}, informed: new(int)}
-	se.fake = &fakeSetupTx{workspaces: 1, words: map[string]string{}, offRules: map[string]bool{}}
+	se.fake = &fakeSetupTx{workspaces: 1, words: map[string]string{}, offRules: map[string]bool{}, keptRules: map[string]bool{}}
 	se.e = newTestEnv(t, func(c *Config) {
 		if mod != nil {
 			mod(c)
@@ -879,5 +882,32 @@ func TestSetupPrefillFollowsTheRules(t *testing.T) {
 	}
 	if !se.fake.offRules["rule-ci-Ask me first about CI changes"] {
 		t.Fatal("the CI rule the member turned off came back on")
+	}
+}
+
+// TestSetupKeepsAKeptRestrictionTicked: a chip whose rule is a restriction
+// the member kept is listed with its rule, and a save without it keeps
+// the chip and leaves the rule alone.
+func TestSetupKeepsAKeptRestrictionTicked(t *testing.T) {
+	t.Parallel()
+	se := newSetupEnv(t, true)
+	m := se.e.member.ID
+	f := se.get(t, m)
+	res, perr := se.save(se.device(m), m, saveParams(f, 0, "answered", &protocol.SetupAnswers{Level: setup.LevelCarry, Chips: []string{"ci", "migrations"}}))
+	if perr != nil || res.State != protocol.SetupStateSaved {
+		t.Fatalf("first save = %+v, %v", res, perr)
+	}
+	const ci = "rule-ci-Ask me first about CI changes"
+	se.fake.keptRules[ci] = true
+	f = se.get(t, m)
+	if !maps.Equal(f.Kept, map[string]string{"ci": ci}) || !slices.Contains(f.Prefill.Chips, "ci") {
+		t.Fatalf("kept = %v, prefill = %+v; want the CI chip ticked and kept", f.Kept, f.Prefill)
+	}
+	res, perr = se.save(se.device(m), m, saveParams(f, res.Record.Version, "answered", &protocol.SetupAnswers{Level: setup.LevelRoutine}))
+	if perr != nil || res.State != protocol.SetupStateSaved {
+		t.Fatalf("save without the kept chip = %+v, %v", res, perr)
+	}
+	if !slices.Equal(res.Record.Chips, []string{"ci"}) || se.fake.offRules[ci] || !se.fake.offRules["rule-migrations-Ask me first about database migrations"] {
+		t.Fatalf("record chips = %v, off = %v; want the kept CI chip alone and migrations off", res.Record.Chips, se.fake.offRules)
 	}
 }

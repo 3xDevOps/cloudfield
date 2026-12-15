@@ -29,9 +29,10 @@ type SetupWiring interface {
 	// MemberLevel is the member's level and its version; "" and 0 when
 	// they have none.
 	MemberLevel(ctx context.Context, m domain.MemberID) (string, int, error)
-	// RuleState is one of the member's rules: its words and whether it is
-	// on, not turned off or replaced by an edit.
-	RuleState(ctx context.Context, m domain.MemberID, ruleID string) (string, bool, error)
+	// RuleState is one of the member's rules: its words, whether it is
+	// on, not turned off or replaced by an edit, and whether it is a
+	// restriction the member kept, which only Settings > Rules changes.
+	RuleState(ctx context.Context, m domain.MemberID, ruleID string) (words string, on, kept bool, err error)
 	// SetupCaps counts the workspaces the member works in and lists those
 	// whose team caps the Assistant below the top level.
 	SetupCaps(ctx context.Context, m domain.MemberID) (int, []setup.WorkspaceCap, error)
@@ -143,7 +144,7 @@ func (s *Server) readSetup(ctx context.Context, member domain.MemberID, method s
 		// panel never shows a form it cannot record.
 		out.form.Offer = protocol.SetupOfferNone
 	}
-	if out.form.Prefill, err = out.prefill(ctx, member); err != nil {
+	if out.form.Prefill, out.form.Kept, err = out.prefill(ctx, member); err != nil {
 		return nil, rpcError(fmt.Errorf("%s: %w", method, err))
 	}
 	if out.record != nil {
@@ -199,8 +200,9 @@ func (x *setupState) offer() string {
 	return protocol.SetupOfferNone
 }
 
-func (x *setupState) prefill(ctx context.Context, member domain.MemberID) (protocol.SetupAnswers, error) {
+func (x *setupState) prefill(ctx context.Context, member domain.MemberID) (protocol.SetupAnswers, map[string]string, error) {
 	a := protocol.SetupAnswers{Level: x.level, Chips: []string{}}
+	kept := map[string]string{}
 	// An answer shows only while its rule is on: one the member turned off
 	// or edited in Settings > Rules is not the setup's to bring back.
 	if x.record != nil && x.wiring.RulesLive() {
@@ -209,9 +211,9 @@ func (x *setupState) prefill(ctx context.Context, member domain.MemberID) (proto
 			if id == "" {
 				continue
 			}
-			words, on, err := x.wiring.RuleState(ctx, member, id)
+			words, on, held, err := x.wiring.RuleState(ctx, member, id)
 			if err != nil {
-				return a, fmt.Errorf("read rule %s: %w", key, err)
+				return a, nil, fmt.Errorf("read rule %s: %w", key, err)
 			}
 			switch {
 			case !on:
@@ -219,18 +221,21 @@ func (x *setupState) prefill(ctx context.Context, member domain.MemberID) (proto
 				a.Typed = words
 			default:
 				a.Chips = append(a.Chips, key)
+				if held {
+					kept[key] = id
+				}
 			}
 		}
 	}
 	if a.Level != "" {
-		return a, nil
+		return a, kept, nil
 	}
 	a.Level = setup.DefaultLevel
 	if x.existing {
 		grant, err := x.st.SetupAnswersGrant(ctx, member, time.Now())
 		switch {
 		case err != nil:
-			return a, err
+			return a, nil, err
 		case x.status != nil && x.status.AutoApprove:
 			a.Level = setup.LevelMoving
 		case grant:
@@ -242,7 +247,7 @@ func (x *setupState) prefill(ctx context.Context, member domain.MemberID) (proto
 	if setup.Disabled(x.form, a.Level) {
 		a.Level = allowedLevel(x.form)
 	}
-	return a, nil
+	return a, kept, nil
 }
 
 // sameAnswers reports whether rules are the answers the form showed, so
@@ -328,6 +333,12 @@ func (s *Server) assistantSetupSave(ctx context.Context, member domain.MemberID,
 	case protocol.SetupAnswered:
 		if p.Answers == nil {
 			return nil, invalidParams(method + ": answers are required to save the setup")
+		}
+		// A kept restriction stays ticked: only Settings > Rules lifts it.
+		for key := range x.form.Kept {
+			if !slices.Contains(p.Answers.Chips, key) {
+				p.Answers.Chips = append(p.Answers.Chips, key)
+			}
 		}
 		rules, err := setup.Rules(*p.Answers)
 		if err != nil {

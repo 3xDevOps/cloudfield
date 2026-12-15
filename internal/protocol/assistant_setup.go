@@ -56,6 +56,10 @@ type SetupForm struct {
 	// ordinary sessions rather than carried ones, read when the form was;
 	// it is outside the digest, since no answer depends on it.
 	Ordinary []SetupAgentLine `json:"ordinary"`
+	// Kept maps each ticked chip whose rule is a restriction the member
+	// kept to that rule's id: it stays ticked, and only Settings > Rules
+	// lifts it.
+	Kept map[string]string `json:"kept"`
 }
 
 // SetupAgentLine says why one agent's sessions start as ordinary sessions:

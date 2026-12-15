@@ -66,6 +66,7 @@ function form(over: Partial<SetupForm> = {}): SetupForm {
     level_version: 0,
     assistant_off: false,
     ordinary: [],
+    kept: {},
     ...over,
   }
 }
@@ -240,6 +241,19 @@ describe('the setup questions', () => {
     const saved = vi.mocked(setupApi.save).mock.calls.find((c) => c[1] === 'answered')
     expect(saved?.[2]).toEqual({ level: 'ask_everything', chips: ['ci'] })
     expect(await within(aside).findByText('Saved: Ask me everything. Ask me first about CI changes.')).toBeDefined()
+  })
+
+  it('keep a kept restriction ticked and send the member to Rules to lift it', async () => {
+    vi.mocked(setupApi.get).mockResolvedValue(form({ prefill: { level: 'carry', chips: ['ci'] }, kept: { ci: 'rule-ci' } }))
+    const aside = await openPanel()
+    const region = await within(aside).findByRole('region', { name: 'How I work' })
+    const ci = within(region).getByRole('checkbox', { name: 'CI changes' })
+    expect(ci.getAttribute('aria-checked')).toBe('true')
+    expect(ci.hasAttribute('disabled')).toBe(true)
+    expect(within(region).getByRole('checkbox', { name: 'Database migrations' }).hasAttribute('disabled')).toBe(false)
+    expect(within(region).getByText(/Restriction kept/)).toBeDefined()
+    await userEvent.click(within(region).getByRole('button', { name: 'Review or lift in Rules' }))
+    expect(useStore.getState().route).toEqual({ name: 'settings', params: { section: 'rules', entry: 'rule-ci' } })
   })
 
   it('keep a capped option a choice, tagged with the limit, and say why once it is chosen, with who can change it', async () => {
