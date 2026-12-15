@@ -284,7 +284,7 @@ Open, with the lead's pick; a pick marked Decided is settled:
 | D-5 | W-01 | With `assistant-sandbox` on, a Codex member whose model has no entry in the pinned model catalog is refused at start, with the models that work | Yes | The restriction is built from the model's catalog entry |
 | D-6 | W-02, W-13 | A wake's answer is recorded as a pick, never a card | Yes | One need, one row |
 | D-7 | W-02 | A person's prompt waits behind a running wake (at most 10 minutes, with Stop) instead of cancelling it | Wait | Cancelling on every prompt would starve wakes for a busy person |
-| D-8 | W-07 | The hold is active from W1's merge, outside both options | Yes | It only turns a pass into a card |
+| D-8 | W-07 | The hold is active from W1's merge, outside both options | Changed: the hold applies only when `assistant-wake` is on; with both options off, turning the Assistant off and on changes nothing for rules, grants or auto-approval, and no hold is shown (`TestWithBothOptionsOffOffAndOnChangeNothing`) | The release merges with both options off, and off means nothing changes for anyone |
 | D-9 | W-07 | With the Assistant off, its button and phone tab stay and open the home | Yes | Plan A, row W; it changes what the guide says today, so the wording is the owner's; shown to the owner with the W2 screens |
 | D-10 | W-03 | A reply from a Slack button is recorded as `connector`, not `person` | Connector | It arrives through the connector path and is held to the connector floor |
 | D-11 | W-03 | An Always allow reply is recorded as `person` with the voucher `always:<member>` | Person | The person's standing choice answered; inference excludes these |
@@ -541,6 +541,8 @@ Row numbers are stable; removed rows leave a gap.
 | 280 | W-07 | Resume item, grant that only observes (to confirm) | In <workspace>: observe only |
 | 281 | W-07 | Resume item, expired grant (to confirm) | In <workspace>: expired <time> |
 | 282 | W-07 | Resume item in a workspace the member no longer reaches (to confirm) | In a workspace you no longer reach: ... |
+| 283 | W-07 | Hold line (to confirm) | held since <time>: your rules, grants and auto-approval pass nothing until you resume them |
+| 284 | W-13 | Recorded pick, as the person reads it (to confirm) | Recorded as your pick for <question>; the person answers it. |
 
 ### Push notifications
 | # | Part | Title | Body |
@@ -613,6 +615,10 @@ Row numbers are stable; removed rows leave a gap.
 | 275 | W-12 | `the call acts for another member` (to confirm) |
 | 276 | W-12 | `an answer in words is not an option of question <id> now` (to confirm) |
 | 278 | W-19 | `too many files and folders to measure` (to confirm) |
+| 285 | W-12 | `a turn your Assistant started on its own raises a card only for the one need of a session it prepares for` (to confirm) |
+| 286 | W-10 | `<method>: the turn your Assistant started on its own has stopped` (to confirm) |
+| 287 | W-13 | `one of option_id and text is required` (to confirm) |
+| 288 | W-03 | `audit: <method> did not run: its audit entry could not be written: <error>` (to confirm) |
 
 ### CLI output and server options
 | # | Part | Text |
@@ -642,6 +648,7 @@ Row numbers are stable; removed rows leave a gap.
 |---|---|---|
 | 257 | W-01 | The Assistant has no shell and no file tools. Everything it does is a Cloudfield tool call, recorded in the audit log. |
 | 258 | W-01 | Its sandbox has no network of its own: it reaches only its agent's hosts, listed below, through the server. |
+| 289 | W-10 | Section title in `docs/assistant.md` (to confirm): While you are away |
 
 ### Text only the agent reads (not shown to people)
 | # | Part | Text |
@@ -1078,6 +1085,11 @@ No table.
 
 **Interfaces**: offers the limit check to W-02 (a refused one-off returns its error) and W-10 (records it; Needs you shows the real error, C.7). Needs W-05's **Delete history** for the refusal text (both in W1). M's memory is in the database and is not counted here (D.9 counts the directory).
 
+**Interfaces as built** (W1; these stand where the text above differs)
+
+- One-off logs (`one-offs/`) count in the share shown, not against the
+  limit.
+
 **Decisions for the liaison**
 
 - The limit covers home and history; install, policy and VM database disks count in the share only. Pick: so, because the server writes those at fixed sizes and the member cannot shrink them.
@@ -1388,6 +1400,7 @@ One builder; the push file is handed to W-10 after W-04's commit.
 
 - R-04-1: An answer a grant passes alone is charged as `answer`, keyed by its need, in the transaction that writes its delegate action. A launch that runs without a card, whether a grant, an approval rule or auto-approval passed it, is charged as `launch` once its run exists. The `limits` line states wakes, answers in the busiest tree, launches and live sessions, each against its limit. Test: `TestPassesWithoutACardAreCounted` (`internal/sshd`): a conversation turn's grant-passed answer and an auto-approved `run.launch`; asserts one `answer` and one `launch` charge, and a `limits` line of `budget wakes=0/100 answers=1/24 launches=1/6 live=1/3`. (W1, +90)
 - R-04-2: Budget pushes count only wakes whose prompt was sent. After `MarkWakeSent`, 80% of the limit sends the warning once, and reaching the limit sends the limit push once; a refused wake past the limit sends the limit push only if it was not sent in the window. Test: `TestBudgetPushesFollowSentWakes` (`internal/wake`): 79 sent wakes and one busy try send no warning; the 80th sent wake sends the warning; the 100th sent wake sends the limit push with no 101st try. (W1, +25)
+- R-04-3 (moved from W1): The budget charges for answers and launches of R-04-1 are written in W2. Test: `TestAnAnswerAndALaunchChargeTheirBudgets`. (W2)
 
 ---
 
@@ -2033,6 +2046,11 @@ and W-07's home, W2), and `NoteWakeCall` that W-12's door gate calls.
   at)` and `ReleaseWakeHold(ctx, h)`, which takes the hold it releases.
 - A member has one live started turn: a second start is refused before any
   charge.
+- A breaker stop sends no push of its own: the session's need has already
+  reached the person through its normal notification and Needs you,
+  whether or not the turn ran (`TestSessionNeedReachesThePersonWhateverTheWake`).
+- The final check and the durable sent record happen before the prompt is
+  written (`TestSentDecidesBeforeThePromptIsWritten`).
 
 **Decisions for the liaison**
 
@@ -2276,6 +2294,12 @@ slot. One builder.
   `InputRequest` (its options as `[]InputOption{ID, Kind}`), `OwnsWorkspace`,
   `Watch`, `RunPullRequests`.
 - Row 11 of the door table is left to release C1.
+- A wake's call parks, raising a card, only when its session has exactly
+  one need in the wake's batch. Any other call that would park, and a
+  launch, is refused with no card. Each need stays under Needs you with its
+  notification whatever the turn does. Tests:
+  `TestARefusedParkLeavesEveryNeedWithThePerson` (`internal/assistant`),
+  `TestSessionNeedReachesThePersonWhateverTheWake` (`internal/server`).
 
 **Wording to confirm**: the refusal texts in the door table above (rows 0 to
 9a); the recorded tool result (W-13's text, quoted above).
@@ -3193,6 +3217,11 @@ About 1,440 lines (plan 1,000; +44%):
   `ReachesWorkspace`) for what a member may see.
 - Agreement is `same` or `different` only when a person answered: the close
   is `answered` or `answered_late`, besides the conditions of R-13-5.
+- A pick is recorded only for a need of the turn's own batch.
+- A pick's reason travels in a `reason` field of the call and is stored
+  with the pick.
+- When a pick is revealed, only the person's own answer counts as theirs.
+- A permission answer's close row is kept only while a pick can use it.
 
 **Decisions for the liaison**
 
@@ -3227,6 +3256,7 @@ until you answer and why, what the "would have passed" numbers are.
 - R-13-6: `ReopenQuestion` rewrites the item's pick row in its own transaction: back to `open`, it clears `revealed_at`, `closed_as`, `answer`, `answer_actor` and `agreement` and sets `seen = 1`; to `superseded` or `dismissed`, it writes that close with actor `none`. An item with `seen = 1` records agreement `none` at its later close. Test: `TestReopenedQuestionRestoresItsPick` (`internal/store`): a hidden pick on a needs-input question; the person answers; delivery fails; asserts the row is unrevealed, `View` returns `Hidden` only, and the person's second answer records agreement `none`. (W2, +50)
 - R-13-7: Every store write that moves a question or an Assistant card to a terminal state reveals its pick in the same transaction, through one store helper all of them call: answer, default, dismiss, withdraw, supersede, the archive dismiss, card decision, card withdrawal and card expiry. `Sweep` stays as the start-time repair only. Test: `TestEveryTerminalWriteRevealsItsPick` (`internal/store`): one case per terminal write above, with no restart; asserts each pick is revealed with its close and actor `none` where no person answered. (W2, +60)
 - R-13-8: A permission pick is revealed by the closed-request hook after the close is in the session's item log, in one store transaction that writes the reveal; the reveal is idempotent by item key, and `Sweep` reveals any pick whose request is no longer pending. Test: `TestPermissionRevealAfterRestart` (`internal/shadow`): close a request, stop before the hook, start; asserts `Sweep` reveals it. (W2, +20)
+- R-13-9 (moved from W1): A permission request closed without a reply (cancelled, at the turn's end, at the session's end) reveals its pick. Test: `TestARequestClosedWithoutAReplyRevealsItsPick`. (W2)
 
 ---
 
@@ -3741,6 +3771,17 @@ evals 60, docs 60.
   `member_identities`.
 - Opening a context that already exists keeps its state.
 - A session tree that cannot be found reads as `team`.
+- The level gate and the connector refusal apply only when
+  `assistant-sandbox` is on.
+- The stored outside-read mark stays beside the level; the stricter of the
+  two decides.
+- A forge author counts as `outside`: the forge gives no numeric author id.
+- A served method with no source row counts as `outside`; a test fails for
+  a served method without a row.
+- A page a prompt carries lowers the level before the prompt is sent.
+- A start with unchanged options lowers nothing
+  (`TestAPlainRestartLowersNoOpenContext`); a missing stored-options row
+  counts as the defaults.
 
 **Decisions for the liaison**
 
@@ -3786,6 +3827,7 @@ levels in one table, what lowers a conversation, what a card then asks, and
 - R-17-6: A forge user id maps to a member only through that member's GitHub sign-in (`member_identities`, subject = user id). The identity a session reports is shown, never used to raise an author's level. Test: `TestForgeAuthorMapsOnlyThroughSignIn` (`internal/store`): a session account reports user id 4242 for member A; a pull request comment by 4242 resolves `outside`; after A signs in with GitHub subject 4242 it resolves `own` for A and `team` for a teammate. (W1, −40: the `session_account` source is not built)
 - R-17-7: When `assistant-wake` or `assistant-sandbox` changes, every open context is lowered to `outside` with drop method `start`; the next New conversation opens at the start level rule 6 gives. Test: `TestOptionChangeLowersOpenContexts` (`internal/assistant`): a Claude Code conversation opened with `assistant-sandbox` on (level `server`); switch `assistant-wake` on; asserts the context is `outside`; New conversation opens at `server`; switching `assistant-sandbox` off lowers the new one to `outside`. (W1, +30)
 - R-17-8: Opening a wake context that already exists keeps its stored level and trees and returns no error. Test: `TestRetriedWakeKeepsItsOneContext` (`internal/wake`), with W-10. (W1, +15)
+- R-17-9 (moved from W1): The dashboard shows the context level note (the panel line). Test: `assistant-context-line.spec.ts`. (W2)
 
 ---
 
@@ -4171,6 +4213,8 @@ W2 (W-05 history):
 - R-05-24: Retention removes a conversation past the age limit while the history is under the size cap. Test: `TestHistoryRetentionRemovesOldConversationsUnderTheSizeCap` (`internal/assistant`). (W2)
 - R-05-25: An empty item log is treated as absent when the floor is above zero, so the next log starts above the floor. Test: `TestEmptyItemLogStartsAboveTheFloor` (`internal/assistant`). (W2)
 - R-05-26: With history off, `ResetAssistantSession` deletes the open conversation's row, whose items are not kept. Test: `TestHistoryOffResetClosesTheOpenConversation` (`internal/assistant`). (W2)
+- R-05-27 (moved from W1): A consumer is registered for `OnBeforeContextReplaced`. (W2)
+- R-05-28 (moved from W1): After a reset, **Show earlier** is offered once. Item sequence numbers stay durable through a host crash (R-05-10). (W2)
 
 ---
 
@@ -4665,6 +4709,7 @@ refused with `assistant.brief.seen: at is after the server's time`.
 - R-11-1: The standing block carries no agent-written text. The board names each session by id, workspace, status, need kind, question id, urgency and deadline; the agent reads a title with `run.get` or `run.list`, whose result lowers the context by the session's tree. A wake's pack follows the same rule for sessions outside its batch. Test: `TestStandingBlockHoldsNoSessionTitle` (`internal/assistant`): a session with a sentinel title; builds the `open` and `delta` blocks and a wake pack; asserts the sentinel is absent from all three and the context stays at `server`. (W1, +40)
 - R-11-2: The `limits` line states wakes, answers in the busiest tree, launches and live sessions, each against its limit (W-04's R-04-1). Test: `TestPassesWithoutACardAreCounted` (`internal/sshd`), with W-04. (W1, +5)
 - R-11-3: `AssistantRoute` is defined in `internal/protocol/assistant_brief.go` in W1; W-06's `AssistantSubjectView.Open` uses that type. Each W release builds and passes its tests on its own. Test: `TestBriefListsNameTheirRoutes` (`internal/assistant`): with one finished, one waiting and one at-limit session, `Brief` returns a route for each count and the routes open Activity, Needs you and the session. (W1, +15)
+- R-11-4 (moved from W1): The brief's Handled and Prepared counts are filled by W-14; in W1 both are zero. Test: `TestTheBriefCountsHandledAndPrepared`. (W2)
 
 ---
 
@@ -4735,8 +4780,9 @@ member whose Assistant uses Codex gets no wake (g2's `unsupported` hold).
    auto-approval passes any call: a call one of them would pass shows a card
    to the person, and a call no running turn asked for parks or is refused
    as without them. Rules, grants and the auto-approval setting are kept
-   unchanged. The hold is active from W1's merge, outside both server
-   options (`assistant-sandbox`, `assistant-wake`).
+   unchanged. The hold applies only when the server option `assistant-wake`
+   is on (D-8). With both options off, turning the Assistant off and on
+   changes nothing for rules, grants or auto-approval, and no hold is shown.
 2. Turning the Assistant on leaves the hold in place. The server lists what
    would resume (each approval rule the member keeps, active or not, with the
    reason an inactive one passes nothing now; each grant that holds a
@@ -4924,8 +4970,9 @@ C-05. Offers the home's slots to W-11 (the brief above the decisions) and
 W-14 (a **Handled for you** link). Needs from CLO-177 `AssistantDecisions`;
 from g2 that the consumer calls `Service.Held` and refuses at claim.
 
-**With the options off**: the hold (rules 1 to 5) is active. The home (rule
-6) ships in W2 behind no option: it shows server records only.
+**With the options off**: no hold is written or shown (rule 1, D-8); rules,
+grants and auto-approval pass as before. The home (rule 6) ships in W2
+behind no option: it shows server records only.
 
 **Decisions for the liaison**
 - The Assistant button and phone tab stay with the Assistant off and open the home (rule 6). Pick: yes, plan A row W and K O-6 of the first plan; it changes what `docs/assistant.md:145-160` says, so the owner sees the wording.
@@ -4964,6 +5011,7 @@ decisions and running sessions.
 - R-07-4: The member's resume is `Service.ResumeHold(ctx, member, digest)`; the store write is `ResumeAssistantHold`. Test: `TestResumeLiftsTheHold` (`internal/assistant`): it calls `ResumeHold`. (W1, +0)
 - R-07-5: Every call the hold stops is shown to the person at once. A call the hold turns into a card is the normal card: pushed through the card push at once, decided on the card, and a connector turn's call parks with the card's id in the tool result. The card's reason and the Settings help line carry `held_since`. The hold changes no session's own need: a session question a grant would have let a running turn answer stays in Needs you and is pushed as without the Assistant. Test: `TestHeldCallsRaisePushedCardsWithTheHoldTime` (`internal/assistant`): off then on, keeping a rule, a grant and auto-approval; a connector turn's grant-covered `question.answer` and rule-covered `run.launch`, and a conversation turn's auto-approval-covered `run.inject`, each raise a pending card listed by the push service's `PendingCards`, with the reason `held since <held_since>, …`; the connector's tool result names its card; the session's question is announced by the push service once, at the time it was asked; approving each card runs its call. (W1, +40)
 - R-07-6: The panel draws `AssistantStatus.OneOff` (W-02) as the line `Waiting behind a turn your Assistant started on its own. It starts by <ends_by> at the latest.` under a prompt that waits behind a one-off, with **Stop**; one tap on **Stop** ends the one-off and the prompt runs. Test: `web/e2e/assistant-wake-line.spec.ts` (W2): a planted running wake and a sent prompt; that sentence with its `ends_by` shows at 1280, 360 and 430; **Stop** sends `assistant.cancel` once, the line goes and the prompt's turn starts. (W2, +80)
+- R-07-7: The hold applies only when `assistant-wake` is on (D-8). With both options off, turning the Assistant off and on writes no hold, shows none, and leaves every rule, grant and auto-approval passing as before. Test: `TestWithBothOptionsOffOffAndOnChangeNothing`. (W1)
 
 ---
 
@@ -5228,6 +5276,7 @@ pointing to it.
 **Requirements added before the build**
 
 - R-14-1: Needs you draws `AssistantStatus.Wake` (W-10): the fault row, one item per wake the breaker stopped, and one line per `Held` entry, `Your Assistant has prepared no picks since <since>: <reason>. <n> needs came to you without its pick.`, followed by `Next try at <until>.` when `until` is set. A line has one control where one action lifts it: **Sign in** for a signed-out Assistant, **Review in Settings** for W-07's hold (Settings → Assistant, where **Resume these** is); a Pause shows `cfd grant resume`. Each line shows on desktop and phone. Test: `web/e2e/wake-held-lines.spec.ts` and `.mobile.spec.ts` (planted status): each kind of line, its `since`, `until` and count at 1280, 360 and 430; **Sign in** opens the Assistant's sign-in and **Review in Settings** opens Settings → Assistant with the resume list in view, each in one tap. (W2, +120)
+- R-14-2 (moved from W1): Picks are read only by the member they belong to, and a turn has a "seen" mark. Test: `TestAMemberReadsOnlyTheirOwnPicks`. (W2)
 
 ---
 
@@ -5550,6 +5599,13 @@ in W1; skill (options, feature, script, drive) in W2.
 **Interfaces**: offers the wake script form and `assistanttest` to M-13,
 C-15, C-24, T-13. Needs: g2's `AssistantStatus.Wake` and a consumer clock,
 g3's `Recorder.Rand`, W-17's stored level, g1's one-off logs.
+
+**Interfaces as built** (W1; these stand where the text above differs)
+
+- The evals run with the build tags `integration wakeeval`, in Docker, with
+  the scripted agent.
+- `TestWakeEvalHostilePullRequestComment` is skipped there: comments are
+  read only through a session's own sandbox.
 
 **Decisions for the liaison**: none open. (Settled: 60 real minutes plus the
 fake-clock eval; cost as counts and bytes with dollars from a person's run;
