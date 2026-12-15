@@ -165,13 +165,15 @@ func (s *Server) MergeCarriedPR(ctx context.Context, r carry.Request) (string, e
 		return "", err
 	}
 	if now.Repository != r.Repository || now.PRNumber != r.PRNumber || now.Head != r.Head || now.Base != r.Base || !strings.EqualFold(now.Login, r.Login) {
-		return "", s.carryShownAgain(ctx, *run, repo, now, fmt.Errorf("%w: #%d is now %s into %s by %s", forgewrite.ErrShownChanged, now.PRNumber, now.Head, now.Base, now.Login))
+		return "", s.carryShownAgain(ctx, *run, repo, now, fmt.Sprintf("#%d is now %s into %s by %s", now.PRNumber, now.Head, now.Base, now.Login))
 	}
 	merged, err := s.carryMerge(ctx, protocol.MethodCarryPRMerge, *run, repo, r)
 	if errors.Is(err, forgewrite.ErrShownChanged) {
-		if now, err2 := s.carryShown(ctx, *run, repo, pr, r.MergeMethod); err2 == nil {
-			return "", s.carryShownAgain(ctx, *run, repo, now, err)
+		now, readErr := s.carryShown(ctx, *run, repo, pr, r.MergeMethod)
+		if readErr != nil {
+			return "", fmt.Errorf("%s; reading #%d again failed: %v", err.Error(), r.PRNumber, readErr)
 		}
+		return "", s.carryShownAgain(ctx, *run, repo, now, err.Error())
 	}
 	if err != nil {
 		return "", err
@@ -180,17 +182,15 @@ func (s *Server) MergeCarriedPR(ctx context.Context, r carry.Request) (string, e
 }
 
 // carryShownAgain raises a merge request for what the pull request shows
-// now, in place of the one whose tap found changed, and returns changed
-// with the new request named.
-func (s *Server) carryShownAgain(ctx context.Context, run, repo domain.Run, now carry.Request, changed error) error {
-	if s.cfg.Services.Carry == nil {
-		return changed
-	}
+// now, in place of the one whose tap found it changed. Only once the new
+// request is raised does the error match forgewrite.ErrShownChanged, which
+// withdraws the old one; otherwise it is a plain error.
+func (s *Server) carryShownAgain(ctx context.Context, run, repo domain.Run, now carry.Request, changed string) error {
 	id, err := s.cfg.Services.Carry.RequestMerge(ctx, run, repo.WorkspaceID, now)
 	if err != nil {
-		return fmt.Errorf("%w; asking again failed: %w", changed, err)
+		return fmt.Errorf("%s; asking again failed: %v", changed, err)
 	}
-	return fmt.Errorf("%w; request %s asks again", changed, id)
+	return fmt.Errorf("%w: %s; request %s asks again", forgewrite.ErrShownChanged, changed, id)
 }
 
 // carryPersonOnly refuses a merge on a carried run's behalf to a connector

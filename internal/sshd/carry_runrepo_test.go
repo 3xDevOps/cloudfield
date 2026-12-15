@@ -27,6 +27,7 @@ type carryFake struct {
 	forwarded string
 	lifted    bool
 	owner     domain.MemberID
+	askErr    error
 	requests  []string
 	shown     carry.Request
 }
@@ -58,6 +59,9 @@ func (f *carryFake) Lifted(context.Context, domain.RunID) (bool, error) {
 func (f *carryFake) RequestMerge(_ context.Context, _ domain.Run, _ domain.WorkspaceID, shown carry.Request) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.askErr != nil {
+		return "", f.askErr
+	}
 	f.requests, f.shown = append(f.requests, "merge"), shown
 	return "carry-merge-1", nil
 }
@@ -81,6 +85,7 @@ type forgeFake struct {
 	mu      sync.Mutex
 	created bool
 	err     error
+	onMerge func()
 	calls   []string
 	targets []forgewrite.Target
 }
@@ -100,6 +105,9 @@ func (f *forgeFake) MergePR(_ context.Context, t forgewrite.Target, number int, 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls, f.targets = append(f.calls, "merge "+method+" "+expectedHead), append(f.targets, t)
+	if f.onMerge != nil {
+		f.onMerge()
+	}
 	if f.err != nil {
 		return forgewrite.PR{}, f.err
 	}
@@ -480,6 +488,33 @@ func TestCarryMergeTapBindsShownTarget(t *testing.T) {
 	}
 	if made := c.forge.made(); len(made) != 1 {
 		t.Fatalf("merges sent while the pull request was changed: %v", made)
+	}
+
+	for _, tc := range []struct {
+		name, want string
+		change     func()
+	}{
+		{"asking again fails", "asking again failed: the store is closed", func() {
+			c.github.snap.BaseRef, c.carry.askErr = "dev", errors.New("the store is closed")
+		}},
+		{"reading again fails", "reading #12 again failed: github: API request failed", func() {
+			c.forge.err = fmt.Errorf("%w: head moved", forgewrite.ErrShownChanged)
+			c.forge.onMerge = func() { c.github.err = errors.New("github: API request failed") }
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := len(c.carry.requests)
+			tc.change()
+			_, err := c.srv.MergeCarriedPR(t.Context(), shown)
+			c.github.snap.BaseRef, c.github.err, c.carry.askErr, c.forge.err, c.forge.onMerge = "main", nil, nil, nil, nil
+			c.forge.made()
+			if err == nil || errors.Is(err, forgewrite.ErrShownChanged) || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v; want a plain error with %q, so the request is not withdrawn", err, tc.want)
+			}
+			if len(c.carry.requests) != before {
+				t.Fatalf("asked again: %v", c.carry.requests[before:])
+			}
+		})
 	}
 
 	c.github.snap.BaseRef, c.github.snap.HeadSHA, c.github.account.Login, c.forge.err = "main", carryHead, "octocat", nil
