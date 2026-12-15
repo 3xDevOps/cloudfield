@@ -150,6 +150,9 @@ type Store interface {
 	// ClaimSpareRun turns spare run r.ID into the queued run a launch of r
 	// would have created, and unhides it; ErrNotFound when r.ID is no spare.
 	ClaimSpareRun(ctx context.Context, r *domain.Run) error
+	// CarriedAtLaunch reports whether root run r, not inserted yet, would
+	// be marked carried by the launch rule.
+	CarriedAtLaunch(ctx context.Context, r *domain.Run) (bool, error)
 	GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error)
 	ListRunsByWorkspace(ctx context.Context, id domain.WorkspaceID) ([]*domain.Run, error)
 	ListRunsByMember(ctx context.Context, id domain.MemberID) ([]*domain.Run, error)

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -57,6 +58,8 @@ type CarriedTree struct {
 
 // CarryLaunch decides, in the transaction that inserts root run r, whether
 // r is carried from its launch, and with which of the member's grants.
+// CarriedAtLaunch also asks it, in a read-only transaction, before r is
+// inserted and while r has no ID.
 type CarryLaunch func(ctx context.Context, tx *sql.Tx, r *domain.Run) (grantID string, grantVersion int, ok bool, err error)
 
 type launchMark struct{ f atomic.Pointer[CarryLaunch] }
@@ -71,11 +74,39 @@ func (d *DB) SetCarryLaunch(f CarryLaunch) {
 	d.launch.f.Store(&f)
 }
 
+// launchFor returns the launch rule for r, nil when there is none or r is
+// not a session its own member launched for themselves.
+func (d *DB) launchFor(r *domain.Run) *CarryLaunch {
+	if r.Spare || r.AdoptionNeeded || cmp.Or(r.HomeMemberID, r.MemberID) != r.MemberID {
+		return nil
+	}
+	return d.launch.f.Load()
+}
+
+// CarriedAtLaunch reports whether the launch rule marks root run r carried
+// when it is inserted now. r is not inserted yet and has no ID.
+func (d *DB) CarriedAtLaunch(ctx context.Context, r *domain.Run) (bool, error) {
+	f := d.launchFor(r)
+	if f == nil {
+		return false, nil
+	}
+	tx, err := d.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return false, fmt.Errorf("store: decide whether a launch is carried: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	_, _, ok, err := (*f)(ctx, tx, r)
+	if err != nil {
+		return false, fmt.Errorf("store: decide whether a launch is carried: %w", err)
+	}
+	return ok, nil
+}
+
 // markCarriedAtLaunch marks r's tree carried when r is a root its own
 // member launched for themselves and the launch rule says so.
 func (d *DB) markCarriedAtLaunch(ctx context.Context, tx *sql.Tx, r *domain.Run) error {
-	f := d.launch.f.Load()
-	if f == nil || r.Spare || r.AdoptionNeeded || r.MemberID != r.HomeMemberID {
+	f := d.launchFor(r)
+	if f == nil {
 		return nil
 	}
 	var child bool
