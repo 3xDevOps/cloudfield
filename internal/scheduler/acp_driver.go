@@ -992,6 +992,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 
 	d.s.mu.Lock()
 	paused, cid, coordDir, cachedSession, task, home := entry.paused, entry.containerID, entry.coordDir, entry.agentSessionID, entry.task, entry.home
+	resuming := entry.resuming
 	oneShot := entry.launchMode == domain.LaunchHeadless
 	marked := entry.usageLimit != ""
 	kept := entry.agentKeeper != nil
@@ -1000,8 +1001,30 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	if paused && how != openTakeUp {
 		// Docker cannot exec into a frozen container; Resume connects. A
 		// take-up runs the guest of a session that stays paused.
+		// The launch may already have started its keeper. Let Resume
+		// take that start, including one waiting for the sandbox to thaw.
+		if ahead != nil && (how == openNew || ahead.stopOnClose != nil) {
+			ahead.stopOnClose = context.AfterFunc(d.s.superCtx, ahead.cancel)
+			d.mu.Lock()
+			d.ahead[entry.runID] = ahead
+			d.mu.Unlock()
+			ahead = nil
+		}
 		d.setRun(entry.runID, &acpRun{err: errors.New("the container is paused")})
 		return nil
+	}
+	if ahead != nil && ahead.stopOnClose != nil {
+		if how == openRestore && resuming {
+			<-ahead.done
+			// A freeze may have prevented the keeper from starting.
+			if ahead.keeper == nil {
+				ahead.cancel()
+				ahead = nil
+			}
+		} else {
+			d.dropKeeperAhead(entry.runID, ahead)
+			ahead = nil
+		}
 	}
 	a, err := d.agentCommand(ctx, entry.runID)
 	if err == nil {

@@ -4,6 +4,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -74,7 +75,11 @@ func TestRestartNeverResendsAContinuationBeingSent(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				<-stopped
+				select {
+				case <-stopped:
+				case <-time.After(waitTimeout):
+					t.Fatal("the server did not stop during the usage read")
+				}
 			}
 			if _, err = e.db.SetRunAccount(t.Context(), run.ID, domain.AccountOf(e.owner.ID), false, usageLimitSegment, time.Now()); err != nil {
 				t.Fatal(err)
@@ -94,12 +99,18 @@ func TestRestartNeverResendsAContinuationBeingSent(t *testing.T) {
 					t.Fatal(logErr)
 				}
 			}
+			// A finished Background session loses its whole record. Hold
+			// its final commit until we read the cleared marker.
+			_, hold := e.holdCommits()
+			release := sync.OnceFunc(hold)
+			defer release()
 			before := len(rt.all())
 			s2 := restartOn(t, e.testEnv)
 			waitFor(t, "the marker cleared", func() bool {
 				sc, err := s2.readSidecar(run.ID)
 				return err == nil && sc.AccountSwap == nil
 			})
+			release()
 			waitFor(t, "the notice", func() bool {
 				log, readErr := os.ReadFile(e.pty.ItemLogPath(run.ID))
 				return readErr == nil && strings.Contains(string(log), "the continuation prompt may not have been delivered")
