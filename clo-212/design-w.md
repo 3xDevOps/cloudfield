@@ -342,13 +342,14 @@ No further paper review is planned; each requirement is checked by its named tes
 
 Every new label, sentence, error and push text of release W, by part. Text in backticks is an error or command output shown as is; `<x>` and `{x}` are filled in by the server.
 
+Row numbers are stable; removed rows leave a gap.
+
 ### Labels, buttons and sentences in the app
 | # | Part | Where | Text |
 |---|---|---|---|
 | 1 | W-02 | Panel line under a queued prompt (alternative) | Your Assistant is finishing a turn it started on its own; your message is next. |
 | 2 | W-02 | Panel line under a queued prompt, button | Stop |
-| 3 | W-02 | `assistant.ask` result for a prompt queued behind a one-off (R-02-3) | Waiting behind a turn your Assistant started on its own; it starts by <time>. |
-| 4 | W-07 | Panel line under a prompt waiting behind a one-off, after either W-02's or W-10's line (R-07-6) | It starts by <time> at the latest. |
+| 3 | W-02, W-07 | `assistant.ask` result for a prompt queued behind a one-off (R-02-3), and the panel line under that prompt (R-07-6) | Waiting behind a turn your Assistant started on its own. It starts by <time> at the latest. |
 | 5 | W-03 | Who answered | You answered |
 | 6 | W-03 | Who answered | You answered on Slack |
 | 7 | W-03 | Who answered | Your Assistant answered after you approved its card |
@@ -412,7 +413,7 @@ Every new label, sentence, error and push text of release W, by part. Text in ba
 | 65 | W-07 | Home section | Waiting for you |
 | 66 | W-07 | Home section | Running |
 | 67 | W-07 | Resume card title | While the Assistant was off, these waited |
-| 68 | W-07 | Resume card line | Nothing below passes until you resume. Until then each action shows a card. |
+| 68 | W-07 | Resume card line | Nothing below runs until you resume. Until then each action asks you first. |
 | 69 | W-07 | Resume item, auto-approval | Act without asking: launches, saves, and messages or stops your own sessions with no card. |
 | 70 | W-07 | Resume item, grant | In <workspace>: answer your own sessions' questions with one of their options (grant v<n>[, expires <time>]) |
 | 71 | W-07 | Resume item, paused grant suffix | " · paused until cfd grant resume" |
@@ -428,30 +429,30 @@ Every new label, sentence, error and push text of release W, by part. Text in ba
 | 81 | W-08 | Callout button | Dismiss |
 | 82 | W-08 | Panel, item gone | The item from your notification is no longer in your history. |
 | 83 | W-08 | Screen-reader label on the outlined item | From your notification: {card's line} |
-| 84 | W-09 | Activity route (eligibility reason) | wakes are off on this server |
+| 84 | W-09 | Activity route (eligibility reason) | your Assistant does not start turns on its own on this server |
 | 85 | W-09 | Activity route (eligibility reason) | the Assistant is off: Settings → Assistant → Use the Assistant |
 | 86 | W-09 | Activity route (eligibility reason) | held since you turned the Assistant off: review what resumes in Settings → Assistant, then choose Resume these |
 | 87 | W-09 | Activity route (eligibility reason) | the member has not used the Assistant |
 | 88 | W-09 | Activity route (eligibility reason) | paused at <time> from <via> |
 | 89 | W-09 | Activity route (eligibility reason) | the grant in workspace <ws> is revoked |
-| 90 | W-09 | Activity route | waits for a wake turn to prepare a pick |
+| 90 | W-09 | Activity route | waits for a turn your Assistant starts on its own to prepare a pick |
 | 91 | W-09 | Activity route | only a person lifts a usage limit |
 | 92 | W-10 | Panel line while a wake runs (alternative) | Preparing picks for <session title>. Your message is next. |
 | 93 | W-10 | Panel line while a wake runs, button | Stop |
-| 94 | W-10 | Needs you row | Your Assistant could not prepare picks: <error as is>. Next try at 09:30. |
+| 94 | W-10 | Needs you row | Your Assistant could not prepare picks: <error as is>. ⏎ Next try at 09:30 UTC. (its own line) |
 | 95 | W-10 | Needs you row | Your Assistant has not looked at 3 needs for 5 minutes: <reason>. |
 | 96 | W-10 | Needs you item | Your Assistant stopped preparing <session title> after 3 steps needed you: run.inject parked, run.inject parked, run.kill refused (<reason>). |
 | 97 | W-10 | Needs you item, button | Open |
-| 98 | W-10 | Status line | Wake turns are not available for <agent> yet. |
-| 99 | W-10 | End reason | the server restarted during this wake; it was not sent again |
-| 100 | W-10 | End reason | the wake turn ran past 10 minutes and was stopped |
-| 101 | W-10 | End reason | the wake turn prepared nothing for it |
+| 98 | W-10 | Status line | Your Assistant cannot start turns on its own for <agent> yet. |
+| 99 | W-10 | End reason | the server restarted during this turn; it was not sent again |
+| 100 | W-10 | End reason | the turn ran past 10 minutes and was stopped |
+| 101 | W-10 | End reason | the turn prepared nothing for it |
 | 102 | W-10 | End reason | stopped after 3 steps in a row needed you |
 | 103 | W-10 | End reason | stopped after 10 steps needed you |
 | 104 | W-10 | End reason | you paused your Assistant |
 | 105 | W-10 | End reason | you revoked the grant in workspace <ws> |
 | 106 | W-10 | End reason | you turned the Assistant off |
-| 107 | W-10 | End reason | you stopped this wake |
+| 107 | W-10 | End reason | you stopped this turn |
 | 108 | W-10 | End reason | too old to prepare: closed at <time> |
 | 109 | W-11 | Brief | {n} finished · {n} waiting for you · {n} at its limit |
 | 110 | W-11 | Brief, with W-14 | · {n} handled for you |
@@ -468,9 +469,6 @@ Every new label, sentence, error and push text of release W, by part. Text in ba
 | 121 | W-14 | Pick line | Your Assistant: none of these fits: <reason> |
 | 122 | W-14 | Pick line (permission) | Your Assistant would allow this once: <reason> |
 | 123 | W-14 | Pick line (permission) | Your Assistant would reject this once: <reason> |
-| 124 | W-14 | Hidden pick (g3's) | Your Assistant's pick on this one is hidden until you answer, so we can see how often you agree. |
-| 125 | W-14 | After a hidden answer (g3's) | Your Assistant would have picked <option>: <reason> |
-| 126 | W-14 | After a hidden answer (g3's) | You and your Assistant agreed |
 | 127 | W-14 | Pick for an earlier version | Your Assistant's pick was for an earlier version of this question. |
 | 128 | W-14 | Past row | You chose <letter> · same as your Assistant |
 | 129 | W-14 | Past row | You chose <letter> · your Assistant picked <letter> |
@@ -503,7 +501,7 @@ Every new label, sentence, error and push text of release W, by part. Text in ba
 | 156 | W-15 | How it ran | Grant v<n> in <workspace> |
 | 157 | W-15 | From | Your conversation |
 | 158 | W-15 | From | <client> connector |
-| 159 | W-15 | From | A wake at <time> |
+| 159 | W-15 | From | Started on its own at <time> |
 | 160 | W-15 | Filter | How it ran |
 | 161 | W-15 | Filter | From |
 | 162 | W-15 | Filter | Outcome |
@@ -516,29 +514,29 @@ Every new label, sentence, error and push text of release W, by part. Text in ba
 | 169 | W-15 | Filter option, From | Any |
 | 170 | W-15 | Filter option, From | Your conversation |
 | 171 | W-15 | Filter option, From | A connector |
-| 172 | W-15 | Filter option, From | A wake |
+| 172 | W-15 | Filter option, From | Started on its own |
 | 173 | W-15 | Filter option, Outcome | Any |
 | 174 | W-15 | Filter option, Outcome | OK |
 | 175 | W-15 | Filter option, Outcome | Error |
 | 176 | W-15 | Filter button | Clear |
 | 177 | W-15 | Empty | Your Assistant has not changed anything yet. |
-| 178 | W-17 | Panel line | This conversation has read text from outside your team, so I ask before I send anything. |
+| 178 | W-17 | Panel line | This conversation has read text from outside your team, so your Assistant asks before it sends anything. |
 | 179 | W-17 | Panel line, button | Start fresh |
-| 180 | W-17 | Panel line variant | … has read a teammate's words, so I ask before I send anything. |
-| 181 | W-17 | Panel line variant | … has read more than one of your sessions, so I ask before sending words from one to another. |
+| 180 | W-17 | Panel line variant | … has read a teammate's words, so your Assistant asks before it sends anything. |
+| 181 | W-17 | Panel line variant | … has read more than one of your sessions, so your Assistant asks before sending words from one to another. |
 | 182 | W-17 | Card line | Asked because this conversation has read text from outside your team. |
 | 183 | W-17 | Card line | … has read a teammate's words. |
 | 184 | W-17 | Card line | … has read more than one of your sessions, and these words would go to another. |
 | 185 | W-17 | Card line | … would send words from one session to another. |
-| 186 | W-17 | Wake park reason (shown on the parked card) | the same sentence with "this wake" for "this conversation" |
+| 186 | W-17 | Park reason in a turn the Assistant started on its own (shown on the parked card) | the same sentence with "this turn your Assistant started on its own" for "this conversation" |
 
 ### Push notifications
 | # | Part | Title | Body |
 |---|---|---|---|
-| 187 | W-04 | Assistant: wake budget reached | Your Assistant prepared 100 times in 24 hours. Until 09:12 your sessions' questions come to you without its pick. |
-| 188 | W-04 | Assistant: 80% of its wake budget | Your Assistant prepared 80 of 100 times in 24 hours. |
+| 187 | W-04 | Assistant: daily limit reached | Your Assistant prepared picks 100 times in 24 hours. Until 09:12 UTC your sessions' questions come to you without its pick. |
+| 188 | W-04 | Assistant: 80% of its daily limit | Your Assistant prepared picks 80 of 100 times in 24 hours. |
 | 189 | W-10 | Assistant signed out | It cannot prepare picks until you sign it in again. |
-| 190 | W-10 | Assistant usage limit | Your Assistant's account hit its usage limit. It tries again at 10:15; your sessions' questions come to you meanwhile. |
+| 190 | W-10 | Assistant usage limit | Your Assistant's account hit its usage limit. It tries again at 10:15 UTC; your sessions' questions come to you meanwhile. |
 | 191 | W-10 | Assistant could not start | Open Cloudfield to see why. (the error, as is, is on the Needs you row) |
 
 ### Errors and refusals (shown as returned)
@@ -552,8 +550,8 @@ Every new label, sentence, error and push text of release W, by part. Text in ba
 | 197 | W-01 | `cloudfield: egress to <host> denied: the TLS connection named <sni>` |
 | 198 | W-01 | `cloudfield: egress to <host> denied: the TLS connection hid its name (Encrypted ClientHello)` |
 | 199 | W-02 | `assistant: the Assistant is busy with your conversation; the one-off waits for its turn to end` |
-| 200 | W-02 | `assistant: wake turns are not available for Codex yet, so your Assistant prepares nothing while you are away` |
-| 201 | W-02 | `assistant: wake turns are switched off on this server` |
+| 200 | W-02 | `assistant: your Assistant cannot start turns on its own for Codex yet, so it prepares nothing while you are away` |
+| 201 | W-02 | `assistant: turns your Assistant starts on its own are switched off on this server` |
 | 202 | W-02 | `method not offered in this session: <method>; offered: <list>` |
 | 203 | W-03 | `question.answer: your Assistant's call carries no approval, so it was not run` (and the same for `run.input.respond`, `run.inject`, `run.room.post`, `memory.add`) |
 | 204 | W-04 | `store: budget limit must be at least 1, not <n>` |
@@ -567,10 +565,10 @@ Every new label, sentence, error and push text of release W, by part. Text in ba
 | 212 | W-11 | `assistant: the brief is off on this server` |
 | 213 | W-11 | `assistant.brief.seen: at is after the server's time` |
 | 214 | W-12 | `<method> was not run: calls through door <door> are never decided alone` |
-| 215 | W-12 | `<method> was not run: the wake turn that asked for it has ended` |
-| 216 | W-12 | `<method> was not run: <method> is never done from a wake turn` |
-| 217 | W-12 | `<method> was not run: <method> has no rule for wake turns` |
-| 218 | W-12 | `<method> was not run: a wake turn changes nothing without a card, and <method> has none` |
+| 215 | W-12 | `<method> was not run: the turn your Assistant started on its own has ended` |
+| 216 | W-12 | `<method> was not run: <method> is never done in a turn your Assistant started on its own` |
+| 217 | W-12 | `<method> was not run: <method> has no rule for turns your Assistant starts on its own` |
+| 218 | W-12 | `<method> was not run: a turn your Assistant started on its own changes nothing without a card, and <method> has none` |
 | 219 | W-12 | `<method> was not run: session <id> is not your own` |
 | 220 | W-12 | `<method> was not run: the Assistant is off` |
 | 221 | W-12 | `<method> was not run: paused at <time> from <via>` |
@@ -910,11 +908,11 @@ type Server struct {
 
 **Server checks** (in `RunOneOff`, in order)
 
-1. Kind switch off (`wake` with `assistant-wake` off; `responder` with T-15 off): `assistant: wake turns are switched off on this server`.
+1. Kind switch off (`wake` with `assistant-wake` off; `responder` with T-15 off): `assistant: turns your Assistant starts on its own are switched off on this server`.
 2. `refuseOff`: the existing `ErrOff`. `m.removing`: `ErrRemoving`. Service closing: `ErrClosed`.
 3. `TryLock` `m.queue` and `m.op`, then the busy checks: `ErrOneOffBusy`.
 4. Resolve the stored agent with `resolve` (never switch agents): `ErrNoAgent` or `AgentNotReadyError`.
-5. Agent `codex`: `NoOneOffError`, `assistant: wake turns are not available for Codex yet, so your Assistant prepares nothing while you are away`.
+5. Agent `codex`: `NoOneOffError`, `assistant: your Assistant cannot start turns on its own for Codex yet, so it prepares nothing while you are away`.
 6. W-19's directory limit, then capacity admission and sign-in checks, in `freshAssistantContainer`: their texts.
 7. On the one-off's listener, a method outside `Methods`: `method not offered in this session: <method>; offered: <list>` (`CodeMethodNotFound`).
 
@@ -946,18 +944,18 @@ type Server struct {
 **Wording to confirm**
 
 - `assistant: the Assistant is busy with your conversation; the one-off waits for its turn to end` (W-10's record; not shown unless W-10 shows it)
-- `assistant: wake turns are not available for Codex yet, so your Assistant prepares nothing while you are away`
-- `assistant: wake turns are switched off on this server`
+- `assistant: your Assistant cannot start turns on its own for Codex yet, so it prepares nothing while you are away`
+- `assistant: turns your Assistant starts on its own are switched off on this server`
 - `method not offered in this session: <method>; offered: <list>`
 - Panel line under a queued prompt (drawn in W2): "Your Assistant is finishing a turn it started on its own; your message is next. **Stop**"
 
-**Docs**: `docs/assistant.md` "Where it runs": a wake turn is its own session in the same sandbox, after your turn, with only the tools it needs, removed when it ends; **Stop** ends it; Codex gets no wake turns yet.
+**Docs**: `docs/assistant.md` "Where it runs": a turn your Assistant starts on its own is its own session in the same sandbox, after your turn, with only the tools it needs, removed when it ends; **Stop** ends it; Codex gets no such turns yet.
 
 **Requirements added before the build**
 
 - R-02-1: Before any Assistant container or VM of a member is created, ready or not, `createAssistantContainer` makes sure `tools.sock`, `one-off.sock` and `egress.sock` each exist as a socket in the member's tool-socket directory. A listener that closes leaves its path, and the next listener of that name binds at the same path. So every container reaches all three, whichever kind of session it was prepared for. Test: `TestKVMReadyAssistantVMReachesEverySocket` (`internal/scheduler`, KVM shard): a ready VM is prepared during a conversation, and a one-off run in it calls a method over `one-off.sock`; a ready VM prepared after that one-off then serves a conversation turn whose call arrives on `tools.sock`; both calls are answered and the egress forwarder reaches `egress.sock` in both. (W1, +80)
 - R-02-2: The one-off's callbacks: `Started` is called once, with the adapter's exec identity, after the exec is created and before it starts; `Sent` is called once, after the prompt is written. An error from `Started` stops the one-off before the exec starts; an error from `Sent` stops the one-off; in both cases `RunOneOff` returns that error. `StopOneOffExec` with an empty identity removes the member's Assistant containers. Test: `TestOneOffCallbacksBracketTheExecAndThePrompt` (`internal/assistant`): with `acpmock`, `Started` runs before the exec starts and `Sent` after the `session/prompt` reaches the adapter; when `Started` returns an error, no exec starts and `RunOneOff` returns the error; when `Sent` returns an error, the exec stops and `RunOneOff` returns the error. (W1, +40)
-- R-02-3: A person's prompt never waits behind a one-off unseen or past its deadline. `AssistantStatus.OneOff` carries the one-off's kind, its start and `ends_by` (start plus its deadline); an `assistant.ask` for a prompt queued behind a one-off returns `queued` with `Waiting behind a turn your Assistant started on its own; it starts by <ends_by>.`; `Service.Cancel` (**Stop**) ends the one-off and the waiting prompt is sent in the same `advance`, without waiting for the next tick. Test: `TestStopOnAOneOffSendsTheWaitingPromptAtOnce` (`internal/assistant`): with `acpmock`, a running wake one-off, a dashboard prompt and a connector prompt queued behind it; asserts the status's `ends_by` is start plus 10 minutes, the connector's poll returns `queued` with that sentence, `Cancel` ends the one-off `cancelled` and the dashboard prompt reaches the adapter before any consumer tick; with no `Cancel`, the prompt is sent at the deadline. (W1, +50)
+- R-02-3: A person's prompt never waits behind a one-off unseen or past its deadline. `AssistantStatus.OneOff` carries the one-off's kind, its start and `ends_by` (start plus its deadline); an `assistant.ask` for a prompt queued behind a one-off returns `queued` with `Waiting behind a turn your Assistant started on its own. It starts by <ends_by> at the latest.`; `Service.Cancel` (**Stop**) ends the one-off and the waiting prompt is sent in the same `advance`, without waiting for the next tick. Test: `TestStopOnAOneOffSendsTheWaitingPromptAtOnce` (`internal/assistant`): with `acpmock`, a running wake one-off, a dashboard prompt and a connector prompt queued behind it; asserts the status's `ends_by` is start plus 10 minutes, the connector's poll returns `queued` with that sentence, `Cancel` ends the one-off `cancelled` and the dashboard prompt reaches the adapter before any consumer tick; with no `Cancel`, the prompt is sent at the deadline. (W1, +50)
 
 ### W-19 The Assistant's directory is sized per member and counted in the member's disk use
 
@@ -1350,8 +1348,9 @@ One builder; the push file is handed to W-10 after W-04's commit.
 **Wording to confirm**
 
 - `limits` section content, offered to W-11 within its 128 bytes: `budget wakes=37/100 answers(tree)=0/24 launches=0/6 live=0/3 frees=09:12Z`.
-- Push title `Assistant: wake budget reached`, body `Your Assistant prepared 100 times in 24 hours. Until 09:12 your sessions' questions come to you without its pick.`
-- Push title `Assistant: 80% of its wake budget`, body `Your Assistant prepared 80 of 100 times in 24 hours.`
+- Push title `Assistant: daily limit reached`, body `Your Assistant prepared picks 100 times in 24 hours. Until 09:12 UTC your sessions' questions come to you without its pick.`
+- Push title `Assistant: 80% of its daily limit`, body `Your Assistant prepared picks 80 of 100 times in 24 hours.`
+- Times in push texts are in UTC and say so.
 - Store error `store: budget limit must be at least 1, not <n>` (internal).
 
 **Docs**: `docs/assistant.md`, section "While you are away", paragraph
@@ -1478,9 +1477,9 @@ The level comes from g3's `contextlevel.EventLevel`; W-09 stores
 | 4 | finished, card, fyi | `digest` | as today |
 | 5 | not eligible | `inbox` | the eligibility reason |
 | 6 | no capability (usage limit, finish) | `inbox` | `only a person lifts a usage limit` |
-| 7 | otherwise, questions for a person included | `open` | `waits for a wake turn to prepare a pick` |
+| 7 | otherwise, questions for a person included | `open` | `waits for a turn your Assistant starts on its own to prepare a pick` |
 
-Eligibility reasons, in order: `wakes are off on this server`; `the Assistant
+Eligibility reasons, in order: `your Assistant does not start turns on its own on this server`; `the Assistant
 is off: Settings → Assistant → Use the Assistant`; `held since you turned the
 Assistant off: review what resumes in Settings → Assistant, then choose Resume these` (W-07's verb and button); `the
 member has not used the Assistant`; the wake hold's text (W-10); `paused at
@@ -1552,7 +1551,7 @@ again) is built in W2, on CLO-177's replace path.
 **Wording to confirm**
 
 - The eligibility reasons listed above (shown in Activity as the route).
-- `waits for a wake turn to prepare a pick`.
+- `waits for a turn your Assistant starts on its own to prepare a pick`.
 - `only a person lifts a usage limit`.
 
 **Docs**: `docs/assistant.md` "While you are away": "Your Assistant looks at
@@ -1827,11 +1826,11 @@ type AssistantWakeStop struct {
 | `over_budget` | `StartWake` found the wake budget used | `end_reason`; notice row | `woken → over_budget` | — | terminal |
 | `starting` | `StartWake`: budget charged, `RunOneOff` called | `started_at`, charge row; `exec_identity` from `OneOffSpec.Started` | `woken` | `running`, `failed` or `skipped` (refund), `cancelled` | `interrupted`: `StopOneOffExec` on any recorded exec, the prompt is not sent again, the charge stays; unhandled events return to `open` with `attempts + 1` |
 | `running` | `OneOffSpec.Sent` was called | `sent_at` | `woken` | `done`, `stopped`, `failed`, `cancelled` | `interrupted`, as `starting` |
-| `done` | `RunOneOff` returned `Ended: done` | `ended_at`, `agent`, `reply` | handled stay `woken`; unhandled `woken → inbox` (`the wake turn prepared nothing for it`) | — | terminal |
+| `done` | `RunOneOff` returned `Ended: done` | `ended_at`, `agent`, `reply` | handled stay `woken`; unhandled `woken → inbox` (`the turn prepared nothing for it`) | — | terminal |
 | `stopped` | 3 in a row or 10 parked or refused calls | `tried`, `cards` | unhandled `woken → inbox` | — | terminal; its Needs you row stays until seen |
 | `failed` | start error, `deadline`, `usage_limit`, a started one-off `failed` | `ended`, `error` as is | per the fault table | — | terminal |
 | `cancelled` | Pause, revoke, Off, **Stop** | `end_reason` | unhandled `woken → inbox` | — | terminal |
-| `interrupted` | a restart found it `starting` or `running` | `end_reason` = `the server restarted during this wake; it was not sent again` | unhandled `woken → open`, attempts + 1 | — | terminal |
+| `interrupted` | a restart found it `starting` or `running` | `end_reason` = `the server restarted during this turn; it was not sent again` | unhandled `woken → open`, attempts + 1 | — | terminal |
 
 "Handled" for an event means this wake recorded a pick for its item or parked
 a card for it; `shadow.Handled` returns those as need keys (`permission:`
@@ -1867,7 +1866,7 @@ it did (g1).
 | Off | `ErrOff` | `skipped`, refund | `inbox` | nothing |
 | Capacity, container, directory limit (W-19) or adapter start error | any other `RunOneOff` error | `failed`, refund | `open`, `not_before` +5, +10, +20 min; after 3 attempts `inbox` | Needs you row with the error; one push per 24 h (`fault:start`) with the fixed body `Open Cloudfield to see why.` |
 | Usage limit | `Ended: usage_limit` | `failed`, charged | `inbox` | hold `usage_limit` for 60 minutes; one push per 24 h |
-| Deadline | `Ended: deadline` | `failed` (`the wake turn ran past 10 minutes and was stopped`) | unhandled `open`, backoff | Needs you row |
+| Deadline | `Ended: deadline` | `failed` (`the turn ran past 10 minutes and was stopped`) | unhandled `open`, backoff | Needs you row |
 | Started, then failed | `Ended: failed` | `failed`, charged | unhandled `open`, backoff | Needs you row with the error |
 | Breaker | `NoteWakeCall` returns 3 in a row or 10 | `stopped` | unhandled `inbox` | one Needs you item per wake; one push per wake |
 | Pause, revoke, Off | the consumer's cancel, with that cause | `cancelled` | unhandled `inbox` | nothing new: they did it |
@@ -1998,19 +1997,19 @@ and W-07's home, W2), and `NoteWakeCall` that W-12's door gate calls.
 **Wording to confirm**
 
 - Panel line while a wake runs: `Preparing picks for <session title>. Your message is next.` with **Stop** (g1 proposes `Your Assistant is finishing a turn it started on its own; your message is next.` for the same place; one of the two).
-- Needs you row: `Your Assistant could not prepare picks: <error as is>. Next try at 09:30.`
+- Needs you row: `Your Assistant could not prepare picks: <error as is>.`, then `Next try at 09:30 UTC.` on its own line.
 - Needs you row: `Your Assistant has not looked at 3 needs for 5 minutes: <reason>.`
 - Needs you item: `Your Assistant stopped preparing <session title> after 3 steps needed you: run.inject parked, run.inject parked, run.kill refused (<reason>).` with **Open**.
 - Push `Assistant signed out`: `It cannot prepare picks until you sign it in again.`
-- Push `Assistant usage limit`: `Your Assistant's account hit its usage limit. It tries again at 10:15; your sessions' questions come to you meanwhile.`
+- Push `Assistant usage limit`: `Your Assistant's account hit its usage limit. It tries again at 10:15 UTC; your sessions' questions come to you meanwhile.`
 - Push `Assistant could not start`: `Open Cloudfield to see why.` The error, as is, is on the Needs you row.
-- Status line: `Wake turns are not available for <agent> yet.` (the `NoOneOffError` text is g1's).
-- End reasons: `the server restarted during this wake; it was not sent again`; `the wake turn ran past 10 minutes and was stopped`; `the wake turn prepared nothing for it`; `stopped after 3 steps in a row needed you`; `stopped after 10 steps needed you`; `you paused your Assistant`; `you revoked the grant in workspace <ws>`; `you turned the Assistant off`; `you stopped this wake`; `too old to prepare: closed at <time>`; `nothing left to prepare`.
+- Status line: `Your Assistant cannot start turns on its own for <agent> yet.` (the `NoOneOffError` text is g1's).
+- End reasons: `the server restarted during this turn; it was not sent again`; `the turn ran past 10 minutes and was stopped`; `the turn prepared nothing for it`; `stopped after 3 steps in a row needed you`; `stopped after 10 steps needed you`; `you paused your Assistant`; `you revoked the grant in workspace <ws>`; `you turned the Assistant off`; `you stopped this turn`; `too old to prepare: closed at <time>`; `nothing left to prepare`.
 
 **Docs**: `docs/assistant.md`, new section "While you are away" (linked from
-the guide's top list): what a wake is, when one starts, that it runs only
+the guide's top list): what a turn your Assistant starts on its own is, when one starts, that it runs only
 when the Assistant is free, **Stop**, the faults and what the member sees,
-the restart rule, and that wakes run for Claude Code only in this release.
+the restart rule, and that these turns run for Claude Code only in this release.
 
 **Requirements added before the build**
 
@@ -2128,10 +2127,10 @@ that applies decides:
 | # | Check | W returns | Text after `<method> was not run: ` |
 |---|---|---|---|
 | 0 | `Origin.Door` not in the door table | Refuse | `calls through door <door> are never decided alone` |
-| 1 | the wake switch is off, or the wake is not `starting` or `running` | Refuse | `the wake turn that asked for it has ended` |
-| 2 | method restricted (`decide.go:96-100`) | Refuse | `<method> is never done from a wake turn` |
-| 3 | method in `ungranted`, or with no capability row | Refuse | `<method> has no rule for wake turns` |
-| 4 | reversible method (`tools.Reversible`: `run.pause`, `run.resume`, `watch.create`, `watch.update`, `assistant.remember`) | Refuse | `a wake turn changes nothing without a card, and <method> has none` |
+| 1 | the wake switch is off, or the wake is not `starting` or `running` | Refuse | `the turn your Assistant started on its own has ended` |
+| 2 | method restricted (`decide.go:96-100`) | Refuse | `<method> is never done in a turn your Assistant started on its own` |
+| 3 | method in `ungranted`, or with no capability row | Refuse | `<method> has no rule for turns your Assistant starts on its own` |
+| 4 | reversible method (`tools.Reversible`: `run.pause`, `run.resume`, `watch.create`, `watch.update`, `assistant.remember`) | Refuse | `a turn your Assistant started on its own changes nothing without a card, and <method> has none` |
 | 5 | another member's session or item, a session received and not adopted, or an unknown target | Refuse | `session <id> is not your own` |
 | 6 | Off, held (W-07), or paused | Refuse | `the Assistant is off`; W-07's held text; `paused at <time> from <via>` |
 | 7 | grant revoked in a workspace the call acts in | Refuse | `your grant in workspace <ws> is revoked` |
@@ -3560,8 +3559,9 @@ Per call, in the order above. Refusal and card texts:
   / "… has read a teammate's words." / "… has read more than one of your
   sessions, and these words would go to another." / "… would send words from
   one session to another."
-- Wake park reason (shown on the parked card): the same sentence with "this
-  wake" for "this conversation".
+- Park reason in a turn the Assistant started on its own (shown on the parked
+  card): the same sentence with "this turn your Assistant started on its own"
+  for "this conversation".
 - Read not recorded: `<method>: the result was not returned: recording what this conversation has read failed: <error>`.
 - Connector prompt refused: `assistant.ask: this conversation has read <a teammate's words | text from outside your team | your sessions>; start a new conversation in Cloudfield to ask from <connector>`.
 
@@ -3684,11 +3684,11 @@ evals 60, docs 60.
 
 **Wording to confirm**
 
-- Panel line: "This conversation has read text from outside your team, so I
-  ask before I send anything. **Start fresh**" (C.4's wording); variants "…
-  has read a teammate's words, so I ask before I send anything." and "… has
-  read more than one of your sessions, so I ask before sending words from one
-  to another."
+- Panel line: "This conversation has read text from outside your team, so
+  your Assistant asks before it sends anything. **Start fresh**" (C.4's
+  wording); variants "… has read a teammate's words, so your Assistant asks
+  before it sends anything." and "… has read more than one of your sessions,
+  so your Assistant asks before sending words from one to another."
 - Card lines and refusals as listed under Server checks.
 
 **Docs**
@@ -4803,7 +4803,7 @@ from g2 that the consumer calls `Service.Held` and refuses at claim.
 - Home button: **Turn on**
 - Home sections: "Waiting for you" · "Running"
 - Resume card title: "While the Assistant was off, these waited"
-- Resume card line: "Nothing below passes until you resume. Until then each action shows a card."
+- Resume card line: "Nothing below runs until you resume. Until then each action asks you first."
 - Item, auto-approval: "Act without asking: launches, saves, and messages or stops your own sessions with no card." (today's `AutoApproveLine`, `panel.tsx:140`)
 - Item, grant: "In <workspace>: answer your own sessions' questions with one of their options (grant v<n>[, expires <time>])"
 - Item, paused grant suffix: " · paused until cfd grant resume"
@@ -4830,7 +4830,7 @@ decisions and running sessions.
 - R-07-3: The resume list holds every rule the member keeps, active or not; an inactive rule is listed with the reason it passes nothing now, and resuming covers it. The hold lifts at turn-on only when the member keeps no rule, no grant and auto-approval is off. Test: `TestResumeListHoldsInactiveRules` (`internal/assistant`): a launch rule for an account not shared now; off, then on; the hold stays and the list names the rule as inactive; share the account again; a covered launch shows a card until the person resumes. (W1, +40)
 - R-07-4: The member's resume is `Service.ResumeHold(ctx, member, digest)`; the store write is `ResumeAssistantHold`. Test: `TestResumeLiftsTheHold` (`internal/assistant`): it calls `ResumeHold`. (W1, +0)
 - R-07-5: Every call the hold stops is shown to the person at once. A call the hold turns into a card is the normal card: pushed through the card push at once, decided on the card, and a connector turn's call parks with the card's id in the tool result. The card's reason and the Settings help line carry `held_since`. The hold changes no session's own need: a session question a grant would have let a running turn answer stays in Needs you and is pushed as without the Assistant. Test: `TestHeldCallsRaisePushedCardsWithTheHoldTime` (`internal/assistant`): off then on, keeping a rule, a grant and auto-approval; a connector turn's grant-covered `question.answer` and rule-covered `run.launch`, and a conversation turn's auto-approval-covered `run.inject`, each raise a pending card listed by the push service's `PendingCards`, with the reason `held since <held_since>, …`; the connector's tool result names its card; the session's question is announced by the push service once, at the time it was asked; approving each card runs its call. (W1, +40)
-- R-07-6: The panel draws `AssistantStatus.OneOff` (W-02) as the line under a prompt that waits behind a one-off, with its `ends_by` and **Stop**; one tap on **Stop** ends the one-off and the prompt runs. Test: `web/e2e/assistant-wake-line.spec.ts` (W2): a planted running wake and a sent prompt; the line and `ends_by` show at 1280, 360 and 430; **Stop** sends `assistant.cancel` once, the line goes and the prompt's turn starts. (W2, +80)
+- R-07-6: The panel draws `AssistantStatus.OneOff` (W-02) as the line `Waiting behind a turn your Assistant started on its own. It starts by <ends_by> at the latest.` under a prompt that waits behind a one-off, with **Stop**; one tap on **Stop** ends the one-off and the prompt runs. Test: `web/e2e/assistant-wake-line.spec.ts` (W2): a planted running wake and a sent prompt; that sentence with its `ends_by` shows at 1280, 360 and 430; **Stop** sends `assistant.cancel` once, the line goes and the prompt's turn starts. (W2, +80)
 
 ---
 
@@ -5168,7 +5168,7 @@ from; the need (a link to the item); outcome (`ok`, or `error <code>`).
 Filters: workspace, **How it ran** (Any, Card, Rule, Auto-approval, Grant,
 Turn: a call made inside your own live conversation turn; sent as the wire
 values `card`, `rule`, `auto`, `grant`, `turn`), **From** (Any, Your
-conversation, A connector, A wake), **Outcome** (Any, OK, Error). Paging: `next_before` with **Load more**.
+conversation, A connector, Started on its own), **Outcome** (Any, OK, Error). Paging: `next_before` with **Load more**.
 
 **Server checks** (`auditList`, in addition to today's):
 1. `via` other than `assistant` → `via must be assistant`.
@@ -5207,7 +5207,7 @@ Activity, writes only.)
 - Kind: **Your Assistant**
 - Subtitle: "<n> actions"
 - How it ran: "You approved the card" · "Your rule <id>" · "Auto-approval" · "Grant v<n> in <workspace>"
-- From: "Your conversation" · "<client> connector" · "A wake at <time>"
+- From: "Your conversation" · "<client> connector" · "Started on its own at <time>"
 - Filters: **How it ran**, **From**, **Outcome**; options above; **Clear**
 - Empty: "Your Assistant has not changed anything yet."
 - Errors: "via must be assistant"; "approval must be grant, rule, auto, card or turn"
