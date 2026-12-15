@@ -99,11 +99,12 @@ type Handler struct {
 	// exec runs a git child that talks to the forge.
 	exec func(*exec.Cmd) error
 
-	// startMu guards base and socket: the endpoint prepares its
+	// startMu guards base, socket and sweeping: the endpoint prepares its
 	// directories and hook socket when a carried session first reaches it.
-	startMu sync.Mutex
-	base    context.Context
-	socket  string
+	startMu  sync.Mutex
+	base     context.Context
+	socket   string
+	sweeping bool
 
 	// openMu serializes opening a session repository, which may build it
 	// and writes its config, by a stripe of its path.

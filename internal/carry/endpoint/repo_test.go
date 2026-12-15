@@ -1,10 +1,15 @@
 package endpoint
 
 import (
+	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // sweep removes the session repository, as the sweep of an ended session
@@ -102,5 +107,51 @@ func TestConcurrentRequestsOpenOneSessionRepository(t *testing.T) {
 		for err := range errs {
 			t.Fatalf("round %d: open the session repository: %v", round, err)
 		}
+	}
+}
+
+// TestRestartSweepsEndedReposWithoutGitTraffic holds that an endpoint
+// started over the repositories an earlier server left removes those of
+// ended sessions before any session reaches it, and listens on no socket
+// for it.
+func TestRestartSweepsEndedReposWithoutGitTraffic(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, envOptions{})
+	e.commit(t, "a.txt", "a")
+	if out, err := e.push("origin", "HEAD:"+testBranch); err != nil {
+		t.Fatalf("first push: %v\n%s", err, out)
+	}
+	ended := filepath.Join(e.h.repos, string(testRun))
+	if _, err := os.Stat(ended); err != nil {
+		t.Fatalf("the session repository is not there before the restart: %v", err)
+	}
+	e.store.mu.Lock()
+	run := e.store.runs[testRun]
+	run.Status = domain.RunCompleted
+	e.store.runs[testRun] = run
+	e.store.mu.Unlock()
+
+	restarted, err := New(e.h.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	restarted.Start(ctx)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err = os.Stat(ended); os.IsNotExist(err) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the ended session's repository is still there after the restart: %v", err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	restarted.startMu.Lock()
+	socket := restarted.socket
+	restarted.startMu.Unlock()
+	if socket != "" {
+		t.Fatalf("the restarted endpoint listens on %s with no session's request", socket)
 	}
 }
