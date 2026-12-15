@@ -54,7 +54,7 @@ func (d *DB) AddSetupRule(ctx context.Context, tx *sql.Tx, m domain.MemberID, r 
 }
 
 // priorSetupRule is the member's newest rule a setup save wrote for w's
-// source_ref with w's words, or, once its words were forgotten, w's
+// source_ref with exactly w's words, or, once its words were forgotten, w's
 // predicate. An active, held or edited one stands, an off one is turned
 // back on, and a retired one is written again.
 func priorSetupRule(ctx context.Context, tx *sql.Tx, w RuleWrite) (*MemberRule, error) {
@@ -65,7 +65,7 @@ func priorSetupRule(ctx context.Context, tx *sql.Tx, w RuleWrite) (*MemberRule, 
 	}
 	for _, r := range rules {
 		if (r.Held && w.Predicate != nil && string(r.Predicate) == string(w.Predicate)) ||
-			(!r.Held && normalizeWords(r.Words) == normalizeWords(w.Words)) {
+			(!r.Held && strings.TrimSpace(r.Words) == strings.TrimSpace(w.Words)) {
 			return &r, nil
 		}
 	}
