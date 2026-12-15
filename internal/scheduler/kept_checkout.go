@@ -286,6 +286,11 @@ func (s *Scheduler) keptRuns(ctx context.Context) ([]domain.RunID, error) {
 	return runs, nil
 }
 
+// hourlyPassKey marks retryKept's context: a publish in it leaves the kept
+// checkout rows to the removal that follows in the same pass, so a reader
+// never finds a kept checkout gone and then kept anew.
+type hourlyPassKey struct{}
+
 // retryKept is goRetryKept's pass over run.
 func (s *Scheduler) retryKept(ctx context.Context, run domain.RunID) error {
 	r, release, err := s.holdKept(ctx, run)
@@ -298,6 +303,7 @@ func (s *Scheduler) retryKept(ctx context.Context, run domain.RunID) error {
 	if elsewhere(r) || !r.Status.Terminal() {
 		return nil
 	}
+	ctx = context.WithValue(ctx, hourlyPassKey{}, true)
 	if err = s.retryHeld(ctx, r); err != nil {
 		return err
 	}

@@ -102,12 +102,12 @@ func (s *Service) Need(ctx context.Context, run *domain.Run, n push.Need) error 
 
 // Clear shows run data only in its owner's linked DM, so an account
 // unlinked since hears nothing more.
-func (s *Service) Clear(ctx context.Context, id domain.RunID) error {
+func (s *Service) Clear(ctx context.Context, id domain.RunID, stays string) error {
 	last, err := s.cfg.Store.GetSlackMessage(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
-	if err != nil || last.NeedKey == "" {
+	if err != nil || last.NeedKey == "" || stays != "" && strings.HasPrefix(last.NeedKey, stays) {
 		return err
 	}
 	run, err := s.cfg.Store.GetRun(ctx, id)

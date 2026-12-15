@@ -9,6 +9,7 @@ import (
 )
 
 // SetPublishRefusal records r, replacing the row of its run and repository.
+// A row whose outcome stays the same keeps whether its owner was told.
 func (d *DB) SetPublishRefusal(ctx context.Context, r domain.PublishRefusal) error {
 	at, err := encodeTime(r.UpdatedAt)
 	if err != nil {
@@ -24,6 +25,7 @@ func (d *DB) SetPublishRefusal(ctx context.Context, r domain.PublishRefusal) err
 		 ON CONFLICT (run_id, repo_key) DO UPDATE SET
 		   workspace_id = excluded.workspace_id, branch = excluded.branch, refused_tip = excluded.refused_tip,
 		   head = excluded.head, size = excluded.size, whole = excluded.whole, bound = excluded.bound,
+		   told_at = CASE WHEN outcome = excluded.outcome THEN told_at END,
 		   outcome = excluded.outcome, error = excluded.error, updated_at = excluded.updated_at`,
 		r.Run, r.Key, r.Workspace, r.Branch, r.Tip, r.Head, r.Size, whole, r.Bound, r.Outcome, r.Failure, at,
 	); err != nil {
@@ -43,7 +45,7 @@ func (d *DB) DeletePublishRefusal(ctx context.Context, run, key domain.RunID) er
 // ListPublishRefusals lists run's rows, or every run's when run is "", in
 // run and repository order.
 func (d *DB) ListPublishRefusals(ctx context.Context, run domain.RunID) ([]domain.PublishRefusal, error) {
-	const cols = `SELECT run_id, repo_key, workspace_id, branch, refused_tip, head, size, whole, bound, outcome, error, updated_at FROM run_publish_refusals`
+	const cols = `SELECT run_id, repo_key, workspace_id, branch, refused_tip, head, size, whole, bound, outcome, error, updated_at, told_at IS NOT NULL FROM run_publish_refusals`
 	var (
 		rows *sql.Rows
 		err  error
@@ -64,7 +66,7 @@ func (d *DB) ListPublishRefusals(ctx context.Context, run domain.RunID) ([]domai
 			whole int
 			at    int64
 		)
-		if err := rows.Scan(&r.Run, &r.Key, &r.Workspace, &r.Branch, &r.Tip, &r.Head, &r.Size, &whole, &r.Bound, &r.Outcome, &r.Failure, &at); err != nil {
+		if err := rows.Scan(&r.Run, &r.Key, &r.Workspace, &r.Branch, &r.Tip, &r.Head, &r.Size, &whole, &r.Bound, &r.Outcome, &r.Failure, &at, &r.Told); err != nil {
 			return nil, fmt.Errorf("store: scan publish refusal: %w", err)
 		}
 		r.Whole, r.UpdatedAt = whole == 1, decodeTime(at)

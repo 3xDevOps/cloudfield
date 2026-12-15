@@ -82,7 +82,8 @@ type RuleActor struct {
 // one it is judged. The predicate is JSON the rules package validated. Supersedes with BaseChangedAt makes it the person's
 // Edit of that rule; Merges turns the listed judged rules off. ownRule,
 // set only by a setup save, writes a rule of its own rather than returning
-// an identical one saved another way.
+// an identical one saved another way. widen, set only by AddWideningTx,
+// saves a widening under id and the grant version that names it.
 type RuleWrite struct {
 	Member        domain.MemberID
 	Words         string
@@ -101,6 +102,7 @@ type RuleWrite struct {
 	Merges        []string
 	Actor         RuleActor
 	ownRule       bool
+	widen         *widenRow
 }
 
 // MemberRule is one row of member_rules.
@@ -314,7 +316,7 @@ func (d *DB) addMemberRuleTx(ctx context.Context, tx *sql.Tx, w RuleWrite) (*Mem
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM member_rules WHERE member_id = ? AND state = 'active'`, w.Member).Scan(&active); err != nil {
 		return nil, err
 	}
-	if w.Supersedes == "" && !w.ownRule {
+	if w.Supersedes == "" && !w.ownRule && w.widen == nil {
 		if same, err := identicalRule(ctx, tx, w, predicate); err != nil || same != nil {
 			return same, err
 		}
@@ -324,6 +326,9 @@ func (d *DB) addMemberRuleTx(ctx context.Context, tx *sql.Tx, w RuleWrite) (*Mem
 		var err error
 		if old, err = getMemberRule(ctx, tx, w.Member, w.Supersedes); err != nil {
 			return nil, err
+		}
+		if old.Direction != "narrow" {
+			return nil, fmt.Errorf("%w: rule %s lets your Assistant do more; turn it off and say the new rule instead", ErrConflict, old.ID)
 		}
 		if old.State != "active" || old.Held {
 			return nil, fmt.Errorf("%w: rule %s is not an active rule with words", ErrConflict, old.ID)
@@ -362,6 +367,9 @@ func (d *DB) addMemberRuleTx(ctx context.Context, tx *sql.Tx, w RuleWrite) (*Mem
 	id, err := newID("rul")
 	if err != nil {
 		return nil, err
+	}
+	if w.widen != nil {
+		id = w.widen.id
 	}
 	slug, err := ruleSlug(ctx, tx, w.Member, w.Words)
 	if err != nil {
@@ -497,12 +505,18 @@ func insertMemberRule(ctx context.Context, tx *sql.Tx, id, entryID string, w Rul
 	if err != nil {
 		return err
 	}
+	direction, grant := "narrow", widenRow{}
+	if w.widen != nil {
+		direction, grant = "widen", *w.widen
+	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO member_rules (id, member_id, workspace_id, work_id, entry_id, words, source, source_ref,
 		said_at, reason, reason_by, until_at, until_event, direction, enforcement, predicate, state, supersedes, from_preference,
-		keeps_history, confirmed_via, confirmed_device, created_at, changed_at)
-		VALUES (?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), 'narrow', ?, ?, 'active', NULLIF(?, ''), ?, ?, ?, ?, ?, ?)`,
+		keeps_history, grant_id, grant_version, confirmed_via, confirmed_device, created_at, changed_at)
+		VALUES (?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, 'active', NULLIF(?, ''), ?, ?,
+			NULLIF(?, ''), NULLIF(?, 0), ?, ?, ?, ?)`,
 		id, w.Member, w.Workspace, w.WorkID, entryID, w.Words, w.Source, w.SourceRef, saidAt, w.Reason, w.ReasonBy, untilAt,
-		w.UntilEvent, enforcement, predicate, w.Supersedes, fromPreference, keepsHistory, w.Actor.Via, w.Actor.Device, at, at)
+		w.UntilEvent, direction, enforcement, predicate, w.Supersedes, fromPreference, keepsHistory, grant.grantID, grant.grantVersion,
+		w.Actor.Via, w.Actor.Device, at, at)
 	if err != nil {
 		return fmt.Errorf("store: save rule: %w", mapConstraint(err, ErrNotFound))
 	}

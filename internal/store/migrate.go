@@ -4190,10 +4190,32 @@ CREATE TABLE present_requests (
 );
 CREATE INDEX idx_present_requests_hour ON present_requests(member_id, created_at);
 `,
-	// v176: the level a member saved for their Assistant and every change
+	// v176: the refusal of a checkout's objects that stopped the diff of
+	// one of a session's repositories, kept while the checkout is, and
+	// when its owner was told of it and last pushed; since is NULL while
+	// the diff is current. A kept checkout's row says when its owner was
+	// told (store/checkout_refusals.go); one kept before this version is
+	// told already, so only checkouts kept after the upgrade are pushed.
+	// Times are nanoseconds.
+	`
+CREATE TABLE run_checkout_refusals (
+	run_id    TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	repo_key  TEXT NOT NULL,
+	since     INTEGER,
+	error     TEXT NOT NULL DEFAULT '',
+	reported  TEXT NOT NULL DEFAULT '',
+	told_at   INTEGER,
+	pushed_at INTEGER,
+	PRIMARY KEY (run_id, repo_key)
+);
+ALTER TABLE run_publish_refusals ADD COLUMN told_at INTEGER;
+UPDATE run_publish_refusals SET told_at = updated_at WHERE outcome = 'checkout-kept';
+`,
+	// v177: the level a member saved for their Assistant and every change
 	// to it (store/assistant_level.go), the level and rule that wrote a
 	// grant or ceiling version, and the Pauses of a workspace's or the
-	// server's Assistants (store/delegate_scope.go).
+	// server's Assistants (store/delegate_scope.go), and the classes each
+	// widening rule lifts (store/member_rule_widen.go).
 	`
 CREATE TABLE assistant_levels (
 	member_id      TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
@@ -4229,8 +4251,12 @@ CREATE TABLE delegate_scope_pauses (
 	device       TEXT NOT NULL DEFAULT '',
 	CHECK ((scope = 'server' AND workspace_id IS NULL) OR (workspace_id IS NOT NULL AND scope = 'workspace:' || workspace_id))
 );
+CREATE TABLE member_rule_widenings (
+	rule_id TEXT PRIMARY KEY REFERENCES member_rules(id) ON DELETE CASCADE,
+	classes TEXT NOT NULL CHECK (json_valid(classes) AND json_array_length(classes) > 0)
+);
 `,
-	// v177: each member's setup answers and how they were saved
+	// v178: each member's setup answers and how they were saved
 	// (store/assistant_setup.go).
 	`
 CREATE TABLE assistant_setup (

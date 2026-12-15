@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -87,6 +88,9 @@ func (d *DB) setupRuleState(ctx context.Context, tx *sql.Tx, m domain.MemberID, 
 	r, err := getMemberRule(ctx, tx, m, id)
 	if err != nil {
 		return err
+	}
+	if r.Direction != "narrow" {
+		return fmt.Errorf("%w: rule %s is not a narrowing", ErrConflict, r.ID)
 	}
 	if r.Held || r.Source != "setup" || !strings.HasPrefix(r.SourceRef, "setup:") {
 		return nil

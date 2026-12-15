@@ -215,6 +215,13 @@ describe('Needs you cards', () => {
     expect(card.getByText('git repack -a -d --max-pack-size=64m').className).toContain('whitespace-nowrap')
   })
 
+  it("shows a refused checkout's way out with its command whole", async () => {
+    const reason = 'Diff not current: split it in the session with git repack -a -d --max-pack-size=64m, or close the session and Discard its checkout'
+    const cards = await showNeedsYou([{ ...base, kind: 'checkout-refused', run_id: 'run_r', title: 'repack the vendor tree', reason }])
+    const card = within(cards.getByLabelText('repack the vendor tree'))
+    expect(card.getByText('git repack -a -d --max-pack-size=64m').className).toContain('whitespace-nowrap')
+  })
+
   it('shows an interrupt that failed in the server\'s words', async () => {
     const interrupt = vi.spyOn(api, 'runInterrupt').mockRejectedValue(new Error('run.interrupt: the turn is theirs to interrupt'))
     onTestFinished(() => interrupt.mockRestore())
