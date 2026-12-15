@@ -565,6 +565,9 @@ func (s *Server) runEvidencePatch(ctx context.Context, member domain.MemberID, r
 	if err != nil {
 		return nil, collaborationRPCError(err)
 	}
+	if refusal := s.transcriptRefusal(ctx, member, domain.RunID(packet.RunID)); refusal != nil {
+		return nil, refusal
+	}
 	patch, err := ev.RenderPatch(ctx, domain.WorkspaceID(p.WorkspaceID), p.PacketID, p.MaxBytes)
 	if err != nil {
 		return nil, collaborationRPCError(err)

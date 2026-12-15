@@ -32,10 +32,6 @@ func (s *Server) runOverlaps(ctx context.Context, member domain.MemberID, params
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	entries, err := idx.Overlaps(ctx)
-	if err != nil {
-		return nil, rpcError(err)
-	}
 	reached := map[domain.RunID]bool{}
 	reaches := func(id domain.RunID) (bool, error) {
 		if ok, seen := reached[id]; seen {
@@ -52,12 +48,34 @@ func (s *Server) runOverlaps(ctx context.Context, member domain.MemberID, params
 		}
 		return reached[id], nil
 	}
+	// A session whose checkout the caller does not read is refused when
+	// the pair names it, and otherwise left out as one it does not reach.
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
+	shown := func(id domain.RunID) (bool, error) {
+		ok, err := reaches(id)
+		return ok && reads.Line(ctx, id) == "", err
+	}
+	if pair {
+		for _, id := range []domain.RunID{domain.RunID(p.RunID), domain.RunID(p.PeerRunID)} {
+			ok, err := reaches(id)
+			if err != nil {
+				return nil, rpcError(err)
+			}
+			if line := reads.Line(ctx, id); ok && line != "" {
+				return nil, &protocol.Error{Code: protocol.CodeDenied, Message: line}
+			}
+		}
+	}
+	entries, err := idx.Overlaps(ctx)
+	if err != nil {
+		return nil, rpcError(err)
+	}
 	out := make([]protocol.Overlap, 0, len(entries))
 	for _, e := range entries {
 		if pair && string(e.RunID) != p.RunID {
 			continue
 		}
-		ok, err := reaches(e.RunID)
+		ok, err := shown(e.RunID)
 		if err != nil {
 			return nil, rpcError(err)
 		}
@@ -70,7 +88,7 @@ func (s *Server) runOverlaps(ctx context.Context, member domain.MemberID, params
 			if pair && string(peer.RunID) != p.PeerRunID {
 				continue
 			}
-			ok, err := reaches(peer.RunID)
+			ok, err := shown(peer.RunID)
 			if err != nil {
 				return nil, rpcError(err)
 			}

@@ -81,7 +81,11 @@ func (c runRepoCall) repoOwner() domain.WorkspaceID {
 	return c.repo.WorkspaceID
 }
 
-func (s *Server) runRepoAuthority(ctx context.Context, member domain.MemberID, runID, repoID string, mutation bool) (runRepoCall, error) {
+// runRepoAuthority is member's call on runID's repository repoID. With
+// checkout, the call reads or writes the session's checkout itself, which
+// an agent that does not read what the session writes is refused with the
+// line, at every check.
+func (s *Server) runRepoAuthority(ctx context.Context, member domain.MemberID, runID, repoID string, mutation, checkout bool) (runRepoCall, error) {
 	var call runRepoCall
 	if runID == "" {
 		return call, invalidParams("run_id is required")
@@ -99,6 +103,18 @@ func (s *Server) runRepoAuthority(ctx context.Context, member domain.MemberID, r
 	}
 	account := run.AccountMember()
 	authorize := s.runRepoAuthorize(member, run, repo, repoID)
+	if checkout {
+		repoAuthorize := authorize
+		authorize = func(ctx context.Context, mutate bool) error {
+			if err := repoAuthorize(ctx, mutate); err != nil {
+				return err
+			}
+			if refusal := s.transcriptRefusal(ctx, member, run.ID); refusal != nil {
+				return refusal
+			}
+			return nil
+		}
+	}
 	if authorityErr := authorize(ctx, mutation); authorityErr != nil {
 		return call, authorityErr
 	}
@@ -223,7 +239,7 @@ func (s *Server) runGitStatus(ctx context.Context, member domain.MemberID, raw j
 	if err := decodeRunRepo(raw, &p); err != nil {
 		return nil, err
 	}
-	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, false)
+	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, false, true)
 	// A session with no sandbox has no working tree to read: its recorded
 	// branch and published head answer, with why nothing more is known.
 	if errors.Is(err, scheduler.ErrNoLiveEnvironment) && s.noSandbox(call.run.ID) {
@@ -288,7 +304,7 @@ func (s *Server) runGitDiff(ctx context.Context, member domain.MemberID, raw jso
 	if err := decodeRunRepo(raw, &p); err != nil {
 		return nil, err
 	}
-	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, false)
+	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, false, true)
 	if err != nil {
 		return nil, rpcError(err)
 	}
@@ -301,7 +317,7 @@ func (s *Server) runGitCommit(ctx context.Context, member domain.MemberID, raw j
 	if err := decodeRunRepo(raw, &p); err != nil {
 		return nil, err
 	}
-	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, true)
+	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, true, true)
 	if err != nil {
 		return nil, rpcError(err)
 	}
@@ -314,7 +330,7 @@ func (s *Server) runGitPush(ctx context.Context, member domain.MemberID, raw jso
 	if err := decodeRunRepo(raw, &p); err != nil {
 		return nil, err
 	}
-	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, true)
+	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, true, true)
 	if err == nil {
 		err = s.carriedPushTarget(ctx, call, p.Target)
 	}
@@ -336,7 +352,7 @@ func (s *Server) runPRStatus(ctx context.Context, member domain.MemberID, raw js
 	if err := decodeRunRepo(raw, &p); err != nil {
 		return nil, err
 	}
-	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, false)
+	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, false, false)
 	if errors.Is(err, scheduler.ErrNoLiveEnvironment) {
 		run, runErr := s.cfg.Store.GetRun(ctx, domain.RunID(p.RunID))
 		if runErr != nil {
@@ -385,7 +401,7 @@ func (s *Server) runPRCreate(ctx context.Context, member domain.MemberID, raw js
 	if err := decodeRunRepo(raw, &p); err != nil {
 		return nil, err
 	}
-	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, true)
+	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, true, false)
 	if err != nil {
 		return nil, rpcError(err)
 	}
@@ -515,7 +531,7 @@ func (s *Server) runPRFeedback(ctx context.Context, member domain.MemberID, raw 
 	if err := decodeRunRepo(raw, &p); err != nil {
 		return nil, err
 	}
-	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, false)
+	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, false, false)
 	feedback := runrepo.PRFeedback{Checks: []protocol.RunPRCheck{}, Comments: []protocol.RunPRComment{}, Reviews: []protocol.RunPRReview{}, ReviewComments: []protocol.RunPRReviewComment{}}
 	if errors.Is(err, scheduler.ErrNoLiveEnvironment) && (call.run.Status.Terminal() || s.noSandbox(call.run.ID)) {
 		status, perr := s.recordedPRStatus(ctx, call, protocol.RunPRStatusParams{RunID: p.RunID, Repo: p.Repo, Target: p.Target}, err)
@@ -585,7 +601,7 @@ func (s *Server) runGitLog(ctx context.Context, member domain.MemberID, raw json
 	if err := decodeRunRepo(raw, &p); err != nil {
 		return nil, err
 	}
-	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, false)
+	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, false, true)
 	if err != nil {
 		return nil, rpcError(err)
 	}
@@ -604,7 +620,7 @@ func (s *Server) runPRMerge(ctx context.Context, member domain.MemberID, raw jso
 	if (p.Repository == "") != (p.Number == 0) {
 		return nil, invalidParams("repository and number must be given together")
 	}
-	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, true)
+	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, true, false)
 	if err != nil {
 		return nil, rpcError(err)
 	}

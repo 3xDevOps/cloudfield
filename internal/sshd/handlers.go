@@ -1219,6 +1219,9 @@ func (s *Server) runPull(ctx context.Context, member domain.MemberID, params jso
 	if err != nil {
 		return nil, rpcError(err)
 	}
+	if refusal := s.transcriptRefusal(ctx, member, run.ID); refusal != nil {
+		return nil, refusal
+	}
 	var workspace domain.WorkspaceID
 	var branch string
 	if p.Repo != "" && domain.WorkspaceID(p.Repo) != run.WorkspaceID {

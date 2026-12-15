@@ -212,6 +212,7 @@ var sweepParams = map[string]any{
 	protocol.MethodRunGitCommit:            protocol.RunGitCommitParams{Paths: []string{"README.md"}, Message: "zebu commit"},
 	protocol.MethodRunGitDiff:              protocol.RunGitDiffParams{},
 	protocol.MethodRunGitLog:               protocol.RunGitLogParams{},
+	protocol.MethodRunGitPush:              protocol.RunGitPushParams{},
 	protocol.MethodRunGitStatus:            protocol.RunGitStatusParams{},
 	protocol.MethodRunHeld:                 sweepIDs{},
 	protocol.MethodRunInject:               protocol.RunInjectParams{Message: "zebu message"},
@@ -326,7 +327,7 @@ func init() {
 			protocol.MethodLinearTeams, protocol.MethodSlackLink, protocol.MethodPushSubscribe, protocol.MethodPushTest,
 			protocol.MethodWorkspaceMirrorRefresh, protocol.MethodWorkspaceMirrorWarm, protocol.MethodWorkspaceMirrorAdopt,
 			protocol.MethodWorkspaceMirrorConfigure, protocol.MethodWorkspaceImport, protocol.MethodWorkspaceAdd, protocol.MethodProfilePush,
-			protocol.MethodRunGitPush, protocol.MethodRunPRCreate, protocol.MethodRunPRMerge,
+			protocol.MethodRunPRCreate, protocol.MethodRunPRMerge,
 			protocol.MethodConnectionSignInStart, protocol.MethodConnectionSignInFinish, protocol.MethodConnectionSignInToken,
 			protocol.MethodConnectionSignInCancel, protocol.MethodConnectionSignOut,
 		},
@@ -482,7 +483,6 @@ var sweepSkipResults = map[string]any{
 // sweepSkipUnits name the sshd test that calls each other method in
 // sweepSkips as every outsider.
 var sweepSkipUnits = map[string]string{
-	protocol.MethodRunGitPush:  "TestCarriedRepoResultsReachNoOutsider",
 	protocol.MethodRunPRCreate: "TestCarriedRepoResultsReachNoOutsider",
 	protocol.MethodRunPRMerge:  "TestCarriedRepoResultsReachNoOutsider",
 }
@@ -515,7 +515,19 @@ var sweepWrites = map[string]string{
 	protocol.MethodAssistantCarryAdopt: "carry", protocol.MethodRunAutoAllowSet: "settings",
 	protocol.MethodFilesWrite: "files", protocol.MethodFilesUpload: "files", protocol.MethodFilesRemove: "files",
 	protocol.MethodFilesRename: "files", protocol.MethodRunGitCommit: "files", protocol.MethodTerminalImage: "files",
+	protocol.MethodRunGitPush: "branches", protocol.MethodRunPull: "branches", protocol.MethodRunRepublish: "branches",
 	protocol.MethodMemoryAdd: "knowledge", protocol.MethodKnowledgeWrite: "knowledge", protocol.MethodKnowledgePropose: "knowledge",
+}
+
+// sweepCheckout are the methods that read or write a session's checkout,
+// which every agent outside its tree is refused.
+var sweepCheckout = map[string]bool{
+	protocol.MethodRunGitStatus: true, protocol.MethodRunGitDiff: true, protocol.MethodRunGitLog: true,
+	protocol.MethodRunGitCommit: true, protocol.MethodRunGitPush: true, protocol.MethodFilesTree: true,
+	protocol.MethodFilesRead: true, protocol.MethodFilesDownload: true, protocol.MethodFilesFind: true,
+	protocol.MethodFilesSearch: true, protocol.MethodFilesDiff: true, protocol.MethodRunPatch: true,
+	protocol.MethodRunEvidencePatch: true, protocol.MethodRunPull: true, protocol.MethodRunRepublish: true,
+	protocol.MethodRunOverlaps: true,
 }
 
 // sweepDigestQuery is one line per planted session of what the sweep's
@@ -656,7 +668,8 @@ func fillSweepStruct(v reflect.Value, values map[string]any) bool {
 // Assistant of a member the owner shares her account with, and over the
 // tool socket another member's session and the owner's session outside
 // the tree) the canary is nowhere. No outsider reaches the sandbox with a
-// dev.* method. Both hold while carried and
+// dev.* method, and no agent among them reaches the checkout with a
+// method of sweepCheckout. Both hold while carried and
 // after the owner takes the tree over. The owner and a session of the
 // tree still read it. The root also holds a wait, a note in its room and
 // its owner's watch, which the methods that act on them name.
@@ -1154,6 +1167,9 @@ func TestCarriedTextSweep(t *testing.T) {
 				where := method + " on " + runs[i]
 				if strings.HasPrefix(method, "dev.") && !refused {
 					leaks = append(leaks, fmt.Sprintf("%s: %s reaches the sandbox with %s", pass, r.name, where))
+				}
+				if sweepCheckout[method] && !r.person && !refused {
+					leaks = append(leaks, fmt.Sprintf("%s: %s reaches the checkout with %s", pass, r.name, where))
 				}
 				if !r.person {
 					agentLeak(pass, r.name, where, text)
