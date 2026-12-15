@@ -33,7 +33,8 @@ type Shape struct {
 	Fields []string
 	Files  Files
 	// Environment are fields, as paths like Fields', that hold an
-	// environment: one reads [secret] whole, its names too.
+	// environment: one present reads [secret] whole, its names too,
+	// whatever it holds.
 	Environment []string
 	// Plain are fields, as paths like Environment's, the name rule leaves
 	// alone: neither their own name nor a name field beside them blanks
@@ -300,15 +301,8 @@ func at(v any, steps []string, fn func(any) any) any {
 	return v
 }
 
-// blankWhole is v as [secret], names and structure too, but for true,
-// false and null.
-func blankWhole(v any) any {
-	switch v.(type) {
-	case map[string]any, []any:
-		return secret
-	}
-	return blank(v)
-}
+// blankWhole is v as [secret] whatever it holds, true, false and null too.
+func blankWhole(any) any { return secret }
 
 // blank is v as [secret], but for true, false and null, which hold none.
 func blank(v any) any {

@@ -143,17 +143,18 @@ func TestCheckRefusesAPlainFieldItCannotKeep(t *testing.T) {
 }
 
 // TestAnEnvironmentFieldIsBlankedWhole: a field the shape marks as an
-// environment reads [secret] whole, names and values, in every shape it
-// takes and wherever its path meets an array or a map of items.
+// environment reads [secret] whole, names and values, true, false and null
+// too, in every shape it takes and wherever its path meets an array or a
+// map of items.
 func TestAnEnvironmentFieldIsBlankedWhole(t *testing.T) {
 	s := Shape{Fields: []string{"launch", "containers", "procs", "pods", "title"},
 		Environment: []string{"launch.env", "containers[].env", "procs.env", "pods[].env"}}
 	got := screened(t, s, `{"title":"T","launch":{"cmd":"run","env":{"HOME_DIR":"/home/u","N":3,"DEBUG":true,"deep":{"A":"v1"}}},`+
 		`"containers":[{"name":"web","env":["LANG_X=C","v2"]},{"name":"db","env":[{"name":"MODE_X","value":"v3"}]},{"name":"q","env":[["TUPLE_X","v4"]]}],`+
 		`"procs":[{"env":{"PROC_X":"v5"}},[{"env":[{"NESTED_X":"v6"}]}]],`+
-		`"pods":{"api":{"env":{"POD_X":"v7"}},"none":{"env":null}}}`)
+		`"pods":{"api":{"env":{"POD_X":"v7"}},"none":{"env":null},"on":{"env":true},"off":{"env":false},"n":{"env":7}}}`)
 	want := `{"containers":[{"env":"[secret]","name":"web"},{"env":"[secret]","name":"db"},{"env":"[secret]","name":"q"}],` +
-		`"launch":{"cmd":"run","env":"[secret]"},"pods":{"api":{"env":"[secret]"},"none":{"env":null}},` +
+		`"launch":{"cmd":"run","env":"[secret]"},"pods":{"api":{"env":"[secret]"},"n":{"env":"[secret]"},"none":{"env":"[secret]"},"off":{"env":"[secret]"},"on":{"env":"[secret]"}},` +
 		`"procs":[{"env":"[secret]"},[{"env":"[secret]"}]],"title":"T"}`
 	if got != want {
 		t.Fatalf("Reply = %s, want %s", got, want)

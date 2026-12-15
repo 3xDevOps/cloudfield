@@ -493,7 +493,8 @@ key, auth, credential, cookie, session or private, or a joined form such as
 `apiKey`, but for a few listed fields that hold no secret: a file entry's
 `kind`, a session list's ids and sizes, a mirror's `auth` mode, and a
 Linear `url_key` or team `key`; a field a read marks as an environment
-reads `[secret]` whole, names and values. The lines of an array are judged together, so a value
+reads `[secret]` whole, names and values, whatever it holds, `true`,
+`false` and `null` too. The lines of an array are judged together, so a value
 continued on later lines reads `[secret]` whole.
 
 Text such as `ghp_…`, `github_pat_…`, `sk-…`, `sk_live_…`, `xoxb-…`, `glpat-…`,
