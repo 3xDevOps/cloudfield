@@ -3,16 +3,18 @@ package scheduler
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // TestAnOrdinarySessionReadsNoCarryWithTheConfiner: with the server's
-// carry wiring, the real Confiner and no carry marks, an ordinary
-// session's launch, status writes and title write call no carry method of
-// the store after the Confiner's load.
+// carry wiring, the real Confiner and a tree another member carried, an
+// ordinary session's launch, status writes and title write call no carry
+// method of the store after the Confiner's load.
 func TestAnOrdinarySessionReadsNoCarryWithTheConfiner(t *testing.T) {
 	t.Parallel()
 	var counted *carryCounted
@@ -21,6 +23,19 @@ func TestAnOrdinarySessionReadsNoCarryWithTheConfiner(t *testing.T) {
 		cfg.Store = counted
 	})
 	ctx := t.Context()
+	cy := &domain.Member{DisplayName: "Cy", PublicKey: testPublicKey(t), Color: "#3cb44b", Role: domain.RoleCollaborator}
+	if err := e.db.CreateMember(ctx, cy); err != nil {
+		t.Fatal(err)
+	}
+	carried := &domain.Run{WorkspaceID: e.ws.ID, MemberID: cy.ID, AccountMemberID: cy.ID, Task: "t", Harness: "claude",
+		Mode: domain.LaunchTUI, Status: domain.RunCompleted}
+	if err := e.db.CreateRun(ctx, carried); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.SetCarriedTree(ctx, store.CarryWrite{Member: cy.ID, Run: carried.ID, To: store.CarriedCarried,
+		Source: store.CarrySourcePerson, Device: "dev-test", At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
 	svc := carry.NewService(counted, carry.NoMarks{}, nil)
 	svc.SetSessions(e.sched.CarrySessions())
 	svc.SetStarter(e.sched)

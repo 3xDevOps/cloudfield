@@ -175,6 +175,7 @@ func (d *DB) ReserveChild(ctx context.Context, c *domain.ChildReservation) (*dom
 	if err = d.noteCarriedWrite(ctx, tx, c.ParentRunID); err != nil {
 		return nil, false, err
 	}
+	d.scope.child(c.RunID, c.RootRunID)
 	if err = tx.Commit(); err != nil {
 		return nil, false, fmt.Errorf("store: reserve subsession: %w", err)
 	}

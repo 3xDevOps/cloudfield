@@ -196,7 +196,7 @@ func (d *DB) CarryTree(ctx context.Context, root domain.RunID) ([]domain.RunID, 
 
 func (d *DB) RecordCarrySandbox(ctx context.Context, s CarrySandbox) error {
 	if s.Confined {
-		d.carrying.Store(true)
+		d.scope.add(s.RunID)
 	}
 	_, err := d.db.ExecContext(ctx,
 		`INSERT INTO carry_sandboxes (run_id, sandbox, confined, reason, started_at) VALUES (?, ?, ?, ?, ?)`,

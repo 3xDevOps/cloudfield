@@ -2,7 +2,6 @@ package store
 
 import (
 	"path/filepath"
-	"sync/atomic"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -33,7 +32,7 @@ func TestPeerFirstStartOff(t *testing.T) {
 
 func TestPeerMigrationPreservesMembersWithTeamOff(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "upgrade.db")
-	old := &DB{db: openLegacy(t, path, 168), launch: &launchMark{}, carrying: &atomic.Bool{}}
+	old := &DB{db: openLegacy(t, path, 168), launch: &launchMark{}, scope: newCarryScope()}
 	ws := mustCreateWorkspace(t, old)
 	on, off := mustCreateMember(t, old), mustCreateTeammate(t, old)
 	never := &domain.Member{DisplayName: "Casey", Role: domain.RoleCollaborator, PublicKey: testKey(t, "casey")}
