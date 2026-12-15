@@ -1,10 +1,16 @@
-// A server with no edge cannot mint a connector code; Settings, reached from
-// the palette, says so before a code and then shows the server's own error,
-// as aether mcp prints it.
+// A server with no edge cannot connect ChatGPT or Claude; Settings, reached
+// from the palette, says so with the Edge guide and offers no steps or code.
 
+import type { Page } from '@playwright/test'
 import { openConnectorsDialogsAfterLoad } from './connectors-load'
 import { expect, test } from './fixtures'
 import { signInAdmin } from './harness/setup'
+
+// The harness server has no edge; a case that stubs connector.list as an edge would answer stubs the edge too.
+const stubEdge = (page: Page) => page.route('**/api/v1/server.edge', (route) => route.fulfill({
+  contentType: 'application/json',
+  body: JSON.stringify({ edge_url: 'https://edge.example', server_id: 'srv', owner: null, connected: true, claimed: true }),
+}))
 
 test('Settings shows why this server cannot connect ChatGPT or Claude', async ({ page, aether }) => {
   const alice = await aether.member('alice')
@@ -15,14 +21,11 @@ test('Settings shows why this server cannot connect ChatGPT or Claude', async ({
   await page.getByRole('option', { name: 'Connect ChatGPT or Claude' }).click()
   const section = page.locator('#connectors')
   await expect(section).toBeInViewport()
-  await expect(section.getByText('No connectors yet')).toBeVisible()
   await expect(section.getByText('This server has no edge')).toBeVisible()
-  await section.getByRole('tab', { name: 'Claude' }).click()
-  await expect(section.getByRole('link', { name: 'Claude connectors' })).toBeVisible()
-  await section.getByRole('button', { name: 'Get a code' }).click()
-  const alert = section.getByRole('alert')
-  await expect(alert).toContainText('this server has no edge (edge-url is empty)')
-  await expect(alert.getByRole('link', { name: 'Edge guide' })).toBeVisible()
+  await expect(section.getByText('No connectors yet')).toHaveCount(0)
+  await expect(section.getByRole('link', { name: 'Edge guide' })).toBeVisible()
+  await expect(section.getByRole('tab', { name: 'Claude' })).toHaveCount(0)
+  await expect(section.getByRole('button', { name: 'Get a code' })).toHaveCount(0)
 })
 
 // Under edge-access account with a GitHub account linked, connector.list
@@ -32,6 +35,7 @@ test('Settings shows why this server cannot connect ChatGPT or Claude', async ({
 test('Settings shows the universal URL without a code and offers to move an older connector', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   await signInAdmin(alice, aether.server)
+  await stubEdge(page)
   const universal = 'https://edge.example/mcp'
   const own = 'https://edge.example/mcp/srv'
   const minted: string[] = []
@@ -66,6 +70,7 @@ test('Settings shows the universal URL without a code and offers to move an olde
 test('Settings moves a Claude Code connector with the terminal steps', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   await signInAdmin(alice, aether.server)
+  await stubEdge(page)
   const universal = 'https://edge.example/mcp'
   await page.route('**/api/v1/connector.list', (route) => route.fulfill({
     contentType: 'application/json',

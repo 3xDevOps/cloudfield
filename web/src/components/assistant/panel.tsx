@@ -407,9 +407,10 @@ export function AssistantPanel() {
   // Closed, the stream stays up only while the assistant works or waits on an approval.
   const streamable = hasSession && (open || state === 'running' || state === 'installing' || state === 'starting' || waiting)
 
+  const opener = useRef<HTMLElement | null>(null)
   const close = () => {
     setOpen(false)
-    if (!phone) queueMicrotask(() => document.getElementById(assistantTriggerID)?.focus())
+    if (!phone) queueMicrotask(() => (opener.current?.isConnected ? opener.current : document.getElementById(assistantTriggerID))?.focus())
   }
 
   useKeybindings('global', supported ? {
@@ -448,7 +449,10 @@ export function AssistantPanel() {
   useEffect(() => {
     const was = opened.current
     opened.current = shown
-    if (shown && !was && !phone) (textarea.current ?? document.getElementById('assistant'))?.focus()
+    if (shown && !was && !phone) {
+      opener.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null
+      ;(textarea.current ?? document.getElementById('assistant'))?.focus()
+    }
   }, [shown, phone])
 
   if (!shown) return null

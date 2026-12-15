@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { type RefObject, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { FormField } from '@/components/ui/form-field'
@@ -9,11 +9,14 @@ import { useStore } from '@/store'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 import type { Capability } from '@/lib/capability'
 
-/** Saved values win; the machine's `git config` fills only what is still empty. */
-export function GitIdentityForm({ client, caps }: { client: Api; caps: Capability }) {
+export type IdentityDraft = { name: string; email: string; typed: { name: boolean; email: boolean } }
+
+/** Saved values win; the machine's `git config` fills only what is still empty. `draft` keeps unsaved input across a remount. */
+export function GitIdentityForm({ client, caps, draft }: { client: Api; caps: Capability; draft?: RefObject<IdentityDraft | null> }) {
   const saved = useStore((s) => s.info?.member)
-  const [name, setName] = useState(saved?.git_name ?? '')
-  const [email, setEmail] = useState(saved?.git_email ?? '')
+  const kept = draft?.current
+  const [name, setName] = useState(kept?.typed.name ? kept.name : saved?.git_name ?? '')
+  const [email, setEmail] = useState(kept?.typed.email ? kept.email : saved?.git_email ?? '')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const late = usePastDeadline(busy)
@@ -21,7 +24,7 @@ export function GitIdentityForm({ client, caps }: { client: Api; caps: Capabilit
   const probe = caps.hasLocal('git.identity')
   // A field the user has typed in is theirs; the probe never overwrites it,
   // even when they emptied it on purpose.
-  const typed = useRef({ name: false, email: false })
+  const typed = useRef(kept?.typed ?? { name: false, email: false })
 
   useEffect(() => {
     if (!probe) return
@@ -77,6 +80,7 @@ export function GitIdentityForm({ client, caps }: { client: Api; caps: Capabilit
             disabled={busy}
             onChange={(e) => {
               typed.current.name = true
+              if (draft) draft.current = { name: e.target.value, email, typed: typed.current }
               setDone(false)
               setName(e.target.value)
             }}
@@ -90,6 +94,7 @@ export function GitIdentityForm({ client, caps }: { client: Api; caps: Capabilit
             disabled={busy}
             onChange={(e) => {
               typed.current.email = true
+              if (draft) draft.current = { name, email: e.target.value, typed: typed.current }
               setDone(false)
               setEmail(e.target.value)
             }}

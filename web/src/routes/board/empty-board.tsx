@@ -12,7 +12,7 @@ import { memberName } from '@/lib/member-name'
 import type { AgentInfo } from '@/lib/types'
 import { useStore } from '@/store'
 import type { OnboardingStep } from '@/store/ui'
-import { useCapability, useOwnerFilter, useSelfRole } from '@/store/hooks'
+import { useCapability, useOwnerFilter, useSelfRole, useWaitingForGrant } from '@/store/hooks'
 
 // files.tree answers protocol.CodeUnavailable only when the workspace has no repository yet.
 const codeUnavailable = -32004
@@ -43,6 +43,7 @@ export function EmptyBoard({ agents, hiddenByOwner }: { agents: AgentInfo[] | nu
   const caps = useCapability()
   const role = useSelfRole()
   const hasWorkspace = useStore((s) => Object.keys(s.workspaces).length > 0)
+  const waitingForGrant = useWaitingForGrant()
   const workspace = useStore((s) => s.workspaces[s.activeWorkspace])
   const openDialog = useStore((s) => s.openPaletteDialog)
   const mobile = useIsMobile()
@@ -68,6 +69,24 @@ export function EmptyBoard({ agents, hiddenByOwner }: { agents: AgentInfo[] | nu
     state.navigate('onboarding')
   }
 
+  if (waitingForGrant) {
+    const noAgent = Array.isArray(agents) && !agents.some((agent) => agent.installed)
+    return (
+      // Wider than the other states so its three actions share a row; max-w-88 is the sentence width max-w-sm leaves them.
+      <EmptyState
+        className="max-w-xl"
+        title="Ask for workspace access"
+        action={withAsk(
+          <>
+            <Button onClick={() => onboard('Repository')}>Check workspace access</Button>
+            {noAgent && <Button variant="secondary" onClick={() => useStore.getState().navigate('agents')}>Set up an agent</Button>}
+          </>,
+        )}
+      >
+        <span className="mx-auto block max-w-88">A workspace is a repository and the branch your sessions start from. Ask the workspace owner or a super admin for access.</span>
+      </EmptyState>
+    )
+  }
   if (!hasWorkspace) {
     return (
       <EmptyState

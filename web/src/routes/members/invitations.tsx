@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom'
 import { toast } from 'sonner'
 import { CopyableCommand } from '@/components/copyable-command'
 import { Confirm } from '@/components/confirm'
-import { Check, CircleCheck, Copy } from '@/components/icons'
+import { Check, CircleCheck, Copy, TriangleAlert } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { CountBadge } from '@/components/ui/count-badge'
@@ -442,7 +442,14 @@ function InviteForm({ draft, error, pending, onClose, onInvite, onNewLink }: {
               ? 'You can invite once you own a workspace. Ask a super admin.'
               : selfRole !== 'super_admin'
                 ? 'Pick at least one: you invite people into workspaces you own.'
-                : 'They reach only the workspaces you pick. Leave all unchecked to choose later.'}
+                : role === 'collaborator' && picked.length === 0
+                  ? (
+                      <span className="inline-flex gap-1.5 text-state-needs-you">
+                        <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+                        <span>No workspaces selected. They can join, but they need access to a workspace to start a session. You can grant access later.</span>
+                      </span>
+                    )
+                  : 'They reach only the workspaces you pick. Leave all unchecked to choose later.'}
             onChange={setPicked}
           />
         )}

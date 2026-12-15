@@ -101,6 +101,8 @@ const settledRepo = {
   push: compared('pushed', { workspace_commit: localTip }),
 }
 
+const follows = (before: Element, after: Element) => !!(before.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING)
+
 // The Electron preload injects the bridge onto the real window, so a test
 // installs and removes it the same way.
 const shellWindow = window as Window & { aetherDesktop?: AetherDesktop }
@@ -180,7 +182,7 @@ describe('onboarding wizard', () => {
     expect(await screen.findByRole('region', { name: 'Repository' })).toBeDefined()
   })
 
-  it('starts a hosted member at Repository with the git identity on top, without probing the local machine', async () => {
+  it('starts a hosted member at Repository with the git identity after the sources, without probing the local machine', async () => {
     const client = fakeApi()
     seed({ capabilities: { gateway: 'remote', methods: ['*'], ws: ['events', 'attach'] } })
     render(<OnboardingRoute params={{}} client={client} />)
@@ -189,7 +191,7 @@ describe('onboarding wizard', () => {
     expect(screen.queryByText('Connect')).toBeNull()
     const repository = await screen.findByRole('region', { name: 'Repository' })
     const identity = within(repository).getByRole('form', { name: 'Git identity' })
-    expect(identity.compareDocumentPosition(within(repository).getByRole('button', { name: 'Import repository' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(follows(within(repository).getByRole('button', { name: 'Import repository' }), identity)).toBe(true)
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Hosted member' } })
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'member@example.test' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save identity' }))
@@ -223,23 +225,115 @@ describe('onboarding wizard', () => {
     expect(currentStep()).toContain('Repository')
   })
 
-  it('gives a member who cannot add a workspace an Ask an admin state and a way on to Agent', async () => {
-    seed({ info: { ...serverInfo, member: { ...alice, role: 'collaborator' } }, members: { [alice.id]: { ...alice, role: 'collaborator' } } })
+  const asRole = (role: 'collaborator' | 'viewer', features = serverInfo.features) => ({
+    info: { ...serverInfo, features, member: { ...alice, role } },
+    members: { [alice.id]: { ...alice, role } },
+  })
+
+  it('tells a collaborator with no workspace to ask for access, checks again and offers a way on to Agent', async () => {
+    seed({ ...asRole('collaborator'), workspaces: {} })
+    let answer: (list: typeof workspace[]) => void = () => {}
+    const workspaceListFull = vi.fn().mockResolvedValueOnce([]).mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+    render(<OnboardingRoute params={{}} client={fakeApi({ workspaceListFull })} />)
+
+    expect(await screen.findByText('Ask for workspace access')).toBeDefined()
+    expect(screen.getByText('Ask the workspace owner or a super admin to give you access. If the project is new, ask an admin to add it. You can set up an agent while you wait.')).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Create from local clone' })).toBeNull()
+    const again = screen.getByRole<HTMLButtonElement>('button', { name: 'Check again' })
+    fireEvent.click(again)
+    await waitFor(() => expect(again.disabled).toBe(true))
+    expect(again.getAttribute('aria-busy')).toBe('true')
+    act(() => answer([workspace]))
+    expect(await screen.findByRole('button', { name: `Use ${workspace.name}` })).toBeDefined()
+    expect(screen.queryByText('Ask for workspace access')).toBeNull()
+    expect(workspaceListFull).toHaveBeenCalledTimes(2)
+  })
+
+  it('lists a workspace granted while a collaborator waits on the access callout, without Check again', async () => {
+    seed({ ...asRole('collaborator'), workspaces: {} })
+    const workspaceListFull = vi.fn().mockResolvedValueOnce([]).mockResolvedValue([workspace])
+    render(<OnboardingRoute params={{}} client={fakeApi({ workspaceListFull })} />)
+
+    expect(await screen.findByText('Ask for workspace access')).toBeDefined()
+    act(() => useStore.getState().setWorkspaces([workspace]))
+    expect(await screen.findByRole('button', { name: `Use ${workspace.name}` })).toBeDefined()
+    expect(screen.queryByText('Ask for workspace access')).toBeNull()
+    expect(workspaceListFull).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps one git identity form, and its typed name, while a collaborator waits for access and the grant arrives', async () => {
+    seed({ ...asRole('collaborator'), workspaces: {} })
+    const workspaceListFull = vi.fn().mockResolvedValueOnce([]).mockResolvedValue([workspace])
+    render(<OnboardingRoute params={{}} client={fakeApi({ workspaceListFull })} />)
+
+    await screen.findByText('Ask for workspace access')
+    expect(screen.getAllByRole('form', { name: 'Git identity' })).toHaveLength(1)
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Typed Name' } })
+    act(() => useStore.getState().setWorkspaces([workspace]))
+    expect(await screen.findByRole('button', { name: `Use ${workspace.name}` })).toBeDefined()
+    expect(screen.getAllByRole('form', { name: 'Git identity' })).toHaveLength(1)
+    expect(screen.getByLabelText('Name')).toHaveProperty('value', 'Typed Name')
+  })
+
+  it('lets a collaborator waiting for access go on to Agent', async () => {
+    seed({ ...asRole('collaborator'), workspaces: {} })
     render(<OnboardingRoute params={{}} client={fakeApi({ workspaceListFull: vi.fn(async () => []) })} />)
 
-    expect(await screen.findByText('Ask an admin to add a workspace')).toBeDefined()
-    expect(screen.queryByRole('button', { name: 'Create from local clone' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Continue to Agent' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue to Agent' }))
     expect(currentStep()).toContain('Agent')
   })
 
-  it('prefills the git identity at the top of Repository from this machine and saves it', async () => {
+  it('keeps the error and its retry, without access advice, when checking again fails', async () => {
+    seed({ ...asRole('collaborator'), workspaces: {} })
+    const workspaceListFull = vi.fn().mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('workspace.list: server unreachable'))
+    render(<OnboardingRoute params={{}} client={fakeApi({ workspaceListFull })} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Check again' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('server unreachable')
+    expect(screen.getByRole('button', { name: 'Retry workspace list' })).toBeDefined()
+    expect(screen.queryByText('Ask for workspace access')).toBeNull()
+  })
+
+  it('keeps the Ask an admin state for a viewer and on a server without workspace access', async () => {
+    for (const extra of [asRole('viewer'), asRole('collaborator', [])]) {
+      seed({ ...extra, workspaces: {} })
+      const view = render(<OnboardingRoute params={{}} client={fakeApi({ workspaceListFull: vi.fn(async () => []) })} />)
+      expect(await screen.findByText('Ask an admin to add a workspace')).toBeDefined()
+      expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Continue to Agent' })).toBeDefined()
+      view.unmount()
+    }
+  })
+
+  it('sends a collaborator with no workspace from First session to check access', async () => {
+    seed({ ...asRole('collaborator'), workspaces: {}, onboardingStep: 'First session', onboardingFurthest: 'First session' })
+    render(<OnboardingRoute params={{}} client={fakeApi({ workspaceListFull: vi.fn(async () => []) })} />)
+
+    const firstRun = await screen.findByRole('region', { name: 'First session' })
+    expect(firstRun.textContent).toContain('Ask the workspace owner or a super admin for access before you start a session.')
+    expect(firstRun.textContent).not.toContain('choose a workspace first')
+    fireEvent.click(within(firstRun).getByRole('button', { name: 'Check workspace access' }))
+    expect(currentStep()).toContain('Repository')
+  })
+
+  it('still offers the chooser in First session to a collaborator with workspaces but none chosen', async () => {
+    seed({ ...asRole('collaborator'), onboardingStep: 'First session', onboardingFurthest: 'First session' })
+    render(<OnboardingRoute params={{}} client={fakeApi()} />)
+
+    const firstRun = await screen.findByRole('region', { name: 'First session' })
+    expect(firstRun.textContent).toContain('choose a workspace first')
+    expect(within(firstRun).getByRole('button', { name: 'Choose a repository' })).toBeDefined()
+  })
+
+  it('prefills the git identity below the workspaces from this machine and saves it', async () => {
     const client = fakeApi()
     seed()
     render(<OnboardingRoute params={{}} client={client} />)
 
     const repository = await screen.findByRole('region', { name: 'Repository' })
-    expect(await within(repository).findByRole('form', { name: 'Git identity' })).toBeDefined()
+    const identity = await within(repository).findByRole('form', { name: 'Git identity' })
+    expect(follows(within(repository).getByRole('button', { name: `Use ${workspace.name}` }), identity)).toBe(true)
+    expect(follows(within(repository).getByRole('button', { name: 'Create from local clone' }), identity)).toBe(true)
     await machineIdentity()
     expect(screen.getByLabelText<HTMLInputElement>('Email').value).toBe('alice@example.invalid')
 
@@ -253,6 +347,76 @@ describe('onboarding wizard', () => {
     })
     expect(await screen.findByText('Saved')).toBeDefined()
     expect(currentStep()).toContain('Repository')
+  })
+
+  it.each([
+    { clone: 'no clone', extra: { onboardingSource: 'remote' as const }, after: 'Advanced' },
+    { clone: 'a linked clone', extra: { onboardingRepo: connectedRepo }, after: 'Push now' },
+  ])('puts the git identity after the chosen workspace and $clone, above Continue', async ({ extra, after }) => {
+    seed({ onboardingWorkspace: workspace.id, ...extra })
+    render(<OnboardingRoute params={{}} client={fakeApi()} />)
+    const repository = await screen.findByRole('region', { name: 'Repository' })
+    const identity = await within(repository).findByRole('form', { name: 'Git identity' })
+    expect(follows(within(repository).getByRole('button', { name: new RegExp(`^${after}`) }), identity)).toBe(true)
+    expect(follows(identity, within(repository).getByRole('button', { name: /^Continue/ }))).toBe(true)
+  })
+
+  it('keeps a typed git name while the clone choice moves the form', async () => {
+    seed({ onboardingWorkspace: workspace.id, onboardingSource: 'remote' })
+    render(<OnboardingRoute params={{}} client={fakeApi()} />)
+    const repository = await screen.findByRole('region', { name: 'Repository' })
+    const name = () => within(within(repository).getByRole('form', { name: 'Git identity' })).getByLabelText('Name')
+    await within(repository).findByRole('form', { name: 'Git identity' })
+    fireEvent.change(name(), { target: { value: 'Typed Name' } })
+    fireEvent.click(within(repository).getByRole('button', { name: 'Link local repository' }))
+    expect(name()).toHaveProperty('value', 'Typed Name')
+    fireEvent.click(within(repository).getByRole('button', { name: 'Cancel' }))
+    expect(name()).toHaveProperty('value', 'Typed Name')
+  })
+
+  it.each([
+    { gateway: 'the server web gateway', capabilities: { gateway: 'remote' as const, methods: ['*'], ws: ['events', 'attach'] } },
+    { gateway: 'the packaged Android gateway', capabilities: { ...localCaps, local: ['link.status'] } },
+  ])('keeps the git identity on the step on $gateway once a local clone is chosen', async ({ capabilities }) => {
+    seed({ onboardingWorkspace: workspace.id, onboardingSource: 'remote', capabilities })
+    const view = render(<OnboardingRoute params={{}} client={fakeApi()} />)
+    let repository = await screen.findByRole('region', { name: 'Repository' })
+    await within(repository).findByRole('form', { name: 'Git identity' })
+    const link = within(repository).queryByRole('button', { name: 'Link local repository' })
+    if (link) fireEvent.click(link)
+    else {
+      // The packaged gateway has no clone block; a source saved as local elsewhere still reaches it.
+      view.unmount()
+      seed({ onboardingWorkspace: workspace.id, onboardingSource: 'local', capabilities })
+      render(<OnboardingRoute params={{}} client={fakeApi()} />)
+      repository = await screen.findByRole('region', { name: 'Repository' })
+    }
+    expect(within(repository).getByRole('form', { name: 'Git identity' })).toBeDefined()
+  })
+
+  it('keeps a git name typed before the first identity arrives', async () => {
+    seed({ identityKey: null, onboardingWorkspace: '' })
+    render(<OnboardingRoute params={{}} client={fakeApi()} />)
+    const repository = await screen.findByRole('region', { name: 'Repository' })
+    const name = () => within(within(repository).getByRole('form', { name: 'Git identity' })).getByLabelText('Name')
+    await within(repository).findByRole('form', { name: 'Git identity' })
+    fireEvent.change(name(), { target: { value: 'Typed Name' } })
+    act(() => useStore.setState({ identityKey: 'server:alice' }))
+    expect(name()).toHaveProperty('value', 'Typed Name')
+  })
+
+  it.each([false, true])('drops a typed git name when another member signs in (through a sign-out: %s)', async (signedOut) => {
+    seed({ identityKey: 'server:alice', onboardingWorkspace: workspace.id, onboardingSource: 'remote' })
+    render(<OnboardingRoute params={{}} client={fakeApi()} />)
+    const repository = await screen.findByRole('region', { name: 'Repository' })
+    const name = () => within(within(repository).getByRole('form', { name: 'Git identity' })).getByLabelText('Name')
+    await within(repository).findByRole('form', { name: 'Git identity' })
+    fireEvent.change(name(), { target: { value: 'Typed Name' } })
+    if (signedOut) act(() => useStore.setState({ identityKey: null }))
+    act(() => useStore.setState({ identityKey: 'server:bob', info: { ...serverInfo, member: { ...alice, git_name: 'Bob Saved' } } }))
+    expect(name()).toHaveProperty('value', 'Bob Saved')
+    fireEvent.click(within(repository).getByRole('button', { name: 'Link local repository' }))
+    expect(name()).toHaveProperty('value', 'Bob Saved')
   })
 
   it('keeps the identity the member already saved over the machine one', async () => {
@@ -1575,12 +1739,12 @@ describe('onboarding wizard', () => {
     })
   })
 
-  it('offers to finish setup and connect ChatGPT or Claude on the first run step', async () => {
+  it('offers connector settings for ChatGPT or Claude on the first run step', async () => {
     seed()
     render(<OnboardingRoute params={{}} client={fakeApi()} />)
     await toFirstRunStep()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Finish setup and connect ChatGPT or Claude' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open connector settings for ChatGPT or Claude' }))
 
     expect(useStore.getState()).toMatchObject({ onboarded: true, route: { name: 'settings', params: { section: 'connectors' } } })
   })

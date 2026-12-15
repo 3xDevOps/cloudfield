@@ -132,6 +132,9 @@ You do this once per agent, per person.
 
    **Developer nightly.** **Agents** > **Sign in** on the agent's row opens
    the sign-in dialog ([agents.md](agents.md#sign-in-from-the-dashboard)).
+   In **Onboarding → Agent**, choose **Sign in** beside an installed Claude
+   Code, or **Sign in to Claude Code** after installation. **Use the terminal
+   instead** shows the manual steps.
    [Codex API key sign-in](#codex) needs no terminal. Otherwise the dialog runs
    the agent's own sign-in command (the **Sign in** column above, such as
    `claude auth login`) in a new tab of your environment terminal. The dialog

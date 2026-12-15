@@ -22,9 +22,10 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// A connector turn's launch card is decided from that connector by echoing
-// its text, and the launch runs once; every other way to decide it from a
-// connector, or to reach assistant.ask from anywhere else, decides nothing.
+// A connector turn's card is declined from that connector by echoing its
+// text and approved only from the member's device, and the launch runs
+// once; every other way to decide it from a connector, or to reach
+// assistant.ask from anywhere else, decides nothing.
 func TestIntegrationAssistantAskCard(t *testing.T) {
 	requireBinary(t, "git")
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
@@ -102,6 +103,7 @@ func TestIntegrationAssistantAskCard(t *testing.T) {
 		return id
 	}
 	launch := park(protocol.MethodRunLaunch, protocol.RunLaunchParams{WorkspaceID: string(ws.ID), Task: task, Harness: "fake", Mode: string(domain.LaunchHeadless)})
+	other := park(protocol.MethodRunLaunch, protocol.RunLaunchParams{WorkspaceID: string(ws.ID), Task: "a launch to decline", Harness: "fake", Mode: string(domain.LaunchHeadless)})
 	long := park(protocol.MethodRunLaunch, protocol.RunLaunchParams{WorkspaceID: string(ws.ID), Task: strings.Repeat("long task ", 250), Harness: "fake", Mode: string(domain.LaunchHeadless)})
 	save := park(protocol.MethodEnvSave, struct{}{})
 	for _, method := range []string{protocol.MethodAssistantAsk, protocol.MethodAssistantConfirm} {
@@ -133,8 +135,8 @@ func TestIntegrationAssistantAskCard(t *testing.T) {
 		t.Fatal(perr)
 	}
 	stopped, perr := ask(conA, protocol.AssistantAskParams{TurnID: turn.ID})
-	if perr != nil || stopped.State != protocol.AssistantAskFailed || len(stopped.PendingCards) != 3 {
-		t.Fatalf("poll of the stopped turn = %+v, %v, want failed with its 3 cards", stopped, perr)
+	if perr != nil || stopped.State != protocol.AssistantAskFailed || len(stopped.PendingCards) != 4 {
+		t.Fatalf("poll of the stopped turn = %+v, %v, want failed with its 4 cards", stopped, perr)
 	}
 	shown := map[string]string{}
 	for _, c := range stopped.PendingCards {
@@ -152,39 +154,47 @@ func TestIntegrationAssistantAskCard(t *testing.T) {
 		code   int
 		want   string
 	}{
-		{"wrong echo", conA, protocol.AssistantAskParams{CardID: launch, Decision: protocol.AssistantAskApprove, Card: card + " "},
+		{"approving by echo", conA, protocol.AssistantAskParams{CardID: launch, Decision: "approve", Card: card},
+			protocol.CodeInvalidParams, "decision must be decline: a card is approved only in the Cloudfield app"},
+		{"wrong echo", conA, protocol.AssistantAskParams{CardID: launch, Decision: protocol.AssistantAskDecline, Card: card + " "},
 			protocol.CodeInvalidParams, "card text does not match card " + launch + "; show the person the card and pass its text exactly"},
-		{"another grant", conB, protocol.AssistantAskParams{CardID: launch, Decision: protocol.AssistantAskApprove, Card: card},
+		{"another grant", conB, protocol.AssistantAskParams{CardID: launch, Decision: protocol.AssistantAskDecline, Card: card},
 			protocol.CodeNotFound, "assistant: no such pending confirmation: " + launch},
-		{"a dashboard card", conA, protocol.AssistantAskParams{CardID: "card-dashboard", Decision: protocol.AssistantAskApprove, Card: "Save your environment"},
+		{"a dashboard card", conA, protocol.AssistantAskParams{CardID: "card-dashboard", Decision: protocol.AssistantAskDecline, Card: "Save your environment"},
 			protocol.CodeNotFound, "assistant: no such pending confirmation: card-dashboard"},
-		{"a card no turn of the grant raised", conA, protocol.AssistantAskParams{CardID: "card-orphan", Decision: protocol.AssistantAskApprove, Card: "Save your environment"},
+		{"a card no turn of the grant raised", conA, protocol.AssistantAskParams{CardID: "card-orphan", Decision: protocol.AssistantAskDecline, Card: "Save your environment"},
 			protocol.CodeNotFound, "assistant: no such pending confirmation: card-orphan"},
-		{"a long card", conA, protocol.AssistantAskParams{CardID: long, Decision: protocol.AssistantAskApprove, Card: "x"},
+		{"a long card", conA, protocol.AssistantAskParams{CardID: long, Decision: protocol.AssistantAskDecline, Card: "x"},
 			protocol.CodeDenied, "card " + long + " is long or shows a saved preference, so it is decided only in Cloudfield"},
-		{"control without the scope", conA, protocol.AssistantAskParams{CardID: save, Decision: protocol.AssistantAskApprove, Card: textOf(t, env, a, save)},
-			protocol.CodeDenied, "card " + save + " is decided only in Cloudfield: env.save needs the control scope"},
-		{"the dashboard", env.srv.ssh.Local(env.member.ID), protocol.AssistantAskParams{CardID: launch, Decision: protocol.AssistantAskApprove, Card: card},
+		{"a card outside its scopes", conA, protocol.AssistantAskParams{CardID: save, Decision: protocol.AssistantAskDecline, Card: textOf(t, env, a, save)},
+			protocol.CodeDenied, "card " + save + " is outside this connector's scopes, so it is decided only in Cloudfield; ask the person to open it there"},
+		{"the dashboard", env.srv.ssh.Local(env.member.ID), protocol.AssistantAskParams{CardID: launch, Decision: protocol.AssistantAskDecline, Card: card},
 			protocol.CodeDenied, "assistant.ask is for ChatGPT and Claude connectors"},
-		{"the assistant", env.srv.ssh.AssistantLocal(env.member.ID), protocol.AssistantAskParams{CardID: launch, Decision: protocol.AssistantAskApprove, Card: card},
+		{"the assistant", env.srv.ssh.AssistantLocal(env.member.ID), protocol.AssistantAskParams{CardID: launch, Decision: protocol.AssistantAskDecline, Card: card},
 			protocol.CodeDenied, "assistant.ask is for ChatGPT and Claude connectors"},
 	} {
 		if _, perr := ask(tc.caller, tc.p); perr == nil || perr.Code != tc.code || !strings.HasPrefix(perr.Message, tc.want) {
 			t.Errorf("%s: assistant.ask = %v, want %d %q", tc.name, perr, tc.code, tc.want)
 		}
 	}
-	for _, id := range []string{launch, long, save, "card-dashboard", "card-orphan"} {
+	for _, id := range []string{launch, other, long, save, "card-dashboard", "card-orphan"} {
 		if row, err := env.srv.Store().AssistantCard(ctx, env.member.ID, id); err != nil || row.State != protocol.AssistantCardPending {
 			t.Fatalf("card %s after the refusals = %+v, %v, want it still pending", id, row, err)
 		}
 	}
 
-	got, perr := ask(conA, protocol.AssistantAskParams{CardID: launch, Decision: protocol.AssistantAskApprove, Card: card})
-	if perr != nil || got.CardID != launch || got.Decision != protocol.AssistantAskApprove {
-		t.Fatalf("approving by echo = %+v, %v", got, perr)
+	got, perr := ask(conA, protocol.AssistantAskParams{CardID: other, Decision: protocol.AssistantAskDecline, Card: shown[other]})
+	if perr != nil || got.CardID != other || got.Decision != protocol.AssistantAskDecline {
+		t.Fatalf("declining by echo = %+v, %v", got, perr)
 	}
-	if _, perr = ask(conA, protocol.AssistantAskParams{CardID: launch, Decision: protocol.AssistantAskApprove, Card: card}); perr == nil || perr.Code != protocol.CodeNotFound {
-		t.Fatalf("approving it again = %v, want not found", perr)
+	if row, err := env.srv.Store().AssistantCard(ctx, env.member.ID, other); err != nil || row.State != protocol.AssistantCardDeclined {
+		t.Fatalf("declined card = %+v, %v, want declined", row, err)
+	}
+	if perr = env.call(protocol.MethodAssistantConfirm, protocol.AssistantConfirmParams{ConfirmationID: launch, Approve: true}, nil); perr != nil {
+		t.Fatalf("approving from the member's device = %v", perr)
+	}
+	if _, perr = ask(conA, protocol.AssistantAskParams{CardID: launch, Decision: protocol.AssistantAskDecline, Card: card}); perr == nil || perr.Code != protocol.CodeNotFound {
+		t.Fatalf("declining it once approved = %v, want not found", perr)
 	}
 	deadline := time.Now().Add(30 * time.Second)
 	for {
