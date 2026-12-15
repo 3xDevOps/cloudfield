@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func TestNeedOf(t *testing.T) {
@@ -106,6 +108,30 @@ func TestNeedOf(t *testing.T) {
 			t.Errorf("%s: no need, want %q", tc.name, tc.want)
 		case got != nil && got.body != tc.want:
 			t.Errorf("%s: body = %q, want %q", tc.name, got.body, tc.want)
+		}
+	}
+}
+
+// A subsession refused at launch waits on its owner as a refused wake does,
+// so every level pushes both at once.
+func TestCarriedRefusalsArePushedAtOnceAtEveryLevel(t *testing.T) {
+	t.Parallel()
+	refusal := domain.CarriedParentReasonPrefix + " and it cannot right now: a repository uses Git LFS. Fix that, or start a new session."
+	runs := map[string]*domain.Run{
+		"refused at wake":   {Mode: domain.LaunchACP, ACP: true, Status: domain.RunNeedsAttention, Activity: domain.ActivityNeedsYou, Reason: refusal, ParentRunID: "run-parent"},
+		"refused at launch": {Mode: domain.LaunchACP, ACP: true, Status: domain.RunFailed, Activity: domain.ActivityFailed, Reason: "provisioning: " + refusal, ParentRunID: "run-parent", FinishUnopened: true},
+	}
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	for _, level := range []string{protocol.NotifyBlockers, protocol.NotifyBatched, protocol.NotifyAll} {
+		for name, run := range runs {
+			n := needOf(run, nil, false)
+			if n == nil {
+				t.Fatalf("%s: no need", name)
+			}
+			n.key = "mem-ada|" + n.key
+			if got := RouteOf(store.NotifyPrefs{Level: level}, needKind(run, n), now); got != RouteNow {
+				t.Errorf("%s at %s = %v, want pushed at once", name, level, got)
+			}
 		}
 	}
 }
