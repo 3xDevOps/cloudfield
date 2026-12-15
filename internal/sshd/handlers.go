@@ -626,6 +626,7 @@ func (s *Server) runSnapshot(ctx context.Context, member domain.MemberID, run *d
 	if run.Status.Live() {
 		out.CheckoutRefused = s.checkoutRefused(context.Background(), run.ID)
 	}
+	reads.WireRefusals(ctx, &out)
 	if s.cfg.Control != nil {
 		if holder, ok := s.cfg.Control.Status(string(run.ID)); ok {
 			out.ControllerMemberID = string(holder.MemberID)

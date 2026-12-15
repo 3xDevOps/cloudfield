@@ -265,6 +265,36 @@ func (v *Reads) WireRun(ctx context.Context, r *protocol.Run) {
 	}
 }
 
+// WireRefusals is WireRun on r's unpublished branches and its refused
+// checkout, read after WireRun: git's error and the note that gives it,
+// which a commit hook writes, and what a session VM reported read as the
+// line, and a branch only as WireRun left r's branches.
+func (v *Reads) WireRefusals(ctx context.Context, r *protocol.Run) {
+	line := v.Line(ctx, domain.RunID(r.ID))
+	if line == "" {
+		return
+	}
+	r.PublishRefusals = slices.Clone(r.PublishRefusals)
+	for i := range r.PublishRefusals {
+		p := &r.PublishRefusals[i]
+		if r.BranchRedacted || p.Branch != r.Branch && !slices.ContainsFunc(r.Repos, func(repo protocol.RunRepo) bool { return repo.Branch == p.Branch }) {
+			p.Branch = ""
+		}
+		p.Note = line
+		if p.Error != "" {
+			p.Error = line
+		}
+	}
+	if r.CheckoutRefused != nil {
+		c := *r.CheckoutRefused
+		c.Error = line
+		if c.Reported != "" {
+			c.Reported = line
+		}
+		r.CheckoutRefused = &c
+	}
+}
+
 // WireChild is WireRun on subsession c, whose run is nil while it has
 // none: its purpose is its parent's text, its report its own, and its
 // error the run's status reason when it is one.
