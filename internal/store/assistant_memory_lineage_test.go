@@ -247,8 +247,8 @@ func TestForgetEditedRuleRestore(t *testing.T) {
 	a, _ := memoryMembers(t, db)
 	first := putRuleEntry(t, db, a, "rul-1", "", "ask me before epsilonword migrations")
 	second := putRuleEntry(t, db, a, "rul-2", first.ID, "ask me before zetaword migrations")
-	third := putRuleEntry(t, db, a, "rul-3", second.ID, "ask me before etaword migrations")
-	third = putRuleEntry(t, db, a, "rul-3", "", "ask me before etaword schema migrations")
+	putRuleEntry(t, db, a, "rul-3", second.ID, "ask me before etaword migrations")
+	third := putRuleEntry(t, db, a, "rul-3", "", "ask me before etaword schema migrations")
 	if third.Version != 2 || third.Supersedes != second.ID {
 		t.Fatalf("the edited rule's entry = %+v", third)
 	}
