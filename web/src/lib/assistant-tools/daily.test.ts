@@ -110,7 +110,7 @@ describe('daily tool rows', () => {
 
   it.each([
     ['aether_session_control', { action: 'interrupt', run_id: 'r1' }, 'Stopped the turn of session Fix login'],
-    ['aether_session_control', { action: 'wake', run_id: 'r1' }, 'Woke session Fix login'],
+    ['aether_session_control', { action: 'wake', run_id: 'r1' }, 'Resumed session Fix login'],
     ['aether_session_control', { action: 'conversation', run_id: 'r1', conversation: 'new' }, 'Replaced the lost conversation of session Fix login'],
     ['aether_session_control', { action: 'subsessions', run_id: 'r1', subsessions: 'off' }, 'Stopped subsessions for session Fix login'],
     ['aether_session_follow_up', { action: 'side_ask', run_id: 'r1', question: 'Why?' }, 'Asked session Fix login a side question'],

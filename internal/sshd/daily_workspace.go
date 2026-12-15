@@ -57,7 +57,7 @@ const (
 	pushesHere         = "Sessions push here from their next push."
 	deleteOverCard     = "A delete card lists every session it deletes, and the %d sessions of %s do not fit on one. Delete %s from its page in the dashboard."
 	deleteHidden       = "%s in a workspace you cannot see, and a delete card lists every session it deletes. Delete %s from its page in the dashboard."
-	deleteLost         = "this deletes the workspace, its %d sessions, the work Cloudfield kept for them, its files, history and server repository. It cannot be undone. Members, their environments and the external repository stay."
+	deleteLost         = "this deletes the workspace, its %d sessions, the work Cloudfield kept for them, its files, history and server repository. Members, their environments and the external repository stay."
 	accessLost         = "%s loses access to %s. Their sessions there must be ended first."
 	accessKept         = "%s keeps access to %s as a super admin; this removes only their grant."
 	secretShown        = "%s: the card would show text shaped like a secret, so the Assistant cannot make this change. Make it yourself."

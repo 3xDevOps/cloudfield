@@ -181,14 +181,14 @@ export const wakeCard = (runID: string, label: string): Card => ({
   method: 'run.wake',
   tool: 'aether_session_control',
   input: { action: 'wake', run_id: runID },
-  summary: `Wake session ${label}`,
+  summary: `Resume session ${label}`,
   reason: 'You asked to pick this session up again this morning.',
   daily: {
-    title: 'Wake session',
+    title: 'Resume session',
     target: { kind: 'run', id: runID, label },
     lines: [{ label: 'Then', value: 'A new sandbox starts on your account.' }],
     facts: [{ name: 'sandbox', label: 'Sandbox', value: 'none' }],
-    confirm: 'Wake',
+    confirm: 'Resume',
   },
 })
 
@@ -211,7 +211,7 @@ export const launchCard = (workspace: { id: string; name: string }): Card => {
         { label: 'Tool requests', value: "Always allow: Cloudfield answers this session's tool requests, and its subsessions', with allow once, without asking you" },
       ],
       facts: [],
-      confirm: 'Launch with always allow',
+      confirm: 'Launch without asking',
       warning: 'This session will run tools without asking you.',
     },
   }

@@ -308,7 +308,7 @@ session's control its **Controlled by** line names them.
 |---|---|---|---|
 | `interrupt` | Stop the current turn | `run.interrupt` | Its agent stops the turn the card shows and waits for your next message. |
 | `set_model` | Change model and effort | `run.option.set` | An Enhanced session's model or effort changes. The card shows each value before and after, whole. |
-| `wake` | Wake session | `run.wake` | A sleeping session wakes, or a session with no sandbox starts a new one on the account the card names. |
+| `wake` | Resume session | `run.wake` | A sleeping session wakes, or a session with no sandbox starts a new one on the account the card names. |
 | `release` | Free the sandbox | `run.release` | The sandbox, its running processes and terminals are freed; the session, its checkout, branch and conversation are kept. Resume starts a new sandbox. |
 | `cancel_wait` | Cancel a wait | `run.wait.cancel` | The wait the card shows returns cancelled to the session. |
 | `cancel_launch` | Cancel a waiting launch | `launch.waiting.cancel` | One of your launches that waits for room is cancelled. The card shows its task whole. |
@@ -390,8 +390,8 @@ passes it, and its card offers no **Always approve**. With
 branch, the effort, the choice and the whole task. For `allow` it reads
 "Always allow: Cloudfield answers this session's tool requests, and its
 subsessions', with allow once, without asking you" and warns "This session
-will run tools without asking you." Its button is **Launch with always
-allow**. A launch that names `effort` alone
+will run tools without asking you." Its button is **Launch without
+asking**. A launch that names `effort` alone
 passes a rule whose key names the same effort, as before.
 
 The card of a launch with extra repositories (`extra_workspace_ids`) or a

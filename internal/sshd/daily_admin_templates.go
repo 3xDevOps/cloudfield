@@ -30,7 +30,7 @@ const (
 	launchesAlone     = "This schedule starts a session on its own at each time below. You will not be asked again."
 	runsAsSaved       = "Each run uses the template as it is saved at that run."
 	deletedWithIt     = "deleting the template deletes its schedule with it. Sessions already running go on."
-	noteDeletedForAll = "this note is deleted for everyone in %s. This cannot be undone."
+	noteDeletedForAll = "this note is deleted for everyone in %s."
 )
 
 // adminCard is what a template, schedule or note card is made from, read

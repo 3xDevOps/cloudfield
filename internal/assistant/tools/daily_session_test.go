@@ -498,7 +498,7 @@ func init() {
 			Lines: []protocol.DailyLine{{Label: "Model", Value: "opus → sonnet"}, {Label: "Effort", Value: "unchanged"},
 				{Label: "Effect", Value: "The agent may report a value under another name; the session's page shows what it took."}},
 			Facts: facts(protocol.DailyFact{Name: "model", Label: "Model", Value: "opus"}, protocol.DailyFact{Name: "effort", Label: "Effort", Value: "high"})}},
-		protocol.MethodRunWake: {id, run(""), protocol.DailyCard{Title: "Wake session", Confirm: "Wake", Target: target, Facts: sleep}},
+		protocol.MethodRunWake: {id, run(""), protocol.DailyCard{Title: "Resume session", Confirm: "Resume", Target: target, Facts: sleep}},
 		protocol.MethodRunRelease: {id, run(""), protocol.DailyCard{Title: "Free the sandbox", Confirm: "Free the sandbox", Lost: "its running processes and terminals stop.", Target: target,
 			Lines: []protocol.DailyLine{{Label: "Frees", Value: "the sandbox, its running processes and terminals"},
 				{Label: "Keeps", Value: "the session, its checkout, branch and conversation"}, {Label: "Then", Value: "Resume starts a new sandbox."}},

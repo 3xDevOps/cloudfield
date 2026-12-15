@@ -175,7 +175,7 @@ func (s *Server) summarizeDailyLaunch(ctx context.Context, req protocol.Request,
 	card := &protocol.DailyCard{Title: truncate("Launch " + agent + " in " + ws), Target: protocol.DailyTarget{Kind: protocol.DailyTargetWorkspace, ID: p.WorkspaceID, Label: truncate(ws)},
 		Lines: lines, Facts: n.fallbackFacts(p), Confirm: "Launch"}
 	if p.PermissionPrompts == protocol.PermissionPromptsAllow {
-		card.Warning, card.Confirm = promptsAllowNote, "Launch with always allow"
+		card.Warning, card.Confirm = promptsAllowNote, "Launch without asking"
 	}
 	if p.Task != "" {
 		card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "Task", Text: p.Task}

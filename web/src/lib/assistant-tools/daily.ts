@@ -53,7 +53,7 @@ export const daily: Record<string, ToolRow> = {
   aether_session_control: actions({
     interrupt: ['run.interrupt', ['Stop', 'Stopped', 'Stopping'], ofSession('the turn')],
     set_model: ['run.option.set', ['Change', 'Changed', 'Changing'], ofSession('the model and effort')],
-    wake: ['run.wake', ['Wake', 'Woke', 'Waking'], session],
+    wake: ['run.wake', ['Resume', 'Resumed', 'Resuming'], session],
     release: ['run.release', ['Free', 'Freed', 'Freeing'], ofSession('the sandbox')],
     cancel_wait: ['run.wait.cancel', ['End', 'Ended', 'Ending'], ofSession('a wait')],
     cancel_launch: ['launch.waiting.cancel', ['Cancel', 'Cancelled', 'Cancelling'], (a, n) => `the queued launch ${runName(a, n)}`],

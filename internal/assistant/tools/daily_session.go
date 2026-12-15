@@ -175,7 +175,7 @@ func wakeCard(s *Server, ctx context.Context, req protocol.Request, c *protocol.
 	if rpcErr != nil {
 		return card, rpcErr
 	}
-	card.Title, card.Confirm = "Wake session", "Wake"
+	card.Title, card.Confirm = "Resume session", "Resume"
 	switch {
 	case domain.RunStatus(run.Status).Terminal():
 		return card, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: session %s has ended; resume it instead", req.Method, run.ID)}

@@ -53,14 +53,14 @@ test('a waiting daily card opens full height from Needs you, and Approve runs it
   planted.raise(card)
 
   const { sheet, waiting } = await openFromNeedsYou(page, card)
-  await expect(waiting).toContainText('Wake session')
+  await expect(waiting).toContainText('Resume session')
   await expect(waiting).toContainText('A new sandbox starts on your account.')
-  await inReach(page, waiting, 'Wake')
+  await inReach(page, waiting, 'Resume')
 
-  await waiting.getByRole('button', { name: 'Wake', exact: true }).tap()
+  await waiting.getByRole('button', { name: 'Resume', exact: true }).tap()
   await expect.poll(() => planted.confirmed).toEqual([{ confirmation_id: card.id, approve: true, daily_digest: `digest-${card.id}` }])
   planted.end(card, 'succeeded')
-  const done = sheet.getByRole('group', { name: 'Wake session', exact: true })
+  const done = sheet.getByRole('group', { name: 'Resume session', exact: true })
   await expect(done).toContainText(/Done · \S/)
   await expect(done.getByRole('region', { name: 'Before it ran' })).toContainText('A new sandbox starts on your account.')
   await expect(done.getByRole('button', { name: 'Open session' })).toBeVisible()
@@ -101,9 +101,9 @@ test('allow warning visible with Confirm', async ({ page, aether }) => {
   expect(await warning.evaluate((line) => getComputedStyle(line).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)')
   // The title names the workspace, so the line under it does not repeat it.
   await expect(waiting.getByText(workspace.name, { exact: true })).toHaveCount(0)
-  const launch = bar.getByRole('button', { name: 'Launch with always allow', exact: true })
+  const launch = bar.getByRole('button', { name: 'Launch without asking', exact: true })
   await expect(launch).toBeInViewport()
-  await inReach(page, waiting, 'Launch with always allow')
+  await inReach(page, waiting, 'Launch without asking')
   // The longer label keeps one line, whole, and neither button runs into the other.
   const primary = (await launch.boundingBox())!
   const decline = (await bar.getByRole('button', { name: 'Decline', exact: true }).boundingBox())!
