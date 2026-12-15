@@ -44,15 +44,17 @@ type Refusal struct {
 }
 
 // always are the reasons that hold whether or not step 1 is on: those of
-// the person-only questions that came before carrying, and requests a
-// carried session raises to its person.
+// the person-only questions that came before carrying, requests a carried
+// session raises to its person, and a lasting permission policy, which only
+// a person sets.
 var always = map[reason.Reason]bool{
-	reason.InPerson:     true,
-	reason.Pictures:     true,
-	reason.Group:        true,
-	reason.LaterVersion: true,
-	reason.Backfill:     true,
-	reason.CarryRequest: true,
+	reason.InPerson:          true,
+	reason.Pictures:          true,
+	reason.Group:             true,
+	reason.LaterVersion:      true,
+	reason.Backfill:          true,
+	reason.CarryRequest:      true,
+	reason.LastingPermission: true,
 }
 
 var personOnly = map[reason.Reason]bool{

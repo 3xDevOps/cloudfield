@@ -21,10 +21,16 @@ type Reader interface {
 	// RoomQuestionFrom returns who asked the room question a reply with this
 	// correlation answers, "" when it answers none.
 	RoomQuestionFrom(ctx context.Context, run domain.RunID, correlation string) (domain.MemberID, error)
+	// WatchRelays returns the sessions a watch relays its notices to.
+	WatchRelays(ctx context.Context, watch string) ([]domain.RunID, error)
 }
 
-// BudgetExceeded is the budget state at or past the workspace's cap.
-const BudgetExceeded = "exceeded"
+// Budget states.
+const (
+	BudgetOK       = "ok"
+	BudgetWarn     = "warn"
+	BudgetExceeded = "exceeded"
+)
 
 // RunFacts are the facts about the session an item acts on.
 type RunFacts struct {

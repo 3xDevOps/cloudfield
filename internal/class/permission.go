@@ -1,6 +1,7 @@
 package class
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
@@ -11,6 +12,14 @@ import (
 const (
 	RequestPermission = "permission"
 	RequestQuestion   = "question"
+)
+
+// ACP option kinds.
+const (
+	OptionAllowOnce    = "allow_once"
+	OptionRejectOnce   = "reject_once"
+	OptionAllowAlways  = "allow_always"
+	OptionRejectAlways = "reject_always"
 )
 
 // PermissionFacts are a pending request's typed facts. A permission request
@@ -27,18 +36,32 @@ type PermissionFacts struct {
 	URL         bool
 }
 
-// PermissionClass is the verdict of answering p with option for member.
-func PermissionClass(p PermissionFacts, member domain.MemberID, option string, r Reading) Verdict {
+// requestMarks are the raises a request id alone decides.
+func requestMarks(id string) Verdict {
 	var v Verdict
+	if strings.HasPrefix(id, domain.SudoRequestPrefix) {
+		v = v.Raise(only(Authority, Reason{Code: reason.ElevatedPermission, Detail: id}))
+	}
+	if strings.HasPrefix(id, domain.CarryRequestPrefix) {
+		v = v.Raise(only(Authority, Reason{Code: reason.CarryRequest, Detail: id}))
+	}
+	return v
+}
+
+// PermissionClass is the verdict of answering p with option for member. A
+// tool permission is answered alone only with an option of a known once
+// kind.
+func PermissionClass(p PermissionFacts, member domain.MemberID, option string, r Reading) Verdict {
+	v := requestMarks(p.RequestID)
 	optionKind := p.OptionKinds[option]
-	if strings.HasPrefix(p.RequestID, domain.SudoRequestPrefix) {
-		v = v.Raise(only(Authority, Reason{Code: reason.ElevatedPermission, Detail: p.RequestID}))
-	}
-	if strings.HasPrefix(p.RequestID, domain.CarryRequestPrefix) {
-		v = v.Raise(only(Authority, Reason{Code: reason.CarryRequest, Detail: p.RequestID}))
-	}
-	if optionKind == "allow_always" || optionKind == "reject_always" {
+	switch optionKind {
+	case OptionAllowAlways, OptionRejectAlways:
 		v = v.Raise(only(Authority, Reason{Code: reason.LastingPermission, Detail: option}))
+	case OptionAllowOnce, OptionRejectOnce:
+	default:
+		if p.Kind == RequestPermission {
+			v = v.Raise(only(Authority, Reason{Code: reason.FactsUnreadable, Detail: fmt.Sprintf("option %q has kind %q", option, optionKind)}))
+		}
 	}
 	switch p.Kind {
 	case RequestQuestion:
@@ -55,7 +78,7 @@ func PermissionClass(p PermissionFacts, member domain.MemberID, option string, r
 	if p.HasSchema {
 		v = v.Raise(only(Plain, Reason{Code: reason.FormRequest}))
 	}
-	if p.ToolKind == "delete" && !strings.HasPrefix(optionKind, "reject_") {
+	if p.ToolKind == "delete" && optionKind != OptionRejectOnce {
 		v = v.Raise(Of(Irreversible, Reason{Code: reason.ToolDelete}))
 	}
 	return v.Raise(targetNow(p.Run, member, r))

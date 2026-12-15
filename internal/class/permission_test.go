@@ -38,6 +38,15 @@ func TestPermissionClassTable(t *testing.T) {
 		{"another member's session", func(p *PermissionFacts) { p.Run.Owner = teammate }, "y", Reading{}, Teammate, false, reason.TeammateSession},
 		{"another member controls", func(p *PermissionFacts) { p.Run.Controller = teammate }, "n", Reading{}, Teammate, false, reason.TeammateControl},
 		{"not adopted", func(p *PermissionFacts) { p.Run.AdoptionNeeded = true }, "y", Reading{}, Teammate, false, reason.NotAdopted},
+		{"option of no kind", func(p *PermissionFacts) { p.OptionKinds = map[string]string{"y": ""} }, "y", Reading{}, Authority, true, reason.FactsUnreadable},
+		{"option not listed", nil, "z", Reading{}, Authority, true, reason.FactsUnreadable},
+		{"option of an unknown kind", func(p *PermissionFacts) { p.OptionKinds = map[string]string{"y": "allow_forever"} }, "y", Reading{}, Authority, true, reason.FactsUnreadable},
+		{"delete, unknown reject", func(p *PermissionFacts) {
+			p.ToolKind, p.OptionKinds = "delete", map[string]string{"n": "reject_forever"}
+		}, "n", Reading{}, Authority, true, reason.FactsUnreadable},
+		{"agent's own question, kindless option", func(p *PermissionFacts) {
+			p.Kind, p.ToolKind, p.OptionKinds = RequestQuestion, "", map[string]string{"accept": ""}
+		}, "accept", Reading{}, Plain, false, ""},
 		{"brought", nil, "y", Reading{Bring: true, Why: "unsure"}, Irreversible, false, reason.AssistantBring},
 	}
 	for _, tc := range cases {

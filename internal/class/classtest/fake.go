@@ -20,6 +20,7 @@ type Reader struct {
 	Warnings    map[domain.RunID][]string
 	Budgets     map[domain.WorkspaceID]string
 	RoomAskers  map[string]domain.MemberID // by correlation id
+	Relays      map[string][]domain.RunID  // by watch id
 	Err         error
 }
 
@@ -70,14 +71,22 @@ func (f *Reader) Budget(_ context.Context, ws domain.WorkspaceID) (string, error
 	if f.Err != nil {
 		return "", f.Err
 	}
-	if s, ok := f.Budgets[ws]; ok {
-		return s, nil
-	}
-	return "ok", nil
+	return f.Budgets[ws], nil
 }
 
 func (f *Reader) RoomQuestionFrom(_ context.Context, _ domain.RunID, correlation string) (domain.MemberID, error) {
 	return f.RoomAskers[correlation], f.Err
+}
+
+func (f *Reader) WatchRelays(_ context.Context, watch string) ([]domain.RunID, error) {
+	if f.Err != nil {
+		return nil, f.Err
+	}
+	runs, ok := f.Relays[watch]
+	if !ok {
+		return nil, fmt.Errorf("watch %s not found", watch)
+	}
+	return runs, nil
 }
 
 // Carry is a class.Carry over a map; a missing run is not carried.
@@ -88,10 +97,10 @@ func (c Carry) CarryOf(_ context.Context, run domain.RunID) (class.CarryFacts, e
 }
 
 // ClassOf is the verdict of one call of method by Methods.
-func ClassOf(ctx context.Context, r class.Reader, member domain.MemberID, method string, params json.RawMessage) class.Verdict {
+func ClassOf(ctx context.Context, r class.Reader, member domain.MemberID, method string, params json.RawMessage, reading class.Reading) class.Verdict {
 	row, ok := Methods[method]
 	if !ok {
-		return class.OfMethod(ctx, r, member, method, nil, params)
+		return class.OfMethod(ctx, r, member, method, nil, params, reading)
 	}
-	return class.OfMethod(ctx, r, member, method, &row, params)
+	return class.OfMethod(ctx, r, member, method, &row, params, reading)
 }
