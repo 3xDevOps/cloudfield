@@ -15,27 +15,14 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
-// needsYou answers attention.list with n items and workspace.list with
-// reach.
-type needsYou struct {
-	n     int
-	reach []domain.WorkspaceID
-}
+// needsYou answers attention.list with n items.
+type needsYou struct{ n int }
 
 func (c needsYou) Call(_ context.Context, method string, _ json.RawMessage) (json.RawMessage, *protocol.Error) {
-	var res any
-	switch method {
-	case protocol.MethodAttentionList:
-		res = protocol.AttentionListResult{Items: make([]protocol.AttentionItem, c.n)}
-	case protocol.MethodWorkspaceList:
-		list := protocol.WorkspaceListResult{Workspaces: []protocol.Workspace{}}
-		for _, id := range c.reach {
-			list.Workspaces = append(list.Workspaces, protocol.Workspace{ID: string(id)})
-		}
-		res = list
-	default:
+	if method != protocol.MethodAttentionList {
 		return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: "needsYou: no " + method}
 	}
+	res := protocol.AttentionListResult{Items: make([]protocol.AttentionItem, c.n)}
 	b, _ := json.Marshal(res)
 	return b, nil
 }
@@ -66,9 +53,12 @@ func newBriefWorld(t *testing.T, wake bool) *briefWorld {
 	if err = db.CreateMember(ctx, ada); err != nil {
 		t.Fatal(err)
 	}
+	if err = db.GrantWorkspace(ctx, ws.ID, ada.ID, ""); err != nil {
+		t.Fatal(err)
+	}
 	w := &briefWorld{db: db, member: ada.ID, ws: ws.ID, now: time.Now().UTC().Truncate(time.Second), runs: map[string]domain.RunID{}}
 	w.svc = New(Config{Dir: filepath.Join(dir, "assistant"), Store: db, Host: &fakeHost{}, Wake: wake,
-		Caller: func(domain.MemberID) tools.Caller { return needsYou{n: 2, reach: []domain.WorkspaceID{ws.ID}} }})
+		Caller: func(domain.MemberID) tools.Caller { return needsYou{n: 2} }})
 	t.Cleanup(func() { _ = w.svc.Close() })
 	return w
 }
@@ -77,12 +67,12 @@ func newBriefWorld(t *testing.T, wake bool) *briefWorld {
 // finished when that is set.
 func (w *briefWorld) run(t *testing.T, name string, status domain.RunStatus, reason string, finished time.Time) {
 	t.Helper()
-	w.runIn(t, name, w.member, w.ws, status, reason, finished)
+	w.runIn(t, name, w.member, w.ws, false, status, reason, finished)
 }
 
-func (w *briefWorld) runIn(t *testing.T, name string, member domain.MemberID, ws domain.WorkspaceID, status domain.RunStatus, reason string, finished time.Time) {
+func (w *briefWorld) runIn(t *testing.T, name string, member domain.MemberID, ws domain.WorkspaceID, spare bool, status domain.RunStatus, reason string, finished time.Time) {
 	t.Helper()
-	r := &domain.Run{WorkspaceID: ws, MemberID: member, Task: name, Harness: "claude", Mode: domain.LaunchACP, Status: status, Reason: reason, Title: "title " + name}
+	r := &domain.Run{WorkspaceID: ws, MemberID: member, Spare: spare, Task: name, Harness: "claude", Mode: domain.LaunchACP, Status: status, Reason: reason, Title: "title " + name}
 	if !finished.IsZero() {
 		r.FinishedAt = &finished
 	}
@@ -173,8 +163,8 @@ func TestBriefCountsOnlySessionsInReach(t *testing.T) {
 	done := w.now.Add(-time.Hour)
 	limit := domain.UsageLimitReasonPrefix + "claude"
 	w.run(t, "reached", domain.RunCompleted, "", done)
-	w.runIn(t, "primary gone", w.member, gone.ID, domain.RunCompleted, "", done)
-	w.runIn(t, "limited gone", w.member, gone.ID, domain.RunNeedsAttention, limit, time.Time{})
+	w.runIn(t, "primary gone", w.member, gone.ID, false, domain.RunCompleted, "", done)
+	w.runIn(t, "limited gone", w.member, gone.ID, false, domain.RunNeedsAttention, limit, time.Time{})
 	w.run(t, "extra gone", domain.RunCompleted, "", done)
 	w.run(t, "limited extra gone", domain.RunNeedsAttention, limit, time.Time{})
 	for _, name := range []string{"extra gone", "limited extra gone"} {
@@ -182,13 +172,53 @@ func TestBriefCountsOnlySessionsInReach(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	w.runIn(t, "bo's", bo.ID, w.ws, domain.RunCompleted, "", done)
+	w.runIn(t, "bo's", bo.ID, w.ws, false, domain.RunCompleted, "", done)
+	w.runIn(t, "bo's limited", bo.ID, w.ws, false, domain.RunNeedsAttention, limit, time.Time{})
+	w.runIn(t, "spare done", w.member, w.ws, true, domain.RunCompleted, "", done)
+	w.runIn(t, "spare limited", w.member, w.ws, true, domain.RunNeedsAttention, limit, time.Time{})
 	b, err := w.svc.Brief(ctx, w.member, w.now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b.Finished != 1 || b.AtLimit != 0 {
-		t.Fatalf("brief = %+v; want 1 finished and none at a limit, of the sessions in reach", b)
+	if b.Finished != 1 || b.AtLimit != 0 || b.Lists[protocol.AssistantBriefAtLimit] != (protocol.AssistantRoute{Page: "sessions"}) {
+		t.Fatalf("brief = %+v; want 1 finished and none at a limit, of the member's own sessions in reach", b)
+	}
+}
+
+// The brief reads the member's role in the transaction that counts: a
+// super admin's sessions in a workspace they reach only by that role stop
+// counting once they are demoted.
+func TestBriefFollowsTheRoleAtTheRead(t *testing.T) {
+	w := newBriefWorld(t, true)
+	ctx := t.Context()
+	root := &domain.Member{DisplayName: "Root", TailnetLogin: "root@example.com", Color: "#911eb4", Role: domain.RoleSuperAdmin}
+	if err := w.db.CreateMember(ctx, root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.db.SetMemberRole(ctx, w.member, domain.RoleSuperAdmin, root.ID); err != nil {
+		t.Fatal(err)
+	}
+	solo := &domain.Workspace{Name: "solo"}
+	if err := w.db.CreateWorkspace(ctx, solo); err != nil {
+		t.Fatal(err)
+	}
+	done := w.now.Add(-time.Hour)
+	w.runIn(t, "primary", w.member, solo.ID, false, domain.RunCompleted, "", done)
+	w.runIn(t, "limited", w.member, solo.ID, false, domain.RunNeedsAttention, domain.UsageLimitReasonPrefix+"claude", time.Time{})
+	w.run(t, "extra", domain.RunCompleted, "", done)
+	if err := w.db.SetRunRepos(ctx, w.runs["extra"], []domain.RunRepo{{WorkspaceID: solo.ID, Name: "lib", Path: "/lib", BaseBranch: "main", BaseCommit: "c0"}}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := w.svc.Brief(ctx, w.member, w.now)
+	if err != nil || b.Finished != 2 || b.AtLimit != 1 || b.Lists[protocol.AssistantBriefAtLimit] != (protocol.AssistantRoute{Page: "run", Run: string(w.runs["limited"])}) {
+		t.Fatalf("brief as super admin = %+v, %v; want 2 finished and the limited session", b, err)
+	}
+	if _, err = w.db.SetMemberRole(ctx, w.member, domain.RoleCollaborator, root.ID); err != nil {
+		t.Fatal(err)
+	}
+	b, err = w.svc.Brief(ctx, w.member, w.now)
+	if err != nil || b.Finished != 0 || b.AtLimit != 0 || b.Lists[protocol.AssistantBriefAtLimit] != (protocol.AssistantRoute{Page: "sessions"}) {
+		t.Fatalf("brief once demoted = %+v, %v; want nothing from solo", b, err)
 	}
 }
 
@@ -261,6 +291,6 @@ func (*memStore) AssistantBriefSeen(context.Context, domain.MemberID) (time.Time
 
 func (*memStore) SetAssistantBriefSeen(context.Context, domain.MemberID, time.Time) error { return nil }
 
-func (*memStore) AssistantBriefRuns(context.Context, domain.MemberID, time.Time, []domain.WorkspaceID) (int, []domain.RunID, error) {
+func (*memStore) AssistantBriefRuns(context.Context, domain.MemberID, time.Time) (int, []domain.RunID, error) {
 	return 0, nil, nil
 }

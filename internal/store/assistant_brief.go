@@ -22,9 +22,9 @@ type AssistantBriefStore interface {
 	SetAssistantBriefSeen(ctx context.Context, member domain.MemberID, at time.Time) error
 	// AssistantBriefRuns counts the member's own sessions that completed
 	// or merged at or after since, and lists their live sessions stopped
-	// at a usage limit; both only of sessions whose every workspace is in
-	// reach.
-	AssistantBriefRuns(ctx context.Context, member domain.MemberID, since time.Time, reach []domain.WorkspaceID) (int, []domain.RunID, error)
+	// at a usage limit; both only of sessions whose every workspace the
+	// member reaches, read in one transaction with that access.
+	AssistantBriefRuns(ctx context.Context, member domain.MemberID, since time.Time) (int, []domain.RunID, error)
 }
 
 func (d *DB) AssistantBriefSeen(ctx context.Context, member domain.MemberID) (time.Time, error) {
@@ -50,8 +50,17 @@ func (d *DB) SetAssistantBriefSeen(ctx context.Context, member domain.MemberID, 
 	return nil
 }
 
-func (d *DB) AssistantBriefRuns(ctx context.Context, member domain.MemberID, since time.Time, reach []domain.WorkspaceID) (int, []domain.RunID, error) {
+func (d *DB) AssistantBriefRuns(ctx context.Context, member domain.MemberID, since time.Time) (int, []domain.RunID, error) {
 	from, err := encodeTime(since)
+	if err != nil {
+		return 0, nil, fmt.Errorf("store: count the brief's sessions: %w", err)
+	}
+	tx, err := d.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return 0, nil, fmt.Errorf("store: count the brief's sessions: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // read-only
+	reach, err := reachedWorkspaces(ctx, tx, member)
 	if err != nil {
 		return 0, nil, fmt.Errorf("store: count the brief's sessions: %w", err)
 	}
@@ -66,12 +75,12 @@ func (d *DB) AssistantBriefRuns(ctx context.Context, member domain.MemberID, sin
 		}
 	}
 	var finished int
-	if err = d.db.QueryRowContext(ctx,
+	if err = tx.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM runs r WHERE r.member_id = ? AND r.spare = 0 AND r.finished_at >= ? AND r.status IN (?, ?) AND `+runReached,
 		append([]any{member, from, domain.RunCompleted, domain.RunMerged}, reached...)...).Scan(&finished); err != nil {
 		return 0, nil, fmt.Errorf("store: count the finished sessions: %w", err)
 	}
-	rows, err := d.db.QueryContext(ctx,
+	rows, err := tx.QueryContext(ctx,
 		`SELECT r.id FROM runs r WHERE r.member_id = ? AND r.spare = 0 AND r.archived_at IS NULL AND substr(r.reason, 1, ?) = ?
 		   AND r.status IN (?`+strings.Repeat(", ?", len(live)-1)+`) AND `+runReached+` ORDER BY r.created_at`,
 		append(append([]any{member, len(domain.UsageLimitReasonPrefix), domain.UsageLimitReasonPrefix}, live...), reached...)...)

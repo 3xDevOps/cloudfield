@@ -3,33 +3,55 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // heldServer answers as a server whose hold keeps list does: status
 // carries the list while the Assistant is on, and assistant.resume lifts
-// it for list's digest and refuses any other with the list as data.
-func heldServer(t *testing.T, list protocol.AssistantResume) *protocol.Client {
+// it for list's digest and refuses any other with the list as data. calls
+// records each call in order: "status", or "resume <digest>".
+func heldServer(t *testing.T, list protocol.AssistantResume) (*protocol.Client, func() []string) {
 	t.Helper()
 	data, err := json.Marshal(list)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return fakeControlMethods(t, map[string]*fakeReply{
-		protocol.MethodAssistantStatus: {result: protocol.AssistantStatus{UseAssistant: true, Resume: &list}},
+	var mu sync.Mutex
+	var calls []string
+	record := func(call string) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls = append(calls, call)
+	}
+	c := fakeControlMethods(t, map[string]*fakeReply{
+		protocol.MethodAssistantStatus: {byParams: func(json.RawMessage) any {
+			record("status")
+			return protocol.AssistantStatus{UseAssistant: true, Resume: &list}
+		}},
 		protocol.MethodAssistantResume: {byParams: func(raw json.RawMessage) any {
 			var p protocol.AssistantResumeParams
 			_ = json.Unmarshal(raw, &p)
+			record("resume " + p.Digest)
 			if p.Digest == list.Digest {
 				return protocol.AssistantResumeResult{Resumed: true}
 			}
 			return &protocol.Error{Code: protocol.CodeConflict, Message: "what resumes changed since you looked; review the new list", Data: data}
 		}},
 	})
+	return c, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		out := calls
+		calls = nil
+		return out
+	}
 }
 
 // TestMemberAssistantResumePrintsTheListAndTheCommand: without a digest
@@ -49,11 +71,14 @@ func TestMemberAssistantResumePrintsTheListAndTheCommand(t *testing.T) {
 		"  Always approve launches of Claude Code on bob's account\n" +
 		"    Inactive: account m-bob is no longer shared with you\n" +
 		"  Act without asking: launches, saves, and messages or stops your own sessions with no card. [2J\n" +
-		"Resume: cloudfield member assistant resume --digest d1\n"
-	c := heldServer(t, list)
+		"Resume: " + cli.SelfCommand() + " member assistant resume --digest d1\n"
+	c, calls := heldServer(t, list)
 	var out strings.Builder
 	if err := assistantResume(c, &out, ""); err != nil || out.String() != want {
 		t.Fatalf("list = %q, %v; want %q", out.String(), err, want)
+	}
+	if got := calls(); !slices.Equal(got, []string{"status"}) {
+		t.Fatalf("calls for the list = %q; want status only", got)
 	}
 
 	out.Reset()
@@ -62,10 +87,16 @@ func TestMemberAssistantResumePrintsTheListAndTheCommand(t *testing.T) {
 	if !errors.As(err, &rpcErr) || rpcErr.Code != protocol.CodeConflict || out.String() != want {
 		t.Fatalf("stale digest = %q, %v; want the new list and the refusal", out.String(), err)
 	}
+	if got := calls(); !slices.Equal(got, []string{"resume d0"}) {
+		t.Fatalf("calls for a stale digest = %q; want resume with it only", got)
+	}
 
 	out.Reset()
-	if err = assistantResume(c, &out, "d1"); err != nil || out.String() != "resumed: your rules, grants and auto-approval apply again\n" {
+	if err = assistantResume(c, &out, "d1"); err != nil || out.String() != "resumed: the hold is lifted; a Pause or a revoked grant still stops what it covers\n" {
 		t.Fatalf("resume = %q, %v", out.String(), err)
+	}
+	if got := calls(); !slices.Equal(got, []string{"resume d1"}) {
+		t.Fatalf("calls for the digest = %q; want resume with it only", got)
 	}
 
 	free := fakeControlMethods(t, map[string]*fakeReply{

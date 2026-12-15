@@ -23,11 +23,17 @@ func (*ResumeChangedError) Error() string {
 	return "what resumes changed since you looked; review the new list"
 }
 
-// autoApproveWording is the resume item of auto-approval.
-const autoApproveWording = "Act without asking: launches, saves, and messages or stops your own sessions with no card."
+const (
+	// autoApproveWording is the resume item of auto-approval.
+	autoApproveWording = "Act without asking: launches, saves, and messages or stops your own sessions with no card."
+	pausedReason       = "paused until cfd grant resume"
+	revokedReason      = "your grant in its workspace is revoked, so its calls there show a card"
+	unsharedReason     = "the account it launches on is no longer shared with you"
+	unreachedReason    = "you no longer reach its workspace"
+)
 
 // resumeListers turn a hold into the items it lists, one kind each.
-var resumeListers = []func(ctx context.Context, s *Service, m *member, h store.AssistantHold) ([]protocol.AssistantResumeItem, error){
+var resumeListers = []func(h store.AssistantHold) []protocol.AssistantResumeItem{
 	resumeAutoApprove, resumeRules, resumeGrants,
 }
 
@@ -43,48 +49,24 @@ func (s *Service) Held(ctx context.Context, id domain.MemberID) (bool, error) {
 // ResumeList returns what the member's hold keeps from passing; false when
 // nothing is held.
 func (s *Service) ResumeList(ctx context.Context, id domain.MemberID) (protocol.AssistantResume, bool, error) {
-	if held, err := s.Held(ctx, id); err != nil || !held {
-		return protocol.AssistantResume{}, false, err
-	}
-	m := s.member(id)
-	reach, err := s.reach(ctx, m)
-	if err != nil {
-		return protocol.AssistantResume{}, false, err
-	}
-	h, err := s.cfg.Store.AssistantHold(ctx, id, reach)
+	h, err := s.cfg.Store.AssistantHold(ctx, id)
 	if err != nil {
 		return protocol.AssistantResume{}, false, fmt.Errorf("assistant: %w", err)
 	}
 	if !h.Held() {
 		return protocol.AssistantResume{}, false, nil
 	}
-	list, err := s.resumeList(ctx, m, h)
-	return list, true, err
+	return resumeList(h), true, nil
 }
 
-// reach lists the workspaces the member reaches now, never nil.
-func (s *Service) reach(ctx context.Context, m *member) ([]domain.WorkspaceID, error) {
-	res, err := callAs(ctx, s, m, protocol.MethodWorkspaceList, struct{}{}, new(protocol.WorkspaceListResult))
-	if err != nil {
-		return nil, fmt.Errorf("assistant: list the workspaces you reach: %w", err)
-	}
-	out := make([]domain.WorkspaceID, 0, len(res.Workspaces))
-	for _, w := range res.Workspaces {
-		out = append(out, domain.WorkspaceID(w.ID))
-	}
-	return out, nil
-}
-
-func (s *Service) resumeList(ctx context.Context, m *member, h store.AssistantHold) (protocol.AssistantResume, error) {
+// resumeList is the list of h. Every item and reason comes from h, which
+// the store read in one transaction, so the digest covers all it shows.
+func resumeList(h store.AssistantHold) protocol.AssistantResume {
 	out := protocol.AssistantResume{HeldSince: h.Since.Format(time.RFC3339), Items: []protocol.AssistantResumeItem{}, Digest: h.Digest()}
 	for _, list := range resumeListers {
-		items, err := list(ctx, s, m, h)
-		if err != nil {
-			return protocol.AssistantResume{}, fmt.Errorf("assistant: list what resumes: %w", err)
-		}
-		out.Items = append(out.Items, items...)
+		out.Items = append(out.Items, list(h)...)
 	}
-	return out, nil
+	return out
 }
 
 // ResumeHold lifts the member's hold when digest is the digest of the list
@@ -95,24 +77,15 @@ func (s *Service) resumeList(ctx context.Context, m *member, h store.AssistantHo
 // held it reports false.
 func (s *Service) ResumeHold(ctx context.Context, id domain.MemberID, digest string, w store.GrantWriter) (bool, error) {
 	m := s.member(id)
-	reach, err := s.reach(ctx, m)
-	if err != nil {
-		return false, err
-	}
 	m.settings.Lock()
 	defer m.settings.Unlock()
-	h, ok, err := s.cfg.Store.ResumeAssistantHold(ctx, id, digest, reach, w)
-	if errors.Is(err, store.ErrAssistantOff) {
+	h, ok, err := s.cfg.Store.ResumeAssistantHold(ctx, id, digest, w)
+	switch {
+	case errors.Is(err, store.ErrAssistantOff):
 		return false, ErrOff
-	}
-	if errors.Is(err, store.ErrConflict) {
-		list, lerr := s.resumeList(ctx, m, h)
-		if lerr != nil {
-			return false, lerr
-		}
-		return false, &ResumeChangedError{List: list}
-	}
-	if err != nil {
+	case errors.Is(err, store.ErrConflict):
+		return false, &ResumeChangedError{List: resumeList(h)}
+	case err != nil:
 		return false, fmt.Errorf("assistant: %w", err)
 	}
 	if ok {
@@ -122,30 +95,47 @@ func (s *Service) ResumeHold(ctx context.Context, id domain.MemberID, digest str
 	return ok, nil
 }
 
-func resumeAutoApprove(_ context.Context, _ *Service, _ *member, h store.AssistantHold) ([]protocol.AssistantResumeItem, error) {
+func resumeAutoApprove(h store.AssistantHold) []protocol.AssistantResumeItem {
 	if !h.AutoApprove {
-		return nil, nil
+		return nil
 	}
-	return []protocol.AssistantResumeItem{{Kind: protocol.AssistantResumeAutoApprove, ID: protocol.AssistantResumeAutoApprove,
-		Wording: autoApproveWording}}, nil
+	item := protocol.AssistantResumeItem{Kind: protocol.AssistantResumeAutoApprove, ID: protocol.AssistantResumeAutoApprove,
+		Wording: autoApproveWording, Paused: h.Paused}
+	if h.Paused {
+		item.Inactive = pausedReason
+	}
+	return []protocol.AssistantResumeItem{item}
 }
 
-// resumeRules lists every rule; one whose check fails is listed with the
-// error as why it may pass nothing now, so the list still shows.
-func resumeRules(ctx context.Context, s *Service, m *member, h store.AssistantHold) ([]protocol.AssistantResumeItem, error) {
+// resumeRules lists every rule with what stops it now. A rule in a
+// workspace the member no longer reaches is named by its method alone.
+func resumeRules(h store.AssistantHold) []protocol.AssistantResumeItem {
 	out := make([]protocol.AssistantResumeItem, 0, len(h.Rules))
-	for _, r := range h.Rules {
-		inactive, err := s.inactive(ctx, m, r)
-		if err != nil {
-			inactive = "could not check whether it applies now: " + err.Error()
+	for _, hr := range h.Rules {
+		r := hr.Rule
+		item := protocol.AssistantResumeItem{Kind: protocol.AssistantResumeRule, ID: r.ID, Workspace: r.Key.WorkspaceID, Wording: r.Wording, Paused: h.Paused}
+		var why []string
+		if !hr.Reached {
+			item.Workspace = ""
+			item.Wording = "A rule that approves " + r.Key.Method + " in a workspace you no longer reach"
+			why = append(why, unreachedReason)
 		}
-		out = append(out, protocol.AssistantResumeItem{Kind: protocol.AssistantResumeRule, ID: r.ID, Workspace: r.Key.WorkspaceID,
-			Wording: r.Wording, Inactive: inactive})
+		if h.Paused {
+			why = append(why, pausedReason)
+		}
+		if hr.Revoked {
+			why = append(why, revokedReason)
+		}
+		if hr.Unshared {
+			why = append(why, unsharedReason)
+		}
+		item.Inactive = strings.Join(why, "; ")
+		out = append(out, item)
 	}
-	return out, nil
+	return out
 }
 
-func resumeGrants(_ context.Context, _ *Service, _ *member, h store.AssistantHold) ([]protocol.AssistantResumeItem, error) {
+func resumeGrants(h store.AssistantHold) []protocol.AssistantResumeItem {
 	out := make([]protocol.AssistantResumeItem, 0, len(h.Grants))
 	for _, hg := range h.Grants {
 		g := hg.Grant
@@ -156,7 +146,7 @@ func resumeGrants(_ context.Context, _ *Service, _ *member, h store.AssistantHol
 		}
 		out = append(out, item)
 	}
-	return out, nil
+	return out
 }
 
 // grantWording names what a grant lets the Assistant do. Of a workspace
@@ -186,16 +176,16 @@ func grantWording(hg store.HeldGrant, paused bool) string {
 	}
 	text := fmt.Sprintf("In %s: %s (grant v%d", where, what, g.Version)
 	if g.ExpiresAt != nil {
-		if g.ExpiresAt.After(time.Now()) {
-			text += ", expires "
-		} else {
+		if hg.Expired {
 			text += ", expired "
+		} else {
+			text += ", expires "
 		}
 		text += g.ExpiresAt.Format(time.RFC3339)
 	}
 	text += ")"
 	if paused {
-		text += " · paused until cfd grant resume"
+		text += " · " + pausedReason
 	}
 	return text
 }

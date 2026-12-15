@@ -64,7 +64,7 @@ func assistantResume(c *protocol.Client, w io.Writer, digest string) error {
 	}
 	line := "nothing is held"
 	if res.Resumed {
-		line = "resumed: your rules, grants and auto-approval apply again"
+		line = "resumed: the hold is lifted; a Pause or a revoked grant still stops what it covers"
 	}
 	_, err = fmt.Fprintln(w, line)
 	return err
@@ -83,7 +83,7 @@ func printResume(w io.Writer, list protocol.AssistantResume) error {
 			fmt.Fprintf(&b, "    Inactive: %s\n", printable(it.Inactive))
 		}
 	}
-	fmt.Fprintf(&b, "Resume: cloudfield member assistant resume --digest %s\n", list.Digest)
+	fmt.Fprintf(&b, named("Resume: cloudfield member assistant resume --digest %s\n"), list.Digest)
 	_, err := io.WriteString(w, b.String())
 	return err
 }

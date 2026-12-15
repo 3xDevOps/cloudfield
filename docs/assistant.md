@@ -191,14 +191,17 @@ cfd member assistant resume                     # list what the hold keeps
 cfd member assistant resume --digest <digest>   # resume the list printed
 ```
 
-The list names each rule, with why an inactive one passes nothing now, each
-grant by workspace and version, revoked, expired and observe-only grants as
-well, and auto-approval. A grant in a workspace you no longer reach is
-listed without its workspace. Resuming is all or nothing; revoke what you
-do not want first. The resume is refused while the assistant is off. If
-the list changed since you
-printed it, or you turned the assistant off and on again, the resume fails
-with `what resumes changed since you looked; review the new list` and prints
+The list names each rule, each grant by workspace and version, revoked,
+expired and observe-only grants as well, and auto-approval. A rule or
+grant in a workspace you no longer reach is listed without the workspace.
+An item says what stops it even after you resume: your
+[Pause](#grants-and-pause), a revoked grant in the rule's workspace, an
+account no longer shared with you, or a workspace you no longer reach.
+Resuming is all or nothing and lifts only the hold; revoke what you do not
+want first. The resume is refused while the assistant is off. If anything
+the list shows changed since you printed it, or you turned the assistant
+off and on again, the resume fails with
+`what resumes changed since you looked; review the new list` and prints
 the new list. Only you can resume, from the Cloudfield app or the CLI; the
 assistant and connectors are refused. Each resume is a security entry in
 the audit log.

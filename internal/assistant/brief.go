@@ -62,11 +62,7 @@ func (s *Service) Brief(ctx context.Context, id domain.MemberID, now time.Time) 
 	if since.IsZero() {
 		since = now.Add(-briefWindow)
 	}
-	reach, err := s.reach(ctx, s.member(id))
-	if err != nil {
-		return protocol.AssistantBrief{}, err
-	}
-	finished, limited, err := s.cfg.Store.AssistantBriefRuns(ctx, id, since, reach)
+	finished, limited, err := s.cfg.Store.AssistantBriefRuns(ctx, id, since)
 	if err != nil {
 		return protocol.AssistantBrief{}, fmt.Errorf("assistant: %w", err)
 	}
