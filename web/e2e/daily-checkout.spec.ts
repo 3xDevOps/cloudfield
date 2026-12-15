@@ -78,3 +78,27 @@ test('a remove card and its line in the conversation name every path', async ({ 
   planted.end(removeCard, 'declined')
   await expect(assistant.getByRole('group', { name: `Remove ${removed.join(', ')} in session ${runID}. You declined` })).toBeVisible()
 })
+
+test('a waiting card taller than its room shows a fade above its buttons until it is scrolled to its end', async ({ page, aether }) => {
+  const { alice } = await shop(aether)
+  const planted = await plantDaily(page)
+  await page.goto(`${alice.url}&assistant=1`)
+  await planted.connected()
+  const files = Array.from({ length: 40 }, (_, i) => `web/src/export/legacy-${i}.ts`)
+  const tall: Card = {
+    ...removeCard,
+    id: 'card-remove-many',
+    input: { ...removeCard.input, paths: files },
+    summary: `Remove 40 files: ${label}`,
+    daily: { ...removeCard.daily, title: 'Remove 40 files', confirm: 'Remove 40 files', body: { kind: 'text', label: 'Files it removes', text: files.map((p) => `${p}, 812 bytes`).join('\n') } },
+  }
+  planted.raise(tall)
+
+  const dock = page.locator('#assistant [data-slot="card-dock"]')
+  const footer = dock.locator('[data-slot="request-footer"]')
+  const fade = () => footer.evaluate((bar) => getComputedStyle(bar, '::before').display)
+  await expect(footer.getByRole('button', { name: 'Remove 40 files' })).toBeVisible()
+  await expect.poll(fade).toBe('block')
+  await dock.evaluate((box) => box.scrollTo(0, box.scrollHeight))
+  await expect.poll(fade).toBe('none')
+})

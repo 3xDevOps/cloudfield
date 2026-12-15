@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
 import { MessageSquarePlus, X } from '@/components/icons'
 import { AssistantAccountCheck } from '@/components/assistant/account-check'
@@ -107,6 +107,33 @@ function NotifiedCard({ confirmation, fill }: { confirmation: AssistantConfirmat
       onBlur={(event) => notified && !event.currentTarget.contains(event.relatedTarget) && useStore.getState().setAssistantCard(null)}
     >
       <ConfirmationCard confirmation={confirmation} />
+    </div>
+  )
+}
+
+/** The waiting cards above the composer. Cards taller than its height scroll, and `data-more` says that more is below. */
+function CardDock({ className, children }: { className: string; children: React.ReactNode }) {
+  const dock = useRef<HTMLDivElement>(null)
+  const cards = useRef<HTMLDivElement>(null)
+  const [more, setMore] = useState(false)
+  useLayoutEffect(() => {
+    const outer = dock.current
+    const inner = cards.current
+    if (!outer || !inner) return
+    const check = () => setMore(outer.scrollHeight - outer.scrollTop - outer.clientHeight > 1)
+    check()
+    const observer = new ResizeObserver(check)
+    observer.observe(outer)
+    observer.observe(inner)
+    outer.addEventListener('scroll', check, { passive: true })
+    return () => {
+      observer.disconnect()
+      outer.removeEventListener('scroll', check)
+    }
+  }, [])
+  return (
+    <div ref={dock} data-slot="card-dock" data-more={more || undefined} className={cn('group/dock overflow-y-auto', className)}>
+      <div ref={cards} className="flex flex-col gap-2">{children}</div>
     </div>
   )
 }
@@ -243,11 +270,11 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
           textarea={textarea}
           running={running}
           dock={waiting && !fullCard && (
-            <div className={cn('flex flex-col gap-2 overflow-y-auto', hasRows ? 'max-h-[40dvh] [@media(min-height:50rem)]:max-h-[50dvh]' : 'max-h-[65dvh]')}>
+            <CardDock className={hasRows ? 'max-h-[40dvh] [@media(min-height:50rem)]:max-h-[50dvh]' : 'max-h-[65dvh]'}>
               {confirmations.length > 1 && <p className="text-ui-xs text-muted">{cardsHeading(confirmations)}</p>}
               {confirmations.map((confirmation) => <NotifiedCard key={confirmation.id} confirmation={confirmation} />)}
               {session?.pending.map((request) => <AssistantRequestCard key={request.id} request={request} />)}
-            </div>
+            </CardDock>
           )}
         />
       )}
