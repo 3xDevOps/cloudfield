@@ -95,12 +95,20 @@ func TestStateOfNamesWhyATreeIsNotCarried(t *testing.T) {
 		want State
 	}{
 		"no row":     {nil, State{Mode: ModeOff, Sandbox: ModeConfined, Code: reason.NotCarried}},
-		"ask first":  {tree(store.CarriedAskFirst), State{Mode: ModeConfined, Sandbox: ModeConfined, Code: reason.Reason(store.CarriedAskFirst), Liftable: true}},
-		"taken over": {tree(store.CarriedTakenOver), State{Mode: ModeOff, Sandbox: ModeConfined, Code: reason.Reason(store.CarriedTakenOver)}},
+		"ask first":  {tree(store.CarriedAskFirst), State{Mode: ModeConfined, Sandbox: ModeConfined, Code: reason.AskFirst, Liftable: true}},
+		"taken over": {tree(store.CarriedTakenOver), State{Mode: ModeOff, Sandbox: ModeConfined, Code: reason.TakenOver}},
 	} {
 		got, err := NewService(&stateStoreFake{row: c.row}, NoMarks{}, nil).StateOf(ctx, run)
 		if err != nil || got != c.want {
 			t.Fatalf("%s: state = %+v, %v; want %+v", name, got, err, c.want)
+		}
+	}
+}
+
+func TestTreeStateCodesAreTheStoredStates(t *testing.T) {
+	for code, stored := range map[reason.Reason]string{reason.AskFirst: store.CarriedAskFirst, reason.TakenOver: store.CarriedTakenOver} {
+		if string(code) != stored {
+			t.Fatalf("reason %q, stored state %q", code, stored)
 		}
 	}
 }

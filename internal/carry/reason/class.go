@@ -38,4 +38,6 @@ const (
 
 	NotCarried      Reason = "not_carried"
 	FallbackDefault Reason = "fallback_default"
+	AskFirst        Reason = "ask_first"
+	TakenOver       Reason = "taken_over"
 )

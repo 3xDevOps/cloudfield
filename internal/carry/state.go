@@ -34,9 +34,9 @@ func (s *Service) StateOf(ctx context.Context, run *domain.Run) (State, error) {
 	case row.State == store.CarriedCarried:
 		st = State{Carried: true, Mode: sandbox, Sandbox: sandbox, Code: why, Liftable: liftable, Lifted: lifted}
 	case row.State == store.CarriedAskFirst:
-		st = State{Mode: sandbox, Sandbox: sandbox, Code: reason.Reason(store.CarriedAskFirst), Liftable: liftable, Lifted: lifted}
+		st = State{Mode: sandbox, Sandbox: sandbox, Code: reason.AskFirst, Liftable: liftable, Lifted: lifted}
 	case row.State == store.CarriedTakenOver:
-		st.Code = reason.Reason(store.CarriedTakenOver)
+		st.Code = reason.TakenOver
 	}
 	return st, nil
 }
