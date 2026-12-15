@@ -1126,16 +1126,21 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 		s.finishStandard(ctx, entry, move, err)
 		return failed(err)
 	}
-	// Only a move into or out of confinement changes the checkouts' origin.
-	if wasConfined || s.sandboxConfined(run.ID) {
+	// Only a session that was or is carried can have a checkout whose
+	// origin a move changes.
+	carried := wasConfined
+	if !carried {
+		carried, err = s.checkoutCarried(ctx, run.ID)
+	}
+	if err == nil && carried {
 		var origins map[domain.WorkspaceID]string
 		if origins, err = s.checkoutOrigins(ctx, &next, ws); err == nil {
 			err = s.cfg.Git.ReoriginRunCheckout(ctx, &next, origins, true)
 		}
-		if err != nil {
-			s.finishStandard(ctx, entry, move, err)
-			return failed(err)
-		}
+	}
+	if err != nil {
+		s.finishStandard(ctx, entry, move, err)
+		return failed(err)
 	}
 	_, err = s.startSandbox(ctx, entry, &next, home, profile, argv, move, func() (*EnvironmentPlan, error) {
 		plan, planErr := s.runPlan(ctx, entry, &next, ws, home, profile)
@@ -1143,7 +1148,8 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 			return nil, planErr
 		}
 		s.mu.Lock()
-		plan.Egress = entry.egress || plan.Confined
+		plan.OwnEgress = entry.egress
+		plan.Egress = plan.OwnEgress || plan.Confined
 		s.mu.Unlock()
 		return plan, nil
 	})

@@ -245,3 +245,51 @@ func TestRequestGateWalk(t *testing.T) {
 		t.Errorf("%d requests opened entries, %d were raised", len(count), len(raised))
 	}
 }
+
+func TestCarryRequestsAreShownAgainAfterARestart(t *testing.T) {
+	c := newCarryEnv(t)
+	ctx := t.Context()
+	run, _ := c.launchFake(t, "fix the login form")
+	waiting := c.raise(t, run, carry.RequestMerge)
+	if err := c.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sub := c.subscribe(t)
+	s2 := c.newScheduler(t, c.rt, newFakePTY())
+	s2.UseCoordination(c.notices, filepath.Join(t.TempDir(), "bin"))
+	svc := carry.NewService(c.db, &carrytest.Marks{}, &carrytest.Sink{})
+	svc.SetSessions(s2.CarrySessions())
+	// A request raised before its session is recovered shows once it is.
+	early, err := svc.Raise(ctx, carry.Request{RunID: run.ID, Kind: carry.RequestPublish, Ref: "refs/heads/fix-login-form", New: "a1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s2.recoverRuns(ctx); err != nil {
+		t.Fatalf("recoverRuns: %v", err)
+	}
+	if err = svc.ShowWaiting(ctx); err != nil {
+		t.Fatalf("show waiting requests: %v", err)
+	}
+	inputs := s2.PendingInputs(run.ID)
+	for _, id := range []string{waiting, early} {
+		if !slices.ContainsFunc(inputs, func(in domain.RunInputRequest) bool { return in.ID == id && in.For == c.member.ID }) {
+			t.Fatalf("request %s not shown after the restart: %+v", id, inputs)
+		}
+	}
+	s2.publishTimeline(ctx, c.ws.ID, run.ID, "", events.TimelineNote, "the test's last note")
+	published := map[string]bool{}
+	for {
+		ev := <-sub.Events()
+		if p, ok := ev.Payload.(events.RunInputPayload); ok && ev.RunID == run.ID {
+			for _, in := range p.PendingInputs {
+				published[in.ID] = true
+			}
+		}
+		if p, ok := ev.Payload.(events.TimelinePayload); ok && p.Message == "the test's last note" {
+			break
+		}
+	}
+	if !published[waiting] || !published[early] {
+		t.Fatalf("published after the restart: %v, want %s and %s", published, waiting, early)
+	}
+}

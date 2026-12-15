@@ -320,7 +320,7 @@ func TestCarryHasNoForgeCredentialInTheView(t *testing.T) {
 // 64 KiB, as each runtime shows the home.
 func TestConfinedNestedKeyAndOversizeConfig(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t)
+	e := newTestEnv(t, nil)
 	h, err := e.cfg.Homes.Path(e.member.ID)
 	if err != nil {
 		t.Fatal(err)

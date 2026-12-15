@@ -25,12 +25,15 @@ import (
 func (h *Handler) serveReceive(w http.ResponseWriter, r *http.Request, run *domain.Run, ws *domain.Workspace, rest string) {
 	ctx := r.Context()
 	branch, _, _ := branchOf(run, ws.ID)
-	repo, err := h.ensureRepo(ctx, run, ws.ID, branch)
+	repo, err := h.ensureRepo(ctx, run, ws, branch)
 	if err != nil {
 		http.Error(w, "cloudfield: open the session repository: "+err.Error(), http.StatusBadGateway)
 		return
 	}
 	if rest == "info/refs" {
+		if err = h.seedLaunchBranch(ctx, run, ws, repo); err != nil {
+			slog.Warn("endpoint: show the forge's branch named at launch", "run", run.ID, "error", err)
+		}
 		h.advertise(w, r, repo, "git-receive-pack", nil)
 		return
 	}
@@ -47,7 +50,12 @@ func (h *Handler) serveReceive(w http.ResponseWriter, r *http.Request, run *doma
 	}
 	h.addPush(nonce, &push{run: string(run.ID), ws: string(ws.ID), repo: repo})
 	defer h.dropPush(nonce)
-	h.rpc(w, r, repo, "receive-pack", []string{envSocket + "=" + h.socket, envNonce + "=" + nonce})
+	socket, err := h.ready()
+	if err != nil {
+		http.Error(w, "cloudfield: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	h.rpc(w, r, repo, "receive-pack", []string{envSocket + "=" + socket, envNonce + "=" + nonce})
 }
 
 func newNonce() (string, error) {
@@ -159,6 +167,8 @@ type push1 struct {
 	req                      hookRequest
 	branch, base, baseCommit string
 	env                      []string
+	// forced holds the old commits of the allowed force pushes this push uses.
+	forced []string
 }
 
 func refuse(kind carry.RefusalKind, lines ...string) *verdict {
@@ -166,7 +176,7 @@ func refuse(kind carry.RefusalKind, lines ...string) *verdict {
 }
 
 func (c *push1) decide(ctx context.Context) ([]string, *verdict, error) {
-	h, req := c.h, c.req
+	req := c.req
 	env, err := quarantineEnv(c.repo, req)
 	if err != nil {
 		return nil, nil, err
@@ -192,20 +202,12 @@ func (c *push1) decide(ctx context.Context) ([]string, *verdict, error) {
 	if cmd.New == zeroID {
 		return nil, refuse(carry.RefuseDelete, msgDelete(c.branch)), nil
 	}
-	rewrite := false
-	if cmd.Old != zeroID {
-		ff, err := c.ancestor(ctx, cmd.Old, cmd.New)
-		if err != nil {
-			return nil, nil, err
-		}
-		if !ff {
-			if rewrite, err = h.cfg.Carry.ForcePushAllowed(ctx, c.run.ID, c.ws.ID, ref, cmd.Old, cmd.New); err != nil {
-				return nil, nil, err
-			}
-			if !rewrite {
-				return nil, c.askRewrite(ctx, ref, cmd), nil
-			}
-		}
+	tip, err := c.sessionTip(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	if nonZero(cmd.Old) != tip {
+		return nil, refuse(carry.RefuseStale, msgStale(c.branch)), nil
 	}
 	if c.branch == c.base {
 		return nil, refuse(carry.RefuseDefaultBranch, msgDefaultBranch(c.branch, c.repoName())), nil
@@ -214,7 +216,30 @@ func (c *push1) decide(ctx context.Context) ([]string, *verdict, error) {
 	if !onForge {
 		return c.keep(ctx, cmd)
 	}
-	return c.toForge(ctx, fullName, cmd, rewrite)
+	return c.toForge(ctx, fullName, cmd)
+}
+
+// descends refuses cmd, with a force-push request, when its new commit
+// does not descend from from and no force push of from..new is allowed.
+// An allowed one is used once the push is accepted.
+func (c *push1) descends(ctx context.Context, from string, cmd command) (*verdict, error) {
+	if from == "" || from == zeroID || slices.Contains(c.forced, from) {
+		return nil, nil
+	}
+	ff, err := c.ancestor(ctx, from, cmd.New)
+	if err != nil || ff {
+		return nil, err
+	}
+	ref := "refs/heads/" + c.branch
+	allowed, err := c.h.cfg.Carry.ForcePushAllowed(ctx, c.run.ID, c.ws.ID, ref, from, cmd.New)
+	if err != nil {
+		return nil, err
+	}
+	if !allowed {
+		return c.askRewrite(ctx, ref, command{Old: from, New: cmd.New, Ref: cmd.Ref}), nil
+	}
+	c.forced = append(c.forced, from)
+	return nil, nil
 }
 
 func (c *push1) repoName() string {
@@ -224,8 +249,16 @@ func (c *push1) repoName() string {
 	return c.ws.Name
 }
 
-// toForge applies the rules that read the forge, then forwards.
-func (c *push1) toForge(ctx context.Context, fullName string, cmd command, rewrite bool) ([]string, *verdict, error) {
+// sessionTip is the branch's tip in the session repository; "" when it has
+// none. Pushes are checked one at a time, so it is the tip a push moves.
+func (c *push1) sessionTip(ctx context.Context) (string, error) {
+	return c.h.refTip(ctx, c.repo, "refs/heads/"+c.branch)
+}
+
+// toForge applies the rules that read the forge, then forwards. The tip
+// the forge's branch is expected at decides ancestry, the force-push
+// allowance, the workflow diff and the lease.
+func (c *push1) toForge(ctx context.Context, fullName string, cmd command) ([]string, *verdict, error) {
 	h, home := c.h, c.run.HomeMember()
 	token, _, err := h.cfg.Credentials.Credentials(ctx, home)
 	if err != nil {
@@ -238,13 +271,17 @@ func (c *push1) toForge(ctx context.Context, fullName string, cmd command, rewri
 	if c.branch == refs.head {
 		return nil, refuse(carry.RefuseDefaultBranch, msgDefaultBranch(c.branch, fullName)), nil
 	}
-	fwd, err := h.cfg.Store.GetCarryForward(ctx, c.run.ID, c.ws.ID, c.branch)
-	forwarded := err == nil
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
+	fwd, forwarded, err := h.lastForward(ctx, c.run.ID, c.ws.ID, c.branch, fullName)
+	if err != nil {
 		return nil, nil, err
 	}
-	if !forwarded && refs.branch != "" && !c.namedAtLaunch() {
-		return nil, refuse(carry.RefuseForeignBranch, msgForeign(c.branch, fullName)), nil
+	if !forwarded && refs.branch != "" {
+		if !c.namedAtLaunch() {
+			return nil, refuse(carry.RefuseForeignBranch, msgForeign(c.branch, fullName)), nil
+		}
+		if cmd.Old == zeroID {
+			return nil, refuse(carry.RefuseStale, msgExistsUnfetched(c.branch, fullName)), nil
+		}
 	}
 	if err = h.fetchForge(ctx, c.repo, fullName, token, c.branch, c.base, refs); err != nil {
 		return nil, refuse(carry.RefuseForgeUnreachable, msgUnreachable(err)), nil
@@ -255,16 +292,10 @@ func (c *push1) toForge(ctx context.Context, fullName string, cmd command, rewri
 	if forwarded {
 		expected = fwd.Head
 	}
-	if cmd.Old == zeroID && expected != "" && !rewrite {
-		ff, aerr := c.ancestor(ctx, expected, cmd.New)
-		if aerr != nil {
-			return nil, nil, aerr
-		}
-		if !ff {
-			return nil, c.askRewrite(ctx, "refs/heads/"+c.branch, command{Old: expected, New: cmd.New, Ref: cmd.Ref}), nil
-		}
+	if v, derr := c.descends(ctx, expected, cmd); v != nil || derr != nil {
+		return nil, v, derr
 	}
-	from := cmp.Or(nonZero(cmd.Old), expected, c.baseCommit)
+	from := cmp.Or(expected, c.baseCommit)
 	baseTip := ""
 	if refs.base != "" {
 		baseTip = forgeBaseRef
@@ -296,6 +327,9 @@ func (c *push1) toForge(ctx context.Context, fullName string, cmd command, rewri
 // keep accepts a push for a workspace whose origin takes no pushes from
 // Cloudfield, and asks a person to publish the branch.
 func (c *push1) keep(ctx context.Context, cmd command) ([]string, *verdict, error) {
+	if v, err := c.descends(ctx, cmd.Old, cmd); v != nil || err != nil {
+		return nil, v, err
+	}
 	baseTip, err := c.workspaceTip(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -322,6 +356,11 @@ func (c *push1) accepted(ctx context.Context, repository string, cmd command, li
 	}); err != nil {
 		return nil, nil, fmt.Errorf("record the forward: %w", err)
 	}
+	for _, old := range c.forced {
+		if err := h.cfg.Carry.ForcePushed(ctx, c.run.ID, c.ws.ID, "refs/heads/"+c.branch, old, cmd.New); err != nil {
+			lines = append(lines, "cloudfield: "+err.Error())
+		}
+	}
 	if err := h.cfg.Carry.Accepted(ctx, c.run.ID, c.ws.ID, "refs/heads/"+c.branch); err != nil {
 		lines = append(lines, "cloudfield: "+err.Error())
 	}
@@ -344,12 +383,7 @@ func (c *push1) workspaceTip(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	tip, err := c.h.git(ctx, repo.Path, nil, "rev-parse", "--verify", "--quiet", "refs/heads/"+c.base+"^{commit}")
-	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() == 1 {
-		return "", nil
-	}
-	return tip, err
+	return c.h.refTip(ctx, repo.Path, "refs/heads/"+c.base)
 }
 
 func (c *push1) namedAtLaunch() bool {

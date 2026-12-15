@@ -464,7 +464,11 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err != nil {
 		return err
 	}
-	if reopened, err = s.cfg.Git.ReopenRunCheckout(ctx, run, origins, run.Permission != domain.PermissionIsolated || serverUnprivileged, s.sandboxConfined(run.ID)); err != nil {
+	carried, err := s.checkoutCarried(ctx, run.ID)
+	if err != nil {
+		return err
+	}
+	if reopened, err = s.cfg.Git.ReopenRunCheckout(ctx, run, origins, run.Permission != domain.PermissionIsolated || serverUnprivileged, carried); err != nil {
 		return fmt.Errorf("check out the session's branch: %w", err)
 	}
 	s.mu.Lock()
@@ -550,7 +554,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 			return nil, shareErr
 		}
 		s.mu.Lock()
-		entry.egress = plan.Egress
+		entry.egress = plan.OwnEgress
 		s.mu.Unlock()
 		return plan, nil
 	})
@@ -758,6 +762,24 @@ func (s *Scheduler) recoverNoSandbox(ctx context.Context, r *domain.Run, sc *sid
 
 // checkoutOrigins names the origin of each of run's workspaces, ws its
 // own, for the sandbox of run now starting.
+// checkoutCarried reports whether run's kept checkouts may hold or need
+// the carried endpoint as their origin: this start is confined, or one of
+// run's sandboxes was marked before.
+func (s *Scheduler) checkoutCarried(ctx context.Context, run domain.RunID) (bool, error) {
+	if s.sandboxConfined(run) {
+		return true, nil
+	}
+	confiner := s.confiner()
+	if confiner == nil {
+		return false, nil
+	}
+	ever, err := confiner.EverMarked(ctx, run)
+	if err != nil {
+		return false, fmt.Errorf("scheduler: read whether the session was carried: %w", err)
+	}
+	return ever, nil
+}
+
 func (s *Scheduler) checkoutOrigins(ctx context.Context, run *domain.Run, ws *domain.Workspace) (map[domain.WorkspaceID]string, error) {
 	confined := s.sandboxConfined(run.ID)
 	origins := map[domain.WorkspaceID]string{ws.ID: carry.Origin(ws, confined)}

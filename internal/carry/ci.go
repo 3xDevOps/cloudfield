@@ -39,11 +39,11 @@ type CIStore interface {
 	StateCarryRepoCI(ctx context.Context, repository, stated string, by domain.MemberID, at time.Time) error
 }
 
-// WorkflowTree reads a workspace repository's files on a branch; it is
+// WorkflowTree reads a workspace repository's files at a commit; it is
 // *gitengine.Engine.
 type WorkflowTree interface {
-	FilesTree(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, ref, dir string) ([]gitengine.TreeEntry, error)
-	FilesRead(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, ref, path string, maxBytes int) (gitengine.FileRead, error)
+	TreeAt(ctx context.Context, ws domain.WorkspaceID, commit, dir string) ([]gitengine.TreeEntry, error)
+	ReadAt(ctx context.Context, ws domain.WorkspaceID, commit, name string, maxBytes int) (gitengine.FileRead, error)
 }
 
 // WorkflowReader reads a repository's default workflow permission with a
@@ -69,33 +69,44 @@ func NewCI(st CIStore, tree WorkflowTree, reader WorkflowReader) *CI {
 	return &CI{store: st, tree: tree, reader: reader, now: time.Now, reading: map[string]bool{}}
 }
 
-// Check runs at a confined start: it scans ws's workflow files on base, and
-// when GitHub's default was never read or was read over a day ago, reads
-// it with member's login in the background. An empty repository is one
-// with no GitHub origin, which has nothing to check.
-func (c *CI) Check(ctx context.Context, repository string, ws domain.WorkspaceID, base, baseCommit string, member domain.MemberID) error {
+// Check runs CheckMode for a start at baseCommit, the commit of the base
+// branch the start uses.
+func (c *CI) Check(ctx context.Context, repository string, ws domain.WorkspaceID, _, baseCommit string, member domain.MemberID) error {
+	_, _, err := c.CheckMode(ctx, repository, ws, baseCommit, member)
+	return err
+}
+
+// CheckMode runs at a confined start: it scans ws's workflow files at
+// commit, records the scan, and returns the mode that scan gives with the
+// stored read and statement. When GitHub's default was never read or was
+// read over a day ago, it reads it with member's login in the background.
+// An empty repository is one with no GitHub origin, which has nothing to
+// check.
+func (c *CI) CheckMode(ctx context.Context, repository string, ws domain.WorkspaceID, commit string, member domain.MemberID) (Mode, reason.Reason, error) {
 	if repository == "" {
-		return nil
+		return ModeConfined, "", nil
 	}
-	explicitWrite, unparsed, err := c.scan(ctx, ws, base)
+	explicitWrite, unparsed, err := c.scan(ctx, ws, commit)
 	if err != nil {
-		return err
+		return ModeOff, "", err
 	}
-	if err = c.store.RecordCarryRepoScan(ctx, repository, baseCommit, explicitWrite, unparsed); err != nil {
-		return err
+	if err = c.store.RecordCarryRepoScan(ctx, repository, commit, explicitWrite, unparsed); err != nil {
+		return ModeOff, "", err
 	}
 	ci, err := c.store.CarryRepoCI(ctx, repository)
 	if err != nil {
-		return err
+		return ModeOff, "", err
 	}
 	if ci.ReadAt.IsZero() || c.now().Sub(ci.ReadAt) > ciReadAge {
 		c.readInBackground(repository, member)
 	}
-	return nil
+	mode, why := ciMode(ci.Default, ci.Stated, explicitWrite, unparsed)
+	return mode, why, nil
 }
 
-// CIMode is the mode and reason repository's GitHub Actions give its
-// carried sessions.
+// CIMode is the mode and reason the default GitHub reported for repository
+// and a workspace admin's statement give its carried sessions. The workflow
+// files count only at a start, through CheckMode at that start's commit.
 func (c *CI) CIMode(ctx context.Context, repository string) (Mode, reason.Reason, error) {
 	if repository == "" {
 		return ModeConfined, "", nil
@@ -107,7 +118,7 @@ func (c *CI) CIMode(ctx context.Context, repository string) (Mode, reason.Reason
 	if err != nil {
 		return ModeOff, "", err
 	}
-	mode, why := ciMode(ci.Default, ci.Stated, ci.ExplicitWrite, ci.Unparsed)
+	mode, why := ciMode(ci.Default, ci.Stated, false, false)
 	return mode, why, nil
 }
 
@@ -175,8 +186,11 @@ func (c *CI) readInBackground(repository string, member domain.MemberID) {
 		defer cancel()
 		workflowDefault, err := c.reader.WorkflowPermission(ctx, member, repository)
 		readErr := ""
-		if err != nil {
+		switch {
+		case err != nil:
 			workflowDefault, readErr = "unknown", err.Error()
+		case workflowDefault != "read" && workflowDefault != "write":
+			workflowDefault, readErr = "unknown", "github.com did not tell this login the default workflow permission"
 		}
 		if err := c.store.RecordCarryRepoRead(ctx, repository, workflowDefault, member, c.now(), readErr); err != nil {
 			slog.Warn("carry: record the workflow permission read", "repository", repository, "error", err)
@@ -184,11 +198,11 @@ func (c *CI) readInBackground(repository string, member domain.MemberID) {
 	}()
 }
 
-// scan reports whether a workflow file on base asks for a write permission
-// and runs on push, pull_request or pull_request_target, and whether any
-// workflow file could not be read.
-func (c *CI) scan(ctx context.Context, ws domain.WorkspaceID, base string) (explicitWrite, unparsed bool, err error) {
-	entries, err := c.tree.FilesTree(ctx, ws, "", base, workflowDir)
+// scan reports whether a workflow file at commit asks for a write
+// permission and runs on push, pull_request or pull_request_target, and
+// whether any workflow file could not be read.
+func (c *CI) scan(ctx context.Context, ws domain.WorkspaceID, commit string) (explicitWrite, unparsed bool, err error) {
+	entries, err := c.tree.TreeAt(ctx, ws, commit, workflowDir)
 	if err != nil {
 		return false, false, err
 	}
@@ -200,7 +214,7 @@ func (c *CI) scan(ctx context.Context, ws domain.WorkspaceID, base string) (expl
 			unparsed = true
 			continue
 		}
-		file, err := c.tree.FilesRead(ctx, ws, "", base, workflowDir+"/"+entry.Name, workflowMaxSize)
+		file, err := c.tree.ReadAt(ctx, ws, commit, workflowDir+"/"+entry.Name, workflowMaxSize)
 		if err != nil {
 			return false, false, err
 		}

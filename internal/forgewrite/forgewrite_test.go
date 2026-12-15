@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -27,7 +28,7 @@ type fakeLogins struct {
 
 func (f fakeLogins) Credentials(context.Context, domain.MemberID) (string, github.Account, error) {
 	if f.err != nil {
-		return "", github.Account{}, f.err
+		return f.token, github.Account{}, f.err
 	}
 	return f.token, github.Account{ID: 7, Login: "octocat"}, nil
 }
@@ -279,11 +280,37 @@ func TestForgeErrorsRedactToken(t *testing.T) {
 	}
 }
 
+// TestMergeConflictIsAChangedPullRequest: a merge GitHub refuses with 409
+// because the head moved after the last read is a changed pull request.
+func TestMergeConflictIsAChangedPullRequest(t *testing.T) {
+	head := "1111111111111111111111111111111111111111"
+	api := newFakeAPI(t)
+	api.pull = pullJSON("acme:cloudfield/fix-it", "open", head)
+	api.fail["PUT /repos/acme/app/pulls/12/merge"] = http.StatusConflict
+	_, err := api.service(fakeLogins{token: madeUpToken}).MergePR(t.Context(), target(), 12, "squash", head)
+	var forge *Error
+	if !errors.Is(err, ErrShownChanged) || !errors.As(err, &forge) || forge.Status != http.StatusConflict {
+		t.Fatalf("err = %v; want a changed pull request with the 409", err)
+	}
+}
+
 // TestForgeWriteErrorsCarryNoCredential: whatever form of the token a forge
 // error echoes, no error of any call carries it.
 func TestForgeWriteErrorsCarryNoCredential(t *testing.T) {
-	forms := []string{madeUpToken, url.QueryEscape(madeUpToken), base64.StdEncoding.EncodeToString([]byte(madeUpToken)),
-		base64.StdEncoding.EncodeToString([]byte("x-access-token:" + madeUpToken)), base64.RawStdEncoding.EncodeToString([]byte("x-access-token:" + madeUpToken))}
+	formsOf := func(token string) []string {
+		return []string{token, url.QueryEscape(token), url.PathEscape(token), base64.StdEncoding.EncodeToString([]byte(token)),
+			base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token)), base64.RawStdEncoding.EncodeToString([]byte("x-access-token:" + token)),
+			base64.StdEncoding.EncodeToString([]byte(token + ":x-oauth-basic"))}
+	}
+	carries := func(t *testing.T, text string, forms []string) {
+		t.Helper()
+		for _, form := range forms {
+			if strings.Contains(text, form) {
+				t.Fatalf("output carries the token as %q: %s", form, text)
+			}
+		}
+	}
+	forms := formsOf(madeUpToken)
 	head := "1111111111111111111111111111111111111111"
 	calls := map[string]func(*Service) error{
 		"GET /repos/acme/app/pulls": func(s *Service) error { _, err := s.FindOpenPR(t.Context(), target()); return err },
@@ -294,23 +321,35 @@ func TestForgeWriteErrorsCarryNoCredential(t *testing.T) {
 		"GET /repos/acme/app/pulls/12":       func(s *Service) error { _, err := s.MergePR(t.Context(), target(), 12, "squash", head); return err },
 		"PUT /repos/acme/app/pulls/12/merge": func(s *Service) error { _, err := s.MergePR(t.Context(), target(), 12, "squash", head); return err },
 	}
-	for endpoint, call := range calls {
-		t.Run(endpoint, func(t *testing.T) {
-			api := newFakeAPI(t)
-			api.pull = pullJSON("acme:cloudfield/fix-it", "open", head)
-			api.fail[endpoint] = http.StatusForbidden
-			api.echo = " " + strings.Join(forms, " ")
-			err := call(api.service(fakeLogins{token: madeUpToken}))
-			if err == nil {
-				t.Fatal("the refused call succeeded")
-			}
-			for _, form := range forms {
-				if strings.Contains(err.Error(), form) {
-					t.Fatalf("error carries the token as %q: %v", form, err)
+	for _, token := range []string{madeUpToken, "cf made/up+token=not real"} {
+		for endpoint, call := range calls {
+			t.Run(token+" "+endpoint, func(t *testing.T) {
+				api := newFakeAPI(t)
+				api.pull = pullJSON("acme:cloudfield/fix-it", "open", head)
+				api.fail[endpoint] = http.StatusForbidden
+				api.echo = " " + strings.Join(formsOf(token), " ")
+				err := call(api.service(fakeLogins{token: token}))
+				if err == nil {
+					t.Fatal("the refused call succeeded")
 				}
-			}
-		})
+				carries(t, err.Error(), formsOf(token))
+			})
+		}
 	}
+
+	t.Run("login lookup error", func(t *testing.T) {
+		api := newFakeAPI(t)
+		lookup := fmt.Errorf("gh auth token %s was refused (%s)", madeUpToken, strings.Join(forms, " "))
+		_, err := api.service(fakeLogins{token: madeUpToken, err: lookup}).CreatePR(t.Context(), target(), "Fix it", "Body", false)
+		var login *LoginError
+		if !errors.As(err, &login) {
+			t.Fatalf("err = %v, want a login error", err)
+		}
+		carries(t, err.Error(), forms)
+		if len(api.requests()) != 0 {
+			t.Fatal("a call without a login reached the forge")
+		}
+	})
 
 	echoed := " " + strings.Join(forms, " ")
 	t.Run("answer fields", func(t *testing.T) {

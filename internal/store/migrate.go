@@ -3633,12 +3633,12 @@ ALTER TABLE runs ADD COLUMN last_used_at INTEGER;
 	// Actions may write in each repository (store/carry_ci.go).
 	`
 CREATE TABLE carry_sandboxes (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	run_id TEXT NOT NULL,
 	sandbox TEXT NOT NULL,
 	confined INTEGER NOT NULL CHECK (confined IN (0, 1)),
 	reason TEXT NOT NULL DEFAULT '',
-	started_at INTEGER NOT NULL,
-	PRIMARY KEY (run_id, sandbox)
+	started_at INTEGER NOT NULL
 );
 CREATE INDEX idx_carry_sandboxes_newest ON carry_sandboxes(run_id, started_at);
 CREATE TABLE carry_lifts (
@@ -3666,7 +3666,7 @@ CREATE TABLE carry_refusals (
 	run_id TEXT NOT NULL,
 	tree_root TEXT NOT NULL,
 	workspace_id TEXT NOT NULL,
-	kind TEXT NOT NULL CHECK (kind IN ('ref', 'tag', 'delete', 'push_option', 'rewrite',
+	kind TEXT NOT NULL CHECK (kind IN ('ref', 'tag', 'delete', 'push_option', 'rewrite', 'stale',
 		'workflow', 'default_branch', 'foreign_branch', 'forge_refused', 'forge_unreachable',
 		'no_login', 'mail', 'method')),
 	ref TEXT NOT NULL DEFAULT '',

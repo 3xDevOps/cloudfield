@@ -234,7 +234,7 @@ func lastLine(text string) string {
 // protection to branch of fullName.
 func (h *Handler) protected(ctx context.Context, fullName, token, branch string) (bool, error) {
 	var rules []json.RawMessage
-	found, err := h.api(ctx, token, "/repos/"+fullName+"/rules/branches/"+url.PathEscape(branch), &rules)
+	found, err := h.api(ctx, token, "/repos/"+fullName+"/rules/branches/"+branchPath(branch), &rules)
 	if err != nil {
 		return false, err
 	}
@@ -247,11 +247,21 @@ func (h *Handler) protected(ctx context.Context, fullName, token, branch string)
 	var b struct {
 		Protected bool `json:"protected"`
 	}
-	found, err = h.api(ctx, token, "/repos/"+fullName+"/branches/"+url.PathEscape(branch), &b)
+	found, err = h.api(ctx, token, "/repos/"+fullName+"/branches/"+branchPath(branch), &b)
 	if err != nil {
 		return false, err
 	}
 	return found && b.Protected, nil
+}
+
+// branchPath is branch as an API path: each segment escaped, the slashes
+// kept.
+func branchPath(branch string) string {
+	segs := strings.Split(branch, "/")
+	for i, seg := range segs {
+		segs[i] = url.PathEscape(seg)
+	}
+	return strings.Join(segs, "/")
 }
 
 // api GETs path from the forge's API into dst; found is false for a 404.

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 )
@@ -19,9 +20,12 @@ func TestAccountMoveReoriginsOnlyAcrossConfinement(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			e, _, notes := newFallbackEnv(t, func(cfg *Config) { delete(cfg.Harnesses, "claude") })
+			e, _, notes := newFallbackEnv(t, func(cfg *Config) {
+				delete(cfg.Harnesses, "claude")
+				cfg.Egress = fakeEgress{}
+			})
 			e.share(t)
-			e.sched.UseUsageFallback(UsageFallback{Usage: claudeUsage{e.owner.ID: 10}, Note: notes.post})
+			e.sched.UseUsageFallback(UsageFallback{Usage: claudeUsage{e.owner.ID: 10}, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
 			startScheduler(t, e.sched)
 			run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchHeadless)
 			if err != nil {

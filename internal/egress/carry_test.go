@@ -195,6 +195,22 @@ func TestCarriedForgeHostRefusedWithTheCarriedLine(t *testing.T) {
 	}
 }
 
+// TestCarriedSSHToForgeRefused holds that a confined sandbox reaches no
+// forge SSH endpoint through the proxy, whatever the port.
+func TestCarriedSSHToForgeRefused(t *testing.T) {
+	cp := newCarriedProxy(t, confined(), true)
+	for _, target := range []string{"github.com:22", "ssh.github.com:443", "ssh.github.com:22"} {
+		resp, body, _, _ := cp.connect(t, target)
+		host, _, _ := strings.Cut(target, ":")
+		if resp.StatusCode != http.StatusForbidden || !strings.Contains(body, carriedLine(host)) {
+			t.Fatalf("CONNECT %s = %s %q, want 403 with the carried line", target, resp.Status, body)
+		}
+	}
+	if hosts := cp.upstream.all(); len(hosts) != 0 {
+		t.Fatalf("the proxy forwarded %q", hosts)
+	}
+}
+
 func TestReservedHostGoesToTheEndpoint(t *testing.T) {
 	for _, tc := range []struct {
 		name string

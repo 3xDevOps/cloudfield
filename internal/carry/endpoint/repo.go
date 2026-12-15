@@ -84,11 +84,11 @@ func (h *Handler) Sweep(ctx context.Context) error {
 // ensureRepo creates the session's repository of ws on first use, borrowing
 // the workspace repository's objects, with its branch at the last head the
 // server forwarded.
-func (h *Handler) ensureRepo(ctx context.Context, run *domain.Run, ws domain.WorkspaceID, branch string) (string, error) {
-	path := h.repoPath(run.ID, ws)
-	ws0, err := h.cfg.Repos.CarryRepo(ctx, ws)
+func (h *Handler) ensureRepo(ctx context.Context, run *domain.Run, ws *domain.Workspace, branch string) (string, error) {
+	path := h.repoPath(run.ID, ws.ID)
+	ws0, err := h.cfg.Repos.CarryRepo(ctx, ws.ID)
 	if err != nil {
-		return "", fmt.Errorf("read the workspace repository of %s: %w", ws, err)
+		return "", fmt.Errorf("read the workspace repository of %s: %w", ws.ID, err)
 	}
 	if _, err = os.Stat(filepath.Join(path, "HEAD")); err != nil {
 		if !os.IsNotExist(err) {
@@ -98,11 +98,12 @@ func (h *Handler) ensureRepo(ctx context.Context, run *domain.Run, ws domain.Wor
 			return "", err
 		}
 		if branch != "" {
-			fwd, ferr := h.cfg.Store.GetCarryForward(ctx, run.ID, ws, branch)
-			if ferr != nil && !errors.Is(ferr, store.ErrNotFound) {
-				return "", fmt.Errorf("read the last forward of %s: %w", branch, ferr)
+			fullName, _ := githubRepo(ws.Origin)
+			fwd, ok, ferr := h.lastForward(ctx, run.ID, ws.ID, branch, fullName)
+			if ferr != nil {
+				return "", ferr
 			}
-			if ferr == nil {
+			if ok {
 				if _, err = h.git(ctx, path, nil, "update-ref", "refs/heads/"+branch, fwd.Head); err != nil {
 					return "", err
 				}
@@ -114,6 +115,62 @@ func (h *Handler) ensureRepo(ctx context.Context, run *domain.Run, ws domain.Wor
 		return "", err
 	}
 	return path, nil
+}
+
+// lastForward is the last forward of run's branch in ws; ok is false when
+// there is none or it went to a repository other than repository ("" for
+// a kept branch).
+func (h *Handler) lastForward(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, branch, repository string) (store.CarryForward, bool, error) {
+	fwd, err := h.cfg.Store.GetCarryForward(ctx, run, ws, branch)
+	if errors.Is(err, store.ErrNotFound) {
+		return store.CarryForward{}, false, nil
+	}
+	if err != nil {
+		return store.CarryForward{}, false, fmt.Errorf("read the last forward of %s: %w", branch, err)
+	}
+	return fwd, strings.EqualFold(fwd.Repository, repository), nil
+}
+
+// seedLaunchBranch puts the forge's tip of a branch named at launch in the
+// session repository before the session's first push of it, so the
+// session sees it and its push is checked against it. The ref is only
+// created, never moved.
+func (h *Handler) seedLaunchBranch(ctx context.Context, run *domain.Run, ws *domain.Workspace, repo string) error {
+	branch, base, _ := branchOf(run, ws.ID)
+	fullName, onForge := githubRepo(ws.Origin)
+	if branch == "" || !onForge || ws.ID != run.WorkspaceID || run.BranchSource != domain.BranchLaunch {
+		return nil
+	}
+	ref := "refs/heads/" + branch
+	if tip, err := h.refTip(ctx, repo, ref); err != nil || tip != "" {
+		return err
+	}
+	if _, ok, err := h.lastForward(ctx, run.ID, ws.ID, branch, fullName); err != nil || ok {
+		return err
+	}
+	token, _, err := h.cfg.Credentials.Credentials(ctx, run.HomeMember())
+	if err != nil {
+		return nil
+	}
+	refs, err := h.lsRemote(ctx, fullName, token, branch, base)
+	if err != nil || refs.branch == "" {
+		return err
+	}
+	if err = h.fetchForge(ctx, repo, fullName, token, branch, base, refs); err != nil {
+		return err
+	}
+	_, err = h.git(ctx, repo, nil, "update-ref", ref, refs.branch, zeroID)
+	return err
+}
+
+// refTip is ref's commit in repo; "" when repo has no such ref.
+func (h *Handler) refTip(ctx context.Context, repo, ref string) (string, error) {
+	tip, err := h.git(ctx, repo, nil, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return "", nil
+	}
+	return tip, err
 }
 
 func (h *Handler) initRepo(ctx context.Context, path, objects string) error {

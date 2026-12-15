@@ -989,9 +989,7 @@ func (s *Server) Run(ctx context.Context) error {
 	if err := s.startServices(ctx); err != nil {
 		return errors.Join(err, s.Close())
 	}
-	if err := s.carryGit.Listen(ctx); err != nil {
-		return errors.Join(err, s.Close())
-	}
+	s.carryGit.Start(ctx)
 	// Before the Assistant resumes: a call it then makes is not one a
 	// restart cut off.
 	if _, err := s.db.UncertainDelegateActions(ctx, time.Now()); err != nil {
@@ -1094,6 +1092,7 @@ func (s *Server) Run(ctx context.Context) error {
 			slog.Warn("server: compact stored overlap events; the next start resumes", "error", err)
 		}
 	}()
+	wg.Go(func() { s.showCarryRequests(runCtx) })
 	wg.Add(1)
 	go func() {
 		defer wg.Done()

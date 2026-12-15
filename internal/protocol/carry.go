@@ -14,7 +14,10 @@ var CarryPRMethods = []string{MethodCarryPRCreate, MethodCarryPRView, MethodCarr
 // CarryPRCreateParams opens the pull request of the session's own branch.
 // Repo is an extra repository's workspace, empty for the session's own.
 type CarryPRCreateParams struct {
-	Repo  string `json:"repo,omitempty"`
+	Repo string `json:"repo,omitempty"`
+	// Head is the commit the session has; the pull request opens only when
+	// it is the tip last forwarded to GitHub.
+	Head  string `json:"head"`
 	Title string `json:"title"`
 	Body  string `json:"body"`
 	Base  string `json:"base,omitempty"`

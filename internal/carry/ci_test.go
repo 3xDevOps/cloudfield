@@ -3,6 +3,7 @@ package carry
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -64,8 +65,12 @@ func (f *ciStoreFake) RecordCarryRepoScan(_ context.Context, repository, baseCom
 func (f *ciStoreFake) RecordCarryRepoRead(_ context.Context, repository, workflowDefault string, by domain.MemberID, at time.Time, readErr string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	_, stored := f.rows[repository]
 	row := f.row(repository)
-	row.Default, row.ReadBy, row.ReadAt, row.Error = workflowDefault, by, at, readErr
+	if readErr == "" || !stored {
+		row.Default, row.ReadBy = workflowDefault, by
+	}
+	row.ReadAt, row.Error = at, readErr
 	f.rows[repository] = row
 	return nil
 }
@@ -81,8 +86,8 @@ func (f *ciStoreFake) StateCarryRepoCI(_ context.Context, repository, stated str
 
 type treeFake map[string]string
 
-func (f treeFake) FilesTree(_ context.Context, _ domain.WorkspaceID, _ domain.RunID, ref, dir string) ([]gitengine.TreeEntry, error) {
-	if ref != "main" || dir != ".github/workflows" {
+func (f treeFake) TreeAt(_ context.Context, _ domain.WorkspaceID, commit, dir string) ([]gitengine.TreeEntry, error) {
+	if commit != "abc123" || dir != ".github/workflows" {
 		return nil, errors.New("unexpected tree read")
 	}
 	var entries []gitengine.TreeEntry
@@ -92,8 +97,63 @@ func (f treeFake) FilesTree(_ context.Context, _ domain.WorkspaceID, _ domain.Ru
 	return entries, nil
 }
 
-func (f treeFake) FilesRead(_ context.Context, _ domain.WorkspaceID, _ domain.RunID, _, path string, _ int) (gitengine.FileRead, error) {
+func (f treeFake) ReadAt(_ context.Context, _ domain.WorkspaceID, commit, path string, _ int) (gitengine.FileRead, error) {
+	if commit != "abc123" {
+		return gitengine.FileRead{}, errors.New("unexpected file read")
+	}
 	return gitengine.FileRead{Content: []byte(f[path[len(".github/workflows/"):]])}, nil
+}
+
+// commitTrees is a repository whose workflow files differ by commit.
+type commitTrees map[string]treeFake
+
+func (f commitTrees) TreeAt(ctx context.Context, ws domain.WorkspaceID, commit, dir string) ([]gitengine.TreeEntry, error) {
+	tree, ok := f[commit]
+	if !ok {
+		return nil, errors.New("no commit " + commit)
+	}
+	return tree.TreeAt(ctx, ws, "abc123", dir)
+}
+
+func (f commitTrees) ReadAt(ctx context.Context, ws domain.WorkspaceID, commit, path string, maxBytes int) (gitengine.FileRead, error) {
+	tree, ok := f[commit]
+	if !ok {
+		return gitengine.FileRead{}, errors.New("no commit " + commit)
+	}
+	return tree.ReadAt(ctx, ws, "abc123", path, maxBytes)
+}
+
+// TestCarryCIUsesPinnedBase: a start's mode comes from the workflow files at
+// the exact commit it starts from, whatever another start scanned.
+func TestCarryCIUsesPinnedBase(t *testing.T) {
+	clean, writes := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	st := &ciStoreFake{rows: map[string]store.CarryRepoCI{}}
+	ci := NewCI(st, commitTrees{clean: {"ci.yml": cleanWorkflow}, writes: {"ci.yml": "on: push\npermissions: write-all\n"}}, &readerFake{value: "read"})
+	if err := st.RecordCarryRepoRead(t.Context(), "acme/app", "read", "mem-1", time.Now(), ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		commit string
+		mode   Mode
+	}{{clean, ModeConfined}, {writes, ModeFallback}, {clean, ModeConfined}} {
+		mode, why, err := ci.CheckMode(t.Context(), "acme/app", "ws-1", step.commit, "mem-1")
+		if err != nil || mode != step.mode {
+			t.Fatalf("start at %s: %s, %s, %v; want %s", step.commit, mode, why, err, step.mode)
+		}
+		if row := st.rows["acme/app"]; row.BaseCommit != step.commit {
+			t.Fatalf("scan recorded at %s, want %s", row.BaseCommit, step.commit)
+		}
+	}
+	if _, _, err := ci.CheckMode(t.Context(), "acme/app", "ws-1", writes, "mem-1"); err != nil {
+		t.Fatal(err)
+	}
+	if mode, why, err := ci.CIMode(t.Context(), "acme/app"); err != nil || mode != ModeConfined {
+		t.Fatalf("a stored scan decided a later read: %s, %s, %v", mode, why, err)
+	}
+	if _, _, err := ci.CheckMode(t.Context(), "acme/app", "ws-1", "main", "mem-1"); err == nil {
+		t.Fatal("a branch name was scanned in place of a commit")
+	}
+	ci.reads.Wait()
 }
 
 type readerFake struct {
@@ -133,7 +193,7 @@ func TestRepoFallbackGateWalk(t *testing.T) {
 			t.Fatal(err)
 		}
 		ci.reads.Wait()
-		mode, why, err := ci.CIMode(t.Context(), "acme/app")
+		mode, why, err := ci.CheckMode(t.Context(), "acme/app", "ws-1", "abc123", "mem-1")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -169,7 +229,11 @@ func TestRepoFallbackGateWalk(t *testing.T) {
 				t.Fatalf("mode = %+v, want %+v", got, tc.want)
 			}
 			row := st.rows["acme/app"]
-			if reader.reads != 1 || row.ReadBy != "mem-1" || row.BaseCommit != "abc123" {
+			by := domain.MemberID("mem-1")
+			if tc.read != "read" && tc.read != "write" {
+				by = ""
+			}
+			if reader.reads != 1 || row.ReadBy != by || row.BaseCommit != "abc123" {
 				t.Fatalf("reads = %d, row = %+v", reader.reads, row)
 			}
 			if tc.readErr != nil && (row.Default != "unknown" || row.Error != tc.readErr.Error()) {
@@ -202,6 +266,34 @@ func TestRepoFallbackGateWalk(t *testing.T) {
 			t.Fatalf("stale read: reads = %d, mode = %s", reader.reads, mode)
 		}
 	})
+
+	for name, reader := range map[string]*readerFake{
+		"refused re-read keeps write": {value: "unknown"},
+		"failed re-read keeps write":  {value: "", err: errors.New("github: API request failed")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := &ciStoreFake{rows: map[string]store.CarryRepoCI{},
+				runs:       map[domain.RunID]*domain.Run{"run-1": {ID: "run-1", WorkspaceID: "ws-1"}},
+				workspaces: map[domain.WorkspaceID]*domain.Workspace{"ws-1": {ID: "ws-1", Origin: "https://github.com/acme/app.git"}}}
+			ci := NewCI(st, clean, reader)
+			now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+			ci.now = func() time.Time { return now }
+			if err := st.RecordCarryRepoRead(t.Context(), "acme/app", "write", "mem-1", now.Add(-25*time.Hour), ""); err != nil {
+				t.Fatal(err)
+			}
+			if err := ci.Check(t.Context(), "acme/app", "ws-1", "main", "abc123", "mem-2"); err != nil {
+				t.Fatal(err)
+			}
+			ci.reads.Wait()
+			row := st.rows["acme/app"]
+			if reader.reads != 1 || row.Default != "write" || row.ReadBy != "mem-1" || row.Error == "" || !row.ReadAt.Equal(now) {
+				t.Fatalf("reads = %d, row = %+v", reader.reads, row)
+			}
+			if why, fallback, err := ci.Fallback(t.Context(), "run-1"); err != nil || !fallback || why != reason.CIWrite {
+				t.Fatalf("after the failed read: %s, %v, %v", why, fallback, err)
+			}
+		})
+	}
 
 	t.Run("not yet read", func(t *testing.T) {
 		ci := NewCI(&ciStoreFake{rows: map[string]store.CarryRepoCI{}}, clean, &readerFake{})

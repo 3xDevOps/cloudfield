@@ -81,6 +81,7 @@ type Confiner interface {
 	Confine(ctx context.Context, run *domain.Run, ws *domain.Workspace, f carry.Facts) (carry.Confinement, error)
 	Record(ctx context.Context, run domain.RunID, c carry.Confinement) error
 	Wanted(ctx context.Context, run *domain.Run) (bool, error)
+	EverMarked(ctx context.Context, run domain.RunID) (bool, error)
 }
 
 type Config struct {

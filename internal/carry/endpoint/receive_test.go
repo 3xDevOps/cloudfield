@@ -2,6 +2,7 @@ package endpoint
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -280,6 +281,155 @@ func TestEndpointAllowedForcePushReachesForge(t *testing.T) {
 	if raised := e.carry.raised(); len(raised) != 0 {
 		t.Fatalf("raised %+v, want no request for an allowed force push", raised)
 	}
+	if got := e.carry.forcePushed(); len(got) != 1 {
+		t.Fatalf("force pushes used %v, want the one allowed", got)
+	}
+}
+
+// TestDroppedPushThenAmendIsNotForwardedAsRewrite holds that a push must
+// descend from the branch's last recorded forward, whatever the session
+// repository's branch holds, or it is a force push that needs a request.
+func TestDroppedPushThenAmendIsNotForwardedAsRewrite(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, envOptions{})
+	first := e.commit(t, "a.txt", "a")
+	if out, err := e.push("origin", "HEAD:"+testBranch); err != nil {
+		t.Fatalf("first push: %v\n%s", err, out)
+	}
+	second := e.commit(t, "b.txt", "b")
+	e.forwarded(t, second)
+	e.git(t, e.work, "commit", "--quiet", "--amend", "-m", "amended")
+	amended := e.git(t, e.work, "rev-parse", "HEAD")
+	if parent := e.git(t, e.work, "rev-parse", "HEAD^"); parent != first {
+		t.Fatalf("the amended commit's parent is %s, want %s", parent, first)
+	}
+	e.mustRefuse(t, carry.RefuseRewrite, "has been asked to allow this force push", "origin", "HEAD:"+testBranch)
+	raised := e.carry.raised()
+	if len(raised) != 1 || raised[0].Kind != carry.RequestForcePush || raised[0].Old != second || raised[0].New != amended {
+		t.Fatalf("raised %+v, want one force-push request %s..%s", raised, second, amended)
+	}
+}
+
+// TestQueuedStaleOldCannotRewriteForward holds that of two pushes that
+// both saw one tip, the one whose turn comes second is refused before
+// anything reaches the forge: its old commit is no longer the branch's tip.
+func TestQueuedStaleOldCannotRewriteForward(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, envOptions{})
+	tip := e.commit(t, "a.txt", "a")
+	if out, err := e.push("origin", "HEAD:"+testBranch); err != nil {
+		t.Fatalf("first push: %v\n%s", err, out)
+	}
+	other := filepath.Join(t.TempDir(), "other")
+	e.git(t, "", "clone", "--quiet", "--branch", testBranch, e.srv.URL+"/"+string(testWS)+".git", other)
+	if got := e.git(t, other, "rev-parse", "HEAD"); got != tip {
+		t.Fatalf("the second checkout is at %s, want %s", got, tip)
+	}
+	mine := e.commit(t, "b.txt", "b")
+	e.git(t, other, "commit", "--quiet", "--allow-empty", "-m", "sibling")
+	theirs := e.git(t, other, "rev-parse", "HEAD")
+
+	e.h.lockWait = time.Minute
+	unlock, ok := e.h.lock(context.Background(), e.h.repoPath(testRun, testWS))
+	if !ok {
+		t.Fatal("take the push slot")
+	}
+	e.posts.Store(0)
+	errs := make(chan error, 2)
+	for _, dir := range []string{e.work, other} {
+		go func() {
+			out, err := e.gitErr(dir, "push", "origin", "HEAD:"+testBranch)
+			if err != nil {
+				err = fmt.Errorf("%w: %s", err, out)
+			}
+			errs <- err
+		}()
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for e.posts.Load() < 2 {
+		if time.Now().After(deadline) {
+			unlock()
+			t.Fatal("the two pushes did not both reach the endpoint")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	unlock()
+	var failed int
+	for range 2 {
+		if err := <-errs; err != nil {
+			failed++
+			if !strings.Contains(err.Error(), msgStale(testBranch)) {
+				t.Errorf("the refused push said: %v", err)
+			}
+		}
+	}
+	if failed != 1 {
+		t.Fatalf("%d pushes refused, want one", failed)
+	}
+	if got := e.f.Ref(e.fullName, "refs/heads/"+testBranch); got != mine && got != theirs {
+		t.Fatalf("the forge's branch is %q, want one of %s and %s", got, mine, theirs)
+	}
+	if got := e.carry.lastRefusal(t).Kind; got != carry.RefuseStale {
+		t.Fatalf("recorded %q, want %q", got, carry.RefuseStale)
+	}
+	if raised := e.carry.raised(); len(raised) != 0 {
+		t.Fatalf("raised %+v, want no request for a stale push", raised)
+	}
+}
+
+// TestNamedExistingBranchRewriteRetry holds that the session sees the
+// forge's tip of a branch named at launch before its first push, a push
+// that does not descend from it asks for a force push, and once allowed
+// the same push replaces the forge's branch.
+func TestNamedExistingBranchRewriteRetry(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, envOptions{launch: true})
+	theirs := e.forgeCommit(t, testBranch, map[string]string{"other.txt": "o"})
+	mine := e.commit(t, "a.txt", "a")
+	if out, err := e.push("origin", "HEAD:"+testBranch); err == nil || !strings.Contains(out, "non-fast-forward") && !strings.Contains(out, "fetch first") {
+		t.Fatalf("a push that does not descend from the forge's tip: %v\n%s", err, out)
+	}
+	e.mustRefuse(t, carry.RefuseRewrite, "has been asked to allow this force push", "--force", "origin", "HEAD:"+testBranch)
+	if raised := e.carry.raised(); len(raised) != 1 || raised[0].Old != theirs || raised[0].New != mine {
+		t.Fatalf("raised %+v, want one force-push request %s..%s", raised, theirs, mine)
+	}
+	e.carry.allow("refs/heads/"+testBranch, theirs, mine)
+	if out, err := e.push("--force", "origin", "HEAD:"+testBranch); err != nil {
+		t.Fatalf("allowed force push: %v\n%s", err, out)
+	}
+	if got := e.f.Ref(e.fullName, "refs/heads/"+testBranch); got != mine {
+		t.Fatalf("the forge's branch is %q, want %s", got, mine)
+	}
+}
+
+// TestAllowedForcePushSurvivesUnreachableForge holds that an allowed force
+// push is used only by the push that reaches the forge.
+func TestAllowedForcePushSurvivesUnreachableForge(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, envOptions{})
+	e.forwarded(t, e.base)
+	e.git(t, e.work, "checkout", "--quiet", "--orphan", "unrelated")
+	orphan := e.commit(t, "b.txt", "b")
+	e.carry.allow("refs/heads/"+testBranch, e.base, orphan)
+	rules := "/repos/" + e.fullName + "/rules/branches/" + testBranch
+	e.f.Fail(http.MethodGet, rules, http.StatusBadGateway)
+	e.mustRefuse(t, carry.RefuseForgeUnreachable, "could not be read", "--force", "origin", "HEAD:"+testBranch)
+	if got := e.carry.forcePushed(); len(got) != 0 {
+		t.Fatalf("a refused push used the allowed force push: %v", got)
+	}
+	e.f.Fail(http.MethodGet, rules, 0)
+	if out, err := e.push("--force", "origin", "HEAD:"+testBranch); err != nil {
+		t.Fatalf("allowed force push after the forge answered again: %v\n%s", err, out)
+	}
+	if got := e.f.Ref(e.fullName, "refs/heads/"+testBranch); got != orphan {
+		t.Fatalf("the forge's branch is %q, want %s", got, orphan)
+	}
+	if got := e.carry.forcePushed(); len(got) != 1 {
+		t.Fatalf("force pushes used %v, want the one allowed", got)
+	}
+	if raised := e.carry.raised(); len(raised) != 0 {
+		t.Fatalf("raised %+v, want no request for an allowed force push", raised)
+	}
 }
 
 func TestEndpointForeignBranchAllowedForLaunchNamedBranch(t *testing.T) {
@@ -448,5 +598,58 @@ func TestEndpointExtraRepositoryOwnBranch(t *testing.T) {
 	}
 	if got := e.f.Ref(e.fullName, "refs/heads/"+libBranch); got != "" {
 		t.Fatalf("the primary repository took the lib branch at %s", got)
+	}
+}
+
+// TestCarryOriginChangeInvalidatesForwardAndTap holds that a forward
+// recorded for one repository counts as none once the workspace's origin
+// names another.
+func TestCarryOriginChangeInvalidatesForwardAndTap(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, envOptions{})
+	e.commit(t, "a.txt", "a")
+	if out, err := e.push("origin", "HEAD:"+testBranch); err != nil {
+		t.Fatalf("push to the first origin: %v\n%s", err, out)
+	}
+	const moved = "acme/moved"
+	e.f.CreateRepo(moved, forgetest.RepoOptions{})
+	e.store.setOrigin(testWS, "https://github.com/"+moved+".git")
+	head := e.commit(t, "b.txt", "b")
+	if out, err := e.push("origin", "HEAD:"+testBranch); err != nil {
+		t.Fatalf("push to the new origin: %v\n%s", err, out)
+	}
+	if got := e.f.Ref(moved, "refs/heads/"+testBranch); got != head {
+		t.Fatalf("the new origin's branch is %q, want %s", got, head)
+	}
+	fwd, err := e.store.GetCarryForward(t.Context(), testRun, testWS, testBranch)
+	if err != nil || fwd.Repository != moved || fwd.Head != head {
+		t.Fatalf("recorded forward %+v, %v; want %s at %s", fwd, err, moved, head)
+	}
+}
+
+// TestCarryOffLongDataDir holds that the endpoint creates nothing and
+// listens on nothing until a carried session first reaches it, and that a
+// data directory too long for a unix socket path still serves pushes.
+func TestCarryOffLongDataDir(t *testing.T) {
+	t.Parallel()
+	state := filepath.Join(t.TempDir(), strings.Repeat("long-data-directory-", 8))
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	idle, err := New(Config{StateDir: state})
+	if err != nil {
+		t.Fatal(err)
+	}
+	idle.Start(t.Context())
+	if entries, err := os.ReadDir(state); err != nil || len(entries) != 0 {
+		t.Fatalf("the data directory holds %v (err %v) before any carried session reached the endpoint", entries, err)
+	}
+	e := newEnv(t, envOptions{state: state})
+	head := e.commit(t, "a.txt", "a")
+	if out, err := e.push("origin", "HEAD:"+testBranch); err != nil {
+		t.Fatalf("push with a long data directory: %v\n%s", err, out)
+	}
+	if got := e.f.Ref(e.fullName, "refs/heads/"+testBranch); got != head {
+		t.Fatalf("the forge's branch is %q, want %s", got, head)
 	}
 }

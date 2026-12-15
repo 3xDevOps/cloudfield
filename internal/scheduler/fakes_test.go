@@ -831,10 +831,12 @@ type fakeGit struct {
 	reopenHook func(context.Context) error
 	// reopenOrigins is the origins the last ReopenRunCheckout was given.
 	reopenOrigins map[domain.WorkspaceID]string
+	// reopenCarried is the carried flag the last reopen or re-origin was given.
+	reopenCarried bool
 	// reorigins counts ReoriginRunCheckout calls.
 	reorigins int
-	// kept is what KeptCheckoutOf reports per checkout; absent is not kept.
-	kept map[domain.RunID]gitengine.KeptRunCheckout
+	// keptCheckouts is what KeptCheckoutOf reports per checkout; absent is not kept.
+	keptCheckouts map[domain.RunID]gitengine.KeptRunCheckout
 
 	mu sync.Mutex
 	// historyErr fails RemoveRunHistory.
@@ -1038,10 +1040,10 @@ func (g *fakeGit) CreateRunCheckoutAt(_ context.Context, ws domain.WorkspaceID, 
 	return path, branch, nil
 }
 
-func (g *fakeGit) ReoriginRunCheckout(_ context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, _ bool) error {
+func (g *fakeGit) ReoriginRunCheckout(_ context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, carried bool) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.reopenOrigins = maps.Clone(origins)
+	g.reopenOrigins, g.reopenCarried = maps.Clone(origins), carried
 	g.reorigins++
 	return nil
 }
@@ -1049,14 +1051,14 @@ func (g *fakeGit) ReoriginRunCheckout(_ context.Context, run *domain.Run, origin
 func (g *fakeGit) KeptCheckoutOf(key domain.RunID) (gitengine.KeptRunCheckout, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.kept[key], nil
+	return g.keptCheckouts[key], nil
 }
 
 // ReopenRunCheckout reuses a checkout CreateRunCheckoutAt left, and makes
 // any other new at the branch tip.
-func (g *fakeGit) ReopenRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, _, _ bool) (gitengine.Reopened, error) {
+func (g *fakeGit) ReopenRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, _, carried bool) (gitengine.Reopened, error) {
 	g.mu.Lock()
-	g.reopenOrigins = maps.Clone(origins)
+	g.reopenOrigins, g.reopenCarried = maps.Clone(origins), carried
 	hook := g.reopenHook
 	g.mu.Unlock()
 	if hook != nil {

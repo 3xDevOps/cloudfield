@@ -47,7 +47,7 @@ func init() {
 }
 
 func runRun(args []string) error {
-	if len(args) > 1 && args[0] == "lift" {
+	if len(args) > 1 && args[0] == "lift" && (args[1] == "--undo" || !strings.HasPrefix(args[1], "-")) {
 		return runLift(args[1:])
 	}
 	if len(args) > 1 && !strings.HasPrefix(args[1], "-") {

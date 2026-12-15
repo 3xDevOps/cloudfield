@@ -9,8 +9,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
@@ -35,6 +37,7 @@ type fakeCarry struct {
 	mu       sync.Mutex
 	confined map[domain.RunID]bool
 	allowed  map[string]bool
+	forced   []string
 	requests []carry.Request
 	logins   []domain.Run
 	refusals []carry.Refusal
@@ -60,10 +63,25 @@ func (c *fakeCarry) allow(ref, old, new string) {
 func (c *fakeCarry) ForcePushAllowed(_ context.Context, _ domain.RunID, _ domain.WorkspaceID, ref, old, new string) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.allowed[ref+" "+old+" "+new], nil
+}
+
+func (c *fakeCarry) ForcePushed(_ context.Context, _ domain.RunID, _ domain.WorkspaceID, ref, old, new string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	key := ref + " " + old + " " + new
-	ok := c.allowed[key]
+	if !c.allowed[key] {
+		return fmt.Errorf("no allowed force push %s", key)
+	}
 	delete(c.allowed, key)
-	return ok, nil
+	c.forced = append(c.forced, key)
+	return nil
+}
+
+func (c *fakeCarry) forcePushed() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.forced)
 }
 
 func (c *fakeCarry) Accepted(_ context.Context, _ domain.RunID, _ domain.WorkspaceID, ref string) error {
@@ -171,6 +189,14 @@ func (s *fakeStore) setRun(run domain.Run) {
 	s.runs[run.ID] = run
 }
 
+func (s *fakeStore) setOrigin(ws domain.WorkspaceID, origin string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	w := s.wss[ws]
+	w.Origin = origin
+	s.wss[ws] = w
+}
+
 type fakeRepos map[domain.WorkspaceID]string
 
 func (r fakeRepos) CarryRepo(_ context.Context, ws domain.WorkspaceID) (gitengine.CarryRepo, error) {
@@ -224,6 +250,8 @@ type env struct {
 	work     string
 	sandbox  []string
 	fullName string
+	// posts counts the pushes that reached the endpoint's receive-pack.
+	posts atomic.Int32
 }
 
 const (
@@ -238,6 +266,8 @@ type envOptions struct {
 	launch bool
 	// files are committed on the forge's main before the session starts.
 	files map[string]string
+	// state is the server's data directory; a new temporary one when empty.
+	state string
 }
 
 func newEnv(t testing.TB, opts envOptions) *env {
@@ -275,12 +305,10 @@ func newEnv(t testing.TB, opts envOptions) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A unix socket path is short; t.TempDir under a long test name is not.
-	state, err := os.MkdirTemp("", "cfe-")
-	if err != nil {
-		t.Fatal(err)
+	state := opts.state
+	if state == "" {
+		state = t.TempDir()
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(state) })
 	e.h, err = New(Config{
 		Carry: e.carry, Store: e.store, Repos: e.repos, Credentials: e.creds, Bus: e.bus,
 		StateDir: state, HookCommand: self,
@@ -291,9 +319,7 @@ func newEnv(t testing.TB, opts envOptions) *env {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	if err = e.h.Listen(ctx); err != nil {
-		t.Fatal(err)
-	}
+	e.h.Start(ctx)
 	e.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		run, err := e.store.GetRun(r.Context(), testRun)
 		if err != nil {
@@ -304,6 +330,9 @@ func newEnv(t testing.TB, opts envOptions) *env {
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
+		}
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/git-receive-pack") {
+			e.posts.Add(1)
 		}
 		e.h.ServeGit(w, r, run, ws)
 	}))
@@ -402,7 +431,7 @@ func (e *env) forwarded(t testing.TB, head string) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	hostGit(t, e.f, e.wsRepo, "push", "--quiet", e.f.GitURL(e.fullName), head+":refs/heads/"+testBranch)
+	hostGit(t, e.f, e.work, "push", "--quiet", e.f.GitURL(e.fullName), head+":refs/heads/"+testBranch)
 }
 
 // forgeCommit commits files on the forge's branch as another person would,

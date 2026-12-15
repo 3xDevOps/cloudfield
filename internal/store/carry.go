@@ -23,6 +23,7 @@ type CarryStore interface {
 	RecordCarrySandbox(ctx context.Context, s CarrySandbox) error
 	// NewestCarrySandbox returns run's newest sandbox, or ErrNotFound.
 	NewestCarrySandbox(ctx context.Context, run domain.RunID) (CarrySandbox, error)
+	MarkedCarryRuns(ctx context.Context) ([]domain.RunID, error)
 
 	LiftCarry(ctx context.Context, l CarryLift) error
 	UndoCarryLift(ctx context.Context, member domain.MemberID, root domain.RunID, by domain.MemberID, device string, at time.Time) error
@@ -36,12 +37,21 @@ type CarryStore interface {
 
 	CreateCarryRequest(ctx context.Context, r *CarryRequest) error
 	GetCarryRequest(ctx context.Context, id string) (*CarryRequest, error)
-	WaitingCarryRequest(ctx context.Context, run domain.RunID, kind, ref string) (*CarryRequest, error)
+	// WaitingCarryRequest returns the waiting request with r's run,
+	// workspace, kind, ref, repository and pull request number, or
+	// ErrNotFound.
+	WaitingCarryRequest(ctx context.Context, r CarryRequest) (*CarryRequest, error)
+	// SetCarryRequestHead sets the head a waiting request names.
+	SetCarryRequestHead(ctx context.Context, id, head string) error
 	DecideCarryRequest(ctx context.Context, id, state string, by domain.MemberID, device string, at time.Time) error
 	FinishCarryRequest(ctx context.Context, id, from, to, result string) error
+	AllowedCarryRewrite(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref, old, new string, notBefore time.Time) (string, error)
 	ConsumeCarryRewrite(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref, old, new string, notBefore time.Time) (string, error)
 	StaleCarryForcePushes(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref string, at time.Time) ([]CarryRequest, error)
 	WithdrawCarryRequests(ctx context.Context, run domain.RunID, at time.Time) ([]CarryRequest, error)
+	// WithdrawCarryMerges withdraws run's waiting merge requests for pull
+	// request number in repository, all but keep, and returns them.
+	WithdrawCarryMerges(ctx context.Context, run domain.RunID, repository string, number int, keep, result string, at time.Time) ([]CarryRequest, error)
 	CloseCarryLoginRequests(ctx context.Context, member domain.MemberID, at time.Time) ([]CarryRequest, error)
 	// WaitingCarryRequestsOf returns the waiting requests of run, oldest
 	// first; every run's when run is empty.
@@ -167,6 +177,28 @@ func (d *DB) RecordCarrySandbox(ctx context.Context, s CarrySandbox) error {
 		return fmt.Errorf("store: record carry sandbox: %w", mapConstraint(err, ErrNotFound))
 	}
 	return nil
+}
+
+// MarkedCarryRuns returns every run with a sandbox row that is confined or
+// names a reason.
+func (d *DB) MarkedCarryRuns(ctx context.Context) ([]domain.RunID, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT DISTINCT run_id FROM carry_sandboxes WHERE confined = 1 OR reason != ''`)
+	if err != nil {
+		return nil, fmt.Errorf("store: read marked carry runs: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var runs []domain.RunID
+	for rows.Next() {
+		var run domain.RunID
+		if err = rows.Scan(&run); err != nil {
+			return nil, fmt.Errorf("store: read marked carry runs: %w", err)
+		}
+		runs = append(runs, run)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: read marked carry runs: %w", err)
+	}
+	return runs, nil
 }
 
 func (d *DB) NewestCarrySandbox(ctx context.Context, run domain.RunID) (CarrySandbox, error) {
@@ -380,11 +412,12 @@ func (d *DB) GetCarryRequest(ctx context.Context, id string) (*CarryRequest, err
 
 // WaitingCarryRequest returns run's waiting request of kind for ref, or
 // ErrNotFound.
-func (d *DB) WaitingCarryRequest(ctx context.Context, run domain.RunID, kind, ref string) (*CarryRequest, error) {
+func (d *DB) WaitingCarryRequest(ctx context.Context, key CarryRequest) (*CarryRequest, error) {
 	r, err := scanCarryRequest(d.db.QueryRowContext(ctx,
 		`SELECT `+carryRequestColumns+` FROM carry_requests
-		WHERE run_id = ? AND state = 'waiting' AND kind = ? AND ref = ? ORDER BY created_at DESC LIMIT 1`,
-		run, kind, ref))
+		WHERE run_id = ? AND workspace_id = ? AND state = 'waiting' AND kind = ? AND ref = ? AND repository = ? AND pr_number = ?
+		ORDER BY created_at DESC LIMIT 1`,
+		key.RunID, key.WorkspaceID, key.Kind, key.Ref, key.Repository, key.PRNumber))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -392,6 +425,15 @@ func (d *DB) WaitingCarryRequest(ctx context.Context, run domain.RunID, kind, re
 		return nil, fmt.Errorf("store: read carry request: %w", err)
 	}
 	return r, nil
+}
+
+func (d *DB) SetCarryRequestHead(ctx context.Context, id, head string) error {
+	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
+		`UPDATE carry_requests SET new = ? WHERE id = ? AND state = 'waiting'`, head, id))
+	if err != nil {
+		return fmt.Errorf("store: set carry request head: %w", err)
+	}
+	return nil
 }
 
 // DecideCarryRequest moves a waiting request to state. It returns
@@ -432,23 +474,34 @@ func (d *DB) carryRequestMissed(ctx context.Context, id string) error {
 	return fmt.Errorf("store: carry request %s is %s: %w", id, r.State, ErrConflict)
 }
 
-// ConsumeCarryRewrite marks done one allowed force-push request of run that
-// names exactly ref, old and new and was allowed at or after notBefore, and
-// returns its id; "" when there is none.
+const allowedCarryRewrite = `SELECT id FROM carry_requests
+	WHERE run_id = ? AND workspace_id = ? AND kind = 'force_push' AND state = 'allowed'
+		AND ref = ? AND old = ? AND new = ? AND decided_at >= ?
+	ORDER BY decided_at DESC LIMIT 1`
+
+// AllowedCarryRewrite returns the id of an allowed force-push request of
+// run that names exactly ref, old and new and was allowed at or after
+// notBefore; "" when there is none.
+func (d *DB) AllowedCarryRewrite(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref, old, new string, notBefore time.Time) (string, error) {
+	return d.carryRewrite(ctx, "read allowed carry rewrite", allowedCarryRewrite, run, ws, ref, old, new, notBefore)
+}
+
+// ConsumeCarryRewrite marks done the request AllowedCarryRewrite returns
+// and returns its id; "" when there is none.
 func (d *DB) ConsumeCarryRewrite(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, ref, old, new string, notBefore time.Time) (string, error) {
+	return d.carryRewrite(ctx, "consume carry rewrite",
+		`UPDATE carry_requests SET state = 'done', result = 'pushed' WHERE id = (`+allowedCarryRewrite+`) RETURNING id`,
+		run, ws, ref, old, new, notBefore)
+}
+
+func (d *DB) carryRewrite(ctx context.Context, what, query string, run domain.RunID, ws domain.WorkspaceID, ref, old, new string, notBefore time.Time) (string, error) {
 	var id string
-	err := d.db.QueryRowContext(ctx,
-		`UPDATE carry_requests SET state = 'done', result = 'pushed'
-		WHERE id = (SELECT id FROM carry_requests
-			WHERE run_id = ? AND workspace_id = ? AND kind = 'force_push' AND state = 'allowed'
-				AND ref = ? AND old = ? AND new = ? AND decided_at >= ?
-			ORDER BY decided_at DESC LIMIT 1)
-		RETURNING id`, run, ws, ref, old, new, notBefore.UnixNano()).Scan(&id)
+	err := d.db.QueryRowContext(ctx, query, run, ws, ref, old, new, notBefore.UnixNano()).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("store: consume carry rewrite: %w", err)
+		return "", fmt.Errorf("store: %s: %w", what, err)
 	}
 	return id, nil
 }
@@ -469,6 +522,13 @@ func (d *DB) WithdrawCarryRequests(ctx context.Context, run domain.RunID, at tim
 		`UPDATE carry_requests SET state = 'withdrawn', result = 'closed', decided_at = COALESCE(decided_at, ?)
 		WHERE run_id = ? AND state IN ('waiting', 'allowed')
 		RETURNING `+carryRequestColumns, at.UnixNano(), run)
+}
+
+func (d *DB) WithdrawCarryMerges(ctx context.Context, run domain.RunID, repository string, number int, keep, result string, at time.Time) ([]CarryRequest, error) {
+	return d.queryCarryRequests(ctx, "withdraw carry merge requests",
+		`UPDATE carry_requests SET state = 'withdrawn', result = ?, decided_at = ?
+		WHERE run_id = ? AND kind = 'merge' AND state = 'waiting' AND repository = ? AND pr_number = ? AND id != ?
+		RETURNING `+carryRequestColumns, result, at.UnixNano(), run, repository, number, keep)
 }
 
 // CloseCarryLoginRequests marks done the waiting GitHub login requests of

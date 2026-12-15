@@ -30,7 +30,7 @@ func TestCarryTablesConstraints(t *testing.T) {
 				t.Errorf("accepted %s", q)
 			}
 		}
-		for _, kind := range []string{"ref", "tag", "delete", "push_option", "rewrite", "workflow", "default_branch",
+		for _, kind := range []string{"ref", "tag", "delete", "push_option", "rewrite", "stale", "workflow", "default_branch",
 			"foreign_branch", "forge_refused", "forge_unreachable", "no_login", "mail", "method"} {
 			r := CarryRefusal{RunID: run.ID, TreeRoot: run.ID, WorkspaceID: ws.ID, Kind: kind, Message: "refused", At: at}
 			if err := db.InsertCarryRefusal(ctx, &r); err != nil {
@@ -54,12 +54,21 @@ func TestCarryTablesConstraints(t *testing.T) {
 				t.Fatalf("sandbox %d: %v", i, err)
 			}
 		}
-		if err := db.RecordCarrySandbox(ctx, CarrySandbox{RunID: run.ID, Sandbox: "c2", StartedAt: at}); !errors.Is(err, ErrConflict) {
-			t.Fatalf("same sandbox twice: %v", err)
-		}
 		s, err := db.NewestCarrySandbox(ctx, run.ID)
 		if err != nil || s.Sandbox != "c2" || !s.Confined {
 			t.Fatalf("newest: %+v err %v", s, err)
+		}
+		// A second start of the run in the same sandbox is a start of its own.
+		if err = db.RecordCarrySandbox(ctx, CarrySandbox{RunID: run.ID, Sandbox: "c2", Reason: "machine", StartedAt: at.Add(2 * time.Minute)}); err != nil {
+			t.Fatalf("same sandbox again: %v", err)
+		}
+		s, err = db.NewestCarrySandbox(ctx, run.ID)
+		if err != nil || s.Sandbox != "c2" || s.Confined || s.Reason != "machine" {
+			t.Fatalf("newest after a second start in c2: %+v err %v", s, err)
+		}
+		var starts int
+		if err = db.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM carry_sandboxes WHERE run_id = ?`, run.ID).Scan(&starts); err != nil || starts != 3 {
+			t.Fatalf("starts kept: %d %v", starts, err)
 		}
 	})
 
@@ -144,7 +153,7 @@ func TestCarryTablesConstraints(t *testing.T) {
 		if push.ID[:6] != "carry-" || push.State != "waiting" {
 			t.Fatalf("created %+v", push)
 		}
-		if got, err := db.WaitingCarryRequest(ctx, run.ID, "force_push", "refs/heads/b"); err != nil || got.ID != push.ID {
+		if got, err := db.WaitingCarryRequest(ctx, CarryRequest{RunID: run.ID, WorkspaceID: ws.ID, Kind: "force_push", Ref: "refs/heads/b"}); err != nil || got.ID != push.ID {
 			t.Fatalf("waiting: %+v %v", got, err)
 		}
 		if id, err := db.ConsumeCarryRewrite(ctx, run.ID, ws.ID, "refs/heads/b", "o1", "n1", at); err != nil || id != "" {
@@ -165,8 +174,16 @@ func TestCarryTablesConstraints(t *testing.T) {
 		if id, _ := db.ConsumeCarryRewrite(ctx, run.ID, ws.ID, "refs/heads/b", "o1", "n1", at.Add(2*time.Minute)); id != "" {
 			t.Fatal("consumed a rewrite allowed before notBefore")
 		}
+		for range 2 {
+			if id, err := db.AllowedCarryRewrite(ctx, run.ID, ws.ID, "refs/heads/b", "o1", "n1", at); err != nil || id != push.ID {
+				t.Fatalf("allowed: %q %v", id, err)
+			}
+		}
 		if id, err := db.ConsumeCarryRewrite(ctx, run.ID, ws.ID, "refs/heads/b", "o1", "n1", at); err != nil || id != push.ID {
 			t.Fatalf("consume: %q %v", id, err)
+		}
+		if id, _ := db.AllowedCarryRewrite(ctx, run.ID, ws.ID, "refs/heads/b", "o1", "n1", at); id != "" {
+			t.Fatal("a consumed rewrite reads as allowed")
 		}
 		if id, _ := db.ConsumeCarryRewrite(ctx, run.ID, ws.ID, "refs/heads/b", "o1", "n1", at); id != "" {
 			t.Fatal("consumed one allowance twice")

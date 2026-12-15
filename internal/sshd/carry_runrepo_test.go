@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/forgewrite"
 	githubservice "github.com/3xDevOps/cloudfield/internal/github"
@@ -26,8 +27,20 @@ type carryFake struct {
 	confined  bool
 	forwarded string
 	lifted    bool
+	owner     domain.MemberID
+	askErr    error
 	requests  []string
 	shown     carry.Request
+	withdrawn []string
+	waiting   []carry.Request
+	// liftMu stands for the lock a lift and its undo take.
+	liftMu sync.Mutex
+}
+
+func (f *carryFake) Owner(context.Context, domain.RunID) (domain.MemberID, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.owner, nil
 }
 
 func (f *carryFake) Confined(context.Context, domain.RunID) (bool, error) {
@@ -48,11 +61,43 @@ func (f *carryFake) Lifted(context.Context, domain.RunID) (bool, error) {
 	return f.lifted, nil
 }
 
+func (f *carryFake) WhileLifted(ctx context.Context, run domain.RunID, fn func(context.Context) error) (bool, error) {
+	f.liftMu.Lock()
+	defer f.liftMu.Unlock()
+	confined, _ := f.Confined(ctx, run)
+	lifted, _ := f.Lifted(ctx, run)
+	if !confined || !lifted {
+		return false, nil
+	}
+	return true, fn(ctx)
+}
+
+func (f *carryFake) WithdrawMerges(_ context.Context, _ domain.RunID, repository string, number int, keep, result string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.withdrawn = append(f.withdrawn, fmt.Sprintf("%s#%d but %q: %s", repository, number, keep, result))
+	f.waiting = slices.DeleteFunc(f.waiting, func(r carry.Request) bool {
+		return r.Repository == repository && r.PRNumber == number && r.ID != keep
+	})
+	return nil
+}
+
 func (f *carryFake) RequestMerge(_ context.Context, _ domain.Run, _ domain.WorkspaceID, shown carry.Request) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.askErr != nil {
+		return "", f.askErr
+	}
 	f.requests, f.shown = append(f.requests, "merge"), shown
-	return "carry-merge-1", nil
+	shown.ID = fmt.Sprintf("carry-merge-%d", len(f.waiting)+1)
+	f.waiting = append(f.waiting, shown)
+	return shown.ID, nil
+}
+
+func (f *carryFake) Waiting(context.Context, domain.RunID) ([]carry.Request, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]carry.Request(nil), f.waiting...), nil
 }
 
 func (f *carryFake) RequestLogin(context.Context, domain.Run, error) (string, error) {
@@ -60,6 +105,15 @@ func (f *carryFake) RequestLogin(context.Context, domain.Run, error) (string, er
 	defer f.mu.Unlock()
 	f.requests = append(f.requests, "github_login")
 	return "carry-login-1", nil
+}
+
+func (f *carryFake) lastWithdrawn() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.withdrawn) == 0 {
+		return ""
+	}
+	return f.withdrawn[len(f.withdrawn)-1]
 }
 
 func (f *carryFake) raised() []string {
@@ -74,6 +128,7 @@ type forgeFake struct {
 	mu      sync.Mutex
 	created bool
 	err     error
+	onMerge func()
 	calls   []string
 	targets []forgewrite.Target
 }
@@ -93,6 +148,9 @@ func (f *forgeFake) MergePR(_ context.Context, t forgewrite.Target, number int, 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls, f.targets = append(f.calls, "merge "+method+" "+expectedHead), append(f.targets, t)
+	if f.onMerge != nil {
+		f.onMerge()
+	}
 	if f.err != nil {
 		return forgewrite.PR{}, f.err
 	}
@@ -137,6 +195,7 @@ func newCarryPREnv(t *testing.T, confined bool) carryPREnv {
 		}
 		return repoLocalExec(ctx, id, argv, dir)
 	})
+	c.carry.owner = c.member.ID
 	repoGit(t, fixture.dir, "checkout", "-q", "-b", "aether/run-x-do-things")
 	if err := c.store.SetWorkspaceOrigin(t.Context(), c.ws.ID, "https://github.com/acme/app.git"); err != nil {
 		t.Fatal(err)
@@ -169,7 +228,7 @@ func (c carryPREnv) usedGH() bool {
 // merge request and the missing login raise a request to the person.
 func TestCarryPRMethodsGateWalk(t *testing.T) {
 	c := newCarryPREnv(t, false)
-	create := protocol.CarryPRCreateParams{Title: "Fix it", Body: "What changed"}
+	create := protocol.CarryPRCreateParams{Head: carryHead, Title: "Fix it", Body: "What changed"}
 
 	_, perr := c.session(t, protocol.MethodCarryPRCreate, create)
 	if perr == nil || perr.Code != protocol.CodeDenied || perr.Message != "carry.pr.create: this session is not carried; use gh in this session" {
@@ -227,6 +286,10 @@ func TestCarryPRMethodsGateWalk(t *testing.T) {
 		}
 	}
 
+	if _, perr = c.session(t, protocol.MethodCarryPRMerge, protocol.CarryPRMergeParams{Method: "octopus"}); perr == nil || perr.Code != protocol.CodeInvalidParams {
+		t.Fatalf("merge method octopus: %+v", perr)
+	}
+
 	c.carry.lifted = true
 	merged, perr := c.session(t, protocol.MethodCarryPRMerge, protocol.CarryPRMergeParams{Method: "rebase"})
 	if perr != nil || merged.State != "merged" || merged.Requested != "" {
@@ -234,6 +297,9 @@ func TestCarryPRMethodsGateWalk(t *testing.T) {
 	}
 	if made := c.forge.made(); !slices.Equal(made, []string{"merge rebase " + carryHead}) {
 		t.Fatalf("lifted merge = %v", made)
+	}
+	if c.carry.lastWithdrawn() != `acme/app#12 but "": merged` {
+		t.Fatalf("after the lifted merge, withdrawn = %v", c.carry.withdrawn)
 	}
 	c.carry.lifted = false
 
@@ -263,7 +329,8 @@ func TestCarryPRMethodsGateWalk(t *testing.T) {
 func TestConfinedRunPRCreateGoesHostSide(t *testing.T) {
 	c := newCarryPREnv(t, true)
 	c.carry.forwarded = carryHead
-	value, perr := c.srv.dispatch(t.Context(), c.member.ID, protocol.MethodRunPRCreate, repoParams(t, map[string]any{"run_id": string(c.run.ID), "title": "Fix it", "body": "Text"}))
+	value, perr := c.srv.dispatch(t.Context(), c.member.ID, protocol.MethodRunPRCreate, repoParams(t, map[string]any{"run_id": string(c.run.ID), "title": "Fix it", "body": "Text",
+		"expected": map[string]string{"branch": "aether/run-x-do-things", "head": carryHead}}))
 	if perr != nil {
 		t.Fatal(perr)
 	}
@@ -285,7 +352,7 @@ func TestConfinedRunPRCreateGoesHostSide(t *testing.T) {
 func TestConfinedRunPRFeedbackReadsHostSide(t *testing.T) {
 	c := newCarryPREnv(t, true)
 	c.carry.forwarded = carryHead
-	if _, perr := c.session(t, protocol.MethodCarryPRCreate, protocol.CarryPRCreateParams{Title: "Fix it", Body: "Text"}); perr != nil {
+	if _, perr := c.session(t, protocol.MethodCarryPRCreate, protocol.CarryPRCreateParams{Head: carryHead, Title: "Fix it", Body: "Text"}); perr != nil {
 		t.Fatal(perr)
 	}
 	value, perr := c.srv.dispatch(t.Context(), c.member.ID, protocol.MethodRunPRFeedback, repoParams(t, map[string]any{"run_id": string(c.run.ID)}))
@@ -360,11 +427,16 @@ func TestUnconfinedRunRepoUnchanged(t *testing.T) {
 	}
 }
 
+// person is the context of the member's own signed-in connection.
+func (c carryPREnv) person(t *testing.T) context.Context {
+	return context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: c.member.ID, device: "dev-laptop"})
+}
+
 // openCarriedPR has the confined session open its pull request #12.
 func (c carryPREnv) openCarriedPR(t *testing.T) {
 	t.Helper()
 	c.carry.forwarded = carryHead
-	if _, perr := c.session(t, protocol.MethodCarryPRCreate, protocol.CarryPRCreateParams{Title: "Fix it", Body: "Text"}); perr != nil {
+	if _, perr := c.session(t, protocol.MethodCarryPRCreate, protocol.CarryPRCreateParams{Head: carryHead, Title: "Fix it", Body: "Text"}); perr != nil {
 		t.Fatal(perr)
 	}
 	c.forge.made()
@@ -376,7 +448,7 @@ func TestConnectorCannotMergeCarriedRun(t *testing.T) {
 	connector := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: c.member.ID, connector: "conn-1", connectorClient: "ChatGPT",
 		scopes: []string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl}})
 	assistant := context.WithValue(t.Context(), assistantCallKey{}, true)
-	params := repoParams(t, map[string]any{"run_id": string(c.run.ID)})
+	params := repoParams(t, map[string]any{"run_id": string(c.run.ID), "expected_head": carryHead})
 	for _, tc := range []struct {
 		name  string
 		ctx   context.Context
@@ -384,7 +456,8 @@ func TestConnectorCannotMergeCarriedRun(t *testing.T) {
 	}{
 		{"connector", connector, false},
 		{"assistant", assistant, false},
-		{"person", t.Context(), true},
+		{"a call that names no member", t.Context(), false},
+		{"person", c.person(t), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			value, perr := c.srv.dispatch(tc.ctx, c.member.ID, protocol.MethodRunPRMerge, params)
@@ -406,6 +479,30 @@ func TestConnectorCannotMergeCarriedRun(t *testing.T) {
 	}
 }
 
+// TestCarriedMergeOnlyForTreeOwner: a member who may push to and steer a
+// carried session but does not own its tree is refused run.pr.merge, and
+// nothing is written to the forge.
+func TestCarriedMergeOnlyForTreeOwner(t *testing.T) {
+	c := newCarryPREnv(t, true)
+	c.openCarriedPR(t)
+	params := repoParams(t, map[string]any{"run_id": string(c.run.ID), "expected_head": carryHead})
+	c.carry.owner = "mem-tree-owner"
+	value, perr := c.srv.dispatch(c.person(t), c.member.ID, protocol.MethodRunPRMerge, params)
+	if perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "who owns this carried session") {
+		t.Fatalf("a member who is not the owner merged: %s, %+v", value, perr)
+	}
+	if made := c.forge.made(); len(made) != 0 {
+		t.Fatalf("forge writes for a refused merge: %v", made)
+	}
+	c.carry.owner = c.member.ID
+	if _, perr = c.srv.dispatch(c.person(t), c.member.ID, protocol.MethodRunPRMerge, params); perr != nil {
+		t.Fatalf("the owner's merge: %+v", perr)
+	}
+	if made := c.forge.made(); !slices.Equal(made, []string{"merge squash " + carryHead}) {
+		t.Fatalf("the owner's merge wrote %v", made)
+	}
+}
+
 // TestCarryMergeTapBindsShownTarget: a person's tap merges only what the
 // merge request showed. When the pull request changed, nothing is merged
 // and a new request shows what it is now.
@@ -421,6 +518,7 @@ func TestCarryMergeTapBindsShownTarget(t *testing.T) {
 	if c.carry.shown != shown {
 		t.Fatalf("the request showed %+v, want %+v", c.carry.shown, shown)
 	}
+	shown.ID, shown.State, shown.DecidedBy = "carry-merge-1", carry.RequestAllowed, c.member.ID
 
 	moved := strings.Repeat("b", 40)
 	for _, tc := range []struct {
@@ -438,7 +536,7 @@ func TestCarryMergeTapBindsShownTarget(t *testing.T) {
 			before := len(c.carry.requests)
 			tc.change()
 			_, err := c.srv.MergeCarriedPR(t.Context(), shown)
-			if !errors.Is(err, forgewrite.ErrShownChanged) || !strings.Contains(err.Error(), "request carry-merge-1 asks again") {
+			if !errors.Is(err, forgewrite.ErrShownChanged) || !strings.Contains(err.Error(), fmt.Sprintf("request carry-merge-%d asks again", len(c.carry.waiting))) {
 				t.Fatalf("changed merge: %v", err)
 			}
 			if len(c.carry.requests) != before+1 || !tc.want(c.carry.shown) {
@@ -450,13 +548,284 @@ func TestCarryMergeTapBindsShownTarget(t *testing.T) {
 		t.Fatalf("merges sent while the pull request was changed: %v", made)
 	}
 
+	for _, tc := range []struct {
+		name, want string
+		change     func()
+	}{
+		{"asking again fails", "asking again failed: the store is closed", func() {
+			c.github.snap.BaseRef, c.carry.askErr = "dev", errors.New("the store is closed")
+		}},
+		{"reading again fails", "reading #12 again failed: github: API request failed", func() {
+			c.forge.err = fmt.Errorf("%w: head moved", forgewrite.ErrShownChanged)
+			c.forge.onMerge = func() { c.github.err = errors.New("github: API request failed") }
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := len(c.carry.requests)
+			tc.change()
+			_, err := c.srv.MergeCarriedPR(t.Context(), shown)
+			c.github.snap.BaseRef, c.github.err, c.carry.askErr, c.forge.err, c.forge.onMerge = "main", nil, nil, nil, nil
+			c.forge.made()
+			if err == nil || errors.Is(err, forgewrite.ErrShownChanged) || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v; want a plain error with %q, so the request is not withdrawn", err, tc.want)
+			}
+			if len(c.carry.requests) != before {
+				t.Fatalf("asked again: %v", c.carry.requests[before:])
+			}
+		})
+	}
+
 	c.github.snap.BaseRef, c.github.snap.HeadSHA, c.github.account.Login, c.forge.err = "main", carryHead, "octocat", nil
 	line, err := c.srv.MergeCarriedPR(t.Context(), shown)
 	if err != nil || line != "merged #12 into main" {
 		t.Fatalf("merge as shown: %q, %v", line, err)
 	}
+	if c.carry.lastWithdrawn() != `acme/app#12 but "carry-merge-1": merged` {
+		t.Fatalf("after the tap's merge, withdrawn = %v", c.carry.withdrawn)
+	}
 	target := c.forge.targets[len(c.forge.targets)-1]
 	if made := c.forge.made(); !slices.Equal(made, []string{"merge merge " + carryHead}) || target.BaseBranch != "main" || target.Login != "octocat" {
 		t.Fatalf("merge = %v to %+v", made, target)
+	}
+}
+
+// TestCarryDirectMergeRequiresOwnerAndShownHead: run.pr.merge on a carried
+// session merges only for the owner of its tree, from their own connection,
+// at the head commit they name.
+func TestCarryDirectMergeRequiresOwnerAndShownHead(t *testing.T) {
+	c := newCarryPREnv(t, true)
+	c.openCarriedPR(t)
+	merge := func(ctx context.Context, params map[string]any) (protocol.RunPRMergeResult, *protocol.Error) {
+		params["run_id"] = string(c.run.ID)
+		value, perr := c.srv.dispatch(ctx, c.member.ID, protocol.MethodRunPRMerge, repoParams(t, params))
+		var result protocol.RunPRMergeResult
+		if perr == nil {
+			if err := json.Unmarshal(value, &result); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return result, perr
+	}
+	if _, perr := merge(c.person(t), map[string]any{}); perr == nil || perr.Code != protocol.CodeInvalidParams || !strings.Contains(perr.Message, "expected_head") {
+		t.Fatalf("no head named: %+v", perr)
+	}
+	if _, perr := merge(c.person(t), map[string]any{"expected_head": carryHead, "method": "octopus"}); perr == nil || perr.Code != protocol.CodeInvalidParams {
+		t.Fatalf("merge method octopus: %+v", perr)
+	}
+	c.carry.owner = "mem-tree-owner"
+	if _, perr := merge(c.person(t), map[string]any{"expected_head": carryHead}); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Fatalf("not the owner: %+v", perr)
+	}
+	c.carry.owner = c.member.ID
+	if made := c.forge.made(); len(made) != 0 {
+		t.Fatalf("refused merges reached the forge: %v", made)
+	}
+	moved := strings.Repeat("b", 40)
+	if _, perr := merge(c.person(t), map[string]any{"expected_head": moved}); perr != nil {
+		t.Fatalf("merge at a named head: %+v", perr)
+	}
+	if made := c.forge.made(); !slices.Equal(made, []string{"merge squash " + moved}) {
+		t.Fatalf("the forge was asked %v; want it pinned to the named head", made)
+	}
+	if result, perr := merge(c.person(t), map[string]any{"expected_head": carryHead}); perr != nil || !result.Merged {
+		t.Fatalf("the owner's merge: %+v, %+v", result, perr)
+	}
+}
+
+// TestCarryMergeAskedTwiceReusesTheRequest: a session that asks again to
+// merge the same pull request gets the request that already waits; once the
+// pull request shows another base, it gets a new one and the older one is
+// withdrawn.
+func TestCarryMergeAskedTwiceReusesTheRequest(t *testing.T) {
+	c := newCarryPREnv(t, true)
+	c.openCarriedPR(t)
+	first, perr := c.session(t, protocol.MethodCarryPRMerge, protocol.CarryPRMergeParams{})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	second, perr := c.session(t, protocol.MethodCarryPRMerge, protocol.CarryPRMergeParams{})
+	if perr != nil || second.Requested != first.Requested {
+		t.Fatalf("asked again: %+v, %+v; want %s", second, perr, first.Requested)
+	}
+	if raised := c.carry.raised(); !slices.Equal(raised, []string{"merge"}) {
+		t.Fatalf("raised %v; want one merge request", raised)
+	}
+	c.github.snap.BaseRef = "dev"
+	third, perr := c.session(t, protocol.MethodCarryPRMerge, protocol.CarryPRMergeParams{})
+	if perr != nil || third.Requested == first.Requested {
+		t.Fatalf("asked after the base changed: %+v, %+v; want a new request", third, perr)
+	}
+	if raised := c.carry.raised(); !slices.Equal(raised, []string{"merge"}) {
+		t.Fatalf("raised %v; want one new merge request", raised)
+	}
+	waiting, err := c.carry.Waiting(t.Context(), c.run.ID)
+	if err != nil || len(waiting) != 1 || waiting[0].ID != third.Requested || waiting[0].Base != "dev" {
+		t.Fatalf("waiting = %+v, %v; want only %s with base dev", waiting, err, third.Requested)
+	}
+	if want := fmt.Sprintf("acme/app#12 but %q: replaced", third.Requested); c.carry.lastWithdrawn() != want {
+		t.Fatalf("withdrawn %q, want %q", c.carry.lastWithdrawn(), want)
+	}
+}
+
+// TestUndoDuringSnapshotStopsLiftedMerge: a lift undone while the merge
+// reads the pull request turns the session's merge into a request.
+func TestUndoDuringSnapshotStopsLiftedMerge(t *testing.T) {
+	c := newCarryPREnv(t, true)
+	c.openCarriedPR(t)
+	c.carry.lifted = true
+	c.github.betweenPages = func() {
+		c.carry.mu.Lock()
+		c.carry.lifted = false
+		c.carry.mu.Unlock()
+	}
+	asked, perr := c.session(t, protocol.MethodCarryPRMerge, protocol.CarryPRMergeParams{})
+	if perr != nil || asked.Requested == "" {
+		t.Fatalf("after the undo: %+v, %+v", asked, perr)
+	}
+	if made := c.forge.made(); len(made) != 0 {
+		t.Fatalf("merged after the undo: %v", made)
+	}
+}
+
+// TestCarryCreateRequiresCurrentForward: a pull request opens only for the
+// commit last forwarded to GitHub.
+func TestCarryCreateRequiresCurrentForward(t *testing.T) {
+	c := newCarryPREnv(t, true)
+	c.carry.forwarded = strings.Repeat("2", 40)
+	_, perr := c.session(t, protocol.MethodCarryPRCreate, protocol.CarryPRCreateParams{Head: carryHead, Title: "Fix it", Body: "Text"})
+	if perr == nil || perr.Message != "carry.pr.create: push first: git push origin HEAD:aether/run-x-do-things" {
+		t.Fatalf("an earlier forward: %+v", perr)
+	}
+	value, perr := c.srv.dispatch(t.Context(), c.member.ID, protocol.MethodRunPRCreate, repoParams(t, map[string]any{"run_id": string(c.run.ID), "title": "Fix it", "body": "Text",
+		"expected": map[string]string{"branch": "aether/run-x-do-things", "head": carryHead}}))
+	var result protocol.RunPRCreateResult
+	if perr != nil || json.Unmarshal(value, &result) != nil || !strings.Contains(result.Error, "push first") {
+		t.Fatalf("run.pr.create on an earlier forward: %s, %+v", value, perr)
+	}
+	if made := c.forge.made(); len(made) != 0 {
+		t.Fatalf("created on an earlier forward: %v", made)
+	}
+	c.carry.forwarded = carryHead
+	if opened, perr := c.session(t, protocol.MethodCarryPRCreate, protocol.CarryPRCreateParams{Head: carryHead, Title: "Fix it", Body: "Text"}); perr != nil || opened.Number != 12 {
+		t.Fatalf("the current forward: %+v, %+v", opened, perr)
+	}
+}
+
+// allowed is the merge request the session raised, allowed by the owner.
+func (c carryPREnv) allowed(t *testing.T) carry.Request {
+	t.Helper()
+	if asked, perr := c.session(t, protocol.MethodCarryPRMerge, protocol.CarryPRMergeParams{}); perr != nil || asked.Requested == "" {
+		t.Fatalf("merge request: %+v, %+v", asked, perr)
+	}
+	r := c.carry.shown
+	r.ID, r.State, r.DecidedBy = "carry-merge-1", carry.RequestAllowed, c.member.ID
+	return r
+}
+
+// TestCarryMergeConflictReasks: a merge GitHub refuses because the head
+// moved after the last read asks the person again with the new head.
+func TestCarryMergeConflictReasks(t *testing.T) {
+	c := newCarryPREnv(t, true)
+	c.openCarriedPR(t)
+	r := c.allowed(t)
+	moved := strings.Repeat("b", 40)
+	c.forge.err = fmt.Errorf("#12 changed before the merge: %w: %w", &forgewrite.Error{Status: 409, Message: "Head branch was modified"}, forgewrite.ErrShownChanged)
+	c.forge.onMerge = func() { c.github.snap.HeadSHA = moved }
+	_, err := c.srv.MergeCarriedPR(t.Context(), r)
+	if !errors.Is(err, forgewrite.ErrShownChanged) || !strings.Contains(err.Error(), "asks again") {
+		t.Fatalf("conflict: %v", err)
+	}
+	if c.carry.shown.Head != moved {
+		t.Fatalf("asked again showing %+v", c.carry.shown)
+	}
+}
+
+// TestCarryTapOnMergedPullRequestEndsTheRequest: a tap on a merge request
+// whose pull request GitHub already merged writes nothing to the forge,
+// asks nothing new, and ends the other waiting requests for it.
+func TestCarryTapOnMergedPullRequestEndsTheRequest(t *testing.T) {
+	c := newCarryPREnv(t, true)
+	c.openCarriedPR(t)
+	r := c.allowed(t)
+	c.github.snap.State, c.github.snap.HeadSHA = "merged", strings.Repeat("c", 40)
+	before := len(c.carry.requests)
+	_, err := c.srv.MergeCarriedPR(t.Context(), r)
+	if !errors.Is(err, reason.ErrAlreadyMerged) || errors.Is(err, forgewrite.ErrShownChanged) {
+		t.Fatalf("tap on a merged pull request: %v", err)
+	}
+	if made := c.forge.made(); len(made) != 0 || len(c.carry.requests) != before {
+		t.Fatalf("merged %v or asked again %v", made, c.carry.requests[before:])
+	}
+	if c.carry.lastWithdrawn() != `acme/app#12 but "carry-merge-1": merged` {
+		t.Fatalf("withdrawn = %v", c.carry.withdrawn)
+	}
+}
+
+// TestCarryOriginChangeInvalidatesForwardAndTap: a tap after the workspace
+// origin moved to another repository merges nothing and asks nothing new.
+func TestCarryOriginChangeInvalidatesForwardAndTap(t *testing.T) {
+	c := newCarryPREnv(t, true)
+	c.openCarriedPR(t)
+	r := c.allowed(t)
+	if err := c.store.SetWorkspaceOrigin(t.Context(), c.ws.ID, "https://github.com/acme/other.git"); err != nil {
+		t.Fatal(err)
+	}
+	before := len(c.carry.requests)
+	_, err := c.srv.MergeCarriedPR(t.Context(), r)
+	if !errors.Is(err, reason.ErrTargetGone) || errors.Is(err, forgewrite.ErrShownChanged) || !strings.Contains(err.Error(), "acme/other") {
+		t.Fatalf("tap after the origin moved: %v", err)
+	}
+	if made := c.forge.made(); len(made) != 0 || len(c.carry.requests) != before {
+		t.Fatalf("merged %v or asked again %v after the origin moved", made, c.carry.requests[before:])
+	}
+}
+
+// TestCarriedForgeCallsUseTreeOwnersLogin: a session in a tree another
+// member owns reads, opens and merges with the owner's login, and only the
+// owner's decision merges.
+func TestCarriedForgeCallsUseTreeOwnersLogin(t *testing.T) {
+	c := newCarryPREnv(t, true)
+	_, root := addMember(t, c.testEnv, "Rosa", domain.RoleCollaborator, false)
+	c.carry.owner = root.ID
+	c.openCarriedPR(t)
+	if target := c.forge.targets[len(c.forge.targets)-1]; target.Member != root.ID {
+		t.Fatalf("created with %s's login", target.Member)
+	}
+	r := c.allowed(t)
+	if !slices.ContainsFunc(c.github.lookups, func(l string) bool { return strings.HasPrefix(l, "snapshot "+string(root.ID)+" acme/app#12") }) {
+		t.Fatalf("lookups = %v; want the owner's login", c.github.lookups)
+	}
+	if _, err := c.srv.MergeCarriedPR(t.Context(), r); err == nil {
+		t.Fatal("a request the owner did not decide merged")
+	}
+	r.DecidedBy = root.ID
+	if _, err := c.srv.MergeCarriedPR(t.Context(), r); err != nil {
+		t.Fatalf("the owner's merge: %v", err)
+	}
+	if target := c.forge.targets[len(c.forge.targets)-1]; target.Member != root.ID {
+		t.Fatalf("merged with %s's login", target.Member)
+	}
+}
+
+// TestCarryReadsRaiseLoginRequest: a read that finds no usable GitHub login
+// asks the owner to connect GitHub.
+func TestCarryReadsRaiseLoginRequest(t *testing.T) {
+	c := newCarryPREnv(t, true)
+	c.openCarriedPR(t)
+	c.carry.raised()
+	c.github.err = githubservice.ErrNoLogin
+	for _, method := range []string{protocol.MethodCarryPRView, protocol.MethodCarryPRMerge} {
+		_, perr := c.session(t, method, map[string]any{})
+		if perr == nil || perr.Code != protocol.CodeDenied || !strings.HasSuffix(perr.Message, " has been asked to connect GitHub") {
+			t.Fatalf("%s without a login: %+v", method, perr)
+		}
+		if raised := c.carry.raised(); !slices.Equal(raised, []string{"github_login"}) {
+			t.Fatalf("%s raised %v", method, raised)
+		}
+	}
+	value, perr := c.srv.dispatch(t.Context(), c.member.ID, protocol.MethodRunPRFeedback, repoParams(t, map[string]any{"run_id": string(c.run.ID)}))
+	var result protocol.RunPRFeedbackResult
+	if perr != nil || json.Unmarshal(value, &result) != nil || !strings.HasSuffix(result.Error, " has been asked to connect GitHub") {
+		t.Fatalf("run.pr.feedback without a login: %s, %+v", value, perr)
 	}
 }

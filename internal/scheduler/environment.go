@@ -68,7 +68,10 @@ type EnvironmentPlan struct {
 	LoginID     domain.LoginID
 	// SecretEnv names the workspace secrets in Env.
 	SecretEnv []string
+	// Egress is OwnEgress or Confined; OwnEgress is the run's own egress
+	// control, from its workspace or an Isolated login.
 	Egress    bool
+	OwnEgress bool
 	Sudo      bool
 	// Confined is a carried session's sandbox started with no forge login
 	// in its view; Emptied names the variables set empty.
@@ -203,9 +206,10 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 		SetupScript: setupScript,
 		SecretEnv:   slices.DeleteFunc(slices.Sorted(maps.Keys(secrets)), ServerSets),
 		User:        user, Home: home,
-		Egress: purpose == EnvironmentPurposeRun && (ws.Environment.Egress.On || isolated || confined),
-		Sudo:   purpose == EnvironmentPurposeTerminal || (run != nil && run.Permission == domain.PermissionRoot),
+		Sudo: purpose == EnvironmentPurposeTerminal || (run != nil && run.Permission == domain.PermissionRoot),
 	}
+	plan.OwnEgress = purpose == EnvironmentPurposeRun && (ws.Environment.Egress.On || isolated)
+	plan.Egress = plan.OwnEgress || purpose == EnvironmentPurposeRun && confined
 	plan.Confined = confined
 	var agentLogins []string
 	if confined {

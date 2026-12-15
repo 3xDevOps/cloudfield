@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -58,12 +59,12 @@ type Forge interface {
 	DefaultBranch(ctx context.Context, member domain.MemberID, origin string) (string, error)
 }
 
-// CIChecker scans a confined start's workflow files and reads GitHub's
-// workflow default, and gives the mode a repository's GitHub Actions allow;
-// repository is "" for an origin not on GitHub.
+// CIChecker scans a confined start's workflow files at commit and gives
+// the mode the repository's GitHub Actions allow, reading GitHub's workflow
+// default with member's login; repository is "" for an origin not on
+// GitHub.
 type CIChecker interface {
-	Check(ctx context.Context, repository string, ws domain.WorkspaceID, base, baseCommit string, member domain.MemberID) error
-	CIMode(ctx context.Context, repository string) (Mode, reason.Reason, error)
+	CheckMode(ctx context.Context, repository string, ws domain.WorkspaceID, commit string, member domain.MemberID) (Mode, reason.Reason, error)
 }
 
 // Confiner decides and keeps the confinement of carried sessions'
@@ -74,6 +75,11 @@ type Confiner struct {
 	repos Repos
 	forge Forge
 	ci    CIChecker
+
+	// marked holds every run with a marked sandbox row, read from the store
+	// once and kept by Record, so a run never marked costs no store read.
+	mu     sync.Mutex
+	marked map[domain.RunID]bool
 }
 
 func NewConfiner(svc *Service, wss Workspaces, repos Repos, forge Forge, ci CIChecker) *Confiner {
@@ -128,15 +134,16 @@ func (c *Confiner) checkCI(ctx context.Context, run *domain.Run, wss []*domain.W
 	if c.ci == nil {
 		return "", errors.New("carry: no CI check is set")
 	}
+	owner, err := c.svc.Owner(ctx, run.ID)
+	if err != nil {
+		slog.Warn("carry: read the owner whose login reads GitHub Actions", "run", run.ID, "error", err)
+		return reason.CIUnknown, nil
+	}
 	for _, repo := range repos(run, wss) {
 		name := strings.ToLower(protocol.GitHubRemoteRepository(repo.ws.Origin))
-		if err := c.ci.Check(ctx, name, repo.ws.ID, repo.base, repo.commit, run.HomeMember()); err != nil {
-			slog.Warn("carry: check a repository's GitHub Actions", "run", run.ID, "workspace", repo.ws.ID, "error", err)
-			return reason.CIUnknown, nil
-		}
-		mode, why, err := c.ci.CIMode(ctx, name)
+		mode, why, err := c.ci.CheckMode(ctx, name, repo.ws.ID, repo.commit, owner)
 		if err != nil {
-			slog.Warn("carry: read a repository's GitHub Actions mode", "run", run.ID, "workspace", repo.ws.ID, "error", err)
+			slog.Warn("carry: check a repository's GitHub Actions", "run", run.ID, "workspace", repo.ws.ID, "error", err)
 			return reason.CIUnknown, nil
 		}
 		if mode == ModeFallback {
@@ -195,24 +202,81 @@ func (c *Confiner) Confinable(ctx context.Context, run *domain.Run, wss []*domai
 }
 
 // Record keeps the decision of the sandbox d.Sandbox. An unmarked run's
-// decision is not kept: a run with no row is unconfined.
+// decision is kept only over a marked one: a run with no row is
+// unconfined.
 func (c *Confiner) Record(ctx context.Context, run domain.RunID, d Confinement) error {
 	if !d.marked() {
-		return nil
+		if ever, err := c.everMarked(ctx, run); err != nil || !ever {
+			return err
+		}
+		row, err := c.svc.store.NewestCarrySandbox(ctx, run)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read the newest sandbox of %s: %w", run, err)
+		}
+		if !row.Confined && row.Reason == "" {
+			return nil
+		}
 	}
 	if d.Sandbox == "" {
 		return fmt.Errorf("record the confinement of %s: no sandbox", run)
 	}
-	return c.svc.store.RecordCarrySandbox(ctx, store.CarrySandbox{
+	if err := c.svc.store.RecordCarrySandbox(ctx, store.CarrySandbox{
 		RunID: run, Sandbox: string(d.Sandbox), Confined: d.Confined,
 		Reason: string(d.Reason), StartedAt: c.svc.now(),
-	})
+	}); err != nil {
+		return err
+	}
+	if d.marked() {
+		c.mu.Lock()
+		if c.marked != nil {
+			c.marked[run] = true
+		}
+		c.mu.Unlock()
+	}
+	return nil
+}
+
+// Load reads the runs with a marked sandbox, which EverMarked, Sandbox and
+// Record otherwise read at their first call.
+func (c *Confiner) Load(ctx context.Context) error {
+	_, err := c.everMarked(ctx, "")
+	return err
+}
+
+// EverMarked reports whether run ever had a marked sandbox: one confined,
+// or in fallback for a reason. It reads no sandbox row for a run that
+// never had one.
+func (c *Confiner) EverMarked(ctx context.Context, run domain.RunID) (bool, error) {
+	return c.everMarked(ctx, run)
+}
+
+// everMarked reports whether run has a marked sandbox row.
+func (c *Confiner) everMarked(ctx context.Context, run domain.RunID) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.marked == nil {
+		runs, err := c.svc.store.MarkedCarryRuns(ctx)
+		if err != nil {
+			return false, fmt.Errorf("read the carried sessions: %w", err)
+		}
+		c.marked = make(map[domain.RunID]bool, len(runs))
+		for _, r := range runs {
+			c.marked[r] = true
+		}
+	}
+	return c.marked[run], nil
 }
 
 // Sandbox returns the confinement of run's newest sandbox; ok is false for
 // an unconfined one. The forge set is read from the workspaces as they are
 // now.
 func (c *Confiner) Sandbox(ctx context.Context, id domain.RunID) (Confinement, bool, error) {
+	if ever, err := c.everMarked(ctx, id); err != nil || !ever {
+		return Confinement{}, false, err
+	}
 	row, err := c.svc.store.NewestCarrySandbox(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return Confinement{}, false, nil

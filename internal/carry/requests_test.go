@@ -72,11 +72,22 @@ func TestRequestDecisions(t *testing.T) {
 		if ok, _ := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, ref, "o1", "other"); ok {
 			t.Fatal("a rewrite to another commit passed")
 		}
-		if ok, err := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, ref, "o1", "n1"); err != nil || !ok {
-			t.Fatalf("allowed rewrite: %v %v", ok, err)
+		for range 2 {
+			if ok, err := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, ref, "o1", "n1"); err != nil || !ok {
+				t.Fatalf("allowed rewrite before it was pushed: %v %v", ok, err)
+			}
+		}
+		if err := f.svc.ForcePushed(ctx, r.ID, f.ws.ID, ref, "o1", "n1"); err != nil {
+			t.Fatal(err)
+		}
+		if stored, gerr := f.svc.Get(ctx, id); gerr != nil || stored.State != carry.RequestDone || stored.Result != "pushed" {
+			t.Fatalf("pushed request: %+v %v", stored, gerr)
 		}
 		if ok, _ := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, ref, "o1", "n1"); ok {
-			t.Fatal("one allowance passed twice")
+			t.Fatal("one allowance passed after it was pushed")
+		}
+		if err := f.svc.ForcePushed(ctx, r.ID, f.ws.ID, ref, "o1", "n1"); err == nil {
+			t.Fatal("one allowance was pushed twice")
 		}
 		late := raise(t, f, r, carry.RequestForcePush)
 		if _, err := f.svc.Decide(ctx, r.ID, late, true, person(f.owner)); err != nil {
@@ -126,7 +137,7 @@ func TestRequestDecisions(t *testing.T) {
 		f := newFixture(t)
 		r := f.confined(t, f.owner.ID)
 		id := raise(t, f, r, carry.RequestMerge)
-		if title := f.sessions.Shown()[id]; title != "Merge #7 into main" {
+		if title := f.sessions.Shown()[id]; title != "Merge acme/app#7 at n1 into main (squash, as ada-gh)" {
 			t.Fatalf("title %q", title)
 		}
 		got, err := f.svc.Decide(ctx, r.ID, id, true, person(f.owner))
@@ -321,6 +332,12 @@ func TestCarriedMailRule(t *testing.T) {
 	}
 	if sunk := f.sink.Refusals(); len(sunk) != 1 || sunk[0].Kind != carry.RefuseMail {
 		t.Fatalf("mail refusal not recorded: %+v", sunk)
+	}
+	// A takeover clears the mark; the sandbox that started confined still
+	// runs, so its mail stays within confined sessions.
+	f.marks.Mark(confined.ID, false)
+	if refused, err := f.svc.RefuseMail(ctx, confined.ID, plain.ID, method); err != nil || refused == "" {
+		t.Fatalf("after a takeover: refused %q err %v", refused, err)
 	}
 }
 

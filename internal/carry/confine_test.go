@@ -5,7 +5,9 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
@@ -50,24 +52,19 @@ type confineFix struct {
 // and modes gives a repository's mode, confined when absent.
 type ciChecks struct {
 	err     error
-	modeErr error
 	modes   map[string]reason.Reason
 	checked []string
 }
 
-func (c *ciChecks) CIMode(_ context.Context, repository string) (carry.Mode, reason.Reason, error) {
-	if c.modeErr != nil {
-		return carry.ModeOff, "", c.modeErr
+func (c *ciChecks) CheckMode(_ context.Context, repository string, ws domain.WorkspaceID, commit string, member domain.MemberID) (carry.Mode, reason.Reason, error) {
+	c.checked = append(c.checked, repository+"|"+string(ws)+"|"+commit+"|"+string(member))
+	if c.err != nil {
+		return carry.ModeOff, "", c.err
 	}
 	if why, ok := c.modes[repository]; ok {
 		return carry.ModeFallback, why, nil
 	}
 	return carry.ModeConfined, "", nil
-}
-
-func (c *ciChecks) Check(_ context.Context, repository string, ws domain.WorkspaceID, base, baseCommit string, _ domain.MemberID) error {
-	c.checked = append(c.checked, repository+"|"+string(ws)+"|"+base+"|"+baseCommit)
-	return c.err
 }
 
 func confineFixture(t *testing.T) (*confineFix, *domain.Run) {
@@ -112,7 +109,8 @@ func TestConfinementGateWalk(t *testing.T) {
 		if c.Branches[run.WorkspaceID] != "cloudfield/fix-login" || c.Branches[run.Extras[0].WorkspaceID] != "cloudfield/fix-login-lib" {
 			t.Fatalf("branches %v", c.Branches)
 		}
-		wantChecks := []string{"acme/app|" + string(run.WorkspaceID) + "|main|c0ffee", "|" + string(run.Extras[0].WorkspaceID) + "|main|beef"}
+		owner := string(f.owner.ID)
+		wantChecks := []string{"acme/app|" + string(run.WorkspaceID) + "|c0ffee|" + owner, "|" + string(run.Extras[0].WorkspaceID) + "|beef|" + owner}
 		if !slices.Equal(f.ci.checked, wantChecks) {
 			t.Fatalf("CI checks %q, want %q", f.ci.checked, wantChecks)
 		}
@@ -161,9 +159,6 @@ func TestConfinementGateWalk(t *testing.T) {
 		}, reason.CIUnparsed},
 		{"ci_unknown check failed", func(f *confineFix, _ *domain.Run, _ *carry.Facts) {
 			f.ci.err = errors.New("scan the workflows: object not found")
-		}, reason.CIUnknown},
-		{"ci_unknown mode unread", func(f *confineFix, _ *domain.Run, _ *carry.Facts) {
-			f.ci.modeErr = errors.New("database is locked")
 		}, reason.CIUnknown},
 	}
 	for _, tc := range reasons {
@@ -276,6 +271,154 @@ func TestChildOfConfinedSessionIsWanted(t *testing.T) {
 	f.start(t, parent.ID, "sbx-2", false, reason.Machine)
 	if wanted, err := f.conf.Wanted(ctx, child); err != nil || wanted {
 		t.Fatalf("child of a session whose newest sandbox is unconfined: wanted %v err %v", wanted, err)
+	}
+}
+
+// TestCIChecksReadWithTreeOwnersLogin holds that a confined start reads
+// GitHub Actions with the login of its session tree's owner, not of the
+// member the session itself belongs to.
+func TestCIChecksReadWithTreeOwnersLogin(t *testing.T) {
+	ctx := context.Background()
+	f, root := confineFixture(t)
+	child := f.run(t, f.other.ID)
+	if _, _, err := f.db.ReserveChild(ctx, &domain.ChildReservation{
+		RunID: child.ID, ParentRunID: root.ID, RootRunID: root.ID, TreeKey: string(root.ID), WorkspaceID: f.ws.ID,
+		OwnerID: f.other.ID, AccountID: f.other.ID, Harness: "claude", Mode: domain.LaunchTUI,
+		Purpose: "p", Task: "t", IdempotencyKey: "k", RequestHash: "h",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	child.Branch, child.BaseBranch, child.BaseCommit = "cloudfield/fix-login-child", "main", "c0ffee"
+	f.marks.Mark(child.ID, true)
+	c, err := f.conf.Confine(ctx, child, f.ws, carry.Facts{HasProxy: true})
+	if err != nil || !c.Confined {
+		t.Fatalf("child start: %+v %v", c, err)
+	}
+	want := []string{"acme/app|" + string(f.ws.ID) + "|c0ffee|" + string(f.owner.ID)}
+	if !slices.Equal(f.ci.checked, want) {
+		t.Fatalf("CI checks %q, want %q", f.ci.checked, want)
+	}
+}
+
+// TestCarryRebuiltVMReusesRuntimeID holds that a second start of a run in
+// a sandbox of the same id is recorded and read as the newest.
+func TestCarryRebuiltVMReusesRuntimeID(t *testing.T) {
+	ctx := context.Background()
+	f, run := confineFixture(t)
+	c, err := f.conf.Confine(ctx, run, f.ws, carry.Facts{HasProxy: true})
+	if err != nil || !c.Confined {
+		t.Fatalf("marked start: %+v %v", c, err)
+	}
+	c.Sandbox = "vm-run"
+	if err = f.conf.Record(ctx, run.ID, c); err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.Add(time.Minute)
+	if err = f.conf.Record(ctx, run.ID, carry.Confinement{Sandbox: "vm-run", Reason: reason.Machine}); err != nil {
+		t.Fatalf("second start in the same sandbox: %v", err)
+	}
+	row, err := f.db.NewestCarrySandbox(ctx, run.ID)
+	if err != nil || row.Confined || row.Reason != string(reason.Machine) {
+		t.Fatalf("newest row %+v %v, want the second start's fallback", row, err)
+	}
+	if got, ok, serr := f.conf.Sandbox(ctx, run.ID); serr != nil || ok {
+		t.Fatalf("sandbox after the second start: %+v %v %v", got, ok, serr)
+	}
+}
+
+// TestUnmarkedRestartAfterConfinedIsUnconfined holds that a sandbox started
+// after the run's tree was unmarked is recorded unconfined, and a run that
+// was never marked gets no row.
+func TestUnmarkedRestartAfterConfinedIsUnconfined(t *testing.T) {
+	ctx := context.Background()
+	f, run := confineFixture(t)
+	start := carry.Facts{HasProxy: true}
+	c, err := f.conf.Confine(ctx, run, f.ws, start)
+	if err != nil || !c.Confined {
+		t.Fatalf("marked start: %+v %v", c, err)
+	}
+	c.Sandbox = "sbx-1"
+	if err = f.conf.Record(ctx, run.ID, c); err != nil {
+		t.Fatal(err)
+	}
+	f.marks.Mark(run.ID, false)
+	c, err = f.conf.Confine(ctx, run, f.ws, start)
+	if err != nil || c.Confined || c.Reason != "" {
+		t.Fatalf("unmarked start: %+v %v", c, err)
+	}
+	c.Sandbox = "sbx-2"
+	if err = f.conf.Record(ctx, run.ID, c); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, serr := f.conf.Sandbox(ctx, run.ID); serr != nil || ok {
+		t.Fatalf("sandbox after the unmarked start: %+v %v %v", got, ok, serr)
+	}
+	if confined, cerr := f.svc.Confined(ctx, run.ID); cerr != nil || confined {
+		t.Fatalf("confined after the unmarked start: %v %v", confined, cerr)
+	}
+	child := &domain.Run{ID: "run-child", WorkspaceID: run.WorkspaceID, MemberID: f.other.ID, ParentRunID: run.ID}
+	if wanted, werr := f.conf.Wanted(ctx, child); werr != nil || wanted {
+		t.Fatalf("child after the unmarked start: wanted %v err %v", wanted, werr)
+	}
+	never := f.run(t, f.owner.ID)
+	if err = f.conf.Record(ctx, never.ID, carry.Confinement{Sandbox: "sbx-3"}); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := f.db.NewestCarrySandbox(ctx, never.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("a run never marked has a row %+v (err %v)", row, err)
+	}
+}
+
+// newestReads counts the newest-sandbox reads a Confiner makes.
+type newestReads struct {
+	store.CarryStore
+	mu sync.Mutex
+	n  int
+}
+
+func (s *newestReads) NewestCarrySandbox(ctx context.Context, run domain.RunID) (store.CarrySandbox, error) {
+	s.mu.Lock()
+	s.n++
+	s.mu.Unlock()
+	return s.CarryStore.NewestCarrySandbox(ctx, run)
+}
+
+func (s *newestReads) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.n
+}
+
+// TestNeverMarkedRunReadsNoSandbox holds that the proxy's and the
+// endpoint's question about a run never marked, and the record of its
+// sandbox start, read no sandbox row.
+func TestNeverMarkedRunReadsNoSandbox(t *testing.T) {
+	ctx := context.Background()
+	f, run := confineFixture(t)
+	reads := &newestReads{CarryStore: f.db}
+	conf := carry.NewConfiner(carry.NewService(reads, f.marks, nil), f.db, lfsOf{}, defaultsOf{appOrigin: "main"}, f.ci)
+	never := f.run(t, f.owner.ID)
+	for range 3 {
+		if c, ok, err := conf.Sandbox(ctx, never.ID); err != nil || ok {
+			t.Fatalf("sandbox of a run never marked: %+v %v %v", c, ok, err)
+		}
+	}
+	if err := conf.Record(ctx, never.ID, carry.Confinement{Sandbox: "sbx-0"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := reads.count(); n != 0 {
+		t.Fatalf("a run never marked made %d sandbox reads, want none", n)
+	}
+	c, err := conf.Confine(ctx, run, f.ws, carry.Facts{HasProxy: true})
+	if err != nil || !c.Confined {
+		t.Fatalf("marked start: %+v %v", c, err)
+	}
+	c.Sandbox = "sbx-1"
+	if err = conf.Record(ctx, run.ID, c); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, err := conf.Sandbox(ctx, run.ID); err != nil || !ok || got.Sandbox != "sbx-1" {
+		t.Fatalf("sandbox of the confined run: %+v %v %v", got, ok, err)
 	}
 }
 
