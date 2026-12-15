@@ -232,6 +232,33 @@ func TestCarrySetTakeOverReleasesTheTreesHeldPushes(t *testing.T) {
 	}
 }
 
+// A carry.set whose mark is written succeeds when the pushes held in the
+// tree could not be released.
+func TestCarrySetSucceedsWhenHeldPushesAreNotReleased(t *testing.T) {
+	released := 0
+	e := newTestEnv(t, func(cfg *Config) {
+		cfg.Control = control.New(control.Config{})
+		cfg.CarryAnswersOn = carryOn
+		cfg.ReleaseHeldTree = func(context.Context, domain.MemberID, domain.RunID) error {
+			released++
+			return errors.New("database is locked")
+		}
+	})
+	ada, run := e.member.ID, e.run.ID
+	for version, state := range []string{store.CarriedCarried, store.CarriedTakenOver} {
+		if _, perr := carryCall(t, e, fromDevice(t, ada), ada, protocol.MethodAssistantCarrySet,
+			protocol.CarrySetParams{RunID: string(run), State: state, ExpectedVersion: version}); perr != nil {
+			t.Fatalf("set %s: %v", state, perr)
+		}
+	}
+	if released != 1 {
+		t.Fatalf("release tried %d times, want once", released)
+	}
+	if row, err := e.db.CarriedTreeOf(t.Context(), ada, run); err != nil || row.State != store.CarriedTakenOver {
+		t.Fatalf("mark = %+v, %v; want %s", row, err, store.CarriedTakenOver)
+	}
+}
+
 func TestCarryMethodsRefusedFromAssistantAndConnector(t *testing.T) {
 	e := newCarrySetEnv(t, carryOn)
 	ada := e.member.ID

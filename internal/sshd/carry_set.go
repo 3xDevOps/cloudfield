@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -134,9 +135,10 @@ func (s *Server) assistantCarrySet(ctx context.Context, member domain.MemberID, 
 	case err != nil:
 		return nil, rpcError(err)
 	}
+	// The mark is written: pushes it leaves held go at their next recheck.
 	if row.State != store.CarriedCarried && s.cfg.ReleaseHeldTree != nil {
 		if err = s.cfg.ReleaseHeldTree(ctx, member, root); err != nil {
-			return nil, rpcError(fmt.Errorf("release the pushes held in session tree %s: %w", root, err))
+			slog.Warn("sshd: release the pushes held in a session tree no longer carried", "root", root, "error", err)
 		}
 	}
 	return runCarry(run.ID, root, row), nil
