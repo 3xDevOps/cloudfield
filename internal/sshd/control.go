@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"sync"
@@ -67,7 +68,10 @@ func (s *Server) serveControlFrame(ctx context.Context, member domain.MemberID, 
 	}
 	input.begin(r.Buffered() > 0)
 	defer input.finish()
-	line, err := protocol.ReadLine(r)
+	line, err := readControlLine(r)
+	if errors.Is(err, errControlFrameBusy) && ctx.Err() == nil {
+		return refuseControlFrame(ch, r, input, line, err)
+	}
 	if err != nil || ctx.Err() != nil {
 		return false
 	}
@@ -94,7 +98,88 @@ func (s *Server) serveControlFrame(ctx context.Context, member domain.MemberID, 
 	return respond(ch, resp, slot) == nil
 }
 
-var errControlFrameBusy = errors.New("sshd: too many expanded control frames")
+// maxControlFrames is how many expanded control frames the server reads at
+// once, one per member.
+const maxControlFrames = 2
+
+var (
+	errControlFrameBusy = errors.New("server is busy")
+	errMemberFrameBusy  = fmt.Errorf("%w: you already have a large request in progress; try again", errControlFrameBusy)
+	errServerFrameBusy  = fmt.Errorf("%w: %d large requests are in progress; try again", errControlFrameBusy, maxControlFrames)
+)
+
+// readControlLine is protocol.ReadLine, but on a read error it returns the
+// part of the line read before it: a refused expanded frame is answered
+// with the id at its start.
+func readControlLine(r *bufio.Reader) ([]byte, error) {
+	var line []byte
+	for {
+		chunk, err := r.ReadSlice('\n')
+		line = append(line, chunk...)
+		if len(line) > protocol.MaxLineBytes {
+			return nil, fmt.Errorf("protocol: line exceeds %d bytes", protocol.MaxLineBytes)
+		}
+		switch err {
+		case nil:
+			return line[:len(line)-1], nil
+		case bufio.ErrBufferFull:
+			continue
+		default:
+			return line, err
+		}
+	}
+}
+
+// refuseControlFrame answers a frame that found no expanded slot with
+// busy, then reads and drops the rest of its line under the frame's own
+// deadlines, keeping none of it, so the channel stays open for the next
+// call. It reports whether the channel is still usable.
+func refuseControlFrame(ch ssh.Channel, r *bufio.Reader, input *controlFrameReader, prefix []byte, busy error) bool {
+	input.capped.left = -1
+	for read := len(prefix); !input.ended; {
+		chunk, err := r.ReadSlice('\n')
+		read += len(chunk)
+		if read > protocol.MaxLineBytes {
+			return false
+		}
+		if err == nil {
+			break
+		}
+		if err != bufio.ErrBufferFull {
+			return false
+		}
+	}
+	input.ended = false
+	input.readDone()
+	return writeJSONLine(ch, protocol.Response{
+		JSONRPC: "2.0",
+		ID:      requestID(prefix),
+		Error:   &protocol.Error{Code: protocol.CodeUnavailable, Message: busy.Error()},
+	}) == nil
+}
+
+// requestID is the id of the request whose line starts with prefix, null
+// when the prefix does not hold it.
+func requestID(prefix []byte) json.RawMessage {
+	dec := json.NewDecoder(bytes.NewReader(prefix))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil
+	}
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return nil
+		}
+		var value json.RawMessage
+		if dec.Decode(&value) != nil {
+			return nil
+		}
+		if key == "id" {
+			return value
+		}
+	}
+	return nil
+}
 
 // capReader stops at the small budget even for approved members. Probe one
 // additional byte before admission, so an idle channel (including one parked
@@ -108,6 +193,8 @@ type controlFrameReader struct {
 	capped   capReader
 	approved bool
 	expanded bool
+	// ended: the byte a refused frame's admission read was its newline.
+	ended bool
 
 	mu       sync.Mutex
 	timer    *time.Timer
@@ -127,8 +214,10 @@ func (r *controlFrameReader) Read(p []byte) (int, error) {
 		n, err = r.capped.r.Read(p[:1])
 		if n > 0 {
 			r.recordProgress()
-			if !r.server.claimControlFrame(r.member) {
-				return 0, errControlFrameBusy
+			if busy := r.server.claimControlFrame(r.member); busy != nil {
+				// The probe byte is dropped; when it ended the line, nothing is left to drain.
+				r.ended = p[0] == '\n'
+				return 0, busy
 			}
 			r.expanded = true
 			r.capped.left = -1
@@ -142,14 +231,17 @@ func (r *controlFrameReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func (s *Server) claimControlFrame(member domain.MemberID) bool {
+func (s *Server) claimControlFrame(member domain.MemberID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, held := s.controlFrames[member]; held || len(s.controlFrames) >= 2 {
-		return false
+	if _, held := s.controlFrames[member]; held {
+		return errMemberFrameBusy
+	}
+	if len(s.controlFrames) >= maxControlFrames {
+		return errServerFrameBusy
 	}
 	s.controlFrames[member] = struct{}{}
-	return true
+	return nil
 }
 
 func (r *controlFrameReader) begin(buffered bool) {
