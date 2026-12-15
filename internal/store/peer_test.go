@@ -42,7 +42,7 @@ func newPeerFixture(t *testing.T) *peerFixture {
 	}
 	f.DB = db
 	f.Now = func() time.Time { return f.now }
-	f.Check = func(_ context.Context, _ *sql.Tx, rec peer.Record, asker, owner permissions.Actor, _ []peer.Read) error {
+	f.Check = func(_ context.Context, _ *sql.Tx, _ peer.Binding, rec peer.Record, asker, owner permissions.Actor, _ []peer.Read) error {
 		if asker.ID != rec.Binding.Member || owner.ID != rec.Request.To {
 			return peer.ErrUnavailable
 		}
@@ -202,7 +202,7 @@ func TestPeerReceiptsRequireCurrentAccess(t *testing.T) {
 	t.Parallel()
 	f := newPeerFixture(t)
 	id := f.answer(t)
-	f.Check = func(_ context.Context, _ *sql.Tx, _ peer.Record, _, _ permissions.Actor, reads []peer.Read) error {
+	f.Check = func(_ context.Context, _ *sql.Tx, _ peer.Binding, _ peer.Record, _, _ permissions.Actor, reads []peer.Read) error {
 		if len(reads) == 1 && reads[0].AsMember == f.b.Member && reads[0].Target == string(f.r.Subject.Run) {
 			return peer.ErrUnavailable
 		}
@@ -290,7 +290,7 @@ func TestPeerNeverUsedHasNoEffects(t *testing.T) {
 		t.Fatal("policy required")
 	}
 	f.count(t, "peer_request", 0)
-	f.Check = func(context.Context, *sql.Tx, peer.Record, permissions.Actor, permissions.Actor, []peer.Read) error {
+	f.Check = func(context.Context, *sql.Tx, peer.Binding, peer.Record, permissions.Actor, permissions.Actor, []peer.Read) error {
 		return peer.ErrUnavailable
 	}
 	got, fresh, err := f.Reserve(t.Context(), f.b, f.r)
@@ -387,7 +387,7 @@ func TestPeerCompletionRecordsObservedReadsOnPolicyChange(t *testing.T) {
 	f := newPeerFixture(t)
 	id := f.reserve(t)
 	reads, answer := f.evidence()
-	f.Check = func(context.Context, *sql.Tx, peer.Record, permissions.Actor, permissions.Actor, []peer.Read) error {
+	f.Check = func(context.Context, *sql.Tx, peer.Binding, peer.Record, permissions.Actor, permissions.Actor, []peer.Read) error {
 		return peer.ErrUnavailable
 	}
 	if err := f.Finish(t.Context(), f.b, id, reads, answer); err != nil {
@@ -445,7 +445,7 @@ func TestPeerDeadlineIncludesPublicationChecks(t *testing.T) {
 	f := newPeerFixture(t)
 	id := f.reserve(t)
 	reads, answer := f.evidence()
-	f.Check = func(context.Context, *sql.Tx, peer.Record, permissions.Actor, permissions.Actor, []peer.Read) error {
+	f.Check = func(context.Context, *sql.Tx, peer.Binding, peer.Record, permissions.Actor, permissions.Actor, []peer.Read) error {
 		f.now = f.now.Add(2 * time.Second)
 		return nil
 	}
@@ -457,5 +457,59 @@ func TestPeerDeadlineIncludesPublicationChecks(t *testing.T) {
 	got, err := f.Result(t.Context(), f.b, id)
 	if err != nil || got.State != "unavailable" || got.Answer != nil {
 		t.Fatalf("result = %+v %v", got, err)
+	}
+}
+
+func TestPeerReplayChecksCurrentTurn(t *testing.T) {
+	for _, method := range []string{"result", "retry"} {
+		t.Run(method, func(t *testing.T) {
+			f := newPeerFixture(t)
+			id := f.answer(t)
+			current := peer.Binding{Member: f.b.Member, Turn: "later"}
+			f.Check = func(_ context.Context, _ *sql.Tx, caller peer.Binding, rec peer.Record, _, _ permissions.Actor, _ []peer.Read) error {
+				if rec.Binding != f.b {
+					t.Fatalf("origin = %+v", rec.Binding)
+				}
+				if caller == current {
+					return peer.ErrUnavailable
+				}
+				return nil
+			}
+			var got PeerReceipt
+			var err error
+			if method == "result" {
+				got, err = f.Result(t.Context(), current, id)
+			} else {
+				got, _, err = f.Reserve(t.Context(), current, f.r)
+			}
+			if err != nil || got.Answer != nil || got.State != "unavailable" {
+				t.Fatalf("later turn = %+v, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestPeerReplayDeadlineIncludesPolicyChecks(t *testing.T) {
+	for _, pending := range []bool{true, false} {
+		f := newPeerFixture(t)
+		id := f.reserve(t)
+		if !pending {
+			reads, answer := f.evidence()
+			if err := f.Finish(t.Context(), f.b, id, reads, answer); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.Check = func(context.Context, *sql.Tx, peer.Binding, peer.Record, permissions.Actor, permissions.Actor, []peer.Read) error {
+			if pending {
+				f.now = f.now.Add(2 * time.Second)
+			} else {
+				f.now = f.now.Add(30 * 24 * time.Hour)
+			}
+			return nil
+		}
+		got, err := f.Result(t.Context(), f.b, id)
+		if err != nil || got.Answer != nil || got.State != "unavailable" || got.ExpiresAt != nil {
+			t.Fatalf("pending %t = %+v, %v", pending, got, err)
+		}
 	}
 }

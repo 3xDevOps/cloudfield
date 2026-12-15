@@ -17,8 +17,9 @@ import (
 const peerRetention = 30 * 24 * time.Hour
 
 // PeerCheck verifies participation, server policy and the supplied evidence
-// in the caller's transaction. A denial returns peer.ErrUnavailable.
-type PeerCheck func(context.Context, *sql.Tx, peer.Record, permissions.Actor, permissions.Actor, []peer.Read) error
+// in the caller's transaction. The current binding can differ from the
+// request's origin on replay. A denial returns peer.ErrUnavailable.
+type PeerCheck func(context.Context, *sql.Tx, peer.Binding, peer.Record, permissions.Actor, permissions.Actor, []peer.Read) error
 
 type PeerStore struct {
 	DB    *DB
@@ -130,7 +131,7 @@ func (s PeerStore) Reserve(ctx context.Context, b peer.Binding, r peer.Request) 
 			if !bytes.Equal(prior.hash, h[:]) {
 				return peer.ErrConflict
 			}
-			receipt, err = s.receipt(ctx, tx, prior, now)
+			receipt, err = s.receipt(ctx, tx, b, prior, now)
 			return err
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
@@ -152,7 +153,7 @@ func (s PeerStore) Reserve(ctx context.Context, b peer.Binding, r peer.Request) 
 			return policyErr
 		}
 		if policyErr == nil {
-			policyErr = s.Check(ctx, tx, p, a, owner, nil)
+			policyErr = s.Check(ctx, tx, b, p, a, owner, nil)
 		}
 		if policyErr != nil && !errors.Is(policyErr, peer.ErrUnavailable) {
 			return policyErr
@@ -308,7 +309,7 @@ func (s PeerStore) Finish(ctx context.Context, b peer.Binding, id string, reads 
 		} else {
 			a, owner, policyErr := PeerActors(ctx, tx, p.Binding, p.Request)
 			if policyErr == nil {
-				policyErr = s.Check(ctx, tx, p.Record, a, owner, reads)
+				policyErr = s.Check(ctx, tx, b, p.Record, a, owner, reads)
 			}
 			if policyErr != nil && !errors.Is(policyErr, peer.ErrUnavailable) {
 				return policyErr
@@ -329,7 +330,7 @@ func (s PeerStore) Finish(ctx context.Context, b peer.Binding, id string, reads 
 	return nil
 }
 
-func (s PeerStore) receipt(ctx context.Context, tx *sql.Tx, p peerRow, now time.Time) (PeerReceipt, error) {
+func (s PeerStore) receipt(ctx context.Context, tx *sql.Tx, b peer.Binding, p peerRow, now time.Time) (PeerReceipt, error) {
 	if !now.Before(p.CreatedAt.Add(peerRetention)) {
 		return PeerReceipt{}, peer.ErrUnavailable
 	}
@@ -350,7 +351,7 @@ func (s PeerStore) receipt(ctx context.Context, tx *sql.Tx, p peerRow, now time.
 		if readErr != nil {
 			return PeerReceipt{}, readErr
 		}
-		err = s.Check(ctx, tx, p.Record, a, owner, reads)
+		err = s.Check(ctx, tx, b, p.Record, a, owner, reads)
 	}
 	if errors.Is(err, peer.ErrUnavailable) {
 		if p.State == "pending" {
@@ -361,6 +362,13 @@ func (s PeerStore) receipt(ctx context.Context, tx *sql.Tx, p peerRow, now time.
 	}
 	if err != nil {
 		return PeerReceipt{}, err
+	}
+	now = s.Now().UTC()
+	if !now.Before(p.CreatedAt.Add(peerRetention)) {
+		return missing, nil
+	}
+	if p.ExpiresAt != nil && !now.Before(*p.ExpiresAt) {
+		return missing, closePeer(ctx, tx, p.Record, now, false)
 	}
 	result := PeerReceipt{ID: p.ID, State: p.State, ExpiresAt: p.ExpiresAt}
 	if p.State == "answered" {
@@ -398,7 +406,7 @@ func (s PeerStore) Result(ctx context.Context, b peer.Binding, id string) (PeerR
 		if err != nil {
 			return err
 		}
-		result, err = s.receipt(ctx, tx, p, now)
+		result, err = s.receipt(ctx, tx, b, p, now)
 		return err
 	})
 	if err != nil {
