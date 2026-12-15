@@ -201,17 +201,17 @@ func TestConnectionsDisabledCleansPriorRuntimeOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 		if busy != nil {
-			if err := busy.Start(t.Context()); err != nil {
+			if err = busy.Start(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			if err := busy.Close(); err != nil {
+			if err = busy.Close(); err != nil {
 				t.Fatal(err)
 			}
 		}
 		if len(rt.owners) != 0 {
 			t.Fatal("cleanup requires exclusive directory ownership")
 		}
-		if err := live.Close(); err != nil {
+		if err = live.Close(); err != nil {
 			t.Fatal(err)
 		}
 		svc, err := b.build(Deps{DataDir: dir, Runtime: rt, SSH: ssh})

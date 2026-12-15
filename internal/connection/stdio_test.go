@@ -113,7 +113,7 @@ func TestConnectionSignInReportsImageApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = s.Close() }()
-	if err := os.Remove(file); err != nil {
+	if err = os.Remove(file); err != nil {
 		t.Fatal(err)
 	}
 	_, err = s.Handle(t.Context(), Person{Member: "member", Device: "laptop"}, protocol.MethodConnectionSignInStart, protocol.ConnectionSignInParams{ConnectionID: c.ID, Generation: c.Generation}, stdioAllowed)
