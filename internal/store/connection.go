@@ -83,8 +83,15 @@ func connectionActor(ctx context.Context, tx *sql.Tx, actor domain.MemberID, adm
 	return nil
 }
 
+type connectionViaKey struct{}
+
+func WithConnectionAuditVia(ctx context.Context, via string) context.Context {
+	return context.WithValue(ctx, connectionViaKey{}, via)
+}
+
 func connectionAudit(ctx context.Context, tx *sql.Tx, actor domain.MemberID, method, target string) error {
-	return addAudit(ctx, tx, &AuditEntry{At: time.Now(), Member: actor, Method: "connection." + method, Target: target, Security: true})
+	via, _ := ctx.Value(connectionViaKey{}).(string)
+	return addAudit(ctx, tx, &AuditEntry{At: time.Now(), Member: actor, Via: via, Method: "connection." + method, Target: target, Security: true})
 }
 
 const connectionColumns = `id,generation,label,transport,endpoint,runner_ref,auth_kind,oauth_mode,oauth_digest,disabled,updated_at`

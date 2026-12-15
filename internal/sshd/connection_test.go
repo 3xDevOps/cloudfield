@@ -565,3 +565,32 @@ func TestConnectionsOffForEveryRole(t *testing.T) {
 		})
 	}
 }
+
+func TestConnectionChangesRecordTheCallingSurface(t *testing.T) {
+	e, device, c, _ := connectionFixture(t)
+	e.srv.cfg.WhoIs = &fakeWhoIs{}
+	_, admin := signInByTailnet(t, e, "owner", domain.RoleSuperAdmin, false)
+	const origin = "https://cloud.example"
+	e.srv.SetTailnetDashboard(origin, nil)
+	web := WithConnectionDashboard(t.Context(), admin.ID, "100.64.0.5:443", origin)
+	raw, perr := connectionRPC(t, e, web, admin.ID, "connection.catalog", struct{}{})
+	var catalog protocol.ConnectionCatalogResult
+	if perr != nil || json.Unmarshal(raw, &catalog) != nil || catalog.Tab == "" {
+		t.Fatalf("catalog: %s %v", raw, perr)
+	}
+	for _, tc := range []struct {
+		ctx      context.Context
+		member   domain.MemberID
+		tab, via string
+	}{{web, admin.ID, catalog.Tab, ViaDashboard}, {device, e.member.ID, "", ViaCLI}} {
+		params := map[string]any{"id": c.ID, "generation": c.Generation, "label": tc.via, "tab": tc.tab}
+		if _, err := connectionRPC(t, e, tc.ctx, tc.member, "connection.update", params); err != nil {
+			t.Fatal(err)
+		}
+		c.Generation++
+		entries, err := e.db.ListAudit(tc.ctx, store.AuditQuery{Member: tc.member, Method: "connection.update", Limit: 2})
+		if err != nil || len(entries) != 1 || entries[0].Via != tc.via || entries[0].Target != fmt.Sprintf("%s/%d", c.ID, c.Generation) {
+			t.Fatalf("expected one %s decision, got %+v, %v", tc.via, entries, err)
+		}
+	}
+}

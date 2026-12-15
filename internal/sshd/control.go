@@ -15,6 +15,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 const (
@@ -330,6 +331,10 @@ func (s *Server) dispatch(ctx context.Context, member domain.MemberID, method st
 	}
 	note := new(auditNote)
 	ctx = context.WithValue(ctx, auditNoteKey{}, note)
+	if strings.HasPrefix(method, "connection.") {
+		via, _, _ := auditVia(ctx)
+		ctx = store.WithConnectionAuditVia(ctx, via)
+	}
 	result, rpcErr := handler(s, ctx, member, params)
 	if rpcErr != nil {
 		rpcErr = s.freeableHolding(ctx, member, rpcErr)
