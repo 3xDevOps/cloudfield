@@ -25,6 +25,16 @@ func TestEveryAccessMethodHasAFieldList(t *testing.T) {
 	}
 }
 
+// TestEveryFilesRuleNamesWhatItCanMatch: no method's files rule names a
+// params or reply field that cannot match, which would filter nothing.
+func TestEveryFilesRuleNamesWhatItCanMatch(t *testing.T) {
+	for method, shape := range fields {
+		if err := secretscreen.Check(shape); err != nil {
+			t.Errorf("%s: %v", method, err)
+		}
+	}
+}
+
 // screenToken is shaped like a GitHub token; it is not one.
 const screenToken = "ghp_TESTONLYnotarealtoken0123456789abcd"
 

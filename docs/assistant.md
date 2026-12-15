@@ -425,40 +425,64 @@ still pass.
 A credential file is one whose path, at any depth and in any case, has a part
 that is:
 
-- a login file: `.netrc`, `_netrc`, `.git-credentials`, `hosts.yml` in a `gh`
-  folder, `.htpasswd`, `.vault-token`, `.pgpass`, `.my.cnf`, `.mylogin.cnf`,
-  `.s3cfg`, `.boto`, `.dockercfg`, `.docker/config.json`, 1Password's
-  `op/config`
-- a private key or key store: anything in `.ssh` but `*.pub`, anything in
-  `.gnupg`, `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519` and their `_sk`
-  forms, `*.key`, `*.pem`, `*.p8`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`,
-  `*.ppk`, `*.kdbx`, `*.ovpn`, `wg0.conf` and the like, age's `keys.txt`
+- a login file: `.netrc`, `_netrc`, `.authinfo`, `.authinfo.gpg`,
+  `.git-credentials`, `hosts.yml` in a `gh` folder, hub's `.config/hub`,
+  `glab-cli/config.yml`, `.fly/config.yml`, `.htpasswd`, `.vault-token`,
+  `.pgpass`, `.my.cnf`, `.mylogin.cnf`, `.s3cfg`, `.boto`, `.passwd-s3fs`,
+  `.dockercfg`, `.docker/config.json`, 1Password's `op/config`,
+  `rclone.conf`, `.smbcredentials`, `ngrok.yml`, `.fetchmailrc`, `.msmtprc`
+- a private key or key store: anything in `.ssh` or `.gnupg` and any name
+  starting `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519` or `id_xmss`, but a
+  `*.pub` public key,
+  `private_key`, `secring.*`, `*private*.asc`, `*.key`, `*.pem`, `*.p8`,
+  `*.pk8`, `*.p12`, `*.pkcs12`, `*.pfx`, `*.jks`, `*.jceks`, `*.bks`,
+  `*.keystore`, `*.keychain`, `*.keychain-db`, `*.snk`, `*.ppk`, `*.kdbx`,
+  `*.kdb`, age's `keys.txt`, `*.ovpn`, `wg0.conf` and the like, `*.conf` in a
+  `wireguard` folder
 - a package manager's credentials: `.npmrc`, `.yarnrc`, `.yarnrc.yml`,
-  `.pypirc`, `pip.conf`, `pip.ini`, `.m2/settings.xml`,
-  `settings-security.xml`, `.gradle/gradle.properties`, NuGet's user
-  `NuGet.Config`, `credentials.toml`, `.bundle/config`
-- a cloud CLI's credentials: anything in `.kube`, `.aws`, `.azure`, `gcloud`
-  or `.oci`, `kubeconfig`, `*.kubeconfig`,
-  `application_default_credentials.json`, `.wrangler/config`,
-  `doctl/config.yaml`
-- infrastructure state or variables: `*.tfstate`, `*.tfstate.backup`,
-  `*.tfvars`, `*.tfvars.json`, `.terraformrc`, `terraform.rc`,
-  `credentials.tfrc.json`
-- a shell or REPL history: `.bash_history` and every other `.*_history`,
-  `fish_history`, `.history`
-- a dotenv file: `.env`, `.env.*`, `.env-*`, `.env_*`, `*.env`, `.envrc`,
-  `.flaskenv`, `.dev.vars`, `env.local`
+  `.pypirc`, `pip.conf`, `pip.ini`, `pypoetry/auth.toml`, `.m2/settings.xml`,
+  `settings-security.xml`, `.gradle/gradle.properties`, `key.properties`,
+  NuGet's user `NuGet.Config`, `credentials.toml`, `.credentials`,
+  `.bundle/config`, `.gem/credentials`
+- a cloud CLI's credentials: anything in `.kube`, `.aws`, `.azure`, `gcloud`,
+  `.oci` or `.cloudflared`, `kubeconfig`, `*.kubeconfig`,
+  `application_default_credentials.json`, `serviceAccountKey.json`,
+  `service-account*.json`, `service_account*.json`, `client_secret*.json`,
+  `.wrangler/config`, `doctl/config.yaml`, `.databrickscfg`,
+  `hcloud/cli.toml`, `scw/config.yaml`, `configstore/firebase-tools.json`,
+  `.supabase/access-token`
+- infrastructure state, plans or variables: `*.tfstate` and its backups
+  (`*.tfstate.*`), `tfplan`, `*.tfplan`, `*.tfvars`, `*.tfvars.json`,
+  `*.pkrvars.hcl`, `.terraformrc`, `terraform.rc`, `credentials.tfrc.json`,
+  anything in `.pulumi`, Ansible's `.vault_pass*` and `vault_pass*`
+- a shell or REPL history: `.bash_history` and every other `.*_history`, with
+  any `-` suffix, `python_history`, `fish_history`,
+  `ConsoleHost_history.txt`, `.history`, `.zhistory`, `.histfile`, `history`
+  in a `zsh` or `bash` folder, anything in `.bash_sessions` or
+  `.zsh_sessions`, `.dbshell`
+- a dotenv file: `.env`, `.env.*`, `.env-*`, `.env_*`, `.env~`, `#.env#`,
+  `*.env`, `.envrc`, `.envrc.*`, anything in `.envs`, `.flaskenv`,
+  `.dev.vars`, `.dev.vars.*`, `env.local`, `env.production`,
+  `env.development`
 - an app's secrets: `secrets.yml`, `secrets.yaml`, `secrets.json`,
-  `secrets.toml`, `.secrets`, `local.settings.json`,
-  `.idea/dataSources.local.xml`, `.vscode/sftp.json`
-- a database: `*.db`, `*.sqlite`, `*.sqlite3`, `*.mdb` and their side files
+  `secret.yml`, `secret.yaml`, `secret.json`, `secrets.toml`, `secrets.properties`, `secrets.ini`, `secrets.xml`,
+  `secrets.txt`, `.secrets`, `.secret`, `local.settings.json`,
+  `local_settings.py`, `settings_local.py`, `wp-config.php`,
+  `dataSources.local.xml`, `.vscode/sftp.json`, `sftp-config.json`,
+  `.ftpconfig`
+- a database: `*.db`, `*.db3`, `*.sqlite`, `*.sqlite3`, `*.sqlitedb`,
+  `*.s3db`, `*.sl3`, `*.duckdb`, `*.realm`, `*.mdb`, `*.accdb`, `*.mdf`,
+  `*.ldf` and their side files, Redis's `dump.rdb`, a browser's
+  `Login Data`, `Web Data`, `Cookies` in a `Default` or `Profile …` folder,
+  and Firefox's `logins.json`
 - an agent's sign-in file, such as `credentials.json` or `oauth_creds.json`
 
 Reading one answers `credential file: not read`, and so does a file the server
 returns cut short, or any reply holding a `-----BEGIN` line in any of its
-fields, listed or not. Source and config files
-with ordinary names, such as `settings.go`, `config.yaml`,
-`gradle.properties` or `*.sql`, stay readable.
+fields, listed or not. A listing,
+such as a file tree, leaves out every credential file at any depth. Source
+and config files with ordinary names, such as `settings.go`, `config.yaml`,
+`gradle.properties`, `settings.py` or `*.sql`, stay readable.
 
 Each read returns only the fields it lists. A field's value reads `[secret]`
 when its name, or the `name`, `key`, `variable` or `var` field beside it,
