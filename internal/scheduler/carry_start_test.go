@@ -18,10 +18,21 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
+// heldStart is a subsession held at launch for its owner: its env, the
+// CI check whose reason holds it, the carry service that asks the owner,
+// its parent, itself and the request it raised.
+type heldStart struct {
+	e       *testEnv
+	ci      *ciReason
+	svc     *carry.Service
+	parent  domain.RunID
+	child   domain.RunID
+	request carry.Request
+}
+
 // heldChild launches a subsession of a carried parent while GitHub Actions
-// can write to the repository, with the carry service asking the owner,
-// and returns the parent, the subsession and the request it raised.
-func heldChild(t *testing.T) (*testEnv, domain.RunID, domain.RunID, carry.Request) {
+// can write to the repository, with the carry service asking the owner.
+func heldChild(t *testing.T) heldStart {
 	t.Helper()
 	e := newTestEnv(t, func(cfg *Config) { cfg.Egress = fakeEgress{} })
 	ctx := t.Context()
@@ -62,12 +73,13 @@ func heldChild(t *testing.T) (*testEnv, domain.RunID, domain.RunID, carry.Reques
 	if len(waiting) != 1 || waiting[0].Kind != carry.RequestStart || waiting[0].Result != string(reason.CIWrite) {
 		t.Fatalf("waiting requests %+v, want one to start the session", waiting)
 	}
-	return e, parent.ID, reserved.RunID, waiting[0]
+	return heldStart{e: e, ci: ci, svc: svc, parent: parent.ID, child: reserved.RunID, request: waiting[0]}
 }
 
 func TestUnconfinedStartShowsItsWait(t *testing.T) {
 	t.Parallel()
-	e, _, child, request := heldChild(t)
+	h := heldChild(t)
+	e, child, request := h.e, h.child, h.request
 	shows := func(s *Scheduler) {
 		t.Helper()
 		for in, since := range s.InputOpened(child) {
@@ -110,7 +122,8 @@ func (noChildGit) FetchRunBranch(context.Context, domain.WorkspaceID, string, do
 
 func TestUnconfinedStartShowsOnTheRowAndTheParent(t *testing.T) {
 	t.Parallel()
-	e, parent, child, request := heldChild(t)
+	h := heldChild(t)
+	e, parent, child, request := h.e, h.parent, h.child, h.request
 	ctx := t.Context()
 	row, err := e.db.GetRun(ctx, child)
 	if err != nil {
@@ -145,7 +158,8 @@ func TestUnconfinedStartShowsOnTheRowAndTheParent(t *testing.T) {
 
 func TestUnconfinedStartAllowedAtLaunchGetsItsTask(t *testing.T) {
 	t.Parallel()
-	e, _, child, request := heldChild(t)
+	h := heldChild(t)
+	e, child, request := h.e, h.child, h.request
 	ctx := t.Context()
 	if err := e.db.DecideCarryRequest(ctx, request.ID, string(carry.RequestAllowed), e.member.ID, "", time.Now()); err != nil {
 		t.Fatal(err)
@@ -208,5 +222,36 @@ func TestAnOrdinaryLaunchIsNeverHeld(t *testing.T) {
 				t.Fatalf("waiting requests %+v, %v; want none", waiting, err)
 			}
 		})
+	}
+}
+
+// startsOnItsTask waits for run's sandbox and checks that it runs the agent
+// on its task and that the session is recorded started.
+func startsOnItsTask(t *testing.T, e *testEnv, run domain.RunID) {
+	t.Helper()
+	waitFor(t, "the session's sandbox", func() bool { return e.rt.byName(string(run)) != nil })
+	command := strings.Join(e.rt.byName(string(run)).spec.Command, " ")
+	if !strings.Contains(command, "fake-agent") || !strings.Contains(command, "say pong") {
+		t.Fatalf("the session runs %q, want the agent started on its task", command)
+	}
+	waitFor(t, "the session recorded started", func() bool {
+		row, err := e.db.GetRun(t.Context(), run)
+		return err == nil && row.StartedAt != nil
+	})
+}
+
+// TestHeldLaunchResumedOrdinarilyStartsOnItsTask holds that a resume of a
+// session held at launch, once what held it is gone, starts it carried on
+// its task, as its launch would have.
+func TestHeldLaunchResumedOrdinarilyStartsOnItsTask(t *testing.T) {
+	t.Parallel()
+	h := heldChild(t)
+	h.ci.set("")
+	if err := h.e.sched.Resume(t.Context(), h.child, h.e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	startsOnItsTask(t, h.e, h.child)
+	if got := h.e.sched.confinementOf(h.child); !got.Confined {
+		t.Fatalf("confinement %+v, want a carried session", got)
 	}
 }

@@ -78,11 +78,11 @@ func (d *acpDriver) startRebuilt(ctx context.Context, entry *supervised, reopene
 		return fmt.Errorf("load session: %w", err)
 	}
 	d.s.mu.Lock()
-	session, first := cmp.Or(run.HarnessSessionID, entry.agentSessionID), entry.firstOpen
+	session := cmp.Or(run.HarnessSessionID, entry.agentSessionID)
 	d.s.mu.Unlock()
-	// A first session opens on its task as a launch's does, with no
-	// new-sandbox notice: there was no sandbox before.
-	if first {
+	// A session whose agent never started opens on its task as a launch's
+	// does, with no new-sandbox notice: there was no sandbox before.
+	if run.StartedAt == nil {
 		d.connect(ctx, entry, openRestore)
 		return nil
 	}

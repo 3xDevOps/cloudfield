@@ -498,9 +498,9 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	first := entry.firstOpen
-	s.mu.Unlock()
+	// A session whose agent never started, such as a launch held for its
+	// owner, starts it on its task as its launch would have.
+	first := run.StartedAt == nil
 	if !first && !resumable(run) {
 		return fmt.Errorf("%w: a background session of %s has no conversation to take up again", ErrInvalidTransition, run.Harness)
 	}
@@ -603,14 +603,18 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		slog.Warn("scheduler: persist the session's new sandbox", "run", run.ID, "error", werr)
 	}
 	// An Enhanced agent's restored conversation may report nothing new.
-	if strings.HasPrefix(entry.reason, domain.DiskLimitReasonPrefix) || strings.HasPrefix(entry.reason, domain.SandboxNotStartedReasonPrefix) {
+	if first || strings.HasPrefix(entry.reason, domain.DiskLimitReasonPrefix) || strings.HasPrefix(entry.reason, domain.SandboxNotStartedReasonPrefix) {
 		reason := ""
 		// A refused carried start left open the question the agent asked
 		// before it.
 		if domain.CarriedRefusal(entry.reason) && entry.asks() {
 			reason = entry.idleReason
 		}
-		if terr := s.transitionLocked(ctx, run.ID, run.WorkspaceID, entry.status, domain.RunNeedsAttention, reason, ""); terr != nil {
+		tctx := ctx
+		if first {
+			tctx = context.WithValue(ctx, firstStart{}, true)
+		}
+		if terr := s.transitionLocked(tctx, run.ID, run.WorkspaceID, entry.status, domain.RunNeedsAttention, reason, ""); terr != nil {
 			slog.Warn("scheduler: take a session with a new sandbox off the reason it had none", "run", run.ID, "error", terr)
 		}
 	}

@@ -223,6 +223,11 @@ func (s *Scheduler) transitionLocked(ctx context.Context, run domain.RunID, work
 	return s.transitionOutcomeLocked(ctx, run, workspace, from, to, reason, actor, causeUnattended)
 }
 
+// firstStart marks the context of the status change that records a
+// session started: the first once the sandbox of a session whose agent
+// never started is up.
+type firstStart struct{}
+
 // transitionOutcomeLocked also marks a newly reported outcome unseen and
 // unopened, including a nonterminal interactive park. Other transitions
 // clear outcome_unseen and leave finish_unopened set only on a terminal
@@ -235,7 +240,7 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 	now := time.Now().UTC()
 	var startedAt, finishedAt *time.Time
 	e := s.runs[run]
-	if to == domain.RunRunning && from == domain.RunProvisioning || e != nil && e.firstOpen && !e.gone && to.Live() {
+	if to == domain.RunRunning && from == domain.RunProvisioning || ctx.Value(firstStart{}) != nil && to.Live() {
 		startedAt = &now
 	}
 	if to.Terminal() && !from.Terminal() {
@@ -331,7 +336,7 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 			}
 		}
 		if startedAt != nil {
-			e.startedAt, e.firstOpen = now, false
+			e.startedAt = now
 		}
 		if to.Terminal() {
 			e.agentReport = agentstatus.Report{}
