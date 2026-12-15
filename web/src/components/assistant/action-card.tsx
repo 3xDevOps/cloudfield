@@ -190,7 +190,7 @@ export function ActionCard({ action }: { action: AssistantAction }) {
       {background && <p className="pl-5 text-ui-sm break-words text-muted">{hearBack.run}</p>}
       {!known && <InputRows input={action.input} />}
       {shownError && (
-        <p role="alert" className="ml-5 rounded-control bg-state-failed-soft px-2 py-1 font-code text-ui-sm break-words whitespace-pre-wrap text-text">
+        <p role="alert" className="ml-5 rounded-control bg-state-failed-soft px-2 py-1 text-ui-sm break-words whitespace-pre-wrap text-text">
           {shownError}
         </p>
       )}

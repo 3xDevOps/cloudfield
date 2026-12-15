@@ -243,7 +243,11 @@ describe('action cards', () => {
     ])
     const failed = await within(aside).findAllByRole('group', { name: /^Message session fix-login\. Failed$/ })
     expect(failed).toHaveLength(changing.length + fixed.length + 1)
-    for (const [i, error] of [...changing, ...fixed].entries()) expect(within(failed[i]!).getByRole('alert').textContent).toBe(error)
+    for (const [i, error] of [...changing, ...fixed].entries()) {
+      const alert = within(failed[i]!).getByRole('alert')
+      expect(alert.textContent).toBe(error)
+      expect(alert.className).not.toContain('font-code')
+    }
     for (const card of [...failed.slice(0, changing.length), failed.at(-1)!]) expect(within(card).getByRole('button', { name: 'Retry' })).toBeDefined()
     for (const card of failed.slice(changing.length, -1)) expect(within(card).queryByRole('button', { name: 'Retry' })).toBeNull()
   })
