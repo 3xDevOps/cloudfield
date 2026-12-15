@@ -234,13 +234,13 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 	}
 	now := time.Now().UTC()
 	var startedAt, finishedAt *time.Time
-	if to == domain.RunRunning && from == domain.RunProvisioning {
+	e := s.runs[run]
+	if to == domain.RunRunning && from == domain.RunProvisioning || e != nil && e.firstOpen && !e.gone && to.Live() {
 		startedAt = &now
 	}
 	if to.Terminal() && !from.Terminal() {
 		finishedAt = &now
 	}
-	e := s.runs[run]
 	// A turn ends when the run parks, or when a turn shown on a parked run
 	// (turnShown) gives way to another reason, which keeps the status.
 	// Mail read as owed during the turn is not owed at its end.
@@ -331,7 +331,7 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 			}
 		}
 		if startedAt != nil {
-			e.startedAt = now
+			e.startedAt, e.firstOpen = now, false
 		}
 		if to.Terminal() {
 			e.agentReport = agentstatus.Report{}

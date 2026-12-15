@@ -986,6 +986,10 @@ type supervised struct {
 	startClaim func()
 	startErr   string
 	releasedAt time.Time
+	// firstOpen is set on a session whose agent never started: its next
+	// sandbox starts the agent on its task, as a launch does, and the first
+	// status written once that sandbox is up records the session started.
+	firstOpen bool
 	// personPaused is a person's pause. It outlives the sandbox, and only
 	// Resume ends it.
 	personPaused bool

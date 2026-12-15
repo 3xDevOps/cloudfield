@@ -75,10 +75,18 @@ func (s *Scheduler) holdLaunch(ctx context.Context, entry *supervised, held erro
 }
 
 // StartAgain builds a new sandbox for open session run, as a person's
-// resume of a session with none does.
-func (s *Scheduler) StartAgain(_ context.Context, run domain.RunID) error {
+// resume of a session with none does. A session whose agent never started
+// starts it on its task, as its launch would have.
+func (s *Scheduler) StartAgain(ctx context.Context, run domain.RunID) error {
+	r, err := s.cfg.Store.GetRun(ctx, run)
+	if err != nil {
+		return fmt.Errorf("scheduler: start session %s again: %w", run, err)
+	}
 	s.mu.Lock()
 	entry := s.runs[run]
+	if entry != nil && r.StartedAt == nil {
+		entry.firstOpen = true
+	}
 	s.mu.Unlock()
 	if entry == nil {
 		return fmt.Errorf("%w: session %s is not open", ErrNoLiveEnvironment, run)

@@ -2,7 +2,9 @@ package scheduler
 
 import (
 	"context"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
@@ -137,4 +139,28 @@ func TestUnconfinedStartShowsOnTheRowAndTheParent(t *testing.T) {
 	if len(listed.Children) != 1 || listed.Children[0].RunID != string(child) || listed.Children[0].State != protocol.ChildNeedsYou {
 		t.Fatalf("the parent's subsessions %+v, want %s needing you", listed.Children, child)
 	}
+}
+
+func TestUnconfinedStartAllowedAtLaunchGetsItsTask(t *testing.T) {
+	t.Parallel()
+	e, _, child, request := heldChild(t)
+	ctx := t.Context()
+	if err := e.db.DecideCarryRequest(ctx, request.ID, string(carry.RequestAllowed), e.member.ID, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.StartAgain(ctx, child); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the allowed start's sandbox", func() bool { return e.rt.byName(string(child)) != nil })
+	command := strings.Join(e.rt.byName(string(child)).spec.Command, " ")
+	if !strings.Contains(command, "fake-agent") || !strings.Contains(command, "say pong") {
+		t.Fatalf("the allowed start runs %q, want the agent started on its task", command)
+	}
+	if got := e.sched.confinementOf(child); got.Confined || got.Reason != reason.CIWrite {
+		t.Fatalf("confinement %+v, want an ordinary session for %s", got, reason.CIWrite)
+	}
+	waitFor(t, "the session recorded started", func() bool {
+		row, err := e.db.GetRun(ctx, child)
+		return err == nil && row.StartedAt != nil
+	})
 }

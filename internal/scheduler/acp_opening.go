@@ -78,8 +78,14 @@ func (d *acpDriver) startRebuilt(ctx context.Context, entry *supervised, reopene
 		return fmt.Errorf("load session: %w", err)
 	}
 	d.s.mu.Lock()
-	session := cmp.Or(run.HarnessSessionID, entry.agentSessionID)
+	session, first := cmp.Or(run.HarnessSessionID, entry.agentSessionID), entry.firstOpen
 	d.s.mu.Unlock()
+	// A first session opens on its task as a launch's does, with no
+	// new-sandbox notice: there was no sandbox before.
+	if first {
+		d.connect(ctx, entry, openRestore)
+		return nil
+	}
 	if profile, _ := harness.Lookup(run.Harness); session != "" && d.s.wentWithSandbox(run, profile) {
 		if err = d.s.forgetLost(ctx, entry, run, session); err != nil {
 			return err

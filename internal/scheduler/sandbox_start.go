@@ -498,12 +498,19 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err != nil {
 		return err
 	}
-	if !resumable(run) {
+	s.mu.Lock()
+	first := entry.firstOpen
+	s.mu.Unlock()
+	if !first && !resumable(run) {
 		return fmt.Errorf("%w: a background session of %s has no conversation to take up again", ErrInvalidTransition, run.Harness)
 	}
 	var argv []string
 	switch {
 	case run.ACP:
+	case first:
+		if argv, _, _, err = s.command(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, run.Mode, false, run.Task, run.Model, run.Effort, run.Extras...); err != nil {
+			return err
+		}
 	case run.Mode == domain.LaunchTUI:
 		// A terminal agent is told nothing it was not asked: the line is for
 		// the person, in the terminal and on the timeline, and reaches the
