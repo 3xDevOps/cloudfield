@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/secretscan"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -325,4 +326,21 @@ func Rules(a protocol.SetupAnswers) ([]store.SetupRule, error) {
 		rules = append(rules, store.SetupRule{Key: TypedKey, Words: typed, SourceRef: fmt.Sprintf("setup:v%d:q3:typed", FormVersion)})
 	}
 	return rules, nil
+}
+
+// AgentsMax bounds the agents the form checks for carried sessions.
+const AgentsMax = 5
+
+// OrdinaryLine says why sessions with the agent called name start as
+// ordinary sessions: r with its detail, or err when the check failed.
+func OrdinaryLine(agent, name string, r reason.Reason, detail string, err error) protocol.SetupAgentLine {
+	if err != nil {
+		return protocol.SetupAgentLine{Agent: agent,
+			Line: fmt.Sprintf("Could not check whether sessions with %s start as carried sessions: %v", name, err)}
+	}
+	line := fmt.Sprintf("Sessions with %s start as ordinary sessions, with your GitHub login: %s.", name, r.Words())
+	if detail != "" {
+		line += " " + detail
+	}
+	return protocol.SetupAgentLine{Agent: agent, Reason: string(r), Line: line}
 }

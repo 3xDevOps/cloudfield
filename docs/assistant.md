@@ -259,7 +259,11 @@ these answers, in the Cloudfield app on a signed-in device.
 cap, a Pause or a revoked grant changes it, what the Assistant asks you first
 about, and every change with its words. **Change** sets the level, and
 **Review all answers** opens the setup questions again. With the Assistant off,
-what you save there applies once you turn it on.
+what you save there applies once you turn it on. Under the level, both name
+each of your agents whose sessions start as ordinary sessions, with your GitHub
+login, rather than carried sessions, and why. They check the agent and its
+login only; a reason that comes from a repository, such as Git LFS, shows when
+a session starts there.
 
 ### Same account as your sessions
 

@@ -17,6 +17,8 @@ export type SetupQuestion = {
   options: SetupOption[]
 }
 export type SetupLine = { id: string; text: string; action?: { label: string; target: string } }
+/** An agent whose sessions start as ordinary sessions, and the sentence saying why. */
+export type SetupAgentLine = { agent: string; reason?: string; line: string }
 export type SetupAnswers = { level: string; chips: string[]; typed?: string }
 export type SetupOutcome = 'shown' | 'defaults' | 'answered' | 'card_shown' | 'kept'
 export type SetupRecord = {
@@ -45,6 +47,7 @@ export type SetupForm = {
   level_version: number
   record?: SetupRecord
   assistant_off: boolean
+  ordinary: SetupAgentLine[]
 }
 export type SetupSaveResult = { state: 'saved' | 'conflict' | 'form_changed'; record: SetupRecord; form?: SetupForm }
 

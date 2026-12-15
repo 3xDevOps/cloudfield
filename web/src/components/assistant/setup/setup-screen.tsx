@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { exampleLines, primaryLabel } from '@/components/assistant/setup/examples'
 import { SetupQuestions } from '@/components/assistant/setup/questions'
 import { Button } from '@/components/ui/button'
-import { levelName, savedLine, setupApi, type SetupAnswers, type SetupForm } from '@/lib/assistant-setup'
+import { levelName, savedLine, setupApi, type SetupAgentLine, type SetupAnswers, type SetupForm } from '@/lib/assistant-setup'
 import { clockTime, errorSentence } from '@/lib/format'
 import { useStore } from '@/store'
 import { showSetupForm } from '@/store/assistant-setup'
@@ -69,7 +69,8 @@ export function SetupScreen({ form: opened, onDone, onBack, onForm = showSetupFo
       )}
       {form.opening.map((line) => <p key={line}>{line}</p>)}
       {conflict && <p role="status" className="text-muted">{conflict}</p>}
-      <SetupQuestions questions={form.questions} answers={answers} onChange={setAnswers} disabled={busy !== null} />
+      <SetupQuestions questions={form.questions} answers={answers} onChange={setAnswers} disabled={busy !== null}
+        after={{ level: <OrdinaryLines lines={form.ordinary} /> }} />
       <div className="flex flex-col gap-1">
         <p className="font-medium">With these answers</p>
         <ul className="flex flex-col gap-0.5 text-muted">
@@ -98,5 +99,15 @@ export function SetupScreen({ form: opened, onDone, onBack, onForm = showSetupFo
         )}
       </div>
     </section>
+  )
+}
+
+/** The member's agents whose sessions start as ordinary sessions, each with why. */
+export function OrdinaryLines({ lines }: { lines: SetupAgentLine[] }) {
+  if (lines.length === 0) return null
+  return (
+    <ul aria-label="Ordinary sessions" className="mt-2 flex flex-col gap-1 text-ui-sm text-muted">
+      {lines.map((l) => <li key={l.agent}>{l.line}</li>)}
+    </ul>
   )
 }

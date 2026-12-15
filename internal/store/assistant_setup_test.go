@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -265,5 +266,33 @@ func TestSetupAuditNamesEachDevice(t *testing.T) {
 	if len(targets) != 2 || !slices.ContainsFunc(targets, func(t string) bool { return strings.HasSuffix(t, "device dev-laptop") }) ||
 		!slices.ContainsFunc(targets, func(t string) bool { return strings.HasSuffix(t, "device dev-phone") }) {
 		t.Fatalf("setup audit targets = %q, want one entry per device", targets)
+	}
+}
+
+// TestSetupAgentsLaunchDefaultFirst: the agents the setup checks are the
+// launch default, then each agent with a login, once each, up to the limit.
+func TestSetupAgentsLaunchDefaultFirst(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	m := mustCreateMember(t, db).ID
+	if got, err := db.SetupAgents(ctx, m, 5); err != nil || len(got) != 0 {
+		t.Fatalf("agents with nothing saved = %v, %v; want none", got, err)
+	}
+	for i, agent := range []string{"opencode", "claude", "codex"} {
+		if _, err := db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: m, Agent: agent, ID: domain.LoginID(fmt.Sprintf("lgn-setup%05d", i)),
+			Name: "work", CreatedAt: time.Now()}, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.PutLaunchDefaults(ctx, m, LaunchDefaults{Agent: "codex", Source: "member"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.SetupAgents(ctx, m, 5)
+	if err != nil || !slices.Equal(got, []string{"codex", "claude", "opencode"}) {
+		t.Fatalf("agents = %v, %v; want the launch default first, then by name", got, err)
+	}
+	if got, err = db.SetupAgents(ctx, m, 2); err != nil || !slices.Equal(got, []string{"codex", "claude"}) {
+		t.Fatalf("agents up to 2 = %v, %v", got, err)
 	}
 }

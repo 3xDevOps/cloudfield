@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
-import { SetupScreen } from '@/components/assistant/setup/setup-screen'
+import { OrdinaryLines, SetupScreen } from '@/components/assistant/setup/setup-screen'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle, stickyFooterClass } from '@/components/ui/dialog'
 import { Radio, RadioGroup } from '@/components/ui/radio'
 import { above, levelApi, levelLabel, levels, type LevelGetResult, type LevelWorkspace } from '@/lib/assistant-level'
-import { carryAnswersFeature, setupApi, type SetupForm } from '@/lib/assistant-setup'
+import { carryAnswersFeature, setupApi, type SetupAgentLine, type SetupForm } from '@/lib/assistant-setup'
 import { useIsMobile } from '@/lib/breakpoints'
 import { errorSentence } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -86,8 +86,16 @@ function LevelEditor({ read, base, onSaved, onCancel }: { read: LevelGetResult; 
   return <div className="flex flex-col gap-2">{body}</div>
 }
 
-/** The member's level, where a cap, a Pause or a revoked grant changes it, and each change with its words. */
-function LevelRows({ identity, generation, onSaved }: { identity: string | null; generation: number; onSaved: () => void }) {
+/**
+ * The member's level, where a cap, a Pause or a revoked grant changes it, the agents whose sessions start as ordinary
+ * sessions, and each change with its words.
+ */
+function LevelRows({ identity, generation, ordinary, onSaved }: {
+  identity: string | null
+  generation: number
+  ordinary: SetupAgentLine[]
+  onSaved: () => void
+}) {
   const [read, setRead] = useState<LevelGetResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [editBase, setEditBase] = useState<number | null>(null)
@@ -121,6 +129,7 @@ function LevelRows({ identity, generation, onSaved }: { identity: string | null;
         control={editBase === null && <Button size="sm" variant="secondary" onClick={() => setEditBase(read.level?.version ?? 0)}>Change</Button>}
       >
         {lines.length > 0 && <ul className="flex flex-col gap-0.5 text-ui-sm text-muted">{lines.map((l) => <li key={l}>{l}</li>)}</ul>}
+        <OrdinaryLines lines={ordinary} />
         {editBase !== null && (
           <LevelEditor read={read} base={editBase} onCancel={() => setEditBase(null)} onSaved={() => {
             setEditBase(null)
@@ -186,7 +195,7 @@ function HowIWork({ identity }: { identity: string | null }) {
       {form?.assistant_off && (
         <p role="status" className="text-ui-sm text-muted">The Assistant is off. What you save here applies once you turn it on.</p>
       )}
-      <LevelRows identity={identity} generation={generation} onSaved={saved} />
+      <LevelRows identity={identity} generation={generation} ordinary={form?.ordinary ?? []} onSaved={saved} />
       {form && answered && (
         <SettingRow label="Ask me first about" help={askFirstLine(form)}
           control={!open && <Button size="sm" variant="secondary" aria-label="Change what I ask first" onClick={review}>Change</Button>} />

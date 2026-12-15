@@ -148,12 +148,46 @@ func (d *DB) SetupAnswersGrant(ctx context.Context, m domain.MemberID, now time.
 	return held, nil
 }
 
+// SetupAgents lists the agents whose sessions the setup checks: the
+// member's launch-default agent first, then each agent they have a login
+// for, by name, at most limit.
+func (d *DB) SetupAgents(ctx context.Context, m domain.MemberID, limit int) ([]string, error) {
+	var first string
+	err := d.db.QueryRowContext(ctx, `SELECT agent FROM launch_defaults WHERE member_id = ?`, m).Scan(&first)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("store: setup agents: %w", err)
+	}
+	out := []string{}
+	if first != "" {
+		out = append(out, first)
+	}
+	rows, err := d.db.QueryContext(ctx, `SELECT DISTINCT agent FROM agent_logins WHERE member_id = ? ORDER BY agent`, m)
+	if err != nil {
+		return nil, fmt.Errorf("store: setup agents: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var agent string
+		if err := rows.Scan(&agent); err != nil {
+			return nil, fmt.Errorf("store: setup agents: %w", err)
+		}
+		if !slices.Contains(out, agent) {
+			out = append(out, agent)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: setup agents: %w", err)
+	}
+	return out[:min(len(out), limit)], nil
+}
+
 // SetupStore is the setup record's store.
 type SetupStore interface {
 	AssistantSetup(ctx context.Context, m domain.MemberID) (*SetupRecord, error)
 	SetupExisting(ctx context.Context, m domain.MemberID) (bool, error)
 	SetupAnswersGrant(ctx context.Context, m domain.MemberID, now time.Time) (bool, error)
 	SaveAssistantSetup(ctx context.Context, x SetupTx, s SetupSave) (*SetupRecord, error)
+	SetupAgents(ctx context.Context, m domain.MemberID, limit int) ([]string, error)
 }
 
 var _ SetupStore = (*DB)(nil)

@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/bmatcuk/doublestar/v4"
 
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -175,5 +177,20 @@ func TestSetupRulesRefuseUnknownAndSecrets(t *testing.T) {
 	if err != nil || len(rules) != 3 || rules[0].Key != "ci" || len(rules[0].PathGlobs) == 0 || len(rules[1].PathGlobs) != 0 ||
 		rules[2].Key != TypedKey || rules[2].Words != "ask before renaming flags" || rules[2].SourceRef != "setup:v1:q3:typed" {
 		t.Fatalf("rules = %+v, %v", rules, err)
+	}
+}
+
+// TestOrdinaryLine: the line names the agent and the reason in its words,
+// with the detail after; a failed check says so with its error.
+func TestOrdinaryLine(t *testing.T) {
+	t.Parallel()
+	l := OrdinaryLine("claude", "Claude Code", reason.HomeLinks, "File: ~/.claude/.credentials.json", nil)
+	if l.Reason != "home_links" ||
+		l.Line != "Sessions with Claude Code start as ordinary sessions, with your GitHub login: a credential path in its home is a link. File: ~/.claude/.credentials.json" {
+		t.Fatalf("line = %+v", l)
+	}
+	l = OrdinaryLine("codex", "Codex", "", "", errors.New("read ~/.codex/auth.json: file too large"))
+	if l.Reason != "" || l.Line != "Could not check whether sessions with Codex start as carried sessions: read ~/.codex/auth.json: file too large" {
+		t.Fatalf("line = %+v", l)
 	}
 }

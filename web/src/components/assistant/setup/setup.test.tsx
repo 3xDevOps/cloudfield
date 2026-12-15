@@ -65,6 +65,7 @@ function form(over: Partial<SetupForm> = {}): SetupForm {
     steps: [1],
     level_version: 0,
     assistant_off: false,
+    ordinary: [],
     ...over,
   }
 }
@@ -268,6 +269,18 @@ describe('the setup questions', () => {
     expect(await within(aside).findByText(/Saved on your other device at .*: Answer the routine\. Ask me first about Database migrations\./)).toBeDefined()
     expect(within(aside).getByRole('region', { name: 'How I work' })).toBeDefined()
     expect((within(aside).getByRole('checkbox', { name: 'Database migrations' }) as HTMLButtonElement).getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('say under the level choices which agents start ordinary sessions, and why', async () => {
+    const line = 'Sessions with Codex start as ordinary sessions, with your GitHub login: a credential path in its home is a link. File: ~/.codex/auth.json'
+    vi.mocked(setupApi.get).mockResolvedValue(form({ ordinary: [{ agent: 'codex', reason: 'home_links', line }] }))
+    const aside = await openPanel()
+    const region = await within(aside).findByRole('region', { name: 'How I work' })
+    const list = within(region).getByRole('list', { name: 'Ordinary sessions' })
+    expect(list.textContent).toBe(line)
+    const level = within(region).getByRole('radio', { name: /Ask me everything/ })
+    expect(level.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(list.compareDocumentPosition(within(region).getByRole('checkbox', { name: 'CI changes' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('show the server’s error when a save fails, with nothing changed', async () => {

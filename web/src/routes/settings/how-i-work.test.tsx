@@ -42,6 +42,7 @@ const form: SetupForm = {
   steps: [1],
   level_version: 1,
   assistant_off: false,
+  ordinary: [],
   record: { version: 2, form_version: 1, path: 'new', outcome: 'defaults', level: 'carry', chips: [], offers: 1, via: 'dashboard',
     shown_at: '2026-12-15T10:00:00Z', changed_at: '2026-12-15T10:00:00Z' },
 }
@@ -199,6 +200,13 @@ describe('How I work', () => {
     expect(await screen.findByText('The Assistant is off. What you save here applies once you turn it on.')).toBeDefined()
     expect(screen.getByText('CI changes, “billing”')).toBeDefined()
     expect(screen.getByRole('button', { name: 'Change what I ask first' })).toBeDefined()
+  })
+
+  it('says under the level which agents start ordinary sessions', async () => {
+    const line = 'Could not check whether sessions with Codex start as carried sessions: read login: file too large'
+    vi.mocked(setupApi.get).mockResolvedValue({ ...form, ordinary: [{ agent: 'codex', line }] })
+    show(['assistant-carry-answers'])
+    expect((await screen.findByRole('list', { name: 'Ordinary sessions' })).textContent).toBe(line)
   })
 
   it('changes the level in a bottom sheet with Save pinned on a phone', async () => {

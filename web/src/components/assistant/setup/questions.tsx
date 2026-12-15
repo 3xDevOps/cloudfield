@@ -82,12 +82,16 @@ const renderers: Record<string, (p: QuestionProps) => React.ReactNode> = {
   ask_first: (p) => <AskFirstQuestion {...p} />,
 }
 
-export function SetupQuestions({ questions, ...rest }: Omit<QuestionProps, 'question'> & { questions: SetupQuestion[] }) {
+/** `after` holds what sits under a question, by its kind. */
+export function SetupQuestions({ questions, after, ...rest }: Omit<QuestionProps, 'question'> & {
+  questions: SetupQuestion[]
+  after?: Record<string, React.ReactNode>
+}) {
   return (
     <div className="flex flex-col gap-4">
       {questions.map((question) => {
         const render = renderers[question.kind]
-        return render ? <div key={question.id}>{render({ question, ...rest })}</div> : null
+        return render ? <div key={question.id}>{render({ question, ...rest })}{after?.[question.kind]}</div> : null
       })}
     </div>
   )

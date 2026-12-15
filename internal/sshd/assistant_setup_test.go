@@ -5,12 +5,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/assistant/setup"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -31,6 +33,7 @@ type fakeSetupTx struct {
 	words               map[string]string
 	levelCalls, ruleIDs []string
 	levelWords          []string
+	carry               map[string]carryCheck
 	// outside is a level version written outside the setup, as from
 	// Settings; 0 for none.
 	outside int
@@ -95,6 +98,18 @@ func (f *fakeSetupTx) SetupCaps(context.Context, domain.MemberID) (int, []setup.
 }
 
 func (f *fakeSetupTx) AnswersPerDay(context.Context, domain.MemberID) (int, error) { return 40, nil }
+
+// carryCheck is what the fake check answers for one agent.
+type carryCheck struct {
+	reason reason.Reason
+	detail string
+	err    error
+}
+
+func (f *fakeSetupTx) CarryReason(_ context.Context, _ domain.MemberID, agent string) (reason.Reason, string, error) {
+	c := f.carry[agent]
+	return c.reason, c.detail, c.err
+}
 
 // setupAssistant is a signed-in Assistant whose status the test sets.
 type setupAssistant struct {
@@ -730,5 +745,44 @@ func TestSetupGetReportsADeviceReadError(t *testing.T) {
 	_, perr := se.e.srv.dispatch(se.device(m), m, protocol.MethodAssistantSetupGet, nil)
 	if perr == nil || perr.Code == protocol.CodeDenied || !strings.Contains(perr.Message, "database is locked") {
 		t.Fatalf("get with the device read failing = %v, want the error", perr)
+	}
+}
+
+// TestSetupNamesAgentsThatAreNotCarried: the form names each of the
+// member's agents whose sessions start as ordinary sessions, with the
+// reason in words, and one the check could not answer for; the list is
+// outside the digest, so a change to it never turns a save into
+// form_changed.
+func TestSetupNamesAgentsThatAreNotCarried(t *testing.T) {
+	t.Parallel()
+	se := newSetupEnv(t, true)
+	m := se.e.member.ID
+	ctx := context.Background()
+	for i, agent := range []string{"claude", "codex", "opencode"} {
+		if _, err := se.e.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: m, Agent: agent, ID: domain.LoginID(fmt.Sprintf("lgn-setup%05d", i)),
+			Name: "work", CreatedAt: time.Now()}, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	carried := se.get(t, m)
+	if len(carried.Ordinary) != 0 {
+		t.Fatalf("ordinary with every agent carried = %+v, want none", carried.Ordinary)
+	}
+	se.fake.carry = map[string]carryCheck{
+		"codex":    {reason: reason.HomeLinks, detail: "File: ~/.codex/auth.json"},
+		"opencode": {err: errors.New("read login: file too large")},
+	}
+	f := se.get(t, m)
+	if f.Digest != carried.Digest {
+		t.Fatal("digest changed with the ordinary agents")
+	}
+	if len(f.Ordinary) != 2 || f.Ordinary[0].Agent != "codex" || f.Ordinary[0].Reason != "home_links" ||
+		!strings.HasSuffix(f.Ordinary[0].Line, "with your GitHub login: a credential path in its home is a link. File: ~/.codex/auth.json") ||
+		f.Ordinary[1].Agent != "opencode" || !strings.HasSuffix(f.Ordinary[1].Line, "start as carried sessions: read login: file too large") {
+		t.Fatalf("ordinary = %+v", f.Ordinary)
+	}
+	if res, perr := se.save(se.device(m), m, saveParams(carried, 0, "answered", &protocol.SetupAnswers{Level: setup.LevelCarry})); perr != nil ||
+		res.State != protocol.SetupStateSaved {
+		t.Fatalf("save on the form read before the list changed = %+v, %v; want saved", res, perr)
 	}
 }

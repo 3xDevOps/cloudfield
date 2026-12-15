@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/assistant/setup"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -34,6 +36,10 @@ type SetupWiring interface {
 	// AnswersPerDay is the daily answer limit for each session's work, 0
 	// when none applies.
 	AnswersPerDay(ctx context.Context, m domain.MemberID) (int, error)
+	// CarryReason says why the member's sessions with agent start as
+	// ordinary sessions, with a detail line; an empty reason when they are
+	// carried. It starts nothing.
+	CarryReason(ctx context.Context, m domain.MemberID, agent string) (reason.Reason, string, error)
 }
 
 // setupState is what both setup methods read before they act.
@@ -139,7 +145,32 @@ func (s *Server) readSetup(ctx context.Context, member domain.MemberID, method s
 		r := setupRecord(out.record, out.level)
 		out.form.Record = &r
 	}
+	if out.form.Ordinary, err = out.ordinary(ctx, member); err != nil {
+		return nil, rpcError(fmt.Errorf("%s: %w", method, err))
+	}
 	return out, nil
+}
+
+// ordinary lists the member's agents whose sessions start as ordinary
+// sessions, and those the check could not answer for.
+func (x *setupState) ordinary(ctx context.Context, member domain.MemberID) ([]protocol.SetupAgentLine, error) {
+	agents, err := x.st.SetupAgents(ctx, member, setup.AgentsMax)
+	if err != nil {
+		return nil, err
+	}
+	lines := []protocol.SetupAgentLine{}
+	for _, agent := range agents {
+		r, detail, cerr := x.wiring.CarryReason(ctx, member, agent)
+		if cerr == nil && r == "" {
+			continue
+		}
+		name := agent
+		if p, ok := harness.Lookup(agent); ok {
+			name = p.Label()
+		}
+		lines = append(lines, setup.OrdinaryLine(agent, name, r, detail, cerr))
+	}
+	return lines, nil
 }
 
 // offer is what the panel offers: the form once to a member new to the

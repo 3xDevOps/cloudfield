@@ -52,6 +52,19 @@ type SetupForm struct {
 	// AssistantOff is set while the member's Assistant is off: a save is
 	// stored and waits until they turn it on.
 	AssistantOff bool `json:"assistant_off"`
+	// Ordinary names each agent of the member's whose sessions start as
+	// ordinary sessions rather than carried ones, read when the form was;
+	// it is outside the digest, since no answer depends on it.
+	Ordinary []SetupAgentLine `json:"ordinary"`
+}
+
+// SetupAgentLine says why one agent's sessions start as ordinary sessions:
+// Reason is the code, empty when the check itself failed, and Line the
+// sentence a person reads.
+type SetupAgentLine struct {
+	Agent  string `json:"agent"`
+	Reason string `json:"reason,omitempty"`
+	Line   string `json:"line"`
 }
 
 // SetupQuestion is one question of the form; Kind picks its renderer.
