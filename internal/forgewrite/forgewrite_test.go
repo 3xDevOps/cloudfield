@@ -19,7 +19,10 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/github"
 )
 
-const madeUpToken = "cf-made-up-token-not-a-real-format"
+const (
+	madeUpToken = "cf-made-up-token-not-a-real-format"
+	pushedHead  = "1111111111111111111111111111111111111111"
+)
 
 type fakeLogins struct {
 	token string
@@ -46,6 +49,8 @@ type fakeAPI struct {
 	seen []seenRequest
 	open []map[string]any
 	pull map[string]any
+	tip  string
+	made string
 	fail map[string]int
 	echo string
 	url  string
@@ -53,7 +58,7 @@ type fakeAPI struct {
 }
 
 func newFakeAPI(t *testing.T) *fakeAPI {
-	f := &fakeAPI{t: t, fail: map[string]int{}}
+	f := &fakeAPI{t: t, fail: map[string]int{}, tip: pushedHead, made: pushedHead}
 	server := httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(server.Close)
 	f.url, f.rt = server.URL, server.Client().Transport
@@ -84,11 +89,13 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/app/git/ref/heads/cloudfield/fix-it":
+		_ = json.NewEncoder(w).Encode(map[string]any{"ref": "refs/heads/cloudfield/fix-it", "object": map[string]any{"sha": f.tip, "type": "commit"}})
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/app/pulls":
 		_ = json.NewEncoder(w).Encode(f.open)
 	case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/app/pulls":
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(pullJSON(body["head"].(string), "open", "1111111111111111111111111111111111111111"))
+		_ = json.NewEncoder(w).Encode(pullJSON(body["head"].(string), "open", f.made))
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/app/pulls/12":
 		_ = json.NewEncoder(w).Encode(f.pull)
 	case r.Method == http.MethodPut && r.URL.Path == "/repos/acme/app/pulls/12/merge":
@@ -115,7 +122,7 @@ func pullJSON(head, state, sha string) map[string]any {
 }
 
 func target() Target {
-	return Target{Repository: "acme/app", HeadBranch: "cloudfield/fix-it", BaseBranch: "main", Member: "mem-1", Run: "run-abc"}
+	return Target{Repository: "acme/app", HeadBranch: "cloudfield/fix-it", BaseBranch: "main", Head: pushedHead, Member: "mem-1", Run: "run-abc"}
 }
 
 func TestCreatePRUsesOwnBranchAndMarker(t *testing.T) {
@@ -280,6 +287,49 @@ func TestForgeErrorsRedactToken(t *testing.T) {
 	}
 }
 
+// TestCreatePROpensOnlyAtTheLiveTip: a pull request opens only while the
+// branch on the forge is at the target's head, and only a pull request at
+// that head is returned.
+func TestCreatePROpensOnlyAtTheLiveTip(t *testing.T) {
+	other := "4444444444444444444444444444444444444444"
+	for _, tc := range []struct {
+		name  string
+		setup func(*fakeAPI)
+		posts int
+	}{
+		{"branch at another commit", func(f *fakeAPI) { f.tip = other }, 0},
+		{"branch not on the forge", func(f *fakeAPI) { f.fail["GET /repos/acme/app/git/ref/heads/cloudfield/fix-it"] = http.StatusNotFound }, 0},
+		{"open pull request at another commit", func(f *fakeAPI) {
+			f.open = []map[string]any{pullJSON("acme:cloudfield/fix-it", "open", other)}
+		}, 0},
+		{"opened at another commit", func(f *fakeAPI) { f.made = other }, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := newFakeAPI(t)
+			tc.setup(api)
+			_, err := api.service(fakeLogins{token: madeUpToken}).CreatePR(t.Context(), target(), "Fix it", "Body", false)
+			if !errors.Is(err, ErrHeadNotPushed) {
+				t.Fatalf("err = %v; want a head that is not pushed", err)
+			}
+			posts := 0
+			for _, r := range api.requests() {
+				if r.Method == http.MethodPost {
+					posts++
+				}
+			}
+			if posts != tc.posts {
+				t.Fatalf("%d pull requests opened, want %d", posts, tc.posts)
+			}
+		})
+	}
+	noHead := target()
+	noHead.Head = ""
+	api := newFakeAPI(t)
+	if _, err := api.service(fakeLogins{token: madeUpToken}).CreatePR(t.Context(), noHead, "Fix it", "Body", false); err == nil || len(api.requests()) != 0 {
+		t.Fatalf("a pull request without a head: %v, %d requests", err, len(api.requests()))
+	}
+}
+
 // TestMergeConflictIsAChangedPullRequest: a merge GitHub refuses with 409
 // because the head moved after the last read is a changed pull request.
 func TestMergeConflictIsAChangedPullRequest(t *testing.T) {
@@ -314,6 +364,10 @@ func TestForgeWriteErrorsCarryNoCredential(t *testing.T) {
 	head := "1111111111111111111111111111111111111111"
 	calls := map[string]func(*Service) error{
 		"GET /repos/acme/app/pulls": func(s *Service) error { _, err := s.FindOpenPR(t.Context(), target()); return err },
+		"GET /repos/acme/app/git/ref/heads/cloudfield/fix-it": func(s *Service) error {
+			_, err := s.CreatePR(t.Context(), target(), "Fix it", "Body", false)
+			return err
+		},
 		"POST /repos/acme/app/pulls": func(s *Service) error {
 			_, err := s.CreatePR(t.Context(), target(), "Fix it", "Body", false)
 			return err

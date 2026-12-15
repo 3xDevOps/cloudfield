@@ -82,7 +82,7 @@ func TestProofUsesOnlyFakeForge(t *testing.T) {
 	}
 	counting := &countingTransport{next: transport}
 	s := forgewrite.New(forgeLogin{}, forgewrite.WithAPI("https://api.github.com", counting))
-	target := forgewrite.Target{Repository: "acme/app", HeadBranch: "cloudfield/fix-it", BaseBranch: "main", Member: "mem-1", Run: "run-abc", Login: forgetest.Login}
+	target := forgewrite.Target{Repository: "acme/app", HeadBranch: "cloudfield/fix-it", BaseBranch: "main", Head: head, Member: "mem-1", Run: "run-abc", Login: forgetest.Login}
 	opened, err := s.CreatePR(t.Context(), target, "Fix it", "What changed", false)
 	if err != nil || !opened.Created || opened.HeadOID != head {
 		t.Fatalf("create = %+v, %v", opened, err)
@@ -102,7 +102,7 @@ func TestProofUsesOnlyFakeForge(t *testing.T) {
 	if got := f.Ref("acme/app", "refs/heads/main"); got == initial || got == "" {
 		t.Fatalf("main did not move: %q", got)
 	}
-	f.ExpectOnly(t, forgetest.Route(http.MethodGet, "/repos/acme/app/pulls"), forgetest.Route(http.MethodPost, "/repos/acme/app/pulls"),
+	f.ExpectOnly(t, forgetest.Route(http.MethodGet, "/repos/acme/app/git/ref/heads/cloudfield/fix-it"), forgetest.Route(http.MethodGet, "/repos/acme/app/pulls"), forgetest.Route(http.MethodPost, "/repos/acme/app/pulls"),
 		forgetest.Route(http.MethodGet, "/repos/acme/app/pulls/1"), forgetest.Route(http.MethodPut, "/repos/acme/app/pulls/1/merge"))
 	requests := f.Requests()
 	for _, r := range requests {
