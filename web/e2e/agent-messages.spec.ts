@@ -85,6 +85,14 @@ for (const { where, width, height, phone } of [
     const reading = section.getByRole('article', { name: 'Message msg-3' })
     await reading.scrollIntoViewIfNeeded()
     await expect(rows.first()).not.toBeInViewport()
+    if (phone) {
+      // The sheet's title and Close stay in place while Details scrolls under them.
+      const sheet = page.getByRole('dialog', { name: 'Session details' })
+      await expect(sheet.getByRole('heading', { name: 'Session details' })).toBeInViewport({ ratio: 1 })
+      await expect(sheet.getByRole('button', { name: 'Close', exact: true })).toBeInViewport({ ratio: 1 })
+      // A line under the title parts it from the rows scrolling under it.
+      expect(await sheet.getByRole('heading', { name: 'Session details' }).evaluate((el) => getComputedStyle(el).borderBottomWidth)).toBe('1px')
+    }
     const before = (await reading.boundingBox())!.y
     deliver()
     await expect(cue).toHaveText('1 new message')
