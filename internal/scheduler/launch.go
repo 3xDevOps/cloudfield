@@ -749,6 +749,20 @@ func (s *Scheduler) agentReason(run *domain.Run, profile harness.Profile) (reaso
 	if why, detail := carry.LoginReason(home, logins); why != "" {
 		return why, detail, nil
 	}
+	if launcher := runLauncher(run); launcher != account {
+		// The launcher's own login files fill those the owner lacks.
+		own, pathErr := s.cfg.Homes.Path(launcher)
+		if pathErr != nil {
+			return "", "", fmt.Errorf("scheduler: %w", pathErr)
+		}
+		lacking := slices.DeleteFunc(slices.Clone(logins), func(rel string) bool {
+			_, statErr := os.Lstat(filepath.Join(home, rel))
+			return statErr == nil
+		})
+		if why, detail := carry.LoginReason(own, lacking); why != "" {
+			return why, detail, nil
+		}
+	}
 	if setting, ok := carriedSetting[profile.Name]; ok {
 		if _, settingErr := carriedSettingValue(home, setting); settingErr != nil {
 			return reason.LoginSettings, "Detail: " + settingErr.Error(), nil

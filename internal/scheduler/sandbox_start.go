@@ -826,10 +826,14 @@ func (s *Scheduler) checkoutOrigins(ctx context.Context, run *domain.Run, ws *do
 	return origins, nil
 }
 
-// viewReason is why run's sandbox cannot be given the carried home: an
-// install that cannot be linked (linkCarriedInstall), or a checkout it
-// keeps (checkoutReason).
+// viewReason is why run's sandbox cannot be given the carried home: the
+// account's settings it copies cannot be read (writeCarriedSetting), an
+// install cannot be linked (linkCarriedInstall), or a checkout it keeps
+// (checkoutReason).
 func (s *Scheduler) viewReason(ctx context.Context, run *domain.Run, profile harness.Profile) (reason.Reason, string, error) {
+	if why, detail, err := s.writeCarriedSetting(run, profile); why != "" || err != nil {
+		return why, detail, err
+	}
 	home, err := s.carriedInstallHome(run, profile)
 	if err != nil {
 		return reason.InstallLink, "Detail: " + err.Error(), nil

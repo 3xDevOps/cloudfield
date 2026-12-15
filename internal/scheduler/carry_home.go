@@ -326,21 +326,33 @@ func carriedSettingValue(homePath string, setting carriedSettingKey) (string, er
 	return value, nil
 }
 
-// carriedSettingsMount writes, for profile's agent, a settings file holding
-// only carriedSetting's key as the account's file sets it, and mounts it
-// at the file's path; none when the account's file or key is absent.
-func (s *Scheduler) carriedSettingsMount(run *domain.Run, profile harness.Profile, home string) ([]runtime.Mount, error) {
+// writeCarriedSetting writes, for profile's agent, the settings file a
+// carried start of run mounts: only carriedSetting's key, as the account's
+// file sets it. It is reason.LoginSettings when the account's file cannot
+// be read, and writes nothing when the file or key is absent.
+func (s *Scheduler) writeCarriedSetting(run *domain.Run, profile harness.Profile) (reason.Reason, string, error) {
 	setting, ok := carriedSetting[profile.Name]
 	if !ok || s.cfg.Homes == nil {
-		return nil, nil
+		return "", "", nil
 	}
 	accountHome, err := s.cfg.Homes.Path(run.AccountMember())
 	if err != nil {
-		return nil, fmt.Errorf("scheduler: %w", err)
+		return "", "", fmt.Errorf("scheduler: %w", err)
 	}
 	value, err := carriedSettingValue(accountHome, setting)
-	if err != nil || value == "" {
-		return nil, err
+	if err != nil {
+		return reason.LoginSettings, "Detail: " + err.Error(), nil
+	}
+	dir := filepath.Join(s.scratchRoot(), string(run.ID), carriedSettingsDirName)
+	if err = os.MkdirAll(dir, 0o700); err != nil {
+		return "", "", fmt.Errorf("scheduler: create the carried session's settings directory: %w", err)
+	}
+	name := path.Base(setting.file)
+	if value == "" {
+		if err = os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", "", fmt.Errorf("scheduler: remove the carried session's ~/%s: %w", setting.file, err)
+		}
+		return "", "", nil
 	}
 	var copied any = value
 	for i := len(setting.key) - 1; i >= 0; i-- {
@@ -348,17 +360,28 @@ func (s *Scheduler) carriedSettingsMount(run *domain.Run, profile harness.Profil
 	}
 	out, err := json.Marshal(copied)
 	if err != nil {
-		return nil, fmt.Errorf("scheduler: write the carried session's ~/%s: %w", setting.file, err)
+		return "", "", fmt.Errorf("scheduler: write the carried session's ~/%s: %w", setting.file, err)
 	}
-	dir := filepath.Join(s.scratchRoot(), string(run.ID), carriedSettingsDirName)
-	if err = os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("scheduler: create the carried session's settings directory: %w", err)
-	}
-	name := path.Base(setting.file)
 	if err = writeFileIn(dir, name, out); err != nil {
-		return nil, fmt.Errorf("scheduler: write the carried session's ~/%s: %w", setting.file, err)
+		return "", "", fmt.Errorf("scheduler: write the carried session's ~/%s: %w", setting.file, err)
 	}
-	return []runtime.Mount{{HostPath: filepath.Join(dir, name), ContainerPath: path.Join(home, setting.file)}}, nil
+	return "", "", nil
+}
+
+// carriedSettingsMount mounts the settings file writeCarriedSetting wrote
+// for run at the file's path; none when it wrote none.
+func (s *Scheduler) carriedSettingsMount(run *domain.Run, profile harness.Profile, home string) ([]runtime.Mount, error) {
+	setting, ok := carriedSetting[profile.Name]
+	if !ok {
+		return nil, nil
+	}
+	file := filepath.Join(s.scratchRoot(), string(run.ID), carriedSettingsDirName, path.Base(setting.file))
+	if _, err := os.Lstat(file); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, fmt.Errorf("scheduler: read the carried session's ~/%s: %w", setting.file, err)
+	}
+	return []runtime.Mount{{HostPath: file, ContainerPath: path.Join(home, setting.file)}}, nil
 }
 
 // withoutAccountConfig drops from an added login's mounts its copy of the

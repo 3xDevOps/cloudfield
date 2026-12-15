@@ -64,13 +64,16 @@ func (s *Scheduler) updateHarness(run *domain.Run, plan *EnvironmentPlan, profil
 	// run's throwaway copy, whose overlay only one mount may hold.
 	home.Overlay = ""
 	if plan.Confined {
-		// A carried home holds a link of the install, never the home
-		// that holds it.
-		installHome, err := s.carriedInstallHome(run, profile)
-		if err != nil || installHome == "" {
+		// A carried home holds a link of the install, never the home that
+		// holds it; the update runs only in the launcher's own home.
+		if s.cfg.Homes == nil {
 			return
 		}
-		home.HostPath = installHome
+		own, err := s.cfg.Homes.Path(runLauncher(run))
+		if err != nil {
+			return
+		}
+		home.HostPath = own
 	}
 	if !installedInHome(home.HostPath, exe) {
 		return

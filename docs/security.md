@@ -1041,7 +1041,7 @@ session holds no GitHub login. Its home holds only:
   agent needs to start signed in: for Claude Code,
   `~/.claude/.claude.json` with its setup marked done, and for Gemini CLI,
   `~/.gemini/settings.json` holding only `security.auth.selectedType`
-  from yours;
+  from the account's settings, the owner's on a shared account;
 - `~/.gitconfig`, holding your git name and email and, once
   `cloudfield github connect` made you a signing key, the settings that
   sign commits with it;

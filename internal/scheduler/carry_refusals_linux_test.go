@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -135,6 +136,9 @@ func TestCarriedGeminiSettingsHoldOnlyTheSignInKind(t *testing.T) {
 			if why != "" {
 				t.Fatalf("reason = %q, %q", why, detail)
 			}
+			if why, detail, err = e.sched.viewReason(t.Context(), run, gemini); why != "" || err != nil {
+				t.Fatalf("view reason = %q, %q, %v", why, detail, err)
+			}
 			e.confine(run.ID, true)
 			plan, err := e.sched.BuildEnvironmentPlan(t.Context(), run, e.ws, e.member, gemini, EnvironmentPurposeRun)
 			if err != nil {
@@ -144,6 +148,29 @@ func TestCarriedGeminiSettingsHoldOnlyTheSignInKind(t *testing.T) {
 				t.Errorf("~/.gemini/settings.json = %q, %v; want %q", got, ok, tc.want)
 			}
 		})
+	}
+}
+
+// Gemini CLI settings that turn unreadable after the agent's login was
+// checked give the start login_settings with the error.
+func TestCarriedGeminiSettingsChangedBeforeTheStart(t *testing.T) {
+	t.Parallel()
+	gemini, _ := harness.Lookup("gemini")
+	e := newTestEnv(t, nil)
+	h, err := e.cfg.Homes.Path(e.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeHomeFile(t, h, ".gemini/oauth_creds.json", "{}\n")
+	writeHomeFile(t, h, ".gemini/settings.json", `{"security":{"auth":{"selectedType":"oauth-personal"}}}`)
+	run := &domain.Run{ID: "run-carried", MemberID: e.member.ID, Harness: "gemini", Permission: domain.PermissionDefault}
+	if why, detail, reasonErr := e.sched.agentReason(run, gemini); why != "" || reasonErr != nil {
+		t.Fatalf("reason = %q, %q, %v", why, detail, reasonErr)
+	}
+	writeHomeFile(t, h, ".gemini/settings.json", `{"security":`)
+	why, detail, err := e.sched.viewReason(t.Context(), run, gemini)
+	if why != reason.LoginSettings || !strings.HasPrefix(detail, "Detail: ") || err != nil {
+		t.Errorf("view reason = %q, %q, %v; want %q with the error", why, detail, err, reason.LoginSettings)
 	}
 }
 
@@ -289,13 +316,24 @@ func TestCarriedLowerHoldsTheParentsOfItsMounts(t *testing.T) {
 	}
 	writeCarryHome(t, h)
 	plan := carriedClaudePlan(t, e)
+	owned := os.Geteuid() == 0
+	if owned {
+		if err := e.sched.applyRunOwnership(e.ws, &domain.Run{ID: "run-carried"}, e.member.ID, plan.Mounts, "1000:1000"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, m := range plan.Mounts[1:] {
 		rel, ok := strings.CutPrefix(m.ContainerPath, plan.Home+"/")
 		if !ok || path.Dir(rel) == "." {
 			continue
 		}
-		if info, err := os.Lstat(filepath.Join(plan.Mounts[0].HostPath, path.Dir(rel))); err != nil || !info.IsDir() {
+		dir := filepath.Join(plan.Mounts[0].HostPath, path.Dir(rel))
+		if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
 			t.Errorf("the lower layer has no directory ~/%s for %s: %v", path.Dir(rel), m.ContainerPath, err)
+			continue
+		}
+		if got := ownerOf(t, dir); owned && got != 1000 {
+			t.Errorf("~/%s in the lower layer is owned by %d, want the session user 1000", path.Dir(rel), got)
 		}
 	}
 }
@@ -386,6 +424,34 @@ func TestSharedAccountLoginIsCheckedInTheOwnersHome(t *testing.T) {
 	}
 }
 
+// On a shared account, a login file the owner lacks comes from the
+// launcher's home and is checked there.
+func TestSharedAccountChecksTheLaunchersOwnLogin(t *testing.T) {
+	t.Parallel()
+	gemini, _ := harness.Lookup("gemini")
+	for name, linked := range map[string]bool{"plain": false, "symlink": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newShareEnv(t, nil)
+			writeHomeFile(t, e.ownerHome, ".gemini/settings.json", `{"security":{"auth":{"selectedType":"oauth-personal"}}}`)
+			if linked {
+				writeHomeFile(t, e.adaHome, ".ssh/id_ed25519", "made-up key\n")
+				homeSymlink(t, e.adaHome, "../.ssh/id_ed25519", ".gemini/oauth_creds.json")
+			} else {
+				writeHomeFile(t, e.adaHome, ".gemini/oauth_creds.json", "{}\n")
+			}
+			run := &domain.Run{ID: "run-carried", MemberID: e.member.ID, AccountMemberID: e.owner.ID, Harness: "gemini"}
+			why, detail, err := e.sched.agentReason(run, gemini)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if linked && (why != reason.HomeLinks || detail != "File: ~/.gemini/oauth_creds.json") || !linked && why != "" {
+				t.Errorf("reason = %q, %q", why, detail)
+			}
+		})
+	}
+}
+
 // CarryReason answers for a member and an agent, before any start.
 func TestCarryReasonBeforeAStart(t *testing.T) {
 	t.Parallel()
@@ -426,6 +492,35 @@ func TestCarriedLaunchStillSchedulesTheUpdate(t *testing.T) {
 	waitHarnessUpdates(t, e)
 	if !scheduled {
 		t.Error("no update of the member home's install")
+	}
+}
+
+// A carried session on a shared account whose owner alone holds the
+// agent's install schedules no update: the update runs only in its
+// launcher's own home.
+func TestCarriedLaunchNeverUpdatesTheOwnersInstall(t *testing.T) {
+	t.Parallel()
+	e := newShareEnv(t, nil)
+	writeCarryHome(t, e.ownerHome)
+	if err := os.Chmod(filepath.Join(e.ownerHome, claudeVersion), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.ShareAccount(t.Context(), e.owner.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	claude, _ := harness.Lookup("claude")
+	run := &domain.Run{ID: "run-carried", WorkspaceID: e.ws.ID, MemberID: e.member.ID, AccountMemberID: e.owner.ID, Harness: "claude"}
+	plan := &EnvironmentPlan{Home: "/root", Confined: true, Mounts: []runtime.Mount{{HostPath: t.TempDir(), ContainerPath: "/root", Overlay: t.TempDir()}}}
+	e.sched.updateHarness(run, plan, claude)
+	e.sched.mu.Lock()
+	var homes []string
+	for key := range e.sched.harnessUpdates {
+		homes = append(homes, key.home)
+	}
+	e.sched.mu.Unlock()
+	waitHarnessUpdates(t, e.testEnv)
+	if slices.Contains(homes, e.ownerHome) {
+		t.Errorf("an update was scheduled in the account owner's home: %v", homes)
 	}
 }
 
