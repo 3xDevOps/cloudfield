@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/grant"
@@ -498,14 +499,21 @@ func (s *Service) current(ctx context.Context, m *member, generation int64) (boo
 // withdraw withdraws card id unless something started it, and ends the
 // wait of its call with cause.
 func (s *Service) withdraw(ctx context.Context, m *member, id string, cause error) error {
-	if _, err := s.cfg.Store.MoveAssistantCard(ctx, m.id, id, []string{protocol.AssistantCardPending, protocol.AssistantCardApproved},
-		store.AssistantCardMove{State: protocol.AssistantCardWithdrawn}); err != nil {
-		return fmt.Errorf("assistant: withdraw card %s: %w", id, err)
+	_, err := s.withdrawCard(ctx, m, id, cause)
+	return err
+}
+
+// withdrawCard is withdraw that reports whether it moved the card.
+func (s *Service) withdrawCard(ctx context.Context, m *member, id string, cause error) (bool, error) {
+	moved, err := s.cfg.Store.MoveAssistantCard(ctx, m.id, id, []string{protocol.AssistantCardPending, protocol.AssistantCardApproved},
+		store.AssistantCardMove{State: protocol.AssistantCardWithdrawn, Error: cause.Error()})
+	if err != nil {
+		return false, fmt.Errorf("assistant: withdraw card %s: %w", id, err)
 	}
 	m.confirms.answer(id, cause)
 	m.notify()
 	s.cardsChanged(m.id)
-	return nil
+	return moved, nil
 }
 
 // endCard withdraws card id, claimed for a call that a reset discarded
@@ -525,20 +533,26 @@ func (s *Service) endCard(m *member, id string) error {
 	return nil
 }
 
-// withdrawAll withdraws the member's cards nothing has started, with cause.
-// A card decided or raised while a reset runs belongs to the old
+// withdrawAll withdraws the member's cards nothing has started, with cause,
+// and returns the lines that end the daily ones among them, for the caller
+// to record. A card decided or raised while a reset runs belongs to the old
 // generation, which claim and Confirm refuse.
-func (s *Service) withdrawAll(ctx context.Context, m *member, cause error) error {
+func (s *Service) withdrawAll(ctx context.Context, m *member, cause error) ([]acphost.Notice, error) {
 	rows, err := s.cfg.Store.AssistantCards(ctx, m.id, protocol.AssistantCardPending, protocol.AssistantCardApproved)
 	if err != nil {
-		return fmt.Errorf("assistant: list the cards to withdraw: %w", err)
+		return nil, fmt.Errorf("assistant: list the cards to withdraw: %w", err)
 	}
+	var lines []acphost.Notice
 	for _, row := range rows {
-		if err = s.withdraw(ctx, m, row.ID, cause); err != nil {
-			return err
+		moved, err := s.withdrawCard(ctx, m, row.ID, cause)
+		if err != nil {
+			return lines, err
+		}
+		if moved {
+			lines = append(lines, withdrawnLines(row, cause)...)
 		}
 	}
-	return nil
+	return lines, nil
 }
 
 // claim takes the run of approved card c for action a, which records it.

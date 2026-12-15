@@ -55,6 +55,17 @@ func DailyAdditionForTest(method, field string, shape secretscreen.Shape) (resto
 	return func() { delete(dailyAdditions, method) }
 }
 
+// dailyDraws change the card of a method DailyMethodForTest registers.
+var dailyDraws = map[string]func(*protocol.DailyCard){}
+
+// DailyDrawForTest has draw change each card of method, which
+// DailyMethodForTest registers with its facts, until restore. Call it
+// before the method's first call.
+func DailyDrawForTest(method string, draw func(*protocol.DailyCard)) (restore func()) {
+	dailyDraws[method] = draw
+	return func() { delete(dailyDraws, method) }
+}
+
 // DailyMethodForTest adds method to accessTiers as a confirmed method
 // behind assistant-actions, with its shape, until restore. With facts, its
 // card acts on session run-1, shows its params as one line and is made on
@@ -75,8 +86,12 @@ func DailyMethodForTest(method string, shape secretscreen.Shape, facts func(cont
 			if rpcErr != nil {
 				return rpcErr
 			}
-			return s.dailyCard(ctx, req, c, protocol.DailyCard{Title: "Run the test action", Target: protocol.DailyTarget{Kind: protocol.DailyTargetRun, ID: "run-1", Label: runLabel(run)},
-				Lines: []protocol.DailyLine{{Label: "Params", Value: string(req.Params)}}})
+			card := protocol.DailyCard{Title: "Run the test action", Target: protocol.DailyTarget{Kind: protocol.DailyTargetRun, ID: "run-1", Label: runLabel(run)},
+				Lines: []protocol.DailyLine{{Label: "Params", Value: string(req.Params)}}}
+			if draw := dailyDraws[method]; draw != nil {
+				draw(&card)
+			}
+			return s.dailyCard(ctx, req, c, card)
 		}
 	}
 	return func() {

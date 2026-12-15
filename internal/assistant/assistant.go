@@ -835,15 +835,16 @@ func resolve(agents []protocol.AssistantAgent, requested, stored string) (string
 	return choose(agents, requested, stored)
 }
 
-// resetLocked discards the conversation and starts the next generation. The
-// caller holds m.op.
-func (s *Service) resetLocked(ctx context.Context, m *member) error {
+// resetLocked discards the conversation and starts the next generation,
+// whose conversation opens with the lines of the daily cards it withdrew.
+// The caller holds m.op.
+func (s *Service) resetLocked(ctx context.Context, m *member) (err error) {
 	m.reset.Lock()
 	defer m.reset.Unlock()
-	if err := s.dropQueue(ctx, m); err != nil {
+	if err = s.dropQueue(ctx, m); err != nil {
 		return err
 	}
-	if err := s.stop(ctx, m); err != nil {
+	if err = s.stop(ctx, m); err != nil {
 		return err
 	}
 	row, err := s.stored(ctx, m.id)
@@ -853,16 +854,18 @@ func (s *Service) resetLocked(ctx context.Context, m *member) error {
 	if err = s.stopStale(ctx, m, row); err != nil {
 		return err
 	}
-	if err = s.withdrawAll(ctx, m, errSessionEnded); err != nil {
+	lines, err := s.withdrawAll(ctx, m, errSessionEnded)
+	defer func() { err = errors.Join(err, s.recordLinesLocked(context.WithoutCancel(ctx), m, lines)) }()
+	if err != nil {
 		return err
 	}
 	if err = s.cfg.Host.DiscardAssistantState(ctx, m.id); err != nil {
 		return fmt.Errorf("assistant: %w", err)
 	}
-	if _, err := s.cfg.Store.ResetAssistantSession(ctx, m.id); err != nil {
+	if _, err = s.cfg.Store.ResetAssistantSession(ctx, m.id); err != nil {
 		return fmt.Errorf("assistant: %w", err)
 	}
-	if err := os.Remove(s.logPath(m.id)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err = os.Remove(s.logPath(m.id)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("assistant: remove the item log: %w", err)
 	}
 	m.mu.Lock()

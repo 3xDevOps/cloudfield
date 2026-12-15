@@ -64,3 +64,49 @@ func TestDailyCardIsANeedsYouItemOfItsMemberOnly(t *testing.T) {
 		t.Fatalf("another member lists %+v", items)
 	}
 }
+
+// factMoved is an assistant whose recheck finds the fact of every waiting
+// card changed and fails the card.
+type factMoved struct {
+	AssistantService
+	db *store.DB
+}
+
+func (f *factMoved) RecheckCards(ctx context.Context, member domain.MemberID) error {
+	rows, err := f.db.AssistantCards(ctx, member, protocol.AssistantCardPending)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if _, err = f.db.MoveAssistantCard(ctx, member, row.ID, []string{protocol.AssistantCardPending},
+			store.AssistantCardMove{State: protocol.AssistantCardFailed, Error: "Head commit changed"}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// TestCardWhoseFactChangedLeavesNeedsYouAtOnce: Needs you rechecks the
+// member's waiting cards before it lists them, so a card whose fact
+// changed is not listed, though nobody opened it.
+func TestCardWhoseFactChangedLeavesNeedsYouAtOnce(t *testing.T) {
+	t.Parallel()
+	svc := &factMoved{}
+	e := newTestEnv(t, func(c *Config) { c.Services.Assistant = svc })
+	svc.db = e.db
+	db := e.db
+	ctx := context.Background()
+	now := time.Now().UTC()
+	raw, err := json.Marshal(protocol.AssistantConfirmation{ID: "card-daily", Method: "test.daily",
+		Daily: &protocol.DailyCard{Title: "Commit in session run-1", Target: protocol.DailyTarget{Kind: protocol.DailyTargetRun, ID: "run-1", Label: "Fix login"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.AddAssistantCard(ctx, &store.AssistantCard{ID: "card-daily", MemberID: e.member.ID, Method: "test.daily", Params: "{}",
+		Card: string(raw), Origin: "{}", State: protocol.AssistantCardPending, CreatedAt: now, ExpiresAt: now.Add(10 * time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if items := cardItems(t, e, e.member.ID, `{}`); len(items) != 0 {
+		t.Fatalf("Needs you lists %+v, want the card whose fact changed gone", items)
+	}
+}

@@ -402,6 +402,10 @@ func newAction(c protocol.AssistantConfirmation) protocol.AssistantAction {
 // without action records still show. A record of the call's approval also
 // needs ctx, the call's, live; an outcome is recorded whatever ctx.
 func (s *Service) noteAction(ctx, conv context.Context, m *member, a protocol.AssistantAction, body string) error {
+	return s.noteIn(ctx, conv, m, actionNotice(a, body))
+}
+
+func actionNotice(a protocol.AssistantAction, body string) acphost.Notice {
 	severity, verb := "info", map[string]string{
 		protocol.AssistantActionApproved: "Approved", protocol.AssistantActionAutoApproved: "Auto-approved",
 		protocol.AssistantActionDeclined: "Declined", protocol.AssistantActionExpired: "Expired",
@@ -417,7 +421,7 @@ func (s *Service) noteAction(ctx, conv context.Context, m *member, a protocol.As
 	if a.RuleID != "" {
 		verb += " by rule " + a.RuleID
 	}
-	return s.noteIn(ctx, conv, m, acphost.Notice{Severity: severity, Title: verb + ": " + a.Summary, Description: body, Action: &a})
+	return acphost.Notice{Severity: severity, Title: verb + ": " + a.Summary, Description: body, Action: &a}
 }
 
 var errConversationEnded = errors.New("a reset discarded the conversation")

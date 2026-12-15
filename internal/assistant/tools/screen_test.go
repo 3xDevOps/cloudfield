@@ -276,8 +276,8 @@ func TestAReadWhoseCallerLeftDoesNotMark(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		if err := s.Serve(ctx, ln); err != nil {
-			t.Errorf("Serve: %v", err)
+		if serveErr := s.Serve(ctx, ln); serveErr != nil {
+			t.Errorf("Serve: %v", serveErr)
 		}
 	}()
 	var once sync.Once

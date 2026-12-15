@@ -6,9 +6,13 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/push"
 	"github.com/3xDevOps/cloudfield/internal/secretscreen"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -73,32 +77,73 @@ func TestApprovedDailyCardFailsWhileActionsAreOff(t *testing.T) {
 	}
 }
 
+// offSeen is what a member with the Assistant off is shown: the status the
+// dashboard draws, the cards Needs you lists rows from, the cards pushes
+// read, and the card changes announced to their devices.
+type offSeen struct {
+	status    protocol.AssistantStatus
+	cards     []string
+	pushed    []push.Card
+	announced []events.Type
+}
+
 // TestActionsSwitchChangesNothingForAMemberWithTheAssistantOff: for a
-// member who turned the Assistant off, the status the dashboard draws and
-// the cards pushes read are the same with assistant-actions on as off.
+// member who turned the Assistant off, and whose agent then calls a daily
+// method, what they are shown is the same with assistant-actions on as off.
 func TestActionsSwitchChangesNothingForAMemberWithTheAssistantOff(t *testing.T) {
-	t.Cleanup(tools.DailyMethodForTest(testDaily, secretscreen.Shape{}, nil))
-	seen := func(actions bool) (protocol.AssistantStatus, int) {
+	head := &headFact{head: "abc123"}
+	t.Cleanup(tools.DailyMethodForTest(testDaily, secretscreen.Shape{Params: protocol.RunIDParams{}, Fields: []string{"state"}}, head.read))
+	seen := func(actions bool) offSeen {
 		w := newCardWorld(t)
-		w.access, w.actions = true, actions
+		bus, err := events.NewInProc(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = bus.Close() })
+		w.access, w.actions, w.bus = true, actions, bus
 		w.restart()
-		if err := w.turn(false); err != nil {
+		if err = w.turn(false); err != nil {
 			t.Fatal(err)
 		}
-		status, err := w.svc.Status(t.Context(), w.member)
+		sub, err := bus.Subscribe(t.Context(), events.SubscribeOptions{Buffer: 16})
 		if err != nil {
 			t.Fatal(err)
 		}
-		cards, err := w.svc.PendingCards(t.Context(), w.member)
+		t.Cleanup(func() { _ = sub.Close() })
+		if err = coordtransport.Call(t.Context(), w.sock, testDaily, json.RawMessage(dailyParams), nil); err == nil {
+			t.Fatalf("%s passed with the Assistant off", testDaily)
+		}
+		var out offSeen
+		if err = w.svc.RecheckCards(t.Context(), w.member); err != nil {
+			t.Fatal(err)
+		}
+		if out.status, err = w.svc.Status(t.Context(), w.member); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := w.db.AssistantCards(t.Context(), w.member)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return status, len(cards)
+		for _, row := range rows {
+			out.cards = append(out.cards, row.Method+" "+row.State)
+		}
+		if out.pushed, err = w.svc.PendingCards(t.Context(), w.member); err != nil {
+			t.Fatal(err)
+		}
+		for quiet := time.After(200 * time.Millisecond); ; {
+			select {
+			case e := <-sub.Events():
+				out.announced = append(out.announced, e.Type)
+				continue
+			case <-quiet:
+			}
+			break
+		}
+		return out
 	}
-	offStatus, offCards := seen(false)
-	onStatus, onCards := seen(true)
-	if !reflect.DeepEqual(offStatus, onStatus) || offCards != onCards {
-		t.Fatalf("with assistant-actions on, a member with the Assistant off sees %+v and %d cards; with it off %+v and %d", onStatus, onCards, offStatus, offCards)
+	off, on := seen(false), seen(true)
+	if !reflect.DeepEqual(off, on) {
+		t.Fatalf("with assistant-actions on, a member with the Assistant off is shown %+v; with it off %+v", on, off)
 	}
 }
 

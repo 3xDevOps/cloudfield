@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -166,15 +167,60 @@ func TestRecheckReadErrorRunsNothing(t *testing.T) {
 	}
 }
 
+// drawn is what the test's daily card shows besides its params: one more
+// line and a body, each changed on its own.
+type drawn struct {
+	mu         sync.Mutex
+	line, body string
+}
+
+func (d *drawn) set(line, body string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.line, d.body = line, body
+}
+
+func (d *drawn) draw(c *protocol.DailyCard) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	c.Lines = append(c.Lines, protocol.DailyLine{Label: "Branch", Value: d.line})
+	c.Body = &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "Message", Text: d.body}
+}
+
+// detached waits until no call waits on card id.
+func (w *cardWorld) detached(id string) {
+	w.t.Helper()
+	r := w.m().confirms
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		r.mu.Lock()
+		_, waiting := r.waiting[id]
+		r.mu.Unlock()
+		if !waiting {
+			return
+		}
+		if time.Now().After(deadline) {
+			w.t.Fatalf("a call still waits on card %s", id)
+		}
+	}
+}
+
 // TestDailyCardIsReusedOnlyWhenItsWholePayloadIsEqual: a call equal to a
-// waiting card's, made on the same facts, waits on that card; made on other
-// facts, it gets its own.
+// waiting card's, made on the same facts and drawing the same card, waits
+// on that card; one that draws another line, another body or is made on
+// other facts, with the same params and summary, gets its own.
 func TestDailyCardIsReusedOnlyWhenItsWholePayloadIsEqual(t *testing.T) {
 	w, head := dailyWorld(t)
-	ctx, hangUp := context.WithCancel(t.Context())
-	first, done := w.callDaily(ctx)
-	hangUp()
-	_ = wait(t, done)
+	d := &drawn{line: "main", body: "Fix login"}
+	t.Cleanup(tools.DailyDrawForTest(testDaily, d.draw))
+	park := func() protocol.AssistantConfirmation {
+		ctx, hangUp := context.WithCancel(t.Context())
+		c, done := w.callDaily(ctx)
+		hangUp()
+		_ = wait(t, done)
+		w.detached(c.ID)
+		return c
+	}
+	first := park()
 	again, cancelAgain := context.WithCancel(t.Context())
 	doneAgain := make(chan error, 1)
 	go func() {
@@ -194,9 +240,21 @@ func TestDailyCardIsReusedOnlyWhenItsWholePayloadIsEqual(t *testing.T) {
 	}
 	cancelAgain()
 	_ = wait(t, doneAgain)
+	w.detached(first.ID)
 	if ids := pendingIDs(w); len(ids) != 1 {
 		t.Fatalf("an equal call on equal facts left cards %v, want the one", ids)
 	}
+	for _, c := range []struct{ name, line, body string }{
+		{"line", "release", "Fix login"},
+		{"body", "main", "Fix the login redirect"},
+	} {
+		d.set(c.line, c.body)
+		own := park()
+		if own.ID == first.ID || own.Summary != first.Summary || !reflect.DeepEqual(own.Daily.Facts, first.Daily.Facts) {
+			t.Fatalf("a call drawing another %s got card %s %+v, want its own with the same summary and facts", c.name, own.ID, own.Daily)
+		}
+	}
+	d.set("main", "Fix login")
 	head.set("def456", nil)
 	second, doneSecond := w.callDaily(t.Context())
 	if second.ID == first.ID || second.Daily.Facts[0].Value != "def456" {

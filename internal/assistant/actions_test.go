@@ -210,7 +210,7 @@ func TestRefusedCardsAreRecordedAndNeverRun(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- coordtransport.Call(t.Context(), sock, protocol.MethodEnvSave, nil, nil) }()
 	pendingCards(t, svc, m)
-	if err := svc.withdrawAll(t.Context(), m, errSessionEnded); err != nil {
+	if _, err := svc.withdrawAll(t.Context(), m, errSessionEnded); err != nil {
 		t.Fatal(err)
 	}
 	if err := wait(t, done); err == nil {

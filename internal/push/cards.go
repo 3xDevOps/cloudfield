@@ -98,7 +98,7 @@ func cardTopic(id string) string { return "card:" + id }
 // restoreCards takes up the cards a server before this one pushed, before
 // any event can announce one, and returns the members whose pushes may need
 // withdrawing and those with a card waiting, which no server may have
-// pushed yet.
+// told of yet.
 func (s *Service) restoreCards(ctx context.Context) []domain.MemberID {
 	if s.cards == nil {
 		return nil
@@ -111,8 +111,8 @@ func (s *Service) restoreCards(ctx context.Context) []domain.MemberID {
 	members := make([]domain.MemberID, 0, len(pushed))
 	for member, ids := range pushed {
 		_, known := s.knownCards(member)
-		for _, id := range ids {
-			known[id] = announced{pushed: true}
+		for id, own := range ids {
+			known[id] = announced{pushed: own}
 		}
 		members = append(members, member)
 	}
@@ -142,8 +142,8 @@ func (s *Service) knownCards(member domain.MemberID) (*sync.Mutex, map[string]an
 
 // cardsChanged withdraws the pushes of member's cards decided, expired or
 // withdrawn, and pushes their new pending cards once they have left every
-// dashboard alone, as needs wait. A card a server before this one pushed
-// is not pushed again.
+// dashboard alone, as needs wait. A card a server before this one told of
+// is not told of again.
 func (s *Service) cardsChanged(ctx context.Context, member domain.MemberID) {
 	if s.cards == nil {
 		return
@@ -190,12 +190,10 @@ func (s *Service) cardsChanged(ctx context.Context, member domain.MemberID) {
 			continue
 		}
 		known[c.ID] = announced{pushed: pushed, summary: cardBody(c)}
-		if pushed {
-			// A push that went out is recorded even when the server is
-			// stopping, so the next start can withdraw it.
-			if err := s.store.AddPushedCard(context.WithoutCancel(ctx), member, c.ID); err != nil {
-				slog.Warn("push: record a pushed card", "member", member, "card", c.ID, "error", err)
-			}
+		// A card told of is recorded even when the server is stopping, so
+		// the next start withdraws its push and tells of it no more.
+		if err := s.store.AddPushedCard(context.WithoutCancel(ctx), member, c.ID, pushed); err != nil {
+			slog.Warn("push: record an announced card", "member", member, "card", c.ID, "error", err)
 		}
 	}
 }

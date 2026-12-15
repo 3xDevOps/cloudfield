@@ -12,8 +12,14 @@ import (
 
 // dailyCardItems are member's own cards with a daily payload that wait for
 // them, as Needs you rows: listed from the moment the card is raised, each
-// only to its member.
+// only to its member. A card whose facts changed is failed first, so it is
+// not listed.
 func (s *Server) dailyCardItems(ctx context.Context, member domain.MemberID) ([]protocol.AttentionItem, error) {
+	if svc := s.cfg.Services.Assistant; svc != nil {
+		if err := svc.RecheckCards(ctx, member); err != nil {
+			return nil, fmt.Errorf("check the assistant's waiting cards: %w", err)
+		}
+	}
 	rows, err := s.cfg.Store.AssistantCards(ctx, member, protocol.AssistantCardPending)
 	if err != nil {
 		return nil, fmt.Errorf("list the assistant's waiting cards: %w", err)

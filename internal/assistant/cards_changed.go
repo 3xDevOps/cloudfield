@@ -14,10 +14,11 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/preference"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/push"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// PendingCards is the member's cards that wait for a decision, oldest
-// first, as a push may show them: a card that saves or forgets a
+// PendingCards is the member's cards that wait for a decision and have not
+// expired, oldest first, as a push may show them: a card that saves or forgets a
 // preference, or sends a saved preference's text, reads only what it does,
 // since the push leaves the server and shows on a locked screen.
 func (s *Service) PendingCards(ctx context.Context, member domain.MemberID) ([]push.Card, error) {
@@ -27,6 +28,9 @@ func (s *Service) PendingCards(ctx context.Context, member domain.MemberID) ([]p
 	}
 	out := make([]push.Card, 0, len(rows))
 	for _, row := range rows {
+		if expired(row) {
+			continue
+		}
 		c, err := cardOf(row)
 		if err != nil {
 			return nil, err
@@ -40,7 +44,8 @@ func (s *Service) PendingCards(ctx context.Context, member domain.MemberID) ([]p
 	return out, nil
 }
 
-// CardMembers lists the members with a card that waits for a decision.
+// CardMembers lists the members with a card that waits for a decision and
+// has not expired.
 func (s *Service) CardMembers(ctx context.Context) ([]domain.MemberID, error) {
 	rows, err := s.cfg.Store.AssistantCards(ctx, "", protocol.AssistantCardPending)
 	if err != nil {
@@ -48,12 +53,16 @@ func (s *Service) CardMembers(ctx context.Context) ([]domain.MemberID, error) {
 	}
 	var members []domain.MemberID
 	for _, row := range rows {
-		if !slices.Contains(members, row.MemberID) {
+		if !expired(row) && !slices.Contains(members, row.MemberID) {
 			members = append(members, row.MemberID)
 		}
 	}
 	return members, nil
 }
+
+// expired reports whether waiting card row is past its expiry, which a
+// server down at that moment has not recorded yet.
+func expired(row store.AssistantCard) bool { return !row.ExpiresAt.After(time.Now()) }
 
 // privateSummaries is what a notification shows for a card that saves or
 // forgets a preference; the desktop app keeps the same words.

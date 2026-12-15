@@ -83,3 +83,38 @@ func TestDailyCardApprovalNamesTheDigestOfTheCardDrawn(t *testing.T) {
 		}
 	}
 }
+
+// TestDailyApprovalAcceptsHTMLInDiff: a card whose diff holds < and & is
+// approved with the digest the server sent with it, read by a client from
+// the JSON it got, though that JSON spells those characters otherwise.
+func TestDailyApprovalAcceptsHTMLInDiff(t *testing.T) {
+	t.Parallel()
+	svc := confirmsOnly{calls: make(chan string, 1)}
+	e := newTestEnv(t, func(c *Config) { c.Services.Assistant = svc })
+	ctx := context.Background()
+	daily := &protocol.DailyCard{Title: "Commit in session run-1", Target: protocol.DailyTarget{Kind: protocol.DailyTargetRun, ID: "run-1", Label: "Fix login"},
+		Body:  &protocol.DailyBody{Kind: protocol.DailyBodyDiff, Label: "Changes", Text: "-if a < b && c {\n+if a <= b && c {"},
+		Facts: []protocol.DailyFact{{Name: "head", Label: "Head commit", Value: "abc123"}}}
+	sent, err := json.Marshal(protocol.AssistantConfirmation{ID: "card-diff", Method: "test.daily", Daily: daily, DailyDigest: protocol.DailyDigest(daily)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err = e.db.AddAssistantCard(ctx, &store.AssistantCard{ID: "card-diff", MemberID: e.member.ID, Method: "test.daily", Params: "{}",
+		Card: string(sent), Origin: "{}", State: protocol.AssistantCardPending, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		DailyDigest string `json:"daily_digest"`
+	}
+	if err = json.Unmarshal(sent, &got); err != nil || got.DailyDigest == "" {
+		t.Fatalf("the card as sent has digest %q (%v), want one", got.DailyDigest, err)
+	}
+	raw, _ := json.Marshal(protocol.AssistantConfirmParams{ConfirmationID: "card-diff", Approve: true, DailyDigest: got.DailyDigest})
+	if _, perr := e.srv.assistantConfirm(ctx, e.member.ID, raw); perr != nil {
+		t.Fatalf("approving with the digest sent = %v", perr)
+	}
+	if call := <-svc.calls; call != "approve card-diff" {
+		t.Fatalf("the service got %s", call)
+	}
+}
