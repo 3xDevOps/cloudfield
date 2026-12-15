@@ -42,6 +42,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/ompbroker"
 	"github.com/3xDevOps/cloudfield/internal/preference"
 	"github.com/3xDevOps/cloudfield/internal/profile"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/quota"
 	"github.com/3xDevOps/cloudfield/internal/reachability"
@@ -716,6 +717,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	sshCfg.CarryAnswers = cfg.AssistantCarryAnswers
 	if cfg.AssistantCarryAnswers {
 		sshCfg.Setup = sshd.StoreSetup{DB: s.db, RulesGate: !assistantCfg.MemoryNeverOn, MemoryOn: cfg.AssistantMemory}
+		if assistantCfg.MemoryNeverOn {
+			slog.Warn("server: " + protocol.CarryAnswersNoRules)
+		}
 	}
 	sshCfg.ConfigPath = cfg.ConfigPath
 	sshCfg.Services.Usage = cfg.Usage

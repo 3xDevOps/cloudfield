@@ -13,8 +13,9 @@ import (
 
 // TestServerWiresSetupWithCarryAnswers: with assistant-carry-answers on,
 // the setup methods read the server's store, and ask what to check first
-// only where the Assistant checks the member's rules; off, they answer
-// that the setup questions are off, as before.
+// only where the Assistant checks the member's rules, server.info saying
+// so where it does not; off, they answer that the setup questions are
+// off, as before.
 func TestServerWiresSetupWithCarryAnswers(t *testing.T) {
 	for _, tc := range []struct {
 		on, memory bool
@@ -34,7 +35,12 @@ func TestServerWiresSetupWithCarryAnswers(t *testing.T) {
 		if err = s.db.CreateMember(t.Context(), ada); err != nil {
 			t.Fatal(err)
 		}
-		raw, perr := s.ssh.Local(ada.ID).Call(t.Context(), protocol.MethodAssistantSetupGet, nil)
+		raw, perr := s.ssh.Local(ada.ID).Call(t.Context(), protocol.MethodServerInfo, nil)
+		var info protocol.ServerInfoResult
+		if want := map[bool]string{true: protocol.CarryAnswersNoRules}[tc.on && !tc.memory]; perr != nil || json.Unmarshal(raw, &info) != nil || info.CarryAnswersNote != want {
+			t.Fatalf("server.info with carried answers %v, memory %v = %s, %v; want the note %q", tc.on, tc.memory, raw, perr, want)
+		}
+		raw, perr = s.ssh.Local(ada.ID).Call(t.Context(), protocol.MethodAssistantSetupGet, nil)
 		if !tc.on {
 			if perr == nil || perr.Message != protocol.MethodAssistantSetupGet+": the setup questions are off on this server (assistant-carry-answers)" {
 				t.Fatalf("setup get with carried answers off = %s, %v; want the off refusal", raw, perr)
