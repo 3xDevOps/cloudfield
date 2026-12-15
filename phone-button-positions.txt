@@ -1,0 +1,17 @@
+Session page card (Free the sandbox), phone: viewport 390x844 CSS px
+  Open session: top 598.8125, bottom 614.8125, height 16, inside the viewport without scrolling: True
+  Decline: top 584.8125, bottom 628.8125, height 44, inside the viewport without scrolling: True
+  Free the sandbox: top 584.8125, bottom 628.8125, height 44, inside the viewport without scrolling: True
+
+Launch card with always allow, phone: viewport 390x844 CSS px
+  Decline: top 584.8125, bottom 628.8125, height 44, inside the viewport without scrolling: True
+  Launch with always allow: top 584.8125, bottom 628.8125, height 44, inside the viewport without scrolling: True
+
+Environment stop card, phone: viewport 390x844 CSS px
+  Decline: top 584.8125, bottom 628.8125, height 44, inside the viewport without scrolling: True
+  Stop environment: top 584.8125, bottom 628.8125, height 44, inside the viewport without scrolling: True
+
+Session page card (Free the sandbox), desktop: viewport 1440x900 CSS px
+  Open session: top 708, bottom 724, height 16, inside the viewport without scrolling: True
+  Decline: top 702, bottom 730, height 28, inside the viewport without scrolling: True
+  Free the sandbox: top 702, bottom 730, height 28, inside the viewport without scrolling: True
