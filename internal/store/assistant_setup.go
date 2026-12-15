@@ -56,6 +56,10 @@ type SetupRule struct {
 // RuleOffPrefix marks a RuleIDs key whose rule the setup turned off.
 const RuleOffPrefix = "off:"
 
+// TypedRuleKey is the RuleIDs key of the member's own typed line, whose
+// words change from save to save.
+const TypedRuleKey = "typed"
+
 // SetupTx writes the level and the rules of a setup save inside its
 // transaction. ApplyLevel refuses a level whose version is not
 // l.BaseVersion, 0 included, with an error matching ErrConflict. AddRule
@@ -306,10 +310,15 @@ func (d *DB) SaveAssistantSetup(ctx context.Context, x SetupTx, s SetupSave) (*S
 func replaceSetupRules(ctx context.Context, tx *sql.Tx, x SetupTx, s SetupSave, before map[string]string) (map[string]string, error) {
 	after := make(map[string]string, len(before))
 	for _, r := range s.Rules {
-		// A chip ticked again turns its own rule back on; AddRule then
-		// returns it as the identical active rule.
-		if off := before[RuleOffPrefix+r.Key]; off != "" && before[r.Key] == "" {
-			if err := x.RuleOn(ctx, tx, s.Member, off, s.Writer); err != nil {
+		// A chip ticked again turns its own rule back on, whoever turned it
+		// off; AddRule then returns it as the identical active rule. The
+		// typed line's words may differ, so it is written as AddRule finds.
+		prev := before[r.Key]
+		if prev == "" {
+			prev = before[RuleOffPrefix+r.Key]
+		}
+		if prev != "" && r.Key != TypedRuleKey {
+			if err := x.RuleOn(ctx, tx, s.Member, prev, s.Writer); err != nil {
 				return nil, fmt.Errorf("turn on rule %s: %w", r.Key, err)
 			}
 		}

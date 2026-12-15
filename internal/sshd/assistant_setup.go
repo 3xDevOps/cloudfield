@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/assistant/setup"
@@ -28,8 +29,9 @@ type SetupWiring interface {
 	// MemberLevel is the member's level and its version; "" and 0 when
 	// they have none.
 	MemberLevel(ctx context.Context, m domain.MemberID) (string, int, error)
-	// RuleWords are the words of one of the member's rules.
-	RuleWords(ctx context.Context, m domain.MemberID, ruleID string) (string, error)
+	// RuleState is one of the member's rules: its words and whether it is
+	// on, not turned off or replaced by an edit.
+	RuleState(ctx context.Context, m domain.MemberID, ruleID string) (string, bool, error)
 	// SetupCaps counts the workspaces the member works in and lists those
 	// whose team caps the Assistant below the top level.
 	SetupCaps(ctx context.Context, m domain.MemberID) (int, []setup.WorkspaceCap, error)
@@ -199,18 +201,25 @@ func (x *setupState) offer() string {
 
 func (x *setupState) prefill(ctx context.Context, member domain.MemberID) (protocol.SetupAnswers, error) {
 	a := protocol.SetupAnswers{Level: x.level, Chips: []string{}}
+	// An answer shows only while its rule is on: one the member turned off
+	// or edited in Settings > Rules is not the setup's to bring back.
 	if x.record != nil && x.wiring.RulesLive() {
-		for _, c := range x.record.Chips {
-			if c != setup.TypedKey {
-				a.Chips = append(a.Chips, c)
+		for _, key := range append(slices.Clone(x.record.Chips), setup.TypedKey) {
+			id := x.record.RuleIDs[key]
+			if id == "" {
+				continue
 			}
-		}
-		if id := x.record.RuleIDs[setup.TypedKey]; id != "" {
-			words, err := x.wiring.RuleWords(ctx, member, id)
+			words, on, err := x.wiring.RuleState(ctx, member, id)
 			if err != nil {
-				return a, fmt.Errorf("read typed rule: %w", err)
+				return a, fmt.Errorf("read rule %s: %w", key, err)
 			}
-			a.Typed = words
+			switch {
+			case !on:
+			case key == setup.TypedKey:
+				a.Typed = words
+			default:
+				a.Chips = append(a.Chips, key)
+			}
 		}
 	}
 	if a.Level != "" {
@@ -234,6 +243,22 @@ func (x *setupState) prefill(ctx context.Context, member domain.MemberID) (proto
 		a.Level = allowedLevel(x.form)
 	}
 	return a, nil
+}
+
+// sameAnswers reports whether rules are the answers the form showed, so
+// the save changes no rule.
+func sameAnswers(rules []store.SetupRule, shown protocol.SetupAnswers) bool {
+	var keys []string
+	typed := ""
+	for _, r := range rules {
+		if r.Key == setup.TypedKey {
+			typed = r.Words
+		} else {
+			keys = append(keys, r.Key)
+		}
+	}
+	slices.Sort(keys)
+	return slices.Equal(keys, slices.Sorted(slices.Values(shown.Chips))) && typed == shown.Typed
 }
 
 func setupRecord(r *store.SetupRecord, level string) protocol.SetupRecord {
@@ -310,8 +335,11 @@ func (s *Server) assistantSetupSave(ctx context.Context, member domain.MemberID,
 		}
 		if !x.wiring.RulesLive() {
 			if len(rules) > 0 {
-				return nil, invalidParams(method + ": this server asks no question q3: its rules would not be checked")
+				return nil, invalidParams(method + ": this server does not check Ask me first rules, so none can be saved")
 			}
+			rules = nil
+		}
+		if sameAnswers(rules, x.form.Prefill) {
 			rules = nil
 		}
 		l := setup.Level(p.Answers.Level, p.LevelVersion, x.form.Steps, "setup", fmt.Sprintf("setup:v%d:q2", setup.FormVersion))

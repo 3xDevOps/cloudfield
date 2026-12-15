@@ -38,6 +38,8 @@ type fakeSetupTx struct {
 	carryCalls          int
 	// noRules is a server whose rules gate is not live.
 	noRules bool
+	// offRules are rules turned off, by the setup or in Settings > Rules.
+	offRules map[string]bool
 	// outside is a level version written outside the setup, as from
 	// Settings; 0 for none.
 	outside int
@@ -78,11 +80,13 @@ func (f *fakeSetupTx) RuleOff(ctx context.Context, tx *sql.Tx, m domain.MemberID
 	if f.offErr != nil {
 		return f.offErr
 	}
+	f.offRules[id] = true
 	_, err := tx.ExecContext(ctx, `INSERT INTO audit (ts, member_id, via, method, target, code, security) VALUES (?, ?, ?, 'fake.rule_off', ?, 0, 0)`, time.Now().UnixNano(), m, w.Via, id)
 	return err
 }
 
 func (f *fakeSetupTx) RuleOn(ctx context.Context, tx *sql.Tx, m domain.MemberID, id string, w store.GrantWriter) error {
+	delete(f.offRules, id)
 	_, err := tx.ExecContext(ctx, `INSERT INTO audit (ts, member_id, via, method, target, code, security) VALUES (?, ?, ?, 'fake.rule_on', ?, 0, 0)`, time.Now().UnixNano(), m, w.Via, id)
 	return err
 }
@@ -98,8 +102,8 @@ func (f *fakeSetupTx) MemberLevel(ctx context.Context, m domain.MemberID) (strin
 	return entries[0].Target, entries[0].GrantVersion, nil
 }
 
-func (f *fakeSetupTx) RuleWords(_ context.Context, _ domain.MemberID, id string) (string, error) {
-	return f.words[id], nil
+func (f *fakeSetupTx) RuleState(_ context.Context, _ domain.MemberID, id string) (string, bool, error) {
+	return f.words[id], !f.offRules[id], nil
 }
 
 func (f *fakeSetupTx) SetupCaps(context.Context, domain.MemberID) (int, []setup.WorkspaceCap, error) {
@@ -162,7 +166,7 @@ func newSetupEnv(t *testing.T, on bool) *setupEnv {
 func newSetupEnvWith(t *testing.T, on bool, mod func(*Config)) *setupEnv {
 	t.Helper()
 	se := &setupEnv{status: &protocol.AssistantStatus{State: protocol.AssistantStateIdle, UseAssistant: true}, informed: new(int)}
-	se.fake = &fakeSetupTx{workspaces: 1, words: map[string]string{}}
+	se.fake = &fakeSetupTx{workspaces: 1, words: map[string]string{}, offRules: map[string]bool{}}
 	se.e = newTestEnv(t, func(c *Config) {
 		if mod != nil {
 			mod(c)
@@ -828,7 +832,7 @@ func TestSetupWithoutRulesGateAsksNoThirdQuestion(t *testing.T) {
 		t.Fatalf("form without the gate = %+v, prefill %+v; want the level question alone", f.Questions, f.Prefill)
 	}
 	if _, perr = se.save(se.device(m), m, saveParams(f, res.Record.Version, "answered", &protocol.SetupAnswers{Level: setup.LevelCarry, Chips: []string{"ci"}})); perr == nil ||
-		perr.Message != "assistant.setup.save: this server asks no question q3: its rules would not be checked" {
+		perr.Message != "assistant.setup.save: this server does not check Ask me first rules, so none can be saved" {
 		t.Fatalf("save with a chip and no gate = %v; want refused", perr)
 	}
 	before := len(se.fake.ruleIDs)
@@ -842,5 +846,44 @@ func TestSetupWithoutRulesGateAsksNoThirdQuestion(t *testing.T) {
 	}
 	if !slices.Equal(res.Record.Chips, []string{"ci"}) || len(se.fake.ruleIDs) != before || len(off) != 0 {
 		t.Fatalf("record chips = %v, rule writes %v, rules off %d; want ci kept and no rule written or turned off", res.Record.Chips, se.fake.ruleIDs[before:], len(off))
+	}
+}
+
+// TestSetupPrefillFollowsTheRules: the form ticks a chip only while its
+// rule is on, so a rule the member turned off in Settings > Rules shows
+// unticked, and saving the answers as shown changes no rule.
+func TestSetupPrefillFollowsTheRules(t *testing.T) {
+	t.Parallel()
+	se := newSetupEnv(t, true)
+	m := se.e.member.ID
+	f := se.get(t, m)
+	res, perr := se.save(se.device(m), m, saveParams(f, 0, "answered", &protocol.SetupAnswers{Level: setup.LevelCarry, Chips: []string{"ci", "migrations"}, Typed: "Ask me before touching billing"}))
+	if perr != nil || res.State != protocol.SetupStateSaved {
+		t.Fatalf("first save = %+v, %v", res, perr)
+	}
+	se.fake.offRules["rule-ci-Ask me first about CI changes"] = true
+	se.fake.offRules["rule-typed-Ask me before touching billing"] = true
+	f = se.get(t, m)
+	if !slices.Equal(f.Prefill.Chips, []string{"migrations"}) || f.Prefill.Typed != "" {
+		t.Fatalf("prefill = %+v, want migrations alone: the CI rule and the typed line are off", f.Prefill)
+	}
+	ctx := context.Background()
+	count := func(method string) int {
+		entries, err := se.e.db.ListAudit(ctx, store.AuditQuery{Member: m, Method: method, Limit: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(entries)
+	}
+	added, off, on := count("fake.rule"), count("fake.rule_off"), count("fake.rule_on")
+	res, perr = se.save(se.device(m), m, saveParams(f, res.Record.Version, "answered", &protocol.SetupAnswers{Level: setup.LevelRoutine, Chips: f.Prefill.Chips}))
+	if perr != nil || res.State != protocol.SetupStateSaved {
+		t.Fatalf("level-only save = %+v, %v", res, perr)
+	}
+	if count("fake.rule") != added || count("fake.rule_off") != off || count("fake.rule_on") != on {
+		t.Fatal("a save with the answers as shown changed a rule")
+	}
+	if !se.fake.offRules["rule-ci-Ask me first about CI changes"] {
+		t.Fatal("the CI rule the member turned off came back on")
 	}
 }
