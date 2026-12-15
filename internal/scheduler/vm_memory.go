@@ -489,7 +489,7 @@ func (s *Scheduler) saveCandidate(ctx context.Context, c memoryCandidate, workin
 	frozen := s.vmFrozen(cid) && s.freezeToSave(c.e, cid)
 	wake := !c.idle
 	if c.idle && !frozen {
-		busy, err := s.guestBusy(ctx, cid)
+		busy, err := s.guestBusy(ctx, c.e, cid)
 		wake = busy || err != nil
 	}
 	if wake && !working {

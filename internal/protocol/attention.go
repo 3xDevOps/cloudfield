@@ -45,6 +45,11 @@ const (
 	// AttentionKindEnded is a session the server ended, failed with no
 	// report from its agent or interrupted, that no member has opened since.
 	AttentionKindEnded = "ended"
+	// AttentionKindCheckoutKept is an ended session whose checkout the
+	// server keeps for work its branch lacks: run.resume takes it up, and
+	// run.discard deletes it. It stands in for the session's ended or ready
+	// row.
+	AttentionKindCheckoutKept = "checkout-kept"
 	// AttentionKindAsk is a question a session asked its owner
 	// (question.answer), listed by question, beside the session's own row.
 	// Only workspaces with the questions setting on list it.
