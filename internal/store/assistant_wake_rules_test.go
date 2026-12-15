@@ -286,7 +286,7 @@ func TestReleaseKeepsAReplacedHold(t *testing.T) {
 func TestRetriedBatchClosesAtItsRetryTime(t *testing.T) {
 	t.Parallel()
 	f := newWakeStoreFixture(t)
-	e := &MemberEvent{MemberID: f.member.ID, NeedKey: "input:soon", Kind: "input", State: MemberEventOpen, RunID: f.run.ID,
+	e := &MemberEvent{MemberID: f.member.ID, NeedKey: domain.InputNeed(f.run.ID, "soon"), Kind: "input", State: MemberEventOpen, RunID: f.run.ID,
 		TreeRoot: f.run.ID, Level: "own", Priority: 1, CreatedAt: wakeT0}
 	if _, err := f.db.RecordMemberEvent(f.ctx, e); err != nil {
 		t.Fatal(err)
@@ -373,5 +373,73 @@ func TestPruneWakesDeletesSettledEventsOnly(t *testing.T) {
 		if _, err := f.db.GetMemberEvent(f.ctx, f.member.ID, e.NeedKey); err != nil {
 			t.Fatalf("event %s = %v; want kept", e.NeedKey, err)
 		}
+	}
+}
+
+// A woken event names only its own session: a question of another
+// session, or a session need with no session, is dropped before a start,
+// uncharged, and the pack names nothing of it nor a workspace its payload
+// claims.
+func TestAWakeNamesOnlyItsEventsOwnSession(t *testing.T) {
+	t.Parallel()
+	f := newWakeStoreFixture(t)
+	bob := mustCreateTeammate(t, f.db)
+	private := &domain.Workspace{Name: "private"}
+	if err := f.db.CreateWorkspace(f.ctx, private); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.GrantWorkspace(f.ctx, private.ID, bob.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.db.ExecContext(f.ctx, `UPDATE workspaces SET questions = 1`); err != nil {
+		t.Fatal(err)
+	}
+	bobs := mustCreateRun(t, f.db, private.ID, bob.ID, domain.RunRunning)
+	q := &Question{RunID: bobs.ID, Source: QuestionFromAsk, IdempotencyKey: "k", Text: "ship the keys?", Urgency: "blocking", CreatedAt: wakeT0}
+	if _, err := f.db.CreateQuestion(f.ctx, q, 0); err != nil {
+		t.Fatal(err)
+	}
+	record := func(key string, run domain.RunID, ws domain.WorkspaceID) *MemberEvent {
+		f.n++
+		e := &MemberEvent{MemberID: f.member.ID, NeedKey: key, Kind: "question", State: MemberEventOpen, RunID: run, TreeRoot: f.run.ID,
+			Level: "own", Priority: BlockingPriority, CreatedAt: wakeT0.Add(time.Duration(f.n) * time.Second), Payload: MemberEventPayload{WorkspaceID: ws}}
+		if _, err := f.db.RecordMemberEvent(f.ctx, e); err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+
+	foreign := record(domain.QuestionNeed(q.ID), f.run.ID, private.ID)
+	unbound := record(domain.QuestionNeed(q.ID)+"-x", "", private.ID)
+	f.closed()
+	f.claim(foreign)
+	s, err := f.db.WakeState(f.ctx, f.member.ID, foreign.BatchID)
+	if err != nil || len(s.Events) != 0 || len(s.Questions) != 0 || len(s.Authority) != 0 {
+		t.Fatalf("pack = %+v, %v; want nothing of another's question", s, err)
+	}
+	start, err := f.db.StartWake(f.ctx, foreign.BatchID, wakeT0.Add(time.Hour), 100)
+	if err != nil || start.State != WakeSkipped || f.charges() != 0 {
+		t.Fatalf("start = %+v, %v, charges %d; want skipped, uncharged", start, err, f.charges())
+	}
+	for _, e := range []*MemberEvent{foreign, unbound} {
+		if state, batch, _ := f.state(e); state != MemberEventDropped || batch != "" {
+			t.Fatalf("event %s = %s in %q; want dropped, out of the batch", e.NeedKey, state, batch)
+		}
+	}
+
+	g := newWakeStoreFixture(t)
+	forged := &domain.Workspace{Name: "forged"}
+	if err = g.db.CreateWorkspace(g.ctx, forged); err != nil {
+		t.Fatal(err)
+	}
+	e := &MemberEvent{MemberID: g.member.ID, NeedKey: domain.InputNeed(g.run.ID, "p1"), Kind: "input", State: MemberEventOpen, RunID: g.run.ID,
+		TreeRoot: g.run.ID, Level: "own", Priority: BlockingPriority, CreatedAt: wakeT0, Payload: MemberEventPayload{WorkspaceID: forged.ID}}
+	if _, err = g.db.RecordMemberEvent(g.ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	g.closed()
+	g.started(e)
+	if s, err = g.db.WakeState(g.ctx, g.member.ID, e.BatchID); err != nil || len(s.Events) != 1 || s.Authority[forged.ID] != nil || s.Authority[g.ws.ID] == nil {
+		t.Fatalf("pack = %+v, %v; want the session's workspace only", s, err)
 	}
 }

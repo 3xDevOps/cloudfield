@@ -18,8 +18,8 @@ var ErrWakeBatchOpen = errors.New("store: the wake batch is still open")
 
 // WakeState is what a wake of a closed batch starts from: the batch, its
 // woken events of sessions the member owns now, oldest first, the
-// questions and sessions they name, and the member's authority in each
-// workspace they touch. A question or session deleted since is absent from
+// questions and sessions they name, and the member's authority in the
+// workspace of each. A question or session deleted since is absent from
 // its map.
 type WakeState struct {
 	Batch     *WakeBatch
@@ -54,13 +54,26 @@ var wokenOwned = `(e.run_id = '' OR EXISTS (SELECT 1 FROM runs r WHERE r.id = e.
 	AND ` + reaches("r.workspace_id") + `
 	AND NOT EXISTS (SELECT 1 FROM run_repos rr WHERE rr.run_id = r.id AND NOT ` + reaches("rr.workspace_id") + `)))`
 
+// eventBound is whether event e names only its own session: a card names
+// none; a question is of e's session, owned by e's member, in the
+// session's workspace; any other need is keyed by e's session.
+const eventBound = `(CASE WHEN e.kind = 'card' THEN e.run_id = '' AND substr(e.need_key, 1, 5) = 'card:'
+	WHEN substr(e.need_key, 1, 9) = 'question:' THEN EXISTS (SELECT 1 FROM questions q JOIN runs qr ON qr.id = q.run_id
+		WHERE q.id = substr(e.need_key, 10) AND q.run_id = e.run_id AND q.owner_member_id = e.member_id AND q.workspace_id = qr.workspace_id)
+	ELSE e.run_id <> '' AND (substr(e.need_key, 1, length(e.run_id) + 7) IN ('input:' || e.run_id || ':', 'stall:' || e.run_id || ':')
+		OR substr(e.need_key, 1, length(e.run_id) + 8) = 'report:' || e.run_id || ':') END)`
+
+// wokenValid is whether woken event e may still wake its member: it names
+// only its own session, which they own and reach now.
+var wokenValid = `(` + wokenOwned + ` AND ` + eventBound + `)`
+
 // questionClosed is whether event e is of a question no longer open.
 const questionClosed = `(substr(e.need_key, 1, 9) = 'question:'
 	AND NOT EXISTS (SELECT 1 FROM questions q WHERE q.id = substr(e.need_key, 10) AND q.state = 'open'))`
 
 // settleStaleWoken moves batch's woken events that no longer need the
 // member out of it: a closed question's to handled, one of a session the
-// member no longer owns or reaches to dropped.
+// member no longer owns or reaches, or that names another's, to dropped.
 func settleStaleWoken(ctx context.Context, tx *sql.Tx, batch string, at time.Time) error {
 	when, err := encodeTime(at)
 	if err != nil {
@@ -71,7 +84,7 @@ func settleStaleWoken(ctx context.Context, tx *sql.Tx, batch string, at time.Tim
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE member_events AS e SET state = ?, handled_at = ?, batch_id = NULL
-		WHERE batch_id = ? AND state = ? AND NOT `+wokenOwned, MemberEventDropped, when, batch, MemberEventWoken)
+		WHERE batch_id = ? AND state = ? AND NOT `+wokenValid, MemberEventDropped, when, batch, MemberEventWoken)
 	return err
 }
 
@@ -89,7 +102,7 @@ func (d *DB) wakeState(ctx context.Context, member domain.MemberID, id string) (
 		return nil, ErrWakeBatchOpen
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT `+memberEventCols+` FROM member_events e WHERE member_id = ? AND batch_id = ? AND state = ?
-			AND `+wokenOwned+` AND NOT `+questionClosed+`
+			AND `+wokenValid+` AND NOT `+questionClosed+`
 		ORDER BY created_at, id`,
 		member, id, MemberEventWoken)
 	if err != nil {
@@ -103,7 +116,6 @@ func (d *DB) wakeState(ctx context.Context, member domain.MemberID, id string) (
 	var workspaces []domain.WorkspaceID
 	for _, e := range s.Events {
 		b.NeedKeys = append(b.NeedKeys, e.NeedKey)
-		workspaces = append(workspaces, e.Payload.WorkspaceID)
 		if qid, ok := strings.CutPrefix(e.NeedKey, domain.QuestionNeed("")); ok && s.Questions[qid] == nil {
 			q, qerr := scanQuestion(tx.QueryRowContext(ctx, `SELECT `+questionCols+` FROM questions WHERE id = ?`, qid))
 			switch {
