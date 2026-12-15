@@ -68,7 +68,7 @@ func questionService(t *testing.T, e *testEnv) *coord.Service {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	svc, err := coord.New(coord.Config{Dir: filepath.Join(dir, "coord"), Store: e.store, Mail: e.db, Bus: e.bus,
-		Peers: noOverlaps{}, Questions: e.db})
+		Peers: noOverlaps{}, Questions: e.db, EvidencePackets: e.db, PictureQuestions: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +167,7 @@ func TestConnectorQuestionAnswerScopes(t *testing.T) {
 		t.Fatalf("write connector on a blocking question = %v, want the control scope", perr)
 	}
 	if _, perr := answerQuestion(t, connector(ConnectorScopeControl), protocol.QuestionAnswerParams{QuestionID: inPerson, OptionID: "wait"}); perr == nil ||
-		perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "is for a person in the Cloudfield app or CLI") {
+		perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "is marked for a person, so only a person answers it") {
 		t.Fatalf("connector on an in-person question = %v, want a refusal", perr)
 	}
 	if state, perr := answerQuestion(t, connector(ConnectorScopeControl), protocol.QuestionAnswerParams{QuestionID: blocking, OptionID: "merge"}); perr != nil || state != protocol.QuestionAnswered {
@@ -201,7 +201,7 @@ func TestInPersonNeedsInputRefusesConnectors(t *testing.T) {
 	}
 	write := e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "ChatGPT", []string{ConnectorScopeRead, ConnectorScopeWrite})
 	if _, perr := answerQuestion(t, write, protocol.QuestionAnswerParams{QuestionID: needs.ID, Text: "yes, rotate it"}); perr == nil ||
-		perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "is for a person in the Cloudfield app or CLI") {
+		perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "is marked for a person, so only a person answers it") {
 		t.Fatalf("write connector on the needs-input question = %v, want an in-person refusal", perr)
 	}
 }
@@ -437,6 +437,28 @@ func TestNeedsInputAnswerWithAnUncertainReceiptStaysAnswered(t *testing.T) {
 	}
 	if q, err := e.db.QuestionByID(t.Context(), needs.ID); err != nil || q.State != protocol.QuestionAnswered {
 		t.Fatalf("question = %+v, %v; want answered", q, err)
+	}
+}
+
+// A keyed retry of a needs-input answer whose delivery was uncertain
+// learns the question is answered, never that the prompt arrived.
+func TestNeedsInputAnswerRetryDoesNotHideAnUncertainDelivery(t *testing.T) {
+	e, _ := newQuestionEnv(t)
+	e.srv.cfg.Services.Rooms = &handlerRoomService{postResult: collab.Result{Receipt: collab.ReceiptUncertain, Message: &store.RoomMessage{
+		ID: "rm-uncertain", WorkspaceID: e.ws.ID, RunID: e.run.ID, Kind: store.RoomMessageSteerRequest, Body: "eu-west",
+		Failure: &store.RoomMessageFailure{Code: "write_uncertain", Message: "the terminal write failed part-way"}}}}
+	needs := &store.Question{RunID: e.run.ID, Source: store.QuestionFromNeedsInput, IdempotencyKey: "needs-input:n1",
+		Text: "Which region?", Urgency: protocol.QuestionUrgencyBlocking}
+	if _, err := e.db.CreateQuestion(t.Context(), needs, 0); err != nil {
+		t.Fatal(err)
+	}
+	params := protocol.QuestionAnswerParams{QuestionID: needs.ID, Text: "eu-west", IdempotencyKey: "a1"}
+	if _, perr := answerQuestion(t, e.srv.Local(e.member.ID), params); perr == nil || !strings.Contains(perr.Message, "may have reached session") {
+		t.Fatalf("answer with an uncertain receipt = %v", perr)
+	}
+	if _, perr := answerQuestion(t, e.srv.Local(e.member.ID), params); perr == nil || perr.Code != protocol.CodeConflict ||
+		!strings.Contains(perr.Message, "is already answered") {
+		t.Fatalf("its retry = %v, want the question already answered, not a success", perr)
 	}
 }
 

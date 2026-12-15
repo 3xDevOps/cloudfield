@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -66,5 +67,37 @@ func TestABurstOfLaunchesAtTheMemoryFloorIsAdmittedOnTheSavesItNeeds(t *testing.
 					tc.launches, tc.launches-refused, refused, saved, hr.isSaved(idle), hr.isSaved(working), tc.saved)
 			}
 		})
+	}
+}
+
+// Between the save and the admission that asked for it, a wake tries to
+// take all the memory the save freed.
+func TestALaunchKeepsTheRoomItsSaveFreed(t *testing.T) {
+	t.Parallel()
+	e, hr := newHaltEnv(t, time.Hour)
+	const memory = 4 << 30
+	for range 2 {
+		cid := e.launchVM(t, hr.memoryRuntime, "say pong", memory)
+		e.sleepRun(t, e.runOf(t, cid))
+	}
+	hr.setAvailable(testFloor)
+
+	var wakeErr error
+	e.sched.cfg.hostMemory = func() (uint64, uint64, error) {
+		if hr.saveCount() == 1 {
+			release, err := e.sched.tryReserveCapacity(t.Context(), &memoryClaim{bytes: memory, wake: true, op: opWake})
+			if release != nil {
+				t.Cleanup(release)
+			}
+			wakeErr = err
+		}
+		return hr.hostMemory()
+	}
+	release, err := e.sched.reserveLaunch(t.Context(), "", false, nil)
+	if release != nil {
+		release()
+	}
+	if err != nil || !errors.Is(wakeErr, ErrMemoryPressure) || hr.saveCount() != 1 {
+		t.Fatalf("launch = %v, competing wake probe = %v, saves = %d; want the launch admitted and the probe refused after one save", err, wakeErr, hr.saveCount())
 	}
 }

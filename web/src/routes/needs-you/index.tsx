@@ -31,11 +31,15 @@ import { memberName } from '@/lib/member-name'
 import { needsYouConditions, openAction, plainNeedsInputAction, replyAnswers, replyRefused, stallInReason, type PrimaryAction } from '@/lib/needs-you'
 import { groupOf, presentRun } from '@/lib/status'
 import type { AttentionItem, RoomPostResult, RunInputRespondResult } from '@/lib/types'
+import { cn } from '@/lib/utils'
 import { noLongerAnswers, ResumeButton, targetRoute, useRowResume } from '@/routes/board/card-action'
 import { runRoute } from '@/routes/run/views'
 import { ProposalsReadError } from '@/routes/members/sign-ins'
 import { asking, finished, freshAttention, refreshAttention, useAccountNeeds, useAttention, useAttentionFeed, useAttentionSupported, useEdgeNeed, useLastLooked, useMarkLooked, wentAhead } from '@/routes/needs-you/attention'
-import { AnswerRefusals, AskCard } from '@/routes/needs-you/ask-card'
+import { pinnedActions } from '@/components/focus/decision'
+import { decisionGroupOf, decisionGroups, isDecision } from '@/components/focus/decisions'
+import { DecisionGroupCard, OpenDecision, useAnsweredGroups, useSentNote } from '@/components/focus/group'
+import { AnswerRefusals, answeredHere, AskCard } from '@/routes/needs-you/ask-card'
 import { History } from '@/routes/needs-you/history'
 import { MergeProposalCard } from '@/routes/board/merge-card'
 import { registerRoute } from '@/routes/registry'
@@ -590,6 +594,12 @@ function SavedNeeds() {
   )
 }
 
+/** A question that went ahead on its default, with what an answer sent from Focus did to it. */
+function WentAhead(props: React.ComponentProps<typeof AskCard>) {
+  const sent = useSentNote(props.item.question!.id)
+  return <AskCard {...props} sent={sent} />
+}
+
 /** A phone's shell keeps the list in step; a wider window reached by link does it here. */
 function Feed() {
   useAttentionFeed()
@@ -616,7 +626,6 @@ function NeedsYou() {
   const looked = useLastLooked(member)
   const defaulted = useAttention((s) => s.defaulted)
   const went = wentAhead(defaulted, looked)
-  useMarkLooked(member, looked)
   const focus = useStore((s) => (s.route.name === 'needs-you' ? s.route.params.question : undefined))
   const { merges } = useAccountNeeds()
   const edge = useEdgeNeed()
@@ -632,21 +641,50 @@ function NeedsYou() {
   const tab = useStore((s) => (s.route.name === 'needs-you' && s.route.params.tab === 'history' && !s.route.params.question ? 'history' : 'waiting'))
   const identity = useStore((s) => s.identityKey)
   const navigate = useStore((s) => s.navigate)
+  const decisions = decisionGroups(asks)
+  // A decision that took its default is answered again in Focus, where its pictures are reviewed first.
+  const opened = decisionGroupOf(decisions, focus) ?? decisionGroupOf(decisionGroups(went.filter((item) => item.question?.answers === true)), focus)
+  // Read only while the list shows: Past questions or a decision open in Focus hides what went ahead since the last look.
+  useMarkLooked(opened || tab !== 'waiting' ? undefined : member, looked)
+  const listed = [...asks, ...went].flatMap((item) => (item.question ? [item.question.id] : []))
+  const link = focus && !opened ? (items === null ? (error ? 'failed' : 'loading') : !listed.includes(focus) && !answeredHere.has(focus) ? 'closed' : undefined) : undefined
+  const answeredGroups = useAnsweredGroups(decisions)
+  const readError = link === 'failed' ? (
+    <Callout
+      tone="failed"
+      role="alert"
+      title="Could not load this decision"
+      className="mb-3"
+      actions={<Button size="sm" variant="secondary" onClick={() => void refreshAttention()}>Retry</Button>}
+    >
+      {error}
+    </Callout>
+  ) : error && !bannerError && (
+    <Callout
+      tone="failed"
+      role="alert"
+      title="Could not read what needs you"
+      className="mb-3"
+      actions={<Button size="sm" variant="secondary" onClick={() => void refreshAttention()}>Retry</Button>}
+    >
+      {error}
+    </Callout>
+  )
+  // The list stays mounted under an open decision, so what was typed on its cards survives a look at one.
   const list = (
-    <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-[calc(1.5rem+var(--keyboard-inset,0px))]">
+    <>
+      {opened && (
+        <div data-pinned-actions className={cn('min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-[calc(1.5rem+var(--keyboard-inset,0px))] @3xl:px-5 [&_[data-actions]]:bg-canvas [&_[data-actions]]:shadow-[0_-2rem_1.5rem_-0.5rem_var(--color-canvas)]', pinnedActions, '[&_[data-actions]]:-bottom-6 [&_[data-actions]]:pb-9')}>
+          {readError}
+          <OpenDecision group={opened} questionID={focus!} onBack={() => navigate('needs-you', {})} onOpen={(question) => navigate('needs-you', { question })} />
+        </div>
+      )}
+    <div hidden={opened !== undefined} className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-[calc(1.5rem+var(--keyboard-inset,0px))]">
       <div className="mb-3 empty:hidden"><SysboxNudge /></div>
       {stale && items === null && <SavedNeeds />}
-      {error && !bannerError && (
-        <Callout
-          tone="failed"
-          role="alert"
-          title="Could not read what needs you"
-          className="mb-3"
-          actions={<Button size="sm" variant="secondary" onClick={() => void refreshAttention()}>Retry</Button>}
-        >
-          {error}
-        </Callout>
-      )}
+      {readError}
+      {link === 'loading' && <p role="status" className="mb-3 text-ui-sm text-muted">Loading decisions…</p>}
+      {link === 'closed' && <Callout tone="neutral" role="status" className="mb-3">This decision is no longer waiting for an answer.</Callout>}
       {mergeError && <div className="mb-3"><ProposalsReadError /></div>}
       {superAdmin && edgeError && !stale && (
         <Callout
@@ -671,7 +709,7 @@ function NeedsYou() {
           <Skeleton className="h-32 rounded-panel" />
         </div>
       )}
-      {items && !error && !mergeError && !stale && asks.length === 0 && merges.length === 0 && !edge && !(superAdmin && edgeError) && (
+      {items && !error && !mergeError && !stale && asks.length === 0 && answeredGroups.length === 0 && merges.length === 0 && !edge && !(superAdmin && edgeError) && (
         <EmptyState
           title="Nothing needs you"
           className="py-10"
@@ -680,10 +718,19 @@ function NeedsYou() {
           Requests from your sessions and sign-in merges show up here.
         </EmptyState>
       )}
-      <AnswerRefusals listed={[...asks, ...went].flatMap((item) => (item.question ? [item.question.id] : []))} />
+      <AnswerRefusals listed={listed} />
+      {answeredGroups.length > 0 && (
+        <ul aria-label="Answered decisions" className="mb-3 flex flex-col gap-3">
+          {answeredGroups.map((group) => <DecisionGroupCard key={group.key} group={group} onOpen={(question) => navigate('needs-you', { question })} />)}
+        </ul>
+      )}
       {asks.length > 0 && (
         <ul aria-label="Needs you" className="flex flex-col gap-3">
-          {asks.map((item) => (item.question ? <AskCard key={item.question.id} item={item} focused={item.question.id === focus} /> : <AttentionCard key={item.run_id} item={item} />))}
+          {asks.map((item) => {
+            const group = decisionGroupOf(decisions, item.question?.id)
+            if (group) return group.item === item ? <DecisionGroupCard key={group.key} group={group} onOpen={(question) => navigate('needs-you', { question })} /> : null
+            return item.question ? <AskCard key={item.question.id} item={item} focused={item.question.id === focus} /> : <AttentionCard key={item.run_id} item={item} />
+          })}
         </ul>
       )}
       {went.length > 0 && (
@@ -691,7 +738,17 @@ function NeedsYou() {
           <SectionLabel as="h2" id="needs-you-went-ahead" className="px-1 pb-1">
             Went ahead on their default · {went.length}
           </SectionLabel>
-          <ul className="flex flex-col gap-3">{went.map((item) => <AskCard key={item.question!.id} item={item} wentAhead focused={item.question!.id === focus} />)}</ul>
+          <ul className="flex flex-col gap-3">
+            {went.map((item) => (
+              <WentAhead
+                key={item.question!.id}
+                item={item}
+                wentAhead
+                focused={item.question!.id === focus}
+                onAnswerAgain={isDecision(item.question) ? () => navigate('needs-you', { question: item.question!.id }) : undefined}
+              />
+            ))}
+          </ul>
         </section>
       )}
       {done.length > 0 && (
@@ -703,6 +760,7 @@ function NeedsYou() {
         </section>
       )}
     </div>
+    </>
   )
   return (
     <div className="flex h-full min-w-0 flex-col">

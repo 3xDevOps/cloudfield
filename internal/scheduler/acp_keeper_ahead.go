@@ -69,6 +69,9 @@ type keeperAhead struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	done   chan struct{}
+	// Shutdown waits for this start before detaching agents. Cancel it
+	// if the sandbox is still frozen when shutdown begins.
+	stopOnClose func() bool
 	// err is what an open returns for; startErr is startKept's, after which
 	// an open runs the adapter without a keeper.
 	err, startErr error
@@ -112,6 +115,9 @@ func (d *acpDriver) takeKeeperAhead(run domain.RunID) *keeperAhead {
 	defer d.mu.Unlock()
 	k := d.ahead[run]
 	delete(d.ahead, run)
+	if k != nil && k.stopOnClose != nil {
+		k.stopOnClose()
+	}
 	return k
 }
 

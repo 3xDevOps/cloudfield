@@ -284,6 +284,8 @@ if [ -n "$matches" ]; then
 	failed=1
 fi
 
+python3 scripts/audit-user-docs.py || failed=1
+
 # The product embeds every top-level Markdown file in docs/.
 unlisted=$(find docs -name '*.md' ! -path docs/README.md | while IFS= read -r page; do
 	name=${page#docs/}

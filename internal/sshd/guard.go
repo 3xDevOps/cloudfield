@@ -94,7 +94,12 @@ func (s *Server) workspaceLock(id domain.WorkspaceID) *sync.RWMutex {
 // Wave 4 features register capability-checked methods through, in their
 // own files, without editing a central dispatcher.
 func registerGuarded(name string, cap permissions.Capability, resolve targetResolver, h methodHandler) {
-	registerMethod(name, func(s *Server, ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
+	registerMethod(name, guarded(name, cap, resolve, h))
+}
+
+// guarded is h behind registerGuarded's capability check.
+func guarded(name string, cap permissions.Capability, resolve targetResolver, h methodHandler) methodHandler {
+	return func(s *Server, ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
 		actor, err := resolveActor(ctx, s.cfg.Store, member)
 		if err != nil {
 			return nil, rpcError(err)
@@ -123,7 +128,7 @@ func registerGuarded(name string, cap permissions.Capability, resolve targetReso
 			}
 		}
 		return h(s, ctx, member, params)
-	})
+	}
 }
 
 // The Wave 1 run mutators, re-registered behind capability checks. Reads
