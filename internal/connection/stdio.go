@@ -81,11 +81,15 @@ type Stdio struct {
 	sweep       func(context.Context, string) error
 	owner, file string
 
-	mu          sync.Mutex
-	active      map[domain.MemberID]context.CancelFunc
-	closed      bool
-	wg          sync.WaitGroup
-	shutdownErr error
+	mu             sync.Mutex
+	active         map[domain.MemberID]context.CancelFunc
+	retained       map[domain.MemberID]bool
+	sweeping       context.CancelFunc
+	startupPending bool
+	retryErr       error
+	closed         bool
+	wg             sync.WaitGroup
+	shutdownErr    error
 }
 
 func NewStdio(rt runtime.Runtime, dataDir string) *Stdio {
@@ -96,13 +100,12 @@ func NewStdio(rt runtime.Runtime, dataDir string) *Stdio {
 		dataDir = resolved
 	}
 	s := &Stdio{
-		file:   filepath.Join(dataDir, "connection-images"),
-		owner:  fmt.Sprintf("%x", sha256.Sum256([]byte(filepath.Clean(dataDir)))),
-		active: make(map[domain.MemberID]context.CancelFunc),
+		file:     filepath.Join(dataDir, "connection-images"),
+		owner:    fmt.Sprintf("%x", sha256.Sum256([]byte(filepath.Clean(dataDir)))),
+		active:   make(map[domain.MemberID]context.CancelFunc),
+		retained: make(map[domain.MemberID]bool),
 	}
-	if docker, ok := rt.(*runtime.Docker); ok && docker != nil {
-		s.docker = docker
-	}
+	s.docker, _ = rt.(stdioDocker)
 	// A server can switch session runtimes between starts.
 	if cleaner, ok := rt.(interface {
 		SweepConnections(context.Context, string) error
@@ -118,14 +121,48 @@ func (s *Stdio) Sweep(ctx context.Context) error {
 	if s.sweep == nil {
 		return nil
 	}
+	s.mu.Lock()
+	if s.closed || s.sweeping != nil || len(s.active) != 0 {
+		s.mu.Unlock()
+		return stdioError("stdio_capacity", nil)
+	}
+	s.startupPending = true
+	run := s.reserveSweepLocked(ctx)
+	s.mu.Unlock()
+	return run()
+}
+
+// A sweep covers the entire owner. Reserve the idle engine before
+// releasing the admission lock, including for background retries.
+func (s *Stdio) reserveSweepLocked(ctx context.Context) func() error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	return s.sweep(ctx, s.owner)
+	s.sweeping = cancel
+	s.wg.Add(1)
+	return func() error {
+		defer s.wg.Done()
+		defer cancel()
+		err := s.sweep(ctx, s.owner)
+		s.mu.Lock()
+		s.sweeping = nil
+		s.retryErr = err
+		if s.closed {
+			s.shutdownErr = errors.Join(s.shutdownErr, err)
+		}
+		if err == nil {
+			clear(s.retained)
+			s.startupPending = false
+		}
+		s.mu.Unlock()
+		return err
+	}
 }
 
 func (s *Stdio) Close() error {
 	s.mu.Lock()
 	s.closed = true
+	if s.sweeping != nil {
+		s.sweeping()
+	}
 	for _, cancel := range s.active {
 		cancel()
 	}
@@ -228,9 +265,14 @@ func (s *Stdio) Run(ctx context.Context, member domain.MemberID, imageID string,
 		s.mu.Unlock()
 		return stdioError("stdio_access", context.Canceled), nil
 	}
-	if s.active[member] != nil || len(s.active) >= 4 {
+	if s.sweeping != nil || s.startupPending || s.active[member] != nil || s.retained[member] || len(s.active)+len(s.retained) >= 4 {
+		if s.sweeping == nil && len(s.active) == 0 && s.sweep != nil {
+			retry := s.reserveSweepLocked(context.WithoutCancel(ctx))
+			go retry()
+		}
+		cleanupErr = s.retryErr
 		s.mu.Unlock()
-		return stdioError("stdio_capacity", nil), nil
+		return stdioError("stdio_capacity", nil), cleanupErr
 	}
 	s.active[member] = cancel
 	s.wg.Add(1)
@@ -238,6 +280,9 @@ func (s *Stdio) Run(ctx context.Context, member domain.MemberID, imageID string,
 	defer func() {
 		s.mu.Lock()
 		delete(s.active, member)
+		if cleanupErr != nil {
+			s.retained[member] = true
+		}
 		if s.closed {
 			s.shutdownErr = errors.Join(s.shutdownErr, cleanupErr)
 		}
@@ -245,7 +290,11 @@ func (s *Stdio) Run(ctx context.Context, member domain.MemberID, imageID string,
 		s.wg.Done()
 	}()
 	authorize := func() error {
-		if err := check(ctx); err != nil {
+		err := check(ctx)
+		if ctx.Err() != nil {
+			return stdioCanceled(ctx)
+		}
+		if err != nil {
 			return stdioError("stdio_access", err)
 		}
 		ids, err := s.approved()
@@ -274,7 +323,7 @@ func (s *Stdio) Run(ctx context.Context, member domain.MemberID, imageID string,
 			return stdioError("stdio_start", err), cleanup
 		}
 	}
-	op := &stdioOperation{reader: newStdioReader(stream), writer: stream, authorize: authorize, close: sync.OnceValue(stream.Close)}
+	op := &stdioOperation{ctx: ctx, reader: newStdioReader(stream), writer: stream, authorize: authorize, close: sync.OnceValue(stream.Close)}
 	stop := context.AfterFunc(ctx, func() { _ = op.Close() })
 	defer func() { stop(); cleanupErr = op.close() }()
 	err = use(ctx, &mcp.IOTransport{Reader: op, Writer: op})
@@ -282,11 +331,11 @@ func (s *Stdio) Run(ctx context.Context, member domain.MemberID, imageID string,
 		return nil, nil
 	}
 	failure := op.failure.Load()
-	switch {
-	case ctx.Err() != nil:
+	if failure == nil {
+		if ctx.Err() == nil {
+			return err, nil
+		}
 		failure = stdioCanceled(ctx)
-	case failure == nil:
-		return err, nil
 	}
 	result := *failure
 	result.Dispatched = op.dispatched.Load()
@@ -295,6 +344,7 @@ func (s *Stdio) Run(ctx context.Context, member domain.MemberID, imageID string,
 }
 
 type stdioOperation struct {
+	ctx        context.Context
 	reader     io.Reader
 	writer     io.Writer
 	authorize  func() error
@@ -312,7 +362,7 @@ func (o *stdioOperation) Close() error {
 
 func (o *stdioOperation) Read(p []byte) (int, error) {
 	n, err := o.reader.Read(p)
-	if err != nil && !o.closing.Load() {
+	if err != nil && !o.closing.Load() && o.ctx.Err() == nil {
 		var e *StdioError
 		if !errors.As(err, &e) {
 			e = stdioError("stdio_exit", err)
@@ -340,7 +390,7 @@ func (o *stdioOperation) Write(p []byte) (int, error) {
 	if n > 0 && header.Method == "tools/call" {
 		o.dispatched.Store(true)
 	}
-	if err != nil {
+	if err != nil && o.ctx.Err() == nil {
 		o.failure.CompareAndSwap(nil, stdioError("stdio_exit", err))
 	}
 	return n, err

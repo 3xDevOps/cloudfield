@@ -5,14 +5,18 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 )
 
@@ -21,6 +25,7 @@ var connectionTestID = "sha256:" + strings.Repeat("a", 64)
 func connectionDocker(t *testing.T, handle http.HandlerFunc) *Docker {
 	t.Helper()
 	info := localCapacityInfo(t)
+	info.CgroupDriver, info.CgroupVersion = "cgroupfs", "2"
 	socket := capacitySocketPath(t, "docker.sock")
 	l, err := net.Listen("unix", socket)
 	if err != nil {
@@ -42,6 +47,34 @@ func connectionDocker(t *testing.T, handle http.HandlerFunc) *Docker {
 	}
 	t.Cleanup(func() { _ = cli.Close() })
 	return &Docker{cli: cli}
+}
+
+func TestConnectionStdioNoSwapParent(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "aether.slice", "aether-connections.slice")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ driver, version, ceiling, parent string }{
+		{"cgroupfs", "2", "", "/aether"},
+		{"cgroupfs", "1", "", ""},
+		{"other", "2", "", ""},
+		{"systemd", "2", "", ""},
+		{"systemd", "2", "max", ""},
+		{"systemd", "2", "4096", ""},
+		{"systemd", "2", "0", "aether-connections.slice"},
+		{"systemd", "1", "0", ""},
+	} {
+		if tc.ceiling != "" {
+			if err := os.WriteFile(filepath.Join(dir, "memory.swap.max"), []byte(tc.ceiling+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := connectionParent(root, tc.driver, tc.version)
+		if got != tc.parent || (err == nil) != (tc.parent != "") || err != nil && !errors.Is(err, ErrConnectionDocker) {
+			t.Errorf("%+v: parent %q, error %v", tc, got, err)
+		}
+	}
 }
 
 func TestConnectionImageLocalCommand(t *testing.T) {
@@ -94,6 +127,11 @@ func TestConnectionStdioPartialStart(t *testing.T) {
 				case strings.HasSuffix(r.URL.Path, "/images/"+connectionTestID+"/json"):
 					_, _ = fmt.Fprintf(w, `{"Id":%q,"Config":{"Cmd":["/mcp"]}}`, connectionTestID)
 				case strings.HasSuffix(r.URL.Path, "/containers/create"):
+					var req container.CreateRequest
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.HostConfig == nil ||
+						req.HostConfig.CgroupParent != "/aether" || req.HostConfig.MemorySwap != req.HostConfig.Memory {
+						t.Errorf("connection resource controls: %+v, %v", req.HostConfig, err)
+					}
 					if stage == "warning" {
 						_, _ = io.WriteString(w, `{"Id":"created","Warnings":["limits"]}`)
 						return
@@ -143,7 +181,7 @@ func TestConnectionStdioStopsAndReapsOwnedOnly(t *testing.T) {
 				t.Errorf("sweep filter %v", r.URL)
 			}
 			_, _ = io.WriteString(w, `[
-				{"Id":"mine","Labels":{"aether.managed":"true","cloudfield.connection.owner":"ours","cloudfield.connection.instance":"a"}},
+				{"Id":"mine","Names":["/cloudfield-connection-ours-a"],"Labels":{"aether.managed":"true","cloudfield.connection.owner":"ours","cloudfield.connection.instance":"a"}},
 				{"Id":"theirs","Labels":{"aether.managed":"true","cloudfield.connection.owner":"other","cloudfield.connection.instance":"b"}},
 				{"Id":"unmarked","Labels":{"aether.managed":"true","cloudfield.connection.owner":"ours"}},
 				{"Id":"another","Labels":{"cloudfield.connection.owner":"ours","cloudfield.connection.instance":"c"}}
@@ -158,5 +196,84 @@ func TestConnectionStdioStopsAndReapsOwnedOnly(t *testing.T) {
 	})
 	if err := d.SweepConnections(t.Context(), "ours"); err != nil || removed.Load() != 1 {
 		t.Fatalf("sweep %v, removals %d", err, removed.Load())
+	}
+}
+
+func TestConnectionSweepRequiresDedicatedIdentity(t *testing.T) {
+	cfg, _ := (&Docker{}).containerConfig(Spec{Image: connectionTestID, CreationKey: "run-1"}, "")
+	cfg.Labels[labelConnectionOwner] = "ours"
+	cfg.Labels[labelConnectionInstance] = "a"
+	unkeyed := map[string]string{labelManaged: "true", labelConnectionOwner: "ours", labelConnectionInstance: "a"}
+	var removed atomic.Int32
+	d := connectionDocker(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/containers/json"):
+			_ = json.NewEncoder(w).Encode([]container.Summary{
+				{ID: "session", Names: []string{"/cloudfield-run-one"}, Labels: cfg.Labels},
+				{ID: "keyed", Names: []string{"/cloudfield-connection-ours-a"}, Labels: cfg.Labels},
+				{ID: "ordinary", Names: []string{"/cloudfield-run-two"}, Labels: unkeyed},
+				{ID: "different", Names: []string{"/cloudfield-connection-ours-b"}, Labels: unkeyed},
+				{ID: "offline", Names: []string{"/cloudfield-connection-ours-c"}, Labels: map[string]string{
+					labelManaged: "true", labelConnectionOwner: "ours", labelConnectionInstance: "c",
+				}},
+			})
+		case r.Method == "DELETE" && strings.HasSuffix(r.URL.Path, "/containers/offline"):
+			removed.Add(1)
+			w.WriteHeader(204)
+		default:
+			t.Errorf("unexpected request: %s", r.URL)
+			http.NotFound(w, r)
+		}
+	})
+	if err := d.SweepConnections(t.Context(), "ours"); err != nil || removed.Load() != 1 {
+		t.Fatalf("sweep %v, removals %d", err, removed.Load())
+	}
+}
+
+func TestConnectionStdioReconcilesCanceledCreate(t *testing.T) {
+	for _, outcome := range []string{"published", "unconfirmed"} {
+		t.Run(outcome, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var pending atomic.Pointer[container.Summary]
+			var lists, removed atomic.Int32
+			d := connectionDocker(t, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/images/"+connectionTestID+"/json"):
+					_, _ = fmt.Fprintf(w, `{"Id":%q,"Config":{"Cmd":["/mcp"]}}`, connectionTestID)
+				case strings.HasSuffix(r.URL.Path, "/containers/create"):
+					var cfg container.Config
+					if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+						t.Error(err)
+					}
+					name, instance := r.URL.Query().Get("name"), cfg.Labels[labelConnectionInstance]
+					if instance == "" || name != "cloudfield-connection-ours-"+instance {
+						t.Errorf("name %q, instance %q", name, instance)
+					}
+					pending.Store(&container.Summary{ID: "late", Names: []string{"/" + name}, Labels: cfg.Labels})
+					cancel()
+				case strings.HasSuffix(r.URL.Path, "/containers/json"):
+					if lists.Add(1) == 1 || outcome == "unconfirmed" {
+						_, _ = io.WriteString(w, "[]")
+						return
+					}
+					_ = json.NewEncoder(w).Encode([]*container.Summary{pending.Load()})
+				case r.Method == "DELETE" && strings.HasSuffix(r.URL.Path, "/containers/late") && r.URL.Query().Get("force") == "1":
+					removed.Add(1)
+					w.WriteHeader(204)
+				default:
+					t.Errorf("unexpected request: %s", r.URL)
+					http.NotFound(w, r)
+				}
+			})
+			stream, err, cleanup := d.StartConnection(ctx, "ours", connectionTestID)
+			if stream != nil || err == nil || lists.Load() < 2 {
+				t.Fatalf("start %v, reconciliation lists %d", err, lists.Load())
+			}
+			if outcome == "published" && (cleanup != nil || removed.Load() != 1) ||
+				outcome == "unconfirmed" && (cleanup == nil || removed.Load() != 0) {
+				t.Fatalf("cleanup %v, removals %d", cleanup, removed.Load())
+			}
+		})
 	}
 }

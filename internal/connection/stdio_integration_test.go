@@ -37,6 +37,9 @@ func main() {
 	if os.Getuid() != 65534 || os.Getgid() != 65534 {
 		os.Exit(1)
 	}
+	if swap, err := os.ReadFile("/sys/fs/cgroup/memory.swap.max"); err != nil || string(swap) != "0\n" {
+		os.Exit(7)
+	}
 	if !errors.Is(os.WriteFile("/marker", nil, 0600), syscall.EROFS) {
 		os.Exit(2)
 	}
@@ -107,6 +110,26 @@ func TestConnectionStdioSandbox(t *testing.T) {
 	if _, err = d.Capacity(ctx); err != nil {
 		t.Fatal(err)
 	}
+	engine, err := cli.Info(ctx, client.InfoOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := "/aether"
+	if engine.Info.CgroupDriver == "systemd" {
+		parent = "aether-connections.slice"
+		limit := filepath.Join("/sys/fs/cgroup", runtime.SessionSlice, parent, "memory.swap.max")
+		swap, readErr := os.ReadFile(limit)
+		if errors.Is(readErr, os.ErrNotExist) || readErr == nil && strings.TrimSpace(string(swap)) != "0" {
+			err = d.CheckConnectionImage(ctx, "sha256:"+strings.Repeat("1", 64))
+			if !errors.Is(err, runtime.ErrConnectionDocker) || !strings.Contains(err.Error(), limit) {
+				t.Fatalf("require %s: %v", limit, err)
+			}
+			t.Skip("live sandbox requires aether-connections.slice with MemorySwapMax=0")
+		}
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+	}
 	dir := t.TempDir()
 	for name, data := range map[string]string{"main.go": stdioProgram, "Dockerfile": "FROM scratch\nCOPY mcp /mcp\nENTRYPOINT [\"/mcp\"]\n"} {
 		if err = os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
@@ -169,7 +192,7 @@ func TestConnectionStdioSandbox(t *testing.T) {
 				t.Fatalf("container identity or stdio: %+v", c)
 			}
 			previous = instance
-			if h.NetworkMode != "none" || h.IpcMode != "private" || !h.ReadonlyRootfs || h.Privileged || len(h.CapAdd) != 0 || !slices.Contains(h.CapDrop, "ALL") || !slices.Contains(h.SecurityOpt, "no-new-privileges=true") || h.LogConfig.Type != "none" {
+			if h.CgroupParent != parent || h.CgroupnsMode != "private" || h.NetworkMode != "none" || h.IpcMode != "private" || !h.ReadonlyRootfs || h.Privileged || len(h.CapAdd) != 0 || !slices.Contains(h.CapDrop, "ALL") || !slices.Contains(h.SecurityOpt, "no-new-privileges=true") || h.LogConfig.Type != "none" {
 				t.Fatalf("isolation: %+v", h)
 			}
 			if len(h.Binds)+len(h.Mounts)+len(h.Devices)+len(h.DeviceRequests) != 0 || !strings.Contains(h.Tmpfs["/tmp"], "size=16m") || h.Memory != 256<<20 || h.MemorySwap != h.Memory || h.NanoCPUs != 1e9 || h.PidsLimit == nil || *h.PidsLimit != 64 {

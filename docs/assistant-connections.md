@@ -43,8 +43,27 @@ review the tools.
 
 ## Add a local image
 
-The operator uses the Docker session runtime on Linux with CPU, memory,
-swap and process limits. Load a trusted, credential-free MCP image that
+The operator needs a local Docker engine on Linux with cgroup v2 and
+CPU, memory, swap and process limits. This applies to both Docker and
+VM sessions. Check the driver with `docker info --format '{{.CgroupDriver}}'`.
+
+With `systemd`, create `/etc/systemd/system/aether-connections.slice` on
+the server with these contents.
+
+```ini
+[Slice]
+MemorySwapMax=0
+
+[Install]
+WantedBy=slices.target
+```
+
+Run `sudo systemctl daemon-reload` and
+`sudo systemctl enable --now aether-connections.slice`. Verify that
+`cat /sys/fs/cgroup/aether.slice/aether-connections.slice/memory.swap.max`
+prints `0`. With `cgroupfs`, skip the slice setup.
+
+Load a trusted, credential-free MCP image that
 reads and writes messages over standard input and output (stdio). It must
 run as UID and GID `65534`, have an `ENTRYPOINT` or `CMD`, declare no
 volumes and use neither `aether.*` nor `cloudfield.*` labels.

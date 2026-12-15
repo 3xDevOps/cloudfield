@@ -7,10 +7,14 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
@@ -29,39 +33,80 @@ var (
 func ValidConnectionImageID(id string) bool { return connectionImageID.MatchString(id) }
 
 func (d *Docker) CheckConnectionImage(ctx context.Context, id string) error {
+	_, err := d.connectionImage(ctx, id)
+	return err
+}
+
+func (d *Docker) connectionImage(ctx context.Context, id string) (string, error) {
 	if !ValidConnectionImageID(id) {
-		return errors.New("runtime: expected an immutable image ID")
+		return "", errors.New("runtime: expected an immutable image ID")
 	}
 	if !strings.HasPrefix(d.cli.DaemonHost(), "unix://") {
-		return ErrConnectionDocker
+		return "", ErrConnectionDocker
 	}
 	if _, err := d.Capacity(ctx); err != nil {
-		return fmt.Errorf("%w: %w", ErrConnectionDocker, err)
+		return "", fmt.Errorf("%w: %w", ErrConnectionDocker, err)
+	}
+	engine, err := d.cli.Info(ctx, client.InfoOptions{})
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrConnectionDocker, err)
+	}
+	parent, err := connectionParent("/sys/fs/cgroup", engine.Info.CgroupDriver, engine.Info.CgroupVersion)
+	if err != nil {
+		return "", err
 	}
 	info, err := d.cli.ImageInspect(ctx, id)
 	if err != nil {
-		return fmt.Errorf("runtime: inspect offline MCP image: %w", err)
+		return "", fmt.Errorf("runtime: inspect offline MCP image: %w", err)
 	}
 	cfg := info.Config
 	if info.ID != id || cfg == nil {
-		return errors.New("runtime: expected matching image ID and configuration")
+		return "", errors.New("runtime: expected matching image ID and configuration")
 	}
 	cmd := cfg.Entrypoint
 	if len(cmd) == 0 {
 		cmd = cfg.Cmd
 	}
 	if len(cmd) == 0 || strings.TrimSpace(cmd[0]) == "" {
-		return errors.New("runtime: offline MCP image requires ENTRYPOINT or CMD")
+		return "", errors.New("runtime: offline MCP image requires ENTRYPOINT or CMD")
 	}
 	if len(cfg.Volumes) != 0 {
-		return errors.New("runtime: offline MCP image must omit VOLUME")
+		return "", errors.New("runtime: offline MCP image must omit VOLUME")
 	}
 	for label := range cfg.Labels {
 		if strings.HasPrefix(label, "aether.") || strings.HasPrefix(label, "cloudfield.") {
-			return errors.New("runtime: offline MCP image must omit management labels")
+			return "", errors.New("runtime: offline MCP image must omit management labels")
 		}
 	}
-	return nil
+	return parent, nil
+}
+
+func connectionParent(root, driver, version string) (string, error) {
+	if version != "2" {
+		return "", fmt.Errorf("%w: offline MCP requires cgroup v2", ErrConnectionDocker)
+	}
+	switch driver {
+	case "cgroupfs":
+		return "/aether", nil
+	case "systemd":
+		// The dedicated parent enforces zero swap across systemd reloads.
+		const slice = "aether-connections.slice"
+		limit := filepath.Join(root, SessionSlice, slice, "memory.swap.max")
+		data, err := os.ReadFile(limit)
+		if err != nil {
+			return "", fmt.Errorf("%w: %w", ErrConnectionDocker, err)
+		}
+		if strings.TrimSpace(string(data)) != "0" {
+			return "", fmt.Errorf("%w: %s must be 0", ErrConnectionDocker, limit)
+		}
+		return slice, nil
+	default:
+		return "", fmt.Errorf("%w: unsupported cgroup driver %q", ErrConnectionDocker, driver)
+	}
+}
+
+func connectionName(owner, instance string) string {
+	return "cloudfield-connection-" + owner + "-" + instance
 }
 
 // StartConnection returns the attached stdio stream. Closing it removes the
@@ -70,10 +115,7 @@ func (d *Docker) StartConnection(ctx context.Context, owner, id string) (io.Read
 	if owner == "" {
 		return nil, errors.New("runtime: missing server identity"), nil
 	}
-	if err := d.CheckConnectionImage(ctx, id); err != nil {
-		return nil, err, nil
-	}
-	parent, err := d.cgroupParent(ctx)
+	parent, err := d.connectionImage(ctx, id)
 	if err != nil {
 		return nil, err, nil
 	}
@@ -81,6 +123,7 @@ func (d *Docker) StartConnection(ctx context.Context, owner, id string) (io.Read
 	const memory = 256 << 20
 	pids := int64(64)
 	created, err := d.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
+		Name: connectionName(owner, instance),
 		Config: &container.Config{
 			Image: id, User: "65534:65534",
 			OpenStdin: true, StdinOnce: true, AttachStdin: true, AttachStdout: true, AttachStderr: true,
@@ -88,7 +131,7 @@ func (d *Docker) StartConnection(ctx context.Context, owner, id string) (io.Read
 			Labels:      map[string]string{labelManaged: "true", labelConnectionOwner: owner, labelConnectionInstance: instance},
 		},
 		HostConfig: &container.HostConfig{
-			NetworkMode: "none", IpcMode: "private", ReadonlyRootfs: true,
+			NetworkMode: "none", IpcMode: "private", CgroupnsMode: "private", ReadonlyRootfs: true,
 			CapDrop: []string{"ALL"}, SecurityOpt: []string{"no-new-privileges=true"},
 			Tmpfs:     map[string]string{"/tmp": "rw,noexec,nosuid,nodev,size=16m,mode=1777"},
 			LogConfig: container.LogConfig{Type: "none"},
@@ -96,9 +139,13 @@ func (d *Docker) StartConnection(ctx context.Context, owner, id string) (io.Read
 		},
 	})
 	if err != nil {
+		startErr := fmt.Errorf("runtime: create offline MCP container: %w", err)
+		if cerrdefs.IsInvalidArgument(err) || cerrdefs.IsNotFound(err) || cerrdefs.IsConflict(err) || cerrdefs.IsPermissionDenied(err) || cerrdefs.IsUnauthorized(err) {
+			return nil, startErr, nil
+		}
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
-		return nil, fmt.Errorf("runtime: create offline MCP container: %w", err), d.removeConnections(cleanup, owner, instance)
+		return nil, startErr, d.removeConnections(cleanup, owner, instance)
 	}
 	remove := func() error {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -169,20 +216,42 @@ func (d *Docker) SweepConnections(ctx context.Context, owner string) error {
 }
 
 func (d *Docker) removeConnections(ctx context.Context, owner, instance string) error {
-	filters := make(client.Filters).Add("label", labelManaged+"=true", labelConnectionOwner+"="+owner, labelConnectionInstance)
-	list, err := d.cli.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: filters})
-	if err != nil {
-		return fmt.Errorf("runtime: list offline MCP containers: %w", err)
+	instanceFilter := labelConnectionInstance
+	if instance != "" {
+		instanceFilter += "=" + instance
 	}
-	var result error
-	for _, c := range list.Items {
-		labels := c.Labels
-		if labels[labelManaged] != "true" || labels[labelConnectionOwner] != owner || labels[labelConnectionInstance] == "" || instance != "" && labels[labelConnectionInstance] != instance {
-			continue
+	filters := make(client.Filters).Add("label", labelManaged+"=true", labelConnectionOwner+"="+owner, instanceFilter)
+	for attempt := 0; ; attempt++ {
+		list, err := d.cli.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: filters})
+		if err != nil {
+			return fmt.Errorf("runtime: list offline MCP containers: %w", err)
 		}
-		if err := d.Destroy(ctx, ID(c.ID)); err != nil {
+		var result error
+		for _, c := range list.Items {
+			labels := c.Labels
+			tag := labels[labelConnectionInstance]
+			_, ordinary := labels[labelCreationKey]
+			if ordinary || labels[labelManaged] != "true" || labels[labelConnectionOwner] != owner ||
+				tag == "" || instance != "" && tag != instance || !slices.Contains(c.Names, "/"+connectionName(owner, tag)) {
+				continue
+			}
+			err := d.Destroy(ctx, ID(c.ID))
+			if instance != "" {
+				return err
+			}
 			result = errors.Join(result, err)
 		}
+		if instance == "" {
+			return result
+		}
+		// The engine can publish a container after the create request ends.
+		if attempt == 4 {
+			return fmt.Errorf("runtime: could not confirm removal of %s", connectionName(owner, instance))
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(25 * time.Millisecond << attempt):
+		}
 	}
-	return result
 }

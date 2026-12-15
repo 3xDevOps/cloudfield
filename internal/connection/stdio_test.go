@@ -17,9 +17,12 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -27,9 +30,10 @@ import (
 var stdioID = "sha256:" + strings.Repeat("1", 64)
 
 type stdioFake struct {
-	starter func(net.Conn)
-	starts  atomic.Int32
-	cleanup error
+	starter   func(net.Conn)
+	starts    atomic.Int32
+	cleanup   error
+	closeWait <-chan struct{}
 }
 
 func (*stdioFake) CheckConnectionImage(_ context.Context, id string) error {
@@ -41,10 +45,16 @@ func (*stdioFake) CheckConnectionImage(_ context.Context, id string) error {
 
 type fakeStream struct {
 	net.Conn
-	cleanup error
+	cleanup   error
+	closeWait <-chan struct{}
 }
 
-func (f fakeStream) Close() error { return errors.Join(f.Conn.Close(), f.cleanup) }
+func (f fakeStream) Close() error {
+	if f.closeWait != nil {
+		<-f.closeWait
+	}
+	return errors.Join(f.Conn.Close(), f.cleanup)
+}
 
 func (f *stdioFake) StartConnection(_ context.Context, owner, id string) (io.ReadWriteCloser, error, error) {
 	if owner == "" || id != stdioID {
@@ -56,7 +66,7 @@ func (f *stdioFake) StartConnection(_ context.Context, owner, id string) (io.Rea
 		defer func() { _ = b.Close() }()
 		f.starter(b)
 	}()
-	return fakeStream{a, f.cleanup}, nil, nil
+	return fakeStream{a, f.cleanup, f.closeWait}, nil, nil
 }
 
 func stdioFixture(t *testing.T, f *stdioFake) (*Stdio, string) {
@@ -288,6 +298,7 @@ func TestConnectionStdioLostWrite(t *testing.T) {
 		}
 	}}
 	s, _ := stdioFixture(t, f)
+	s.sweep = func(context.Context, string) error { return nil }
 	for _, revoke := range []bool{true, false} {
 		current := true
 		check := func(context.Context) error {
@@ -312,6 +323,9 @@ func TestConnectionStdioLostWrite(t *testing.T) {
 		if !errors.Is(cleanup, cleanupErr) {
 			t.Fatalf("cleanup: %v", cleanup)
 		}
+		if err := s.Sweep(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 		if revoke {
 			if wantStdioError(t, err, "stdio_access").Dispatched {
 				t.Fatal("sent after generation changed")
@@ -324,6 +338,198 @@ func TestConnectionStdioLostWrite(t *testing.T) {
 	if err != nil || !errors.Is(cleanup, cleanupErr) {
 		t.Fatalf("recorded write %v cleanup %v", err, cleanup)
 	}
+}
+
+func TestConnectionStdioFailedRemovalRetainsCapacity(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		removeErr := errors.New("removal pending")
+		f := &stdioFake{starter: func(net.Conn) {}, cleanup: removeErr}
+		s, _ := stdioFixture(t, f)
+		live := map[domain.MemberID]bool{}
+		sweeps := 0
+		s.sweep = func(ctx context.Context, owner string) error {
+			sweeps++
+			if sweeps == 1 {
+				return removeErr
+			}
+			clear(live)
+			return nil
+		}
+		run := func(id domain.MemberID) (error, error) {
+			return s.Run(t.Context(), id, stdioID, stdioAllowed, func(context.Context, mcp.Transport) error {
+				live[id] = true
+				return nil
+			})
+		}
+		for _, id := range []domain.MemberID{"a", "b", "c", "d"} {
+			if err, cleanup := run(id); err != nil || !errors.Is(cleanup, removeErr) {
+				t.Fatalf("operation %v, cleanup %v", err, cleanup)
+			}
+			if id == "a" {
+				err, _ := run(id)
+				wantStdioError(t, err, "stdio_capacity")
+				synctest.Wait()
+			}
+		}
+		if len(live) != 4 || f.starts.Load() != 4 {
+			t.Fatal("expected four reserved slots")
+		}
+		err, _ := run("e")
+		wantStdioError(t, err, "stdio_capacity")
+		synctest.Wait()
+		if len(live) != 0 || sweeps != 2 || f.starts.Load() != 4 {
+			t.Fatal("expected verified removal before admission")
+		}
+		f.cleanup = nil
+		if err, cleanup := run("a"); err != nil || cleanup != nil {
+			t.Fatalf("after removal: %v, %v", err, cleanup)
+		}
+	})
+}
+
+func TestConnectionStdioSweepExcludesOperations(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &stdioFake{starter: func(net.Conn) {}}
+		s, _ := stdioFixture(t, f)
+		release := make(chan struct{})
+		sweeps := 0
+		s.sweep = func(ctx context.Context, owner string) error {
+			sweeps++
+			if sweeps == 1 {
+				return errors.New("engine unavailable")
+			}
+			select {
+			case <-release:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		if s.Sweep(t.Context()) == nil {
+			t.Fatal("expected startup cleanup error")
+		}
+		use := func(context.Context, mcp.Transport) error { return nil }
+		before := time.Now()
+		for _, id := range []domain.MemberID{"a", "b"} {
+			err, _ := s.Run(t.Context(), id, stdioID, stdioAllowed, use)
+			wantStdioError(t, err, "stdio_capacity")
+		}
+		synctest.Wait()
+		if sweeps != 2 || f.starts.Load() != 0 || time.Since(before) != 0 {
+			t.Fatal("expected immediate refusal during one idle sweep")
+		}
+		close(release)
+		synctest.Wait()
+		err, cleanup := s.Run(t.Context(), "a", stdioID, stdioAllowed, func(ctx context.Context, tr mcp.Transport) error {
+			wantStdioError(t, s.Sweep(ctx), "stdio_capacity")
+			return nil
+		})
+		if err != nil || cleanup != nil || f.starts.Load() != 1 || sweeps != 2 {
+			t.Fatalf("admission %v cleanup %v sweeps %d", err, cleanup, sweeps)
+		}
+	})
+}
+
+func TestConnectionStdioUsesEmbeddedDocker(t *testing.T) {
+	rt := &vm.Runtime{Docker: new(runtime.Docker)}
+	s := NewStdio(rt, t.TempDir())
+	if s.docker != rt || s.sweep == nil {
+		t.Fatal("embedded Docker must support operations and cleanup")
+	}
+}
+
+func TestConnectionStdioWithVMRuntime(t *testing.T) {
+	_, file := stdioFixture(t, nil)
+	t.Setenv("DOCKER_HOST", "unix://"+filepath.Join(t.TempDir(), "engine.sock"))
+	t.Setenv("DOCKER_CERT_PATH", "")
+	t.Setenv("DOCKER_TLS_VERIFY", "")
+	t.Setenv("DOCKER_API_VERSION", "1.52")
+	d, err := runtime.NewDocker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = d.Close() }()
+	admin := &domain.Member{ID: "admin", Role: domain.RoleSuperAdmin}
+	for _, rt := range []runtime.Runtime{d, &vm.Runtime{Docker: d}} {
+		s := NewStdio(rt, filepath.Dir(file))
+		_, list := s.Images(t.Context(), admin)
+		check := s.CheckImage(t.Context(), admin, stdioID)
+		call, _ := s.Run(t.Context(), admin.ID, stdioID, stdioAllowed, nil)
+		for _, err := range []error{list, check, call} {
+			if !errors.Is(err, runtime.ErrConnectionDocker) {
+				t.Fatalf("%T: expected local engine check, got %v", rt, err)
+			}
+		}
+	}
+}
+
+func TestConnectionStdioExpiredAdmissionWithContextAwareCheck(t *testing.T) {
+	f := new(stdioFake)
+	s, _ := stdioFixture(t, f)
+	check := func(ctx context.Context) error { return ctx.Err() }
+	expired, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	err, _ := s.Run(expired, "a", stdioID, check, nil)
+	e := wantStdioError(t, err, "stdio_timeout")
+	if e.Dispatched || e.Action != "Review call" || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("expected timeout before dispatch")
+	}
+	reason := errors.New("revoked")
+	ctx, revoke := context.WithCancelCause(t.Context())
+	defer revoke(nil)
+	err, _ = s.Run(ctx, "a", stdioID, func(ctx context.Context) error {
+		revoke(reason)
+		return ctx.Err()
+	}, nil)
+	if wantStdioError(t, err, "stdio_access").Dispatched || !errors.Is(err, reason) || f.starts.Load() != 0 {
+		t.Fatal("expected cancellation cause before startup")
+	}
+}
+
+func TestConnectionStdioSlowCleanupPreservesLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		removeErr := errors.New("cleanup")
+		s, _ := stdioFixture(t, &stdioFake{cleanup: removeErr, closeWait: ctx.Done(), starter: func(c net.Conn) {
+			_, _ = bufio.NewReader(c).ReadBytes('\n')
+			_, _ = io.WriteString(c, strings.Repeat("x", stdioFrame+1))
+		}})
+		err, cleanup := s.Run(ctx, "a", stdioID, stdioAllowed, func(ctx context.Context, tr mcp.Transport) error {
+			c, err := tr.Connect(ctx)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = c.Close() }()
+			if err := c.Write(ctx, &jsonrpc.Request{Method: "tools/call"}); err != nil {
+				return err
+			}
+			_, err = c.Read(ctx)
+			return err
+		})
+		if !wantStdioError(t, err, "stdio_limit").Dispatched || !errors.Is(cleanup, removeErr) || ctx.Err() == nil {
+			t.Fatalf("operation %v cleanup %v", err, cleanup)
+		}
+	})
+}
+
+func TestConnectionStdioWriteDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		s, _ := stdioFixture(t, &stdioFake{starter: func(net.Conn) { <-ctx.Done() }})
+		err, cleanup := s.Run(ctx, "a", stdioID, stdioAllowed, func(ctx context.Context, tr mcp.Transport) error {
+			c, err := tr.Connect(ctx)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = c.Close() }()
+			return c.Write(ctx, &jsonrpc.Request{Method: "tools/call"})
+		})
+		if wantStdioError(t, err, "stdio_timeout").Dispatched || cleanup != nil {
+			t.Fatalf("write %v cleanup %v", err, cleanup)
+		}
+	})
 }
 
 func TestConnectionStdioEachOperationIsolated(t *testing.T) {
