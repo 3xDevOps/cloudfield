@@ -274,6 +274,9 @@ func (e *mockExec) Status(context.Context) (runtime.ExecState, error) {
 	if e.gone.Load() {
 		return runtime.ExecState{}, e.goneErr
 	}
+	if e.stopErr != nil {
+		return runtime.ExecState{Running: true}, nil
+	}
 	select {
 	case <-e.done:
 		return runtime.ExecState{Exited: true}, nil
@@ -486,6 +489,52 @@ func TestQueueEndsWithItsConversation(t *testing.T) {
 	}
 	if got := w.sent(); len(got) != 0 {
 		t.Fatalf("prompts the agent got = %q, want none", got)
+	}
+}
+
+// holdsQueueRead holds the first read of the waiting prompts once armed,
+// as advance makes it after it read the conversation, until released.
+type holdsQueueRead struct {
+	Store
+	armed   atomic.Bool
+	held    chan struct{}
+	release chan struct{}
+}
+
+func (h *holdsQueueRead) AssistantQueue(ctx context.Context, member domain.MemberID, states ...string) ([]store.AssistantQueueEntry, error) {
+	if slices.Equal(states, []string{protocol.AssistantQueueQueued}) && h.armed.CompareAndSwap(true, false) {
+		close(h.held)
+		<-h.release
+	}
+	return h.Store.AssistantQueue(ctx, member, states...)
+}
+
+func TestAPromptSentAfterNewConversationIsNotRemoved(t *testing.T) {
+	w := newIdleWorld(t)
+	h := &holdsQueueRead{held: make(chan struct{}), release: make(chan struct{})}
+	w.wrap = func(st Store) Store { h.Store = st; return h }
+	w.start()
+	m := w.svc.member(w.member)
+	h.armed.Store(true)
+	advanced := make(chan error, 1)
+	go func() { advanced <- w.svc.advance(t.Context(), m, "") }()
+	<-h.held
+	if _, err := w.svc.Reset(t.Context(), w.member); err != nil {
+		t.Fatal(err)
+	}
+	after, err := w.svc.enqueue(t.Context(), m, "run echo after", "k0", nil, Door(protocol.AssistantDoorPhone))
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(h.release)
+	if err = wait(t, advanced); err != nil {
+		t.Fatal(err)
+	}
+	if e := w.until(after.ID, protocol.AssistantQueueDone); e.Reply != "after\n" {
+		t.Fatalf("prompt sent after New conversation = %+v, want it run", e)
+	}
+	if got := w.sent(); !slices.Equal(got, []string{"run echo after"}) {
+		t.Fatalf("prompts the agent got = %q, want the one sent after New conversation", got)
 	}
 }
 
