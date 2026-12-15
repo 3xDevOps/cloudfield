@@ -87,13 +87,15 @@ func grantShow(args []string) error {
 		if err := c.Call(protocol.MethodCeilingGet, protocol.GrantWorkspaceParams{WorkspaceID: ws}, &ceiling); err != nil {
 			return err
 		}
-		if ceiling.Pause != nil {
-			fmt.Printf("paused     %s\n", describeScopePause(*ceiling.Pause))
+		for _, p := range []*protocol.DelegateScopePause{ceiling.Pause, ceiling.ServerPause} {
+			if p != nil {
+				fmt.Printf("paused     %s\n", describeScopePause(*p))
+			}
 		}
 		if got.Pause == nil {
-			fmt.Println("pause      off")
+			fmt.Println("my pause   off")
 		} else {
-			fmt.Printf(named("pause      on since %s, from %s; every grant is stopped until cloudfield grant resume\n"),
+			fmt.Printf(named("my pause   on since %s, from %s; every grant is stopped until cloudfield grant resume\n"),
 				got.Pause.PausedAt.Local().Format(time.DateTime), got.Pause.Via)
 		}
 		return nil
@@ -201,11 +203,14 @@ func grantPause(verb string, args []string) error {
 	fs := newFlagSet("grant " + verb)
 	workspace := fs.String("workspace", "", "every Assistant in this workspace; workspace admins only")
 	server := fs.Bool("server", false, "every Assistant on the server; super admins only")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *workspace != "" && *server {
+	err := fs.Parse(args)
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	if err != nil || fs.NArg() != 0 || given["workspace"] && (*workspace == "" || *server) {
 		return fmt.Errorf(named("usage: cloudfield grant %s [--workspace <name> | --server]"), verb)
 	}
 	return withControl(func(c *protocol.Client) error {
-		if *workspace == "" && !*server {
+		if !given["workspace"] && !*server {
 			return delegatePause(c, os.Stdout, verb == "pause")
 		}
 		p := protocol.DelegateScopeParams{Server: *server}

@@ -908,7 +908,7 @@ cfd grant resume [--workspace <name> | --server]
 workspace  ws-1a2b3c4d5e
 grant      v2 answer.questions, observe, expires 2026-12-08 09:00:00
 ceiling    v0 (default) act.close, act.launch, act.message, act.pr_create, act.steer, answer.permissions, answer.questions, observe
-pause      off
+my pause   off
 ```
 
 A grant does not reach a session handed to you until you run `cfd adopt
@@ -948,13 +948,17 @@ A workspace admin can cap every assistant in the workspace at a level
 all (`cfd grant pause --workspace <name>`); the server's super admin can pause
 every assistant (`cfd grant pause --server`). `cfd grant resume` with the same
 flag lifts it. While paused, nothing is done alone there and every question
-comes to its person. Raising a cap or resuming needs the Cloudfield app or CLI
-on a signed-in device, otherwise the server refuses it with `lifting a limit
-on Assistants needs the Cloudfield app or CLI on a signed-in device`. The
+comes to its person. `cfd grant show` prints a `paused` line for each Pause
+that holds in the workspace, its own and the server's, with who set it and
+when; `my pause` is your own. Raising a cap, to a higher level or by
+capabilities that allow more, or resuming needs the Cloudfield app or CLI on
+a signed-in device, otherwise the server refuses it with `lifting a limit on
+Assistants needs the Cloudfield app or CLI on a signed-in device`. The
 methods are `assistant.level.get`, `assistant.level.set` (`level`,
-`base_version`), `delegate.scope.pause` and `delegate.scope.resume`
-(`workspace_id`, or `server: true`); `ceiling.set` takes `level` or
-`capabilities`.
+`base_version`: the version you read, 0 when none was saved; a level saved
+since is refused as a conflict that carries it), `delegate.scope.pause` and
+`delegate.scope.resume` (`workspace_id`, or `server: true`);
+`ceiling.set` takes `level` or `capabilities`.
 
 With an `answer.questions` grant, the assistant answers a question your own
 session asked, picking one of its options, without a card, in a turn that is

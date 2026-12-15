@@ -33,7 +33,7 @@ func TestGrantCommands(t *testing.T) {
 
 	out, err := captureStdout(t, func() error { return runGrant([]string{"show"}) })
 	if err != nil || !strings.Contains(out, "grant      v2 observe") || !strings.Contains(out, "ceiling    v0 (default) answer.questions, observe") ||
-		!strings.Contains(out, "pause      off") {
+		!strings.Contains(out, "my pause   off") {
 		t.Fatalf("grant show = %q, %v", out, err)
 	}
 
@@ -86,6 +86,7 @@ func TestGrantLevelAndScopeCommands(t *testing.T) {
 	capped := protocol.GrantCeiling{WorkspaceID: "ws-1", Version: 4, Level: "answer_routine", WrittenBy: "mem-ada", UpdatedAt: at,
 		Capabilities: []string{"answer.permissions", "answer.questions", "observe"}}
 	pause := protocol.DelegateScopePause{WorkspaceID: "ws-1", PausedAt: at, PausedBy: "mem-ada", Via: "dashboard"}
+	server := protocol.DelegateScopePause{Server: true, PausedAt: at, PausedBy: "mem-root", Via: "cli"}
 	ceilingSet := &fakeReply{result: protocol.CeilingResult{Ceiling: capped}}
 	scopePause := &fakeReply{result: protocol.DelegateScopePauseResult{Pause: pause}}
 	scopeResume := &fakeReply{result: protocol.DelegateResumeResult{Resumed: true}}
@@ -96,7 +97,7 @@ func TestGrantLevelAndScopeCommands(t *testing.T) {
 			Level:      &protocol.AssistantLevel{Level: "carry", Version: 3},
 			Workspaces: []protocol.AssistantLevelWorkspace{{WorkspaceID: "ws-1", Effective: "answer_routine"}},
 			Changes:    []protocol.AssistantLevelChange{{Version: 3, SourceRef: "setup:v1:q2", At: at}}}},
-		protocol.MethodCeilingGet:          {result: protocol.CeilingResult{Ceiling: capped, Pause: &pause}},
+		protocol.MethodCeilingGet:          {result: protocol.CeilingResult{Ceiling: capped, Pause: &pause, ServerPause: &server}},
 		protocol.MethodCeilingSet:          ceilingSet,
 		protocol.MethodDelegateScopePause:  scopePause,
 		protocol.MethodDelegateScopeResume: scopeResume,
@@ -107,6 +108,8 @@ func TestGrantLevelAndScopeCommands(t *testing.T) {
 		"level      carry (v3, setup 2026-12-20) effective answer_routine (capped)\n",
 		"ceiling    v4 answer_routine (by mem-ada 2026-12-20) answer.permissions, answer.questions, observe\n",
 		"paused     workspace ws-1 since 2026-12-20 10:02 by mem-ada via dashboard\n",
+		"paused     server since 2026-12-20 10:02 by mem-root via cli\n",
+		"my pause   off\n",
 	} {
 		if err != nil || !strings.Contains(out, want) {
 			t.Fatalf("grant show = %q, %v; want %q", out, err, want)
@@ -136,6 +139,11 @@ func TestGrantLevelAndScopeCommands(t *testing.T) {
 	}
 	if err = runGrant([]string{"pause", "--workspace", "shop", "--server"}); err == nil {
 		t.Fatal("grant pause took --workspace and --server")
+	}
+	for _, verb := range []string{"pause", "resume"} {
+		if err = runGrant([]string{verb, "--workspace", ""}); err == nil || !strings.Contains(err.Error(), "usage: ") {
+			t.Fatalf("grant %s --workspace with an empty name = %v; want the usage, with nothing sent", verb, err)
+		}
 	}
 }
 
