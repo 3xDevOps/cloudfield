@@ -1694,7 +1694,7 @@ session is live, or after it ended when the answer goes to its live parent
 (`to_parent`); otherwise `question.dismiss` closes it. Questions that took
 their default while nobody answered are not in `items` but in the result's
 `defaulted` array, as `ask` items with `state` `defaulted`, from the last
-24 hours or after `defaulted_since`.
+24 hours or since `defaulted_since`.
 `conversation` is an
 Enhanced session whose agent did not restore its conversation (reason
 `Conversation not restored: <the agent's error>`), listed to its owner and
