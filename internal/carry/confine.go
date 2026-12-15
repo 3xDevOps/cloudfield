@@ -124,6 +124,9 @@ func (c *Confiner) Wanted(ctx context.Context, run *domain.Run) (bool, error) {
 	if marked || run.ParentRunID == "" {
 		return marked, nil
 	}
+	if ever, err := c.everMarked(ctx, run.ParentRunID); err != nil || !ever {
+		return false, err
+	}
 	return c.svc.Confined(ctx, run.ParentRunID)
 }
 

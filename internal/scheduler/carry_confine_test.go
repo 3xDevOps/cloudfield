@@ -376,9 +376,10 @@ func TestColdChildOfConfinedTakenOverParent(t *testing.T) {
 	e := newTestEnv(t, func(cfg *Config) {
 		cfg.Egress = fakeEgress{"HTTPS_PROXY": "http://172.30.0.1:3128"}
 	})
-	e.sched.SetConfiner(confinerOver(e.db, marksOf{}))
+	confiner := confinerOver(e.db, marksOf{})
+	e.sched.SetConfiner(confiner)
 	parent, _ := e.launchFake(t, "parent")
-	if err := e.db.RecordCarrySandbox(t.Context(), store.CarrySandbox{RunID: parent.ID, Sandbox: "sbx-parent", Confined: true, StartedAt: time.Now()}); err != nil {
+	if err := confiner.Record(t.Context(), parent.ID, carry.Confinement{Confined: true, Sandbox: "sbx-parent"}); err != nil {
 		t.Fatal(err)
 	}
 	child := launchChildRun(t, e, parent, "fake", domain.LaunchTUI)
@@ -469,20 +470,55 @@ func (c *carryCalls) CarryTreeOwner(ctx context.Context, run domain.RunID) (doma
 // carry store call.
 func TestUnmarkedStartMakesNoCarryStoreCall(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) {
-		cfg.Egress = fakeEgress{"HTTPS_PROXY": "http://172.30.0.1:3128"}
+	egress := func(cfg *Config) { cfg.Egress = fakeEgress{"HTTPS_PROXY": "http://172.30.0.1:3128"} }
+	counted := func(t *testing.T, e *testEnv) *carryCalls {
+		t.Helper()
+		calls := &carryCalls{CarryStore: e.db}
+		confiner := carry.NewConfiner(carry.NewService(calls, marksOf{}, nil), e.db, noLFS{}, noForge{}, noCI{})
+		if err := confiner.Load(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		e.sched.SetConfiner(confiner)
+		return calls
+	}
+	none := func(t *testing.T, calls *carryCalls, before int, what string) {
+		t.Helper()
+		if n := calls.count() - before; n != 0 {
+			t.Fatalf("%s made %d carry store calls, want none", what, n)
+		}
+	}
+	t.Run("start and child start", func(t *testing.T) {
+		t.Parallel()
+		e := newTestEnv(t, egress)
+		calls := counted(t, e)
+		before := calls.count()
+		parent, c := e.launchFake(t, "plain")
+		if c.spec.Egress {
+			t.Fatal("an unmarked start went behind the proxy")
+		}
+		none(t, calls, before, "an unmarked start")
+		before = calls.count()
+		child := launchChildRun(t, e, parent, "fake", domain.LaunchTUI)
+		if c := e.rt.byName(string(child.ID)); c == nil || c.spec.Egress {
+			t.Fatalf("the unmarked child's container is %+v, want one outside the proxy", c)
+		}
+		none(t, calls, before, "an unmarked subsession's start")
 	})
-	calls := &carryCalls{CarryStore: e.db}
-	confiner := carry.NewConfiner(carry.NewService(calls, marksOf{}, nil), e.db, noLFS{}, noForge{}, noCI{})
-	if err := confiner.Load(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	e.sched.SetConfiner(confiner)
-	before := calls.count()
-	if _, c := e.launchFake(t, "plain"); c.spec.Egress {
-		t.Fatal("an unmarked start went behind the proxy")
-	}
-	if n := calls.count() - before; n != 0 {
-		t.Fatalf("an unmarked start made %d carry store calls, want none", n)
-	}
+	t.Run("subsession spare claim", func(t *testing.T) {
+		t.Parallel()
+		e, _ := newSpareEnv(t, egress)
+		parent, spare := leadWithSpare(t, e)
+		calls := counted(t, e)
+		e.waitSpares(t)
+		e.reserve(t, parent, spare)
+		before := calls.count()
+		second, err := e.subsession(t, parent, "second", spare, movedBaseCommit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if second.ID != spare {
+			t.Fatalf("the subsession is %s, want the spare %s it was reserved under", second.ID, spare)
+		}
+		none(t, calls, before, "an unmarked subsession's spare claim")
+	})
 }
