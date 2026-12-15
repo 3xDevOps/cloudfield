@@ -1,5 +1,6 @@
 // Wire types of assistant.* and /ws/assistant (internal/protocol/assistant.go).
 
+import type { DailyCard } from '@/lib/daily-card'
 import type { SessionFrame } from '@/lib/session-types'
 import type { WatchTarget } from '@/lib/types'
 
@@ -53,6 +54,10 @@ export interface AssistantConfirmation {
   origin?: AssistantOrigin
   /** The card saves, forgets or sends a saved preference: notifications show only what kind of action it is. */
   private?: boolean
+  /** A daily action's card: drawn in place of the param rows. */
+  daily?: DailyCard
+  /** The server's digest of `daily`, echoed when approving so the server approves only the card drawn. */
+  daily_digest?: string
   /** The card's reason, in the server's wording, when the conversation that made the call had read a private note. */
   private_read?: string
 }
@@ -129,6 +134,10 @@ export interface AssistantActionRecord {
   created_at: string
   decided_at?: string
   finished_at?: string
+  /** A daily action's card, kept with how it ended. */
+  daily?: DailyCard
+  /** A fact of the card changed, so a new card could run. */
+  again?: boolean
 }
 
 export interface AssistantStatus {

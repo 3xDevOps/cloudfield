@@ -111,6 +111,7 @@ func (s *Scheduler) SaveEnvironment(ctx context.Context, member domain.MemberID)
 	if err := s.cfg.Store.UpdateMemberImage(ctx, member, tag); err != nil {
 		return "", fmt.Errorf("scheduler: save environment: persist image: %w", err)
 	}
+	s.changeEnvironment(member)
 	s.sweepMemberImages(ctx, member, tag)
 	return tag, nil
 }
@@ -120,6 +121,10 @@ func (s *Scheduler) ResetEnvironment(ctx context.Context, member domain.MemberID
 	lock := s.terminalLock(member)
 	lock.Lock()
 	defer lock.Unlock()
+	return s.resetEnvironmentLocked(ctx, member)
+}
+
+func (s *Scheduler) resetEnvironmentLocked(ctx context.Context, member domain.MemberID) error {
 	if s.cfg.Homes != nil {
 		unlock := s.cfg.Homes.LockCaches(member)
 		defer unlock()
@@ -145,6 +150,7 @@ func (s *Scheduler) ResetEnvironment(ctx context.Context, member domain.MemberID
 	if err := s.cfg.Store.UpdateMemberImage(ctx, member, ""); err != nil {
 		return fmt.Errorf("scheduler: reset environment: clear image: %w", err)
 	}
+	s.changeEnvironment(member)
 	s.sweepMemberImages(ctx, member, "")
 	return nil
 }

@@ -14,7 +14,7 @@ func init() {
 }
 
 func (s *Server) runInterrupt(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
-	p, perr := decodeParams[protocol.RunIDParams](raw)
+	p, perr := decodeParams[protocol.RunInterruptParams](raw)
 	if perr != nil {
 		return nil, perr
 	}
@@ -28,6 +28,9 @@ func (s *Server) runInterrupt(ctx context.Context, member domain.MemberID, raw j
 	}
 	var stopped func() error
 	perr = s.admitWithoutLease(ctx, member, run.ID, protocol.MethodRunInterrupt, "the turn is theirs to interrupt", func() error {
+		if turnErr := s.turnStill(ctx, run.ID, p.Turn); turnErr != nil {
+			return turnErr
+		}
 		stopped, err = s.cfg.Runs.Interrupt(ctx, run, member)
 		return err
 	})

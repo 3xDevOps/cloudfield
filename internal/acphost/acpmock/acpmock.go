@@ -36,7 +36,8 @@ const (
 	// PromptAskPermissionTwice is PromptAskPermission twice in one turn:
 	// the second request opens once the first is answered.
 	PromptAskPermissionTwice = "ask permission twice"
-	// PromptWait makes the turn run until session/cancel arrives.
+	// PromptWait makes the turn run until session/cancel arrives, also
+	// with run instructions appended after a blank line.
 	PromptWait = "wait"
 	// PromptChatter runs the turn until session/cancel arrives, sending
 	// only usage and command updates, every ChatterInterval: no progress.
@@ -652,6 +653,9 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 	}
 	if strings.HasPrefix(text, PromptDemoAsk) {
 		return a.demo(ctx, cancelled, true, true), nil
+	}
+	if strings.HasPrefix(text, PromptWait+"\n\n") {
+		text = PromptWait
 	}
 	switch text {
 	case PromptAskPermission, PromptAskPermissionTwice:

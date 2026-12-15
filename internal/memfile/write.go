@@ -1,3 +1,5 @@
+//go:build !windows
+
 package memfile
 
 import (
@@ -10,7 +12,9 @@ import (
 
 // WriteFiles puts MEMORY.md in dir and AGENTS.md and CLAUDE.md as
 // instructions followed by it. Each file is replaced by rename, so a
-// reader sees the old file or the new one, never part of one.
+// reader sees the old file or the new one, never part of one. Only the
+// server writes these files, and Windows refuses a rename onto a file a
+// reader holds open, so the writer is not built there.
 func WriteFiles(dir, instructions, memory string) error {
 	files := []struct{ name, text string }{
 		{"MEMORY.md", memory},

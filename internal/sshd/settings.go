@@ -63,6 +63,9 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 	if cerr := permissions.Check(permissions.WorkspaceAdmin, actor, permissions.Target{Workspace: id}); cerr != nil {
 		return nil, checkError(protocol.MethodWorkspaceSettings, cerr)
 	}
+	if perr := s.dailySettings(ctx, member, params); perr != nil {
+		return nil, perr
+	}
 	if p.BranchPrefix != nil {
 		if err = s.cfg.Git.CheckBranchPrefix(ctx, id, *p.BranchPrefix); errors.Is(err, gitengine.ErrBranchPrefix) {
 			return nil, invalidParams(strings.TrimPrefix(err.Error(), "gitengine: "))

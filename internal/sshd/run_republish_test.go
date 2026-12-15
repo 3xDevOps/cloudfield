@@ -13,7 +13,7 @@ import (
 
 // run.republish is close's rule in person: whoever may close the session
 // asks for its publish again from the app or the CLI; a viewer, a
-// collaborator on someone else's protected session, the assistant and a
+// collaborator on someone else's protected session, the assistant with no card and a
 // connector are refused before anything is tried. An open session reaches
 // the scheduler, which refuses it while it has a sandbox. The answer, and
 // run.get after it, carry git's error.
@@ -42,7 +42,7 @@ func TestRunRepublish(t *testing.T) {
 	}{
 		{"a viewer", e.srv.Local(viewer.ID), ended.ID, protocol.CodeDenied, "run.republish: "},
 		{"a collaborator on another's protected session", e.srv.Local(collaborator.ID), ended.ID, protocol.CodeDenied, "run.republish: "},
-		{"the owner's assistant", e.srv.AssistantLocal(e.member.ID), ended.ID, protocol.CodeDenied, "the assistant cannot"},
+		{"the owner's assistant", e.srv.AssistantLocal(e.member.ID), ended.ID, protocol.CodeDenied, "only from a card you approve"},
 		{"the owner's connector", e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-1", "ChatGPT",
 			[]string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl}), ended.ID, protocol.CodeDenied, "no connector can"},
 	} {

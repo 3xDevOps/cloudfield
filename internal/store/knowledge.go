@@ -732,6 +732,11 @@ type KnowledgeQuery struct {
 	Sessions   bool
 	Run        domain.RunID
 	Limit      int
+	// Directive, when set, keeps only the rules whose directive mark equals
+	// it; Scope, when set, only the items of that scope kind and ScopeRef.
+	Directive *bool
+	Scope     KnowledgeScope
+	ScopeRef  string
 }
 
 // SearchKnowledge ranks matches as SearchMemory does: bm25 decayed by age.
@@ -761,6 +766,14 @@ func (d *DB) SearchKnowledge(ctx context.Context, q KnowledgeQuery) ([]*Knowledg
 	if q.Type != "" {
 		where += ` AND i.type = ?`
 		args = append(args, q.Type)
+	}
+	if q.Directive != nil {
+		where += ` AND i.directive = ?`
+		args = append(args, *q.Directive)
+	}
+	if q.Scope != "" {
+		where += ` AND i.scope_kind = ? AND i.scope_ref = ?`
+		args = append(args, q.Scope, q.ScopeRef)
 	}
 	if q.Trust != "" {
 		where += ` AND i.trust = ?`

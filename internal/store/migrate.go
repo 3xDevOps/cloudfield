@@ -4211,7 +4211,13 @@ CREATE TABLE run_checkout_refusals (
 ALTER TABLE run_publish_refusals ADD COLUMN told_at INTEGER;
 UPDATE run_publish_refusals SET told_at = updated_at WHERE outcome = 'checkout-kept';
 `,
-	// v177: the level a member saved for their Assistant and every change
+	// v177: the assistant cards a push joined to a summary or queued for
+	// the digest are recorded too, with own 0: a restarted server neither
+	// tells of them again nor withdraws a notification they never had.
+	`
+ALTER TABLE push_cards ADD COLUMN own INTEGER NOT NULL DEFAULT 1 CHECK (own IN (0, 1));
+`,
+	// v178: the level a member saved for their Assistant and every change
 	// to it (store/assistant_level.go), the level and rule that wrote a
 	// grant or ceiling version, and the Pauses of a workspace's or the
 	// server's Assistants (store/delegate_scope.go), and the classes each
@@ -4256,7 +4262,7 @@ CREATE TABLE member_rule_widenings (
 	classes TEXT NOT NULL CHECK (json_valid(classes) AND json_array_length(classes) > 0)
 );
 `,
-	// v178: each member's setup answers and how they were saved
+	// v179: each member's setup answers and how they were saved
 	// (store/assistant_setup.go).
 	`
 CREATE TABLE assistant_setup (
