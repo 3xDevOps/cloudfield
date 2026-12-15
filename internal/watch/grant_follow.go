@@ -178,9 +178,14 @@ func (s *Service) sweep(ctx context.Context) error {
 // recordNeeds records member's event for each need run stands in now, as
 // the watch path would for its notices.
 func (s *Service) recordNeeds(ctx context.Context, member domain.MemberID, run *domain.Run) error {
-	run, needs, _, err := s.matchedNeeds(ctx, run)
+	run, needs, held, err := s.matchedNeeds(ctx, run)
 	if err != nil {
 		return err
+	}
+	if len(needs) == 0 && !held {
+		if stall := s.quietStall(run); stall != "" {
+			return s.events.Record(ctx, s.stallEvent(member, run, stall))
+		}
 	}
 	r := reading{run: run, inputs: map[string]*domain.RunInputRequest{}}
 	var errs []error

@@ -8,6 +8,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memberevent"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/push"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -55,10 +56,39 @@ func (s *Service) eventOf(member domain.MemberID, r reading, n *store.WatchNotif
 	case !strings.HasPrefix(n.Key, "status:"):
 		return e, false
 	default:
-		e.UsageLimit = s.runs.UsageLimited(run.ID)
 		if stall := s.runs.Stalled(run.ID, run.Activity); stall != "" {
-			e.Kind, e.NeedKey, e.Payload.Stall = memberevent.KindStall, domain.StallNeed(run.ID, stall, run.StatusSeq), stall
+			return s.stallEvent(member, run, stall), true
 		}
+		e.UsageLimit = s.runs.UsageLimited(run.ID)
 	}
 	return e, true
+}
+
+func (s *Service) stallEvent(member domain.MemberID, run *domain.Run, stall domain.Stall) memberevent.Event {
+	e := memberevent.Event{Member: member, Run: run, Kind: memberevent.KindStall, NeedKey: domain.StallNeed(run.ID, stall, run.StatusSeq),
+		UsageLimit: s.runs.UsageLimited(run.ID)}
+	e.Payload.Stall = stall
+	return e
+}
+
+// quietStall is the stall run waits in when the push layer shows its need
+// and does not announce it, as for a message behind a turn: no notice
+// fires for it, and its event is recorded without one.
+func (s *Service) quietStall(run *domain.Run) domain.Stall {
+	if !run.Status.Live() || !run.NeedsAttention(false) || run.Review == domain.ReviewReady || push.AttentionBody(run) != "" {
+		return ""
+	}
+	return s.runs.Stalled(run.ID, run.Activity)
+}
+
+// recordQuietStall records the event of the stall r's run waits in with no
+// notice, for a watch that records events.
+func (s *Service) recordQuietStall(ctx context.Context, w *store.Watch, r reading) error {
+	if s.events == nil || !followed(w) && !w.Held || r.run == nil || r.quiet == "" {
+		return nil
+	}
+	if err := s.events.Record(ctx, s.stallEvent(w.MemberID, r.run, r.quiet)); err != nil {
+		return fmt.Errorf("watch %s: %w", w.ID, err)
+	}
+	return nil
 }

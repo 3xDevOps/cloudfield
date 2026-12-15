@@ -47,16 +47,18 @@ func (d *DB) ExtendHeldWatch(ctx context.Context, id string, expires time.Time) 
 	return nil
 }
 
-// endTransferredHolds ends the held watches other members keep on run,
-// which now belongs to to: a hold follows the member's own sessions, and
-// one left running would tell the earlier owner the new owner's needs.
+// endTransferredHolds ends the watches the server made for other members
+// on run, which now belongs to to, held or released: a follow is for the
+// member's own sessions, and one left running would tell the earlier owner
+// the new owner's needs.
 func endTransferredHolds(ctx context.Context, tx *sql.Tx, run domain.RunID, to domain.MemberID, at time.Time) error {
 	when, err := encodeTime(at)
 	if err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE watches SET state = 'expired', ended_at = ?1, updated_at = ?1, next_check_at = NULL, held = 0, version = version + 1
-		WHERE run_id = ?2 AND member_id <> ?3 AND held = 1 AND state IN ('active', 'paused', 'error')`, when, run, to)
+		WHERE run_id = ?2 AND member_id <> ?3 AND state IN ('active', 'paused', 'error')
+			AND (held = 1 OR source = 'assistant' AND substr(idempotency_key, 1, 10) = 'assistant:')`, when, run, to)
 	return err
 }
 
