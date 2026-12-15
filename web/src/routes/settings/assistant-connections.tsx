@@ -224,7 +224,7 @@ function ConnectionRow({ page, row, admin, images, imageError, removalOnly, targ
       {!removalOnly && row.configuration_required && <Callout tone="neutral">{admin ? 'Choose Edit to set up OAuth again.' : 'Ask a super admin to set up OAuth again.'}</Callout>}
       {disable && <Callout tone="neutral" actions={<>
         <Button size="sm" variant="danger" disabled={busy} onClick={() => change('update')}>Disable connection</Button>
-        <Button size="sm" variant="ghost" onClick={() => setDisable(false)}>Cancel</Button>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => setDisable(false)}>Cancel</Button>
       </>}>Disable {row.label} for everyone? Members will need to sign in again and tools will need review.</Callout>}
       {edit && <ConnectionEditor page={page} row={row} images={images} imageError={imageError} enable={edit === 'enable'} cancel={() => setEdit(undefined)} done={() => { setEdit(undefined); refresh() }} />}
       {detail && <p className="text-ui-sm text-muted">{row.reviewed} reviewed · {row.awaiting_review} awaiting review{admin && row.requests > 0 && ` · ${row.requests} shared`}</p>}
