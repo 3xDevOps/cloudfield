@@ -20,7 +20,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Widening writer, store side | landed, in `6d2c26053` | 0 | 2 done | 0 |
 | Setup: production wiring and rules half | `8d035dff0` | 0 known | round 2 clean; one reader on the last change, then landing | 1 |
 | Home view | `e81c43b4c` | 0 known | rounds, security pass and its fixes done; waits for the main merge, then its landing run | 1-2 |
-| Carried sets and owner request | `019599923` | 5 from the security pass; 11 fixes to be mutation-checked | rounds and security pass done; its fixes next | 4-6 |
+| Carried sets and owner request | `019599923`, fixes not pushed | 5 from the security pass being fixed; mutation checks done, none survived | security pass done; its fixes, then landing | 3-5 |
 
 Migrations on the release branch move behind main's at each merge of main. Main now holds
 v173 to v177; the grant store and setup follow by position, then the carried sets. They move behind W1's when it merges.
@@ -56,6 +56,7 @@ a ruling.
 3. `[!]` Refusal to anyone but the owner: "answering this needs <owner>, whose GitHub login it uses"
 4. `[!]` Reason words, `ask_first`: "this session is set to ask you first"
 5. `[!]` Reason words, `taken_over`: "you took this session over"
+97. `[!]` Refusal: "run.input.respond: only you can answer a request to start a carried session, from the Cloudfield app or the cloudfield CLI on a signed-in device"
 
 ### Work strip
 
