@@ -1086,6 +1086,12 @@ GitLab or Bitbucket token: `~/.bashrc`, `~/.bash_profile`, `~/.bash_login`,
 None of these files is hidden, and tokens in any other file of your home
 are not looked for.
 
+`cloudfield session lift <session-id>` lets every session of that session's
+tree merge its own pull requests with your GitHub login;
+`cloudfield session lift --undo <session-id>` makes their merges requests to
+you again. A carried session's requests show on Needs you, where its two
+buttons answer them.
+
 ## Workspace secrets
 
 A workspace variable marked secret ([environments.md](environments.md#secrets))
