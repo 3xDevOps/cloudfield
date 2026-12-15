@@ -72,7 +72,7 @@ func WriteHidden(m Mount) error {
 		}
 		defer func() { _ = lower.Close() }()
 		for _, h := range now {
-			if err := hideIn(upper, lower, h); err != nil {
+			if err = hideIn(upper, lower, h); err != nil {
 				return fmt.Errorf("runtime: hide %s from the carried session: %w", h, err)
 			}
 		}
