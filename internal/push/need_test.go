@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func TestNeedOf(t *testing.T) {
@@ -25,6 +27,11 @@ func TestNeedOf(t *testing.T) {
 	question := []domain.RunInputRequest{{ID: "q1", SessionID: "s1", Kind: "question"}}
 	permission := []domain.RunInputRequest{{ID: "q1", SessionID: "s1", Kind: "question"}, {ID: "p1", SessionID: "s1", Kind: "permission"}}
 	waiting, needsYou := domain.ActivityWaiting, domain.ActivityNeedsYou
+	failedStatus := func(r *domain.Run) { r.Status = domain.RunFailed }
+	unopened := func(r *domain.Run) { r.FinishUnopened = true }
+	archived := func(r *domain.Run) { at := time.Now(); r.ArchivedAt = &at }
+	carriedOnly := domain.CarriedOnlyReasonPrefix + " It cannot right now: a repository uses Git LFS. Fix that, or start a new session."
+	carriedChild := domain.CarriedParentReasonPrefix + " and it cannot right now: a repository uses Git LFS. Fix that, or start a new session."
 
 	for _, tc := range []struct {
 		name   string
@@ -60,6 +67,12 @@ func TestNeedOf(t *testing.T) {
 		{name: "agent failed", run: parked(domain.ActivityFailed, "agent failed", unseen), want: "Agent failed"},
 		{name: "failure seen", run: parked(domain.ActivityFailed, "agent failed")},
 		{name: "usage limit", run: parked(needsYou, "Usage limit reached on Ada's account; no fallback has usage left"), want: "Usage limit reached on Ada's account; no fallback has usage left"},
+		{name: "carried session cannot start", run: parked(needsYou, domain.SandboxNotStartedReasonPrefix+carriedOnly), want: "Sandbox did not start: " + carriedOnly},
+		{name: "carried subsession refused at wake", run: parked(needsYou, domain.SandboxNotStartedReasonPrefix+carriedChild), want: "Sandbox did not start: " + carriedChild},
+		{name: "carried subsession refused at launch", run: parked(domain.ActivityFailed, "provisioning: "+carriedChild, failedStatus, unopened), want: carriedChild},
+		{name: "carried subsession refused at launch, opened", run: parked(domain.ActivityFailed, "provisioning: "+carriedChild, failedStatus)},
+		{name: "carried subsession refused at launch, archived", run: parked(domain.ActivityFailed, "provisioning: "+carriedChild, failedStatus, unopened, archived)},
+		{name: "other launch failure", run: parked(domain.ActivityFailed, "provisioning: create checkout: exit status 128", failedStatus, unseen), want: "Failed, review the result"},
 		{name: "paused", run: parked(needsYou, "blocked: need the staging API key"), paused: true},
 		{name: "reported waiting", run: parked(domain.ActivityWaitingAgents, "waiting on 3 workers", enhanced)},
 		{name: "waiting for CI", run: parked(domain.ActivityWaitingCI, "CI on PR 12", enhanced)},
@@ -102,6 +115,30 @@ func TestNeedOf(t *testing.T) {
 			t.Errorf("%s: no need, want %q", tc.name, tc.want)
 		case got != nil && got.body != tc.want:
 			t.Errorf("%s: body = %q, want %q", tc.name, got.body, tc.want)
+		}
+	}
+}
+
+// A subsession refused at launch waits on its owner as a refused wake does,
+// so every level pushes both at once.
+func TestCarriedRefusalsArePushedAtOnceAtEveryLevel(t *testing.T) {
+	t.Parallel()
+	refusal := domain.CarriedParentReasonPrefix + " and it cannot right now: a repository uses Git LFS. Fix that, or start a new session."
+	runs := map[string]*domain.Run{
+		"refused at wake":   {Mode: domain.LaunchACP, ACP: true, Status: domain.RunNeedsAttention, Activity: domain.ActivityNeedsYou, Reason: domain.SandboxNotStartedReasonPrefix + refusal, ParentRunID: "run-parent"},
+		"refused at launch": {Mode: domain.LaunchACP, ACP: true, Status: domain.RunFailed, Activity: domain.ActivityFailed, Reason: "provisioning: " + refusal, ParentRunID: "run-parent", FinishUnopened: true},
+	}
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	for _, level := range []string{protocol.NotifyBlockers, protocol.NotifyBatched, protocol.NotifyAll} {
+		for name, run := range runs {
+			n := needOf(run, nil, false)
+			if n == nil {
+				t.Fatalf("%s: no need", name)
+			}
+			n.key = "mem-ada|" + n.key
+			if got := RouteOf(store.NotifyPrefs{Level: level}, needKind(run, n), now); got != RouteNow {
+				t.Errorf("%s at %s = %v, want pushed at once", name, level, got)
+			}
 		}
 	}
 }

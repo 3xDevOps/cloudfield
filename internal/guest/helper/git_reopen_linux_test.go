@@ -50,7 +50,7 @@ func TestAReopenedCheckoutBootsOnItsBranchTip(t *testing.T) {
 	}
 
 	run := domain.Run{ID: testRun, WorkspaceID: testWorkspace, Branch: p.branch, BaseBranch: "main", BaseCommit: p.base}
-	reopened, err := p.host.ReopenRunCheckout(ctx, &run, nil, false)
+	reopened, err := p.host.ReopenRunCheckout(ctx, &run, nil, false, false)
 	if err != nil || len(reopened) != 1 || reopened[0].How != gitengine.ReopenAtTip || reopened[0].At != tip {
 		t.Fatalf("ReopenRunCheckout = %+v, %v; want the tip %s", reopened, err, tip)
 	}

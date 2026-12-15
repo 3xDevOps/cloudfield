@@ -42,7 +42,7 @@ type PullDetails struct {
 // read. check runs before the sign-in is read and before every request, so
 // access revoked mid-read stops it with check's error.
 func (s *Service) MemberPullDetails(ctx context.Context, member domain.MemberID, fullName string, number, filesPage int, check func(context.Context) error) (Account, PullDetails, error) {
-	if !validFullName(fullName) || number <= 0 {
+	if !ValidFullName(fullName) || number <= 0 {
 		return Account{}, PullDetails{}, errors.New("github: pull request must be an owner/name on github.com and a positive number")
 	}
 	if filesPage < 0 || filesPage > maxFilesPages {

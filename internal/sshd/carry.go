@@ -1,0 +1,78 @@
+package sshd
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+func init() {
+	registerGuarded(carry.MethodLift, permissions.Steer, runTarget, (*Server).carryLift)
+	registerGuarded(carry.MethodLiftUndo, permissions.Steer, runTarget, (*Server).carryLiftUndo)
+}
+
+var errCarryUnavailable = &protocol.Error{Code: protocol.CodeUnavailable, Message: "carried sessions are not available on this server"}
+
+// carryCaller is who calls: a person unless the call is the Assistant's or
+// a connector's.
+func carryCaller(ctx context.Context, member domain.MemberID) carry.Caller {
+	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
+	return carry.Caller{Member: member, Device: id.device, Person: !fromAssistant(ctx) && id.connector == ""}
+}
+
+func (s *Server) carryLift(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	return s.carryLiftCall(ctx, member, raw, s.cfg.Carry.Lift)
+}
+
+func (s *Server) carryLiftUndo(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	return s.carryLiftCall(ctx, member, raw, s.cfg.Carry.Undo)
+}
+
+func (s *Server) carryLiftCall(ctx context.Context, member domain.MemberID, raw json.RawMessage,
+	call func(context.Context, domain.RunID, carry.Caller) error) (any, *protocol.Error) {
+	if s.cfg.Carry == nil {
+		return nil, errCarryUnavailable
+	}
+	p, perr := decodeParams[protocol.RunIDParams](raw)
+	if perr != nil {
+		return nil, perr
+	}
+	if err := call(ctx, domain.RunID(p.RunID), carryCaller(ctx, member)); err != nil {
+		return nil, carryError(err)
+	}
+	return struct{}{}, nil
+}
+
+// decideCarry answers a carried session's request with option.
+func (s *Server) decideCarry(ctx context.Context, member domain.MemberID, run domain.RunID, request, option string) *protocol.Error {
+	if s.cfg.Carry == nil {
+		return errCarryUnavailable
+	}
+	if option != domain.SudoAllow && option != domain.SudoDeny {
+		return invalidParams(fmt.Sprintf("a carried session's request is answered %s or %s, not %q", domain.SudoAllow, domain.SudoDeny, option))
+	}
+	if _, err := s.cfg.Carry.Decide(ctx, run, request, option == domain.SudoAllow, carryCaller(ctx, member)); err != nil {
+		return carryError(err)
+	}
+	return nil
+}
+
+func carryError(err error) *protocol.Error {
+	var refusal *carry.RefusedError
+	switch {
+	case errors.As(err, &refusal) && errors.Is(err, carry.ErrNotWaiting):
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: refusal.Message}
+	case errors.As(err, &refusal):
+		return &protocol.Error{Code: protocol.CodeDenied, Message: refusal.Message}
+	case errors.Is(err, store.ErrNotFound):
+		return &protocol.Error{Code: protocol.CodeNotFound, Message: err.Error()}
+	}
+	return rpcError(err)
+}

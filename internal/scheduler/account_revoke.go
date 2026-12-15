@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/fallback"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
@@ -97,6 +99,16 @@ func (m accountMove) stopped(from string) string {
 
 func (m accountMove) cannotContinue(from, cause string) string {
 	return m.stopped(from) + "cannot continue on another account: " + cause
+}
+
+// cannotCarry is the reason of a move refused because the session runs only
+// as a carried session and cannot start as one, for why.
+func (m accountMove) cannotCarry(from string, why reason.Reason) string {
+	lead := m.stopped(from)
+	if rest, ok := strings.CutSuffix(lead, "; "); ok {
+		lead = rest + ". "
+	}
+	return lead + "The session cannot continue on another account because it can only run as a carried session, and it cannot right now: " + why.Words() + "."
 }
 
 func (m accountMove) shouldContinue() bool {

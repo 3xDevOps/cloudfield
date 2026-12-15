@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { toast } from 'sonner'
-import { DecisionButtons } from '@/components/decision-buttons'
+import { DecisionButtons, type DecisionAnswers } from '@/components/decision-buttons'
 import { SysboxNudge } from '@/components/sysbox-nudge'
 import { deliveryLabel } from '@/components/palette/inject-dialog'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
@@ -237,6 +237,11 @@ function Decision({ item, onError }: { item: AttentionItem; onError: (error?: st
     }
   }
   if (answered) return <Answered />
+  // A carried session's request names in its title all its answer acts on: the server's own labels answer it here.
+  if (request.carry) {
+    const answers: DecisionAnswers = { approve: [allow.label, `${allow.label}…`], deny: [deny.label, `${deny.label}…`], denyVariant: 'secondary' }
+    return <div className="grid grid-cols-2 gap-2"><DecisionButtons decide={decide} answers={answers} /></div>
+  }
   // Yes is offered only where the card shows the whole action: never allow a call the person cannot see.
   if (toolRequest(request) === allow.id && pageAnswerableKinds.has(request.tool_kind ?? '') && shownDetail(item) && request.title !== untitled) return <ToolDecision item={item} allow={allow.id} deny={deny.id} onReview={review} onError={onError} onAnswered={() => setAnswered(true)} />
   // The card carries only a sudo command in full; a plan or other change of mode is reviewed where its preview is.
@@ -485,9 +490,9 @@ function AttentionCard({ item }: { item: AttentionItem }) {
   const reason = refused ? item.reason.replace(/ · reply to continue$/, '') : item.reason
   const viewer = useStore((s) => s.info?.member.id)
   // run.input.respond refuses while another member holds control: the request is theirs.
-  // A sudo request is answered by the owner or an admin whoever holds control.
-  const sudo = item.request?.id.startsWith('sudo-') === true
-  const holder = !sudo && run?.controller_member_id && run.controller_member_id !== viewer ? run.controller_member_id : undefined
+  // A sudo request is answered by the owner or an admin, and a carry request by the member it is for, whoever holds control.
+  const anyController = item.request?.id.startsWith('sudo-') === true || item.request?.carry === true
+  const holder = !anyController && run?.controller_member_id && run.controller_member_id !== viewer ? run.controller_member_id : undefined
   const holderName = useStore((s) => (holder ? memberName(s, holder) : undefined))
   const answers = item.kind === 'permission' || item.kind === 'question'
   // run.interrupt refuses while another member holds control, as run.input.respond does. It stops the turn running
@@ -747,7 +752,7 @@ function NeedsYou() {
             if (group) return group.item === item ? <DecisionGroupCard key={group.key} group={group} onOpen={(question) => navigate('needs-you', { question })} /> : null
             return item.question ? <AskCard key={item.question.id} item={item} focused={item.question.id === focus} />
               : item.kind === 'assistant_card' && item.card ? <AssistantCardRow key={item.card.id} item={item} card={item.card} />
-                : <AttentionCard key={item.run_id} item={item} />
+                : <AttentionCard key={item.request?.carry ? item.request.id : item.run_id} item={item} />
           })}
         </ul>
       )}

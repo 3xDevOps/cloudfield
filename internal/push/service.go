@@ -151,8 +151,9 @@ type Service struct {
 	// then was announced, if at all, by the server before this one.
 	started time.Time
 
-	wg   sync.WaitGroup
-	stop context.CancelFunc
+	wg    sync.WaitGroup
+	stop  context.CancelFunc
+	carry carryWatch
 
 	mu     sync.Mutex
 	sub    events.Subscription
@@ -161,6 +162,9 @@ type Service struct {
 	// watched holds, for every run with a watcher, the signal that has it
 	// read the run again.
 	watched map[domain.RunID]chan struct{}
+	// refused holds the watched runs last read as a subsession refused at
+	// launch: only their finish-opened event has them read again.
+	refused map[domain.RunID]bool
 	// notices holds, for every admin with a workspace's budget notice
 	// to send, what hands its watcher the state to announce.
 	notices map[budgetKey]chan budgetDue
@@ -233,6 +237,7 @@ func New(cfg Config) (*Service, error) {
 		sources:   map[string]DigestSource{},
 		active:    map[domain.MemberID]time.Time{},
 		watched:   map[domain.RunID]chan struct{}{},
+		refused:   map[domain.RunID]bool{},
 		notices:   map[budgetKey]chan budgetDue{},
 		bursts:    map[domain.MemberID][]*burst{},
 
@@ -251,7 +256,7 @@ func (s *Service) UseSink(sink Sink) { s.sink = sink }
 // ctx bounds only the setup; the service runs until Close.
 func (s *Service) Start(ctx context.Context) error {
 	sub, err := s.bus.Subscribe(ctx, events.SubscribeOptions{Filter: events.Filter{Types: []events.Type{
-		events.TypeRunStatus, events.TypeRunInput, events.TypeRunOutcomeSeen,
+		events.TypeRunStatus, events.TypeRunInput, events.TypeRunOutcomeSeen, events.TypeRunFinishOpened,
 		events.TypeRunReview, events.TypeRunMode, events.TypeTimeline, events.TypeRunDeleted,
 		events.TypeRunArchived, events.TypeBudget, events.TypeAssistantCards, events.TypeRunQuestion, events.TypeRunController,
 	}}})
@@ -310,6 +315,8 @@ func (s *Service) consume(ctx context.Context, sub events.Subscription) {
 				s.budget(ctx, e, p)
 			case events.AssistantCardsPayload:
 				s.wg.Go(func() { s.cardsChanged(ctx, p.MemberID) })
+			case events.RunFinishOpenedPayload:
+				s.opened(e.RunID)
 			default:
 				s.changed(ctx, e.RunID)
 			}
@@ -350,7 +357,11 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 	// back after another is shown again.
 	var shown string
 	for {
-		run, n, _, err := s.read(ctx, id)
+		run, n, inputs, held, err := s.readInputs(ctx, id)
+		if err == nil {
+			s.carrySeen(ctx, id, inputs)
+			s.markRefused(id, run, n)
+		}
 		var wake <-chan time.Time
 		switch {
 		case err != nil:
@@ -368,7 +379,7 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 			if devicesErr == nil {
 				s.unjoin(ctx, string(id), "")
 			}
-			if err = s.sink.Clear(ctx, id); err != nil {
+			if err = s.sinkClear(ctx, run, id, inputs, held); err != nil {
 				slog.Warn("push: the sink did not clear a need; trying again later", "run", id, "in", retry, "error", err)
 			}
 			if devicesErr != nil || err != nil {
@@ -500,10 +511,38 @@ func (s *Service) withdraw(ctx context.Context, run *domain.Run, id domain.RunID
 	return errors.Join(errs...)
 }
 
+func (s *Service) markRefused(id domain.RunID, run *domain.Run, n *need) {
+	refused := false
+	if run != nil && n != nil {
+		_, refused = refusedChild(run)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if refused {
+		s.refused[id] = true
+	} else {
+		delete(s.refused, id)
+	}
+}
+
 func (s *Service) startedAt() time.Time {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.started
+}
+
+// opened has a run read again when it was last read as a refused
+// subsession, whose need ends once it is opened.
+func (s *Service) opened(id domain.RunID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.refused[id] {
+		return
+	}
+	select {
+	case s.watched[id] <- struct{}{}:
+	default:
+	}
 }
 
 // unwatch ends a run's watcher unless an event is waiting for it.
@@ -514,6 +553,7 @@ func (s *Service) unwatch(id domain.RunID, signal chan struct{}) bool {
 		return false
 	}
 	delete(s.watched, id)
+	delete(s.refused, id)
 	return true
 }
 
@@ -603,23 +643,29 @@ func (s *Service) routed(ctx context.Context, run *domain.Run, n *need) bool {
 // another member is theirs to hear about. held is whether the same read
 // found the run's needs held.
 func (s *Service) read(ctx context.Context, id domain.RunID) (*domain.Run, *need, bool, error) {
+	run, n, _, held, err := s.readInputs(ctx, id)
+	return run, n, held, err
+}
+
+// readInputs is read, with the run's open requests it read the need from.
+func (s *Service) readInputs(ctx context.Context, id domain.RunID) (*domain.Run, *need, []domain.RunInputRequest, bool, error) {
 	run, err := s.store.GetRun(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
-		return nil, nil, false, nil
+		return nil, nil, nil, false, nil
 	}
 	if err != nil {
-		return nil, nil, false, err
+		return nil, nil, nil, false, err
 	}
 	var n *need
 	var held bool
+	var inputs []domain.RunInputRequest
 	for {
-		var inputs []domain.RunInputRequest
 		inputs, held = s.runs.InputState(id)
 		// The requests belong with the row only if nothing the need is
 		// read from changed between a row read before them and one after.
 		before := needFactsOf(run)
 		if run, err = s.store.GetRun(ctx, id); err != nil {
-			return nil, nil, false, fmt.Errorf("read session %s: %w", id, err)
+			return nil, nil, nil, false, fmt.Errorf("read session %s: %w", id, err)
 		}
 		if needFactsOf(run) == before {
 			n = needOf(run, inputs, held)
@@ -630,11 +676,11 @@ func (s *Service) read(ctx context.Context, id domain.RunID) (*domain.Run, *need
 	// and comes before a finished run's notice.
 	if !held {
 		if n, err = s.asked(ctx, run, n); err != nil {
-			return nil, nil, false, err
+			return nil, nil, nil, false, err
 		}
 	}
 	if n == nil {
-		return run, nil, held, nil
+		return run, nil, inputs, held, nil
 	}
 	if n.member == "" {
 		n.member = run.MemberID
@@ -642,9 +688,9 @@ func (s *Service) read(ctx context.Context, id domain.RunID) (*domain.Run, *need
 	n.key = string(n.member) + "|" + n.key
 	reaches, err := s.reachesRun(ctx, n.member, run)
 	if err != nil || !reaches {
-		return run, nil, false, err
+		return run, nil, inputs, false, err
 	}
-	return run, n, false, nil
+	return run, n, inputs, false, nil
 }
 
 // needFacts is every field of a run's row that read and needOf depend on.

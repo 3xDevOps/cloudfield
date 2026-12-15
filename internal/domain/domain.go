@@ -220,6 +220,22 @@ const SandboxNotStartedReasonPrefix = "sandbox did not start: "
 // stopped, its disks kept, because it could no longer start a program.
 const GuestStoppedReasonPrefix = "VM stopped: "
 
+// CarriedOnlyReasonPrefix starts the reason of a session that ran as a
+// carried session and cannot start as one now: only a person starts it.
+const CarriedOnlyReasonPrefix = "This session ran as a carried session before and can only run that way."
+
+// CarriedParentReasonPrefix starts the start error of a subsession of a
+// carried session that cannot start as one.
+const CarriedParentReasonPrefix = "This session can only run as a carried session, as its parent does,"
+
+// CarriedRefusal reports whether reason is a refused start of a session
+// that can only run as a carried session, for its own or its parent's, as
+// the start error or after SandboxNotStartedReasonPrefix.
+func CarriedRefusal(reason string) bool {
+	reason = strings.TrimPrefix(reason, SandboxNotStartedReasonPrefix)
+	return strings.HasPrefix(reason, CarriedOnlyReasonPrefix) || strings.HasPrefix(reason, CarriedParentReasonPrefix)
+}
+
 // Stall names the fact that makes a live run stalled: nothing but a person
 // moves it. Empty on a run that is not stalled.
 type Stall string
@@ -1273,6 +1289,17 @@ type RunRepo struct {
 }
 
 const PrimaryRepoPath = "/workspace"
+
+// CarriedGitHost is the reserved host a confined sandbox reaches its git
+// endpoint at; a checkout's origin there is
+// http://git.cloudfield.internal/<workspace>.git.
+const CarriedGitHost = "git.cloudfield.internal"
+
+// CarriedOrigin reports whether origin is a checkout origin at
+// CarriedGitHost.
+func CarriedOrigin(origin string) bool {
+	return strings.HasPrefix(origin, "http://"+CarriedGitHost+"/")
+}
 
 const ExtraReposRoot = "/repos"
 

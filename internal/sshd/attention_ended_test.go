@@ -11,7 +11,8 @@ import (
 
 // A session the server ended is its owner's to open: they believe it is
 // working. One the owner or anyone else opened, one that failed by its
-// agent's own report, and a subsession whose parent is still open are not.
+// agent's own report, and a subsession whose parent is still open are not,
+// unless its carried parent kept it from starting.
 func TestAttentionListsASessionTheServerEnded(t *testing.T) {
 	e := newTestEnv(t, nil)
 	ctx := t.Context()
@@ -83,6 +84,19 @@ func TestAttentionListsASessionTheServerEnded(t *testing.T) {
 	child := session("child")
 	child.ID = reserved.RunID
 	end(child, domain.RunInterrupted, "server restarted")
+	// A subsession its carried parent kept from starting is the person's.
+	refusal := domain.CarriedParentReasonPrefix + " and it cannot right now: a repository uses Git LFS. Fix that, or start a new session."
+	reserved, _, err = e.db.ReserveChild(ctx, &domain.ChildReservation{
+		ParentRunID: parent.ID, RootRunID: parent.ID, TreeKey: string(parent.ID), WorkspaceID: e.ws.ID,
+		OwnerID: e.member.ID, AccountID: e.member.ID, Harness: "claude", Mode: domain.LaunchACP, Task: "refused",
+		IdempotencyKey: "refused", RequestHash: "refused",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := session("refused")
+	refused.ID = reserved.RunID
+	end(refused, domain.RunFailed, "provisioning: "+refusal)
 
 	// Old history is not listed, and neither is one a member archived,
 	// restored or not: archiving it was dealing with it.
@@ -111,6 +125,7 @@ func TestAttentionListsASessionTheServerEnded(t *testing.T) {
 		merged["shipped"]: "Ended by a server restart before it finished · open it to see where it stopped",
 		landed.ID:         "Ended by a server restart before it finished · open it to see where it stopped",
 		unreadable.ID:     "Ended by a server restart with unmerged work on cloudfield/unreadable · open it to continue from the branch",
+		refused.ID:        refusal,
 	} {
 		if it := items[run]; it.Kind != protocol.AttentionKindEnded || it.Reason != want || it.Since == "" {
 			t.Errorf("item = %+v, want ended %q with when it ended", it, want)

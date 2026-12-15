@@ -3907,7 +3907,93 @@ CREATE INDEX connection_requests_expiry ON connection_review_requests(expires_at
 	`
 ALTER TABLE assistant_sessions ADD COLUMN outside_read INTEGER NOT NULL DEFAULT 0;
 `,
-	// v172: the assistant cards a push joined to a summary or queued for
+	// v172: a carried session's sandboxes and whether each was confined,
+	// the lifts of a tree's merge floor, the branches the server forwarded,
+	// what the git endpoint and socket refused, the requests a carried
+	// session raises to its person (store/carry.go), and what GitHub
+	// Actions may write in each repository (store/carry_ci.go).
+	`
+CREATE TABLE carry_sandboxes (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	run_id TEXT NOT NULL,
+	sandbox TEXT NOT NULL,
+	confined INTEGER NOT NULL CHECK (confined IN (0, 1)),
+	reason TEXT NOT NULL DEFAULT '',
+	started_at INTEGER NOT NULL
+);
+CREATE INDEX idx_carry_sandboxes_newest ON carry_sandboxes(run_id, started_at);
+CREATE TABLE carry_lifts (
+	member_id TEXT NOT NULL,
+	root_run_id TEXT NOT NULL,
+	lifted_at INTEGER NOT NULL,
+	lifted_by TEXT NOT NULL,
+	lifted_device TEXT NOT NULL,
+	undone_at INTEGER,
+	undone_by TEXT,
+	undone_device TEXT,
+	PRIMARY KEY (member_id, root_run_id, lifted_at)
+);
+CREATE TABLE carry_forwards (
+	run_id TEXT NOT NULL,
+	workspace_id TEXT NOT NULL,
+	branch TEXT NOT NULL,
+	repository TEXT NOT NULL,
+	head TEXT NOT NULL,
+	forwarded_at INTEGER NOT NULL,
+	PRIMARY KEY (run_id, workspace_id, branch)
+);
+CREATE TABLE carry_refusals (
+	id TEXT PRIMARY KEY,
+	run_id TEXT NOT NULL,
+	tree_root TEXT NOT NULL,
+	workspace_id TEXT NOT NULL,
+	kind TEXT NOT NULL CHECK (kind IN ('ref', 'tag', 'delete', 'push_option', 'rewrite', 'stale',
+		'workflow', 'default_branch', 'foreign_branch', 'forge_refused', 'forge_unreachable',
+		'no_login', 'mail', 'memory', 'method')),
+	ref TEXT NOT NULL DEFAULT '',
+	old TEXT NOT NULL DEFAULT '',
+	new TEXT NOT NULL DEFAULT '',
+	message TEXT NOT NULL,
+	at INTEGER NOT NULL
+);
+CREATE INDEX idx_carry_refusals_tree ON carry_refusals(tree_root, at);
+CREATE TABLE carry_requests (
+	id TEXT PRIMARY KEY,
+	run_id TEXT NOT NULL,
+	workspace_id TEXT NOT NULL,
+	kind TEXT NOT NULL CHECK (kind IN ('force_push', 'merge', 'github_login', 'publish', 'protected')),
+	ref TEXT NOT NULL DEFAULT '',
+	old TEXT NOT NULL DEFAULT '',
+	new TEXT NOT NULL DEFAULT '',
+	pr_number INTEGER NOT NULL DEFAULT 0,
+	repository TEXT NOT NULL DEFAULT '',
+	head TEXT NOT NULL DEFAULT '',
+	base TEXT NOT NULL DEFAULT '',
+	login TEXT NOT NULL DEFAULT '',
+	merge_method TEXT NOT NULL DEFAULT '',
+	state TEXT NOT NULL CHECK (state IN ('waiting', 'allowed', 'denied', 'withdrawn', 'done', 'failed')),
+	created_at INTEGER NOT NULL,
+	decided_at INTEGER,
+	decided_by TEXT,
+	decided_device TEXT,
+	result TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX idx_carry_requests_run ON carry_requests(run_id, state);
+CREATE TABLE carry_repo_ci (
+	repository TEXT PRIMARY KEY,
+	workflow_default TEXT NOT NULL CHECK (workflow_default IN ('read', 'write', 'unknown')),
+	explicit_write INTEGER NOT NULL,
+	unparsed INTEGER NOT NULL,
+	base_commit TEXT NOT NULL,
+	read_by TEXT NOT NULL,
+	read_at INTEGER NOT NULL,
+	error TEXT NOT NULL DEFAULT '',
+	stated TEXT NOT NULL DEFAULT '' CHECK (stated IN ('', 'read', 'write')),
+	stated_by TEXT NOT NULL DEFAULT '',
+	stated_at INTEGER
+);
+`,
+	// v173: the assistant cards a push joined to a summary or queued for
 	// the digest are recorded too, with own 0: a restarted server neither
 	// tells of them again nor withdraws a notification they never had.
 	`

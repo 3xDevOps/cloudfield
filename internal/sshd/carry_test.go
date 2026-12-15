@@ -1,0 +1,267 @@
+package sshd
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/carrytest"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// carrySessions is carrytest.Sessions whose Needs you items are the fake
+// scheduler's pending inputs, as the real scheduler's are.
+type carrySessions struct {
+	*carrytest.Sessions
+	runs *fakeRuns
+}
+
+func (c carrySessions) ShowRequest(ctx context.Context, run domain.RunID, id, title string, to domain.MemberID, since time.Time) error {
+	c.runs.mu.Lock()
+	if c.runs.sudo == nil {
+		c.runs.sudo = map[domain.RunID][]domain.RunInputRequest{}
+	}
+	if !slices.ContainsFunc(c.runs.sudo[run], func(in domain.RunInputRequest) bool { return in.ID == id }) {
+		c.runs.sudo[run] = append(c.runs.sudo[run], domain.RunInputRequest{ID: id, SessionID: domain.CarrySessionID, Kind: "permission", Title: title, For: to})
+	}
+	c.runs.mu.Unlock()
+	return c.Sessions.ShowRequest(ctx, run, id, title, to, since)
+}
+
+func (c carrySessions) HideRequest(ctx context.Context, run domain.RunID, id string) error {
+	c.runs.mu.Lock()
+	c.runs.sudo[run] = slices.DeleteFunc(c.runs.sudo[run], func(in domain.RunInputRequest) bool { return in.ID == id })
+	c.runs.mu.Unlock()
+	return c.Sessions.HideRequest(ctx, run, id)
+}
+
+type liftEnv struct {
+	*testEnv
+	svc      *carry.Service
+	marks    *carrytest.Marks
+	sessions carrySessions
+}
+
+func newLiftEnv(t *testing.T) *liftEnv {
+	t.Helper()
+	c := &liftEnv{marks: &carrytest.Marks{}}
+	c.testEnv = newTestEnv(t, func(cfg *Config) {
+		cfg.Control = control.New(control.Config{})
+	})
+	c.svc = carry.NewService(c.db, c.marks, &carrytest.Sink{})
+	c.sessions = carrySessions{Sessions: &carrytest.Sessions{Read: c.db.GetRun, Names: map[domain.MemberID]string{c.member.ID: "Ada"}}, runs: c.runs}
+	c.svc.SetSessions(c.sessions)
+	c.svc.SetMerger(&carrytest.Merger{Result: "merged"})
+	c.srv.cfg.Carry = c.svc
+	return c
+}
+
+// carried marks run's tree and records a sandbox start, confined or not.
+func (c *liftEnv) carried(t *testing.T, run domain.RunID, confined bool, code reason.Reason) {
+	t.Helper()
+	c.marks.Mark(run, true)
+	if err := c.db.RecordCarrySandbox(t.Context(), store.CarrySandbox{
+		RunID: run, Sandbox: "sb-" + string(run) + string(code), Confined: confined, Reason: string(code), StartedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (c *liftEnv) lifted(t *testing.T, run domain.RunID) bool {
+	t.Helper()
+	lifted, err := c.svc.Lifted(t.Context(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return lifted
+}
+
+func TestLiftGateWalk(t *testing.T) {
+	c := newLiftEnv(t)
+	run := c.run.ID
+	c.carried(t, run, true, "")
+	_, bob := addMember(t, c.testEnv, "Bob", domain.RoleCollaborator, false)
+	_, ann := addMember(t, c.testEnv, "Ann", domain.RoleAdmin, false)
+	params := protocol.RunIDParams{RunID: string(run)}
+	call := func(member domain.MemberID, method string) *protocol.Error {
+		_, perr := callJSON(t, c.testEnv, member, method, params)
+		return perr
+	}
+	denied := func(what string, perr *protocol.Error, message string) {
+		t.Helper()
+		if perr == nil || perr.Code != protocol.CodeDenied || (message != "" && perr.Message != message) {
+			t.Fatalf("%s = %v, want CodeDenied %q", what, perr, message)
+		}
+	}
+	notOwner := "carry.lift: permission denied: only Ada, whose GitHub login this session uses, can let it merge"
+
+	perr := call(bob.ID, protocol.MethodCarryLift)
+	if perr == nil || perr.Code != protocol.CodeDenied {
+		t.Fatalf("another member lifts = %v, want CodeDenied", perr)
+	}
+	denied("a workspace admin lifts", call(ann.ID, protocol.MethodCarryLift), notOwner)
+	raw, _ := json.Marshal(params)
+	connector := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: c.member.ID, connector: "conn-1", device: "dev-1"})
+	_, perr = c.srv.dispatch(connector, c.member.ID, protocol.MethodCarryLift, raw)
+	denied("a connector lifts", perr, "")
+	_, perr = c.srv.AssistantLocal(c.member.ID).Call(t.Context(), protocol.MethodCarryLift, raw)
+	denied("the Assistant lifts", perr, "")
+	if c.lifted(t, run) {
+		t.Fatal("a refused caller lifted the tree")
+	}
+
+	device := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: c.member.ID, device: "dev-laptop"})
+	if _, perr = c.srv.dispatch(device, c.member.ID, protocol.MethodCarryLift, raw); perr != nil {
+		t.Fatalf("the owner lifts: %v", perr)
+	}
+	if l, lifted, err := c.db.CarryLifted(t.Context(), c.member.ID, run); err != nil || !lifted || l.LiftedDevice != "dev-laptop" || l.LiftedBy != c.member.ID {
+		t.Fatalf("lift row %+v lifted %v err %v", l, lifted, err)
+	}
+	denied("a second lift", call(c.member.ID, protocol.MethodCarryLift), "carry.lift: session "+string(run)+" may already merge")
+	denied("another member undoes", call(ann.ID, protocol.MethodCarryLiftUndo),
+		"carry.lift.undo: permission denied: only Ada, whose GitHub login this session uses, can let it merge")
+	_, perr = c.srv.AssistantLocal(c.member.ID).Call(t.Context(), protocol.MethodCarryLiftUndo, raw)
+	denied("the Assistant undoes", perr, "")
+	if !c.lifted(t, run) {
+		t.Fatal("a refused undo ended the lift")
+	}
+
+	if perr = call(c.member.ID, protocol.MethodCarryLiftUndo); perr != nil {
+		t.Fatalf("the owner undoes: %v", perr)
+	}
+	denied("a second undo", call(c.member.ID, protocol.MethodCarryLiftUndo), "carry.lift.undo: session "+string(run)+" is not allowed to merge")
+	if c.lifted(t, run) {
+		t.Fatal("undo left the tree lifted")
+	}
+	id, err := c.svc.RequestMerge(t.Context(), *c.run, c.ws.ID, carry.Request{PRNumber: 4, Base: "main"})
+	if err != nil || id == "" {
+		t.Fatalf("a merge after undo is a request: %q %v", id, err)
+	}
+
+	unconfined := &domain.Run{WorkspaceID: c.ws.ID, MemberID: c.member.ID, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	if err := c.db.CreateRun(t.Context(), unconfined); err != nil {
+		t.Fatal(err)
+	}
+	c.carried(t, unconfined.ID, false, reason.Machine)
+	_, perr = callJSON(t, c.testEnv, c.member.ID, protocol.MethodCarryLift, protocol.RunIDParams{RunID: string(unconfined.ID)})
+	denied("a lift of a session that is not confined", perr, "lift: session "+string(unconfined.ID)+" is not a carried session")
+}
+
+func TestCarryRequestReachesAuthorizedResponder(t *testing.T) {
+	c := newLiftEnv(t)
+	run := c.run.ID
+	c.carried(t, run, true, "")
+	_, bob := addMember(t, c.testEnv, "Bob", domain.RoleCollaborator, false)
+	// Bob controls the session; the request still goes to its tree's owner.
+	if _, _, err := c.srv.cfg.Control.Acquire(string(run), string(bob.ID), "bob-tab", false); err != nil {
+		t.Fatal(err)
+	}
+	labels := map[carry.RequestKind][2]string{
+		carry.RequestMerge:       {"Merge", "Not now"},
+		carry.RequestForcePush:   {"Force push", "Keep history"},
+		carry.RequestGitHubLogin: {"Connect GitHub", "Not now"},
+		carry.RequestPublish:     {"Publish myself", "Not now"},
+		carry.RequestProtected:   {"Publish myself", "Not now"},
+	}
+	for _, kind := range []carry.RequestKind{carry.RequestMerge, carry.RequestForcePush, carry.RequestGitHubLogin, carry.RequestPublish, carry.RequestProtected} {
+		t.Run(string(kind), func(t *testing.T) {
+			id, err := c.svc.Raise(t.Context(), carry.Request{RunID: run, WorkspaceID: c.ws.ID, Kind: kind,
+				Ref: "refs/heads/" + c.run.Branch, Old: "o1", New: "n1", PRNumber: 3, Base: "main"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			pushes := c.sessions.Pushes()
+			if last := pushes[len(pushes)-1]; last.ID != id || last.To != c.member.ID {
+				t.Fatalf("push = %+v, want %s to the owner", last, id)
+			}
+			item, ok := attentionItems(t, c.testEnv, c.member.ID, protocol.AttentionListParams{})[run]
+			if !ok || item.Request == nil || item.Request.ID != id || len(item.Request.Options) != 2 ||
+				item.Request.Options[0].ID != domain.SudoAllow || item.Request.Options[1].ID != domain.SudoDeny {
+				t.Fatalf("owner's Needs you item = %+v (shown %v)", item, ok)
+			}
+			if !item.Request.Carry {
+				t.Fatalf("a carry request's item is not marked carry: %+v", item.Request)
+			}
+			if got := [2]string{item.Request.Options[0].Label, item.Request.Options[1].Label}; got != labels[kind] {
+				t.Fatalf("options %v, want %v", got, labels[kind])
+			}
+			if bobItem, ok := attentionItems(t, c.testEnv, bob.ID, protocol.AttentionListParams{})[run]; ok && bobItem.Request != nil && bobItem.Request.ID == id {
+				t.Fatalf("the controller got the request to allow: %+v", bobItem)
+			}
+			respond := func(member domain.MemberID, option string) *protocol.Error {
+				_, perr := callJSON(t, c.testEnv, member, protocol.MethodRunInputRespond,
+					protocol.RunInputRespondParams{RunID: string(run), RequestID: id, OptionID: option})
+				return perr
+			}
+			if perr := respond(bob.ID, domain.SudoAllow); perr == nil || perr.Code != protocol.CodeDenied {
+				t.Fatalf("the controller allows = %v, want CodeDenied", perr)
+			}
+			raw, _ := json.Marshal(protocol.RunInputRespondParams{RunID: string(run), RequestID: id, OptionID: domain.SudoAllow})
+			if _, perr := c.srv.AssistantLocal(c.member.ID).Call(t.Context(), protocol.MethodRunInputRespond, raw); perr == nil {
+				t.Fatal("the Assistant answered a carried session's request")
+			}
+			if perr := respond(bob.ID, domain.SudoDeny); perr != nil {
+				t.Fatalf("the controller says not now: %v", perr)
+			}
+			if _, still := attentionItems(t, c.testEnv, c.member.ID, protocol.AttentionListParams{})[run]; still {
+				t.Fatal("a decided request still shows")
+			}
+		})
+	}
+
+	t.Run("two waiting requests are two items", func(t *testing.T) {
+		var ids []string
+		for _, kind := range []carry.RequestKind{carry.RequestForcePush, carry.RequestPublish} {
+			id, err := c.svc.Raise(t.Context(), carry.Request{RunID: run, WorkspaceID: c.ws.ID, Kind: kind,
+				Ref: "refs/heads/" + c.run.Branch, Old: "o1", New: "n1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids = append(ids, id)
+		}
+		raw, perr := callJSON(t, c.testEnv, c.member.ID, protocol.MethodAttentionList, protocol.AttentionListParams{})
+		if perr != nil {
+			t.Fatalf("attention.list: %v", perr)
+		}
+		var result protocol.AttentionListResult
+		if err := json.Unmarshal(raw, &result); err != nil {
+			t.Fatal(err)
+		}
+		var shown []string
+		for _, item := range result.Items {
+			if item.RunID == string(run) && item.Request != nil && item.Since != "" {
+				shown = append(shown, item.Request.ID)
+			}
+		}
+		slices.Sort(shown)
+		slices.Sort(ids)
+		if !slices.Equal(shown, ids) {
+			t.Fatalf("items %v, want one each for %v", shown, ids)
+		}
+	})
+}
+
+func TestCarryAttentionShowsBoundTarget(t *testing.T) {
+	c := newLiftEnv(t)
+	run := c.run.ID
+	c.carried(t, run, true, "")
+	id, err := c.svc.RequestMerge(t.Context(), *c.run, c.ws.ID, carry.Request{PRNumber: 7, Repository: "acme/app",
+		Head: "0123456789abcdef", Base: "main", Login: "ada-gh", MergeMethod: "squash"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, ok := attentionItems(t, c.testEnv, c.member.ID, protocol.AttentionListParams{})[run]
+	if !ok || item.Request == nil || item.Request.ID != id {
+		t.Fatalf("owner's Needs you item = %+v (shown %v)", item, ok)
+	}
+	if want := "Merge acme/app#7 at 0123456 into main (squash, as ada-gh)"; item.Request.Title != want {
+		t.Fatalf("title %q, want %q", item.Request.Title, want)
+	}
+}

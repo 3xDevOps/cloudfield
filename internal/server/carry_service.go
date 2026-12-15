@@ -1,0 +1,41 @@
+package server
+
+import (
+	"context"
+	"log/slog"
+
+	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/coord"
+)
+
+// newCarry builds the carry service: the store, no marked run until the
+// carry marks exist, and no refusal sink beyond the carry_refusals rows.
+// Its requests show through the scheduler, and a GitHub connection closes
+// the member's login requests.
+func (s *Server) newCarry() *carry.Service {
+	svc := carry.NewService(s.db, carry.NoMarks{}, nil)
+	svc.SetSessions(s.sched.CarrySessions())
+	s.sched.SetCarryLoginWorked(svc.LoginWorked)
+	return svc
+}
+
+// carryMail is svc as the coordination socket's mail rule, nil without one.
+func carryMail(svc *carry.Service) coord.CarryMail {
+	if svc == nil {
+		return nil
+	}
+	return svc
+}
+
+// showCarryRequests shows every waiting carry request again once the
+// scheduler recovered its sessions: their items live only in memory.
+func (s *Server) showCarryRequests(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-s.sched.RecoveryReady():
+	}
+	if err := s.carry.ShowWaiting(ctx); err != nil && ctx.Err() == nil {
+		slog.Warn("server: show the waiting requests of carried sessions", "error", err)
+	}
+}
