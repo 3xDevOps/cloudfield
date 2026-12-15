@@ -720,7 +720,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	sshCfg.Services.Preferences = preferences
 	sshCfg.EdgeReviewer = cfg.EdgeReviewer
 	// Carried answers take effect only where the Assistant checks the
-	// member's rules.
+	// member's rules: assistant-memory is on, or its store was used.
 	sshCfg.CarryAnswers = cfg.AssistantCarryAnswers && !assistantCfg.MemoryNeverOn
 	if sshCfg.CarryAnswers {
 		sshCfg.Setup = sshd.StoreSetup{DB: s.db, MemoryOn: cfg.AssistantMemory}

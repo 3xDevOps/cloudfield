@@ -5,9 +5,9 @@ package protocol
 const FeatureCarryAnswers = "assistant-carry-answers"
 
 // CarryAnswersNoRules is what the server says, at start and in
-// server.info, while assistant-carry-answers is set and checks no Ask me
-// first rules: the option takes effect only where they are checked.
-const CarryAnswersNoRules = "assistant-carry-answers is on but does not take effect: this server checks no Ask me first rules because assistant-memory has never been on. Turn assistant-memory on once to use it."
+// server.info, while assistant-carry-answers is set but checks no Ask me
+// first rules: assistant-memory is off and its store was never used.
+const CarryAnswersNoRules = "assistant-carry-answers is on but does not take effect: assistant-memory is off and no rule was ever saved on this server, so no Ask me first rule would be checked. Turn assistant-memory on to use it."
 
 const (
 	// MethodAssistantSetupGet returns the setup form and what the panel
