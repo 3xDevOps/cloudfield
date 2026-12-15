@@ -31,6 +31,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/memberevent"
 	"github.com/3xDevOps/cloudfield/internal/preference"
+	"github.com/3xDevOps/cloudfield/internal/present"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
@@ -72,6 +73,8 @@ type Config struct {
 	// Preferences are the members' private preferences the assistant reads
 	// and saves.
 	Preferences *preference.Service
+	// Memory is -assistant-memory: the Assistant keeps memory and rules.
+	Memory bool
 	// ConnectorScopes names the connector scopes, any one of which lets a
 	// connector call method; none for a method no connector may call.
 	ConnectorScopes func(method string) []string
@@ -96,6 +99,7 @@ type Events interface {
 type Store interface {
 	store.AssistantStore
 	grant.Store
+	present.Store
 }
 
 // Host is the scheduler's side of the assistant: its container and the
@@ -560,7 +564,7 @@ func (s *Service) open(ctx context.Context, m *member, agent string, row *store.
 // toolServer is the member's tool socket server, which also runs the calls
 // of cards approved after their call stopped waiting.
 func (s *Service) toolServer(m *member) *tools.Server {
-	srv := &tools.Server{Caller: grantGate{Caller: s.preferenceCaller(m, actionCaller{Caller: s.cfg.Caller(m.id), s: s, m: m}), s: s, m: m}, Confirm: s.approver(m), Member: string(m.id),
+	srv := &tools.Server{Caller: grantGate{Caller: s.presentCaller(m, s.preferenceCaller(m, actionCaller{Caller: s.cfg.Caller(m.id), s: s, m: m})), s: s, m: m}, Confirm: s.approver(m), Member: string(m.id),
 		View:      func() protocol.AssistantViewContextResult { return s.turnView(m) },
 		Delegates: func(ctx context.Context) (bool, error) { return s.cfg.Store.DelegateEngaged(ctx, m.id) }}
 	if s.watches != nil {
@@ -611,11 +615,15 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 	// The callback runs before Start returns; it learns its session then.
 	var own atomic.Pointer[acphost.Session]
 	profile, _ := harness.Lookup(agent)
+	bridge := []string{"mcp", "--assistant"}
+	if s.cfg.Memory {
+		bridge = append(bridge, "--memory")
+	}
 	cfg := acphost.Config{
 		LogPath: s.logPath(m.id),
 		Cwd:     scheduler.AssistantCwd,
 		MCPServers: []acp.McpServer{{Stdio: &acp.McpServerStdio{
-			Name: "aether", Command: coordtransport.BinaryPath, Args: []string{"mcp", "--assistant"}, Env: []acp.EnvVariable{},
+			Name: "aether", Command: coordtransport.BinaryPath, Args: bridge, Env: []acp.EnvVariable{},
 		}}},
 		SessionID:       resume,
 		ReplaceLost:     true,

@@ -100,7 +100,7 @@ var restricted = []string{
 }
 
 // ungranted are the methods that change state but no capability names.
-var ungranted = []string{protocol.MethodMemoryAdd}
+var ungranted = []string{protocol.MethodMemoryAdd, protocol.MethodAssistantPresent}
 
 var capabilities = map[string]store.GrantCapability{
 	protocol.MethodQuestionAnswer:  store.CapAnswerQuestions,

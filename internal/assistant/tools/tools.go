@@ -110,6 +110,8 @@ var tiers = map[string]string{
 	protocol.MethodWatchUpdate:          tierReversible,
 	protocol.MethodWatchDelete:          tierConfirmed,
 	protocol.MethodQuestionAnswer:       tierConfirmed,
+
+	protocol.MethodAssistantPresent: tierReversible,
 }
 
 // Reversible reports whether the assistant may call method without a card
