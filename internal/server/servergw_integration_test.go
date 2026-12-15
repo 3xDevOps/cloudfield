@@ -291,7 +291,7 @@ func TestIntegrationServerGateway(t *testing.T) {
 		_, _ = w.Write(keyPEM)
 	})
 	port := freePort(t)
-	loopback := reachability.Node{DNSName: "aether.test", Addrs: []netip.Addr{netip.MustParseAddr("127.0.0.1")}}
+	loopback := reachability.Node{DNSName: "aether.test", Addrs: []netip.Addr{netip.MustParseAddr("127.0.0.2")}}
 	if err := gw.Start(ctx, servergw.Tailnet{Node: loopback, Port: port, Certs: reachability.NewTailscale(issuing)}); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -300,13 +300,32 @@ func TestIntegrationServerGateway(t *testing.T) {
 	tlsClient := &http.Client{Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "aether.test", MinVersion: tls.VersionTLS12},
 	}}
-	resp, err := tlsClient.Get(fmt.Sprintf("https://127.0.0.1:%d/api/v1/capabilities", port))
+	resp, err := tlsClient.Get(fmt.Sprintf("https://127.0.0.2:%d/api/v1/capabilities", port))
 	if err != nil {
 		t.Fatalf("https capabilities: %v", err)
 	}
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || resp.TLS == nil || resp.TLS.PeerCertificates[0].DNSNames[0] != "aether.test" {
 		t.Fatalf("https capabilities = %d over %+v", resp.StatusCode, resp.TLS)
+	}
+
+	// The tailnet dashboard is for a person's own machines: a request from
+	// the server's own node is refused.
+	ownNode := &net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP("127.0.0.2")}}
+	ownClient := &http.Client{Transport: &http.Transport{
+		DialContext:     ownNode.DialContext,
+		TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "aether.test", MinVersion: tls.VersionTLS12},
+	}}
+	resp, err = ownClient.Get(fmt.Sprintf("https://127.0.0.2:%d/api/v1/capabilities", port))
+	if err != nil {
+		t.Fatalf("own node capabilities: %v", err)
+	}
+	refusal = webgate.ErrorBody{}
+	_ = json.NewDecoder(resp.Body).Decode(&refusal)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden || refusal.Error == nil || refusal.Error.Code != protocol.CodeDenied ||
+		!strings.HasPrefix(refusal.Error.Message, "the server's own tailnet node") {
+		t.Fatalf("own node: status %d body %+v", resp.StatusCode, refusal.Error)
 	}
 
 	refusing := fakeTailscaled(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -363,7 +382,7 @@ func TestIntegrationServerRunsWithoutTheDashboard(t *testing.T) {
 	tailscaled := fakeTailscaled(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/localapi/v0/status":
-			_, _ = io.WriteString(w, `{"Self":{"DNSName":"aether.test.","TailscaleIPs":["127.0.0.1"]}}`)
+			_, _ = io.WriteString(w, `{"Self":{"DNSName":"aether.test.","TailscaleIPs":["127.0.0.2"]}}`)
 		case certsEnabled.Load():
 			_, _ = w.Write(certPEM)
 			_, _ = w.Write(keyPEM)
@@ -430,7 +449,7 @@ func TestIntegrationServerRunsWithoutTheDashboard(t *testing.T) {
 	tlsClient := &http.Client{Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "aether.test", MinVersion: tls.VersionTLS12},
 	}}
-	resp, err := tlsClient.Get(fmt.Sprintf("https://127.0.0.1:%d/api/v1/capabilities", webPort))
+	resp, err := tlsClient.Get(fmt.Sprintf("https://127.0.0.2:%d/api/v1/capabilities", webPort))
 	if err != nil {
 		t.Fatalf("https capabilities: %v", err)
 	}
@@ -489,7 +508,7 @@ func TestIntegrationServerGatewayHTTPSConfigImport(t *testing.T) {
 	port := freePort(t)
 	node := reachability.Node{
 		DNSName: "aether.test",
-		Addrs:   []netip.Addr{netip.MustParseAddr("127.0.0.1")},
+		Addrs:   []netip.Addr{netip.MustParseAddr("127.0.0.2")},
 	}
 	if err := gw.Start(ctx, servergw.Tailnet{
 		Node: node, Port: port, Certs: reachability.NewTailscale(issuing),
@@ -504,7 +523,7 @@ func TestIntegrationServerGatewayHTTPSConfigImport(t *testing.T) {
 		},
 		ForceAttemptHTTP2: true,
 	}}
-	base := fmt.Sprintf("https://127.0.0.1:%d", port)
+	base := fmt.Sprintf("https://127.0.0.2:%d", port)
 
 	resp, err := client.Get(base + "/api/v1/capabilities")
 	if err != nil {
@@ -516,7 +535,7 @@ func TestIntegrationServerGatewayHTTPSConfigImport(t *testing.T) {
 	}
 	// Advertising extended CONNECT would make browsers open WebSockets over
 	// HTTP/2, which the /ws/ routes do not handle.
-	raw, err := tls.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port), &tls.Config{
+	raw, err := tls.Dial("tcp", fmt.Sprintf("127.0.0.2:%d", port), &tls.Config{
 		RootCAs: roots, ServerName: "aether.test", MinVersion: tls.VersionTLS12, NextProtos: []string{"h2"},
 	})
 	if err != nil {
@@ -651,7 +670,7 @@ func TestIntegrationServerGatewayHTTPSConfigImport(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("gateway.Start with http2server=0: %v", err)
 	}
-	resp, err = client.Get(fmt.Sprintf("https://127.0.0.1:%d/api/v1/capabilities", portOff))
+	resp, err = client.Get(fmt.Sprintf("https://127.0.0.2:%d/api/v1/capabilities", portOff))
 	if err != nil {
 		t.Fatalf("capabilities with http2server=0: %v", err)
 	}

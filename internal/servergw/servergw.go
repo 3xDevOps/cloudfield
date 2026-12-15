@@ -10,6 +10,8 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,6 +36,9 @@ type Config struct {
 type Gateway struct {
 	core *webgate.Gateway
 	ssh  *sshd.Server
+	// node is the server's own tailnet addresses; Start sets it before
+	// any listener serves.
+	node []netip.Addr
 	lns  []net.Listener
 	// Bounds the certificate refresh Start begins; Close cancels it.
 	ctx    context.Context
@@ -74,7 +79,14 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet && strings.Contains(r.Header.Get("Accept"), "text/html") &&
 		!strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/ws/") {
 		var notMember *sshd.NotMemberError
-		if _, err := g.member(r); errors.As(err, &notMember) {
+		_, err := g.member(r)
+		if errors.Is(err, errOwnNode) {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, err.Error()+".\n")
+			return
+		}
+		if errors.As(err, &notMember) {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			w.WriteHeader(http.StatusForbidden)
 			if notMember.Unclaimed {
@@ -90,7 +102,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.core.ServeHTTP(w, r)
 }
 
+var errOwnNode = errors.New("the server's own tailnet node; the tailnet dashboard is for a person's own machines: open it from another machine signed in to the tailnet as you")
+
 func (g *Gateway) member(r *http.Request) (*domain.Member, error) {
+	if ap, err := netip.ParseAddrPort(r.RemoteAddr); err == nil && slices.Contains(g.node, ap.Addr().Unmap()) {
+		return nil, errOwnNode
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), identityTimeout)
 	defer cancel()
 	return g.ssh.TailnetMember(ctx, r.RemoteAddr)
@@ -105,6 +122,12 @@ func (g *Gateway) authorize(r *http.Request, _ bool) (webgate.Backend, *webgate.
 		return nil, &webgate.Refusal{
 			Status: http.StatusForbidden,
 			Error:  &protocol.Error{Code: protocol.CodeDenied, Message: notMember.Error()},
+		}
+	}
+	if errors.Is(err, errOwnNode) {
+		return nil, &webgate.Refusal{
+			Status: http.StatusForbidden,
+			Error:  &protocol.Error{Code: protocol.CodeDenied, Message: err.Error()},
 		}
 	}
 	if errors.Is(err, sshd.ErrTaggedNode) {
