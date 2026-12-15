@@ -459,9 +459,28 @@ func TestNoApprovalsProposalWhereYesWouldNotPass(t *testing.T) {
 	}
 }
 
+// TestApprovalsRaiseNoRuleOffProposal holds that a card a narrowing rule
+// raised gets no proposal, however many cards of that rule were approved
+// unchanged.
+func TestApprovalsRaiseNoRuleOffProposal(t *testing.T) {
+	f := newInferFixture(t)
+	tree := f.run(t, f.owner.ID).ID
+	for i := range 6 {
+		f.cards.cards = append(f.cards.cards, approved(f.owner.ID, tree, "rule-card-"+string(rune('a'+i)), "rul-1"))
+	}
+	ruled := approved(f.owner.ID, tree, "rule-card-next", "rul-1")
+	ruled.Approved, ruled.Workspace = false, f.ws.ID
+	if p := f.approvals(t, ruled); p != nil {
+		t.Fatalf("proposal beside a card a rule raised: %+v", p.Row)
+	}
+	if open, err := f.db.OpenCarryProposal(context.Background(), f.owner.ID, "rule:rul-1"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("rule proposal %+v, err %v; want none", open, err)
+	}
+}
+
 func approved(member domain.MemberID, tree domain.RunID, id, rule string) carry.Card {
 	return carry.Card{ID: id, Member: member, Tree: tree, Method: "run.message", Capability: store.CapActMessage,
-		AskedBy: rule, RuleWords: "Ask me before messaging", Approved: true}
+		AskedBy: rule, Approved: true}
 }
 
 func (f *inferFixture) approvals(t *testing.T, c carry.Card) *carry.Proposal {
@@ -510,21 +529,6 @@ func TestUnchangedApprovalsProposeOnceInThirtyDays(t *testing.T) {
 	f.now = raised.Add(30*day + time.Minute)
 	if again := f.approvals(t, next); again == nil {
 		t.Fatal("no proposal after 30 days")
-	}
-
-	f.cards.cards = nil
-	for i := range 6 {
-		f.cards.cards = append(f.cards.cards, approved(f.owner.ID, tree, "rule-card-"+string(rune('a'+i)), "rul-1"))
-	}
-	ruled := approved(f.owner.ID, tree, "rule-card-next", "rul-1")
-	ruled.Approved, ruled.Workspace = false, f.ws.ID
-	p = f.approvals(t, ruled)
-	if p == nil || p.Row.Key != "rule:rul-1" || p.Row.Effect != store.CarryEffectRuleOff || p.Row.EffectRef != "rul-1" ||
-		p.Row.Streak != 6 {
-		t.Fatalf("rule proposal %+v", p)
-	}
-	if want := `You approved the last 6 cards your rule "Ask me before messaging" raised, unchanged. Turn that rule off?`; p.Sentence != want {
-		t.Fatalf("sentence %q", p.Sentence)
 	}
 
 	taken := f.run(t, f.owner.ID).ID

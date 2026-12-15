@@ -14,7 +14,6 @@ import (
 // The sentences a member reads beside a proposal.
 const (
 	SentenceAgreement    = `You chose what your Assistant would have chosen on the last %d questions from this session tree. Answer the rest without asking, starting with "%s"?`
-	SentenceApprovalRule = `You approved the last %d cards your rule "%s" raised, unchanged. Turn that rule off?`
 	SentenceApprovalTree = `You approved the last %d cards in this session tree, unchanged. Let your Assistant carry it?`
 )
 
@@ -90,7 +89,6 @@ type Card struct {
 	Method      string
 	Capability  store.GrantCapability
 	AskedBy     string
-	RuleWords   string
 	FloorClass  bool
 	BringClass  bool
 	LevelRaised bool
@@ -186,13 +184,14 @@ func (in *Inference) Agreement(ctx context.Context, need InferNeed) (*Proposal, 
 	return in.write(ctx, row, bounds(now, false), fmt.Sprintf(SentenceAgreement, n, need.Title))
 }
 
-// Approvals writes a proposal beside next, the member's new card, when
-// their last 5 decided cards with its key were approved unchanged, at
-// most once in 30 days a key, never at Ask me everything, and to carry a
-// tree only when next would pass were it carried; otherwise none. An
-// error writes none.
+// Approvals writes a proposal to carry next's tree beside next, the
+// member's new card, when their last 5 decided cards of the tree were
+// approved unchanged, at most once in 30 days a tree, never at Ask me
+// everything, and only when next would pass were the tree carried;
+// otherwise none. A card a narrowing rule raised gets none. An error
+// writes none.
 func (in *Inference) Approvals(ctx context.Context, next Card) (*Proposal, error) {
-	if !approvalCounts(next) {
+	if !approvalCounts(next) || next.AskedBy != "" {
 		return nil, nil
 	}
 	if ok, err := in.settings.ProposalsOn(ctx, next.Member, next.Workspace); err != nil || !ok {
@@ -201,18 +200,15 @@ func (in *Inference) Approvals(ctx context.Context, next Card) (*Proposal, error
 	if ask, err := in.settings.AskEverything(ctx, next.Member, next.Workspace); err != nil || ask {
 		return nil, err
 	}
-	key, effect, ref := "rule:"+next.AskedBy, store.CarryEffectRuleOff, next.AskedBy
-	if next.AskedBy == "" {
-		t, err := in.st.CarriedTreeOf(ctx, next.Member, next.Tree)
-		switch {
-		case errors.Is(err, store.ErrNotFound):
-		case err != nil:
-			return nil, err
-		case t.State != store.CarriedAskFirst:
-			return nil, nil
-		}
-		key, effect, ref = "tree:"+string(next.Tree), store.CarryEffectCarryTree, string(next.Tree)
+	t, err := in.st.CarriedTreeOf(ctx, next.Member, next.Tree)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+	case err != nil:
+		return nil, err
+	case t.State != store.CarriedAskFirst:
+		return nil, nil
 	}
+	key := "tree:" + string(next.Tree)
 	n, err := streak(func(offset int) ([]Card, error) {
 		return in.cards.DecidedCards(ctx, next.Member, key, offset, inferPage)
 	}, func(c Card) (bool, bool) {
@@ -221,20 +217,14 @@ func (in *Inference) Approvals(ctx context.Context, next Card) (*Proposal, error
 	if err != nil || n < streakLength {
 		return nil, err
 	}
-	if effect == store.CarryEffectCarryTree {
-		need := InferNeed{Key: next.ID, Member: next.Member, Workspace: next.Workspace, Tree: next.Tree, Capability: next.Capability}
-		if pass, err := in.passer.CouldPassCarried(ctx, need); err != nil || !pass {
-			return nil, err
-		}
-	}
-	sentence := fmt.Sprintf(SentenceApprovalTree, n)
-	if effect == store.CarryEffectRuleOff {
-		sentence = fmt.Sprintf(SentenceApprovalRule, n, next.RuleWords)
+	need := InferNeed{Key: next.ID, Member: next.Member, Workspace: next.Workspace, Tree: next.Tree, Capability: next.Capability}
+	if pass, err := in.passer.CouldPassCarried(ctx, need); err != nil || !pass {
+		return nil, err
 	}
 	now := in.now()
-	row := &store.CarryProposal{MemberID: next.Member, Key: key, Effect: effect, EffectRef: ref, BesideKey: next.ID,
-		Streak: n, CreatedAt: now}
-	return in.write(ctx, row, bounds(now, true), sentence)
+	row := &store.CarryProposal{MemberID: next.Member, Key: key, Effect: store.CarryEffectCarryTree, EffectRef: string(next.Tree),
+		BesideKey: next.ID, Streak: n, CreatedAt: now}
+	return in.write(ctx, row, bounds(now, true), fmt.Sprintf(SentenceApprovalTree, n))
 }
 
 // BringNext reports whether the need needKey is the one item an overrule
