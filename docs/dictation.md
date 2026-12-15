@@ -29,7 +29,8 @@ second of stopping.
 
 The text goes where your cursor was when you started, replacing any selected
 text, and is never sent on its own: read it, edit it, then press **Send**. A
-failure shows in a notice above the message box, or below the **New session** task box, as the browser or server reported it, such as
+failure shows in a notice above the message box, or below the **New session**
+task box, as the browser or server reported it, such as
 `Microphone: NotAllowedError: Permission denied` when microphone access is
 blocked, or the server's `run: sudo cloudfield-server dictation install` when
 dictation is not installed. Browsers offer the microphone only on `https` pages
