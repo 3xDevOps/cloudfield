@@ -444,7 +444,7 @@ teammates' counted. The dialog shows the refusal with **Retry**; the CLI
 stops with it:
 
 ```text
-cloudfield: rpc error -32003: your default login is in use by your sessions run-… (they hold it until they end and their sandboxes are removed), and signing it in again rewrites the files they sign in with; sign it in again once no session uses it
+cloudfield: your default login is in use by your sessions run-… (they hold it until they end and their sandboxes are removed), and signing it in again rewrites the files they sign in with; sign it in again once no session uses it
 ```
 
 A spare session, made ahead of a launch and hidden from everyone, does not

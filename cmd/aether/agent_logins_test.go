@@ -162,12 +162,13 @@ func TestFollowSignInWaitsAfterALostTerminal(t *testing.T) {
 }
 
 func TestFollowSignInRefusesAnUnknownIDWithoutWaiting(t *testing.T) {
+	const notRunning = "no sign-in of login lgn-test1 is running; check the login id the sign-in printed when it started"
 	result := &fakeReply{result: protocol.AgentLogin{ID: "lgn-test1", Name: "work"}}
 	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodAgentLoginResult: result})
 	var out, errOut bytes.Buffer
 	var opened atomic.Int32
-	err := followSignIn(&out, &errOut, c, "claude", "lgn-test1", refusedTerminal(&opened, protocol.CodeNotFound, "store: not found: no sign-in of a login lgn-test1"), noRedial(t))
-	if err == nil || err.Error() != "cli: terminal: store: not found: no sign-in of a login lgn-test1" {
+	err := followSignIn(&out, &errOut, c, "claude", "lgn-test1", refusedTerminal(&opened, protocol.CodeNotFound, notRunning), noRedial(t))
+	if err == nil || err.Error() != notRunning {
 		t.Errorf("followSignIn = %v; want the server's refusal alone", err)
 	}
 	if opened.Load() != 1 || out.Len() != 0 || errOut.Len() != 0 {
@@ -180,7 +181,7 @@ func TestFollowSignInReportsASignInThatEndedOnce(t *testing.T) {
 	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodAgentLoginResult: result})
 	var out, errOut bytes.Buffer
 	var opened atomic.Int32
-	ended := refusedTerminal(&opened, protocol.CodeConflict, "store: conflict: the sign-in of login lgn-test1 has ended; add the login again")
+	ended := refusedTerminal(&opened, protocol.CodeConflict, "the sign-in of login lgn-test1 has ended; add the login again")
 	if err := followSignIn(&out, &errOut, c, "claude", "lgn-test1", ended, noRedial(t)); err != nil {
 		t.Fatal(err)
 	}
@@ -265,12 +266,12 @@ func TestFollowSignInRetriesASignInStillStarting(t *testing.T) {
 	retryTimes(t, time.Millisecond, 30*time.Millisecond)
 	var out, errOut bytes.Buffer
 	var opened atomic.Int32
-	starting := refusedTerminal(&opened, protocol.CodeConflict, "store: conflict: the sign-in of login lgn-test1 is starting; open its terminal again in a moment")
+	starting := refusedTerminal(&opened, protocol.CodeConflict, "the sign-in of login lgn-test1 is starting; open its terminal again in a moment")
 	err := followSignIn(&out, &errOut, silentControl(t), "claude", "lgn-test1", starting, noRedial(t))
 	if err == nil || err.Error() != named("the sign-in of login lgn-test1 is still starting after 30ms; open its terminal again with:\n  cloudfield agent login claude --attach lgn-test1") {
 		t.Errorf("followSignIn = %v; want the command to run again", err)
 	}
-	if got, want := errOut.String(), "cli: terminal: store: conflict: the sign-in of login lgn-test1 is starting; open its terminal again in a moment\n"+
+	if got, want := errOut.String(), "the sign-in of login lgn-test1 is starting; open its terminal again in a moment\n"+
 		"trying again every 1ms for up to 30ms; Ctrl-C stops trying and leaves the sign-in running\n"; got != want {
 		t.Errorf("stderr = %q, want %q", got, want)
 	}
@@ -285,7 +286,7 @@ func TestFollowSignInRetriesOnceAfterAFirstPauseAsLongAsItsLimit(t *testing.T) {
 	retryTimes(t, 20*time.Millisecond, 20*time.Millisecond)
 	var out, errOut bytes.Buffer
 	var opened atomic.Int32
-	starting := refusedTerminal(&opened, protocol.CodeConflict, "store: conflict: the sign-in of login lgn-test1 is starting; open its terminal again in a moment")
+	starting := refusedTerminal(&opened, protocol.CodeConflict, "the sign-in of login lgn-test1 is starting; open its terminal again in a moment")
 	err := followSignIn(&out, &errOut, silentControl(t), "claude", "lgn-test1", starting, noRedial(t))
 	if err == nil || !strings.HasPrefix(err.Error(), "the sign-in of login lgn-test1 is still starting after 20ms;") {
 		t.Errorf("followSignIn = %v; want it to give up at the deadline", err)
@@ -303,7 +304,7 @@ func TestFollowSignInStopsRetryingAtItsDeadlineWhileAnOpenHangs(t *testing.T) {
 	hang := make(chan struct{})
 	t.Cleanup(func() { close(hang) })
 	var opened atomic.Int32
-	refused := refusedTerminal(&opened, protocol.CodeConflict, "store: conflict: the sign-in of login lgn-test1 is starting; open its terminal again in a moment")
+	refused := refusedTerminal(&opened, protocol.CodeConflict, "the sign-in of login lgn-test1 is starting; open its terminal again in a moment")
 	open := func() (*cli.TerminalStream, protocol.TerminalResponse, error) {
 		if opened.Load() == 0 {
 			return refused()
@@ -613,7 +614,7 @@ func TestFollowSignInAsksAgainAfterARefusedTerminalLostItsResult(t *testing.T) {
 	redial := redialTo(fakeControlMethods(t, map[string]*fakeReply{protocol.MethodAgentLoginResult: result}), &dialed)
 	var out, errOut bytes.Buffer
 	var opened atomic.Int32
-	ended := refusedTerminal(&opened, protocol.CodeConflict, "store: conflict: the sign-in of login lgn-test1 has ended; add the login again")
+	ended := refusedTerminal(&opened, protocol.CodeConflict, "the sign-in of login lgn-test1 has ended; add the login again")
 	if err := followSignIn(&out, &errOut, lostControl(t), "claude", "lgn-test1", ended, redial); err != nil {
 		t.Fatalf("followSignIn = %v; want the login the new connection collected", err)
 	}

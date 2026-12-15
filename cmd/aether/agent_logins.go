@@ -273,8 +273,12 @@ func followSignIn(out, errOut io.Writer, c *protocol.Client, agent, id string, o
 		case err == nil:
 			err = describeTerminalEnd(copyRaw(stream, 0))
 		case ack.Code == protocol.CodeNotFound:
-			return err
+			return errors.New(ack.Error)
 		case ack.Code != 0 && ack.Code != protocol.CodeUnavailable:
+			if ack.Code != protocol.CodeUpgradeRequired {
+				// The server's words alone, without the CLI's own prefix.
+				err = errors.New(ack.Error)
+			}
 			starting := ack.Code == protocol.CodeConflict
 			wait := signInRetryPause
 			if starting && !deadline.IsZero() {
