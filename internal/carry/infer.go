@@ -188,12 +188,17 @@ func (in *Inference) Agreement(ctx context.Context, need InferNeed) (*Proposal, 
 
 // Approvals writes a proposal beside next, the member's new card, when
 // their last 5 decided cards with its key were approved unchanged, at
-// most once in 30 days a key; otherwise none. An error writes none.
+// most once in 30 days a key, never at Ask me everything, and to carry a
+// tree only when next would pass were it carried; otherwise none. An
+// error writes none.
 func (in *Inference) Approvals(ctx context.Context, next Card) (*Proposal, error) {
 	if !approvalCounts(next) {
 		return nil, nil
 	}
 	if ok, err := in.settings.ProposalsOn(ctx, next.Member, next.Workspace); err != nil || !ok {
+		return nil, err
+	}
+	if ask, err := in.settings.AskEverything(ctx, next.Member, next.Workspace); err != nil || ask {
 		return nil, err
 	}
 	key, effect, ref := "rule:"+next.AskedBy, store.CarryEffectRuleOff, next.AskedBy
@@ -215,6 +220,12 @@ func (in *Inference) Approvals(ctx context.Context, next Card) (*Proposal, error
 	})
 	if err != nil || n < streakLength {
 		return nil, err
+	}
+	if effect == store.CarryEffectCarryTree {
+		need := InferNeed{Key: next.ID, Member: next.Member, Workspace: next.Workspace, Tree: next.Tree, Capability: next.Capability}
+		if pass, err := in.passer.CouldPassCarried(ctx, need); err != nil || !pass {
+			return nil, err
+		}
 	}
 	sentence := fmt.Sprintf(SentenceApprovalTree, n)
 	if effect == store.CarryEffectRuleOff {

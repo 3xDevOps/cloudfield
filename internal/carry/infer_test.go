@@ -435,6 +435,30 @@ func TestNeverForMerging(t *testing.T) {
 	}
 }
 
+// Approvals proposes no tree a Yes would not let pass, and nothing at Ask
+// me everything.
+func TestNoApprovalsProposalWhereYesWouldNotPass(t *testing.T) {
+	f := newInferFixture(t)
+	tree := f.run(t, f.owner.ID).ID
+	for i := range 5 {
+		f.cards.cards = append(f.cards.cards, approved(f.owner.ID, tree, "card-"+string(rune('a'+i)), ""))
+	}
+	next := approved(f.owner.ID, tree, "card-next", "")
+	next.Approved, next.Workspace = false, f.ws.ID
+	f.passer.no = true
+	if p := f.approvals(t, next); p != nil {
+		t.Fatalf("proposal where Yes would not pass: %+v", p.Row)
+	}
+	f.passer.no, f.settings.askEverything = false, true
+	if p := f.approvals(t, next); p != nil {
+		t.Fatalf("proposal at Ask me everything: %+v", p.Row)
+	}
+	f.settings.askEverything = false
+	if p := f.approvals(t, next); p == nil {
+		t.Fatal("no proposal once a Yes would pass")
+	}
+}
+
 func approved(member domain.MemberID, tree domain.RunID, id, rule string) carry.Card {
 	return carry.Card{ID: id, Member: member, Tree: tree, Method: "run.message", Capability: store.CapActMessage,
 		AskedBy: rule, RuleWords: "Ask me before messaging", Approved: true}
