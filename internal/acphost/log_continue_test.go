@@ -1,6 +1,8 @@
 package acphost
 
 import (
+	"errors"
+	"io/fs"
 	"path/filepath"
 	"testing"
 )
@@ -64,5 +66,37 @@ func TestLogContinuesAfterContinuationRecord(t *testing.T) {
 	staged, err := filepath.Glob(path + LogTempPattern)
 	if err != nil || len(staged) != 0 {
 		t.Fatalf("staged names after the replace = %v, %v, want none", staged, err)
+	}
+}
+
+func TestCreateLogAfterNeverReplacesALog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "m1", "items.jsonl")
+	if err := CreateLogAfter(path, 7); err != nil {
+		t.Fatal(err)
+	}
+	l, err := OpenLog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = l.Append(&Item{Kind: KindNotice, Notice: &Notice{Title: "one"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err = l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = CreateLogAfter(path, 3); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("create over a log = %v, want fs.ErrExist", err)
+	}
+	r, err := OpenLogReadOnly(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	if r.LastSeq() != 8 {
+		t.Fatalf("last seq = %d, want the kept log's 8", r.LastSeq())
+	}
+	staged, err := filepath.Glob(path + LogTempPattern)
+	if err != nil || len(staged) != 0 {
+		t.Fatalf("staged names = %v, %v, want none", staged, err)
 	}
 }

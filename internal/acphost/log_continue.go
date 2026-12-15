@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -15,7 +16,7 @@ type logContinues struct {
 }
 
 // LogTempPattern, after a log's path, globs the names ReplaceLogAfter
-// stages that log under.
+// and CreateLogAfter stage that log under.
 const LogTempPattern = ".*.tmp"
 
 // ReplaceLogAfter puts an empty item log at path, in place of any log
@@ -23,8 +24,18 @@ const LogTempPattern = ".*.tmp"
 // or the new one with its continuation record written and synced, never
 // neither.
 func ReplaceLogAfter(path string, seq int64) error {
+	return placeLogAfter(path, seq, os.Rename)
+}
+
+// CreateLogAfter creates an empty item log at path so its first item gets
+// seq+1. It fails with fs.ErrExist when path already holds a log.
+func CreateLogAfter(path string, seq int64) error {
+	return placeLogAfter(path, seq, os.Link)
+}
+
+func placeLogAfter(path string, seq int64, place func(staged, path string) error) error {
 	if seq < 0 {
-		return fmt.Errorf("acphost: replace item log after seq %d: negative", seq)
+		return fmt.Errorf("acphost: start item log after seq %d: negative", seq)
 	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -36,7 +47,7 @@ func ReplaceLogAfter(path string, seq int64) error {
 	}
 	f, err := os.CreateTemp(dir, filepath.Base(path)+LogTempPattern)
 	if err != nil {
-		return fmt.Errorf("acphost: replace item log: %w", err)
+		return fmt.Errorf("acphost: start item log: %w", err)
 	}
 	tmp := f.Name()
 	_, err = f.Write(append(line, '\n'))
@@ -44,13 +55,18 @@ func ReplaceLogAfter(path string, seq int64) error {
 		err = f.Sync()
 	}
 	if err = errors.Join(err, f.Close()); err == nil {
-		err = os.Rename(tmp, path)
+		err = place(tmp, path)
+	}
+	// After a link the staged name is a second name of the log; it goes
+	// before the log is used.
+	if rmErr := os.Remove(tmp); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+		err = errors.Join(err, rmErr)
 	}
 	if err != nil {
-		return fmt.Errorf("acphost: replace item log: %w", errors.Join(err, os.Remove(tmp)))
+		return fmt.Errorf("acphost: start item log: %w", err)
 	}
 	if err = syncDir(dir); err != nil {
-		return fmt.Errorf("acphost: replace item log: %w", err)
+		return fmt.Errorf("acphost: start item log: %w", err)
 	}
 	return nil
 }
