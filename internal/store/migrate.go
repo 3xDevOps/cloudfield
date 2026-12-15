@@ -3731,6 +3731,69 @@ CREATE TABLE assistant_memory_purges (
 ALTER TABLE assistant_settings ADD COLUMN memory_history INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE assistant_sessions ADD COLUMN private_read_session TEXT NOT NULL DEFAULT '';
 `,
+	// M-07 (provisional, numbered at the release's rebase): a member's
+	// rules (store/member_rules.go) and what happened to each, holding no
+	// words so a Forget clears words from member_rules alone. workspace_id
+	// and work_id have no foreign key: a deleted workspace's rule keeps its
+	// scope, unreached. Times are Unix nanoseconds.
+	`
+CREATE TABLE member_rules (
+	id               TEXT PRIMARY KEY,
+	member_id        TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	workspace_id     TEXT,
+	work_id          TEXT,
+	entry_id         TEXT UNIQUE,
+	words            TEXT NOT NULL CHECK (length(words) <= 500),
+	source           TEXT NOT NULL CHECK (source IN ('message', 'setup', 'settings', 'import')),
+	source_ref       TEXT NOT NULL DEFAULT '',
+	said_at          INTEGER NOT NULL,
+	reason           TEXT NOT NULL DEFAULT '' CHECK (length(reason) <= 300),
+	reason_by        TEXT NOT NULL DEFAULT '' CHECK (reason_by IN ('', 'person', 'assistant')),
+	until_at         INTEGER,
+	until_event      TEXT CHECK (until_event IS NULL OR until_event GLOB 'session_ended:*' OR until_event GLOB 'session_merged:*'),
+	direction        TEXT NOT NULL CHECK (direction IN ('narrow', 'widen')),
+	enforcement      TEXT NOT NULL CHECK (enforcement IN ('enforced', 'judged')),
+	predicate        TEXT CHECK (predicate IS NULL OR json_valid(predicate)),
+	state            TEXT NOT NULL CHECK (state IN ('active', 'superseded', 'retired', 'off')),
+	ended_reason     TEXT NOT NULL DEFAULT '' CHECK (ended_reason IN ('', 'edit', 'off', 'undo', 'lapsed', 'lifted', 'forgotten')),
+	held             INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1)),
+	supersedes       TEXT REFERENCES member_rules(id),
+	from_preference  INTEGER NOT NULL DEFAULT 0 CHECK (from_preference IN (0, 1)),
+	keeps_history    INTEGER NOT NULL DEFAULT 1 CHECK (keeps_history IN (0, 1)),
+	grant_id         TEXT,
+	grant_version    INTEGER,
+	confirmed_via    TEXT NOT NULL DEFAULT '',
+	confirmed_device TEXT NOT NULL DEFAULT '',
+	applied_count    INTEGER NOT NULL DEFAULT 0 CHECK (applied_count >= 0),
+	last_applied_at  INTEGER,
+	reviewed_at      INTEGER,
+	created_at       INTEGER NOT NULL,
+	changed_at       INTEGER NOT NULL,
+	CHECK (direction = 'narrow' OR enforcement = 'enforced'),
+	CHECK ((enforcement = 'enforced') = (predicate IS NOT NULL)),
+	CHECK (until_at IS NULL OR until_event IS NULL),
+	CHECK (direction = 'narrow' OR grant_id IS NOT NULL),
+	CHECK ((grant_id IS NULL) = (grant_version IS NULL)),
+	CHECK (held = 0 OR (direction = 'narrow' AND enforcement = 'enforced' AND words = '' AND reason = '' AND entry_id IS NULL)),
+	CHECK (held = 1 OR ended_reason = 'forgotten' OR (words <> '' AND entry_id IS NOT NULL)),
+	CHECK (CASE state WHEN 'active' THEN ended_reason = '' WHEN 'superseded' THEN ended_reason = 'edit'
+		WHEN 'off' THEN ended_reason = 'off' ELSE ended_reason IN ('undo', 'lapsed', 'lifted', 'forgotten') END),
+	FOREIGN KEY (grant_id, grant_version) REFERENCES delegate_grant_versions(grant_id, version) ON DELETE CASCADE
+);
+CREATE INDEX member_rules_gate ON member_rules(member_id, state, enforcement);
+CREATE INDEX member_rules_supersedes ON member_rules(supersedes);
+
+CREATE TABLE member_rule_events (
+	id        INTEGER PRIMARY KEY,
+	rule_id   TEXT NOT NULL REFERENCES member_rules(id) ON DELETE CASCADE,
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	kind      TEXT NOT NULL CHECK (kind IN ('saved', 'edited', 'off', 'on', 'undone', 'lapsed', 'held', 'lifted', 'dismissed')),
+	at        INTEGER NOT NULL,
+	via       TEXT NOT NULL,
+	device    TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX member_rule_events_rule ON member_rule_events(rule_id, id);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

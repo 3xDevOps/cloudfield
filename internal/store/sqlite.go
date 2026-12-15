@@ -24,6 +24,8 @@ type DB struct {
 	db     *sql.DB
 	spares bool
 	memory *memorySettings
+	// ruleEntries keeps the rules/ entry of each member rule.
+	ruleEntries ruleEntries
 }
 
 var _ Store = (*DB)(nil)
@@ -31,7 +33,9 @@ var _ Store = (*DB)(nil)
 // WithSpares returns a handle on the same database whose run snapshot reads,
 // GetRun and the run lists, include spare runs. Only the scheduler, which
 // owns spares, takes this handle.
-func (d *DB) WithSpares() *DB { return &DB{db: d.db, spares: true, memory: d.memory} }
+func (d *DB) WithSpares() *DB {
+	return &DB{db: d.db, spares: true, memory: d.memory, ruleEntries: d.ruleEntries}
+}
 
 // Open opens (creating if necessary) the SQLite database at path, enables
 // foreign keys and WAL, and applies any pending migrations. The file is

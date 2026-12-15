@@ -114,6 +114,9 @@ type AssistantConfirmation struct {
 	// Rule is the approval rule approving this card with always would
 	// save, when the card may become one.
 	Rule *AssistantRuleOffer `json:"rule,omitempty"`
+	// AskedBy is the member's rule that made this call a card. The card
+	// stores the rule id only; the words are read when it is served.
+	AskedBy *AssistantAskedBy `json:"asked_by,omitempty"`
 	// State is one of the AssistantCard states; a card is listed while it
 	// is pending, approved or running. DecidedAt is when it left pending.
 	State     string    `json:"state,omitempty"`

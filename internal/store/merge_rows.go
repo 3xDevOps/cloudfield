@@ -123,6 +123,8 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 				WHERE s.member_id = ?2 AND s.kind = assistant_memory.kind AND s.slug = assistant_memory.slug AND s.state = assistant_memory.state)`},
 		{"assistant memory", `UPDATE assistant_memory SET member_id = ?2 WHERE member_id = ?1`},
 		{"assistant memory purges", `UPDATE assistant_memory_purges SET member_id = ?2 WHERE member_id = ?1`},
+		{"rules", `UPDATE member_rules SET member_id = ?2 WHERE member_id = ?1`},
+		{"rule events", `UPDATE member_rule_events SET member_id = ?2 WHERE member_id = ?1`},
 		{"launch defaults", `INSERT OR REPLACE INTO launch_defaults (member_id, agent, agents, account_member_id, fallback_policy, fallback_order, source, updated_at)
 			SELECT l.member_id, l.agent, l.agents, CASE l.account_member_id WHEN ?1 THEN ?2 ELSE l.account_member_id END, l.fallback_policy,
 				(SELECT json_group_array(member ORDER BY first) FROM (
