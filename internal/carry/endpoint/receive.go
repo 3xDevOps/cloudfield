@@ -281,10 +281,7 @@ func (c *push1) toForge(ctx context.Context, fullName string, cmd command, rewri
 		return nil, refuse(carry.RefuseForgeUnreachable, fmt.Sprintf(msgRulesUnread, c.branch, err)), nil
 	}
 	if protected {
-		name := c.memberName(ctx)
-		return nil, c.askPublish(ctx, cmd, carry.RefuseForgeRefused, func(id string) string {
-			return msgProtected(c.branch, fullName, name, id)
-		}), nil
+		return nil, c.askProtected(ctx, cmd, fullName), nil
 	}
 	if err = h.forward(ctx, c.repo, fullName, token, c.branch, cmd.New, expected, c.env); err != nil {
 		var forge *errForge
@@ -379,19 +376,24 @@ func (c *push1) askLogin(ctx context.Context, cause error) *verdict {
 	return refuse(carry.RefuseNoLogin, line)
 }
 
-// askPublish refuses the push with the line of the request it raises,
-// asking the tree's owner to publish the branch.
-func (c *push1) askPublish(ctx context.Context, cmd command, kind carry.RefusalKind, line func(id string) string) *verdict {
-	id, err := c.publish(ctx, cmd)
+// askProtected refuses a push to a branch the forge protects and asks the
+// tree's owner to publish it.
+func (c *push1) askProtected(ctx context.Context, cmd command, fullName string) *verdict {
+	name := c.memberName(ctx)
+	id, err := c.raise(ctx, carry.RequestProtected, cmd)
 	if err != nil {
-		return refuse(kind, line("not asked"), "cloudfield: raise the request: "+err.Error())
+		return refuse(carry.RefuseForgeRefused, msgProtected(c.branch, fullName, name, "not asked"), "cloudfield: raise the request: "+err.Error())
 	}
-	return refuse(kind, line(id))
+	return refuse(carry.RefuseForgeRefused, msgProtected(c.branch, fullName, name, id))
 }
 
 func (c *push1) publish(ctx context.Context, cmd command) (string, error) {
+	return c.raise(ctx, carry.RequestPublish, cmd)
+}
+
+func (c *push1) raise(ctx context.Context, kind carry.RequestKind, cmd command) (string, error) {
 	return c.h.cfg.Carry.Raise(ctx, carry.Request{
-		RunID: c.run.ID, WorkspaceID: c.ws.ID, Kind: carry.RequestPublish, Ref: "refs/heads/" + c.branch,
+		RunID: c.run.ID, WorkspaceID: c.ws.ID, Kind: kind, Ref: "refs/heads/" + c.branch,
 		Old: cmd.Old, New: cmd.New, Repository: c.repoName(), Base: c.base,
 	})
 }

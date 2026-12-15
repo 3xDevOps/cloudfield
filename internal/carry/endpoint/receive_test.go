@@ -333,8 +333,8 @@ func TestProtectedDestinationIsRefused(t *testing.T) {
 		e.commit(t, "a.txt", "a")
 		e.mustRefuse(t, carry.RefuseForgeRefused, "is protected on github.com/"+e.fullName, "origin", "HEAD:"+testBranch)
 		raised := e.carry.raised()
-		if len(raised) != 1 || raised[0].Kind != carry.RequestPublish || raised[0].Repository != e.fullName {
-			t.Fatalf("raised %+v, want one publish request for %s", raised, e.fullName)
+		if len(raised) != 1 || raised[0].Kind != carry.RequestProtected || raised[0].Repository != e.fullName {
+			t.Fatalf("raised %+v, want one protected-branch request for %s", raised, e.fullName)
 		}
 		for _, r := range e.f.Requests() {
 			if strings.HasSuffix(r.Path, "/git-receive-pack") {
