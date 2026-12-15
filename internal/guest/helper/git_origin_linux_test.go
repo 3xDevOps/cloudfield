@@ -47,6 +47,10 @@ func TestVMEmptyOriginAcrossConfinementChanges(t *testing.T) {
 	if got := runGit(t, p.checkout, "remote"); got != "" {
 		t.Fatalf("remotes after a boot given no origin = %q, want none", got)
 	}
+	p.boot(t, endpoint)
+	if got := runGit(t, p.checkout, "remote", "get-url", "origin"); got != endpoint {
+		t.Fatalf("origin after a confined boot = %q, want the endpoint", got)
+	}
 	p = newGitPair(t, nil)
 	p.boot(t, p.repo)
 	p.boot(t, "")

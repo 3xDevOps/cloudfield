@@ -20,6 +20,9 @@ const (
 	HomeLinks       Reason = "home_links"
 	// A kept checkout whose own git configuration holds a credential.
 	CheckoutCredential Reason = "checkout_credential"
+	// A home file Cloudfield reads for tokens sets a forge token variable or
+	// holds a forge token.
+	HomeToken Reason = "home_token"
 )
 
 // A repository whose GitHub Actions can write (C-01f).
@@ -52,6 +55,8 @@ func (r Reason) Words() string {
 		return "it uses a shared login that is a directory"
 	case HomeLinks:
 		return "a credential path in its home is a link"
+	case HomeToken:
+		return "a file in its home sets or holds a forge token"
 	case CheckoutCredential:
 		return "a checkout holds its own credential"
 	case CIWrite:

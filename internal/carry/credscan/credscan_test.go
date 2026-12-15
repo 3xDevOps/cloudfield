@@ -37,6 +37,29 @@ func TestGitConfigsReadIncludesAndCredentials(t *testing.T) {
 		"git's own helper and a submodule path": {
 			files: map[string]string{".gitconfig": "[credential]\n\thelper = store\n[submodule \"lib\"]\n\tpath = /elsewhere\n"},
 		},
+		"store told its file": {
+			files: map[string]string{".gitconfig": "[credential]\n\thelper = store --file ~/.made-up-credentials\n"},
+			want:  []string{".made-up-credentials"},
+		},
+		"store told its file after an equals sign": {
+			files: map[string]string{".gitconfig": "[credential]\n\thelper = \"store --file=~/.made-up-credentials\"\n"},
+			want:  []string{".made-up-credentials"},
+		},
+		"cache told its socket and timeout": {
+			files: map[string]string{".gitconfig": "[credential]\n\thelper = cache --timeout 3600 --socket ~/.made-up/socket\n"},
+			want:  []string{".made-up/socket"},
+		},
+		"cache told only its timeout": {
+			files: map[string]string{".gitconfig": "[credential]\n\thelper = cache --timeout=3600\n"},
+		},
+		"store file a shell expands": {
+			files:      map[string]string{".gitconfig": "[credential]\n\thelper = store --file $HOME/.made-up-credentials\n"},
+			unreadable: true,
+		},
+		"store file outside the tree": {
+			files:      map[string]string{".gitconfig": "[credential]\n\thelper = store --file /etc/made-up-credentials\n"},
+			unreadable: true,
+		},
 		"helper past the first 64 KiB": {
 			files: map[string]string{".gitconfig": strings.Repeat("# made-up\n", 8000) + "[credential]\n\thelper = !made-up\n"},
 			want:  []string{".gitconfig"},

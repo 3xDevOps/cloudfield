@@ -219,3 +219,30 @@ func TestVMEmptyOriginAcrossConfinementChanges(t *testing.T) {
 		}
 	})
 }
+
+// A kept host checkout left with no origin gets the endpoint back at its
+// next confined reopen.
+func TestKeptHostCheckoutRestoresEndpointAfterNoOrigin(t *testing.T) {
+	e := newUnitEngine(t)
+	ctx := t.Context()
+	repo, err := e.InitWorkspaceRepo(ctx, "ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedBareMain(t, e, "ws1")
+	fork := runCheckoutGit(t, repo, "rev-parse", "refs/heads/main")
+	const endpoint = "http://git.cloudfield.internal/ws1.git"
+	checkout, branch, err := e.CreateRunCheckoutAt(ctx, "ws1", "run-kept", fork, "main", domain.DefaultBranchPrefix, "a task", endpoint, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := domain.Run{ID: "run-kept", WorkspaceID: "ws1", Branch: branch, BaseBranch: "main", BaseCommit: fork}
+	for _, origin := range []string{"", endpoint} {
+		if _, err = e.ReopenRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": origin}, false, true); err != nil {
+			t.Fatalf("reopen given %q: %v", origin, err)
+		}
+	}
+	if got := runCheckoutGit(t, checkout, "remote", "get-url", "origin"); got != endpoint {
+		t.Errorf("origin = %q, want the endpoint", got)
+	}
+}
