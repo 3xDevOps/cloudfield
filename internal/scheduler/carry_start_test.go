@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -35,6 +36,13 @@ type heldStart struct {
 // can write to the repository, with the carry service asking the owner.
 func heldChild(t *testing.T) heldStart {
 	t.Helper()
+	return heldChildAsking(t, func(_ *testEnv, svc *carry.Service) CarryStarts { return svc })
+}
+
+// heldChildAsking is heldChild with starts, made of the env and the carry
+// service, asking the owner.
+func heldChildAsking(t *testing.T, starts func(*testEnv, *carry.Service) CarryStarts) heldStart {
+	t.Helper()
 	e := newTestEnv(t, func(cfg *Config) { cfg.Egress = fakeEgress{} })
 	ctx := t.Context()
 	ci := &ciReason{}
@@ -43,7 +51,7 @@ func heldChild(t *testing.T) heldStart {
 	svc.SetStarter(e.sched)
 	confiner := carry.NewConfiner(svc, e.db, noLFS{}, noForge{}, ci)
 	e.sched.SetConfiner(confiner)
-	e.sched.SetCarryStarts(svc)
+	e.sched.SetCarryStarts(starts(e, svc))
 	parent, _ := e.launchFake(t, "parent")
 	if err := confiner.Record(ctx, parent.ID, carry.Confinement{Confined: true, Sandbox: "sbx-parent"}); err != nil {
 		t.Fatal(err)
@@ -226,6 +234,61 @@ func TestAnOrdinaryLaunchIsNeverHeld(t *testing.T) {
 	}
 }
 
+// askedWhen records the status of each session as its owner is asked to
+// start it.
+type askedWhen struct {
+	CarryStarts
+	db       *store.DB
+	mu       sync.Mutex
+	statuses []domain.RunStatus
+}
+
+func (a *askedWhen) RequestStart(ctx context.Context, run domain.Run, why reason.Reason) (string, error) {
+	row, err := a.db.GetRun(ctx, run.ID)
+	if err != nil {
+		return "", err
+	}
+	a.mu.Lock()
+	a.statuses = append(a.statuses, row.Status)
+	a.mu.Unlock()
+	return a.CarryStarts.RequestStart(ctx, run, why)
+}
+
+// TestHeldLaunchAsksItsOwnerOnceHeld holds that a launch held for its
+// owner asks them only once it is held: an answer finds the session
+// needing them, never still provisioning.
+func TestHeldLaunchAsksItsOwnerOnceHeld(t *testing.T) {
+	t.Parallel()
+	var asked *askedWhen
+	heldChildAsking(t, func(e *testEnv, svc *carry.Service) CarryStarts {
+		asked = &askedWhen{CarryStarts: svc, db: e.db}
+		return asked
+	})
+	asked.mu.Lock()
+	defer asked.mu.Unlock()
+	if !slices.Equal(asked.statuses, []domain.RunStatus{domain.RunNeedsAttention}) {
+		t.Fatalf("the owner was asked while the session was %v, want once while it needs them", asked.statuses)
+	}
+}
+
+// takeHeld holds the first TakeStart once it has read the allowance,
+// until release closes.
+type takeHeld struct {
+	CarryStarts
+	once    sync.Once
+	taken   chan struct{}
+	release chan struct{}
+}
+
+func (h *takeHeld) TakeStart(ctx context.Context, run domain.RunID) (bool, error) {
+	allowed, err := h.CarryStarts.TakeStart(ctx, run)
+	h.once.Do(func() {
+		close(h.taken)
+		<-h.release
+	})
+	return allowed, err
+}
+
 // startsOnItsTask waits for run's sandbox and checks that it runs the agent
 // on its task and that the session is recorded started.
 func startsOnItsTask(t *testing.T, e *testEnv, run domain.RunID) {
@@ -239,6 +302,35 @@ func startsOnItsTask(t *testing.T, e *testEnv, run domain.RunID) {
 		row, err := e.db.GetRun(t.Context(), run)
 		return err == nil && row.StartedAt != nil
 	})
+}
+
+// TestStartAllowedDuringAHeldBuildStarts holds that a start the owner
+// allows while a build of the session is being held runs once that build
+// ends, as an ordinary session on its task.
+func TestStartAllowedDuringAHeldBuildStarts(t *testing.T) {
+	t.Parallel()
+	h := heldChild(t)
+	e, ctx := h.e, t.Context()
+	take := &takeHeld{CarryStarts: h.svc, taken: make(chan struct{}), release: make(chan struct{})}
+	e.sched.SetCarryStarts(take)
+	if err := e.sched.StartAgain(ctx, h.child); err != nil {
+		t.Fatal(err)
+	}
+	<-take.taken
+	if err := e.db.DecideCarryRequest(ctx, h.request.ID, string(carry.RequestAllowed), e.member.ID, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.StartAgain(ctx, h.child); err != nil {
+		t.Fatal(err)
+	}
+	close(take.release)
+	startsOnItsTask(t, e, h.child)
+	if got := e.sched.confinementOf(h.child); got.Confined || got.Reason != reason.CIWrite {
+		t.Fatalf("confinement %+v, want an ordinary session for %s", got, reason.CIWrite)
+	}
+	if waiting, err := h.svc.Waiting(ctx, h.child); err != nil || len(waiting) != 0 {
+		t.Fatalf("waiting requests %+v, %v; want none once the session started", waiting, err)
+	}
 }
 
 // TestHeldLaunchResumedOrdinarilyStartsOnItsTask holds that a resume of a

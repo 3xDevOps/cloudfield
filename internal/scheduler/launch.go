@@ -517,7 +517,8 @@ func (s *Scheduler) provision(ctx context.Context, run *domain.Run, ws *domain.W
 	}
 	run.Status = domain.RunProvisioning
 	if err := s.provisionSteps(ctx, entry, run, ws, actor, argv, profile, branch); err != nil {
-		if _, held := errors.AsType[*carry.HeldError](err); held && s.holdLaunch(ctx, entry, err) {
+		if held, ok := errors.AsType[*carry.HeldError](err); ok && s.holdLaunch(ctx, entry, err) {
+			s.askToStart(context.WithoutCancel(ctx), run.ID, held.Reason)
 			return nil
 		}
 		s.failProvisioning(run, actor.ID, err)

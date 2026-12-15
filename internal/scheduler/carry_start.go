@@ -7,6 +7,7 @@ import (
 	"log/slog"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
@@ -26,10 +27,10 @@ func (s *Scheduler) carryStarts() CarryStarts {
 
 // decideStart is decideConfinement for a launch or a sandbox start. A run
 // held to a carried start that cannot be one starts as an ordinary session
-// when its owner allowed one start; otherwise its owner is asked to, and
-// the *carry.HeldError stays the start's error. A start that goes ahead
-// carried, or allowed, withdraws the start requests of the held start it
-// ends.
+// when its owner allowed one start; otherwise the *carry.HeldError stays
+// the start's error, and its caller asks the owner once the session is
+// held (askToStart). A start that goes ahead carried, or allowed,
+// withdraws the start requests of the held start it ends.
 func (s *Scheduler) decideStart(ctx context.Context, entry *supervised, run *domain.Run, ws *domain.Workspace, member *domain.Member) error {
 	err := s.decideConfinement(ctx, entry, run, ws, member)
 	starts := s.carryStarts()
@@ -50,19 +51,14 @@ func (s *Scheduler) decideStart(ctx context.Context, entry *supervised, run *dom
 	if takeErr != nil {
 		return fmt.Errorf("scheduler: read whether the owner let the session start: %w", takeErr)
 	}
-	if allowed {
-		s.mu.Lock()
-		entry.confined = carry.Confinement{Reason: held.Reason}
-		s.mu.Unlock()
-		s.withdrawStarts(ctx, starts, run.ID)
-		return nil
+	if !allowed {
+		return err
 	}
-	// The refusal stays the start's error whether or not the request could
-	// be raised.
-	if _, raiseErr := starts.RequestStart(ctx, *run, held.Reason); raiseErr != nil {
-		slog.Warn("scheduler: ask the owner to start a held session", "run", run.ID, "error", raiseErr)
-	}
-	return err
+	s.mu.Lock()
+	entry.confined = carry.Confinement{Reason: held.Reason}
+	s.mu.Unlock()
+	s.withdrawStarts(ctx, starts, run.ID)
+	return nil
 }
 
 // withdrawStarts withdraws run's start requests for a start that goes
@@ -70,6 +66,24 @@ func (s *Scheduler) decideStart(ctx context.Context, entry *supervised, run *dom
 func (s *Scheduler) withdrawStarts(ctx context.Context, starts CarryStarts, run domain.RunID) {
 	if err := starts.WithdrawStarts(ctx, run); err != nil {
 		slog.Warn("scheduler: withdraw the start requests of a session that started", "run", run, "error", err)
+	}
+}
+
+// askToStart asks the owner of run, whose start was held because of why,
+// to let it start as an ordinary session. Its callers call it once the
+// session is held, so an answer finds it held. The refusal stays the
+// start's error whether or not the request could be raised.
+func (s *Scheduler) askToStart(ctx context.Context, id domain.RunID, why reason.Reason) {
+	starts := s.carryStarts()
+	if starts == nil {
+		return
+	}
+	run, err := s.cfg.Store.GetRun(ctx, id)
+	if err == nil {
+		_, err = starts.RequestStart(ctx, *run, why)
+	}
+	if err != nil {
+		slog.Warn("scheduler: ask the owner to start a held session", "run", id, "error", err)
 	}
 }
 
@@ -95,7 +109,8 @@ func (s *Scheduler) holdLaunch(ctx context.Context, entry *supervised, held erro
 }
 
 // StartAgain builds a new sandbox for open session run, as a person's
-// resume of a session with none does.
+// resume of a session with none does, once a build of it under way has
+// ended: that build may have been held before the start was allowed.
 func (s *Scheduler) StartAgain(_ context.Context, run domain.RunID) error {
 	s.mu.Lock()
 	entry := s.runs[run]
@@ -103,6 +118,32 @@ func (s *Scheduler) StartAgain(_ context.Context, run domain.RunID) error {
 	if entry == nil {
 		return fmt.Errorf("%w: session %s is not open", ErrNoLiveEnvironment, run)
 	}
-	s.goBuild(entry)
+	s.goMove(func() {
+		ctx := context.WithValue(s.superCtx, resuming{}, true)
+		err := s.buildEnded(ctx, entry)
+		if err == nil {
+			err = s.wake(ctx, entry)
+		}
+		if err != nil {
+			slog.Info("scheduler: the sandbox of a session its owner let start did not start", "run", run, "error", err)
+		}
+	})
 	return nil
+}
+
+// buildEnded waits until no build or wake of entry's sandbox is under way.
+func (s *Scheduler) buildEnded(ctx context.Context, entry *supervised) error {
+	for {
+		s.mu.Lock()
+		done := entry.waking
+		s.mu.Unlock()
+		if done == nil {
+			return nil
+		}
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return fmt.Errorf("wait for the session's start under way: %w", ctx.Err())
+		}
+	}
 }

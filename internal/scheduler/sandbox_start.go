@@ -696,6 +696,9 @@ func (s *Scheduler) startFailed(ctx context.Context, entry *supervised, err erro
 	}
 	s.sandboxGone(entry, err)
 	s.showNotStarted(ctx, entry)
+	if held, ok := errors.AsType[*carry.HeldError](err); ok {
+		s.askToStart(context.WithoutCancel(ctx), entry.runID, held.Reason)
+	}
 	return err
 }
 
