@@ -103,10 +103,10 @@ func readQueue(ctx context.Context, c calls, target protocol.PRTarget) (string, 
 	if res.Removal != nil {
 		out["removal"] = res.Removal
 	}
-	canMerge := strconv.FormatBool(res.CanMerge)
+	canMerge := "can merge " + strconv.FormatBool(res.CanMerge)
 	if res.Computing {
-		canMerge = "not yet known"
+		canMerge = "GitHub is still working out whether it can merge"
 	}
-	return fmt.Sprintf("Pull request %s#%d: queued %t, can merge %s; %d entries in its base branch's merge queue, read as %s.",
+	return fmt.Sprintf("Pull request %s#%d: queued %t, %s; %d entries in its base branch's merge queue, read as %s.",
 		res.Repository, res.Number, res.Queued, canMerge, res.EntriesTotal, res.ReadAs), out, nil
 }

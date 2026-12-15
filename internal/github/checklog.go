@@ -20,7 +20,7 @@ import (
 // summaryMax and annotationMax bound what it returns of a check run.
 // keyBlockTail is LogError for a tail that would start inside a key block
 // whose END line it does not hold.
-const keyBlockTail = "the log's tail starts inside a key block"
+const keyBlockTail = "the end of this log begins inside a private key, so none of it is returned"
 
 const (
 	logLimit       = 8 * 1024 * 1024

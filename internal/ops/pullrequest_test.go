@@ -31,8 +31,8 @@ func TestQueueSummarySaysWhenMergeabilityIsPending(t *testing.T) {
 	f := newFake(t)
 	f.answers[protocol.MethodPRQueue] = returns(protocol.PRQueueResult{Repository: "acme/app", Number: 7, Computing: true, ReadAs: "octocat", Account: "you"})
 	text, _ := run(t, accessSession(t, f.call), "aether_pull_request", map[string]any{"action": "queue", "repository": "acme/app", "number": 7})
-	if summary := strings.SplitN(text, "\n", 2)[0]; !strings.Contains(summary, "can merge not yet known") {
-		t.Fatalf("summary = %q; want can merge not yet known", summary)
+	if summary := strings.SplitN(text, "\n", 2)[0]; !strings.Contains(summary, "GitHub is still working out whether it can merge") {
+		t.Fatalf("summary = %q; want GitHub is still working out whether it can merge", summary)
 	}
 }
 
