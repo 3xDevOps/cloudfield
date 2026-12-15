@@ -25,10 +25,14 @@ var readOnlyUpdateUser *syscall.SysProcAttr
 // say it again on every run.
 func TestUpdateWithNothingToInstallLinks(t *testing.T) {
 	if argv := os.Getenv("AETHER_CLI_TEST_ARGV"); argv != "" {
+		if _, ok := os.LookupEnv("UPDATE_TEST_PARENT"); ok {
+			t.Fatal("unexpected parent setting in update fixture")
+		}
 		os.Args = strings.Split(argv, "\x1f")
 		main()
 		return
 	}
+	t.Setenv("UPDATE_TEST_PARENT", "test")
 	bin := "aether"
 	if runtime.GOOS == "windows" {
 		bin = "aether.exe"
@@ -57,13 +61,10 @@ func TestUpdateWithNothingToInstallLinks(t *testing.T) {
 		t.Helper()
 		cmd := exec.Command(filepath.Join(dir, bin), "-test.run=^TestUpdateWithNothingToInstallLinks$")
 		cmd.SysProcAttr = user
-		for _, kv := range os.Environ() {
-			if !strings.HasPrefix(kv, "AETHER_") && !strings.HasPrefix(kv, "CLOUDFIELD_") {
-				cmd.Env = append(cmd.Env, kv)
-			}
+		cmd.Env = []string{
+			"PATH=" + dir, "HOME=" + dir, "XDG_CONFIG_HOME=" + dir,
+			"AETHER_CLI_TEST_ARGV=" + strings.Join([]string{"aether", "update", "--version", version.Version, "--no-app"}, "\x1f"),
 		}
-		cmd.Env = append(cmd.Env, "PATH="+dir, "HOME="+dir, "XDG_CONFIG_HOME="+dir,
-			"AETHER_CLI_TEST_ARGV="+strings.Join([]string{"aether", "update", "--version", version.Version, "--no-app"}, "\x1f"))
 		out, runErr := cmd.CombinedOutput()
 		if runErr != nil {
 			t.Fatalf("aether update: %v\n%s", runErr, out)
