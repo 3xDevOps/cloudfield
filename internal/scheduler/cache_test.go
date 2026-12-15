@@ -142,7 +142,7 @@ func TestMemberCapIncludesCarriedPool(t *testing.T) {
 	e.confine(carried.ID, true)
 	member := ordinary.HomeMember()
 	const entry = 1 << 20
-	runs := writeCacheFixture(t, e, member, memberhome.CachePoolRuns, int64(memberCacheCap)-3*entry)
+	runs := writeCacheFixture(t, e, member, memberhome.CachePoolRuns, int64(memberCacheCap)-3*entry-entry/2)
 	pool := writeCacheFixture(t, e, member, memberhome.CarriedCachePool(e.ws.ID), 2*entry)
 	write := func(name string, age time.Duration) string {
 		if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
@@ -160,8 +160,8 @@ func TestMemberCapIncludesCarriedPool(t *testing.T) {
 		}
 		return name
 	}
-	// Runs alone is under the cap; with the carried pool the member is one
-	// entry over, which the oldest entry covers.
+	// Runs alone is under the cap; with the carried pool the member is half
+	// an entry over, which the oldest entry covers.
 	oldest := write(filepath.Join(pool, "go-build", "ab", "oldest-d"), 5*time.Hour)
 	newer := write(filepath.Join(runs, "go-build", "cd", "newer-d"), 3*time.Hour)
 	e.sched.sweepCaches(t.Context(), false)
