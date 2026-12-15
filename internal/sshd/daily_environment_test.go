@@ -13,19 +13,38 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	grants "github.com/3xDevOps/cloudfield/internal/grant"
+	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
-	profilesvc "github.com/3xDevOps/cloudfield/internal/profile"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // envRuns is fakeRuns with an environment that runs or not and drafts
-// recipe.
+// recipe. Its status names container; current is the container the
+// scheduler holds when a stop or reset runs.
 type envRuns struct {
 	*fakeRuns
-	mu      sync.Mutex
-	running bool
-	recipe  string
+	mu          sync.Mutex
+	running     bool
+	recipe      string
+	container   string
+	current     string
+	installErr  error
+	installOut  string
+	installCode int
+}
+
+func (f *fakeRuns) DraftRunningEnvironment(ctx context.Context, member domain.MemberID, _ time.Time) (string, error) {
+	return f.DraftEnvironment(ctx, member)
+}
+
+func (f *fakeRuns) StopTerminalOf(ctx context.Context, member domain.MemberID, _ string) error {
+	return f.StopTerminal(ctx, member)
+}
+
+func (f *fakeRuns) ResetEnvironmentOf(ctx context.Context, member domain.MemberID, _ string) error {
+	return f.ResetEnvironment(ctx, member)
 }
 
 func (r *envRuns) set(running bool, recipe string) {
@@ -37,16 +56,68 @@ func (r *envRuns) set(running bool, recipe string) {
 func (r *envRuns) TerminalStatus(context.Context, domain.MemberID) (domain.TerminalStatus, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return domain.TerminalStatus{Running: r.running, SavedImage: "cloudfield-env:saved-1", Tabs: []string{"main"}}, nil
+	return domain.TerminalStatus{Running: r.running, SavedImage: "cloudfield-env:saved-1", Tabs: []string{"main"}, Container: r.container}, nil
 }
 
+// DraftEnvironment starts the environment when it is not running.
 func (r *envRuns) DraftEnvironment(_ context.Context, member domain.MemberID) (string, error) {
-	if err := r.record("env-draft:" + string(member)); err != nil {
+	if err := r.record("env-draft-start:" + string(member)); err != nil {
 		return "", err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.recipe, nil
+}
+
+func (r *envRuns) DraftRunningEnvironment(_ context.Context, member domain.MemberID, at time.Time) (string, error) {
+	r.mu.Lock()
+	running := r.running
+	r.mu.Unlock()
+	if !running {
+		return "", scheduler.ErrTerminalNotRunning
+	}
+	if err := r.record("env-draft:" + string(member)); err != nil {
+		return "", err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.recipe + "# drafted " + at.Format(time.RFC3339Nano) + "\n", nil
+}
+
+func (r *envRuns) StopTerminalOf(_ context.Context, member domain.MemberID, container string) error {
+	if r.held() != container {
+		return scheduler.ErrTerminalReplaced
+	}
+	return r.record("terminal-stop:" + string(member))
+}
+
+func (r *envRuns) ResetEnvironmentOf(_ context.Context, member domain.MemberID, container string) error {
+	if r.held() != container {
+		return scheduler.ErrTerminalReplaced
+	}
+	return r.record("env-reset:" + string(member))
+}
+
+func (r *envRuns) held() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.current
+}
+
+func (r *envRuns) InstallAgent(_ context.Context, member domain.MemberID, command string) (string, int, error) {
+	if err := r.record("agent-install:" + string(member) + ":" + command); err != nil {
+		return "", 0, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.installErr != nil {
+		return "", 0, r.installErr
+	}
+	return r.installOut, r.installCode, nil
+}
+
+func (r *envRuns) LoginProblem(member, account domain.MemberID, agent string, profile harness.Profile) (string, bool, error) {
+	return "", false, r.record("login-problem:" + agent)
 }
 
 const recipeA = "#!/bin/sh\nset -e\nsudo apt-get install -y ripgrep\n"
@@ -57,7 +128,7 @@ func newEnvironmentEnv(t *testing.T) (*testEnv, *envRuns, *memberhome.Manager) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runs := &envRuns{running: true, recipe: recipeA}
+	runs := &envRuns{running: true, recipe: recipeA, container: "container-1", current: "container-1"}
 	e := newTestEnv(t, func(c *Config) {
 		withProfiles(t)(c)
 		c.Homes, c.Config, c.AssistantActions = homes, NewConfigBackend(homes, c.Store), true
@@ -138,107 +209,6 @@ func configContent(t *testing.T, homes *memberhome.Manager, member domain.Member
 	return string(read.Content)
 }
 
-// TestDailyConfigCredentialPathRefused: a config or profile path where the
-// home keeps a sign-in, by its place or by any shipped agent's credential
-// name, is refused before any card.
-func TestDailyConfigCredentialPathRefused(t *testing.T) {
-	t.Parallel()
-	e, _, _ := newEnvironmentEnv(t)
-	if err := e.db.UpsertHarnessDefinition(t.Context(), &store.HarnessDefinition{MemberID: e.member.ID, Name: "homecfg",
-		Definition: []byte(`{"Name":"homecfg","Executable":"homecfg","TUIArgs":["homecfg"],"HeadlessArgs":["homecfg"],"ProfileRoot":"/root"}`)}); err != nil {
-		t.Fatal(err)
-	}
-	type target struct{ agent, path string }
-	var cases []target
-	for _, p := range memberhome.HomeCredentialPaths() {
-		if strings.HasSuffix(p, "/") {
-			p += "id_test"
-		}
-		cases = append(cases, target{"homecfg", p})
-	}
-	for _, name := range memberhome.ShippedDenyNames() {
-		cases = append(cases, target{"claude", name}, target{"claude", "nested/" + name})
-	}
-	content := "made-up"
-	for _, c := range cases {
-		calls := map[string]protocol.DailyEnvironmentParams{
-			"config_write": {Action: protocol.DailyEnvironmentConfigWrite, Agent: c.agent, Path: c.path, Content: &content},
-		}
-		if c.agent == "claude" {
-			calls["profile_push"] = protocol.DailyEnvironmentParams{Action: protocol.DailyEnvironmentProfilePush, Agent: c.agent,
-				Files: []protocol.DailyEnvironmentFile{{Path: c.path, Content: content}}}
-		}
-		for action, p := range calls {
-			_, perr := envCard(t, e, e.member.ID, p)
-			if perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, c.path+" is where a sign-in is kept") {
-				t.Errorf("%s of %s %s = %+v, want refused as a sign-in", action, c.agent, c.path, perr)
-			}
-		}
-	}
-}
-
-// TestDailyProfilePushAllowSecretRefused: a profile push from the
-// Assistant takes no allow_secret, paths or blobs, and a file the scanner
-// flags is refused.
-func TestDailyProfilePushAllowSecretRefused(t *testing.T) {
-	t.Parallel()
-	e, _, _ := newEnvironmentEnv(t)
-	files := []map[string]any{{"path": "settings.json", "content": "{}\n"}}
-	for field, value := range map[string]any{
-		"allow_secret": []string{"settings.json"},
-		"paths":        []map[string]any{{"path": "settings.json", "digest": "00"}},
-		"blobs":        []map[string]any{{"digest": "00", "content": "e30K"}},
-	} {
-		_, perr := envCard(t, e, e.member.ID, map[string]any{"action": "profile_push", "agent": "claude", "files": files, field: value})
-		if perr == nil || !strings.Contains(perr.Message, field) && !strings.Contains(perr.Message, "allowed to hold a secret") {
-			t.Errorf("profile_push with %s = %+v, want refused", field, perr)
-		}
-	}
-	_, perr := envCard(t, e, e.member.ID, map[string]any{"action": "profile_push", "agent": "claude", "allow_secret": []string{"settings.json"}, "files": files})
-	if perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "Push it yourself with `cloudfield profile push --allow-secret`") {
-		t.Errorf("allow_secret = %+v, want the person's command named", perr)
-	}
-	flagged := "-----BEGIN OPENSSH PRIVATE KEY-----\nmade-up\n-----END OPENSSH PRIVATE KEY-----\n"
-	_, perr = envCard(t, e, e.member.ID, protocol.DailyEnvironmentParams{Action: protocol.DailyEnvironmentProfilePush, Agent: "claude",
-		Files: []protocol.DailyEnvironmentFile{{Path: "notes.md", Content: flagged}}})
-	if perr == nil {
-		t.Error("a profile push of a file the scanner flags made a card")
-	}
-}
-
-// TestDailyAgentRegisterOverlapRefused: a definition whose profile_root
-// or credential_paths is inside, or holds, a shipped agent's config folder
-// or sign-in, or a credential the home keeps, is refused before any card.
-func TestDailyAgentRegisterOverlapRefused(t *testing.T) {
-	t.Parallel()
-	e, _, _ := newEnvironmentEnv(t)
-	def := func(root string, creds ...string) protocol.DailyEnvironmentParams {
-		return protocol.DailyEnvironmentParams{Action: protocol.DailyEnvironmentAgentRegister, Definition: &protocol.AgentDefinition{
-			Name: "mine", Executable: "mine", TUIArgs: []string{"mine"}, HeadlessArgs: []string{"mine", "-p"}, ProfileRoot: root, CredentialPaths: creds}}
-	}
-	for _, tc := range []struct {
-		p     protocol.DailyEnvironmentParams
-		field string
-	}{
-		{def("/root/.claude"), "profile_root"},
-		{def("/root/.claude/skills"), "profile_root"},
-		{def("/root"), "profile_root"},
-		{def("/root/.config"), "profile_root"},
-		{def("/home/aether/.ssh"), "profile_root"},
-		{def("", "/root/.ssh/id_made_up"), "credential_paths"},
-		{def("", "/root/.netrc"), "credential_paths"},
-	} {
-		_, perr := envCard(t, e, e.member.ID, tc.p)
-		if perr == nil || !strings.Contains(perr.Message, tc.field+" overlaps where") {
-			t.Errorf("profile_root %q, credential_paths %v = %+v, want refused naming %s", tc.p.Definition.ProfileRoot, tc.p.Definition.CredentialPaths, perr, tc.field)
-		}
-	}
-	card := mustEnvCard(t, e, def("/root/.mine", "/root/.mine/auth.json"))
-	if card.Card.Title != "Define agent mine" || card.Card.Body == nil || card.Card.Body.Kind != protocol.DailyBodyTable {
-		t.Fatalf("card of a definition apart from every agent = %+v", card.Card)
-	}
-}
-
 // TestDailyEnvironmentRunsOnlyFromACard: the card read answers only the
 // member's Assistant with assistant-actions on, and the change runs only
 // for it, under a card a person approved.
@@ -303,49 +273,6 @@ func TestDailyEnvironmentResetRechecksMember(t *testing.T) {
 	}
 }
 
-// TestDailyConfigWriteChangedBeforeConfirm: a config edit runs only on
-// the file its card diffed; a hand edit in between refuses it and keeps
-// the hand edit.
-func TestDailyConfigWriteChangedBeforeConfirm(t *testing.T) {
-	t.Parallel()
-	e, _, homes := newEnvironmentEnv(t)
-	configFile(t, homes, e.member.ID, "settings.json", "{\n  \"model\": \"opus\"\n}\n")
-	edit := protocol.DailyEnvironmentParams{Action: protocol.DailyEnvironmentConfigWrite, Agent: "claude", Path: "settings.json",
-		Edits: []protocol.DailyEdit{{Old: `"opus"`, New: `"sonnet"`}}}
-	card := mustEnvCard(t, e, edit)
-	if card.Card.Title != "Edit claude config settings.json" || card.Card.Body == nil || !strings.Contains(card.Card.Body.Text, "-  \"model\": \"opus\"\n+  \"model\": \"sonnet\"\n") {
-		t.Fatalf("config edit card = %+v", card.Card)
-	}
-	configFile(t, homes, e.member.ID, "settings.json", "{\n  \"model\": \"opus\",\n  \"theme\": \"dark\"\n}\n")
-	if _, perr := runEnvCard(t, e, e.member.ID, card); perr == nil || perr.Message != "Not run: claude config changed after this card was made." {
-		t.Fatalf("edit after a hand edit = %+v, want refused", perr)
-	}
-	if got := configContent(t, homes, e.member.ID); !strings.Contains(got, "dark") || strings.Contains(got, "sonnet") {
-		t.Fatalf("settings.json = %q, want the hand edit kept", got)
-	}
-	card = mustEnvCard(t, e, edit)
-	out, perr := runEnvCard(t, e, e.member.ID, card)
-	if perr != nil {
-		t.Fatal(perr)
-	}
-	if got := configContent(t, homes, e.member.ID); !strings.Contains(got, "sonnet") || out.Revision != sha256Hex([]byte(got)) {
-		t.Fatalf("settings.json = %q, revision %s", got, out.Revision)
-	}
-}
-
-// TestDailyEnvironmentCardNeverShowsASecret: a card whose diff would show
-// text shaped like a secret is refused.
-func TestDailyEnvironmentCardNeverShowsASecret(t *testing.T) {
-	t.Parallel()
-	e, _, homes := newEnvironmentEnv(t)
-	configFile(t, homes, e.member.ID, "mcp.json", "{\n  \"api_key\": \"made-up-value\",\n  \"name\": \"docs\"\n}\n")
-	_, perr := envCard(t, e, e.member.ID, protocol.DailyEnvironmentParams{Action: protocol.DailyEnvironmentConfigWrite, Agent: "claude", Path: "mcp.json",
-		Edits: []protocol.DailyEdit{{Old: `"docs"`, New: `"guides"`}}})
-	if perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "shaped like a secret") || strings.Contains(perr.Message, "made-up-value") {
-		t.Fatalf("edit beside an API key = %+v, want refused without the value", perr)
-	}
-}
-
 // TestRecipeCardDraftsOnlyInARunningEnvironment: a recipe is drafted only
 // in an environment already running; otherwise the card is refused and
 // nothing is drafted.
@@ -386,102 +313,6 @@ func TestDailyRecipeChangedRefused(t *testing.T) {
 	read, err := homes.HomeRead(t.Context(), e.member.ID, protocol.EnvRecipePath)
 	if err != nil || !strings.Contains(string(read.Content), "jq") {
 		t.Fatalf("recipe = %q, %v", read.Content, err)
-	}
-}
-
-// TestProfilePushCardDiffsAndPinsTheLiveFile: the push card diffs each
-// file against the live config folder; a live file changed before the run
-// refuses the push.
-func TestProfilePushCardDiffsAndPinsTheLiveFile(t *testing.T) {
-	t.Parallel()
-	e, _, homes := newEnvironmentEnv(t)
-	configFile(t, homes, e.member.ID, "settings.json", "{\"model\":\"opus\"}\n")
-	push := protocol.DailyEnvironmentParams{Action: protocol.DailyEnvironmentProfilePush, Agent: "claude", Files: []protocol.DailyEnvironmentFile{
-		{Path: "settings.json", Content: "{\"model\":\"sonnet\"}\n"}, {Path: "commands/review.md", Content: "# review\n"}}}
-	card := mustEnvCard(t, e, push)
-	body := card.Card.Body
-	if body == nil || !strings.Contains(body.Text, "-{\"model\":\"opus\"}\n+{\"model\":\"sonnet\"}\n") || !strings.Contains(body.Text, "+++ b/commands/review.md\n") {
-		t.Fatalf("push card body = %+v", body)
-	}
-	configFile(t, homes, e.member.ID, "settings.json", "{\"model\":\"haiku\"}\n")
-	if _, perr := runEnvCard(t, e, e.member.ID, card); perr == nil || !strings.Contains(perr.Message, "Not run: claude config changed") {
-		t.Fatalf("push after a live edit = %+v, want refused", perr)
-	}
-	if got := configContent(t, homes, e.member.ID); got != "{\"model\":\"haiku\"}\n" {
-		t.Fatalf("settings.json = %q, want the live edit kept", got)
-	}
-	card = mustEnvCard(t, e, push)
-	out, perr := runEnvCard(t, e, e.member.ID, card)
-	if perr != nil {
-		t.Fatal(perr)
-	}
-	if got := configContent(t, homes, e.member.ID); got != "{\"model\":\"sonnet\"}\n" || out.SnapshotID == "" {
-		t.Fatalf("settings.json = %q after push %+v", got, out)
-	}
-}
-
-// TestDailyProfileRollbackHeadMovedRefused: a rollback runs only while the
-// head snapshot is the one its card showed.
-func TestDailyProfileRollbackHeadMovedRefused(t *testing.T) {
-	t.Parallel()
-	e, _, _ := newEnvironmentEnv(t)
-	svc := e.srv.cfg.Profiles.(*profilesvc.Service)
-	push := func(content string) domain.ProfileSnapshot {
-		snap, err := svc.Stage(t.Context(), string(e.member.ID), "claude", []profilesvc.File{{Path: "settings.json", Mode: 0o644, Content: []byte(content)}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err = svc.Publish(t.Context(), snap); err != nil {
-			t.Fatal(err)
-		}
-		return snap
-	}
-	first := push("{\"model\":\"opus\"}\n")
-	push("{\"model\":\"sonnet\"}\n")
-	card := mustEnvCard(t, e, protocol.DailyEnvironmentParams{Action: protocol.DailyEnvironmentProfileRollback, Agent: "claude", SnapshotID: string(first.ID)})
-	push("{\"model\":\"haiku\"}\n")
-	if _, perr := runEnvCard(t, e, e.member.ID, card); perr == nil || !strings.Contains(perr.Message, "Not run: claude config changed") {
-		t.Fatalf("rollback after the head moved = %+v, want refused", perr)
-	}
-	head, err := svc.Latest(t.Context(), string(e.member.ID), "claude")
-	if err != nil || head.ID == first.ID {
-		t.Fatalf("head = %s, %v; want the refused rollback to leave it", head.ID, err)
-	}
-}
-
-// TestDefineAgentCardListsTheRulesThatLaunchIt: the define-agent card
-// lists every approval rule naming the agent and says they launch the new
-// definition; a rule added before the run refuses it.
-func TestDefineAgentCardListsTheRulesThatLaunchIt(t *testing.T) {
-	t.Parallel()
-	e, _, _ := newEnvironmentEnv(t)
-	if _, err := e.db.AddAssistantRule(t.Context(), e.member.ID, store.AssistantRuleKey{Method: protocol.MethodRunLaunch, WorkspaceID: string(e.ws.ID), Agent: "mine"},
-		"Always launch mine in proj", "Launch mine"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.db.AddAssistantRule(t.Context(), e.member.ID, store.AssistantRuleKey{Method: protocol.MethodRunLaunch, WorkspaceID: string(e.ws.ID), Agent: "claude"},
-		"Always launch Claude Code in proj", "Launch claude"); err != nil {
-		t.Fatal(err)
-	}
-	define := protocol.DailyEnvironmentParams{Action: protocol.DailyEnvironmentAgentRegister, Definition: &protocol.AgentDefinition{
-		Name: "mine", Executable: "mine", TUIArgs: []string{"mine"}, HeadlessArgs: []string{"mine", "-p"}}}
-	card := mustEnvCard(t, e, define)
-	if card.Card.Warning != rulesLaunchIt || len(card.Card.Lines) != 1 || card.Card.Lines[0].Value != "Always launch mine in proj" {
-		t.Fatalf("define card = %+v, want the one rule naming mine", card.Card)
-	}
-	if _, err := e.db.AddAssistantRule(t.Context(), e.member.ID, store.AssistantRuleKey{Method: protocol.MethodRunLaunch, Agent: "mine"},
-		"Always launch mine anywhere", "Launch mine"); err != nil {
-		t.Fatal(err)
-	}
-	if _, perr := runEnvCard(t, e, e.member.ID, card); perr == nil || perr.Message != "Not run: agent mine changed after this card was made." {
-		t.Fatalf("define after a rule was added = %+v, want refused", perr)
-	}
-	card = mustEnvCard(t, e, define)
-	if _, perr := runEnvCard(t, e, e.member.ID, card); perr != nil {
-		t.Fatal(perr)
-	}
-	if _, err := e.db.GetHarnessDefinition(t.Context(), e.member.ID, "mine"); err != nil {
-		t.Fatalf("mine not defined: %v", err)
 	}
 }
 

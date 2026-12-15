@@ -12,7 +12,7 @@ func init() {
 	const method = protocol.MethodDailyEnvironment
 	accessTiers[method] = tierConfirmed
 	fields[method] = secretscreen.Shape{Params: protocol.DailyEnvironmentParams{}, Fields: []string{
-		"revision", "snapshot_id", "installed", "enhanced_installed", "error", "removed"}}
+		"revision", "installed", "enhanced_installed", "error", "removed"}}
 	dailyMethods[method] = true
 	actSummaries[method] = summarizeEnvironment
 	dailyFacts[method] = func(s *Server, ctx context.Context, params json.RawMessage) ([]protocol.DailyFact, *protocol.Error) {

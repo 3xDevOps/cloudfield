@@ -106,12 +106,12 @@ func TestDailyEnvironmentReplyHoldsNoInstallOutput(t *testing.T) {
 	if !ok {
 		t.Fatal("daily.environment has no shape")
 	}
-	reply := `{"installed":true,"enhanced_installed":false,"error":"the install command exited 1","log_tail":"made-up output","snapshot_id":"snap-1"}`
+	reply := `{"installed":true,"enhanced_installed":false,"error":"the install command exited 1","log_tail":"made-up output"}`
 	out, err := secretscreen.Reply(shape, nil, json.RawMessage(reply))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(out), "made-up output") || !strings.Contains(string(out), `"installed":true`) || !strings.Contains(string(out), "snap-1") {
+	if strings.Contains(string(out), "made-up output") || !strings.Contains(string(out), `"installed":true`) {
 		t.Fatalf("reply = %s", out)
 	}
 }

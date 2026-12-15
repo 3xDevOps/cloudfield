@@ -120,6 +120,10 @@ func (s *Scheduler) ResetEnvironment(ctx context.Context, member domain.MemberID
 	lock := s.terminalLock(member)
 	lock.Lock()
 	defer lock.Unlock()
+	return s.resetEnvironmentLocked(ctx, member)
+}
+
+func (s *Scheduler) resetEnvironmentLocked(ctx context.Context, member domain.MemberID) error {
 	if s.cfg.Homes != nil {
 		unlock := s.cfg.Homes.LockCaches(member)
 		defer unlock()

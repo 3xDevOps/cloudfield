@@ -421,65 +421,53 @@ rule.
 
 Your environment is your own sandbox on the server, where agent CLIs and
 tools are installed ([environments.md](environments.md)). With
-`assistant-actions` on, the Assistant changes it, your agents' config folders
-and your agents through the tool `aether_environment`. Every call is a card
-you approve, and no approval rule, grant or auto-approval passes it.
+`assistant-actions` on, the Assistant stops, resets or drafts a recipe of
+it, and installs or removes agents, through the tool `aether_environment`.
+Every call is a card you approve, and no approval rule, grant or
+auto-approval passes it.
 
 | Action | Takes | The card shows | Button |
 |---|---|---|---|
 | `stop` | nothing | The terminal tabs it closes | **Stop** |
 | `reset` | nothing | Your saved image, and `Deletes the sandbox, unsaved changes and your saved image.` | **Reset** |
 | `draft_recipe` | nothing | The drafted `~/.aether/environment.sh` whole, as a diff against the recipe it replaces | **Save recipe** |
-| `config_write` | `agent`, `path` in its config folder, and `edits` (each `old` found exactly once) or `content` for a new file | The whole diff | **Save edit** or **Create file** |
-| `profile_push` | `agent`, `files`: 1 to 10, each `path` and whole `content`, 64 KiB in all | One diff per file against the file in the live config folder | **Push config** |
-| `profile_rollback` | `agent`, `snapshot_id` from `cloudfield profile status` | Each file the rollback creates or replaces | **Roll back** |
 | `agent_install` | `agent`, `enhanced` | The install command whole, and where it runs | **Install** |
 | `agent_remove` | `agent` | The `~/.local/bin` links it removes, or the definition it deletes | **Remove** |
-| `agent_register` | `definition`: `name`, `executable`, `tui_args`, `headless_args`, `acp_args`, `acp_mode`, `profile_root`, `credential_paths`, `deny_names` | Every field, beside the one it replaces, and every approval rule that names the agent | **Save agent** |
 
-`profile_push` and `profile_rollback` take a shipped agent. A pushed file
-keeps the mode of the file it replaces; a new one gets `0644`. The new
-snapshot holds only the pushed files, and the other files in the folder stay
-as they are. `draft_recipe` runs only in an environment that is running:
+`draft_recipe` drafts only in an environment that is already running, and
+never starts one:
 `daily.environment: your environment is not running. Start it first, then ask again: drafting a recipe runs commands in it.`
 
-The card pins what it shows: your member id, the SHA-256 of each file it
-diffs or lists, the drafted recipe, the agent's current config snapshot,
-whether the agent is installed, the definition it replaces and the approval
-rules naming it. If one changed before you approve, nothing runs, for example
-`Not run: claude config changed after this card was made.`
-The Assistant reads back only what the change did, such as a file's new
-SHA-256 or the snapshot id, never an install's output.
+The card pins what it shows: your member id, the environment's container,
+the SHA-256 of the drafted recipe and of the recipe it replaces, whether
+the agent is installed, and the definition it deletes. If one changed
+before you approve, nothing runs, for example
+`Not run: the drafted recipe changed after this card was made.`
+A `stop` or `reset` card acts only on the container it was made for, never
+on one that replaced it. The Assistant reads back only what the change did,
+such as the recipe's new SHA-256, never an install's output: an install
+that does not finish answers
+`daily.environment: the install did not finish. Run it in the environment terminal to see its output.`
+
+Only you change an agent's config files, config snapshots and definitions,
+in the dashboard or with `cloudfield profile` and `cloudfield agent`. Asked
+to, the Assistant answers
+`daily.environment: only you change an agent's config files, config snapshots and definitions, even on a card. Change them in the dashboard or with cloudfield profile and cloudfield agent.`
 
 The Assistant does not:
 
-- run a command of its own in your environment, import a config folder, or
-  edit any other file of your home.
-- read or change a file where a sign-in is kept, or any file below such a
-  folder. That is a place in your home (`.ssh/`, `.netrc`,
-  `.git-credentials`, `.config/gh/hosts.yml`, `.config/anthropic/`), every
-  shipped agent's login and account config, the logins of agents your
-  administrator defines, the `credential_paths` of every agent you define,
-  and any shipped agent's credential name, such as `.credentials.json` or
-  `auth.json`. The path is refused before the file is opened:
+- run a command of its own in your environment, or change any other file
+  of your home.
+- read or change a recipe or `~/.local/bin` link where a sign-in is kept:
+  a place in your home (`.ssh/`, `.netrc`, `.git-credentials`,
+  `.config/gh/hosts.yml`, `.config/anthropic/`), every shipped agent's
+  login and account config, the logins of agents your administrator
+  defines, or the `credential_paths` of an agent you define. The path is
+  refused before the file is opened:
   `<path> is where a sign-in is kept. The Assistant cannot change it; edit it in the Environment terminal.`
-- mark a file as allowed to hold a secret:
-  ``The Assistant cannot mark a file as allowed to hold a secret. Push it yourself with `cloudfield profile push --allow-secret`.``
-- define an agent whose `profile_root` or `credential_paths` is inside, or
-  holds, another agent's config folder or `credential_paths`, a shipped
-  agent's sign-in, or a place in the list above. The card is checked again
-  when it runs:
-  `profile_root overlaps where Claude Code keeps its config or sign-in. Choose another folder.`
-- change a setting that decides how an agent signs in or who pays for it:
-  in `~/.claude/settings.json`, `apiKeyHelper` or a sign-in variable under
-  `env`, such as `CLAUDE_CODE_USE_BEDROCK`, `ANTHROPIC_API_KEY` or
-  `ANTHROPIC_BASE_URL`; in `~/.codex/config.toml`, keys such as
-  `forced_login_method`, `model_provider` or `openai_base_url`. Other
-  settings in those files stay open to `config_write`, `profile_push` and
-  `profile_rollback`.
-- show a card holding text shaped like a secret, such as a token beside the
-  line it edits.
+- show a card holding text shaped like a secret, such as a token in a
+  drafted recipe.
 
-An edit or file the Assistant cannot show on a card or make gets one answer,
+A recipe the Assistant cannot show on a card or save gets one answer,
 whatever the reason, so the answer tells nothing of what the file holds:
 `daily.environment: the Assistant cannot show or make this change. Each edit's old text must be found exactly once in a text file with LF line endings, and the change must alter the file, keep it within 1 MiB, fit a card of 32 KiB or 600 lines, change no sign-in setting and show nothing shaped like a secret. Make this change yourself.`

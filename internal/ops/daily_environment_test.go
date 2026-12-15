@@ -27,23 +27,32 @@ func TestEnvironmentActionsCallTheirMethod(t *testing.T) {
 		{map[string]any{"action": "stop"}, `{"action":"stop"}`},
 		{map[string]any{"action": "reset"}, `{"action":"reset"}`},
 		{map[string]any{"action": "draft_recipe"}, `{"action":"draft_recipe"}`},
-		{map[string]any{"action": "config_write", "agent": "claude", "path": "settings.json", "edits": []any{map[string]any{"old": "opus", "new": "sonnet"}}},
-			`{"action":"config_write","agent":"claude","path":"settings.json","edits":[{"old":"opus","new":"sonnet"}]}`},
-		{map[string]any{"action": "config_write", "agent": "claude", "path": "commands/review.md", "content": "# review\n"},
-			`{"action":"config_write","agent":"claude","path":"commands/review.md","content":"# review\n"}`},
-		{map[string]any{"action": "profile_push", "agent": "claude", "files": []any{map[string]any{"path": "settings.json", "content": "{}\n"}}},
-			`{"action":"profile_push","agent":"claude","files":[{"path":"settings.json","content":"{}\n"}]}`},
-		{map[string]any{"action": "profile_rollback", "agent": "claude", "snapshot_id": "snap-1"}, `{"action":"profile_rollback","agent":"claude","snapshot_id":"snap-1"}`},
 		{map[string]any{"action": "agent_install", "agent": "codex", "enhanced": true}, `{"action":"agent_install","agent":"codex","enhanced":true}`},
 		{map[string]any{"action": "agent_remove", "agent": "codex"}, `{"action":"agent_remove","agent":"codex"}`},
-		{map[string]any{"action": "agent_register", "definition": map[string]any{"name": "mine", "executable": "mine", "tui_args": []any{"mine"}, "headless_args": []any{"mine", "-p"}}},
-			`{"action":"agent_register","definition":{"name":"mine","executable":"mine","tui_args":["mine"],"headless_args":["mine","-p"]}}`},
 	} {
 		f := newFake(t)
 		f.answers[protocol.MethodDailyEnvironment] = returns(struct{}{})
 		run(t, sessionControlTools(t, f), "aether_environment", tc.args)
 		if len(f.calls) != 1 || f.calls[0].method != protocol.MethodDailyEnvironment || f.calls[0].params != tc.params {
 			t.Errorf("%v called %+v, want only daily.environment %s", tc.args, f.calls, tc.params)
+		}
+	}
+}
+
+// TestEnvironmentToolWritesNoAgentHomeFiles: aether_environment offers no
+// action that writes an agent's config files, config snapshots or
+// definitions, and calls nothing for one.
+func TestEnvironmentToolWritesNoAgentHomeFiles(t *testing.T) {
+	for _, args := range []map[string]any{
+		{"action": "config_write", "agent": "claude"},
+		{"action": "profile_push", "agent": "claude"},
+		{"action": "profile_rollback", "agent": "claude"},
+		{"action": "agent_register"},
+	} {
+		f := newFake(t)
+		f.answers[protocol.MethodDailyEnvironment] = returns(struct{}{})
+		if _, _, failed := try(t, sessionControlTools(t, f), "aether_environment", args); !failed || len(f.calls) != 0 {
+			t.Errorf("%v failed %v and called %+v, want refused before any call", args, failed, f.calls)
 		}
 	}
 }

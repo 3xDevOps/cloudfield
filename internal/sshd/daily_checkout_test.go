@@ -16,6 +16,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runrepo"
 )
 
+const madeUpKey = "sk-made-up-000000000000000000000000"
+
 // newCheckoutEnv is a session whose checkout both the files engine and the
 // session's git reach, holding a.txt and b.txt as committed.
 func newCheckoutEnv(t *testing.T) (*testEnv, string) {

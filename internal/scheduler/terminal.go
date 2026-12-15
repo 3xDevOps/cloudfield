@@ -959,9 +959,13 @@ func (s *Scheduler) TerminalStatus(ctx context.Context, member domain.MemberID) 
 	if err != nil {
 		return domain.TerminalStatus{}, fmt.Errorf("scheduler: get member for terminal status: %w", err)
 	}
+	container, err := s.terminalContainer(ctx, member)
+	if err != nil {
+		return domain.TerminalStatus{}, err
+	}
 	row, err := s.cfg.Store.GetTerminal(ctx, member)
 	if errors.Is(err, store.ErrNotFound) {
-		return domain.TerminalStatus{SavedImage: m.Image}, nil
+		return domain.TerminalStatus{SavedImage: m.Image, Container: container}, nil
 	}
 	if err != nil {
 		return domain.TerminalStatus{}, fmt.Errorf("scheduler: get terminal status: %w", err)
@@ -969,7 +973,7 @@ func (s *Scheduler) TerminalStatus(ctx context.Context, member domain.MemberID) 
 	tabs := terminalTabs(s.cfg.PTY.ActiveSessions(terminalPrefix(member)), member)
 	sup, cleanupPending := s.terminalSnapshot(member)
 	running := !cleanupPending && (len(tabs) > 0 || sup != nil)
-	return domain.TerminalStatus{Running: running, Image: row.Image, SavedImage: m.Image, StartedAt: row.StartedAt, Tabs: tabs}, nil
+	return domain.TerminalStatus{Running: running, Image: row.Image, SavedImage: m.Image, StartedAt: row.StartedAt, Tabs: tabs, Container: container}, nil
 }
 
 func terminalTabs(keys []ptyhost.SessionKey, member domain.MemberID) []string {
@@ -1019,25 +1023,13 @@ func (s *Scheduler) WithStoppedTerminal(ctx context.Context, member domain.Membe
 // The stopped container is kept; ResetEnvironment and member removal destroy it.
 func (s *Scheduler) stopTerminalLocked(ctx context.Context, member domain.MemberID) error {
 	s.stopTerminalGitHubOAuth(member)
-	row, err := s.cfg.Store.GetTerminal(ctx, member)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return fmt.Errorf("scheduler: get terminal to stop: %w", err)
+	cid, err := s.terminalContainer(ctx, member)
+	if err != nil {
+		return err
 	}
-	var sup *terminalSupervision
 	s.mu.Lock()
-	sup = s.terminals[member]
+	sup := s.terminals[member]
 	s.mu.Unlock()
-	cid := ""
-	if sup != nil {
-		cid = string(sup.containerID)
-	} else if row != nil {
-		cid = row.ContainerID
-	}
-	if cid == "" {
-		if sc, sidecarErr := s.readTerminalSidecar(member); sidecarErr == nil {
-			cid = sc.ContainerID
-		}
-	}
 	s.cfg.PTY.StopSessionsWithPrefix(ctx, terminalPrefix(member))
 	if cid != "" {
 		if stopErr := s.cfg.Runtime.Stop(ctx, runtime.ID(cid), s.cfg.StopGrace); stopErr != nil && !errors.Is(stopErr, runtime.ErrNotFound) {
