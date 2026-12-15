@@ -67,6 +67,19 @@ func (d *DB) SetMemoryShare(ctx context.Context, member domain.MemberID, id stri
 			if err := memstore.NeverShareable(e); err != nil {
 				return e, "", err
 			}
+			if d.memory.team.Load() {
+				if e.Kind == memstore.KindRule {
+					return e, "", &memstore.ShareRefusal{Reason: "rules stay personal"}
+				}
+				var approved bool
+				if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM member_devices
+					WHERE id = ? AND member_id = ? AND status = 'approved')`, device, member).Scan(&approved); err != nil {
+					return e, "", fmt.Errorf("store: check sharing device: %w", err)
+				}
+				if !approved {
+					return e, "", memstore.ErrNoDevice
+				}
+			}
 			ok, err := memberReachesTx(ctx, tx, member, e.WorkspaceID)
 			if err != nil {
 				return e, "", fmt.Errorf("store: share memory entry: %w", err)

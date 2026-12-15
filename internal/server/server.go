@@ -368,7 +368,11 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		return nil, err
 	}
 	s.db.SetAssistantMemory(cfg.AssistantMemory)
-	s.db.SetAssistantTeam(cfg.AssistantTeam)
+	if cfg.AssistantTeam {
+		if err = s.db.EnableAssistantTeam(ctx); err != nil {
+			return nil, err
+		}
+	}
 	preferences := preference.New(s.db, filepath.Join(cfg.DataDir, "preference-tombstones"))
 	s.prefs = preferences
 	if _, err = preferences.Restore(ctx); err != nil {

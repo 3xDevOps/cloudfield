@@ -14,10 +14,15 @@ import (
 
 func (f *peerFixture) sharedEntry(t *testing.T) memstore.Entry {
 	t.Helper()
+	return f.sharedEntryWithDevice(t, "phone")
+}
+
+func (f *peerFixture) sharedEntryWithDevice(t *testing.T, deviceID string) memstore.Entry {
+	t.Helper()
 	w := personWrite(memstore.KindContext, "queue", "Use the short queue.")
 	w.WorkspaceID = f.r.Workspace
 	e := mustPut(t, f.DB, f.r.To, w)
-	entry, err := f.DB.SetMemoryShare(t.Context(), f.r.To, e.ID, memstore.ShareShareable, e.Version, "phone")
+	entry, err := f.DB.SetMemoryShare(t.Context(), f.r.To, e.ID, memstore.ShareShareable, e.Version, deviceID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,11 +156,11 @@ func TestTeamNoteDeletePurgesStoredQuotes(t *testing.T) {
 func TestChangedBodyNeedsNewShare(t *testing.T) {
 	for _, change := range []string{"edit", "put", "workspace", "restore"} {
 		t.Run(change, func(t *testing.T) {
-			f := newPeerFixture(t)
+			f := newPeerPolicyFixture(t)
 			ctx := t.Context()
 			f.DB.SetAssistantMemory(true)
-			f.DB.SetAssistantTeam(true)
-			e := f.sharedEntry(t)
+			enableTeamForTest(t, f.DB)
+			e := f.sharedEntryWithDevice(t, string(f.bDevice.ID))
 			var updated memstore.Entry
 			var err error
 			switch change {
@@ -175,7 +180,7 @@ func TestChangedBodyNeedsNewShare(t *testing.T) {
 				}
 				_, updated, err = f.DB.EditMemoryEntry(ctx, f.r.To, e.ID, e.Version, memstore.Edit{WorkspaceID: &other.ID})
 			case "restore":
-				shared, shareErr := f.DB.SetMemoryShare(ctx, f.r.To, e.ID, memstore.ShareShareable, e.Version, "phone")
+				shared, shareErr := f.DB.SetMemoryShare(ctx, f.r.To, e.ID, memstore.ShareShareable, e.Version, string(f.bDevice.ID))
 				if shareErr != nil {
 					t.Fatal(shareErr)
 				}
@@ -202,4 +207,70 @@ func TestPeerOffKeepsMemoryShareOnEdit(t *testing.T) {
 	}
 	f.count(t, "peer_read", 0)
 	f.count(t, "peer_request", 0)
+}
+
+func enableTeamForTest(t *testing.T, db *DB) {
+	t.Helper()
+	if err := db.EnableAssistantTeam(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTeamReenableAfterOfflineEdit(t *testing.T) {
+	f := newPeerPolicyFixture(t)
+	f.DB.SetAssistantMemory(true)
+	ctx := t.Context()
+	e := f.sharedEntryWithDevice(t, string(f.bDevice.ID))
+	_, edited, err := f.DB.EditMemoryEntry(ctx, f.r.To, e.ID, e.Version, memstore.Edit{Body: ptr("Try another queue.")})
+	if err != nil || edited.Share != memstore.ShareShareable {
+		t.Fatalf("Team off: %s, %v", edited.Share, err)
+	}
+	enableTeamForTest(t, f.DB)
+	got, err := f.DB.GetMemoryEntry(ctx, f.r.To, e.ID, memstore.AudiencePage)
+	if err != nil || got.Share != memstore.ShareMine {
+		t.Fatalf("Team on: %s, %v", got.Share, err)
+	}
+	if _, err = f.DB.SetMemoryShare(ctx, f.r.To, got.ID, memstore.ShareShareable, got.Version, string(f.a.ID)); err == nil {
+		t.Fatal("share requires the owner's device")
+	}
+	shared, err := f.DB.SetMemoryShare(ctx, f.r.To, got.ID, memstore.ShareShareable, got.Version, string(f.bDevice.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	enableTeamForTest(t, f.DB)
+	got, err = f.DB.GetMemoryEntry(ctx, f.r.To, e.ID, memstore.AudiencePage)
+	if err != nil || got.Share != memstore.ShareShareable || got.Version != shared.Version {
+		t.Fatalf("current personal share: %s, version %d, %v", got.Share, got.Version, err)
+	}
+}
+
+func TestTeamRulesStayPersonalAcrossPreferenceEdits(t *testing.T) {
+	f := newPeerPolicyFixture(t)
+	ctx := t.Context()
+	p := Preference{MemberID: f.r.To, WorkspaceID: string(f.r.Workspace), Text: "Prefer table output", Enabled: true, Source: "settings"}
+	if err := f.DB.AddPreference(ctx, &p); err != nil {
+		t.Fatal(err)
+	}
+	f.DB.SetAssistantMemory(true)
+	if err := f.DB.SyncAllPreferencesIntoMemory(ctx); err != nil {
+		t.Fatal(err)
+	}
+	shared, err := f.DB.SetMemoryShare(ctx, f.r.To, p.ID, memstore.ShareShareable, 1, string(f.bDevice.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	enableTeamForTest(t, f.DB)
+	if _, err = f.DB.SetMemoryShare(ctx, f.r.To, p.ID, memstore.ShareShareable, shared.Version, string(f.bDevice.ID)); err == nil {
+		t.Fatal("rules stay personal")
+	}
+	if _, _, err = f.DB.UpdatePreference(ctx, f.r.To, p.ID, func(v *Preference) error {
+		v.Text = "Prefer short tables"
+		return nil
+	}, noCommit); err != nil {
+		t.Fatal(err)
+	}
+	edited, err := f.DB.GetMemoryEntry(ctx, f.r.To, p.ID, memstore.AudiencePage)
+	if err != nil || edited.Body != "Prefer short tables" || edited.Share != memstore.ShareMine {
+		t.Fatalf("edited preference %+v, %v", edited, err)
+	}
 }
