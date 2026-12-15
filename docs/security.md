@@ -1084,7 +1084,9 @@ cannot parse, more than 32 in all, or one larger than 4 MiB, or names a
 `store` or `cache` file other than a plain `~/` path. A symlink or second
 name the session itself left in its overlay at, or on the way to, one of
 these paths or a file read for tokens is removed from the overlay first
-and gives no reason; your home is never changed.
+and gives no reason, except at a move to another account, which decides
+while the session's sandbox still runs: there it is left and gives
+`home_links`. Your home is never changed.
 
 It gives `checkout_credential` when a checkout it keeps holds a
 credential in its own `.git/config`, sets a push URL or a URL rewrite
@@ -1108,7 +1110,9 @@ A session that ran as a carried session before, or whose parent session
 runs as one, never starts as an ordinary session. When it cannot run as a
 carried session, its launch is refused, a wake or resume leaves it with no
 sandbox and shows it on Needs you, and a move to another account leaves it
-on the account it is on. The refusal says the reason in the words of the
+on the account it is on. A move decides again once the old sandbox is
+gone; refused then, the session stays on the new account with no sandbox
+and shows on Needs you. The refusal says the reason in the words of the
 table. Fix that cause, or start a new session.
 
 A carried session cannot push a change to a file under `.github/workflows/`.
