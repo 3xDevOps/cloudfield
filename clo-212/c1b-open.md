@@ -154,6 +154,10 @@ a ruling.
 77. Buttons: "All rules", "Cancel"
 85. Setup chip for a kept restriction: "Restriction kept · Review or lift in Rules" (the last five words are the link)
 86. Guide: "A topic whose rule you forgot but kept as a restriction stays ticked, with `Restriction kept · Review or lift in Rules`; lift it there."
+87. `[!]` Setup conflict: "Your rules changed in Settings > Rules since this opened. Check the answers and save again."
+88. Setup chip for a topic whose rule was edited: "Edited in Rules · Open Rules"
+89. `[!]` Note under the question while memory is off: "The Assistant's memory is off on this server, so these answers stay as they are."
+90. `[!]` Refusal: "assistant.setup.save: the Assistant's memory is not switched on on this server"
 
 ### Held push
 
