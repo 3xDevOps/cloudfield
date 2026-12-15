@@ -279,6 +279,49 @@ func TestChildOfConfinedSessionIsWanted(t *testing.T) {
 	}
 }
 
+// TestUnmarkedRestartAfterConfinedIsUnconfined holds that a sandbox started
+// after the run's tree was unmarked is recorded unconfined, and a run that
+// was never marked gets no row.
+func TestUnmarkedRestartAfterConfinedIsUnconfined(t *testing.T) {
+	ctx := context.Background()
+	f, run := confineFixture(t)
+	start := carry.Facts{HasProxy: true}
+	c, err := f.conf.Confine(ctx, run, f.ws, start)
+	if err != nil || !c.Confined {
+		t.Fatalf("marked start: %+v %v", c, err)
+	}
+	c.Sandbox = "sbx-1"
+	if err = f.conf.Record(ctx, run.ID, c); err != nil {
+		t.Fatal(err)
+	}
+	f.marks.Mark(run.ID, false)
+	c, err = f.conf.Confine(ctx, run, f.ws, start)
+	if err != nil || c.Confined || c.Reason != "" {
+		t.Fatalf("unmarked start: %+v %v", c, err)
+	}
+	c.Sandbox = "sbx-2"
+	if err = f.conf.Record(ctx, run.ID, c); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, err := f.conf.Sandbox(ctx, run.ID); err != nil || ok {
+		t.Fatalf("sandbox after the unmarked start: %+v %v %v", got, ok, err)
+	}
+	if confined, err := f.svc.Confined(ctx, run.ID); err != nil || confined {
+		t.Fatalf("confined after the unmarked start: %v %v", confined, err)
+	}
+	child := &domain.Run{ID: "run-child", WorkspaceID: run.WorkspaceID, MemberID: f.other.ID, ParentRunID: run.ID}
+	if wanted, err := f.conf.Wanted(ctx, child); err != nil || wanted {
+		t.Fatalf("child after the unmarked start: wanted %v err %v", wanted, err)
+	}
+	never := f.run(t, f.owner.ID)
+	if err = f.conf.Record(ctx, never.ID, carry.Confinement{Sandbox: "sbx-3"}); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := f.db.NewestCarrySandbox(ctx, never.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("a run never marked has a row %+v (err %v)", row, err)
+	}
+}
+
 func TestOriginHost(t *testing.T) {
 	for origin, want := range map[string]string{
 		"https://github.com/acme/app.git":      "github.com",

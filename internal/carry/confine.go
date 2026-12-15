@@ -195,10 +195,20 @@ func (c *Confiner) Confinable(ctx context.Context, run *domain.Run, wss []*domai
 }
 
 // Record keeps the decision of the sandbox d.Sandbox. An unmarked run's
-// decision is not kept: a run with no row is unconfined.
+// decision is kept only over a marked one: a run with no row is
+// unconfined.
 func (c *Confiner) Record(ctx context.Context, run domain.RunID, d Confinement) error {
 	if !d.marked() {
-		return nil
+		row, err := c.svc.store.NewestCarrySandbox(ctx, run)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read the newest sandbox of %s: %w", run, err)
+		}
+		if !row.Confined && row.Reason == "" {
+			return nil
+		}
 	}
 	if d.Sandbox == "" {
 		return fmt.Errorf("record the confinement of %s: no sandbox", run)
