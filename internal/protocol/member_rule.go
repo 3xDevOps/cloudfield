@@ -115,6 +115,29 @@ type MemberRule struct {
 	Versions  int       `json:"versions"`
 	CreatedAt time.Time `json:"created_at"`
 	ChangedAt time.Time `json:"changed_at"`
+	// Overrides are the ids of the approval rules this enforced narrowing
+	// asks before, though they would pass the call.
+	Overrides []string `json:"overrides,omitempty"`
+	// Waiting is what waits on the member because of this rule.
+	Waiting *MemberRuleWaiting `json:"waiting,omitempty"`
+}
+
+// MemberRuleWaiting is every call that waits on the member because of one
+// rule, and since when the oldest has waited.
+type MemberRuleWaiting struct {
+	Count    int                     `json:"count"`
+	OldestAt time.Time               `json:"oldest_at"`
+	Items    []MemberRuleWaitingItem `json:"items"`
+}
+
+// MemberRuleWaitingItem is one waiting call; Kind is card, and ID the
+// card's.
+type MemberRuleWaitingItem struct {
+	Kind        string    `json:"kind"`
+	ID          string    `json:"id"`
+	RunID       string    `json:"run_id,omitempty"`
+	WorkspaceID string    `json:"workspace_id,omitempty"`
+	Since       time.Time `json:"since"`
 }
 
 type MemberRuleEvent struct {

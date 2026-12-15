@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -393,11 +394,14 @@ func (s *Server) rulesRemove(svc MemberRuleService, ctx context.Context, member 
 }
 
 // ruleView is what a rule's row shows besides the rule: the names of its
-// workspaces and session trees, and every rule of the member, for the
-// length of its supersede chain.
+// workspaces and session trees, every rule of the member, for the length
+// of its supersede chain, the member's approval rules a narrowing
+// overrides, and the cards that wait on the member because of a rule.
 type ruleView struct {
-	names memberrule.Names
-	all   []store.MemberRule
+	names     memberrule.Names
+	all       []store.MemberRule
+	approvals []store.AssistantRule
+	waiting   map[string]*protocol.MemberRuleWaiting
 }
 
 // ruleView reads the member's rules and the names their rows show; a name
@@ -428,7 +432,76 @@ func (s *Server) ruleView(ctx context.Context, svc MemberRuleService, member dom
 			}
 		}
 	}
+	if v.approvals, err = s.cfg.Store.AssistantRules(ctx, member); err != nil {
+		return ruleView{}, err
+	}
+	if v.waiting, err = s.ruleWaiting(ctx, member); err != nil {
+		return ruleView{}, err
+	}
 	return v, nil
+}
+
+// ruleWaiting is, per rule id, the member's pending cards that rule asked
+// for, oldest first.
+func (s *Server) ruleWaiting(ctx context.Context, member domain.MemberID) (map[string]*protocol.MemberRuleWaiting, error) {
+	cards, err := s.cfg.Store.AssistantCards(ctx, member, protocol.AssistantCardPending)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]*protocol.MemberRuleWaiting{}
+	for _, c := range cards {
+		var conf protocol.AssistantConfirmation
+		if err = json.Unmarshal([]byte(c.Card), &conf); err != nil {
+			return nil, fmt.Errorf("card %s: %w", c.ID, err)
+		}
+		if conf.AskedBy == nil || conf.AskedBy.RuleID == "" {
+			continue
+		}
+		item := protocol.MemberRuleWaitingItem{Kind: "card", ID: c.ID, Since: c.CreatedAt}
+		var p struct {
+			RunID string `json:"run_id"`
+		}
+		_ = json.Unmarshal([]byte(c.Params), &p)
+		if p.RunID != "" {
+			item.RunID = p.RunID
+			if run, rerr := s.cfg.Store.GetRun(ctx, domain.RunID(p.RunID)); rerr == nil {
+				item.WorkspaceID = string(run.WorkspaceID)
+			}
+		}
+		w := out[conf.AskedBy.RuleID]
+		if w == nil {
+			w = &protocol.MemberRuleWaiting{OldestAt: c.CreatedAt}
+			out[conf.AskedBy.RuleID] = w
+		}
+		w.Count++
+		w.Items = append(w.Items, item)
+	}
+	return out, nil
+}
+
+// overrides are the member's approval rules that pass a call r, an
+// enforced narrowing, now asks before: those of r's action, or of any
+// action r covers, in r's workspace or every workspace r covers.
+func (v ruleView) overrides(r *store.MemberRule) []string {
+	if r.Enforcement != protocol.MemberRuleEnforced || r.Direction != "narrow" || r.State != "active" {
+		return nil
+	}
+	p, err := memberrule.ParsePredicate(r.Predicate)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, a := range v.approvals {
+		capability, gated := memberrule.GatedCapability(a.Key.Method)
+		if !gated || p.Capability != "" && p.Capability != capability {
+			continue
+		}
+		if r.Workspace != "" && a.Key.WorkspaceID != string(r.Workspace) {
+			continue
+		}
+		out = append(out, a.ID)
+	}
+	return out
 }
 
 func (v ruleView) wire(r *store.MemberRule) protocol.MemberRule {
@@ -448,6 +521,7 @@ func (v ruleView) wire(r *store.MemberRule) protocol.MemberRule {
 		at := r.ChangedAt
 		out.HeldAt = &at
 	}
+	out.Overrides, out.Waiting = v.overrides(r), v.waiting[r.ID]
 	if r.Predicate != nil {
 		if p, err := memberrule.ParsePredicate(r.Predicate); err == nil {
 			out.Sentence = memberrule.Sentence(&p, memberrule.Scope{Workspace: string(r.Workspace), WorkID: string(r.WorkID),
