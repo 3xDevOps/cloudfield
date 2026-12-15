@@ -154,6 +154,8 @@ func Run(ctx context.Context, args []string, cfg Config) (int, error) {
 		result, err = childCommand(ctx, cfg.Socket, args[1:], cfg.In, cfg.ErrOut)
 	case "branch":
 		result, err = branch(ctx, cfg.Socket, args[1:])
+	case "pr":
+		result, err = prCommand(ctx, cfg.Socket, args[1:], cfg.In)
 	default:
 		return fail(cfg.Out, protocol.CodeMethodNotFound, "unknown command: "+args[0])
 	}
@@ -179,6 +181,7 @@ Commands:
   reply       answer a durable question
   report      record your state: an outcome, a question, or what you wait on
   branch      name this session's git branch after reading your first prompt
+  pr          open, read and merge a carried session's pull request
   memory      search and add team memory notes
   subsession  start and manage subsessions on other agents
   terminal    run, observe and interact with development PTYs
@@ -193,6 +196,7 @@ var commandUsages = map[string]string{
 	"hook":       hookUsage,
 	"subsession": childUsage,
 	"knowledge":  knowledgeUsage,
+	"pr":         prUsage,
 	"status": `usage: aether-internal status [--json]
 
 Print this session's identity, peers, unread count, and capabilities
@@ -380,7 +384,7 @@ func writeHelp(out io.Writer, command, name, extra string) (int, error) {
 	if !ok {
 		text, ok = developmentHelp(command)
 	}
-	if fields := strings.Fields(command); !ok && len(fields) > 0 && (fields[0] == "subsession" || fields[0] == "knowledge") {
+	if fields := strings.Fields(command); !ok && len(fields) > 0 && (fields[0] == "subsession" || fields[0] == "knowledge" || fields[0] == "pr") {
 		text, ok = commandUsages[fields[0]], true
 	}
 	if command == "" {

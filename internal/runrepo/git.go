@@ -537,9 +537,21 @@ type PushResult struct {
 	Output CommandOutput `json:"output"`
 }
 
+// carryEndpointHost serves a confined session's repositories over plain
+// HTTP inside its egress proxy.
+const carryEndpointHost = "git.cloudfield.internal"
+
+// CarryEndpoint is the URL a confined session pushes workspace ws's
+// repository to.
+func CarryEndpoint(ws string) string { return "http://" + carryEndpointHost + "/" + ws + ".git" }
+
 func validPushRepository(repository string) bool {
 	if !cleanText(repository, 4096) || strings.HasPrefix(repository, "-") {
 		return false
+	}
+	if rest, ok := strings.CutPrefix(repository, "http://"+carryEndpointHost+"/"); ok {
+		ws, ok := strings.CutSuffix(rest, ".git")
+		return ok && ws != "" && !strings.ContainsFunc(ws, func(r rune) bool { return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' && r != '_' })
 	}
 	if strings.HasPrefix(repository, "/") {
 		return true

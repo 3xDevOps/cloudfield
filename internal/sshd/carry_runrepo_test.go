@@ -1,0 +1,462 @@
+package sshd
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/forgewrite"
+	githubservice "github.com/3xDevOps/cloudfield/internal/github"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runrepo"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+)
+
+const carryHead = "1111111111111111111111111111111111111111"
+
+type carryFake struct {
+	mu        sync.Mutex
+	confined  bool
+	forwarded string
+	lifted    bool
+	requests  []string
+	shown     carry.Request
+}
+
+func (f *carryFake) Confined(context.Context, domain.RunID) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.confined, nil
+}
+
+func (f *carryFake) Forwarded(context.Context, domain.RunID, domain.WorkspaceID, string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.forwarded, nil
+}
+
+func (f *carryFake) Lifted(context.Context, domain.RunID) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.lifted, nil
+}
+
+func (f *carryFake) RequestMerge(_ context.Context, _ domain.Run, _ domain.WorkspaceID, shown carry.Request) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.requests, f.shown = append(f.requests, "merge"), shown
+	return "carry-merge-1", nil
+}
+
+func (f *carryFake) RequestLogin(context.Context, domain.Run, error) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.requests = append(f.requests, "github_login")
+	return "carry-login-1", nil
+}
+
+func (f *carryFake) raised() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := f.requests
+	f.requests = nil
+	return out
+}
+
+type forgeFake struct {
+	mu      sync.Mutex
+	created bool
+	err     error
+	calls   []string
+	targets []forgewrite.Target
+}
+
+func (f *forgeFake) CreatePR(_ context.Context, t forgewrite.Target, title, _ string, draft bool) (forgewrite.PR, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls, f.targets = append(f.calls, "create "+title), append(f.targets, t)
+	if f.err != nil {
+		return forgewrite.PR{}, f.err
+	}
+	return forgewrite.PR{Number: 12, URL: "https://github.com/acme/app/pull/12", State: "open", Title: title, Draft: draft, HeadOID: carryHead,
+		HeadBranch: t.HeadBranch, BaseBranch: t.BaseBranch, Created: f.created}, nil
+}
+
+func (f *forgeFake) MergePR(_ context.Context, t forgewrite.Target, number int, method, expectedHead string) (forgewrite.PR, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls, f.targets = append(f.calls, "merge "+method+" "+expectedHead), append(f.targets, t)
+	if f.err != nil {
+		return forgewrite.PR{}, f.err
+	}
+	return forgewrite.PR{Number: number, State: "merged", HeadOID: expectedHead, HeadBranch: t.HeadBranch, BaseBranch: t.BaseBranch}, nil
+}
+
+func (f *forgeFake) made() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := f.calls
+	f.calls = nil
+	return out
+}
+
+// carryEnv is a test server whose run has acme/app as origin; exec fails
+// the test when it reaches the session's container with gh.
+type carryEnv struct {
+	*testEnv
+	carry  *carryFake
+	forge  *forgeFake
+	github *githubRepositoryFixture
+	execs  *[]string
+	dir    string
+}
+
+func newCarryEnv(t *testing.T, confined bool) carryEnv {
+	t.Helper()
+	fixture, _ := newNativeRepoFixture(t)
+	c := carryEnv{carry: &carryFake{confined: confined}, forge: &forgeFake{created: true}, github: newGitHubRepositoryFixture(), execs: &[]string{}, dir: fixture.dir}
+	c.github.snap = githubservice.Snapshot{Repo: "acme/app", Number: 12, State: "open", URL: "https://github.com/acme/app/pull/12", HeadSHA: carryHead,
+		HeadRef: "aether/run-x-do-things", BaseRef: "main"}
+	c.testEnv = newTestEnv(t, func(cfg *Config) {
+		cfg.Services.RunRepo, cfg.Services.Carry, cfg.Services.ForgeWrite, cfg.Services.GitHub = fixture, c.carry, c.forge, c.github
+	})
+	fixture.native = runrepo.New(func(ctx context.Context, id runtime.ID, argv []string, dir string) (int, string, string, error) {
+		*c.execs = append(*c.execs, strings.Join(argv, " "))
+		if slices.Contains(argv, "gh") {
+			return 0, "octocat\n", "", nil
+		}
+		if slices.Contains(argv, "push") {
+			return 0, "", "", nil
+		}
+		return repoLocalExec(ctx, id, argv, dir)
+	})
+	repoGit(t, fixture.dir, "checkout", "-q", "-b", "aether/run-x-do-things")
+	if err := c.store.SetWorkspaceOrigin(t.Context(), c.ws.ID, "https://github.com/acme/app.git"); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func (c carryEnv) session(t *testing.T, method string, params any) (protocol.CarryPRResult, *protocol.Error) {
+	t.Helper()
+	run, err := c.store.GetRun(t.Context(), c.run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := c.srv.SessionPR(t.Context(), *run, method, repoParams(t, params))
+	if err != nil {
+		var perr *protocol.Error
+		if !errors.As(err, &perr) {
+			t.Fatalf("%s: untyped error %v", method, err)
+		}
+		return protocol.CarryPRResult{}, perr
+	}
+	return value.(protocol.CarryPRResult), nil
+}
+
+func (c carryEnv) usedGH() bool {
+	return slices.ContainsFunc(*c.execs, func(cmd string) bool { return strings.Contains(cmd, "gh ") })
+}
+
+// TestCarryPRMethodsGateWalk drives every outcome of carry.pr.*: only the
+// merge request and the missing login raise a request to the person.
+func TestCarryPRMethodsGateWalk(t *testing.T) {
+	c := newCarryEnv(t, false)
+	create := protocol.CarryPRCreateParams{Title: "Fix it", Body: "What changed"}
+
+	_, perr := c.session(t, protocol.MethodCarryPRCreate, create)
+	if perr == nil || perr.Code != protocol.CodeDenied || perr.Message != "carry.pr.create: this session is not carried; use gh in this session" {
+		t.Fatalf("not carried: %+v", perr)
+	}
+	if _, perr = c.session(t, protocol.MethodCarryPRMerge, protocol.CarryPRMergeParams{}); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Fatalf("not carried merge: %+v", perr)
+	}
+
+	c.carry.confined = true
+	_, perr = c.session(t, protocol.MethodCarryPRCreate, create)
+	if perr == nil || perr.Message != "carry.pr.create: push first: git push origin HEAD:aether/run-x-do-things" {
+		t.Fatalf("push first: %+v", perr)
+	}
+	if made := c.forge.made(); len(made) != 0 {
+		t.Fatalf("push first reached the forge: %v", made)
+	}
+
+	c.carry.forwarded = carryHead
+	opened, perr := c.session(t, protocol.MethodCarryPRCreate, create)
+	if perr != nil || opened.Number != 12 || !opened.Created || opened.Repository != "acme/app" {
+		t.Fatalf("opened = %+v, %+v", opened, perr)
+	}
+	target := c.forge.targets[len(c.forge.targets)-1]
+	if target != (forgewrite.Target{Repository: "acme/app", HeadBranch: "aether/run-x-do-things", BaseBranch: "main", Member: c.run.HomeMember(), Run: c.run.ID}) {
+		t.Fatalf("create target = %+v", target)
+	}
+	recorded, err := c.store.RunPullRequests(t.Context(), c.run.ID)
+	if err != nil || len(recorded) != 1 || recorded[0].Number != 12 || recorded[0].Repository != "acme/app" {
+		t.Fatalf("recorded = %+v, %v", recorded, err)
+	}
+
+	c.forge.created = false
+	found, perr := c.session(t, protocol.MethodCarryPRCreate, create)
+	if perr != nil || found.Number != 12 || found.Created {
+		t.Fatalf("found = %+v, %+v", found, perr)
+	}
+
+	c.github.snap.CheckRuns = []githubservice.CheckRun{{ID: 1, Name: "build", Status: "completed", Conclusion: "success"}}
+	viewed, perr := c.session(t, protocol.MethodCarryPRView, protocol.CarryPRViewParams{Checks: true})
+	if perr != nil || viewed.State != "open" || viewed.HeadOID != carryHead || len(viewed.Checks) == 0 {
+		t.Fatalf("viewed = %+v, %+v", viewed, perr)
+	}
+
+	asked, perr := c.session(t, protocol.MethodCarryPRMerge, protocol.CarryPRMergeParams{})
+	if perr != nil || asked.Requested != "carry-merge-1" || asked.Number != 12 {
+		t.Fatalf("merge asked = %+v, %+v", asked, perr)
+	}
+	if raised := c.carry.raised(); !slices.Equal(raised, []string{"merge"}) {
+		t.Fatalf("merge raised %v", raised)
+	}
+	for _, call := range c.forge.made() {
+		if strings.HasPrefix(call, "merge") {
+			t.Fatal("a merge request merged without the person")
+		}
+	}
+
+	c.carry.lifted = true
+	merged, perr := c.session(t, protocol.MethodCarryPRMerge, protocol.CarryPRMergeParams{Method: "rebase"})
+	if perr != nil || merged.State != "merged" || merged.Requested != "" {
+		t.Fatalf("merged = %+v, %+v", merged, perr)
+	}
+	if made := c.forge.made(); !slices.Equal(made, []string{"merge rebase " + carryHead}) {
+		t.Fatalf("lifted merge = %v", made)
+	}
+	c.carry.lifted = false
+
+	c.forge.err = &forgewrite.LoginError{Err: errors.New("github: no native gh login found")}
+	_, perr = c.session(t, protocol.MethodCarryPRCreate, create)
+	if perr == nil || perr.Code != protocol.CodeDenied || !strings.HasPrefix(perr.Message, "carry.pr.create: github: no native gh login found; ") ||
+		!strings.HasSuffix(perr.Message, " has been asked to connect GitHub") {
+		t.Fatalf("no login: %+v", perr)
+	}
+	if raised := c.carry.raised(); !slices.Equal(raised, []string{"github_login"}) {
+		t.Fatalf("no login raised %v", raised)
+	}
+
+	c.forge.err = &forgewrite.Error{Status: 422, Message: "Validation Failed"}
+	_, perr = c.session(t, protocol.MethodCarryPRCreate, create)
+	if perr == nil || perr.Message != "carry.pr.create: github.com answered 422: Validation Failed" {
+		t.Fatalf("forge error: %+v", perr)
+	}
+	if raised := c.carry.raised(); len(raised) != 0 {
+		t.Fatalf("forge error raised %v", raised)
+	}
+	if c.usedGH() {
+		t.Fatalf("a carried session's call ran gh in its container: %v", *c.execs)
+	}
+}
+
+func TestConfinedRunPRCreateGoesHostSide(t *testing.T) {
+	c := newCarryEnv(t, true)
+	c.carry.forwarded = carryHead
+	value, perr := c.srv.dispatch(t.Context(), c.member.ID, protocol.MethodRunPRCreate, repoParams(t, map[string]any{"run_id": string(c.run.ID), "title": "Fix it", "body": "Text"}))
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	var result protocol.RunPRCreateResult
+	if err := json.Unmarshal(value, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Error != "" || result.PullRequest == nil || result.PullRequest.Number != 12 || !result.Created {
+		t.Fatalf("result = %+v", result)
+	}
+	if made := c.forge.made(); !slices.Equal(made, []string{"create Fix it"}) {
+		t.Fatalf("forge calls = %v", made)
+	}
+	if c.usedGH() {
+		t.Fatalf("run.pr.create ran gh in the container: %v", *c.execs)
+	}
+}
+
+func TestConfinedRunPRFeedbackReadsHostSide(t *testing.T) {
+	c := newCarryEnv(t, true)
+	c.carry.forwarded = carryHead
+	if _, perr := c.session(t, protocol.MethodCarryPRCreate, protocol.CarryPRCreateParams{Title: "Fix it", Body: "Text"}); perr != nil {
+		t.Fatal(perr)
+	}
+	value, perr := c.srv.dispatch(t.Context(), c.member.ID, protocol.MethodRunPRFeedback, repoParams(t, map[string]any{"run_id": string(c.run.ID)}))
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	var result protocol.RunPRFeedbackResult
+	if err := json.Unmarshal(value, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Error != "" || result.PullRequest == nil || result.PullRequest.HeadOID != carryHead || result.Identity != "octocat" {
+		t.Fatalf("result = %+v", result)
+	}
+	if !slices.ContainsFunc(c.github.lookups, func(l string) bool {
+		return strings.HasPrefix(l, "snapshot "+string(c.run.HomeMember())+" acme/app#12")
+	}) {
+		t.Fatalf("lookups = %v", c.github.lookups)
+	}
+	if c.usedGH() {
+		t.Fatalf("run.pr.feedback ran gh in the container: %v", *c.execs)
+	}
+}
+
+func TestConfinedRunGitPushGoesToTheEndpoint(t *testing.T) {
+	c := newCarryEnv(t, true)
+	head := repoGit(t, c.dir, "rev-parse", "HEAD")
+	push := func(repository string) (protocol.RunGitPushResult, *protocol.Error) {
+		expected := map[string]string{"branch": "aether/run-x-do-things", "head": head}
+		value, perr := c.srv.dispatch(t.Context(), c.member.ID, protocol.MethodRunGitPush, repoParams(t, map[string]any{"run_id": string(c.run.ID), "expected": expected,
+			"target": map[string]string{"remote": "origin", "repository": repository, "head_branch": "aether/run-x-do-things"}}))
+		var result protocol.RunGitPushResult
+		if perr == nil {
+			if err := json.Unmarshal(value, &result); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return result, perr
+	}
+	endpoint := "http://git.cloudfield.internal/" + string(c.ws.ID) + ".git"
+	repoGit(t, c.dir, "remote", "add", "origin", endpoint)
+	if _, perr := push("https://github.com/acme/app.git"); perr == nil || perr.Code != protocol.CodeDenied || perr.Message != "run.git.push: a carried session pushes only to "+endpoint {
+		t.Fatalf("push to GitHub: %+v", perr)
+	}
+	result, perr := push(endpoint)
+	if perr != nil || result.Error != "" {
+		t.Fatalf("push to the endpoint: %+v, %+v", result, perr)
+	}
+	if !slices.ContainsFunc(*c.execs, func(cmd string) bool { return strings.Contains(cmd, "push") && strings.Contains(cmd, endpoint) }) {
+		t.Fatalf("the push did not go to the endpoint: %v", *c.execs)
+	}
+}
+
+// TestUnconfinedRunRepoUnchanged: with no confined sandbox the member
+// methods run gh in the session as before and never reach the forge writer.
+func TestUnconfinedRunRepoUnchanged(t *testing.T) {
+	c := newCarryEnv(t, false)
+	params := map[string]any{"run_id": string(c.run.ID), "title": "Fix it", "body": "Text",
+		"expected": map[string]string{"branch": "aether/run-x-do-things", "head": repoGit(t, c.dir, "rev-parse", "HEAD")},
+		"target":   map[string]string{"repository": "acme/app", "base_branch": "main", "head_repository": "acme/app", "head_branch": "aether/run-x-do-things"}}
+	if _, perr := c.srv.dispatch(t.Context(), c.member.ID, protocol.MethodRunPRCreate, repoParams(t, params)); perr != nil {
+		t.Fatal(perr)
+	}
+	if made := c.forge.made(); len(made) != 0 {
+		t.Fatalf("an unconfined run reached the forge writer: %v", made)
+	}
+	if !c.usedGH() {
+		t.Fatalf("an unconfined run did not use gh in its container: %v", *c.execs)
+	}
+	if _, perr := c.srv.dispatch(t.Context(), c.member.ID, protocol.MethodRunGitPush, repoParams(t, map[string]any{"run_id": string(c.run.ID),
+		"target": map[string]string{"remote": "origin", "repository": "https://github.com/acme/app.git", "head_branch": "aether/run-x-do-things"}})); perr != nil && perr.Code == protocol.CodeDenied {
+		t.Fatalf("an unconfined push was refused: %+v", perr)
+	}
+}
+
+// openCarriedPR has the confined session open its pull request #12.
+func (c carryEnv) openCarriedPR(t *testing.T) {
+	t.Helper()
+	c.carry.forwarded = carryHead
+	if _, perr := c.session(t, protocol.MethodCarryPRCreate, protocol.CarryPRCreateParams{Title: "Fix it", Body: "Text"}); perr != nil {
+		t.Fatal(perr)
+	}
+	c.forge.made()
+}
+
+func TestConnectorCannotMergeCarriedRun(t *testing.T) {
+	c := newCarryEnv(t, true)
+	c.openCarriedPR(t)
+	connector := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: c.member.ID, connector: "conn-1", connectorClient: "ChatGPT",
+		scopes: []string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl}})
+	assistant := context.WithValue(t.Context(), assistantCallKey{}, true)
+	params := repoParams(t, map[string]any{"run_id": string(c.run.ID)})
+	for _, tc := range []struct {
+		name  string
+		ctx   context.Context
+		merge bool
+	}{
+		{"connector", connector, false},
+		{"assistant", assistant, false},
+		{"person", t.Context(), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			value, perr := c.srv.dispatch(tc.ctx, c.member.ID, protocol.MethodRunPRMerge, params)
+			made := c.forge.made()
+			if !tc.merge {
+				if perr == nil || perr.Code != protocol.CodeDenied || len(made) != 0 {
+					t.Fatalf("%s merged a carried run: %s, %+v, %v", tc.name, value, perr, made)
+				}
+				if _, err := c.srv.MergeCarriedPR(tc.ctx, c.carry.shown); err == nil || len(c.forge.made()) != 0 {
+					t.Fatalf("%s merged through a merge request: %v", tc.name, err)
+				}
+				return
+			}
+			var result protocol.RunPRMergeResult
+			if perr != nil || json.Unmarshal(value, &result) != nil || !result.Merged || !slices.Equal(made, []string{"merge squash " + carryHead}) {
+				t.Fatalf("person's merge: %s, %+v, %v", value, perr, made)
+			}
+		})
+	}
+}
+
+// TestCarryMergeTapBindsShownTarget: a person's tap merges only what the
+// merge request showed. When the pull request changed, nothing is merged
+// and a new request shows what it is now.
+func TestCarryMergeTapBindsShownTarget(t *testing.T) {
+	c := newCarryEnv(t, true)
+	c.openCarriedPR(t)
+	asked, perr := c.session(t, protocol.MethodCarryPRMerge, protocol.CarryPRMergeParams{Method: "merge"})
+	if perr != nil || asked.Requested == "" {
+		t.Fatalf("merge request: %+v, %+v", asked, perr)
+	}
+	shown := carry.Request{RunID: c.run.ID, WorkspaceID: c.ws.ID, Kind: carry.RequestMerge, Repository: "acme/app", PRNumber: 12, Head: carryHead, Base: "main",
+		Login: "octocat", MergeMethod: "merge"}
+	if c.carry.shown != shown {
+		t.Fatalf("the request showed %+v, want %+v", c.carry.shown, shown)
+	}
+
+	moved := strings.Repeat("b", 40)
+	for _, tc := range []struct {
+		name   string
+		change func()
+		want   func(carry.Request) bool
+	}{
+		{"base", func() { c.github.snap.BaseRef = "dev" }, func(r carry.Request) bool { return r.Base == "dev" && r.Head == carryHead }},
+		{"head", func() { c.github.snap.HeadSHA = moved }, func(r carry.Request) bool { return r.Head == moved && r.Base == "main" }},
+		{"login", func() { c.github.account.Login = "someone" }, func(r carry.Request) bool { return r.Login == "someone" }},
+		{"at the write", func() { c.forge.err = fmt.Errorf("%w: head moved", forgewrite.ErrShownChanged) }, func(r carry.Request) bool { return r == shown }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c.github.snap.BaseRef, c.github.snap.HeadSHA, c.github.account.Login, c.forge.err = "main", carryHead, "octocat", nil
+			before := len(c.carry.requests)
+			tc.change()
+			_, err := c.srv.MergeCarriedPR(t.Context(), shown)
+			if !errors.Is(err, forgewrite.ErrShownChanged) || !strings.Contains(err.Error(), "request carry-merge-1 asks again") {
+				t.Fatalf("changed merge: %v", err)
+			}
+			if len(c.carry.requests) != before+1 || !tc.want(c.carry.shown) {
+				t.Fatalf("asked again %v showing %+v", c.carry.requests[before:], c.carry.shown)
+			}
+		})
+	}
+	if made := c.forge.made(); len(made) != 1 {
+		t.Fatalf("merges sent while the pull request was changed: %v", made)
+	}
+
+	c.github.snap.BaseRef, c.github.snap.HeadSHA, c.github.account.Login, c.forge.err = "main", carryHead, "octocat", nil
+	line, err := c.srv.MergeCarriedPR(t.Context(), shown)
+	if err != nil || line != "merged #12 into main" {
+		t.Fatalf("merge as shown: %q, %v", line, err)
+	}
+	target := c.forge.targets[len(c.forge.targets)-1]
+	if made := c.forge.made(); !slices.Equal(made, []string{"merge merge " + carryHead}) || target.BaseBranch != "main" || target.Login != "octocat" {
+		t.Fatalf("merge = %v to %+v", made, target)
+	}
+}
