@@ -253,3 +253,29 @@ func TestAssistantGitStatusRunsOnlyGit(t *testing.T) {
 		}
 	}
 }
+
+// TestAssistantGitStatusRefusedMidwayReturnsOnlyTheRefusal: when the
+// account share ends between run.git.status's git commands, the
+// assistant's socket returns the refusal and no branch, head or change.
+func TestAssistantGitStatusRefusedMidwayReturnsOnlyTheRefusal(t *testing.T) {
+	var e *testEnv
+	var other *domain.Member
+	e, _ = statusSession(t, func(ctx context.Context, id runtime.ID, argv []string, dir string) (int, string, string, error) {
+		code, out, stderr, err := repoLocalExec(ctx, id, argv, dir)
+		if slices.Contains(argv, "status") {
+			if _, revokeErr := e.store.RevokeAccountShare(ctx, e.member.ID, other.ID); revokeErr != nil {
+				t.Error(revokeErr)
+			}
+		}
+		return code, out, stderr, err
+	})
+	_, other = addMember(t, e, "Shared reader", domain.RoleCollaborator, false)
+	if _, err := e.store.ShareAccount(t.Context(), e.member.ID, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	var raw json.RawMessage
+	err := coordtransport.Call(t.Context(), assistantSocket(t, e, other.ID), protocol.MethodRunGitStatus, protocol.RunGitStatusParams{RunID: string(e.run.ID)}, &raw)
+	if rpcCode(coordtransport.ProtocolError(err)) != protocol.CodeDenied || len(raw) != 0 {
+		t.Fatalf("run.git.status = %s, %v; want only the refusal", raw, err)
+	}
+}
