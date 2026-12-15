@@ -139,6 +139,8 @@ import type {
   CloseOutcome,
   LaunchWaiting,
   Run,
+  RunCarry,
+  CarryMark,
   RunListParams,
   RunListResult,
   RunCloseCheck,
@@ -337,6 +339,7 @@ export type ApiErrorData = { refusal?: EdgeRefusal; edge_path?: EdgePath; retire
 export const codeNotFound = -32000
 export const codeDenied = -32001
 export const codeInvalidState = -32002
+export const codeConflict = -32003
 export const codeUnavailable = -32004
 export const codeUpgradeRequired = -32005
 export const codeMethodNotFound = -32601
@@ -1231,6 +1234,12 @@ export const api = {
   agentInstall: (name: string, enhanced: boolean) =>
     call<AgentInstallResult>('agent.install', { name, ...(enhanced ? { enhanced } : {}) }),
   agentRemove: (name: string) => call<AgentRemoveResult>('agent.remove', { name }),
+  /** Changes the mark of the session's tree; `expectedVersion` is the version shown, 0 for none. */
+  carrySet: (runID: string, state: CarryMark, expectedVersion: number) =>
+    call<RunCarry>('assistant.carry.set', { run_id: runID, state, expected_version: expectedVersion }),
+  carryAdopt: (runIDs: string[]) => call<RunCarry[]>('assistant.carry.adopt', { run_ids: runIDs }),
+  /** Lets a carried session's tree merge its own pull requests. */
+  carryLift: (runID: string) => call<Record<string, never>>('carry.lift', { run_id: runID }),
   runProtect: (runID: string, protect: boolean) =>
     call<unknown>('run.protect', { run_id: runID, protected: protect }),
   runArchive: (runID: string, archived: boolean) =>

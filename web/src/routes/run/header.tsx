@@ -4,6 +4,7 @@ import { ArrowUpRight, Camera, Copy, Eye, MessageSquarePlus, MessagesSquare, Net
 import { permissionLabel, permissions } from '@/components/launch/permission-control'
 import { ReasonWarning } from '@/components/reason-warning'
 import { RunActions, type MenuPoint } from '@/components/run-actions'
+import { Slot } from '@/components/slots'
 import { UnpublishedBranches } from '@/components/unpublished-branches'
 import { narrowBelow } from '@/components/tiles/area'
 import { ConnectionLine } from '@/components/shell/connection'
@@ -571,6 +572,7 @@ export function RunHeader({
         {!keyboard && <WaitLine run={run} />}
         {!keyboard && <ReasonWarning warning={run.warning} className="border-b border-seam px-4 py-1" />}
         {!keyboard && <RunLineage run={run} />}
+        {!keyboard && <Slot name="run:strip" run={run} />}
         <UnpublishedBranches run={run} className="border-b border-seam px-4 py-2" />
         {dialogs}
       </>
@@ -667,6 +669,7 @@ export function RunHeader({
         {run.mode === 'acp' && <PresenceErrors run={run} agent={agent} />}
       </div>
       <RunLineage run={run} />
+      <Slot name="run:strip" run={run} />
       <UnpublishedBranches run={run} className="border-b border-seam px-4 py-2" />
       <div aria-hidden={!controls || undefined} className="contents">
         <ConnectionLine className="border-b border-seam px-4 py-1" />

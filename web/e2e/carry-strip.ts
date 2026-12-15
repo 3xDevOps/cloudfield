@@ -1,0 +1,122 @@
+// A carried session, planted in the browser for the work strip's specs. The
+// server sends a session's carried state to its owner only while
+// assistant-carry-answers is on, and a sandbox's confinement is fixed when
+// it starts, so the session, its state and the server's answers to the
+// strip's buttons are answered here, by the server's rules for them; what is
+// under test is what the strip says and what each button sends.
+
+import type { Locator, Page } from '@playwright/test'
+import type { Aether } from './fixtures'
+import { memberID, seedWorkspace } from './harness/setup'
+
+export type Mark = 'carried' | 'ask_first' | 'taken_over'
+
+export interface CarryState {
+  mode: 'confined' | 'fallback' | 'off'
+  reason?: string
+  lifted_at?: string
+  liftable?: boolean
+  mark?: Mark
+  version: number
+  pre_setup?: boolean
+}
+
+export interface Sent {
+  method: string
+  params: Record<string, unknown>
+}
+
+export interface Plant {
+  carry?: CarryState
+  /** The sandbox's mode, why it is fallback, and the tree's lift, which a change of mark keeps. */
+  sandbox: { mode: 'confined' | 'fallback'; reason?: string }
+  lifted?: string
+  sent: Sent[]
+  /** Answers the next set, adopt or lift with this refusal. */
+  refuse?: { status: number; code: number; message: string }
+}
+
+export const runID = 'run-carry-1'
+const title = 'Add retry to the nightly export job'
+
+const allowed: Record<string, Mark[]> = { '': ['carried'], carried: ['ask_first', 'taken_over'], ask_first: ['carried', 'taken_over'], taken_over: ['carried'] }
+// store.CarryStateWords.
+const words: Record<string, string> = { '': 'not carried', carried: 'carried', ask_first: 'ask me first on this one', taken_over: 'taken over' }
+
+function marked(plant: Plant, mark: Mark, version: number): CarryState {
+  const mode = mark === 'taken_over' ? 'off' : plant.sandbox.mode
+  const lifted = mark === 'taken_over' ? undefined : plant.lifted
+  return {
+    mode, mark, version, lifted_at: lifted,
+    reason: mode === 'fallback' ? plant.sandbox.reason : undefined,
+    liftable: mode === 'confined' && !lifted ? true : undefined,
+  }
+}
+
+/** Plants alice's session with `carry`; `open` puts the same session on another of her pages. */
+export async function plantCarried(page: Page, aether: Aether, carry: CarryState | undefined, sandbox: Plant['sandbox'] = { mode: 'confined' }) {
+  const alice = await aether.member('alice')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
+  const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
+  const owner = await memberID(alice)
+  const plant: Plant = { carry, sandbox, lifted: carry?.lifted_at, sent: [] }
+  const iso = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString()
+  const run = () => ({
+    id: runID, workspace_id: workspaces[0].id, member_id: owner, account_member_id: owner, task: title, title, harness: 'claude', mode: 'tui',
+    status: 'running', state: 'working', status_seq: 5, branch: `cloudfield/${runID}`, created_at: iso(30), started_at: iso(30),
+    status_changed_at: iso(30), sandbox: { state: 'running' }, carry: plant.carry,
+  })
+  const open = async (on: Page) => {
+    await on.route('**/api/v1/run.list', (route) => {
+      const { ids } = (route.request().postDataJSON() ?? {}) as { ids?: string[] }
+      return route.fulfill({ json: { runs: !ids || ids.includes(runID) ? [run()] : [] } })
+    })
+    await on.route('**/api/v1/run.get', (route) => route.fulfill({ json: { run: run() } }))
+    const answer = (method: string, change: (params: Record<string, unknown>) => { status: number; json: unknown }) =>
+      on.route(`**/api/v1/${method}`, (route) => {
+        const params = (route.request().postDataJSON() ?? {}) as Record<string, unknown>
+        plant.sent.push({ method, params })
+        const refused = plant.refuse
+        plant.refuse = undefined
+        if (refused) return route.fulfill({ status: refused.status, json: { error: { code: refused.code, message: refused.message } } })
+        return route.fulfill(change(params))
+      })
+    await answer('assistant.carry.set', ({ state, expected_version }) => {
+      const now: CarryState = plant.carry ?? { mode: 'off', version: 0 }
+      const result = (c: CarryState) => ({ run_id: runID, root_run_id: runID, mark: c.mark, version: c.version })
+      if (expected_version !== now.version) {
+        return { status: 409, json: { error: { code: -32003, message: `changed on another device: it is now ${words[now.mark ?? '']}`, data: result(now) } } }
+      }
+      if (!allowed[now.mark ?? ''].includes(state as Mark)) {
+        return { status: 400, json: { error: { code: -32602, message: `${words[now.mark ?? '']} cannot change to ${words[state as string]}` } } }
+      }
+      plant.carry = marked(plant, state as Mark, now.version + 1)
+      return { status: 200, json: result(plant.carry) }
+    })
+    // A tree carried after its launch keeps the sandbox it started with, which is not confined.
+    await answer('assistant.carry.adopt', () => {
+      plant.sandbox = { mode: 'fallback', reason: 'running' }
+      plant.carry = marked(plant, 'carried', 1)
+      return { status: 200, json: [{ run_id: runID, root_run_id: runID, mark: 'carried', version: 1 }] }
+    })
+    await answer('carry.lift', () => {
+      plant.lifted = new Date().toISOString()
+      plant.carry = plant.carry && { ...plant.carry, lifted_at: plant.lifted, liftable: undefined }
+      return { status: 200, json: {} }
+    })
+  }
+  await open(page)
+  return { url: `${alice.url}&run=${runID}`, plant, open }
+}
+
+/** The work strip of the session's header. */
+export const strip = (page: Page): Locator => page.locator('[data-slot="work-strip"]:visible')
+
+export const lines = {
+  confined: 'Carried by your Assistant: answers routine questions and one-time permissions · cannot merge',
+  fallback: "Carried by your Assistant: answers only with this session's own default · cannot merge",
+  lifted: 'Carried by your Assistant · may merge',
+  askFirst: 'Your Assistant asks you first on this one',
+  takenOver: 'You took this over. Your Assistant does nothing here.',
+  preSetup: 'Not carried: started before you set up your Assistant',
+}

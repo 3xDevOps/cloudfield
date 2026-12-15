@@ -429,6 +429,32 @@ export interface PublishRefusal {
   kept?: boolean
 }
 
+/** A carried tree's mark, as `assistant.carry.set` writes it. */
+export type CarryMark = 'carried' | 'ask_first' | 'taken_over'
+
+/**
+ * A session's carried state, sent to its owner only. `reason` says why a carried session is in `fallback`; `lifted_at`
+ * is when its tree was let merge; `version` is the mark's, 0 for none. `pre_setup` marks a live root session no mark
+ * carries.
+ */
+export interface RunCarryState {
+  mode: 'confined' | 'fallback' | 'off'
+  reason?: string
+  lifted_at?: string
+  liftable?: boolean
+  mark?: CarryMark
+  version: number
+  pre_setup?: boolean
+}
+
+/** `assistant.carry.set`'s and `assistant.carry.adopt`'s answer for one session. */
+export interface RunCarry {
+  run_id: string
+  root_run_id: string
+  mark?: CarryMark
+  version: number
+}
+
 export interface Run {
   id: string
   /** Identifier of the Linear issue the run works on, such as ENG-123. */
@@ -550,6 +576,8 @@ export interface Run {
   publish_refusals?: PublishRefusal[]
   /** An open session's diff that a refusal of its checkout's objects stopped, since that refusal began: a check past its ceiling or a cut-short loose object, never one that runs or waits to run again. */
   checkout_refused?: NotCurrent
+  /** Sent to the session's owner only, while the server carries sessions. */
+  carry?: RunCarryState
   /** Holder of the run's control lease; '' means nobody, absent on older gateways. */
   controller_member_id?: string
   /** Latest holder of that lease, the current one included; absent until someone has held it since the server started, and on older gateways. */
