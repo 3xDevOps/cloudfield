@@ -269,7 +269,7 @@ func (s *Service) Decide(ctx context.Context, runID domain.RunID, id string, all
 		return Request{}, fmt.Errorf("carry: read session %s: %w", row.RunID, err)
 	}
 	if run.Status.Terminal() {
-		if err := s.WithdrawClosed(ctx, run.ID); err != nil {
+		if err = s.WithdrawClosed(ctx, run.ID); err != nil {
 			return Request{}, err
 		}
 		return Request{}, refused(ErrClosed, "session %s is closed, so its request was withdrawn", run.ID)

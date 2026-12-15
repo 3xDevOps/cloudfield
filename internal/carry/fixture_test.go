@@ -8,6 +8,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/carry/carrytest"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
@@ -77,11 +78,11 @@ func (f *fixture) run(t *testing.T, owner domain.MemberID) *domain.Run {
 }
 
 // start records a sandbox start of run as the confinement decision does.
-func (f *fixture) start(t *testing.T, run domain.RunID, sandbox string, confined bool, reason carry.Reason) {
+func (f *fixture) start(t *testing.T, run domain.RunID, sandbox string, confined bool, code reason.Reason) {
 	t.Helper()
 	f.now = f.now.Add(time.Minute)
 	if err := f.db.RecordCarrySandbox(context.Background(), store.CarrySandbox{
-		RunID: run, Sandbox: sandbox, Confined: confined, Reason: string(reason), StartedAt: f.now,
+		RunID: run, Sandbox: sandbox, Confined: confined, Reason: string(code), StartedAt: f.now,
 	}); err != nil {
 		t.Fatal(err)
 	}
