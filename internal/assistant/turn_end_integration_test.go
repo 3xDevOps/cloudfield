@@ -171,6 +171,8 @@ func (h *backgroundHost) AssistantAccount(context.Context, domain.MemberID, stri
 
 func (h *backgroundHost) AssistantSignInRecorded(domain.MemberID) (bool, error) { return true, nil }
 
+func (h *backgroundHost) AssistantDisk(domain.MemberID) *protocol.AssistantDisk { return nil }
+
 // backgroundCaller is the server behind the tool socket: it lists Claude Code as
 // the member's agent and records every other call.
 type backgroundCaller struct{ actionServer }

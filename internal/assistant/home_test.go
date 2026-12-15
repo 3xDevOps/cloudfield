@@ -12,7 +12,12 @@ import (
 )
 
 // fakeHost records what was discarded and removed, and runs no adapter.
-type fakeHost struct{ discarded, removed []domain.MemberID }
+type fakeHost struct {
+	discarded, removed []domain.MemberID
+	disk               *protocol.AssistantDisk
+}
+
+func (h *fakeHost) AssistantDisk(domain.MemberID) *protocol.AssistantDisk { return h.disk }
 
 func (*fakeHost) AssistantAdapter(string) (scheduler.AssistantLaunch, error) {
 	return scheduler.AssistantLaunch{}, errors.New("fakeHost: no adapter")

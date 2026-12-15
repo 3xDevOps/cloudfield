@@ -117,6 +117,7 @@ type Host interface {
 	AssistantLoginFound(member domain.MemberID, agent string) (bool, error)
 	AssistantAccount(ctx context.Context, member domain.MemberID, agent string) (protocol.AssistantAccount, error)
 	AssistantSignInRecorded(member domain.MemberID) (bool, error)
+	AssistantDisk(member domain.MemberID) *protocol.AssistantDisk
 }
 
 type Service struct {
@@ -385,6 +386,9 @@ func (s *Service) Status(ctx context.Context, id domain.MemberID) (protocol.Assi
 		AutoApprove: settings.AutoApprove, SuggestAutoApprove: settings.SuggestAutoApprove, ShareView: settings.ShareView,
 		PreferencesEnabled: settings.PreferencesEnabled, Temporary: settings.Temporary, ApprovalChosen: settings.ApprovalChosen,
 		SignInRecorded: recorded, UseAssistant: settings.UseAssistant,
+	}
+	if s.cfg.Sandbox {
+		status.Disk = s.cfg.Host.AssistantDisk(id)
 	}
 	switch {
 	case live != nil:

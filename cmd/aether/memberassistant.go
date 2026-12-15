@@ -40,21 +40,40 @@ func memberAssistant(args []string) error {
 	default:
 		return fmt.Errorf("--auto-approve %q: want on or off", *auto)
 	}
-	return withControl(func(c *protocol.Client) error {
-		var settings protocol.AssistantSettings
-		if err := c.Call(protocol.MethodAssistantSettings, p, &settings); err != nil {
-			return err
+	return withControl(func(c *protocol.Client) error { return assistantSettings(c, os.Stdout, p) })
+}
+
+func assistantSettings(c *protocol.Client, w io.Writer, p protocol.AssistantSettingsParams) error {
+	var settings protocol.AssistantSettings
+	if err := c.Call(protocol.MethodAssistantSettings, p, &settings); err != nil {
+		return err
+	}
+	var status protocol.AssistantStatus
+	if err := c.Call(protocol.MethodAssistantStatus, nil, &status); err != nil {
+		return err
+	}
+	state := "off: each action below waits for your approval on a card"
+	if settings.AutoApprove {
+		state = "on: the actions below run without a card, noted in the transcript first"
+	}
+	out := "auto-approve  " + state + "\n" +
+		"covers        launching sessions, messaging and stopping your own sessions, saving your environment\n" +
+		"always asks   messaging or stopping another member's session\n" +
+		"not covered   the assistant's own shell and file tools, which never ask\n"
+	if d := status.Disk; d != nil {
+		measured := d.MeasuredAt
+		if at, err := time.Parse(time.RFC3339, d.MeasuredAt); err == nil {
+			measured = at.Local().Format("2006-01-02 15:04")
 		}
-		state := "off: each action below waits for your approval on a card"
-		if settings.AutoApprove {
-			state = "on: the actions below run without a card, noted in the transcript first"
+		if d.Uncounted {
+			out += fmt.Sprintf("files         too many files and folders to measure (measured %s); New conversation deletes the conversation files\n", measured)
+		} else {
+			out += fmt.Sprintf("files         %s of %s (conversation %s, history %s; measured %s)\n",
+				protocol.DiskSize(d.Bytes), protocol.DiskSize(d.LimitBytes), protocol.DiskSize(d.Parts.Home), protocol.DiskSize(d.Parts.History), measured)
 		}
-		fmt.Println("auto-approve  " + state)
-		fmt.Println("covers        launching sessions, messaging and stopping your own sessions, saving your environment")
-		fmt.Println("always asks   messaging or stopping another member's session")
-		fmt.Println("not covered   the assistant's own shell and file tools, which never ask")
-		return nil
-	})
+	}
+	_, err := io.WriteString(w, out)
+	return err
 }
 
 // memberAssistantRules implements `aether member assistant rules`: it lists

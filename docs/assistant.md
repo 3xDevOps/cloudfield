@@ -70,6 +70,29 @@ mounted. Each VM gets an empty disk,
 name replaces; removing the assistant removes it. Conversations still
 resume, from `~/.codex/sessions`.
 
+With the server option `assistant-sandbox` on, the server measures
+`<data>/assistant/<member>` at each start of the assistant, which also
+follows every turn, and when a one-off session ends. The conversation files
+in its home and the history (`items.jsonl`, `history/` and `one-offs/`) may
+take 2 GiB together. At or over that, or with more than 2,000,000 files and
+folders in one part or folders nested more than 256 deep, a new turn,
+one-off or side question is refused with the size it measured, for
+example:
+
+```
+scheduler: your Assistant's files take 2.1 GB, over their 2.0 GB limit (conversation files 1.9 GB, history 0.2 GB, measured 2026-12-15 10:04:00 UTC). New turns start again below it: New conversation deletes the conversation files; Delete history deletes the history
+```
+
+A sign-in is never refused. Each start measures again before it refuses, so
+the next start after **New conversation** or **Delete history** passes once
+the files are below the limit. The adapter install, the managed settings
+and the VM database disks count in your disk use, not in the limit:
+`cfd member assistant` shows the last measure as
+`files  <size> of <limit> (conversation <size>, history <size>; measured <time>)`,
+and disk cleanup counts the whole directory in your use
+([failure-handling.md](failure-handling.md#recover-from-disk-pressure)) but deletes nothing
+in it.
+
 The assistant starts again after every turn. When a turn ends, the server
 stops the adapter and everything the turn started, including commands left
 running in the assistant's shell and the agent's own timers, then starts the

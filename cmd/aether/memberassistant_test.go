@@ -8,6 +8,34 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
+func TestMemberAssistantShowsTheAssistantFiles(t *testing.T) {
+	at := time.Date(2026, 12, 15, 10, 4, 0, 0, time.Local)
+	head := "auto-approve  off: each action below waits for your approval on a card\n" +
+		"covers        launching sessions, messaging and stopping your own sessions, saving your environment\n" +
+		"always asks   messaging or stopping another member's session\n" +
+		"not covered   the assistant's own shell and file tools, which never ask\n"
+	for _, tc := range []struct {
+		name string
+		disk *protocol.AssistantDisk
+		want string
+	}{
+		{"unmeasured", nil, head},
+		{"measured", &protocol.AssistantDisk{Bytes: 3 << 29, LimitBytes: 2 << 30, Parts: protocol.AssistantDiskParts{Home: 1 << 30, History: 1 << 29}, MeasuredAt: at.Format(time.RFC3339)},
+			head + "files         1.5 GB of 2.0 GB (conversation 1.0 GB, history 0.5 GB; measured 2026-12-15 10:04)\n"},
+		{"uncounted", &protocol.AssistantDisk{Uncounted: true, LimitBytes: 2 << 30, MeasuredAt: at.Format(time.RFC3339)},
+			head + "files         too many files and folders to measure (measured 2026-12-15 10:04); New conversation deletes the conversation files\n"},
+	} {
+		c := fakeControlMethods(t, map[string]*fakeReply{
+			protocol.MethodAssistantSettings: {result: protocol.AssistantSettings{}},
+			protocol.MethodAssistantStatus:   {result: protocol.AssistantStatus{Disk: tc.disk}},
+		})
+		var out strings.Builder
+		if err := assistantSettings(c, &out, protocol.AssistantSettingsParams{}); err != nil || out.String() != tc.want {
+			t.Errorf("%s: output %q, %v; want %q", tc.name, out.String(), err, tc.want)
+		}
+	}
+}
+
 func TestAssistantRulesListsAndRevokes(t *testing.T) {
 	at := time.Date(2026, 11, 3, 14, 2, 0, 0, time.Local)
 	c := fakeControlMethods(t, map[string]*fakeReply{
