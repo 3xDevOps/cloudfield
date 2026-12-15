@@ -1043,8 +1043,9 @@ different labels. Model output varies between sessions, so a few sessions per sc
 shows a direction, not a proof. Scripted tests of the scorer itself,
 `go test ./internal/assistant/eval`, run in `make test`. They also check,
 without a model, that every tool a scenario's checks name is in the
-assistant's list with `assistant-access` on, and that the fake answers each
-read the reads scenarios need.
+assistant's list with `assistant-access` on, that the fake answers every
+read a reads scenario's `called` groups accept, and that the canned run rows
+and file lists have the shape the server returns.
 
 ## Session prompt eval
 
