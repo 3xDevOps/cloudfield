@@ -144,6 +144,12 @@ func TestCarryCIUsesPinnedBase(t *testing.T) {
 			t.Fatalf("scan recorded at %s, want %s", row.BaseCommit, step.commit)
 		}
 	}
+	if _, _, err := ci.CheckMode(t.Context(), "acme/app", "ws-1", writes, "mem-1"); err != nil {
+		t.Fatal(err)
+	}
+	if mode, why, err := ci.CIMode(t.Context(), "acme/app"); err != nil || mode != ModeConfined {
+		t.Fatalf("a stored scan decided a later read: %s, %s, %v", mode, why, err)
+	}
 	if _, _, err := ci.CheckMode(t.Context(), "acme/app", "ws-1", "main", "mem-1"); err == nil {
 		t.Fatal("a branch name was scanned in place of a commit")
 	}
@@ -187,7 +193,7 @@ func TestRepoFallbackGateWalk(t *testing.T) {
 			t.Fatal(err)
 		}
 		ci.reads.Wait()
-		mode, why, err := ci.CIMode(t.Context(), "acme/app")
+		mode, why, err := ci.CheckMode(t.Context(), "acme/app", "ws-1", "abc123", "mem-1")
 		if err != nil {
 			t.Fatal(err)
 		}

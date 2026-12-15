@@ -104,8 +104,9 @@ func (c *CI) CheckMode(ctx context.Context, repository string, ws domain.Workspa
 	return mode, why, nil
 }
 
-// CIMode is the mode and reason repository's GitHub Actions give its
-// carried sessions.
+// CIMode is the mode and reason the default GitHub reported for repository
+// and a workspace admin's statement give its carried sessions. The workflow
+// files count only at a start, through CheckMode at that start's commit.
 func (c *CI) CIMode(ctx context.Context, repository string) (Mode, reason.Reason, error) {
 	if repository == "" {
 		return ModeConfined, "", nil
@@ -117,7 +118,7 @@ func (c *CI) CIMode(ctx context.Context, repository string) (Mode, reason.Reason
 	if err != nil {
 		return ModeOff, "", err
 	}
-	mode, why := ciMode(ci.Default, ci.Stated, ci.ExplicitWrite, ci.Unparsed)
+	mode, why := ciMode(ci.Default, ci.Stated, false, false)
 	return mode, why, nil
 }
 
