@@ -35,6 +35,15 @@ The Assistant does not:
 - show a card holding text shaped like a secret, such as a token beside the
   line it edits.
 - change a credential file, such as `.env`, `*.key` or anything under `.ssh`.
+- write, remove, rename from or to, or commit a file that sets how a
+  supported agent runs or signs in, in any folder of the checkout:
+  `.claude/settings.json`, `.claude/settings.local.json`,
+  `.codex/config.toml`, `.gemini/settings.json`, `.gemini/.env`,
+  `.pi/settings.json`, `.cursor/cli.json`, `.github/copilot/settings.json`,
+  `.github/copilot/settings.local.json`, `opencode.json`, `opencode.jsonc`,
+  and each agent's login files. The answer is `daily.checkout.change: The
+  Assistant does not change an agent's settings or sign-in files. Change
+  them yourself.`
 - push to the workspace's base branch or to the destination repository's
   default branch, read from the destination when the card is made and again
   when it runs. Open a pull request instead.

@@ -10,12 +10,14 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/push"
@@ -173,6 +175,9 @@ func (s *Server) readCheckoutChange(ctx context.Context, member domain.MemberID,
 		if secretscreen.CredentialFile(name) {
 			return checkoutChange{}, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("%s: %s is a credential file; the Assistant does not change it", checkoutMethod, name)}
 		}
+		if agentConfigPath(name) {
+			return checkoutChange{}, &protocol.Error{Code: protocol.CodeDenied, Message: checkoutMethod + ": The Assistant does not change an agent's settings or sign-in files. Change them yourself."}
+		}
 	}
 	run, err := s.reachableRun(ctx, member, domain.RunID(p.RunID))
 	if err != nil {
@@ -214,6 +219,22 @@ func (s *Server) readCheckoutChange(ctx context.Context, member domain.MemberID,
 		return c, perr
 	}
 	return c, screenedCard(checkoutMethod, &c.card)
+}
+
+// agentConfigPath reports whether name is a file that sets how a
+// supported agent runs or signs in, or a folder on the way to one, at the
+// checkout's root or in any folder of it.
+func agentConfigPath(name string) bool {
+	parts := strings.Split(strings.ToLower(path.Clean(name)), "/")
+	for _, config := range harness.AgentConfigPaths() {
+		want := strings.Split(strings.ToLower(config), "/")
+		for i := range parts {
+			if tail := parts[i:]; len(tail) <= len(want) && slices.Equal(tail, want[:len(tail)]) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s *Server) writeCard(ctx context.Context, member domain.MemberID, c *checkoutChange, was *protocol.DailyCheckoutPin) *protocol.Error {

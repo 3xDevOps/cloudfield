@@ -14,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	grants "github.com/3xDevOps/cloudfield/internal/grant"
+	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runrepo"
 	"github.com/3xDevOps/cloudfield/internal/secretscreen"
@@ -187,6 +188,42 @@ func TestDailyCheckoutRefusesAnExtraRepository(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(checkout, "b.txt")); err != nil {
 		t.Fatalf("b.txt: %v", err)
 	}
+}
+
+// TestDailyCheckoutRefusesAgentSignInConfig: no checkout card writes,
+// removes, renames from or to, or commits a supported agent's project
+// settings or sign-in file, at the checkout's root or in a folder.
+func TestDailyCheckoutRefusesAgentSignInConfig(t *testing.T) {
+	t.Parallel()
+	e, checkout := newCheckoutEnv(t)
+	writeFile(t, checkout, "settings.json", "{}\n")
+	run := string(e.run.ID)
+	content := "{}\n"
+	want := checkoutMethod + ": The Assistant does not change an agent's settings or sign-in files. Change them yourself."
+	for _, p := range []protocol.DailyCheckoutParams{
+		{Action: protocol.DailyCheckoutWrite, Path: ".claude/settings.json", Content: &content},
+		{Action: protocol.DailyCheckoutWrite, Path: ".claude/settings.local.json", Content: &content},
+		{Action: protocol.DailyCheckoutWrite, Path: "app/.claude/settings.local.json", Content: &content},
+		{Action: protocol.DailyCheckoutWrite, Path: ".codex/config.toml", Content: &content},
+		{Action: protocol.DailyCheckoutWrite, Path: "opencode.json", Content: &content},
+		{Action: protocol.DailyCheckoutWrite, Path: ".gemini/settings.json", Content: &content},
+		{Action: protocol.DailyCheckoutRename, Path: "settings.json", To: ".claude/settings.json"},
+		{Action: protocol.DailyCheckoutRename, Path: ".claude/settings.json", To: "settings.json"},
+		{Action: protocol.DailyCheckoutRename, Path: "a.txt", To: ".claude"},
+		{Action: protocol.DailyCheckoutRemove, Paths: []string{"a.txt", ".claude/settings.local.json"}},
+		{Action: protocol.DailyCheckoutCommit, Paths: []string{".claude/settings.json"}, Message: "settings"},
+	} {
+		p.RunID = run
+		if _, perr := checkoutCard(t, e, e.member.ID, p); perr == nil || perr.Code != protocol.CodeDenied || perr.Message != want {
+			t.Errorf("%s %s %s %v = %+v, want %q", p.Action, p.Path, p.To, p.Paths, perr, want)
+		}
+	}
+	for _, name := range harness.AgentConfigPaths() {
+		if _, perr := checkoutCard(t, e, e.member.ID, protocol.DailyCheckoutParams{Action: protocol.DailyCheckoutWrite, RunID: run, Path: name, Content: &content}); perr == nil || perr.Code != protocol.CodeDenied {
+			t.Errorf("write %s = %+v, want refused", name, perr)
+		}
+	}
+	mustCheckoutCard(t, e, protocol.DailyCheckoutParams{Action: protocol.DailyCheckoutRename, RunID: run, Path: "settings.json", To: "config/settings.json"})
 }
 
 func TestDailyCheckoutUploadNotOffered(t *testing.T) {
