@@ -10,8 +10,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"path"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -23,41 +25,82 @@ import (
 
 // Shape is what Reply keeps of a method's reply.
 type Shape struct {
+	// Params is a value of the type the method's handler decodes its
+	// params into; nil when it takes none.
+	Params any
 	// Fields are the reply's fields the assistant receives, as dotted
 	// paths with [] for each item of an array, such as "entries[].name";
-	// a path keeps everything below it. Every other field is dropped.
+	// a path keeps everything below it. Every other field is dropped, and
+	// a shape with none keeps nothing.
 	Fields []string
 	Files  Files
 }
 
 // Files says where a call names files of a checkout, for the files rule.
 type Files struct {
-	// Read is the request field naming a file the reply holds whole, under
+	// Read is the params field naming a file the reply holds whole, under
 	// content.
 	Read string
 	// List is the reply field listing paths, or entries whose Key field is
-	// a path; Dir is the request field those paths are relative to.
+	// a path; Dir is the params field those paths are relative to.
 	List, Key, Dir string
 }
 
-// ErrCredentialFile refuses a credential file, or a read whose content the
-// files rule cannot clear whole.
-var ErrCredentialFile = errors.New("credential file: not read")
+var (
+	// ErrCredentialFile refuses a credential file, or a read whose content
+	// the files rule cannot clear whole.
+	ErrCredentialFile = errors.New("credential file: not read")
+	// ErrParams refuses params the method's handler does not decode.
+	ErrParams = errors.New("invalid params")
+)
 
-// Request refuses a call that reads a credential file whole.
-func Request(s Shape, params json.RawMessage) error {
-	if s.Files.Read == "" {
-		return nil
+// Request is params as the method's handler decodes them, which the call
+// goes on with, so the files rule judges what the handler acts on; it
+// refuses a call that reads a credential file whole.
+func Request(s Shape, params json.RawMessage) (json.RawMessage, error) {
+	params, err := decoded(s.Params, params)
+	if err != nil {
+		return nil, err
 	}
-	if CredentialFile(stringField(params, s.Files.Read)) {
-		return ErrCredentialFile
+	if s.Files.Read != "" && CredentialFile(stringField(params, s.Files.Read)) {
+		return nil, ErrCredentialFile
 	}
-	return nil
+	return params, nil
+}
+
+// decoded is raw decoded into a value of typ's type as the handler decodes
+// it, then encoded again; a field the type lacks is refused.
+func decoded(typ any, raw json.RawMessage) (json.RawMessage, error) {
+	var none map[string]json.RawMessage
+	target := any(&none)
+	if typ != nil {
+		target = reflect.New(reflect.TypeOf(typ)).Interface()
+	}
+	if len(bytes.TrimSpace(raw)) > 0 {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(target); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrParams, err)
+		}
+		if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("%w: data after the params object", ErrParams)
+		}
+	}
+	if typ == nil {
+		if len(none) > 0 {
+			return nil, fmt.Errorf("%w: this method takes no params", ErrParams)
+		}
+		return json.RawMessage(`{}`), nil
+	}
+	return json.Marshal(target)
 }
 
 // Reply is reply as the assistant may receive it: the files rule, then
 // only s's fields, then the text rule on every string and key.
 func Reply(s Shape, params, reply json.RawMessage) (json.RawMessage, error) {
+	if len(s.Fields) == 0 {
+		return nil, errors.New("secretscreen: the method lists no fields")
+	}
 	dec := json.NewDecoder(bytes.NewReader(reply))
 	dec.UseNumber()
 	var v any

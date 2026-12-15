@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
@@ -65,9 +66,9 @@ func TestEveryStringOfANewReadIsScreened(t *testing.T) {
 // screen: files.read of .env is refused before it reaches the server, and
 // run.git.status returns no remote URL and no credential file.
 func TestRawSocketCallIsScreened(t *testing.T) {
-	t.Cleanup(AccessMethodForTest(protocol.MethodFilesRead, false, secretscreen.Shape{
+	t.Cleanup(AccessMethodForTest(protocol.MethodFilesRead, false, secretscreen.Shape{Params: protocol.FilesReadParams{},
 		Fields: []string{"content", "truncated", "binary", "size", "revision"}, Files: secretscreen.Files{Read: "path"}}))
-	t.Cleanup(AccessMethodForTest(protocol.MethodRunGitStatus, false, secretscreen.Shape{
+	t.Cleanup(AccessMethodForTest(protocol.MethodRunGitStatus, false, secretscreen.Shape{Params: protocol.RunIDParams{},
 		Fields: []string{"branch", "head", "detached", "unborn", "changes", "truncated", "upstream"}, Files: secretscreen.Files{List: "changes", Key: "path"}}))
 	remote := "https://x-access-token:" + screenToken + "@github.com/acme/api.git"
 	cannedReplies[protocol.MethodRunGitStatus] = `{"branch":"main","head":"abc","changes":[{"path":".env","status":"M"},{"path":"a.go","status":"M"}],` +
@@ -90,5 +91,97 @@ func TestRawSocketCallIsScreened(t *testing.T) {
 	if _, ok := status["remotes"]; ok || strings.Contains(string(raw), "x-access-token") || strings.Contains(string(raw), "ghp_") ||
 		strings.Contains(string(raw), ".env") || !strings.Contains(string(raw), "a.go") {
 		t.Fatalf("run.git.status = %s, want no remote, no .env and a.go", raw)
+	}
+}
+
+// TestScreenJudgesTheParamsTheHandlerDecodes: a key that differs from the
+// files rule's only in case is the one the handler decodes, so the rule
+// judges that one: files.read of .env named by PATH is refused before it
+// reaches the server, and files.tree of .ssh named by Path drops config.
+func TestScreenJudgesTheParamsTheHandlerDecodes(t *testing.T) {
+	t.Cleanup(AccessMethodForTest(protocol.MethodFilesRead, false, secretscreen.Shape{Params: protocol.FilesReadParams{},
+		Fields: []string{"content"}, Files: secretscreen.Files{Read: "path"}}))
+	t.Cleanup(AccessMethodForTest(protocol.MethodFilesTree, false, secretscreen.Shape{Params: protocol.FilesTreeParams{},
+		Fields: []string{"entries"}, Files: secretscreen.Files{List: "entries", Key: "name", Dir: "path"}}))
+	cannedReplies[protocol.MethodFilesTree] = `{"entries":[{"name":"config"},{"name":"id_ed25519.pub"}]}`
+	t.Cleanup(func() { delete(cannedReplies, protocol.MethodFilesTree) })
+	fc := &cannedCaller{}
+	sock := serveServer(t, &Server{Caller: fc, Member: "m1", Access: true, RefuseAccess: allowReads})
+	read := json.RawMessage(`{"workspace_id":"ws-1","run_id":"run-1","path":"README.md","PATH":".env"}`)
+	err := coordtransport.Call(t.Context(), sock, protocol.MethodFilesRead, read, nil)
+	if err == nil || !strings.Contains(err.Error(), "credential file: not read") {
+		t.Fatalf("files.read naming .env by PATH = %v, want it refused as a credential file", err)
+	}
+	if got := fc.called(); len(got) != 0 {
+		t.Fatalf("files.read naming .env by PATH reached the server: %v", got)
+	}
+	if err = coordtransport.Call(t.Context(), sock, protocol.MethodFilesRead, json.RawMessage(`{"workspace_id":"ws-1","path":"a.go","dir":".ssh"}`), nil); rpcCode(t, err) != protocol.CodeInvalidParams {
+		t.Fatalf("files.read with a field it does not take = %v, want invalid params", err)
+	}
+	var tree map[string]any
+	if err = coordtransport.Call(t.Context(), sock, protocol.MethodFilesTree, json.RawMessage(`{"workspace_id":"ws-1","Path":".ssh"}`), &tree); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := json.Marshal(tree); strings.Contains(string(raw), `"config"`) || !strings.Contains(string(raw), "id_ed25519.pub") {
+		t.Fatalf("files.tree of .ssh named by Path = %s, want only the public key", raw)
+	}
+}
+
+// errorCaller answers every call with err.
+type errorCaller struct{ err *protocol.Error }
+
+func (c errorCaller) Call(context.Context, string, json.RawMessage) (json.RawMessage, *protocol.Error) {
+	return nil, c.err
+}
+
+// countMarks counts the conversation marks s's reads make.
+func countMarks(s *Server) *atomic.Int32 {
+	var n atomic.Int32
+	s.ReadPassed = func(context.Context) { n.Add(1) }
+	return &n
+}
+
+// TestAReadsErrorIsScreenedAndMarks: an error a read returns, which can
+// carry outside text such as git's, passes the text rule, and marks the
+// conversation, since the assistant receives it.
+func TestAReadsErrorIsScreenedAndMarks(t *testing.T) {
+	withTestRead(t)
+	s := &Server{Caller: errorCaller{&protocol.Error{Code: protocol.CodeInternal, Message: "git: fatal: https://x:" + screenToken + "@h/r " + screenToken,
+		Data: json.RawMessage(`{"stderr":"` + screenToken + `"}`)}}, Member: "m1", Access: true, RefuseAccess: allowReads}
+	marks := countMarks(s)
+	_, perr := s.dispatch(t.Context(), protocol.Request{Method: testRead, Params: json.RawMessage(`{}`)})
+	if perr == nil || strings.Contains(perr.Message, "ghp_") || strings.Contains(string(perr.Data), "ghp_") {
+		t.Fatalf("error of a read = %+v, want it screened", perr)
+	}
+	if marks.Load() != 1 {
+		t.Fatalf("marks after a read's error = %d, want 1", marks.Load())
+	}
+}
+
+// TestAReadTheScreenRefusesDoesNotMark: a read whose reply the screen
+// refuses whole gives the assistant no text the read returned, so it does
+// not mark the conversation.
+func TestAReadTheScreenRefusesDoesNotMark(t *testing.T) {
+	t.Cleanup(AccessMethodForTest(protocol.MethodFilesRead, false, secretscreen.Shape{Params: protocol.FilesReadParams{},
+		Fields: []string{"content", "truncated"}, Files: secretscreen.Files{Read: "path"}}))
+	cannedReplies[protocol.MethodFilesRead] = `{"content":"plain","truncated":true}`
+	t.Cleanup(func() { delete(cannedReplies, protocol.MethodFilesRead) })
+	s := &Server{Caller: &cannedCaller{}, Member: "m1", Access: true, RefuseAccess: allowReads}
+	marks := countMarks(s)
+	_, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodFilesRead, Params: json.RawMessage(`{"workspace_id":"ws-1","path":"big.log"}`)})
+	if perr == nil || marks.Load() != 0 {
+		t.Fatalf("truncated read = %v with %d marks, want it refused and no mark", perr, marks.Load())
+	}
+}
+
+// TestAMethodWithNoFieldListReturnsNothing: a method of accessTiers with
+// no field list fails closed.
+func TestAMethodWithNoFieldListReturnsNothing(t *testing.T) {
+	t.Cleanup(AccessMethodForTest("test.bare", false, secretscreen.Shape{}))
+	cannedReplies["test.bare"] = `{"content":"x","extra":"y"}`
+	t.Cleanup(func() { delete(cannedReplies, "test.bare") })
+	s := &Server{Caller: &cannedCaller{}, Member: "m1", Access: true, RefuseAccess: allowReads}
+	if out, perr := s.dispatch(t.Context(), protocol.Request{Method: "test.bare", Params: json.RawMessage(`{}`)}); perr == nil {
+		t.Fatalf("a method with no field list = %s, want it refused", out)
 	}
 }

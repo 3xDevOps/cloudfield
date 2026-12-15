@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -17,8 +18,10 @@ import (
 // an approved card.
 var accessTiers = map[string]string{}
 
-// fields is, per method of accessTiers, what secretscreen.Reply keeps of
-// its reply: the fields the assistant receives, and where it names files.
+// fields is, per method of accessTiers, its params type and what
+// secretscreen.Reply keeps of its reply: the fields the assistant
+// receives, and where it names files. A method without an entry returns
+// nothing.
 var fields = map[string]secretscreen.Shape{}
 
 // tier is method's tier and whether the socket serves it: tiers always,
@@ -71,10 +74,29 @@ func accessShape(method string) (secretscreen.Shape, bool) {
 }
 
 func screenError(method string, err error) *protocol.Error {
-	if errors.Is(err, secretscreen.ErrCredentialFile) {
-		return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": " + err.Error()}
+	code := protocol.CodeInternal
+	switch {
+	case errors.Is(err, secretscreen.ErrCredentialFile):
+		code = protocol.CodeDenied
+	case errors.Is(err, secretscreen.ErrParams):
+		code = protocol.CodeInvalidParams
 	}
-	return &protocol.Error{Code: protocol.CodeInternal, Message: method + ": " + err.Error()}
+	return &protocol.Error{Code: code, Message: method + ": " + err.Error()}
+}
+
+// screenReply is what leaves the socket of a call of accessTiers: its
+// result through the screen, or its error through the text rule, without
+// the error's data. received reports whether that holds text the call
+// returned, which a reply the screen refused does not.
+func screenReply(method string, shape secretscreen.Shape, params, result json.RawMessage, rpcErr *protocol.Error) (_ json.RawMessage, _ *protocol.Error, received bool) {
+	if rpcErr != nil {
+		return nil, &protocol.Error{Code: rpcErr.Code, Message: secretscreen.Text(rpcErr.Message)}, true
+	}
+	result, err := secretscreen.Reply(shape, params, result)
+	if err != nil {
+		return nil, screenError(method, err), false
+	}
+	return result, nil, true
 }
 
 // AccessMethodForTest adds method to accessTiers, confirmed or a read, and

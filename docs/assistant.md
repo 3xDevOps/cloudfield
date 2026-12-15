@@ -431,12 +431,13 @@ path; its user name, password, query and fragment are dropped, and a path part
 longer than 24 characters or holding a digit reads `*`. Each read returns only
 the fields it lists.
 
-After the assistant reads something through one of these reads, it asks before
-every action for the rest of that conversation: grants, approval rules and
-auto-approval pass nothing in it, and a pause, resume, watch or saved
-preference shows its card too. A conversation that had a turn before the server
-last started counts as one that did. **New conversation** starts one that has
-not.
+After one of these reads returns text to the assistant, a result or an error,
+it asks before every action for the rest of that conversation: grants, approval
+rules and auto-approval pass nothing in it, and a pause, resume, watch or saved
+preference shows its card too. A read refused whole, such as
+`credential file: not read`, returns none. A conversation that had a turn
+before the server last started counts as one that did. **New conversation**
+starts one that has not.
 
 Only a turn you started reads: a turn a connector such as ChatGPT started gets
 `<method> is not available to connector turns`. A connector cannot ask in a

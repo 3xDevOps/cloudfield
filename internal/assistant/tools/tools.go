@@ -142,7 +142,8 @@ type Server struct {
 	// accessTiers passed in it. Then every call that changes state shows
 	// its card. Nil marks none.
 	Marked func(ctx context.Context) bool
-	// ReadPassed marks the conversation once a read of accessTiers passed.
+	// ReadPassed marks the conversation once a read of accessTiers returned
+	// text, a result or an error, to the assistant.
 	ReadPassed func(ctx context.Context)
 	// RefuseAccess refuses a call of accessTiers no turn the member started
 	// may make now, before any card. Nil refuses every one.
@@ -260,9 +261,11 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMe
 			slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", "refused")
 			return nil, rpcErr
 		}
-		if err := secretscreen.Request(shape, req.Params); err != nil {
+		params, err := secretscreen.Request(shape, req.Params)
+		if err != nil {
 			return nil, screenError(req.Method, err)
 		}
+		req.Params = params
 	}
 	if req.Method == protocol.MethodQuestionAnswer {
 		if rpcErr := s.answersQuestions(ctx); rpcErr != nil {
@@ -288,13 +291,11 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMe
 		tier = tierConfirmed
 	}
 	result, rpcErr := s.run(ctx, req, tier)
-	if rpcErr == nil && screened && tier == tierRead && s.ReadPassed != nil {
-		s.ReadPassed(ctx)
-	}
-	if rpcErr == nil && screened {
-		var err error
-		if result, err = secretscreen.Reply(shape, req.Params, result); err != nil {
-			result, rpcErr = nil, screenError(req.Method, err)
+	if screened {
+		var received bool
+		result, rpcErr, received = screenReply(req.Method, shape, req.Params, result, rpcErr)
+		if received && tier == tierRead && s.ReadPassed != nil {
+			s.ReadPassed(ctx)
 		}
 	}
 	outcome := "ok"

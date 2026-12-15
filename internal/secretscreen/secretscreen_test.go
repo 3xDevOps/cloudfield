@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // token is shaped like a GitHub token; it is not one.
@@ -24,18 +26,18 @@ func TestFilesRuleMatchesAtAnyDepth(t *testing.T) {
 	}
 }
 
-var readShape = Shape{Fields: []string{"content", "truncated", "binary", "size", "revision"}, Files: Files{Read: "path"}}
+var readShape = Shape{Params: protocol.FilesReadParams{}, Fields: []string{"content", "truncated", "binary", "size", "revision"}, Files: Files{Read: "path"}}
 
 func TestFileWithAPEMBlockIsRefusedWhole(t *testing.T) {
 	params := json.RawMessage(`{"path":"notes.txt"}`)
-	if err := Request(readShape, params); err != nil {
+	if _, err := Request(readShape, params); err != nil {
 		t.Fatalf("request for notes.txt = %v", err)
 	}
 	reply := json.RawMessage(`{"content":"keep this\n-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----\n","size":80}`)
 	if out, err := Reply(readShape, params, reply); !errors.Is(err, ErrCredentialFile) {
 		t.Fatalf("a file holding a PEM block = %s, %v; want it refused whole", out, err)
 	}
-	if err := Request(readShape, json.RawMessage(`{"path":"deploy/.env"}`)); !errors.Is(err, ErrCredentialFile) {
+	if _, err := Request(readShape, json.RawMessage(`{"path":"deploy/.env"}`)); !errors.Is(err, ErrCredentialFile) {
 		t.Fatalf("request for deploy/.env = %v, want it refused", err)
 	}
 }
@@ -107,5 +109,11 @@ func TestListedPathsOfCredentialFilesAreDropped(t *testing.T) {
 	out, err = Reply(find, nil, json.RawMessage(`{"paths":["src/a.go","build/.netrc","`+token+`.txt"]}`))
 	if err != nil || strings.Contains(string(out), ".netrc") || strings.Contains(string(out), token) || !strings.Contains(string(out), "src/a.go") {
 		t.Fatalf("find = %s, %v; want no .netrc and the token screened", out, err)
+	}
+}
+
+func TestAShapeWithNoFieldsKeepsNothing(t *testing.T) {
+	if out, err := Reply(Shape{}, nil, json.RawMessage(`{"content":"x","extra":"y"}`)); err == nil {
+		t.Fatalf("Reply with no field list = %s; want it refused", out)
 	}
 }
