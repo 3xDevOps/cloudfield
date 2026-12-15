@@ -141,6 +141,10 @@ type Config struct {
 	// ConfigPath is the options file the server read at start; server.edge
 	// reads its edge-url again to tell a move waiting for a restart.
 	ConfigPath string
+	// AssistantSandbox and AssistantWake are the assistant-sandbox and
+	// assistant-wake options, read once at start.
+	AssistantSandbox bool
+	AssistantWake    bool
 	// CoordinationDisabled turns the conflict coordination kill switch off.
 	// The zero value keeps coordination enabled, which is the shipped
 	// default.
@@ -648,6 +652,8 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		ConnectorScopes: sshd.ConnectorScopes,
 		QuestionScopes:  sshd.QuestionAnswerScopes,
 		Events:          memberevent.New(s.db),
+		Sandbox:         cfg.AssistantSandbox,
+		Wake:            cfg.AssistantWake,
 		ConnectorGrant: func(ctx context.Context, member domain.MemberID, id string) ([]string, error) {
 			return s.ssh.ConnectorGrantScopes(ctx, member, id)
 		},

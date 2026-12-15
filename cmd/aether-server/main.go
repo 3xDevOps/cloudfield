@@ -354,6 +354,8 @@ type serveOptions struct {
 	tailnetSignIn        *bool
 	edgeURL              *edgeURLValue
 	edgeReviewer         *bool
+	assistantSandbox     *bool
+	assistantWake        *bool
 	conflictCoordination *bool
 	agentUpdate          *bool
 	gitView              *bool
@@ -404,6 +406,9 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.edgeReviewer = fs.Bool("edge-reviewer", false,
 		"let a connector authorized by the edge's reviewer account, for an app directory's review, act as the member an admin binds it to "+
 			"with cloudfield member link --reviewer; changed only on this host")
+	o.assistantSandbox = fs.Bool("assistant-sandbox", false, "run every Assistant turn in its sandbox")
+	o.assistantWake = fs.Bool("assistant-wake", false,
+		"let each member's Assistant look at their sessions' needs while they are away and prepare picks (needs assistant-sandbox)")
 	o.conflictCoordination = fs.Bool("conflict-coordination", true, "let overlapping sessions exchange coordination messages")
 	o.agentUpdate = fs.Bool("agent-update", true, "update a shipped agent installed in the member home before launching it")
 	o.gitView = fs.Bool("git-view", true, "run the git that stages or reads a session checkout in a view of that checkout alone")
@@ -480,6 +485,9 @@ func serve(args []string) error {
 	if configErr != nil {
 		return configErr
 	}
+	if *o.assistantWake && !*o.assistantSandbox {
+		return errors.New("assistant-wake needs assistant-sandbox: wake turns run only in the Assistant's sandbox; set assistant-sandbox=true or assistant-wake=false")
+	}
 
 	var harnesses map[string]scheduler.HarnessSpec
 	if *o.agentDefinitions != "" {
@@ -540,6 +548,9 @@ func serve(args []string) error {
 		EdgeURL:      string(*o.edgeURL),
 		EdgeReviewer: *o.edgeReviewer,
 		ConfigPath:   *configPath,
+
+		AssistantSandbox: *o.assistantSandbox,
+		AssistantWake:    *o.assistantWake,
 
 		CoordinationDisabled: !*o.conflictCoordination,
 

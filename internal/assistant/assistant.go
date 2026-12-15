@@ -85,6 +85,10 @@ type Config struct {
 	// Events records each failed card as its member's event; nil records
 	// none.
 	Events Events
+	// Sandbox and Wake are the server's assistant-sandbox and
+	// assistant-wake options.
+	Sandbox bool
+	Wake    bool
 }
 
 // Events records a member's events. Satisfied by *memberevent.Recorder.
