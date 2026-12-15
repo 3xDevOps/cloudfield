@@ -107,6 +107,10 @@ type Config struct {
 	// AssistantMemory is -assistant-memory, announced as
 	// protocol.FeatureAssistantMemory.
 	AssistantMemory bool
+	// RewriteMemoryFiles re-renders the member's instruction files from
+	// memory. A Forget or Drop calls it after the purge commits, before it
+	// answers.
+	RewriteMemoryFiles func(ctx context.Context, member domain.MemberID) error
 
 	// MergedDir receives the home of each member a merge absorbs, in
 	// <MergedDir>/<merge id>/home (<data>/merged). Empty leaves homes in

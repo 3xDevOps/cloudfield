@@ -80,7 +80,10 @@ type Write struct {
 	// TouchedPrivate marks a write from a context that read a private
 	// entry (M-05).
 	TouchedPrivate bool
-	Device         string
+	// FromConversation is a write from the member's conversation: it is
+	// stored touched_private while that conversation is marked.
+	FromConversation bool
+	Device           string
 }
 
 // Edit changes an entry's body, reason, until or scope; nil leaves one as
@@ -175,7 +178,9 @@ type Search struct {
 	State    State
 	Scope    domain.WorkspaceID
 	Audience Audience
-	Limit    int
+	// Offset skips that many of the ranked results, for the next page.
+	Offset int
+	Limit  int
 }
 
 // SharedQuery selects a member's shareable entries for a teammate's

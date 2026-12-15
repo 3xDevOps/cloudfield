@@ -32,7 +32,7 @@ func (f *fakeRules) record(call string, by store.RuleActor) *store.MemberRule {
 	return &store.MemberRule{ID: "rul-1", Words: "ask me before merging anything", Enforcement: "judged", State: "active"}
 }
 
-func (f *fakeRules) MemoryOn() bool { return f.on }
+func (f *fakeRules) AssistantMemoryOn() bool { return f.on }
 
 func (f *fakeRules) ListMemberRules(context.Context, domain.MemberID, store.RuleList) ([]store.MemberRule, error) {
 	r := f.record("list", store.RuleActor{})

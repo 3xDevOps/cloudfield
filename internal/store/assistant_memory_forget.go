@@ -50,6 +50,16 @@ func (d *DB) RegisterMemoryPurgeHook(h MemoryPurgeHook) {
 	d.memory.purgeHooks = append(d.memory.purgeHooks, h)
 }
 
+// MemoryHoldCheck says, in a Forget preview's transaction, whether a Forget
+// of the rules ruleIDs keeps a restriction as a hold.
+type MemoryHoldCheck func(ctx context.Context, tx *sql.Tx, member domain.MemberID, ruleIDs []string) (bool, error)
+
+// RegisterMemoryHoldCheck adds a check every Forget preview of a rule asks;
+// register them before the server serves.
+func (d *DB) RegisterMemoryHoldCheck(c MemoryHoldCheck) {
+	d.memory.holdChecks = append(d.memory.holdChecks, c)
+}
+
 // purgeMemoryLineageTx deletes the lineage of entry id with its versions
 // and search rows, records one purge row per entry with no text, and runs
 // the purge hooks.
@@ -179,7 +189,11 @@ func (d *DB) MemoryForgetPreview(ctx context.Context, member domain.MemberID, id
 		return memstore.ForgetPreview{}, entryStale(id)
 	}
 	p := memstore.ForgetPreview{Entries: len(lineage), SearchRows: len(lineage), Effect: lineage[0].Effect}
+	var rules []string
 	for _, e := range lineage {
+		if e.RuleID != "" {
+			rules = append(rules, e.RuleID)
+		}
 		var n int
 		if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM assistant_memory_versions WHERE entry_id = ?`, e.ID).Scan(&n); err != nil {
 			return memstore.ForgetPreview{}, fmt.Errorf("store: forget preview: %w", err)
@@ -189,6 +203,14 @@ func (d *DB) MemoryForgetPreview(ctx context.Context, member domain.MemberID, id
 			p.EarlierWordings++
 		}
 		p.Shareable = p.Shareable || e.Share == memstore.ShareShareable
+	}
+	for _, check := range d.memory.holdChecks {
+		if len(rules) == 0 || p.KeepsRestriction {
+			break
+		}
+		if p.KeepsRestriction, err = check(ctx, tx, member, rules); err != nil {
+			return memstore.ForgetPreview{}, fmt.Errorf("store: forget preview: %w", err)
+		}
 	}
 	return p, nil
 }

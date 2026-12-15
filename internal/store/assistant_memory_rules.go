@@ -29,30 +29,19 @@ func (memoryRuleEntries) putRuleEntryTx(ctx context.Context, tx *sql.Tx, member 
 		}
 		mw.UntilEvent = &u
 	}
-	e, err := putRuleEntryTx(ctx, tx, member, ruleID, mw)
+	e, err := putRuleEntryTx(ctx, tx, member, ruleID, w.Supersedes, mw)
 	if err != nil {
 		return "", err
-	}
-	if w.Supersedes == "" {
-		return e.ID, nil
-	}
-	// The successor carries the lineage's preference origin, so a later
-	// sync or mirror finds it.
-	if _, err = tx.ExecContext(ctx, `UPDATE assistant_memory SET
-		supersedes = ?1,
-		pref_origin = (SELECT pref_origin FROM assistant_memory WHERE member_id = ?2 AND id = ?1),
-		erase_on_edit = (SELECT erase_on_edit FROM assistant_memory WHERE member_id = ?2 AND id = ?1)
-		WHERE member_id = ?2 AND id = ?3`, w.Supersedes, member, e.ID); err != nil {
-		return "", fmt.Errorf("store: link rule entry: %w", mapConstraint(err, ErrConflict))
-	}
-	if _, err = tx.ExecContext(ctx, `UPDATE assistant_memory SET superseded_by = ? WHERE member_id = ? AND id = ?`,
-		e.ID, member, w.Supersedes); err != nil {
-		return "", fmt.Errorf("store: link rule entry: %w", err)
 	}
 	return e.ID, nil
 }
 
+// setRuleEntryStateTx leaves superseded to the successor's
+// putRuleEntryTx, which supersedes and links the entry in one version.
 func (memoryRuleEntries) setRuleEntryStateTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, entryID, state string) error {
+	if memstore.State(state) == memstore.StateSuperseded {
+		return nil
+	}
 	return setRuleEntryStateTx(ctx, tx, member, entryID, memstore.State(state))
 }
 
@@ -100,4 +89,20 @@ func holdRulesForPurgeTx(ctx context.Context, tx *sql.Tx, member domain.MemberID
 		}
 	}
 	return nil
+}
+
+// rulesKeepRestrictionTx is whether forgetting the rules ruleIDs keeps a
+// restriction: one of them is an active enforced narrowing.
+func rulesKeepRestrictionTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, ruleIDs []string) (bool, error) {
+	for _, id := range ruleIDs {
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM member_rules WHERE member_id = ? AND id = ?
+			AND state = 'active' AND enforcement = 'enforced' AND direction = 'narrow'`, member, id).Scan(&n); err != nil {
+			return false, fmt.Errorf("store: rule hold check: %w", err)
+		}
+		if n > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
 }

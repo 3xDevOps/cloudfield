@@ -18,7 +18,7 @@ import (
 // method takes the member first.
 type MemberRuleService interface {
 	// MemoryOn is whether the server's -assistant-memory switch is on.
-	MemoryOn() bool
+	AssistantMemoryOn() bool
 	ListMemberRules(ctx context.Context, member domain.MemberID, q store.RuleList) ([]store.MemberRule, error)
 	GetMemberRule(ctx context.Context, member domain.MemberID, id string) (*store.MemberRule, error)
 	MemberRuleEvents(ctx context.Context, member domain.MemberID, id string) ([]store.RuleEvent, error)
@@ -181,7 +181,7 @@ func ruleChain(r *store.MemberRule, all []store.MemberRule) []store.MemberRule {
 }
 
 func (s *Server) rulesAdd(svc MemberRuleService, ctx context.Context, member domain.MemberID, p protocol.RulesAddParams) (any, error) {
-	if !svc.MemoryOn() {
+	if !svc.AssistantMemoryOn() {
 		return nil, errMemoryOff
 	}
 	if p.RequestID != "" {
@@ -249,7 +249,7 @@ func (s *Server) ruleScope(ctx context.Context, member domain.MemberID, scope *p
 }
 
 func (s *Server) rulesEdit(svc MemberRuleService, ctx context.Context, member domain.MemberID, p protocol.RulesEditParams) (any, error) {
-	if !svc.MemoryOn() {
+	if !svc.AssistantMemoryOn() {
 		return nil, errMemoryOff
 	}
 	if _, ok := s.PersonPresent(ctx); !ok {
@@ -315,7 +315,7 @@ func (s *Server) rulesSetState(svc MemberRuleService, ctx context.Context, membe
 			return nil, errNoDevice
 		}
 	case "active":
-		if !svc.MemoryOn() {
+		if !svc.AssistantMemoryOn() {
 			return nil, errMemoryOff
 		}
 	default:
@@ -329,7 +329,7 @@ func (s *Server) rulesSetState(svc MemberRuleService, ctx context.Context, membe
 }
 
 func (s *Server) rulesUndo(svc MemberRuleService, ctx context.Context, member domain.MemberID, p protocol.MemberRuleIDParams) (any, error) {
-	if !svc.MemoryOn() {
+	if !svc.AssistantMemoryOn() {
 		return nil, errMemoryOff
 	}
 	if _, ok := s.PersonPresent(ctx); !ok {
@@ -363,7 +363,7 @@ func (s *Server) rulesLiftHold(svc MemberRuleService, ctx context.Context, membe
 }
 
 func (s *Server) rulesRemove(svc MemberRuleService, ctx context.Context, member domain.MemberID, p protocol.MemberRuleIDParams) (any, error) {
-	if !svc.MemoryOn() {
+	if !svc.AssistantMemoryOn() {
 		return nil, errMemoryOff
 	}
 	if _, ok := s.PersonPresent(ctx); !ok {

@@ -3,6 +3,7 @@ package memstore
 import (
 	"errors"
 	"fmt"
+	"time"
 )
 
 // StaleError refuses a change sent with a version that is no longer the
@@ -11,6 +12,17 @@ type StaleError struct{ ID string }
 
 func (e *StaleError) Error() string {
 	return fmt.Sprintf("entry %s changed since you saw it, so nothing was changed; reload it", e.ID)
+}
+
+// UndoWindow is how long after a change Undo can take it back.
+const UndoWindow = 24 * time.Hour
+
+// UndoError refuses an Undo of a change that is no longer the entry's
+// latest, or is older than UndoWindow.
+type UndoError struct{ Path string }
+
+func (e *UndoError) Error() string {
+	return fmt.Sprintf("`%s` changed after this, or the change is more than 24 hours old; open it in Settings → Memory to change it", e.Path)
 }
 
 // NotFoundError is the one answer for a missing entry and another

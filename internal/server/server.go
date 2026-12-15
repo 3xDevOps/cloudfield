@@ -673,9 +673,11 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if cfg.AssistantMemory {
 		memory := assistant.StoreMemory{DB: s.db}
 		assistantCfg.MemoryStore, assistantCfg.MemoryIndex = memory, memory
+		sshCfg.Services.MemberRules = s.db
 	}
 	s.assistant = assistant.New(assistantCfg)
 	sshCfg.Services.Assistant = s.assistant
+	sshCfg.RewriteMemoryFiles = s.assistant.RewriteMemoryFiles
 	sshCfg.Services.Disk = s.disk
 	sshCfg.Services.Preferences = preferences
 	sshCfg.EdgeReviewer = cfg.EdgeReviewer

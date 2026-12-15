@@ -126,6 +126,10 @@ type AssistantConfirmation struct {
 	// Private means the card saves, forgets or sends a saved preference, so
 	// a notification shows only what kind of action it is.
 	Private bool `json:"private,omitempty"`
+	// PrivateRead is the card's reason when the conversation that made the
+	// call had read a private note. Such a card is decided only in a
+	// Cloudfield client, and its notification never shows the call's text.
+	PrivateRead string `json:"private_read,omitempty"`
 }
 
 // States of an assistant approval card. Approved is the decision; running

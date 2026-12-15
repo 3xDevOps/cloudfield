@@ -16,6 +16,7 @@ import (
 type memorySettings struct {
 	on         atomic.Bool
 	purgeHooks []MemoryPurgeHook
+	holdChecks []MemoryHoldCheck
 }
 
 // SetAssistantMemory is -assistant-memory, set once before the server

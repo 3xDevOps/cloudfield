@@ -31,7 +31,10 @@ func (s *Service) PendingCards(ctx context.Context, member domain.MemberID) ([]p
 			return nil, err
 		}
 		card := push.Card{ID: c.ID, Summary: c.Summary, CreatedAt: c.CreatedAt}
-		if s.privateCard(ctx, member, c.AssistantConfirmation) {
+		switch {
+		case c.PrivateRead != "":
+			card.Summary, card.Private, card.SaysWhy = privateReadSummary(c.Method), true, true
+		case s.privateCard(ctx, member, c.AssistantConfirmation):
 			card.Summary, card.Private = privateSummary(c.Method), true
 		}
 		out = append(out, card)
@@ -44,6 +47,12 @@ func (s *Service) PendingCards(ctx context.Context, member domain.MemberID) ([]p
 var privateSummaries = map[string]string{
 	protocol.MethodAssistantRemember: "Save a preference",
 	protocol.MethodAssistantForget:   "Forget a saved preference",
+}
+
+// privateReadSummary is what a notification and the Needs you item show
+// for a card a private read raised: the kind of action and why it waits.
+func privateReadSummary(method string) string {
+	return method + " waits for you: this conversation read a private note"
 }
 
 func privateSummary(method string) string {
@@ -60,6 +69,9 @@ func (s *Service) CardState(ctx context.Context, member domain.MemberID, id stri
 	if err != nil {
 		return "", "", err
 	}
+	if c.PrivateRead != "" {
+		return c.State, privateReadSummary(c.Method), nil
+	}
 	if s.privateCard(ctx, member, c.AssistantConfirmation) {
 		return c.State, privateSummary(c.Method), nil
 	}
@@ -72,6 +84,9 @@ func (s *Service) CardState(ctx context.Context, member domain.MemberID, id stri
 // count, and a card found private stays so: disabling a preference while
 // its card waits must not let the card's text reach a locked screen.
 func (s *Service) privateCard(ctx context.Context, member domain.MemberID, c protocol.AssistantConfirmation) bool {
+	if c.PrivateRead != "" {
+		return true
+	}
 	if _, ok := privateSummaries[c.Method]; ok {
 		return true
 	}

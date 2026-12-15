@@ -44,6 +44,12 @@ func TestRuleEntriesFollowTheirRules(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	for id, keeps := range map[string]bool{cur.EntryID: true, judgedRule.EntryID: false} {
+		e := entry(id)
+		if p, perr := db.MemoryForgetPreview(ctx, m.ID, id, e.Version); perr != nil || p.KeepsRestriction != keeps {
+			t.Fatalf("the Forget preview of %s = %+v, %v; want keeps a restriction %t", id, p, perr, keeps)
+		}
+	}
 	for _, id := range []string{cur.EntryID, judgedRule.EntryID} {
 		e := entry(id)
 		if _, err = db.ForgetMemoryEntry(ctx, m.ID, id, e.Version, memstore.PurgeForget, "dev-phone",

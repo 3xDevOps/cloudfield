@@ -200,7 +200,7 @@ func (f *fakeMemory) UndoMemoryWrite(_ context.Context, member domain.MemberID, 
 	return next, nil
 }
 
-func (f *fakeMemory) MarkPrivateRead(_ context.Context, member domain.MemberID, _ string) error {
+func (f *fakeMemory) MarkPrivateRead(_ context.Context, member domain.MemberID) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.markErr != nil {

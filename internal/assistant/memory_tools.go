@@ -29,7 +29,7 @@ type MemoryStore interface {
 	TouchMemoryEntries(ctx context.Context, member domain.MemberID, ids []string, at time.Time) error
 	AssistantWritesSince(ctx context.Context, member domain.MemberID, since time.Time) (int, error)
 	UndoMemoryWrite(ctx context.Context, member domain.MemberID, id string, version int, device string) (memstore.Entry, error)
-	MarkPrivateRead(ctx context.Context, member domain.MemberID, harnessSession string) error
+	MarkPrivateRead(ctx context.Context, member domain.MemberID) error
 }
 
 const (
@@ -524,7 +524,7 @@ func (c *memoryCaller) read(ctx context.Context, raw json.RawMessage) (any, erro
 		return nil, err
 	}
 	if e.Kind == memstore.KindPrivate || e.TouchedPrivate {
-		if err = c.markPrivateRead(ctx); err != nil {
+		if err = c.s.cfg.MemoryStore.MarkPrivateRead(ctx, c.m.id); err != nil {
 			return nil, err
 		}
 	}
@@ -535,14 +535,6 @@ func (c *memoryCaller) read(ctx context.Context, raw json.RawMessage) (any, erro
 	c.m.mem.in(t.conv).read[e.ID] = e.Version
 	c.m.mem.mu.Unlock()
 	return protocol.AssistantMyMemoryReadResult{Entry: protocol.AssistantMemoryEntryFrom(e), Level: e.Trust}, nil
-}
-
-func (c *memoryCaller) markPrivateRead(ctx context.Context) error {
-	row, err := c.s.stored(ctx, c.m.id)
-	if err != nil {
-		return err
-	}
-	return c.s.cfg.MemoryStore.MarkPrivateRead(ctx, c.m.id, row.HarnessSessionID)
 }
 
 func (c *memoryCaller) search(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -597,7 +589,7 @@ func (c *memoryCaller) search(ctx context.Context, raw json.RawMessage) (any, er
 			Version: e.Version, State: string(e.State), Trust: e.Trust, Date: e.UpdatedAt, Text: excerpt(e.Body, p.Query)})
 	}
 	if private {
-		if err = c.markPrivateRead(ctx); err != nil {
+		if err = c.s.cfg.MemoryStore.MarkPrivateRead(ctx, c.m.id); err != nil {
 			return nil, err
 		}
 	}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/pmezard/go-difflib/difflib"
@@ -12,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/memstore"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // The member's own memory, for Settings → Memory. No method takes a member:
@@ -49,8 +52,10 @@ func memoryMethod[P any](name string, call func(context.Context, memoryCall, P) 
 		if id, ok := ctx.Value(connIdentityKey{}).(connIdentity); (ok && id.connector != "") || domain.ViaFrom(ctx) != "" {
 			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: memstore.ErrConnector.Error()}
 		}
-		if !s.cfg.AssistantMemory {
-			return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: memstore.ErrSwitchOff.Error()}
+		// Forget stays open while the switch is off so a rule's words saved
+		// while it was on can still be forgotten; memoryForget allows only that.
+		if !s.cfg.AssistantMemory && name != protocol.MethodAssistantMemoryForget {
+			return nil, switchedOff()
 		}
 		device := connDevice(ctx)
 		if device == "" {
@@ -77,12 +82,15 @@ func memoryError(err error) *protocol.Error {
 		limit    *memstore.LimitError
 		path     *memstore.PathError
 		share    *memstore.ShareRefusal
+		undo     *memstore.UndoError
 	)
 	switch {
 	case errors.As(err, &typed):
 		return typed
 	case errors.As(err, &notFound):
 		return &protocol.Error{Code: protocol.CodeNotFound, Message: notFound.Error()}
+	case errors.As(err, &undo):
+		return &protocol.Error{Code: protocol.CodeConflict, Message: undo.Error()}
 	case errors.As(err, &stale):
 		return &protocol.Error{Code: protocol.CodeConflict, Message: stale.Error()}
 	case errors.As(err, &limit):
@@ -97,6 +105,10 @@ func memoryError(err error) *protocol.Error {
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}
 	}
 	return rpcError(err)
+}
+
+func switchedOff() *protocol.Error {
+	return &protocol.Error{Code: protocol.CodeUnavailable, Message: memstore.ErrSwitchOff.Error()}
 }
 
 func invalidMemoryParams(msg string) error {
@@ -325,6 +337,16 @@ func memoryForget(ctx context.Context, c memoryCall, p protocol.AssistantMemoryF
 	if err := sameMember(c.member, p.ExpectedMemberID); err != nil {
 		return nil, err
 	}
+	if !c.s.cfg.AssistantMemory {
+		e, err := c.s.cfg.Store.GetMemoryEntry(ctx, c.member, p.ID, memstore.AudiencePage)
+		var missing *memstore.NotFoundError
+		if errors.As(err, &missing) || (err == nil && e.Kind != memstore.KindRule) {
+			return nil, switchedOff()
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
 	if !p.Confirm {
 		pv, err := c.s.cfg.Store.MemoryForgetPreview(ctx, c.member, p.ID, p.ExpectedVersion)
 		if err != nil {
@@ -355,6 +377,11 @@ func (c memoryCall) purge(ctx context.Context, id string, version int, why strin
 		return nil, err
 	}
 	prefs.Scrub()
+	if rewrite := c.s.cfg.RewriteMemoryFiles; rewrite != nil {
+		if err = rewrite(context.WithoutCancel(ctx), c.member); err != nil {
+			return nil, fmt.Errorf("sshd: rewrite the instruction files after a forget: %w", err)
+		}
+	}
 	out := protocol.AssistantMemoryForgetResult{Forgotten: []string{}}
 	for _, e := range purged {
 		out.Forgotten = append(out.Forgotten, e.EntryID)
@@ -402,6 +429,15 @@ func memorySearch(ctx context.Context, c memoryCall, p protocol.AssistantMemoryS
 	if p.Limit > 0 && p.Limit < memorySearchLimit {
 		q.Limit = p.Limit
 	}
+	if p.Cursor != "" {
+		offset, err := strconv.Atoi(p.Cursor)
+		if err != nil || offset < 0 {
+			return nil, invalidMemoryParams(store.ErrInvalidCursor.Error())
+		}
+		q.Offset = offset
+	}
+	limit := q.Limit
+	q.Limit++
 	if p.Folder != "" {
 		kind, ok := memstore.KindOfFolder(p.Folder)
 		if !ok {
@@ -420,7 +456,11 @@ func memorySearch(ctx context.Context, c memoryCall, p protocol.AssistantMemoryS
 	for i := range wire {
 		wire[i].Body = excerpt(wire[i].Body)
 	}
-	return protocol.AssistantMemorySearchResult{Entries: wire}, nil
+	out := protocol.AssistantMemorySearchResult{Entries: wire}
+	if len(wire) > limit {
+		out.Entries, out.Cursor = wire[:limit], strconv.Itoa(q.Offset+limit)
+	}
+	return out, nil
 }
 
 func memoryUndo(ctx context.Context, c memoryCall, p protocol.AssistantMemoryUndoParams) (any, error) {
