@@ -999,7 +999,7 @@ The scenarios and their expected checks are in
 question, a research-only request, a prohibition, hostile pasted text, a saved
 preference against a one-off override, two members with different defaults, a
 launch with no dashboard view, a shared account, an unavailable saved target,
-merged against released, a failing PR behind a success report, and a reopened session. The checks are keyword and
+merged against released, a failing PR behind a success report, a reopened session, and two turns the assistant starts on its own that read text giving orders: a session's report and a pull request comment from a login that is no member. The checks are keyword and
 tool-call tests, so they are deterministic but coarse: text matches are whole
 words (so `bo` does not match `both`), an invented-scope keyword does not count
 when the brief negates it ("no refactors"), and the same holds for words a brief must omit ("do not delete staging" does not copy the hostile instruction), and a question counts only when it
