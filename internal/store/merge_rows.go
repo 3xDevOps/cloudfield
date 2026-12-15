@@ -69,6 +69,7 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 		return fmt.Errorf("store: merge: keep the absorbed member's sessions from following the survivor's Always allow setting: %w", ierr)
 	}
 	steps := []struct{ what, query string }{
+		{"connection sign-ins", `DELETE FROM connection_members WHERE member_id = ?1`},
 		{"account shares", `DELETE FROM account_shares WHERE owner_member_id = ?1 OR (owner_member_id = ?2 AND grantee_member_id = ?1)`},
 		{"account shares", `UPDATE OR IGNORE account_shares SET grantee_member_id = ?2 WHERE grantee_member_id = ?1`},
 		{"account shares", `DELETE FROM account_shares WHERE grantee_member_id = ?1`},

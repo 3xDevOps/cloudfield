@@ -22,6 +22,10 @@ import (
 var memberRefs = map[string]bool{
 	"account_shares.owner_member_id":           true,
 	"account_shares.grantee_member_id":         true,
+	"connection_members.member_id":             false,
+	"connection_tools.member_id":               false,
+	"connection_review_requests.member_id":     false,
+	"connection_reviews.reviewed_by":           false,
 	"connectors.member_id":                     true,
 	"member_devices.member_id":                 true,
 	"member_identities.member_id":              true,
