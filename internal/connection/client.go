@@ -279,6 +279,7 @@ type wireCallKey struct{}
 
 type wireCall struct {
 	streamErr atomic.Pointer[error]
+	pingReply chan error
 	id        jsonrpc.ID
 	ctx       context.Context
 }
@@ -373,11 +374,29 @@ func (w *wire) Write(ctx context.Context, msg jsonrpc.Message) error {
 			return nil
 		}
 		ctx = context.WithValue(call.ctx, operationKey{}, nil)
+		err := w.Connection.Write(ctx, msg)
+		if call.pingReply != nil {
+			call.pingReply <- err
+		}
+		return err
 	}
 	return w.Connection.Write(ctx, msg)
 }
 
 func (w *wire) Read(ctx context.Context) (jsonrpc.Message, error) {
+	// The SDK replies asynchronously. Finish the ping POST before
+	// accepting another event from the same HTTP call.
+	if call := w.pending.Load(); call != nil && call.pingReply != nil {
+		select {
+		case err := <-call.pingReply:
+			if err != nil {
+				return nil, err
+			}
+			call.pingReply = nil
+		case <-call.ctx.Done():
+			return nil, call.ctx.Err()
+		}
+	}
 	msg, err := w.Connection.Read(ctx)
 	req := w.pending.Load()
 	if err != nil {
@@ -388,8 +407,13 @@ func (w *wire) Read(ctx context.Context) (jsonrpc.Message, error) {
 		}
 		return nil, err
 	}
-	if req, ok := msg.(*jsonrpc.Request); ok && req.IsCall() && req.Method != "ping" {
-		return nil, ErrInputRequired
+	if incoming, ok := msg.(*jsonrpc.Request); ok && incoming.IsCall() {
+		if incoming.Method != "ping" {
+			return nil, ErrInputRequired
+		}
+		if w.httpBase != nil && req != nil {
+			req.pingReply = make(chan error, 1)
+		}
 	}
 	r, ok := msg.(*jsonrpc.Response)
 	if !ok {

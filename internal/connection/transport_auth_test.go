@@ -12,6 +12,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/connection/connectiontest"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func TestConnectionCredentialEchoAfterReadRotation(t *testing.T) {
@@ -240,6 +241,189 @@ func TestConnectionWrite401PreparesNextOperation(t *testing.T) {
 			}
 			if err != nil || attempts.Load() != 2 || writes.Load() != sent+1 || issuer.Count("reader", "refresh_token") != rotations {
 				t.Fatal("expected the next operation to dispatch once", err)
+			}
+		})
+	}
+}
+
+func TestConnectionTemporaryRefreshSurvivesSessionDelete401(t *testing.T) {
+	testTemporaryRefresh(t, "list", http.StatusServiceUnavailable)
+}
+
+func TestConnectionRefresh400DoesNotFallbackToInitialize(t *testing.T) {
+	testTemporaryRefresh(t, "open", http.StatusBadRequest)
+}
+
+func testTemporaryRefresh(t *testing.T, stage string, status int) {
+	t.Helper()
+	ctx := t.Context()
+	f := testOAuth(t)
+	m := f.login(t)
+	before, err := f.readMember(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refreshes, deletes, posts atomic.Int32
+	f.net = testNetwork(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/token" {
+			if r.PostFormValue("refresh_token") != before.Refresh {
+				t.Error("expected the original grant")
+			}
+			if refreshes.Add(1) == 1 {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(status)
+				fmt.Fprint(w, `{"error":"temporarily_unavailable"}`)
+				return
+			}
+			f.auth.ServeHTTP(w, r)
+			return
+		}
+		if r.Method == http.MethodDelete {
+			deletes.Add(1)
+			if r.Header.Get("Mcp-Session-Id") != "test" {
+				t.Error("expected the discovery session")
+			}
+		} else {
+			posts.Add(1)
+			if stage == "list" && r.Header.Get("Mcp-Method") == "server/discover" {
+				w.Header().Set("Mcp-Session-Id", "test")
+				f.tracker.ServeHTTP(w, r)
+				return
+			}
+		}
+		if r.Header.Get("Authorization") == "Bearer "+before.Access {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		f.tracker.ServeHTTP(w, r)
+	}))
+	list := func() error {
+		tr, err := f.Transport(ctx, m, false)
+		if err != nil {
+			return err
+		}
+		s, err := Open(ctx, tr)
+		if err != nil {
+			return err
+		}
+		_, err = s.List(ctx)
+		return errors.Join(err, s.Close())
+	}
+	err = list()
+	var e *Error
+	var auth *AuthError
+	if !errors.As(err, &e) || e.Stage != stage || e.StatusCode != http.StatusUnauthorized ||
+		!errors.As(err, &auth) || auth.Operation != "refresh" || auth.StatusCode != status ||
+		auth.Code != "temporarily_unavailable" || auth.NeedsSignIn {
+		t.Fatal("expected a temporary refresh refusal", err)
+	}
+	var wantDeletes int32
+	if stage == "list" {
+		wantDeletes = 1
+	}
+	if refreshes.Load() != 1 || posts.Load() != 1+wantDeletes || deletes.Load() != wantDeletes {
+		t.Fatal("refreshes", refreshes.Load(), "resource POSTs", posts.Load(), "DELETEs", deletes.Load())
+	}
+	if got, err := f.db.GetConnectionMember(ctx, m.MemberID, m.ConnectionID, m.Generation); err != nil || got != m {
+		t.Fatal("expected the active epoch", err)
+	}
+	if saved, err := f.readMember(m); err != nil || saved.Access != before.Access || saved.Refresh != before.Refresh {
+		t.Fatal("expected the original grant", err)
+	}
+	if err := list(); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := f.readMember(m); err != nil || saved.Refresh == before.Refresh || refreshes.Load() != 2 || f.auth.Count("reader", "refresh_token") != 1 {
+		t.Fatal("expected one rotation on the next operation", err)
+	}
+}
+
+func TestConnectionExchangeRejectsBasicWireCredentialEcho(t *testing.T) {
+	const issuer = "https://issuer.example.com"
+	for _, operation := range []string{"exchange", "refresh"} {
+		t.Run(operation, func(t *testing.T) {
+			ctx := t.Context()
+			f := testOAuth(t)
+			c := f.db.configs["one"]
+			o := OAuthConfig{
+				ClientMode: "registered", ClientID: "sample", AuthMethod: "client_secret_basic", AnyPort: true,
+				Issuer: issuer, AuthorizationEndpoint: issuer + "/authorize", TokenEndpoint: issuer + "/token",
+			}
+			c.Generation++
+			c.OAuthMode, c.OAuthDigest = o.ClientMode, OAuthDigest(o)
+			_, err := f.Configure(ctx, c.Endpoint, o, "sample-secret", c.Disabled, func() (domain.Connection, error) {
+				f.db.configs[c.ID] = c
+				return c, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var echoes, unexpected atomic.Int32
+			tracker := connectiontest.NewTracker()
+			f.net = testNetwork(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch "https://" + r.Host + r.URL.Path {
+				case c.Endpoint:
+					switch r.Header.Get("Authorization") {
+					case "":
+						w.WriteHeader(http.StatusUnauthorized)
+					case "Bearer sample-access":
+						tracker.ServeHTTP(w, r)
+					default:
+						unexpected.Add(1)
+						w.WriteHeader(http.StatusUnauthorized)
+					}
+				case testOrigin + "/.well-known/oauth-protected-resource/mcp":
+					fmt.Fprintf(w, `{"resource":%q,"authorization_servers":[%q]}`, c.Endpoint, issuer)
+				case issuer + "/.well-known/oauth-authorization-server":
+					fmt.Fprintf(w, `{"issuer":%q,"authorization_endpoint":%q,"token_endpoint":%q,"response_types_supported":["code"],"code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["client_secret_basic"]}`, issuer, issuer+"/authorize", issuer+"/token")
+				case issuer + "/token":
+					value, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Basic ")
+					if !ok || value == "" {
+						t.Error("expected Basic client authentication")
+					}
+					if operation == "refresh" && r.PostFormValue("grant_type") == "authorization_code" {
+						fmt.Fprint(w, `{"token_type":"Bearer","access_token":"sample-access","refresh_token":"sample-refresh","expires_in":1}`)
+						return
+					}
+					echoes.Add(1)
+					fmt.Fprintf(w, `{"token_type":"Bearer","access_token":%q}`, value)
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			start, err := f.Handle(ctx, f.p, protocol.MethodConnectionSignInStart, protocol.ConnectionSignInParams{ConnectionID: c.ID, Generation: c.Generation, Port: 45987}, allow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			params := protocol.ConnectionSignInParams{Handle: start.Handle, ConnectionReturn: protocol.ConnectionReturn{State: start.State, Code: "sample-code", Issuer: issuer}}
+			_, err = f.Handle(ctx, f.p, protocol.MethodConnectionSignInFinish, params, allow)
+			if operation == "refresh" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				m, readErr := f.db.GetConnectionMember(ctx, f.p.Member, c.ID, c.Generation)
+				if readErr != nil {
+					t.Fatal(readErr)
+				}
+				tr, refreshErr := f.Transport(ctx, m, false)
+				err = refreshErr
+				if err == nil {
+					var session *Session
+					session, err = Open(ctx, tr)
+					if session != nil {
+						_ = session.Close()
+					}
+				}
+			}
+			var auth *AuthError
+			if !errors.As(err, &auth) || auth.Operation != operation || auth.Code != "invalid_response" || echoes.Load() != 1 || unexpected.Load() != 0 {
+				t.Fatal("expected the issuer credential to stay at the token endpoint", err)
 			}
 		})
 	}

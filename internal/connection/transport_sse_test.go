@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/3xDevOps/cloudfield/internal/connection/connectiontest"
 )
 
@@ -152,5 +154,82 @@ func testGuardedSSE(t *testing.T, prime string) {
 				}
 			}
 		})
+	}
+}
+
+func TestConnectionGuardedListPing401StopsBeforeWrite(t *testing.T) {
+	f := testOAuth(t)
+	m := f.login(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var replies, calls atomic.Int32
+	replied := make(chan struct{})
+	f.net = testNetwork(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/token" {
+			f.auth.ServeHTTP(w, r)
+			return
+		}
+		switch r.Header.Get("Mcp-Method") {
+		case "tools/list":
+			var msg struct{ ID json.RawMessage }
+			if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
+				t.Error(err)
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: "+`{"jsonrpc":"2.0","id":"check","method":"ping"}`+"\n\n")
+			w.(http.Flusher).Flush()
+			select {
+			case <-replied:
+				fmt.Fprintf(w, "data: "+`{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"comment","inputSchema":{"type":"object"}}]}}`+"\n\n", msg.ID)
+			case <-ctx.Done():
+				t.Error("expected a ping reply")
+			}
+		case "":
+			var msg struct{ ID, Result json.RawMessage }
+			if json.NewDecoder(r.Body).Decode(&msg) != nil || string(msg.ID) != `"check"` || string(msg.Result) != "{}" {
+				t.Error("expected a ping reply")
+			}
+			replies.Add(1)
+			w.WriteHeader(http.StatusUnauthorized)
+		case "tools/call":
+			calls.Add(1)
+			w.WriteHeader(http.StatusForbidden)
+		default:
+			f.tracker.ServeHTTP(w, r)
+		}
+	}))
+	tr, err := f.Transport(ctx, m, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := tr.(*mcp.StreamableClientTransport).HTTPClient
+	base := client.Transport
+	client.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		resp, err := base.RoundTrip(r)
+		if r.Method == http.MethodPost && r.Header.Get("Mcp-Method") == "" {
+			close(replied)
+		}
+		return resp, err
+	})
+	s, err := Open(ctx, tr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools, listErr := s.List(ctx)
+	result, callErr := s.Call(ctx, "comment", json.RawMessage("{}"))
+	_ = s.Close()
+	var list, call *Error
+	var auth *AuthError
+	if tools != nil || !errors.As(listErr, &list) || list.Stage != "list" || list.Dispatched ||
+		!errors.As(listErr, &auth) || auth.StatusCode != http.StatusUnauthorized || auth.NeedsSignIn {
+		t.Fatal("expected a list refusal", listErr)
+	}
+	if !errors.As(callErr, &call) || call.Dispatched || !errors.Is(callErr, ErrInvalidCall) || result.Outcome != "stopped" ||
+		replies.Load() != 1 || calls.Load() != 0 || f.auth.Count("reader", "refresh_token") != 0 {
+		t.Fatal("expected one ping reply and a stopped write", callErr)
+	}
+	if _, err := f.Transport(ctx, m, true); err != nil || f.auth.Count("reader", "refresh_token") != 1 {
+		t.Fatal("expected a rotation before the next operation", err)
 	}
 }

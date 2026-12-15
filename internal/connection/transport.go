@@ -222,13 +222,15 @@ func (n network) client() *http.Client {
 			}
 			return nil, refusal("request", "unavailable")
 		}
-		RecordStatus(req.Context(), resp.StatusCode)
 		guard, mcpRequest := req.Context().Value(confidentialKey{}).(*responseGuard)
-		if mcpRequest && (resp.StatusCode == 401 || resp.StatusCode == 403) {
-			_ = resp.Body.Close()
-			resp.Body = http.NoBody
-			resp.ContentLength = 0
-			return resp, nil
+		if mcpRequest {
+			RecordStatus(req.Context(), resp.StatusCode)
+			if resp.StatusCode == 401 || resp.StatusCode == 403 {
+				_ = resp.Body.Close()
+				resp.Body = http.NoBody
+				resp.ContentLength = 0
+				return resp, nil
+			}
 		}
 		if resp.StatusCode >= 300 && resp.StatusCode < 400 || resp.Header.Get("Content-Encoding") != "" {
 			_ = resp.Body.Close()
@@ -474,7 +476,8 @@ func (a *operationAuth) transport() *mcp.StreamableClientTransport {
 		if resp.StatusCode != 401 && resp.StatusCode != 403 {
 			return resp, nil
 		}
-		if resp.StatusCode == 401 && !a.write && a.probe == nil && !a.rejected.Load() {
+		// A session DELETE is cleanup, independent of the read's refresh outcome.
+		if resp.StatusCode == 401 && !a.write && a.probe == nil && (req.Method == http.MethodDelete || !a.rejected.Load()) {
 			return resp, nil
 		}
 		failure := &AuthError{Operation: "request", StatusCode: resp.StatusCode}

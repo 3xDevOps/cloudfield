@@ -297,8 +297,10 @@ func (n network) exchange(ctx context.Context, reg registration, scopes []string
 	req, _ := http.NewRequestWithContext(ctx, "POST", reg.TokenEndpoint, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
+	var basic string
 	if reg.AuthMethod == "client_secret_basic" {
 		req.SetBasicAuth(url.QueryEscape(reg.ClientID), url.QueryEscape(reg.ClientSecret))
+		basic = strings.TrimPrefix(req.Header.Get("Authorization"), "Basic ")
 	}
 	resp, err := n.oauthClient(nil).Do(req)
 	if err != nil {
@@ -330,7 +332,7 @@ func (n network) exchange(ctx context.Context, reg registration, scopes []string
 		return empty, fail
 	}
 	if !strings.EqualFold(result.Type, "bearer") || !validBearer(result.Access) || len(result.Refresh) > 16384 ||
-		echoes([]byte(result.Access), reg.ClientSecret, form.Get("code"), form.Get("code_verifier"), form.Get("refresh_token"), result.Refresh) {
+		echoes([]byte(result.Access), reg.ClientSecret, basic, form.Get("code"), form.Get("code_verifier"), form.Get("refresh_token"), result.Refresh) {
 		return empty, fail
 	}
 	if result.Scope != nil {
