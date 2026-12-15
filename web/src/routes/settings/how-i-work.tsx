@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from 'react'
+import { CapLine } from '@/components/assistant/setup/questions'
 import { OrdinaryLines, SetupScreen } from '@/components/assistant/setup/setup-screen'
 import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
 import { Dialog, DialogContent, DialogTitle, stickyFooterClass } from '@/components/ui/dialog'
 import { Radio, RadioGroup } from '@/components/ui/radio'
-import { above, levelApi, levelLabel, levels, type LevelGetResult, type LevelWorkspace } from '@/lib/assistant-level'
-import { carryAnswersFeature, setupApi, type SetupAgentLine, type SetupForm } from '@/lib/assistant-setup'
+import { above, levelApi, levelLabel, levels, type LevelChange, type LevelGetResult, type LevelWorkspace } from '@/lib/assistant-level'
+import { carryAnswersFeature, setupApi, type SetupCap, type SetupForm } from '@/lib/assistant-setup'
 import { useIsMobile } from '@/lib/breakpoints'
-import { errorSentence } from '@/lib/format'
+import { clockTime, errorSentence } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
@@ -14,7 +16,7 @@ import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 function setupState(form: SetupForm): string {
   const r = form.record
   if (!r) return 'Not answered'
-  if (r.outcome === 'answered') return `Answered · ${new Date(r.answered_at ?? r.changed_at).toLocaleDateString()}`
+  if (r.outcome === 'answered') return `Answered · ${clockTime(r.answered_at ?? r.changed_at)}`
   if (r.outcome === 'kept') return 'Kept your earlier settings'
   if (r.outcome === 'card_shown') return 'Not answered'
   return 'Using the defaults'
@@ -28,6 +30,28 @@ function workspaceLine(w: LevelWorkspace, level: string): string | null {
   return null
 }
 
+/** The level that applies where a cap lowers the saved one in every workspace, or null. */
+function appliedEverywhere(read: LevelGetResult, level: string): string | null {
+  const active = read.workspaces.filter((w) => !w.pause && !w.revoked && !w.pending && w.effective && w.effective !== 'paused')
+  if (active.length === 0 || active.length !== read.workspaces.length) return null
+  const applied = active[0].effective!
+  return applied !== level && active.every((w) => w.effective === applied) ? applied : null
+}
+
+function levelHelp(read: LevelGetResult): string {
+  if (!read.level) return 'Not set'
+  const applied = appliedEverywhere(read, read.level.level)
+  return applied
+    ? `Saved: ${levelLabel(read.level.level)} · Applies: ${levelLabel(applied)}, the most your team allows`
+    : levelLabel(read.level.level)
+}
+
+const viaNames: Record<string, string> = { dashboard: 'from the dashboard', cli: 'from the CLI' }
+
+function changeLine(c: LevelChange): string {
+  return `${clockTime(c.at)} · Level set to ${levelLabel(c.to)} · ${viaNames[c.via] ?? `via ${c.via}`}`
+}
+
 /** What the setup's third question saved: its chips by name and the member's own line. */
 function askFirstLine(form: SetupForm): string {
   const q = form.questions.find((x) => x.kind === 'ask_first')
@@ -38,13 +62,14 @@ function askFirstLine(form: SetupForm): string {
 
 /**
  * The level editor. It saves against the version it opened on, so a change made elsewhere meanwhile is refused rather
- * than overwritten. A level capped in every workspace is never chosen for the person nor saved. On a phone it is a
- * bottom sheet with Save pinned.
+ * than overwritten. A level above the team's limit in every workspace stays a choice, tagged with the limit; it is
+ * never preselected. On a phone it is a bottom sheet with Save pinned.
  */
 function LevelEditor({ read, base, onSaved, onCancel }: { read: LevelGetResult; base: number; onSaved: () => void; onCancel: () => void }) {
   const level = read.level?.level ?? ''
   const capped = (id: string) => read.workspaces.length > 0 && read.workspaces.every((w) => above(id, w.max))
-  const [choice, setChoice] = useState(() => (level && !capped(level) ? level : levels.find((l) => !capped(l.id))?.id ?? ''))
+  const allowed = levels.find((l) => !capped(l.id))
+  const [choice, setChoice] = useState(() => (level && !capped(level) ? level : allowed?.id ?? ''))
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const phone = useIsMobile()
@@ -57,16 +82,18 @@ function LevelEditor({ read, base, onSaved, onCancel }: { read: LevelGetResult; 
     <>
       <RadioGroup aria-label="Level" value={choice} onValueChange={setChoice} disabled={saving}>
         {levels.map((l) => (
-          <label key={l.id} className="flex items-center gap-2 text-ui-sm">
-            <Radio value={l.id} disabled={capped(l.id)} />
+          <label key={l.id} className="flex min-h-8 items-center gap-2 text-ui-sm coarse:min-h-11">
+            <Radio value={l.id} />
             {l.name}
-            {capped(l.id) && <span className="text-muted">Your team allows less in every workspace you work in.</span>}
+            {capped(l.id) && allowed && (
+              <span className="rounded-control bg-chrome px-1.5 py-0.5 text-ui-xs text-muted">Team limit: {allowed.name}</span>
+            )}
           </label>
         ))}
       </RadioGroup>
       {saveError && <p role="alert" className="text-ui-sm text-state-failed">{saveError}</p>}
       <div className={cn('flex gap-2', phone && stickyFooterClass)}>
-        <Button size="sm" variant="primary" disabled={saving || !choice || capped(choice) || choice === level} onClick={save}>
+        <Button size="sm" variant="primary" disabled={saving || !choice || choice === level} onClick={save}>
           {saving ? 'Saving…' : 'Save'}
         </Button>
         <Button size="sm" variant="secondary" disabled={saving} onClick={onCancel}>Cancel</Button>
@@ -87,13 +114,13 @@ function LevelEditor({ read, base, onSaved, onCancel }: { read: LevelGetResult; 
 }
 
 /**
- * The member's level, where a cap, a Pause or a revoked grant changes it, the agents whose sessions start as ordinary
- * sessions, and each change with its words.
+ * The member's level, where a cap, a Pause or a revoked grant changes it, why the team's limit applies, and each change
+ * with its words.
  */
-function LevelRows({ identity, generation, ordinary, onSaved }: {
+function LevelRows({ identity, generation, cap, onSaved }: {
   identity: string | null
   generation: number
-  ordinary: SetupAgentLine[]
+  cap?: SetupCap
   onSaved: () => void
 }) {
   const [read, setRead] = useState<LevelGetResult | null>(null)
@@ -125,11 +152,12 @@ function LevelRows({ identity, generation, ordinary, onSaved }: {
     <>
       <SettingRow
         label="Level"
-        help={read.level ? levelLabel(level) : 'Not set'}
+        help={levelHelp(read)}
+        stackControl
         control={editBase === null && <Button size="sm" variant="secondary" onClick={() => setEditBase(read.level?.version ?? 0)}>Change</Button>}
       >
         {lines.length > 0 && <ul className="flex flex-col gap-0.5 text-ui-sm text-muted">{lines.map((l) => <li key={l}>{l}</li>)}</ul>}
-        <OrdinaryLines lines={ordinary} />
+        {cap && <CapLine cap={cap} />}
         {editBase !== null && (
           <LevelEditor read={read} base={editBase} onCancel={() => setEditBase(null)} onSaved={() => {
             setEditBase(null)
@@ -139,9 +167,12 @@ function LevelRows({ identity, generation, ordinary, onSaved }: {
       </SettingRow>
       <SettingRow label="Changes" help={read.changes.length === 0 ? 'No changes yet.' : undefined}>
         {read.changes.length > 0 && (
-          <ul className="flex flex-col gap-1 text-ui-sm">
+          <ul className="flex flex-col gap-2 text-ui-sm">
             {read.changes.map((c) => (
-              <li key={c.version}>{new Date(c.at).toLocaleDateString()} · {levelLabel(c.to)} · “{c.words}” · {c.via}</li>
+              <li key={c.version} className="flex flex-col gap-0.5">
+                <span>{changeLine(c)}</span>
+                {c.words && <span className="text-muted">“{c.words}”</span>}
+              </li>
             ))}
           </ul>
         )}
@@ -193,15 +224,22 @@ function HowIWork({ identity }: { identity: string | null }) {
   return (
     <SettingsSection title="How I work" id="how-i-work" scope="Your account">
       {form?.assistant_off && (
-        <p role="status" className="text-ui-sm text-muted">The Assistant is off. What you save here applies once you turn it on.</p>
+        <div className="px-4 py-3">
+          <Callout role="status" tone="neutral" className="text-ui-sm">The Assistant is off. What you save here applies once you turn it on.</Callout>
+        </div>
       )}
-      <LevelRows identity={identity} generation={generation} ordinary={open ? [] : form?.ordinary ?? []} onSaved={saved} />
+      <LevelRows identity={identity} generation={generation} onSaved={saved}
+        cap={form?.questions.find((q) => q.kind === 'level')?.options.find((o) => o.cap)?.cap} />
+      {form && form.ordinary.length > 0 && !open && (
+        <SettingRow label="Ordinary sessions"><OrdinaryLines lines={form.ordinary} /></SettingRow>
+      )}
       {form && answered && (
-        <SettingRow label="Ask me first about" help={askFirstLine(form)}
+        <SettingRow label="Ask me first about" help={askFirstLine(form)} stackControl
           control={!open && <Button size="sm" variant="secondary" aria-label="Change what I ask first" onClick={review}>Change</Button>} />
       )}
       <SettingRow
         label="Setup"
+        stackControl
         help={error ?? (form ? (answered ? setupState(form) : 'You have not answered the setup questions.') : 'Reading the setup…')}
         control={error
           ? <TryAgain onClick={load} />
@@ -209,7 +247,10 @@ function HowIWork({ identity }: { identity: string | null }) {
       >
         {notice && <p role="status" className="text-ui-sm text-muted">{notice}</p>}
         {form && open && (
-          <SetupScreen form={{ ...form, offer: 'none' }} onForm={setForm} onDone={(line) => {
+          <SetupScreen form={{ ...form, offer: 'none' }} onCancel={() => setOpen(false)} onForm={(f) => {
+            setForm(f)
+            saved()
+          }} onDone={(line) => {
             setNotice(line)
             setOpen(false)
             saved()

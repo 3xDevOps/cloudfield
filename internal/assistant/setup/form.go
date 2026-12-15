@@ -166,9 +166,19 @@ func levelQuestion(f Facts) protocol.SetupQuestion {
 	}
 	q := protocol.SetupQuestion{ID: "q2", Kind: "level", Text: "How much should I do without asking?",
 		Note: "When more is switched on here, I ask you once before I use it, the first time it would matter."}
+	allowed := ""
+	for _, l := range slices.Backward(levelOrder) {
+		if c := optionCap(f, l); allowed == "" && (c == nil || !c.Disabled) {
+			allowed = l
+		}
+	}
 	for _, l := range slices.Backward(levelOrder) {
 		o := protocol.SetupOption{ID: l, Label: LevelNames[l], Line: lines[l], Cap: optionCap(f, l)}
-		if l == DefaultLevel {
+		switch {
+		case o.Cap != nil && o.Cap.Disabled:
+			// Still a choice: it is saved, and capped where the team's limit applies.
+			o.Tag = "Team limit: " + LevelNames[allowed]
+		case l == DefaultLevel:
 			o.Tag = "Default"
 		}
 		q.Options = append(q.Options, o)
@@ -278,8 +288,8 @@ func optionCap(f Facts, level string) *protocol.SetupCap {
 	return c
 }
 
-// Disabled reports whether the form refuses level: a cap below it in every
-// workspace the member works in.
+// Disabled reports whether level is above the team's limit in every
+// workspace the member works in, so it is capped wherever it applies.
 func Disabled(f protocol.SetupForm, level string) bool {
 	for _, q := range f.Questions {
 		for _, o := range q.Options {
@@ -338,9 +348,6 @@ func OrdinaryLine(agent, name string, r reason.Reason, detail string, err error)
 		return protocol.SetupAgentLine{Agent: agent,
 			Line: fmt.Sprintf("Could not check whether sessions with %s start as carried sessions: %v", name, err)}
 	}
-	line := fmt.Sprintf("Sessions with %s start as ordinary sessions, with your GitHub login: %s.", name, r.Words())
-	if detail != "" {
-		line += " " + detail
-	}
-	return protocol.SetupAgentLine{Agent: agent, Reason: string(r), Line: line}
+	return protocol.SetupAgentLine{Agent: agent, Reason: string(r), Detail: detail,
+		Line: fmt.Sprintf("Sessions with %s start as ordinary sessions, with your GitHub login: %s.", name, r.Words())}
 }

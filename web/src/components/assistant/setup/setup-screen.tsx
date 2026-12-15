@@ -1,9 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { Info, RefreshCw } from '@/components/icons'
 import { exampleLines, primaryLabel } from '@/components/assistant/setup/examples'
 import { SetupQuestions } from '@/components/assistant/setup/questions'
 import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
 import { levelName, savedLine, setupApi, type SetupAgentLine, type SetupAnswers, type SetupForm } from '@/lib/assistant-setup'
 import { clockTime, errorSentence } from '@/lib/format'
+import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 import { showSetupForm } from '@/store/assistant-setup'
 
@@ -11,12 +14,14 @@ import { showSetupForm } from '@/store/assistant-setup'
  * The setup questions as the server wrote them. The answers stay bound to the form they started from, so a newer read
  * elsewhere never re-bases them: their save is a conflict that shows what was saved instead. `onDone` hears a save that
  * stored the answers, and Use defaults for now. A conflict or a changed form shows the server's newer form in place;
- * an error shows the server's own sentence.
+ * an error shows the server's own sentence. With `onCancel` it sits inside Settings: no heading or opening, the
+ * buttons in flow, and Cancel beside them.
  */
-export function SetupScreen({ form: opened, onDone, onBack, onForm = showSetupForm }: {
+export function SetupScreen({ form: opened, onDone, onBack, onCancel, onForm = showSetupForm }: {
   form: SetupForm
   onDone: (notice: string) => void
   onBack?: () => void
+  onCancel?: () => void
   /** Takes the server's newer form after a conflict or a changed form. */
   onForm?: (form: SetupForm) => void
 }) {
@@ -25,11 +30,15 @@ export function SetupScreen({ form: opened, onDone, onBack, onForm = showSetupFo
   const [busy, setBusy] = useState<'save' | 'defaults' | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [conflict, setConflict] = useState<string | null>(null)
+  const conflictRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (conflict) conflictRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [conflict])
   const steps = form.steps
   // Answers saved anywhere end first use: defaults no longer apply to them.
   const firstUse = form.offer === 'form' && form.record?.outcome !== 'answered' && form.record?.outcome !== 'kept'
   const level = form.questions.find((q) => q.kind === 'level')?.options.find((o) => o.id === answers.level)
-  const blocked = !level || level.cap?.disabled === true
+  const blocked = !level
 
   const save = (outcome: 'answered' | 'defaults') => {
     const identity = useStore.getState().identityKey
@@ -62,17 +71,28 @@ export function SetupScreen({ form: opened, onDone, onBack, onForm = showSetupFo
 
   return (
     <section aria-label="How I work" className="flex flex-col gap-4 text-ui-sm">
-      <div className="flex items-center gap-2">
-        <h2 className="flex-1 text-ui font-semibold">How I work</h2>
-        {onBack && <Button className="sm:hidden" variant="link" size="sm" aria-label="Back to the conversation" onClick={onBack}>Back</Button>}
-      </div>
+      {!onCancel && (
+        <div className="flex items-center gap-2">
+          <h2 className="flex-1 text-ui font-semibold">How I work</h2>
+          {onBack && <Button className="sm:hidden" variant="link" size="sm" aria-label="Back to the conversation" onClick={onBack}>Back</Button>}
+        </div>
+      )}
+      {conflict && (
+        <Callout ref={conflictRef} role="status" tone="review" className="scroll-mt-2 text-ui-sm">
+          <div className="flex items-start gap-2">
+            <RefreshCw aria-hidden className="mt-0.5 size-4 shrink-0 text-accent" />
+            <span>{conflict}</span>
+          </div>
+        </Callout>
+      )}
       {firstUse && (form.record?.outcome === 'defaults' || (form.record?.offers ?? 0) >= 2) && (
         <p>You took the defaults last time. Want to choose?</p>
       )}
-      {form.opening.map((line) => <p key={line}>{line}</p>)}
-      {conflict && <p role="status" className="text-muted">{conflict}</p>}
+      {!onCancel && form.opening.length > 0 && (
+        <div className="flex flex-col gap-1 text-muted">{form.opening.map((line) => <p key={line}>{line}</p>)}</div>
+      )}
       <SetupQuestions questions={form.questions} answers={answers} onChange={setAnswers} disabled={busy !== null}
-        after={{ level: <OrdinaryLines lines={form.ordinary} /> }} />
+        after={{ level: <OrdinaryLines lines={form.ordinary} className="mt-2" /> }} />
       <div className="flex flex-col gap-1">
         <p className="font-medium">With these answers</p>
         <ul className="flex flex-col gap-0.5 text-muted">
@@ -85,8 +105,8 @@ export function SetupScreen({ form: opened, onDone, onBack, onForm = showSetupFo
         </ul>
       )}
       {problem && <p role="alert" className="text-state-failed">{problem}</p>}
-      <div className="sticky bottom-0 flex flex-col gap-2 bg-canvas pt-2 pb-[env(safe-area-inset-bottom)]">
-        <div className="flex flex-wrap gap-2">
+      <div className={cn('flex flex-col gap-2', !onCancel && 'sticky bottom-0 bg-canvas pt-2 pb-[env(safe-area-inset-bottom)]')}>
+        <div className="flex gap-2 *:min-w-0 max-sm:*:flex-1">
           <Button variant="primary" disabled={busy !== null || blocked} onClick={() => save('answered')}>
             {busy === 'save' ? 'Saving…' : primaryLabel(answers.level)}
           </Button>
@@ -95,6 +115,7 @@ export function SetupScreen({ form: opened, onDone, onBack, onForm = showSetupFo
               {busy === 'defaults' ? 'Saving…' : 'Use defaults for now'}
             </Button>
           )}
+          {onCancel && <Button variant="secondary" disabled={busy !== null} onClick={onCancel}>Cancel</Button>}
         </div>
         {firstUse && (
           <p className="text-muted">Until you choose, I work as {levelName(form, form.prefill.level)}. Change this any time in Settings → Assistant → How I work.</p>
@@ -104,12 +125,33 @@ export function SetupScreen({ form: opened, onDone, onBack, onForm = showSetupFo
   )
 }
 
-/** The member's agents whose sessions start as ordinary sessions, each with why. */
-export function OrdinaryLines({ lines }: { lines: SetupAgentLine[] }) {
+/** The member's agents whose sessions start as ordinary sessions, each with why and what the check found. */
+export function OrdinaryLines({ lines, className }: { lines: SetupAgentLine[]; className?: string }) {
   if (lines.length === 0) return null
   return (
-    <ul aria-label="Ordinary sessions" className="mt-2 flex flex-col gap-1 text-ui-sm text-muted">
-      {lines.map((l) => <li key={l.agent}>{l.line}</li>)}
-    </ul>
+    <Callout tone="neutral" className={cn('text-ui-sm', className)}>
+      <div className="flex items-start gap-2">
+        <Info aria-hidden className="mt-0.5 size-4 shrink-0 text-muted" />
+        <ul aria-label="Ordinary sessions" className="flex min-w-0 flex-col gap-1">
+          {lines.map((l) => (
+            <li key={l.agent}>
+              {l.line}
+              {l.detail && <> <DetailText text={l.detail} /></>}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </Callout>
+  )
+}
+
+/** A detail such as "File: ~/.codex/auth.json": its label stays with the path, which is monospace. */
+function DetailText({ text }: { text: string }) {
+  const at = text.indexOf(': ')
+  if (at < 0) return <code className="font-mono [overflow-wrap:anywhere]">{text}</code>
+  return (
+    <span className="inline-block max-w-full [overflow-wrap:anywhere]">
+      {text.slice(0, at + 1)} <code className="font-mono">{text.slice(at + 2)}</code>
+    </span>
   )
 }

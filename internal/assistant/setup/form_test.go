@@ -98,6 +98,11 @@ func TestFormDigestChangesWithCap(t *testing.T) {
 	if !Disabled(every, LevelCarry) || !Disabled(every, LevelMoving) || Disabled(every, LevelAsk) {
 		t.Fatal("want carry and moving disabled by caps in both workspaces, ask open")
 	}
+	for i, want := range []string{"Team limit: Answer the routine", "Team limit: Answer the routine", "", ""} {
+		if o := every.Questions[0].Options[i]; o.Tag != want {
+			t.Fatalf("option %s tag = %q, want %q", o.ID, o.Tag, want)
+		}
+	}
 	c := every.Questions[0].Options[0].Cap
 	if !slices.Equal(c.Admins, []string{"Mara", "Jon"}) || !slices.Equal(c.Workspaces, []string{"web", "api"}) ||
 		c.Request != "Please let Assistants work at Carry it end to end in web and api (workspace settings → Assistants)." {
@@ -181,12 +186,13 @@ func TestSetupRulesRefuseUnknownAndSecrets(t *testing.T) {
 }
 
 // TestOrdinaryLine: the line names the agent and the reason in its words,
-// with the detail after; a failed check says so with its error.
+// with the detail beside it; a failed check says so with its error.
 func TestOrdinaryLine(t *testing.T) {
 	t.Parallel()
 	l := OrdinaryLine("claude", "Claude Code", reason.HomeLinks, "File: ~/.claude/.credentials.json", nil)
 	if l.Reason != "home_links" ||
-		l.Line != "Sessions with Claude Code start as ordinary sessions, with your GitHub login: a credential path in its home is a link. File: ~/.claude/.credentials.json" {
+		l.Line != "Sessions with Claude Code start as ordinary sessions, with your GitHub login: a credential path in its home is a link." ||
+		l.Detail != "File: ~/.claude/.credentials.json" {
 		t.Fatalf("line = %+v", l)
 	}
 	l = OrdinaryLine("codex", "Codex", "", "", errors.New("read ~/.codex/auth.json: file too large"))

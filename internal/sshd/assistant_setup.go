@@ -305,10 +305,6 @@ func (s *Server) assistantSetupSave(ctx context.Context, member domain.MemberID,
 		if err != nil {
 			return nil, invalidParams(method + ": " + err.Error())
 		}
-		if setup.Disabled(x.form, p.Answers.Level) {
-			return nil, &protocol.Error{Code: protocol.CodeDenied,
-				Message: fmt.Sprintf("%s: your team allows at most %s in every workspace you work in", method, setup.LevelNames[allowedLevel(x.form)])}
-		}
 		l := setup.Level(p.Answers.Level, p.LevelVersion, x.form.Steps, "setup", fmt.Sprintf("setup:v%d:q2", setup.FormVersion))
 		save.Level, save.Rules = &l, rules
 		for _, r := range rules {

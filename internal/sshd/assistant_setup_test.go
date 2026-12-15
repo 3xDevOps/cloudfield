@@ -358,10 +358,10 @@ func TestSetupSaveGateWalk(t *testing.T) {
 		}, state: "form_changed"},
 		{name: "refused: the Assistant's socket", prepare: fresh("answered", carry), code: protocol.CodeDenied, message: "only you can change"},
 		{name: "refused: a connector", prepare: fresh("answered", carry), code: protocol.CodeDenied},
-		{name: "refused: cap below in every workspace", prepare: func(t *testing.T, se *setupEnv, m domain.MemberID) (context.Context, string) {
+		{name: "saved: a level above the team's limit in every workspace", prepare: func(t *testing.T, se *setupEnv, m domain.MemberID) (context.Context, string) {
 			se.fake.caps = []setup.WorkspaceCap{{Workspace: "web", Level: setup.LevelRoutine, By: "Mara", Admins: []string{"Mara"}}}
 			return se.device(m), saveParams(se.get(t, m), 0, "answered", carry)
-		}, code: protocol.CodeDenied, message: "assistant.setup.save: your team allows at most Answer the routine in every workspace you work in"},
+		}, state: "saved", writes: "record answered; assistant.setup.save answered carry rules [rule-ci-Ask me first about CI changes]; fake.rule rule-ci-Ask me first about CI changes; fake.level carry"},
 		{name: "refused: unknown option", prepare: fresh("answered", &protocol.SetupAnswers{Level: setup.LevelCarry, Chips: []string{"docs"}}),
 			code: protocol.CodeInvalidParams, message: "assistant.setup.save: unknown option docs for question q3"},
 		{name: "refused: outcome for path", prepare: fresh("kept", nil), code: protocol.CodeInvalidParams,
@@ -779,7 +779,8 @@ func TestSetupNamesAgentsThatAreNotCarried(t *testing.T) {
 		t.Fatal("digest changed with the ordinary agents")
 	}
 	if len(f.Ordinary) != 2 || f.Ordinary[0].Agent != "codex" || f.Ordinary[0].Reason != "home_links" ||
-		!strings.HasSuffix(f.Ordinary[0].Line, "with your GitHub login: a credential path in its home is a link. File: ~/.codex/auth.json") ||
+		!strings.HasSuffix(f.Ordinary[0].Line, "with your GitHub login: a credential path in its home is a link.") ||
+		f.Ordinary[0].Detail != "File: ~/.codex/auth.json" ||
 		f.Ordinary[1].Agent != "opencode" || !strings.HasSuffix(f.Ordinary[1].Line, "start as carried sessions: read login: file too large") {
 		t.Fatalf("ordinary = %+v", f.Ordinary)
 	}

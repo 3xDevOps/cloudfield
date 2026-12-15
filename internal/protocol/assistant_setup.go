@@ -59,12 +59,13 @@ type SetupForm struct {
 }
 
 // SetupAgentLine says why one agent's sessions start as ordinary sessions:
-// Reason is the code, empty when the check itself failed, and Line the
-// sentence a person reads.
+// Reason is the code, empty when the check itself failed, Line the
+// sentence a person reads and Detail what it names, such as a file.
 type SetupAgentLine struct {
 	Agent  string `json:"agent"`
 	Reason string `json:"reason,omitempty"`
 	Line   string `json:"line"`
+	Detail string `json:"detail,omitempty"`
 }
 
 // SetupQuestion is one question of the form; Kind picks its renderer.

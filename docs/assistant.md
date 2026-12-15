@@ -253,14 +253,16 @@ allows where it caps that everywhere; it shows once more on your next visit. An
 open with a card waiting, or from a notification, leaves it for the next. A
 member who used the Assistant before gets a card instead, **Review how I work**
 or **Keep current settings**, and nothing changes until they save. Only you save
-these answers, in the Cloudfield app on a signed-in device.
+these answers, in the Cloudfield app on a signed-in device. A level above your
+team's limit stays a choice, tagged with that limit: it is saved, and the
+Assistant works at that limit wherever it applies.
 
 **Settings > Assistant > How I work** shows your level, each workspace where a
 cap, a Pause or a revoked grant changes it, what the Assistant asks you first
 about, and every change with its words. **Change** sets the level, and
 **Review all answers** opens the setup questions again. With the Assistant off,
-what you save there applies once you turn it on. Under the level, both say
-which of your agents start sessions as ordinary sessions, with your GitHub
+what you save there applies once you turn it on. The setup questions and an
+**Ordinary sessions** row in Settings say which of your agents start sessions as ordinary sessions, with your GitHub
 login, rather than carried sessions, and why. They check your launch-default
 agent and then each agent you have a login for, five agents at most, and only
 the agent and its login; a reason that comes from a repository, such as Git

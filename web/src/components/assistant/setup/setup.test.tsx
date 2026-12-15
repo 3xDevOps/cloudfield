@@ -242,18 +242,35 @@ describe('the setup questions', () => {
     expect(await within(aside).findByText('Saved: Ask me everything. Ask me first about CI changes.')).toBeDefined()
   })
 
-  it('disable a capped option with its reason and name the admins who can change it', async () => {
+  it('keep a capped option a choice, tagged with the limit, with the reason said once and who can change it', async () => {
     const cap = { disabled: true, reason: 'Your team allows up to Answer the routine in web (set by Mara, 1 Dec 2026).', workspaces: ['web'],
       admins: ['Mara'], request: 'Please let Assistants work at Carry it end to end in web (workspace settings → Assistants).' }
     vi.mocked(setupApi.get).mockResolvedValue(form({
       prefill: { level: 'answer_routine', chips: [] },
-      questions: [{ ...form().questions[0], options: levelOptions.map((o) => (o.id === 'carry' || o.id === 'keep_moving' ? { ...o, cap } : o)) }, form().questions[1]],
+      questions: [{ ...form().questions[0], options: levelOptions.map((o) => (o.id === 'carry' || o.id === 'keep_moving' ? { ...o, cap, tag: 'Team limit: Answer the routine' } : o)) }, form().questions[1]],
     }))
     const aside = await openPanel()
     const region = await within(aside).findByRole('region', { name: 'How I work' })
-    expect((within(region).getByRole('radio', { name: /Carry it end to end/ }) as HTMLButtonElement).disabled).toBe(true)
-    expect(within(region).getAllByText(cap.reason).length).toBe(2)
-    await userEvent.click(within(region).getAllByRole('button', { name: 'Ask an admin' })[0])
+    const carry = within(region).getByRole('radio', { name: /Carry it end to end/ }) as HTMLButtonElement
+    expect(carry.disabled).toBe(false)
+    expect(carry.closest('div')?.textContent).toContain('Team limit: Answer the routine')
+    expect(carry.closest('div')?.textContent).not.toContain('Default')
+    expect(within(region).getAllByText(cap.reason).length).toBe(1)
+    expect(within(region).getAllByRole('button', { name: 'Ask an admin' }).length).toBe(1)
+    await userEvent.click(carry)
+    await userEvent.click(within(region).getByRole('button', { name: 'Carry my work' }))
+    await waitFor(() => expect(vi.mocked(setupApi.save).mock.calls.find((c) => c[1] === 'answered')?.[2]).toEqual({ level: 'carry', chips: [] }))
+  })
+
+  it('name who can change a cap and the request to send them', async () => {
+    const cap = { disabled: false, reason: 'Your team allows up to Answer the routine in web; I work at that there.', workspaces: ['web'],
+      admins: ['Mara'], request: 'Please let Assistants work at Carry it end to end in web (workspace settings → Assistants).' }
+    vi.mocked(setupApi.get).mockResolvedValue(form({
+      questions: [{ ...form().questions[0], options: levelOptions.map((o) => (o.id === 'carry' ? { ...o, cap } : o)) }, form().questions[1]],
+    }))
+    const aside = await openPanel()
+    const region = await within(aside).findByRole('region', { name: 'How I work' })
+    await userEvent.click(within(region).getByRole('button', { name: 'Ask an admin' }))
     const sheet = await screen.findByRole('dialog', { name: 'Ask an admin' })
     expect(within(sheet).getByText(/Who can change this: Mara\./)).toBeDefined()
     expect(within(sheet).getByText(cap.request)).toBeDefined()
@@ -266,18 +283,21 @@ describe('the setup questions', () => {
     vi.mocked(setupApi.save).mockResolvedValue({ state: 'conflict', record: { ...record, version: 2, outcome: 'answered', level: 'answer_routine', chips: ['migrations'] },
       form: form({ offer: 'none', record: { ...record, version: 2, outcome: 'answered', level: 'answer_routine', chips: ['migrations'] }, prefill: { level: 'answer_routine', chips: ['migrations'] } }) })
     await userEvent.click(within(aside).getByRole('button', { name: 'Carry my work' }))
-    expect(await within(aside).findByText(/Saved on your other device at .*: Answer the routine\. Ask me first about Database migrations\./)).toBeDefined()
-    expect(within(aside).getByRole('region', { name: 'How I work' })).toBeDefined()
+    const notice = await within(aside).findByText(/Saved on your other device at .*: Answer the routine\. Ask me first about Database migrations\./)
+    const region = within(aside).getByRole('region', { name: 'How I work' })
+    expect(notice.closest('[data-slot=callout]')?.getAttribute('role')).toBe('status')
+    expect(notice.compareDocumentPosition(within(region).getByRole('radio', { name: /Carry it end to end/ })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect((within(aside).getByRole('checkbox', { name: 'Database migrations' }) as HTMLButtonElement).getAttribute('aria-checked')).toBe('true')
   })
 
   it('say under the level choices which agents start ordinary sessions, and why', async () => {
-    const line = 'Sessions with Codex start as ordinary sessions, with your GitHub login: a credential path in its home is a link. File: ~/.codex/auth.json'
-    vi.mocked(setupApi.get).mockResolvedValue(form({ ordinary: [{ agent: 'codex', reason: 'home_links', line }] }))
+    const line = 'Sessions with Codex start as ordinary sessions, with your GitHub login: a credential path in its home is a link.'
+    vi.mocked(setupApi.get).mockResolvedValue(form({ ordinary: [{ agent: 'codex', reason: 'home_links', line, detail: 'File: ~/.codex/auth.json' }] }))
     const aside = await openPanel()
     const region = await within(aside).findByRole('region', { name: 'How I work' })
     const list = within(region).getByRole('list', { name: 'Ordinary sessions' })
-    expect(list.textContent).toBe(line)
+    expect(list.textContent).toBe(`${line} File: ~/.codex/auth.json`)
+    expect(within(list).getByText('~/.codex/auth.json').tagName).toBe('CODE')
     const level = within(region).getByRole('radio', { name: /Ask me everything/ })
     expect(level.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(list.compareDocumentPosition(within(region).getByRole('checkbox', { name: 'CI changes' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -286,9 +306,9 @@ describe('the setup questions', () => {
   it('show the server’s error when a save fails, with nothing changed', async () => {
     const aside = await openPanel()
     await waitFor(() => expect(outcomes()).toEqual(['shown']))
-    vi.mocked(setupApi.save).mockRejectedValue(new Error('assistant.setup.save: your team allows at most Answer the routine in every workspace you work in'))
+    vi.mocked(setupApi.save).mockRejectedValue(new Error('assistant.setup.save: form version 2 is not offered; reload the setup questions'))
     await userEvent.click(within(aside).getByRole('button', { name: 'Carry my work' }))
-    expect((await within(aside).findByRole('alert')).textContent).toBe('Not saved · your team allows at most Answer the routine in every workspace you work in. Nothing changed.')
+    expect((await within(aside).findByRole('alert')).textContent).toBe('Not saved · form version 2 is not offered; reload the setup questions. Nothing changed.')
   })
 
   it('give a member who used the Assistant before the card, and keep their settings', async () => {
@@ -337,7 +357,6 @@ describe('the setup questions against a server that keeps state', () => {
     elsewhere('answer_routine', ['migrations'])
     await userEvent.click(within(region).getByRole('button', { name: 'Carry my work' }))
     expect(await within(aside).findByText(/Saved on your other device at .*: Answer the routine\. Ask me first about Database migrations\./)).toBeDefined()
-    expect(within(aside).getByRole('region', { name: 'How I work' })).toBeDefined()
     expect(within(aside).getByRole('checkbox', { name: 'Database migrations' }).getAttribute('aria-checked')).toBe('true')
     expect(within(aside).queryByRole('button', { name: 'Use defaults for now' })).toBeNull()
     expect(within(aside).queryByText(/Until you choose/)).toBeNull()

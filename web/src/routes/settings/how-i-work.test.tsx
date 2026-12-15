@@ -75,7 +75,18 @@ describe('How I work', () => {
     expect(await screen.findByText('web: Answer the routine, the most your team allows there')).toBeDefined()
     expect(screen.getByText('api: paused')).toBeDefined()
     expect(screen.queryByText(/^docs:/)).toBeNull()
-    expect(screen.getByText(/· Carry it end to end · “How much should I do without asking\? Carry it end to end” · dashboard/)).toBeDefined()
+    expect(screen.getByText(/ · Level set to Carry it end to end · from the dashboard$/)).toBeDefined()
+    expect(screen.getByText('“How much should I do without asking? Carry it end to end”')).toBeDefined()
+  })
+
+  it('shows the saved level and the level that applies where the team caps it everywhere, with why', async () => {
+    const cap = { disabled: true, reason: 'Your team allows up to Answer the routine in web and docs (set by Mara, Dec 1, 10:00).', workspaces: ['web', 'docs'], admins: ['Mara'] }
+    vi.mocked(setupApi.get).mockResolvedValue({ ...form, questions: [{ ...form.questions[0], options: [{ ...form.questions[0].options[0], cap }, form.questions[0].options[1]] }] })
+    vi.mocked(levelApi.get).mockResolvedValue({ ...level, workspaces: [level.workspaces[0], { ...level.workspaces[2], effective: 'answer_routine', max: 'answer_routine' }] })
+    show(['assistant-carry-answers'])
+    expect(await screen.findByText('Saved: Carry it end to end · Applies: Answer the routine, the most your team allows')).toBeDefined()
+    expect(screen.getAllByText(cap.reason)).toHaveLength(1)
+    expect(screen.getByRole('button', { name: 'Ask an admin' })).toBeDefined()
   })
 
   it('changes the level against the version it read and shows a refusal as it is', async () => {
@@ -96,6 +107,9 @@ describe('How I work', () => {
     expect(await screen.findByText('Using the defaults')).toBeDefined()
     await userEvent.click(screen.getByRole('button', { name: 'Review all answers' }))
     expect(screen.queryByRole('button', { name: 'Use defaults for now' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('button', { name: 'Carry my work' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Review all answers' }))
     await userEvent.click(screen.getByRole('radio', { name: /Ask me everything/ }))
     await userEvent.click(screen.getByRole('button', { name: 'Ask me about everything' }))
     await waitFor(() => expect(setupApi.save).toHaveBeenCalledWith(expect.objectContaining({ digest: 'd1' }), 'answered', { level: 'ask_everything', chips: [] }))
@@ -143,7 +157,7 @@ describe('How I work', () => {
     expect(levelApi.set).toHaveBeenCalledWith('ask_everything', 3)
   })
 
-  it('never chooses or saves a level the team caps in every workspace, also after a cap changes', async () => {
+  it('never preselects a level the team caps in every workspace, and keeps it a choice tagged with the limit', async () => {
     vi.mocked(setupApi.get).mockResolvedValue(form)
     const capped = (max: string) => level.workspaces.map((w) => ({ ...w, max }))
     vi.mocked(levelApi.get).mockResolvedValue({ ...level, level: null, workspaces: capped('answer_routine') })
@@ -157,8 +171,10 @@ describe('How I work', () => {
     await userEvent.click(screen.getByRole('radio', { name: /^Carry it end to end/ }))
     vi.mocked(levelApi.get).mockResolvedValue({ ...level, level: { ...level.level!, level: 'ask_everything' }, workspaces: capped('answer_routine') })
     act(() => window.dispatchEvent(new Event('focus')))
-    await waitFor(() => expect((screen.getByRole('radio', { name: /^Carry it end to end/ }) as HTMLButtonElement).disabled).toBe(true))
-    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
+    await waitFor(() => expect(screen.getAllByText('Team limit: Answer the routine')).toHaveLength(2))
+    expect((screen.getByRole('radio', { name: /^Carry it end to end/ }) as HTMLButtonElement).disabled).toBe(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(levelApi.set).toHaveBeenCalledWith('carry', 3)
   })
 
   it('reads the level again after the answers are saved, and the answers after the level is', async () => {
@@ -202,25 +218,27 @@ describe('How I work', () => {
     expect(screen.getByRole('button', { name: 'Change what I ask first' })).toBeDefined()
   })
 
-  it('says under the level which agents start ordinary sessions', async () => {
+  it('says in its own row which agents start ordinary sessions', async () => {
     const line = 'Could not check whether sessions with Codex start as carried sessions: read login: file too large'
     vi.mocked(setupApi.get).mockResolvedValue({ ...form, ordinary: [{ agent: 'codex', line }] })
     show(['assistant-carry-answers'])
     expect((await screen.findByRole('list', { name: 'Ordinary sessions' })).textContent).toBe(line)
+    expect(screen.getByText('Ordinary sessions', { selector: 'p' })).toBeDefined()
     await userEvent.click(screen.getByRole('button', { name: 'Review all answers' }))
     expect(screen.getAllByRole('list', { name: 'Ordinary sessions' })).toHaveLength(1)
   })
 
-  it('changes the level in a bottom sheet with Save pinned on a phone', async () => {
+  it('changes the level in a bottom sheet with Save pinned and the page dimmed on a phone', async () => {
     atViewport(390)
     vi.mocked(setupApi.get).mockResolvedValue(form)
     show(['assistant-carry-answers'])
     await userEvent.click(await screen.findByRole('button', { name: 'Change' }))
     const sheet = await screen.findByRole('dialog', { name: 'Level' })
     expect(within(sheet).getByRole('button', { name: 'Save' }).parentElement?.className).toContain('sticky')
+    expect(document.querySelector('[data-slot=dialog-overlay]')).not.toBeNull()
   })
 
-  it('keeps Settings’ form without first-use buttons after a conflict, and says when the level alone moved', async () => {
+  it('keeps Settings’ form without first-use buttons after a conflict, says when the level alone moved, and reads the level again', async () => {
     vi.mocked(setupApi.get).mockResolvedValue(form)
     vi.mocked(setupApi.save).mockResolvedValue({ state: 'conflict', record: form.record!,
       form: { ...form, offer: 'form', level_version: 2, prefill: { level: 'ask_everything', chips: [] } } })
@@ -230,6 +248,7 @@ describe('How I work', () => {
     expect(await screen.findByText('Your level changed to Ask me everything since this opened. Check the answers and save again.')).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Use defaults for now' })).toBeNull()
     expect(screen.queryByText(/Until you choose/)).toBeNull()
+    await waitFor(() => expect(levelApi.get).toHaveBeenCalledTimes(2))
   })
 
   it('shows the server’s refusal as it is', async () => {

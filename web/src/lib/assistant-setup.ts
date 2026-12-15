@@ -18,7 +18,7 @@ export type SetupQuestion = {
 }
 export type SetupLine = { id: string; text: string; action?: { label: string; target: string } }
 /** An agent whose sessions start as ordinary sessions, and the sentence saying why. */
-export type SetupAgentLine = { agent: string; reason?: string; line: string }
+export type SetupAgentLine = { agent: string; reason?: string; line: string; detail?: string }
 export type SetupAnswers = { level: string; chips: string[]; typed?: string }
 export type SetupOutcome = 'shown' | 'defaults' | 'answered' | 'card_shown' | 'kept'
 export type SetupRecord = {

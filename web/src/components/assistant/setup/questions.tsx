@@ -3,7 +3,7 @@ import { AskAdmin } from '@/components/assistant/setup/ask-admin'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Radio, RadioGroup } from '@/components/ui/radio'
-import type { SetupAnswers, SetupQuestion } from '@/lib/assistant-setup'
+import type { SetupAnswers, SetupCap, SetupQuestion } from '@/lib/assistant-setup'
 
 type QuestionProps = { question: SetupQuestion; answers: SetupAnswers; onChange: (a: SetupAnswers) => void; disabled: boolean }
 
@@ -18,31 +18,38 @@ function Heading({ question, id }: { question: SetupQuestion; id: string }) {
 
 function LevelQuestion({ question, answers, onChange, disabled }: QuestionProps) {
   const id = useId()
+  // The top option carries the widest cap: every workspace that limits any level.
+  const cap = question.options.find((o) => o.cap)?.cap
   return (
     <fieldset className="flex flex-col gap-2" aria-labelledby={id}>
       <Heading question={question} id={id} />
       <RadioGroup value={answers.level} onValueChange={(level) => onChange({ ...answers, level })} disabled={disabled}>
         {question.options.map((o) => (
           <div key={o.id} className="flex items-start gap-2">
-            <Radio id={`${id}-${o.id}`} value={o.id} disabled={o.cap?.disabled} aria-describedby={`${id}-${o.id}-line`} className="mt-1" />
+            <Radio id={`${id}-${o.id}`} value={o.id} aria-describedby={`${id}-${o.id}-line`} className="mt-1" />
             <div className="flex min-w-0 flex-col gap-0.5">
               <label htmlFor={`${id}-${o.id}`} className="text-ui-sm">
                 {o.label}
-                {o.tag && <span className="ml-2 text-muted">{o.tag}</span>}
+                {o.tag && <span className="ml-2 rounded-control bg-chrome px-1.5 py-0.5 text-ui-xs text-muted">{o.tag}</span>}
               </label>
               <p id={`${id}-${o.id}-line`} className="text-ui-sm text-muted">{o.line}</p>
-              {o.cap && (
-                <div className="flex flex-wrap items-center gap-x-2 text-ui-sm text-muted">
-                  <span>{o.cap.reason}</span>
-                  <AskAdmin cap={o.cap} />
-                </div>
-              )}
             </div>
           </div>
         ))}
       </RadioGroup>
+      {cap && <CapLine cap={cap} />}
       {question.note && <p className="text-ui-sm text-muted">{question.note}</p>}
     </fieldset>
+  )
+}
+
+/** Why the team's limit applies, with who can change it. */
+export function CapLine({ cap }: { cap: SetupCap }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 text-ui-sm text-muted">
+      <span>{cap.reason}</span>
+      <AskAdmin cap={cap} />
+    </div>
   )
 }
 
