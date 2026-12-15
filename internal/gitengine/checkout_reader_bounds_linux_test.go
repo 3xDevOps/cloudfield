@@ -240,10 +240,12 @@ func TestLinkingObjectsRefusesAFileAtTheLinkLimit(t *testing.T) {
 // writeLooseBlobs writes files distinct blobs as loose objects under objects.
 func writeLooseBlobs(t *testing.T, objects string, files int) {
 	t.Helper()
+	var data bytes.Buffer
+	z := zlib.NewWriter(&data)
 	for i := range files {
 		body := fmt.Sprintf("made-up blob %d\n", i)
-		var data bytes.Buffer
-		z := zlib.NewWriter(&data)
+		data.Reset()
+		z.Reset(&data)
 		_, _ = fmt.Fprintf(z, "blob %d\x00%s", len(body), body)
 		_ = z.Close()
 		sum := sha1.Sum([]byte(fmt.Sprintf("blob %d\x00%s", len(body), body))) //nolint:gosec // git's object id.
@@ -332,15 +334,19 @@ func TestCheckoutReaderStopsAtItsDeadline(t *testing.T) {
 			}
 			e.snapshotLock(readerRun).Unlock()
 			e.storeLocksOf(readerRun).alternates.Unlock()
-			for range 10 {
+			for i := range 10 {
 				ctx, cancel := context.WithTimeout(t.Context(), readerDeadline)
 				_, err = refreshReader(ctx, e, checkout)
 				cancel()
 				if err == nil {
 					return
 				}
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("refresh %d: %v", i+1, err)
+				}
+				t.Logf("refresh %d: %v", i+1, err)
 			}
-			t.Fatalf("10 refreshes after the cut-short one never finished: %v", err)
+			t.Fatalf("10 refreshes of %s each after the cut-short one never finished", readerDeadline)
 		})
 	}
 }
