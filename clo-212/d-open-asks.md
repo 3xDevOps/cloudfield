@@ -1,15 +1,23 @@
 # Daily actions: open asks and wording that wait on a decision
 
-State after ranges 1 and 2 merged (#2750, `assistant-actions` off by default).
-The full wording of every card is [d-wording.md](d-wording.md).
+State: ranges 1 and 2 merged (#2750, `assistant-actions` off by default).
+Range 3 (D-08b, D-08c and two small items) and a third pull request (D-03,
+D-13) are being built. The full wording of the merged cards is
+[d-wording.md](d-wording.md).
 
 ## Open asks
 
-| # | Ask | My pick |
+| # | Ask | My pick, taken unless told otherwise |
 | --- | --- | --- |
-| 1 | The launch card's row reads "Always allow: Cloudfield answers this session's tool requests, and its subsessions', with allow once, without asking you" and its button reads "Launch without asking". One name for both. The dashboard and the guides call the setting "Always allow". | "Always allow" on both; the button becomes "Launch with always allow" again |
-| 2 | A card raised while its person is on a dashboard is pushed only once they have left every dashboard, as a session's need is. A card raised in quiet hours goes to the digest, and a card expires in 10 minutes. | Leave both as the card-push rules have them; list them on the page for Varsh |
-| 3 | Subsessions used for the proof and for building are idle. | Close both when range 3's builders start |
+| 1 | D-08b, start a terminal in a session: the design lets the card name a command to start it with. Typed steps stay with the person by an earlier ruling. | The card starts the account shell only; a start with a command is refused and stays with the person |
+| 2 | D-08c, the session's preview browser: the design has the card click, fill and navigate in it, each step shown whole. The earlier ruling on typed steps named terminals. | Build browser steps as designed; `fill` text is shown whole and passes the secret screen |
+| 3 | A card raised while its person is on a dashboard is pushed only once they have left every dashboard, as a session's need is. A card raised in quiet hours goes to the digest, and a card expires in 10 minutes. | Leave both as the card-push rules have them; listed below for Varsh |
+
+## Settled since the last round
+
+- The launch card's row and button use one name: "Always allow". The button reads "Launch with Always allow" (range 3).
+- "Ask again" stays off after the page is opened anew, once its prompt was sent (range 3, with a test).
+- D-11 is free to build: M-02 is in M1 (#2748).
 
 ## Wording for one page before switch-on
 
@@ -25,6 +33,7 @@ Promises
 - "Cards waiting for you still push." (notification settings card)
 - "Nothing ran." / "Nothing was run: ... changed after the card was made."
 - "The Assistant does not set variables that choose a provider, an endpoint or a key. Set NAME yourself in the workspace's environment settings."
+- A card is pushed once its person has left every dashboard; in quiet hours it goes to the digest (ask 3).
 
 Limits
 - A card expires: "No answer in 10 minutes."
@@ -44,4 +53,11 @@ Data
 
 New names
 - "What the Assistant does on a card" (guide title), `assistant-actions` (server option)
-- Buttons: "Ask again", "Open card", "Resume" on a sleeping session's card, "Stop environment", "Reset environment", "Turn Knowledge on/off", "Turn Questions on/off"
+- Buttons: "Ask again", "Open card", "Resume" on a sleeping session's card, "Stop environment", "Reset environment", "Turn Knowledge on/off", "Turn Questions on/off", "Launch with Always allow"
+
+Range 3 wording (from the design; exact text follows with the draft)
+- *(limit, promise)* "Takes the terminal only if nobody is driving it, for at most 2 minutes."
+- *(data)* "This session's agent sign-in is in this sandbox."
+- *(data)* "Deletes these captures. They cannot be brought back."
+- *(limit)* "Notes on kept captures are at most 2 KiB."
+- New label: "The Assistant is driving" (terminal and browser toolbar)
