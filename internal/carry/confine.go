@@ -130,9 +130,15 @@ func (c *Confiner) Wanted(ctx context.Context, run *domain.Run) (bool, error) {
 	if by, err := c.held(ctx, run); err != nil || by != notHeld {
 		return by != notHeld, err
 	}
-	marked, err := c.svc.marks.Marked(ctx, run.ID)
+	// A subsession not yet inserted, which has no ID, has no mark of its
+	// own to read: its parent's tree is the tree it joins.
+	of := run.ID
+	if of == "" && run.ParentRunID != "" {
+		of = run.ParentRunID
+	}
+	marked, err := c.svc.marks.Marked(ctx, of)
 	if err != nil {
-		return false, fmt.Errorf("read the carried mark of %s: %w", run.ID, err)
+		return false, fmt.Errorf("read the carried mark of %s: %w", of, err)
 	}
 	return marked, nil
 }

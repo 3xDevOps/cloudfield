@@ -286,6 +286,30 @@ func TestChildOfConfinedSessionIsWanted(t *testing.T) {
 	}
 }
 
+// TestASubsessionOfACarriedTreeIsWantedBeforeItIsInserted holds that a
+// subsession about to start under a carried tree is to be confined even
+// while its parent runs unconfined: before its insert, its own mark reads
+// nothing, so its parent's tree decides, and a spare, whose sandbox
+// started unconfined, never stands in for it.
+func TestASubsessionOfACarriedTreeIsWantedBeforeItIsInserted(t *testing.T) {
+	ctx := context.Background()
+	f, parent := confineFixture(t)
+	f.start(t, parent.ID, "sbx-1", false, reason.Machine)
+	child := &domain.Run{WorkspaceID: parent.WorkspaceID, MemberID: parent.MemberID, ParentRunID: parent.ID}
+	if wanted, err := f.conf.Wanted(ctx, child); err != nil || !wanted {
+		t.Fatalf("a subsession of a carried tree whose root runs unconfined: wanted %v err %v", wanted, err)
+	}
+	// Once inserted it reads its own mark: one handed to another member is carried for nobody.
+	handed := &domain.Run{ID: "run-handed", WorkspaceID: parent.WorkspaceID, MemberID: f.other.ID, ParentRunID: parent.ID}
+	if wanted, err := f.conf.Wanted(ctx, handed); err != nil || wanted {
+		t.Fatalf("an inserted subsession its own mark leaves unmarked: wanted %v err %v", wanted, err)
+	}
+	f.marks.Mark(parent.ID, false)
+	if wanted, err := f.conf.Wanted(ctx, child); err != nil || wanted {
+		t.Fatalf("a subsession of a tree no longer carried: wanted %v err %v", wanted, err)
+	}
+}
+
 // TestCIChecksReadWithTreeOwnersLogin holds that a confined start reads
 // GitHub Actions with the login of its session tree's owner, not of the
 // member the session itself belongs to.
