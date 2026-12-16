@@ -1832,7 +1832,21 @@ refused with `question q-… is already superseded … : the session reported
 again, or a prompt sent to it took its place`.
 
 Members answer with `question.answer` (`question_id` and `option_id`, or
-`text` in words, with optional `version` and `idempotency_key`). `version` is
+`text` in words, with optional `version`, `idempotency_key` and `run_id`).
+A `run_id` other than the question's session is refused with
+`CodeInvalidParams`: `question q-… is not a question of session run-…`. With
+`replay_only`, which only the Assistant sends and only while
+`assistant-actions` is on, it answers nothing: it returns the state and
+version of the Assistant's answer that the question records for the same
+member, `run_id`, `idempotency_key`, answer and version; `replay_only`
+needs `run_id`. For a needs-input question it reads the prompt carrying
+the answer: sent with nothing outstanding returns the result; one still
+waiting in the room or for the agent returns it with `delivery`
+`"queued"`; one not sent, denied, cancelled, uncertain or not recorded
+answers `CodeUnavailable` with the same words as the first answer, such as `question.answer: the answer may have reached session
+run-…, so question q-… stays answered: no delivery of it is recorded;
+check the session before sending it again`. Another answer is refused as
+`already_answered` below, and an open question with `CodeNotFound`. `version` is
 the version the person saw; it is required for a question with pictures or
 past version 1, and an answer to another version is refused with
 `CodeConflict`: `question q-… changed: it is at version <n> now; review it
@@ -2158,9 +2172,14 @@ a group or `in_person`. For a connector and the Assistant alike,
 person answers it: under Needs you in the Cloudfield dashboard, or with
 `cloudfield answer` ``. It sends any other to `question.answer`,
 where the server judges it as above. A connector's answer that names no
-`version` is an answer to version 1. The Assistant's list shows no
+`version` is an answer to version 1. With the server option
+`assistant-actions` on, the Assistant answers a question past version 1
+that has no pictures, group or `in_person` mark on a card, by the version
+its list shows
+([Answer a session's question](assistant-actions.md#answer-a-sessions-question)).
+With the option off, the Assistant's list shows no
 `version` or `pictures`, and the `answer_with` of a question past
-version 1 names a person too. The Assistant's tool socket refuses, before any card or grant decision, a
+version 1 names a person too. The Assistant's tool socket then refuses, before any card or grant decision, a
 `question.answer` that names a `version`, even 0, or answers a question
 with pictures, a group, a version past 1 or the `in_person` mark,
 for a member with grants or without, and then suggests no grant:

@@ -38,6 +38,8 @@ type countingCaller struct {
 	// which stopping the socket brings.
 	entered chan struct{}
 	release chan struct{}
+	// serve, when set, answers the calls it reports handled.
+	serve func(method string, params json.RawMessage) (json.RawMessage, *protocol.Error, bool)
 }
 
 func (c *countingCaller) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
@@ -46,8 +48,13 @@ func (c *countingCaller) Call(ctx context.Context, method string, params json.Ra
 		c.runs = map[string]int{}
 	}
 	c.runs[method+" "+string(params)]++
-	owner, title, entered, release := c.owner, cmp.Or(c.title, "Fix login"), c.entered, c.release
+	owner, title, entered, release, serve := c.owner, cmp.Or(c.title, "Fix login"), c.entered, c.release, c.serve
 	c.mu.Unlock()
+	if serve != nil {
+		if result, rpcErr, handled := serve(method, params); handled {
+			return result, rpcErr
+		}
+	}
 	if method == testRead && entered != nil {
 		select {
 		case entered <- struct{}{}:

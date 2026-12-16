@@ -234,6 +234,8 @@ type member struct {
 	settings sync.Mutex
 	// mem is the memory tools' state of the conversation running.
 	mem memoryState
+	// shown is the question versions its reads returned.
+	shown shownVersions
 	// rules counts the rule requests of the message running, under settings.
 	rules ruleTurn
 	// share orders turning view sharing off with the views it drops: a
@@ -683,7 +685,8 @@ func (s *Service) toolServer(m *member) *tools.Server {
 		Actions:   s.cfg.Actions,
 		Marked:    func(ctx context.Context) bool { return s.outsideRead(ctx, m) },
 		AdmitRead: func(ctx context.Context, method string) (func(), *protocol.Error) { return s.admitRead(ctx, m, method) },
-		Pictures:  func() bool { return pictures(m) }}
+		Pictures:  func() bool { return pictures(m) },
+		Shown:     memberShown{m}}
 	if s.watches != nil {
 		srv.Follow = func(ctx context.Context, run string) {
 			if _, followErr := s.watches.Follow(ctx, m.id, domain.RunID(run)); followErr != nil {

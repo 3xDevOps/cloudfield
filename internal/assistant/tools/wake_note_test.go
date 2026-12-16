@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 
@@ -17,9 +18,30 @@ type askingCaller struct{ *fakeCaller }
 
 func (c askingCaller) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
 	if method == protocol.MethodAttentionList {
-		return json.RawMessage(`{"items":[{"kind":"ask","run_id":"run-1","question":{"id":"q-1","text":"Merge?","options":[{"id":"a","label":"Yes"}]}}]}`), nil
+		return json.RawMessage(`{"items":[{"kind":"ask","run_id":"run-1","question":{"id":"q-1","state":"open","answers":true,"version":1,"text":"Merge?","options":[{"id":"a","label":"Yes"}]}}]}`), nil
 	}
 	return c.fakeCaller.Call(ctx, method, params)
+}
+
+// An answer in a turn the Assistant started on its own goes to its door
+// with assistant-actions on too: no replay of a recorded answer passes it.
+func TestAWakesAnswerGoesToItsDoorWithActionsOn(t *testing.T) {
+	caller := askingCaller{&fakeCaller{}}
+	confirms := 0
+	srv := &Server{Caller: caller, Member: "m2", Wake: true, Actions: true,
+		Offered:   []string{protocol.MethodQuestionAnswer},
+		Delegates: func(context.Context) (bool, error) { return false, nil },
+		Confirm: func(ctx context.Context, c protocol.AssistantConfirmation) error {
+			Decided(ctx)
+			confirms++
+			return &protocol.Error{Code: protocol.CodeDenied, Message: "recorded"}
+		},
+		Note: func(context.Context, string, *protocol.Error) *protocol.Error { return nil }}
+	_, perr := srv.dispatch(t.Context(), protocol.Request{Method: protocol.MethodQuestionAnswer,
+		Params: json.RawMessage(`{"question_id":"q-1","option_id":"a","run_id":"run-1"}`)})
+	if perr == nil || perr.Message != "recorded" || confirms != 1 || slices.Contains(caller.called(), protocol.MethodQuestionAnswer) {
+		t.Fatalf("answer of a wake = %v, confirms %d, called %v; want it decided at its door and never sent", perr, confirms, caller.called())
+	}
 }
 
 type noted struct {

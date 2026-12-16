@@ -266,11 +266,11 @@ func (s *Service) raise(ctx context.Context, m *member, c *protocol.AssistantCon
 	}
 	for _, row := range open {
 		held, decodeErr := cardOf(row)
-		// A card that would read differently now, in its summary or its whole
-		// daily card, acts on a newer version of its row, or another
+		// A card that would read differently now, in its summary, why the
+		// conversation's level asks or its whole daily card, acts on a newer version of its row, or another
 		// connector's turn raised, is not this call's.
 		if decodeErr != nil || row.Generation != conv.Generation || row.Method != c.Method || row.Params != string(c.Params) ||
-			held.Summary != c.Summary || !reflect.DeepEqual(held.Daily, c.Daily) || !row.ShownAt.Equal(c.Shown) || held.Origin.Door != origin.Door || held.Origin.Grant != origin.Grant {
+			held.Summary != c.Summary || held.LevelNote != c.LevelNote || !reflect.DeepEqual(held.Daily, c.Daily) || !row.ShownAt.Equal(c.Shown) || held.Origin.Door != origin.Door || held.Origin.Grant != origin.Grant {
 			continue
 		}
 		c.ID, c.CreatedAt, c.ExpiresAt, c.State = row.ID, row.CreatedAt, row.ExpiresAt, row.State
@@ -716,10 +716,15 @@ func rereads(method string) bool {
 }
 
 // unchanged refuses the call of approved card c when the card would read
-// differently now, or when a fact its daily card was made on changed. A
+// differently now, or when a fact its daily card was made on changed; an
+// answer's, while assistant-actions is on, when the session replaced its
+// question since. A
 // card rereads names, or a daily card, may differ in the session's title
 // alone, which its agent rewrites while it works.
 func unchanged(ctx context.Context, srv *tools.Server, c protocol.AssistantConfirmation) *protocol.Error {
+	if c.Method == protocol.MethodQuestionAnswer && srv.Actions {
+		return srv.AnswerReplaced(ctx, c)
+	}
 	if rpcErr := srv.Recheck(ctx, c); rpcErr != nil {
 		return rpcErr
 	}

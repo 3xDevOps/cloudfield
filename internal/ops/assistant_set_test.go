@@ -80,7 +80,7 @@ func TestATurnTheAssistantStartedSendsAPicksReason(t *testing.T) {
 		params string
 	}{
 		{"aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-1", "option_id": "tag", "reason": "the release notes are ready"},
-			protocol.MethodQuestionAnswer, `{"idempotency_key":"connector-answer-q-1-v0","option_id":"tag","question_id":"q-1","reason":"the release notes are ready"}`},
+			protocol.MethodQuestionAnswer, `{"idempotency_key":"connector-answer-q-1-v0","option_id":"tag","question_id":"q-1","reason":"the release notes are ready","run_id":"run-1"}`},
 		{"aether_answer", map[string]any{"run_id": "run-3", "answer_id": "req-3", "option_id": "accept", "reason": "it asked for this"},
 			protocol.MethodRunInputRespond, `{"option_id":"accept","reason":"it asked for this","request_id":"req-3","run_id":"run-3"}`},
 		{"aether_decide_approval", map[string]any{"run_id": "run-4", "answer_id": "req-4", "decision": "allow", "action": "Run make", "reason": "make only builds"},

@@ -253,7 +253,7 @@ func auditWrite(method string) bool {
 func (s *Server) auditIntent(ctx context.Context, member domain.MemberID, method string, params json.RawMessage) *protocol.Error {
 	note, _ := ctx.Value(auditNoteKey{}).(*auditNote)
 	as, ok := s.cfg.Store.(store.AuditStore)
-	if via, _, _ := auditVia(ctx); note == nil || !ok || via != ViaAssistant || !auditWrite(method) && !auditedMethods[method] {
+	if via, _, _ := auditVia(ctx); note == nil || !ok || via != ViaAssistant || !auditWrite(method) && !auditedMethods[method] || answerReplay(method, params) {
 		return nil
 	}
 	e := s.auditEntry(ctx, member, method, params, nil, nil, false)
@@ -270,6 +270,19 @@ func (s *Server) auditIntent(ctx context.Context, member domain.MemberID, method
 	return nil
 }
 
+// answerReplay reports a question.answer that asks only for the result its
+// key already had: a replay sends and changes nothing, and the answer it
+// returns has its own entry.
+func answerReplay(method string, params json.RawMessage) bool {
+	if method != protocol.MethodQuestionAnswer {
+		return false
+	}
+	var p struct {
+		ReplayOnly bool `json:"replay_only"`
+	}
+	return json.Unmarshal(params, &p) == nil && p.ReplayOnly
+}
+
 func (s *Server) auditEntry(ctx context.Context, member domain.MemberID, method string, params, result json.RawMessage, perr *protocol.Error, changed bool) *store.AuditEntry {
 	// A try of a waiting launch that found no room changed nothing, and
 	// the request that asked for it was recorded.
@@ -279,6 +292,9 @@ func (s *Server) auditEntry(ctx context.Context, member domain.MemberID, method 
 		default:
 			return nil
 		}
+	}
+	if answerReplay(method, params) {
+		return nil
 	}
 	via, connector, client := auditVia(ctx)
 	write := auditWrite(method)

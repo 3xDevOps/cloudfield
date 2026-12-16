@@ -1,10 +1,16 @@
 package assistant
 
 import (
+	"context"
 	"encoding/json"
+	"net"
+	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/contextlevel"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -41,6 +47,90 @@ func TestLevelGateRunsBeforeEveryPass(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-done
+}
+
+// A call asked again after its earlier card's turn ended, once an error
+// lowered the conversation further, raises and announces a card that says
+// the current reason instead of waiting on the earlier one.
+func TestARetriedCallShowsTheConversationsCurrentLevel(t *testing.T) {
+	svc, m, st := newUnattendedService(t)
+	if _, err := st.AddAssistantRule(t.Context(), "m1", store.AssistantRuleKey{Method: protocol.MethodRunKill, WorkspaceID: "ws-1"}, "w", "s"); err != nil {
+		t.Fatal(err)
+	}
+	ref := contextlevel.Ref{Member: "m1", Kind: contextlevel.KindConversation, Generation: 1}
+	svc.cfg.Actions, svc.cfg.Sandbox, svc.cfg.Levels = true, true, &contextlevel.Resolver{}
+	svc.cfg.Contexts = &memContexts{st: map[contextlevel.Ref]contextlevel.State{ref: contextlevel.Start(contextlevel.Seen{Level: contextlevel.Team})},
+		drops: map[contextlevel.Ref][]contextlevel.Drop{}}
+	bus, err := events.NewInProc(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = bus.Close() })
+	sub, err := bus.Subscribe(t.Context(), events.SubscribeOptions{Filter: events.Filter{Types: []events.Type{events.TypeAssistantCards}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sub.Close() })
+	svc.cfg.Bus = bus
+	srv := svc.toolServer(inTurn(m))
+	svc.levelTools(srv, ref)
+	sock := filepath.Join(t.TempDir(), "a.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(ctx, ln) }()
+	t.Cleanup(func() {
+		cancel()
+		if serveErr := <-served; serveErr != nil {
+			t.Errorf("Serve: %v", serveErr)
+		}
+	})
+	kill := func() <-chan error {
+		done := make(chan error, 1)
+		go func() {
+			done <- coordtransport.Call(t.Context(), sock, protocol.MethodRunKill, protocol.RunIDParams{RunID: "run-1"}, nil)
+		}()
+		return done
+	}
+	announced := func() bool {
+		select {
+		case <-sub.Events():
+			return true
+		case <-time.After(2 * time.Second):
+			return false
+		}
+	}
+
+	first := kill()
+	if cards := pendingCards(t, svc, m); len(cards) != 1 || cards[0].LevelNote == "" || !announced() {
+		t.Fatalf("cards %+v; want one announced card that says why the level asks", cards)
+	}
+	m.confirms.release(m.turnNow())
+	if err := wait(t, first); err == nil {
+		t.Fatal("call whose turn ended returned no error")
+	}
+	if err := coordtransport.Call(t.Context(), sock, protocol.MethodRunPause, protocol.RunIDParams{RunID: "run-gone"}, nil); err == nil {
+		t.Fatal("pause of a session that cannot be read returned no error")
+	}
+
+	const note = "Asked because this conversation has read text from outside your team."
+	retry := kill()
+	if !announced() {
+		t.Fatal("the retried call's card was not announced")
+	}
+	cards := pendingCards(t, svc, m)
+	if !slices.ContainsFunc(cards, func(c protocol.AssistantConfirmation) bool { return c.LevelNote == note }) {
+		t.Fatalf("cards %+v; want one that says %q", cards, note)
+	}
+	for _, c := range cards {
+		if err := svc.Confirm(t.Context(), m.id, c.ID, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	<-retry
 }
 
 // A card the level gate raises because the conversation read text from

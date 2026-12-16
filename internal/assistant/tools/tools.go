@@ -181,6 +181,16 @@ type Server struct {
 	// LevelGate makes a call that changes state ask first when the
 	// context's level says its words may not go where they would.
 	LevelGate bool
+	// Shown keeps the question versions aether_needs_attention returned to
+	// the Assistant in the conversation running; an answer to a replaced
+	// question gets a card only for one of them. Nil keeps none.
+	Shown ShownVersions
+}
+
+// ShownVersions is the question versions a conversation's reads returned.
+type ShownVersions interface {
+	Saw(id string, version int)
+	Seen(id string, version int) bool
 }
 
 type decidedKey struct{}
@@ -294,47 +304,62 @@ func (s *Server) dispatchWatched(ctx context.Context, conn net.Conn, r *bufio.Re
 
 // dispatch serves req. A read of accessTiers whose reply holds text the
 // read returned marks the conversation it was admitted in before dispatch
-// returns, so before any byte of the reply is written.
+// returns, so before any byte of the reply is written. Whatever reply or
+// error the call returns, from any stage, lowers the context first.
 func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMessage, *protocol.Error) {
+	result, rpcErr, ended := s.noted(ctx, req)
+	if lowerErr := s.lower(ctx, req, result, rpcErr); lowerErr != nil {
+		slog.Info("assistant tool", "method", req.Method, "outcome", "level_not_recorded")
+		return nil, lowerErr
+	}
+	if ended != "" && s.Follow != nil {
+		s.Follow(context.WithoutCancel(ctx), ended)
+	}
+	return result, rpcErr
+}
+
+func (s *Server) noted(ctx context.Context, req protocol.Request) (json.RawMessage, *protocol.Error, string) {
 	if s.Note == nil {
 		return s.serveCall(ctx, req)
 	}
 	decided := new(atomic.Bool)
-	result, rpcErr := s.serveCall(context.WithValue(ctx, decidedKey{}, decided), req)
+	result, rpcErr, ended := s.serveCall(context.WithValue(ctx, decidedKey{}, decided), req)
 	if decided.Load() {
-		return result, rpcErr
+		return result, rpcErr, ended
 	}
 	refused := rpcErr
 	if tier, _ := s.tier(req.Method); tier == tierRead && slices.Contains(s.Offered, req.Method) {
 		refused = nil
 	}
 	if noteErr := s.Note(ctx, req.Method, refused); noteErr != nil {
-		return nil, noteErr
+		return nil, noteErr, ended
 	}
-	return result, rpcErr
+	return result, rpcErr, ended
 }
 
-func (s *Server) serveCall(ctx context.Context, req protocol.Request) (json.RawMessage, *protocol.Error) {
+// serveCall runs req and names the ended session a successful run.resume
+// reopened.
+func (s *Server) serveCall(ctx context.Context, req protocol.Request) (json.RawMessage, *protocol.Error, string) {
 	if s.Offered != nil && !slices.Contains(s.Offered, req.Method) {
 		slog.Info("assistant tool", "method", req.Method, "tier", "none", "outcome", "not_offered")
 		return nil, &protocol.Error{Code: protocol.CodeMethodNotFound,
-			Message: fmt.Sprintf("method not offered in this session: %s; offered: %s", req.Method, strings.Join(s.Offered, ", "))}
+			Message: fmt.Sprintf("method not offered in this session: %s; offered: %s", req.Method, strings.Join(s.Offered, ", "))}, ""
 	}
 	tier, allowed := s.tier(req.Method)
 	if !allowed {
 		slog.Info("assistant tool", "method", req.Method, "tier", "none", "outcome", "method_not_found")
-		return nil, s.Reachable(req.Method, req.Params)
+		return nil, s.Reachable(req.Method, req.Params), ""
 	}
 	if rpcErr := s.dailyAdditionOff(req.Method, req.Params); rpcErr != nil {
 		slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", "refused")
-		return nil, rpcErr
+		return nil, rpcErr, ""
 	}
 	shape, screened := accessShape(req.Method)
 	admit := screened
 	if addition, used := s.dailyAdditionUsed(req.Method, req.Params); used {
 		var rpcErr *protocol.Error
 		if admit, rpcErr = s.admits(ctx, addition); rpcErr != nil {
-			return nil, &protocol.Error{Code: rpcErr.Code, Message: req.Method + ": " + rpcErr.Message}
+			return nil, &protocol.Error{Code: rpcErr.Code, Message: req.Method + ": " + rpcErr.Message}, ""
 		}
 		shape, screened = addition.shape, true
 	}
@@ -347,7 +372,7 @@ func (s *Server) serveCall(ctx context.Context, req protocol.Request) (json.RawM
 			passed, rpcErr := s.admitRead(ctx, req.Method)
 			if rpcErr != nil {
 				slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", "refused")
-				return nil, rpcErr
+				return nil, rpcErr, ""
 			}
 			if tier == tierRead {
 				admitted = passed
@@ -355,59 +380,57 @@ func (s *Server) serveCall(ctx context.Context, req protocol.Request) (json.RawM
 		}
 		params, err := secretscreen.Request(shape, req.Params)
 		if err != nil {
-			return nil, screenError(req.Method, err)
+			return nil, screenError(req.Method, err), ""
 		}
 		req.Params = params
 	}
 	if req.Method == protocol.MethodQuestionAnswer && !s.Wake && !s.Actions {
 		if rpcErr := s.answersQuestions(ctx, req); rpcErr != nil {
 			slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", "no_grants")
-			return nil, rpcErr
+			return nil, rpcErr, ""
 		}
 	}
-	if rpcErr := refusedAnswerVersion(req); rpcErr != nil {
-		return nil, rpcErr
+	if rpcErr := refusedAnswerVersion(req); rpcErr != nil && !s.Actions {
+		return nil, rpcErr, ""
 	}
 	if rpcErr := refusedOptionWithWords(req); rpcErr != nil {
-		return nil, rpcErr
+		return nil, rpcErr, ""
 	}
 	if rpcErr := refusedWatch(req); rpcErr != nil {
-		return nil, rpcErr
+		return nil, rpcErr, ""
 	}
 	if rpcErr := refusedLease(req); rpcErr != nil {
-		return nil, rpcErr
+		return nil, rpcErr, ""
 	}
 	relay, rpcErr := s.relayed(ctx, req)
 	if rpcErr != nil {
-		return nil, rpcErr
+		return nil, rpcErr, ""
 	}
 	asks, ended, rpcErr := s.pausesOrResumes(ctx, req)
 	if rpcErr != nil {
-		return nil, rpcErr
+		return nil, rpcErr, ""
 	}
 	note := s.levelNote(ctx, req, tier)
 	if len(relay) > 0 || asks || note != "" || tier == tierReversible && s.marked(ctx) {
 		tier = tierConfirmed
 	}
 	result, rpcErr := s.run(ctx, req, tier, note)
+	if req.Method == protocol.MethodAttentionList && rpcErr == nil {
+		s.sawVersions(req.Params, result)
+	}
 	if screened {
 		var returned bool
 		if result, rpcErr, returned = screenReply(req.Method, shape, req.Params, result, rpcErr); returned && admitted != nil {
 			admitted()
 		}
 	}
-	if lowerErr := s.lower(ctx, req, result, rpcErr); lowerErr != nil {
-		slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", "level_not_recorded")
-		return nil, lowerErr
-	}
 	outcome := "ok"
 	if rpcErr != nil {
 		outcome = fmt.Sprintf("error %d", rpcErr.Code)
-	} else if ended != "" && s.Follow != nil {
-		s.Follow(context.WithoutCancel(ctx), ended)
+		ended = ""
 	}
 	slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", outcome)
-	return result, rpcErr
+	return result, rpcErr, ended
 }
 
 // pausesOrResumes reports whether a run.pause or run.resume asks the member
@@ -481,7 +504,7 @@ func (s *Server) personAnswersQuestion(ctx context.Context, req protocol.Request
 	}
 	for _, it := range append(res.Items, res.Defaulted...) {
 		if q := it.Question; it.Kind == protocol.AttentionKindAsk && q != nil && q.ID == p.QuestionID {
-			return personAnswers(req.Method, q, false)
+			return personAnswers(req.Method, q, false, false)
 		}
 	}
 	return nil
@@ -606,6 +629,9 @@ func (s *Server) run(ctx context.Context, req protocol.Request, tier, note strin
 	case req.Method == protocol.MethodAssistantViewContext:
 		return s.serveView()
 	case tier == tierConfirmed:
+		if result, ok, rpcErr := s.replayDailyAnswer(ctx, req); rpcErr != nil || ok {
+			return result, rpcErr
+		}
 		if result, ok := s.replayTemplateLaunch(ctx, req, note); ok {
 			return result, nil
 		}
@@ -845,7 +871,7 @@ func (s *Server) summarizeAnswer(ctx context.Context, req protocol.Request, c *p
 		if it.Kind != protocol.AttentionKindAsk || q == nil || q.ID != p.QuestionID {
 			continue
 		}
-		if rpcErr := personAnswers(req.Method, q, s.Wake); rpcErr != nil {
+		if rpcErr := personAnswers(req.Method, q, s.Wake, s.Actions); rpcErr != nil {
 			return rpcErr
 		}
 		run, rpcErr := s.ownedRun(ctx, it.RunID, c)
@@ -869,10 +895,12 @@ func (s *Server) summarizeAnswer(ctx context.Context, req protocol.Request, c *p
 }
 
 // personAnswers refuses q, a question only a person answers, before any
-// card or grant suggestion. In a turn the Assistant started on its own the
-// in-person mark refuses nothing: its door only records a pick.
-func personAnswers(method string, q *protocol.AttentionQuestion, wake bool) *protocol.Error {
-	if q.Version > 1 || q.Group != nil || q.InPerson && !wake || (protocol.CoordQuestionChoice{Options: q.Options}).HasPictures() {
+// card or grant suggestion: a replaced one too unless later, which a card
+// pinned to the version read answers while assistant-actions is on. In a
+// turn the Assistant started on its own the in-person mark refuses
+// nothing: its door only records a pick.
+func personAnswers(method string, q *protocol.AttentionQuestion, wake, later bool) *protocol.Error {
+	if q.Version > 1 && !later || q.Group != nil || q.InPerson && !wake || (protocol.CoordQuestionChoice{Options: q.Options}).HasPictures() {
 		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("%s: question %s has pictures, a group, a later version or the in-person mark, "+
 			"so the Assistant cannot answer it; answer it yourself under Needs you or with `cloudfield answer`", method, q.ID)}
 	}
