@@ -271,6 +271,9 @@ The card and its push ("<card summary>. <sentence>") name the reason.
 192. (approved; on the owner's page) Lift refusal for a carried session that runs as an ordinary session for a recorded reason: "lift: session %s is carried but runs as an ordinary session, with your GitHub login, because %s; it merges with that login, so there is nothing to allow". The second part is the server's recorded reason, such as "GitHub Actions can write to the repository".
 193. (approved; on the owner's page) Security guide, replaces the second sentence of 191: "Where the browser shows a notification's buttons, Keep it stopped on the push answers it there; in Safari and the Android app, tap the push to open the request on Needs you."
 194. `[!]` (sent) Assistant guide, the paragraph on turns the Assistant starts itself: "While a workspace or the server is paused (`cfd grant pause --workspace` or `--server`), a turn records no pick for a session there."
+195. `[!]` (sent) Strip of an ordinary session, under "Carry this one": "Your Assistant answers this session's questions and it cannot merge until you allow it; from its next start it runs in a restricted sandbox."
+196. `[!]` (sent) Card, a fact changed while it was read, with the server's own fixed name for the fact: "I couldn't check this: {name} changed while I read it."
+197. `[!]` (sent) Card, a fact could not be read, replacing the general sentence of 167 where the fact is known: "I couldn't check this: {name} could not be read." The names: the question, the session, this session's carried state, your Assistant level, your grant, your ceiling, the accepted steps, your Pause, the workspace's Pause, the server's Pause.
 
 ### Setup, added since
 
