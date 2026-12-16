@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -50,6 +51,19 @@ func (s *failingRecoveryStore) CopyAgentCosts(context.Context, map[domain.RunID]
 	return s.err
 }
 
+// cancellingRecoveryStore stops the scheduler inside the transaction of
+// recovery's first write. database/sql rolls the transaction back when its
+// context ends, and the commit then reports sql.ErrTxDone.
+type cancellingRecoveryStore struct {
+	store.Store
+	cancel context.CancelFunc
+}
+
+func (s *cancellingRecoveryStore) CopyAgentCosts(context.Context, map[domain.RunID]float64) error {
+	s.cancel()
+	return fmt.Errorf("store: copy session agent costs: %w", sql.ErrTxDone)
+}
+
 // A shutdown inside recovery is a clean stop, but a failure it only raced
 // must still be reported: Server.Run names whatever Start returns as the
 // reason the server went down.
@@ -62,6 +76,27 @@ func TestStartCancelledDuringRecoveryIsACleanStop(t *testing.T) {
 		cancel()
 		if err := e.sched.Start(ctx); err != nil {
 			t.Fatalf("Start after shutdown = %v, want nil", err)
+		}
+	})
+
+	t.Run("cancellation inside a write transaction", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(t.Context())
+		e := newTestEnv(t, func(c *Config) {
+			c.Store = &cancellingRecoveryStore{Store: c.Store, cancel: cancel}
+		})
+		if err := e.sched.Start(ctx); err != nil {
+			t.Fatalf("Start stopped inside a transaction = %v, want nil", err)
+		}
+	})
+
+	t.Run("finished transaction while running", func(t *testing.T) {
+		t.Parallel()
+		e := newTestEnv(t, func(c *Config) {
+			c.Store = &cancellingRecoveryStore{Store: c.Store, cancel: func() {}}
+		})
+		if err := e.sched.Start(t.Context()); !errors.Is(err, sql.ErrTxDone) {
+			t.Fatalf("Start while running = %v, want %v", err, sql.ErrTxDone)
 		}
 	})
 
@@ -419,16 +454,32 @@ func TestRebootRecoveryContainerGone(t *testing.T) {
 	if e.git.publishedCount(run.ID) == 0 {
 		t.Fatal("branch not published during recovery")
 	}
-	if r.Worktree == "" {
-		t.Fatal("interrupted session must keep its worktree")
-	}
-	if _, err := os.Stat(r.Worktree); err != nil {
-		t.Fatalf("checkout must survive recovery: %v", err)
-	}
 	waitFor(t, "sidecar removed", func() bool {
 		_, err := os.Stat(s2.sidecarPath(run.ID))
 		return os.IsNotExist(err)
 	})
+	waitFor(t, "the checkout removed once its work is on its branch", func() bool {
+		row, err := e.db.GetRun(t.Context(), run.ID)
+		_, statErr := os.Stat(e.git.checkoutPath(run.ID))
+		s2.mu.Lock()
+		held := s2.runs[run.ID] != nil
+		s2.mu.Unlock()
+		return err == nil && row.Worktree == "" && os.IsNotExist(statErr) && !held
+	})
+	reopened, err := s2.ResumeSession(t.Context(), run.ID, e.member.ID, ResumeOptions{})
+	if err != nil {
+		t.Fatalf("ResumeSession: %v", err)
+	}
+	if reopened.Branch != r.Branch {
+		t.Fatalf("resumed branch = %q, want %q", reopened.Branch, r.Branch)
+	}
+	waitAwake(t, s2, run.ID)
+	e.git.mu.Lock()
+	did := slices.Clone(e.git.reopened)
+	e.git.mu.Unlock()
+	if len(did) != 1 || did[0].Key != run.ID || did[0].How != gitengine.ReopenAtTip {
+		t.Fatalf("checkouts made for the resume = %+v; want one, new, at the branch tip", did)
+	}
 }
 
 // A host reboot or a Docker restart stops every container before the server
@@ -481,13 +532,15 @@ func TestRebootRecoveryContainerStopped(t *testing.T) {
 			if e.git.publishedCount(run.ID) == 0 {
 				t.Fatal("branch not published during recovery")
 			}
-			if _, err := os.Stat(r.Worktree); err != nil {
-				t.Fatalf("checkout must survive recovery: %v", err)
-			}
 			waitFor(t, "container destroyed", func() bool { return e.rt.byName(string(run.ID)) == nil })
 			waitFor(t, "sidecar removed", func() bool {
 				_, err := os.Stat(s2.sidecarPath(run.ID))
 				return os.IsNotExist(err)
+			})
+			waitFor(t, "the checkout removed once its work is on its branch", func() bool {
+				row, err := e.db.GetRun(t.Context(), run.ID)
+				_, statErr := os.Stat(e.git.checkoutPath(run.ID))
+				return err == nil && row.Worktree == "" && os.IsNotExist(statErr)
 			})
 		})
 	}

@@ -25,7 +25,7 @@ type presentInput struct {
 // presentOps show the member a screen. Only the Assistant offers them, and
 // only while -assistant-memory is on.
 var presentOps = []Op{
-	opOf("aether_present", "Show a screen", "", false, "",
+	opOf(protocol.PresentTool, "Show a screen", "", false, "",
 		"Show the member a screen. v=1, kind rule: save a rule the member just said. body {words: their exact words, "+
 			"predicate?: {capability, repo, branch, path_glob[]}, scope: {workspace?, session_tree?}, until?: {at} or {event}, "+
 			"reason?: {quote} or {summary}}. With a predicate the server enforces it; without, you apply it. New key per request. "+

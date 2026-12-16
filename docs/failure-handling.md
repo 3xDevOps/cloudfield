@@ -75,7 +75,7 @@ Quoted server errors on v0.10.0 may use the older executable name
 | The server restarts or is killed, and session sandboxes survive | Sessions keep their status. | Reattaches to every live sandbox. An Enhanced agent keeps running under its keeper, and the new server adopts its conversation, turn and open requests ([Restarts and failures](enhanced-sessions.md#restarts-and-failures)). A kill accepted before the crash is issued again. | Nothing. When the keeper is gone, the conversation is restored in a fresh process and a turn that was cut off parks with `turn interrupted`: send a message to continue. |
 | The server restarts while a session ends | The session still reads ending. | Takes the end up once the server is ready and goes on from the step it reached, one end at a time ([How a session ends](#how-a-session-ends)). | Nothing. |
 | The server restarts while it keeps [spare sessions](enhanced-sessions.md#spare-sessions) | Nothing. | Leaves a spare that waits with its vCPUs stopped as it is, checks it again and keeps it in its member's pool for launches of its kind ([Spare sessions](enhanced-sessions.md#spare-sessions), Server restart). It starts no agent in a spare and connects to none: the claim attaches to the agent that waits there. Runs the VM of every other spare again to take it up, then removes it, and a waiting one that fails a check or that its pool has no room for, with its VM and checkout, and with the branch of a claim the stop cut short. A removal kills the processes of the spare's VM and asks nothing of its guest, so a guest that does not answer cannot hold it. Nothing of a removed spare is committed or published. The log says which were kept and why the others went ([Where a launch or a wake spends its time](#where-a-launch-or-a-wake-spends-its-time)). | Nothing. |
-| The host reboots, or Docker restarts without `live-restore` | Live sessions read `interrupted` with `server restarted: container exited <code>` (or `server restarted` when the container is gone). Each is listed in its owner's **Needs you** as Ended until a member opens it ([Needs you](#needs-you)). | Commits the partial work as `wip: <task>`, publishes the session branch and keeps the checkout. | **Resume** it (`cfd resume <session-id>`), which builds a new sandbox on its branch ([Resuming an ended session](#resuming-an-ended-session)), pull the branch (`cfd pull <session-id>`) or start a new session. |
+| The host reboots, or Docker restarts without `live-restore` | Live sessions read `interrupted` with `server restarted: container exited <code>` (or `server restarted` when the container is gone). Each is listed in its owner's **Needs you** as Ended until a member opens it ([Needs you](#needs-you)). | Tries to commit the partial work as `wip: <task>` and publish the session branch. The start-up pass removes the checkout when it passes the checks in [A kept checkout](#a-kept-checkout); otherwise the server keeps it, says why, and the hourly pass tries again. | **Resume** it (`cfd resume <session-id>`), which builds a new sandbox on its branch ([Resuming an ended session](#resuming-an-ended-session)), pull the branch (`cfd pull <session-id>`) or start a new session. |
 | A server stop or update leaves the server unreachable for longer than a few seconds | Clients cannot connect. The server log shows `stop: still in a step step=<name> waits_on="..."`. | Logs each step of the stop with its time, and after 75 seconds writes its stacks to the log and exits as if killed. | [A server stop that takes long](#a-server-stop-that-takes-long). |
 | A server update is interrupted, or the new version cannot boot | `cfd server update --status` shows `failed` or `rolled_back`. | Replaces nothing until every binary is verified. Rolls back a version that cannot finish booting. | [Recover from a failed server update](#recover-from-a-failed-server-update). |
 | The link to the server drops, or the server stalls, within a second after the server last sent the dashboard (through `cfd gui`) anything: an answer, an event, terminal output | The read sent next fails after a minute with `server did not answer <method> within 1m0s`. | Sends that read on a control channel it kept open, which skips the check a new channel makes that the connection still answers ([local-gateway.md](local-gateway.md#design)). It closes that channel; the next call opens a new one, which waits for a stalled server or redials a dead link. | Retry: the view's **Retry**, or reload the page. |
@@ -498,7 +498,7 @@ reported to its parent" in a muted check, and `cfd sessions` as
 | `failed`, result seen | No | No. |
 | `interrupted`, or `failed` with no report from its agent, not opened since | Yes, as Ended, for 7 days, the owner only | No. |
 | Ended, unarchived, with a [kept checkout](#a-kept-checkout) | Yes, as Checkout kept, in place of Ended or Finished: review, the owner only | Once each time a repository's checkout is first kept: `Checkout kept for branch <branch>: Resume the session to work in it, or Discard it`, or with more than one kept, `Checkouts kept in <n> repositories for branch <branch>: Resume the session to work in them, or Discard them` (`branches <a>, <b>` when they differ). |
-| Live, its diff not current because the server refused an object of its checkout, with no unseen reported failure or success awaiting review | Yes, as Diff not current, the owner only, asleep too | Once per refusal, at most once an hour for the session: `Diff not current: <error>`, or `Diff not current: open the session's Changes tab to see what to do.` when that is over 240 characters. Not while a check runs, or while a check past its limit waits to run again. |
+| Live, its diff not current because the server refused an object of its checkout, with no unseen reported failure or success awaiting review | Yes, as Diff not current, the owner only, asleep too | Once per refusal, at most once an hour for the session: `Diff not current: <error>`; over 240 characters, `Diff not current: Reported by the session: <the VM's error>` when a session VM reported it and that fits, else `Diff not current: open the session's Changes tab to see what to do.` Not while a check runs, or while a check past its limit waits to run again. |
 | Review ready, live or `completed` | No: Finished: review | Once per success, quietly: `Finished: review the result`, at normal urgency, never in the desktop badge. |
 | Review marked **Review later**, **Not yet** or complete | No | No. |
 | A broken wait (`wait-fault`), including a [stalled](#stalled) session | Yes | Once: `Wait broken, send a message to continue: <condition> ...`; for `ready-not-queued`, `Stalled: a pull request this session waits on can merge and is not queued: merge or queue it`. |
@@ -3062,10 +3062,9 @@ checkout: <git's error>` until its file changes or goes. git does not
 flush loose objects to disk by default, so a sandbox that stops uncleanly
 can leave one cut short; a checkout made since this release sets
 `core.fsync=objects,derived-metadata` and `core.fsyncMethod=batch` in its
-`.git/config` against that. A cut-short object is refused with `the
-checkout's object file .git/objects/<xx>/<rest> is cut short and git writes
-no object over it: delete that file in the session (Resume it first if it
-has ended), then end the session again`: `git add` of the same content
+`.git/config` against that. A cut-short object is refused with `file
+.git/objects/<xx>/<rest> is cut short and git will not replace it: delete
+it in the session, resumed if it ended`: `git add` of the same content
 leaves the file as it is, and `git gc` fails on it. Checks run apart
 from reads, one at a time per session and at most one per four CPUs on the
 server (at least one), each with one thread, in the order asked; a session
@@ -3081,10 +3080,10 @@ turns; while one waits, the pack is refused with `The check of the
 again with a <twice the limit> limit: next in line`, or `behind <k> other
 checks` in place of `next in line`, and its limit starts when its turn
 comes. A check past 2 hours is not
-tried again, and refuses the pack with `the check of the <n>-byte pack
-passed its 2h0m0s limit, the longest a check gets: split it in the session
-with git repack -a -d --max-pack-size=64m, or close the session and Discard
-its checkout` until it changes. When a refusal, such as that one or a
+tried again, and refuses the pack with `the <n>-byte pack's check passed
+its 2h0m0s maximum: split it in the session with git repack -a -d
+--max-pack-size=64m, or close it and Discard its checkout` until it
+changes. When a refusal, such as that one or a
 cut-short object, stops an open session's diff, the session is in its
 owner's **Needs you** as `Diff not current: <error>`, since the refusal
 began, also while the session is asleep. `attention.list` returns it as
@@ -3100,7 +3099,10 @@ stands. A push tells of every refusal of the session standing when it
 goes out. A refusal
 standing when the server starts that was never pushed is pushed then. A
 reason longer than a push carries (240 characters) is pushed as `Diff not
-current: open the session's Changes tab to see what to do.` A check still
+current: open the session's Changes tab to see what to do.`, unless a
+session VM reported it (below). In a push that groups several sessions,
+and in a digest, a refusal's line is the whole reason when it is at most
+100 characters, and that same direction otherwise. A check still
 running, and a pack waiting for its next check, neither start an item nor
 end one. The item ends with the next current diff, or when the checkout's
 discard or the removal of the session's history succeeds. `cfd wait`
@@ -3108,7 +3110,10 @@ exits 3 for it, also for a session whose reported failure its owner has
 seen; `cfd sessions --needs-you`, which lists by the session's activity,
 leaves it out, as it does a kept checkout. A session in a VM
 is listed the same way when its VM reports the refusal; the VM's own error
-follows as `Reported by the session: <error>`. A pause of a session's VM, whose clock
+follows as `Reported by the session: <error>`, from the refusal's own
+words, such as `file .git/objects/<xx>/<rest> is cut short ...`. When the
+two are over 240 characters, the push carries `Diff not current: Reported
+by the session: <error>` alone if that fits. A pause of a session's VM, whose clock
 goes on, takes at most a 64th of the limit. A pack's check is not bound by a
 read's deadline and runs once; for 5 seconds from its start reads wait for
 it, then they fail with `the session's objects are being checked; try again
@@ -3120,9 +3125,13 @@ stops, waits for none. Evidence capture and checkout removal,
 which hold every session's operations, check nothing themselves and fail at
 once with that error on an object not yet checked. Cleanup that meets a
 refused object, or one not yet checked, keeps the checkout as for
-unpublished commits, with `keep the checkout of session <run-id>: <the
-error>` as its reason. Each copy, and each pack indexed, needs its size
-plus 128 MiB free on that disk beyond other writes in progress. Otherwise that session's snapshots, diffs and
+unpublished commits, with the refusal or that error as its reason; when
+the check for work a commit cannot carry meets it first, the reason is
+`Cloudfield could not check this checkout for work a commit cannot carry:`
+followed by the refusal. When the session's final commit already failed
+on it, the session's page shows that failed commit instead, with the
+refusal as its error.
+Each copy, and each pack indexed, needs its size plus 128 MiB free on that disk beyond other writes in progress. Otherwise that session's snapshots, diffs and
 publishes fail with `snapshot input exceeds storage limit: the disk of
 <folder> has <n> bytes free`; free space on that disk and the next one
 succeeds. Files the checkout no longer holds leave after what it holds now

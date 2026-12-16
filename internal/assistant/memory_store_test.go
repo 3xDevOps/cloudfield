@@ -152,7 +152,7 @@ func TestMemoryDeltaNamesRuleChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = f.db.ForgetMemoryEntry(ctx, f.a.m.id, e.ID, e.Version, memstore.PurgeForget, "dev-a",
+	if _, _, err = f.db.ForgetMemoryEntry(ctx, f.a.m.id, e.ID, e.Version, memstore.PurgeForget, "dev-a",
 		func([]memstore.PurgedEntry) error { return nil }); err != nil {
 		t.Fatal(err)
 	}

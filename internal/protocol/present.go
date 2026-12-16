@@ -8,6 +8,13 @@ const MethodAssistantPresent = "assistant.present"
 
 const PresentVersion = 1
 
+// PresentTool is the tool that shows the member a screen. MCPServer is the
+// MCP server name a harness config points at.
+const (
+	PresentTool = "aether_present"
+	MCPServer   = "aether"
+)
+
 const (
 	PresentRecommend = "recommend"
 	PresentDecide    = "decide"
@@ -16,14 +23,15 @@ const (
 	PresentOpen      = "open"
 )
 
-// States of a request. Withdrawn and closed are reached after a request was
-// stored; a request is never sent in them.
+// States of a request. Withdrawn, closed and dismissed are reached after a
+// request was stored; a request is never sent in them.
 const (
 	PresentShown     = "shown"
 	PresentParked    = "parked"
 	PresentRefused   = "refused"
 	PresentWithdrawn = "withdrawn"
 	PresentClosed    = "closed"
+	PresentDismissed = "dismissed"
 )
 
 const (
@@ -115,18 +123,20 @@ type Screen struct {
 	RuleID      string        `json:"rule_id,omitempty"`
 	Rule        *ScreenRule   `json:"rule,omitempty"`
 	Memory      *ScreenMemory `json:"memory,omitempty"`
+	// Replaces marks an item that replaces the state an earlier item with
+	// the same RequestID showed.
+	Replaces bool `json:"replaces,omitempty"`
 }
 
-// ScreenRule is what the rule chip shows: the person's words and the
-// server's sentence. A parked request's chip also carries the context level
-// that parked it and the payload hash Save rule sends back, so the person
-// saves exactly what they read.
+// ScreenRule is what the rule chip shows: a saved rule's words and the
+// server's sentence. A parked request's chip carries only the context
+// level that parked it and why; its words, reason and sentence are read
+// with MethodMemberRulesRequest.
 type ScreenRule struct {
-	Words       string `json:"words"`
+	Words       string `json:"words,omitempty"`
 	Sentence    string `json:"sentence,omitempty"`
 	Enforcement string `json:"enforcement,omitempty"`
 	Level       string `json:"level,omitempty"`
-	PayloadHash string `json:"payload_hash,omitempty"`
 	// ParkedBy is why a parked request waits for Save rule: ParkedByLevel
 	// (Level says what the conversation read), ParkedByTemporary or
 	// ParkedByMemoryOff.

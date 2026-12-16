@@ -40,13 +40,14 @@ func answers(lines ...string) *strings.Reader {
 
 func TestAskServerOptionsEmptyAnswersTakeDefaults(t *testing.T) {
 	var out bytes.Buffer
-	in := answers("", "", "yes")
+	dataDir := t.TempDir()
+	in := answers("", dataDir, "yes")
 	values, err := askServerOptions(newPrompter(&out, in), filepath.Join(t.TempDir(), "absent.conf"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if values["addr"] != ":2222" || values["data-dir"] != "/var/lib/aether" {
-		t.Errorf("values = %v, want the service defaults for addr and data-dir", values)
+	if values["addr"] != ":2222" || values["data-dir"] != dataDir || !strings.Contains(out.String(), "Data directory [/var/lib/aether]: ") {
+		t.Errorf("values = %v, want the service default for addr and data-dir offered:\n%s", values, out.String())
 	}
 }
 
@@ -73,7 +74,8 @@ func TestAskServerOptionsUsesTypedAnswers(t *testing.T) {
 
 func TestAskServerOptionsSeedsDefaultsFromExistingConfig(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "server.conf")
-	if err := serversetup.WriteConfig(path, map[string]string{"addr": ":2300", "data-dir": "/srv/aether"}); err != nil {
+	dataDir := t.TempDir()
+	if err := serversetup.WriteConfig(path, map[string]string{"addr": ":2300", "data-dir": dataDir}); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
@@ -81,7 +83,7 @@ func TestAskServerOptionsSeedsDefaultsFromExistingConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if values["addr"] != ":2300" || values["data-dir"] != "/srv/aether" {
+	if values["addr"] != ":2300" || values["data-dir"] != dataDir {
 		t.Errorf("values = %v, want the existing config as the defaults", values)
 	}
 }
@@ -104,7 +106,7 @@ func TestAskServerOptionsRejectsBadValueAndReasks(t *testing.T) {
 
 func TestAskServerOptionsDeclinedWritesNothing(t *testing.T) {
 	var out bytes.Buffer
-	values, err := askServerOptions(newPrompter(&out, answers("", "", "no")), filepath.Join(t.TempDir(), "absent.conf"), nil)
+	values, err := askServerOptions(newPrompter(&out, answers("", t.TempDir(), "no")), filepath.Join(t.TempDir(), "absent.conf"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,8 +278,12 @@ func TestAskServerOptionsAsksNoTailnetQuestionsWithoutTailscale(t *testing.T) {
 // left has a default: Ctrl-D is not consent.
 func TestAskServerOptionsStopsWhenInputEnds(t *testing.T) {
 	for name, input := range map[string]string{"at the first prompt": "", "mid-way": "\n\n", "after an answer with no newline": "\n" + t.TempDir()} {
+		path := filepath.Join(t.TempDir(), "server.conf")
+		if err := serversetup.WriteConfig(path, map[string]string{"data-dir": t.TempDir()}); err != nil {
+			t.Fatal(err)
+		}
 		var out bytes.Buffer
-		values, err := askServerOptions(newPrompter(&out, strings.NewReader(input)), filepath.Join(t.TempDir(), "absent.conf"), fakeTailscaled(t, true, startable))
+		values, err := askServerOptions(newPrompter(&out, strings.NewReader(input)), path, fakeTailscaled(t, true, startable))
 		if !errors.Is(err, errInputEnded) || values != nil {
 			t.Errorf("%s: values %v, err %v; want nothing and errInputEnded", name, values, err)
 		}
@@ -700,7 +706,7 @@ func TestAskServerOptionsSkipsTheDashboardWithoutTailnetIdentity(t *testing.T) {
 
 func TestAskServerOptionsTurnsTheEdgeOnWithoutTailscale(t *testing.T) {
 	var out bytes.Buffer
-	values, err := askServerOptions(newPrompter(&out, answers("", "", "yes")), filepath.Join(t.TempDir(), "absent.conf"), nil)
+	values, err := askServerOptions(newPrompter(&out, answers("", t.TempDir(), "yes")), filepath.Join(t.TempDir(), "absent.conf"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -723,7 +729,7 @@ func TestAskServerOptionsKeepsTheFormerHostedAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	values, err := askServerOptions(newPrompter(&out, answers("", "", "yes")), path, nil)
+	values, err := askServerOptions(newPrompter(&out, answers("", t.TempDir(), "yes")), path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -743,7 +749,7 @@ func TestAskServerOptionsTurnsAnEmptyEdgeOnWithoutTailscale(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	values, err := askServerOptions(newPrompter(&out, answers("", "", "yes")), path, nil)
+	values, err := askServerOptions(newPrompter(&out, answers("", t.TempDir(), "yes")), path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -920,10 +926,15 @@ func claimCodeStep(config string) string {
 }
 
 // optionsOf is the serve options with values set, as configuredOptions
-// returns them.
+// returns them. A data-dir left out is a new temporary directory, never the
+// flag's default, whose database printNextSteps would read.
 func optionsOf(t *testing.T, values map[string]string) *flag.FlagSet {
 	t.Helper()
 	fs := serveFlagSet()
+	if _, ok := values["data-dir"]; !ok {
+		values = maps.Clone(values)
+		values["data-dir"] = t.TempDir()
+	}
 	if _, err := serversetup.Apply(fs, values); err != nil {
 		t.Fatal(err)
 	}
