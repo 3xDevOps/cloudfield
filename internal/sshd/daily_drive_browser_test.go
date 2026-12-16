@@ -1113,6 +1113,11 @@ func TestDailyDriveStepsCheckedBeforeAnyRead(t *testing.T) {
 			`"steps":[{"kind":"scroll","delta_y":10,"role":"list"}]`:            protocol.DailyBrowserByHandRefusal,
 			`"url":"http://localhost:3000/","steps":[{"kind":"scroll"}]`:        "daily.drive: browser_open takes no steps",
 			`"url":"http://localhost:3000/","steps":[{"kind":"Select_Option"}]`: protocol.DailyBrowserByHandRefusal,
+			`"steps":[{"kind":"scroll","Kind":"Click"}]`:                        "daily.drive: step 1 is not a step",
+			`"steps":[{"kind":"scroll","kind":"click"}]`:                        "daily.drive: step 1 is not a step",
+			`"steps":[{"kind":5}]`:                                              "daily.drive: step 1 is not a step",
+			`"steps":[{"kind":"scroll","delta_y":10},[]]`:                       "daily.drive: step 2 is not a step",
+			`"steps":[{"kind":"\u017felect_option"}]`:                           protocol.DailyBrowserByHandRefusal,
 		} {
 			action := "browser_steps"
 			if strings.Contains(step, `"url"`) {

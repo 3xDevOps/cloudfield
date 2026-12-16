@@ -90,6 +90,20 @@ func TestDriveToolRefusesStepsOnAnActionWithout(t *testing.T) {
 	if want := "aether_session_drive: browser_open takes no steps"; !failed || len(f.calls) != 0 || text != want {
 		t.Errorf("open with steps = %q (failed %v), called %+v; want %q before any call", text, failed, f.calls, want)
 	}
+	for _, tc := range []struct {
+		steps []any
+		want  string
+	}{
+		{[]any{map[string]any{"kind": "scroll", "Kind": "Click"}}, "aether_session_drive: step 1 is not a step"},
+		{[]any{map[string]any{"kind": "\u017felect_option"}}, "daily.drive: only you click, choose or type in a page; do it in the session's Browser tab"},
+	} {
+		f := newFake(t)
+		args := map[string]any{"action": "browser_steps", "run_id": "run-1", "steps": tc.steps}
+		text, _, failed := try(t, sessionControlTools(t, f), "aether_session_drive", args)
+		if !failed || len(f.calls) != 0 || text != tc.want {
+			t.Errorf("steps %v = %q (failed %v), called %+v; want %q before any call", tc.steps, text, failed, f.calls, tc.want)
+		}
+	}
 }
 
 // TestDriveToolOffersNoElementSteps: aether_session_drive offers no step

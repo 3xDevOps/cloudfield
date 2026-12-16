@@ -1,8 +1,10 @@
 package protocol
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 )
@@ -55,18 +57,65 @@ const (
 // condition, that only the member takes in the terminal or page action
 // drives, or "" for any other step.
 func DailyByHandRefusal(action, kind, condition string) string {
+	is := func(names ...string) func(string) bool {
+		return func(s string) bool {
+			return slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, s) })
+		}
+	}
 	if strings.HasPrefix(action, "browser_") {
-		if slices.Contains([]string{"click", "select_option", "fill", "key", "text", "type", "paste", "pointer", "touch", "select"}, kind) ||
-			(kind == DailyStepWait && slices.Contains([]string{"visible", "hidden"}, condition)) {
+		if is("click", "select_option", "fill", "key", "text", "type", "paste", "pointer", "touch", "select")(kind) ||
+			(strings.EqualFold(kind, DailyStepWait) && is("visible", "hidden")(condition)) {
 			return DailyBrowserByHandRefusal
 		}
 		return ""
 	}
-	if slices.Contains([]string{"text", "type", "paste", "key", "mouse"}, kind) {
+	if is("text", "type", "paste", "key", "mouse")(kind) {
 		return DailyTerminalTypingRefusal
 	}
 	return ""
 }
+
+// dailyStepFields is a step's fields by name, and false when raw is not a
+// JSON object or names a field twice or differently from a step's own
+// field: the decoder matches names whatever their case and keeps the last,
+// so such a step could be read two ways.
+func dailyStepFields(raw json.RawMessage) (map[string]json.RawMessage, bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if open, err := dec.Token(); err != nil || open != json.Delim('{') {
+		return nil, false
+	}
+	fields := map[string]json.RawMessage{}
+	for dec.More() {
+		token, err := dec.Token()
+		name, isName := token.(string)
+		var value json.RawMessage
+		if err != nil || !isName || dec.Decode(&value) != nil {
+			return nil, false
+		}
+		for seen := range fields {
+			if strings.EqualFold(seen, name) {
+				return nil, false
+			}
+		}
+		for _, own := range dailyStepNames {
+			if strings.EqualFold(own, name) && own != name {
+				return nil, false
+			}
+		}
+		fields[name] = value
+	}
+	return fields, true
+}
+
+// dailyStepNames are the names of a DailyStep's fields.
+var dailyStepNames = func() []string {
+	t := reflect.TypeFor[DailyStep]()
+	names := make([]string, t.NumField())
+	for i := range names {
+		names[i], _, _ = strings.Cut(t.Field(i).Tag.Get("json"), ",")
+	}
+	return names
+}()
 
 // DailyDriveRefusal checks raw daily.drive params before they are decoded
 // or anything is read: a step only the member takes, whatever the case of
@@ -75,21 +124,32 @@ func DailyByHandRefusal(action, kind, condition string) string {
 // does not take, are invalid, said after method.
 func DailyDriveRefusal(method string, raw json.RawMessage) *Error {
 	var shape struct {
-		Action string                       `json:"action"`
-		Steps  []map[string]json.RawMessage `json:"steps"`
+		Action string            `json:"action"`
+		Steps  []json.RawMessage `json:"steps"`
 	}
 	if json.Unmarshal(raw, &shape) != nil {
 		return nil
 	}
 	kinds := make([]string, len(shape.Steps))
-	for i, step := range shape.Steps {
+	for i, raw := range shape.Steps {
+		step, ok := dailyStepFields(raw)
+		if !ok {
+			return &Error{Code: CodeInvalidParams, Message: fmt.Sprintf("%s: step %d is not a step", method, i+1)}
+		}
 		var kind, condition string
-		_ = json.Unmarshal(step["kind"], &kind)
-		_ = json.Unmarshal(step["condition"], &condition)
+		text := func(field string, into *string) bool {
+			value, ok := step[field]
+			return !ok || json.Unmarshal(value, into) == nil
+		}
+		if !text("kind", &kind) || !text("condition", &condition) {
+			return &Error{Code: CodeInvalidParams, Message: fmt.Sprintf("%s: step %d is not a step", method, i+1)}
+		}
 		kinds[i] = kind
-		refusal := DailyByHandRefusal(shape.Action, strings.ToLower(kind), strings.ToLower(condition))
-		if refusal == "" && strings.HasPrefix(shape.Action, "browser_") && slices.ContainsFunc([]string{"role", "name", "node_id", "values"}, func(f string) bool { return step[f] != nil }) {
-			refusal = DailyBrowserByHandRefusal
+		refusal := DailyByHandRefusal(shape.Action, kind, condition)
+		for name := range step {
+			if refusal == "" && strings.HasPrefix(shape.Action, "browser_") && slices.ContainsFunc([]string{"role", "name", "node_id", "values"}, func(f string) bool { return strings.EqualFold(f, name) }) {
+				refusal = DailyBrowserByHandRefusal
+			}
 		}
 		switch refusal {
 		case DailyBrowserByHandRefusal:
