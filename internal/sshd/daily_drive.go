@@ -404,10 +404,36 @@ func (s *Server) readDriveChange(ctx context.Context, member domain.MemberID, p 
 	default:
 		return c, invalidParams(fmt.Sprintf("%s: action %q: the actions are terminal_start, terminal_steps, terminal_stop, browser_open, browser_steps, browser_close, captures_keep and captures_delete", driveMethod, p.Action))
 	}
-	if screenedCard(driveMethod, &c.card) != nil {
+	if secretShaped(&c.card) {
 		return c, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(secretShown, driveMethod)}
 	}
 	return c, protocol.ValidateDailyCard(driveMethod, &c.card)
+}
+
+// secretShaped reports whether card shows anything shaped like a secret. An
+// address is judged by the screen's rule for addresses, so an ordinary path
+// or query shows whole; any other text must pass the screen unchanged. A
+// card is refused whole rather than shown blanked.
+func secretShaped(card *protocol.DailyCard) bool {
+	texts := []string{card.Title, card.Target.Label, card.Warning, card.Lost}
+	for _, l := range card.Lines {
+		texts = append(texts, l.Value)
+	}
+	for _, f := range card.Facts {
+		texts = append(texts, f.Label, f.Value)
+	}
+	if card.Body != nil {
+		texts = append(texts, card.Body.Text)
+		for _, row := range card.Body.Rows {
+			texts = append(texts, row...)
+		}
+	}
+	return slices.ContainsFunc(texts, func(text string) bool {
+		if strings.Contains(text, "://") {
+			return secretscreen.Shaped(text)
+		}
+		return secretscreen.Text(text) != text
+	})
 }
 
 func (s *Server) startCard(ctx context.Context, member domain.MemberID, c *driveChange) *protocol.Error {

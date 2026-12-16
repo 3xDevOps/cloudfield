@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -35,6 +36,9 @@ type driveBrowser struct {
 	truncated bool
 	// waitTimesOut makes every wait end unmatched at its timeout.
 	waitTimesOut bool
+	// lands, when set, is where the next navigation, reload or open ends
+	// up, as after a redirect.
+	lands string
 }
 
 // liveID is the id element id has in the latest snapshot.
@@ -146,7 +150,8 @@ func (d *driveDev) browserCall(run domain.Run, p control.Principal, method strin
 		}
 		err := fenced(browserOne, fence, "open:"+req.URL, func() {
 			d.browser.session = browserOne
-			d.browser.page = protocol.DevBrowserPage{SessionID: browserOne, PageID: "page-1", PageRevision: 1, ViewportID: "vp-1", URL: req.URL, Title: "Shop", Width: 1280, Height: 800}
+			d.browser.page = protocol.DevBrowserPage{SessionID: browserOne, PageID: "page-1", PageRevision: 1, ViewportID: "vp-1", URL: cmp.Or(d.browser.lands, req.URL), Title: "Shop", Width: 1280, Height: 800}
+			d.browser.lands = ""
 		})
 		if err != nil {
 			return nil, err, true
@@ -161,6 +166,9 @@ func (d *driveDev) browserCall(run domain.Run, p control.Principal, method strin
 			d.browser.page.PageRevision++
 			if req.URL != "" {
 				d.browser.page.URL = req.URL
+			}
+			if d.browser.lands != "" {
+				d.browser.page.URL, d.browser.lands = d.browser.lands, ""
 			}
 		})
 		return protocol.DevBrowserNavigateResult{Page: page()}, err, true
@@ -423,6 +431,32 @@ func TestDailyBrowserWaitTimeoutStopsTheBatch(t *testing.T) {
 	}
 	if got := dev.sent("reset"); len(got) != 0 {
 		t.Fatalf("sent %v after the wait timed out", got)
+	}
+}
+
+// TestDailyBrowserOrdinaryURLsShowWhole: an ordinary address, with a
+// number in its path or a query, shows whole on the card; an address shaped
+// like a secret refuses the card whole, never shown blanked.
+func TestDailyBrowserOrdinaryURLsShowWhole(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	dev.mu.Lock()
+	dev.browser.page.URL = "http://localhost:3000/orders/42?tab=items"
+	dev.mu.Unlock()
+	card := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepNavigate, URL: "http://localhost:3000/orders/43?tab=items&page=2"}))
+	if got := card.Card.Body.Rows[1][1]; got != "navigate: http://localhost:3000/orders/43?tab=items&page=2" {
+		t.Fatalf("step row = %q", got)
+	}
+	if !slices.Contains(card.Card.Lines, protocol.DailyLine{Label: "Page", Value: "http://localhost:3000/orders/42?tab=items"}) {
+		t.Fatalf("lines = %+v", card.Card.Lines)
+	}
+	open := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveBrowserOpen, RunID: string(e.run.ID), URL: "http://localhost:3000/orders/7"})
+	if open.Card.Body.Text != "http://localhost:3000/orders/7" {
+		t.Fatalf("open URL = %q", open.Card.Body.Text)
+	}
+	secret := "http://localhost:3000/reset/Zx9Qw8Er7Ty6Ui5Op4As3Df2Gh1Jk0L"
+	if _, perr := driveCard(t, e, e.member.ID, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepNavigate, URL: secret})); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Fatalf("navigate to a secret-shaped address = %+v, want refused", perr)
 	}
 }
 
