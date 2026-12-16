@@ -277,7 +277,9 @@ func (d *Decider) Decide(ctx context.Context, c Call) (Decision, error) {
 	}
 	dec := Holds(a, run.WorkspaceID, capability, d.Now())
 	if dec.Kind == Pass && a.Grant.Level != "" {
-		dec = d.judged(ctx, c, q, p.OptionID, a, dec)
+		if dec, err = d.judged(ctx, c, q, p.OptionID, a, dec); err != nil {
+			return dec, err
+		}
 	}
 	if dec.Kind == Pass {
 		dec.NeedKey = domain.QuestionNeed(q.ID)
@@ -320,13 +322,13 @@ func Holds(a *store.Authority, ws domain.WorkspaceID, capability store.GrantCapa
 		return rules("the grant does not hold " + string(capability))
 	case g.Level != "" && !stepsHold(a.StepsOn, capability):
 		return rules("the step that holds " + string(capability) + " is switched off, so a level's grant does not pass it")
-	case !slices.Contains(a.Ceiling.Capabilities, capability):
-		return rules("the workspace's ceiling does not allow " + string(capability))
-	}
-	if g.Level != "" {
+	case g.Level != "":
+		// The level under the ceiling decides, so a cap names itself.
 		if dec := levelHolds(a, ws, capability); dec != nil {
 			return *dec
 		}
+	case !slices.Contains(a.Ceiling.Capabilities, capability):
+		return rules("the workspace's ceiling does not allow " + string(capability))
 	}
 	return Decision{Kind: Pass, Capability: capability, GrantID: g.ID, GrantVersion: g.Version}
 }

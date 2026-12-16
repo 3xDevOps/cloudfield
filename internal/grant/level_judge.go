@@ -2,6 +2,7 @@ package grant
 
 import (
 	"context"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -72,30 +73,31 @@ func levelName(l store.Level) string {
 // only when the carry judge of dec's capability passes that answer as the
 // facts are now. Anything else, a judge refusal, no judge or facts that
 // cannot be read, is a card that says why: never a rule or auto-approval.
-func (d *Decider) judged(ctx context.Context, c Call, q *store.Question, option string, a *store.Authority, dec Decision) Decision {
+// A read's error is returned beside its card and never shown on it.
+func (d *Decider) judged(ctx context.Context, c Call, q *store.Question, option string, a *store.Authority, dec Decision) (Decision, error) {
 	conditionOf := d.Conditions
 	if conditionOf == nil {
 		conditionOf = carry.ConditionOf
 	}
 	cond, ok := conditionOf(dec.Capability)
 	if !ok {
-		return held(reason.NotCarried, "")
+		return Decision{Kind: CardOnly, Reason: "no carry judge decides " + string(dec.Capability), Held: HeldSentence(reason.OptionOff, "")}, nil
 	}
 	call := carry.Call{Member: c.Member, Run: q.RunID, Method: c.Method, Item: q.ID, Option: option}
 	facts, err := cond.Facts(ctx, call)
 	if err != nil {
-		return held(reason.ReadError, err.Error())
+		return held(reason.ReadError, ""), fmt.Errorf("grant: read the facts the carry judge of %s needs: %w", dec.Capability, err)
 	}
 	v := cond.Check(call, facts)
 	switch {
 	case v.Kind == carry.VerdictPass:
-		return dec
+		return dec, nil
 	case v.Code == reason.WorkspaceCap:
 		capped := held(v.Code, v.Reason)
 		capped.Held = capSentence(underCeiling(a.Grant.Level, a.Ceiling, levelCaps(a)))
-		return capped
+		return capped, nil
 	}
-	return held(v.Code, v.Reason)
+	return held(v.Code, v.Reason), nil
 }
 
 func capSentence(l store.Level) string {

@@ -64,7 +64,7 @@ func TestLevelGrantAnswersOnlyWhatTheJudgePasses(t *testing.T) {
 			"I couldn't check this: a fact it depends on could not be read."},
 		{"level grant, judge cannot read a fact", true, &judge{verdict: carry.Verdict{Kind: carry.VerdictRefuse, Code: reason.ReadError, Reason: `carry mode "approve everything"`}},
 			CardOnly, "I couldn't check this: a fact it depends on could not be read."},
-		{"level grant, no judge", true, nil, CardOnly, "This one is yours: it is not a carried session."},
+		{"level grant, no judge", true, nil, CardOnly, "Your Assistant does not answer alone on this server yet."},
 		{"level grant, judge names the workspace's cap", true, &judge{verdict: carry.Verdict{Kind: carry.VerdictRefuse, Code: reason.WorkspaceCap, Reason: "ws-1"}},
 			CardOnly, "This workspace's admin capped Assistants at Answer the routine, so this one is yours."},
 		{"level grant, judge's budget is used", true, &judge{verdict: carry.Verdict{Kind: carry.VerdictRefuse, Code: reason.OverBudget}},
@@ -91,8 +91,12 @@ func TestLevelGrantAnswersOnlyWhatTheJudgePasses(t *testing.T) {
 			}
 			got, err := d.Decide(t.Context(), Call{Origin: Origin{Name: "phone", Running: true}, Member: "m1", Method: "question.answer",
 				Params: json.RawMessage(answer), Confirmed: true})
-			if err != nil || got.Kind != tc.want || got.Held != tc.held {
+			unreadable := tc.cond != nil && tc.cond.err != nil
+			if unreadable != (err != nil) || got.Kind != tc.want || got.Held != tc.held {
 				t.Fatalf("Decide = %+v, %v; want %v with %q", got, err, tc.want, tc.held)
+			}
+			if unreadable && !strings.Contains(err.Error(), tc.cond.err.Error()) {
+				t.Fatalf("Decide error = %v; want the read's own error for an operator", err)
 			}
 			if tc.level && tc.cond != nil && (len(calls) != 1 || calls[0] != carry.Call{Member: "m1", Run: "run-1", Method: "question.answer", Item: "q-1", Option: "yes"}) {
 				t.Fatalf("judged calls = %+v; want the answer itself", calls)
@@ -124,6 +128,33 @@ func TestLevelGrantPassesOnlyWhatItsLevelHoldsUnderTheCap(t *testing.T) {
 	f.authority.Grant.Level = store.LevelAskEverything
 	if got = Holds(f.authority, "ws-1", store.CapAnswerQuestions, now); got.Kind != CardOnly || got.Held != "Your level is Ask me everything, so this one is yours." {
 		t.Fatalf("Holds at ask_everything = %+v; want a card naming the level", got)
+	}
+}
+
+// TestLevelGrantNamesACapThatLeavesNoAnswer: a cap at Ask me everything,
+// or by capabilities without answer.questions, makes a card that names
+// the cap for a grant a level wrote, through Holds and through the answer.
+func TestLevelGrantNamesACapThatLeavesNoAnswer(t *testing.T) {
+	t.Parallel()
+	const want = "This workspace's admin capped Assistants at Ask me everything, so this one is yours."
+	for name, ceiling := range map[string]*store.Ceiling{
+		"ask_everything":  {Level: store.LevelAskEverything, Capabilities: []store.GrantCapability{}},
+		"by capabilities": {Capabilities: []store.GrantCapability{store.CapObserve}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := covered()
+			levelGrant(f)
+			f.authority.Ceiling = ceiling
+			if got := Holds(f.authority, "ws-1", store.CapAnswerQuestions, now); got.Kind != CardOnly || got.Held != want {
+				t.Fatalf("Holds = %+v; want a card naming the cap", got)
+			}
+			got, err := decider(f).Decide(t.Context(), Call{Origin: Origin{Name: "phone", Running: true}, Member: "m1", Method: "question.answer",
+				Params: json.RawMessage(answer), Confirmed: true})
+			if err != nil || got.Kind != CardOnly || got.Held != want {
+				t.Fatalf("Decide = %+v, %v; want a card naming the cap", got, err)
+			}
+		})
 	}
 }
 

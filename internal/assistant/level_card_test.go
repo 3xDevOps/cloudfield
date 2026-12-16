@@ -54,7 +54,7 @@ func TestLevelGrantCardPushesAtOnce(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the card was not announced")
 	}
-	const why = "This one is yours: it is not a carried session."
+	const why = "Your Assistant does not answer alone on this server yet."
 	cards := pendingCards(t, svc, m)
 	if len(cards) != 1 || cards[0].NotAlone != why {
 		t.Fatalf("cards = %+v; want one that says why", cards)
