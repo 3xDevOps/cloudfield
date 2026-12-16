@@ -402,9 +402,9 @@ func TestCarryRequestReachesAuthorizedResponder(t *testing.T) {
 // TestOnlyTheOwnerAnswersAStartRequest answers a request to start a carried
 // session on each path a person or a connector answers by: run.input.respond
 // from a signed-in device, the CLI on a device with no sign-in of its own,
-// which answers for nobody, a push action, which only keeps the session
-// stopped, and a connector, which answers for nobody. Only the tree's
-// owner's answer from a signed-in device goes through.
+// which only keeps the session stopped, a push action, which only keeps
+// the session stopped, and a connector, which answers for nobody. Only the
+// tree's owner answers, and starts it only from a signed-in device.
 func TestOnlyTheOwnerAnswersAStartRequest(t *testing.T) {
 	c := newLiftEnv(t)
 	run := c.run.ID
@@ -428,7 +428,8 @@ func TestOnlyTheOwnerAnswersAStartRequest(t *testing.T) {
 		owner   bool
 	}{
 		{"run.input.respond", ctxOf(connIdentity{device: "dev-laptop"}), []string{domain.SudoAllow, domain.SudoDeny}, true},
-		{"the CLI on an unsigned device", ctxOf(connIdentity{}), []string{domain.SudoAllow, domain.SudoDeny}, false},
+		{"the CLI on an unsigned device, starting it", ctxOf(connIdentity{}), []string{domain.SudoAllow}, false},
+		{"the CLI on an unsigned device, keeping it stopped", ctxOf(connIdentity{}), []string{domain.SudoDeny}, true},
 		{"a push action", ctxOf(connIdentity{device: "dev-phone"}), []string{domain.SudoDeny}, true},
 		{"a connector", ctxOf(connIdentity{connector: "conn-1", device: "dev-1",
 			scopes: []string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl}}), []string{domain.SudoAllow, domain.SudoDeny}, false},
