@@ -62,6 +62,12 @@ func TestLevelGrantAnswersOnlyWhatTheJudgePasses(t *testing.T) {
 			CardOnly, "I'm not sure: it may delete data"},
 		{"level grant, facts unreadable", true, &judge{err: errors.New("database is locked")}, CardOnly, "I couldn't check this: database is locked"},
 		{"level grant, no judge", true, nil, CardOnly, "This one is yours: it is not a carried session."},
+		{"level grant, judge names the workspace's cap", true, &judge{verdict: carry.Verdict{Kind: carry.VerdictRefuse, Code: reason.WorkspaceCap, Reason: "ws-1"}},
+			CardOnly, "This workspace's admin capped Assistants at Answer the routine, so this one is yours."},
+		{"level grant, judge's budget is used", true, &judge{verdict: carry.Verdict{Kind: carry.VerdictRefuse, Code: reason.OverBudget}},
+			CardOnly, "I've answered as many of this session's needs today as I may, so this one is yours."},
+		{"level grant, not applied here", true, &judge{verdict: carry.Verdict{Kind: carry.VerdictRefuse, Code: reason.LevelNotApplied, Reason: "carry"}},
+			CardOnly, "Your level is not applied in this workspace yet; it applies from the next session you start here."},
 		{"grant by capabilities, judge would refuse", false, &judge{verdict: carry.Verdict{Kind: carry.VerdictRefuse, Code: reason.Floor}}, Pass, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -69,6 +75,7 @@ func TestLevelGrantAnswersOnlyWhatTheJudgePasses(t *testing.T) {
 			f := covered()
 			if tc.level {
 				levelGrant(f)
+				f.authority.Ceiling = &store.Ceiling{Level: store.LevelAnswerRoutine, Capabilities: store.Preset(store.LevelAnswerRoutine, []int{1})}
 			}
 			var calls []carry.Call
 			d := decider(f)

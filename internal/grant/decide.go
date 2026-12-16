@@ -272,7 +272,7 @@ func (d *Decider) Decide(ctx context.Context, c Call) (Decision, error) {
 	}
 	dec := Holds(a, run.WorkspaceID, capability, d.Now())
 	if dec.Kind == Pass && a.Grant.Level != "" {
-		dec = d.judged(ctx, c, q, p.OptionID, dec)
+		dec = d.judged(ctx, c, q, p.OptionID, a, dec)
 	}
 	if dec.Kind == Pass {
 		dec.NeedKey = domain.QuestionNeed(q.ID)

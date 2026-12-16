@@ -37,6 +37,9 @@ func HeldSentence(code reason.Reason, detail string) string {
 	if len(holes) == 0 {
 		return text
 	}
+	if code == reason.OverBudget {
+		return "I've answered as many of this session's needs today as I may, so this one is yours."
+	}
 	if len(holes) > 1 || detail == "" {
 		return heldPlain
 	}
@@ -65,7 +68,7 @@ func levelName(l store.Level) string {
 // only when the carry judge of dec's capability passes that answer as the
 // facts are now. Anything else, a judge refusal, no judge or facts that
 // cannot be read, is a card that says why: never a rule or auto-approval.
-func (d *Decider) judged(ctx context.Context, c Call, q *store.Question, option string, dec Decision) Decision {
+func (d *Decider) judged(ctx context.Context, c Call, q *store.Question, option string, a *store.Authority, dec Decision) Decision {
 	conditionOf := d.Conditions
 	if conditionOf == nil {
 		conditionOf = carry.ConditionOf
@@ -80,10 +83,27 @@ func (d *Decider) judged(ctx context.Context, c Call, q *store.Question, option 
 		return held(reason.ReadError, err.Error())
 	}
 	v := cond.Check(call, facts)
-	if v.Kind != carry.VerdictPass {
-		return held(v.Code, v.Reason)
+	switch {
+	case v.Kind == carry.VerdictPass:
+		return dec
+	case v.Code == reason.WorkspaceCap:
+		capped := held(v.Code, v.Reason)
+		capped.Held = capSentence(underCeiling(a.Grant.Level, a.Ceiling, levelCaps(a)))
+		return capped
 	}
-	return dec
+	return held(v.Code, v.Reason)
+}
+
+func capSentence(l store.Level) string {
+	return "This workspace's admin capped Assistants at " + levelName(l) + ", so this one is yours."
+}
+
+// levelCaps is what each level holds of a's grant, which a level wrote,
+// with the steps on.
+func levelCaps(a *store.Authority) func(store.Level) []store.GrantCapability {
+	return func(l store.Level) []store.GrantCapability {
+		return slices.DeleteFunc(store.Preset(l, a.StepsOn), func(c store.GrantCapability) bool { return !slices.Contains(a.Grant.Capabilities, c) })
+	}
 }
 
 func held(code reason.Reason, detail string) Decision {
@@ -96,16 +116,14 @@ func held(code reason.Reason, detail string) Decision {
 // name the same level. Nil when it does.
 func levelHolds(a *store.Authority, ws domain.WorkspaceID, capability store.GrantCapability) *Decision {
 	g := a.Grant
-	capsOf := func(l store.Level) []store.GrantCapability {
-		return slices.DeleteFunc(store.Preset(l, a.StepsOn), func(c store.GrantCapability) bool { return !slices.Contains(g.Capabilities, c) })
-	}
+	capsOf := levelCaps(a)
 	l := underCeiling(g.Level, a.Ceiling, capsOf)
 	if slices.Contains(capsOf(l), capability) {
 		return nil
 	}
 	dec := held(reason.Level, string(l))
 	if l != g.Level {
-		dec = Decision{Kind: CardOnly, Held: "This workspace's admin capped Assistants at " + levelName(l) + ", so this one is yours."}
+		dec = Decision{Kind: CardOnly, Held: capSentence(l)}
 	}
 	dec.Reason = "the level that holds in workspace " + string(ws) + ", " + string(l) + ", does not hold " + string(capability)
 	return &dec
