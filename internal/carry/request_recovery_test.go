@@ -83,7 +83,8 @@ func TestARequestWithdrawnBeforeItIsShownStaysHidden(t *testing.T) {
 
 // TestRecoveryStartsAHeldSessionItsOwnerAllowed: after a restart, a held
 // session whose owner allowed its start within the hour, and whose start
-// did not take it, is started once and asked about no more; past the hour
+// did not take it, is started once, through that allowance, and asked
+// about no more, also after a second restart in the hour; past the hour
 // its owner is asked again; one they kept stopped is neither started nor
 // asked about again.
 func TestRecoveryStartsAHeldSessionItsOwnerAllowed(t *testing.T) {
@@ -117,13 +118,23 @@ func TestRecoveryStartsAHeldSessionItsOwnerAllowed(t *testing.T) {
 	}
 
 	t.Run("allowed within the hour", func(t *testing.T) {
-		f, r, _ := answered(t, true)
+		f, r, id := answered(t, true)
 		started, waiting := afterRestart(t, f, r)
 		if len(started) != 1 || started[0] != r.ID || len(waiting) != 0 {
 			t.Fatalf("recovery started %v and left %+v waiting; want the session started and nothing asked", started, waiting)
 		}
 		if ok, err := f.svc.TakeStart(ctx, r.ID); err != nil || !ok {
 			t.Fatalf("the start recovery made takes the allowance: %v, %v", ok, err)
+		}
+		if took, err := f.svc.Get(ctx, id); err != nil || took.State != carry.RequestDone || took.DecidedBy != f.owner.ID || took.DecidedDevice != "dev-laptop" {
+			t.Fatalf("the allowance taken = %+v, %v; want the owner's answer from their device, done", took, err)
+		}
+		started, waiting = afterRestart(t, f, r)
+		if len(started) != 0 || len(waiting) != 0 {
+			t.Fatalf("a second restart in the hour started %v and left %+v waiting; want neither", started, waiting)
+		}
+		if ok, err := f.svc.TakeStart(ctx, r.ID); err != nil || ok {
+			t.Fatalf("a second start took an allowance: %v, %v", ok, err)
 		}
 	})
 	t.Run("allowed past the hour", func(t *testing.T) {
