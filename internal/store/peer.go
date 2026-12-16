@@ -156,6 +156,12 @@ func peerAudit(ctx context.Context, tx *sql.Tx, p peer.Record, at time.Time) err
 		entry.Method = "assistant.peer.fyi." + p.State
 		if p.State == "unavailable" {
 			entry.Member = ""
+			return finishFYIAudit(ctx, tx, entry)
+		}
+		// Each FYI reserves both sequence numbers on admission. Personal
+		// audit pagination then follows attempts regardless of delivery.
+		if err := addAudit(ctx, tx, &AuditEntry{Method: "assistant.peer.fyi.delivery", Via: "server", Target: p.ID, At: at, Pending: true}); err != nil {
+			return err
 		}
 	}
 	if p.State == "pending" {
@@ -187,14 +193,14 @@ func (s PeerStore) reserve(ctx context.Context, b peer.Binding, r peer.Request, 
 			match := bytes.Equal(prior.hash, h[:])
 			if r.Kind == "fyi" {
 				a, owner, err := PeerActors(ctx, tx, b, r)
-				if err != nil {
+				if err != nil && (a.ID == "" || !errors.Is(err, peer.ErrUnavailable)) {
 					return err
 				}
 				p := peer.Record{Binding: b, Request: r, EffectiveKind: r.Kind}
-				if match {
+				if match && err == nil {
 					return s.Check(ctx, tx, b, p, a, owner, nil)
 				}
-				if err = authorizeMiss(ctx, tx, b, p, a, owner, nil); err != nil {
+				if err = authorizeMiss(ctx, tx, b, p, a, owner, nil); err != nil || match {
 					return err
 				}
 			}
@@ -263,6 +269,12 @@ func (s PeerStore) reserve(ctx context.Context, b peer.Binding, r peer.Request, 
 			r.Topic, r.Note, r.Key, h[:], p.State, created, expires, p.RecipientVisible)
 		if err != nil {
 			return err
+		}
+		if p.RecipientVisible && r.Subject.Run != "" {
+			read := peer.Read{Method: "run.get", Target: string(r.Subject.Run), AsMember: b.Member, At: now}
+			if err = savePeerReads(ctx, tx, p, []peer.Read{read}, now); err != nil {
+				return err
+			}
 		}
 		if err = peerAudit(ctx, tx, p, now); err != nil {
 			return err

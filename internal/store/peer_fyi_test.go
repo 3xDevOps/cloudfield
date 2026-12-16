@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -346,7 +347,7 @@ func TestFYIExpiresWithoutWakeOrWait(t *testing.T) {
 func TestFYIReadRequiresCommittedAudit(t *testing.T) {
 	f := newFYI(t)
 	id := f.publishFYI(t)
-	if _, err := f.DB.db.Exec("CREATE TRIGGER require_audit BEFORE INSERT ON audit BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END"); err != nil {
+	if _, err := f.DB.db.Exec("CREATE TRIGGER require_audit BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END"); err != nil {
 		t.Fatal(err)
 	}
 	b := peer.Binding{Member: f.r.To, Turn: "turn-b"}
@@ -448,4 +449,86 @@ func TestFYISenderObservesOnlyAttempts(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFYIRetryChecksSenderAcrossMembershipChanges(t *testing.T) {
+	f := newFYI(t)
+	f.publishFYI(t)
+	ctx := t.Context()
+	f.r.Note = "A second note"
+	var calls int
+	allow := true
+	check := func(_ context.Context, _ *sql.Tx, b peer.Binding, p peer.Record, a, _ permissions.Actor, _ []peer.Read) error {
+		calls++
+		if b != f.b || p.Request != f.r || a.ID != b.Member || !allow {
+			return peer.ErrUnavailable
+		}
+		return nil
+	}
+	for _, grant := range []bool{true, false} {
+		if !grant {
+			if err := f.DB.RevokeWorkspaceGrant(ctx, f.r.Workspace, f.r.To, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, allow = range []bool{true, false} {
+			calls = 0
+			got, err := f.policy.SendFYI(ctx, f.b, f.r, check)
+			if calls != 1 || got != (PeerReceipt{State: "unavailable"}) || allow && !errors.Is(err, peer.ErrConflict) || !allow && err != nil {
+				t.Errorf("grant %t authorized %t: %d calls, receipt %+v, %v", grant, allow, calls, got, err)
+			}
+		}
+	}
+	f.count(t, "peer_request", 1)
+}
+
+func TestFYIAuditPaginationFollowsAttempts(t *testing.T) {
+	var want []int64
+	for _, state := range []string{"unread", "read", "signed out"} {
+		f := newFYI(t)
+		ctx := t.Context()
+		enableTeamForTest(t, f.DB)
+		f.enroll(t)
+		f.signed[f.r.To] = state != "signed out"
+		f.sendFYI(t, f.Check)
+		f.signed[f.r.To] = true
+		if state == "read" {
+			var id string
+			if err := f.DB.db.QueryRow("SELECT id FROM peer_request").Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.policy.ReadFYI(ctx, peer.Binding{Member: f.r.To, Turn: "turn-b"}, id, f.readTurn); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, key := range []string{"second", "third"} {
+			f.r.Key, f.r.Topic = key, key
+			f.sendFYI(t, f.Check)
+		}
+		q := AuditQuery{Member: f.b.Member, Method: "assistant.peer.fyi.pending", Limit: 1}
+		var seq []int64
+		for range 3 {
+			page, err := f.DB.ListAudit(ctx, q)
+			if err != nil || len(page) != 1 {
+				t.Fatalf("page = %d entries, %v", len(page), err)
+			}
+			q.Before = page[0].Seq
+			seq = append(seq, q.Before)
+		}
+		if want == nil {
+			want = seq
+		}
+		if !slices.Equal(seq, want) {
+			t.Errorf("%s: got %v, want %v", state, seq, want)
+		}
+	}
+}
+
+func TestFYIRequiresDeliveryRecord(t *testing.T) {
+	f := newFYI(t)
+	id := f.publishFYI(t)
+	if _, err := f.DB.db.Exec("DELETE FROM audit WHERE target=? AND pending=1", id); err != nil {
+		t.Fatal(err)
+	}
+	f.checkFYIUnavailable(t, id)
 }

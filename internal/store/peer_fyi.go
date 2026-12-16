@@ -68,7 +68,8 @@ func (s PeerPolicyStore) SendFYI(ctx context.Context, b peer.Binding, r peer.Req
 }
 
 const openFYI = `to_member=? AND kind='fyi' AND effective_kind='fyi' AND state='pending'
-	AND recipient_visible=1 AND revoked=0 AND delivery_stopped=0 AND expires_at>?`
+	AND recipient_visible=1 AND revoked=0 AND delivery_stopped=0 AND expires_at>?
+	AND EXISTS (SELECT 1 FROM audit WHERE target=peer_request.id AND member_id='' AND method='assistant.peer.fyi.delivery' AND pending=1)`
 
 func (s PeerPolicyStore) CountFYI(ctx context.Context, member domain.MemberID) (int, error) {
 	if !s.fyiEnabled() || member == "" {
@@ -152,7 +153,7 @@ func (s PeerPolicyStore) ReadFYI(ctx context.Context, b peer.Binding, id string,
 		if err != nil {
 			return err
 		}
-		return addAudit(ctx, tx, &AuditEntry{Member: b.Member, Method: "assistant.peer.fyi.read", Via: "assistant",
+		return finishFYIAudit(ctx, tx, &AuditEntry{Member: b.Member, Method: "assistant.peer.fyi.read", Via: "assistant",
 			Target: id, At: now, Approval: b.Approval, CardID: b.CardID})
 	})
 	if ctx.Err() != nil || errors.Is(err, sql.ErrNoRows) || errors.Is(err, peer.ErrUnavailable) || errors.Is(err, context.DeadlineExceeded) {
@@ -162,4 +163,28 @@ func (s PeerPolicyStore) ReadFYI(ctx context.Context, b peer.Binding, id string,
 		return peer.FYI{}, fmt.Errorf("store: read peer FYI: %w", err)
 	}
 	return note, nil
+}
+
+func finishFYIAudit(ctx context.Context, tx *sql.Tx, e *AuditEntry) error {
+	at, err := encodeTime(e.At)
+	if err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE audit SET ts=?,member_id=?,via=?,method=?,approval=?,card_id=?,pending=0
+		WHERE target=? AND member_id='' AND method='assistant.peer.fyi.delivery' AND pending=1`,
+		at, e.Member, e.Via, e.Method, e.Approval, e.CardID, e.Target)
+	if err != nil {
+		return fmt.Errorf("store: record FYI outcome: %w", err)
+	}
+	if e.Member == "" {
+		return nil
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return peer.ErrUnavailable
+	}
+	return trimAudit(ctx, tx, e)
 }

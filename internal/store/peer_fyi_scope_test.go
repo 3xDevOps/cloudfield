@@ -56,6 +56,7 @@ func TestFYISendRequiresSharedSessionAccess(t *testing.T) {
 			}
 			f.sendFYI(t, f.Check)
 			f.count(t, "peer_request WHERE recipient_visible", 0)
+			f.count(t, "peer_read", 0)
 			f.countFYI(t, f.r.To, 0)
 		})
 	}
@@ -88,10 +89,15 @@ func TestFYIRequiresContinuousWorkspaceAccess(t *testing.T) {
 			}
 			extra := f.addFYIRepo(t, f.b.Member, f.r.To)
 			id := f.publishFYI(t)
+			f.count(t, `peer_read r JOIN peer_request p ON p.id=r.request_id
+				WHERE r.method='run.get' AND r.target=json_extract(p.subject, '$.run_id')
+				AND r.as_member=p.from_member AND r.version='' AND r.at=p.created_at`, 1)
+			f.count(t, "peer_scope s JOIN peer_request p ON p.id=s.request_id WHERE s.workspace_id<>p.workspace_id", 1)
 			f.countFYI(t, f.r.To, 1)
 			if err := f.DB.RevokeWorkspaceGrant(ctx, extra, member, ""); err != nil {
 				t.Fatal(err)
 			}
+			f.count(t, "peer_request WHERE revoked", 1)
 			if err := f.DB.GrantWorkspace(ctx, extra, member, ""); err != nil {
 				t.Fatal(err)
 			}
