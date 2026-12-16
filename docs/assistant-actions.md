@@ -42,6 +42,12 @@ turns the button off and answers
 With the server's `assistant-actions` option off, **Ask again** sends its
 prompt each time and marks no card.
 
+A one-off session, the turn the Assistant starts on its own with the
+server option `assistant-wake` on
+([assistant.md](assistant.md#while-you-are-away)), is offered no daily
+actions: none of the tools on this page that need `assistant-actions`,
+and none of the fields that option adds to its other tools.
+
 ## Checkouts
 
 With `-assistant-actions` on, the Assistant changes a session's checkout
