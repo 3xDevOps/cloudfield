@@ -217,7 +217,8 @@ func bootEnv(t *testing.T) (*switchEnv, domain.RunID) {
 
 // The oldest message held for a terminal session rides the command its new
 // sandbox boots, behind the line about the new sandbox, and counts as
-// delivered once the agent kept running; the rest are typed after it.
+// delivered once the agent kept running; the rest are typed after it. The
+// line names the agent's branches, so its timeline note is tagged AgentNamed.
 func TestTheBootPromptOfATerminalResumeIsDeliveredOnceTheAgentRuns(t *testing.T) {
 	t.Parallel()
 	e, run := bootEnv(t)
@@ -227,9 +228,11 @@ func TestTheBootPromptOfATerminalResumeIsDeliveredOnceTheAgentRuns(t *testing.T)
 			t.Fatalf("message %q = %q; want it queued", text, outcome)
 		}
 	}
+	sub := e.subscribe(t)
 	if err := e.sched.Resume(t.Context(), run, e.member.ID); err != nil {
 		t.Fatalf("Resume: %v", err)
 	}
+	agentNote(t, sub, run, "This session now runs in a new sandbox.")
 	container := e.rt.byName(string(run))
 	if container == nil {
 		t.Fatal("Resume built no sandbox")
