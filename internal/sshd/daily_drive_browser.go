@@ -349,8 +349,13 @@ func (s *Server) browserBatch(member domain.MemberID, c driveChange) driveSurfac
 				err = s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserViewport, protocol.DevBrowserViewportParams{DevBrowserPageTarget: target(hold), DevControlFence: hold.fence,
 					Width: step.Width, Height: step.Height}, &next)
 			case protocol.DailyStepWait:
+				var waited protocol.DevBrowserWaitResult
 				err = s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserWait, protocol.DevBrowserWaitParams{DevBrowserPageTarget: target(hold), Condition: step.Condition,
-					NodeID: node, Text: step.Match, TimeoutMS: driveWaitMS}, &next)
+					NodeID: node, Text: step.Match, TimeoutMS: driveWaitMS}, &waited)
+				next.Page = waited.Page
+				if err == nil && !waited.Matched {
+					err = &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("the wait timed out after %d seconds.", driveWaitMS/1000)}
+				}
 			case protocol.DailyStepReset:
 				var reset protocol.DevBrowserResetResult
 				err = s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserReset, protocol.DevBrowserResetParams{DevBrowserTarget: target(hold).DevBrowserTarget, DevControlFence: hold.fence}, &reset)

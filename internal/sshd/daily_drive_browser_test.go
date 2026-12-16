@@ -33,6 +33,8 @@ type driveBrowser struct {
 	// truncated marks a snapshot that reached its limits before the page's
 	// last element.
 	truncated bool
+	// waitTimesOut makes every wait end unmatched at its timeout.
+	waitTimesOut bool
 }
 
 // liveID is the id element id has in the latest snapshot.
@@ -200,7 +202,10 @@ func (d *driveDev) browserCall(run domain.Run, p control.Principal, method strin
 		}
 		d.record(p, fmt.Sprintf("wait:%s:%s%s", req.Condition, id, req.Text))
 		d.stepped()
-		return protocol.DevBrowserWaitResult{Page: page(), Matched: true}, nil, true
+		d.mu.Lock()
+		timedOut := d.browser.waitTimesOut
+		d.mu.Unlock()
+		return protocol.DevBrowserWaitResult{Page: page(), Matched: !timedOut, TimedOut: timedOut}, nil, true
 	case protocol.MethodDevBrowserReset:
 		var req protocol.DevBrowserResetParams
 		if err := json.Unmarshal(raw, &req); err != nil {
@@ -398,6 +403,27 @@ func TestDailyBrowserElementAfterANavigateRefused(t *testing.T) {
 		}
 	}
 	mustDriveCard(t, e, e.browserSteps(click, protocol.DailyStep{Kind: protocol.DailyStepNavigate, Direction: "reload"}))
+}
+
+// TestDailyBrowserWaitTimeoutStopsTheBatch: a wait that times out stops
+// the batch at that step, which is not done, and sends no later step.
+func TestDailyBrowserWaitTimeoutStopsTheBatch(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	card := mustDriveCard(t, e, e.browserSteps(
+		protocol.DailyStep{Kind: protocol.DailyStepWait, Condition: "text", Match: "Saved"},
+		protocol.DailyStep{Kind: protocol.DailyStepReset},
+	))
+	dev.mu.Lock()
+	dev.browser.waitTimesOut = true
+	dev.mu.Unlock()
+	_, perr := runDrive(t, e, e.member.ID, "card-wait", card, card.Params)
+	if want := "Stopped at step 1: the wait timed out after 10 seconds."; perr == nil || perr.Message != want {
+		t.Fatalf("batch whose wait timed out = %+v, want %q", perr, want)
+	}
+	if got := dev.sent("reset"); len(got) != 0 {
+		t.Fatalf("sent %v after the wait timed out", got)
+	}
 }
 
 // TestAssistantBrowserLeaseRules: a browser batch holds the browser only
