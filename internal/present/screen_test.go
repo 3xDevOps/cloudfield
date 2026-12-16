@@ -15,7 +15,7 @@ func TestReplacedChipKeepsWordsOnlyWhenSaved(t *testing.T) {
 		Enforcement: protocol.MemberRuleEnforced, Level: "outside"}
 
 	got := Replaced(r, protocol.PresentShown, "rul-1", saved)
-	if got.RequestID != "prs-1" || got.Kind != protocol.ScreenRuleKind || got.State != protocol.PresentShown || got.WorkspaceID != "ws-shop" || got.RuleID != "rul-1" {
+	if got.RequestID != "prs-1" || got.Kind != protocol.ScreenRuleKind || got.State != protocol.PresentShown || got.WorkspaceID != "ws-shop" || got.RuleID != "rul-1" || !got.Replaces {
 		t.Fatalf("saved = %+v", got)
 	}
 	if got.Rule == nil || got.Rule.Words != saved.Words || got.Rule.Sentence != saved.Sentence || got.Rule.Level != "" {
@@ -26,7 +26,7 @@ func TestReplacedChipKeepsWordsOnlyWhenSaved(t *testing.T) {
 	}
 	for _, state := range []string{protocol.PresentWithdrawn, protocol.PresentClosed, protocol.PresentDismissed} {
 		got := Replaced(r, state, "rul-1", saved)
-		if got.RequestID != "prs-1" || got.State != state || got.Rule != nil || got.Reason != "" {
+		if got.RequestID != "prs-1" || got.State != state || got.Rule != nil || got.Reason != "" || !got.Replaces {
 			t.Fatalf("%s = %+v", state, got)
 		}
 		if state == protocol.PresentClosed && got.RuleID != "" {
