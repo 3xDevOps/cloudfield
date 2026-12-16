@@ -21,9 +21,9 @@ func TestRunCarryIsReadByItsOwnerOnly(t *testing.T) {
 	e.srv.cfg.Carry = carry.NewService(e.db, e.db, nil)
 	ada := e.member.ID
 	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
-	get := func(member domain.MemberID, run domain.RunID) *protocol.RunCarryState {
+	getAs := func(ctx context.Context, member domain.MemberID, run domain.RunID) *protocol.RunCarryState {
 		t.Helper()
-		raw, perr := carryCall(t, e, t.Context(), member, protocol.MethodRunGet, protocol.RunIDParams{RunID: string(run)})
+		raw, perr := carryCall(t, e, ctx, member, protocol.MethodRunGet, protocol.RunIDParams{RunID: string(run)})
 		if perr != nil {
 			t.Fatalf("run.get %s as %s: %v", run, member, perr)
 		}
@@ -33,6 +33,11 @@ func TestRunCarryIsReadByItsOwnerOnly(t *testing.T) {
 		}
 		return out.Run.Carry
 	}
+	get := func(member domain.MemberID, run domain.RunID) *protocol.RunCarryState {
+		t.Helper()
+		return getAs(t.Context(), member, run)
+	}
+	assistant := context.WithValue(t.Context(), assistantCallKey{}, true)
 
 	run := newCarryRun(t, e, ada)
 	if got, want := get(ada, run.ID), (protocol.RunCarryState{Mode: string(carry.ModeOff), PreSetup: true}); got == nil || *got != want {
@@ -48,6 +53,26 @@ func TestRunCarryIsReadByItsOwnerOnly(t *testing.T) {
 	}
 	if got := get(bob.ID, run.ID); got != nil {
 		t.Fatalf("another member reads %+v, want no carry", got)
+	}
+	child := newCarryChild(t, e, run, ada, "sub")
+	want.Subsessions = 1
+	for _, on := range []domain.RunID{run.ID, child.ID} {
+		if got := get(ada, on); got == nil || *got != want {
+			t.Fatalf("a session of a carried tree with one subsession = %+v, want %+v", got, want)
+		}
+	}
+	if _, err := e.db.PauseDelegates(t.Context(), ada, store.GrantWriter{By: ada, Via: "dashboard", Device: "dev-laptop"}); err != nil {
+		t.Fatal(err)
+	}
+	want.Paused = true
+	if got := get(ada, run.ID); got == nil || *got != want {
+		t.Fatalf("the owner's carried session while their Assistant is paused = %+v, want %+v", got, want)
+	}
+	if got := getAs(assistant, ada, run.ID); got == nil || *got != want {
+		t.Fatalf("the owner's Assistant reads %+v, want %+v", got, want)
+	}
+	if got := getAs(assistant, bob.ID, run.ID); got != nil {
+		t.Fatalf("another member's Assistant reads %+v, want no carry", got)
 	}
 
 	on.Store(false)

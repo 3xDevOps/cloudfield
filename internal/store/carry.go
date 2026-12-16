@@ -29,6 +29,8 @@ type CarryStore interface {
 	PersonTitle(ctx context.Context, run domain.RunID, title string) (bool, error)
 	// CarryTree returns root and the attached runs of its tree.
 	CarryTree(ctx context.Context, root domain.RunID) ([]domain.RunID, error)
+	// GetPause returns member's Pause, nil when not paused.
+	GetPause(ctx context.Context, member domain.MemberID) (*Pause, error)
 
 	RecordCarrySandbox(ctx context.Context, s CarrySandbox) error
 	// NewestCarrySandbox returns run's newest sandbox, or ErrNotFound.

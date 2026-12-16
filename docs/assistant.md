@@ -284,6 +284,27 @@ agent and then each agent you have a login for, five agents at most, and only
 the agent and its login; a reason that comes from a repository, such as Git
 LFS, shows when a session starts there.
 
+### What your Assistant does on a session
+
+While the server carries sessions (`assistant-carry-answers`), a line under
+the header of each of your sessions says what your Assistant does on its tree.
+It ends with `· with N subsessions` when the tree has subsessions, which the
+line covers too. Only you see it.
+
+- `Carried by your Assistant: answers routine questions and one-time permissions · cannot merge`
+- `Carried by your Assistant: answers only with this session's own default · cannot merge · <reason>`
+- `Carried by your Assistant · may merge`, after **Let this one merge**
+- `Carried, but your Assistant is paused`, while you have paused it
+- `Your Assistant asks you first on this one`
+- `You took this over. Your Assistant does nothing here.`
+- `Not carried: started before you set up your Assistant`
+
+The buttons beside the line, below it on a phone, change it for the whole tree:
+**Ask me first on this one**, **Let it answer**, **Take over**, **Carry it
+again**, **Carry this one** and **Let this one merge**. When another device
+changed the tree first, the server's error shows under the line and the line
+shows the new state.
+
 ### Same account as your sessions
 
 Once the first start has recorded the assistant's account, the panel's empty

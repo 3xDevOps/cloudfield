@@ -19,6 +19,8 @@ export interface CarryState {
   mark?: Mark
   version: number
   pre_setup?: boolean
+  subsessions?: number
+  paused?: boolean
 }
 
 export interface Sent {
@@ -50,6 +52,7 @@ function marked(plant: Plant, mark: Mark, version: number): CarryState {
     mode, mark, version, lifted_at: lifted,
     reason: mode === 'fallback' ? plant.sandbox.reason : undefined,
     liftable: mode === 'confined' && !lifted ? true : undefined,
+    subsessions: plant.carry?.subsessions, paused: plant.carry?.paused,
   }
 }
 
@@ -119,4 +122,5 @@ export const lines = {
   askFirst: 'Your Assistant asks you first on this one',
   takenOver: 'You took this over. Your Assistant does nothing here.',
   preSetup: 'Not carried: started before you set up your Assistant',
+  paused: 'Carried, but your Assistant is paused',
 }

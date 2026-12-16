@@ -114,3 +114,18 @@ test('a session with no carried state has no strip', async ({ page, aether }) =>
   await expect(page.locator('[data-slot="pane-header"]').first()).toBeVisible()
   await expect(page.locator('[data-slot="work-strip"]')).toHaveCount(0)
 })
+
+test('the strip says a carried session\'s Assistant is paused, and counts the tree\'s subsessions', async ({ page, aether }, testInfo) => {
+  const { url, plant } = await plantCarried(page, aether, { mode: 'confined', mark: 'carried', version: 1, liftable: true, subsessions: 2, paused: true })
+  await page.goto(url)
+  const bar = strip(page)
+  await expect(bar.getByText(`${lines.paused} · with 2 subsessions`)).toBeVisible()
+  await expect(bar.getByRole('button')).toHaveText(['Ask me first on this one', 'Take over', 'Let this one merge'])
+  expect(await overflowX(page)).toBe(0)
+  await page.screenshot({ path: testInfo.outputPath('carry-strip-paused-1280.png'), animations: 'disabled' })
+
+  plant.carry = { ...plant.carry!, paused: undefined, subsessions: 1 }
+  await page.reload()
+  await expect(bar.getByText(`${lines.confined} · with 1 subsession`)).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('carry-strip-subsession-1280.png'), animations: 'disabled' })
+})

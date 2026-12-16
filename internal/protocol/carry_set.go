@@ -32,15 +32,19 @@ type CarryAdoptParams struct {
 // session's mode is fallback; LiftedAt is when its tree was let merge, while
 // that holds; Liftable says it may be. Mark and Version are as on RunCarry.
 // PreSetup marks a live root session of the owner's that no mark carries,
-// with Mark empty and Version 0.
+// with Mark empty and Version 0. Subsessions counts the sessions of the
+// session's tree below its root, which its mark covers too; Paused is set
+// while the owner has paused their Assistant.
 type RunCarryState struct {
-	Mode     string `json:"mode"`
-	Reason   string `json:"reason,omitempty"`
-	LiftedAt string `json:"lifted_at,omitempty"`
-	Liftable bool   `json:"liftable,omitempty"`
-	Mark     string `json:"mark,omitempty"`
-	Version  int    `json:"version"`
-	PreSetup bool   `json:"pre_setup,omitempty"`
+	Mode        string `json:"mode"`
+	Reason      string `json:"reason,omitempty"`
+	LiftedAt    string `json:"lifted_at,omitempty"`
+	Liftable    bool   `json:"liftable,omitempty"`
+	Mark        string `json:"mark,omitempty"`
+	Version     int    `json:"version"`
+	PreSetup    bool   `json:"pre_setup,omitempty"`
+	Subsessions int    `json:"subsessions,omitempty"`
+	Paused      bool   `json:"paused,omitempty"`
 }
 
 // RunCarry is a session's tree mark: Mark is carried, ask_first,

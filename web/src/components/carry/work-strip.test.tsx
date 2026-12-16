@@ -54,6 +54,23 @@ describe('WorkStrip', () => {
     expect(buttons()).toEqual(['Ask me first on this one', 'Take over'])
   })
 
+  it('says a carried session\'s Assistant is paused, and keeps its buttons', () => {
+    show({ mode: 'confined', mark: 'carried', version: 1, paused: true, lifted_at: '2026-12-15T09:00:00Z' })
+    screen.getByText('Carried, but your Assistant is paused')
+    expect(buttons()).toEqual(['Ask me first on this one', 'Take over'])
+    cleanup()
+    show({ mode: 'confined', mark: 'ask_first', version: 1, paused: true })
+    screen.getByText('Your Assistant asks you first on this one')
+  })
+
+  it('counts the tree\'s subsessions on any line', () => {
+    show({ mode: 'confined', mark: 'carried', version: 1, subsessions: 1 })
+    screen.getByText('Carried by your Assistant: answers routine questions and one-time permissions · cannot merge · with 1 subsession')
+    cleanup()
+    show({ mode: 'off', mark: 'taken_over', version: 1, subsessions: 3 })
+    screen.getByText('You took this over. Your Assistant does nothing here. · with 3 subsessions')
+  })
+
   it('says an ask-first session asks first, and lets it answer again', async () => {
     show({ mode: 'confined', mark: 'ask_first', version: 3 })
     screen.getByText('Your Assistant asks you first on this one')

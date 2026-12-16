@@ -65,10 +65,22 @@ func (v *Reads) WireCarry(ctx context.Context, run *domain.Run) *protocol.RunCar
 		return nil
 	}
 	out := &protocol.RunCarryState{Mode: string(st.Mode)}
+	root := run.ID
+	if row != nil {
+		root = row.RootRunID
+	} else if run.ParentRunID != "" || run.Status.Terminal() {
+		return nil
+	}
+	tree, err := v.s.store.CarryTree(ctx, root)
+	if err != nil {
+		return nil
+	}
+	pause, err := v.s.store.GetPause(ctx, run.MemberID)
+	if err != nil {
+		return nil
+	}
+	out.Subsessions, out.Paused = len(tree)-1, pause != nil
 	if row == nil {
-		if run.ParentRunID != "" || run.Status.Terminal() {
-			return nil
-		}
 		out.PreSetup = true
 		return out
 	}

@@ -34,6 +34,19 @@ for (const width of [360, 430]) {
   })
 }
 
+for (const width of [360, 430]) {
+  test(`the phone strip says a carried session's Assistant is paused, with the tree's subsessions, at ${width}px`, async ({ page, aether }, testInfo) => {
+    await page.setViewportSize({ width, height: 844 })
+    const { url } = await plantCarried(page, aether, { mode: 'confined', mark: 'carried', version: 1, liftable: true, subsessions: 2, paused: true })
+    await page.goto(url)
+    const bar = strip(page)
+    await expect(bar.getByText(`${lines.paused} · with 2 subsessions`)).toBeVisible()
+    for (const button of await bar.getByRole('button').all()) await expect(button).toBeInViewport()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
+    await page.screenshot({ path: testInfo.outputPath(`carry-strip-paused-${width}.png`), animations: 'disabled' })
+  })
+}
+
 test('a refusal is shown on the phone strip as the server says it', async ({ page, aether }) => {
   await page.setViewportSize({ width: 360, height: 844 })
   const { url, plant } = await plantCarried(page, aether, { mode: 'off', version: 0, pre_setup: true })

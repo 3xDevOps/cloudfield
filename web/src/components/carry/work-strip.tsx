@@ -9,8 +9,15 @@ import type { CarryMark, RunCarryState } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 
-/** What the Assistant does on the session, by its tree's mark and mode; null when the strip says nothing. */
+/** What the Assistant does on the session, by its tree's mark and mode, and how many subsessions the tree has; null when the strip says nothing. */
 export function stripLine(carry: RunCarryState): string | null {
+  const line = markLine(carry)
+  const n = carry.subsessions ?? 0
+  if (!line || n === 0) return line
+  return `${line} · with ${n} ${n === 1 ? 'subsession' : 'subsessions'}`
+}
+
+function markLine(carry: RunCarryState): string | null {
   if (carry.pre_setup) return 'Not carried: started before you set up your Assistant'
   switch (carry.mark) {
     case 'taken_over':
@@ -18,6 +25,7 @@ export function stripLine(carry: RunCarryState): string | null {
     case 'ask_first':
       return 'Your Assistant asks you first on this one'
     case 'carried':
+      if (carry.paused) return 'Carried, but your Assistant is paused'
       if (carry.lifted_at) return 'Carried by your Assistant · may merge'
       if (carry.mode === 'confined') return 'Carried by your Assistant: answers routine questions and one-time permissions · cannot merge'
       if (carry.mode === 'fallback') {
