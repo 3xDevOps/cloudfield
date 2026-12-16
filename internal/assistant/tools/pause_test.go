@@ -81,7 +81,7 @@ func TestPauseRefusesEveryUnconfirmedToolCallInARunningTurn(t *testing.T) {
 			d := &grant.Decider{Store: &c.pauses, Now: func() time.Time { return at }}
 			got, err := d.Decide(t.Context(), grant.Call{Origin: turn, Member: "m1", Method: method, Params: params})
 			if err != nil || got.Kind != grant.Refuse || !strings.HasPrefix(got.Reason, c.words) {
-				t.Errorf("%s under the %s Pause = %+v, %v; want refused with %q", method, name, got, err)
+				t.Errorf("%s under the %s Pause = %+v, %v; want refused with %q", method, name, got, err, c.words)
 			}
 			confirmed, err := d.Decide(t.Context(), grant.Call{Origin: turn, Member: "m1", Method: method, Params: params, Confirmed: true})
 			if err != nil || confirmed.Kind == grant.Refuse {
