@@ -1,5 +1,6 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Bot, Bug, Ellipsis, Keyboard, MessageSquarePlus, MonitorSmartphone, MousePointer2, RotateCw, X } from '@/components/icons'
+import { driveStoppable, useDriveStop } from '@/components/assistant/daily-card'
 import { MissingRun } from '@/components/missing-run'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Avatar } from '@/components/ui/avatar'
@@ -76,6 +77,17 @@ interface BrowserViewProps {
   onCaptures: (opener: HTMLElement | null) => void
 }
 
+/** Stop steps of the card whose steps hold the page; what it says goes to the page's notice. */
+function StopSteps({ cardID, onNotice }: { cardID: string; onNotice: (notice: Notice) => void }) {
+  const { stop, press } = useDriveStop(cardID)
+  const idle = stop.state === 'idle' || stop.state === 'failed'
+  return (
+    <Button variant="danger" size="sm" aria-disabled={!idle || undefined} onClick={() => {
+      if (idle) void press().then((text) => onNotice({ tone: 'info', text }), (err: unknown) => onNotice({ tone: 'failed', text: message(err) }))
+    }}>Stop steps</Button>
+  )
+}
+
 export function BrowserView(props: BrowserViewProps) {
   const identity = useStore((state) => state.identityKey)
   return <BrowserRoute key={`${identity}:${props.runID}`} {...props} />
@@ -140,6 +152,11 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   const selectedTab = Math.max(0, pages.findIndex((item) => item.page_id === selected))
   const surface = status?.session_id ? browserSurface(status.session_id) : null
   const other = controller && controller.control_session_id !== controlSession ? controller : null
+  // The card whose browser steps your own Assistant runs on this page; another member's Assistant is not yours to stop.
+  const driveCard = useStore((state) => other?.kind === 'assistant' && other.member_id === self
+    ? state.assistantConfirmations.find((card) => (card.state === 'approved' || card.state === 'running') && driveStoppable(card.method, card.params)
+      && (card.params as { run_id?: unknown }).run_id === runID && String((card.params as { action?: unknown }).action).startsWith('browser_'))?.id
+    : undefined)
   const fence = lease?.fence ?? null
   const chosen = preset ? viewportPresets[preset] : undefined
   const target = chosen ?? paneViewport(pane)
@@ -666,7 +683,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
         </span>
       )}
       {other && (
-        <div role="status" className="flex min-w-0 basis-full items-center gap-2 px-1 @2xl:basis-auto">
+        <div role="status" className="flex min-w-0 basis-full flex-wrap items-center gap-2 px-1 @2xl:basis-auto">
           {other.kind === 'run_agent' || other.kind === 'assistant'
             ? <Bot aria-hidden className="size-3.5 shrink-0 text-muted" />
             : <Avatar name={driverName} color={driverMember?.color} />}
@@ -674,6 +691,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
           <Button variant="secondary" size="sm" aria-disabled={pending !== null || undefined} onClick={takeOver}>
             {pending === 'takeover' ? (page?.loading ? 'Taking over when the page finishes loading' : 'Taking over') : 'Take over'}
           </Button>
+          {driveCard && <StopSteps key={driveCard} cardID={driveCard} onNotice={setNotice} />}
         </div>
       )}
     </div>

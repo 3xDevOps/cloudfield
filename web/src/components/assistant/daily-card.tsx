@@ -419,13 +419,33 @@ function useInView(ref: RefObject<HTMLElement | null>, cardID: string) {
 
 const none = { current: null }
 
+const stopWords: Record<string, string> = { sent: 'Stopping before the next step.', ended: 'Nothing to stop: the steps already ended.' }
+
+/** Stop steps of card `cardID`: what it says, and the press, which resolves to what it says next and rejects with the server's error. */
+export function useDriveStop(cardID: string) {
+  const [stop, setStop] = useState<{ state: 'idle' | 'busy' | 'sent' | 'ended' } | { state: 'failed'; error: string }>({ state: 'idle' })
+  const press = () => {
+    setStop({ state: 'busy' })
+    return api.dailyDriveStop(cardID).then(
+      ({ stopped }) => {
+        const state = stopped ? 'sent' : 'ended'
+        setStop({ state })
+        return stopWords[state]
+      },
+      (err: unknown) => {
+        setStop({ state: 'failed', error: message(err) })
+        throw err
+      },
+    )
+  }
+  return { stop, press, status: stopWords[stop.state] ?? 'Running. Stop steps ends the batch before its next step.' }
+}
+
 /** A running drive card's status and Stop, which ends the batch of card `cardID` before its next step. `seen` reports whether this Stop is on screen. */
 export function DriveStop({ cardID, seen }: { cardID: string; seen?: boolean }) {
   const footer = useRef<HTMLDivElement>(null)
   useInView(seen ? footer : none, cardID)
-  const [stop, setStop] = useState<{ state: 'idle' | 'busy' | 'sent' | 'ended' } | { state: 'failed'; error: string }>({ state: 'idle' })
-  const words: Record<string, string> = { sent: 'Stopping before the next step.', ended: 'Nothing to stop: the steps already ended.' }
-  const status = words[stop.state] ?? 'Running. Stop steps ends the batch before its next step.'
+  const { stop, press, status } = useDriveStop(cardID)
   return (
     <RequestFooter ref={footer}>
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
@@ -436,13 +456,7 @@ export function DriveStop({ cardID, seen }: { cardID: string; seen?: boolean }) 
             variant="danger"
             className={dailyAction}
             disabled={!cardID || stop.state !== 'idle' && stop.state !== 'failed'}
-            onClick={() => {
-              setStop({ state: 'busy' })
-              api.dailyDriveStop(cardID).then(
-                ({ stopped }) => setStop({ state: stopped ? 'sent' : 'ended' }),
-                (err: unknown) => setStop({ state: 'failed', error: message(err) }),
-              )
-            }}
+            onClick={() => void press().catch(() => {})}
           />
         </RequestActions>
       </div>
