@@ -1315,8 +1315,9 @@ func TestProtectedRunRejectsOwnerAndAdminSteering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.State != store.RoomMessageNotSent {
-		t.Fatalf("protected queued state = %q, want not_sent", got.State)
+	// Protection keeps the owner's and admins' messages.
+	if got.State != store.RoomMessageSent || pty.Calls() != 1 {
+		t.Fatalf("the admin's message queued before protection is %q, PTY calls %d; want sent once", got.State, pty.Calls())
 	}
 }
 
