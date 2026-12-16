@@ -84,6 +84,30 @@ func LevelCapabilities(l Level, stepsOn, accept []int) []GrantCapability {
 	return Preset(l, steps)
 }
 
+// UnderCeiling is the highest level from top down whose capabilities, as
+// capsOf gives them, ceiling allows: ask_everything when none does.
+func UnderCeiling(top Level, ceiling *Ceiling, capsOf func(Level) []GrantCapability) Level {
+	for rank := top.Rank(); rank > 0; rank-- {
+		l := Levels[rank]
+		if ceiling == nil {
+			return l
+		}
+		if ceiling.Level != "" && rank > ceiling.Level.Rank() {
+			continue
+		}
+		if !slices.ContainsFunc(capsOf(l), func(c GrantCapability) bool { return !slices.Contains(ceiling.Capabilities, c) }) {
+			return l
+		}
+	}
+	return LevelAskEverything
+}
+
+// GrantHolds is what level l holds of g, a grant a level wrote, with steps
+// switched on.
+func GrantHolds(g *Grant, l Level, steps []int) []GrantCapability {
+	return slices.DeleteFunc(Preset(l, steps), func(c GrantCapability) bool { return !slices.Contains(g.Capabilities, c) })
+}
+
 // WithStepsOn returns a handle on the same database whose level writes and
 // authority reads use steps as the steps switched on, none when steps is
 // empty. A handle without it has step 1 on.
