@@ -40,6 +40,9 @@ type driveDev struct {
 	browser   driveBrowser
 	captures  []protocol.DevArtifact
 	clock     *driveClock
+	// stopLate makes a terminal stop time out before its process is seen
+	// to end.
+	stopLate bool
 }
 
 // driveClock is the control service's clock, which a test moves on.
@@ -188,6 +191,9 @@ func (d *driveDev) Call(ctx context.Context, run domain.Run, p control.Principal
 			return nil, err
 		}
 		d.stepped()
+		if d.stopLate {
+			return protocol.DevTerminalStopResult{Terminal: *d.terminal(req.TerminalID), TimedOut: true}, nil
+		}
 		return protocol.DevTerminalStopResult{Terminal: *d.terminal(req.TerminalID), Stopped: true}, nil
 	}
 	return nil, fmt.Errorf("driveDev: unused method %s", method)
@@ -676,4 +682,18 @@ func TestTerminalStartCardNamesHomeAndSignIn(t *testing.T) {
 	if factValueOf(card.Card.Facts, "member") != string(e.member.ID) || factValueOf(card.Card.Facts, "agent_login") != string(bob.ID) {
 		t.Fatalf("start card facts = %+v", card.Card.Facts)
 	}
+}
+
+// TestTerminalStopNeedsAConfirmedEnd: a stop succeeds only when the
+// terminal's process is seen to end; one that times out first fails.
+func TestTerminalStopNeedsAConfirmedEnd(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	dev.stopLate = true
+	card := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalStop, RunID: string(e.run.ID), Terminal: "shell"})
+	_, perr := runDrive(t, e, e.member.ID, "card-stop-late", card, card.Params)
+	if want := "Stopped at step 1: terminal shell did not confirm that its process ended; it may still be running"; perr == nil || perr.Message != want {
+		t.Fatalf("stop that timed out = %+v, want %q", perr, want)
+	}
+	surfaceFree(t, e, shellOne)
 }

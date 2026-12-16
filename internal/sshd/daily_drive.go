@@ -497,6 +497,9 @@ func (s *Server) terminalBatch(member domain.MemberID, c driveChange) driveSurfa
 			var stopped protocol.DevTerminalStopResult
 			err := s.devCallErr(ctx, member, c.run, protocol.MethodDevTerminalStop, protocol.DevTerminalStopParams{DevTerminalTarget: target, DevControlFence: hold.fence}, &stopped)
 			out.Terminal = cutTerminal(stopped.Terminal)
+			if err == nil && (!stopped.Stopped || stopped.TimedOut) {
+				err = fmt.Errorf("terminal %s did not confirm that its process ended; it may still be running", c.terminal.TerminalID)
+			}
 			return err
 		}
 		return b
