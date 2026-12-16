@@ -690,10 +690,13 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
       )}
       {other && (
         <div role="status" className="flex min-w-0 basis-full flex-wrap items-center gap-2 px-1 @2xl:basis-auto">
-          {other.kind === 'run_agent' || other.kind === 'assistant'
-            ? <Bot aria-hidden className="size-3.5 shrink-0 text-muted" />
-            : <Avatar name={driverName} color={driverMember?.color} />}
-          <span className="min-w-0 flex-1 truncate text-ui-sm text-muted">{driver}</span>
+          {/* A narrow toolbar gives the driver line its own row, above the controls, so it reads in full. */}
+          <span className="flex min-w-0 basis-full items-center gap-2 @2xl:flex-1 @2xl:basis-auto">
+            {other.kind === 'run_agent' || other.kind === 'assistant'
+              ? <Bot aria-hidden className="size-3.5 shrink-0 text-muted" />
+              : <Avatar name={driverName} color={driverMember?.color} />}
+            <span className="min-w-0 flex-1 truncate text-ui-sm text-muted">{driver}</span>
+          </span>
           <Button variant="secondary" size="sm" aria-disabled={pending !== null || undefined} onClick={takeOver}>
             {pending === 'takeover' ? (page?.loading ? 'Taking over when the page finishes loading' : 'Taking over') : 'Take over'}
           </Button>

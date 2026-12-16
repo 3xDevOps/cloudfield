@@ -9,10 +9,10 @@ import { addressBar, appAddress, expectLive, launchBrowserFixture, showBrowser }
 test.skip(!dockerReachable(), 'Real browser development requires a reachable Docker daemon')
 test.use({ serverOptions: { args: ['--assistant-access', '--assistant-actions'], env: { AETHER_FAKE_ASSISTANT: '1' } }, colorScheme: 'dark' })
 
-/** The control is whole on screen, its words uncut, and a touch target. */
+/** The element is whole on screen with its words uncut, and a button is a touch target. */
 async function whole(control: Locator, width: number) {
   const box = (await control.boundingBox())!
-  expect(box.height).toBeGreaterThanOrEqual(44)
+  if (await control.evaluate((el) => el instanceof HTMLButtonElement)) expect(box.height).toBeGreaterThanOrEqual(44)
   expect(box.x).toBeGreaterThanOrEqual(0)
   expect(box.x + box.width).toBeLessThanOrEqual(width)
   expect(await control.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
@@ -55,7 +55,10 @@ for (const width of [390, 360]) {
         const stop = page.getByRole('button', { name: 'Stop steps', exact: true })
         await expect(waiting).toBeVisible()
         await expect(stop).toBeVisible()
-        const boxes = [await whole(waiting, width), await whole(stop, width)]
+        // The driver line reads in full on its own row above the controls.
+        const driver = page.getByText('The Assistant is driving', { exact: true })
+        const boxes = [await whole(driver, width), await whole(waiting, width), await whole(stop, width)]
+        expect(boxes[0]!.y + boxes[0]!.height).toBeLessThanOrEqual(Math.min(boxes[1]!.y, boxes[2]!.y))
         await testInfo.attach(`banner at ${width}`, { body: await page.screenshot(), contentType: 'image/png' })
         await testInfo.attach(`boxes at ${width}`, { body: JSON.stringify(boxes), contentType: 'application/json' })
 
