@@ -21,7 +21,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Setup: production wiring and rules half | landed, in `76a58580f` | 0 | 2 done | 0 |
 | Home view | landed, `76a58580f` | 0 | 2 and the security pass done | 0 |
 | Carried sets and owner request | landed, release at `bed29fff4` (holds main `ebfdadb36`) | 0 | rounds and security pass done | 0 |
-| Agent project settings at the reset (ASK 46) | `2b404d8f1` pushed (round 1 fixes) | 2 from round 2, with the lane | round 2 read; fixes, a security read, then lands | 2-3 |
+| Agent project settings at the reset (ASK 46) | `9e7c805b1` pushed (rounds 1 and 2 fixed) | 5 from the security read (1 high), with the lane | security read done; fixes, one read of the largest fix, then lands | 4-7 |
 | Work strip and start request pictures | `6960147ca` pushed on `cloudfield/c1b-work-strip`; pictures at `ed5b82991` | 2 (one e2e spec failing, one clipped button at 360) | design review running; code review after the fixes | 3-5 |
 
 Migrations on the release branch move behind main's at each merge of main. Main now holds
