@@ -657,8 +657,10 @@ browser, or closes the page.
 | `captures_keep` | `run_id`, `capture_ids`: 1 to 20, and `notes`, at most 2 KiB | Each capture's id, when it was taken, and whether it is of the browser, with its address, or of a terminal; the notes whole, in Notes lines; `Kept for: Your team, as the session's evidence`; `Kept with them: The session's checkout revision and its transcript` | **Keep** |
 | `captures_delete` | `run_id`, `capture_ids`: 1 to 20 | The same captures, and `the captures are deleted and cannot be brought back. Copies already kept as the session's evidence stay.` | **Delete** |
 
-A card shows an address whole, path and query included, or there is no
-card. It shows, pins and runs the address as the browser writes it: the
+A card shows an address it opens or navigates to whole, path and query
+included, or there is no card; the selected page's own address is cut to a
+card line, as below. It shows, pins and runs the address as the browser
+writes it: the
 host in lower case and international names in punycode, so `bücher.example`
 reads `xn--bcher-kva.example`; `127.1` as `127.0.0.1`; an IPv6 address in
 its short form; no default port, so `http://LOCALHOST:80/` reads

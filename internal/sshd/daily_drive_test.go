@@ -817,6 +817,17 @@ func TestTerminalStartCardPinsTheSessionOwner(t *testing.T) {
 	if _, perr := runDrive(t, e, e.member.ID, "card-owner-moved", card, card.Params); perr == nil || perr.Message != "Not run: terminal start changed after this card was made." {
 		t.Fatalf("start after another Pat took the session = %+v, want refused", perr)
 	}
+	e.run.MemberID = e.member.ID
+	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
+		t.Fatal(err)
+	}
+	card = mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalStart, RunID: string(e.run.ID)})
+	if err := handlerCallJSON(t, e, e.member.ID, protocol.MethodRunHandoff, protocol.RunHandoffParams{RunID: string(e.run.ID), ToMemberID: string(pat.ID)}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := runDrive(t, e, e.member.ID, "card-handed-off", card, card.Params); perr == nil || perr.Message != "Not run: terminal start changed after this card was made." {
+		t.Fatalf("start after a handoff = %+v, want refused", perr)
+	}
 }
 
 // TestTerminalStopNeedsAConfirmedEnd: a stop succeeds only when the

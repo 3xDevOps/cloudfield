@@ -755,13 +755,20 @@ func TestACardReadWakesNothing(t *testing.T) {
 	run := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	e.sleepRun(t, run.ID)
-	raw, err := json.Marshal(protocol.DevBrowserSnapshotParams{DevBrowserPageTarget: protocol.DevBrowserPageTarget{DevBrowserTarget: protocol.DevBrowserTarget{DevRunParams: protocol.DevRunParams{RunID: string(run.ID)}, SessionID: "session"}, PageID: "page", PageRevision: 1}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	target := protocol.DevBrowserTarget{DevRunParams: protocol.DevRunParams{RunID: string(run.ID)}, SessionID: "session"}
 	assistant := control.Principal{Kind: control.PrincipalAssistant, MemberID: e.member.ID}
-	if _, err = e.sched.CallDevelopment(ForACard(t.Context()), run.ID, assistant, protocol.MethodDevBrowserSnapshot, raw, func() error { return nil }); !errors.Is(err, errAsleep) {
-		t.Fatalf("card read of a sleeping session = %v, want %v", err, errAsleep)
+	for method, params := range map[string]any{
+		protocol.MethodDevBrowserSnapshot: protocol.DevBrowserSnapshotParams{DevBrowserPageTarget: protocol.DevBrowserPageTarget{DevBrowserTarget: target, PageID: "page", PageRevision: 1}},
+		protocol.MethodDevBrowserStatus:   protocol.DevBrowserStatusParams{DevRunParams: target.DevRunParams},
+		protocol.MethodDevBrowserPages:    protocol.DevBrowserPagesParams{DevBrowserTarget: target},
+	} {
+		raw, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = e.sched.CallDevelopment(ForACard(t.Context()), run.ID, assistant, method, raw, func() error { return nil }); !errors.Is(err, errAsleep) {
+			t.Errorf("card read %s of a sleeping session = %v, want %v", method, err, errAsleep)
+		}
 	}
 	if e.sched.Sleep(run.ID).AsleepSince == nil {
 		t.Fatal("a card read woke the session")

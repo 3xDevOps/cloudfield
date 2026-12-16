@@ -372,6 +372,13 @@ func (s *Scheduler) CallDevelopment(ctx context.Context, id domain.RunID, p cont
 	if err := auth(); err != nil {
 		return nil, err
 	}
+	if ReadsForACard(ctx) && strings.HasPrefix(method, "dev.browser.") {
+		// A browser card shows the session as it is, so it is not made on
+		// one asleep, falling asleep or starting.
+		if err := s.awakeNow(id); err != nil {
+			return nil, err
+		}
+	}
 	// A call that starts work in the container wakes the run: a terminal, a
 	// browser operation, or taking control for one. The reads an open
 	// Browser tab polls, status, pages, console and network, neither wake a
