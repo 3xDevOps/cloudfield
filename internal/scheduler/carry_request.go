@@ -85,12 +85,13 @@ func (c carrySessions) Message(ctx context.Context, run domain.RunID, text, key 
 	return nil
 }
 
-func (c carrySessions) Note(ctx context.Context, run domain.RunID, by domain.MemberID, text string) error {
+func (c carrySessions) Note(ctx context.Context, run domain.RunID, by domain.MemberID, text string, agentNamed bool) error {
 	r, err := c.s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
 		return fmt.Errorf("scheduler: note on session %s: %w", run, err)
 	}
-	c.s.publishTimeline(ctx, r.WorkspaceID, run, by, events.TimelineNote, text)
+	c.s.publish(ctx, events.Event{WorkspaceID: r.WorkspaceID, RunID: run, ActorID: by,
+		Payload: events.TimelinePayload{Kind: events.TimelineNote, Message: text, AgentNamed: agentNamed}})
 	return nil
 }
 

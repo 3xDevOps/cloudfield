@@ -38,7 +38,9 @@ func (c carrySessions) HideRequest(context.Context, domain.RunID, string) error 
 
 func (c carrySessions) Message(context.Context, domain.RunID, string, string) error { return nil }
 
-func (c carrySessions) Note(context.Context, domain.RunID, domain.MemberID, string) error { return nil }
+func (c carrySessions) Note(context.Context, domain.RunID, domain.MemberID, string, bool) error {
+	return nil
+}
 
 // heldStart raises a request to start run as an ordinary session, as a held
 // start of it does, and returns the request's id and its title.

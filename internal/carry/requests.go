@@ -152,8 +152,9 @@ type Sessions interface {
 	// Message sends text to the session from Cloudfield; key makes a retry
 	// send nothing more.
 	Message(ctx context.Context, run domain.RunID, text, key string) error
-	// Note writes a timeline note on run by member.
-	Note(ctx context.Context, run domain.RunID, by domain.MemberID, text string) error
+	// Note writes a timeline note on run by member; agentNamed marks one
+	// that names what run's agent chose (events.TimelinePayload AgentNamed).
+	Note(ctx context.Context, run domain.RunID, by domain.MemberID, text string, agentNamed bool) error
 }
 
 // Merger merges the pull request an allowed merge request names, with the
@@ -521,14 +522,14 @@ func (s *Service) decided(ctx context.Context, run *domain.Run, r Request, by do
 	case r.Kind == RequestStart && allowed:
 		return r, s.startAllowed(ctx, run, r, name, by)
 	case r.Kind == RequestStart:
-		return r, s.sessions.Note(ctx, run.ID, by, fmt.Sprintf("%s kept this session stopped.", name))
+		return r, s.sessions.Note(ctx, run.ID, by, fmt.Sprintf("%s kept this session stopped.", name), false)
 	default:
 		message = fmt.Sprintf("%s did not connect GitHub now; your push waits until they do.", name)
 		note = message
 	}
 	return r, errors.Join(
 		s.sessions.Message(ctx, run.ID, message, r.ID+":"+string(r.State)),
-		s.sessions.Note(ctx, run.ID, by, note))
+		s.sessions.Note(ctx, run.ID, by, note, true))
 }
 
 // mergeAllowed merges r and gives the session's message; why is the cause

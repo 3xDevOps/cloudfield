@@ -1601,10 +1601,10 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	// restored or held nothing, and the timeline says which case it is.
 	switch {
 	case started && sessionID != "" && (sess.Info().Resume || sess.Info().LoadSession):
-		d.s.publishTimeline(ctx, run.WorkspaceID, runID, "", events.TimelineNote, fmt.Sprintf(
+		d.s.publishAgentNote(ctx, run.WorkspaceID, runID, "", fmt.Sprintf(
 			"started a new conversation: %s never had a message, and the agent did not restore it", sessionID))
 	case started && sessionID != "":
-		d.s.publishTimeline(ctx, run.WorkspaceID, runID, "", events.TimelineNote, fmt.Sprintf(
+		d.s.publishAgentNote(ctx, run.WorkspaceID, runID, "", fmt.Sprintf(
 			"started a new conversation: the agent restores none, as its ACP server declared neither session/resume nor session/load, so %s was not continued", sessionID))
 	case replaced && !left:
 		d.s.publishTimeline(ctx, run.WorkspaceID, runID, "", events.TimelineNote, "started a new conversation: the session recorded none to restore")

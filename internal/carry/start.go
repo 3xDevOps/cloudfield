@@ -125,7 +125,7 @@ func (s *Service) startAllowed(ctx context.Context, run *domain.Run, r Request, 
 	words := reason.Reason(r.Result).Words()
 	err := errors.Join(
 		s.sessions.Message(ctx, run.ID, fmt.Sprintf("%s let this session start as an ordinary session, with their GitHub login. It could not start as a carried session: %s.", name, words), r.ID+":"+string(r.State)),
-		s.sessions.Note(ctx, run.ID, by, fmt.Sprintf("%s let this session start once as an ordinary session, with their GitHub login (%s).", name, words)))
+		s.sessions.Note(ctx, run.ID, by, fmt.Sprintf("%s let this session start once as an ordinary session, with their GitHub login (%s).", name, words), false))
 	if s.starter != nil {
 		if startErr := s.starter.StartAgain(ctx, run.ID); startErr != nil {
 			err = errors.Join(err, fmt.Errorf("carry: start session %s: %w", run.ID, startErr))

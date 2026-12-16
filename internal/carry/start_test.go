@@ -82,7 +82,7 @@ func TestUnconfinedStartWaitsForTheOwner(t *testing.T) {
 		if taken(t, f, r) || len(st.runs) != 0 {
 			t.Fatal("a start went ahead after Keep it stopped")
 		}
-		if notes := f.sessions.Notes(); len(notes) != 1 || notes[0].Text != "Ada kept this session stopped." {
+		if notes := f.sessions.Notes(); len(notes) != 1 || notes[0].Text != "Ada kept this session stopped." || notes[0].AgentNamed {
 			t.Fatalf("notes %+v", notes)
 		}
 		if msgs := f.sessions.Messages(); len(msgs) != 0 {

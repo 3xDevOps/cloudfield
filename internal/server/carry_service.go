@@ -17,18 +17,20 @@ import (
 // scheduler, a GitHub connection closes the member's login requests, and
 // a held start asks its owner through it and starts again through the
 // scheduler.
-func (s *Server) newCarry(on bool) *carry.Service {
+func (s *Server) newCarry(ctx context.Context, on bool) (*carry.Service, error) {
 	var marks carry.Marks = carry.NoMarks{}
 	if on {
 		marks = s.db
-		s.db.SetCarryLaunch(store.LaunchRule(time.Now))
+		if err := s.db.StartCarrying(ctx, store.LaunchRule(time.Now)); err != nil {
+			return nil, err
+		}
 	}
 	svc := carry.NewService(s.db, marks, nil)
 	svc.SetSessions(s.sched.CarrySessions())
 	svc.SetStarter(s.sched)
 	s.sched.SetCarryLoginWorked(svc.LoginWorked)
 	s.sched.SetCarryStarts(svc)
-	return svc
+	return svc, nil
 }
 
 // carryMail is svc as the coordination socket's mail rule, nil without one.
