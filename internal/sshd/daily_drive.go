@@ -256,7 +256,10 @@ func (s *Server) dailyDrive(ctx context.Context, member domain.MemberID, raw jso
 		return nil, perr
 	}
 	if c.incarnation() != incarnation || c.browser.page.PageID != page || drivePin(&c) != pin {
-		what := "terminal " + cmp.Or(p.Terminal, "start")
+		what := "terminal start"
+		if c.terminal.TerminalID != "" {
+			what = "terminal " + shellName(c.terminal)
+		}
 		switch {
 		case strings.HasPrefix(p.Action, "browser_"):
 			what = "the browser"
@@ -540,15 +543,15 @@ func (s *Server) terminalStepsCard(ctx context.Context, member domain.MemberID, 
 	}
 	c.terminal = terminal
 	if p.Action == protocol.DailyDriveTerminalStop {
-		c.card.Title, c.card.Confirm = "Stop terminal "+terminal.TerminalID, "Stop terminal"
+		c.card.Title, c.card.Confirm = "Stop terminal "+shellName(terminal), "Stop terminal"
 		c.card.Lost = "ends the terminal's process and anything running in it."
 	} else {
-		c.card.Title, c.card.Confirm = "Resize terminal "+terminal.TerminalID, "Resize"
+		c.card.Title, c.card.Confirm = "Resize terminal "+shellName(terminal), "Resize"
 		c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyTable, Label: "Steps", Rows: rows}
 	}
 	startedBy := map[string]string{string(control.PrincipalRunAgent): "The session's agent", string(control.PrincipalAssistant): "The Assistant"}[terminal.StartedBy]
 	c.card.Lines = append(c.card.Lines,
-		protocol.DailyLine{Label: "Terminal", Value: terminal.TerminalID},
+		protocol.DailyLine{Label: "Terminal", Value: shellName(terminal)},
 		protocol.DailyLine{Label: "Started by", Value: cmp.Or(startedBy, "A person")},
 		protocol.DailyLine{Label: "Size now", Value: fmt.Sprintf("%d × %d", terminal.Cols, terminal.Rows)})
 	c.card.Warning = driveLeaseLine
@@ -584,6 +587,15 @@ func (s *Server) driveTerminal(ctx context.Context, member domain.MemberID, run 
 
 func someoneDriving(terminal string) *protocol.Error {
 	return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Someone is driving %s. The Assistant waits until it is free.", terminal)}
+}
+
+// shellName is t as its tab in the session's Terminal reads: the server
+// names an unnamed shell tab-N, which the tab shows as Shell N.
+func shellName(t protocol.DevTerminal) string {
+	if n, ok := strings.CutPrefix(t.Name, "tab-"); ok && n != "" && strings.Trim(n, "0123456789") == "" {
+		return "Shell " + n
+	}
+	return cmp.Or(t.Name, t.TerminalID)
 }
 
 func terminalSurface(t protocol.DevTerminal) protocol.DevSurface {
@@ -652,7 +664,7 @@ type driveSurface struct {
 
 func (s *Server) terminalBatch(member domain.MemberID, c driveChange) driveSurface {
 	target := protocol.DevTerminalTarget{DevRunParams: protocol.DevRunParams{RunID: string(c.run.ID)}, TerminalID: c.terminal.TerminalID, Incarnation: c.terminal.Incarnation}
-	b := driveSurface{surface: terminalSurface(c.terminal), name: c.terminal.TerminalID, steps: len(c.p.Steps)}
+	b := driveSurface{surface: terminalSurface(c.terminal), name: shellName(c.terminal), steps: len(c.p.Steps)}
 	if c.p.Action == protocol.DailyDriveTerminalStop {
 		b.steps = 1
 		b.send = func(ctx context.Context, _ int, hold *driveHold, out *protocol.DailyDriveResult) error {

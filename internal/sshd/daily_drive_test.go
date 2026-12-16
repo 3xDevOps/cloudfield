@@ -1201,3 +1201,29 @@ func TestDriveOffDuringItsChecksKeepsTheStepsRun(t *testing.T) {
 		})
 	}
 }
+
+// TestDailyTerminalNamedAsItsTab: a card names a shell the server numbered
+// as its tab in the Terminal reads it, Shell 2 for tab-2, in its title,
+// its Terminal line and what the steps say when they do not run.
+func TestDailyTerminalNamedAsItsTab(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	dev.mu.Lock()
+	dev.terminals["tab-2"] = &protocol.DevTerminal{TerminalID: "tab-2", Incarnation: shellTwo, Name: "tab-2", StartedBy: "member", Cols: 80, Rows: 24, Process: protocol.DevProcessState{State: "running"}}
+	dev.mu.Unlock()
+	p := protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalSteps, RunID: string(e.run.ID), Terminal: "tab-2", Steps: resizeSteps(100, 30)}
+	card := mustDriveCard(t, e, p)
+	if card.Card.Title != "Resize terminal Shell 2" || !slices.Contains(card.Card.Lines, protocol.DailyLine{Label: "Terminal", Value: "Shell 2"}) {
+		t.Fatalf("card for tab-2 = %q, lines %+v", card.Card.Title, card.Card.Lines)
+	}
+	stop := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalStop, RunID: string(e.run.ID), Terminal: "tab-2"})
+	if stop.Card.Title != "Stop terminal Shell 2" {
+		t.Fatalf("stop card for tab-2 = %q", stop.Card.Title)
+	}
+	dev.mu.Lock()
+	dev.terminals["tab-2"].Incarnation = shellOne
+	dev.mu.Unlock()
+	if _, perr := runDrive(t, e, e.member.ID, "card-tab-2", card, card.Params); perr == nil || perr.Message != "Not run: terminal Shell 2 changed after this card was made." {
+		t.Fatalf("steps on a changed tab-2 = %+v", perr)
+	}
+}

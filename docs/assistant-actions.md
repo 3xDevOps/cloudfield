@@ -600,12 +600,14 @@ scheduler: the session has no live environment: the session has no sandbox; resu
 A start card pins, by member id, whose session it is, whose home the shell
 runs in and whose agent sign-in it spends; another member taking the
 session, one of the same name included, runs nothing:
-`Not run: terminal start changed after this card was made.` A resize or
+`Not run: terminal start changed after this card was made.` A card names
+a shell as its tab reads, such as `Shell 1` for the shell whose
+`terminal_id` is `tab-1`. A resize or
 stop card pins the shell's incarnation, shown as its first 32 hex digits. A shell started again under the same name runs nothing:
-`Not run: terminal tab-1 changed after this card was made.`
+`Not run: terminal Shell 1 changed after this card was made.`
 
 The card's steps run only while nobody drives the shell:
-`Someone is driving tab-1. The Assistant waits until it is free.` The
+`Someone is driving Shell 1. The Assistant waits until it is free.` The
 Assistant then holds the shell, and its toolbar reads **The Assistant
 controls this shell.**, until the steps end, for at most 2 minutes. While
 they run, the card shows **Stop steps**, which stays at the card's foot on a
@@ -627,7 +629,7 @@ one, and the card says why:
 
 A stop card succeeds only when the shell's process is seen to end. Otherwise
 the card, the Assistant's tool result and its record of the card fail with
-`Stop not confirmed: terminal tab-1's process was not seen to end; it may still be running.`
+`Stop not confirmed: terminal Shell 1's process was not seen to end; it may still be running.`
 The audit log records that call with code `-32006`, which no other failure
 uses.
 
