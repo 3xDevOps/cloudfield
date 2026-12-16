@@ -149,6 +149,14 @@ type driveChange struct {
 	browser   driveBrowserView
 	captures  []protocol.DevArtifact
 	confirmed bool
+	// titled is the card's title before the session's title, which the
+	// card's title ends with; empty when it shows none.
+	titled string
+}
+
+// titleIn titles the card title followed by the session's title.
+func (c *driveChange) titleIn(title string) {
+	c.titled, c.card.Title = title, title+c.card.Target.Label
 }
 
 // incarnation is the terminal's or browser's incarnation the card pins.
@@ -205,7 +213,7 @@ func (s *Server) dailyDriveCard(ctx context.Context, member domain.MemberID, raw
 	}
 	c.p.Incarnation = c.incarnation()
 	c.p.Page = c.browser.page.PageID
-	c.p.Pin = drivePin(c.card)
+	c.p.Pin = drivePin(&c)
 	params, err := json.Marshal(c.p)
 	if err != nil {
 		return nil, &protocol.Error{Code: protocol.CodeInternal, Message: driveMethod + ": " + err.Error()}
@@ -251,7 +259,7 @@ func (s *Server) dailyDrive(ctx context.Context, member domain.MemberID, raw jso
 		}
 		return nil, perr
 	}
-	if c.incarnation() != incarnation || c.browser.page.PageID != page || drivePin(c.card) != pin {
+	if c.incarnation() != incarnation || c.browser.page.PageID != page || drivePin(&c) != pin {
 		what := "terminal " + cmp.Or(p.Terminal, "start")
 		switch {
 		case strings.HasPrefix(p.Action, "browser_"):
@@ -274,12 +282,13 @@ func (s *Server) dailyDrive(ctx context.Context, member domain.MemberID, raw jso
 	return s.driveBatch(ctx, member, card, c, s.browserBatch(member, c))
 }
 
-// drivePin is the digest of card that its approved call checks: all of it
-// but the session's title, which a card shows and the session may change.
-func drivePin(card protocol.DailyCard) string {
-	if label := card.Target.Label; label != "" {
-		card.Title = strings.Replace(card.Title, label, "", 1)
-		card.Target.Label = ""
+// drivePin is the digest of c's card that its approved call checks: all of
+// it but the session's title, which a card shows and the session may change.
+func drivePin(c *driveChange) string {
+	card := c.card
+	card.Target.Label = ""
+	if c.titled != "" {
+		card.Title = c.titled
 	}
 	return protocol.DailyDigest(&card)
 }
@@ -349,7 +358,7 @@ func (s *Server) readDriveChange(ctx context.Context, member domain.MemberID, p 
 			return c, err
 		}
 	case protocol.DailyDriveBrowserOpen, protocol.DailyDriveBrowserSteps, protocol.DailyDriveBrowserClose:
-		if err := s.browserCard(ctx, member, &c, string(label)); err != nil {
+		if err := s.browserCard(ctx, member, &c); err != nil {
 			return c, err
 		}
 	case protocol.DailyDriveCapturesKeep, protocol.DailyDriveCapturesDrop:

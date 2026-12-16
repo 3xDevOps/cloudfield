@@ -732,7 +732,7 @@ func TestTerminalStartCardNamesTheHomeAfterAHandoff(t *testing.T) {
 			moved.Facts[i].Value = string(bob.ID)
 		}
 	}
-	if drivePin(moved) == drivePin(card.Card) {
+	if drivePin(&driveChange{card: moved}) == drivePin(&driveChange{card: card.Card}) {
 		t.Fatal("the start card's pin leaves out whose home the shell runs in")
 	}
 	e.run.AccountMemberID = bob.ID
@@ -767,22 +767,32 @@ func TestTerminalStopNeedsAConfirmedEnd(t *testing.T) {
 
 // TestDriveCardRunsAfterARetitle: the session's title, shown on the card,
 // is no part of what the approved call checks, for a terminal and for the
-// browser.
+// browser, whatever words the title shares with the card.
 func TestDriveCardRunsAfterARetitle(t *testing.T) {
 	t.Parallel()
-	e, _ := newDriveEnv(t)
-	cards := []protocol.DailyDriveCardResult{
-		mustDriveCard(t, e, e.shellSteps(resizeSteps(100, 30)...)),
-		mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"})),
-	}
-	e.run.Title = "Renamed while the card waited"
-	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
-		t.Fatal(err)
-	}
-	for i, card := range cards {
-		if _, perr := runDrive(t, e, e.member.ID, fmt.Sprintf("card-retitled-%d", i), card, card.Params); perr != nil {
-			t.Errorf("%s after a retitle = %+v", card.Card.Title, perr)
-		}
+	for _, title := range []string{"", "terminal", "shell", "browser", "Start a terminal"} {
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+			e, _ := newDriveEnv(t)
+			e.run.Title = title
+			if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
+				t.Fatal(err)
+			}
+			cards := []protocol.DailyDriveCardResult{
+				mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalStart, RunID: string(e.run.ID)}),
+				mustDriveCard(t, e, e.shellSteps(resizeSteps(100, 30)...)),
+				mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"})),
+			}
+			e.run.Title = "Renamed while the card waited"
+			if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
+				t.Fatal(err)
+			}
+			for i, card := range cards {
+				if _, perr := runDrive(t, e, e.member.ID, fmt.Sprintf("card-retitled-%d", i), card, card.Params); perr != nil {
+					t.Errorf("%s after a retitle = %+v", card.Card.Title, perr)
+				}
+			}
+		})
 	}
 }
 

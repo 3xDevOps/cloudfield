@@ -38,7 +38,7 @@ func browserDevSurface(session string) protocol.DevSurface {
 
 // browserCard reads the session's browser, refuses one somebody is driving,
 // and writes the card of an open, a batch of steps or a close.
-func (s *Server) browserCard(ctx context.Context, member domain.MemberID, c *driveChange, label string) *protocol.Error {
+func (s *Server) browserCard(ctx context.Context, member domain.MemberID, c *driveChange) *protocol.Error {
 	p := c.p
 	if p.Terminal != "" || p.Cols != 0 || p.Rows != 0 || len(p.Captures) > 0 || p.Notes != "" {
 		return invalidParams(fmt.Sprintf("%s: %s names no terminal, size or captures", driveMethod, p.Action))
@@ -71,7 +71,7 @@ func (s *Server) browserCard(ctx context.Context, member domain.MemberID, c *dri
 		}
 	}
 	if p.Action == protocol.DailyDriveBrowserOpen {
-		return browserOpenCard(c, label)
+		return browserOpenCard(c)
 	}
 	if !status.Running || status.SelectedPageID == "" {
 		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("%s: the browser in session %s has no open page; open it first", driveMethod, c.run.ID)}
@@ -95,7 +95,8 @@ func (s *Server) browserCard(ctx context.Context, member domain.MemberID, c *dri
 		{Name: "page_revision", Label: "Page revision", Value: strconv.FormatUint(c.browser.page.PageRevision, 10)},
 	}
 	if p.Action == protocol.DailyDriveBrowserClose {
-		c.card.Title, c.card.Confirm = "Close the browser in "+label, "Close browser"
+		c.titleIn("Close the browser in ")
+		c.card.Confirm = "Close browser"
 		c.card.Lost = "the page closes, with anything typed in it and not saved."
 		return nil
 	}
@@ -109,7 +110,8 @@ func (s *Server) browserCard(ctx context.Context, member domain.MemberID, c *dri
 	if perr != nil {
 		return perr
 	}
-	c.card.Title, c.card.Confirm = "Use the browser in "+label, "Use the browser"
+	c.titleIn("Use the browser in ")
+	c.card.Confirm = "Use the browser"
 	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyTable, Label: "Steps", Rows: rows}
 	return nil
 }
@@ -121,11 +123,12 @@ func cmpTitle(title string) string {
 	return title
 }
 
-func browserOpenCard(c *driveChange, label string) *protocol.Error {
+func browserOpenCard(c *driveChange) *protocol.Error {
 	if perr := driveURL("browser_open opens", c.p.URL); perr != nil {
 		return perr
 	}
-	c.card.Title, c.card.Confirm = "Open the browser in "+label, "Open browser"
+	c.titleIn("Open the browser in ")
+	c.card.Confirm = "Open browser"
 	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "URL", Text: c.p.URL}
 	browser, incarnation := "Not started; opening starts it", "none"
 	if c.browser.session != "" {
