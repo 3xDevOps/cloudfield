@@ -3,6 +3,7 @@ package sshd
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -42,8 +43,9 @@ type driveBrowser struct {
 	// action ends up, as after a redirect or a link.
 	lands string
 	// fails, when set, is the companion's failure of every action,
-	// snapshot, page list and browser acquire, in the page's own words.
-	fails *browser.Error
+	// snapshot, page list and browser acquire, in the page's own words or
+	// its transport's.
+	fails error
 	// unavailable, when set, is why the browser is unavailable, in the
 	// companion's words.
 	unavailable string
@@ -585,7 +587,7 @@ func TestDailyBrowserNavigateStaysOnItsHost(t *testing.T) {
 	dev.browser.lands = "http://sso.example.test/login?next=%2Fsettings"
 	dev.mu.Unlock()
 	out, perr := runDrive(t, e, e.member.ID, "card-away", away, away.Params)
-	if perr == nil || perr.Message != "Stopped at step 2: the page left localhost:3000." ||
+	if perr == nil || perr.Message != "Stopped at step 2: the page left the host the card showed." ||
 		protocol.DailyCardMessage(perr) != "Stopped at step 2: the page went to sso.example.test, not localhost:3000." {
 		t.Fatalf("batch that left its host = %+v, %+v", out, perr)
 	}
@@ -599,7 +601,7 @@ func TestDailyBrowserNavigateStaysOnItsHost(t *testing.T) {
 	dev.mu.Lock()
 	dev.browser.lands = "http://sso.example.test/"
 	dev.mu.Unlock()
-	if _, perr := runDrive(t, e, e.member.ID, "card-last", last, last.Params); perr == nil || perr.Message != "Stopped after step 1: the page left localhost:3000." ||
+	if _, perr := runDrive(t, e, e.member.ID, "card-last", last, last.Params); perr == nil || perr.Message != "Stopped after step 1: the page left the host the card showed." ||
 		protocol.DailyCardMessage(perr) != "Stopped after step 1: the page went to sso.example.test, not localhost:3000." {
 		t.Fatalf("last step that left its host = %+v", perr)
 	}
@@ -626,7 +628,7 @@ func TestDailyBrowserEveryStepStaysOnItsHost(t *testing.T) {
 	dev.mu.Lock()
 	dev.browser.lands = "http://sso.example.test/login"
 	dev.mu.Unlock()
-	if _, perr := runDrive(t, e, e.member.ID, "card-click-away", away, away.Params); perr == nil || !strings.HasPrefix(perr.Message, "Stopped at step 2: ") {
+	if _, perr := runDrive(t, e, e.member.ID, "card-click-away", away, away.Params); perr == nil || perr.Message != "Stopped at step 2: the page left the host the card showed." {
 		t.Fatalf("click that left its host = %+v", perr)
 	}
 	if got := dev.sent("scroll"); len(got) != 0 {
@@ -818,6 +820,39 @@ func TestDailyBrowserFailuresInFixedWords(t *testing.T) {
 	dev.mu.Unlock()
 	if _, perr := runDrive(t, e, e.member.ID, "card-acquire-fails", card, card.Params); perr == nil || perr.Message != "Stopped: the browser did not complete the step." {
 		t.Errorf("batch whose acquire failed = %+v, want fixed words", perr)
+	}
+	transport := fmt.Errorf("browser companion: %w", errors.New("read tcp 10.0.0.2:51234: connection reset after <title>Order 42 for Pat</title>"))
+	dev.mu.Lock()
+	dev.before, dev.browser.fails = nil, transport
+	dev.mu.Unlock()
+	if _, perr := driveCard(t, e, e.member.ID, click); perr == nil || perr.Message != "daily.drive: the browser could not read the page; ask again in a moment" {
+		t.Errorf("card read that lost the companion = %+v", perr)
+	}
+	dev.mu.Lock()
+	dev.browser.fails = nil
+	dev.before = func(method string) {
+		if method == protocol.MethodDevControlAcquire {
+			dev.mu.Lock()
+			dev.browser.fails = transport
+			dev.mu.Unlock()
+		}
+	}
+	dev.mu.Unlock()
+	if _, perr := runDrive(t, e, e.member.ID, "card-acquire-breaks", card, card.Params); perr == nil || perr.Message != "Stopped: the browser did not complete the step." {
+		t.Errorf("batch whose acquire lost the companion = %+v, want fixed words", perr)
+	}
+	dev.mu.Lock()
+	dev.browser.fails = nil
+	dev.before = func(method string) {
+		if method == protocol.MethodDevBrowserAction {
+			dev.mu.Lock()
+			dev.browser.fails = transport
+			dev.mu.Unlock()
+		}
+	}
+	dev.mu.Unlock()
+	if _, perr := runDrive(t, e, e.member.ID, "card-step-breaks", card, card.Params); perr == nil || perr.Message != "Stopped at step 1: the browser did not complete the step." {
+		t.Errorf("step that lost the companion = %+v, want fixed words", perr)
 	}
 	dev.mu.Lock()
 	dev.before = nil

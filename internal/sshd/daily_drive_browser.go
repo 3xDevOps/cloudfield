@@ -12,10 +12,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/3xDevOps/cloudfield/internal/browser"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 const browserLeaseLine = "Takes the browser only if nobody is driving it, for at most 2 minutes."
@@ -446,7 +447,7 @@ func (s *Server) browserBatch(member domain.MemberID, c driveChange) driveSurfac
 	// person who took over is named, not the failure.
 	b.send = func(ctx context.Context, i int, hold *driveHold, out *protocol.DailyDriveResult) error {
 		err := send(ctx, i, hold, out)
-		if refused := (*browser.Error)(nil); errors.As(err, &refused) {
+		if err != nil && !assistantMayRead(err) {
 			if lost := s.stillHolds(c, member, hold); lost != nil {
 				return lost
 			}
@@ -484,22 +485,35 @@ func (s *Server) stillHolds(c driveChange, member domain.MemberID, hold *driveHo
 }
 
 // browserRead is the refusal of a card whose read of the browser failed:
-// a failure the browser reports, in the page's or its own words, in fixed
-// ones; any other, such as a refused authorization, as it is.
+// a failure the Assistant may read as it is, such as a refused
+// authorization; any other, in the page's, the browser's or its
+// connection's words, in fixed ones.
 func browserRead(err error) *protocol.Error {
-	if refused := (*browser.Error)(nil); errors.As(err, &refused) {
+	if !assistantMayRead(err) {
 		return &protocol.Error{Code: protocol.CodeConflict, Message: driveMethod + ": the browser could not read the page; ask again in a moment"}
 	}
 	return rpcError(err)
 }
 
-// quiet puts a failure the browser reports, in the page's own words, in
-// fixed ones: nothing of a page reaches the Assistant.
+// quiet puts a failure the Assistant may not read in fixed words: nothing
+// of a page, the browser or its connection reaches the Assistant.
 func quiet(err error) error {
-	if refused := (*browser.Error)(nil); errors.As(err, &refused) {
+	if err != nil && !assistantMayRead(err) {
 		return &protocol.Error{Code: protocol.CodeConflict, Message: "the browser did not complete the step."}
 	}
 	return err
+}
+
+// assistantMayRead reports whether a failure of a browser card may reach the
+// Assistant as it is: the server's own sentences, a lease lost or taken,
+// and a refused authority or session.
+func assistantMayRead(err error) bool {
+	var own *protocol.Error
+	var left *pageLeft
+	return errors.As(err, &own) || errors.As(err, &left) || errors.Is(err, control.ErrStale) || errors.Is(err, control.ErrOccupied) ||
+		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, permissions.ErrDenied) || errors.Is(err, errWriteDenied) || errors.Is(err, errMemberRemoved) || errors.Is(err, errMemberPending) ||
+		errors.Is(err, errNoSession) || errors.Is(err, errSessionEnded) || errors.Is(err, store.ErrNotFound)
 }
 
 // browserURLKept is how many characters of a page's address the browser

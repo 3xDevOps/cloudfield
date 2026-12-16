@@ -14,7 +14,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/browser"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	grants "github.com/3xDevOps/cloudfield/internal/grant"
@@ -704,7 +703,7 @@ func (s *Server) driveBatch(ctx context.Context, member domain.MemberID, card st
 		if errors.Is(err, control.ErrOccupied) {
 			return nil, someoneDriving(b.name)
 		}
-		if refused := (*browser.Error)(nil); errors.As(err, &refused) {
+		if err != nil && b.surface.Kind == string(control.SurfaceBrowser) && !assistantMayRead(err) {
 			return nil, &protocol.Error{Code: protocol.CodeConflict, Message: "Stopped: the browser did not complete the step."}
 		}
 		if err != nil {
@@ -742,7 +741,7 @@ func (s *Server) driveBatch(ctx context.Context, member domain.MemberID, card st
 				if i+1 == b.steps {
 					where = fmt.Sprintf("Stopped after step %d: ", i+1)
 				}
-				return nil, protocol.DailyCardFailure(protocol.CodeConflict, where+"the page left "+left.approved+".", where+left.Error())
+				return nil, protocol.DailyCardFailure(protocol.CodeConflict, where+"the page left the host the card showed.", where+left.Error())
 			}
 			if errors.Is(err, errStopUnconfirmed) {
 				return nil, &protocol.Error{Code: protocol.CodeStopUnconfirmed, Message: fmt.Sprintf("Stop not confirmed: terminal %s's process was not seen to end; it may still be running.", b.name)}

@@ -707,8 +707,8 @@ the steps before it left:
 - `Stopped at step 2: the page changed; button Sign in is no longer there.`
 - `Stopped at step 3: the page went to sso.example.com, not localhost:3000.`,
   or `Stopped after step 3: …` when it was the last step. The Assistant
-  reads `Stopped at step 3: the page left localhost:3000.`, never where the
-  page went.
+  reads `Stopped at step 3: the page left the host the card showed.`, and
+  no host at all.
 - `Stopped at step 4: the page changed; the browser was not reset.`
 - `Stopped at step 2: the wait timed out after 10 seconds.`
 
@@ -721,10 +721,11 @@ takeover during a wait ends them at that wait, naming who took over even
 when the page changed under the wait. When the browser is reset
 or restarted while they run, the card says
 `Stopped at step 2: the Assistant no longer holds the browser.` A failure
-the browser reports in the page's words reads
+the browser or its connection reports reads
 `Stopped at step 2: the browser did not complete the step.`, or
 `Stopped: the browser did not complete the step.` before the first step.
-The Assistant never gets the browser's own words for a failure: a card it
+The Assistant never gets the page's, the browser's or the connection's
+own words for a failure, only refused authority as it is: a card it
 cannot make reads `daily.drive: the browser is unavailable; the session's Browser tab says why`
 or `daily.drive: the browser could not read the page; ask again in a moment`.
 The Assistant
