@@ -478,12 +478,18 @@ export class BrowserSession {
         if (['text', 'url'].includes(request.condition)) requireValue(typeof request.text === 'string' && request.text.length > 0 && request.text.length <= 2048, 'Wait text must be non-empty and bounded');
         let matched = false;
         const deadline = Date.now() + timeout;
+        // A page that does not answer a check before the deadline has not
+        // matched: the wait timed out.
+        const check = (read) => boundedRead(read, Math.max(1, deadline - Date.now())).catch((error) => {
+          if (error?.code === 'timeout' && Date.now() >= deadline) return false;
+          throw error;
+        });
         do {
           signal?.throwIfAborted();
           this.target(request);
           if (request.condition === 'url') matched = page.url().includes(request.text || '');
-          else if (request.condition === 'load') matched = await boundedRead(page.evaluate(() => document.readyState === 'complete'), Math.max(1, deadline - Date.now()));
-          else if (request.condition === 'text') matched = await boundedRead(page.evaluate((text) => document.body?.innerText.slice(0, 1000000).includes(text) ?? false, request.text || ''), Math.max(1, deadline - Date.now()));
+          else if (request.condition === 'load') matched = await check(page.evaluate(() => document.readyState === 'complete'));
+          else if (request.condition === 'text') matched = await check(page.evaluate((text) => document.body?.innerText.slice(0, 1000000).includes(text) ?? false, request.text || ''));
           else {
             const node = await this.node(state, request);
             matched = request.condition === 'visible' ? await node.isVisible() : await node.isHidden();

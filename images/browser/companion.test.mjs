@@ -136,6 +136,14 @@ test('a card run reads an unmatched wait as its timeout and scrolls at a viewpor
   await state.page.waitForFunction(() => window.scrollY > 0);
 });
 
+test('a wait whose page does not answer before its deadline reads as timed out', { timeout: 120000 }, async (t) => {
+  const { call, origin } = await liveCompanion(t, '<!doctype html><title>Busy</title><script>setTimeout(() => { const start = Date.now(); while (Date.now() - start < 2000); }, 200)</script>busy');
+  const { page } = await call('/command', { operation: 'open', url: origin, width: 800, height: 600 });
+  await delay(300);
+  const waited = await call('/command', { ...page, operation: 'wait', condition: 'text', text: 'Never shown', timeout_ms: 500 });
+  assert.deepEqual([waited.matched, waited.timed_out], [false, true]);
+});
+
 test('physical input keeps live identity and the last observed title until observation refreshes it', { timeout: 120000 }, async (t) => {
   const fixture = await liveCompanion(t, '<!doctype html><title>Observed title</title><button style="position:absolute;left:20px;top:10px;width:120px;height:40px" onpointerdown="document.title=\'Pressed title\';window.presses=(window.presses||0)+1">Press</button><input aria-label="Value" style="position:absolute;left:20px;top:80px" onkeydown="document.title=\'Typed title\'">');
   const { session, origin, call } = fixture;
