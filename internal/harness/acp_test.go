@@ -125,15 +125,6 @@ func TestResumeCommandCarriesAPromptWhereTheAgentTakesOne(t *testing.T) {
 			t.Errorf("%s ResumeCommand(%q) = %q, want %q", tt.agent, tt.prompt, got, tt.want)
 		}
 	}
-	var takes []string
-	for _, p := range Profiles() {
-		if p.ResumeTakesPrompt() {
-			takes = append(takes, p.Name)
-		}
-	}
-	if want := []string{"claude", "codex", "omp"}; !slices.Equal(takes, want) {
-		t.Errorf("agents whose resume takes a prompt = %v, want %v", takes, want)
-	}
 }
 
 func TestInstallCommand(t *testing.T) {

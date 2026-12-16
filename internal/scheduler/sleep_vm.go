@@ -549,7 +549,7 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 	if err != nil {
 		return nil, err
 	}
-	argv, opened, shell, err := s.terminalBoot(ctx, entry, run, profile, "")
+	argv, opened, shell, err := s.terminalBoot(ctx, entry, run, profile)
 	if err != nil {
 		return nil, err
 	}

@@ -1,7 +1,6 @@
 package scheduler
 
 import (
-	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -90,10 +89,9 @@ func TestHeldMessagesWaitForTheAgentWhenTheNewSandboxRunsAShell(t *testing.T) {
 	}
 }
 
-// The message riding the command of a new sandbox's agent is not offered to
-// be taken back while that sandbox starts, as the session no longer holds
-// it, and is again once the start fails and the session holds it again.
-func TestTheBootMessageIsNotHeldWhileItsSandboxStarts(t *testing.T) {
+// A message held for a terminal session stays held while its new sandbox
+// starts, and its author can take it back then.
+func TestAHeldMessageCanBeTakenBackWhileItsSandboxStarts(t *testing.T) {
 	t.Parallel()
 	e, run := bootEnv(t)
 	room, post := heldRoom(t, e.testEnv, run)
@@ -112,18 +110,16 @@ func TestTheBootMessageIsNotHeldWhileItsSandboxStarts(t *testing.T) {
 	case <-time.After(waitTimeout):
 		t.Fatal("the new sandbox was never created")
 	}
-	waitCause(t, e.testEnv, id, "", store.AgentQueued)
-	if err := takeBack(); !errors.Is(err, store.ErrConflict) {
-		close(fail)
-		t.Fatalf("take back while the message rides the boot = %v; want it refused", err)
-	}
-	e.rt.mu.Lock()
-	e.rt.createErr = errors.New("fake runtime: no room to create")
-	e.rt.mu.Unlock()
-	close(fail)
-	<-resumed
 	waitCause(t, e.testEnv, id, store.CauseSandbox, store.AgentQueued)
-	if err := takeBack(); err != nil {
-		t.Fatalf("take back once the start failed: %v", err)
+	err := takeBack()
+	close(fail)
+	if err != nil {
+		t.Fatalf("take back while the sandbox starts: %v", err)
+	}
+	if err := <-resumed; err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	if typed := e.typed(run); len(typed) != 0 {
+		t.Fatalf("typed %q; want nothing, as the message was taken back", typed)
 	}
 }

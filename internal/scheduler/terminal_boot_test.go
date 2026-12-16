@@ -52,7 +52,7 @@ func TestAnIsolatedTerminalRebuildIsAShellWithTheOldIdOnTheTimeline(t *testing.T
 	resume := profile.ResumeCommand("sess-1", "", row.Model, row.Effort)
 	boots := func(what string, run *domain.Run) {
 		t.Helper()
-		argv, open, shell, err := e.sched.terminalBoot(t.Context(), entry, run, profile, "")
+		argv, open, shell, err := e.sched.terminalBoot(t.Context(), entry, run, profile)
 		e.sched.finishStandard(t.Context(), entry, open, nil)
 		if err != nil || shell != "" || !slices.Equal(argv, resume) {
 			t.Fatalf("%s boots %q under %q, %v; want the agent on sess-1", what, argv, shell, err)
@@ -67,7 +67,7 @@ func TestAnIsolatedTerminalRebuildIsAShellWithTheOldIdOnTheTimeline(t *testing.T
 
 	sub := e.subscribe(t)
 	const why = "the conversation was kept in this Isolated session's own copy of the home, which went with its sandbox"
-	argv, open, shell, err := e.sched.terminalBoot(t.Context(), entry, &isolated, profile, "")
+	argv, open, shell, err := e.sched.terminalBoot(t.Context(), entry, &isolated, profile)
 	if err != nil || argv != nil || open != nil {
 		t.Fatalf("the rebuilt Isolated session boots %q, %v; want no agent", argv, err)
 	}
@@ -113,46 +113,25 @@ func TestAShellNotYetStartedIsNotReadAsTheAgent(t *testing.T) {
 	}
 }
 
-// The first message held for a terminal session rides in the command its
-// rebuilt sandbox boots, where the agent's resume command takes one.
-func TestAQueuedMessageIsTheBootPromptOfATerminalResume(t *testing.T) {
+// Every terminal agent's rebuilt sandbox starts it on the conversation the
+// session records.
+func TestAResumedTerminalAgentStartsOnItsRecordedConversation(t *testing.T) {
 	t.Parallel()
 	e := newSwitchEnv(t)
 	entry, row := withoutSandbox(t, e)
-	const message = "run the tests again"
-	for agent, takes := range map[string]bool{"claude": true, "codex": true, "omp": true, "opencode": false} {
+	for _, agent := range []string{"claude", "codex", "omp", "opencode"} {
 		profile, ok := harness.Lookup(agent)
 		if !ok {
 			t.Fatalf("no profile for %s", agent)
 		}
-		argv, open, shell, err := e.sched.terminalBoot(t.Context(), entry, row, profile, message)
+		argv, open, shell, err := e.sched.terminalBoot(t.Context(), entry, row, profile)
 		e.sched.finishStandard(t.Context(), entry, open, nil)
 		if err != nil || shell != "" {
 			t.Fatalf("%s boots a shell under %q, %v; want its resume command", agent, shell, err)
 		}
-		carried := len(argv) - len(slices.DeleteFunc(slices.Clone(argv), func(a string) bool { return a == message }))
-		if want := map[bool]int{true: 1}[takes]; carried != want || !slices.ContainsFunc(argv, func(a string) bool { return strings.Contains(a, "sess-1") }) {
-			t.Fatalf("%s boots %q, want sess-1 resumed with the message %d times", agent, argv, want)
+		if !slices.ContainsFunc(argv, func(a string) bool { return strings.Contains(a, "sess-1") }) {
+			t.Fatalf("%s boots %q, want sess-1 resumed", agent, argv)
 		}
-	}
-}
-
-// No command can carry a NUL byte, so a held message with one waits for the
-// agent's terminal instead of failing every start of the session.
-func TestAHeldMessageWithANULByteDoesNotRideTheBootCommand(t *testing.T) {
-	t.Parallel()
-	const run = domain.RunID("run-1")
-	held := []parkedPrompt{{prompt: domain.AgentPrompt{Text: "a\x00b", MessageID: "m1"}}, {prompt: domain.AgentPrompt{Text: "next", MessageID: "m2"}}}
-	s := &Scheduler{parked: map[domain.RunID]*parked{run: {prompts: slices.Clone(held)}}}
-	if message, text, _ := s.bootPrompt(run); message != "" || text != "" {
-		t.Fatalf("the boot command carries %q (%q), want nothing", message, text)
-	}
-	if got := s.parked[run].prompts; len(got) != 2 || got[0].prompt.MessageID != "m1" {
-		t.Fatalf("held = %+v, want both messages still held in order", got)
-	}
-	s.parked[run].prompts = held[1:]
-	if message, text, _ := s.bootPrompt(run); message != "m2" || text != "next" {
-		t.Fatalf("the boot command carries %q (%q), want m2", message, text)
 	}
 }
 

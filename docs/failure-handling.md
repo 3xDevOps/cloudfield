@@ -3553,7 +3553,8 @@ conversation`. The start has 5 minutes, excluding time spent running a
   stands (as it was left, at the tip, moved since the session last
   published, or made again) and what did not carry over. An Enhanced agent
   gets it in front of your next message. A Standard session prints it in
-  the terminal and on the timeline.
+  the terminal and on the timeline, and types it in front of the first
+  message that waited for the sandbox.
 - **The conversation.** An Enhanced agent restores it through its ACP
   server ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)).
   A Standard session's terminal boots the agent's resume command when the
@@ -3564,10 +3565,10 @@ conversation`. The start has 5 minutes, excluding time spent running a
   Standard session whose agent keeps its conversations in its own copy of
   the home lost them with its sandbox: the old id goes on the timeline.
 - **Messages** sent while the sandbox starts wait, labelled **Waits for the
-  sandbox**, and reach the agent once it is up. For Claude Code, Codex and
-  oh-my-pi in a Standard session the first rides on the resume command as its
-  prompt, with the line in front, and reads **Queued** with no **Take back**
-  from then on, unless the agent does not start and it waits again.
+  sandbox**, and reach the agent once it is up. In a Standard session they
+  are typed into the agent, in the order sent, once it has run for 3
+  seconds, as for every agent; none is part of the command that starts the
+  agent, and **Take back** works on each until it is next to be typed.
 
 A start that fails removes its container, and the checkouts it made unless
 the sandbox had started (its setup passed, so the agent may have written

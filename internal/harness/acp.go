@@ -65,13 +65,9 @@ func (p Profile) EnhancedSupport() Enhanced {
 }
 
 // ResumeCommand reopens session in the agent's terminal. prompt is its first
-// message where ResumeTakesPrompt, and dropped otherwise.
+// message where ResumeArgs take one, and dropped otherwise.
 func (p Profile) ResumeCommand(session, prompt, model, effort string) []string {
 	return resumeArgv(p.ResumeArgs, session, prompt, p.LaunchArgs(model, effort))
-}
-
-func (p Profile) ResumeTakesPrompt() bool {
-	return slices.ContainsFunc(p.ResumeArgs, func(a string) bool { return strings.Contains(a, TaskPlaceholder) })
 }
 
 // HeadlessResumeCommand continues session as a headless run with prompt.

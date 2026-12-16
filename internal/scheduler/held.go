@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
-	"strings"
-	"sync"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -23,6 +21,9 @@ type parked struct {
 	prompts []parkedPrompt
 	// draining says deliverParked is handing them to the agent.
 	draining bool
+	// note is the line about a Standard session's new sandbox, typed in
+	// front of the first prompt its agent takes from here.
+	note string
 }
 
 type parkedPrompt struct {
@@ -34,6 +35,8 @@ type parkedPrompt struct {
 	prompt    domain.AgentPrompt
 	steer     bool
 	delivered func(error)
+	// note is typed in front of the prompt, from parked.note.
+	note string
 }
 
 // park keeps p for the conversation that opens next and reports whether it
@@ -154,45 +157,13 @@ func (s *Scheduler) TakeBackHeld(run domain.RunID, message string) bool {
 	return true
 }
 
-// bootPrompt takes the oldest message held for run's Standard session out
-// of the hold, to ride as the prompt of the command its new sandbox boots,
-// and returns its room message id and text. settle is told once whether the
-// agent's command took it: it then counts as delivered, and otherwise goes
-// back to the front of the hold, which its row says again.
-func (s *Scheduler) bootPrompt(run domain.RunID) (message, text string, settle func(rode bool)) {
+// noteHeld has note typed in front of the first prompt held for run that
+// its agent takes next; "" types nothing in front.
+func (s *Scheduler) noteHeld(run domain.RunID, note string) {
 	s.parkedMu.Lock()
-	q := s.parked[run]
-	// No command can carry a NUL byte: such a message waits for the agent's
-	// terminal, as one sent while it runs does.
-	if q == nil || q.draining || len(q.prompts) == 0 || strings.ContainsRune(q.prompts[0].prompt.TextWithAttachments(), 0) {
-		s.parkedMu.Unlock()
-		return "", "", func(bool) {}
-	}
-	p := q.prompts[0]
-	q.prompts = q.prompts[1:]
-	s.parkedMu.Unlock()
-	var once sync.Once
-	return p.prompt.MessageID, p.prompt.TextWithAttachments(), func(rode bool) {
-		once.Do(func() {
-			s.parkedMu.Lock()
-			q := s.parked[run]
-			switch {
-			case !rode && q == nil:
-				s.parked[run] = &parked{prompts: []parkedPrompt{p}}
-			case !rode:
-				q.prompts = append([]parkedPrompt{p}, q.prompts...)
-			// An empty hold left behind would keep every later prompt.
-			case q != nil && len(q.prompts) == 0 && !q.draining:
-				delete(s.parked, run)
-			}
-			s.parkedMu.Unlock()
-			switch {
-			case !rode:
-				s.changedHold(run, p.prompt.MessageID)
-			case p.delivered != nil:
-				p.delivered(nil)
-			}
-		})
+	defer s.parkedMu.Unlock()
+	if q := s.parked[run]; q != nil && !q.draining {
+		q.note = note
 	}
 }
 
@@ -205,7 +176,7 @@ func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
 		// Read under the hold's lock: the unpark that follows a change
 		// after this read finds draining cleared.
 		if len(p.prompts) == 0 || s.shut(run) {
-			p.draining = false
+			p.draining, p.note = false, ""
 			if len(p.prompts) == 0 && s.parked[run] == p {
 				delete(s.parked, run)
 			}
@@ -220,6 +191,7 @@ func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
 		}
 		next := p.prompts[0]
 		p.prompts = p.prompts[1:]
+		next.note, p.note = p.note, ""
 		s.parkedMu.Unlock()
 		s.changedHold(run, next.prompt.MessageID)
 		s.mu.Lock()
@@ -241,6 +213,7 @@ func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
 			continue
 		}
 		if !s.typeHeld(next) {
+			next.note = ""
 			s.parkedMu.Lock()
 			p.prompts = append([]parkedPrompt{next}, p.prompts...)
 			s.parkedMu.Unlock()
@@ -278,7 +251,11 @@ func (s *Scheduler) typePrompt(ctx context.Context, entry *supervised, p parkedP
 	if !takes {
 		return false, nil
 	}
-	return true, s.cfg.PTY.Inject(ctx, ptyhost.RunSession(p.run.ID), p.member.DisplayName, p.member.Color, p.prompt.TextWithAttachments(), harness.SubmitSequence(p.run.Harness))
+	text := p.prompt.TextWithAttachments()
+	if p.note != "" {
+		text = p.note + "\n\n" + text
+	}
+	return true, s.cfg.PTY.Inject(ctx, ptyhost.RunSession(p.run.ID), p.member.DisplayName, p.member.Color, text, harness.SubmitSequence(p.run.Harness))
 }
 
 // typeOrHold types p into its Standard session's terminal, or holds it,

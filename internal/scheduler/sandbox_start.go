@@ -37,9 +37,6 @@ type startIntent struct {
 	Step     string             `json:"step,omitempty"`
 	Agent    bool               `json:"agent,omitempty"`
 	Reopened gitengine.Reopened `json:"reopened,omitempty"`
-	// Boot is the held message that rides the agent's command as its
-	// prompt: the agent has it once Agent is set.
-	Boot string `json:"boot,omitempty"`
 }
 
 // endedBefore is the end a resume reopened a session from.
@@ -395,13 +392,9 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		reopened gitengine.Reopened
 		open     *standardOpen
 		line     string
+		note     string
 		shell    string
-		// rode is told whether the held message that rides the boot command
-		// as its prompt (riding) reached an agent that kept running.
-		rode   = func(bool) {}
-		riding bool
 	)
-	defer func() { rode(false) }()
 	defer func() {
 		if err == nil {
 			return
@@ -506,33 +499,15 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	case run.ACP:
 	case run.Mode == domain.LaunchTUI:
 		// A terminal agent is told nothing it was not asked: the line is for
-		// the person, in the terminal and on the timeline, and reaches the
-		// agent only in front of a message a person sent it.
-		note := s.newSandboxLine(run, reopened, false)
+		// the person, in the terminal and on the timeline, and is typed to
+		// the agent only in front of the first message held for it.
+		note = s.newSandboxLine(run, reopened, false)
 		line = strings.TrimPrefix(note, fromCloudfield)
-		var boot, prompt string
-		if profile.ResumeTakesPrompt() {
-			if boot, prompt, rode = s.bootPrompt(run.ID); prompt != "" {
-				prompt = note + "\n\n" + prompt
-			}
-		}
-		if argv, open, shell, err = s.terminalBoot(ctx, entry, run, profile, prompt); err != nil {
+		if argv, open, shell, err = s.terminalBoot(ctx, entry, run, profile); err != nil {
 			return err
 		}
-		riding = prompt != "" && argv != nil
-		if riding {
-			// On disk before the room stops showing it held, so a restart
-			// before the agent starts holds it again.
-			s.mu.Lock()
-			intent := *entry.starting
-			intent.Boot = boot
-			entry.starting = &intent
-			err = s.writeSidecar(entry.sidecar())
-			s.mu.Unlock()
-			if err != nil {
-				return fmt.Errorf("record the message the agent starts with: %w", err)
-			}
-			s.changedHold(run.ID, boot)
+		if argv == nil {
+			note = ""
 		}
 		if open != nil {
 			run.MemberID = open.run.MemberID
@@ -566,10 +541,9 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	cid := entry.containerID
 	s.mu.Unlock()
 	started := err
-	if err == nil && (open.carried() || riding) {
+	if err == nil && open.carried() {
 		started = s.harnessStarted(ctx, cid, tuiSettle)
 	}
-	rode(riding && started == nil)
 	s.finishStandard(ctx, entry, open, started)
 	open = nil
 	if err != nil {
@@ -580,6 +554,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		return s.failContainer(ctx, entry, cid, "start diff watch", err)
 	}
 	runtime.Step(ctx, "diff_watch")
+	s.noteHeld(run.ID, note)
 	s.mu.Lock()
 	if entry.killStandsLocked() || context.Cause(ctx) != nil {
 		s.mu.Unlock()
@@ -716,12 +691,6 @@ func (s *Scheduler) endUnremoved(entry *supervised, cause error) {
 func (s *Scheduler) recoverNoSandbox(ctx context.Context, r *domain.Run, sc *sidecar) bool {
 	built := r.SandboxReleasedAt == nil
 	if built && sc.Starting.Agent && sc.ContainerID != "" {
-		// The agent's command took it, so it is not sent again.
-		if boot := sc.Starting.Boot; boot != "" {
-			if _, err := s.cfg.Store.SettleRoomMessageAgentDelivery(ctx, boot, nil); err != nil {
-				slog.Warn("scheduler: recovery: record the message the agent started with", "run", r.ID, "message", boot, "error", err)
-			}
-		}
 		if sc.EndedBefore != nil {
 			s.supersedeReport(ctx, r.ID)
 		}
@@ -751,13 +720,6 @@ func (s *Scheduler) recoverNoSandbox(ctx context.Context, r *domain.Run, sc *sid
 			slog.Warn("scheduler: recovery: remove the checkouts of a sandbox that did not start", "run", r.ID, "error", err)
 		}
 		s.removeSandboxFiles(r.ID)
-	}
-	// No agent took the message riding the undone boot: the room sends it
-	// again, and the session holds it for its next sandbox.
-	if held, ok := s.cfg.Store.(store.OpenRoomRequestStore); ok && sc.Starting != nil && sc.Starting.Boot != "" {
-		if err := held.HoldRoomMessageAgain(ctx, sc.Starting.Boot, store.CauseSandbox); err != nil {
-			slog.Warn("scheduler: recovery: hold the message the agent did not start with", "run", r.ID, "message", sc.Starting.Boot, "error", err)
-		}
 	}
 	sc.RunID, sc.WorkspaceID = string(r.ID), string(r.WorkspaceID)
 	sc.ContainerID, sc.Starting, sc.AsleepSince, sc.AsleepSaved, sc.WakeError, sc.LoadError, sc.RunUser, sc.MemorySaved = "", nil, nil, false, "", "", "", 0

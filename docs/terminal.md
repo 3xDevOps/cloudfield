@@ -370,10 +370,11 @@ Standard session by the same rule, and never runs its task again.
 In a new sandbox the terminal prints `This session now runs in a new
 sandbox.`, where each checkout stands and what did not carry over: on a
 `[cloudfield]` line of its own before the agent starts, or at the end of the
-shell's line. The timeline gets the same text. A message you sent while the sandbox started rides on the resume
-command of Claude Code, Codex or oh-my-pi as its first prompt, with that
-line in front, and counts as delivered once the agent still runs after the
-settle time; otherwise it stays held. An Isolated session whose agent kept its
+shell's line. The timeline gets the same text. Messages you sent while the
+session had no sandbox, or while it started, are typed into the agent once
+it has run for 3 seconds, in the order sent, the first with that line in
+front; the command that starts the agent carries none of them. If the agent
+exits before then, they stay held for the agent you start next. An Isolated session whose agent kept its
 conversations in its own copy of the home lost them with its old sandbox:
 it comes back as a shell, and the old id goes on the timeline.
 

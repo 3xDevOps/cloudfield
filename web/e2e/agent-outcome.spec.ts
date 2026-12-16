@@ -11,8 +11,8 @@ const conversation = '5b8e1d4c-2f7a-4c19-a63e-90d4b7e2c158'
 // pre-launch harness update, so the report retries for as long as the test
 // waits for the card. The outcome becomes reviewable at the Stop hook, which
 // records the conversation as Claude Code's does: a new sandbox starts the
-// agent again only with `--resume <id>`, then the message sent with the
-// resume as its first prompt, and then it only reads prompts.
+// agent again only with `--resume <id>`, and then it only reads prompts,
+// the message sent with the resume among them.
 const reportSuccess = `until [ $# -eq 0 ] || [ "$1" = --resume ]; do shift; done
 resumed=$2
 if [ -z "$resumed" ]; then
@@ -27,7 +27,6 @@ prompted() {
   printf '%s\\n' '{"hook_event_name":"UserPromptSubmit"}' | /opt/aether/aether-server report claude
   echo "follow-up received: $1"
 }
-case $3 in --*|'') ;; *) prompted "$3" ;; esac
 while IFS= read -r line; do
   prompted "$line"
 done`

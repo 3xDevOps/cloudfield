@@ -11,6 +11,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -197,9 +198,9 @@ func TestAQueuedMessageSurvivesAFailedStartAndReturnsToTheDraftAtTheEnd(t *testi
 // bootEnv is a terminal session of omp, recording conversation sess-1,
 // that ended on a server which keeps no sandbox and was resumed on a
 // runtime that starts nothing: open, with no sandbox.
-func bootEnv(t *testing.T) (*switchEnv, domain.RunID) {
+func bootEnv(t *testing.T, opts ...func(*Config)) (*switchEnv, domain.RunID) {
 	t.Helper()
-	e := newSwitchEnv(t)
+	e := newSwitchEnv(t, opts...)
 	run := e.launchTerminal(t, "omp", true)
 	if err := e.sched.CloseRun(t.Context(), run, e.member.ID, domain.RunMerged); err != nil {
 		t.Fatalf("CloseRun: %v", err)
@@ -215,14 +216,26 @@ func bootEnv(t *testing.T) (*switchEnv, domain.RunID) {
 	return e, run
 }
 
-// The oldest message held for a terminal session rides the command its new
-// sandbox boots, behind the line about the new sandbox, and counts as
-// delivered once the agent kept running; the rest are typed after it.
-func TestTheBootPromptOfATerminalResumeIsDeliveredOnceTheAgentRuns(t *testing.T) {
+// Messages people sent a terminal session while it had no sandbox are typed
+// into its agent in order once the agent has started and settled, the first
+// behind the line about the new sandbox; none is part of the command that
+// starts the agent.
+func TestAHeldMessageIsTypedAfterTheResumedAgentSettles(t *testing.T) {
 	t.Parallel()
-	e, run := bootEnv(t)
+	const settle = 300 * time.Millisecond
+	e, run := bootEnv(t, func(cfg *Config) { cfg.agentSettle = settle })
+	var early atomic.Bool
+	e.pty.onInject = func(domain.RunID, string) {
+		e.sched.mu.Lock()
+		started := e.sched.runs[run].agentStartedAt
+		e.sched.mu.Unlock()
+		if time.Since(started) < settle {
+			early.Store(true)
+		}
+	}
+	first, second := "run the tests again\n\twith \"-race\" and $HOME", "then push"
 	var d delivery
-	for _, text := range []string{"run the tests again", "then push"} {
+	for _, text := range []string{first, second} {
 		if outcome := e.send(t, run, text, &d); outcome != acphost.OutcomeQueued {
 			t.Fatalf("message %q = %q; want it queued", text, outcome)
 		}
@@ -234,49 +247,80 @@ func TestTheBootPromptOfATerminalResumeIsDeliveredOnceTheAgentRuns(t *testing.T)
 	if container == nil {
 		t.Fatal("Resume built no sandbox")
 	}
-	prompts := slices.DeleteFunc(slices.Clone(container.spec.Command), func(a string) bool { return !strings.Contains(a, "run the tests again") })
-	if len(prompts) != 1 || !strings.HasPrefix(prompts[0], fromCloudfield+"This session now runs in a new sandbox.") || !strings.HasSuffix(prompts[0], "\n\nrun the tests again") {
-		t.Fatalf("the new sandbox boots %q; want the oldest message once, behind the line about the new sandbox", container.spec.Command)
+	if slices.ContainsFunc(container.spec.Command, func(a string) bool {
+		return strings.Contains(a, "run the tests again") || strings.Contains(a, second)
+	}) {
+		t.Fatalf("the new sandbox starts the agent with %q; want no person's message in it", container.spec.Command)
 	}
-	if err, ok := d.got("run the tests again"); !ok || err != nil {
-		t.Fatalf("the message that rode the boot is settled %v with %v; want it delivered", ok, err)
+	waitFor(t, "both messages typed", func() bool { return len(e.typed(run)) == 2 })
+	typed := e.typed(run)
+	if !strings.HasPrefix(typed[0], fromCloudfield+"This session now runs in a new sandbox.") || !strings.HasSuffix(typed[0], "\n\n"+first) || typed[1] != second {
+		t.Fatalf("typed %q; want the first message behind the line about the new sandbox, then the second", typed)
 	}
-	waitFor(t, "the next message typed", func() bool { return slices.Equal(e.typed(run), []string{"then push"}) })
-	if err, ok := d.got("then push"); !ok || err != nil {
-		t.Fatalf("the message behind it is settled %v with %v; want it delivered", ok, err)
+	if early.Load() {
+		t.Fatal("a held message was typed before the agent settled")
+	}
+	for _, text := range []string{first, second} {
+		if err, ok := d.got(text); !ok || err != nil {
+			t.Fatalf("message %q is settled %v with %v; want it delivered", text, ok, err)
+		}
 	}
 }
 
-// A resume command that exits as it starts took no message: the one that
-// rode it stays held, in front, for the agent a person starts next.
-func TestAMessageThatRodeAFailedResumeStaysHeld(t *testing.T) {
+// An agent whose resume exits before it settles takes no message: those
+// held stay held in order, with nothing in front of them, for the agent a
+// person starts next.
+func TestAHeldMessageStaysHeldWhenTheResumedAgentExitsBeforeItSettles(t *testing.T) {
 	t.Parallel()
-	e, run := bootEnv(t)
-	var d delivery
-	for _, text := range []string{"run the tests again", "then push"} {
-		e.send(t, run, text, &d)
-	}
-	e.sup.setState("exited 1\n")
-	if err := e.sched.Resume(t.Context(), run, e.member.ID); err != nil {
-		t.Fatalf("Resume: %v", err)
-	}
-	if got := e.sched.Sandbox(run); got.State != protocol.SandboxAwake {
-		t.Fatalf("sandbox after the resume = %+v; want it awake, running a shell", got)
-	}
-	e.waitNotRunning(t, e.sched, run, "the agent exited with code 1")
-	for _, text := range []string{"run the tests again", "then push"} {
-		if _, settled := d.got(text); settled {
-			t.Fatalf("message %q was settled though the agent exited as it started", text)
-		}
-	}
-	e.sched.parkedMu.Lock()
-	var held []string
-	for _, p := range e.sched.parked[run].prompts {
-		held = append(held, p.prompt.Text)
-	}
-	e.sched.parkedMu.Unlock()
-	if !slices.Equal(held, []string{"run the tests again", "then push"}) || len(e.typed(run)) != 0 {
-		t.Fatalf("held after the failed resume: %q, typed %q; want both held in order and nothing typed", held, e.typed(run))
+	for name, exitAt := range map[string]int64{"as it starts": 1, "while it settles": 2} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, run := bootEnv(t, func(cfg *Config) { cfg.agentSettle = 300 * time.Millisecond })
+			var d delivery
+			for _, text := range []string{"run the tests again", "then push"} {
+				e.send(t, run, text, &d)
+			}
+			var reads atomic.Int64
+			e.rt.mu.Lock()
+			supervisor := e.rt.execHandler
+			e.rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
+				if slices.Contains(argv, supervisorStateFile) && reads.Add(1) >= exitAt {
+					return 0, "exited 1\n", nil
+				}
+				return supervisor(id, argv)
+			}
+			e.rt.mu.Unlock()
+			if err := e.sched.Resume(t.Context(), run, e.member.ID); err != nil {
+				t.Fatalf("Resume: %v", err)
+			}
+			if got := e.sched.Sandbox(run); got.State != protocol.SandboxAwake {
+				t.Fatalf("sandbox after the resume = %+v; want it awake, running a shell", got)
+			}
+			e.waitNotRunning(t, e.sched, run, "the agent exited with code 1")
+			waitFor(t, "the hold to stop handing messages on", func() bool {
+				e.sched.parkedMu.Lock()
+				defer e.sched.parkedMu.Unlock()
+				q := e.sched.parked[run]
+				return q != nil && !q.draining
+			})
+			for _, text := range []string{"run the tests again", "then push"} {
+				if _, settled := d.got(text); settled {
+					t.Fatalf("message %q was settled though the agent exited before it settled", text)
+				}
+			}
+			e.sched.parkedMu.Lock()
+			var held []string
+			var notes string
+			for _, p := range e.sched.parked[run].prompts {
+				held = append(held, p.prompt.Text)
+				notes += p.note
+			}
+			notes += e.sched.parked[run].note
+			e.sched.parkedMu.Unlock()
+			if !slices.Equal(held, []string{"run the tests again", "then push"}) || notes != "" || len(e.typed(run)) != 0 {
+				t.Fatalf("held after the failed resume: %q with %q in front, typed %q; want both held in order, nothing in front and nothing typed", held, notes, e.typed(run))
+			}
+		})
 	}
 }
 
