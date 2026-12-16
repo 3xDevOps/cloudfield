@@ -86,6 +86,9 @@ func TestABootAfterAConfinedSandboxResetsTheCheckoutsGitSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	resets := boot()
+	if retry := boot(); !slices.Equal(retry[string(testRun)].Notes, resets[string(testRun)].Notes) {
+		t.Errorf("a boot again before the reset is recorded notes %q, want the first boot's %q", retry[string(testRun)].Notes, resets[string(testRun)].Notes)
+	}
 	if got := runGit(t, p.checkout, "config", "--local", "--list"); got != first {
 		t.Errorf("the reset checkout's settings are\n%s\nwant its first boot's\n%s", got, first)
 	}
@@ -139,5 +142,15 @@ func TestABootAfterAConfinedSandboxResetsTheCheckoutsGitSettings(t *testing.T) {
 	}
 	if id, _, idErr := p.host.VMCheckout(testRun, os.Getuid(), os.Getgid()); idErr != nil || len(id.Settings) != 0 {
 		t.Errorf("a second start after the same sandbox gives settings %q, %v", id.Settings, idErr)
+	}
+	plan := filepath.Join(p.checkout, ".git", "cloudfield-reset-plan")
+	if _, statErr := os.Lstat(plan); statErr != nil {
+		t.Errorf("the reset's record before a boot after the reset is recorded: %v", statErr)
+	}
+	if resets = boot(); len(resets) != 0 {
+		t.Errorf("a boot after the reset is recorded reset %v", resets)
+	}
+	if _, statErr := os.Lstat(plan); statErr == nil {
+		t.Error("the reset's record outlived a boot after the reset is recorded")
 	}
 }

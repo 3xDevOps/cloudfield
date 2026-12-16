@@ -242,7 +242,8 @@ func TestResetCarriedGitClearsEveryIndexMark(t *testing.T) {
 
 // A reset that fails part way records what it removed and set aside, so
 // the next attempt names it all, each restore line whole however long the
-// path, and removes the record when it ends.
+// path; the record stays for a retry after a later step of the start
+// fails, until RemoveResetPlan.
 func TestResetCarriedGitRetryNamesTheFirstAttempt(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root removes through the read-only mode this test sets")
@@ -292,8 +293,48 @@ func TestResetCarriedGitRetryNamesTheFirstAttempt(t *testing.T) {
 	if !slices.Equal(reset.Notes, []string{line, setAsideKept}) {
 		t.Errorf("the retry notes %q, want %q", reset.Notes, line)
 	}
+	again, err := ResetCarriedGit(checkout, headOf(t, checkout), freshOf(t), resetGitIn(checkout))
+	if err != nil || !slices.Equal(again.Notes, reset.Notes) || !slices.Equal(again.Removed, reset.Removed) {
+		t.Errorf("a retry after the reset ended = %+v, %v; want %+v", again, err, reset)
+	}
+	if err = RemoveResetPlan(checkout); err != nil {
+		t.Fatal(err)
+	}
 	if _, statErr := os.Lstat(filepath.Join(gitDir, resetPlanFile)); statErr == nil {
-		t.Error("the plan outlived the reset")
+		t.Error("the plan outlived RemoveResetPlan")
+	}
+}
+
+// A reset that cannot write its record keeps the earlier attempt's, so
+// the next attempt still names what that one removed.
+func TestResetCarriedGitKeepsThePlanItCannotReplace(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root removes through the read-only mode this test sets")
+	}
+	checkout := committedCheckout(t)
+	gitDir := filepath.Join(checkout, ".git")
+	earlier := `{"token":"` + testResetToken + `","removed":["planted-name"]}`
+	writeExec(t, filepath.Join(gitDir, resetPlanFile), earlier)
+	stuck := filepath.Join(gitDir, resetPlanFile+".cloudfield-new")
+	if err := os.MkdirAll(filepath.Join(stuck, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(stuck, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(stuck, 0o755) })
+	if _, err := ResetCarriedGit(checkout, headOf(t, checkout), freshOf(t), resetGitIn(checkout)); err == nil {
+		t.Fatal("the reset replaced its record through a folder it has no right to")
+	}
+	if got, _ := os.ReadFile(filepath.Join(gitDir, resetPlanFile)); string(got) != earlier {
+		t.Errorf("the record after a failed write is %q, want the earlier %q", got, earlier)
+	}
+	if err := os.Chmod(stuck, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	reset, err := ResetCarriedGit(checkout, headOf(t, checkout), freshOf(t), resetGitIn(checkout))
+	if err != nil || !slices.Contains(reset.Removed, "planted-name") {
+		t.Errorf("the next attempt = %+v, %v; want planted-name named", reset, err)
 	}
 }
 
@@ -371,6 +412,9 @@ func TestResetCarriedGitPlanOnlyAddsNames(t *testing.T) {
 		func() { writeExec(t, plan, strings.Replace(string(data), `,"token":"`+testResetToken+`"`, "", 1)) },
 		func() {
 			writeExec(t, filepath.Join(checkout, ".git", "linked-plan"), `{"token":"`+testResetToken+`","removed":["linked-name"]}`)
+			if rmErr := os.Remove(plan); rmErr != nil {
+				t.Fatal(rmErr)
+			}
 			if linkErr := os.Symlink("linked-plan", plan); linkErr != nil {
 				t.Fatal(linkErr)
 			}

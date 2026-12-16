@@ -271,8 +271,10 @@ func (r *resetRun) writePlan() error {
 	if err != nil {
 		return err
 	}
-	if err = r.git.RemoveAll(resetPlanFile); err != nil {
-		return fmt.Errorf("record the reset: %w", err)
+	if info, statErr := r.git.Lstat(resetPlanFile); statErr == nil && !info.Mode().IsRegular() {
+		if err = r.git.RemoveAll(resetPlanFile); err != nil {
+			return fmt.Errorf("record the reset: %w", err)
+		}
 	}
 	if err = replaceGitFile(r.git, resetPlanFile, data, r.owner); err != nil {
 		return fmt.Errorf("record the reset: %w", err)

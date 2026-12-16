@@ -101,7 +101,7 @@ func (e *Engine) resetKept(ctx context.Context, key domain.RunID, checkout, orig
 		return err
 	}
 	if meta.ResetAfter == after {
-		return nil
+		return RemoveResetPlan(checkout)
 	}
 	fresh, err := e.freshSettings(ctx, key, meta, origin)
 	if err != nil {
@@ -122,7 +122,10 @@ func (e *Engine) resetKept(ctx context.Context, key domain.RunID, checkout, orig
 		return fmt.Errorf("gitengine: reset the git settings of session %s: %w", key, err)
 	}
 	meta.ResetAfter, meta.ResetRemoved, meta.ResetNotes = after, reset.Removed, reset.Notes
-	return e.writeRunMeta(key, meta)
+	if err = e.writeRunMeta(key, meta); err != nil {
+		return err
+	}
+	return RemoveResetPlan(checkout)
 }
 
 // resetToken is the token of key's reset after the confined sandbox
@@ -189,8 +192,9 @@ func (e *Engine) TakeCheckoutReset(key domain.RunID) (guest.Reset, error) {
 // What it sets aside goes to a new numbered folder under .git; nothing is
 // deleted from the work tree. It opens nothing through a symlink and
 // trusts no entry it finds where it writes. It first records its plan in
-// .git, so a reset that fails part way names, when retried, what the
-// first attempt removed; a plan it finds only adds names. The work tree's
+// .git and keeps it until RemoveResetPlan, so a retry after a reset or a
+// later step of the start failed names what an earlier attempt removed;
+// a plan it finds only adds names. The work tree's
 // .lfsconfig is left as it is and noted when new or changed from base's.
 // The reset names keys and paths, never a value.
 func ResetCarriedGit(dir, base string, fresh FreshSettings, git ResetGit) (guest.Reset, error) {
@@ -288,10 +292,26 @@ func ResetCarriedGit(dir, base string, fresh FreshSettings, git ResetGit) (guest
 	if lfsConfigChanged(root, base, git) {
 		r.note(LFSConfigChanged)
 	}
-	if err = gitRoot.Remove(resetPlanFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return guest.Reset{}, err
-	}
 	return r.reset(), nil
+}
+
+// RemoveResetPlan removes the record ResetCarriedGit keeps in the checkout
+// at dir, once its reset is recorded where the session reads it.
+func RemoveResetPlan(dir string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	gitRoot, err := rootfs.OpenRoot(root, ".git")
+	if err != nil {
+		return fmt.Errorf("remove the record of the reset: %w", err)
+	}
+	defer func() { _ = gitRoot.Close() }()
+	if err = gitRoot.RemoveAll(resetPlanFile); err != nil {
+		return fmt.Errorf("remove the record of the reset: %w", err)
+	}
+	return nil
 }
 
 // lfsConfigChanged reports whether the .lfsconfig in root, the work tree,

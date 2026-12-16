@@ -430,7 +430,8 @@ func TestResetMovesTheTopEnvOnlyForAGeminiSession(t *testing.T) {
 // The reset of a kept checkout on the server's disk gets the session's
 // agent, so a Gemini session's .env is moved aside, and git's lists byte
 // for byte, so a skill under a folder whose name starts with a space is
-// moved too.
+// moved too; the reset's record goes once the reset is recorded, and on a
+// later start after the same sandbox.
 func TestAHostResetGetsTheSessionsAgent(t *testing.T) {
 	e := newUnitEngine(t)
 	ctx := t.Context()
@@ -460,6 +461,17 @@ func TestAHostResetGetsTheSessionsAgent(t *testing.T) {
 	want = (moved{Kind: movedSettings, Path: " pkg/.claude/skills/a/SKILL.md", To: asideOf(t, checkout) + "/1"}).sentence()
 	if _, statErr := os.Lstat(filepath.Join(checkout, " pkg", ".claude", "skills", "a", "SKILL.md")); statErr == nil || !slices.Contains(reset.Notes, want) {
 		t.Errorf("a skill under ' pkg': %v, notes %q; want it moved with %q", statErr, reset.Notes, want)
+	}
+	plan := filepath.Join(checkout, ".git", resetPlanFile)
+	if _, statErr := os.Lstat(plan); statErr == nil {
+		t.Error("the reset's record is there after the reset")
+	}
+	writeTree(t, checkout, "{}", ".git/"+resetPlanFile)
+	if err = e.ReoriginRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": repo}, false, "sandbox-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, statErr := os.Lstat(plan); statErr == nil {
+		t.Error("the reset's record is there after a later start")
 	}
 }
 
