@@ -730,8 +730,11 @@ daily.drive: step 1 is "click"; a terminal step is a resize
 A card pins the browser's incarnation, shown as its first 32 hex digits,
 the selected page, its address and its revision. The revision moves when
 the page loads another document, not when a frame inside it loads or the
-page changes its address without loading. If one changed before you
-approve, nothing runs:
+page changes its address without loading. A card is made only on a page
+that has loaded and has its title: the Assistant waits up to 5 seconds for
+it, and a page still loading after that gets no card:
+`daily.drive: the page is still loading; ask again when it stops`. If one
+changed before you approve, nothing runs:
 `Not run: the browser changed after this card was made.` The session's
 title is shown as the card's target only; a new title changes nothing. A
 title holding a character a card cannot show, such as a direction mark,

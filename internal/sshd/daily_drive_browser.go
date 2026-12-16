@@ -28,6 +28,9 @@ const browserLeaseLine = "Takes the browser only if nobody is driving it, for at
 const (
 	driveNavigateMS = 30000
 	driveWaitMS     = 10000
+	// driveLoadWait is how long a card waits for its page to load and have
+	// its title before it is refused.
+	driveLoadWait = 5 * time.Second
 )
 
 // driveBrowserView is the session's browser as a card shows it: its
@@ -91,16 +94,29 @@ func (s *Server) browserCard(ctx context.Context, member domain.MemberID, c *dri
 	if !status.Running || status.SelectedPageID == "" {
 		return &protocol.Error{Code: protocol.CodeConflict, Message: driveMethod + ": the session's browser has no open page; open it first"}
 	}
-	var pages protocol.DevBrowserPagesResult
 	target := protocol.DevBrowserTarget{DevRunParams: run, SessionID: c.browser.session}
-	if err := s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserPages, protocol.DevBrowserPagesParams{DevBrowserTarget: target}, &pages); err != nil {
-		return browserRead(err)
+	for settled := time.Now().Add(driveLoadWait); ; {
+		var pages protocol.DevBrowserPagesResult
+		if err := s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserPages, protocol.DevBrowserPagesParams{DevBrowserTarget: target}, &pages); err != nil {
+			return browserRead(err)
+		}
+		at := slices.IndexFunc(pages.Pages, func(page protocol.DevBrowserPage) bool { return page.PageID == status.SelectedPageID })
+		if at < 0 {
+			return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("%s: the browser's selected page %s is gone", driveMethod, status.SelectedPageID)}
+		}
+		c.browser.page = pages.Pages[at]
+		if !c.browser.page.Loading {
+			break
+		}
+		if time.Now().After(settled) {
+			return &protocol.Error{Code: protocol.CodeConflict, Message: driveMethod + ": the page is still loading; ask again when it stops"}
+		}
+		select {
+		case <-ctx.Done():
+			return rpcError(context.Cause(ctx))
+		case <-time.After(250 * time.Millisecond):
+		}
 	}
-	at := slices.IndexFunc(pages.Pages, func(page protocol.DevBrowserPage) bool { return page.PageID == status.SelectedPageID })
-	if at < 0 {
-		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("%s: the browser's selected page %s is gone", driveMethod, status.SelectedPageID)}
-	}
-	c.browser.page = pages.Pages[at]
 	c.card.Lines = append(c.card.Lines,
 		protocol.DailyLine{Label: "Page", Value: pageLine(c.browser.page.URL)},
 		protocol.DailyLine{Label: "Title", Value: pageLine(cmpTitle(c.browser.page.Title))})

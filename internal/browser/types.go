@@ -54,6 +54,7 @@ type Page struct {
 	Title        string `json:"title"`
 	Width        int    `json:"width"`
 	Height       int    `json:"height"`
+	Loading      bool   `json:"loading,omitempty"`
 }
 
 type Node struct {

@@ -501,6 +501,9 @@ type DevBrowserPage struct {
 	Title        string `json:"title"`
 	Width        int    `json:"width"`
 	Height       int    `json:"height"`
+	// Loading is set while the page loads another document or its title
+	// is not read yet.
+	Loading bool `json:"loading,omitempty"`
 }
 
 type DevBrowserStatusParams struct{ DevRunParams }

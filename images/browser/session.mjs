@@ -64,7 +64,7 @@ export class BrowserSession {
     const known = [...this.pages.values()].find((entry) => entry.page === page);
     if (known) return known;
     if (this.pages.size >= limits.pages) { void page.close().catch(() => {}); return null; }
-    const state = { page, id: randomUUID(), revision: 1, viewportID: randomUUID(), viewportChanged: Date.now() / 1000, title: '', titleRead: null, loads: 0, pointerX: null, pointerY: null, nodes: new Map(), console: [], network: [], discarded: { console: 0, network: 0 }, streams: new Set(), latestFrame: null, cdp: null, touches: new Map(), keys: new Set(), buttons: new Set() };
+    const state = { page, id: randomUUID(), revision: 1, viewportID: randomUUID(), viewportChanged: Date.now() / 1000, title: '', titleRead: null, titled: false, navigating: null, loads: 0, pointerX: null, pointerY: null, nodes: new Map(), console: [], network: [], discarded: { console: 0, network: 0 }, streams: new Set(), latestFrame: null, cdp: null, touches: new Map(), keys: new Set(), buttons: new Set() };
     this.pages.set(state.id, state);
     this.selected ||= state.id;
     const log = (kind, value) => {
@@ -76,6 +76,11 @@ export class BrowserSession {
     page.on('pageerror', (error) => log('console', { level: 'error', text: short(error.message) }));
     page.on('requestfailed', (request) => log('network', { url: short(request.url()), method: request.method(), text: short(request.failure()?.errorText) }));
     page.on('response', (response) => { if (response.status() >= 400) log('network', { url: short(response.url()), status: response.status(), method: response.request().method() }); });
+    // A page loads from its main frame's navigation request until the new
+    // document commits, or the request ends without one.
+    page.on('request', (request) => { if (request.isNavigationRequest() && request.frame() === page.mainFrame()) state.navigating = request; });
+    page.on('requestfinished', (request) => { if (request === state.navigating) state.navigating = null; });
+    page.on('requestfailed', (request) => { if (request === state.navigating) state.navigating = null; });
     page.on('framenavigated', () => {
       // Child-frame navigations also invalidate the composite DOM observation.
       state.pointerX = state.pointerY = null;
@@ -87,7 +92,7 @@ export class BrowserSession {
     // The revision a card pins moves only when the main frame loads another
     // document: Page.frameNavigated is not sent for a same-document change.
     void this.cdp(state).then(async (cdp) => {
-      cdp.on('Page.frameNavigated', ({ frame }) => { if (!frame.parentId) { state.revision++; state.title = ''; state.titleRead = null; } });
+      cdp.on('Page.frameNavigated', ({ frame }) => { if (!frame.parentId) { state.revision++; state.navigating = null; state.title = ''; state.titled = false; state.titleRead = null; } });
       await cdp.send('Page.enable');
     }).catch(() => {});
     page.on('close', () => {
@@ -192,13 +197,13 @@ export class BrowserSession {
     requireValue(Number.isFinite(request.x) && Number.isFinite(request.y) && request.x >= 0 && request.y >= 0 && request.x < size.width && request.y < size.height, 'Input coordinates outside viewport');
   }
   metadata(state) {
-    return { session_id: this.sessionID, page_id: state.id, page_revision: state.revision, viewport_id: state.viewportID, url: short(state.page.url()), title: state.title, ...state.page.viewportSize() };
+    return { session_id: this.sessionID, page_id: state.id, page_revision: state.revision, viewport_id: state.viewportID, url: short(state.page.url()), title: state.title, loading: Boolean(state.navigating) || !state.titled, ...state.page.viewportSize() };
   }
   observeTitle(state) {
     if (!state.titleRead) {
       const revision = state.revision;
       const pending = state.page.title().then((title) => {
-        if (revision === state.revision) state.title = short(title);
+        if (revision === state.revision) { state.title = short(title); state.titled = true; }
       }).catch(() => {}).finally(() => {
         if (state.titleRead === pending) state.titleRead = null;
       });

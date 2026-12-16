@@ -309,3 +309,26 @@ func TestDevelopmentCallRefusedAfterItRanSaysSo(t *testing.T) {
 		t.Fatalf("call refused after it ran = %v, want it marked as run", err)
 	}
 }
+
+// TestBrowserPagesSayWhichPageIsLoading: a page the companion reports as
+// loading reads as loading in the page list.
+func TestBrowserPagesSayWhichPageIsLoading(t *testing.T) {
+	e, run, _ := companionFixture(t, func(w http.ResponseWriter, request browser.Request) {
+		if request.Operation != "pages" {
+			t.Errorf("companion request = %+v", request)
+		}
+		_, _ = w.Write([]byte(`{"session_id":"session","selected_page_id":"page","pages":[{"session_id":"session","page_id":"page","page_revision":2,"viewport_id":"viewport","url":"http://127.0.0.1:3000/","title":"","width":800,"height":600,"loading":true}]}`))
+	})
+	raw, err := json.Marshal(protocol.DevBrowserPagesParams{DevBrowserTarget: protocol.DevBrowserTarget{SessionID: "session"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	watcher := control.Principal{Kind: control.PrincipalMember, MemberID: e.member.ID}
+	result, err := e.sched.CallDevelopment(t.Context(), run.ID, watcher, protocol.MethodDevBrowserPages, raw, func() error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pages := result.(protocol.DevBrowserPagesResult).Pages; len(pages) != 1 || !pages[0].Loading {
+		t.Fatalf("pages = %+v, want the page loading", pages)
+	}
+}

@@ -25,7 +25,7 @@ func browserPage(p *browser.Page) protocol.DevBrowserPage {
 	if p == nil {
 		return protocol.DevBrowserPage{}
 	}
-	return protocol.DevBrowserPage{SessionID: p.SessionID, PageID: p.PageID, PageRevision: p.PageRevision, ViewportID: p.ViewportID, URL: p.URL, Title: p.Title, Width: p.Width, Height: p.Height}
+	return protocol.DevBrowserPage{SessionID: p.SessionID, PageID: p.PageID, PageRevision: p.PageRevision, ViewportID: p.ViewportID, URL: p.URL, Title: p.Title, Width: p.Width, Height: p.Height, Loading: p.Loading}
 }
 func browserTarget(p protocol.DevBrowserPageTarget) browser.Request {
 	return browser.Request{SessionID: p.SessionID, PageID: p.PageID, PageRevision: p.PageRevision}

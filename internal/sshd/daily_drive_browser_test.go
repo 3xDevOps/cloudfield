@@ -47,6 +47,9 @@ type driveBrowser struct {
 	// older answers a reset bound to its page as a companion that knows
 	// only the plain reset does.
 	older bool
+	// loadingReads is how many page lists still find the page loading,
+	// with no title yet.
+	loadingReads int
 }
 
 func newDriveBrowser() driveBrowser {
@@ -112,7 +115,12 @@ func (d *driveDev) browserCall(run domain.Run, p control.Principal, method strin
 		}
 		out := protocol.DevBrowserPagesResult{Pages: []protocol.DevBrowserPage{}, SelectedPageID: d.browser.page.PageID}
 		if d.browser.page.PageID != "" {
-			out.Pages = append(out.Pages, d.browser.page)
+			page := d.browser.page
+			if d.browser.loadingReads > 0 {
+				d.browser.loadingReads--
+				page.Loading, page.Title = true, ""
+			}
+			out.Pages = append(out.Pages, page)
 		}
 		return out, nil, true
 	case protocol.MethodDevBrowserOpen:
@@ -1134,6 +1142,28 @@ func TestDailyBrowserCardRunsOnTheDocumentItShows(t *testing.T) {
 		if got := dev.sent("")[sent:]; len(got) != 0 {
 			t.Errorf("card after %s sent %v", name, got)
 		}
+	}
+}
+
+// TestDailyBrowserCardWaitsForThePageToLoad: a browser card is made once
+// its page has loaded and has its title; a page still loading after the
+// wait is refused in fixed words.
+func TestDailyBrowserCardWaitsForThePageToLoad(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	scroll := e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 400})
+	dev.mu.Lock()
+	dev.browser.loadingReads = 3
+	dev.mu.Unlock()
+	card := mustDriveCard(t, e, scroll)
+	if at := slices.IndexFunc(card.Card.Lines, func(l protocol.DailyLine) bool { return l.Label == "Title" }); at < 0 || card.Card.Lines[at].Value != "Sign in" {
+		t.Fatalf("card lines = %+v, want the title the page loaded", card.Card.Lines)
+	}
+	dev.mu.Lock()
+	dev.browser.loadingReads = 1 << 20
+	dev.mu.Unlock()
+	if _, perr := driveCard(t, e, e.member.ID, scroll); perr == nil || perr.Message != "daily.drive: the page is still loading; ask again when it stops" {
+		t.Fatalf("card on a page that keeps loading = %+v, want fixed words", perr)
 	}
 }
 

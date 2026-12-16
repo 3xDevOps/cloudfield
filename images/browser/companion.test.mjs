@@ -525,6 +525,26 @@ test('the page revision moves only when the main frame loads another document', 
   assert.equal(other.page_revision, pushed.page_revision + 1, 'loading another document kept the revision');
 });
 
+test('a page reads as loading until its new document commits and its title is read', { timeout: 120000 }, async (t) => {
+  const { session, call, origin } = await liveCompanion(t, async (request, response) => {
+    response.setHeader('Content-Type', 'text/html');
+    if (request.url.startsWith('/slow')) await delay(1500);
+    response.end(`<!doctype html><title>${request.url.startsWith('/slow') ? 'Slow page' : 'Start'}</title>page`);
+  });
+  const { page } = await call('/command', { operation: 'open', url: origin, width: 800, height: 600 });
+  const shown = async () => (await call('/command', { operation: 'pages' })).pages.find((entry) => entry.page_id === page.page_id);
+  let start = await shown();
+  for (let i = 0; i < 20 && start.loading; i++) start = await shown();
+  assert.deepEqual([start.loading, start.title], [false, 'Start']);
+  await session.pages.get(page.page_id).page.evaluate(() => { location.href = '/slow'; });
+  await delay(300);
+  assert.equal((await shown()).loading, true, 'a page whose next document has not committed reads as loaded');
+  await delay(1500);
+  let loaded = await shown();
+  for (let i = 0; i < 20 && loaded.loading; i++) loaded = await shown();
+  assert.deepEqual([loaded.loading, loaded.title], [false, 'Slow page'], 'a loaded page reads as loading or without its title');
+});
+
 test('inspect describes the element under a point without touching the page or returning form values', { timeout: 120000 }, async (t) => {
   const { session, origin, call } = await liveCompanion(t, `<!doctype html><title>Inspect fixture</title>
     <style>body{margin:0;font:14px sans-serif}button,ul,form,iframe,#host,#many{position:absolute;margin:0;padding:0}li{height:20px;list-style:none}</style>
