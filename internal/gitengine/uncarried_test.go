@@ -3,6 +3,7 @@ package gitengine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -182,6 +183,15 @@ func TestACheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 			kept: `linked worktree "wt" has uncommitted files`,
 		},
 		{
+			name: "a linked worktree named like the server's prefix",
+			work: func(t *testing.T, checkout, _ string) context.Context {
+				runCheckoutGit(t, checkout, "worktree", "add", "-q", "--detach", "gitengine: draft")
+				write(t, filepath.Join(checkout, "gitengine: draft"), "draft.txt", "not committed\n")
+				return t.Context()
+			},
+			kept: `linked worktree "gitengine: draft" has uncommitted files`,
+		},
+		{
 			name: "a rebase in progress",
 			work: func(t *testing.T, checkout, _ string) context.Context {
 				branch := runCheckoutGit(t, checkout, "rev-parse", "--abbrev-ref", "HEAD")
@@ -357,8 +367,10 @@ func TestACheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 			if !errors.Is(err, ErrCheckoutKept) || !strings.Contains(err.Error(), tc.kept) || statErr != nil {
 				t.Fatalf("removal = %v with the checkout's stat %v; want it kept, naming %q", err, statErr, tc.kept)
 			}
-			if f := FinalFailures(err); len(f) != 1 || f[0].Outcome != domain.PublishCheckoutKept || f[0].Branch != branch {
-				t.Fatalf("kept checkouts = %+v, want run1's on %s", f, branch)
+			if f := FinalFailures(err); len(f) != 1 || f[0].Outcome != domain.PublishCheckoutKept || f[0].Branch != branch ||
+				f[0].Failure == "" || strings.HasPrefix(f[0].Failure, "gitengine: ") || strings.Contains(f[0].Failure, ": gitengine: ") ||
+				strings.Contains(f[0].Failure, "keep the checkout of session") || tc.kept != ErrCheckoutKept.Error() && !strings.Contains(f[0].Failure, tc.kept) {
+				t.Fatalf("kept checkouts = %+v, want run1's on %s, with why in a person's words", f, branch)
 			}
 			if err = e.DiscardRunCheckout(t.Context(), "run1"); err != nil {
 				t.Fatal(err)
@@ -367,6 +379,20 @@ func TestACheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 				t.Fatalf("the discarded checkout is still there: %v", statErr)
 			}
 		})
+	}
+}
+
+// A check that could not run keeps the checkout for the check's failure as
+// a person reads it, without the server's steps before it.
+func TestACheckThatDidNotRunKeepsItsFailureReadable(t *testing.T) {
+	e := &Engine{cfg: Config{CheckoutsDir: t.TempDir()}}
+	cut := fmt.Errorf("gitengine: %w: file .git/objects/3d/aa is cut short", ErrObjectsRefused)
+	if err := e.recordUncarried("run1", nil, fmt.Errorf("gitengine: checkout reader of session run1: gitengine: read checkout objects/3d: %w", cut)); err != nil {
+		t.Fatal(err)
+	}
+	want := "it holds work a commit cannot carry: the check for work a commit cannot carry did not run: the server refused an object of the checkout: file .git/objects/3d/aa is cut short"
+	if got := ReasonText(e.keptMarks("run1")); got != want {
+		t.Fatalf("the checkout is kept for %q, want %q", got, want)
 	}
 }
 

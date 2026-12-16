@@ -43,12 +43,8 @@ func (s *Service) checkoutNeed(ctx context.Context, run *domain.Run, n *need, he
 	if err != nil || !ok {
 		return n, err
 	}
-	body := RefusedReason(refused.Error, refused.Reported)
-	if utf8.RuneCountInString(body) > maxBodyRunes {
-		body = refusedTooLong
-	}
 	return &need{
-		key: fmt.Sprintf("refused:%s:%d", refused.Key, refused.Since.UnixNano()), body: body, urgency: urgencyHigh, since: refused.Since,
+		key: fmt.Sprintf("refused:%s:%d", refused.Key, refused.Since.UnixNano()), body: RefusedBody(refused.Error, refused.Reported), urgency: urgencyHigh, since: refused.Since,
 		told: refused.Told, quietUntil: refused.LastPushed.Add(refusedEvery),
 		stamp: func(ctx context.Context, at time.Time) error {
 			return s.store.TellCheckoutRefusal(ctx, run.ID, refused.Key, refused.Since, at)
@@ -73,6 +69,30 @@ func RefusedReason(reason, reported string) string {
 		reason += " Reported by the session: " + reported
 	}
 	return reason
+}
+
+// RefusedBody is the push of a diff a refusal of its checkout's objects
+// stopped: RefusedReason whole when it fits a push, else the session VM's
+// own words alone, which say what to do, still marked as the session's;
+// else refusedTooLong.
+func RefusedBody(reason, reported string) string {
+	body := RefusedReason(reason, reported)
+	if utf8.RuneCountInString(body) > maxBodyRunes && reported != "" {
+		body = "Diff not current: Reported by the session: " + reported
+	}
+	if utf8.RuneCountInString(body) > maxBodyRunes {
+		return refusedTooLong
+	}
+	return body
+}
+
+// lineBody is n's body as one line of a grouped or digest push: a
+// refusal's whole, or refusedTooLong where that line would cut it.
+func lineBody(n *need) string {
+	if _, kind, _ := strings.Cut(n.key, "|"); strings.HasPrefix(kind, "refused:") && utf8.RuneCountInString(plain(n.body)) > digestBodyRunes {
+		return refusedTooLong
+	}
+	return n.body
 }
 
 // keptOf is the need of the checkouts the server keeps for run, an ended
