@@ -645,7 +645,7 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 		return "", nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
 			"idempotency_key %s belongs to a %s in session %s, so nothing was sent to its agent; send the message with another key", params.IdempotencyKey, kind, in.RunID)}
 	}
-	if m.State == protocol.RoomMessageNotSent {
+	if m.State == protocol.RoomMessageNotSent || m.State == protocol.RoomMessageCancelled && m.Failure != nil {
 		code, next := "no reason recorded", "aether_get_session shows the session's state; "
 		if m.Failure != nil {
 			// The result is shared with the calls that joined this delivery.
