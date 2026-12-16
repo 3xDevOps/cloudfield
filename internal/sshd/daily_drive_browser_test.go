@@ -916,7 +916,9 @@ func TestDailyBrowserFirstOpenFailureNamesNobody(t *testing.T) {
 		fails error
 		want  string
 	}{
-		"stopped after it opened": {&scheduler.CallRanError{Err: errors.New("the Assistant is off")}, "Stopped after step 1: the browser is unavailable; the session's Browser tab says why."},
+		"stopped after it opened":   {&scheduler.CallRanError{Err: errors.New("the Assistant is off")}, "Stopped after step 1: the browser is unavailable; the session's Browser tab says why."},
+		"lease lost before handoff": {fmt.Errorf("browser lease: %w", control.ErrStale), "Stopped at step 1: the browser is unavailable; the session's Browser tab says why."},
+		"cancelled":                 {fmt.Errorf("browser open: %w", context.Canceled), "Stopped at step 1: the browser is unavailable; the session's Browser tab says why."},
 	} {
 		e, dev := newDriveEnv(t)
 		dev.mu.Lock()

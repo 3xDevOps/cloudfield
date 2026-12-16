@@ -389,13 +389,17 @@ func (s *Server) browserBatch(member domain.MemberID, c driveChange) driveSurfac
 	// person who took over is named, not the failure.
 	b.send = func(ctx context.Context, i int, hold *driveHold, out *protocol.DailyDriveResult) error {
 		err := send(ctx, i, hold, out)
-		if err == nil || browserWords(err) != nil {
-			return keepRan(err, quiet(err))
+		if err == nil {
+			return nil
 		}
-		if hold.fence.ControlGeneration == 0 {
+		words := browserWords(err)
+		if hold.fence.ControlGeneration == 0 && (words == nil || errors.Is(err, control.ErrStale)) {
 			// A first open that failed handed off no lease, so nobody took
-			// it over.
+			// it over, even when the lease it took was lost first.
 			return keepRan(err, errBrowserUnavailable)
+		}
+		if words != nil {
+			return keepRan(err, quiet(err))
 		}
 		if lost := s.stillHolds(c, member, hold); lost != nil {
 			return keepRan(err, lost)
