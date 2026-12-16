@@ -91,6 +91,8 @@ type runMeta struct {
 	// plan in the checkout must carry (FreshSettings).
 	ResetToken    string `json:"reset_token,omitempty"`
 	ResetTokenFor string `json:"reset_token_for,omitempty"`
+	// ResetAgent is the harness of the session's agent at that reset.
+	ResetAgent string `json:"reset_agent,omitempty"`
 }
 
 func (e *Engine) runMetaPath(run domain.RunID) (string, error) {

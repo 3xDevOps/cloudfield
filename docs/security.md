@@ -1187,7 +1187,10 @@ checkout the session keeps before the agent runs:
     `.codex/rules/`.
   - Gemini: `.gemini/settings.json`, `.gemini/.env`,
     `.gemini/sandbox.Dockerfile`, `.gemini/sandbox-macos-custom.sb`,
-    `.gemini/agents/`, `.gemini/commands/` and `.gemini/skills/`.
+    `.gemini/agents/`, `.gemini/commands/` and `.gemini/skills/`; and,
+    when the session's agent is Gemini, a `.env` at the top of the work
+    tree, which Gemini loads as the session's environment. For any other
+    agent that `.env` stays and is named with the other changed files.
   - opencode: `opencode.json`, `opencode.jsonc`,
     `.opencode/opencode.json`, `.opencode/opencode.jsonc`,
     `.opencode/agents/`, `.opencode/commands/`, `.opencode/plugins/` and

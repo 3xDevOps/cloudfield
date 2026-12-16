@@ -41,6 +41,14 @@ var (
 	}
 )
 
+// geminiAgent is Gemini's harness, and geminiEnv the file it loads as the
+// session's environment from the top of the work tree, which a reset sets
+// aside for a Gemini session.
+const (
+	geminiAgent = "gemini"
+	geminiEnv   = ".env"
+)
+
 const (
 	// maxSettingsInDir is the most files a reset moves one by one out of
 	// one of agentSettingsDirs; a folder with more is moved whole.
@@ -73,18 +81,27 @@ func (r *resetRun) setAsideAgentSettings(base string, git ResetGit) error {
 		return err
 	}
 	specs := settingsPathspecs()
+	if r.agent == geminiAgent {
+		specs = append(specs, geminiEnv)
+	}
 	inSettings, err := git(true, nil, append([]string{"--literal-pathspecs", "ls-files", "--others", "-z", "--"}, specs...)...)
 	if err != nil {
 		return fmt.Errorf("list the agent settings the work tree adds: %w", err)
 	}
 	var settings []string
+	env := false
 	for _, rel := range append(tracked, splitNull(inSettings)...) {
+		env = env || r.agent == geminiAgent && rel == geminiEnv
 		if settingsPath(rel) && !slices.Contains(settings, rel) {
 			settings = append(settings, rel)
 		}
 	}
 	slices.Sort(settings)
-	for _, m := range settingsMoves(settings) {
+	moves := settingsMoves(settings)
+	if env && r.present(geminiEnv) {
+		moves = append(moves, moved{Kind: movedGeminiEnv, Path: geminiEnv})
+	}
+	for _, m := range moves {
 		if err = r.setAside(m.Kind, m.Path); err != nil {
 			return err
 		}
@@ -129,6 +146,13 @@ func changedSince(base string, git ResetGit) ([]string, error) {
 		return nil, fmt.Errorf("compare the work tree with its base commit: %w", err)
 	}
 	return splitNull(out), nil
+}
+
+// present reports whether rel is in the work tree, a deleted file being
+// listed as changed too.
+func (r *resetRun) present(rel string) bool {
+	_, err := r.root.Lstat(rel)
+	return err == nil
 }
 
 // settingsPathspecs are the paths git lists added settings under: each
@@ -210,6 +234,9 @@ func splitNull(out string) []string {
 // as noteName gives it, with no command.
 func (m moved) settingsSentence() string {
 	to := shellQuote(m.To)
+	if m.Kind == movedGeminiEnv {
+		return "'.env', new or changed since the base commit, was moved to " + to + " because Gemini loads it as the session's environment; mv " + to + " '.env' puts it back."
+	}
 	what, how := "Agent settings file ", ", new or changed since the base commit, was moved to "
 	if m.Kind == movedSettingsFolder {
 		what, how = "Agent settings folder ", " held more than "+strconv.Itoa(maxSettingsInDir)+" files new or changed since the base commit and was moved whole to "

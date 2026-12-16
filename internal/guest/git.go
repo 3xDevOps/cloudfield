@@ -127,6 +127,9 @@ type Checkout struct {
 	Exclude  string `json:"-"`
 	// ResetToken is the token of that reset (gitengine.FreshSettings).
 	ResetToken string `json:"-"`
+	// ResetAgent is the harness of the session's agent, which decides what
+	// that reset sets aside (gitengine.FreshSettings).
+	ResetAgent string `json:"-"`
 }
 
 // Reset is what the reset of a checkout's git directory removed, by key
@@ -144,7 +147,7 @@ func (g *Git) Setup(ctx context.Context, checkouts []Checkout) (map[string]Reset
 	for _, c := range checkouts {
 		req.Checkouts = append(req.Checkouts, &guestpb.Checkout{
 			Key: c.Key, Workspace: c.Workspace, Branch: c.Branch, Base: c.Base, BaseBranch: c.BaseBranch, Origin: c.Origin,
-			Uid: uint32(c.UID), Gid: uint32(c.GID), Spare: c.Spare, Head: c.Head, Settings: []byte(c.Settings), Exclude: []byte(c.Exclude), ResetToken: c.ResetToken,
+			Uid: uint32(c.UID), Gid: uint32(c.GID), Spare: c.Spare, Head: c.Head, Settings: []byte(c.Settings), Exclude: []byte(c.Exclude), ResetToken: c.ResetToken, ResetAgent: c.ResetAgent,
 		})
 	}
 	reply, err := retry(ctx, func() (*guestpb.SetupReply, error) { return g.api.Setup(ctx, req) })

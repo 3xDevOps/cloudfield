@@ -53,7 +53,7 @@ func TestVMResetAfterConfinedSandboxWithAnOrdinaryOrigin(t *testing.T) {
 
 // A reset's token is made once for the confined sandbox it follows, kept
 // in the checkout's metadata across attempts, sent to the VM with the
-// reset settings, and new for the next sandbox.
+// reset settings and the session's agent, and new for the next sandbox.
 func TestResetTokenIsKeptPerSandbox(t *testing.T) {
 	e := newUnitEngine(t)
 	e.cfg.VM = &VM{Disks: &fakeDisks{}}
@@ -71,7 +71,7 @@ func TestResetTokenIsKeptPerSandbox(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(checkout, vmCheckoutDisk), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	run := domain.Run{ID: "run-vm", WorkspaceID: "ws1", Branch: branch, BaseBranch: "main", BaseCommit: fork}
+	run := domain.Run{ID: "run-vm", WorkspaceID: "ws1", Branch: branch, BaseBranch: "main", BaseCommit: fork, Harness: "gemini"}
 	origins := map[domain.WorkspaceID]string{"ws1": repo}
 	token := func(after string) string {
 		t.Helper()
@@ -85,6 +85,9 @@ func TestResetTokenIsKeptPerSandbox(t *testing.T) {
 		return id.ResetToken
 	}
 	first := token("sandbox-1")
+	if id, _, idErr := e.VMCheckout(run.ID, 1000, 1000); idErr != nil || id.ResetAgent != "gemini" {
+		t.Errorf("the VM checkout's reset agent %q, %v; want the session's, gemini", id.ResetAgent, idErr)
+	}
 	if len(first) != 32 || token("sandbox-1") != first {
 		t.Fatalf("token %q, then %q on a retry; want 32 hex digits kept", first, token("sandbox-1"))
 	}

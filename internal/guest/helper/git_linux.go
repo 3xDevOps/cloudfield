@@ -286,7 +286,7 @@ func (s *gitService) setup(ctx context.Context, checkouts []*guestpb.Checkout) (
 			dir = filepath.Join(s.dir, id.Key)
 		}
 		if settings := c.GetSettings(); len(settings) > 0 {
-			reset, err := gitengine.ResetCarriedGit(dir, id.Base, gitengine.FreshSettings{Config: settings, Exclude: c.GetExclude(), Token: c.GetResetToken()}, func(inCheckout bool, input []byte, args ...string) (string, error) {
+			reset, err := gitengine.ResetCarriedGit(dir, id.Base, gitengine.FreshSettings{Config: settings, Exclude: c.GetExclude(), Token: c.GetResetToken(), Agent: c.GetResetAgent()}, func(inCheckout bool, input []byte, args ...string) (string, error) {
 				if !inCheckout {
 					args = append([]string{"-C", "/"}, args...)
 				}

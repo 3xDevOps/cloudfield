@@ -79,7 +79,7 @@ func (e *Engine) ReopenRunCheckout(ctx context.Context, run *domain.Run, origins
 			last = run.LastCommit
 		}
 		wg.Go(func() {
-			out[i], errs[i] = e.reopenCheckout(ctx, r, last, origins[r.WorkspaceID], copyObjects, carried, resetAfter)
+			out[i], errs[i] = e.reopenCheckout(ctx, r, last, origins[r.WorkspaceID], copyObjects, carried, resetAfter, run.Harness)
 			if errs[i] != nil && i > 0 {
 				errs[i] = fmt.Errorf("repo %q (workspace %s): %w", r.Name, r.WorkspaceID, errs[i])
 			}
@@ -92,7 +92,7 @@ func (e *Engine) ReopenRunCheckout(ctx context.Context, run *domain.Run, origins
 	return out, nil
 }
 
-func (e *Engine) reopenCheckout(ctx context.Context, r domain.RunRepo, last, origin string, copyObjects, carried bool, resetAfter string) (ReopenedCheckout, error) {
+func (e *Engine) reopenCheckout(ctx context.Context, r domain.RunRepo, last, origin string, copyObjects, carried bool, resetAfter, agent string) (ReopenedCheckout, error) {
 	checkout, err := e.checkoutPath(r.Key)
 	if err != nil {
 		return ReopenedCheckout{}, err
@@ -102,7 +102,7 @@ func (e *Engine) reopenCheckout(ctx context.Context, r domain.RunRepo, last, ori
 		return ReopenedCheckout{}, err
 	}
 	if kept {
-		if err = e.reoriginKept(ctx, r.Key, checkout, origin, carried, resetAfter); err != nil {
+		if err = e.reoriginKept(ctx, r.Key, checkout, origin, carried, resetAfter, agent); err != nil {
 			return ReopenedCheckout{}, err
 		}
 		return ReopenedCheckout{Key: r.Key, How: ReopenReused, Path: checkout}, nil
@@ -256,7 +256,7 @@ func (e *Engine) ReoriginRunCheckout(ctx context.Context, run *domain.Run, origi
 			return err
 		}
 		if kept {
-			if err = e.reoriginKept(ctx, r.Key, checkout, origins[r.WorkspaceID], carried, resetAfter); err != nil {
+			if err = e.reoriginKept(ctx, r.Key, checkout, origins[r.WorkspaceID], carried, resetAfter, run.Harness); err != nil {
 				return err
 			}
 		}
@@ -275,7 +275,7 @@ func (e *Engine) ReoriginRunCheckout(ctx context.Context, run *domain.Run, origi
 // A VM checkout's origin is its metadata's, which its VM applies at the
 // next boot, beside whether that boot is confined and the settings a
 // reset puts in place.
-func (e *Engine) reoriginKept(ctx context.Context, key domain.RunID, checkout, origin string, carried bool, resetAfter string) error {
+func (e *Engine) reoriginKept(ctx context.Context, key domain.RunID, checkout, origin string, carried bool, resetAfter, agent string) error {
 	if meta, err := e.readRunMeta(key); err == nil && meta.VM {
 		reset := resetAfter != "" && meta.ResetAfter != resetAfter
 		if !carried && !domain.CarriedOrigin(meta.Origin) && !reset {
@@ -294,7 +294,7 @@ func (e *Engine) reoriginKept(ctx context.Context, key domain.RunID, checkout, o
 			if freshErr != nil {
 				return freshErr
 			}
-			meta.ResetAfter, meta.ResetSettings, meta.ResetExclude = resetAfter, string(fresh.Config), string(fresh.Exclude)
+			meta.ResetAfter, meta.ResetSettings, meta.ResetExclude, meta.ResetAgent = resetAfter, string(fresh.Config), string(fresh.Exclude), agent
 			if _, err = e.resetToken(key, &meta, resetAfter); err != nil {
 				return err
 			}
@@ -302,7 +302,7 @@ func (e *Engine) reoriginKept(ctx context.Context, key domain.RunID, checkout, o
 		return e.writeRunMeta(key, meta)
 	}
 	if resetAfter != "" {
-		if err := e.resetKept(ctx, key, checkout, origin, resetAfter); err != nil {
+		if err := e.resetKept(ctx, key, checkout, origin, resetAfter, agent); err != nil {
 			return err
 		}
 	}

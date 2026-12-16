@@ -14,7 +14,8 @@ import (
 
 // The first boot that is not confined after a confined sandbox gives a
 // kept VM checkout the git settings and info/exclude its first boot gave
-// it, removes the
+// it, sets aside the agent settings and, for a Gemini session, the .env
+// the sandbox wrote, removes the
 // hooks the sandbox planted, and tells the server what it removed, once.
 func TestABootAfterAConfinedSandboxResetsTheCheckoutsGitSettings(t *testing.T) {
 	p := newGitPair(t, nil)
@@ -31,7 +32,7 @@ func TestABootAfterAConfinedSandboxResetsTheCheckoutsGitSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = client.Close() })
-	run := domain.Run{ID: testRun, WorkspaceID: testWorkspace, Branch: p.branch, BaseBranch: "main", BaseCommit: p.base}
+	run := domain.Run{ID: testRun, WorkspaceID: testWorkspace, Branch: p.branch, BaseBranch: "main", BaseCommit: p.base, Harness: "gemini"}
 	boot := func() map[string]guest.Reset {
 		t.Helper()
 		id, ok, idErr := p.host.VMCheckout(testRun, os.Getuid(), os.Getgid())
@@ -74,7 +75,8 @@ func TestABootAfterAConfinedSandboxResetsTheCheckoutsGitSettings(t *testing.T) {
 	if err = os.MkdirAll(filepath.Dir(settings), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{settings, filepath.Join(p.checkout, "notes.txt")} {
+	env := filepath.Join(p.checkout, ".env")
+	for _, name := range []string{settings, filepath.Join(p.checkout, "notes.txt"), env} {
 		if err = os.WriteFile(name, []byte("planted\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -112,6 +114,12 @@ func TestABootAfterAConfinedSandboxResetsTheCheckoutsGitSettings(t *testing.T) {
 	})
 	if !moved || !slices.Contains(reset.Notes, "Changed since the base commit and left in place: notes.txt.") {
 		t.Errorf("the boot notes %q, want the agent settings moved and notes.txt named", reset.Notes)
+	}
+	envMoved := slices.ContainsFunc(reset.Notes, func(n string) bool {
+		return strings.HasPrefix(n, "'.env', new or changed since the base commit, was moved to '.git/cloudfield-set-aside-") && strings.Contains(n, "because Gemini loads it as the session's environment")
+	})
+	if _, statErr := os.Lstat(env); statErr == nil || !envMoved {
+		t.Errorf("a Gemini session's .env: %v, notes %q; want it moved with its line", statErr, reset.Notes)
 	}
 	if slices.Contains(reset.Notes, gitengine.LFSConfigChanged) {
 		t.Errorf("the boot notes an .lfsconfig neither the work tree nor the base commit has: %v", reset.Notes)

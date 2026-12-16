@@ -30,10 +30,12 @@ type ResetGit func(inCheckout bool, input []byte, args ...string) (string, error
 // FreshSettings are the .git/config and .git/info/exclude a new checkout
 // of a session gets, and the token of the reset that puts them in place:
 // a plan an earlier attempt left counts only when it carries that token,
-// which the server keeps outside the checkout.
+// which the server keeps outside the checkout. Agent is the harness of
+// the session's agent.
 type FreshSettings struct {
 	Config, Exclude []byte
 	Token           string
+	Agent           string
 }
 
 // LFSConfigChanged is the note ResetCarriedGit adds for a work-tree
@@ -93,7 +95,7 @@ func (e *Engine) freshSettings(ctx context.Context, key domain.RunID, meta runMe
 // resetKept resets the git directory of key's checkout on the server's
 // disk to origin's settings (ResetCarriedGit), once for the confined
 // sandbox after, and records the reset until TakeCheckoutReset reads it.
-func (e *Engine) resetKept(ctx context.Context, key domain.RunID, checkout, origin, after string) error {
+func (e *Engine) resetKept(ctx context.Context, key domain.RunID, checkout, origin, after, agent string) error {
 	meta, err := e.readRunMeta(key)
 	if err != nil {
 		return err
@@ -108,6 +110,7 @@ func (e *Engine) resetKept(ctx context.Context, key domain.RunID, checkout, orig
 	if fresh.Token, err = e.resetToken(key, &meta, after); err != nil {
 		return err
 	}
+	fresh.Agent = agent
 	reset, err := ResetCarriedGit(checkout, meta.Base, fresh, func(inCheckout bool, input []byte, args ...string) (string, error) {
 		dir := ""
 		if inCheckout {
@@ -147,7 +150,7 @@ func (e *Engine) CheckoutReset(key domain.RunID, reset guest.Reset) error {
 	if err != nil {
 		return err
 	}
-	meta.ResetSettings, meta.ResetExclude = "", ""
+	meta.ResetSettings, meta.ResetExclude, meta.ResetAgent = "", "", ""
 	meta.ResetRemoved, meta.ResetNotes = reset.Removed, reset.Notes
 	return e.writeRunMeta(key, meta)
 }
@@ -205,7 +208,7 @@ func ResetCarriedGit(dir, base string, fresh FreshSettings, git ResetGit) (guest
 	if err != nil {
 		return guest.Reset{}, err
 	}
-	r := &resetRun{root: root, git: gitRoot, token: fresh.Token}
+	r := &resetRun{root: root, git: gitRoot, token: fresh.Token, agent: fresh.Agent}
 	r.owner = ownerOf(info)
 	r.readPlan()
 

@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // settingsSamples are a path for each of agentSettingsFiles and one file
@@ -267,17 +269,20 @@ func TestResetNamesAnUnsafeSettingsFileWithoutACommand(t *testing.T) {
 	}
 }
 
-// A retry names the agent settings files and folders an earlier attempt
-// of the same reset moved, from its plan.
+// A retry names the agent settings files and folders and the .env an
+// earlier attempt of the same reset moved, from its plan, and drops a .env
+// entry for another path.
 func TestResetRetryNamesTheSettingsMoved(t *testing.T) {
 	checkout := committedCheckout(t)
 	const folder = ".git/" + setAsidePrefix + "0123456789abcdef/"
-	writeTree(t, checkout, "planted\n", folder+"1", folder+"2/x.md")
+	writeTree(t, checkout, "planted\n", folder+"1", folder+"2/x.md", folder+"3", folder+"4")
 	entries := []moved{
 		{Kind: movedSettings, Path: ".claude/settings.json", To: folder + "1"},
 		{Kind: movedSettingsFolder, Path: ".claude/commands", To: folder + "2"},
+		{Kind: movedGeminiEnv, Path: geminiEnv, To: folder + "3"},
 	}
-	data, err := json.Marshal(resetPlan{Token: testResetToken, Moved: entries})
+	planned := append(slices.Clone(entries), moved{Kind: movedGeminiEnv, Path: "README", To: folder + "4"})
+	data, err := json.Marshal(resetPlan{Token: testResetToken, Moved: planned})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +291,98 @@ func TestResetRetryNamesTheSettingsMoved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(reset.Notes, []string{entries[0].sentence(), entries[1].sentence(), settingsKept}) {
+	if !slices.Equal(reset.Notes, []string{entries[0].sentence(), entries[1].sentence(), entries[2].sentence(), settingsKept}) {
 		t.Errorf("notes %q, want the plan's settings line and settingsKept", reset.Notes)
+	}
+}
+
+// For a Gemini session a reset moves aside a .env at the top of the work
+// tree that is new or differs from the base commit, saying why, with the
+// command that puts it back; for another agent's session the file stays
+// and is named with the other changed files.
+func TestResetMovesTheTopEnvOnlyForAGeminiSession(t *testing.T) {
+	for _, tc := range []struct {
+		agent, committed string
+		moves            bool
+	}{
+		{geminiAgent, "", true},
+		{geminiAgent, "committed\n", true},
+		{"claude", "", false},
+		{"claude", "committed\n", false},
+	} {
+		checkout := committedCheckout(t)
+		if tc.committed != "" {
+			writeTree(t, checkout, tc.committed, geminiEnv)
+		}
+		base := commitAll(t, checkout)
+		writeTree(t, checkout, "planted\n", geminiEnv)
+		fresh := freshOf(t)
+		fresh.Agent = tc.agent
+		reset, err := ResetCarriedGit(checkout, base, fresh, resetGitIn(checkout))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, statErr := os.Lstat(filepath.Join(checkout, geminiEnv))
+		listed := slices.Contains(reset.Notes, "Changed since the base commit and left in place: .env.")
+		if !tc.moves {
+			if statErr != nil || !listed || len(reset.Notes) != 2 {
+				t.Errorf("%s session: .env %v, notes %q; want it kept and only listed", tc.agent, statErr, reset.Notes)
+			}
+			continue
+		}
+		want := (moved{Kind: movedGeminiEnv, Path: geminiEnv, To: asideOf(t, checkout) + "/1"}).sentence()
+		if statErr == nil || listed || !slices.Equal(reset.Notes, []string{want, settingsKept}) {
+			t.Errorf("%s session, base %q: .env %v, notes %q; want it moved with %q", tc.agent, tc.committed, statErr, reset.Notes, want)
+		}
+		restoreBySh(t, checkout, reset.Notes, geminiEnv)
+		if data, readErr := os.ReadFile(filepath.Join(checkout, geminiEnv)); readErr != nil || string(data) != "planted\n" {
+			t.Errorf(".env after its restore line: %q, %v", data, readErr)
+		}
+	}
+	checkout := committedCheckout(t)
+	writeTree(t, checkout, "committed\n", geminiEnv)
+	base := commitAll(t, checkout)
+	fresh := freshOf(t)
+	fresh.Agent = geminiAgent
+	reset, err := ResetCarriedGit(checkout, base, fresh, resetGitIn(checkout))
+	if _, statErr := os.Lstat(filepath.Join(checkout, geminiEnv)); err != nil || statErr != nil || len(reset.Notes) != 0 {
+		t.Errorf("a .env the base commit holds unchanged: %v, %v, notes %q; want it kept", err, statErr, reset.Notes)
+	}
+	if err = os.Remove(filepath.Join(checkout, geminiEnv)); err != nil {
+		t.Fatal(err)
+	}
+	reset, err = ResetCarriedGit(checkout, base, fresh, resetGitIn(checkout))
+	if err != nil || !slices.Contains(reset.Notes, "Changed since the base commit and left in place: .env.") {
+		t.Errorf("a deleted .env: %v, notes %q; want it named as changed", err, reset.Notes)
+	}
+}
+
+// The reset of a kept checkout on the server's disk gets the session's
+// agent: a Gemini session's .env is moved aside.
+func TestAHostResetGetsTheSessionsAgent(t *testing.T) {
+	e := newUnitEngine(t)
+	ctx := t.Context()
+	repo, err := e.InitWorkspaceRepo(ctx, "ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedBareMain(t, e, "ws1")
+	fork := runCheckoutGit(t, repo, "rev-parse", "refs/heads/main")
+	checkout, branch, err := e.CreateRunCheckoutAt(ctx, "ws1", "run-gemini", fork, "main", domain.DefaultBranchPrefix, "a task", repo, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTree(t, checkout, "planted\n", geminiEnv)
+	run := domain.Run{ID: "run-gemini", WorkspaceID: "ws1", Branch: branch, BaseBranch: "main", BaseCommit: fork, Harness: geminiAgent}
+	if err = e.ReoriginRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": repo}, false, "sandbox-1"); err != nil {
+		t.Fatal(err)
+	}
+	reset, err := e.TakeCheckoutReset(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := (moved{Kind: movedGeminiEnv, Path: geminiEnv, To: asideOf(t, checkout) + "/1"}).sentence()
+	if _, statErr := os.Lstat(filepath.Join(checkout, geminiEnv)); statErr == nil || !slices.Contains(reset.Notes, want) {
+		t.Errorf(".env %v, notes %q; want it moved with %q", statErr, reset.Notes, want)
 	}
 }

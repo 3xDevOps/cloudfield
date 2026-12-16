@@ -77,6 +77,7 @@ const (
 	movedModules        = "modules"
 	movedSettings       = "settings"
 	movedSettingsFolder = "settings-folder"
+	movedGeminiEnv      = "gemini-env"
 )
 
 // setAsideTo matches where a reset moves an entry to.
@@ -93,7 +94,7 @@ type moved struct {
 // sentence is the note for m, from a fixed template; a path that cannot go
 // in a command line whole is shown as noteName gives it, with no command.
 func (m moved) sentence() string {
-	if m.Kind == movedSettings || m.Kind == movedSettingsFolder {
+	if m.settings() {
 		return m.settingsSentence()
 	}
 	to := shellQuote(m.To)
@@ -112,6 +113,11 @@ func (m moved) sentence() string {
 		return prefix + path + " was moved to " + to + tail + "; git submodule update --init " + path + " checks it out again."
 	}
 	return path + " was moved to " + to + "; mv " + to + " " + path + " puts it back."
+}
+
+// settings reports whether m is agent settings a reset set aside.
+func (m moved) settings() bool {
+	return m.Kind == movedSettings || m.Kind == movedSettingsFolder || m.Kind == movedGeminiEnv
 }
 
 // commandPath reports whether s can go in a command line a person
@@ -140,8 +146,10 @@ type fileOwner struct{ uid, gid int }
 type resetRun struct {
 	root, git *os.Root
 	owner     *fileOwner
-	// token is the one a plan must carry to count.
+	// token is the one a plan must carry to count, and agent the harness
+	// of the session's agent.
 	token   string
+	agent   string
 	removed []string
 	moved   []moved
 	notes   []string
@@ -224,7 +232,8 @@ func (r *resetRun) readPlan() {
 	r.remove(plan.Removed[:min(len(plan.Removed), maxPlanNames)]...)
 	for _, m := range plan.Moved[:min(len(plan.Moved), maxPlanNames)] {
 		switch {
-		case m.Kind != movedRepo && m.Kind != movedSubmodule && m.Kind != movedModules && m.Kind != movedSettings && m.Kind != movedSettingsFolder,
+		case m.Kind != movedRepo && m.Kind != movedSubmodule && m.Kind != movedModules && m.Kind != movedSettings && m.Kind != movedSettingsFolder && m.Kind != movedGeminiEnv,
+			m.Kind == movedGeminiEnv && m.Path != geminiEnv,
 			m.Kind == movedModules && m.Path != ".git/modules",
 			m.Kind != movedModules && (!canonicalPath(m.Path) || m.Path == ".git" || strings.HasPrefix(m.Path, ".git/")),
 			!setAsideTo.MatchString(m.To),
@@ -245,8 +254,7 @@ func (r *resetRun) reset() guest.Reset {
 	git, settings := false, false
 	for _, m := range r.moved {
 		notes = append(notes, m.sentence())
-		isSettings := m.Kind == movedSettings || m.Kind == movedSettingsFolder
-		git, settings = git || !isSettings, settings || isSettings
+		git, settings = git || !m.settings(), settings || m.settings()
 	}
 	if git {
 		notes = append(notes, setAsideKept)

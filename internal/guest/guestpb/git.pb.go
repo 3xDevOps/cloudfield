@@ -196,7 +196,10 @@ type Checkout struct {
 	Exclude []byte `protobuf:"bytes,12,opt,name=exclude,proto3" json:"exclude,omitempty"`
 	// reset_token is the token of that reset, which a record the reset left
 	// in the checkout must carry to count.
-	ResetToken    string `protobuf:"bytes,13,opt,name=reset_token,json=resetToken,proto3" json:"reset_token,omitempty"`
+	ResetToken string `protobuf:"bytes,13,opt,name=reset_token,json=resetToken,proto3" json:"reset_token,omitempty"`
+	// reset_agent is the harness of the session's agent, which decides what
+	// that reset sets aside.
+	ResetAgent    string `protobuf:"bytes,14,opt,name=reset_agent,json=resetAgent,proto3" json:"reset_agent,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -318,6 +321,13 @@ func (x *Checkout) GetExclude() []byte {
 func (x *Checkout) GetResetToken() string {
 	if x != nil {
 		return x.ResetToken
+	}
+	return ""
+}
+
+func (x *Checkout) GetResetAgent() string {
+	if x != nil {
+		return x.ResetAgent
 	}
 	return ""
 }
@@ -3105,7 +3115,7 @@ const file_git_proto_rawDesc = "" +
 	"GitFailure\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"G\n" +
 	"\fSetupRequest\x127\n" +
-	"\tcheckouts\x18\x01 \x03(\v2\x19.aether.guest.v1.CheckoutR\tcheckouts\"\xc4\x02\n" +
+	"\tcheckouts\x18\x01 \x03(\v2\x19.aether.guest.v1.CheckoutR\tcheckouts\"\xe5\x02\n" +
 	"\bCheckout\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x1c\n" +
 	"\tworkspace\x18\x02 \x01(\tR\tworkspace\x12\x16\n" +
@@ -3122,7 +3132,9 @@ const file_git_proto_rawDesc = "" +
 	"\bsettings\x18\v \x01(\fR\bsettings\x12\x18\n" +
 	"\aexclude\x18\f \x01(\fR\aexclude\x12\x1f\n" +
 	"\vreset_token\x18\r \x01(\tR\n" +
-	"resetToken\"D\n" +
+	"resetToken\x12\x1f\n" +
+	"\vreset_agent\x18\x0e \x01(\tR\n" +
+	"resetAgent\"D\n" +
 	"\n" +
 	"SetupReply\x126\n" +
 	"\x06resets\x18\x01 \x03(\v2\x1e.aether.guest.v1.CheckoutResetR\x06resets\"Q\n" +

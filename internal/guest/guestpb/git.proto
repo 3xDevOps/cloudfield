@@ -131,6 +131,9 @@ message Checkout {
   // reset_token is the token of that reset, which a record the reset left
   // in the checkout must carry to count.
   string reset_token = 13;
+  // reset_agent is the harness of the session's agent, which decides what
+  // that reset sets aside.
+  string reset_agent = 14;
 }
 
 message SetupReply {
