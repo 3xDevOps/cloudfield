@@ -36,6 +36,11 @@ func HeldSentence(code reason.Reason, detail string) string {
 	if len(holes) == 0 {
 		return text
 	}
+	if code == reason.ReadError {
+		// A read's error can quote git, a page or an agent; the card says
+		// only the server's own words.
+		return "I couldn't check this: a fact it depends on could not be read."
+	}
 	if code == reason.OverBudget {
 		return "I've answered as many of this session's needs today as I may, so this one is yours."
 	}
