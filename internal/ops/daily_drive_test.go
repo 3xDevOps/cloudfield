@@ -1,8 +1,8 @@
 package ops
 
 import (
+	"encoding/json"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -15,8 +15,8 @@ import (
 func TestDailyDriveToolBytes(t *testing.T) {
 	n := dailyToolBytes(t, "aether_session_drive")
 	t.Logf("aether_session_drive: %d bytes", n)
-	if n > 800 {
-		t.Errorf("aether_session_drive is %d bytes, want at most 800", n)
+	if n > 1550 {
+		t.Errorf("aether_session_drive is %d bytes, want at most 1550", n)
 	}
 }
 
@@ -31,6 +31,21 @@ func TestDriveActionsCallTheirMethod(t *testing.T) {
 		{map[string]any{"action": "terminal_steps", "run_id": "run-1", "terminal_id": "tab-1", "steps": []any{map[string]any{"kind": "resize", "cols": 100, "rows": 30}}},
 			`{"action":"terminal_steps","run_id":"run-1","terminal_id":"tab-1","steps":[{"kind":"resize","cols":100,"rows":30}]}`},
 		{map[string]any{"action": "terminal_stop", "run_id": "run-1", "terminal_id": "tab-1"}, `{"action":"terminal_stop","run_id":"run-1","terminal_id":"tab-1"}`},
+		{map[string]any{"action": "browser_open", "run_id": "run-1", "url": "http://localhost:3000/"}, `{"action":"browser_open","run_id":"run-1","url":"http://localhost:3000/"}`},
+		{map[string]any{"action": "browser_steps", "run_id": "run-1", "steps": []any{
+			map[string]any{"kind": "navigate", "direction": "reload"},
+			map[string]any{"kind": "click", "role": "button", "name": "Sign in"},
+			map[string]any{"kind": "select_option", "role": "combobox", "name": "Team", "values": []any{"Platform"}},
+			map[string]any{"kind": "scroll", "delta_y": 400},
+			map[string]any{"kind": "viewport", "width": 390, "height": 844},
+			map[string]any{"kind": "wait", "condition": "text", "match": "Settings"},
+		}}, `{"action":"browser_steps","run_id":"run-1","steps":[{"kind":"navigate","direction":"reload"},{"kind":"click","role":"button","name":"Sign in"},` +
+			`{"kind":"select_option","role":"combobox","name":"Team","values":["Platform"]},{"kind":"scroll","delta_y":400},{"kind":"viewport","width":390,"height":844},` +
+			`{"kind":"wait","condition":"text","match":"Settings"}]}`},
+		{map[string]any{"action": "browser_close", "run_id": "run-1"}, `{"action":"browser_close","run_id":"run-1"}`},
+		{map[string]any{"action": "captures_keep", "run_id": "run-1", "capture_ids": []any{"cap-1"}, "notes": "Sign-in works"},
+			`{"action":"captures_keep","run_id":"run-1","capture_ids":["cap-1"],"notes":"Sign-in works"}`},
+		{map[string]any{"action": "captures_delete", "run_id": "run-1", "capture_ids": []any{"cap-1", "cap-2"}}, `{"action":"captures_delete","run_id":"run-1","capture_ids":["cap-1","cap-2"]}`},
 	} {
 		f := newFake(t)
 		f.answers[protocol.MethodDailyDrive] = returns(protocol.DailyDriveResult{Done: 1, Total: 1})
@@ -48,6 +63,8 @@ func TestDriveToolOffersNoTyping(t *testing.T) {
 		{"action": "terminal_start", "run_id": "run-1", "command": []any{"make"}},
 		{"action": "terminal_steps", "run_id": "run-1", "terminal_id": "tab-1", "steps": []any{map[string]any{"kind": "text", "text": "ls\n"}}},
 		{"action": "terminal_steps", "run_id": "run-1", "terminal_id": "tab-1", "steps": []any{map[string]any{"kind": "key"}}},
+		{"action": "browser_steps", "run_id": "run-1", "steps": []any{map[string]any{"kind": "fill", "role": "textbox", "name": "Email"}}},
+		{"action": "browser_steps", "run_id": "run-1", "steps": []any{map[string]any{"kind": "key", "key": "Enter"}}},
 	} {
 		f := newFake(t)
 		f.answers[protocol.MethodDailyDrive] = returns(protocol.DailyDriveResult{})
@@ -60,10 +77,28 @@ func TestDriveToolOffersNoTyping(t *testing.T) {
 	if i < 0 {
 		t.Fatal("aether_session_drive is not on the assistant's tool list")
 	}
-	schema := jsonOf(t, tools[i].InputSchema)
-	for _, word := range []string{`"command"`, `"text"`, `"paste"`, `"key"`} {
-		if strings.Contains(schema, word) {
-			t.Errorf("aether_session_drive's schema offers %s: %s", word, schema)
+	var schema struct {
+		Properties map[string]struct {
+			Items struct {
+				Properties map[string]struct {
+					Enum []string `json:"enum"`
+				} `json:"properties"`
+			} `json:"items"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal([]byte(jsonOf(t, tools[i].InputSchema)), &schema); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := schema.Properties["command"]; ok {
+		t.Error("aether_session_drive's schema offers a command")
+	}
+	step := schema.Properties["steps"].Items.Properties
+	for _, typed := range []string{"text", "paste", "key", "fill"} {
+		if slices.Contains(step["kind"].Enum, typed) {
+			t.Errorf("aether_session_drive's steps offer kind %s", typed)
+		}
+		if _, ok := step[typed]; ok {
+			t.Errorf("aether_session_drive's steps take a %s field", typed)
 		}
 	}
 }
