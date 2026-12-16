@@ -12,20 +12,17 @@ import (
 )
 
 type driveStep struct {
-	Kind      string   `json:"kind" jsonschema:"resize; navigate, click, select_option, scroll, viewport, wait, reset"`
-	Cols      int      `json:"cols,omitempty"`
-	Rows      int      `json:"rows,omitempty"`
-	URL       string   `json:"url,omitempty"`
-	Direction string   `json:"direction,omitempty"`
-	Role      string   `json:"role,omitempty"`
-	Name      string   `json:"name,omitempty"`
-	Values    []string `json:"values,omitempty"`
-	DeltaX    float64  `json:"delta_x,omitempty"`
-	DeltaY    float64  `json:"delta_y,omitempty"`
-	Width     int      `json:"width,omitempty"`
-	Height    int      `json:"height,omitempty"`
-	Condition string   `json:"condition,omitempty"`
-	Match     string   `json:"match,omitempty"`
+	Kind      string  `json:"kind" jsonschema:"resize; navigate, scroll, viewport, wait, reset"`
+	Cols      int     `json:"cols,omitempty"`
+	Rows      int     `json:"rows,omitempty"`
+	URL       string  `json:"url,omitempty"`
+	Direction string  `json:"direction,omitempty"`
+	DeltaX    float64 `json:"delta_x,omitempty"`
+	DeltaY    float64 `json:"delta_y,omitempty"`
+	Width     int     `json:"width,omitempty"`
+	Height    int     `json:"height,omitempty"`
+	Condition string  `json:"condition,omitempty" jsonschema:"text or url, with match; or load"`
+	Match     string  `json:"match,omitempty"`
 }
 
 type driveInput struct {
@@ -42,20 +39,19 @@ type driveInput struct {
 
 func init() {
 	op := opOf("aether_session_drive", "Drive a session's terminal or browser", "", false, "",
-		"A session's terminal (account shell only), browser and captures.", driveSession).
+		"A session's terminal (account shell only), browser and captures. Only the member clicks, chooses or types in a page: when a task needs it, tell them at once to use the session's Browser tab; never wait or make a card for it.", driveSession).
 		enum("action", protocol.DailyDriveTerminalStart, protocol.DailyDriveTerminalSteps, protocol.DailyDriveTerminalStop,
 			protocol.DailyDriveBrowserOpen, protocol.DailyDriveBrowserSteps, protocol.DailyDriveBrowserClose,
 			protocol.DailyDriveCapturesKeep, protocol.DailyDriveCapturesDrop).
 		enum("steps.direction", "back", "forward", "reload").
-		enum("steps.condition", "text", "url", "visible", "hidden", "load").
 		hints(true, false).offer(TierConfirmed).behindAccess().calling(protocol.MethodDailyDrive).checking(checkDriveSteps, "steps")
 	op.Daily = true
 	Ops = append(Ops, op)
 }
 
-// checkDriveSteps refuses, before the steps are decoded, a step that would
-// type, in the same words daily.drive does, and a step of a kind or with a
-// field a card does not take. No typed text is passed on.
+// checkDriveSteps refuses, before the steps are decoded, a step only the
+// member takes, in the same words daily.drive does, and a step of a kind
+// or with a field a card does not take. No typed text is passed on.
 func checkDriveSteps(args map[string]json.RawMessage) error {
 	var action string
 	var steps []map[string]json.RawMessage
@@ -97,8 +93,8 @@ func driveSession(ctx context.Context, c calls, in driveInput) (string, any, err
 	p := protocol.DailyDriveParams{Action: in.Action, RunID: in.RunID, Terminal: in.Terminal, Cols: uint(in.Cols), Rows: uint(in.Rows),
 		URL: in.URL, Captures: in.Captures, Notes: in.Notes}
 	for _, s := range in.Steps {
-		p.Steps = append(p.Steps, protocol.DailyStep{Kind: s.Kind, Cols: uint(s.Cols), Rows: uint(s.Rows), URL: s.URL, Direction: s.Direction, Role: s.Role, Name: s.Name,
-			Values: s.Values, DeltaX: s.DeltaX, DeltaY: s.DeltaY, Width: s.Width, Height: s.Height, Condition: s.Condition, Match: s.Match})
+		p.Steps = append(p.Steps, protocol.DailyStep{Kind: s.Kind, Cols: uint(s.Cols), Rows: uint(s.Rows), URL: s.URL, Direction: s.Direction,
+			DeltaX: s.DeltaX, DeltaY: s.DeltaY, Width: s.Width, Height: s.Height, Condition: s.Condition, Match: s.Match})
 	}
 	var out protocol.DailyDriveResult
 	if err := c.act(ctx, protocol.MethodDailyDrive, p, &out); err != nil {

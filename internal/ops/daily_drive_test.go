@@ -3,6 +3,7 @@ package ops
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -66,6 +67,8 @@ func TestDriveToolLeavesElementsToThePerson(t *testing.T) {
 		{"kind": "wait", "condition": "visible", "role": "heading", "name": "Settings"},
 		{"kind": "wait", "condition": "hidden", "role": "dialog", "name": "Loading"},
 		{"kind": "wait", "condition": "visible"},
+		{"kind": "wait", "condition": "Visible"},
+		{"kind": "scroll", "role": "list", "name": "Orders", "delta_y": 10},
 	} {
 		f := newFake(t)
 		f.answers[protocol.MethodDailyDrive] = returns(protocol.DailyDriveResult{})
@@ -74,6 +77,27 @@ func TestDriveToolLeavesElementsToThePerson(t *testing.T) {
 		if !failed || len(f.calls) != 0 || text != want {
 			t.Errorf("%v = %q (failed %v), called %+v; want %q before any call", step, text, failed, f.calls, want)
 		}
+	}
+}
+
+// TestDriveToolOffersNoElementSteps: aether_session_drive offers no step
+// that clicks, chooses or waits on an element and no field that names one,
+// and tells the Assistant to hand such a task to the person at once.
+func TestDriveToolOffersNoElementSteps(t *testing.T) {
+	tools := assistantTools(t, true, true)
+	i := slices.IndexFunc(tools, func(tool *mcp.Tool) bool { return tool.Name == "aether_session_drive" })
+	if i < 0 {
+		t.Fatal("aether_session_drive is not on the assistant's tool list")
+	}
+	schema := jsonOf(t, tools[i].InputSchema)
+	for _, offered := range []string{"click", "select_option", "visible", "hidden", `"role"`, `"name"`, `"values"`} {
+		if strings.Contains(schema, offered) {
+			t.Errorf("aether_session_drive's schema offers %s: %s", offered, schema)
+		}
+	}
+	const handOff = "Only the member clicks, chooses or types in a page: when a task needs it, tell them at once to use the session's Browser tab; never wait or make a card for it."
+	if !strings.Contains(tools[i].Description, handOff) {
+		t.Errorf("aether_session_drive's description = %q, want it to say %q", tools[i].Description, handOff)
 	}
 }
 
@@ -97,11 +121,11 @@ func TestDriveToolOffersNoTyping(t *testing.T) {
 		{map[string]any{"action": "browser_steps", "run_id": "run-1", "steps": []any{map[string]any{"kind": "type", "role": "textbox", "name": "Email"}}}, page},
 		{map[string]any{"action": "browser_steps", "run_id": "run-1", "steps": []any{map[string]any{"kind": "click", "role": "textbox", "name": "Email", "text": "pat"}}}, page},
 		{map[string]any{"action": "terminal_steps", "run_id": "run-1", "terminal_id": "tab-1", "steps": []any{map[string]any{"kind": "text", "text": "ls\n"}}}, terminal},
-		{map[string]any{"action": "browser_steps", "run_id": "run-1", "steps": []any{map[string]any{"kind": "hover", "role": "link", "name": "Docs"}}},
+		{map[string]any{"action": "browser_steps", "run_id": "run-1", "steps": []any{map[string]any{"kind": "hover"}}},
 			"aether_session_drive: step 1 is \"hover\"; a browser step is navigate, click, select_option, scroll, viewport, wait or reset"},
 		{map[string]any{"action": "browser_steps", "run_id": "run-1", "steps": []any{map[string]any{"kind": "resize", "cols": 100, "rows": 30}}},
 			"aether_session_drive: step 1 is \"resize\"; a browser step is navigate, click, select_option, scroll, viewport, wait or reset"},
-		{map[string]any{"action": "terminal_steps", "run_id": "run-1", "terminal_id": "tab-1", "steps": []any{map[string]any{"kind": "click", "role": "button", "name": "Save"}}},
+		{map[string]any{"action": "terminal_steps", "run_id": "run-1", "terminal_id": "tab-1", "steps": []any{map[string]any{"kind": "click"}}},
 			"aether_session_drive: step 1 is \"click\"; a terminal step is a resize"},
 	} {
 		f := newFake(t)
