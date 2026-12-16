@@ -59,17 +59,23 @@ func TestDriveActionsCallTheirMethod(t *testing.T) {
 // TestDriveToolOffersNoTyping: aether_session_drive takes no command and no
 // step that types, and calls nothing for one.
 func TestDriveToolOffersNoTyping(t *testing.T) {
-	for _, args := range []map[string]any{
-		{"action": "terminal_start", "run_id": "run-1", "command": []any{"make"}},
-		{"action": "terminal_steps", "run_id": "run-1", "terminal_id": "tab-1", "steps": []any{map[string]any{"kind": "text", "text": "ls\n"}}},
-		{"action": "terminal_steps", "run_id": "run-1", "terminal_id": "tab-1", "steps": []any{map[string]any{"kind": "key"}}},
-		{"action": "browser_steps", "run_id": "run-1", "steps": []any{map[string]any{"kind": "fill", "role": "textbox", "name": "Email"}}},
-		{"action": "browser_steps", "run_id": "run-1", "steps": []any{map[string]any{"kind": "key", "key": "Enter"}}},
+	page := "daily.drive: only you type into a page, in the session's Browser tab; the Assistant navigates, clicks, chooses options, scrolls and waits"
+	terminal := "daily.drive: only you type into a terminal, in the session's Terminal tab; the Assistant starts, resizes and stops a terminal"
+	for _, tc := range []struct {
+		args map[string]any
+		want string
+	}{
+		{map[string]any{"action": "terminal_start", "run_id": "run-1", "command": []any{"make"}}, ""},
+		{map[string]any{"action": "terminal_steps", "run_id": "run-1", "terminal_id": "tab-1", "steps": []any{map[string]any{"kind": "text"}}}, terminal},
+		{map[string]any{"action": "terminal_steps", "run_id": "run-1", "terminal_id": "tab-1", "steps": []any{map[string]any{"kind": "key"}}}, terminal},
+		{map[string]any{"action": "browser_steps", "run_id": "run-1", "steps": []any{map[string]any{"kind": "fill", "role": "textbox", "name": "Email"}}}, page},
+		{map[string]any{"action": "browser_steps", "run_id": "run-1", "steps": []any{map[string]any{"kind": "key"}}}, page},
 	} {
 		f := newFake(t)
 		f.answers[protocol.MethodDailyDrive] = returns(protocol.DailyDriveResult{})
-		if _, _, failed := try(t, sessionControlTools(t, f), "aether_session_drive", args); !failed || len(f.calls) != 0 {
-			t.Errorf("%v failed %v and called %+v, want refused before any call", args, failed, f.calls)
+		text, _, failed := try(t, sessionControlTools(t, f), "aether_session_drive", tc.args)
+		if !failed || len(f.calls) != 0 || (tc.want != "" && text != tc.want) {
+			t.Errorf("%v = %q (failed %v), called %+v; want %q before any call", tc.args, text, failed, f.calls, tc.want)
 		}
 	}
 	tools := assistantTools(t, true, true)

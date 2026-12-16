@@ -30,9 +30,7 @@ func init() {
 const driveMethod = protocol.MethodDailyDrive
 
 const (
-	terminalTypingRefusal  = driveMethod + ": only you type into a terminal, in the session's Terminal tab; the Assistant starts, resizes and stops a terminal"
 	terminalCommandRefusal = driveMethod + ": only you start a terminal with a command, in the session's Terminal tab; the Assistant starts the account shell"
-	browserTypingRefusal   = driveMethod + ": only you type into a page, in the session's Browser tab; the Assistant navigates, clicks, chooses options, scrolls and waits"
 	driveLeaseLine         = "Takes the terminal only if nobody is driving it, for at most 2 minutes."
 )
 
@@ -192,13 +190,9 @@ func decodeDrive(raw json.RawMessage) (protocol.DailyDriveParams, *protocol.Erro
 		if shape.Command != nil {
 			return protocol.DailyDriveParams{}, &protocol.Error{Code: protocol.CodeDenied, Message: terminalCommandRefusal}
 		}
-		browser := strings.HasPrefix(shape.Action, "browser_")
 		for _, step := range shape.Steps {
-			if browser && slices.Contains([]string{"fill", "key", "text", "paste", "pointer", "touch", "select"}, step.Kind) {
-				return protocol.DailyDriveParams{}, &protocol.Error{Code: protocol.CodeDenied, Message: browserTypingRefusal}
-			}
-			if !browser && slices.Contains([]string{"text", "paste", "key", "mouse"}, step.Kind) {
-				return protocol.DailyDriveParams{}, &protocol.Error{Code: protocol.CodeDenied, Message: terminalTypingRefusal}
+			if refusal := protocol.DailyTypingRefusal(shape.Action, step.Kind); refusal != "" {
+				return protocol.DailyDriveParams{}, &protocol.Error{Code: protocol.CodeDenied, Message: refusal}
 			}
 		}
 	}

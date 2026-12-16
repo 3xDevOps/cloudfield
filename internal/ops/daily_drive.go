@@ -9,7 +9,7 @@ import (
 )
 
 type driveStep struct {
-	Kind      string   `json:"kind"`
+	Kind      string   `json:"kind" jsonschema:"resize; navigate, click, select_option, scroll, viewport, wait, reset"`
 	Cols      int      `json:"cols,omitempty"`
 	Rows      int      `json:"rows,omitempty"`
 	URL       string   `json:"url,omitempty"`
@@ -43,8 +43,6 @@ func init() {
 		enum("action", protocol.DailyDriveTerminalStart, protocol.DailyDriveTerminalSteps, protocol.DailyDriveTerminalStop,
 			protocol.DailyDriveBrowserOpen, protocol.DailyDriveBrowserSteps, protocol.DailyDriveBrowserClose,
 			protocol.DailyDriveCapturesKeep, protocol.DailyDriveCapturesDrop).
-		enum("steps.kind", protocol.DailyStepResize, protocol.DailyStepNavigate, protocol.DailyStepClick, protocol.DailyStepSelect,
-			protocol.DailyStepScroll, protocol.DailyStepViewport, protocol.DailyStepWait, protocol.DailyStepReset).
 		enum("steps.direction", "back", "forward", "reload").
 		enum("steps.condition", "text", "url", "visible", "hidden", "load").
 		hints(true, false).offer(TierConfirmed).behindAccess().calling(protocol.MethodDailyDrive)
@@ -53,6 +51,11 @@ func init() {
 }
 
 func driveSession(ctx context.Context, c calls, in driveInput) (string, any, error) {
+	for _, s := range in.Steps {
+		if refusal := protocol.DailyTypingRefusal(in.Action, s.Kind); refusal != "" {
+			return "", nil, &protocol.Error{Code: protocol.CodeDenied, Message: refusal}
+		}
+	}
 	sizes := []int{in.Cols, in.Rows}
 	for _, s := range in.Steps {
 		sizes = append(sizes, s.Cols, s.Rows)
