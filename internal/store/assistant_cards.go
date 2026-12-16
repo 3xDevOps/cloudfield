@@ -81,9 +81,6 @@ type AssistantCardStore interface {
 	// from, and reports whether it did. Two moves from the same state race;
 	// one wins.
 	MoveAssistantCard(ctx context.Context, member domain.MemberID, id string, from []string, move AssistantCardMove) (bool, error)
-	// UnmarkAssistantCardAskedAgain clears card id's ask again mark if it
-	// is still at, after the prompt that set it was not taken.
-	UnmarkAssistantCardAskedAgain(ctx context.Context, member domain.MemberID, id string, at time.Time) error
 	// AskedAgainCards maps the newest 200 of member's cards in generation
 	// that were asked again to when.
 	AskedAgainCards(ctx context.Context, member domain.MemberID, generation int64) (map[string]time.Time, error)
@@ -204,14 +201,6 @@ func nanos(t time.Time) int64 {
 		return 0
 	}
 	return t.UnixNano()
-}
-
-func (d *DB) UnmarkAssistantCardAskedAgain(ctx context.Context, member domain.MemberID, id string, at time.Time) error {
-	if _, err := d.db.ExecContext(ctx, `UPDATE assistant_cards SET asked_again_at = 0, updated_at = ? WHERE member_id = ? AND id = ? AND asked_again_at = ?`,
-		time.Now().UnixMilli(), member, id, at.UnixMilli()); err != nil {
-		return fmt.Errorf("store: unmark assistant card %s: %w", id, err)
-	}
-	return nil
 }
 
 func (d *DB) AskedAgainCards(ctx context.Context, member domain.MemberID, generation int64) (map[string]time.Time, error) {

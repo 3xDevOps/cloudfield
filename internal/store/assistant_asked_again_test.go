@@ -61,17 +61,59 @@ func TestAssistantCardAskedAgainOnceWithItsPrompt(t *testing.T) {
 	if queued() != 1 {
 		t.Fatalf("second ask queued: %d entries", queued())
 	}
+}
 
-	if err = db.UnmarkAssistantCardAskedAgain(ctx, ada, "card-1", first.CreatedAt.Add(time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	if asked, _ = db.AskedAgainCards(ctx, ada, 0); len(asked) != 1 {
-		t.Fatalf("unmark at another time cleared the mark: %v", asked)
-	}
-	if err = db.UnmarkAssistantCardAskedAgain(ctx, ada, "card-1", first.CreatedAt); err != nil {
-		t.Fatal(err)
-	}
-	if asked, _ = db.AskedAgainCards(ctx, ada, 0); len(asked) != 0 {
-		t.Fatalf("unmark kept the mark: %v", asked)
+// TestAskedAgainMarkGoesWithAPromptThatNeverReachedTheAgent: the mark is
+// released with the move that removes the asking prompt before the agent
+// had it, or fails it unsent, and kept while the agent may have had it.
+func TestAskedAgainMarkGoesWithAPromptThatNeverReachedTheAgent(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	ada := mustCreateMember(t, db).ID
+	now := time.Now()
+	queued, running := []string{"queued"}, []string{"running"}
+	for name, moves := range map[string]struct {
+		moves []AssistantQueueMove
+		from  [][]string
+		kept  bool
+	}{
+		"removed while queued":           {[]AssistantQueueMove{{State: "removed"}}, [][]string{queued}, false},
+		"failed before the agent had it": {[]AssistantQueueMove{{State: "running"}, {State: "failed", Error: "no"}}, [][]string{queued, running}, false},
+		"failed after the agent had it":  {[]AssistantQueueMove{{State: "running"}, {State: "failed", Error: "no", Sent: true}}, [][]string{queued, running}, true},
+		"interrupted by a restart, then removed": {[]AssistantQueueMove{{State: "running"}, {State: "interrupted"}, {State: "removed"}},
+			[][]string{queued, running, {"interrupted"}}, true},
+		"done": {[]AssistantQueueMove{{State: "running"}, {State: "done", Sent: true}}, [][]string{queued, running}, true},
+	} {
+		card := "card-" + name
+		if err := db.AddAssistantCard(ctx, &AssistantCard{ID: card, MemberID: ada, Method: "x", Params: "{}", Card: "{}", Origin: "{}",
+			State: "expired", CreatedAt: now, ExpiresAt: now}); err != nil {
+			t.Fatal(err)
+		}
+		e, _, err := db.EnqueueAssistantPrompt(ctx, &AssistantQueueEntry{ID: "entry-" + name, MemberID: ada, Key: "key-" + name, Text: "Ask again: x",
+			View: "{}", Origin: "{}", AskAgain: card}, 50)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		got, err := db.AssistantQueueEntry(ctx, ada, e.ID)
+		if err != nil || got.AskAgain != card {
+			t.Fatalf("%s: stored entry %+v (%v); want it asking again for %q", name, got, err, card)
+		}
+		for i, move := range moves.moves {
+			ok, moveErr := db.MoveAssistantQueueEntry(ctx, ada, e.ID, moves.from[i], move)
+			if moveErr != nil || !ok {
+				t.Fatalf("%s: move %d: %v, %v", name, i, ok, moveErr)
+			}
+		}
+		asked, err := db.AskedAgainCards(ctx, ada, 0)
+		if _, marked := asked[card]; err != nil || marked != moves.kept {
+			t.Fatalf("%s: card marked %v (%v); want %v", name, marked, err, moves.kept)
+		}
+		if !moves.kept {
+			if _, _, err = db.EnqueueAssistantPrompt(ctx, &AssistantQueueEntry{ID: "again-" + name, MemberID: ada, Key: "again-" + name, Text: "Ask again: x",
+				View: "{}", Origin: "{}", AskAgain: card}, 50); err != nil {
+				t.Fatalf("%s: asking again after the release: %v", name, err)
+			}
+		}
 	}
 }

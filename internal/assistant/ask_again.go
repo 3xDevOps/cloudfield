@@ -24,21 +24,13 @@ var (
 
 // AskAgain queues text, under key, as the member's ask again for their
 // daily card that expired or can no longer run, and marks the card asked
-// in the same step: a card is asked again once. A prompt that is not taken
-// leaves the card unmarked.
+// in the same step: a card is asked again once. A prompt that is not taken,
+// or that ends before the agent had it, leaves the card unmarked.
 func (s *Service) AskAgain(ctx context.Context, id domain.MemberID, card, text, key string, view *protocol.AssistantViewContext, origin Origin) (Entry, error) {
 	if err := s.askable(ctx, id, card); err != nil {
 		return Entry{}, err
 	}
-	entry, err := s.prompt(ctx, id, text, key, view, origin, card)
-	var asked *AskedAgainError
-	if err != nil && entry.ID != "" && entry.State == protocol.AssistantQueueFailed && !errors.As(err, &asked) {
-		if uerr := s.cfg.Store.UnmarkAssistantCardAskedAgain(context.WithoutCancel(ctx), id, card, entry.CreatedAt); uerr != nil {
-			err = errors.Join(err, uerr)
-		}
-		s.member(id).notify()
-	}
-	return entry, err
+	return s.prompt(ctx, id, text, key, view, origin, card)
 }
 
 // askable refuses card unless it is the member's daily card that expired,

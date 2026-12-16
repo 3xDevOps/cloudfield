@@ -402,6 +402,21 @@ describe('a daily card in the transcript', () => {
     expect(screen.getByText(`Asked again at ${clockTime(at)}.`)).toBeTruthy()
   })
 
+  it('turns Ask again on again when a later status shows the card no longer marked', async () => {
+    useStore.setState({ expandedRows: {}, assistantStatus: { ...assistantOn } })
+    vi.mocked(api.assistantPrompt).mockClear().mockResolvedValueOnce({})
+    render(<ActionCard action={failed} />)
+    const ask = () => screen.getByRole('button', { name: 'Ask again' }) as HTMLButtonElement
+    fireEvent.click(ask())
+    await waitFor(() => expect(api.assistantPrompt).toHaveBeenCalledTimes(1))
+    await act(async () => {})
+    act(() => useStore.setState({ assistantStatus: { ...assistantOn, asked_again: { 'card-push': '2026-12-16T18:46:00Z' } } }))
+    expect(ask().disabled).toBe(true)
+    act(() => useStore.setState({ assistantStatus: { ...assistantOn } }))
+    await waitFor(() => expect(ask().disabled).toBe(false))
+    expect(screen.queryByText(/^Asked again at/)).toBeNull()
+  })
+
   it('offers no Ask again when no fact changed', () => {
     render(<ActionCard action={{ ...failed, id: 'a2', daily: { ...failed.daily!, again: false, error: 'run.release: the sandbox is busy' } }} />)
     expect(screen.getByText('run.release: the sandbox is busy')).toBeTruthy()

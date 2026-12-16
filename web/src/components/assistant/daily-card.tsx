@@ -290,8 +290,10 @@ export function DailyEndedCard({ card, end, onDismiss, onAskAgain, askedAt }: {
   askedAt?: string
 }) {
   const harness = useStore((s) => s.assistantStatus?.agent ?? '')
-  // Ask again sends once: it waits while the prompt is on its way and stays off once the server took it.
+  // Ask again sends once: it waits while the prompt is on its way and stays off once the server took it, until the
+  // server's mark shows; from then the mark alone decides, so a mark the server releases turns it on again.
   const [asking, setAsking] = useState<'idle' | 'busy' | 'sent'>('idle')
+  if (asking === 'sent' && askedAt !== undefined) setAsking('idle')
   const { daily } = card
   const past = end.state !== 'done'
   return (

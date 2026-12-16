@@ -44,8 +44,9 @@ type AssistantQueueEntry struct {
 	Sent      bool
 	CreatedAt time.Time
 	UpdatedAt time.Time
-	// AskAgain, not stored with the entry, is the card a new entry asks
-	// again for: EnqueueAssistantPrompt marks it in the same transaction.
+	// AskAgain is the card the entry asks again for. EnqueueAssistantPrompt
+	// marks it in the same transaction, and the move or deletion that ends
+	// the entry before the agent had it releases the mark.
 	AskAgain string
 }
 
@@ -105,14 +106,14 @@ func (d *DB) DeleteAssistantQueue(ctx context.Context, member domain.MemberID) e
 	return nil
 }
 
-const assistantQueueColumns = `seq, id, member_id, generation, key, text, view, origin, state, error, reply, message_id, cards, sent, created_at, updated_at`
+const assistantQueueColumns = `seq, id, member_id, generation, key, text, view, origin, state, error, reply, message_id, cards, sent, created_at, updated_at, ask_again`
 
 func scanAssistantQueueEntry(row interface{ Scan(...any) error }) (AssistantQueueEntry, error) {
 	var e AssistantQueueEntry
 	var cards string
 	var created, updated int64
 	err := row.Scan(&e.Seq, &e.ID, &e.MemberID, &e.Generation, &e.Key, &e.Text, &e.View, &e.Origin, &e.State, &e.Error, &e.Reply, &e.MessageID,
-		&cards, &e.Sent, &created, &updated)
+		&cards, &e.Sent, &created, &updated, &e.AskAgain)
 	e.Cards = strings.Fields(cards)
 	e.CreatedAt, e.UpdatedAt = time.UnixMilli(created).UTC(), time.UnixMilli(updated).UTC()
 	return e, err
@@ -148,9 +149,9 @@ func (d *DB) EnqueueAssistantPrompt(ctx context.Context, e *AssistantQueueEntry,
 		}
 	}
 	if err = tx.QueryRowContext(ctx,
-		`INSERT INTO assistant_queue (id, member_id, generation, key, text, view, origin, state, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?) RETURNING seq`,
-		e.ID, e.MemberID, e.Generation, e.Key, e.Text, e.View, e.Origin, now, now).Scan(&e.Seq); err != nil {
+		`INSERT INTO assistant_queue (id, member_id, generation, key, text, view, origin, state, created_at, updated_at, ask_again)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?) RETURNING seq`,
+		e.ID, e.MemberID, e.Generation, e.Key, e.Text, e.View, e.Origin, now, now, e.AskAgain).Scan(&e.Seq); err != nil {
 		return AssistantQueueEntry{}, false, fmt.Errorf("store: enqueue assistant prompt: %w", mapConstraint(err, ErrNotFound))
 	}
 	if _, err = tx.ExecContext(ctx,
@@ -211,11 +212,30 @@ func (d *DB) MoveAssistantQueueEntry(ctx context.Context, member domain.MemberID
 	if len(from) == 0 {
 		return false, errors.New("store: move assistant queue entry: no state to move from")
 	}
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("store: move assistant queue entry: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after Commit
 	args := []any{move.State, move.Error, move.Reply, move.MessageID, move.Sent, time.Now().UnixMilli(), member, id}
 	for _, s := range from {
 		args = append(args, s)
 	}
-	res, err := d.db.ExecContext(ctx,
+	// Ending a prompt that was queued or running, unsent, as removed or
+	// failed means the agent never had it: the card it asked again for is
+	// released. An interrupted one may have reached it, so it stays marked.
+	var was, card string
+	var sent bool
+	var created int64
+	err = tx.QueryRowContext(ctx, `SELECT state, sent, ask_again, created_at FROM assistant_queue WHERE member_id = ? AND id = ?`, member, id).
+		Scan(&was, &sent, &card, &created)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("store: move assistant queue entry: %w", err)
+	}
+	res, err := tx.ExecContext(ctx,
 		`UPDATE assistant_queue SET state = ?, error = COALESCE(NULLIF(?, ''), error), reply = COALESCE(NULLIF(?, ''), reply),
 		   message_id = COALESCE(NULLIF(?, ''), message_id), sent = MAX(sent, ?), updated_at = ?
 		 WHERE member_id = ? AND id = ? AND state IN (?`+strings.Repeat(", ?", len(from)-1)+`)`, args...)
@@ -223,10 +243,28 @@ func (d *DB) MoveAssistantQueueEntry(ctx context.Context, member domain.MemberID
 		return false, fmt.Errorf("store: move assistant queue entry: %w", err)
 	}
 	n, err := res.RowsAffected()
-	if err != nil {
+	if err != nil || n != 1 {
+		return false, err
+	}
+	if card != "" && !sent && !move.Sent && (was == "queued" || was == "running") && (move.State == "removed" || move.State == "failed") {
+		if err = releaseAskedAgain(ctx, tx, member, card, created); err != nil {
+			return false, err
+		}
+	}
+	if err = tx.Commit(); err != nil {
 		return false, fmt.Errorf("store: move assistant queue entry: %w", err)
 	}
-	return n == 1, nil
+	return true, nil
+}
+
+// releaseAskedAgain clears card's ask again mark in tx while it is still the
+// one the prompt queued at created set.
+func releaseAskedAgain(ctx context.Context, tx *sql.Tx, member domain.MemberID, card string, created int64) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE assistant_cards SET asked_again_at = 0, updated_at = ? WHERE member_id = ? AND id = ? AND asked_again_at = ?`,
+		time.Now().UnixMilli(), member, card, created); err != nil {
+		return fmt.Errorf("store: release assistant card %s: %w", card, err)
+	}
+	return nil
 }
 
 func (d *DB) AddAssistantQueueCard(ctx context.Context, member domain.MemberID, id, card string) error {

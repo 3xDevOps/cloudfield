@@ -129,3 +129,28 @@ func TestAskAgainNotTakenLeavesNoMark(t *testing.T) {
 		t.Fatal("card marked though its prompt was not taken")
 	}
 }
+
+// TestAskAgainRemovedBeforeItRanReleasesTheMark: an ask again waiting
+// behind a running turn that the member removes never reached the agent,
+// so the card may be asked again.
+func TestAskAgainRemovedBeforeItRanReleasesTheMark(t *testing.T) {
+	w := newQueueWorld(t)
+	endedDailyCard(t, w, w.member, "card-expired", protocol.AssistantCardExpired, false)
+	w.prompt(acpmock.PromptWait, "k0")
+	e, err := w.svc.AskAgain(t.Context(), w.member, "card-expired", "Ask again: Resume session", "k-ask", nil, Door(protocol.AssistantDoorDashboard))
+	if err != nil || e.State != protocol.AssistantQueueQueued {
+		t.Fatalf("ask again behind a running turn = %+v, %v; want it queued", e, err)
+	}
+	if _, ok := w.askedAgain("card-expired"); !ok {
+		t.Fatal("queued ask again left the card unmarked")
+	}
+	if err = w.svc.RemoveQueued(t.Context(), w.member, e.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := w.askedAgain("card-expired"); ok {
+		t.Fatal("card still marked after its prompt was removed unsent")
+	}
+	if _, err = w.svc.AskAgain(t.Context(), w.member, "card-expired", "Ask again: Resume session", "k-ask-2", nil, Door(protocol.AssistantDoorDashboard)); err != nil {
+		t.Fatalf("ask again after the removal: %v", err)
+	}
+}
