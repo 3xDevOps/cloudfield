@@ -62,10 +62,12 @@ describe('WorkStrip', () => {
     expect(buttons()).toEqual(['Let it answer', 'Stop merging', 'Take over'])
   })
 
-  it('says a carried session\'s Assistant is paused, and keeps its buttons', () => {
-    show({ mode: 'confined', mark: 'carried', version: 1, paused: true, lifted_at: '2026-12-15T09:00:00Z' })
-    expect(line()).toBe('Carried, but your Assistant is paused: it answers nothing · may merge · resume it with cloudfield grant resume')
+  it('says a carried session\'s Assistant is paused, in the tone of what waits on the owner, and keeps its buttons', () => {
+    show({ mode: 'confined', mark: 'carried', version: 1, paused: true, lifted_at: '2026-12-15T09:00:00Z', subsessions: 2 })
+    expect(line()).toBe('Carried, but your Assistant is paused: it answers nothing · may merge · with 2\u00a0subsessions · resume it with cloudfield grant resume')
     expect(screen.getByText('cloudfield grant resume').tagName).toBe('CODE')
+    expect(screen.getByText('cloudfield grant resume').className).toContain('whitespace-nowrap')
+    expect(document.querySelector('[data-slot="work-strip"]')!.className).toContain('bg-state-needs-you-soft')
     expect(buttons()).toEqual(['Ask me first on this one', 'Stop merging', 'Take over'])
     cleanup()
     show({ mode: 'confined', mark: 'carried', version: 1, paused: true })
@@ -73,6 +75,7 @@ describe('WorkStrip', () => {
     cleanup()
     show({ mode: 'confined', mark: 'ask_first', version: 1, paused: true })
     expect(line()).toBe('Your Assistant asks you first on this one')
+    expect(document.querySelector('[data-slot="work-strip"]')!.className).not.toContain('bg-state-needs-you-soft')
   })
 
   it('counts the tree\'s subsessions on any line', () => {

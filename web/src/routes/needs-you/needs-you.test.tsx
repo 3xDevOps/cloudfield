@@ -802,7 +802,7 @@ describe("a carried session's requests on Needs you", () => {
     await waitFor(() => expect(document.activeElement).toBe(start))
   })
 
-  it("on the server's own dashboard shows Start disabled with why, and answers Keep it stopped", async () => {
+  it("on the server's own dashboard shows Start disabled, not as the primary answer, with why under it, and answers Keep it stopped", async () => {
     const respond = vi.spyOn(api, 'runInputRespond').mockResolvedValue({ status: 'answered' })
     onTestFinished(() => respond.mockRestore())
     const startTitle = 'Start "Fix the login form" as an ordinary session, with your GitHub login? It cannot start as a carried session: a repository uses Git LFS.'
@@ -811,7 +811,10 @@ describe("a carried session's requests on Needs you", () => {
     const start = within(cards.getByText(startTitle).closest('li')!)
     const allow = start.getByRole('button', { name: 'Start with my GitHub login' }) as HTMLButtonElement
     expect(allow.disabled).toBe(true)
-    expect(allow.getAttribute('aria-describedby')).toBe(start.getByText('Starting it needs the Cloudfield app or CLI on a signed-in device.').id)
+    expect(allow.className).not.toContain('bg-action')
+    const why = start.getByText('Starting it needs the Cloudfield app or CLI on a signed-in device.')
+    expect(allow.getAttribute('aria-describedby')).toBe(why.id)
+    expect(why.className).toContain('md:col-start-2')
     expect(cards.getByText(mergeTitle).closest('li')!.querySelector('button[aria-describedby]')).toBeNull()
     fireEvent.click(start.getByRole('button', { name: 'Keep it stopped' }))
     await waitFor(() => expect(respond).toHaveBeenCalledWith('run_c', 'carry-start', 'deny-once'))

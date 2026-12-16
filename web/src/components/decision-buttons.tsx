@@ -9,8 +9,9 @@ export interface DecisionAnswers {
   deny: [string, string]
   /** A refusal is `danger`; dismissing a notice is not. */
   denyVariant: 'danger' | 'secondary'
-  /** An approval is `confirm`, unless it is the owner's own choice between two answers, which takes the neutral `primary`. */
-  approveVariant?: 'confirm' | 'primary'
+  /** An approval is `confirm`, unless it is the owner's own choice between two answers, which takes the neutral `primary`,
+   * or one this connection cannot give, which takes `secondary`. */
+  approveVariant?: 'confirm' | 'primary' | 'secondary'
   /** The id of the line saying why this connection cannot approve: the approval is shown disabled, described by it. */
   approveBlockedBy?: string
 }

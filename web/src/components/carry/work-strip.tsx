@@ -90,6 +90,7 @@ export function WorkStrip({ run }: RunSlotProps) {
   const line = stripLine(carry)
   if (!line) return null
   const subsessions = carry.subsessions ?? 0
+  const paused = Boolean(line.paused) && !unsure
 
   const read = (done: (failed?: unknown) => void) =>
     readCarryTree(useStore, api, run.id).then(() => done(), (failed: unknown) => done(failed))
@@ -129,18 +130,19 @@ export function WorkStrip({ run }: RunSlotProps) {
   // Let this one merge is never the last button, so a press meant for the row's end does not let a tree merge.
   const actions = unsure ? [] : merge ? [...marks.slice(0, 1), merge, ...marks.slice(1)] : marks
   return (
-    <div data-slot="work-strip" className="border-b border-seam px-4 py-1 text-ui-sm">
+    <div data-slot="work-strip" className={cn('border-b border-seam px-4 py-1 text-ui-sm', paused && 'bg-state-needs-you-soft')}>
       <div className={cn('flex gap-1.5', mobile ? 'flex-col py-1' : 'items-center gap-3')}>
         <p role="status" className="flex min-w-0 flex-1 items-start gap-1.5 text-muted">
-          <Sparkles aria-hidden className="mt-0.5 size-3.5 shrink-0 text-text" />
+          <Sparkles aria-hidden className={cn('mt-0.5 size-3.5 shrink-0', paused ? 'text-state-needs-you' : 'text-text')} />
           {unsure ? <span className="min-w-0">Not known until this session is read again</span> : (
             <span className="min-w-0">
-              <span className="text-text">{line.state}</span>
+              <span className={paused ? 'text-state-needs-you' : 'text-text'}>{line.state}</span>
               {line.rest}
               {line.mayMerge && <> · <span className="text-state-needs-you">may merge</span></>}
-              {line.paused && !mobile && <> · resume it with <Code className="select-all">{resume}</Code></>}
               {subsessions > 0 && ` · with ${subsessions} ${subsessions === 1 ? 'subsession' : 'subsessions'}`}
-              {line.paused && mobile && <span className="block">Resume it with <Code className="select-all">{resume}</Code></span>}
+              {line.paused && (mobile
+                ? <span className="block">Resume it with <Code className="select-all whitespace-nowrap">{resume}</Code></span>
+                : <> · resume it with <Code className="select-all whitespace-nowrap">{resume}</Code></>)}
             </span>
           )}
         </p>

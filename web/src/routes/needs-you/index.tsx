@@ -246,12 +246,12 @@ function Decision({ item, onError }: { item: AttentionItem; onError: (error?: st
     const blocked = start && noDevice
     const answers: DecisionAnswers = {
       approve: [allow.label, `${allow.label}…`], deny: [deny.label, `${deny.label}…`], denyVariant: 'secondary',
-      approveVariant: start ? 'primary' : undefined, approveBlockedBy: blocked ? whyID : undefined,
+      approveVariant: blocked ? 'secondary' : start ? 'primary' : undefined, approveBlockedBy: blocked ? whyID : undefined,
     }
     return (
-      <div className="grid gap-2 md:grid-cols-2">
+      <div className="grid gap-2 coarse:gap-3 md:grid-cols-2">
         <DecisionButtons decide={decide} answers={answers} />
-        {blocked && <p id={whyID} className="text-ui-sm text-muted md:col-span-2">Starting it needs the Cloudfield app or CLI on a signed-in device.</p>}
+        {blocked && <p id={whyID} className="text-ui-sm text-muted md:col-start-2">Starting it needs the Cloudfield app or CLI on a signed-in device.</p>}
       </div>
     )
   }

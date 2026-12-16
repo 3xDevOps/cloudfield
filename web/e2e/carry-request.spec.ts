@@ -1,24 +1,13 @@
 // A carried session's request to its owner to start it as an ordinary
-// session, in Needs you, against a real server and gateway; e2e/ended-session.ts
-// plants the session. A session refused a start it can only make carried
-// takes minutes of sandbox starts and a real agent login, so the session and
-// the server's Needs you item for its request are answered here, in the
-// server's words; what is under test is what the owner sees: the request,
-// how long it waited, and its two answers, at desktop and phone width.
+// session, in Needs you, against a real server and gateway; e2e/carry-request.ts
+// plants it. What is under test is what the owner sees: the request, how long
+// it waited, and its two answers, at desktop width and in a narrow desktop
+// window. carry-request.mobile.spec.ts checks it on a phone.
 
 import type { Locator, Page } from '@playwright/test'
-import { plantEnded } from './ended-session'
+import { noDevice, plantRequest, requestCard, title } from './carry-request'
 import { expect, test } from './fixtures'
-import { GatewayClient } from './harness/client'
 
-const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
-const session = 'Add retry to the nightly export job'
-// carry.RequestTitle for a start request, and confine.go's refusal, for a repository that uses Git LFS.
-// With the failure of the start allowed before, so the question runs long.
-const title = `Start "${session}" as an ordinary session, with your GitHub login? It cannot start as a carried session: a repository uses Git LFS. ` +
-  'The start you allowed before failed: sandbox did not start: git checkout: error: Your local changes to the following files would be overwritten by checkout: ' +
-  'docs/export-schedule.md, internal/export/retry.go, internal/export/retry_test.go, internal/export/backoff.go.'
-const refusal = 'sandbox did not start: This session ran as a carried session before and can only run that way. It cannot right now: a repository uses Git LFS. Fix that, or start a new session.'
 // How far a button's label runs past its edges, in pixels.
 const clipped = (button: Locator) => button.evaluate((el) => {
   const box = el.getBoundingClientRect()
@@ -31,29 +20,11 @@ const overflowX = (page: Page) => page.evaluate(() => document.documentElement.s
 
 test.use({ colorScheme: 'dark' })
 
-test('a carried session\'s start request waits in Needs you with how long it waited, and Keep it stopped answers it, at desktop and phone width', async ({ page, aether }, testInfo) => {
+test('a carried session\'s start request waits in Needs you with how long it waited, and Keep it stopped answers it, at desktop width and in a narrow window', async ({ page, aether }, testInfo) => {
   await page.setViewportSize({ width: 1280, height: 800 })
-  const { url } = await plantEnded(page, aether, true, {
-    status: 'needs-attention', state: 'needs-you', reason: refusal, finished_at: null, finish_unopened: false, status_changed_at: ago(95),
-  })
-  const gateway = new URL(url)
-  const { workspaces } = await new GatewayClient(gateway.host, gateway.searchParams.get('token')!).rpc<{ workspaces: { id: string }[] }>('workspace.list')
-  // sshd carryItems: the request's item, with the server's two answers.
-  await page.route('**/api/v1/attention.list', (route) => route.fulfill({ json: { items: [{
-    kind: 'permission', run_id: 'run-ended-1', workspace_id: workspaces[0].id, title: session, harness: 'claude', reason: 'Permission requested', since: ago(25),
-    request: { id: 'carry-q8w2', kind: 'permission', title, carry: true, carry_kind: 'unconfined_start', options: [
-      { id: 'allow-once', label: 'Start with my GitHub login', kind: 'allow_once' },
-      { id: 'deny-once', label: 'Keep it stopped', kind: 'reject_once' },
-    ] },
-  }] } }))
-  const sent: unknown[] = []
-  await page.route('**/api/v1/server.sysbox.status', (route) => route.fulfill({ json: { state: 'on' } }))
-  await page.route('**/api/v1/run.input.respond', (route) => {
-    sent.push(route.request().postDataJSON())
-    return route.fulfill({ json: {} })
-  })
-  await page.goto(`${url}&page=needs-you`)
-  const card = page.getByRole('list', { name: 'Needs you' }).getByRole('listitem').filter({ hasText: title })
+  const { url, sent } = await plantRequest(page, aether)
+  await page.goto(url)
+  const card = requestCard(page)
   await expect(card).toBeVisible()
   await expect(card).toContainText('Start request · Waiting 25m')
   const allow = card.getByRole('button', { name: 'Start with my GitHub login' })
@@ -78,9 +49,31 @@ test('a carried session\'s start request waits in Needs you with how long it wai
     const box = (await card.boundingBox())!
     expect(body.y + body.height, `the question's end inside the card at ${width}`).toBeLessThanOrEqual(box.y + box.height)
     expect(await overflowX(page)).toBe(0)
-    await page.screenshot({ path: testInfo.outputPath(`carry-request-${width}.png`), animations: 'disabled' })
   }
 
   await card.getByRole('button', { name: 'Keep it stopped' }).click()
   await expect.poll(() => sent).toEqual([expect.objectContaining({ run_id: 'run-ended-1', request_id: 'carry-q8w2', option_id: 'deny-once' })])
+})
+
+test("on the server's own dashboard Start is shown disabled, not as the primary answer, with why directly under it", async ({ page, aether }, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  const { url } = await plantRequest(page, aether, true)
+  await page.goto(url)
+  const card = requestCard(page)
+  const allow = card.getByRole('button', { name: 'Start with my GitHub login' })
+  await expect(allow).toBeDisabled()
+  await expect(allow).toHaveAccessibleDescription(noDevice)
+  await expect(allow).not.toHaveClass(/bg-action/)
+  const why = card.getByText(noDevice)
+  for (const width of [1280, 430, 360]) {
+    await page.setViewportSize({ width, height: width === 1280 ? 800 : 844 })
+    await expect(why).toBeVisible()
+    const [a, w] = [(await allow.boundingBox())!, (await why.boundingBox())!]
+    expect(w.y, `why below Start at ${width}`).toBeGreaterThanOrEqual(a.y + a.height)
+    expect(w.y - (a.y + a.height), `why directly under Start at ${width}`).toBeLessThan(16)
+    expect(Math.abs(w.x - a.x), `why aligned with Start at ${width}`).toBeLessThan(1)
+  }
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.mouse.move(0, 0)
+  await page.screenshot({ path: testInfo.outputPath('carry-request-server-1280.png'), animations: 'disabled' })
 })
