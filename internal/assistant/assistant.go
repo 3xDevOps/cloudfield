@@ -1060,45 +1060,42 @@ func (s *Service) resetLocked(ctx context.Context, m *member, reason ContextRepl
 		return hide(err)
 	}
 	if err = s.cfg.Store.RaiseAssistantSeqFloor(ctx, m.id, floor); err != nil {
-		return fmt.Errorf("assistant: %w", err)
+		return hide(fmt.Errorf("assistant: %w", err))
 	}
-	// A readable ended log keeps a second name until the generation
-	// changes, so a failure, or a start after a stop, puts it back. One
-	// that cannot be read never comes back.
-	var kept string
-	var opening []acphost.Notice
-	switch {
-	case unreadable == nil:
-		if kept, err = s.keepLog(m.id, row.Generation); err != nil {
-			return err
-		}
-	case s.cfg.Sandbox || s.cfg.Wake:
-		opening = []acphost.Notice{{Severity: "warning", Title: unreadableConversation, Description: "Your new conversation starts empty."}}
+	// The ended log keeps a second name until the generation changes, so a
+	// failure, or a start after a stop, puts it back.
+	kept, err := s.keepLog(m.id, row.Generation)
+	if err != nil {
+		return hide(err)
 	}
-	lines, err := s.replaceConversation(ctx, m, row, opening)
+	lines, err := s.replaceConversation(ctx, m, row)
 	if err != nil {
 		return hide(errors.Join(err, s.restoreLog(m.id, kept), s.recordLinesLocked(context.WithoutCancel(ctx), m, lines)))
 	}
 	s.retireConversation(m)
-	if err = removeKept(kept); err != nil {
-		slog.Warn("assistant: remove the ended item log; the next start removes it", "member", m.id, "error", err)
+	if unreadable == nil {
+		if err = removeKept(kept); err != nil {
+			slog.Warn("assistant: remove the ended item log; the next start removes it", "member", m.id, "error", err)
+		}
+		return s.recordLinesLocked(context.WithoutCancel(ctx), m, lines)
 	}
-	return hide(s.recordLinesLocked(context.WithoutCancel(ctx), m, lines))
+	// The new generation is committed, so the reset has finished: what
+	// fails from here is the server's to log, not the person's to retry.
+	if err = errors.Join(s.discardedLocked(context.WithoutCancel(ctx), m, kept), s.recordLinesLocked(context.WithoutCancel(ctx), m, lines)); err != nil {
+		slog.Warn("assistant: finish New conversation over an unreadable item log", "member", m.id, "error", err)
+	}
+	return nil
 }
 
-// replaceConversation removes the ended conversation's item log, opens the
-// next one with opening, then discards what else the ended one left and
-// starts the next generation. The next log starts above the stored floor
-// when it is created. It returns the lines of the daily cards it withdrew,
-// also with an error after withdrawing.
-func (s *Service) replaceConversation(ctx context.Context, m *member, row *store.AssistantSession, opening []acphost.Notice) ([]acphost.Notice, error) {
+// replaceConversation removes the ended conversation's item log, then
+// discards what else it left and starts the next generation. The next log
+// starts above the stored floor when it is created. It returns the lines
+// of the daily cards it withdrew, also with an error after withdrawing.
+func (s *Service) replaceConversation(ctx context.Context, m *member, row *store.AssistantSession) ([]acphost.Notice, error) {
 	if err := removeLog(s.logPath(m.id)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("assistant: remove the item log: %w", err)
 	}
 	if err := s.stopStale(ctx, m, row); err != nil {
-		return nil, err
-	}
-	if err := s.recordLinesLocked(ctx, m, opening); err != nil {
 		return nil, err
 	}
 	lines, err := s.withdrawAll(ctx, m, errSessionEnded)

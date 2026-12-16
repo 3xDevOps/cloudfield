@@ -16,6 +16,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // contextReplacedLimit bounds each hook before a replacement.
@@ -32,8 +33,11 @@ var hookLimit = func(ctx context.Context) (context.Context, context.CancelFunc) 
 // log could not be read.
 const unreadableConversation = "The previous conversation could not be read and was discarded"
 
-var errUnreadableReset = errors.New("assistant: the previous conversation could not be read and New conversation did not finish; " +
-	"the server log has the cause; try again")
+// errUnreadableReset is what the person reads when New conversation over
+// an item log that cannot be read fails before the next generation is
+// committed; the cause goes to the server log.
+var errUnreadableReset = &protocol.Error{Code: protocol.CodeInternal,
+	Message: "The previous conversation could not be read, and New conversation did not finish. Try again."}
 
 // removeLog is os.Remove; tests make it fail.
 var removeLog = os.Remove
@@ -219,6 +223,36 @@ func (s *Service) recoverLogs(ctx context.Context) error {
 	return nil
 }
 
+// discardedLocked tells the person, with an Assistant option on, that the
+// conversation whose unreadable log kept holds was discarded, unless the
+// item log already opens with that notice, and then removes kept. It runs
+// once the next generation is committed. The caller holds m.op.
+func (s *Service) discardedLocked(ctx context.Context, m *member, kept string) error {
+	var err error
+	if s.cfg.Sandbox || s.cfg.Wake {
+		var told bool
+		if told, err = s.toldDiscarded(m.id); err == nil && !told {
+			err = s.recordLocked(ctx, m, acphost.Notice{Severity: "warning", Title: unreadableConversation, Description: "Your new conversation starts empty."})
+		}
+	}
+	return errors.Join(err, removeKept(kept))
+}
+
+// toldDiscarded reports whether the member's item log opens with the
+// notice that the previous conversation was discarded.
+func (s *Service) toldDiscarded(id domain.MemberID) (bool, error) {
+	l, err := s.openLog(id)
+	if err != nil || l == nil {
+		return false, err
+	}
+	defer func() { _ = l.Close() }()
+	first, err := l.ReadAfter(0, 1)
+	if err != nil || len(first) == 0 {
+		return false, err
+	}
+	return first[0].Kind == acphost.KindNotice && first[0].Notice != nil && first[0].Notice.Title == unreadableConversation, nil
+}
+
 func (s *Service) recoverLog(ctx context.Context, id domain.MemberID, kept string) error {
 	generation, err := strconv.ParseInt(kept[strings.LastIndex(kept, keptSuffix)+len(keptSuffix):], 10, 64)
 	if err != nil {
@@ -231,5 +265,21 @@ func (s *Service) recoverLog(ctx context.Context, id domain.MemberID, kept strin
 	if row.Generation == generation {
 		return s.restoreLog(id, kept)
 	}
-	return removeKept(kept)
+	if row.Generation != generation+1 {
+		return removeKept(kept)
+	}
+	l, err := acphost.OpenLogReadOnly(kept)
+	switch {
+	case err == nil:
+		return errors.Join(l.Close(), removeKept(kept))
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	}
+	m := s.member(id)
+	m.op.Lock()
+	defer m.op.Unlock()
+	if err = s.discardedLocked(ctx, m, kept); err != nil {
+		slog.Warn("assistant: finish New conversation over an unreadable item log", "member", id, "error", err)
+	}
+	return nil
 }

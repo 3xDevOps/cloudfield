@@ -364,39 +364,169 @@ func TestUnreadableLogAboveTheStoredFloorStartsTheNextOneAboveIt(t *testing.T) {
 	}
 }
 
-func TestUnreadableLogNoticeIsWrittenBeforeTheGenerationChanges(t *testing.T) {
-	w := newSandboxWorld(t)
-	w.add(2)
-	path := w.svc.logPath(w.m.id)
-	corrupt(t, path)
-	var atReset []acphost.Item
-	w.db.onReset = func() { atReset = items(t, path) }
-	if err := w.reset(t.Context(), ReplaceNewConversation); err != nil {
-		t.Fatal(err)
+// discardFails is fakeHost whose DiscardAssistantState fails while fail
+// is set.
+type discardFails struct {
+	*fakeHost
+	fail bool
+}
+
+func (h *discardFails) DiscardAssistantState(ctx context.Context, member domain.MemberID) error {
+	if h.fail {
+		return errors.New("container removal failed")
 	}
-	if len(atReset) != 1 || atReset[0].Notice == nil || atReset[0].Notice.Title != unreadableConversation {
-		t.Fatalf("items when the generation changed = %+v, want the notice already written", atReset)
+	return h.fakeHost.DiscardAssistantState(ctx, member)
+}
+
+// oldConversation fails the test unless the unreadable log of the old
+// conversation, with its agent session, is what the member has: no notice
+// and no new conversation.
+func oldConversation(t *testing.T, w *replaceWorld, path string) {
+	t.Helper()
+	if l, err := acphost.OpenLogReadOnly(path); err == nil || errors.Is(err, os.ErrNotExist) {
+		if l != nil {
+			_ = l.Close()
+		}
+		t.Fatalf("item log after the failure: %v, want the unreadable one back", err)
+	}
+	if kept, _ := filepath.Glob(path + keptSuffix + "*"); len(kept) != 0 {
+		t.Fatalf("ended logs left = %v, want none", kept)
+	}
+	if row, err := w.db.GetAssistantSession(t.Context(), "m1"); err != nil || row.Generation != 0 || row.HarnessSessionID != "h1" {
+		t.Fatalf("session after the failure = %+v, %v, want generation 0 with its agent session", row, err)
 	}
 }
 
-func TestFailedNewConversationOverAnUnreadableLogKeepsTheCauseInTheServerLog(t *testing.T) {
+// toldOnce fails the test unless the committed new conversation opens with
+// the one notice that the previous one was discarded.
+func toldOnce(t *testing.T, w *replaceWorld, path string) {
+	t.Helper()
+	var told int
+	got := items(t, path)
+	for _, it := range got {
+		if it.Kind == acphost.KindNotice && it.Notice.Title == unreadableConversation {
+			told++
+		}
+	}
+	if told != 1 || got[0].Notice == nil || got[0].Notice.Title != unreadableConversation {
+		t.Fatalf("items of the new conversation = %+v, want it to open with one notice", got)
+	}
+	if row, err := w.db.GetAssistantSession(t.Context(), "m1"); err != nil || row.Generation != 1 || row.HarnessSessionID != "" {
+		t.Fatalf("session = %+v, %v, want generation 1 with no agent session", row, err)
+	}
+}
+
+// unreadableWorld is newSandboxWorld whose member's conversation has an
+// agent session and an item log that cannot be read.
+func unreadableWorld(t *testing.T) (*replaceWorld, string) {
 	w := newSandboxWorld(t)
+	if err := w.db.PutAssistantSession(t.Context(), &store.AssistantSession{MemberID: "m1", Agent: "claude", HarnessSessionID: "h1"}); err != nil {
+		t.Fatal(err)
+	}
 	w.add(2)
 	path := w.svc.logPath(w.m.id)
 	corrupt(t, path)
-	w.db.failReset = true
-	err := w.reset(t.Context(), ReplaceNewConversation)
-	if !errors.Is(err, errUnreadableReset) || strings.Contains(err.Error(), filepath.Dir(path)) || strings.Contains(err.Error(), "invalid character") {
-		t.Fatalf("failed new conversation = %v, want errUnreadableReset alone", err)
+	return w, path
+}
+
+// unreadableReset fails the test unless err reaches a client as the one
+// plain sentence, with neither the read error nor a path.
+func unreadableReset(t *testing.T, err error) {
+	t.Helper()
+	var perr *protocol.Error
+	if !errors.As(err, &perr) || perr.Message != "The previous conversation could not be read, and New conversation did not finish. Try again." {
+		t.Fatalf("failed new conversation = %v, want the plain sentence alone", err)
 	}
-	if got := items(t, path); len(got) == 0 || got[0].Seq <= 2 {
-		t.Fatalf("items after the failure = %+v, want a readable log above seq 2", got)
-	}
-	if err = w.reset(t.Context(), ReplaceNewConversation); err != nil {
+}
+
+func TestFailedStateDiscardOverAnUnreadableLogKeepsTheOldConversation(t *testing.T) {
+	w, path := unreadableWorld(t)
+	host := &discardFails{fakeHost: w.host, fail: true}
+	svc := New(Config{Dir: w.svc.cfg.Dir, Store: w.db, Host: host, Sandbox: true})
+	t.Cleanup(func() { _ = svc.Close() })
+	w.svc, w.m = svc, svc.member("m1")
+	unreadableReset(t, w.reset(t.Context(), ReplaceNewConversation))
+	oldConversation(t, w, path)
+	host.fail = false
+	if err := w.reset(t.Context(), ReplaceNewConversation); err != nil {
 		t.Fatalf("new conversation again = %v", err)
+	}
+	toldOnce(t, w, path)
+}
+
+func TestFailedGenerationWriteOverAnUnreadableLogKeepsTheOldConversation(t *testing.T) {
+	w, path := unreadableWorld(t)
+	w.db.failReset = true
+	unreadableReset(t, w.reset(t.Context(), ReplaceNewConversation))
+	oldConversation(t, w, path)
+	if err := w.reset(t.Context(), ReplaceNewConversation); err != nil {
+		t.Fatalf("new conversation again = %v", err)
+	}
+	toldOnce(t, w, path)
+}
+
+func TestFailedSeqFloorOverAnUnreadableLogKeepsItsCauseInTheServerLog(t *testing.T) {
+	w, path := unreadableWorld(t)
+	w.db.fail = true
+	unreadableReset(t, w.reset(t.Context(), ReplaceNewConversation))
+	oldConversation(t, w, path)
+}
+
+// After the generation commits, New conversation has finished: a write
+// that fails then is not the person's to retry.
+func TestNewConversationOverAnUnreadableLogFinishesOnceCommitted(t *testing.T) {
+	w, path := unreadableWorld(t)
+	w.db.onReset = func() {
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := w.reset(t.Context(), ReplaceNewConversation); err != nil {
+		t.Fatalf("new conversation whose notice could not be written = %v, want it finished", err)
 	}
 	if g := w.generation(); g != 1 {
 		t.Fatalf("generation = %d, want 1", g)
+	}
+}
+
+// A start after a stop at any step of New conversation over an unreadable
+// log finishes it: the old conversation back before the generation
+// commits, the new one opening with one notice after.
+func TestStartFinishesNewConversationOverAnUnreadableLog(t *testing.T) {
+	w, path := unreadableWorld(t)
+	kept := path + keptSuffix + "0"
+	unreadable, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := func() {
+		t.Helper()
+		svc := New(Config{Dir: w.svc.cfg.Dir, Store: w.db, Host: w.host, Sandbox: true})
+		t.Cleanup(func() { _ = svc.Close() })
+		if startErr := svc.Resume(t.Context()); startErr != nil {
+			t.Fatal(startErr)
+		}
+	}
+	if err = os.Rename(path, kept); err != nil {
+		t.Fatal(err)
+	}
+	start()
+	oldConversation(t, w, path)
+	if err = os.Rename(path, kept); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.db.ResetAssistantSession(t.Context(), "m1"); err != nil {
+		t.Fatal(err)
+	}
+	start()
+	toldOnce(t, w, path)
+	if err = os.WriteFile(kept, unreadable, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	start()
+	toldOnce(t, w, path)
+	if _, err = os.Stat(kept); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("ended log after the start: %v, want it gone", err)
 	}
 }
 
