@@ -1118,8 +1118,9 @@ type Run struct {
 	// it has one or is starting one. An ended run from before the column
 	// reads nil too.
 	SandboxReleasedAt *time.Time
-	// HeldForOwnerAt is when a start of the run was first held for its
-	// owner; nil while none was.
+	// HeldForOwnerAt is when the current hold of the run for its owner
+	// began: the first start held since the run last ran; nil while none
+	// was.
 	HeldForOwnerAt *time.Time
 	// HeldReason is the carry reason code of the last start of the run held
 	// for its owner; empty while none was, or for a row held before it was

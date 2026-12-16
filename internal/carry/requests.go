@@ -344,7 +344,7 @@ func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 	if shown.Kept, err = s.kept(ctx, shown); err != nil {
 		return row.ID, fmt.Errorf("carry: show request %s: %w", row.ID, err)
 	}
-	if err = s.sessions.ShowRequest(ctx, r.RunID, row.ID, RequestTitle(shown, sessionName(run)), owner, shownSince(run, shown.Kind, row.CreatedAt)); err != nil {
+	if err = s.sessions.ShowRequest(ctx, r.RunID, row.ID, RequestTitle(shown, sessionName(run)), owner, ShownSince(run, shown.Kind, row.CreatedAt)); err != nil {
 		return row.ID, fmt.Errorf("carry: show request %s: %w", row.ID, err)
 	}
 	return row.ID, nil
@@ -703,7 +703,7 @@ func (s *Service) ShowWaiting(ctx context.Context) error {
 			errs = append(errs, err)
 			continue
 		}
-		errs = append(errs, s.sessions.ShowRequest(ctx, run.ID, r.ID, RequestTitle(r, sessionName(run)), owner, shownSince(run, r.Kind, r.CreatedAt)))
+		errs = append(errs, s.sessions.ShowRequest(ctx, run.ID, r.ID, RequestTitle(r, sessionName(run)), owner, ShownSince(run, r.Kind, r.CreatedAt)))
 	}
 	return errors.Join(errs...)
 }
@@ -733,10 +733,10 @@ func (s *Service) Refuse(ctx context.Context, r Refusal) (Refusal, error) {
 	return r, nil
 }
 
-// shownSince is when a request of kind, raised at created, waits since on
-// Needs you: a start request since a start of run was first held for its
-// owner, whichever held start raised it.
-func shownSince(run *domain.Run, kind RequestKind, created time.Time) time.Time {
+// ShownSince is when a request of kind, raised at created, waits since on
+// Needs you: a start request since its run's current hold began,
+// whichever held start raised it and whenever it was written.
+func ShownSince(run *domain.Run, kind RequestKind, created time.Time) time.Time {
 	if kind == RequestStart && run.HeldForOwnerAt != nil {
 		return *run.HeldForOwnerAt
 	}

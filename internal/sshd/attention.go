@@ -309,7 +309,7 @@ func (s *Server) attentionRun(ctx context.Context, run *domain.Run) (*attentionR
 			if err != nil {
 				return nil, err
 			}
-			r.carry = append(r.carry, carryRequest{input: in, kind: req.Kind, since: req.CreatedAt})
+			r.carry = append(r.carry, carryRequest{input: in, kind: req.Kind, since: carry.ShownSince(run, req.Kind, req.CreatedAt)})
 		}
 		if run.ACP && len(r.inputs) > 0 {
 			r.pending = s.cfg.Runs.ACPPending(run.ID)

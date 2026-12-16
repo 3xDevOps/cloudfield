@@ -246,6 +246,32 @@ func TestAHeldLaunchIsOneItemItsStartRequest(t *testing.T) {
 	}
 }
 
+// A start request raised after a restart, for a launch held before it,
+// waits on Needs you since the hold began, not since the request was
+// written.
+func TestAStartRequestRaisedAfterARestartWaitsSinceItsHold(t *testing.T) {
+	c := newLiftEnv(t)
+	run := c.run.ID
+	ctx := t.Context()
+	refusal := domain.SandboxNotStartedReasonPrefix + (&carry.HeldError{Reason: reason.LFS}).Error()
+	if _, err := c.db.HoldRunForOwner(ctx, run, domain.RunNeedsAttention, refusal, domain.ActivityNeedsYou, nil, nil, string(reason.LFS)); err != nil {
+		t.Fatal(err)
+	}
+	held, err := c.db.GetRun(ctx, run)
+	if err != nil || held.HeldForOwnerAt == nil {
+		t.Fatalf("the held launch: %+v, %v", held, err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	id, err := c.svc.RequestStart(ctx, *held, reason.LFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, ok := attentionItems(t, c.testEnv, c.member.ID, protocol.AttentionListParams{})[run]
+	if !ok || item.Request == nil || item.Request.ID != id || item.Since != since(held.HeldForOwnerAt) {
+		t.Fatalf("owner's Needs you item = %+v (shown %v), want the request %s waiting since %s", item, ok, id, since(held.HeldForOwnerAt))
+	}
+}
+
 func TestCarryRequestReachesAuthorizedResponder(t *testing.T) {
 	c := newLiftEnv(t)
 	run := c.run.ID
