@@ -251,6 +251,12 @@ func mustDriveCard(t *testing.T, e *testEnv, p any) protocol.DailyDriveCardResul
 // of card.
 func runDrive(t *testing.T, e *testEnv, member domain.MemberID, id string, card protocol.DailyDriveCardResult, params json.RawMessage) (protocol.DailyDriveResult, *protocol.Error) {
 	t.Helper()
+	return runDriveIn(t.Context(), t, e, member, id, card, params)
+}
+
+// runDriveIn is runDrive whose call is made in ctx.
+func runDriveIn(ctx context.Context, t *testing.T, e *testEnv, member domain.MemberID, id string, card protocol.DailyDriveCardResult, params json.RawMessage) (protocol.DailyDriveResult, *protocol.Error) {
+	t.Helper()
 	shown, err := json.Marshal(protocol.AssistantConfirmation{Method: protocol.MethodDailyDrive, Params: params, Daily: &card.Card})
 	if err != nil {
 		t.Fatal(err)
@@ -261,7 +267,7 @@ func runDrive(t *testing.T, e *testEnv, member domain.MemberID, id string, card 
 		t.Fatal(err)
 	}
 	var out protocol.DailyDriveResult
-	raw, perr := e.srv.AssistantLocal(member).Call(grants.WithVoucher(t.Context(), grants.Voucher{Card: id}), protocol.MethodDailyDrive, params)
+	raw, perr := e.srv.AssistantLocal(member).Call(grants.WithVoucher(ctx, grants.Voucher{Card: id}), protocol.MethodDailyDrive, params)
 	if perr == nil {
 		if err = json.Unmarshal(raw, &out); err != nil {
 			t.Fatal(err)
@@ -716,5 +722,30 @@ func TestDriveCardRunsAfterARetitle(t *testing.T) {
 		if _, perr := runDrive(t, e, e.member.ID, fmt.Sprintf("card-retitled-%d", i), card, card.Params); perr != nil {
 			t.Errorf("%s after a retitle = %+v", card.Card.Title, perr)
 		}
+	}
+}
+
+// TestDriveAuditKeepsTheCardWhenTheCallEnds: a batch whose tool call goes
+// away mid-batch is still recorded as run from its approved card.
+func TestDriveAuditKeepsTheCardWhenTheCallEnds(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	card := mustDriveCard(t, e, e.shellSteps(resizeSteps(100, 30, 120, 40)...))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	dev.afterStep = func(step int) {
+		if step == 1 {
+			cancel()
+		}
+	}
+	if _, perr := runDriveIn(ctx, t, e, e.member.ID, "card-gone", card, card.Params); perr == nil {
+		t.Fatal("a batch whose call went away ran to its end")
+	}
+	entries, err := e.db.ListAudit(t.Context(), store.AuditQuery{Member: e.member.ID, Method: protocol.MethodDailyDrive, Limit: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Approval != store.ApprovalCard || entries[0].CardID != "card-gone" {
+		t.Fatalf("audit = %+v, want the batch recorded from card-gone", entries)
 	}
 }
