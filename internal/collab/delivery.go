@@ -361,6 +361,8 @@ func (s *Service) redeliver(ctx context.Context, msg *store.RoomMessage) (bool, 
 		return true, fmt.Errorf("collab: send again after the restart: %w", err)
 	case failure != nil:
 		return true, notSentError{failure}
+	case receipt == ReceiptUncertain:
+		return true, acphost.ErrPromptUnaccepted
 	case receipt != ReceiptSent:
 		return true, acphost.ErrClosed
 	case outcome != acphost.OutcomeQueued:

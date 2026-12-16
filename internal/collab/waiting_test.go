@@ -163,3 +163,37 @@ func TestAWrittenMessageWhoseSendEndsUnknownStaysDelivered(t *testing.T) {
 		}
 	}
 }
+
+// A held message sent again after a restart, written to the agent whose
+// connection then closes before it accepts it, reads uncertain: the agent
+// may have it.
+func TestAMessageWrittenAgainAfterARestartWhoseOutcomeIsUnknownStaysUncertain(t *testing.T) {
+	f := newHeldFixture(t)
+	svc := f.service(t)
+	sent := f.send(t, svc, "held over a restart")
+	if err := svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// The restart's cutoff must come after the message's last write.
+	time.Sleep(10 * time.Millisecond)
+	f.serviceWith(t, func(cfg *Config) {
+		cfg.Inject = func(ctx context.Context, _ domain.RunID, _ domain.MemberID, prompt domain.AgentPrompt, _ bool, _ func(error)) (string, error) {
+			if taken, err := f.db.TakeRoomMessage(ctx, prompt.MessageID); err != nil || !taken {
+				return "", fmt.Errorf("take = (%v, %v)", taken, err)
+			}
+			if err := f.db.ConfirmRoomMessage(ctx, prompt.MessageID); err != nil {
+				return "", err
+			}
+			return "", acphost.ErrPromptUnaccepted
+		}
+	})
+	var got *store.RoomMessage
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if got = f.row(t, sent.ID); got.AgentDelivery == store.AgentDelivered && got.State != store.RoomMessageSent {
+			break
+		}
+	}
+	if got.State != store.RoomMessageUncertain || got.AgentDelivery != store.AgentDelivered {
+		t.Fatalf("the message sent again is %s, %q, %+v; want uncertain and delivered", got.State, got.AgentDelivery, got.Failure)
+	}
+}
