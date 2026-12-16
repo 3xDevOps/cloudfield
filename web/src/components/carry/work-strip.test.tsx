@@ -64,12 +64,12 @@ describe('WorkStrip', () => {
 
   it('says a carried session\'s Assistant is paused, and keeps its buttons', () => {
     show({ mode: 'confined', mark: 'carried', version: 1, paused: true, lifted_at: '2026-12-15T09:00:00Z' })
-    expect(line()).toBe('Carried, but your Assistant is paused · may merge · resume it with cloudfield grant resume')
+    expect(line()).toBe('Carried, but your Assistant is paused: it answers nothing · may merge · resume it with cloudfield grant resume')
     expect(screen.getByText('cloudfield grant resume').tagName).toBe('CODE')
     expect(buttons()).toEqual(['Ask me first on this one', 'Stop merging', 'Take over'])
     cleanup()
     show({ mode: 'confined', mark: 'carried', version: 1, paused: true })
-    expect(line()).toBe('Carried, but your Assistant is paused · cannot merge · resume it with cloudfield grant resume')
+    expect(line()).toBe('Carried, but your Assistant is paused: it answers nothing · cannot merge · resume it with cloudfield grant resume')
     cleanup()
     show({ mode: 'confined', mark: 'ask_first', version: 1, paused: true })
     expect(line()).toBe('Your Assistant asks you first on this one')

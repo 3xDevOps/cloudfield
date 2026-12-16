@@ -294,7 +294,7 @@ line covers too. Only you see it.
 - `Carried by your Assistant: answers routine questions and one-time permissions · cannot merge`
 - `Carried by your Assistant: answers only with this session's own default · cannot merge · <reason>`
 - `Carried by your Assistant · may merge`, after **Let this one merge**
-- `Carried, but your Assistant is paused · cannot merge · resume it with cloudfield grant resume`
+- `Carried, but your Assistant is paused: it answers nothing · cannot merge · resume it with cloudfield grant resume`
   (or `· may merge`), while you have paused it; on a phone the command is on
   a second line
 - `Your Assistant asks you first on this one`

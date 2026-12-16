@@ -33,7 +33,7 @@ function stripLine(carry: RunCarryState): StripLine | null {
     case 'ask_first':
       return { state: 'Your Assistant asks you first on this one', rest: '', mayMerge }
     case 'carried':
-      if (carry.paused) return { state: 'Carried, but your Assistant is paused', rest: merges, mayMerge, paused: true }
+      if (carry.paused) return { state: 'Carried, but your Assistant is paused', rest: `: it answers nothing${merges}`, mayMerge, paused: true }
       if (mayMerge) return { state: 'Carried by your Assistant', rest: '', mayMerge }
       if (carry.mode === 'confined') return { state: 'Carried by your Assistant', rest: ': answers routine questions and one-time permissions · cannot merge' }
       if (carry.mode === 'fallback') {
