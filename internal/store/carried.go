@@ -682,3 +682,34 @@ func carryAudit(t *CarriedTree, from string) *AuditEntry {
 		WorkspaceID: string(t.WorkspaceID), Target: string(t.RootRunID), Origin: CarryStateWords(from) + "->" + CarryStateWords(t.State),
 		Security: true, GrantID: t.GrantID, GrantVersion: t.GrantVersion}
 }
+
+// LaunchRule carries a launch of a member who saved a level, has the
+// Assistant on, and holds an Assistant grant in the run's workspace that
+// answers questions at now: not revoked, not expired. A Pause stops the
+// Assistant acting, not marking. A setup shown, its card shown or kept
+// saves no level and carries nothing.
+func LaunchRule(now func() time.Time) CarryLaunch {
+	return func(ctx context.Context, tx *sql.Tx, r *domain.Run) (string, int, bool, error) {
+		at, err := encodeTime(now())
+		if err != nil {
+			return "", 0, false, err
+		}
+		var grant string
+		var version int
+		err = tx.QueryRowContext(ctx, `SELECT g.id, g.version FROM delegate_grants g
+			JOIN delegate_grant_versions v ON v.grant_id = g.id AND v.version = g.version
+			JOIN delegate_grant_capabilities c ON c.grant_id = g.id AND c.version = g.version
+			WHERE g.member_id = ?1 AND g.workspace_id = ?2 AND g.delegate_kind = ?3 AND c.capability = ?4
+			AND NOT v.revoked AND (v.expires_at IS NULL OR v.expires_at > ?5)
+			AND EXISTS (SELECT 1 FROM assistant_levels WHERE member_id = ?1)
+			AND NOT EXISTS (SELECT 1 FROM assistant_settings WHERE member_id = ?1 AND assistant_off)`,
+			r.MemberID, r.WorkspaceID, DelegateAssistant, CapAnswerQuestions, at).Scan(&grant, &version)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", 0, false, nil
+		}
+		if err != nil {
+			return "", 0, false, fmt.Errorf("read the launch grant of %s: %w", r.MemberID, err)
+		}
+		return grant, version, true, nil
+	}
+}
