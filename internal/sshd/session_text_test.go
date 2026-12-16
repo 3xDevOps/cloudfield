@@ -143,6 +143,10 @@ func init() {
 			protocol.MethodMemberRulesRead, protocol.MethodMemberRulesAdd, protocol.MethodMemberRulesEdit,
 			protocol.MethodMemberRulesSetState, protocol.MethodMemberRulesUndo, protocol.MethodMemberRulesLiftHold,
 			protocol.MethodMemberRulesRemove, protocol.MethodMemberRulesDismiss, protocol.MethodMemberRulesRequest,
+			protocol.MethodAssistantResume,
+		},
+		"counts of the caller's own sessions and Needs you items with where each opens, or nothing": {
+			protocol.MethodAssistantBrief, protocol.MethodAssistantBriefSeen,
 		},
 		"answers with the caller's own preferences, notifications, push devices, templates and schedules; names no session's text": {
 			protocol.MethodPreferenceAdd, protocol.MethodPreferenceDelete, protocol.MethodPreferenceList, protocol.MethodPreferenceUpdate,
