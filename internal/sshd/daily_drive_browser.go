@@ -404,10 +404,16 @@ func (s *Server) browserBatch(member domain.MemberID, c driveChange) driveSurfac
 				err = s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserViewport, protocol.DevBrowserViewportParams{DevBrowserPageTarget: target(hold), DevControlFence: hold.fence,
 					Width: step.Width, Height: step.Height}, &next)
 			case protocol.DailyStepWait:
+				if lost := s.stillHolds(c, member, hold); lost != nil {
+					return lost
+				}
 				var waited protocol.DevBrowserWaitResult
 				err = s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserWait, protocol.DevBrowserWaitParams{DevBrowserPageTarget: target(hold), Condition: step.Condition,
 					NodeID: node, Text: step.Match, TimeoutMS: driveWaitMS}, &waited)
 				next.Page = waited.Page
+				if err == nil {
+					err = s.stillHolds(c, member, hold)
+				}
 				if err == nil && !waited.Matched {
 					err = &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("the wait timed out after %d seconds.", driveWaitMS/1000)}
 				}
@@ -430,6 +436,18 @@ func (s *Server) browserBatch(member domain.MemberID, c driveChange) driveSurfac
 		return quiet(send(ctx, i, hold, out))
 	}
 	return b
+}
+
+// stillHolds is control.ErrStale once the batch's lease is not exactly the
+// one it took: a wait carries no fence, so a takeover meanwhile is seen
+// only here.
+func (s *Server) stillHolds(c driveChange, member domain.MemberID, hold *driveHold) error {
+	held, ok := s.cfg.Control.SurfaceStatus(string(c.run.ID), control.Surface{Kind: control.SurfaceKind(hold.surface.Kind), ID: hold.surface.ID, Incarnation: hold.surface.Incarnation})
+	if !ok || held.Principal != (control.Principal{Kind: control.PrincipalAssistant, MemberID: member}) ||
+		held.SessionID != hold.fence.ControlSessionID || held.Generation != hold.fence.ControlGeneration {
+		return control.ErrStale
+	}
+	return nil
 }
 
 // quiet puts a failure the browser reports, in the page's own words, in

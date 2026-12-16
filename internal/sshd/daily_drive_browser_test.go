@@ -600,6 +600,44 @@ func TestDailyBrowserPageTellsTheAssistantNothing(t *testing.T) {
 	}
 }
 
+// TestDailyBrowserWaitEndsAtATakeover: a wait holds no fence of its own,
+// so a person who takes the browser before a wait or during one ends the
+// batch at that wait.
+func TestDailyBrowserWaitEndsAtATakeover(t *testing.T) {
+	t.Parallel()
+	wait := protocol.DailyStep{Kind: protocol.DailyStepWait, Condition: "text", Match: "Order placed"}
+	for name, c := range map[string]struct {
+		steps []protocol.DailyStep
+		at    int
+		want  string
+		waits int
+	}{
+		"during": {[]protocol.DailyStep{wait}, 1, "Stopped at step 1: Pat took over.", 1},
+		"before": {[]protocol.DailyStep{{Kind: protocol.DailyStepScroll, DeltaY: 10}, wait}, 1, "Stopped at step 2: Pat took over.", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, dev := newDriveEnv(t)
+			_, pat := addMember(t, e, "Pat", domain.RoleCollaborator, false)
+			card := mustDriveCard(t, e, e.browserSteps(c.steps...))
+			dev.afterStep = func(step int) {
+				if step == c.at {
+					if _, _, err := e.srv.cfg.Control.AcquireSurface(string(e.run.ID), browserSurfaceOf(browserOne), control.Principal{Kind: control.PrincipalMember, MemberID: pat.ID},
+						"tab", true, 0, func() error { return nil }); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			if _, perr := runDrive(t, e, e.member.ID, "card-"+name, card, card.Params); perr == nil || perr.Message != c.want {
+				t.Fatalf("batch = %+v, want %q", perr, c.want)
+			}
+			if got := dev.sent("wait"); len(got) != c.waits {
+				t.Errorf("sent waits %v, want %d", got, c.waits)
+			}
+		})
+	}
+}
+
 // TestAssistantBrowserLeaseRules: a browser batch holds the browser only
 // while it runs, and a person's takeover, the card's Stop, Assistant Off,
 // Assistant Pause, the lease's two minutes and a browser reset each end it
