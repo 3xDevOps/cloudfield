@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -91,8 +92,8 @@ func TestKVMRemovalKeepsADiskWhoseFinalCommitFailed(t *testing.T) {
 		t.Fatal("final commit over a nested repository with no commit = nil, want its error")
 	}
 	marker := filepath.Join(filepath.Dir(h.repos), "checkouts", key+".diffsnap", "commit-refused")
-	if got, err := os.ReadFile(marker); err != nil || string(got) != commitErr.Error() {
-		t.Fatalf("%s holds %q, %v; want the commit's error %q", marker, got, err, commitErr)
+	if got, err := os.ReadFile(marker); err != nil || string(got) != gitengine.ReasonText(commitErr) {
+		t.Fatalf("%s holds %q, %v; want the commit's error as a person reads it, %q", marker, got, err, gitengine.ReasonText(commitErr))
 	}
 	if err := h.e.destroy(t.Context(), key); err != nil {
 		t.Fatal(err)
