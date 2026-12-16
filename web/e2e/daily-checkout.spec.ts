@@ -161,9 +161,41 @@ test('Ask again on an expired card asks in one tap, leaves a typed draft alone a
   expect(planted.prompts).toEqual([prompt])
   await expect(composer).toHaveValue('my own words')
 
+  await expect(ended.getByText(/^Asked again at \d{1,2}:\d{2}/)).toBeVisible()
+
   await page.reload()
   await expect(ended).toContainText('Expired. No answer in 10 minutes.')
   await expect(ended.getByRole('button', { name: 'Dismiss' })).toBeEnabled()
   await expect(ask).toBeDisabled()
+  await expect(ended.getByText(/^Asked again at \d{1,2}:\d{2}/)).toBeVisible()
   expect(planted.prompts).toEqual([prompt])
+})
+
+test('Ask again on one client turns it off on the member\'s other client at once, and a failed send leaves both on', async ({ page, context, aether }) => {
+  const { alice } = await shop(aether)
+  const planted = await plantDaily(context)
+  const other = await context.newPage()
+  await page.goto(`${alice.url}&assistant=1`)
+  await other.goto(`${alice.url}&assistant=1`)
+  await planted.connected(2)
+  planted.raise(editCard)
+  planted.end(editCard, 'expired')
+  const card = (client: typeof page) => client.locator('#assistant').getByRole('group', { name: editCard.daily.title, exact: true })
+  for (const client of [page, other]) await expect(card(client)).toContainText('Expired. No answer in 10 minutes.')
+
+  planted.failNextPrompt()
+  await card(page).getByRole('button', { name: 'Ask again' }).click()
+  await expect(page.locator('#assistant').getByText('assistant.prompt: the assistant is not running')).toBeVisible()
+  for (const client of [page, other]) {
+    await expect(card(client).getByRole('button', { name: 'Ask again' })).toBeEnabled()
+    await expect(card(client).getByText(/^Asked again at/)).toHaveCount(0)
+  }
+  expect(planted.prompts).toEqual([])
+
+  await card(page).getByRole('button', { name: 'Ask again' }).click()
+  for (const client of [page, other]) {
+    await expect(card(client).getByRole('button', { name: 'Ask again' })).toBeDisabled()
+    await expect(card(client).getByText(/^Asked again at \d{1,2}:\d{2}/)).toBeVisible()
+  }
+  expect(planted.prompts).toEqual([`Ask again: ${editCard.daily.title}`])
 })

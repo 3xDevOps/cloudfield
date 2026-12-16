@@ -44,6 +44,9 @@ type AssistantQueueEntry struct {
 	Sent      bool
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// AskAgain, not stored with the entry, is the card a new entry asks
+	// again for: EnqueueAssistantPrompt marks it in the same transaction.
+	AskAgain string
 }
 
 // AssistantQueueMove is an entry's next state and what it records.
@@ -63,7 +66,8 @@ type AssistantQueueStore interface {
 	// EnqueueAssistantPrompt adds e in state queued and returns it, unless
 	// e's member has an entry with e's key in e's generation that did not
 	// fail unsent: that one is returned, with created false. It fails with ErrAssistantQueueFull
-	// when max entries of the generation are queued.
+	// when max entries of the generation are queued, and, with e.AskAgain,
+	// with AskedAgainError when that card was already asked again.
 	EnqueueAssistantPrompt(ctx context.Context, e *AssistantQueueEntry, max int) (entry AssistantQueueEntry, created bool, err error)
 	// AssistantQueueEntry returns ErrNotFound when member has no entry id.
 	AssistantQueueEntry(ctx context.Context, member domain.MemberID, id string) (*AssistantQueueEntry, error)
@@ -138,6 +142,11 @@ func (d *DB) EnqueueAssistantPrompt(ctx context.Context, e *AssistantQueueEntry,
 		return AssistantQueueEntry{}, false, ErrAssistantQueueFull
 	}
 	now := time.Now().UnixMilli()
+	if e.AskAgain != "" {
+		if err = markAskedAgain(ctx, tx, e.MemberID, e.AskAgain, now); err != nil {
+			return AssistantQueueEntry{}, false, err
+		}
+	}
 	if err = tx.QueryRowContext(ctx,
 		`INSERT INTO assistant_queue (id, member_id, generation, key, text, view, origin, state, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?) RETURNING seq`,

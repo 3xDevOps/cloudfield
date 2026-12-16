@@ -4217,6 +4217,11 @@ UPDATE run_publish_refusals SET told_at = updated_at WHERE outcome = 'checkout-k
 	`
 ALTER TABLE push_cards ADD COLUMN own INTEGER NOT NULL DEFAULT 1 CHECK (own IN (0, 1));
 `,
+	// v178: when the member asked again for an ended daily card, 0 before;
+	// set with the prompt that asks, so a card is asked again once.
+	`
+ALTER TABLE assistant_cards ADD COLUMN asked_again_at INTEGER NOT NULL DEFAULT 0;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

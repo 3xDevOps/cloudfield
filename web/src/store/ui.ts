@@ -214,8 +214,6 @@ export interface UiSlice {
   /** A version, not a boolean: dismissing v1.3.0 still shows v1.3.1. */
   dismissedUpdates: Record<UpdateKind, string>
   sysboxNudgeDismissed: boolean
-  /** The daily cards whose Ask again prompt the server took, newest last and capped, so the button stays off after a reload. */
-  askedAgain: string[]
   /** The last Docker-inside-runs state read from the current server, so an
    * install that finishes while no row shows it still announces itself.
    * Never persisted. */
@@ -262,7 +260,6 @@ export interface UiSlice {
   dismissUpdate: (kind: UpdateKind, version: string) => void
   clearDismissedUpdates: () => void
   dismissSysboxNudge: () => void
-  noteAskedAgain: (actionID: string) => void
   setSysboxState: (state: SysboxStatus['state'] | null) => void
   setDaemonInstalled: (result: DaemonInstallResult | null) => void
   setUpdatesOpen: (open: boolean) => void
@@ -323,7 +320,6 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   browserRequests: {},
   dismissedUpdates: { cli: '', server: '', shell: '' },
   sysboxNudgeDismissed: false,
-  askedAgain: [],
   sysboxState: null,
   daemonInstalled: null,
   updatesOpen: false,
@@ -432,7 +428,6 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   clearDismissedUpdates: () =>
     set({ dismissedUpdates: { cli: '', server: '', shell: '' } }),
   dismissSysboxNudge: () => set({ sysboxNudgeDismissed: true }),
-  noteAskedAgain: (actionID) => set((s) => ({ askedAgain: [...s.askedAgain.filter((id) => id !== actionID), actionID].slice(-200) })),
   setSysboxState: (sysboxState) => set({ sysboxState }),
   setDaemonInstalled: (daemonInstalled) => set({ daemonInstalled }),
   setUpdatesOpen: (updatesOpen) => set({ updatesOpen }),

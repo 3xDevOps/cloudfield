@@ -15,7 +15,7 @@ import { asking, useAttention } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
 import { assistantWaiting } from '@/store/assistant'
 import { applyEvent, hydrate } from '@/store/sync'
-import { alice, fakeApi, serverInfo, workspace } from '@/test/fixtures'
+import { alice, assistantOn, fakeApi, serverInfo, workspace } from '@/test/fixtures'
 import { atViewport } from '@/test/viewport'
 
 vi.mock('@/components/xterm-host', async (importOriginal) => {
@@ -359,7 +359,7 @@ describe('a daily card in the transcript', () => {
   const failed: AssistantAction = {
     id: 'a1', tool: 'aether_checkout_change', read: false, at: created, state: 'failed', input: { action: 'push', run_id: 'run_push' }, result: {},
     daily: {
-      id: 'rec1', method: 'daily.checkout.change', summary: pushCard.title, target: { run_id: 'run_push' }, outcome: 'failed', created_at: created,
+      id: 'rec1', method: 'daily.checkout.change', summary: pushCard.title, target: { run_id: 'run_push' }, outcome: 'failed', created_at: created, confirmation_id: 'card-push',
       error: 'Nothing was run: Head pinned changed after the card was made. It was 7c41e0d; it is now 9d0e6aa.', daily: pushCard, again: true,
     },
   }
@@ -383,26 +383,23 @@ describe('a daily card in the transcript', () => {
     expect(screen.getByRole('button', { name: 'Details' })).toBeTruthy()
   })
 
-  it('keeps Ask again off once its prompt was sent, also when the page opens anew, and on after a failed send', async () => {
-    useStore.setState({ askedAgain: [], expandedRows: {} })
+  it('asks again with the card for the server to mark, off on every device once marked and on after a failed send', async () => {
+    useStore.setState({ expandedRows: {}, assistantStatus: null })
     vi.mocked(api.assistantPrompt).mockClear().mockRejectedValueOnce(new Error('offline'))
-    const first = render(<ActionCard action={failed} />)
+    render(<ActionCard action={failed} />)
     const ask = () => screen.getByRole('button', { name: 'Ask again' }) as HTMLButtonElement
     fireEvent.click(ask())
     await waitFor(() => expect(api.assistantPrompt).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(api.assistantPrompt).mock.calls[0]![5]).toBe('card-push')
     await waitFor(() => expect(ask().disabled).toBe(false))
-    first.unmount()
-    render(<ActionCard action={failed} />)
-    expect(ask().disabled).toBe(false)
-
-    vi.mocked(api.assistantPrompt).mockResolvedValueOnce({})
-    fireEvent.click(ask())
-    await waitFor(() => expect(ask().disabled).toBe(true))
-    const stored = JSON.parse(localStorage.getItem('aether.ui') ?? '{}') as { state?: { askedAgain?: string[] } }
-    expect(stored.state?.askedAgain).toEqual([failed.id])
+    expect(screen.queryByText(/^Asked again at/)).toBeNull()
     cleanup()
+
+    const at = '2026-12-16T18:46:00Z'
+    useStore.setState({ assistantStatus: { ...assistantOn, asked_again: { 'card-push': at } } })
     render(<ActionCard action={failed} />)
     expect(ask().disabled).toBe(true)
+    expect(screen.getByText(`Asked again at ${clockTime(at)}.`)).toBeTruthy()
   })
 
   it('offers no Ask again when no fact changed', () => {

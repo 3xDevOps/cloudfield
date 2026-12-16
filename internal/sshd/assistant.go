@@ -23,6 +23,7 @@ type AssistantService interface {
 	Status(ctx context.Context, member domain.MemberID) (protocol.AssistantStatus, error)
 	Start(ctx context.Context, member domain.MemberID, p protocol.AssistantStartParams) (protocol.AssistantStatus, error)
 	Prompt(ctx context.Context, member domain.MemberID, text, idempotencyKey string, view *protocol.AssistantViewContext, origin assistant.Origin) (assistant.Entry, error)
+	AskAgain(ctx context.Context, member domain.MemberID, card, text, idempotencyKey string, view *protocol.AssistantViewContext, origin assistant.Origin) (assistant.Entry, error)
 	RemoveQueued(ctx context.Context, member domain.MemberID, entryID string) error
 	SetView(ctx context.Context, member domain.MemberID, view *protocol.AssistantViewContext) error
 	Cancel(ctx context.Context, member domain.MemberID) error
@@ -130,6 +131,18 @@ func (s *Server) assistantPrompt(ctx context.Context, member domain.MemberID, ra
 	view, err := assistant.CleanViewContext(p.ViewContext)
 	if err != nil {
 		return nil, invalidParams(err.Error())
+	}
+	if p.AskAgain != "" {
+		// A card is asked again from the member's own Assistant panel, never
+		// for them.
+		if notAPerson(ctx) != "" {
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: protocol.MethodAssistantPrompt + ": only you ask again for a card, in the Assistant panel"}
+		}
+		entry, askErr := svc.AskAgain(ctx, member, p.AskAgain, p.Text, p.IdempotencyKey, view, assistant.Door(p.Door))
+		if askErr != nil {
+			return nil, assistantError(askErr)
+		}
+		return protocol.AssistantPromptResult{Entry: entry.AssistantQueueEntry}, nil
 	}
 	entry, err := svc.Prompt(ctx, member, p.Text, p.IdempotencyKey, view, assistant.Door(p.Door))
 	if err != nil {
@@ -442,9 +455,16 @@ func (s *Server) removeAssistant(ctx context.Context, member domain.MemberID) er
 
 func assistantError(err error) *protocol.Error {
 	var notReady *assistant.AgentNotReadyError
+	var asked *assistant.AskedAgainError
 	switch {
 	case errors.As(err, &notReady):
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: err.Error()}
+	case errors.As(err, &asked):
+		return &protocol.Error{Code: protocol.CodeConflict, Message: protocol.MethodAssistantPrompt + ": " + asked.Error()}
+	case errors.Is(err, assistant.ErrNoCard):
+		return &protocol.Error{Code: protocol.CodeNotFound, Message: err.Error()}
+	case errors.Is(err, assistant.ErrNotAskable):
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}
 	case errors.Is(err, assistant.ErrNoConfirmation), errors.Is(err, assistant.ErrNoSuchRule), errors.Is(err, assistant.ErrNoEntry):
 		return &protocol.Error{Code: protocol.CodeNotFound, Message: err.Error()}
 	case errors.Is(err, assistant.ErrNoRule), errors.Is(err, assistant.ErrOff):
