@@ -59,9 +59,9 @@ func (c *carryCounted) LiftCarry(ctx context.Context, l store.CarryLift) error {
 	return c.Unscoped.LiftCarry(ctx, l)
 }
 
-func (c *carryCounted) UndoCarryLift(ctx context.Context, member domain.MemberID, root domain.RunID, by domain.MemberID, device string, at time.Time) error {
+func (c *carryCounted) UndoCarryLift(ctx context.Context, member domain.MemberID, root domain.RunID, by domain.MemberID, device string, at time.Time, seen *int) error {
 	c.count("UndoCarryLift")
-	return c.Unscoped.UndoCarryLift(ctx, member, root, by, device, at)
+	return c.Unscoped.UndoCarryLift(ctx, member, root, by, device, at, seen)
 }
 
 func (c *carryCounted) CarryLifted(ctx context.Context, member domain.MemberID, root domain.RunID) (store.CarryLift, bool, error) {

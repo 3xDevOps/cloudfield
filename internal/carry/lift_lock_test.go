@@ -27,7 +27,7 @@ func TestWhileLiftedRunsOnlyWhileLiftedAndHoldsTheUndo(t *testing.T) {
 	if run() {
 		t.Fatal("ran before a lift")
 	}
-	if err := f.svc.Lift(ctx, r.ID, person(f.owner)); err != nil {
+	if err := f.svc.Lift(ctx, r.ID, person(f.owner), nil); err != nil {
 		t.Fatal(err)
 	}
 	if !run() {
@@ -47,7 +47,7 @@ func TestWhileLiftedRunsOnlyWhileLiftedAndHoldsTheUndo(t *testing.T) {
 		})
 	}()
 	<-entered
-	go func() { undone <- f.svc.Undo(ctx, r.ID, person(f.owner)) }()
+	go func() { undone <- f.svc.Undo(ctx, r.ID, person(f.owner), nil) }()
 	select {
 	case err := <-undone:
 		t.Fatalf("the undo returned while a merge ran: %v", err)
@@ -224,7 +224,7 @@ func TestAMergeInOneTreeDoesNotHoldAnotherTreesLift(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
 	a, b := f.confined(t, f.owner.ID), f.confined(t, f.owner.ID)
-	if err := f.svc.Lift(ctx, a.ID, person(f.owner)); err != nil {
+	if err := f.svc.Lift(ctx, a.ID, person(f.owner), nil); err != nil {
 		t.Fatal(err)
 	}
 	entered, release, merged := make(chan struct{}), make(chan struct{}), make(chan error, 1)
@@ -247,8 +247,8 @@ func TestAMergeInOneTreeDoesNotHoldAnotherTreesLift(t *testing.T) {
 		name string
 		step func() error
 	}{
-		{"lift", func() error { return f.svc.Lift(ctx, b.ID, person(f.owner)) }},
-		{"undo", func() error { return f.svc.Undo(ctx, b.ID, person(f.owner)) }},
+		{"lift", func() error { return f.svc.Lift(ctx, b.ID, person(f.owner), nil) }},
+		{"undo", func() error { return f.svc.Undo(ctx, b.ID, person(f.owner), nil) }},
 	} {
 		name, step := c.name, c.step
 		done := make(chan error, 1)

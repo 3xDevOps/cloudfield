@@ -287,7 +287,7 @@ func TestMergeWhileLiftedMergesAndAfterUndoRequests(t *testing.T) {
 		}
 	}
 	lifted(false)
-	if err := f.svc.Lift(ctx, r.ID, person(f.owner)); err != nil {
+	if err := f.svc.Lift(ctx, r.ID, person(f.owner), nil); err != nil {
 		t.Fatal(err)
 	}
 	lifted(true)
@@ -297,7 +297,7 @@ func TestMergeWhileLiftedMergesAndAfterUndoRequests(t *testing.T) {
 	if msgs := f.sessions.Messages(); len(msgs) != 1 || msgs[0].Text != "Ada let this session tree merge with their GitHub login; cloudfield-internal pr merge now merges." {
 		t.Fatalf("lift messages %+v", msgs)
 	}
-	if err := f.svc.Undo(ctx, r.ID, person(f.owner)); err != nil {
+	if err := f.svc.Undo(ctx, r.ID, person(f.owner), nil); err != nil {
 		t.Fatal(err)
 	}
 	lifted(false)

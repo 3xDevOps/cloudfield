@@ -54,18 +54,32 @@ func (s *Server) carryLiftUndo(ctx context.Context, member domain.MemberID, raw 
 }
 
 func (s *Server) carryLiftCall(ctx context.Context, member domain.MemberID, raw json.RawMessage,
-	call func(context.Context, domain.RunID, carry.Caller) error) (any, *protocol.Error) {
+	call func(context.Context, domain.RunID, carry.Caller, *int) error) (any, *protocol.Error) {
 	if s.cfg.Carry == nil {
 		return nil, errCarryUnavailable
 	}
-	p, perr := decodeParams[protocol.RunIDParams](raw)
+	p, perr := decodeParams[protocol.CarryLiftParams](raw)
 	if perr != nil {
 		return nil, perr
 	}
-	if err := call(ctx, domain.RunID(p.RunID), carryCaller(ctx, member)); err != nil {
+	run := domain.RunID(p.RunID)
+	err := call(ctx, run, carryCaller(ctx, member), p.ExpectedVersion)
+	if trees, ok := s.cfg.Store.(carriedTrees); ok && errors.Is(err, store.ErrCarryChanged) {
+		return nil, carryConflict(ctx, trees, member, run, s.carryRoot(ctx, run))
+	}
+	if err != nil {
 		return nil, carryError(err)
 	}
 	return struct{}{}, nil
+}
+
+// carryRoot is the root of run's tree, run itself when it cannot be read.
+func (s *Server) carryRoot(ctx context.Context, run domain.RunID) domain.RunID {
+	r, err := s.cfg.Store.GetRun(ctx, run)
+	if err != nil {
+		return run
+	}
+	return treeRoot(r)
 }
 
 // transcriptRefusal refuses run's transcripts and live streams to an agent

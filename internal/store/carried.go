@@ -38,6 +38,10 @@ var ErrCarryTransition = errors.New("store: carried tree state change not allowe
 // the named session is not.
 var ErrCarryNotOwn = errors.New("store: not the member's own session tree")
 
+// ErrCarryChanged is a lift or its undo by a caller who saw a version of
+// the tree's mark that is no longer its own.
+var ErrCarryChanged = errors.New("store: carried tree mark changed")
+
 // CarryAdoptError names the first session AdoptCarriedTrees cannot carry.
 type CarryAdoptError struct{ Run domain.RunID }
 

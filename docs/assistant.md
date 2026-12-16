@@ -310,7 +310,10 @@ whole tree: **Ask me first on this one**, **Let it answer**, **Take over**,
 merging**, which makes merges requests again (`carry.lift.undo`). A refused
 change shows `Could not <button>: <the server's error>` under the line. When
 another device changed the tree first, that error says so and the line shows
-the new state.
+the new state. **Let this one merge** and **Stop merging** send the version
+of the line they were pressed on (`expected_version`), so a press on a line
+another device has changed since is refused the same way and changes
+nothing; `cloudfield session lift` names the session and sends none.
 
 ### Same account as your sessions
 

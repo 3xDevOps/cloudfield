@@ -164,6 +164,59 @@ func TestLiftGateWalk(t *testing.T) {
 	denied("a lift of a session that is not confined", perr, "lift: session "+string(unconfined.ID)+" is not a carried session")
 }
 
+// A lift or its undo from a page that shows another version of the tree's
+// mark is refused as the conflict assistant.carry.set gives, with the mark
+// as it is, and changes nothing; the version the page shows goes through.
+func TestALiftOrUndoOfAMarkSeenEarlierIsAConflict(t *testing.T) {
+	c := newLiftEnv(t)
+	run := c.run.ID
+	c.carried(t, run, true, "")
+	ctx := t.Context()
+	at := time.Now()
+	if _, err := c.db.AdoptCarriedTrees(ctx, c.member.ID, []domain.RunID{run}, "dev-phone", at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.db.SetCarriedTree(ctx, store.CarryWrite{Member: c.member.ID, Run: run, To: store.CarriedAskFirst,
+		Source: store.CarrySourcePerson, Device: "dev-phone", Version: 1, At: at}); err != nil {
+		t.Fatal(err)
+	}
+	device := context.WithValue(ctx, connIdentityKey{}, connIdentity{member: c.member.ID, device: "dev-laptop"})
+	call := func(method string, seen int) *protocol.Error {
+		raw, _ := json.Marshal(protocol.CarryLiftParams{RunID: string(run), ExpectedVersion: &seen})
+		_, perr := c.srv.dispatch(device, c.member.ID, method, raw)
+		return perr
+	}
+	conflict := func(what string, perr *protocol.Error) {
+		t.Helper()
+		var data protocol.RunCarry
+		if perr == nil || perr.Code != protocol.CodeConflict || perr.Message != "changed on another device: it is now ask me first on this one" {
+			t.Fatalf("%s = %v, want the conflict", what, perr)
+		}
+		if err := json.Unmarshal(perr.Data, &data); err != nil || data.Mark != store.CarriedAskFirst || data.Version != 2 || data.RootRunID != string(run) {
+			t.Fatalf("%s carries %+v (%v), want ask_first at version 2", what, data, err)
+		}
+	}
+
+	conflict("a lift seen at version 1", call(protocol.MethodCarryLift, 1))
+	if c.lifted(t, run) {
+		t.Fatal("a lift of a mark seen earlier lifted the tree")
+	}
+	if perr := call(protocol.MethodCarryLift, 2); perr != nil {
+		t.Fatalf("a lift seen at version 2: %v", perr)
+	}
+	conflict("a lift seen at version 1 of a lifted tree", call(protocol.MethodCarryLift, 1))
+	conflict("an undo seen at version 1", call(protocol.MethodCarryLiftUndo, 1))
+	if !c.lifted(t, run) {
+		t.Fatal("an undo of a mark seen earlier ended the lift")
+	}
+	if perr := call(protocol.MethodCarryLiftUndo, 2); perr != nil {
+		t.Fatalf("an undo seen at version 2: %v", perr)
+	}
+	if c.lifted(t, run) {
+		t.Fatal("the undo left the tree lifted")
+	}
+}
+
 // A launch held for its owner holds one Needs you item: the request to
 // start it.
 func TestAHeldLaunchIsOneItemItsStartRequest(t *testing.T) {
