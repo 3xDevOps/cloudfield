@@ -229,9 +229,22 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     try {
       const next = await api.devBrowserStatus({ run_id: runID })
       const session = next.session_id ? browserSurface(next.session_id) : null
-      const [inventory, ownership] = await Promise.all([
+      // Who holds the browser is read on its own: the page list waits
+      // behind a step that holds the browser, such as an Assistant's wait.
+      const owner = async () => {
+        const holder = session ? (await api.devControlStatus({ run_id: runID, surface: session })).controller ?? null : null
+        if (!alive.current || version !== mutation.current) return
+        const mine = session && holder?.control_session_id === controlSession ? { surface: session, fence: fenceOf(holder) } : null
+        if (mine && !wanted()) void release(mine)
+        else {
+          setController(holder)
+          held.current = mine
+          setLease((previous) => previous?.surface.incarnation === mine?.surface.incarnation && previous?.fence.control_generation === mine?.fence.control_generation ? previous : mine)
+        }
+      }
+      const [inventory] = await Promise.all([
         next.running && next.session_id ? api.devBrowserPages({ run_id: runID, session_id: next.session_id }) : null,
-        session ? api.devControlStatus({ run_id: runID, surface: session }) : null,
+        owner(),
       ])
       if (!alive.current || version !== mutation.current) return
       const shown = inventory?.selected_page_id ?? next.selected_page_id ?? ''
@@ -243,14 +256,6 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
       setPages(inventory?.pages ?? [])
       setSelected(shown)
       if (arrived.length) setUnseen((previous) => [...previous, ...arrived])
-      const holder = ownership?.controller ?? null
-      const mine = session && holder?.control_session_id === controlSession ? { surface: session, fence: fenceOf(holder) } : null
-      if (mine && !wanted()) void release(mine)
-      else {
-        setController(holder)
-        held.current = mine
-        setLease((previous) => previous?.surface.incarnation === mine?.surface.incarnation && previous?.fence.control_generation === mine?.fence.control_generation ? previous : mine)
-      }
     } catch (cause) {
       if (alive.current) setReadError(message(cause))
     } finally { reading.current = false }

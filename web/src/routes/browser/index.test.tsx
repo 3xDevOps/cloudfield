@@ -186,6 +186,15 @@ describe('control', () => {
     expect(screen.getByRole('button', { name: 'Take over' })).toBeDefined()
   })
 
+  it('says the Assistant is driving at once while its step holds the page list', async () => {
+    render(<BrowserView {...shared} runID="run_1" />)
+    await ready()
+    controller = { ...peer, kind: 'assistant', control_session_id: 'card_drive' }
+    vi.mocked(api.devBrowserPages).mockImplementation(() => new Promise(() => {}))
+    act(() => poll())
+    expect(await screen.findByText('The Assistant is driving')).toBeDefined()
+  })
+
   it('gives the lease up on window blur and takes it back with the next action', async () => {
     const view = render(<BrowserView {...shared} runID="run_1" />)
     await ready()
