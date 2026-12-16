@@ -1,0 +1,11 @@
+viewport {"width":390,"height":844}
+sheet: x=0.0 right=390.0 cut=false
+waiting card: x=12.0 right=378.0 cut=false
+button Decline: x=29.0 right=190.0 cut=false
+button Send answer: x=202.0 right=361.0 cut=false
+button Stop: x=216.0 right=289.0 cut=false
+button Queue: x=297.0 right=378.0 cut=false
+ended card: x=12.0 right=378.0 cut=false
+button Dismiss: x=29.0 right=190.0 cut=false
+button Ask again: x=202.0 right=361.0 cut=false
+button Send: x=305.0 right=378.0 cut=false

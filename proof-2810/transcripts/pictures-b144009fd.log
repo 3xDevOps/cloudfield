@@ -1,0 +1,13 @@
+
+Running 8 tests using 1 worker
+
+  ✓  1 [chromium] › e2e/zz-proof-2810.spec.ts:9:3 › on › notes (59.5s)
+  ✓  2 [chromium] › e2e/zz-proof-2810.spec.ts:10:3 › on › wide and killed (48.2s)
+  ✓  3 [chromium] › e2e/zz-proof-2810.spec.ts:11:3 › on › answer card (12.7s)
+  ✓  4 [chromium] › e2e/zz-proof-2810.spec.ts:15:3 › off › no annotate (34.2s)
+  ✓  5 [mobile] › e2e/zz-proof-2810.mobile.spec.ts:9:3 › on › notes (1.0m)
+  ✓  6 [mobile] › e2e/zz-proof-2810.mobile.spec.ts:10:3 › on › wide and killed (47.9s)
+  ✓  7 [mobile] › e2e/zz-proof-2810.mobile.spec.ts:11:3 › on › answer card (14.2s)
+  ✓  8 [mobile] › e2e/zz-proof-2810.mobile.spec.ts:15:3 › off › no annotate (24.5s)
+
+  8 passed (5.1m)

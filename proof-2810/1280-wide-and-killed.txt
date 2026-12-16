@@ -1,0 +1,9 @@
+capture 1696x448
+1280: Annotate in viewport ratio as opened, no scroll: 1
+1280: header row text: terminal capture /  / Captured Dec 16, 2026, 12:36 PM · c365e2d01fa9d8a76016e9766004c855 /  / Annotate
+Fit aria-pressed: true
+Pin 1 mark: x=466 y=205 w=28
+Pin 2 mark: x=434 y=205 w=28
+run.kill: ok
+run status after kill: abandoned
+after Send to a killed session: alert=run.capture.feedback: session run-wpx5s4r7bg has ended; resume it first with run.resume (cloudfield resume run-wpx5s4r7bg) footer=Cancel | Send to session

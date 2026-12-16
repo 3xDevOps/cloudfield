@@ -1,0 +1,19 @@
+1280: Annotate in viewport ratio as opened, no scroll: 1
+1280: header row text: terminal capture /  / Captured Dec 16, 2026, 12:36 PM · 04f993a3410bfaaccc4dc33bcbe28e89 /  / Annotate
+Fit aria-pressed at open: true
+after placing pin 1 by click: note focused=true
+typed at once, no second click: Pin 1 note value="The prompt is cut off here."
+focused after Shift+Tab: Pin 1: The prompt is cut off here. focus-visible=true
+note rows marked (data-active): Pin 1
+after Add pin: Pin 3 note focused=false, in viewport ratio=1
+footer: Sent to Tidy the notes terminal |  | Open session | Close
+fields read-only: pin-note-0=true, pin-note-1=true, pin-note-2=true, capture-note=true
+Add pin disabled: true
+after send, Pin 1 mark focused: marked rows=0
+after send, Pin 1 mark pressed: marked rows=0, pins=3
+room message:
+1. At x=206, y=111: The prompt is cut off here.
+2. At x=447, y=268: This line wraps too early.
+3. At x=344, y=224: Added with the button.
+Both in the notes terminal.
+On capture 04f993a3410bfaaccc4dc33bcbe28e89 (evidence packet evid-n00yqnsqed, 688x448, captured 2026-12-16T12:36:16.847774527Z, terminal notes).

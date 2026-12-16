@@ -1,0 +1,8 @@
+
+Running 3 tests using 1 worker
+
+  ✓  1 [mobile] › e2e/capture-feedback.mobile.spec.ts:15:1 › a phone taps two pins on a retained capture and sends them to the session (43.4s)
+  ✓  2 [mobile] › e2e/capture-feedback.mobile.spec.ts:15:1 › a phone taps two pins on a retained capture and sends them to the session (43.7s)
+  ✓  3 [mobile] › e2e/capture-feedback.mobile.spec.ts:15:1 › a phone taps two pins on a retained capture and sends them to the session (37.6s)
+
+  3 passed (2.2m)

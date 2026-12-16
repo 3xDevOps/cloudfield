@@ -1,0 +1,56 @@
+- complementary "Assistant":
+  - heading "Assistant" [level=2]
+  - text: Claude Code · Ready
+  - toolbar "Assistant actions":
+    - button "Actions"
+    - button "New conversation"
+    - button "Close assistant"
+  - log "Assistant conversation":
+    - article:
+      - group "Answer Tidy the notes terminal's question":
+        - paragraph: Answer Tidy the notes terminal's question
+        - paragraph:
+          - code: question.answer
+        - text: can no longer run
+        - paragraph: As of 12:37 PM, out of date.
+        - term: Question
+        - definition: Which wrap width should the notes terminal use?
+        - term: Session's pick
+        - definition: a · 80 columns
+        - term: Session's reason
+        - definition: The other terminals in the project use 80.
+        - term: Answer
+        - definition: b · 100 columns
+        - term: Goes to
+        - definition: Tidy the notes terminal's inbox (session run-demo-notes)
+        - term: Sent as
+        - definition: your answer
+        - region "When it was made":
+          - heading "When it was made" [level=4]
+          - term: Question
+          - definition: open
+          - term: Answered by
+          - definition: alice
+          - term: Goes to
+          - definition: mail
+          - term: Read by
+          - definition: run-demo-notes
+          - term: Version
+          - definition: "1"
+        - paragraph: "Can no longer run. Nothing was run: the session replaced this question; it is at version 2 now."
+        - button "Dismiss"
+        - button "Ask again"
+    - article:
+      - text: Finished in 2s
+      - time: now
+  - list "Sent with this message":
+    - listitem:
+      - text: Page Home
+      - button "Remove page Home from the message"
+    - listitem:
+      - button "Inspect what is shared": Inspect
+  - textbox "Message the assistant":
+    - /placeholder: Ask Cloudfield
+  - button "Send" [disabled]
+  - status: The assistant finished its turn
+  - separator "Resize assistant"

@@ -1,0 +1,4 @@
+header rows: 0
+run.capture.feedback with assistant-actions off (gateway POST /api/v1/run.capture.feedback):
+/api/v1/run.capture.feedback: 403: {"error":{"code":-32001,"message":"run.capture.feedback: notes on a capture need the server option assistant-actions, which is off"}}
+
