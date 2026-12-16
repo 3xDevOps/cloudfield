@@ -1006,6 +1006,17 @@ func TestSwapSignalsOnlyAProcessThatIsTheSessionSupervisor(t *testing.T) {
 				t.Fatal("the swap script does not read /proc/")
 			}
 			script := `kill() { printf '%s\n' "$*" >> "$KILL_LOG"; echo 'n1 started' > "$STATE"; }` + "\n" + swap
+			lookup := exec.Command("/bin/sh", "-c", script, "aether-swap", "", "0", state, shellquote.Quote(state))
+			lookup.Env = append(os.Environ(), "KILL_LOG="+log, "STATE="+state)
+			if out, err := lookup.CombinedOutput(); err != nil {
+				t.Fatalf("the lookup: %v: %q", err, out)
+			}
+			if _, err := os.Stat(log); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("the lookup signalled a process (%v)", err)
+			}
+			if _, err := os.Stat(state); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("the lookup wrote the state file (%v)", err)
+			}
 			cmd := exec.Command("/bin/sh", "-c", script, "aether-swap", "n1", "0", state, shellquote.Quote(state))
 			cmd.Env = append(os.Environ(), "KILL_LOG="+log, "STATE="+state)
 			if out, err := cmd.CombinedOutput(); err != nil {
