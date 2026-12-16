@@ -355,8 +355,13 @@ func (s *Server) browserBatch(member domain.MemberID, c driveChange) driveSurfac
 				var reset protocol.DevBrowserResetResult
 				err = s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserReset, protocol.DevBrowserResetParams{DevBrowserTarget: target(hold).DevBrowserTarget, DevControlFence: hold.fence,
 					PageID: page.PageID, PageRevision: page.PageRevision, Host: approved}, &reset)
-				if refused := (*browser.Error)(nil); errors.As(err, &refused) && refused.Code == "stale_target" {
-					err = errNotReset
+				if refused := (*browser.Error)(nil); errors.As(err, &refused) {
+					switch {
+					case refused.Code == "stale_target":
+						err = errNotReset
+					case refused.Message == "Unknown browser operation":
+						err = errResetUnchecked
+					}
 				}
 			case protocol.DailyStepScroll:
 				err = s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserAction, protocol.DevBrowserActionParams{DevBrowserPageTarget: target(hold), DevControlFence: hold.fence,
@@ -391,6 +396,11 @@ func (s *Server) browserBatch(member domain.MemberID, c driveChange) driveSurfac
 }
 
 var errBrowserUnavailable = &protocol.Error{Code: protocol.CodeUnavailable, Message: "the browser is unavailable; the session's Browser tab says why."}
+
+// errResetUnchecked is a browser that does not know the reset bound to its
+// page, which it refuses before it closes anything.
+var errResetUnchecked = &protocol.Error{Code: protocol.CodeConflict, Message: "the session's browser is older than this server and cannot check a reset. " +
+	"Restart the session's browser, or reset it yourself in the Browser tab."}
 
 var errNotReset = &protocol.Error{Code: protocol.CodeConflict, Message: "the page changed; the browser was not reset."}
 

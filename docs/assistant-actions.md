@@ -712,13 +712,14 @@ scroll or a reload included, stops the steps after it ran. A reset runs
 only on the page, revision and host the steps before it left; the browser
 checks them again just before it closes its pages. A browser that cannot be
 reached is not restarted for it, and a browser started before this check
-existed refuses it:
+existed refuses it and closes nothing:
 
 - `Stopped at step 3: the page went to sso.example.com, not localhost:3000.`,
   or `Stopped after step 3: …` when it was the last step. The Assistant
   reads `Stopped at step 3: the page left the host the card showed.`, and
   no host at all.
 - `Stopped at step 4: the page changed; the browser was not reset.`
+- `Stopped at step 4: the session's browser is older than this server and cannot check a reset. Restart the session's browser, or reset it yourself in the Browser tab.`
 - `Stopped at step 2: the wait timed out after 10 seconds.`
 
 The steps take the browser only while nobody drives it:

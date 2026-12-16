@@ -44,6 +44,9 @@ type driveBrowser struct {
 	// unavailable, when set, is why the browser is unavailable, in the
 	// companion's words.
 	unavailable string
+	// older answers a reset bound to its page as a companion that knows
+	// only the plain reset does.
+	older bool
 }
 
 func newDriveBrowser() driveBrowser {
@@ -208,6 +211,12 @@ func (d *driveDev) browserCall(run domain.Run, p control.Principal, method strin
 		var req protocol.DevBrowserResetParams
 		if err := json.Unmarshal(raw, &req); err != nil {
 			return nil, err, true
+		}
+		d.mu.Lock()
+		older := d.browser.older
+		d.mu.Unlock()
+		if older {
+			return nil, fmt.Errorf("browser reset: %w", &browser.Error{Code: "invalid_request", Message: "Unknown browser operation"}), true
 		}
 		d.mu.Lock()
 		moved := req.PageID != d.browser.page.PageID || req.PageRevision != d.browser.page.PageRevision || req.Host != hostOf(d.browser.page.URL)
@@ -824,10 +833,11 @@ func TestDailyStepRanOnlyByItsOwnCall(t *testing.T) {
 
 // TestDailyBrowserResetSaysWhatItCloses: a card with a reset says, in its
 // step and in what is lost, that every page in the session's browser
-// closes.
+// closes; a browser too old to check the reset refuses it, closes nothing,
+// and the card says what to do instead.
 func TestDailyBrowserResetSaysWhatItCloses(t *testing.T) {
 	t.Parallel()
-	e, _ := newDriveEnv(t)
+	e, dev := newDriveEnv(t)
 	card := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10}, protocol.DailyStep{Kind: protocol.DailyStepReset}))
 	if row := card.Card.Body.Rows[2]; row[1] != "reset: every page in the session's browser closes, and a new browser starts" {
 		t.Errorf("reset row = %q", row)
@@ -837,6 +847,18 @@ func TestDailyBrowserResetSaysWhatItCloses(t *testing.T) {
 	}
 	if plain := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10})); plain.Card.Lost != "" {
 		t.Errorf("a card with no reset says it loses %q", plain.Card.Lost)
+	}
+	dev.mu.Lock()
+	dev.browser.older = true
+	dev.mu.Unlock()
+	_, perr := runDrive(t, e, e.member.ID, "card-older", card, card.Params)
+	if want := "Stopped at step 2: the session's browser is older than this server and cannot check a reset. Restart the session's browser, or reset it yourself in the Browser tab."; perr == nil || perr.Message != want {
+		t.Fatalf("reset on an older browser = %+v, want %q", perr, want)
+	}
+	dev.mu.Lock()
+	defer dev.mu.Unlock()
+	if dev.browser.session != browserOne || dev.browser.page.PageID != "page-1" {
+		t.Fatalf("an older browser's refused reset left %+v", dev.browser)
 	}
 }
 
