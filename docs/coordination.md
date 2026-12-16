@@ -1091,7 +1091,9 @@ or the browser only from a card the member approved
 [browser](assistant-actions.md#session-browser-and-captures)): it takes a
 surface only while nobody holds it, never by takeover, and holds it for at
 most 2 minutes, which a server restart ends. A person's takeover displaces
-it, as it displaces the agent. A terminal it started reads `started_by`
+it, as it displaces the agent, and ends its steps at the next one, or at a
+wait it is in. What it reads to make a card is no use of the session
+([idle release](failure-handling.md#idle-release)). A terminal it started reads `started_by`
 `assistant` and counts among the terminals people opened. Its browser
 lease is on the browser's surface, kind and id `browser`, whose
 incarnation is the browser's session id; an open that starts the browser
