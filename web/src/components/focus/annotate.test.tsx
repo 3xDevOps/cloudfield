@@ -395,6 +395,24 @@ test('a pin lands on the pixel under the pointer when it went down, though the p
   expect(vi.mocked(client.runCaptureFeedback).mock.calls[0][0].pins).toEqual([{ x: 320, y: 240, note: 'here' }])
 })
 
+test("on a phone, the tap's own mousedown on the new pin under the finger leaves the focus in its note", async () => {
+  atViewport(390, { pointer: 'coarse', height: 844 })
+  const was = Element.prototype.scrollIntoView
+  Element.prototype.scrollIntoView = vi.fn()
+  onTestFinished(() => { Element.prototype.scrollIntoView = was })
+  open()
+  const picture = await screen.findByAltText('The capture')
+  fireEvent.pointerDown(picture, { button: 0, clientX: 10, clientY: 10, pointerType: 'touch' })
+  fireEvent.pointerUp(picture, { button: 0, clientX: 10, clientY: 10, pointerType: 'touch' })
+  // The frame that focuses the note runs first; the mousedown the browser makes from the tap comes after, on the pin now under the finger.
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Pin 1')))
+  const pin = screen.getByRole('button', { name: /^Pin 1/ })
+  if (fireEvent.mouseDown(pin)) act(() => pin.focus())
+  fireEvent.mouseUp(pin)
+  fireEvent.click(pin)
+  expect(document.activeElement).toBe(screen.getByLabelText('Pin 1'))
+})
+
 test('Fit reads as selected while the picture fits, and as a button to press once zoomed', async () => {
   const user = userEvent.setup()
   open()

@@ -67,6 +67,9 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
   // Where one pointer's press on the picture began, and the capture pixel under it then; it places a pin on that pixel
   // only if it ends there, so a pan places none, and a second pointer, as in a pinch, ends it.
   const pressed = useRef<{ pointer: number; x: number; y: number; pixel: { x: number; y: number } } | null>(null)
+  // The pin a touch or pen tap just placed. The mousedown the browser makes from that tap comes after it, on the
+  // new pin under the finger, and would take the focus from its note.
+  const tapped = useRef<number | null>(null)
   const notes = useRef<(HTMLTextAreaElement | null)[]>([])
   const marks = useRef<(HTMLButtonElement | null)[]>([])
   const phone = useIsMobile()
@@ -174,6 +177,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
                   className="relative cursor-crosshair"
                   style={{ width: width * shown, height: height * shown }}
                   onPointerDown={(event) => {
+                    tapped.current = null
                     if (event.target !== event.currentTarget && !(event.target instanceof HTMLImageElement)) return
                     if (pressed.current || dragging.current) {
                       pressed.current = null
@@ -194,6 +198,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
                     if (start?.pointer !== event.pointerId) return
                     pressed.current = null
                     if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > slop) return
+                    if (event.pointerType !== 'mouse') tapped.current = pins.length
                     place({ ...start.pixel, note: '' }, false)
                   }}
                   onPointerCancel={(event) => {
@@ -214,6 +219,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
                       style={{ left: `${((pin.x + 0.5) / width) * 100}%`, top: `${((pin.y + 0.5) / height) * 100}%` }}
                       onPointerDown={(event) => {
                         event.stopPropagation()
+                        tapped.current = null
                         setActive(i)
                         if (pressed.current || dragging.current) {
                           pressed.current = null
@@ -221,6 +227,11 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
                         }
                         event.currentTarget.parentElement?.setPointerCapture(event.pointerId)
                         dragging.current = { pointer: event.pointerId, index: i }
+                      }}
+                      onMouseDown={(event) => {
+                        if (tapped.current !== i) return
+                        tapped.current = null
+                        event.preventDefault()
                       }}
                       onKeyDown={(event) => {
                         const by = event.shiftKey ? 10 : 1
