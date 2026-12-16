@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // agentSettingsFiles are the files of a work tree that a supported agent
@@ -140,7 +141,7 @@ func (r *resetRun) setAsideAgentSettings(base string, git ResetGit) error {
 	if len(others) > 0 {
 		names := make([]string, 0, min(len(others), maxChangedNames))
 		for _, rel := range others[:min(len(others), maxChangedNames)] {
-			names = append(names, noteName(rel))
+			names = append(names, listedName(rel))
 		}
 		list := strings.Join(names, ", ")
 		if more := len(others) - len(names); more > 0 {
@@ -155,6 +156,16 @@ func (r *resetRun) setAsideAgentSettings(base string, git ResetGit) error {
 		r.note(LFSConfigChanged)
 	}
 	return nil
+}
+
+// listedName is rel as the list of other changes names it: as noteName
+// gives it, in single quotes where noteName does not quote it, so no name
+// reads as a sentence of the note.
+func listedName(rel string) string {
+	if utf8.ValidString(rel) && strings.IndexFunc(rel, unseen) < 0 {
+		return shellQuote(noteName(rel))
+	}
+	return noteName(rel)
 }
 
 // linksToChanged lists, sorted, each symlink of links, those base holds

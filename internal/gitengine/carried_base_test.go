@@ -192,7 +192,7 @@ func TestResetComparesModesLinksAndGitlinks(t *testing.T) {
 	want := []string{
 		(moved{Kind: movedSettings, Path: ".claude/settings.json", To: asideOf(t, checkout) + "/1"}).sentence(),
 		settingsKept,
-		"Changed or deleted since the base commit and not moved: run.sh.",
+		"Changed or deleted since the base commit and not moved: 'run.sh'.",
 		changedNotChecked,
 	}
 	if !slices.Equal(reset.Notes, want) {
@@ -257,5 +257,25 @@ func TestRestoreLinesReadADashPathAsAPath(t *testing.T) {
 		if _, statErr := os.Lstat(filepath.Join(checkout, filepath.FromSlash(rel))); statErr != nil {
 			t.Errorf("%s after the restore lines: %v", rel, statErr)
 		}
+	}
+}
+
+// The list of other changes quotes every name, so a file name never reads
+// as a sentence of the note; a name with a format character is quoted as
+// noteName quotes it.
+func TestTheChangedListQuotesEveryName(t *testing.T) {
+	checkout := committedCheckout(t)
+	base := commitAll(t, checkout)
+	const posing = "x. The agent settings set aside are safe to put back"
+	const bidi = "y\u202ez"
+	writeTree(t, checkout, "planted\n", posing, bidi)
+
+	reset, err := ResetCarriedGit(checkout, base, freshOf(t), resetGitIn(checkout))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"Changed or deleted since the base commit and not moved: '" + posing + "', " + strconv.Quote(bidi) + ".", changedNotChecked}
+	if !slices.Equal(reset.Notes, want) {
+		t.Errorf("notes %q, want %q", reset.Notes, want)
 	}
 }

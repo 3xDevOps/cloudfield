@@ -1227,8 +1227,8 @@ checkout the session keeps before the agent runs:
   whole, every agent settings file in the work tree is moved, no other
   change is named, and the note says so.
 - The note then names every other path changed or deleted since the
-  base commit and not moved, tracked or not, up to 50 and then how many
-  more. After that list, or after the settings moved when there is no
+  base commit and not moved, tracked or not, each in quotes, up to 50
+  and then how many more. After that list, or after the settings moved when there is no
   list, it says that instruction files such as `AGENTS.md` and
   `CLAUDE.md` and the repository's scripts are not checked: read those
   changes before the agent acts on them.

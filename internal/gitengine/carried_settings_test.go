@@ -204,7 +204,7 @@ func TestResetNamesTheOtherChangedFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "Changed or deleted since the base commit and not moved: CLAUDE.md, gone.txt, new, scripts/build.sh."
+	want := "Changed or deleted since the base commit and not moved: 'CLAUDE.md', 'gone.txt', 'new', 'scripts/build.sh'."
 	if !slices.Contains(reset.Notes, want) || !slices.Contains(reset.Notes, changedNotChecked) {
 		t.Errorf("notes %q, want %q and changedNotChecked", reset.Notes, want)
 	}
@@ -219,7 +219,7 @@ func TestResetNamesTheOtherChangedFiles(t *testing.T) {
 	if reset, err = ResetCarriedGit(checkout, base, freshOf(t), resetGitIn(checkout)); err != nil {
 		t.Fatal(err)
 	}
-	want = "Changed or deleted since the base commit and not moved: " + strings.Join(many[:maxChangedNames], ", ") + " and 3 more."
+	want = "Changed or deleted since the base commit and not moved: '" + strings.Join(many[:maxChangedNames], "', '") + "' and 3 more."
 	if !slices.Contains(reset.Notes, want) {
 		t.Errorf("notes %q, want %q", reset.Notes, want)
 	}
@@ -258,7 +258,7 @@ func TestResetMovesNestedSkills(t *testing.T) {
 		(moved{Kind: movedSettings, Path: "deep/x/.claude/skills", To: aside + "/2"}).sentence(),
 		(moved{Kind: movedSettings, Path: "linked/.claude", To: aside + "/3"}).sentence(),
 		settingsKept,
-		"Changed or deleted since the base commit and not moved: kept.",
+		"Changed or deleted since the base commit and not moved: 'kept'.",
 		changedNotChecked,
 	}
 	if !slices.Equal(reset.Notes, want) {
@@ -313,7 +313,7 @@ func TestResetMovesAnUnchangedLinkToAChangedTarget(t *testing.T) {
 		(moved{Kind: movedSettingsLink, Path: ".gemini/settings.json", To: aside + "/3"}).sentence(),
 		(moved{Kind: movedSettingsLink, Path: ".pi", To: aside + "/4"}).sentence(),
 		settingsKept,
-		"Changed or deleted since the base commit and not moved: config/claude.json, new, shared/skills/b.",
+		"Changed or deleted since the base commit and not moved: 'config/claude.json', 'new', 'shared/skills/b'.",
 		changedNotChecked,
 	}
 	if !slices.Equal(reset.Notes, want) {
@@ -343,11 +343,11 @@ func TestResetMovesNoSettingsThroughALinkedFolder(t *testing.T) {
 		wantNamed    string
 	}{
 		{"folder moved and linked", "../apps/web", []string{"apps/web/.claude/skills/a/SKILL.md"},
-			"Changed or deleted since the base commit and not moved: packages/web, packages/web/.claude/skills/a/SKILL.md."},
+			"Changed or deleted since the base commit and not moved: 'packages/web', 'packages/web/.claude/skills/a/SKILL.md'."},
 		{"linked to an unchanged skill", "../shared", nil,
-			"Changed or deleted since the base commit and not moved: packages/web, packages/web/.claude/skills/a/SKILL.md."},
+			"Changed or deleted since the base commit and not moved: 'packages/web', 'packages/web/.claude/skills/a/SKILL.md'."},
 		{"linked to a link whose target changed", "../shared", nil,
-			"Changed or deleted since the base commit and not moved: config.json, packages/web, packages/web/.claude/skills/a/SKILL.md, packages/web/.claude/skills/x."},
+			"Changed or deleted since the base commit and not moved: 'config.json', 'packages/web', 'packages/web/.claude/skills/a/SKILL.md', 'packages/web/.claude/skills/x'."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			checkout := committedCheckout(t)
@@ -528,7 +528,7 @@ func TestResetMovesTheTopEnvOnlyForAGeminiSession(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, statErr := os.Lstat(filepath.Join(checkout, geminiEnv))
-		listed := slices.Contains(reset.Notes, "Changed or deleted since the base commit and not moved: .env.")
+		listed := slices.Contains(reset.Notes, "Changed or deleted since the base commit and not moved: '.env'.")
 		if !tc.moves {
 			if statErr != nil || !listed || len(reset.Notes) != 2 {
 				t.Errorf("%s session: .env %v, notes %q; want it kept and only listed", tc.agent, statErr, reset.Notes)
@@ -557,7 +557,7 @@ func TestResetMovesTheTopEnvOnlyForAGeminiSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	reset, err = ResetCarriedGit(checkout, base, fresh, resetGitIn(checkout))
-	if err != nil || !slices.Contains(reset.Notes, "Changed or deleted since the base commit and not moved: .env.") {
+	if err != nil || !slices.Contains(reset.Notes, "Changed or deleted since the base commit and not moved: '.env'.") {
 		t.Errorf("a deleted .env: %v, notes %q; want it named as changed", err, reset.Notes)
 	}
 }
@@ -634,8 +634,8 @@ func TestResetNamesDeletedSettingsAndMovesNothingMissing(t *testing.T) {
 	if _, statErr := os.Lstat(filepath.Join(checkout, ".claude", "commands", "kept.md")); statErr != nil {
 		t.Errorf("kept.md, unchanged, was moved: %v", statErr)
 	}
-	want := "Changed or deleted since the base commit and not moved: .claude/commands/c-0.md, "
-	listed := slices.ContainsFunc(reset.Notes, func(n string) bool { return strings.HasPrefix(n, want) && strings.Contains(n, ".mcp.json") })
+	want := "Changed or deleted since the base commit and not moved: '.claude/commands/c-0.md', "
+	listed := slices.ContainsFunc(reset.Notes, func(n string) bool { return strings.HasPrefix(n, want) && strings.Contains(n, "'.mcp.json'") })
 	if !listed || slices.ContainsFunc(reset.Notes, func(n string) bool { return strings.HasPrefix(n, "Agent settings") }) {
 		t.Errorf("notes %q, want the deleted files named and nothing moved", reset.Notes)
 	}
