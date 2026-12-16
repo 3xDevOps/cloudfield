@@ -770,3 +770,43 @@ func TestAMessageAboutASessionGoesWithIt(t *testing.T) {
 		t.Errorf("%d messages about the deleted session left, %v; want none", left, err)
 	}
 }
+
+// TestARelayWrittenBeforeItsSourceIsAboutTheWatchedRun: a watch's relay
+// written before messages carried the run they are about takes the
+// watched run on the upgrade; other messages keep none.
+func TestARelayWrittenBeforeItsSourceIsAboutTheWatchedRun(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "aether.db")
+	raw := openLegacy(t, path, 182)
+	if _, execErr := raw.Exec(`
+		INSERT INTO members (id, display_name, public_key, color, role, created_at)
+			VALUES ('m1', 'Ada', ?, '#e6194b', 'admin', 1);
+		INSERT INTO workspaces (id, name, created_at, environment, base_branch, steer_others, origin)
+			VALUES ('w1', 'proj', 1, '{}', 'main', '', '');
+		INSERT INTO runs (id, workspace_id, member_id, task, harness, mode, status, branch, worktree, created_at)
+			VALUES ('watched', 'w1', 'm1', 'a', 'claude', 'tui', 'running', 'a', 'w', 1);
+		INSERT INTO runs (id, workspace_id, member_id, task, harness, mode, status, branch, worktree, created_at)
+			VALUES ('reader', 'w1', 'm1', 'b', 'claude', 'tui', 'running', 'b', 'w', 1);
+		INSERT INTO watches (id, member_id, workspace_id, target_kind, run_id, conditions, source, state, created_at, updated_at, expires_at)
+			VALUES ('watch-1', 'm1', 'w1', 'run', 'watched', '[]', 'cli', 'active', 1, 1, 2);
+		INSERT INTO run_messages (id, workspace_id, from_run, to_run, body, kind, correlation_id, idempotency_key, created_at)
+			VALUES ('relayed', 'w1', 'reader', 'reader', 'a notice', 'message', 'watch-1', 'relay:n1:reader', 1);
+		INSERT INTO run_messages (id, workspace_id, from_run, to_run, body, kind, correlation_id, idempotency_key, created_at)
+			VALUES ('sent', 'w1', 'watched', 'reader', 'mail', 'message', '', 'k1', 1);
+	`, testKey(t, "")); execErr != nil {
+		t.Fatalf("seed rows: %v", execErr)
+	}
+	if closeErr := raw.Close(); closeErr != nil {
+		t.Fatalf("close raw: %v", closeErr)
+	}
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	for id, want := range map[string]string{"relayed": "watched", "sent": ""} {
+		var source string
+		if err := db.db.QueryRow(`SELECT COALESCE(source_run, '') FROM run_messages WHERE id = ?`, id).Scan(&source); err != nil || source != want {
+			t.Errorf("message %s is about %q, %v; want %q", id, source, err, want)
+		}
+	}
+}
