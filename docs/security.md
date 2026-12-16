@@ -1223,7 +1223,8 @@ checkout the session keeps before the agent runs:
 - The reset decides what is new or changed by comparing the work tree
   with the base commit the server recorded. It reads that commit and its
   trees from the checkout only where each hashes to its id, and it does
-  not read the checkout's index. When the base commit cannot be read
+  not read the checkout's index. A file larger than 1 GiB counts as
+  changed without being read. When the base commit cannot be read
   whole, or its commit and trees hold more than 1,048,576 entries or
   256 MiB, every agent settings file in the work tree is moved, no other
   change is named, and the note says so.

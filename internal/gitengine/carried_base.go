@@ -18,6 +18,10 @@ import (
 // take a base commit's tree.
 var maxBaseBytes = 256 << 20
 
+// maxHashBytes bounds the size of a work tree file a reset hashes to
+// compare with its base commit; a larger one counts as changed.
+var maxHashBytes int64 = 1 << 30
+
 // errBaseUnread wraps every reason a reset cannot take the base commit's
 // tree from the checkout.
 var errBaseUnread = errors.New("the base commit could not be read whole from the checkout")
@@ -238,7 +242,8 @@ func (r *resetRun) compareWorkTree(t *baseTree) (treeChanges, error) {
 }
 
 // sameAsBase reports whether rel, a file or symlink of the work tree, has
-// f's mode and content, and gives a symlink's target.
+// f's mode and content, and gives a symlink's target. A file of more than
+// maxHashBytes is not hashed and differs.
 func (r *resetRun) sameAsBase(rel string, f baseFile, format string) (bool, string, error) {
 	info, err := r.root.Lstat(rel)
 	if err != nil {
@@ -254,7 +259,7 @@ func (r *resetRun) sameAsBase(rel string, f baseFile, format string) (bool, stri
 		}
 		return objectID(format, "blob", target) == f.id, target, nil
 	}
-	if f.mode == "120000" || !info.Mode().IsRegular() || (f.mode == "100755") != (info.Mode()&0o100 != 0) {
+	if f.mode == "120000" || !info.Mode().IsRegular() || (f.mode == "100755") != (info.Mode()&0o100 != 0) || info.Size() > maxHashBytes {
 		return false, "", nil
 	}
 	id, err := blobID(context.Background(), r.root, rel, uint64(info.Size()), format)

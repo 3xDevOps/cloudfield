@@ -433,3 +433,37 @@ func TestReadObjectsTakesOnlyTheCheckedSize(t *testing.T) {
 		t.Error("an object of another size than checked was read")
 	}
 }
+
+// A file larger than a reset hashes counts as changed: an agent settings
+// file is moved and any other file named.
+func TestResetCountsAFileOverTheHashBoundAsChanged(t *testing.T) {
+	defer func(was int64) { maxHashBytes = was }(maxHashBytes)
+	for _, over := range []bool{false, true} {
+		t.Run("over "+strconv.FormatBool(over), func(t *testing.T) {
+			checkout := committedCheckout(t)
+			writeTree(t, checkout, "committed\n", ".mcp.json", "data.bin")
+			base := commitAll(t, checkout)
+			maxHashBytes = int64(len("committed\n"))
+			if over {
+				maxHashBytes--
+			}
+
+			reset, err := ResetCarriedGit(checkout, base, freshOf(t), resetGitIn(checkout))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want []string
+			if over {
+				want = []string{
+					(moved{Kind: movedSettings, Path: ".mcp.json", To: asideOf(t, checkout) + "/1"}).sentence(),
+					settingsKept,
+					"Changed or deleted since the base commit and not moved: 'data.bin'.",
+					changedNotChecked,
+				}
+			}
+			if !slices.Equal(reset.Notes, want) {
+				t.Errorf("notes %q, want %q", reset.Notes, want)
+			}
+		})
+	}
+}
