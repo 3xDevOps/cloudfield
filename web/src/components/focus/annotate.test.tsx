@@ -236,6 +236,36 @@ test('Add pin lands at the centre of the part of the picture in view, at Fit and
   expect(vi.mocked(client.runCaptureFeedback).mock.calls[0][0].pins).toEqual([{ x: 640, y: 360, note: 'fit' }, { x: 695, y: 300, note: 'crop' }])
 })
 
+test('Add pin over a pin at the centre places the new one beside it, inside what is in view', async () => {
+  const user = userEvent.setup()
+  const client = fakeApi()
+  const wide = { ...capture, width: 1280, height: 720 }
+  const rect = (left: number, top: number, width: number, height: number) =>
+    ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }) as DOMRect
+  const drawn = rect(0, 0, 390, 219.375)
+  vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+    return (this as HTMLElement).dataset?.testid === 'annotate-picture' ? drawn : rect(0, 0, 390, 400)
+  })
+  render(<Annotate runID="run-1" packetID="packet-1" capture={wide} session="Fix login" open onOpenChange={() => {}} onOpenSession={() => {}} client={client} />)
+  await screen.findByAltText('The capture')
+  for (let i = 0; i < 3; i++) await user.click(screen.getByRole('button', { name: 'Add pin' }))
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Pin 3/ })))
+  for (const i of [1, 2, 3]) await user.type(screen.getByLabelText(`Pin ${i}`), `p${i}`)
+  await user.click(screen.getByRole('button', { name: 'Send to session' }))
+  const pins = vi.mocked(client.runCaptureFeedback).mock.calls[0][0].pins
+  expect(pins[0]).toEqual({ x: 640, y: 360, note: 'p1' })
+  const scale = drawn.width / wide.width
+  const onScreen = pins.map((p) => ({ x: p.x * scale, y: p.y * scale }))
+  // A pin is 28 px across: each pair stays at least that far apart, and every pin inside the picture.
+  for (const [i, a] of onScreen.entries()) {
+    expect(a.x - 14).toBeGreaterThanOrEqual(0)
+    expect(a.y - 14).toBeGreaterThanOrEqual(0)
+    expect(a.x + 14).toBeLessThanOrEqual(drawn.width)
+    expect(a.y + 14).toBeLessThanOrEqual(drawn.height)
+    for (const b of onScreen.slice(i + 1)) expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(28)
+  }
+})
+
 test('while the notes send, the dialog stays open at its zoom until the result shows', async () => {
   const user = userEvent.setup()
   const client = fakeApi()

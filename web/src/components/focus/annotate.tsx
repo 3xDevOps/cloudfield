@@ -21,6 +21,11 @@ export interface Pin {
 }
 
 /** The capture pixel under a point of the picture as drawn in `box`, whatever its zoom; the edges clamp to the last pixel. */
+/** Half a pin's 28 px, the size-7 of its mark. */
+const pinRadius = 14
+/** Centre to centre, Add pin keeps a new pin this far from the others, with room for rounding to a pixel of the picture. */
+const pinGap = 2 * pinRadius + 4
+
 export function pixelAt(clientX: number, clientY: number, box: { left: number; top: number; width: number; height: number }, width: number, height: number): { x: number; y: number } {
   const clamp = (n: number, size: number) => Math.min(size - 1, Math.max(0, Math.floor(n)))
   return { x: clamp(((clientX - box.left) / box.width) * width, width), y: clamp(((clientY - box.top) / box.height) * height, height) }
@@ -85,7 +90,15 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
     const top = Math.max(view.top, drawn.top)
     const right = Math.min(view.right, drawn.right)
     const bottom = Math.min(view.bottom, drawn.bottom)
-    const { x, y } = pixelAt((left + right) / 2, (top + bottom) / 2, drawn, width, height)
+    const cx = (left + right) / 2
+    const cy = (top + bottom) / 2
+    const onScreen = pins.map((p) => ({ x: drawn.left + ((p.x + 0.5) / width) * drawn.width, y: drawn.top + ((p.y + 0.5) / height) * drawn.height }))
+    const free = (sx: number, sy: number) =>
+      sx - pinRadius >= left && sx + pinRadius <= right && sy - pinRadius >= top && sy + pinRadius <= bottom &&
+      onScreen.every((p) => Math.hypot(p.x - sx, p.y - sy) >= pinGap)
+    const rings = [[0, 0], ...Array.from({ length: 8 }, (_, k) => k + 1).flatMap((k) => [[k, 0], [0, k], [-k, 0], [0, -k], [k, k], [-k, k], [k, -k], [-k, -k]])]
+    const [dx, dy] = rings.find(([dx, dy]) => free(cx + dx * pinGap, cy + dy * pinGap)) ?? [0, 0]
+    const { x, y } = pixelAt(cx + dx * pinGap, cy + dy * pinGap, drawn, width, height)
     edit([...pins, { x, y, note: '' }])
     requestAnimationFrame(() => marks.current[pins.length]?.focus())
   }
