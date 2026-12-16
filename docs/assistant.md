@@ -1402,6 +1402,8 @@ Nothing starts while the assistant is off or its
 [hold](#what-waits-when-you-turn-it-on-again) stands, while you
 [Pause](#grants-and-pause), in a workspace whose grant you revoked, while
 its sign-in has ended, or until its account's usage limit resets.
+While a workspace or the server is paused (`cfd grant pause --workspace`
+or `--server`), a turn records no pick for a session there.
 Turning the assistant off, Pause and revoking a grant stop a one-off
 session that runs. A message you send meanwhile waits behind it. Its
 transcript is kept 30 days under `one-offs/` in your assistant

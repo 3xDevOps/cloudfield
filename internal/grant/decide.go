@@ -452,8 +452,22 @@ func (d *Decider) scopeRefusal(ctx context.Context, c Call) (dec Decision, stop 
 	if workspace != "" {
 		workspaces = append([]domain.WorkspaceID{workspace}, workspaces...)
 	}
+	return d.workspacesRefusal(ctx, c.Member, workspaces)
+}
+
+// pausedRefusal refuses a call acting in workspaces while the server or
+// one of them is paused; stop is false otherwise.
+func (d *Decider) pausedRefusal(ctx context.Context, member domain.MemberID, workspaces []domain.WorkspaceID) (Decision, bool, error) {
+	if dec, stop, err := d.serverRefusal(ctx); stop {
+		return dec, stop, err
+	}
+	return d.workspacesRefusal(ctx, member, workspaces)
+}
+
+// workspacesRefusal refuses a call while one of workspaces is paused.
+func (d *Decider) workspacesRefusal(ctx context.Context, member domain.MemberID, workspaces []domain.WorkspaceID) (Decision, bool, error) {
 	for _, ws := range workspaces {
-		a, aerr := d.Store.DelegateAuthority(ctx, c.Member, ws)
+		a, aerr := d.Store.DelegateAuthority(ctx, member, ws)
 		if errors.Is(aerr, store.ErrNotFound) {
 			continue
 		}
