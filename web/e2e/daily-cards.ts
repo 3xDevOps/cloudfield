@@ -157,6 +157,17 @@ export async function plantDaily(page: Page) {
       stream(frame('turn_start', {}), ...asked, call(card, 'in_progress'), { status: status('running') })
       cardsChanged()
     },
+    /** The person approved the card and its call runs: the server records the approval under the action id the end uses. */
+    approve: (card: Card) => {
+      const was = waiting.get(card.id)
+      waiting.delete(card.id)
+      const record = {
+        id: `rec-${card.id}`, method: card.method, summary: card.summary, target: { run_id: card.input.run_id, workspace_id: card.input.workspace_id },
+        outcome: 'approved', approval: 'card', confirmation_id: card.id, created_at: was?.created_at ?? at(), decided_at: at(), daily: card.daily,
+      }
+      stream({ status: status('running') }, frame('notice', { notice: { severity: 'info', title: `Approved: ${card.summary}`, action: record } }))
+      cardsChanged()
+    },
     /** The card ends as the server records it: done, a fact changed, declined or expired; the Assistant then says `reply` when given. */
     end: (card: Card, outcome: 'succeeded' | 'failed' | 'declined' | 'expired', error?: string, reply?: string) => {
       const was = waiting.get(card.id)

@@ -1,0 +1,92 @@
+// Terminal cards: a batch of resizes runs with Stop in sight, marks each
+// step it sent, and says at which step and why it stopped. The Assistant is
+// planted (daily-cards.ts), so the server's batch ends are planted in the
+// words internal/sshd/daily_drive.go writes; the batch runner, its lease and
+// a person's takeover are covered by the daily_drive tests in internal/sshd.
+
+import type { Locator, Page } from '@playwright/test'
+import { type Card, dailyOptions, plantDaily, shop } from './daily-cards'
+import { expect, test } from './fixtures'
+
+test.use({ serverOptions: dailyOptions, colorScheme: 'dark' })
+
+const runID = 'run-login-redirect'
+const label = 'Limit the login redirect to same-origin paths'
+const sizes = ['100 × 30', '120 × 40', '90 × 20']
+
+const resizeCard: Card = {
+  id: 'card-drive',
+  method: 'daily.drive',
+  tool: 'aether_session_drive',
+  input: { action: 'terminal_steps', run_id: runID, terminal_id: 'shell', steps: [{ kind: 'resize', cols: 100, rows: 30 }, { kind: 'resize', cols: 120, rows: 40 }, { kind: 'resize', cols: 90, rows: 20 }] },
+  summary: `Resize terminal shell: ${label}`,
+  daily: {
+    title: 'Resize terminal shell',
+    target: { kind: 'run', id: runID, label },
+    lines: [{ label: 'Session', value: 'yours' }, { label: 'Terminal', value: 'shell' }, { label: 'Started by', value: 'A person' }, { label: 'Size now', value: '80 × 24' }],
+    body: { kind: 'table', label: 'Steps', rows: [['Step', 'Exactly what is sent'], ...sizes.map((size, i) => [String(i + 1), `resize to ${size}`])] },
+    facts: [{ name: 'incarnation', label: 'Terminal incarnation', value: '8f3a51c2d9e04b7a6c1d2e3f40516273' }, { name: 'process', label: 'Process', value: 'running' }],
+    confirm: 'Resize',
+    warning: 'Takes the terminal only if nobody is driving it, for at most 2 minutes.',
+  },
+}
+
+async function running(page: Page, alice: { url: string }) {
+  const planted = await plantDaily(page)
+  await page.goto(`${alice.url}&assistant=1`)
+  await planted.connected()
+  planted.raise(resizeCard)
+  const assistant = page.locator('#assistant')
+  await assistant.getByRole('group', { name: `Approve this action? ${resizeCard.summary}` }).getByRole('button', { name: 'Resize' }).click()
+  await expect.poll(() => planted.confirmed.length).toBe(1)
+  planted.approve(resizeCard)
+  const card = assistant.getByRole('group', { name: resizeCard.daily.title, exact: true })
+  await expect(card).toContainText('Running. Stop ends it before its next step.')
+  return { planted, card }
+}
+
+const step = (card: Locator, cell: string) => card.getByRole('region', { name: /^Steps/ }).getByText(cell, { exact: true })
+
+test('a batch shows Stop while it runs and marks every step once done', async ({ page, aether }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const { alice } = await shop(aether)
+  const { planted, card } = await running(page, alice)
+  for (const size of sizes) await expect(step(card, `resize to ${size}`)).toBeVisible()
+  await expect(card.getByRole('button', { name: 'Stop' })).toBeInViewport()
+
+  planted.end(resizeCard, 'succeeded')
+  await expect(card).toContainText(/Done · \S/)
+  for (const n of ['✓ 1', '✓ 2', '✓ 3']) await expect(step(card, n)).toBeVisible()
+  await expect(card.getByRole('button', { name: 'Stop' })).toBeHidden()
+})
+
+test('Stop on a phone ends the batch of its card, and the card says where it stopped', async ({ page, aether }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const { alice } = await shop(aether)
+  const stops: unknown[] = []
+  await page.route('**/api/v1/daily.drive.stop', (route) => {
+    stops.push(route.request().postDataJSON())
+    return route.fulfill({ json: { stopped: true } })
+  })
+  const { planted, card } = await running(page, alice)
+  const stop = card.getByRole('button', { name: 'Stop' })
+  await expect(stop).toBeInViewport()
+  await stop.click()
+  await expect.poll(() => stops).toEqual([{ card_id: resizeCard.id }])
+  await expect(card).toContainText('Stopping before the next step.')
+
+  planted.end(resizeCard, 'failed', 'Stopped at step 2: you pressed Stop.')
+  await expect(card).toContainText('Stopped at step 2: you pressed Stop.')
+  await expect(step(card, '✓ 1')).toBeVisible()
+  await expect(step(card, '2')).toBeVisible()
+})
+
+test('a batch a person took over says who, and marks only the steps sent before', async ({ page, aether }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const { alice } = await shop(aether)
+  const { planted, card } = await running(page, alice)
+  planted.end(resizeCard, 'failed', 'Stopped at step 3: you took over.')
+  await expect(card).toContainText('Stopped at step 3: you took over.')
+  await expect(card).not.toContainText('Can no longer run.')
+  for (const n of ['✓ 1', '✓ 2', '3']) await expect(step(card, n)).toBeVisible()
+})
