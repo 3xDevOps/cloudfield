@@ -275,6 +275,32 @@ describe('daily card', () => {
     expect(screen.getByText(/Cannot be undone: the captures are deleted/)).toBeTruthy()
   })
 
+  it('shows the hosts of a browser card first, above its address and steps', () => {
+    const steps: DailyCard = {
+      title: 'Use the browser',
+      target: { kind: 'run', id: 'run-1', label: 'Fix login' },
+      lines: [{ label: 'Session', value: 'yours' }, { label: 'Page', value: 'http://localhost:3000/login' }, { label: 'Title', value: 'Sign in' }, { label: 'Host', value: 'sso.example.test' }],
+      body: { kind: 'table', label: 'Steps', rows: [['Step', 'Exactly what is sent'], ['1', 'navigate: http://sso.example.test/']] },
+      facts: [],
+      confirm: 'Use the browser',
+    }
+    const open: DailyCard = {
+      title: 'Open the browser',
+      target: { kind: 'run', id: 'run-1', label: 'Fix login' },
+      lines: [{ label: 'Session', value: 'yours' }, { label: 'Browser', value: 'Not started; opening starts it' }, { label: 'Host', value: 'localhost:3000' }],
+      body: { kind: 'text', label: 'URL', text: 'http://localhost:3000/' },
+      facts: [],
+      confirm: 'Open browser',
+    }
+    for (const [daily, first] of [[steps, 'Page'], [open, 'Session']] as const) {
+      cleanup()
+      render(<ConfirmationCard confirmation={{ ...card(), method: 'daily.drive', params: { run_id: 'run-1' }, daily }} />)
+      const host = screen.getByText('Host')
+      expect(follows(screen.getByRole('region', { name: new RegExp(daily.body!.label) }), host)).toBe(true)
+      expect(follows(screen.getByText(first), host)).toBe(true)
+    }
+  })
+
   it('keeps the buttons in a bar outside the scrolling input at 390 wide', () => {
     atViewport(390, { pointer: 'coarse' })
     render(<ConfirmationCard confirmation={card({ body: { kind: 'diff', label: 'The whole change', text: diffOf(1000) } })} />)

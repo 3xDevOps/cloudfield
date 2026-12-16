@@ -164,13 +164,16 @@ const shownBy = (fact: { label: string; value: string }, lines: { label: string;
  */
 export function DailyCardBody({ daily, reason, before, waiting }: { daily: DailyCard; reason?: string; before?: boolean; waiting?: boolean }) {
   const said = (label: string) => (before ? pastLabels[label] ?? label : label)
-  const lines = daily.lines.map((row) => ({ ...row, label: said(row.label), fact: false }))
+  // A browser card names each host it goes to first, above its address and steps.
+  const hosts = daily.lines.filter((row) => row.label === 'Host').map((row) => ({ ...row, fact: false }))
+  const lines = daily.lines.filter((row) => row.label !== 'Host').map((row) => ({ ...row, label: said(row.label), fact: false }))
   const me = useStore((s) => s.info?.member.id)
   // A fact pins the member's id; the person reads their own as "you".
   const facts = daily.facts.filter((fact) => !shownBy(fact, daily.lines))
     .map((row) => ({ ...row, value: row.name === 'member' && row.value === me ? 'you' : row.value, fact: true, dim: fingerprints.has(row.name) }))
   return (
     <>
+      <Rows rows={hosts} />
       {daily.body && <Input body={{ ...daily.body, label: said(daily.body.label) }} />}
       {waiting && lines.length > 0 ? (
         <>
