@@ -449,7 +449,7 @@ export interface RunCarryState {
   pre_setup?: boolean
   /** A live root session no mark carries, started after setup where the launch rule carries the owner's launches now. */
   ordinary?: boolean
-  /** Sent while the server carries no session, for one that started confined and still runs so. */
+  /** Sent while the server carries no session, for one that started as a carried session and still runs as one. */
   still_carried?: boolean
   /** The sessions of the tree below its root, which its mark covers too. */
   subsessions?: number

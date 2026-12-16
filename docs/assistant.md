@@ -311,11 +311,11 @@ line covers too. Only you see it.
   your level is saved, your Assistant is on and your grant there answers
   questions
 
-With the option off, a session whose sandbox started confined keeps running
-confined. Its line reads `This session started as a carried session and still
-runs as one. Its merges come to you as requests on Needs you.`, with no
-buttons, and `cloudfield session lift` is refused with `started as a carried
-session and still runs as one, but it is not carried now`.
+With the option off, a session that started as a carried session keeps
+running as one. Its line reads `This session started as a carried session
+and still runs as one. Its merges come to you as requests on Needs you.`,
+with no buttons, and `cloudfield session lift` is refused with `started as
+a carried session and still runs as one, but it is not carried now`.
 
 The buttons beside the line, stacked below it on a phone, change it for the
 whole tree: **Ask me first on this one**, **Let it answer**, **Take over**,
