@@ -153,7 +153,9 @@ func (d *DB) AssistantSetup(ctx context.Context, m domain.MemberID) (*SetupRecor
 
 // SetUpAt returns when member set up their Assistant, for a setup saved
 // with its defaults, its answers or their settings kept: when they
-// answered it, else its last save. ok is false before that.
+// answered it, else when they took it, else its last save, which only a
+// setup neither answered nor taken has. A later save leaves it where it
+// is. ok is false before that.
 func (d *DB) SetUpAt(ctx context.Context, m domain.MemberID) (at time.Time, ok bool, err error) {
 	r, err := getSetup(ctx, d.db, m)
 	if errors.Is(err, ErrNotFound) {
@@ -167,8 +169,11 @@ func (d *DB) SetUpAt(ctx context.Context, m domain.MemberID) (at time.Time, ok b
 	default:
 		return time.Time{}, false, nil
 	}
-	if r.AnsweredAt != nil {
+	switch {
+	case r.AnsweredAt != nil:
 		return *r.AnsweredAt, true, nil
+	case r.TakenAt != nil:
+		return *r.TakenAt, true, nil
 	}
 	return r.ChangedAt, true, nil
 }

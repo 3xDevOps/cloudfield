@@ -44,8 +44,17 @@ func TestRunCarryIsReadByItsOwnerOnly(t *testing.T) {
 		t.Fatalf("an own live session of a member who never set up their Assistant = %+v, want no carry", got)
 	}
 	setUp(t, e, bob.ID, time.Now().Add(-time.Hour))
-	if got := get(bob.ID, newCarryRun(t, e, bob.ID).ID); got != nil {
+	bobs := newCarryRun(t, e, bob.ID)
+	if got := get(bob.ID, bobs.ID); got != nil {
 		t.Fatalf("an own live session started after setup = %+v, want no carry", got)
+	}
+	if _, err := e.db.SaveAssistantSetup(t.Context(), nil, store.SetupSave{Member: bob.ID, BaseVersion: 1, FormVersion: 1, Path: "new",
+		Outcome: protocol.SetupDefaults, Wording: []byte("{}"), Digest: "test", Writer: store.GrantWriter{By: bob.ID, Via: "test"},
+		At: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(bob.ID, bobs.ID); got != nil {
+		t.Fatalf("a session started after setup, after a later save of the setup = %+v, want no carry", got)
 	}
 	setUp(t, e, ada, time.Now().Add(time.Minute))
 	if got, want := get(ada, run.ID), (protocol.RunCarryState{Mode: string(carry.ModeOff), PreSetup: true}); got == nil || *got != want {
