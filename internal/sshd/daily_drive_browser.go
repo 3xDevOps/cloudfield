@@ -418,10 +418,10 @@ func (s *Server) stillHolds(c driveChange, member domain.MemberID, hold *driveHo
 // browserRead is the refusal of a card whose read of the browser failed,
 // in the words browserWords gives it, or fixed ones.
 func browserRead(err error) *protocol.Error {
-	switch words := browserWords(err); {
-	case words == nil:
+	switch words := browserWords(err); words {
+	case nil:
 		return &protocol.Error{Code: protocol.CodeConflict, Message: driveMethod + ": the browser could not read the page; ask again in a moment"}
-	case words == errNotAwake:
+	case errNotAwake:
 		return &protocol.Error{Code: protocol.CodeConflict, Message: driveMethod + ": " + errNotAwake.Message}
 	default:
 		return rpcError(words)

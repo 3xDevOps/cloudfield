@@ -134,17 +134,26 @@ func TestBrowserInspectReadsWithoutControlAndNamesAnOlderCompanion(t *testing.T)
 
 // TestBrowserResetCarriesItsPage: a reset that names its page, revision
 // and host reaches the companion with them, and a companion that cannot be
-// reached is then not restarted in its place.
+// TestBrowserResetCarriesItsPage: a reset bound to a page is its own
+// operation, which a companion that knows only the plain reset refuses
+// rather than reset unchecked; a companion that cannot be reached is not
+// restarted for it.
 func TestBrowserResetCarriesItsPage(t *testing.T) {
 	got := make(chan browser.Request, 1)
-	e, run, companion := companionFixture(t, func(w http.ResponseWriter, request browser.Request) {
+	// older answers as a companion that knows only the plain reset does.
+	older := func(w http.ResponseWriter, request browser.Request) {
+		if request.Operation != "reset" && request.Operation != "pages" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"code":"invalid_request","message":"Unknown browser operation"}}`))
+			return
+		}
 		if request.Operation == "reset" {
 			got <- request
 		}
 		_, _ = w.Write([]byte(`{"session_id":"session-2","pages":[]}`))
-	})
-	agent := control.Principal{Kind: control.PrincipalRunAgent, RunID: run.ID}
-	reset := func() error {
+	}
+	reset := func(e *testEnv, run *domain.Run) error {
+		agent := control.Principal{Kind: control.PrincipalRunAgent, RunID: run.ID}
 		held, _, err := e.sched.cfg.Control.AcquireSurface(string(run.ID), browserSurface("session"), agent, "agent-controller", false, 0, func() error { return nil })
 		if err != nil {
 			t.Fatal(err)
@@ -158,23 +167,33 @@ func TestBrowserResetCarriesItsPage(t *testing.T) {
 		_, err = e.sched.CallDevelopment(t.Context(), run.ID, agent, protocol.MethodDevBrowserReset, raw, func() error { return nil })
 		return err
 	}
+	e, run, companion := companionFixture(t, older)
 	if err := companion.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := reset(); !errors.Is(err, browser.ErrUnavailable) {
+	if err := reset(e, run); !errors.Is(err, browser.ErrUnavailable) {
 		t.Fatalf("bound reset of a companion that cannot be reached = %v, want it unavailable and not restarted", err)
 	}
+	e, run, _ = companionFixture(t, older)
+	var refused *browser.Error
+	if err := reset(e, run); !errors.As(err, &refused) || refused.Message != "Unknown browser operation" {
+		t.Fatalf("bound reset of an older companion = %v, want it refused", err)
+	}
+	select {
+	case r := <-got:
+		t.Fatalf("an older companion was sent a plain reset %+v", r)
+	default:
+	}
 	e, run, _ = companionFixture(t, func(w http.ResponseWriter, request browser.Request) {
-		if request.Operation == "reset" {
+		if request.Operation == "reset_page" {
 			got <- request
 		}
 		_, _ = w.Write([]byte(`{"session_id":"session-2","pages":[]}`))
 	})
-	agent = control.Principal{Kind: control.PrincipalRunAgent, RunID: run.ID}
-	if err := reset(); err != nil {
+	if err := reset(e, run); err != nil {
 		t.Fatal(err)
 	}
-	if r := <-got; r.Operation != "reset" || r.PageID != "page" || r.PageRevision != 4 || r.Host != "localhost:3000" {
+	if r := <-got; r.Operation != "reset_page" || r.PageID != "page" || r.PageRevision != 4 || r.Host != "localhost:3000" {
 		t.Fatalf("companion request = %+v, want the reset bound to its page", r)
 	}
 }

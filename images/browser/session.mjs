@@ -283,9 +283,9 @@ export class BrowserSession {
     await this.initialize();
     const timeout = boundedInteger(request.timeout_ms, 5000, 1, limits.operationTimeout);
     if (request.operation === 'pages') return this.list();
-    if (request.operation === 'reset') {
+    if (request.operation === 'reset' || request.operation === 'reset_page') {
       requireValue(request.session_id === this.sessionID, 'Browser session changed', 'stale_target');
-      if (request.page_id !== undefined || request.page_revision !== undefined || request.host !== undefined) {
+      if (request.operation === 'reset_page') {
         const state = this.pages.get(request.page_id);
         let host = '';
         try { host = new URL(state?.page.url()).host; } catch { host = ''; }

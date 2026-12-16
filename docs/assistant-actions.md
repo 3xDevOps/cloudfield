@@ -703,10 +703,11 @@ or holding such a character, is cut there and marked, such as
 `cut at 6 characters: Orders`; the card is still made.
 
 Any step that leaves the page on another host than the card shows, a
-scroll or a reload included, stops the steps after it ran. A reset runs only on the page, revision and
-host the steps before it left; the browser checks them again just before it
-closes its pages, and a browser that cannot be reached is not restarted for
-it:
+scroll or a reload included, stops the steps after it ran. A reset runs
+only on the page, revision and host the steps before it left; the browser
+checks them again just before it closes its pages. A browser that cannot be
+reached is not restarted for it, and a browser started before this check
+existed refuses it:
 
 - `Stopped at step 3: the page went to sso.example.com, not localhost:3000.`,
   or `Stopped after step 3: …` when it was the last step. The Assistant

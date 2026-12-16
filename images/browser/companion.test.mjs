@@ -94,7 +94,7 @@ test('detached DOM targets, navigation, popups and reset preserve session bounda
   assert.ok(network.logs.some((entry) => entry.status === 503));
   const process = session.processID;
   const listed = (await session.execute({ operation: 'pages' })).pages.find((entry) => entry.page_id === page.page_id);
-  const bound = { operation: 'reset', session_id: page.session_id, page_id: listed.page_id, page_revision: listed.page_revision, host: new URL(listed.url).host };
+  const bound = { operation: 'reset_page', session_id: page.session_id, page_id: listed.page_id, page_revision: listed.page_revision, host: new URL(listed.url).host };
   await assert.rejects(session.execute({ ...bound, page_revision: listed.page_revision + 1 }), { code: 'stale_target' });
   await assert.rejects(session.execute({ ...bound, host: 'elsewhere.test' }), { code: 'stale_target' });
   assert.equal(session.sessionID, page.session_id);

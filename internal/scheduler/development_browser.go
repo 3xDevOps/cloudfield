@@ -389,7 +389,12 @@ func (s *Scheduler) developmentBrowser(ctx context.Context, id domain.RunID, p c
 		if err := decodeDevelopment(raw, &p); err != nil {
 			return nil, err
 		}
-		req = browser.Request{Operation: "reset", SessionID: p.SessionID, PageID: p.PageID, PageRevision: p.PageRevision, Host: p.Host}
+		req = browser.Request{Operation: "reset", SessionID: p.SessionID}
+		if p.PageID != "" {
+			// A companion that does not know the bound reset refuses it
+			// rather than reset a page it did not check.
+			req = browser.Request{Operation: "reset_page", SessionID: p.SessionID, PageID: p.PageID, PageRevision: p.PageRevision, Host: p.Host}
+		}
 		fence = p.DevControlFence
 		mutation = true
 		convert = func(r browser.Result) (any, error) {

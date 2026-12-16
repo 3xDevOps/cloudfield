@@ -256,9 +256,9 @@ func (e *testEnv) browserSteps(steps ...protocol.DailyStep) protocol.DailyDriveP
 	return protocol.DailyDriveParams{Action: protocol.DailyDriveBrowserSteps, RunID: string(e.run.ID), Steps: steps}
 }
 
-func browserFree(t *testing.T, e *testEnv, session string) {
+func browserFree(t *testing.T, e *testEnv) {
 	t.Helper()
-	if snap, held := e.srv.cfg.Control.SurfaceStatus(string(e.run.ID), browserSurfaceOf(session)); held {
+	if snap, held := e.srv.cfg.Control.SurfaceStatus(string(e.run.ID), browserSurfaceOf(browserOne)); held {
 		t.Fatalf("the batch left the browser held: %+v", snap)
 	}
 }
@@ -743,7 +743,7 @@ func TestDailyBrowserFirstOpenFailureNamesNobody(t *testing.T) {
 	if want := "Stopped at step 1: the browser is unavailable; the session's Browser tab says why."; perr == nil || perr.Message != want {
 		t.Fatalf("first open that failed = %+v, want %q", perr, want)
 	}
-	browserFree(t, e, browserOne)
+	browserFree(t, e)
 }
 
 // TestAssistantBrowserLeaseRules: a browser batch holds the browser only
@@ -810,7 +810,7 @@ func TestAssistantBrowserLeaseRules(t *testing.T) {
 				t.Fatalf("sent %v", got)
 			}
 			if !c.held {
-				browserFree(t, e, browserOne)
+				browserFree(t, e)
 			}
 		})
 	}
@@ -838,7 +838,7 @@ func TestDailyBrowserBatchSendsTheCardSteps(t *testing.T) {
 	if got := dev.sent(""); !slices.Equal(got, want) {
 		t.Fatalf("sent %v, want %v", got, want)
 	}
-	browserFree(t, e, browserOne)
+	browserFree(t, e)
 
 	closeCard := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveBrowserClose, RunID: string(e.run.ID)})
 	if closeCard.Card.Title != "Close the browser" || closeCard.Card.Target.Label != push.RunTitle(e.run) {
@@ -857,7 +857,7 @@ func TestDailyBrowserBatchSendsTheCardSteps(t *testing.T) {
 	if got := dev.sent("")[len(want):]; !slices.Equal(got, []string{"acquire", "close:page-1", "acquire", "open:http://localhost:3000/"}) {
 		t.Fatalf("close and open sent %v", got)
 	}
-	browserFree(t, e, browserOne)
+	browserFree(t, e)
 }
 
 // TestDailyBrowserStepsStayWithThePerson: a step that types into a page is
