@@ -61,16 +61,23 @@ func roomBodies(t *testing.T, e *testEnv) []string {
 
 // TestCaptureFeedbackSendsOneMessageAsThePersonOnce: the pins and the note
 // reach the session as one message from the person, with the capture's
-// reference and each pin's pixel, and the same key posts once.
+// reference and each pin's pixel, and the same key posts once and wakes
+// the session once.
 func TestCaptureFeedbackSendsOneMessageAsThePersonOnce(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, withActions)
 	packet := feedbackPacket(t, e, "packet-1", e.run.ID, nil)
 	p := protocol.RunCaptureFeedbackParams{EvidencePacketID: packet, Note: "Both on the login page.",
 		Pins: []protocol.CapturePin{{X: 0, Y: 0, Note: "The logo is cut off."}, {X: 63, Y: 47, Note: "This button overlaps the footer."}}}
-	for range 2 {
+	for i := range 2 {
 		if perr := feedback(t.Context(), e, e.member.ID, p); perr != nil {
 			t.Fatalf("feedback: %v", perr)
+		}
+		e.runs.mu.Lock()
+		woken := len(e.runs.woken)
+		e.runs.mu.Unlock()
+		if woken != 1 {
+			t.Fatalf("after post %d the session was woken %d times; want once, a repeat wakes nothing", i+1, woken)
 		}
 	}
 	want := "Notes on capture " + feedbackArtifact + " (evidence packet " + packet + ", 64x48, captured 2026-12-16T09:30:00Z, http://localhost:3000/login):\n" +

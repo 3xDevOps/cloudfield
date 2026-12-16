@@ -1526,7 +1526,9 @@ could not hand it over, `session_unavailable`, `prompt_not_sent` or
 error when the connection closed after its prompt started a turn and before
 the agent accepted it. Each change publishes `workspace.room_message`
 ([enhanced-sessions.md](enhanced-sessions.md#permissions-and-input)).
-Repeating `run.inject` with that message's `idempotency_key` and `steer: true`
+Repeating `run.inject` with an `idempotency_key` the member already posted
+under to that session returns the stored message and wakes nothing.
+Repeating it with `steer: true`
 takes it off the agent's queue and adds it to the running turn. The result is
 the message: `agent_delivery: "delivered"` with `outcome` `injected` when the
 agent took it; still `"queued"` with `outcome` `sent` or `queued` when the turn
