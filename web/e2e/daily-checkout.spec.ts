@@ -3,7 +3,7 @@
 // Assistant's line for the call. The cards are planted (daily-cards.ts) in
 // the shapes internal/sshd/daily_checkout.go writes.
 
-import { type Card, dailyOptions, editCard, editDiff, headerHolds, plantDaily, shop } from './daily-cards'
+import { type Card, dailyOptions, editCard, editDiff, headerHolds, plantDaily, reachable, shop } from './daily-cards'
 import { expect, test } from './fixtures'
 
 test.use({ serverOptions: dailyOptions, viewport: { width: 1440, height: 900 }, colorScheme: 'dark' })
@@ -184,7 +184,9 @@ test('Ask again on one client turns it off on the member\'s other client at once
   for (const client of [page, other]) await expect(card(client)).toContainText('Expired. No answer in 10 minutes.')
 
   planted.failNextPrompt()
-  await card(page).getByRole('button', { name: 'Ask again' }).click()
+  const ask = card(page).getByRole('button', { name: 'Ask again' })
+  await reachable(ask)
+  await ask.click()
   await expect(page.locator('#assistant').getByText('assistant.prompt: the assistant is not running')).toBeVisible()
   for (const client of [page, other]) {
     await expect(card(client).getByRole('button', { name: 'Ask again' })).toBeEnabled()
@@ -192,7 +194,8 @@ test('Ask again on one client turns it off on the member\'s other client at once
   }
   expect(planted.prompts).toEqual([])
 
-  await card(page).getByRole('button', { name: 'Ask again' }).click()
+  await reachable(ask)
+  await ask.click()
   for (const client of [page, other]) {
     await expect(card(client).getByRole('button', { name: 'Ask again' })).toBeDisabled()
     await expect(card(client).getByText(/^Asked again at \d{1,2}:\d{2}/)).toBeVisible()

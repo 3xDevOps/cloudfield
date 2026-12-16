@@ -50,6 +50,17 @@ export async function headerHolds(card: Locator, daily: DailyCard) {
   if (daily.body) await expect(card.getByRole('region', { name: new RegExp(`^${daily.body.label}`) }).getByRole('heading')).toBeInViewport()
 }
 
+/**
+ * Waits until a click at the button's centre reaches the button. The conversation list takes no clicks while it
+ * scrolls, as it does to keep its end in view when an error line takes room under it.
+ */
+export async function reachable(button: Locator) {
+  await expect.poll(() => button.evaluate((el) => {
+    const box = el.getBoundingClientRect()
+    return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+  })).toBe(true)
+}
+
 const at = (offset = 0) => new Date(Date.now() + offset).toISOString()
 
 /** A signed-in member with one workspace, `shop`. */
