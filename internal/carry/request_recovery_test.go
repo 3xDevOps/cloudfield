@@ -153,3 +153,32 @@ func TestRecoveryStartsAHeldSessionItsOwnerAllowed(t *testing.T) {
 		}
 	})
 }
+
+// TestARequestToStartOverAnUntakenAllowanceStartsTheSession: asked to
+// start a held session whose owner's allowance stands and no start took,
+// the service raises nothing, returns that allowance and starts the session
+// to take it.
+func TestARequestToStartOverAnUntakenAllowanceStartsTheSession(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	r := heldRun(t, f)
+	id, err := f.svc.RequestStart(ctx, *r, reason.LFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = f.db.DecideCarryRequest(ctx, id, string(carry.RequestAllowed), f.owner.ID, "dev-laptop", f.now); err != nil {
+		t.Fatal(err)
+	}
+	st := &starts{}
+	f.svc.SetStarter(st)
+	again, err := f.svc.RequestStart(ctx, *r, reason.LFS)
+	if err != nil || again != id {
+		t.Fatalf("the request raised %s, %v; want the allowance %s", again, err, id)
+	}
+	if len(st.runs) != 1 || st.runs[0] != r.ID {
+		t.Fatalf("starts %v, want the session started once", st.runs)
+	}
+	if waiting, werr := f.svc.Waiting(ctx, r.ID); werr != nil || len(waiting) != 0 {
+		t.Fatalf("waiting requests %+v, %v; want none", waiting, werr)
+	}
+}

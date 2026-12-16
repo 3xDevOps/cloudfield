@@ -397,6 +397,163 @@ func TestStartAllowedDuringAHeldBuildStarts(t *testing.T) {
 	}
 }
 
+// retryAsked is takeHeld that also signals asked each time the retry asks
+// the owner to start the session.
+type retryAsked struct {
+	*takeHeld
+	asked chan struct{}
+}
+
+func (r retryAsked) RequestStart(ctx context.Context, run domain.Run, why reason.Reason) (string, error) {
+	id, err := r.takeHeld.CarryStarts.RequestStart(ctx, run, why)
+	r.asked <- struct{}{}
+	return id, err
+}
+
+// TestAStartAllowedDuringAHeldRetryIsTakenAfterARestart holds that an
+// allowance the owner gives while a retry of the session is held, whose
+// queued start a restart loses, raises no newer request when the retry
+// asks again, and that recovery starts the session through the real take
+// of that allowance.
+func TestAStartAllowedDuringAHeldRetryIsTakenAfterARestart(t *testing.T) {
+	t.Parallel()
+	h := heldChild(t)
+	e, ctx := h.e, t.Context()
+	take := retryAsked{takeHeld: &takeHeld{CarryStarts: h.svc, taken: make(chan struct{}), release: make(chan struct{})}, asked: make(chan struct{}, 4)}
+	e.sched.SetCarryStarts(take)
+	if err := e.sched.StartAgain(ctx, h.child); err != nil {
+		t.Fatal(err)
+	}
+	<-take.taken
+	if err := e.db.DecideCarryRequest(ctx, h.request.ID, string(carry.RequestAllowed), e.member.ID, "dev-laptop", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// The restart loses every start queued from here on.
+	lost := &lostStarts{}
+	h.svc.SetStarter(lost)
+	close(take.release)
+	select {
+	case <-take.asked:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the held retry did not ask the owner again")
+	}
+	if waiting, err := h.svc.Waiting(ctx, h.child); err != nil || len(waiting) != 0 {
+		t.Fatalf("waiting requests %+v, %v; want none over the allowance", waiting, err)
+	}
+	if lost.count() != 1 {
+		t.Fatalf("the retry queued %d starts over the allowance, want one", lost.count())
+	}
+	h.svc.SetStarter(e.sched)
+	row, err := e.db.GetRun(ctx, h.child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = h.svc.RequestHeldStart(ctx, *row); err != nil {
+		t.Fatal(err)
+	}
+	startsOnItsTask(t, e, h.child)
+	if took, gerr := h.svc.Get(ctx, h.request.ID); gerr != nil || took.State != carry.RequestDone || took.DecidedBy != e.member.ID || took.DecidedDevice != "dev-laptop" {
+		t.Fatalf("the allowance = %+v, %v; want the owner's, from their device, taken", took, gerr)
+	}
+}
+
+// lostStarts counts the starts queued to it and starts nothing, as a
+// restart loses the starts queued before it.
+type lostStarts struct {
+	mu sync.Mutex
+	n  int
+}
+
+func (l *lostStarts) StartAgain(context.Context, domain.RunID) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.n++
+	return nil
+}
+
+func (l *lostStarts) count() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.n
+}
+
+// TestAStartAllowedDuringAHeldRetryStartsWithNoRestart holds that a retry
+// held while its owner allows the start, which asks again after the
+// allowance, starts the session through the real take of that allowance
+// with no other start queued.
+func TestAStartAllowedDuringAHeldRetryStartsWithNoRestart(t *testing.T) {
+	t.Parallel()
+	h := heldChild(t)
+	e, ctx := h.e, t.Context()
+	take := retryAsked{takeHeld: &takeHeld{CarryStarts: h.svc, taken: make(chan struct{}), release: make(chan struct{})}, asked: make(chan struct{}, 4)}
+	e.sched.SetCarryStarts(take)
+	if err := e.sched.StartAgain(ctx, h.child); err != nil {
+		t.Fatal(err)
+	}
+	<-take.taken
+	if err := e.db.DecideCarryRequest(ctx, h.request.ID, string(carry.RequestAllowed), e.member.ID, "dev-laptop", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	close(take.release)
+	startsOnItsTask(t, e, h.child)
+	if took, err := h.svc.Get(ctx, h.request.ID); err != nil || took.State != carry.RequestDone {
+		t.Fatalf("the allowance = %+v, %v; want it taken", took, err)
+	}
+	if waiting, err := h.svc.Waiting(ctx, h.child); err != nil || len(waiting) != 0 {
+		t.Fatalf("waiting requests %+v, %v; want none", waiting, err)
+	}
+}
+
+// takeSeen sends what each TakeStart returned on took.
+type takeSeen struct {
+	CarryStarts
+	took chan bool
+}
+
+func (s takeSeen) TakeStart(ctx context.Context, run domain.RunID) (bool, error) {
+	allowed, err := s.CarryStarts.TakeStart(ctx, run)
+	s.took <- allowed
+	return allowed, err
+}
+
+// TestAnAllowanceANewerStartRequestFollowedIsNeverTaken holds that a Resume
+// of a held session takes no allowance its owner gave before a newer start
+// request they kept stopped, and the session stays held.
+func TestAnAllowanceANewerStartRequestFollowedIsNeverTaken(t *testing.T) {
+	t.Parallel()
+	h := heldChild(t)
+	e, ctx := h.e, t.Context()
+	if err := e.db.DecideCarryRequest(ctx, h.request.ID, string(carry.RequestAllowed), e.member.ID, "dev-laptop", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	newer := store.CarryRequest{RunID: h.child, WorkspaceID: e.ws.ID, Kind: string(carry.RequestStart), Result: string(reason.CIWrite), CreatedAt: time.Now()}
+	if err := e.db.CreateCarryRequest(ctx, &newer); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.DecideCarryRequest(ctx, newer.ID, string(carry.RequestDenied), e.member.ID, "dev-laptop", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	seen := takeSeen{CarryStarts: h.svc, took: make(chan bool, 4)}
+	e.sched.SetCarryStarts(seen)
+	if err := e.sched.StartAgain(ctx, h.child); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case allowed := <-seen.took:
+		if allowed {
+			t.Fatal("the Resume took the allowance a newer request followed")
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the Resume read no allowance")
+	}
+	if older, err := h.svc.Get(ctx, h.request.ID); err != nil || older.State != carry.RequestAllowed {
+		t.Fatalf("the older allowance = %+v, %v; want it left untaken", older, err)
+	}
+	if e.rt.byName(string(h.child)) != nil {
+		t.Fatal("the session's sandbox started")
+	}
+}
+
 // TestAllowedStartAfterACarriedSandboxResetsTheCheckout holds that the
 // ordinary start an owner allowed after a carried sandbox asks the
 // checkout step to reset after that sandbox, and notes the reset once.
