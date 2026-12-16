@@ -34,13 +34,11 @@ func TestDriveActionsCallTheirMethod(t *testing.T) {
 		{map[string]any{"action": "browser_open", "run_id": "run-1", "url": "http://localhost:3000/"}, `{"action":"browser_open","run_id":"run-1","url":"http://localhost:3000/"}`},
 		{map[string]any{"action": "browser_steps", "run_id": "run-1", "steps": []any{
 			map[string]any{"kind": "navigate", "direction": "reload"},
-			map[string]any{"kind": "click", "role": "button", "name": "Sign in"},
-			map[string]any{"kind": "select_option", "role": "combobox", "name": "Team", "values": []any{"Platform"}},
 			map[string]any{"kind": "scroll", "delta_y": 400},
 			map[string]any{"kind": "viewport", "width": 390, "height": 844},
 			map[string]any{"kind": "wait", "condition": "text", "match": "Settings"},
-		}}, `{"action":"browser_steps","run_id":"run-1","steps":[{"kind":"navigate","direction":"reload"},{"kind":"click","role":"button","name":"Sign in"},` +
-			`{"kind":"select_option","role":"combobox","name":"Team","values":["Platform"]},{"kind":"scroll","delta_y":400},{"kind":"viewport","width":390,"height":844},` +
+		}}, `{"action":"browser_steps","run_id":"run-1","steps":[{"kind":"navigate","direction":"reload"},` +
+			`{"kind":"scroll","delta_y":400},{"kind":"viewport","width":390,"height":844},` +
 			`{"kind":"wait","condition":"text","match":"Settings"}]}`},
 		{map[string]any{"action": "browser_close", "run_id": "run-1"}, `{"action":"browser_close","run_id":"run-1"}`},
 		{map[string]any{"action": "captures_keep", "run_id": "run-1", "capture_ids": []any{"cap-1"}, "notes": "Sign-in works"},
@@ -56,10 +54,33 @@ func TestDriveActionsCallTheirMethod(t *testing.T) {
 	}
 }
 
+// TestDriveToolLeavesElementsToThePerson: aether_session_drive refuses a
+// step that clicks, chooses an option or waits on an element, in one
+// sentence, and calls nothing for it.
+func TestDriveToolLeavesElementsToThePerson(t *testing.T) {
+	const want = "daily.drive: only you click, choose or type in a page; do it in the session's Browser tab"
+	for _, step := range []map[string]any{
+		{"kind": "click", "role": "button", "name": "Sign in"},
+		{"kind": "Click"},
+		{"kind": "select_option", "role": "combobox", "name": "Team", "values": []any{"Platform"}},
+		{"kind": "wait", "condition": "visible", "role": "heading", "name": "Settings"},
+		{"kind": "wait", "condition": "hidden", "role": "dialog", "name": "Loading"},
+		{"kind": "wait", "condition": "visible"},
+	} {
+		f := newFake(t)
+		f.answers[protocol.MethodDailyDrive] = returns(protocol.DailyDriveResult{})
+		args := map[string]any{"action": "browser_steps", "run_id": "run-1", "steps": []any{map[string]any{"kind": "scroll", "delta_y": 10}, step}}
+		text, _, failed := try(t, sessionControlTools(t, f), "aether_session_drive", args)
+		if !failed || len(f.calls) != 0 || text != want {
+			t.Errorf("%v = %q (failed %v), called %+v; want %q before any call", step, text, failed, f.calls, want)
+		}
+	}
+}
+
 // TestDriveToolOffersNoTyping: aether_session_drive takes no command and no
 // step that types, and calls nothing for one.
 func TestDriveToolOffersNoTyping(t *testing.T) {
-	page := "daily.drive: only you type into a page, in the session's Browser tab; the Assistant navigates, clicks, chooses options, scrolls and waits"
+	page := "daily.drive: only you click, choose or type in a page; do it in the session's Browser tab"
 	terminal := "daily.drive: only you type into a terminal, in the session's Terminal tab; the Assistant starts, resizes and stops a terminal"
 	for _, tc := range []struct {
 		args map[string]any

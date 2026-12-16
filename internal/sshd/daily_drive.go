@@ -179,14 +179,15 @@ func (c *driveChange) incarnation() string {
 }
 
 // decodeDrive decodes params as the card shows them, and refuses what only
-// a person does before anything else: a step that types into a terminal or
-// a page, and a start with a command.
+// a person does before anything else: a step that clicks, chooses or types
+// in a page or types into a terminal, and a start with a command.
 func decodeDrive(raw json.RawMessage) (protocol.DailyDriveParams, *protocol.Error) {
 	var shape struct {
 		Action  string          `json:"action"`
 		Command json.RawMessage `json:"command"`
 		Steps   []struct {
-			Kind string `json:"kind"`
+			Kind      string `json:"kind"`
+			Condition string `json:"condition"`
 		} `json:"steps"`
 	}
 	if json.Unmarshal(raw, &shape) == nil {
@@ -194,9 +195,9 @@ func decodeDrive(raw json.RawMessage) (protocol.DailyDriveParams, *protocol.Erro
 			return protocol.DailyDriveParams{}, &protocol.Error{Code: protocol.CodeDenied, Message: terminalCommandRefusal}
 		}
 		for i, step := range shape.Steps {
-			switch protocol.DailyTypingRefusal(shape.Action, step.Kind) {
-			case protocol.DailyBrowserTypingRefusal:
-				return protocol.DailyDriveParams{}, &protocol.Error{Code: protocol.CodeDenied, Message: protocol.DailyBrowserTypingRefusal}
+			switch protocol.DailyByHandRefusal(shape.Action, step.Kind, step.Condition) {
+			case protocol.DailyBrowserByHandRefusal:
+				return protocol.DailyDriveParams{}, &protocol.Error{Code: protocol.CodeDenied, Message: protocol.DailyBrowserByHandRefusal}
 			case protocol.DailyTerminalTypingRefusal:
 				return protocol.DailyDriveParams{}, &protocol.Error{Code: protocol.CodeDenied, Message: protocol.DailyTerminalTypingRefusal}
 			}

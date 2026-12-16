@@ -312,122 +312,6 @@ func browserFree(t *testing.T, e *testEnv, session string) {
 	}
 }
 
-// TestDailyBrowserNodeChangedRefused: a step names its node by role and
-// name, as the snapshot the card was made from shows it once; an element no
-// longer in the page at run stops the batch before its step.
-func TestDailyBrowserNodeChangedRefused(t *testing.T) {
-	t.Parallel()
-	e, dev := newDriveEnv(t)
-	if _, perr := driveCard(t, e, e.member.ID, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "link", Name: "Made up"})); perr == nil ||
-		perr.Message != "daily.drive: step 1: the page shows no link Made up" {
-		t.Errorf("card naming a node not in the snapshot = %+v, want refused", perr)
-	}
-	byID := json.RawMessage(`{"action":"browser_steps","run_id":"` + string(e.run.ID) + `","steps":[{"kind":"click","node_id":"n2"}]}`)
-	if _, perr := e.srv.AssistantLocal(e.member.ID).Call(t.Context(), protocol.MethodDailyDriveCard, byID); perr == nil || perr.Code != protocol.CodeInvalidParams {
-		t.Errorf("card naming a node by id = %+v, want refused", perr)
-	}
-	dev.mu.Lock()
-	dev.browser.nodes = append(dev.browser.nodes, protocol.DevBrowserNode{NodeID: "n4", Role: "button", Name: "Sign in"})
-	dev.mu.Unlock()
-	if _, perr := driveCard(t, e, e.member.ID, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"})); perr == nil ||
-		perr.Message != "daily.drive: step 1: the page shows 2 button Sign in; name one it shows once" {
-		t.Errorf("card naming a node the page shows twice = %+v, want refused", perr)
-	}
-	dev.mu.Lock()
-	dev.browser.nodes = dev.browser.nodes[:3]
-	dev.mu.Unlock()
-	card := mustDriveCard(t, e, e.browserSteps(
-		protocol.DailyStep{Kind: protocol.DailyStepSelect, Role: "combobox", Name: "Team", Values: []string{"Platform"}},
-		protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"},
-	))
-	rows := card.Card.Body.Rows
-	if len(rows) != 3 || !slices.Equal(rows[1], []string{"1", `select_option: combobox Team: "Platform"`}) || !slices.Equal(rows[2], []string{"2", "click: button Sign in"}) {
-		t.Fatalf("steps table = %q", rows)
-	}
-	if v := factValueOf(card.Card.Facts, "incarnation"); v != browserOne[:32] {
-		t.Fatalf("browser incarnation fact = %q, want %q", v, browserOne[:32])
-	}
-	dev.mu.Lock()
-	dev.browser.nodes = dev.browser.nodes[:2]
-	dev.mu.Unlock()
-	_, perr := runDrive(t, e, e.member.ID, "card-node", card, card.Params)
-	if want := "Stopped at step 1: the page changed; combobox Team is no longer there."; perr == nil || perr.Message != want {
-		t.Fatalf("batch on a changed page = %+v, want %q", perr, want)
-	}
-	if got := dev.sent(""); !slices.Equal(got, []string{"acquire"}) {
-		t.Fatalf("a stopped batch sent %v", got)
-	}
-}
-
-// TestDailyBrowserHiddenWaitOnAGoneElement: a wait until an element is
-// hidden is met when the page no longer shows it, and the batch goes on.
-func TestDailyBrowserHiddenWaitOnAGoneElement(t *testing.T) {
-	t.Parallel()
-	e, dev := newDriveEnv(t)
-	card := mustDriveCard(t, e, e.browserSteps(
-		protocol.DailyStep{Kind: protocol.DailyStepWait, Condition: "hidden", Role: "combobox", Name: "Team"},
-		protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"},
-	))
-	dev.mu.Lock()
-	dev.browser.nodes = dev.browser.nodes[:2]
-	dev.mu.Unlock()
-	out, perr := runDrive(t, e, e.member.ID, "card-hidden", card, card.Params)
-	if perr != nil || out.Done != 2 {
-		t.Fatalf("hidden wait on a gone element = %+v, %+v, want met", out, perr)
-	}
-	if got := dev.sent(""); len(got) != 2 || got[0] != "acquire" || !strings.HasPrefix(got[1], "click:") {
-		t.Fatalf("batch sent %v, want the click and no wait", got)
-	}
-}
-
-// TestDailyBrowserElementFoundAgainAtRun: an approved step finds its
-// element again by role and name on the page as it is, whatever id a new
-// snapshot gives it; none or several there stops the batch before the step.
-// A card that names no element takes no snapshot.
-func TestDailyBrowserElementFoundAgainAtRun(t *testing.T) {
-	t.Parallel()
-	e, dev := newDriveEnv(t)
-	card := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"}))
-	if _, perr := runDrive(t, e, e.member.ID, "card-found", card, card.Params); perr != nil {
-		t.Fatalf("approved click = %+v", perr)
-	}
-	if got := dev.sent("click"); !slices.Equal(got, []string{"click:n2"}) {
-		t.Fatalf("sent %v, want the click on the element found again", got)
-	}
-	for name, nodes := range map[string][]protocol.DevBrowserNode{
-		"gone":  {{NodeID: "n1", Role: "textbox", Name: "Email"}},
-		"twice": {{NodeID: "n2", Role: "button", Name: "Sign in"}, {NodeID: "n4", Role: "button", Name: "Sign in"}},
-	} {
-		card := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"}))
-		dev.mu.Lock()
-		dev.browser.nodes = nodes
-		dev.mu.Unlock()
-		_, perr := runDrive(t, e, e.member.ID, "card-"+name, card, card.Params)
-		if perr == nil || !strings.HasPrefix(perr.Message, "Stopped at step 1: the page changed; ") {
-			t.Errorf("element %s at run = %+v, want stopped before the step", name, perr)
-		}
-		dev.mu.Lock()
-		dev.browser.nodes = newDriveBrowser().nodes
-		dev.mu.Unlock()
-	}
-	if got := dev.sent("click"); len(got) != 1 {
-		t.Fatalf("sent %v, want no click past the first card", got)
-	}
-	dev.mu.Lock()
-	before := dev.browser.snapshots
-	dev.mu.Unlock()
-	plain := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 200}))
-	if _, perr := runDrive(t, e, e.member.ID, "card-plain", plain, plain.Params); perr != nil {
-		t.Fatalf("approved scroll = %+v", perr)
-	}
-	dev.mu.Lock()
-	after := dev.browser.snapshots
-	dev.mu.Unlock()
-	if after != before {
-		t.Fatalf("a card naming no element took %d snapshots", after-before)
-	}
-}
-
 // TestDailyBrowserScrollMovesThePage: a scroll step turns the wheel at the
 // middle of its viewport; a scroll inside an element is refused.
 func TestDailyBrowserScrollMovesThePage(t *testing.T) {
@@ -437,57 +321,6 @@ func TestDailyBrowserScrollMovesThePage(t *testing.T) {
 	if perr == nil || perr.Message != "daily.drive: step 1 scrolls inside an element; a scroll step turns the mouse wheel at the middle of the view" {
 		t.Fatalf("element scroll = %+v", perr)
 	}
-}
-
-// TestDailyBrowserElementNeedsRoleAndName: a step names its element by
-// role and name, both; a page too large for one snapshot cannot show an
-// element once, when the card is made or when it runs.
-func TestDailyBrowserElementNeedsRoleAndName(t *testing.T) {
-	t.Parallel()
-	e, dev := newDriveEnv(t)
-	for _, step := range []protocol.DailyStep{
-		{Kind: protocol.DailyStepClick, Role: "button"},
-		{Kind: protocol.DailyStepClick, Name: "Sign in"},
-		{Kind: protocol.DailyStepWait, Condition: "visible", Role: "button"},
-	} {
-		if _, perr := driveCard(t, e, e.member.ID, e.browserSteps(step)); perr == nil || perr.Message != fmt.Sprintf("daily.drive: step 1 %s names an element by its role and name", step.Kind) {
-			t.Errorf("%+v = %+v, want refused", step, perr)
-		}
-	}
-	card := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"}))
-	dev.mu.Lock()
-	dev.browser.truncated = true
-	dev.mu.Unlock()
-	if _, perr := driveCard(t, e, e.member.ID, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"})); perr == nil ||
-		perr.Message != "daily.drive: step 1: the page is too large to tell whether it shows button Sign in once" {
-		t.Errorf("card on a truncated snapshot = %+v, want refused", perr)
-	}
-	_, perr := runDrive(t, e, e.member.ID, "card-truncated", card, card.Params)
-	if want := "Stopped at step 1: the page is too large to tell whether it shows button Sign in once."; perr == nil || perr.Message != want {
-		t.Fatalf("run on a truncated snapshot = %+v, want %q", perr, want)
-	}
-	if got := dev.sent("click"); len(got) != 0 {
-		t.Fatalf("sent %v", got)
-	}
-}
-
-// TestDailyBrowserElementAfterANavigateRefused: a card names elements
-// only on the page it shows, so an element step after a step that leaves
-// that page is refused.
-func TestDailyBrowserElementAfterANavigateRefused(t *testing.T) {
-	t.Parallel()
-	e, _ := newDriveEnv(t)
-	click := protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"}
-	for _, leave := range []protocol.DailyStep{
-		{Kind: protocol.DailyStepNavigate, URL: "http://localhost:3000/settings"},
-		{Kind: protocol.DailyStepNavigate, Direction: "reload"},
-	} {
-		_, perr := driveCard(t, e, e.member.ID, e.browserSteps(leave, protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10}, click))
-		if want := "daily.drive: step 3 names button Sign in after step 1 leaves the page the card shows; make another card on the page it reaches"; perr == nil || perr.Message != want {
-			t.Errorf("element after %+v = %+v, want %q", leave, perr, want)
-		}
-	}
-	mustDriveCard(t, e, e.browserSteps(click, protocol.DailyStep{Kind: protocol.DailyStepNavigate, Direction: "reload"}))
 }
 
 // TestDailyBrowserWaitTimeoutStopsTheBatch: a wait that times out stops
@@ -625,22 +458,22 @@ func TestDailyBrowserNavigateStaysOnItsHost(t *testing.T) {
 	}
 }
 
-// TestDailyBrowserEveryStepStaysOnItsHost: a click or any other step that
+// TestDailyBrowserEveryStepStaysOnItsHost: a scroll or any other step that
 // lands on another host than the one approved stops the batch, the last
 // step's too; a reset runs only on the page the steps left it at.
 func TestDailyBrowserEveryStepStaysOnItsHost(t *testing.T) {
 	t.Parallel()
 	e, dev := newDriveEnv(t)
-	cont := protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"}
-	away := mustDriveCard(t, e, e.browserSteps(cont, protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10}))
+	cont := protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10}
+	away := mustDriveCard(t, e, e.browserSteps(cont, protocol.DailyStep{Kind: protocol.DailyStepViewport, Width: 390, Height: 844}))
 	dev.mu.Lock()
 	dev.browser.lands = "http://sso.example.test/login"
 	dev.mu.Unlock()
-	if _, perr := runDrive(t, e, e.member.ID, "card-click-away", away, away.Params); perr == nil || perr.Message != "Stopped at step 2: the page left the host the card showed." {
-		t.Fatalf("click that left its host = %+v", perr)
+	if _, perr := runDrive(t, e, e.member.ID, "card-scroll-away", away, away.Params); perr == nil || perr.Message != "Stopped at step 2: the page left the host the card showed." {
+		t.Fatalf("scroll that left its host = %+v", perr)
 	}
-	if got := dev.sent("scroll"); len(got) != 0 {
-		t.Fatalf("sent %v after the click left its host", got)
+	if got := dev.sent("viewport"); len(got) != 0 {
+		t.Fatalf("sent %v after the scroll left its host", got)
 	}
 	dev.mu.Lock()
 	dev.browser.page.URL = "http://localhost:3000/login"
@@ -649,8 +482,8 @@ func TestDailyBrowserEveryStepStaysOnItsHost(t *testing.T) {
 	dev.mu.Lock()
 	dev.browser.lands = "http://sso.example.test/login"
 	dev.mu.Unlock()
-	if _, perr := runDrive(t, e, e.member.ID, "card-click-last", last, last.Params); perr == nil || !strings.HasPrefix(perr.Message, "Stopped after step 1: ") {
-		t.Fatalf("last click that left its host = %+v", perr)
+	if _, perr := runDrive(t, e, e.member.ID, "card-scroll-last", last, last.Params); perr == nil || !strings.HasPrefix(perr.Message, "Stopped after step 1: ") {
+		t.Fatalf("last scroll that left its host = %+v", perr)
 	}
 	dev.mu.Lock()
 	dev.browser.page.URL = "http://localhost:3000/login"
@@ -764,7 +597,7 @@ func TestDailyBrowserPageTellsTheAssistantNothing(t *testing.T) {
 	if _, ok := out["title"]; ok {
 		t.Errorf("result = %s, want no page title", raw)
 	}
-	click := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10}))
+	scroll := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10}))
 	pageWords := &browser.Error{Code: "timeout", Message: "Locator.click: <div>Order 42 for Pat</div> intercepts pointer events"}
 	dev.mu.Lock()
 	dev.before = func(method string) {
@@ -775,15 +608,8 @@ func TestDailyBrowserPageTellsTheAssistantNothing(t *testing.T) {
 		}
 	}
 	dev.mu.Unlock()
-	if _, perr := runDrive(t, e, e.member.ID, "card-fails", click, click.Params); perr == nil || perr.Message != "Stopped at step 1: the browser did not complete the step." {
+	if _, perr := runDrive(t, e, e.member.ID, "card-fails", scroll, scroll.Params); perr == nil || perr.Message != "Stopped at step 1: the browser did not complete the step." {
 		t.Errorf("page-side failure = %+v, want the fixed words", perr)
-	}
-	dev.mu.Lock()
-	dev.before = nil
-	dev.mu.Unlock()
-	if _, perr := driveCard(t, e, e.member.ID, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"})); perr == nil ||
-		perr.Message != "daily.drive: the browser could not read the page; ask again in a moment" {
-		t.Errorf("snapshot failure = %+v, want the fixed words", perr)
 	}
 }
 
@@ -968,7 +794,7 @@ func TestAssistantBrowserLeaseRules(t *testing.T) {
 			t.Parallel()
 			e, dev := newDriveEnv(t)
 			card := mustDriveCard(t, e, e.browserSteps(
-				protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"},
+				protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10},
 				protocol.DailyStep{Kind: protocol.DailyStepViewport, Width: 390, Height: 844},
 				protocol.DailyStep{Kind: protocol.DailyStepNavigate, Direction: "reload"},
 			))
@@ -982,7 +808,7 @@ func TestAssistantBrowserLeaseRules(t *testing.T) {
 			if perr == nil || perr.Message != c.want {
 				t.Fatalf("batch = %+v, want %q", perr, c.want)
 			}
-			if got := dev.sent(""); !slices.Equal(got, []string{"acquire", "click:n2"}) {
+			if got := dev.sent(""); !slices.Equal(got, []string{"acquire", "scroll::0,10"}) {
 				t.Fatalf("sent %v", got)
 			}
 			if !c.held {
@@ -1043,8 +869,8 @@ func TestDailyBrowserStepsStayWithThePerson(t *testing.T) {
 	e, dev := newDriveEnv(t)
 	for _, kind := range []string{"fill", "key", "text", "paste", "pointer", "touch"} {
 		raw := json.RawMessage(`{"action":"browser_steps","run_id":"` + string(e.run.ID) + `","steps":[{"kind":"` + kind + `","role":"textbox","name":"Email"}]}`)
-		if _, perr := e.srv.AssistantLocal(e.member.ID).Call(t.Context(), protocol.MethodDailyDriveCard, raw); perr == nil || perr.Code != protocol.CodeDenied || perr.Message != protocol.DailyBrowserTypingRefusal {
-			t.Errorf("%s step = %+v, want %q", kind, perr, protocol.DailyBrowserTypingRefusal)
+		if _, perr := e.srv.AssistantLocal(e.member.ID).Call(t.Context(), protocol.MethodDailyDriveCard, raw); perr == nil || perr.Code != protocol.CodeDenied || perr.Message != protocol.DailyBrowserByHandRefusal {
+			t.Errorf("%s step = %+v, want %q", kind, perr, protocol.DailyBrowserByHandRefusal)
 		}
 	}
 	for _, url := range []string{"file:///etc/passwd", "javascript:alert(1)", "localhost:3000"} {
@@ -1054,6 +880,33 @@ func TestDailyBrowserStepsStayWithThePerson(t *testing.T) {
 	}
 	if got := dev.sent(""); len(got) != 0 {
 		t.Fatalf("refused cards sent %v", got)
+	}
+}
+
+// TestDailyDriveLeavesElementsToThePerson: a step that clicks, chooses an
+// option or waits on an element is refused, in one sentence, when its card
+// is read and when an approved card runs it, before anything is sent.
+func TestDailyDriveLeavesElementsToThePerson(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	const want = "daily.drive: only you click, choose or type in a page; do it in the session's Browser tab"
+	for i, step := range []string{
+		`{"kind":"click","role":"button","name":"Sign in"}`,
+		`{"kind":"select_option","role":"combobox","name":"Team","values":["Platform"]}`,
+		`{"kind":"wait","condition":"visible","role":"heading","name":"Settings"}`,
+		`{"kind":"wait","condition":"hidden","role":"dialog","name":"Loading"}`,
+		`{"kind":"wait","condition":"visible"}`,
+	} {
+		raw := json.RawMessage(`{"action":"browser_steps","run_id":"` + string(e.run.ID) + `","steps":[{"kind":"scroll","delta_y":10},` + step + `]}`)
+		if _, perr := e.srv.AssistantLocal(e.member.ID).Call(t.Context(), protocol.MethodDailyDriveCard, raw); perr == nil || perr.Code != protocol.CodeDenied || perr.Message != want {
+			t.Errorf("card of %s = %+v, want %q", step, perr, want)
+		}
+		if _, perr := runDrive(t, e, e.member.ID, fmt.Sprintf("card-element-%d", i), protocol.DailyDriveCardResult{Params: raw}, raw); perr == nil || perr.Code != protocol.CodeDenied || perr.Message != want {
+			t.Errorf("approved %s = %+v, want %q", step, perr, want)
+		}
+	}
+	if got := dev.sent(""); len(got) != 0 {
+		t.Fatalf("refused element steps sent %v", got)
 	}
 }
 

@@ -67,12 +67,13 @@ func checkDriveSteps(args map[string]json.RawMessage) error {
 		fields[strings.Split(f.Tag.Get("json"), ",")[0]] = true
 	}
 	for i, step := range steps {
-		var kind string
+		var kind, condition string
 		_ = json.Unmarshal(step["kind"], &kind)
-		refusal := protocol.DailyTypingRefusal(action, strings.ToLower(kind))
+		_ = json.Unmarshal(step["condition"], &condition)
+		refusal := protocol.DailyByHandRefusal(action, strings.ToLower(kind), strings.ToLower(condition))
 		for field := range step {
 			if refusal == "" && !fields[field] {
-				refusal = protocol.DailyTypingRefusal(action, "text")
+				refusal = protocol.DailyByHandRefusal(action, "text", "")
 			}
 		}
 		if refusal != "" {

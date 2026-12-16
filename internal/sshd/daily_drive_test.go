@@ -883,11 +883,11 @@ func TestOnlyAnUnconfirmedStopWritesItsCode(t *testing.T) {
 func TestDriveCardIsNoUseOfTheSession(t *testing.T) {
 	t.Parallel()
 	e, dev := newDriveEnv(t)
-	card := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"}))
+	card := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10}))
 	dev.mu.Lock()
 	carded, ran := slices.Clone(dev.forCard), len(dev.forRun)
 	dev.mu.Unlock()
-	if !slices.Contains(carded, protocol.MethodDevBrowserSnapshot) || ran != 0 {
+	if !slices.Contains(carded, protocol.MethodDevBrowserPages) || ran != 0 {
 		t.Fatalf("making the card called %v for a card and %d methods as use", carded, ran)
 	}
 	if _, perr := runDrive(t, e, e.member.ID, "card-use", card, card.Params); perr != nil {
@@ -916,7 +916,7 @@ func TestDriveCardRunsAfterARetitle(t *testing.T) {
 			cards := []protocol.DailyDriveCardResult{
 				mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalStart, RunID: string(e.run.ID)}),
 				mustDriveCard(t, e, e.shellSteps(resizeSteps(100, 30)...)),
-				mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"})),
+				mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10})),
 			}
 			for i, want := range []string{"Start a terminal", "Resize terminal shell", "Use the browser"} {
 				if got := cards[i].Card; got.Title != want || !strings.HasPrefix(push.RunTitle(e.run), strings.TrimSuffix(got.Target.Label, "…")) {

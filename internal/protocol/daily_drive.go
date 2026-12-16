@@ -45,19 +45,22 @@ const (
 	DailyStepReset    = "reset"
 )
 
-// The refusals of a step that would type into a page or a terminal. Only
-// the member types; a card never carries typed text.
+// The refusals of a step only the member takes: one that clicks, chooses
+// or types in a page, or waits on an element of one, and one that types
+// into a terminal. A card never carries typed text.
 const (
-	DailyBrowserTypingRefusal  = MethodDailyDrive + ": only you type into a page, in the session's Browser tab; the Assistant navigates, clicks, chooses options, scrolls and waits"
+	DailyBrowserByHandRefusal  = MethodDailyDrive + ": only you click, choose or type in a page; do it in the session's Browser tab"
 	DailyTerminalTypingRefusal = MethodDailyDrive + ": only you type into a terminal, in the session's Terminal tab; the Assistant starts, resizes and stops a terminal"
 )
 
-// DailyTypingRefusal is the refusal of a step of kind that would type into
-// the terminal or page action drives, or "" for any other step.
-func DailyTypingRefusal(action, kind string) string {
+// DailyByHandRefusal is the refusal of a step of kind, waiting for
+// condition, that only the member takes in the terminal or page action
+// drives, or "" for any other step.
+func DailyByHandRefusal(action, kind, condition string) string {
 	if strings.HasPrefix(action, "browser_") {
-		if slices.Contains([]string{"fill", "key", "text", "type", "paste", "pointer", "touch", "select"}, kind) {
-			return DailyBrowserTypingRefusal
+		if slices.Contains([]string{"click", "select_option", "fill", "key", "text", "type", "paste", "pointer", "touch", "select"}, kind) ||
+			(kind == DailyStepWait && slices.Contains([]string{"visible", "hidden"}, condition)) {
+			return DailyBrowserByHandRefusal
 		}
 		return ""
 	}

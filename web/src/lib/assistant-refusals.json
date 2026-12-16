@@ -32,6 +32,6 @@
   "child.settings: only you turn subsessions on, in Settings → Subsessions; the Assistant turns them off",
   "daily.drive: only you type into a terminal, in the session's Terminal tab; the Assistant starts, resizes and stops a terminal",
   "daily.drive: only you start a terminal with a command, in the session's Terminal tab; the Assistant starts the account shell",
-  "daily.drive: only you type into a page, in the session's Browser tab; the Assistant navigates, clicks, chooses options, scrolls and waits",
+  "daily.drive: only you click, choose or type in a page; do it in the session's Browser tab",
   "daily.drive.stop: only you press a card's Stop, in the Cloudfield app"
 ]
