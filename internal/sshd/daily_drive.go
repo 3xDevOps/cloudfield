@@ -291,6 +291,13 @@ func (s *Server) startCard(ctx context.Context, member domain.MemberID, c *drive
 	if perr := terminalSize(fmt.Sprintf("%s: terminal_start is", driveMethod), c.p.Cols, c.p.Rows); perr != nil {
 		return perr
 	}
+	_, _, authorize, err := s.developmentAuthority(ctx, member, string(c.run.ID))
+	if err != nil {
+		return rpcError(err)
+	}
+	if err = authorize(ctx); err != nil {
+		return rpcError(err)
+	}
 	account, err := s.cfg.Store.GetMember(ctx, c.run.AccountMember())
 	if err != nil {
 		return rpcError(err)

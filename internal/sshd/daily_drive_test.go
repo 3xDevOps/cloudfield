@@ -607,3 +607,29 @@ func TestDailyDriveRefusesAHeldTerminal(t *testing.T) {
 		t.Fatalf("sent %v to a held terminal", got)
 	}
 }
+
+// TestTerminalStartChecksAuthority: a start card is made, and its approved
+// call runs, only while the member may steer the session.
+func TestTerminalStartChecksAuthority(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	start := protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalStart, RunID: string(e.run.ID)}
+	card := mustDriveCard(t, e, start)
+	_, pat := addMember(t, e, "Pat", domain.RoleSuperAdmin, false)
+	e.run.MemberID, e.run.Protected = pat.ID, true
+	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.SetMemberRole(t.Context(), e.member.ID, domain.RoleCollaborator, pat.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := driveCard(t, e, e.member.ID, start); perr == nil {
+		t.Error("start card on a session the member cannot steer passed")
+	}
+	if _, perr := runDrive(t, e, e.member.ID, "card-start-steer", card, card.Params); perr == nil {
+		t.Error("approved start on a session the member can no longer steer passed")
+	}
+	if got := dev.sent("start"); len(got) != 0 {
+		t.Fatalf("a refused start sent %v", got)
+	}
+}
