@@ -29,5 +29,6 @@
   "auth {}: a GitHub or deploy-key source is set up only by you, by hand; the Assistant sets up public sources.",
   "The source may hold a credential, which no card shows; only you change it, by hand.",
   "The origin may hold a credential, which no card shows; only you change it, by hand.",
-  "child.settings: only you turn subsessions on, in Settings → Subsessions; the Assistant turns them off"
+  "child.settings: only you turn subsessions on, in Settings → Subsessions; the Assistant turns them off",
+  "{}: only a person sends notes on a capture, never {}"
 ]

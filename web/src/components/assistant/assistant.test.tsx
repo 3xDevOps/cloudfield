@@ -392,7 +392,7 @@ describe('the conversation', () => {
     const log = await within(aside).findByRole('log', { name: 'Assistant conversation' })
     expect(await within(log).findByText('What is running?')).toBeDefined()
     expect(within(log).getByText('working').tagName).toBe('STRONG')
-    expect(assistantSocket().header()).toEqual({ after_seq: 0, epoch: 0 })
+    expect(assistantSocket().header()).toEqual({ after_seq: 0, epoch: 0, kinds: ['screen:rule', 'screen:memory'] })
   })
 
   it('sends a prompt with Enter and keeps a newline on Shift+Enter', async () => {
@@ -1132,7 +1132,7 @@ describe('a new conversation', () => {
     await waitFor(() => expect(StubSocket.opened.length).toBeGreaterThan(before))
     resetItems()
     const reconnected = assistantSocket().open({ epoch: 1, seq: 2, replay: 2 }, [item('turn_start', 1), say(1, 'user', 'new question')])
-    expect(reconnected.header()).toEqual({ after_seq: 3, epoch: held })
+    expect(reconnected.header()).toEqual({ after_seq: 3, epoch: held, kinds: ['screen:rule', 'screen:memory'] })
     expect(await within(aside).findByText('new question')).toBeDefined()
     expect(within(aside).queryByText('old question')).toBeNull()
   })

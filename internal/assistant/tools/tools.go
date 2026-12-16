@@ -161,6 +161,16 @@ type Server struct {
 	// to its model; without it a reply keeps no picture field. Nil passes
 	// none.
 	Pictures func() bool
+	// Shown keeps the question versions aether_needs_attention returned to
+	// the Assistant in the conversation running; an answer to a replaced
+	// question gets a card only for one of them. Nil keeps none.
+	Shown ShownVersions
+}
+
+// ShownVersions is the question versions a conversation's reads returned.
+type ShownVersions interface {
+	Saw(id string, version int)
+	Seen(id string, version int) bool
 }
 
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
@@ -311,7 +321,7 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMe
 			return nil, rpcErr
 		}
 	}
-	if rpcErr := refusedAnswerVersion(req); rpcErr != nil {
+	if rpcErr := refusedAnswerVersion(req); rpcErr != nil && !s.Actions {
 		return nil, rpcErr
 	}
 	if rpcErr := refusedWatch(req); rpcErr != nil {
@@ -332,6 +342,9 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMe
 		tier = tierConfirmed
 	}
 	result, rpcErr := s.run(ctx, req, tier)
+	if req.Method == protocol.MethodAttentionList && rpcErr == nil {
+		s.sawVersions(req.Params, result)
+	}
 	if screened {
 		var returned bool
 		if result, rpcErr, returned = screenReply(req.Method, shape, req.Params, result, rpcErr); returned && admitted != nil {
@@ -419,7 +432,7 @@ func (s *Server) personAnswersQuestion(ctx context.Context, req protocol.Request
 	}
 	for _, it := range append(res.Items, res.Defaulted...) {
 		if q := it.Question; it.Kind == protocol.AttentionKindAsk && q != nil && q.ID == p.QuestionID {
-			return personAnswers(req.Method, q)
+			return personAnswers(req.Method, q, false)
 		}
 	}
 	return nil
@@ -525,6 +538,9 @@ func (s *Server) run(ctx context.Context, req protocol.Request, tier string) (js
 	case req.Method == protocol.MethodAssistantViewContext:
 		return s.serveView()
 	case tier == tierConfirmed:
+		if result, ok, rpcErr := s.replayDailyAnswer(ctx, req); rpcErr != nil || ok {
+			return result, rpcErr
+		}
 		if result, ok := s.replayTemplateLaunch(ctx, req); ok {
 			return result, nil
 		}
@@ -764,7 +780,7 @@ func (s *Server) summarizeAnswer(ctx context.Context, req protocol.Request, c *p
 		if it.Kind != protocol.AttentionKindAsk || q == nil || q.ID != p.QuestionID {
 			continue
 		}
-		if rpcErr := personAnswers(req.Method, q); rpcErr != nil {
+		if rpcErr := personAnswers(req.Method, q, s.Actions); rpcErr != nil {
 			return rpcErr
 		}
 		run, rpcErr := s.ownedRun(ctx, it.RunID, c)
@@ -788,9 +804,10 @@ func (s *Server) summarizeAnswer(ctx context.Context, req protocol.Request, c *p
 }
 
 // personAnswers refuses q, a question only a person answers, before any
-// card or grant suggestion.
-func personAnswers(method string, q *protocol.AttentionQuestion) *protocol.Error {
-	if q.Version > 1 || q.Group != nil || q.InPerson || (protocol.CoordQuestionChoice{Options: q.Options}).HasPictures() {
+// card or grant suggestion: a replaced one too unless later, which a card
+// pinned to the version read answers while assistant-actions is on.
+func personAnswers(method string, q *protocol.AttentionQuestion, later bool) *protocol.Error {
+	if q.Version > 1 && !later || q.Group != nil || q.InPerson || (protocol.CoordQuestionChoice{Options: q.Options}).HasPictures() {
 		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("%s: question %s has pictures, a group, a later version or the in-person mark, "+
 			"so the Assistant cannot answer it; answer it yourself under Needs you or with `cloudfield answer`", method, q.ID)}
 	}

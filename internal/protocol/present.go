@@ -123,6 +123,9 @@ type Screen struct {
 	RuleID      string        `json:"rule_id,omitempty"`
 	Rule        *ScreenRule   `json:"rule,omitempty"`
 	Memory      *ScreenMemory `json:"memory,omitempty"`
+	// Replaces marks an item that replaces the state an earlier item with
+	// the same RequestID showed.
+	Replaces bool `json:"replaces,omitempty"`
 }
 
 // ScreenRule is what the rule chip shows: a saved rule's words and the

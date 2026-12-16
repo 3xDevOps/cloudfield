@@ -614,6 +614,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     runInterrupt: vi.fn(async () => ({})),
     runConversation: vi.fn(async () => ({})),
     runInject: vi.fn(async () => ({ message: roomMessage({ kind: 'steer_request', state: 'queued' }) })),
+    runCaptureFeedback: vi.fn(async () => ({ message: roomMessage({ kind: 'steer_request', state: 'queued' }) })),
     runSideAsk: vi.fn<Api['runSideAsk']>(async () => needsOverride('runSideAsk')),
     runSideList: vi.fn<Api['runSideList']>(async () => []),
     roomImage: vi.fn(async () => needsOverride('roomImage')),

@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
+import { Annotate } from '@/components/focus/annotate'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { api, type Api } from '@/lib/api'
+import { runLabel } from '@/lib/status'
 import type { DevArtifact, EvidencePacket, EvidencePatchResult, EvidenceTranscriptResult } from '@/lib/types'
 import { useStore } from '@/store'
+import { useAssistantActions } from '@/store/hooks'
 const emptyPackets: EvidencePacket[] = []
 
 function when(value: string): string {
@@ -250,7 +253,7 @@ function CapturesSession({ runID, workspaceID, client = api, open, onOpenChange:
                     {view === 'summary' && (
                       <>
                         <EvidenceSummary packet={packet} onAnswer={onAnswer ? answerFact : undefined} />
-                        <RetainedCaptures key={packet.id} packet={packet} client={client} />
+                        <RetainedCaptures key={packet.id} packet={packet} client={client} onOpenSession={() => setOpen(false)} />
                       </>
                     )}
                     {view === 'patch' && <EvidenceText value={patch?.packet.id === packet.id ? patch.patch : undefined} truncated={patch?.packet.id === packet.id ? patch.truncated : undefined} empty="Patch unavailable" />}
@@ -462,7 +465,7 @@ function useCaptureRetention({ runID, client, onRetained }: CaptureRetentionProp
   )
 }
 
-function RetainedCaptures({ packet, client }: { packet: EvidencePacket; client: Api }) {
+function RetainedCaptures({ packet, client, onOpenSession }: { packet: EvidencePacket; client: Api; onOpenSession: () => void }) {
   const expired = packet.availability === 'expired' || Boolean(packet.expires_at && Date.parse(packet.expires_at) <= Date.now())
   return (
     <div className="mt-3 space-y-2 text-ui-sm">
@@ -470,20 +473,65 @@ function RetainedCaptures({ packet, client }: { packet: EvidencePacket; client: 
       <h4 className="font-medium">Retained captures</h4>
       {!packet.captures?.length && <p className="text-muted">{expired ? 'Capture bytes are expired; no retained capture metadata is available.' : 'No captures were retained in this packet.'}</p>}
       {packet.captures?.map((capture) => (
-        <div key={capture.id} className="rounded border border-seam p-2">
-          <CaptureMetadata capture={capture} />
-          <CaptureImage capture={capture} client={client} packetID={packet.id} unavailable={expired ? 'Expired: retained image bytes are no longer available.' : undefined} />
-        </div>
+        <RetainedCapture key={capture.id} capture={capture} client={client} packetID={packet.id} expired={expired} onOpenSession={onOpenSession} />
       ))}
     </div>
   )
 }
 
-function CaptureMetadata({ capture }: { capture: DevArtifact }) {
+/** A retained capture: with assistant-actions on, its source and time in a header row with Annotate beside them; then its metadata and image. */
+function RetainedCapture({ capture, client, packetID, expired, onOpenSession }: { capture: DevArtifact; client: Api; packetID: string; expired: boolean; onOpenSession: () => void }) {
+  const [annotating, setAnnotating] = useState(false)
+  const actions = useAssistantActions()
+  const run = useStore((state) => state.runs[capture.run_id])
+  const annotatable = !expired && capture.content_type === 'image/png'
+  const image = <CaptureImage capture={capture} client={client} packetID={packetID} unavailable={expired ? 'Expired: retained image bytes are no longer available.' : undefined} />
+  if (!actions) {
+    return (
+      <div className="rounded border border-seam p-2">
+        <CaptureMetadata capture={capture} />
+        {image}
+      </div>
+    )
+  }
+  return (
+    <div className="rounded border border-seam p-2">
+      <div data-slot="capture-header" className="flex items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <p className="font-medium">{capture.source} capture</p>
+          <p className="text-ui-xs text-muted">{`Captured ${when(capture.captured_at)}`} · <span className="break-all font-code">{capture.id}</span></p>
+        </div>
+        {annotatable && (
+          <>
+            <Button type="button" size="sm" variant="secondary" className="shrink-0" onClick={() => setAnnotating(true)}>Annotate</Button>
+            <Annotate
+              runID={capture.run_id}
+              packetID={packetID}
+              capture={capture}
+              session={run ? runLabel(run) : capture.run_id}
+              open={annotating}
+              onOpenChange={setAnnotating}
+              onOpenSession={() => {
+                setAnnotating(false)
+                onOpenSession()
+              }}
+              client={client}
+            />
+          </>
+        )}
+      </div>
+      <CaptureMetadata capture={capture} retained />
+      {image}
+    </div>
+  )
+}
+
+/** A capture's metadata; a retained capture's header row already names its source, id and time. */
+function CaptureMetadata({ capture, retained }: { capture: DevArtifact; retained?: boolean }) {
   return (
     <dl className="mt-2 space-y-1 break-words text-ui-xs text-muted">
-      <div><dt className="inline font-medium">Original source: </dt><dd className="inline">{capture.source} · {capture.id}</dd></div>
-      <div><dt className="inline font-medium">Captured: </dt><dd className="inline">{when(capture.captured_at)}</dd></div>
+      {!retained && <div><dt className="inline font-medium">Original source: </dt><dd className="inline">{capture.source} · {capture.id}</dd></div>}
+      {!retained && <div><dt className="inline font-medium">Captured: </dt><dd className="inline">{when(capture.captured_at)}</dd></div>}
       <div><dt className="inline font-medium">Conversation / incarnation: </dt><dd className="inline break-all">{capture.incarnation || 'Not recorded'}</dd></div>
       {capture.terminal_id && <div><dt className="inline font-medium">Terminal: </dt><dd className="inline">{capture.terminal_id} · screen revision {capture.screen_revision ?? 'unknown'}</dd></div>}
       {capture.page_id && <div><dt className="inline font-medium">Page: </dt><dd className="inline">{capture.page_id} · revision {capture.page_revision ?? 'unknown'}</dd></div>}
@@ -551,7 +599,9 @@ function CaptureImage({ capture, client, packetID, unavailable }: CaptureImagePr
   return (
     <div className="mt-2 space-y-2">
       {unavailable ? <p role="status" className="text-ui-sm text-state-failed">{unavailable}</p> : (
-        <Button type="button" size="sm" variant="secondary" disabled={loading} onClick={() => void loadImage()}>{loading ? 'Loading image…' : url ? 'Reload image' : 'Load image / download'}</Button>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" variant="secondary" disabled={loading} onClick={() => void loadImage()}>{loading ? 'Loading image…' : url ? 'Reload image' : 'Load image / download'}</Button>
+        </div>
       )}
       {error && <p role="alert" className="break-words text-ui-sm text-state-failed">Image unavailable (it may be missing, expired, or access may have changed): {error}</p>}
       {url && !unavailable && (

@@ -404,7 +404,8 @@ func (d *DB) ListLiveRunSummaries(ctx context.Context, workspace domain.Workspac
 
 // UpdateRun writes a run snapshot back. It never writes linear_issue_url,
 // which is fixed at creation, or branch, which SetRunCheckout, SetRunBranch
-// and a spare's claim write. It never writes home_member_id: the
+// and a spare's claim write, or protected, which only a person's protect or
+// unprotect writes. It never writes home_member_id: the
 // home a run's container mounts is fixed when the row is created, and a
 // stale or hand-built snapshot must not be able to change or clear it. It
 // never writes archived_at, outcome_unseen or finish_unopened directly; a
@@ -483,7 +484,7 @@ func updateRun(ctx context.Context, tx *sql.Tx, r *domain.Run) error {
 	err = tx.QueryRowContext(ctx,
 		`UPDATE runs SET workspace_id = ?, member_id = ?, account_member_id = ?, task = ?, harness = ?,
 		     mode = ?, status = ?, reason = ?, worktree = ?,
-		     protected = ?, started_at = ?, finished_at = ?,
+		     started_at = ?, finished_at = ?,
 		     profile_snapshot_id = ?, title = ?, last_commit = ?, last_commit_at = ?,
 		     harness_session_id = ?, base_commit = ?, base_branch = ?, base_source = ?,
 		     base_checked_at = ?, activity = ?,
@@ -495,7 +496,7 @@ func updateRun(ctx context.Context, tx *sql.Tx, r *domain.Run) error {
 		     review = CASE WHEN status = ? AND (status <> 'needs-attention' OR reason = ?) THEN review ELSE ? END
 		 WHERE id = ? RETURNING status_seq`,
 		r.WorkspaceID, r.MemberID, r.AccountMemberID, r.Task, r.Harness, r.Mode, r.Status,
-		r.Reason, r.Worktree, r.Protected, startedAt, finishedAt,
+		r.Reason, r.Worktree, startedAt, finishedAt,
 		r.ProfileSnapshotID, r.Title, r.LastCommit, lastCommitAt, r.HarnessSessionID,
 		r.BaseCommit, r.BaseBranch, r.BaseSource, baseCheckedAt, activity,
 		r.Status, r.Reason, activity, r.Status, r.Reason,
