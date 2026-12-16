@@ -10,13 +10,20 @@ D-13) are being built. The full wording of the merged cards is
 | # | Ask | My pick, taken unless told otherwise |
 | --- | --- | --- |
 | 1 | D-08b, start a terminal in a session: the design lets the card name a command to start it with. Typed steps stay with the person by an earlier ruling. | The card starts the account shell only; a start with a command is refused and stays with the person |
-| 2 | D-08c, the session's preview browser: the design has the card click, fill and navigate in it, each step shown whole. The earlier ruling on typed steps named terminals. | Build browser steps as designed; `fill` text is shown whole and passes the secret screen |
+| 2 | D-08c, the session's preview browser: the design has the card fill text and press keys in it. The earlier ruling on typed steps named terminals. | No fill and no key steps in the browser for now; navigate, click, select an option, scroll, viewport, wait and reset only. Fill and key can be added later |
 | 3 | A card raised while its person is on a dashboard is pushed only once they have left every dashboard, as a session's need is. A card raised in quiet hours goes to the digest, and a card expires in 10 minutes. | Leave both as the card-push rules have them; listed below for Varsh |
+
+| 4 | D-08b: the design had each step row tick while a batch runs. | Rows and the outcome line are marked when the batch ends; Stop is on the card while it runs |
+| 5 | D-08b, start a shell in a session whose sandbox was freed. | Refused; the person resumes the session first. The card never rebuilds a sandbox |
+| 6 | D-08b, start a shell when the person already has the most tabs and one of them has ended. | Refused, and the card says why; the Assistant never closes a person's tab to make room |
+| 7 | D-08b, a session launched on a login another member shares: whose name the start card shows. | The card says whose session and home the shell runs in, and names the agent login separately |
+| 8 | D-03: a card whose question the session replaced shows "Can no longer run" with "Ask again"; the design had an "Open question" button. | Keep "Ask again" |
 
 ## Settled since the last round
 
 - The launch card's row and button use one name: "Always allow". The button reads "Launch with Always allow" (range 3).
 - "Ask again" stays off after the page is opened anew, once its prompt was sent (range 3, with a test).
+- "Ask again" is recorded on the card by the server, so it is off on every device and the card says when it was asked again (range 3, two-client test).
 - D-11 is free to build: M-02 is in M1 (#2748).
 
 ## Wording for one page before switch-on
