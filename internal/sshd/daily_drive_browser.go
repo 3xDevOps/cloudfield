@@ -494,6 +494,10 @@ func quiet(err error) error {
 	return err
 }
 
+// browserURLKept is how many characters of a page's address the browser
+// companion keeps with a capture.
+const browserURLKept = 2048
+
 // capturesCard reads the session's captures, as member, and writes the
 // card that keeps or deletes the ones p names, each with its time and kind.
 func (s *Server) capturesCard(ctx context.Context, member domain.MemberID, c *driveChange) *protocol.Error {
@@ -524,6 +528,7 @@ func (s *Server) capturesCard(ctx context.Context, member domain.MemberID, c *dr
 		after = page.Next
 	}
 	rows := [][]string{{"Capture", "Taken", "Kind"}}
+	size := len("Capture") + len("Taken") + len("Kind")
 	for _, id := range p.Captures {
 		at := slices.IndexFunc(all, func(a protocol.DevArtifact) bool { return a.ID == id })
 		if at < 0 || slices.ContainsFunc(c.captures, func(a protocol.DevArtifact) bool { return a.ID == id }) {
@@ -536,10 +541,17 @@ func (s *Server) capturesCard(ctx context.Context, member domain.MemberID, c *dr
 			taken = t.UTC().Format(time.RFC3339)
 		}
 		kind := capture.Source + ": " + capture.TerminalID
-		if capture.URL != "" {
+		switch {
+		case len(capture.URL) >= browserURLKept:
+			kind = fmt.Sprintf("%s, address cut at %d characters: %s", capture.Source, browserURLKept, capture.URL)
+		case capture.URL != "":
 			kind = capture.Source + ": " + capture.URL
 		}
 		rows = append(rows, []string{cardDigest(capture.ID), taken, kind})
+		size += len(rows[len(rows)-1][0]) + len(taken) + len(kind)
+	}
+	if size > protocol.DailyBodyMaxBytes {
+		return invalidParams(fmt.Sprintf("%s: these captures make a table of %d bytes; a card shows at most %d bytes. Name fewer captures.", driveMethod, size, protocol.DailyBodyMaxBytes))
 	}
 	n := len(c.captures)
 	noun := "captures"

@@ -1033,6 +1033,36 @@ func TestDailyCaptureKeepTwentyWithNotes(t *testing.T) {
 	}
 }
 
+// TestDailyCaptureLongAddresses: an address the browser kept only the
+// first 2048 characters of is marked as cut on the card, and captures
+// whose addresses make the card larger than a card shows are refused with
+// the limit.
+func TestDailyCaptureLongAddresses(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	cut := "http://localhost:3000/" + strings.Repeat("docs/", 500)
+	cut = cut[:2048]
+	var ids []string
+	dev.mu.Lock()
+	dev.captures = nil
+	for i := range protocol.DailyDriveMaxSteps {
+		id := fmt.Sprintf("%032x", i+1)
+		ids = append(ids, id)
+		dev.captures = append(dev.captures, protocol.DevArtifact{ID: id, Source: "browser", URL: cut, CapturedAt: "2026-12-15T10:00:00.000000000Z", ContentType: "image/png"})
+	}
+	dev.mu.Unlock()
+	card := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveCapturesKeep, RunID: string(e.run.ID), Captures: ids[:1]})
+	if got, want := card.Card.Body.Rows[1][2], "browser, address cut at 2048 characters: "+cut; got != want {
+		t.Fatalf("cut address shown as %q, want %q", got, want)
+	}
+	for _, action := range []string{protocol.DailyDriveCapturesKeep, protocol.DailyDriveCapturesDrop} {
+		_, perr := driveCard(t, e, e.member.ID, protocol.DailyDriveParams{Action: action, RunID: string(e.run.ID), Captures: ids})
+		if perr == nil || perr.Code != protocol.CodeInvalidParams || !strings.HasSuffix(perr.Message, fmt.Sprintf("a card shows at most %d bytes. Name fewer captures.", protocol.DailyBodyMaxBytes)) {
+			t.Errorf("%s of 20 long addresses = %+v, want refused with the limit", action, perr)
+		}
+	}
+}
+
 // TestDailyCaptureCardsSayWhatStays: a keep card says what is kept with
 // the captures; a delete card says copies already kept stay.
 func TestDailyCaptureCardsSayWhatStays(t *testing.T) {
