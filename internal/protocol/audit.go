@@ -11,6 +11,11 @@ const (
 	AuditListMaxLimit     = 200
 )
 
+// AuditOutcomeNotRecorded is the outcome of an audit entry written before
+// its call ran whose outcome was never recorded, as when the server
+// stopped during the call.
+const AuditOutcomeNotRecorded = "not recorded"
+
 // AuditListParams narrows audit.list to one connector's entries when
 // ConnectorID is set, to one method's when Method is set, to the security
 // entries when Security is set, and to the caller's own entries, whatever
@@ -30,7 +35,9 @@ type AuditListParams struct {
 // or the Slack link; a sign-ins export from the CLI gives the client's
 // release in Client.
 // Target is the run, connector or member acted on. Outcome is ok,
-// or error with the protocol error code in Code. Security marks a
+// or error with the protocol error code in Code, or
+// AuditOutcomeNotRecorded for an Assistant's call whose entry was written
+// before it ran and whose outcome was not recorded after. Security marks a
 // security entry: a change that took effect, a sign-ins export once sealed
 // and before its file is returned, or a sign-ins import before any login
 // is added.

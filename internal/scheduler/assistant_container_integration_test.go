@@ -80,7 +80,7 @@ func seedAssistantInstall(t *testing.T, assistantDir string, member domain.Membe
 // terminal see nothing of the assistant.
 func TestIntegrationAssistantContainerIsolationDocker(t *testing.T) {
 	e, docker, cli, grace := newShareDockerEnv(t, plantFromRun("https://gateway.invalid"))
-	assistantDir := filepath.Join(t.TempDir(), "assistant")
+	assistantDir := assistantTempDir(t)
 	e.sched.cfg.AssistantDir = assistantDir
 	e.sched.cfg.ServerBinary = buildStatic(t, "./cmd/aether-server", "aether-server")
 	_, e.sched.cfg.AssistantIssuer = newFakeIssuer(t)
@@ -139,7 +139,7 @@ func TestIntegrationAssistantContainerIsolationDocker(t *testing.T) {
 	start := func() runtime.ID {
 		t.Helper()
 		claude, _ := harness.Lookup("claude")
-		exec, err := e.sched.StartAssistantExec(ctx, ada, "claude", runtime.ExecSpec{
+		exec, err := e.sched.StartAssistantExec(ctx, ada, "claude", "", runtime.ExecSpec{
 			Argv: claude.ACPArgs, CreationKey: "assistant-integration", Env: []string{"IS_SANDBOX=1"},
 		}, func() { t.Error("the installed adapter was installed again") })
 		if err != nil {
@@ -176,7 +176,7 @@ func TestIntegrationAssistantContainerIsolationDocker(t *testing.T) {
 			t.Errorf("%s from the member's home is visible to the assistant: %s", p, out)
 		}
 	}
-	if code, out := assistant.sh(t, "grep -rl -e run-planted-7c1 -e ada-login /root /assistant /opt/aether-assistant /etc /run /tmp"); code != 1 {
+	if code, out := assistant.sh(t, "find /root /assistant /opt/aether-assistant /etc /run /tmp -type f -exec grep -l -e run-planted-7c1 -e ada-login {} +"); code != 1 {
 		t.Errorf("a file from Ada's home reached the assistant container: %s", out)
 	}
 	assistant.want(t, `[ -d `+coordtransport.AssistantMountDir+` ] && [ -f `+coordtransport.BinaryPath+` ] && echo ok`, "ok\n")
@@ -219,7 +219,7 @@ func TestIntegrationAssistantContainerIsolationDocker(t *testing.T) {
 
 	seedHome(t, AssistantHomeDir(assistantDir, ada), map[string]string{".claude/.credentials.json": plantedLogin})
 	claude, _ := harness.Lookup("claude")
-	_, err = e.sched.StartAssistantExec(ctx, ada, "claude", runtime.ExecSpec{Argv: claude.ACPArgs, CreationKey: "assistant-integration"}, func() {})
+	_, err = e.sched.StartAssistantExec(ctx, ada, "claude", "", runtime.ExecSpec{Argv: claude.ACPArgs, CreationKey: "assistant-integration"}, func() {})
 	if err == nil || !strings.Contains(err.Error(), "enterpriseGateway") || !strings.Contains(err.Error(), "gatewayTrust") {
 		t.Fatalf("a start with a gateway in the sign-in = %v, want it refused naming the keys", err)
 	}
@@ -268,7 +268,7 @@ func TestIntegrationAssistantContainerIsolationDocker(t *testing.T) {
 	if !slices.Contains(e.pty.ActiveSessions(string(key)), key) {
 		t.Fatal("the sign-in ended with the request that started it")
 	}
-	if _, err := e.sched.StartAssistantExec(ctx, ada, "claude", runtime.ExecSpec{Argv: claude.ACPArgs, CreationKey: "assistant-integration"}, func() {}); err == nil || !strings.Contains(err.Error(), "sign-in for the assistant is running") {
+	if _, err := e.sched.StartAssistantExec(ctx, ada, "claude", "", runtime.ExecSpec{Argv: claude.ACPArgs, CreationKey: "assistant-integration"}, func() {}); err == nil || !strings.Contains(err.Error(), "sign-in for the assistant is running") {
 		t.Fatalf("a start during the sign-in = %v, want it refused", err)
 	}
 	if err := e.pty.StopSession(ctx, key); err != nil {
@@ -320,7 +320,7 @@ func TestIntegrationAssistantIgnoresPlantedGatewayDocker(t *testing.T) {
 	t.Cleanup(func() { _ = docker.Close() })
 	e, _, cli, grace := newShareDockerEnv(t, plantFromRun("http://127.0.0.1:8899"), func(cfg *Config) { cfg.Runtime = docker })
 	e.sched.cfg.StandardImage = image
-	assistantDir := filepath.Join(t.TempDir(), "assistant")
+	assistantDir := assistantTempDir(t)
 	e.sched.cfg.AssistantDir = assistantDir
 	e.sched.cfg.ServerBinary = buildStatic(t, "./cmd/aether-server", "aether-server")
 	_, e.sched.cfg.AssistantIssuer = newFakeIssuer(t)
@@ -368,7 +368,7 @@ func TestIntegrationAssistantIgnoresPlantedGatewayDocker(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		exec, err := e.sched.StartAssistantExec(ctx, ada, "claude", runtime.ExecSpec{Argv: launch.Argv, CreationKey: "assistant-proof", Env: launch.Env}, func() {})
+		exec, err := e.sched.StartAssistantExec(ctx, ada, "claude", "", runtime.ExecSpec{Argv: launch.Argv, CreationKey: "assistant-proof", Env: launch.Env}, func() {})
 		if err != nil {
 			t.Fatalf("StartAssistantExec: %v", err)
 		}
@@ -475,7 +475,7 @@ func TestIntegrationAssistantIssuerMatchesTheBundledCLIs(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = docker.Close() })
 	e := newTestEnv(t, func(c *Config) {
-		c.AssistantDir = filepath.Join(t.TempDir(), "assistant")
+		c.AssistantDir = assistantTempDir(t)
 		c.Runtime = docker
 	})
 	e.sched.cfg.StandardImage = image

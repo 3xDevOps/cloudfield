@@ -28,6 +28,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/codexapp"
 	"github.com/3xDevOps/cloudfield/internal/coordcli"
 	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
+	"github.com/3xDevOps/cloudfield/internal/egress"
 	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/gitview"
 	"github.com/3xDevOps/cloudfield/internal/guest/helper"
@@ -60,6 +61,10 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == scheduler.TerminalChildCommand {
 		exitOn(scheduler.TerminalChild(os.Args[2:]))
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == egress.ForwardCommand {
+		exitOn(egressForward(os.Args[2:]))
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == acpkeeper.Command {
@@ -357,6 +362,8 @@ type serveOptions struct {
 	tailnetSignIn        *bool
 	edgeURL              *edgeURLValue
 	edgeReviewer         *bool
+	assistantSandbox     *bool
+	assistantWake        *bool
 	assistantAccess      *bool
 	assistantActions     *bool
 	conflictCoordination *bool
@@ -414,6 +421,9 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.edgeReviewer = fs.Bool("edge-reviewer", false,
 		"let a connector authorized by the edge's reviewer account, for an app directory's review, act as the member an admin binds it to "+
 			"with cloudfield member link --reviewer; changed only on this host")
+	o.assistantSandbox = fs.Bool("assistant-sandbox", false, "run every Assistant turn in its sandbox")
+	o.assistantWake = fs.Bool("assistant-wake", false,
+		"let each member's Assistant look at their sessions' needs while they are away and prepare picks (needs assistant-sandbox)")
 	o.assistantAccess = fs.Bool("assistant-access", false,
 		"let each member's assistant use the reads its guide lists under \"What it reads\" (docs/assistant.md)")
 	o.assistantActions = fs.Bool("assistant-actions", false,
@@ -503,6 +513,15 @@ func serve(args []string) error {
 	if configErr != nil {
 		return configErr
 	}
+	if *o.assistantWake && !*o.assistantSandbox {
+		return errors.New("assistant-wake needs assistant-sandbox: the Assistant's own turns run only in its sandbox; set assistant-sandbox=true or assistant-wake=false")
+	}
+	if *o.assistantSandbox && *o.assistantMemory {
+		return errors.New("assistant-sandbox and assistant-memory cannot both be on yet: set assistant-sandbox=false or assistant-memory=false")
+	}
+	if *o.assistantWake && *o.assistantActions {
+		return errors.New("assistant-wake and assistant-actions cannot both be on yet: set assistant-wake=false or assistant-actions=false")
+	}
 	if *o.assistantActions && !*o.assistantAccess {
 		return errors.New("-assistant-actions needs -assistant-access: turn both on, or neither")
 	}
@@ -567,6 +586,8 @@ func serve(args []string) error {
 		EdgeReviewer: *o.edgeReviewer,
 		ConfigPath:   *configPath,
 
+		AssistantSandbox: *o.assistantSandbox,
+		AssistantWake:    *o.assistantWake,
 		AssistantAccess:  *o.assistantAccess,
 		AssistantActions: *o.assistantActions,
 

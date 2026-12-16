@@ -2,6 +2,7 @@ package memberevent
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -36,6 +37,9 @@ func newBatchFixture(t *testing.T) *batchFixture {
 	}
 	m := &domain.Member{DisplayName: "ada", TailnetLogin: "ada@example.com", Color: "#e6194b", Role: domain.RoleCollaborator}
 	if err := f.db.CreateMember(f.ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.GrantWorkspace(f.ctx, ws.ID, m.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.db.SetGrant(f.ctx, store.GrantChange{Member: m.ID, Workspace: ws.ID,
@@ -140,6 +144,39 @@ func TestWakeBatchCloses(t *testing.T) {
 				t.Fatalf("batches after a later event = %+v; want the closed one and a new open one", b)
 			}
 		})
+	}
+}
+
+// A report read before its session moved on records no event; the
+// session's current report does.
+func TestAReportReadBeforeTheSessionMovedOnRecordsNothing(t *testing.T) {
+	t.Parallel()
+	f := newBatchFixture(t)
+	read, err := f.db.GetRun(f.ctx, f.run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := func(run *domain.Run) string {
+		t.Helper()
+		key := domain.ReportNeed(run.ID, run.StatusSeq)
+		if rerr := f.rec.Record(f.ctx, Event{Member: f.member, NeedKey: key, Kind: KindReport, Run: run}); rerr != nil {
+			t.Fatal(rerr)
+		}
+		return key
+	}
+	if _, err = f.db.UpdateRunStatus(f.ctx, f.run.ID, domain.RunCompleted, "", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	stale := report(read)
+	if e, gerr := f.db.GetMemberEvent(f.ctx, f.member, stale); !errors.Is(gerr, store.ErrNotFound) {
+		t.Fatalf("event of a report read before the session moved on = %+v, %v; want none", e, gerr)
+	}
+	now, err := f.db.GetRun(f.ctx, f.run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.db.GetMemberEvent(f.ctx, f.member, report(now)); err != nil {
+		t.Fatalf("event of the session's current report: %v; want it recorded", err)
 	}
 }
 

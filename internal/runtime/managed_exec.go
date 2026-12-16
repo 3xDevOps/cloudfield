@@ -62,6 +62,11 @@ type ExecSpec struct {
 	// The caller must then read them all: one unread stream stalls the
 	// others.
 	Lossless bool
+	// Created, when set, is called with the exec's identity after the exec
+	// is created and claimed, so the identity recovers and stops it, and
+	// before its command starts. An error from it stops the exec unstarted,
+	// and starting it returns that error.
+	Created func(ExecIdentity) error
 }
 
 // ExecIdentity must be persisted before publishing the terminal. ExecID names a

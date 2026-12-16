@@ -265,7 +265,9 @@ func TestModelFailureIsNotedOnce(t *testing.T) {
 		live := m.live()
 		m.op.Lock()
 		for range times {
-			w.svc.applyModel(failed, m, live)
+			if err := w.svc.applyModel(failed, m, live); err != nil {
+				t.Fatalf("applyModel off the Codex sandbox = %v, want the failure noted", err)
+			}
 		}
 		m.op.Unlock()
 		page, err := w.svc.History(w.member, 0, 100)

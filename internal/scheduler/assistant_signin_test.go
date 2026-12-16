@@ -99,7 +99,7 @@ func (f *fakeIssuer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // refreshes keep starting it.
 func TestAssistantSignInVerifiedWithTheIssuer(t *testing.T) {
 	t.Parallel()
-	assistantDir := filepath.Join(t.TempDir(), "assistant")
+	assistantDir := assistantTempDir(t)
 	issuer, fake := &fakeIssuer{}, AssistantIssuer{}
 	e := newTestEnv(t, func(c *Config) {
 		c.ServerBinary = fakeServerBinary(t, "current build")
@@ -205,7 +205,7 @@ func TestAssistantSignInVerifiedWithTheIssuer(t *testing.T) {
 // be one before reading it, and refuses that start.
 func TestAssistantSignInOverTheCapIsRemoved(t *testing.T) {
 	t.Parallel()
-	assistantDir := filepath.Join(t.TempDir(), "assistant")
+	assistantDir := assistantTempDir(t)
 	e := newTestEnv(t, func(c *Config) {
 		c.ServerBinary = fakeServerBinary(t, "current build")
 		c.AssistantDir = assistantDir
@@ -229,7 +229,7 @@ func TestAssistantLoginTranscriptsAreRemoved(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, func(c *Config) {
 		c.ServerBinary = fakeServerBinary(t, "current build")
-		c.AssistantDir = filepath.Join(t.TempDir(), "assistant")
+		c.AssistantDir = assistantTempDir(t)
 	})
 	withCoordination(t, e)
 	key, err := e.sched.StartAssistantLogin(t.Context(), e.member.ID, "codex", 80, 24)
@@ -261,7 +261,7 @@ func TestAssistantLoginTranscriptsAreRemoved(t *testing.T) {
 // later start or sign-in on.
 func TestAssistantSignInThatWroteNothingUsable(t *testing.T) {
 	t.Parallel()
-	assistantDir := filepath.Join(t.TempDir(), "assistant")
+	assistantDir := assistantTempDir(t)
 	e := newTestEnv(t, func(c *Config) {
 		c.ServerBinary = fakeServerBinary(t, "current build")
 		c.AssistantDir = assistantDir
@@ -307,7 +307,7 @@ func TestAssistantSignInThatWroteNothingUsable(t *testing.T) {
 // refusing the other's start.
 func TestAssistantPendingSignInIsRecordedBeforeAnotherAgentRuns(t *testing.T) {
 	t.Parallel()
-	assistantDir := filepath.Join(t.TempDir(), "assistant")
+	assistantDir := assistantTempDir(t)
 	e := newTestEnv(t, func(c *Config) {
 		c.ServerBinary = fakeServerBinary(t, "current build")
 		c.AssistantDir = assistantDir
@@ -357,7 +357,7 @@ func TestAssistantPendingSignInIsRecordedBeforeAnotherAgentRuns(t *testing.T) {
 // rotated sign-in.
 func TestAssistantSignInRefusalAndWriteBack(t *testing.T) {
 	t.Parallel()
-	assistantDir := filepath.Join(t.TempDir(), "assistant")
+	assistantDir := assistantTempDir(t)
 	e := newTestEnv(t, func(c *Config) {
 		c.ServerBinary = fakeServerBinary(t, "current build")
 		c.AssistantDir = assistantDir

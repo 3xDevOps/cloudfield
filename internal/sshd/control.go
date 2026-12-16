@@ -337,6 +337,9 @@ func (s *Server) dispatch(ctx context.Context, member domain.MemberID, method st
 		via, _, _ := auditVia(ctx)
 		ctx = store.WithConnectionAuditVia(ctx, via)
 	}
+	if perr := s.auditIntent(ctx, member, method, params); perr != nil {
+		return nil, perr
+	}
 	result, rpcErr := handler(s, ctx, member, params)
 	if rpcErr != nil {
 		rpcErr = s.freeableHolding(ctx, member, rpcErr)

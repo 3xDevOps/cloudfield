@@ -225,7 +225,7 @@ func TestGrantGateRefusesWhatTheScopesDoNotCover(t *testing.T) {
 // words it quoted is forgotten too.
 func TestConnectorTurnReplyStaysWithheld(t *testing.T) {
 	w := newIdleWorld(t)
-	w.config = func(c *Config) { c.MemoryStore, c.Rules = StoreMemory{DB: w.db}, w.db }
+	w.configure = func(c *Config) { c.MemoryStore, c.Rules = StoreMemory{DB: w.db}, w.db }
 	w.start()
 	ctx := t.Context()
 	r, err := w.db.AddMemberRule(ctx, store.RuleWrite{Member: w.member, Words: "keep every summary under five lines", Source: "settings",

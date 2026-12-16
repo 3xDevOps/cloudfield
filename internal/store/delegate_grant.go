@@ -315,6 +315,11 @@ func (d *DB) writeGrant(ctx context.Context, member domain.MemberID, workspace d
 	method := AuditGrantSet
 	if revoke {
 		method = AuditGrantRevoke
+		if _, err = tx.ExecContext(ctx, `INSERT INTO assistant_wake_revokes (member_id, seq, workspace)
+			VALUES (?, 1, (SELECT name FROM workspaces WHERE id = ?)) ON CONFLICT (member_id) DO UPDATE SET seq = seq + 1, workspace = excluded.workspace`,
+			member, workspace); err != nil {
+			return nil, err
+		}
 	}
 	if err = addAudit(ctx, tx, grantAudit(w, method, string(workspace), id, id, version)); err != nil {
 		return nil, err

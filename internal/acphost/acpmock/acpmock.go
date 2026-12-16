@@ -212,10 +212,16 @@ type Fixture struct {
 	// OnInitialize, when set, runs as the agent answers initialize, as
 	// late as a booting adapter would.
 	OnInitialize func() `json:"-"`
+	// OnRequest, when set, gets each request's method and params as the
+	// agent receives it.
+	OnRequest func(method string, params json.RawMessage) `json:"-"`
 	// Assistant plays the scripted assistant: it starts the stdio MCP
 	// servers each session/new, session/resume and session/load names, and
 	// runs a prompt's call and raw lines (see assistant.go).
 	Assistant bool `json:"-"`
+	// Script holds the scripted assistant's lines for prompts it did not
+	// type itself, such as a server-written wake prompt (see LoadScript).
+	Script []ScriptEntry `json:"-"`
 	// CodexCalls makes the scripted assistant report its MCP calls as
 	// codex-acp 2.13.0 does: titled "<server>: <tool>", with no tool name,
 	// the input as {server, tool, arguments} and the result as {result, error}.
@@ -265,6 +271,7 @@ type Agent struct {
 	// bridges and socket serve the scripted assistant (Fixture.Assistant).
 	bridges []bridge
 	socket  string
+	meta    json.RawMessage
 }
 
 func New(fix Fixture) *Agent {
@@ -372,6 +379,9 @@ func (a *Agent) handle(ctx context.Context, method string, params json.RawMessag
 	a.mu.Lock()
 	a.methods = append(a.methods, method)
 	a.mu.Unlock()
+	if a.fix.OnRequest != nil {
+		a.fix.OnRequest(method, params)
+	}
 	var p struct {
 		SessionID string `json:"sessionId"`
 		Cwd       string `json:"cwd"`
@@ -639,8 +649,7 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 		return nil, acp.NewAuthRequired(nil)
 	}
 	if a.fix.Assistant {
-		if out, ran := a.script(ctx, turn, text); ran {
-			a.text(ctx, out)
+		if a.assistantTurn(ctx, turn, text) {
 			if turn.Err() != nil {
 				return map[string]any{"stopReason": "cancelled"}, nil
 			}

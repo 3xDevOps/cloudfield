@@ -284,6 +284,20 @@ func TestASessionAHostCannotTakeIsRefusedBeforeAnyCall(t *testing.T) {
 	}
 }
 
+func TestAnOfflineSessionIsRefusedOnAnotherMachine(t *testing.T) {
+	h := newHarness(t)
+	hosts := newFakeHosts("run-a")
+	r := &Runtime{vms: h.engine, remote: mustRemote(t, hosts)}
+	spec := sessionSpec("run-a")
+	spec.Offline = true
+	if _, err := r.Create(t.Context(), spec); err == nil || !strings.Contains(err.Error(), "a session with no network does not run on another machine") {
+		t.Errorf("create = %v", err)
+	}
+	if len(hosts.sent()) != 0 {
+		t.Errorf("calls = %v", hosts.sent())
+	}
+}
+
 func TestARestartedServerStillReachesTheVMsOnItsHosts(t *testing.T) {
 	h := newHarness(t)
 	hosts := newFakeHosts("run-a")

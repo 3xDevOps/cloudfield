@@ -131,12 +131,13 @@ func (s *Service) Clear(ctx context.Context, id domain.RunID, stays string) erro
 }
 
 // Notice posts a new message, which Slack notifies of, to the member's
-// linked DM; a member with no link hears nothing. A link the server
-// refuses for good is a push.Final error, which trying again cannot cure.
+// linked DM; a member with no link hears nothing: push.ErrNoRecipient. A
+// link the server refuses for good is a push.Final error, which trying
+// again cannot cure.
 func (s *Service) Notice(ctx context.Context, member domain.MemberID, n push.Notice) error {
 	link, err := s.cfg.Store.GetSlackLink(ctx, member)
 	if errors.Is(err, store.ErrNotFound) {
-		return nil
+		return push.ErrNoRecipient
 	}
 	if err != nil {
 		return err
