@@ -137,6 +137,16 @@ func checkSeen(ctx context.Context, tx *sql.Tx, member domain.MemberID, root dom
 	return nil
 }
 
+// advanceMark advances the version of the mark member keeps for root, the
+// one revision a lift, its undo and a mark change each advance; a tree
+// with no mark has none to advance.
+func advanceMark(ctx context.Context, tx *sql.Tx, member domain.MemberID, root domain.RunID) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE carried_trees SET version = version + 1 WHERE member_id = ? AND root_run_id = ?`, member, root); err != nil {
+		return fmt.Errorf("store: advance the carried mark of %s: %w", root, err)
+	}
+	return nil
+}
+
 // CarryForward is the last head the server forwarded for a run's branch.
 type CarryForward struct {
 	RunID       domain.RunID
@@ -339,6 +349,9 @@ func (d *DB) LiftCarry(ctx context.Context, l CarryLift) error {
 		l.MemberID, l.RootRunID, l.LiftedAt.UnixNano(), l.LiftedBy, l.LiftedDevice); err != nil {
 		return fmt.Errorf("store: carry lift: %w", mapConstraint(err, ErrNotFound))
 	}
+	if err = advanceMark(ctx, tx, l.MemberID, l.RootRunID); err != nil {
+		return err
+	}
 	if err = tx.Commit(); err != nil {
 		return fmt.Errorf("store: commit carry lift: %w", err)
 	}
@@ -366,6 +379,9 @@ func (d *DB) UndoCarryLift(ctx context.Context, member domain.MemberID, root dom
 	}
 	if err != nil {
 		return fmt.Errorf("store: undo carry lift: %w", err)
+	}
+	if err = advanceMark(ctx, tx, member, root); err != nil {
+		return err
 	}
 	if err = tx.Commit(); err != nil {
 		return fmt.Errorf("store: commit undo carry lift: %w", err)

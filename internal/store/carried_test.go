@@ -526,3 +526,51 @@ func TestMarkedReadsEveryRunOfACarriedTree(t *testing.T) {
 		mustMarked(t, db, id, true, what+", opened again")
 	}
 }
+
+// TestALiftAndItsUndoEachAdvanceTheMarkVersion: the mark's version is the
+// one revision of the tree that every mark change, lift and undo advances,
+// so a press on a line read before any of them is refused.
+func TestALiftAndItsUndoEachAdvanceTheMarkVersion(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := openTestDB(t)
+	ws := mustCreateWorkspace(t, db)
+	ada := mustCreateMember(t, db)
+	run := mustCreateRun(t, db, ws.ID, ada.ID, domain.RunRunning)
+	v := mustSetCarried(t, db, ada.ID, run.ID, CarriedCarried, 0).Version
+	at := time.Unix(1_800_000_000, 0)
+	version := func(want int, what string) {
+		t.Helper()
+		row, err := db.CarriedTreeOf(ctx, ada.ID, run.ID)
+		if err != nil || row.Version != want {
+			t.Fatalf("%s: mark = %+v, %v; want version %d", what, row, err, want)
+		}
+	}
+	lift := func(seen int) error {
+		return db.LiftCarry(ctx, CarryLift{MemberID: ada.ID, RootRunID: run.ID, LiftedAt: at, LiftedBy: ada.ID, LiftedDevice: "dev-1", Seen: &seen})
+	}
+
+	if err := lift(v); err != nil {
+		t.Fatal(err)
+	}
+	version(v+1, "after a lift")
+	if err := db.UndoCarryLift(ctx, ada.ID, run.ID, ada.ID, "dev-2", at.Add(time.Second), &v); !errors.Is(err, ErrCarryChanged) {
+		t.Fatalf("an undo pressed on the line before the lift: %v", err)
+	}
+	seen := v + 1
+	if err := db.UndoCarryLift(ctx, ada.ID, run.ID, ada.ID, "dev-2", at.Add(time.Second), &seen); err != nil {
+		t.Fatal(err)
+	}
+	version(v+2, "after an undo")
+	if err := lift(v); !errors.Is(err, ErrCarryChanged) {
+		t.Fatalf("a lift pressed on the line before the lift and its undo: %v", err)
+	}
+	if _, lifted, err := db.CarryLifted(ctx, ada.ID, run.ID); err != nil || lifted {
+		t.Fatalf("a refused lift holds: %v, %v", lifted, err)
+	}
+	if _, err := db.SetCarriedTree(ctx, CarryWrite{Member: ada.ID, Run: run.ID, To: CarriedAskFirst, Source: CarrySourcePerson,
+		Device: "dev-1", Version: v + 1, At: at}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("a mark change pressed on the line before the undo: %v", err)
+	}
+	version(v+2, "after refused presses")
+}

@@ -49,20 +49,20 @@ test('the strip says what the Assistant does on a carried session, with each but
 
   await bar.getByRole('button', { name: 'Stop merging' }).click()
   await expect(bar.getByText(lines.confined)).toBeVisible()
-  expect(plant.sent.at(-1)).toEqual({ method: 'carry.lift.undo', params: { run_id: runID, expected_version: 3 } })
+  expect(plant.sent.at(-1)).toEqual({ method: 'carry.lift.undo', params: { run_id: runID, expected_version: 4 } })
   await bar.getByRole('button', { name: 'Let this one merge' }).click()
   await expect(bar.getByText(lines.lifted)).toBeVisible()
 
   await bar.getByRole('button', { name: 'Take over' }).click()
   await expect(bar.getByText(lines.takenOver)).toBeVisible()
-  expect(plant.sent.at(-1)).toEqual({ method: 'assistant.carry.set', params: { run_id: runID, state: 'taken_over', expected_version: 3 } })
+  expect(plant.sent.at(-1)).toEqual({ method: 'assistant.carry.set', params: { run_id: runID, state: 'taken_over', expected_version: 6 } })
   await expect(bar.getByRole('button')).toHaveText(['Carry it again'])
   await page.mouse.move(0, 0)
   await page.screenshot({ path: testInfo.outputPath('carry-strip-taken-over-1280.png'), animations: 'disabled' })
 
   await bar.getByRole('button', { name: 'Carry it again' }).click()
   await expect(bar.getByText(lines.lifted)).toBeVisible()
-  expect(plant.sent.at(-1)).toEqual({ method: 'assistant.carry.set', params: { run_id: runID, state: 'carried', expected_version: 4 } })
+  expect(plant.sent.at(-1)).toEqual({ method: 'assistant.carry.set', params: { run_id: runID, state: 'carried', expected_version: 7 } })
 })
 
 test('a fallback session says why, and offers no Let this one merge', async ({ page, aether }, testInfo) => {
