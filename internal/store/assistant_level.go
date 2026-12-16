@@ -28,6 +28,14 @@ const (
 // the same names.
 var Levels = []Level{LevelAskEverything, LevelAnswerRoutine, LevelKeepMoving, LevelCarry}
 
+// LevelNames are the names a person reads for each level.
+var LevelNames = map[Level]string{
+	LevelCarry:         "Carry it end to end",
+	LevelKeepMoving:    "Keep work moving",
+	LevelAnswerRoutine: "Answer the routine",
+	LevelAskEverything: "Ask me everything",
+}
+
 // Rank is l's place in Levels, -1 for a name Levels lacks.
 func (l Level) Rank() int { return slices.Index(Levels, l) }
 

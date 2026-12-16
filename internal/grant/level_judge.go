@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/assistant/setup"
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -58,7 +57,7 @@ func HeldSentence(code reason.Reason, detail string) string {
 }
 
 func levelName(l store.Level) string {
-	if name, ok := setup.LevelNames[string(l)]; ok {
+	if name, ok := store.LevelNames[l]; ok {
 		return name
 	}
 	return string(l)

@@ -758,7 +758,7 @@ func TestSetupDefaultUnderCaps(t *testing.T) {
 	if _, perr := se.save(se.device(m), m, saveParams(se.get(t, m), 1, "defaults", nil)); perr != nil {
 		t.Fatal(perr)
 	}
-	if strings.Join(se.fake.levelCalls, ",") != setup.LevelAsk || !strings.HasSuffix(se.fake.levelWords[0], setup.LevelNames[setup.LevelAsk]) {
+	if strings.Join(se.fake.levelCalls, ",") != setup.LevelAsk || !strings.HasSuffix(se.fake.levelWords[0], store.LevelNames[store.LevelAskEverything]) {
 		t.Fatalf("level applied = %v %q, want ask_everything in its own words", se.fake.levelCalls, se.fake.levelWords)
 	}
 }
