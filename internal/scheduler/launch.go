@@ -939,6 +939,13 @@ func (s *Scheduler) confiner() Confiner {
 	return s.cfg.Carry
 }
 
+// carryScoped reports whether run may have carried leftovers to clean up:
+// it, or its tree's root, was carried or started a sandbox confined.
+func (s *Scheduler) carryScoped(run domain.RunID) bool {
+	c := s.confiner()
+	return c == nil || c.InScope(run)
+}
+
 func (s *Scheduler) confinementOf(id domain.RunID) carry.Confinement {
 	s.mu.Lock()
 	defer s.mu.Unlock()

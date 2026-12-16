@@ -173,6 +173,15 @@ func (f RunFilter) holdsWord() string {
 		`CASE WHEN `+hiddenFrom(`r.id`)+` OR `+parent+` THEN '' ELSE r.branch END`)
 }
 
+// searchedBy is f with no Searcher while this database carries nothing,
+// so a search hides nothing and costs no carry expression; read per call.
+func (d *DB) searchedBy(f RunFilter) RunFilter {
+	if d.scope.empty() {
+		f.Searcher = ""
+	}
+	return f
+}
+
 // wordArgs binds holdsWord to word.
 func (f RunFilter) wordArgs(word string) []any {
 	if f.Searcher == "" {
@@ -208,6 +217,7 @@ func wordIn(title, task, branch string) string {
 // SearchRuns returns the limit runs f keeps that hold the most of words, at
 // least one, the newest first among equals.
 func (d *DB) SearchRuns(ctx context.Context, f RunFilter, words []string, limit int) ([]*domain.Run, error) {
+	f = d.searchedBy(f)
 	if len(words) == 0 {
 		return nil, nil
 	}
@@ -378,6 +388,7 @@ func subsessions(runs []domain.RunID, reach []domain.WorkspaceID) (with, where s
 // interrupted at or after since and that no member has opened since,
 // oldest first, but for subsessions attached to a parent still open.
 func (d *DB) ListEndedUnopened(ctx context.Context, f RunFilter, since time.Time) ([]*domain.Run, error) {
+	f = d.searchedBy(f)
 	query, args, err := endedUnopenedQuery(f, since)
 	if err != nil {
 		return nil, fmt.Errorf("store: list ended sessions: %w", err)
@@ -408,6 +419,7 @@ func endedUnopenedQuery(f RunFilter, since time.Time) (string, []any, error) {
 // unanswered reviews and kept containers bound it, never the sessions a
 // server has run.
 func (d *DB) ListCurrentRuns(ctx context.Context, f RunFilter, liveOnly bool, kept []domain.RunID) ([]*domain.Run, error) {
+	f = d.searchedBy(f)
 	query, args, err := currentRunsQuery(f, liveOnly, kept)
 	if err != nil {
 		return nil, fmt.Errorf("store: list current sessions: %w", err)
@@ -443,6 +455,7 @@ func currentRunsQuery(f RunFilter, liveOnly bool, kept []domain.RunID) (string, 
 // for the first page. With the page come the counts of every terminal run
 // f keeps.
 func (d *DB) ListFinishedRuns(ctx context.Context, f RunFilter, archived bool, before *RunCursor, limit int) (*FinishedRuns, error) {
+	f = d.searchedBy(f)
 	where, args, err := f.finished()
 	if err != nil {
 		return nil, fmt.Errorf("store: list finished sessions: %w", err)
@@ -534,6 +547,7 @@ func (d *DB) CountSubsessions(ctx context.Context, runs []domain.RunID, reach []
 // one statement counts the rows and those past the page, so no workspace
 // with rows left is ever told that none are.
 func (d *DB) countFinishedRuns(ctx context.Context, f RunFilter, archived bool, order runOrder, next *RunCursor) (map[domain.WorkspaceID]FinishedRunCounts, error) {
+	f = d.searchedBy(f)
 	where, kept, err := f.where()
 	if err != nil {
 		return nil, fmt.Errorf("store: count finished sessions: %w", err)

@@ -210,6 +210,11 @@ func (d *Decider) Decide(ctx context.Context, c Call) (Decision, error) {
 	if c.Method == protocol.MethodRunResume && d.resumesEnded(ctx, c) {
 		capability = store.CapActLaunch
 	}
+	if c.Origin.Running && !c.Confirmed && Acts(c.Method) && !slices.Contains(released, capability) {
+		if dec, stop, err := d.pauseRefusal(ctx, c); stop {
+			return dec, err
+		}
+	}
 	switch {
 	case isRestricted:
 		return rules(c.Method + " is never granted"), nil
@@ -380,8 +385,22 @@ func (d *Decider) stopped(ctx context.Context, c Call) (Decision, error) {
 	return rules("the grant is not paused or revoked"), nil
 }
 
-// scopeRefusal refuses a call with no running turn while a workspace it
-// acts in, or the server, is paused; stop is false otherwise.
+// pauseRefusal refuses a call no person confirmed while the member's Pause,
+// the server's or that of a workspace it acts in holds, or when one cannot
+// be read; stop is false otherwise.
+func (d *Decider) pauseRefusal(ctx context.Context, c Call) (Decision, bool, error) {
+	pause, err := d.Store.GetPause(ctx, c.Member)
+	if err != nil {
+		return refuse("your Pause could not be read: " + err.Error()), true, fmt.Errorf("grant: read the Pause: %w", err)
+	}
+	if pause != nil {
+		return refuse(paused(pause).Reason), true, nil
+	}
+	return d.scopeRefusal(ctx, c)
+}
+
+// scopeRefusal refuses a call while a workspace it acts in, or the server,
+// is paused; stop is false otherwise.
 func (d *Decider) scopeRefusal(ctx context.Context, c Call) (dec Decision, stop bool, err error) {
 	if dec, stop, err = d.serverRefusal(ctx); stop {
 		return dec, stop, err

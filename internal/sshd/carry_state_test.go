@@ -146,3 +146,46 @@ func TestRunCarrySaysWhyItsOwnerCannotChangeIt(t *testing.T) {
 		t.Fatalf("while Bob controls it = %q (no device %v), want Bob's line, with a device", got, noDevice)
 	}
 }
+
+// TestRunCarryIsPausedUnderEveryPause: the carried state says paused while
+// the workspace's or the server's Pause holds, as for the member's own.
+func TestRunCarryIsPausedUnderEveryPause(t *testing.T) {
+	e := newCarrySetEnv(t, func(context.Context) bool { return true })
+	e.srv.cfg.Carry = carry.NewService(e.db, e.db, nil)
+	ada := e.member.ID
+	run := newCarryRun(t, e, ada)
+	setUp(t, e, ada, time.Now().Add(time.Minute))
+	paused := func() bool {
+		t.Helper()
+		raw, perr := carryCall(t, e, fromDevice(t, ada), ada, protocol.MethodRunGet, protocol.RunIDParams{RunID: string(run.ID)})
+		if perr != nil {
+			t.Fatalf("run.get: %v", perr)
+		}
+		var out protocol.RunResult
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		if out.Run.Carry == nil {
+			t.Fatal("no carried state for the owner's live session")
+		}
+		return out.Run.Carry.Paused
+	}
+	if paused() {
+		t.Fatal("paused with no Pause")
+	}
+	w := store.GrantWriter{By: ada, Via: "cli", Device: "dev-laptop"}
+	for _, scope := range []string{store.WorkspaceScope(run.WorkspaceID), store.ServerScope} {
+		if _, err := e.db.PauseScope(t.Context(), scope, w); err != nil {
+			t.Fatal(err)
+		}
+		if !paused() {
+			t.Fatalf("not paused while the %s Pause holds", scope)
+		}
+		if _, err := e.db.ResumeScope(t.Context(), scope, w); err != nil {
+			t.Fatal(err)
+		}
+		if paused() {
+			t.Fatalf("paused after the %s Pause was lifted", scope)
+		}
+	}
+}

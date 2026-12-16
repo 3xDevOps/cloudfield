@@ -86,6 +86,9 @@ type Confiner interface {
 	// Sandbox is the stored confinement of run's newest sandbox; ok is
 	// false for an unconfined one.
 	Sandbox(ctx context.Context, run domain.RunID) (c carry.Confinement, ok bool, err error)
+	// InScope reports, from memory, whether run or its tree's root is
+	// carried or started a sandbox confined.
+	InScope(run domain.RunID) bool
 }
 
 // CarryStarts is the carry service's side of a start held to a carried

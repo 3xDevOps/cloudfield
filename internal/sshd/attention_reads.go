@@ -30,7 +30,7 @@ var sessionReasonKinds = map[string]bool{
 // wrote it, a carried session's to its person as Name.
 func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, lists ...[]protocol.AttentionItem) error {
 	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
-	if reads == nil {
+	if reads.HidesNothing() {
 		return nil
 	}
 	runs := map[domain.RunID]*domain.Run{}
