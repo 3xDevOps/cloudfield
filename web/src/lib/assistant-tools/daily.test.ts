@@ -1,6 +1,7 @@
 import { actionSummary, toolMethod, type ActionNames, type AssistantAction } from '@/lib/assistant-actions'
 import { core } from '@/lib/assistant-tools/core'
 import { daily } from '@/lib/assistant-tools/daily'
+import dailyMethods from '@/lib/assistant-tools/daily-methods.json'
 import { toolRows } from '@/lib/assistant-tools/index'
 
 /** The daily tools, each action with the method it calls, as the parts' designs name them. */
@@ -101,6 +102,12 @@ describe('daily tool rows', () => {
     // Each method but the checkout's, the environment's and the knowledge read's comes from one action; those take their action as a param.
     const actions = Object.values(designed).flatMap((table) => Object.values(table)).filter((method) => !['daily.checkout.change', 'daily.environment', 'daily.knowledge.read'].includes(method))
     expect(new Set(actions).size).toBe(actions.length)
+  })
+
+  it('ties each method a daily record can name to a tool, so the record reaches its call', () => {
+    const inputs = [{}, ...Object.values(designed).flatMap((table) => Object.keys(table).map((action) => ({ action })))]
+    const owned = new Set(Object.keys(toolRows).flatMap((tool) => inputs.flatMap((input) => toolMethod(tool, input))))
+    expect(dailyMethods.filter((method) => !owned.has(method))).toEqual([])
   })
 
   it('keeps every core row as it was', () => {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -54,6 +55,24 @@ func dailyMethodsAudited(t *testing.T) []string {
 		t.Fatalf("daily methods = %v, want every one the tool socket keeps behind assistant-actions", methods)
 	}
 	return methods
+}
+
+// TestDashboardListsEveryDailyMethod: the dashboard's list of the methods
+// a daily record can name, against which its tool map is tested, is the
+// server's.
+func TestDashboardListsEveryDailyMethod(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("../../web/src/lib/assistant-tools/daily-methods.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed []string
+	if err = json.Unmarshal(raw, &listed); err != nil {
+		t.Fatal(err)
+	}
+	if want := dailyMethodsAudited(t); !slices.Equal(listed, want) {
+		t.Fatalf("web/src/lib/assistant-tools/daily-methods.json = %v, want %v", listed, want)
+	}
 }
 
 // TestEveryDailyCardCallIsAuditedWithItsCard: each daily method, and each
