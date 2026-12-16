@@ -885,3 +885,43 @@ func TestCarriedGitIdentitySignsWithoutIncludedPrograms(t *testing.T) {
 		}
 	}
 }
+
+// TestOrdinaryStartReadsTheCarriedDirectoryOnlyInTheCarryScope holds that
+// an ordinary start of a run outside the carry scope leaves its carried
+// directory as it is, and one of a run that started a sandbox confined
+// removes the install links there.
+func TestOrdinaryStartReadsTheCarriedDirectoryOnlyInTheCarryScope(t *testing.T) {
+	t.Parallel()
+	confiner := &fakeConfiner{}
+	e := newShareEnv(t, func(cfg *Config) { cfg.Carry = confiner })
+	writeCarryHome(t, e.ownerHome)
+	if _, err := e.db.ShareAccount(t.Context(), e.owner.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	claude, _ := harness.Lookup("claude")
+	run := &domain.Run{ID: "run-ordinary", MemberID: e.member.ID, AccountMemberID: e.owner.ID, Harness: "claude"}
+	link := filepath.Join(e.sched.carriedDir(run.ID), carriedInstallPrefix+"x")
+	if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(link, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.confine(run.ID, false)
+	if _, err := e.sched.BuildEnvironmentPlan(t.Context(), run, e.ws, e.member, claude, EnvironmentPurposeRun); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(link); err != nil {
+		t.Fatalf("an ordinary start outside the carry scope touched its carried directory: %v", err)
+	}
+	if err := confiner.Record(t.Context(), run.ID, carry.Confinement{Confined: true, Sandbox: "sbx-1"}); err != nil {
+		t.Fatal(err)
+	}
+	e.confine(run.ID, false)
+	if _, err := e.sched.BuildEnvironmentPlan(t.Context(), run, e.ws, e.member, claude, EnvironmentPurposeRun); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(link); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("an ordinary start after a confined one left the install link: %v", err)
+	}
+}

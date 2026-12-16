@@ -141,6 +141,10 @@ func (s *Service) Reads(reader Viewer) *Reads {
 	return &Reads{s: s, reader: reader, owners: map[domain.RunID]hiding{}}
 }
 
+// HidesNothing reports whether no session on the store is carried, so v
+// reads every text as written. It is read from the store on each call.
+func (v *Reads) HidesNothing() bool { return v == nil || v.s.store.CarriesNothing() }
+
 // Line is the line reader reads in place of what run wrote, "" when it
 // reads the text itself.
 func (v *Reads) Line(ctx context.Context, run domain.RunID) string {
