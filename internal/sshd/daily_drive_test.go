@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -693,6 +694,53 @@ func TestTerminalStartCardNamesHomeAndSignIn(t *testing.T) {
 	}
 	if factValueOf(card.Card.Facts, "member") != string(e.member.ID) || factValueOf(card.Card.Facts, "agent_login") != string(bob.ID) {
 		t.Fatalf("start card facts = %+v", card.Card.Facts)
+	}
+}
+
+// TestTerminalStartCardNamesTheHomeAfterAHandoff: a handed-off session's
+// shell runs in its launcher's home, which its card shows and pins.
+func TestTerminalStartCardNamesTheHomeAfterAHandoff(t *testing.T) {
+	t.Parallel()
+	e, _ := newDriveEnv(t)
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	if _, err := e.db.ShareAccount(t.Context(), e.member.ID, bob.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.run.HomeMemberID, e.run.MemberID = e.member.ID, bob.ID
+	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
+		t.Fatal(err)
+	}
+	card, perr := driveCard(t, e, bob.ID, protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalStart, RunID: string(e.run.ID)})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	lines := map[string]string{}
+	for _, l := range card.Card.Lines {
+		lines[l.Label] = l.Value
+	}
+	home := cmp.Or(e.member.DisplayName, string(e.member.ID))
+	if lines["Session"] != "yours" || lines["Runs as"] != home+", with their home and git identity" || lines["Agent sign-in"] != home+"'s" {
+		t.Fatalf("start card lines = %+v", card.Card.Lines)
+	}
+	if factValueOf(card.Card.Facts, "member") != string(e.member.ID) {
+		t.Fatalf("start card facts = %+v", card.Card.Facts)
+	}
+	moved := card.Card
+	moved.Facts = slices.Clone(card.Card.Facts)
+	for i := range moved.Facts {
+		if moved.Facts[i].Name == "member" {
+			moved.Facts[i].Value = string(bob.ID)
+		}
+	}
+	if drivePin(moved) == drivePin(card.Card) {
+		t.Fatal("the start card's pin leaves out whose home the shell runs in")
+	}
+	e.run.AccountMemberID = bob.ID
+	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := runDrive(t, e, bob.ID, "card-sign-in-moved", card, card.Params); perr == nil || perr.Code != protocol.CodeConflict {
+		t.Fatalf("start after the agent sign-in changed = %+v, want refused", perr)
 	}
 }
 
