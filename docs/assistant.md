@@ -1456,6 +1456,7 @@ A failed start shows **The assistant stopped** with the error and **Retry**.
 | `the server restarted while this turn ran; it was not sent again` | The turn may have done part of its work. Check, then send it again |
 | `The previous conversation could not be read and was discarded` (shown with `assistant-sandbox` or `assistant-wake` on) | **New conversation** found the earlier conversation's file unreadable and removed it; its waiting cards were withdrawn. Ask again for anything you still need from it. The read error is in the server log (`sudo journalctl -u aether-server`) |
 | `The previous conversation could not be read, and New conversation did not finish. Try again.` | Select **New conversation** again. The cause is in the server log (`sudo journalctl -u aether-server`) |
+| `This conversation could not be read. Start a new conversation.` | The conversation's file is unreadable, so its history cannot be shown. Select **New conversation**. The cause is in the server log (`sudo journalctl -u aether-server`) |
 | `assistant: open the claude session; stderr: ...` | The adapter failed to start. Read stderr, then **Retry** |
 | `the member did not answer before the card expired` | The card timed out. Tap **Ask again** on it for a new card |
 | `The card changed after you approved it, so nothing was run.` followed by `You approved: ...` and `It now reads: ...` | The target changed while the card waited. Read the new text and ask again |

@@ -166,12 +166,19 @@ func (s *Service) history(m *member, beforeSeq int64, limit int) (acphost.Histor
 	return log.History(beforeSeq, limit)
 }
 
+// openLog opens the member's item log to read, nil when there is none. A
+// log it cannot read is errUnreadableLog, its cause in the server log: the
+// cause names the log's path and what it holds.
 func (s *Service) openLog(id domain.MemberID) (*acphost.Log, error) {
 	log, err := acphost.OpenLogReadOnly(s.logPath(id))
-	if errors.Is(err, os.ErrNotExist) {
+	switch {
+	case errors.Is(err, os.ErrNotExist):
 		return nil, nil
+	case err != nil:
+		slog.Warn("assistant: read the item log", "member", id, "error", err)
+		return nil, errUnreadableLog
 	}
-	return log, err
+	return log, nil
 }
 
 func (s *Service) Item(id domain.MemberID, seq int64) (acphost.Item, error) {

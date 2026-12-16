@@ -639,6 +639,66 @@ func TestFailureBeforeTheLogIsReadKeepsItsCauseInTheServerLog(t *testing.T) {
 	}
 }
 
+// listFails is agentLister whose agent list fails while fail is set.
+type listFails struct {
+	agentLister
+	fail *atomic.Bool
+}
+
+func (l listFails) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+	if method == protocol.MethodAgentList && l.fail.Load() {
+		return nil, &protocol.Error{Code: protocol.CodeInternal, Message: "agent list unavailable"}
+	}
+	return l.agentLister.Call(ctx, method, params)
+}
+
+func TestCommittedNewConversationSucceedsWhenMeasuringFails(t *testing.T) {
+	w := newQueueWorld(t)
+	w.host.measure = func(domain.MemberID) error { return errors.New("measure failed") }
+	if _, err := w.svc.Reset(t.Context(), w.member); err != nil {
+		t.Fatalf("committed new conversation = %v, want success", err)
+	}
+	if g, err := w.svc.Generation(t.Context(), w.member); err != nil || g != 1 {
+		t.Fatalf("generation = %d, %v, want 1", g, err)
+	}
+}
+
+func TestCommittedNewConversationSaysItStartedWhenStatusFails(t *testing.T) {
+	w := newIdleWorld(t)
+	fail := &atomic.Bool{}
+	w.caller = listFails{fail: fail}
+	w.start()
+	fail.Store(true)
+	_, err := w.svc.Reset(t.Context(), w.member)
+	var perr *protocol.Error
+	if err == nil || errors.As(err, &perr) || !strings.Contains(err.Error(), "the new conversation started") {
+		t.Fatalf("committed new conversation whose status read failed = %v, want an error a client reads as started", err)
+	}
+	if g, err := w.svc.Generation(t.Context(), w.member); err != nil || g != 1 {
+		t.Fatalf("generation = %d, %v, want 1", g, err)
+	}
+}
+
+func TestReadsOfAnUnreadableLogGiveOneSentence(t *testing.T) {
+	w := newReplaceWorld(t)
+	w.add(2)
+	path := w.svc.logPath(w.m.id)
+	corrupt(t, path)
+	plain := func(what string, err error) {
+		t.Helper()
+		var perr *protocol.Error
+		if !errors.As(err, &perr) || perr.Message != "This conversation could not be read. Start a new conversation." {
+			t.Fatalf("%s over an unreadable log = %v, want the plain sentence alone", what, err)
+		}
+	}
+	_, err := w.svc.History("m1", 0, 10)
+	plain("history", err)
+	_, err = w.svc.Item("m1", 1)
+	plain("item", err)
+	_, err = w.svc.Subscribe(t.Context(), "m1", 0, 0)
+	plain("subscribe", err)
+}
+
 // corrupt appends a line no reader parses to the item log at path.
 func corrupt(t *testing.T, path string) {
 	t.Helper()

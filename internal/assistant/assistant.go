@@ -1188,10 +1188,18 @@ func (s *Service) Reset(ctx context.Context, id domain.MemberID) (protocol.Assis
 	if err != nil {
 		return protocol.AssistantStatus{}, err
 	}
+	// The new conversation is committed: what fails from here is the
+	// server's to log, not the person's to retry.
 	if err = s.cfg.Host.MeasureAssistantDisk(id); err != nil {
-		return protocol.AssistantStatus{}, fmt.Errorf("assistant: the new conversation started, but its files were not measured: %w", err)
+		slog.Warn("assistant: measure the Assistant's files after New conversation; the next start measures them", "member", id, "error", err)
 	}
-	return s.Status(ctx, id)
+	status, err := s.Status(ctx, id)
+	if err != nil {
+		// Not wrapped: a client reads the first protocol error in the chain,
+		// which would drop that the conversation started.
+		return protocol.AssistantStatus{}, fmt.Errorf("assistant: the new conversation started, but reading the Assistant's status failed: %s", err.Error())
+	}
+	return status, nil
 }
 
 type attempt struct {
