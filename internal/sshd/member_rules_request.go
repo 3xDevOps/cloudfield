@@ -132,10 +132,7 @@ func (s *Server) rulesRequest(svc MemberRuleService, ctx context.Context, member
 	if err != nil {
 		return nil, fmt.Errorf("rule request %s: %w", req.ID, err)
 	}
-	shown, err := memberrule.ShapeOf(body)
-	if err != nil {
-		return nil, fmt.Errorf("rule request %s: %w", req.ID, err)
-	}
+	shown := memberrule.StoredShape(body)
 	out.Words, out.Reason, out.Enforcement, out.PayloadHash = body.Words, req.Reason, shown.Enforcement, req.PayloadHash
 	if shown.Predicate != nil {
 		names, nerr := memberrule.NamesFor(ctx, s.cfg.Store, member, shown.Scope)
