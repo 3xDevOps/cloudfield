@@ -1082,7 +1082,10 @@ since is refused as a conflict that carries it), `delegate.scope.pause` and
 `ceiling.set` takes `level` or `capabilities`. Raising your own level also
 needs a signed-in device and is refused with `changing what the Assistant may
 do without asking needs the Cloudfield app or CLI on a signed-in device`;
-lowering it does not. On the tailnet dashboard, **Settings > Assistant > How
+lowering it does not. With `assistant-carry-answers` off, `assistant.level.set`
+and `delegate.scope.pause` are refused with `carrying is not switched on on
+this server (assistant-carry-answers)`; `delegate.scope.resume` still lifts a
+Pause. On the tailnet dashboard, **Settings > Assistant > How
 I work** offers only your level and those below it.
 
 With an `answer.questions` grant, the assistant answers a question your own

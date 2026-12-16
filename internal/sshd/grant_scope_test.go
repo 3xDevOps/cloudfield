@@ -17,7 +17,7 @@ import (
 // signed-in device.
 func TestOnlyAdminsSetCapAndPause(t *testing.T) {
 	t.Parallel()
-	e := newScopedTestEnv(t, nil)
+	e := newScopedTestEnv(t, carryAnswersOn)
 	ws := string(e.run.WorkspaceID)
 	as := func(ctx context.Context, member domain.MemberID, method string, params any, out any) *protocol.Error {
 		t.Helper()
@@ -142,7 +142,7 @@ func TestOnlyAdminsSetCapAndPause(t *testing.T) {
 // the level read names it per workspace with the cap and the Pauses.
 func TestAssistantLevelSetAndGet(t *testing.T) {
 	t.Parallel()
-	e := newScopedTestEnv(t, nil)
+	e := newScopedTestEnv(t, carryAnswersOn)
 	ws := string(e.run.WorkspaceID)
 	member := e.member.ID
 	ctx := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: member, device: registerSetupDevice(t, e, member, "laptop")})
@@ -228,7 +228,7 @@ func TestAssistantLevelSetAndGet(t *testing.T) {
 // neither another workspace nor the server.
 func TestWorkspaceOwnerCapsAndPausesOnlyTheirWorkspace(t *testing.T) {
 	t.Parallel()
-	e := newScopedTestEnv(t, nil)
+	e := newScopedTestEnv(t, carryAnswersOn)
 	ctx := t.Context()
 	_, olu := addMember(t, e, "Olu", domain.RoleAdmin, false)
 	if _, err := e.db.SetWorkspaceOwner(ctx, e.run.WorkspaceID, olu.ID, e.member.ID); err != nil {
@@ -281,7 +281,7 @@ func TestWorkspaceOwnerCapsAndPausesOnlyTheirWorkspace(t *testing.T) {
 // capabilities both need a signed-in device; lowering does not.
 func TestRaisingANamedCapNeedsADevice(t *testing.T) {
 	t.Parallel()
-	e := newScopedTestEnv(t, nil)
+	e := newScopedTestEnv(t, carryAnswersOn)
 	ws := string(e.run.WorkspaceID)
 	admin := e.member.ID
 	set := func(ctx context.Context, p protocol.CeilingSetParams) (protocol.CeilingResult, *protocol.Error) {
@@ -333,7 +333,7 @@ func TestRaisingANamedCapNeedsADevice(t *testing.T) {
 // lowering it does not.
 func TestAssistantLevelRaiseNeedsDevice(t *testing.T) {
 	t.Parallel()
-	e := newScopedTestEnv(t, nil)
+	e := newScopedTestEnv(t, carryAnswersOn)
 	member := e.member.ID
 	device := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: member, device: registerSetupDevice(t, e, member, "laptop")})
 	noDevice := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: member})
@@ -364,5 +364,47 @@ func TestAssistantLevelRaiseNeedsDevice(t *testing.T) {
 	}
 	if perr := set(noDevice, "answer_routine", 2); perr != nil {
 		t.Fatalf("lower without a device = %v", perr)
+	}
+}
+
+// carryAnswersOn switches assistant-carry-answers on, as levels and Pauses need.
+func carryAnswersOn(c *Config) { c.CarryAnswers = true }
+
+// TestCarryOffRefusesLevelAndPause: with assistant-carry-answers off, a
+// level and a workspace or server Pause are refused and nothing is saved.
+func TestCarryOffRefusesLevelAndPause(t *testing.T) {
+	t.Parallel()
+	e := newScopedTestEnv(t, nil)
+	admin := e.member.ID
+	ctx := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: admin, device: registerSetupDevice(t, e, admin, "laptop")})
+	call := func(method string, params any) *protocol.Error {
+		t.Helper()
+		raw, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, perr := e.srv.dispatch(ctx, admin, method, raw)
+		return perr
+	}
+	for _, c := range []struct {
+		method string
+		params any
+	}{
+		{protocol.MethodAssistantLevelSet, protocol.AssistantLevelSetParams{Level: "carry"}},
+		{protocol.MethodDelegateScopePause, protocol.DelegateScopeParams{WorkspaceID: string(e.run.WorkspaceID)}},
+		{protocol.MethodDelegateScopePause, protocol.DelegateScopeParams{Server: true}},
+	} {
+		want := c.method + ": carrying is not switched on on this server (assistant-carry-answers)"
+		if perr := call(c.method, c.params); perr == nil || perr.Code != protocol.CodeUnavailable || perr.Message != want {
+			t.Errorf("%s %+v = %v, want %q", c.method, c.params, perr, want)
+		}
+	}
+	if lv, err := e.db.MemberLevel(t.Context(), admin); err != nil || lv != nil {
+		t.Errorf("level after refusal = %+v, %v, want none", lv, err)
+	}
+	for _, scope := range []string{store.WorkspaceScope(e.run.WorkspaceID), store.ServerScope} {
+		if p, err := e.db.GetScopePause(t.Context(), scope); err != nil || p != nil {
+			t.Errorf("pause %s after refusal = %+v, %v, want none", scope, p, err)
+		}
 	}
 }

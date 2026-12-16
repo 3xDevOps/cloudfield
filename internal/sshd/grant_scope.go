@@ -36,6 +36,10 @@ func joinLevels() string {
 	return strings.Join(names, ", ")
 }
 
+func carryOff(method string) *protocol.Error {
+	return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": carrying is not switched on on this server (assistant-carry-answers)"}
+}
+
 // liftNeedsDevice refuses a call that lifts or raises a limit on
 // Assistants unless it comes from the member's own signed-in device.
 func liftNeedsDevice(ctx context.Context, method string) *protocol.Error {
@@ -132,6 +136,9 @@ func (s *Server) assistantLevelGet(ctx context.Context, member domain.MemberID, 
 // steps they accepted; a first level accepts every step switched on. A
 // first level above ask_everything counts as a raise.
 func (s *Server) assistantLevelSet(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	if !s.cfg.CarryAnswers {
+		return nil, carryOff(protocol.MethodAssistantLevelSet)
+	}
 	if perr := memberOnly(ctx, protocol.MethodAssistantLevelSet); perr != nil {
 		return nil, perr
 	}
@@ -201,7 +208,12 @@ func (s *Server) scopeOf(ctx context.Context, member domain.MemberID, method str
 	return store.ServerScope, nil
 }
 
+// delegateScopePause is refused with assistant-carry-answers off;
+// delegateScopeResume is not, so a Pause set while it was on can be lifted.
 func (s *Server) delegateScopePause(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	if !s.cfg.CarryAnswers {
+		return nil, carryOff(protocol.MethodDelegateScopePause)
+	}
 	if perr := memberOnly(ctx, protocol.MethodDelegateScopePause); perr != nil {
 		return nil, perr
 	}
