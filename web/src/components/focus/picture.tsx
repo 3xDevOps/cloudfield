@@ -44,7 +44,7 @@ function read(runID: string, packet: string, artifact: string): Promise<string> 
 type Loaded = { url: string } | { error: string; denied: boolean } | null
 
 /** Reads a capture once it is needed; an expired one is never read. */
-export function usePicture(runID: string, wanted: QuestionPicture | undefined): { loaded: Loaded; retry: () => void } {
+export function usePicture(runID: string, wanted: Pick<QuestionPicture, 'packet_id' | 'artifact_id' | 'expired'> | undefined): { loaded: Loaded; retry: () => void } {
   const picture = wanted?.expired ? undefined : wanted
   const reach = useReach()
   const [attempt, setAttempt] = useState(0)

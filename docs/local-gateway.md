@@ -1526,7 +1526,9 @@ could not hand it over, `session_unavailable`, `prompt_not_sent` or
 error when the connection closed after its prompt started a turn and before
 the agent accepted it. Each change publishes `workspace.room_message`
 ([enhanced-sessions.md](enhanced-sessions.md#permissions-and-input)).
-Repeating `run.inject` with that message's `idempotency_key` and `steer: true`
+Repeating `run.inject` with an `idempotency_key` the member already posted
+under to that session returns the stored message and wakes nothing.
+Repeating it with `steer: true`
 takes it off the agent's queue and adds it to the running turn. The result is
 the message: `agent_delivery: "delivered"` with `outcome` `injected` when the
 agent took it; still `"queued"` with `outcome` `sent` or `queued` when the turn
@@ -1578,6 +1580,8 @@ the agent to start, and whose agent then disconnected is `uncertain` with
 `agent_disconnected` if its prompt had started a turn, and `not_sent` if not. A caller that leaves once the write
 to an Enhanced agent has begun does not cut it short; the write ends on the
 server's own limit.
+
+`run.capture.feedback` `{"run_id":"...","evidence_packet_id":"...","artifact_id":"...","pins":[{"x":12,"y":40,"note":"..."}],"note":"...","idempotency_key":"..."}` posts a person's notes on a capture retained in that session's packet as one `run.inject` message from them, result and refusals included ([Send notes on a capture](terminal.md#send-notes-on-a-capture)). It needs **Steer** on the session and the server option `assistant-actions`; with the option off it answers `-32001` `run.capture.feedback: notes on a capture need the server option assistant-actions, which is off`, and `server.info` lists the feature `assistant-actions` only while the option is on. Pins are capture pixels from the top left, at most 20, each note 1 to 500 bytes, and `note` at most 2,000 bytes; at least one pin or `note` is required (`-32602`, the limit named, such as `run.capture.feedback: pin 2 is at 1280,0, outside the 1280x800 capture`). A capture not retained in that session's packet, including one whose packet expired, answers `-32000` `run.capture.feedback: capture <id> is not retained in this session`, and an ended session `-32002`. The Assistant's tool socket and connectors are refused (`-32001`).
 
 `run.inject` also accepts `attachments`, an ordered array of at most eight
 references returned by `terminal.image` or `terminal.file`. Text may be empty
@@ -1709,7 +1713,10 @@ session is live, or after it ended when the answer goes to its live parent
 (`to_parent`); otherwise `question.dismiss` closes it. Questions that took
 their default while nobody answered are not in `items` but in the result's
 `defaulted` array, as `ask` items with `state` `defaulted`, from the last
-24 hours or since `defaulted_since`.
+24 hours or since `defaulted_since`. The server ignores `shown`; the
+Assistant's tool socket keeps the question versions of a reply marked
+`shown`, as `aether_needs_attention` marks the rows it returns, and raises
+an answer card for a replaced question only for one of those.
 `conversation` is an
 Enhanced session whose agent did not restore its conversation (reason
 `Conversation not restored: <the agent's error>`), listed to its owner and

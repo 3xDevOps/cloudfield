@@ -347,6 +347,12 @@ type QuestionAnswerParams struct {
 	Version        int            `json:"version,omitempty"`
 	IdempotencyKey string         `json:"idempotency_key,omitempty"`
 	ShownCheckout  *ShownCheckout `json:"shown_checkout,omitempty"`
+	// RunID, when set, must be the question's session; ReplayOnly needs it.
+	RunID string `json:"run_id,omitempty"`
+	// ReplayOnly answers nothing: it returns the result the Assistant's
+	// answer under IdempotencyKey already had, while assistant-actions is
+	// on, and refuses any other call.
+	ReplayOnly bool `json:"replay_only,omitempty"`
 }
 
 // ShownCheckout is the asking session's checkout as the answerer's Needs
@@ -362,7 +368,13 @@ type ShownCheckout struct {
 type QuestionAnswerResult struct {
 	State   string `json:"state"`
 	Version int    `json:"version,omitempty"`
+	// Delivery is AnswerDeliveryQueued on a replay of an answer whose
+	// prompt still waits in the room or for the agent; "" once delivered.
+	Delivery string `json:"delivery,omitempty"`
 }
+
+// AnswerDeliveryQueued is the Delivery of an answer not delivered yet.
+const AnswerDeliveryQueued = "queued"
 
 // ErrorReasonVersionChanged is the data.reason of the CodeConflict
 // question.answer returns when the question is at another version than

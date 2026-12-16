@@ -67,6 +67,7 @@ var mayPassLater = []string{
 	"daily.drive: the card would show text shaped like a secret, so the Assistant cannot make this change. Make it yourself.",
 	// The server's options and the tool socket, which an admin changes.
 	"{}: {} needs the server option assistant-actions, which is off",
+	"{}: notes on a capture need the server option assistant-actions, which is off",
 	"{}: this tool socket cannot read your grants, so the Assistant answers no question",
 	"{}: only the Assistant reads this card, while the server's assistant-actions option is on",
 	"daily.checkout.change: only the Assistant calls this, from a card you approve, while the server's assistant-actions option is on",

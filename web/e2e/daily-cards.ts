@@ -253,6 +253,24 @@ export const wakeCard = (runID: string, label: string): Card => ({
   },
 })
 
+export const answerCard = (runID: string, label: string): Card => ({
+  id: 'card-answer',
+  method: 'question.answer',
+  tool: 'aether_answer',
+  input: { run_id: runID, answer_id: 'q-merge', option_id: 'merge', version: 1 },
+  summary: `Answer the question of session ${label}: Merge now`,
+  daily: {
+    title: 'Answer the question',
+    target: { kind: 'run', id: runID, label },
+    lines: [{ label: 'Answer', value: 'Merge now' }],
+    facts: [{ name: 'question_version', label: 'Version', value: '1' }],
+    confirm: 'Answer',
+  },
+})
+
+/** The session replaced the question an answer card was for. */
+export const replacedAnswer = 'Nothing was run: the session replaced this question; it is at version 2 now.'
+
 export const launchCard = (workspace: { id: string; name: string }): Card => {
   const task = 'Add a retry with backoff to the nightly export job'
   const starts = `Claude Code (Enhanced) in ${workspace.name} on your account`
