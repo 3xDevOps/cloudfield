@@ -30,6 +30,9 @@ type driveBrowser struct {
 	// snapshots counts the snapshots taken; each gives every element a new
 	// id, as the companion does, and an id from an older one is stale.
 	snapshots int
+	// truncated marks a snapshot that reached its limits before the page's
+	// last element.
+	truncated bool
 }
 
 // liveID is the id element id has in the latest snapshot.
@@ -125,7 +128,7 @@ func (d *driveDev) browserCall(run domain.Run, p control.Principal, method strin
 		for i := range nodes {
 			nodes[i].NodeID = d.browser.liveID(nodes[i].NodeID)
 		}
-		return protocol.DevBrowserSnapshotResult{Page: d.browser.page, Nodes: nodes}, nil, true
+		return protocol.DevBrowserSnapshotResult{Page: d.browser.page, Nodes: nodes, Truncated: d.browser.truncated}, nil, true
 	case protocol.MethodDevBrowserOpen:
 		var req protocol.DevBrowserOpenParams
 		if err := json.Unmarshal(raw, &req); err != nil {
@@ -343,6 +346,38 @@ func TestDailyBrowserElementFoundAgainAtRun(t *testing.T) {
 	dev.mu.Unlock()
 	if after != before {
 		t.Fatalf("a card naming no element took %d snapshots", after-before)
+	}
+}
+
+// TestDailyBrowserElementNeedsRoleAndName: a step names its element by
+// role and name, both; a page too large for one snapshot cannot show an
+// element once, when the card is made or when it runs.
+func TestDailyBrowserElementNeedsRoleAndName(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	for _, step := range []protocol.DailyStep{
+		{Kind: protocol.DailyStepClick, Role: "button"},
+		{Kind: protocol.DailyStepClick, Name: "Sign in"},
+		{Kind: protocol.DailyStepWait, Condition: "visible", Role: "button"},
+	} {
+		if _, perr := driveCard(t, e, e.member.ID, e.browserSteps(step)); perr == nil || perr.Message != fmt.Sprintf("daily.drive: step 1 %s names an element by its role and name", step.Kind) {
+			t.Errorf("%+v = %+v, want refused", step, perr)
+		}
+	}
+	card := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"}))
+	dev.mu.Lock()
+	dev.browser.truncated = true
+	dev.mu.Unlock()
+	if _, perr := driveCard(t, e, e.member.ID, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"})); perr == nil ||
+		perr.Message != "daily.drive: step 1: the page is too large to tell whether it shows button Sign in once" {
+		t.Errorf("card on a truncated snapshot = %+v, want refused", perr)
+	}
+	_, perr := runDrive(t, e, e.member.ID, "card-truncated", card, card.Params)
+	if want := "Stopped at step 1: the page is too large to tell whether it shows button Sign in once."; perr == nil || perr.Message != want {
+		t.Fatalf("run on a truncated snapshot = %+v, want %q", perr, want)
+	}
+	if got := dev.sent("click"); len(got) != 0 {
+		t.Fatalf("sent %v", got)
 	}
 }
 

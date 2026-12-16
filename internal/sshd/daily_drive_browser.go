@@ -30,6 +30,9 @@ type driveBrowserView struct {
 	running bool
 	page    protocol.DevBrowserPage
 	nodes   []protocol.DevBrowserNode
+	// truncated marks a snapshot that stopped before the page's last
+	// element.
+	truncated bool
 }
 
 func browserDevSurface(session string) protocol.DevSurface {
@@ -109,7 +112,7 @@ func (s *Server) browserCard(ctx context.Context, member domain.MemberID, c *dri
 			DevBrowserTarget: target, PageID: c.browser.page.PageID, PageRevision: c.browser.page.PageRevision}, MaxNodes: protocol.MaxDevSnapshotNodes}, &snapshot); perr != nil {
 			return perr
 		}
-		c.browser.nodes = snapshot.Nodes
+		c.browser.nodes, c.browser.truncated = snapshot.Nodes, snapshot.Truncated
 	}
 	rows, perr := browserStepRows(c)
 	if perr != nil {
@@ -228,17 +231,21 @@ func namesElement(step protocol.DailyStep) bool {
 // oneElement refuses a card whose step names an element the page it shows
 // does not show exactly once. The approved step finds it again.
 func oneElement(c *driveChange, step *protocol.DailyStep, n int) *protocol.Error {
-	if c.confirmed || !namesElement(*step) {
+	if !namesElement(*step) {
 		return nil
 	}
-	switch found := len(matches(c.browser.nodes, step)); found {
-	case 0:
-		return invalidParams(fmt.Sprintf("%s: step %d: the page shows no %s %s", driveMethod, n, step.Role, step.Name))
-	case 1:
-		return nil
-	default:
+	if perr := needsNode(step, n); perr != nil || c.confirmed {
+		return perr
+	}
+	switch found := len(matches(c.browser.nodes, step)); {
+	case found > 1:
 		return invalidParams(fmt.Sprintf("%s: step %d: the page shows %d %s %s; name one it shows once", driveMethod, n, found, step.Role, step.Name))
+	case c.browser.truncated:
+		return invalidParams(fmt.Sprintf("%s: step %d: the page is too large to tell whether it shows %s %s once", driveMethod, n, step.Role, step.Name))
+	case found == 0:
+		return invalidParams(fmt.Sprintf("%s: step %d: the page shows no %s %s", driveMethod, n, step.Role, step.Name))
 	}
+	return nil
 }
 
 // matches are the ids of the elements of nodes with step's role and name.
@@ -253,8 +260,8 @@ func matches(nodes []protocol.DevBrowserNode, step *protocol.DailyStep) []string
 }
 
 func needsNode(step *protocol.DailyStep, n int) *protocol.Error {
-	if !namesElement(*step) {
-		return invalidParams(fmt.Sprintf("%s: step %d %s names a node by its role and name", driveMethod, n, step.Kind))
+	if step.Role == "" || step.Name == "" {
+		return invalidParams(fmt.Sprintf("%s: step %d %s names an element by its role and name", driveMethod, n, step.Kind))
 	}
 	return nil
 }
@@ -451,10 +458,12 @@ func (s *Server) findElement(ctx context.Context, member domain.MemberID, c driv
 		return "", err
 	}
 	found := matches(snapshot.Nodes, step)
-	switch len(found) {
-	case 1:
+	switch {
+	case len(found) == 1 && !snapshot.Truncated:
 		return found[0], nil
-	case 0:
+	case len(found) <= 1 && snapshot.Truncated:
+		return "", &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("the page is too large to tell whether it shows %s %s once.", step.Role, step.Name)}
+	case len(found) == 0:
 		return "", &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("the page changed; %s %s is no longer there.", step.Role, step.Name)}
 	}
 	return "", &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("the page changed; it shows %d %s %s.", len(found), step.Role, step.Name)}
