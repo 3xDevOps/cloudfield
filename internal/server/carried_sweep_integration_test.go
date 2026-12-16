@@ -287,6 +287,8 @@ var sweepParams = map[string]any{
 	protocol.MethodMemberRulesAdd:          protocol.RulesAddParams{Words: "zebu rule"},
 	protocol.MethodMemberRulesEdit:         protocol.RulesEditParams{ID: "rul-zebu", ExpectedChangedAt: time.Unix(1, 0)},
 	protocol.MethodMemberRulesSetState:     protocol.RulesSetStateParams{ID: "rul-zebu", ExpectedChangedAt: time.Unix(1, 0), State: "paused"},
+	protocol.MethodMemberRulesDismiss:      protocol.RulesDismissParams{RequestID: "prq-zebu"},
+	protocol.MethodMemberRulesRequest:      protocol.RulesRequestParams{RequestID: "prq-zebu"},
 	protocol.MethodAssistantMemoryEdit:     protocol.AssistantMemoryEditParams{Path: "notes/zebu.md", Body: "zebu"},
 	protocol.MethodWatchDelete:             protocol.WatchIDParams{},
 	protocol.MethodWatchGet:                protocol.WatchIDParams{},
