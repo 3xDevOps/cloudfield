@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -112,6 +113,87 @@ func TestDeliverNowNeedsTheStoredMessagesTextAndAttachments(t *testing.T) {
 	got, err := service.Post(context.Background(), in)
 	if err != nil || got.Outcome != acphost.OutcomeInjected || got.NotDelivered != "" || steers != 1 {
 		t.Fatalf("the repeat with the stored text = %+v, %v after %d steers; want it steered once", got, err, steers)
+	}
+}
+
+// lookupSignal reports the agent delivery of each message an idempotent
+// repeat finds.
+type lookupSignal struct {
+	*collabStore
+	found chan store.AgentDelivery
+}
+
+func (s *lookupSignal) GetRoomMessageByIdempotency(ctx context.Context, actor domain.MemberID, run domain.RunID, key string) (*store.RoomMessage, error) {
+	m, err := s.collabStore.GetRoomMessageByIdempotency(ctx, actor, run, key)
+	if err == nil {
+		s.found <- m.AgentDelivery
+	}
+	return m, err
+}
+
+// A Deliver now that finds the message taken by another one, which the agent
+// has not accepted yet, answers once that hand-over settles: with the
+// delivered row, not the taken one.
+func TestDeliverNowDuringAnotherHandOverAnswersWithTheSettledRow(t *testing.T) {
+	t.Parallel()
+	st, clock, ws, owner, _, run := setupCollab(t)
+	taken, accept := make(chan struct{}), make(chan struct{})
+	lookups := &lookupSignal{collabStore: st, found: make(chan store.AgentDelivery, 4)}
+	service, err := New(Config{
+		Store: lookups, Runs: st, Workspaces: st, Now: clock.Now, Control: control.New(control.Config{}),
+		Inject: func(context.Context, domain.RunID, domain.MemberID, domain.AgentPrompt, bool, func(error)) (string, error) {
+			return acphost.OutcomeQueued, nil
+		},
+		SteerQueued: func(_ context.Context, _ domain.RunID, id string) (string, error) {
+			st.mu.Lock()
+			m := st.messages[id]
+			if m.AgentDelivery != store.AgentQueued {
+				st.mu.Unlock()
+				return "", acphost.ErrNotQueued
+			}
+			m.AgentDelivery = store.AgentTaken
+			st.mu.Unlock()
+			close(taken)
+			<-accept
+			st.mu.Lock()
+			m.AgentDelivery = store.AgentDelivered
+			st.mu.Unlock()
+			return acphost.OutcomeInjected, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := MessageInput{WorkspaceID: ws.ID, RunID: run.ID, ActorID: owner.ID, Kind: store.RoomMessageSteerRequest, Body: "now", IdempotencyKey: "k"}
+	if first, postErr := service.Post(context.Background(), in); postErr != nil || first.Message.AgentDelivery != store.AgentQueued {
+		t.Fatalf("first send = %+v, %v; want queued", first, postErr)
+	}
+	in.Steer = true
+	type answer struct {
+		result Result
+		err    error
+	}
+	winner, loser := make(chan answer, 1), make(chan answer, 1)
+	go func() {
+		r, postErr := service.Post(context.Background(), in)
+		winner <- answer{r, postErr}
+	}()
+	<-taken
+	go func() {
+		r, postErr := service.Post(context.Background(), in)
+		loser <- answer{r, postErr}
+	}()
+	for found := range lookups.found {
+		if found == store.AgentTaken {
+			break
+		}
+	}
+	close(accept)
+	if got := <-winner; got.err != nil || got.result.Outcome != acphost.OutcomeInjected || got.result.Message.AgentDelivery != store.AgentDelivered {
+		t.Fatalf("the Deliver now that took it = %+v, %v; want injected and delivered", got.result, got.err)
+	}
+	if got := <-loser; got.err != nil || got.result.Outcome != "" || got.result.NotDelivered != "" || got.result.Message.AgentDelivery != store.AgentDelivered {
+		t.Fatalf("the Deliver now during the hand-over = %+v, %v; want the delivered row, nothing sent", got.result, got.err)
 	}
 }
 

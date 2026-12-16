@@ -415,11 +415,13 @@ func (s *Service) Post(ctx context.Context, in MessageInput) (Result, error) {
 	// durable result after the author's mutable permission has been revoked.
 	// A retry with steer of a message queued behind the agent's turn is the
 	// exception: it delivers the message now, which a steer's checks gate.
+	// One taken by another Deliver now goes the same way, so it answers once
+	// that hand-over, which holds the run's admission, settles.
 	if lookup, ok := s.cfg.Store.(interface {
 		GetRoomMessageByIdempotency(context.Context, domain.MemberID, domain.RunID, string) (*store.RoomMessage, error)
 	}); ok {
 		if prior, lookupErr := lookup.GetRoomMessageByIdempotency(ctx, actor.ID, run.ID, in.IdempotencyKey); lookupErr == nil {
-			if in.Steer && prior.Kind == store.RoomMessageSteerRequest && prior.State == store.RoomMessageSent && prior.AgentDelivery == store.AgentQueued {
+			if in.Steer && prior.Kind == store.RoomMessageSteerRequest && prior.State == store.RoomMessageSent && (prior.AgentDelivery == store.AgentQueued || prior.AgentDelivery == store.AgentTaken) {
 				if in.Body == prior.Body && slices.Equal(in.Attachments, prior.Attachments) {
 					return s.deliverNow(ctx, in, prior)
 				}
