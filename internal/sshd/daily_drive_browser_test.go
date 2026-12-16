@@ -804,6 +804,36 @@ func TestDailyBrowserAddressCutInItsAuthorityHasNoHost(t *testing.T) {
 	}
 }
 
+// TestDailyBrowserStepsCheckedBeforeTheBrowser: a card's steps and address
+// are checked before the session's browser is read, and a browser with no
+// open page is said without the session's id.
+func TestDailyBrowserStepsCheckedBeforeTheBrowser(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	dev.mu.Lock()
+	dev.browser.session, dev.browser.page = "", protocol.DevBrowserPage{}
+	dev.mu.Unlock()
+	for params, want := range map[string]protocol.DailyDriveParams{
+		"daily.drive: step 1 goes back, whose address the card cannot show; navigate to a URL instead":                                e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepNavigate, Direction: "back"}),
+		"daily.drive: step 1 navigates to an address with a user name or password in it; a card never sends sign-in details in a URL": e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepNavigate, URL: "http://pat:secret@localhost:3000/"}),
+		"daily.drive: browser_open opens an address with a user name or password in it; a card never sends sign-in details in a URL":  {Action: protocol.DailyDriveBrowserOpen, RunID: string(e.run.ID), URL: "http://pat:secret@localhost:3000/"},
+	} {
+		if _, perr := driveCard(t, e, e.member.ID, want); perr == nil || perr.Message != params {
+			t.Errorf("card of %+v = %+v, want %q", want, perr, params)
+		}
+	}
+	dev.mu.Lock()
+	reads := slices.Clone(dev.forCard)
+	dev.mu.Unlock()
+	if len(reads) != 0 {
+		t.Errorf("refused steps read %v", reads)
+	}
+	closing := protocol.DailyDriveParams{Action: protocol.DailyDriveBrowserClose, RunID: string(e.run.ID)}
+	if _, perr := driveCard(t, e, e.member.ID, closing); perr == nil || perr.Message != "daily.drive: the session's browser has no open page; open it first" {
+		t.Errorf("close of a browser with no page = %+v", perr)
+	}
+}
+
 // TestDailyStepRanOnlyByItsOwnCall: a step counts as run when its own call
 // took effect: a reset whose page check is ended after it read the pages
 // is not sent and not counted, and a capture delete that took effect
