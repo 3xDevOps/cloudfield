@@ -22,7 +22,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Home view | landed, `76a58580f` | 0 | 2 and the security pass done | 0 |
 | Carried sets and owner request | landed, release at `bed29fff4` (holds main `ebfdadb36`) | 0 | rounds and security pass done | 0 |
 | Agent project settings at the reset (ASK 46) | `9e7c805b1` pushed (rounds 1 and 2 fixed) | 5 from the security read (1 high), with the lane | security read done; fixes, one read of the largest fix, then lands | 4-7 |
-| Work strip and start request pictures | `6960147ca` pushed on `cloudfield/c1b-work-strip`; pictures at `ed5b82991` | 2 (one e2e spec failing, one clipped button at 360) | design review running; code review after the fixes | 3-5 |
+| Work strip and start request pictures | `4942fc4f7` pushed on `cloudfield/c1b-work-strip` (design points applied, both e2e faults cleared); re-shoot running | 0 | round 1 with two readers; design review applied | 2-4 |
 
 Migrations on the release branch move behind main's at each merge of main. Main now holds
 v173 to v177; the grant store and setup follow by position, then the carried sets. They move behind W1's when it merges.
