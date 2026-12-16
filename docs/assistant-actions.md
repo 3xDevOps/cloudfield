@@ -567,6 +567,14 @@ daily.drive: only you type into a terminal, in the session's Terminal tab; the A
 daily.drive: only you start a terminal with a command, in the session's Terminal tab; the Assistant starts the account shell
 ```
 
+A session keeps four shells you started, ended ones included. When a new
+shell needs the place of an ended one, whose output its tab still shows,
+the Assistant's start refuses rather than close it:
+
+```text
+scheduler: shell limit reached: starting a shell would close the ended tab tab-2 and its output; start one yourself with New shell in the session's Terminal tab, which takes that tab's place
+```
+
 A resize or stop card pins the shell's incarnation, shown as its first 32
 hex digits. A shell started again under the same name runs nothing:
 `Not run: terminal tab-1 changed after this card was made.`
