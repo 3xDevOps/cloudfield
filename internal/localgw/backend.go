@@ -653,6 +653,8 @@ var noReplay = map[string]bool{
 	protocol.MethodAssistantRuleRevoke:  true,
 	protocol.MethodAssistantCarrySet:    true,
 	protocol.MethodAssistantCarryAdopt:  true,
+	protocol.MethodCarryLift:            true,
+	protocol.MethodCarryLiftUndo:        true,
 	protocol.MethodAssistantSetupSave:   true,
 
 	protocol.MethodPushUnsubscribe:   true,
