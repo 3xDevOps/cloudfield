@@ -33,6 +33,7 @@ v173 to v177; the grant store and setup follow by position, then the carried set
 |---|---|---|---|
 | 35 | in chat | in chat | waits on the owner |
 | 51 | A carried session's question goes to whoever holds control of the session. When that is not the tree's owner and the controller's Assistant is refused, who is pushed at once? | The controller, in person, at once, with the waited time shown; the owner sees the question when they hold control or nobody does. The alternative also pushes the owner and lists it on their Needs you with a reason to take control first. | open |
+| 52 | When the owner has paused their Assistant, should a carried session's strip line carry a "Resume your Assistant" button, which resumes the Assistant everywhere from that one session's page (today Pause and resume are CLI only)? | No control in this release; the line says paused and whether it may merge. | Nothing waits; the strip is built without the button. |
 | 44 | Where do a widening rule's classes live: a table beside the rule, or a field of the rule's predicate? | A table beside the rule, in this release's own migration; moved to the predicate before widenings ship if the rules' owner prefers it. | with the rules' owner |
 
 Ruled since the last list: 43 (the lead's pick, refined: where memory is on now or was used before), 47 (yes), 39, 45, 48, 49 and 50 (the lead's picks), 46 (build it), and a signed-in device for allowing a force-push or a merge on a carried session (build it).
@@ -187,6 +188,11 @@ a ruling.
 123. `[!]` Answers: "Start with my GitHub login" / "Keep it stopped"; on the push the first reads "Start with my GitHub login…" and opens the app
 124. Push after an answer from the notification: "Keep it stopped: <body>"; when refused "Not decided: <server error>"
 125. `[!]` The start request is pushed at once, marked urgent, and once more 30 minutes later while it waits.
+126. `[!]` Strip button while a tree may merge: "Stop merging"
+127. `[!]` Item label for a start request, in place of "Permission requested": "Start request · Waiting 25m"
+128. `[!]` Line 118 gains the merge part: "Carried, but your Assistant is paused · cannot merge" / "… · may merge"
+129. `[!]` Strip error: "Could not <button label>: <server error unchanged>", for example "Could not take over: assistant.carry.set: …"
+130. `[!]` Line 121 with the title quoted: "Start \"<session title>\" as an ordinary session, with your GitHub login? …"
 
 ### Setup, added since
 
