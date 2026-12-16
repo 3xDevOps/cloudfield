@@ -124,7 +124,8 @@ function withSteers(rows: SessionRow[], room: RoomMessage[], floor: number): Ses
     return { ...row, id: steer.id, itemID: row.id, body: steer.body, images: roomImages(steer) ?? row.images, files: roomFiles(steer) ?? row.files, authorID: steer.actor_id, via: steer.via, ...deliveryOf(steer) }
   }).filter((row): row is SessionRow => row !== null)
   const waiting = steers
-    .filter((m) => !used.has(m.id) && m.state !== 'cancelled' && (Date.parse(m.created_at) >= floor || m.state === 'queued' || agentQueued(m)))
+    // A message its author took back leaves; one the server cancelled stays, with why.
+    .filter((m) => !used.has(m.id) && (m.state !== 'cancelled' || m.failure) && (Date.parse(m.created_at) >= floor || m.state === 'queued' || agentQueued(m)))
     .map((m): SessionRow => ({ kind: 'user', id: m.id, at: m.created_at, body: m.body, images: roomImages(m), files: roomFiles(m), authorID: m.actor_id, via: m.via, ...deliveryOf(m) }))
   return byTime(matched, waiting)
 }

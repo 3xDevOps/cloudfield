@@ -379,6 +379,22 @@ describe('the Enhanced session view', () => {
     expect(within(log).getByText('acphost: agent connection closed')).toBeDefined()
   })
 
+  it('keeps a message the session\'s protection cancelled on its row, with why', async () => {
+    open()
+    acpSocket().open({ has_control: true, control_generation: 4, state: state({ turn_in_flight: true }) }, [item('turn_start', 1)])
+    const log = await screen.findByRole('log', { name: 'Chat' })
+    const queued = roomMessage({ id: 'msg_q', kind: 'steer_request', body: 'and docs', state: 'sent', agent_delivery: 'queued', updated_at: '2026-08-14T10:00:01Z' })
+    act(() => useStore.getState().upsertRoomMessage(queued))
+    expect(await within(log).findByText('Queued')).toBeDefined()
+    const reason = 'the session was protected before delivery; it takes no messages until it is unprotected'
+    act(() => useStore.getState().upsertRoomMessage({ ...queued, state: 'cancelled', failure: { code: 'session_protected', message: reason }, updated_at: '2026-08-14T10:00:02Z' }))
+    expect(await within(log).findByText('Cancelled')).toBeDefined()
+    expect(within(log).getByText(reason)).toBeDefined()
+    expect(within(log).queryByText('Queued')).toBeNull()
+    act(() => useStore.getState().upsertRoomMessage(roomMessage({ id: 'msg_back', kind: 'steer_request', body: 'taken back', state: 'cancelled' })))
+    await waitFor(() => expect(within(log).queryByText('taken back')).toBeNull())
+  })
+
   describe('a message queued behind the running turn', () => {
     const notes = `/home/alice/.aether/terminal-files/${'a'.repeat(32)}/notes.md`
     const queued = roomMessage({ id: 'msg_q', kind: 'steer_request', body: 'and docs', state: 'sent', agent_delivery: 'queued', behind_turn_steerable: true, idempotency_key: 'key_q', attachments: [notes] })
