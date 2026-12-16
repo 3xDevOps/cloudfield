@@ -266,6 +266,63 @@ func TestResetMovesNestedSkills(t *testing.T) {
 	}
 }
 
+// A symlink at a settings path that the base commit holds unchanged is
+// moved as the link when what it points to in the work tree is new or
+// changed, holds such a path, is in a new folder or is the whole work
+// tree, and stays when that is unchanged, outside the work tree or in
+// .git.
+func TestResetMovesAnUnchangedLinkToAChangedTarget(t *testing.T) {
+	checkout := committedCheckout(t)
+	writeTree(t, checkout, "committed\n", "config/claude.json", "config/kept.json", "shared/skills/a/SKILL.md")
+	for link, target := range map[string]string{
+		".claude/settings.json": "../config/claude.json",
+		".claude/skills/shared": "../../shared/skills",
+		".mcp.json":             "config/kept.json",
+		".cursor/mcp.json":      "../.git/config",
+		".codex":                "/config",
+		".gemini/settings.json": "../new/settings.json",
+		".pi":                   ".",
+	} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(checkout, link)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(checkout, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base := commitAll(t, checkout)
+	writeTree(t, checkout, "planted\n", "config/claude.json", "shared/skills/b/SKILL.md", "new/settings.json")
+
+	reset, err := ResetCarriedGit(checkout, base, freshOf(t), resetGitIn(checkout))
+	if err != nil {
+		t.Fatal(err)
+	}
+	aside := asideOf(t, checkout)
+	want := []string{
+		(moved{Kind: movedSettingsLink, Path: ".claude/settings.json", To: aside + "/1"}).sentence(),
+		(moved{Kind: movedSettingsLink, Path: ".claude/skills/shared", To: aside + "/2"}).sentence(),
+		(moved{Kind: movedSettingsLink, Path: ".gemini/settings.json", To: aside + "/3"}).sentence(),
+		(moved{Kind: movedSettingsLink, Path: ".pi", To: aside + "/4"}).sentence(),
+		settingsKept,
+		"Changed or deleted since the base commit and not moved: config/claude.json, new, shared/skills/b.",
+		changedNotChecked,
+	}
+	if !slices.Equal(reset.Notes, want) {
+		t.Errorf("notes %q, want %q", reset.Notes, want)
+	}
+	for _, rel := range []string{".mcp.json", ".cursor/mcp.json", ".codex", "config/claude.json", "shared/skills/b/SKILL.md"} {
+		if _, statErr := os.Lstat(filepath.Join(checkout, filepath.FromSlash(rel))); statErr != nil {
+			t.Errorf("%s was moved: %v", rel, statErr)
+		}
+	}
+	for _, rel := range []string{".claude/settings.json", ".claude/skills/shared", ".gemini/settings.json", ".pi"} {
+		restoreBySh(t, checkout, reset.Notes, rel)
+		if info, statErr := os.Lstat(filepath.Join(checkout, filepath.FromSlash(rel))); statErr != nil || info.Mode()&os.ModeSymlink == 0 {
+			t.Errorf("%s after its restore line: %v, %v; want the link", rel, info, statErr)
+		}
+	}
+}
+
 // A symlink where a settings folder belongs, new or in place of a folder
 // the base commit holds, is moved as the link, and what it points to,
 // outside the work tree or in it, stays where it is.
@@ -345,13 +402,14 @@ func TestResetNamesAnUnsafeSettingsFileWithoutACommand(t *testing.T) {
 func TestResetRetryNamesTheSettingsMoved(t *testing.T) {
 	checkout := committedCheckout(t)
 	const folder = ".git/" + setAsidePrefix + "0123456789abcdef/"
-	writeTree(t, checkout, "planted\n", folder+"1", folder+"2/x.md", folder+"3", folder+"4")
+	writeTree(t, checkout, "planted\n", folder+"1", folder+"2/x.md", folder+"3", folder+"4", folder+"5")
 	entries := []moved{
 		{Kind: movedSettings, Path: ".claude/settings.json", To: folder + "1"},
 		{Kind: movedSettingsFolder, Path: ".claude/commands", To: folder + "2"},
 		{Kind: movedGeminiEnv, Path: geminiEnv, To: folder + "3"},
+		{Kind: movedSettingsLink, Path: ".pi", To: folder + "4"},
 	}
-	planned := append(slices.Clone(entries), moved{Kind: movedGeminiEnv, Path: "README", To: folder + "4"})
+	planned := append(slices.Clone(entries), moved{Kind: movedGeminiEnv, Path: "README", To: folder + "5"})
 	data, err := json.Marshal(resetPlan{Token: testResetToken, Moved: planned})
 	if err != nil {
 		t.Fatal(err)
@@ -361,7 +419,7 @@ func TestResetRetryNamesTheSettingsMoved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(reset.Notes, []string{entries[0].sentence(), entries[1].sentence(), entries[2].sentence(), settingsKept, changedNotChecked}) {
+	if !slices.Equal(reset.Notes, []string{entries[0].sentence(), entries[1].sentence(), entries[2].sentence(), entries[3].sentence(), settingsKept, changedNotChecked}) {
 		t.Errorf("notes %q, want the plan's settings line, settingsKept and changedNotChecked", reset.Notes)
 	}
 }

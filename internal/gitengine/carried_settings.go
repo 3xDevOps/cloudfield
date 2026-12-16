@@ -3,6 +3,7 @@ package gitengine
 import (
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -91,28 +92,24 @@ func (r *resetRun) setAsideAgentSettings(base string, git ResetGit) error {
 	if err != nil {
 		return err
 	}
-	specs := settingsPathspecs()
-	if r.agent == geminiAgent {
-		specs = append(specs, geminiEnv)
-	}
-	inSettings, err := git(true, nil, append([]string{"--literal-pathspecs", "ls-files", "--others", "-z", "--"}, specs...)...)
+	added, err := r.listSettings(git, "--others")
 	if err != nil {
 		return fmt.Errorf("list the agent settings the work tree adds: %w", err)
 	}
-	inNested, err := git(true, nil, append([]string{"ls-files", "--others", "-z", "--"}, nestedSkillsSpecs...)...)
-	if err != nil {
-		return fmt.Errorf("list the skills the work tree adds: %w", err)
-	}
 	var settings []string
 	env := false
-	for _, rel := range slices.Concat(tracked, splitNull(inSettings), splitNull(inNested)) {
+	for _, rel := range slices.Concat(tracked, added) {
 		env = env || r.agent == geminiAgent && rel == geminiEnv
 		if settingsPath(rel) && !slices.Contains(settings, rel) && r.present(rel) {
 			settings = append(settings, rel)
 		}
 	}
 	slices.Sort(settings)
-	moves := settingsMoves(settings)
+	links, err := r.linksToChanged(tracked, git)
+	if err != nil {
+		return err
+	}
+	moves := settingsMoves(settings, links)
 	if env && r.present(geminiEnv) {
 		moves = append(moves, moved{Kind: movedGeminiEnv, Path: geminiEnv})
 	}
@@ -152,6 +149,63 @@ func (r *resetRun) setAsideAgentSettings(base string, git ResetGit) error {
 		r.note(changedNotChecked)
 	}
 	return nil
+}
+
+// listSettings runs git ls-files with args, NUL-ended, over the settings
+// paths of settingsPathspecs, the top .env for a Gemini session, and
+// nestedSkills folders at any depth.
+func (r *resetRun) listSettings(git ResetGit, args ...string) ([]string, error) {
+	specs := settingsPathspecs()
+	if r.agent == geminiAgent {
+		specs = append(specs, geminiEnv)
+	}
+	top, err := git(true, nil, slices.Concat([]string{"--literal-pathspecs", "ls-files"}, args, []string{"-z", "--"}, specs)...)
+	if err != nil {
+		return nil, err
+	}
+	nested, err := git(true, nil, slices.Concat([]string{"ls-files"}, args, []string{"-z", "--"}, nestedSkillsSpecs)...)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Concat(splitNull(top), splitNull(nested)), nil
+}
+
+// linksToChanged lists each symlink at a settings path that the index
+// holds, given the tracked paths changed since base, whose target, read
+// without following it and taken as a path in the work tree, is new or
+// changed since base, holds such a path or is in one. An absolute target
+// is not one.
+func (r *resetRun) linksToChanged(tracked []string, git ResetGit) ([]string, error) {
+	staged, err := r.listSettings(git, "--stage")
+	if err != nil {
+		return nil, fmt.Errorf("list the agent settings the index holds: %w", err)
+	}
+	var changed, links []string
+	listed := false
+	for _, line := range staged {
+		meta, rel, ok := strings.Cut(line, "\t")
+		if !ok || !strings.HasPrefix(meta, "120000 ") || !settingsPath(rel) {
+			continue
+		}
+		target, linkErr := r.root.Readlink(rel)
+		if linkErr != nil || path.IsAbs(target) {
+			continue
+		}
+		to := path.Join(path.Dir(rel), target)
+		if !listed {
+			untracked, listErr := git(true, nil, "ls-files", "--others", "--directory", "-z")
+			if listErr != nil {
+				return nil, fmt.Errorf("list the files the work tree adds: %w", listErr)
+			}
+			changed, listed = slices.Concat(tracked, splitNull(untracked)), true
+		}
+		if slices.ContainsFunc(changed, func(c string) bool {
+			return to == "." || c == to || strings.HasPrefix(c, to+"/") || strings.HasPrefix(to, c+"/")
+		}) {
+			links = append(links, rel)
+		}
+	}
+	return links, nil
 }
 
 // changedSince lists the tracked paths of the work tree that differ from
@@ -220,11 +274,12 @@ func settingsDir(rel string) string {
 	return ""
 }
 
-// settingsMoves are the entries to move for settings, sorted, with their
-// kind: a settings folder holding more than maxSettingsInDir of them is
-// moved whole, and an entry under one moved before it, such as a symlink
-// where a folder belongs, is not moved again.
-func settingsMoves(settings []string) []moved {
+// settingsMoves are the entries to move for settings and for links, the
+// symlinks of linksToChanged, sorted, with their kind: a settings folder
+// holding more than maxSettingsInDir settings is moved whole, and an entry
+// under one moved before it, such as a symlink where a folder belongs, is
+// not moved again.
+func settingsMoves(settings, links []string) []moved {
 	in := map[string]int{}
 	for _, rel := range settings {
 		if d := settingsDir(rel); d != "" {
@@ -240,6 +295,11 @@ func settingsMoves(settings []string) []moved {
 	for _, rel := range settings {
 		if !slices.ContainsFunc(moves, func(m moved) bool { return strings.HasPrefix(rel, m.Path+"/") }) {
 			moves = append(moves, moved{Kind: movedSettings, Path: rel})
+		}
+	}
+	for _, rel := range links {
+		if !slices.ContainsFunc(moves, func(m moved) bool { return rel == m.Path || strings.HasPrefix(rel, m.Path+"/") }) {
+			moves = append(moves, moved{Kind: movedSettingsLink, Path: rel})
 		}
 	}
 	slices.SortFunc(moves, func(a, b moved) int { return strings.Compare(a.Path, b.Path) })
@@ -266,8 +326,11 @@ func (m moved) settingsSentence() string {
 		return "'.env', new or changed since the base commit, was moved to " + to + " because Gemini loads it as the session's environment; mv " + to + " '.env' puts it back."
 	}
 	what, how := "Agent settings file ", ", new or changed since the base commit, was moved to "
-	if m.Kind == movedSettingsFolder {
+	switch m.Kind {
+	case movedSettingsFolder:
 		what, how = "Agent settings folder ", " held more than "+strconv.Itoa(maxSettingsInDir)+" files new or changed since the base commit and was moved whole to "
+	case movedSettingsLink:
+		what, how = "Agent settings link ", ", unchanged, points to a path new or changed since the base commit and was moved to "
 	}
 	if !commandPath(m.Path) {
 		return what + noteName(m.Path) + how + to + "; its name cannot go in a command line here, so move it back by hand."

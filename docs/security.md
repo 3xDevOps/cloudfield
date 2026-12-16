@@ -1210,7 +1210,8 @@ checkout the session keeps before the agent runs:
     `.cursor/hooks.json`.
 
   A file the base commit holds unchanged stays. A symlink is moved as the
-  link and never followed. A settings folder with more than 32 new or
+  link and never followed; one the base commit holds unchanged is moved
+  when the path it names in the work tree is new or changed. A settings folder with more than 32 new or
   changed files is moved whole. The note gives, for each, the command
   that puts it back, `mv <to> <path>`; the agent settings set aside can
   run commands or change what the agent may do, so read them before you

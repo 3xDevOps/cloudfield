@@ -77,6 +77,7 @@ const (
 	movedModules        = "modules"
 	movedSettings       = "settings"
 	movedSettingsFolder = "settings-folder"
+	movedSettingsLink   = "settings-link"
 	movedGeminiEnv      = "gemini-env"
 )
 
@@ -117,7 +118,7 @@ func (m moved) sentence() string {
 
 // settings reports whether m is agent settings a reset set aside.
 func (m moved) settings() bool {
-	return m.Kind == movedSettings || m.Kind == movedSettingsFolder || m.Kind == movedGeminiEnv
+	return m.Kind == movedSettings || m.Kind == movedSettingsFolder || m.Kind == movedSettingsLink || m.Kind == movedGeminiEnv
 }
 
 // commandPath reports whether s can go in a command line a person
@@ -232,7 +233,7 @@ func (r *resetRun) readPlan() {
 	r.remove(plan.Removed[:min(len(plan.Removed), maxPlanNames)]...)
 	for _, m := range plan.Moved[:min(len(plan.Moved), maxPlanNames)] {
 		switch {
-		case m.Kind != movedRepo && m.Kind != movedSubmodule && m.Kind != movedModules && m.Kind != movedSettings && m.Kind != movedSettingsFolder && m.Kind != movedGeminiEnv,
+		case m.Kind != movedRepo && m.Kind != movedSubmodule && m.Kind != movedModules && m.Kind != movedSettings && m.Kind != movedSettingsFolder && m.Kind != movedSettingsLink && m.Kind != movedGeminiEnv,
 			m.Kind == movedGeminiEnv && m.Path != geminiEnv,
 			m.Kind == movedModules && m.Path != ".git/modules",
 			m.Kind != movedModules && (!canonicalPath(m.Path) || m.Path == ".git" || strings.HasPrefix(m.Path, ".git/")),
