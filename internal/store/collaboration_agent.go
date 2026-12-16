@@ -345,7 +345,7 @@ func maySteerProtected(ctx context.Context, tx *sql.Tx, member domain.MemberID, 
 // the agent, is taken. It reports false, writing nothing, once the message
 // no longer waits, and ErrProtected once its session is protected and its
 // sender may not steer it so. The message reads taken
-// until ConfirmRoomMessage records the write to the agent done.
+// until ConfirmRoomMessage records that the agent accepted it.
 func (d *DB) TakeRoomMessage(ctx context.Context, id string) (bool, error) {
 	if id == "" {
 		return false, errors.New("store: take room message: id is required")

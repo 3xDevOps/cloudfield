@@ -51,8 +51,8 @@ type AgentDelivery string
 const (
 	AgentQueued    AgentDelivery = "queued"
 	AgentDelivered AgentDelivery = "delivered"
-	// AgentTaken is a message handed to the agent whose write to it is not
-	// recorded done yet; one a server exit left taken reads uncertain.
+	// AgentTaken is a message handed to the agent that it has not accepted
+	// yet; one a server exit left taken reads uncertain.
 	AgentTaken AgentDelivery = "taken"
 )
 
@@ -393,11 +393,11 @@ type OpenRoomRequestStore interface {
 	// waits.
 	TakeBackRoomMessage(ctx context.Context, id string, by domain.MemberID, at time.Time) error
 	// TakeRoomMessage records that a message is handed to the agent now,
-	// right before the write to it, and ConfirmRoomMessage that the write
-	// is done; GiveBackRoomMessage has one the agent did not get wait
+	// right before the write to it, and ConfirmRoomMessage that the agent
+	// accepted it; GiveBackRoomMessage has one the agent did not get wait
 	// again. Take and GiveBack report ErrProtected once the message's
-	// session is protected and its sender is not the session's owner or an
-	// admin, and Take false once the message no longer waits.
+	// session is protected and its sender may not steer it so, and Take
+	// false once the message no longer waits.
 	TakeRoomMessage(ctx context.Context, id string) (bool, error)
 	ConfirmRoomMessage(ctx context.Context, id string) error
 	GiveBackRoomMessage(ctx context.Context, id string) (bool, error)
