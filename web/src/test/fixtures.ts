@@ -850,6 +850,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     carrySet: vi.fn<Api['carrySet']>(async () => needsOverride('carrySet')),
     carryAdopt: vi.fn<Api['carryAdopt']>(async () => needsOverride('carryAdopt')),
     carryLift: vi.fn<Api['carryLift']>(async () => needsOverride('carryLift')),
+    carryLiftUndo: vi.fn<Api['carryLiftUndo']>(async () => needsOverride('carryLiftUndo')),
     runProtect: vi.fn(async () => ({})),
     runArchive: vi.fn(async (runID: string, archived: boolean) =>
       run({

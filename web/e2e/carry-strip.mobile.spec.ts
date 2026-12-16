@@ -10,18 +10,22 @@ import { expect, test } from './mobile'
 test.use({ colorScheme: 'dark' })
 
 for (const width of [360, 430]) {
-  test(`the strip puts its buttons on a row below its line at ${width}px, and a tap changes the mark`, async ({ page, aether }, testInfo) => {
+  test(`the strip stacks its buttons full width below its line at ${width}px, and a tap changes the mark`, async ({ page, aether }, testInfo) => {
     await page.setViewportSize({ width, height: 844 })
     const { url, plant } = await plantCarried(page, aether, { mode: 'confined', mark: 'carried', version: 1, liftable: true })
     await page.goto(url)
     const bar = strip(page)
     await expect(bar.getByText(lines.confined)).toBeVisible()
     const buttons = bar.getByRole('button')
-    await expect(buttons).toHaveText(['Ask me first on this one', 'Take over', 'Let this one merge'])
+    await expect(buttons).toHaveText(['Ask me first on this one', 'Let this one merge', 'Take over'])
     const line = (await bar.getByText(lines.confined).boundingBox())!
+    let above = line.y + line.height
     for (const button of await buttons.all()) {
       await expect(button).toBeInViewport()
-      expect((await button.boundingBox())!.y).toBeGreaterThanOrEqual(line.y + line.height)
+      const box = (await button.boundingBox())!
+      expect(box.y).toBeGreaterThanOrEqual(above)
+      expect(box.width).toBeGreaterThan(width - 40)
+      above = box.y + box.height
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
     await page.screenshot({ path: testInfo.outputPath(`carry-strip-confined-${width}.png`), animations: 'disabled' })
@@ -40,7 +44,8 @@ for (const width of [360, 430]) {
     const { url } = await plantCarried(page, aether, { mode: 'confined', mark: 'carried', version: 1, liftable: true, subsessions: 2, paused: true })
     await page.goto(url)
     const bar = strip(page)
-    await expect(bar.getByText(`${lines.paused} · with 2 subsessions`)).toBeVisible()
+    await expect(bar.getByText(`${lines.paused} · cannot merge · with 2 subsessions`)).toBeVisible()
+    await expect(bar.getByText('Resume it with cloudfield grant resume')).toBeVisible()
     for (const button of await bar.getByRole('button').all()) await expect(button).toBeInViewport()
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
     await page.screenshot({ path: testInfo.outputPath(`carry-strip-paused-${width}.png`), animations: 'disabled' })
@@ -55,6 +60,6 @@ test('a refusal is shown on the phone strip as the server says it', async ({ pag
   await expect(bar.getByText(lines.preSetup)).toBeVisible()
   plant.refuse = { status: 400, code: -32602, message: `assistant.carry.adopt: session ${runID} is not a live session of yours that nobody carries` }
   await bar.getByRole('button', { name: 'Carry this one' }).tap()
-  await expect(bar.getByRole('alert')).toHaveText(`assistant.carry.adopt: session ${runID} is not a live session of yours that nobody carries`)
+  await expect(bar.getByRole('alert')).toHaveText(`Could not carry this one: assistant.carry.adopt: session ${runID} is not a live session of yours that nobody carries`)
   await expect(bar.getByRole('alert')).toBeInViewport()
 })

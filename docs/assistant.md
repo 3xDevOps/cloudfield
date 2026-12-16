@@ -294,16 +294,20 @@ line covers too. Only you see it.
 - `Carried by your Assistant: answers routine questions and one-time permissions · cannot merge`
 - `Carried by your Assistant: answers only with this session's own default · cannot merge · <reason>`
 - `Carried by your Assistant · may merge`, after **Let this one merge**
-- `Carried, but your Assistant is paused`, while you have paused it
+- `Carried, but your Assistant is paused · cannot merge · resume it with cloudfield grant resume`
+  (or `· may merge`), while you have paused it; on a phone the command is on
+  a second line
 - `Your Assistant asks you first on this one`
 - `You took this over. Your Assistant does nothing here.`
 - `Not carried: started before you set up your Assistant`
 
-The buttons beside the line, below it on a phone, change it for the whole tree:
-**Ask me first on this one**, **Let it answer**, **Take over**, **Carry it
-again**, **Carry this one** and **Let this one merge**. When another device
-changed the tree first, the server's error shows under the line and the line
-shows the new state.
+The buttons beside the line, stacked below it on a phone, change it for the
+whole tree: **Ask me first on this one**, **Let it answer**, **Take over**,
+**Carry it again**, **Carry this one**, **Let this one merge** and **Stop
+merging**, which makes merges requests again (`carry.lift.undo`). A refused
+change shows `Could not <button>: <the server's error>` under the line. When
+another device changed the tree first, that error says so and the line shows
+the new state.
 
 ### Same account as your sessions
 

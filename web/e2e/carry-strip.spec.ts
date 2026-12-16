@@ -21,7 +21,7 @@ test('the strip says what the Assistant does on a carried session, with each but
   await page.goto(url)
   const bar = strip(page)
   await expect(bar.getByText(lines.confined)).toBeVisible()
-  await expect(bar.getByRole('button')).toHaveText(['Ask me first on this one', 'Take over', 'Let this one merge'])
+  await expect(bar.getByRole('button')).toHaveText(['Ask me first on this one', 'Let this one merge', 'Take over'])
   const line = (await bar.getByText(lines.confined).boundingBox())!
   const ask = (await bar.getByRole('button', { name: 'Ask me first on this one' }).boundingBox())!
   expect(Math.abs(line.y + line.height / 2 - (ask.y + ask.height / 2))).toBeLessThan(ask.height / 2)
@@ -31,7 +31,7 @@ test('the strip says what the Assistant does on a carried session, with each but
   await bar.getByRole('button', { name: 'Ask me first on this one' }).click()
   await expect(bar.getByText(lines.askFirst)).toBeVisible()
   expect(plant.sent.at(-1)).toEqual({ method: 'assistant.carry.set', params: { run_id: runID, state: 'ask_first', expected_version: 1 } })
-  await expect(bar.getByRole('button')).toHaveText(['Let it answer', 'Take over', 'Let this one merge'])
+  await expect(bar.getByRole('button')).toHaveText(['Let it answer', 'Let this one merge', 'Take over'])
   await page.screenshot({ path: testInfo.outputPath('carry-strip-ask-first-1280.png'), animations: 'disabled' })
 
   await bar.getByRole('button', { name: 'Let it answer' }).click()
@@ -41,8 +41,14 @@ test('the strip says what the Assistant does on a carried session, with each but
   await bar.getByRole('button', { name: 'Let this one merge' }).click()
   await expect(bar.getByText(lines.lifted)).toBeVisible()
   expect(plant.sent.at(-1)).toEqual({ method: 'carry.lift', params: { run_id: runID } })
-  await expect(bar.getByRole('button')).toHaveText(['Ask me first on this one', 'Take over'])
+  await expect(bar.getByRole('button')).toHaveText(['Ask me first on this one', 'Stop merging', 'Take over'])
   await page.screenshot({ path: testInfo.outputPath('carry-strip-lifted-1280.png'), animations: 'disabled' })
+
+  await bar.getByRole('button', { name: 'Stop merging' }).click()
+  await expect(bar.getByText(lines.confined)).toBeVisible()
+  expect(plant.sent.at(-1)).toEqual({ method: 'carry.lift.undo', params: { run_id: runID } })
+  await bar.getByRole('button', { name: 'Let this one merge' }).click()
+  await expect(bar.getByText(lines.lifted)).toBeVisible()
 
   await bar.getByRole('button', { name: 'Take over' }).click()
   await expect(bar.getByText(lines.takenOver)).toBeVisible()
@@ -86,10 +92,10 @@ test('a change another device made is answered as a conflict, and the strip then
   await expect(bar.getByText(lines.confined)).toBeVisible()
   plant.before = { ...plant.carry!, mark: 'ask_first', version: 2 }
   await bar.getByRole('button', { name: 'Take over' }).click()
-  await expect(bar.getByRole('alert')).toHaveText('assistant.carry.set: changed on another device: it is now ask me first on this one')
+  await expect(bar.getByRole('alert')).toHaveText('Could not take over: assistant.carry.set: changed on another device: it is now ask me first on this one')
   expect(plant.sent.at(-1)).toEqual({ method: 'assistant.carry.set', params: { run_id: runID, state: 'taken_over', expected_version: 1 } })
   await expect(bar.getByText(lines.askFirst)).toBeVisible()
-  await expect(bar.getByRole('button')).toHaveText(['Let it answer', 'Take over', 'Let this one merge'])
+  await expect(bar.getByRole('button')).toHaveText(['Let it answer', 'Let this one merge', 'Take over'])
 })
 
 test('a refusal is shown on the strip as the server says it', async ({ page, aether }, testInfo) => {
@@ -98,7 +104,7 @@ test('a refusal is shown on the strip as the server says it', async ({ page, aet
   const bar = strip(page)
   plant.refuse = { status: 503, code: -32004, message: 'carrying is not switched on on this server (assistant-carry-answers)' }
   await bar.getByRole('button', { name: 'Take over' }).click()
-  await expect(bar.getByRole('alert')).toHaveText('assistant.carry.set: carrying is not switched on on this server (assistant-carry-answers)')
+  await expect(bar.getByRole('alert')).toHaveText('Could not take over: assistant.carry.set: carrying is not switched on on this server (assistant-carry-answers)')
   await expect(bar.getByText(lines.confined)).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('carry-strip-refused-1280.png'), animations: 'disabled' })
 })
@@ -114,8 +120,8 @@ test('the strip says a carried session\'s Assistant is paused, and counts the tr
   const { url, plant } = await plantCarried(page, aether, { mode: 'confined', mark: 'carried', version: 1, liftable: true, subsessions: 2, paused: true })
   await page.goto(url)
   const bar = strip(page)
-  await expect(bar.getByText(`${lines.paused} · with 2 subsessions`)).toBeVisible()
-  await expect(bar.getByRole('button')).toHaveText(['Ask me first on this one', 'Take over', 'Let this one merge'])
+  await expect(bar.getByText(`${lines.paused} · cannot merge · resume it with cloudfield grant resume · with 2 subsessions`)).toBeVisible()
+  await expect(bar.getByRole('button')).toHaveText(['Ask me first on this one', 'Let this one merge', 'Take over'])
   expect(await overflowX(page)).toBe(0)
   await page.screenshot({ path: testInfo.outputPath('carry-strip-paused-1280.png'), animations: 'disabled' })
 

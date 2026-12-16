@@ -1193,9 +1193,10 @@ changed, since git-lfs takes its server from it.
 A session that ran as a carried session before, or whose parent session
 runs as one, starts as an ordinary session only when its owner allows it.
 When it cannot run as a carried session, its launch, wake or resume leaves
-it open with no sandbox and shows it on its owner's Needs you, where the
-owner may start it once as an ordinary session with their GitHub login
-(Start with my GitHub login) or keep it stopped (Keep it stopped). An
+it open with no sandbox and shows it on its owner's Needs you as a `Start
+request` with how long it has waited, where the owner may start it once
+as an ordinary session with their GitHub login (Start with my GitHub
+login) or keep it stopped (Keep it stopped). An
 allowed start counts once: when it fails, such as on the checkout reset,
 the next start asks again, and that request ends with `The start you
 allowed before failed:` and the error. The request is pushed when it is raised and once more 30 minutes later. A move

@@ -67,7 +67,7 @@ export async function plantCarried(page: Page, aether: Aether, carry: CarryState
   const plant: Plant = { carry, sandbox, lifted: carry?.lifted_at, sent: [] }
   const iso = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString()
   const run = () => ({
-    id: runID, workspace_id: workspaces[0].id, member_id: owner, account_member_id: owner, task: title, title, harness: 'claude', mode: 'tui',
+    id: runID, workspace_id: workspaces[0].id, member_id: owner, account_member_id: owner, task: title, title, harness: 'claude', mode: 'acp', acp: true,
     status: 'running', state: 'working', status_seq: 5, branch: `cloudfield/${runID}`, created_at: iso(30), started_at: iso(30),
     status_changed_at: iso(30), sandbox: { state: 'running' }, carry: plant.carry,
   })
@@ -77,6 +77,34 @@ export async function plantCarried(page: Page, aether: Aether, carry: CarryState
       return route.fulfill({ json: { runs: !ids || ids.includes(runID) ? [run()] : [] } })
     })
     await on.route('**/api/v1/run.get', (route) => route.fulfill({ json: { run: run() } }))
+    const workspace = workspaces[0].id
+    const child = (n: number) => ({
+      run_id: `${runID}-sub-${n}`, parent_run_id: runID, root_run_id: runID, purpose: `Check export batch ${n}`, harness: 'claude', mode: 'acp',
+      owner_member_id: owner, account_member_id: owner, state: 'working', created_at: iso(20),
+    })
+    await on.route('**/api/v1/run.children', (route) => {
+      const n = plant.carry?.subsessions ?? 0
+      return route.fulfill({ json: {
+        root_run_id: runID, children: Array.from({ length: n }, (_, i) => child(i + 1)), limits: { max_live: 4 },
+        usage: { runs: n + 1, metered_runs: 0, unmetered_runs: n + 1, input_tokens: 0, output_tokens: 0, cost_usd: 0, by_account: [] },
+      } })
+    })
+    await on.route('**/api/v1/run.room.list', (route) => route.fulfill({ json: { messages: [] } }))
+    await on.route('**/api/v1/run.room.status', (route) => route.fulfill({ json: { workspace_id: workspace, run_id: runID, protected: false, watchers: [], queued_steers: 0 } }))
+    await on.route('**/api/v1/run.held', (route) => route.fulfill({ json: { lines: [] } }))
+    await on.route('**/api/v1/knowledge.delivery', (route) => route.fulfill({ json: { switched_on: false } }))
+    await on.route('**/api/v1/dev.terminal.list', (route) => route.fulfill({ json: { terminals: [] } }))
+    await on.routeWebSocket(new RegExp(`/ws/acp/${runID}`), (ws) => {
+      let opened = false
+      ws.onMessage(() => {
+        if (opened) return
+        opened = true
+        ws.send(JSON.stringify({
+          ok: true, seq: 0, replay: 0, epoch: 0, live: true, has_control: true, control_generation: 1,
+          state: { turn_in_flight: false, queued: 0, pending: [], last_activity: iso(2), prompt_images: false },
+        }))
+      })
+    })
     const answer = (method: string, change: (params: Record<string, unknown>) => { status: number; json: unknown }) =>
       on.route(`**/api/v1/${method}`, (route) => {
         const params = (route.request().postDataJSON() ?? {}) as Record<string, unknown>
@@ -104,6 +132,11 @@ export async function plantCarried(page: Page, aether: Aether, carry: CarryState
       plant.sandbox = { mode: 'fallback', reason: 'running' }
       plant.carry = marked(plant, 'carried', 1)
       return { status: 200, json: [{ run_id: runID, root_run_id: runID, mark: 'carried', version: 1 }] }
+    })
+    await answer('carry.lift.undo', () => {
+      plant.lifted = undefined
+      plant.carry = plant.carry && { ...plant.carry, lifted_at: undefined, liftable: plant.carry.mode === 'confined' || undefined }
+      return { status: 200, json: {} }
     })
     await answer('carry.lift', () => {
       plant.lifted = new Date().toISOString()

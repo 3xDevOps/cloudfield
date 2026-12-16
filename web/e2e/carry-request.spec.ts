@@ -6,7 +6,7 @@
 // server's words; what is under test is what the owner sees: the request,
 // how long it waited, and its two answers, at desktop and phone width.
 
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { plantEnded } from './ended-session'
 import { expect, test } from './fixtures'
 import { GatewayClient } from './harness/client'
@@ -14,8 +14,16 @@ import { GatewayClient } from './harness/client'
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
 const session = 'Add retry to the nightly export job'
 // carry.RequestTitle for a start request, and confine.go's refusal, for a repository that uses Git LFS.
-const title = `Start ${session} as an ordinary session, with your GitHub login? It cannot start as a carried session: a repository uses Git LFS.`
+const title = `Start "${session}" as an ordinary session, with your GitHub login? It cannot start as a carried session: a repository uses Git LFS.`
 const refusal = 'sandbox did not start: This session ran as a carried session before and can only run that way. It cannot right now: a repository uses Git LFS. Fix that, or start a new session.'
+// How far a button's label runs past its edges, in pixels.
+const clipped = (button: Locator) => button.evaluate((el) => {
+  const box = el.getBoundingClientRect()
+  const range = document.createRange()
+  range.selectNodeContents(el)
+  const text = range.getBoundingClientRect()
+  return Math.max(0, box.left - text.left, text.right - box.right)
+})
 const overflowX = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
 
 test.use({ colorScheme: 'dark' })
@@ -36,6 +44,7 @@ test('a carried session\'s start request waits in Needs you with how long it wai
     ] },
   }] } }))
   const sent: unknown[] = []
+  await page.route('**/api/v1/server.sysbox.status', (route) => route.fulfill({ json: { state: 'on' } }))
   await page.route('**/api/v1/run.input.respond', (route) => {
     sent.push(route.request().postDataJSON())
     return route.fulfill({ json: {} })
@@ -52,6 +61,7 @@ test('a carried session\'s start request waits in Needs you with how long it wai
   for (const width of [430, 360]) {
     await page.setViewportSize({ width, height: 844 })
     await expect(card.getByRole('button', { name: 'Keep it stopped' })).toBeInViewport()
+    for (const name of ['Start with my GitHub login', 'Keep it stopped']) expect(await clipped(card.getByRole('button', { name })), `${name} at ${width}`).toBe(0)
     expect(await overflowX(page)).toBe(0)
     await page.screenshot({ path: testInfo.outputPath(`carry-request-${width}.png`), animations: 'disabled' })
   }
