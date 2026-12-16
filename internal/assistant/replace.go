@@ -32,6 +32,9 @@ var hookLimit = func(ctx context.Context) (context.Context, context.CancelFunc) 
 // log could not be read.
 const unreadableConversation = "The previous conversation could not be read and was discarded"
 
+var errUnreadableReset = errors.New("assistant: the previous conversation could not be read and New conversation did not finish; " +
+	"the server log has the cause; try again")
+
 // removeLog is os.Remove; tests make it fail.
 var removeLog = os.Remove
 
@@ -81,37 +84,54 @@ func (s *Service) contextReplaced(ctx context.Context, member domain.MemberID, r
 	}
 }
 
-// seqFloor is the highest seq the member's items used: the stored floor
-// or the item log's last seq, whichever is higher.
-func (s *Service) seqFloor(id domain.MemberID, stored int64) (int64, error) {
-	l, err := acphost.OpenLogReadOnly(s.logPath(id))
-	if errors.Is(err, fs.ErrNotExist) {
-		return stored, nil
-	}
-	if err != nil {
-		return 0, fmt.Errorf("assistant: read the item log's last seq: %w", err)
-	}
-	last := l.LastSeq()
-	if err = l.Close(); err != nil {
-		return 0, fmt.Errorf("assistant: read the item log's last seq: %w", err)
-	}
-	return max(stored, last), nil
-}
+// seqBlock is how many seqs one floor write reserves ahead.
+const seqBlock = 256
 
-// coverSeq stores seq as the member's seq floor before an item with it
-// leaves the service, so a conversation that starts over an item log that
-// cannot be read numbers no item at or below it.
+// coverSeq has the stored seq floor at or above seq before a number up to
+// seq leaves the service, so no later conversation numbers an item at or
+// below it. A write reserves seqBlock more, so a stream writes once a
+// block; the seqs it skips are never used.
 func (s *Service) coverSeq(ctx context.Context, m *member, seq int64) error {
 	m.floorMu.Lock()
 	defer m.floorMu.Unlock()
 	if seq <= m.floor {
 		return nil
 	}
-	if err := s.cfg.Store.RaiseAssistantSeqFloor(ctx, m.id, seq); err != nil {
+	if err := s.cfg.Store.RaiseAssistantSeqFloor(ctx, m.id, seq+seqBlock); err != nil {
 		return fmt.Errorf("assistant: %w", err)
 	}
-	m.floor = seq
+	m.floor = seq + seqBlock
 	return nil
+}
+
+// minItemLine is at most the bytes of any line acphost.Log.Append writes:
+// each holds the seq, epoch, time, turn and kind keys and a newline.
+const minItemLine = 64
+
+// seqFloor is the highest seq the member's items used: the stored floor
+// or the item log's last seq, whichever is higher. Over a log it cannot
+// read, unreadable is the read error and the floor counts one seq for
+// every minItemLine bytes of the log above the stored floor: the log
+// started at or below that floor (ensureLog), never compacted, and only
+// Append adds seqs, one more per line.
+func (s *Service) seqFloor(id domain.MemberID, stored int64) (floor int64, unreadable, err error) {
+	path := s.logPath(id)
+	l, unreadable := acphost.OpenLogReadOnly(path)
+	if errors.Is(unreadable, fs.ErrNotExist) {
+		return stored, nil, nil
+	}
+	if unreadable != nil {
+		info, statErr := os.Stat(path)
+		if statErr != nil {
+			return 0, unreadable, fmt.Errorf("assistant: measure the item log: %w", statErr)
+		}
+		return stored + info.Size()/minItemLine, unreadable, nil
+	}
+	last := l.LastSeq()
+	if err = l.Close(); err != nil {
+		return 0, nil, fmt.Errorf("assistant: read the item log's last seq: %w", err)
+	}
+	return max(stored, last), nil, nil
 }
 
 // ensureLog creates the member's missing item log after the stored floor,

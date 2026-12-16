@@ -115,46 +115,44 @@ func (s *Service) covered(m *member, in <-chan acphost.Item, stop <-chan struct{
 	go func() {
 		defer close(out)
 		for it := range in {
-			batch := []acphost.Item{it}
-			for more := true; more; {
-				select {
-				case next, ok := <-in:
-					if ok {
-						batch = append(batch, next)
-					}
-					more = ok
-				default:
-					more = false
-				}
-			}
-			if err := s.coverSeq(s.ctx, m, batch[len(batch)-1].Seq); err != nil {
+			if err := s.coverSeq(s.ctx, m, it.Seq); err != nil {
 				slog.Warn("assistant: store the seq floor before an item goes to a viewer; the viewer resubscribes", "member", m.id, "error", err)
 				return
 			}
-			for _, it := range batch {
-				select {
-				case out <- it:
-				case <-stop:
-					return
-				}
+			select {
+			case out <- it:
+			case <-stop:
+				return
 			}
 		}
 	}()
 	return out
 }
 
-func (s *Service) History(id domain.MemberID, beforeSeq int64, limit int) (page acphost.HistoryPage, err error) {
+// History is a page of the member's items for a client: every seq it
+// returns, in any field, is covered by the stored floor first.
+func (s *Service) History(id domain.MemberID, beforeSeq int64, limit int) (acphost.HistoryPage, error) {
+	m := s.member(id)
+	page, err := s.history(m, beforeSeq, limit)
+	if err != nil {
+		return acphost.HistoryPage{}, err
+	}
+	high := page.OldestSeq
+	if len(page.Items) > 0 {
+		high = max(high, page.Items[len(page.Items)-1].Seq)
+	}
+	if err = s.coverSeq(s.ctx, m, high); err != nil {
+		return acphost.HistoryPage{}, err
+	}
+	return page, nil
+}
+
+// history is a page of the member's items for the service's own reads,
+// which store nothing.
+func (s *Service) history(m *member, beforeSeq int64, limit int) (acphost.HistoryPage, error) {
 	if beforeSeq <= 0 {
 		beforeSeq = math.MaxInt64
 	}
-	m := s.member(id)
-	defer func() {
-		if err == nil && len(page.Items) > 0 {
-			if err = s.coverSeq(s.ctx, m, page.Items[len(page.Items)-1].Seq); err != nil {
-				page = acphost.HistoryPage{}
-			}
-		}
-	}()
 	if live := m.live(); live != nil {
 		if p, lerr := live.acp.Log().History(beforeSeq, limit); !errors.Is(lerr, acphost.ErrLogClosed) {
 			return p, lerr

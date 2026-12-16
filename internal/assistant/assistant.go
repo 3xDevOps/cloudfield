@@ -1042,47 +1042,63 @@ func (s *Service) resetLocked(ctx context.Context, m *member, reason ContextRepl
 	if err != nil {
 		return err
 	}
-	// Every seq that left the service is at or below the stored floor, so
-	// an item log that cannot be read is discarded and the next
-	// conversation's items start above that floor.
-	floor, unreadable := s.seqFloor(m.id, row.LastSeq)
+	floor, unreadable, err := s.seqFloor(m.id, row.LastSeq)
+	// What fails over a log that cannot be read goes to the server log
+	// alone: its errors name the log's path and what it holds.
+	hide := func(failed error) error {
+		if failed == nil || unreadable == nil {
+			return failed
+		}
+		slog.Warn("assistant: New conversation over an unreadable item log", "member", m.id, "error", failed)
+		return errUnreadableReset
+	}
 	if unreadable != nil {
-		slog.Warn("assistant: the ended item log is unreadable; it is discarded and the next conversation's items continue the stored seqs",
+		slog.Warn("assistant: the ended item log is unreadable; it is discarded and the next conversation's items start above every seq it can hold",
 			"member", m.id, "error", unreadable)
-		floor = row.LastSeq
+	}
+	if err != nil {
+		return hide(err)
 	}
 	if err = s.cfg.Store.RaiseAssistantSeqFloor(ctx, m.id, floor); err != nil {
 		return fmt.Errorf("assistant: %w", err)
 	}
-	// The ended log keeps a second name until the generation changes, so a
-	// failure, or a start after a stop, puts it back.
-	kept, err := s.keepLog(m.id, row.Generation)
-	if err != nil {
-		return err
+	// A readable ended log keeps a second name until the generation
+	// changes, so a failure, or a start after a stop, puts it back. One
+	// that cannot be read never comes back.
+	var kept string
+	var opening []acphost.Notice
+	switch {
+	case unreadable == nil:
+		if kept, err = s.keepLog(m.id, row.Generation); err != nil {
+			return err
+		}
+	case s.cfg.Sandbox || s.cfg.Wake:
+		opening = []acphost.Notice{{Severity: "warning", Title: unreadableConversation, Description: "Your new conversation starts empty."}}
 	}
-	lines, err := s.replaceConversation(ctx, m, row)
+	lines, err := s.replaceConversation(ctx, m, row, opening)
 	if err != nil {
-		return errors.Join(err, s.restoreLog(m.id, kept), s.recordLinesLocked(context.WithoutCancel(ctx), m, lines))
+		return hide(errors.Join(err, s.restoreLog(m.id, kept), s.recordLinesLocked(context.WithoutCancel(ctx), m, lines)))
 	}
 	s.retireConversation(m)
 	if err = removeKept(kept); err != nil {
 		slog.Warn("assistant: remove the ended item log; the next start removes it", "member", m.id, "error", err)
 	}
-	if unreadable != nil && (s.cfg.Sandbox || s.cfg.Wake) {
-		lines = append(lines, acphost.Notice{Severity: "warning", Title: unreadableConversation, Description: "Your new conversation starts empty."})
-	}
-	return s.recordLinesLocked(context.WithoutCancel(ctx), m, lines)
+	return hide(s.recordLinesLocked(context.WithoutCancel(ctx), m, lines))
 }
 
-// replaceConversation removes the ended conversation's item log, then
-// discards what else it left and starts the next generation. The next log
-// starts above the stored floor when it is created. It returns the lines
-// of the daily cards it withdrew, also with an error after withdrawing.
-func (s *Service) replaceConversation(ctx context.Context, m *member, row *store.AssistantSession) ([]acphost.Notice, error) {
+// replaceConversation removes the ended conversation's item log, opens the
+// next one with opening, then discards what else the ended one left and
+// starts the next generation. The next log starts above the stored floor
+// when it is created. It returns the lines of the daily cards it withdrew,
+// also with an error after withdrawing.
+func (s *Service) replaceConversation(ctx context.Context, m *member, row *store.AssistantSession, opening []acphost.Notice) ([]acphost.Notice, error) {
 	if err := removeLog(s.logPath(m.id)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("assistant: remove the item log: %w", err)
 	}
 	if err := s.stopStale(ctx, m, row); err != nil {
+		return nil, err
+	}
+	if err := s.recordLinesLocked(ctx, m, opening); err != nil {
 		return nil, err
 	}
 	lines, err := s.withdrawAll(ctx, m, errSessionEnded)

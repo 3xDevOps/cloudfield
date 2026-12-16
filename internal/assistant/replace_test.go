@@ -23,13 +23,17 @@ import (
 
 // floorStore refuses every seq floor write when fail is set and the next
 // reset when failReset is set. Like the real store, it refuses a floor
-// write whose context ended.
+// write whose context ended. onReset, when set, runs before each reset.
 type floorStore struct {
 	*memStore
 	fail, failReset bool
+	onReset         func()
 }
 
 func (f *floorStore) ResetAssistantSession(ctx context.Context, id domain.MemberID) (int64, error) {
+	if f.onReset != nil {
+		f.onReset()
+	}
 	if f.failReset {
 		f.failReset = false
 		return 0, errors.New("store unavailable")
@@ -253,39 +257,147 @@ func TestNewConversationDiscardsAnUnreadableLogWithTheOptionsOff(t *testing.T) {
 	}
 }
 
-// floorCovers fails the test unless the member's stored seq floor is at
-// least seq.
-func (w *queueWorld) floorCovers(seq int64) {
-	w.t.Helper()
-	if row, err := w.db.GetAssistantSession(w.t.Context(), w.member); err != nil || row.LastSeq < seq {
-		w.t.Fatalf("stored floor = %+v, %v, want at least %d", row, err, seq)
-	}
+// floorWrites counts seq floor writes and refuses each while fail is set.
+type floorWrites struct {
+	Store
+	n    atomic.Int64
+	fail atomic.Bool
 }
 
-func TestReadsStoreTheSeqFloorOfWhatTheyReturn(t *testing.T) {
-	w := newReplaceWorld(t)
-	w.add(2)
-	floor := func(want int64) {
-		t.Helper()
-		if row, err := w.db.GetAssistantSession(t.Context(), "m1"); err != nil || row.LastSeq != want {
-			t.Fatalf("stored floor = %+v, %v, want %d", row, err, want)
-		}
+func (f *floorWrites) RaiseAssistantSeqFloor(ctx context.Context, id domain.MemberID, seq int64) error {
+	f.n.Add(1)
+	if f.fail.Load() {
+		return errors.New("store unavailable")
 	}
-	if _, err := w.svc.History("m1", 2, 10); err != nil {
-		t.Fatal(err)
-	}
-	floor(1)
-	if _, err := w.svc.Item("m1", 2); err != nil {
-		t.Fatal(err)
-	}
-	floor(2)
-	w.add(1)
-	stream, err := w.svc.Subscribe(t.Context(), "m1", 0, 0)
+	return f.Store.RaiseAssistantSeqFloor(ctx, id, seq)
+}
+
+func TestStreamWritesTheSeqFloorOnceABlock(t *testing.T) {
+	w := newIdleWorld(t)
+	writes := &floorWrites{}
+	w.wrap = func(st Store) Store { writes.Store = st; return writes }
+	w.start()
+	m := w.svc.member(w.member)
+	stream, err := w.svc.Subscribe(t.Context(), w.member, lastSeq(t, w.svc.logPath(w.member)), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stream.Cancel()
-	floor(3)
+	defer stream.Cancel()
+	const n = 4 * seqBlock
+	before := writes.n.Load()
+	for i := range n {
+		if err = w.svc.note(t.Context(), m, acphost.Notice{Title: fmt.Sprint("n", i)}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case _, ok := <-stream.Items:
+			if !ok {
+				t.Fatalf("the stream ended after %d items", i)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("item %d did not reach the viewer", i)
+		}
+	}
+	if got := writes.n.Load() - before; got > n/seqBlock+1 {
+		t.Fatalf("floor writes for %d streamed items = %d, want at most %d", n, got, n/seqBlock+1)
+	}
+}
+
+func TestHistoryCoversTheOldestSeqOfAnEmptyPage(t *testing.T) {
+	w := newReplaceWorld(t)
+	w.add(1)
+	page, err := w.svc.History("m1", 1, 10)
+	if err != nil || len(page.Items) != 0 || page.OldestSeq != 1 {
+		t.Fatalf("page = %+v, %v, want no items and oldest seq 1", page, err)
+	}
+	if row, err := w.db.GetAssistantSession(t.Context(), "m1"); err != nil || row.LastSeq < 1 {
+		t.Fatalf("stored floor = %+v, %v, want at least 1", row, err)
+	}
+}
+
+func TestTurnReplyNeedsNoFloorWrite(t *testing.T) {
+	w := newIdleWorld(t)
+	writes := &floorWrites{}
+	w.wrap = func(st Store) Store { writes.Store = st; return writes }
+	w.start()
+	writes.fail.Store(true)
+	e, err := w.svc.Prompt(t.Context(), w.member, "run echo hi", "k0", nil, ConnectorOrigin("ChatGPT", "con-1", "grant-1", []string{"write"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := w.until(e.ID, protocol.AssistantQueueDone); got.Reply != "hi\n" {
+		t.Fatalf("turn with floor writes refused = %+v, want its reply", got)
+	}
+}
+
+func TestMinItemLineBoundsEveryItemLine(t *testing.T) {
+	b, err := json.Marshal(acphost.Item{Seq: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b)+1 < minItemLine {
+		t.Fatalf("the shortest item line is %d bytes (%s), below minItemLine %d", len(b)+1, b, minItemLine)
+	}
+}
+
+// newSandboxWorld is newReplaceWorld with assistant-sandbox on.
+func newSandboxWorld(t *testing.T) *replaceWorld {
+	w := newReplaceWorld(t)
+	svc := New(Config{Dir: w.svc.cfg.Dir, Store: w.db, Host: w.host, Sandbox: true})
+	t.Cleanup(func() { _ = svc.Close() })
+	w.svc, w.m = svc, svc.member("m1")
+	return w
+}
+
+// Seqs an item log gave out above the stored floor stay below the next
+// conversation's when the log cannot be read.
+func TestUnreadableLogAboveTheStoredFloorStartsTheNextOneAboveIt(t *testing.T) {
+	w := newSandboxWorld(t)
+	w.add(20)
+	path := w.svc.logPath(w.m.id)
+	corrupt(t, path)
+	if err := w.reset(t.Context(), ReplaceNewConversation); err != nil {
+		t.Fatal(err)
+	}
+	if got := items(t, path); len(got) == 0 || got[0].Seq <= 20 {
+		t.Fatalf("items of the new conversation = %+v, want them above seq 20", got)
+	}
+}
+
+func TestUnreadableLogNoticeIsWrittenBeforeTheGenerationChanges(t *testing.T) {
+	w := newSandboxWorld(t)
+	w.add(2)
+	path := w.svc.logPath(w.m.id)
+	corrupt(t, path)
+	var atReset []acphost.Item
+	w.db.onReset = func() { atReset = items(t, path) }
+	if err := w.reset(t.Context(), ReplaceNewConversation); err != nil {
+		t.Fatal(err)
+	}
+	if len(atReset) != 1 || atReset[0].Notice == nil || atReset[0].Notice.Title != unreadableConversation {
+		t.Fatalf("items when the generation changed = %+v, want the notice already written", atReset)
+	}
+}
+
+func TestFailedNewConversationOverAnUnreadableLogKeepsTheCauseInTheServerLog(t *testing.T) {
+	w := newSandboxWorld(t)
+	w.add(2)
+	path := w.svc.logPath(w.m.id)
+	corrupt(t, path)
+	w.db.failReset = true
+	err := w.reset(t.Context(), ReplaceNewConversation)
+	if !errors.Is(err, errUnreadableReset) || strings.Contains(err.Error(), filepath.Dir(path)) || strings.Contains(err.Error(), "invalid character") {
+		t.Fatalf("failed new conversation = %v, want errUnreadableReset alone", err)
+	}
+	if got := items(t, path); len(got) == 0 || got[0].Seq <= 2 {
+		t.Fatalf("items after the failure = %+v, want a readable log above seq 2", got)
+	}
+	if err = w.reset(t.Context(), ReplaceNewConversation); err != nil {
+		t.Fatalf("new conversation again = %v", err)
+	}
+	if g := w.generation(); g != 1 {
+		t.Fatalf("generation = %d, want 1", g)
+	}
 }
 
 // corrupt appends a line no reader parses to the item log at path.
@@ -340,14 +452,12 @@ func TestNewConversationDiscardsAnUnreadableLogWithAnOptionOn(t *testing.T) {
 				}
 			}
 			stream.Cancel()
-			w.floorCovers(given)
 			seq, err := w.svc.recordScreen(t.Context(), m, protocol.Screen{Kind: protocol.ScreenMemoryKind, State: "active", WorkspaceID: "ws1",
 				Memory: &protocol.ScreenMemory{EntryID: "mem-1", Path: "preferences/reviews.md", Version: 1, State: "active"}})
 			if err != nil || seq <= given {
 				t.Fatalf("screen = %d, %v, want a seq above %d", seq, err, given)
 			}
 			given = seq
-			w.floorCovers(given)
 			w.crash()
 			corrupt(t, path)
 			w.boot()
