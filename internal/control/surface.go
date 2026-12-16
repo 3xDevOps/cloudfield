@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -61,6 +62,22 @@ type surfaceState struct {
 	cleanup       func() error
 	cleanupNeeded bool
 	cleanupErr    error
+	// admitted is the lease an admitted mutation runs under, published so
+	// it reads without waiting for the mutation, which holds mu.
+	peek     sync.Mutex
+	admitted *SurfaceSnapshot
+}
+
+func (state *surfaceState) publish(admitted *SurfaceSnapshot) {
+	state.peek.Lock()
+	defer state.peek.Unlock()
+	state.admitted = admitted
+}
+
+func (state *surfaceState) published() *SurfaceSnapshot {
+	state.peek.Lock()
+	defer state.peek.Unlock()
+	return state.admitted
 }
 
 func (s *Service) validateSurface(run string, surface Surface) error {
@@ -295,6 +312,9 @@ func (s *Service) AdmitSurface(run string, surface Surface, principal Principal,
 			return ErrStale
 		}
 		state.cleanupNeeded = state.cleanup != nil
+		admitted := surfaceSnapshot(run, surface, state)
+		state.publish(&admitted)
+		defer state.publish(nil)
 		err := fn()
 		if err == nil && readmit {
 			c.connected, c.restored, c.expiresAt = true, false, time.Time{}
@@ -342,15 +362,38 @@ func (s *Service) DisconnectSurface(run string, surface Surface, principal Princ
 }
 
 func (s *Service) SurfaceStatus(run string, surface Surface) (SurfaceSnapshot, bool) {
-	var result SurfaceSnapshot
-	present := false
-	_ = s.withSurface(run, surface, func(state *surfaceState) error {
-		if state.current != nil {
-			result, present = surfaceSnapshot(run, surface, state), true
+	if s.validateSurface(run, surface) != nil {
+		return SurfaceSnapshot{}, false
+	}
+	runState := s.stateFor(domain.RunID(run), false)
+	if runState == nil {
+		return SurfaceSnapshot{}, false
+	}
+	state := s.surfaceStateFor(run, surface, false)
+	if state == nil {
+		return SurfaceSnapshot{}, false
+	}
+	// A mutation can hold the surface for as long as a page takes to load;
+	// the lease it was admitted under is the holder meanwhile.
+	for {
+		if admitted := state.published(); admitted != nil {
+			return *admitted, true
 		}
-		return nil
-	})
-	return result, present
+		if runState.surfaceGate.TryRLock() {
+			if state.mu.TryLock() {
+				break
+			}
+			runState.surfaceGate.RUnlock()
+		}
+		time.Sleep(time.Millisecond)
+	}
+	defer runState.surfaceGate.RUnlock()
+	defer state.mu.Unlock()
+	s.expireSurfaceLocked(run, surface, state, s.now())
+	if state.current == nil {
+		return SurfaceSnapshot{}, false
+	}
+	return surfaceSnapshot(run, surface, state), true
 }
 
 func (s *Service) fenceSurfaceLocked(run string, surface Surface, state *surfaceState) (*SurfaceSnapshot, error) {
