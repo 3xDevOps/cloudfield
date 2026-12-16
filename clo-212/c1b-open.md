@@ -194,6 +194,7 @@ a ruling.
 130. `[!]` Line 121 with the title quoted: "Start “<session title>” as an ordinary session, with your GitHub login? …"
 131. `[!]` Paused line, how to resume (ASK 52 ruled: no button): "Carried, but your Assistant is paused · cannot merge · resume it with cloudfield grant resume"; on a phone the last part may sit on its own line as "Resume it with cloudfield grant resume"
 132. `[!]` Note, when the base commit cannot be checked in the checkout: "The base commit could not be read whole from this checkout, so every agent settings file in the work tree was moved aside and no other change is named; compare the work tree with the base commit before the agent acts on it."
+133. `[!]` Refusal when a member who has not set up the Assistant tries to carry a session: "assistant.carry.adopt: set up your Assistant first"
 
 ### Setup, added since
 
