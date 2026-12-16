@@ -217,6 +217,7 @@ var sweepParams = map[string]any{
 	protocol.MethodRunGitStatus:            protocol.RunGitStatusParams{},
 	protocol.MethodRunHeld:                 sweepIDs{},
 	protocol.MethodRunInject:               protocol.RunInjectParams{Message: "zebu message"},
+	protocol.MethodRunCaptureFeedback:      protocol.RunCaptureFeedbackParams{EvidencePacketID: "evp-zebu", ArtifactID: "art-zebu", Note: "zebu note", IdempotencyKey: "zebu-notes"},
 	protocol.MethodRunInputAnswer:          protocol.RunInputAnswerParams{OptionID: domain.SudoDeny},
 	protocol.MethodRunInputRespond:         protocol.RunInputRespondParams{OptionID: domain.SudoDeny},
 	protocol.MethodRunInterrupt:            protocol.RunIDParams{},

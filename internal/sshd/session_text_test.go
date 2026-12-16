@@ -188,8 +188,8 @@ func init() {
 		"acts on a session and answers with its state, a setting, what the caller sent, lines the server wrote or nothing": {
 			protocol.MethodRunKill, protocol.MethodRunPause, protocol.MethodRunRelease, protocol.MethodRunDelete,
 			protocol.MethodRunDiscard, protocol.MethodRunAdopt, protocol.MethodRunInterrupt, protocol.MethodRunHandoff,
-			protocol.MethodRunWake, protocol.MethodRunConversation, protocol.MethodRunInject, protocol.MethodRunInputAnswer,
-			protocol.MethodRunInputRespond, protocol.MethodRunACPCancel, protocol.MethodRunACPSetOption, protocol.MethodRunOptionSet,
+			protocol.MethodRunWake, protocol.MethodRunConversation, protocol.MethodRunInject, protocol.MethodRunCaptureFeedback,
+			protocol.MethodRunInputAnswer, protocol.MethodRunInputRespond, protocol.MethodRunACPCancel, protocol.MethodRunACPSetOption, protocol.MethodRunOptionSet,
 			protocol.MethodRunChildrenAllow, protocol.MethodRunSubscriptionList, protocol.MethodRunHeld,
 			protocol.MethodPermissionPromptsSet, protocol.MethodSyncConflict, protocol.MethodCarryLift, protocol.MethodCarryLiftUndo,
 			protocol.MethodQuestionAnswer, protocol.MethodQuestionDismiss, protocol.MethodQuestionPicturesRequest,
