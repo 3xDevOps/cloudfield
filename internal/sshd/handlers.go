@@ -579,6 +579,9 @@ func (s *Server) runSnapshot(ctx context.Context, member domain.MemberID, run *d
 	reads.WireRun(ctx, &out)
 	if s.cfg.CarryAnswersOn != nil && s.cfg.CarryAnswersOn(ctx) {
 		out.Carry = s.cfg.Carry.Reads(carry.Viewer{Member: member}).WireCarry(ctx, run)
+		if out.Carry != nil {
+			out.Carry.Locked = s.carryLocked(ctx, member, run)
+		}
 	}
 	out.AutoAllow, out.AutoAllowOff, out.AutoAllowLostBy = s.runAutoAllow(context.Background(), run)
 	if run.AccountLogin.Added() {

@@ -35,7 +35,7 @@ func TestRunCarryIsReadByItsOwnerOnly(t *testing.T) {
 	}
 	get := func(member domain.MemberID, run domain.RunID) *protocol.RunCarryState {
 		t.Helper()
-		return getAs(t.Context(), member, run)
+		return getAs(fromDevice(t, member), member, run)
 	}
 	assistant := context.WithValue(t.Context(), assistantCallKey{}, true)
 
@@ -85,8 +85,10 @@ func TestRunCarryIsReadByItsOwnerOnly(t *testing.T) {
 	if got := get(ada, run.ID); got == nil || *got != want {
 		t.Fatalf("the owner's carried session while their Assistant is paused = %+v, want %+v", got, want)
 	}
-	if got := getAs(assistant, ada, run.ID); got == nil || *got != want {
-		t.Fatalf("the owner's Assistant reads %+v, want %+v", got, want)
+	byAssistant := want
+	byAssistant.Locked = "Change this from the Cloudfield app or the cloudfield CLI on a signed-in device"
+	if got := getAs(assistant, ada, run.ID); got == nil || *got != byAssistant {
+		t.Fatalf("the owner's Assistant reads %+v, want %+v", got, byAssistant)
 	}
 	if got := getAs(assistant, bob.ID, run.ID); got != nil {
 		t.Fatalf("another member's Assistant reads %+v, want no carry", got)
@@ -106,5 +108,41 @@ func TestRunCarryIsReadByItsOwnerOnly(t *testing.T) {
 		if got := get(member, received.ID); got != nil {
 			t.Fatalf("a received session read by %s = %+v, want no carry", member, got)
 		}
+	}
+}
+
+// The carried state says why its owner cannot change the mark on this
+// call: not from a signed-in device, or another member controls the
+// session; from their device, with nobody else in control, it says nothing.
+func TestRunCarrySaysWhyItsOwnerCannotChangeIt(t *testing.T) {
+	e := newCarrySetEnv(t, carryOn)
+	e.srv.cfg.Carry = carry.NewService(e.db, e.db, nil)
+	ada := e.member.ID
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	setUp(t, e, ada, time.Now().Add(time.Minute))
+	run := newCarryRun(t, e, ada)
+	locked := func(ctx context.Context) string {
+		t.Helper()
+		raw, perr := carryCall(t, e, ctx, ada, protocol.MethodRunGet, protocol.RunIDParams{RunID: string(run.ID)})
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		var out protocol.RunResult
+		if err := json.Unmarshal(raw, &out); err != nil || out.Run.Carry == nil {
+			t.Fatalf("carry %+v err %v", out.Run.Carry, err)
+		}
+		return out.Run.Carry.Locked
+	}
+	if got := locked(fromDevice(t, ada)); got != "" {
+		t.Fatalf("from the owner's device = %q, want nothing", got)
+	}
+	if got, want := locked(t.Context()), "Change this from the Cloudfield app or the cloudfield CLI on a signed-in device"; got != want {
+		t.Fatalf("with no device = %q, want %q", got, want)
+	}
+	if _, _, err := e.srv.cfg.Control.Acquire(string(run.ID), string(bob.ID), "bob-tab", false); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := locked(fromDevice(t, ada)), "Bob controls this session now"; got != want {
+		t.Fatalf("while Bob controls it = %q, want %q", got, want)
 	}
 }

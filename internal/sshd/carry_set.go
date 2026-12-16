@@ -42,6 +42,23 @@ func (s *Server) carryMarks(ctx context.Context, method string) (carriedTrees, *
 	return trees, nil
 }
 
+// carryLocked says why member cannot change the mark of run's tree on
+// this call, as carryMarks and assistant.carry.set refuse it: not from a
+// signed-in device, or another member controls run or its tree's root.
+// It is "" when they can, or when who controls cannot be read.
+func (s *Server) carryLocked(ctx context.Context, member domain.MemberID, run *domain.Run) string {
+	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
+	if fromAssistant(ctx) || id.connector != "" || domain.ViaFrom(ctx) != "" || id.device == "" {
+		return "Change this from the Cloudfield app or the cloudfield CLI on a signed-in device"
+	}
+	for _, on := range []domain.RunID{run.ID, treeRoot(run)} {
+		if name, err := s.controller(ctx, member, on); err == nil && name != "" {
+			return name + " controls this session now"
+		}
+	}
+	return ""
+}
+
 // controller is the name of the member other than member who controls run,
 // "" when none does.
 func (s *Server) controller(ctx context.Context, member domain.MemberID, run domain.RunID) (string, error) {

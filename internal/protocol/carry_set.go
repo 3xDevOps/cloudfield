@@ -34,7 +34,9 @@ type CarryAdoptParams struct {
 // PreSetup marks a live root session of the owner's that no mark carries,
 // with Mark empty and Version 0. Subsessions counts the sessions of the
 // session's tree below its root, which its mark covers too; Paused is set
-// while the owner has paused their Assistant.
+// while the owner has paused their Assistant. Locked says why the caller
+// cannot change the mark now, from this connection or while another member
+// controls the session; it is empty when they can.
 type RunCarryState struct {
 	Mode        string `json:"mode"`
 	Reason      string `json:"reason,omitempty"`
@@ -45,6 +47,7 @@ type RunCarryState struct {
 	PreSetup    bool   `json:"pre_setup,omitempty"`
 	Subsessions int    `json:"subsessions,omitempty"`
 	Paused      bool   `json:"paused,omitempty"`
+	Locked      string `json:"locked,omitempty"`
 }
 
 // RunCarry is a session's tree mark: Mark is carried, ask_first,
