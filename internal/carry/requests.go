@@ -378,9 +378,10 @@ func (s *Service) Owner(ctx context.Context, run domain.RunID) (domain.MemberID,
 
 // Decide answers request id for by. Only the owner of the session tree,
 // whose GitHub login the request uses, may allow, and only they answer a
-// request to start the session at all, from their signed-in device; anyone
-// the caller lets steer the session may deny another request. A request of a closed session is
-// withdrawn.
+// request to start the session at all. They allow a force push or a merge,
+// and answer a start, only from a signed-in device. Anyone the caller lets
+// steer the session may deny another request. A request of a closed
+// session is withdrawn.
 func (s *Service) Decide(ctx context.Context, runID domain.RunID, id string, allow bool, by Caller) (Request, error) {
 	const method = "run.input.respond"
 	if !by.Person {
@@ -422,6 +423,14 @@ func (s *Service) Decide(ctx context.Context, runID domain.RunID, id string, all
 	}
 	if RequestKind(row.Kind) == RequestStart && by.Device == "" {
 		return Request{}, refused(ErrNotPerson, "%s: only you can answer a request to start a carried session, from the Cloudfield app or the cloudfield CLI on a signed-in device", method)
+	}
+	if allow && by.Device == "" {
+		switch RequestKind(row.Kind) {
+		case RequestForcePush:
+			return Request{}, refused(ErrNotPerson, "%s: only you can allow a carried session's force push, from the Cloudfield app or the cloudfield CLI on a signed-in device", method)
+		case RequestMerge:
+			return Request{}, refused(ErrNotPerson, "%s: only you can allow a carried session's merge, from the Cloudfield app or the cloudfield CLI on a signed-in device", method)
+		}
 	}
 	if allow && RequestKind(row.Kind) == RequestGitHubLogin {
 		return Request{}, refused(ErrConnectFirst, "%s: connect GitHub in Cloudfield; this request closes when the session's next push goes through", method)
