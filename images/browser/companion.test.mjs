@@ -510,6 +510,7 @@ test('the page revision moves when the main frame loads another document or chan
       '/push': '<title>Push</title><script>window.push = () => history.pushState({}, "", "/push?step=2")</script>',
       '/router': '<title>Router</title><script>let n = 0; setInterval(() => history.pushState({}, "", "/router?n=" + (++n)), 500)</script>',
       '/long': '<title>Long</title>long',
+      '/button': '<title>Button</title><button onclick="window.clicks++">Go</button><script>window.clicks = 0</script>',
     };
     response.end(`<!doctype html>${pages[request.url.split('?')[0]] ?? '<title>Other</title>other'}`);
   });
@@ -563,6 +564,20 @@ test('the page revision moves when the main frame loads another document or chan
 
   const other = await go(`${origin}/other`);
   assert.equal(other.page_revision, moved.page_revision + 1, 'loading another document kept the revision');
+
+  // The address can change while a step is checked; the step then acts on nothing.
+  let button = await go(`${origin}/button`);
+  const go2 = (await session.execute({ ...page, page_revision: button.page_revision, operation: 'snapshot' })).snapshot.nodes.find((node) => node.role === 'button');
+  const handle = state.nodes.get(go2.node_id);
+  const evaluate = handle.evaluate.bind(handle);
+  handle.evaluate = async (...args) => { await native.evaluate(() => history.pushState({}, '', '/button?checked')); return evaluate(...args); };
+  await assert.rejects(call('/command', { ...page, page_revision: button.page_revision, operation: 'click', node_id: go2.node_id }), { code: 'stale_target' });
+  button = await go(`${origin}/button`);
+  const move = native.mouse.move.bind(native.mouse);
+  native.mouse.move = async (...args) => { await native.evaluate(() => history.pushState({}, '', '/button?moved')); return move(...args); };
+  await assert.rejects(call('/command', { ...page, page_revision: button.page_revision, operation: 'pointer', action: 'click', x: 20, y: 15, viewport_id: page.viewport_id }), { code: 'stale_target' });
+  native.mouse.move = move;
+  assert.equal(await native.evaluate(() => window.clicks), 0, 'a step clicked after the address changed');
 });
 
 test('a page reads as loading until its new document commits and its title is read', { timeout: 120000 }, async (t) => {

@@ -204,6 +204,7 @@ export class BrowserSession {
   }
   async nodeAction(state, request, action) {
     const node = await this.node(state, request);
+    this.target(request);
     try { return await action(node); }
     catch (error) {
       // A framework can replace the element after the initial connected check.
@@ -427,7 +428,7 @@ export class BrowserSession {
         break;
       }
       case 'text': requireValue(typeof request.text === 'string' && request.text.length <= limits.chars, 'Text exceeds limit'); await page.keyboard.insertText(request.text); break;
-      case 'scroll': this.viewport(state, request); requireValue(Number.isFinite(request.delta_x) && Number.isFinite(request.delta_y) && Math.abs(request.delta_x) <= 10000 && Math.abs(request.delta_y) <= 10000, 'Invalid scroll delta'); await page.mouse.move(request.x, request.y); await page.mouse.wheel(request.delta_x, request.delta_y); break;
+      case 'scroll': this.viewport(state, request); requireValue(Number.isFinite(request.delta_x) && Number.isFinite(request.delta_y) && Math.abs(request.delta_x) <= 10000 && Math.abs(request.delta_y) <= 10000, 'Invalid scroll delta'); await page.mouse.move(request.x, request.y); this.target(request); await page.mouse.wheel(request.delta_x, request.delta_y); break;
       case 'pointer': {
         const positioned = state.pointerX === request.x && state.pointerY === request.y;
         const revision = state.revision;
@@ -437,7 +438,10 @@ export class BrowserSession {
         this.viewport(state, request);
         requireValue(['move', 'down', 'up', 'click'].includes(request.action), 'Invalid pointer action');
         requireValue(!request.button || ['left', 'right', 'middle'].includes(request.button), 'Invalid pointer button');
-        if (!positioned || (request.action !== 'down' && request.action !== 'up')) await page.mouse.move(request.x, request.y);
+        if (!positioned || (request.action !== 'down' && request.action !== 'up')) {
+          await page.mouse.move(request.x, request.y);
+          this.target(request);
+        }
         const mouseOptions = { button: request.button || 'left', clickCount: boundedInteger(request.click_count, 1, 1, 3) };
         if (request.action === 'down' || request.action === 'click') state.buttons.add(mouseOptions.button);
         if (request.action === 'click') await page.mouse.click(request.x, request.y, mouseOptions);
@@ -452,6 +456,7 @@ export class BrowserSession {
         requireValue(['start', 'move', 'end', 'cancel'].includes(request.action), 'Invalid touch action');
         const id = boundedInteger(request.touch_id, 1, 1, 10);
         const cdp = await this.cdp(state);
+        this.target(request);
         if (request.action === 'start' || request.action === 'move') state.touches.set(id, { x: request.x, y: request.y, id });
         const points = request.action === 'cancel' ? [] : [...state.touches.values()].filter((point) => request.action !== 'end' || point.id !== id);
         await cdp.send('Input.dispatchTouchEvent', { type: { start: 'touchStart', move: 'touchMove', end: 'touchEnd', cancel: 'touchCancel' }[request.action], touchPoints: points });
