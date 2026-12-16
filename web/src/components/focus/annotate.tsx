@@ -264,8 +264,12 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
                     <div className="flex items-center justify-between gap-2">
                       <label htmlFor={`pin-note-${i}`} className="text-ui-sm font-medium">{`Pin ${i + 1}`}</label>
                       <span className="flex items-center gap-1">
-                        <Button size="sm" variant="ghost" className="h-11 px-3 md:hidden" onClick={() => notes.current[i]?.blur()}>Done</Button>
-                        {!done && <Button size="sm" variant="ghost" className="h-11 px-3" disabled={sending} onClick={() => remove(i)}>Remove</Button>}
+                        {!done && (
+                          <>
+                            <Button size="sm" variant="ghost" className="h-11 px-3 md:hidden" onClick={() => notes.current[i]?.blur()}>Done</Button>
+                            <Button size="sm" variant="ghost" className="h-11 px-3" disabled={sending} onClick={() => remove(i)}>Remove</Button>
+                          </>
+                        )}
                       </span>
                     </div>
                     <Textarea
@@ -297,9 +301,11 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
             <div data-slot="annotate-footer" className="flex flex-wrap items-center justify-end gap-2 border-t border-seam p-4">
               {done ? (
                 <>
-                  <p role="status" className="mr-auto min-w-0 break-words text-ui-sm font-medium text-state-done">{sent.text}</p>
-                  <Button variant="secondary" className="h-11 px-3" onClick={onOpenSession}>Open session</Button>
-                  <Button className="h-11 px-3" onClick={() => onOpenChange(false)}>Close</Button>
+                  <p role="status" className="w-full min-w-0 break-words text-ui-sm font-medium text-state-done">{sent.text}</p>
+                  <div className="flex gap-2">
+                    <Button variant="secondary" className="h-11 px-3" onClick={onOpenSession}>Open session</Button>
+                    <Button className="h-11 px-3" onClick={() => onOpenChange(false)}>Close</Button>
+                  </div>
                 </>
               ) : (
                 <>

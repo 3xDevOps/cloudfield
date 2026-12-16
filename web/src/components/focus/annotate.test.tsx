@@ -95,6 +95,25 @@ test('notes that reached the session end in the footer with Open session and Clo
   expect(onOpenChange).toHaveBeenCalledWith(false)
 })
 
+test('on a phone, read-only rows show no Done, and the footer keeps its status on a line and both buttons on one row', async () => {
+  atViewport(390, { pointer: 'coarse', height: 844 })
+  const user = userEvent.setup()
+  const client = fakeApi()
+  vi.mocked(client.runCaptureFeedback).mockResolvedValueOnce({ receipt: 'sent', message: roomMessage({ kind: 'steer_request', state: 'sent' }) })
+  open(client)
+  tap(await screen.findByAltText('The capture'), 10, 10)
+  await user.type(screen.getByLabelText('Pin 1'), 'here')
+  expect(screen.getByRole('button', { name: 'Done' })).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: 'Send to session' }))
+  const status = await screen.findByRole('status')
+  expect(screen.queryByRole('button', { name: 'Done' })).toBeNull()
+  const open_ = screen.getByRole('button', { name: 'Open session' })
+  const close = within(status.closest('[data-slot="annotate-footer"]') as HTMLElement).getByRole('button', { name: 'Close' })
+  expect(open_.parentElement).toBe(close.parentElement)
+  expect(open_.parentElement!.contains(status)).toBe(false)
+  expect(open_.parentElement!.className).not.toContain('flex-wrap')
+})
+
 test('a refusal shows as returned and keeps the pins; Remove and Delete take a pin off', async () => {
   const user = userEvent.setup()
   const client = fakeApi()
