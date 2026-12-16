@@ -47,6 +47,10 @@ func (s *Service) Lift(ctx context.Context, run domain.RunID, by Caller, seen *i
 		if cerr != nil {
 			return fmt.Errorf("%s: %w", MethodLift, cerr)
 		}
+		if !confined && mode == ModeFallback && why != reason.Running {
+			return refused(ErrNotConfined, "lift: session %s is carried but runs as an ordinary session, with your GitHub login, because %s; "+
+				"it merges with that login, so there is nothing to allow", run, why.Words())
+		}
 		if !confined {
 			return refused(ErrNotConfined, "lift: session %s is not a carried session", run)
 		}

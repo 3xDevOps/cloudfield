@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -68,5 +69,30 @@ func TestALiftRefusedInCIFallbackSaysWhy(t *testing.T) {
 	var refusal *carry.RefusedError
 	if !errors.As(err, &refusal) || !errors.Is(err, carry.ErrNotConfined) || refusal.Message != want {
 		t.Fatalf("lift = %v, want %q", err, want)
+	}
+}
+
+// TestALiftOfACarriedSessionRunningOrdinarySaysWhy: the owner's lift of a
+// carried session whose sandbox started ordinary for a recorded reason,
+// such as GitHub Actions that can write, says it runs with their GitHub
+// login and why; one whose sandbox started before the mark is told it is
+// not a carried session.
+func TestALiftOfACarriedSessionRunningOrdinarySaysWhy(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	r := f.run(t, f.owner.ID)
+	f.marks.Mark(r.ID, true)
+	f.start(t, r.ID, "sb-ci", false, reason.CIWrite)
+	want := "lift: session " + string(r.ID) + " is carried but runs as an ordinary session, with your GitHub login, because GitHub Actions can write to the repository; " +
+		"it merges with that login, so there is nothing to allow"
+	var refusal *carry.RefusedError
+	if err := f.svc.Lift(ctx, r.ID, person(f.owner), nil); !errors.As(err, &refusal) || !errors.Is(err, carry.ErrNotConfined) || refusal.Message != want {
+		t.Fatalf("lift = %v, want %q", err, want)
+	}
+	before := f.run(t, f.owner.ID)
+	f.start(t, before.ID, "sb-before", false, "")
+	f.marks.Mark(before.ID, true)
+	if err := f.svc.Lift(ctx, before.ID, person(f.owner), nil); !errors.As(err, &refusal) || refusal.Message != "lift: session "+string(before.ID)+" is not a carried session" {
+		t.Fatalf("lift of a session whose sandbox started before the mark = %v", err)
 	}
 }
