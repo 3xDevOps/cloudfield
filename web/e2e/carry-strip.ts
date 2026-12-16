@@ -36,6 +36,8 @@ export interface Plant {
   sent: Sent[]
   /** Answers the next set, adopt or lift with this refusal. */
   refuse?: { status: number; code: number; message: string }
+  /** Another device's change, made just before the server answers the next set. */
+  before?: CarryState
 }
 
 export const runID = 'run-carry-1'
@@ -56,7 +58,7 @@ function marked(plant: Plant, mark: Mark, version: number): CarryState {
   }
 }
 
-/** Plants alice's session with `carry`; `open` puts the same session on another of her pages. */
+/** Plants alice's session with `carry`. */
 export async function plantCarried(page: Page, aether: Aether, carry: CarryState | undefined, sandbox: Plant['sandbox'] = { mode: 'confined' }) {
   const alice = await aether.member('alice')
   await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
@@ -85,6 +87,7 @@ export async function plantCarried(page: Page, aether: Aether, carry: CarryState
         return route.fulfill(change(params))
       })
     await answer('assistant.carry.set', ({ state, expected_version }) => {
+      if (plant.before) [plant.carry, plant.before] = [plant.before, undefined]
       const now: CarryState = plant.carry ?? { mode: 'off', version: 0 }
       const result = (c: CarryState) => ({ run_id: runID, root_run_id: runID, mark: c.mark, version: c.version })
       if (expected_version !== now.version) {
@@ -109,7 +112,7 @@ export async function plantCarried(page: Page, aether: Aether, carry: CarryState
     })
   }
   await open(page)
-  return { url: `${alice.url}&run=${runID}`, plant, open }
+  return { url: `${alice.url}&run=${runID}`, plant }
 }
 
 /** The work strip of the session's header. */

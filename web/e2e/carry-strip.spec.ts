@@ -1,8 +1,8 @@
 // The work strip below a carried session's header, at desktop width, against
 // a real server and gateway; e2e/carry-strip.ts plants the session and its
 // carried state. Each state's line, each button and what it sends, Let this
-// one merge only while the tree may be let merge, a change made on a second
-// page answered as a conflict, and a refusal shown as the server says it.
+// one merge only while the tree may be let merge, a change made on another
+// device answered as a conflict, and a refusal shown as the server says it.
 
 import type { Page } from '@playwright/test'
 import { lines, plantCarried, runID, strip } from './carry-strip'
@@ -79,17 +79,12 @@ test('a session started before setup is carried by Carry this one', async ({ pag
   await expect(bar.getByRole('button')).toHaveText(['Ask me first on this one', 'Take over'])
 })
 
-test('a change made on another page is answered as a conflict, and the strip then shows the tree as it is', async ({ page, aether }) => {
-  const { url, plant, open } = await plantCarried(page, aether, { mode: 'confined', mark: 'carried', version: 1, liftable: true })
+test('a change another device made is answered as a conflict, and the strip then shows the tree as it is', async ({ page, aether }) => {
+  const { url, plant } = await plantCarried(page, aether, { mode: 'confined', mark: 'carried', version: 1, liftable: true })
   await page.goto(url)
-  const other = await page.context().newPage()
-  await other.setViewportSize({ width: 1280, height: 800 })
-  await open(other)
-  await other.goto(url)
-  await strip(other).getByRole('button', { name: 'Ask me first on this one' }).click()
-  await expect(strip(other).getByText(lines.askFirst)).toBeVisible()
-
   const bar = strip(page)
+  await expect(bar.getByText(lines.confined)).toBeVisible()
+  plant.before = { ...plant.carry!, mark: 'ask_first', version: 2 }
   await bar.getByRole('button', { name: 'Take over' }).click()
   await expect(bar.getByRole('alert')).toHaveText('assistant.carry.set: changed on another device: it is now ask me first on this one')
   expect(plant.sent.at(-1)).toEqual({ method: 'assistant.carry.set', params: { run_id: runID, state: 'taken_over', expected_version: 1 } })

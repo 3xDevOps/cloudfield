@@ -109,6 +109,16 @@ describe('WorkStrip', () => {
     expect(api.runGet).not.toHaveBeenCalled()
   })
 
+  it('keeps a conflict\'s words after it shows the tree as another device left it', async () => {
+    show({ mode: 'confined', mark: 'carried', version: 1 })
+    const conflict = 'assistant.carry.set: changed on another device: it is now ask me first on this one'
+    vi.mocked(api.carrySet).mockRejectedValueOnce(new ApiError(409, conflict, -32003))
+    vi.mocked(api.runGet).mockResolvedValueOnce(run({ id: 'run_1', member_id: alice.id, carry: { mode: 'confined', mark: 'ask_first', version: 2 } }))
+    fireEvent.click(screen.getByRole('button', { name: 'Take over' }))
+    await screen.findByText('Your Assistant asks you first on this one')
+    expect(screen.getByRole('alert').textContent).toBe(conflict)
+  })
+
   it('draws nothing for another member\'s session or without a carried state', () => {
     show({ mode: 'confined', mark: 'carried', version: 1 }, bob.id)
     expect(document.body.textContent).toBe('')
