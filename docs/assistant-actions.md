@@ -778,8 +778,10 @@ still loading, and the card shows **Stop steps**. A spinner on the
 reload button marks a page still loading. **Take over** pressed during a
 step's page load takes effect when that load ends or reaches its time
 limit; until then the button reads **Taking over when the page finishes
-loading** and takes no second press. To end the steps at once, press
-**Stop steps**: on the card, or beside **Take over** in the Browser tab
+loading** and takes no second press. If the steps end first, as after
+Stop steps, the waiting takeover takes the page when nobody holds it, and
+otherwise the toolbar names who drives, with **Take over** again. To end
+the steps at once, press **Stop steps**: on the card, or beside **Take over** in the Browser tab
 while your own Assistant drives, where it says what the card's Stop
 steps says. Stop steps, Off, Pause, a takeover, the
 2 minutes and a server restart end them as they end a terminal's steps; a

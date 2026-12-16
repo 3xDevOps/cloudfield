@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { api } from '@/lib/api'
+import { api, ApiError, codeConflict } from '@/lib/api'
 import type { DevBrowserCloseResult, DevBrowserPage, DevControlAcquireResult, DevController } from '@/lib/types'
 import { BrowserView } from '@/routes/browser'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
@@ -259,6 +259,54 @@ describe('control', () => {
       expect(await screen.findByText('Stopping before the next step.')).toBeDefined()
       expect(api.dailyDriveStop).toHaveBeenCalledWith('card_drive')
       expect(screen.getByRole('button', { name: 'Stop steps' }).getAttribute('aria-disabled')).toBe('true')
+    })
+
+    /** Take over pressed while the page loads, then Stop steps; the takeover is refused as stale once `then` holds the page. */
+    async function stopThenStale(then: DevController | null) {
+      controller = yours
+      vi.mocked(api.devBrowserPages).mockResolvedValue({ pages: [{ ...page, loading: true }], selected_page_id: page.page_id })
+      const acquired = vi.mocked(api.devControlAcquire).getMockImplementation()!
+      let refuse: () => void = () => {}
+      vi.mocked(api.devControlAcquire).mockImplementationOnce(() => new Promise((_, reject) => {
+        refuse = () => {
+          controller = then
+          reject(new ApiError(409, 'dev.control.acquire: control: stale lease', codeConflict))
+        }
+      })).mockImplementation(acquired)
+      render(<BrowserView {...shared} runID="run_1" />)
+      await screen.findByRole('status', { name: 'Page loading' })
+      fireEvent.click(screen.getByRole('button', { name: 'Take over' }))
+      await screen.findByRole('button', { name: 'Taking over when the page finishes loading' })
+      fireEvent.click(screen.getByRole('button', { name: 'Stop steps' }))
+      expect(await screen.findByText('Stopping before the next step.')).toBeDefined()
+      vi.mocked(api.devBrowserPages).mockResolvedValue({ pages: [page], selected_page_id: page.page_id })
+      await act(async () => refuse())
+    }
+
+    it('a takeover waiting when Stop steps frees the page takes it, and Stop steps still says what it did', async () => {
+      await stopThenStale(null)
+      expect(await screen.findByRole('img', { name: 'You are driving' })).toBeDefined()
+      expect(api.devControlAcquire).toHaveBeenLastCalledWith(expect.objectContaining({ takeover: false, expected_generation: 0 }))
+      expect(screen.getByText('Stopping before the next step.')).toBeDefined()
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+
+    it('a takeover refused because another member took the page names them and offers Take over again', async () => {
+      await stopThenStale({ ...peer, control_generation: 11 })
+      expect(await screen.findByText('Pat is driving')).toBeDefined()
+      expect(screen.getByRole('button', { name: 'Take over' }).getAttribute('aria-disabled')).toBeNull()
+      expect(screen.getByText('Stopping before the next step.')).toBeDefined()
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(api.devControlAcquire).toHaveBeenCalledTimes(1)
+    })
+
+    it('a takeover refused because the Assistant holds the page again shows it driving, with Take over', async () => {
+      await stopThenStale({ ...yours, control_generation: 12 })
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Take over' }).getAttribute('aria-disabled')).toBeNull())
+      expect(screen.getByText('The Assistant is driving')).toBeDefined()
+      expect(screen.getByText('Stopping before the next step.')).toBeDefined()
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(api.devControlAcquire).toHaveBeenCalledTimes(1)
     })
 
     it("shows the server's refusal", async () => {

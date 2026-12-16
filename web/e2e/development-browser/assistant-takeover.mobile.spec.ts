@@ -23,7 +23,7 @@ for (const width of [390, 360]) {
   test.describe(`at ${width} px`, () => {
     test.use({ viewport: { width, height: 844 } })
 
-    test('the Browser tab offers Stop steps beside a takeover waiting for the page, and Stop steps ends the batch', async ({ page, aether }, testInfo) => {
+    test('the Browser tab offers Stop steps beside a takeover waiting for the page; Stop steps ends the batch and the takeover lands', async ({ page, aether }, testInfo) => {
       const fixture = await launchBrowserFixture(aether)
       try {
         const assistantBin = path.join(aether.server.dataDir, 'assistant', await memberID(fixture.member), 'install', 'claude', 'node_modules', '.bin')
@@ -60,6 +60,11 @@ for (const width of [390, 360]) {
         await testInfo.attach(`boxes at ${width}`, { body: JSON.stringify(boxes), contentType: 'application/json' })
 
         await stop.tap()
+        await expect(page.getByText('Stopping before the next step.', { exact: true })).toBeVisible()
+        // The waiting takeover lands on the page the steps let go of, and Stop's words stay.
+        await expect(page.getByRole('img', { name: 'You are driving', exact: true })).toBeVisible({ timeout: 15000 })
+        await expect(page.getByText('Stopping before the next step.', { exact: true })).toBeVisible()
+        await expect(page.locator('[data-browser]').getByRole('alert')).toHaveCount(0)
         await page.goto(`${fixture.member.url}&run=${fixture.runID}&assistant=1`)
         // The first step's page stops loading when the steps end, so the page stays where it was.
         await expect(sheet).toContainText('Stopped at step 1: you pressed Stop steps.', { timeout: 10000 })

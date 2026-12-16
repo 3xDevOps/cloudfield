@@ -330,8 +330,14 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
       return next.fence
     } catch (cause) {
       if (!alive.current) return null
+      // A takeover refused because the holder changed reads control again: a page nobody holds is taken as any
+      // first action takes it, and whoever holds it now shows in the banner with Take over.
+      const now = takeover && isConflict(cause) ? await api.devControlStatus({ run_id: runID, surface: given }).catch(() => null) : null
+      if (!alive.current) return null
+      if (now && !now.controller) return await acquire(given, false, 0)
+      if (now) setController(now.controller)
       // Losing a free lease to someone quicker is not an error: the next read names them.
-      if (takeover || !isConflict(cause)) setNotice({ tone: 'failed', text: message(cause) })
+      else if (takeover || !isConflict(cause)) setNotice({ tone: 'failed', text: message(cause) })
       void refresh()
       return null
     } finally { mutation.current++ }
