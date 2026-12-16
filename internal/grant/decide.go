@@ -87,7 +87,8 @@ type Decider struct {
 	QuestionScopes func(q *store.Question) []string
 	Now            func() time.Time
 	// Actions is the server's assistant-actions option: while it is on, a
-	// launch naming permission_prompts or branch runs only from a card.
+	// launch naming permission_prompts or branch, and an answer to a later
+	// version of a question, runs only from a card.
 	Actions bool
 }
 
@@ -237,7 +238,7 @@ func (d *Decider) Decide(ctx context.Context, c Call) (Decision, error) {
 		return Decision{Kind: CardOnly, Reason: "the connector's scopes do not cover answering question " + q.ID}, nil
 	case q.InPerson:
 		return rules("question " + q.ID + " is for a person"), nil
-	case q.Version > 1 || p.Version > 1:
+	case d.Actions && (q.Version > 1 || p.Version > 1):
 		return Decision{Kind: CardOnly, Reason: "an answer to a later version of question " + q.ID + " runs only from a card you approve"}, nil
 	case q.State != protocol.QuestionOpen:
 		return rules("question " + q.ID + " is " + q.State + "; only a person answers it now"), nil

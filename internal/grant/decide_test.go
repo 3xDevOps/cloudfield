@@ -213,9 +213,10 @@ func TestDecideComposition(t *testing.T) {
 	}
 }
 
-// TestOnlyACardAnswersALaterQuestionVersion: a grant never passes an
-// answer to a question past version 1, or one naming such a version; it
-// runs only from a card a person approves.
+// TestOnlyACardAnswersALaterQuestionVersion: with assistant-actions on, a
+// grant never passes an answer to a question past version 1, or one naming
+// such a version; it runs only from a card a person approves. With the
+// option off the grant decides it as any other answer.
 func TestOnlyACardAnswersALaterQuestionVersion(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -227,10 +228,16 @@ func TestOnlyACardAnswersALaterQuestionVersion(t *testing.T) {
 	} {
 		f := covered()
 		f.question.Version = tc.version
-		got, err := decider(f).Decide(t.Context(), Call{Origin: Origin{Name: "phone", Running: true}, Member: "m1", Method: protocol.MethodQuestionAnswer,
-			Params: json.RawMessage(tc.params), Confirmed: true})
+		call := Call{Origin: Origin{Name: "phone", Running: true}, Member: "m1", Method: protocol.MethodQuestionAnswer,
+			Params: json.RawMessage(tc.params), Confirmed: true}
+		on := decider(f)
+		on.Actions = true
+		got, err := on.Decide(t.Context(), call)
 		if err != nil || got.Kind != CardOnly || !strings.Contains(got.Reason, "runs only from a card you approve") {
 			t.Fatalf("%s: Decide = %+v, %v; want card only", name, got, err)
+		}
+		if got, err := decider(f).Decide(t.Context(), call); err != nil || got.Kind != Pass {
+			t.Fatalf("%s with assistant-actions off: Decide = %+v, %v; want the grant's pass, which the answer's own checks then refuse", name, got, err)
 		}
 	}
 }
