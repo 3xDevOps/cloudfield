@@ -274,12 +274,12 @@ func TestAssistantBrowserLeaseRules(t *testing.T) {
 			if err := e.db.PutAssistantSettings(t.Context(), e.member.ID, store.AssistantSettings{Off: true}); err != nil {
 				t.Error(err)
 			}
-		}, "Stopped: the Assistant was turned off.", false},
+		}, "Stopped at step 2: the Assistant was turned off.", false},
 		"pause": {func(t *testing.T, e *testEnv, _ *driveDev, _ string) {
 			if _, perr := e.srv.dispatch(t.Context(), e.member.ID, protocol.MethodDelegatePause, json.RawMessage(`{}`)); perr != nil {
 				t.Error(perr)
 			}
-		}, "Stopped: the Assistant was paused.", false},
+		}, "Stopped at step 2: the Assistant was paused.", false},
 		"two minutes": {func(_ *testing.T, _ *testEnv, dev *driveDev, _ string) {
 			dev.clock.add(control.AssistantLeaseMax + time.Second)
 		}, "Stopped at step 2: 2 minutes passed.", false},

@@ -576,7 +576,8 @@ phone. The steps end before the next one, and the card says why:
 - `Stopped at step 2: you pressed Stop.`
 - `Stopped at step 2: Pat took over.`, after **Take control** in the Terminal
   tab.
-- `Stopped: the Assistant was turned off.` or `Stopped: the Assistant was paused.`
+- `Stopped at step 2: the Assistant was turned off.` or
+  `Stopped at step 2: the Assistant was paused.`
 - `Stopped at step 2: 2 minutes passed.`
 
 A server restart ends them too. Your steer on the session, your membership

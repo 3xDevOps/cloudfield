@@ -525,7 +525,7 @@ func TestAssistantLeaseEndsOnOff(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if perr == nil || perr.Message != "Stopped: the Assistant was turned off." {
+	if perr == nil || perr.Message != "Stopped at step 2: the Assistant was turned off." {
 		t.Fatalf("batch after Off = %+v", perr)
 	}
 }
@@ -539,7 +539,7 @@ func TestAssistantLeaseEndsOnPause(t *testing.T) {
 			t.Error(perr)
 		}
 	})
-	if perr == nil || perr.Message != "Stopped: the Assistant was paused." {
+	if perr == nil || perr.Message != "Stopped at step 2: the Assistant was paused." {
 		t.Fatalf("batch after Pause = %+v", perr)
 	}
 }

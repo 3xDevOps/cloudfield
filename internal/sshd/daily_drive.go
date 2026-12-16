@@ -597,8 +597,6 @@ func (s *Server) driveHalted(ctx context.Context, member domain.MemberID, step i
 	switch {
 	case why == nil:
 		return nil
-	case errors.Is(why, errDriveOff), errors.Is(why, errDrivePause):
-		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Stopped: %s.", why)}
 	case step == 0:
 		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Stopped: %s.", why)}
 	}
