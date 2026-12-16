@@ -138,8 +138,8 @@ func TestRoomImageReadFailureAllowsFreshKeyRetry(t *testing.T) {
 			// The agent can answer before the write handing it the prompt
 			// records its end.
 			waitFor(t, "the retry written to the agent", func() bool {
-				m, err := e.db.GetRoomMessage(t.Context(), retry.Message.ID)
-				return err == nil && m.AgentDelivery == store.AgentDelivered
+				m, getErr := e.db.GetRoomMessage(t.Context(), retry.Message.ID)
+				return getErr == nil && m.AgentDelivery == store.AgentDelivered
 			})
 			sent, err := e.db.GetRoomMessage(t.Context(), retry.Message.ID)
 			if err != nil || sent.State != store.RoomMessageSent || sent.DeliveredAt == nil || sent.Failure != nil || sent.AgentDelivery != store.AgentDelivered {
