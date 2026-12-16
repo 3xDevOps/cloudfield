@@ -345,6 +345,35 @@ func TestCardClaimedWhenTheServerStoppedFailsAndNeverRuns(t *testing.T) {
 	}
 }
 
+// TestStopOnAnApprovedCardEndsItBeforeItsClaim: a Stop on an approved card
+// ends it stopped, and nothing runs it, a restart's recovery included.
+func TestStopOnAnApprovedCardEndsItBeforeItsClaim(t *testing.T) {
+	w := newCardWorld(t)
+	c := w.leaveCard()
+	if ok, err := w.db.MoveAssistantCard(t.Context(), w.member, c.ID, []string{protocol.AssistantCardPending}, store.AssistantCardMove{State: protocol.AssistantCardApproved, Decided: true}); err != nil || !ok {
+		t.Fatalf("approve = %v, %v", ok, err)
+	}
+	const why = "Stopped: you pressed Stop."
+	if ok, err := w.svc.StopApproved(t.Context(), w.member, c.ID, why); err != nil || !ok {
+		t.Fatalf("Stop on the approved card = %v, %v, want stopped", ok, err)
+	}
+	if ok, err := w.svc.StopApproved(t.Context(), w.member, c.ID, why); err != nil || ok {
+		t.Fatalf("second Stop = %v, %v, want nothing to stop", ok, err)
+	}
+	w.restart()
+	row := w.settled(c.ID)
+	if row.State != protocol.AssistantCardFailed || row.Error != why {
+		t.Fatalf("card after a restart = %+v, want failed: %s", row, why)
+	}
+	if n := w.caller.kills(); n != 0 {
+		t.Fatalf("run.kill ran %d times, want never", n)
+	}
+	got := actions(t, w.svc, w.m())
+	if len(got) != 1 || len(got[0]) != 1 || got[0][0].ConfirmationID != c.ID || got[0][0].Outcome != protocol.AssistantActionFailed || got[0][0].Error != why {
+		t.Fatalf("records = %+v, want the card ended stopped", got)
+	}
+}
+
 func TestCardWhoseTargetChangedFailsWithItsNewState(t *testing.T) {
 	w := newCardWorld(t)
 	c := w.leaveCard()

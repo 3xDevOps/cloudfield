@@ -331,7 +331,29 @@ func (s *Server) dailyDriveStop(ctx context.Context, member domain.MemberID, raw
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	if row.State != protocol.AssistantCardRunning || row.Method != driveMethod {
+	if row.Method != driveMethod {
+		return protocol.DailyDriveStopResult{}, nil
+	}
+	switch row.State {
+	case protocol.AssistantCardApproved:
+		svc := s.cfg.Services.Assistant
+		if svc == nil {
+			return nil, errAssistantUnavailable
+		}
+		stopped, err := svc.StopApproved(ctx, member, p.CardID, "Stopped: "+errDriveStop.Error()+".")
+		if err != nil {
+			return nil, assistantError(err)
+		}
+		if stopped {
+			return protocol.DailyDriveStopResult{Stopped: true}, nil
+		}
+		// Claimed meanwhile: the Stop is kept for its call.
+		row, err = s.cfg.Store.AssistantCard(ctx, member, p.CardID)
+		if err != nil {
+			return nil, rpcError(err)
+		}
+	}
+	if row.State != protocol.AssistantCardRunning {
 		return protocol.DailyDriveStopResult{}, nil
 	}
 	return protocol.DailyDriveStopResult{Stopped: s.drives.keep(member, p.CardID, time.Now())}, nil

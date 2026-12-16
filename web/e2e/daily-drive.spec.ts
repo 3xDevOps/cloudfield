@@ -133,3 +133,32 @@ test('a card approved after its turn ended still shows Stop while it runs', asyn
   await running.getByRole('button', { name: 'Stop' }).click()
   await expect(running).toContainText('Stopping before the next step.')
 })
+
+test('on a phone, Stop on a card approved and not yet running ends it before any step', async ({ page, aether }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const { alice } = await shop(aether)
+  const stops: unknown[] = []
+  await page.route('**/api/v1/daily.drive.stop', (route) => {
+    stops.push(route.request().postDataJSON())
+    return route.fulfill({ json: { stopped: true } })
+  })
+  const planted = await plantDaily(page)
+  await page.goto(`${alice.url}&assistant=1`)
+  await planted.connected()
+  planted.raise(resizeCard)
+  const assistant = page.locator('#assistant')
+  await assistant.getByRole('group', { name: `Approve this action? ${resizeCard.summary}` }).getByRole('button', { name: 'Resize' }).click()
+  await expect.poll(() => planted.confirmed.length).toBe(1)
+  planted.approve(resizeCard, 'approved')
+  const stop = assistant.getByRole('group', { name: `Approved, running: ${resizeCard.summary}` }).getByRole('button', { name: 'Stop' })
+  await expect(stop).toBeInViewport()
+  await stop.click()
+  await expect.poll(() => stops).toEqual([{ card_id: resizeCard.id }])
+  await expect(assistant).toContainText('Stopping before the next step.')
+
+  planted.end(resizeCard, 'failed', 'Stopped: you pressed Stop.')
+  const card = assistant.getByRole('group', { name: resizeCard.daily.title, exact: true })
+  await expect(card).toContainText('Stopped: you pressed Stop.')
+  await expect(step(card, '1')).toBeVisible()
+  await expect(step(card, '✓ 1')).toBeHidden()
+})

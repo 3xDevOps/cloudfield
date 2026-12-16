@@ -578,8 +578,9 @@ controls this shell.**, until the steps end, for at most 2 minutes. While
 they run, the card shows **Stop**, which stays at the card's foot on a
 phone. The approved card in the list of cards shows Stop too, so it stays
 in reach with another card waiting or after the Assistant's turn ended.
-Stop pressed before the first step runs none of them; a start card
-has no Stop. If the steps already ended, Stop says
+Stop pressed from the moment you approve, before the first step, runs none
+of them, a server restart in between included, and the card says
+`Stopped: you pressed Stop.`; a start card has no Stop. If the steps already ended, Stop says
 `Nothing to stop: the steps already ended.` The steps end before the next
 one, and the card says why:
 

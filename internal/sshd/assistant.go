@@ -29,6 +29,7 @@ type AssistantService interface {
 	Cancel(ctx context.Context, member domain.MemberID) error
 	Answer(member domain.MemberID, requestID, optionID string, values map[string]any) error
 	Confirm(ctx context.Context, member domain.MemberID, confirmationID string, approve bool) error
+	StopApproved(ctx context.Context, member domain.MemberID, id, why string) (bool, error)
 	ApproveAlways(ctx context.Context, member domain.MemberID, confirmationID string) (protocol.AssistantRule, error)
 	Rules(ctx context.Context, member domain.MemberID) ([]protocol.AssistantRule, error)
 	RevokeRule(ctx context.Context, member domain.MemberID, ruleID string) error

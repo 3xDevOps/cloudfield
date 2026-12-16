@@ -64,7 +64,7 @@ export async function shop(aether: Aether): Promise<{ alice: Member; workspace: 
 export async function plantDaily(page: Page | BrowserContext) {
   const confirmed: { confirmation_id: string; approve: boolean; daily_digest?: string }[] = []
   // Cards waiting, and approved ones still running, which the server keeps listed until their call ends.
-  const waiting = new Map<string, { card: Card; created_at: string; expires_at: string; decided_at?: string }>()
+  const waiting = new Map<string, { card: Card; created_at: string; expires_at: string; decided_at?: string; state?: 'approved' | 'running' }>()
   // When each ended card was asked again, as the server marks it with the prompt that asks.
   const askedAgain: Record<string, string> = {}
   const assistants = new Set<WebSocketRoute>()
@@ -74,7 +74,7 @@ export async function plantDaily(page: Page | BrowserContext) {
   let turn = 0
   let calls = 0
 
-  const confirmation = ({ card, created_at, expires_at, decided_at }: { card: Card; created_at: string; expires_at: string; decided_at?: string }) => ({
+  const confirmation = ({ card, created_at, expires_at, decided_at, state = 'running' }: { card: Card; created_at: string; expires_at: string; decided_at?: string; state?: 'approved' | 'running' }) => ({
     id: card.id,
     method: card.method,
     summary: card.summary,
@@ -84,7 +84,7 @@ export async function plantDaily(page: Page | BrowserContext) {
     ...(card.reason && { reason: card.reason }),
     daily: card.daily,
     daily_digest: `digest-${card.id}`,
-    ...(decided_at ? { state: 'running', decided_at } : { state: 'pending' }),
+    ...(decided_at ? { state, decided_at } : { state: 'pending' }),
   })
   const status = (state = 'idle') => ({
     state,
@@ -182,10 +182,13 @@ export async function plantDaily(page: Page | BrowserContext) {
     turnEnds: (card: Card) => {
       stream(call(card, 'failed'), frame('turn_end', { stop_reason: 'cancelled' }), { status: status() })
     },
-    /** The person approved the card and its call runs: the server records the approval under the action id the end uses. */
-    approve: (card: Card) => {
+    /**
+     * The person approved the card and its call runs, or with `state` approved has not started yet: the server records
+     * the approval under the action id the end uses.
+     */
+    approve: (card: Card, state: 'approved' | 'running' = 'running') => {
       const was = waiting.get(card.id)
-      if (was) waiting.set(card.id, { ...was, decided_at: at() })
+      if (was) waiting.set(card.id, { ...was, decided_at: at(), state })
       const record = {
         id: `rec-${card.id}`, method: card.method, summary: card.summary, target: { run_id: card.input.run_id, workspace_id: card.input.workspace_id },
         outcome: 'approved', approval: 'card', confirmation_id: card.id, created_at: was?.created_at ?? at(), decided_at: at(), daily: card.daily,

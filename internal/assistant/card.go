@@ -517,6 +517,36 @@ func (s *Service) withdrawCard(ctx context.Context, m *member, id string, cause 
 	return moved, nil
 }
 
+// StopApproved ends member's approved card id as failed with why before any
+// claim runs it, and reports whether it did; a card no longer approved is
+// left as it is.
+func (s *Service) StopApproved(ctx context.Context, member domain.MemberID, id, why string) (bool, error) {
+	m := s.member(member)
+	card, err := s.Card(ctx, member, id)
+	if err != nil {
+		return false, fmt.Errorf("assistant: stop card %s: %w", id, err)
+	}
+	m.raising.Lock()
+	defer m.raising.Unlock()
+	moved, err := s.cfg.Store.MoveAssistantCard(ctx, member, id, []string{protocol.AssistantCardApproved},
+		store.AssistantCardMove{State: protocol.AssistantCardFailed, Error: why})
+	if err != nil || !moved {
+		if err != nil {
+			err = fmt.Errorf("assistant: stop card %s: %w", id, err)
+		}
+		return false, err
+	}
+	m.notify()
+	s.cardsChanged(member)
+	if current, cerr := s.current(ctx, m, card.Generation); cerr != nil || !current {
+		return true, cerr
+	}
+	a := newAction(card.AssistantConfirmation)
+	a.ConfirmationID, a.DecidedAt = id, time.Now().UTC()
+	a.Outcome, a.Error, a.FinishedAt = protocol.AssistantActionFailed, why, a.DecidedAt
+	return true, s.noteOutcome(m.conversation(), m, a, why)
+}
+
 // endCard withdraws card id, claimed for a call that a reset discarded
 // the conversation of before the call ran.
 func (s *Service) endCard(m *member, id string) error {

@@ -856,6 +856,20 @@ func TestDailyDriveStopBeforeTheBatchStarts(t *testing.T) {
 	}
 }
 
+// stopsApproved is an Assistant that records the Stops of approved cards.
+type stopsApproved struct {
+	AssistantService
+	mu      sync.Mutex
+	stopped []string
+}
+
+func (a *stopsApproved) StopApproved(_ context.Context, _ domain.MemberID, id, why string) (bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.stopped = append(a.stopped, id+": "+why)
+	return true, nil
+}
+
 func pressDriveStop(t *testing.T, e *testEnv, id string) string {
 	t.Helper()
 	raw, perr := e.srv.dispatch(t.Context(), e.member.ID, protocol.MethodDailyDriveStop, repoParams(t, protocol.DailyDriveStopParams{CardID: id}))
@@ -863,6 +877,26 @@ func pressDriveStop(t *testing.T, e *testEnv, id string) string {
 		t.Fatal(perr)
 	}
 	return string(raw)
+}
+
+// TestDailyDriveStopOnAnApprovedCard: a Stop taken while the card is
+// approved and not yet running ends the card before anything claims it.
+func TestDailyDriveStopOnAnApprovedCard(t *testing.T) {
+	t.Parallel()
+	e, _ := newDriveEnv(t)
+	svc := &stopsApproved{}
+	e.srv.cfg.Services.Assistant = svc
+	card := mustDriveCard(t, e, e.shellSteps(resizeSteps(100, 30)...))
+	runningDriveCard(t, e, e.member.ID, "card-approved", card, card.Params)
+	if ok, err := e.db.MoveAssistantCard(t.Context(), e.member.ID, "card-approved", []string{protocol.AssistantCardRunning}, store.AssistantCardMove{State: protocol.AssistantCardApproved}); err != nil || !ok {
+		t.Fatalf("move to approved = %v, %v", ok, err)
+	}
+	if got := pressDriveStop(t, e, "card-approved"); got != `{"stopped":true}` {
+		t.Fatalf("Stop on the approved card = %s", got)
+	}
+	if want := []string{"card-approved: Stopped: you pressed Stop."}; !slices.Equal(svc.stopped, want) {
+		t.Fatalf("Stops = %q, want %q", svc.stopped, want)
+	}
 }
 
 // TestDailyDriveStopAfterTheBatchEnded: a Stop after the batch's last
