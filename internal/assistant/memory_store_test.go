@@ -262,7 +262,7 @@ func TestMemoryRetireOfARetiredEntryAnswersAlreadyRetired(t *testing.T) {
 	if _, perr := f.a.call(protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: "lessons/merge-habits.md", Reason: "no longer true"}); perr != nil {
 		t.Fatal(perr)
 	}
-	f.a.c.level = unknownContext{}
+	f.a.c.level = noLevels(f.svc)
 	_, perr := f.a.call(protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: "lessons/merge-habits.md", Reason: "again"})
 	refused(t, "retire a retired entry", perr, refuseRetired("lessons/merge-habits.md"))
 
@@ -288,7 +288,7 @@ func TestMemoryRetireRefusedBelowOwn(t *testing.T) {
 		SourceKind: memstore.SourceSettings, Trust: memstore.LevelPerson}); err != nil {
 		t.Fatal(err)
 	}
-	f.a.c.level = unknownContext{}
+	f.a.c.level = noLevels(f.svc)
 	f.a.mustWrite("lessons/merge-habits.md", "lesson", "rebase before merging")
 	for _, path := range []string{"procedures/release.md", "lessons/merge-habits.md"} {
 		before, perr := f.a.read(path)

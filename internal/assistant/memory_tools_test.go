@@ -318,7 +318,7 @@ func TestMemoryWriteFromTeamOrOutsideIsQuarantined(t *testing.T) {
 
 func TestMemoryWriteQuarantinedWhenContextLevelUnknown(t *testing.T) {
 	f := newMemFixture(t)
-	f.a.c.level = unknownContext{}
+	f.a.c.level = noLevels(f.svc)
 	res := f.a.mustWrite("procedures/release.md", "procedure", "tag, wait for CI, promote")
 	e := f.store.entries[res.ID]
 	if e.State != memstore.StateQuarantined || e.Trust != protocol.ContextLevelOutside || e.WorkspaceID != "" {
@@ -377,28 +377,11 @@ func TestMemoryReadResultCarriesEntryTrust(t *testing.T) {
 	if got.Level != protocol.ContextLevelTeam || got.Entry.Trust != protocol.ContextLevelTeam {
 		t.Errorf("read level %s trust %s, want team", got.Level, got.Entry.Trust)
 	}
-	if l := f.a.level.lowered; len(l) != 1 || l[0] != protocol.ContextLevelTeam {
-		t.Errorf("the read lowered the context to %v, want [team]", l)
-	}
 	if !slices.Contains(f.store.touched, res.ID) {
 		t.Error("the read counted no use")
 	}
 	if byID, perr := f.a.read("lessons/" + res.ID); perr != nil || byID.Entry.ID != res.ID {
 		t.Errorf("read by folder and id = %+v, %v", byID, perr)
-	}
-}
-
-func TestMemorySourceRowsReadLevelFromResult(t *testing.T) {
-	for raw, want := range map[string]protocol.ContextLevel{
-		`{"level":"own"}`:    protocol.ContextLevelOwn,
-		`{"level":"person"}`: protocol.ContextLevelPerson,
-		`{}`:                 protocol.ContextLevelOutside,
-		`{"level":"admin"}`:  protocol.ContextLevelOutside,
-		`not json`:           protocol.ContextLevelOutside,
-	} {
-		if got := memoryLevel(json.RawMessage(raw)); got != want {
-			t.Errorf("memoryLevel(%s) = %s, want %s", raw, got, want)
-		}
 	}
 }
 

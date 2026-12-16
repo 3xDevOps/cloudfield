@@ -88,8 +88,8 @@ type memoryCaller struct {
 	now    func() time.Time
 }
 
-func (s *Service) memoryCaller(m *member, next tools.Caller) *memoryCaller {
-	return &memoryCaller{Caller: next, s: s, m: m, level: unknownContext{}, now: time.Now,
+func (s *Service) memoryCaller(m *member, level contextLevel, next tools.Caller) *memoryCaller {
+	return &memoryCaller{Caller: next, s: s, m: m, level: level, now: time.Now,
 		chip: func(conv context.Context, c memoryChip) error { return s.recordMemoryChip(conv, m, c) },
 		prompt: func() (acphost.UserMessage, bool) {
 			live := m.live()
@@ -138,11 +138,6 @@ func (c *memoryCaller) Call(ctx context.Context, method string, params json.RawM
 	raw, err := json.Marshal(out)
 	if err != nil {
 		return nil, &protocol.Error{Code: protocol.CodeInternal, Message: method + ": " + err.Error()}
-	}
-	if method == protocol.MethodAssistantMyMemorySearch || method == protocol.MethodAssistantMyMemoryRead {
-		if err = c.level.Lower(ctx, memoryLevel(raw)); err != nil {
-			return nil, &protocol.Error{Code: protocol.CodeInternal, Message: method + ": lower the context level: " + err.Error()}
-		}
 	}
 	return raw, nil
 }

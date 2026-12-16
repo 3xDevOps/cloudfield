@@ -1364,7 +1364,9 @@ you can read, change or forget your preferences; teammates, admins, your session
 and connected apps such as ChatGPT cannot reach them.
 
 With the server option `assistant-memory` on, your preferences become judged
-rules in **Settings → Rules**, the assistant cannot save one itself, and
+rules in **Settings → Rules**, the assistant saves one itself only from a
+conversation at `person` or `server`
+([levels](assistant-memory.md#what-the-assistant-writes)), and
 **Settings → Memory** shows its memory instead of this list
 ([Assistant memory and rules](assistant-memory.md)). The rest of this
 section describes the option off.

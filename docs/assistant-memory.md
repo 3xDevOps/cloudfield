@@ -102,14 +102,26 @@ write Rules or Decisions. The server does not stop it from storing pull
 request, CI or session state in an entry; its instructions tell it never to
 save session, PR or CI state as memory.
 
-In this release the server does not yet track what a conversation has
-read, so it treats every conversation as one that read text from outside
-your team. Everything the Assistant writes therefore lands in
-**Quarantined**: never loaded and never shared until you keep it. Open it
-from **Review** or the Quarantined list, then **Keep** it into its folder
-or **Drop** it (`Drop for good`). For the same reason the Assistant cannot
-change or retire an entry you kept. **Undo** on a chip works for 24 hours
-and only while the entry has not changed since.
+What a write does depends on the conversation's level: the least trusted
+text it has read so far, from highest to lowest `person` (only your
+words), `server` (Cloudfield's own records), `own` (your sessions), `team`
+(a teammate's words) and `outside` (anything else, such as a pull request,
+CI or a tool's error). A new Claude Code conversation with the server
+option `assistant-sandbox` on starts at `server`; any other conversation
+starts at `outside`. A level only goes down until **New conversation**.
+
+- At `person`, `server` or `own`, a write lands in its folder and the
+  Assistant can change or retire an entry you kept. A conversation at
+  `own` that read one session tree scopes the entry to that session's
+  workspace.
+- At `team` or `outside`, a write lands in **Quarantined**: never loaded
+  and never shared until you keep it, and the Assistant cannot change or
+  retire an entry you kept. Open it from **Review** or the Quarantined
+  list, then **Keep** it into its folder or **Drop** it (`Drop for good`).
+
+Reading an entry, or a search that returns it, lowers the conversation to
+the entry's level. **Undo** on a chip works for 24 hours and only while
+the entry has not changed since.
 
 After the Assistant reads an entry in Private, every action in that
 conversation asks with a card that reads `This conversation has read a
@@ -149,10 +161,12 @@ enforced rule** opens the Assistant with `Make this an enforced rule:
 
 Say "ask me before merging anything in shop". The Assistant shows a rule
 chip with your words, **Enforced** or **Judged**, and the server's
-sentence. In this release every rule request waits for you: the chip reads
-`Not saved yet: this conversation has read text from outside your team.`
-(or `this is a temporary conversation`, `memory is off`) with **Save rule**
-and **Dismiss**. **Save rule** saves exactly what the chip shows; the chip
+sentence. Every rule request waits for you, at every level: the chip says
+why, such as `Not saved yet: this conversation has read text from outside
+your team.` (or `your sessions` or `a teammate` for the conversation's
+level, `this is a temporary conversation`, `memory is off`), or at
+`person` or `server` `Not saved yet: tap Save rule to keep it.`, with
+**Save rule** and **Dismiss**. **Save rule** saves exactly what the chip shows; the chip
 then reads `Rule saved · Enforced` or `Rule saved · I apply this myself and
 can miss it`, with **Undo** for 24 hours. A judged chip may offer
 **Enforce this** with the closest enforced rule.
@@ -214,9 +228,12 @@ switching the option off shows the preferences as you last left them.
 Until you turn on **Keep versions of rules from before memory** on the
 Rules page, editing one of those rules replaces it in place.
 
-With the option on, the Assistant cannot save a preference itself: a
-request to remember something shows a rule chip that waits for
-**Save rule**.
+With the option on, the Assistant saves a preference itself only from a
+conversation at `person` or `server`. Below that its save is refused with
+`preferences are saved only from a conversation that has read nothing but
+the member's words and server records; send a rule request with
+aether_present so the member can tap Save rule`, and a request to remember
+something shows a rule chip that waits for **Save rule**.
 
 ## MEMORY.md
 

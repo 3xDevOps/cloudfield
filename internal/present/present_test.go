@@ -132,7 +132,8 @@ func newFixture(t *testing.T) *fixture {
 
 func (f *fixture) call(member domain.MemberID) Call {
 	c := Call{Member: member, Caller: f.callA, Origin: protocol.AssistantOrigin{Door: protocol.AssistantDoorDashboard},
-		Prompt: acphost.UserMessage{Turn: 3, MessageID: "msg-1", Text: "ask me about database migrations first"}, HavePrompt: true}
+		Prompt: acphost.UserMessage{Turn: 3, MessageID: "msg-1", Text: "ask me about database migrations first"}, HavePrompt: true,
+		Level: protocol.ContextLevelTeam}
 	if member == f.b {
 		c.Caller = f.callB
 	}
@@ -445,11 +446,11 @@ func TestRuleEnvelopeCallsRulesFunction(t *testing.T) {
 		t.Fatalf("saver got %+v", got)
 	}
 	row, err := f.db.PresentRequest(ctx, f.a, res.RequestID)
-	if err != nil || row.State != protocol.PresentParked || row.Body != got.body || row.ContextLevel != "outside" || row.ItemSeq != 1 {
+	if err != nil || row.State != protocol.PresentParked || row.Body != got.body || row.ContextLevel != "team" || row.ItemSeq != 1 {
 		t.Fatalf("stored %+v, %v", row, err)
 	}
 	s := f.screens[0]
-	if s.Kind != "rule" || s.State != protocol.PresentParked || s.Rule == nil || s.Rule.Level != "outside" {
+	if s.Kind != "rule" || s.State != protocol.PresentParked || s.Rule == nil || s.Rule.Level != "team" {
 		t.Fatalf("screen %+v %+v", s, s.Rule)
 	}
 	if raw, _ := json.Marshal(s); strings.Contains(string(raw), "migrations") || strings.Contains(string(raw), "You asked") {
@@ -457,7 +458,7 @@ func TestRuleEnvelopeCallsRulesFunction(t *testing.T) {
 	}
 
 	f.saver.result = protocol.PresentRuleResult{State: protocol.PresentRefused, Reason: "Rules come only from your own message in the Cloudfield app."}
-	wake := Call{Member: f.a, Caller: f.callA, Wake: true}
+	wake := Call{Member: f.a, Caller: f.callA, Wake: true, Level: protocol.ContextLevelOutside}
 	res, perr = f.svc.Present(ctx, wake, f.params("k2", "ask me about database migrations first"))
 	if perr != nil || res.State != protocol.PresentRefused {
 		t.Fatalf("wake: %+v, %+v", res, perr)
