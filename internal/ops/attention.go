@@ -169,7 +169,7 @@ func attentionRowOf(it protocol.AttentionItem, l links, s Surface, actions bool)
 	case q == nil:
 	case s == Assistant && (strings.HasPrefix(row.AnswerWith, personAnswers) || pinned(q) && !actions && strings.HasPrefix(row.AnswerWith, "aether_answer")):
 		row.AnswerWith = personAnswers + "; the Assistant may not answer it"
-	case pinned(q):
+	case pinned(q) && (s != Assistant || actions):
 		row.Version, row.Pictures = q.Version, pictures(q)
 	}
 	return row
