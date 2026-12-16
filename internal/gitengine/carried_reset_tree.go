@@ -36,6 +36,9 @@ const (
 	// resetPlanFile is where a reset records what it removes before it
 	// removes anything.
 	resetPlanFile = "cloudfield-reset-plan"
+	// restoreLinesFile, in a set-aside folder, holds the command that
+	// puts back each entry a reset set aside.
+	restoreLinesFile = "restore-lines.txt"
 	// setAsidePrefix starts the name of the folder under .git a reset moves
 	// git directories to; 16 random hex digits end it, so it is always a
 	// new one and no path made before the reset can name it.
@@ -53,6 +56,10 @@ const (
 // maxResetEntries bounds the entries a reset reads from one listing and,
 // in all, from the work tree.
 var maxResetEntries = 1 << 20
+
+// maxRestoreLines bounds the entries set aside a reset's notes name one
+// by one.
+var maxRestoreLines = 100
 
 // errTooManyEntries is listDir's error for a directory over
 // maxResetEntries entries.
@@ -100,7 +107,7 @@ func (m moved) sentence() string {
 	}
 	to := shellQuote(m.To)
 	if m.Kind == movedModules {
-		return "The commits of this checkout's submodules in .git/modules were moved to " + to + "; mv -- " + to + " .git/modules puts them back."
+		return "The commits of this checkout's submodules in .git/modules were moved to " + to + "; " + m.command() + " puts them back."
 	}
 	prefix, tail := "", ""
 	if m.Kind == movedSubmodule {
@@ -111,9 +118,26 @@ func (m moved) sentence() string {
 	}
 	path := shellQuote(m.Path)
 	if m.Kind == movedSubmodule {
-		return prefix + path + " was moved to " + to + tail + "; git submodule update --init -- " + restoreArg(m.Path) + " checks it out again."
+		return prefix + path + " was moved to " + to + tail + "; " + m.command() + " checks it out again."
 	}
-	return path + " was moved to " + to + "; mv -- " + to + " " + restoreArg(m.Path) + " puts it back."
+	return path + " was moved to " + to + "; " + m.command() + " puts it back."
+}
+
+// command is the command that puts m back, run at the top of the work
+// tree, or "" when m's path cannot go in a command line.
+func (m moved) command() string {
+	to := shellQuote(m.To)
+	switch {
+	case m.Kind == movedModules:
+		return "mv -- " + to + " .git/modules"
+	case m.Kind == movedGeminiEnv:
+		return "mv -- " + to + " '.env'"
+	case !commandPath(m.Path):
+		return ""
+	case m.Kind == movedSubmodule:
+		return "git submodule update --init -- " + restoreArg(m.Path)
+	}
+	return "mv -- " + to + " " + restoreArg(m.Path)
 }
 
 // settings reports whether m is agent settings a reset set aside.
@@ -258,14 +282,20 @@ func (r *resetRun) readPlan() {
 }
 
 // reset is what the run removed and its notes: a sentence for each entry
-// set aside, then setAsideKept and settingsKept for what they follow, then
-// its other notes.
+// set aside, at most maxRestoreLines and then where the commands for all
+// of them are, then setAsideKept and settingsKept for what they follow,
+// then its other notes.
 func (r *resetRun) reset() guest.Reset {
 	var notes []string
 	git, settings := false, false
-	for _, m := range r.moved {
-		notes = append(notes, m.sentence())
+	for i, m := range r.moved {
+		if i < maxRestoreLines {
+			notes = append(notes, m.sentence())
+		}
 		git, settings = git || !m.settings(), settings || m.settings()
+	}
+	if more := len(r.moved) - maxRestoreLines; more > 0 {
+		notes = append(notes, strconv.Itoa(more)+" more entries were moved aside; the command that puts each back is in "+shellQuote(r.restoreFile())+".")
 	}
 	if git {
 		notes = append(notes, setAsideKept)
@@ -274,6 +304,52 @@ func (r *resetRun) reset() guest.Reset {
 		notes = append(notes, settingsKept)
 	}
 	return guest.Reset{Removed: r.removed, Notes: append(notes, r.notes...)}
+}
+
+// restoreFile is where writeRestoreLines writes: in the folder this run
+// set aside into, or that of the last entry an earlier attempt did.
+func (r *resetRun) restoreFile() string {
+	folder := ".git/" + r.aside
+	if r.aside == "" {
+		folder = path.Dir(r.moved[len(r.moved)-1].To)
+	}
+	return folder + "/" + restoreLinesFile
+}
+
+// writeRestoreLines writes, when anything was set aside, the command that
+// puts back each entry to restoreFile, readable by its owner alone: a
+// line of sh for each, or a comment for one no command line can name.
+func (r *resetRun) writeRestoreLines() error {
+	if len(r.moved) == 0 {
+		return nil
+	}
+	lines := []string{"# The commands that put back what the reset after a carried sandbox set aside; run them at the top of the work tree."}
+	for _, m := range r.moved {
+		if command := m.command(); command != "" {
+			lines = append(lines, command)
+		} else {
+			lines = append(lines, "# "+noteName(m.Path)+" cannot go in a command line; move it back by hand from "+shellQuote(m.To)+".")
+		}
+	}
+	rel := strings.TrimPrefix(r.restoreFile(), ".git/")
+	if err := r.git.RemoveAll(rel); err != nil {
+		return fmt.Errorf("write the restore lines: %w", err)
+	}
+	f, err := r.git.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL|openNoFollow, 0o600)
+	if err != nil {
+		return fmt.Errorf("write the restore lines: %w", err)
+	}
+	_, err = f.WriteString(strings.Join(lines, "\n") + "\n")
+	if err == nil && r.owner != nil {
+		err = f.Chown(r.owner.uid, r.owner.gid)
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return fmt.Errorf("write the restore lines: %w", err)
+	}
+	return nil
 }
 
 // writePlan records what the run removed and notes so far.

@@ -397,8 +397,9 @@ func TestResetCarriedGitPlanOnlyAddsNames(t *testing.T) {
 		}
 	}
 	lib := `"lib\x1b[2J" was moved to '.git/` + folder + `/1'; its name cannot go in a command line here, so move it back by hand.`
-	if len(reset.Notes) != 1+(maxPlanNames-7)+1 || reset.Notes[0] != lib || reset.Notes[len(reset.Notes)-1] != setAsideKept {
-		t.Errorf("the reset notes %d sentences from %q to %q; want %d from the lib line to the set-aside line", len(reset.Notes), reset.Notes[0], reset.Notes[len(reset.Notes)-1], 1+(maxPlanNames-7)+1)
+	more := strconv.Itoa(1+(maxPlanNames-7)-maxRestoreLines) + " more entries were moved aside; the command that puts each back is in '.git/" + folder + "/" + restoreLinesFile + "'."
+	if len(reset.Notes) != maxRestoreLines+2 || reset.Notes[0] != lib || reset.Notes[maxRestoreLines] != more || reset.Notes[len(reset.Notes)-1] != setAsideKept {
+		t.Errorf("the reset notes %d sentences from %q to %q; want %d from the lib line to the set-aside line, the count line before it", len(reset.Notes), reset.Notes[0], reset.Notes[len(reset.Notes)-1], maxRestoreLines+2)
 	}
 	for _, n := range reset.Notes {
 		if strings.Contains(n, "README") || strings.Contains(n, "rm -rf") || strings.Contains(n, "/home/agent") || strings.Contains(n, ".git/hooks") {

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -277,5 +278,58 @@ func TestTheChangedListQuotesEveryName(t *testing.T) {
 	want := []string{"Changed or deleted since the base commit and not moved: '" + posing + "', " + strconv.Quote(bidi) + ".", changedNotChecked}
 	if !slices.Equal(reset.Notes, want) {
 		t.Errorf("notes %q, want %q", reset.Notes, want)
+	}
+}
+
+// Past maxRestoreLines a reset's notes name how many more entries were
+// set aside and where the commands are; the file there, readable by its
+// owner alone, holds a command for every entry, and run with sh it puts
+// each back.
+func TestResetWritesEveryRestoreLineToAFile(t *testing.T) {
+	defer func(was int) { maxRestoreLines = was }(maxRestoreLines)
+	maxRestoreLines = 3
+	checkout := committedCheckout(t)
+	base := commitAll(t, checkout)
+	var planted []string
+	for i := range 5 {
+		planted = append(planted, "p"+strconv.Itoa(i)+"/.claude/skills/a/SKILL.md")
+	}
+	const unsafe = "q\x01/.claude/skills/a/SKILL.md"
+	writeTree(t, checkout, "planted\n", append(planted, unsafe)...)
+
+	reset, err := ResetCarriedGit(checkout, base, freshOf(t), resetGitIn(checkout))
+	if err != nil {
+		t.Fatal(err)
+	}
+	aside := asideOf(t, checkout)
+	file := aside + "/" + restoreLinesFile
+	var want []string
+	for i, rel := range planted[:3] {
+		want = append(want, (moved{Kind: movedSettings, Path: rel, To: aside + "/" + strconv.Itoa(i+1)}).sentence())
+	}
+	want = append(want, "3 more entries were moved aside; the command that puts each back is in '"+file+"'.", settingsKept, changedNotChecked)
+	if !slices.Equal(reset.Notes, want) {
+		t.Errorf("notes %q, want %q", reset.Notes, want)
+	}
+	info, err := os.Stat(filepath.Join(checkout, file))
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("%s: %v, %v; want it readable by its owner alone", file, info, err)
+	}
+	data, err := os.ReadFile(filepath.Join(checkout, file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n"); len(lines) != 7 || !strings.Contains(lines[6], strconv.Quote(unsafe)+" cannot go in a command line") {
+		t.Errorf("%s holds %q; want a header, five commands and a comment for the unsafe name", file, data)
+	}
+	cmd := exec.Command("sh", file)
+	cmd.Dir = checkout
+	if out, runErr := cmd.CombinedOutput(); runErr != nil {
+		t.Fatalf("sh %s: %v\n%s", file, runErr, out)
+	}
+	for _, rel := range planted {
+		if got, readErr := os.ReadFile(filepath.Join(checkout, filepath.FromSlash(rel))); readErr != nil || string(got) != "planted\n" {
+			t.Errorf("%s after the file ran: %q, %v", rel, got, readErr)
+		}
 	}
 }

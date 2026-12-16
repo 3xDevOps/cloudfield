@@ -1228,10 +1228,15 @@ checkout the session keeps before the agent runs:
   change is named, and the note says so.
 - The note then names every other path changed or deleted since the
   base commit and not moved, tracked or not, each in quotes, up to 50
-  and then how many more. After that list, or after the settings moved when there is no
-  list, it says that instruction files such as `AGENTS.md` and
-  `CLAUDE.md` and the repository's scripts are not checked: read those
-  changes before the agent acts on them.
+  and then how many more. After that list, or after the settings moved
+  when there is no list, it says that instruction files such as
+  `AGENTS.md` and `CLAUDE.md` and the repository's scripts are not
+  checked: read those changes before the agent acts on them.
+- The note gives the restore command of at most 100 entries set aside,
+  then how many more there are. Every command is also in
+  `restore-lines.txt` in the set-aside folder, readable by the
+  checkout's owner alone; run it with `sh` at the top of the work tree
+  to put everything back.
 
 No git setting or hook, and none of the agent settings files above, that
 a carried session wrote there runs, or decides where git sends your

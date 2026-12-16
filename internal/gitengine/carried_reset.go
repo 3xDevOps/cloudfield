@@ -289,6 +289,9 @@ func ResetCarriedGit(dir, base string, fresh FreshSettings, git ResetGit) (guest
 	if err = r.setAsideAgentSettings(base, git); err != nil {
 		return guest.Reset{}, err
 	}
+	if err = r.writeRestoreLines(); err != nil {
+		return guest.Reset{}, err
+	}
 	return r.reset(), nil
 }
 
