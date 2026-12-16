@@ -57,8 +57,18 @@ func TestABootAfterAConfinedSandboxResetsTheCheckoutsGitSettings(t *testing.T) {
 	if err = p.host.ReoriginRunCheckout(ctx, &run, map[domain.WorkspaceID]string{testWorkspace: endpoint}, true, ""); err != nil {
 		t.Fatal(err)
 	}
+	plan := filepath.Join(p.checkout, ".git", "cloudfield-reset-plan")
+	if err = os.WriteFile(plan, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if resets := boot(); len(resets) != 0 {
 		t.Fatalf("the confined boot reset %v", resets)
+	}
+	if _, statErr := os.Lstat(plan); statErr != nil {
+		t.Errorf("a boot of a session that never had a reset touched .git/cloudfield-reset-plan: %v", statErr)
+	}
+	if err = os.Remove(plan); err != nil {
+		t.Fatal(err)
 	}
 	marks := t.TempDir()
 	hook := filepath.Join(p.checkout, ".git", "hooks", "pre-commit")
@@ -143,7 +153,6 @@ func TestABootAfterAConfinedSandboxResetsTheCheckoutsGitSettings(t *testing.T) {
 	if id, _, idErr := p.host.VMCheckout(testRun, os.Getuid(), os.Getgid()); idErr != nil || len(id.Settings) != 0 {
 		t.Errorf("a second start after the same sandbox gives settings %q, %v", id.Settings, idErr)
 	}
-	plan := filepath.Join(p.checkout, ".git", "cloudfield-reset-plan")
 	if _, statErr := os.Lstat(plan); statErr != nil {
 		t.Errorf("the reset's record before a boot after the reset is recorded: %v", statErr)
 	}

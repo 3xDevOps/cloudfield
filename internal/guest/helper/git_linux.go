@@ -296,8 +296,10 @@ func (s *gitService) setup(ctx context.Context, checkouts []*guestpb.Checkout) (
 				return nil, fmt.Errorf("checkout %s: reset the git settings: %w", id.Key, err)
 			}
 			resets = append(resets, &guestpb.CheckoutReset{Key: id.Key, Removed: reset.Removed, Notes: reset.Notes})
-		} else if err := gitengine.RemoveResetPlan(dir); err != nil {
-			return nil, fmt.Errorf("checkout %s: %w", id.Key, err)
+		} else if c.GetResetToken() != "" {
+			if err := gitengine.RemoveResetPlan(dir); err != nil {
+				return nil, fmt.Errorf("checkout %s: %w", id.Key, err)
+			}
 		}
 		if err := prepareBranch(ctx, dir, id); err != nil {
 			return nil, fmt.Errorf("checkout %s: %w", id.Key, err)
