@@ -107,7 +107,7 @@ type RoomMessageFailure struct {
 
 // ProtectedFailure is why a message its session's protection kept from the
 // agent did not reach it, cancelled or not sent.
-var ProtectedFailure = RoomMessageFailure{Code: "session_protected", Message: "the session was protected before delivery; until it is unprotected it takes messages only from members who may steer it while protected: its admins, and its owner with the collaborator role"}
+var ProtectedFailure = RoomMessageFailure{Code: "session_protected", Message: "the session was protected before this message reached the agent; while it is protected, only its admins, and its owner if they have the collaborator role, can message the agent"}
 
 // ErrProtected is the error of a message a protected session did not take:
 // its failure is ProtectedFailure.

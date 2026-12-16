@@ -16,6 +16,9 @@ import { alice, bob, roomMessage, run, serverInfo, workspace } from '@/test/fixt
 import { pickOption } from '@/test/select'
 import { StubSocket } from '@/test/stub-socket'
 
+// The server's reason for a message protection kept from the agent (store.ProtectedFailure).
+const protectedReason = 'the session was protected before this message reached the agent; while it is protected, only its admins, and its owner if they have the collaborator role, can message the agent'
+
 const eventRenders = vi.hoisted(() => new Map<string, number>())
 
 vi.mock('@/components/ui/timeline', async (importOriginal) => {
@@ -387,7 +390,7 @@ describe('the Enhanced session view', () => {
     const queued = roomMessage({ id: 'msg_q', kind: 'steer_request', body: 'and docs', state: 'sent', agent_delivery: 'queued', updated_at: '2026-08-14T10:00:01Z' })
     act(() => useStore.getState().upsertRoomMessage(queued))
     expect(await within(log).findByText('Queued')).toBeDefined()
-    const reason = 'the session was protected before delivery; it takes no messages until it is unprotected'
+    const reason = protectedReason
     act(() => useStore.getState().upsertRoomMessage({ ...queued, state: 'cancelled', failure: { code: 'session_protected', message: reason }, updated_at: '2026-08-14T10:00:02Z' }))
     expect(await within(log).findByText('Cancelled')).toBeDefined()
     expect(within(log).getByText(reason)).toBeDefined()
@@ -402,7 +405,7 @@ describe('the Enhanced session view', () => {
     open()
     acpSocket().open({ oldest_seq: prompt.seq }, [prompt])
     const log = await screen.findByRole('log', { name: 'Chat' })
-    const reason = 'the session was protected before delivery; it takes no messages until it is unprotected'
+    const reason = protectedReason
     act(() => useStore.getState().upsertRoomMessage(roomMessage({
       id: 'msg_old', kind: 'steer_request', body: 'and docs', state: 'cancelled', agent_delivery: 'queued',
       failure: { code: 'session_protected', message: reason }, created_at: gone.time,
@@ -418,7 +421,7 @@ describe('the Enhanced session view', () => {
     acpSocket().open({}, [start, task])
     const log = await screen.findByRole('log', { name: 'Chat' })
     expect(await within(log).findByText('continue')).toBeDefined()
-    const reason = 'the session was protected before delivery; until it is unprotected it takes messages only from members who may steer it while protected: its admins, and its owner with the collaborator role'
+    const reason = protectedReason
     act(() => useStore.getState().upsertRoomMessage(roomMessage({
       id: 'msg_mate', kind: 'steer_request', actor_id: bob.id, body: 'continue', state: 'cancelled',
       failure: { code: 'session_protected', message: reason }, created_at: new Date(Date.parse(task.time) + 30_000).toISOString(),
@@ -438,7 +441,7 @@ describe('the Enhanced session view', () => {
     expect(outline('still waiting')).toBe('rgb(60, 180, 75)')
     act(() => useStore.getState().upsertRoomMessage(roomMessage({
       id: 'msg_refused', kind: 'steer_request', actor_id: bob.id, body: 'refused', state: 'cancelled',
-      failure: { code: 'session_protected', message: 'the session was protected' },
+      failure: { code: 'session_protected', message: protectedReason },
     })))
     const word = await within(log).findByText('Cancelled')
     expect(word.className).toContain('text-state-failed')
@@ -453,7 +456,7 @@ describe('the Enhanced session view', () => {
     const log = await screen.findByRole('log', { name: 'Chat' })
     act(() => useStore.getState().upsertRoomMessage(roomMessage({ id: 'msg_owner', kind: 'steer_request', body: 'and docs', state: 'sent', agent_delivery: 'queued' })))
     expect(await within(log).findByText('and docs')).toBeDefined()
-    const reason = 'the session was protected before delivery; it takes no messages until it is unprotected'
+    const reason = protectedReason
     act(() => useStore.getState().upsertRoomMessage(roomMessage({
       id: 'msg_wake', kind: 'steer_request', via: agentMailVia, body: '2 unread messages from other agents.', state: 'cancelled',
       failure: { code: 'session_protected', message: reason },
