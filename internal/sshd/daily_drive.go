@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -29,6 +31,7 @@ const driveMethod = protocol.MethodDailyDrive
 const (
 	terminalTypingRefusal  = driveMethod + ": only you type into a terminal, in the session's Terminal tab; the Assistant starts, resizes and stops a terminal"
 	terminalCommandRefusal = driveMethod + ": only you start a terminal with a command, in the session's Terminal tab; the Assistant starts the account shell"
+	browserTypingRefusal   = driveMethod + ": only you type into a page, in the session's Browser tab; the Assistant navigates, clicks, chooses options, scrolls and waits"
 	driveLeaseLine         = "Takes the terminal only if nobody is driving it, for at most 2 minutes."
 )
 
@@ -89,20 +92,33 @@ func (b *driveBatches) endAll(member domain.MemberID, why error) {
 	}
 }
 
-// driveChange is a daily.drive as its card shows it, with the run
-// and terminal it acts on.
+// driveChange is a daily.drive as its card shows it, with the run and
+// the terminal, browser or captures it acts on. confirmed marks the card
+// made again when the approved call runs.
 type driveChange struct {
-	p        protocol.DailyDriveParams
-	card     protocol.DailyCard
-	run      *domain.Run
-	terminal protocol.DevTerminal
+	p         protocol.DailyDriveParams
+	card      protocol.DailyCard
+	run       *domain.Run
+	terminal  protocol.DevTerminal
+	browser   driveBrowserView
+	captures  []protocol.DevArtifact
+	confirmed bool
+}
+
+// incarnation is the terminal's or browser's incarnation the card pins.
+func (c *driveChange) incarnation() string {
+	if strings.HasPrefix(c.p.Action, "browser_") {
+		return c.browser.session
+	}
+	return c.terminal.Incarnation
 }
 
 // decodeDrive decodes params as the card shows them, and refuses what only
-// a person does before anything else: a step that types into a terminal,
-// and a start with a command.
+// a person does before anything else: a step that types into a terminal or
+// a page, and a start with a command.
 func decodeDrive(raw json.RawMessage) (protocol.DailyDriveParams, *protocol.Error) {
 	var shape struct {
+		Action  string          `json:"action"`
 		Command json.RawMessage `json:"command"`
 		Steps   []struct {
 			Kind string `json:"kind"`
@@ -112,8 +128,12 @@ func decodeDrive(raw json.RawMessage) (protocol.DailyDriveParams, *protocol.Erro
 		if shape.Command != nil {
 			return protocol.DailyDriveParams{}, &protocol.Error{Code: protocol.CodeDenied, Message: terminalCommandRefusal}
 		}
+		browser := strings.HasPrefix(shape.Action, "browser_")
 		for _, step := range shape.Steps {
-			if slices.Contains([]string{"text", "paste", "key", "mouse"}, step.Kind) {
+			if browser && slices.Contains([]string{"fill", "key", "text", "paste", "pointer", "touch", "select"}, step.Kind) {
+				return protocol.DailyDriveParams{}, &protocol.Error{Code: protocol.CodeDenied, Message: browserTypingRefusal}
+			}
+			if !browser && slices.Contains([]string{"text", "paste", "key", "mouse"}, step.Kind) {
 				return protocol.DailyDriveParams{}, &protocol.Error{Code: protocol.CodeDenied, Message: terminalTypingRefusal}
 			}
 		}
@@ -129,12 +149,16 @@ func (s *Server) dailyDriveCard(ctx context.Context, member domain.MemberID, raw
 	if perr != nil {
 		return nil, perr
 	}
-	p.Incarnation, p.Pin = "", ""
-	c, perr := s.readDriveChange(ctx, member, p)
+	p.Incarnation, p.Page, p.Pin = "", "", ""
+	for i := range p.Steps {
+		p.Steps[i].Role, p.Steps[i].Name = "", ""
+	}
+	c, perr := s.readDriveChange(ctx, member, p, false)
 	if perr != nil {
 		return nil, perr
 	}
-	c.p.Incarnation = c.terminal.Incarnation
+	c.p.Incarnation = c.incarnation()
+	c.p.Page = c.browser.page.PageID
 	c.p.Pin = protocol.DailyDigest(&c.card)
 	params, err := json.Marshal(c.p)
 	if err != nil {
@@ -143,9 +167,10 @@ func (s *Server) dailyDriveCard(ctx context.Context, member domain.MemberID, raw
 	return protocol.DailyDriveCardResult{Params: params, Card: c.card}, nil
 }
 
-// dailyDrive runs a card's action on a session's terminal as the member's
-// Assistant, only from a card a person approved, and only while the
-// terminal and the card the server makes now are the ones approved.
+// dailyDrive runs a card's action on a session's terminal, browser or
+// captures as the member's Assistant, only from a card a person approved,
+// and only while what it acts on and the card the server makes now are the
+// ones approved.
 func (s *Server) dailyDrive(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	if !fromAssistant(ctx) || !s.cfg.AssistantActions {
 		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: driveMethod + ": only the Assistant calls this, from a card you approve, while the server's assistant-actions option is on"}
@@ -157,22 +182,37 @@ func (s *Server) dailyDrive(ctx context.Context, member domain.MemberID, raw jso
 	if perr != nil {
 		return nil, perr
 	}
-	pin, incarnation := p.Pin, p.Incarnation
+	pin, incarnation, page := p.Pin, p.Incarnation, p.Page
 	if pin == "" {
 		return nil, invalidParams(driveMethod + ": pin is required: a card runs only as " + protocol.MethodDailyDriveCard + " shows it")
 	}
-	p.Incarnation, p.Pin = "", ""
-	c, perr := s.readDriveChange(ctx, member, p)
+	p.Incarnation, p.Page, p.Pin = "", "", ""
+	c, perr := s.readDriveChange(ctx, member, p, true)
 	if perr != nil {
 		return nil, perr
 	}
-	if c.terminal.Incarnation != incarnation || protocol.DailyDigest(&c.card) != pin {
-		return nil, notRun("terminal " + cmp.Or(p.Terminal, "start"))
+	if c.incarnation() != incarnation || c.browser.page.PageID != page || protocol.DailyDigest(&c.card) != pin {
+		what := "terminal " + cmp.Or(p.Terminal, "start")
+		switch {
+		case strings.HasPrefix(p.Action, "browser_"):
+			what = "the browser"
+		case strings.HasPrefix(p.Action, "captures_"):
+			what = "the captures"
+		}
+		return nil, notRun(what)
 	}
-	if p.Action == protocol.DailyDriveTerminalStart {
+	card := grants.VoucherOf(ctx).Card
+	switch p.Action {
+	case protocol.DailyDriveTerminalStart:
 		return s.driveStart(ctx, member, c)
+	case protocol.DailyDriveTerminalSteps, protocol.DailyDriveTerminalStop:
+		return s.driveBatch(ctx, member, card, c, s.terminalBatch(member, c))
+	case protocol.DailyDriveCapturesKeep:
+		return s.driveKeep(ctx, member, card, c)
+	case protocol.DailyDriveCapturesDrop:
+		return s.driveDelete(ctx, member, c)
 	}
-	return s.driveBatch(ctx, member, grants.VoucherOf(ctx).Card, c)
+	return s.driveBatch(ctx, member, card, c, s.browserBatch(member, c))
 }
 
 // dailyDriveStop is a running card's Stop, from the member's own client.
@@ -188,9 +228,10 @@ func (s *Server) dailyDriveStop(ctx context.Context, member domain.MemberID, raw
 	return protocol.DailyDriveStopResult{Stopped: s.drives.stop(member, p.CardID)}, nil
 }
 
-// readDriveChange reads the session and terminal p acts on, as member,
-// and writes its card.
-func (s *Server) readDriveChange(ctx context.Context, member domain.MemberID, p protocol.DailyDriveParams) (driveChange, *protocol.Error) {
+// readDriveChange reads the session and the terminal, browser or captures
+// p acts on, as member, and writes its card; confirmed when the approved
+// call runs.
+func (s *Server) readDriveChange(ctx context.Context, member domain.MemberID, p protocol.DailyDriveParams, confirmed bool) (driveChange, *protocol.Error) {
 	if p.RunID == "" {
 		return driveChange{}, invalidParams(driveMethod + ": run_id is required")
 	}
@@ -210,7 +251,7 @@ func (s *Server) readDriveChange(ctx context.Context, member domain.MemberID, p 
 		}
 		owner = cmp.Or(m.DisplayName, string(m.ID)) + "'s"
 	}
-	c := driveChange{p: p, run: run, card: protocol.DailyCard{
+	c := driveChange{p: p, run: run, confirmed: confirmed, card: protocol.DailyCard{
 		Target: protocol.DailyTarget{Kind: protocol.DailyTargetRun, ID: p.RunID, Label: string(label)},
 		Lines:  []protocol.DailyLine{{Label: "Session", Value: owner}},
 	}}
@@ -224,8 +265,16 @@ func (s *Server) readDriveChange(ctx context.Context, member domain.MemberID, p 
 		if err := s.terminalStepsCard(ctx, member, &c); err != nil {
 			return c, err
 		}
+	case protocol.DailyDriveBrowserOpen, protocol.DailyDriveBrowserSteps, protocol.DailyDriveBrowserClose:
+		if err := s.browserCard(ctx, member, &c, string(label)); err != nil {
+			return c, err
+		}
+	case protocol.DailyDriveCapturesKeep, protocol.DailyDriveCapturesDrop:
+		if err := s.capturesCard(ctx, member, &c); err != nil {
+			return c, err
+		}
 	default:
-		return c, invalidParams(fmt.Sprintf("%s: action %q: the actions are terminal_start, terminal_steps and terminal_stop", driveMethod, p.Action))
+		return c, invalidParams(fmt.Sprintf("%s: action %q: the actions are terminal_start, terminal_steps, terminal_stop, browser_open, browser_steps, browser_close, captures_keep and captures_delete", driveMethod, p.Action))
 	}
 	if screenedCard(driveMethod, &c.card) != nil {
 		return c, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(secretShown, driveMethod)}
@@ -394,64 +443,93 @@ func cutTerminal(t protocol.DevTerminal) *protocol.DevTerminal {
 	return &t
 }
 
-// driveBatch takes the terminal's lease for the card, sends the card's
+// driveHold is the surface a batch drives and its lease's fence. A browser
+// that is not started has no incarnation yet: its open takes the lease.
+type driveHold struct {
+	surface protocol.DevSurface
+	fence   protocol.DevControlFence
+}
+
+// driveSurface is what a batch drives: its surface, the name a card gives
+// it, its steps, and send, which sends step i under hold.
+type driveSurface struct {
+	surface protocol.DevSurface
+	name    string
+	steps   int
+	send    func(ctx context.Context, i int, hold *driveHold, out *protocol.DailyDriveResult) error
+}
+
+func (s *Server) terminalBatch(member domain.MemberID, c driveChange) driveSurface {
+	target := protocol.DevTerminalTarget{DevRunParams: protocol.DevRunParams{RunID: string(c.run.ID)}, TerminalID: c.terminal.TerminalID, Incarnation: c.terminal.Incarnation}
+	b := driveSurface{surface: terminalSurface(c.terminal), name: c.terminal.TerminalID, steps: len(c.p.Steps)}
+	if c.p.Action == protocol.DailyDriveTerminalStop {
+		b.steps = 1
+		b.send = func(ctx context.Context, _ int, hold *driveHold, out *protocol.DailyDriveResult) error {
+			var stopped protocol.DevTerminalStopResult
+			err := s.devCallErr(ctx, member, c.run, protocol.MethodDevTerminalStop, protocol.DevTerminalStopParams{DevTerminalTarget: target, DevControlFence: hold.fence}, &stopped)
+			out.Terminal = cutTerminal(stopped.Terminal)
+			return err
+		}
+		return b
+	}
+	b.send = func(ctx context.Context, i int, hold *driveHold, out *protocol.DailyDriveResult) error {
+		var resized protocol.DevTerminalResizeResult
+		err := s.devCallErr(ctx, member, c.run, protocol.MethodDevTerminalResize, protocol.DevTerminalResizeParams{DevTerminalTarget: target, DevControlFence: hold.fence,
+			Cols: c.p.Steps[i].Cols, Rows: c.p.Steps[i].Rows}, &resized)
+		out.Terminal = cutTerminal(resized.Terminal)
+		return err
+	}
+	return b
+}
+
+// driveBatch takes the surface's lease for the card, sends the card's
 // steps in order and gives the lease up when they end. It stops before a
 // step once the card's Stop, Assistant Off or Pause, a person's takeover
 // or the lease's two minutes end the batch.
-func (s *Server) driveBatch(ctx context.Context, member domain.MemberID, card string, c driveChange) (any, *protocol.Error) {
+func (s *Server) driveBatch(ctx context.Context, member domain.MemberID, card string, c driveChange, b driveSurface) (any, *protocol.Error) {
 	ctx, end := context.WithCancelCause(ctx)
 	defer end(nil)
 	ctx, cancel := context.WithTimeoutCause(ctx, control.AssistantLeaseMax, errDriveTime)
 	defer cancel()
 	defer s.drives.add(card, member, end)()
-	if perr := s.driveHalted(ctx, member, 0); perr != nil {
+	if perr := s.driveHalted(ctx, member, 0, time.Time{}); perr != nil {
 		return nil, perr
 	}
-	surface := terminalSurface(c.terminal)
-	target := protocol.DevTerminalTarget{DevRunParams: protocol.DevRunParams{RunID: string(c.run.ID)}, TerminalID: c.terminal.TerminalID, Incarnation: c.terminal.Incarnation}
-	var acquired protocol.DevControlAcquireResult
-	err := s.devCallErr(ctx, member, c.run, protocol.MethodDevControlAcquire, protocol.DevControlAcquireParams{
-		DevControlStatusParams: protocol.DevControlStatusParams{DevRunParams: target.DevRunParams, Surface: surface}, ControlSessionID: card}, &acquired)
-	if errors.Is(err, control.ErrOccupied) {
-		return nil, someoneDriving(c.terminal.TerminalID)
-	}
-	if err != nil {
-		return nil, rpcError(err)
-	}
-	fence := acquired.Controller.DevControlFence
-	defer func() {
-		// Giving up its own lease needs no authority, so a batch that lost
-		// steer frees the terminal too. A lease a takeover or its deadline
-		// already ended has nothing left to give up.
-		_ = s.cfg.Control.ReleaseSurface(string(c.run.ID), control.Surface{Kind: control.SurfaceTerminal, ID: surface.ID, Incarnation: surface.Incarnation},
-			control.Principal{Kind: control.PrincipalAssistant, MemberID: member}, fence.ControlSessionID, fence.ControlGeneration, func() error { return nil })
-	}()
-	steps := c.p.Steps
-	if c.p.Action == protocol.DailyDriveTerminalStop {
-		steps = []protocol.DailyStep{{}}
-	}
-	result := protocol.DailyDriveResult{Total: len(steps)}
-	for i, step := range steps {
-		if perr := s.driveHalted(ctx, member, i+1); perr != nil {
-			return nil, perr
-		}
-		var err error
-		if c.p.Action == protocol.DailyDriveTerminalStop {
-			var stopped protocol.DevTerminalStopResult
-			err = s.devCallErr(ctx, member, c.run, protocol.MethodDevTerminalStop, protocol.DevTerminalStopParams{DevTerminalTarget: target, DevControlFence: fence}, &stopped)
-			result.Terminal = cutTerminal(stopped.Terminal)
-		} else {
-			var resized protocol.DevTerminalResizeResult
-			err = s.devCallErr(ctx, member, c.run, protocol.MethodDevTerminalResize, protocol.DevTerminalResizeParams{DevTerminalTarget: target, DevControlFence: fence,
-				Cols: step.Cols, Rows: step.Rows}, &resized)
-			result.Terminal = cutTerminal(resized.Terminal)
+	deadline := s.cfg.Control.Now().Add(control.AssistantLeaseMax)
+	hold := &driveHold{surface: b.surface, fence: protocol.DevControlFence{ControlSessionID: card}}
+	if b.surface.Incarnation != "" {
+		var acquired protocol.DevControlAcquireResult
+		err := s.devCallErr(ctx, member, c.run, protocol.MethodDevControlAcquire, protocol.DevControlAcquireParams{
+			DevControlStatusParams: protocol.DevControlStatusParams{DevRunParams: protocol.DevRunParams{RunID: string(c.run.ID)}, Surface: b.surface}, ControlSessionID: card}, &acquired)
+		if errors.Is(err, control.ErrOccupied) {
+			return nil, someoneDriving(b.name)
 		}
 		if err != nil {
-			if perr := s.driveHalted(ctx, member, i+1); perr != nil {
+			return nil, rpcError(err)
+		}
+		hold.fence = acquired.Controller.DevControlFence
+	}
+	defer func() {
+		// Giving up its own lease needs no authority, so a batch that lost
+		// steer frees the surface too. A lease a takeover or its deadline
+		// already ended has nothing left to give up.
+		if hold.fence.ControlGeneration == 0 {
+			return
+		}
+		_ = s.cfg.Control.ReleaseSurface(string(c.run.ID), control.Surface{Kind: control.SurfaceKind(hold.surface.Kind), ID: hold.surface.ID, Incarnation: hold.surface.Incarnation},
+			control.Principal{Kind: control.PrincipalAssistant, MemberID: member}, hold.fence.ControlSessionID, hold.fence.ControlGeneration, func() error { return nil })
+	}()
+	result := protocol.DailyDriveResult{Total: b.steps}
+	for i := range b.steps {
+		if perr := s.driveHalted(ctx, member, i+1, deadline); perr != nil {
+			return nil, perr
+		}
+		if err := b.send(ctx, i, hold, &result); err != nil {
+			if perr := s.driveHalted(ctx, member, i+1, deadline); perr != nil {
 				return nil, perr
 			}
 			if errors.Is(err, control.ErrStale) {
-				return nil, s.tookOver(ctx, member, c, i+1)
+				return nil, s.tookOver(ctx, member, c, hold, b.name, i+1)
 			}
 			return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Stopped at step %d: %s", i+1, rpcError(err).Message)}
 		}
@@ -461,10 +539,13 @@ func (s *Server) driveBatch(ctx context.Context, member domain.MemberID, card st
 }
 
 // driveHalted is the end of a batch before step, or before it took the
-// terminal at step 0, that the card's Stop, Assistant Off or Pause or the
+// surface at step 0, that the card's Stop, Assistant Off or Pause or the
 // lease's deadline made.
-func (s *Server) driveHalted(ctx context.Context, member domain.MemberID, step int) *protocol.Error {
+func (s *Server) driveHalted(ctx context.Context, member domain.MemberID, step int, deadline time.Time) *protocol.Error {
 	why := context.Cause(ctx)
+	if why == nil && !deadline.IsZero() && !s.cfg.Control.Now().Before(deadline) {
+		why = errDriveTime
+	}
 	if why == nil {
 		settings, err := s.cfg.Store.AssistantSettings(ctx, member)
 		if err != nil {
@@ -492,13 +573,16 @@ func (s *Server) driveHalted(ctx context.Context, member domain.MemberID, step i
 	return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Stopped at step %d: %s.", step, why)}
 }
 
-// tookOver names who holds c's terminal now that the Assistant's lease
-// was displaced before step.
-func (s *Server) tookOver(ctx context.Context, member domain.MemberID, c driveChange, step int) *protocol.Error {
+// tookOver names who holds the surface now that the Assistant's lease
+// was displaced before step, or says the lease is gone.
+func (s *Server) tookOver(ctx context.Context, member domain.MemberID, c driveChange, hold *driveHold, name string, step int) *protocol.Error {
 	var status protocol.DevControlStatusResult
+	if err := s.devCall(ctx, member, c.run, protocol.MethodDevControlStatus, protocol.DevControlStatusParams{DevRunParams: protocol.DevRunParams{RunID: string(c.run.ID)},
+		Surface: hold.surface}, &status); err == nil && status.Controller == nil {
+		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Stopped at step %d: the Assistant no longer holds %s.", step, name)}
+	}
 	who := "someone"
-	if s.devCall(ctx, member, c.run, protocol.MethodDevControlStatus, protocol.DevControlStatusParams{DevRunParams: protocol.DevRunParams{RunID: string(c.run.ID)},
-		Surface: terminalSurface(c.terminal)}, &status) == nil && status.Controller != nil {
+	if status.Controller != nil {
 		switch holder := status.Controller; {
 		case holder.Kind == string(control.PrincipalRunAgent):
 			who = "the session's agent"

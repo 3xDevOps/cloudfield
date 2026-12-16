@@ -37,12 +37,33 @@ type driveDev struct {
 	callers   []control.Principal
 	afterStep func(step int)
 	steps     int
+	browser   driveBrowser
+	captures  []protocol.DevArtifact
+	clock     *driveClock
 }
 
-func newDriveDev(ctl *control.Service) *driveDev {
-	return &driveDev{ctl: ctl, terminals: map[string]*protocol.DevTerminal{
+// driveClock is the control service's clock, which a test moves on.
+type driveClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *driveClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *driveClock) add(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
+func newDriveDev(ctl *control.Service, clock *driveClock) *driveDev {
+	return &driveDev{ctl: ctl, clock: clock, terminals: map[string]*protocol.DevTerminal{
 		"shell": {TerminalID: "shell", Incarnation: shellOne, Name: "shell", StartedBy: "member", Cols: 80, Rows: 24, Process: protocol.DevProcessState{State: "running"}},
-	}}
+	}, browser: newDriveBrowser(), captures: driveCaptures()}
 }
 
 func (d *driveDev) record(p control.Principal, call string) {
@@ -81,6 +102,9 @@ func (d *driveDev) Call(ctx context.Context, run domain.Run, p control.Principal
 		return control.Surface{Kind: control.SurfaceKind(s.Kind), ID: s.ID, Incarnation: s.Incarnation}
 	}
 	admit := func() error { return authorize(ctx) }
+	if out, err, ok := d.browserCall(run, p, method, raw, admit); ok {
+		return out, err
+	}
 	switch method {
 	case protocol.MethodDevTerminalList:
 		d.mu.Lock()
@@ -184,12 +208,13 @@ func (d *driveDev) OpenArtifact(context.Context, domain.Run, control.Principal, 
 func newDriveEnv(t *testing.T) (*testEnv, *driveDev) {
 	t.Helper()
 	var dev *driveDev
+	clock := &driveClock{t: time.Now().UTC()}
 	e := newTestEnv(t, func(c *Config) {
 		c.AssistantActions = true
 		if c.Control == nil {
-			c.Control = control.New(control.Config{})
+			c.Control = control.New(control.Config{Now: clock.now})
 		}
-		dev = newDriveDev(c.Control)
+		dev = newDriveDev(c.Control, clock)
 		c.Services.Development = dev
 	})
 	return e, dev

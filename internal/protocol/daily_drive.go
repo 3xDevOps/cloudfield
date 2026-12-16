@@ -3,9 +3,9 @@ package protocol
 import "encoding/json"
 
 const (
-	// MethodDailyDrive starts, resizes or stops a session's
-	// development terminal as the card of the same params showed it, as the
-	// member's Assistant.
+	// MethodDailyDrive drives a session's development terminal or browser,
+	// or keeps or deletes its captures, as the card of the same params
+	// showed it, as the member's Assistant.
 	MethodDailyDrive = "daily.drive"
 	// MethodDailyDriveCard reads the card of a daily.drive
 	// and its params pinned to what the card shows. It changes nothing.
@@ -20,22 +20,41 @@ const (
 	DailyDriveTerminalStart = "terminal_start"
 	DailyDriveTerminalSteps = "terminal_steps"
 	DailyDriveTerminalStop  = "terminal_stop"
+	DailyDriveBrowserOpen   = "browser_open"
+	DailyDriveBrowserSteps  = "browser_steps"
+	DailyDriveBrowserClose  = "browser_close"
+	DailyDriveCapturesKeep  = "captures_keep"
+	DailyDriveCapturesDrop  = "captures_delete"
 )
 
 // Kinds of DailyStep.
 const (
 	DailyStepResize = "resize"
+
+	DailyStepNavigate = "navigate"
+	DailyStepClick    = "click"
+	DailyStepSelect   = "select_option"
+	DailyStepScroll   = "scroll"
+	DailyStepViewport = "viewport"
+	DailyStepWait     = "wait"
+	DailyStepReset    = "reset"
 )
+
+// DailyNotesMaxBytes bounds the notes kept with captures, shown whole.
+const DailyNotesMaxBytes = 2 << 10
 
 // DailyDriveMaxSteps bounds the steps of one card, each shown whole.
 const DailyDriveMaxSteps = 20
 
 // DailyDriveParams is one card's action on a session's development
-// terminal. terminal_start takes Cols and Rows and starts the account
-// shell; terminal_steps takes Terminal and Steps; terminal_stop takes
-// Terminal. Incarnation and Pin are the server's: the terminal
-// incarnation the card showed and the digest of the card, which the call
-// runs only while both still hold.
+// terminal, browser or captures. terminal_start takes Cols and Rows and
+// starts the account shell; terminal_steps takes Terminal and Steps;
+// terminal_stop takes Terminal. browser_open takes URL; browser_steps
+// takes Steps; browser_close takes nothing more. captures_keep takes
+// Captures and Notes; captures_delete takes Captures. Incarnation, Page and
+// Pin are the server's: the terminal or browser incarnation and the page
+// the card showed and the digest of the card, which the call runs only
+// while all still hold.
 type DailyDriveParams struct {
 	Action      string      `json:"action"`
 	RunID       string      `json:"run_id"`
@@ -43,24 +62,49 @@ type DailyDriveParams struct {
 	Cols        uint        `json:"cols,omitempty"`
 	Rows        uint        `json:"rows,omitempty"`
 	Steps       []DailyStep `json:"steps,omitempty"`
+	URL         string      `json:"url,omitempty"`
+	Captures    []string    `json:"capture_ids,omitempty"`
+	Notes       string      `json:"notes,omitempty"`
 	Incarnation string      `json:"incarnation,omitempty"`
+	Page        string      `json:"page_id,omitempty"`
 	Pin         string      `json:"pin,omitempty"`
 }
 
-// DailyStep is one step of a batch: a resize to Cols by Rows.
+// DailyStep is one step of a batch. A terminal step is a resize to Cols by
+// Rows. A browser step navigates to URL or in Direction, clicks Node,
+// selects Values in Node, scrolls by DeltaX and DeltaY, sets the viewport
+// to Width by Height, waits for Condition on Node or Text, or resets the
+// browser. Role and Name are the server's: the node's role and name in the
+// page snapshot the card was made from.
 type DailyStep struct {
-	Kind string `json:"kind"`
-	Cols uint   `json:"cols,omitempty"`
-	Rows uint   `json:"rows,omitempty"`
+	Kind      string   `json:"kind"`
+	Cols      uint     `json:"cols,omitempty"`
+	Rows      uint     `json:"rows,omitempty"`
+	URL       string   `json:"url,omitempty"`
+	Direction string   `json:"direction,omitempty"`
+	Node      string   `json:"node_id,omitempty"`
+	Role      string   `json:"role,omitempty"`
+	Name      string   `json:"name,omitempty"`
+	Values    []string `json:"values,omitempty"`
+	DeltaX    float64  `json:"delta_x,omitempty"`
+	DeltaY    float64  `json:"delta_y,omitempty"`
+	Width     int      `json:"width,omitempty"`
+	Height    int      `json:"height,omitempty"`
+	Condition string   `json:"condition,omitempty"`
+	Text      string   `json:"text,omitempty"`
 }
 
 // DailyDriveResult is what a daily.drive did: the steps it sent
-// of the batch's, and the terminal as it is after them, its incarnation
-// cut as a card cuts it.
+// of the batch's, and the terminal or page as it is after them, the
+// terminal's incarnation cut as a card cuts it, or the packet that keeps
+// the captures.
 type DailyDriveResult struct {
 	Done     int          `json:"done"`
 	Total    int          `json:"total"`
 	Terminal *DevTerminal `json:"terminal,omitempty"`
+	URL      string       `json:"url,omitempty"`
+	Title    string       `json:"title,omitempty"`
+	PacketID string       `json:"packet_id,omitempty"`
 }
 
 // DailyDriveCardResult is the card of a daily.drive and its params
