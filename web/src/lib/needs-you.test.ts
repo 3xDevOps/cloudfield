@@ -42,7 +42,7 @@ describe('a checkout the server keeps', () => {
 
 describe("an open session's diff a refusal stopped", () => {
   const refused = (over: Partial<Run> = {}) =>
-    record({ checkout_refused: { since: '2026-08-14T10:05:00Z', error: 'the check of the 2048-byte pack passed its 2h0m0s limit, the longest a check gets' }, ...over })
+    record({ checkout_refused: { since: '2026-08-14T10:05:00Z', error: 'the 2048-byte pack\'s check passed its 2h0m0s maximum' }, ...over })
 
   it('is listed for its owner since the refusal began, opening its changes', () => {
     const stopped = refused()
@@ -202,9 +202,9 @@ const rows: {
   },
   {
     id: 'checkout-refused',
-    run: record({ checkout_refused: { since: '2026-08-14T10:05:00Z', error: 'the check of the 2048-byte pack passed its 2h0m0s limit, the longest a check gets', reported: 'git fsck: missing blob' } }),
+    run: record({ checkout_refused: { since: '2026-08-14T10:05:00Z', error: 'the 2048-byte pack\'s check passed its 2h0m0s maximum', reported: 'git fsck: missing blob' } }),
     ctx: {},
-    reason: 'Diff not current: the check of the 2048-byte pack passed its 2h0m0s limit, the longest a check gets Reported by the session: git fsck: missing blob',
+    reason: 'Diff not current: the 2048-byte pack\'s check passed its 2h0m0s maximum Reported by the session: git fsck: missing blob',
   },
   {
     id: 'failed',

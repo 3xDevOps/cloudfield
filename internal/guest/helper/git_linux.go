@@ -767,13 +767,17 @@ func (s *gitService) Uncarried(ctx context.Context, req *guestpb.UncarriedReques
 	return reply, nil
 }
 
-// gitStatus keeps the reason of an engine error the server has a name for.
+// gitStatus keeps the reason of an engine error the server has a name for,
+// and sends the error as a person reads it (gitengine.ReasonText).
 func gitStatus(err error) error {
 	if reason := gitengine.GitReason(err); reason != "" {
-		return guest.GitStatus(&guest.GitError{Reason: reason, Message: err.Error()})
+		return guest.GitStatus(&guest.GitError{Reason: reason, Message: gitengine.ReasonText(err)})
 	}
 	if _, ok := status.FromError(err); ok {
 		return err
 	}
-	return guest.GitStatus(err)
+	if failure := (*guest.GitError)(nil); errors.As(err, &failure) {
+		return guest.GitStatus(err)
+	}
+	return status.Error(codes.Internal, gitengine.ReasonText(err))
 }

@@ -406,8 +406,8 @@ What to expect:
 - Without Sysbox the CLI has no daemon: `Cannot connect to the Docker daemon at
   unix:///var/run/docker.sock. Is the docker daemon running?`
 - A saved image from before Docker joined the standard image has no CLI.
-  Install it with `sudo apt-get install -y docker.io docker-compose-v2
-  docker-buildx` and `cfd env save`, or `cfd env reset`.
+  Install it with `sudo apt-get update && sudo apt-get install -y docker.io
+  docker-compose-v2 docker-buildx` and `cfd env save`, or `cfd env reset`.
 
 How the boundary differs from the host is in
 [security.md](security.md#the-agent-container).
@@ -882,9 +882,11 @@ workspace variables, your `$HOME` and tool caches, `CLOUDFIELD_RUN_ID` and
 `CLOUDFIELD_WORKSPACE_ID`. Each is also set under its old `AETHER_` name with
 the same value.
 
-Install system packages with `sudo`, for example `sudo apt-get install -y
-libpq-dev`. In a Default session that `sudo` runs without asking anyone, since no
-agent has started yet; a Root session's is the image's own. An Isolated session's
+Install system packages with `sudo`, for example `sudo apt-get update && sudo
+apt-get install -y libpq-dev`. The standard image ships without package lists,
+so an install without the update fails with `E: Unable to locate package`. In
+a Default session that `sudo` runs without asking anyone, since no agent has
+started yet; a Root session's is the image's own. An Isolated session's
 fails with `sudo: an isolated session cannot run commands as root`, and so does
 its launch.
 

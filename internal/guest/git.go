@@ -834,7 +834,7 @@ func gitErr(op, key string, err error) error {
 	st := status.Convert(err)
 	for _, detail := range st.Details() {
 		if failure, ok := detail.(*guestpb.GitFailure); ok {
-			return &GitError{Reason: GitReason(truncate(failure.GetReason())), Message: fmt.Sprintf("guest: %s %s: %s", op, key, truncate(st.Message()))}
+			return fmt.Errorf("guest: %s %s: %w", op, key, &GitError{Reason: GitReason(truncate(failure.GetReason())), Message: truncate(st.Message())})
 		}
 	}
 	return fmt.Errorf("guest: %s %s: %w", op, key, err)

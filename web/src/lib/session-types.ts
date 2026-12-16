@@ -183,16 +183,16 @@ export interface SessionScreen {
   memory?: SessionScreenMemory
 }
 
-/** What the rule chip shows: the person's words and the server's sentence;
- * a parked request's chip also carries the context level that parked it and
- * the payload hash Save rule sends back. On a judged chip the sentence is the
- * nearest enforced rule's, offered as Enforce this. */
+/** What the rule chip shows: a saved rule's words and the server's
+ * sentence. A parked request's chip carries only the context level that
+ * parked it and why; its words are read with assistant.memory.rules.request.
+ * On a judged chip the sentence is the nearest enforced rule's, offered as
+ * Enforce this. */
 export interface SessionScreenRule {
-  words: string
+  words?: string
   sentence?: string
   enforcement?: string
   level?: string
-  payload_hash?: string
   /** Why a parked request waits: 'level' (see level), 'temporary' or 'memory_off'. */
   parked_by?: string
 }

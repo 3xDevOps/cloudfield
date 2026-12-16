@@ -11,6 +11,8 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 	"github.com/pmezard/go-difflib/difflib"
+
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 const (
@@ -76,6 +78,11 @@ type toolState struct {
 	updated       uint64
 	// ended is set when a turn ends.
 	ended bool
+	// present marks a call of the Assistant's aether_present tool, which
+	// a later update may no longer show. words is the text of its input
+	// that may repeat the member, which its stored error may not quote.
+	present bool
+	words   []string
 }
 
 func newProjector(emit func(Item), arm func(), activity func(kind, target string)) *projector {
@@ -299,6 +306,116 @@ func claudeMeta(meta map[string]any) (parent, toolName string) {
 		toolName = ""
 	}
 	return parent, toolName
+}
+
+// claudePresent is Claude Code's tool name for a call of the Assistant's
+// aether_present tool. Codex sends no tool name: it titles the call
+// codexPresent and sends its input as {server, tool, arguments}.
+var (
+	claudePresent = "mcp__" + protocol.MCPServer + "__" + protocol.PresentTool
+	codexPresent  = protocol.MCPServer + ": " + protocol.PresentTool
+)
+
+func presentCall(c *ToolCall) bool {
+	if c.ToolName != "" {
+		return c.ToolName == claudePresent
+	}
+	var in struct {
+		Server string `json:"server"`
+		Tool   string `json:"tool"`
+	}
+	return c.Title == codexPresent || json.Unmarshal(c.RawInput, &in) == nil && in.Server == protocol.MCPServer && in.Tool == protocol.PresentTool
+}
+
+// presentWords is the text of a screen request's input that may repeat the
+// member: its reason, and its body's words and quoted or summed-up reason.
+func presentWords(raw json.RawMessage) []string {
+	var in map[string]any
+	if json.Unmarshal(raw, &in) != nil {
+		return nil
+	}
+	if args, ok := in["arguments"].(map[string]any); ok {
+		in = args
+	}
+	body, _ := in["body"].(map[string]any)
+	why, _ := body["reason"].(map[string]any)
+	var out []string
+	for _, v := range []any{in["reason"], body["words"], why["quote"], why["summary"]} {
+		if s, ok := v.(string); ok && s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// refusedResult reports whether c's result, as its output, a text block or
+// Codex's {result, error} output, is a request the server refused, which
+// holds no sentence.
+func refusedResult(c *ToolCall) bool {
+	var texts []string
+	var out string
+	var codex struct {
+		Result struct {
+			Content []Content `json:"content"`
+		} `json:"result"`
+	}
+	if json.Unmarshal(c.RawOutput, &out) == nil {
+		texts = append(texts, out)
+	} else if json.Unmarshal(c.RawOutput, &codex) == nil {
+		for _, block := range codex.Result.Content {
+			texts = append(texts, block.Text)
+		}
+	}
+	for _, block := range c.Content {
+		texts = append(texts, block.Text)
+	}
+	for _, text := range texts {
+		var res struct {
+			Request struct {
+				State string `json:"state"`
+			} `json:"request"`
+		}
+		if json.Unmarshal([]byte(strings.TrimSpace(text)), &res) == nil && res.Request.State == protocol.PresentRefused {
+			return true
+		}
+	}
+	return false
+}
+
+// quotes reports whether c's result or content holds any of words.
+func quotes(c *ToolCall, words []string) bool {
+	b, _ := json.Marshal([]any{c.RawOutput, c.Content})
+	for _, w := range words {
+		escaped, _ := json.Marshal(w)
+		if strings.Contains(string(b), strings.Trim(string(escaped), `"`)) {
+			return true
+		}
+	}
+	return false
+}
+
+// presentInput is what a screen request's item keeps of its input: its
+// version and kind, no text the agent wrote. Codex wraps the input as
+// {server, tool, arguments}.
+func presentInput(raw json.RawMessage) json.RawMessage {
+	var in map[string]json.RawMessage
+	if json.Unmarshal(raw, &in) != nil {
+		return nil
+	}
+	if args, ok := in["arguments"]; ok {
+		in = nil
+		if json.Unmarshal(args, &in) != nil {
+			return nil
+		}
+	}
+	kept := map[string]json.RawMessage{}
+	for _, key := range []string{"v", "kind"} {
+		if v, ok := in[key]; ok {
+			kept[key] = v
+		}
+	}
+	b, _ := json.Marshal(kept)
+	return b
 }
 
 // launchedTask is the id of the background task a Claude Code tool result
@@ -530,6 +647,14 @@ func (p *projector) tool(id string, patch toolPatch) {
 		var cut bool
 		c.RawOutput, cut = capRaw(withoutPictures(patch.rawOutput, false), maxRawBytes)
 		st.truncated = st.truncated || cut
+	}
+	st.present = st.present || presentCall(c)
+	if st.present {
+		st.words = append(st.words, presentWords(c.RawInput)...)
+		c.RawInput = presentInput(c.RawInput)
+		if failed := c.Status == string(acp.ToolCallStatusFailed); !failed && !refusedResult(c) || quotes(c, st.words) {
+			c.RawOutput, c.Content = nil, nil
+		}
 	}
 	for _, key := range []string{"terminal_output", "terminal_output_delta"} {
 		if out, ok := patch.meta[key].(map[string]any); ok {

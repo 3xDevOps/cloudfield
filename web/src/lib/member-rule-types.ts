@@ -102,6 +102,18 @@ export interface MemberRuleRead {
 
 /** Typed on the page: always a judged narrowing. `merges` lists active judged rules the new one replaces.
  * From a rule chip: `request_id` and the `payload_hash` the chip showed save the parked request's stored body. */
+/** A rule request as its chip shows it (internal/protocol/member_rule.go
+ * RulesRequestResult): only a waiting one has words. */
+export interface RuleRequest {
+  request_id: string
+  state: string
+  words?: string
+  reason?: string
+  sentence?: string
+  enforcement?: string
+  payload_hash?: string
+}
+
 export interface MemberRuleAddParams {
   words?: string
   request_id?: string
