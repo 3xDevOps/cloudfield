@@ -2,6 +2,7 @@ package sshd
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -123,6 +124,15 @@ func (d *driveDev) browserCall(run domain.Run, p control.Principal, method strin
 				return nil, err, true
 			}
 			fence = protocol.DevControlFence{ControlSessionID: snap.SessionID, ControlGeneration: snap.Generation}
+			d.mu.Lock()
+			fails := d.browser.fails
+			d.mu.Unlock()
+			if fails != nil {
+				// A first open that fails gives back the lease it took, as
+				// the scheduler does, and hands none off.
+				_ = d.ctl.ReleaseSurface(string(run.ID), browserSurfaceOf(browserOne), p, snap.SessionID, snap.Generation, func() error { return nil })
+				return nil, fmt.Errorf("browser open: %w", fails), true
+			}
 		}
 		err := fenced(browserOne, fence, "open:"+req.URL, func() {
 			d.browser.session = browserOne
@@ -637,8 +647,8 @@ func TestDailyBrowserFailuresInFixedWords(t *testing.T) {
 	dev.mu.Lock()
 	dev.before, dev.browser.fails = nil, fmt.Errorf("%w: the session is asleep; wake it first", scheduler.ErrInvalidTransition)
 	dev.mu.Unlock()
-	if _, perr := driveCard(t, e, e.member.ID, click); perr == nil || !strings.HasSuffix(perr.Message, "the session is asleep; wake it first") {
-		t.Errorf("card read of a sleeping session = %+v, want the server's words", perr)
+	if _, perr := driveCard(t, e, e.member.ID, click); perr == nil || perr.Message != "daily.drive: the session is not awake; wake or resume it, then ask again" {
+		t.Errorf("card read of a sleeping session = %+v, want fixed words", perr)
 	}
 	transport := fmt.Errorf("browser companion: %w", errors.New("read tcp 10.0.0.2:51234: connection reset after <title>Order 42 for Pat</title>"))
 	dev.mu.Lock()
@@ -686,6 +696,27 @@ func TestDailyBrowserFailuresInFixedWords(t *testing.T) {
 	if _, perr := runDrive(t, e, e.member.ID, "card-step-ran", card, card.Params); perr == nil || perr.Message != "Stopped after step 1: the browser did not complete the step." {
 		t.Errorf("step that failed after it took effect = %+v, want it counted, in fixed words", perr)
 	}
+	deadline := fmt.Errorf("browser companion did not become ready: %w: %v", context.DeadlineExceeded,
+		errors.New("dial unix /var/lib/cloudfield/browser/run-1/control/browser.sock: connect: no such file or directory"))
+	dev.mu.Lock()
+	dev.before, dev.browser.fails = nil, deadline
+	dev.mu.Unlock()
+	if _, perr := driveCard(t, e, e.member.ID, click); perr == nil || perr.Message != "daily.drive: the browser could not read the page; ask again in a moment" {
+		t.Errorf("card read that timed out = %+v, want fixed words", perr)
+	}
+	dev.mu.Lock()
+	dev.browser.fails = nil
+	dev.before = func(method string) {
+		if method == protocol.MethodDevBrowserAction {
+			dev.mu.Lock()
+			dev.browser.fails = deadline
+			dev.mu.Unlock()
+		}
+	}
+	dev.mu.Unlock()
+	if _, perr := runDrive(t, e, e.member.ID, "card-step-times-out", card, card.Params); perr == nil || perr.Message != "Stopped at step 1: the browser did not complete the step." {
+		t.Errorf("step that timed out = %+v, want fixed words", perr)
+	}
 	dev.mu.Lock()
 	dev.before = nil
 	dev.browser.fails, dev.browser.unavailable = nil, "chromium exited: <title>Order 42 for Pat</title>"
@@ -693,6 +724,26 @@ func TestDailyBrowserFailuresInFixedWords(t *testing.T) {
 	if _, perr := driveCard(t, e, e.member.ID, click); perr == nil || perr.Message != "daily.drive: the browser is unavailable; the session's Browser tab says why" {
 		t.Errorf("unavailable browser = %+v", perr)
 	}
+}
+
+// TestDailyBrowserFirstOpenFailureNamesNobody: a first open that fails
+// before the browser's lease is handed off says the browser is
+// unavailable, in fixed words, and names nobody as taking over.
+func TestDailyBrowserFirstOpenFailureNamesNobody(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	dev.mu.Lock()
+	dev.browser.session, dev.browser.page = "", protocol.DevBrowserPage{}
+	dev.mu.Unlock()
+	open := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveBrowserOpen, RunID: string(e.run.ID), URL: "http://localhost:3000/"})
+	dev.mu.Lock()
+	dev.browser.fails = fmt.Errorf("browser companion did not become ready: %w: %v", context.DeadlineExceeded, errors.New("dial unix /run/browser.sock: connect: refused"))
+	dev.mu.Unlock()
+	_, perr := runDrive(t, e, e.member.ID, "card-first-open", open, open.Params)
+	if want := "Stopped at step 1: the browser is unavailable; the session's Browser tab says why."; perr == nil || perr.Message != want {
+		t.Fatalf("first open that failed = %+v, want %q", perr, want)
+	}
+	browserFree(t, e, browserOne)
 }
 
 // TestAssistantBrowserLeaseRules: a browser batch holds the browser only

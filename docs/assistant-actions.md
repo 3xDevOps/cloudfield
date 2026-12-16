@@ -587,7 +587,7 @@ scheduler: shell limit reached: starting a shell would close the ended tab tab-2
 
 Making a browser card reads the session as it is: on a session asleep or
 falling asleep the Assistant makes no card, gets
-`scheduler: invalid session state transition: the session is asleep; wake it first`,
+`daily.drive: the session is not awake; wake or resume it, then ask again`,
 and wakes nothing. An approved drive card wakes a sleeping session but
 never builds it a sandbox. A
 session with none, released or with its sandbox removed while it slept,
@@ -726,9 +726,11 @@ or restarted while they run, the card says
 `Stopped at step 2: the Assistant no longer holds the browser.` A failure
 the browser or its connection reports reads
 `Stopped at step 2: the browser did not complete the step.`, or
-`Stopped: the browser did not complete the step.` before the first step.
+`Stopped: the browser did not complete the step.` before the first step,
+and a first open that fails reads
+`Stopped at step 1: the browser is unavailable; the session's Browser tab says why.`
 The Assistant never gets the page's, the browser's or the connection's
-own words for a failure, only refused authority as it is: a card it
+own words for a failure, a timeout included, only fixed sentences: a card it
 cannot make reads `daily.drive: the browser is unavailable; the session's Browser tab says why`
 or `daily.drive: the browser could not read the page; ask again in a moment`.
 The Assistant

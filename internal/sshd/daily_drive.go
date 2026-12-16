@@ -710,8 +710,10 @@ func (s *Server) driveBatch(ctx context.Context, member domain.MemberID, card st
 		if errors.Is(err, control.ErrOccupied) {
 			return nil, someoneDriving(b.name)
 		}
-		if err != nil && b.surface.Kind == string(control.SurfaceBrowser) && !assistantMayRead(err) {
-			return nil, &protocol.Error{Code: protocol.CodeConflict, Message: "Stopped: the browser did not complete the step."}
+		if err != nil && b.surface.Kind == string(control.SurfaceBrowser) {
+			if err = browserWords(err); err == nil {
+				return nil, &protocol.Error{Code: protocol.CodeConflict, Message: "Stopped: the browser did not complete the step."}
+			}
 		}
 		if err != nil {
 			return nil, rpcError(err)

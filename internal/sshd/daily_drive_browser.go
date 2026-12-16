@@ -368,15 +368,23 @@ func (s *Server) browserBatch(member domain.MemberID, c driveChange) driveSurfac
 	// person who took over is named, not the failure.
 	b.send = func(ctx context.Context, i int, hold *driveHold, out *protocol.DailyDriveResult) error {
 		err := send(ctx, i, hold, out)
-		if err != nil && !assistantMayRead(err) {
-			if lost := s.stillHolds(c, member, hold); lost != nil {
-				return keepRan(err, lost)
-			}
+		if err == nil || browserWords(err) != nil {
+			return keepRan(err, quiet(err))
+		}
+		if hold.fence.ControlGeneration == 0 {
+			// A first open that failed handed off no lease, so nobody took
+			// it over.
+			return errBrowserUnavailable
+		}
+		if lost := s.stillHolds(c, member, hold); lost != nil {
+			return keepRan(err, lost)
 		}
 		return keepRan(err, quiet(err))
 	}
 	return b
 }
+
+var errBrowserUnavailable = &protocol.Error{Code: protocol.CodeUnavailable, Message: "the browser is unavailable; the session's Browser tab says why."}
 
 var errNotReset = &protocol.Error{Code: protocol.CodeConflict, Message: "the page changed; the browser was not reset."}
 
@@ -407,24 +415,30 @@ func (s *Server) stillHolds(c driveChange, member domain.MemberID, hold *driveHo
 	return nil
 }
 
-// browserRead is the refusal of a card whose read of the browser failed:
-// a failure the Assistant may read as it is, such as a refused
-// authorization; any other, in the page's, the browser's or its
-// connection's words, in fixed ones.
+// browserRead is the refusal of a card whose read of the browser failed,
+// in the words browserWords gives it, or fixed ones.
 func browserRead(err error) *protocol.Error {
-	if !assistantMayRead(err) {
+	switch words := browserWords(err); {
+	case words == nil:
 		return &protocol.Error{Code: protocol.CodeConflict, Message: driveMethod + ": the browser could not read the page; ask again in a moment"}
+	case words == errNotAwake:
+		return &protocol.Error{Code: protocol.CodeConflict, Message: driveMethod + ": " + errNotAwake.Message}
+	default:
+		return rpcError(words)
 	}
-	return rpcError(err)
 }
 
-// quiet puts a failure the Assistant may not read in fixed words: nothing
-// of a page, the browser or its connection reaches the Assistant.
+// quiet is a failure of a step in the words browserWords gives it, or
+// fixed ones: nothing of a page, the browser or its connection reaches
+// the Assistant.
 func quiet(err error) error {
-	if err != nil && !assistantMayRead(err) {
-		return &protocol.Error{Code: protocol.CodeConflict, Message: "the browser did not complete the step."}
+	if err == nil {
+		return nil
 	}
-	return err
+	if words := browserWords(err); words != nil {
+		return words
+	}
+	return &protocol.Error{Code: protocol.CodeConflict, Message: "the browser did not complete the step."}
 }
 
 // keepRan is next, marked as a failure after its step took effect when err
@@ -436,17 +450,35 @@ func keepRan(err, next error) error {
 	return next
 }
 
-// assistantMayRead reports whether a failure of a browser card may reach the
-// Assistant as it is: the server's own sentences, a lease lost or taken,
-// and a refused authority or session, such as one asleep.
-func assistantMayRead(err error) bool {
-	var own *protocol.Error
-	var left *pageLeft
-	return errors.As(err, &own) || errors.As(err, &left) || errors.Is(err, control.ErrStale) || errors.Is(err, control.ErrOccupied) ||
-		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
-		errors.Is(err, permissions.ErrDenied) || errors.Is(err, errWriteDenied) || errors.Is(err, errMemberRemoved) || errors.Is(err, errMemberPending) ||
-		errors.Is(err, errNoSession) || errors.Is(err, errSessionEnded) || errors.Is(err, store.ErrNotFound) ||
-		errors.Is(err, scheduler.ErrInvalidTransition)
+var errNotAwake = &protocol.Error{Code: protocol.CodeConflict, Message: "the session is not awake; wake or resume it, then ask again"}
+
+// browserWords is a failure of a browser card's call as the Assistant may
+// read it, whose text is fixed whatever wrapped it: the server's own
+// sentence or a page that left its host, as the call returned it; a lease
+// lost or taken, or a refused authority or session, as its sentinel; a
+// session not awake in one sentence. Any other failure, a deadline
+// included, is nil.
+func browserWords(err error) error {
+	top := err
+	if ran := (*scheduler.CallRanError)(nil); errors.As(err, &ran) {
+		top = ran.Err
+	}
+	switch top := top.(type) {
+	case *protocol.Error:
+		return top
+	case *pageLeft:
+		return top
+	}
+	for _, known := range []error{control.ErrStale, control.ErrOccupied, permissions.ErrDenied, errWriteDenied, errMemberRemoved, errMemberPending,
+		errNoSession, errSessionEnded, store.ErrNotFound} {
+		if errors.Is(err, known) {
+			return known
+		}
+	}
+	if errors.Is(err, scheduler.ErrInvalidTransition) || errors.Is(err, scheduler.ErrNoLiveEnvironment) {
+		return errNotAwake
+	}
+	return nil
 }
 
 // browserURLKept is how many characters of a page's address the browser
