@@ -198,3 +198,18 @@ test('after an uncertain delivery the same notes keep their key and the warning,
   expect(keys[1]).not.toBe(keys[0])
   expect(screen.getByRole('status').textContent).toContain(warning)
 })
+
+test('a receipt of sent over a message reread as not sent or uncertain never reads as sent', async () => {
+  const user = userEvent.setup()
+  const client = fakeApi()
+  vi.mocked(client.runCaptureFeedback)
+    .mockResolvedValueOnce({ receipt: 'sent', message: roomMessage({ kind: 'steer_request', state: 'not_sent', failure: { code: 'agent_refused', message: 'the agent refused the prompt' } }) })
+    .mockResolvedValueOnce({ receipt: 'sent', message: roomMessage({ kind: 'steer_request', state: 'uncertain', failure: { code: 'write_uncertain', message: 'the terminal write failed part-way' } }) })
+  open(client)
+  tap(await screen.findByAltText('The capture'), 10, 10)
+  await user.click(screen.getByRole('button', { name: 'Send to session' }))
+  expect((await screen.findByRole('alert')).textContent).toBe('Not sent: the agent refused the prompt')
+  await user.click(screen.getByRole('button', { name: 'Send to session' }))
+  expect((await screen.findByRole('status')).textContent).toContain('Delivery uncertain: the terminal write failed part-way. Check Fix login before sending again.')
+  expect(screen.queryByText(/Sent/)).toBeNull()
+})

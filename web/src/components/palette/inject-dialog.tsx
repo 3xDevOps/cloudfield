@@ -23,7 +23,9 @@ import { useStore } from '@/store'
 export function deliveryLabel(result: RoomPostResult): string {
   if (result.message.awaits_conversation) return 'held until a conversation opens'
   if (result.message.state === 'sent' && result.message.agent_delivery === 'queued') return 'queued'
-  switch (result.receipt ?? result.message.state) {
+  // A message reread after the post can show a failure the receipt did not.
+  const failed = result.message.state === 'not_sent' || result.message.state === 'uncertain'
+  switch (failed ? result.message.state : (result.receipt ?? result.message.state)) {
     case 'queued':
       return 'queued'
     case 'sent':
