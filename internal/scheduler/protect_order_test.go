@@ -81,8 +81,13 @@ func TestAMessageSentDuringProtectIsCancelledOrTaken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("send: %v", err)
 	}
-	if err := <-protected; err != nil {
-		t.Fatalf("Protect: %v", err)
+	select {
+	case err := <-protected:
+		if err != nil {
+			t.Fatalf("Protect: %v", err)
+		}
+	case <-time.After(waitTimeout):
+		t.Fatal("the message was never recorded as sent")
 	}
 	toldTheSender(t, e, sub, r.Message.ID, store.RoomMessageCancelled)
 	endTheTurn(t, e, run.ID)
@@ -131,6 +136,81 @@ func TestAHeldMessageIsTypedOnlyIfStillWaiting(t *testing.T) {
 		t.Fatalf("typed %q into the protected session", got)
 	}
 	stillCancelled(t, e.testEnv, id)
+}
+
+// takeHookStore is the store the scheduler takes messages through, calling
+// took after each message it takes.
+type takeHookStore struct {
+	store.Store
+	took func()
+}
+
+func (s takeHookStore) TakeRoomMessage(ctx context.Context, id string) (bool, error) {
+	taken, err := s.Store.TakeRoomMessage(ctx, id)
+	if taken {
+		s.took()
+	}
+	return taken, err
+}
+
+// A held message is taken and typed inside the session's control
+// admission: a protection that comes once it is taken waits for the line,
+// and the message reads sent.
+func TestAHeldMessageIsTakenAndTypedBeforeProtectRuns(t *testing.T) {
+	t.Parallel()
+	const body = "typed as it is protected"
+	var (
+		once       sync.Once
+		midway     bool
+		runID      domain.RunID
+		protectNow func()
+		protected  = make(chan error, 1)
+	)
+	// The room and the scheduler share one control service, as in the server.
+	ctl := control.New(control.Config{})
+	e := newTerminalEnv(t, func(cfg *Config) {
+		cfg.Control = ctl
+		cfg.Store = takeHookStore{Store: cfg.Store, took: func() {
+			once.Do(func() {
+				if ctl.TryAdmit(string(runID), func() error { return nil }) == nil {
+					midway = true
+					protectNow()
+					return
+				}
+				go protectNow()
+			})
+		}}
+	})
+	runID = e.launchTerminal(t, "omp", true)
+	e.agentExits(t, runID, "0")
+	e.sleepRun(t, runID)
+	run, err := e.db.GetRun(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	room, send, _ := protectedRoom(t, e.testEnv, run, func(cfg *collab.Config) { cfg.Control = ctl })
+	protectNow = func() { protected <- room.Protect(context.Background(), runID, e.member.ID) }
+	id := queuedSend(t, send, body)
+	if err := e.sched.Resume(t.Context(), runID, e.member.ID); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	select {
+	case err := <-protected:
+		if err != nil {
+			t.Fatalf("Protect: %v", err)
+		}
+	case <-time.After(waitTimeout):
+		t.Fatal("the held message was never taken")
+	}
+	if midway {
+		t.Fatal("the session was protected between taking the message and typing it")
+	}
+	if got := e.typed(runID); !slices.Contains(got, body) {
+		t.Fatalf("typed %q, want the taken message", got)
+	}
+	if m, err := e.db.GetRoomMessage(t.Context(), id); err != nil || m.State != store.RoomMessageSent || m.AgentDelivery != store.AgentDelivered {
+		t.Fatalf("the typed message is %+v, %v; want it sent and taken", m, err)
+	}
 }
 
 // A release stops the agent with the session's held messages out of the

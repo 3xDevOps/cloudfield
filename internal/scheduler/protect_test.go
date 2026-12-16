@@ -337,10 +337,22 @@ func TestASavedMessageTakenUpDuringProtectIsNeverDelivered(t *testing.T) {
 	if err := e.interrupt(t, run); err != nil {
 		t.Fatalf("Interrupt of the woken turn: %v", err)
 	}
+	reachedAfter(t, e, mr.acpRuntime, run.ID)
 	if n := agentsGot(mr.acpRuntime, body); n != 0 {
 		t.Fatalf("the agent got the message %d times", n)
 	}
 	stillCancelled(t, e, id)
+}
+
+// reachedAfter sends run's agent a prompt of the server's and waits for the
+// agent to get it, after every prompt queued before it.
+func reachedAfter(t *testing.T, e *testEnv, rt *acpRuntime, run domain.RunID) {
+	t.Helper()
+	const after = "the server's prompt after"
+	if _, err := e.sched.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: after}, false, nil); err != nil {
+		t.Fatalf("Inject: %v", err)
+	}
+	waitFor(t, "the later prompt to reach the agent", func() bool { return agentsGot(rt, after) == 1 })
 }
 
 // Deliver now and protection share the session's control admission, so
