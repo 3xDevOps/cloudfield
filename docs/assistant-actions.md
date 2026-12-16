@@ -571,7 +571,10 @@ The card's steps run only while nobody drives the shell:
 Assistant then holds the shell, and its toolbar reads **The Assistant
 controls this shell.**, until the steps end, for at most 2 minutes. While
 they run, the card shows **Stop**, which stays at the card's foot on a
-phone. The steps end before the next one, and the card says why:
+phone. Stop pressed before the first step runs none of them; a start card
+has no Stop. If the steps already ended, Stop says
+`Nothing to stop: the steps already ended.` The steps end before the next
+one, and the card says why:
 
 - `Stopped at step 2: you pressed Stop.`
 - `Stopped at step 2: Pat took over.`, after **Take control** in the Terminal

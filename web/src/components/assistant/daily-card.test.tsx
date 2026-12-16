@@ -508,4 +508,18 @@ describe('a terminal card', () => {
     render(<ActionCard action={action('succeeded')} />)
     for (const n of ['✓ 1', '✓ 2', '✓ 3']) expect(screen.getByText(n)).toBeTruthy()
   })
+
+  it('says so when Stop finds no batch left to end', async () => {
+    vi.mocked(api.dailyDriveStop).mockClear().mockResolvedValue({ stopped: false })
+    render(<ActionCard action={action('approved')} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    await waitFor(() => expect(screen.getByText('Nothing to stop: the steps already ended.')).toBeTruthy())
+    expect(screen.queryByText('Stopping before the next step.')).toBeNull()
+  })
+
+  it('shows no Stop on a start, which Stop cannot end', () => {
+    const start = action('approved')
+    render(<ActionCard action={{ ...start, input: { action: 'terminal_start', run_id: 'run_push' } }} />)
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
+  })
 })
