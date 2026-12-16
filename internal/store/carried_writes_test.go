@@ -319,3 +319,75 @@ func TestANewSubsessionOfAnOldMarkIsNoWriterWithNoLaunchRule(t *testing.T) {
 		t.Error("the carry scope read at open does not hold the subsession started without the rule")
 	}
 }
+
+// TestStartCarryingRecordsTheWriterOfADeletedRoot: once carrying starts
+// again, the sessions started without the launch rule in a tree whose root
+// was deleted write as carried for the member the root's row marks, as
+// written and as read at the next open. A confined sandbox of a session no
+// writer is named for leaves it out of the writer scope.
+func TestStartCarryingRecordsTheWriterOfADeletedRoot(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := templateDBPath(t)
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetCarryLaunch(LaunchRule(time.Now))
+	w, m, _ := levelGrantMember(t, db)
+	root := mustCreateRun(t, db, w.ID, m.ID, domain.RunRunning)
+	mustMarked(t, db, root.ID, true, "a root carried from its launch")
+	if err = db.RecordCarrySandbox(ctx, CarrySandbox{RunID: root.ID, Sandbox: "sb-fallback", Reason: "no_proxy", StartedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	reopen := func() {
+		t.Helper()
+		if err = db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if db, err = Open(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reopen()
+	child := childOf(t, db, root, m.ID, "without the rule")
+	key := "under the subsession"
+	c, _, err := db.ReserveChild(ctx, &domain.ChildReservation{ParentRunID: child.ID, RootRunID: root.ID, TreeKey: string(root.ID),
+		WorkspaceID: w.ID, OwnerID: m.ID, AccountID: m.ID, Harness: "claude", Mode: domain.LaunchTUI, Purpose: key, Task: key,
+		IdempotencyKey: key, RequestHash: key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grandchild := &domain.Run{ID: c.RunID, WorkspaceID: w.ID, MemberID: m.ID, Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Task: key}
+	if err = db.CreateRunWithID(ctx, grandchild); err != nil {
+		t.Fatal(err)
+	}
+	unmarked := mustCreateRun(t, db, w.ID, m.ID, domain.RunRunning)
+	ownerless := childOf(t, db, unmarked, m.ID, "under a root never carried")
+	for _, run := range []domain.RunID{child.ID, grandchild.ID} {
+		mustWroteCarried(t, db, run, "", "a session started without the rule")
+	}
+	for _, gone := range []domain.RunID{root.ID, unmarked.ID} {
+		if err = db.DeleteRun(ctx, gone); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reopen()
+	if err = db.StartCarrying(ctx, LaunchRule(time.Now)); err != nil {
+		t.Fatal(err)
+	}
+	for _, run := range []domain.RunID{child.ID, grandchild.ID} {
+		mustWroteCarried(t, db, run, m.ID, "a session of a deleted root, once carrying starts again")
+	}
+	if err = db.RecordCarrySandbox(ctx, CarrySandbox{RunID: ownerless.ID, Sandbox: "sb-confined", Confined: true, StartedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if db.scope.wrote(ownerless.ID) {
+		t.Error("the carry scope holds as a writer a session no carried writer was recorded for")
+	}
+	reopen()
+	t.Cleanup(func() { _ = db.Close() })
+	for _, run := range []domain.RunID{child.ID, grandchild.ID} {
+		mustWroteCarried(t, db, run, m.ID, "a session of a deleted root, at the next open")
+	}
+}

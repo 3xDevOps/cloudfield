@@ -624,7 +624,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	}
 	s.mu.Unlock()
 	if line != "" {
-		s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, line)
+		s.publishAgentNote(ctx, run.WorkspaceID, run.ID, "", line)
 	}
 	s.startSupervision(entry)
 	if shell == "" || s.shellStarted(ctx, cid) {

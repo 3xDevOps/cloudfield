@@ -276,7 +276,7 @@ func (d *DB) RecordCarrySandbox(ctx context.Context, s CarrySandbox) error {
 			return nil
 		}
 		adds.run(s.RunID)
-		return stamp(ctx, tx, adds, `UPDATE runs SET carried_writer = (`+treeOwner+`) WHERE id = ?1 AND carried_writer IS NULL RETURNING id`, s.RunID)
+		return stamp(ctx, tx, adds, `UPDATE runs SET carried_writer = `+writerOwner+` WHERE id = ?1 AND carried_writer IS NULL RETURNING id, carried_writer`, s.RunID)
 	})
 	if err != nil {
 		return fmt.Errorf("store: record carry sandbox: %w", err)

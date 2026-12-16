@@ -710,6 +710,7 @@ func TestCarriedTextSweep(t *testing.T) {
 		rootTask    = "carried root task typed by a person"
 		otherTask   = "an ordinary session outside the tree"
 		cyTask      = "another member's session"
+		resumedTask = "a carried session released and resumed"
 		branchWord  = "walrusbranch"
 		childTask   = branchWord + " words fill the branch name first, then quokkatask"
 		child2Task  = "second subsession waits on its owner now, then quokkatask2"
@@ -723,7 +724,7 @@ func TestCarriedTextSweep(t *testing.T) {
 		mail        = "quokkamail for a teammate"
 	)
 	transcript := sweepCanary
-	for _, task := range []string{rootTask, otherTask, cyTask, child2Task} {
+	for _, task := range []string{rootTask, otherTask, cyTask, child2Task, resumedTask} {
 		e.e2e(t).script(task, func(*e2eContainer) { <-release })
 	}
 	e.e2e(t).script(childTask, func(c *e2eContainer) {
@@ -768,10 +769,11 @@ func TestCarriedTextSweep(t *testing.T) {
 	root := e.launch(t, ada, rootTask, "fake")
 	other := e.launch(t, ada, otherTask, "fake")
 	cySession := e.launch(t, cyCtrl, cyTask, "fake")
+	resumed := e.launch(t, ada, resumedTask, "fake")
 	rootSocket := waitCoordSocket(t, e.coordDir(root.ID))
 	otherSocket := waitCoordSocket(t, e.coordDir(other.ID))
 	cySocket := waitCoordSocket(t, e.coordDir(cySession.ID))
-	if _, err := srv.srv.db.AdoptCarriedTrees(ctx, e.ada.id, []domain.RunID{domain.RunID(root.ID)}, "dev-test", time.Now()); err != nil {
+	if _, err := srv.srv.db.AdoptCarriedTrees(ctx, e.ada.id, []domain.RunID{domain.RunID(root.ID), domain.RunID(resumed.ID)}, "dev-test", time.Now()); err != nil {
 		t.Fatalf("carry the root's tree: %v", err)
 	}
 	if err := srv.srv.db.SetRunTitle(ctx, domain.RunID(root.ID), agentTitle); err != nil {
@@ -787,6 +789,23 @@ func TestCarriedTextSweep(t *testing.T) {
 	if err := srv.srv.sched.CarrySessions().Note(ctx, domain.RunID(root.ID), e.ada.id, "Ada allowed the force push of cloudfield/"+transcript+"forced (o1..n1).", true); err != nil {
 		t.Fatalf("note a carry decision on the root: %v", err)
 	}
+	// A released carried session resumed in a new sandbox: the line about
+	// it names the branch its agent named.
+	if err := srv.srv.db.SetRunBranch(ctx, domain.RunID(resumed.ID), "cloudfield/"+transcript+"resumed", domain.BranchByAgent); err != nil {
+		t.Fatalf("name the carried session's branch: %v", err)
+	}
+	if err := ada.Call(protocol.MethodRunRelease, protocol.RunReleaseParams{RunID: resumed.ID}, nil); err != nil {
+		t.Fatalf("release the carried session: %v", err)
+	}
+	waitFor(t, time.Minute, "the released session's sandbox gone", func() bool {
+		return srv.srv.sched.Sandbox(domain.RunID(resumed.ID)).State == protocol.SandboxNone
+	})
+	if err := ada.Call(protocol.MethodRunResume, protocol.RunResumeParams{RunID: resumed.ID}, nil); err != nil {
+		t.Fatalf("resume the carried session: %v", err)
+	}
+	waitFor(t, time.Minute, "the resumed session's new sandbox", func() bool {
+		return srv.srv.sched.Sandbox(domain.RunID(resumed.ID)).State == protocol.SandboxAwake
+	})
 	lease, _, err := srv.srv.control.Acquire(root.ID, string(di.ID), "di-tab", false)
 	if err != nil {
 		t.Fatalf("Di takes control of the root: %v", err)
@@ -1168,6 +1187,7 @@ func TestCarriedTextSweep(t *testing.T) {
 		"a failed reset":      {owner["the event stream"], "resetfail"},
 		"a conversation note": {owner["the event stream"], "conv2"},
 		"a carry decision":    {owner["the event stream"], "forced"},
+		"a new sandbox line":  {owner["the event stream"], "resumed"},
 		"terminal.history":    {local(e.ada.id, protocol.MethodTerminalHistory, protocol.RunIDParams{RunID: child.RunID}), "terminal"},
 		"run.acp.history":     {local(e.ada.id, protocol.MethodRunACPHistory, protocol.RunACPHistoryParams{RunID: root.ID}), "acp"},
 		"run.acp.item":        {local(e.ada.id, protocol.MethodRunACPItem, protocol.RunACPItemParams{RunID: root.ID, Seq: 1}), "acp"},
