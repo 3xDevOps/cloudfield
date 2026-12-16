@@ -264,9 +264,9 @@ func (d *DB) applyLevel(ctx context.Context, tx *sql.Tx, c LevelChange) (int, er
 }
 
 // writeLevelGrant writes level's grant in ws unless the grant there is
-// revoked or already holds caps at level. With onlyLevel, as in a
-// workspace the member no longer reaches, it rewrites only a grant a level
-// wrote.
+// revoked, already holds caps at level, or was set by a person: its
+// version stores no level. With onlyLevel, as in a workspace the member no
+// longer reaches, it writes none where there is no grant.
 func writeLevelGrant(ctx context.Context, tx *sql.Tx, member domain.MemberID, ws domain.WorkspaceID, level Level, version int,
 	caps []GrantCapability, w GrantWriter, onlyLevel bool) error {
 	cur, err := getGrant(ctx, tx, member, ws)
@@ -276,7 +276,7 @@ func writeLevelGrant(ctx context.Context, tx *sql.Tx, member domain.MemberID, ws
 	case errors.Is(err, ErrNotFound):
 	case err != nil:
 		return err
-	case cur.Revoked, cur.Level == level && slices.Equal(cur.Capabilities, caps), onlyLevel && cur.Level == "":
+	case cur.Revoked, cur.Level == "", cur.Level == level && slices.Equal(cur.Capabilities, caps):
 		return nil
 	}
 	w.Via = LevelVia

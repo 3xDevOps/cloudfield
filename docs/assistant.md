@@ -1058,7 +1058,7 @@ Your level says what your assistant does without asking: `ask_everything`,
 `answer_routine`, `keep_moving` or `carry`. It is one setting for all your
 workspaces, saved with the `assistant.level.set` method; Cloudfield writes it
 as a grant in each workspace you reach. A workspace where you revoked the
-grant stays revoked. `cfd grant show` prints the level and the one that holds
+grant stays revoked, and one where you set a grant by capabilities keeps it. `cfd grant show` prints the level and the one that holds
 in that workspace:
 
 ```text

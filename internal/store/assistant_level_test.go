@@ -316,6 +316,35 @@ func TestApplyLevelLeavesARevokedWorkspaceRevoked(t *testing.T) {
 	}
 }
 
+// TestApplyLevelLeavesAHandSetGrant: a grant a person set by capabilities
+// holds no level, and no level save or ensure replaces or changes it.
+func TestApplyLevelLeavesAHandSetGrant(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	m, ws := levelMember(t, db, 2)
+	hand, err := db.SetGrant(ctx, GrantChange{Member: m.ID, Workspace: ws[0], Capabilities: []GrantCapability{CapObserve},
+		Writer: GrantWriter{By: m.ID, Via: "cli"}})
+	if err != nil || hand.Level != "" {
+		t.Fatalf("hand-set grant = %+v, %v; want one with no level", hand, err)
+	}
+	for _, l := range []Level{LevelCarry, LevelAskEverything} {
+		if _, err = applyLevel(t, db, levelChange(m.ID, l)); err != nil {
+			t.Fatal(err)
+		}
+		g, gerr := db.GetGrant(ctx, m.ID, ws[0])
+		if gerr != nil || g.Version != hand.Version || g.Level != "" || !slices.Equal(g.Capabilities, hand.Capabilities) {
+			t.Fatalf("hand-set grant after saving %s = %+v, %v; want it unchanged", l, g, gerr)
+		}
+		if g, gerr = db.GetGrant(ctx, m.ID, ws[1]); gerr != nil || g.Level != l {
+			t.Fatalf("other workspace after saving %s = %+v, %v; want the level's grant", l, g, gerr)
+		}
+	}
+	if wrote, err := db.EnsureLevelGrant(ctx, m.ID, ws[0]); err != nil || wrote {
+		t.Fatalf("EnsureLevelGrant over a hand-set grant = %v, %v; want nothing written", wrote, err)
+	}
+}
+
 func TestLevelChangeRecordsWordsDoorDevice(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
