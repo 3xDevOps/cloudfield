@@ -162,30 +162,26 @@ func TestAMessageNotRecordedAsWaitingIsLetGo(t *testing.T) {
 	}
 }
 
-// A held message whose terminal's agent exits once it is taken is not typed
-// into the shell left there: it is given back and stays held.
-func TestAHeldMessageIsNotTypedOnceTheAgentExited(t *testing.T) {
+// A held message whose terminal reads as running no agent when it is typed,
+// though the server's record still says the agent runs, is not typed: it
+// waits again and stays held.
+func TestAHeldMessageIsNotTypedWhileItsTerminalReadsAsRunningNoAgent(t *testing.T) {
 	t.Parallel()
 	const body = "held for the agent"
 	var (
-		once  sync.Once
-		runID domain.RunID
-		e     *terminalEnv
-		took  = make(chan struct{})
+		once sync.Once
+		e    *terminalEnv
+		took = make(chan struct{})
 	)
 	e = newTerminalEnv(t, func(cfg *Config) {
 		cfg.Store = takeHookStore{Store: cfg.Store, took: func() {
 			once.Do(func() {
 				e.sup.setState("exited 0\n")
-				e.sched.mu.Lock()
-				entry := e.sched.runs[runID]
-				e.sched.mu.Unlock()
-				e.sched.setConversationError(entry, "the agent exited with code 0", false)
 				close(took)
 			})
 		}}
 	})
-	runID = e.launchTerminal(t, "omp", true)
+	runID := e.launchTerminal(t, "omp", true)
 	e.agentExits(t, runID, "0")
 	e.sleepRun(t, runID)
 	run, err := e.db.GetRun(t.Context(), runID)
@@ -212,5 +208,8 @@ func TestAHeldMessageIsNotTypedOnceTheAgentExited(t *testing.T) {
 	})
 	if got := e.typed(runID); slices.Contains(got, body) {
 		t.Fatalf("typed %q into the terminal the agent left", got)
+	}
+	if !e.sched.agentNotRunning(runID) {
+		t.Fatal("the record still says the agent runs after the terminal read said it exited")
 	}
 }
