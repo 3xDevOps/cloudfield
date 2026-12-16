@@ -67,9 +67,16 @@ var errUnread = errors.New("no record holds this fact")
 // or are not at the versions the call's decision saw.
 var ErrFactsChanged = errors.New("carry: the facts changed while they were read")
 
-// Read is a Reader for question.answer. It reads the records twice,
-// before and after the rest, and fails with ErrFactsChanged when they
-// differ: versions only grow, so equal reads held together between them.
+// Read is a Reader for question.answer. It reads these records before
+// and after the rest: the question's state, version and options; the
+// session's owner, home member, adoption and whether it ended; the tree's
+// carried state and row version; the member's level and accepted steps;
+// the grant's version and whether a level wrote it; the ceiling's version
+// and what it lets the grant hold; and the Pause that holds. Versions only
+// grow, so equal reads held together between them; a difference fails the
+// read with ErrFactsChanged, which, like every failed read, is a
+// read_error card: "I couldn't check this: a fact it depends on could
+// not be read."
 func (r *QuestionReader) Read(ctx context.Context, c Call) (CallFacts, error) {
 	if c.Method != "question.answer" {
 		return CallFacts{}, fmt.Errorf("carry: no question facts for %s", c.Method)
