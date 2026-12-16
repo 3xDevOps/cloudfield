@@ -21,10 +21,11 @@ type FactStore interface {
 	GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error)
 	QuestionByID(ctx context.Context, id string) (*store.Question, error)
 	MemberLevel(ctx context.Context, member domain.MemberID) (*store.MemberLevel, error)
-	GetGrant(ctx context.Context, member domain.MemberID, ws domain.WorkspaceID) (*store.Grant, error)
-	GetCeiling(ctx context.Context, ws domain.WorkspaceID) (*store.Ceiling, error)
+	// DelegateAuthority reads the grant, the ceiling and the three Pauses
+	// in one transaction; with no grant it holds no ceiling or member's
+	// Pause, which GetPause then reads.
+	DelegateAuthority(ctx context.Context, member domain.MemberID, ws domain.WorkspaceID) (*store.Authority, error)
 	GetPause(ctx context.Context, member domain.MemberID) (*store.Pause, error)
-	GetScopePause(ctx context.Context, scope string) (*store.ScopedPause, error)
 	StepsOn() []int
 }
 
@@ -67,16 +68,17 @@ var errUnread = errors.New("no record holds this fact")
 // or are not at the versions the call's decision saw.
 var ErrFactsChanged = errors.New("carry: the facts changed while they were read")
 
-// Read is a Reader for question.answer. It reads these records before
-// and after the rest: the question's state, version and options; the
-// session's owner, home member, adoption and whether it ended; the tree's
-// carried state and row version; the member's level and accepted steps;
-// the grant's version and whether a level wrote it; the ceiling's version
-// and what it lets the grant hold; and the Pause that holds. Versions only
-// grow, so equal reads held together between them; a difference fails the
-// read with ErrFactsChanged, which, like every failed read, is a
-// read_error card: "I couldn't check this: a fact it depends on could
-// not be read."
+// Read is a Reader for question.answer. It reads the store records
+// before and after the Unread reads and compares what it took from them
+// each time: the call's ids and the steps on; the question's state,
+// version and options; the session's owner, home member, adoption and
+// whether it ended; the tree's carried state and row version; the
+// member's level, accepted steps and what the level withholds; the
+// grant's version, whether a level wrote it, whether it counts and its
+// capabilities; the ceiling's version and what it lets the grant hold;
+// and the Pause that holds. A difference fails the read with
+// ErrFactsChanged, which, like every failed read, is a read_error card:
+// "I couldn't check this: a fact it depends on could not be read."
 func (r *QuestionReader) Read(ctx context.Context, c Call) (CallFacts, error) {
 	if c.Method != "question.answer" {
 		return CallFacts{}, fmt.Errorf("carry: no question facts for %s", c.Method)
@@ -151,7 +153,7 @@ type recordKey struct {
 	// ByLevel is whether a level wrote the grant, counted or not.
 	ByLevel bool
 	// The versions of the question, the carried tree (0 with none), the
-	// grant (0 with none) and the ceiling.
+	// grant (0 with none) and the ceiling (0 with no grant).
 	QuestionVersion, TreeVersion, GrantRowVersion, CeilingVersion int
 }
 
@@ -186,25 +188,24 @@ func (r *QuestionReader) records(ctx context.Context, c Call) (records, error) {
 	if row != nil {
 		k.Tree, k.TreeVersion = row.RootRunID, row.Version
 	}
-	if err = r.levelAndGrant(ctx, &k); err != nil {
+	if err = r.levelAndAuthority(ctx, &k); err != nil {
 		return records{}, err
 	}
 	if s := c.Seen; s != nil && (!k.ByLevel || k.QuestionVersion != s.Question || k.GrantRowVersion != s.Grant || k.CeilingVersion != s.Ceiling) {
 		return records{}, fmt.Errorf("carry: question %s v%d, grant v%d, ceiling v%d, decided at v%d, v%d, v%d: %w",
 			q.ID, k.QuestionVersion, k.GrantRowVersion, k.CeilingVersion, s.Question, s.Grant, s.Ceiling, ErrFactsChanged)
 	}
-	if k.Pause, err = r.pause(ctx, c.Member, run.WorkspaceID); err != nil {
-		return records{}, err
-	}
 	return records{key: k, q: q, run: run}, nil
 }
 
-// levelAndGrant reads into k the member's level, the capabilities it
-// withholds, their grant in k's workspace, which counts only when a
-// level wrote it and it is neither revoked nor expired, and what the
-// ceiling lets that grant hold: what the level that holds under it, as
-// grant.Holds walks it, holds of the grant.
-func (r *QuestionReader) levelAndGrant(ctx context.Context, k *recordKey) error {
+// levelAndAuthority reads into k the member's level and the
+// capabilities it withholds, then in one read their grant in k's
+// workspace, which counts only when a level wrote it and it is neither
+// revoked nor expired, what the ceiling lets that grant hold (what the
+// level that holds under it, as grant.Holds walks it, holds of the
+// grant) and the Pause that holds, in the Decider's order: the server's,
+// the workspace's, the member's, or none.
+func (r *QuestionReader) levelAndAuthority(ctx context.Context, k *recordKey) error {
 	level, err := r.db.MemberLevel(ctx, k.Member)
 	if err != nil {
 		return fmt.Errorf("carry: read the level of %s: %w", k.Member, err)
@@ -214,48 +215,37 @@ func (r *QuestionReader) levelAndGrant(ctx context.Context, k *recordKey) error 
 		preset, held := store.Preset(level.Level, k.StepsOn), store.LevelCapabilities(level.Level, k.StepsOn, level.Accept)
 		k.Withheld = slices.DeleteFunc(preset, func(c store.GrantCapability) bool { return slices.Contains(held, c) })
 	}
-	ceiling, err := r.db.GetCeiling(ctx, k.Workspace)
+	a, err := r.db.DelegateAuthority(ctx, k.Member, k.Workspace)
 	if err != nil {
-		return fmt.Errorf("carry: read the ceiling of %s: %w", k.Workspace, err)
+		return fmt.Errorf("carry: read the grant, ceiling and Pauses of %s in %s: %w", k.Member, k.Workspace, err)
 	}
-	k.CeilingVersion = ceiling.Version
-	g, err := r.db.GetGrant(ctx, k.Member, k.Workspace)
+	if a.Grant == nil {
+		if a.Pause, err = r.db.GetPause(ctx, k.Member); err != nil {
+			return fmt.Errorf("carry: read the Pause of %s: %w", k.Member, err)
+		}
+	}
 	switch {
-	case errors.Is(err, store.ErrNotFound):
-		return nil
-	case err != nil:
-		return fmt.Errorf("carry: read the grant of %s in %s: %w", k.Member, k.Workspace, err)
+	case a.ServerPause != nil:
+		k.Pause = PauseServer
+	case a.WorkspacePause != nil:
+		k.Pause = PauseWorkspace
+	case a.Pause != nil:
+		k.Pause = PauseMember
+	default:
+		k.Pause = PauseNone
 	}
-	k.GrantRowVersion, k.ByLevel = g.Version, g.Level != ""
+	g := a.Grant
+	if g == nil {
+		return nil
+	}
+	k.CeilingVersion, k.GrantRowVersion, k.ByLevel = a.Ceiling.Version, g.Version, g.Level != ""
 	if !k.ByLevel || g.Revoked || g.ExpiresAt != nil && !r.now().Before(*g.ExpiresAt) {
 		return nil
 	}
 	capsOf := func(l store.Level) []store.GrantCapability { return store.GrantHolds(g, l, k.StepsOn) }
 	k.HasGrant, k.GrantVersion, k.GrantCaps = true, g.Version, g.Capabilities
-	k.Ceiling = capsOf(store.UnderCeiling(g.Level, ceiling, capsOf))
+	k.Ceiling = capsOf(store.UnderCeiling(g.Level, a.Ceiling, capsOf))
 	return nil
-}
-
-// pause names the Pause that holds for member in ws, in the Decider's
-// order: the server's, the workspace's, theirs, or none.
-func (r *QuestionReader) pause(ctx context.Context, member domain.MemberID, ws domain.WorkspaceID) (string, error) {
-	for _, s := range []struct{ scope, name string }{{store.ServerScope, PauseServer}, {store.WorkspaceScope(ws), PauseWorkspace}} {
-		p, err := r.db.GetScopePause(ctx, s.scope)
-		if err != nil {
-			return "", fmt.Errorf("carry: read the Pause of %s: %w", s.scope, err)
-		}
-		if p != nil {
-			return s.name, nil
-		}
-	}
-	p, err := r.db.GetPause(ctx, member)
-	if err != nil {
-		return "", fmt.Errorf("carry: read the Pause of %s: %w", member, err)
-	}
-	if p != nil {
-		return PauseMember, nil
-	}
-	return PauseNone, nil
 }
 
 func read1[A, T any](f func(context.Context, A) (T, error), ctx context.Context, a A, what string) (T, error) {

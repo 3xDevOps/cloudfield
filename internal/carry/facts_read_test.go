@@ -226,6 +226,22 @@ func TestTheServersPauseIsNamedBeforeTheWorkspacesAndTheMembers(t *testing.T) {
 	}
 }
 
+// TestTheMembersPauseIsReadWithNoGrant: a member with no grant in the
+// workspace who paused their Assistant reads as paused.
+func TestTheMembersPauseIsReadWithNoGrant(t *testing.T) {
+	f := newFactFixture(t)
+	ctx := context.Background()
+	if _, err := f.db.PauseDelegates(ctx, f.other.ID, store.GrantWriter{By: f.other.ID, Via: "dashboard"}); err != nil {
+		t.Fatal(err)
+	}
+	c := f.call
+	c.Member = f.other.ID
+	got, err := carry.NewQuestionReader(f.svc, f.steps, unread(class.Verdict{})).Read(ctx, c)
+	if err != nil || got.Common.HasGrant || got.Common.Pause != carry.PauseMember {
+		t.Fatalf("Pause %q, grant %v, %v; want the member's Pause and no grant", got.Common.Pause, got.Common.HasGrant, err)
+	}
+}
+
 // TestTheJudgePassesAnAnswerOnlyWhatTheLevelHoldsUnderTheCeiling: on the
 // facts read, the answer.questions judge passes a listed option in a
 // carried, confined child; a ceiling that leaves the grant's level less
@@ -301,12 +317,12 @@ type expiring struct {
 	at time.Time
 }
 
-func (s expiring) GetGrant(ctx context.Context, m domain.MemberID, ws domain.WorkspaceID) (*store.Grant, error) {
-	g, err := s.DB.GetGrant(ctx, m, ws)
-	if err == nil {
-		g.ExpiresAt = &s.at
+func (s expiring) DelegateAuthority(ctx context.Context, m domain.MemberID, ws domain.WorkspaceID) (*store.Authority, error) {
+	a, err := s.DB.DelegateAuthority(ctx, m, ws)
+	if err == nil && a.Grant != nil {
+		a.Grant.ExpiresAt = &s.at
 	}
-	return g, err
+	return a, err
 }
 
 // TestFactsAreReadOnlyForTheVersionsTheDecisionSaw: a call that names
@@ -472,6 +488,58 @@ func TestFactsReadWhileOtherRecordsChangeReadClean(t *testing.T) {
 	}
 }
 
+// pauseDance moves a Pause from scope to scope while the facts are read,
+// so that one holds at every moment: after its first read of the
+// authority the workspace is paused and the member resumed; after its
+// second, the server is paused and the workspace resumed.
+type pauseDance struct {
+	*store.DB
+	t     *testing.T
+	f     *factFixture
+	reads int
+}
+
+func (s *pauseDance) step(n int) {
+	ctx := context.Background()
+	admin := store.GrantWriter{By: s.f.other.ID, Via: "dashboard"}
+	var err error
+	switch n {
+	case 1:
+		if _, err = s.DB.PauseScope(ctx, store.WorkspaceScope(s.f.ws.ID), admin); err == nil {
+			_, err = s.DB.ResumeDelegates(ctx, s.f.owner.ID, s.f.writer())
+		}
+	case 2:
+		if _, err = s.DB.PauseScope(ctx, store.ServerScope, admin); err == nil {
+			_, err = s.DB.ResumeScope(ctx, store.WorkspaceScope(s.f.ws.ID), admin)
+		}
+	}
+	if err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+func (s *pauseDance) DelegateAuthority(ctx context.Context, m domain.MemberID, ws domain.WorkspaceID) (*store.Authority, error) {
+	a, err := s.DB.DelegateAuthority(ctx, m, ws)
+	s.reads++
+	s.step(s.reads)
+	return a, err
+}
+
+// TestAPauseThatHoldsThroughoutTheReadIsSeen: while a Pause moves from
+// the member to the workspace to the server, one holding at every moment,
+// the read names a Pause or fails; it never reads none.
+func TestAPauseThatHoldsThroughoutTheReadIsSeen(t *testing.T) {
+	f := newFactFixture(t)
+	ctx := context.Background()
+	if _, err := f.db.PauseDelegates(ctx, f.owner.ID, f.writer()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := carry.NewQuestionReader(f.svc, &pauseDance{DB: f.steps, t: t, f: f}, unread(class.Verdict{})).Read(ctx, f.call)
+	if err == nil && got.Common.Pause == carry.PauseNone {
+		t.Fatal("the read named no Pause while one held throughout")
+	}
+}
+
 // failing fails the one read it names.
 type failing struct {
 	*store.DB
@@ -501,18 +569,11 @@ func (s failing) MemberLevel(ctx context.Context, m domain.MemberID) (*store.Mem
 	return s.DB.MemberLevel(ctx, m)
 }
 
-func (s failing) GetGrant(ctx context.Context, m domain.MemberID, ws domain.WorkspaceID) (*store.Grant, error) {
-	if s.fail == "grant" {
+func (s failing) DelegateAuthority(ctx context.Context, m domain.MemberID, ws domain.WorkspaceID) (*store.Authority, error) {
+	if s.fail == "authority" {
 		return nil, errRead
 	}
-	return s.DB.GetGrant(ctx, m, ws)
-}
-
-func (s failing) GetCeiling(ctx context.Context, ws domain.WorkspaceID) (*store.Ceiling, error) {
-	if s.fail == "ceiling" {
-		return nil, errRead
-	}
-	return s.DB.GetCeiling(ctx, ws)
+	return s.DB.DelegateAuthority(ctx, m, ws)
 }
 
 func (s failing) GetPause(ctx context.Context, m domain.MemberID) (*store.Pause, error) {
@@ -520,13 +581,6 @@ func (s failing) GetPause(ctx context.Context, m domain.MemberID) (*store.Pause,
 		return nil, errRead
 	}
 	return s.DB.GetPause(ctx, m)
-}
-
-func (s failing) GetScopePause(ctx context.Context, scope string) (*store.ScopedPause, error) {
-	if s.fail == scope {
-		return nil, errRead
-	}
-	return s.DB.GetScopePause(ctx, scope)
 }
 
 // carryFailing fails the one carried-state read it names.
@@ -576,12 +630,16 @@ func (failingCI) Fallback(context.Context, domain.RunID) (reason.Reason, bool, e
 func TestEveryFactThatCannotBeReadFailsTheRead(t *testing.T) {
 	f := newFactFixture(t)
 	ctx := context.Background()
-	stores := []string{"run", "question", "level", "grant", "ceiling", "member pause", store.WorkspaceScope(f.ws.ID), store.ServerScope}
-	for _, fail := range stores {
+	for _, fail := range []string{"run", "question", "level", "authority"} {
 		_, err := carry.NewQuestionReader(f.svc, failing{DB: f.steps, fail: fail}, unread(class.Verdict{})).Read(ctx, f.call)
 		if !errors.Is(err, errRead) {
 			t.Errorf("a failed read of the %s: %v; want it to fail the read", fail, err)
 		}
+	}
+	noGrant := f.call
+	noGrant.Member = f.other.ID
+	if _, err := carry.NewQuestionReader(f.svc, failing{DB: f.steps, fail: "member pause"}, unread(class.Verdict{})).Read(ctx, noGrant); !errors.Is(err, errRead) {
+		t.Errorf("a failed read of the Pause of a member with no grant: %v; want it to fail the read", err)
 	}
 	for _, fail := range []string{"tree", "sandbox", "tree owner", "lift", "ci"} {
 		svc := carry.NewService(carryFailing{CarryStore: f.db, fail: fail}, f.marks, f.sink)
