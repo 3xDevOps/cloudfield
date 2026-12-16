@@ -345,31 +345,6 @@ func TestApplyLevelLeavesAHandSetGrant(t *testing.T) {
 	}
 }
 
-// TestEnsureLevelGrantWritesNothingWithEveryStepOff: with no step on, as
-// while assistant-carry-answers is off, a reached workspace gets no level
-// grant.
-func TestEnsureLevelGrantWritesNothingWithEveryStepOff(t *testing.T) {
-	t.Parallel()
-	db := openTestDB(t)
-	ctx := context.Background()
-	m, ws := levelMember(t, db, 1)
-	if _, err := applyLevel(t, db, levelChange(m.ID, LevelCarry)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.db.Exec(`DELETE FROM delegate_grants WHERE member_id = ?`, m.ID); err != nil {
-		t.Fatal(err)
-	}
-	if wrote, err := db.WithStepsOn([]int{}).EnsureLevelGrant(ctx, m.ID, ws[0]); err != nil || wrote {
-		t.Fatalf("EnsureLevelGrant with every step off = %v, %v; want nothing written", wrote, err)
-	}
-	if g, err := db.GetGrant(ctx, m.ID, ws[0]); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("grant with every step off = %+v, %v; want none", g, err)
-	}
-	if wrote, err := db.EnsureLevelGrant(ctx, m.ID, ws[0]); err != nil || !wrote {
-		t.Fatalf("EnsureLevelGrant with step 1 on = %v, %v; want the level's grant", wrote, err)
-	}
-}
-
 func TestLevelChangeRecordsWordsDoorDevice(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
@@ -502,8 +477,8 @@ func TestNarrowingReachesAWorkspaceTheMemberLeft(t *testing.T) {
 }
 
 // TestNoStepSwitchedOnWritesNoCapability: with every step switched off, a
-// level save and a first need in a joined workspace write a level grant
-// that holds nothing.
+// level save writes a level grant that holds nothing, and a workspace
+// joined later gets no grant.
 func TestNoStepSwitchedOnWritesNoCapability(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t).WithStepsOn([]int{})
@@ -521,13 +496,14 @@ func TestNoStepSwitchedOnWritesNoCapability(t *testing.T) {
 	if err := db.GrantWorkspace(ctx, later.ID, m.ID, ""); err != nil {
 		t.Fatal(err)
 	}
-	if wrote, err := db.EnsureLevelGrant(ctx, m.ID, later.ID); err != nil || !wrote {
-		t.Fatalf("EnsureLevelGrant = %v, %v", wrote, err)
+	if wrote, err := db.EnsureLevelGrant(ctx, m.ID, later.ID); err != nil || wrote {
+		t.Fatalf("EnsureLevelGrant = %v, %v; want nothing written", wrote, err)
 	}
-	for _, w := range []domain.WorkspaceID{ws[0], later.ID} {
-		if g, err := db.GetGrant(ctx, m.ID, w); err != nil || g.Level != LevelCarry || len(g.Capabilities) != 0 {
-			t.Fatalf("grant in %s = %+v, %v; want carry with no capability", w, g, err)
-		}
+	if g, err := db.GetGrant(ctx, m.ID, ws[0]); err != nil || g.Level != LevelCarry || len(g.Capabilities) != 0 {
+		t.Fatalf("grant in %s = %+v, %v; want carry with no capability", ws[0], g, err)
+	}
+	if g, err := db.GetGrant(ctx, m.ID, later.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("grant in the workspace joined later = %+v, %v; want none", g, err)
 	}
 }
 
