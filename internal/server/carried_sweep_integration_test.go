@@ -783,25 +783,30 @@ func TestCarriedTextSweep(t *testing.T) {
 
 	var child, child2 protocol.ChildReceipt
 	call(rootSocket, protocol.MethodChildStart, protocol.ChildStartParams{Harness: "fake", Purpose: purpose, Task: childTask, IdempotencyKey: "sweep-child"}, &child)
-	// The second subsession's base is the branch the root's agent named.
-	if err := srv.srv.db.SetRunBranch(ctx, domain.RunID(root.ID), "cloudfield/"+transcript+"base", domain.BranchByAgent); err != nil {
-		t.Fatalf("name the root's branch: %v", err)
-	}
 	call(rootSocket, protocol.MethodChildStart, protocol.ChildStartParams{Harness: "fake", Purpose: purpose, Task: child2Task, IdempotencyKey: "sweep-child2"}, &child2)
 	for _, id := range []string{child.RunID, child2.RunID} {
 		waitRun(t, ada, id, func(r protocol.Run) bool { return r.Status == string(domain.RunRunning) })
 	}
-	if err := srv.srv.db.SetRunBranch(ctx, domain.RunID(child.RunID), "cloudfield/"+transcript+"childbranch", domain.BranchByAgent); err != nil {
+	if err = srv.srv.db.SetRunBranch(ctx, domain.RunID(child.RunID), "cloudfield/"+transcript+"childbranch", domain.BranchByAgent); err != nil {
 		t.Fatalf("name the subsession's branch: %v", err)
+	}
+	// The second subsession's base is a branch the root's agent named.
+	based, err := srv.srv.db.GetRun(ctx, domain.RunID(child2.RunID))
+	if err != nil || based.BaseSource != domain.BaseFromRun {
+		t.Fatalf("the second subsession %+v, %v; want its base from its parent", based, err)
+	}
+	based.BaseBranch = "cloudfield/" + transcript + "base"
+	if err = srv.srv.db.UpdateRun(ctx, based); err != nil {
+		t.Fatalf("plant the second subsession's base: %v", err)
 	}
 	// A carried session that is gone leaves the task and purpose it gave
 	// its subsession its own text.
 	gone := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.ada.id, Task: "a session deleted later", Harness: "fake", Mode: domain.LaunchTUI,
 		Status: domain.RunCompleted}
-	if err := srv.srv.db.CreateRun(ctx, gone); err != nil {
+	if err = srv.srv.db.CreateRun(ctx, gone); err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.srv.db.RecordCarrySandbox(ctx, store.CarrySandbox{RunID: gone.ID, Sandbox: "sb-gone", Confined: true, StartedAt: time.Now()}); err != nil {
+	if err = srv.srv.db.RecordCarrySandbox(ctx, store.CarrySandbox{RunID: gone.ID, Sandbox: "sb-gone", Confined: true, StartedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	orphan, _, err := srv.srv.db.ReserveChild(ctx, &domain.ChildReservation{ParentRunID: gone.ID, RootRunID: gone.ID, TreeKey: string(gone.ID),
