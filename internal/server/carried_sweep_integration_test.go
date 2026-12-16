@@ -286,7 +286,7 @@ var sweepParams = map[string]any{
 	protocol.MethodMemberRulesLiftHold:     protocol.MemberRuleIDParams{ID: "rul-zebu"},
 	protocol.MethodMemberRulesAdd:          protocol.RulesAddParams{Words: "zebu rule"},
 	protocol.MethodMemberRulesEdit:         protocol.RulesEditParams{ID: "rul-zebu", ExpectedChangedAt: time.Unix(1, 0)},
-	protocol.MethodMemberRulesSetState:     protocol.RulesSetStateParams{ID: "rul-zebu", ExpectedChangedAt: time.Unix(1, 0), State: "paused"},
+	protocol.MethodMemberRulesSetState:     protocol.RulesSetStateParams{ID: "rul-zebu", ExpectedChangedAt: time.Unix(1, 0), State: "off"},
 	protocol.MethodMemberRulesDismiss:      protocol.RulesDismissParams{RequestID: "prq-zebu"},
 	protocol.MethodMemberRulesRequest:      protocol.RulesRequestParams{RequestID: "prq-zebu"},
 	protocol.MethodAssistantMemoryEdit:     protocol.AssistantMemoryEditParams{Path: "notes/zebu.md", Body: "zebu"},
@@ -695,7 +695,8 @@ func TestCarriedTextSweep(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
 	t.Setenv("AETHER_FAKE_AGENT", "fake-agent {task}")
-	e, srv := newCoordEnv(ctx, t, false)
+	e := &coordEnv{rt: newE2ERuntime(), image: "e2e/fake", tune: func(c *Config) { c.AssistantCarryAnswers, c.AssistantMemory = true, true }}
+	srv := e.seed(ctx, t, false)
 	release := make(chan struct{})
 	defer close(release)
 
@@ -1200,7 +1201,7 @@ func TestCarriedTextSweep(t *testing.T) {
 		protocol.MethodRunInputAnswer:        {"control_session_id": lease.SessionID, "control_generation": lease.Generation},
 		protocol.MethodRunACPCancel:          {"control_session_id": lease.SessionID, "control_generation": lease.Generation},
 		protocol.MethodRunACPSetOption:       {"control_session_id": lease.SessionID, "control_generation": lease.Generation},
-		protocol.MethodMemberRulesAdd:        {"request_id": "", "scope": &protocol.MemberRuleScope{SessionTree: root.ID}},
+		protocol.MethodMemberRulesAdd:        {"request_id": "", "scope": &protocol.MemberRuleScope{Workspace: string(e.ws.ID)}},
 		protocol.MethodAssistantMemoryEdit:   {"until": "session_ended:" + root.ID},
 	}
 	paramsOf := func(method string, member domain.MemberID) []any {
