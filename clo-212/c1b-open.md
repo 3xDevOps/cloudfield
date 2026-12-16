@@ -22,10 +22,9 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Home view | landed, `76a58580f` | 0 | 2 and the security pass done | 0 |
 | Carried sets and owner request | landed | 0 | rounds and security pass done | 0 |
 | Agent project settings at the reset (ASK 46) | `5fa035369` pushed; last fix local | 0 open | all reads done; waits for the main merge, then one landing run and lands | 1-2 |
-| Work strip and start request pictures | landed, release at `4e5dc12c1`; pictures at `94a83b2dd` in the PR | 0 | two rounds, a security read and a design review done | 0 |
+| Work strip and start request pictures | landed; pictures at `94a83b2dd` in the PR | 0 | two rounds, a security read and a design review done | 0 |
 
-Migrations on the release branch move behind main's at each merge of main. Main now holds
-v173 to v177; the grant store and setup follow by position, then the carried sets. They move behind W1's when it merges.
+Release branch `cloudfield/c1b-answers` is at `be5027dad` and holds main `4ad58ef8c`. Migrations by position: main's end at v178; ours are v179 grant store, v180 setup, v181 to v183 carried sets, v184 the setup time. They move behind W1's and any other that merges first; re-checked right before the PR leaves draft.
 
 ## Open questions
 
