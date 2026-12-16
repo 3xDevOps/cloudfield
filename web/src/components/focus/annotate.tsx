@@ -11,6 +11,8 @@ import { useElementSize } from '@/lib/hooks'
 import type { DevArtifact } from '@/lib/types'
 
 const steps = [1, 1.5, 2, 3]
+/** How far, in CSS pixels, a press may move and still be a tap. */
+const slop = 8
 
 export interface Pin {
   x: number
@@ -49,6 +51,8 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
   const [key, setKey] = useState(() => crypto.randomUUID())
   const picture = useRef<HTMLDivElement>(null)
   const dragging = useRef<number | null>(null)
+  // Where a press on the picture began; it places a pin only if it ends there, so a pan places none.
+  const pressed = useRef<{ x: number; y: number } | null>(null)
   const notes = useRef<(HTMLTextAreaElement | null)[]>([])
   const [area, room] = useElementSize<HTMLDivElement>()
   const fit = room.width && room.height ? Math.min(room.width / width, room.height / height) : undefined
@@ -114,20 +118,32 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
                 <div
                   ref={picture}
                   data-testid="annotate-picture"
-                  className="relative cursor-crosshair touch-none"
+                  className="relative cursor-crosshair"
                   style={{ width: width * shown, height: height * shown }}
                   onPointerDown={(event) => {
                     if (event.target !== event.currentTarget && !(event.target instanceof HTMLImageElement)) return
-                    const { x, y } = pixel(event)
-                    edit([...pins, { x, y, note: '' }])
-                    requestAnimationFrame(() => notes.current[pins.length]?.focus())
+                    pressed.current = { x: event.clientX, y: event.clientY }
                   }}
                   onPointerMove={(event) => {
+                    const start = pressed.current
+                    if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > slop) pressed.current = null
                     if (dragging.current === null) return
                     const { x, y } = pixel(event)
                     move(dragging.current, x, y)
                   }}
-                  onPointerUp={() => (dragging.current = null)}
+                  onPointerUp={(event) => {
+                    const start = pressed.current
+                    pressed.current = null
+                    dragging.current = null
+                    if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) > slop) return
+                    const { x, y } = pixel(event)
+                    edit([...pins, { x, y, note: '' }])
+                    requestAnimationFrame(() => notes.current[pins.length]?.focus())
+                  }}
+                  onPointerCancel={() => {
+                    pressed.current = null
+                    dragging.current = null
+                  }}
                 >
                   <img src={loaded.url} alt="The capture" draggable={false} className="size-full select-none" />
                   {pins.map((pin, i) => (
@@ -135,7 +151,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
                       key={i}
                       type="button"
                       aria-label={`Pin ${i + 1}: ${pin.note}`}
-                      className="absolute flex size-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-canvas bg-accent text-ui-sm font-medium text-on-accent"
+                      className="absolute flex size-7 -translate-x-1/2 touch-none -translate-y-1/2 items-center justify-center rounded-full border-2 border-canvas bg-accent text-ui-sm font-medium text-on-accent"
                       style={{ left: `${((pin.x + 0.5) / width) * 100}%`, top: `${((pin.y + 0.5) / height) * 100}%` }}
                       onPointerDown={(event) => {
                         event.stopPropagation()

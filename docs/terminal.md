@@ -268,7 +268,8 @@ This is part of the server option `assistant-actions`
 it is listed under **More** > **Captures…**. Open the packet and press
 **Annotate** beside the capture. In **Notes on this capture**, click (on a
 phone, tap) the picture to place a numbered pin and write what is wrong
-there; drag a pin, or focus it and use the arrow keys (Shift moves 10
+there; a press that moves places none, so on a phone a swipe pans a
+zoomed picture; drag a pin, or focus it and use the arrow keys (Shift moves 10
 pixels), to move it, and press **Delete** or **Remove** to take it off. Add a
 **Note for the session** if you like, then press **Send to session**. The
 session gets one message from you:
