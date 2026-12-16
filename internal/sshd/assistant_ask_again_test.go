@@ -1,0 +1,55 @@
+package sshd
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/assistant"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+)
+
+// askAgainAssistant records the cards asked again for, refusing a card
+// already asked.
+type askAgainAssistant struct {
+	AssistantService
+	asked map[string]time.Time
+}
+
+func (a *askAgainAssistant) AskAgain(_ context.Context, _ domain.MemberID, card, text, _ string, _ *protocol.AssistantViewContext, _ assistant.Origin) (assistant.Entry, error) {
+	if at, ok := a.asked[card]; ok {
+		return assistant.Entry{}, &assistant.AskedAgainError{Card: card, At: at}
+	}
+	a.asked[card] = time.Date(2026, 12, 16, 18, 46, 0, 0, time.UTC)
+	return assistant.Entry{AssistantQueueEntry: protocol.AssistantQueueEntry{ID: "turn-1", State: protocol.AssistantQueueQueued, Text: text}}, nil
+}
+
+// TestOnlyTheMembersPanelAsksAgainForACard: ask_again on assistant.prompt
+// goes to the member's own Assistant panel only: a connector and the
+// Assistant's own tool socket are refused, and a second ask is refused
+// with the time of the first.
+func TestOnlyTheMembersPanelAsksAgainForACard(t *testing.T) {
+	svc := &askAgainAssistant{asked: map[string]time.Time{}}
+	e := newTestEnv(t, func(c *Config) { c.Services.Assistant = svc })
+	raw, _ := json.Marshal(protocol.AssistantPromptParams{Text: "Ask again: Resume session", IdempotencyKey: "k1", AskAgain: "card-1"})
+	for name, ctx := range map[string]context.Context{
+		"a connector":   context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: e.member.ID, connector: "con-1", connectorClient: "ChatGPT"}),
+		"the Assistant": context.WithValue(t.Context(), assistantCallKey{}, true),
+	} {
+		if _, perr := e.srv.assistantPrompt(ctx, e.member.ID, raw); perr == nil || perr.Code != protocol.CodeDenied {
+			t.Fatalf("ask again from %s = %v; want it refused", name, perr)
+		}
+	}
+	if len(svc.asked) != 0 {
+		t.Fatalf("cards asked again = %v; want none", svc.asked)
+	}
+	if _, perr := e.srv.assistantPrompt(t.Context(), e.member.ID, raw); perr != nil {
+		t.Fatalf("ask again from the member's panel: %v", perr)
+	}
+	_, perr := e.srv.assistantPrompt(t.Context(), e.member.ID, raw)
+	if want := "assistant.prompt: card card-1 was already asked again at 2026-12-16T18:46:00Z"; perr == nil || perr.Code != protocol.CodeConflict || perr.Message != want {
+		t.Fatalf("second ask again = %v; want %q", perr, want)
+	}
+}

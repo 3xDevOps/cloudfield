@@ -24,7 +24,12 @@ A card that expired, or that can no longer run because what it was made
 on changed, offers **Ask again**. One tap sends `Ask again: <title>` to
 the Assistant, which makes a new card from the current state. While a turn
 runs, the prompt waits in the queue, as a typed one does. What you typed in
-the message box stays there, unsent.
+the message box stays there, unsent. The server marks the card asked
+again as it takes the prompt, once: the button turns off on every device
+signed in as you, and the card says `Asked again at 6:46 PM.` A second
+**Ask again**, from any device, sends nothing:
+`assistant.prompt: card <id> was already asked again at <time>`. If the
+prompt could not be sent, the card stays unmarked and the button stays on.
 
 ## Checkouts
 
@@ -396,8 +401,8 @@ passes it, and its card offers no **Always approve**. With
 branch, the effort, the choice and the whole task. For `allow` it reads
 "Always allow: Cloudfield answers this session's tool requests, and its
 subsessions', with allow once, without asking you" and warns "This session
-will run tools without asking you." Its button is **Launch without
-asking**. A launch that names `effort` alone
+will run tools without asking you." Its button is **Launch with Always
+allow**. A launch that names `effort` alone
 passes a rule whose key names the same effort, as before.
 
 The card of a launch with extra repositories (`extra_workspace_ids`) or a

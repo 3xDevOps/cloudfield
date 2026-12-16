@@ -528,7 +528,7 @@ func TestAPromptSentAfterNewConversationIsNotRemoved(t *testing.T) {
 	if _, err := w.svc.Reset(t.Context(), w.member); err != nil {
 		t.Fatal(err)
 	}
-	after, err := w.svc.enqueue(t.Context(), m, "run echo after", "k0", nil, Door(protocol.AssistantDoorPhone))
+	after, err := w.svc.enqueue(t.Context(), m, "run echo after", "k0", nil, Door(protocol.AssistantDoorPhone), "")
 	if err != nil {
 		t.Fatal(err)
 	}
