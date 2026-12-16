@@ -576,7 +576,7 @@ func TestSwitchThatFindsNoSupervisorLeavesTheSessionAsItWas(t *testing.T) {
 	}
 
 	err = e.sched.SwitchMode(t.Context(), run.ID, e.member.ID, domain.LaunchACP, admitNow)
-	if err == nil || !strings.Contains(err.Error(), "the session supervisor was not found") {
+	if err == nil || !strings.Contains(err.Error(), "the session supervisor could not be verified through "+state+".pid or /proc: ") {
 		t.Fatalf("switch error %v", err)
 	}
 	if _, statErr := os.Stat(state); !errors.Is(statErr, fs.ErrNotExist) {

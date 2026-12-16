@@ -319,20 +319,39 @@ func TerminalChild(argv []string) error {
 }
 
 // The signal goes only to a process that is the session's supervisor: one
-// whose command line holds $4, its state file as its script quotes it, as
-// terminalJobScript finds it. Process 1 never is: in a VM it is the guest
-// helper, and on Docker the init that started the supervisor with the same
-// arguments. The session user can write the process id file, so the process
-// it names is taken only once its command line confirms it; otherwise the
-// supervisor is looked for in /proc, as one older than that file is. With
-// none found the swap fails and leaves the state file as it was, which the
-// server reads as what the terminal runs. The state file is written just
-// before the signal, by cat, whose error names the cause: a supervisor that
-// cannot write it swaps its child all the same.
+// started as supervisorCommand starts it, /bin/sh -c <script>
+// aether-run-supervisor, whose script has the line state_file=$4, $4 being
+// its state file as the script quotes it. Every supervisor since the first
+// has that layout. tr puts one argument on each line and turns the script's
+// own newlines into \001. Process 1 never is the supervisor: in a VM it is
+// the guest helper, and on Docker the init that started the supervisor with
+// the same arguments. Nor is a shell that runs it as a child, whose own
+// script has no trap for the signal. The session user can write the process
+// id file, so the process it names is taken only once its command line
+// confirms it; otherwise the supervisor is looked for in /proc, as one older
+// than that file is. With none found the swap fails and leaves the state file
+// as it was, which the server reads as what the terminal runs. The state file
+// is written just before the signal, by cat, whose error names the cause: a
+// supervisor that cannot write it swaps its child all the same.
 const swapScript = `nonce=$1 settle=$2 state=$3 want="state_file=$4"
+soh=$(printf '\001') unread=0
+unverified="the session supervisor could not be verified through $state.pid or /proc"
+if ! command -v tr >/dev/null 2>&1; then
+	echo "$unverified: tr, which reads a process's command line, is not installed in the session" >&2
+	exit 1
+fi
 supervises() {
-	[ "$1" -gt 1 ] 2>/dev/null && tr '\0' '\n' <"/proc/$1/cmdline" 2>/dev/null | {
-		while IFS= read -r arg; do [ "$arg" != "$want" ] || exit 0; done
+	[ "$1" -gt 1 ] 2>/dev/null || return 1
+	args=$(tr '\0\n' '\n\001' 2>/dev/null <"/proc/$1/cmdline") || {
+		unread=$((unread + 1))
+		return 1
+	}
+	printf '%s\n' "$args" | {
+		IFS= read -r _ && IFS= read -r c && IFS= read -r script && IFS= read -r name || exit 1
+		[ "$c" = -c ] && [ "$name" = aether-run-supervisor ] || exit 1
+		case $soh$script$soh in
+		*"$soh$want$soh"*) exit 0 ;;
+		esac
 		exit 1
 	}
 }
@@ -350,7 +369,9 @@ if [ -z "$pid" ]; then
 	done
 fi
 if [ -z "$pid" ]; then
-	echo "the session supervisor was not found: no process in /proc other than process 1 has $want in its command line; $state.pid names none that does" >&2
+	why="no process in /proc other than process 1 runs the supervisor's script with the line $want"
+	[ "$unread" -eq 0 ] || why="$why; $unread of their command lines could not be read"
+	echo "$unverified: $why" >&2
 	exit 1
 fi
 echo waiting | cat > "$state" || exit 4
@@ -362,7 +383,7 @@ do
 	"$nonce "*) break ;;
 	esac
 	i=$((i + 1))
-	if [ "$i" -eq 100 ]; then
+	if [ "$i" -eq 100 ] && supervises "$pid"; then
 		kill -ALRM "$pid"
 	fi
 	if [ "$i" -ge 150 ]; then

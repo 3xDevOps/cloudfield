@@ -919,7 +919,7 @@ func TestSwapSignalsOnlyTheSessionSupervisor(t *testing.T) {
 			if err == nil {
 				t.Errorf("the swap with no supervisor succeeded: %q", out)
 			}
-			if !strings.Contains(string(out), "the session supervisor was not found: ") || !strings.Contains(string(out), state+".pid") {
+			if want := "the session supervisor could not be verified through " + state + ".pid or /proc: no process in /proc other than process 1 runs the supervisor's script with the line state_file=" + shellquote.Quote(state); !strings.HasPrefix(string(out), want) {
 				t.Errorf("the swap said %q, want the cause named", out)
 			}
 			if got, _ := os.ReadFile(state); string(got) != previous {
@@ -929,11 +929,43 @@ func TestSwapSignalsOnlyTheSessionSupervisor(t *testing.T) {
 	}
 }
 
+// A swap that cannot read command lines says so rather than that no process
+// is the supervisor.
+func TestSwapWithoutTrSaysItCannotVerifyTheSupervisor(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	bin, state := filepath.Join(dir, "bin"), filepath.Join(dir, "state")
+	if err := os.Mkdir(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range []string{"cat", "sleep", "rm"} {
+		path, err := exec.LookPath(tool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(path, filepath.Join(bin, tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("/bin/sh", "-c", swapScript, "aether-swap", "n1", "0", state, shellquote.Quote(state))
+	cmd.Env = []string{"PATH=" + bin}
+	out, err := cmd.CombinedOutput()
+	if want := "the session supervisor could not be verified through " + state + ".pid or /proc: tr, which reads a process's command line, is not installed in the session\n"; err == nil || string(out) != want {
+		t.Errorf("the swap without tr: %v: %q, want %q", err, out, want)
+	}
+	if _, err := os.Stat(state); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the swap wrote the state file (%v)", err)
+	}
+}
+
 // The switch signals only a process that is the session's supervisor: one
-// whose command line holds its state file, other than process 1, which on
-// Docker is the init that started it with the same arguments. The process id
-// file is a hint the command line confirms. /proc is a directory of the
-// test's in the script run here, and kill a shell function.
+// that runs the supervisor's script, which holds its state file, as
+// /bin/sh -c <script> aether-run-supervisor. Not process 1, which on Docker is
+// the init that started it with the same arguments; not a shell that runs it
+// as a child, whose own script has no trap for the signal; not a process that
+// only names the state file. The process id file is a hint the command line
+// confirms. /proc is a directory of the test's in the script run here, and
+// kill a shell function.
 func TestSwapSignalsOnlyAProcessThatIsTheSessionSupervisor(t *testing.T) {
 	t.Parallel()
 	for name, pidFile := range map[string]string{
@@ -942,6 +974,8 @@ func TestSwapSignalsOnlyAProcessThatIsTheSessionSupervisor(t *testing.T) {
 		"id 1":                           "1\n",
 		"id of a process that is not it": "5\n",
 		"id of an ended process":         "9\n",
+		"id of a process with the state file line as an argument": "4\n",
+		"id of a shell that runs it as a child":                   "3\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -950,6 +984,8 @@ func TestSwapSignalsOnlyAProcessThatIsTheSessionSupervisor(t *testing.T) {
 			supervisor := strings.Join(supervisorCommand(filepath.Join(dir, "next"), state, "", "", nil), "\x00") + "\x00"
 			for pid, cmdline := range map[string]string{
 				"1": "/sbin/docker-init\x00--\x00" + supervisor,
+				"3": "/bin/sh\x00-c\x00\"$@\"; echo ended\x00aether-wrap\x00" + supervisor,
+				"4": "grep\x00-F\x00state_file=" + shellquote.Quote(state) + "\x00",
 				"5": "sleep\x003600\x00",
 				"7": supervisor,
 			} {
