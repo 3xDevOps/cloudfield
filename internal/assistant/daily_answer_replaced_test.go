@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -126,5 +127,57 @@ func TestAnswerReplacedWhileItsCardWaitsRunsNothing(t *testing.T) {
 				t.Fatalf("answers that reached the server = %d, want %d", calls, after.calls)
 			}
 		})
+	}
+}
+
+// TestAnswerCardLeftPendingRunsNothingOnceActionsAreOff: an answer card
+// left pending when the server restarts with assistant-actions off runs
+// nothing once approved; it is refused as a card that changed.
+func TestAnswerCardLeftPendingRunsNothingOnceActionsAreOff(t *testing.T) {
+	w := newCardWorld(t)
+	w.access, w.actions = true, true
+	w.restart()
+	session := &replacingSession{}
+	session.set(1, 1)
+	w.caller.mu.Lock()
+	w.caller.serve = session.serve
+	w.caller.mu.Unlock()
+	if err := coordtransport.Call(t.Context(), w.sock, protocol.MethodAttentionList, json.RawMessage(`{"shown":true}`), nil); err != nil {
+		t.Fatalf("read Needs you: %v", err)
+	}
+	ctx, hangUp := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		done <- coordtransport.Call(ctx, w.sock, protocol.MethodQuestionAnswer, json.RawMessage(`{"question_id":"q-1","option_id":"merge"}`), nil)
+	}()
+	var card protocol.AssistantConfirmation
+	for deadline := time.Now().Add(5 * time.Second); card.ID == ""; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no card was shown")
+		}
+		cards, err := w.svc.openCards(t.Context(), w.member)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i := slices.IndexFunc(cards, func(c protocol.AssistantConfirmation) bool { return c.State == protocol.AssistantCardPending }); i >= 0 {
+			card = cards[i]
+		}
+	}
+	if card.Daily == nil {
+		t.Fatalf("card = %+v, want a daily answer card", card)
+	}
+	hangUp()
+	_ = wait(t, done)
+	w.actions = false
+	w.restart()
+	w.approve(card.ID)
+	if got := w.settled(card.ID); got.State != protocol.AssistantCardFailed || !strings.Contains(got.Error, "The card changed after you approved it, so nothing was run.") {
+		t.Fatalf("card approved after a restart with the option off = %s %q, want it refused as changed", got.State, got.Error)
+	}
+	session.mu.Lock()
+	calls := session.calls
+	session.mu.Unlock()
+	if calls != 0 {
+		t.Fatalf("answers that reached the server = %d, want none", calls)
 	}
 }

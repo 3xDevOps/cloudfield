@@ -166,7 +166,7 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 		// or reported success, a daily card its facts, and an answer's the
 		// question's version, which can change while it waits. A daily card is checked as it was stored, the card
 		// the person approved.
-		if err == nil && (rereads(c.Method) || tools.Rechecks(c) || c.Method == protocol.MethodQuestionAnswer) {
+		if err == nil && (rereads(c.Method) || tools.Rechecks(c) || c.Method == protocol.MethodQuestionAnswer && s.cfg.Actions) {
 			approved, rpcErr := c, (*protocol.Error)(nil)
 			if tools.Rechecks(c) {
 				stored, readErr := s.Card(context.WithoutCancel(ctx), m.id, c.ID)
@@ -568,7 +568,7 @@ func (c actionCaller) Call(ctx context.Context, method string, params json.RawMe
 		ctx = grant.WithPass(ctx, *held.pass)
 	}
 	result, rpcErr := c.Caller.Call(ctx, method, params)
-	if replaced := tools.ReplacedOnRun(method, rpcErr); replaced != nil {
+	if replaced := tools.ReplacedOnRun(method, rpcErr); replaced != nil && c.s.cfg.Actions {
 		rpcErr, a.Again = replaced, true
 	}
 	c.record(conv, method, a, params, result, rpcErr)
