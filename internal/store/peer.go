@@ -192,16 +192,16 @@ func (s PeerStore) reserve(ctx context.Context, b peer.Binding, r peer.Request, 
 		if err == nil {
 			match := bytes.Equal(prior.hash, h[:])
 			if r.Kind == "fyi" {
-				a, owner, err := PeerActors(ctx, tx, b, r)
-				if err != nil && (a.ID == "" || !errors.Is(err, peer.ErrUnavailable)) {
-					return err
+				a, owner, actorErr := PeerActors(ctx, tx, b, r)
+				if actorErr != nil && (a.ID == "" || !errors.Is(actorErr, peer.ErrUnavailable)) {
+					return actorErr
 				}
 				p := peer.Record{Binding: b, Request: r, EffectiveKind: r.Kind}
-				if match && err == nil {
+				if match && actorErr == nil {
 					return s.Check(ctx, tx, b, p, a, owner, nil)
 				}
-				if err = authorizeMiss(ctx, tx, b, p, a, owner, nil); err != nil || match {
-					return err
+				if authErr := authorizeMiss(ctx, tx, b, p, a, owner, nil); authErr != nil || match {
+					return authErr
 				}
 			}
 			if !match {

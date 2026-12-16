@@ -77,12 +77,11 @@ func (s PeerPolicyStore) CountFYI(ctx context.Context, member domain.MemberID) (
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	uses, err := s.DB.UsesAssistant(ctx, member)
-	if err != nil || !uses {
+	if uses, err := s.DB.UsesAssistant(ctx, member); err != nil || !uses {
 		return 0, err
 	}
 	var deadlines []int64
-	err = (PeerStore{DB: s.DB}).inTx(ctx, func(tx *sql.Tx) error {
+	err := (PeerStore{DB: s.DB}).inTx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `SELECT from_member,origin,workspace_id,subject,topic_tag,idempotency_key,expires_at
 			FROM peer_request WHERE `+openFYI, member, s.Now().UnixNano())
 		if err != nil {

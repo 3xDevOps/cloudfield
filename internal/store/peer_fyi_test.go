@@ -437,7 +437,7 @@ func TestFYISenderObservesOnlyAttempts(t *testing.T) {
 				t.Errorf("attempts = %d", attempts)
 			}
 			f.r.Note = "Changed"
-			if _, err := f.policy.SendFYI(ctx, f.b, f.r, f.Check); !errors.Is(err, peer.ErrConflict) {
+			if _, err = f.policy.SendFYI(ctx, f.b, f.r, f.Check); !errors.Is(err, peer.ErrConflict) {
 				t.Errorf("authorized key change = %v", err)
 			}
 			f.countFYI(t, f.r.To, 1)
