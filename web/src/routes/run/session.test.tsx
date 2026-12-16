@@ -9,6 +9,7 @@ import { lookupRoute } from '@/routes/registry'
 import '@/routes/run'
 import type { TakeoverState } from '@/routes/terminal/attach'
 import { useStore } from '@/store'
+import { agentMailVia } from '@/store/collaboration'
 import { optimisticDeadlineMs } from '@/store/optimistic'
 import { item, resetItems, ScriptedSession, say, state, tool } from '@/test/acp-stream'
 import { alice, bob, roomMessage, run, serverInfo, workspace } from '@/test/fixtures'
@@ -393,6 +394,39 @@ describe('the Enhanced session view', () => {
     expect(within(log).queryByText('Queued')).toBeNull()
     act(() => useStore.getState().upsertRoomMessage(roomMessage({ id: 'msg_back', kind: 'steer_request', body: 'taken back', state: 'cancelled' })))
     await waitFor(() => expect(within(log).queryByText('taken back')).toBeNull())
+  })
+
+  it('keeps a message cancelled with a reason when older history is not loaded', async () => {
+    const [gone, prompt] = [item('turn_start', 1), say(1, 'user', 'continue')]
+    vi.mocked(api.runACPHistory).mockClear().mockReturnValueOnce(Promise.withResolvers<SessionHistory>().promise)
+    open()
+    acpSocket().open({ oldest_seq: prompt.seq }, [prompt])
+    const log = await screen.findByRole('log', { name: 'Chat' })
+    const reason = 'the session was protected before delivery; it takes no messages until it is unprotected'
+    act(() => useStore.getState().upsertRoomMessage(roomMessage({
+      id: 'msg_old', kind: 'steer_request', body: 'and docs', state: 'cancelled', agent_delivery: 'queued',
+      failure: { code: 'session_protected', message: reason }, created_at: gone.time,
+    })))
+    expect(await within(log).findByText('and docs')).toBeDefined()
+    expect(within(log).getByText('Cancelled')).toBeDefined()
+    expect(within(log).getByText(reason)).toBeDefined()
+  })
+
+  it('a cancelled mail-wake notice is not shown as the owner\'s message', async () => {
+    open()
+    acpSocket().open({ has_control: true, control_generation: 4, state: state({ turn_in_flight: true }) }, [item('turn_start', 1)])
+    const log = await screen.findByRole('log', { name: 'Chat' })
+    act(() => useStore.getState().upsertRoomMessage(roomMessage({ id: 'msg_owner', kind: 'steer_request', body: 'and docs', state: 'sent', agent_delivery: 'queued' })))
+    expect(await within(log).findByText('and docs')).toBeDefined()
+    const reason = 'the session was protected before delivery; it takes no messages until it is unprotected'
+    act(() => useStore.getState().upsertRoomMessage(roomMessage({
+      id: 'msg_wake', kind: 'steer_request', via: agentMailVia, body: '2 unread messages from other agents.', state: 'cancelled',
+      failure: { code: 'session_protected', message: reason },
+    })))
+    act(() => useStore.getState().upsertRoomMessage(roomMessage({ id: 'msg_after', kind: 'steer_request', body: 'and tests', state: 'sent', agent_delivery: 'queued' })))
+    expect(await within(log).findByText('and tests')).toBeDefined()
+    expect(within(log).queryByText(/Agent mail/)).toBeNull()
+    expect(within(log).queryByText(reason)).toBeNull()
   })
 
   describe('a message queued behind the running turn', () => {

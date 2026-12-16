@@ -36,6 +36,7 @@ import type { RunShells } from '@/routes/run/shells'
 import { useLiveLaunches } from '@/routes/run/subagent-cards'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
+import { agentMailVia } from '@/store/collaboration'
 import { messageScopeKey, useMessageList } from '@/store/messages'
 import type { RunRecord } from '@/store/runs'
 import { liveActivity, rowsOfTurn, type SessionRow, type Turn } from '@/store/session-rows'
@@ -123,9 +124,11 @@ function withSteers(rows: SessionRow[], room: RoomMessage[], floor: number): Ses
     if (!steer) return messageID ? { ...row, id: messageID, itemID: row.id } : row
     return { ...row, id: steer.id, itemID: row.id, body: steer.body, images: roomImages(steer) ?? row.images, files: roomFiles(steer) ?? row.files, authorID: steer.actor_id, via: steer.via, ...deliveryOf(steer) }
   }).filter((row): row is SessionRow => row !== null)
+  // A message its author took back leaves; one the server cancelled stays, with why.
+  const cancelledWithWhy = (m: RoomMessage) => m.state === 'cancelled' && !!m.failure && m.via !== agentMailVia
   const waiting = steers
-    // A message its author took back leaves; one the server cancelled stays, with why.
-    .filter((m) => !used.has(m.id) && (m.state !== 'cancelled' || m.failure) && (Date.parse(m.created_at) >= floor || m.state === 'queued' || agentQueued(m)))
+    .filter((m) => !used.has(m.id) && (m.state !== 'cancelled' || cancelledWithWhy(m)) &&
+      (Date.parse(m.created_at) >= floor || m.state === 'queued' || agentQueued(m) || cancelledWithWhy(m)))
     .map((m): SessionRow => ({ kind: 'user', id: m.id, at: m.created_at, body: m.body, images: roomImages(m), files: roomFiles(m), authorID: m.actor_id, via: m.via, ...deliveryOf(m) }))
   return byTime(matched, waiting)
 }
