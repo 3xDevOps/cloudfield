@@ -69,8 +69,8 @@ type CarriedTree struct {
 
 // CarryLaunch decides, in the transaction that inserts root run r, whether
 // r is carried from its launch, and with which of the member's grants.
-// CarriedAtLaunch also asks it, in a read-only transaction, before r is
-// inserted and while r has no ID.
+// CarriedAtLaunch also asks it, before r is inserted and while r has no
+// ID, in a transaction it rolls back after writing the level's grant.
 type CarryLaunch func(ctx context.Context, tx *sql.Tx, r *domain.Run) (grantID string, grantVersion int, ok bool, err error)
 
 type launchMark struct{ f atomic.Pointer[CarryLaunch] }
