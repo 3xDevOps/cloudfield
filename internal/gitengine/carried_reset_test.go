@@ -228,7 +228,7 @@ func TestResetCarriedCheckoutRunsNothingItWrote(t *testing.T) {
 	aside := asideOf(t, checkout)
 	modulesMoved := moved{Kind: movedModules, Path: ".git/modules", To: aside + "/1"}.sentence()
 	settingsMoved := moved{Kind: movedSettings, Path: ".claude/settings.json", To: aside + "/2"}.sentence()
-	changed := "Changed since the base commit and left in place: .lfsconfig, notes.txt."
+	changed := "Changed or deleted since the base commit and not moved: .lfsconfig, notes.txt."
 	if !slices.Equal(reset.Notes, []string{modulesMoved, settingsMoved, setAsideKept, settingsKept, changed, changedNotChecked, LFSConfigChanged}) {
 		t.Errorf("the reset notes %q, want .git/modules and the agent settings set aside, the changed files and the .lfsconfig line", reset.Notes)
 	}

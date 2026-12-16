@@ -116,7 +116,7 @@ func (e *Engine) resetKept(ctx context.Context, key domain.RunID, checkout, orig
 		if inCheckout {
 			dir = checkout
 		}
-		return e.gitInput(ctx, dir, e.gitEnv(), input, args...)
+		return e.gitInputRaw(ctx, dir, e.gitEnv(), input, args...)
 	})
 	if err != nil {
 		return fmt.Errorf("gitengine: reset the git settings of session %s: %w", key, err)

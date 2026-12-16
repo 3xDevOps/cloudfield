@@ -112,7 +112,7 @@ func TestABootAfterAConfinedSandboxResetsTheCheckoutsGitSettings(t *testing.T) {
 	moved := slices.ContainsFunc(reset.Notes, func(n string) bool {
 		return strings.HasPrefix(n, "Agent settings file '.claude/settings.json', new or changed since the base commit, was moved to '.git/cloudfield-set-aside-")
 	})
-	if !moved || !slices.Contains(reset.Notes, "Changed since the base commit and left in place: notes.txt.") {
+	if !moved || !slices.Contains(reset.Notes, "Changed or deleted since the base commit and not moved: notes.txt.") {
 		t.Errorf("the boot notes %q, want the agent settings moved and notes.txt named", reset.Notes)
 	}
 	envMoved := slices.ContainsFunc(reset.Notes, func(n string) bool {

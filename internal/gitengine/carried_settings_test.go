@@ -14,14 +14,28 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
-// settingsSamples are a path for each of agentSettingsFiles and one file
-// in each of agentSettingsDirs.
-func settingsSamples() []string {
-	samples := slices.Clone(agentSettingsFiles)
-	for _, d := range agentSettingsDirs {
-		samples = append(samples, d+"/made-up.md")
-	}
-	return samples
+// settingsSamples are a path for each agent settings file and one file in
+// each agent settings folder, top-level and nested, written out here and
+// not taken from the lists the reset reads.
+var settingsSamples = []string{
+	".claude/settings.json", ".claude/settings.local.json", ".mcp.json",
+	".codex/config.toml", ".codex/hooks.json",
+	".gemini/settings.json", ".gemini/.env", ".gemini/sandbox.Dockerfile", ".gemini/sandbox-macos-custom.sb",
+	"opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc",
+	".cursor/cli.json", ".cursor/hooks.json", ".cursor/mcp.json",
+	".github/copilot/settings.json", ".github/copilot/settings.local.json", ".github/mcp.json",
+	"mcp.json", ".claude/mcp.json", ".claude/.mcp.json",
+	".agents/hooks.json", ".agents/mcp_config.json",
+	".claude/agents/a.md", ".claude/commands/a.md", ".claude/skills/a/SKILL.md", ".claude/workflows/a.md",
+	"packages/web/.claude/skills/a/SKILL.md", "tools/.claude/skills/a/SKILL.md",
+	".codex/agents/a.toml", ".codex/rules/a.rules",
+	".agents/plugins/a.json", ".agents/skills/a/SKILL.md",
+	".gemini/agents/a.md", ".gemini/commands/a.toml", ".gemini/skills/a/SKILL.md",
+	".opencode/agent/a.md", ".opencode/agents/a.md", ".opencode/command/a.md", ".opencode/commands/a.md",
+	".opencode/mode/a.md", ".opencode/modes/a.md", ".opencode/plugin/a.ts", ".opencode/plugins/a.ts",
+	".opencode/skills/a/SKILL.md", ".opencode/tools/a.ts",
+	".github/agents/a.md", ".github/hooks/a.json", ".github/skills/a/SKILL.md",
+	".omp/a.json", ".pi/a.json",
 }
 
 // writeTree writes body at each of rels in dir.
@@ -71,7 +85,7 @@ func restoreBySh(t *testing.T, checkout string, notes []string, rel string) {
 // from the base commit, names each with the command that puts it back,
 // and leaves each one the base commit holds unchanged.
 func TestResetMovesEachAgentSettingsFileNewOrChanged(t *testing.T) {
-	samples := settingsSamples()
+	samples := settingsSamples
 	for _, tc := range []struct {
 		name            string
 		inBase, changed bool
@@ -108,7 +122,7 @@ func TestResetMovesEachAgentSettingsFileNewOrChanged(t *testing.T) {
 				}
 				return
 			}
-			if !slices.Contains(reset.Notes, settingsKept) || slices.ContainsFunc(reset.Notes, func(n string) bool { return strings.HasPrefix(n, "Changed since") }) {
+			if !slices.Contains(reset.Notes, settingsKept) || slices.ContainsFunc(reset.Notes, func(n string) bool { return strings.HasPrefix(n, "Changed or deleted since") }) {
 				t.Errorf("notes %q, want settingsKept and no other changed file", reset.Notes)
 			}
 			for _, rel := range samples {
@@ -184,7 +198,7 @@ func TestResetNamesTheOtherChangedFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "Changed since the base commit and left in place: CLAUDE.md, gone.txt, new, scripts/build.sh."
+	want := "Changed or deleted since the base commit and not moved: CLAUDE.md, gone.txt, new, scripts/build.sh."
 	if !slices.Contains(reset.Notes, want) || !slices.Contains(reset.Notes, changedNotChecked) {
 		t.Errorf("notes %q, want %q and changedNotChecked", reset.Notes, want)
 	}
@@ -199,18 +213,65 @@ func TestResetNamesTheOtherChangedFiles(t *testing.T) {
 	if reset, err = ResetCarriedGit(checkout, base, freshOf(t), resetGitIn(checkout)); err != nil {
 		t.Fatal(err)
 	}
-	want = "Changed since the base commit and left in place: " + strings.Join(many[:maxChangedNames], ", ") + " and 3 more."
+	want = "Changed or deleted since the base commit and not moved: " + strings.Join(many[:maxChangedNames], ", ") + " and 3 more."
 	if !slices.Contains(reset.Notes, want) {
 		t.Errorf("notes %q, want %q", reset.Notes, want)
 	}
 }
 
+// Skills folders below the top of the work tree are moved like the top
+// one: past the cap whole, a symlink where a nested .claude or skills
+// folder belongs as the link, while other files of a nested .claude stay
+// and are named.
+func TestResetMovesNestedSkills(t *testing.T) {
+	checkout := committedCheckout(t)
+	base := commitAll(t, checkout)
+	var many []string
+	for i := range maxSettingsInDir + 1 {
+		many = append(many, "big/.claude/skills/s-"+strconv.Itoa(i)+"/SKILL.md")
+	}
+	writeTree(t, checkout, "planted\n", append(many, "kept/.claude/settings.json")...)
+	outside := t.TempDir()
+	for _, rel := range []string{"linked", "deep/x/.claude"} {
+		if err := os.MkdirAll(filepath.Join(checkout, rel), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, rel := range []string{"linked/.claude", "deep/x/.claude/skills"} {
+		if err := os.Symlink(outside, filepath.Join(checkout, filepath.FromSlash(rel))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reset, err := ResetCarriedGit(checkout, base, freshOf(t), resetGitIn(checkout))
+	if err != nil {
+		t.Fatal(err)
+	}
+	aside := asideOf(t, checkout)
+	want := []string{
+		(moved{Kind: movedSettingsFolder, Path: "big/.claude/skills", To: aside + "/1"}).sentence(),
+		(moved{Kind: movedSettings, Path: "deep/x/.claude/skills", To: aside + "/2"}).sentence(),
+		(moved{Kind: movedSettings, Path: "linked/.claude", To: aside + "/3"}).sentence(),
+		settingsKept,
+		"Changed or deleted since the base commit and not moved: kept.",
+		changedNotChecked,
+	}
+	if !slices.Equal(reset.Notes, want) {
+		t.Errorf("notes %q, want %q", reset.Notes, want)
+	}
+	if info, statErr := os.Lstat(filepath.Join(checkout, aside, "3")); statErr != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("linked/.claude set aside: %v, %v; want the link", info, statErr)
+	}
+	if _, statErr := os.Lstat(filepath.Join(checkout, "kept", ".claude", "settings.json")); statErr != nil {
+		t.Errorf("kept/.claude/settings.json was moved: %v", statErr)
+	}
+}
+
 // A symlink where a settings folder belongs, new or in place of a folder
-// the base commit holds, is moved as the link, and what it points to stays
-// where it is.
+// the base commit holds, is moved as the link, and what it points to,
+// outside the work tree or in it, stays where it is.
 func TestResetMovesASettingsSymlinkAsTheLink(t *testing.T) {
 	checkout := committedCheckout(t)
-	writeTree(t, checkout, "committed\n", ".codex/config.toml")
+	writeTree(t, checkout, "committed\n", ".codex/config.toml", ".cursor/mcp.json", "inside/mcp.json")
 	base := commitAll(t, checkout)
 	outside := t.TempDir()
 	writeTree(t, outside, "planted\n", "settings.json", "commands/x.md", "config.toml")
@@ -221,6 +282,12 @@ func TestResetMovesASettingsSymlinkAsTheLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(outside, filepath.Join(checkout, ".claude")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(checkout, ".cursor")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("inside", filepath.Join(checkout, ".cursor")); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(checkout, ".gemini"), 0o755); err != nil {
@@ -234,7 +301,7 @@ func TestResetMovesASettingsSymlinkAsTheLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	aside := asideOf(t, checkout)
-	for i, rel := range []string{".claude", ".codex", ".gemini/commands"} {
+	for i, rel := range []string{".claude", ".codex", ".cursor", ".gemini/commands"} {
 		to := path.Join(aside, strconv.Itoa(i+1))
 		if info, statErr := os.Lstat(filepath.Join(checkout, to)); statErr != nil || info.Mode()&os.ModeSymlink == 0 {
 			t.Errorf("%s at %s: %v, %v; want the link", rel, to, info, statErr)
@@ -250,6 +317,9 @@ func TestResetMovesASettingsSymlinkAsTheLink(t *testing.T) {
 		if _, statErr := os.Stat(filepath.Join(outside, rel)); statErr != nil {
 			t.Errorf("the reset touched %s behind the link: %v", rel, statErr)
 		}
+	}
+	if _, statErr := os.Stat(filepath.Join(checkout, "inside", "mcp.json")); statErr != nil {
+		t.Errorf("the reset touched inside/mcp.json behind the link: %v", statErr)
 	}
 }
 
@@ -291,8 +361,8 @@ func TestResetRetryNamesTheSettingsMoved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(reset.Notes, []string{entries[0].sentence(), entries[1].sentence(), entries[2].sentence(), settingsKept}) {
-		t.Errorf("notes %q, want the plan's settings line and settingsKept", reset.Notes)
+	if !slices.Equal(reset.Notes, []string{entries[0].sentence(), entries[1].sentence(), entries[2].sentence(), settingsKept, changedNotChecked}) {
+		t.Errorf("notes %q, want the plan's settings line, settingsKept and changedNotChecked", reset.Notes)
 	}
 }
 
@@ -323,7 +393,7 @@ func TestResetMovesTheTopEnvOnlyForAGeminiSession(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, statErr := os.Lstat(filepath.Join(checkout, geminiEnv))
-		listed := slices.Contains(reset.Notes, "Changed since the base commit and left in place: .env.")
+		listed := slices.Contains(reset.Notes, "Changed or deleted since the base commit and not moved: .env.")
 		if !tc.moves {
 			if statErr != nil || !listed || len(reset.Notes) != 2 {
 				t.Errorf("%s session: .env %v, notes %q; want it kept and only listed", tc.agent, statErr, reset.Notes)
@@ -331,7 +401,7 @@ func TestResetMovesTheTopEnvOnlyForAGeminiSession(t *testing.T) {
 			continue
 		}
 		want := (moved{Kind: movedGeminiEnv, Path: geminiEnv, To: asideOf(t, checkout) + "/1"}).sentence()
-		if statErr == nil || listed || !slices.Equal(reset.Notes, []string{want, settingsKept}) {
+		if statErr == nil || listed || !slices.Equal(reset.Notes, []string{want, settingsKept, changedNotChecked}) {
 			t.Errorf("%s session, base %q: .env %v, notes %q; want it moved with %q", tc.agent, tc.committed, statErr, reset.Notes, want)
 		}
 		restoreBySh(t, checkout, reset.Notes, geminiEnv)
@@ -352,13 +422,15 @@ func TestResetMovesTheTopEnvOnlyForAGeminiSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	reset, err = ResetCarriedGit(checkout, base, fresh, resetGitIn(checkout))
-	if err != nil || !slices.Contains(reset.Notes, "Changed since the base commit and left in place: .env.") {
+	if err != nil || !slices.Contains(reset.Notes, "Changed or deleted since the base commit and not moved: .env.") {
 		t.Errorf("a deleted .env: %v, notes %q; want it named as changed", err, reset.Notes)
 	}
 }
 
 // The reset of a kept checkout on the server's disk gets the session's
-// agent: a Gemini session's .env is moved aside.
+// agent, so a Gemini session's .env is moved aside, and git's lists byte
+// for byte, so a skill under a folder whose name starts with a space is
+// moved too.
 func TestAHostResetGetsTheSessionsAgent(t *testing.T) {
 	e := newUnitEngine(t)
 	ctx := t.Context()
@@ -372,7 +444,7 @@ func TestAHostResetGetsTheSessionsAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeTree(t, checkout, "planted\n", geminiEnv)
+	writeTree(t, checkout, "planted\n", geminiEnv, " pkg/.claude/skills/a/SKILL.md")
 	run := domain.Run{ID: "run-gemini", WorkspaceID: "ws1", Branch: branch, BaseBranch: "main", BaseCommit: fork, Harness: geminiAgent}
 	if err = e.ReoriginRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": repo}, false, "sandbox-1"); err != nil {
 		t.Fatal(err)
@@ -381,9 +453,13 @@ func TestAHostResetGetsTheSessionsAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := (moved{Kind: movedGeminiEnv, Path: geminiEnv, To: asideOf(t, checkout) + "/1"}).sentence()
+	want := (moved{Kind: movedGeminiEnv, Path: geminiEnv, To: asideOf(t, checkout) + "/2"}).sentence()
 	if _, statErr := os.Lstat(filepath.Join(checkout, geminiEnv)); statErr == nil || !slices.Contains(reset.Notes, want) {
 		t.Errorf(".env %v, notes %q; want it moved with %q", statErr, reset.Notes, want)
+	}
+	want = (moved{Kind: movedSettings, Path: " pkg/.claude/skills/a/SKILL.md", To: asideOf(t, checkout) + "/1"}).sentence()
+	if _, statErr := os.Lstat(filepath.Join(checkout, " pkg", ".claude", "skills", "a", "SKILL.md")); statErr == nil || !slices.Contains(reset.Notes, want) {
+		t.Errorf("a skill under ' pkg': %v, notes %q; want it moved with %q", statErr, reset.Notes, want)
 	}
 }
 
@@ -411,7 +487,7 @@ func TestResetNamesDeletedSettingsAndMovesNothingMissing(t *testing.T) {
 	if _, statErr := os.Lstat(filepath.Join(checkout, ".claude", "commands", "kept.md")); statErr != nil {
 		t.Errorf("kept.md, unchanged, was moved: %v", statErr)
 	}
-	want := "Changed since the base commit and left in place: .claude/commands/c-0.md, "
+	want := "Changed or deleted since the base commit and not moved: .claude/commands/c-0.md, "
 	listed := slices.ContainsFunc(reset.Notes, func(n string) bool { return strings.HasPrefix(n, want) && strings.Contains(n, ".mcp.json") })
 	if !listed || slices.ContainsFunc(reset.Notes, func(n string) bool { return strings.HasPrefix(n, "Agent settings") }) {
 		t.Errorf("notes %q, want the deleted files named and nothing moved", reset.Notes)
@@ -434,7 +510,7 @@ func TestResetNamesDeletedSettingsAndMovesNothingMissing(t *testing.T) {
 	if reset, err = ResetCarriedGit(checkout, base, freshOf(t), resetGitIn(checkout)); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(reset.Notes, []string{entry.sentence(), settingsKept}) {
-		t.Errorf("retry notes %q, want the plan's line alone", reset.Notes)
+	if !slices.Equal(reset.Notes, []string{entry.sentence(), settingsKept, changedNotChecked}) {
+		t.Errorf("retry notes %q, want the plan's line and changedNotChecked", reset.Notes)
 	}
 }

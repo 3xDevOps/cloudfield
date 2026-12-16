@@ -1182,9 +1182,10 @@ checkout the session keeps before the agent runs:
   asking, and the files in the folders it reads so:
   - Claude Code: `.claude/settings.json`, `.claude/settings.local.json`,
     `.mcp.json`, `.claude/agents/`, `.claude/commands/`,
-    `.claude/skills/` and `.claude/workflows/`.
-  - Codex: `.codex/config.toml`, `.codex/hooks.json` and
-    `.codex/rules/`.
+    `.claude/skills/` and `.claude/workflows/`, and a `.claude/skills/`
+    folder at any depth below the top of the work tree.
+  - Codex: `.codex/config.toml`, `.codex/hooks.json`, `.codex/agents/`
+    and `.codex/rules/`.
   - Gemini: `.gemini/settings.json`, `.gemini/.env`,
     `.gemini/sandbox.Dockerfile`, `.gemini/sandbox-macos-custom.sb`,
     `.gemini/agents/`, `.gemini/commands/` and `.gemini/skills/`; and,
@@ -1214,11 +1215,12 @@ checkout the session keeps before the agent runs:
   that puts it back, `mv <to> <path>`; the agent settings set aside can
   run commands or change what the agent may do, so read them before you
   put them back.
-- The note then names every other path changed since the base commit,
-  tracked or not, up to 50 and then how many more, and says that
-  instruction files such as `AGENTS.md` and `CLAUDE.md` and the
-  repository's scripts are not checked: read those changes before the
-  agent acts on them.
+- The note then names every other path changed or deleted since the
+  base commit and not moved, tracked or not, up to 50 and then how many
+  more. After that list, or after the settings moved when there is no
+  list, it says that instruction files such as `AGENTS.md` and
+  `CLAUDE.md` and the repository's scripts are not checked: read those
+  changes before the agent acts on them.
 
 No git setting or hook, and none of the agent settings files above, that
 a carried session wrote there runs, or decides where git sends your

@@ -35,7 +35,7 @@ var (
 	}
 	agentSettingsDirs = []string{
 		".claude/agents", ".claude/commands", ".claude/skills", ".claude/workflows",
-		".codex/rules",
+		".codex/agents", ".codex/rules",
 		".agents/plugins", ".agents/skills",
 		".gemini/agents", ".gemini/commands", ".gemini/skills",
 		".opencode/agent", ".opencode/agents", ".opencode/command", ".opencode/commands", ".opencode/mode", ".opencode/modes",
@@ -44,6 +44,13 @@ var (
 		".omp", ".pi",
 	}
 )
+
+// nestedSkills is the folder Claude Code also reads skills from below the
+// top of the work tree, and nestedSkillsSpecs the pathspecs git lists
+// added entries of it under at any depth.
+const nestedSkills = ".claude/skills"
+
+var nestedSkillsSpecs = []string{":(glob)**/" + nestedSkills + "/**", ":(glob)**/" + nestedSkills, ":(glob)**/.claude"}
 
 // geminiAgent is Gemini's harness, and geminiEnv the file it loads as the
 // session's environment from the top of the work tree, which a reset sets
@@ -55,7 +62,7 @@ const (
 
 const (
 	// maxSettingsInDir is the most files a reset moves one by one out of
-	// one of agentSettingsDirs; a folder with more is moved whole.
+	// one settings folder; a folder with more is moved whole.
 	maxSettingsInDir = 32
 	// maxChangedNames bounds the other changed files a reset names.
 	maxChangedNames = 50
@@ -65,7 +72,7 @@ const (
 const settingsKept = "The agent settings set aside can run commands or change what the agent may do; read them before you put them back."
 
 // changedNotChecked follows the list of other files changed since the
-// base commit.
+// base commit, or the notes of agent settings moved when there are none.
 const changedNotChecked = "Instruction files such as AGENTS.md and CLAUDE.md and the repository's scripts are not checked; read these changes before the agent acts on them."
 
 // setAsideAgentSettings moves aside each agent settings file, of
@@ -92,9 +99,13 @@ func (r *resetRun) setAsideAgentSettings(base string, git ResetGit) error {
 	if err != nil {
 		return fmt.Errorf("list the agent settings the work tree adds: %w", err)
 	}
+	inNested, err := git(true, nil, append([]string{"ls-files", "--others", "-z", "--"}, nestedSkillsSpecs...)...)
+	if err != nil {
+		return fmt.Errorf("list the skills the work tree adds: %w", err)
+	}
 	var settings []string
 	env := false
-	for _, rel := range append(tracked, splitNull(inSettings)...) {
+	for _, rel := range slices.Concat(tracked, splitNull(inSettings), splitNull(inNested)) {
 		env = env || r.agent == geminiAgent && rel == geminiEnv
 		if settingsPath(rel) && !slices.Contains(settings, rel) && r.present(rel) {
 			settings = append(settings, rel)
@@ -126,19 +137,20 @@ func (r *resetRun) setAsideAgentSettings(base string, git ResetGit) error {
 	}
 	slices.Sort(others)
 	others = slices.Compact(others)
-	if len(others) == 0 {
-		return nil
+	if len(others) > 0 {
+		names := make([]string, 0, min(len(others), maxChangedNames))
+		for _, rel := range others[:min(len(others), maxChangedNames)] {
+			names = append(names, noteName(rel))
+		}
+		list := strings.Join(names, ", ")
+		if more := len(others) - len(names); more > 0 {
+			list += " and " + strconv.Itoa(more) + " more"
+		}
+		r.note("Changed or deleted since the base commit and not moved: " + list + ".")
 	}
-	names := make([]string, 0, min(len(others), maxChangedNames))
-	for _, rel := range others[:min(len(others), maxChangedNames)] {
-		names = append(names, noteName(rel))
+	if len(others) > 0 || slices.ContainsFunc(r.moved, moved.settings) {
+		r.note(changedNotChecked)
 	}
-	list := strings.Join(names, ", ")
-	if more := len(others) - len(names); more > 0 {
-		list += " and " + strconv.Itoa(more) + " more"
-	}
-	r.note("Changed since the base commit and left in place: " + list + ".")
-	r.note(changedNotChecked)
 	return nil
 }
 
@@ -180,13 +192,11 @@ func settingsPathspecs() []string {
 // agent settings file, a file in a settings folder, or an entry that is
 // not a folder where such a folder or one on its way belongs.
 func settingsPath(rel string) bool {
-	if slices.Contains(agentSettingsFiles, rel) {
+	if slices.Contains(agentSettingsFiles, rel) || slices.Contains(agentSettingsDirs, rel) || settingsDir(rel) != "" {
 		return true
 	}
-	for _, d := range agentSettingsDirs {
-		if rel == d || strings.HasPrefix(rel, d+"/") {
-			return true
-		}
+	if base := "/" + rel; strings.HasSuffix(base, "/"+nestedSkills) || strings.HasSuffix(base, "/.claude") {
+		return true
 	}
 	for _, p := range append(slices.Clone(agentSettingsFiles), agentSettingsDirs...) {
 		if strings.HasPrefix(p, rel+"/") {
@@ -196,20 +206,34 @@ func settingsPath(rel string) bool {
 	return false
 }
 
+// settingsDir is the settings folder rel is in: one of agentSettingsDirs
+// or a nestedSkills folder at any depth, or "" for none.
+func settingsDir(rel string) string {
+	for _, d := range agentSettingsDirs {
+		if strings.HasPrefix(rel, d+"/") {
+			return d
+		}
+	}
+	if i := strings.Index("/"+rel, "/"+nestedSkills+"/"); i >= 0 {
+		return rel[:i+len(nestedSkills)]
+	}
+	return ""
+}
+
 // settingsMoves are the entries to move for settings, sorted, with their
 // kind: a settings folder holding more than maxSettingsInDir of them is
 // moved whole, and an entry under one moved before it, such as a symlink
 // where a folder belongs, is not moved again.
 func settingsMoves(settings []string) []moved {
-	var moves []moved
-	for _, d := range agentSettingsDirs {
-		var in int
-		for _, rel := range settings {
-			if strings.HasPrefix(rel, d+"/") {
-				in++
-			}
+	in := map[string]int{}
+	for _, rel := range settings {
+		if d := settingsDir(rel); d != "" {
+			in[d]++
 		}
-		if in > maxSettingsInDir {
+	}
+	var moves []moved
+	for d, n := range in {
+		if n > maxSettingsInDir {
 			moves = append(moves, moved{Kind: movedSettingsFolder, Path: d})
 		}
 	}
