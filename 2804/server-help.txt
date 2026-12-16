@@ -1,0 +1,6 @@
+$ dist/aether-server serve -help 2>&1 | grep -A2 -E "^  -assistant-(memory|screens)"
+  -assistant-memory
+    	let the Assistant keep memory and rules: memory tools, MEMORY.md, Settings → Memory's documents, Settings → Rules, rule and memory chips, and aether_present's rule kind (default off until release M1's proof)
+  -assistant-screens
+    	announce release M2's screens to clients; takes effect only while -assistant-memory is on (default off until release M2's proof)
+  -browser-image string
