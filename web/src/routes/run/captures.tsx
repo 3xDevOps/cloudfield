@@ -479,12 +479,21 @@ function RetainedCaptures({ packet, client, onOpenSession }: { packet: EvidenceP
   )
 }
 
-/** A retained capture: its source and time in a header row with Annotate beside them, then its metadata and image. */
+/** A retained capture: with assistant-actions on, its source and time in a header row with Annotate beside them; then its metadata and image. */
 function RetainedCapture({ capture, client, packetID, expired, onOpenSession }: { capture: DevArtifact; client: Api; packetID: string; expired: boolean; onOpenSession: () => void }) {
   const [annotating, setAnnotating] = useState(false)
   const actions = useAssistantActions()
   const run = useStore((state) => state.runs[capture.run_id])
-  const annotatable = actions && !expired && capture.content_type === 'image/png'
+  const annotatable = !expired && capture.content_type === 'image/png'
+  const image = <CaptureImage capture={capture} client={client} packetID={packetID} unavailable={expired ? 'Expired: retained image bytes are no longer available.' : undefined} />
+  if (!actions) {
+    return (
+      <div className="rounded border border-seam p-2">
+        <CaptureMetadata capture={capture} />
+        {image}
+      </div>
+    )
+  }
   return (
     <div className="rounded border border-seam p-2">
       <div data-slot="capture-header" className="flex items-start gap-2">
@@ -512,7 +521,7 @@ function RetainedCapture({ capture, client, packetID, expired, onOpenSession }: 
         )}
       </div>
       <CaptureMetadata capture={capture} retained />
-      <CaptureImage capture={capture} client={client} packetID={packetID} unavailable={expired ? 'Expired: retained image bytes are no longer available.' : undefined} />
+      {image}
     </div>
   )
 }

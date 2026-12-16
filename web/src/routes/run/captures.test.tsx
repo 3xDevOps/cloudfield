@@ -37,3 +37,13 @@ test("Annotate sits in a retained capture's header row, beside its source and ti
   expect(screen.queryByText('Original source:')).toBeNull()
   expect(screen.getByRole('button', { name: 'Annotate' }).compareDocumentPosition(screen.getByRole('button', { name: 'Load image / download' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 })
+
+test('with assistant-actions off a retained capture keeps its plain metadata list, with no header row', async () => {
+  await openPacket([])
+  expect(document.querySelector('[data-slot="capture-header"]')).toBeNull()
+  const list = screen.getByText('Original source:').closest('dl')!
+  expect([...list.querySelectorAll('dt')].map((dt) => dt.textContent)).toEqual([
+    'Original source: ', 'Captured: ', 'Conversation / incarnation: ', 'Original geometry: ', 'Capture Git HEAD: ', 'Capture checkout: ', 'Bytes: ',
+  ])
+  expect(list.querySelector('div')!.textContent).toBe('Original source: terminal · capture-1')
+})
