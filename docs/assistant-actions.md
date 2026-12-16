@@ -657,7 +657,13 @@ daily.drive: step 3 names button Save after step 2 leaves the page the card show
 ```
 
 A card shows an address whole, path and query included, or there is no
-card. It also refuses an address with sign-in details in it, a step it
+card. It shows, pins and runs the address as the browser writes it: the
+host in lower case and international names in punycode, so `bücher.example`
+reads `xn--bcher-kva.example`; `127.1` as `127.0.0.1`; an IPv6 address in
+its short form; no default port, so `http://LOCALHOST:80/` reads
+`http://localhost/`. Each part of an address is screened on its own: a host
+such as `auth.localhost:3000` shows, a token in the path or query refuses
+the card. It also refuses an address with sign-in details in it, a step it
 cannot show where it goes, and a card with more hosts than it has lines:
 
 ```text
@@ -677,10 +683,12 @@ daily.drive: the steps go to 15 hosts; this card shows at most 13
 | `reset` | nothing; only as the last step | `reset: a new browser; every page closes` |
 
 Only you type into a page. The Assistant refuses a step that fills, presses
-keys, pastes or types before any card, in the tool as on the server:
+keys, pastes or types, or carries text to type, before any card, in the
+tool as on the server. The tool refuses a step of any other kind too:
 
 ```text
 daily.drive: only you type into a page, in the session's Browser tab; the Assistant navigates, clicks, chooses options, scrolls and waits
+aether_session_drive: step 1 is "hover"; a step is resize, or navigate, click, select_option, scroll, viewport, wait or reset
 ```
 
 A card pins the browser's incarnation, shown as its first 32 hex digits,
@@ -690,12 +698,18 @@ changed before you approve, nothing runs:
 title is shown as the card's target only; a new title changes nothing.
 
 Each step that names an element finds it again on the page as it is then.
-None or several there stops the steps before it, and so does a navigation
-that lands on another host than the card shows, after it ran:
+None or several there stops the steps before it; a wait until an element is
+hidden is met when the page no longer shows it. Any step that leaves the
+page on another host than the card shows, a click or a reload included,
+stops the steps after it ran. A reset runs only on the page and revision
+the steps before it left:
 
 - `Stopped at step 2: the page changed; button Sign in is no longer there.`
 - `Stopped at step 3: the page went to sso.example.com, not localhost:3000.`,
-  or `Stopped after step 3: …` when it was the last step.
+  or `Stopped after step 3: …` when it was the last step. The Assistant
+  reads `Stopped at step 3: the page left localhost:3000.`, never where the
+  page went.
+- `Stopped at step 4: the page changed; the browser was not reset.`
 - `Stopped at step 2: the wait timed out after 10 seconds.`
 
 The steps take the browser only while nobody drives it:
@@ -703,14 +717,26 @@ The steps take the browser only while nobody drives it:
 While they run, the Browser tab's toolbar reads **The Assistant is
 driving**, and the card shows **Stop**. Stop, Off, Pause, a takeover, the
 2 minutes and a server restart end them as they end a terminal's steps; a
-takeover during a wait ends them at that wait. When the browser is reset
+takeover during a wait ends them at that wait, naming who took over even
+when the page changed under the wait. When the browser is reset
 or restarted while they run, the card says
 `Stopped at step 2: the Assistant no longer holds the browser.` A failure
 the browser reports in the page's words reads
-`Stopped at step 2: the browser did not complete the step.` The Assistant
+`Stopped at step 2: the browser did not complete the step.`, or
+`Stopped: the browser did not complete the step.` before the first step.
+The Assistant never gets the browser's own words for a failure: a card it
+cannot make reads `daily.drive: the browser is unavailable; the session's Browser tab says why`
+or `daily.drive: the browser could not read the page; ask again in a moment`.
+The Assistant
 reads back how many steps ran, never the page's address, title or anything
 it shows. A kept capture is kept once per card, in the evidence packet
 whose id the Assistant reads back.
+
+A capture keeps the first 2048 characters of its page's address. The
+keep or delete card marks a longer one as cut:
+`browser, address cut at 2048 characters: http://…`. Captures whose table
+is over 32 KiB get no card:
+`daily.drive: these captures make a table of 42836 bytes; a card shows at most 32768 bytes. Name fewer captures.`
 
 ## Your environment
 

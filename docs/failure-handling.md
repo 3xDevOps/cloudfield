@@ -2531,7 +2531,7 @@ survives a restart:
   write through Files, a pull request action that changes something, a
   change of mode or account, **Resume**, a member's action in the
   Browser view, and a browser card of theirs the Assistant runs once they
-  approve it;
+  approve it, a close included;
 - bytes either way on a port forward, a sync or a `cfd ssh` connection,
   `scp` and editors included, counted at most once a minute per connection;
 - the agent's work as the session knows it: a turn, from its start to its
