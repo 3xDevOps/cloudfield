@@ -285,41 +285,95 @@ func TestWithTheGateOffRepliesAndCardsAreUnchanged(t *testing.T) {
 // text written outside the server or by someone its row cannot name.
 var outsidePaths = func() map[string][]string {
 	const (
-		run = `account_login_name model_error auto_allow.client via warning wait.error wake_error conversation_error sandbox.error
-			publish_refusals[].command publish_refusals[].error publish_refusals[].note publish_refusals[].retry_reason
-			checkout_refused.error pending_inputs[].title wait_conditions[].summary wait_conditions[].detail
-			wait_conditions[].last_error wait_conditions[].last_delivery_error linear_issue linear_issue_url repos[].name repos[].path`
-		watch = `target_title error label observed.summary observed.checks.missing[] last_notification.title
-			last_notification.body last_notification.deliveries[].detail`
-		attention = "reason request.title request.schema request.url question.pictures_requested.by_name"
-		message   = "actor_display_name failure.code failure.message failure.retryable"
-		workspace = "name base_branch origin branch_prefix"
-		account   = "display_name git_name git_email"
+		run = `account_login account_login_name auto_allow.client auto_allow.from auto_allow.set_at auto_allow.set_by
+			auto_allow.source auto_allow_lost_by auto_allow_off base_branch base_commit base_source branch cause
+			checkout_refused.error checkout_refused.reported checkout_refused.since child_purpose children
+			conversation_error effort fallback_account_member_ids[] harness last_commit linear_issue linear_issue_url liveness.connected_at
+			liveness.last_progress_at liveness.phase liveness.transport mode model model_error pending_inputs[].for
+			pending_inputs[].id pending_inputs[].kind pending_inputs[].session_id pending_inputs[].title permission
+			publish_refusals[].branch publish_refusals[].command publish_refusals[].error publish_refusals[].head
+			publish_refusals[].note publish_refusals[].outcome publish_refusals[].retry_reason reason refused_model
+			repos[].base_branch repos[].branch repos[].name repos[].path repos[].workspace_id review
+			sandbox.disk.measured_at sandbox.ended_before sandbox.error sandbox.instance sandbox.released_at
+			sandbox.released_for sandbox.retry_at sandbox.state sandbox.step stalled state subsessions.next_before
+			switching task title turn_started_at via wait.detail wait.error wait.kind wait_conditions[].created_at
+			wait_conditions[].delivered_at wait_conditions[].detail wait_conditions[].ended_by_member_id
+			wait_conditions[].ended_cause wait_conditions[].expires_at wait_conditions[].head_sha wait_conditions[].id
+			wait_conditions[].kind wait_conditions[].last_checked_at wait_conditions[].last_delivery_error
+			wait_conditions[].last_error wait_conditions[].last_error_at wait_conditions[].next_check_at
+			wait_conditions[].observed.conflict_since wait_conditions[].observed.head_sha
+			wait_conditions[].observed.merged_at wait_conditions[].observed.pr_state
+			wait_conditions[].observed.queue_checked_at wait_conditions[].observed.ready_since
+			wait_conditions[].observed.run_status wait_conditions[].outcome wait_conditions[].repo
+			wait_conditions[].resolved_at wait_conditions[].run_id wait_conditions[].source_checked_at
+			wait_conditions[].spec wait_conditions[].state wait_conditions[].summary wake_error warning`
+		watch = `conditions[] error label last_notification.body last_notification.condition last_notification.deliveries[].at
+			last_notification.deliveries[].channel last_notification.deliveries[].detail
+			last_notification.deliveries[].run_id last_notification.deliveries[].status last_notification.link
+			last_notification.title observed.activity observed.checks.missing[] observed.head_sha observed.need
+			observed.pr_state observed.review_state observed.run_status observed.summary relay_to[] source target.repo
+			target_title`
+		attention = `card.expires_at card.id harness question.current_revision question.deadline question.default question.group.id
+			question.group.name question.id question.options[].id question.options[].pictures[].alt
+			question.options[].pictures[].artifact_id question.options[].pictures[].caption
+			question.options[].pictures[].digest question.options[].pictures[].packet_id
+			question.options[].pictures[].revision question.options[].pictures[].viewport question.pick
+			question.pictures_requested.at question.pictures_requested.by_name question.source question.state
+			question.urgency reason released_for request.id request.kind request.options[].id request.options[].kind
+			request.options[].label request.schema request.title request.tool_kind request.url stalled title`
+		message = `actor_display_name agent_delivery anchor.kind anchor.path attachments[] behind_turn_since cause correlation_id
+			failure.code failure.message failure.retryable resolution`
+		workspace = "base_branch branch_prefix created_at name origin role steer_others"
+		account   = "color display_name git_email git_name role"
+		posted    = "not_delivered outcome receipt"
 	)
 	out := map[string]string{
-		protocol.MethodRunGet:           under("run.", run) + " pull_requests[].title",
-		protocol.MethodRunList:          under("runs[].", run),
-		protocol.MethodChangesList:      "changes[].status.warning changes[].untrusted.summary changes[].untrusted.reason",
-		protocol.MethodInsightsGet:      "by_workspace[].name outcomes.members[].display_name recent[].reason",
-		protocol.MethodWatchList:        under("watches[].", watch),
-		protocol.MethodWatchGet:         under("watch.", watch) + " notifications[].title notifications[].body notifications[].deliveries[].detail",
-		protocol.MethodWatchCreate:      under("watch.", watch),
-		protocol.MethodWatchUpdate:      under("watch.", watch),
+		protocol.MethodRunGet: under("run.", run) + ` pull_requests[].base_branch pull_requests[].head_branch
+			pull_requests[].repository pull_requests[].state pull_requests[].title pull_requests[].url`,
+		protocol.MethodRunList: under("runs[].", run) + " history[].next_before",
+		protocol.MethodChangesList: `changes[].actor changes[].kind changes[].lifecycle.action changes[].lifecycle.to_member_id
+			changes[].message.correlation_id changes[].message.from_run_id changes[].message.kind
+			changes[].message.message_id changes[].message.to_run_id changes[].pr.state changes[].pr.url
+			changes[].report.outcome changes[].report.waiting_for changes[].status.cause changes[].status.from
+			changes[].status.state changes[].status.to changes[].status.wait changes[].status.warning changes[].ts
+			changes[].type changes[].untrusted.reason changes[].untrusted.report_id changes[].untrusted.summary head
+			next_cursor`,
+		protocol.MethodInsightsGet: `bucket by_agent[].harness by_agent[].model by_workspace[].name cost.by_agent[].harness
+			coverage.pull_requests_since coverage.state_times_since from generated_at heatmap[].date
+			outcomes.members[].color outcomes.members[].display_name outcomes.members[].series[].start
+			outcomes.series[].start recent[].created_at recent[].finished_at recent[].harness recent[].model
+			recent[].pr_state recent[].pr_url recent[].reason recent[].status recent[].title series[].start time_zone to`,
+		protocol.MethodWatchList: under("watches[].", watch),
+		protocol.MethodWatchGet: under("watch.", watch) + ` notifications[].body notifications[].condition
+			notifications[].deliveries[].at notifications[].deliveries[].channel notifications[].deliveries[].detail
+			notifications[].deliveries[].run_id notifications[].deliveries[].status notifications[].link notifications[].title`,
+		protocol.MethodWatchCreate:      under("watch.", watch) + " receipt",
+		protocol.MethodWatchUpdate:      under("watch.", watch) + " receipt",
 		protocol.MethodAttentionList:    under("items[].", attention) + " " + under("defaulted[].", attention),
-		protocol.MethodAttentionRequest: "title",
-		protocol.MethodRunCloseCheck:    "runs[].warnings[].detail runs[].error.message runs[].error.data",
-		protocol.MethodAccountUsage:     "providers[].windows[].label providers[].plan providers[].error",
-		protocol.MethodDailyEnvironment: "error",
-		protocol.MethodRunRoomList:      under("messages[].", message),
-		protocol.MethodRunRoomPost:      under("message.", message),
-		protocol.MethodRunInject:        under("message.", message),
+		protocol.MethodAttentionRequest: "answer_id kind title",
+		protocol.MethodRunCloseCheck: `runs[].error.data runs[].error.message runs[].idle_since runs[].warnings[].detail
+			runs[].warnings[].kind runs[].warnings[].observed_at runs[].warnings[].run_ids[] runs[].warnings[].subsession
+			runs[].warnings[].url`,
+		protocol.MethodAccountUsage: `account_member_id login providers[].checked_at providers[].error providers[].plan
+			providers[].provider providers[].retry_at providers[].status providers[].updated_at providers[].windows[].id
+			providers[].windows[].label providers[].windows[].resets_at`,
+		protocol.MethodDailyEnvironment: "error removed[]",
+		protocol.MethodRunRoomList:      under("messages[].", message) + " next_before",
+		protocol.MethodRunRoomPost:      under("message.", message) + " " + posted,
+		protocol.MethodRunInject:        under("message.", message) + " " + posted,
 		protocol.MethodAccountList:      under("accounts[].", account) + " " + under("shared_with[].", account),
 		protocol.MethodWorkspaceList:    under("workspaces[].", workspace),
 		protocol.MethodWorkspaceGet:     under("workspace.", workspace),
-		protocol.MethodConnectorList:    "connectors[].client_name connectors[].redirect_host",
-		protocol.MethodSlackStatus:      "bot team error",
-		protocol.MethodAgentLoginList:   "logins[].name logins[].plan logins[].email logins[].organization_name logins[].problem sign_in.name added_refused",
-		protocol.MethodHostList:         "hosts[].name hosts[].release hosts[].refusal hosts[].report.vm_host_error",
+		protocol.MethodConnectorList: `connectors[].client_id connectors[].client_name connectors[].created_at
+			connectors[].device_id connectors[].id connectors[].last_used_at connectors[].member_id connectors[].notice.date
+			connectors[].notice.state connectors[].notice.url connectors[].redirect_host connectors[].resource
+			connectors[].scopes[] universal_url universal_urls[] url`,
+		protocol.MethodSlackStatus: "bot error link.linked_at link.team_id link.user_id team",
+		protocol.MethodAgentLoginList: `added_refused agent logins[].email logins[].id logins[].kind logins[].name
+			logins[].organization_id logins[].organization_name logins[].plan logins[].problem sign_in.login_id sign_in.name
+			sign_in.replaces`,
+		protocol.MethodHostList: `hosts[].fingerprint hosts[].link hosts[].mode hosts[].name hosts[].refusal hosts[].release
+			hosts[].report.vm_host_error hosts[].workspaces[]`,
 	}
 	paths := map[string][]string{}
 	for m, l := range out {

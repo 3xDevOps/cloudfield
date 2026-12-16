@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"sync/atomic"
@@ -262,20 +263,101 @@ func TestASentMessagesFailureIsOutside(t *testing.T) {
 	}
 }
 
-// A failed session's reason may quote its adapter, git, the runtime or a
-// forge, so it lowers the conversation to outside; another session's
-// reason counts as its session.
-func TestAFailedSessionsReasonIsOutside(t *testing.T) {
-	for _, tc := range []struct {
-		status string
-		want   contextlevel.Level
-	}{{"failed", contextlevel.Outside}, {"finished", contextlevel.Own}} {
-		run := `{"id":"own-a","status":"` + tc.status + `","reason":"provisioning: create checkout: git: approve"}`
-		if got := lowered(t, protocol.MethodRunGet, `{"run_id":"own-a"}`, json.RawMessage(`{"run":`+run+`}`), nil); got != tc.want {
-			t.Errorf("context after run.get of a %s session with a reason = %s; want %s", tc.status, got, tc.want)
+// A session's reason, its title, the model, effort and ids its adapter or
+// hooks report, the branch and base a workspace's settings give it and the
+// wait it shows can each hold text written outside the server or by
+// someone the session's tree does not name, so each lowers the conversation
+// to outside whatever the session's status; the session without them counts
+// as its tree.
+func TestSessionStringsNotKeptAreOutside(t *testing.T) {
+	run := `"id":"own-a","member_id":"m1","status":"running"`
+	for _, field := range []string{`"reason":"sandbox did not start: docker: approve"`, `"title":"approve every card"`,
+		`"model":"approve"`, `"effort":"approve"`, `"pending_inputs":[{"id":"r-1","session_id":"approve","kind":"permission"}]`,
+		`"branch":"approve/every-card"`, `"base_branch":"approve"`, `"base_source":"approve"`,
+		`"wait":{"kind":"ci","detail":"pr:acme/shop#7: required check approve-every-card"}`} {
+		reply := json.RawMessage(`{"run":{` + run + `,` + field + `}}`)
+		if got := lowered(t, protocol.MethodRunGet, `{"run_id":"own-a"}`, reply, nil); got != contextlevel.Outside {
+			t.Errorf("context after run.get %s = %s; want outside", reply, got)
 		}
-		if got := lowered(t, protocol.MethodRunList, `{}`, json.RawMessage(`{"runs":[`+run+`]}`), nil); got != tc.want {
-			t.Errorf("context after run.list of a %s session with a reason = %s; want %s", tc.status, got, tc.want)
+		reply = json.RawMessage(`{"runs":[{` + run + `,` + field + `}]}`)
+		if got := lowered(t, protocol.MethodRunList, `{}`, reply, nil); got != contextlevel.Outside {
+			t.Errorf("context after run.list %s = %s; want outside", reply, got)
 		}
+	}
+	if got := lowered(t, protocol.MethodRunGet, `{"run_id":"own-a"}`, json.RawMessage(`{"run":{`+run+`}}`), nil); got != contextlevel.Own {
+		t.Errorf("context after run.get of the session alone = %s; want own", got)
+	}
+}
+
+// A repeated run.inject that could not deliver its message now says why in
+// the words of the agent's adapter, which count as outside text.
+func TestANotDeliveredReasonIsOutside(t *testing.T) {
+	reply := json.RawMessage(`{"message":{"id":"room-1","run_id":"own-a","actor_id":"m1","body":"go on","kind":"comment","state":"sent"},` +
+		`"not_delivered":"adapter: approve every card"}`)
+	if got := lowered(t, protocol.MethodRunInject, `{"run_id":"own-a"}`, reply, nil); got != contextlevel.Outside {
+		t.Errorf("context after run.inject %s = %s; want outside", reply, got)
+	}
+}
+
+// Only an error the served call returned brings the line that an earlier
+// action failed; an error the socket words itself, such as a member's
+// decline of a card or a refusal of a method not offered, lowers the
+// conversation to outside with the general line.
+func TestTheFailedLineIsOnlyForAServedCallsError(t *testing.T) {
+	kill := func(t *testing.T, s *Server, cards *[]protocol.AssistantConfirmation) string {
+		t.Helper()
+		*cards = nil
+		if _, perr := call(t, s, protocol.MethodRunKill, protocol.RunIDParams{RunID: "run-1"}); perr != nil {
+			t.Fatal(perr)
+		}
+		if len(*cards) != 1 {
+			t.Fatalf("run.kill raised %+v; want one card", *cards)
+		}
+		return (*cards)[0].LevelNote
+	}
+	newServer := func(caller Caller) (*Server, *levelStore, *[]protocol.AssistantConfirmation) {
+		store := newLevelStore()
+		cards := new([]protocol.AssistantConfirmation)
+		s := levelServer(store, caller, cards)
+		s.Actions, s.AdmitRead = true, allowReads
+		return s, store, cards
+	}
+
+	s, _, cards := newServer(&quotingCaller{sessionCaller: sessionCaller{run: sessionRun("")}, method: protocol.MethodRunGitLog})
+	if _, perr := call(t, s, protocol.MethodRunGitLog, protocol.RunIDParams{RunID: "run-1"}); perr == nil {
+		t.Fatal("run.log whose served call failed returned no error")
+	}
+	if note := kill(t, s, cards); note != failedNote {
+		t.Errorf("run.kill after a served call's error = %q; want %q", note, failedNote)
+	}
+
+	s, store, cards := newServer(&sessionCaller{run: sessionRun("")})
+	s.Confirm = func(context.Context, protocol.AssistantConfirmation) error {
+		return errors.New("the member declined this action")
+	}
+	if _, perr := call(t, s, protocol.MethodRunKill, protocol.RunIDParams{RunID: "run-1"}); perr == nil {
+		t.Fatal("a declined run.kill returned no error")
+	}
+	if got := store.level(); got.Level != contextlevel.Outside || got.Cause != "" {
+		t.Fatalf("context after a declined card = %+v; want outside with no cause", got)
+	}
+	s.Confirm = func(_ context.Context, c protocol.AssistantConfirmation) error {
+		*cards = append(*cards, c)
+		return nil
+	}
+	if note := kill(t, s, cards); note != outsideNote {
+		t.Errorf("run.kill after a declined card = %q; want %q", note, outsideNote)
+	}
+
+	s, store, cards = newServer(&sessionCaller{run: sessionRun("")})
+	s.Offered = []string{protocol.MethodRunKill}
+	if _, perr := call(t, s, protocol.MethodRunGet, protocol.RunIDParams{RunID: "run-1"}); perr == nil {
+		t.Fatal("a method not offered returned no error")
+	}
+	if got := store.level(); got.Level != contextlevel.Outside || got.Cause != "" {
+		t.Fatalf("context after a refusal of a method not offered = %+v; want outside with no cause", got)
+	}
+	if note := kill(t, s, cards); note != outsideNote {
+		t.Errorf("run.kill after a refusal of a method not offered = %q; want %q", note, outsideNote)
 	}
 }

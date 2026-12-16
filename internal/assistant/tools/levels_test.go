@@ -104,7 +104,7 @@ func (r replies) Call(_ context.Context, method string, params json.RawMessage) 
 		if strings.HasPrefix(p.RunID, "team-") {
 			owner = "m2"
 		}
-		out, _ := json.Marshal(protocol.RunResult{Run: protocol.Run{ID: p.RunID, MemberID: owner, Title: "t"}})
+		out, _ := json.Marshal(protocol.RunResult{Run: protocol.Run{ID: p.RunID, MemberID: owner}})
 		return out, nil
 	}
 	if v, ok := r[method]; ok {
@@ -299,7 +299,7 @@ func TestCloseCheckResolvesByItsSessions(t *testing.T) {
 func TestInsightsResolvesByItsSessions(t *testing.T) {
 	store := newLevelStore()
 	var cards []protocol.AssistantConfirmation
-	reply := protocol.InsightsResult{Recent: []protocol.InsightsRecentRun{{RunID: "team-1", Title: "a title"}}}
+	reply := protocol.InsightsResult{Recent: []protocol.InsightsRecentRun{{RunID: "team-1"}}}
 	s := levelServer(store, replies{protocol.MethodInsightsGet: reply}, &cards)
 	if _, perr := call(t, s, protocol.MethodInsightsGet, protocol.InsightsParams{Scope: protocol.InsightsScopeEveryone, TimeZone: "UTC"}); perr != nil {
 		t.Fatal(perr)

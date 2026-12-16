@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"slices"
+	"sync"
 
 	"github.com/3xDevOps/cloudfield/internal/contextlevel"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -85,45 +86,6 @@ func unkept(v any, path string, keep fieldSet) bool {
 		}
 	}
 	return false
-}
-
-// sessionDiagnostics reports whether a session object anywhere in reply v
-// is a failed session with a reason, which may quote its agent's adapter,
-// git, the runtime or a forge.
-func sessionDiagnostics(v any) bool {
-	switch v := v.(type) {
-	case []any:
-		return slices.ContainsFunc(v, sessionDiagnostics)
-	case map[string]any:
-		for k, e := range v {
-			if slices.Contains(runLists, k) && slices.ContainsFunc(runMaps(e), diagnosed) {
-				return true
-			}
-			if sessionDiagnostics(e) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func runMaps(v any) []map[string]any {
-	switch v := v.(type) {
-	case map[string]any:
-		return []map[string]any{v}
-	case []any:
-		var out []map[string]any
-		for _, e := range v {
-			out = append(out, runMaps(e)...)
-		}
-		return out
-	}
-	return nil
-}
-
-func diagnosed(run map[string]any) bool {
-	reason, _ := run["reason"].(string)
-	return run["status"] == string(domain.RunFailed) && reason != ""
 }
 
 // launchCancel is a cancelled waiting launch; one that had already ended
@@ -550,12 +512,42 @@ func myMemory(params, result json.RawMessage) Source {
 	return Source{Fixed: contextlevel.Outside}
 }
 
+type servedKey struct{}
+
+// servedErrors are the errors the served calls of one dispatch returned.
+type servedErrors struct {
+	mu   sync.Mutex
+	errs []*protocol.Error
+}
+
+// servedError records rpcErr as the served call's error in the dispatch
+// ctx serves.
+func servedError(ctx context.Context, rpcErr *protocol.Error) {
+	if e, ok := ctx.Value(servedKey{}).(*servedErrors); ok && rpcErr != nil {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		e.errs = append(e.errs, rpcErr)
+	}
+}
+
+// fromServedCall reports whether rpcErr is an error a served call returned
+// rather than one the socket worded itself.
+func fromServedCall(ctx context.Context, rpcErr *protocol.Error) bool {
+	e, ok := ctx.Value(servedKey{}).(*servedErrors)
+	if !ok {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Contains(e.errs, rpcErr)
+}
+
 // seen is what the reply of req holds. An error, unless the server words
 // every error of the method, a reply that is not JSON, and a reply that
 // sets a field its method's kept entry does not hold, hold outside text.
 func (s *Server) seen(ctx context.Context, req protocol.Request, result json.RawMessage, rpcErr *protocol.Error) (contextlevel.Seen, error) {
 	var cause contextlevel.Cause
-	if rpcErr != nil && !serverErrors[req.Method] {
+	if rpcErr != nil && !serverErrors[req.Method] && fromServedCall(ctx, rpcErr) {
 		cause = contextlevel.CauseError
 	}
 	row, ok := sources[req.Method]
@@ -572,7 +564,7 @@ func (s *Server) seen(ctx context.Context, req protocol.Request, result json.Raw
 		var v any
 		_ = json.Unmarshal(result, &v)
 		keep, declared := kept[req.Method]
-		if !declared || unkept(v, "", keep) || sessionDiagnostics(v) {
+		if !declared || unkept(v, "", keep) {
 			src.Fixed = contextlevel.Outside
 		}
 	}
