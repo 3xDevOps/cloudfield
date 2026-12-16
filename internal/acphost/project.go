@@ -11,6 +11,10 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 	"github.com/pmezard/go-difflib/difflib"
+
+	"github.com/3xDevOps/cloudfield/internal/mcpbridge"
+	"github.com/3xDevOps/cloudfield/internal/ops"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 const (
@@ -76,6 +80,9 @@ type toolState struct {
 	updated       uint64
 	// ended is set when a turn ends.
 	ended bool
+	// words is the text of an aether_present call's input that may repeat
+	// the member, which its stored error may not quote.
+	words []string
 }
 
 func newProjector(emit func(Item), arm func(), activity func(kind, target string)) *projector {
@@ -301,11 +308,75 @@ func claudeMeta(meta map[string]any) (parent, toolName string) {
 	return parent, toolName
 }
 
-// presentCall reports whether c calls the Assistant's aether_present, which
-// Claude Code names mcp__<server>__aether_present and other adapters title
-// <server>.aether_present or <server>_aether_present.
+// claudePresent is Claude Code's name for a call of the Assistant's
+// aether_present tool; Codex names none and titles it codexPresent.
+var (
+	claudePresent = "mcp__" + mcpbridge.ServerName + "__" + ops.PresentTool
+	codexPresent  = "mcp." + mcpbridge.ServerName + "." + ops.PresentTool
+)
+
 func presentCall(c *ToolCall) bool {
-	return strings.HasSuffix(c.ToolName, "aether_present") || strings.HasSuffix(c.Title, "aether_present")
+	if c.ToolName != "" {
+		return c.ToolName == claudePresent || c.ToolName == codexPresent
+	}
+	return c.Title == codexPresent
+}
+
+// presentWords is the text of a screen request's input that may repeat the
+// member: its reason, and its body's words and quoted or summed-up reason.
+func presentWords(raw json.RawMessage) []string {
+	var in map[string]any
+	if json.Unmarshal(raw, &in) != nil {
+		return nil
+	}
+	if args, ok := in["arguments"].(map[string]any); ok {
+		in = args
+	}
+	body, _ := in["body"].(map[string]any)
+	why, _ := body["reason"].(map[string]any)
+	var out []string
+	for _, v := range []any{in["reason"], body["words"], why["quote"], why["summary"]} {
+		if s, ok := v.(string); ok && s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// refusedResult reports whether c's result, as its output or a text block,
+// is a request the server refused, which holds no sentence.
+func refusedResult(c *ToolCall) bool {
+	var texts []string
+	var out string
+	if json.Unmarshal(c.RawOutput, &out) == nil {
+		texts = append(texts, out)
+	}
+	for _, block := range c.Content {
+		texts = append(texts, block.Text)
+	}
+	for _, text := range texts {
+		var res struct {
+			Request struct {
+				State string `json:"state"`
+			} `json:"request"`
+		}
+		if json.Unmarshal([]byte(strings.TrimSpace(text)), &res) == nil && res.Request.State == protocol.PresentRefused {
+			return true
+		}
+	}
+	return false
+}
+
+// quotes reports whether c's result or content holds any of words.
+func quotes(c *ToolCall, words []string) bool {
+	b, _ := json.Marshal([]any{c.RawOutput, c.Content})
+	for _, w := range words {
+		escaped, _ := json.Marshal(w)
+		if strings.Contains(string(b), strings.Trim(string(escaped), `"`)) {
+			return true
+		}
+	}
+	return false
 }
 
 // presentInput is what a screen request's item keeps of its input: its
@@ -563,7 +634,11 @@ func (p *projector) tool(id string, patch toolPatch) {
 		st.truncated = st.truncated || cut
 	}
 	if presentCall(c) {
-		c.RawInput, c.RawOutput, c.Content = presentInput(c.RawInput), nil, nil
+		st.words = append(st.words, presentWords(c.RawInput)...)
+		c.RawInput = presentInput(c.RawInput)
+		if failed := c.Status == string(acp.ToolCallStatusFailed); !failed && !refusedResult(c) || quotes(c, st.words) {
+			c.RawOutput, c.Content = nil, nil
+		}
 	}
 	for _, key := range []string{"terminal_output", "terminal_output_delta"} {
 		if out, ok := patch.meta[key].(map[string]any); ok {
