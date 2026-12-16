@@ -681,7 +681,7 @@ daily.drive: the steps go to 15 hosts; this card shows at most 13
 | `scroll` | `delta_x`, `delta_y`; it turns the mouse wheel at the middle of the view, so it scrolls what is under that point: a scrollable panel there, else the page | `scroll by 0, 400 at the middle of the view` |
 | `viewport` | `width`, `height` | `viewport to 390 × 844` |
 | `wait` | `condition`: `text` or `url` with `match`, or `load` | `wait for text: "Saved"` |
-| `reset` | nothing; only as the last step | `reset: a new browser; every page closes` |
+| `reset` | nothing; only as the last step. The card's Lost line reads `every page in the session's browser closes, with anything typed in it and not saved.` | `reset: every page in the session's browser closes, and a new browser starts` |
 
 Clicking, choosing and typing in a page stay with you, in the session's
 Browser tab. When a task needs one of them, the Assistant tells you at once

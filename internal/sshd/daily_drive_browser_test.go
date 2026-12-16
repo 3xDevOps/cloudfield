@@ -822,6 +822,24 @@ func TestDailyStepRanOnlyByItsOwnCall(t *testing.T) {
 	}
 }
 
+// TestDailyBrowserResetSaysWhatItCloses: a card with a reset says, in its
+// step and in what is lost, that every page in the session's browser
+// closes.
+func TestDailyBrowserResetSaysWhatItCloses(t *testing.T) {
+	t.Parallel()
+	e, _ := newDriveEnv(t)
+	card := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10}, protocol.DailyStep{Kind: protocol.DailyStepReset}))
+	if row := card.Card.Body.Rows[2]; row[1] != "reset: every page in the session's browser closes, and a new browser starts" {
+		t.Errorf("reset row = %q", row)
+	}
+	if want := "every page in the session's browser closes, with anything typed in it and not saved."; card.Card.Lost != want {
+		t.Errorf("lost = %q, want %q", card.Card.Lost, want)
+	}
+	if plain := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10})); plain.Card.Lost != "" {
+		t.Errorf("a card with no reset says it loses %q", plain.Card.Lost)
+	}
+}
+
 // TestDailyBrowserFirstOpenFailureNamesNobody: a first open that fails
 // before the browser's lease is handed off says the browser is
 // unavailable, in fixed words, and names nobody as taking over.

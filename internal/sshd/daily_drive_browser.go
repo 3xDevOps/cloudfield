@@ -117,6 +117,9 @@ func (s *Server) browserCard(ctx context.Context, member domain.MemberID, c *dri
 	}
 	c.card.Title = "Use the browser"
 	c.card.Confirm = "Use the browser"
+	if c.p.Steps[len(c.p.Steps)-1].Kind == protocol.DailyStepReset {
+		c.card.Lost = "every page in the session's browser closes, with anything typed in it and not saved."
+	}
 	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyTable, Label: "Steps", Rows: rows}
 	return nil
 }
@@ -249,7 +252,7 @@ func browserStepRows(c *driveChange) ([][]string, *protocol.Error) {
 		case protocol.DailyStepWait:
 			text, perr = waitRow(step, n)
 		case protocol.DailyStepReset:
-			text = "reset: a new browser; every page closes"
+			text = "reset: every page in the session's browser closes, and a new browser starts"
 			if n != len(steps) {
 				perr = invalidParams(fmt.Sprintf("%s: step %d resets the browser; a reset is the batch's last step", driveMethod, n))
 			}
