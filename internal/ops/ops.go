@@ -427,7 +427,7 @@ func (o Op) shape(c calls, schema *jsonschema.Schema) {
 		}
 		// An optional input field sent empty means its default, as it did
 		// before the enum.
-		if !strings.Contains(path, ".") && !slices.Contains(parent.Required, path) {
+		if key := path[strings.LastIndex(path, ".")+1:]; !slices.Contains(parent.Required, key) {
 			values = append([]any{""}, values...)
 		}
 		prop.Enum = values

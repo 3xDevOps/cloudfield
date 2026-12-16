@@ -130,3 +130,16 @@ func TestDriveRefusesANegativeSize(t *testing.T) {
 		}
 	}
 }
+
+// TestDriveStepTakesEmptyOptionalFields: a step's optional direction and
+// condition sent empty mean left out, as they did before their enums.
+func TestDriveStepTakesEmptyOptionalFields(t *testing.T) {
+	f := newFake(t)
+	f.answers[protocol.MethodDailyDrive] = returns(protocol.DailyDriveResult{Done: 1, Total: 1})
+	run(t, sessionControlTools(t, f), "aether_session_drive", map[string]any{"action": "browser_steps", "run_id": "run-1", "steps": []any{
+		map[string]any{"kind": "navigate", "url": "http://localhost:3000/", "direction": "", "condition": ""},
+	}})
+	if len(f.calls) != 1 {
+		t.Fatalf("called %+v, want daily.drive", f.calls)
+	}
+}
