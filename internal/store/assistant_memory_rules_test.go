@@ -217,3 +217,36 @@ func TestForgetRuleIgnoresRefusedRequests(t *testing.T) {
 		t.Fatalf("the request after Forget = %+v, %v; want it closed with no words", got, err)
 	}
 }
+
+// TestClearedKeyIsNoCallerKey: a request whose caller key is the
+// "cleared-" text of another request's id does not stop that request's
+// Dismiss or a Forget from clearing it.
+func TestClearedKeyIsNoCallerKey(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	m, ws := mustCreateMember(t, db), mustCreateWorkspace(t, db)
+	dismissed := addParkedRule(t, db, m.ID, ws.ID, "k1")
+	addParkedRule(t, db, m.ID, ws.ID, "cleared-"+dismissed.ID)
+	if got, err := db.DismissPresentRule(ctx, m.ID, dismissed.ID); err != nil || got.State != "dismissed" {
+		t.Fatalf("dismiss = %+v, %v; want it dismissed", got, err)
+	}
+
+	waiting := addParkedRule(t, db, m.ID, ws.ID, "k2")
+	addParkedRule(t, db, m.ID, ws.ID, "cleared-"+waiting.ID)
+	saved := addParkedRule(t, db, m.ID, ws.ID, "k3")
+	r, _, err := db.AddMemberRuleFromRequest(ctx, judged(m.ID, "ask me about database migrations first"), saved.ID, saved.PayloadHash, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := db.GetMemoryEntry(ctx, m.ID, r.EntryID, memstore.AudiencePage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = db.ForgetMemoryEntry(ctx, m.ID, e.ID, e.Version, memstore.PurgeForget, "dev-phone", noPurgeCommit); err != nil {
+		t.Fatalf("Forget beside a request keyed with another's cleared key: %v", err)
+	}
+	if got, gerr := db.PresentRequest(ctx, m.ID, waiting.ID); gerr != nil || got.State != "closed" || got.Body != "{}" {
+		t.Fatalf("the waiting request after Forget = %+v, %v; want it closed with no words", got, gerr)
+	}
+}

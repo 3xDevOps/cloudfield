@@ -823,14 +823,16 @@ every start deletes again each entry recorded there, so restoring an older
 copy of the database does not bring it back. Forgetting a rule's words
 clears them from `member_rules`, from the request that saved it and from
 `MEMORY.md`; an enforced rule keeps its restriction without words until
-you lift it. Every Forget also clears the words and reason of each of your
-rule requests still waiting for **Save rule**. Forgetting does not remove:
+you lift it. Forgetting does not remove:
 
 - the current conversation, until **New conversation**, and the
   transcript where it was said (`items.jsonl`, [The assistant](#the-assistant));
 - sessions already started with the text;
 - copies a connected app or agent made;
 - server backups taken earlier, until a restore and the next start.
+
+Every Forget also clears the words and reason of each of your rule
+requests waiting for **Save rule** on the server at the time of the Forget.
 
 Removing a member deletes their entries, versions, rules, rule events and
 rule requests with the member row, and records their entry ids in the same

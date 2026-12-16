@@ -190,8 +190,9 @@ func (d *DB) PresentRuleRequestsNaming(ctx context.Context, member domain.Member
 
 // clearRequest clears what a rule request held of its caller's text: its
 // reason, body, payload hash and idempotency key, which may repeat the
-// words. The key becomes one derived from the id, so it stays unique.
-const clearRequest = `reason = '', body = '{}', payload_hash = '', idempotency_key = 'cleared-' || id`
+// words. The key becomes the id after a newline, which no caller key may
+// hold, so it stays unique.
+const clearRequest = `reason = '', body = '{}', payload_hash = '', idempotency_key = char(10) || id`
 
 func scanPresentRequests(rows *sql.Rows, op string) ([]PresentRequest, error) {
 	defer func() { _ = rows.Close() }()
