@@ -856,6 +856,50 @@ func TestDailyDriveStopBeforeTheBatchStarts(t *testing.T) {
 	}
 }
 
+func pressDriveStop(t *testing.T, e *testEnv, id string) string {
+	t.Helper()
+	raw, perr := e.srv.dispatch(t.Context(), e.member.ID, protocol.MethodDailyDriveStop, repoParams(t, protocol.DailyDriveStopParams{CardID: id}))
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	return string(raw)
+}
+
+// TestDailyDriveStopAfterTheBatchEnded: a Stop after the batch's last
+// step, while its card still reads running, has nothing to stop.
+func TestDailyDriveStopAfterTheBatchEnded(t *testing.T) {
+	t.Parallel()
+	e, _ := newDriveEnv(t)
+	card := mustDriveCard(t, e, e.shellSteps(resizeSteps(100, 30)...))
+	if _, perr := runDrive(t, e, e.member.ID, "card-ended", card, card.Params); perr != nil {
+		t.Fatal(perr)
+	}
+	if got := pressDriveStop(t, e, "card-ended"); got != `{"stopped":false}` {
+		t.Fatalf("Stop after the batch ended = %s", got)
+	}
+}
+
+// TestKeptDriveStopsExpire: a kept Stop whose call never arrives goes on
+// its own.
+func TestKeptDriveStopsExpire(t *testing.T) {
+	t.Parallel()
+	var b driveBatches
+	b.keep("mem-1", "card-1", time.Now().Add(-driveStopKept))
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		b.mu.Lock()
+		n := len(b.stopped)
+		b.mu.Unlock()
+		if n == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("a kept Stop past its time is still kept")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // offDuringRead turns the Assistant off while the batch reads read, once
 // dev has sent a step, and fails that read as the ended call makes it.
 type offDuringRead struct {

@@ -54,11 +54,14 @@ var errStopUnconfirmed = errors.New("terminal stop not confirmed")
 
 // driveBatches are the batches running cards of members run, by card id,
 // so the card's Stop, Assistant Off and Assistant Pause end them. A Stop
-// on a running card whose call has not arrived yet is kept until it does.
+// on a running card whose call has not arrived yet is kept until it does;
+// a batch that ended is remembered so that a Stop after it, while its card
+// still reads running, has nothing to stop.
 type driveBatches struct {
 	mu      sync.Mutex
 	running map[string]driveBatch
 	stopped map[string]driveStop
+	ended   map[string]driveStop
 }
 
 type driveBatch struct {
@@ -71,9 +74,26 @@ type driveStop struct {
 	at     time.Time
 }
 
-// driveStopKept bounds how long a Stop waits for its card's call: past a
-// card's ten minutes to be answered and its batch's two to run.
+// driveStopKept bounds how long a Stop waits for its card's call, and an
+// ended batch is remembered: past a card's ten minutes to be answered and
+// its batch's two to run.
 const driveStopKept = 15 * time.Minute
+
+// remember records member's card in m from at, until driveStopKept after.
+func (b *driveBatches) remember(m *map[string]driveStop, card string, member domain.MemberID, at time.Time) {
+	if *m == nil {
+		*m = map[string]driveStop{}
+	}
+	entry := driveStop{member: member, at: at}
+	(*m)[card] = entry
+	time.AfterFunc(driveStopKept-time.Since(at), func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if (*m)[card] == entry {
+			delete(*m, card)
+		}
+	})
+}
 
 // add registers the batch of member's card, and reports whether its Stop
 // was already pressed.
@@ -92,6 +112,7 @@ func (b *driveBatches) add(card string, member domain.MemberID, end context.Canc
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		delete(b.running, card)
+		b.remember(&b.ended, card, member, time.Now())
 	}, stopped
 }
 
@@ -108,23 +129,20 @@ func (b *driveBatches) stop(member domain.MemberID, card string) bool {
 }
 
 // keep records the Stop of member's running card whose call has not
-// arrived, unless its batch registered meanwhile, which it then ends.
-func (b *driveBatches) keep(member domain.MemberID, card string, now time.Time) {
+// arrived, unless its batch registered meanwhile, which it then ends, and
+// reports whether the Stop is taken: not when the card's batch has ended.
+func (b *driveBatches) keep(member domain.MemberID, card string, now time.Time) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if batch, ok := b.running[card]; ok && batch.member == member {
 		batch.end(errDriveStop)
-		return
+		return true
 	}
-	if b.stopped == nil {
-		b.stopped = map[string]driveStop{}
+	if done, ok := b.ended[card]; ok && done.member == member {
+		return false
 	}
-	for id, early := range b.stopped {
-		if now.Sub(early.at) > driveStopKept {
-			delete(b.stopped, id)
-		}
-	}
-	b.stopped[card] = driveStop{member: member, at: now}
+	b.remember(&b.stopped, card, member, now)
+	return true
 }
 
 // endAll ends every batch of member's with why.
@@ -316,8 +334,7 @@ func (s *Server) dailyDriveStop(ctx context.Context, member domain.MemberID, raw
 	if row.State != protocol.AssistantCardRunning || row.Method != driveMethod {
 		return protocol.DailyDriveStopResult{}, nil
 	}
-	s.drives.keep(member, p.CardID, time.Now())
-	return protocol.DailyDriveStopResult{Stopped: true}, nil
+	return protocol.DailyDriveStopResult{Stopped: s.drives.keep(member, p.CardID, time.Now())}, nil
 }
 
 // readDriveChange reads the session and the terminal, browser or captures
