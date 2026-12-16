@@ -178,6 +178,51 @@ func TestProtectKeepsTheMessagesOfTheOwnerAndAdmins(t *testing.T) {
 	}
 }
 
+// An admin's message waits through protection only while the admin reaches
+// every workspace of the session, extra repositories included, as changing
+// its protection needs.
+func TestProtectCancelsTheMessageOfAnAdminWhoNoLongerReachesTheSession(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	mate := waitingSteer(t, db, "teammate")
+	extra := domain.Workspace{Name: "extra"}
+	if err := db.CreateWorkspace(ctx, &extra); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetRunRepos(ctx, mate.RunID, []domain.RunRepo{{WorkspaceID: extra.ID, Name: "extra", Path: "/repos/extra"}}); err != nil {
+		t.Fatal(err)
+	}
+	admin := &domain.Member{DisplayName: "Grace", PublicKey: testKey(t, "grace@laptop"), Color: "#4363d8", Role: domain.RoleAdmin}
+	if err := db.CreateMember(ctx, admin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SetWorkspaceOwner(ctx, mate.WorkspaceID, admin.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.GrantWorkspace(ctx, extra.ID, admin.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	later := waitingFrom(t, db, mate, admin.ID, "taken after the revoke")
+	if cancelled := protectRun(t, db, mate); len(cancelled) != 1 || cancelled[0].ID != mate.ID {
+		t.Fatalf("protection cancelled %+v; want the teammate's message alone", cancelled)
+	}
+	if err := db.RevokeWorkspaceGrant(ctx, extra.ID, admin.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if taken, err := db.TakeRoomMessage(ctx, later.ID); !errors.Is(err, ErrProtected) || taken {
+		t.Fatalf("take of the message of an admin who no longer reaches the extra repository = (%v, %v), want refused", taken, err)
+	}
+	if _, err := db.SetRunProtectedAndCancelQueuedSteerRequests(ctx, mate.RunID, false, admin.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	now := waitingFrom(t, db, mate, admin.ID, "waiting at the protect")
+	if cancelled := protectRun(t, db, mate); len(cancelled) != 2 {
+		t.Fatalf("protection cancelled %+v; want both messages of the admin who no longer reaches the extra repository", cancelled)
+	} else if cancelled[1].ID != now.ID {
+		t.Fatalf("protection cancelled %+v; want %s among them", cancelled, now.ID)
+	}
+}
+
 // A message reads taken from its take until its write to the agent is
 // recorded done. After a server exit, one still taken reads uncertain, so
 // its sender can send it again, and one whose write was done reads sent.

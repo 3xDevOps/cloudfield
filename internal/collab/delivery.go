@@ -110,14 +110,13 @@ func (s *Service) deliver(ctx context.Context, msg *store.RoomMessage, actor *do
 			}
 			return err
 		}
-		if freshRun.Protected {
+		target := permissions.RunTarget(freshRun, ws.SteerOthers)
+		if freshRun.Protected && permissions.Check(permissions.Protect, permissions.ActorOf(freshActor), target) != nil {
 			protected := store.ProtectedFailure
 			revoked = &protected
 			return nil
 		}
-		if denied := permissions.Check(permissions.Steer,
-			permissions.ActorOf(freshActor),
-			permissions.Target{Workspace: ws.ID, Extra: freshRun.ExtraWorkspaces(), Owner: freshRun.MemberID, Protected: freshRun.Protected, SteerOthers: ws.SteerOthers}); denied != nil {
+		if denied := permissions.Check(permissions.Steer, permissions.ActorOf(freshActor), target); denied != nil {
 			revoked = &store.RoomMessageFailure{Code: "steer_denied", Message: denied.Error()}
 			return nil
 		}

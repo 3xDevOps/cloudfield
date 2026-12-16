@@ -932,22 +932,18 @@ func (d *DB) SetRunProtectedAndCancelQueuedSteerRequests(ctx context.Context, ru
 	// as: it is cancelled, and keeps no failure for a person to read.
 	const waiting = `run_id = ? AND kind = ? AND (state = ? OR state = ? AND agent_delivery = ?)`
 	waitingArgs := []any{run, RoomMessageSteerRequest, RoomMessageQueued, RoomMessageSent, AgentQueued}
-	rows, err := tx.QueryContext(ctx, `SELECT id, actor_id, workspace_id, via FROM room_messages WHERE `+waiting+` ORDER BY created_at, rowid`, waitingArgs...)
+	rows, err := tx.QueryContext(ctx, `SELECT id, actor_id, via FROM room_messages WHERE `+waiting+` ORDER BY created_at, rowid`, waitingArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("store: protect session: select: %w", err)
 	}
-	type sender struct {
-		id domain.MemberID
-		ws domain.WorkspaceID
-	}
 	var waitingIDs []string
-	senders := map[string]sender{}
+	senders := map[string]domain.MemberID{}
 	wakes := map[string]bool{}
 	for rows.Next() {
 		var id string
-		var from sender
+		var from domain.MemberID
 		var via string
-		if scanErr := rows.Scan(&id, &from.id, &from.ws, &via); scanErr != nil {
+		if scanErr := rows.Scan(&id, &from, &via); scanErr != nil {
 			_ = rows.Close()
 			return nil, fmt.Errorf("store: protect session: scan: %w", scanErr)
 		}
@@ -960,17 +956,19 @@ func (d *DB) SetRunProtectedAndCancelQueuedSteerRequests(ctx context.Context, ru
 		return nil, fmt.Errorf("store: protect session: rows: %w", rowsErr)
 	}
 	_ = rows.Close()
-	var owner domain.MemberID
-	if ownerErr := tx.QueryRowContext(ctx, `SELECT member_id FROM visible_runs WHERE id = ?`, run).Scan(&owner); ownerErr != nil && !errors.Is(ownerErr, sql.ErrNoRows) {
-		return nil, fmt.Errorf("store: protect session: owner: %w", ownerErr)
+	var target *domain.Run
+	if len(waitingIDs) > 0 {
+		if target, err = protectionTarget(ctx, tx, run); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("store: protect session: %w", err)
+		}
 	}
 	var ids []string
-	kept := map[sender]bool{}
+	kept := map[domain.MemberID]bool{}
 	for _, id := range waitingIDs {
 		from := senders[id]
 		keep, seen := kept[from]
-		if !seen {
-			if keep, err = mayProtect(ctx, tx, from.id, from.ws, owner); err != nil {
+		if !seen && target != nil {
+			if keep, err = mayProtect(ctx, tx, from, target); err != nil {
 				return nil, fmt.Errorf("store: protect session: %w", err)
 			}
 			kept[from] = keep

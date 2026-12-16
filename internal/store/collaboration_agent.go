@@ -278,11 +278,10 @@ func passesProtection(ctx context.Context, tx *sql.Tx, id string) (bool, error) 
 	var (
 		protected bool
 		sender    domain.MemberID
-		ws        domain.WorkspaceID
-		owner     domain.MemberID
+		runID     domain.RunID
 	)
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE(r.protected, 0), m.actor_id, m.workspace_id, COALESCE(r.member_id, '')
-		FROM room_messages m LEFT JOIN visible_runs r ON r.id = m.run_id WHERE m.id = ?`, id).Scan(&protected, &sender, &ws, &owner)
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(r.protected, 0), m.actor_id, m.run_id
+		FROM room_messages m LEFT JOIN visible_runs r ON r.id = m.run_id WHERE m.id = ?`, id).Scan(&protected, &sender, &runID)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return true, nil
@@ -291,12 +290,38 @@ func passesProtection(ctx context.Context, tx *sql.Tx, id string) (bool, error) 
 	case !protected:
 		return true, nil
 	}
-	return mayProtect(ctx, tx, sender, ws, owner)
+	run, err := protectionTarget(ctx, tx, runID)
+	if err != nil {
+		return false, err
+	}
+	return mayProtect(ctx, tx, sender, run)
 }
 
-// mayProtect reports whether member may change the protection of a session
-// owner owns in ws, by permissions.Protect on the member as stored now.
-func mayProtect(ctx context.Context, tx *sql.Tx, member domain.MemberID, ws domain.WorkspaceID, owner domain.MemberID) (bool, error) {
+// protectionTarget reads the workspaces and owner of run id, all a
+// permissions.Protect check of it needs.
+func protectionTarget(ctx context.Context, tx *sql.Tx, id domain.RunID) (*domain.Run, error) {
+	run := &domain.Run{ID: id}
+	if err := tx.QueryRowContext(ctx, `SELECT workspace_id, member_id FROM visible_runs WHERE id = ?`, id).Scan(&run.WorkspaceID, &run.MemberID); err != nil {
+		return nil, fmt.Errorf("read session %s: %w", id, err)
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT workspace_id FROM run_repos WHERE run_id = ? ORDER BY position`, id)
+	if err != nil {
+		return nil, fmt.Errorf("read the repositories of session %s: %w", id, err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only iteration
+	for rows.Next() {
+		var repo domain.RunRepo
+		if err := rows.Scan(&repo.WorkspaceID); err != nil {
+			return nil, fmt.Errorf("read the repositories of session %s: %w", id, err)
+		}
+		run.Extras = append(run.Extras, repo)
+	}
+	return run, rows.Err()
+}
+
+// mayProtect reports whether member may change the protection of run, by
+// permissions.Protect on the member as stored now.
+func mayProtect(ctx context.Context, tx *sql.Tx, member domain.MemberID, run *domain.Run) (bool, error) {
 	actor := permissions.Actor{ID: member}
 	err := tx.QueryRowContext(ctx, `SELECT role FROM members WHERE id = ? AND pending = 0 AND merged_into = ''`, member).Scan(&actor.Role)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -308,7 +333,7 @@ func mayProtect(ctx context.Context, tx *sql.Tx, member domain.MemberID, ws doma
 	if actor.Access, err = memberWorkspaces(ctx, tx, member); err != nil {
 		return false, err
 	}
-	return permissions.Check(permissions.Protect, actor, permissions.Target{Workspace: ws, Owner: owner}) == nil, nil
+	return permissions.Check(permissions.Protect, actor, permissions.RunTarget(run, "")) == nil, nil
 }
 
 // TakeRoomMessage records that message id is handed to its session's agent
