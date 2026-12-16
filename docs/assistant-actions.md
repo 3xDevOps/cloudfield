@@ -483,8 +483,9 @@ the session replaces the question again while the card waits, nothing runs
 and the card offers **Ask again**:
 `Nothing was run: the session replaced this question; it is at version 3 now.`
 Should the session replace it as the answer is written, the server refuses
-it:
-`question.answer: question <id> changed: it is at version 3 now; review it again and answer that version`.
+it with
+`question.answer: question <id> changed: it is at version 3 now; review it again and answer that version`,
+and the card ends the same way, with **Ask again**.
 
 The card's call carries an `idempotency_key` made from the question, the
 version and the answer. When the Assistant sends the same answer again, for

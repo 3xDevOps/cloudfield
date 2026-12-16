@@ -78,8 +78,7 @@ func (s *Server) replayDailyAnswer(ctx context.Context, req protocol.Request) (j
 func pinAnswerVersion(req protocol.Request, p protocol.QuestionAnswerParams, q *protocol.AttentionQuestion, shown ShownVersions, c *protocol.AssistantConfirmation) *protocol.Error {
 	version := max(p.Version, 1)
 	if version != q.Version && p.IdempotencyKey == answerKey(p.QuestionID, version, p.OptionID, p.Text) {
-		return &protocol.Error{Code: protocol.CodeConflict, Data: factChanged, Message: fmt.Sprintf(
-			"Nothing was run: the session replaced this question; it is at version %d now.", q.Version)}
+		return replacedSince(q.Version)
 	}
 	if version != q.Version {
 		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
@@ -121,4 +120,45 @@ func (s *Server) sawVersions(result json.RawMessage) {
 			s.Shown.Saw(it.Question.ID, it.Question.Version)
 		}
 	}
+}
+
+// replacedSince refuses an approved answer to a question the session
+// replaced since; it is at version now.
+func replacedSince(version int) *protocol.Error {
+	return &protocol.Error{Code: protocol.CodeConflict, Data: factChanged, Message: fmt.Sprintf(
+		"Nothing was run: the session replaced this question; it is at version %d now.", version)}
+}
+
+// AnswerReplaced refuses approved card c's answer when Needs you lists its
+// question at another version than the one c pinned. A question Needs you
+// no longer lists is left to the server, which judges it as it runs.
+func (s *Server) AnswerReplaced(ctx context.Context, c protocol.AssistantConfirmation) *protocol.Error {
+	p, err := protocol.DecodeParams[protocol.QuestionAnswerParams](c.Params)
+	if err != nil {
+		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: "Nothing was run: " + err.Error()}
+	}
+	var res protocol.AttentionListResult
+	if rpcErr := s.call(ctx, protocol.MethodAttentionList, protocol.AttentionListParams{}, &res); rpcErr != nil {
+		return &protocol.Error{Code: rpcErr.Code, Message: "Nothing was run: the question could not be read again: " + rpcErr.Message}
+	}
+	for _, it := range append(res.Items, res.Defaulted...) {
+		if q := it.Question; it.Kind == protocol.AttentionKindAsk && q != nil && q.ID == p.QuestionID && q.Version != max(p.Version, 1) {
+			return replacedSince(q.Version)
+		}
+	}
+	return nil
+}
+
+// ReplacedOnRun is the server's refusal rpcErr of a question.answer to a
+// version the session replaced, as the changed fact it is; nil for any
+// other result.
+func ReplacedOnRun(method string, rpcErr *protocol.Error) *protocol.Error {
+	if method != protocol.MethodQuestionAnswer || rpcErr == nil || rpcErr.Code != protocol.CodeConflict {
+		return nil
+	}
+	var refusal protocol.QuestionRefusal
+	if json.Unmarshal(rpcErr.Data, &refusal) != nil || refusal.Reason != protocol.ErrorReasonVersionChanged {
+		return nil
+	}
+	return replacedSince(refusal.Version)
 }
