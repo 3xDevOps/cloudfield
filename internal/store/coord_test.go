@@ -740,3 +740,33 @@ func TestInboxBatchFitsRunMessageBatchBytes(t *testing.T) {
 		}
 	})
 }
+
+// A message about a session goes with it: deleting the session deletes
+// the messages that relay a notice about it, and one written about it
+// after is refused and not written.
+func TestAMessageAboutASessionGoesWithIt(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	w := mustCreateWorkspace(t, db)
+	m := mustCreateMember(t, db)
+	about := mustCreateRun(t, db, w.ID, m.ID, domain.RunFailed)
+	reader := mustCreateRun(t, db, w.ID, m.ID, domain.RunRunning)
+	relay := func(key string) error {
+		return db.AppendRunMessage(ctx, &RunMessage{WorkspaceID: w.ID, FromRun: reader.ID, ToRun: reader.ID, SourceRun: about.ID,
+			Body: "a notice about the session", IdempotencyKey: key}, 10)
+	}
+	if err := relay("relay:before"); err != nil {
+		t.Fatalf("relay a notice: %v", err)
+	}
+	if err := db.DeleteRun(ctx, about.ID); err != nil {
+		t.Fatalf("DeleteRun: %v", err)
+	}
+	if err := relay("relay:after"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("relay after the session is gone: %v, want ErrNotFound", err)
+	}
+	var left int
+	if err := db.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM run_messages WHERE to_run = ?`, reader.ID).Scan(&left); err != nil || left != 0 {
+		t.Errorf("%d messages about the deleted session left, %v; want none", left, err)
+	}
+}
