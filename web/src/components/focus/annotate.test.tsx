@@ -290,6 +290,19 @@ test('at Fit on a wide capture, ten added pins sit apart on screen and inside th
   }
 })
 
+test('Fit reads as selected while the picture fits, and as a button to press once zoomed', async () => {
+  const user = userEvent.setup()
+  open()
+  await screen.findByAltText('The capture')
+  const fit = screen.getByRole('button', { name: 'Fit' }) as HTMLButtonElement
+  expect(fit.getAttribute('aria-pressed')).toBe('true')
+  expect(fit.disabled).toBe(false)
+  await user.click(screen.getByRole('button', { name: 'Zoom in' }))
+  expect(fit.getAttribute('aria-pressed')).toBe('false')
+  await user.click(fit)
+  expect(fit.getAttribute('aria-pressed')).toBe('true')
+})
+
 test('while the notes send, the dialog stays open at its zoom until the result shows', async () => {
   const user = userEvent.setup()
   const client = fakeApi()
