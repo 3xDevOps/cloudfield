@@ -645,7 +645,9 @@ captures: PNG screenshots of its browser or a terminal, each with the id of
 32 hex digits the server gave it
 ([coordination.md](coordination.md#development-terminals-browser-and-captures)).
 Every call is a card you approve; no approval rule, grant or auto-approval
-passes it.
+passes it. A browser card opens a page, navigates, scrolls, sets the
+viewport, waits for text, an address or the page to load, resets the
+browser, or closes the page.
 
 | Action | Takes | The card shows | Button |
 |---|---|---|---|
@@ -679,11 +681,10 @@ daily.drive: the steps go to 15 hosts; this card shows at most 13
 | `wait` | `condition`: `text` or `url` with `match`, or `load` | `wait for text: "Saved"` |
 | `reset` | nothing; only as the last step | `reset: a new browser; every page closes` |
 
-Only you click, choose or type in a page. The Assistant refuses a step
-that clicks, chooses an option, waits on an element, fills, presses keys,
-pastes or types, or carries text to type, before any card, in the tool as
-on the server. Both refuse, before they read the session, a step its
-action does not take, such as a resize among browser steps:
+Clicking, choosing and typing in a page stay with you, in the session's
+Browser tab. When a task needs one of them, the Assistant tells you at once
+and makes no card for it. The tool and the server refuse such a step, and
+a step its action does not take, before they read the session:
 
 ```text
 daily.drive: only you click, choose or type in a page; do it in the session's Browser tab
