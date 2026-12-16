@@ -219,24 +219,24 @@ a ruling.
 
 The card and its push ("<card summary>. <sentence>") name the reason.
 
-152. `[!]` Option off: "Your Assistant does not answer alone on this server yet."
-153. `[!]` Withheld: "I can do this alone once you say so."
-154. `[!]` Level: "Your level is <level name>, so this one is yours."
-155. `[!]` Level not applied in this workspace yet: "Your level is not applied in this workspace yet; it applies from the next session you start here."
-156. `[!]` Workspace cap (both paths): "This workspace's admin capped Assistants at <level name>, so this one is yours."
-157. `[!]` Paused: "Your Assistant is paused." / "Assistants are paused in <workspace>." / "Assistants are paused on this server."
-158. `[!]` Not the person's own session: "This session is not yours, so I never answer for it."
-159. `[!]` Controlled by another: "<name> controls this session, so it is theirs to answer."
-160. `[!]` Person-only or floor class: "This one is yours: <class words>."
-161. `[!]` Fallback: "On this session your Assistant can only pick the session's own default answer."
-162. `[!]` "This needs an answer in words." / "None of its options fits."
-163. `[!]` Bring class: "<Class names>, so it's yours."
-164. `[!]` Outside text read before: "I read text from outside your team before this, so I ask."
-165. `[!]` "I'm not sure: <reason>" / "The session asked this again after my answer, so it's yours now."
-166. `[!]` Over budget: "I've answered as many of this session's needs today as I may, so this one is yours."
-167. `[!]` "I couldn't check this: <error>"
-168. `[!]` "This one is yours: it is not a carried session." / "This one is yours: this session is set to ask you first." / "This one is yours: you took this session over."
-169. `[!]` Any reason with no sentence of its own: "Your Assistant asks you about this one."
+152. (approved) Option off: "Your Assistant does not answer alone on this server yet."
+153. (approved) Withheld: "I can do this alone once you say so."
+154. (approved) Level: "Your level is <level name>, so this one is yours."
+155. (approved) Level not applied in this workspace yet: "Your level is not applied in this workspace yet; it applies from the next session you start here."
+156. (approved) Workspace cap (both paths): "This workspace's admin capped Assistants at <level name>, so this one is yours."
+157. (approved) Paused: "Your Assistant is paused." / "Assistants are paused in <workspace>." / "Assistants are paused on this server."
+158. (approved) Not the person's own session: "This session is not yours, so I never answer for it."
+159. (approved) Controlled by another: "<name> controls this session, so it is theirs to answer."
+160. (approved) Person-only or floor class: "This one is yours: <class words>."
+161. (approved) Fallback: "On this session your Assistant can only pick the session's own default answer."
+162. (approved) "This needs an answer in words." / "None of its options fits."
+163. (approved) Bring class: "<Class names>, so it's yours."
+164. (approved) Outside text read before: "I read text from outside your team before this, so I ask."
+165. (approved) "I'm not sure: <reason>" / "The session asked this again after my answer, so it's yours now."
+166. (approved; on the owner's page) Over budget: "I've answered as many of this session's needs today as I may, so this one is yours."
+167. (approved; the error part is the server's own fixed words only) "I couldn't check this: <error>"
+168. (approved) "This one is yours: it is not a carried session." / "This one is yours: this session is set to ask you first." / "This one is yours: you took this session over."
+169. (approved) Any reason with no sentence of its own: "Your Assistant asks you about this one."
 
 ### Levels and setup (whole-release read fixes)
 
@@ -244,19 +244,19 @@ The card and its push ("<card summary>. <sentence>") name the reason.
 171. Refusal: "<method>: carrying is not switched on on this server (assistant-carry-answers)" (reading or setting a level, pausing a workspace or the server)
 172. Refusal: "assistant.level.set: set up your Assistant first"
 173. Refusal: "assistant.level.set: changing what the Assistant may do without asking needs the Cloudfield app or CLI on a signed-in device"
-174. `[!]` Guide, replaces "Closing it or Use defaults for now keeps Carry it end to end, ...": "Closing it sets no level. Use defaults for now sets Carry it end to end, or the most your team allows where it caps that everywhere. Either way it shows once more on your next visit."
-175. `[!]` Guide: "A grant your level wrote answers a question alone only when the checks of carried sessions pass that answer as it would run. Otherwise the question waits on a card that says why; neither an approval rule nor auto-approval passes that card. A grant you set by capabilities is not checked this way."
-176. `[!]` Guide, the cap: a cap "brings it down to the highest level whose whole set the cap allows"; with carrying off "a grant a level wrote passes nothing" and "Grants you set by capabilities still hold".
-177. `[!]` Guide: "... and one where you set a grant by capabilities keeps it."
+174. (approved; on the owner's page) Guide, replaces "Closing it or Use defaults for now keeps Carry it end to end, ...": "Closing it sets no level. Use defaults for now sets Carry it end to end, or the most your team allows where it caps that everywhere. Either way it shows once more on your next visit."
+175. (approved) Guide: "A grant your level wrote answers a question alone only when the checks of carried sessions pass that answer as it would run. Otherwise the question waits on a card that says why; neither an approval rule nor auto-approval passes that card. A grant you set by capabilities is not checked this way."
+176. (approved) Guide, the cap: a cap "brings it down to the highest level whose whole set the cap allows"; with carrying off "a grant a level wrote passes nothing" and "Grants you set by capabilities still hold".
+177. (approved) Guide: "... and one where you set a grant by capabilities keeps it."
 178. Guide, replaces "or resuming needs the Cloudfield app or CLI": "or lifting a workspace or server Pause needs the Cloudfield app or CLI"
-179. `[!]` Install guide, option row, added: "reading or setting a level or a workspace or server Pause is refused, and a grant a level wrote passes nothing."
-180. `[!]` Guide, a workspace reached after the level was saved: "...when you save it, and in a workspace you reach later at your next session there."
+179. (approved) Install guide, option row, added: "reading or setting a level or a workspace or server Pause is refused, and a grant a level wrote passes nothing."
+180. (approved) Guide, a workspace reached after the level was saved: "...when you save it, and in a workspace you reach later at your next session there."
 
 ### Option turned off, and sessions not launched in person (ASK 59, ASK 60)
 
-181. `[!]` Strip line, owner only, option off, on a session that started as a carried one; no control: "This session started as a carried session and still runs as one. Its merges come to you as requests on Needs you."
-182. `[!]` Refusal, replaces "lift: session <id> is not a carried session" for such a session only: "lift: session <id> started as a carried session and still runs as one, but it is not carried now, so it cannot be allowed to merge by itself; allow each of its merge requests on Needs you, from the Cloudfield app or the cloudfield CLI on a signed-in device"
-183. `[!]` Strip line with the Carry button, on a session of the owner started after setup and not carried (a connector, a schedule): "Not carried: it started as an ordinary session"
+181. (approved) Strip line, owner only, option off, on a session that started as a carried one; no control: "This session started as a carried session and still runs as one. Its merges come to you as requests on Needs you."
+182. (approved) Refusal, replaces "lift: session <id> is not a carried session" for such a session only: "lift: session <id> started as a carried session and still runs as one, but it is not carried now, so it cannot be allowed to merge by itself; allow each of its merge requests on Needs you, from the Cloudfield app or the cloudfield CLI on a signed-in device"
+183. (approved) Strip line with the Carry button, on a session of the owner started after setup and not carried (a connector, a schedule): "Not carried: it started as an ordinary session"
 
 ### Setup, added since
 
