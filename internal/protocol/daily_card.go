@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -57,14 +58,25 @@ func DailyCardMessage(err *Error) string {
 }
 
 // SameDailyCard reports whether a and b are one card but for their
-// targets' labels.
+// targets' labels and the values of their unpinned lines.
 func SameDailyCard(a, b *DailyCard) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	x, y := *a, *b
-	x.Target.Label, y.Target.Label = "", ""
-	return reflect.DeepEqual(x, y)
+	return reflect.DeepEqual(PinnedDailyCard(*a), PinnedDailyCard(*b))
+}
+
+// PinnedDailyCard is c as the check before its run compares it: without
+// its target's label and the values of its unpinned lines.
+func PinnedDailyCard(c DailyCard) DailyCard {
+	c.Target.Label = ""
+	c.Lines = slices.Clone(c.Lines)
+	for i := range c.Lines {
+		if c.Lines[i].Unpinned {
+			c.Lines[i].Value = ""
+		}
+	}
+	return c
 }
 
 // DailyDigest is the SHA-256, in hex, of c as the server encodes it into
@@ -100,6 +112,10 @@ const (
 type DailyLine struct {
 	Label string `json:"label"`
 	Value string `json:"value"`
+	// Unpinned marks a line shown for reading only, such as a page's title,
+	// which the page may change at any time: the check before the run
+	// leaves its value out.
+	Unpinned bool `json:"unpinned,omitempty"`
 }
 
 // DailyBody is the one long input a card shows: Text for a text, diff or

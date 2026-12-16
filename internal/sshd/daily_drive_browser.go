@@ -119,7 +119,7 @@ func (s *Server) browserCard(ctx context.Context, member domain.MemberID, c *dri
 	}
 	c.card.Lines = append(c.card.Lines,
 		protocol.DailyLine{Label: "Page", Value: pageLine(c.browser.page.URL)},
-		protocol.DailyLine{Label: "Title", Value: pageLine(cmpTitle(c.browser.page.Title))})
+		protocol.DailyLine{Label: "Title", Value: pageLine(cmpTitle(c.browser.page.Title)), Unpinned: true})
 	c.card.Warning = browserLeaseLine
 	c.card.Facts = []protocol.DailyFact{
 		{Name: "incarnation", Label: "Browser incarnation", Value: browserIncarnation(c.browser.session)},

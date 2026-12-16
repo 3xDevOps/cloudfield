@@ -400,3 +400,35 @@ func TestChangedDailyCardWithTheSameTitleSaysWhatChanged(t *testing.T) {
 		t.Fatalf("%s ran", testDaily)
 	}
 }
+
+// TestDailyCardTitleIsShownNotPinned: an approved daily card whose
+// unpinned line alone changed runs; one whose pinned line changed is
+// refused naming that line.
+func TestDailyCardTitleIsShownNotPinned(t *testing.T) {
+	w, _ := dailyWorld(t)
+	var mu sync.Mutex
+	page, title := "http://localhost:3000/login", "Sign in"
+	t.Cleanup(tools.DailyDrawForTest(testDaily, func(c *protocol.DailyCard) {
+		mu.Lock()
+		defer mu.Unlock()
+		c.Lines = append(c.Lines, protocol.DailyLine{Label: "Page", Value: page}, protocol.DailyLine{Label: "Title", Value: title, Unpinned: true})
+	}))
+	set := func(p, t string) {
+		mu.Lock()
+		defer mu.Unlock()
+		page, title = p, t
+	}
+	c, done := w.callDaily(t.Context())
+	set("http://localhost:3000/login", "Sign in (2 new)")
+	w.approve(c.ID)
+	if err := wait(t, done); err != nil || !w.ranDaily() {
+		t.Fatalf("approved card whose title alone changed = %v, ran %v; want it run", err, w.ranDaily())
+	}
+	c, done = w.callDaily(t.Context())
+	set("http://localhost:3000/settings", "Sign in (2 new)")
+	w.approve(c.ID)
+	const want = "The card changed after you approved it, so nothing was run.\nPage changed after the card was made."
+	if err := wait(t, done); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("approved card whose page changed = %v, want %q", err, want)
+	}
+}

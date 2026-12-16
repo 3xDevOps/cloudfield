@@ -1116,8 +1116,9 @@ func TestDailyBrowserBatchSendsTheCardSteps(t *testing.T) {
 
 // TestDailyBrowserCardRunsOnTheDocumentItShows: a card runs while its page
 // reads the revision and address it was made on, which a frame inside the
-// page or a same-address history change leaves as they were; after the
-// page loads another document, or its address changes, nothing runs.
+// page, a same-address history change or a new title leaves as they were;
+// after the page loads another document, or its address changes, nothing
+// runs.
 func TestDailyBrowserCardRunsOnTheDocumentItShows(t *testing.T) {
 	t.Parallel()
 	e, dev := newDriveEnv(t)
@@ -1125,6 +1126,14 @@ func TestDailyBrowserCardRunsOnTheDocumentItShows(t *testing.T) {
 	card := mustDriveCard(t, e, scroll)
 	if out, perr := runDrive(t, e, e.member.ID, "card-same", card, card.Params); perr != nil || out.Done != 1 {
 		t.Fatalf("card on the page as it was made = %+v, %+v", out, perr)
+	}
+	browserFree(t, e)
+	card = mustDriveCard(t, e, scroll)
+	dev.mu.Lock()
+	dev.browser.page.Title = "Sign in (2 new)"
+	dev.mu.Unlock()
+	if out, perr := runDrive(t, e, e.member.ID, "card-retitled", card, card.Params); perr != nil || out.Done != 1 {
+		t.Fatalf("card on a page that changed its title = %+v, %+v", out, perr)
 	}
 	browserFree(t, e)
 	for name, change := range map[string]func(*protocol.DevBrowserPage){

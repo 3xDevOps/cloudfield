@@ -282,10 +282,10 @@ func (s *Server) dailyDrive(ctx context.Context, member domain.MemberID, raw jso
 }
 
 // drivePin is the digest of c's card that its approved call checks: all of
-// it but the session's title, which a card shows and the session may change.
+// it but the session's title and the values of its unpinned lines, which
+// a card shows and the session or its page may change.
 func drivePin(c *driveChange) string {
-	card := c.card
-	card.Target.Label = ""
+	card := protocol.PinnedDailyCard(c.card)
 	return protocol.DailyDigest(&card)
 }
 

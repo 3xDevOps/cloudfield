@@ -766,10 +766,11 @@ func unchanged(ctx context.Context, srv *tools.Server, c protocol.AssistantConfi
 
 // dailyChange names the first part of daily card was that now reads
 // otherwise in now.
-func dailyChange(was, now *protocol.DailyCard) string {
-	if was == nil || now == nil {
+func dailyChange(before, after *protocol.DailyCard) string {
+	if before == nil || after == nil {
 		return "What the card shows"
 	}
+	was, now := protocol.PinnedDailyCard(*before), protocol.PinnedDailyCard(*after)
 	for i, line := range was.Lines {
 		if i >= len(now.Lines) || now.Lines[i] != line {
 			return line.Label
