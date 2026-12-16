@@ -101,7 +101,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   const [unseen, setUnseen] = useState<string[]>([])
   const [controller, setController] = useState<DevController | null>(null)
   const [lease, setLease] = useState<Lease | null>(null)
-  const [pending, setPending] = useState<'load' | 'work' | null>(null)
+  const [pending, setPending] = useState<'load' | 'work' | 'takeover' | null>(null)
   const [going, setGoing] = useState('')
   const [resizing, setResizing] = useState(false)
   const [notice, setNotice] = useState<Notice | null>(null)
@@ -329,7 +329,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     return acquiring.current ??= acquire(now.surface, false, 0).finally(() => { acquiring.current = null })
   }
 
-  const perform = async (operation: () => Promise<void>, kind: 'load' | 'work' = 'work') => {
+  const perform = async (operation: () => Promise<void>, kind: 'load' | 'work' | 'takeover' = 'work') => {
     if (inFlight.current) return
     inFlight.current = true
     setPending(kind)
@@ -434,7 +434,8 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     setPreset(runID, value === 'fit' ? null : value)
   }
   const takeOver = () => {
-    if (surface && other) void perform(async () => { await acquire(surface, true, other.control_generation) })
+    // A takeover lands once the holder's running step returns, such as a page load.
+    if (surface && other) void perform(async () => { await acquire(surface, true, other.control_generation) }, 'takeover')
   }
   const screenshot = () => {
     if (!page) return
@@ -605,7 +606,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
       <Button variant="ghost" size="icon" label="Back" hint={`Back (${shortcutLabel('browser-back')})`} aria-disabled={!page || undefined} onClick={() => navigate('back')}><ArrowLeft /></Button>
       {!compact && <Button variant="ghost" size="icon" label="Forward" hint={`Forward (${shortcutLabel('browser-forward')})`} aria-disabled={!page || undefined} onClick={() => navigate('forward')}><ArrowRight /></Button>}
       <Button variant="ghost" size="icon" label={loading ? 'Loading' : 'Reload'} hint={loading ? 'Loading' : `Reload (${shortcutLabel('browser-reload')})`} aria-disabled={!page || loading || undefined} onClick={() => navigate('reload')}>
-        {loading ? <Spinner className="size-4" /> : <RotateCw />}
+        {loading ? <Spinner className="size-4" /> : page?.loading ? <Spinner label="Page loading" className="size-4" /> : <RotateCw />}
       </Button>
       <AddressBar url={page && page.url !== 'about:blank' ? page.url : ''} going={going} disabled={!status?.available} ports={page ? ports?.list ?? [] : []} input={address} onSubmit={go} onOpened={focusPage} />
       <PortsControl runID={runID} ports={ports} available={Boolean(status?.available)} onOpen={openPort} />
@@ -670,7 +671,9 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
             ? <Bot aria-hidden className="size-3.5 shrink-0 text-muted" />
             : <Avatar name={driverName} color={driverMember?.color} />}
           <span className="min-w-0 flex-1 truncate text-ui-sm text-muted">{driver}</span>
-          <Button variant="secondary" size="sm" aria-disabled={pending !== null || undefined} onClick={takeOver}>Take over</Button>
+          <Button variant="secondary" size="sm" aria-disabled={pending !== null || undefined} onClick={takeOver}>
+            {pending === 'takeover' ? (page?.loading ? 'Taking over when the page finishes loading' : 'Taking over') : 'Take over'}
+          </Button>
         </div>
       )}
     </div>

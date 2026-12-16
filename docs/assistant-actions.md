@@ -774,7 +774,12 @@ The steps take the browser only while nobody drives it:
 `Someone is driving the browser. The Assistant waits until it is free.`
 While they run, the Browser tab's toolbar reads **The Assistant is
 driving** with **Take over** beside it, also while a step's page is
-still loading, and the card shows **Stop steps**. Stop steps, Off, Pause, a takeover, the
+still loading, and the card shows **Stop steps**. A spinner on the
+reload button marks a page still loading. **Take over** pressed during a
+step's page load takes effect when that load ends or reaches its time
+limit; until then the button reads **Taking over when the page finishes
+loading** and takes no second press. To end the steps at once, press
+**Stop steps**. Stop steps, Off, Pause, a takeover, the
 2 minutes and a server restart end them as they end a terminal's steps; a
 takeover during a wait ends them at that wait, naming who took over even
 when the page changed under the wait. A page still loading from a step

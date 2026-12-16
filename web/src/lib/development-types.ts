@@ -159,6 +159,8 @@ export interface DevBrowserPage {
   title: string
   width: number
   height: number
+  /** The page's document or its title has not settled yet. */
+  loading?: boolean
 }
 
 export type DevBrowserStatusParams = DevRunParams

@@ -204,6 +204,39 @@ describe('control', () => {
     await waitFor(() => expect(api.devControlAcquire).toHaveBeenCalledWith(expect.objectContaining({ surface, takeover: true, expected_generation: 9 })))
   })
 
+  it('marks a page that is still loading, while someone else drives it', async () => {
+    controller = { ...peer, kind: 'assistant', control_session_id: 'card_drive' }
+    vi.mocked(api.devBrowserPages).mockResolvedValue({ pages: [{ ...page, loading: true }], selected_page_id: page.page_id })
+    render(<BrowserView {...shared} runID="run_1" />)
+    expect(await screen.findByRole('status', { name: 'Page loading' })).toBeDefined()
+    vi.mocked(api.devBrowserPages).mockResolvedValue({ pages: [page], selected_page_id: page.page_id })
+    act(() => poll())
+    await waitFor(() => expect(screen.queryByRole('status', { name: 'Page loading' })).toBeNull())
+  })
+
+  it('says a takeover waits for the loading page, takes no second press, and then drives', async () => {
+    controller = { ...peer, kind: 'assistant', control_session_id: 'card_drive' }
+    vi.mocked(api.devBrowserPages).mockResolvedValue({ pages: [{ ...page, loading: true }], selected_page_id: page.page_id })
+    let land: () => void = () => {}
+    vi.mocked(api.devControlAcquire).mockImplementation((params) => new Promise((resolve) => {
+      land = () => {
+        controller = { kind: 'member', member_id: 'alice', control_session_id: params.control_session_id, control_generation: 10, connected: true, acquired_at: '2026-09-26T00:00:00Z' }
+        resolve({ surface, controller })
+      }
+    }))
+    render(<BrowserView {...shared} runID="run_1" />)
+    await screen.findByRole('status', { name: 'Page loading' })
+    fireEvent.click(screen.getByRole('button', { name: 'Take over' }))
+    const waiting = await screen.findByRole('button', { name: 'Taking over when the page finishes loading' })
+    expect(waiting.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(waiting)
+    expect(api.devControlAcquire).toHaveBeenCalledTimes(1)
+    vi.mocked(api.devBrowserPages).mockResolvedValue({ pages: [page], selected_page_id: page.page_id })
+    act(() => land())
+    expect(await screen.findByRole('img', { name: 'You are driving' })).toBeDefined()
+    expect(screen.queryByRole('button', { name: /Taking over|Take over/ })).toBeNull()
+  })
+
   it('says the Assistant is driving at once while its step holds the browser status', async () => {
     render(<BrowserView {...shared} runID="run_1" />)
     await ready()
