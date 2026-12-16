@@ -188,7 +188,7 @@ test('a table fits the phone: a long address wraps like any row, and a time read
       title: 'Keep 1 capture',
       target: { kind: 'run', id: 'run-nightly-export', label: 'Add a retry to the nightly export job' },
       lines: [],
-      body: { kind: 'table', label: 'Captures', rows: [['Capture', 'Taken', 'Kind'], ['9f2c4e1a7b3d5c60', taken, `browser: ${address}`]], times: [1] },
+      body: { kind: 'table', label: 'Captures', rows: [['Capture', 'Taken', 'Id'], [`Browser: ${address}`, taken, '0f1e2d3c4b5a69788796a5b4c3d2e1f0']], times: [1] },
       facts: [],
       confirm: 'Keep',
     },
@@ -205,5 +205,5 @@ test('a table fits the phone: a long address wraps like any row, and a time read
   await expect(time).toHaveAttribute('datetime', taken)
   await expect(time).not.toHaveText(taken)
   await expect(time).toHaveText(/\d{1,2}:\d{2}/)
-  for (const header of ['Capture', 'Taken', 'Kind']) await expect(box.getByRole('columnheader', { name: header })).toBeInViewport({ ratio: 1 })
+  for (const header of ['Capture', 'Taken', 'Id']) await expect(box.getByRole('columnheader', { name: header })).toBeInViewport({ ratio: 1 })
 })

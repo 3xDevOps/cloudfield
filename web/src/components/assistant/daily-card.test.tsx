@@ -264,13 +264,15 @@ describe('daily card', () => {
 
   it('draws the keep and delete capture cards as the server sends them', () => {
     // The cards daily.drive.card returns for captures_keep and captures_delete.
-    const keep: DailyCard = {"title": "Keep 1 capture", "target": {"kind": "run", "id": "run-fa32506jwa", "label": "do things"}, "lines": [{"label": "Session", "value": "yours"}, {"label": "Notes", "value": "Sign-in works"}, {"label": "Kept for", "value": "Your team, as the session's evidence"}, {"label": "Kept with them", "value": "The session's checkout revision and its transcript"}], "body": {"kind": "table", "label": "Captures", "rows": [["Capture", "Taken", "Kind"], ["0f1e2d3c4b5a69788796a5b4c3d2e1f0", "2026-12-15T10:00:00Z", "browser: http://localhost:3000/login"]]}, "facts": [], "confirm": "Keep"}
-    const drop: DailyCard = {"title": "Delete 1 capture", "target": {"kind": "run", "id": "run-fa32506jwa", "label": "do things"}, "lines": [{"label": "Session", "value": "yours"}], "body": {"kind": "table", "label": "Captures", "rows": [["Capture", "Taken", "Kind"], ["0f1e2d3c4b5a69788796a5b4c3d2e1f0", "2026-12-15T10:00:00Z", "browser: http://localhost:3000/login"]]}, "facts": [], "confirm": "Delete", "lost": "the captures are deleted and cannot be brought back. Copies already kept as the session's evidence stay."}
+    const keep: DailyCard = {"title": "Keep 1 capture", "target": {"kind": "run", "id": "run-fa32506jwa", "label": "do things"}, "lines": [{"label": "Session", "value": "yours"}, {"label": "Notes", "value": "Sign-in works"}, {"label": "Kept for", "value": "Your team, as the session's evidence"}, {"label": "Kept with them", "value": "The session's checkout revision and its transcript"}], "body": {"kind": "table", "label": "Captures", "rows": [["Capture", "Taken", "Id"], ["Browser: http://localhost:3000/login", "2026-12-15T10:00:00Z", "0f1e2d3c4b5a69788796a5b4c3d2e1f0"]], "times": [1]}, "facts": [], "confirm": "Keep"}
+    const drop: DailyCard = {"title": "Delete 1 capture", "target": {"kind": "run", "id": "run-fa32506jwa", "label": "do things"}, "lines": [{"label": "Session", "value": "yours"}], "body": {"kind": "table", "label": "Captures", "rows": [["Capture", "Taken", "Id"], ["Browser: http://localhost:3000/login", "2026-12-15T10:00:00Z", "0f1e2d3c4b5a69788796a5b4c3d2e1f0"]], "times": [1]}, "facts": [], "confirm": "Delete", "lost": "the captures are deleted and cannot be brought back. Copies already kept as the session's evidence stay."}
     for (const daily of [keep, drop]) {
       cleanup()
       render(<ConfirmationCard confirmation={{ ...card(), method: 'daily.drive', params: { run_id: 'run-ysxv0xfwy7' }, daily }} />)
       expect(screen.getByText(daily.title)).toBeTruthy()
       expect(screen.getAllByText(/0f1e2d3c/).length).toBeGreaterThan(0)
+      expect(screen.getByText('Browser: http://localhost:3000/login')).toBeTruthy()
+      expect(screen.getByText(clockTime('2026-12-15T10:00:00Z')).getAttribute('datetime')).toBe('2026-12-15T10:00:00Z')
     }
     expect(screen.getByText(/Cannot be undone: the captures are deleted/)).toBeTruthy()
   })

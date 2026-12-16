@@ -1273,8 +1273,9 @@ func TestDailyCaptureDeleteListPinned(t *testing.T) {
 	card := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveCapturesDrop, RunID: string(e.run.ID), Captures: ids})
 	rows := card.Card.Body.Rows
 	if card.Card.Title != "Delete 2 captures" || len(rows) != 3 || !slices.Equal(card.Card.Body.Times, []int{1}) ||
-		!slices.Equal(rows[1], []string{ids[0], "2026-12-15T10:00:00Z", "browser: http://localhost:3000/login"}) ||
-		!slices.Equal(rows[2], []string{ids[1], "2026-12-15T10:05:00Z", "terminal: shell"}) {
+		!slices.Equal(rows[0], []string{"Capture", "Taken", "Id"}) ||
+		!slices.Equal(rows[1], []string{"Browser: http://localhost:3000/login", "2026-12-15T10:00:00Z", ids[0]}) ||
+		!slices.Equal(rows[2], []string{"Terminal shell", "2026-12-15T10:05:00Z", ids[1]}) {
 		t.Fatalf("delete card = %q, %q, times %v", card.Card.Title, rows, card.Card.Body.Times)
 	}
 	if card.Card.Lost != "the captures are deleted and cannot be brought back. Copies already kept as the session's evidence stay." {
@@ -1384,7 +1385,7 @@ func TestDailyCaptureLongAddresses(t *testing.T) {
 	}
 	dev.mu.Unlock()
 	card := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveCapturesKeep, RunID: string(e.run.ID), Captures: ids[:1]})
-	if got, want := card.Card.Body.Rows[1][2], "browser, address cut at 2048 characters: "+cut; got != want {
+	if got, want := card.Card.Body.Rows[1][0], "Browser, address cut at 2048 characters: "+cut; got != want {
 		t.Fatalf("cut address shown as %q, want %q", got, want)
 	}
 	for _, action := range []string{protocol.DailyDriveCapturesKeep, protocol.DailyDriveCapturesDrop} {

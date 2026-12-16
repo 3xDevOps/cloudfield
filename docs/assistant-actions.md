@@ -657,7 +657,7 @@ browser, or closes the page.
 | `browser_open` | `run_id`, `url`, an http or https address | The URL, its Host line, and whether the browser is running (`Running; opens a new page`) or not (`Not started; opening starts it`) | **Open browser** |
 | `browser_steps` | `run_id`, `steps`: 1 to 20 | The selected page's address and title, a Host line for each host its steps navigate to, and every step, numbered. Titled `Reset the browser` for a reset alone, and `Use and reset the browser` for steps that end in one | **Use the browser**, or **Reset browser** when the last step is a reset |
 | `browser_close` | `run_id` | The selected page's address and title, and `the page closes, with anything typed in it and not saved.` | **Close browser** |
-| `captures_keep` | `run_id`, `capture_ids`: 1 to 20, and `notes`, at most 2 KiB | Each capture's id, when it was taken, and whether it is of the browser, with its address, or of a terminal; the notes whole, in Notes lines; `Kept for: Your team, as the session's evidence`; `Kept with them: The session's checkout revision and its transcript` | **Keep** |
+| `captures_keep` | `run_id`, `capture_ids`: 1 to 20, and `notes`, at most 2 KiB | Each capture in a row: what it is of, `Browser: <address>` or `Terminal Shell 1`, when it was taken in your clock, then its id; the notes whole, in Notes lines; `Kept for: Your team, as the session's evidence`; `Kept with them: The session's checkout revision and its transcript` | **Keep** |
 | `captures_delete` | `run_id`, `capture_ids`: 1 to 20 | The same captures, and `the captures are deleted and cannot be brought back. Copies already kept as the session's evidence stay.` | **Delete** |
 
 A card shows an address it opens or navigates to whole, path and query
@@ -754,7 +754,7 @@ included; a page read before a step never marks it.
 
 A capture keeps the first 2048 characters of its page's address. The
 keep or delete card marks a longer one as cut:
-`browser, address cut at 2048 characters: http://…`. Captures whose table
+`Browser, address cut at 2048 characters: http://…`. Captures whose table
 is over 32 KiB get no card:
 `daily.drive: these captures make a table of 42836 bytes; a card shows at most 32768 bytes. Name fewer captures.`
 

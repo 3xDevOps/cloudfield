@@ -562,8 +562,8 @@ func (s *Server) capturesCard(ctx context.Context, member domain.MemberID, c *dr
 		}
 		after = page.Next
 	}
-	rows := [][]string{{"Capture", "Taken", "Kind"}}
-	size := len("Capture") + len("Taken") + len("Kind")
+	rows := [][]string{{"Capture", "Taken", "Id"}}
+	size := len("Capture") + len("Taken") + len("Id")
 	for _, id := range p.Captures {
 		at := slices.IndexFunc(all, func(a protocol.DevArtifact) bool { return a.ID == id })
 		if at < 0 || slices.ContainsFunc(c.captures, func(a protocol.DevArtifact) bool { return a.ID == id }) {
@@ -575,15 +575,17 @@ func (s *Server) capturesCard(ctx context.Context, member domain.MemberID, c *dr
 		if t, err := time.Parse(time.RFC3339Nano, taken); err == nil {
 			taken = t.UTC().Format(time.RFC3339)
 		}
-		kind := capture.Source + ": " + capture.TerminalID
+		what := "Terminal " + shellName(protocol.DevTerminal{TerminalID: capture.TerminalID, Name: capture.TerminalID})
 		switch {
 		case len(capture.URL) >= browserURLKept:
-			kind = fmt.Sprintf("%s, address cut at %d characters: %s", capture.Source, browserURLKept, capture.URL)
+			what = fmt.Sprintf("Browser, address cut at %d characters: %s", browserURLKept, capture.URL)
 		case capture.URL != "":
-			kind = capture.Source + ": " + capture.URL
+			what = "Browser: " + capture.URL
+		case capture.Source != "terminal":
+			what = "Browser"
 		}
-		rows = append(rows, []string{cardDigest(capture.ID), taken, kind})
-		size += len(rows[len(rows)-1][0]) + len(taken) + len(kind)
+		rows = append(rows, []string{what, taken, cardDigest(capture.ID)})
+		size += len(what) + len(taken) + len(rows[len(rows)-1][2])
 	}
 	if size > protocol.DailyBodyMaxBytes {
 		return invalidParams(fmt.Sprintf("%s: these captures make a table of %d bytes; a card shows at most %d bytes. Name fewer captures.", driveMethod, size, protocol.DailyBodyMaxBytes))
