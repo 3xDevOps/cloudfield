@@ -618,6 +618,9 @@ func TestDailyDriveRechecksSteerPerStep(t *testing.T) {
 		if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
 			t.Error(err)
 		}
+		if err := e.store.SetRunProtected(t.Context(), e.run.ID, true); err != nil {
+			t.Error(err)
+		}
 		if _, err := e.store.SetMemberRole(t.Context(), e.member.ID, domain.RoleCollaborator, pat.ID); err != nil {
 			t.Error(err)
 		}
@@ -687,6 +690,9 @@ func TestTerminalStartChecksAuthority(t *testing.T) {
 	_, pat := addMember(t, e, "Pat", domain.RoleSuperAdmin, false)
 	e.run.MemberID, e.run.Protected = pat.ID, true
 	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.SetRunProtected(t.Context(), e.run.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.store.SetMemberRole(t.Context(), e.member.ID, domain.RoleCollaborator, pat.ID); err != nil {
