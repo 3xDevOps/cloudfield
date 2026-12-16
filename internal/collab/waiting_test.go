@@ -1,0 +1,97 @@
+package collab
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// failingWaitStore fails the waiting write numbered fail, counting from 1.
+type failingWaitStore struct {
+	*store.DB
+	mu      sync.Mutex
+	n, fail int
+}
+
+func (s *failingWaitStore) MarkRoomMessageWaiting(ctx context.Context, id string, at time.Time, cause string) (bool, error) {
+	s.mu.Lock()
+	s.n++
+	n := s.n
+	s.mu.Unlock()
+	if n == s.fail {
+		return false, errors.New("disk I/O error")
+	}
+	return s.DB.MarkRoomMessageWaiting(ctx, id, at, cause)
+}
+
+// A message whose waiting write failed reaches no holder of the session,
+// and no later take finds it.
+func TestAMessageNotRecordedWaitingReachesNoHolder(t *testing.T) {
+	f := newHeldFixture(t)
+	svc := f.serviceWith(t, func(cfg *Config) { cfg.Store = &failingWaitStore{DB: f.db, fail: 1} })
+	sent := f.send(t, svc, "not recorded")
+	if sent.State != store.RoomMessageNotSent {
+		t.Fatalf("the message is %s, %+v; want not sent", sent.State, sent.Failure)
+	}
+	f.session.mu.Lock()
+	held := len(f.session.held)
+	f.session.mu.Unlock()
+	if held != 0 {
+		t.Fatalf("the session holds %d messages, want none", held)
+	}
+	if taken, err := f.db.TakeRoomMessage(context.Background(), sent.ID); err != nil || taken {
+		t.Fatalf("take = (%v, %v), want refused", taken, err)
+	}
+}
+
+// A message the session holds whose cause could not be recorded, and which
+// letting go did not find, is settled out of the waiting state: whatever
+// holds it, no take finds it.
+func TestAHeldMessageNotLetGoIsNeverTaken(t *testing.T) {
+	f := newHeldFixture(t)
+	svc := f.serviceWith(t, func(cfg *Config) {
+		cfg.Store = &failingWaitStore{DB: f.db, fail: 2}
+		cfg.LetGo = func(domain.RunID, []string) bool { return false }
+	})
+	sent := f.send(t, svc, "held, not let go")
+	f.session.mu.Lock()
+	delivered := f.session.held[sent.ID]
+	f.session.mu.Unlock()
+	if delivered == nil {
+		t.Fatal("the session does not hold the message")
+	}
+	if sent.State == store.RoomMessageSent {
+		t.Fatalf("the message is %s, %q; want it not recorded as sent", sent.State, sent.AgentDelivery)
+	}
+	if taken, err := f.db.TakeRoomMessage(context.Background(), sent.ID); err != nil || taken {
+		t.Fatalf("take of the message the session still holds = (%v, %v), want refused", taken, err)
+	}
+}
+
+// The agent can take a message the session queued before the queueing
+// returns; the message then reads sent and delivered.
+func TestAMessageTakenBeforeItsQueueingReturnsReadsDelivered(t *testing.T) {
+	f := newHeldFixture(t)
+	svc := f.serviceWith(t, func(cfg *Config) {
+		cfg.Inject = func(ctx context.Context, _ domain.RunID, _ domain.MemberID, prompt domain.AgentPrompt, _ bool, _ func(error)) (string, error) {
+			if taken, err := f.db.TakeRoomMessage(ctx, prompt.MessageID); err != nil || !taken {
+				return "", fmt.Errorf("take = (%v, %v)", taken, err)
+			}
+			if err := f.db.ConfirmRoomMessage(ctx, prompt.MessageID); err != nil {
+				return "", err
+			}
+			return acphost.OutcomeQueued, nil
+		}
+	})
+	sent := f.send(t, svc, "taken at once")
+	if got := f.row(t, sent.ID); got.State != store.RoomMessageSent || got.AgentDelivery != store.AgentDelivered {
+		t.Fatalf("the message is %s, %q, %+v; want sent and delivered", got.State, got.AgentDelivery, got.Failure)
+	}
+}

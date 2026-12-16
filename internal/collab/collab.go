@@ -683,7 +683,31 @@ func (s *Service) recordReceipt(ctx context.Context, msg *store.RoomMessage, rec
 		state = store.RoomMessageSent
 		failure = &store.RoomMessageFailure{Code: "write_uncertain", Message: "delivery outcome uncertain", Retryable: true}
 	}
-	return s.cfg.Store.TransitionRoomMessage(ctx, msg.ID, state, delivered, failure)
+	err := s.cfg.Store.TransitionRoomMessage(ctx, msg.ID, state, delivered, failure)
+	if !errors.Is(err, store.ErrConflict) {
+		return err
+	}
+	// deliver records a message waiting for the agent before handing it
+	// over, so one it handed over is sent already; the agent's delivery
+	// settles it.
+	var settled bool
+	var settleErr error
+	switch receipt {
+	case ReceiptSent:
+		stored, getErr := s.cfg.Store.GetRoomMessage(ctx, msg.ID)
+		if getErr != nil {
+			return getErr
+		}
+		settled = stored.State == store.RoomMessageSent
+	case ReceiptNotSent:
+		settled, settleErr = s.cfg.Store.SettleRoomMessageAgentDelivery(ctx, msg.ID, failure)
+	case ReceiptUncertain:
+		settled, settleErr = s.cfg.Store.MarkRoomMessageAgentUncertain(ctx, msg.ID, failure)
+	}
+	if settleErr != nil || settled {
+		return settleErr
+	}
+	return err
 }
 
 // List returns a bounded, newest-first room page after validating run scope.

@@ -53,6 +53,33 @@ func protectRun(t *testing.T, db *DB, msg *RoomMessage) []*RoomMessage {
 	return cancelled
 }
 
+// Only a message recorded waiting for the agent is taken: not one claimed
+// for a delivery, nor one sent without waiting.
+func TestOnlyAWaitingMessageIsTaken(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	msg := testRoomMessage(t, db, RoomMessageSteerRequest, "claimed")
+	claimed := &RoomMessage{WorkspaceID: msg.WorkspaceID, RunID: msg.RunID, ActorID: msg.ActorID, Kind: RoomMessageSteerRequest, Body: "claimed", IdempotencyKey: "claimed"}
+	if _, err := db.CreateClaimedRoomMessage(ctx, claimed); err != nil {
+		t.Fatal(err)
+	}
+	if taken, err := db.TakeRoomMessage(ctx, claimed.ID); err != nil || taken {
+		t.Fatalf("take of a claimed message = (%v, %v), want refused", taken, err)
+	}
+	if err := db.TransitionRoomMessage(ctx, claimed.ID, RoomMessageSent, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if taken, err := db.TakeRoomMessage(ctx, claimed.ID); err != nil || taken {
+		t.Fatalf("take of a message sent without waiting = (%v, %v), want refused", taken, err)
+	}
+	if ok, err := db.MarkRoomMessageWaiting(ctx, claimed.ID, time.Now(), ""); err != nil || !ok {
+		t.Fatalf("mark waiting = (%v, %v)", ok, err)
+	}
+	if taken, err := db.TakeRoomMessage(ctx, claimed.ID); err != nil || !taken {
+		t.Fatalf("take of the waiting message = (%v, %v), want taken", taken, err)
+	}
+}
+
 func TestACancelledMessageCannotBeTaken(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()

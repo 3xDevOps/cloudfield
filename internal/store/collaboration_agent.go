@@ -338,20 +338,20 @@ func mayProtect(ctx context.Context, tx *sql.Tx, member domain.MemberID, run *do
 }
 
 // TakeRoomMessage records that message id is handed to its session's agent
-// now; a person's message reaches the agent only through this write. A
-// message waits while it is sent and not delivered yet, or claimed for a
-// delivery still under way. It reports false, writing nothing, once the
-// message no longer waits, and ErrProtected once its session is protected
-// and its sender is not the session's owner or an admin. The message reads
-// taken until ConfirmRoomMessage records the write to the agent done.
+// now; a person's message reaches the agent only through this write. Only
+// a message MarkRoomMessageWaiting recorded waiting, sent and queued for
+// the agent, is taken. It reports false, writing nothing, once the message
+// no longer waits, and ErrProtected once its session is protected and its
+// sender is not the session's owner or an admin. The message reads taken
+// until ConfirmRoomMessage records the write to the agent done.
 func (d *DB) TakeRoomMessage(ctx context.Context, id string) (bool, error) {
 	if id == "" {
 		return false, errors.New("store: take room message: id is required")
 	}
 	return d.handOver(ctx, "take", id, func(now int64) (string, []any) {
 		return `UPDATE room_messages SET agent_delivery = ?, updated_at = ?
-			WHERE id = ? AND (state = ? AND agent_delivery IN ('', ?) OR state = ? AND agent_delivery = '')`,
-			[]any{AgentTaken, now, id, RoomMessageSent, AgentQueued, RoomMessageUncertain}
+			WHERE id = ? AND state = ? AND agent_delivery = ?`,
+			[]any{AgentTaken, now, id, RoomMessageSent, AgentQueued}
 	})
 }
 

@@ -381,7 +381,7 @@ func TestAHeldMessageReachesTheEnhancedAgentOnceItsSandboxIsUp(t *testing.T) {
 	})
 	failedStart(t, e, run.ID)
 	var d delivery
-	m1 := e.wrote(t, run.ID, "carry on", time.Now())
+	m1 := e.sending(t, run.ID, "carry on")
 	outcome, err := e.sched.Inject(ctx, run.ID, e.member.ID, domain.AgentPrompt{Text: "carry on", MessageID: m1}, false, d.of("carry on"))
 	if err != nil || outcome != acphost.OutcomeQueued || e.sched.Awaiting(run.ID, m1) != store.CauseSandbox {
 		t.Fatalf("message to a session with no sandbox = %q, %v, held for %q; want it queued for the sandbox", outcome, err, e.sched.Awaiting(run.ID, m1))

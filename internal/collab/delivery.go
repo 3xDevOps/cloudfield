@@ -123,6 +123,16 @@ func (s *Service) deliver(ctx context.Context, msg *store.RoomMessage, actor *do
 		// The initial values are retained only for low-level test injectors;
 		// production canonical injection receives the freshly authorized actor.
 		actor, run = freshActor, freshRun
+		// The agent takes a message only while it waits, so it is recorded
+		// waiting before any holder of the session has it.
+		waits, err := s.cfg.Store.MarkRoomMessageWaiting(ctx, msg.ID, s.now(), "")
+		if err != nil {
+			return err
+		}
+		if !waits {
+			revoked = &store.RoomMessageFailure{Code: "prompt_not_sent", Message: "the message no longer waits to be sent"}
+			return nil
+		}
 		attempted = true
 		outcome, err = s.inject(ctx, msg, actor, run, steer)
 		if err == nil && outcome == acphost.OutcomeQueued {
@@ -393,7 +403,7 @@ func (s *Service) recordQueued(ctx context.Context, msg *store.RoomMessage) erro
 // HoldChanged stores why run's session holds each of messages now, after
 // the session let them go or holds them for another reason, and publishes
 // each that changed: one let go has no cause. A message not recorded as
-// queued yet is left to markAgentQueued.
+// queued yet is left to recordQueued.
 func (s *Service) HoldChanged(run domain.RunID, messages []string) error {
 	held, ok := s.cfg.Store.(store.OpenRoomRequestStore)
 	if !ok || s.cfg.Awaiting == nil {

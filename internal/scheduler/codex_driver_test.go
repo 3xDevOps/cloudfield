@@ -176,15 +176,14 @@ func TestStandardCodexSendsAMessageOnlyOnceTaken(t *testing.T) {
 		r, err := e.db.GetRun(t.Context(), run.ID)
 		return err == nil && r.HarnessSessionID == "thread-1"
 	})
-	now := time.Now()
-	taken := e.wrote(t, run.ID, "taken elsewhere", now)
+	taken := e.sending(t, run.ID, "taken elsewhere")
 	if ok, err := e.db.TakeRoomMessage(t.Context(), taken); err != nil || !ok {
 		t.Fatalf("take = (%v, %v)", ok, err)
 	}
 	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "taken elsewhere", MessageID: taken}, false, nil); !errors.Is(err, acphost.ErrNotTaken) {
 		t.Fatalf("Inject of a message taken already = %v, want acphost.ErrNotTaken", err)
 	}
-	sent := e.wrote(t, run.ID, "also add a test", now)
+	sent := e.sending(t, run.ID, "also add a test")
 	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "also add a test", MessageID: sent}, false, nil); err != nil {
 		t.Fatalf("Inject: %v", err)
 	}

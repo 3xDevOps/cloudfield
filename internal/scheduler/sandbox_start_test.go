@@ -6,7 +6,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -137,7 +136,7 @@ func TestAFailedBuildKeepsItsHeldMessages(t *testing.T) {
 	failedStart(t, e, run.ID)
 	waitBuilt(t, e.sched, run.ID)
 	var d delivery
-	m1 := e.wrote(t, run.ID, "carry on", time.Now())
+	m1 := e.sending(t, run.ID, "carry on")
 	if _, err := e.sched.Inject(ctx, run.ID, e.member.ID, domain.AgentPrompt{Text: "carry on", MessageID: m1}, false, d.of("carry on")); err != nil {
 		t.Fatalf("Inject: %v", err)
 	}
