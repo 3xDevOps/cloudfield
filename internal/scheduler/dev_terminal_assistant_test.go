@@ -1,9 +1,11 @@
 package scheduler
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -77,5 +79,33 @@ func TestAssistantStartClosesNoEndedTab(t *testing.T) {
 	}
 	if got := terminalTestList(t, e, run.ID); got != "tab-1=member,tab-2=member,tab-3=member,tab-4=member" {
 		t.Fatalf("list after the refused start = %s", got)
+	}
+}
+
+// TestAssistantCallStartsNoSandbox: a call of a member's Assistant on a
+// session with no sandbox is refused and builds none.
+func TestAssistantCallStartsNoSandbox(t *testing.T) {
+	t.Parallel()
+	e := newReportingEnv(t, func(cfg *Config) {
+		cfg.RunReleaseAfter = time.Hour
+		cfg.captureAnswer = 50 * time.Millisecond
+		cfg.Control = control.New(control.Config{})
+	})
+	run := e.idleSession(t)
+	e.unused(run.ID)
+	e.releasePasses(t, run.ID)
+	e.waitReleased(t, run.ID)
+	raw, err := json.Marshal(protocol.DevTerminalStartParams{DevRunParams: protocol.DevRunParams{RunID: string(run.ID)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assistant := control.Principal{Kind: control.PrincipalAssistant, MemberID: e.member.ID}
+	_, err = e.sched.CallDevelopment(t.Context(), run.ID, assistant, protocol.MethodDevTerminalStart, raw, func() error { return nil })
+	if err == nil || !strings.Contains(err.Error(), "the session has no sandbox; resume it first") {
+		t.Fatalf("Assistant start with no sandbox = %v", err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if state := e.sched.Sandbox(run.ID).State; state != protocol.SandboxNone {
+		t.Fatalf("sandbox after the refused start = %s, want none", state)
 	}
 }

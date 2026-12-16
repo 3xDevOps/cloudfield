@@ -355,6 +355,16 @@ func (s *Scheduler) CallDevelopment(ctx context.Context, id domain.RunID, p cont
 		protocol.MethodDevBrowserAction, protocol.MethodDevBrowserViewport, protocol.MethodDevBrowserReset,
 		protocol.MethodDevBrowserSnapshot, protocol.MethodDevBrowserInspect, protocol.MethodDevBrowserScreenshot,
 		protocol.MethodDevBrowserWait:
+		if p.Kind == control.PrincipalAssistant {
+			// A card shows a session as it is; running it builds no sandbox.
+			s.mu.Lock()
+			entry := s.runs[id]
+			absent := entry != nil && entry.noSandbox() && !entry.status.Terminal()
+			s.mu.Unlock()
+			if absent {
+				return nil, fmt.Errorf("%w: the session has no sandbox; resume it first", ErrNoLiveEnvironment)
+			}
+		}
 		if err := s.startingSandbox(id); err != nil {
 			return nil, err
 		}
