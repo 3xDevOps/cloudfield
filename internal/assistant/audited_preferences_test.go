@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"testing"
 
@@ -43,11 +44,12 @@ func TestOnlyRememberAndForgetAreAuditedByTheService(t *testing.T) {
 	}
 }
 
-// The writes the service answers itself besides remember and forget,
-// my_memory.write, my_memory.retire and present, are each audited as the
-// Assistant's writes, refused or not, through the member's tool socket.
+// Each write of ServiceAudited is audited once as the Assistant's write,
+// refused or not, through the member's tool socket. The test fails unless
+// it asserted that for every one of them.
 func TestTheServicesOwnWritesAreAudited(t *testing.T) {
-	for _, method := range []string{protocol.MethodAssistantMyMemoryWrite, protocol.MethodAssistantMyMemoryRetire, protocol.MethodAssistantPresent} {
+	asserted := map[string]bool{}
+	for _, method := range ServiceAudited {
 		t.Run(method, func(t *testing.T) {
 			var audited []string
 			w := newIdleWorld(t)
@@ -67,6 +69,10 @@ func TestTheServicesOwnWritesAreAudited(t *testing.T) {
 			if !slices.Equal(audited, []string{method}) {
 				t.Fatalf("audited = %v; want %s once", audited, method)
 			}
+			asserted[method] = true
 		})
+	}
+	if len(asserted) == 0 || len(asserted) != len(ServiceAudited) {
+		t.Fatalf("audit asserted for %v; want each of %v", slices.Sorted(maps.Keys(asserted)), ServiceAudited)
 	}
 }

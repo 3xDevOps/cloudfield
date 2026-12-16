@@ -131,14 +131,14 @@ func claudeOffersExactly(body []byte, ops []string) error {
 // codexOffersExactly says how a Responses request differs from listing the
 // bridge's tool for each op, flat or nested in the bridge's namespace, or
 // listing none of them beside tool_search, and besides them nothing but
-// tool_search and codexResourceReads. Every tool its tool_search outputs
-// return is the bridge's tool for an op.
+// tool_search and codexResourceReads. Its tool_search outputs, taken
+// together, return the bridge's tool for each op and nothing else.
 func codexOffersExactly(body []byte, ops []string) error {
 	tools, err := offeredTools(body)
 	if err != nil {
 		return err
 	}
-	var cloudfield, builtins []string
+	var cloudfield, builtins, searched []string
 	for _, tool := range tools {
 		name := tool.qualified()
 		op, bridge := strings.CutPrefix(name, cloudfieldPrefix)
@@ -146,6 +146,7 @@ func codexOffersExactly(body []byte, ops []string) error {
 		case tool.Searched && (!bridge || !slices.Contains(ops, op)):
 			return fmt.Errorf("a tool search returned %q, not the bridge's tool for one of %v", name, ops)
 		case tool.Searched:
+			searched = append(searched, name)
 		case bridge:
 			cloudfield = append(cloudfield, name)
 		default:
@@ -155,6 +156,11 @@ func codexOffersExactly(body []byte, ops []string) error {
 	for _, name := range builtins {
 		if name != "tool_search" && !slices.Contains(codexResourceReads, name) {
 			return fmt.Errorf("offers %q, neither the bridge's, tool_search nor a resource read; built-ins %v", name, builtins)
+		}
+	}
+	if len(searched) > 0 {
+		if err = sameTools(slices.Compact(slices.Sorted(slices.Values(searched))), ops); err != nil {
+			return fmt.Errorf("the tool searches: %w", err)
 		}
 	}
 	if len(cloudfield) == 0 && slices.Contains(builtins, "tool_search") {
@@ -216,9 +222,15 @@ func TestAssistantToolOfferIsExact(t *testing.T) {
 			`{"tools":[{"type":"function","name":"list_mcp_resources"},{"type":"tool_search"}]}`, true},
 		{"codex lists no bridge tool and no tool_search", codexOffersExactly,
 			`{"tools":[{"type":"function","name":"list_mcp_resources"}]}`, false},
-		{"codex's tool search returns a bridge tool", codexOffersExactly,
+		{"codex's tool search returns the bridge's tools", codexOffersExactly,
+			`{"tools":[{"type":"tool_search"}],"input":[{"type":"tool_search_output","tools":[` + nested + `]}]}`, true},
+		{"codex's tool searches return the bridge's tools between them", codexOffersExactly,
 			`{"tools":[{"type":"tool_search"}],"input":[{"type":"tool_search_output","tools":[` +
-				`{"type":"namespace","name":"mcp__aether","tools":[{"type":"function","name":"aether_get_session"}]}]}]}`, true},
+				`{"type":"namespace","name":"mcp__aether","tools":[{"type":"function","name":"aether_get_session"}]}]},` +
+				`{"type":"tool_search_output","tools":[` + nested + `]}]}`, true},
+		{"codex's tool search misses an op", codexOffersExactly,
+			`{"tools":[{"type":"tool_search"}],"input":[{"type":"tool_search_output","tools":[` +
+				`{"type":"namespace","name":"mcp__aether","tools":[{"type":"function","name":"aether_get_session"}]}]}]}`, false},
 		{"codex adds the bridge's tools", codexOffersExactly,
 			`{"input":[{"type":"additional_tools","tools":[` + nested + `]}]}`, true},
 		{"codex adds exec beside the bridge's tools", codexOffersExactly,

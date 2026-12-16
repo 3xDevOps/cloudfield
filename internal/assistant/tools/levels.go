@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"slices"
+	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/contextlevel"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -47,22 +48,118 @@ var (
 	outsideText = fixed(contextlevel.Outside)
 )
 
-// outsideErrors is row for a reply and outside for an error, whose text
-// the method's handler may take from git, Docker or a session's agent.
-func outsideErrors(row source) source {
-	return func(params, result json.RawMessage) Source {
-		if result == nil {
-			return Source{Fixed: contextlevel.Outside}
-		}
-		return row(params, result)
-	}
+// serverErrors are the methods whose every error the server words itself:
+// the socket answers them without calling the server. An error of any
+// other method counts as outside text.
+var serverErrors = map[string]bool{
+	protocol.MethodAssistantDocs:        true,
+	protocol.MethodAssistantViewContext: true,
 }
 
-// agentOptions is the model and effort a session's agent reports, and an
-// error, which may quote the agent, as outside text.
-func agentOptions(params, result json.RawMessage) Source {
-	var r protocol.RunOptionSetResult
-	if result == nil || json.Unmarshal(result, &r) != nil || r.Model != "" || r.Effort != "" {
+// outsideFields are, by method, the fields of a reply that hold text from
+// a session's agent, git, Docker, a vendor or another machine: a reply
+// with any of them set counts as outside text, and so does a reply of one
+// of these methods that is not a JSON object.
+var outsideFields = map[string][]string{
+	protocol.MethodServerInfo:         {"tailnet_dashboard_error"},
+	protocol.MethodAgentList:          {"agents[].login_problem"},
+	protocol.MethodAgentModels:        {"models", "default_label", "error"},
+	protocol.MethodRunInject:          {"message.failure"},
+	protocol.MethodRunRoomPost:        {"message.failure"},
+	protocol.MethodRunOptionSet:       {"model", "effort"},
+	protocol.MethodServerUpdateStatus: {"notes", "check_error", "error"},
+	protocol.MethodServerDisk:         {"docker.error", "containers_error", "warnings"},
+	protocol.MethodServerCapacity:     {"disk_error", "last_launch_refusal.text", "last_wake_refusal.text"},
+	protocol.MethodSystemStats:        {"containers_error"},
+	protocol.MethodHostList:           {"hosts[].release", "hosts[].report"},
+	protocol.MethodServerSysboxStatus: {"reason"},
+	protocol.MethodSlackStatus:        {"error"},
+}
+
+// runDiagnostics are the fields of a session in any reply that hold text
+// from its agent's adapter, git, the runtime or a forge rather than the
+// session's own words; a failed session's reason may quote any of them.
+var runDiagnostics = []string{"model_error", "conversation_error", "wake_error", "sandbox.error", "publish_refusals",
+	"checkout_refused", "wait.error"}
+
+// holdsOutside reports whether reply v sets one of paths, each a dotted
+// path in which "name[]" steps into every element of a list.
+func holdsOutside(v any, paths []string) bool {
+	return slices.ContainsFunc(paths, func(p string) bool { return set(v, strings.Split(p, ".")) })
+}
+
+func set(v any, path []string) bool {
+	if len(path) == 0 {
+		switch v := v.(type) {
+		case nil:
+			return false
+		case string:
+			return v != ""
+		case bool:
+			return v
+		case float64:
+			return v != 0
+		case []any:
+			return len(v) > 0
+		case map[string]any:
+			return len(v) > 0
+		}
+		return true
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return false
+	}
+	name, list := strings.CutSuffix(path[0], "[]")
+	if !list {
+		return set(m[name], path[1:])
+	}
+	items, _ := m[name].([]any)
+	return slices.ContainsFunc(items, func(e any) bool { return set(e, path[1:]) })
+}
+
+// sessionDiagnostics reports whether a session object anywhere in reply v
+// holds one of runDiagnostics, or is a failed session with a reason.
+func sessionDiagnostics(v any) bool {
+	switch v := v.(type) {
+	case []any:
+		return slices.ContainsFunc(v, sessionDiagnostics)
+	case map[string]any:
+		for k, e := range v {
+			if slices.Contains(runLists, k) && slices.ContainsFunc(runMaps(e), diagnosed) {
+				return true
+			}
+			if sessionDiagnostics(e) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func runMaps(v any) []map[string]any {
+	switch v := v.(type) {
+	case map[string]any:
+		return []map[string]any{v}
+	case []any:
+		var out []map[string]any
+		for _, e := range v {
+			out = append(out, runMaps(e)...)
+		}
+		return out
+	}
+	return nil
+}
+
+func diagnosed(run map[string]any) bool {
+	return holdsOutside(run, runDiagnostics) || run["status"] == string(domain.RunFailed) && set(run["reason"], nil)
+}
+
+// launchCancel is a cancelled waiting launch; one that had already ended
+// otherwise returns the refusal it ended with, which can quote Docker.
+func launchCancel(params, result json.RawMessage) Source {
+	var r protocol.LaunchWaiting
+	if json.Unmarshal(result, &r) != nil || r.State != string(domain.IntentCancelled) && r.Refusal != "" {
 		return Source{Fixed: contextlevel.Outside}
 	}
 	return Source{}
@@ -110,10 +207,10 @@ var sources = map[string]source{
 	protocol.MethodWatchList:            watches,
 	protocol.MethodWatchGet:             watches,
 
-	protocol.MethodRunLaunch:      outsideErrors(sessions),
-	protocol.MethodTemplateLaunch: outsideErrors(sessions),
-	protocol.MethodRunRelaunch:    outsideErrors(sessions),
-	protocol.MethodRunResume:      outsideErrors(sessions),
+	protocol.MethodRunLaunch:      sessions,
+	protocol.MethodTemplateLaunch: sessions,
+	protocol.MethodRunRelaunch:    sessions,
+	protocol.MethodRunResume:      sessions,
 	protocol.MethodRunInject:      serverText,
 	protocol.MethodRunRoomPost:    serverText,
 	protocol.MethodRunPRCreate:    outsideText,
@@ -124,13 +221,13 @@ var sources = map[string]source{
 
 	protocol.MethodRunPause:          serverText,
 	protocol.MethodRunKill:           serverText,
-	protocol.MethodRunClose:          serverText,
+	protocol.MethodRunClose:          sessions,
 	protocol.MethodRunDiscard:        serverText,
 	protocol.MethodEnvSave:           serverText,
 	protocol.MethodRunInputRespond:   serverText,
-	protocol.MethodRunModeSwitch:     serverText,
-	protocol.MethodRunProtect:        serverText,
-	protocol.MethodRunArchive:        serverText,
+	protocol.MethodRunModeSwitch:     sessions,
+	protocol.MethodRunProtect:        sessions,
+	protocol.MethodRunArchive:        sessions,
 	protocol.MethodRunHandoff:        serverText,
 	protocol.MethodMemoryPin:         memoryNotes,
 	protocol.MethodMemoryUnpin:       memoryNotes,
@@ -150,7 +247,7 @@ var sources = map[string]source{
 	protocol.MethodRunRoomStatus:       serverText,
 	protocol.MethodWorkspaceAccessList: serverText,
 	protocol.MethodDevControlStatus:    serverText,
-	protocol.MethodServerUpdateStatus:  updateStatus,
+	protocol.MethodServerUpdateStatus:  serverText,
 	protocol.MethodServerDisk:          serverText,
 	protocol.MethodServerCapacity:      serverText,
 	protocol.MethodSystemStats:         serverText,
@@ -206,7 +303,7 @@ var sources = map[string]source{
 	protocol.MethodDailyKnowledgeRead:       outsideText,
 	protocol.MethodDailyKnowledgePropose:    serverText,
 	protocol.MethodDailyCheckoutChange:      outsideText,
-	protocol.MethodDailyEnvironment:         outsideErrors(serverText),
+	protocol.MethodDailyEnvironment:         serverText,
 	protocol.MethodTemplateSave:             serverText,
 	protocol.MethodTemplateDelete:           serverText,
 	protocol.MethodScheduleSave:             serverText,
@@ -214,21 +311,21 @@ var sources = map[string]source{
 	protocol.MethodMemoryRm:                 serverText,
 	protocol.MethodWorkspaceAdd:             serverText,
 	protocol.MethodWorkspaceImport:          outsideText,
-	protocol.MethodWorkspaceDelete:          outsideErrors(serverText),
-	protocol.MethodWorkspaceSettings:        outsideErrors(serverText),
+	protocol.MethodWorkspaceDelete:          serverText,
+	protocol.MethodWorkspaceSettings:        serverText,
 	protocol.MethodWorkspaceOrigin:          serverText,
 	protocol.MethodWorkspaceEnvironmentSet:  serverText,
 	protocol.MethodWorkspaceMirrorWarm:      serverText,
 	protocol.MethodWorkspaceMirrorRefresh:   serverText,
 	protocol.MethodWorkspaceMirrorAdopt:     serverText,
-	protocol.MethodWorkspaceMirrorDisable:   outsideErrors(serverText),
-	protocol.MethodWorkspaceMirrorConfigure: outsideErrors(serverText),
+	protocol.MethodWorkspaceMirrorDisable:   serverText,
+	protocol.MethodWorkspaceMirrorConfigure: serverText,
 	protocol.MethodWorkspaceAccessRevoke:    serverText,
 	protocol.MethodChildSettings:            serverText,
 	protocol.MethodNotifyPrefsSet:           serverText,
-	protocol.MethodMemberRename:             outsideErrors(serverText),
+	protocol.MethodMemberRename:             serverText,
 	protocol.MethodMemberColor:              serverText,
-	protocol.MethodMemberGit:                outsideErrors(serverText),
+	protocol.MethodMemberGit:                serverText,
 	protocol.MethodAgentLoginRename:         serverText,
 	protocol.MethodLinearDisconnect:         outsideText,
 	protocol.MethodSlackUnlink:              serverText,
@@ -240,13 +337,13 @@ var sources = map[string]source{
 	protocol.MethodRunSideAsk:               serverText,
 	protocol.MethodRunRoomResolve:           serverText,
 	protocol.MethodRunRoomTakeBack:          serverText,
-	protocol.MethodRunInterrupt:             outsideErrors(serverText),
-	protocol.MethodRunOptionSet:             agentOptions,
-	protocol.MethodRunWake:                  outsideErrors(serverText),
+	protocol.MethodRunInterrupt:             serverText,
+	protocol.MethodRunOptionSet:             serverText,
+	protocol.MethodRunWake:                  serverText,
 	protocol.MethodRunRelease:               serverText,
 	protocol.MethodRunWaitCancel:            serverText,
-	protocol.MethodLaunchWaitingCancel:      serverText,
-	protocol.MethodRunConversation:          outsideErrors(serverText),
+	protocol.MethodLaunchWaitingCancel:      launchCancel,
+	protocol.MethodRunConversation:          serverText,
 	protocol.MethodRunChildrenAllow:         serverText,
 	protocol.MethodRunRepublish:             serverText,
 }
@@ -322,7 +419,9 @@ func files(params, result json.RawMessage) Source {
 func timeline(params, result json.RawMessage) Source {
 	src := sessions(params, result)
 	var r protocol.WorkspaceTimelineResult
-	_ = json.Unmarshal(result, &r)
+	if json.Unmarshal(result, &r) != nil {
+		return Source{Fixed: contextlevel.Outside}
+	}
 	for _, e := range r.Events {
 		if e.ActorID != "" {
 			src.Authors = append(src.Authors, Author{Member: domain.MemberID(e.ActorID)})
@@ -340,7 +439,9 @@ func memoryNotes(params, result json.RawMessage) Source {
 		Chain   []protocol.MemoryItem `json:"chain"`
 		Similar []protocol.MemoryItem `json:"similar"`
 	}
-	_ = json.Unmarshal(result, &r)
+	if json.Unmarshal(result, &r) != nil {
+		return Source{Fixed: contextlevel.Outside}
+	}
 	notes := slices.Concat(r.Items, r.Chain, r.Similar)
 	if r.Item != nil {
 		notes = append(notes, *r.Item)
@@ -362,7 +463,9 @@ func room(params, result json.RawMessage) Source {
 	var r struct {
 		Messages []protocol.RoomMessage `json:"messages"`
 	}
-	_ = json.Unmarshal(result, &r)
+	if json.Unmarshal(result, &r) != nil {
+		return Source{Fixed: contextlevel.Outside}
+	}
 	for _, m := range r.Messages {
 		src.Authors = append(src.Authors, viaAuthor(m.ActorID, m.RunID, m.Via))
 	}
@@ -388,7 +491,9 @@ func viaAuthor(member, run, via string) Author {
 func attention(params, result json.RawMessage) Source {
 	src := sessions(params, result)
 	var r protocol.AttentionListResult
-	_ = json.Unmarshal(result, &r)
+	if json.Unmarshal(result, &r) != nil {
+		return Source{Fixed: contextlevel.Outside}
+	}
 	for _, it := range append(r.Items, r.Defaulted...) {
 		if m := it.Message; m != nil {
 			src.Authors = append(src.Authors, viaAuthor(m.From, it.RunID, m.Via))
@@ -405,7 +510,9 @@ func watches(params, result json.RawMessage) Source {
 		Watch   *protocol.Watch  `json:"watch"`
 		Watches []protocol.Watch `json:"watches"`
 	}
-	_ = json.Unmarshal(result, &r)
+	if json.Unmarshal(result, &r) != nil {
+		return Source{Fixed: contextlevel.Outside}
+	}
 	all := r.Watches
 	if r.Watch != nil {
 		all = append(all, *r.Watch)
@@ -421,7 +528,10 @@ func watches(params, result json.RawMessage) Source {
 // viewContext is the member's view, as ViewSource holds it.
 func viewContext(params, result json.RawMessage) Source {
 	var r protocol.AssistantViewContextResult
-	if json.Unmarshal(result, &r) != nil || r.ViewContext == nil {
+	if json.Unmarshal(result, &r) != nil {
+		return Source{Fixed: contextlevel.Outside}
+	}
+	if r.ViewContext == nil {
 		return Source{}
 	}
 	return ViewSource(r.ViewContext)
@@ -446,18 +556,15 @@ func ViewSource(v *protocol.AssistantViewContext) Source {
 	return src
 }
 
-// updateStatus is the server's update state; release notes are the
-// outside's.
 // myMemory is the level the memory read or search reply states for the
 // entries it holds; a reply that states none is outside.
 func myMemory(params, result json.RawMessage) Source {
-	if result == nil {
-		return Source{}
-	}
 	var r struct {
 		Level protocol.ContextLevel `json:"level"`
 	}
-	_ = json.Unmarshal(result, &r)
+	if json.Unmarshal(result, &r) != nil {
+		return Source{Fixed: contextlevel.Outside}
+	}
 	switch r.Level {
 	case protocol.ContextLevelPerson:
 		return Source{Fixed: contextlevel.Person}
@@ -471,29 +578,28 @@ func myMemory(params, result json.RawMessage) Source {
 	return Source{Fixed: contextlevel.Outside}
 }
 
-func updateStatus(params, result json.RawMessage) Source {
-	var r struct {
-		Notes string `json:"notes"`
-	}
-	if json.Unmarshal(result, &r) == nil && r.Notes != "" {
-		return Source{Fixed: contextlevel.Outside}
-	}
-	return Source{Fixed: contextlevel.Server}
-}
-
-// seen is what the reply of req holds; an error reply holds server text
-// unless the method's text is the outside's.
+// seen is what the reply of req holds. An error, unless the server words
+// every error of the method, and a reply that is not JSON, hold outside
+// text.
 func (s *Server) seen(ctx context.Context, req protocol.Request, result json.RawMessage, rpcErr *protocol.Error) (contextlevel.Seen, error) {
 	row, ok := sources[req.Method]
 	if !ok {
 		return contextlevel.Seen{Level: contextlevel.Outside, Method: req.Method}, nil
 	}
-	if rpcErr != nil {
-		result = nil
-	}
-	src := row(req.Params, result)
-	if rpcErr != nil && src.Fixed != contextlevel.Outside {
-		src = Source{}
+	var src Source
+	switch {
+	case rpcErr != nil && serverErrors[req.Method]:
+	case rpcErr != nil, !json.Valid(result):
+		src = Source{Fixed: contextlevel.Outside}
+	default:
+		src = row(req.Params, result)
+		var v any
+		_ = json.Unmarshal(result, &v)
+		_, object := v.(map[string]any)
+		paths, listed := outsideFields[req.Method]
+		if listed && (!object || holdsOutside(v, paths)) || sessionDiagnostics(v) {
+			src.Fixed = contextlevel.Outside
+		}
 	}
 	seen, err := s.Resolver.Resolve(ctx, domain.MemberID(s.Member), src)
 	if err != nil {

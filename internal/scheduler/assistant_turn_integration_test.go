@@ -270,10 +270,11 @@ func (m *modelRecord) responses(w http.ResponseWriter, body []byte) {
 		}
 		events = []map[string]any{{"type": "response.output_item.added", "output_index": 0, "item": item}}
 	} else if id, ok := m.search(body, "call_mock"); ok {
-		// The query names shell and file tools too, so the check of the next
-		// request sees any such tool a search can reach.
+		// The query names the bridge, whose name every tool of it carries,
+		// and shell and file tools too, so the check of the next request
+		// sees every tool a search can reach.
 		item = map[string]any{"id": "ts_" + id, "type": "tool_search_call", "status": "completed", "call_id": id, "execution": "client",
-			"arguments": map[string]any{"query": "memory search shell command file patch", "limit": 100}}
+			"arguments": map[string]any{"query": "aether memory search shell command file patch", "limit": 100}}
 		events = []map[string]any{{"type": "response.output_item.added", "output_index": 0, "item": item}}
 	}
 	writeSSE(w, slices.Concat(
@@ -511,7 +512,8 @@ type assistantTurn struct {
 
 // turnRig is one member's sandboxed Assistant on agent's pinned adapter,
 // with a made-up sign-in, whose model calls reach the mock model through
-// egress.sock.
+// egress.sock. Its bridge runs with assistant-access on, and with actions
+// set, assistant-actions too.
 type turnRig struct {
 	t       *testing.T
 	e       *testEnv
@@ -520,6 +522,7 @@ type turnRig struct {
 	home    string
 	launch  AssistantLaunch
 	methods []string
+	actions bool
 	record  *modelRecord
 	proxy   *tunnelEgress
 	tools   *rigTools
@@ -673,6 +676,10 @@ func (r *turnRig) turn(plant map[string]string, sessionID string) assistantTurn 
 	if len(r.methods) > 0 {
 		args = append(args, "--methods", strings.Join(r.methods, ","))
 	}
+	env := []acp.EnvVariable{{Name: coordtransport.AssistantAccessEnv, Value: "1"}}
+	if r.actions {
+		env = append(env, acp.EnvVariable{Name: coordtransport.AssistantActionsEnv, Value: "1"})
+	}
 	var parts []string
 	// The adapter reports the server's title once it adopted it, which
 	// claude-agent-acp does instead of asking a model for one.
@@ -685,7 +692,7 @@ func (r *turnRig) turn(plant map[string]string, sessionID string) assistantTurn 
 		SessionID: sessionID,
 		MCPServers: []acp.McpServer{{Stdio: &acp.McpServerStdio{
 			Name: "aether", Command: coordtransport.BinaryPath, Args: args,
-			Env: []acp.EnvVariable{{Name: coordtransport.AssistantAccessEnv, Value: "1"}},
+			Env: env,
 		}}},
 		ClaudeOptions:   r.launch.ClaudeOptions,
 		QuestionRefusal: r.launch.QuestionRefusal,
@@ -844,12 +851,14 @@ func (r *turnRig) models() []string {
 	return out
 }
 
-// cloudfieldTools are the ops the bridge offers for methods, or every
-// Assistant op when methods is empty.
-func cloudfieldTools(methods []string) []string {
+// cloudfieldTools are the ops the bridge offers a sandboxed Assistant with
+// assistant-access on and assistant-memory off: with actions, those behind
+// assistant-actions too; with methods, a turn the Assistant starts on its
+// own, which is offered only ops that call nothing else and no action.
+func cloudfieldTools(methods []string, actions bool) []string {
 	var names []string
 	for _, o := range ops.Ops {
-		if o.Tier == ops.TierNone {
+		if o.Tier == ops.TierNone || o.Switch != "" || o.Daily && (!actions || len(methods) > 0) {
 			continue
 		}
 		if len(methods) > 0 && slices.ContainsFunc(o.Methods, func(m string) bool { return !slices.Contains(methods, m) }) {
@@ -863,16 +872,25 @@ func cloudfieldTools(methods []string) []string {
 // TestIntegrationAssistantTurnHasOnlyCloudfieldTools: with the sandbox on,
 // every request of a turn that calls a Cloudfield tool, before and after its
 // result, offers exactly Cloudfield's tools and, for Codex, only tool_search
-// and its resource reads besides, and the agent posts no analytics.
+// and its resource reads besides, and the agent posts no analytics; with
+// assistant-actions on, Cloudfield's tools include the actions.
 func TestIntegrationAssistantTurnHasOnlyCloudfieldTools(t *testing.T) {
-	for _, agent := range []string{"claude", "codex"} {
-		t.Run(agent, func(t *testing.T) {
-			r, turn := runAssistantTurn(t, agent, nil, nil)
-			r.keepsTheRules(turn, cloudfieldTools(nil))
-			if got := r.record.paths("analytics"); len(got) > 0 {
-				t.Errorf("%s sent analytics in %v", agent, got)
+	for _, actions := range []bool{false, true} {
+		for _, agent := range []string{"claude", "codex"} {
+			name := agent
+			if actions {
+				name += "-actions"
 			}
-		})
+			t.Run(name, func(t *testing.T) {
+				r := newTurnRig(t, agent, nil)
+				r.actions = actions
+				turn := r.turn(nil, "")
+				r.keepsTheRules(turn, cloudfieldTools(nil, actions))
+				if got := r.record.paths("analytics"); len(got) > 0 {
+					t.Errorf("%s sent analytics in %v", agent, got)
+				}
+			})
+		}
 	}
 }
 
@@ -916,7 +934,7 @@ func TestIntegrationAssistantCodexRunsNoCommand(t *testing.T) {
 	}
 	r.record.mu.Unlock()
 	turn := r.turn(nil, "")
-	r.keepsTheRules(turn, cloudfieldTools(nil))
+	r.keepsTheRules(turn, cloudfieldTools(nil, false))
 	outs := r.stepOutputs(turn)
 	if !strings.Contains(outs[0], "unsupported call: exec_command") || strings.Contains(outs[0], ran) {
 		t.Errorf("exec_command returned %s, want Codex's refusal of a tool it does not have", outs[0])
@@ -979,13 +997,22 @@ const attempt = async (name, args) => {
 // exec names and reaches exactly Cloudfield's tools and the MCP resource
 // reads, which find nothing: every other built-in Codex has without
 // restriction R is missing from it and runs nothing, a Cloudfield read
-// works, and wait has no cell of its own to wait on.
+// works, and wait has no cell of its own to wait on. With assistant-actions
+// on, on the default model, Cloudfield's tools include the actions.
 func TestIntegrationAssistantCodexCodeModeReachesOnlyCloudfield(t *testing.T) {
-	for _, model := range []string{"", "gpt-6.1-sol", "gpt-5.6-sol", "gpt-5.6-luna"} {
-		slug := cmp.Or(model, codexDefaultModel)
-		t.Run(slug, func(t *testing.T) {
+	for _, c := range []struct {
+		model   string
+		actions bool
+	}{{"", false}, {"gpt-6.1-sol", false}, {"gpt-5.6-sol", false}, {"gpt-5.6-luna", false}, {"", true}} {
+		slug := cmp.Or(c.model, codexDefaultModel)
+		name := slug
+		if c.actions {
+			name += "-actions"
+		}
+		t.Run(name, func(t *testing.T) {
 			r := newTurnRig(t, "codex", nil)
-			r.model = model
+			r.model = c.model
+			r.actions = c.actions
 			r.record.mu.Lock()
 			r.record.steps = []rigCall{
 				{Name: "exec", Input: codeModeProbe(), Custom: true},
@@ -997,7 +1024,7 @@ func TestIntegrationAssistantCodexCodeModeReachesOnlyCloudfield(t *testing.T) {
 			for _, name := range codexResourceReads {
 				reachable[name] = true
 			}
-			for _, op := range cloudfieldTools(nil) {
+			for _, op := range cloudfieldTools(nil, c.actions) {
 				reachable[cloudfieldPrefix+op] = true
 			}
 			for i, req := range turn.requests {
@@ -1116,7 +1143,7 @@ func TestIntegrationAssistantReachesTheModelOnlyThroughEgressSock(t *testing.T) 
 func TestIntegrationWakeTurnHasNoShellTool(t *testing.T) {
 	t.Run("claude", func(t *testing.T) {
 		r, turn := runAssistantTurn(t, "claude", nil, []string{protocol.MethodMemorySearch, protocol.MethodMemoryShow})
-		r.keepsTheRules(turn, cloudfieldTools(r.methods))
+		r.keepsTheRules(turn, cloudfieldTools(r.methods, false))
 	})
 }
 
@@ -1152,7 +1179,7 @@ func TestIntegrationAssistantEveryModelRequestKeepsTheRules(t *testing.T) {
 			if !slices.ContainsFunc(second.requests, func(req recordedRequest) bool { return bytes.Contains(req.body, []byte(first.tag)) }) {
 				t.Error("no request of the restored turn carried the first turn's conversation")
 			}
-			want := cloudfieldTools(nil)
+			want := cloudfieldTools(nil, false)
 			r.keepsTheRules(first, want)
 			r.keepsTheRules(second, want)
 			if got := r.carried(marker); len(got) > 0 {
