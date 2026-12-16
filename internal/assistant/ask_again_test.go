@@ -34,6 +34,32 @@ func endedDailyCard(t *testing.T, w *queueWorld, member domain.MemberID, id, sta
 	}
 }
 
+// newAskWorld is a queueWorld whose server has the assistant-actions
+// option on.
+func newAskWorld(t *testing.T) *queueWorld {
+	t.Helper()
+	w := newIdleWorld(t)
+	w.actions = true
+	w.start()
+	return w
+}
+
+// TestAskedAgainMarksNeedTheOption: with the server's assistant-actions
+// option off, the status names no card as asked again.
+func TestAskedAgainMarksNeedTheOption(t *testing.T) {
+	w := newAskWorld(t)
+	endedDailyCard(t, w, w.member, "card-expired", protocol.AssistantCardExpired, false)
+	if _, err := w.svc.AskAgain(t.Context(), w.member, "card-expired", "Ask again: Resume session", "k-1", nil, Door(protocol.AssistantDoorDashboard)); err != nil {
+		t.Fatal(err)
+	}
+	w.crash()
+	w.actions = false
+	w.start()
+	if at, ok := w.askedAgain("card-expired"); ok {
+		t.Fatalf("status with the option off names the card asked again at %v", at)
+	}
+}
+
 func (w *queueWorld) askedAgain(id string) (time.Time, bool) {
 	w.t.Helper()
 	status, err := w.svc.Status(w.t.Context(), w.member)
@@ -49,7 +75,7 @@ func (w *queueWorld) askedAgain(id string) (time.Time, bool) {
 // the card in the same step; a second ask, under any key, takes nothing and
 // names when it was asked.
 func TestAskAgainMarksTheCardOnceAndTakesThePrompt(t *testing.T) {
-	w := newQueueWorld(t)
+	w := newAskWorld(t)
 	endedDailyCard(t, w, w.member, "card-expired", protocol.AssistantCardExpired, false)
 	endedDailyCard(t, w, w.member, "card-changed", protocol.AssistantCardFailed, true)
 	for _, id := range []string{"card-expired", "card-changed"} {
@@ -85,7 +111,7 @@ func TestAskAgainMarksTheCardOnceAndTakesThePrompt(t *testing.T) {
 // card no fact changed under, are refused, take no prompt and stay
 // unmarked.
 func TestAskAgainRefusesAnotherMembersOrALiveCard(t *testing.T) {
-	w := newQueueWorld(t)
+	w := newAskWorld(t)
 	grace := &domain.Member{DisplayName: "Grace", TailnetLogin: "grace@example.com", Color: "#4363d8", Role: domain.RoleCollaborator}
 	if err := w.db.CreateMember(t.Context(), grace); err != nil {
 		t.Fatal(err)
@@ -116,7 +142,7 @@ func TestAskAgainRefusesAnotherMembersOrALiveCard(t *testing.T) {
 // TestAskAgainNotTakenLeavesNoMark: a prompt the server does not take, here
 // past the queue's cap, leaves the card unmarked, so it may be asked again.
 func TestAskAgainNotTakenLeavesNoMark(t *testing.T) {
-	w := newQueueWorld(t)
+	w := newAskWorld(t)
 	endedDailyCard(t, w, w.member, "card-expired", protocol.AssistantCardExpired, false)
 	w.prompt(acpmock.PromptWait, "k0")
 	for _, key := range []string{"k1", "k2", "k3", "k4", "k5"} {
@@ -134,7 +160,7 @@ func TestAskAgainNotTakenLeavesNoMark(t *testing.T) {
 // behind a running turn that the member removes never reached the agent,
 // so the card may be asked again.
 func TestAskAgainRemovedBeforeItRanReleasesTheMark(t *testing.T) {
-	w := newQueueWorld(t)
+	w := newAskWorld(t)
 	endedDailyCard(t, w, w.member, "card-expired", protocol.AssistantCardExpired, false)
 	w.prompt(acpmock.PromptWait, "k0")
 	e, err := w.svc.AskAgain(t.Context(), w.member, "card-expired", "Ask again: Resume session", "k-ask", nil, Door(protocol.AssistantDoorDashboard))
@@ -158,7 +184,7 @@ func TestAskAgainRemovedBeforeItRanReleasesTheMark(t *testing.T) {
 // TestAskAgainAfterANewConversationIsRefused: a tap on a card of the
 // conversation before New conversation marks nothing and sends nothing.
 func TestAskAgainAfterANewConversationIsRefused(t *testing.T) {
-	w := newQueueWorld(t)
+	w := newAskWorld(t)
 	endedDailyCard(t, w, w.member, "card-expired", protocol.AssistantCardExpired, false)
 	if _, err := w.svc.Reset(t.Context(), w.member); err != nil {
 		t.Fatal(err)
@@ -178,7 +204,7 @@ func TestAskAgainAfterANewConversationIsRefused(t *testing.T) {
 // TestAskAgainOfACardNoLongerKeptSaysSo: a card the store no longer keeps
 // answers in words a person can act on.
 func TestAskAgainOfACardNoLongerKeptSaysSo(t *testing.T) {
-	w := newQueueWorld(t)
+	w := newAskWorld(t)
 	_, err := w.svc.AskAgain(t.Context(), w.member, "card-gone", "Ask again: Resume session", "k-ask", nil, Door(protocol.AssistantDoorDashboard))
 	if want := "assistant: card card-gone is no longer kept; ask the Assistant in your own words"; !errors.Is(err, ErrNoCard) || err.Error() != want {
 		t.Fatalf("ask again on a card no longer kept = %v; want %q", err, want)

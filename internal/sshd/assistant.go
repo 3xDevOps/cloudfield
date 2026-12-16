@@ -133,7 +133,9 @@ func (s *Server) assistantPrompt(ctx context.Context, member domain.MemberID, ra
 	if err != nil {
 		return nil, invalidParams(err.Error())
 	}
-	if p.AskAgain != "" {
+	// With the server's assistant-actions option off, an Ask again is the
+	// prompt it carries.
+	if p.AskAgain != "" && s.cfg.AssistantActions {
 		// A card is asked again from the member's own Assistant panel, never
 		// for them.
 		if notAPerson(ctx) != "" {

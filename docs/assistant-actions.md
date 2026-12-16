@@ -38,6 +38,8 @@ before **New conversation** is not asked again:
 `assistant.prompt: card <id> is not asked again: it is from an earlier conversation; ask the Assistant in your own words`. The server keeps an ended card for 30 days; asking again for an older one
 turns the button off and answers
 `assistant: card <id> is no longer kept; ask the Assistant in your own words`.
+With the server's `assistant-actions` option off, **Ask again** sends its
+prompt each time and marks no card.
 
 ## Checkouts
 

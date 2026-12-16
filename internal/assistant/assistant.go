@@ -423,9 +423,11 @@ func (s *Service) Status(ctx context.Context, id domain.MemberID) (protocol.Assi
 	if err != nil {
 		return protocol.AssistantStatus{}, err
 	}
-	asked, err := s.cfg.Store.AskedAgainCards(ctx, id, row.Generation)
-	if err != nil {
-		return protocol.AssistantStatus{}, fmt.Errorf("assistant: %w", err)
+	var asked map[string]time.Time
+	if s.cfg.Actions {
+		if asked, err = s.cfg.Store.AskedAgainCards(ctx, id, row.Generation); err != nil {
+			return protocol.AssistantStatus{}, fmt.Errorf("assistant: %w", err)
+		}
 	}
 	status := protocol.AssistantStatus{
 		Agents: agents, Error: failure, Confirmations: cards, Queue: queue, AskedAgain: asked,

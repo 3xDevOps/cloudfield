@@ -15,7 +15,13 @@ import (
 // already asked.
 type askAgainAssistant struct {
 	AssistantService
-	asked map[string]time.Time
+	asked    map[string]time.Time
+	prompted []string
+}
+
+func (a *askAgainAssistant) Prompt(_ context.Context, _ domain.MemberID, text, _ string, _ *protocol.AssistantViewContext, _ assistant.Origin) (assistant.Entry, error) {
+	a.prompted = append(a.prompted, text)
+	return assistant.Entry{AssistantQueueEntry: protocol.AssistantQueueEntry{ID: "turn-1", State: protocol.AssistantQueueQueued, Text: text}}, nil
 }
 
 func (a *askAgainAssistant) AskAgain(_ context.Context, _ domain.MemberID, card, text, _ string, _ *protocol.AssistantViewContext, _ assistant.Origin) (assistant.Entry, error) {
@@ -32,7 +38,7 @@ func (a *askAgainAssistant) AskAgain(_ context.Context, _ domain.MemberID, card,
 // with the time of the first.
 func TestOnlyTheMembersPanelAsksAgainForACard(t *testing.T) {
 	svc := &askAgainAssistant{asked: map[string]time.Time{}}
-	e := newTestEnv(t, func(c *Config) { c.Services.Assistant = svc })
+	e := newTestEnv(t, func(c *Config) { c.Services.Assistant, c.AssistantActions = svc, true })
 	raw, _ := json.Marshal(protocol.AssistantPromptParams{Text: "Ask again: Resume session", IdempotencyKey: "k1", AskAgain: "card-1"})
 	for name, ctx := range map[string]context.Context{
 		"a connector":   context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: e.member.ID, connector: "con-1", connectorClient: "ChatGPT"}),
@@ -51,6 +57,23 @@ func TestOnlyTheMembersPanelAsksAgainForACard(t *testing.T) {
 	_, perr := e.srv.assistantPrompt(t.Context(), e.member.ID, raw)
 	if want := "assistant.prompt: card card-1 was already asked again at 2026-12-16T18:46:00Z"; perr == nil || perr.Code != protocol.CodeConflict || perr.Message != want {
 		t.Fatalf("second ask again = %v; want %q", perr, want)
+	}
+}
+
+// TestAskAgainWithTheOptionOffIsAPrompt: with the server's
+// assistant-actions option off, an Ask again is the prompt it carries,
+// marking no card.
+func TestAskAgainWithTheOptionOffIsAPrompt(t *testing.T) {
+	svc := &askAgainAssistant{asked: map[string]time.Time{}}
+	e := newTestEnv(t, func(c *Config) { c.Services.Assistant = svc })
+	raw, _ := json.Marshal(protocol.AssistantPromptParams{Text: "Ask again: Resume session", IdempotencyKey: "k1", AskAgain: "card-1"})
+	for range 2 {
+		if _, perr := e.srv.assistantPrompt(t.Context(), e.member.ID, raw); perr != nil {
+			t.Fatalf("ask again with the option off: %v", perr)
+		}
+	}
+	if len(svc.asked) != 0 || len(svc.prompted) != 2 {
+		t.Fatalf("cards asked again = %v, prompts = %q; want two prompts and no card marked", svc.asked, svc.prompted)
 	}
 }
 
