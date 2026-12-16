@@ -37,12 +37,36 @@ type driveDev struct {
 	callers   []control.Principal
 	afterStep func(step int)
 	steps     int
+	browser   driveBrowser
+	captures  []protocol.DevArtifact
+	clock     *driveClock
+	// stopLate makes a terminal stop time out before its process is seen
+	// to end.
+	stopLate bool
 }
 
-func newDriveDev(ctl *control.Service) *driveDev {
-	return &driveDev{ctl: ctl, terminals: map[string]*protocol.DevTerminal{
+// driveClock is the control service's clock, which a test moves on.
+type driveClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *driveClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *driveClock) add(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
+func newDriveDev(ctl *control.Service, clock *driveClock) *driveDev {
+	return &driveDev{ctl: ctl, clock: clock, terminals: map[string]*protocol.DevTerminal{
 		"shell": {TerminalID: "shell", Incarnation: shellOne, Name: "shell", StartedBy: "member", Cols: 80, Rows: 24, Process: protocol.DevProcessState{State: "running"}},
-	}}
+	}, browser: newDriveBrowser(), captures: driveCaptures()}
 }
 
 func (d *driveDev) record(p control.Principal, call string) {
@@ -81,6 +105,9 @@ func (d *driveDev) Call(ctx context.Context, run domain.Run, p control.Principal
 		return control.Surface{Kind: control.SurfaceKind(s.Kind), ID: s.ID, Incarnation: s.Incarnation}
 	}
 	admit := func() error { return authorize(ctx) }
+	if out, err, ok := d.browserCall(run, p, method, raw, admit); ok {
+		return out, err
+	}
 	switch method {
 	case protocol.MethodDevTerminalList:
 		d.mu.Lock()
@@ -164,6 +191,9 @@ func (d *driveDev) Call(ctx context.Context, run domain.Run, p control.Principal
 			return nil, err
 		}
 		d.stepped()
+		if d.stopLate {
+			return protocol.DevTerminalStopResult{Terminal: *d.terminal(req.TerminalID), TimedOut: true}, nil
+		}
 		return protocol.DevTerminalStopResult{Terminal: *d.terminal(req.TerminalID), Stopped: true}, nil
 	}
 	return nil, fmt.Errorf("driveDev: unused method %s", method)
@@ -184,12 +214,13 @@ func (d *driveDev) OpenArtifact(context.Context, domain.Run, control.Principal, 
 func newDriveEnv(t *testing.T) (*testEnv, *driveDev) {
 	t.Helper()
 	var dev *driveDev
+	clock := &driveClock{t: time.Now().UTC()}
 	e := newTestEnv(t, func(c *Config) {
 		c.AssistantActions = true
 		if c.Control == nil {
-			c.Control = control.New(control.Config{})
+			c.Control = control.New(control.Config{Now: clock.now})
 		}
-		dev = newDriveDev(c.Control)
+		dev = newDriveDev(c.Control, clock)
 		c.Services.Development = dev
 	})
 	return e, dev
@@ -220,6 +251,26 @@ func mustDriveCard(t *testing.T, e *testEnv, p any) protocol.DailyDriveCardResul
 // of card.
 func runDrive(t *testing.T, e *testEnv, member domain.MemberID, id string, card protocol.DailyDriveCardResult, params json.RawMessage) (protocol.DailyDriveResult, *protocol.Error) {
 	t.Helper()
+	return runDriveIn(t.Context(), t, e, member, id, card, params)
+}
+
+// runDriveIn is runDrive whose call is made in ctx.
+func runDriveIn(ctx context.Context, t *testing.T, e *testEnv, member domain.MemberID, id string, card protocol.DailyDriveCardResult, params json.RawMessage) (protocol.DailyDriveResult, *protocol.Error) {
+	t.Helper()
+	runningDriveCard(t, e, member, id, card, params)
+	var out protocol.DailyDriveResult
+	raw, perr := e.srv.AssistantLocal(member).Call(grants.WithVoucher(ctx, grants.Voucher{Card: id}), protocol.MethodDailyDrive, params)
+	if perr == nil {
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return out, perr
+}
+
+// runningDriveCard stores card id of member's as approved and running params.
+func runningDriveCard(t *testing.T, e *testEnv, member domain.MemberID, id string, card protocol.DailyDriveCardResult, params json.RawMessage) {
+	t.Helper()
 	shown, err := json.Marshal(protocol.AssistantConfirmation{Method: protocol.MethodDailyDrive, Params: params, Daily: &card.Card})
 	if err != nil {
 		t.Fatal(err)
@@ -229,14 +280,6 @@ func runDrive(t *testing.T, e *testEnv, member domain.MemberID, id string, card 
 		Card: string(shown), Origin: "{}", State: protocol.AssistantCardRunning, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	var out protocol.DailyDriveResult
-	raw, perr := e.srv.AssistantLocal(member).Call(grants.WithVoucher(t.Context(), grants.Voucher{Card: id}), protocol.MethodDailyDrive, params)
-	if perr == nil {
-		if err = json.Unmarshal(raw, &out); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return out, perr
 }
 
 func resizeSteps(sizes ...uint) []protocol.DailyStep {
@@ -294,7 +337,7 @@ func TestDailyDrivePrincipalFromSocket(t *testing.T) {
 	want := control.Principal{Kind: control.PrincipalAssistant, MemberID: e.member.ID}
 	dev.mu.Lock()
 	defer dev.mu.Unlock()
-	if !slices.Equal(dev.calls, []string{`start:[]:80x24`}) || len(dev.callers) != 1 || dev.callers[0] != want {
+	if !slices.Equal(dev.calls, []string{`start:["/bin/bash" "-l"]:80x24`}) || len(dev.callers) != 1 || dev.callers[0] != want {
 		t.Fatalf("approved start sent %v as %+v, want one start as %+v", dev.calls, dev.callers, want)
 	}
 }
@@ -494,7 +537,7 @@ func TestAssistantLeaseEndsOnOff(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if perr == nil || perr.Message != "Stopped: the Assistant was turned off." {
+	if perr == nil || perr.Message != "Stopped at step 2: the Assistant was turned off." {
 		t.Fatalf("batch after Off = %+v", perr)
 	}
 }
@@ -508,7 +551,7 @@ func TestAssistantLeaseEndsOnPause(t *testing.T) {
 			t.Error(perr)
 		}
 	})
-	if perr == nil || perr.Message != "Stopped: the Assistant was paused." {
+	if perr == nil || perr.Message != "Stopped at step 2: the Assistant was paused." {
 		t.Fatalf("batch after Pause = %+v", perr)
 	}
 }
@@ -580,5 +623,170 @@ func TestDailyDriveRefusesAHeldTerminal(t *testing.T) {
 	}
 	if got := dev.sent("resize"); len(got) != 0 {
 		t.Fatalf("sent %v to a held terminal", got)
+	}
+}
+
+// TestTerminalStartChecksAuthority: a start card is made, and its approved
+// call runs, only while the member may steer the session.
+func TestTerminalStartChecksAuthority(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	start := protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalStart, RunID: string(e.run.ID)}
+	card := mustDriveCard(t, e, start)
+	_, pat := addMember(t, e, "Pat", domain.RoleSuperAdmin, false)
+	e.run.MemberID, e.run.Protected = pat.ID, true
+	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.SetMemberRole(t.Context(), e.member.ID, domain.RoleCollaborator, pat.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := driveCard(t, e, e.member.ID, start); perr == nil {
+		t.Error("start card on a session the member cannot steer passed")
+	}
+	if _, perr := runDrive(t, e, e.member.ID, "card-start-steer", card, card.Params); perr == nil {
+		t.Error("approved start on a session the member can no longer steer passed")
+	}
+	if got := dev.sent("start"); len(got) != 0 {
+		t.Fatalf("a refused start sent %v", got)
+	}
+}
+
+// TestTerminalStartRunsTheShellItShows: the approved start runs exactly the
+// command its card shows, with no other shell in its place.
+func TestTerminalStartRunsTheShellItShows(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	card := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalStart, RunID: string(e.run.ID)})
+	if card.Card.Body.Text != "/bin/bash -l" {
+		t.Fatalf("start card command = %q", card.Card.Body.Text)
+	}
+	if _, perr := runDrive(t, e, e.member.ID, "card-start-shell", card, card.Params); perr != nil {
+		t.Fatal(perr)
+	}
+	if got := dev.sent("start"); !slices.Equal(got, []string{`start:["/bin/bash" "-l"]:80x24`}) {
+		t.Fatalf("start sent %v", got)
+	}
+}
+
+// TestTerminalStartCardNamesHomeAndSignIn: on a shared account the start
+// card says the shell runs with the session owner's home and identity, and
+// names the account whose agent sign-in the sandbox holds apart.
+func TestTerminalStartCardNamesHomeAndSignIn(t *testing.T) {
+	t.Parallel()
+	e, _ := newDriveEnv(t)
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	if _, err := e.db.ShareAccount(t.Context(), bob.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.run.AccountMemberID = bob.ID
+	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
+		t.Fatal(err)
+	}
+	card := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalStart, RunID: string(e.run.ID)})
+	lines := map[string]string{}
+	for _, l := range card.Card.Lines {
+		lines[l.Label] = l.Value
+	}
+	if lines["Runs as"] != "you, with your home and git identity" || lines["Agent sign-in"] != "Bob's, shared with you" {
+		t.Fatalf("start card lines = %+v", card.Card.Lines)
+	}
+	if factValueOf(card.Card.Facts, "member") != string(e.member.ID) || factValueOf(card.Card.Facts, "agent_login") != string(bob.ID) {
+		t.Fatalf("start card facts = %+v", card.Card.Facts)
+	}
+}
+
+// TestTerminalStopNeedsAConfirmedEnd: a stop succeeds only when the
+// terminal's process is seen to end; one that times out first fails.
+func TestTerminalStopNeedsAConfirmedEnd(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	dev.stopLate = true
+	card := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalStop, RunID: string(e.run.ID), Terminal: "shell"})
+	_, perr := runDrive(t, e, e.member.ID, "card-stop-late", card, card.Params)
+	if want := "Stopped at step 1: terminal shell did not confirm that its process ended; it may still be running"; perr == nil || perr.Message != want {
+		t.Fatalf("stop that timed out = %+v, want %q", perr, want)
+	}
+	surfaceFree(t, e, shellOne)
+}
+
+// TestDriveCardRunsAfterARetitle: the session's title, shown on the card,
+// is no part of what the approved call checks, for a terminal and for the
+// browser.
+func TestDriveCardRunsAfterARetitle(t *testing.T) {
+	t.Parallel()
+	e, _ := newDriveEnv(t)
+	cards := []protocol.DailyDriveCardResult{
+		mustDriveCard(t, e, e.shellSteps(resizeSteps(100, 30)...)),
+		mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Node: "n2"})),
+	}
+	e.run.Title = "Renamed while the card waited"
+	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
+		t.Fatal(err)
+	}
+	for i, card := range cards {
+		if _, perr := runDrive(t, e, e.member.ID, fmt.Sprintf("card-retitled-%d", i), card, card.Params); perr != nil {
+			t.Errorf("%s after a retitle = %+v", card.Card.Title, perr)
+		}
+	}
+}
+
+// TestDriveAuditKeepsTheCardWhenTheCallEnds: a batch whose tool call goes
+// away mid-batch is still recorded as run from its approved card.
+func TestDriveAuditKeepsTheCardWhenTheCallEnds(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	card := mustDriveCard(t, e, e.shellSteps(resizeSteps(100, 30, 120, 40)...))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	dev.afterStep = func(step int) {
+		if step == 1 {
+			cancel()
+		}
+	}
+	if _, perr := runDriveIn(ctx, t, e, e.member.ID, "card-gone", card, card.Params); perr == nil {
+		t.Fatal("a batch whose call went away ran to its end")
+	}
+	entries, err := e.db.ListAudit(t.Context(), store.AuditQuery{Member: e.member.ID, Method: protocol.MethodDailyDrive, Limit: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Approval != store.ApprovalCard || entries[0].CardID != "card-gone" {
+		t.Fatalf("audit = %+v, want the batch recorded from card-gone", entries)
+	}
+}
+
+// TestDailyDriveStopBeforeTheBatchStarts: Stop on a card that runs but
+// whose batch has not started yet is kept, and the batch then sends
+// nothing. Stop on a card that is not running, or not the member's,
+// stops nothing.
+func TestDailyDriveStopBeforeTheBatchStarts(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	card := mustDriveCard(t, e, e.shellSteps(resizeSteps(100, 30)...))
+	runningDriveCard(t, e, e.member.ID, "card-early", card, card.Params)
+	stop := func(member domain.MemberID, id string) string {
+		raw, perr := e.srv.dispatch(t.Context(), member, protocol.MethodDailyDriveStop, repoParams(t, protocol.DailyDriveStopParams{CardID: id}))
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		return string(raw)
+	}
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	if got := stop(bob.ID, "card-early"); got != `{"stopped":false}` {
+		t.Errorf("Stop by another member = %s", got)
+	}
+	if got := stop(e.member.ID, "card-none"); got != `{"stopped":false}` {
+		t.Errorf("Stop on no running card = %s", got)
+	}
+	if got := stop(e.member.ID, "card-early"); got != `{"stopped":true}` {
+		t.Fatalf("Stop before the batch = %s", got)
+	}
+	raw, perr := e.srv.AssistantLocal(e.member.ID).Call(grants.WithVoucher(t.Context(), grants.Voucher{Card: "card-early"}), protocol.MethodDailyDrive, card.Params)
+	if perr == nil || perr.Message != "Stopped: you pressed Stop." {
+		t.Fatalf("batch after an early Stop = %s, %+v", raw, perr)
+	}
+	if got := dev.sent(""); len(got) != 0 {
+		t.Fatalf("a stopped batch sent %v", got)
 	}
 }

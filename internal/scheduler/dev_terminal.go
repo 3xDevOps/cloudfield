@@ -430,6 +430,9 @@ func (s *Scheduler) startRunTerminalLocked(ctx context.Context, run domain.RunID
 			return nil, err
 		}
 	}
+	if displaced != nil && starter == control.PrincipalAssistant {
+		return nil, fmt.Errorf("%w: starting a shell would close the ended tab %s and its output; close that tab yourself first", ErrRunShellTabLimit, displaced.ID)
+	}
 	for n := 1; params.Name == ""; n++ {
 		candidate := fmt.Sprintf("tab-%d", n)
 		if current := set.Terminals[candidate]; current == nil || current == displaced {

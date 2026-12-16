@@ -1,8 +1,11 @@
 package scheduler
 
 import (
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -49,5 +52,97 @@ func TestAssistantTerminalIsLabelledAndAuthorizedAsItsMember(t *testing.T) {
 	}
 	if got := terminalTestList(t, e, run.ID); got != "tab-1=assistant,tab-2=member" {
 		t.Fatalf("list after the stop = %s", got)
+	}
+}
+
+// TestAssistantStartClosesNoEndedTab: a start by a member's Assistant that
+// needs an ended tab's place is refused, naming the tab, and the tab stays.
+func TestAssistantStartClosesNoEndedTab(t *testing.T) {
+	e := newTerminalTestEnv(t, nil)
+	run, _ := e.launchFake(t, "assistant terminal")
+	human := control.Principal{Kind: control.PrincipalMember, MemberID: e.member.ID}
+	var second protocol.DevTerminal
+	for n := 1; n <= maxRunShells; n++ {
+		started, err := terminalTestCall(t, e.sched, run.ID, human, protocol.MethodDevTerminalStart, protocol.DevTerminalStartParams{Cols: 12, Rows: 3})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n == 2 {
+			second = started.(protocol.DevTerminalStartResult).Terminal
+		}
+	}
+	terminalTestProcess(t, e, run.ID, second).process.endProcess(0)
+	assistant := control.Principal{Kind: control.PrincipalAssistant, MemberID: e.member.ID}
+	_, err := terminalTestCall(t, e.sched, run.ID, assistant, protocol.MethodDevTerminalStart, protocol.DevTerminalStartParams{Cols: 12, Rows: 3})
+	if err == nil || !strings.Contains(err.Error(), "would close the ended tab tab-2") {
+		t.Fatalf("Assistant start needing tab-2's place = %v", err)
+	}
+	if got := terminalTestList(t, e, run.ID); got != "tab-1=member,tab-2=member,tab-3=member,tab-4=member" {
+		t.Fatalf("list after the refused start = %s", got)
+	}
+}
+
+// TestAssistantCallStartsNoSandbox: a call of a member's Assistant on a
+// session with no sandbox is refused and builds none.
+func TestAssistantCallStartsNoSandbox(t *testing.T) {
+	t.Parallel()
+	e := newReportingEnv(t, func(cfg *Config) {
+		cfg.RunReleaseAfter = time.Hour
+		cfg.captureAnswer = 50 * time.Millisecond
+		cfg.Control = control.New(control.Config{})
+	})
+	run := e.idleSession(t)
+	e.unused(run.ID)
+	e.releasePasses(t, run.ID)
+	e.waitReleased(t, run.ID)
+	raw, err := json.Marshal(protocol.DevTerminalStartParams{DevRunParams: protocol.DevRunParams{RunID: string(run.ID)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assistant := control.Principal{Kind: control.PrincipalAssistant, MemberID: e.member.ID}
+	_, err = e.sched.CallDevelopment(t.Context(), run.ID, assistant, protocol.MethodDevTerminalStart, raw, func() error { return nil })
+	if err == nil || !strings.Contains(err.Error(), "the session has no sandbox; resume it first") {
+		t.Fatalf("Assistant start with no sandbox = %v", err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if state := e.sched.Sandbox(run.ID).State; state != protocol.SandboxNone {
+		t.Fatalf("sandbox after the refused start = %s, want none", state)
+	}
+}
+
+// TestFailedAcquireLeavesNoLease: an acquisition whose call fails after the
+// lease was installed, as when its authority can no longer be read, gives
+// that lease up.
+func TestFailedAcquireLeavesNoLease(t *testing.T) {
+	e := newTerminalTestEnv(t, nil)
+	run, _ := e.launchFake(t, "assistant terminal")
+	human := control.Principal{Kind: control.PrincipalMember, MemberID: e.member.ID}
+	started, err := terminalTestCall(t, e.sched, run.ID, human, protocol.MethodDevTerminalStart, protocol.DevTerminalStartParams{Cols: 12, Rows: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	terminal := started.(protocol.DevTerminalStartResult).Terminal
+	surface := control.Surface{Kind: control.SurfaceTerminal, ID: terminal.TerminalID, Incarnation: terminal.Incarnation}
+	raw, err := json.Marshal(protocol.DevControlAcquireParams{DevControlStatusParams: protocol.DevControlStatusParams{DevRunParams: protocol.DevRunParams{RunID: string(run.ID)},
+		Surface: protocol.DevSurface{Kind: string(surface.Kind), ID: surface.ID, Incarnation: surface.Incarnation}}, ControlSessionID: "card"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := errors.New("authority unreadable")
+	assistant := control.Principal{Kind: control.PrincipalAssistant, MemberID: e.member.ID}
+	// The call reads its authority before, while and after it installs
+	// the lease; the read after fails.
+	reads := 0
+	_, err = e.sched.CallDevelopment(t.Context(), run.ID, assistant, protocol.MethodDevControlAcquire, raw, func() error {
+		if reads++; reads > 2 {
+			return gone
+		}
+		return nil
+	})
+	if !errors.Is(err, gone) {
+		t.Fatalf("acquire = %v, want %v", err, gone)
+	}
+	if snap, held := e.sched.cfg.Control.SurfaceStatus(string(run.ID), surface); held {
+		t.Fatalf("the failed acquire left the terminal held: %+v", snap)
 	}
 }

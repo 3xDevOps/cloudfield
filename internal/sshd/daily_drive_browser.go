@@ -1,0 +1,404 @@
+package sshd
+
+import (
+	"context"
+	"fmt"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+)
+
+const browserLeaseLine = "Takes the browser only if nobody is driving it, for at most 2 minutes."
+
+// A browser batch waits this long for a navigation or a wait step.
+const (
+	driveNavigateMS = 30000
+	driveWaitMS     = 10000
+)
+
+// driveBrowserView is the session's browser as a card shows it: its
+// incarnation, whether it runs, its selected page and that page's latest
+// snapshot.
+type driveBrowserView struct {
+	session string
+	running bool
+	page    protocol.DevBrowserPage
+	nodes   []protocol.DevBrowserNode
+}
+
+func browserDevSurface(session string) protocol.DevSurface {
+	return protocol.DevSurface{Kind: string(control.SurfaceBrowser), ID: "browser", Incarnation: session}
+}
+
+// browserCard reads the session's browser, refuses one somebody is driving,
+// and writes the card of an open, a batch of steps or a close.
+func (s *Server) browserCard(ctx context.Context, member domain.MemberID, c *driveChange, label string) *protocol.Error {
+	p := c.p
+	if p.Terminal != "" || p.Cols != 0 || p.Rows != 0 || len(p.Captures) > 0 || p.Notes != "" {
+		return invalidParams(fmt.Sprintf("%s: %s names no terminal, size or captures", driveMethod, p.Action))
+	}
+	if p.Action != protocol.DailyDriveBrowserOpen && p.URL != "" {
+		return invalidParams(fmt.Sprintf("%s: %s takes no url; a navigation is a step", driveMethod, p.Action))
+	}
+	if p.Action != protocol.DailyDriveBrowserSteps && len(p.Steps) > 0 {
+		return invalidParams(fmt.Sprintf("%s: %s takes no steps", driveMethod, p.Action))
+	}
+	run := protocol.DevRunParams{RunID: string(c.run.ID)}
+	var status protocol.DevBrowserStatusResult
+	if perr := s.devCall(ctx, member, c.run, protocol.MethodDevBrowserStatus, protocol.DevBrowserStatusParams{DevRunParams: run}, &status); perr != nil {
+		return perr
+	}
+	if !status.Available {
+		return &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf("%s: the browser is unavailable: %s", driveMethod, status.Reason)}
+	}
+	c.browser = driveBrowserView{session: status.SessionID, running: status.Running}
+	if !status.Running {
+		c.browser.session = ""
+	}
+	if c.browser.session != "" {
+		var held protocol.DevControlStatusResult
+		if perr := s.devCall(ctx, member, c.run, protocol.MethodDevControlStatus, protocol.DevControlStatusParams{DevRunParams: run, Surface: browserDevSurface(c.browser.session)}, &held); perr != nil {
+			return perr
+		}
+		if held.Controller != nil {
+			return someoneDriving("the browser")
+		}
+	}
+	if p.Action == protocol.DailyDriveBrowserOpen {
+		return browserOpenCard(c, label)
+	}
+	if !status.Running || status.SelectedPageID == "" {
+		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("%s: the browser in session %s has no open page; open it first", driveMethod, c.run.ID)}
+	}
+	var pages protocol.DevBrowserPagesResult
+	target := protocol.DevBrowserTarget{DevRunParams: run, SessionID: c.browser.session}
+	if perr := s.devCall(ctx, member, c.run, protocol.MethodDevBrowserPages, protocol.DevBrowserPagesParams{DevBrowserTarget: target}, &pages); perr != nil {
+		return perr
+	}
+	at := slices.IndexFunc(pages.Pages, func(page protocol.DevBrowserPage) bool { return page.PageID == status.SelectedPageID })
+	if at < 0 {
+		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("%s: the browser's selected page %s is gone", driveMethod, status.SelectedPageID)}
+	}
+	c.browser.page = pages.Pages[at]
+	c.card.Lines = append(c.card.Lines,
+		protocol.DailyLine{Label: "Page", Value: c.browser.page.URL},
+		protocol.DailyLine{Label: "Title", Value: cmpTitle(c.browser.page.Title)})
+	c.card.Warning = browserLeaseLine
+	c.card.Facts = []protocol.DailyFact{
+		{Name: "incarnation", Label: "Browser incarnation", Value: cardDigest(c.browser.session)},
+		{Name: "page_revision", Label: "Page revision", Value: strconv.FormatUint(c.browser.page.PageRevision, 10)},
+	}
+	if p.Action == protocol.DailyDriveBrowserClose {
+		c.card.Title, c.card.Confirm = "Close the browser in "+label, "Close browser"
+		c.card.Lost = "the page closes, with anything typed in it and not saved."
+		return nil
+	}
+	var snapshot protocol.DevBrowserSnapshotResult
+	if perr := s.devCall(ctx, member, c.run, protocol.MethodDevBrowserSnapshot, protocol.DevBrowserSnapshotParams{DevBrowserPageTarget: protocol.DevBrowserPageTarget{
+		DevBrowserTarget: target, PageID: c.browser.page.PageID, PageRevision: c.browser.page.PageRevision}, MaxNodes: protocol.MaxDevSnapshotNodes}, &snapshot); perr != nil {
+		return perr
+	}
+	c.browser.nodes = snapshot.Nodes
+	rows, perr := browserStepRows(c)
+	if perr != nil {
+		return perr
+	}
+	c.card.Title, c.card.Confirm = "Use the browser in "+label, "Use the browser"
+	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyTable, Label: "Steps", Rows: rows}
+	return nil
+}
+
+func cmpTitle(title string) string {
+	if title == "" {
+		return "(none)"
+	}
+	return title
+}
+
+func browserOpenCard(c *driveChange, label string) *protocol.Error {
+	if perr := driveURL("browser_open opens", c.p.URL); perr != nil {
+		return perr
+	}
+	c.card.Title, c.card.Confirm = "Open the browser in "+label, "Open browser"
+	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "URL", Text: c.p.URL}
+	browser, incarnation := "Not started; opening starts it", "none"
+	if c.browser.session != "" {
+		browser, incarnation = "Running; opens a new page", cardDigest(c.browser.session)
+		c.card.Warning = browserLeaseLine
+	}
+	c.card.Lines = append(c.card.Lines, protocol.DailyLine{Label: "Browser", Value: browser})
+	c.card.Facts = []protocol.DailyFact{{Name: "incarnation", Label: "Browser incarnation", Value: incarnation}}
+	return nil
+}
+
+// driveURL refuses a URL that is not an http or https address.
+func driveURL(what, raw string) *protocol.Error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return invalidParams(fmt.Sprintf("%s: %s %q; a URL is an http or https address", driveMethod, what, raw))
+	}
+	return nil
+}
+
+// browserStepRows checks c's steps and writes each as the card shows it,
+// with each named node's role and name from the snapshot. When the approved
+// call runs, a node no longer there, or no longer the same, refuses it.
+func browserStepRows(c *driveChange) ([][]string, *protocol.Error) {
+	steps := c.p.Steps
+	if len(steps) == 0 || len(steps) > protocol.DailyDriveMaxSteps {
+		return nil, invalidParams(fmt.Sprintf("%s: browser_steps takes 1 to %d steps.", driveMethod, protocol.DailyDriveMaxSteps))
+	}
+	rows := [][]string{{"Step", "Exactly what is sent"}}
+	for i := range steps {
+		step := &steps[i]
+		n := i + 1
+		if step.Node != "" {
+			at := slices.IndexFunc(c.browser.nodes, func(node protocol.DevBrowserNode) bool { return node.NodeID == step.Node })
+			switch {
+			case c.confirmed && (at < 0 || c.browser.nodes[at].Role != step.Role || c.browser.nodes[at].Name != step.Name):
+				return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Not run: the page changed; %s %s is no longer there.", step.Role, step.Name)}
+			case at < 0:
+				return nil, invalidParams(fmt.Sprintf("%s: step %d names node %s, which is not in the page's latest snapshot", driveMethod, n, step.Node))
+			}
+			step.Role, step.Name = c.browser.nodes[at].Role, c.browser.nodes[at].Name
+		}
+		node := step.Role + " " + step.Name
+		var text string
+		var perr *protocol.Error
+		switch step.Kind {
+		case protocol.DailyStepNavigate:
+			switch {
+			case step.URL != "" && step.Direction == "":
+				perr, text = driveURL(fmt.Sprintf("step %d navigates to", n), step.URL), "navigate: "+step.URL
+			case step.URL == "" && slices.Contains([]string{"back", "forward", "reload"}, step.Direction):
+				text = "navigate: " + step.Direction
+			default:
+				perr = invalidParams(fmt.Sprintf("%s: step %d navigates to a url, or back, forward or reload", driveMethod, n))
+			}
+		case protocol.DailyStepClick:
+			perr, text = needsNode(step, n), "click: "+node
+		case protocol.DailyStepSelect:
+			quoted := make([]string, len(step.Values))
+			for j, v := range step.Values {
+				quoted[j] = strconv.Quote(v)
+			}
+			perr, text = needsNode(step, n), fmt.Sprintf("select_option: %s: %s", node, strings.Join(quoted, ", "))
+			if perr == nil && len(step.Values) == 0 {
+				perr = invalidParams(fmt.Sprintf("%s: step %d selects no values", driveMethod, n))
+			}
+		case protocol.DailyStepScroll:
+			text = fmt.Sprintf("scroll by %g, %g", step.DeltaX, step.DeltaY)
+			if step.Node != "" {
+				text = fmt.Sprintf("scroll %s by %g, %g", node, step.DeltaX, step.DeltaY)
+			}
+		case protocol.DailyStepViewport:
+			text = fmt.Sprintf("viewport to %d × %d", step.Width, step.Height)
+			if step.Width < 1 || step.Height < 1 {
+				perr = invalidParams(fmt.Sprintf("%s: step %d sets the viewport to %d × %d", driveMethod, n, step.Width, step.Height))
+			}
+		case protocol.DailyStepWait:
+			text, perr = waitRow(step, n)
+		case protocol.DailyStepReset:
+			text = "reset: a new browser; every page closes"
+			if n != len(steps) {
+				perr = invalidParams(fmt.Sprintf("%s: step %d resets the browser; a reset is the batch's last step", driveMethod, n))
+			}
+		default:
+			perr = invalidParams(fmt.Sprintf("%s: step %d is %q; a browser step is navigate, click, select_option, scroll, viewport, wait or reset", driveMethod, n, step.Kind))
+		}
+		if perr != nil {
+			return nil, perr
+		}
+		rows = append(rows, []string{strconv.Itoa(n), text})
+	}
+	return rows, nil
+}
+
+func needsNode(step *protocol.DailyStep, n int) *protocol.Error {
+	if step.Node == "" {
+		return invalidParams(fmt.Sprintf("%s: step %d %s names a node_id from the page's latest snapshot", driveMethod, n, step.Kind))
+	}
+	return nil
+}
+
+func waitRow(step *protocol.DailyStep, n int) (string, *protocol.Error) {
+	switch step.Condition {
+	case "text", "url":
+		if step.Text == "" {
+			return "", invalidParams(fmt.Sprintf("%s: step %d waits for %s and names it in text", driveMethod, n, step.Condition))
+		}
+		return fmt.Sprintf("wait for %s: %q", step.Condition, step.Text), nil
+	case "visible", "hidden":
+		if step.Node == "" {
+			return "", needsNode(step, n)
+		}
+		return fmt.Sprintf("wait until %s %s is %s", step.Role, step.Name, step.Condition), nil
+	case "load":
+		return "wait for the page to load", nil
+	}
+	return "", invalidParams(fmt.Sprintf("%s: step %d waits for %q; a wait is for text, url, visible, hidden or load", driveMethod, n, step.Condition))
+}
+
+// browserBatch sends a card's open, steps or close to the browser, each
+// step on the page as the step before left it.
+func (s *Server) browserBatch(member domain.MemberID, c driveChange) driveSurface {
+	run := protocol.DevRunParams{RunID: string(c.run.ID)}
+	b := driveSurface{surface: browserDevSurface(c.browser.session), name: "the browser", steps: 1}
+	page := c.browser.page
+	target := func(hold *driveHold) protocol.DevBrowserPageTarget {
+		return protocol.DevBrowserPageTarget{DevBrowserTarget: protocol.DevBrowserTarget{DevRunParams: run, SessionID: hold.surface.Incarnation}, PageID: page.PageID, PageRevision: page.PageRevision}
+	}
+	done := func(out *protocol.DailyDriveResult, next protocol.DevBrowserPage) {
+		if next.PageID != "" {
+			page = next
+		}
+		out.URL, out.Title = page.URL, page.Title
+	}
+	switch c.p.Action {
+	case protocol.DailyDriveBrowserOpen:
+		b.send = func(ctx context.Context, _ int, hold *driveHold, out *protocol.DailyDriveResult) error {
+			var opened protocol.DevBrowserOpenResult
+			err := s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserOpen, protocol.DevBrowserOpenParams{DevRunParams: run, DevControlFence: hold.fence,
+				SessionID: hold.surface.Incarnation, URL: c.p.URL}, &opened)
+			if hold.surface.Incarnation == "" && opened.Control.ControlGeneration != 0 {
+				hold.surface.Incarnation, hold.fence = opened.Page.SessionID, opened.Control
+			}
+			done(out, opened.Page)
+			return err
+		}
+	case protocol.DailyDriveBrowserClose:
+		b.send = func(ctx context.Context, _ int, hold *driveHold, _ *protocol.DailyDriveResult) error {
+			var closed protocol.DevBrowserCloseResult
+			return s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserClose, protocol.DevBrowserCloseParams{DevBrowserPageTarget: target(hold), DevControlFence: hold.fence}, &closed)
+		}
+	default:
+		b.steps = len(c.p.Steps)
+		b.send = func(ctx context.Context, i int, hold *driveHold, out *protocol.DailyDriveResult) error {
+			step := c.p.Steps[i]
+			var next struct {
+				Page protocol.DevBrowserPage `json:"page"`
+			}
+			var err error
+			switch step.Kind {
+			case protocol.DailyStepNavigate:
+				err = s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserNavigate, protocol.DevBrowserNavigateParams{DevBrowserPageTarget: target(hold), DevControlFence: hold.fence,
+					URL: step.URL, Direction: step.Direction, TimeoutMS: driveNavigateMS}, &next)
+			case protocol.DailyStepViewport:
+				err = s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserViewport, protocol.DevBrowserViewportParams{DevBrowserPageTarget: target(hold), DevControlFence: hold.fence,
+					Width: step.Width, Height: step.Height}, &next)
+			case protocol.DailyStepWait:
+				err = s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserWait, protocol.DevBrowserWaitParams{DevBrowserPageTarget: target(hold), Condition: step.Condition,
+					NodeID: step.Node, Text: step.Text, TimeoutMS: driveWaitMS}, &next)
+			case protocol.DailyStepReset:
+				var reset protocol.DevBrowserResetResult
+				err = s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserReset, protocol.DevBrowserResetParams{DevBrowserTarget: target(hold).DevBrowserTarget, DevControlFence: hold.fence}, &reset)
+			default:
+				err = s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserAction, protocol.DevBrowserActionParams{DevBrowserPageTarget: target(hold), DevControlFence: hold.fence,
+					Action: step.Kind, NodeID: step.Node, Values: step.Values, DeltaX: step.DeltaX, DeltaY: step.DeltaY}, &next)
+			}
+			done(out, next.Page)
+			return err
+		}
+	}
+	return b
+}
+
+// capturesCard reads the session's captures, as member, and writes the
+// card that keeps or deletes the ones p names, each with its time and kind.
+func (s *Server) capturesCard(ctx context.Context, member domain.MemberID, c *driveChange) *protocol.Error {
+	p := c.p
+	if p.Terminal != "" || p.Cols != 0 || p.Rows != 0 || len(p.Steps) > 0 || p.URL != "" {
+		return invalidParams(fmt.Sprintf("%s: %s takes capture_ids only", driveMethod, p.Action))
+	}
+	if p.Action == protocol.DailyDriveCapturesDrop && p.Notes != "" {
+		return invalidParams(driveMethod + ": captures_delete takes no notes")
+	}
+	if len(p.Notes) > protocol.DailyNotesMaxBytes {
+		return invalidParams(driveMethod + ": Notes on kept captures are at most 2 KiB.")
+	}
+	if len(p.Captures) == 0 || len(p.Captures) > protocol.DailyDriveMaxSteps {
+		return invalidParams(fmt.Sprintf("%s: %s takes 1 to %d captures.", driveMethod, p.Action, protocol.DailyDriveMaxSteps))
+	}
+	var all []protocol.DevArtifact
+	for after := ""; ; {
+		var page protocol.DevArtifactListResult
+		if perr := s.devCall(ctx, member, c.run, protocol.MethodDevArtifactList, protocol.DevArtifactListParams{DevRunParams: protocol.DevRunParams{RunID: string(c.run.ID)},
+			After: after, Limit: protocol.MaxDevArtifactPage}, &page); perr != nil {
+			return perr
+		}
+		all = append(all, page.Artifacts...)
+		if page.Next == "" {
+			break
+		}
+		after = page.Next
+	}
+	rows := [][]string{{"Capture", "Taken", "Kind"}}
+	for _, id := range p.Captures {
+		at := slices.IndexFunc(all, func(a protocol.DevArtifact) bool { return a.ID == id })
+		if at < 0 || slices.ContainsFunc(c.captures, func(a protocol.DevArtifact) bool { return a.ID == id }) {
+			return invalidParams(fmt.Sprintf("%s: session %s has no capture %s, or the card names it twice", driveMethod, c.run.ID, id))
+		}
+		capture := all[at]
+		c.captures = append(c.captures, capture)
+		taken := capture.CapturedAt
+		if t, err := time.Parse(time.RFC3339Nano, taken); err == nil {
+			taken = t.UTC().Format(time.RFC3339)
+		}
+		kind := capture.Source + ": " + capture.TerminalID
+		if capture.URL != "" {
+			kind = capture.Source + ": " + capture.URL
+		}
+		rows = append(rows, []string{cardDigest(capture.ID), taken, kind})
+	}
+	n := len(c.captures)
+	noun := "captures"
+	if n == 1 {
+		noun = "capture"
+	}
+	table := &protocol.DailyBody{Kind: protocol.DailyBodyTable, Label: "Captures", Rows: rows}
+	if p.Action == protocol.DailyDriveCapturesDrop {
+		c.card.Title, c.card.Confirm = fmt.Sprintf("Delete %d %s", n, noun), "Delete"
+		c.card.Body = table
+		c.card.Lost = "the captures are deleted. They cannot be brought back."
+		return nil
+	}
+	c.card.Title, c.card.Confirm = fmt.Sprintf("Keep %d %s", n, noun), "Keep"
+	c.card.Body = table
+	if p.Notes != "" {
+		c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "Notes", Text: p.Notes}
+		for _, row := range rows[1:] {
+			c.card.Lines = append(c.card.Lines, protocol.DailyLine{Label: "Capture", Value: strings.Join(row, " · ")})
+		}
+	}
+	c.card.Lines = append(c.card.Lines, protocol.DailyLine{Label: "Kept for", Value: "Your team, as the session's evidence"})
+	return nil
+}
+
+// driveKeep keeps the card's captures once, under the card's id.
+func (s *Server) driveKeep(ctx context.Context, member domain.MemberID, card string, c driveChange) (any, *protocol.Error) {
+	var kept protocol.DevArtifactRetainResult
+	if perr := s.devCall(ctx, member, c.run, protocol.MethodDevArtifactRetain, protocol.DevArtifactRetainParams{DevRunParams: protocol.DevRunParams{RunID: string(c.run.ID)},
+		ArtifactIDs: c.p.Captures, VerificationNotes: c.p.Notes, IdempotencyKey: card}, &kept); perr != nil {
+		return nil, perr
+	}
+	return protocol.DailyDriveResult{Done: len(c.p.Captures), Total: len(c.p.Captures), PacketID: kept.PacketID}, nil
+}
+
+// driveDelete deletes the card's captures in order.
+func (s *Server) driveDelete(ctx context.Context, member domain.MemberID, c driveChange) (any, *protocol.Error) {
+	result := protocol.DailyDriveResult{Total: len(c.p.Captures)}
+	for i, id := range c.p.Captures {
+		var deleted protocol.DevArtifactDeleteResult
+		if perr := s.devCall(ctx, member, c.run, protocol.MethodDevArtifactDelete, protocol.DevArtifactDeleteParams{DevRunParams: protocol.DevRunParams{RunID: string(c.run.ID)}, ArtifactID: id}, &deleted); perr != nil {
+			return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Stopped at step %d: %s", i+1, perr.Message)}
+		}
+		result.Done++
+	}
+	return result, nil
+}

@@ -5,7 +5,7 @@
 // a person's takeover are covered by the daily_drive tests in internal/sshd.
 
 import type { Locator, Page } from '@playwright/test'
-import { type Card, dailyOptions, plantDaily, shop } from './daily-cards'
+import { type Card, dailyOptions, editCard, plantDaily, shop } from './daily-cards'
 import { expect, test } from './fixtures'
 
 test.use({ serverOptions: dailyOptions, colorScheme: 'dark' })
@@ -89,4 +89,47 @@ test('a batch a person took over says who, and marks only the steps sent before'
   await expect(card).toContainText('Stopped at step 3: you took over.')
   await expect(card).not.toContainText('Can no longer run.')
   for (const n of ['✓ 1', '✓ 2', '3']) await expect(step(card, n)).toBeVisible()
+})
+
+test('on a phone with another card waiting, the running card keeps its Stop in sight', async ({ page, aether }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const { alice } = await shop(aether)
+  const stops: unknown[] = []
+  await page.route('**/api/v1/daily.drive.stop', (route) => {
+    stops.push(route.request().postDataJSON())
+    return route.fulfill({ json: { stopped: true } })
+  })
+  const planted = await plantDaily(page)
+  await page.goto(`${alice.url}&assistant=1`)
+  await planted.connected()
+  planted.raise(editCard)
+  planted.raise(resizeCard)
+  const assistant = page.locator('#assistant')
+  await assistant.getByRole('group', { name: `Approve this action? ${resizeCard.summary}` }).getByRole('button', { name: 'Resize' }).click()
+  await expect.poll(() => planted.confirmed.length).toBe(1)
+  planted.approve(resizeCard)
+  await expect(assistant.getByRole('group', { name: `Approve this action? ${editCard.summary}` })).toBeVisible()
+  const stop = assistant.getByRole('group', { name: `Approved, running: ${resizeCard.summary}` }).getByRole('button', { name: 'Stop' })
+  await stop.scrollIntoViewIfNeeded()
+  await expect(stop).toBeInViewport()
+  await stop.click()
+  await expect.poll(() => stops).toEqual([{ card_id: resizeCard.id }])
+})
+
+test('a card approved after its turn ended still shows Stop while it runs', async ({ page, aether }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const { alice } = await shop(aether)
+  await page.route('**/api/v1/daily.drive.stop', (route) => route.fulfill({ json: { stopped: true } }))
+  const planted = await plantDaily(page)
+  await page.goto(`${alice.url}&assistant=1`)
+  await planted.connected()
+  planted.raise(resizeCard)
+  planted.turnEnds(resizeCard)
+  const assistant = page.locator('#assistant')
+  await assistant.getByRole('group', { name: `Approve this action? ${resizeCard.summary}` }).getByRole('button', { name: 'Resize' }).click()
+  await expect.poll(() => planted.confirmed.length).toBe(1)
+  planted.approve(resizeCard)
+  const running = assistant.getByRole('group', { name: `Approved, running: ${resizeCard.summary}` })
+  await running.getByRole('button', { name: 'Stop' }).click()
+  await expect(running).toContainText('Stopping before the next step.')
 })

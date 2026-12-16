@@ -1,0 +1,445 @@
+package sshd
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/push"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// Browser incarnations as the companion writes them.
+const (
+	browserOne = "5e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d"
+	browserTwo = "a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3"
+)
+
+// driveBrowser is the session's browser: its incarnation, its one page and
+// the nodes of that page's latest snapshot.
+type driveBrowser struct {
+	session string
+	page    protocol.DevBrowserPage
+	nodes   []protocol.DevBrowserNode
+}
+
+func newDriveBrowser() driveBrowser {
+	return driveBrowser{
+		session: browserOne,
+		page: protocol.DevBrowserPage{SessionID: browserOne, PageID: "page-1", PageRevision: 3, ViewportID: "vp-1",
+			URL: "http://localhost:3000/login", Title: "Sign in", Width: 1280, Height: 800},
+		nodes: []protocol.DevBrowserNode{
+			{NodeID: "n1", Role: "textbox", Name: "Email"},
+			{NodeID: "n2", Role: "button", Name: "Sign in"},
+			{NodeID: "n3", Role: "combobox", Name: "Team"},
+		},
+	}
+}
+
+func driveCaptures() []protocol.DevArtifact {
+	return []protocol.DevArtifact{
+		{ID: "0f1e2d3c4b5a69788796a5b4c3d2e1f0", Source: "browser", URL: "http://localhost:3000/login", CapturedAt: "2026-12-15T10:00:00.000000000Z", ContentType: "image/png", Width: 1280, Height: 800},
+		{ID: "9a8b7c6d5e4f30211203f4e5d6c7b8a9", Source: "terminal", TerminalID: "shell", CapturedAt: "2026-12-15T10:05:00.000000000Z", ContentType: "image/png", Width: 640, Height: 384},
+	}
+}
+
+func browserSurfaceOf(session string) control.Surface {
+	return control.Surface{Kind: control.SurfaceBrowser, ID: "browser", Incarnation: session}
+}
+
+// browserCall answers the browser and capture methods; ok is false for
+// any other method.
+func (d *driveDev) browserCall(run domain.Run, p control.Principal, method string, raw json.RawMessage, admit func() error) (any, error, bool) {
+	fenced := func(session string, fence protocol.DevControlFence, call string, do func()) error {
+		err := d.ctl.AdmitSurface(string(run.ID), browserSurfaceOf(session), p, fence.ControlSessionID, fence.ControlGeneration, func() error {
+			if err := admit(); err != nil {
+				return err
+			}
+			d.record(p, call)
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			if do != nil {
+				do()
+			}
+			return nil
+		})
+		if err == nil {
+			d.stepped()
+		}
+		return err
+	}
+	page := func() protocol.DevBrowserPage {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.browser.page
+	}
+	switch method {
+	case protocol.MethodDevBrowserStatus:
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		b := d.browser
+		return protocol.DevBrowserStatusResult{DevCapability: protocol.DevCapability{Available: true}, Running: b.session != "", State: "running",
+			SessionID: b.session, SelectedPageID: b.page.PageID}, nil, true
+	case protocol.MethodDevBrowserPages:
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		out := protocol.DevBrowserPagesResult{Pages: []protocol.DevBrowserPage{}, SelectedPageID: d.browser.page.PageID}
+		if d.browser.page.PageID != "" {
+			out.Pages = append(out.Pages, d.browser.page)
+		}
+		return out, nil, true
+	case protocol.MethodDevBrowserSnapshot:
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return protocol.DevBrowserSnapshotResult{Page: d.browser.page, Nodes: slices.Clone(d.browser.nodes)}, nil, true
+	case protocol.MethodDevBrowserOpen:
+		var req protocol.DevBrowserOpenParams
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err, true
+		}
+		fence := req.DevControlFence
+		if req.SessionID == "" {
+			snap, _, err := d.ctl.AcquireSurface(string(run.ID), browserSurfaceOf(browserOne), p, req.ControlSessionID, false, 0, admit)
+			if err != nil {
+				return nil, err, true
+			}
+			fence = protocol.DevControlFence{ControlSessionID: snap.SessionID, ControlGeneration: snap.Generation}
+		}
+		err := fenced(browserOne, fence, "open:"+req.URL, func() {
+			d.browser.session = browserOne
+			d.browser.page = protocol.DevBrowserPage{SessionID: browserOne, PageID: "page-1", PageRevision: 1, ViewportID: "vp-1", URL: req.URL, Title: "Shop", Width: 1280, Height: 800}
+		})
+		if err != nil {
+			return nil, err, true
+		}
+		return protocol.DevBrowserOpenResult{Page: page(), Control: fence}, nil, true
+	case protocol.MethodDevBrowserNavigate:
+		var req protocol.DevBrowserNavigateParams
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err, true
+		}
+		err := fenced(req.SessionID, req.DevControlFence, "navigate:"+req.Direction+req.URL, func() {
+			d.browser.page.PageRevision++
+			if req.URL != "" {
+				d.browser.page.URL = req.URL
+			}
+		})
+		return protocol.DevBrowserNavigateResult{Page: page()}, err, true
+	case protocol.MethodDevBrowserAction:
+		var req protocol.DevBrowserActionParams
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err, true
+		}
+		call := fmt.Sprintf("%s:%s", req.Action, req.NodeID)
+		if req.Action == "select_option" {
+			call += fmt.Sprintf(":%v", req.Values)
+		}
+		if req.Action == "scroll" {
+			call += fmt.Sprintf(":%g,%g", req.DeltaX, req.DeltaY)
+		}
+		err := fenced(req.SessionID, req.DevControlFence, call, nil)
+		return protocol.DevBrowserActionResult{Page: page()}, err, true
+	case protocol.MethodDevBrowserViewport:
+		var req protocol.DevBrowserViewportParams
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err, true
+		}
+		err := fenced(req.SessionID, req.DevControlFence, fmt.Sprintf("viewport:%dx%d", req.Width, req.Height), func() {
+			d.browser.page.Width, d.browser.page.Height = req.Width, req.Height
+		})
+		return protocol.DevBrowserViewportResult{Page: page()}, err, true
+	case protocol.MethodDevBrowserWait:
+		var req protocol.DevBrowserWaitParams
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err, true
+		}
+		d.record(p, fmt.Sprintf("wait:%s:%s%s", req.Condition, req.NodeID, req.Text))
+		d.stepped()
+		return protocol.DevBrowserWaitResult{Page: page(), Matched: true}, nil, true
+	case protocol.MethodDevBrowserReset:
+		var req protocol.DevBrowserResetParams
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err, true
+		}
+		err := fenced(req.SessionID, req.DevControlFence, "reset", func() {
+			d.browser.session, d.browser.page = browserTwo, protocol.DevBrowserPage{}
+		})
+		return protocol.DevBrowserResetResult{SessionID: browserTwo}, err, true
+	case protocol.MethodDevBrowserClose:
+		var req protocol.DevBrowserCloseParams
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err, true
+		}
+		err := fenced(req.SessionID, req.DevControlFence, "close:"+req.PageID, func() { d.browser.page = protocol.DevBrowserPage{} })
+		return protocol.DevBrowserCloseResult{Closed: err == nil}, err, true
+	case protocol.MethodDevArtifactList:
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return protocol.DevArtifactListResult{Artifacts: slices.Clone(d.captures)}, nil, true
+	case protocol.MethodDevArtifactDelete:
+		var req protocol.DevArtifactDeleteParams
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err, true
+		}
+		d.record(p, "delete:"+req.ArtifactID)
+		d.mu.Lock()
+		d.captures = slices.DeleteFunc(d.captures, func(a protocol.DevArtifact) bool { return a.ID == req.ArtifactID })
+		d.mu.Unlock()
+		d.stepped()
+		return protocol.DevArtifactDeleteResult{Deleted: true}, nil, true
+	case protocol.MethodDevArtifactRetain:
+		var req protocol.DevArtifactRetainParams
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err, true
+		}
+		d.record(p, fmt.Sprintf("retain:%v:%s:%s", req.ArtifactIDs, req.IdempotencyKey, req.VerificationNotes))
+		return protocol.DevArtifactRetainResult{PacketID: "pkt-1"}, nil, true
+	}
+	return nil, nil, false
+}
+
+func (e *testEnv) browserSteps(steps ...protocol.DailyStep) protocol.DailyDriveParams {
+	return protocol.DailyDriveParams{Action: protocol.DailyDriveBrowserSteps, RunID: string(e.run.ID), Steps: steps}
+}
+
+func browserFree(t *testing.T, e *testEnv, session string) {
+	t.Helper()
+	if snap, held := e.srv.cfg.Control.SurfaceStatus(string(e.run.ID), browserSurfaceOf(session)); held {
+		t.Fatalf("the batch left the browser held: %+v", snap)
+	}
+}
+
+// TestDailyBrowserNodeChangedRefused: each step's node is in the snapshot
+// the card was made from, and shown by its role and name; a node no longer
+// in the page at run refuses the batch and sends nothing.
+func TestDailyBrowserNodeChangedRefused(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	if _, perr := driveCard(t, e, e.member.ID, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Node: "n9"})); perr == nil || perr.Code != protocol.CodeInvalidParams {
+		t.Errorf("card naming a node not in the snapshot = %+v, want refused", perr)
+	}
+	card := mustDriveCard(t, e, e.browserSteps(
+		protocol.DailyStep{Kind: protocol.DailyStepSelect, Node: "n3", Values: []string{"Platform"}},
+		protocol.DailyStep{Kind: protocol.DailyStepClick, Node: "n2", Role: "link", Name: "Made up"},
+	))
+	rows := card.Card.Body.Rows
+	if len(rows) != 3 || !slices.Equal(rows[1], []string{"1", `select_option: combobox Team: "Platform"`}) || !slices.Equal(rows[2], []string{"2", "click: button Sign in"}) {
+		t.Fatalf("steps table = %q", rows)
+	}
+	if v := factValueOf(card.Card.Facts, "incarnation"); v != browserOne[:32] {
+		t.Fatalf("browser incarnation fact = %q, want %q", v, browserOne[:32])
+	}
+	dev.mu.Lock()
+	dev.browser.nodes = dev.browser.nodes[:2]
+	dev.mu.Unlock()
+	_, perr := runDrive(t, e, e.member.ID, "card-node", card, card.Params)
+	if want := "Not run: the page changed; combobox Team is no longer there."; perr == nil || perr.Message != want {
+		t.Fatalf("batch on a changed page = %+v, want %q", perr, want)
+	}
+	if got := dev.sent(""); len(got) != 0 {
+		t.Fatalf("a refused batch sent %v", got)
+	}
+}
+
+// TestAssistantBrowserLeaseRules: a browser batch holds the browser only
+// while it runs, and a person's takeover, the card's Stop, Assistant Off,
+// Assistant Pause, the lease's two minutes and a browser reset each end it
+// before its next step.
+func TestAssistantBrowserLeaseRules(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		end  func(t *testing.T, e *testEnv, dev *driveDev, card string)
+		want string
+		held bool
+	}{
+		"takeover": {func(t *testing.T, e *testEnv, _ *driveDev, _ string) {
+			_, pat := addMember(t, e, "Pat", domain.RoleCollaborator, false)
+			if _, _, err := e.srv.cfg.Control.AcquireSurface(string(e.run.ID), browserSurfaceOf(browserOne), control.Principal{Kind: control.PrincipalMember, MemberID: pat.ID},
+				"tab", true, 0, func() error { return nil }); err != nil {
+				t.Error(err)
+			}
+		}, "Stopped at step 2: Pat took over.", true},
+		"stop": {func(t *testing.T, e *testEnv, _ *driveDev, card string) {
+			if _, perr := e.srv.dispatch(t.Context(), e.member.ID, protocol.MethodDailyDriveStop, repoParams(t, protocol.DailyDriveStopParams{CardID: card})); perr != nil {
+				t.Error(perr)
+			}
+		}, "Stopped at step 2: you pressed Stop.", false},
+		"off": {func(t *testing.T, e *testEnv, _ *driveDev, _ string) {
+			if err := e.db.PutAssistantSettings(t.Context(), e.member.ID, store.AssistantSettings{Off: true}); err != nil {
+				t.Error(err)
+			}
+		}, "Stopped at step 2: the Assistant was turned off.", false},
+		"pause": {func(t *testing.T, e *testEnv, _ *driveDev, _ string) {
+			if _, perr := e.srv.dispatch(t.Context(), e.member.ID, protocol.MethodDelegatePause, json.RawMessage(`{}`)); perr != nil {
+				t.Error(perr)
+			}
+		}, "Stopped at step 2: the Assistant was paused.", false},
+		"two minutes": {func(_ *testing.T, _ *testEnv, dev *driveDev, _ string) {
+			dev.clock.add(control.AssistantLeaseMax + time.Second)
+		}, "Stopped at step 2: 2 minutes passed.", false},
+		"reset": {func(t *testing.T, e *testEnv, _ *driveDev, _ string) {
+			if _, err := e.srv.cfg.Control.RevokeSurface(string(e.run.ID), browserSurfaceOf(browserOne), func() error { return nil }); err != nil {
+				t.Error(err)
+			}
+		}, "Stopped at step 2: the Assistant no longer holds the browser.", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, dev := newDriveEnv(t)
+			card := mustDriveCard(t, e, e.browserSteps(
+				protocol.DailyStep{Kind: protocol.DailyStepClick, Node: "n2"},
+				protocol.DailyStep{Kind: protocol.DailyStepViewport, Width: 390, Height: 844},
+				protocol.DailyStep{Kind: protocol.DailyStepNavigate, Direction: "reload"},
+			))
+			id := "card-" + strings.ReplaceAll(name, " ", "-")
+			dev.afterStep = func(step int) {
+				if step == 1 {
+					c.end(t, e, dev, id)
+				}
+			}
+			_, perr := runDrive(t, e, e.member.ID, id, card, card.Params)
+			if perr == nil || perr.Message != c.want {
+				t.Fatalf("batch = %+v, want %q", perr, c.want)
+			}
+			if got := dev.sent(""); !slices.Equal(got, []string{"acquire", "click:n2"}) {
+				t.Fatalf("sent %v", got)
+			}
+			if !c.held {
+				browserFree(t, e, browserOne)
+			}
+		})
+	}
+}
+
+// TestDailyBrowserBatchSendsTheCardSteps: an approved batch takes the
+// browser, sends the card's steps in order on the page it showed, and
+// frees the browser; open and close each run on their own card.
+func TestDailyBrowserBatchSendsTheCardSteps(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	card := mustDriveCard(t, e, e.browserSteps(
+		protocol.DailyStep{Kind: protocol.DailyStepNavigate, URL: "http://localhost:3000/settings"},
+		protocol.DailyStep{Kind: protocol.DailyStepWait, Condition: "text", Text: "Settings"},
+		protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 400},
+	))
+	if got := card.Card.Body.Rows; len(got) != 4 || got[1][1] != "navigate: http://localhost:3000/settings" || got[2][1] != `wait for text: "Settings"` || got[3][1] != "scroll by 0, 400" {
+		t.Fatalf("steps table = %q", got)
+	}
+	out, perr := runDrive(t, e, e.member.ID, "card-browser", card, card.Params)
+	if perr != nil || out.Done != 3 || out.URL != "http://localhost:3000/settings" {
+		t.Fatalf("approved batch = %+v, %+v", out, perr)
+	}
+	want := []string{"acquire", "navigate:http://localhost:3000/settings", "wait:text:Settings", "scroll::0,400"}
+	if got := dev.sent(""); !slices.Equal(got, want) {
+		t.Fatalf("sent %v, want %v", got, want)
+	}
+	browserFree(t, e, browserOne)
+
+	closeCard := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveBrowserClose, RunID: string(e.run.ID)})
+	if closeCard.Card.Title != "Close the browser in "+push.RunTitle(e.run) {
+		t.Fatalf("close card title = %q", closeCard.Card.Title)
+	}
+	if _, perr = runDrive(t, e, e.member.ID, "card-close", closeCard, closeCard.Params); perr != nil {
+		t.Fatalf("approved close = %+v", perr)
+	}
+	open := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveBrowserOpen, RunID: string(e.run.ID), URL: "http://localhost:3000/"})
+	if open.Card.Title != "Open the browser in "+push.RunTitle(e.run) {
+		t.Fatalf("open card title = %q", open.Card.Title)
+	}
+	if out, perr = runDrive(t, e, e.member.ID, "card-open", open, open.Params); perr != nil || out.URL != "http://localhost:3000/" {
+		t.Fatalf("approved open = %+v, %+v", out, perr)
+	}
+	if got := dev.sent("")[len(want):]; !slices.Equal(got, []string{"acquire", "close:page-1", "acquire", "open:http://localhost:3000/"}) {
+		t.Fatalf("close and open sent %v", got)
+	}
+	browserFree(t, e, browserOne)
+}
+
+// TestDailyBrowserStepsStayWithThePerson: a step that types into a page is
+// refused before any card, and a URL is http or https.
+func TestDailyBrowserStepsStayWithThePerson(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	for _, kind := range []string{"fill", "key", "text", "paste", "pointer", "touch"} {
+		raw := json.RawMessage(`{"action":"browser_steps","run_id":"` + string(e.run.ID) + `","steps":[{"kind":"` + kind + `","node_id":"n1"}]}`)
+		if _, perr := e.srv.AssistantLocal(e.member.ID).Call(t.Context(), protocol.MethodDailyDriveCard, raw); perr == nil || perr.Code != protocol.CodeDenied || perr.Message != browserTypingRefusal {
+			t.Errorf("%s step = %+v, want %q", kind, perr, browserTypingRefusal)
+		}
+	}
+	for _, url := range []string{"file:///etc/passwd", "javascript:alert(1)", "localhost:3000"} {
+		if _, perr := driveCard(t, e, e.member.ID, protocol.DailyDriveParams{Action: protocol.DailyDriveBrowserOpen, RunID: string(e.run.ID), URL: url}); perr == nil || perr.Code != protocol.CodeInvalidParams {
+			t.Errorf("open %s = %+v, want refused", url, perr)
+		}
+	}
+	if got := dev.sent(""); len(got) != 0 {
+		t.Fatalf("refused cards sent %v", got)
+	}
+}
+
+// TestDailyCaptureDeleteListPinned: the delete card lists every capture
+// with its time and kind, and a list that changed before Confirm deletes
+// nothing.
+func TestDailyCaptureDeleteListPinned(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	ids := []string{driveCaptures()[0].ID, driveCaptures()[1].ID}
+	card := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveCapturesDrop, RunID: string(e.run.ID), Captures: ids})
+	rows := card.Card.Body.Rows
+	if card.Card.Title != "Delete 2 captures" || len(rows) != 3 ||
+		!slices.Equal(rows[1], []string{ids[0], "2026-12-15T10:00:00Z", "browser: http://localhost:3000/login"}) ||
+		!slices.Equal(rows[2], []string{ids[1], "2026-12-15T10:05:00Z", "terminal: shell"}) {
+		t.Fatalf("delete card = %q, %q", card.Card.Title, rows)
+	}
+	if card.Card.Lost != "the captures are deleted. They cannot be brought back." {
+		t.Fatalf("delete card lost line = %q", card.Card.Lost)
+	}
+	if _, perr := driveCard(t, e, e.member.ID, protocol.DailyDriveParams{Action: protocol.DailyDriveCapturesDrop, RunID: string(e.run.ID), Captures: []string{"00000000000000000000000000000000"}}); perr == nil {
+		t.Error("card for a capture the session does not have passed")
+	}
+	dev.mu.Lock()
+	dev.captures[1].CapturedAt = "2026-12-15T11:00:00.000000000Z"
+	dev.mu.Unlock()
+	if _, perr := runDrive(t, e, e.member.ID, "card-delete-changed", card, card.Params); perr == nil || !strings.HasPrefix(perr.Message, "Not run: ") {
+		t.Fatalf("delete after the list changed = %+v, want refused", perr)
+	}
+	if got := dev.sent("delete"); len(got) != 0 {
+		t.Fatalf("a refused delete sent %v", got)
+	}
+	card = mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveCapturesDrop, RunID: string(e.run.ID), Captures: ids})
+	if out, perr := runDrive(t, e, e.member.ID, "card-delete", card, card.Params); perr != nil || out.Done != 2 {
+		t.Fatalf("approved delete = %+v, %+v", out, perr)
+	}
+	if got := dev.sent("delete"); !slices.Equal(got, []string{"delete:" + ids[0], "delete:" + ids[1]}) {
+		t.Fatalf("delete sent %v", got)
+	}
+}
+
+// TestDailyCaptureNotesLimit: notes kept with captures are at most 2 KiB
+// and shown whole; the card's id keeps the captures once.
+func TestDailyCaptureNotesLimit(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	ids := []string{driveCaptures()[0].ID}
+	long := strings.Repeat("n", protocol.DailyNotesMaxBytes+1)
+	if _, perr := driveCard(t, e, e.member.ID, protocol.DailyDriveParams{Action: protocol.DailyDriveCapturesKeep, RunID: string(e.run.ID), Captures: ids, Notes: long}); perr == nil || perr.Message != "daily.drive: Notes on kept captures are at most 2 KiB." {
+		t.Errorf("notes over 2 KiB = %+v", perr)
+	}
+	notes := strings.Repeat("Sign-in shows the team picker. ", 70)[:protocol.DailyNotesMaxBytes]
+	card := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveCapturesKeep, RunID: string(e.run.ID), Captures: ids, Notes: notes})
+	if card.Card.Title != "Keep 1 capture" || card.Card.Body == nil || card.Card.Body.Text != notes {
+		t.Fatalf("keep card = %q, body %+v", card.Card.Title, card.Card.Body)
+	}
+	out, perr := runDrive(t, e, e.member.ID, "card-keep", card, card.Params)
+	if perr != nil || out.PacketID != "pkt-1" {
+		t.Fatalf("approved keep = %+v, %+v", out, perr)
+	}
+	if got := dev.sent("retain"); !slices.Equal(got, []string{fmt.Sprintf("retain:%v:card-keep:%s", ids, notes)}) {
+		t.Fatalf("keep sent %v", got)
+	}
+}

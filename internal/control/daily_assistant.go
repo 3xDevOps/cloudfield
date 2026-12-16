@@ -16,3 +16,6 @@ var ErrAssistantTakeover = errors.New("control: the Assistant cannot take over a
 // AssistantLeaseMax bounds an Assistant lease from when it is taken,
 // connected or not.
 const AssistantLeaseMax = 2 * time.Minute
+
+// Now reads the clock by which leases end.
+func (s *Service) Now() time.Time { return s.now() }

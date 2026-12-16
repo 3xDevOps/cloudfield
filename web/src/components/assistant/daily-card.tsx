@@ -364,12 +364,49 @@ export function DailyEndedCard({ card, end, onDismiss, onAskAgain, askedAt }: {
   )
 }
 
+/** Drive actions whose steps run on a lease that the card's Stop ends. */
+const stoppable = new Set(['terminal_steps', 'terminal_stop', 'browser_open', 'browser_steps', 'browser_close'])
+
+/** Whether a running daily.drive call with these params has a Stop. */
+export function driveStoppable(method: string, params: unknown): boolean {
+  const action = (params as { action?: unknown } | null)?.action
+  return method === 'daily.drive' && typeof action === 'string' && stoppable.has(action)
+}
+
+/** A running drive card's status and Stop, which ends the batch of card `cardID` before its next step. */
+export function DriveStop({ cardID }: { cardID: string }) {
+  const [stop, setStop] = useState<{ state: 'idle' | 'busy' | 'sent' | 'ended' } | { state: 'failed'; error: string }>({ state: 'idle' })
+  const words: Record<string, string> = { sent: 'Stopping before the next step.', ended: 'Nothing to stop: the steps already ended.' }
+  const status = words[stop.state] ?? 'Running. Stop ends it before its next step.'
+  return (
+    <RequestFooter>
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+        <p role="status" className="min-w-0 text-ui-sm break-words text-muted">{status}</p>
+        <RequestActions>
+          <RequestAction
+            label="Stop"
+            variant="danger"
+            className={dailyAction}
+            disabled={!cardID || stop.state !== 'idle' && stop.state !== 'failed'}
+            onClick={() => {
+              setStop({ state: 'busy' })
+              api.dailyDriveStop(cardID).then(
+                ({ stopped }) => setStop({ state: stopped ? 'sent' : 'ended' }),
+                (err: unknown) => setStop({ state: 'failed', error: message(err) }),
+              )
+            }}
+          />
+        </RequestActions>
+      </div>
+      {stop.state === 'failed' && <p role="alert" className="text-ui-sm break-words text-state-failed">{stop.error}</p>}
+    </RequestFooter>
+  )
+}
+
 /** A drive card whose batch runs: its steps, and Stop at the card's foot, which stays in sight while the steps scroll. */
 export function DailyRunningCard({ card }: { card: AssistantActionRecord & { daily: DailyCard } }) {
   const harness = useStore((s) => s.assistantStatus?.agent ?? '')
-  const [stop, setStop] = useState<{ state: 'idle' | 'busy' | 'sent' } | { state: 'failed'; error: string }>({ state: 'idle' })
   const { daily } = card
-  const id = card.confirmation_id ?? ''
   return (
     <RequestCard
       aria-label={daily.title}
@@ -378,28 +415,7 @@ export function DailyRunningCard({ card }: { card: AssistantActionRecord & { dai
       title={slashed(daily.title)}
       source={<DailySource method={card.method} daily={daily} />}
       meta="running"
-      footer={(
-        <RequestFooter>
-          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-            <p role="status" className="min-w-0 text-ui-sm break-words text-muted">
-              {stop.state === 'sent' ? 'Stopping before the next step.' : 'Running. Stop ends it before its next step.'}
-            </p>
-            <RequestActions>
-              <RequestAction
-                label="Stop"
-                variant="danger"
-                className={dailyAction}
-                disabled={!id || stop.state === 'busy' || stop.state === 'sent'}
-                onClick={() => {
-                  setStop({ state: 'busy' })
-                  api.dailyDriveStop(id).then(() => setStop({ state: 'sent' }), (err: unknown) => setStop({ state: 'failed', error: message(err) }))
-                }}
-              />
-            </RequestActions>
-          </div>
-          {stop.state === 'failed' && <p role="alert" className="text-ui-sm break-words text-state-failed">{stop.error}</p>}
-        </RequestFooter>
-      )}
+      footer={<DriveStop cardID={card.confirmation_id ?? ''} />}
     >
       <DailyCardBody daily={daily} />
     </RequestCard>

@@ -1,6 +1,6 @@
 import { useContext, useEffect, useMemo, useState } from 'react'
 import { paramRows } from '@/components/assistant/cards'
-import { askAgain, dailyEnd, DailyEndedCard, DailyRunningCard } from '@/components/assistant/daily-card'
+import { askAgain, dailyEnd, DailyEndedCard, DailyRunningCard, driveStoppable } from '@/components/assistant/daily-card'
 import { PreferenceDetail, PreferenceUndo, UsedPreferences } from '@/components/assistant/preference-notice'
 import { hearBack } from '@/components/assistant/launch-summary'
 import { AssistantSheet } from '@/components/assistant/suggestion'
@@ -158,7 +158,7 @@ export function ActionCard({ action }: { action: AssistantAction }) {
       />
     )
   }
-  if (action.daily && action.state === 'running' && action.daily.method === 'daily.drive') return <DailyRunningCard card={action.daily} />
+  if (action.daily && action.state === 'running' && driveStoppable(action.daily.method, action.input)) return <DailyRunningCard card={action.daily} />
   if (action.state === 'approval') {
     return (
       <div data-slot="action-card" data-state={action.state} role="group" aria-label={`${summary}. ${state}`} className="flex min-w-0 items-start gap-2 px-3 text-ui-sm">

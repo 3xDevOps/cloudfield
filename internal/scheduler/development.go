@@ -355,6 +355,16 @@ func (s *Scheduler) CallDevelopment(ctx context.Context, id domain.RunID, p cont
 		protocol.MethodDevBrowserAction, protocol.MethodDevBrowserViewport, protocol.MethodDevBrowserReset,
 		protocol.MethodDevBrowserSnapshot, protocol.MethodDevBrowserInspect, protocol.MethodDevBrowserScreenshot,
 		protocol.MethodDevBrowserWait:
+		if p.Kind == control.PrincipalAssistant {
+			// A card shows a session as it is; running it builds no sandbox.
+			s.mu.Lock()
+			entry := s.runs[id]
+			absent := entry != nil && entry.noSandbox() && !entry.status.Terminal()
+			s.mu.Unlock()
+			if absent {
+				return nil, fmt.Errorf("%w: the session has no sandbox; resume it first", ErrNoLiveEnvironment)
+			}
+		}
 		if err := s.startingSandbox(id); err != nil {
 			return nil, err
 		}
@@ -367,8 +377,9 @@ func (s *Scheduler) CallDevelopment(ctx context.Context, id domain.RunID, p cont
 			s.mu.Lock()
 			if entry := s.runs[id]; entry != nil {
 				entry.browsedAt = time.Now().UTC()
-				// The agent's own browser calls are its turn's.
-				if p.Kind == control.PrincipalMember {
+				// The agent's own browser calls are its turn's; a person's
+				// Assistant runs a card the person approved.
+				if p.Kind != control.PrincipalRunAgent {
 					noteUseLocked(entry, entry.browsedAt)
 				}
 			}
@@ -382,6 +393,12 @@ func (s *Scheduler) CallDevelopment(ctx context.Context, id domain.RunID, p cont
 	}
 	var result any
 	var err error
+	handed := false
+	defer func() {
+		if !handed {
+			s.releaseInstalled(id, p, method, raw, result)
+		}
+	}()
 	switch {
 	case strings.HasPrefix(method, "dev.control."):
 		result, err = s.developmentControl(ctx, id, p, method, raw, auth)
@@ -409,7 +426,33 @@ func (s *Scheduler) CallDevelopment(ctx context.Context, id domain.RunID, p cont
 	if _, err = protocol.MarshalDevResult(result); err != nil {
 		return nil, err
 	}
+	handed = true
 	return result, nil
+}
+
+// releaseInstalled gives up a lease the call installed, an acquire's or a
+// first browser open's, when the call fails or panics before its caller
+// holds the fence.
+func (s *Scheduler) releaseInstalled(id domain.RunID, p control.Principal, method string, raw json.RawMessage, result any) {
+	var surface protocol.DevSurface
+	var fence protocol.DevControlFence
+	switch r := result.(type) {
+	case protocol.DevControlAcquireResult:
+		if r.Controller == nil {
+			return
+		}
+		surface, fence = r.Surface, r.Controller.DevControlFence
+	case protocol.DevBrowserOpenResult:
+		var req protocol.DevBrowserOpenParams
+		if method != protocol.MethodDevBrowserOpen || json.Unmarshal(raw, &req) != nil || req.SessionID != "" || r.Control.ControlGeneration == 0 {
+			return
+		}
+		surface, fence = protocol.DevSurface{Kind: string(control.SurfaceBrowser), ID: "browser", Incarnation: r.Page.SessionID}, r.Control
+	default:
+		return
+	}
+	_ = s.cfg.Control.ReleaseSurface(string(id), control.Surface{Kind: control.SurfaceKind(surface.Kind), ID: surface.ID, Incarnation: surface.Incarnation},
+		p, fence.ControlSessionID, fence.ControlGeneration, func() error { return nil })
 }
 func controllerDTO(s *control.SurfaceSnapshot) *protocol.DevController {
 	if s == nil {

@@ -527,4 +527,32 @@ describe('a terminal card', () => {
     render(<ActionCard action={action('succeeded')} />)
     for (const n of ['✓ 1', '✓ 2', '✓ 3']) expect(screen.getByText(n)).toBeTruthy()
   })
+
+  it('says so when Stop finds no batch left to end', async () => {
+    vi.mocked(api.dailyDriveStop).mockClear().mockResolvedValue({ stopped: false })
+    render(<ActionCard action={action('approved')} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    await waitFor(() => expect(screen.getByText('Nothing to stop: the steps already ended.')).toBeTruthy())
+    expect(screen.queryByText('Stopping before the next step.')).toBeNull()
+  })
+
+  it('shows no Stop on a start, which Stop cannot end', () => {
+    const start = action('approved')
+    render(<ActionCard action={{ ...start, input: { action: 'terminal_start', run_id: 'run_push' } }} />)
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
+  })
+
+  it('shows Stop on its approved confirmation, with no conversation row, at phone width', () => {
+    atViewport(390, { pointer: 'coarse' })
+    vi.mocked(api.dailyDriveStop).mockClear().mockResolvedValue({ stopped: true })
+    const running: AssistantConfirmation = {
+      id: 'card_drive', method: 'daily.drive', summary: 'Resize terminal tab-1', created_at: created, expires_at: created,
+      params: { action: 'terminal_steps', run_id: 'run_push', terminal_id: 'tab-1' }, state: 'running', decided_at: created, daily: resizeCard, daily_digest: 'd',
+    }
+    render(<ConfirmationCard confirmation={running} />)
+    const stop = screen.getByRole('button', { name: 'Stop' })
+    expect(stop.closest('[data-slot="request-footer"]')?.className).toMatch(/sticky/)
+    fireEvent.click(stop)
+    expect(api.dailyDriveStop).toHaveBeenCalledWith('card_drive')
+  })
 })

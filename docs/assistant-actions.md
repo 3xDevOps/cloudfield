@@ -555,7 +555,7 @@ grant or auto-approval passes it.
 
 | Action | Takes | The card shows | Button |
 |---|---|---|---|
-| `terminal_start` | `run_id`, and `cols` and `rows` (80 × 24 when left out) | The command `/bin/bash -l`, that it runs in the session's checkout and as whom, and `This session's agent sign-in is in this sandbox.` | **Start terminal** |
+| `terminal_start` | `run_id`, and `cols` and `rows` (80 × 24 when left out) | The command `/bin/bash -l`, which runs in the session's checkout with the session owner's home and git identity, whose agent sign-in the sandbox holds, and `This session's agent sign-in is in this sandbox.` A session without bash fails the start; no other shell runs | **Start terminal** |
 | `terminal_steps` | `run_id`, `terminal_id`, and `steps`: 1 to 20 resizes, each `{"kind":"resize","cols":120,"rows":40}`, 1 to 500 columns and rows | Every step, numbered | **Resize** |
 | `terminal_stop` | `run_id`, `terminal_id` | The shell, who started it and its size, and that stopping ends its process | **Stop terminal** |
 
@@ -576,12 +576,18 @@ The card's steps run only while nobody drives the shell:
 Assistant then holds the shell, and its toolbar reads **The Assistant
 controls this shell.**, until the steps end, for at most 2 minutes. While
 they run, the card shows **Stop**, which stays at the card's foot on a
-phone. The steps end before the next one, and the card says why:
+phone. The approved card in the list of cards shows Stop too, so it stays
+in reach with another card waiting or after the Assistant's turn ended.
+Stop pressed before the first step runs none of them; a start card
+has no Stop. If the steps already ended, Stop says
+`Nothing to stop: the steps already ended.` The steps end before the next
+one, and the card says why:
 
 - `Stopped at step 2: you pressed Stop.`
 - `Stopped at step 2: Pat took over.`, after **Take control** in the Terminal
   tab.
-- `Stopped: the Assistant was turned off.` or `Stopped: the Assistant was paused.`
+- `Stopped at step 2: the Assistant was turned off.` or
+  `Stopped at step 2: the Assistant was paused.`
 - `Stopped at step 2: 2 minutes passed.`
 
 A server restart ends them too. Your steer on the session, your membership

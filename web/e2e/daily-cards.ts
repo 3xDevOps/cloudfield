@@ -63,7 +63,8 @@ export async function shop(aether: Aether): Promise<{ alice: Member; workspace: 
 /** Answers for one page, or for every page of a context: one member's clients, sharing one Assistant. */
 export async function plantDaily(page: Page | BrowserContext) {
   const confirmed: { confirmation_id: string; approve: boolean; daily_digest?: string }[] = []
-  const waiting = new Map<string, { card: Card; created_at: string; expires_at: string }>()
+  // Cards waiting, and approved ones still running, which the server keeps listed until their call ends.
+  const waiting = new Map<string, { card: Card; created_at: string; expires_at: string; decided_at?: string }>()
   // When each ended card was asked again, as the server marks it with the prompt that asks.
   const askedAgain: Record<string, string> = {}
   const assistants = new Set<WebSocketRoute>()
@@ -73,7 +74,7 @@ export async function plantDaily(page: Page | BrowserContext) {
   let turn = 0
   let calls = 0
 
-  const confirmation = ({ card, created_at, expires_at }: { card: Card; created_at: string; expires_at: string }) => ({
+  const confirmation = ({ card, created_at, expires_at, decided_at }: { card: Card; created_at: string; expires_at: string; decided_at?: string }) => ({
     id: card.id,
     method: card.method,
     summary: card.summary,
@@ -83,6 +84,7 @@ export async function plantDaily(page: Page | BrowserContext) {
     ...(card.reason && { reason: card.reason }),
     daily: card.daily,
     daily_digest: `digest-${card.id}`,
+    ...(decided_at ? { state: 'running', decided_at } : { state: 'pending' }),
   })
   const status = (state = 'idle') => ({
     state,
@@ -137,7 +139,7 @@ export async function plantDaily(page: Page | BrowserContext) {
     const answer = await route.fetch().catch(() => undefined)
     if (!answer) return route.abort()
     const body = await answer.json() as { items?: unknown[] }
-    const cards = [...waiting.values()].map(({ card, created_at, expires_at }) => ({
+    const cards = [...waiting.values()].filter((w) => !w.decided_at).map(({ card, created_at, expires_at }) => ({
       kind: 'assistant_card', run_id: '', workspace_id: '', harness: '', title: card.daily.title, reason: card.daily.target.label, since: created_at,
       card: { id: card.id, expires_at },
     }))
@@ -176,10 +178,14 @@ export async function plantDaily(page: Page | BrowserContext) {
       stream(frame('turn_start', {}), ...asked, call(card, 'in_progress'), { status: status('running') })
       cardsChanged()
     },
+    /** The turn that raised the card ends while the card still waits, as when the Assistant was stopped; a later approval still runs it. */
+    turnEnds: (card: Card) => {
+      stream(call(card, 'failed'), frame('turn_end', { stop_reason: 'cancelled' }), { status: status() })
+    },
     /** The person approved the card and its call runs: the server records the approval under the action id the end uses. */
     approve: (card: Card) => {
       const was = waiting.get(card.id)
-      waiting.delete(card.id)
+      if (was) waiting.set(card.id, { ...was, decided_at: at() })
       const record = {
         id: `rec-${card.id}`, method: card.method, summary: card.summary, target: { run_id: card.input.run_id, workspace_id: card.input.workspace_id },
         outcome: 'approved', approval: 'card', confirmation_id: card.id, created_at: was?.created_at ?? at(), decided_at: at(), daily: card.daily,
