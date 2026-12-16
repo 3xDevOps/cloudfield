@@ -655,11 +655,12 @@ of it, or no controller and being its owner. Like every `run.inject`, it first
 wakes a sleeping or saved session; a message kept while the VM was saved is
 then delivered into the turn of the agent that picks it up. A member without
 **Steer** is refused like any message to the session. Otherwise, when the
-member does not control the session, the session is paused or has not come
-back from the wake yet, or the agent does not support steering, the call sends
-nothing: it returns the message as stored, still queued, with the reason in
-`not_delivered`. A message that protecting the session cancelled comes back as
-stored, cancelled, with no `not_delivered`. If the steer itself fails,
+session is protected or the member does not control it, the session is paused
+or has not come back from the wake yet, or the agent does not support
+steering, the call sends nothing: it returns the message as stored, still
+queued, with the reason in `not_delivered`. A message that protecting the
+session cancelled comes back as stored, cancelled, with no `not_delivered`.
+If the steer itself fails,
 the agent may have the message: it reads `uncertain` with the error and is not
 queued again. `cfd message` sends each call under a new key, so it
 cannot deliver a queued message now.

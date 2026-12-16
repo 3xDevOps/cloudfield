@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -35,6 +36,39 @@ func TestProtectKeepsTheOwnersAndAnAdminsMessageQueuedBehindTheTurn(t *testing.T
 			protect(t, e, room, run.ID)
 			if m, err := e.db.GetRoomMessage(t.Context(), id); err != nil || m.State != store.RoomMessageSent || m.AgentDelivery != store.AgentQueued {
 				t.Fatalf("after protection the %s's message is %+v, %v; want it still waiting", who, m, err)
+			}
+			endTheTurn(t, e, run.ID)
+			waitFor(t, "the message delivered", func() bool {
+				m, err := e.db.GetRoomMessage(t.Context(), id)
+				return err == nil && m.State == store.RoomMessageSent && m.AgentDelivery == store.AgentDelivered
+			})
+			if n := agentsGot(rt, body); n != 1 {
+				t.Fatalf("the agent got the %s's message %d times, want once", who, n)
+			}
+		})
+	}
+}
+
+// Deliver now on a protected session sends nothing, also for the owner and
+// an admin: their message stays queued, says why, and reaches the agent
+// when the turn ends.
+func TestDeliverNowOnAProtectedSessionLeavesTheOwnersAndAnAdminsMessageQueued(t *testing.T) {
+	t.Parallel()
+	for _, who := range []string{"owner", "admin"} {
+		t.Run(who, func(t *testing.T) {
+			t.Parallel()
+			body := "now, from the " + who
+			e, rt, run := workingACP(t)
+			room, send, _ := protectedRoomAs(t, e, run, keptSenders(t, e)[who])
+			id := queuedSend(t, send, body)
+			protect(t, e, room, run.ID)
+			r, err := send(body, true)
+			if err != nil || r.Outcome != "" || r.Message.State != store.RoomMessageSent || r.Message.AgentDelivery != store.AgentQueued ||
+				!strings.Contains(r.NotDelivered, "protected sessions do not accept steering requests") {
+				t.Fatalf("deliver now = %+v, %+v, %v; want nothing sent and the queued row, not delivered because the session is protected", r, r.Message, err)
+			}
+			if n := agentsGot(rt, body); n != 0 {
+				t.Fatalf("the agent got the %s's message %d times before the turn ended", who, n)
 			}
 			endTheTurn(t, e, run.ID)
 			waitFor(t, "the message delivered", func() bool {

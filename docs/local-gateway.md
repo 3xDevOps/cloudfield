@@ -1537,12 +1537,12 @@ unchanged with no `outcome` when the agent no longer held it queued; or
 failed. A member without **Steer** on the session is denied (`-32001`) by the
 route's guard before the repeat is looked at, as for any `run.inject`. A
 repeat that sends nothing because its text or attachments differ from the
-stored message, the member does not control it, the session is paused, still
-waking or starting, or the agent does not support steering returns the
-message as stored, still queued, with the reason in `not_delivered`. A message
-that protecting the session cancelled comes back as stored, cancelled, with no
-`not_delivered`. A server from before this returns the message unchanged,
-without `not_delivered`.
+stored message, the session is protected, the member does not control it, the
+session is paused, still waking or starting, or the agent does not support
+steering returns the message as stored, still queued, with the reason in
+`not_delivered`. A message that protecting the session cancelled comes back as
+stored, cancelled, with no `not_delivered`. A server from before this returns
+the message unchanged, without `not_delivered`.
 `run.room.list` and the `run.inject` result give a message queued behind a
 running turn `behind_turn_steerable` when its agent can take it into the turn
 this way, and `behind_turn_since`, the turn's start, once it has waited there
@@ -1565,10 +1565,11 @@ control lease changed before delivery). Protecting a session cancels every
 message of another member that the agent has not taken yet, wherever it
 waits: each reads `cancelled`, with `failure.code` `session_protected`, as
 soon as protection is on; a message the agent already took reads `sent`.
-Messages from someone who may steer the protected session, an admin or its
-owner with the collaborator role, stay waiting; one whose sender can no longer
-steer it when the agent takes it is `not_sent` with `session_protected`. A
-message whose write to the agent a server exit interrupted reads `uncertain` after the restart, with `failure.code`
+Messages already waiting from someone who may steer the protected session, an
+admin or its owner with the collaborator role, stay waiting; one whose sender
+can no longer steer it when the agent takes it is `not_sent` with
+`session_protected`. A message whose write to the agent a server exit
+interrupted reads `uncertain` after the restart, with `failure.code`
 `write_uncertain`: the agent may not have it.
 A message is `uncertain` when the write to the agent began and the server
 cannot say that the agent has it: an Enhanced agent that did not answer a
