@@ -309,7 +309,7 @@ func (s *Service) approveByGrant(ctx, conv context.Context, m *member, c protoco
 	if err := s.noteAction(ctx, conv, m, a, fmt.Sprintf("%s passed without a card: your grant covers %s.", c.Method, d.Capability)); err != nil {
 		return false, fmt.Errorf("record the approval: %w", err)
 	}
-	m.actions.hold(conv, a, c.Params, c.Shown, &grant.Passed{Origin: turn.Name, NeedKey: d.NeedKey, GrantID: d.GrantID, GrantVersion: d.GrantVersion}, entry)
+	m.actions.hold(conv, a, c.Params, c.Shown, &grant.Passed{Origin: turn.Name, NeedKey: d.NeedKey, GrantID: d.GrantID, GrantVersion: d.GrantVersion, Judged: d.Judged}, entry)
 	return true, nil
 }
 

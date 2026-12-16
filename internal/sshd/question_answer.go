@@ -244,7 +244,7 @@ func (s *Server) intendDelegateAnswer(ctx context.Context, member domain.MemberI
 	}
 	d := store.DelegateAction{Member: member, NeedKey: domain.QuestionNeed(q.ID), Call: method, At: time.Now()}
 	if p, passed := grants.PassOf(ctx); passed {
-		d.GrantID, d.GrantVersion = p.GrantID, p.GrantVersion
+		d.GrantID, d.GrantVersion, a.OpenOnly = p.GrantID, p.GrantVersion, p.Judged
 		a.Through = fmt.Sprintf("Assistant under grant %s v%d", p.GrantID, p.GrantVersion)
 	}
 	held, err := st.IntendDelegateAction(ctx, d)
