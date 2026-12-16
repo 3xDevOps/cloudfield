@@ -62,8 +62,10 @@ func readBaseTree(base string, git ResetGit) (*baseTree, error) {
 	entries := 0
 	for len(level) > 0 {
 		var ids []string
+		listed := map[string]bool{}
 		for _, p := range level {
-			if !slices.Contains(ids, p.id) {
+			if !listed[p.id] {
+				listed[p.id] = true
 				ids = append(ids, p.id)
 			}
 		}

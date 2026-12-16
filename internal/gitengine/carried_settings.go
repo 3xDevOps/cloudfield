@@ -118,18 +118,7 @@ func (r *resetRun) setAsideAgentSettings(tree *baseTree) error {
 		return nil
 	}
 
-	var others []string
-	for _, rel := range all {
-		if slices.ContainsFunc(r.moved, func(m moved) bool { return rel == m.Path || strings.HasPrefix(rel, m.Path+"/") }) {
-			continue
-		}
-		if slices.Contains(c.added, rel) {
-			rel = tree.shownAdded(rel)
-		}
-		others = append(others, rel)
-	}
-	slices.Sort(others)
-	others = slices.Compact(others)
+	others := otherChanges(c, r.moved, tree)
 	if len(others) > 0 {
 		names := make([]string, 0, min(len(others), maxChangedNames))
 		for _, rel := range others[:min(len(others), maxChangedNames)] {
@@ -150,6 +139,42 @@ func (r *resetRun) setAsideAgentSettings(tree *baseTree) error {
 	return nil
 }
 
+// otherChanges lists, sorted, the paths of c that are not and are not in
+// one of moved, each added one as tree.shownAdded names it.
+func otherChanges(c treeChanges, moved []moved, tree *baseTree) []string {
+	movedPaths := make(map[string]bool, len(moved))
+	for _, m := range moved {
+		movedPaths[m.Path] = true
+	}
+	var others []string
+	for _, rel := range slices.Concat(c.changed, c.deleted) {
+		if !underAny(movedPaths, rel) {
+			others = append(others, rel)
+		}
+	}
+	for _, rel := range c.added {
+		if !underAny(movedPaths, rel) {
+			others = append(others, tree.shownAdded(rel))
+		}
+	}
+	slices.Sort(others)
+	return slices.Compact(others)
+}
+
+// underAny reports whether rel or a folder on its way is one of paths.
+func underAny(paths map[string]bool, rel string) bool {
+	for {
+		if paths[rel] {
+			return true
+		}
+		i := strings.LastIndexByte(rel, '/')
+		if i < 0 {
+			return false
+		}
+		rel = rel[:i]
+	}
+}
+
 // listedName is rel as the list of other changes names it: as noteName
 // gives it, in single quotes where noteName does not quote it, so no name
 // reads as a sentence of the note.
@@ -166,15 +191,19 @@ func listedName(rel string) string {
 // deleted since base, holds one or is in one. An absolute target is not
 // one.
 func linksToChanged(links map[string]string, changed []string) []string {
+	sorted := slices.Sorted(slices.Values(changed))
+	set := make(map[string]bool, len(changed))
+	for _, c := range changed {
+		set[c] = true
+	}
 	var out []string
 	for rel, target := range links {
 		if path.IsAbs(target) {
 			continue
 		}
 		to := path.Join(path.Dir(rel), target)
-		if slices.ContainsFunc(changed, func(c string) bool {
-			return to == "." || c == to || strings.HasPrefix(c, to+"/") || strings.HasPrefix(to, c+"/")
-		}) {
+		i, _ := slices.BinarySearch(sorted, to+"/")
+		if to == "." || underAny(set, to) || i < len(sorted) && strings.HasPrefix(sorted[i], to+"/") {
 			out = append(out, rel)
 		}
 	}
@@ -227,18 +256,20 @@ func settingsMoves(settings, links []string) []moved {
 		}
 	}
 	var moves []moved
+	folders := map[string]bool{}
 	for d, n := range in {
 		if n > maxSettingsInDir {
 			moves = append(moves, moved{Kind: movedSettingsFolder, Path: d})
+			folders[d] = true
 		}
 	}
 	for _, rel := range settings {
-		if !slices.ContainsFunc(moves, func(m moved) bool { return strings.HasPrefix(rel, m.Path+"/") }) {
+		if !underAny(folders, rel) {
 			moves = append(moves, moved{Kind: movedSettings, Path: rel})
 		}
 	}
 	for _, rel := range links {
-		if !slices.ContainsFunc(moves, func(m moved) bool { return rel == m.Path || strings.HasPrefix(rel, m.Path+"/") }) {
+		if !underAny(folders, rel) {
 			moves = append(moves, moved{Kind: movedSettingsLink, Path: rel})
 		}
 	}
