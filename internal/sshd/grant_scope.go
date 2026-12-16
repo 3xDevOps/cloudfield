@@ -129,7 +129,8 @@ func (s *Server) assistantLevelGet(ctx context.Context, member domain.MemberID, 
 }
 
 // assistantLevelSet saves the caller's level from Settings, keeping the
-// steps they accepted; a first level accepts every step switched on.
+// steps they accepted; a first level accepts every step switched on. A
+// first level above ask_everything counts as a raise.
 func (s *Server) assistantLevelSet(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	if perr := memberOnly(ctx, protocol.MethodAssistantLevelSet); perr != nil {
 		return nil, perr
@@ -146,6 +147,13 @@ func (s *Server) assistantLevelSet(ctx context.Context, member domain.MemberID, 
 	cur, err := st.MemberLevel(ctx, member)
 	if err != nil {
 		return nil, rpcError(err)
+	}
+	// Raising the level widens what the Assistant does alone, so it needs
+	// the member in person on a signed-in device; lowering does not.
+	if cur == nil && level != store.LevelAskEverything || cur != nil && level.Rank() > cur.Level.Rank() {
+		if perr := s.setupDevice(ctx, protocol.MethodAssistantLevelSet); perr != nil {
+			return nil, perr
+		}
 	}
 	on := st.StepsOn()
 	accept := on

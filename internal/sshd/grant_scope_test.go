@@ -145,7 +145,7 @@ func TestAssistantLevelSetAndGet(t *testing.T) {
 	e := newScopedTestEnv(t, nil)
 	ws := string(e.run.WorkspaceID)
 	member := e.member.ID
-	ctx := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: member, device: "dev-laptop"})
+	ctx := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: member, device: registerSetupDevice(t, e, member, "laptop")})
 	call := func(method string, params, out any) *protocol.Error {
 		t.Helper()
 		raw, err := json.Marshal(params)
@@ -325,5 +325,44 @@ func TestRaisingANamedCapNeedsADevice(t *testing.T) {
 	if _, perr = set(device, protocol.CeilingSetParams{WorkspaceID: ws, Level: "keep_moving", BaseVersion: 1}); perr == nil ||
 		perr.Code != protocol.CodeConflict {
 		t.Fatalf("cap set from a stale version = %v; want a conflict", perr)
+	}
+}
+
+// TestAssistantLevelRaiseNeedsDevice: raising the level, a first level
+// above ask_everything included, needs the member on a signed-in device;
+// lowering it does not.
+func TestAssistantLevelRaiseNeedsDevice(t *testing.T) {
+	t.Parallel()
+	e := newScopedTestEnv(t, nil)
+	member := e.member.ID
+	device := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: member, device: registerSetupDevice(t, e, member, "laptop")})
+	noDevice := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: member})
+	set := func(ctx context.Context, level string, base int) *protocol.Error {
+		t.Helper()
+		raw, err := json.Marshal(protocol.AssistantLevelSetParams{Level: level, BaseVersion: base})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, perr := e.srv.dispatch(ctx, member, protocol.MethodAssistantLevelSet, raw)
+		return perr
+	}
+	const refusal = "assistant.level.set: changing what the Assistant may do without asking needs the Cloudfield app or CLI on a signed-in device"
+	if perr := set(noDevice, "carry", 0); perr == nil || perr.Code != protocol.CodeDenied || perr.Message != refusal {
+		t.Fatalf("first level carry without a device = %v, want %q", perr, refusal)
+	}
+	if lv, err := e.db.MemberLevel(t.Context(), member); err != nil || lv != nil {
+		t.Fatalf("level after the refusal = %+v, %v; want none", lv, err)
+	}
+	if perr := set(noDevice, "ask_everything", 0); perr != nil {
+		t.Fatalf("first level ask_everything without a device = %v", perr)
+	}
+	if perr := set(noDevice, "answer_routine", 1); perr == nil || perr.Message != refusal {
+		t.Fatalf("raise without a device = %v, want %q", perr, refusal)
+	}
+	if perr := set(device, "carry", 1); perr != nil {
+		t.Fatalf("raise on a signed-in device = %v", perr)
+	}
+	if perr := set(noDevice, "answer_routine", 2); perr != nil {
+		t.Fatalf("lower without a device = %v", perr)
 	}
 }
