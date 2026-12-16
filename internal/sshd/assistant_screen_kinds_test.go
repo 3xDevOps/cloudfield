@@ -83,14 +83,15 @@ func screenEnv(t *testing.T, c screenConversation, screens bool) *testEnv {
 }
 
 // streamedItems opens the member's assistant stream with header and
-// returns the first n items it sends, in order.
+// returns the first n items it sends, in order. The stream stays open until
+// the test ends.
 func streamedItems(t *testing.T, e *testEnv, header protocol.AssistantStreamRequest, n int) [][]byte {
 	t.Helper()
 	stream, _, err := e.srv.Local(e.member.ID).Assistant(t.Context(), header)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = stream.Close() }()
+	t.Cleanup(func() { _ = stream.Close() })
 	var got [][]byte
 	sc := bufio.NewScanner(stream)
 	sc.Buffer(nil, 1<<20)
@@ -326,4 +327,104 @@ func TestOldClientUpdateRow(t *testing.T) {
 			requireScreen(t, "assistant.item to a declaring client", readItem(t, e, itemWith(int64(i+1), declared)), items[i])
 		}
 	})
+}
+
+// runningAssistant is the real assistant service with a status read that
+// needs no agent list.
+type runningAssistant struct{ *assistant.Service }
+
+func (runningAssistant) Status(ctx context.Context, member domain.MemberID) (protocol.AssistantStatus, error) {
+	return screenConversation{}.Status(ctx, member)
+}
+
+// TestUpdateRowLeavesTheRequestWaiting: while a client that does not draw
+// rule screens is shown the update row for a waiting rule request, the
+// request stays waiting on the server, and a client of the same member that
+// draws them shows its chip and answers it: Save rule saves one request and
+// Dismiss dismisses another.
+func TestUpdateRowLeavesTheRequestWaiting(t *testing.T) {
+	t.Parallel()
+	var svc *assistant.Service
+	e, db, _ := ruleRequestEnv(t, func(c *Config) {
+		svc = c.Services.Assistant.(*assistant.Service)
+		c.Services.Assistant = runningAssistant{svc}
+		c.AssistantScreens = true
+	})
+	member := e.member.ID
+	declared := []string{protocol.DrawScreen(protocol.PresentRule)}
+	toSave := addWaitingRuleRequest(t, e, db, member, "k-save")
+	toDismiss := addWaitingRuleRequest(t, e, db, member, "k-dismiss")
+	var chips []protocol.Screen
+	for _, r := range []store.PresentRequest{toSave, toDismiss} {
+		chips = append(chips, protocol.Screen{RequestID: r.ID, Kind: protocol.ScreenRuleKind, State: protocol.PresentParked, WorkspaceID: r.WorkspaceID,
+			Rule: &protocol.ScreenRule{Level: r.ContextLevel, ParkedBy: protocol.ParkedByLevel}})
+	}
+	if err := svc.RecordScreens(t.Context(), member, chips); err != nil {
+		t.Fatal(err)
+	}
+	stillWaiting := func(when string) {
+		t.Helper()
+		for _, r := range []store.PresentRequest{toSave, toDismiss} {
+			if got, err := db.PresentRequest(t.Context(), member, r.ID); err != nil || got.State != protocol.PresentParked || got.Reason != waitingReason {
+				t.Fatalf("request %s %s = %+v, %v; want it still waiting", r.ID, when, got, err)
+			}
+		}
+	}
+	rowOf := func(where string, raw []byte, id string) {
+		t.Helper()
+		var it acphost.Item
+		if err := json.Unmarshal(raw, &it); err != nil {
+			t.Fatal(err)
+		}
+		if it.Kind != acphost.KindNotice || it.Notice == nil || it.Notice.Title != otherUpdate || strings.Contains(string(raw), id) {
+			t.Fatalf("%s sends %s; want the update row", where, raw)
+		}
+	}
+	chipOf := func(where string, raw []byte, id, state string) {
+		t.Helper()
+		var it acphost.Item
+		if err := json.Unmarshal(raw, &it); err != nil {
+			t.Fatal(err)
+		}
+		if it.Screen == nil || it.Screen.RequestID != id || it.Screen.State != state {
+			t.Fatalf("%s sends %s; want %s's chip %s", where, raw, id, state)
+		}
+	}
+
+	undeclaredStream := streamedItems(t, e, protocol.AssistantStreamRequest{}, 2)
+	declaredStream := streamedItems(t, e, protocol.AssistantStreamRequest{Kinds: declared}, 2)
+	undeclaredHistory := historyItems(t, e, `{}`)
+	for i, id := range []string{toSave.ID, toDismiss.ID} {
+		rowOf("the replay", undeclaredStream[i], id)
+		rowOf("assistant.history", undeclaredHistory[i], id)
+		rowOf("assistant.item", readItem(t, e, itemWith(int64(i+1), nil)), id)
+		chipOf("the replay to a declaring client", declaredStream[i], id, protocol.PresentParked)
+	}
+	stillWaiting("after the update rows")
+
+	asDeclaring := memoryCaller(t, e, member, "dev-declaring")
+	if perr := asDeclaring(protocol.MethodMemberRulesAdd, protocol.RulesAddParams{RequestID: toSave.ID, PayloadHash: toSave.PayloadHash}, nil); perr != nil {
+		t.Fatalf("Save rule = %v", perr)
+	}
+	if perr := asDeclaring(protocol.MethodMemberRulesDismiss, protocol.RulesDismissParams{RequestID: toDismiss.ID}, nil); perr != nil {
+		t.Fatalf("Dismiss = %v", perr)
+	}
+	if got, err := db.PresentRequest(t.Context(), member, toSave.ID); err != nil || got.State != protocol.PresentShown {
+		t.Fatalf("saved request = %+v, %v; want it saved", got, err)
+	}
+	requireNoWords(t, db, member, toDismiss.ID, protocol.PresentDismissed)
+
+	undeclaredHistory = historyItems(t, e, `{}`)
+	declaredHistory := historyItems(t, e, historyWith(declared))
+	if len(undeclaredHistory) != 4 || len(declaredHistory) != 4 {
+		t.Fatalf("history holds %d and %d items; want the two chips and their replacements", len(undeclaredHistory), len(declaredHistory))
+	}
+	for i, raw := range undeclaredHistory[2:] {
+		var it acphost.Item
+		if err := json.Unmarshal(raw, &it); err != nil || it.Kind != acphost.KindUnknown {
+			t.Fatalf("assistant.history sends %s for a replacement; want it skipped", raw)
+		}
+		chipOf("assistant.history to a declaring client", declaredHistory[i+2], []string{toSave.ID, toDismiss.ID}[i],
+			[]string{protocol.PresentShown, protocol.PresentDismissed}[i])
+	}
 }
