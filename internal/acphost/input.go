@@ -31,9 +31,6 @@ type agentInput struct {
 	// writer that records them.
 	promptTag, steerTag string
 	promptTurn          int64
-	// written is called with the tag of each session/prompt once it is
-	// written.
-	written func(tag string)
 }
 
 // keeperWriter is a keeper attachment: it records what a request delivers
@@ -80,9 +77,6 @@ func (in *agentInput) Write(p []byte) (int, error) {
 	if err != nil {
 		in.broken.Store(true)
 		_ = in.output.Close()
-	}
-	if prompt && err == nil && tag != "" && in.written != nil {
-		in.written(tag)
 	}
 	if prompt {
 		in.mu.Lock()

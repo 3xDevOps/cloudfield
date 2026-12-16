@@ -68,9 +68,9 @@ func TestEveryTaggedPromptIsTakenRightBeforeTheAgentGetsIt(t *testing.T) {
 	a.awaitConfirmed(t, "b", "a", "c")
 }
 
-// A message taken at a turn's end is confirmed only once its prompt is
-// written to the agent, not while the prompt is still being built.
-func TestATakenMessageIsConfirmedOnlyOnceWritten(t *testing.T) {
+// A message taken at a turn's end is confirmed only once the agent accepts
+// its prompt, not while the prompt is still being built.
+func TestATakenMessageIsConfirmedOnlyOnceAccepted(t *testing.T) {
 	t.Parallel()
 	a := newSteerQueuedAgent(t, loadFixture(t, "claude"), injected)
 	s, _ := startMock(t, a.mockAgent, takeHooks(a, nil))

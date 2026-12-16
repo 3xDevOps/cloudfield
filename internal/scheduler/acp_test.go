@@ -58,11 +58,22 @@ type acpRuntime struct {
 	stuckStdin atomic.Bool
 	// onAttach runs as an attach exec starts; an error fails the exec.
 	onAttach func() error
+	// failStdin, when set, is called with each line a keeper writes to its
+	// adapter's stdin; true fails that write, writing nothing.
+	failStdin atomic.Pointer[func(line []byte) bool]
 }
 
 type stdinCloser struct {
 	io.WriteCloser
 	stuck *atomic.Bool
+	fail  *atomic.Pointer[func(line []byte) bool]
+}
+
+func (c stdinCloser) Write(p []byte) (int, error) {
+	if fail := c.fail.Load(); fail != nil && (*fail)(p) {
+		return 0, io.ErrClosedPipe
+	}
+	return c.WriteCloser.Write(p)
 }
 
 func (c stdinCloser) Close() error {
@@ -136,7 +147,7 @@ func (r *acpRuntime) StartExecPipe(ctx context.Context, id runtime.ID, spec runt
 	r.mu.Unlock()
 	go func() {
 		token, _ := bufio.NewReader(tokenIn).ReadString('\n')
-		k := acpkeeper.New(acpkeeper.Config{Token: strings.TrimSpace(token), AgentIn: stdinCloser{hostOut, &r.stuckStdin}})
+		k := acpkeeper.New(acpkeeper.Config{Token: strings.TrimSpace(token), AgentIn: stdinCloser{hostOut, &r.stuckStdin, &r.failStdin}})
 		r.mu.Lock()
 		r.keepers[spec.Argv[3]] = k
 		r.mu.Unlock()

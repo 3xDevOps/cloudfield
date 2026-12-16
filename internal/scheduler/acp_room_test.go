@@ -55,8 +55,9 @@ func TestEnhancedRunRoomMessageStaysQueuedUntilTheAgentTakesIt(t *testing.T) {
 	if _, err := rt.all()[0].Stop(t.Context(), 0); err != nil {
 		t.Fatal(err)
 	}
+	// Written, but the agent stopped before it accepted the prompt.
 	settles(waiting, func(m *store.RoomMessage) bool {
-		return m.State == store.RoomMessageUncertain && m.AgentDelivery == store.AgentDelivered && m.Failure != nil && m.Failure.Code == "agent_disconnected"
+		return m.State == store.RoomMessageUncertain && m.AgentDelivery == store.AgentTaken && m.Failure != nil && m.Failure.Code == "agent_disconnected"
 	})
 	settles(lost, func(m *store.RoomMessage) bool {
 		return m.State == store.RoomMessageNotSent && m.Failure != nil && m.Failure.Code == "agent_disconnected"

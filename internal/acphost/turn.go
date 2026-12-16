@@ -20,6 +20,9 @@ type turnAck struct {
 	done      chan struct{}
 	err       error
 	delivered func(error)
+	// tag is the prompt's, confirmed once the agent accepts it: only then
+	// is it known to have reached the agent.
+	tag string
 }
 
 func (s *Session) resolveLocked(a *turnAck, err error) {
@@ -33,6 +36,10 @@ func (s *Session) resolveLocked(a *turnAck, err error) {
 	}
 	a.err = err
 	close(a.done)
+	if err == nil && a.tag != "" {
+		tag := a.tag
+		s.notify.push(func() { s.confirm(tag) })
+	}
 	if a.delivered == nil {
 		return
 	}
@@ -514,7 +521,7 @@ func (s *Session) beginTurnLocked(blocks []acp.ContentBlock, rebuild Rebuild, de
 	// Before the turn is recorded: Cancel does not take mu, and a cancel
 	// sent after the turn shows in the log must wait for its prompt.
 	sent := s.conn.w.sendingPrompt(tag, s.turn+1)
-	ack := &turnAck{done: make(chan struct{}), delivered: delivered}
+	ack := &turnAck{done: make(chan struct{}), delivered: delivered, tag: tag}
 	s.starting = ack
 	s.turn++
 	s.turnActive, s.holdIdle, s.owedUntil = true, false, time.Time{}

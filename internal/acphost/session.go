@@ -142,7 +142,8 @@ type Config struct {
 	// agent did not get after all wait again, with the same error when it
 	// may not. Both are called under the session's lock and must not wait
 	// on the session. Confirm, called without that lock, records that the
-	// write of a prompt Take let through is done.
+	// agent accepted a prompt Take let through: it started a turn with it
+	// or added it to the running one.
 	Take, GiveBack func(tag string) error
 	Confirm        func(tag string)
 	// OnPart, when set, is called as each request that opens the session
@@ -467,7 +468,6 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 		r = gatedReader{open: adopted, r: r}
 	}
 	s.conn = newConn(r, w, s, cfg.Logger)
-	s.conn.w.written = s.confirm
 	s.conn.autoAllow = cfg.AutoAllow
 	s.conn.autoAnswer = cfg.AutoAnswer
 	// With subagent sessions, Claude's adapter withholds the Agent and Task
