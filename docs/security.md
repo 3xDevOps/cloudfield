@@ -1272,7 +1272,10 @@ as an ordinary session with their GitHub login (Start with my GitHub
 login) or keep it stopped (Keep it stopped). An
 allowed start counts once: when it fails, such as on the checkout reset,
 the next start asks again, and that request ends with `The start you
-allowed before failed:` and the error. The request is pushed when it is raised and once more 30 minutes later. A move
+allowed before failed:` and the error. The request is pushed when it is
+raised and once more 30 minutes later. While the dashboard is open, Needs
+you shows it at once and the push waits until you leave; in your quiet
+hours the push waits until they end. A move
 to another account leaves it on the account it is on. A move decides again
 once the old sandbox is gone; refused then, the session stays on the new
 account with no sandbox and shows on Needs you. The refusal says the
