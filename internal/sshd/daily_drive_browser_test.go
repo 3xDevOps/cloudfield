@@ -726,6 +726,45 @@ func TestDailyBrowserFailuresInFixedWords(t *testing.T) {
 	}
 }
 
+// TestDailyBrowserCutAddressKeepsItsHost: an address the browser cut
+// inside an escape still has the host its start names, for a reset and for
+// a step that lands on another host.
+func TestDailyBrowserCutAddressKeepsItsHost(t *testing.T) {
+	t.Parallel()
+	cut := func(host string) string {
+		return ("https://" + host + "/" + strings.Repeat("a/", 1016) + "%20more")[:2048]
+	}
+	e, dev := newDriveEnv(t)
+	dev.mu.Lock()
+	dev.browser.page.URL = cut("a.test")
+	dev.mu.Unlock()
+	reset := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10}, protocol.DailyStep{Kind: protocol.DailyStepReset}))
+	if _, perr := runDrive(t, e, e.member.ID, "card-cut-reset", reset, reset.Params); perr != nil {
+		t.Fatalf("reset on a cut address = %+v", perr)
+	}
+	if got := dev.sent("reset"); !slices.Equal(got, []string{"reset:page-1:3:a.test"}) {
+		t.Fatalf("sent %v, want the reset bound to host a.test", got)
+	}
+	e, dev = newDriveEnv(t)
+	dev.mu.Lock()
+	dev.browser.page.URL = cut("a.test")
+	dev.mu.Unlock()
+	away := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10}, protocol.DailyStep{Kind: protocol.DailyStepViewport, Width: 390, Height: 844}))
+	dev.mu.Lock()
+	dev.browser.lands = cut("b.test")
+	dev.mu.Unlock()
+	if _, perr := runDrive(t, e, e.member.ID, "card-cut-away", away, away.Params); perr == nil || perr.Message != "Stopped at step 2: the page left the host the card showed." {
+		t.Fatalf("step that left a cut address's host = %+v", perr)
+	}
+	dev.mu.Lock()
+	dev.browser.page.URL, dev.browser.lands = cut("a.test"), "https://[bad/"
+	dev.mu.Unlock()
+	away = mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10}, protocol.DailyStep{Kind: protocol.DailyStepViewport, Width: 390, Height: 844}))
+	if _, perr := runDrive(t, e, e.member.ID, "card-no-host", away, away.Params); perr == nil || perr.Message != "Stopped at step 2: the page left the host the card showed." {
+		t.Fatalf("step that landed where no host can be told = %+v", perr)
+	}
+}
+
 // TestDailyBrowserFirstOpenFailureNamesNobody: a first open that fails
 // before the browser's lease is handed off says the browser is
 // unavailable, in fixed words, and names nobody as taking over.

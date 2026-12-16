@@ -185,9 +185,15 @@ func driveURL(what string, raw *string) *protocol.Error {
 	return nil
 }
 
-// hostOf is the host, with its port, of the address raw.
+// hostOf is the host, with its port, of the address raw, read from its
+// authority alone: the browser cuts a long address, maybe inside an escape
+// of its path, never in its host.
 func hostOf(raw string) string {
-	u, err := url.Parse(raw)
+	scheme, rest, ok := strings.Cut(raw, "://")
+	if !ok {
+		return ""
+	}
+	u, err := url.Parse(scheme + "://" + rest[:strings.IndexAny(rest+"/", "/?#")])
 	if err != nil {
 		return ""
 	}
@@ -613,9 +619,10 @@ func (p *pageLeft) Error() string {
 	return fmt.Sprintf("the page went to %s, not %s.", cmp.Or(p.landed, "an address with no host"), p.approved)
 }
 
-// stayed is a pageLeft when page is on another host than approved.
+// stayed is a pageLeft when page is on another host than approved, or on
+// an address whose host cannot be told.
 func stayed(page protocol.DevBrowserPage, approved string) error {
-	if landed := hostOf(page.URL); landed != approved {
+	if landed := hostOf(page.URL); landed != approved || (landed == "" && strings.Contains(page.URL, "://")) {
 		return &pageLeft{landed: landed, approved: approved}
 	}
 	return nil
