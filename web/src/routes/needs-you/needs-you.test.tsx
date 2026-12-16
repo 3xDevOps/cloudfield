@@ -785,7 +785,7 @@ describe("a carried session's requests on Needs you", () => {
     expect(start.getByRole('button', { name: 'Start with my GitHub login' }).className).toContain('bg-action')
   })
 
-  it('brings a linked start request into view and focus, where it is answered', async () => {
+  it('brings a linked start request into view and focus, where it is answered, on each link to it', async () => {
     const startTitle = 'Start "Fix the login form" as an ordinary session, with your GitHub login? It cannot start as a carried session: a repository uses Git LFS.'
     const cards = await showNeedsYou([...items, carried('carry-start', startTitle, 'Start with my GitHub login', 'Keep it stopped', 'unconfined_start')])
     const start = cards.getByText(startTitle).closest('li')!
@@ -793,6 +793,13 @@ describe("a carried session's requests on Needs you", () => {
     act(() => useStore.getState().navigate('needs-you', { request: 'carry-start' }))
     await waitFor(() => expect(document.activeElement).toBe(start))
     expect(within(start).getByRole('button', { name: 'Start with my GitHub login' })).toBeDefined()
+
+    // A second notification for the same request, after focus moved on, brings it back.
+    const elsewhere = within(cards.getByText(mergeTitle).closest('li')!).getByRole('button', { name: 'Merge' })
+    act(() => elsewhere.focus())
+    expect(document.activeElement).toBe(elsewhere)
+    act(() => useStore.getState().navigate('needs-you', { request: 'carry-start' }))
+    await waitFor(() => expect(document.activeElement).toBe(start))
   })
 
   it("on the server's own dashboard shows Start disabled with why, and answers Keep it stopped", async () => {
