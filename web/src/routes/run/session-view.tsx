@@ -107,7 +107,8 @@ function withSteers(rows: SessionRow[], room: RoomMessage[], floor: number): Ses
     if (row.kind !== 'user') return row
     const imageMessageID = row.images?.[0]?.messageID
     const sameImageMessage = imageMessageID !== undefined && row.images!.every((image) => image.messageID === imageMessageID)
-    const sameText = (m: RoomMessage) => !used.has(m.id) && (m.attachments ?? []).join('\n') === (row.files ?? []).join('\n') && m.body.trim() === row.body.trim() &&
+    // A cancelled message never reached the agent, so no prompt of its is this row.
+    const sameText = (m: RoomMessage) => !used.has(m.id) && m.state !== 'cancelled' && (m.attachments ?? []).join('\n') === (row.files ?? []).join('\n') && m.body.trim() === row.body.trim() &&
       Date.parse(m.created_at) <= Date.parse(row.at) + sameMessageWindow
     // The oldest copy of a repeated prompt may belong to a row that is not loaded,
     // so a delivered copy sent within the loaded items, before this row, comes first.

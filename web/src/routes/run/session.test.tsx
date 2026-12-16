@@ -412,6 +412,22 @@ describe('the Enhanced session view', () => {
     expect(within(log).getByText(reason)).toBeDefined()
   })
 
+  it('keeps a cancelled message apart from the agent\'s prompt with the same text', async () => {
+    const [start, task] = [item('turn_start', 1), say(1, 'user', 'continue')]
+    open()
+    acpSocket().open({}, [start, task])
+    const log = await screen.findByRole('log', { name: 'Chat' })
+    expect(await within(log).findByText('continue')).toBeDefined()
+    const reason = 'the session was protected before delivery; it takes no messages but its owner\'s and admins\' until it is unprotected'
+    act(() => useStore.getState().upsertRoomMessage(roomMessage({
+      id: 'msg_mate', kind: 'steer_request', actor_id: bob.id, body: 'continue', state: 'cancelled',
+      failure: { code: 'session_protected', message: reason }, created_at: new Date(Date.parse(task.time) + 30_000).toISOString(),
+    })))
+    expect(await within(log).findByText('Cancelled')).toBeDefined()
+    expect(within(log).getAllByText('continue')).toHaveLength(2)
+    expect(within(log).getByText(reason)).toBeDefined()
+  })
+
   it('a cancelled mail-wake notice is not shown as the owner\'s message', async () => {
     open()
     acpSocket().open({ has_control: true, control_generation: 4, state: state({ turn_in_flight: true }) }, [item('turn_start', 1)])
