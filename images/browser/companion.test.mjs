@@ -470,7 +470,7 @@ test('host authority cleanup releases native held input without clearing another
   assert.deepEqual(await native.evaluate(() => [document.cookie, localStorage.getItem('held-test')]), ['held-test=present', 'present']);
 });
 
-test('a navigation stops loading when its caller stops waiting or its holder\'s input is released', { timeout: 120000 }, async (t) => {
+test('a navigation stops loading when its caller stops waiting, its time limit passes or its holder\'s input is released', { timeout: 120000 }, async (t) => {
   const { session, call, socketPath, origin } = await liveCompanion(t, async (request, response) => {
     response.setHeader('Content-Type', 'text/html');
     if (request.url.startsWith('/slow')) await delay(3000);
@@ -502,6 +502,16 @@ test('a navigation stops loading when its caller stops waiting or its holder\'s 
   await delay(4000);
   const after = await shown();
   assert.deepEqual([after.url, after.page_revision], [before.url, before.page_revision], 'a navigation whose holder\'s input was released still loaded');
+
+  await assert.rejects(call('/command', { ...page, page_revision: after.page_revision, operation: 'navigate', url: `${origin}/slow?n=3`, timeout_ms: 1000 }));
+  await delay(4000);
+  const late = await shown();
+  assert.deepEqual([late.url, late.page_revision], [before.url, before.page_revision], 'a navigation past its time limit still loaded');
+
+  await assert.rejects(call('/command', { operation: 'open', session_id: page.session_id, url: `${origin}/slow?n=4`, width: 800, height: 600, timeout_ms: 1000 }));
+  await delay(4000);
+  const opened = (await call('/command', { operation: 'pages' })).pages.find((entry) => entry.page_id !== page.page_id);
+  assert.equal(opened.url, 'about:blank', 'a page opened past its time limit still loaded');
 });
 
 test('the page revision moves when the main frame loads another document or changes its address', { timeout: 120000 }, async (t) => {

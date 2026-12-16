@@ -146,7 +146,10 @@ export class BrowserSession {
     const stop = () => { void this.stopLoading(state); };
     signal?.addEventListener('abort', stop, { once: true });
     state.loads++;
-    try { return await navigate(); } finally { state.loads--; signal?.removeEventListener('abort', stop); }
+    try { return await navigate(); }
+    // Playwright gives up on its time limit while Chromium keeps loading.
+    catch (error) { await this.stopLoading(state); throw error; }
+    finally { state.loads--; signal?.removeEventListener('abort', stop); }
   }
   async stopLoading(state) {
     await boundedRead((async () => (await this.cdp(state)).send('Page.stopLoading'))()).catch(() => {});
@@ -375,7 +378,7 @@ export class BrowserSession {
       state.viewportID = randomUUID();
       state.viewportChanged = Date.now() / 1000;
       this.selected = state.id;
-      if (url !== 'about:blank') await page.goto(url, { timeout, waitUntil: 'domcontentloaded' });
+      if (url !== 'about:blank') await this.loading(state, signal, () => page.goto(url, { timeout, waitUntil: 'domcontentloaded' }));
       return { page: await this.describe(state) };
     }
     const state = this.target(request);
