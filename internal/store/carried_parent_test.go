@@ -62,8 +62,25 @@ func TestTheTaskADeletedCarriedSessionGaveStaysItsTrees(t *testing.T) {
 	if db, err = Open(path); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = db.Close() })
 	check(db, ada.ID, "reopened")
+
+	// The kept writer alone keeps search reading by the rule.
+	for _, q := range []string{`UPDATE runs SET carried_writer = NULL`, `DELETE FROM carried_trees`, `DELETE FROM carry_sandboxes`} {
+		if _, err = db.db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if db, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if db.CarriesNothing() {
+		t.Error("a database that keeps a deleted carried session's writer carries nothing")
+	}
+	check(db, ada.ID, "with only the kept writer, reopened")
 
 	now := time.Now()
 	if err = db.CreateMergeCode(ctx, cy.ID, "code", now, now.Add(time.Minute)); err != nil {
