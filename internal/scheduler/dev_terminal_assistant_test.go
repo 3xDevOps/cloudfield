@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/control"
@@ -49,5 +50,32 @@ func TestAssistantTerminalIsLabelledAndAuthorizedAsItsMember(t *testing.T) {
 	}
 	if got := terminalTestList(t, e, run.ID); got != "tab-1=assistant,tab-2=member" {
 		t.Fatalf("list after the stop = %s", got)
+	}
+}
+
+// TestAssistantStartClosesNoEndedTab: a start by a member's Assistant that
+// needs an ended tab's place is refused, naming the tab, and the tab stays.
+func TestAssistantStartClosesNoEndedTab(t *testing.T) {
+	e := newTerminalTestEnv(t, nil)
+	run, _ := e.launchFake(t, "assistant terminal")
+	human := control.Principal{Kind: control.PrincipalMember, MemberID: e.member.ID}
+	var second protocol.DevTerminal
+	for n := 1; n <= maxRunShells; n++ {
+		started, err := terminalTestCall(t, e.sched, run.ID, human, protocol.MethodDevTerminalStart, protocol.DevTerminalStartParams{Cols: 12, Rows: 3})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n == 2 {
+			second = started.(protocol.DevTerminalStartResult).Terminal
+		}
+	}
+	terminalTestProcess(t, e, run.ID, second).process.endProcess(0)
+	assistant := control.Principal{Kind: control.PrincipalAssistant, MemberID: e.member.ID}
+	_, err := terminalTestCall(t, e.sched, run.ID, assistant, protocol.MethodDevTerminalStart, protocol.DevTerminalStartParams{Cols: 12, Rows: 3})
+	if err == nil || !strings.Contains(err.Error(), "would close the ended tab tab-2") {
+		t.Fatalf("Assistant start needing tab-2's place = %v", err)
+	}
+	if got := terminalTestList(t, e, run.ID); got != "tab-1=member,tab-2=member,tab-3=member,tab-4=member" {
+		t.Fatalf("list after the refused start = %s", got)
 	}
 }
