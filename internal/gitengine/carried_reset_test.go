@@ -166,6 +166,7 @@ func TestResetCarriedCheckoutRunsNothingItWrote(t *testing.T) {
 		runCheckoutGit(t, checkout, "config", "--add", kv[0], kv[1])
 	}
 
+	writeTree(t, checkout, "planted\n", ".claude/settings.json", "notes.txt")
 	if err = e.ReoriginRunCheckout(ctx, &run, map[domain.WorkspaceID]string{"ws1": repo}, false, "sandbox-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -226,8 +227,10 @@ func TestResetCarriedCheckoutRunsNothingItWrote(t *testing.T) {
 	}
 	aside := asideOf(t, checkout)
 	modulesMoved := moved{Kind: movedModules, Path: ".git/modules", To: aside + "/1"}.sentence()
-	if !slices.Equal(reset.Notes, []string{modulesMoved, setAsideKept, LFSConfigChanged}) {
-		t.Errorf("the reset notes %q, want .git/modules set aside and the .lfsconfig line", reset.Notes)
+	settingsMoved := moved{Kind: movedSettings, Path: ".claude/settings.json", To: aside + "/2"}.sentence()
+	changed := "Changed since the base commit and left in place: .lfsconfig, notes.txt."
+	if !slices.Equal(reset.Notes, []string{modulesMoved, settingsMoved, setAsideKept, settingsKept, changed, changedNotChecked, LFSConfigChanged}) {
+		t.Errorf("the reset notes %q, want .git/modules and the agent settings set aside, the changed files and the .lfsconfig line", reset.Notes)
 	}
 	if _, statErr := os.Lstat(filepath.Join(checkout, aside, "1", "lib", "HEAD")); statErr != nil {
 		t.Errorf("the submodules' commits are not where the note says: %v", statErr)
@@ -275,6 +278,8 @@ func mapsEqual(a, b map[string][]string) bool {
 func TestResetCarriedGitFollowsNoSymlink(t *testing.T) {
 	checkout := t.TempDir()
 	runCheckoutGit(t, checkout, "init", "--quiet")
+	runCheckoutGit(t, checkout, "-c", "user.name=Made Up", "-c", "user.email=made-up@example.invalid", "commit", "--quiet", "--allow-empty", "-m", "first")
+	base := headOf(t, checkout)
 	outside := t.TempDir()
 	for _, name := range []string{"hooks", "modules", "info"} {
 		writeExec(t, filepath.Join(outside, name, "pre-commit"), "#!/bin/sh\n")
@@ -286,7 +291,7 @@ func TestResetCarriedGitFollowsNoSymlink(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	reset, err := ResetCarriedGit(checkout, "", freshOf(t), resetGitIn(checkout))
+	reset, err := ResetCarriedGit(checkout, base, freshOf(t), resetGitIn(checkout))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,6 +324,7 @@ func TestResetCarriedGitLeavesTheConfigWholeOnError(t *testing.T) {
 	}
 	checkout := t.TempDir()
 	runCheckoutGit(t, checkout, "init", "--quiet")
+	runCheckoutGit(t, checkout, "-c", "user.name=Made Up", "-c", "user.email=made-up@example.invalid", "commit", "--quiet", "--allow-empty", "-m", "first")
 	runCheckoutGit(t, checkout, "config", "core.fsmonitor", "/made-up/monitor")
 	gitDir := filepath.Join(checkout, ".git")
 	before, err := os.ReadFile(filepath.Join(gitDir, "config"))
@@ -329,7 +335,7 @@ func TestResetCarriedGitLeavesTheConfigWholeOnError(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(gitDir, 0o755) })
-	_, err = ResetCarriedGit(checkout, "", freshOf(t), resetGitIn(checkout))
+	_, err = ResetCarriedGit(checkout, headOf(t, checkout), freshOf(t), resetGitIn(checkout))
 	if !errors.Is(err, fs.ErrPermission) {
 		t.Errorf("reset of a read-only .git = %v, want the permission error", err)
 	}

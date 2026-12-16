@@ -72,9 +72,11 @@ const setAsideKept = "What was set aside keeps the git settings and hooks the ca
 
 // The kinds of a moved entry.
 const (
-	movedRepo      = "repo"
-	movedSubmodule = "submodule"
-	movedModules   = "modules"
+	movedRepo           = "repo"
+	movedSubmodule      = "submodule"
+	movedModules        = "modules"
+	movedSettings       = "settings"
+	movedSettingsFolder = "settings-folder"
 )
 
 // setAsideTo matches where a reset moves an entry to.
@@ -91,6 +93,9 @@ type moved struct {
 // sentence is the note for m, from a fixed template; a path that cannot go
 // in a command line whole is shown as noteName gives it, with no command.
 func (m moved) sentence() string {
+	if m.Kind == movedSettings || m.Kind == movedSettingsFolder {
+		return m.settingsSentence()
+	}
 	to := shellQuote(m.To)
 	if m.Kind == movedModules {
 		return "The commits of this checkout's submodules in .git/modules were moved to " + to + "; mv " + to + " .git/modules puts them back."
@@ -219,7 +224,7 @@ func (r *resetRun) readPlan() {
 	r.remove(plan.Removed[:min(len(plan.Removed), maxPlanNames)]...)
 	for _, m := range plan.Moved[:min(len(plan.Moved), maxPlanNames)] {
 		switch {
-		case m.Kind != movedRepo && m.Kind != movedSubmodule && m.Kind != movedModules,
+		case m.Kind != movedRepo && m.Kind != movedSubmodule && m.Kind != movedModules && m.Kind != movedSettings && m.Kind != movedSettingsFolder,
 			m.Kind == movedModules && m.Path != ".git/modules",
 			m.Kind != movedModules && (!canonicalPath(m.Path) || m.Path == ".git" || strings.HasPrefix(m.Path, ".git/")),
 			!setAsideTo.MatchString(m.To),
@@ -233,14 +238,21 @@ func (r *resetRun) readPlan() {
 }
 
 // reset is what the run removed and its notes: a sentence for each entry
-// set aside, then setAsideKept, then its other notes.
+// set aside, then setAsideKept and settingsKept for what they follow, then
+// its other notes.
 func (r *resetRun) reset() guest.Reset {
 	var notes []string
+	git, settings := false, false
 	for _, m := range r.moved {
 		notes = append(notes, m.sentence())
+		isSettings := m.Kind == movedSettings || m.Kind == movedSettingsFolder
+		git, settings = git || !isSettings, settings || isSettings
 	}
-	if len(r.moved) > 0 {
+	if git {
 		notes = append(notes, setAsideKept)
+	}
+	if settings {
+		notes = append(notes, settingsKept)
 	}
 	return guest.Reset{Removed: r.removed, Notes: append(notes, r.notes...)}
 }

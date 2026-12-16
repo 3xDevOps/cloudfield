@@ -1175,9 +1175,51 @@ checkout the session keeps before the agent runs:
   control character gets no command. What was set aside keeps the git
   settings and hooks the carried session wrote; read them before you use
   it. A `.git` file below the top of the work tree is removed.
+- Each agent settings file in the work tree that is new or differs from
+  the base commit is moved under the same folder: the files a supported
+  agent reads as the project's settings and that can run a command, load
+  a tool, MCP server or code, or change what the agent may do without
+  asking, and the files in the folders it reads so:
+  - Claude Code: `.claude/settings.json`, `.claude/settings.local.json`,
+    `.mcp.json`, `.claude/agents/`, `.claude/commands/`,
+    `.claude/skills/` and `.claude/workflows/`.
+  - Codex: `.codex/config.toml`, `.codex/hooks.json` and
+    `.codex/rules/`.
+  - Gemini: `.gemini/settings.json`, `.gemini/.env`,
+    `.gemini/sandbox.Dockerfile`, `.gemini/sandbox-macos-custom.sb`,
+    `.gemini/agents/`, `.gemini/commands/` and `.gemini/skills/`.
+  - opencode: `opencode.json`, `opencode.jsonc`,
+    `.opencode/opencode.json`, `.opencode/opencode.jsonc`,
+    `.opencode/agents/`, `.opencode/commands/`, `.opencode/plugins/` and
+    `.opencode/skills/`.
+  - Copilot: `.github/copilot/settings.json`,
+    `.github/copilot/settings.local.json`, `.github/mcp.json`,
+    `.github/agents/`, `.github/hooks/` and `.github/skills/`, besides
+    Claude Code's settings files and `.mcp.json`.
+  - omp: `.omp/`, `mcp.json`, `.claude/mcp.json` and `.claude/.mcp.json`,
+    besides the files of other agents above.
+  - Pi: `.pi/`.
+  - Antigravity: `.agents/hooks.json`, `.agents/mcp_config.json` and
+    `.agents/plugins/`.
+  - Codex, Gemini, opencode, Copilot and Pi: `.agents/skills/`.
+  - Cursor: none; its project files are named with the other changed
+    files below.
 
-Nothing a carried session wrote there runs, or decides where git sends
-your credentials, in the ordinary session. A timeline note names the
+  A file the base commit holds unchanged stays. A symlink is moved as the
+  link and never followed. A settings folder with more than 32 new or
+  changed files is moved whole. The note gives, for each, the command
+  that puts it back, `mv <to> <path>`; the agent settings set aside can
+  run commands or change what the agent may do, so read them before you
+  put them back.
+- The note then names every other path changed since the base commit,
+  tracked or not, up to 50 and then how many more, and says that
+  instruction files such as `AGENTS.md` and `CLAUDE.md` and the
+  repository's scripts are not checked: read those changes before the
+  agent acts on them.
+
+No git setting or hook, and none of the agent settings files above, that
+a carried session wrote there runs, or decides where git sends your
+credentials, in the ordinary session. A timeline note names the
 keys and paths removed, never their values; a key whose subsection is
 not a plain name, such as `url.<base>.insteadOf`, shows as
 `url.*.insteadof`. A failed reset fails the start with its error; the

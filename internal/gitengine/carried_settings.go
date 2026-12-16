@@ -1,0 +1,222 @@
+package gitengine
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// agentSettingsFiles are the files of a work tree that a supported agent
+// reads as the project's settings and that can run a command, load a
+// tool, server or code, or change what the agent may do without asking;
+// agentSettingsDirs are the folders whose files it reads so. Each path is
+// one the agent's own documentation or source names.
+var (
+	agentSettingsFiles = []string{
+		// Claude Code; Copilot reads the two settings files and .mcp.json.
+		".claude/settings.json", ".claude/settings.local.json", ".mcp.json",
+		// Codex.
+		".codex/config.toml", ".codex/hooks.json",
+		// Gemini.
+		".gemini/settings.json", ".gemini/.env", ".gemini/sandbox.Dockerfile", ".gemini/sandbox-macos-custom.sb",
+		// opencode.
+		"opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc",
+		// Copilot.
+		".github/copilot/settings.json", ".github/copilot/settings.local.json", ".github/mcp.json",
+		// omp, beside the files of other agents it reads.
+		"mcp.json", ".claude/mcp.json", ".claude/.mcp.json",
+		// Antigravity.
+		".agents/hooks.json", ".agents/mcp_config.json",
+	}
+	agentSettingsDirs = []string{
+		".claude/agents", ".claude/commands", ".claude/skills", ".claude/workflows",
+		".codex/rules",
+		".agents/plugins", ".agents/skills",
+		".gemini/agents", ".gemini/commands", ".gemini/skills",
+		".opencode/agents", ".opencode/commands", ".opencode/plugins", ".opencode/skills",
+		".github/agents", ".github/hooks", ".github/skills",
+		".omp", ".pi",
+	}
+)
+
+const (
+	// maxSettingsInDir is the most files a reset moves one by one out of
+	// one of agentSettingsDirs; a folder with more is moved whole.
+	maxSettingsInDir = 32
+	// maxChangedNames bounds the other changed files a reset names.
+	maxChangedNames = 50
+)
+
+// settingsKept follows the notes of a reset that moved agent settings.
+const settingsKept = "The agent settings set aside can run commands or change what the agent may do; read them before you put them back."
+
+// changedNotChecked follows the list of other files changed since the
+// base commit.
+const changedNotChecked = "Instruction files such as AGENTS.md and CLAUDE.md and the repository's scripts are not checked; read these changes before the agent acts on them."
+
+// setAsideAgentSettings moves aside each agent settings file, of
+// agentSettingsFiles or in one of agentSettingsDirs, that is not in base
+// or differs from base's, and names every other path changed since base
+// that the reset did not set aside.
+// It reads the work tree only through git, which follows no symlink: a
+// symlink where a settings file or one of the folders on its way belongs
+// is itself the changed entry, and is moved as a link. A settings file
+// base holds unchanged stays.
+func (r *resetRun) setAsideAgentSettings(base string, git ResetGit) error {
+	if base == "" {
+		return errors.New("compare the work tree with its base commit: no base commit")
+	}
+	tracked, err := changedSince(base, git)
+	if err != nil {
+		return err
+	}
+	specs := settingsPathspecs()
+	inSettings, err := git(true, nil, append([]string{"--literal-pathspecs", "ls-files", "--others", "-z", "--"}, specs...)...)
+	if err != nil {
+		return fmt.Errorf("list the agent settings the work tree adds: %w", err)
+	}
+	var settings []string
+	for _, rel := range append(tracked, splitNull(inSettings)...) {
+		if settingsPath(rel) && !slices.Contains(settings, rel) {
+			settings = append(settings, rel)
+		}
+	}
+	slices.Sort(settings)
+	for _, m := range settingsMoves(settings) {
+		if err = r.setAside(m.Kind, m.Path); err != nil {
+			return err
+		}
+	}
+
+	if tracked, err = changedSince(base, git); err != nil {
+		return err
+	}
+	untracked, err := git(true, nil, "ls-files", "--others", "--directory", "--no-empty-directory", "-z")
+	if err != nil {
+		return fmt.Errorf("list the files the work tree adds: %w", err)
+	}
+	var others []string
+	for _, rel := range append(tracked, splitNull(untracked)...) {
+		if !slices.ContainsFunc(r.moved, func(m moved) bool { return rel == m.Path || strings.HasPrefix(rel, m.Path+"/") }) {
+			others = append(others, rel)
+		}
+	}
+	slices.Sort(others)
+	others = slices.Compact(others)
+	if len(others) == 0 {
+		return nil
+	}
+	names := make([]string, 0, min(len(others), maxChangedNames))
+	for _, rel := range others[:min(len(others), maxChangedNames)] {
+		names = append(names, noteName(rel))
+	}
+	list := strings.Join(names, ", ")
+	if more := len(others) - len(names); more > 0 {
+		list += " and " + strconv.Itoa(more) + " more"
+	}
+	r.note("Changed since the base commit and left in place: " + list + ".")
+	r.note(changedNotChecked)
+	return nil
+}
+
+// changedSince lists the tracked paths of the work tree that differ from
+// base, deleted ones included.
+func changedSince(base string, git ResetGit) ([]string, error) {
+	out, err := git(true, nil, "diff", "--name-only", "--no-renames", "-z", base, "--")
+	if err != nil {
+		return nil, fmt.Errorf("compare the work tree with its base commit: %w", err)
+	}
+	return splitNull(out), nil
+}
+
+// settingsPathspecs are the paths git lists added settings under: each
+// of agentSettingsFiles and agentSettingsDirs and each folder on their
+// way, which git lists as one entry when it is not a folder.
+func settingsPathspecs() []string {
+	var specs []string
+	for _, p := range append(slices.Clone(agentSettingsFiles), agentSettingsDirs...) {
+		for i := range p {
+			if p[i] == '/' {
+				specs = append(specs, p[:i])
+			}
+		}
+		specs = append(specs, p)
+	}
+	slices.Sort(specs)
+	return slices.Compact(specs)
+}
+
+// settingsPath reports whether rel, a path git lists as a file, is an
+// agent settings file, a file in a settings folder, or an entry that is
+// not a folder where such a folder or one on its way belongs.
+func settingsPath(rel string) bool {
+	if slices.Contains(agentSettingsFiles, rel) {
+		return true
+	}
+	for _, d := range agentSettingsDirs {
+		if rel == d || strings.HasPrefix(rel, d+"/") {
+			return true
+		}
+	}
+	for _, p := range append(slices.Clone(agentSettingsFiles), agentSettingsDirs...) {
+		if strings.HasPrefix(p, rel+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// settingsMoves are the entries to move for settings, sorted, with their
+// kind: a settings folder holding more than maxSettingsInDir of them is
+// moved whole, and an entry under one moved before it, such as a symlink
+// where a folder belongs, is not moved again.
+func settingsMoves(settings []string) []moved {
+	var moves []moved
+	for _, d := range agentSettingsDirs {
+		var in int
+		for _, rel := range settings {
+			if strings.HasPrefix(rel, d+"/") {
+				in++
+			}
+		}
+		if in > maxSettingsInDir {
+			moves = append(moves, moved{Kind: movedSettingsFolder, Path: d})
+		}
+	}
+	for _, rel := range settings {
+		if !slices.ContainsFunc(moves, func(m moved) bool { return strings.HasPrefix(rel, m.Path+"/") }) {
+			moves = append(moves, moved{Kind: movedSettings, Path: rel})
+		}
+	}
+	slices.SortFunc(moves, func(a, b moved) int { return strings.Compare(a.Path, b.Path) })
+	return moves
+}
+
+// splitNull splits git's NUL-ended list.
+func splitNull(out string) []string {
+	var names []string
+	for name := range strings.SplitSeq(out, "\x00") {
+		if name != "" {
+			names = append(names, strings.TrimSuffix(name, "/"))
+		}
+	}
+	return names
+}
+
+// settingsSentence is the note for m, agent settings set aside, from a
+// fixed template; a path that cannot go in a command line whole is shown
+// as noteName gives it, with no command.
+func (m moved) settingsSentence() string {
+	to := shellQuote(m.To)
+	what, how := "Agent settings file ", ", new or changed since the base commit, was moved to "
+	if m.Kind == movedSettingsFolder {
+		what, how = "Agent settings folder ", " held more than "+strconv.Itoa(maxSettingsInDir)+" files new or changed since the base commit and was moved whole to "
+	}
+	if !commandPath(m.Path) {
+		return what + noteName(m.Path) + how + to + "; its name cannot go in a command line here, so move it back by hand."
+	}
+	path := shellQuote(m.Path)
+	return what + path + how + to + "; mv " + to + " " + path + " puts it back."
+}

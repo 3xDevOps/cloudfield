@@ -179,7 +179,9 @@ func (e *Engine) TakeCheckoutReset(key domain.RunID) (guest.Reset, error) {
 //     when it is a directory, and so is a bare repository and the folder
 //     of each gitlink of the index;
 //   - the replace refs and the index's assume-unchanged and skip-worktree
-//     marks are dropped.
+//     marks are dropped;
+//   - each agent settings file new or changed since base is set aside, and
+//     every other path changed since base is named (setAsideAgentSettings).
 //
 // What it sets aside goes to a new numbered folder under .git; nothing is
 // deleted from the work tree. It opens nothing through a symlink and
@@ -275,6 +277,9 @@ func ResetCarriedGit(dir, base string, fresh FreshSettings, git ResetGit) (guest
 		return guest.Reset{}, err
 	}
 	if err = r.dropReplaceRefs(git); err != nil {
+		return guest.Reset{}, err
+	}
+	if err = r.setAsideAgentSettings(base, git); err != nil {
 		return guest.Reset{}, err
 	}
 	if lfsConfigChanged(root, base, git) {

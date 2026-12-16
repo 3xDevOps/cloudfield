@@ -33,6 +33,12 @@ func gitFails(dir string, args ...string) bool {
 	return cmd.Run() != nil
 }
 
+// headOf is the commit checked out at checkout.
+func headOf(t *testing.T, checkout string) string {
+	t.Helper()
+	return runCheckoutGit(t, checkout, "rev-parse", "HEAD")
+}
+
 // asideOf is the one folder a reset of checkout set aside to, as a path
 // of its work tree.
 func asideOf(t *testing.T, checkout string) string {
@@ -81,7 +87,7 @@ func TestResetCarriedGitLeavesNoNestedGitDirectory(t *testing.T) {
 	writeExec(t, filepath.Join(linked, "commondir"), "../tools/x\n")
 	writeExec(t, filepath.Join(linked, "src", "f"), "x\n")
 
-	reset, err := ResetCarriedGit(checkout, "", freshOf(t), resetGitIn(checkout))
+	reset, err := ResetCarriedGit(checkout, headOf(t, checkout), freshOf(t), resetGitIn(checkout))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +137,7 @@ func TestResetCarriedGitSubmoduleChecksOutAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	reset, err := ResetCarriedGit(checkout, "", freshOf(t), resetGitIn(checkout))
+	reset, err := ResetCarriedGit(checkout, headOf(t, checkout), freshOf(t), resetGitIn(checkout))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +187,7 @@ func TestResetCarriedGitRemovesResumableState(t *testing.T) {
 	runCheckoutGit(t, checkout, "update-index", "--assume-unchanged", "README")
 	writeExec(t, filepath.Join(gitDir, "info", "grafts"), head+"\n")
 
-	reset, err := ResetCarriedGit(checkout, "", freshOf(t), resetGitIn(checkout))
+	reset, err := ResetCarriedGit(checkout, headOf(t, checkout), freshOf(t), resetGitIn(checkout))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +244,7 @@ func TestResetCarriedGitRetryNamesTheFirstAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err = ResetCarriedGit(checkout, "", freshOf(t), resetGitIn(checkout)); err == nil {
+	if _, err = ResetCarriedGit(checkout, headOf(t, checkout), freshOf(t), resetGitIn(checkout)); err == nil {
 		t.Fatal("the reset removed a folder it has no right to")
 	}
 	if after, _ := os.ReadFile(filepath.Join(gitDir, "config")); string(after) != string(before) {
@@ -251,7 +257,7 @@ func TestResetCarriedGitRetryNamesTheFirstAttempt(t *testing.T) {
 	if err = os.Chmod(stuck, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	reset, err := ResetCarriedGit(checkout, "", freshOf(t), resetGitIn(checkout))
+	reset, err := ResetCarriedGit(checkout, headOf(t, checkout), freshOf(t), resetGitIn(checkout))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +312,7 @@ func TestResetCarriedGitPlanOnlyAddsNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeExec(t, plan, string(data))
-	reset, err := ResetCarriedGit(checkout, "", freshOf(t), resetGitIn(checkout))
+	reset, err := ResetCarriedGit(checkout, headOf(t, checkout), freshOf(t), resetGitIn(checkout))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +355,7 @@ func TestResetCarriedGitPlanOnlyAddsNames(t *testing.T) {
 		},
 	} {
 		planted()
-		reset, err = ResetCarriedGit(checkout, "", freshOf(t), resetGitIn(checkout))
+		reset, err = ResetCarriedGit(checkout, headOf(t, checkout), freshOf(t), resetGitIn(checkout))
 		if err != nil || !slices.Contains(reset.Notes, planUnread) || slices.Contains(reset.Removed, "linked-name") || slices.Contains(reset.Removed, "name-0") || len(reset.Notes) != 1 {
 			t.Errorf("reset over an unreadable plan = %+v, %v; want the fixed note", reset, err)
 		}
@@ -372,7 +378,7 @@ func TestResetCarriedGitSetAsideIsAlwaysNew(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(checkout, "vendor", ".git", "objects"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	reset, err := ResetCarriedGit(checkout, "", freshOf(t), resetGitIn(checkout))
+	reset, err := ResetCarriedGit(checkout, headOf(t, checkout), freshOf(t), resetGitIn(checkout))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,7 +405,7 @@ func TestResetCarriedGitRestoreLinesAreQuoted(t *testing.T) {
 	odd := "it's a $(touch pwned) `touch pwned2`"
 	runCheckoutGit(t, checkout, "init", "--quiet", "--bare", filepath.Join(checkout, odd))
 	runCheckoutGit(t, checkout, "init", "--quiet", "--bare", filepath.Join(checkout, "bidi\u202ename"))
-	reset, err := ResetCarriedGit(checkout, "", freshOf(t), resetGitIn(checkout))
+	reset, err := ResetCarriedGit(checkout, headOf(t, checkout), freshOf(t), resetGitIn(checkout))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -444,7 +450,7 @@ func TestResetCarriedGitNamesHooksSafely(t *testing.T) {
 	fresh := freshOf(t)
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
-	reset, err := ResetCarriedGit(checkout, "", fresh, resetGitIn(checkout))
+	reset, err := ResetCarriedGit(checkout, headOf(t, checkout), fresh, resetGitIn(checkout))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -483,7 +489,7 @@ func TestResetCarriedGitNamesTheWalkBound(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = ResetCarriedGit(checkout, "", freshOf(t), resetGitIn(checkout))
+		_, err = ResetCarriedGit(checkout, headOf(t, checkout), freshOf(t), resetGitIn(checkout))
 		if err == nil || err.Error() != workTreeTooLarge().Error() || !strings.Contains(err.Error(), "more than 24 files and directories") {
 			t.Errorf("%s: reset error %v, want %v", name, err, workTreeTooLarge())
 		}

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -69,6 +70,16 @@ func TestABootAfterAConfinedSandboxResetsTheCheckoutsGitSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	settings := filepath.Join(p.checkout, ".claude", "settings.json")
+	if err = os.MkdirAll(filepath.Dir(settings), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{settings, filepath.Join(p.checkout, "notes.txt")} {
+		if err = os.WriteFile(name, []byte("planted\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	if err = p.host.ReoriginRunCheckout(ctx, &run, nil, false, "sandbox-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -92,6 +103,15 @@ func TestABootAfterAConfinedSandboxResetsTheCheckoutsGitSettings(t *testing.T) {
 		if !slices.Contains(removed, want) {
 			t.Errorf("the boot removed %v, want %s among them", removed, want)
 		}
+	}
+	if _, statErr := os.Lstat(settings); statErr == nil {
+		t.Error("the planted agent settings are still in the work tree")
+	}
+	moved := slices.ContainsFunc(reset.Notes, func(n string) bool {
+		return strings.HasPrefix(n, "Agent settings file '.claude/settings.json', new or changed since the base commit, was moved to '.git/cloudfield-set-aside-")
+	})
+	if !moved || !slices.Contains(reset.Notes, "Changed since the base commit and left in place: notes.txt.") {
+		t.Errorf("the boot notes %q, want the agent settings moved and notes.txt named", reset.Notes)
 	}
 	if slices.Contains(reset.Notes, gitengine.LFSConfigChanged) {
 		t.Errorf("the boot notes an .lfsconfig neither the work tree nor the base commit has: %v", reset.Notes)
