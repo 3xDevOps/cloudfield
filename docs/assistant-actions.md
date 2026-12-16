@@ -473,7 +473,7 @@ by the version it read, which `aether_needs_attention` lists and
 `aether_answer` takes as `version`. The card shows
 `Version: 2 (the session replaced its question once)` and pins that
 version, with the session's pick and its reason for that version
-(`Session's pick` and `Its reason`) when it gave them. An answer to any
+(`Session's pick` and `Session's reason`) when it gave them. An answer to any
 other version, or to none, gets no card:
 `question.answer: question <id> is at version 3 now; read it again and answer that version`.
 Neither does one to a version `aether_needs_attention` has not listed in

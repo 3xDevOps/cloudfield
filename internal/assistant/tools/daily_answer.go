@@ -116,7 +116,7 @@ func (s *Server) summarizeDailyAnswer(ctx context.Context, req protocol.Request,
 		lines = append(lines, protocol.DailyLine{Label: "Session's pick", Value: optionLabel(q, q.Pick)})
 	}
 	if q.Reason != "" {
-		lines = append(lines, protocol.DailyLine{Label: "Its reason", Value: q.Reason})
+		lines = append(lines, protocol.DailyLine{Label: "Session's reason", Value: q.Reason})
 	}
 	var body *protocol.DailyBody
 	if p.OptionID != "" {

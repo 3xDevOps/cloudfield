@@ -214,7 +214,7 @@ func TestDailyAnswerCardOnlyForAVersionTheAssistantRead(t *testing.T) {
 	if perr := answer(); perr != nil || card == nil {
 		t.Fatalf("answer to the version read = %v, card %+v; want a card", perr, card)
 	}
-	for _, line := range []protocol.DailyLine{{Label: "Session's pick", Value: "merge · Merge now"}, {Label: "Its reason", Value: "the review passed"}} {
+	for _, line := range []protocol.DailyLine{{Label: "Session's pick", Value: "merge · Merge now"}, {Label: "Session's reason", Value: "the review passed"}} {
 		if !slices.Contains(card.Daily.Lines, line) {
 			t.Fatalf("card lines = %+v; want %+v", card.Daily.Lines, line)
 		}
