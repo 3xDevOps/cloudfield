@@ -96,6 +96,9 @@ func TestLevelGrantAnswersOnlyWhatTheJudgePasses(t *testing.T) {
 			if unreadable != (err != nil) || got.Kind != tc.want || got.NotAlone != tc.held {
 				t.Fatalf("Decide = %+v, %v; want %v with %q", got, err, tc.want, tc.held)
 			}
+			if got.Judged != (tc.level && tc.want == Pass) {
+				t.Fatalf("Decide = %+v; want it judged only when the carry judge passed it", got)
+			}
 			if unreadable && !strings.Contains(err.Error(), tc.cond.err.Error()) {
 				t.Fatalf("Decide error = %v; want the read's own error for an operator", err)
 			}

@@ -96,6 +96,7 @@ func (d *Decider) judged(ctx context.Context, c Call, q *store.Question, option 
 	v := cond.Check(call, facts)
 	switch {
 	case v.Kind == carry.VerdictPass:
+		dec.Judged = true
 		return dec, nil
 	case v.Code == reason.WorkspaceCap:
 		capped := held(v.Code, v.Reason)

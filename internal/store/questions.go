@@ -111,6 +111,9 @@ type QuestionAnswer struct {
 	// Delegate is the delegate's intended call this answer is, which turns
 	// done in the answer's transaction; nil for an answer a person gave.
 	Delegate *DelegateAction
+	// OpenOnly closes only an open question, never one whose default was
+	// taken: an answer a grant a level wrote passed, judged while open.
+	OpenOnly bool
 	// Checkout is the asking session's HEAD as the answerer's list showed
 	// it and the server read it when an option with pictures was chosen,
 	// "" when there is none; CheckoutDirty is whether the checkout had

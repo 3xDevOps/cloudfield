@@ -68,6 +68,9 @@ type Decision struct {
 	GrantID      string
 	GrantVersion int
 	NeedKey      string
+	// Judged is whether a grant a level wrote passed the call, which the
+	// carry judge passed too.
+	Judged bool
 	// NotAlone is the card's line, in the person's words, when a grant a
 	// level wrote does not pass the call alone.
 	NotAlone string
@@ -705,6 +708,7 @@ type Passed struct {
 	NeedKey      string
 	GrantID      string
 	GrantVersion int
+	Judged       bool
 }
 
 // WithPass marks ctx as carrying a call p passed.

@@ -469,6 +469,7 @@ func (s *Service) RunQuestions(ctx context.Context, runs []domain.RunID, default
 // member's consent for restricted actions (the liaison plan's reply rule).
 // The answer binds to a.Version, or to version 1 of a question without
 // pictures when a.Version is 0; store.ErrQuestionChanged refuses another.
+// An answer with a.OpenOnly closes only an open question.
 func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*store.Question, error) {
 	q, err := s.Question(ctx, a.ID)
 	if err != nil {
@@ -509,6 +510,9 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 	to := protocol.QuestionAnswered
 	if q.State == protocol.QuestionDefaulted {
 		to = protocol.QuestionAnsweredLate
+	}
+	if to == protocol.QuestionAnsweredLate && a.OpenOnly {
+		return q, fmt.Errorf("question %s took its default; an answer a level's grant passed closes only an open question: %w", q.ID, store.ErrQuestionClosed)
 	}
 	c := store.QuestionClose{ID: q.ID, To: to, Answer: answer, Kind: kind, OptionID: a.OptionID, Version: version, Key: a.Key,
 		AnsweredBy: a.By, AnsweredThrough: a.Through, AnsweredDevice: a.Device, At: s.now(), Delegate: a.Delegate, ReadBy: a.ReadBy}
