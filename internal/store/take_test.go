@@ -294,6 +294,52 @@ func TestProtectCancelsTheMessageOfAnAdminWhoNoLongerReachesTheSession(t *testin
 	}
 }
 
+// The owner of a protected session keeps a message waiting only while they
+// may steer it, with the collaborator role: an owner made a viewer has their
+// messages cancelled at protection, and those left waiting are not taken.
+func TestAnOwnerWhoMayNotSteerKeepsNoMessageThroughProtection(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	mate := waitingSteer(t, db, "teammate")
+	run, err := db.GetRun(ctx, mate.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitingFrom(t, db, mate, run.MemberID, "waiting at the protect")
+	held := &RoomMessage{WorkspaceID: mate.WorkspaceID, RunID: mate.RunID, ActorID: run.MemberID, Kind: RoomMessageSteerRequest, Body: "held for moderation", IdempotencyKey: "held for moderation"}
+	if err := db.CreateRoomMessage(ctx, held); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SetMemberRole(ctx, run.MemberID, domain.RoleViewer, ""); err != nil {
+		t.Fatal(err)
+	}
+	cancelled := protectRun(t, db, mate)
+	if len(cancelled) != 3 {
+		t.Fatalf("protection cancelled %+v; want the teammate's message and both of the owner made a viewer", cancelled)
+	}
+	for _, m := range cancelled {
+		if m.Failure == nil || *m.Failure != ProtectedFailure {
+			t.Fatalf("message %s cancelled with %+v; want the protection's reason", m.ID, m.Failure)
+		}
+	}
+	if _, err := db.SetRunProtectedAndCancelQueuedSteerRequests(ctx, run.ID, false, run.MemberID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SetMemberRole(ctx, run.MemberID, domain.RoleCollaborator, ""); err != nil {
+		t.Fatal(err)
+	}
+	later := waitingFrom(t, db, mate, run.MemberID, "waiting through the protect")
+	if cancelled := protectRun(t, db, mate); len(cancelled) != 0 {
+		t.Fatalf("protection cancelled %+v; want the owner's message kept", cancelled)
+	}
+	if _, err := db.SetMemberRole(ctx, run.MemberID, domain.RoleViewer, ""); err != nil {
+		t.Fatal(err)
+	}
+	if taken, err := db.TakeRoomMessage(ctx, later.ID); !errors.Is(err, ErrProtected) || taken {
+		t.Fatalf("take of the message of an owner made a viewer = (%v, %v), want refused", taken, err)
+	}
+}
+
 // A message reads taken from its take until its write to the agent is
 // recorded done. After a server exit, one still taken reads uncertain, so
 // its sender can send it again, and one whose write was done reads sent.

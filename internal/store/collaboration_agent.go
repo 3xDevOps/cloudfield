@@ -273,7 +273,7 @@ func (d *DB) TakeBackRoomMessage(ctx context.Context, id string, by domain.Membe
 
 // passesProtection reports whether message id may reach its session's agent
 // as far as protection goes: its session is not protected, or its sender may
-// change that protection now, as the session's owner or an admin.
+// steer it while protected now.
 func passesProtection(ctx context.Context, tx *sql.Tx, id string) (bool, error) {
 	var (
 		protected bool
@@ -294,11 +294,11 @@ func passesProtection(ctx context.Context, tx *sql.Tx, id string) (bool, error) 
 	if err != nil {
 		return false, err
 	}
-	return mayProtect(ctx, tx, sender, run)
+	return maySteerProtected(ctx, tx, sender, run)
 }
 
-// protectionTarget reads the workspaces and owner of run id, all a
-// permissions.Protect check of it needs.
+// protectionTarget reads the workspaces and owner of run id, all
+// maySteerProtected needs.
 func protectionTarget(ctx context.Context, tx *sql.Tx, id domain.RunID) (*domain.Run, error) {
 	run := &domain.Run{ID: id}
 	if err := tx.QueryRowContext(ctx, `SELECT workspace_id, member_id FROM visible_runs WHERE id = ?`, id).Scan(&run.WorkspaceID, &run.MemberID); err != nil {
@@ -319,9 +319,10 @@ func protectionTarget(ctx context.Context, tx *sql.Tx, id domain.RunID) (*domain
 	return run, rows.Err()
 }
 
-// mayProtect reports whether member may change the protection of run, by
-// permissions.Protect on the member as stored now.
-func mayProtect(ctx context.Context, tx *sql.Tx, member domain.MemberID, run *domain.Run) (bool, error) {
+// maySteerProtected reports whether member may steer run while it is
+// protected, by permissions.Steer on the member as stored now: as the
+// session's owner with the collaborator role, or as an admin.
+func maySteerProtected(ctx context.Context, tx *sql.Tx, member domain.MemberID, run *domain.Run) (bool, error) {
 	actor := permissions.Actor{ID: member}
 	err := tx.QueryRowContext(ctx, `SELECT role FROM members WHERE id = ? AND pending = 0 AND merged_into = ''`, member).Scan(&actor.Role)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -333,7 +334,9 @@ func mayProtect(ctx context.Context, tx *sql.Tx, member domain.MemberID, run *do
 	if actor.Access, err = memberWorkspaces(ctx, tx, member); err != nil {
 		return false, err
 	}
-	return permissions.Check(permissions.Protect, actor, permissions.RunTarget(run, "")) == nil, nil
+	target := permissions.RunTarget(run, "")
+	target.Protected = true
+	return permissions.Check(permissions.Steer, actor, target) == nil, nil
 }
 
 // TakeRoomMessage records that message id is handed to its session's agent
@@ -341,7 +344,7 @@ func mayProtect(ctx context.Context, tx *sql.Tx, member domain.MemberID, run *do
 // a message MarkRoomMessageWaiting recorded waiting, sent and queued for
 // the agent, is taken. It reports false, writing nothing, once the message
 // no longer waits, and ErrProtected once its session is protected and its
-// sender is not the session's owner or an admin. The message reads taken
+// sender may not steer it so. The message reads taken
 // until ConfirmRoomMessage records the write to the agent done.
 func (d *DB) TakeRoomMessage(ctx context.Context, id string) (bool, error) {
 	if id == "" {

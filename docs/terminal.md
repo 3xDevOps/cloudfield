@@ -129,10 +129,10 @@ current controller and cancels every message of another member that the agent
 has not taken yet, wherever it waits: for the member in control, behind the
 running turn, or for the session's sandbox, agent or conversation. Each reads
 **Cancelled**, with why, as soon as protection is on; a message the agent
-already took reads **Sent**. The owner's and admins' messages stay waiting and
-reach the agent, unless their sender is no longer the owner or an admin when
-the agent takes them. While protected, other members cannot message the
-session.
+already took reads **Sent**. Messages from someone who may steer the protected
+session, an admin or its owner with the collaborator role, stay waiting. They
+reach the agent unless their sender can no longer steer it when the agent takes
+them. While protected, other members cannot message the session.
 
 While you control a [subsession](teams.md#subsessions), mail from its parent waits
 and shows as `held`; it is delivered when you **Release** or leave the session

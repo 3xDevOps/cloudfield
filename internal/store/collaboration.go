@@ -926,10 +926,11 @@ func (d *DB) SetRunProtectedAndCancelQueuedSteerRequests(ctx context.Context, ru
 		}
 		return nil, nil
 	}
-	// Every message of another member that waits for the agent, held for
-	// moderation or sent and not taken yet, is cancelled; the owner's and
-	// admins' wait on. A mail wake notice is the server's whoever it is sent
-	// as: it is cancelled, and keeps no failure for a person to read.
+	// Every message that waits for the agent, held for moderation or sent
+	// and not taken yet, is cancelled, but for those of a sender who may
+	// steer the protected session. A mail wake notice is the server's
+	// whoever it is sent as: it is cancelled, and keeps no failure for a
+	// person to read.
 	const waiting = `run_id = ? AND kind = ? AND (state = ? OR state = ? AND agent_delivery = ?)`
 	waitingArgs := []any{run, RoomMessageSteerRequest, RoomMessageQueued, RoomMessageSent, AgentQueued}
 	rows, err := tx.QueryContext(ctx, `SELECT id, actor_id, via FROM room_messages WHERE `+waiting+` ORDER BY created_at, rowid`, waitingArgs...)
@@ -968,7 +969,7 @@ func (d *DB) SetRunProtectedAndCancelQueuedSteerRequests(ctx context.Context, ru
 		from := senders[id]
 		keep, seen := kept[from]
 		if !seen && target != nil {
-			if keep, err = mayProtect(ctx, tx, from, target); err != nil {
+			if keep, err = maySteerProtected(ctx, tx, from, target); err != nil {
 				return nil, fmt.Errorf("store: protect session: %w", err)
 			}
 			kept[from] = keep

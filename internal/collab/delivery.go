@@ -111,7 +111,7 @@ func (s *Service) deliver(ctx context.Context, msg *store.RoomMessage, actor *do
 			return err
 		}
 		target := permissions.RunTarget(freshRun, ws.SteerOthers)
-		if freshRun.Protected && permissions.Check(permissions.Protect, permissions.ActorOf(freshActor), target) != nil {
+		if freshRun.Protected && permissions.Check(permissions.Steer, permissions.ActorOf(freshActor), target) != nil {
 			protected := store.ProtectedFailure
 			revoked = &protected
 			return nil

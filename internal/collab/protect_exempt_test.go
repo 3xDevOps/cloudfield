@@ -79,3 +79,30 @@ func (f *heldFixture) redelivered() int {
 	defer f.session.mu.Unlock()
 	return len(f.session.redeliver)
 }
+
+// The owner of a protected session who may no longer steer it, made a
+// viewer, has a message that becomes due refused for the protection, as its
+// take would be.
+func TestAnOwnersDueMessageIsRefusedOnceTheyMayNotSteerTheProtectedSession(t *testing.T) {
+	f := newHeldFixture(t)
+	svc := f.service(t)
+	ctx := context.Background()
+	due := time.Now().Add(-time.Second)
+	msg := &store.RoomMessage{WorkspaceID: f.ws.ID, RunID: f.run.ID, ActorID: f.owner.ID, Kind: store.RoomMessageSteerRequest,
+		Body: "owner's", IdempotencyKey: "owner's", DeliverAfter: &due}
+	if err := f.db.CreateRoomMessage(ctx, msg); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Protect(ctx, f.run.ID, f.owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.SetMemberRole(ctx, f.owner.ID, domain.RoleViewer, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.DeliverDue(ctx, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.row(t, msg.ID); got.State != store.RoomMessageNotSent || got.Failure == nil || *got.Failure != store.ProtectedFailure {
+		t.Fatalf("the owner's message is %s, %+v; want not sent for the protection", got.State, got.Failure)
+	}
+}
