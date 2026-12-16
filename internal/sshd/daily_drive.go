@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -408,6 +410,12 @@ func (s *Server) readDriveChange(ctx context.Context, member domain.MemberID, p 
 func secretShaped(card *protocol.DailyCard) bool {
 	texts := []string{card.Title, card.Target.Label, card.Warning, card.Lost}
 	for _, l := range card.Lines {
+		if l.Label == "Host" {
+			if hostShaped(l.Value) {
+				return true
+			}
+			continue
+		}
 		texts = append(texts, l.Value)
 	}
 	for _, f := range card.Facts {
@@ -420,10 +428,35 @@ func secretShaped(card *protocol.DailyCard) bool {
 		}
 	}
 	return slices.ContainsFunc(texts, func(text string) bool {
-		if strings.Contains(text, "://") {
-			return secretscreen.Shaped(text)
+		if at := strings.Index(text, "://"); at >= 0 {
+			start := strings.LastIndexByte(text[:at], ' ') + 1
+			return secretscreen.Text(text[:start]) != text[:start] || urlShaped(text[start:])
 		}
 		return secretscreen.Text(text) != text
+	})
+}
+
+// urlShaped judges an address part by part, so that a host and port are
+// never read as a name and its value: sign-in details, a host label or
+// path segment shaped like a token, or a query or fragment that holds a
+// secret.
+func urlShaped(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.User != nil {
+		return true
+	}
+	return hostShaped(u.Host) || secretscreen.Shaped(u.Scheme+"://host"+u.EscapedPath()) ||
+		secretscreen.Text(u.RawQuery) != u.RawQuery || secretscreen.Text(u.EscapedFragment()) != u.EscapedFragment()
+}
+
+// hostShaped reports whether a host, with its port, holds a label shaped
+// like a token.
+func hostShaped(host string) bool {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return slices.ContainsFunc(strings.Split(host, "."), func(label string) bool {
+		return secretscreen.Shaped("http://host/"+label) || secretscreen.Text(label) != label
 	})
 }
 

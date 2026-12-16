@@ -497,9 +497,20 @@ func TestDailyBrowserOrdinaryURLsShowWhole(t *testing.T) {
 	if open.Card.Body.Text != "http://localhost:3000/orders/7" {
 		t.Fatalf("open URL = %q", open.Card.Body.Text)
 	}
-	secret := "http://localhost:3000/reset/Zx9Qw8Er7Ty6Ui5Op4As3Df2Gh1Jk0L"
-	if _, perr := driveCard(t, e, e.member.ID, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepNavigate, URL: secret})); perr == nil || perr.Code != protocol.CodeDenied {
-		t.Fatalf("navigate to a secret-shaped address = %+v, want refused", perr)
+	for _, ordinary := range []string{"http://auth.localhost:3000/cb?code=1", "http://token.example.test/", "http://localhost:3000/settings#password"} {
+		card := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepNavigate, URL: ordinary}))
+		if got := card.Card.Body.Rows[1][1]; got != "navigate: "+ordinary {
+			t.Errorf("step row = %q, want %s whole", got, ordinary)
+		}
+	}
+	for _, secret := range []string{
+		"http://localhost:3000/reset/Zx9Qw8Er7Ty6Ui5Op4As3Df2Gh1Jk0L",
+		"http://auth.localhost:3000/cb?token=Zx9Qw8Er7Ty6Ui5Op4As3Df2Gh1Jk0L",
+		"http://auth.localhost:3000/cb?password=hunter2",
+	} {
+		if _, perr := driveCard(t, e, e.member.ID, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepNavigate, URL: secret})); perr == nil || perr.Code != protocol.CodeDenied {
+			t.Errorf("navigate to %s = %+v, want refused", secret, perr)
+		}
 	}
 }
 
