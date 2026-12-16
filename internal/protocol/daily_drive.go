@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -62,6 +63,19 @@ func DailyTypingRefusal(action, kind string) string {
 	}
 	if slices.Contains([]string{"text", "type", "paste", "key", "mouse"}, kind) {
 		return DailyTerminalTypingRefusal
+	}
+	return ""
+}
+
+// DailyStepKindRefusal is why step n, of kind, is not a step of action's
+// batch, or "" when it is one or action takes no steps.
+func DailyStepKindRefusal(action string, n int, kind string) string {
+	switch {
+	case action == DailyDriveTerminalSteps && kind != DailyStepResize:
+		return fmt.Sprintf("step %d is %q; a terminal step is a resize", n, kind)
+	case action == DailyDriveBrowserSteps && !slices.Contains([]string{DailyStepNavigate, DailyStepClick, DailyStepSelect, DailyStepScroll,
+		DailyStepViewport, DailyStepWait, DailyStepReset}, kind):
+		return fmt.Sprintf("step %d is %q; a browser step is navigate, click, select_option, scroll, viewport, wait or reset", n, kind)
 	}
 	return ""
 }

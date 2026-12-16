@@ -695,11 +695,13 @@ daily.drive: the steps go to 15 hosts; this card shows at most 13
 
 Only you type into a page. The Assistant refuses a step that fills, presses
 keys, pastes or types, or carries text to type, before any card, in the
-tool as on the server. The tool refuses a step of any other kind too:
+tool as on the server. Both refuse, before they read the session, a step
+its action does not take, such as a resize among browser steps:
 
 ```text
 daily.drive: only you type into a page, in the session's Browser tab; the Assistant navigates, clicks, chooses options, scrolls and waits
-aether_session_drive: step 1 is "hover"; a step is resize, or navigate, click, select_option, scroll, viewport, wait or reset
+daily.drive: step 1 is "hover"; a browser step is navigate, click, select_option, scroll, viewport, wait or reset
+daily.drive: step 1 is "click"; a terminal step is a resize
 ```
 
 A card pins the browser's incarnation, shown as its first 32 hex digits,

@@ -77,7 +77,11 @@ func TestDriveToolOffersNoTyping(t *testing.T) {
 		{map[string]any{"action": "browser_steps", "run_id": "run-1", "steps": []any{map[string]any{"kind": "click", "role": "textbox", "name": "Email", "text": "pat"}}}, page},
 		{map[string]any{"action": "terminal_steps", "run_id": "run-1", "terminal_id": "tab-1", "steps": []any{map[string]any{"kind": "text", "text": "ls\n"}}}, terminal},
 		{map[string]any{"action": "browser_steps", "run_id": "run-1", "steps": []any{map[string]any{"kind": "hover", "role": "link", "name": "Docs"}}},
-			"aether_session_drive: step 1 is \"hover\"; a step is resize, or navigate, click, select_option, scroll, viewport, wait or reset"},
+			"aether_session_drive: step 1 is \"hover\"; a browser step is navigate, click, select_option, scroll, viewport, wait or reset"},
+		{map[string]any{"action": "browser_steps", "run_id": "run-1", "steps": []any{map[string]any{"kind": "resize", "cols": 100, "rows": 30}}},
+			"aether_session_drive: step 1 is \"resize\"; a browser step is navigate, click, select_option, scroll, viewport, wait or reset"},
+		{map[string]any{"action": "terminal_steps", "run_id": "run-1", "terminal_id": "tab-1", "steps": []any{map[string]any{"kind": "click", "role": "button", "name": "Save"}}},
+			"aether_session_drive: step 1 is \"click\"; a terminal step is a resize"},
 	} {
 		f := newFake(t)
 		f.answers[protocol.MethodDailyDrive] = returns(protocol.DailyDriveResult{})

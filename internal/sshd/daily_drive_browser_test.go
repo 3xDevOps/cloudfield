@@ -1056,6 +1056,33 @@ func TestDailyBrowserStepsStayWithThePerson(t *testing.T) {
 	}
 }
 
+// TestDailyDriveStepKindsPerAction: a step of a kind its action does not
+// take is refused before the session's browser or terminal is read.
+func TestDailyDriveStepKindsPerAction(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	for _, c := range []struct {
+		raw, want string
+	}{
+		{`{"action":"browser_steps","run_id":"` + string(e.run.ID) + `","steps":[{"kind":"hover","role":"link","name":"Docs"}]}`,
+			`daily.drive: step 1 is "hover"; a browser step is navigate, click, select_option, scroll, viewport, wait or reset`},
+		{`{"action":"browser_steps","run_id":"` + string(e.run.ID) + `","steps":[{"kind":"resize","cols":100,"rows":30}]}`,
+			`daily.drive: step 1 is "resize"; a browser step is navigate, click, select_option, scroll, viewport, wait or reset`},
+		{`{"action":"terminal_steps","run_id":"` + string(e.run.ID) + `","terminal_id":"shell","steps":[{"kind":"click","role":"button","name":"Save"}]}`,
+			`daily.drive: step 1 is "click"; a terminal step is a resize`},
+	} {
+		if _, perr := e.srv.AssistantLocal(e.member.ID).Call(t.Context(), protocol.MethodDailyDriveCard, json.RawMessage(c.raw)); perr == nil || perr.Message != c.want {
+			t.Errorf("%s = %+v, want %q", c.raw, perr, c.want)
+		}
+	}
+	dev.mu.Lock()
+	read := slices.Clone(dev.forCard)
+	dev.mu.Unlock()
+	if len(read) != 0 {
+		t.Fatalf("refused cards read %v", read)
+	}
+}
+
 // TestDailyCaptureDeleteListPinned: the delete card lists every capture
 // with its time and kind, and a list that changed before Confirm deletes
 // nothing.

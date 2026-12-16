@@ -78,10 +78,8 @@ func checkDriveSteps(args map[string]json.RawMessage) error {
 		if refusal != "" {
 			return &protocol.Error{Code: protocol.CodeDenied, Message: refusal}
 		}
-		if !slices.Contains([]string{protocol.DailyStepResize, protocol.DailyStepNavigate, protocol.DailyStepClick, protocol.DailyStepSelect,
-			protocol.DailyStepScroll, protocol.DailyStepViewport, protocol.DailyStepWait, protocol.DailyStepReset}, kind) {
-			return &protocol.Error{Code: protocol.CodeInvalidParams, Message: fmt.Sprintf(
-				"aether_session_drive: step %d is %q; a step is resize, or navigate, click, select_option, scroll, viewport, wait or reset", i+1, kind)}
+		if why := protocol.DailyStepKindRefusal(action, i+1, kind); why != "" {
+			return &protocol.Error{Code: protocol.CodeInvalidParams, Message: "aether_session_drive: " + why}
 		}
 	}
 	return nil

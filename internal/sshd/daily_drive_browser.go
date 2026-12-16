@@ -276,8 +276,6 @@ func browserStepRows(c *driveChange) ([][]string, *protocol.Error) {
 			if n != len(steps) {
 				perr = invalidParams(fmt.Sprintf("%s: step %d resets the browser; a reset is the batch's last step", driveMethod, n))
 			}
-		default:
-			perr = invalidParams(fmt.Sprintf("%s: step %d is %q; a browser step is navigate, click, select_option, scroll, viewport, wait or reset", driveMethod, n, step.Kind))
 		}
 		if perr != nil {
 			return nil, perr

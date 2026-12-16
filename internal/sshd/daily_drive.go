@@ -193,12 +193,15 @@ func decodeDrive(raw json.RawMessage) (protocol.DailyDriveParams, *protocol.Erro
 		if shape.Command != nil {
 			return protocol.DailyDriveParams{}, &protocol.Error{Code: protocol.CodeDenied, Message: terminalCommandRefusal}
 		}
-		for _, step := range shape.Steps {
+		for i, step := range shape.Steps {
 			switch protocol.DailyTypingRefusal(shape.Action, step.Kind) {
 			case protocol.DailyBrowserTypingRefusal:
 				return protocol.DailyDriveParams{}, &protocol.Error{Code: protocol.CodeDenied, Message: protocol.DailyBrowserTypingRefusal}
 			case protocol.DailyTerminalTypingRefusal:
 				return protocol.DailyDriveParams{}, &protocol.Error{Code: protocol.CodeDenied, Message: protocol.DailyTerminalTypingRefusal}
+			}
+			if why := protocol.DailyStepKindRefusal(shape.Action, i+1, step.Kind); why != "" {
+				return protocol.DailyDriveParams{}, invalidParams(driveMethod + ": " + why)
 			}
 		}
 	}
@@ -538,9 +541,6 @@ func (s *Server) terminalStepsCard(ctx context.Context, member domain.MemberID, 
 	}
 	rows := [][]string{{"Step", "Exactly what is sent"}}
 	for i, step := range steps {
-		if step.Kind != protocol.DailyStepResize {
-			return invalidParams(fmt.Sprintf("%s: step %d is %q; a terminal step is a resize", driveMethod, i+1, step.Kind))
-		}
 		if perr := terminalSize(fmt.Sprintf("%s: step %d resizes to", driveMethod, i+1), step.Cols, step.Rows); perr != nil {
 			return perr
 		}
