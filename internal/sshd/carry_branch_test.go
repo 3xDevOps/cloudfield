@@ -3,6 +3,7 @@ package sshd
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -74,10 +75,10 @@ func (l listedChildren) Children(context.Context, domain.RunID) (protocol.RunChi
 	return protocol.RunChildrenResult{Children: slices.Clone(l.children)}, nil
 }
 
-// TestASubsessionsBranchesReadByTheRuleOfWhoNamedThem: another member's
-// Assistant reads, of a carried session's subsessions, in run.children
-// only a branch a person typed at launch, and in run.get a base taken
-// from the parent's branch only as it reads that branch.
+// TestASubsessionsBranchesReadByTheRuleOfWhoNamedThem: while carrying is on,
+// another member's Assistant reads, of a carried session's subsessions, in
+// run.children only a branch a person typed at launch, and in run.get a
+// base taken from the parent's branch only as it reads that branch.
 func TestASubsessionsBranchesReadByTheRuleOfWhoNamedThem(t *testing.T) {
 	c := newLiftEnv(t)
 	ctx := t.Context()
@@ -86,6 +87,7 @@ func TestASubsessionsBranchesReadByTheRuleOfWhoNamedThem(t *testing.T) {
 	if err := c.db.SetRunBranch(ctx, root.ID, parentBranch, domain.BranchByAgent); err != nil {
 		t.Fatal(err)
 	}
+	c.db.SetCarryLaunch(func(context.Context, *sql.Tx, *domain.Run) (string, int, bool, error) { return "", 0, false, nil })
 	if _, err := c.db.AdoptCarriedTrees(ctx, c.member.ID, []domain.RunID{root.ID}, "dev-test", time.Now()); err != nil {
 		t.Fatalf("carry the tree: %v", err)
 	}
