@@ -29,7 +29,8 @@ func (s wonClaimStore) ClaimRoomMessage(ctx context.Context, id string, now time
 
 // A moderated message claimed for delivery is delivered in the same
 // admission as the claim: a protection and an unprotect that start right
-// after the claim come after the delivery, so the agent never gets the
+// after the claim wait for the delivery, no admission comes between the
+// claim and the delivery for them to take, and the agent never gets the
 // message once the session was protected.
 func TestAModeratedMessageIsNotDeliveredAfterProtectAndUnprotect(t *testing.T) {
 	for _, approve := range []bool{false, true} {
@@ -40,18 +41,27 @@ func TestAModeratedMessageIsNotDeliveredAfterProtectAndUnprotect(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			st, clock, ws, owner, other, run := setupCollab(t)
-			ctl := control.New(control.Config{Now: clock.Now})
-			lease, _, err := ctl.Acquire(string(run.ID), string(owner.ID), "controller", false)
-			if err != nil {
-				t.Fatal(err)
-			}
 			var (
 				service   *Service
+				claimed   atomic.Bool
+				delivered atomic.Bool
+				between   atomic.Int32
 				protected atomic.Bool
 				late      atomic.Bool
 				once      sync.Once
 				done      = make(chan error, 1)
 			)
+			// The control service reads its clock inside each admission.
+			ctl := control.New(control.Config{Now: func() time.Time {
+				if claimed.Load() && !delivered.Load() {
+					between.Add(1)
+				}
+				return clock.Now()
+			}})
+			lease, _, err := ctl.Acquire(string(run.ID), string(owner.ID), "controller", false)
+			if err != nil {
+				t.Fatal(err)
+			}
 			protectAndUnprotect := func() {
 				protectErr := service.Protect(ctx, run.ID, owner.ID)
 				protected.Store(true)
@@ -62,12 +72,7 @@ func TestAModeratedMessageIsNotDeliveredAfterProtectAndUnprotect(t *testing.T) {
 			}
 			hooked := wonClaimStore{collabStore: st, claimed: func() {
 				once.Do(func() {
-					// Outside an admission, protect and unprotect before the
-					// delivery; inside one, as soon as it ends.
-					if ctl.TryAdmit(string(run.ID), func() error { return nil }) == nil {
-						protectAndUnprotect()
-						return
-					}
+					claimed.Store(true)
 					go protectAndUnprotect()
 				})
 			}}
@@ -75,6 +80,7 @@ func TestAModeratedMessageIsNotDeliveredAfterProtectAndUnprotect(t *testing.T) {
 				Store: hooked, Runs: st, Workspaces: st, Control: ctl, Now: clock.Now,
 				Inject: func(context.Context, domain.RunID, domain.MemberID, domain.AgentPrompt, bool, func(error)) (string, error) {
 					late.Store(protected.Load())
+					delivered.Store(true)
 					return "", nil
 				},
 			})
@@ -96,6 +102,9 @@ func TestAModeratedMessageIsNotDeliveredAfterProtectAndUnprotect(t *testing.T) {
 			}
 			if err := <-done; err != nil {
 				t.Fatalf("protect and unprotect: %v", err)
+			}
+			if n := between.Load(); n != 0 {
+				t.Fatalf("%d admissions came between the claim and the delivery, where a protection can come first", n)
 			}
 			if late.Load() {
 				t.Fatal("the message reached the agent after the session was protected")

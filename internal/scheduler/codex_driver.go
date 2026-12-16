@@ -108,6 +108,7 @@ func (d *appServerDriver) Deliver(ctx context.Context, run *domain.Run, member *
 	if err := client.Send(ctx, text); err != nil {
 		return "", err
 	}
+	d.s.confirm(prompt.MessageID)
 	if err := d.s.answerReached(run.ID, sent); err != nil {
 		slog.Warn("scheduler: a member's message reached the agent", "run", run.ID, "error", err)
 	}

@@ -143,10 +143,11 @@ type Config struct {
 	// restart and can be taken back by its author.
 	Awaiting     func(run domain.RunID, messageID string) string
 	TakeBackHeld func(run domain.RunID, messageID string) bool
-	// LetGo has run's session let go of the messages people sent it that
-	// it holds for its agent, as scheduler.Scheduler.LetGoMessages says.
-	// Protect calls it once their rows are cancelled.
-	LetGo            func(run domain.RunID)
+	// LetGo has run's session let go of the room messages ids names that
+	// it holds for its agent, as scheduler.Scheduler.LetGoMessages says,
+	// and reports whether it held any. Protect calls it once their rows
+	// are cancelled.
+	LetGo            func(run domain.RunID, ids []string) bool
 	BodyLimit        int
 	AttachmentLimit  int
 	AttachmentBytes  int
@@ -285,11 +286,13 @@ func (s *Service) Start(ctx context.Context) error {
 	}
 	var dropErr error
 	s.dropQueued.Do(func() {
-		if s.cfg.Reattached == nil {
-			dropErr = s.dropAgentQueued(ctx)
+		s.bootAt = s.now()
+		if dropErr = s.unconfirm(ctx); dropErr != nil {
 			return
 		}
-		s.bootAt = s.now()
+		if s.cfg.Reattached == nil {
+			dropErr = s.dropAgentQueued(ctx)
+		}
 	})
 	if dropErr != nil {
 		return dropErr
@@ -769,9 +772,10 @@ func (s *Service) scopeRunActor(ctx context.Context, runID domain.RunID, actorID
 }
 
 // Protect fences the live controller and, in the transaction that protects
-// the session, cancels every message that waits for its agent, wherever the
-// session holds it: a person's message reaches the agent only through a
-// store write that takes it while it waits. Publication occurs after that
+// the session, cancels every message of a member other than its owner and
+// admins that waits for its agent, wherever the session holds it: a
+// person's message reaches the agent only through a store write that takes
+// it while it waits. Publication occurs after that
 // safety boundary; publication failures are returned after the durable
 // change.
 func (s *Service) Protect(ctx context.Context, runID domain.RunID, by domain.MemberID) error {
@@ -799,8 +803,12 @@ func (s *Service) Protect(ctx context.Context, runID domain.RunID, by domain.Mem
 	} else if err := commit(); err != nil {
 		return err
 	}
-	if s.cfg.LetGo != nil {
-		s.cfg.LetGo(runID)
+	if s.cfg.LetGo != nil && len(cancelled) > 0 {
+		ids := make([]string, len(cancelled))
+		for i, msg := range cancelled {
+			ids[i] = msg.ID
+		}
+		s.cfg.LetGo(runID, ids)
 	}
 	errs := []error{s.publishProtected(ctx, run, by)}
 	for _, msg := range cancelled {

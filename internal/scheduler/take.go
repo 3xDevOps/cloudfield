@@ -3,11 +3,12 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // takeTimeout bounds the store write that hands a person's message to the
@@ -33,9 +34,22 @@ func (s *Scheduler) take(id string) error {
 	return nil
 }
 
+// confirm records that the write handing room message id to its agent is
+// done. One left taken reads uncertain after a server exit.
+func (s *Scheduler) confirm(id string) {
+	if id == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), takeTimeout)
+	defer cancel()
+	if err := s.cfg.Store.ConfirmRoomMessage(ctx, id); err != nil {
+		slog.Warn("scheduler: record a message written to its agent", "message", id, "error", err)
+	}
+}
+
 // giveBack has room message id, which take let through and the agent did
 // not get, wait for the agent again; store.ErrProtected once its session is
-// protected.
+// protected and its sender may not reach it.
 func (s *Scheduler) giveBack(id string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), takeTimeout)
 	defer cancel()
@@ -44,7 +58,7 @@ func (s *Scheduler) giveBack(id string) error {
 	case err != nil:
 		return fmt.Errorf("%w: %w", acphost.ErrNotTaken, err)
 	case !waits:
-		return fmt.Errorf("%w: %w", acphost.ErrNotTaken, store.ErrProtected)
+		return acphost.ErrNotTaken
 	}
 	return nil
 }
@@ -58,28 +72,43 @@ func (s *Scheduler) admit(run domain.RunID) func(func() error) error {
 	return func(f func() error) error { return s.cfg.Control.Admit(string(run), f) }
 }
 
-// LetGoMessages takes the messages people sent run out of what its session
+// LetGoMessages takes the room messages ids names out of what run's session
 // holds for the agent: queued behind the agent's turn, kept while the
-// session was saved, or kept for its sandbox or conversation. Each sender's
-// callback is told none reached the agent. Protecting a session calls it
-// once their rows are cancelled, so that nothing waits on them.
-func (s *Scheduler) LetGoMessages(run domain.RunID) {
+// session was saved or its launch opens it, or kept for its sandbox or
+// conversation. Each sender's callback is told it did not reach the agent.
+// Protecting a session calls it once their rows are cancelled, so that
+// nothing waits on them. It reports whether it found any.
+func (s *Scheduler) LetGoMessages(run domain.RunID, ids []string) bool {
+	tags := map[string]bool{}
+	for _, id := range ids {
+		tags[id] = true
+	}
+	found := false
 	if sess := s.acp.session(run); sess != nil {
-		sess.LetGo()
+		found = sess.LetGo(tags)
 	}
-	for _, q := range s.acp.letGoBehind(run) {
+	for _, q := range s.acp.letGoBehind(run, tags) {
 		q.NotTaken()
+		found = true
 	}
-	for _, p := range s.letGoParked(run) {
+	for _, h := range s.acp.letGoOpening(run, tags) {
+		if h.drop != nil {
+			h.drop(acphost.ErrNotTaken)
+		}
+		found = true
+	}
+	for _, p := range s.letGoParked(run, tags) {
 		if p.delivered != nil {
 			p.delivered(acphost.ErrNotTaken)
 		}
+		found = true
 	}
+	return found
 }
 
-// letGoParked takes the messages people sent run out of the prompts parked
-// for it.
-func (s *Scheduler) letGoParked(run domain.RunID) []parkedPrompt {
+// letGoParked takes the messages tags names out of the prompts parked for
+// run.
+func (s *Scheduler) letGoParked(run domain.RunID, tags map[string]bool) []parkedPrompt {
 	s.parkedMu.Lock()
 	defer s.parkedMu.Unlock()
 	q := s.parked[run]
@@ -88,7 +117,7 @@ func (s *Scheduler) letGoParked(run domain.RunID) []parkedPrompt {
 	}
 	var taken, kept []parkedPrompt
 	for _, p := range q.prompts {
-		if p.prompt.MessageID != "" {
+		if p.prompt.MessageID != "" && tags[p.prompt.MessageID] {
 			taken = append(taken, p)
 		} else {
 			kept = append(kept, p)
@@ -102,14 +131,34 @@ func (s *Scheduler) letGoParked(run domain.RunID) []parkedPrompt {
 	return taken
 }
 
-// letGoBehind takes the messages people sent run out of the prompts a save
-// took off its queue.
-func (d *acpDriver) letGoBehind(run domain.RunID) []acphost.Queued {
+// letGoOpening takes the messages tags names out of the prompts held while
+// run's launch opens its session.
+func (d *acpDriver) letGoOpening(run domain.RunID, tags map[string]bool) []heldOpen {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	o := d.opening[run]
+	if o == nil {
+		return nil
+	}
+	var taken []heldOpen
+	o.held = slices.DeleteFunc(o.held, func(h heldOpen) bool {
+		if h.tag == "" || !tags[h.tag] {
+			return false
+		}
+		taken = append(taken, h)
+		return true
+	})
+	return taken
+}
+
+// letGoBehind takes the messages tags names out of the prompts a save took
+// off run's queue.
+func (d *acpDriver) letGoBehind(run domain.RunID, tags map[string]bool) []acphost.Queued {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var taken, kept []acphost.Queued
 	for _, q := range d.behind[run] {
-		if q.Tag() != "" {
+		if q.Tag() != "" && tags[q.Tag()] {
 			taken = append(taken, q)
 		} else {
 			kept = append(kept, q)

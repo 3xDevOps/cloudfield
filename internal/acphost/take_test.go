@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -12,7 +14,7 @@ import (
 
 // takeHooks records each Take and GiveBack in the agent's own log, so the
 // log shows each next to the writes the agent received, and refuses those
-// refused names.
+// refused names. Each Confirm goes to a.confirmed.
 func takeHooks(a *steerQueuedAgent, refused map[string]bool) Config {
 	hook := func(how string) func(string) error {
 		return func(tag string) error {
@@ -25,7 +27,22 @@ func takeHooks(a *steerQueuedAgent, refused map[string]bool) Config {
 			return nil
 		}
 	}
-	return Config{Take: hook("take"), GiveBack: hook("give back")}
+	return Config{Take: hook("take"), GiveBack: hook("give back"), Confirm: func(tag string) {
+		a.mu.Lock()
+		a.confirmed = append(a.confirmed, tag)
+		a.mu.Unlock()
+	}}
+}
+
+// awaitConfirmed waits until the writes of exactly want, in order, were
+// confirmed.
+func (a *steerQueuedAgent) awaitConfirmed(t *testing.T, want ...string) {
+	t.Helper()
+	waitFor(t, fmt.Sprintf("the writes of %q confirmed", want), func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return slices.Equal(a.confirmed, want)
+	})
 }
 
 // A person's message reaches the agent only right after its take: at a
@@ -48,6 +65,40 @@ func TestEveryTaggedPromptIsTakenRightBeforeTheAgentGetsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.await(t, "prompt first", "take b", "steer b", "take a", "prompt a", "take c", "prompt c")
+	a.awaitConfirmed(t, "b", "a", "c")
+}
+
+// A message taken at a turn's end is confirmed only once its prompt is
+// written to the agent, not while the prompt is still being built.
+func TestATakenMessageIsConfirmedOnlyOnceWritten(t *testing.T) {
+	t.Parallel()
+	a := newSteerQueuedAgent(t, loadFixture(t, "claude"), injected)
+	s, _ := startMock(t, a.mockAgent, takeHooks(a, nil))
+	if _, err := s.Prompt(context.Background(), textPrompt("first"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	a.await(t, "prompt first")
+	building, built := make(chan struct{}), make(chan struct{})
+	rebuild := func(_ context.Context, blocks []acp.ContentBlock) ([]acp.ContentBlock, func()) {
+		close(building)
+		<-built
+		return blocks, func() {}
+	}
+	if r, err := s.Prompt(WithRebuild(WithTag(context.Background(), "r"), rebuild), textPrompt("r"), false, nil); err != nil || r.Outcome != OutcomeQueued {
+		t.Fatalf("queue r: %+v %v", r, err)
+	}
+	close(a.release)
+	<-building
+	a.await(t, "prompt first", "take r")
+	a.mu.Lock()
+	early := slices.Clone(a.confirmed)
+	a.mu.Unlock()
+	if len(early) != 0 {
+		t.Fatalf("confirmed %q before the prompt was written", early)
+	}
+	close(built)
+	a.await(t, "prompt first", "take r", "prompt r")
+	a.awaitConfirmed(t, "r")
 }
 
 // A person's message whose take is refused, as once protection cancelled
@@ -140,6 +191,12 @@ func TestASteerTheAgentDidNotGetIsGivenBackBeforeItIsHandedOverAgain(t *testing.
 				t.Fatalf("a reported %v, want ErrNotTaken", err)
 			}
 			a.await(t, "prompt first", "take a", "steer a", "give back a")
+			a.mu.Lock()
+			confirmed := slices.Clone(a.confirmed)
+			a.mu.Unlock()
+			if len(confirmed) != 0 {
+				t.Fatalf("confirmed %q, a steer the agent did not get", confirmed)
+			}
 			continue
 		}
 		if steerErr != nil {

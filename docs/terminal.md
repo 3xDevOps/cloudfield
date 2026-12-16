@@ -125,11 +125,14 @@ If a controller disconnects, its lease is held for 15 seconds. Only the same
 tab can reclaim it in that time. After that, anyone with permission can take it.
 
 The session owner or an admin can turn on protection. It immediately removes the
-current controller and cancels every message the agent has not taken yet,
-wherever it waits: for the member in control, behind the running turn, or for
-the session's sandbox, agent or conversation. Each reads **Cancelled**, with
-why, as soon as protection is on; a message the agent already took reads
-**Sent**. While protected, other members cannot message the session.
+current controller and cancels every message of another member that the agent
+has not taken yet, wherever it waits: for the member in control, behind the
+running turn, or for the session's sandbox, agent or conversation. Each reads
+**Cancelled**, with why, as soon as protection is on; a message the agent
+already took reads **Sent**. The owner's and admins' messages stay waiting and
+reach the agent, unless their sender is no longer the owner or an admin when
+the agent takes them. While protected, other members cannot message the
+session.
 
 While you control a [subsession](teams.md#subsessions), mail from its parent waits
 and shows as `held`; it is delivered when you **Release** or leave the session

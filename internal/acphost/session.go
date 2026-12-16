@@ -141,8 +141,10 @@ type Config struct {
 	// error, which wraps ErrNotTaken, stops the write. GiveBack has one the
 	// agent did not get after all wait again, with the same error when it
 	// may not. Both are called under the session's lock and must not wait
-	// on the session.
+	// on the session. Confirm, called without that lock, records that the
+	// write of a prompt Take let through is done.
 	Take, GiveBack func(tag string) error
+	Confirm        func(tag string)
 	// OnPart, when set, is called as each request that opens the session
 	// returns, answered or not: initialize, then session_resume,
 	// session_load or session_new as Start sends them.
@@ -465,6 +467,7 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 		r = gatedReader{open: adopted, r: r}
 	}
 	s.conn = newConn(r, w, s, cfg.Logger)
+	s.conn.w.written = s.confirm
 	s.conn.autoAllow = cfg.AutoAllow
 	s.conn.autoAnswer = cfg.AutoAnswer
 	// With subagent sessions, Claude's adapter withholds the Agent and Task

@@ -1420,6 +1420,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		TitleLookup:     titleLookup,
 		Take:            d.s.take,
 		GiveBack:        d.s.giveBack,
+		Confirm:         d.s.confirm,
 		OnState: func(st acphost.TurnState) {
 			<-published
 			// A turn the driver ends by closing its session reports

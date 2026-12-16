@@ -21,9 +21,9 @@ func TestATurnEndingDuringProtectLeavesNoMessageQueued(t *testing.T) {
 	const body = "behind the ending turn"
 	e, _, run := workingACP(t)
 	room, send, sub := protectedRoom(t, e, run, func(cfg *collab.Config) {
-		cfg.LetGo = func(id domain.RunID) {
+		cfg.LetGo = func(id domain.RunID, ids []string) bool {
 			endTheTurn(t, e, id)
-			e.sched.LetGoMessages(id)
+			return e.sched.LetGoMessages(id, ids)
 		}
 	})
 	id := queuedSend(t, send, body)
@@ -35,17 +35,15 @@ func TestATurnEndingDuringProtectLeavesNoMessageQueued(t *testing.T) {
 }
 
 // hookedRoomStore is the store a room writes through, calling transition
-// before a message is recorded as sent.
+// before a message is recorded as sent and waiting for the agent.
 type hookedRoomStore struct {
 	*store.DB
 	transition func(id string)
 }
 
-func (s hookedRoomStore) TransitionRoomMessage(ctx context.Context, id string, state store.RoomMessageState, at *time.Time, failure *store.RoomMessageFailure) error {
-	if state == store.RoomMessageSent {
-		s.transition(id)
-	}
-	return s.DB.TransitionRoomMessage(ctx, id, state, at, failure)
+func (s hookedRoomStore) MarkRoomMessageWaiting(ctx context.Context, id string, at time.Time, cause string) (bool, error) {
+	s.transition(id)
+	return s.DB.MarkRoomMessageWaiting(ctx, id, at, cause)
 }
 
 // The member in control sends a message that waits behind the turn while

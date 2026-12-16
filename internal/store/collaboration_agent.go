@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
 )
 
 func (d *DB) MarkRoomMessageAgentQueued(ctx context.Context, id string) (bool, error) {
@@ -41,16 +42,16 @@ func (d *DB) SettleRoomMessageAgentDelivery(ctx context.Context, id string, fail
 	var res sql.Result
 	if failure == nil {
 		res, err = d.db.ExecContext(ctx, `UPDATE room_messages SET agent_delivery = ?, updated_at = ?
-			WHERE id = ? AND state IN (?, ?) AND agent_delivery IN ('', ?, ?)`,
-			AgentDelivered, now, id, RoomMessageSent, RoomMessageUncertain, AgentQueued, AgentDelivered)
+			WHERE id = ? AND state IN (?, ?) AND agent_delivery IN ('', ?, ?, ?)`,
+			AgentDelivered, now, id, RoomMessageSent, RoomMessageUncertain, AgentQueued, AgentTaken, AgentDelivered)
 	} else {
 		failureJSON, marshalErr := marshalCollaborationJSON(failure, "")
 		if marshalErr != nil {
 			return false, fmt.Errorf("store: settle room message delivery failure: %w", marshalErr)
 		}
 		res, err = d.db.ExecContext(ctx, `UPDATE room_messages SET state = ?, failure = ?, updated_at = ?
-			WHERE id = ? AND state IN (?, ?) AND agent_delivery IN ('', ?, ?)`,
-			RoomMessageNotSent, nullableJSON(failureJSON), now, id, RoomMessageSent, RoomMessageUncertain, AgentQueued, AgentDelivered)
+			WHERE id = ? AND state IN (?, ?) AND agent_delivery IN ('', ?, ?, ?)`,
+			RoomMessageNotSent, nullableJSON(failureJSON), now, id, RoomMessageSent, RoomMessageUncertain, AgentQueued, AgentTaken, AgentDelivered)
 	}
 	if err != nil {
 		return false, fmt.Errorf("store: settle room message %s delivery: %w", id, err)
@@ -74,8 +75,8 @@ func (d *DB) MarkRoomMessageAgentUncertain(ctx context.Context, id string, failu
 		return false, fmt.Errorf("store: mark room message uncertain: %w", err)
 	}
 	res, err := d.db.ExecContext(ctx, `UPDATE room_messages SET state = ?, agent_delivery = '', failure = ?, updated_at = ?
-		WHERE id = ? AND state = ? AND agent_delivery IN (?, ?)`,
-		RoomMessageUncertain, nullableJSON(failureJSON), now, id, RoomMessageSent, AgentQueued, AgentDelivered)
+		WHERE id = ? AND state = ? AND agent_delivery IN (?, ?, ?)`,
+		RoomMessageUncertain, nullableJSON(failureJSON), now, id, RoomMessageSent, AgentQueued, AgentTaken, AgentDelivered)
 	if err != nil {
 		return false, fmt.Errorf("store: mark room message %s uncertain: %w", id, err)
 	}
@@ -114,6 +115,43 @@ func (d *DB) DropAgentQueuedRoomMessages(ctx context.Context, failure *RoomMessa
 	return ids, nil
 }
 
+// UnconfirmRoomMessages records each message an earlier server process took
+// for its agent before before, but did not record written to it, as
+// uncertain with failure: the write may not have happened.
+func (d *DB) UnconfirmRoomMessages(ctx context.Context, before time.Time, failure *RoomMessageFailure) ([]string, error) {
+	beforeN, err := encodeTime(before)
+	if err != nil {
+		return nil, err
+	}
+	now, err := encodeTime(time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	failureJSON, err := marshalCollaborationJSON(failure, "")
+	if err != nil {
+		return nil, fmt.Errorf("store: unconfirm room messages: %w", err)
+	}
+	rows, err := d.db.QueryContext(ctx, `UPDATE room_messages SET state = ?, agent_delivery = '', failure = ?, updated_at = ?
+		WHERE state IN (?, ?) AND agent_delivery = ? AND updated_at < ? RETURNING id`,
+		RoomMessageUncertain, nullableJSON(failureJSON), now, RoomMessageSent, RoomMessageUncertain, AgentTaken, beforeN)
+	if err != nil {
+		return nil, fmt.Errorf("store: unconfirm room messages: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("store: unconfirm room messages: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: unconfirm room messages: %w", err)
+	}
+	return ids, nil
+}
+
 // ListAgentQueuedRoomMessages lists the steers that were queued behind an
 // agent turn before before, oldest first.
 func (d *DB) ListAgentQueuedRoomMessages(ctx context.Context, before time.Time) ([]*RoomMessage, error) {
@@ -128,6 +166,38 @@ func (d *DB) ListAgentQueuedRoomMessages(ctx context.Context, before time.Time) 
 		return nil, fmt.Errorf("store: list queued room messages: %w", err)
 	}
 	return collect(rows, scanRoomMessage)
+}
+
+// MarkRoomMessageWaiting records message id, claimed for delivery or sent
+// before, as sent at and waiting for the agent, with the cause its session
+// holds it for, in one write. It reports false once the session settled the
+// message first.
+func (d *DB) MarkRoomMessageWaiting(ctx context.Context, id string, at time.Time, cause string) (bool, error) {
+	if id == "" {
+		return false, errors.New("store: mark room message waiting: id is required")
+	}
+	atN, err := encodeTime(at)
+	if err != nil {
+		return false, err
+	}
+	now, err := encodeTime(time.Now().UTC())
+	if err != nil {
+		return false, err
+	}
+	res, err := d.db.ExecContext(ctx, `UPDATE room_messages SET
+		delivered_at = CASE state WHEN ? THEN delivered_at ELSE ? END,
+		failure = CASE state WHEN ? THEN failure ELSE NULL END,
+		state = ?, agent_delivery = ?, cause = ?, updated_at = ?
+		WHERE id = ? AND (state = ? AND agent_delivery IN ('', ?)
+			OR state = ? AND agent_delivery = ''
+			OR state = ? AND agent_delivery = '' AND (deliver_after IS NULL OR deliver_after <= ?))`,
+		RoomMessageSent, atN, RoomMessageSent,
+		RoomMessageSent, AgentQueued, cause, now,
+		id, RoomMessageSent, AgentQueued, RoomMessageUncertain, RoomMessageQueued, now)
+	if err != nil {
+		return false, fmt.Errorf("store: mark room message %s waiting: %w", id, err)
+	}
+	return affected(res)
 }
 
 func (d *DB) MarkRoomMessageAwaiting(ctx context.Context, id, cause string) (bool, error) {
@@ -201,50 +271,125 @@ func (d *DB) TakeBackRoomMessage(ctx context.Context, id string, by domain.Membe
 	return fmt.Errorf("store: take back room message %s: it no longer waits for the agent: %w", id, ErrConflict)
 }
 
-// unprotected limits an update of room_messages to the rows of sessions that
-// are not protected.
-const unprotected = `NOT EXISTS (SELECT 1 FROM visible_runs r WHERE r.id = room_messages.run_id AND r.protected <> 0)`
+// passesProtection reports whether message id may reach its session's agent
+// as far as protection goes: its session is not protected, or its sender may
+// change that protection now, as the session's owner or an admin.
+func passesProtection(ctx context.Context, tx *sql.Tx, id string) (bool, error) {
+	var (
+		protected bool
+		sender    domain.MemberID
+		ws        domain.WorkspaceID
+		owner     domain.MemberID
+	)
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(r.protected, 0), m.actor_id, m.workspace_id, COALESCE(r.member_id, '')
+		FROM room_messages m LEFT JOIN visible_runs r ON r.id = m.run_id WHERE m.id = ?`, id).Scan(&protected, &sender, &ws, &owner)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return true, nil
+	case err != nil:
+		return false, err
+	case !protected:
+		return true, nil
+	}
+	return mayProtect(ctx, tx, sender, ws, owner)
+}
+
+// mayProtect reports whether member may change the protection of a session
+// owner owns in ws, by permissions.Protect on the member as stored now.
+func mayProtect(ctx context.Context, tx *sql.Tx, member domain.MemberID, ws domain.WorkspaceID, owner domain.MemberID) (bool, error) {
+	actor := permissions.Actor{ID: member}
+	err := tx.QueryRowContext(ctx, `SELECT role FROM members WHERE id = ? AND pending = 0 AND merged_into = ''`, member).Scan(&actor.Role)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if actor.Access, err = memberWorkspaces(ctx, tx, member); err != nil {
+		return false, err
+	}
+	return permissions.Check(permissions.Protect, actor, permissions.Target{Workspace: ws, Owner: owner}) == nil, nil
+}
 
 // TakeRoomMessage records that message id is handed to its session's agent
 // now; a person's message reaches the agent only through this write. A
 // message waits while it is sent and not delivered yet, or claimed for a
 // delivery still under way. It reports false, writing nothing, once the
-// message no longer waits or its session is protected.
+// message no longer waits, and ErrProtected once its session is protected
+// and its sender is not the session's owner or an admin. The message reads
+// taken until ConfirmRoomMessage records the write to the agent done.
 func (d *DB) TakeRoomMessage(ctx context.Context, id string) (bool, error) {
 	if id == "" {
 		return false, errors.New("store: take room message: id is required")
 	}
-	now, err := encodeTime(time.Now().UTC())
-	if err != nil {
-		return false, err
-	}
-	res, err := d.db.ExecContext(ctx, `UPDATE room_messages SET agent_delivery = ?, updated_at = ?
-		WHERE id = ? AND (state = ? AND agent_delivery IN ('', ?) OR state = ? AND agent_delivery = '') AND `+unprotected,
-		AgentDelivered, now, id, RoomMessageSent, AgentQueued, RoomMessageUncertain)
-	if err != nil {
-		return false, fmt.Errorf("store: take room message %s: %w", id, err)
-	}
-	return affected(res)
+	return d.handOver(ctx, "take", id, func(now int64) (string, []any) {
+		return `UPDATE room_messages SET agent_delivery = ?, updated_at = ?
+			WHERE id = ? AND (state = ? AND agent_delivery IN ('', ?) OR state = ? AND agent_delivery = '')`,
+			[]any{AgentTaken, now, id, RoomMessageSent, AgentQueued, RoomMessageUncertain}
+	})
 }
 
 // GiveBackRoomMessage has message id, which TakeRoomMessage took and the
-// agent did not get, wait for the agent again. It reports false, writing
-// nothing, once the message's session is protected.
+// agent did not get, wait for the agent again. It reports ErrProtected,
+// writing nothing, as TakeRoomMessage does.
 func (d *DB) GiveBackRoomMessage(ctx context.Context, id string) (bool, error) {
 	if id == "" {
 		return false, errors.New("store: give back room message: id is required")
 	}
+	return d.handOver(ctx, "give back", id, func(now int64) (string, []any) {
+		return `UPDATE room_messages SET agent_delivery = CASE state WHEN ? THEN ? ELSE '' END, updated_at = ?
+			WHERE id = ? AND state IN (?, ?) AND agent_delivery IN (?, ?)`,
+			[]any{RoomMessageSent, AgentQueued, now, id, RoomMessageSent, RoomMessageUncertain, AgentTaken, AgentDelivered}
+	})
+}
+
+// handOver runs the update write builds at now when message id passes its
+// session's protection.
+func (d *DB) handOver(ctx context.Context, what, id string, write func(now int64) (string, []any)) (bool, error) {
 	now, err := encodeTime(time.Now().UTC())
 	if err != nil {
 		return false, err
 	}
-	res, err := d.db.ExecContext(ctx, `UPDATE room_messages SET agent_delivery = CASE state WHEN ? THEN ? ELSE '' END, updated_at = ?
-		WHERE id = ? AND state IN (?, ?) AND agent_delivery = ? AND `+unprotected,
-		RoomMessageSent, AgentQueued, now, id, RoomMessageSent, RoomMessageUncertain, AgentDelivered)
+	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, fmt.Errorf("store: give back room message %s: %w", id, err)
+		return false, fmt.Errorf("store: %s room message %s: begin: %w", what, id, err)
 	}
-	return affected(res)
+	defer func() { _ = tx.Rollback() }()
+	passes, err := passesProtection(ctx, tx, id)
+	if err != nil {
+		return false, fmt.Errorf("store: %s room message %s: %w", what, id, err)
+	}
+	if !passes {
+		return false, ErrProtected
+	}
+	update, args := write(now)
+	res, err := tx.ExecContext(ctx, update, args...)
+	if err != nil {
+		return false, fmt.Errorf("store: %s room message %s: %w", what, id, err)
+	}
+	done, err := affected(res)
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("store: %s room message %s: commit: %w", what, id, err)
+	}
+	return done, nil
+}
+
+// ConfirmRoomMessage records that the write handing taken message id to its
+// agent is done.
+func (d *DB) ConfirmRoomMessage(ctx context.Context, id string) error {
+	now, err := encodeTime(time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	if _, err := d.db.ExecContext(ctx, `UPDATE room_messages SET agent_delivery = ?, updated_at = ?
+		WHERE id = ? AND state IN (?, ?) AND agent_delivery = ?`,
+		AgentDelivered, now, id, RoomMessageSent, RoomMessageUncertain, AgentTaken); err != nil {
+		return fmt.Errorf("store: confirm room message %s: %w", id, err)
+	}
+	return nil
 }
 
 func affected(res sql.Result) (bool, error) {

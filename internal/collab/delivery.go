@@ -145,6 +145,9 @@ func (s *Service) deliver(ctx context.Context, msg *store.RoomMessage, actor *do
 			// The message is claimed and nothing reached the agent.
 			return ReceiptNotSent, "", &store.RoomMessageFailure{Code: "prompt_not_sent", Message: "the server did not get to deliver it: " + err.Error()}
 		}
+		if errors.Is(err, domain.ErrPromptRefused) {
+			return ReceiptNotSent, "", &store.RoomMessageFailure{Code: "agent_refused", Message: err.Error()}
+		}
 		if ClassifyReceipt(err) != ReceiptNotSent {
 			return ReceiptUncertain, "", nil
 		}
@@ -241,18 +244,33 @@ type notSentError struct{ failure *store.RoomMessageFailure }
 
 func (e notSentError) Error() string { return e.failure.Message }
 
+// unconfirm records each message an earlier server process took for its
+// agent, but did not record written to it, as uncertain: its sender reads
+// that the agent may not have it.
+func (s *Service) unconfirm(ctx context.Context) error {
+	ids, err := s.cfg.Store.UnconfirmRoomMessages(ctx, s.bootAt, &store.RoomMessageFailure{Code: "write_uncertain", Message: "the server stopped while handing the message to the agent, which may not have it", Retryable: true})
+	if err != nil {
+		return fmt.Errorf("collab: settle messages taken before the restart: %w", err)
+	}
+	return s.publishIDs(ctx, ids)
+}
+
 func (s *Service) dropAgentQueued(ctx context.Context) error {
 	ids, err := s.cfg.Store.DropAgentQueuedRoomMessages(ctx, &store.RoomMessageFailure{Code: "agent_disconnected", Message: acphost.ErrClosed.Error()})
 	if err != nil {
 		return fmt.Errorf("collab: settle messages queued before the restart: %w", err)
 	}
+	return s.publishIDs(ctx, ids)
+}
+
+func (s *Service) publishIDs(ctx context.Context, ids []string) error {
 	for _, id := range ids {
 		msg, err := s.cfg.Store.GetRoomMessage(ctx, id)
 		if err != nil {
-			return fmt.Errorf("collab: read dropped message %s: %w", id, err)
+			return fmt.Errorf("collab: read settled message %s: %w", id, err)
 		}
 		if err := s.publishMessage(ctx, msg); err != nil {
-			return fmt.Errorf("collab: publish dropped message %s: %w", id, err)
+			return fmt.Errorf("collab: publish settled message %s: %w", id, err)
 		}
 	}
 	return nil
@@ -353,31 +371,23 @@ func withRedelivery(ctx context.Context) context.Context {
 func Redelivered(ctx context.Context) bool { return ctx.Value(redelivery{}) != nil }
 
 // recordQueued records msg, which the session holds for its agent, as sent
-// and waiting for the agent, with why the session holds it. One sent again
-// after a restart was sent already; one the session settled first keeps
-// what it settled.
+// and waiting for the agent, with why the session holds it, in one write.
+// One sent again after a restart was sent already; one the session settled
+// first keeps what it settled. When the write fails the session lets go of
+// msg, which then never reached the agent.
 func (s *Service) recordQueued(ctx context.Context, msg *store.RoomMessage) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentDeliveryTimeout)
 	defer cancel()
-	now := s.now()
-	if err := s.cfg.Store.TransitionRoomMessage(ctx, msg.ID, store.RoomMessageSent, &now, nil); err != nil && !errors.Is(err, store.ErrConflict) {
-		return err
-	}
-	return s.markAgentQueued(ctx, msg)
-}
-
-// markAgentQueued records that the agent has not taken msg yet, with the
-// cause when the session itself holds it.
-func (s *Service) markAgentQueued(ctx context.Context, msg *store.RoomMessage) error {
-	if held, ok := s.cfg.Store.(store.OpenRoomRequestStore); ok && s.cfg.Awaiting != nil {
+	var cause string
+	if s.cfg.Awaiting != nil {
 		s.heldMu.Lock()
 		defer s.heldMu.Unlock()
-		if cause := s.cfg.Awaiting(msg.RunID, msg.ID); cause != "" {
-			_, err := held.MarkRoomMessageAwaiting(ctx, msg.ID, cause)
-			return err
-		}
+		cause = s.cfg.Awaiting(msg.RunID, msg.ID)
 	}
-	_, err := s.cfg.Store.MarkRoomMessageAgentQueued(ctx, msg.ID)
+	_, err := s.cfg.Store.MarkRoomMessageWaiting(ctx, msg.ID, s.now(), cause)
+	if err != nil && s.cfg.LetGo != nil && s.cfg.LetGo(msg.RunID, []string{msg.ID}) {
+		return fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
+	}
 	return err
 }
 

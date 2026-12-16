@@ -9,22 +9,77 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/collab"
+	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // protectedRoom is run's room wired to the scheduler as the server wires
-// it, its send, and the room message events published for run. opts
-// change its configuration after that wiring.
+// it, the send of a teammate in control of run, who is neither its owner
+// nor an admin, and the room message events published for run. opts change
+// its configuration after that wiring.
 func protectedRoom(t *testing.T, e *testEnv, run *domain.Run, opts ...func(*collab.Config)) (*collab.Service, func(string, bool) (collab.Result, error), events.Subscription) {
+	t.Helper()
+	return protectedRoomAs(t, e, run, addMember(t, e, "Lin", domain.RoleCollaborator).ID, opts...)
+}
+
+// addMember adds a member with role who reaches e's workspace, as its owner
+// for an admin, and has e's member, run owner in these tests, reach it too.
+func addMember(t *testing.T, e *testEnv, name string, role domain.Role) *domain.Member {
+	t.Helper()
+	m := &domain.Member{DisplayName: name, PublicKey: testPublicKey(t), Color: "#4363d8", Role: role}
+	err := e.db.CreateMember(t.Context(), m)
+	if err == nil && role == domain.RoleAdmin {
+		_, err = e.db.SetWorkspaceOwner(t.Context(), e.ws.ID, m.ID, "")
+	} else if err == nil {
+		err = e.db.GrantWorkspace(t.Context(), e.ws.ID, m.ID, "")
+	}
+	if err == nil {
+		err = e.db.GrantWorkspace(t.Context(), e.ws.ID, e.member.ID, "")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// roomSenderAs is a room for run, and sender's post of body under body as
+// its idempotency key, made in control of run: sender takes control for the
+// post and lets go of it after.
+func roomSenderAs(t *testing.T, e *testEnv, run *domain.Run, sender domain.MemberID, opts ...func(*collab.Config)) (*collab.Service, func(body string, steer bool) (collab.Result, error)) {
+	t.Helper()
+	cfg := collab.Config{Store: e.db, Runs: storetest.Unscoped{DB: e.db}, Workspaces: e.db, Bus: e.bus, Control: control.New(control.Config{}), Inject: e.sched.Inject, SteerQueued: e.sched.SteerQueued}
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	room, err := collab.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return room, func(body string, steer bool) (collab.Result, error) {
+		lease, _, err := cfg.Control.Acquire(string(run.ID), string(sender), "session", false)
+		if err != nil {
+			return collab.Result{}, err
+		}
+		defer func() { _ = cfg.Control.Release(string(run.ID), sender, lease.SessionID, lease.Generation) }()
+		return room.Post(t.Context(), collab.MessageInput{
+			WorkspaceID: e.ws.ID, RunID: run.ID, ActorID: sender, Kind: store.RoomMessageSteerRequest,
+			Body: body, IdempotencyKey: body, ControllerSessionID: lease.SessionID, ControllerGeneration: lease.Generation, Steer: steer,
+		})
+	}
+}
+
+// protectedRoomAs is protectedRoom with sender, in control of run, sending.
+func protectedRoomAs(t *testing.T, e *testEnv, run *domain.Run, sender domain.MemberID, opts ...func(*collab.Config)) (*collab.Service, func(string, bool) (collab.Result, error), events.Subscription) {
 	t.Helper()
 	sub, err := e.bus.Subscribe(t.Context(), events.SubscribeOptions{Filter: events.Filter{Run: run.ID, Types: []events.Type{events.TypeRoomMessage}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sub.Close() })
-	room, send := roomSender(t, e, run, append([]func(*collab.Config){func(cfg *collab.Config) {
+	room, send := roomSenderAs(t, e, run, sender, append([]func(*collab.Config){func(cfg *collab.Config) {
 		cfg.Awaiting, cfg.TakeBackHeld, cfg.LetGo = e.sched.Awaiting, e.sched.TakeBackHeld, e.sched.LetGoMessages
 	}}, opts...)...)
 	e.sched.UseHoldChanged(room.HoldChanged)
@@ -143,9 +198,10 @@ func nothingHeld(t *testing.T, e *testEnv, run domain.RunID) {
 func TestProtectCancelsAMessageWaitingForTheMemberInControl(t *testing.T) {
 	t.Parallel()
 	e, _, run := workingACP(t)
-	room, _, sub := protectedRoom(t, e, run)
+	mate := addMember(t, e, "Lin", domain.RoleCollaborator)
+	room, _, sub := protectedRoomAs(t, e, run, mate.ID)
 	r, err := room.Post(t.Context(), collab.MessageInput{
-		WorkspaceID: e.ws.ID, RunID: run.ID, ActorID: e.member.ID, Kind: store.RoomMessageSteerRequest,
+		WorkspaceID: e.ws.ID, RunID: run.ID, ActorID: mate.ID, Kind: store.RoomMessageSteerRequest,
 		Body: "waits for approval", IdempotencyKey: "waits", ControllerSessionID: "an-earlier-session", ControllerGeneration: 1,
 	})
 	if err != nil || r.Message.State != store.RoomMessageQueued {

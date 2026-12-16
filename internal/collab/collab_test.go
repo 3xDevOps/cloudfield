@@ -245,6 +245,24 @@ func (s *collabStore) MarkRoomMessageAgentQueued(_ context.Context, id string) (
 	m.AgentDelivery = store.AgentQueued
 	return true, nil
 }
+func (s *collabStore) MarkRoomMessageWaiting(_ context.Context, id string, at time.Time, cause string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := s.messages[id]
+	waits := m != nil && (m.State == store.RoomMessageUncertain && m.AgentDelivery == "" ||
+		m.State == store.RoomMessageSent && (m.AgentDelivery == "" || m.AgentDelivery == store.AgentQueued))
+	if !waits {
+		return false, nil
+	}
+	if m.State != store.RoomMessageSent {
+		m.State, m.DeliveredAt, m.Failure = store.RoomMessageSent, &at, nil
+	}
+	m.AgentDelivery, m.Cause = store.AgentQueued, cause
+	return true, nil
+}
+func (s *collabStore) UnconfirmRoomMessages(context.Context, time.Time, *store.RoomMessageFailure) ([]string, error) {
+	return nil, nil
+}
 func (s *collabStore) MarkRoomMessageAgentUncertain(_ context.Context, id string, failure *store.RoomMessageFailure) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

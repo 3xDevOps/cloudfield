@@ -99,13 +99,15 @@ func (q Queued) NotTaken() {
 	}
 }
 
-// LetGo takes the prompts sent with WithTag off the queue behind the turn,
-// telling each sender that it was not handed to the agent.
-func (s *Session) LetGo() {
+// LetGo takes the prompts sent with WithTag(tag) for a tag in tags off the
+// queue behind the turn, telling each sender that it was not handed to the
+// agent, and reports whether it found any.
+func (s *Session) LetGo(tags map[string]bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	n := len(s.queue)
 	s.queue = slices.DeleteFunc(s.queue, func(q queuedPrompt) bool {
-		if q.tag == "" {
+		if q.tag == "" || !tags[q.tag] {
 			return false
 		}
 		if q.delivered != nil {
@@ -113,6 +115,7 @@ func (s *Session) LetGo() {
 		}
 		return true
 	})
+	return len(s.queue) < n
 }
 
 func blocksText(blocks []acp.ContentBlock) string {
@@ -172,6 +175,14 @@ func (s *Session) takeLocked(tag string) error {
 		return nil
 	}
 	return s.cfg.Take(tag)
+}
+
+// confirm has Config.Confirm record that the write of the prompt tagged tag
+// to the agent is done.
+func (s *Session) confirm(tag string) {
+	if tag != "" && s.cfg.Confirm != nil {
+		s.cfg.Confirm(tag)
+	}
 }
 
 // giveBackLocked has Config.GiveBack record that the prompt tagged tag,
@@ -345,6 +356,9 @@ func (s *Session) steerLocked(ctx context.Context, q queuedPrompt, now func(erro
 	done()
 	if err != nil {
 		return Receipt{}, err
+	}
+	if outcome == OutcomeInjected || outcome == "startedNewTurn" {
+		s.confirm(tag)
 	}
 	var cancelErr error
 	if outcome == "startedNewTurn" {

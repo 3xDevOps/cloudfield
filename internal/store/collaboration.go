@@ -51,6 +51,9 @@ type AgentDelivery string
 const (
 	AgentQueued    AgentDelivery = "queued"
 	AgentDelivered AgentDelivery = "delivered"
+	// AgentTaken is a message handed to the agent whose write to it is not
+	// recorded done yet; one a server exit left taken reads uncertain.
+	AgentTaken AgentDelivery = "taken"
 )
 
 // The causes RoomMessage.Cause names: the session has no sandbox, its agent
@@ -104,7 +107,7 @@ type RoomMessageFailure struct {
 
 // ProtectedFailure is why a message its session's protection kept from the
 // agent did not reach it, cancelled or not sent.
-var ProtectedFailure = RoomMessageFailure{Code: "session_protected", Message: "the session was protected before delivery; it takes no messages until it is unprotected"}
+var ProtectedFailure = RoomMessageFailure{Code: "session_protected", Message: "the session was protected before delivery; it takes no messages but its owner's and admins' until it is unprotected"}
 
 // ErrProtected is the error of a message a protected session did not take:
 // its failure is ProtectedFailure.
@@ -359,6 +362,8 @@ type RoomMessageStore interface {
 	// MarkRoomMessageAgentUncertain records a queued steer as uncertain with
 	// failure. It returns false when the steer was no longer queued.
 	MarkRoomMessageAgentUncertain(context.Context, string, *RoomMessageFailure) (bool, error)
+	MarkRoomMessageWaiting(ctx context.Context, id string, at time.Time, cause string) (bool, error)
+	UnconfirmRoomMessages(context.Context, time.Time, *RoomMessageFailure) ([]string, error)
 	DropAgentQueuedRoomMessages(context.Context, *RoomMessageFailure) ([]string, error)
 	ListAgentQueuedRoomMessages(context.Context, time.Time) ([]*RoomMessage, error)
 }
@@ -388,10 +393,13 @@ type OpenRoomRequestStore interface {
 	// waits.
 	TakeBackRoomMessage(ctx context.Context, id string, by domain.MemberID, at time.Time) error
 	// TakeRoomMessage records that a message is handed to the agent now,
-	// right before the write to it; GiveBackRoomMessage has one the agent
-	// did not get wait again. Each reports false once the message's session
-	// is protected, and Take once the message no longer waits.
+	// right before the write to it, and ConfirmRoomMessage that the write
+	// is done; GiveBackRoomMessage has one the agent did not get wait
+	// again. Take and GiveBack report ErrProtected once the message's
+	// session is protected and its sender is not the session's owner or an
+	// admin, and Take false once the message no longer waits.
 	TakeRoomMessage(ctx context.Context, id string) (bool, error)
+	ConfirmRoomMessage(ctx context.Context, id string) error
 	GiveBackRoomMessage(ctx context.Context, id string) (bool, error)
 }
 
@@ -918,38 +926,71 @@ func (d *DB) SetRunProtectedAndCancelQueuedSteerRequests(ctx context.Context, ru
 		}
 		return nil, nil
 	}
-	// Every message that waits for the agent, held for moderation or sent
-	// and not taken yet, is cancelled. A mail wake notice is the server's,
-	// so it keeps no failure for a person to read.
+	// Every message of another member that waits for the agent, held for
+	// moderation or sent and not taken yet, is cancelled; the owner's and
+	// admins' wait on. A mail wake notice is the server's whoever it is sent
+	// as: it is cancelled, and keeps no failure for a person to read.
 	const waiting = `run_id = ? AND kind = ? AND (state = ? OR state = ? AND agent_delivery = ?)`
 	waitingArgs := []any{run, RoomMessageSteerRequest, RoomMessageQueued, RoomMessageSent, AgentQueued}
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM room_messages WHERE `+waiting+` ORDER BY created_at, rowid`, waitingArgs...)
+	rows, err := tx.QueryContext(ctx, `SELECT id, actor_id, workspace_id, via FROM room_messages WHERE `+waiting+` ORDER BY created_at, rowid`, waitingArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("store: protect session: select: %w", err)
 	}
-	var ids []string
+	type sender struct {
+		id domain.MemberID
+		ws domain.WorkspaceID
+	}
+	var waitingIDs []string
+	senders := map[string]sender{}
+	wakes := map[string]bool{}
 	for rows.Next() {
 		var id string
-		if err := rows.Scan(&id); err != nil {
+		var from sender
+		var via string
+		if scanErr := rows.Scan(&id, &from.id, &from.ws, &via); scanErr != nil {
 			_ = rows.Close()
-			return nil, fmt.Errorf("store: protect session: scan: %w", err)
+			return nil, fmt.Errorf("store: protect session: scan: %w", scanErr)
 		}
-		ids = append(ids, id)
+		waitingIDs = append(waitingIDs, id)
+		senders[id] = from
+		wakes[id] = via == domain.ViaAgentMail
 	}
-	if err := rows.Err(); err != nil {
+	if rowsErr := rows.Err(); rowsErr != nil {
 		_ = rows.Close()
-		return nil, fmt.Errorf("store: protect session: rows: %w", err)
+		return nil, fmt.Errorf("store: protect session: rows: %w", rowsErr)
 	}
 	_ = rows.Close()
+	var owner domain.MemberID
+	if ownerErr := tx.QueryRowContext(ctx, `SELECT member_id FROM visible_runs WHERE id = ?`, run).Scan(&owner); ownerErr != nil && !errors.Is(ownerErr, sql.ErrNoRows) {
+		return nil, fmt.Errorf("store: protect session: owner: %w", ownerErr)
+	}
+	var ids []string
+	kept := map[sender]bool{}
+	for _, id := range waitingIDs {
+		from := senders[id]
+		keep, seen := kept[from]
+		if !seen {
+			if keep, err = mayProtect(ctx, tx, from.id, from.ws, owner); err != nil {
+				return nil, fmt.Errorf("store: protect session: %w", err)
+			}
+			kept[from] = keep
+		}
+		if !keep || wakes[id] {
+			ids = append(ids, id)
+		}
+	}
 	if len(ids) == 0 {
 		if err := tx.Commit(); err != nil {
 			return nil, fmt.Errorf("store: protect session: commit: %w", err)
 		}
 		return nil, nil
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE room_messages SET state = ?, decided_by = ?, decided_at = ?, failure = CASE via WHEN ? THEN NULL ELSE ? END, updated_at = ?
-		WHERE `+waiting, append([]any{RoomMessageCancelled, by, decidedAtN, domain.ViaAgentMail, nullableJSON(failureJSON), updatedAt}, waitingArgs...)...); err != nil {
-		return nil, fmt.Errorf("store: protect session: cancel: %w", err)
+	for _, id := range ids {
+		if _, err := tx.ExecContext(ctx, `UPDATE room_messages SET state = ?, decided_by = ?, decided_at = ?, failure = CASE via WHEN ? THEN NULL ELSE ? END,
+			agent_delivery = '', cause = '', updated_at = ?
+			WHERE id = ?`, RoomMessageCancelled, by, decidedAtN, domain.ViaAgentMail, nullableJSON(failureJSON), updatedAt, id); err != nil {
+			return nil, fmt.Errorf("store: protect session: cancel: %w", err)
+		}
 	}
 	messages := make([]*RoomMessage, 0, len(ids))
 	for _, id := range ids {
