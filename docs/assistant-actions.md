@@ -758,7 +758,10 @@ While they run, the Browser tab's toolbar reads **The Assistant is
 driving**, and the card shows **Stop steps**. Stop steps, Off, Pause, a takeover, the
 2 minutes and a server restart end them as they end a terminal's steps; a
 takeover during a wait ends them at that wait, naming who took over even
-when the page changed under the wait. When the browser is reset
+when the page changed under the wait. A page still loading from a step
+they sent stops loading when they end, so it stays on the page it was on.
+The same holds for anyone's load from the Browser tab when their hold on
+the browser ends. When the browser is reset
 or restarted while they run, the card says
 `Stopped at step 2: the Assistant no longer holds the browser.` A failure
 the browser or its connection reports reads

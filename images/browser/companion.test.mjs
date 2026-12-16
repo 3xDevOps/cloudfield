@@ -184,7 +184,7 @@ test('physical pointer targeting survives an intervening DOM click elsewhere', {
 });
 
 async function liveCompanion(t, html) {
-  const app = http.createServer((request, response) => {
+  const app = http.createServer(typeof html === 'function' ? html : (request, response) => {
     response.setHeader('Content-Type', 'text/html');
     response.end(html);
   });
@@ -243,7 +243,7 @@ async function liveCompanion(t, html) {
     t.after(() => stream.destroy());
     return { first, records, received: () => received, close: () => stream.destroy() };
   };
-  return { session, call, watch, origin: `http://127.0.0.1:${app.address().port}` };
+  return { session, call, watch, socketPath, origin: `http://127.0.0.1:${app.address().port}` };
 }
 
 test('late static viewers receive original current pixels and invalidated frames never cross page geometry', { timeout: 120000 }, async (t) => {
@@ -460,6 +460,36 @@ test('host authority cleanup releases native held input without clearing another
   await input({ operation: 'touch', action: 'end', touch_id: 1, x: 300, y: 250 });
   assert.equal(await native.evaluate(() => events.findLast((event) => event.type === 'touchend').touches), 0);
   assert.deepEqual(await native.evaluate(() => [document.cookie, localStorage.getItem('held-test')]), ['held-test=present', 'present']);
+});
+
+test('a navigation stops loading when its caller stops waiting or its holder\'s input is released', { timeout: 120000 }, async (t) => {
+  const { session, call, socketPath, origin } = await liveCompanion(t, async (request, response) => {
+    response.setHeader('Content-Type', 'text/html');
+    if (request.url.startsWith('/slow')) await delay(3000);
+    response.end(`<!doctype html><title>${request.url.startsWith('/slow') ? 'Slow page' : 'Start'}</title>page`);
+  });
+  const { page } = await call('/command', { operation: 'open', url: origin, width: 800, height: 600 });
+  const shown = async () => (await call('/command', { operation: 'pages' })).pages.find((entry) => entry.page_id === page.page_id);
+  const before = await shown();
+  const abandoned = http.request({ socketPath, path: '/command', method: 'POST' });
+  abandoned.on('error', () => {});
+  abandoned.end(JSON.stringify({ ...page, operation: 'navigate', url: `${origin}/slow?n=1`, timeout_ms: 30000 }));
+  await delay(300);
+  abandoned.destroy();
+  await delay(4000);
+  const stopped = await shown();
+  assert.deepEqual([stopped.url, stopped.page_revision], [before.url, before.page_revision], 'a navigation whose caller stopped waiting still loaded');
+
+  const released = call('/command', { ...page, page_revision: stopped.page_revision, operation: 'navigate', url: `${origin}/slow?n=2`, timeout_ms: 30000 });
+  released.catch(() => {});
+  await delay(300);
+  const started = Date.now();
+  await call('/release-input', { session_id: session.sessionID });
+  assert.ok(Date.now() - started < 2000, 'releasing input waited for the navigation to load');
+  await assert.rejects(released);
+  await delay(4000);
+  const after = await shown();
+  assert.deepEqual([after.url, after.page_revision], [before.url, before.page_revision], 'a navigation whose holder\'s input was released still loaded');
 });
 
 test('inspect describes the element under a point without touching the page or returning form values', { timeout: 120000 }, async (t) => {

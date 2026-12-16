@@ -64,7 +64,7 @@ export class BrowserSession {
     const known = [...this.pages.values()].find((entry) => entry.page === page);
     if (known) return known;
     if (this.pages.size >= limits.pages) { void page.close().catch(() => {}); return null; }
-    const state = { page, id: randomUUID(), revision: 1, viewportID: randomUUID(), viewportChanged: Date.now() / 1000, title: '', titleRead: null, pointerX: null, pointerY: null, nodes: new Map(), console: [], network: [], discarded: { console: 0, network: 0 }, streams: new Set(), latestFrame: null, cdp: null, touches: new Map(), keys: new Set(), buttons: new Set() };
+    const state = { page, id: randomUUID(), revision: 1, viewportID: randomUUID(), viewportChanged: Date.now() / 1000, title: '', titleRead: null, loads: 0, pointerX: null, pointerY: null, nodes: new Map(), console: [], network: [], discarded: { console: 0, network: 0 }, streams: new Set(), latestFrame: null, cdp: null, touches: new Map(), keys: new Set(), buttons: new Set() };
     this.pages.set(state.id, state);
     this.selected ||= state.id;
     const log = (kind, value) => {
@@ -106,6 +106,23 @@ export class BrowserSession {
   invalidateFrames(state) {
     state.latestFrame = null;
     for (const stream of state.streams) stream.invalidate();
+  }
+  // A navigation a command started loads only while its caller waits: when
+  // the caller stops waiting, or the holder's input is released, its page
+  // stops loading rather than commit later.
+  async loading(state, signal, navigate) {
+    const stop = () => { void this.stopLoading(state); };
+    signal?.addEventListener('abort', stop, { once: true });
+    state.loads++;
+    try { return await navigate(); } finally { state.loads--; signal?.removeEventListener('abort', stop); }
+  }
+  async stopLoading(state) {
+    await boundedRead((async () => (await this.cdp(state)).send('Page.stopLoading'))()).catch(() => {});
+  }
+  // Unlike releaseInput, not queued: it ends the navigation the queue waits on.
+  stopLoads(sessionID) {
+    if (sessionID !== this.sessionID) return;
+    for (const state of this.pages.values()) if (state.loads) void this.stopLoading(state);
   }
   // Host-only authority cleanup, serialized with /command by the companion.
   // A different context has already destroyed the named session's input; never
@@ -327,10 +344,10 @@ export class BrowserSession {
     switch (request.operation) {
       case 'select': this.selected = state.id; await page.bringToFront(); break;
       case 'close': await page.close(); return this.list();
-      case 'navigate': await page.goto(this.url(request.url), { ...options, waitUntil: 'domcontentloaded' }); break;
-      case 'back': await page.goBack({ ...options, waitUntil: 'domcontentloaded' }); break;
-      case 'forward': await page.goForward({ ...options, waitUntil: 'domcontentloaded' }); break;
-      case 'reload': await page.reload({ ...options, waitUntil: 'domcontentloaded' }); break;
+      case 'navigate': await this.loading(state, signal, () => page.goto(this.url(request.url), { ...options, waitUntil: 'domcontentloaded' })); break;
+      case 'back': await this.loading(state, signal, () => page.goBack({ ...options, waitUntil: 'domcontentloaded' })); break;
+      case 'forward': await this.loading(state, signal, () => page.goForward({ ...options, waitUntil: 'domcontentloaded' })); break;
+      case 'reload': await this.loading(state, signal, () => page.reload({ ...options, waitUntil: 'domcontentloaded' })); break;
       case 'snapshot': return this.snapshot(state, request, signal);
       case 'inspect': {
         this.viewport(state, request);
