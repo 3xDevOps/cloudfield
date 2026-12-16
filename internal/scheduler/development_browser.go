@@ -162,6 +162,11 @@ func (s *Scheduler) developmentBrowser(ctx context.Context, id domain.RunID, p c
 			}
 		}
 	}
+	if method == protocol.MethodDevBrowserPages {
+		// The page list reads what the companion holds, so it does not wait
+		// behind a step that holds the browser.
+		return s.browserPages(ctx, id, live, raw, auth)
+	}
 	lock := d.lock(id)
 	lock.Lock()
 	defer lock.Unlock()
@@ -183,19 +188,6 @@ func (s *Scheduler) developmentBrowser(ctx context.Context, id domain.RunID, p c
 	mutation := false
 	var convert func(browser.Result) (any, error)
 	switch method {
-	case protocol.MethodDevBrowserPages:
-		var p protocol.DevBrowserPagesParams
-		if err := decodeDevelopment(raw, &p); err != nil {
-			return nil, err
-		}
-		req = browser.Request{Operation: "pages", SessionID: p.SessionID}
-		convert = func(r browser.Result) (any, error) {
-			out := protocol.DevBrowserPagesResult{Pages: []protocol.DevBrowserPage{}, SelectedPageID: r.SelectedPageID}
-			for _, page := range r.Pages {
-				out.Pages = append(out.Pages, browserPage(&page))
-			}
-			return out, nil
-		}
 	case protocol.MethodDevBrowserNavigate:
 		var p protocol.DevBrowserNavigateParams
 		if err := decodeDevelopment(raw, &p); err != nil {
@@ -461,6 +453,39 @@ func (s *Scheduler) developmentBrowser(ctx context.Context, id domain.RunID, p c
 	}
 	return convert(result)
 }
+func (s *Scheduler) browserPages(ctx context.Context, id domain.RunID, live LiveRun, raw json.RawMessage, auth func() error) (any, error) {
+	var p protocol.DevBrowserPagesParams
+	if err := decodeDevelopment(raw, &p); err != nil {
+		return nil, err
+	}
+	status, client, err := s.browserClient(ctx, live, false)
+	if err != nil {
+		return nil, err
+	}
+	if p.SessionID == "" || p.SessionID != status.SessionID {
+		return nil, control.ErrStale
+	}
+	if err = auth(); err != nil {
+		return nil, err
+	}
+	current, err := s.ResolveLiveRun(ctx, id, false)
+	if err != nil {
+		return nil, err
+	}
+	if current.ContainerID != live.ContainerID {
+		return nil, control.ErrStale
+	}
+	r, err := client.Do(ctx, browser.Request{Operation: "pages", SessionID: p.SessionID})
+	if err != nil {
+		return nil, err
+	}
+	out := protocol.DevBrowserPagesResult{Pages: []protocol.DevBrowserPage{}, SelectedPageID: r.SelectedPageID}
+	for _, page := range r.Pages {
+		out.Pages = append(out.Pages, browserPage(&page))
+	}
+	return out, nil
+}
+
 func (s *Scheduler) openDevelopmentBrowser(ctx context.Context, live LiveRun, p control.Principal, raw json.RawMessage, auth func() error) (any, error) {
 	var req protocol.DevBrowserOpenParams
 	if err := decodeDevelopment(raw, &req); err != nil {

@@ -38,6 +38,13 @@ func (r *companionRuntime) InspectBrowser(context.Context, runtime.ID) (runtime.
 // session "session", answers each request with handle.
 func companionFixture(t *testing.T, handle func(w http.ResponseWriter, request browser.Request)) (*testEnv, *domain.Run, *http.Server) {
 	t.Helper()
+	return companionFixtureHTTP(t, func(w http.ResponseWriter, _ *http.Request, request browser.Request) { handle(w, request) })
+}
+
+// companionFixtureHTTP is companionFixture whose handle also gets the
+// companion's HTTP request.
+func companionFixtureHTTP(t *testing.T, handle func(w http.ResponseWriter, r *http.Request, request browser.Request)) (*testEnv, *domain.Run, *http.Server) {
+	t.Helper()
 	// The companion socket's path must stay under the 108-byte AF_UNIX bound.
 	state, err := os.MkdirTemp("", "inspect-")
 	if err != nil {
@@ -83,7 +90,7 @@ func companionFixture(t *testing.T, handle func(w http.ResponseWriter, request b
 		if decodeErr := json.NewDecoder(r.Body).Decode(&request); decodeErr != nil {
 			t.Errorf("companion request: %v", decodeErr)
 		}
-		handle(w, request)
+		handle(w, r, request)
 	})}
 	go func() { _ = companion.Serve(listener) }()
 	t.Cleanup(func() { _ = companion.Close() })
