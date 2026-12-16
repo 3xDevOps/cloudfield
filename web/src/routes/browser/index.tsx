@@ -124,6 +124,8 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   const fitting = useRef(false)
   const alive = useRef(true)
   const reading = useRef(false)
+  const owning = useRef(false)
+  const lastSurface = useRef<DevSurface | null>(null)
   const mutation = useRef(0)
   const focused = useRef(!document.hidden)
   // True from focus or a key landing elsewhere in the dashboard until the
@@ -222,6 +224,27 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     }
   }, [release])
 
+  // Who holds the browser is read on its own, from the last session the
+  // status named: status and the page list wait behind a step that holds
+  // the browser, such as an Assistant's wait, and the lease does not.
+  const owner = useCallback(async () => {
+    if (owning.current) return
+    owning.current = true
+    const version = mutation.current
+    const session = lastSurface.current
+    try {
+      const holder = session ? (await api.devControlStatus({ run_id: runID, surface: session })).controller ?? null : null
+      if (!alive.current || version !== mutation.current || session !== lastSurface.current) return
+      const mine = session && holder?.control_session_id === controlSession ? { surface: session, fence: fenceOf(holder) } : null
+      if (mine && !wanted()) void release(mine)
+      else {
+        setController(holder)
+        held.current = mine
+        setLease((previous) => previous?.surface.incarnation === mine?.surface.incarnation && previous?.fence.control_generation === mine?.fence.control_generation ? previous : mine)
+      }
+    } finally { owning.current = false }
+  }, [runID, controlSession, release])
+
   const refresh = useCallback(async () => {
     if (reading.current) return
     reading.current = true
@@ -229,19 +252,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     try {
       const next = await api.devBrowserStatus({ run_id: runID })
       const session = next.session_id ? browserSurface(next.session_id) : null
-      // Who holds the browser is read on its own: the page list waits
-      // behind a step that holds the browser, such as an Assistant's wait.
-      const owner = async () => {
-        const holder = session ? (await api.devControlStatus({ run_id: runID, surface: session })).controller ?? null : null
-        if (!alive.current || version !== mutation.current) return
-        const mine = session && holder?.control_session_id === controlSession ? { surface: session, fence: fenceOf(holder) } : null
-        if (mine && !wanted()) void release(mine)
-        else {
-          setController(holder)
-          held.current = mine
-          setLease((previous) => previous?.surface.incarnation === mine?.surface.incarnation && previous?.fence.control_generation === mine?.fence.control_generation ? previous : mine)
-        }
-      }
+      if (session?.incarnation !== lastSurface.current?.incarnation) lastSurface.current = session
       const [inventory] = await Promise.all([
         next.running && next.session_id ? api.devBrowserPages({ run_id: runID, session_id: next.session_id }) : null,
         owner(),
@@ -259,16 +270,20 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     } catch (cause) {
       if (alive.current) setReadError(message(cause))
     } finally { reading.current = false }
-  }, [runID, controlSession, release])
+  }, [runID, owner])
 
   const ended = run ? isTerminal(run.status) : false
   const ports = usePorts(runID, !ended)
   useEffect(() => {
     alive.current = true
     void refresh()
-    const timer = ended ? undefined : setInterval(() => { if (!document.hidden) void refresh() }, 1500)
+    const timer = ended ? undefined : setInterval(() => {
+      if (document.hidden) return
+      void refresh()
+      owner().catch(() => {})
+    }, 1500)
     return () => { alive.current = false; clearInterval(timer) }
-  }, [refresh, ended])
+  }, [refresh, owner, ended])
   useEffect(() => {
     setUnseen((previous) => (previous.includes(selected) ? previous.filter((id) => id !== selected) : previous))
   }, [selected])
