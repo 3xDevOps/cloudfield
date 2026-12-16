@@ -785,6 +785,16 @@ describe("a carried session's requests on Needs you", () => {
     expect(start.getByRole('button', { name: 'Start with my GitHub login' }).className).toContain('bg-action')
   })
 
+  it('brings a linked start request into view and focus, where it is answered', async () => {
+    const startTitle = 'Start "Fix the login form" as an ordinary session, with your GitHub login? It cannot start as a carried session: a repository uses Git LFS.'
+    const cards = await showNeedsYou([...items, carried('carry-start', startTitle, 'Start with my GitHub login', 'Keep it stopped', 'unconfined_start')])
+    const start = cards.getByText(startTitle).closest('li')!
+    expect(document.activeElement).not.toBe(start)
+    act(() => useStore.getState().navigate('needs-you', { request: 'carry-start' }))
+    await waitFor(() => expect(document.activeElement).toBe(start))
+    expect(within(start).getByRole('button', { name: 'Start with my GitHub login' })).toBeDefined()
+  })
+
   it("shows the server's refusal in its own words", async () => {
     const refusal = 'run.input.respond: permission denied: allowing this needs Ada, whose GitHub login it uses'
     const respond = vi.spyOn(api, 'runInputRespond').mockRejectedValue(new Error(refusal))

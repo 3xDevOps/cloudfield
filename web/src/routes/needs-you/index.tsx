@@ -476,7 +476,13 @@ function DiscardKept({ run }: { run: RunRecord }) {
   return may ? <RequestAction label="Discard…" onClick={() => useStore.getState().openPaletteDialog('discard', run.id)} /> : null
 }
 
-function AttentionCard({ item }: { item: AttentionItem }) {
+function AttentionCard({ item, focused = false }: { item: AttentionItem; focused?: boolean }) {
+  const ref = useRef<HTMLLIElement>(null)
+  useEffect(() => {
+    if (!focused) return
+    ref.current?.scrollIntoView?.({ block: 'center' })
+    ref.current?.focus({ preventScroll: true })
+  }, [focused])
   const navigate = useStore((s) => s.navigate)
   const run = useStore((s) => s.runs[item.run_id])
   const openAction = useOpen(item, run)
@@ -506,7 +512,7 @@ function AttentionCard({ item }: { item: AttentionItem }) {
   // says in full why it waits and since when.
   const start = item.request?.carry_kind === 'unconfined_start'
   return (
-    <li>
+    <li ref={ref} tabIndex={-1} className="rounded-panel outline-none focus-visible:ring-2 focus-visible:ring-accent">
       <RequestCard
         aria-label={item.title}
         tone={tones[item.kind] ?? 'needs-you'}
@@ -657,6 +663,8 @@ function NeedsYou() {
   const defaulted = useAttention((s) => s.defaulted)
   const went = wentAhead(defaulted, looked)
   const focus = useStore((s) => (s.route.name === 'needs-you' ? s.route.params.question : undefined))
+  // A start request's push links to it here, where it is answered.
+  const linkedRequest = useStore((s) => (s.route.name === 'needs-you' ? s.route.params.request : undefined))
   const { merges } = useAccountNeeds()
   const edge = useEdgeNeed()
   const edgeError = useStore((s) => s.edgeError)
@@ -761,7 +769,7 @@ function NeedsYou() {
             if (group) return group.item === item ? <DecisionGroupCard key={group.key} group={group} onOpen={(question) => navigate('needs-you', { question })} /> : null
             return item.question ? <AskCard key={item.question.id} item={item} focused={item.question.id === focus} />
               : item.kind === 'assistant_card' && item.card ? <AssistantCardRow key={item.card.id} item={item} card={item.card} />
-                : <AttentionCard key={item.request?.carry ? item.request.id : item.run_id} item={item} />
+                : <AttentionCard key={item.request?.carry ? item.request.id : item.run_id} item={item} focused={item.request?.carry === true && item.request.id === linkedRequest} />
           })}
         </ul>
       )}

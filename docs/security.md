@@ -1273,7 +1273,8 @@ login) or keep it stopped (Keep it stopped). An
 allowed start counts once: when it fails, such as on the checkout reset,
 the next start asks again, and that request ends with `The start you
 allowed before failed:` and the error. The request is pushed when it is
-raised and once more 30 minutes later. While the dashboard is open, Needs
+raised and once more 30 minutes later; a tap on the push, or its Start
+with my GitHub login, opens the request on Needs you. While the dashboard is open, Needs
 you shows it at once and the push waits until you leave; in your quiet
 hours the push waits until they end. A move
 to another account leaves it on the account it is on. A move decides again

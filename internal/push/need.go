@@ -203,6 +203,10 @@ func (s *Service) stillAsks(ctx context.Context, run *domain.Run, id string, mem
 // QuestionLink is the dashboard path that opens Needs you at question id.
 func QuestionLink(id string) string { return "/?page=needs-you&id=" + url.QueryEscape(id) }
 
+// RequestLink is the dashboard path that opens Needs you at carry request
+// id, where it is answered.
+func RequestLink(id string) string { return "/?page=needs-you&request=" + url.QueryEscape(id) }
+
 // needOf is the foremost of needsOf.
 func needOf(run *domain.Run, inputs []domain.RunInputRequest, held bool) *need {
 	if needs := needsOf(run, inputs, held); len(needs) > 0 {

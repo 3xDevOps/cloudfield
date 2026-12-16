@@ -374,3 +374,17 @@ func TestAStartHeldInQuietHoursIsPushedWhenTheyEnd(t *testing.T) {
 		t.Fatalf("pushed at %s, before quiet hours ended at %s", at, end)
 	}
 }
+
+// TestAStartRequestPushOpensItOnNeedsYou: the push of a start request, its
+// tap and its allow, opens Needs you at that request, where it is answered.
+func TestAStartRequestPushOpensItOnNeedsYou(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	run := h.run(h.ada, "Fix the login form", domain.LaunchACP)
+	id, title := h.heldStart(run)
+	phone.startPushed(t, id, title)
+	if got, want := phone.url.Load(), "/?page=needs-you&request="+id; got != want {
+		t.Fatalf("the push opens %v, want %s", got, want)
+	}
+}
