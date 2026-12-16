@@ -1280,8 +1280,9 @@ login) or keep it stopped (Keep it stopped). An
 allowed start counts once: when it fails, such as on the checkout reset,
 the next start asks again, and that request ends with `The start you
 allowed before failed:` and the error. The request is pushed when it is
-raised and once more 30 minutes later. Keep it stopped on the push
-answers it there; a tap opens the request on Needs you. Starting it needs
+raised and once more 30 minutes later. Where the browser shows a
+notification's buttons, Keep it stopped on the push answers it there; in
+Safari and the Android app, tap the push to open the request on Needs you. Starting it needs
 the Cloudfield app or the `cloudfield` CLI on a signed-in device, so the
 server's dashboard shows Start with my GitHub login disabled; Keep it
 stopped works anywhere. Needs you shows the request at once; while you use
