@@ -438,7 +438,7 @@ describe('subagent rows', () => {
 
 describe('screen items', () => {
   const parked: SessionScreen = { request_id: 'prs-1', kind: 'rule', state: 'parked', workspace_id: 'ws-shop',
-    rule: { words: 'ask me about database migrations first', level: 'outside', payload_hash: 'hash-1' } }
+    rule: { level: 'outside' } }
 
   it('makes a screen row of its own, outside the block of work', () => {
     const rows = turnRows(turnOf([

@@ -98,8 +98,8 @@ func (s *Service) Present(ctx context.Context, c Call, raw json.RawMessage) (pro
 		return protocol.PresentResult{}, refuse(protocol.CodeInvalidParams, "invalid params: body: %v", err)
 	}
 	if prev, lookErr := s.Store.PresentRequestByKey(ctx, c.Member, p.Key); lookErr == nil {
-		if prev.PayloadHash != hash {
-			return protocol.PresentResult{}, reused(p.Key)
+		if !sameRequest(prev, hash) {
+			return protocol.PresentResult{}, reused()
 		}
 		return stored(prev), nil
 	} else if !errors.Is(lookErr, store.ErrNotFound) {
@@ -157,8 +157,8 @@ func (s *Service) add(ctx context.Context, r *store.PresentRequest) (res protoco
 		if readErr != nil {
 			return protocol.PresentResult{}, false, internal(readErr)
 		}
-		if prev.PayloadHash != r.PayloadHash {
-			return protocol.PresentResult{}, false, reused(r.Key)
+		if !sameRequest(prev, r.PayloadHash) {
+			return protocol.PresentResult{}, false, reused()
 		}
 		return stored(prev), false, nil
 	}
@@ -168,8 +168,15 @@ func (s *Service) add(ctx context.Context, r *store.PresentRequest) (res protoco
 	return stored(*r), true, nil
 }
 
-func reused(key string) *protocol.Error {
-	return refuse(protocol.CodeConflict, "present: key %s was used for another request; use a new key for a new request", key)
+// sameRequest reports whether prev, stored under a call's key, answers a
+// call whose payload hashes to hash. A cleared request keeps no hash and
+// answers every call with its key.
+func sameRequest(prev store.PresentRequest, hash string) bool {
+	return prev.PayloadHash == "" || prev.PayloadHash == hash
+}
+
+func reused() *protocol.Error {
+	return refuse(protocol.CodeConflict, "present: the key was used for another request; use a new key for a new request")
 }
 
 // stored is the result a stored request answers with, whatever its state.
