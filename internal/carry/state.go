@@ -61,6 +61,9 @@ func (v *Reads) WireStillCarried(ctx context.Context, run *domain.Run) *protocol
 	if run.AdoptionNeeded || (run.HomeMemberID != "" && run.HomeMemberID != run.MemberID) {
 		return nil
 	}
+	if !v.s.store.InCarryScope(run.ID) {
+		return nil
+	}
 	if confined, err := v.s.Confined(ctx, run.ID); err != nil || !confined {
 		return nil
 	}
