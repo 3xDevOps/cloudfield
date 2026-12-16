@@ -266,7 +266,7 @@ func TestSyncedPreferenceEditUndoKeepsOneCurrentEntry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.ForgetMemoryEntry(ctx, a, e.ID, e.Version, memstore.PurgeForget, "dev-phone", noPurgeCommit); err != nil {
+	if _, _, err = db.ForgetMemoryEntry(ctx, a, e.ID, e.Version, memstore.PurgeForget, "dev-phone", noPurgeCommit); err != nil {
 		t.Fatal(err)
 	}
 	var left int
@@ -309,7 +309,7 @@ func TestForgetAnyVersionRemovesLineagePreference(t *testing.T) {
 		t.Fatal(err)
 	}
 	var marked []string
-	if _, err = db.ForgetMemoryEntry(ctx, a, e.ID, e.Version, memstore.PurgeForget, "dev-phone", func(purged []memstore.PurgedEntry) error {
+	if _, _, err = db.ForgetMemoryEntry(ctx, a, e.ID, e.Version, memstore.PurgeForget, "dev-phone", func(purged []memstore.PurgedEntry) error {
 		for _, pe := range purged {
 			marked = append(marked, pe.EntryID)
 		}

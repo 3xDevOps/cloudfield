@@ -78,12 +78,18 @@ func (f *fakeRules) PresentRuleRequestsNaming(context.Context, domain.MemberID, 
 	return nil, nil
 }
 
-func (f *fakeRules) PresentRuleRequestsOfEntry(context.Context, domain.MemberID, string) ([]store.PresentRequest, error) {
-	return nil, nil
-}
-
 func (f *fakeRules) SavedPresentRule(context.Context, domain.MemberID, string) (store.PresentRequest, error) {
 	return store.PresentRequest{}, store.ErrNotFound
+}
+
+func (f *fakeRules) PresentRequest(_ context.Context, member domain.MemberID, id string) (store.PresentRequest, error) {
+	f.record("request "+string(member)+" "+id, store.RuleActor{})
+	return store.PresentRequest{}, store.ErrNotFound
+}
+
+func (f *fakeRules) DismissPresentRule(_ context.Context, member domain.MemberID, id string) (store.PresentRequest, error) {
+	f.record("dismiss "+string(member)+" "+id, store.RuleActor{})
+	return store.PresentRequest{ID: id, MemberID: member, Kind: "rule", State: "dismissed", WorkspaceID: "ws-shop"}, nil
 }
 
 func (f *fakeRules) SetMemberRuleState(_ context.Context, _ domain.MemberID, _ string, _ time.Time, state string, by store.RuleActor, _ time.Time) (*store.MemberRule, error) {
@@ -125,6 +131,8 @@ var ruleMethodParams = map[string]string{
 	protocol.MethodMemberRulesUndo:     `{"id":"rul-1"}`,
 	protocol.MethodMemberRulesLiftHold: `{"id":"rul-1"}`,
 	protocol.MethodMemberRulesRemove:   `{"id":"rul-1"}`,
+	protocol.MethodMemberRulesDismiss:  `{"request_id":"prs-1"}`,
+	protocol.MethodMemberRulesRequest:  `{"request_id":"prs-1"}`,
 }
 
 func newRulesEnv(t *testing.T) (*testEnv, *fakeRules) {
@@ -183,6 +191,33 @@ func TestDeviceLessCannotAuthorize(t *testing.T) {
 		if call != "get" && call != "list" && actors[i].Device != "dev-phone" {
 			t.Errorf("%s recorded device %q", call, actors[i].Device)
 		}
+	}
+}
+
+// Dismiss of a waiting rule request is the person's own, from a signed-in
+// device, and reaches only their own request.
+func TestRuleRequestDismissNeedsTheMemberOnADevice(t *testing.T) {
+	t.Parallel()
+	e, rules := newRulesEnv(t)
+	params := json.RawMessage(ruleMethodParams[protocol.MethodMemberRulesDismiss])
+	_, perr := e.srv.dispatch(onDevice(e, ""), e.member.ID, protocol.MethodMemberRulesDismiss, params)
+	if perr == nil || perr.Code != protocol.CodeDenied ||
+		perr.Message != protocol.MethodMemberRulesDismiss+": rules are changed only by you in the Cloudfield app or CLI on a signed-in device" {
+		t.Fatalf("dismiss with no device = %v", perr)
+	}
+	if got := rules.took(); len(got) != 0 {
+		t.Fatalf("a device-less dismiss reached the store: %v", got)
+	}
+	var res protocol.RulesDismissResult
+	raw, perr := e.srv.dispatch(onDevice(e, "dev-phone"), e.member.ID, protocol.MethodMemberRulesDismiss, params)
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	if err := json.Unmarshal(raw, &res); err != nil || res.RequestID != "prs-1" || res.State != "dismissed" {
+		t.Fatalf("dismiss = %+v, %v", res, err)
+	}
+	if got := rules.took(); len(got) != 1 || got[0] != "dismiss "+string(e.member.ID)+" prs-1" {
+		t.Fatalf("store calls = %v; want one dismiss of the caller's own request", got)
 	}
 }
 

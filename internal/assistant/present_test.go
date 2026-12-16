@@ -62,7 +62,7 @@ func TestRuleChipReplacedByLaterItem(t *testing.T) {
 	t.Parallel()
 	svc, _ := newNoticeService(t)
 	parked := protocol.Screen{RequestID: "prs-1", Kind: protocol.ScreenRuleKind, State: protocol.PresentParked, WorkspaceID: "ws1",
-		Rule: &protocol.ScreenRule{Words: "ask me about database migrations first", PayloadHash: "hash-1"}}
+		Rule: &protocol.ScreenRule{Level: "outside"}}
 	if _, err := svc.recordScreen(t.Context(), svc.member("m1"), parked); err != nil {
 		t.Fatal(err)
 	}

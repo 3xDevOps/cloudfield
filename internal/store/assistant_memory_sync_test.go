@@ -203,7 +203,7 @@ func TestPreferencesForgetWhileOnRemovesOldRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	var tombstoned []string
-	if _, err := db.ForgetMemoryEntry(ctx, a, p.ID, 1, memstore.PurgeForget, "dev-a", func(purged []memstore.PurgedEntry) error {
+	if _, _, err := db.ForgetMemoryEntry(ctx, a, p.ID, 1, memstore.PurgeForget, "dev-a", func(purged []memstore.PurgedEntry) error {
 		for _, e := range purged {
 			tombstoned = append(tombstoned, e.EntryID)
 		}
@@ -311,7 +311,7 @@ func TestMemoryWakeWrites(t *testing.T) {
 		if err != nil || e.State != memstore.StateQuarantined || e.Source() != "wake:wake-1" {
 			t.Fatalf("a wake write at %s = %+v, %v; want quarantined with source wake", level, e, err)
 		}
-		if _, err = db.ForgetMemoryEntry(ctx, a, e.ID, e.Version, memstore.PurgeDrop, "d", func([]memstore.PurgedEntry) error { return nil }); err != nil {
+		if _, _, err = db.ForgetMemoryEntry(ctx, a, e.ID, e.Version, memstore.PurgeDrop, "d", func([]memstore.PurgedEntry) error { return nil }); err != nil {
 			t.Fatal(err)
 		}
 	}
