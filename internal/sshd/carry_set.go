@@ -106,11 +106,16 @@ func (s *Server) assistantCarrySet(ctx context.Context, member domain.MemberID, 
 	}
 	notOwner := &protocol.Error{Code: protocol.CodeDenied, Message: "only the session's owner carries it"}
 	received := &protocol.Error{Code: protocol.CodeDenied, Message: "you received this session; adopt it first"}
+	// As the store holds it: a session adopted from another member's home is not theirs to carry.
+	ownHome := func(r *domain.Run) bool { return r.HomeMemberID == "" || r.HomeMemberID == member }
 	if run.MemberID != member {
 		return nil, notOwner
 	}
 	if run.AdoptionNeeded {
 		return nil, received
+	}
+	if !ownHome(run) {
+		return nil, notOwner
 	}
 	root := treeRoot(run)
 	if root != run.ID {
@@ -123,6 +128,9 @@ func (s *Server) assistantCarrySet(ctx context.Context, member domain.MemberID, 
 		}
 		if top.AdoptionNeeded {
 			return nil, received
+		}
+		if !ownHome(top) {
+			return nil, notOwner
 		}
 	}
 	// The named session and its tree's root are written as one row: another
@@ -137,6 +145,21 @@ func (s *Server) assistantCarrySet(ctx context.Context, member domain.MemberID, 
 		}
 	}
 
+	// Only assistant.carry.adopt creates a mark; a write at version 0 is the only one that could.
+	if p.ExpectedVersion == 0 {
+		if _, err = trees.CarriedTreeOf(ctx, member, run.ID); err == nil {
+			return nil, carryConflict(ctx, trees, member, run.ID, root)
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return nil, rpcError(err)
+		}
+		if _, setUp, serr := trees.SetUpAt(ctx, member); serr != nil {
+			return nil, rpcError(serr)
+		} else if !setUp {
+			return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: protocol.MethodAssistantCarrySet + ": set up your Assistant first"}
+		}
+		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: protocol.MethodAssistantCarrySet +
+			": your Assistant does not carry this session; Carry this one carries a session you started before setup"}
+	}
 	row, err := trees.SetCarriedTree(ctx, store.CarryWrite{Member: member, Run: run.ID, To: p.State, Source: store.CarrySourcePerson,
 		Device: string(connDevice(ctx)), Version: p.ExpectedVersion, At: time.Now()})
 	switch {

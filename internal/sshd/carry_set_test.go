@@ -71,6 +71,15 @@ func setUp(t *testing.T, e *testEnv, member domain.MemberID, at time.Time) {
 	}
 }
 
+// carried marks run's tree carried, as assistant.carry.adopt does.
+func carried(t *testing.T, e *testEnv, member domain.MemberID, run domain.RunID) {
+	t.Helper()
+	if _, err := e.db.SetCarriedTree(t.Context(), store.CarryWrite{Member: member, Run: run, To: store.CarriedCarried,
+		Source: store.CarrySourcePerson, Device: "dev-laptop", At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func newCarryChild(t *testing.T, e *testEnv, parent *domain.Run, owner domain.MemberID, key string) *domain.Run {
 	t.Helper()
 	c, _, err := e.db.ReserveChild(t.Context(), &domain.ChildReservation{ParentRunID: parent.ID, RootRunID: parent.ID, TreeKey: string(parent.ID),
@@ -142,14 +151,27 @@ func TestCarrySetOnlyByTheOwnerFromASignedInDevice(t *testing.T) {
 		wantNoMark(t, e, bob.ID, id)
 	}
 
-	got, perr := set(fromDevice(t, ada), ada, run, store.CarriedCarried, 0)
-	if perr != nil {
+	// Only assistant.carry.adopt creates a mark: carry.set on a tree with none is refused, before setup and after it.
+	unmarked := "assistant.carry.set: your Assistant does not carry this session; Carry this one carries a session you started before setup"
+	finished := newCarryRun(t, e, ada)
+	if _, err := e.db.UpdateRunStatus(t.Context(), finished.ID, domain.RunCompleted, "", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	unmarkedChild := newCarryChild(t, e, e.run, ada, "unmarked")
+	for _, id := range []domain.RunID{run, unmarkedChild.ID, finished.ID} {
+		_, perr = set(fromDevice(t, ada), ada, id, store.CarriedCarried, 0)
+		wantCarryError(t, "carry.set on an unmarked tree before setup", perr, protocol.CodeInvalidState, "assistant.carry.set: set up your Assistant first")
+	}
+	setUp(t, e, ada, time.Now().Add(time.Minute))
+	for _, id := range []domain.RunID{run, unmarkedChild.ID, finished.ID} {
+		_, perr = set(fromDevice(t, ada), ada, id, store.CarriedCarried, 0)
+		wantCarryError(t, "carry.set on an unmarked tree", perr, protocol.CodeInvalidState, unmarked)
+		wantNoMark(t, e, ada, id)
+	}
+	if _, perr = carryCall(t, e, fromDevice(t, ada), ada, protocol.MethodAssistantCarryAdopt, protocol.CarryAdoptParams{RunIDs: []string{string(run)}}); perr != nil {
 		t.Fatalf("the owner carries the session: %v", perr)
 	}
-	if want := (protocol.RunCarry{RunID: string(run), RootRunID: string(run), Mark: store.CarriedCarried, Version: 1}); got != want {
-		t.Fatalf("result = %+v, want %+v", got, want)
-	}
-	if row, err := e.db.CarriedTreeOf(t.Context(), ada, run); err != nil || row.SetDevice != "dev-laptop" || row.Source != store.CarrySourcePerson {
+	if row, err := e.db.CarriedTreeOf(t.Context(), ada, run); err != nil || row.SetDevice != "dev-laptop" || row.Source != store.CarrySourceAdopt {
 		t.Fatalf("row = %+v, %v", row, err)
 	}
 
@@ -163,7 +185,7 @@ func TestCarrySetOnlyByTheOwnerFromASignedInDevice(t *testing.T) {
 	wantCarryError(t, "a change the state does not allow", perr, protocol.CodeInvalidParams, "carried cannot change to carried")
 
 	child := newCarryChild(t, e, e.run, ada, "own")
-	got, perr = set(fromDevice(t, ada), ada, child.ID, store.CarriedAskFirst, 1)
+	got, perr := set(fromDevice(t, ada), ada, child.ID, store.CarriedAskFirst, 1)
 	if perr != nil {
 		t.Fatalf("the owner changes the tree from a subsession: %v", perr)
 	}
@@ -209,7 +231,7 @@ func TestCarrySetTakeOverReleasesTheTreesHeldPushes(t *testing.T) {
 			t.Fatalf("set %s: %v", state, perr)
 		}
 	}
-	set(store.CarriedCarried, 0)
+	carried(t, e, ada, run)
 
 	e.runs.mu.Lock()
 	if e.runs.sudo == nil {
@@ -254,11 +276,10 @@ func TestCarrySetSucceedsWhenHeldPushesAreNotReleased(t *testing.T) {
 		}
 	})
 	ada, run := e.member.ID, e.run.ID
-	for version, state := range []string{store.CarriedCarried, store.CarriedTakenOver} {
-		if _, perr := carryCall(t, e, fromDevice(t, ada), ada, protocol.MethodAssistantCarrySet,
-			protocol.CarrySetParams{RunID: string(run), State: state, ExpectedVersion: version}); perr != nil {
-			t.Fatalf("set %s: %v", state, perr)
-		}
+	carried(t, e, ada, run)
+	if _, perr := carryCall(t, e, fromDevice(t, ada), ada, protocol.MethodAssistantCarrySet,
+		protocol.CarrySetParams{RunID: string(run), State: store.CarriedTakenOver, ExpectedVersion: 1}); perr != nil {
+		t.Fatalf("take over: %v", perr)
 	}
 	if released != 1 {
 		t.Fatalf("release tried %d times, want once", released)
