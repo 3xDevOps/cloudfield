@@ -33,7 +33,6 @@ v173 to v177; the grant store and setup follow by position, then the carried set
 |---|---|---|---|
 | 35 | in chat | in chat | waits on the owner |
 | 51 | A carried session's question goes to whoever holds control of the session. When that is not the tree's owner and the controller's Assistant is refused, who is pushed at once? | The controller, in person, at once, with the waited time shown; the owner sees the question when they hold control or nobody does. The alternative also pushes the owner and lists it on their Needs you with a reason to take control first. | open |
-| 52 | When the owner has paused their Assistant, should a carried session's strip line carry a "Resume your Assistant" button, which resumes the Assistant everywhere from that one session's page (today Pause and resume are CLI only)? | No control in this release; the line says paused and whether it may merge. | Nothing waits; the strip is built without the button. |
 | 44 | Where do a widening rule's classes live: a table beside the rule, or a field of the rule's predicate? | A table beside the rule, in this release's own migration; moved to the predicate before widenings ship if the rules' owner prefers it. | with the rules' owner |
 
 Ruled since the last list: 43 (the lead's pick, refined: where memory is on now or was used before), 47 (yes), 39, 45, 48, 49 and 50 (the lead's picks), 46 (build it), and a signed-in device for allowing a force-push or a merge on a carried session (build it).
@@ -191,8 +190,9 @@ a ruling.
 126. `[!]` Strip button while a tree may merge: "Stop merging"
 127. `[!]` Item label for a start request, in place of "Permission requested": "Start request · Waiting 25m"
 128. `[!]` Line 118 gains the merge part: "Carried, but your Assistant is paused · cannot merge" / "… · may merge"
-129. `[!]` Strip error: "Could not <button label>: <server error unchanged>", for example "Could not take over: assistant.carry.set: …"
+129. Strip error (approved by the liaison): "Could not <button label>: <server error unchanged>", for example "Could not take over: assistant.carry.set: …"
 130. `[!]` Line 121 with the title quoted: "Start “<session title>” as an ordinary session, with your GitHub login? …"
+131. `[!]` Paused line, how to resume (ASK 52 ruled: no button): "Carried, but your Assistant is paused · cannot merge · resume it with cloudfield grant resume"; on a phone the last part may sit on its own line as "Resume it with cloudfield grant resume"
 
 ### Setup, added since
 
