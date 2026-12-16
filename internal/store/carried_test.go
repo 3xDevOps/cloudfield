@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -573,4 +574,34 @@ func TestALiftAndItsUndoEachAdvanceTheMarkVersion(t *testing.T) {
 		t.Fatalf("a mark change pressed on the line before the undo: %v", err)
 	}
 	version(v+2, "after refused presses")
+}
+
+// TestCarriedSinceIsWhenTheCarriedTreesMigrationRan: CarriedSince is the
+// time the migration that creates carried_trees was applied, and a reopen
+// keeps it.
+func TestCarriedSinceIsWhenTheCarriedTreesMigrationRan(t *testing.T) {
+	t.Parallel()
+	path := templateDBPath(t)
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var creates string
+	if err = db.db.QueryRow(`SELECT sql FROM sqlite_master WHERE name = 'carried_trees'`).Scan(&creates); err != nil || !strings.Contains(migrations[carriedTreesVersion-1], creates) {
+		t.Fatalf("migration %d does not create carried_trees (%v)", carriedTreesVersion, err)
+	}
+	const at = 1_700_000_000
+	if _, err = db.db.Exec(`UPDATE schema_migrations SET applied_at = ? WHERE version = ?`, at, carriedTreesVersion); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if db, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if got := db.CarriedSince(); !got.Equal(time.Unix(at, 0)) || !db.WithSpares().CarriedSince().Equal(got) {
+		t.Fatalf("CarriedSince after a reopen = %s, want %s", got, time.Unix(at, 0))
+	}
 }

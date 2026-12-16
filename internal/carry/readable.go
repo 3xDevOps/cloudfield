@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -405,6 +406,21 @@ func (v *Reads) Inputs(ctx context.Context, run domain.RunID, inputs []domain.Ru
 	return inputs
 }
 
+// agentNotes start the notes naming what a session's agent chose that a
+// server wrote before it tagged them AgentNamed.
+var agentNotes = []string{"allowed sudo ", "denied sudo ", "allowed automatically (Always allow, "}
+
+// untaggedAgentNote reports whether an untagged note written at at reads
+// as one naming what a session's agent chose: it starts as one of those
+// did, or it was written before the server carried sessions, by a server
+// that tagged none.
+func (v *Reads) untaggedAgentNote(message string, at time.Time) bool {
+	if slices.ContainsFunc(agentNotes, func(prefix string) bool { return strings.HasPrefix(message, prefix) }) {
+		return true
+	}
+	return v != nil && v.s != nil && at.Before(v.s.store.CarriedSince())
+}
+
 // DomainRun is WireRun on a run as the server holds it.
 func (v *Reads) DomainRun(ctx context.Context, r *domain.Run) {
 	r.Reason, _ = v.Reason(ctx, r.ID, r.Reason, r.Activity)
@@ -435,7 +451,7 @@ func (v *Reads) Event(ctx context.Context, ev events.Event) events.Event {
 				p.Summary, p.NextAction, p.EvidenceRefs, p.SummaryRedacted = line, "", nil, true
 				ev.Payload = p
 			}
-		case p.AgentNamed:
+		case p.AgentNamed || p.Kind == events.TimelineNote && v.untaggedAgentNote(p.Message, ev.Time):
 			p.Message, _ = v.Text(ctx, ev.RunID, p.Message)
 			ev.Payload = p
 		}

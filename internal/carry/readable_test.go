@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/carry/carrytest"
@@ -153,9 +154,54 @@ func TestAnOutsideAgentReadsANoteNamingWhatACarriedAgentChoseAsTheLine(t *testin
 				t.Errorf("%s reads the note %q as %q, want %q", c.who, text, got, want)
 			}
 		}
-		ev := c.reads.Event(ctx, events.Event{RunID: root.ID, Payload: events.TimelinePayload{Kind: events.TimelineNote, Message: "outcome seen by owner"}})
+		ev := c.reads.Event(ctx, events.Event{RunID: root.ID, Time: time.Now(), Payload: events.TimelinePayload{Kind: events.TimelineNote, Message: "outcome seen by owner"}})
 		if got := ev.Payload.(events.TimelinePayload).Message; got != "outcome seen by owner" {
 			t.Errorf("%s reads the server's note as %q", c.who, got)
+		}
+	}
+}
+
+// TestAnUntaggedNoteReadsAsOneNamingWhatTheAgentChoseWhenItWasOne: an
+// untagged note on a carried tree reads as the line to an outside agent
+// when it starts as a note naming what the agent chose did before such
+// notes were tagged, whenever it was written, or when it was written
+// before the server carried sessions; any other untagged note written
+// since reads as written.
+func TestAnUntaggedNoteReadsAsOneNamingWhatTheAgentChoseWhenItWasOne(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	root := f.run(t, f.owner.ID)
+	if _, err := f.db.AdoptCarriedTrees(ctx, f.owner.ID, []domain.RunID{root.ID}, "dev-test", f.now); err != nil {
+		t.Fatal(err)
+	}
+	line := fmt.Sprintf(carry.HiddenLine, "Ada")
+	since := f.db.CarriedSince()
+	before, after := since.Add(-time.Hour), since.Add(time.Hour)
+	outside := f.svc.Reads(carry.Viewer{Member: f.other.ID})
+	for _, c := range []struct {
+		message string
+		at      time.Time
+		hidden  bool
+	}{
+		{"allowed sudo apt-get install ibex", after, true},
+		{"denied sudo rm -rf /srv/ibex", after, true},
+		{"allowed automatically (Always allow, turned on by Ada): Run ibex --check", after, true},
+		{"allowed automatically (Always allow, on by default): Run ibex --check", after, true},
+		{"Allowed sudo apt-get install ibex", after, false},
+		{"allowed sudoers edit", after, false},
+		{"sudo allowed apt-get install ibex", after, false},
+		{"allowed automatically: Run ibex --check", after, false},
+		{"allowed automatically (Always ask, on by default): Run ibex --check", after, false},
+		{"outcome seen by owner", before, true},
+		{"outcome seen by owner", after, false},
+	} {
+		ev := outside.Event(ctx, events.Event{RunID: root.ID, Time: c.at, Payload: events.TimelinePayload{Kind: events.TimelineNote, Message: c.message}})
+		want := c.message
+		if c.hidden {
+			want = line
+		}
+		if got := ev.Payload.(events.TimelinePayload).Message; got != want {
+			t.Errorf("another member's Assistant reads the untagged note %q of %s as %q, want %q", c.message, c.at, got, want)
 		}
 	}
 }

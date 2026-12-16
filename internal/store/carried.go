@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -391,6 +392,25 @@ func (d *DB) carryTx(ctx context.Context, fn func(tx *sql.Tx, adds *scopeAdds) e
 	adds.end(err == nil)
 	return err
 }
+
+// carriedTreesVersion is the version of the migration that creates
+// carried_trees.
+var carriedTreesVersion = 1 + slices.IndexFunc(migrations, func(m string) bool { return strings.Contains(m, "CREATE TABLE carried_trees (") })
+
+// readCarriedSince reads when db ran the migration that creates
+// carried_trees.
+func readCarriedSince(db *sql.DB) (time.Time, error) {
+	var at int64
+	if err := db.QueryRow(`SELECT applied_at FROM schema_migrations WHERE version = ?`, carriedTreesVersion).Scan(&at); err != nil {
+		return time.Time{}, fmt.Errorf("read when carried sessions began: %w", err)
+	}
+	return time.Unix(at, 0), nil
+}
+
+// CarriedSince is when this database first ran under a server that
+// carries sessions. A note naming what a session's agent chose is tagged
+// AgentNamed by every writer since; one written before it was not.
+func (d *DB) CarriedSince() time.Time { return d.carriedSince }
 
 // readCarryScope reads the carryScope of db.
 func readCarryScope(db *sql.DB) (*carryScope, error) {

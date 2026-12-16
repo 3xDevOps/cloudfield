@@ -25,6 +25,8 @@ type DB struct {
 	spares bool
 	launch *launchMark
 	scope  *carryScope
+	// carriedSince is when the migration that creates carried_trees ran.
+	carriedSince time.Time
 	// stepsOn is the Assistant's steps switched on that level writes use;
 	// nil is step 1 only.
 	stepsOn []int
@@ -39,7 +41,7 @@ var _ Store = (*DB)(nil)
 // GetRun and the run lists, include spare runs. Only the scheduler, which
 // owns spares, takes this handle.
 func (d *DB) WithSpares() *DB {
-	return &DB{db: d.db, spares: true, launch: d.launch, scope: d.scope, memory: d.memory, ruleEntries: d.ruleEntries, stepsOn: d.stepsOn}
+	return &DB{db: d.db, spares: true, launch: d.launch, scope: d.scope, carriedSince: d.carriedSince, memory: d.memory, ruleEntries: d.ruleEntries, stepsOn: d.stepsOn}
 }
 
 // Open opens (creating if necessary) the SQLite database at path, enables
@@ -83,7 +85,12 @@ func Open(path string) (*DB, error) {
 		db.Close() //nolint:errcheck // the read error takes precedence
 		return nil, fmt.Errorf("store: open %s: %w", path, err)
 	}
-	d := &DB{db: db, launch: &launchMark{}, scope: scope, memory: &memorySettings{}}
+	since, err := readCarriedSince(db)
+	if err != nil {
+		db.Close() //nolint:errcheck // the read error takes precedence
+		return nil, fmt.Errorf("store: open %s: %w", path, err)
+	}
+	d := &DB{db: db, launch: &launchMark{}, scope: scope, carriedSince: since, memory: &memorySettings{}}
 	d.RegisterMemoryPurgeHook(holdRulesForPurgeTx)
 	d.RegisterMemoryHoldCheck(rulesKeepRestrictionTx)
 	return d, nil

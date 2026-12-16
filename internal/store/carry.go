@@ -20,6 +20,9 @@ type CarryStore interface {
 	CarryTreeOwner(ctx context.Context, run domain.RunID) (root domain.RunID, owner domain.MemberID, err error)
 	// Marked reports whether run's tree is carried for run's own member.
 	Marked(ctx context.Context, run domain.RunID) (bool, error)
+	// CarriedSince is when this database first ran under a server that
+	// carries sessions.
+	CarriedSince() time.Time
 	// WroteCarried returns the tree owner what run writes is carried for:
 	// the one recorded when its tree was carried, when it started in a
 	// carried tree or under a confined parent, or when a sandbox of it
