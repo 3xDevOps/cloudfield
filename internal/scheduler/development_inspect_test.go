@@ -190,16 +190,6 @@ func TestBrowserFirstOpenReleasesItsLeaseOnAPanic(t *testing.T) {
 		_, _ = w.Write([]byte(`{"session_id":"session","pages":[],"released":true}`))
 	})
 	after := 0
-	auth := func() error {
-		// The first check after the page list is the lease's own; the
-		// next is the open's admission.
-		if listed.Load() {
-			if after++; after == 2 {
-				panic("admission")
-			}
-		}
-		return nil
-	}
 	raw, err := json.Marshal(protocol.DevBrowserOpenParams{DevControlFence: protocol.DevControlFence{ControlSessionID: "agent-controller"}, URL: "http://localhost:3000/"})
 	if err != nil {
 		t.Fatal(err)
@@ -211,7 +201,16 @@ func TestBrowserFirstOpenReleasesItsLeaseOnAPanic(t *testing.T) {
 				t.Fatal("open did not reach its admission")
 			}
 		}()
-		_, _ = e.sched.CallDevelopment(t.Context(), run.ID, agent, protocol.MethodDevBrowserOpen, raw, auth)
+		_, _ = e.sched.CallDevelopment(t.Context(), run.ID, agent, protocol.MethodDevBrowserOpen, raw, func() error {
+			// The first check after the page list is the lease's own; the
+			// next is the open's admission.
+			if listed.Load() {
+				if after++; after == 2 {
+					panic("admission")
+				}
+			}
+			return nil
+		})
 	}()
 	if held, ok := e.sched.cfg.Control.SurfaceStatus(string(run.ID), browserSurface("session")); ok {
 		t.Fatalf("lease %+v held after the open panicked", held)
