@@ -192,7 +192,7 @@ a ruling.
 127. `[!]` Item label for a start request, in place of "Permission requested": "Start request · Waiting 25m"
 128. `[!]` Line 118 gains the merge part: "Carried, but your Assistant is paused · cannot merge" / "… · may merge"
 129. `[!]` Strip error: "Could not <button label>: <server error unchanged>", for example "Could not take over: assistant.carry.set: …"
-130. `[!]` Line 121 with the title quoted: "Start \"<session title>\" as an ordinary session, with your GitHub login? …"
+130. `[!]` Line 121 with the title quoted: "Start “<session title>” as an ordinary session, with your GitHub login? …"
 
 ### Setup, added since
 
