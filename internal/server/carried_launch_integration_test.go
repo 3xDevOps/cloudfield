@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -134,6 +136,43 @@ func TestACarriedSessionOnARealServer(t *testing.T) {
 	}
 	if _, err = db.CarriedTreeOf(ctx, e.ada.id, domain.RunID(viaConnector.Run.ID)); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("the mark of a launch through a connector: %v; want none", err)
+	}
+	if err = db.SetWorkspaceQuestions(ctx, e.ws.ID, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	// An fyi question's push waits in the owner's digest, where it is read.
+	if err = db.PutNotifyPrefs(ctx, e.ada.id, store.NotifyPrefs{Push: true, Level: protocol.NotifyBlockers,
+		DigestAt: time.Now().UTC().Add(-time.Minute).Format("15:04"), DigestTZ: "UTC"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = coordtransport.Call(ctx, waitCoordSocket(t, e.coordDir(viaConnector.Run.ID)), protocol.MethodCoordReport,
+		protocol.CoordReportParams{Outcome: protocol.CoordOutcomeWaiting, Summary: "waiting on its owner", IdempotencyKey: "ask-1", Questions: []protocol.CoordQuestion{
+			{Text: "which release should it ship in?", CoordQuestionChoice: protocol.CoordQuestionChoice{
+				Options: []protocol.CoordQuestionOption{{ID: "next", Label: "the next one"}, {ID: "later", Label: "a later one"}},
+				Default: "later", DeadlineMinutes: protocol.CoordMaxQuestionDeadline, Urgency: protocol.QuestionUrgencyFYI}},
+		}}, nil); err != nil {
+		t.Fatalf("coord.report with questions: %v", err)
+	}
+	var attention protocol.AttentionListResult
+	if err = ada.Call(protocol.MethodAttentionList, protocol.AttentionListParams{WorkspaceID: string(e.ws.ID)}, &attention); err != nil {
+		t.Fatalf("attention.list: %v", err)
+	}
+	if !slices.ContainsFunc(attention.Items, func(it protocol.AttentionItem) bool { return it.RunID == viaConnector.Run.ID }) {
+		t.Fatalf("Needs you of the owner = %+v; want the connector's session's question", attention.Items)
+	}
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(200 * time.Millisecond) {
+		pushed, lerr := db.ListDigestItems(ctx, e.ada.id)
+		if lerr != nil {
+			t.Fatal(lerr)
+		}
+		if slices.ContainsFunc(pushed, func(it *store.DigestItem) bool {
+			return it.RunID == domain.RunID(viaConnector.Run.ID) && strings.Contains(it.Title+"\n"+it.Body, "which release should it ship in?")
+		}) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no push of the connector's session's question reached its owner: %+v", pushed)
+		}
 	}
 
 	off := e.launch(t, bo, offTask, "fake")
