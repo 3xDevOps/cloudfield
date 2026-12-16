@@ -418,21 +418,27 @@ func (s *Server) assistantItem(_ context.Context, member domain.MemberID, raw js
 	return protocol.RunACPItemResult{Item: b}, nil
 }
 
+// The update rows that stand in for a screen a client does not draw: one
+// for a decision kind, one for every other kind.
+var (
+	updateRowDecision = acphost.Notice{Severity: "info", Title: "1 decision needs a newer app", Description: "Update the app to see it."}
+	updateRowOther    = acphost.Notice{Severity: "info", Title: "This needs a newer app", Description: "Update the app to see it."}
+)
+
 // forClient is it as a client that draws kinds receives it: with
 // -assistant-screens on, a screen of a kind the client did not declare is
-// replaced by one update notice with the same seq, epoch, turn and time,
-// and none of the screen's content.
+// replaced by one update row with the same seq, epoch, turn and time, and
+// none of the screen's content.
 func (s *Server) forClient(it acphost.Item, kinds []string) acphost.Item {
 	if !s.cfg.AssistantScreens || it.Screen == nil || slices.Contains(kinds, protocol.DrawScreen(it.Screen.Kind)) {
 		return it
 	}
-	title := "This needs a newer app"
+	row := updateRowOther
 	switch it.Screen.Kind {
 	case protocol.PresentRecommend, protocol.PresentDecide, protocol.PresentOrder:
-		title = "1 decision needs a newer app"
+		row = updateRowDecision
 	}
-	return acphost.Item{Seq: it.Seq, Epoch: it.Epoch, Time: it.Time, Turn: it.Turn, Kind: acphost.KindNotice,
-		Notice: &acphost.Notice{Severity: "info", Title: title, Description: "Update the app to see it."}}
+	return acphost.Item{Seq: it.Seq, Epoch: it.Epoch, Time: it.Time, Turn: it.Turn, Kind: acphost.KindNotice, Notice: &row}
 }
 
 func (s *Server) fenceAssistant(ctx context.Context, member domain.MemberID) error {
