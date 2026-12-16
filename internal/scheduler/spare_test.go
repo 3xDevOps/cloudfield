@@ -987,3 +987,28 @@ func TestLaunchCarriedAtLaunchNeverClaimsSpare(t *testing.T) {
 		t.Fatalf("the member's spare is %q, want %s kept", e.spare(), spare)
 	}
 }
+
+// TestALaunchCarriedByItsClaimGoesOnCold: a launch the launch rule first
+// leaves ordinary, and carries by the time the spare is claimed, leaves
+// the spare and goes on cold, where its insert marks it.
+func TestALaunchCarriedByItsClaimGoesOnCold(t *testing.T) {
+	t.Parallel()
+	e, _ := newSpareEnv(t)
+	e.launchClaude(t, "say pong", domain.LaunchOptions{})
+	spare := e.waitSpare(t)
+	var asked atomic.Int32
+	e.db.SetCarryLaunch(func(context.Context, *sql.Tx, *domain.Run) (string, int, bool, error) {
+		return "grant-1", 1, asked.Add(1) > 1, nil
+	})
+	launched := e.launchClaude(t, "say pong again", domain.LaunchOptions{})
+	if launched.ID == spare {
+		t.Fatalf("the launch carried by its claim claimed the spare %s", spare)
+	}
+	tree, err := e.db.CarriedTreeOf(t.Context(), e.member.ID, launched.ID)
+	if err != nil || tree.State != store.CarriedCarried || tree.Source != store.CarrySourceLaunch {
+		t.Fatalf("the launch's tree is %+v, %v; want it carried from its launch", tree, err)
+	}
+	if asked.Load() < 3 {
+		t.Fatalf("the launch rule was read %d times; want at the choice, the claim and the insert", asked.Load())
+	}
+}

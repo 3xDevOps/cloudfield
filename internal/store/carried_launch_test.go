@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -137,4 +138,72 @@ func TestLaunchRuleSkipsAssistantOffRevokedExpiredOrOtherWorkspace(t *testing.T)
 		t.Fatal(err)
 	}
 	launchOf(t, db, w.ID, m.ID, false, "a grant that answers no question")
+}
+
+// TestASpareIsNotClaimedForASessionCarriedByThen: a claim reads the launch
+// rule and the tree again. A root spare whose member saved a level and
+// grant after the launch chose the spare, or a subsession spare whose tree
+// was carried or whose parent started confined since, is not claimed: it
+// stays a spare, with no mark of its own.
+func TestASpareIsNotClaimedForASessionCarriedByThen(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := openTestDB(t)
+	spareOf := func(w domain.WorkspaceID, m domain.MemberID, id domain.RunID) *domain.Run {
+		r := &domain.Run{ID: id, WorkspaceID: w, MemberID: m, Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunQueued, Spare: true}
+		var err error
+		if id == "" {
+			err = db.CreateRun(ctx, r)
+		} else {
+			err = db.CreateRunWithID(ctx, r)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	claim := func(r *domain.Run) error {
+		return db.ClaimSpareRun(ctx, &domain.Run{ID: r.ID, Mode: domain.LaunchTUI, Status: domain.RunQueued, Task: "claimed"})
+	}
+	db.SetCarryLaunch(LaunchRule(time.Now))
+	w, m, _ := levelGrantMember(t, db)
+	if err := claim(spareOf(w.ID, m.ID, "")); !errors.Is(err, ErrSpareCarried) {
+		t.Fatalf("claim of a root spare the launch rule carries = %v, want ErrSpareCarried", err)
+	}
+
+	plain, ada := mustCreateWorkspace(t, db), mustCreateMember(t, db)
+	if err := db.GrantWorkspace(ctx, plain.ID, ada.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	parent := mustCreateRun(t, db, plain.ID, ada.ID, domain.RunRunning)
+	reserve := func(key string) *domain.Run {
+		c, _, err := db.ReserveChild(ctx, &domain.ChildReservation{ParentRunID: parent.ID, RootRunID: parent.ID, TreeKey: string(parent.ID),
+			WorkspaceID: plain.ID, OwnerID: ada.ID, AccountID: ada.ID, Harness: "claude", Mode: domain.LaunchTUI, Purpose: key, Task: key,
+			IdempotencyKey: key, RequestHash: key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return spareOf(plain.ID, ada.ID, c.RunID)
+	}
+	ordinary := reserve("ordinary")
+	if err := claim(ordinary); err != nil {
+		t.Fatalf("claim of a subsession spare of an ordinary tree = %v", err)
+	}
+	if err := db.RecordCarrySandbox(ctx, CarrySandbox{RunID: parent.ID, Sandbox: "sb-1", Confined: true, StartedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := claim(reserve("confined parent")); !errors.Is(err, ErrSpareCarried) {
+		t.Fatalf("claim of a subsession spare whose parent started confined = %v, want ErrSpareCarried", err)
+	}
+	if err := db.RecordCarrySandbox(ctx, CarrySandbox{RunID: parent.ID, Sandbox: "sb-2", StartedAt: time.Now().Add(time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	mustSetCarried(t, db, ada.ID, parent.ID, CarriedCarried, 0)
+	if err := claim(reserve("carried tree")); !errors.Is(err, ErrSpareCarried) {
+		t.Fatalf("claim of a subsession spare of a tree carried since = %v, want ErrSpareCarried", err)
+	}
+	db.SetCarryLaunch(nil)
+	if err := claim(reserve("carried tree, carrying off")); err != nil {
+		t.Fatalf("claim of a subsession spare of a tree carried, with no launch rule = %v", err)
+	}
 }
