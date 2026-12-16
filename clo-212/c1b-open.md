@@ -211,7 +211,9 @@ a ruling.
 146. (approved) Refusal with no setup, same words as line 133 under the other method: "assistant.carry.set: set up your Assistant first"
 147. `[!]` Guide (a limit): a git call of the reset that does not finish within two minutes fails the start with "git <args> did not finish within 2m0s", except a call reading the base commit, which then counts as a base that could not be read whole (line 132).
 148. Guide: "The submodules the index lists count only when the base commit cannot be read whole. A file or symlink where the base commit holds a submodule counts as changed."
-149. `[!]` Paused line (ASK 57 condition), replaces 131: "Carried, but your Assistant is paused: it answers nothing · cannot merge · resume it with cloudfield grant resume"; on a phone the last part may sit on its own line as "Resume it with cloudfield grant resume"
+149. (approved; the app's place to resume named first if one exists) Paused line (ASK 57 condition), replaces 131: "Carried, but your Assistant is paused: it answers nothing · cannot merge · resume it with cloudfield grant resume"; on a phone the last part may sit on its own line as "Resume it with cloudfield grant resume"
+150. `[!]` Guide, by the push line: "a tap on the push, or its Start with my GitHub login, opens the request on Needs you."
+151. `[!]` Guide (ASK 56): "While the dashboard is open, Needs you shows it at once and the push waits until you leave; in your quiet hours the push waits until they end."
 
 ### Setup, added since
 
