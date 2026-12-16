@@ -120,6 +120,11 @@ export const daily: Record<string, ToolRow> = {
     agent_install: ['daily.environment', ['Install', 'Installed', 'Installing'], (a, n) => `${agentName(a, n)}${a.input.enhanced === true ? ' with Enhanced mode' : ''} in your environment`],
     agent_remove: ['daily.environment', ['Remove', 'Removed', 'Removing'], (a, n) => `${agentName(a, n)} from your environment`],
   }),
+  aether_session_drive: actions({
+    terminal_start: ['daily.drive', ['Start', 'Started', 'Starting'], inSession(() => 'a terminal')],
+    terminal_steps: ['daily.drive', ['Resize', 'Resized', 'Resizing'], inSession((a) => `terminal ${text(a.input.terminal_id) ?? ''}`.trimEnd())],
+    terminal_stop: ['daily.drive', ['Stop', 'Stopped', 'Stopping'], inSession((a) => `terminal ${text(a.input.terminal_id) ?? ''}`.trimEnd())],
+  }),
   aether_team_knowledge: actions({
     list: ['daily.knowledge.read', ['List', 'Listed', 'Listing'], teamIn('team knowledge')],
     search: ['daily.knowledge.read', ['Search', 'Searched', 'Searching'], (a, n) => teamIn(text(a.input.words) ? `team knowledge for "${text(a.input.words)}"` : 'team knowledge')(a, n)],

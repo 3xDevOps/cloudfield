@@ -541,6 +541,49 @@ the workspace changed after the card was made. It was on; it is now off.`
 The Assistant never writes, approves, supersedes, withdraws or restores a
 rule.
 
+## Session terminals
+
+With `assistant-actions` on, the Assistant starts, resizes and stops a
+session's shell ([terminal.md](terminal.md#session-shells)) through the tool
+`aether_session_drive`. Every call is a card you approve; no approval rule,
+grant or auto-approval passes it.
+
+| Action | Takes | The card shows | Button |
+|---|---|---|---|
+| `terminal_start` | `run_id`, and `cols` and `rows` (80 × 24 when left out) | The command `/bin/bash -l`, that it runs in the session's checkout and as whom, and `This session's agent sign-in is in this sandbox.` | **Start terminal** |
+| `terminal_steps` | `run_id`, `terminal_id`, and `steps`: 1 to 20 resizes, each `{"kind":"resize","cols":120,"rows":40}`, 1 to 500 columns and rows | Every step, numbered | **Resize** |
+| `terminal_stop` | `run_id`, `terminal_id` | The shell, who started it and its size, and that stopping ends its process | **Stop terminal** |
+
+Only you type into a shell or start one with a command. The Assistant
+refuses both before any card:
+
+```text
+daily.drive: only you type into a terminal, in the session's Terminal tab; the Assistant starts, resizes and stops a terminal
+daily.drive: only you start a terminal with a command, in the session's Terminal tab; the Assistant starts the account shell
+```
+
+A resize or stop card pins the shell's incarnation, shown as its first 32
+hex digits. A shell started again under the same name runs nothing:
+`Not run: terminal tab-1 changed after this card was made.`
+
+The card's steps run only while nobody drives the shell:
+`Someone is driving tab-1. The Assistant waits until it is free.` The
+Assistant then holds the shell, and its toolbar reads **The Assistant
+controls this shell.**, until the steps end, for at most 2 minutes. While
+they run, the card shows **Stop**, which stays at the card's foot on a
+phone. The steps end before the next one, and the card says why:
+
+- `Stopped at step 2: you pressed Stop.`
+- `Stopped at step 2: Pat took over.`, after **Take control** in the Terminal
+  tab.
+- `Stopped: the Assistant was turned off.` or `Stopped: the Assistant was paused.`
+- `Stopped at step 2: 2 minutes passed.`
+
+A server restart ends them too. Your steer on the session, your membership
+and the session's login are read again before each step. A card that ran
+marks each step it sent with ✓. The Assistant reads back the shell's name,
+size and process state, never its screen.
+
 ## Your environment
 
 Your environment is your own sandbox on the server, where agent CLIs and

@@ -1,0 +1,112 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"reflect"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+)
+
+// driveCards answers the server's drive card read with card and pinned,
+// or with refuse when set, and every other read as fakeCaller does.
+type driveCards struct {
+	fakeCaller
+	card   protocol.DailyCard
+	pinned json.RawMessage
+	refuse *protocol.Error
+}
+
+func (c *driveCards) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+	if method == protocol.MethodDailyDriveCard {
+		if _, perr := c.fakeCaller.Call(ctx, method, params); perr != nil {
+			return nil, perr
+		}
+		if c.refuse != nil {
+			return nil, c.refuse
+		}
+		raw, _ := json.Marshal(protocol.DailyDriveCardResult{Params: c.pinned, Card: c.card})
+		return raw, nil
+	}
+	return c.fakeCaller.Call(ctx, method, params)
+}
+
+var resizeCard = protocol.DailyCard{
+	Title:  "Resize terminal shell",
+	Target: protocol.DailyTarget{Kind: protocol.DailyTargetRun, ID: "run-1", Label: "Fix login"},
+	Lines:  []protocol.DailyLine{{Label: "Session", Value: "yours"}, {Label: "Terminal", Value: "shell"}},
+	Body:   &protocol.DailyBody{Kind: protocol.DailyBodyTable, Label: "Steps", Rows: [][]string{{"Step", "Exactly what is sent"}, {"1", "resize to 120 × 40"}}},
+	Facts: []protocol.DailyFact{{Name: "incarnation", Label: "Terminal incarnation", Value: "8f3a51c2d9e04b7a6c1d2e3f40516273"},
+		{Name: "process", Label: "Process", Value: "running"}},
+	Confirm: "Resize",
+	Warning: "Takes the terminal only if nobody is driving it, for at most 2 minutes.",
+}
+
+const resizePinned = `{"action":"terminal_steps","run_id":"run-1","terminal_id":"shell","steps":[{"kind":"resize","cols":120,"rows":40}],` +
+	`"incarnation":"8f3a51c2d9e04b7a6c1d2e3f405162738495a6b7c8d9e0f1","pin":"0123"}`
+
+func init() {
+	dailyCases[protocol.MethodDailyDrive] = dailyCase{
+		params: protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalSteps, RunID: "run-1", Terminal: "shell",
+			Steps: []protocol.DailyStep{{Kind: protocol.DailyStepResize, Cols: 120, Rows: 40}}},
+		caller: &driveCards{card: resizeCard, pinned: json.RawMessage(resizePinned)},
+		want:   resizeCard,
+	}
+}
+
+// TestDailyDriveCardWhole: the card is the server's, whole, and the call
+// carries the incarnation and pin the server set, whatever the Assistant
+// sent for them.
+func TestDailyDriveCardWhole(t *testing.T) {
+	caller := &driveCards{card: resizeCard, pinned: json.RawMessage(resizePinned)}
+	s := &Server{Caller: caller, Member: "m1", Access: true, Actions: true}
+	c := protocol.AssistantConfirmation{Method: protocol.MethodDailyDrive, Params: json.RawMessage(
+		`{"action":"terminal_steps","run_id":"run-1","terminal_id":"shell","steps":[{"kind":"resize","cols":120,"rows":40}],"incarnation":"forged","pin":"forged"}`)}
+	if rpcErr := s.Summarize(t.Context(), &c); rpcErr != nil {
+		t.Fatal(rpcErr)
+	}
+	if c.Daily == nil || !reflect.DeepEqual(*c.Daily, resizeCard) || string(c.Params) != resizePinned {
+		t.Fatalf("card = %+v, params %s; want the server's", c.Daily, c.Params)
+	}
+	var sent map[string]any
+	if err := json.Unmarshal(caller.params[protocol.MethodDailyDriveCard], &sent); err != nil || sent["pin"] != nil || sent["incarnation"] != nil {
+		t.Fatalf("card read with %s (%v), want no pin and no incarnation", caller.params[protocol.MethodDailyDriveCard], err)
+	}
+}
+
+// TestTerminalStepsStayWithThePerson: the socket refuses a step that
+// carries text before any card is asked for, and hands a start with a
+// command to the server, whose refusal is the answer.
+func TestTerminalStepsStayWithThePerson(t *testing.T) {
+	for _, params := range []string{
+		`{"action":"terminal_steps","run_id":"run-1","terminal_id":"shell","steps":[{"kind":"text","text":"ls\n"}]}`,
+		`{"action":"terminal_steps","run_id":"run-1","terminal_id":"shell","steps":[{"kind":"key","key":"Enter"}]}`,
+		`{"action":"terminal_steps","run_id":"run-1","terminal_id":"shell","steps":[{"kind":"paste","text":"make"}]}`,
+	} {
+		caller := &driveCards{card: resizeCard, pinned: json.RawMessage(resizePinned)}
+		var card *protocol.AssistantConfirmation
+		s := &Server{Caller: caller, Member: "m1", Access: true, Actions: true, AdmitRead: allowReads, Confirm: func(_ context.Context, c protocol.AssistantConfirmation) error {
+			card = &c
+			return nil
+		}}
+		_, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodDailyDrive, Params: json.RawMessage(params)})
+		if perr == nil || card != nil || len(caller.calls) > 0 {
+			t.Errorf("%s = %v, card %+v, calls %v; want it refused before any card", params, perr, card, caller.calls)
+		}
+	}
+	refusal := &protocol.Error{Code: protocol.CodeDenied, Message: "daily.drive: only you start a terminal with a command, in the session's Terminal tab; the Assistant starts the account shell"}
+	caller := &driveCards{refuse: refusal}
+	s := &Server{Caller: caller, Member: "m1", Access: true, Actions: true, AdmitRead: allowReads, Confirm: func(context.Context, protocol.AssistantConfirmation) error {
+		t.Error("a start with a command got a card")
+		return nil
+	}}
+	_, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodDailyDrive, Params: json.RawMessage(`{"action":"terminal_start","run_id":"run-1","command":["make"]}`)})
+	if perr == nil || perr.Message != refusal.Message {
+		t.Fatalf("start with a command = %v, want the server's refusal", perr)
+	}
+	var sent map[string]any
+	if err := json.Unmarshal(caller.params[protocol.MethodDailyDriveCard], &sent); err != nil || sent["command"] == nil {
+		t.Fatalf("card read with %s (%v), want the command passed to the server", caller.params[protocol.MethodDailyDriveCard], err)
+	}
+}

@@ -26,7 +26,7 @@ export interface DevControlStatusParams extends DevRunParams {
 }
 
 export interface DevController extends DevControlFence {
-  kind: 'member' | 'run_agent'
+  kind: 'member' | 'run_agent' | 'assistant'
   member_id?: string
   run_id?: string
   connected: boolean
@@ -70,7 +70,7 @@ export interface DevTerminal {
   terminal_id: string
   incarnation: string
   name: string
-  started_by: 'run_agent' | 'member'
+  started_by: 'run_agent' | 'member' | 'assistant'
   cols: number
   rows: number
   process: DevProcessState

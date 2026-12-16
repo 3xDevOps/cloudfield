@@ -11,9 +11,10 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/request-choice'
 import { RequestSection } from '@/components/ui/request-section'
+import { api } from '@/lib/api'
 import type { AssistantActionRecord } from '@/lib/assistant-types'
-import { bodyBytes, type DailyBody, type DailyCard, type DailyEnd, lineCount } from '@/lib/daily-card'
-import { clockTime, formatBytes } from '@/lib/format'
+import { bodyBytes, type DailyBody, type DailyCard, type DailyEnd, lineCount, markSent } from '@/lib/daily-card'
+import { clockTime, formatBytes, message } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 
@@ -287,8 +288,11 @@ export function DailyEndedCard({ card, end, onDismiss, onAskAgain }: {
   const harness = useStore((s) => s.assistantStatus?.agent ?? '')
   // Ask again sends once: it waits while the prompt is on its way and stays off once the server took it.
   const [asking, setAsking] = useState<'idle' | 'busy' | 'sent'>('idle')
-  const { daily } = card
+  const drive = card.method === 'daily.drive'
+  const daily = drive ? markSent(card.daily, end) : card.daily
   const past = end.state !== 'done'
+  // A batch that stopped part way ran its first steps: it did not fail to start.
+  const stopped = drive && end.state === 'stale' && end.why.startsWith('Stopped')
   return (
     <RequestCard
       aria-label={daily.title}
@@ -296,7 +300,7 @@ export function DailyEndedCard({ card, end, onDismiss, onAskAgain }: {
       avatar={<IconTile aria-hidden><AgentGlyph agent={harness} className="size-4" /></IconTile>}
       title={slashed(daily.title)}
       source={<DailySource method={card.method} daily={daily} />}
-      meta={end.state === 'stale' ? 'can no longer run' : end.state === 'expired' ? 'expired' : undefined}
+      meta={stopped ? 'stopped' : end.state === 'stale' ? 'can no longer run' : end.state === 'expired' ? 'expired' : undefined}
       footer={(
         <RequestFooter className="static">
           {end.state === 'done' ? (
@@ -309,7 +313,7 @@ export function DailyEndedCard({ card, end, onDismiss, onAskAgain }: {
             </div>
           ) : (
             <div className="text-ui-sm break-words">
-              {end.state === 'stale' ? (
+              {stopped ? <p className="font-medium">{end.why}</p> : end.state === 'stale' ? (
                 <>
                   <p><b className="font-medium">Can no longer run.</b> <span>{end.why}</span></p>
                   {end.detail && <p className="text-muted">{end.detail}</p>}
@@ -351,6 +355,48 @@ export function DailyEndedCard({ card, end, onDismiss, onAskAgain }: {
       <div className={cn('flex min-w-0 flex-col', past && 'opacity-70')}>
         <DailyCardBody daily={daily} reason={card.reason} before={!past} />
       </div>
+    </RequestCard>
+  )
+}
+
+/** A drive card whose batch runs: its steps, and Stop at the card's foot, which stays in sight while the steps scroll. */
+export function DailyRunningCard({ card }: { card: AssistantActionRecord & { daily: DailyCard } }) {
+  const harness = useStore((s) => s.assistantStatus?.agent ?? '')
+  const [stop, setStop] = useState<{ state: 'idle' | 'busy' | 'sent' } | { state: 'failed'; error: string }>({ state: 'idle' })
+  const { daily } = card
+  const id = card.confirmation_id ?? ''
+  return (
+    <RequestCard
+      aria-label={daily.title}
+      tone="working"
+      avatar={<IconTile aria-hidden><AgentGlyph agent={harness} className="size-4" /></IconTile>}
+      title={slashed(daily.title)}
+      source={<DailySource method={card.method} daily={daily} />}
+      meta="running"
+      footer={(
+        <RequestFooter>
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+            <p role="status" className="min-w-0 text-ui-sm break-words text-muted">
+              {stop.state === 'sent' ? 'Stopping before the next step.' : 'Running. Stop ends it before its next step.'}
+            </p>
+            <RequestActions>
+              <RequestAction
+                label="Stop"
+                variant="danger"
+                className={dailyAction}
+                disabled={!id || stop.state === 'busy' || stop.state === 'sent'}
+                onClick={() => {
+                  setStop({ state: 'busy' })
+                  api.dailyDriveStop(id).then(() => setStop({ state: 'sent' }), (err: unknown) => setStop({ state: 'failed', error: message(err) }))
+                }}
+              />
+            </RequestActions>
+          </div>
+          {stop.state === 'failed' && <p role="alert" className="text-ui-sm break-words text-state-failed">{stop.error}</p>}
+        </RequestFooter>
+      )}
+    >
+      <DailyCardBody daily={daily} />
     </RequestCard>
   )
 }

@@ -435,6 +435,10 @@ keep driving a shell you only read.
 - When the agent or a teammate controls it, the toolbar names them beside
   **Take control**. **Take control of this shell?** asks first. The agent can
   take a free shell but never one from a person.
+- Your Assistant takes a free shell only while it runs a card you approved,
+  for at most 2 minutes, and the toolbar reads **The Assistant controls this
+  shell.** **Take control** ends the card's steps
+  ([assistant-actions.md](assistant-actions.md#session-terminals)).
 - **Release** releases only that shell. Leaving the Terminal view releases it
   for you. Switching tabs or closing the page lets it lapse after 15 seconds.
 

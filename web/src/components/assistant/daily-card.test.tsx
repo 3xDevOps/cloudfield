@@ -456,3 +456,56 @@ describe('a waiting card in Needs you', () => {
     expect(asking([item, { ...item, kind: 'ready' }])).toEqual([item])
   })
 })
+
+describe('a terminal card', () => {
+  const resizeCard: DailyCard = {
+    title: 'Resize terminal tab-1',
+    target: { kind: 'run', id: 'run_push', label: 'fix-login-redirect · atlas' },
+    lines: [{ label: 'Session', value: 'yours' }, { label: 'Terminal', value: 'tab-1' }],
+    body: { kind: 'table', label: 'Steps', rows: [['Step', 'Exactly what is sent'], ['1', 'resize to 100 × 30'], ['2', 'resize to 120 × 40'], ['3', 'resize to 90 × 20']] },
+    facts: [{ name: 'incarnation', label: 'Terminal incarnation', value: '8f3a51c2d9e04b7a6c1d2e3f40516273' }],
+    confirm: 'Resize',
+    warning: 'Takes the terminal only if nobody is driving it, for at most 2 minutes.',
+  }
+  const action = (outcome: 'approved' | 'failed' | 'succeeded', error?: string): AssistantAction => ({
+    id: 'a-drive', tool: 'aether_session_drive', read: false, at: created, state: outcome === 'approved' ? 'running' : outcome === 'failed' ? 'failed' : 'done',
+    input: { action: 'terminal_steps', run_id: 'run_push', terminal_id: 'tab-1' }, result: {},
+    daily: { id: 'rec-drive', method: 'daily.drive', summary: resizeCard.title, target: { run_id: 'run_push' }, outcome, approval: 'card',
+      confirmation_id: 'card_drive', created_at: created, ...(error ? { error } : {}), daily: resizeCard },
+  })
+
+  it('while its batch runs, shows every step whole and Stop, which ends the batch of its card', async () => {
+    atViewport(390, { pointer: 'coarse' })
+    vi.mocked(api.dailyDriveStop).mockClear().mockResolvedValue({ stopped: true })
+    render(<ActionCard action={action('approved')} />)
+    for (const step of ['resize to 100 × 30', 'resize to 120 × 40', 'resize to 90 × 20']) expect(screen.getByText(step)).toBeTruthy()
+    const stop = screen.getByRole('button', { name: 'Stop' })
+    expect(stop.closest('[data-slot="request-footer"]')?.className).toMatch(/sticky/)
+    expect(stop.className).toMatch(/min-h-11/)
+    fireEvent.click(stop)
+    expect(api.dailyDriveStop).toHaveBeenCalledWith('card_drive')
+    await waitFor(() => expect(screen.getByText('Stopping before the next step.')).toBeTruthy())
+    expect((stop as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('shows the real error when Stop fails', async () => {
+    vi.mocked(api.dailyDriveStop).mockClear().mockRejectedValue(new Error('daily.drive.stop: only you press a card\'s Stop, in the Cloudfield app'))
+    render(<ActionCard action={action('approved')} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'daily.drive.stop: only you press a card\'s Stop, in the Cloudfield app')
+  })
+
+  it('once stopped, says where and why and marks the steps that were sent', () => {
+    render(<ActionCard action={action('failed', 'Stopped at step 2: Pat took over.')} />)
+    expect(screen.getByText('Stopped at step 2: Pat took over.')).toBeTruthy()
+    expect(screen.getByText('stopped')).toBeTruthy()
+    expect(screen.queryByText('Can no longer run.')).toBeNull()
+    expect(screen.getByText('✓ 1')).toBeTruthy()
+    expect(screen.queryByText('✓ 2')).toBeNull()
+  })
+
+  it('once done, marks every step', () => {
+    render(<ActionCard action={action('succeeded')} />)
+    for (const n of ['✓ 1', '✓ 2', '✓ 3']) expect(screen.getByText(n)).toBeTruthy()
+  })
+})

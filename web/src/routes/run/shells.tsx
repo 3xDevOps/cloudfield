@@ -36,6 +36,7 @@ function shellLabel(terminal: DevTerminal): string {
 
 export function controllerName(controller: DevController, names: Pick<RootState, 'members' | 'mergedInto'>): string {
   if (controller.kind === 'run_agent') return 'The agent'
+  if (controller.kind === 'assistant') return 'The Assistant'
   return controller.member_id ? memberName(names, controller.member_id) : 'Someone'
 }
 
