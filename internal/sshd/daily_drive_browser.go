@@ -399,6 +399,10 @@ var errNotReset = &protocol.Error{Code: protocol.CodeConflict, Message: "the pag
 func (s *Server) samePage(ctx context.Context, member domain.MemberID, c driveChange, page protocol.DevBrowserPageTarget) error {
 	var pages protocol.DevBrowserPagesResult
 	if err := s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserPages, protocol.DevBrowserPagesParams{DevBrowserTarget: page.DevBrowserTarget}, &pages); err != nil {
+		// A read the call made took no effect; the reset did not run.
+		if ran := (*scheduler.CallRanError)(nil); errors.As(err, &ran) {
+			return ran.Err
+		}
 		return err
 	}
 	if pages.SelectedPageID != page.PageID || !slices.ContainsFunc(pages.Pages, func(p protocol.DevBrowserPage) bool {
@@ -591,24 +595,41 @@ func noteLines(notes string) []string {
 // driveKeep keeps the card's captures once, under the card's id.
 func (s *Server) driveKeep(ctx context.Context, member domain.MemberID, card string, c driveChange) (any, *protocol.Error) {
 	var kept protocol.DevArtifactRetainResult
-	if perr := s.devCall(ctx, member, c.run, protocol.MethodDevArtifactRetain, protocol.DevArtifactRetainParams{DevRunParams: protocol.DevRunParams{RunID: string(c.run.ID)},
-		ArtifactIDs: c.p.Captures, VerificationNotes: c.p.Notes, IdempotencyKey: card}, &kept); perr != nil {
-		return nil, perr
+	if err := s.devCallErr(ctx, member, c.run, protocol.MethodDevArtifactRetain, protocol.DevArtifactRetainParams{DevRunParams: protocol.DevRunParams{RunID: string(c.run.ID)},
+		ArtifactIDs: c.p.Captures, VerificationNotes: c.p.Notes, IdempotencyKey: card}, &kept); err != nil {
+		if ran := (*scheduler.CallRanError)(nil); errors.As(err, &ran) {
+			return nil, &protocol.Error{Code: protocol.CodeConflict, Message: stoppedAt(err, len(c.p.Captures)-1, len(c.p.Captures)) + rpcError(err).Message}
+		}
+		return nil, rpcError(err)
 	}
 	return protocol.DailyDriveResult{Done: len(c.p.Captures), Total: len(c.p.Captures), PacketID: kept.PacketID}, nil
 }
 
-// driveDelete deletes the card's captures in order.
+// driveDelete deletes the card's captures in order. A delete that took
+// effect before its call failed counts as run.
 func (s *Server) driveDelete(ctx context.Context, member domain.MemberID, c driveChange) (any, *protocol.Error) {
 	result := protocol.DailyDriveResult{Total: len(c.p.Captures)}
 	for i, id := range c.p.Captures {
 		var deleted protocol.DevArtifactDeleteResult
-		if perr := s.devCall(ctx, member, c.run, protocol.MethodDevArtifactDelete, protocol.DevArtifactDeleteParams{DevRunParams: protocol.DevRunParams{RunID: string(c.run.ID)}, ArtifactID: id}, &deleted); perr != nil {
-			return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Stopped at step %d: %s", i+1, perr.Message)}
+		err := s.devCallErr(ctx, member, c.run, protocol.MethodDevArtifactDelete, protocol.DevArtifactDeleteParams{DevRunParams: protocol.DevRunParams{RunID: string(c.run.ID)}, ArtifactID: id}, &deleted)
+		if err != nil {
+			return nil, &protocol.Error{Code: protocol.CodeConflict, Message: stoppedAt(err, i, len(c.p.Captures)) + rpcError(err).Message}
 		}
 		result.Done++
 	}
 	return result, nil
+}
+
+// stoppedAt is how a batch of n steps that failed at step i, from 0, says
+// where it stopped: after that step when its call took effect.
+func stoppedAt(err error, i, n int) string {
+	if ran := (*scheduler.CallRanError)(nil); !errors.As(err, &ran) {
+		return fmt.Sprintf("Stopped at step %d: ", i+1)
+	}
+	if i+1 == n {
+		return fmt.Sprintf("Stopped after step %d: ", n)
+	}
+	return fmt.Sprintf("Stopped at step %d: ", i+2)
 }
 
 // pageLeft is a navigation that landed on another host than the approved

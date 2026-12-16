@@ -240,6 +240,12 @@ func (d *driveDev) browserCall(run domain.Run, p control.Principal, method strin
 		d.captures = slices.DeleteFunc(d.captures, func(a protocol.DevArtifact) bool { return a.ID == req.ArtifactID })
 		d.mu.Unlock()
 		d.stepped()
+		d.mu.Lock()
+		ran := d.ranThen
+		d.mu.Unlock()
+		if ran != nil {
+			return nil, &scheduler.CallRanError{Err: ran}, true
+		}
 		return protocol.DevArtifactDeleteResult{Deleted: true}, nil, true
 	case protocol.MethodDevArtifactRetain:
 		var req protocol.DevArtifactRetainParams
@@ -762,6 +768,57 @@ func TestDailyBrowserCutAddressKeepsItsHost(t *testing.T) {
 	away = mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10}, protocol.DailyStep{Kind: protocol.DailyStepViewport, Width: 390, Height: 844}))
 	if _, perr := runDrive(t, e, e.member.ID, "card-no-host", away, away.Params); perr == nil || perr.Message != "Stopped at step 2: the page left the host the card showed." {
 		t.Fatalf("step that landed where no host can be told = %+v", perr)
+	}
+}
+
+// TestDailyStepRanOnlyByItsOwnCall: a step counts as run when its own call
+// took effect: a reset whose page check is ended after it read the pages
+// is not sent and not counted, and a capture delete that took effect
+// before Off ended its call is.
+func TestDailyStepRanOnlyByItsOwnCall(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	card := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10}, protocol.DailyStep{Kind: protocol.DailyStepReset}))
+	reads := 0
+	dev.mu.Lock()
+	dev.before = func(method string) {
+		if method != protocol.MethodDevBrowserPages {
+			return
+		}
+		if reads++; reads == 2 {
+			if _, perr := e.srv.dispatch(t.Context(), e.member.ID, protocol.MethodDelegatePause, json.RawMessage(`{}`)); perr != nil {
+				t.Error(perr)
+			}
+			dev.mu.Lock()
+			dev.browser.fails = &scheduler.CallRanError{Err: errors.New("the Assistant is paused")}
+			dev.mu.Unlock()
+		}
+	}
+	dev.mu.Unlock()
+	if _, perr := runDrive(t, e, e.member.ID, "card-reset-check", card, card.Params); perr == nil || perr.Message != "Stopped at step 2: the Assistant was paused." {
+		t.Fatalf("reset whose check was paused = %+v, want it not run", perr)
+	}
+	if got := dev.sent("reset"); len(got) != 0 {
+		t.Fatalf("sent %v", got)
+	}
+	for name, c := range map[string]struct {
+		ids  []string
+		want string
+	}{
+		"before the last": {[]string{driveCaptures()[0].ID, driveCaptures()[1].ID}, "Stopped at step 2: "},
+		"the last":        {[]string{driveCaptures()[0].ID}, "Stopped after step 1: "},
+	} {
+		e, dev := newDriveEnv(t)
+		drop := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveCapturesDrop, RunID: string(e.run.ID), Captures: c.ids})
+		dev.mu.Lock()
+		dev.ranThen = errors.New("the Assistant is off")
+		dev.mu.Unlock()
+		if _, perr := runDrive(t, e, e.member.ID, "card-drop-off", drop, drop.Params); perr == nil || !strings.HasPrefix(perr.Message, c.want) {
+			t.Errorf("%s: delete that took effect before Off = %+v, want %q", name, perr, c.want)
+		}
+		if got := dev.sent("delete"); len(got) != 1 {
+			t.Errorf("%s: sent %v, want the first delete only", name, got)
+		}
 	}
 }
 

@@ -737,7 +737,9 @@ or `daily.drive: the browser could not read the page; ask again in a moment`.
 The Assistant
 reads back how many steps ran, never the page's address, title or anything
 it shows. A kept capture is kept once per card, in the evidence packet
-whose id the Assistant reads back.
+whose id the Assistant reads back. As for a terminal, a step whose own call
+took effect before it failed is marked ✓, a capture deleted or kept
+included; a page read before a step never marks it.
 
 A capture keeps the first 2048 characters of its page's address. The
 keep or delete card marks a longer one as cut:
