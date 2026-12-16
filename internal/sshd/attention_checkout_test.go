@@ -70,7 +70,7 @@ func TestAttentionListsARefusedCheckout(t *testing.T) {
 		t.Fatalf("a working session is listed: %+v", it)
 	}
 	refusedAt := time.Date(2026, 12, 15, 3, 0, 0, 0, time.UTC)
-	ceiling := "the check of the 2048-byte pack passed its 2h0m0s limit, the longest a check gets: split it in the session with git repack -a -d --max-pack-size=64m, or close the session and Discard its checkout"
+	ceiling := "the 2048-byte pack's check passed its 2h0m0s maximum: split it in the session with git repack -a -d --max-pack-size=64m, or close it and Discard its checkout"
 	if err := e.db.SetCheckoutRefused(ctx, e.run.ID, e.run.ID, refusedAt, ceiling, "git fsck: missing blob"); err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestAReportedOutcomeComesBeforeARefusedCheckout(t *testing.T) {
 	e := newTestEnv(t, nil)
 	ctx := t.Context()
 	refusedAt := time.Date(2026, 12, 15, 3, 0, 0, 0, time.UTC)
-	if err := e.db.SetCheckoutRefused(ctx, e.run.ID, e.run.ID, refusedAt, "the checkout's object file is cut short", ""); err != nil {
+	if err := e.db.SetCheckoutRefused(ctx, e.run.ID, e.run.ID, refusedAt, "file .git/objects/ab/cd is cut short", ""); err != nil {
 		t.Fatal(err)
 	}
 	refused := func(state string) {

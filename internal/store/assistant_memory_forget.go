@@ -94,34 +94,49 @@ func (d *DB) purgeMemoryLineageTx(ctx context.Context, tx *sql.Tx, member domain
 }
 
 // ForgetMemoryEntry purges the member's entry and its whole lineage for
-// good, with the preference of every entry in the lineage. commit runs with the purged entries before the transaction
+// good, with the preference of every entry in the lineage. It also closes
+// and clears every rule request of the member still waiting for Save rule
+// and every saved one naming a rule of the lineage, and returns those
+// requests. commit runs with the purged entries before the transaction
 // commits, to write their tombstones; its error forgets nothing.
-func (d *DB) ForgetMemoryEntry(ctx context.Context, member domain.MemberID, id string, expectVersion int, why, device string, commit func([]memstore.PurgedEntry) error) ([]memstore.PurgedEntry, error) {
+func (d *DB) ForgetMemoryEntry(ctx context.Context, member domain.MemberID, id string, expectVersion int, why, device string, commit func([]memstore.PurgedEntry) error) ([]memstore.PurgedEntry, []PresentRequest, error) {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, fmt.Errorf("store: forget memory: %w", err)
+		return nil, nil, fmt.Errorf("store: forget memory: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
 	e, err := getMemoryEntry(ctx, tx, member, `m.id = ?`, id)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, entryNotFound(id)
+		return nil, nil, entryNotFound(id)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("store: forget memory: %w", err)
+		return nil, nil, fmt.Errorf("store: forget memory: %w", err)
 	}
 	if e.Version != expectVersion {
-		return nil, entryStale(id)
+		return nil, nil, entryStale(id)
 	}
 	if why == memstore.PurgeDrop && e.State != memstore.StateQuarantined {
-		return nil, memstore.ErrNotQuarantined
+		return nil, nil, memstore.ErrNotQuarantined
 	}
 	lineage, err := memoryLineageTx(ctx, tx, member, id)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	var ruleIDs []string
+	for _, l := range lineage {
+		ids, rerr := ruleIDsOfEntryTx(ctx, tx, member, l.ID)
+		if rerr != nil {
+			return nil, nil, rerr
+		}
+		ruleIDs = append(ruleIDs, ids...)
+	}
+	closed, err := closeForgottenRuleRequestsTx(ctx, tx, member, ruleIDs, time.Now())
+	if err != nil {
+		return nil, nil, err
 	}
 	purged, err := d.purgeMemoryLineageTx(ctx, tx, member, id, why, device)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// A preference's entry has the preference's id, so the purged ids
 	// commit records as erased name every preference deleted here.
@@ -130,16 +145,16 @@ func (d *DB) ForgetMemoryEntry(ctx context.Context, member domain.MemberID, id s
 			continue
 		}
 		if _, err = tx.ExecContext(ctx, `DELETE FROM member_preferences WHERE member_id = ? AND id = ?`, member, l.PrefOrigin); err != nil {
-			return nil, fmt.Errorf("store: forget memory: %w", err)
+			return nil, nil, fmt.Errorf("store: forget memory: %w", err)
 		}
 	}
 	if err = commit(purged); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err = tx.Commit(); err != nil {
-		return nil, fmt.Errorf("store: forget memory: %w", err)
+		return nil, nil, fmt.Errorf("store: forget memory: %w", err)
 	}
-	return purged, nil
+	return purged, closed, nil
 }
 
 // replayMemoryTombstonesTx purges again each entry a tombstone names, and

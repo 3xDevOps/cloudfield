@@ -1266,9 +1266,10 @@ changed, since git-lfs takes its server from it.
 A session that ran as a carried session before, or whose parent session
 runs as one, starts as an ordinary session only when its owner allows it.
 When it cannot run as a carried session, its launch, wake or resume leaves
-it open with no sandbox and shows it on its owner's Needs you, where the
-owner may start it once as an ordinary session with their GitHub login
-(Start with my GitHub login) or keep it stopped (Keep it stopped). An
+it open with no sandbox and shows it on its owner's Needs you as a `Start
+request` with how long it has waited, where the owner may start it once
+as an ordinary session with their GitHub login (Start with my GitHub
+login) or keep it stopped (Keep it stopped). An
 allowed start counts once: when it fails, such as on the checkout reset,
 the next start asks again, and that request ends with `The start you
 allowed before failed:` and the error. The request is pushed when it is raised and once more 30 minutes later. A move
@@ -1286,10 +1287,11 @@ base branch is compared as the server last read it from GitHub, or from
 Cloudfield's own copy for a branch kept in Cloudfield.
 
 `cloudfield session lift <session-id>` lets every session of that session's
-tree merge its own pull requests with your GitHub login;
+tree merge its own pull requests with your GitHub login; only you can run
+it, from the Cloudfield app or the cloudfield CLI on a signed-in device.
 `cloudfield session lift --undo <session-id>` makes their merges requests to
-you again. A carried session's requests show on Needs you, where its two
-buttons answer them.
+you again, and needs no signed-in device. A carried session's requests show
+on Needs you, where its two buttons answer them.
 
 Every person on the team reads what a carried session writes, as with
 any session. An agent reads it only if it is your Assistant, your

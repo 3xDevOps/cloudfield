@@ -54,7 +54,7 @@ func TestLiftedMergeRefusesChangedWorkspaceOrigin(t *testing.T) {
 			return perr.Message
 		}},
 		{"lifted merge", func(t *testing.T, e realCarryEnv) string {
-			if err := e.svc.Lift(e.person(t), e.run.ID, carry.Caller{Member: e.member.ID, Device: "dev-laptop", Person: true}); err != nil {
+			if err := e.svc.Lift(e.person(t), e.run.ID, carry.Caller{Member: e.member.ID, Device: "dev-laptop", Person: true}, nil); err != nil {
 				t.Fatal(err)
 			}
 			return ""

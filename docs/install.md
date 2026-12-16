@@ -2108,6 +2108,11 @@ and a Background session ends
   go with each removal, as do installed packages, `/tmp`, the build cache
   and running processes.
 
+### Upgrading to the Assistant's memory
+
+Set `assistant-memory` to `true` only once every member's dashboard runs
+the server's release ([Update a client](#update-a-client)).
+
 ### Verified releases
 
 Each release publishes `aether-release.json`, listing every asset's SHA-256

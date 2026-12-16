@@ -792,7 +792,8 @@ member's memory and rules in `<data-dir>/aether.db`:
   switched off or on, undone, lapsed, held or lifted, and from which
   device, without words.
 - `present_requests`: each rule the Assistant asked you to save, with its
-  words.
+  words and the Assistant's reason while it waits for **Save rule**.
+  **Dismiss** clears both and keeps the request as dismissed.
 
 `MEMORY.md` in `<data-dir>/assistant/<member>/instructions/` holds your
 rules and an index of your entries, written from these tables.
@@ -829,6 +830,9 @@ you lift it. Forgetting does not remove:
 - sessions already started with the text;
 - copies a connected app or agent made;
 - server backups taken earlier, until a restore and the next start.
+
+Every Forget also clears the words and reason of each of your rule
+requests waiting for **Save rule** on the server at the time of the Forget.
 
 Removing a member deletes their entries, versions, rules, rule events and
 rule requests with the member row, and records their entry ids in the same

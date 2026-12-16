@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -58,6 +59,9 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	}
 	if s.cfg.AssistantMemory {
 		features = append(features, protocol.FeatureAssistantMemory)
+		if s.cfg.AssistantScreens {
+			features = append(features, protocol.FeatureAssistantScreens)
+		}
 	} else if rules := s.cfg.Services.MemberRules; rules != nil {
 		has, err := rules.HasMemberRules(ctx, member)
 		if err != nil {
@@ -576,6 +580,12 @@ func (s *Server) runSnapshot(ctx context.Context, member domain.MemberID, run *d
 	}
 	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	reads.WireRun(ctx, &out)
+	if s.cfg.CarryAnswersOn != nil && s.cfg.CarryAnswersOn(ctx) {
+		out.Carry = s.cfg.Carry.Reads(carry.Viewer{Member: member}).WireCarry(ctx, run)
+		if out.Carry != nil {
+			out.Carry.Locked, out.Carry.NoDevice = s.carryLocked(ctx, member, run), !signedInDevice(ctx)
+		}
+	}
 	out.AutoAllow, out.AutoAllowOff, out.AutoAllowLostBy = s.runAutoAllow(context.Background(), run)
 	if run.AccountLogin.Added() {
 		logins, err := s.cfg.Store.ListAgentLogins(context.Background(), run.AccountMember(), run.Harness)

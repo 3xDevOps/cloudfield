@@ -581,6 +581,7 @@ var noReplay = map[string]bool{
 	protocol.MethodMemberRulesUndo:               true,
 	protocol.MethodMemberRulesLiftHold:           true,
 	protocol.MethodMemberRulesRemove:             true,
+	protocol.MethodMemberRulesDismiss:            true,
 	// A replay after a write that landed answers that the preview changed.
 	protocol.MethodMemberImport: true,
 	// A replayed sign-ins import answers that the plan changed after it
@@ -653,6 +654,8 @@ var noReplay = map[string]bool{
 	protocol.MethodAssistantRuleRevoke:  true,
 	protocol.MethodAssistantCarrySet:    true,
 	protocol.MethodAssistantCarryAdopt:  true,
+	protocol.MethodCarryLift:            true,
+	protocol.MethodCarryLiftUndo:        true,
 	protocol.MethodAssistantSetupSave:   true,
 
 	protocol.MethodPushUnsubscribe:   true,

@@ -229,6 +229,15 @@ func hasFile(name string) func(events.RunDiffPayload) bool {
 	}
 }
 
+// An engine error the guest sends the server reads as a person reads it,
+// without the engine's prefixes.
+func TestAGitErrorIsSentAsAPersonReadsIt(t *testing.T) {
+	refused := fmt.Errorf("gitengine: checkout reader of session ses1: %w", fmt.Errorf("gitengine: %w: file .git/objects/ab/cd is cut short", gitengine.ErrObjectsRefused))
+	if got := status.Convert(gitStatus(refused)).Message(); got != gitengine.ErrObjectsRefused.Error()+": file .git/objects/ab/cd is cut short" {
+		t.Fatalf("the guest sends %q", got)
+	}
+}
+
 func TestGitServiceRecordsSnapshotsOnTheServer(t *testing.T) {
 	p := newGitPair(t, nil)
 	ctx := testContext(t)

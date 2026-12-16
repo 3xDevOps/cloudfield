@@ -740,14 +740,14 @@ describe('an agent permission request on Needs you', () => {
 describe("a carried session's requests on Needs you", () => {
   const mergeTitle = 'Merge acme/app#7 at 1a2b3c4 into main (squash, as ada-gh)'
   const forceTitle = 'Force-push fix-login-form to acme/app on GitHub (o1a2b3c..n4d5e6f, 2 commits rewritten)'
-  const carried = (id: string, title: string, allow: string, deny: string): AttentionItem => ({
+  const carried = (id: string, title: string, allow: string, deny: string, kind = 'merge'): AttentionItem => ({
     ...base, kind: 'permission', run_id: 'run_c', title: 'Fix the login form', reason: 'Permission requested',
     request: {
-      id, kind: 'permission', title, carry: true,
+      id, kind: 'permission', title, carry: true, carry_kind: kind,
       options: [{ id: 'allow-once', label: allow, kind: 'allow_once' }, { id: 'deny-once', label: deny, kind: 'reject_once' }],
     },
   })
-  const items = [carried('carry-merge', mergeTitle, 'Merge', 'Not now'), carried('carry-force', forceTitle, 'Force push', 'Keep history')]
+  const items = [carried('carry-merge', mergeTitle, 'Merge', 'Not now'), carried('carry-force', forceTitle, 'Force push', 'Keep history', 'force_push')]
 
   async function show() {
     const cards = await showNeedsYou(items)
@@ -768,6 +768,21 @@ describe("a carried session's requests on Needs you", () => {
     fireEvent.click(force.getByRole('button', { name: 'Keep history' }))
     await waitFor(() => expect(respond).toHaveBeenCalledWith('run_c', 'carry-force', 'deny-once'))
     expect(await force.findByText('Answered')).toBeDefined()
+  })
+
+  it('labels only a start request as one, in the neutral style, and keeps a merge or force push a permission in the confirm style', async () => {
+    const startTitle = 'Start "Fix the login form" as an ordinary session, with your GitHub login? It cannot start as a carried session: a repository uses Git LFS.'
+    const cards = await showNeedsYou([...items, carried('carry-start', startTitle, 'Start with my GitHub login', 'Keep it stopped', 'unconfined_start')])
+    const card = (title: string) => within(cards.getByText(title).closest('li')!)
+    for (const [title, allow] of [[mergeTitle, 'Merge'], [forceTitle, 'Force push']]) {
+      expect(card(title).getByText('Permission requested')).toBeDefined()
+      expect(card(title).queryByText('Start request')).toBeNull()
+      expect(card(title).getByRole('button', { name: allow }).className).toContain('bg-state-done')
+    }
+    const start = card(startTitle)
+    expect(start.getByText('Start request')).toBeDefined()
+    expect(start.queryByText('Permission requested')).toBeNull()
+    expect(start.getByRole('button', { name: 'Start with my GitHub login' }).className).toContain('bg-action')
   })
 
   it("shows the server's refusal in its own words", async () => {

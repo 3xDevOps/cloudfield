@@ -39,7 +39,7 @@ func TestUnconfinedStartWaitsForTheOwner(t *testing.T) {
 			t.Fatal(err)
 		}
 		title, shown := f.sessions.Shown()[id]
-		if want := "Start " + cmp.Or(r.Title, string(r.ID)) + " as an ordinary session, with your GitHub login? It cannot start as a carried session: a repository uses Git LFS."; !shown || title != want {
+		if want := "Start \"" + cmp.Or(r.Title, string(r.ID)) + "\" as an ordinary session, with your GitHub login? It cannot start as a carried session: a repository uses Git LFS."; !shown || title != want {
 			t.Fatalf("Needs you item %q shown %v, want %q", title, shown, want)
 		}
 		if pushes := f.sessions.Pushes(); len(pushes) != 1 || pushes[0].ID != id || pushes[0].To != f.owner.ID {

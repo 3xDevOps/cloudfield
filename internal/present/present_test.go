@@ -11,6 +11,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memberrule"
+	"github.com/3xDevOps/cloudfield/internal/memstore"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
@@ -219,7 +220,7 @@ func TestPresentKeyReuseWithOtherDataRefused(t *testing.T) {
 		t.Fatal(perr)
 	}
 	_, perr := f.svc.Present(context.Background(), f.call(f.a), f.params("k1", "ask me before merging"))
-	if perr == nil || perr.Code != protocol.CodeConflict || perr.Message != "present: key k1 was used for another request; use a new key for a new request" {
+	if perr == nil || perr.Code != protocol.CodeConflict || perr.Message != "present: the key was used for another request; use a new key for a new request" {
 		t.Fatalf("got %+v", perr)
 	}
 	if n := f.count(t, f.a); n != 1 || len(f.saver.calls) != 1 {
@@ -291,8 +292,8 @@ func TestRuleRequestReasonKeptOnlyOnceAccepted(t *testing.T) {
 	if row, err = f.db.PresentRequest(ctx, f.a, parked.RequestID); err != nil || row.Reason != "You asked to be asked first." {
 		t.Fatalf("stored %+v, %v; want the reason", row, err)
 	}
-	if chip := f.screens[len(f.screens)-1]; chip.Reason != "You asked to be asked first." {
-		t.Fatalf("parked chip = %+v; want the reason", chip)
+	if chip := f.screens[len(f.screens)-1]; chip.Reason != "" {
+		t.Fatalf("parked chip = %+v; want the reason kept on the request only", chip)
 	}
 	if len(held) != 2 || held[0] != "" || held[1] != "" {
 		t.Fatalf("reasons held while deciding = %q, want none", held)
@@ -448,9 +449,11 @@ func TestRuleEnvelopeCallsRulesFunction(t *testing.T) {
 		t.Fatalf("stored %+v, %v", row, err)
 	}
 	s := f.screens[0]
-	if s.Kind != "rule" || s.State != protocol.PresentParked || s.Rule == nil || s.Rule.Words != "ask me about database migrations first" ||
-		s.Rule.PayloadHash != row.PayloadHash || s.Rule.Level != "outside" || s.Rule.Sentence == "" {
+	if s.Kind != "rule" || s.State != protocol.PresentParked || s.Rule == nil || s.Rule.Level != "outside" {
 		t.Fatalf("screen %+v %+v", s, s.Rule)
+	}
+	if raw, _ := json.Marshal(s); strings.Contains(string(raw), "migrations") || strings.Contains(string(raw), "You asked") {
+		t.Fatalf("the waiting chip holds the words, sentence or reason: %s", raw)
 	}
 
 	f.saver.result = protocol.PresentRuleResult{State: protocol.PresentRefused, Reason: "Rules come only from your own message in the Cloudfield app."}
@@ -500,7 +503,98 @@ func TestPresentShownKeepsNoWords(t *testing.T) {
 	if again, _ := f.svc.Present(ctx, f.call(f.a), f.params("k1", "ask me about database migrations first")); again.Rule == nil || again.Rule.RuleID != "rul-1" {
 		t.Fatalf("replay = %+v", again)
 	}
-	if s := f.screens[0]; s.RuleID != "rul-1" || s.Rule.PayloadHash != "" {
+	if s := f.screens[0]; s.RuleID != "rul-1" || s.Rule.Words == "" {
 		t.Fatalf("screen %+v %+v", s, s.Rule)
+	}
+}
+
+// A request a Dismiss or Forget cleared while its rule was being decided
+// is not settled: the call fails, the row stays cleared and no chip is
+// shown. The key, here the words themselves, is cleared too.
+func TestRuleRequestClearedWhileDecidedIsNotSettled(t *testing.T) {
+	for _, clear := range []string{"dismiss", "forget"} {
+		t.Run(clear, func(t *testing.T) {
+			f := newFixture(t)
+			ctx := context.Background()
+			const words = "ask me about database migrations first"
+			f.saver.during = func(requestID string) {
+				switch clear {
+				case "dismiss":
+					if _, err := f.db.DismissPresentRule(ctx, f.a, requestID); err != nil {
+						t.Fatal(err)
+					}
+				case "forget":
+					e, err := f.db.PutMemoryEntry(ctx, f.a, memstore.Write{Kind: memstore.KindLesson, Slug: "checkout", Body: "the checkout has its own tests",
+						WrittenBy: memstore.ByPerson, SourceKind: memstore.SourceSettings, Trust: memstore.LevelPerson})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, _, err = f.db.ForgetMemoryEntry(ctx, f.a, e.ID, e.Version, memstore.PurgeForget, "dev-a",
+						func([]memstore.PurgedEntry) error { return nil }); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if _, perr := f.svc.Present(ctx, f.call(f.a), f.params(words, words)); perr == nil {
+				t.Fatal("a request cleared while it was decided was settled")
+			}
+			if len(f.screens) != 0 {
+				t.Fatalf("screens = %+v; want none", f.screens)
+			}
+			id := f.saver.calls[0].requestID
+			row, err := f.db.PresentRequest(ctx, f.a, id)
+			if err != nil || row.Reason != "" || row.Body != "{}" || row.PayloadHash != "" || strings.Contains(row.Key, words) ||
+				(row.State != protocol.PresentDismissed && row.State != protocol.PresentClosed) {
+				t.Fatalf("request = %+v, %v; want it cleared", row, err)
+			}
+		})
+	}
+}
+
+// TestRetryAfterClearGetsTheClearedRequest: once a waiting rule request is
+// dismissed or forgotten, the same call with its key gets that request as
+// cleared, with no new request or chip, and its key is no longer stored.
+func TestRetryAfterClearGetsTheClearedRequest(t *testing.T) {
+	for clear, want := range map[string]string{"dismiss": protocol.PresentDismissed, "forget": protocol.PresentClosed} {
+		t.Run(clear, func(t *testing.T) {
+			f := newFixture(t)
+			ctx := context.Background()
+			const words = "ask me about database migrations first"
+			first, perr := f.svc.Present(ctx, f.call(f.a), f.params(words, words))
+			if perr != nil || first.State != protocol.PresentParked {
+				t.Fatalf("present = %+v, %v; want it waiting", first, perr)
+			}
+			switch clear {
+			case "dismiss":
+				if _, err := f.db.DismissPresentRule(ctx, f.a, first.RequestID); err != nil {
+					t.Fatal(err)
+				}
+			case "forget":
+				e, err := f.db.PutMemoryEntry(ctx, f.a, memstore.Write{Kind: memstore.KindLesson, Slug: "checkout", Body: "the checkout has its own tests",
+					WrittenBy: memstore.ByPerson, SourceKind: memstore.SourceSettings, Trust: memstore.LevelPerson})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, _, err = f.db.ForgetMemoryEntry(ctx, f.a, e.ID, e.Version, memstore.PurgeForget, "dev-a",
+					func([]memstore.PurgedEntry) error { return nil }); err != nil {
+					t.Fatal(err)
+				}
+			}
+			again, perr := f.svc.Present(ctx, f.call(f.a), f.params(words, words))
+			if perr != nil || again.RequestID != first.RequestID || again.State != want {
+				t.Fatalf("retry = %+v, %v; want request %s as %s", again, perr, first.RequestID, want)
+			}
+			if len(f.screens) != 1 || len(f.saver.calls) != 1 || f.count(t, f.a) != 1 {
+				t.Fatalf("screens %d, decisions %d, requests %d; want one of each", len(f.screens), len(f.saver.calls), f.count(t, f.a))
+			}
+			row, err := f.db.PresentRequest(ctx, f.a, first.RequestID)
+			if err != nil || strings.Contains(row.Key, words) {
+				t.Fatalf("request = %+v, %v; want its key cleared", row, err)
+			}
+			cleared, perr := f.svc.Present(ctx, f.call(f.a), f.params("cleared-"+first.RequestID, words))
+			if perr != nil || cleared.State != protocol.PresentParked || cleared.RequestID == first.RequestID {
+				t.Fatalf("a request keyed cleared-<id> = %+v, %v; want a new waiting request", cleared, perr)
+			}
+		})
 	}
 }

@@ -4217,7 +4217,38 @@ UPDATE run_publish_refusals SET told_at = updated_at WHERE outcome = 'checkout-k
 	`
 ALTER TABLE push_cards ADD COLUMN own INTEGER NOT NULL DEFAULT 1 CHECK (own IN (0, 1));
 `,
-	// v178: the level a member saved for their Assistant and every change
+	// v178: a rule request the person dismissed before saving it is kept
+	// as dismissed, without its words or reason (store/present.go).
+	`
+CREATE TABLE present_requests_v178 (
+	id              TEXT PRIMARY KEY,
+	member_id       TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	workspace_id    TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+	kind            TEXT NOT NULL CHECK (kind IN ('recommend', 'decide', 'order', 'rule', 'open')),
+	idempotency_key TEXT NOT NULL CHECK (length(idempotency_key) BETWEEN 1 AND 128),
+	payload_hash    TEXT NOT NULL,
+	subject         TEXT NOT NULL,
+	reason          TEXT NOT NULL,
+	body            TEXT NOT NULL,
+	state           TEXT NOT NULL CHECK (state IN ('shown', 'parked', 'refused', 'withdrawn', 'closed', 'dismissed')),
+	refusal         TEXT NOT NULL DEFAULT '',
+	refusal_limit   TEXT NOT NULL DEFAULT '',
+	question_id     TEXT,
+	origin          TEXT NOT NULL CHECK (origin IN ('conversation', 'wake')),
+	context_level   TEXT NOT NULL CHECK (context_level IN ('person', 'server', 'own', 'team', 'outside')),
+	item_seq        INTEGER,
+	created_at      INTEGER NOT NULL,
+	closed_at       INTEGER,
+	UNIQUE (member_id, idempotency_key),
+	CHECK ((state = 'refused') = (refusal <> ''))
+);
+INSERT INTO present_requests_v178 SELECT id, member_id, workspace_id, kind, idempotency_key, payload_hash, subject, reason, body,
+	state, refusal, refusal_limit, question_id, origin, context_level, item_seq, created_at, closed_at FROM present_requests;
+DROP TABLE present_requests;
+ALTER TABLE present_requests_v178 RENAME TO present_requests;
+CREATE INDEX idx_present_requests_hour ON present_requests(member_id, created_at);
+`,
+	// v179: the level a member saved for their Assistant and every change
 	// to it (store/assistant_level.go), the level and rule that wrote a
 	// grant or ceiling version, and the Pauses of a workspace's or the
 	// server's Assistants (store/delegate_scope.go), and the classes each
@@ -4262,7 +4293,7 @@ CREATE TABLE member_rule_widenings (
 	classes TEXT NOT NULL CHECK (json_valid(classes) AND json_array_length(classes) > 0)
 );
 `,
-	// v179: each member's setup answers and how they were saved
+	// v180: each member's setup answers and how they were saved
 	// (store/assistant_setup.go).
 	`
 CREATE TABLE assistant_setup (
@@ -4287,7 +4318,7 @@ CREATE TABLE assistant_setup (
 	CHECK (outcome <> 'answered' OR answered_at IS NOT NULL)
 );
 `,
-	// v180: a carried session's owner may be asked to start it as an
+	// v181: a carried session's owner may be asked to start it as an
 	// ordinary session; the pushes of that request are counted, the
 	// first one a device took is timed, and a start it let through that
 	// failed keeps its error.
@@ -4323,7 +4354,7 @@ DROP TABLE carry_requests;
 ALTER TABLE carry_requests_v173 RENAME TO carry_requests;
 CREATE INDEX idx_carry_requests_run ON carry_requests(run_id, state);
 `,
-	// v181: the session trees a member carries, the needs whose push waits
+	// v182: the session trees a member carries, the needs whose push waits
 	// for what the Assistant may answer, the proposals to carry more,
 	// the tree owner each session that wrote while carried wrote for, and
 	// when a start of a session was first held for its owner, and why it
@@ -4386,9 +4417,12 @@ ALTER TABLE runs ADD COLUMN carried_writer TEXT;
 ALTER TABLE runs ADD COLUMN held_for_owner_at INTEGER;
 ALTER TABLE runs ADD COLUMN held_reason TEXT NOT NULL DEFAULT '';
 `,
-	// v182: the run a message relays a notice about, whose tree decides
+	// v183: the run a message relays a notice about, whose tree decides
 	// which agents read it.
 	`ALTER TABLE run_messages ADD COLUMN source_run TEXT;`,
+	// v184: when a member first saved their setup with its defaults, its
+	// answers or their settings kept; no later save moves or clears it.
+	`ALTER TABLE assistant_setup ADD COLUMN set_up_at INTEGER;`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

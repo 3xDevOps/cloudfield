@@ -140,6 +140,9 @@ type Run struct {
 	// CheckoutRefused is an open session's diff that a refusal of its
 	// checkout's objects stopped, which its owner's Needs you lists.
 	CheckoutRefused *RunCheckoutRefused `json:"checkout_refused,omitempty"`
+	// Carry is set for the session's owner only, while
+	// assistant-carry-answers is on.
+	Carry *RunCarryState `json:"carry,omitempty"`
 	// ControllerMemberID holds the run's control lease; empty means nobody
 	// does. No omitempty, so absence still means a gateway too old to say.
 	ControllerMemberID string `json:"controller_member_id"`

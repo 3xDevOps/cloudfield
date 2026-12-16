@@ -120,14 +120,14 @@ describe('service worker', () => {
     const { self, dispatch } = worker()
     const answer = { run: 'run-7k2m9q4xbd', request: 'carry-q8w2', allow: 'Start with my GitHub login', deny: 'Keep it stopped' }
     await dispatch('push', {
-      data: { json: () => ({ title: 'Fix the login form', body: 'Start Fix the login form as an ordinary session, with your GitHub login?', run: 'run-7k2m9q4xbd', tag: 'carry-q8w2', answer }) },
+      data: { json: () => ({ title: 'Fix the login form', body: 'Start "Fix the login form" as an ordinary session, with your GitHub login?', run: 'run-7k2m9q4xbd', tag: 'carry-q8w2', answer }) },
     })
     expect(self.registration.showNotification).toHaveBeenCalledWith('Fix the login form', expect.objectContaining({
       tag: 'carry-q8w2',
       actions: [{ action: 'open', title: 'Start with my GitHub login…' }, { action: 'deny-once', title: 'Keep it stopped' }],
       data: expect.objectContaining({ answer }),
     }))
-    const notification = { title: 'Fix the login form', body: 'Start Fix the login form as an ordinary session, with your GitHub login?', tag: 'carry-q8w2', data: { run: 'run-7k2m9q4xbd', answer }, close: vi.fn() }
+    const notification = { title: 'Fix the login form', body: 'Start "Fix the login form" as an ordinary session, with your GitHub login?', tag: 'carry-q8w2', data: { run: 'run-7k2m9q4xbd', answer }, close: vi.fn() }
 
     // A locked phone runs actions, so none starts the session: Start opens it.
     await dispatch('notificationclick', { notification, action: 'open' })
@@ -140,7 +140,7 @@ describe('service worker', () => {
       method: 'POST', credentials: 'same-origin', body: JSON.stringify({ run_id: 'run-7k2m9q4xbd', request_id: 'carry-q8w2', option_id: 'deny-once' }),
     }))
     expect(self.registration.showNotification).toHaveBeenLastCalledWith('Fix the login form', expect.objectContaining({
-      tag: 'carry-q8w2', body: 'Keep it stopped: Start Fix the login form as an ordinary session, with your GitHub login?', silent: true, requireInteraction: false,
+      tag: 'carry-q8w2', body: 'Keep it stopped: Start "Fix the login form" as an ordinary session, with your GitHub login?', silent: true, requireInteraction: false,
     }))
     vi.unstubAllGlobals()
   })

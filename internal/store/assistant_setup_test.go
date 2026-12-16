@@ -572,3 +572,51 @@ func TestSetupSwapAtTheRuleLimit(t *testing.T) {
 		t.Fatalf("a 201st rule = %v, want ErrRuleLimit", err)
 	}
 }
+
+// TestSetupTimeIsTheFirstSetUpSave: the setup time is the first save with
+// defaults, answered or kept; a later save shown, answered or defaults
+// neither moves nor clears it.
+func TestSetupTimeIsTheFirstSetUpSave(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	t0 := time.Now().Add(-time.Hour).Truncate(time.Second)
+	saves := []struct {
+		outcome string
+		at      time.Time
+		want    time.Time
+	}{
+		{"shown", t0, time.Time{}},
+		{"defaults", t0.Add(time.Minute), t0.Add(time.Minute)},
+		{"shown", t0.Add(2 * time.Minute), t0.Add(time.Minute)},
+		{"answered", t0.Add(3 * time.Minute), t0.Add(time.Minute)},
+		{"answered", t0.Add(4 * time.Minute), t0.Add(time.Minute)},
+		{"defaults", t0.Add(5 * time.Minute), t0.Add(time.Minute)},
+	}
+	m := mustCreateMember(t, db).ID
+	for i, s := range saves {
+		save := setupSave(m, i, nil)
+		save.Outcome, save.At = s.outcome, s.at
+		if _, err := db.SaveAssistantSetup(ctx, nil, save); err != nil {
+			t.Fatalf("save %d (%s): %v", i, s.outcome, err)
+		}
+		at, ok, err := db.SetUpAt(ctx, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok != !s.want.IsZero() || !at.Equal(s.want) {
+			t.Fatalf("after save %d (%s) set up at %v (%v), want %v", i, s.outcome, at, ok, s.want)
+		}
+	}
+	answered := mustCreateMember(t, db).ID
+	for i, at := range []time.Time{t0, t0.Add(2 * time.Hour)} {
+		save := setupSave(answered, i, nil)
+		save.At = at
+		if _, err := db.SaveAssistantSetup(ctx, nil, save); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if at, ok, err := db.SetUpAt(ctx, answered); err != nil || !ok || !at.Equal(t0) {
+		t.Fatalf("answered twice: set up at %v (%v, %v), want %v", at, ok, err, t0)
+	}
+}

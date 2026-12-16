@@ -26,7 +26,7 @@ import (
 
 const (
 	// ServerName is the MCP server name a harness config points at.
-	ServerName = "aether"
+	ServerName = protocol.MCPServer
 )
 
 // Config configures the bridge. The zero value dials coordtransport.SocketPath

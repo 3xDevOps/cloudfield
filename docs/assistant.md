@@ -284,6 +284,59 @@ agent and then each agent you have a login for, five agents at most, and only
 the agent and its login; a reason that comes from a repository, such as Git
 LFS, shows when a session starts there.
 
+### What your Assistant does on a session
+
+While the server carries sessions (`assistant-carry-answers`), a line under
+the header of each of your sessions says what your Assistant does on its tree.
+It ends with `· with N subsessions` when the tree has subsessions, which the
+line covers too. Only you see it.
+
+- `Carried by your Assistant: answers routine questions and one-time permissions · cannot merge`
+- `Carried by your Assistant: answers only with this session's own default · cannot merge · <reason>`
+- `Carried by your Assistant · may merge`, after **Let this one merge**
+- `Carried, but your Assistant is paused · cannot merge · resume it with cloudfield grant resume`
+  (or `· may merge`), while you have paused it; on a phone the command is on
+  a second line
+- `Your Assistant asks you first on this one`
+- `You took this over. Your Assistant does nothing here.`
+- `Not carried: started before you set up your Assistant`, on a live session
+  you started before you set up your Assistant, which is your first setup
+  saved with **Use defaults for now**, your answers or **Keep current
+  settings** (saving it again later does not move that time); until you set
+  it up there is no line, and **Carry this one** is refused with `set up
+  your Assistant first`
+
+The buttons beside the line, stacked below it on a phone, change it for the
+whole tree: **Ask me first on this one**, **Let it answer**, **Take over**,
+**Carry it again**, **Carry this one**, **Let this one merge** and **Stop
+merging**, which makes merges requests again (`carry.lift.undo`). After each
+press the page reads the tree again, so the line shows what the server holds
+whether the change went through or not. A refused change shows `Could not
+<button>: <the server's error>` under the line; when another device changed
+the tree first, that error says so. **Let this one merge** and **Stop
+merging** send the version of the line they were pressed on
+(`expected_version`), so a press on a line another device has changed since
+is refused the same way and changes nothing; `cloudfield session lift` names
+the session and sends none. A lift or its undo from any device updates the
+line on every open page.
+
+When the press got no answer and the read after it failed too, the line reads
+`Not known until this session is read again` and only **Read again** shows.
+When the change went through but the read failed, the error reads `<button>
+went through, but reading this session again failed: <error>`.
+
+The mark buttons are off, with the reason under the line, where the server
+refuses a change of mark:
+
+- `Change this from the Cloudfield app or the cloudfield CLI on a signed-in device`,
+  when the session was read without a signed-in device, as your Assistant
+  and a connector read it
+- `<name> controls this session now`, while another member controls the
+  session or its tree's top session
+
+Without a signed-in device, **Let this one merge** is off too; **Stop
+merging** stays on.
+
 ### Same account as your sessions
 
 Once the first start has recorded the assistant's account, the panel's empty

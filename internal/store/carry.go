@@ -29,6 +29,11 @@ type CarryStore interface {
 	PersonTitle(ctx context.Context, run domain.RunID, title string) (bool, error)
 	// CarryTree returns root and the attached runs of its tree.
 	CarryTree(ctx context.Context, root domain.RunID) ([]domain.RunID, error)
+	// GetPause returns member's Pause, nil when not paused.
+	GetPause(ctx context.Context, member domain.MemberID) (*Pause, error)
+	// SetUpAt returns when member set up their Assistant; ok is false
+	// before they have.
+	SetUpAt(ctx context.Context, member domain.MemberID) (at time.Time, ok bool, err error)
 
 	RecordCarrySandbox(ctx context.Context, s CarrySandbox) error
 	// NewestCarrySandbox returns run's newest sandbox, or ErrNotFound.
@@ -38,7 +43,7 @@ type CarryStore interface {
 	CarriedTreeOf(ctx context.Context, member domain.MemberID, run domain.RunID) (*CarriedTree, error)
 
 	LiftCarry(ctx context.Context, l CarryLift) error
-	UndoCarryLift(ctx context.Context, member domain.MemberID, root domain.RunID, by domain.MemberID, device string, at time.Time) error
+	UndoCarryLift(ctx context.Context, member domain.MemberID, root domain.RunID, by domain.MemberID, device string, at time.Time, seen *int) error
 	CarryLifted(ctx context.Context, member domain.MemberID, root domain.RunID) (CarryLift, bool, error)
 
 	PutCarryForward(ctx context.Context, f CarryForward) error
@@ -100,7 +105,9 @@ type CarrySandbox struct {
 }
 
 // CarryLift is one lift of a tree's merge floor by the tree's owner.
-// UndoneAt is zero while it holds.
+// UndoneAt is zero while it holds. Seen, when set, is the version of the
+// tree's mark the owner saw; LiftCarry writes nothing when it is no longer
+// the tree's.
 type CarryLift struct {
 	MemberID     domain.MemberID
 	RootRunID    domain.RunID
@@ -110,6 +117,24 @@ type CarryLift struct {
 	UndoneAt     time.Time
 	UndoneBy     domain.MemberID
 	UndoneDevice string
+	Seen         *int
+}
+
+// checkSeen returns ErrCarryChanged when seen is set and is not the
+// version of the mark member keeps for root, 0 for none.
+func checkSeen(ctx context.Context, tx *sql.Tx, member domain.MemberID, root domain.RunID, seen *int) error {
+	if seen == nil {
+		return nil
+	}
+	var version int
+	err := tx.QueryRowContext(ctx, `SELECT version FROM carried_trees WHERE member_id = ? AND root_run_id = ?`, member, root).Scan(&version)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("store: read the carried mark of %s: %w", root, err)
+	}
+	if version != *seen {
+		return fmt.Errorf("store: carried mark of %s is at version %d, not %d: %w", root, version, *seen, ErrCarryChanged)
+	}
+	return nil
 }
 
 // CarryForward is the last head the server forwarded for a run's branch.
@@ -288,13 +313,16 @@ func scanLift(row interface{ Scan(...any) error }, l *CarryLift) error {
 }
 
 // LiftCarry writes a lift of root's merge floor. It returns ErrConflict
-// when the tree is already lifted.
+// when the tree is already lifted, and ErrCarryChanged as checkSeen does.
 func (d *DB) LiftCarry(ctx context.Context, l CarryLift) error {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("store: begin carry lift: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err = checkSeen(ctx, tx, l.MemberID, l.RootRunID, l.Seen); err != nil {
+		return err
+	}
 	var newest CarryLift
 	err = scanLift(tx.QueryRowContext(ctx, newestLiftQuery, l.MemberID, l.RootRunID), &newest)
 	switch {
@@ -318,17 +346,31 @@ func (d *DB) LiftCarry(ctx context.Context, l CarryLift) error {
 }
 
 // UndoCarryLift ends root's lift. It returns ErrNotFound when the tree is
-// not lifted.
-func (d *DB) UndoCarryLift(ctx context.Context, member domain.MemberID, root domain.RunID, by domain.MemberID, device string, at time.Time) error {
-	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
+// not lifted, and ErrCarryChanged as checkSeen does for seen.
+func (d *DB) UndoCarryLift(ctx context.Context, member domain.MemberID, root domain.RunID, by domain.MemberID, device string, at time.Time, seen *int) error {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: begin undo carry lift: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err = checkSeen(ctx, tx, member, root, seen); err != nil {
+		return err
+	}
+	err = notFoundOnZeroRows(tx.ExecContext(ctx,
 		`UPDATE carry_lifts SET undone_at = ?, undone_by = ?, undone_device = ?
 		WHERE member_id = ? AND root_run_id = ? AND undone_at IS NULL
 			AND lifted_at = (SELECT MAX(lifted_at) FROM carry_lifts WHERE member_id = ? AND root_run_id = ?)`,
 		at.UnixNano(), by, device, member, root, member, root))
-	if err != nil && !errors.Is(err, ErrNotFound) {
+	if errors.Is(err, ErrNotFound) {
+		return err
+	}
+	if err != nil {
 		return fmt.Errorf("store: undo carry lift: %w", err)
 	}
-	return err
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("store: commit undo carry lift: %w", err)
+	}
+	return nil
 }
 
 // CarryLifted returns root's newest lift and whether it holds.

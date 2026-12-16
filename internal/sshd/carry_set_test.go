@@ -62,6 +62,24 @@ func newCarryRun(t *testing.T, e *testEnv, member domain.MemberID) *domain.Run {
 	return r
 }
 
+// setUp saves member's Assistant setup with its defaults at at.
+func setUp(t *testing.T, e *testEnv, member domain.MemberID, at time.Time) {
+	t.Helper()
+	if _, err := e.db.SaveAssistantSetup(t.Context(), nil, store.SetupSave{Member: member, FormVersion: 1, Path: "new",
+		Outcome: protocol.SetupDefaults, Wording: []byte("{}"), Digest: "test", Writer: store.GrantWriter{By: member, Via: "test"}, At: at}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// carried marks run's tree carried, as assistant.carry.adopt does.
+func carried(t *testing.T, e *testEnv, member domain.MemberID, run domain.RunID) {
+	t.Helper()
+	if _, err := e.db.SetCarriedTree(t.Context(), store.CarryWrite{Member: member, Run: run, To: store.CarriedCarried,
+		Source: store.CarrySourcePerson, Device: "dev-laptop", At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func newCarryChild(t *testing.T, e *testEnv, parent *domain.Run, owner domain.MemberID, key string) *domain.Run {
 	t.Helper()
 	c, _, err := e.db.ReserveChild(t.Context(), &domain.ChildReservation{ParentRunID: parent.ID, RootRunID: parent.ID, TreeKey: string(parent.ID),
@@ -133,14 +151,27 @@ func TestCarrySetOnlyByTheOwnerFromASignedInDevice(t *testing.T) {
 		wantNoMark(t, e, bob.ID, id)
 	}
 
-	got, perr := set(fromDevice(t, ada), ada, run, store.CarriedCarried, 0)
-	if perr != nil {
+	// Only assistant.carry.adopt creates a mark: carry.set on a tree with none is refused, before setup and after it.
+	unmarked := "assistant.carry.set: your Assistant does not carry this session; Carry this one carries a session you started before setup"
+	finished := newCarryRun(t, e, ada)
+	if _, err := e.db.UpdateRunStatus(t.Context(), finished.ID, domain.RunCompleted, "", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	unmarkedChild := newCarryChild(t, e, e.run, ada, "unmarked")
+	for _, id := range []domain.RunID{run, unmarkedChild.ID, finished.ID} {
+		_, perr = set(fromDevice(t, ada), ada, id, store.CarriedCarried, 0)
+		wantCarryError(t, "carry.set on an unmarked tree before setup", perr, protocol.CodeInvalidState, "assistant.carry.set: set up your Assistant first")
+	}
+	setUp(t, e, ada, time.Now().Add(time.Minute))
+	for _, id := range []domain.RunID{run, unmarkedChild.ID, finished.ID} {
+		_, perr = set(fromDevice(t, ada), ada, id, store.CarriedCarried, 0)
+		wantCarryError(t, "carry.set on an unmarked tree", perr, protocol.CodeInvalidState, unmarked)
+		wantNoMark(t, e, ada, id)
+	}
+	if _, perr = carryCall(t, e, fromDevice(t, ada), ada, protocol.MethodAssistantCarryAdopt, protocol.CarryAdoptParams{RunIDs: []string{string(run)}}); perr != nil {
 		t.Fatalf("the owner carries the session: %v", perr)
 	}
-	if want := (protocol.RunCarry{RunID: string(run), RootRunID: string(run), Mark: store.CarriedCarried, Version: 1}); got != want {
-		t.Fatalf("result = %+v, want %+v", got, want)
-	}
-	if row, err := e.db.CarriedTreeOf(t.Context(), ada, run); err != nil || row.SetDevice != "dev-laptop" || row.Source != store.CarrySourcePerson {
+	if row, err := e.db.CarriedTreeOf(t.Context(), ada, run); err != nil || row.SetDevice != "dev-laptop" || row.Source != store.CarrySourceAdopt {
 		t.Fatalf("row = %+v, %v", row, err)
 	}
 
@@ -154,7 +185,7 @@ func TestCarrySetOnlyByTheOwnerFromASignedInDevice(t *testing.T) {
 	wantCarryError(t, "a change the state does not allow", perr, protocol.CodeInvalidParams, "carried cannot change to carried")
 
 	child := newCarryChild(t, e, e.run, ada, "own")
-	got, perr = set(fromDevice(t, ada), ada, child.ID, store.CarriedAskFirst, 1)
+	got, perr := set(fromDevice(t, ada), ada, child.ID, store.CarriedAskFirst, 1)
 	if perr != nil {
 		t.Fatalf("the owner changes the tree from a subsession: %v", perr)
 	}
@@ -200,7 +231,7 @@ func TestCarrySetTakeOverReleasesTheTreesHeldPushes(t *testing.T) {
 			t.Fatalf("set %s: %v", state, perr)
 		}
 	}
-	set(store.CarriedCarried, 0)
+	carried(t, e, ada, run)
 
 	e.runs.mu.Lock()
 	if e.runs.sudo == nil {
@@ -245,11 +276,10 @@ func TestCarrySetSucceedsWhenHeldPushesAreNotReleased(t *testing.T) {
 		}
 	})
 	ada, run := e.member.ID, e.run.ID
-	for version, state := range []string{store.CarriedCarried, store.CarriedTakenOver} {
-		if _, perr := carryCall(t, e, fromDevice(t, ada), ada, protocol.MethodAssistantCarrySet,
-			protocol.CarrySetParams{RunID: string(run), State: state, ExpectedVersion: version}); perr != nil {
-			t.Fatalf("set %s: %v", state, perr)
-		}
+	carried(t, e, ada, run)
+	if _, perr := carryCall(t, e, fromDevice(t, ada), ada, protocol.MethodAssistantCarrySet,
+		protocol.CarrySetParams{RunID: string(run), State: store.CarriedTakenOver, ExpectedVersion: 1}); perr != nil {
+		t.Fatalf("take over: %v", perr)
 	}
 	if released != 1 {
 		t.Fatalf("release tried %d times, want once", released)
@@ -298,11 +328,25 @@ func TestCarryAdoptCarriesOnlyTheListedTrees(t *testing.T) {
 		return out, perr
 	}
 
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	bobs := newCarryRun(t, e, bob.ID)
+	_, perr := carryCall(t, e, fromDevice(t, bob.ID), bob.ID, protocol.MethodAssistantCarryAdopt, protocol.CarryAdoptParams{RunIDs: []string{string(bobs.ID)}})
+	wantCarryError(t, "a member who never set up their Assistant adopts", perr, protocol.CodeInvalidState, "assistant.carry.adopt: set up your Assistant first")
+	wantNoMark(t, e, bob.ID, bobs.ID)
+	_, perr = adopt(e.run.ID)
+	wantCarryError(t, "adopting before setup", perr, protocol.CodeInvalidState, "assistant.carry.adopt: set up your Assistant first")
+	setUp(t, e, ada, time.Now())
+	// The form offered once more is saved as shown; Ada, on defaults, is still set up.
+	if _, err := e.db.SaveAssistantSetup(t.Context(), nil, store.SetupSave{Member: ada, BaseVersion: 1, FormVersion: 1, Path: "new",
+		Outcome: protocol.SetupShown, Wording: []byte("{}"), Digest: "test", Writer: store.GrantWriter{By: ada, Via: "test"}, At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+
 	many := make([]domain.RunID, protocol.CarryAdoptMax+1)
 	for i := range many {
 		many[i] = domain.RunID(fmt.Sprintf("run-%d", i))
 	}
-	_, perr := adopt(many...)
+	_, perr = adopt(many...)
 	wantCarryError(t, "more sessions than one call carries", perr, protocol.CodeInvalidParams,
 		fmt.Sprintf("assistant.carry.adopt: at most %d sessions at once", protocol.CarryAdoptMax))
 
@@ -324,7 +368,6 @@ func TestCarryAdoptCarriesOnlyTheListedTrees(t *testing.T) {
 		"assistant.carry.adopt: session "+string(e.run.ID)+" is not a live session of yours that nobody carries")
 	wantNoMark(t, e, ada, unlisted.ID)
 
-	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
 	controlled := newCarryRun(t, e, ada)
 	if _, _, err := e.srv.cfg.Control.Acquire(string(controlled.ID), string(bob.ID), "bob-tab", false); err != nil {
 		t.Fatal(err)

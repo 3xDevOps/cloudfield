@@ -239,8 +239,8 @@ function Decision({ item, onError }: { item: AttentionItem; onError: (error?: st
   if (answered) return <Answered />
   // A carried session's request names in its title all its answer acts on: the server's own labels answer it here.
   if (request.carry) {
-    const answers: DecisionAnswers = { approve: [allow.label, `${allow.label}…`], deny: [deny.label, `${deny.label}…`], denyVariant: 'secondary' }
-    return <div className="grid grid-cols-2 gap-2"><DecisionButtons decide={decide} answers={answers} /></div>
+    const answers: DecisionAnswers = { approve: [allow.label, `${allow.label}…`], deny: [deny.label, `${deny.label}…`], denyVariant: 'secondary', approveVariant: request.carry_kind === 'unconfined_start' ? 'primary' : undefined }
+    return <div className="grid gap-2 md:grid-cols-2"><DecisionButtons decide={decide} answers={answers} /></div>
   }
   // Yes is offered only where the card shows the whole action: never allow a call the person cannot see.
   if (toolRequest(request) === allow.id && pageAnswerableKinds.has(request.tool_kind ?? '') && shownDetail(item) && request.title !== untitled) return <ToolDecision item={item} allow={allow.id} deny={deny.id} onReview={review} onError={onError} onAnswered={() => setAnswered(true)} />
@@ -502,6 +502,9 @@ function AttentionCard({ item }: { item: AttentionItem }) {
   const opens = action && action.kind === 'open' ? action.label : 'Open'
   const detail = shownDetail(item, reason)
   const noteID = useId()
+  // A carried session's start request is its owner's to answer, not an agent's permission: it is labelled as one, and
+  // says in full why it waits and since when.
+  const start = item.request?.carry_kind === 'unconfined_start'
   return (
     <li>
       <RequestCard
@@ -513,8 +516,14 @@ function AttentionCard({ item }: { item: AttentionItem }) {
             <span className="line-clamp-2">{item.title}</span>
           </Button>
         )}
-        meta={item.since && <RelativeTime at={item.since} compact />}
-        description={(
+        meta={!start && item.since && <RelativeTime at={item.since} compact />}
+        description={start ? (
+          <>
+            <span className="text-text">Start request</span>
+            {item.since && <span className="text-muted"> · Waiting <RelativeTime at={item.since} compact /></span>}
+            {detail && <p className="mt-1.5 break-words text-text">{detail}</p>}
+          </>
+        ) : (
           <>
             <span className="text-text">
               {/* A browser breaks lines after hyphens: a git command a reason names stays on one line, so it reads and copies whole. */}

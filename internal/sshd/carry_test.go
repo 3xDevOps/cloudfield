@@ -127,6 +127,11 @@ func TestLiftGateWalk(t *testing.T) {
 		t.Fatal("a refused caller lifted the tree")
 	}
 
+	denied("the owner lifts with no signed-in device", call(c.member.ID, protocol.MethodCarryLift),
+		"carry.lift: only you can allow merging, from the Cloudfield app or the cloudfield CLI on a signed-in device")
+	if c.lifted(t, run) {
+		t.Fatal("a lift with no signed-in device lifted the tree")
+	}
 	device := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: c.member.ID, device: "dev-laptop"})
 	if _, perr = c.srv.dispatch(device, c.member.ID, protocol.MethodCarryLift, raw); perr != nil {
 		t.Fatalf("the owner lifts: %v", perr)
@@ -134,7 +139,8 @@ func TestLiftGateWalk(t *testing.T) {
 	if l, lifted, err := c.db.CarryLifted(t.Context(), c.member.ID, run); err != nil || !lifted || l.LiftedDevice != "dev-laptop" || l.LiftedBy != c.member.ID {
 		t.Fatalf("lift row %+v lifted %v err %v", l, lifted, err)
 	}
-	denied("a second lift", call(c.member.ID, protocol.MethodCarryLift), "carry.lift: session "+string(run)+" may already merge")
+	_, perr = c.srv.dispatch(device, c.member.ID, protocol.MethodCarryLift, raw)
+	denied("a second lift", perr, "carry.lift: session "+string(run)+" may already merge")
 	denied("another member undoes", call(ann.ID, protocol.MethodCarryLiftUndo),
 		"carry.lift.undo: permission denied: only Ada, whose GitHub login this session uses, can let it merge")
 	_, perr = c.srv.AssistantLocal(c.member.ID).Call(t.Context(), protocol.MethodCarryLiftUndo, raw)
@@ -143,8 +149,9 @@ func TestLiftGateWalk(t *testing.T) {
 		t.Fatal("a refused undo ended the lift")
 	}
 
+	// Stopping needs no signed-in device.
 	if perr = call(c.member.ID, protocol.MethodCarryLiftUndo); perr != nil {
-		t.Fatalf("the owner undoes: %v", perr)
+		t.Fatalf("the owner undoes with no signed-in device: %v", perr)
 	}
 	denied("a second undo", call(c.member.ID, protocol.MethodCarryLiftUndo), "carry.lift.undo: session "+string(run)+" is not allowed to merge")
 	if c.lifted(t, run) {
@@ -160,8 +167,62 @@ func TestLiftGateWalk(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.carried(t, unconfined.ID, false, reason.Machine)
-	_, perr = callJSON(t, c.testEnv, c.member.ID, protocol.MethodCarryLift, protocol.RunIDParams{RunID: string(unconfined.ID)})
+	raw, _ = json.Marshal(protocol.RunIDParams{RunID: string(unconfined.ID)})
+	_, perr = c.srv.dispatch(device, c.member.ID, protocol.MethodCarryLift, raw)
 	denied("a lift of a session that is not confined", perr, "lift: session "+string(unconfined.ID)+" is not a carried session")
+}
+
+// A lift or its undo from a page that shows another version of the tree's
+// mark is refused as the conflict assistant.carry.set gives, with the mark
+// as it is, and changes nothing; the version the page shows goes through.
+func TestALiftOrUndoOfAMarkSeenEarlierIsAConflict(t *testing.T) {
+	c := newLiftEnv(t)
+	run := c.run.ID
+	c.carried(t, run, true, "")
+	ctx := t.Context()
+	at := time.Now()
+	if _, err := c.db.AdoptCarriedTrees(ctx, c.member.ID, []domain.RunID{run}, "dev-phone", at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.db.SetCarriedTree(ctx, store.CarryWrite{Member: c.member.ID, Run: run, To: store.CarriedAskFirst,
+		Source: store.CarrySourcePerson, Device: "dev-phone", Version: 1, At: at}); err != nil {
+		t.Fatal(err)
+	}
+	device := context.WithValue(ctx, connIdentityKey{}, connIdentity{member: c.member.ID, device: "dev-laptop"})
+	call := func(method string, seen int) *protocol.Error {
+		raw, _ := json.Marshal(protocol.CarryLiftParams{RunID: string(run), ExpectedVersion: &seen})
+		_, perr := c.srv.dispatch(device, c.member.ID, method, raw)
+		return perr
+	}
+	conflict := func(what string, perr *protocol.Error) {
+		t.Helper()
+		var data protocol.RunCarry
+		if perr == nil || perr.Code != protocol.CodeConflict || perr.Message != "changed on another device: it is now ask me first on this one" {
+			t.Fatalf("%s = %v, want the conflict", what, perr)
+		}
+		if err := json.Unmarshal(perr.Data, &data); err != nil || data.Mark != store.CarriedAskFirst || data.Version != 2 || data.RootRunID != string(run) {
+			t.Fatalf("%s carries %+v (%v), want ask_first at version 2", what, data, err)
+		}
+	}
+
+	conflict("a lift seen at version 1", call(protocol.MethodCarryLift, 1))
+	if c.lifted(t, run) {
+		t.Fatal("a lift of a mark seen earlier lifted the tree")
+	}
+	if perr := call(protocol.MethodCarryLift, 2); perr != nil {
+		t.Fatalf("a lift seen at version 2: %v", perr)
+	}
+	conflict("a lift seen at version 1 of a lifted tree", call(protocol.MethodCarryLift, 1))
+	conflict("an undo seen at version 1", call(protocol.MethodCarryLiftUndo, 1))
+	if !c.lifted(t, run) {
+		t.Fatal("an undo of a mark seen earlier ended the lift")
+	}
+	if perr := call(protocol.MethodCarryLiftUndo, 2); perr != nil {
+		t.Fatalf("an undo seen at version 2: %v", perr)
+	}
+	if c.lifted(t, run) {
+		t.Fatal("the undo left the tree lifted")
+	}
 }
 
 // A launch held for its owner holds one Needs you item: the request to
@@ -220,8 +281,8 @@ func TestCarryRequestReachesAuthorizedResponder(t *testing.T) {
 				item.Request.Options[0].ID != domain.SudoAllow || item.Request.Options[1].ID != domain.SudoDeny {
 				t.Fatalf("owner's Needs you item = %+v (shown %v)", item, ok)
 			}
-			if !item.Request.Carry {
-				t.Fatalf("a carry request's item is not marked carry: %+v", item.Request)
+			if !item.Request.Carry || item.Request.CarryKind != string(kind) {
+				t.Fatalf("a carry request's item is not marked carry, with kind %s: %+v", kind, item.Request)
 			}
 			if got := [2]string{item.Request.Options[0].Label, item.Request.Options[1].Label}; got != labels[kind] {
 				t.Fatalf("options %v, want %v", got, labels[kind])

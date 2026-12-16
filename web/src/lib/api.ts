@@ -139,6 +139,8 @@ import type {
   CloseOutcome,
   LaunchWaiting,
   Run,
+  RunCarry,
+  CarryMark,
   RunListParams,
   RunListResult,
   RunCloseCheck,
@@ -256,7 +258,7 @@ import type {
 } from '@/lib/run-repository-types'
 import type { AssistantAccount, AssistantRule, AssistantSettings, AssistantSettingsParams, AssistantStartParams, AssistantStatus, ViewContext } from '@/lib/assistant-types'
 import { memoryMethods } from '@/lib/api-memory'
-import type { MemberRuleAddParams, MemberRuleEditParams, MemberRuleRead, MemberRuleReadParams, MemberRuleResult, MemberRulesList, MemberRulesListParams, MemberRuleStateParams, MemberRuleUndoResult } from '@/lib/member-rule-types'
+import type { MemberRuleAddParams, MemberRuleEditParams, MemberRuleRead, MemberRuleReadParams, MemberRuleResult, MemberRulesList, MemberRulesListParams, MemberRuleStateParams, MemberRuleUndoResult, RuleRequest } from '@/lib/member-rule-types'
 import type { KnowledgeItemResult, KnowledgeListResult, KnowledgeShowResult, KnowledgeState, KnowledgeSupersedeParams, KnowledgeWriteParams } from '@/lib/knowledge-types'
 import type { SessionHistory, SessionItem, SessionLease } from '@/lib/session-types'
 
@@ -337,6 +339,7 @@ export type ApiErrorData = { refusal?: EdgeRefusal; edge_path?: EdgePath; retire
 export const codeNotFound = -32000
 export const codeDenied = -32001
 export const codeInvalidState = -32002
+export const codeConflict = -32003
 export const codeUnavailable = -32004
 export const codeUpgradeRequired = -32005
 export const codeMethodNotFound = -32601
@@ -865,6 +868,8 @@ export const api = {
   assistantMemoryRuleUndo: (id: string) => call<MemberRuleUndoResult>('assistant.memory.rules.undo', { id }),
   assistantMemoryRuleRemove: (id: string) => call<MemberRuleResult>('assistant.memory.rules.remove', { id }),
   assistantMemoryRuleLiftHold: (id: string) => call<MemberRuleResult>('assistant.memory.rules.lift_hold', { id }),
+  assistantMemoryRuleDismiss: (requestID: string) => call<unknown>('assistant.memory.rules.dismiss', { request_id: requestID }),
+  assistantMemoryRuleRequest: (requestID: string) => call<RuleRequest>('assistant.memory.rules.request', { request_id: requestID }),
 
   assistantItem: (seq: number) => call<{ item: SessionItem }>('assistant.item', { seq }).then((r) => r.item),
   assistantReset: () => call<AssistantStatus>('assistant.reset', {}),
@@ -1231,6 +1236,14 @@ export const api = {
   agentInstall: (name: string, enhanced: boolean) =>
     call<AgentInstallResult>('agent.install', { name, ...(enhanced ? { enhanced } : {}) }),
   agentRemove: (name: string) => call<AgentRemoveResult>('agent.remove', { name }),
+  /** Changes the mark of the session's tree; `expectedVersion` is the version shown, 0 for none. */
+  carrySet: (runID: string, state: CarryMark, expectedVersion: number) =>
+    call<RunCarry>('assistant.carry.set', { run_id: runID, state, expected_version: expectedVersion }),
+  carryAdopt: (runIDs: string[]) => call<RunCarry[]>('assistant.carry.adopt', { run_ids: runIDs }),
+  /** Lets a carried session's tree merge its own pull requests. */
+  /** `version` is the version of the tree's mark the page shows: another one is refused as a conflict. */
+  carryLift: (runID: string, version: number) => call<Record<string, never>>('carry.lift', { run_id: runID, expected_version: version }),
+  carryLiftUndo: (runID: string, version: number) => call<Record<string, never>>('carry.lift.undo', { run_id: runID, expected_version: version }),
   runProtect: (runID: string, protect: boolean) =>
     call<unknown>('run.protect', { run_id: runID, protected: protect }),
   runArchive: (runID: string, archived: boolean) =>

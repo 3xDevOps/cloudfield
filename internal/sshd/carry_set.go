@@ -23,6 +23,7 @@ type carriedTrees interface {
 	CarriedTreeOf(ctx context.Context, member domain.MemberID, run domain.RunID) (*store.CarriedTree, error)
 	SetCarriedTree(ctx context.Context, w store.CarryWrite) (*store.CarriedTree, error)
 	AdoptCarriedTrees(ctx context.Context, member domain.MemberID, roots []domain.RunID, device string, at time.Time) ([]store.CarriedTree, error)
+	SetUpAt(ctx context.Context, member domain.MemberID) (at time.Time, ok bool, err error)
 }
 
 // carryMarks is the store of carried trees while assistant-carry-answers
@@ -33,12 +34,34 @@ func (s *Server) carryMarks(ctx context.Context, method string) (carriedTrees, *
 	if !ok || s.cfg.CarryAnswersOn == nil || !s.cfg.CarryAnswersOn(ctx) {
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "carrying is not switched on on this server (assistant-carry-answers)"}
 	}
-	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
-	if fromAssistant(ctx) || id.connector != "" || domain.ViaFrom(ctx) != "" || id.device == "" {
+	if !signedInDevice(ctx) {
 		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method +
 			": only you can change what your Assistant carries, from the Cloudfield app or the cloudfield CLI on a signed-in device"}
 	}
 	return trees, nil
+}
+
+// signedInDevice reports whether the call is a person's own, on their
+// signed-in device: no Assistant, connector or app relaying for them.
+func signedInDevice(ctx context.Context) bool {
+	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
+	return !fromAssistant(ctx) && id.connector == "" && domain.ViaFrom(ctx) == "" && id.device != ""
+}
+
+// carryLocked says why member cannot change the mark of run's tree on
+// this call, as carryMarks and assistant.carry.set refuse it: not from a
+// signed-in device, or another member controls run or its tree's root.
+// It is "" when they can, or when who controls cannot be read.
+func (s *Server) carryLocked(ctx context.Context, member domain.MemberID, run *domain.Run) string {
+	if !signedInDevice(ctx) {
+		return "Change this from the Cloudfield app or the cloudfield CLI on a signed-in device"
+	}
+	for _, on := range []domain.RunID{run.ID, treeRoot(run)} {
+		if name, err := s.controller(ctx, member, on); err == nil && name != "" {
+			return name + " controls this session now"
+		}
+	}
+	return ""
 }
 
 // controller is the name of the member other than member who controls run,
@@ -88,11 +111,16 @@ func (s *Server) assistantCarrySet(ctx context.Context, member domain.MemberID, 
 	}
 	notOwner := &protocol.Error{Code: protocol.CodeDenied, Message: "only the session's owner carries it"}
 	received := &protocol.Error{Code: protocol.CodeDenied, Message: "you received this session; adopt it first"}
+	// As the store holds it: a session adopted from another member's home is not theirs to carry.
+	ownHome := func(r *domain.Run) bool { return r.HomeMemberID == "" || r.HomeMemberID == member }
 	if run.MemberID != member {
 		return nil, notOwner
 	}
 	if run.AdoptionNeeded {
 		return nil, received
+	}
+	if !ownHome(run) {
+		return nil, notOwner
 	}
 	root := treeRoot(run)
 	if root != run.ID {
@@ -105,6 +133,9 @@ func (s *Server) assistantCarrySet(ctx context.Context, member domain.MemberID, 
 		}
 		if top.AdoptionNeeded {
 			return nil, received
+		}
+		if !ownHome(top) {
+			return nil, notOwner
 		}
 	}
 	// The named session and its tree's root are written as one row: another
@@ -119,6 +150,21 @@ func (s *Server) assistantCarrySet(ctx context.Context, member domain.MemberID, 
 		}
 	}
 
+	// Only assistant.carry.adopt creates a mark; a write at version 0 is the only one that could.
+	if p.ExpectedVersion == 0 {
+		if _, err = trees.CarriedTreeOf(ctx, member, run.ID); err == nil {
+			return nil, carryConflict(ctx, trees, member, run.ID, root)
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return nil, rpcError(err)
+		}
+		if _, setUp, serr := trees.SetUpAt(ctx, member); serr != nil {
+			return nil, rpcError(serr)
+		} else if !setUp {
+			return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: protocol.MethodAssistantCarrySet + ": set up your Assistant first"}
+		}
+		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: protocol.MethodAssistantCarrySet +
+			": your Assistant does not carry this session; Carry this one carries a session you started before setup"}
+	}
 	row, err := trees.SetCarriedTree(ctx, store.CarryWrite{Member: member, Run: run.ID, To: p.State, Source: store.CarrySourcePerson,
 		Device: string(connDevice(ctx)), Version: p.ExpectedVersion, At: time.Now()})
 	switch {
@@ -171,6 +217,11 @@ func (s *Server) assistantCarryAdopt(ctx context.Context, member domain.MemberID
 	p, perr := decodeParams[protocol.CarryAdoptParams](raw)
 	if perr != nil {
 		return nil, perr
+	}
+	if _, setUp, err := trees.SetUpAt(ctx, member); err != nil {
+		return nil, rpcError(err)
+	} else if !setUp {
+		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: method + ": set up your Assistant first"}
 	}
 	if len(p.RunIDs) > protocol.CarryAdoptMax {
 		return nil, invalidParams(fmt.Sprintf("%s: at most %d sessions at once", method, protocol.CarryAdoptMax))
