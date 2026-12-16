@@ -3,13 +3,14 @@ import { registerSlot, type RunSlotProps } from '@/components/slots'
 import { Sparkles } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Code } from '@/components/ui/code'
-import { ApiError, api } from '@/lib/api'
+import { api } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
 import { message } from '@/lib/format'
 import type { CarryMark, RunCarryState } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 import { readCarryTree } from '@/store/carry-tree'
+import { refusedByServer } from '@/store/optimistic'
 
 /** The strip's line: its leading state words, the rest, and whether the tree may merge, which is shown apart. */
 interface StripLine {
@@ -98,8 +99,8 @@ export function WorkStrip({ run }: RunSlotProps) {
       }),
       (err: unknown) => read((failed) => {
         setBusy(false)
-        // A refusal the server gave wrote nothing; a call that got no answer may have.
-        setUnsure(failed !== undefined && !(err instanceof ApiError))
+        // A refusal the server gave wrote nothing; a call that got no answer, from the browser or the local gateway, may have.
+        setUnsure(failed !== undefined && !refusedByServer(err))
         setError(`Could not ${lower(label)}: ${message(err)}`)
       }),
     )

@@ -153,6 +153,27 @@ describe('WorkStrip', () => {
     expect(buttons()).toEqual(['Carry it again'])
   })
 
+  it('claims no state when the local gateway got no answer to a change', async () => {
+    show({ mode: 'confined', mark: 'carried', version: 1, liftable: true })
+    const lost = 'server unreachable: read tcp 127.0.0.1:52100->127.0.0.1:7000: i/o timeout'
+    vi.mocked(api.carryLift).mockRejectedValueOnce(new ApiError(503, lost, -32004))
+    vi.mocked(api.runGet).mockRejectedValueOnce(new ApiError(503, lost, -32004))
+    fireEvent.click(screen.getByRole('button', { name: 'Let this one merge' }))
+    await waitFor(() => expect(line()).toBe('Not known until this session is read again'))
+    expect(buttons()).toEqual(['Read again'])
+    expect(screen.getByRole('alert').textContent).toBe(`Could not let this one merge: ${lost}`)
+    cleanup()
+    // The server's own refusal, though it has the same code, wrote nothing: the strip keeps its state and buttons.
+    show({ mode: 'confined', mark: 'carried', version: 1, liftable: true })
+    const refusal = 'carry.lift: carrying is not switched on on this server (assistant-carry-answers)'
+    vi.mocked(api.carryLift).mockRejectedValueOnce(new ApiError(200, refusal, -32004))
+    vi.mocked(api.runGet).mockRejectedValueOnce(new ApiError(503, lost, -32004))
+    fireEvent.click(screen.getByRole('button', { name: 'Let this one merge' }))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(`Could not let this one merge: ${refusal}`))
+    expect(line()).toBe('Carried by your Assistant: answers routine questions and one-time permissions · cannot merge')
+    expect(buttons()).toEqual(['Ask me first on this one', 'Let this one merge', 'Take over'])
+  })
+
   it('says a change went through when only the read after it failed', async () => {
     show({ mode: 'confined', mark: 'carried', version: 1 })
     vi.mocked(api.carrySet).mockResolvedValueOnce({ run_id: 'run_1', root_run_id: 'run_1', mark: 'taken_over', version: 2 })
