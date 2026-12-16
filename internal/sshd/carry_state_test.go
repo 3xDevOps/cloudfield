@@ -2,6 +2,7 @@ package sshd
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"sync/atomic"
 	"testing"
@@ -187,5 +188,59 @@ func TestRunCarryIsPausedUnderEveryPause(t *testing.T) {
 		if paused() {
 			t.Fatalf("paused after the %s Pause was lifted", scope)
 		}
+	}
+}
+
+// TestAnOrdinarySessionStartedAfterSetupIsOfferedWhereTheLaunchRuleHolds:
+// a live root of the owner's that started after they set up their
+// Assistant is offered to be carried, as an ordinary session, only while
+// the launch rule carries their launches in its workspace; a subsession,
+// another member and a session where the rule holds not read nothing.
+func TestAnOrdinarySessionStartedAfterSetupIsOfferedWhereTheLaunchRuleHolds(t *testing.T) {
+	e := newCarrySetEnv(t, func(context.Context) bool { return true })
+	e.srv.cfg.Carry = carry.NewService(e.db, e.db, nil)
+	ada := e.member.ID
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	get := func(member domain.MemberID, run domain.RunID) *protocol.RunCarryState {
+		t.Helper()
+		raw, perr := carryCall(t, e, fromDevice(t, member), member, protocol.MethodRunGet, protocol.RunIDParams{RunID: string(run)})
+		if perr != nil {
+			t.Fatalf("run.get %s as %s: %v", run, member, perr)
+		}
+		var out protocol.RunResult
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Run.Carry
+	}
+	setUp(t, e, ada, time.Now().Add(-time.Hour))
+	run := newCarryRun(t, e, ada)
+	child := newCarryChild(t, e, run, ada, "sub")
+	var holds atomic.Bool
+	var saw atomic.Value
+	e.db.SetCarryLaunch(func(_ context.Context, _ *sql.Tx, r *domain.Run) (string, int, bool, error) {
+		saw.Store(*r)
+		return "grant-1", 1, holds.Load() && r.MemberID == ada && r.WorkspaceID == run.WorkspaceID, nil
+	})
+	if got := get(ada, run.ID); got != nil {
+		t.Fatalf("an own session started after setup where the launch rule holds not = %+v, want no carry", got)
+	}
+	holds.Store(true)
+	want := protocol.RunCarryState{Mode: string(carry.ModeOff), Ordinary: true, Subsessions: 1}
+	if got := get(ada, run.ID); got == nil || *got != want {
+		t.Fatalf("an own session started after setup where the launch rule holds = %+v, want %+v", got, want)
+	}
+	if r, _ := saw.Load().(domain.Run); r.MemberID != ada || r.WorkspaceID != run.WorkspaceID {
+		t.Fatalf("the launch rule read %+v, want the owner and the session's workspace", r)
+	}
+	if got := get(ada, child.ID); got != nil {
+		t.Fatalf("a subsession = %+v, want no carry", got)
+	}
+	if got := get(bob.ID, run.ID); got != nil {
+		t.Fatalf("another member reads %+v, want no carry", got)
+	}
+	e.db.SetCarryLaunch(nil)
+	if got := get(ada, run.ID); got != nil {
+		t.Fatalf("with no launch rule set = %+v, want no carry", got)
 	}
 }

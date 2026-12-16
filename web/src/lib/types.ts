@@ -437,7 +437,7 @@ export type CarryMark = 'carried' | 'ask_first' | 'taken_over'
 /**
  * A session's carried state, sent to its owner only. `reason` says why a carried session is in `fallback`; `lifted_at`
  * is when its tree was let merge; `version` is the mark's, 0 for none. `pre_setup` marks a live root session no mark
- * carries.
+ * carries that started before setup.
  */
 export interface RunCarryState {
   mode: 'confined' | 'fallback' | 'off'
@@ -447,6 +447,8 @@ export interface RunCarryState {
   mark?: CarryMark
   version: number
   pre_setup?: boolean
+  /** A live root session no mark carries, started after setup where the launch rule carries the owner's launches now. */
+  ordinary?: boolean
   /** Sent while the server carries no session, for one that started confined and still runs so. */
   still_carried?: boolean
   /** The sessions of the tree below its root, which its mark covers too. */

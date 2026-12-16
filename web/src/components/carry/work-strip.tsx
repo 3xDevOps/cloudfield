@@ -30,6 +30,7 @@ function stripLine(carry: RunCarryState): StripLine | null {
     return { state: 'This session started as a carried session and still runs as one.', rest: ' Its merges come to you as requests on Needs you.' }
   }
   if (carry.pre_setup) return { state: 'Not carried', rest: ': started before you set up your Assistant' }
+  if (carry.ordinary) return { state: 'Not carried', rest: ': it started as an ordinary session' }
   switch (carry.mark) {
     case 'taken_over':
       return { state: 'You took this over.', rest: ' Your Assistant does nothing here.' }
@@ -119,7 +120,7 @@ export function WorkStrip({ run }: RunSlotProps) {
     })
   }
 
-  const marks: Action[] = carry.pre_setup
+  const marks: Action[] = carry.pre_setup || carry.ordinary
     ? [{ label: 'Carry this one', call: () => api.carryAdopt([run.id]), mark: true }]
     : (carry.mark ? choices[carry.mark] : []).map(({ label, to }) => ({ label, call: () => api.carrySet(run.id, to, carry.version), mark: true }))
   const merge: Action | undefined = carry.liftable

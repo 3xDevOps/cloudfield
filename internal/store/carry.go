@@ -45,6 +45,9 @@ type CarryStore interface {
 	// SetUpAt returns when member set up their Assistant; ok is false
 	// before they have.
 	SetUpAt(ctx context.Context, member domain.MemberID) (at time.Time, ok bool, err error)
+	// CarryRuleHolds reports whether the launch rule carries a launch
+	// member makes for themselves in ws now; it writes nothing.
+	CarryRuleHolds(ctx context.Context, member domain.MemberID, ws domain.WorkspaceID) (bool, error)
 
 	RecordCarrySandbox(ctx context.Context, s CarrySandbox) error
 	// NewestCarrySandbox returns run's newest sandbox, or ErrNotFound.

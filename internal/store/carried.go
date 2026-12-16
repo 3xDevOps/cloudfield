@@ -114,6 +114,25 @@ func (d *DB) CarriedAtLaunch(ctx context.Context, r *domain.Run) (bool, error) {
 	return ok, nil
 }
 
+// CarryRuleHolds reports whether the launch rule carries a launch member
+// makes for themselves in ws now, as it stands: it writes no grant.
+func (d *DB) CarryRuleHolds(ctx context.Context, member domain.MemberID, ws domain.WorkspaceID) (bool, error) {
+	f := d.launch.f.Load()
+	if f == nil {
+		return false, nil
+	}
+	tx, err := d.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return false, fmt.Errorf("store: read the launch rule of %s: begin: %w", member, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	_, _, ok, err := (*f)(ctx, tx, &domain.Run{MemberID: member, WorkspaceID: ws})
+	if err != nil {
+		return false, fmt.Errorf("store: read the launch rule of %s: %w", member, err)
+	}
+	return ok, nil
+}
+
 // carriedNow writes the level's grant in r's workspace where the member
 // reaches it with none, then applies launch rule f to r.
 func (d *DB) carriedNow(ctx context.Context, tx *sql.Tx, f *CarryLaunch, r *domain.Run) (grantID string, grantVersion int, ok bool, err error) {

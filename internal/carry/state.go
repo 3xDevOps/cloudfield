@@ -73,7 +73,9 @@ func (v *Reads) WireStillCarried(ctx context.Context, run *domain.Run) *protocol
 // WireCarry is run's carried state as reader reads it. Only run's owner,
 // reading as a member, reads it, and only for a tree with a mark or a live
 // root of their own that no mark carries and that started before they set
-// up their Assistant; otherwise, or on a failed read, it is nil.
+// up their Assistant, or after it where the launch rule carries a launch
+// of theirs in its workspace now; otherwise, or on a failed read, it is
+// nil.
 func (v *Reads) WireCarry(ctx context.Context, run *domain.Run) *protocol.RunCarryState {
 	if v == nil || v.s == nil || v.reader.Run != "" || v.reader.Member != run.MemberID {
 		return nil
@@ -94,8 +96,14 @@ func (v *Reads) WireCarry(ctx context.Context, run *domain.Run) *protocol.RunCar
 		root = row.RootRunID
 	} else if run.ParentRunID != "" || run.Status.Terminal() {
 		return nil
-	} else if at, ok, serr := v.s.store.SetUpAt(ctx, run.MemberID); serr != nil || !ok || !run.CreatedAt.Before(at) {
+	} else if at, ok, serr := v.s.store.SetUpAt(ctx, run.MemberID); serr != nil || !ok {
 		return nil
+	} else if !run.CreatedAt.Before(at) {
+		holds, herr := v.s.store.CarryRuleHolds(ctx, run.MemberID, run.WorkspaceID)
+		if herr != nil || !holds {
+			return nil
+		}
+		out.Ordinary = true
 	}
 	tree, err := v.s.store.CarryTree(ctx, root)
 	if err != nil {
@@ -107,7 +115,7 @@ func (v *Reads) WireCarry(ctx context.Context, run *domain.Run) *protocol.RunCar
 	}
 	out.Subsessions, out.Paused = len(tree)-1, paused
 	if row == nil {
-		out.PreSetup = true
+		out.PreSetup = !out.Ordinary
 		return out
 	}
 	out.Mark, out.Version, out.Liftable = row.State, row.Version, st.Liftable

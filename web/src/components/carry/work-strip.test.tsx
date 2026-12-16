@@ -112,6 +112,15 @@ describe('WorkStrip', () => {
     expect(api.carryAdopt).toHaveBeenCalledWith(['run_1'])
   })
 
+  it('offers to carry an ordinary session started after setup', () => {
+    show({ mode: 'off', version: 0, ordinary: true })
+    expect(line()).toBe('Not carried: it started as an ordinary session')
+    expect(buttons()).toEqual(['Carry this one'])
+    vi.mocked(api.carryAdopt).mockReturnValueOnce(new Promise(() => {}))
+    fireEvent.click(screen.getByRole('button', { name: 'Carry this one' }))
+    expect(api.carryAdopt).toHaveBeenCalledWith(['run_1'])
+  })
+
   it('says a session that started carried still runs as one while the server carries none, with no control', () => {
     show({ mode: 'confined', version: 0, still_carried: true })
     expect(line()).toBe('This session started as a carried session and still runs as one. Its merges come to you as requests on Needs you.')

@@ -263,3 +263,30 @@ func TestALaunchInAWorkspaceJoinedAfterTheLevelIsCarried(t *testing.T) {
 		t.Fatalf("the hand-set grant after a launch = %+v, %v; want it as set", g, err)
 	}
 }
+
+// TestTheLaunchRuleIsReadAsItStands: CarryRuleHolds applies the launch
+// rule to a member's launch in a workspace without writing the level's
+// grant where the member has none, and answers no while no rule is set.
+func TestTheLaunchRuleIsReadAsItStands(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := openTestDB(t)
+	ws, m, _ := levelGrantMember(t, db)
+	if ok, err := db.CarryRuleHolds(ctx, m.ID, ws.ID); err != nil || ok {
+		t.Fatalf("with no launch rule set = %v, %v; want no", ok, err)
+	}
+	db.SetCarryLaunch(LaunchRule(time.Now))
+	if ok, err := db.CarryRuleHolds(ctx, m.ID, ws.ID); err != nil || !ok {
+		t.Fatalf("where the member's grant answers questions = %v, %v; want yes", ok, err)
+	}
+	joined := mustCreateWorkspace(t, db)
+	if err := db.GrantWorkspace(ctx, joined.ID, m.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := db.CarryRuleHolds(ctx, m.ID, joined.ID); err != nil || ok {
+		t.Fatalf("in a workspace with no grant = %v, %v; want no", ok, err)
+	}
+	if _, err := db.GetGrant(ctx, m.ID, joined.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("the grant after reading the rule: %v; want none written", err)
+	}
+}

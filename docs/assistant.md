@@ -305,6 +305,11 @@ line covers too. Only you see it.
   settings** (saving it again later does not move that time); until you set
   it up there is no line, and **Carry this one** is refused with `set up
   your Assistant first`
+- `Not carried: it started as an ordinary session`, on a live session you
+  started after that setup without it being carried, such as one a
+  connector started, while your sessions in its workspace are carried now:
+  your level is saved, your Assistant is on and your grant there answers
+  questions
 
 With the option off, a session whose sandbox started confined keeps running
 confined. Its line reads `This session started as a carried session and still

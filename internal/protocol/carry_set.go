@@ -31,8 +31,10 @@ type CarryAdoptParams struct {
 // it. Mode is confined, fallback or off; Reason says why a carried
 // session's mode is fallback; LiftedAt is when its tree was let merge, while
 // that holds; Liftable says it may be. Mark and Version are as on RunCarry.
-// PreSetup marks a live root session of the owner's that no mark carries,
-// with Mark empty and Version 0. Subsessions counts the sessions of the
+// PreSetup marks a live root session of the owner's that no mark carries
+// and that started before they set up their Assistant, and Ordinary one
+// that started after it where the launch rule carries their launches in
+// its workspace now; either has Mark empty and Version 0. Subsessions counts the sessions of the
 // session's tree below its root, which its mark covers too; Paused is set
 // while the owner has paused their Assistant. Locked says why the caller
 // cannot change the mark now, from this connection or while another member
@@ -49,6 +51,7 @@ type RunCarryState struct {
 	Mark         string `json:"mark,omitempty"`
 	Version      int    `json:"version"`
 	PreSetup     bool   `json:"pre_setup,omitempty"`
+	Ordinary     bool   `json:"ordinary,omitempty"`
 	Subsessions  int    `json:"subsessions,omitempty"`
 	Paused       bool   `json:"paused,omitempty"`
 	Locked       string `json:"locked,omitempty"`
