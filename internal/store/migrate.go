@@ -4418,8 +4418,14 @@ ALTER TABLE runs ADD COLUMN held_for_owner_at INTEGER;
 ALTER TABLE runs ADD COLUMN held_reason TEXT NOT NULL DEFAULT '';
 `,
 	// v183: the run a message relays a notice about, whose tree decides
-	// which agents read it.
-	`ALTER TABLE run_messages ADD COLUMN source_run TEXT;`,
+	// which agents read it; a watch's relay written before takes its
+	// watched run, or for a pull request the first run that recorded it.
+	`ALTER TABLE run_messages ADD COLUMN source_run TEXT;
+UPDATE run_messages SET source_run = (
+	SELECT COALESCE(w.run_id, (SELECT p.run_id FROM run_pull_requests p
+		WHERE lower(p.repo) = lower(w.repo) AND p.number = w.pr_number ORDER BY p.rowid LIMIT 1))
+	FROM watches w WHERE w.id = run_messages.correlation_id)
+WHERE source_run IS NULL AND from_run = to_run AND idempotency_key LIKE 'relay:%';`,
 	// v184: when a member first saved their setup with its defaults, its
 	// answers or their settings kept; no later save moves or clears it.
 	`ALTER TABLE assistant_setup ADD COLUMN set_up_at INTEGER;`,
