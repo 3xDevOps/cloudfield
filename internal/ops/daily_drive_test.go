@@ -87,14 +87,14 @@ func TestDriveToolRefusesStepsOnAnActionWithout(t *testing.T) {
 	f := newFake(t)
 	args := map[string]any{"action": "browser_open", "run_id": "run-1", "url": "http://localhost:3000/", "steps": []any{map[string]any{"kind": "scroll", "delta_y": 10}}}
 	text, _, failed := try(t, sessionControlTools(t, f), "aether_session_drive", args)
-	if want := "aether_session_drive: browser_open takes no steps"; !failed || len(f.calls) != 0 || text != want {
+	if want := "aether_session_drive: browser_open takes no steps; only terminal_steps and browser_steps take steps"; !failed || len(f.calls) != 0 || text != want {
 		t.Errorf("open with steps = %q (failed %v), called %+v; want %q before any call", text, failed, f.calls, want)
 	}
 	for _, tc := range []struct {
 		steps []any
 		want  string
 	}{
-		{[]any{map[string]any{"kind": "scroll", "Kind": "Click"}}, "aether_session_drive: step 1 is not a step"},
+		{[]any{map[string]any{"kind": "scroll", "Kind": "Click"}}, "aether_session_drive: step 1 is not a step; a step is a JSON object that names each field once, in lower case"},
 		{[]any{map[string]any{"kind": "\u017felect_option"}}, "daily.drive: only you click, choose or type in a page; do it in the session's Browser tab"},
 	} {
 		f := newFake(t)

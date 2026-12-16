@@ -72,6 +72,9 @@ var mayPassLater = []string{
 	"daily.checkout.change: only the Assistant calls this, from a card you approve, while the server's assistant-actions option is on",
 	"daily.environment: only the Assistant calls this, from a card you approve, while the server's assistant-actions option is on",
 	"daily.drive: only the Assistant calls this, from a card you approve, while the server's assistant-actions option is on",
+	// A message of the JSON decoder, which no list entry tells from the
+	// drive surface's other refusals.
+	"daily.drive: {}",
 	// The member's role in the workspace, and whether a variable is marked
 	// secret now.
 	"Only the schedule's creator or a workspace admin may change it.",
@@ -178,6 +181,7 @@ func refusalShapes(t *testing.T) map[string]string {
 	}
 	shapes := map[string]string{}
 	for _, r := range refusing {
+		drive := strings.HasPrefix(filepath.Base(fset.Position(r.file.Pos()).Filename), "daily_drive")
 		for _, d := range r.file.Decls {
 			f, ok := d.(*ast.FuncDecl)
 			if !ok {
@@ -198,7 +202,8 @@ func refusalShapes(t *testing.T) map[string]string {
 						}
 						switch fmt.Sprint(kv.Key) {
 						case "Code":
-							denied = fmt.Sprint(kv.Value) == "&{protocol CodeDenied}" || (r.pkg == "protocol" && fmt.Sprint(kv.Value) == "CodeDenied")
+							code := strings.TrimPrefix(strings.TrimSuffix(fmt.Sprint(kv.Value), "}"), "&{protocol ")
+							denied = code == "CodeDenied" || (drive && code == "CodeInvalidParams")
 						case "Message":
 							msg = kv.Value
 						}
@@ -210,6 +215,9 @@ func refusalShapes(t *testing.T) map[string]string {
 					if id, ok := n.Fun.(*ast.Ident); ok {
 						if i, ok := refusalWrappers[id.Name]; ok && i < len(n.Args) {
 							msg = n.Args[i]
+						}
+						if drive && id.Name == "invalidParams" {
+							msg = n.Args[0]
 						}
 					}
 				}
@@ -238,7 +246,7 @@ func assistantRefusals(t *testing.T) []string {
 }
 
 // TestEveryDailyRefusalIsPlaced: each CodeDenied refusal of the Assistant's
-// daily surface is in the dashboard's list of refusals it offers no Retry
+// daily surface, and each refusal of the drive surface's params, is in the dashboard's list of refusals it offers no Retry
 // on, or in mayPassLater, and each entry of both is still a refusal.
 func TestEveryDailyRefusalIsPlaced(t *testing.T) {
 	shapes := refusalShapes(t)
@@ -296,6 +304,8 @@ func TestDashboardRefusalsMatchWhatTheServerSends(t *testing.T) {
 	ctx := context.WithValue(context.Background(), assistantCallKey{}, true)
 	_, fromCard := (&Server{}).approvedCard(ctx, "", protocol.MethodRunInject, nil)
 	listed := assistantRefusals(t)
+	userPart := "https://pat:secret@shop.example.test/"
+	_, back := browserStepRows(&driveChange{p: protocol.DailyDriveParams{Steps: []protocol.DailyStep{{Kind: protocol.DailyStepNavigate, Direction: "back"}}}})
 	for _, err := range []string{
 		fmt.Sprintf(signInRefused, "AWS_PROFILE"),
 		"The Assistant does not set variables that choose a provider, an endpoint or a key. Set AWS_PROFILE yourself in the workspace's environment settings.",
@@ -304,6 +314,10 @@ func TestDashboardRefusalsMatchWhatTheServerSends(t *testing.T) {
 		fromCard.Message,
 		(&Server{}).cardCall(ctx, "", protocol.MethodRunInject, nil).Message,
 		protocol.MethodRunChildrenAllow + ": " + protocol.ChildrenOnByHand,
+		protocol.DailyDriveRefusal("aether_session_drive", json.RawMessage(`{"action":"browser_open","steps":[{"kind":"scroll"}]}`)).Message,
+		protocol.DailyDriveRefusal("aether_session_drive", json.RawMessage(`{"action":"browser_steps","steps":[{"kind":"click"}]}`)).Message,
+		driveURL("opens", &userPart).Message,
+		back.Message,
 	} {
 		if !refusedAgain(listed, err) {
 			t.Errorf("%q is refused again, but the dashboard would offer Retry", err)

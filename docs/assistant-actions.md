@@ -694,8 +694,8 @@ text, before they read the session:
 
 ```text
 daily.drive: only you click, choose or type in a page; do it in the session's Browser tab
-daily.drive: browser_open takes no steps
-daily.drive: step 1 is not a step
+daily.drive: browser_open takes no steps; only terminal_steps and browser_steps take steps
+daily.drive: step 1 is not a step; a step is a JSON object that names each field once, in lower case
 daily.drive: step 1 is "hover"; a browser step is navigate, scroll, viewport, wait or reset
 daily.drive: step 1 is "click"; a terminal step is a resize
 ```

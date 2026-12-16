@@ -200,6 +200,9 @@ describe('action cards', () => {
       "daily.checkout.change: The Assistant does not change an agent's settings or sign-in files. Change them yourself.",
       "The Assistant does not set variables that choose a provider, an endpoint or a key. Set AWS_PROFILE yourself in the workspace's environment settings.",
       "run.children.allow: only you turn a session's subsessions on, from its More menu (Allow subsessions); the Assistant turns them off",
+      'aether_session_drive: browser_open takes no steps; only terminal_steps and browser_steps take steps',
+      'daily.drive: step 1 goes back, whose address the card cannot show; navigate to a URL instead',
+      'daily.drive: opens an address with a user name or password in it; a card never sends sign-in details in a URL',
     ]
     const aside = await openPanel([
       item('turn_start', 1),

@@ -134,7 +134,7 @@ func DailyDriveRefusal(method string, raw json.RawMessage) *Error {
 	for i, raw := range shape.Steps {
 		step, ok := dailyStepFields(raw)
 		if !ok {
-			return &Error{Code: CodeInvalidParams, Message: fmt.Sprintf("%s: step %d is not a step", method, i+1)}
+			return &Error{Code: CodeInvalidParams, Message: fmt.Sprintf("%s: step %d is not a step; a step is a JSON object that names each field once, in lower case", method, i+1)}
 		}
 		var kind, condition string
 		text := func(field string, into *string) bool {
@@ -142,7 +142,7 @@ func DailyDriveRefusal(method string, raw json.RawMessage) *Error {
 			return !ok || json.Unmarshal(value, into) == nil
 		}
 		if !text("kind", &kind) || !text("condition", &condition) {
-			return &Error{Code: CodeInvalidParams, Message: fmt.Sprintf("%s: step %d is not a step", method, i+1)}
+			return &Error{Code: CodeInvalidParams, Message: fmt.Sprintf("%s: step %d is not a step; a step is a JSON object that names each field once, in lower case", method, i+1)}
 		}
 		kinds[i] = kind
 		refusal := DailyByHandRefusal(shape.Action, kind, condition)
@@ -159,26 +159,17 @@ func DailyDriveRefusal(method string, raw json.RawMessage) *Error {
 		}
 	}
 	if len(shape.Steps) > 0 && shape.Action != DailyDriveTerminalSteps && shape.Action != DailyDriveBrowserSteps {
-		return &Error{Code: CodeInvalidParams, Message: fmt.Sprintf("%s: %s takes no steps", method, shape.Action)}
+		return &Error{Code: CodeInvalidParams, Message: fmt.Sprintf("%s: %s takes no steps; only terminal_steps and browser_steps take steps", method, shape.Action)}
 	}
 	for i, kind := range kinds {
-		if why := DailyStepKindRefusal(shape.Action, i+1, kind); why != "" {
-			return &Error{Code: CodeInvalidParams, Message: method + ": " + why}
+		switch {
+		case shape.Action == DailyDriveTerminalSteps && kind != DailyStepResize:
+			return &Error{Code: CodeInvalidParams, Message: fmt.Sprintf("%s: step %d is %q; a terminal step is a resize", method, i+1, kind)}
+		case shape.Action == DailyDriveBrowserSteps && !slices.Contains([]string{DailyStepNavigate, DailyStepScroll, DailyStepViewport, DailyStepWait, DailyStepReset}, kind):
+			return &Error{Code: CodeInvalidParams, Message: fmt.Sprintf("%s: step %d is %q; a browser step is navigate, scroll, viewport, wait or reset", method, i+1, kind)}
 		}
 	}
 	return nil
-}
-
-// DailyStepKindRefusal is why step n, of kind, is not a step of action's
-// batch, or "" when it is one or action takes no steps.
-func DailyStepKindRefusal(action string, n int, kind string) string {
-	switch {
-	case action == DailyDriveTerminalSteps && kind != DailyStepResize:
-		return fmt.Sprintf("step %d is %q; a terminal step is a resize", n, kind)
-	case action == DailyDriveBrowserSteps && !slices.Contains([]string{DailyStepNavigate, DailyStepScroll, DailyStepViewport, DailyStepWait, DailyStepReset}, kind):
-		return fmt.Sprintf("step %d is %q; a browser step is navigate, scroll, viewport, wait or reset", n, kind)
-	}
-	return ""
 }
 
 // DailyNotesMaxBytes bounds the notes kept with captures, shown whole.
