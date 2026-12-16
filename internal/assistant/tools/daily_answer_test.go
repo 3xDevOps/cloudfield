@@ -15,12 +15,16 @@ import (
 
 // askCaller answers attention.list with one question of run-1, run.get
 // with run-1, its controller set to controller and its parent to parent,
-// or with run-0, and member.list with m1 and m2.
+// or with run-0, and member.list with m1 and m2. A question.answer with
+// replay_only returns replayed, or not found without it; answers keeps the
+// params of every question.answer.
 type askCaller struct {
 	fakeCaller
 	question   protocol.AttentionQuestion
 	controller string
 	parent     string
+	replayed   json.RawMessage
+	answers    []protocol.QuestionAnswerParams
 }
 
 func (c *askCaller) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
@@ -36,6 +40,15 @@ func (c *askCaller) Call(ctx context.Context, method string, params json.RawMess
 		return json.RawMessage(fmt.Sprintf(`{"run":{"id":"run-1","title":"Fix login","task":"t","member_id":"m1","controller_member_id":%q,"parent_run_id":%q}}`, c.controller, c.parent)), nil
 	case protocol.MethodMemberList:
 		return json.RawMessage(`{"members":[{"id":"m1","display_name":"Ada"},{"id":"m2","display_name":"Grace"}]}`), nil
+	case protocol.MethodQuestionAnswer:
+		p, _ := protocol.DecodeParams[protocol.QuestionAnswerParams](params)
+		c.answers = append(c.answers, p)
+		if p.ReplayOnly && c.replayed == nil {
+			return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: "question.answer: no answer to return"}
+		}
+		if p.ReplayOnly {
+			return c.replayed, nil
+		}
 	}
 	return c.fakeCaller.Call(ctx, method, params)
 }
@@ -57,19 +70,43 @@ func answerCard(t *testing.T, actions bool, caller *askCaller, p protocol.Questi
 func answerCardAdmitted(t *testing.T, actions, grants bool, admit func(context.Context, string) (func(), *protocol.Error), caller *askCaller, p protocol.QuestionAnswerParams) (*protocol.AssistantConfirmation, *protocol.Error) {
 	t.Helper()
 	var card *protocol.AssistantConfirmation
-	s := &Server{Caller: caller, Member: "m1", Access: actions, Actions: actions, AdmitRead: admit,
+	s := &Server{Caller: caller, Member: "m1", Access: actions, Actions: actions, AdmitRead: admit, Shown: &seenVersions{},
 		Delegates: func(context.Context) (bool, error) { return grants, nil },
 		Confirm: func(_ context.Context, c protocol.AssistantConfirmation) error {
 			card = &c
 			return nil
 		}}
+	readNeedsYou(t, s)
 	raw, _ := json.Marshal(p)
 	_, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodQuestionAnswer, Params: raw})
 	return card, perr
 }
 
+// seenVersions keeps the question versions reads returned, for one
+// conversation.
+type seenVersions map[string]map[int]bool
+
+func (v seenVersions) Saw(id string, version int) {
+	if v[id] == nil {
+		v[id] = map[int]bool{}
+	}
+	v[id][version] = true
+}
+
+func (v seenVersions) Seen(id string, version int) bool { return v[id][version] }
+
+// readNeedsYou has the Assistant read Needs you through s, as
+// aether_needs_attention does.
+func readNeedsYou(t *testing.T, s *Server) {
+	t.Helper()
+	if _, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodAttentionList, Params: json.RawMessage(`{"shown":true}`)}); perr != nil {
+		t.Fatalf("read Needs you: %v", perr)
+	}
+}
+
+// answered reports whether c was asked to answer, not only to replay.
 func answered(c *askCaller) bool {
-	return slices.Contains(c.called(), protocol.MethodQuestionAnswer)
+	return slices.ContainsFunc(c.answers, func(p protocol.QuestionAnswerParams) bool { return !p.ReplayOnly })
 }
 
 // TestDailyAnswerWithoutGrantsRaisesCard: with assistant-actions on, the

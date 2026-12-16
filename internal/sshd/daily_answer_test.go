@@ -3,6 +3,7 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -15,18 +16,20 @@ import (
 
 // answerCardCtx adds a card of the Assistant's in state for an answer with
 // params, made on an open question whose answer goes to goes, and returns
-// a context a running turn and that card vouch for. The card showed
-// version 1 read by e.run unless reader names another session.
+// a context a running turn and that card vouch for. The card showed the
+// version params name, or 1, read by e.run unless reader names another
+// session.
 func answerCardCtx(t *testing.T, e *testEnv, id, state string, params json.RawMessage, goes string, reader ...domain.RunID) context.Context {
 	t.Helper()
 	readBy := e.run.ID
 	if len(reader) > 0 {
 		readBy = reader[0]
 	}
+	p, _ := protocol.DecodeParams[protocol.QuestionAnswerParams](params)
 	card, _ := json.Marshal(protocol.AssistantConfirmation{Method: protocol.MethodQuestionAnswer, Params: params,
 		Daily: &protocol.DailyCard{Title: "Answer the question", Facts: []protocol.DailyFact{{Name: "question_state", Label: "Question", Value: protocol.QuestionOpen},
 			{Name: "answer_goes", Label: "Goes to", Value: goes}, {Name: "answer_reader", Label: "Read by", Value: string(readBy)},
-			{Name: "question_version", Label: "Version", Value: "1"}}}})
+			{Name: "question_version", Label: "Version", Value: strconv.Itoa(max(p.Version, 1))}}}})
 	now := time.Now()
 	if err := e.db.AddAssistantCard(t.Context(), &store.AssistantCard{ID: id, MemberID: e.member.ID, Method: protocol.MethodQuestionAnswer,
 		Params: string(params), Card: string(card), Origin: "{}", State: state, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
