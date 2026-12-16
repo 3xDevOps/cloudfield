@@ -83,7 +83,7 @@ func TestReadingTheBaseScalesWithItsTrees(t *testing.T) {
 		root.WriteString("40000 " + name + "\x00" + raw(sub))
 	}
 	base := put("commit", "tree "+put("tree", root.String())+"\n")
-	git := func(_ bool, input []byte, args ...string) (string, error) {
+	var git ResetGit = func(_ bool, input []byte, args ...string) (string, error) {
 		var out strings.Builder
 		for id := range strings.SplitSeq(strings.TrimSpace(string(input)), "\n") {
 			obj := objects[id]
