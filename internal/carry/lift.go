@@ -19,8 +19,8 @@ const (
 
 // Lift lets run's tree merge its own pull requests with its owner's GitHub
 // login. The tree stays carried, and no sandbox changes. When seen is set
-// and is no longer the version of the tree's mark, it returns
-// store.ErrCarryChanged.
+// and is no longer the version of the tree's mark, or the mark changes
+// after Lift read it, it returns store.ErrCarryChanged.
 func (s *Service) Lift(ctx context.Context, run domain.RunID, by Caller, seen *int) error {
 	root, owner, err := s.liftCheck(ctx, MethodLift, run, by)
 	if err != nil {
@@ -33,7 +33,8 @@ func (s *Service) Lift(ctx context.Context, run domain.RunID, by Caller, seen *i
 	tree := s.treeLock(root)
 	tree.Lock()
 	defer tree.Unlock()
-	if err = s.seen(ctx, MethodLift, owner, run, seen); err != nil {
+	version, err := s.seen(ctx, MethodLift, owner, run, seen)
+	if err != nil {
 		return err
 	}
 	mode, lifted, err := s.mode(ctx, run)
@@ -55,7 +56,7 @@ func (s *Service) Lift(ctx context.Context, run domain.RunID, by Caller, seen *i
 		return refused(ErrAlreadyLifted, "%s: session %s may already merge", MethodLift, run)
 	}
 	err = s.store.LiftCarry(ctx, store.CarryLift{
-		MemberID: owner, RootRunID: root, LiftedAt: s.now(), LiftedBy: by.Member, LiftedDevice: string(by.Device), Seen: seen,
+		MemberID: owner, RootRunID: root, LiftedAt: s.now(), LiftedBy: by.Member, LiftedDevice: string(by.Device), Seen: &version,
 	})
 	if errors.Is(err, store.ErrConflict) {
 		return refused(ErrAlreadyLifted, "%s: session %s may already merge", MethodLift, run)
@@ -77,7 +78,7 @@ func (s *Service) Undo(ctx context.Context, run domain.RunID, by Caller, seen *i
 	tree := s.treeLock(root)
 	tree.Lock()
 	defer tree.Unlock()
-	if err = s.seen(ctx, MethodLiftUndo, owner, run, seen); err != nil {
+	if _, err = s.seen(ctx, MethodLiftUndo, owner, run, seen); err != nil {
 		return err
 	}
 	err = s.store.UndoCarryLift(ctx, owner, root, by.Member, string(by.Device), s.now(), seen)
@@ -128,26 +129,23 @@ func (s *Service) treeLock(root domain.RunID) *sync.RWMutex {
 	return s.trees[root]
 }
 
-// seen returns store.ErrCarryChanged when seen is set and is not the
-// version of owner's mark of run's tree, 0 for none, so a caller who saw
+// seen returns the version of owner's mark of run's tree, 0 for none, and
+// store.ErrCarryChanged when seen is set and is not it, so a caller who saw
 // another mark is told that before any refusal of the mark it did not see.
-func (s *Service) seen(ctx context.Context, method string, owner domain.MemberID, run domain.RunID, seen *int) error {
-	if seen == nil {
-		return nil
-	}
+func (s *Service) seen(ctx context.Context, method string, owner domain.MemberID, run domain.RunID, seen *int) (int, error) {
 	version := 0
 	row, err := s.store.CarriedTreeOf(ctx, owner, run)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 	case err != nil:
-		return fmt.Errorf("%s: %w", method, err)
+		return 0, fmt.Errorf("%s: %w", method, err)
 	default:
 		version = row.Version
 	}
-	if version != *seen {
-		return fmt.Errorf("%s: the mark of %s is at version %d, not %d: %w", method, run, version, *seen, store.ErrCarryChanged)
+	if seen != nil && version != *seen {
+		return 0, fmt.Errorf("%s: the mark of %s is at version %d, not %d: %w", method, run, version, *seen, store.ErrCarryChanged)
 	}
-	return nil
+	return version, nil
 }
 
 // liftCheck refuses everyone but a person who owns run's tree.
