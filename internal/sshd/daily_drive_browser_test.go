@@ -645,6 +645,30 @@ func TestDailyBrowserWaitEndsAtATakeover(t *testing.T) {
 	}
 }
 
+// TestDailyBrowserStopWhileTheBatchTakesTheBrowser: a Stop pressed while
+// the batch is still taking the browser reads as the member's.
+func TestDailyBrowserStopWhileTheBatchTakesTheBrowser(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	card := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10}))
+	dev.mu.Lock()
+	dev.before = func(method string) {
+		if method != protocol.MethodDevControlAcquire {
+			return
+		}
+		if _, perr := e.srv.dispatch(t.Context(), e.member.ID, protocol.MethodDailyDriveStop, repoParams(t, protocol.DailyDriveStopParams{CardID: "card-stop-acquire"})); perr != nil {
+			t.Error(perr)
+		}
+		dev.mu.Lock()
+		dev.browser.fails = context.Canceled
+		dev.mu.Unlock()
+	}
+	dev.mu.Unlock()
+	if _, perr := runDrive(t, e, e.member.ID, "card-stop-acquire", card, card.Params); perr == nil || perr.Message != "Stopped: you pressed Stop steps." {
+		t.Fatalf("batch stopped while it took the browser = %+v", perr)
+	}
+}
+
 // TestDailyBrowserFailuresInFixedWords: why the browser is unavailable,
 // and a failure the companion reports while a card reads the browser or a
 // batch takes it, reach the Assistant in fixed words.

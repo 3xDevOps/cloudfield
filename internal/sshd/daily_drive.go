@@ -715,6 +715,12 @@ func (s *Server) driveBatch(ctx context.Context, member domain.MemberID, card st
 		var acquired protocol.DevControlAcquireResult
 		err := s.devCallErr(ctx, member, c.run, protocol.MethodDevControlAcquire, protocol.DevControlAcquireParams{
 			DevControlStatusParams: protocol.DevControlStatusParams{DevRunParams: protocol.DevRunParams{RunID: string(c.run.ID)}, Surface: b.surface}, ControlSessionID: card}, &acquired)
+		if err != nil {
+			// A Stop, Off or Pause that ended the call reads as itself.
+			if perr := s.driveHalted(ctx, member, "Stopped: ", deadline); perr != nil {
+				return nil, perr
+			}
+		}
 		if errors.Is(err, control.ErrOccupied) {
 			return nil, someoneDriving(b.name)
 		}
