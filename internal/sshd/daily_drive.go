@@ -302,21 +302,39 @@ func (s *Server) startCard(ctx context.Context, member domain.MemberID, c *drive
 	if err = authorize(ctx); err != nil {
 		return rpcError(err)
 	}
+	// The shell runs with the session owner's home and git identity; a
+	// shared account supplies only the agent sign-in.
+	owner, err := s.cfg.Store.GetMember(ctx, c.run.MemberID)
+	if err != nil {
+		return rpcError(err)
+	}
 	account, err := s.cfg.Store.GetMember(ctx, c.run.AccountMember())
 	if err != nil {
 		return rpcError(err)
 	}
-	as := cmp.Or(account.DisplayName, string(account.ID))
-	if account.ID == member {
-		as = "you"
+	whose := func(m *domain.Member, you, them string) string {
+		if m.ID == member {
+			return you
+		}
+		return cmp.Or(m.DisplayName, string(m.ID)) + them
+	}
+	runsAs := whose(owner, "you, with your home and git identity", ", with their home and git identity")
+	signIn := whose(account, "yours", "'s")
+	if account.ID != owner.ID {
+		signIn += ", shared with " + whose(owner, "you", "")
 	}
 	c.card.Title, c.card.Confirm = "Start a terminal", "Start terminal"
 	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyCommand, Label: "Command", Text: strings.Join(accountShell, " ")}
 	c.card.Lines = append(c.card.Lines,
-		protocol.DailyLine{Label: "Runs in", Value: "The session's checkout, as " + as},
+		protocol.DailyLine{Label: "Runs in", Value: "The session's checkout"},
+		protocol.DailyLine{Label: "Runs as", Value: runsAs},
+		protocol.DailyLine{Label: "Agent sign-in", Value: signIn},
 		protocol.DailyLine{Label: "Size", Value: fmt.Sprintf("%d × %d", c.p.Cols, c.p.Rows)})
 	c.card.Warning = "This session's agent sign-in is in this sandbox."
-	c.card.Facts = []protocol.DailyFact{{Name: "account", Label: "Runs as", Value: string(account.ID)}}
+	c.card.Facts = []protocol.DailyFact{
+		{Name: "member", Label: "Runs as", Value: string(owner.ID)},
+		{Name: "agent_login", Label: "Agent sign-in of", Value: string(account.ID)},
+	}
 	return nil
 }
 

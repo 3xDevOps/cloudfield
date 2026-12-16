@@ -650,3 +650,30 @@ func TestTerminalStartRunsTheShellItShows(t *testing.T) {
 		t.Fatalf("start sent %v", got)
 	}
 }
+
+// TestTerminalStartCardNamesHomeAndSignIn: on a shared account the start
+// card says the shell runs with the session owner's home and identity, and
+// names the account whose agent sign-in the sandbox holds apart.
+func TestTerminalStartCardNamesHomeAndSignIn(t *testing.T) {
+	t.Parallel()
+	e, _ := newDriveEnv(t)
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	if _, err := e.db.ShareAccount(t.Context(), bob.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.run.AccountMemberID = bob.ID
+	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
+		t.Fatal(err)
+	}
+	card := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalStart, RunID: string(e.run.ID)})
+	lines := map[string]string{}
+	for _, l := range card.Card.Lines {
+		lines[l.Label] = l.Value
+	}
+	if lines["Runs as"] != "you, with your home and git identity" || lines["Agent sign-in"] != "Bob's, shared with you" {
+		t.Fatalf("start card lines = %+v", card.Card.Lines)
+	}
+	if factValueOf(card.Card.Facts, "member") != string(e.member.ID) || factValueOf(card.Card.Facts, "agent_login") != string(bob.ID) {
+		t.Fatalf("start card facts = %+v", card.Card.Facts)
+	}
+}
