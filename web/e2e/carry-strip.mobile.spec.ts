@@ -44,7 +44,7 @@ for (const width of [360, 430]) {
     const { url } = await plantCarried(page, aether, { mode: 'confined', mark: 'carried', version: 1, liftable: true, subsessions: 2, paused: true })
     await page.goto(url)
     const bar = strip(page)
-    await expect(bar.getByText(`${lines.paused} · cannot merge · with 2 subsessions`)).toBeVisible()
+    await expect(bar.getByText(`${lines.paused}: it answers nothing · cannot merge · with 2 subsessions`)).toBeVisible()
     await expect(bar.getByText('Resume it with cloudfield grant resume')).toBeVisible()
     for (const button of await bar.getByRole('button').all()) await expect(button).toBeInViewport()
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
