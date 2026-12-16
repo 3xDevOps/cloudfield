@@ -118,7 +118,7 @@ func TestSyncGatedOnSteer(t *testing.T) {
 	}
 
 	e.run.Protected = true
-	if err := e.store.UpdateRun(context.Background(), e.run); err != nil {
+	if err := e.store.SetRunProtected(context.Background(), e.run.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	if ack := syncAck(t, e, collab, e.run.ID, false); ack.OK || ack.Code != protocol.CodeDenied {
