@@ -855,3 +855,61 @@ func TestDailyDriveStopBeforeTheBatchStarts(t *testing.T) {
 		t.Fatalf("a stopped batch sent %v", got)
 	}
 }
+
+// offDuringRead turns the Assistant off while the batch reads read, once
+// dev has sent a step, and fails that read as the ended call makes it.
+type offDuringRead struct {
+	store.Store
+	srv    *Server
+	dev    *driveDev
+	read   string
+	member domain.MemberID
+	once   sync.Once
+}
+
+func (g *offDuringRead) end(ctx context.Context, read string) error {
+	g.dev.mu.Lock()
+	sent := g.dev.steps
+	g.dev.mu.Unlock()
+	var err error
+	if read == g.read && sent == 1 {
+		g.once.Do(func() {
+			g.srv.drives.endAll(g.member, errDriveOff)
+			err = fmt.Errorf("store: read %s: %w", read, ctx.Err())
+		})
+	}
+	return err
+}
+
+func (g *offDuringRead) AssistantSettings(ctx context.Context, member domain.MemberID) (store.AssistantSettings, error) {
+	if err := g.end(ctx, "settings"); err != nil {
+		return store.AssistantSettings{}, err
+	}
+	return g.Store.AssistantSettings(ctx, member)
+}
+
+func (g *offDuringRead) GetPause(ctx context.Context, member domain.MemberID) (*store.Pause, error) {
+	if err := g.end(ctx, "pause"); err != nil {
+		return nil, err
+	}
+	return g.Store.GetPause(ctx, member)
+}
+
+// TestDriveOffDuringItsChecksKeepsTheStepsRun: Assistant Off that ends a
+// batch while it reads the Assistant's settings or pause before a step
+// ends it before that step, with the steps it ran kept.
+func TestDriveOffDuringItsChecksKeepsTheStepsRun(t *testing.T) {
+	t.Parallel()
+	for _, read := range []string{"settings", "pause"} {
+		t.Run(read, func(t *testing.T) {
+			t.Parallel()
+			e, dev := newDriveEnv(t)
+			card := mustDriveCard(t, e, e.shellSteps(resizeSteps(100, 30, 110, 32, 120, 34)...))
+			e.srv.cfg.Store = &offDuringRead{Store: e.store, srv: e.srv, dev: dev, read: read, member: e.member.ID}
+			_, perr := runDrive(t, e, e.member.ID, "card-off-in-"+read, card, card.Params)
+			if want := "Stopped at step 2: the Assistant was turned off."; perr == nil || perr.Message != want {
+				t.Fatalf("Off during the %s read = %+v, want %q", read, perr, want)
+			}
+		})
+	}
+}

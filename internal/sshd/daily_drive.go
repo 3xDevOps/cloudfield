@@ -665,14 +665,17 @@ func (s *Server) driveHalted(ctx context.Context, member domain.MemberID, step i
 	}
 	if why == nil {
 		settings, err := s.cfg.Store.AssistantSettings(ctx, member)
-		if err != nil {
-			return rpcError(err)
-		}
-		pause, err := s.cfg.Store.GetPause(ctx, member)
-		if err != nil {
-			return rpcError(err)
+		var pause *store.Pause
+		if err == nil {
+			pause, err = s.cfg.Store.GetPause(ctx, member)
 		}
 		switch {
+		case err != nil && context.Cause(ctx) != nil:
+			// A Stop, Off or Pause that ended the call during a read
+			// ends it before this step.
+			why = context.Cause(ctx)
+		case err != nil:
+			return rpcError(err)
 		case settings.Off:
 			why = errDriveOff
 		case pause != nil:
