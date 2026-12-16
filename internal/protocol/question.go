@@ -347,6 +347,8 @@ type QuestionAnswerParams struct {
 	Version        int            `json:"version,omitempty"`
 	IdempotencyKey string         `json:"idempotency_key,omitempty"`
 	ShownCheckout  *ShownCheckout `json:"shown_checkout,omitempty"`
+	// RunID, when set, must be the question's session; ReplayOnly needs it.
+	RunID string `json:"run_id,omitempty"`
 	// ReplayOnly answers nothing: it returns the result the Assistant's
 	// answer under IdempotencyKey already had, while assistant-actions is
 	// on, and refuses any other call.

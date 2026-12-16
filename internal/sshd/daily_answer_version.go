@@ -21,6 +21,8 @@ func (s *Server) dailyAnswerReplay(ctx context.Context, member domain.MemberID, 
 		return nil, invalidParams("replay_only returns only an answer of the Assistant's, while the server option assistant-actions is on")
 	case p.IdempotencyKey == "":
 		return nil, invalidParams("replay_only needs the idempotency_key of the answer to return")
+	case p.RunID == "":
+		return nil, invalidParams("replay_only needs run_id, the question's session")
 	}
 	kind, option, words := protocol.AnswerKindWords, "", p.Text
 	if p.OptionID != "" {

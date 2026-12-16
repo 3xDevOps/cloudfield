@@ -73,7 +73,7 @@ func TestAssistantAnswerRetryReturnsTheFirstResult(t *testing.T) {
 	}
 	got := f.acted()
 	p, _ := protocol.DecodeParams[protocol.QuestionAnswerParams](json.RawMessage(got.params))
-	if got.method != protocol.MethodQuestionAnswer || !p.ReplayOnly || p.QuestionID != "q-2" || p.OptionID != "a" || p.Version != 2 {
+	if got.method != protocol.MethodQuestionAnswer || !p.ReplayOnly || p.RunID != "run-1" || p.QuestionID != "q-2" || p.OptionID != "a" || p.Version != 2 {
 		t.Fatalf("retry called %s %s, want question.answer with replay_only", got.method, got.params)
 	}
 

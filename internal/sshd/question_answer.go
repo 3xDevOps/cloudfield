@@ -128,6 +128,9 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 	if perr != nil {
 		return nil, perr
 	}
+	if p.RunID != "" && domain.RunID(p.RunID) != q.RunID {
+		return nil, invalidParams(fmt.Sprintf("question %s is not a question of session %s", q.ID, p.RunID))
+	}
 	if p.ReplayOnly {
 		return s.dailyAnswerReplay(ctx, member, q, p)
 	}

@@ -85,7 +85,7 @@ func TestDailyAnswerReplayOnlyForSameMemberKeyAndAnswer(t *testing.T) {
 		}
 		return res, perr
 	}
-	first := protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge", Version: 1, IdempotencyKey: "assistant-answer-k1"}
+	first := protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge", Version: 1, IdempotencyKey: "assistant-answer-k1", RunID: string(e.run.ID)}
 
 	if _, perr := replay(turn, assistant, first); perr == nil || perr.Code != protocol.CodeNotFound {
 		t.Fatalf("replay before any answer = %v; want not found", perr)
@@ -107,8 +107,16 @@ func TestDailyAnswerReplayOnlyForSameMemberKeyAndAnswer(t *testing.T) {
 		"words":           {QuestionID: id, Text: "merge", Version: 1, IdempotencyKey: "assistant-answer-k1"},
 		"another version": {QuestionID: id, OptionID: "merge", Version: 2, IdempotencyKey: "assistant-answer-k1"},
 	} {
+		p.RunID = string(e.run.ID)
 		if _, perr := replay(turn, assistant, p); perr == nil || perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, "is already answered") {
 			t.Fatalf("replay with %s = %v; want already answered", name, perr)
+		}
+	}
+	for name, runID := range map[string]string{"another session": "run-other", "no session": ""} {
+		p := first
+		p.RunID = runID
+		if res, perr := replay(turn, assistant, p); perr == nil || perr.Code != protocol.CodeInvalidParams {
+			t.Fatalf("replay naming %s = %+v, %v; want it refused", name, res, perr)
 		}
 	}
 	if _, perr := replay(t.Context(), e.srv.Local(e.member.ID), first); perr == nil || perr.Code != protocol.CodeInvalidParams {

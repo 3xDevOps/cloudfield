@@ -1832,11 +1832,14 @@ refused with `question q-… is already superseded … : the session reported
 again, or a prompt sent to it took its place`.
 
 Members answer with `question.answer` (`question_id` and `option_id`, or
-`text` in words, with optional `version` and `idempotency_key`). With
+`text` in words, with optional `version`, `idempotency_key` and `run_id`).
+A `run_id` other than the question's session is refused with
+`CodeInvalidParams`: `question q-… is not a question of session run-…`. With
 `replay_only`, which only the Assistant sends and only while
 `assistant-actions` is on, it answers nothing: it returns the state and
 version of the Assistant's answer that the question records for the same
-member, `idempotency_key`, answer and version. Another answer is refused as
+member, `run_id`, `idempotency_key`, answer and version; `replay_only`
+needs `run_id`. Another answer is refused as
 `already_answered` below, and an open question with `CodeNotFound`. `version` is
 the version the person saw; it is required for a question with pictures or
 past version 1, and an answer to another version is refused with

@@ -829,7 +829,7 @@ func answer(ctx context.Context, c calls, in answerInput) (string, any, error) {
 		}
 		var res protocol.QuestionAnswerResult
 		if err := c.act(ctx, protocol.MethodQuestionAnswer, protocol.QuestionAnswerParams{QuestionID: in.AnswerID, OptionID: in.OptionID, Text: in.Answer,
-			Version: in.Version, IdempotencyKey: cmp.Or(in.IdempotencyKey, fmt.Sprintf("connector-answer-%s-v%d", in.AnswerID, in.Version))}, &res); err != nil {
+			Version: in.Version, IdempotencyKey: cmp.Or(in.IdempotencyKey, fmt.Sprintf("connector-answer-%s-v%d", in.AnswerID, in.Version)), RunID: in.RunID}, &res); err != nil {
 			return "", nil, controlHeld(err)
 		}
 		return fmt.Sprintf("Session %s's question %s: %s.", in.RunID, in.AnswerID, res.State), map[string]any{"run_id": in.RunID, "question_id": in.AnswerID, "state": res.State}, nil
@@ -847,7 +847,7 @@ func replayAnswer(ctx context.Context, c calls, in answerInput) (string, any, bo
 	}
 	var res protocol.QuestionAnswerResult
 	if c.act(ctx, protocol.MethodQuestionAnswer, protocol.QuestionAnswerParams{QuestionID: in.AnswerID, OptionID: in.OptionID, Text: in.Answer,
-		Version: in.Version, ReplayOnly: true}, &res) != nil {
+		Version: in.Version, ReplayOnly: true, RunID: in.RunID}, &res) != nil {
 		return "", nil, false
 	}
 	return fmt.Sprintf("Session %s's question %s: %s.", in.RunID, in.AnswerID, res.State), map[string]any{"run_id": in.RunID, "question_id": in.AnswerID, "state": res.State}, true
