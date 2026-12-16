@@ -28,6 +28,10 @@ var hookLimit = func(ctx context.Context) (context.Context, context.CancelFunc) 
 	return context.WithTimeout(ctx, contextReplacedLimit)
 }
 
+// unreadableConversation opens a conversation that replaced one whose item
+// log could not be read.
+const unreadableConversation = "The previous conversation could not be read and was discarded"
+
 // removeLog is os.Remove; tests make it fail.
 var removeLog = os.Remove
 
@@ -92,6 +96,22 @@ func (s *Service) seqFloor(id domain.MemberID, stored int64) (int64, error) {
 		return 0, fmt.Errorf("assistant: read the item log's last seq: %w", err)
 	}
 	return max(stored, last), nil
+}
+
+// coverSeq stores seq as the member's seq floor before an item with it
+// leaves the service, so a conversation that starts over an item log that
+// cannot be read numbers no item at or below it.
+func (s *Service) coverSeq(ctx context.Context, m *member, seq int64) error {
+	m.floorMu.Lock()
+	defer m.floorMu.Unlock()
+	if seq <= m.floor {
+		return nil
+	}
+	if err := s.cfg.Store.RaiseAssistantSeqFloor(ctx, m.id, seq); err != nil {
+		return fmt.Errorf("assistant: %w", err)
+	}
+	m.floor = seq
+	return nil
 }
 
 // ensureLog creates the member's missing item log after the stored floor,

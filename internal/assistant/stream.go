@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"os"
+	"sync"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -64,11 +66,17 @@ func (s *Service) Subscribe(ctx context.Context, id domain.MemberID, afterSeq, v
 	if live != nil {
 		replay, items, cancel, subErr := live.acp.Subscribe(afterSeq)
 		if subErr == nil {
+			if subErr = s.coverSeq(ctx, m, replay.Seq); subErr != nil {
+				cancel()
+				stopWatching()
+				return Stream{}, subErr
+			}
+			stop := make(chan struct{})
 			state := live.acp.State()
 			out.ACPStream = scheduler.ACPStream{
 				Replay: replay.Items, Reset: replay.Reset, TruncatedBefore: replay.TruncatedBefore, Epoch: Epoch(generation, replay.Epoch),
-				Seq: replay.Seq, OldestSeq: replay.OldestSeq, Items: items, State: &state, Started: changed,
-				Cancel: func() { cancel(); stopWatching() },
+				Seq: replay.Seq, OldestSeq: replay.OldestSeq, Items: s.covered(m, items, stop), State: &state, Started: changed,
+				Cancel: sync.OnceFunc(func() { close(stop); cancel(); stopWatching() }),
 			}
 			return out, nil
 		}
@@ -88,6 +96,9 @@ func (s *Service) Subscribe(ctx context.Context, id domain.MemberID, afterSeq, v
 	}
 	defer func() { _ = log.Close() }()
 	replay, err := log.Replay(afterSeq)
+	if err == nil {
+		err = s.coverSeq(ctx, m, replay.Seq)
+	}
 	if err != nil {
 		stopWatching()
 		return Stream{}, err
@@ -97,17 +108,59 @@ func (s *Service) Subscribe(ctx context.Context, id domain.MemberID, afterSeq, v
 	return out, nil
 }
 
-func (s *Service) History(id domain.MemberID, beforeSeq int64, limit int) (acphost.HistoryPage, error) {
+// covered passes on each item of in once the member's seq floor covers it,
+// until in closes or stop does.
+func (s *Service) covered(m *member, in <-chan acphost.Item, stop <-chan struct{}) <-chan acphost.Item {
+	out := make(chan acphost.Item)
+	go func() {
+		defer close(out)
+		for it := range in {
+			batch := []acphost.Item{it}
+			for more := true; more; {
+				select {
+				case next, ok := <-in:
+					if ok {
+						batch = append(batch, next)
+					}
+					more = ok
+				default:
+					more = false
+				}
+			}
+			if err := s.coverSeq(s.ctx, m, batch[len(batch)-1].Seq); err != nil {
+				slog.Warn("assistant: store the seq floor before an item goes to a viewer; the viewer resubscribes", "member", m.id, "error", err)
+				return
+			}
+			for _, it := range batch {
+				select {
+				case out <- it:
+				case <-stop:
+					return
+				}
+			}
+		}
+	}()
+	return out
+}
+
+func (s *Service) History(id domain.MemberID, beforeSeq int64, limit int) (page acphost.HistoryPage, err error) {
 	if beforeSeq <= 0 {
 		beforeSeq = math.MaxInt64
 	}
-	if live := s.member(id).live(); live != nil {
-		page, err := live.acp.Log().History(beforeSeq, limit)
-		if !errors.Is(err, acphost.ErrLogClosed) {
-			return page, err
+	m := s.member(id)
+	defer func() {
+		if err == nil && len(page.Items) > 0 {
+			if err = s.coverSeq(s.ctx, m, page.Items[len(page.Items)-1].Seq); err != nil {
+				page = acphost.HistoryPage{}
+			}
+		}
+	}()
+	if live := m.live(); live != nil {
+		if p, lerr := live.acp.Log().History(beforeSeq, limit); !errors.Is(lerr, acphost.ErrLogClosed) {
+			return p, lerr
 		}
 	}
-	log, err := s.openLog(id)
+	log, err := s.openLog(m.id)
 	if err != nil || log == nil {
 		return acphost.HistoryPage{}, err
 	}
@@ -124,14 +177,21 @@ func (s *Service) openLog(id domain.MemberID) (*acphost.Log, error) {
 }
 
 func (s *Service) Item(id domain.MemberID, seq int64) (acphost.Item, error) {
+	m := s.member(id)
 	read := func(log *acphost.Log) (acphost.Item, error) {
 		it, found, err := log.Item(seq)
-		if err == nil && !found {
-			err = fmt.Errorf("%w: %d", scheduler.ErrACPItemNotFound, seq)
+		switch {
+		case err != nil:
+			return acphost.Item{}, err
+		case !found:
+			return acphost.Item{}, fmt.Errorf("%w: %d", scheduler.ErrACPItemNotFound, seq)
 		}
-		return it, err
+		if err = s.coverSeq(s.ctx, m, it.Seq); err != nil {
+			return acphost.Item{}, err
+		}
+		return it, nil
 	}
-	if live := s.member(id).live(); live != nil {
+	if live := m.live(); live != nil {
 		it, err := read(live.acp.Log())
 		if !errors.Is(err, acphost.ErrLogClosed) {
 			return it, err

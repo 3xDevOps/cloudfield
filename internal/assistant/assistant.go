@@ -286,6 +286,9 @@ type member struct {
 	// both under op.
 	modelChoice string
 	modelNoted  string
+	// floor is the highest seq known stored as the member's seq floor.
+	floorMu sync.Mutex
+	floor   int64
 
 	wmu      sync.Mutex
 	watchers map[chan struct{}]struct{}
@@ -1039,14 +1042,14 @@ func (s *Service) resetLocked(ctx context.Context, m *member, reason ContextRepl
 	if err != nil {
 		return err
 	}
-	floor, err := s.seqFloor(m.id, row.LastSeq)
-	if err != nil && !s.cfg.Sandbox && !s.cfg.Wake {
+	// Every seq that left the service is at or below the stored floor, so
+	// an item log that cannot be read is discarded and the next
+	// conversation's items start above that floor.
+	floor, unreadable := s.seqFloor(m.id, row.LastSeq)
+	if unreadable != nil {
 		slog.Warn("assistant: the ended item log is unreadable; it is discarded and the next conversation's items continue the stored seqs",
-			"member", m.id, "error", err)
-		floor, err = row.LastSeq, nil
-	}
-	if err != nil {
-		return err
+			"member", m.id, "error", unreadable)
+		floor = row.LastSeq
 	}
 	if err = s.cfg.Store.RaiseAssistantSeqFloor(ctx, m.id, floor); err != nil {
 		return fmt.Errorf("assistant: %w", err)
@@ -1064,6 +1067,9 @@ func (s *Service) resetLocked(ctx context.Context, m *member, reason ContextRepl
 	s.retireConversation(m)
 	if err = removeKept(kept); err != nil {
 		slog.Warn("assistant: remove the ended item log; the next start removes it", "member", m.id, "error", err)
+	}
+	if unreadable != nil && (s.cfg.Sandbox || s.cfg.Wake) {
+		lines = append(lines, acphost.Notice{Severity: "warning", Title: unreadableConversation, Description: "Your new conversation starts empty."})
 	}
 	return s.recordLinesLocked(context.WithoutCancel(ctx), m, lines)
 }

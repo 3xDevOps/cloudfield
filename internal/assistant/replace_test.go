@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -249,6 +250,166 @@ func TestNewConversationDiscardsAnUnreadableLogWithTheOptionsOff(t *testing.T) {
 	}
 	if g, err := svc.Generation(t.Context(), "m1"); err != nil || g != 1 {
 		t.Fatalf("generation after the new conversation = %d, %v, want 1", g, err)
+	}
+}
+
+// floorCovers fails the test unless the member's stored seq floor is at
+// least seq.
+func (w *queueWorld) floorCovers(seq int64) {
+	w.t.Helper()
+	if row, err := w.db.GetAssistantSession(w.t.Context(), w.member); err != nil || row.LastSeq < seq {
+		w.t.Fatalf("stored floor = %+v, %v, want at least %d", row, err, seq)
+	}
+}
+
+func TestReadsStoreTheSeqFloorOfWhatTheyReturn(t *testing.T) {
+	w := newReplaceWorld(t)
+	w.add(2)
+	floor := func(want int64) {
+		t.Helper()
+		if row, err := w.db.GetAssistantSession(t.Context(), "m1"); err != nil || row.LastSeq != want {
+			t.Fatalf("stored floor = %+v, %v, want %d", row, err, want)
+		}
+	}
+	if _, err := w.svc.History("m1", 2, 10); err != nil {
+		t.Fatal(err)
+	}
+	floor(1)
+	if _, err := w.svc.Item("m1", 2); err != nil {
+		t.Fatal(err)
+	}
+	floor(2)
+	w.add(1)
+	stream, err := w.svc.Subscribe(t.Context(), "m1", 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream.Cancel()
+	floor(3)
+}
+
+// corrupt appends a line no reader parses to the item log at path.
+func corrupt(t *testing.T, path string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.WriteString("{not json\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// With an Assistant option on, New conversation after a restart discards an
+// item log it cannot read, tells the person once, settles the cards and
+// prompts of the discarded conversation, and numbers the next
+// conversation's items above every seq that went to a viewer or a caller.
+func TestNewConversationDiscardsAnUnreadableLogWithAnOptionOn(t *testing.T) {
+	for _, option := range []string{"assistant-sandbox", "assistant-wake"} {
+		t.Run(option, func(t *testing.T) {
+			w := newIdleWorld(t)
+			w.configure = func(c *Config) { c.Sandbox, c.Wake = option == "assistant-sandbox", option == "assistant-wake" }
+			w.start()
+			m := w.svc.member(w.member)
+			path := w.svc.logPath(w.member)
+			if _, err := w.svc.History(w.member, 0, 100); err != nil {
+				t.Fatal(err)
+			}
+			stream, err := w.svc.Subscribe(t.Context(), w.member, lastSeq(t, path), 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = w.svc.note(t.Context(), m, acphost.Notice{Title: "live"}); err != nil {
+				t.Fatal(err)
+			}
+			var given int64
+			for given == 0 {
+				select {
+				case it, ok := <-stream.Items:
+					if !ok {
+						t.Fatal("the stream ended before the live notice")
+					}
+					if it.Kind == acphost.KindNotice && it.Notice.Title == "live" {
+						given = it.Seq
+					}
+				case <-time.After(10 * time.Second):
+					t.Fatal("the live notice did not reach the viewer")
+				}
+			}
+			stream.Cancel()
+			w.floorCovers(given)
+			seq, err := w.svc.recordScreen(t.Context(), m, protocol.Screen{Kind: protocol.ScreenMemoryKind, State: "active", WorkspaceID: "ws1",
+				Memory: &protocol.ScreenMemory{EntryID: "mem-1", Path: "preferences/reviews.md", Version: 1, State: "active"}})
+			if err != nil || seq <= given {
+				t.Fatalf("screen = %d, %v, want a seq above %d", seq, err, given)
+			}
+			given = seq
+			w.floorCovers(given)
+			w.crash()
+			corrupt(t, path)
+			w.boot()
+			card := &store.AssistantCard{ID: "card-1", MemberID: w.member, Method: protocol.MethodRunPause, Params: "{}", Card: "{}", Origin: "{}",
+				State: protocol.AssistantCardPending}
+			if err = w.db.AddAssistantCard(t.Context(), card); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err = w.db.EnqueueAssistantPrompt(t.Context(), &store.AssistantQueueEntry{ID: "turn-held", MemberID: w.member,
+				Key: "k-held", Text: "run echo later", Origin: `{"door":"dashboard"}`}, maxQueued); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = w.svc.Reset(t.Context(), w.member); err != nil {
+				t.Fatalf("new conversation over an unreadable item log = %v", err)
+			}
+			got := items(t, path)
+			var told int
+			for _, it := range got {
+				if it.Seq <= given {
+					t.Fatalf("item %+v of the new conversation reuses a seq at or below %d", it, given)
+				}
+				if it.Kind == acphost.KindNotice && it.Notice.Title == unreadableConversation {
+					told++
+					text := it.Notice.Title + "\n" + it.Notice.Description
+					if it.Notice.Description != "Your new conversation starts empty." || strings.Contains(text, "invalid character") ||
+						strings.Contains(text, path) || strings.Contains(text, filepath.Base(path)) {
+						t.Fatalf("notice %+v, want the plain sentence with neither the read error nor the log's path", it.Notice)
+					}
+				}
+			}
+			if told != 1 {
+				t.Fatalf("items of the new conversation = %+v, want one notice that the previous one was discarded", got)
+			}
+			if c, err := w.db.AssistantCard(t.Context(), w.member, "card-1"); err != nil || c.State != protocol.AssistantCardWithdrawn ||
+				c.Error != errSessionEnded.Error() {
+				t.Fatalf("card after the new conversation = %+v, %v, want it withdrawn with its reason", c, err)
+			}
+			if q, err := w.db.AssistantQueue(t.Context(), w.member); err != nil || len(q) != 0 {
+				t.Fatalf("queue after the new conversation = %+v, %v, want it empty", q, err)
+			}
+			if g, err := w.svc.Generation(t.Context(), w.member); err != nil || g != 1 {
+				t.Fatalf("generation after the new conversation = %d, %v, want 1: a new context", g, err)
+			}
+		})
+	}
+}
+
+// With assistant-sandbox and assistant-wake off, New conversation over an
+// item log it cannot read writes no notice into the next conversation.
+func TestNewConversationOverAnUnreadableLogTellsNothingWithTheOptionsOff(t *testing.T) {
+	w := newReplaceWorld(t)
+	w.add(2)
+	path := w.svc.logPath(w.m.id)
+	if _, err := w.svc.History("m1", 0, 10); err != nil {
+		t.Fatal(err)
+	}
+	corrupt(t, path)
+	if err := w.reset(t.Context(), ReplaceNewConversation); err != nil {
+		t.Fatalf("new conversation over an unreadable item log = %v", err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("item log after the new conversation: %v, want it removed and nothing written", err)
 	}
 }
 
