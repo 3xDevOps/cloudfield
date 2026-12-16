@@ -27,6 +27,29 @@ type driveBrowser struct {
 	session string
 	page    protocol.DevBrowserPage
 	nodes   []protocol.DevBrowserNode
+	// snapshots counts the snapshots taken; each gives every element a new
+	// id, as the companion does, and an id from an older one is stale.
+	snapshots int
+}
+
+// liveID is the id element id has in the latest snapshot.
+func (b *driveBrowser) liveID(id string) string {
+	return fmt.Sprintf("s%d-%s", b.snapshots, id)
+}
+
+// element is the element live names in the latest snapshot, or an error as
+// the companion answers an id it no longer holds.
+func (d *driveDev) element(live string) (string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if live == "" {
+		return "", nil
+	}
+	prefix := d.browser.liveID("")
+	if !strings.HasPrefix(live, prefix) {
+		return "", fmt.Errorf("browser: element %s is from an older snapshot", live)
+	}
+	return strings.TrimPrefix(live, prefix), nil
 }
 
 func newDriveBrowser() driveBrowser {
@@ -97,7 +120,12 @@ func (d *driveDev) browserCall(run domain.Run, p control.Principal, method strin
 	case protocol.MethodDevBrowserSnapshot:
 		d.mu.Lock()
 		defer d.mu.Unlock()
-		return protocol.DevBrowserSnapshotResult{Page: d.browser.page, Nodes: slices.Clone(d.browser.nodes)}, nil, true
+		d.browser.snapshots++
+		nodes := slices.Clone(d.browser.nodes)
+		for i := range nodes {
+			nodes[i].NodeID = d.browser.liveID(nodes[i].NodeID)
+		}
+		return protocol.DevBrowserSnapshotResult{Page: d.browser.page, Nodes: nodes}, nil, true
 	case protocol.MethodDevBrowserOpen:
 		var req protocol.DevBrowserOpenParams
 		if err := json.Unmarshal(raw, &req); err != nil {
@@ -136,14 +164,18 @@ func (d *driveDev) browserCall(run domain.Run, p control.Principal, method strin
 		if err := json.Unmarshal(raw, &req); err != nil {
 			return nil, err, true
 		}
-		call := fmt.Sprintf("%s:%s", req.Action, req.NodeID)
+		id, err := d.element(req.NodeID)
+		if err != nil {
+			return nil, err, true
+		}
+		call := fmt.Sprintf("%s:%s", req.Action, id)
 		if req.Action == "select_option" {
 			call += fmt.Sprintf(":%v", req.Values)
 		}
 		if req.Action == "scroll" {
 			call += fmt.Sprintf(":%g,%g", req.DeltaX, req.DeltaY)
 		}
-		err := fenced(req.SessionID, req.DevControlFence, call, nil)
+		err = fenced(req.SessionID, req.DevControlFence, call, nil)
 		return protocol.DevBrowserActionResult{Page: page()}, err, true
 	case protocol.MethodDevBrowserViewport:
 		var req protocol.DevBrowserViewportParams
@@ -159,7 +191,11 @@ func (d *driveDev) browserCall(run domain.Run, p control.Principal, method strin
 		if err := json.Unmarshal(raw, &req); err != nil {
 			return nil, err, true
 		}
-		d.record(p, fmt.Sprintf("wait:%s:%s%s", req.Condition, req.NodeID, req.Text))
+		id, err := d.element(req.NodeID)
+		if err != nil {
+			return nil, err, true
+		}
+		d.record(p, fmt.Sprintf("wait:%s:%s%s", req.Condition, id, req.Text))
 		d.stepped()
 		return protocol.DevBrowserWaitResult{Page: page(), Matched: true}, nil, true
 	case protocol.MethodDevBrowserReset:
@@ -216,9 +252,8 @@ func browserFree(t *testing.T, e *testEnv, session string) {
 }
 
 // TestDailyBrowserNodeChangedRefused: a step names its node by role and
-// name, as the snapshot the card was made from shows it once, and the card
-// pins that node; a node no longer in the page at run refuses the batch and
-// sends nothing.
+// name, as the snapshot the card was made from shows it once; an element no
+// longer in the page at run stops the batch before its step.
 func TestDailyBrowserNodeChangedRefused(t *testing.T) {
 	t.Parallel()
 	e, dev := newDriveEnv(t)
@@ -226,7 +261,8 @@ func TestDailyBrowserNodeChangedRefused(t *testing.T) {
 		perr.Message != "daily.drive: step 1: the page shows no link Made up" {
 		t.Errorf("card naming a node not in the snapshot = %+v, want refused", perr)
 	}
-	if _, perr := driveCard(t, e, e.member.ID, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Node: "n2"})); perr == nil || perr.Code != protocol.CodeInvalidParams {
+	byID := json.RawMessage(`{"action":"browser_steps","run_id":"` + string(e.run.ID) + `","steps":[{"kind":"click","node_id":"n2"}]}`)
+	if _, perr := e.srv.AssistantLocal(e.member.ID).Call(t.Context(), protocol.MethodDailyDriveCard, byID); perr == nil || perr.Code != protocol.CodeInvalidParams {
 		t.Errorf("card naming a node by id = %+v, want refused", perr)
 	}
 	dev.mu.Lock()
@@ -254,11 +290,59 @@ func TestDailyBrowserNodeChangedRefused(t *testing.T) {
 	dev.browser.nodes = dev.browser.nodes[:2]
 	dev.mu.Unlock()
 	_, perr := runDrive(t, e, e.member.ID, "card-node", card, card.Params)
-	if want := "Not run: the page changed; combobox Team is no longer there."; perr == nil || perr.Message != want {
+	if want := "Stopped at step 1: the page changed; combobox Team is no longer there."; perr == nil || perr.Message != want {
 		t.Fatalf("batch on a changed page = %+v, want %q", perr, want)
 	}
-	if got := dev.sent(""); len(got) != 0 {
-		t.Fatalf("a refused batch sent %v", got)
+	if got := dev.sent(""); !slices.Equal(got, []string{"acquire"}) {
+		t.Fatalf("a stopped batch sent %v", got)
+	}
+}
+
+// TestDailyBrowserElementFoundAgainAtRun: an approved step finds its
+// element again by role and name on the page as it is, whatever id a new
+// snapshot gives it; none or several there stops the batch before the step.
+// A card that names no element takes no snapshot.
+func TestDailyBrowserElementFoundAgainAtRun(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	card := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"}))
+	if _, perr := runDrive(t, e, e.member.ID, "card-found", card, card.Params); perr != nil {
+		t.Fatalf("approved click = %+v", perr)
+	}
+	if got := dev.sent("click"); !slices.Equal(got, []string{"click:n2"}) {
+		t.Fatalf("sent %v, want the click on the element found again", got)
+	}
+	for name, nodes := range map[string][]protocol.DevBrowserNode{
+		"gone":  {{NodeID: "n1", Role: "textbox", Name: "Email"}},
+		"twice": {{NodeID: "n2", Role: "button", Name: "Sign in"}, {NodeID: "n4", Role: "button", Name: "Sign in"}},
+	} {
+		card := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"}))
+		dev.mu.Lock()
+		dev.browser.nodes = nodes
+		dev.mu.Unlock()
+		_, perr := runDrive(t, e, e.member.ID, "card-"+name, card, card.Params)
+		if perr == nil || !strings.HasPrefix(perr.Message, "Stopped at step 1: the page changed; ") {
+			t.Errorf("element %s at run = %+v, want stopped before the step", name, perr)
+		}
+		dev.mu.Lock()
+		dev.browser.nodes = newDriveBrowser().nodes
+		dev.mu.Unlock()
+	}
+	if got := dev.sent("click"); len(got) != 1 {
+		t.Fatalf("sent %v, want no click past the first card", got)
+	}
+	dev.mu.Lock()
+	before := dev.browser.snapshots
+	dev.mu.Unlock()
+	plain := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 200}))
+	if _, perr := runDrive(t, e, e.member.ID, "card-plain", plain, plain.Params); perr != nil {
+		t.Fatalf("approved scroll = %+v", perr)
+	}
+	dev.mu.Lock()
+	after := dev.browser.snapshots
+	dev.mu.Unlock()
+	if after != before {
+		t.Fatalf("a card naming no element took %d snapshots", after-before)
 	}
 }
 

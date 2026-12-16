@@ -100,12 +100,17 @@ func (s *Server) browserCard(ctx context.Context, member domain.MemberID, c *dri
 		c.card.Lost = "the page closes, with anything typed in it and not saved."
 		return nil
 	}
-	var snapshot protocol.DevBrowserSnapshotResult
-	if perr := s.devCall(ctx, member, c.run, protocol.MethodDevBrowserSnapshot, protocol.DevBrowserSnapshotParams{DevBrowserPageTarget: protocol.DevBrowserPageTarget{
-		DevBrowserTarget: target, PageID: c.browser.page.PageID, PageRevision: c.browser.page.PageRevision}, MaxNodes: protocol.MaxDevSnapshotNodes}, &snapshot); perr != nil {
-		return perr
+	// A snapshot gives every element a new id and ends the ids of the one
+	// before, so only a card that names an element takes one, and only when
+	// it is made; the approved step finds its element again.
+	if !c.confirmed && slices.ContainsFunc(c.p.Steps, namesElement) {
+		var snapshot protocol.DevBrowserSnapshotResult
+		if perr := s.devCall(ctx, member, c.run, protocol.MethodDevBrowserSnapshot, protocol.DevBrowserSnapshotParams{DevBrowserPageTarget: protocol.DevBrowserPageTarget{
+			DevBrowserTarget: target, PageID: c.browser.page.PageID, PageRevision: c.browser.page.PageRevision}, MaxNodes: protocol.MaxDevSnapshotNodes}, &snapshot); perr != nil {
+			return perr
+		}
+		c.browser.nodes = snapshot.Nodes
 	}
-	c.browser.nodes = snapshot.Nodes
 	rows, perr := browserStepRows(c)
 	if perr != nil {
 		return perr
@@ -161,7 +166,7 @@ func browserStepRows(c *driveChange) ([][]string, *protocol.Error) {
 	for i := range steps {
 		step := &steps[i]
 		n := i + 1
-		if perr := pinNode(c, step, n); perr != nil {
+		if perr := oneElement(c, step, n); perr != nil {
 			return nil, perr
 		}
 		node := step.Role + " " + step.Name
@@ -190,7 +195,7 @@ func browserStepRows(c *driveChange) ([][]string, *protocol.Error) {
 			}
 		case protocol.DailyStepScroll:
 			text = fmt.Sprintf("scroll by %g, %g", step.DeltaX, step.DeltaY)
-			if step.Node != "" {
+			if namesElement(*step) {
 				text = fmt.Sprintf("scroll %s by %g, %g", node, step.DeltaX, step.DeltaY)
 			}
 		case protocol.DailyStepViewport:
@@ -216,38 +221,39 @@ func browserStepRows(c *driveChange) ([][]string, *protocol.Error) {
 	return rows, nil
 }
 
-// pinNode finds the node step names by role and name in the snapshot and
-// pins its id. When the approved call runs, the pinned node must still be
-// there with that role and name.
-func pinNode(c *driveChange, step *protocol.DailyStep, n int) *protocol.Error {
-	if step.Role == "" && step.Name == "" {
+func namesElement(step protocol.DailyStep) bool {
+	return step.Role != "" || step.Name != ""
+}
+
+// oneElement refuses a card whose step names an element the page it shows
+// does not show exactly once. The approved step finds it again.
+func oneElement(c *driveChange, step *protocol.DailyStep, n int) *protocol.Error {
+	if c.confirmed || !namesElement(*step) {
 		return nil
 	}
-	if c.confirmed {
-		at := slices.IndexFunc(c.browser.nodes, func(node protocol.DevBrowserNode) bool { return node.NodeID == step.Node })
-		if step.Node == "" || at < 0 || c.browser.nodes[at].Role != step.Role || c.browser.nodes[at].Name != step.Name {
-			return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Not run: the page changed; %s %s is no longer there.", step.Role, step.Name)}
-		}
+	switch found := len(matches(c.browser.nodes, step)); found {
+	case 0:
+		return invalidParams(fmt.Sprintf("%s: step %d: the page shows no %s %s", driveMethod, n, step.Role, step.Name))
+	case 1:
 		return nil
+	default:
+		return invalidParams(fmt.Sprintf("%s: step %d: the page shows %d %s %s; name one it shows once", driveMethod, n, found, step.Role, step.Name))
 	}
+}
+
+// matches are the ids of the elements of nodes with step's role and name.
+func matches(nodes []protocol.DevBrowserNode, step *protocol.DailyStep) []string {
 	var found []string
-	for _, node := range c.browser.nodes {
+	for _, node := range nodes {
 		if node.NodeID != "" && node.Role == step.Role && node.Name == step.Name {
 			found = append(found, node.NodeID)
 		}
 	}
-	switch len(found) {
-	case 0:
-		return invalidParams(fmt.Sprintf("%s: step %d: the page shows no %s %s", driveMethod, n, step.Role, step.Name))
-	case 1:
-		step.Node = found[0]
-		return nil
-	}
-	return invalidParams(fmt.Sprintf("%s: step %d: the page shows %d %s %s; name one it shows once", driveMethod, n, len(found), step.Role, step.Name))
+	return found
 }
 
 func needsNode(step *protocol.DailyStep, n int) *protocol.Error {
-	if step.Node == "" {
+	if !namesElement(*step) {
 		return invalidParams(fmt.Sprintf("%s: step %d %s names a node by its role and name", driveMethod, n, step.Kind))
 	}
 	return nil
@@ -261,7 +267,7 @@ func waitRow(step *protocol.DailyStep, n int) (string, *protocol.Error) {
 		}
 		return fmt.Sprintf("wait for %s: %q", step.Condition, step.Match), nil
 	case "visible", "hidden":
-		if step.Node == "" {
+		if !namesElement(*step) {
 			return "", needsNode(step, n)
 		}
 		return fmt.Sprintf("wait until %s %s is %s", step.Role, step.Name, step.Condition), nil
@@ -310,6 +316,13 @@ func (s *Server) browserBatch(member domain.MemberID, c driveChange) driveSurfac
 			var next struct {
 				Page protocol.DevBrowserPage `json:"page"`
 			}
+			var node string
+			if namesElement(step) {
+				var err error
+				if node, err = s.findElement(ctx, member, c, target(hold), &step); err != nil {
+					return err
+				}
+			}
 			var err error
 			switch step.Kind {
 			case protocol.DailyStepNavigate:
@@ -320,13 +333,13 @@ func (s *Server) browserBatch(member domain.MemberID, c driveChange) driveSurfac
 					Width: step.Width, Height: step.Height}, &next)
 			case protocol.DailyStepWait:
 				err = s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserWait, protocol.DevBrowserWaitParams{DevBrowserPageTarget: target(hold), Condition: step.Condition,
-					NodeID: step.Node, Text: step.Match, TimeoutMS: driveWaitMS}, &next)
+					NodeID: node, Text: step.Match, TimeoutMS: driveWaitMS}, &next)
 			case protocol.DailyStepReset:
 				var reset protocol.DevBrowserResetResult
 				err = s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserReset, protocol.DevBrowserResetParams{DevBrowserTarget: target(hold).DevBrowserTarget, DevControlFence: hold.fence}, &reset)
 			default:
 				err = s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserAction, protocol.DevBrowserActionParams{DevBrowserPageTarget: target(hold), DevControlFence: hold.fence,
-					Action: step.Kind, NodeID: step.Node, Values: step.Values, DeltaX: step.DeltaX, DeltaY: step.DeltaY}, &next)
+					Action: step.Kind, NodeID: node, Values: step.Values, DeltaX: step.DeltaX, DeltaY: step.DeltaY}, &next)
 			}
 			done(out, next.Page)
 			return err
@@ -427,4 +440,22 @@ func (s *Server) driveDelete(ctx context.Context, member domain.MemberID, c driv
 		result.Done++
 	}
 	return result, nil
+}
+
+// findElement finds the element step names on the page as it is now, and
+// returns its id; none or several there stops the batch before the step.
+func (s *Server) findElement(ctx context.Context, member domain.MemberID, c driveChange, page protocol.DevBrowserPageTarget, step *protocol.DailyStep) (string, error) {
+	var snapshot protocol.DevBrowserSnapshotResult
+	if err := s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserSnapshot, protocol.DevBrowserSnapshotParams{DevBrowserPageTarget: page,
+		MaxNodes: protocol.MaxDevSnapshotNodes}, &snapshot); err != nil {
+		return "", err
+	}
+	found := matches(snapshot.Nodes, step)
+	switch len(found) {
+	case 1:
+		return found[0], nil
+	case 0:
+		return "", &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("the page changed; %s %s is no longer there.", step.Role, step.Name)}
+	}
+	return "", &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("the page changed; it shows %d %s %s.", len(found), step.Role, step.Name)}
 }
