@@ -45,10 +45,12 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
   const [scale, setScale] = useState<number | null>(null)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string>()
-  // What reached the session, as the result says it; unset until one did.
-  const [sent, setSent] = useState<string>()
-  // One key per content: a retry of the same notes posts once, an edit is a new message.
-  const [key, setKey] = useState(() => crypto.randomUUID())
+  // The notes as they would be sent. Each keeps its key and what reached the session, so the same notes post once
+  // whatever edits came between, and other notes are a new message.
+  const payload = JSON.stringify([pins, note])
+  const keys = useRef(new Map<string, string>())
+  const [outcomes, setOutcomes] = useState(new Map<string, string>())
+  const sent = outcomes.get(payload)
   const picture = useRef<HTMLDivElement>(null)
   const dragging = useRef<number | null>(null)
   // Where a press on the picture began; it places a pin only if it ends there, so a pan places none.
@@ -67,8 +69,6 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
     if (sending) return
     setPins(next)
     setNote(nextNote)
-    setKey(crypto.randomUUID())
-    setSent(undefined)
     setError(undefined)
   }
   const pixel = (event: PointerEvent) => pixelAt(event.clientX, event.clientY, picture.current!.getBoundingClientRect(), width, height)
@@ -83,6 +83,10 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
     requestAnimationFrame(() => marks.current[pins.length]?.focus())
   }
   const send = async () => {
+    const drafted = payload
+    const key = keys.current.get(drafted) ?? crypto.randomUUID()
+    keys.current.set(drafted, key)
+    const setSent = (text: string) => setOutcomes((was) => new Map(was).set(drafted, text))
     setSending(true)
     setError(undefined)
     try {
@@ -91,7 +95,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
       const reason = result.message.failure?.message
       if (result.receipt === 'not_sent' || result.message.state === 'not_sent') {
         // Surely not delivered: the draft stays, and a new try is a new message.
-        setKey(crypto.randomUUID())
+        keys.current.delete(drafted)
         setError(reason ? `${label}: ${reason}` : label)
       } else if (result.receipt === 'uncertain' || result.message.state === 'uncertain') {
         setSent(`${label}${reason ? `: ${reason}` : ''}. Check ${session} before sending again.`)
