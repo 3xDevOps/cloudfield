@@ -13,7 +13,62 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/peer"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
+
+type suggestionAudit struct {
+	storetest.Unscoped
+	intents []store.AuditEntry
+}
+
+func (a *suggestionAudit) AddAudit(ctx context.Context, entry *store.AuditEntry) error {
+	if err := a.Unscoped.AddAudit(ctx, entry); err != nil {
+		return err
+	}
+	a.intents = append(a.intents, *entry)
+	return nil
+}
+
+func TestPeerSuggestionAuditKeepsActorAndOutcomeOnly(t *testing.T) {
+	audit := new(suggestionAudit)
+	e := newTestEnv(t, func(c *Config) {
+		c.AssistantMemory = true
+		audit.Unscoped = c.Store.(storetest.Unscoped)
+		c.Store = audit
+	})
+	ctx, member := t.Context(), e.member.ID
+	method := protocol.MethodAssistantMemoryPeerResolveSuggestion
+	params := json.RawMessage(fmt.Sprintf(`{"workspace_id":%q,"id":"mem-queue","expected_version":1,"action":"share"}`, e.ws.ID))
+	caller := e.srv.AssistantLocal(member)
+	if _, err := caller.Call(ctx, method, params); err == nil || err.Code != protocol.CodeMethodNotFound || len(audit.intents) != 0 {
+		t.Fatalf("Team off: %v, intents %v", err, audit.intents)
+	}
+	e.srv.cfg.PeerSuggestions = func(context.Context, peer.Device, domain.WorkspaceID) ([]protocol.PeerSuggestion, error) {
+		t.Fatal("only the owner's device may list suggestions")
+		return nil, nil
+	}
+	e.srv.cfg.PeerResolveSuggestion = func(context.Context, peer.Device, domain.WorkspaceID, string, int, string) error {
+		t.Fatal("only the owner's device may share")
+		return nil
+	}
+	if _, err := caller.Call(ctx, method, params); err == nil || err.Code != protocol.CodeDenied {
+		t.Fatalf("Assistant choice: %v", err)
+	}
+	rows, err := e.db.ListAudit(ctx, store.AuditQuery{Method: method, Limit: 5})
+	if err != nil || len(rows) != 1 || len(audit.intents) != 1 {
+		t.Fatalf("intents %v, rows %v, error %v", audit.intents, rows, err)
+	}
+	before, after := audit.intents[0], rows[0]
+	for _, entry := range []*store.AuditEntry{&before, after} {
+		if entry.Member != member || entry.Method != method || entry.Via != ViaAssistant || entry.Target != "" || entry.WorkspaceID != "" || entry.Approval != "" {
+			t.Fatalf("suggestion audit = %+v", entry)
+		}
+	}
+	if !before.Pending || after.Pending || before.Seq != after.Seq || after.Code != protocol.CodeDenied {
+		t.Fatalf("choice audit before %+v, after %+v", before, after)
+	}
+}
 
 func TestPeerSuggestionOffMatchesAbsent(t *testing.T) {
 	for _, memory := range []bool{false, true} {
