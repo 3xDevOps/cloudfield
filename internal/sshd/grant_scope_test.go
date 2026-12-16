@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	grants "github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -375,7 +376,8 @@ func TestAssistantLevelRaiseNeedsDevice(t *testing.T) {
 func carryAnswersOn(c *Config) { c.CarryAnswers = true }
 
 // TestCarryOffRefusesLevelAndPause: with assistant-carry-answers off, the
-// level and a workspace or server Pause are refused and nothing is saved.
+// level, a cap by level and a workspace or server Pause are refused and
+// nothing is saved; a ceiling and a grant set by capabilities still hold.
 func TestCarryOffRefusesLevelAndPause(t *testing.T) {
 	t.Parallel()
 	e := newScopedTestEnv(t, nil)
@@ -398,6 +400,7 @@ func TestCarryOffRefusesLevelAndPause(t *testing.T) {
 		{protocol.MethodAssistantLevelSet, protocol.AssistantLevelSetParams{Level: "carry"}},
 		{protocol.MethodDelegateScopePause, protocol.DelegateScopeParams{WorkspaceID: string(e.run.WorkspaceID)}},
 		{protocol.MethodDelegateScopePause, protocol.DelegateScopeParams{Server: true}},
+		{protocol.MethodCeilingSet, protocol.CeilingSetParams{WorkspaceID: string(e.run.WorkspaceID), Level: "answer_routine"}},
 	} {
 		want := c.method + ": carrying is not switched on on this server (assistant-carry-answers)"
 		if perr := call(c.method, c.params); perr == nil || perr.Code != protocol.CodeUnavailable || perr.Message != want {
@@ -411,6 +414,25 @@ func TestCarryOffRefusesLevelAndPause(t *testing.T) {
 		if p, err := e.db.GetScopePause(t.Context(), scope); err != nil || p != nil {
 			t.Errorf("pause %s after refusal = %+v, %v, want none", scope, p, err)
 		}
+	}
+	if c, err := e.db.GetCeiling(t.Context(), e.run.WorkspaceID); err != nil || c.Version != 0 {
+		t.Fatalf("ceiling after refusal = %+v, %v, want none written", c, err)
+	}
+	if perr := call(protocol.MethodCeilingSet, protocol.CeilingSetParams{WorkspaceID: string(e.run.WorkspaceID),
+		Capabilities: []string{string(store.CapObserve), string(store.CapAnswerQuestions)}}); perr != nil {
+		t.Fatalf("ceiling by capabilities = %v", perr)
+	}
+	if perr := call(protocol.MethodGrantSet, protocol.GrantSetParams{WorkspaceID: string(e.run.WorkspaceID),
+		Capabilities: []string{string(store.CapAnswerQuestions)}}); perr != nil {
+		t.Fatalf("grant by capabilities = %v", perr)
+	}
+	a, err := e.db.DelegateAuthority(t.Context(), admin, e.run.WorkspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.StepsOn = []int{}
+	if d := grants.Holds(a, e.run.WorkspaceID, store.CapAnswerQuestions, time.Now()); d.Kind != grants.Pass {
+		t.Errorf("hand-set grant = %+v, want a pass", d)
 	}
 }
 

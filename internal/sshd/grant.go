@@ -226,6 +226,9 @@ func (s *Server) ceilingSet(ctx context.Context, member domain.MemberID, raw jso
 	if (p.Level != "") == (p.Capabilities != nil) {
 		return nil, invalidParams("give level or capabilities, not both")
 	}
+	if p.Level != "" && !s.cfg.CarryAnswers {
+		return nil, carryOff(protocol.MethodCeilingSet)
+	}
 	level := store.Level(p.Level)
 	if p.Level != "" && level.Rank() < 0 {
 		return nil, invalidParams("unknown level " + p.Level + "; levels are " + joinLevels())

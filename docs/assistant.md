@@ -1101,11 +1101,11 @@ do without asking needs the Cloudfield app or CLI on a signed-in device`;
 lowering it does not. A level is saved only after you set up your Assistant;
 before that `assistant.level.set` is refused with `set up your Assistant
 first`. With `assistant-carry-answers` off, or where it takes no effect,
-`assistant.level.get`, `assistant.level.set` and `delegate.scope.pause` are
-refused with `carrying is not switched on on this server
+`assistant.level.get`, `assistant.level.set`, `delegate.scope.pause` and
+`ceiling.set` by `level` are refused with `carrying is not switched on on this server
 (assistant-carry-answers)`, a grant a level wrote passes nothing, and
-`cfd grant show` prints that refusal on its `level` line. Grants you set by
-capabilities still hold, and `delegate.scope.resume` still lifts a Pause.
+`cfd grant show` prints that refusal on its `level` line. Grants and caps you set
+by capabilities still hold, and `delegate.scope.resume` still lifts a Pause.
 On the tailnet dashboard, **Settings > Assistant > How
 I work** offers only your level and those below it.
 
