@@ -1219,6 +1219,12 @@ checkout the session keeps before the agent runs:
   that puts it back, `mv <to> <path>`; the agent settings set aside can
   run commands or change what the agent may do, so read them before you
   put them back.
+- The reset decides what is new or changed by comparing the work tree
+  with the base commit the server recorded. It reads that commit and its
+  trees from the checkout only where each hashes to its id, and it does
+  not read the checkout's index. When the base commit cannot be read
+  whole, every agent settings file in the work tree is moved, no other
+  change is named, and the note says so.
 - The note then names every other path changed or deleted since the
   base commit and not moved, tracked or not, up to 50 and then how many
   more. After that list, or after the settings moved when there is no

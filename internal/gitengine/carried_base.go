@@ -1,0 +1,244 @@
+package gitengine
+
+import (
+	"context"
+	"crypto/sha1" //nolint:gosec // git names sha1 objects by their SHA-1.
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// errBaseUnread wraps every reason a reset cannot take the base commit's
+// tree from the checkout.
+var errBaseUnread = errors.New("the base commit could not be read whole from the checkout")
+
+// baseTree is the tree of a base commit as a reset takes it: each file,
+// symlink and gitlink by path with its mode and id, and each folder.
+type baseTree struct {
+	format string
+	files  map[string]baseFile
+	dirs   map[string]bool
+}
+
+type baseFile struct{ mode, id string }
+
+// readBaseTree reads the tree of base, the commit id the server holds,
+// from the checkout's objects through git cat-file, as data: each object
+// counts only when it hashes to the id it was read for, from base down
+// through every tree, so neither the index nor a forged object, commit
+// graph or replace ref decides what base holds. It reads at most
+// maxResetEntries tree entries. Every error wraps errBaseUnread.
+func readBaseTree(base string, git ResetGit) (*baseTree, error) {
+	if !validObjectID(base) {
+		return nil, fmt.Errorf("%w: %q is not a commit id", errBaseUnread, base)
+	}
+	t := &baseTree{format: "sha1", files: map[string]baseFile{}, dirs: map[string]bool{}}
+	if len(base) == 64 {
+		t.format = "sha256"
+	}
+	got, err := readObjects([]string{base}, t.format, git)
+	if err != nil {
+		return nil, err
+	}
+	commit := got[base]
+	tree, ok := strings.CutPrefix(commit.data, "tree ")
+	if commit.kind != "commit" || !ok || len(tree) <= len(base) || tree[len(base)] != '\n' || !validObjectID(tree[:len(base)]) {
+		return nil, fmt.Errorf("%w: %s is not a commit naming a tree", errBaseUnread, base)
+	}
+	type pending struct{ dir, id string }
+	level := []pending{{".", tree[:len(base)]}}
+	entries := 0
+	for len(level) > 0 {
+		var ids []string
+		for _, p := range level {
+			if !slices.Contains(ids, p.id) {
+				ids = append(ids, p.id)
+			}
+		}
+		if got, err = readObjects(ids, t.format, git); err != nil {
+			return nil, err
+		}
+		var next []pending
+		for _, p := range level {
+			obj := got[p.id]
+			if obj.kind != "tree" {
+				return nil, fmt.Errorf("%w: %s is not a tree", errBaseUnread, p.id)
+			}
+			for data := obj.data; data != ""; {
+				mode, rest, _ := strings.Cut(data, " ")
+				name, rest, _ := strings.Cut(rest, "\x00")
+				if entries++; entries > maxResetEntries || len(rest) < len(base)/2 || name == "" || name == "." || name == ".." || name == ".git" || strings.Contains(name, "/") {
+					return nil, fmt.Errorf("%w: tree %s does not read as a tree of at most %d entries", errBaseUnread, p.id, maxResetEntries)
+				}
+				id := hex.EncodeToString([]byte(rest[:len(base)/2]))
+				data = rest[len(base)/2:]
+				rel := path.Join(p.dir, name)
+				switch mode {
+				case "40000":
+					t.dirs[rel] = true
+					next = append(next, pending{rel, id})
+				case "100644", "100755", "120000", "160000":
+					t.files[rel] = baseFile{mode, id}
+				default:
+					return nil, fmt.Errorf("%w: tree %s holds %s with mode %q", errBaseUnread, p.id, noteName(rel), mode)
+				}
+			}
+		}
+		level = next
+	}
+	return t, nil
+}
+
+type gitObject struct{ kind, data string }
+
+// readObjects reads ids with one git cat-file --batch and keeps each
+// object only when its type, size and content hash to its id.
+func readObjects(ids []string, format string, git ResetGit) (map[string]gitObject, error) {
+	out, err := git(true, []byte(strings.Join(ids, "\n")+"\n"), "--no-replace-objects", "cat-file", "--batch")
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", errBaseUnread, err)
+	}
+	got := make(map[string]gitObject, len(ids))
+	for _, id := range ids {
+		header, rest, _ := strings.Cut(out, "\n")
+		fields := strings.Fields(header)
+		if len(fields) != 3 || fields[0] != id {
+			return nil, fmt.Errorf("%w: object %s is not in the checkout", errBaseUnread, id)
+		}
+		size, sizeErr := strconv.Atoi(fields[2])
+		if sizeErr != nil || size < 0 || len(rest) <= size || rest[size] != '\n' {
+			return nil, fmt.Errorf("%w: object %s was not read whole", errBaseUnread, id)
+		}
+		obj := gitObject{kind: fields[1], data: rest[:size]}
+		if objectID(format, obj.kind, obj.data) != id {
+			return nil, fmt.Errorf("%w: the object read for %s is not that object", errBaseUnread, id)
+		}
+		got[id], out = obj, rest[size+1:]
+	}
+	return got, nil
+}
+
+// objectID is the id git gives an object of kind holding data.
+func objectID(format, kind, data string) string {
+	h := sha256.New()
+	if format != "sha256" {
+		h = sha1.New() //nolint:gosec // git names sha1 objects by their SHA-1.
+	}
+	h.Write([]byte(kind + " " + strconv.Itoa(len(data)) + "\x00" + data))
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// treeChanges is how a work tree differs from a base tree: the paths of
+// files and symlinks base holds and the work tree holds otherwise, those
+// it adds and those it lacks, each sorted, and each symlink base holds
+// unchanged at a settings path with its target.
+type treeChanges struct {
+	changed, added, deleted []string
+	links                   map[string]string
+}
+
+// compareWorkTree walks the work tree, following no symlink and reading
+// at most maxResetEntries entries, and compares it with t, hashing each
+// file and symlink t holds, with no filter: a gitlink of t is neither
+// walked nor compared, and an entry that is neither a file, a symlink nor
+// a folder is not counted. With no t every file and symlink is added.
+func (r *resetRun) compareWorkTree(t *baseTree) (treeChanges, error) {
+	c := treeChanges{links: map[string]string{}}
+	seen := map[string]bool{}
+	queue, count := []string{"."}, 0
+	for len(queue) > 0 {
+		dir := queue[0]
+		queue = queue[1:]
+		entries, err := listDir(r.root, dir)
+		if count += len(entries); errors.Is(err, errTooManyEntries) || count > maxResetEntries {
+			return treeChanges{}, workTreeTooLarge()
+		}
+		if err != nil {
+			return treeChanges{}, fmt.Errorf("compare the work tree with its base commit: %w", err)
+		}
+		for _, e := range entries {
+			rel := path.Join(dir, e.Name())
+			var f baseFile
+			inBase := false
+			if t != nil {
+				f, inBase = t.files[rel]
+			}
+			switch {
+			case rel == ".git":
+			case inBase && f.mode == "160000":
+				seen[rel] = true
+			case e.IsDir():
+				queue = append(queue, rel)
+			case !e.Type().IsRegular() && e.Type()&fs.ModeSymlink == 0:
+			case !inBase:
+				c.added = append(c.added, rel)
+			default:
+				seen[rel] = true
+				same, target, sameErr := r.sameAsBase(rel, f, t.format)
+				if sameErr != nil {
+					return treeChanges{}, sameErr
+				}
+				if !same {
+					c.changed = append(c.changed, rel)
+				} else if f.mode == "120000" && settingsPath(rel) {
+					c.links[rel] = target
+				}
+			}
+		}
+	}
+	if t != nil {
+		for rel := range t.files {
+			if !seen[rel] {
+				c.deleted = append(c.deleted, rel)
+			}
+		}
+	}
+	slices.Sort(c.changed)
+	slices.Sort(c.added)
+	slices.Sort(c.deleted)
+	return c, nil
+}
+
+// sameAsBase reports whether rel, a file or symlink of the work tree, has
+// f's mode and content, and gives a symlink's target.
+func (r *resetRun) sameAsBase(rel string, f baseFile, format string) (bool, string, error) {
+	info, err := r.root.Lstat(rel)
+	if err != nil {
+		return false, "", fmt.Errorf("compare %s with its base commit: %w", noteName(rel), err)
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		if f.mode != "120000" {
+			return false, "", nil
+		}
+		target, linkErr := r.root.Readlink(rel)
+		if linkErr != nil {
+			return false, "", fmt.Errorf("compare %s with its base commit: %w", noteName(rel), linkErr)
+		}
+		return objectID(format, "blob", target) == f.id, target, nil
+	}
+	if f.mode == "120000" || !info.Mode().IsRegular() || (f.mode == "100755") != (info.Mode()&0o100 != 0) {
+		return false, "", nil
+	}
+	id, err := blobID(context.Background(), r.root, rel, uint64(info.Size()), format)
+	if err != nil {
+		return false, "", fmt.Errorf("compare %s with its base commit: %w", noteName(rel), err)
+	}
+	return id == f.id, "", nil
+}
+
+// shownAdded is how a path the work tree adds is named: by the first
+// folder on its way base does not hold, or itself.
+func (t *baseTree) shownAdded(rel string) string {
+	for i := range rel {
+		if rel[i] == '/' && !t.dirs[rel[:i]] {
+			return rel[:i]
+		}
+	}
+	return rel
+}

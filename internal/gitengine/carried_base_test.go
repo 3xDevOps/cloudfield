@@ -1,0 +1,227 @@
+package gitengine
+
+import (
+	"bytes"
+	"crypto/sha1" //nolint:gosec // git's index and commit graph end with a SHA-1.
+	"encoding/hex"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"testing"
+	"time"
+)
+
+// patchGitFile replaces the one raw copy of the object id from with to in
+// the file rel of checkout's .git and sets the SHA-1 that ends the file
+// again, as git's index and commit graph carry one.
+func patchGitFile(t *testing.T, checkout, rel, from, to string) {
+	t.Helper()
+	name := filepath.Join(checkout, ".git", filepath.FromSlash(rel))
+	data, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, _ := hex.DecodeString(from)
+	next, _ := hex.DecodeString(to)
+	if bytes.Count(data, old) != 1 {
+		t.Fatalf(".git/%s holds %s %d times, want once", rel, from, bytes.Count(data, old))
+	}
+	copy(data[bytes.Index(data, old):], next)
+	sum := sha1.Sum(data[:len(data)-sha1.Size]) //nolint:gosec // the file's own checksum.
+	copy(data[len(data)-sha1.Size:], sum[:])
+	if err = os.Chmod(name, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(name, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// looseObject is the path of object id's loose file in checkout.
+func looseObjectPath(checkout, id string) string {
+	return filepath.Join(checkout, ".git", "objects", id[:2], id[2:])
+}
+
+// A settings file changed since the base commit is moved and named however
+// the checkout's index or objects say it is unchanged: an index entry
+// carrying base's blob id with the changed file's stat, or a commit graph
+// giving the base commit another tree, both of which git diff takes; and
+// a loose object under the base tree's id holding another tree, which git
+// diff refuses and the reset counts as a base it cannot read.
+func TestResetComparesOnlyWithTheBaseCommitItself(t *testing.T) {
+	for _, forge := range []string{"index", "loose tree", "commit graph"} {
+		t.Run(forge, func(t *testing.T) {
+			checkout := committedCheckout(t)
+			writeTree(t, checkout, "committed\n", ".claude/settings.json")
+			base := commitAll(t, checkout)
+			committed := runCheckoutGit(t, checkout, "rev-parse", base+":.claude/settings.json")
+			baseTreeID := runCheckoutGit(t, checkout, "rev-parse", base+"^{tree}")
+			writeTree(t, checkout, "planted!!\n", ".claude/settings.json")
+			past := time.Now().Add(-time.Hour)
+			if err := os.Chtimes(filepath.Join(checkout, ".claude", "settings.json"), past, past); err != nil {
+				t.Fatal(err)
+			}
+			runCheckoutGit(t, checkout, "add", ".claude/settings.json")
+			planted := runCheckoutGit(t, checkout, "rev-parse", ":.claude/settings.json")
+			switch forge {
+			case "index":
+				patchGitFile(t, checkout, "index", planted, committed)
+			case "loose tree":
+				forged := runCheckoutGit(t, checkout, "write-tree")
+				data, err := os.ReadFile(looseObjectPath(checkout, forged))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = os.Chmod(looseObjectPath(checkout, baseTreeID), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err = os.WriteFile(looseObjectPath(checkout, baseTreeID), data, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			case "commit graph":
+				forged := runCheckoutGit(t, checkout, "write-tree")
+				runCheckoutGit(t, checkout, "commit-graph", "write", "--reachable")
+				patchGitFile(t, checkout, "objects/info/commit-graph", baseTreeID, forged)
+			}
+			listed, diffErr := exec.Command("git", "-C", checkout, "diff", "--name-only", base, "--").Output()
+			if forge == "loose tree" && diffErr == nil || forge != "loose tree" && (diffErr != nil || len(listed) > 0) {
+				t.Fatalf("git diff = %q, %v: not what the planted %s does to git", listed, diffErr, forge)
+			}
+
+			reset, err := ResetCarriedGit(checkout, base, freshOf(t), resetGitIn(checkout))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := (moved{Kind: movedSettings, Path: ".claude/settings.json", To: asideOf(t, checkout) + "/1"}).sentence()
+			if _, statErr := os.Lstat(filepath.Join(checkout, ".claude", "settings.json")); statErr == nil || !slices.Contains(reset.Notes, want) {
+				t.Errorf("settings.json %v, notes %q; want it moved with %q", statErr, reset.Notes, want)
+			}
+			if unread := slices.Contains(reset.Notes, baseUnread); unread != (forge == "loose tree") {
+				t.Errorf("notes %q; want the base named unread only for the loose tree", reset.Notes)
+			}
+		})
+	}
+}
+
+// A reset that cannot read the base commit whole from the checkout, its
+// commit missing or an object on the way not the one its id names, still
+// ends: it moves every agent settings file in the work tree, changed or
+// not, names no other change and says why.
+func TestResetMovesEverySettingsFileWhenTheBaseCannotBeRead(t *testing.T) {
+	for _, harm := range []string{"commit missing", "tree forged"} {
+		t.Run(harm, func(t *testing.T) {
+			checkout := committedCheckout(t)
+			writeTree(t, checkout, "committed\n", ".claude/settings.json", ".mcp.json", "notes.txt")
+			base := commitAll(t, checkout)
+			writeTree(t, checkout, "planted\n", "notes.txt", ".lfsconfig")
+			victim := base
+			if harm == "tree forged" {
+				victim = runCheckoutGit(t, checkout, "rev-parse", base+"^{tree}")
+				if err := os.Chmod(looseObjectPath(checkout, victim), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				other := runCheckoutGit(t, checkout, "rev-parse", base+":notes.txt")
+				data, err := os.ReadFile(looseObjectPath(checkout, other))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = os.WriteFile(looseObjectPath(checkout, victim), data, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Remove(looseObjectPath(checkout, victim)); err != nil {
+				t.Fatal(err)
+			}
+
+			reset, err := ResetCarriedGit(checkout, base, freshOf(t), resetGitIn(checkout))
+			if err != nil {
+				t.Fatal(err)
+			}
+			aside := asideOf(t, checkout)
+			want := []string{
+				(moved{Kind: movedSettings, Path: ".claude/settings.json", To: aside + "/1"}).sentence(),
+				(moved{Kind: movedSettings, Path: ".mcp.json", To: aside + "/2"}).sentence(),
+				settingsKept,
+				baseUnread,
+				LFSConfigChanged,
+			}
+			if !slices.Equal(reset.Notes, want) {
+				t.Errorf("notes %q, want %q", reset.Notes, want)
+			}
+			if _, statErr := os.Lstat(filepath.Join(checkout, "notes.txt")); statErr != nil {
+				t.Errorf("notes.txt was moved: %v", statErr)
+			}
+		})
+	}
+}
+
+// A file base holds whose exec bit changed and a settings symlink base
+// holds that now points elsewhere are changed, the link moved; a gitlink
+// whose folder is empty is neither walked nor named.
+func TestResetComparesModesLinksAndGitlinks(t *testing.T) {
+	checkout := committedCheckout(t)
+	writeTree(t, checkout, "committed\n", "run.sh", "a.json", "b.json")
+	if err := os.MkdirAll(filepath.Join(checkout, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../a.json", filepath.Join(checkout, ".claude", "settings.json")); err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, checkout, "add", "--all")
+	runCheckoutGit(t, checkout, "update-index", "--add", "--cacheinfo", "160000,"+headOf(t, checkout)+",lib")
+	runCheckoutGit(t, checkout, "-c", "user.name=Made Up", "-c", "user.email=made-up@example.invalid", "commit", "--quiet", "-m", "base")
+	base := headOf(t, checkout)
+	if err := os.Mkdir(filepath.Join(checkout, "lib"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(checkout, "run.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(checkout, ".claude", "settings.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../b.json", filepath.Join(checkout, ".claude", "settings.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	reset, err := ResetCarriedGit(checkout, base, freshOf(t), resetGitIn(checkout))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		(moved{Kind: movedSettings, Path: ".claude/settings.json", To: asideOf(t, checkout) + "/1"}).sentence(),
+		settingsKept,
+		"Changed or deleted since the base commit and not moved: run.sh.",
+		changedNotChecked,
+	}
+	if !slices.Equal(reset.Notes, want) {
+		t.Errorf("notes %q, want %q", reset.Notes, want)
+	}
+}
+
+// A base commit whose tree holds more entries than a reset reads counts as
+// one it cannot read whole: every agent settings file is moved.
+func TestResetCountsATooLargeBaseAsUnread(t *testing.T) {
+	defer func(was int) { maxResetEntries = was }(maxResetEntries)
+	checkout := committedCheckout(t)
+	var many []string
+	for i := range 30 {
+		many = append(many, "gone/"+strconv.Itoa(i))
+	}
+	writeTree(t, checkout, "committed\n", append(many, ".mcp.json")...)
+	base := commitAll(t, checkout)
+	if err := os.RemoveAll(filepath.Join(checkout, "gone")); err != nil {
+		t.Fatal(err)
+	}
+	maxResetEntries = 20
+
+	reset, err := ResetCarriedGit(checkout, base, freshOf(t), resetGitIn(checkout))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{(moved{Kind: movedSettings, Path: ".mcp.json", To: asideOf(t, checkout) + "/1"}).sentence(), settingsKept, baseUnread}
+	if !slices.Equal(reset.Notes, want) {
+		t.Errorf("notes %q, want %q", reset.Notes, want)
+	}
+}

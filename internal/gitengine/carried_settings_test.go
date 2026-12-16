@@ -274,8 +274,8 @@ func TestResetMovesNestedSkills(t *testing.T) {
 
 // A symlink at a settings path that the base commit holds unchanged is
 // moved as the link when what it points to in the work tree is new or
-// changed, holds such a path, is in a new folder or is the whole work
-// tree, and stays when that is unchanged, outside the work tree or in
+// changed, holds such a path, is under a new symlink or is the whole
+// work tree, and stays when that is unchanged, outside the work tree or in
 // .git.
 func TestResetMovesAnUnchangedLinkToAChangedTarget(t *testing.T) {
 	checkout := committedCheckout(t)
@@ -297,7 +297,10 @@ func TestResetMovesAnUnchangedLinkToAChangedTarget(t *testing.T) {
 		}
 	}
 	base := commitAll(t, checkout)
-	writeTree(t, checkout, "planted\n", "config/claude.json", "shared/skills/b/SKILL.md", "new/settings.json")
+	writeTree(t, checkout, "planted\n", "config/claude.json", "shared/skills/b/SKILL.md")
+	if err := os.Symlink(t.TempDir(), filepath.Join(checkout, "new")); err != nil {
+		t.Fatal(err)
+	}
 
 	reset, err := ResetCarriedGit(checkout, base, freshOf(t), resetGitIn(checkout))
 	if err != nil {

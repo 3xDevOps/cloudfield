@@ -289,9 +289,6 @@ func ResetCarriedGit(dir, base string, fresh FreshSettings, git ResetGit) (guest
 	if err = r.setAsideAgentSettings(base, git); err != nil {
 		return guest.Reset{}, err
 	}
-	if lfsConfigChanged(root, base, git) {
-		r.note(LFSConfigChanged)
-	}
 	return r.reset(), nil
 }
 
@@ -312,24 +309,6 @@ func RemoveResetPlan(dir string) error {
 		return fmt.Errorf("remove the record of the reset: %w", err)
 	}
 	return nil
-}
-
-// lfsConfigChanged reports whether the .lfsconfig in root, the work tree,
-// is new, is not a plain readable file, or differs from base's.
-func lfsConfigChanged(root *os.Root, base string, git ResetGit) bool {
-	var tree []byte
-	f, err := rootfs.Open(root, ".lfsconfig")
-	if err == nil {
-		tree, err = io.ReadAll(io.LimitReader(f, maxResetConfig+1))
-		_ = f.Close()
-	}
-	inTree := err == nil
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return true
-	}
-	committed, gitErr := git(true, nil, "cat-file", "blob", base+":.lfsconfig")
-	inBase := gitErr == nil
-	return inTree != inBase || strings.TrimSpace(string(tree)) != strings.TrimSpace(committed)
 }
 
 // changedKeys are the keys of the configuration in gitRoot whose values
