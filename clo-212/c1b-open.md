@@ -20,8 +20,8 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Widening writer, store side | landed, in `76a58580f` | 0 | 2 done | 0 |
 | Setup: production wiring and rules half | landed, in `76a58580f` | 0 | 2 done | 0 |
 | Home view | landed, `76a58580f` | 0 | 2 and the security pass done | 0 |
-| Carried sets and owner request | `2503fa091` pushed (ruled additions and one more read-rule case); one last commit in its run | 0 | rounds and security pass done; lands after the last run | 1-2 |
-| Agent project settings at the reset (ASK 46) | `8e68c56f9` pushed | 12 distinct from two readers, with the lane to verify and fix | round 1 read; fixes, then round 2 | 4-7 |
+| Carried sets and owner request | landed, release at `a88233e1d` (holds main `ebfdadb36`) | 0 | rounds and security pass done | 0 |
+| Agent project settings at the reset (ASK 46) | `8e68c56f9` pushed; round 1 fixes local, in their landing run | 0 open (12 distinct: 11 fixed, 1 no change) | round 2 next, the fixes only | 2-4 |
 
 Migrations on the release branch move behind main's at each merge of main. Main now holds
 v173 to v177; the grant store and setup follow by position, then the carried sets. They move behind W1's when it merges.
@@ -172,6 +172,10 @@ a ruling.
 109. `[!]` Guide, replacing the sentence that begins "Nothing a carried session wrote there runs": "No git setting or hook, and none of the agent settings files above, that a carried session wrote there runs, or decides where git sends your credentials, in the ordinary session."
 112. `[!]` Note, Gemini session only: "'.env', new or changed since the base commit, was moved to '<to>' because Gemini loads it as the session's environment; mv '<to>' '.env' puts it back."
 113. `[!]` Guide, Gemini item of the settings list, added: "and, when the session's agent is Gemini, a `.env` at the top of the work tree, which Gemini loads as the session's environment. For any other agent that `.env` stays and is named with the other changed files."
+114. `[!]` Note: "Agent settings link '<path>', unchanged, points to a path new or changed since the base commit and was moved to '<to>'; mv '<to>' '<path>' puts it back."
+115. `[!]` Note, replacing line 104: "Changed or deleted since the base commit and not moved: <a>, <b>, <c> and <N> more."
+116. Note prefix when a session has more than one checkout: "In <path>: "
+117. `[!]` Guide, settings list: opencode gains the folders `.opencode/agent/`, `agents/`, `command/`, `commands/`, `mode/`, `modes/`, `plugin/`, `plugins/`, `skills/`, `tools/` and `.opencode/package.json`; Cursor reads `.cursor/cli.json`, `.cursor/mcp.json` and `.cursor/hooks.json`; Codex gains `.codex/agents/`; Claude Code gains `.claude/skills/` in any folder of the work tree.
 
 ### Setup, added since
 
