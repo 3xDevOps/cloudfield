@@ -319,7 +319,7 @@ func TestDailyDrivePrincipalFromSocket(t *testing.T) {
 	want := control.Principal{Kind: control.PrincipalAssistant, MemberID: e.member.ID}
 	dev.mu.Lock()
 	defer dev.mu.Unlock()
-	if !slices.Equal(dev.calls, []string{`start:[]:80x24`}) || len(dev.callers) != 1 || dev.callers[0] != want {
+	if !slices.Equal(dev.calls, []string{`start:["/bin/bash" "-l"]:80x24`}) || len(dev.callers) != 1 || dev.callers[0] != want {
 		t.Fatalf("approved start sent %v as %+v, want one start as %+v", dev.calls, dev.callers, want)
 	}
 }
@@ -631,5 +631,22 @@ func TestTerminalStartChecksAuthority(t *testing.T) {
 	}
 	if got := dev.sent("start"); len(got) != 0 {
 		t.Fatalf("a refused start sent %v", got)
+	}
+}
+
+// TestTerminalStartRunsTheShellItShows: the approved start runs exactly the
+// command its card shows, with no other shell in its place.
+func TestTerminalStartRunsTheShellItShows(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	card := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalStart, RunID: string(e.run.ID)})
+	if card.Card.Body.Text != "/bin/bash -l" {
+		t.Fatalf("start card command = %q", card.Card.Body.Text)
+	}
+	if _, perr := runDrive(t, e, e.member.ID, "card-start-shell", card, card.Params); perr != nil {
+		t.Fatal(perr)
+	}
+	if got := dev.sent("start"); !slices.Equal(got, []string{`start:["/bin/bash" "-l"]:80x24`}) {
+		t.Fatalf("start sent %v", got)
 	}
 }

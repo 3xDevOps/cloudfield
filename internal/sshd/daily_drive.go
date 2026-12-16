@@ -35,6 +35,10 @@ const (
 	driveLeaseLine         = "Takes the terminal only if nobody is driving it, for at most 2 minutes."
 )
 
+// accountShell is the command a start card shows and runs, given in full so
+// that no other shell runs in its place.
+var accountShell = []string{"/bin/bash", "-l"}
+
 // Why a batch ended before its last step.
 var (
 	errDriveStop  = errors.New("you pressed Stop")
@@ -307,7 +311,7 @@ func (s *Server) startCard(ctx context.Context, member domain.MemberID, c *drive
 		as = "you"
 	}
 	c.card.Title, c.card.Confirm = "Start a terminal", "Start terminal"
-	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyCommand, Label: "Command", Text: "/bin/bash -l"}
+	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyCommand, Label: "Command", Text: strings.Join(accountShell, " ")}
 	c.card.Lines = append(c.card.Lines,
 		protocol.DailyLine{Label: "Runs in", Value: "The session's checkout, as " + as},
 		protocol.DailyLine{Label: "Size", Value: fmt.Sprintf("%d × %d", c.p.Cols, c.p.Rows)})
@@ -439,7 +443,7 @@ func (s *Server) devCallErr(ctx context.Context, member domain.MemberID, run *do
 func (s *Server) driveStart(ctx context.Context, member domain.MemberID, c driveChange) (any, *protocol.Error) {
 	var started protocol.DevTerminalStartResult
 	if perr := s.devCall(ctx, member, c.run, protocol.MethodDevTerminalStart, protocol.DevTerminalStartParams{DevRunParams: protocol.DevRunParams{RunID: string(c.run.ID)},
-		Cols: c.p.Cols, Rows: c.p.Rows}, &started); perr != nil {
+		Command: accountShell, Cols: c.p.Cols, Rows: c.p.Rows}, &started); perr != nil {
 		return nil, perr
 	}
 	return protocol.DailyDriveResult{Done: 1, Total: 1, Terminal: cutTerminal(started.Terminal)}, nil
