@@ -27,7 +27,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Early whole-release read (ASK 54 ruled) | both readers done; fixes of lanes B, A and F landed, release at `72527fa5b`; lane D's three are in the wiring range | 16 from two readers (three shared): 13 landed, 3 in the wiring range | each with a test that fails without it, read again at the final whole-release pass | 0 (the rest is under Wiring) |
 | Judge fact reader (unwired) | on `cloudfield/c1b-judge-2` at `fcfef4907`, no caller; both rounds and the security pass done (0 findings in the pass) | none open | lands unwired on the release branch after the merge of main, with its own landing run; wired when a W part gives the missing facts a source | 0 |
 
-Release branch `cloudfield/c1b-answers` is at `0ce73bd48` and holds main `4ad58ef8c`. Migrations by position: main's end at v178; ours are v179 grant store, v180 setup, v181 to v183 carried sets, v184 the setup time. They move behind W1's and any other that merges first; re-checked right before the PR leaves draft.
+Release branch `cloudfield/c1b-answers` is at `728e45136` and holds main `4ad58ef8c`; the pull request conflicts with main, so its CI waits for the merge. Lane C is merging main `306f321c2` (through v188) on `cloudfield/c1b-main-2`. Migrations after that merge, by position: v189 grant store, v190 setup, v191 to v193 carried sets, v194 setup defaults and the in-person launch column (were v179 to v184).
 
 ## Open questions
 
