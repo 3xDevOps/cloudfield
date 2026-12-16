@@ -1269,6 +1269,7 @@ A failed start shows **The assistant stopped** with the error and **Retry**.
 | `assistant.prompt: card <id> was already asked again at <time>` | **Ask again** was tapped for this card already, on this or another device. The card shows `Asked again at <time>.`; read the Assistant's reply to that prompt |
 | `assistant.prompt: only you ask again for a card, in the Assistant panel` | Only the card's member, in their own Assistant panel, asks again for a card. A connector or another member cannot |
 | `The card changed after you approved it, so nothing was run.` followed by `You approved: ...` and `It now reads: ...` | The target changed while the card waited. Read the new text and ask again |
+| `The card changed after you approved it, so nothing was run.` followed by `<part> changed after the card was made.` | The card's title still reads the same, but the named line, table or fact changed while the card waited. Ask again for a card made on it now |
 | `the server restarted while it ran; check before retrying` | The call may or may not have taken effect. Check the session before you ask again |
 | `<method> was not approved: record the approval: <error>` | The approval could not be saved, so the action did not run. Try again |
 | `the assistant is not configured on this server` | The server runs without the assistant |

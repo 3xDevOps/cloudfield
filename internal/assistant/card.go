@@ -755,10 +755,41 @@ func unchanged(ctx context.Context, srv *tools.Server, c protocol.AssistantConfi
 		p, _ := protocol.DecodeParams[protocol.RunIDParams](c.Params)
 		same = untitled(fresh.Summary, p.RunID) == untitled(c.Summary, p.RunID)
 	}
-	if !same {
-		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("The card changed after you approved it, so nothing was run.\nYou approved: %s\nIt now reads: %s", c.Summary, fresh.Summary)}
+	if same {
+		return nil
 	}
-	return nil
+	if fresh.Summary == c.Summary {
+		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("The card changed after you approved it, so nothing was run.\n%s changed after the card was made.", dailyChange(c.Daily, fresh.Daily))}
+	}
+	return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("The card changed after you approved it, so nothing was run.\nYou approved: %s\nIt now reads: %s", c.Summary, fresh.Summary)}
+}
+
+// dailyChange names the first part of daily card was that now reads
+// otherwise in now.
+func dailyChange(was, now *protocol.DailyCard) string {
+	if was == nil || now == nil {
+		return "What the card shows"
+	}
+	for i, line := range was.Lines {
+		if i >= len(now.Lines) || now.Lines[i] != line {
+			return line.Label
+		}
+	}
+	if len(now.Lines) > len(was.Lines) {
+		return now.Lines[len(was.Lines)].Label
+	}
+	if !reflect.DeepEqual(was.Body, now.Body) {
+		if was.Body != nil {
+			return cmp.Or(was.Body.Label, "The card's table")
+		}
+		return cmp.Or(now.Body.Label, "The card's table")
+	}
+	for i, fact := range was.Facts {
+		if i >= len(now.Facts) || now.Facts[i] != fact {
+			return fact.Label
+		}
+	}
+	return "What the card shows"
 }
 
 // untitled is card summary with the quoted title of session id taken out.

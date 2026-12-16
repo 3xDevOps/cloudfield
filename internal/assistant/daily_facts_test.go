@@ -378,3 +378,25 @@ func TestRetitledSessionKeepsItsDailyCard(t *testing.T) {
 		t.Fatalf("parked card after the session was retitled = %s %q, want succeeded", got.State, got.Error)
 	}
 }
+
+// TestChangedDailyCardWithTheSameTitleSaysWhatChanged: an approved daily
+// card that now differs only below its title is refused naming the part
+// that changed, not by printing the same title twice.
+func TestChangedDailyCardWithTheSameTitleSaysWhatChanged(t *testing.T) {
+	w, _ := dailyWorld(t)
+	d := &drawn{line: "main", body: "Fix login"}
+	t.Cleanup(tools.DailyDrawForTest(testDaily, d.draw))
+	c, done := w.callDaily(t.Context())
+	d.set("dev", "Fix login")
+	w.approve(c.ID)
+	const want = "The card changed after you approved it, so nothing was run.\nBranch changed after the card was made."
+	if err := wait(t, done); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("approved call after its line changed = %v, want %q", err, want)
+	}
+	if got := w.settled(c.ID); got.State != protocol.AssistantCardFailed || got.Error != want {
+		t.Fatalf("card = %s %q, want failed: %q", got.State, got.Error, want)
+	}
+	if w.ranDaily() {
+		t.Fatalf("%s ran", testDaily)
+	}
+}
