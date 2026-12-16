@@ -243,8 +243,11 @@ func (d *driveDev) browserCall(run domain.Run, p control.Principal, method strin
 		d.record(p, fmt.Sprintf("wait:%s:%s%s", req.Condition, id, req.Text))
 		d.stepped()
 		d.mu.Lock()
-		timedOut := d.browser.waitTimesOut
+		timedOut, fails := d.browser.waitTimesOut, d.browser.fails
 		d.mu.Unlock()
+		if fails != nil {
+			return nil, fmt.Errorf("browser wait: %w", fails), true
+		}
 		return protocol.DevBrowserWaitResult{Page: page(), Matched: !timedOut, TimedOut: timedOut}, nil, true
 	case protocol.MethodDevBrowserReset:
 		var req protocol.DevBrowserResetParams
@@ -744,18 +747,21 @@ func TestDailyBrowserPageTellsTheAssistantNothing(t *testing.T) {
 
 // TestDailyBrowserWaitEndsAtATakeover: a wait holds no fence of its own,
 // so a person who takes the browser before a wait or during one ends the
-// batch at that wait.
+// batch at that wait, and is named even when the page changed under the
+// wait too.
 func TestDailyBrowserWaitEndsAtATakeover(t *testing.T) {
 	t.Parallel()
 	wait := protocol.DailyStep{Kind: protocol.DailyStepWait, Condition: "text", Match: "Order placed"}
 	for name, c := range map[string]struct {
-		steps []protocol.DailyStep
-		at    int
-		want  string
-		waits int
+		steps   []protocol.DailyStep
+		at      int
+		want    string
+		waits   int
+		changed bool
 	}{
-		"during": {[]protocol.DailyStep{wait}, 1, "Stopped at step 1: Pat took over.", 1},
-		"before": {[]protocol.DailyStep{{Kind: protocol.DailyStepScroll, DeltaY: 10}, wait}, 1, "Stopped at step 2: Pat took over.", 0},
+		"during":               {[]protocol.DailyStep{wait}, 1, "Stopped at step 1: Pat took over.", 1, false},
+		"before":               {[]protocol.DailyStep{{Kind: protocol.DailyStepScroll, DeltaY: 10}, wait}, 1, "Stopped at step 2: Pat took over.", 0, false},
+		"during, page changed": {[]protocol.DailyStep{wait}, 1, "Stopped at step 1: Pat took over.", 1, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -768,9 +774,14 @@ func TestDailyBrowserWaitEndsAtATakeover(t *testing.T) {
 						"tab", true, 0, func() error { return nil }); err != nil {
 						t.Error(err)
 					}
+					if c.changed {
+						dev.mu.Lock()
+						dev.browser.fails = &browser.Error{Code: "stale_target", Message: "Page navigated during wait"}
+						dev.mu.Unlock()
+					}
 				}
 			}
-			if _, perr := runDrive(t, e, e.member.ID, "card-"+name, card, card.Params); perr == nil || perr.Message != c.want {
+			if _, perr := runDrive(t, e, e.member.ID, "card-"+strings.ReplaceAll(name, " ", ""), card, card.Params); perr == nil || perr.Message != c.want {
 				t.Fatalf("batch = %+v, want %q", perr, c.want)
 			}
 			if got := dev.sent("wait"); len(got) != c.waits {

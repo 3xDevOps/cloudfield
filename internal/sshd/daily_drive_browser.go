@@ -442,8 +442,16 @@ func (s *Server) browserBatch(member domain.MemberID, c driveChange) driveSurfac
 		}
 	}
 	send := b.send
+	// A takeover can make the browser fail the step it cut short; the
+	// person who took over is named, not the failure.
 	b.send = func(ctx context.Context, i int, hold *driveHold, out *protocol.DailyDriveResult) error {
-		return quiet(send(ctx, i, hold, out))
+		err := send(ctx, i, hold, out)
+		if refused := (*browser.Error)(nil); errors.As(err, &refused) {
+			if lost := s.stillHolds(c, member, hold); lost != nil {
+				return lost
+			}
+		}
+		return quiet(err)
 	}
 	return b
 }
