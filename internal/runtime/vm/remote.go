@@ -471,6 +471,7 @@ func hostSpec(spec runtime.Spec) (*hostpb.HostSpec, error) {
 		{"mounts", len(spec.Mounts) > 0},
 		{"program disks", len(spec.Programs) > 0},
 		{"egress control", spec.Egress},
+		{"no network", spec.Offline},
 	} {
 		if k.set {
 			return nil, fmt.Errorf("vm runtime: a session with %s does not run on another machine yet", k.what)

@@ -480,3 +480,21 @@ func (w *ownershipWalk) openBeneath(anchor int, components []string, want subdir
 	}
 	return os.NewFile(uintptr(fd), want.name), nil
 }
+
+// giveRootOwner hands each of rels in root to the owner of root itself.
+func giveRootOwner(root *os.Root, rels ...string) error {
+	info, err := root.Stat(".")
+	if err != nil {
+		return err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fmt.Errorf("%s has no ownership information", root.Name())
+	}
+	for _, rel := range rels {
+		if err = root.Lchown(rel, int(st.Uid), int(st.Gid)); err != nil {
+			return err
+		}
+	}
+	return nil
+}

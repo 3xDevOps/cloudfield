@@ -678,6 +678,8 @@ type fakeHelper struct {
 	mu    sync.Mutex
 	boots []guest.BootSpec
 	procs map[string]*fakeProc
+	// actions lists the control actions the supervisors were asked.
+	actions []string
 	// bootErr and output program the next Boot and Spawn.
 	bootErr error
 	pingErr error
@@ -806,6 +808,7 @@ func (g *fakeHelper) Spawn(_ context.Context, spec guest.ProcessSpec) (process, 
 
 // control answers like dev-exec's control command; it holds g.mu.
 func (g *fakeHelper) control(key, execID, claim, action string) string {
+	g.actions = append(g.actions, action)
 	state := devexec.State{CreationKey: key, ExecID: execID, ClaimToken: claim}
 	supervisor := g.procs[execID]
 	if code, ok := g.finals[execID]; ok && supervisor == nil {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -228,6 +229,23 @@ func TestEitherDatabaseNameCountsAsTheDatabase(t *testing.T) {
 	for _, name := range []string{"aether.db", "aether.db-wal", "cloudfield.db", "cloudfield.db-wal", "cloudfield.db-shm"} {
 		if kind, _ := componentOwner(name); kind != "database" {
 			t.Errorf("%s counts as %s, want database", name, kind)
+		}
+	}
+}
+
+func TestAddCappedHoldsAtTheLargestSize(t *testing.T) {
+	if got := addCapped(math.MaxUint64-1, 2); got != math.MaxUint64 {
+		t.Errorf("addCapped past the largest size = %d", got)
+	}
+	if got := addCapped(1, 2); got != 3 {
+		t.Errorf("addCapped(1, 2) = %d", got)
+	}
+}
+
+func TestComponentOwnerNamesTheAssistantDirectory(t *testing.T) {
+	for _, name := range []string{"assistant/mem-1", "assistant/mem-1/home/.claude/projects/a.jsonl", "assistant/mem-1/vm-databases/k/db.img"} {
+		if kind, key := componentOwner(name); kind != "assistant" || key != "mem-1" {
+			t.Errorf("%s belongs to %s %q, want assistant mem-1", name, kind, key)
 		}
 	}
 }

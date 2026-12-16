@@ -37,7 +37,7 @@ const AssistantInstallPath = "/opt/aether-assistant"
 // neither the image nor the agent supplies one.
 var assistantPolicyPaths = map[string]map[string][]byte{
 	claudeSettingsPath: {"managed-settings.json": assistantClaudeSettings},
-	"/etc/codex":       {},
+	codexPolicyPath:    {},
 }
 
 // AssistantDeniedTools are the Claude Code tools the assistant may not use:
@@ -222,6 +222,9 @@ func (s *Scheduler) assistantContainerPlan(ctx context.Context, member domain.Me
 			return runtime.Spec{}, fmt.Errorf("scheduler: create the assistant's directories: %w", err)
 		}
 	}
+	if err = placeAssistantSockets(sock); err != nil {
+		return runtime.Spec{}, err
+	}
 	mounts := []runtime.Mount{
 		{HostPath: hostHome, ContainerPath: home},
 		{HostPath: instructions, ContainerPath: AssistantCwd, ReadOnly: true},
@@ -269,7 +272,7 @@ func (s *Scheduler) assistantContainerPlan(ctx context.Context, member domain.Me
 	if err := s.applyRunOwnership(nil, &domain.Run{}, member, mounts[:1], user); err != nil {
 		return runtime.Spec{}, fmt.Errorf("scheduler: hand the assistant home to its user: %w", err)
 	}
-	return runtime.Spec{
+	spec := runtime.Spec{
 		Name:             strings.Replace(key, ":", "-", 1),
 		Image:            image,
 		Env:              env,
@@ -281,7 +284,11 @@ func (s *Scheduler) assistantContainerPlan(ctx context.Context, member domain.Me
 		CPULimit:         s.cfg.RunCPULimit,
 		MemoryLimitBytes: s.cfg.RunMemoryBytes,
 		PidsLimit:        s.cfg.RunPidsLimit,
-	}, nil
+	}
+	if s.cfg.AssistantSandbox {
+		sandboxAssistantSpec(&spec)
+	}
+	return spec, nil
 }
 
 // assistantVMStateMounts mounts a directory of the disk in dir over each
@@ -333,16 +340,21 @@ func (s *Scheduler) createAssistantContainer(ctx context.Context, member domain.
 }
 
 // removeAssistantContainer destroys the member's assistant container, under
-// either key, but not the ready one.
+// either key, but not the ready one, and then the start record: the
+// container it names was under one of those keys, as no ready container is
+// created under a key that has one.
 func (s *Scheduler) removeAssistantContainer(ctx context.Context, member domain.MemberID) error {
 	ready := s.readyAssistant(member)
-	var errs []error
+	errs := []error{s.closeAssistantNetwork(member)}
 	for _, key := range assistantKeys(member) {
 		if ready == nil || ready.key != key {
 			errs = append(errs, s.removeByCreationKey(ctx, key))
 		}
 	}
-	return errors.Join(errs...)
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	return removeRecord(assistantStartRecord(s.cfg.AssistantDir, member))
 }
 
 func (s *Scheduler) removeByCreationKey(ctx context.Context, key string) error {
@@ -388,12 +400,15 @@ func (s *Scheduler) RemoveAssistant(ctx context.Context, member domain.MemberID)
 	if err := s.cfg.RemoveAll(ctx, filepath.Join(s.cfg.AssistantDir, string(member))); err != nil {
 		return fmt.Errorf("scheduler: remove the member's assistant files: %w", err)
 	}
+	s.mu.Lock()
+	delete(s.assistantDisks, member)
+	s.mu.Unlock()
 	return nil
 }
 
 // installAssistant installs profile's pinned adapter, with assistantDeps, into
 // the member's AssistantInstallDir unless that package.json is installed
-// there, calling installing first. The install runs in a container of its
+// there, calling installing, when set, first. The install runs in a container of its
 // own, the only one that mounts the directory writable, and starts from an
 // empty directory. Callers hold assistantLock.
 func (s *Scheduler) installAssistant(ctx context.Context, member domain.MemberID, profile harness.Profile, installing func()) error {
@@ -409,7 +424,9 @@ func (s *Scheduler) installAssistant(ctx context.Context, member domain.MemberID
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("scheduler: read the assistant's install record: %w", err)
 	}
-	installing()
+	if installing != nil {
+		installing()
+	}
 	// An install a crashed server left running would write into the
 	// directory while it is cleared.
 	key := assistantInstallCreationKey(member)

@@ -403,7 +403,7 @@ func TestResetWithdrawsOpenCards(t *testing.T) {
 	c := w.leaveCard()
 	m := w.m()
 	m.op.Lock()
-	err := w.svc.resetLocked(t.Context(), m)
+	err := w.svc.resetLocked(t.Context(), m, ReplaceNewConversation)
 	m.op.Unlock()
 	if err != nil {
 		t.Fatal(err)
@@ -689,7 +689,7 @@ func TestResetAndSettingsDoNotWaitOnEachOther(t *testing.T) {
 		go func() {
 			m.op.Lock()
 			defer m.op.Unlock()
-			done <- w.svc.resetLocked(t.Context(), m)
+			done <- w.svc.resetLocked(t.Context(), m, ReplaceNewConversation)
 		}()
 		go func() {
 			_, err := w.svc.SetSettings(t.Context(), w.member, protocol.AssistantSettingsParams{AutoApprove: &on})

@@ -142,6 +142,18 @@ var memberRefs = map[string]bool{
 	"delegate_pauses.paused_by":                false,
 	"member_events.member_id":                  false,
 	"wake_batches.member_id":                   false,
+	"assistant_budget_charges.member_id":       false,
+	"assistant_wake_notices.member_id":         false,
+	"assistant_wake_holds.member_id":           false,
+	"assistant_wake_revokes.member_id":         false,
+	"assistant_wakes.member_id":                false,
+	"assistant_contexts.member_id":             false,
+	"context_tree_marks.member_id":             false,
+	"assistant_picks.member_id":                false,
+	"shadow_calls.member_id":                   false,
+	"assistant_picks.answer_voucher":           false,
+	"shadow_item_closes.member_id":             false,
+	"shadow_item_closes.answer_voucher":        false,
 }
 
 // notMemberRefs are the columns a member-reference name pattern matches

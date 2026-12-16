@@ -371,6 +371,10 @@ func (auditFails) AddAudit(context.Context, *store.AuditEntry) error {
 	return errors.New("audit history unwritable in this test")
 }
 
+func (auditFails) FinishAudit(context.Context, int64, *store.AuditEntry) error {
+	return errors.New("audit history unwritable in this test")
+}
+
 func (auditFails) ListAudit(context.Context, store.AuditQuery) ([]*store.AuditEntry, error) {
 	return nil, nil
 }

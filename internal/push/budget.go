@@ -202,7 +202,9 @@ func (s *Service) sendBudget(ctx context.Context, k budgetKey, state events.Budg
 		}
 		*devices = false
 	}
-	if err = s.sink.Notice(ctx, member, n); errors.As(err, new(Final)) {
+	if err = s.sink.Notice(ctx, member, n); errors.Is(err, ErrNoRecipient) {
+		return true, nil
+	} else if errors.As(err, new(Final)) {
 		slog.Warn("push: notice not delivered", "member", member, "workspace", workspace, "error", err)
 	} else if err != nil {
 		return false, err

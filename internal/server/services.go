@@ -10,6 +10,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/evidence"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/memberevent"
 	"github.com/3xDevOps/cloudfield/internal/memory"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -60,6 +61,8 @@ type Deps struct {
 	Assistant  *assistant.Service
 	// Memory is team memory, built before the scheduler.
 	Memory *memory.Service
+	// MemberEvents records members' events; one recorder for every service.
+	MemberEvents *memberevent.Recorder
 }
 
 type serviceBuilder struct {
@@ -110,6 +113,18 @@ func (s *Server) startServices(ctx context.Context) error {
 		if err := n.svc.Start(ctx); err != nil {
 			return fmt.Errorf("server: start service %s: %w", n.name, err)
 		}
+	}
+	return nil
+}
+
+// memberEvents is d.MemberEvents, or else a recorder on d.Store when it
+// keeps member events; nil when it does not.
+func (d Deps) memberEvents() *memberevent.Recorder {
+	if d.MemberEvents != nil {
+		return d.MemberEvents
+	}
+	if es, ok := d.Store.(memberevent.Store); ok {
+		return memberevent.New(es)
 	}
 	return nil
 }
