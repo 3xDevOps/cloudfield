@@ -945,7 +945,7 @@ func TestDailyBrowserPageLinesCutNotRefused(t *testing.T) {
 	e, dev := newDriveEnv(t)
 	long := ("http://localhost:3000/" + strings.Repeat("docs/", 500))[:2048]
 	dev.mu.Lock()
-	dev.browser.page.URL, dev.browser.page.Title = long, "Orders‮ for Pat\x07 today"
+	dev.browser.page.URL, dev.browser.page.Title = long, "Orders\u202e for Pat\x07 today"
 	dev.mu.Unlock()
 	card := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10}))
 	lines := map[string]string{}
@@ -966,7 +966,7 @@ func TestDailyBrowserPageLinesCutNotRefused(t *testing.T) {
 func TestDailyCardSessionTitleWithMarks(t *testing.T) {
 	t.Parallel()
 	e, _ := newDriveEnv(t)
-	e.run.Title = "Fix‏ login"
+	e.run.Title = "Fix\u200f login"
 	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
 		t.Fatal(err)
 	}
