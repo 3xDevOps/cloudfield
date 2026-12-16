@@ -106,7 +106,7 @@ func (s *Server) browserCard(ctx context.Context, member domain.MemberID, c *dri
 		protocol.DailyLine{Label: "Title", Value: pageLine(cmpTitle(c.browser.page.Title))})
 	c.card.Warning = browserLeaseLine
 	c.card.Facts = []protocol.DailyFact{
-		{Name: "incarnation", Label: "Browser incarnation", Value: cardDigest(c.browser.session)},
+		{Name: "incarnation", Label: "Browser incarnation", Value: browserIncarnation(c.browser.session)},
 		{Name: "page_revision", Label: "Page revision", Value: strconv.FormatUint(c.browser.page.PageRevision, 10)},
 	}
 	if p.Action == protocol.DailyDriveBrowserClose {
@@ -166,7 +166,7 @@ func browserOpenCard(c *driveChange) *protocol.Error {
 	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "URL", Text: c.p.URL}
 	browser, incarnation := "Not started; opening starts it", "none"
 	if c.browser.session != "" {
-		browser, incarnation = "Running; opens a new page", cardDigest(c.browser.session)
+		browser, incarnation = "Running; opens a new page", browserIncarnation(c.browser.session)
 		c.card.Warning = browserLeaseLine
 	}
 	c.card.Lines = append(c.card.Lines, protocol.DailyLine{Label: "Browser", Value: browser})
@@ -175,6 +175,12 @@ func browserOpenCard(c *driveChange) *protocol.Error {
 	}
 	c.card.Facts = []protocol.DailyFact{{Name: "incarnation", Label: "Browser incarnation", Value: incarnation}}
 	return nil
+}
+
+// browserIncarnation is a browser's incarnation as a card shows it: its
+// first 32 hex digits, the hyphens of a UUID left out.
+func browserIncarnation(session string) string {
+	return cardDigest(strings.ReplaceAll(session, "-", ""))
 }
 
 // driveURL sets *raw to the address as the browser serializes it, or

@@ -834,6 +834,26 @@ func TestDailyBrowserStepsCheckedBeforeTheBrowser(t *testing.T) {
 	}
 }
 
+// TestDailyBrowserIncarnationIsHexDigits: a browser whose incarnation is a
+// UUID is shown as its first 32 hex digits, without hyphens.
+func TestDailyBrowserIncarnationIsHexDigits(t *testing.T) {
+	t.Parallel()
+	const uuid = "d059f243-0d9a-4d49-b79c-fd51f029aa11"
+	e, dev := newDriveEnv(t)
+	dev.mu.Lock()
+	dev.browser.session, dev.browser.page.SessionID = uuid, uuid
+	dev.mu.Unlock()
+	for _, p := range []protocol.DailyDriveParams{
+		e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10}),
+		{Action: protocol.DailyDriveBrowserOpen, RunID: string(e.run.ID), URL: "http://localhost:3000/"},
+	} {
+		card := mustDriveCard(t, e, p)
+		if i := slices.IndexFunc(card.Card.Facts, func(f protocol.DailyFact) bool { return f.Name == "incarnation" }); i < 0 || card.Card.Facts[i].Value != "d059f2430d9a4d49b79cfd51f029aa11" {
+			t.Errorf("%s facts = %+v, want the incarnation as 32 hex digits", p.Action, card.Card.Facts)
+		}
+	}
+}
+
 // TestDailyStepRanOnlyByItsOwnCall: a step counts as run when its own call
 // took effect: a reset whose page check is ended after it read the pages
 // is not sent and not counted, and a capture delete that took effect
