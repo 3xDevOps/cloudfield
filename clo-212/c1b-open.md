@@ -23,7 +23,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Carried sets and owner request | landed | 0 | rounds and security pass done | 0 |
 | Agent project settings at the reset (ASK 46) | landed | 0 | two rounds, a security read and two reads of its fixes done | 0 |
 | Work strip and start request pictures | landed; pictures at `94a83b2dd` in the PR | 0 | two rounds, a security read and a design review done | 0 |
-| Wiring, first step (ASK 54 ruled: build) | on `cloudfield/c1b-wiring-1` at `9921f57f9`; whole range read by two readers | 15 from one reader (6 high, 7 medium, 2 low), none from the other; with lanes D, B and A | their fixes, a second round on the fixes, then its own security pass | 10-16 |
+| Wiring, first step (ASK 54 ruled: build) | on `cloudfield/c1b-wiring-1` at `8fc51ce39`, fixes of the first round in; landing run green | 15 from the first round, fixed; second round reading the fixes (two readers) | second round's findings fixed with a failing-first test each, then its own security pass | 4-8 |
 | Early whole-release read (ASK 54 ruled) | both readers done; fixes of lanes B, A and F landed, release at `72527fa5b`; lane D's three are in the wiring range | 16 from two readers (three shared): 13 landed, 3 in the wiring range | each with a test that fails without it, read again at the final whole-release pass | 0 (the rest is under Wiring) |
 | Judge wiring (fact readers and condition registration) | not started; lane D, its own range after the wiring range lands; until it lands every level-grant answer is a card | 0 | tests first, two readers and a security pass | 10-16 |
 
