@@ -100,7 +100,7 @@ func (m moved) sentence() string {
 	}
 	to := shellQuote(m.To)
 	if m.Kind == movedModules {
-		return "The commits of this checkout's submodules in .git/modules were moved to " + to + "; mv " + to + " .git/modules puts them back."
+		return "The commits of this checkout's submodules in .git/modules were moved to " + to + "; mv -- " + to + " .git/modules puts them back."
 	}
 	prefix, tail := "", ""
 	if m.Kind == movedSubmodule {
@@ -111,9 +111,9 @@ func (m moved) sentence() string {
 	}
 	path := shellQuote(m.Path)
 	if m.Kind == movedSubmodule {
-		return prefix + path + " was moved to " + to + tail + "; git submodule update --init " + path + " checks it out again."
+		return prefix + path + " was moved to " + to + tail + "; git submodule update --init -- " + restoreArg(m.Path) + " checks it out again."
 	}
-	return path + " was moved to " + to + "; mv " + to + " " + path + " puts it back."
+	return path + " was moved to " + to + "; mv -- " + to + " " + restoreArg(m.Path) + " puts it back."
 }
 
 // settings reports whether m is agent settings a reset set aside.
@@ -137,6 +137,16 @@ func unseen(r rune) bool {
 // shellQuote is s in single quotes for a POSIX shell.
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// restoreArg is the path p of the work tree quoted for a command that puts
+// something back, starting with ./ when p starts with -, so no command
+// reads it as an option.
+func restoreArg(p string) string {
+	if strings.HasPrefix(p, "-") {
+		p = "./" + p
+	}
+	return shellQuote(p)
 }
 
 // fileOwner is the user and group that own a file.

@@ -111,9 +111,9 @@ func TestResetCarriedGitLeavesNoNestedGitDirectory(t *testing.T) {
 	}
 	notes := strings.Join(reset.Notes, "\n")
 	for _, want := range []string{
-		"'wt' was moved to '" + aside + "/1'; mv '" + aside + "/1' 'wt' puts it back.",
-		"'tools/x' was moved to '" + aside + "/2'; mv '" + aside + "/2' 'tools/x' puts it back.",
-		"'vendor/x/.git' was moved to '" + aside + "/3'; mv '" + aside + "/3' 'vendor/x/.git' puts it back.",
+		"'wt' was moved to '" + aside + "/1'; mv -- '" + aside + "/1' 'wt' puts it back.",
+		"'tools/x' was moved to '" + aside + "/2'; mv -- '" + aside + "/2' 'tools/x' puts it back.",
+		"'vendor/x/.git' was moved to '" + aside + "/3'; mv -- '" + aside + "/3' 'vendor/x/.git' puts it back.",
 		setAsideKept,
 	} {
 		if !strings.Contains(notes, want) {
@@ -144,8 +144,8 @@ func TestResetCarriedGitSubmoduleChecksOutAgain(t *testing.T) {
 	runCheckoutGit(t, checkout, "status", "--porcelain")
 	aside := asideOf(t, checkout)
 	want := []string{
-		"The commits of this checkout's submodules in .git/modules were moved to '" + aside + "/1'; mv '" + aside + "/1' .git/modules puts them back.",
-		"Submodule 'lib' was moved to '" + aside + "/2' with any uncommitted work in it; git submodule update --init 'lib' checks it out again.",
+		"The commits of this checkout's submodules in .git/modules were moved to '" + aside + "/1'; mv -- '" + aside + "/1' .git/modules puts them back.",
+		"Submodule 'lib' was moved to '" + aside + "/2' with any uncommitted work in it; git submodule update --init -- 'lib' checks it out again.",
 		setAsideKept,
 	}
 	if !slices.Equal(reset.Notes, want) {
@@ -289,7 +289,7 @@ func TestResetCarriedGitRetryNamesTheFirstAttempt(t *testing.T) {
 			t.Errorf("the retry names %v, want %s among them", reset.Removed, want)
 		}
 	}
-	line := "'" + long + "' was moved to '" + aside + "/1'; mv '" + aside + "/1' '" + long + "' puts it back."
+	line := "'" + long + "' was moved to '" + aside + "/1'; mv -- '" + aside + "/1' '" + long + "' puts it back."
 	if !slices.Equal(reset.Notes, []string{line, setAsideKept}) {
 		t.Errorf("the retry notes %q, want %q", reset.Notes, line)
 	}

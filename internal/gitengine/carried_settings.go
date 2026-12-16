@@ -249,7 +249,7 @@ func settingsMoves(settings, links []string) []moved {
 func (m moved) settingsSentence() string {
 	to := shellQuote(m.To)
 	if m.Kind == movedGeminiEnv {
-		return "'.env', new or changed since the base commit, was moved to " + to + " because Gemini loads it as the session's environment; mv " + to + " '.env' puts it back."
+		return "'.env', new or changed since the base commit, was moved to " + to + " because Gemini loads it as the session's environment; mv -- " + to + " '.env' puts it back."
 	}
 	what, how := "Agent settings file ", ", new or changed since the base commit, was moved to "
 	switch m.Kind {
@@ -262,5 +262,5 @@ func (m moved) settingsSentence() string {
 		return what + noteName(m.Path) + how + to + "; its name cannot go in a command line here, so move it back by hand."
 	}
 	path := shellQuote(m.Path)
-	return what + path + how + to + "; mv " + to + " " + path + " puts it back."
+	return what + path + how + to + "; mv -- " + to + " " + restoreArg(m.Path) + " puts it back."
 }

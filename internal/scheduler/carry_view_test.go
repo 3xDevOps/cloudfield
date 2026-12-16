@@ -638,7 +638,7 @@ func TestResetNotesGiveEveryRestoreLineByCheckout(t *testing.T) {
 	}
 	var moved []string
 	for i := range 33 {
-		moved = append(moved, fmt.Sprintf("'tools/%d' was moved to '.git/cloudfield-set-aside-1/%d'; mv '.git/cloudfield-set-aside-1/%d' 'tools/%d' puts it back.", i, i+1, i+1, i))
+		moved = append(moved, fmt.Sprintf("'tools/%d' was moved to '.git/cloudfield-set-aside-1/%d'; mv -- '.git/cloudfield-set-aside-1/%d' 'tools/%d' puts it back.", i, i+1, i+1, i))
 	}
 	e.git.mu.Lock()
 	e.git.resetRemoved = map[domain.RunID]guest.Reset{

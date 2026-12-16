@@ -64,7 +64,7 @@ func commitAll(t *testing.T, checkout string) string {
 // names rel as moved.
 func restoreBySh(t *testing.T, checkout string, notes []string, rel string) {
 	t.Helper()
-	quoted := shellQuote(rel)
+	quoted := restoreArg(rel)
 	for _, n := range notes {
 		if !strings.Contains(n, " "+quoted+" puts it back.") {
 			continue

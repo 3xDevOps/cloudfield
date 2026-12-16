@@ -1170,8 +1170,9 @@ checkout the session keeps before the agent runs:
   with files in it and `.git/modules`, which holds the submodules'
   commits, are moved under a new `.git/cloudfield-set-aside-<random>/`,
   with any uncommitted work in them. The note gives, with each path in
-  single quotes, the command that puts each back: `mv <to> <path>`, or
-  `git submodule update --init <path>` for a submodule; a path with a
+  single quotes, the command that puts each back: `mv -- <to> <path>`, or
+  `git submodule update --init -- <path>` for a submodule, with `./`
+  before a path that starts with `-`; a path with a
   control character gets no command. What was set aside keeps the git
   settings and hooks the carried session wrote; read them before you use
   it. A `.git` file below the top of the work tree is removed.
@@ -1216,7 +1217,7 @@ checkout the session keeps before the agent runs:
   file reached only through a symlinked folder is not moved and is named
   with the other changed paths. A settings folder with more than 32 new or
   changed files is moved whole. The note gives, for each, the command
-  that puts it back, `mv <to> <path>`; the agent settings set aside can
+  that puts it back, `mv -- <to> <path>`; the agent settings set aside can
   run commands or change what the agent may do, so read them before you
   put them back.
 - The reset decides what is new or changed by comparing the work tree

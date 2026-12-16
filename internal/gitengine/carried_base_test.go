@@ -225,3 +225,37 @@ func TestResetCountsATooLargeBaseAsUnread(t *testing.T) {
 		t.Errorf("notes %q, want %q", reset.Notes, want)
 	}
 }
+
+// A restore line reads a path starting with - as a path: each one runs
+// with sh and puts the file, folder or repository back where it was.
+func TestRestoreLinesReadADashPathAsAPath(t *testing.T) {
+	checkout := committedCheckout(t)
+	base := commitAll(t, checkout)
+	var many []string
+	for i := range maxSettingsInDir + 1 {
+		many = append(many, "-tbig/.claude/skills/s-"+strconv.Itoa(i)+"/SKILL.md")
+	}
+	writeTree(t, checkout, "planted\n", append(many, "-tx/.claude/skills/a/SKILL.md", "--x/.claude/skills/a/SKILL.md")...)
+	writeExec(t, filepath.Join(checkout, "-trepo", ".git", "HEAD"), "ref: refs/heads/main\n")
+
+	reset, err := ResetCarriedGit(checkout, base, freshOf(t), resetGitIn(checkout))
+	if err != nil {
+		t.Fatal(err)
+	}
+	aside := asideOf(t, checkout)
+	if want := "Agent settings file '-tx/.claude/skills/a/SKILL.md', new or changed since the base commit, was moved to '" + aside + "/4'; mv -- '" + aside + "/4' './-tx/.claude/skills/a/SKILL.md' puts it back."; !slices.Contains(reset.Notes, want) {
+		t.Errorf("notes %q, want %q", reset.Notes, want)
+	}
+	const to = ".git/cloudfield-set-aside-0123456789abcdef/1"
+	if got, want := (moved{Kind: movedGeminiEnv, Path: geminiEnv, To: to}).sentence(), "'.env', new or changed since the base commit, was moved to '"+to+"' because Gemini loads it as the session's environment; mv -- '"+to+"' '.env' puts it back."; got != want {
+		t.Errorf("the .env line is %q, want %q", got, want)
+	}
+	for _, rel := range []string{"-trepo/.git", "--x/.claude/skills/a/SKILL.md", "-tbig/.claude/skills", "-tx/.claude/skills/a/SKILL.md"} {
+		restoreBySh(t, checkout, reset.Notes, rel)
+	}
+	for _, rel := range append(many, "-tx/.claude/skills/a/SKILL.md", "--x/.claude/skills/a/SKILL.md", "-trepo/.git/HEAD") {
+		if _, statErr := os.Lstat(filepath.Join(checkout, filepath.FromSlash(rel))); statErr != nil {
+			t.Errorf("%s after the restore lines: %v", rel, statErr)
+		}
+	}
+}
