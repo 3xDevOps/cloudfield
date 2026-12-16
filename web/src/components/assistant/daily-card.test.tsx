@@ -504,6 +504,15 @@ describe('a terminal card', () => {
     expect(screen.queryByText('✓ 2')).toBeNull()
   })
 
+  it('when a stop is not confirmed, says so and marks nothing sent', () => {
+    const why = "Stop not confirmed: terminal tab-1's process was not seen to end; it may still be running."
+    render(<ActionCard action={action('failed', why)} />)
+    expect(screen.getByText(why)).toBeTruthy()
+    expect(screen.getByText('not confirmed')).toBeTruthy()
+    expect(screen.queryByText('Can no longer run.')).toBeNull()
+    expect(screen.queryByText('✓ 1')).toBeNull()
+  })
+
   it('once done, marks every step', () => {
     render(<ActionCard action={action('succeeded')} />)
     for (const n of ['✓ 1', '✓ 2', '✓ 3']) expect(screen.getByText(n)).toBeTruthy()

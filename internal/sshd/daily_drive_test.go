@@ -704,10 +704,17 @@ func TestTerminalStopNeedsAConfirmedEnd(t *testing.T) {
 	dev.stopLate = true
 	card := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalStop, RunID: string(e.run.ID), Terminal: "shell"})
 	_, perr := runDrive(t, e, e.member.ID, "card-stop-late", card, card.Params)
-	if want := "Stopped at step 1: terminal shell did not confirm that its process ended; it may still be running"; perr == nil || perr.Message != want {
+	if want := "Stop not confirmed: terminal shell's process was not seen to end; it may still be running."; perr == nil || perr.Message != want {
 		t.Fatalf("stop that timed out = %+v, want %q", perr, want)
 	}
 	surfaceFree(t, e, shellOne)
+	entries, err := e.db.ListAudit(t.Context(), store.AuditQuery{Member: e.member.ID, Method: protocol.MethodDailyDrive, Limit: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Code == 0 || entries[0].Approval != store.ApprovalCard || entries[0].CardID != "card-stop-late" {
+		t.Fatalf("audit = %+v, want a failed call from card-stop-late", entries)
+	}
 }
 
 // TestDriveCardRunsAfterARetitle: the session's title, shown on the card,

@@ -585,6 +585,10 @@ one, and the card says why:
   `Stopped at step 2: the Assistant was paused.`
 - `Stopped at step 2: 2 minutes passed.`
 
+A stop card succeeds only when the shell's process is seen to end. Otherwise
+the card, the Assistant's tool result and its record of the card fail with
+`Stop not confirmed: terminal tab-1's process was not seen to end; it may still be running.`
+
 A server restart ends them too. Your steer on the session, your membership
 and the session's login are read again before each step. A card that ran
 marks each step it sent with ✓. The Assistant reads back the shell's name,

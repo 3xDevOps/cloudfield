@@ -48,6 +48,10 @@ var (
 	errDriveTime  = errors.New("2 minutes passed")
 )
 
+// errStopUnconfirmed is a terminal stop whose process was not seen to end
+// by the stop's deadline.
+var errStopUnconfirmed = errors.New("terminal stop not confirmed")
+
 // driveBatches are the batches running cards of members run, by card id,
 // so the card's Stop, Assistant Off and Assistant Pause end them. A Stop
 // on a running card whose call has not arrived yet is kept until it does.
@@ -573,7 +577,7 @@ func (s *Server) terminalBatch(member domain.MemberID, c driveChange) driveSurfa
 			err := s.devCallErr(ctx, member, c.run, protocol.MethodDevTerminalStop, protocol.DevTerminalStopParams{DevTerminalTarget: target, DevControlFence: hold.fence}, &stopped)
 			out.Terminal = cutTerminal(stopped.Terminal)
 			if err == nil && (!stopped.Stopped || stopped.TimedOut) {
-				err = fmt.Errorf("terminal %s did not confirm that its process ended; it may still be running", c.terminal.TerminalID)
+				err = errStopUnconfirmed
 			}
 			return err
 		}
@@ -631,6 +635,9 @@ func (s *Server) driveBatch(ctx context.Context, member domain.MemberID, card st
 			}
 			if errors.Is(err, control.ErrStale) {
 				return nil, s.tookOver(ctx, member, c, hold, b.name, i+1)
+			}
+			if errors.Is(err, errStopUnconfirmed) {
+				return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Stop not confirmed: terminal %s's process was not seen to end; it may still be running.", b.name)}
 			}
 			return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Stopped at step %d: %s", i+1, rpcError(err).Message)}
 		}
