@@ -46,12 +46,13 @@ func unprotect(t *testing.T, e *testEnv, run domain.RunID) {
 	}
 }
 
-// toldTheSender checks that message id reads want, with the reason the
-// session's protection gives, and that the room published it as want: the
-// event the dashboard reads the sender's row again on, and the CLI's
+// toldTheSender checks that message id reads cancelled, with the reason the
+// session's protection gives, and that the room published it as cancelled:
+// the event the dashboard reads the sender's row again on, and the CLI's
 // timeline prints.
-func toldTheSender(t *testing.T, e *testEnv, sub events.Subscription, id string, want store.RoomMessageState) {
+func toldTheSender(t *testing.T, e *testEnv, sub events.Subscription, id string) {
 	t.Helper()
+	const want = store.RoomMessageCancelled
 	m, err := e.db.GetRoomMessage(t.Context(), id)
 	if err != nil {
 		t.Fatal(err)
@@ -151,7 +152,7 @@ func TestProtectCancelsAMessageWaitingForTheMemberInControl(t *testing.T) {
 		t.Fatalf("post = %+v, %v; want it queued for the member in control", r.Message, err)
 	}
 	protect(t, e, room, run.ID)
-	toldTheSender(t, e, sub, r.Message.ID, store.RoomMessageCancelled)
+	toldTheSender(t, e, sub, r.Message.ID)
 }
 
 func TestProtectCancelsAMessageQueuedBehindTheTurn(t *testing.T) {
@@ -161,7 +162,7 @@ func TestProtectCancelsAMessageQueuedBehindTheTurn(t *testing.T) {
 	room, send, sub := protectedRoom(t, e, run)
 	id := queuedSend(t, send, body)
 	protect(t, e, room, run.ID)
-	toldTheSender(t, e, sub, id, store.RoomMessageCancelled)
+	toldTheSender(t, e, sub, id)
 	endTheTurn(t, e, run.ID)
 	if n := sentTimes(t, e, run.ID, body); n != 0 {
 		t.Fatalf("the agent got the cancelled message %d times", n)
@@ -175,7 +176,7 @@ func TestProtectCancelsMessagesHeldWhileTheSandboxIsAway(t *testing.T) {
 	room, send, sub := protectedRoom(t, e, run)
 	id := queuedSend(t, send, body)
 	protect(t, e, room, run.ID)
-	toldTheSender(t, e, sub, id, store.RoomMessageCancelled)
+	toldTheSender(t, e, sub, id)
 	if err := e.sched.WakeRun(t.Context(), run.ID, e.member.ID); err != nil {
 		t.Fatalf("WakeRun: %v", err)
 	}
@@ -210,7 +211,7 @@ func TestProtectCancelsAMessageKeptWhileTheSessionIsSaved(t *testing.T) {
 	const body = "behind the saved turn"
 	e, mr, run, room, sub, id := savedSession(t, body)
 	protect(t, e, room, run.ID)
-	toldTheSender(t, e, sub, id, store.RoomMessageCancelled)
+	toldTheSender(t, e, sub, id)
 	mr.setAvailable(wakeMemory)
 	e.guard(t)
 	if woken := e.sched.acp.session(run.ID); woken == nil || woken.State().Queued != 0 {
@@ -237,7 +238,7 @@ func heldWhileOpening(t *testing.T, between func(*testEnv, domain.RunID)) {
 	room, send, sub := protectedRoom(t, e, run)
 	id := queuedSend(t, send, "while it opens")
 	protect(t, e, room, run.ID)
-	toldTheSender(t, e, sub, id, store.RoomMessageCancelled)
+	toldTheSender(t, e, sub, id)
 	between(e, run.ID)
 	open(nil)
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
@@ -326,7 +327,7 @@ func TestASavedMessageTakenUpDuringProtectIsNeverDelivered(t *testing.T) {
 		t.Fatalf("the save kept %d prompts, want the message", len(taken))
 	}
 	protect(t, e, room, run.ID)
-	toldTheSender(t, e, sub, id, store.RoomMessageCancelled)
+	toldTheSender(t, e, sub, id)
 	unprotect(t, e, run.ID)
 	mr.setAvailable(wakeMemory)
 	e.guard(t)
@@ -385,7 +386,7 @@ func TestDeliverNowAfterProtectSendsNothing(t *testing.T) {
 		if err != nil || r.Outcome != "" || r.Message.State != store.RoomMessageCancelled {
 			t.Fatalf("deliver now = %+v, %v; want nothing sent and the cancelled row", r, err)
 		}
-		toldTheSender(t, e, sub, id, store.RoomMessageCancelled)
+		toldTheSender(t, e, sub, id)
 		if n := sentTimes(t, e, run.ID, body); n != 0 {
 			t.Fatalf("the agent got the message %d times", n)
 		}
@@ -400,7 +401,7 @@ func TestUnprotectLetsLaterMessagesThroughUntilProtectedAgain(t *testing.T) {
 	room, send, sub := protectedRoom(t, e, run)
 	first := queuedSend(t, send, "first protection")
 	protect(t, e, room, run.ID)
-	toldTheSender(t, e, sub, first, store.RoomMessageCancelled)
+	toldTheSender(t, e, sub, first)
 	unprotect(t, e, run.ID)
 	through := queuedSend(t, send, acpmock.PromptThink)
 	again := queuedSend(t, send, "second protection")
@@ -420,7 +421,7 @@ func TestUnprotectLetsLaterMessagesThroughUntilProtectedAgain(t *testing.T) {
 		t.Fatalf("%d prompts wait behind the new turn, want the second message", sess.State().Queued)
 	}
 	protect(t, e, room, run.ID)
-	toldTheSender(t, e, sub, again, store.RoomMessageCancelled)
+	toldTheSender(t, e, sub, again)
 }
 
 // Whether a session takes a message is the store's protection alone:

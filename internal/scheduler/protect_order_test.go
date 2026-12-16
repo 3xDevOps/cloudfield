@@ -28,7 +28,7 @@ func TestATurnEndingDuringProtectLeavesNoMessageQueued(t *testing.T) {
 	})
 	id := queuedSend(t, send, body)
 	protect(t, e, room, run.ID)
-	toldTheSender(t, e, sub, id, store.RoomMessageCancelled)
+	toldTheSender(t, e, sub, id)
 	if n := sentTimes(t, e, run.ID, body); n != 0 {
 		t.Fatalf("the agent got the cancelled message %d times", n)
 	}
@@ -89,7 +89,7 @@ func TestAMessageSentDuringProtectIsCancelledOrTaken(t *testing.T) {
 	case <-time.After(waitTimeout):
 		t.Fatal("the message was never recorded as sent")
 	}
-	toldTheSender(t, e, sub, r.Message.ID, store.RoomMessageCancelled)
+	toldTheSender(t, e, sub, r.Message.ID)
 	endTheTurn(t, e, run.ID)
 	if n := sentTimes(t, e, run.ID, body); n != 0 {
 		t.Fatalf("the agent got the cancelled message %d times", n)
@@ -119,7 +119,7 @@ func TestAHeldMessageIsTypedOnlyIfStillWaiting(t *testing.T) {
 			// typed it yet.
 			once.Do(func() {
 				protect(t, e.testEnv, room, r)
-				toldTheSender(t, e.testEnv, sub, id, store.RoomMessageCancelled)
+				toldTheSender(t, e.testEnv, sub, id)
 			})
 		}
 		return room.HoldChanged(r, messages)
@@ -224,7 +224,7 @@ func TestAMessageHeldAcrossAReleaseStaysCancelledAfterUnprotect(t *testing.T) {
 	id := queuedSend(t, send, body)
 	e.sched.keepingHeld(run.ID, func() {
 		protect(t, e, room, run.ID)
-		toldTheSender(t, e, sub, id, store.RoomMessageCancelled)
+		toldTheSender(t, e, sub, id)
 		unprotect(t, e, run.ID)
 	})
 	if err := e.sched.WakeRun(t.Context(), run.ID, e.member.ID); err != nil {

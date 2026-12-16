@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	acp "github.com/coder/acp-go-sdk"
 )
@@ -76,6 +77,38 @@ func TestAMessageNotTakenReachesNoAgent(t *testing.T) {
 	a.await(t, "prompt first", "take d", "take a", "take b", "prompt b", "take c")
 }
 
+// A person's message queued behind an autonomous turn is taken when that
+// turn ends; one whose take is refused reaches no agent and its sender is
+// told.
+func TestAMessageQueuedBehindAnAutonomousTurnIsTakenAtItsEnd(t *testing.T) {
+	m := workflowAgent(t)
+	s, rec := startMock(t, m, Config{ClaudeCode: true, Take: func(string) error { return ErrNotTaken }})
+	if _, err := s.Prompt(context.Background(), textPrompt("go"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	rec.waitStates(t, "working:prompt", "working:background")
+	m.chunk("finished")
+	waitFor(t, "autonomous turn", func() bool { return s.State().TurnInFlight })
+	told := make(chan error, 1)
+	if r, err := s.Prompt(WithTag(context.Background(), "later"), textPrompt("later"), false, func(_ bool, err error) { told <- err }); err != nil || r.Outcome != OutcomeQueued {
+		t.Fatalf("Prompt = %+v, %v, want queued", r, err)
+	}
+	m.workflowDone()
+	m.marker()
+	select {
+	case err := <-told:
+		if !errors.Is(err, ErrNotTaken) {
+			t.Fatalf("the sender was told %v, want ErrNotTaken", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the sender was never told")
+	}
+	rec.waitFinished(t)
+	if m.prompts() != 1 {
+		t.Fatalf("the agent got %d prompts, want the first alone", m.prompts())
+	}
+}
+
 // A steer the agent answers promptRequired did not reach it: the message
 // waits again before it is handed over anew, and a give-back that is
 // refused, as once the session is protected, sends it nowhere.
@@ -98,10 +131,10 @@ func TestASteerTheAgentDidNotGetIsGivenBackBeforeItIsHandedOverAgain(t *testing.
 		close(a.release)
 		rec.waitIdle(t)
 		close(answer)
-		err := <-steered
+		steerErr := <-steered
 		if refuse {
-			if !errors.Is(err, ErrNotTaken) {
-				t.Fatalf("SteerQueued with the give-back refused = %v, want ErrNotTaken", err)
+			if !errors.Is(steerErr, ErrNotTaken) {
+				t.Fatalf("SteerQueued with the give-back refused = %v, want ErrNotTaken", steerErr)
 			}
 			if err := reports["a"].next(t); !errors.Is(err, ErrNotTaken) {
 				t.Fatalf("a reported %v, want ErrNotTaken", err)
@@ -109,8 +142,8 @@ func TestASteerTheAgentDidNotGetIsGivenBackBeforeItIsHandedOverAgain(t *testing.
 			a.await(t, "prompt first", "take a", "steer a", "give back a")
 			continue
 		}
-		if err != nil {
-			t.Fatal(err)
+		if steerErr != nil {
+			t.Fatal(steerErr)
 		}
 		if err := reports["a"].next(t); err != nil {
 			t.Fatal(err)

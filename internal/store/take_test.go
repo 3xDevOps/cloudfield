@@ -9,12 +9,11 @@ import (
 )
 
 // waitingSteer stores a steer that waits behind its session's agent's turn,
-// in one session of its own, sent by via.
-func waitingSteer(t *testing.T, db *DB, key, via string) *RoomMessage {
+// in one session of its own.
+func waitingSteer(t *testing.T, db *DB, key string) *RoomMessage {
 	t.Helper()
 	ctx := context.Background()
 	msg := testRoomMessage(t, db, RoomMessageSteerRequest, key)
-	msg.Via = via
 	if _, err := db.CreateClaimedRoomMessage(ctx, msg); err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +38,7 @@ func protectRun(t *testing.T, db *DB, msg *RoomMessage) []*RoomMessage {
 func TestACancelledMessageCannotBeTaken(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
-	msg := waitingSteer(t, db, "cancelled", "")
+	msg := waitingSteer(t, db, "cancelled")
 	if cancelled := protectRun(t, db, msg); len(cancelled) != 1 || cancelled[0].State != RoomMessageCancelled || *cancelled[0].Failure != ProtectedFailure {
 		t.Fatalf("protection cancelled %+v; want the waiting message, with the protection's reason", cancelled)
 	}
@@ -54,7 +53,7 @@ func TestACancelledMessageCannotBeTaken(t *testing.T) {
 func TestATakenMessageIsNotCancelledByProtect(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
-	msg := waitingSteer(t, db, "taken", "")
+	msg := waitingSteer(t, db, "taken")
 	if taken, err := db.TakeRoomMessage(ctx, msg.ID); err != nil || !taken {
 		t.Fatalf("take = (%v, %v)", taken, err)
 	}
@@ -74,7 +73,7 @@ func TestATakenMessageIsNotCancelledByProtect(t *testing.T) {
 func TestAGivenBackMessageWaitsAgainUnlessTheSessionIsProtected(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
-	msg := waitingSteer(t, db, "given back", "")
+	msg := waitingSteer(t, db, "given back")
 	for _, protected := range []bool{false, true} {
 		if taken, err := db.TakeRoomMessage(ctx, msg.ID); err != nil || !taken {
 			t.Fatalf("take = (%v, %v)", taken, err)
@@ -96,7 +95,7 @@ func TestAGivenBackMessageWaitsAgainUnlessTheSessionIsProtected(t *testing.T) {
 func TestATakenMessageTheAgentRefusedIsNotSent(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
-	msg := waitingSteer(t, db, "refused", "")
+	msg := waitingSteer(t, db, "refused")
 	if taken, err := db.TakeRoomMessage(ctx, msg.ID); err != nil || !taken {
 		t.Fatalf("take = (%v, %v)", taken, err)
 	}

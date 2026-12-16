@@ -53,12 +53,12 @@ func TestAModeratedMessageIsNotDeliveredAfterProtectAndUnprotect(t *testing.T) {
 				done      = make(chan error, 1)
 			)
 			protectAndUnprotect := func() {
-				err := service.Protect(ctx, run.ID, owner.ID)
+				protectErr := service.Protect(ctx, run.ID, owner.ID)
 				protected.Store(true)
-				if err == nil {
-					_, err = st.SetRunProtectedAndCancelQueuedSteerRequests(ctx, run.ID, false, owner.ID, clock.Now())
+				if protectErr == nil {
+					_, protectErr = st.SetRunProtectedAndCancelQueuedSteerRequests(ctx, run.ID, false, owner.ID, clock.Now())
 				}
-				done <- err
+				done <- protectErr
 			}
 			hooked := wonClaimStore{collabStore: st, claimed: func() {
 				once.Do(func() {
