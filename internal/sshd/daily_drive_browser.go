@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/3xDevOps/cloudfield/internal/browser"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
@@ -427,7 +428,11 @@ func (s *Server) browserBatch(member domain.MemberID, c driveChange) driveSurfac
 					return err
 				}
 				var reset protocol.DevBrowserResetResult
-				err = s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserReset, protocol.DevBrowserResetParams{DevBrowserTarget: target(hold).DevBrowserTarget, DevControlFence: hold.fence}, &reset)
+				err = s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserReset, protocol.DevBrowserResetParams{DevBrowserTarget: target(hold).DevBrowserTarget, DevControlFence: hold.fence,
+					PageID: page.PageID, PageRevision: page.PageRevision, Host: approved}, &reset)
+				if refused := (*browser.Error)(nil); errors.As(err, &refused) && refused.Code == "stale_target" {
+					err = errNotReset
+				}
 			case protocol.DailyStepScroll:
 				err = s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserAction, protocol.DevBrowserActionParams{DevBrowserPageTarget: target(hold), DevControlFence: hold.fence,
 					Action: step.Kind, ViewportID: page.ViewportID, X: float64(page.Width / 2), Y: float64(page.Height / 2), DeltaX: step.DeltaX, DeltaY: step.DeltaY}, &next)
@@ -457,6 +462,8 @@ func (s *Server) browserBatch(member domain.MemberID, c driveChange) driveSurfac
 	return b
 }
 
+var errNotReset = &protocol.Error{Code: protocol.CodeConflict, Message: "the page changed; the browser was not reset."}
+
 // samePage refuses a reset once the selected page is not the one, at the
 // revision, the steps before it left: a reset closes every page.
 func (s *Server) samePage(ctx context.Context, member domain.MemberID, c driveChange, page protocol.DevBrowserPageTarget) error {
@@ -467,7 +474,7 @@ func (s *Server) samePage(ctx context.Context, member domain.MemberID, c driveCh
 	if pages.SelectedPageID != page.PageID || !slices.ContainsFunc(pages.Pages, func(p protocol.DevBrowserPage) bool {
 		return p.PageID == page.PageID && p.PageRevision == page.PageRevision
 	}) {
-		return &protocol.Error{Code: protocol.CodeConflict, Message: "the page changed; the browser was not reset."}
+		return errNotReset
 	}
 	return nil
 }

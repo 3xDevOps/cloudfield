@@ -285,6 +285,12 @@ export class BrowserSession {
     if (request.operation === 'pages') return this.list();
     if (request.operation === 'reset') {
       requireValue(request.session_id === this.sessionID, 'Browser session changed', 'stale_target');
+      if (request.page_id !== undefined || request.page_revision !== undefined || request.host !== undefined) {
+        const state = this.pages.get(request.page_id);
+        let host = '';
+        try { host = new URL(state?.page.url()).host; } catch { host = ''; }
+        requireValue(state && !state.page.isClosed() && this.selected === request.page_id && state.revision === request.page_revision && host === (request.host ?? ''), 'Page changed before reset', 'stale_target');
+      }
       this.resetting = true;
       try {
         const old = this.context;

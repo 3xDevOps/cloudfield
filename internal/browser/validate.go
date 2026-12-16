@@ -51,6 +51,9 @@ func (r Request) Validate() error {
 		if !identity(r.SessionID) {
 			return invalid("current browser context is required")
 		}
+		if (r.PageID != "" || r.PageRevision != 0 || r.Host != "") && (r.validateTarget() != nil || len(r.Host) > 256) {
+			return invalid("a reset bound to a page names its page and revision")
+		}
 		return nil
 	case "open":
 		if len(r.SessionID) > 256 {

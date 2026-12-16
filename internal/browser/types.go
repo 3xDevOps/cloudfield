@@ -42,6 +42,7 @@ type Request struct {
 	MaxChars     int      `json:"max_chars,omitempty"`
 	After        uint64   `json:"after,omitempty"`
 	FullPage     bool     `json:"full_page,omitempty"`
+	Host         string   `json:"host,omitempty"`
 }
 
 type Page struct {

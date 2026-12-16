@@ -256,7 +256,13 @@ func (d *driveDev) browserCall(run domain.Run, p control.Principal, method strin
 		if err := json.Unmarshal(raw, &req); err != nil {
 			return nil, err, true
 		}
-		err := fenced(req.SessionID, req.DevControlFence, "reset", func() {
+		d.mu.Lock()
+		moved := req.PageID != d.browser.page.PageID || req.PageRevision != d.browser.page.PageRevision || req.Host != hostOf(d.browser.page.URL)
+		d.mu.Unlock()
+		if moved {
+			return nil, fmt.Errorf("browser reset: %w", &browser.Error{Code: "stale_target", Message: "Page changed before reset"}), true
+		}
+		err := fenced(req.SessionID, req.DevControlFence, fmt.Sprintf("reset:%s:%d:%s", req.PageID, req.PageRevision, req.Host), func() {
 			d.browser.session, d.browser.page = browserTwo, protocol.DevBrowserPage{}
 		})
 		return protocol.DevBrowserResetResult{SessionID: browserTwo}, err, true
@@ -668,6 +674,38 @@ func TestDailyBrowserEveryStepStaysOnItsHost(t *testing.T) {
 	}
 	if got := dev.sent("reset"); len(got) != 0 {
 		t.Fatalf("sent %v after the page changed", got)
+	}
+	dev.mu.Lock()
+	dev.before, dev.browser.lands = nil, ""
+	dev.mu.Unlock()
+	reset = mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10}, protocol.DailyStep{Kind: protocol.DailyStepReset}))
+	dev.mu.Lock()
+	dev.before = func(method string) {
+		if method == protocol.MethodDevBrowserReset {
+			dev.mu.Lock()
+			dev.browser.page.PageRevision++
+			dev.mu.Unlock()
+		}
+	}
+	dev.mu.Unlock()
+	if _, perr := runDrive(t, e, e.member.ID, "card-reset-raced", reset, reset.Params); perr == nil || perr.Message != "Stopped at step 2: the page changed; the browser was not reset." {
+		t.Fatalf("reset the browser refused for a changed page = %+v", perr)
+	}
+	if got := dev.sent("reset"); len(got) != 0 {
+		t.Fatalf("sent %v after the page changed", got)
+	}
+	dev.mu.Lock()
+	dev.before = nil
+	dev.mu.Unlock()
+	reset = mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10}, protocol.DailyStep{Kind: protocol.DailyStepReset}))
+	dev.mu.Lock()
+	page := dev.browser.page
+	dev.mu.Unlock()
+	if out, perr := runDrive(t, e, e.member.ID, "card-reset", reset, reset.Params); perr != nil || out.Done != 2 {
+		t.Fatalf("approved reset = %+v, %+v", out, perr)
+	}
+	if got, want := dev.sent("reset"), fmt.Sprintf("reset:%s:%d:localhost:3000", page.PageID, page.PageRevision); !slices.Equal(got, []string{want}) {
+		t.Fatalf("sent %v, want the reset bound to its page: %s", got, want)
 	}
 }
 

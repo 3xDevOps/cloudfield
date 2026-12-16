@@ -701,8 +701,10 @@ Each step that names an element finds it again on the page as it is then.
 None or several there stops the steps before it; a wait until an element is
 hidden is met when the page no longer shows it. Any step that leaves the
 page on another host than the card shows, a click or a reload included,
-stops the steps after it ran. A reset runs only on the page and revision
-the steps before it left:
+stops the steps after it ran. A reset runs only on the page, revision and
+host the steps before it left; the browser checks them again just before it
+closes its pages, and a browser that cannot be reached is not restarted for
+it:
 
 - `Stopped at step 2: the page changed; button Sign in is no longer there.`
 - `Stopped at step 3: the page went to sso.example.com, not localhost:3000.`,

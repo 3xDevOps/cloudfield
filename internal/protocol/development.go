@@ -717,6 +717,12 @@ type DevBrowserNetworkResult struct {
 type DevBrowserResetParams struct {
 	DevBrowserTarget
 	DevControlFence
+	// PageID, PageRevision and Host, when set, bind the reset to the
+	// selected page at that revision on that host; the browser refuses
+	// the reset otherwise.
+	PageID       string `json:"page_id,omitempty"`
+	PageRevision uint64 `json:"page_revision,omitempty"`
+	Host         string `json:"host,omitempty"`
 }
 
 type DevBrowserResetResult struct {

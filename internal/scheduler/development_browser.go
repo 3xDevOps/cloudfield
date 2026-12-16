@@ -159,7 +159,7 @@ func (s *Scheduler) developmentBrowser(ctx context.Context, id domain.RunID, p c
 	}
 	status, client, browserErr := s.browserClient(ctx, live, false)
 	if browserErr != nil {
-		if method == protocol.MethodDevBrowserReset && errors.Is(browserErr, browser.ErrUnavailable) && browserIncarnation(status) != "" {
+		if method == protocol.MethodDevBrowserReset && errors.Is(browserErr, browser.ErrUnavailable) && browserIncarnation(status) != "" && !boundReset(raw) {
 			return s.restartDevelopmentBrowser(ctx, live, p, raw, browserIncarnation(status), auth)
 		}
 		return nil, browserErr
@@ -389,7 +389,7 @@ func (s *Scheduler) developmentBrowser(ctx context.Context, id domain.RunID, p c
 		if err := decodeDevelopment(raw, &p); err != nil {
 			return nil, err
 		}
-		req = browser.Request{Operation: "reset", SessionID: p.SessionID}
+		req = browser.Request{Operation: "reset", SessionID: p.SessionID, PageID: p.PageID, PageRevision: p.PageRevision, Host: p.Host}
 		fence = p.DevControlFence
 		mutation = true
 		convert = func(r browser.Result) (any, error) {
@@ -585,4 +585,12 @@ func (s *Scheduler) restartDevelopmentBrowser(ctx context.Context, live LiveRun,
 	}
 	_, err = s.cfg.Control.RevokeSurface(string(live.Run.ID), browserSurface(session), func() error { return nil })
 	return protocol.DevBrowserResetResult{SessionID: fresh.SessionID}, err
+}
+
+// boundReset reports whether a reset names the page it is for: a browser
+// that cannot be reached is then not restarted, since that would close a
+// page the reset was not checked against.
+func boundReset(raw json.RawMessage) bool {
+	var p protocol.DevBrowserResetParams
+	return json.Unmarshal(raw, &p) == nil && p.PageID != ""
 }

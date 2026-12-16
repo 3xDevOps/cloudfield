@@ -78,6 +78,7 @@ func TestTypedOperationLimits(t *testing.T) {
 		{"open-oversized-empty-url", func(r *Request) { r.Operation = "open"; r.Width = 2561 }},
 		{"unknown-modifier", func(r *Request) { r.Operation = "key"; r.Key = "a"; r.Modifiers = []string{"Hyper"} }},
 		{"pointer-modifiers-not-silent", func(r *Request) { r.Operation = "pointer"; r.Action = "click"; r.Modifiers = []string{"Shift"} }},
+		{"bound-reset-without-revision", func(r *Request) { r.Operation = "reset"; r.PageRevision = 0; r.Host = "localhost:3000" }},
 		{"keydown-modifiers-not-silent", func(r *Request) {
 			r.Operation = "key"
 			r.Action = "down"
@@ -97,6 +98,11 @@ func TestTypedOperationLimits(t *testing.T) {
 	request.Operation, request.MaxNodes, request.MaxChars = "snapshot", 128, 8192
 	if err := request.Validate(); err != nil {
 		t.Fatalf("rejected supported snapshot boundary: %v", err)
+	}
+	request = base
+	request.Operation, request.Host = "reset", "localhost:3000"
+	if err := request.Validate(); err != nil {
+		t.Fatalf("rejected a reset bound to its page: %v", err)
 	}
 	request = base
 	request.Operation, request.X, request.Y = "inspect", 2559, 1599

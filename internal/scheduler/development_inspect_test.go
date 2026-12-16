@@ -16,6 +16,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/browser"
 	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -33,7 +34,10 @@ func (r *companionRuntime) InspectBrowser(context.Context, runtime.ID) (runtime.
 	return r.info, nil
 }
 
-func TestBrowserInspectReadsWithoutControlAndNamesAnOlderCompanion(t *testing.T) {
+// companionFixture launches a session whose browser companion, with
+// session "session", answers each request with handle.
+func companionFixture(t *testing.T, handle func(w http.ResponseWriter, request browser.Request)) (*testEnv, *domain.Run, *http.Server) {
+	t.Helper()
 	// The companion socket's path must stay under the 108-byte AF_UNIX bound.
 	state, err := os.MkdirTemp("", "inspect-")
 	if err != nil {
@@ -66,7 +70,6 @@ func TestBrowserInspectReadsWithoutControlAndNamesAnOlderCompanion(t *testing.T)
 	if err = os.WriteFile(filepath.Join(dir, "state.json"), journal, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var older atomic.Bool
 	listener, err := net.Listen("unix", filepath.Join(dir, "control", "browser.sock"))
 	if err != nil {
 		t.Fatal(err)
@@ -77,8 +80,21 @@ func TestBrowserInspectReadsWithoutControlAndNamesAnOlderCompanion(t *testing.T)
 			return
 		}
 		var request browser.Request
-		if decodeErr := json.NewDecoder(r.Body).Decode(&request); decodeErr != nil || request.Operation != "inspect" || request.ViewportID != "viewport" || request.X != 45 || request.Y != 34 {
-			t.Errorf("companion request = %+v, %v", request, decodeErr)
+		if decodeErr := json.NewDecoder(r.Body).Decode(&request); decodeErr != nil {
+			t.Errorf("companion request: %v", decodeErr)
+		}
+		handle(w, request)
+	})}
+	go func() { _ = companion.Serve(listener) }()
+	t.Cleanup(func() { _ = companion.Close() })
+	return e, run, companion
+}
+
+func TestBrowserInspectReadsWithoutControlAndNamesAnOlderCompanion(t *testing.T) {
+	var older atomic.Bool
+	e, run, _ := companionFixture(t, func(w http.ResponseWriter, request browser.Request) {
+		if request.Operation != "inspect" || request.ViewportID != "viewport" || request.X != 45 || request.Y != 34 {
+			t.Errorf("companion request = %+v", request)
 		}
 		if older.Load() {
 			w.WriteHeader(http.StatusBadRequest)
@@ -86,12 +102,10 @@ func TestBrowserInspectReadsWithoutControlAndNamesAnOlderCompanion(t *testing.T)
 			return
 		}
 		_, _ = w.Write([]byte(`{"page":{"session_id":"session","page_id":"page","page_revision":1,"viewport_id":"viewport","url":"http://127.0.0.1:3000/","title":"","width":800,"height":600},"element":{"tag":"button","role":"button","name":"Save changes","text":"Save","selector":"button#save","attributes":{"id":"save"},"bounds":{"x":40,"y":30,"width":120,"height":36},"html":"<button id=\"save\">Save</button>","styles":{"display":"block"},"component":"App > SaveButton","source":"src/SaveButton.tsx:12:5","frame_url":""}}`))
-	})}
-	go func() { _ = companion.Serve(listener) }()
-	t.Cleanup(func() { _ = companion.Close() })
+	})
 
 	agent := control.Principal{Kind: control.PrincipalRunAgent, RunID: run.ID}
-	if _, _, err = e.sched.cfg.Control.AcquireSurface(string(run.ID), browserSurface("session"), agent, "agent-controller", false, 0, func() error { return nil }); err != nil {
+	if _, _, err := e.sched.cfg.Control.AcquireSurface(string(run.ID), browserSurface("session"), agent, "agent-controller", false, 0, func() error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := json.Marshal(protocol.DevBrowserInspectParams{
@@ -115,5 +129,52 @@ func TestBrowserInspectReadsWithoutControlAndNamesAnOlderCompanion(t *testing.T)
 	_, err = e.sched.CallDevelopment(t.Context(), run.ID, watcher, protocol.MethodDevBrowserInspect, raw, func() error { return nil })
 	if !errors.Is(err, ErrBrowserInspectUnsupported) || DevelopmentErrorCode(err) != protocol.CodeMethodNotFound || !strings.Contains(err.Error(), "Unknown browser operation") {
 		t.Fatalf("older companion: %v", err)
+	}
+}
+
+// TestBrowserResetCarriesItsPage: a reset that names its page, revision
+// and host reaches the companion with them, and a companion that cannot be
+// reached is then not restarted in its place.
+func TestBrowserResetCarriesItsPage(t *testing.T) {
+	got := make(chan browser.Request, 1)
+	e, run, companion := companionFixture(t, func(w http.ResponseWriter, request browser.Request) {
+		if request.Operation == "reset" {
+			got <- request
+		}
+		_, _ = w.Write([]byte(`{"session_id":"session-2","pages":[]}`))
+	})
+	agent := control.Principal{Kind: control.PrincipalRunAgent, RunID: run.ID}
+	reset := func() error {
+		held, _, err := e.sched.cfg.Control.AcquireSurface(string(run.ID), browserSurface("session"), agent, "agent-controller", false, 0, func() error { return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(protocol.DevBrowserResetParams{DevBrowserTarget: protocol.DevBrowserTarget{SessionID: "session"},
+			DevControlFence: protocol.DevControlFence{ControlSessionID: "agent-controller", ControlGeneration: held.Generation},
+			PageID:          "page", PageRevision: 4, Host: "localhost:3000"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = e.sched.CallDevelopment(t.Context(), run.ID, agent, protocol.MethodDevBrowserReset, raw, func() error { return nil })
+		return err
+	}
+	if err := companion.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := reset(); !errors.Is(err, browser.ErrUnavailable) {
+		t.Fatalf("bound reset of a companion that cannot be reached = %v, want it unavailable and not restarted", err)
+	}
+	e, run, _ = companionFixture(t, func(w http.ResponseWriter, request browser.Request) {
+		if request.Operation == "reset" {
+			got <- request
+		}
+		_, _ = w.Write([]byte(`{"session_id":"session-2","pages":[]}`))
+	})
+	agent = control.Principal{Kind: control.PrincipalRunAgent, RunID: run.ID}
+	if err := reset(); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-got; r.Operation != "reset" || r.PageID != "page" || r.PageRevision != 4 || r.Host != "localhost:3000" {
+		t.Fatalf("companion request = %+v, want the reset bound to its page", r)
 	}
 }
