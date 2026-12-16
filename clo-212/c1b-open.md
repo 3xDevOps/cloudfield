@@ -21,7 +21,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Setup: production wiring and rules half | landed, in `76a58580f` | 0 | 2 done | 0 |
 | Home view | landed, `76a58580f` | 0 | 2 and the security pass done | 0 |
 | Carried sets and owner request | landed, release at `bed29fff4` (holds main `ebfdadb36`) | 0 | rounds and security pass done | 0 |
-| Agent project settings at the reset (ASK 46) | `9e7c805b1` pushed (rounds 1 and 2 fixed) | 5 from the security read (1 high), with the lane | security read done; fixes, one read of the largest fix, then lands | 4-7 |
+| Agent project settings at the reset (ASK 46) | `9e7c805b1` pushed; security fixes local, in their landing run | 0 open (5 from the security read, all fixed) | one read of the largest fix, then lands | 1-3 |
 | Work strip and start request pictures | `454e43687` pushed; round 1 fixes local, in their landing run | 0 open (13 distinct: 11 fixed, 2 answered); one part moved to the wiring part | round 2 next, the fixes only | 2-4 |
 
 Migrations on the release branch move behind main's at each merge of main. Main now holds
@@ -199,6 +199,11 @@ a ruling.
 135. `[!]` Strip, buttons disabled while another member controls the session: "<Name> controls this session now"
 136. Strip, after a change whose result is not known: "Not known until this session is read again" with the button "Read again"
 137. Strip errors: "<Button> went through, but reading this session again failed: <error>" and "Could not read this session again: <error>"
+138. `[!]` Every restore line now reads "mv -- '<to>' '<path>'"; a path that starts with a dash is written "./-…" (lines 100, 101, 112, 114 change the same way)
+139. `[!]` Note beyond 100 restore lines for one checkout: "<N> more entries were moved aside; the command that puts each back is in '.git/cloudfield-set-aside-<hex>/restore-lines.txt'."
+140. First line of that file: "# The commands that put back what the reset after a carried sandbox set aside; run them at the top of the work tree."
+141. In that file, for a name with no safe command: "# <quoted name> cannot go in a command line; move it back by hand from '<to>'."
+142. Line 115's names are each quoted, as in the restore lines.
 
 ### Setup, added since
 
