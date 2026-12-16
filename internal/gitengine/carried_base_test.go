@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/guest"
 )
 
 // patchGitFile replaces the one raw copy of the object id from with to in
@@ -537,5 +539,44 @@ func TestResetMovesALinkAtABaseSubmodule(t *testing.T) {
 	m := moved{Kind: movedSettings, Path: ".claude/skills", To: asideOf(t, checkout) + "/1"}
 	if !slices.Contains(reset.Notes, m.sentence()) || !strings.Contains(m.sentence(), "mv -- ") {
 		t.Errorf("notes %q, want %q", reset.Notes, m.sentence())
+	}
+}
+
+// A git call of a reset that blocks, here on a FIFO the carried session
+// left in .git, ends after resetGitTimeout: at a loose object of the base
+// tree the base counts as unread, and as the index it fails the reset
+// with an error saying so.
+func TestResetEndsAGitCallThatBlocks(t *testing.T) {
+	defer func(was time.Duration) { resetGitTimeout = was }(resetGitTimeout)
+	resetGitTimeout = time.Second
+	for _, at := range []string{"loose object", "index"} {
+		t.Run(at, func(t *testing.T) {
+			checkout := committedCheckout(t)
+			writeTree(t, checkout, "committed\n", ".mcp.json")
+			base := commitAll(t, checkout)
+			fifo := filepath.Join(checkout, ".git", "index")
+			if at == "loose object" {
+				fifo = looseObjectPath(checkout, runCheckoutGit(t, checkout, "rev-parse", base+"^{tree}"))
+			}
+			if err := os.Remove(fifo); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := exec.Command("mkfifo", fifo).CombinedOutput(); err != nil {
+				t.Fatalf("mkfifo: %v: %s", err, out)
+			}
+
+			var reset guest.Reset
+			var err error
+			doneWithin(t, time.Minute, func() { reset, err = ResetCarriedGit(checkout, base, freshOf(t), resetGitIn(checkout)) })
+			if at == "index" {
+				if err == nil || !strings.Contains(err.Error(), "did not finish within 1s") {
+					t.Errorf("reset error %v, want one saying a git call did not finish", err)
+				}
+				return
+			}
+			if err != nil || !slices.Contains(reset.Notes, baseUnread) {
+				t.Errorf("reset notes %q, %v; want the base counted as unread", reset.Notes, err)
+			}
+		})
 	}
 }

@@ -1251,7 +1251,9 @@ its restore command; a session with more than one repository gets notes
 for each checkout, starting with its path, such as `In /workspace/lib:`.
 A key whose subsection is not a plain name, such as
 `url.<base>.insteadOf`, shows as `url.*.insteadof`. A failed reset, or a
-later step of the start that fails, fails the start with its error; the
+later step of the start that fails, fails the start with its error; so
+does a git call of the reset that runs longer than two minutes, except
+one reading the base commit, which then counts as not read whole; the
 next start runs the reset again, and its note also names what the
 earlier attempt removed and set aside. A work tree of more than 1,048,576 files and
 directories fails the reset and the start with an error saying so, and

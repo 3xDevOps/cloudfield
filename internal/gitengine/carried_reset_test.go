@@ -2,6 +2,7 @@ package gitengine
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -29,19 +30,21 @@ func configOf(t *testing.T, checkout string) map[string][]string {
 	return values
 }
 
-// resetGitIn runs git for a reset of the checkout at dir, its errors
-// returned.
+// resetGitIn runs git for a reset of the checkout at dir, each call
+// through ResetGitCall, its errors returned.
 func resetGitIn(dir string) ResetGit {
 	return func(inCheckout bool, input []byte, args ...string) (string, error) {
-		cmd := exec.Command("git", append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"}, args...)...)
-		cmd.Dir = "/"
-		if inCheckout {
-			cmd.Dir = dir
-		}
-		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
-		cmd.Stdin = bytes.NewReader(input)
-		out, err := cmd.Output()
-		return string(out), err
+		return ResetGitCall(context.Background(), args, func(ctx context.Context) (string, error) {
+			cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"}, args...)...)
+			cmd.Dir = "/"
+			if inCheckout {
+				cmd.Dir = dir
+			}
+			cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+			cmd.Stdin = bytes.NewReader(input)
+			out, err := cmd.Output()
+			return string(out), err
+		})
 	}
 }
 

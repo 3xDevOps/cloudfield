@@ -290,7 +290,9 @@ func (s *gitService) setup(ctx context.Context, checkouts []*guestpb.Checkout) (
 				if !inCheckout {
 					args = append([]string{"-C", "/"}, args...)
 				}
-				return ownerGitOutput(ctx, dir, bytes.NewReader(input), args...)
+				return gitengine.ResetGitCall(ctx, args, func(ctx context.Context) (string, error) {
+					return ownerGitOutput(ctx, dir, bytes.NewReader(input), args...)
+				})
 			})
 			if err != nil {
 				return nil, fmt.Errorf("checkout %s: reset the git settings: %w", id.Key, err)

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -26,6 +27,22 @@ const maxResetConfig = 4 << 20
 // standard output: in the checkout when inCheckout is true, and outside
 // any repository otherwise.
 type ResetGit func(inCheckout bool, input []byte, args ...string) (string, error)
+
+// resetGitTimeout bounds each git call of a reset.
+var resetGitTimeout = 2 * time.Minute
+
+// ResetGitCall runs run, one git call of a reset with args, under a
+// context that ends after resetGitTimeout, so a call that blocks, such as
+// on a FIFO the carried session left in .git, fails the reset.
+func ResetGitCall(ctx context.Context, args []string, run func(context.Context) (string, error)) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, resetGitTimeout)
+	defer cancel()
+	out, err := run(ctx)
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return "", fmt.Errorf("git %s did not finish within %s: %w", strings.Join(args, " "), resetGitTimeout, err)
+	}
+	return out, err
+}
 
 // FreshSettings are the .git/config and .git/info/exclude a new checkout
 // of a session gets, and the token of the reset that puts them in place:
@@ -116,7 +133,9 @@ func (e *Engine) resetKept(ctx context.Context, key domain.RunID, checkout, orig
 		if inCheckout {
 			dir = checkout
 		}
-		return e.gitInputRaw(ctx, dir, e.gitEnv(), input, args...)
+		return ResetGitCall(ctx, args, func(ctx context.Context) (string, error) {
+			return e.gitInputRaw(ctx, dir, e.gitEnv(), input, args...)
+		})
 	})
 	if err != nil {
 		return fmt.Errorf("gitengine: reset the git settings of session %s: %w", key, err)
