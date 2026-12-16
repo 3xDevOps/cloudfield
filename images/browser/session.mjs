@@ -15,6 +15,7 @@ export function boundedInteger(value, fallback, min, max) {
   requireValue(Number.isInteger(value) && value >= min && value <= max, `expected integer in ${min}..${max}`);
   return value;
 }
+const untracked = 'The browser cannot follow this page\'s address; reset the browser';
 const short = (value, max = 2048) => String(value ?? '').slice(0, max);
 const hotInputOperations = new Set(['pointer', 'key', 'touch', 'text', 'scroll']);
 const pointerPreservingOperations = new Set(['pointer', 'snapshot', 'inspect', 'wait', 'console', 'network']);
@@ -64,7 +65,7 @@ export class BrowserSession {
     const known = [...this.pages.values()].find((entry) => entry.page === page);
     if (known) return known;
     if (this.pages.size >= limits.pages) { void page.close().catch(() => {}); return null; }
-    const state = { page, id: randomUUID(), revision: 1, viewportID: randomUUID(), viewportChanged: Date.now() / 1000, title: '', titleRead: null, titled: false, navigating: null, loads: 0, mainFrame: undefined, revisionURL: undefined, pointerX: null, pointerY: null, nodes: new Map(), console: [], network: [], discarded: { console: 0, network: 0 }, streams: new Set(), latestFrame: null, cdp: null, touches: new Map(), keys: new Set(), buttons: new Set() };
+    const state = { page, id: randomUUID(), revision: 1, viewportID: randomUUID(), viewportChanged: Date.now() / 1000, title: '', titleRead: null, titled: false, navigating: null, loads: 0, mainFrame: undefined, revisionURL: undefined, tracking: null, tracked: false, untracked: false, pointerX: null, pointerY: null, nodes: new Map(), console: [], network: [], discarded: { console: 0, network: 0 }, streams: new Set(), latestFrame: null, cdp: null, touches: new Map(), keys: new Set(), buttons: new Set() };
     this.pages.set(state.id, state);
     this.selected ||= state.id;
     const log = (kind, value) => {
@@ -91,8 +92,10 @@ export class BrowserSession {
     });
     // The revision a card pins moves when the main frame loads another
     // document or its address changes within the document; a child frame
-    // or a history change to the same address leaves it.
-    void this.cdp(state).then(async (cdp) => {
+    // or a history change to the same address leaves it. Until that is
+    // followed, the page reads as loading and takes no command; the
+    // revision then moves past anything read before.
+    state.tracking = Promise.resolve().then(() => this.cdp(state)).then(async (cdp) => {
       cdp.on('Page.frameNavigated', ({ frame }) => {
         if (frame.parentId) return;
         state.mainFrame = frame.id;
@@ -112,7 +115,9 @@ export class BrowserSession {
       const { frameTree } = await cdp.send('Page.getFrameTree');
       state.mainFrame ??= frameTree.frame.id;
       state.revisionURL ??= page.url();
-    }).catch(() => {});
+      state.revision++;
+      state.tracked = true;
+    }).catch(() => { state.untracked = true; });
     page.on('close', () => {
       void this.clearNodes(state).catch(() => {});
       this.invalidateFrames(state);
@@ -185,13 +190,14 @@ export class BrowserSession {
     requireValue(request && typeof request === 'object' && request.session_id === this.sessionID, 'Browser session changed; list pages again', 'stale_target');
     const state = this.pages.get(request.page_id);
     requireValue(state && !state.page.isClosed(), 'Page closed or unknown; list pages again', 'stale_target');
+    requireValue(!state.untracked, untracked, 'unavailable');
     requireValue(this.current(state, request.page_revision), 'Page navigated; list pages again for the current revision', 'stale_target');
     return state;
   }
   // An address event can follow the script that changed it, so the page's
   // live address must also be the one its revision last moved with.
   current(state, revision) {
-    return state.revision === revision && (state.revisionURL === undefined || state.page.url() === state.revisionURL);
+    return state.tracked && state.revision === revision && state.page.url() === state.revisionURL;
   }
   async node(state, request) {
     const node = state.nodes.get(request.node_id);
@@ -221,7 +227,7 @@ export class BrowserSession {
     requireValue(Number.isFinite(request.x) && Number.isFinite(request.y) && request.x >= 0 && request.y >= 0 && request.x < size.width && request.y < size.height, 'Input coordinates outside viewport');
   }
   metadata(state) {
-    return { session_id: this.sessionID, page_id: state.id, page_revision: state.revision, viewport_id: state.viewportID, url: short(state.page.url()), title: state.title, loading: Boolean(state.navigating) || !state.titled, ...state.page.viewportSize() };
+    return { session_id: this.sessionID, page_id: state.id, page_revision: state.revision, viewport_id: state.viewportID, url: short(state.page.url()), title: state.title, loading: Boolean(state.navigating) || !state.titled || !state.tracked, ...state.page.viewportSize() };
   }
   observeTitle(state) {
     if (!state.titleRead) {
@@ -363,6 +369,8 @@ export class BrowserSession {
       const page = await this.context.newPage();
       const state = this.register(page);
       requireValue(state, 'Maximum open pages reached while a popup opened', 'resource_limit');
+      await boundedRead(state.tracking).catch(() => {});
+      requireValue(state.tracked, untracked, 'unavailable');
       await page.setViewportSize({ width, height });
       state.viewportID = randomUUID();
       state.viewportChanged = Date.now() / 1000;
@@ -501,7 +509,10 @@ export class BrowserSession {
           }
           if (!matched) await delay(Math.min(100, Math.max(0, deadline - Date.now())), signal);
         } while (!matched && Date.now() < deadline);
-        return { page: await this.describe(state), matched, timed_out: !matched };
+        const described = await this.describe(state);
+        // A match holds only for the page it reports.
+        this.target(request);
+        return { page: described, matched, timed_out: !matched };
       }
       case 'console': case 'network': {
         const after = request.after ?? 0;

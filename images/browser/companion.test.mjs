@@ -576,8 +576,60 @@ test('the page revision moves when the main frame loads another document or chan
   const move = native.mouse.move.bind(native.mouse);
   native.mouse.move = async (...args) => { await native.evaluate(() => history.pushState({}, '', '/button?moved')); return move(...args); };
   await assert.rejects(call('/command', { ...page, page_revision: button.page_revision, operation: 'pointer', action: 'click', x: 20, y: 15, viewport_id: page.viewport_id }), { code: 'stale_target' });
+  button = await go(`${origin}/button`);
+  native.mouse.move = async (...args) => { await native.evaluate(() => history.pushState({}, '', '/button?hovered')); return move(...args); };
+  await assert.rejects(call('/command', { ...page, page_revision: button.page_revision, operation: 'scroll', x: 20, y: 15, delta_x: 0, delta_y: 100, viewport_id: page.viewport_id }), { code: 'stale_target' });
   native.mouse.move = move;
   assert.equal(await native.evaluate(() => window.clicks), 0, 'a step clicked after the address changed');
+
+  button = await go(`${origin}/button`);
+  while (state.titleRead) await delay(20);
+  const title = native.title.bind(native);
+  native.title = async () => { await native.evaluate(() => history.pushState({}, '', '/edit')); return title(); };
+  const waited = call('/command', { ...page, page_revision: button.page_revision, operation: 'wait', condition: 'url', text: '/button' });
+  await assert.rejects(waited, { code: 'stale_target' }, 'a wait matched on an address that moved before it answered');
+  native.title = title;
+});
+
+test('a page takes no command and reads as loading until its address is followed', { timeout: 120000 }, async (t) => {
+  const { session, call, origin } = await liveCompanion(t, (request, response) => {
+    response.setHeader('Content-Type', 'text/html');
+    response.end('<!doctype html><title>Page</title><script>window.pop = (path) => window.open(path)</script>page');
+  });
+  const { page } = await call('/command', { operation: 'open', url: origin, width: 800, height: 600 });
+  const native = session.pages.get(page.page_id).page;
+  const cdp = session.cdp.bind(session);
+  let follow;
+  session.cdp = (state) => state.page === native ? cdp(state) : (state.cdp ||= new Promise((resolve, reject) => { follow = { resolve: () => resolve(cdp({ ...state, cdp: null })), reject }; }));
+  await native.evaluate(() => window.pop('/popup'));
+  let popup;
+  for (let i = 0; i < 50 && !popup; i++) {
+    await delay(100);
+    popup = (await call('/command', { operation: 'pages' })).pages.find((entry) => entry.page_id !== page.page_id);
+  }
+  assert.ok(popup, 'the popup was not listed');
+  await delay(1000);
+  popup = (await call('/command', { operation: 'pages' })).pages.find((entry) => entry.page_id === popup.page_id);
+  assert.equal(popup.loading, true, 'a page whose address is not yet followed read as loaded');
+  const state = session.pages.get(popup.page_id);
+  await state.page.evaluate(() => history.pushState({}, '', '/popup?moved'));
+  await assert.rejects(call('/command', { ...popup, operation: 'close' }), { code: 'stale_target' });
+  follow.resolve();
+  await state.tracking;
+  await assert.rejects(call('/command', { ...popup, operation: 'close' }), { code: 'stale_target' });
+  assert.equal(state.page.isClosed(), false, 'a close read before the page was followed closed it');
+
+  await native.evaluate(() => window.pop('/failed'));
+  let failed;
+  for (let i = 0; i < 50 && !failed; i++) {
+    await delay(100);
+    failed = (await call('/command', { operation: 'pages' })).pages.find((entry) => entry.page_id !== page.page_id && entry.page_id !== popup.page_id);
+  }
+  follow.reject(new Error('setup failed'));
+  await session.pages.get(failed.page_id).tracking;
+  failed = (await call('/command', { operation: 'pages' })).pages.find((entry) => entry.page_id === failed.page_id);
+  assert.equal(failed.loading, true, 'a page that cannot be followed read as loaded');
+  await assert.rejects(call('/command', { ...failed, operation: 'close' }), { code: 'unavailable', message: 'The browser cannot follow this page\'s address; reset the browser' });
 });
 
 test('a page reads as loading until its new document commits and its title is read', { timeout: 120000 }, async (t) => {

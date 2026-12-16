@@ -734,8 +734,13 @@ approve, nothing runs:
 moves when the page loads another document or its address changes in any
 part, also past where the card cuts it; not when a frame inside it loads
 or the page rewrites its history at the same address. The browser checks
-it again before each step, so a page whose address changed after you
-approved runs nothing. The page's title
+it again before each step and once more right before a step acts, so a
+page whose address changed after you approved runs nothing, and a wait
+whose address moved before it answered is refused. A page the browser
+has just opened counts as loading until the browser follows its
+address. A step on a page it cannot follow does not run, and an action
+on that page in the Browser tab reads
+`The browser cannot follow this page's address; reset the browser`. The page's title
 is shown, not pinned, and the session's title is shown as the card's
 target only: a new title of either changes nothing.
 
