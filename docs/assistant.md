@@ -307,9 +307,9 @@ line covers too. Only you see it.
   your Assistant first`
 - `Not carried: it started as an ordinary session`, on a live session you
   started after that setup without it being carried, such as one a
-  connector started, while your sessions in its workspace are carried now:
-  your level is saved, your Assistant is on and your grant there answers
-  questions
+  connector started. It shows while your sessions in its workspace are
+  carried now: your level is saved, your Assistant is on and your grant
+  there answers questions.
 
 With the option off, a session that started as a carried session keeps
 running as one. Its line reads `This session started as a carried session
