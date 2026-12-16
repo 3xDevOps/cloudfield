@@ -331,17 +331,15 @@ session keeps the conversation it recorded. **Resume** or **Start a new
 conversation** then answers `the agent's terminal exited with code <n> as it
 started; the Terminal tab shows its output`.
 
-Cloudfield types a message only after reading that the agent runs. When the
-agent exits, the terminal reads and discards its input, with echo off, until
-none has arrived for 0.75 seconds, or for at most 5 seconds. Only then does
-it print the `[cloudfield] the agent exited` line and start the shell, which
-reads what you type from then on. What was typed for the agent as it quit,
-by Cloudfield or by you in the Terminal tab before that line appeared, does
-not reach the shell. What remains: a message Cloudfield accepted for the
-agent while the agent ran reaches the shell when its bytes arrive after the
-drain ended, because they took longer than the quiet time to travel into the
-terminal, or because they came after 5 seconds, as the last of many messages
-queued behind each other can.
+Cloudfield types a message only while it holds a claim on the terminal,
+taken with a read of what the terminal runs: it types nothing once that
+read says the agent exited. When the agent exits, the terminal waits until
+no message is being typed, for at most 30 seconds, then reads and discards
+its input, with echo off, until none has arrived for 0.75 seconds, or for at
+most 5 seconds. Only then does it print the `[cloudfield] the agent exited`
+line and start the shell, which reads what you type from then on. What was
+typed for the agent as it quit, by Cloudfield or by you in the Terminal tab
+before that line appeared, does not reach the shell.
 
 While the agent is not running, nothing is typed: a message is answered as
 queued, wakes nothing, and reaches the agent, in the order
