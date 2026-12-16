@@ -24,6 +24,7 @@ func newFYI(t *testing.T) *peerPolicyFixture {
 	}
 	f.b.Approval, f.b.CardID = "card", "card-a"
 	f.r.Kind, f.r.Note = "fyi", "Queue is ready"
+	f.r.Subject.Run = mustCreateRun(t, f.DB, f.r.Workspace, f.b.Member, domain.RunCompleted).ID
 	return f
 }
 
@@ -123,7 +124,7 @@ func TestFYISenderSeesOnlyOwnAttempt(t *testing.T) {
 		f.sendFYI(t, f.Check)
 	}
 	f.count(t, "peer_request WHERE state='unavailable'", 3)
-	rows, err := f.DB.ListAudit(t.Context(), AuditQuery{Member: f.b.Member, Method: "assistant.peer.unavailable", Limit: 10})
+	rows, err := f.DB.ListAudit(t.Context(), AuditQuery{Member: f.b.Member, Method: "assistant.peer.fyi.unavailable", Limit: 10})
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("sender delivery events = %d, %v", len(rows), err)
 	}
@@ -301,6 +302,7 @@ func TestFYIOneOpenAcrossWorkspaces(t *testing.T) {
 	}
 	first := f.r
 	f.r.Workspace, f.r.Key, f.r.Topic = ws.ID, "second", "release"
+	f.r.Subject = peer.Subject{}
 	f.enroll(t)
 	f.sendFYI(t, f.Check)
 	f.count(t, "peer_request WHERE state='pending'", 1)

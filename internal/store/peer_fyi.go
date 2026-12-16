@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -23,6 +24,10 @@ func (s PeerPolicyStore) fyiPolicy(ctx context.Context, tx *sql.Tx, b peer.Bindi
 	}
 	if !s.fyiEnabled() || decision.Kind != "fyi" {
 		return peer.ErrUnavailable
+	}
+	if r.Subject.Run != "" {
+		_, err = peerSubjectReach(ctx, tx, b, r)
+		return err
 	}
 	return nil
 }
@@ -77,7 +82,7 @@ func (s PeerPolicyStore) CountFYI(ctx context.Context, member domain.MemberID) (
 	}
 	var deadlines []int64
 	err = (PeerStore{DB: s.DB}).inTx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT from_member,origin,workspace_id,topic_tag,idempotency_key,expires_at
+		rows, err := tx.QueryContext(ctx, `SELECT from_member,origin,workspace_id,subject,topic_tag,idempotency_key,expires_at
 			FROM peer_request WHERE `+openFYI, member, s.Now().UnixNano())
 		if err != nil {
 			return err
@@ -85,9 +90,13 @@ func (s PeerPolicyStore) CountFYI(ctx context.Context, member domain.MemberID) (
 		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var sender peer.Binding
+			var subject []byte
 			var expires int64
 			r := peer.Request{To: member, Kind: "fyi"}
-			if err := rows.Scan(&sender.Member, &sender.Turn, &r.Workspace, &r.Topic, &r.Key, &expires); err != nil {
+			if err := rows.Scan(&sender.Member, &sender.Turn, &r.Workspace, &subject, &r.Topic, &r.Key, &expires); err != nil {
+				return err
+			}
+			if err := json.Unmarshal(subject, &r.Subject); err != nil {
 				return err
 			}
 			if err := s.fyiPolicy(ctx, tx, sender, r); errors.Is(err, peer.ErrUnavailable) {

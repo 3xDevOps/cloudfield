@@ -186,7 +186,11 @@ func (s PeerPolicyStore) quoteReach(ctx context.Context, tx *sql.Tx, p peer.Reco
 			return nil, err
 		}
 	}
-	a, b, err := PeerActors(ctx, tx, p.Binding, r)
+	return peerSubjectReach(ctx, tx, p.Binding, r)
+}
+
+func peerSubjectReach(ctx context.Context, tx *sql.Tx, sender peer.Binding, r peer.Request) ([]any, error) {
+	a, b, err := PeerActors(ctx, tx, sender, r)
 	if err != nil {
 		return nil, err
 	}
@@ -209,8 +213,12 @@ func (s PeerPolicyStore) quoteReach(ctx context.Context, tx *sql.Tx, p peer.Reco
 		}
 	}
 	if sub := r.Subject; sub.Run != "" {
-		query := `SELECT r.status FROM visible_runs r WHERE r.id=? AND r.workspace_id=? AND r.member_id=?`
-		args := []any{sub.Run, r.Workspace, r.To}
+		query := `SELECT r.status FROM visible_runs r WHERE r.id=? AND r.workspace_id=?`
+		args := []any{sub.Run, r.Workspace}
+		if r.Kind != "fyi" {
+			query += " AND r.member_id=?"
+			args = append(args, r.To)
+		}
 		if reach != nil {
 			query += " AND " + runReached
 			args = append(args, reach...)
