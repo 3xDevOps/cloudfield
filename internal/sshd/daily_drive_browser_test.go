@@ -9,8 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/browser"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	grants "github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/push"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -39,6 +41,9 @@ type driveBrowser struct {
 	// lands, when set, is where the next navigation, reload or open ends
 	// up, as after a redirect.
 	lands string
+	// fails, when set, is the companion's failure of every action and
+	// snapshot, in the page's own words.
+	fails *browser.Error
 }
 
 // liveID is the id element id has in the latest snapshot.
@@ -129,6 +134,9 @@ func (d *driveDev) browserCall(run domain.Run, p control.Principal, method strin
 	case protocol.MethodDevBrowserSnapshot:
 		d.mu.Lock()
 		defer d.mu.Unlock()
+		if d.browser.fails != nil {
+			return nil, fmt.Errorf("browser snapshot: %w", d.browser.fails), true
+		}
 		d.browser.snapshots++
 		nodes := slices.Clone(d.browser.nodes)
 		for i := range nodes {
@@ -180,6 +188,12 @@ func (d *driveDev) browserCall(run domain.Run, p control.Principal, method strin
 		id, err := d.element(req.NodeID)
 		if err != nil {
 			return nil, err, true
+		}
+		d.mu.Lock()
+		fails := d.browser.fails
+		d.mu.Unlock()
+		if fails != nil {
+			return nil, fmt.Errorf("browser action: %w", fails), true
 		}
 		call := fmt.Sprintf("%s:%s", req.Action, id)
 		if req.Action == "select_option" {
@@ -535,6 +549,42 @@ func TestDailyBrowserNavigateStaysOnItsHost(t *testing.T) {
 	}
 }
 
+// TestDailyBrowserPageTellsTheAssistantNothing: a drive's result carries no
+// page address or title, and a failure the page causes reaches the
+// Assistant in fixed words, never the page's own.
+func TestDailyBrowserPageTellsTheAssistantNothing(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	card := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepNavigate, URL: "http://localhost:3000/settings"}))
+	runningDriveCard(t, e, e.member.ID, "card-quiet", card, card.Params)
+	raw, perr := e.srv.AssistantLocal(e.member.ID).Call(grants.WithVoucher(t.Context(), grants.Voucher{Card: "card-quiet"}), protocol.MethodDailyDrive, card.Params)
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := out["url"]; ok {
+		t.Errorf("result = %s, want no page address", raw)
+	}
+	if _, ok := out["title"]; ok {
+		t.Errorf("result = %s, want no page title", raw)
+	}
+	click := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10}))
+	pageWords := &browser.Error{Code: "timeout", Message: "Locator.click: <div>Order 42 for Pat</div> intercepts pointer events"}
+	dev.mu.Lock()
+	dev.browser.fails = pageWords
+	dev.mu.Unlock()
+	if _, perr := runDrive(t, e, e.member.ID, "card-fails", click, click.Params); perr == nil || perr.Message != "Stopped at step 1: the browser did not complete the step." {
+		t.Errorf("page-side failure = %+v, want the fixed words", perr)
+	}
+	if _, perr := driveCard(t, e, e.member.ID, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"})); perr == nil ||
+		perr.Message != "daily.drive: the browser could not read the page; ask again in a moment" {
+		t.Errorf("snapshot failure = %+v, want the fixed words", perr)
+	}
+}
+
 // TestAssistantBrowserLeaseRules: a browser batch holds the browser only
 // while it runs, and a person's takeover, the card's Stop, Assistant Off,
 // Assistant Pause, the lease's two minutes and a browser reset each end it
@@ -620,7 +670,7 @@ func TestDailyBrowserBatchSendsTheCardSteps(t *testing.T) {
 		t.Fatalf("steps table = %q", got)
 	}
 	out, perr := runDrive(t, e, e.member.ID, "card-browser", card, card.Params)
-	if perr != nil || out.Done != 3 || out.URL != "http://localhost:3000/settings" {
+	if perr != nil || out.Done != 3 {
 		t.Fatalf("approved batch = %+v, %+v", out, perr)
 	}
 	want := []string{"acquire", "navigate:http://localhost:3000/settings", "wait:text:Settings", "scroll::0,400"}
@@ -640,7 +690,7 @@ func TestDailyBrowserBatchSendsTheCardSteps(t *testing.T) {
 	if open.Card.Title != "Open the browser in "+push.RunTitle(e.run) {
 		t.Fatalf("open card title = %q", open.Card.Title)
 	}
-	if out, perr = runDrive(t, e, e.member.ID, "card-open", open, open.Params); perr != nil || out.URL != "http://localhost:3000/" {
+	if out, perr = runDrive(t, e, e.member.ID, "card-open", open, open.Params); perr != nil || out.Done != 1 {
 		t.Fatalf("approved open = %+v, %+v", out, perr)
 	}
 	if got := dev.sent("")[len(want):]; !slices.Equal(got, []string{"acquire", "close:page-1", "acquire", "open:http://localhost:3000/"}) {

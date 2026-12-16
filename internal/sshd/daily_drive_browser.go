@@ -3,6 +3,7 @@ package sshd
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/browser"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -109,9 +111,12 @@ func (s *Server) browserCard(ctx context.Context, member domain.MemberID, c *dri
 	// it is made; the approved step finds its element again.
 	if !c.confirmed && slices.ContainsFunc(c.p.Steps, namesElement) {
 		var snapshot protocol.DevBrowserSnapshotResult
-		if perr := s.devCall(ctx, member, c.run, protocol.MethodDevBrowserSnapshot, protocol.DevBrowserSnapshotParams{DevBrowserPageTarget: protocol.DevBrowserPageTarget{
-			DevBrowserTarget: target, PageID: c.browser.page.PageID, PageRevision: c.browser.page.PageRevision}, MaxNodes: protocol.MaxDevSnapshotNodes}, &snapshot); perr != nil {
-			return perr
+		if err := s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserSnapshot, protocol.DevBrowserSnapshotParams{DevBrowserPageTarget: protocol.DevBrowserPageTarget{
+			DevBrowserTarget: target, PageID: c.browser.page.PageID, PageRevision: c.browser.page.PageRevision}, MaxNodes: protocol.MaxDevSnapshotNodes}, &snapshot); err != nil {
+			if refused := (*browser.Error)(nil); errors.As(err, &refused) {
+				return &protocol.Error{Code: protocol.CodeConflict, Message: driveMethod + ": the browser could not read the page; ask again in a moment"}
+			}
+			return rpcError(err)
 		}
 		c.browser.nodes, c.browser.truncated = snapshot.Nodes, snapshot.Truncated
 	}
@@ -347,22 +352,21 @@ func (s *Server) browserBatch(member domain.MemberID, c driveChange) driveSurfac
 	target := func(hold *driveHold) protocol.DevBrowserPageTarget {
 		return protocol.DevBrowserPageTarget{DevBrowserTarget: protocol.DevBrowserTarget{DevRunParams: run, SessionID: hold.surface.Incarnation}, PageID: page.PageID, PageRevision: page.PageRevision}
 	}
-	done := func(out *protocol.DailyDriveResult, next protocol.DevBrowserPage) {
+	done := func(next protocol.DevBrowserPage) {
 		if next.PageID != "" {
 			page = next
 		}
-		out.URL, out.Title = page.URL, page.Title
 	}
 	switch c.p.Action {
 	case protocol.DailyDriveBrowserOpen:
-		b.send = func(ctx context.Context, _ int, hold *driveHold, out *protocol.DailyDriveResult) error {
+		b.send = func(ctx context.Context, _ int, hold *driveHold, _ *protocol.DailyDriveResult) error {
 			var opened protocol.DevBrowserOpenResult
 			err := s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserOpen, protocol.DevBrowserOpenParams{DevRunParams: run, DevControlFence: hold.fence,
 				SessionID: hold.surface.Incarnation, URL: c.p.URL}, &opened)
 			if hold.surface.Incarnation == "" && opened.Control.ControlGeneration != 0 {
 				hold.surface.Incarnation, hold.fence = opened.Page.SessionID, opened.Control
 			}
-			done(out, opened.Page)
+			done(opened.Page)
 			if err == nil {
 				err = stayed(opened.Page, hostOf(c.p.URL))
 			}
@@ -375,7 +379,7 @@ func (s *Server) browserBatch(member domain.MemberID, c driveChange) driveSurfac
 		}
 	default:
 		b.steps = len(c.p.Steps)
-		b.send = func(ctx context.Context, i int, hold *driveHold, out *protocol.DailyDriveResult) error {
+		b.send = func(ctx context.Context, i int, hold *driveHold, _ *protocol.DailyDriveResult) error {
 			step := c.p.Steps[i]
 			var next struct {
 				Page protocol.DevBrowserPage `json:"page"`
@@ -414,11 +418,24 @@ func (s *Server) browserBatch(member domain.MemberID, c driveChange) driveSurfac
 				err = s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserAction, protocol.DevBrowserActionParams{DevBrowserPageTarget: target(hold), DevControlFence: hold.fence,
 					Action: step.Kind, NodeID: node, Values: step.Values, DeltaX: step.DeltaX, DeltaY: step.DeltaY}, &next)
 			}
-			done(out, next.Page)
+			done(next.Page)
 			return err
 		}
 	}
+	send := b.send
+	b.send = func(ctx context.Context, i int, hold *driveHold, out *protocol.DailyDriveResult) error {
+		return quiet(send(ctx, i, hold, out))
+	}
 	return b
+}
+
+// quiet puts a failure the browser reports, in the page's own words, in
+// fixed ones: nothing of a page reaches the Assistant.
+func quiet(err error) error {
+	if refused := (*browser.Error)(nil); errors.As(err, &refused) {
+		return &protocol.Error{Code: protocol.CodeConflict, Message: "the browser did not complete the step."}
+	}
+	return err
 }
 
 // capturesCard reads the session's captures, as member, and writes the

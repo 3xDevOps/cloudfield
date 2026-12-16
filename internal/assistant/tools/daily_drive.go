@@ -11,7 +11,7 @@ import (
 func init() {
 	const method = protocol.MethodDailyDrive
 	accessTiers[method] = tierConfirmed
-	fields[method] = secretscreen.Shape{Params: assistantDrive{}, Fields: []string{"done", "total", "terminal", "url", "title", "packet_id"}}
+	fields[method] = secretscreen.Shape{Params: assistantDrive{}, Fields: []string{"done", "total", "terminal", "packet_id"}}
 	dailyMethods[method] = true
 	actSummaries[method] = summarizeDrive
 	dailyFacts[method] = func(s *Server, ctx context.Context, params json.RawMessage) ([]protocol.DailyFact, *protocol.Error) {

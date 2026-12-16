@@ -93,16 +93,14 @@ type DailyStep struct {
 	Match     string   `json:"match,omitempty"`
 }
 
-// DailyDriveResult is what a daily.drive did: the steps it sent
-// of the batch's, and the terminal or page as it is after them, the
-// terminal's incarnation cut as a card cuts it, or the packet that keeps
-// the captures.
+// DailyDriveResult is what a daily.drive did: the steps it sent of the
+// batch's, and the terminal as it is after them, its incarnation cut as a
+// card cuts it, or the packet that keeps the captures. Nothing of a page
+// is in it.
 type DailyDriveResult struct {
 	Done     int          `json:"done"`
 	Total    int          `json:"total"`
 	Terminal *DevTerminal `json:"terminal,omitempty"`
-	URL      string       `json:"url,omitempty"`
-	Title    string       `json:"title,omitempty"`
 	PacketID string       `json:"packet_id,omitempty"`
 }
 
