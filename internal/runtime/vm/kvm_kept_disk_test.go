@@ -101,8 +101,8 @@ func TestKVMRemovalKeepsADiskWhoseFinalCommitFailed(t *testing.T) {
 
 	err := h.git.RemoveRunCheckout(t.Context(), run)
 	h.assertDiskKept(t, key, err)
-	if !strings.Contains(err.Error(), commitErr.Error()) {
-		t.Fatalf("RemoveRunCheckout = %v, want the commit's error %q", err, commitErr)
+	if !strings.Contains(err.Error(), gitengine.ReasonText(commitErr)) {
+		t.Fatalf("RemoveRunCheckout = %v, want the commit's error as a person reads it, %q", err, gitengine.ReasonText(commitErr))
 	}
 }
 
