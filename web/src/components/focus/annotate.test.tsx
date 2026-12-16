@@ -351,6 +351,11 @@ test('a focused or tapped pin marks its note, and a focused note marks its pin',
   fireEvent.pointerDown(pin(1), { button: 0 })
   expect(row(1).hasAttribute('data-active')).toBe(true)
   expect(pin(2).hasAttribute('data-active')).toBe(false)
+  // A mark is paint only: no row or pin takes padding, margin or size from it.
+  for (const element of [row(1), row(2), pin(1), pin(2)]) {
+    expect(element.className.split(' ').filter((c) => c.startsWith('data-active:') && !/^data-active:(bg|outline|ring)/.test(c))).toEqual([])
+  }
+  for (const element of [row(1), row(2)]) expect(element.className.split(' ').filter((c) => /^-?(m|p)[xytblr]?-/.test(c))).toEqual([])
 })
 
 test('a pin lands on the pixel under the pointer when it went down, though the picture moved before it came up', async () => {

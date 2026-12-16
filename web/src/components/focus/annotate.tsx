@@ -260,7 +260,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
               <ol className="space-y-3">
                 {pins.map((pin, i) => (
-                  <li key={i} data-active={active === i || undefined} className="-mx-2 space-y-1 rounded-control px-2 py-1 data-active:bg-accent-soft">
+                  <li key={i} data-active={active === i || undefined} className="space-y-1 rounded-control data-active:bg-accent-soft data-active:outline-4 data-active:outline-accent-soft data-active:outline-solid">
                     <div className="flex items-center justify-between gap-2">
                       <label htmlFor={`pin-note-${i}`} className="text-ui-sm font-medium">{`Pin ${i + 1}`}</label>
                       <span className="flex items-center gap-1">
