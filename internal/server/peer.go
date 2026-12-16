@@ -32,7 +32,7 @@ func (cfg *Config) checkTeamOptions() error {
 func teamSignIn(found func(domain.MemberID, string) (bool, error)) func(context.Context, *sql.Tx, domain.MemberID) (bool, error) {
 	return func(ctx context.Context, tx *sql.Tx, member domain.MemberID) (bool, error) {
 		var agent string
-		err := tx.QueryRowContext(ctx, "SELECT agent FROM assistant_sessions WHERE member_id=?", member).Scan(&agent)
+		err := tx.QueryRowContext(ctx, "SELECT agent FROM assistant_sessions WHERE member_id=? AND first_prompt_at IS NOT NULL", member).Scan(&agent)
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}

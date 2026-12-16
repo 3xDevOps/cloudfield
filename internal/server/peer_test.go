@@ -90,6 +90,86 @@ func TestTeamOffPreservesNonparticipant(t *testing.T) {
 	check(s, true)
 }
 
+func teamDevice(t *testing.T, db *store.DB, member domain.MemberID) peer.Device {
+	t.Helper()
+	ctx, subject := t.Context(), string(member)
+	if err := db.BindIdentity(ctx, &domain.Identity{Member: member, Provider: "github", Subject: subject, Login: subject}); err != nil {
+		t.Fatal(err)
+	}
+	dev := &domain.Device{Member: member, Provider: "github", Subject: subject, Credential: "made-up-" + subject, Label: "laptop", Status: domain.DeviceApproved}
+	if err := db.RegisterDevice(ctx, dev); err != nil {
+		t.Fatal(err)
+	}
+	return peer.Device{Member: member, ID: dev.ID}
+}
+
+func TestTeamParticipationRequiresFirstPromptAndEnrollment(t *testing.T) {
+	s, root, owner, ws := newWorkspaceDeletionServer(t)
+	db, ctx := s.db, t.Context()
+	db.SetAssistantMemory(true)
+	if err := db.EnableAssistantTeam(ctx); err != nil {
+		t.Fatal(err)
+	}
+	member := memoryMember(t, s, "Blair")
+	if err := db.GrantWorkspace(ctx, ws.ID, member, owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []domain.MemberID{owner.ID, member} {
+		if err := db.PutAssistantSession(ctx, &store.AssistantSession{MemberID: id, Agent: "mock", HarnessSessionID: "synthetic-" + string(id)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	device := teamDevice(t, db, member)
+	var checks []domain.MemberID
+	policy := store.PeerPolicyStore{DB: db, Now: time.Now, SignedIn: teamSignIn(func(id domain.MemberID, agent string) (bool, error) {
+		checks = append(checks, id)
+		return agent == "mock", nil
+	})}
+	if err := db.MarkAssistantFirstPrompt(ctx, owner.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := policy.Enroll(ctx, teamDevice(t, db, owner.ID), ws.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := policy.Enroll(ctx, device, ws.ID); !errors.Is(err, peer.ErrUnavailable) || slices.Contains(checks, member) {
+		t.Fatalf("before first prompt, enrollment = %v, sign-in checks = %v", err, checks)
+	}
+	checkUnenrolled := func(from, to domain.MemberID) {
+		t.Helper()
+		if p, err := policy.Member(ctx, device, ws.ID); err != nil || p != (peer.MemberPolicy{}) {
+			t.Fatalf("before enrollment, policy = %+v, %v", p, err)
+		}
+		b := peer.Binding{Member: from, Turn: "turn"}
+		r := peer.Request{Workspace: ws.ID, To: to, Kind: "preference", Topic: "queue", Key: "ask"}
+		got, err := policy.AskShared(ctx, b, r, func(context.Context, *sql.Tx, peer.Binding, peer.Record, permissions.Actor, permissions.Actor, []peer.Read) error {
+			return nil
+		})
+		if err != nil || got.ID == "" || got.State != "unavailable" || got.Answer != nil || slices.Contains(checks, member) {
+			t.Fatalf("before enrollment, lookup = %+v, %v, sign-in checks = %v", got, err, checks)
+		}
+	}
+	checkUnenrolled(owner.ID, member)
+	if err := db.MarkAssistantFirstPrompt(ctx, member, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	checkUnenrolled(member, owner.ID)
+	raw, err := sql.Open("sqlite", StorePath(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = raw.Close() }()
+	var reads int
+	if err := raw.QueryRowContext(ctx, "SELECT count(*) FROM peer_read").Scan(&reads); err != nil || reads != 0 {
+		t.Fatalf("before enrollment, reads = %d, %v", reads, err)
+	}
+	if err := policy.Enroll(ctx, device, ws.ID); err != nil || !slices.Contains(checks, member) {
+		t.Fatalf("after first prompt, enrollment = %v, sign-in checks = %v", err, checks)
+	}
+	if p, err := policy.Member(ctx, device, ws.ID); err != nil || p.EnrolledAt.IsZero() {
+		t.Fatalf("after enrollment, policy = %+v, %v", p, err)
+	}
+}
+
 func TestPeerPreviewUsesSignedInOwnerAndSharedVersion(t *testing.T) {
 	s, _, m, ws := newWorkspaceDeletionServer(t)
 	db, ctx := s.db, t.Context()
@@ -97,14 +177,7 @@ func TestPeerPreviewUsesSignedInOwnerAndSharedVersion(t *testing.T) {
 	if err := db.EnableAssistantTeam(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.BindIdentity(ctx, &domain.Identity{Member: m.ID, Provider: "github", Subject: "owner", Login: "owner"}); err != nil {
-		t.Fatal(err)
-	}
-	dev := &domain.Device{Member: m.ID, Provider: "github", Subject: "owner", Credential: "made-up-device", Label: "laptop", Status: domain.DeviceApproved}
-	if err := db.RegisterDevice(ctx, dev); err != nil {
-		t.Fatal(err)
-	}
-	device := peer.Device{Member: m.ID, ID: dev.ID}
+	device := teamDevice(t, db, m.ID)
 	signed := true
 	policy := store.PeerPolicyStore{DB: db, Now: time.Now, SignedIn: teamSignIn(func(id domain.MemberID, agent string) (bool, error) {
 		if id != m.ID || agent != "mock" {
@@ -118,6 +191,9 @@ func TestPeerPreviewUsesSignedInOwnerAndSharedVersion(t *testing.T) {
 	if err := db.PutAssistantSession(ctx, &store.AssistantSession{MemberID: m.ID, Agent: "mock", HarnessSessionID: "synthetic"}); err != nil {
 		t.Fatal(err)
 	}
+	if err := db.MarkAssistantFirstPrompt(ctx, m.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	if err := policy.Enroll(ctx, device, ws.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +201,7 @@ func TestPeerPreviewUsesSignedInOwnerAndSharedVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry, err = db.SetMemoryShare(ctx, m.ID, entry.ID, memstore.ShareShareable, entry.Version, string(dev.ID))
+	entry, err = db.SetMemoryShare(ctx, m.ID, entry.ID, memstore.ShareShareable, entry.Version, string(device.ID))
 	if err != nil {
 		t.Fatal(err)
 	}

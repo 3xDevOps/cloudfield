@@ -801,7 +801,9 @@ rules and an index of your entries, written from these tables.
 Only you can browse your memory and rules in Cloudfield. Anyone with
 access to the database file can read them. With Team lookups enabled, a
 teammate's Assistant can receive a whole quote from a version you marked
-**Shareable** for a workspace you both use. Rules stay personal.
+**Shareable** for a workspace you both use. Both members must have used
+their own Assistant and chosen to participate in Team lookups in that
+workspace. Rules stay personal.
 **Preview as teammate** shows the quote. Unsharing or forgetting an entry
 removes saved answers that used it. This cannot recall text already delivered.
 
