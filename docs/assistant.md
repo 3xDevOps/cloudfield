@@ -1058,12 +1058,20 @@ Your level says what your assistant does without asking: `ask_everything`,
 `answer_routine`, `keep_moving` or `carry`. It is one setting for all your
 workspaces, saved with the `assistant.level.set` method; Cloudfield writes it
 as a grant in each workspace you reach. A workspace where you revoked the
-grant stays revoked, and one where you set a grant by capabilities keeps it. `cfd grant show` prints the level and the one that holds
+grant stays revoked, and one where you set a grant by capabilities keeps it.
+`cfd grant show` prints the level and the one that holds
 in that workspace:
 
 ```text
 level      carry (v3, settings 2026-12-20) effective answer_routine (capped)
 ```
+
+A grant your level wrote answers a question alone only when the checks of
+carried sessions pass that answer as it would run. Otherwise the question
+waits on a card that says why, such as `Ada controls this session, so it is
+theirs to answer.`, and its notification says the same; neither an approval
+rule nor auto-approval passes that card. A grant you set by capabilities is
+not checked this way.
 
 A workspace admin can cap every assistant in the workspace at a level
 (`cfd grant ceiling --workspace <name> --level answer_routine`) or pause them
@@ -1072,10 +1080,16 @@ every assistant (`cfd grant pause --server`). `cfd grant resume` with the same
 flag lifts it. While paused, nothing is done alone there and every question
 comes to its person. `cfd grant show` prints a `paused` line for each Pause
 that holds in the workspace, its own and the server's, with who set it and
-when; `my pause` is your own. Raising a cap, to a higher level or by
-capabilities that allow more, or lifting a workspace or server Pause needs
-the Cloudfield app or CLI on a signed-in device, otherwise the server refuses it with `lifting a limit on
-Assistants needs the Cloudfield app or CLI on a signed-in device`. The
+when; `my pause` is your own. Under a cap the level that holds in the
+workspace decides what your
+Assistant does alone there, the one `cfd grant show` and **How I work**
+name: a cap by capabilities brings it down to the highest level whose whole
+set the cap allows, and the card says `This workspace's admin capped
+Assistants at <level>, so this one is yours.` Raising a cap, to a higher
+level or by capabilities that allow more, or lifting a workspace or server
+Pause needs the Cloudfield app or CLI on a signed-in device, otherwise the
+server refuses it with `lifting a limit on Assistants needs the Cloudfield
+app or CLI on a signed-in device`. The
 methods are `assistant.level.get`, `assistant.level.set` (`level`,
 `base_version`: the version you read, 0 when none was saved; a level saved
 since is refused as a conflict that carries it), `delegate.scope.pause` and
@@ -1090,7 +1104,8 @@ first`. With `assistant-carry-answers` off, or where it takes no effect,
 refused with `carrying is not switched on on this server
 (assistant-carry-answers)`, a grant a level wrote passes nothing, and
 `cfd grant show` prints that refusal on its `level` line. Grants you set by
-capabilities still hold, and `delegate.scope.resume` still lifts a Pause. On the tailnet dashboard, **Settings > Assistant > How
+capabilities still hold, and `delegate.scope.resume` still lifts a Pause.
+On the tailnet dashboard, **Settings > Assistant > How
 I work** offers only your level and those below it.
 
 With an `answer.questions` grant, the assistant answers a question your own

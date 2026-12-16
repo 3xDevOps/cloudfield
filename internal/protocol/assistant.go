@@ -114,6 +114,9 @@ type AssistantConfirmation struct {
 	// Rule is the approval rule approving this card with always would
 	// save, when the card may become one.
 	Rule *AssistantRuleOffer `json:"rule,omitempty"`
+	// NotAlone is why the member's Assistant level did not pass this call
+	// alone, in the member's words; the card and its push show it.
+	NotAlone string `json:"not_alone,omitempty"`
 	// AskedBy is the member's rule that made this call a card. The card
 	// stores the rule id only; the words are read when it is served.
 	AskedBy *AssistantAskedBy `json:"asked_by,omitempty"`

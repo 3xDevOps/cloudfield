@@ -1,0 +1,130 @@
+package grant
+
+import (
+	"context"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/3xDevOps/cloudfield/internal/assistant/setup"
+	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// heldPlain is the card's line where the judge's words cannot be filled.
+const heldPlain = "Your Assistant asks you about this one."
+
+var placeholder = regexp.MustCompile(`<[a-z]+>`)
+
+// HeldSentence is the line a card shows when the Assistant's level does
+// not pass a call alone: the judge's code in the person's words, its one
+// placeholder filled from detail.
+func HeldSentence(code reason.Reason, detail string) string {
+	text := reason.Infos[code].Person
+	if text == "" {
+		words, ok := reason.ClassWords(code, detail)
+		if !ok {
+			return heldPlain
+		}
+		if strings.HasSuffix(words, ".") {
+			return words
+		}
+		return "This one is yours: " + words + "."
+	}
+	holes := placeholder.FindAllString(text, -1)
+	if len(holes) == 0 {
+		return text
+	}
+	if len(holes) > 1 || detail == "" {
+		return heldPlain
+	}
+	switch holes[0] {
+	case "<level>":
+		detail = levelName(store.Level(detail))
+	case "<floor>":
+		words, ok := reason.ClassWords(reason.Reason(detail), "")
+		if !ok {
+			return heldPlain
+		}
+		return "This one is yours: " + words + "."
+	}
+	text = strings.Replace(text, holes[0], detail, 1)
+	return strings.ToUpper(text[:1]) + text[1:]
+}
+
+func levelName(l store.Level) string {
+	if name, ok := setup.LevelNames[string(l)]; ok {
+		return name
+	}
+	return string(l)
+}
+
+// judged keeps dec, a level grant's pass of an answer to q with option,
+// only when the carry judge of dec's capability passes that answer as the
+// facts are now. Anything else, a judge refusal, no judge or facts that
+// cannot be read, is a card that says why: never a rule or auto-approval.
+func (d *Decider) judged(ctx context.Context, c Call, q *store.Question, option string, dec Decision) Decision {
+	conditionOf := d.Conditions
+	if conditionOf == nil {
+		conditionOf = carry.ConditionOf
+	}
+	cond, ok := conditionOf(dec.Capability)
+	if !ok {
+		return held(reason.NotCarried, "")
+	}
+	call := carry.Call{Member: c.Member, Run: q.RunID, Method: c.Method, Item: q.ID, Option: option}
+	facts, err := cond.Facts(ctx, call)
+	if err != nil {
+		return held(reason.ReadError, err.Error())
+	}
+	v := cond.Check(call, facts)
+	if v.Kind != carry.VerdictPass {
+		return held(v.Code, v.Reason)
+	}
+	return dec
+}
+
+func held(code reason.Reason, detail string) Decision {
+	return Decision{Kind: CardOnly, Reason: "the carry judge did not pass it: " + string(code), Held: HeldSentence(code, detail)}
+}
+
+// levelHolds decides capability for g, a grant a level wrote, in a's
+// workspace ws: the level that holds there, the highest up to g's within
+// the workspace's ceiling, must hold it; How I work and cfd grant show
+// name the same level. Nil when it does.
+func levelHolds(a *store.Authority, ws domain.WorkspaceID, capability store.GrantCapability) *Decision {
+	g := a.Grant
+	capsOf := func(l store.Level) []store.GrantCapability {
+		return slices.DeleteFunc(store.Preset(l, a.StepsOn), func(c store.GrantCapability) bool { return !slices.Contains(g.Capabilities, c) })
+	}
+	l := underCeiling(g.Level, a.Ceiling, capsOf)
+	if slices.Contains(capsOf(l), capability) {
+		return nil
+	}
+	dec := held(reason.Level, string(l))
+	if l != g.Level {
+		dec = Decision{Kind: CardOnly, Held: "This workspace's admin capped Assistants at " + levelName(l) + ", so this one is yours."}
+	}
+	dec.Reason = "the level that holds in workspace " + string(ws) + ", " + string(l) + ", does not hold " + string(capability)
+	return &dec
+}
+
+// underCeiling is the highest level from top down whose capabilities, as
+// capsOf gives them, ceiling allows: ask_everything when none does.
+func underCeiling(top store.Level, ceiling *store.Ceiling, capsOf func(store.Level) []store.GrantCapability) store.Level {
+	for rank := top.Rank(); rank > 0; rank-- {
+		l := store.Levels[rank]
+		if ceiling == nil {
+			return l
+		}
+		if ceiling.Level != "" && rank > ceiling.Level.Rank() {
+			continue
+		}
+		if !slices.ContainsFunc(capsOf(l), func(c store.GrantCapability) bool { return !slices.Contains(ceiling.Capabilities, c) }) {
+			return l
+		}
+	}
+	return store.LevelAskEverything
+}

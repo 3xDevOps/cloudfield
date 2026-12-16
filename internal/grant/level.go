@@ -34,18 +34,5 @@ func EffectiveLevel(m *store.MemberLevel, a *store.Authority, on []int) store.Le
 		}
 		top = g.Level
 	}
-	for rank := top.Rank(); rank > 0; rank-- {
-		l := store.Levels[rank]
-		if a.Ceiling == nil {
-			return l
-		}
-		if a.Ceiling.Level != "" && rank > a.Ceiling.Level.Rank() {
-			continue
-		}
-		caps := store.LevelCapabilities(l, on, m.Accept)
-		if !slices.ContainsFunc(caps, func(c store.GrantCapability) bool { return !slices.Contains(a.Ceiling.Capabilities, c) }) {
-			return l
-		}
-	}
-	return store.LevelAskEverything
+	return underCeiling(top, a.Ceiling, func(l store.Level) []store.GrantCapability { return store.LevelCapabilities(l, on, m.Accept) })
 }
