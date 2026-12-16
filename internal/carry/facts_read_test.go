@@ -13,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/class"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -289,38 +290,43 @@ func TestOnlyALiveGrantALevelWroteCounts(t *testing.T) {
 	if com := read(f.steps); len(com.Withheld) != 0 {
 		t.Fatalf("with step 2 accepted the level withholds %v", com.Withheld)
 	}
-	if com := read(expiring{DB: f.steps, at: time.Now().Add(-time.Minute)}); com.HasGrant || com.GrantCaps != nil {
+	past := time.Now().Add(-time.Minute)
+	if com := read(grantAs{DB: f.steps, alter: func(g *store.Grant) { g.ExpiresAt = &past }}); com.HasGrant || com.GrantCaps != nil {
 		t.Fatalf("an expired grant counted: %+v", com)
 	}
-	g, err := f.db.GetGrant(ctx, f.owner.ID, f.ws.ID)
+	if com := read(grantAs{DB: f.steps, alter: func(g *store.Grant) { g.Revoked = true }}); com.HasGrant || com.GrantCaps != nil {
+		t.Fatalf("a grant a level wrote, read as revoked, counted: %+v", com)
+	}
+	level, err := f.db.GetGrant(ctx, f.owner.ID, f.ws.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = f.db.SetGrant(ctx, store.GrantChange{Member: f.owner.ID, Workspace: f.ws.ID, Capabilities: g.Capabilities,
-		BaseVersion: g.Version, Writer: f.writer()}); err != nil {
+	revoked, err := f.db.RevokeGrant(ctx, f.owner.ID, f.ws.ID, f.writer())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if com := read(f.steps); com.HasGrant || com.GrantCaps != nil {
+		t.Fatalf("a revoked grant a level wrote counted: %+v", com)
+	}
+	if _, err = f.db.SetGrant(ctx, store.GrantChange{Member: f.owner.ID, Workspace: f.ws.ID, Capabilities: level.Capabilities,
+		BaseVersion: revoked.Version, Writer: f.writer()}); err != nil {
 		t.Fatal(err)
 	}
 	if com := read(f.steps); com.HasGrant || com.GrantCaps != nil {
 		t.Fatalf("a grant set by hand counted as the level's: %+v", com)
 	}
-	if _, err = f.db.RevokeGrant(ctx, f.owner.ID, f.ws.ID, f.writer()); err != nil {
-		t.Fatal(err)
-	}
-	if com := read(f.steps); com.HasGrant || com.GrantCaps != nil {
-		t.Fatalf("a revoked grant counted: %+v", com)
-	}
 }
 
-// expiring reads the grant as expiring at at.
-type expiring struct {
+// grantAs reads the grant as alter changes it.
+type grantAs struct {
 	*store.DB
-	at time.Time
+	alter func(*store.Grant)
 }
 
-func (s expiring) DelegateAuthority(ctx context.Context, m domain.MemberID, ws domain.WorkspaceID) (*store.Authority, error) {
+func (s grantAs) DelegateAuthority(ctx context.Context, m domain.MemberID, ws domain.WorkspaceID) (*store.Authority, error) {
 	a, err := s.DB.DelegateAuthority(ctx, m, ws)
 	if err == nil && a.Grant != nil {
-		a.Grant.ExpiresAt = &s.at
+		s.alter(a.Grant)
 	}
 	return a, err
 }
@@ -505,12 +511,12 @@ func (s *pauseDance) step(n int) {
 	var err error
 	switch n {
 	case 1:
-		if _, err = s.DB.PauseScope(ctx, store.WorkspaceScope(s.f.ws.ID), admin); err == nil {
-			_, err = s.DB.ResumeDelegates(ctx, s.f.owner.ID, s.f.writer())
+		if _, err = s.PauseScope(ctx, store.WorkspaceScope(s.f.ws.ID), admin); err == nil {
+			_, err = s.ResumeDelegates(ctx, s.f.owner.ID, s.f.writer())
 		}
 	case 2:
-		if _, err = s.DB.PauseScope(ctx, store.ServerScope, admin); err == nil {
-			_, err = s.DB.ResumeScope(ctx, store.WorkspaceScope(s.f.ws.ID), admin)
+		if _, err = s.PauseScope(ctx, store.ServerScope, admin); err == nil {
+			_, err = s.ResumeScope(ctx, store.WorkspaceScope(s.f.ws.ID), admin)
 		}
 	}
 	if err != nil {
@@ -537,6 +543,71 @@ func TestAPauseThatHoldsThroughoutTheReadIsSeen(t *testing.T) {
 	got, err := carry.NewQuestionReader(f.svc, &pauseDance{DB: f.steps, t: t, f: f}, unread(class.Verdict{})).Read(ctx, f.call)
 	if err == nil && got.Common.Pause == carry.PauseNone {
 		t.Fatal("the read named no Pause while one held throughout")
+	}
+}
+
+// levelFlip reads the member's level as carry from its second read on,
+// which with steps 1 and 2 on withholds what keep_moving does, with every
+// other record as it is.
+type levelFlip struct {
+	*store.DB
+	reads int
+}
+
+func (s *levelFlip) MemberLevel(ctx context.Context, m domain.MemberID) (*store.MemberLevel, error) {
+	l, err := s.DB.MemberLevel(ctx, m)
+	if s.reads++; s.reads > 1 && l != nil {
+		raised := *l
+		raised.Level = store.LevelCarry
+		return &raised, err
+	}
+	return l, err
+}
+
+// TestALevelChangeAloneBetweenTheReadsFailsTheRead: a level read
+// otherwise the second time, with the grant and every other record the
+// same, fails the read.
+func TestALevelChangeAloneBetweenTheReadsFailsTheRead(t *testing.T) {
+	f := newFactFixture(t)
+	if _, err := carry.NewQuestionReader(f.svc, &levelFlip{DB: f.steps}, unread(class.Verdict{})).Read(context.Background(), f.call); !errors.Is(err, carry.ErrFactsChanged) {
+		t.Fatalf("read = %v; want ErrFactsChanged", err)
+	}
+}
+
+// TestTheDecisionCardsACapOnTheFactsItWasMadeOn: through the Decider and
+// the real reader, an answer passes; a cap written between the decision's
+// read and the facts' gives the card for facts that could not be read; a
+// cap written before the decision gives the card that names it.
+func TestTheDecisionCardsACapOnTheFactsItWasMadeOn(t *testing.T) {
+	f := newFactFixture(t)
+	ctx := context.Background()
+	reader := carry.NewQuestionReader(f.svc, f.steps, unread(class.Of(class.Plain, class.Reason{Code: reason.Method})))
+	capped := []store.GrantCapability{store.CapObserve, store.CapAnswerQuestions}
+	var between func()
+	d := &grant.Decider{Store: f.steps, Now: time.Now, Conditions: func(c store.GrantCapability) (carry.Condition, bool) {
+		if between != nil {
+			between()
+		}
+		return carry.AnswerQuestions{Read: reader.Read}, c == store.CapAnswerQuestions
+	}}
+	call := grant.Call{Origin: grant.Origin{Name: "phone", Running: true}, Member: f.owner.ID, Method: protocol.MethodQuestionAnswer,
+		Params: json.RawMessage(`{"question_id":"` + f.q.ID + `","option_id":"left"}`), Confirmed: true}
+	if got, err := d.Decide(ctx, call); err != nil || got.Kind != grant.Pass || !got.Judged {
+		t.Fatalf("Decide = %+v, %v; want a pass the carry judge made", got, err)
+	}
+	between = func() {
+		between = nil
+		if _, err := f.db.SetCeiling(ctx, f.ws.ID, capped, 0, store.GrantWriter{By: f.other.ID, Via: "dashboard"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := d.Decide(ctx, call)
+	if !errors.Is(err, carry.ErrFactsChanged) || got.Kind != grant.CardOnly || got.NotAlone != "I couldn't check this: a fact it depends on could not be read." {
+		t.Fatalf("with a cap written between the reads: %+v, %v; want the card for unread facts", got, err)
+	}
+	got, err = d.Decide(ctx, call)
+	if err != nil || got.Kind != grant.CardOnly || got.NotAlone != "This workspace's admin capped Assistants at Ask me everything, so this one is yours." {
+		t.Fatalf("with the cap written before: %+v, %v; want the card that names it", got, err)
 	}
 }
 
