@@ -21,7 +21,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Setup: production wiring and rules half | landed, in `76a58580f` | 0 | 2 done | 0 |
 | Home view | landed, `76a58580f` | 0 | 2 and the security pass done | 0 |
 | Carried sets and owner request | landed, release at `bed29fff4` (holds main `ebfdadb36`) | 0 | rounds and security pass done | 0 |
-| Agent project settings at the reset (ASK 46) | `9e7c805b1` pushed; security fixes local, in their landing run | 0 open (5 from the security read, all fixed) | one read of the largest fix, then lands | 1-3 |
+| Agent project settings at the reset (ASK 46) | `19651d5ee` pushed (security fixes) | 4 from the read of those fixes (1 high) plus 2 notes ruled in, with the lane | fixes; ASK 53 decides a last narrow read; then lands | 3-5 |
 | Work strip and start request pictures | `08003c7e3` pushed; pictures at `94a83b2dd` | 2 from the security read (1 low, 1 ruled in), with the lane | security read done; fixes, then lands | 1-2 |
 
 Migrations on the release branch move behind main's at each merge of main. Main now holds
@@ -33,6 +33,7 @@ v173 to v177; the grant store and setup follow by position, then the carried set
 |---|---|---|---|
 | 35 | in chat | in chat | waits on the owner |
 | 51 | A carried session's question goes to whoever holds control of the session. When that is not the tree's owner and the controller's Assistant is refused, who is pushed at once? | The controller, in person, at once, with the waited time shown; the owner sees the question when they hold control or nobody does. The alternative also pushes the owner and lists it on their Needs you with a reason to take control first. | open |
+| 53 | The read of this part's security fixes found four more things, one of them in the largest fix itself. After they are fixed with tests, does one more narrow read of only those new fixes run before the part lands (a fifth read of this part), or does it land on its tests? | One more narrow read, limited to the new fix commits, about half an hour; nothing lands meanwhile. | open; the lane builds the fixes either way |
 | 44 | Where do a widening rule's classes live: a table beside the rule, or a field of the rule's predicate? | A table beside the rule, in this release's own migration; moved to the predicate before widenings ship if the rules' owner prefers it. | with the rules' owner |
 
 Ruled since the last list: 43 (the lead's pick, refined: where memory is on now or was used before), 47 (yes), 39, 45, 48, 49 and 50 (the lead's picks), 46 (build it), and a signed-in device for allowing a force-push or a merge on a carried session (build it).
