@@ -27,50 +27,22 @@ const (
 	browserTwo = "a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3"
 )
 
-// driveBrowser is the session's browser: its incarnation, its one page and
-// the nodes of that page's latest snapshot.
+// driveBrowser is the session's browser: its incarnation and its one page.
 type driveBrowser struct {
 	session string
 	page    protocol.DevBrowserPage
-	nodes   []protocol.DevBrowserNode
-	// snapshots counts the snapshots taken; each gives every element a new
-	// id, as the companion does, and an id from an older one is stale.
-	snapshots int
-	// truncated marks a snapshot that reached its limits before the page's
-	// last element.
-	truncated bool
 	// waitTimesOut makes every wait end unmatched at its timeout.
 	waitTimesOut bool
 	// lands, when set, is where the next navigation, reload, open or
 	// action ends up, as after a redirect or a link.
 	lands string
-	// fails, when set, is the companion's failure of every action,
-	// snapshot, page list and browser acquire, in the page's own words or
-	// its transport's.
+	// fails, when set, is the companion's failure of every action, wait,
+	// page list and browser acquire, in the page's own words or its
+	// transport's.
 	fails error
 	// unavailable, when set, is why the browser is unavailable, in the
 	// companion's words.
 	unavailable string
-}
-
-// liveID is the id element id has in the latest snapshot.
-func (b *driveBrowser) liveID(id string) string {
-	return fmt.Sprintf("s%d-%s", b.snapshots, id)
-}
-
-// element is the element live names in the latest snapshot, or an error as
-// the companion answers an id it no longer holds.
-func (d *driveDev) element(live string) (string, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if live == "" {
-		return "", nil
-	}
-	prefix := d.browser.liveID("")
-	if !strings.HasPrefix(live, prefix) {
-		return "", fmt.Errorf("browser: element %s is from an older snapshot", live)
-	}
-	return strings.TrimPrefix(live, prefix), nil
 }
 
 func newDriveBrowser() driveBrowser {
@@ -78,11 +50,6 @@ func newDriveBrowser() driveBrowser {
 		session: browserOne,
 		page: protocol.DevBrowserPage{SessionID: browserOne, PageID: "page-1", PageRevision: 3, ViewportID: "vp-1",
 			URL: "http://localhost:3000/login", Title: "Sign in", Width: 1280, Height: 800},
-		nodes: []protocol.DevBrowserNode{
-			{NodeID: "n1", Role: "textbox", Name: "Email"},
-			{NodeID: "n2", Role: "button", Name: "Sign in"},
-			{NodeID: "n3", Role: "combobox", Name: "Team"},
-		},
 	}
 }
 
@@ -144,18 +111,6 @@ func (d *driveDev) browserCall(run domain.Run, p control.Principal, method strin
 			out.Pages = append(out.Pages, d.browser.page)
 		}
 		return out, nil, true
-	case protocol.MethodDevBrowserSnapshot:
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		if d.browser.fails != nil {
-			return nil, fmt.Errorf("browser snapshot: %w", d.browser.fails), true
-		}
-		d.browser.snapshots++
-		nodes := slices.Clone(d.browser.nodes)
-		for i := range nodes {
-			nodes[i].NodeID = d.browser.liveID(nodes[i].NodeID)
-		}
-		return protocol.DevBrowserSnapshotResult{Page: d.browser.page, Nodes: nodes, Truncated: d.browser.truncated}, nil, true
 	case protocol.MethodDevBrowserOpen:
 		var req protocol.DevBrowserOpenParams
 		if err := json.Unmarshal(raw, &req); err != nil {
@@ -202,24 +157,14 @@ func (d *driveDev) browserCall(run domain.Run, p control.Principal, method strin
 			ViewportID: req.ViewportID, Values: req.Values, X: req.X, Y: req.Y, DeltaX: req.DeltaX, DeltaY: req.DeltaY}).Validate(); err != nil {
 			return nil, err, true
 		}
-		id, err := d.element(req.NodeID)
-		if err != nil {
-			return nil, err, true
-		}
 		d.mu.Lock()
 		fails := d.browser.fails
 		d.mu.Unlock()
 		if fails != nil {
 			return nil, fmt.Errorf("browser action: %w", fails), true
 		}
-		call := fmt.Sprintf("%s:%s", req.Action, id)
-		if req.Action == "select_option" {
-			call += fmt.Sprintf(":%v", req.Values)
-		}
-		if req.Action == "scroll" {
-			call += fmt.Sprintf(":%g,%g", req.DeltaX, req.DeltaY)
-		}
-		err = fenced(req.SessionID, req.DevControlFence, call, func() {
+		call := fmt.Sprintf("%s:%g,%g", req.Action, req.DeltaX, req.DeltaY)
+		err := fenced(req.SessionID, req.DevControlFence, call, func() {
 			if d.browser.lands != "" {
 				d.browser.page.PageRevision++
 				d.browser.page.URL, d.browser.lands = d.browser.lands, ""
@@ -240,11 +185,7 @@ func (d *driveDev) browserCall(run domain.Run, p control.Principal, method strin
 		if err := json.Unmarshal(raw, &req); err != nil {
 			return nil, err, true
 		}
-		id, err := d.element(req.NodeID)
-		if err != nil {
-			return nil, err, true
-		}
-		d.record(p, fmt.Sprintf("wait:%s:%s%s", req.Condition, id, req.Text))
+		d.record(p, fmt.Sprintf("wait:%s:%s", req.Condition, req.Text))
 		d.stepped()
 		d.mu.Lock()
 		timedOut, fails := d.browser.waitTimesOut, d.browser.fails
@@ -312,14 +253,20 @@ func browserFree(t *testing.T, e *testEnv, session string) {
 	}
 }
 
-// TestDailyBrowserScrollMovesThePage: a scroll step turns the wheel at the
-// middle of its viewport; a scroll inside an element is refused.
-func TestDailyBrowserScrollMovesThePage(t *testing.T) {
+// TestDailyBrowserStepsNameNoElement: a step that names an element by
+// role, name or values is refused before anything is sent.
+func TestDailyBrowserStepsNameNoElement(t *testing.T) {
 	t.Parallel()
-	e, _ := newDriveEnv(t)
-	_, perr := driveCard(t, e, e.member.ID, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, Role: "list", Name: "Orders", DeltaY: 10}))
-	if perr == nil || perr.Message != "daily.drive: step 1 scrolls inside an element; a scroll step turns the mouse wheel at the middle of the view" {
-		t.Fatalf("element scroll = %+v", perr)
+	e, dev := newDriveEnv(t)
+	for _, field := range []string{`"role":"list"`, `"name":"Orders"`, `"values":["Platform"]`} {
+		raw := json.RawMessage(`{"action":"browser_steps","run_id":"` + string(e.run.ID) + `","steps":[{"kind":"scroll","delta_y":10,` + field + `}]}`)
+		if _, perr := e.srv.AssistantLocal(e.member.ID).Call(t.Context(), protocol.MethodDailyDriveCard, raw); perr == nil || perr.Code != protocol.CodeInvalidParams ||
+			!strings.HasPrefix(perr.Message, "unknown param ") {
+			t.Errorf("scroll naming %s = %+v, want refused as an unknown param", field, perr)
+		}
+	}
+	if got := dev.sent(""); len(got) != 0 {
+		t.Fatalf("refused steps sent %v", got)
 	}
 }
 
@@ -808,7 +755,7 @@ func TestAssistantBrowserLeaseRules(t *testing.T) {
 			if perr == nil || perr.Message != c.want {
 				t.Fatalf("batch = %+v, want %q", perr, c.want)
 			}
-			if got := dev.sent(""); !slices.Equal(got, []string{"acquire", "scroll::0,10"}) {
+			if got := dev.sent(""); !slices.Equal(got, []string{"acquire", "scroll:0,10"}) {
 				t.Fatalf("sent %v", got)
 			}
 			if !c.held {
@@ -836,7 +783,7 @@ func TestDailyBrowserBatchSendsTheCardSteps(t *testing.T) {
 	if perr != nil || out.Done != 3 {
 		t.Fatalf("approved batch = %+v, %+v", out, perr)
 	}
-	want := []string{"acquire", "navigate:http://localhost:3000/settings", "wait:text:Settings", "scroll::0,400"}
+	want := []string{"acquire", "navigate:http://localhost:3000/settings", "wait:text:Settings", "scroll:0,400"}
 	if got := dev.sent(""); !slices.Equal(got, want) {
 		t.Fatalf("sent %v, want %v", got, want)
 	}
@@ -918,11 +865,11 @@ func TestDailyDriveStepKindsPerAction(t *testing.T) {
 	for _, c := range []struct {
 		raw, want string
 	}{
-		{`{"action":"browser_steps","run_id":"` + string(e.run.ID) + `","steps":[{"kind":"hover","role":"link","name":"Docs"}]}`,
-			`daily.drive: step 1 is "hover"; a browser step is navigate, click, select_option, scroll, viewport, wait or reset`},
+		{`{"action":"browser_steps","run_id":"` + string(e.run.ID) + `","steps":[{"kind":"hover"}]}`,
+			`daily.drive: step 1 is "hover"; a browser step is navigate, scroll, viewport, wait or reset`},
 		{`{"action":"browser_steps","run_id":"` + string(e.run.ID) + `","steps":[{"kind":"resize","cols":100,"rows":30}]}`,
-			`daily.drive: step 1 is "resize"; a browser step is navigate, click, select_option, scroll, viewport, wait or reset`},
-		{`{"action":"terminal_steps","run_id":"` + string(e.run.ID) + `","terminal_id":"shell","steps":[{"kind":"click","role":"button","name":"Save"}]}`,
+			`daily.drive: step 1 is "resize"; a browser step is navigate, scroll, viewport, wait or reset`},
+		{`{"action":"terminal_steps","run_id":"` + string(e.run.ID) + `","terminal_id":"shell","steps":[{"kind":"click"}]}`,
 			`daily.drive: step 1 is "click"; a terminal step is a resize`},
 	} {
 		if _, perr := e.srv.AssistantLocal(e.member.ID).Call(t.Context(), protocol.MethodDailyDriveCard, json.RawMessage(c.raw)); perr == nil || perr.Message != c.want {

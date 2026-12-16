@@ -116,7 +116,7 @@ func TestTerminalStepsStayWithThePerson(t *testing.T) {
 // server sets.
 func TestDailyBrowserCardRead(t *testing.T) {
 	for _, params := range []string{
-		`{"action":"browser_steps","run_id":"run-1","steps":[{"kind":"click","role":"button","name":"Sign in"}],"incarnation":"forged","page_id":"forged","pin":"forged"}`,
+		`{"action":"browser_steps","run_id":"run-1","steps":[{"kind":"scroll","delta_y":400}],"incarnation":"forged","page_id":"forged","pin":"forged"}`,
 		`{"action":"browser_open","run_id":"run-1","url":"http://localhost:3000/"}`,
 		`{"action":"captures_keep","run_id":"run-1","capture_ids":["cap-1"],"notes":"Sign-in works"}`,
 	} {

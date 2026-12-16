@@ -167,13 +167,13 @@ const browserCard: Card = {
   id: 'card-browser',
   method: 'daily.drive',
   tool: 'aether_session_drive',
-  input: { action: 'browser_steps', run_id: runID, steps: [{ kind: 'click', role: 'button', name: 'Sign in' }, { kind: 'wait', condition: 'text', match: 'Signed in' }] },
+  input: { action: 'browser_steps', run_id: runID, steps: [{ kind: 'scroll', delta_y: 400 }, { kind: 'wait', condition: 'text', match: 'Signed in' }] },
   summary: `Use the browser in session ${runID}`,
   daily: {
     title: 'Use the browser',
     target: { kind: 'run', id: runID, label },
     lines: [{ label: 'Session', value: 'yours' }, { label: 'Page', value: 'http://localhost:3000/login' }, { label: 'Title', value: 'Sign in' }],
-    body: { kind: 'table', label: 'Steps', rows: [['Step', 'Exactly what is sent'], ['1', 'click: button Sign in'], ['2', 'wait for text: "Signed in"']] },
+    body: { kind: 'table', label: 'Steps', rows: [['Step', 'Exactly what is sent'], ['1', 'scroll by 0, 400 at the middle of the view'], ['2', 'wait for text: "Signed in"']] },
     facts: [{ name: 'incarnation', label: 'Browser incarnation', value: '5c2e8a91f04d3b7e6a1c9d2f30415263' }, { name: 'page_revision', label: 'Page revision', value: '4' }],
     confirm: 'Use the browser',
     warning: 'Takes the browser only if nobody is driving it, for at most 2 minutes.',
@@ -189,7 +189,7 @@ test('a browser batch on a phone shows its steps whole, keeps Stop in sight, and
   planted.raise(browserCard)
   const assistant = page.locator('#assistant')
   const asked = assistant.getByRole('group', { name: `Approve this action? ${browserCard.summary}` })
-  await expect(asked).toContainText('click: button Sign in')
+  await expect(asked).toContainText('scroll by 0, 400 at the middle of the view')
   await expect(asked).toContainText('wait for text: "Signed in"')
   await asked.getByRole('button', { name: 'Use the browser' }).click()
   await expect.poll(() => planted.confirmed.length).toBe(1)

@@ -655,18 +655,6 @@ passes it.
 | `captures_keep` | `run_id`, `capture_ids`: 1 to 20, and `notes`, at most 2 KiB | Each capture's id, when it was taken, and whether it is of the browser, with its address, or of a terminal; the notes whole, in Notes lines; `Kept for: Your team, as the session's evidence`; `Kept with them: The session's checkout revision and its transcript` | **Keep** |
 | `captures_delete` | `run_id`, `capture_ids`: 1 to 20 | The same captures, and `the captures are deleted and cannot be brought back. Copies already kept as the session's evidence stay.` | **Delete** |
 
-A step names the element it acts on by the role and name the page shows,
-such as `{"kind":"click","role":"button","name":"Sign in"}`. The page must
-show exactly one such element when the card is made; otherwise there is no
-card:
-
-```text
-daily.drive: step 1: the page shows no link Pricing
-daily.drive: step 1: the page shows 2 button Sign in; name one it shows once
-daily.drive: step 1: the page is too large to tell whether it shows button Sign in once
-daily.drive: step 3 names button Save after step 2 leaves the page the card shows; make another card on the page it reaches
-```
-
 A card shows an address whole, path and query included, or there is no
 card. It shows, pins and runs the address as the browser writes it: the
 host in lower case and international names in punycode, so `bücher.example`
@@ -686,11 +674,9 @@ daily.drive: the steps go to 15 hosts; this card shows at most 13
 | Step | Takes | The card shows |
 |---|---|---|
 | `navigate` | `url`, or `direction`: `reload` | `navigate: http://localhost:3000/settings` |
-| `click` | `role`, `name` | `click: button Sign in` |
-| `select_option` | `role`, `name`, `values` | `select_option: combobox Team: "Platform"` |
-| `scroll` | `delta_x`, `delta_y`; it turns the mouse wheel at the middle of the view, so it scrolls what is under that point: a scrollable panel there, else the page. It names no element | `scroll by 0, 400 at the middle of the view` |
+| `scroll` | `delta_x`, `delta_y`; it turns the mouse wheel at the middle of the view, so it scrolls what is under that point: a scrollable panel there, else the page | `scroll by 0, 400 at the middle of the view` |
 | `viewport` | `width`, `height` | `viewport to 390 × 844` |
-| `wait` | `condition`: `text` or `url` with `match`, `visible` or `hidden` with `role` and `name`, or `load` | `wait for text: "Saved"` |
+| `wait` | `condition`: `text` or `url` with `match`, or `load` | `wait for text: "Saved"` |
 | `reset` | nothing; only as the last step | `reset: a new browser; every page closes` |
 
 Only you click, choose or type in a page. The Assistant refuses a step
@@ -701,13 +687,13 @@ action does not take, such as a resize among browser steps:
 
 ```text
 daily.drive: only you click, choose or type in a page; do it in the session's Browser tab
-daily.drive: step 1 is "hover"; a browser step is navigate, click, select_option, scroll, viewport, wait or reset
+daily.drive: step 1 is "hover"; a browser step is navigate, scroll, viewport, wait or reset
 daily.drive: step 1 is "click"; a terminal step is a resize
 ```
 
 A card pins the browser's incarnation, shown as its first 32 hex digits,
-the selected page and its revision, and each element a step names. If one
-changed before you approve, nothing runs:
+and the selected page and its revision. If one changed before you approve,
+nothing runs:
 `Not run: the browser changed after this card was made.` The session's
 title is shown as the card's target only; a new title changes nothing. A
 title holding a character a card cannot show, such as a direction mark,
@@ -715,16 +701,12 @@ shows as the session's id. A page address or title longer than a card line,
 or holding such a character, is cut there and marked, such as
 `cut at 6 characters: Orders`; the card is still made.
 
-Each step that names an element finds it again on the page as it is then.
-None or several there stops the steps before it; a wait until an element is
-hidden is met when the page no longer shows it. Any step that leaves the
-page on another host than the card shows, a click or a reload included,
-stops the steps after it ran. A reset runs only on the page, revision and
+Any step that leaves the page on another host than the card shows, a
+scroll or a reload included, stops the steps after it ran. A reset runs only on the page, revision and
 host the steps before it left; the browser checks them again just before it
 closes its pages, and a browser that cannot be reached is not restarted for
 it:
 
-- `Stopped at step 2: the page changed; button Sign in is no longer there.`
 - `Stopped at step 3: the page went to sso.example.com, not localhost:3000.`,
   or `Stopped after step 3: …` when it was the last step. The Assistant
   reads `Stopped at step 3: the page left the host the card showed.`, and

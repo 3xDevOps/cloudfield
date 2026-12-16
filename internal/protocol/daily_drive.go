@@ -37,8 +37,6 @@ const (
 	DailyStepResize = "resize"
 
 	DailyStepNavigate = "navigate"
-	DailyStepClick    = "click"
-	DailyStepSelect   = "select_option"
 	DailyStepScroll   = "scroll"
 	DailyStepViewport = "viewport"
 	DailyStepWait     = "wait"
@@ -76,9 +74,8 @@ func DailyStepKindRefusal(action string, n int, kind string) string {
 	switch {
 	case action == DailyDriveTerminalSteps && kind != DailyStepResize:
 		return fmt.Sprintf("step %d is %q; a terminal step is a resize", n, kind)
-	case action == DailyDriveBrowserSteps && !slices.Contains([]string{DailyStepNavigate, DailyStepClick, DailyStepSelect, DailyStepScroll,
-		DailyStepViewport, DailyStepWait, DailyStepReset}, kind):
-		return fmt.Sprintf("step %d is %q; a browser step is navigate, click, select_option, scroll, viewport, wait or reset", n, kind)
+	case action == DailyDriveBrowserSteps && !slices.Contains([]string{DailyStepNavigate, DailyStepScroll, DailyStepViewport, DailyStepWait, DailyStepReset}, kind):
+		return fmt.Sprintf("step %d is %q; a browser step is navigate, scroll, viewport, wait or reset", n, kind)
 	}
 	return ""
 }
@@ -114,26 +111,21 @@ type DailyDriveParams struct {
 }
 
 // DailyStep is one step of a batch. A terminal step is a resize to Cols by
-// Rows. A browser step navigates to URL or in Direction, clicks an element,
-// selects Values in an element, scrolls by DeltaX and DeltaY, sets the
-// viewport to Width by Height, waits for Condition on an element or Match,
-// or resets the browser. A step names its element by Role and Name, as the
-// page shows it once; the approved step finds it again on the page as it is.
+// Rows. A browser step navigates to URL or in Direction, scrolls by DeltaX
+// and DeltaY, sets the viewport to Width by Height, waits for Condition,
+// text or url with Match, or load, or resets the browser.
 type DailyStep struct {
-	Kind      string   `json:"kind"`
-	Cols      uint     `json:"cols,omitempty"`
-	Rows      uint     `json:"rows,omitempty"`
-	URL       string   `json:"url,omitempty"`
-	Direction string   `json:"direction,omitempty"`
-	Role      string   `json:"role,omitempty"`
-	Name      string   `json:"name,omitempty"`
-	Values    []string `json:"values,omitempty"`
-	DeltaX    float64  `json:"delta_x,omitempty"`
-	DeltaY    float64  `json:"delta_y,omitempty"`
-	Width     int      `json:"width,omitempty"`
-	Height    int      `json:"height,omitempty"`
-	Condition string   `json:"condition,omitempty"`
-	Match     string   `json:"match,omitempty"`
+	Kind      string  `json:"kind"`
+	Cols      uint    `json:"cols,omitempty"`
+	Rows      uint    `json:"rows,omitempty"`
+	URL       string  `json:"url,omitempty"`
+	Direction string  `json:"direction,omitempty"`
+	DeltaX    float64 `json:"delta_x,omitempty"`
+	DeltaY    float64 `json:"delta_y,omitempty"`
+	Width     int     `json:"width,omitempty"`
+	Height    int     `json:"height,omitempty"`
+	Condition string  `json:"condition,omitempty"`
+	Match     string  `json:"match,omitempty"`
 }
 
 // DailyDriveResult is what a daily.drive did: the steps it sent of the
