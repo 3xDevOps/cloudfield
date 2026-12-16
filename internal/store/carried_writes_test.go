@@ -62,6 +62,10 @@ func TestCarryingATreeRecordsItsSessionsWriter(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	db := openTestDB(t)
+	// A launch rule is set, as while the server carries sessions, and it
+	// carries no launch: each tree here is carried by hand.
+	var calls int
+	db.SetCarryLaunch(launchRule(false, nil, &calls))
 	ws := mustCreateWorkspace(t, db)
 	ada := mustCreateMember(t, db)
 	at := time.Unix(1_800_000_000, 0)
@@ -102,10 +106,9 @@ func TestCarryingATreeRecordsItsSessionsWriter(t *testing.T) {
 		mustWroteCarried(t, db, r.ID, ada.ID, "a session of a tree set to ask first")
 	}
 
-	var calls int
 	db.SetCarryLaunch(launchRule(true, nil, &calls))
 	launched := mustCreateRun(t, db, ws.ID, ada.ID, domain.RunRunning)
-	db.SetCarryLaunch(nil)
+	db.SetCarryLaunch(launchRule(false, nil, &calls))
 	mustWroteCarried(t, db, launched.ID, ada.ID, "a root carried at its launch")
 
 	carried := mustCreateRun(t, db, ws.ID, ada.ID, domain.RunRunning)
@@ -201,6 +204,8 @@ func TestAnOrdinaryWriteMakesNoCarryStatement(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	db := openTestDB(t)
+	var calls int
+	db.SetCarryLaunch(launchRule(false, nil, &calls))
 	ws := mustCreateWorkspace(t, db)
 	ada, bo := mustCreateMember(t, db), mustCreateMember(t, db)
 	root := mustCreateRun(t, db, ws.ID, ada.ID, domain.RunRunning)
@@ -247,6 +252,45 @@ func TestAnOrdinaryWriteMakesNoCarryStatement(t *testing.T) {
 			if _, err = d.Marked(ctx, id); err == nil || !strings.Contains(err.Error(), "no such table") {
 				t.Errorf("%s: the mark read of %s = %v, want the carry statement's error", name, what, err)
 			}
+		}
+	}
+}
+
+// TestANewSubsessionOfAnOldMarkIsNoWriterWithNoLaunchRule: reopened with
+// no launch rule, a new subsession of a tree carried earlier whose root
+// ran in fallback writes as an ordinary session, while one whose parent's
+// newest sandbox started confined still writes as carried.
+func TestANewSubsessionOfAnOldMarkIsNoWriterWithNoLaunchRule(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := templateDBPath(t)
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetCarryLaunch(LaunchRule(time.Now))
+	w, m, _ := levelGrantMember(t, db)
+	fallback, confined := mustCreateRun(t, db, w.ID, m.ID, domain.RunRunning), mustCreateRun(t, db, w.ID, m.ID, domain.RunRunning)
+	for run, sb := range map[domain.RunID]CarrySandbox{
+		fallback.ID: {RunID: fallback.ID, Sandbox: "sb-fallback", Reason: "no_proxy", StartedAt: time.Now()},
+		confined.ID: {RunID: confined.ID, Sandbox: "sb-confined", Confined: true, StartedAt: time.Now()},
+	} {
+		mustMarked(t, db, run, true, "a root carried from its launch")
+		if err = db.RecordCarrySandbox(ctx, sb); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if db, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	for parent, want := range map[*domain.Run]domain.MemberID{fallback: "", confined: m.ID} {
+		child := childOf(t, db, parent, m.ID, "after "+string(parent.ID))
+		if got, err := db.WroteCarried(ctx, child.ID); err != nil || got != want {
+			t.Fatalf("a new subsession of %s writes as carried for %q, %v; want %q", parent.ID, got, err, want)
 		}
 	}
 }

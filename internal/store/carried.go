@@ -116,8 +116,7 @@ func (d *DB) CarriedAtLaunch(ctx context.Context, r *domain.Run) (bool, error) {
 // markCarriedAtLaunch marks r's tree carried when r is a root its own
 // member launched for themselves and the launch rule says so, and records
 // the root as its carried writer. A subsession records its tree's owner as
-// its carried writer when its root's tree is carried for its member or
-// its parent's newest sandbox started confined.
+// its carried writer as stampChild says.
 func (d *DB) markCarriedAtLaunch(ctx context.Context, tx *sql.Tx, adds *scopeAdds, r *domain.Run) error {
 	if link, ok := d.scope.link(r.ID); ok {
 		return d.stampChild(ctx, tx, adds, r.ID, link)
@@ -214,15 +213,16 @@ func stampTree(ctx context.Context, tx *sql.Tx, adds *scopeAdds, root domain.Run
 
 // stampChild records its tree's owner as the carried writer of subsession
 // run, whose row may not exist yet, when its root's tree is carried for
-// its member or its parent's newest sandbox started confined. It runs no
-// statement when neither its root nor its parent is in DB.scope.
+// its member while a launch rule is set, or its parent's newest sandbox
+// started confined. It runs no statement when neither its root nor its
+// parent is in DB.scope.
 func (d *DB) stampChild(ctx context.Context, tx *sql.Tx, adds *scopeAdds, run domain.RunID, link treeLink) error {
 	if !d.scope.holds(link.root) && !d.scope.holds(link.parent) {
 		return nil
 	}
-	return stamp(ctx, tx, adds, `UPDATE runs SET carried_writer = (`+treeOwner+`) WHERE id = ?1 AND carried_writer IS NULL AND (`+markedIn("runs")+`
+	return stamp(ctx, tx, adds, `UPDATE runs SET carried_writer = (`+treeOwner+`) WHERE id = ?1 AND carried_writer IS NULL AND ((?3 AND `+markedIn("runs")+`)
 		OR COALESCE((SELECT confined FROM carry_sandboxes WHERE run_id = ?2 ORDER BY started_at DESC, rowid DESC LIMIT 1), 0) = 1)
-		RETURNING id`, run, link.parent)
+		RETURNING id`, run, link.parent, d.launch.f.Load() != nil)
 }
 
 // stamp runs query, an UPDATE of runs.carried_writer returning the id of
