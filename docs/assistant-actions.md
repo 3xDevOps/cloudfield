@@ -732,7 +732,10 @@ the selected page, its address and its revision. The revision moves when
 the page loads another document, not when a frame inside it loads or the
 page changes its address without loading. A card is made only on a page
 that has loaded and has its title: the Assistant waits up to 5 seconds for
-it, and a page still loading after that gets no card:
+it, and a page still loading after that gets no card. A browser or capture
+call that goes a second with no card reads
+`Waiting for the page in the session's browser` in the panel until its card
+shows or it ends. A page still loading gets:
 `daily.drive: the page is still loading; ask again when it stops`. If one
 changed before you approve, nothing runs:
 `Not run: the browser changed after this card was made.` The session's
