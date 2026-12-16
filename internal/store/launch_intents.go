@@ -72,7 +72,7 @@ type LaunchIntentStore interface {
 }
 
 const launchIntentCols = `id, member_id, workspace_id, idempotency_key, method, params, harness, task, base_commit, base_branch, base_source, base_checked_at, via, connector, device, state, refusal,
-	attempts, failures, passed, created_at, attempted_at, ended_at, limits`
+	attempts, failures, passed, created_at, attempted_at, ended_at, limits, in_person`
 
 // launchIntentMetaCols are launchIntentCols without the stored request.
 var launchIntentMetaCols = strings.Replace(launchIntentCols, " params,", " '' AS params,", 1)
@@ -83,7 +83,7 @@ func scanLaunchIntent(row interface{ Scan(...any) error }) (*domain.LaunchIntent
 	var created, attempted, checked int64
 	var ended sql.NullInt64
 	if err := row.Scan(&in.ID, &in.MemberID, &in.WorkspaceID, &in.IdempotencyKey, &in.Method, &params, &in.Harness, &in.Task, &in.Base.Commit, &in.Base.Branch, &in.Base.Source, &checked, &in.Via, &in.Connector, &in.Device,
-		&in.State, &in.Refusal, &in.Attempts, &in.Failures, &in.Passed, &created, &attempted, &ended, &limits); err != nil {
+		&in.State, &in.Refusal, &in.Attempts, &in.Failures, &in.Passed, &created, &attempted, &ended, &limits, &in.InPerson); err != nil {
 		return nil, err
 	}
 	if limits != "" {
@@ -145,9 +145,9 @@ func (d *DB) CreateLaunchIntent(ctx context.Context, in *domain.LaunchIntent, ma
 	out := *in
 	out.ID, out.CreatedAt, out.AttemptedAt, out.State = domain.RunID(id), ts, ts, domain.IntentWaiting
 	if _, err := tx.ExecContext(ctx, `INSERT INTO launch_intents (`+launchIntentCols+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, NULL, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, NULL, ?, ?)`,
 		out.ID, out.MemberID, out.WorkspaceID, out.IdempotencyKey, out.Method, string(out.Params), out.Harness, out.Task, out.Base.Commit, out.Base.Branch, out.Base.Source, out.Base.CheckedAt.UTC().UnixNano(), out.Via, out.Connector, out.Device,
-		out.State, out.Refusal, ts.UnixNano(), ts.UnixNano(), string(limits)); err != nil {
+		out.State, out.Refusal, ts.UnixNano(), ts.UnixNano(), string(limits), out.InPerson); err != nil {
 		return nil, false, fmt.Errorf("store: create launch intent: %w", mapConstraint(err, ErrNotFound))
 	}
 	if err := tx.Commit(); err != nil {

@@ -4428,7 +4428,9 @@ UPDATE run_messages SET source_run = (
 WHERE source_run IS NULL AND from_run = to_run AND idempotency_key LIKE 'relay:%';`,
 	// v184: when a member first saved their setup with its defaults, its
 	// answers or their settings kept; no later save moves or clears it.
-	`ALTER TABLE assistant_setup ADD COLUMN set_up_at INTEGER;`,
+	// Whether a waiting launch was asked for by its member in person.
+	`ALTER TABLE assistant_setup ADD COLUMN set_up_at INTEGER;
+ALTER TABLE launch_intents ADD COLUMN in_person INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
