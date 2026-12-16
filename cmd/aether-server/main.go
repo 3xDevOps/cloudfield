@@ -419,7 +419,7 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.assistantMemory = fs.Bool("assistant-memory", false,
 		"let the Assistant keep memory and rules: memory tools, MEMORY.md, Settings → Memory's documents, Settings → Rules, rule and memory chips, and aether_present's rule kind (default off until release M1's proof)")
 	o.assistantScreens = fs.Bool("assistant-screens", false,
-		"announce release M2's screens to clients; takes effect only while -assistant-memory is on (default off until release M2's proof)")
+		"announce the Assistant's memory screens to clients; takes effect only while -assistant-memory is on (default off)")
 	o.agentUpdate = fs.Bool("agent-update", true, "update a shipped agent installed in the member home before launching it")
 	o.gitView = fs.Bool("git-view", true, "run the git that stages or reads a session checkout in a view of that checkout alone")
 	o.stallThreshold = fs.Duration("stall-threshold", 0,
