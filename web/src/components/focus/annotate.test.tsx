@@ -111,3 +111,28 @@ test('the result says what reached the session: queued and uncertain are not sen
   expect((await screen.findByRole('status')).textContent).toContain('Delivery uncertain: the terminal write failed part-way. Check Fix login before sending again.')
   expect(screen.queryByText(/Sent to/)).toBeNull()
 })
+
+test('while the notes send, nothing in them changes', async () => {
+  const user = userEvent.setup()
+  const client = fakeApi()
+  let finish!: () => void
+  vi.mocked(client.runCaptureFeedback).mockReturnValueOnce(new Promise((resolve) => {
+    finish = () => resolve({ receipt: 'sent', message: roomMessage({ kind: 'steer_request', state: 'sent' }) })
+  }))
+  open(client)
+  const picture = await screen.findByAltText('The capture')
+  fireEvent.pointerDown(picture, { button: 0, clientX: 10, clientY: 10 })
+  await user.type(screen.getByLabelText('Pin 1'), 'here')
+  await user.click(screen.getByRole('button', { name: 'Send to session' }))
+  fireEvent.pointerDown(picture, { button: 0, clientX: 40, clientY: 40 })
+  expect(screen.queryByLabelText('Pin 2')).toBeNull()
+  expect((screen.getByLabelText('Pin 1') as HTMLTextAreaElement).disabled).toBe(true)
+  expect((screen.getByLabelText('Note for the session') as HTMLTextAreaElement).disabled).toBe(true)
+  expect((screen.getByRole('button', { name: 'Remove' }) as HTMLButtonElement).disabled).toBe(true)
+  screen.getByRole('button', { name: 'Pin 1: here' }).focus()
+  await user.keyboard('{ArrowRight}{Delete}')
+  expect(screen.getByRole('button', { name: 'Pin 1: here' })).toBeTruthy()
+  finish()
+  expect((await screen.findByRole('status')).textContent).toContain('Sent to Fix login')
+  expect(vi.mocked(client.runCaptureFeedback).mock.calls[0][0].pins).toEqual([{ x: 20, y: 20, note: 'here' }])
+})

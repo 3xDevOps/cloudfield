@@ -58,6 +58,8 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
   const smaller = scale === null ? (fit === undefined ? undefined : steps.filter((step) => step < fit).at(-1)) : steps[at - 1]
 
   const edit = (next: Pin[], nextNote = note) => {
+    // The notes being sent are the ones the result is about.
+    if (sending) return
     setPins(next)
     setNote(nextNote)
     setKey(crypto.randomUUID())
@@ -182,7 +184,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
                       <label htmlFor={`pin-note-${i}`} className="text-ui-sm font-medium">{`Pin ${i + 1}`}</label>
                       <span className="flex items-center gap-1">
                         <Button size="sm" variant="ghost" className="h-11 px-3 md:hidden" onClick={() => notes.current[i]?.blur()}>Done</Button>
-                        <Button size="sm" variant="ghost" className="h-11 px-3" onClick={() => remove(i)}>Remove</Button>
+                        <Button size="sm" variant="ghost" className="h-11 px-3" disabled={sending} onClick={() => remove(i)}>Remove</Button>
                       </span>
                     </div>
                     <Textarea
@@ -190,6 +192,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
                       ref={(node) => { notes.current[i] = node }}
                       rows={2}
                       placeholder="What is wrong here?"
+                      disabled={sending}
                       value={pin.note}
                       onChange={(event) => edit(pins.map((p, j) => (j === i ? { ...p, note: event.target.value } : p)))}
                     />
@@ -198,7 +201,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
               </ol>
               <div className="space-y-1">
                 <label htmlFor="capture-note" className="text-ui-sm font-medium">Note for the session</label>
-                <Textarea id="capture-note" rows={3} value={note} onChange={(event) => edit(pins, event.target.value)} />
+                <Textarea id="capture-note" rows={3} disabled={sending} value={note} onChange={(event) => edit(pins, event.target.value)} />
               </div>
               {error && <p role="alert" className="break-words text-ui-sm text-state-failed">{error}</p>}
               {sent && (
