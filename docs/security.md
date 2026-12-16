@@ -1192,9 +1192,9 @@ checkout the session keeps before the agent runs:
     tree, which Gemini loads as the session's environment. For any other
     agent that `.env` stays and is named with the other changed files.
   - opencode: `opencode.json`, `opencode.jsonc`,
-    `.opencode/opencode.json`, `.opencode/opencode.jsonc`,
-    `.opencode/agents/`, `.opencode/commands/`, `.opencode/plugins/` and
-    `.opencode/skills/`.
+    `.opencode/opencode.json`, `.opencode/opencode.jsonc`, and the
+    folders `.opencode/agent/`, `agents/`, `command/`, `commands/`,
+    `mode/`, `modes/`, `plugin/`, `plugins/`, `skills/` and `tools/`.
   - Copilot: `.github/copilot/settings.json`,
     `.github/copilot/settings.local.json`, `.github/mcp.json`,
     `.github/agents/`, `.github/hooks/` and `.github/skills/`, besides
@@ -1205,8 +1205,8 @@ checkout the session keeps before the agent runs:
   - Antigravity: `.agents/hooks.json`, `.agents/mcp_config.json` and
     `.agents/plugins/`.
   - Codex, Gemini, opencode, Copilot and Pi: `.agents/skills/`.
-  - Cursor: none; its project files are named with the other changed
-    files below.
+  - Cursor: `.cursor/cli.json`, `.cursor/mcp.json` and
+    `.cursor/hooks.json`.
 
   A file the base commit holds unchanged stays. A symlink is moved as the
   link and never followed. A settings folder with more than 32 new or

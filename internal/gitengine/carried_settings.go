@@ -12,7 +12,8 @@ import (
 // reads as the project's settings and that can run a command, load a
 // tool, server or code, or change what the agent may do without asking;
 // agentSettingsDirs are the folders whose files it reads so. Each path is
-// one the agent's own documentation or source names.
+// one the agent's own documentation or source names, or for Cursor its
+// harness profile's project settings, MCP servers and hooks.
 var (
 	agentSettingsFiles = []string{
 		// Claude Code; Copilot reads the two settings files and .mcp.json.
@@ -23,6 +24,8 @@ var (
 		".gemini/settings.json", ".gemini/.env", ".gemini/sandbox.Dockerfile", ".gemini/sandbox-macos-custom.sb",
 		// opencode.
 		"opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc",
+		// Cursor.
+		".cursor/cli.json", ".cursor/hooks.json", ".cursor/mcp.json",
 		// Copilot.
 		".github/copilot/settings.json", ".github/copilot/settings.local.json", ".github/mcp.json",
 		// omp, beside the files of other agents it reads.
@@ -35,7 +38,8 @@ var (
 		".codex/rules",
 		".agents/plugins", ".agents/skills",
 		".gemini/agents", ".gemini/commands", ".gemini/skills",
-		".opencode/agents", ".opencode/commands", ".opencode/plugins", ".opencode/skills",
+		".opencode/agent", ".opencode/agents", ".opencode/command", ".opencode/commands", ".opencode/mode", ".opencode/modes",
+		".opencode/plugin", ".opencode/plugins", ".opencode/skills", ".opencode/tools",
 		".github/agents", ".github/hooks", ".github/skills",
 		".omp", ".pi",
 	}
