@@ -177,7 +177,9 @@ func (d *DB) Marked(ctx context.Context, run domain.RunID) (bool, error) {
 // tree, read what run writes: the tree owner recorded as its carried
 // writer when its tree was carried, its subsession was started in a
 // carried tree or under a confined parent, or a sandbox of it started
-// confined. That record stays whatever its tree's mark or owner becomes.
+// confined. That record stays whatever its tree's mark or owner becomes,
+// and once run is deleted, the task and purpose it gave a subsession keep
+// it (run_children.parent_writer).
 // It is "" when what run writes is not a carried session's; a run with no
 // record costs no statement.
 func (d *DB) WroteCarried(ctx context.Context, run domain.RunID) (domain.MemberID, error) {
@@ -189,7 +191,8 @@ func (d *DB) wroteCarried(ctx context.Context, q queryRower, run domain.RunID) (
 		return "", nil
 	}
 	var owner domain.MemberID
-	if err := q.QueryRowContext(ctx, `SELECT COALESCE((SELECT carried_writer FROM visible_runs WHERE id = ?), '')`, run).Scan(&owner); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT COALESCE((SELECT carried_writer FROM visible_runs WHERE id = ?1),
+		(SELECT parent_writer FROM run_children WHERE parent_run_id = ?1 AND parent_writer IS NOT NULL LIMIT 1), '')`, run).Scan(&owner); err != nil {
 		return "", fmt.Errorf("store: read whether %s writes as a carried session: %w", run, err)
 	}
 	return owner, nil
@@ -398,6 +401,7 @@ func readCarryScope(db *sql.DB) (*carryScope, error) {
 	rows, err := db.Query(`SELECT 'run', root_run_id, '', '' FROM carried_trees WHERE state IN ('carried', 'ask_first')
 		UNION SELECT 'run', run_id, '', '' FROM carry_sandboxes WHERE confined = 1
 		UNION ALL SELECT 'writer', id, '', '' FROM runs WHERE carried_writer IS NOT NULL
+		UNION ALL SELECT 'writer', parent_run_id, '', '' FROM run_children WHERE parent_writer IS NOT NULL
 		UNION ALL SELECT 'link', run_id, root_run_id, parent_run_id FROM run_children WHERE detached = 0`)
 	if err != nil {
 		return nil, fmt.Errorf("read the sessions that can write as carried: %w", err)
@@ -422,6 +426,20 @@ func readCarryScope(db *sql.DB) (*carryScope, error) {
 		return nil, fmt.Errorf("read the sessions that can write as carried: %w", err)
 	}
 	return c, nil
+}
+
+// BranchOf returns run's branch and how it was named, both "" for a run
+// that is gone.
+func (d *DB) BranchOf(ctx context.Context, run domain.RunID) (string, domain.BranchSource, error) {
+	var branch, source string
+	err := d.db.QueryRowContext(ctx, `SELECT branch, branch_source FROM visible_runs WHERE id = ?`, run).Scan(&branch, &source)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("store: read the branch of %s: %w", run, err)
+	}
+	return branch, domain.BranchSource(source), nil
 }
 
 // PersonTitle reports whether title is the title a member's message gives

@@ -787,6 +787,32 @@ func TestCarriedTextSweep(t *testing.T) {
 	for _, id := range []string{child.RunID, child2.RunID} {
 		waitRun(t, ada, id, func(r protocol.Run) bool { return r.Status == string(domain.RunRunning) })
 	}
+	// A carried session that is gone leaves the task and purpose it gave
+	// its subsession its own text.
+	gone := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.ada.id, Task: "a session deleted later", Harness: "fake", Mode: domain.LaunchTUI,
+		Status: domain.RunCompleted}
+	if err := srv.srv.db.CreateRun(ctx, gone); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.srv.db.RecordCarrySandbox(ctx, store.CarrySandbox{RunID: gone.ID, Sandbox: "sb-gone", Confined: true, StartedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	orphan, _, err := srv.srv.db.ReserveChild(ctx, &domain.ChildReservation{ParentRunID: gone.ID, RootRunID: gone.ID, TreeKey: string(gone.ID),
+		WorkspaceID: e.ws.ID, OwnerID: e.ada.id, AccountID: e.ada.id, Harness: "fake", Mode: domain.LaunchTUI, Purpose: transcript + "orphanpurpose",
+		Task: transcript + "orphantask", IdempotencyKey: "sweep-orphan", RequestHash: "sweep-orphan"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = srv.srv.db.SetChildState(ctx, orphan.RunID, domain.ChildStarted, "", domain.ChildQueued); err != nil {
+		t.Fatal(err)
+	}
+	if err = srv.srv.db.CreateRunWithID(ctx, &domain.Run{ID: orphan.RunID, WorkspaceID: e.ws.ID, MemberID: e.ada.id, Task: transcript + "orphantask",
+		Harness: "fake", Mode: domain.LaunchTUI, Status: domain.RunCompleted}); err != nil {
+		t.Fatal(err)
+	}
+	if err = srv.srv.db.DeleteRun(ctx, gone.ID); err != nil {
+		t.Fatalf("delete the carried parent: %v", err)
+	}
 	childSocket := waitCoordSocket(t, e.coordDir(child.RunID))
 	child2Socket := waitCoordSocket(t, e.coordDir(child2.RunID))
 	// The report's evidence packet copies the terminal output it finds.
@@ -1068,6 +1094,13 @@ func TestCarriedTextSweep(t *testing.T) {
 	if !strings.Contains(owner["run.children"], "quokkapurpose") || !strings.Contains(owner["coord.messages.list"], "quokkanotice") {
 		t.Errorf("the owner does not read the purpose in run.children or the notice in coord.messages.list")
 	}
+	for where, read := range map[string][2]string{
+		"run.get of a gone session's subsession": {local(e.ada.id, protocol.MethodRunGet, protocol.RunIDParams{RunID: string(orphan.RunID)}), "orphanpurpose"},
+	} {
+		if !strings.Contains(read[0], transcript+read[1]) {
+			t.Errorf("the owner does not read %q in %s: %s", transcript+read[1], where, read[0])
+		}
+	}
 	if history := local(e.ada.id, protocol.MethodQuestionHistory, protocol.QuestionHistoryParams{WorkspaceID: string(e.ws.ID)}); !strings.Contains(history, "quokkalater") {
 		t.Errorf("the owner does not read the default's label in question.history: %s", history)
 	}
@@ -1341,6 +1374,21 @@ func TestCarriedTextSweep(t *testing.T) {
 				}
 				if finds := slices.ContainsFunc(found.Runs, func(f protocol.Run) bool { return f.ID == run }); finds != r.person {
 					leaks = append(leaks, fmt.Sprintf("%s: %s finds %s by %q in run.list = %v, want %v", pass, r.name, run, q, finds, r.person))
+				}
+			}
+			var found protocol.RunListResult
+			text, _ := read(r.client, r.person, protocol.MethodRunList, protocol.RunListParams{WorkspaceID: string(e.ws.ID), Query: transcript + "orphantask", Any: true})
+			if err := json.Unmarshal([]byte(text), &found); err != nil {
+				t.Fatalf("%s: run.list by the gone session's task: %s", r.name, text)
+			}
+			if finds := slices.ContainsFunc(found.Runs, func(f protocol.Run) bool { return f.ID == string(orphan.RunID) }); finds != r.person {
+				leaks = append(leaks, fmt.Sprintf("%s: %s finds the gone session's subsession by its task in run.list = %v, want %v", pass, r.name, finds, r.person))
+			}
+			if !r.person {
+				for method, params := range map[string]any{protocol.MethodRunList: protocol.RunListParams{IDs: []string{string(orphan.RunID)}},
+					protocol.MethodRunGet: protocol.RunIDParams{RunID: string(orphan.RunID)}} {
+					text, _ := read(r.client, r.person, method, params)
+					agentLeak(pass, r.name, method+" on a gone carried session's subsession", text)
 				}
 			}
 			// Another member's session, which waits on the root's pull

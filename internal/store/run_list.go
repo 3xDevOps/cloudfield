@@ -166,7 +166,8 @@ func (f RunFilter) holdsWord() string {
 	if f.Searcher == "" {
 		return wordIn(`r.title`, `r.task`, `r.branch`)
 	}
-	parent := hiddenFrom(`(SELECT parent_run_id FROM run_children WHERE run_id = r.id)`)
+	parent := `COALESCE(` + writerOf(`(SELECT parent_run_id FROM run_children WHERE run_id = r.id)`) +
+		`, (SELECT parent_writer FROM run_children WHERE run_id = r.id)) <> ?`
 	return wordIn(`CASE WHEN `+hiddenFrom(`r.id`)+` THEN '' ELSE r.title END`,
 		`CASE WHEN `+parent+` THEN '' ELSE r.task END`,
 		`CASE WHEN `+hiddenFrom(`r.id`)+` OR `+parent+` THEN '' ELSE r.branch END`)
@@ -183,14 +184,18 @@ func (f RunFilter) wordArgs(word string) []any {
 // hiddenFrom is whether what the run with id x wrote is hidden from the
 // agent of the member bound, as carry.Service.Readable reads it: it wrote
 // for another tree owner (DB.WroteCarried).
-func hiddenFrom(x string) string {
+func hiddenFrom(x string) string { return writerOf(x) + ` <> ?` }
+
+// writerOf is the tree owner the run with id x writes for, NULL for none
+// or a run that is gone.
+func writerOf(x string) string {
 	root := `COALESCE((SELECT root_run_id FROM run_children WHERE run_id = ` + x + ` AND detached = 0), ` + x + `)`
 	return `(SELECT COALESCE(w.carried_writer, CASE WHEN EXISTS (
 		SELECT 1 FROM carried_trees ct WHERE ct.root_run_id = ` + root + ` AND ct.member_id = w.member_id
 		AND COALESCE(NULLIF(w.home_member_id, ''), w.member_id) = w.member_id AND w.adoption_needed = 0
 		AND ct.state IN ('carried', 'ask_first'))
 		THEN (SELECT COALESCE(NULLIF(o.home_member_id, ''), o.member_id) FROM visible_runs o WHERE o.id = ` + root + `) END)
-		FROM visible_runs w WHERE w.id = ` + x + `) <> ?`
+		FROM visible_runs w WHERE w.id = ` + x + `)`
 }
 
 // wordIn is whether a word is in title, task, branch and what else a
