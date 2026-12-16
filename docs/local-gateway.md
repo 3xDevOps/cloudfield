@@ -1563,10 +1563,10 @@ deadline passed before the write began), `unsupported_image`,
 control lease changed before delivery). Protecting a session cancels every
 message of another member that the agent has not taken yet, wherever it
 waits: each reads `cancelled`, with `failure.code` `session_protected`, as
-soon as protection is on; a message the agent already took reads `sent`. The
-owner's and admins' messages stay waiting; one whose sender is no longer the
-owner or an admin when the agent takes it is `not_sent` with
-`session_protected`. A message whose write to the agent a server exit
+soon as protection is on; a message the agent already took reads `sent`.
+Messages from someone who may steer the protected session, an admin or its
+owner with the collaborator role, stay waiting; one whose sender can no longer
+steer it when the agent takes it is `not_sent` with `session_protected`. A message whose write to the agent a server exit
 interrupted reads `uncertain` after the restart, with `failure.code`
 `write_uncertain`: the agent may not have it.
 A message is `uncertain` when the write to the agent began and the server

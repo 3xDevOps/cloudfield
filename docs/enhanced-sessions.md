@@ -1148,7 +1148,9 @@ reaches the agent, in the order sent, once one opens. A move to another
 account keeps it for the conversation the move restores, and a server
 restart keeps it waiting. If the session closes, stops or switches to
 Standard first, the message reads **Not sent**: send it again. Protecting the
-session cancels it at once, unless you are the session's owner or an admin. The chat marks it **Waits for a conversation**,
+session cancels it at once, unless you may steer the protected session: an
+admin, or its owner with the collaborator role. The chat marks it **Waits for
+a conversation**,
 and **Take back** on your own waiting message withdraws it and puts its text
 back in the message box. The session does not fall asleep while it waits.
 

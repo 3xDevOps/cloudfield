@@ -17,7 +17,7 @@ import { pickOption } from '@/test/select'
 import { StubSocket } from '@/test/stub-socket'
 
 // The server's reason for a message protection kept from the agent (store.ProtectedFailure).
-const protectedReason = 'the session was protected before this message reached the agent; while it is protected, only its admins, and its owner if they have the collaborator role, can message the agent'
+const protectedReason = 'the session was protected before this message reached the agent; it takes no new messages until it is unprotected'
 
 const eventRenders = vi.hoisted(() => new Map<string, number>())
 
