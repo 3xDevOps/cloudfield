@@ -634,6 +634,37 @@ func TestDailyBrowserEveryStepStaysOnItsHost(t *testing.T) {
 	}
 }
 
+// TestDailyBrowserCardShowsTheAddressVisited: a card shows, pins and runs
+// an address as the browser serializes it, so the page the browser reports
+// is on the host the card shows.
+func TestDailyBrowserCardShowsTheAddressVisited(t *testing.T) {
+	t.Parallel()
+	for raw, visited := range map[string]string{
+		"http://LOCALHOST:80/":            "http://localhost/",
+		"http://bücher.example/a":         "http://xn--bcher-kva.example/a",
+		"http://127.1:3000/":              "http://127.0.0.1:3000/",
+		"http://[0:0:0:0:0:0:0:1]:3000/x": "http://[::1]:3000/x",
+	} {
+		t.Run(raw, func(t *testing.T) {
+			t.Parallel()
+			e, dev := newDriveEnv(t)
+			card := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepNavigate, URL: raw}))
+			if rows := card.Card.Body.Rows; rows[1][1] != "navigate: "+visited || !slices.Contains(card.Card.Lines, protocol.DailyLine{Label: "Host", Value: hostOf(visited)}) {
+				t.Fatalf("card = %+v, want it to show %s", card.Card, visited)
+			}
+			dev.mu.Lock()
+			dev.browser.lands = visited
+			dev.mu.Unlock()
+			if out, perr := runDrive(t, e, e.member.ID, "card-visit", card, card.Params); perr != nil || out.Done != 1 {
+				t.Fatalf("approved navigation = %+v, %+v", out, perr)
+			}
+			if got := dev.sent("navigate"); !slices.Equal(got, []string{"navigate:" + visited}) {
+				t.Fatalf("sent %v, want %s", got, visited)
+			}
+		})
+	}
+}
+
 // TestDailyBrowserPageTellsTheAssistantNothing: a drive's result carries no
 // page address or title, and a failure the page causes reaches the
 // Assistant in fixed words, never the page's own.

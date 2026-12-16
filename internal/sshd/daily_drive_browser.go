@@ -145,7 +145,7 @@ func cmpTitle(title string) string {
 }
 
 func browserOpenCard(c *driveChange) *protocol.Error {
-	if perr := driveURL("browser_open opens", c.p.URL); perr != nil {
+	if perr := driveURL("browser_open opens", &c.p.URL); perr != nil {
 		return perr
 	}
 	c.card.Title = "Open the browser"
@@ -164,15 +164,17 @@ func browserOpenCard(c *driveChange) *protocol.Error {
 	return nil
 }
 
-// driveURL refuses a URL that is not an http or https address.
-func driveURL(what, raw string) *protocol.Error {
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return invalidParams(fmt.Sprintf("%s: %s %q; a URL is an http or https address", driveMethod, what, raw))
-	}
-	if u.User != nil {
+// driveURL sets *raw to the address as the browser serializes it, or
+// refuses one that is not an http or https address or has sign-in details.
+func driveURL(what string, raw *string) *protocol.Error {
+	visited, err := browserURL(*raw)
+	if errors.Is(err, errUserInfo) {
 		return invalidParams(fmt.Sprintf("%s: %s an address with a user name or password in it; a card never sends sign-in details in a URL", driveMethod, what))
 	}
+	if err != nil {
+		return invalidParams(fmt.Sprintf("%s: %s %q; a URL is an http or https address", driveMethod, what, *raw))
+	}
+	*raw = visited
 	return nil
 }
 
@@ -237,7 +239,8 @@ func browserStepRows(c *driveChange) ([][]string, *protocol.Error) {
 		case protocol.DailyStepNavigate:
 			switch {
 			case step.URL != "" && step.Direction == "":
-				perr, text = driveURL(fmt.Sprintf("step %d navigates to", n), step.URL), "navigate: "+step.URL
+				perr = driveURL(fmt.Sprintf("step %d navigates to", n), &step.URL)
+				text = "navigate: " + step.URL
 			case step.URL == "" && step.Direction == "reload":
 				text = "navigate: reload"
 			case step.URL == "" && (step.Direction == "back" || step.Direction == "forward"):
