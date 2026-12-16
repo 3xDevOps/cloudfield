@@ -20,12 +20,12 @@ export interface Pin {
   note: string
 }
 
-/** The capture pixel under a point of the picture as drawn in `box`, whatever its zoom; the edges clamp to the last pixel. */
 /** Half a pin's 28 px, the size-7 of its mark. */
 const pinRadius = 14
-/** Centre to centre, Add pin keeps a new pin this far from the others, with room for rounding to a pixel of the picture. */
+/** Centre to centre, in screen pixels at the current zoom, Add pin keeps a new pin this far from the others, with room for rounding to a pixel of the picture. */
 const pinGap = 2 * pinRadius + 4
 
+/** The capture pixel under a point of the picture as drawn in `box`, whatever its zoom; the edges clamp to the last pixel. */
 export function pixelAt(clientX: number, clientY: number, box: { left: number; top: number; width: number; height: number }, width: number, height: number): { x: number; y: number } {
   const clamp = (n: number, size: number) => Math.min(size - 1, Math.max(0, Math.floor(n)))
   return { x: clamp(((clientX - box.left) / box.width) * width, width), y: clamp(((clientY - box.top) / box.height) * height, height) }

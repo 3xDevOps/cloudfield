@@ -266,6 +266,30 @@ test('Add pin over a pin at the centre places the new one beside it, inside what
   }
 })
 
+test('at Fit on a wide capture, ten added pins sit apart on screen and inside the picture', async () => {
+  const user = userEvent.setup()
+  const client = fakeApi()
+  const wide = { ...capture, width: 1920, height: 1080 }
+  const rect = (left: number, top: number, width: number, height: number) =>
+    ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }) as DOMRect
+  const drawn = rect(0, 0, 1920 * 0.44, 1080 * 0.44)
+  vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+    return (this as HTMLElement).dataset?.testid === 'annotate-picture' ? drawn : rect(0, 0, 900, 500)
+  })
+  render(<Annotate runID="run-1" packetID="packet-1" capture={wide} session="Fix login" open onOpenChange={() => {}} onOpenSession={() => {}} client={client} />)
+  await screen.findByAltText('The capture')
+  for (let i = 0; i < 10; i++) await user.click(screen.getByRole('button', { name: 'Add pin' }))
+  const onScreen = screen.getAllByRole('button', { name: /^Pin \d+/ }).map((pin) => ({ x: (parseFloat(pin.style.left) / 100) * drawn.width, y: (parseFloat(pin.style.top) / 100) * drawn.height }))
+  expect(onScreen).toHaveLength(10)
+  for (const [i, a] of onScreen.entries()) {
+    expect(a.x - 14).toBeGreaterThanOrEqual(0)
+    expect(a.y - 14).toBeGreaterThanOrEqual(0)
+    expect(a.x + 14).toBeLessThanOrEqual(drawn.width)
+    expect(a.y + 14).toBeLessThanOrEqual(drawn.height)
+    for (const b of onScreen.slice(i + 1)) expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(28)
+  }
+})
+
 test('while the notes send, the dialog stays open at its zoom until the result shows', async () => {
   const user = userEvent.setup()
   const client = fakeApi()
