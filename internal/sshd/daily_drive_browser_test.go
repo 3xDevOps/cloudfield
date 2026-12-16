@@ -185,6 +185,10 @@ func (d *driveDev) browserCall(run domain.Run, p control.Principal, method strin
 		if err := json.Unmarshal(raw, &req); err != nil {
 			return nil, err, true
 		}
+		if err := (browser.Request{Operation: req.Action, SessionID: req.SessionID, PageID: req.PageID, PageRevision: req.PageRevision, NodeID: req.NodeID,
+			ViewportID: req.ViewportID, Values: req.Values, X: req.X, Y: req.Y, DeltaX: req.DeltaX, DeltaY: req.DeltaY}).Validate(); err != nil {
+			return nil, err, true
+		}
 		id, err := d.element(req.NodeID)
 		if err != nil {
 			return nil, err, true
@@ -373,6 +377,17 @@ func TestDailyBrowserElementFoundAgainAtRun(t *testing.T) {
 	dev.mu.Unlock()
 	if after != before {
 		t.Fatalf("a card naming no element took %d snapshots", after-before)
+	}
+}
+
+// TestDailyBrowserScrollMovesThePage: a scroll step moves the page at the
+// middle of its viewport; a scroll inside an element is refused.
+func TestDailyBrowserScrollMovesThePage(t *testing.T) {
+	t.Parallel()
+	e, _ := newDriveEnv(t)
+	_, perr := driveCard(t, e, e.member.ID, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, Role: "list", Name: "Orders", DeltaY: 10}))
+	if perr == nil || perr.Message != "daily.drive: step 1 scrolls inside an element; a scroll step moves the whole page" {
+		t.Fatalf("element scroll = %+v", perr)
 	}
 }
 

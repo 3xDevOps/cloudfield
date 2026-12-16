@@ -219,6 +219,9 @@ func browserStepRows(c *driveChange) ([][]string, *protocol.Error) {
 	for i := range steps {
 		step := &steps[i]
 		n := i + 1
+		if step.Kind == protocol.DailyStepScroll && namesElement(*step) {
+			return nil, invalidParams(fmt.Sprintf("%s: step %d scrolls inside an element; a scroll step moves the whole page", driveMethod, n))
+		}
 		if left > 0 && namesElement(*step) {
 			return nil, invalidParams(fmt.Sprintf("%s: step %d names %s %s after step %d leaves the page the card shows; make another card on the page it reaches",
 				driveMethod, n, step.Role, step.Name, left))
@@ -257,9 +260,6 @@ func browserStepRows(c *driveChange) ([][]string, *protocol.Error) {
 			}
 		case protocol.DailyStepScroll:
 			text = fmt.Sprintf("scroll by %g, %g", step.DeltaX, step.DeltaY)
-			if namesElement(*step) {
-				text = fmt.Sprintf("scroll %s by %g, %g", node, step.DeltaX, step.DeltaY)
-			}
 		case protocol.DailyStepViewport:
 			text = fmt.Sprintf("viewport to %d × %d", step.Width, step.Height)
 			if step.Width < 1 || step.Height < 1 {
@@ -414,9 +414,12 @@ func (s *Server) browserBatch(member domain.MemberID, c driveChange) driveSurfac
 			case protocol.DailyStepReset:
 				var reset protocol.DevBrowserResetResult
 				err = s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserReset, protocol.DevBrowserResetParams{DevBrowserTarget: target(hold).DevBrowserTarget, DevControlFence: hold.fence}, &reset)
+			case protocol.DailyStepScroll:
+				err = s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserAction, protocol.DevBrowserActionParams{DevBrowserPageTarget: target(hold), DevControlFence: hold.fence,
+					Action: step.Kind, ViewportID: page.ViewportID, X: float64(page.Width / 2), Y: float64(page.Height / 2), DeltaX: step.DeltaX, DeltaY: step.DeltaY}, &next)
 			default:
 				err = s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserAction, protocol.DevBrowserActionParams{DevBrowserPageTarget: target(hold), DevControlFence: hold.fence,
-					Action: step.Kind, NodeID: node, Values: step.Values, DeltaX: step.DeltaX, DeltaY: step.DeltaY}, &next)
+					Action: step.Kind, NodeID: node, Values: step.Values}, &next)
 			}
 			done(next.Page)
 			return err
