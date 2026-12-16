@@ -92,7 +92,7 @@ func (r *resetRun) setAsideAgentSettings(base string, git ResetGit) error {
 	env := false
 	for _, rel := range append(tracked, splitNull(inSettings)...) {
 		env = env || r.agent == geminiAgent && rel == geminiEnv
-		if settingsPath(rel) && !slices.Contains(settings, rel) {
+		if settingsPath(rel) && !slices.Contains(settings, rel) && r.present(rel) {
 			settings = append(settings, rel)
 		}
 	}
@@ -148,8 +148,8 @@ func changedSince(base string, git ResetGit) ([]string, error) {
 	return splitNull(out), nil
 }
 
-// present reports whether rel is in the work tree, a deleted file being
-// listed as changed too.
+// present reports whether rel is in the work tree: git lists a deleted
+// file as changed too.
 func (r *resetRun) present(rel string) bool {
 	_, err := r.root.Lstat(rel)
 	return err == nil

@@ -386,3 +386,55 @@ func TestAHostResetGetsTheSessionsAgent(t *testing.T) {
 		t.Errorf(".env %v, notes %q; want it moved with %q", statErr, reset.Notes, want)
 	}
 }
+
+// A settings file the base commit holds and the work tree no longer has
+// is named as changed and moves nothing, alone or as most of a folder
+// past the cap, and a retry after an earlier attempt moved a changed one
+// names it from the plan.
+func TestResetNamesDeletedSettingsAndMovesNothingMissing(t *testing.T) {
+	checkout := committedCheckout(t)
+	var commands []string
+	for i := range maxSettingsInDir + 1 {
+		commands = append(commands, ".claude/commands/c-"+strconv.Itoa(i)+".md")
+	}
+	writeTree(t, checkout, "committed\n", append([]string{".mcp.json", ".claude/commands/kept.md"}, commands...)...)
+	base := commitAll(t, checkout)
+	for _, rel := range append([]string{".mcp.json"}, commands...) {
+		if err := os.Remove(filepath.Join(checkout, filepath.FromSlash(rel))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reset, err := ResetCarriedGit(checkout, base, freshOf(t), resetGitIn(checkout))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, statErr := os.Lstat(filepath.Join(checkout, ".claude", "commands", "kept.md")); statErr != nil {
+		t.Errorf("kept.md, unchanged, was moved: %v", statErr)
+	}
+	want := "Changed since the base commit and left in place: .claude/commands/c-0.md, "
+	listed := slices.ContainsFunc(reset.Notes, func(n string) bool { return strings.HasPrefix(n, want) && strings.Contains(n, ".mcp.json") })
+	if !listed || slices.ContainsFunc(reset.Notes, func(n string) bool { return strings.HasPrefix(n, "Agent settings") }) {
+		t.Errorf("notes %q, want the deleted files named and nothing moved", reset.Notes)
+	}
+
+	checkout = committedCheckout(t)
+	writeTree(t, checkout, "committed\n", ".claude/settings.json")
+	base = commitAll(t, checkout)
+	const to = ".git/" + setAsidePrefix + "0123456789abcdef/1"
+	writeTree(t, checkout, "planted\n", to)
+	if err = os.Remove(filepath.Join(checkout, ".claude", "settings.json")); err != nil {
+		t.Fatal(err)
+	}
+	entry := moved{Kind: movedSettings, Path: ".claude/settings.json", To: to}
+	data, err := json.Marshal(resetPlan{Token: testResetToken, Moved: []moved{entry}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTree(t, checkout, string(data), ".git/"+resetPlanFile)
+	if reset, err = ResetCarriedGit(checkout, base, freshOf(t), resetGitIn(checkout)); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(reset.Notes, []string{entry.sentence(), settingsKept}) {
+		t.Errorf("retry notes %q, want the plan's line alone", reset.Notes)
+	}
+}
