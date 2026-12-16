@@ -31,6 +31,7 @@ v173 to v177; the grant store and setup follow by position, then the carried set
 | ASK | Question | Lead's pick | State |
 |---|---|---|---|
 | 35 | in chat | in chat | waits on the owner |
+| 51 | A carried session's question goes to whoever holds control of the session. When that is not the tree's owner and the controller's Assistant is refused, who is pushed at once? | The controller, in person, at once, with the waited time shown; the owner sees the question when they hold control or nobody does. The alternative also pushes the owner and lists it on their Needs you with a reason to take control first. | open |
 | 44 | Where do a widening rule's classes live: a table beside the rule, or a field of the rule's predicate? | A table beside the rule, in this release's own migration; moved to the predicate before widenings ship if the rules' owner prefers it. | with the rules' owner |
 
 Ruled since the last list: 43 (the lead's pick, refined: where memory is on now or was used before), 47 (yes), 39, 45, 48, 49 and 50 (the lead's picks), 46 (build it), and a signed-in device for allowing a force-push or a merge on a carried session (build it).
@@ -54,6 +55,8 @@ a ruling.
 97. `[!]` Refusal: "run.input.respond: only you can answer a request to start a carried session, from the Cloudfield app or the cloudfield CLI on a signed-in device"
 98. `[!]` Start request after an allowed start failed: "Start <session> as an ordinary session, with your GitHub login? It cannot start as a carried session: <reason>. The start you allowed before failed: <error>."
 99. `[!]` Guide: "An allowed start counts once: when it fails, such as on the checkout reset, the next start asks again, and that request ends with `The start you allowed before failed:` and the error."
+110. `[!]` Refusal: "run.input.respond: only you can allow a carried session's force push, from the Cloudfield app or the cloudfield CLI on a signed-in device"
+111. `[!]` Refusal: "run.input.respond: only you can allow a carried session's merge, from the Cloudfield app or the cloudfield CLI on a signed-in device"
 
 ### Work strip
 
