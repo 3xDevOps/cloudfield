@@ -321,16 +321,19 @@ func TerminalChild(argv []string) error {
 // The signal goes to the supervisor itself: in a VM, PID 1 is the guest
 // helper, which the session user may not signal. A supervisor older than its
 // process id file is found as terminalJobScript finds it, $4 being its state
-// file as its script quotes it, and PID 1 is the last resort. The session
-// user can write the process id file, so one that holds anything but a
-// number counts as none. The state file is written before the signal, by
+// file as its script quotes it. With neither, the swap fails rather than
+// signal anything else. The session user can write the process id file, so
+// one that holds anything but a number above 1 counts as none: 0 is the
+// swap's own process group and 1 is not the supervisor. The state file is
+// written before the signal, by
 // cat, whose error names the cause: a supervisor that cannot write it swaps
 // its child all the same.
 const swapScript = `nonce=$1 settle=$2 state=$3 want="state_file=$4"
 echo waiting | cat > "$state" || exit 4
 pid=$(cat "$state.pid" 2>/dev/null) || pid=
 case $pid in
-*[!0-9]*) pid= ;;
+'' | *[!0-9]*) pid= ;;
+*) [ "$pid" -gt 1 ] 2>/dev/null || pid= ;;
 esac
 if [ -z "$pid" ]; then
 	for dir in /proc/[0-9]*; do
@@ -343,7 +346,10 @@ if [ -z "$pid" ]; then
 		fi
 	done
 fi
-pid=${pid:-1}
+if [ -z "$pid" ]; then
+	echo "the session supervisor was not found: $state.pid holds no process id above 1, and no process in /proc has the argument $want" >&2
+	exit 1
+fi
 kill -ALRM "$pid" || exit 1
 i=0
 while :

@@ -886,3 +886,38 @@ func TestTheStateReadRefusesAFileThatIsNotRegular(t *testing.T) {
 		}
 	}
 }
+
+// The swap signals the session supervisor or nothing: with no supervisor
+// found it fails and says so. kill is a shell function here, so nothing is
+// signalled.
+func TestSwapSignalsOnlyTheSessionSupervisor(t *testing.T) {
+	t.Parallel()
+	for name, pidFile := range map[string]string{"no id file": "", "id 0": "0\n", "id 1": "1\n"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			state, log := filepath.Join(dir, "state"), filepath.Join(dir, "kills")
+			if pidFile != "" {
+				if err := os.WriteFile(state+".pid", []byte(pidFile), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			script := `kill() { printf '%s\n' "$*" >> "$KILL_LOG"; return 1; }` + "\n" + swapScript
+			cmd := exec.Command("/bin/sh", "-c", script, "aether-swap", "n1", "0", state, shellquote.Quote(state))
+			cmd.Env = append(os.Environ(), "KILL_LOG="+log)
+			out, err := cmd.CombinedOutput()
+			kills, _ := os.ReadFile(log)
+			for line := range strings.Lines(string(kills)) {
+				if target := strings.Fields(line); len(target) > 0 && (target[len(target)-1] == "0" || target[len(target)-1] == "1") {
+					t.Errorf("the swap ran kill %s, want no signal without a supervisor", strings.TrimSpace(line))
+				}
+			}
+			if err == nil {
+				t.Errorf("the swap with no supervisor succeeded: %q", out)
+			}
+			if !strings.Contains(string(out), "the session supervisor was not found: "+state+".pid") {
+				t.Errorf("the swap said %q, want the cause named", out)
+			}
+		})
+	}
+}
