@@ -126,7 +126,7 @@ func TestNoMarkForAReceivedOrSharedHomeRun(t *testing.T) {
 	var calls int
 	db.SetCarryLaunch(launchRule(true, nil, &calls))
 
-	base := domain.Run{WorkspaceID: ws.ID, MemberID: ada.ID, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	base := domain.Run{WorkspaceID: ws.ID, MemberID: ada.ID, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, InPerson: true}
 	received, shared, spare := base, base, base
 	received.AdoptionNeeded = true
 	shared.HomeMemberID = bob.ID
@@ -305,7 +305,7 @@ func TestMarkErrorUndoesTheLaunch(t *testing.T) {
 	broken := errors.New("grant unreadable")
 	var calls int
 	db.SetCarryLaunch(launchRule(true, broken, &calls))
-	r := &domain.Run{WorkspaceID: ws.ID, MemberID: ada.ID, Task: "undone", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	r := &domain.Run{WorkspaceID: ws.ID, MemberID: ada.ID, Task: "undone", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, InPerson: true}
 	if err := db.CreateRun(ctx, r); !errors.Is(err, broken) {
 		t.Fatalf("CreateRun = %v, want the launch rule's error", err)
 	}

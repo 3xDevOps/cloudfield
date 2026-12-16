@@ -45,7 +45,7 @@ func (d *DB) ClaimSpareRun(ctx context.Context, r *domain.Run) error {
 	if err = liveSessionLimit(ctx, tx, r.MemberID); err != nil {
 		return fmt.Errorf("store: claim spare session: %w", err)
 	}
-	if err = d.carriedAtClaim(ctx, tx, r.ID); err != nil {
+	if err = d.carriedAtClaim(ctx, tx, r.ID, r.InPerson); err != nil {
 		return fmt.Errorf("store: claim spare session: %w", err)
 	}
 	live, liveArgs := liveStatusArgs()
@@ -81,11 +81,11 @@ func (d *DB) ClaimSpareRun(ctx context.Context, r *domain.Run) error {
 // as a carried session: every spare's sandbox started unconfined.
 var ErrSpareCarried = errors.New("the session would run as a carried session, which a spare cannot")
 
-// carriedAtClaim returns ErrSpareCarried when spare id, claimed now, is a
-// root the launch rule carries, or a subsession whose tree is carried for
+// carriedAtClaim returns ErrSpareCarried when spare id, claimed now for a
+// launch made in person or not, is a root the launch rule carries, or a subsession whose tree is carried for
 // its member while a launch rule is set or whose parent's newest sandbox
 // started confined.
-func (d *DB) carriedAtClaim(ctx context.Context, tx *sql.Tx, id domain.RunID) error {
+func (d *DB) carriedAtClaim(ctx context.Context, tx *sql.Tx, id domain.RunID, inPerson bool) error {
 	var (
 		r      domain.Run
 		parent sql.NullString
@@ -98,7 +98,7 @@ func (d *DB) carriedAtClaim(ctx context.Context, tx *sql.Tx, id domain.RunID) er
 		}
 		return fmt.Errorf("read spare %s: %w", id, err)
 	}
-	r.ID = id
+	r.ID, r.InPerson = id, inPerson
 	carried := false
 	if parent.Valid {
 		if err := tx.QueryRowContext(ctx, `SELECT (?3 AND `+markedIn("runs")+`)

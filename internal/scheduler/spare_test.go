@@ -124,7 +124,7 @@ func newSpareEnv(t *testing.T, opts ...func(*Config)) (*testEnv, *spareRuntime) 
 // can stand in for.
 func (e *testEnv) launchClaude(t *testing.T, task string, opts domain.LaunchOptions) *domain.Run {
 	t.Helper()
-	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, task, "claude", domain.LaunchACP, opts)
+	run, err := e.sched.LaunchWithOptions(domain.WithInPerson(t.Context()), e.ws.ID, e.member.ID, e.member.ID, task, "claude", domain.LaunchACP, opts)
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
@@ -1010,5 +1010,26 @@ func TestALaunchCarriedByItsClaimGoesOnCold(t *testing.T) {
 	}
 	if asked.Load() < 3 {
 		t.Fatalf("the launch rule was read %d times; want at the choice, the claim and the insert", asked.Load())
+	}
+}
+
+// TestALaunchNotMadeInPersonIsNotCarried: a launch no person made in
+// person, such as a schedule's, is not carried from its launch, and may
+// claim the member's spare.
+func TestALaunchNotMadeInPersonIsNotCarried(t *testing.T) {
+	t.Parallel()
+	e, _ := newSpareEnv(t)
+	e.launchClaude(t, "say pong", domain.LaunchOptions{})
+	spare := e.waitSpare(t)
+	e.db.SetCarryLaunch(func(context.Context, *sql.Tx, *domain.Run) (string, int, bool, error) { return "grant-1", 1, true, nil })
+	launched, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong again", "claude", domain.LaunchACP, domain.LaunchOptions{Scheduled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if launched.ID != spare {
+		t.Fatalf("the scheduled launch is %s; want it to claim the spare %s", launched.ID, spare)
+	}
+	if _, err = e.db.CarriedTreeOf(t.Context(), e.member.ID, launched.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("the scheduled launch's tree: %v; want none", err)
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -57,9 +58,11 @@ func TestACarriedSessionOnARealServer(t *testing.T) {
 	defer cancel()
 	t.Setenv("AETHER_FAKE_AGENT", "fake-agent {task}")
 	const (
-		carriedTask = "carried from its launch"
-		offTask     = "launched with the Assistant off"
-		reasonTxt   = "status the carried session wrote"
+		carriedTask   = "carried from its launch"
+		offTask       = "launched with the Assistant off"
+		connectorTask = "launched through a connector"
+		templateTask  = "launched from a template"
+		reasonTxt     = "status the carried session wrote"
 	)
 	release := make(chan struct{})
 	defer close(release)
@@ -108,6 +111,29 @@ func TestACarriedSessionOnARealServer(t *testing.T) {
 	}
 	if tree, err = db.CarriedTreeOf(ctx, e.ada.id, domain.RunID(root.ID)); err != nil || tree.State != store.CarriedAskFirst || tree.Version != 2 {
 		t.Fatalf("the mark after carry.set = %+v, %v; want ask_first at version 2", tree, err)
+	}
+
+	e.e2e(t).script(templateTask, func(*e2eContainer) { <-release })
+	if err = db.SaveTemplate(ctx, &store.Template{WorkspaceID: e.ws.ID, Name: "daily", Task: templateTask, Harness: "fake", Mode: domain.LaunchTUI}); err != nil {
+		t.Fatal(err)
+	}
+	var fromTemplate protocol.TemplateLaunchResult
+	if err = ada.Call(protocol.MethodTemplateLaunch, protocol.TemplateLaunchParams{WorkspaceID: string(e.ws.ID), Name: "daily"}, &fromTemplate); err != nil {
+		t.Fatalf("template.launch: %v", err)
+	}
+	if tree, err = db.CarriedTreeOf(ctx, e.ada.id, domain.RunID(fromTemplate.Run.ID)); err != nil || tree.Source != store.CarrySourceLaunch {
+		t.Fatalf("the mark of a template launch from the owner's signed-in device = %+v, %v; want carried from its launch", tree, err)
+	}
+
+	e.e2e(t).script(connectorTask, func(*e2eContainer) { <-release })
+	raw, perr = srv.srv.ssh.ConnectorLocal(sshd.ConnectorGrant{Member: e.ada.id}, "con-test", "ChatGPT", []string{sshd.ConnectorScopeRead, sshd.ConnectorScopeWrite}).
+		Call(ctx, protocol.MethodRunLaunch, mustJSON(t, protocol.RunLaunchParams{WorkspaceID: string(e.ws.ID), Task: connectorTask, Harness: "fake", Mode: string(domain.LaunchTUI)}))
+	var viaConnector protocol.RunResult
+	if perr != nil || json.Unmarshal(raw, &viaConnector) != nil {
+		t.Fatalf("run.launch through a connector = %s, %v", raw, perr)
+	}
+	if _, err = db.CarriedTreeOf(ctx, e.ada.id, domain.RunID(viaConnector.Run.ID)); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("the mark of a launch through a connector: %v; want none", err)
 	}
 
 	off := e.launch(t, bo, offTask, "fake")

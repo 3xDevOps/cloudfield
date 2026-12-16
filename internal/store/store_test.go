@@ -163,6 +163,7 @@ func mustCreateRun(t *testing.T, db *DB, wid domain.WorkspaceID, mid domain.Memb
 		Harness:     "claude",
 		Mode:        domain.LaunchTUI,
 		Status:      status,
+		InPerson:    true,
 	}
 	if err := db.CreateRun(context.Background(), r); err != nil {
 		t.Fatalf("CreateRun: %v", err)

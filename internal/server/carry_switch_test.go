@@ -57,7 +57,7 @@ func TestCarryMarksAreTheStoresOnlyWhileCarryAnswersIsOn(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		launch := &domain.Run{WorkspaceID: ws.ID, MemberID: ada.ID, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+		launch := &domain.Run{WorkspaceID: ws.ID, MemberID: ada.ID, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, InPerson: true}
 		if err = s.db.CreateRun(ctx, launch); err != nil {
 			t.Fatal(err)
 		}

@@ -35,7 +35,7 @@ func levelGrantMember(t *testing.T, db *DB) (*domain.Workspace, *domain.Member, 
 func launchOf(t *testing.T, db *DB, w domain.WorkspaceID, m domain.MemberID, wantCarried bool, what string) {
 	t.Helper()
 	ctx := context.Background()
-	r := &domain.Run{WorkspaceID: w, MemberID: m, Task: what, Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	r := &domain.Run{WorkspaceID: w, MemberID: m, Task: what, Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, InPerson: true}
 	if got, err := db.CarriedAtLaunch(ctx, r); err != nil || got != wantCarried {
 		t.Fatalf("%s: carried at launch = %v, %v; want %v", what, got, err, wantCarried)
 	}
@@ -163,7 +163,7 @@ func TestASpareIsNotClaimedForASessionCarriedByThen(t *testing.T) {
 		return r
 	}
 	claim := func(r *domain.Run) error {
-		return db.ClaimSpareRun(ctx, &domain.Run{ID: r.ID, Mode: domain.LaunchTUI, Status: domain.RunQueued, Task: "claimed"})
+		return db.ClaimSpareRun(ctx, &domain.Run{ID: r.ID, Mode: domain.LaunchTUI, Status: domain.RunQueued, Task: "claimed", InPerson: true})
 	}
 	db.SetCarryLaunch(LaunchRule(time.Now))
 	w, m, _ := levelGrantMember(t, db)
@@ -206,4 +206,24 @@ func TestASpareIsNotClaimedForASessionCarriedByThen(t *testing.T) {
 	if err := claim(reserve("carried tree, carrying off")); err != nil {
 		t.Fatalf("claim of a subsession spare of a tree carried, with no launch rule = %v", err)
 	}
+}
+
+// TestOnlyALaunchMadeInPersonIsCarried: a root of a member with a level
+// and a grant that no person launched in person, such as a connector's or
+// a schedule's, starts ordinary and is asked of no launch rule.
+func TestOnlyALaunchMadeInPersonIsCarried(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := openTestDB(t)
+	db.SetCarryLaunch(LaunchRule(time.Now))
+	w, m, _ := levelGrantMember(t, db)
+	r := &domain.Run{WorkspaceID: w.ID, MemberID: m.ID, Task: "connector", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Via: "ChatGPT"}
+	if got, err := db.CarriedAtLaunch(ctx, r); err != nil || got {
+		t.Fatalf("carried at launch, not in person = %v, %v; want false", got, err)
+	}
+	if err := db.CreateRun(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	mustMarked(t, db, r.ID, false, "a launch not made in person")
+	launchOf(t, db, w.ID, m.ID, true, "a launch made in person")
 }

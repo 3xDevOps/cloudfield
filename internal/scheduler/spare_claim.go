@@ -181,7 +181,7 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 		}
 		return nil, nil
 	}
-	run.BranchSource = launch.BranchSource
+	run.BranchSource, run.InPerson = launch.BranchSource, launch.InPerson
 	if err = s.cfg.Store.ClaimSpareRun(ctx, run); err != nil {
 		miss("claim its session: " + err.Error())
 		// The limit refuses a cold launch too: the launch ends here, and

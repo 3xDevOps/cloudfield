@@ -276,6 +276,9 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	wait := p.Wait && !fromAssistant(ctx)
 	p.Wait = false
 	attempt := attemptOf(ctx)
+	if _, person := s.PersonPresent(ctx); person {
+		ctx = domain.WithInPerson(ctx)
+	}
 	var earlier any
 	if explicitDefault {
 		given := p

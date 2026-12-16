@@ -1169,6 +1169,9 @@ type Run struct {
 	// Via is the connector client, such as ChatGPT, the run was launched
 	// through; empty for every other launch.
 	Via string
+	// InPerson is set on a run being launched by its member in person
+	// (WithInPerson); it is not stored.
+	InPerson bool `json:"-"`
 	// HarnessSessionID is the agent's own session id, which a driver records
 	// so a reopened run can resume the same conversation. Empty until a
 	// driver records one.
@@ -1205,6 +1208,21 @@ func WithVia(ctx context.Context, client string) context.Context {
 func ViaFrom(ctx context.Context) string {
 	via, _ := ctx.Value(viaKey{}).(string)
 	return via
+}
+
+type inPersonKey struct{}
+
+// WithInPerson marks ctx as a launch its member makes in person, at a
+// device of theirs: not a connector, the Assistant, a schedule or a
+// waiting launch's later try.
+func WithInPerson(ctx context.Context) context.Context {
+	return context.WithValue(ctx, inPersonKey{}, true)
+}
+
+// InPersonFrom reports whether WithInPerson marked ctx.
+func InPersonFrom(ctx context.Context) bool {
+	in, _ := ctx.Value(inPersonKey{}).(bool)
+	return in
 }
 
 // ViaAgentMail is the Via of the room message the server writes to show a

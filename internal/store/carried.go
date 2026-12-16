@@ -85,9 +85,9 @@ func (d *DB) SetCarryLaunch(f CarryLaunch) {
 }
 
 // launchFor returns the launch rule for r, nil when there is none or r is
-// not a session its own member launched for themselves.
+// not a session its own member launched for themselves in person.
 func (d *DB) launchFor(r *domain.Run) *CarryLaunch {
-	if r.Spare || r.AdoptionNeeded || cmp.Or(r.HomeMemberID, r.MemberID) != r.MemberID {
+	if !r.InPerson || r.Spare || r.AdoptionNeeded || cmp.Or(r.HomeMemberID, r.MemberID) != r.MemberID {
 		return nil
 	}
 	return d.launch.f.Load()

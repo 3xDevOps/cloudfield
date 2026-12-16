@@ -1027,7 +1027,11 @@ To revoke the connection:
 
 ## Carried sessions
 
-A carried session is one your Assistant may act on for you. A carried
+A carried session is one your Assistant may act on for you. A session you
+launch yourself, from the Cloudfield app or the `cloudfield` CLI, is carried
+when you have set an Assistant level, your Assistant is on and it may answer
+questions in that workspace. A session started by a connector, by a
+template's schedule or by a launch that waited for room is not. A carried
 session holds no GitHub login. Its home holds only:
 
 - its agent's login files, written back to your home, so a token refresh
