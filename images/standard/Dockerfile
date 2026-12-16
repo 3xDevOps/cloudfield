@@ -11,8 +11,10 @@ ARG GH_VERSION=2.100.0
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
+# apt does not retry a missing file, but each new apt run resolves the
+# mirror again, so a mirror mid-update gets a few fresh attempts.
+RUN for attempt in 1 2 3 4 5 6 7 8; do \
+        apt-get update && apt-get install -y --no-install-recommends \
         bash \
         build-essential \
         ca-certificates \
@@ -32,6 +34,10 @@ RUN apt-get update \
         ripgrep \
         sudo \
         unzip \
+        && break; \
+        [ "$attempt" = 8 ] && exit 1; \
+        sleep 15; \
+    done \
     && rm -rf /var/lib/apt/lists/*
 
 # Go from the official tarball, on PATH for every uid via /usr/local/bin.
