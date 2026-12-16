@@ -35,11 +35,8 @@ Release branch `cloudfield/c1b-answers` is at `0ce73bd48` and holds main `4ad58e
 | 35 | in chat | in chat | waits on the owner |
 | 51 | A carried session's question goes to whoever holds control of the session. When that is not the tree's owner and the controller's Assistant is refused, who is pushed at once? | The controller, in person, at once, with the waited time shown; the owner sees the question when they hold control or nobody does. The alternative also pushes the owner and lists it on their Needs you with a reason to take control first. | open |
 | 44 | Where do a widening rule's classes live: a table beside the rule, or a field of the rule's predicate? | A table beside the rule, in this release's own migration; moved to the predicate before widenings ship if the rules' owner prefers it. | with the rules' owner |
-| 58 | The dashboard has no control to pause or resume a person's own Assistant; both exist only in the CLI. Does this release add a Resume control in the Assistant's settings? | No: a personal Pause can only be set from the CLI, so the person who set it has one; line 149 stays, and the control is a later task. | new |
-| 59 | A launch made for a member by their connector, or by their scheduled template, has no person present. Is it carried from launch like a launch the member makes in person? | No: it starts as an ordinary session, and its owner can carry it from the strip. | new, built as the pick |
-| 60 | An admin turns the option off while a session that started confined still exists. Does that session stay confined with a line saying so, or does its next start become ordinary? | It stays confined, as built, and gains one line saying it started as a carried session and that its merges come to its owner as requests; new subsessions of an old tree that never ran confined are no longer recorded as carried. | new; behaviour unchanged until ruled |
 
-Ruled since the last list: 56 (the lead's pick, with three conditions: shown in Needs you at once while the dashboard is open; pushed at once when quiet hours end; the waited time shown), 57 (the lead's pick; the strip says in plain words that nothing is answered while paused), 43 (the lead's pick, refined: where memory is on now or was used before), 47 (yes), 39, 45, 48, 49 and 50 (the lead's picks), 46 (build it), and a signed-in device for allowing a force-push or a merge on a carried session (build it).
+Ruled since the last list: 58 (the lead's pick: no Resume control; line 149 stays), 59 (the lead's pick; such a session's questions reach Needs you and push as for any session), 60 (the lead's pick; the lift refusal for such a session says what is true and what the owner can do), 56 (the lead's pick, with three conditions: shown in Needs you at once while the dashboard is open; pushed at once when quiet hours end; the waited time shown), 57 (the lead's pick; the strip says in plain words that nothing is answered while paused), 43 (the lead's pick, refined: where memory is on now or was used before), 47 (yes), 39, 45, 48, 49 and 50 (the lead's picks), 46 (build it), and a signed-in device for allowing a force-push or a merge on a carried session (build it).
 
 ## Wording awaiting a ruling
 
@@ -215,8 +212,8 @@ a ruling.
 147. `[!]` Guide (a limit): a git call of the reset that does not finish within two minutes fails the start with "git <args> did not finish within 2m0s", except a call reading the base commit, which then counts as a base that could not be read whole (line 132).
 148. Guide: "The submodules the index lists count only when the base commit cannot be read whole. A file or symlink where the base commit holds a submodule counts as changed."
 149. (approved; the app's place to resume named first if one exists) Paused line (ASK 57 condition), replaces 131: "Carried, but your Assistant is paused: it answers nothing · cannot merge · resume it with cloudfield grant resume"; on a phone the last part may sit on its own line as "Resume it with cloudfield grant resume"
-150. `[!]` Guide, by the push line: "a tap on the push, or its Start with my GitHub login, opens the request on Needs you."
-151. `[!]` Guide (ASK 56): "While the dashboard is open, Needs you shows it at once and the push waits until you leave; in your quiet hours the push waits until they end."
+150. (approved) Guide, by the push line: "a tap on the push, or its Start with my GitHub login, opens the request on Needs you."
+151. (approved) Guide (ASK 56): "While the dashboard is open, Needs you shows it at once and the push waits until you leave; in your quiet hours the push waits until they end."
 
 ### Setup, added since
 
