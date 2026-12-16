@@ -1072,14 +1072,18 @@ flag lifts it. While paused, nothing is done alone there and every question
 comes to its person. `cfd grant show` prints a `paused` line for each Pause
 that holds in the workspace, its own and the server's, with who set it and
 when; `my pause` is your own. Raising a cap, to a higher level or by
-capabilities that allow more, or resuming needs the Cloudfield app or CLI on
-a signed-in device, otherwise the server refuses it with `lifting a limit on
+capabilities that allow more, or lifting a workspace or server Pause needs
+the Cloudfield app or CLI on a signed-in device, otherwise the server refuses it with `lifting a limit on
 Assistants needs the Cloudfield app or CLI on a signed-in device`. The
 methods are `assistant.level.get`, `assistant.level.set` (`level`,
 `base_version`: the version you read, 0 when none was saved; a level saved
 since is refused as a conflict that carries it), `delegate.scope.pause` and
 `delegate.scope.resume` (`workspace_id`, or `server: true`);
-`ceiling.set` takes `level` or `capabilities`.
+`ceiling.set` takes `level` or `capabilities`. Raising your own level also
+needs a signed-in device and is refused with `changing what the Assistant may
+do without asking needs the Cloudfield app or CLI on a signed-in device`;
+lowering it does not. On the tailnet dashboard, **Settings > Assistant > How
+I work** offers only your level and those below it.
 
 With an `answer.questions` grant, the assistant answers a question your own
 session asked, picking one of its options, without a card, in a turn that is
