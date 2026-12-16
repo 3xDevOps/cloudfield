@@ -35,6 +35,7 @@ Release branch `cloudfield/c1b-answers` is at `0ce73bd48` and holds main `4ad58e
 | 35 | in chat | in chat | waits on the owner |
 | 51 | A carried session's question goes to whoever holds control of the session. When that is not the tree's owner and the controller's Assistant is refused, who is pushed at once? | The controller, in person, at once, with the waited time shown; the owner sees the question when they hold control or nobody does. The alternative also pushes the owner and lists it on their Needs you with a reason to take control first. | open |
 | 44 | Where do a widening rule's classes live: a table beside the rule, or a field of the rule's predicate? | A table beside the rule, in this release's own migration; moved to the predicate before widenings ship if the rules' owner prefers it. | with the rules' owner |
+| 61 | The dashboard unit test `daily-card.test.tsx` "Ask again sending in one tap" failed once in CI on `2d78bdd5f`; its files are the same on main. Is it recorded as an issue, and is the test changed in this pull request? | An issue naming the test, the line and the run, and no change in this pull request: the files are not part of this release. | new |
 
 Ruled since the last list: 58 (the lead's pick: no Resume control; line 149 stays), 59 (the lead's pick; such a session's questions reach Needs you and push as for any session), 60 (the lead's pick; the lift refusal for such a session says what is true and what the owner can do), 56 (the lead's pick, with three conditions: shown in Needs you at once while the dashboard is open; pushed at once when quiet hours end; the waited time shown), 57 (the lead's pick; the strip says in plain words that nothing is answered while paused), 43 (the lead's pick, refined: where memory is on now or was used before), 47 (yes), 39, 45, 48, 49 and 50 (the lead's picks), 46 (build it), and a signed-in device for allowing a force-push or a merge on a carried session (build it).
 
@@ -234,7 +235,7 @@ The card and its push ("<card summary>. <sentence>") name the reason.
 164. (approved) Outside text read before: "I read text from outside your team before this, so I ask."
 165. (approved) "I'm not sure: <reason>" / "The session asked this again after my answer, so it's yours now."
 166. (approved; on the owner's page) Over budget: "I've answered as many of this session's needs today as I may, so this one is yours."
-167. (approved; the error part is the server's own fixed words only) "I couldn't check this: <error>"
+167. (approved with the liaison's condition, now met: fixed words only) "I couldn't check this: a fact it depends on could not be read."
 168. (approved) "This one is yours: it is not a carried session." / "This one is yours: this session is set to ask you first." / "This one is yours: you took this session over."
 169. (approved) Any reason with no sentence of its own: "Your Assistant asks you about this one."
 
