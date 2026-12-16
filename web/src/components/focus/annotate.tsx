@@ -1,6 +1,7 @@
 import { useRef, useState, type PointerEvent } from 'react'
 import { Maximize2, ZoomIn, ZoomOut } from '@/components/icons'
 import { usePicture } from '@/components/focus/picture'
+import { deliveryLabel } from '@/components/palette/inject-dialog'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
@@ -42,7 +43,8 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
   const [scale, setScale] = useState<number | null>(null)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string>()
-  const [sent, setSent] = useState(false)
+  // What reached the session, as the result says it; unset until one did.
+  const [sent, setSent] = useState<string>()
   // One key per content: a retry of the same notes posts once, an edit is a new message.
   const [key, setKey] = useState(() => crypto.randomUUID())
   const picture = useRef<HTMLDivElement>(null)
@@ -59,7 +61,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
     setPins(next)
     setNote(nextNote)
     setKey(crypto.randomUUID())
-    setSent(false)
+    setSent(undefined)
     setError(undefined)
   }
   const pixel = (event: PointerEvent) => pixelAt(event.clientX, event.clientY, picture.current!.getBoundingClientRect(), width, height)
@@ -70,8 +72,22 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
     setSending(true)
     setError(undefined)
     try {
-      await client.runCaptureFeedback({ run_id: runID, evidence_packet_id: packetID, artifact_id: capture.id, pins, note: note || undefined, idempotency_key: key })
-      setSent(true)
+      const result = await client.runCaptureFeedback({ run_id: runID, evidence_packet_id: packetID, artifact_id: capture.id, pins, note: note || undefined, idempotency_key: key })
+      const label = deliveryLabel(result)
+      const reason = result.message.failure?.message
+      if (result.receipt === 'not_sent' || result.message.state === 'not_sent') {
+        // Surely not delivered: the draft stays, and a new try is a new message.
+        setKey(crypto.randomUUID())
+        setError(reason ? `${label}: ${reason}` : label)
+      } else if (result.receipt === 'uncertain' || result.message.state === 'uncertain') {
+        setSent(`${label}${reason ? `: ${reason}` : ''}. Check ${session} before sending again.`)
+      } else if (label === 'Sent') {
+        setSent(`Sent to ${session}`)
+      } else if (label === 'queued') {
+        setSent(`Queued for ${session}`)
+      } else {
+        setSent(`${session}: ${label}`)
+      }
     } catch (err) {
       setError(message(err))
     } finally {
@@ -187,14 +203,14 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
               {error && <p role="alert" className="break-words text-ui-sm text-state-failed">{error}</p>}
               {sent && (
                 <p role="status" className="flex flex-wrap items-center gap-2 text-ui-sm">
-                  {`Sent to ${session}`}
+                  {sent}
                   <Button size="sm" variant="secondary" className="h-11 px-3" onClick={onOpenSession}>Open session</Button>
                 </p>
               )}
             </div>
             <div className="flex justify-end gap-2 border-t border-seam p-4">
               <Button variant="secondary" className="h-11 px-3" onClick={() => onOpenChange(false)}>Cancel</Button>
-              <Button className="h-11 px-3" disabled={sending || sent} onClick={() => void send()}>Send to session</Button>
+              <Button className="h-11 px-3" disabled={sending || sent !== undefined} onClick={() => void send()}>Send to session</Button>
             </div>
           </div>
         </div>

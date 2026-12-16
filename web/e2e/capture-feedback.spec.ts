@@ -27,7 +27,8 @@ test('two pins and a note on a retained capture reach the session as one message
   await expect(notes.getByRole('button', { name: 'Pin 2: This line wraps too early.' })).toBeVisible()
 
   await notes.getByRole('button', { name: 'Send to session' }).click()
-  await expect(notes.getByRole('status')).toContainText(`Sent to ${task}`)
+  // The mock agent may be mid-turn, which queues the message.
+  await expect(notes.getByRole('status')).toContainText(new RegExp(`^(Sent to|Queued for) ${task}`))
   await expectNotes(alice, capture, [{ ...first, note: 'The prompt is cut off.' }, { ...second, note: 'This line wraps too early.' }], 'Both in the notes terminal.')
 
   await notes.getByRole('button', { name: 'Open session' }).click()

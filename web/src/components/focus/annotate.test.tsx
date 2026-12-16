@@ -4,7 +4,7 @@ import { Annotate, pixelAt } from '@/components/focus/annotate'
 import type * as apiModule from '@/lib/api'
 import { api, ApiError } from '@/lib/api'
 import type { DevArtifact } from '@/lib/types'
-import { fakeApi } from '@/test/fixtures'
+import { fakeApi, roomMessage } from '@/test/fixtures'
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof apiModule>()
@@ -44,7 +44,9 @@ test('a point maps to the capture pixel under it at every zoom', () => {
 
 test('a click places a numbered pin at the capture pixel, and Send to session sends its note', async () => {
   const user = userEvent.setup()
-  const { client, onOpenSession } = open()
+  const client = fakeApi()
+  vi.mocked(client.runCaptureFeedback).mockResolvedValueOnce({ receipt: 'sent', message: roomMessage({ kind: 'steer_request', state: 'sent' }) })
+  const { onOpenSession } = open(client)
   fireEvent.pointerDown(await screen.findByAltText('The capture'), { button: 0, clientX: 100, clientY: 50 })
   await user.type(screen.getByLabelText('Pin 1'), 'The logo is cut off.')
   await user.type(screen.getByLabelText('Note for the session'), 'On the login page.')
@@ -79,4 +81,33 @@ test('a refusal shows as returned and keeps the pins; Remove and Delete take a p
   screen.getByRole('button', { name: 'Pin 1: here' }).focus()
   await user.keyboard('{Delete}')
   await waitFor(() => expect(screen.queryByLabelText('Pin 1')).toBeNull())
+})
+
+test('the result says what reached the session: queued and uncertain are not sent, and not sent keeps the draft for a new try', async () => {
+  const user = userEvent.setup()
+  const client = fakeApi()
+  vi.mocked(client.runCaptureFeedback)
+    .mockResolvedValueOnce({ receipt: 'not_sent', message: roomMessage({ kind: 'steer_request', state: 'not_sent', failure: { code: 'agent_refused', message: 'the agent refused the prompt' } }) })
+    .mockResolvedValueOnce({ message: roomMessage({ kind: 'steer_request', state: 'sent', agent_delivery: 'queued' }) })
+  open(client)
+  fireEvent.pointerDown(await screen.findByAltText('The capture'), { button: 0, clientX: 10, clientY: 10 })
+  await user.type(screen.getByLabelText('Pin 1'), 'here')
+  await user.click(screen.getByRole('button', { name: 'Send to session' }))
+  expect((await screen.findByRole('alert')).textContent).toBe('Not sent: the agent refused the prompt')
+  expect(screen.queryByText(/Sent to/)).toBeNull()
+  expect((screen.getByLabelText('Pin 1') as HTMLTextAreaElement).value).toBe('here')
+  const first = vi.mocked(client.runCaptureFeedback).mock.calls[0][0].idempotency_key
+  await user.click(screen.getByRole('button', { name: 'Send to session' }))
+  expect(vi.mocked(client.runCaptureFeedback).mock.calls[1][0].idempotency_key).not.toBe(first)
+  expect((await screen.findByRole('status')).textContent).toContain('Queued for Fix login')
+  expect(screen.queryByText(/Sent to/)).toBeNull()
+  cleanup()
+
+  const uncertain = fakeApi()
+  vi.mocked(uncertain.runCaptureFeedback).mockResolvedValueOnce({ receipt: 'uncertain', message: roomMessage({ kind: 'steer_request', state: 'uncertain', failure: { code: 'write_uncertain', message: 'the terminal write failed part-way' } }) })
+  open(uncertain)
+  fireEvent.pointerDown(await screen.findByAltText('The capture'), { button: 0, clientX: 10, clientY: 10 })
+  await user.click(screen.getByRole('button', { name: 'Send to session' }))
+  expect((await screen.findByRole('status')).textContent).toContain('Delivery uncertain: the terminal write failed part-way. Check Fix login before sending again.')
+  expect(screen.queryByText(/Sent to/)).toBeNull()
 })

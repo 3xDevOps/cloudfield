@@ -28,6 +28,6 @@ test('a phone taps two pins on a retained capture and sends them to the session'
   const send = notes.getByRole('button', { name: 'Send to session' })
   await expect(send).toBeInViewport()
   await send.tap()
-  await expect(notes.getByRole('status')).toContainText('Sent to capture notes acceptance')
+  await expect(notes.getByRole('status')).toContainText(/^(Sent to|Queued for) capture notes acceptance/)
   await expectNotes(alice, capture, [{ ...first, note: 'The prompt is cut off.' }, { ...second, note: 'This line wraps too early.' }])
 })
