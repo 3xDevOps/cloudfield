@@ -58,19 +58,35 @@ func (s *Service) FailStart(ctx context.Context, run domain.RunID, err error) er
 	return nil
 }
 
-// RequestHeldStart raises the start request of run, held for its owner
-// because of run.HeldReason, when none was raised for its held start:
-// since its status last changed, which each held start moves.
+// RequestHeldStart recovers the held start of run, held for its owner
+// because of run.HeldReason. When its newest start request was allowed
+// within startWindow and not taken, it starts run, whose start takes
+// that allowance. Otherwise it raises a start request when none was raised
+// since its status last changed, which each held start moves, or when the
+// one raised was allowed and the window has passed.
 func (s *Service) RequestHeldStart(ctx context.Context, run domain.Run) error {
+	last, err := s.store.NewestCarryStart(ctx, run.ID, time.Time{})
+	switch {
+	case err != nil && !errors.Is(err, store.ErrNotFound):
+		return fmt.Errorf("carry: read the start requests of %s: %w", run.ID, err)
+	case err == nil && RequestState(last.State) == RequestAllowed && !last.DecidedAt.Before(s.now().Add(-startWindow)):
+		if s.starter == nil {
+			return nil
+		}
+		if err = s.starter.StartAgain(ctx, run.ID); err != nil {
+			return fmt.Errorf("carry: start session %s: %w", run.ID, err)
+		}
+		return nil
+	}
 	var since time.Time
 	if run.StatusChangedAt != nil {
 		since = *run.StatusChangedAt
 	}
-	_, err := s.store.NewestCarryStart(ctx, run.ID, since)
+	last, err = s.store.NewestCarryStart(ctx, run.ID, since)
 	switch {
-	case err == nil:
+	case err == nil && RequestState(last.State) != RequestAllowed:
 		return nil
-	case !errors.Is(err, store.ErrNotFound):
+	case err != nil && !errors.Is(err, store.ErrNotFound):
 		return fmt.Errorf("carry: read the start requests of %s: %w", run.ID, err)
 	}
 	_, err = s.RequestStart(ctx, run, reason.Reason(run.HeldReason))

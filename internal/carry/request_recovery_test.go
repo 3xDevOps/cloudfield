@@ -80,3 +80,65 @@ func TestARequestWithdrawnBeforeItIsShownStaysHidden(t *testing.T) {
 		t.Fatal("a request withdrawn while it was raised is shown")
 	}
 }
+
+// TestRecoveryStartsAHeldSessionItsOwnerAllowed: after a restart, a held
+// session whose owner allowed its start within the hour, and whose start
+// did not take it, is started once and asked about no more; past the hour
+// its owner is asked again; one they kept stopped is neither started nor
+// asked about again.
+func TestRecoveryStartsAHeldSessionItsOwnerAllowed(t *testing.T) {
+	ctx := context.Background()
+	answered := func(t *testing.T, allow bool) (*fixture, *domain.Run, string) {
+		t.Helper()
+		f := newFixture(t)
+		f.svc.SetStarter(&starts{})
+		r := heldRun(t, f)
+		id, err := f.svc.RequestStart(ctx, *r, reason.LFS)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = f.svc.Decide(ctx, r.ID, id, allow, person(f.owner)); err != nil {
+			t.Fatal(err)
+		}
+		return f, r, id
+	}
+	afterRestart := func(t *testing.T, f *fixture, r *domain.Run) ([]domain.RunID, []carry.Request) {
+		t.Helper()
+		restarted := &starts{}
+		f.svc.SetStarter(restarted)
+		if err := f.svc.RequestHeldStart(ctx, *r); err != nil {
+			t.Fatal(err)
+		}
+		waiting, err := f.svc.Waiting(ctx, r.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return restarted.runs, waiting
+	}
+
+	t.Run("allowed within the hour", func(t *testing.T) {
+		f, r, _ := answered(t, true)
+		started, waiting := afterRestart(t, f, r)
+		if len(started) != 1 || started[0] != r.ID || len(waiting) != 0 {
+			t.Fatalf("recovery started %v and left %+v waiting; want the session started and nothing asked", started, waiting)
+		}
+		if ok, err := f.svc.TakeStart(ctx, r.ID); err != nil || !ok {
+			t.Fatalf("the start recovery made takes the allowance: %v, %v", ok, err)
+		}
+	})
+	t.Run("allowed past the hour", func(t *testing.T) {
+		f, r, id := answered(t, true)
+		f.now = f.now.Add(2 * time.Hour)
+		started, waiting := afterRestart(t, f, r)
+		if len(started) != 0 || len(waiting) != 1 || waiting[0].ID == id || waiting[0].Kind != carry.RequestStart {
+			t.Fatalf("recovery started %v and left %+v waiting; want no start and a new request to start the session", started, waiting)
+		}
+	})
+	t.Run("kept stopped", func(t *testing.T) {
+		f, r, _ := answered(t, false)
+		started, waiting := afterRestart(t, f, r)
+		if len(started) != 0 || len(waiting) != 0 {
+			t.Fatalf("recovery started %v and left %+v waiting; want neither", started, waiting)
+		}
+	})
+}
