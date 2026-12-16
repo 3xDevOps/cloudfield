@@ -112,9 +112,10 @@ func (s *Service) prompt(ctx context.Context, id domain.MemberID, text, key stri
 		entry, err = s.enqueue(ctx, m, text, key, view, origin, askAgain)
 	}
 	m.mu.Lock()
-	behind := m.running != ""
+	behind := m.running != "" || m.oneOff != nil
 	m.mu.Unlock()
-	// Behind a running entry it waits for that turn, not for this call.
+	// Behind a running entry or one-off it waits for that, not for this
+	// call.
 	if err == nil && entry.State == protocol.AssistantQueueQueued && !behind {
 		done, want := make(chan error, 1), entry.ID
 		if !s.spawn(func() { done <- s.advance(s.ctx, m, want) }) {

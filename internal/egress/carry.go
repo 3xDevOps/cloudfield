@@ -16,8 +16,8 @@ import (
 // ReservedGitHost is served by the proxy itself, for a confined sandbox only.
 const ReservedGitHost = carry.GitHost
 
-// helloTimeout bounds how long a confined sandbox's tunnel waits for its
-// TLS ClientHello.
+// helloTimeout bounds how long a checked tunnel waits for its TLS
+// ClientHello.
 const helloTimeout = 10 * time.Second
 
 // forgeAddrNames are names whose addresses a confined sandbox never reaches,

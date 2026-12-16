@@ -99,3 +99,17 @@ func TestAccessMethodsAreTiered(t *testing.T) {
 		}
 	}
 }
+
+// A confirmed method with no summary is refused before any card is raised
+// and before it runs.
+func TestConfirmedMethodWithoutASummaryNeverRuns(t *testing.T) {
+	t.Cleanup(AccessMethodForTest("test.unsummarized", true, secretscreen.Shape{Fields: []string{"ok"}}))
+	fc := &fakeCaller{}
+	confirmed := false
+	s := &Server{Caller: fc, Member: "m1", Access: true, AdmitRead: allowReads,
+		Confirm: func(context.Context, protocol.AssistantConfirmation) error { confirmed = true; return nil }}
+	_, perr := call(t, s, "test.unsummarized", struct{}{})
+	if perr == nil || perr.Code != protocol.CodeInternal || confirmed || slices.Contains(fc.called(), "test.unsummarized") {
+		t.Fatalf("call with no summary = %v, card raised %v, calls %v; want refused before it runs", perr, confirmed, fc.called())
+	}
+}

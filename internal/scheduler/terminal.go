@@ -411,8 +411,18 @@ func (s *Scheduler) startOrCreateTerminal(ctx context.Context, kept runtime.ID, 
 	return cid, spec.Image, err
 }
 
+// cleanupContext outlives ctx's cancellation but not its deadline: it ends
+// after terminalCleanupTimeout or at ctx's deadline, whichever is sooner.
+func cleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	deadline := time.Now().Add(terminalCleanupTimeout)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	return context.WithDeadline(context.WithoutCancel(ctx), deadline)
+}
+
 func (s *Scheduler) destroyTerminalContainer(ctx context.Context, cid runtime.ID) error {
-	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), terminalCleanupTimeout)
+	cleanupCtx, cancel := cleanupContext(ctx)
 	defer cancel()
 	if err := s.cfg.Runtime.Destroy(cleanupCtx, cid); err != nil && !errors.Is(err, runtime.ErrNotFound) {
 		return err

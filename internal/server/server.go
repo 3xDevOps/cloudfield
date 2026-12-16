@@ -6,6 +6,7 @@ package server
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -26,6 +27,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/carry/endpoint"
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/connector"
+	"github.com/3xDevOps/cloudfield/internal/contextlevel"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -42,7 +44,9 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/ompbroker"
 	"github.com/3xDevOps/cloudfield/internal/preference"
 	"github.com/3xDevOps/cloudfield/internal/profile"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/push"
 	"github.com/3xDevOps/cloudfield/internal/quota"
 	"github.com/3xDevOps/cloudfield/internal/reachability"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -54,11 +58,13 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
 	"github.com/3xDevOps/cloudfield/internal/serverunit"
 	"github.com/3xDevOps/cloudfield/internal/serverupdate"
+	"github.com/3xDevOps/cloudfield/internal/shadow"
 	"github.com/3xDevOps/cloudfield/internal/signing"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/stoplog"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/version"
+	"github.com/3xDevOps/cloudfield/internal/wake"
 	"github.com/3xDevOps/cloudfield/internal/watch"
 )
 
@@ -152,6 +158,10 @@ type Config struct {
 	// ConfigPath is the options file the server read at start; server.edge
 	// reads its edge-url again to tell a move waiting for a restart.
 	ConfigPath string
+	// AssistantSandbox and AssistantWake are the assistant-sandbox and
+	// assistant-wake options, read once at start.
+	AssistantSandbox bool
+	AssistantWake    bool
 	// CoordinationDisabled turns the conflict coordination kill switch off.
 	// The zero value keeps coordination enabled, which is the shipped
 	// default.
@@ -273,14 +283,17 @@ type Server struct {
 	disk      *storageGauge
 	signing   *signing.Service
 	assistant *assistant.Service
-	control   *control.Service
-	evidence  *evidence.Service
-	adapters  *adapter.Manager
-	ssh       *sshd.Server
-	edge      *edgeagent.Agent
-	web       *servergw.Gateway
-	tailnet   servergw.Tailnet
-	services  []namedService
+	// wake starts the turns the Assistant takes on its own; nil with
+	// assistant-wake off.
+	wake     *wake.Consumer
+	control  *control.Service
+	evidence *evidence.Service
+	adapters *adapter.Manager
+	ssh      *sshd.Server
+	edge     *edgeagent.Agent
+	web      *servergw.Gateway
+	tailnet  servergw.Tailnet
+	services []namedService
 
 	// controllerMu orders run.controller publishes: each reads the holder
 	// under it, so the last one published names the current holder.
@@ -358,6 +371,12 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 
 	if err = os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return nil, fmt.Errorf("server: create data dir: %w", err)
+	}
+	// Only the server's user reaches the directory the Assistant's sockets
+	// are under, whatever the data directory's own mode.
+	assistantDir := filepath.Join(cfg.DataDir, "assistant")
+	if err = keepAssistantDir(assistantDir); err != nil {
+		return nil, err
 	}
 	if cfg.GitView {
 		if s.gitView, err = gitengine.NewView("git", filepath.Join(cfg.DataDir, "checkouts")); err != nil {
@@ -552,6 +571,16 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		}
 		egressProxy = s.egress[len(s.egress)-1]
 	}
+	// The Assistant's sandbox reaches the proxy only by its member's socket,
+	// so it needs no egress network.
+	var assistantEgress scheduler.AssistantEgress
+	if cfg.AssistantSandbox {
+		if len(s.egress) > 0 {
+			assistantEgress = s.egress[len(s.egress)-1]
+		} else {
+			assistantEgress = egress.New(nil, s.db.WithSpares(), s.bus)
+		}
+	}
 	var waitConditions scheduler.WaitConditions = storeWaitConditions{s.db}
 	if cfg.WaitConditions != nil {
 		waitConditions = cfg.WaitConditions
@@ -607,8 +636,10 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		RunDiskBytes:         cfg.RunDiskBytes,
 		SessionDisks:         sessionDisks,
 		ServerBinary:         cfg.ServerBinary,
-		AssistantDir:         filepath.Join(cfg.DataDir, "assistant"),
+		AssistantDir:         assistantDir,
 		AssistantIssuer:      cfg.AssistantIssuer,
+		AssistantSandbox:     cfg.AssistantSandbox,
+		AssistantEgress:      assistantEgress,
 
 		HarnessUpdateDisabled: cfg.HarnessUpdateDisabled,
 		CaptureBootLimit:      captureBootLimit,
@@ -679,8 +710,32 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if cfg.AssistantScreens && !cfg.AssistantMemory {
 		slog.Warn("assistant-screens is on but assistant-memory is off; screens stay off until assistant-memory is on")
 	}
+	if err = s.db.AssistantOptionsAtStart(ctx, cfg.AssistantSandbox, cfg.AssistantWake); err != nil {
+		return nil, err
+	}
+	reach := wakeReach{db: s.db, control: s.control}
+	levels := &contextlevel.Resolver{Trees: s.db, Logins: s.db, Reaches: reach.ReachesWorkspace,
+		Holder: func(id domain.RunID) domain.MemberID {
+			snap, held := s.control.Status(string(id))
+			if !held {
+				return ""
+			}
+			return snap.MemberID
+		}}
+	memberEvents := &memberevent.Recorder{Store: s.db, Now: time.Now, Wake: cfg.AssistantWake, Level: eventLevel(levels), Held: s.db.AssistantHeld}
+	picks := &shadow.Recorder{Store: s.db, Reach: reach, Admit: shadow.LeaseAdmit(s.control)}
+	var wakeStatus func(context.Context, domain.MemberID) (*protocol.AssistantWakeStatus, error)
+	var cancelWake func(context.Context, domain.MemberID, error) error
+	if cfg.AssistantWake {
+		wakeStatus = func(ctx context.Context, member domain.MemberID) (*protocol.AssistantWakeStatus, error) {
+			return s.wake.Status(ctx, member)
+		}
+		cancelWake = func(ctx context.Context, member domain.MemberID, cause error) error {
+			return s.wake.Cancel(ctx, member, cause)
+		}
+	}
 	assistantCfg := assistant.Config{
-		Dir:             filepath.Join(cfg.DataDir, "assistant"),
+		Dir:             assistantDir,
 		Store:           s.db,
 		Runs:            s.sched,
 		Host:            s.sched,
@@ -690,14 +745,40 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Memory:          cfg.AssistantMemory,
 		ConnectorScopes: sshd.ConnectorScopes,
 		QuestionScopes:  sshd.QuestionAnswerScopes,
-		Events:          memberevent.New(s.db),
-		Rules:           s.db,
-		Snapshots:       s.git,
+		Events:          memberEvents,
+		Sandbox:         cfg.AssistantSandbox,
+		Wake:            cfg.AssistantWake,
 		ConnectorGrant: func(ctx context.Context, member domain.MemberID, id string) ([]string, error) {
 			return s.ssh.ConnectorGrantScopes(ctx, member, id)
 		},
-		Access:  cfg.AssistantAccess,
-		Actions: cfg.AssistantActions,
+		Access:    cfg.AssistantAccess,
+		Actions:   cfg.AssistantActions,
+		Rules:     s.db,
+		Snapshots: s.git,
+		WakeReads: s.db,
+		Picks:     picks,
+		Contexts:  s.db,
+		Levels:    levels,
+		NoteWakeCall: func(ctx context.Context, batch string, t store.WakeTry, card string) (bool, error) {
+			if s.wake == nil {
+				return false, errWakeOff
+			}
+			return s.wake.NoteCall(ctx, batch, t, card)
+		},
+		WakeStatus: wakeStatus,
+		CancelWake: cancelWake,
+		BriefCounts: map[string][]assistant.BriefCount{protocol.AssistantBriefAtLimit: {
+			func(ctx context.Context, member domain.MemberID, since time.Time) (int, error) {
+				if s.wake == nil {
+					return 0, nil
+				}
+				return s.wake.AtLimit(ctx, member, since)
+			},
+		}},
+		AuditWrite: func(ctx context.Context, member domain.MemberID, method string, params json.RawMessage,
+			run func() (json.RawMessage, *protocol.Error)) (json.RawMessage, *protocol.Error) {
+			return s.ssh.AuditAssistantWrite(ctx, member, method, params, run)
+		},
 	}
 	// Rules saved while -assistant-memory was on keep loading and stay on
 	// the Rules page after it is switched off; with none saved, both answer
@@ -751,8 +832,23 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Workspaces: workspaces,
 		Assistant:  s.assistant,
 		Memory:     mem,
+
+		MemberEvents: memberEvents,
 	}); err != nil {
 		return nil, err
+	}
+	if cfg.AssistantWake {
+		notify, _ := sshCfg.Services.Push.(*push.Service)
+		if notify == nil {
+			return nil, errors.New("assistant-wake needs the push service")
+		}
+		runner := assistant.WakeRunner{S: s.assistant}
+		if s.wake, err = wake.New(wake.Config{Store: s.db, Runner: runner, Agents: runner, Contexts: wakeContexts{s.db}, Notify: notify,
+			Eligible: memberEvents, Pack: assistant.WakePack, Handled: picks.Handled, HeldSince: heldSince(s.db),
+			Limits: store.DefaultBudgetLimits}); err != nil {
+			return nil, err
+		}
+		sshCfg.Services.Wake = s.wake
 	}
 	if err = s.wireCarry(&sshCfg); err != nil {
 		return nil, err
@@ -1112,6 +1208,13 @@ func (s *Server) Run(ctx context.Context) error {
 			s.serveWeb(runCtx)
 		}()
 	}
+	if s.wake != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = s.wake.Run(runCtx)
+		}()
+	}
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -1171,7 +1274,9 @@ func (s *Server) Run(ctx context.Context) error {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		expireKnowledge(runCtx, s.db)
+		ticker := time.NewTicker(sweepInterval)
+		defer ticker.Stop()
+		sweep(runCtx, s.db, s.assistant, ticker.C, time.Now)
 	}()
 	wg.Add(1)
 	go func() {

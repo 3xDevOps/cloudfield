@@ -388,6 +388,8 @@ type Spec struct {
 	// Egress starts the container on a network with no route out; the
 	// caller points Env at a proxy it can reach.
 	Egress bool
+	// Offline gives the container or VM no network device but loopback.
+	Offline bool
 	// Sudo lets User run sudo as root without a password. Without it the
 	// container gets no-new-privileges, so no setuid binary raises User.
 	Sudo bool
@@ -455,6 +457,9 @@ func (s Spec) Validate() error {
 		if !path.IsAbs(m.HostPath) || !path.IsAbs(m.ContainerPath) {
 			errs = append(errs, fmt.Errorf("extra worktree %q at %q must use absolute paths", m.HostPath, m.ContainerPath))
 		}
+	}
+	if s.Offline && s.Egress {
+		errs = append(errs, errors.New("an offline spec has no network to reach the egress proxy on"))
 	}
 	if s.WorkingDir != "" && !path.IsAbs(s.WorkingDir) {
 		errs = append(errs, fmt.Errorf("working dir %q must be absolute", s.WorkingDir))

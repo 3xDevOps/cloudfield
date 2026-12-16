@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -103,6 +104,17 @@ type Config struct {
 	// Code's background task frames, and takes agent output that arrives
 	// with no prompt open for a turn the agent runs on its own.
 	ClaudeCode bool
+	// ClaudeOptions are sent as _meta.claudeCode.options when the session
+	// is created or restored, for Claude's adapter to start Claude Code
+	// with.
+	ClaudeOptions map[string]any
+	// QuestionRefusal, when set, answers each of Codex's request_user_input
+	// questions with this text instead of asking a person.
+	QuestionRefusal string
+	// Title, when set, names each session, new or restored, with
+	// session/set_title before its first prompt, so codex-acp runs no model
+	// turn to title it.
+	Title string
 	// ChildUpdates marks opencode acp: the session asks it for its child
 	// sessions' updates, holds the run while a child runs, and takes agent
 	// output that arrives with no prompt open while it waits on one for a
@@ -128,6 +140,10 @@ type Config struct {
 	// OnSpend reports the agent's running cost at each turn's end, and at
 	// once for a report with no turn open or a new session.
 	OnSpend func(Spend)
+	// OnPromptWritten, when set, is called once for each session/prompt
+	// written to the agent, as soon as the write returns, with the turn the
+	// prompt starts and the write's error.
+	OnPromptWritten func(turn int64, err error)
 	// OnCleared reports a prompt that asks the agent to start a new
 	// conversation under the same session ID, once it is sent, and after
 	// one was steered into a running turn, at every later turn's end.
@@ -183,6 +199,8 @@ type TurnState struct {
 	TurnStartedAt time.Time
 	// Turn is the number of the last turn started when the state was set.
 	Turn int64
+	// Unrecorded is the first error recording an item of that turn.
+	Unrecorded error
 }
 
 // Receipt says what happened to a prompt.
@@ -353,6 +371,8 @@ type Session struct {
 	// which a queued prompt is told apart by.
 	warning         string
 	warnings, shown int
+	// unrecorded is TurnState.Unrecorded for the turn running.
+	unrecorded error
 	// answers counts session/prompt answers the answer barrier passed,
 	// ended the turns whose end is recorded; turnEnded signals ended
 	// changing.
@@ -460,6 +480,8 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 	// tool calls whose results background task tracking reads.
 	s.conn.childSessions = !cfg.ClaudeCode && !cfg.HiddenSubagents
 	s.conn.childUpdates = cfg.ChildUpdates
+	s.conn.questionRefusal = cfg.QuestionRefusal
+	s.conn.w.written = cfg.OnPromptWritten
 	s.setSessionMeta()
 	open := s.open
 	if adopt != nil {
@@ -513,16 +535,28 @@ func (s *Session) open(ctx context.Context) error {
 // setSessionMeta sets the _meta the conversation is created or restored with.
 func (s *Session) setSessionMeta() {
 	s.conn.sessionMeta = nil
-	if s.cfg.SystemPrompt != "" || s.cfg.ClaudeCode {
+	if s.cfg.SystemPrompt != "" || s.cfg.ClaudeCode || s.cfg.ClaudeOptions != nil {
 		s.conn.sessionMeta = map[string]any{}
 	}
 	if s.cfg.SystemPrompt != "" {
 		s.conn.sessionMeta["systemPrompt"] = map[string]any{"append": s.cfg.SystemPrompt}
 	}
+	claude := map[string]any{}
+	options := maps.Clone(s.cfg.ClaudeOptions)
 	if s.cfg.ClaudeCode {
 		// Claude's adapter forwards a subagent's text and thinking only when
 		// asked; they arrive stamped with the subagent's parent link.
-		s.conn.sessionMeta["claudeCode"] = map[string]any{"emitRawSDKMessages": claudeFrames, "options": map[string]any{"forwardSubagentText": true}}
+		claude["emitRawSDKMessages"] = claudeFrames
+		if options == nil {
+			options = map[string]any{}
+		}
+		options["forwardSubagentText"] = true
+	}
+	if options != nil {
+		claude["options"] = options
+	}
+	if len(claude) > 0 {
+		s.conn.sessionMeta["claudeCode"] = claude
 	}
 }
 
@@ -562,6 +596,11 @@ func (s *Session) openConversation(ctx context.Context) error {
 		res, err = s.conn.newSession(ctx, s.cfg.Cwd, s.cfg.MCPServers)
 		s.part("session_new")
 		if err != nil {
+			return errors.Join(restoreErr, err)
+		}
+	}
+	if s.cfg.Title != "" {
+		if _, err = call[json.RawMessage](s.conn, ctx, methodSessionSetTitle, map[string]string{"sessionId": res.SessionID, "title": s.cfg.Title}); err != nil {
 			return errors.Join(restoreErr, err)
 		}
 	}
@@ -866,6 +905,9 @@ func (s *Session) emitLocked(it Item) {
 func (s *Session) appendLocked(it Item) {
 	if err := s.log.Append(&it); err != nil {
 		s.logger.Error("acphost: item not recorded", "kind", it.Kind, "err", err)
+		if s.unrecorded == nil {
+			s.unrecorded = err
+		}
 		return
 	}
 	switch {

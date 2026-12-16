@@ -47,9 +47,10 @@ func pinnedAnswer(req protocol.Request, p protocol.QuestionAnswerParams, version
 // answer already had under its key, while assistant-actions is on: a retry
 // after a lost reply gets the first answer's result, not a second card. A
 // call with replay_only ends here, with the server's refusal when nothing
-// was recorded; any other goes on to its card.
+// was recorded; any other goes on to its card. A turn the Assistant
+// started on its own replays nothing: its door decides every answer.
 func (s *Server) replayDailyAnswer(ctx context.Context, req protocol.Request) (json.RawMessage, bool, *protocol.Error) {
-	if req.Method != protocol.MethodQuestionAnswer || !s.Actions {
+	if req.Method != protocol.MethodQuestionAnswer || !s.Actions || s.Wake {
 		return nil, false, nil
 	}
 	p, err := protocol.DecodeParams[protocol.QuestionAnswerParams](req.Params)

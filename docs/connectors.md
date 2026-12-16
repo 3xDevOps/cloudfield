@@ -1240,7 +1240,9 @@ device, Slack user, host or login it acted on (for an accepted merge, the absorb
 for a refused one, the proposal), and `ok` or `error` with the error code. It never holds tokens, messages or other parameters. How a call arrived
 is `connector` with the client and connector id, `assistant`, `dashboard` for
 the server-hosted dashboard, or `cli` for any SSH client, including the
-desktop app and `cfd gui`.
+desktop app and `cfd gui`. An Assistant's write is recorded before it runs;
+if its outcome was never recorded, for example because the server stopped
+during the call, the entry shows `not recorded`.
 
 ```sh
 cfd audit                                  # your entries, newest first

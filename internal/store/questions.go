@@ -573,8 +573,19 @@ func (d *DB) CloseQuestion(ctx context.Context, c QuestionClose) (*Question, *Ru
 			}
 			return nil
 		}
-		if wrote, txErr = questionReply(ctx, tx, q.RunID, c.ReadBy, c.Reply, c.ParentReply); txErr != nil || c.Delegate == nil {
+		if txErr = revealQuestions(ctx, tx, c.Delegate != nil, `q.id = ?`, c.ID); txErr != nil {
 			return txErr
+		}
+		if wrote, txErr = questionReply(ctx, tx, q.RunID, c.ReadBy, c.Reply, c.ParentReply); txErr != nil {
+			return txErr
+		}
+		if wrote != nil && c.AnsweredBy != "" {
+			if txErr = markMessage(ctx, tx, wrote.ToRun, c.AnsweredBy, false, c.At); txErr != nil {
+				return txErr
+			}
+		}
+		if c.Delegate == nil {
+			return nil
 		}
 		return doneDelegateAction(ctx, tx, c.Delegate.Member, c.Delegate.NeedKey, at)
 	})
@@ -731,7 +742,7 @@ func (d *DB) DismissQuestion(ctx context.Context, id string, by domain.MemberID,
 			return mapNoRows(txErr)
 		}
 		if n > 0 {
-			return nil
+			return revealQuestions(ctx, tx, false, `q.id = ?`, id)
 		}
 		on, txErr := workspaceQuestionsOn(ctx, tx, q.WorkspaceID)
 		switch {
@@ -780,7 +791,7 @@ func (d *DB) WithdrawQuestion(ctx context.Context, id string, run domain.RunID, 
 			return mapNoRows(txErr)
 		}
 		if n > 0 {
-			return nil
+			return revealQuestions(ctx, tx, false, `q.id = ?`, id)
 		}
 		on, txErr := workspaceQuestionsOn(ctx, tx, q.WorkspaceID)
 		switch {
@@ -1000,12 +1011,18 @@ func (d *DB) supersedeNeedsInput(ctx context.Context, run domain.RunID, cond str
 	if err != nil {
 		return nil, err
 	}
-	rows, err := d.db.QueryContext(ctx, `UPDATE questions SET state = 'superseded', closed_at = ?
-		WHERE run_id = ? AND state = 'open' AND source = 'needs-input' AND `+cond+` RETURNING `+questionCols, at, run, arg)
-	if err != nil {
-		return nil, fmt.Errorf("store: supersede needs-input questions of %s: %w", run, err)
-	}
-	closed, err := scanQuestions(rows)
+	var closed []*Question
+	err = d.inTx(ctx, func(tx *sql.Tx) error {
+		rows, txErr := tx.QueryContext(ctx, `UPDATE questions SET state = 'superseded', closed_at = ?
+			WHERE run_id = ? AND state = 'open' AND source = 'needs-input' AND `+cond+` RETURNING `+questionCols, at, run, arg)
+		if txErr != nil {
+			return txErr
+		}
+		if closed, txErr = scanQuestions(rows); txErr != nil {
+			return txErr
+		}
+		return revealQuestions(ctx, tx, false, `q.run_id = ? AND q.state = 'superseded' AND q.closed_at = ?`, run, at)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("store: supersede needs-input questions of %s: %w", run, err)
 	}

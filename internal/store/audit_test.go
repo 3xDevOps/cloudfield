@@ -124,3 +124,68 @@ func TestListAuditQuestionEntriesNeedTheSessionsReach(t *testing.T) {
 		}
 	}
 }
+
+// A pending entry keeps Pending until FinishAudit records its outcome,
+// once.
+func TestAuditPendingEntryIsFinishedOnce(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	e := &AuditEntry{At: time.Now(), Member: "mem-a", Via: "assistant", Method: "run.pause", Pending: true}
+	if err := db.AddAudit(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	list := func() *AuditEntry {
+		t.Helper()
+		got, err := db.ListAudit(ctx, AuditQuery{Limit: 10})
+		if err != nil || len(got) != 1 {
+			t.Fatalf("ListAudit = %v, %v; want one entry", got, err)
+		}
+		return got[0]
+	}
+	if got := list(); !got.Pending {
+		t.Fatalf("entry before its outcome = %+v, want pending", got)
+	}
+	if err := db.FinishAudit(ctx, e.Seq, &AuditEntry{Target: "run-1", Code: -32004, Security: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := list(); got.Pending || got.Code != -32004 || got.Target != "run-1" || !got.Security {
+		t.Fatalf("entry after its outcome = %+v", got)
+	}
+	if err := db.FinishAudit(ctx, e.Seq, &AuditEntry{}); err == nil {
+		t.Fatal("a finished entry was finished again")
+	}
+}
+
+// Each pending entry takes the outcome FinishAudit gives its own seq,
+// whatever order they finish in.
+func TestAuditPendingEntriesFinishOnTheirOwnSeq(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	first := &AuditEntry{At: time.Now(), Member: "mem-a", Via: "assistant", Method: "run.pause", Pending: true}
+	second := &AuditEntry{At: time.Now(), Member: "mem-a", Via: "assistant", Method: "run.resume", Pending: true}
+	for _, e := range []*AuditEntry{first, second} {
+		if err := db.AddAudit(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.FinishAudit(ctx, second.Seq, &AuditEntry{Target: "run-2", Code: -32004}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.FinishAudit(ctx, first.Seq, &AuditEntry{Target: "run-1"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.ListAudit(ctx, AuditQuery{Limit: 10})
+	if err != nil || len(got) != 2 {
+		t.Fatalf("ListAudit = %v, %v; want two entries", got, err)
+	}
+	want := map[int64]struct {
+		method, target string
+		code           int
+	}{first.Seq: {"run.pause", "run-1", 0}, second.Seq: {"run.resume", "run-2", -32004}}
+	for _, e := range got {
+		w, ok := want[e.Seq]
+		if !ok || e.Pending || e.Method != w.method || e.Target != w.target || e.Code != w.code {
+			t.Fatalf("entry %d = %+v, want %+v finished", e.Seq, e, w)
+		}
+	}
+}

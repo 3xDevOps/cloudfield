@@ -1184,6 +1184,19 @@ your permissions, and it uses the account you signed it in to.
   the session at another endpoint or account, and write text into the session
   files, which the same conversation reads back when it resumes, until
   **New conversation**.
+- With the server option `assistant-sandbox` on
+  ([assistant.md](assistant.md#with-assistant-sandbox-on)), a steered agent
+  has less to work with. Its container or VM has no network device but
+  loopback; its only way out is its member's `egress.sock`, where the egress
+  proxy tunnels `CONNECT` to port 443 of its agent's own hosts, at public
+  addresses, when the TLS connection names that host and hides no name. It
+  reaches the server only through the unix sockets in
+  `/run/aether-assistant`. Its agent offers no shell, file, web or
+  multi-agent tool, loads no user-level instructions, settings or memory,
+  and the sign-in file is read and refreshed only by the agent and the
+  server's own check before each start. Every change it makes is a
+  Cloudfield tool call, and each write call the server answers for it has an
+  audit row with `via` `assistant`.
 - The assistant does not start when the server cannot reach the vendor's
   sign-in service.
 - The [same-account check](assistant.md#same-account-as-your-sessions) reads

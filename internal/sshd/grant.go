@@ -13,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/wake"
 )
 
 func init() {
@@ -174,6 +175,15 @@ func (s *Server) grantRevoke(ctx context.Context, member domain.MemberID, raw js
 	if err != nil {
 		return nil, rpcError(err)
 	}
+	if w := s.cfg.Services.Wake; w != nil {
+		named, wsErr := s.cfg.Store.GetWorkspace(ctx, ws)
+		if wsErr != nil {
+			return nil, rpcError(wsErr)
+		}
+		if err = w.Cancel(ctx, member, wake.Revoked(named.Name)); err != nil {
+			return nil, rpcError(err)
+		}
+	}
 	return protocol.GrantResult{Grant: grantWire(g)}, nil
 }
 
@@ -223,6 +233,11 @@ func (s *Server) delegatePause(ctx context.Context, member domain.MemberID, _ js
 		return nil, rpcError(err)
 	}
 	s.drives.endAll(member, errDrivePause)
+	if w := s.cfg.Services.Wake; w != nil {
+		if err = w.Cancel(ctx, member, wake.ErrPaused); err != nil {
+			return nil, rpcError(err)
+		}
+	}
 	return protocol.DelegatePauseResult{Pause: pauseWire(pause)}, nil
 }
 
@@ -257,4 +272,10 @@ func ceilingWire(c *store.Ceiling) protocol.GrantCeiling {
 
 func pauseWire(p *store.Pause) protocol.DelegatePause {
 	return protocol.DelegatePause{PausedAt: p.PausedAt, Via: p.Via}
+}
+
+// WakeCanceller stops the turn a member's Assistant started on its own,
+// for cause (wake.Consumer).
+type WakeCanceller interface {
+	Cancel(ctx context.Context, member domain.MemberID, cause error) error
 }

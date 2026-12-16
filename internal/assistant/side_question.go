@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
 // Prepare must replace the container, sanitize the home and verify the
@@ -26,13 +28,17 @@ var (
 	errSideQuestionCLI    = errors.New("the Assistant's Claude Code CLI failed to answer; private diagnostics are not shared here")
 )
 
-// blockSideQuestions interrupts a side question even if it holds op through
-// a cold install. The returned function lifts just this caller's block.
+// blockSideQuestions interrupts a side question or a one-off, even one that
+// holds op through a cold install. The returned function lifts just this
+// caller's block.
 func (m *member) blockSideQuestions(reason error) func() {
 	m.mu.Lock()
 	m.sideBlocks++
 	if m.sideCancel != nil {
 		m.sideCancel(reason)
+	}
+	if m.oneOff != nil {
+		m.oneOff.stop(reason)
 	}
 	m.mu.Unlock()
 	return func() {
@@ -137,9 +143,7 @@ func (s *Service) sideQuestionLocked(ctx context.Context, m *member, live *sessi
 		if live.generation != row.Generation || live.identity != row.ExecIdentity || live != m.live() {
 			return "", errSideQuestionBusy
 		}
-		st := live.acp.State()
-		if st.Closed || st.TurnInFlight || st.Background || st.SubagentWorking || st.ToolsOpen || st.Compacting ||
-			st.WakeupPending || st.Queued != 0 || len(st.Tasks) != 0 || len(st.Pending) != 0 {
+		if working(live.acp.State()) {
 			return "", errSideQuestionBusy
 		}
 		model = live.acp.Model()
@@ -157,6 +161,11 @@ func (s *Service) sideQuestionLocked(ctx context.Context, m *member, live *sessi
 	startErr := start.Err()
 	cancel()
 	if err != nil {
+		// Only the files limit's measured sizes are shared; other
+		// preparation errors can hold private account details.
+		if filesErr, ok := errors.AsType[*scheduler.AssistantFilesError](err); ok {
+			return "", filesErr
+		}
 		// Preparation can refuse an active sign-in. Never tear it down.
 		return "", errSideQuestionFailed
 	}
@@ -181,4 +190,11 @@ func (s *Service) sideQuestionLocked(ctx context.Context, m *member, live *sessi
 		return "", errSideQuestionCLI
 	}
 	return answer, nil
+}
+
+// working reports whether the adapter in state st works, waits on a person
+// or is closed, so nothing else may take its container.
+func working(st acphost.State) bool {
+	return st.Closed || st.TurnInFlight || st.Background || st.SubagentWorking || st.ToolsOpen || st.Compacting ||
+		st.WakeupPending || st.Queued != 0 || len(st.Tasks) != 0 || len(st.Pending) != 0
 }

@@ -57,6 +57,12 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 	return func(ctx context.Context, c protocol.AssistantConfirmation) error {
 		conv := m.conversation()
 		origin, entry := m.turn()
+		if b, ok := boundOneOff(ctx); ok {
+			origin, entry = b.Origin, ""
+		}
+		if origin.Door == protocol.AssistantDoorWake {
+			return s.wakeGate(ctx, m, &c, origin)
+		}
 		var passed bool
 		// In a connector turn, nothing its grant's scopes, as they are now,
 		// do not cover passes without a card: neither a rule nor
@@ -73,6 +79,9 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 		if derr != nil {
 			slog.Warn("assistant: no grant decision, so no grant passes the call", "member", m.id, "method", c.Method, "error", derr)
 		}
+		if d.Held {
+			c.Held = d.Reason
+		}
 		// The narrowing gate runs after the grant decision and before any
 		// gate that passes a call; a refusal stays a refusal.
 		var asked *narrowed
@@ -83,9 +92,10 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 			c.Rule = nil
 			c.AskedBy = &asked.AssistantAskedBy
 		}
-		// In a conversation that read outside text, that text may drive the
-		// call, so neither a grant, a rule nor auto-approval passes it.
-		marked := d.Kind != grant.Refuse && s.outsideRead(ctx, m)
+		// In a conversation that read outside text, or whose level makes the
+		// call ask first, that text may drive the call, so neither a grant,
+		// a rule nor auto-approval passes it.
+		marked := d.Kind != grant.Refuse && (c.LevelNote != "" || s.outsideRead(ctx, m))
 		switch {
 		case asked != nil, marked:
 		case d.Kind == grant.Pass:
