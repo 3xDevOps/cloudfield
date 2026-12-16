@@ -318,38 +318,42 @@ func TerminalChild(argv []string) error {
 	return fmt.Errorf("start %s: %w", file, syscall.Exec(file, argv, os.Environ()))
 }
 
-// The signal goes to the supervisor itself: in a VM, PID 1 is the guest
-// helper, which the session user may not signal. A supervisor older than its
-// process id file is found as terminalJobScript finds it, $4 being its state
-// file as its script quotes it. With neither, the swap fails rather than
-// signal anything else. The session user can write the process id file, so
-// one that holds anything but a number above 1 counts as none: 0 is the
-// swap's own process group and 1 is not the supervisor. The state file is
-// written before the signal, by
-// cat, whose error names the cause: a supervisor that cannot write it swaps
-// its child all the same.
+// The signal goes only to a process that is the session's supervisor: one
+// whose command line holds $4, its state file as its script quotes it, as
+// terminalJobScript finds it. Process 1 never is: in a VM it is the guest
+// helper, and on Docker the init that started the supervisor with the same
+// arguments. The session user can write the process id file, so the process
+// it names is taken only once its command line confirms it; otherwise the
+// supervisor is looked for in /proc, as one older than that file is. With
+// none found the swap fails and leaves the state file as it was, which the
+// server reads as what the terminal runs. The state file is written just
+// before the signal, by cat, whose error names the cause: a supervisor that
+// cannot write it swaps its child all the same.
 const swapScript = `nonce=$1 settle=$2 state=$3 want="state_file=$4"
-echo waiting | cat > "$state" || exit 4
+supervises() {
+	[ "$1" -gt 1 ] 2>/dev/null && tr '\0' '\n' <"/proc/$1/cmdline" 2>/dev/null | {
+		while IFS= read -r arg; do [ "$arg" != "$want" ] || exit 0; done
+		exit 1
+	}
+}
 pid=$(cat "$state.pid" 2>/dev/null) || pid=
 case $pid in
 '' | *[!0-9]*) pid= ;;
-*) [ "$pid" -gt 1 ] 2>/dev/null || pid= ;;
+*) supervises "$pid" || pid= ;;
 esac
 if [ -z "$pid" ]; then
 	for dir in /proc/[0-9]*; do
-		if tr '\0' '\n' <"$dir/cmdline" 2>/dev/null | {
-			while IFS= read -r arg; do [ "$arg" != "$want" ] || exit 0; done
-			exit 1
-		}; then
+		if supervises "${dir#/proc/}"; then
 			pid=${dir#/proc/}
 			break
 		fi
 	done
 fi
 if [ -z "$pid" ]; then
-	echo "the session supervisor was not found: $state.pid holds no process id above 1, and no process in /proc has the argument $want" >&2
+	echo "the session supervisor was not found: no process in /proc other than process 1 has $want in its command line; $state.pid names none that does" >&2
 	exit 1
 fi
+echo waiting | cat > "$state" || exit 4
 kill -ALRM "$pid" || exit 1
 i=0
 while :

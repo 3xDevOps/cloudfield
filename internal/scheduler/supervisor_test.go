@@ -897,6 +897,10 @@ func TestSwapSignalsOnlyTheSessionSupervisor(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
 			state, log := filepath.Join(dir, "state"), filepath.Join(dir, "kills")
+			const previous = "n0 exited 0\n"
+			if err := os.WriteFile(state, []byte(previous), 0o644); err != nil {
+				t.Fatal(err)
+			}
 			if pidFile != "" {
 				if err := os.WriteFile(state+".pid", []byte(pidFile), 0o644); err != nil {
 					t.Fatal(err)
@@ -915,8 +919,64 @@ func TestSwapSignalsOnlyTheSessionSupervisor(t *testing.T) {
 			if err == nil {
 				t.Errorf("the swap with no supervisor succeeded: %q", out)
 			}
-			if !strings.Contains(string(out), "the session supervisor was not found: "+state+".pid") {
+			if !strings.Contains(string(out), "the session supervisor was not found: ") || !strings.Contains(string(out), state+".pid") {
 				t.Errorf("the swap said %q, want the cause named", out)
+			}
+			if got, _ := os.ReadFile(state); string(got) != previous {
+				t.Errorf("the state file holds %q after the swap, want %q as before it", got, previous)
+			}
+		})
+	}
+}
+
+// The switch signals only a process that is the session's supervisor: one
+// whose command line holds its state file, other than process 1, which on
+// Docker is the init that started it with the same arguments. The process id
+// file is a hint the command line confirms. /proc is a directory of the
+// test's in the script run here, and kill a shell function.
+func TestSwapSignalsOnlyAProcessThatIsTheSessionSupervisor(t *testing.T) {
+	t.Parallel()
+	for name, pidFile := range map[string]string{
+		"no id file":                     "",
+		"id 0":                           "0\n",
+		"id 1":                           "1\n",
+		"id of a process that is not it": "5\n",
+		"id of an ended process":         "9\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			proc, state, log := filepath.Join(dir, "proc"), filepath.Join(dir, "state"), filepath.Join(dir, "kills")
+			supervisor := strings.Join(supervisorCommand(filepath.Join(dir, "next"), state, "", "", nil), "\x00") + "\x00"
+			for pid, cmdline := range map[string]string{
+				"1": "/sbin/docker-init\x00--\x00" + supervisor,
+				"5": "sleep\x003600\x00",
+				"7": supervisor,
+			} {
+				if err := os.MkdirAll(filepath.Join(proc, pid), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(proc, pid, "cmdline"), []byte(cmdline), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if pidFile != "" {
+				if err := os.WriteFile(state+".pid", []byte(pidFile), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			swap := strings.ReplaceAll(swapScript, "/proc/", proc+"/")
+			if swap == swapScript {
+				t.Fatal("the swap script does not read /proc/")
+			}
+			script := `kill() { printf '%s\n' "$*" >> "$KILL_LOG"; echo 'n1 started' > "$STATE"; }` + "\n" + swap
+			cmd := exec.Command("/bin/sh", "-c", script, "aether-swap", "n1", "0", state, shellquote.Quote(state))
+			cmd.Env = append(os.Environ(), "KILL_LOG="+log, "STATE="+state)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("the swap: %v: %q", err, out)
+			}
+			if kills, _ := os.ReadFile(log); string(kills) != "-ALRM 7\n" {
+				t.Errorf("the swap ran kill %q, want only -ALRM 7", kills)
 			}
 		})
 	}

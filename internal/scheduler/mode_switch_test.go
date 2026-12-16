@@ -3,7 +3,9 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -528,6 +530,64 @@ func TestSwitchToEnhancedRestoresTheTerminalWhenTheAdapterFails(t *testing.T) {
 	items := waitItems(t, e.sched, run.ID, "the failure notice", noticeTitled("Switch to Enhanced failed"))
 	if !strings.Contains(items[len(items)-1].Notice.Description, "exec: no such file") {
 		t.Fatalf("notice %+v", items[len(items)-1])
+	}
+}
+
+// A switch whose swap finds no supervisor leaves the session as it was: the
+// state file the swap writes is untouched, so the terminal still reads as
+// running the agent. The real swap script runs here on a state file of the
+// test's, with tr failing, so its scan of /proc finds nothing, and kill a
+// shell function.
+func TestSwitchThatFindsNoSupervisorLeavesTheSessionAsItWas(t *testing.T) {
+	t.Parallel()
+	e := newSwitchEnv(t)
+	run := e.launch(t, "fix the bug", domain.LaunchTUI)
+	if err := e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Working, SessionID: "tui-session"}); err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Join(t.TempDir(), "state")
+	var kills atomic.Int32
+	e.rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
+		if len(argv) != 8 || argv[3] != "aether-swap" {
+			return e.sup.exec(id, argv)
+		}
+		script := "tr() { return 127; }\nkill() { echo \"kill $*\" >&2; return 1; }\n" + argv[2]
+		out, err := exec.Command("/bin/sh", "-c", script, "aether-swap", argv[4], argv[5], state, shellquote.Quote(state)).CombinedOutput()
+		if strings.Contains(string(out), "kill") {
+			kills.Add(1)
+		}
+		got, readErr := os.ReadFile(state)
+		if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {
+			return 0, "", readErr
+		}
+		e.sup.setState(string(got))
+		e.rt.fakeRuntime.mu.Lock()
+		e.rt.execStderr = string(out)
+		e.rt.fakeRuntime.mu.Unlock()
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return exit.ExitCode(), "", nil
+		}
+		return 0, "", err
+	}
+	before, err := e.db.GetRun(t.Context(), run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = e.sched.SwitchMode(t.Context(), run.ID, e.member.ID, domain.LaunchACP, admitNow)
+	if err == nil || !strings.Contains(err.Error(), "the session supervisor was not found") {
+		t.Fatalf("switch error %v", err)
+	}
+	if _, statErr := os.Stat(state); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Errorf("the swap left a state file (%v), want none, as before it", statErr)
+	}
+	row, err := e.db.GetRun(t.Context(), run.ID)
+	if err != nil || row.Mode != domain.LaunchTUI || row.Status != before.Status || row.Reason != before.Reason {
+		t.Fatalf("row mode %q status %q reason %q (%v), want %q %q %q", row.Mode, row.Status, row.Reason, err, domain.LaunchTUI, before.Status, before.Reason)
+	}
+	if kills.Load() != 0 {
+		t.Error("the swap signalled a process")
 	}
 }
 
