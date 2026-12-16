@@ -275,12 +275,16 @@ const treeOwner = `SELECT COALESCE(NULLIF(o.home_member_id, ''), o.member_id) FR
 
 // writerOwner is the carried writer recorded for the runs row updated with
 // ?1 bound as for treeOwner: its tree's owner or, once its root reads as no
-// session, its own member where its root's carried_trees row marks it.
-const writerOwner = `COALESCE((` + treeOwner + `), (SELECT ct.member_id FROM carried_trees ct
+// session, its parent's carried writer, else the one its link kept of its
+// deleted parent, else its own member where its root's carried_trees row
+// marks it.
+const writerOwner = `COALESCE((` + treeOwner + `),
+		(SELECT COALESCE(p.carried_writer, c.parent_writer) FROM run_children c LEFT JOIN visible_runs p ON p.id = c.parent_run_id
+		WHERE c.run_id = runs.id AND c.detached = 0),
+		(SELECT ct.member_id FROM carried_trees ct
 		WHERE ct.root_run_id = COALESCE((SELECT root_run_id FROM run_children WHERE run_id = ?1 AND detached = 0), ?1)
 		AND ct.member_id = runs.member_id AND COALESCE(NULLIF(runs.home_member_id, ''), runs.member_id) = runs.member_id
-		AND runs.adoption_needed = 0 AND ct.state IN ('carried', 'ask_first')
-		AND NOT EXISTS (SELECT 1 FROM visible_runs r WHERE r.id = ct.root_run_id)))`
+		AND runs.adoption_needed = 0 AND ct.state IN ('carried', 'ask_first')))`
 
 // stampTree records writerOwner as the carried writer of root and of
 // every attached session of its tree, ended ones included, that has none
