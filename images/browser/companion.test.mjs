@@ -453,6 +453,9 @@ test('host authority cleanup releases native held input without clearing another
   const released = await call('/release-input', { session_id: page.session_id });
   assert.equal(released.released, true);
   assert.equal(released.session_id, page.session_id);
+  // Chromium hands the page a touchcancel, which nothing can cancel, at its
+  // next frame, after the dispatch that sent it returned.
+  await native.waitForFunction(() => events.some((event) => event.type === 'touchcancel'), null, { timeout: 5000 });
   assert.equal(await native.evaluate(() => events.findLast((event) => event.type === 'touchcancel').touches), 0);
   await native.locator('#value').focus();
   await input({ operation: 'key', key: 'x' });
