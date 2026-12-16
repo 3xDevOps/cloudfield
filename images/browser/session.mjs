@@ -285,6 +285,7 @@ export class BrowserSession {
     if (request.operation === 'pages') return this.list();
     if (request.operation === 'reset' || request.operation === 'reset_page') {
       requireValue(request.session_id === this.sessionID, 'Browser session changed', 'stale_target');
+      requireValue(request.operation === 'reset_page' || (request.page_id === undefined && request.page_revision === undefined && request.host === undefined), 'A reset bound to a page is reset_page');
       if (request.operation === 'reset_page') {
         const state = this.pages.get(request.page_id);
         let host = '';

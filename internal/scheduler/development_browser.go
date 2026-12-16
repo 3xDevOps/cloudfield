@@ -151,6 +151,17 @@ func (s *Scheduler) developmentBrowser(ctx context.Context, id domain.RunID, p c
 	if d.reason != nil {
 		return nil, d.reason
 	}
+	if method == protocol.MethodDevBrowserReset {
+		var p protocol.DevBrowserResetParams
+		if err := decodeDevelopment(raw, &p); err != nil {
+			return nil, err
+		}
+		if reset := resetRequest(p); reset.Operation == "reset_page" {
+			if err := reset.Validate(); err != nil {
+				return nil, err
+			}
+		}
+	}
 	lock := d.lock(id)
 	lock.Lock()
 	defer lock.Unlock()
@@ -389,12 +400,7 @@ func (s *Scheduler) developmentBrowser(ctx context.Context, id domain.RunID, p c
 		if err := decodeDevelopment(raw, &p); err != nil {
 			return nil, err
 		}
-		req = browser.Request{Operation: "reset", SessionID: p.SessionID}
-		if p.PageID != "" {
-			// A companion that does not know the bound reset refuses it
-			// rather than reset a page it did not check.
-			req = browser.Request{Operation: "reset_page", SessionID: p.SessionID, PageID: p.PageID, PageRevision: p.PageRevision, Host: p.Host}
-		}
+		req = resetRequest(p)
 		fence = p.DevControlFence
 		mutation = true
 		convert = func(r browser.Result) (any, error) {
@@ -598,10 +604,20 @@ func (s *Scheduler) restartDevelopmentBrowser(ctx context.Context, live LiveRun,
 	return protocol.DevBrowserResetResult{SessionID: fresh.SessionID}, err
 }
 
+// resetRequest binds a reset that names any part of a page to that page.
+// A companion that does not know the bound reset refuses it rather than
+// reset a page it did not check.
+func resetRequest(p protocol.DevBrowserResetParams) browser.Request {
+	if p.PageID == "" && p.PageRevision == 0 && p.Host == "" {
+		return browser.Request{Operation: "reset", SessionID: p.SessionID}
+	}
+	return browser.Request{Operation: "reset_page", SessionID: p.SessionID, PageID: p.PageID, PageRevision: p.PageRevision, Host: p.Host}
+}
+
 // boundReset reports whether a reset names the page it is for: a browser
 // that cannot be reached is then not restarted, since that would close a
 // page the reset was not checked against.
 func boundReset(raw json.RawMessage) bool {
 	var p protocol.DevBrowserResetParams
-	return json.Unmarshal(raw, &p) == nil && p.PageID != ""
+	return json.Unmarshal(raw, &p) == nil && resetRequest(p).Operation == "reset_page"
 }

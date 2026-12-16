@@ -97,6 +97,9 @@ test('detached DOM targets, navigation, popups and reset preserve session bounda
   const bound = { operation: 'reset_page', session_id: page.session_id, page_id: listed.page_id, page_revision: listed.page_revision, host: new URL(listed.url).host };
   await assert.rejects(session.execute({ ...bound, page_revision: listed.page_revision + 1 }), { code: 'stale_target' });
   await assert.rejects(session.execute({ ...bound, host: 'elsewhere.test' }), { code: 'stale_target' });
+  for (const field of ['page_id', 'page_revision', 'host']) {
+    await assert.rejects(session.execute({ operation: 'reset', session_id: page.session_id, [field]: bound[field] }), { code: 'invalid_request' });
+  }
   assert.equal(session.sessionID, page.session_id);
   const reset = await session.execute(bound);
   assert.equal(reset.pages.length, 0);

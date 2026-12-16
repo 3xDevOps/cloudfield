@@ -198,6 +198,51 @@ func TestBrowserResetCarriesItsPage(t *testing.T) {
 	}
 }
 
+// TestBrowserResetWithPartOfItsPageIsRefused: a reset that names a host or
+// revision but no page is refused before anything is reset or restarted.
+func TestBrowserResetWithPartOfItsPageIsRefused(t *testing.T) {
+	for name, reachable := range map[string]bool{"reachable": true, "unreachable": false} {
+		t.Run(name, func(t *testing.T) {
+			resets := make(chan browser.Request, 1)
+			e, run, companion := companionFixture(t, func(w http.ResponseWriter, request browser.Request) {
+				if request.Operation == "reset" || request.Operation == "reset_page" {
+					resets <- request
+				}
+				_, _ = w.Write([]byte(`{"session_id":"session-2","pages":[]}`))
+			})
+			if !reachable {
+				if err := companion.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			agent := control.Principal{Kind: control.PrincipalRunAgent, RunID: run.ID}
+			held, _, err := e.sched.cfg.Control.AcquireSurface(string(run.ID), browserSurface("session"), agent, "agent-controller", false, 0, func() error { return nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := json.Marshal(protocol.DevBrowserResetParams{DevBrowserTarget: protocol.DevBrowserTarget{SessionID: "session"},
+				DevControlFence: protocol.DevControlFence{ControlSessionID: "agent-controller", ControlGeneration: held.Generation},
+				PageRevision:    4, Host: "localhost:3000"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = e.sched.CallDevelopment(t.Context(), run.ID, agent, protocol.MethodDevBrowserReset, raw, func() error { return nil })
+			var refused *browser.Error
+			if !errors.As(err, &refused) || refused.Code != "invalid_request" {
+				t.Fatalf("reset with a host and revision but no page = %v, want it refused", err)
+			}
+			select {
+			case r := <-resets:
+				t.Fatalf("the companion was sent %+v", r)
+			default:
+			}
+			if journals, err := e.sched.developmentState().manager.Journals(); err != nil || len(journals) != 1 || journals[0].SessionID != "session" {
+				t.Fatalf("browsers after the refused reset = %+v, %v; want the same browser", journals, err)
+			}
+		})
+	}
+}
+
 // TestBrowserFirstOpenReleasesItsLeaseOnAPanic: a first open whose
 // admission panics after it took the browser's lease gives the lease up.
 func TestBrowserFirstOpenReleasesItsLeaseOnAPanic(t *testing.T) {
