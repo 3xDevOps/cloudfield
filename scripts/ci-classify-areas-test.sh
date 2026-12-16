@@ -120,7 +120,6 @@ internal/events: data types; the gitengine and guest helper unit tests cover how
 internal/overlay: the server side of live sync; only the unit tests of the guest helper use it, without a VM
 internal/linear: a leaf URL parser reached only through protocol
 internal/portable: the export file format, reached only through protocol
-internal/mcpbridge: the conversation recorder reads only its server name
 internal/browser: the client of the browser companion, the same over Docker and VMs; the VM engine only relays its socket
 internal/carry: computes the paths hidden in a carried session home, one list for Docker and VMs; the VM side of the hiding is internal/hosthome, in the vm list, and a change here waits for the nightly VM run
 internal/carry/carrytest: test fakes the scheduler package unit tests use; the KVM tests do not

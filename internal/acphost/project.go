@@ -12,8 +12,6 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 	"github.com/pmezard/go-difflib/difflib"
 
-	"github.com/3xDevOps/cloudfield/internal/mcpbridge"
-	"github.com/3xDevOps/cloudfield/internal/ops"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -314,8 +312,8 @@ func claudeMeta(meta map[string]any) (parent, toolName string) {
 // aether_present tool. Codex sends no tool name: it titles the call
 // codexPresent and sends its input as {server, tool, arguments}.
 var (
-	claudePresent = "mcp__" + mcpbridge.ServerName + "__" + ops.PresentTool
-	codexPresent  = mcpbridge.ServerName + ": " + ops.PresentTool
+	claudePresent = "mcp__" + protocol.MCPServer + "__" + protocol.PresentTool
+	codexPresent  = protocol.MCPServer + ": " + protocol.PresentTool
 )
 
 func presentCall(c *ToolCall) bool {
@@ -326,7 +324,7 @@ func presentCall(c *ToolCall) bool {
 		Server string `json:"server"`
 		Tool   string `json:"tool"`
 	}
-	return c.Title == codexPresent || json.Unmarshal(c.RawInput, &in) == nil && in.Server == mcpbridge.ServerName && in.Tool == ops.PresentTool
+	return c.Title == codexPresent || json.Unmarshal(c.RawInput, &in) == nil && in.Server == protocol.MCPServer && in.Tool == protocol.PresentTool
 }
 
 // presentWords is the text of a screen request's input that may repeat the

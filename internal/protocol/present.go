@@ -8,6 +8,13 @@ const MethodAssistantPresent = "assistant.present"
 
 const PresentVersion = 1
 
+// PresentTool is the tool that shows the member a screen. MCPServer is the
+// MCP server name a harness config points at.
+const (
+	PresentTool = "aether_present"
+	MCPServer   = "aether"
+)
+
 const (
 	PresentRecommend = "recommend"
 	PresentDecide    = "decide"
