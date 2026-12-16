@@ -1372,7 +1372,8 @@ func TestEnhancedRunEmbeddedImageWire(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			prompt := domain.AgentPrompt{Text: tc.text, Attachments: []string{reference}, MessageID: "message /image"}
+			id := e.wrote(t, run.ID, tc.name, time.Now())
+			prompt := domain.AgentPrompt{Text: tc.text, Attachments: []string{reference}, MessageID: id}
 			delivered := make(chan error, 1)
 			outcome, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, prompt, tc.steer, func(err error) { delivered <- err })
 			wantOutcome := acphost.OutcomeSent
@@ -1421,7 +1422,7 @@ func TestEnhancedRunEmbeddedImageWire(t *testing.T) {
 				t.Fatalf("wire has %d blocks, want %d", len(blocks), wantBlocks)
 			}
 			img := blocks[len(blocks)-1].Image
-			wantURI := "aether://room/message%20%2Fimage/0"
+			wantURI := "aether://room/" + id + "/0"
 			if img == nil || img.MimeType != "image/png" || img.Uri == nil || *img.Uri != wantURI {
 				t.Fatalf("image metadata = %+v", img)
 			}
@@ -1478,7 +1479,7 @@ func TestEnhancedRunRefusesOnlyImagesWithoutImageSupport(t *testing.T) {
 	}
 	waitItems(t, e.sched, run.ID, "cancelled turn", turnEnded("cancelled", 1))
 
-	outcome, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "read this", Attachments: []string{file}, MessageID: "file"}, false, nil)
+	outcome, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "read this", Attachments: []string{file}, MessageID: e.wrote(t, run.ID, "read this", time.Now())}, false, nil)
 	if err != nil || outcome != acphost.OutcomeSent {
 		t.Fatalf("file prompt = %q, %v", outcome, err)
 	}

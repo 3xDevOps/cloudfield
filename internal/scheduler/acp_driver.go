@@ -1418,7 +1418,8 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		HiddenSubagents: profile.Capabilities.HiddenSubagents,
 		AgentCommand:    adapter[0],
 		TitleLookup:     titleLookup,
-		Withheld:        func() bool { return d.s.withholds(runID) },
+		Take:            d.s.take,
+		GiveBack:        d.s.giveBack,
 		OnState: func(st acphost.TurnState) {
 			<-published
 			// A turn the driver ends by closing its session reports

@@ -164,9 +164,7 @@ func (s *Scheduler) bootPrompt(run domain.RunID) (message, text string, settle f
 	q := s.parked[run]
 	// No command can carry a NUL byte: such a message waits for the agent's
 	// terminal, as one sent while it runs does.
-	// A message withheld here is Withhold's to take out of the hold.
-	if q == nil || q.draining || len(q.prompts) == 0 || strings.ContainsRune(q.prompts[0].prompt.TextWithAttachments(), 0) ||
-		q.prompts[0].prompt.MessageID != "" && s.withholds(run) {
+	if q == nil || q.draining || len(q.prompts) == 0 || strings.ContainsRune(q.prompts[0].prompt.TextWithAttachments(), 0) {
 		s.parkedMu.Unlock()
 		return "", "", func(bool) {}
 	}
@@ -178,11 +176,10 @@ func (s *Scheduler) bootPrompt(run domain.RunID) (message, text string, settle f
 		once.Do(func() {
 			s.parkedMu.Lock()
 			q := s.parked[run]
-			withheld := !rode && p.prompt.MessageID != "" && s.withholds(run)
 			switch {
-			case !rode && !withheld && q == nil:
+			case !rode && q == nil:
 				s.parked[run] = &parked{prompts: []parkedPrompt{p}}
-			case !rode && !withheld:
+			case !rode:
 				q.prompts = append([]parkedPrompt{p}, q.prompts...)
 			// An empty hold left behind would keep every later prompt.
 			case q != nil && len(q.prompts) == 0 && !q.draining:
@@ -190,10 +187,6 @@ func (s *Scheduler) bootPrompt(run domain.RunID) (message, text string, settle f
 			}
 			s.parkedMu.Unlock()
 			switch {
-			case withheld:
-				if p.delivered != nil {
-					p.delivered(acphost.ErrWithheld)
-				}
 			case !rode:
 				s.changedHold(run, p.prompt.MessageID)
 			case p.delivered != nil:
@@ -227,14 +220,7 @@ func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
 		}
 		next := p.prompts[0]
 		p.prompts = p.prompts[1:]
-		withheld := next.prompt.MessageID != "" && s.withholds(run)
 		s.parkedMu.Unlock()
-		if withheld {
-			if next.delivered != nil {
-				next.delivered(acphost.ErrWithheld)
-			}
-			continue
-		}
 		s.changedHold(run, next.prompt.MessageID)
 		s.mu.Lock()
 		entry := s.runs[run]
@@ -282,9 +268,10 @@ func (s *Scheduler) unsentParked(run domain.RunID) []parkedPrompt {
 
 // typePrompt types p into its Standard session's terminal as the agent's
 // next prompt, once the terminal may take typed input, and reports whether
-// it wrote it. A terminal that runs a shell takes nothing: the prompt is
-// the caller's to keep.
-func (s *Scheduler) typePrompt(ctx context.Context, entry *supervised, p parkedPrompt) (bool, error) {
+// it wrote it. The message is taken and typed under admit, the session's
+// control admission, which protecting the session also holds. A terminal
+// that runs a shell takes nothing: the prompt is the caller's to keep.
+func (s *Scheduler) typePrompt(ctx context.Context, entry *supervised, p parkedPrompt, admit func(func() error) error) (bool, error) {
 	takes, err := s.takesTyped(ctx, entry)
 	if err != nil {
 		return false, fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
@@ -292,7 +279,12 @@ func (s *Scheduler) typePrompt(ctx context.Context, entry *supervised, p parkedP
 	if !takes {
 		return false, nil
 	}
-	return true, s.cfg.PTY.Inject(ctx, ptyhost.RunSession(p.run.ID), p.member.DisplayName, p.member.Color, p.prompt.TextWithAttachments(), harness.SubmitSequence(p.run.Harness))
+	return true, admit(func() error {
+		if err := s.take(p.prompt.MessageID); err != nil {
+			return err
+		}
+		return s.cfg.PTY.Inject(ctx, ptyhost.RunSession(p.run.ID), p.member.DisplayName, p.member.Color, p.prompt.TextWithAttachments(), harness.SubmitSequence(p.run.Harness))
+	})
 }
 
 // typeOrHold types p into its Standard session's terminal, or holds it,
@@ -309,7 +301,8 @@ func (s *Scheduler) typeOrHold(ctx context.Context, p parkedPrompt) (string, err
 		if s.park(p, func() bool { return s.agentNotRunning(p.run.ID) }) {
 			return acphost.OutcomeQueued, nil
 		}
-		if typed, err := s.typePrompt(ctx, entry, p); typed || err != nil {
+		// The room delivers it under the session's control admission.
+		if typed, err := s.typePrompt(ctx, entry, p, func(f func() error) error { return f() }); typed || err != nil {
 			return "", err
 		}
 	}
@@ -327,7 +320,7 @@ func (s *Scheduler) typeHeld(p parkedPrompt) bool {
 	if entry != nil {
 		if err = s.endRunWaits(p.ctx, p.run.ID, "a person sent a new prompt"); err == nil {
 			var typed bool
-			if typed, err = s.typePrompt(p.ctx, entry, p); err == nil && !typed {
+			if typed, err = s.typePrompt(p.ctx, entry, p, s.admit(p.run.ID)); err == nil && !typed {
 				return false
 			}
 		}

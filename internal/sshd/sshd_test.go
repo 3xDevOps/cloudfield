@@ -386,12 +386,9 @@ type fakeRuns struct {
 	// conversation, as Sleep reports them.
 	conversationErrs map[domain.RunID]string
 	// woken are the runs WakeRun was asked to wake.
-	woken []domain.RunID
-	// unwithheld are the runs whose agent was let take people's messages
-	// again.
-	unwithheld []domain.RunID
-	opened     map[domain.RunID]map[domain.RunInputRequest]time.Time
-	held       []domain.RunID
+	woken  []domain.RunID
+	opened map[domain.RunID]map[domain.RunInputRequest]time.Time
+	held   []domain.RunID
 	// connected are the runs HoldRunConnection held; used are those
 	// NoteUse was told a person used.
 	connected    []domain.RunID
@@ -773,12 +770,6 @@ func (f *fakeRuns) blockContainerAddr() (<-chan struct{}, chan struct{}, <-chan 
 
 func (f *fakeRuns) Kill(_ context.Context, run domain.RunID, actor domain.MemberID) error {
 	return f.record(fmt.Sprintf("kill:%s:%s", run, actor))
-}
-
-func (f *fakeRuns) Unwithhold(run domain.RunID) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.unwithheld = append(f.unwithheld, run)
 }
 
 func (f *fakeRuns) TryHoldOwnership(run domain.RunID) (func(), bool) {

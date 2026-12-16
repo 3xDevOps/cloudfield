@@ -127,9 +127,9 @@ tab can reclaim it in that time. After that, anyone with permission can take it.
 The session owner or an admin can turn on protection. It immediately removes the
 current controller and cancels every message the agent has not taken yet,
 wherever it waits: for the member in control, behind the running turn, or for
-the session's sandbox, agent or conversation. Each sender's message reads **Cancelled** at once, with
-why; one held while the agent was still starting reads **Not sent** once it
-starts. While protected, other members cannot message the session.
+the session's sandbox, agent or conversation. Each reads **Cancelled**, with
+why, as soon as protection is on; a message the agent already took reads
+**Sent**. While protected, other members cannot message the session.
 
 While you control a [subsession](teams.md#subsessions), mail from its parent waits
 and shows as `held`; it is delivered when you **Release** or leave the session

@@ -101,6 +101,10 @@ func (d *appServerDriver) Deliver(ctx context.Context, run *domain.Run, member *
 		return d.tuiDriver.Deliver(ctx, run, member, prompt, steer, delivered)
 	}
 	text, sent := prompt.TextWithAttachments(), time.Now().UTC()
+	// The room delivers it under the session's control admission.
+	if err := d.s.take(prompt.MessageID); err != nil {
+		return "", err
+	}
 	if err := client.Send(ctx, text); err != nil {
 		return "", err
 	}

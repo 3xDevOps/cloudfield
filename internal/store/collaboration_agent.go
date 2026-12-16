@@ -36,19 +36,21 @@ func (d *DB) SettleRoomMessageAgentDelivery(ctx context.Context, id string, fail
 	if err != nil {
 		return false, err
 	}
+	// A taken message reads delivered before the agent accepts it, so a
+	// refusal still settles it as not sent.
 	var res sql.Result
 	if failure == nil {
 		res, err = d.db.ExecContext(ctx, `UPDATE room_messages SET agent_delivery = ?, updated_at = ?
-			WHERE id = ? AND state IN (?, ?) AND agent_delivery IN ('', ?)`,
-			AgentDelivered, now, id, RoomMessageSent, RoomMessageUncertain, AgentQueued)
+			WHERE id = ? AND state IN (?, ?) AND agent_delivery IN ('', ?, ?)`,
+			AgentDelivered, now, id, RoomMessageSent, RoomMessageUncertain, AgentQueued, AgentDelivered)
 	} else {
 		failureJSON, marshalErr := marshalCollaborationJSON(failure, "")
 		if marshalErr != nil {
 			return false, fmt.Errorf("store: settle room message delivery failure: %w", marshalErr)
 		}
 		res, err = d.db.ExecContext(ctx, `UPDATE room_messages SET state = ?, failure = ?, updated_at = ?
-			WHERE id = ? AND state IN (?, ?) AND agent_delivery IN ('', ?)`,
-			RoomMessageNotSent, nullableJSON(failureJSON), now, id, RoomMessageSent, RoomMessageUncertain, AgentQueued)
+			WHERE id = ? AND state IN (?, ?) AND agent_delivery IN ('', ?, ?)`,
+			RoomMessageNotSent, nullableJSON(failureJSON), now, id, RoomMessageSent, RoomMessageUncertain, AgentQueued, AgentDelivered)
 	}
 	if err != nil {
 		return false, fmt.Errorf("store: settle room message %s delivery: %w", id, err)
@@ -72,8 +74,8 @@ func (d *DB) MarkRoomMessageAgentUncertain(ctx context.Context, id string, failu
 		return false, fmt.Errorf("store: mark room message uncertain: %w", err)
 	}
 	res, err := d.db.ExecContext(ctx, `UPDATE room_messages SET state = ?, agent_delivery = '', failure = ?, updated_at = ?
-		WHERE id = ? AND state = ? AND agent_delivery = ?`,
-		RoomMessageUncertain, nullableJSON(failureJSON), now, id, RoomMessageSent, AgentQueued)
+		WHERE id = ? AND state = ? AND agent_delivery IN (?, ?)`,
+		RoomMessageUncertain, nullableJSON(failureJSON), now, id, RoomMessageSent, AgentQueued, AgentDelivered)
 	if err != nil {
 		return false, fmt.Errorf("store: mark room message %s uncertain: %w", id, err)
 	}
@@ -199,47 +201,50 @@ func (d *DB) TakeBackRoomMessage(ctx context.Context, id string, by domain.Membe
 	return fmt.Errorf("store: take back room message %s: it no longer waits for the agent: %w", id, ErrConflict)
 }
 
-// CancelWithheldRoomMessages leaves agent_delivery as it was, as
-// TakeBackRoomMessage does. A message the agent took, whose delivery is not
-// recorded yet, is not among ids.
-func (d *DB) CancelWithheldRoomMessages(ctx context.Context, run domain.RunID, ids []string, by domain.MemberID, at time.Time) ([]*RoomMessage, error) {
-	if run == "" || by == "" {
-		return nil, errors.New("store: cancel withheld room messages: session and member are required")
-	}
-	decidedAt, err := encodeTime(at)
-	if err != nil {
-		return nil, fmt.Errorf("store: cancel withheld room messages: %w", err)
+// unprotected limits an update of room_messages to the rows of sessions that
+// are not protected.
+const unprotected = `NOT EXISTS (SELECT 1 FROM runs WHERE runs.id = room_messages.run_id AND runs.protected <> 0)`
+
+// TakeRoomMessage records that message id is handed to its session's agent
+// now; a person's message reaches the agent only through this write. A
+// message waits while it is sent and not delivered yet, or claimed for a
+// delivery still under way. It reports false, writing nothing, once the
+// message no longer waits or its session is protected.
+func (d *DB) TakeRoomMessage(ctx context.Context, id string) (bool, error) {
+	if id == "" {
+		return false, errors.New("store: take room message: id is required")
 	}
 	now, err := encodeTime(time.Now().UTC())
 	if err != nil {
-		return nil, fmt.Errorf("store: cancel withheld room messages: %w", err)
+		return false, err
 	}
-	failureJSON, err := marshalCollaborationJSON(&ProtectedFailure, "")
+	res, err := d.db.ExecContext(ctx, `UPDATE room_messages SET agent_delivery = ?, updated_at = ?
+		WHERE id = ? AND (state = ? AND agent_delivery IN ('', ?) OR state = ? AND agent_delivery = '') AND `+unprotected,
+		AgentDelivered, now, id, RoomMessageSent, AgentQueued, RoomMessageUncertain)
 	if err != nil {
-		return nil, fmt.Errorf("store: cancel withheld room messages: %w", err)
+		return false, fmt.Errorf("store: take room message %s: %w", id, err)
 	}
-	var cancelled []*RoomMessage
-	for _, id := range ids {
-		res, err := d.db.ExecContext(ctx, `UPDATE room_messages SET state = ?, decided_by = ?, decided_at = ?, failure = ?, updated_at = ?
-			WHERE id = ? AND run_id = ? AND state = ? AND agent_delivery = ?`,
-			RoomMessageCancelled, by, decidedAt, nullableJSON(failureJSON), now, id, run, RoomMessageSent, AgentQueued)
-		if err != nil {
-			return cancelled, fmt.Errorf("store: cancel withheld room message %s: %w", id, err)
-		}
-		changed, err := affected(res)
-		if err != nil {
-			return cancelled, err
-		}
-		if !changed {
-			continue
-		}
-		m, err := d.GetRoomMessage(ctx, id)
-		if err != nil {
-			return cancelled, err
-		}
-		cancelled = append(cancelled, m)
+	return affected(res)
+}
+
+// GiveBackRoomMessage has message id, which TakeRoomMessage took and the
+// agent did not get, wait for the agent again. It reports false, writing
+// nothing, once the message's session is protected.
+func (d *DB) GiveBackRoomMessage(ctx context.Context, id string) (bool, error) {
+	if id == "" {
+		return false, errors.New("store: give back room message: id is required")
 	}
-	return cancelled, nil
+	now, err := encodeTime(time.Now().UTC())
+	if err != nil {
+		return false, err
+	}
+	res, err := d.db.ExecContext(ctx, `UPDATE room_messages SET agent_delivery = CASE state WHEN ? THEN ? ELSE '' END, updated_at = ?
+		WHERE id = ? AND state IN (?, ?) AND agent_delivery = ? AND `+unprotected,
+		RoomMessageSent, AgentQueued, now, id, RoomMessageSent, RoomMessageUncertain, AgentDelivered)
+	if err != nil {
+		return false, fmt.Errorf("store: give back room message %s: %w", id, err)
+	}
+	return affected(res)
 }
 
 func affected(res sql.Result) (bool, error) {

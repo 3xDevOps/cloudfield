@@ -106,6 +106,10 @@ type RoomMessageFailure struct {
 // agent did not reach it, cancelled or not sent.
 var ProtectedFailure = RoomMessageFailure{Code: "session_protected", Message: "the session was protected before delivery; it takes no messages until it is unprotected"}
 
+// ErrProtected is the error of a message a protected session did not take:
+// its failure is ProtectedFailure.
+var ErrProtected = errors.New(ProtectedFailure.Message)
+
 // RoomMessage is one durable run-room message. Attachments are opaque
 // container-visible references and are not interpreted by the store.
 type RoomMessage struct {
@@ -383,10 +387,12 @@ type OpenRoomRequestStore interface {
 	// its author only: ErrConflict once it is not theirs or no longer
 	// waits.
 	TakeBackRoomMessage(ctx context.Context, id string, by domain.MemberID, at time.Time) error
-	// CancelWithheldRoomMessages cancels those of run's messages ids that
-	// still wait for its agent, as decided by by at at, with
-	// ProtectedFailure, and returns them.
-	CancelWithheldRoomMessages(ctx context.Context, run domain.RunID, ids []string, by domain.MemberID, at time.Time) ([]*RoomMessage, error)
+	// TakeRoomMessage records that a message is handed to the agent now,
+	// right before the write to it; GiveBackRoomMessage has one the agent
+	// did not get wait again. Each reports false once the message's session
+	// is protected, and Take once the message no longer waits.
+	TakeRoomMessage(ctx context.Context, id string) (bool, error)
+	GiveBackRoomMessage(ctx context.Context, id string) (bool, error)
 }
 
 // EvidencePacketStore is the durable evidence packet persistence surface.
@@ -912,7 +918,12 @@ func (d *DB) SetRunProtectedAndCancelQueuedSteerRequests(ctx context.Context, ru
 		}
 		return nil, nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM room_messages WHERE run_id = ? AND kind = ? AND state = ? ORDER BY created_at, rowid`, run, RoomMessageSteerRequest, RoomMessageQueued)
+	// Every message that waits for the agent, held for moderation or sent
+	// and not taken yet, is cancelled. A mail wake notice is the server's,
+	// so it keeps no failure for a person to read.
+	const waiting = `run_id = ? AND kind = ? AND (state = ? OR state = ? AND agent_delivery = ?)`
+	waitingArgs := []any{run, RoomMessageSteerRequest, RoomMessageQueued, RoomMessageSent, AgentQueued}
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM room_messages WHERE `+waiting+` ORDER BY created_at, rowid`, waitingArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("store: protect session: select: %w", err)
 	}
@@ -936,8 +947,8 @@ func (d *DB) SetRunProtectedAndCancelQueuedSteerRequests(ctx context.Context, ru
 		}
 		return nil, nil
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE room_messages SET state = ?, decided_by = ?, decided_at = ?, failure = ?, updated_at = ?
-		WHERE run_id = ? AND kind = ? AND state = ?`, RoomMessageCancelled, by, decidedAtN, nullableJSON(failureJSON), updatedAt, run, RoomMessageSteerRequest, RoomMessageQueued); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE room_messages SET state = ?, decided_by = ?, decided_at = ?, failure = CASE via WHEN ? THEN NULL ELSE ? END, updated_at = ?
+		WHERE `+waiting, append([]any{RoomMessageCancelled, by, decidedAtN, domain.ViaAgentMail, nullableJSON(failureJSON), updatedAt}, waitingArgs...)...); err != nil {
 		return nil, fmt.Errorf("store: protect session: cancel: %w", err)
 	}
 	messages := make([]*RoomMessage, 0, len(ids))

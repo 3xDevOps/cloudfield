@@ -655,10 +655,11 @@ of it, or no controller and being its owner. Like every `run.inject`, it first
 wakes a sleeping or saved session; a message kept while the VM was saved is
 then delivered into the turn of the agent that picks it up. A member without
 **Steer** is refused like any message to the session. Otherwise, when the
-session is protected or the member does not control it, the session is paused
-or has not come back from the wake yet, or the agent does not support
-steering, the call sends nothing: it returns the message as stored, still
-queued, with the reason in `not_delivered`. If the steer itself fails,
+member does not control the session, the session is paused or has not come
+back from the wake yet, or the agent does not support steering, the call sends
+nothing: it returns the message as stored, still queued, with the reason in
+`not_delivered`. A message that protecting the session cancelled comes back as
+stored, cancelled, with no `not_delivered`. If the steer itself fails,
 the agent may have the message: it reads `uncertain` with the error and is not
 queued again. `cfd message` sends each call under a new key, so it
 cannot deliver a queued message now.
@@ -1147,10 +1148,9 @@ reaches the agent, in the order sent, once one opens. A move to another
 account keeps it for the conversation the move restores, and a server
 restart keeps it waiting. If the session closes, stops or switches to
 Standard first, the message reads **Not sent**: send it again. Protecting the
-session cancels it. The chat
-marks it **Waits for a conversation**, and **Take back** on your own waiting
-message withdraws it and puts its text back in the message box. The session does not fall asleep while it
-waits.
+session cancels it at once. The chat marks it **Waits for a conversation**,
+and **Take back** on your own waiting message withdraws it and puts its text
+back in the message box. The session does not fall asleep while it waits.
 
 A new conversation starts with nobody's choice only when restoring is
 impossible by design or the earlier one held nothing, and the session's
