@@ -273,6 +273,33 @@ func TestManagedExecAsksItsSupervisorWithoutAControlProcess(t *testing.T) {
 	}
 }
 
+func TestManagedExecIsClaimedBeforeCreatedAndStartedAfter(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	g := h.guest("run-a")
+	g.sockets = true
+	actions := func() []string {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		return slices.Clone(g.actions)
+	}
+	var atCreated []string
+	_, err := h.engine.startManagedExec(t.Context(), "run-a", runtime.ExecSpec{Argv: []string{"keeper"}, CreationKey: "acp-1",
+		Created: func(runtime.ExecIdentity) error {
+			atCreated = actions()
+			return nil
+		}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(atCreated, []string{"claim"}) {
+		t.Fatalf("Created ran after the actions %q, want the claim alone", atCreated)
+	}
+	if got := actions(); !slices.Equal(got, []string{"claim", "start"}) {
+		t.Fatalf("the exec was asked %q, want claim then start", got)
+	}
+}
+
 func TestPausedVMsAreNotAskedForStats(t *testing.T) {
 	h := newHarness(t)
 	h.createStarted("run-a", sessionSpec("run-a"))

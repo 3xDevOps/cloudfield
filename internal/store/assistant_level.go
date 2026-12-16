@@ -250,7 +250,7 @@ func (d *DB) applyLevel(ctx context.Context, tx *sql.Tx, c LevelChange) (int, er
 	if err != nil {
 		return 0, err
 	}
-	held, err := grantWorkspaces(ctx, tx, c.Member)
+	held, err := memberGrantWorkspaces(ctx, tx, c.Member)
 	if err != nil {
 		return 0, err
 	}
@@ -315,8 +315,8 @@ func levelWorkspaces(ctx context.Context, tx *sql.Tx, member domain.MemberID) ([
 	return out, rows.Err()
 }
 
-// grantWorkspaces lists the workspaces where member holds a grant.
-func grantWorkspaces(ctx context.Context, tx *sql.Tx, member domain.MemberID) ([]domain.WorkspaceID, error) {
+// memberGrantWorkspaces lists the workspaces where member holds a grant.
+func memberGrantWorkspaces(ctx context.Context, tx *sql.Tx, member domain.MemberID) ([]domain.WorkspaceID, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT workspace_id FROM delegate_grants WHERE member_id = ? ORDER BY workspace_id`, member)
 	if err != nil {
 		return nil, err

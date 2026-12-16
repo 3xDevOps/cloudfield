@@ -4248,6 +4248,311 @@ DROP TABLE present_requests;
 ALTER TABLE present_requests_v178 RENAME TO present_requests;
 CREATE INDEX idx_present_requests_hour ON present_requests(member_id, created_at);
 `,
+	// v179: the seq floor no new Assistant item log of a member starts
+	// below (store/assistant.go).
+	`
+ALTER TABLE assistant_sessions ADD COLUMN last_seq INTEGER NOT NULL DEFAULT 0;
+`,
+	// v180: what a member's Assistant did without a card, one row per
+	// counted thing so a repeat counts once (store/assistant_budget.go),
+	// and the notices a member was sent about it, at most one per topic a
+	// day.
+	`
+CREATE TABLE assistant_budget_charges (
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	kind TEXT NOT NULL,
+	ref TEXT NOT NULL,
+	tree_root TEXT NOT NULL DEFAULT '',
+	at INTEGER NOT NULL,
+	PRIMARY KEY (member_id, kind, ref)
+);
+CREATE INDEX idx_assistant_budget_charges_window ON assistant_budget_charges(member_id, kind, at);
+CREATE TABLE assistant_wake_notices (
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	topic TEXT NOT NULL,
+	sent_at INTEGER NOT NULL,
+	PRIMARY KEY (member_id, topic)
+);
+`,
+	// v181: each member event's session tree and the context level its
+	// text brings ('' for one recorded with wakes off); when a member first
+	// sent their Assistant a prompt, which enrols them for wakes, set now
+	// for a member with a sent prompt or a card already; and why a
+	// member's wakes are held (store/assistant_wake.go).
+	`
+ALTER TABLE member_events ADD COLUMN tree_root TEXT NOT NULL DEFAULT '';
+ALTER TABLE member_events ADD COLUMN level TEXT NOT NULL DEFAULT ''
+	CHECK (level IN ('', 'person', 'server', 'own', 'team', 'outside'));
+ALTER TABLE assistant_sessions ADD COLUMN first_prompt_at INTEGER;
+INSERT INTO assistant_sessions (member_id, agent, harness_session_id, first_prompt_at, updated_at)
+	SELECT m.id, '', '', unixepoch() * 1000000000, unixepoch() FROM members m
+	WHERE EXISTS (SELECT 1 FROM assistant_prompt_keys k WHERE k.member_id = m.id)
+		OR EXISTS (SELECT 1 FROM assistant_queue q WHERE q.member_id = m.id AND q.sent = 1)
+		OR EXISTS (SELECT 1 FROM assistant_cards c WHERE c.member_id = m.id)
+	ON CONFLICT (member_id) DO UPDATE SET first_prompt_at = excluded.first_prompt_at;
+CREATE TABLE assistant_wake_holds (
+	member_id TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+	reason TEXT NOT NULL CHECK (reason IN ('signed_out', 'unsupported', 'usage_limit')),
+	agent TEXT NOT NULL,
+	error TEXT NOT NULL,
+	since INTEGER NOT NULL,
+	until INTEGER
+);
+`,
+	// v182: a member's wake batches are kept per session tree and context
+	// level, and a batch of events returned for a retry waits for
+	// not_before. assistant_wakes is the one record of each wake turn,
+	// keyed by its batch (store/assistant_wake.go): sent_at is set once its
+	// prompt was sent, and only then may it be running, done or stopped. A
+	// member event's missed_at is when it first went to the member without a
+	// pick, to the inbox or over budget, and stays when it is settled later.
+	`
+ALTER TABLE member_events ADD COLUMN missed_at INTEGER;
+UPDATE member_events SET missed_at = COALESCE(handled_at, created_at) WHERE state IN ('inbox', 'over_budget');
+CREATE TRIGGER member_events_missed_on_insert AFTER INSERT ON member_events
+WHEN NEW.state IN ('inbox', 'over_budget')
+BEGIN
+	UPDATE member_events SET missed_at = COALESCE(NEW.handled_at, NEW.created_at) WHERE id = NEW.id;
+END;
+CREATE TRIGGER member_events_missed_on_move AFTER UPDATE OF state ON member_events
+WHEN NEW.state IN ('inbox', 'over_budget') AND NEW.missed_at IS NULL
+BEGIN
+	UPDATE member_events SET missed_at = COALESCE(NEW.handled_at, NEW.created_at) WHERE id = NEW.id;
+END;
+DROP INDEX idx_wake_batches_open;
+ALTER TABLE wake_batches ADD COLUMN tree_root TEXT NOT NULL DEFAULT '';
+ALTER TABLE wake_batches ADD COLUMN level TEXT NOT NULL DEFAULT ''
+	CHECK (level IN ('', 'person', 'server', 'own', 'team', 'outside'));
+ALTER TABLE wake_batches ADD COLUMN not_before INTEGER;
+CREATE UNIQUE INDEX idx_wake_batches_open ON wake_batches(member_id, tree_root, level) WHERE state = 'open';
+CREATE INDEX idx_wake_batches_closed ON wake_batches(closed_at) WHERE state = 'closed';
+CREATE TABLE assistant_wakes (
+	batch_id TEXT PRIMARY KEY REFERENCES wake_batches(id) ON DELETE CASCADE,
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	state TEXT NOT NULL CHECK (state IN ('claimed', 'starting', 'running', 'done', 'failed',
+		'cancelled', 'interrupted', 'over_budget', 'stopped', 'skipped')),
+	agent TEXT NOT NULL DEFAULT '',
+	exec_identity TEXT NOT NULL DEFAULT '',
+	claimed_at INTEGER NOT NULL,
+	started_at INTEGER,
+	sent_at INTEGER,
+	ended_at INTEGER,
+	ended TEXT NOT NULL DEFAULT '',
+	end_reason TEXT NOT NULL DEFAULT '',
+	error TEXT NOT NULL DEFAULT '',
+	reply TEXT NOT NULL DEFAULT '',
+	in_row INTEGER NOT NULL DEFAULT 0,
+	stopped_calls INTEGER NOT NULL DEFAULT 0,
+	tool_calls INTEGER NOT NULL DEFAULT 0,
+	prompt_bytes INTEGER NOT NULL DEFAULT 0,
+	tried TEXT NOT NULL DEFAULT '[]',
+	cards TEXT NOT NULL DEFAULT '[]',
+	seen_at INTEGER,
+	attempt INTEGER NOT NULL DEFAULT 0,
+	claim_seq INTEGER NOT NULL DEFAULT 0,
+	stop_state TEXT NOT NULL DEFAULT '' CHECK (stop_state IN ('', 'cancelled', 'stopped')),
+	stop_reason TEXT NOT NULL DEFAULT '',
+	CHECK ((state IN ('running', 'done', 'stopped')) = (sent_at IS NOT NULL) OR state IN ('cancelled', 'interrupted', 'failed'))
+);
+CREATE INDEX idx_assistant_wakes_member ON assistant_wakes(member_id, claimed_at);
+CREATE UNIQUE INDEX idx_assistant_wakes_live ON assistant_wakes(member_id) WHERE state IN ('starting', 'running');
+CREATE TABLE assistant_wake_pushes (
+	batch_id TEXT NOT NULL REFERENCES assistant_wakes(batch_id) ON DELETE CASCADE,
+	topic TEXT NOT NULL,
+	used INTEGER NOT NULL DEFAULT 0,
+	noticed_at INTEGER,
+	PRIMARY KEY (batch_id, topic)
+);
+CREATE TABLE assistant_wake_revokes (
+	member_id TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+	seq INTEGER NOT NULL,
+	workspace TEXT NOT NULL
+);
+`,
+	// v183: where the text an Assistant context holds came from
+	// (store/context_level.go). A context is a conversation at one
+	// generation or one wake turn; level and read_level only drop (5
+	// person, 4 server, 3 own, 2 team, 1 outside), and read_level drops
+	// only for tool results and agent tool calls. trees are the own trees
+	// read, kept while level is own. A drop is the first input that brought
+	// a level down to a value. A tree mark is another member's control of,
+	// or words into, a session tree, a session's earlier owner, or a tree
+	// from before marks were kept; it is never removed.
+	`
+CREATE TABLE assistant_contexts (
+	id TEXT PRIMARY KEY,
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	kind TEXT NOT NULL CHECK (kind IN ('conversation', 'wake')),
+	generation INTEGER,
+	wake_id TEXT,
+	level INTEGER NOT NULL CHECK (level BETWEEN 1 AND 5),
+	read_level INTEGER NOT NULL CHECK (read_level BETWEEN 1 AND 5),
+	trees TEXT NOT NULL DEFAULT '[]',
+	several INTEGER NOT NULL DEFAULT 0 CHECK (several IN (0, 1)),
+	created_at INTEGER NOT NULL,
+	ended_at INTEGER,
+	CHECK ((kind = 'conversation') = (generation IS NOT NULL)),
+	CHECK ((kind = 'wake') = (wake_id IS NOT NULL)),
+	CHECK (level = 3 OR (trees = '[]' AND several = 0)),
+	UNIQUE (member_id, generation),
+	UNIQUE (wake_id)
+);
+CREATE INDEX idx_assistant_contexts_open ON assistant_contexts(member_id) WHERE ended_at IS NULL;
+CREATE TABLE assistant_context_drops (
+	context_id TEXT NOT NULL REFERENCES assistant_contexts(id) ON DELETE CASCADE,
+	kind TEXT NOT NULL CHECK (kind IN ('level', 'read')),
+	level INTEGER NOT NULL CHECK (level BETWEEN 1 AND 4),
+	method TEXT NOT NULL,
+	ref TEXT NOT NULL,
+	at INTEGER NOT NULL,
+	PRIMARY KEY (context_id, kind, level)
+);
+CREATE TABLE context_tree_marks (
+	root_run_id TEXT NOT NULL,
+	kind TEXT NOT NULL CHECK (kind IN ('control', 'message', 'owner', 'upgrade')),
+	member_id TEXT NOT NULL,
+	at INTEGER NOT NULL,
+	PRIMARY KEY (root_run_id, kind, member_id)
+);
+INSERT OR IGNORE INTO context_tree_marks (root_run_id, kind, member_id, at)
+	SELECT COALESCE(c.root_run_id, r.id), 'upgrade', r.member_id, unixepoch() * 1000000000
+	FROM runs r LEFT JOIN run_children c ON c.run_id = r.id WHERE r.spare = 0;
+CREATE TRIGGER context_tree_mark_owner AFTER UPDATE OF member_id ON runs
+	WHEN OLD.member_id <> NEW.member_id BEGIN
+	INSERT OR IGNORE INTO context_tree_marks (root_run_id, kind, member_id, at)
+		VALUES (COALESCE((SELECT root_run_id FROM run_children WHERE run_id = NEW.id), NEW.id), 'owner', OLD.member_id,
+			unixepoch() * 1000000000);
+END;
+`,
+	// v184: what the Assistant did in wake turns (store/shadow.go). One
+	// pick row per item a wake handled, whose hidden draw is written once
+	// and never updated; one call row per call a wake made on it; dry-run
+	// verdicts per call, authority level and condition version. Agreement
+	// is same or different only for a person's answer, never a standing
+	// choice, at the version picked from, on an item not revealed before.
+	// A call is written only from a wake context of its member, on an item
+	// that is the member's in the same transaction; on an item that closed
+	// meanwhile it is revealed with that close there. A call keeps the
+	// item version it was made at, and a park the need it answers. A
+	// permission request's close is logged for its member, so a call
+	// recorded after it is revealed too.
+	`
+CREATE TABLE assistant_picks (
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	item_key TEXT NOT NULL,
+	workspace_id TEXT NOT NULL,
+	run_id TEXT NOT NULL DEFAULT '',
+	tree_id TEXT NOT NULL DEFAULT '',
+	item_version INTEGER NOT NULL DEFAULT 0,
+	hidden INTEGER NOT NULL CHECK (hidden IN (0, 1)),
+	pick TEXT NOT NULL DEFAULT '',
+	reason TEXT NOT NULL DEFAULT '',
+	call_id TEXT NOT NULL,
+	revealed_at INTEGER,
+	closed_as TEXT NOT NULL DEFAULT '' CHECK (closed_as IN ('', 'answered', 'answered_late', 'answered_by_standing', 'overruled',
+		'defaulted', 'dismissed', 'withdrawn', 'superseded', 'cancelled', 'approved', 'declined', 'expired')),
+	answer TEXT NOT NULL DEFAULT '',
+	answer_actor TEXT NOT NULL DEFAULT '',
+	answer_voucher TEXT NOT NULL DEFAULT '',
+	answer_version INTEGER NOT NULL DEFAULT 0,
+	seen INTEGER NOT NULL DEFAULT 0 CHECK (seen IN (0, 1)),
+	agreement TEXT NOT NULL DEFAULT '' CHECK (agreement IN ('', 'same', 'different', 'none')),
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL,
+	PRIMARY KEY (member_id, item_key),
+	CHECK ((revealed_at IS NULL) = (closed_as = '')),
+	CHECK ((revealed_at IS NULL) = (agreement = '')),
+	CHECK (item_key NOT LIKE 'call:%' OR hidden = 0),
+	CHECK (agreement NOT IN ('same', 'different') OR (answer_actor = 'person' AND answer_voucher NOT LIKE 'always:%'
+		AND answer_version = item_version AND seen = 0 AND item_key NOT LIKE 'call:%'
+		AND closed_as IN ('answered', 'answered_late')))
+);
+CREATE INDEX idx_assistant_picks_open ON assistant_picks(member_id) WHERE revealed_at IS NULL;
+CREATE INDEX idx_assistant_picks_agreement ON assistant_picks(member_id, hidden, agreement, updated_at);
+CREATE INDEX idx_assistant_picks_updated ON assistant_picks(member_id, updated_at, item_key);
+CREATE TABLE shadow_calls (
+	id TEXT PRIMARY KEY,
+	member_id TEXT NOT NULL,
+	item_key TEXT NOT NULL,
+	item_version INTEGER NOT NULL,
+	need TEXT NOT NULL DEFAULT '',
+	wake_id TEXT NOT NULL,
+	context_id TEXT NOT NULL,
+	context_level TEXT NOT NULL CHECK (context_level IN ('person', 'server', 'own', 'team', 'outside')),
+	context_trees TEXT NOT NULL DEFAULT '[]',
+	level_verdict TEXT NOT NULL CHECK (level_verdict IN ('none', 'card')),
+	method TEXT NOT NULL,
+	params TEXT NOT NULL CHECK (length(CAST(params AS BLOB)) <= 16384),
+	door TEXT NOT NULL CHECK (door IN ('pass', 'park', 'refuse', 'recorded')),
+	card_id TEXT NOT NULL DEFAULT '',
+	pick TEXT NOT NULL DEFAULT '',
+	reason TEXT NOT NULL DEFAULT '',
+	evidence TEXT NOT NULL DEFAULT '[]',
+	evidence_dropped INTEGER NOT NULL DEFAULT 0,
+	cites TEXT NOT NULL DEFAULT '[]',
+	cites_dropped INTEGER NOT NULL DEFAULT 0,
+	loaded TEXT NOT NULL DEFAULT '[]',
+	facts TEXT NOT NULL,
+	facts_version INTEGER NOT NULL,
+	created_at INTEGER NOT NULL,
+	CHECK ((door = 'park') = (need <> '')),
+	FOREIGN KEY (member_id, item_key) REFERENCES assistant_picks(member_id, item_key) ON DELETE CASCADE
+);
+CREATE INDEX idx_shadow_calls_member ON shadow_calls(member_id, created_at);
+CREATE INDEX idx_shadow_calls_wake ON shadow_calls(member_id, wake_id);
+CREATE TABLE shadow_verdicts (
+	call_id TEXT NOT NULL REFERENCES shadow_calls(id) ON DELETE CASCADE,
+	authority_level INTEGER NOT NULL CHECK (authority_level IN (1, 2, 3)),
+	condition TEXT NOT NULL,
+	condition_version INTEGER NOT NULL CHECK (condition_version >= 1),
+	verdict TEXT NOT NULL CHECK (verdict IN ('pass', 'card', 'park', 'refuse', 'unknown')),
+	reason TEXT NOT NULL,
+	floor_refused INTEGER NOT NULL DEFAULT 0 CHECK (floor_refused IN (0, 1)),
+	evaluated_at INTEGER NOT NULL,
+	CHECK (floor_refused = 0 OR verdict <> 'pass'),
+	PRIMARY KEY (call_id, authority_level, condition, condition_version)
+);
+CREATE TABLE shadow_item_closes (
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	item_key TEXT NOT NULL,
+	closed_as TEXT NOT NULL,
+	answer TEXT NOT NULL,
+	answer_actor TEXT NOT NULL,
+	answer_voucher TEXT NOT NULL,
+	answer_version INTEGER NOT NULL,
+	closed_at INTEGER NOT NULL,
+	PRIMARY KEY (member_id, item_key)
+);
+`,
+	// v185: an audit entry written before its call ran, whose outcome is
+	// recorded after it (store/audit.go FinishAudit); 1 until then.
+	`
+ALTER TABLE audit ADD COLUMN pending INTEGER NOT NULL DEFAULT 0 CHECK (pending IN (0, 1));
+`,
+	// v186: when the member last saw their brief (store/assistant_brief.go),
+	// unix seconds; 0 when never.
+	`
+ALTER TABLE assistant_settings ADD COLUMN brief_seen_at INTEGER NOT NULL DEFAULT 0;
+`,
+	// v187: the hold turning the Assistant off writes
+	// (store/assistant_hold.go): held_since in unix seconds, NULL when
+	// nothing is held; hold_generation is raised by every hold write. Every
+	// member stored off starts held.
+	`
+ALTER TABLE assistant_settings ADD COLUMN held_since INTEGER;
+ALTER TABLE assistant_settings ADD COLUMN hold_generation INTEGER NOT NULL DEFAULT 0;
+UPDATE assistant_settings SET held_since = unixepoch(), hold_generation = 1 WHERE assistant_off = 1;
+`,
+	// v188: the assistant-sandbox and assistant-wake options the server
+	// last started with (store/context_level.go), so a start that changes
+	// either lowers every open Assistant context.
+	`
+CREATE TABLE assistant_context_options (
+	id      INTEGER PRIMARY KEY CHECK (id = 1),
+	sandbox INTEGER NOT NULL CHECK (sandbox IN (0, 1)),
+	wake    INTEGER NOT NULL CHECK (wake IN (0, 1))
+);
+`,
 	// v179: the level a member saved for their Assistant and every change
 	// to it (store/assistant_level.go), the level and rule that wrote a
 	// grant or ceiling version, and the Pauses of a workspace's or the

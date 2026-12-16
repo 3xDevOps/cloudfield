@@ -363,6 +363,9 @@ func (d *DB) AppendRunMessageCreated(ctx context.Context, m *RunMessage, maxUnac
 		}
 		return false, fmt.Errorf("store: append session message to %s: %w", m.ToRun, ErrInboxFull)
 	}
+	if err := markMail(ctx, tx, m.FromRun, m.ToRun, ts); err != nil {
+		return false, fmt.Errorf("store: append session message: %w", err)
+	}
 	if err := enqueueCoordAudit(ctx, tx, CoordAuditMessage, `m.id = ?`, id); err != nil {
 		return false, fmt.Errorf("store: append session message: %w", err)
 	}

@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/grant"
-	"github.com/3xDevOps/cloudfield/internal/memberevent"
 	"github.com/3xDevOps/cloudfield/internal/push"
 	"github.com/3xDevOps/cloudfield/internal/watch"
 )
@@ -35,8 +34,8 @@ func init() {
 		if gs, ok := d.Store.(grant.Store); ok {
 			cfg.Grants = &grant.Decider{Store: gs, Now: time.Now, Actions: d.Config.AssistantActions}
 		}
-		if es, ok := d.Store.(memberevent.Store); ok {
-			cfg.Events = memberevent.New(es)
+		if rec := d.memberEvents(); rec != nil {
+			cfg.Events = rec
 		}
 		p, pushing := d.SSH.Services.Push.(*push.Service)
 		if pushing {

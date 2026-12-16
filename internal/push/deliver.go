@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -89,7 +90,10 @@ func (s *Service) Inform(ctx context.Context, member domain.MemberID, topic stri
 			slog.Warn("push: notification not delivered", "member", member, "topic", topic, "error", r.Err)
 		}
 	}
-	return s.sink.Notice(ctx, member, n), nil
+	if err = s.sink.Notice(ctx, member, n); errors.Is(err, ErrNoRecipient) {
+		return nil, nil
+	}
+	return err, nil
 }
 
 // Push is Deliver for a new notification: within burstWindow of member's

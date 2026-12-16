@@ -49,6 +49,8 @@ type prefFixture struct {
 	// approved, when set, runs once a card's call was approved, before the
 	// call runs.
 	approved func()
+	// refusedAudit, when set, is the audit's refusal of remember and forget.
+	refusedAudit *protocol.Error
 }
 
 func newPrefFixture(t *testing.T) *prefFixture {
@@ -77,6 +79,16 @@ func newPrefFixtureWith(t *testing.T, mod func(*store.DB, *Config)) *prefFixture
 	mod(db, &cfg)
 	f.svc = New(cfg)
 	t.Cleanup(func() { _ = f.svc.Close() })
+	f.svc.cfg.AuditWrite = func(_ context.Context, _ domain.MemberID, _ string, _ json.RawMessage,
+		run func() (json.RawMessage, *protocol.Error)) (json.RawMessage, *protocol.Error) {
+		f.mu.Lock()
+		refused := f.refusedAudit
+		f.mu.Unlock()
+		if refused != nil {
+			return nil, refused
+		}
+		return run()
+	}
 	f.m = inTurn(f.svc.member(alice.ID))
 
 	sock, err := os.MkdirTemp("", "pref-")
@@ -106,7 +118,7 @@ func newPrefFixtureWith(t *testing.T, mod func(*store.DB, *Config)) *prefFixture
 		}
 		return err
 	}
-	srv := &tools.Server{Caller: grantGate{Caller: caller, s: f.svc, m: f.m}, Confirm: confirm, Member: string(alice.ID),
+	srv := &tools.Server{Caller: grantGate{Caller: auditedPreferences{Caller: caller, s: f.svc, m: f.m}, s: f.svc, m: f.m}, Confirm: confirm, Member: string(alice.ID),
 		Marked: func(context.Context) bool { return f.marked.Load() }}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
@@ -330,7 +342,7 @@ func TestSaveFinishingAfterAResetStaysInItsConversation(t *testing.T) {
 	}()
 	time.Sleep(100 * time.Millisecond)
 	f.m.op.Lock()
-	err := f.svc.resetLocked(t.Context(), f.m)
+	err := f.svc.resetLocked(t.Context(), f.m, ReplaceNewConversation)
 	f.m.op.Unlock()
 	f.m.settings.Unlock()
 	if err != nil {
@@ -472,6 +484,50 @@ func TestForgetKeepsAPreferenceChangedWhileItsCardWaits(t *testing.T) {
 	}
 }
 
+// An approved forget whose audit entry cannot be written forgets nothing,
+// and its card fails with the audit's error; asking again takes a new
+// card, which the stale approval does not pass.
+func TestAnApprovedForgetWhoseAuditFailsFailsItsCard(t *testing.T) {
+	f := newPrefFixture(t)
+	saved, err := f.prefs.Add(t.Context(), f.m.id, "Prefer table output", "", protocol.PreferenceSourceSettings, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forget := func(audit *protocol.Error) (protocol.AssistantConfirmation, error) {
+		t.Helper()
+		f.mu.Lock()
+		f.refusedAudit = audit
+		f.mu.Unlock()
+		done := make(chan error, 1)
+		go func() {
+			done <- coordtransport.Call(t.Context(), f.sock, protocol.MethodAssistantForget, protocol.PreferenceIDParams{ID: saved.Preference.ID}, nil)
+		}()
+		card := pendingCards(t, f.svc, f.m)[0]
+		if cerr := f.svc.Confirm(t.Context(), f.m.id, card.ID, true); cerr != nil {
+			t.Fatal(cerr)
+		}
+		return card, wait(t, done)
+	}
+	refused := &protocol.Error{Code: protocol.CodeInternal, Message: "assistant.forget: record the audit entry: disk full"}
+	first, err := forget(refused)
+	if err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Fatalf("forget whose audit failed = %v; want the audit's error", err)
+	}
+	if got, gerr := f.prefs.Get(t.Context(), f.m.id, saved.Preference.ID); gerr != nil || got.Text != "Prefer table output" {
+		t.Fatalf("after the refused audit: %+v, %v; want the preference kept", got, gerr)
+	}
+	if got, gerr := f.db.AssistantCard(t.Context(), f.m.id, first.ID); gerr != nil || got.State != protocol.AssistantCardFailed || !strings.Contains(got.Error, "disk full") {
+		t.Fatalf("card of the forget whose audit failed = %+v, %v; want failed with the audit's error", got, gerr)
+	}
+	second, err := forget(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, gerr := f.svc.Card(t.Context(), f.m.id, second.ID); gerr != nil || got.State != protocol.AssistantCardSucceeded {
+		t.Fatalf("card of the forget asked again = %+v, %v; want succeeded under its own approval", got, gerr)
+	}
+}
+
 // A forget whose held approval was discarded must not run.
 func TestForgetWithoutItsApprovalIsRefused(t *testing.T) {
 	f := newPrefFixture(t)
@@ -568,7 +624,7 @@ func TestTemporaryIsSetInSettingsAndEndsWithANewConversation(t *testing.T) {
 		t.Fatalf("SetSettings = %+v, %v", got, err)
 	}
 	f.m.op.Lock()
-	err = f.svc.resetLocked(t.Context(), f.m)
+	err = f.svc.resetLocked(t.Context(), f.m, ReplaceNewConversation)
 	f.m.op.Unlock()
 	if err != nil {
 		t.Fatal(err)
@@ -860,7 +916,7 @@ func TestResetCompletesWhileAPromptWaitsForNotes(t *testing.T) {
 	go func() {
 		m.op.Lock()
 		defer m.op.Unlock()
-		reset <- s.resetLocked(t.Context(), m)
+		reset <- s.resetLocked(t.Context(), m, ReplaceNewConversation)
 	}()
 	if err := wait(t, reset); err != nil {
 		t.Fatalf("reset while a prompt waited on notes = %v", err)
@@ -883,7 +939,7 @@ func TestPromptThatWaitedThroughAResetIsRefused(t *testing.T) {
 	go func() { waiting <- promptErr(s.Prompt(t.Context(), m.id, "show my sessions", "k4", nil, Door(""))) }()
 	time.Sleep(50 * time.Millisecond)
 	m.op.Lock()
-	err := s.resetLocked(t.Context(), m)
+	err := s.resetLocked(t.Context(), m, ReplaceNewConversation)
 	m.op.Unlock()
 	if err != nil {
 		t.Fatal(err)

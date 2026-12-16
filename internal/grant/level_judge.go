@@ -81,7 +81,7 @@ func (d *Decider) judged(ctx context.Context, c Call, q *store.Question, option 
 	}
 	cond, ok := conditionOf(dec.Capability)
 	if !ok {
-		return Decision{Kind: CardOnly, Reason: "no carry judge decides " + string(dec.Capability), Held: HeldSentence(reason.OptionOff, "")}, nil
+		return Decision{Kind: CardOnly, Reason: "no carry judge decides " + string(dec.Capability), NotAlone: HeldSentence(reason.OptionOff, "")}, nil
 	}
 	call := carry.Call{Member: c.Member, Run: q.RunID, Method: c.Method, Item: q.ID, Option: option}
 	facts, err := cond.Facts(ctx, call)
@@ -94,7 +94,7 @@ func (d *Decider) judged(ctx context.Context, c Call, q *store.Question, option 
 		return dec, nil
 	case v.Code == reason.WorkspaceCap:
 		capped := held(v.Code, v.Reason)
-		capped.Held = capSentence(underCeiling(a.Grant.Level, a.Ceiling, levelCaps(a)))
+		capped.NotAlone = capSentence(underCeiling(a.Grant.Level, a.Ceiling, levelCaps(a)))
 		return capped, nil
 	}
 	return held(v.Code, v.Reason), nil
@@ -113,7 +113,7 @@ func levelCaps(a *store.Authority) func(store.Level) []store.GrantCapability {
 }
 
 func held(code reason.Reason, detail string) Decision {
-	return Decision{Kind: CardOnly, Reason: "the carry judge did not pass it: " + string(code), Held: HeldSentence(code, detail)}
+	return Decision{Kind: CardOnly, Reason: "the carry judge did not pass it: " + string(code), NotAlone: HeldSentence(code, detail)}
 }
 
 // levelHolds decides capability for g, a grant a level wrote, in a's
@@ -129,7 +129,7 @@ func levelHolds(a *store.Authority, ws domain.WorkspaceID, capability store.Gran
 	}
 	dec := held(reason.Level, string(l))
 	if l != g.Level {
-		dec = Decision{Kind: CardOnly, Held: capSentence(l)}
+		dec = Decision{Kind: CardOnly, NotAlone: capSentence(l)}
 	}
 	dec.Reason = "the level that holds in workspace " + string(ws) + ", " + string(l) + ", does not hold " + string(capability)
 	return &dec

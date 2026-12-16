@@ -1,0 +1,130 @@
+package main
+
+import (
+	"flag"
+	"log/slog"
+	"path/filepath"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/serversetup"
+	"github.com/3xDevOps/cloudfield/internal/serverupdate"
+)
+
+func TestAssistantSandboxOptionDefaultsOff(t *testing.T) {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	o := serveFlags(fs)
+	if err := fs.Parse(nil); err != nil {
+		t.Fatal(err)
+	}
+	if *o.assistantSandbox {
+		t.Error("assistant-sandbox is on by default, want off")
+	}
+}
+
+func TestAssistantWakeOptionDefaultsOff(t *testing.T) {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	o := serveFlags(fs)
+	if err := fs.Parse(nil); err != nil {
+		t.Fatal(err)
+	}
+	if *o.assistantWake {
+		t.Error("assistant-wake is on by default, want off")
+	}
+}
+
+func TestServerRefusesWakeWithoutSandbox(t *testing.T) {
+	hostProcess = func() serverupdate.Host {
+		return serverupdate.Host{UnderSystemd: func() bool { return false }}
+	}
+	t.Cleanup(func() { hostProcess = serverupdate.HostProcess })
+	// serve installs its log ring as the default logger; a later test that
+	// restores that logger would point the log package back into it.
+	logger := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(logger) })
+	t.Setenv(selfupdate.OptOutEnv, "1")
+	const want = "assistant-wake needs assistant-sandbox: the Assistant's own turns run only in its sandbox; set assistant-sandbox=true or assistant-wake=false"
+
+	dir := t.TempDir()
+	empty := filepath.Join(dir, "empty.conf")
+	if err := serversetup.WriteConfig(empty, map[string]string{}); err != nil {
+		t.Fatal(err)
+	}
+	wake := filepath.Join(dir, "wake.conf")
+	if err := serversetup.WriteConfig(wake, map[string]string{"assistant-wake": "true"}); err != nil {
+		t.Fatal(err)
+	}
+	dataDir := filepath.Join(dir, "data")
+	for name, args := range map[string][]string{
+		"flag":            {"--config", empty, "--data-dir", dataDir, "--assistant-wake"},
+		"config file key": {"--config", wake, "--data-dir", dataDir},
+	} {
+		if err := serve(args); err == nil || err.Error() != want {
+			t.Errorf("%s: serve = %v, want %q", name, err, want)
+		}
+	}
+}
+
+func TestServerRefusesSandboxWithMemory(t *testing.T) {
+	hostProcess = func() serverupdate.Host {
+		return serverupdate.Host{UnderSystemd: func() bool { return false }}
+	}
+	t.Cleanup(func() { hostProcess = serverupdate.HostProcess })
+	logger := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(logger) })
+	t.Setenv(selfupdate.OptOutEnv, "1")
+	const want = "assistant-sandbox and assistant-memory cannot both be on yet: set assistant-sandbox=false or assistant-memory=false"
+
+	dir := t.TempDir()
+	empty := filepath.Join(dir, "empty.conf")
+	if err := serversetup.WriteConfig(empty, map[string]string{}); err != nil {
+		t.Fatal(err)
+	}
+	both := filepath.Join(dir, "both.conf")
+	if err := serversetup.WriteConfig(both, map[string]string{
+		"assistant-sandbox": "true", "assistant-memory": "true",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dataDir := filepath.Join(dir, "data")
+	for name, args := range map[string][]string{
+		"flags":            {"--config", empty, "--data-dir", dataDir, "--assistant-sandbox", "--assistant-memory"},
+		"config file keys": {"--config", both, "--data-dir", dataDir},
+	} {
+		if err := serve(args); err == nil || err.Error() != want {
+			t.Errorf("%s: serve = %v, want %q", name, err, want)
+		}
+	}
+}
+
+func TestServerRefusesWakeWithActions(t *testing.T) {
+	hostProcess = func() serverupdate.Host {
+		return serverupdate.Host{UnderSystemd: func() bool { return false }}
+	}
+	t.Cleanup(func() { hostProcess = serverupdate.HostProcess })
+	logger := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(logger) })
+	t.Setenv(selfupdate.OptOutEnv, "1")
+	const want = "assistant-wake and assistant-actions cannot both be on yet: set assistant-wake=false or assistant-actions=false"
+
+	dir := t.TempDir()
+	empty := filepath.Join(dir, "empty.conf")
+	if err := serversetup.WriteConfig(empty, map[string]string{}); err != nil {
+		t.Fatal(err)
+	}
+	both := filepath.Join(dir, "both.conf")
+	if err := serversetup.WriteConfig(both, map[string]string{
+		"assistant-sandbox": "true", "assistant-wake": "true", "assistant-access": "true", "assistant-actions": "true",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dataDir := filepath.Join(dir, "data")
+	for name, args := range map[string][]string{
+		"flags":            {"--config", empty, "--data-dir", dataDir, "--assistant-sandbox", "--assistant-wake", "--assistant-access", "--assistant-actions"},
+		"config file keys": {"--config", both, "--data-dir", dataDir},
+	} {
+		if err := serve(args); err == nil || err.Error() != want {
+			t.Errorf("%s: serve = %v, want %q", name, err, want)
+		}
+	}
+}

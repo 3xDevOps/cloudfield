@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"os"
@@ -35,6 +36,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/mirror"
 	"github.com/3xDevOps/cloudfield/internal/ompbroker"
 	"github.com/3xDevOps/cloudfield/internal/profile"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/secretstore"
 	"github.com/3xDevOps/cloudfield/internal/signing"
@@ -220,6 +222,12 @@ type Config struct {
 	// instructions and tool socket of their assistant container. Empty
 	// leaves the assistant unable to start.
 	AssistantDir string
+	// AssistantSandbox is the server's assistant-sandbox option: the
+	// assistant container has no network but AssistantEgress.
+	AssistantSandbox bool
+	// AssistantEgress serves each member's sandbox its agent's hosts; the
+	// sandbox needs it.
+	AssistantEgress AssistantEgress
 	// AssistantIssuer is where assistant sign-ins are checked; the zero
 	// value is the vendors' own sign-in services.
 	AssistantIssuer AssistantIssuer
@@ -442,6 +450,14 @@ type Scheduler struct {
 	// assistantReady holds each member's ready assistant container. Guarded
 	// by mu; an entry changes only under the member's assistantLock.
 	assistantReady map[domain.MemberID]*readyAssistant
+	// assistantNetworks holds the proxy listener of each member's running
+	// assistant container. Guarded by mu; an entry changes only under the
+	// member's assistantLock.
+	assistantNetworks map[domain.MemberID]io.Closer
+	// assistantDisks holds the last measure of each member's Assistant
+	// directory. Guarded by mu; an entry changes only under the member's
+	// assistantLock.
+	assistantDisks map[domain.MemberID]protocol.AssistantDisk
 	// unstartableImages maps a saved environment image that failed to start
 	// a session container to the cause. Guarded by mu.
 	unstartableImages map[string]string
@@ -1414,7 +1430,8 @@ func (s *Scheduler) Close() error {
 		defer cancel()
 		return s.ReleaseReadyAssistantContainers(ctx)
 	})
-	return errors.Join(released, stoplog.Step("scheduler: session terminals", "each session terminal's attachment to close", s.DetachDevelopmentTerminals))
+	networks := stoplog.Step("scheduler: Assistant networks", "each member's Assistant proxy listener to close", s.closeAssistantNetworks)
+	return errors.Join(released, networks, stoplog.Step("scheduler: session terminals", "each session terminal's attachment to close", s.DetachDevelopmentTerminals))
 }
 
 func (s *Scheduler) ContainerAddr(ctx context.Context, run domain.RunID) (string, error) {

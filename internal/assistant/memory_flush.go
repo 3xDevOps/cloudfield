@@ -10,15 +10,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
-// ContextReplaceReason is why a member's conversation context is about to
-// be replaced.
-type ContextReplaceReason int
-
-const (
-	ReplaceNewConversation ContextReplaceReason = iota
-	ReplaceAgentSwitch
-)
-
 const (
 	flushLimit  = 60 * time.Second
 	flushPrompt = "The member is starting a new conversation. Save with the memory tools anything from this conversation worth keeping: lessons, procedures, context, promises. Save nothing else and do not reply to the member."

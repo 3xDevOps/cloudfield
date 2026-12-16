@@ -111,6 +111,10 @@ internal/runtime: the Docker runtime; the vm list names the files the VM engine 
 internal/coordtransport: the VM engine reads two of its constants
 internal/protocol: reached only through coordtransport
 internal/store: reached only through coordtransport
+internal/contextlevel: reached only through the store; it computes Assistant context levels in code, with no VM
+internal/shadow: reached only through the store; it records the picks of the Assistant in code, with no VM
+internal/ops: reached only through the unit tests in the scheduler of the tools of the Assistant
+internal/templates: reached only through ops
 internal/peer: the store uses the same lookup records and limits for every runtime
 internal/domain: data types; the gitengine and guest helper unit tests cover how the guest uses them
 internal/edge/proto: reached only through coordtransport

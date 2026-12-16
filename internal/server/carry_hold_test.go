@@ -49,10 +49,6 @@ func (s heardSink) Need(_ context.Context, _ *domain.Run, n push.Need) error {
 func (heardSink) Clear(context.Context, domain.RunID, string) error          { return nil }
 func (heardSink) Notice(context.Context, domain.MemberID, push.Notice) error { return nil }
 
-type noInputs struct{}
-
-func (noInputs) InputState(domain.RunID) ([]domain.RunInputRequest, bool) { return nil, false }
-
 // heldWalk is the push path wired to carry holds as the server wires it,
 // with the Assistant's reads faked.
 type heldWalk struct {

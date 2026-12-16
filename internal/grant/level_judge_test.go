@@ -92,7 +92,7 @@ func TestLevelGrantAnswersOnlyWhatTheJudgePasses(t *testing.T) {
 			got, err := d.Decide(t.Context(), Call{Origin: Origin{Name: "phone", Running: true}, Member: "m1", Method: "question.answer",
 				Params: json.RawMessage(answer), Confirmed: true})
 			unreadable := tc.cond != nil && tc.cond.err != nil
-			if unreadable != (err != nil) || got.Kind != tc.want || got.Held != tc.held {
+			if unreadable != (err != nil) || got.Kind != tc.want || got.NotAlone != tc.held {
 				t.Fatalf("Decide = %+v, %v; want %v with %q", got, err, tc.want, tc.held)
 			}
 			if unreadable && !strings.Contains(err.Error(), tc.cond.err.Error()) {
@@ -121,12 +121,12 @@ func TestLevelGrantPassesOnlyWhatItsLevelHoldsUnderTheCap(t *testing.T) {
 		t.Fatalf("effective level = %s, want ask_everything", l)
 	}
 	got := Holds(f.authority, "ws-1", store.CapAnswerQuestions, now)
-	if got.Kind != CardOnly || got.Held != "This workspace's admin capped Assistants at Ask me everything, so this one is yours." {
+	if got.Kind != CardOnly || got.NotAlone != "This workspace's admin capped Assistants at Ask me everything, so this one is yours." {
 		t.Fatalf("Holds under the cap = %+v; want a card naming the cap", got)
 	}
 	f.authority.Ceiling = &store.Ceiling{Capabilities: store.DefaultCeiling()}
 	f.authority.Grant.Level = store.LevelAskEverything
-	if got = Holds(f.authority, "ws-1", store.CapAnswerQuestions, now); got.Kind != CardOnly || got.Held != "Your level is Ask me everything, so this one is yours." {
+	if got = Holds(f.authority, "ws-1", store.CapAnswerQuestions, now); got.Kind != CardOnly || got.NotAlone != "Your level is Ask me everything, so this one is yours." {
 		t.Fatalf("Holds at ask_everything = %+v; want a card naming the level", got)
 	}
 }
@@ -146,12 +146,12 @@ func TestLevelGrantNamesACapThatLeavesNoAnswer(t *testing.T) {
 			f := covered()
 			levelGrant(f)
 			f.authority.Ceiling = ceiling
-			if got := Holds(f.authority, "ws-1", store.CapAnswerQuestions, now); got.Kind != CardOnly || got.Held != want {
+			if got := Holds(f.authority, "ws-1", store.CapAnswerQuestions, now); got.Kind != CardOnly || got.NotAlone != want {
 				t.Fatalf("Holds = %+v; want a card naming the cap", got)
 			}
 			got, err := decider(f).Decide(t.Context(), Call{Origin: Origin{Name: "phone", Running: true}, Member: "m1", Method: "question.answer",
 				Params: json.RawMessage(answer), Confirmed: true})
-			if err != nil || got.Kind != CardOnly || got.Held != want {
+			if err != nil || got.Kind != CardOnly || got.NotAlone != want {
 				t.Fatalf("Decide = %+v, %v; want a card naming the cap", got, err)
 			}
 		})

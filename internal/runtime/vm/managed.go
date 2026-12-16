@@ -87,6 +87,14 @@ func (e *engine) startManagedExec(ctx context.Context, key string, spec runtime.
 			resultErr = errors.Join(resultErr, fmt.Errorf("runtime: cancelled execution cleanup: %w", stopErr))
 		}
 	}()
+	if spec.Created != nil {
+		if _, err := m.control(ctx, "claim", 0); err != nil {
+			return nil, err
+		}
+		if err := spec.Created(m.identity); err != nil {
+			return nil, err
+		}
+	}
 	if _, err := m.control(ctx, "start", 0); err != nil {
 		return nil, err
 	}

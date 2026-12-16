@@ -70,19 +70,30 @@ func (s *Service) checkModel(ctx context.Context, id domain.MemberID, agent, mod
 	return fmt.Errorf("%w: %s does not offer %q; it offers %s", ErrUnknownModel, agent, model, strings.Join(ids, ", "))
 }
 
+// errModelReopen means the member chose another model for an adapter that
+// runs the one it started on until it stops.
+var errModelReopen = errors.New("assistant: the chosen model needs a new adapter")
+
 // applyModel gives live the member's model choice for its agent, once per
 // adapter and choice: the chosen model, or with none the agent's default
 // for the harness session, which a loaded session may not be running. It
 // does not check the choice against the agent's list: a model the agent
 // refuses gets its error. A failure is noted in the conversation, once
 // until a choice applies, the choice changes or a new conversation starts,
-// and the turn goes on with the model the agent runs. The caller holds
+// and the turn goes on with the model the agent runs. A sandboxed Codex
+// adapter runs the model it started on instead: another choice returns
+// errModelReopen, no choice keeps the model it started on, and an
+// unreadable setting or a refused model refuses the turn. The caller holds
 // m.op.
-func (s *Service) applyModel(ctx context.Context, m *member, live *session) {
+func (s *Service) applyModel(ctx context.Context, m *member, live *session) error {
+	pinned := s.cfg.Sandbox && live.agent == "codex"
 	st, err := s.cfg.Store.AssistantSettings(ctx, m.id)
 	if err != nil {
+		if pinned {
+			return fmt.Errorf("assistant: read your model setting: %w", err)
+		}
 		s.noteModel(m, live, "\x00read", fmt.Sprintf("Reading your model setting failed, so the assistant answers on %s: %v", runningOn(live), err))
-		return
+		return nil
 	}
 	want := ""
 	if st.ModelAgent == live.agent {
@@ -91,30 +102,39 @@ func (s *Service) applyModel(ctx context.Context, m *member, live *session) {
 	if choice := st.ModelAgent + "\x00" + st.Model; choice != m.modelChoice {
 		m.modelChoice, m.modelNoted = choice, ""
 	}
-	if want == live.model {
-		return
+	if pinned && want != live.pinned {
+		return errModelReopen
 	}
-	live.model = want
+	if want == live.model {
+		return nil
+	}
+	if !pinned {
+		live.model = want
+	}
 	target := want
-	if target == "" {
+	if target == "" && !pinned {
 		target = live.defaultModel
 	}
 	if target == "" || live.acp.Model() == target {
-		m.modelNoted = ""
-		return
+		live.model, m.modelNoted = want, ""
+		return nil
 	}
 	setCtx, cancel := context.WithTimeout(ctx, modelTimeout)
 	err = live.acp.SetModel(setCtx, target)
 	cancel()
 	if err != nil {
+		if pinned {
+			return fmt.Errorf("assistant: Codex did not take %q, the model it started on: %w", target, err)
+		}
 		chosen := "the agent's default model"
 		if want != "" {
 			chosen = strconv.Quote(want)
 		}
 		s.noteModel(m, live, live.agent+"\x00"+want, fmt.Sprintf("Setting %s failed, so the assistant answers on %s: %v", chosen, runningOn(live), err))
-		return
+		return nil
 	}
-	m.modelNoted = ""
+	live.model, m.modelNoted = want, ""
+	return nil
 }
 
 // noteModel records body as an error notice in live's conversation unless

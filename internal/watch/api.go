@@ -170,13 +170,13 @@ func (s *Service) Create(ctx context.Context, memberID domain.MemberID, p protoc
 	if strings.HasPrefix(p.IdempotencyKey, followKeyPrefix) {
 		return protocol.WatchResult{}, invalid("idempotency_key %q: keys starting %q are the server's own", p.IdempotencyKey, followKeyPrefix)
 	}
-	return s.create(ctx, memberID, p, false)
+	return s.create(ctx, memberID, p, false, false)
 }
 
 // create is Create; with baseline set, for the assistant that just acted
 // on the run, the need it stands in now is taken as already announced, and
 // an end it already reached is announced.
-func (s *Service) create(ctx context.Context, memberID domain.MemberID, p protocol.WatchCreateParams, baseline bool) (protocol.WatchResult, error) {
+func (s *Service) create(ctx context.Context, memberID domain.MemberID, p protocol.WatchCreateParams, baseline, held bool) (protocol.WatchResult, error) {
 	if p.IdempotencyKey != "" {
 		w, err := s.store.GetWatchByIdempotencyKey(ctx, memberID, p.IdempotencyKey)
 		if err == nil {
@@ -227,7 +227,7 @@ func (s *Service) create(ctx context.Context, memberID domain.MemberID, p protoc
 		Repo: p.Target.Repo, Number: p.Target.Number,
 		TargetTitle: title, Conditions: conditions, Label: lbl, Source: source, State: protocol.WatchActive,
 		Fired: fired, IdempotencyKey: p.IdempotencyKey, CreatedAt: now, UpdatedAt: now, ExpiresAt: expires,
-		NextCheckAt: &now, RelayTo: relay,
+		NextCheckAt: &now, RelayTo: relay, Held: held,
 	}
 	if p.Target.Kind == protocol.WatchTargetPR || len(prConditionsOf(conditions)) > 0 {
 		prTitle, verr := s.pr.Validate(ctx, memberID, p.Target)
@@ -689,9 +689,20 @@ func (s *Service) Delete(ctx context.Context, member domain.MemberID, id string)
 	return nil
 }
 
-// heldRefusal refuses a change to held watch w that its grant would undo,
-// naming the way out.
+// heldRefusal refuses a change to held watch w that the follow step would
+// undo, naming what holds it and the way out: the member's grant, or
+// their use of the Assistant.
 func (s *Service) heldRefusal(ctx context.Context, w *store.Watch, change string) error {
+	if s.events != nil {
+		observes, err := s.events.Observes(ctx, w.MemberID, w.WorkspaceID)
+		if err != nil {
+			return err
+		}
+		if !observes {
+			return invalid("watch %s follows session %s while you use the Assistant, so it cannot %s; pause the watch, "+
+				"or turn off Settings → Assistant → Use the Assistant", w.ID, w.RunID, change)
+		}
+	}
 	ws, err := s.store.GetWorkspace(ctx, w.WorkspaceID)
 	if err != nil {
 		return err

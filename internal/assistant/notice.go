@@ -129,6 +129,9 @@ func (s *Service) appendLocked(ctx context.Context, m *member, it acphost.Item, 
 			return 0, fmt.Errorf("the closing session did not end: %w", err)
 		}
 	}
+	if err := s.ensureLog(ctx, m.id); err != nil {
+		return 0, err
+	}
 	log, err := acphost.OpenLog(s.logPath(m.id))
 	if err != nil {
 		return 0, err

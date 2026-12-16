@@ -261,12 +261,18 @@ func (a *acpStream) acquire(force bool, generation uint64, p *pendingTakeover) e
 	if p != nil {
 		acquired, displaced, err = s.cfg.Control.AcquireTakeoverAuthorized(run, string(a.member), a.session, &p.lease,
 			func() error {
-				return s.authorizeTakeover(a.endpoint)
+				if authErr := s.authorizeTakeover(a.endpoint); authErr != nil {
+					return authErr
+				}
+				return markControl(a.ctx, s.cfg.Store, a.member, a.run.ID)
 			})
 	} else {
 		acquired, displaced, err = s.cfg.Control.AcquireInteractiveAuthorized(run, string(a.member), a.session, force, generation,
 			func() error {
-				return checkSteer(a.ctx, s.cfg.Store, a.member, a.run.ID)
+				if steerErr := checkSteer(a.ctx, s.cfg.Store, a.member, a.run.ID); steerErr != nil {
+					return steerErr
+				}
+				return markControl(a.ctx, s.cfg.Store, a.member, a.run.ID)
 			})
 	}
 	if err != nil {

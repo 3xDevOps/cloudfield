@@ -20,7 +20,7 @@ import (
 // an expired token.
 func TestAssistantAccountNeverTouchesTheEnvironmentLogin(t *testing.T) {
 	t.Parallel()
-	assistantDir := filepath.Join(t.TempDir(), "assistant")
+	assistantDir := assistantTempDir(t)
 	issuer, fake := &fakeIssuer{}, AssistantIssuer{}
 	e := newTestEnv(t, func(c *Config) {
 		c.AssistantDir = assistantDir

@@ -47,6 +47,10 @@ func (p *pauseStore) GetRun(_ context.Context, id domain.RunID) (*domain.Run, er
 	return &domain.Run{ID: "run-1", MemberID: "m1", HomeMemberID: "m1", WorkspaceID: "ws-1", Status: domain.RunRunning}, nil
 }
 
+func (p *pauseStore) AssistantSettings(context.Context, domain.MemberID) (store.AssistantSettings, error) {
+	return store.AssistantSettings{}, nil
+}
+
 func (p *pauseStore) QuestionByID(context.Context, string) (*store.Question, error) {
 	return nil, store.ErrNotFound
 }

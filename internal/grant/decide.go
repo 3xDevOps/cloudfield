@@ -68,9 +68,11 @@ type Decision struct {
 	GrantID      string
 	GrantVersion int
 	NeedKey      string
-	// Held is the card's line, in the person's words, when a grant a level
-	// wrote does not pass the call alone.
-	Held string
+	// NotAlone is the card's line, in the person's words, when a grant a
+	// level wrote does not pass the call alone.
+	NotAlone string
+	// Held marks a CardOnly from the hold since turning the Assistant off.
+	Held bool
 }
 
 // Store is what Decide reads.
@@ -81,6 +83,7 @@ type Store interface {
 	GetScopePause(ctx context.Context, scope string) (*store.ScopedPause, error)
 	GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error)
 	QuestionByID(ctx context.Context, id string) (*store.Question, error)
+	AssistantSettings(ctx context.Context, member domain.MemberID) (store.AssistantSettings, error)
 }
 
 // Decider decides calls. Scopes names the connector scopes, any one of
@@ -91,6 +94,10 @@ type Decider struct {
 	Scopes         func(method string) []string
 	QuestionScopes func(q *store.Question) []string
 	Now            func() time.Time
+	// Holds is the server's assistant-wake option: only with it on does
+	// the hold since turning the Assistant off keep rules, grants and
+	// auto-approval from passing a call.
+	Holds bool
 	// Actions is the server's assistant-actions option: while it is on, a
 	// launch naming permission_prompts or branch, and an answer to a later
 	// version of a question, runs only from a card.
@@ -209,6 +216,16 @@ func (d *Decider) Decide(ctx context.Context, c Call) (Decision, error) {
 	}
 	if !Covers(c.Origin, c.Method, d.Scopes) {
 		return Decision{Kind: CardOnly, Reason: "the connector's scopes do not cover " + c.Method}, nil
+	}
+	if c.Confirmed && d.Holds {
+		st, err := d.Store.AssistantSettings(ctx, c.Member)
+		if err != nil {
+			return Decision{Kind: CardOnly}, fmt.Errorf("grant: read the Assistant hold: %w", err)
+		}
+		if st.HeldSince != nil {
+			return Decision{Kind: CardOnly, Held: true, Reason: "held since " + st.HeldSince.UTC().Format(time.RFC3339) +
+				": your rules, grants and auto-approval pass nothing until you resume them"}, nil
+		}
 	}
 	// With no turn, a member who uses no grants was read above.
 	if c.Origin.Running && c.Confirmed && !c.OtherMember && slices.Contains(RuleMethods, c.Method) {

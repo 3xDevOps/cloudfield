@@ -518,15 +518,21 @@ func (d *DB) createRoomMessage(ctx context.Context, m *RoomMessage, steerState R
 	if err != nil {
 		return false, fmt.Errorf("store: create room message: %w", err)
 	}
-	res, err := d.db.ExecContext(ctx, `INSERT INTO room_messages (`+roomMessageCols+`)
+	var inserted int64
+	err = d.inTx(ctx, func(tx *sql.Tx) error {
+		res, txErr := tx.ExecContext(ctx, `INSERT INTO room_messages (`+roomMessageCols+`)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', NULL, ?, NULL, ?, ?, '', ?, NULL, '', '', '')
 		ON CONFLICT (actor_id, run_id, idempotency_key) DO NOTHING`,
-		id, m.WorkspaceID, m.RunID, m.ActorID, m.ActorDisplayName, m.Kind, m.Body, attachments, nullableJSON(anchor),
-		m.CorrelationID, m.IdempotencyKey, state, deliverAfter, deliveredAt, createdAt, updatedAt, m.Via)
-	if err != nil {
-		return false, fmt.Errorf("store: create room message: %w", mapConstraint(err, ErrNotFound))
-	}
-	inserted, err := res.RowsAffected()
+			id, m.WorkspaceID, m.RunID, m.ActorID, m.ActorDisplayName, m.Kind, m.Body, attachments, nullableJSON(anchor),
+			m.CorrelationID, m.IdempotencyKey, state, deliverAfter, deliveredAt, createdAt, updatedAt, m.Via)
+		if txErr != nil {
+			return mapConstraint(txErr, ErrNotFound)
+		}
+		if inserted, txErr = res.RowsAffected(); txErr != nil || inserted == 0 {
+			return txErr
+		}
+		return markMessage(ctx, tx, m.RunID, m.ActorID, m.Via != "", created)
+	})
 	if err != nil {
 		return false, fmt.Errorf("store: create room message: %w", err)
 	}
