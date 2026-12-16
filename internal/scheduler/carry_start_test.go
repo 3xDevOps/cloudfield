@@ -405,7 +405,7 @@ type retryAsked struct {
 }
 
 func (r retryAsked) RequestStart(ctx context.Context, run domain.Run, why reason.Reason) (string, error) {
-	id, err := r.takeHeld.CarryStarts.RequestStart(ctx, run, why)
+	id, err := r.CarryStarts.RequestStart(ctx, run, why)
 	r.asked <- struct{}{}
 	return id, err
 }
