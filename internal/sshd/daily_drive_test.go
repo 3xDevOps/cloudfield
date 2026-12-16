@@ -569,7 +569,7 @@ func TestAssistantLeaseEndsOnStop(t *testing.T) {
 			t.Errorf("Stop = %s, %+v", raw, perr)
 		}
 	})
-	if perr == nil || perr.Message != "Stopped at step 2: you pressed Stop." {
+	if perr == nil || perr.Message != "Stopped at step 2: you pressed Stop steps." {
 		t.Fatalf("batch after Stop = %+v", perr)
 	}
 }
@@ -999,7 +999,7 @@ func TestDailyDriveStopBeforeTheBatchStarts(t *testing.T) {
 		t.Fatalf("Stop before the batch = %s", got)
 	}
 	raw, perr := e.srv.AssistantLocal(e.member.ID).Call(grants.WithVoucher(t.Context(), grants.Voucher{Card: "card-early"}), protocol.MethodDailyDrive, card.Params)
-	if perr == nil || perr.Message != "Stopped: you pressed Stop." {
+	if perr == nil || perr.Message != "Stopped: you pressed Stop steps." {
 		t.Fatalf("batch after an early Stop = %s, %+v", raw, perr)
 	}
 	if got := dev.sent(""); len(got) != 0 {
@@ -1045,7 +1045,7 @@ func TestDailyDriveStopOnAnApprovedCard(t *testing.T) {
 	if got := pressDriveStop(t, e, "card-approved"); got != `{"stopped":true}` {
 		t.Fatalf("Stop on the approved card = %s", got)
 	}
-	if want := []string{"card-approved: Stopped: you pressed Stop."}; !slices.Equal(svc.stopped, want) {
+	if want := []string{"card-approved: Stopped: you pressed Stop steps."}; !slices.Equal(svc.stopped, want) {
 		t.Fatalf("Stops = %q, want %q", svc.stopped, want)
 	}
 }

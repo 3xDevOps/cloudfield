@@ -1007,7 +1007,7 @@ func TestAssistantBrowserLeaseRules(t *testing.T) {
 			if _, perr := e.srv.dispatch(t.Context(), e.member.ID, protocol.MethodDailyDriveStop, repoParams(t, protocol.DailyDriveStopParams{CardID: card})); perr != nil {
 				t.Error(perr)
 			}
-		}, "Stopped at step 2: you pressed Stop.", false},
+		}, "Stopped at step 2: you pressed Stop steps.", false},
 		"off": {func(t *testing.T, e *testEnv, _ *driveDev, _ string) {
 			if err := e.db.PutAssistantSettings(t.Context(), e.member.ID, store.AssistantSettings{Off: true}); err != nil {
 				t.Error(err)

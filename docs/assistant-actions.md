@@ -608,17 +608,17 @@ The card's steps run only while nobody drives the shell:
 `Someone is driving tab-1. The Assistant waits until it is free.` The
 Assistant then holds the shell, and its toolbar reads **The Assistant
 controls this shell.**, until the steps end, for at most 2 minutes. While
-they run, the card shows **Stop**, which stays at the card's foot on a
-phone. The approved card in the list of cards shows Stop while the card in
+they run, the card shows **Stop steps**, which stays at the card's foot on a
+phone. The approved card in the list of cards shows Stop steps while the card in
 the conversation is out of sight, so it stays in reach with another card
 waiting or after the Assistant's turn ended, and the panel never shows two.
-Stop pressed from the moment you approve, before the first step, runs none
+Stop steps pressed from the moment you approve, before the first step, runs none
 of them, a server restart in between included, and the card says
-`Stopped: you pressed Stop.`; a start card has no Stop. Once the last
-step has returned, Stop says `Nothing to stop: the steps already ended.` The steps end before the next
+`Stopped: you pressed Stop steps.`; a start card has no Stop steps. Once the last
+step has returned, Stop steps says `Nothing to stop: the steps already ended.` The steps end before the next
 one, and the card says why:
 
-- `Stopped at step 2: you pressed Stop.`
+- `Stopped at step 2: you pressed Stop steps.`
 - `Stopped at step 2: Pat took over.`, after **Take control** in the Terminal
   tab.
 - `Stopped at step 2: the Assistant was turned off.` or
@@ -728,7 +728,7 @@ existed refuses it and closes nothing:
 The steps take the browser only while nobody drives it:
 `Someone is driving the browser. The Assistant waits until it is free.`
 While they run, the Browser tab's toolbar reads **The Assistant is
-driving**, and the card shows **Stop**. Stop, Off, Pause, a takeover, the
+driving**, and the card shows **Stop steps**. Stop steps, Off, Pause, a takeover, the
 2 minutes and a server restart end them as they end a terminal's steps; a
 takeover during a wait ends them at that wait, naming who took over even
 when the page changed under the wait. When the browser is reset

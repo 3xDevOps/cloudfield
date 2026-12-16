@@ -424,14 +424,14 @@ export function DriveStop({ cardID, seen }: { cardID: string; seen?: boolean }) 
   useInView(seen ? footer : none, cardID)
   const [stop, setStop] = useState<{ state: 'idle' | 'busy' | 'sent' | 'ended' } | { state: 'failed'; error: string }>({ state: 'idle' })
   const words: Record<string, string> = { sent: 'Stopping before the next step.', ended: 'Nothing to stop: the steps already ended.' }
-  const status = words[stop.state] ?? 'Running. Stop ends it before its next step.'
+  const status = words[stop.state] ?? 'Running. Stop steps ends the batch before its next step.'
   return (
     <RequestFooter ref={footer}>
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
         <p role="status" className="min-w-0 text-ui-sm break-words text-muted">{status}</p>
         <RequestActions>
           <RequestAction
-            label="Stop"
+            label="Stop steps"
             variant="danger"
             className={dailyAction}
             disabled={!cardID || stop.state !== 'idle' && stop.state !== 'failed'}

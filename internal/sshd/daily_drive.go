@@ -43,7 +43,7 @@ var accountShell = []string{"/bin/bash", "-l"}
 
 // Why a batch ended before its last step.
 var (
-	errDriveStop  = errors.New("you pressed Stop")
+	errDriveStop  = errors.New("you pressed Stop steps")
 	errDriveOff   = errors.New("the Assistant was turned off")
 	errDrivePause = errors.New("the Assistant was paused")
 	errDriveTime  = errors.New("2 minutes passed")
@@ -290,7 +290,7 @@ func drivePin(c *driveChange) string {
 func (s *Server) dailyDriveStop(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
 	if fromAssistant(ctx) || id.connector != "" {
-		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: protocol.MethodDailyDriveStop + ": only you press a card's Stop, in the Cloudfield app"}
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: protocol.MethodDailyDriveStop + ": only you press a card's Stop steps, in the Cloudfield app"}
 	}
 	p, perr := decodeLaunchParams[protocol.DailyDriveStopParams](raw)
 	if perr != nil {

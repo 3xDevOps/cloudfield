@@ -353,7 +353,7 @@ func TestStopOnAnApprovedCardEndsItBeforeItsClaim(t *testing.T) {
 	if ok, err := w.db.MoveAssistantCard(t.Context(), w.member, c.ID, []string{protocol.AssistantCardPending}, store.AssistantCardMove{State: protocol.AssistantCardApproved, Decided: true}); err != nil || !ok {
 		t.Fatalf("approve = %v, %v", ok, err)
 	}
-	const why = "Stopped: you pressed Stop."
+	const why = "Stopped: you pressed Stop steps."
 	if ok, err := w.svc.StopApproved(t.Context(), w.member, c.ID, why); err != nil || !ok {
 		t.Fatalf("Stop on the approved card = %v, %v, want stopped", ok, err)
 	}

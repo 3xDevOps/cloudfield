@@ -591,7 +591,7 @@ describe('a terminal card', () => {
     vi.mocked(api.dailyDriveStop).mockClear().mockResolvedValue({ stopped: true })
     render(<ActionCard action={action('approved')} />)
     for (const step of ['resize to 100 × 30', 'resize to 120 × 40', 'resize to 90 × 20']) expect(screen.getByText(step)).toBeTruthy()
-    const stop = screen.getByRole('button', { name: 'Stop' })
+    const stop = screen.getByRole('button', { name: 'Stop steps' })
     expect(stop.closest('[data-slot="request-footer"]')?.className).toMatch(/sticky/)
     expect(stop.className).toMatch(/min-h-11/)
     fireEvent.click(stop)
@@ -601,10 +601,10 @@ describe('a terminal card', () => {
   })
 
   it('shows the real error when Stop fails', async () => {
-    vi.mocked(api.dailyDriveStop).mockClear().mockRejectedValue(new Error('daily.drive.stop: only you press a card\'s Stop, in the Cloudfield app'))
+    vi.mocked(api.dailyDriveStop).mockClear().mockRejectedValue(new Error('daily.drive.stop: only you press a card\'s Stop steps, in the Cloudfield app'))
     render(<ActionCard action={action('approved')} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
-    expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'daily.drive.stop: only you press a card\'s Stop, in the Cloudfield app')
+    fireEvent.click(screen.getByRole('button', { name: 'Stop steps' }))
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'daily.drive.stop: only you press a card\'s Stop steps, in the Cloudfield app')
   })
 
   it('once stopped, says where and why and marks the steps that were sent', () => {
@@ -641,7 +641,7 @@ describe('a terminal card', () => {
   it('says so when Stop finds no batch left to end', async () => {
     vi.mocked(api.dailyDriveStop).mockClear().mockResolvedValue({ stopped: false })
     render(<ActionCard action={action('approved')} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Stop steps' }))
     await waitFor(() => expect(screen.getByText('Nothing to stop: the steps already ended.')).toBeTruthy())
     expect(screen.queryByText('Stopping before the next step.')).toBeNull()
   })
@@ -649,7 +649,7 @@ describe('a terminal card', () => {
   it('shows no Stop on a start, which Stop cannot end', () => {
     const start = action('approved')
     render(<ActionCard action={{ ...start, input: { action: 'terminal_start', run_id: 'run_push' } }} />)
-    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Stop steps' })).toBeNull()
   })
 
   it('leaves Stop to the conversation card while it is on screen, and shows it again once it is not', () => {
@@ -668,10 +668,10 @@ describe('a terminal card', () => {
     try {
       render(<><ActionCard action={action('approved')} /><ConfirmationCard confirmation={running} /></>)
       act(() => seen(true))
-      expect(screen.getAllByRole('button', { name: 'Stop' })).toHaveLength(1)
+      expect(screen.getAllByRole('button', { name: 'Stop steps' })).toHaveLength(1)
       expect(screen.getByText(/running…$/)).toBeDefined()
       act(() => seen(false))
-      expect(screen.getAllByRole('button', { name: 'Stop' })).toHaveLength(2)
+      expect(screen.getAllByRole('button', { name: 'Stop steps' })).toHaveLength(2)
     } finally {
       vi.unstubAllGlobals()
     }
@@ -685,7 +685,7 @@ describe('a terminal card', () => {
       params: { action: 'terminal_steps', run_id: 'run_push', terminal_id: 'tab-1' }, state: 'running', decided_at: created, daily: resizeCard, daily_digest: 'd',
     }
     render(<ConfirmationCard confirmation={running} />)
-    const stop = screen.getByRole('button', { name: 'Stop' })
+    const stop = screen.getByRole('button', { name: 'Stop steps' })
     expect(stop.closest('[data-slot="request-footer"]')?.className).toMatch(/sticky/)
     fireEvent.click(stop)
     expect(api.dailyDriveStop).toHaveBeenCalledWith('card_drive')

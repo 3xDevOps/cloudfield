@@ -33,7 +33,7 @@
   "daily.drive: only you type into a terminal, in the session's Terminal tab; the Assistant starts, resizes and stops a terminal",
   "daily.drive: only you start a terminal with a command, in the session's Terminal tab; the Assistant starts the account shell",
   "daily.drive: only you click, choose or type in a page; do it in the session's Browser tab",
-  "daily.drive.stop: only you press a card's Stop, in the Cloudfield app",
+  "daily.drive.stop: only you press a card's Stop steps, in the Cloudfield app",
   "daily.drive: Notes on kept captures are at most 2 KiB.",
   "daily.drive: action {}: the actions are terminal_start, terminal_steps, terminal_stop, browser_open, browser_steps, browser_close, captures_keep and captures_delete",
   "daily.drive: browser_steps takes 1 to {} steps.",

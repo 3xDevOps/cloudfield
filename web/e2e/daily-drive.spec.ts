@@ -1,4 +1,4 @@
-// Terminal cards: a batch of resizes runs with Stop in sight, marks each
+// Terminal cards: a batch of resizes runs with Stop steps in sight, marks each
 // step it sent, and says at which step and why it stopped. The Assistant is
 // planted (daily-cards.ts), so the server's batch ends are planted in the
 // words internal/sshd/daily_drive.go writes; the batch runner, its lease and
@@ -41,28 +41,28 @@ async function running(page: Page, alice: { url: string }) {
   await expect.poll(() => planted.confirmed.length).toBe(1)
   planted.approve(resizeCard)
   const card = assistant.getByRole('group', { name: resizeCard.daily.title, exact: true })
-  await expect(card).toContainText('Running. Stop ends it before its next step.')
+  await expect(card).toContainText('Running. Stop steps ends the batch before its next step.')
   return { planted, card }
 }
 
 const step = (card: Locator, cell: string) => card.getByRole('region', { name: /^Steps/ }).getByText(cell, { exact: true })
 
-test('a batch shows Stop while it runs and marks every step once done', async ({ page, aether }) => {
+test('a batch shows Stop steps while it runs and marks every step once done', async ({ page, aether }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const { alice } = await shop(aether)
   const { planted, card } = await running(page, alice)
   for (const size of sizes) await expect(step(card, `resize to ${size}`)).toBeVisible()
-  await expect(card.getByRole('button', { name: 'Stop' })).toBeInViewport()
-  // The card is in sight, so the docked copy of it offers no second Stop.
-  await expect(page.locator('#assistant').getByText('Running. Stop ends it before its next step.')).toHaveCount(1)
+  await expect(card.getByRole('button', { name: 'Stop steps' })).toBeInViewport()
+  // The card is in sight, so the docked copy of it offers no second Stop steps.
+  await expect(page.locator('#assistant').getByText('Running. Stop steps ends the batch before its next step.')).toHaveCount(1)
 
   planted.end(resizeCard, 'succeeded')
   await expect(card).toContainText(/Done · \S/)
   for (const n of ['✓ 1', '✓ 2', '✓ 3']) await expect(step(card, n)).toBeVisible()
-  await expect(card.getByRole('button', { name: 'Stop' })).toBeHidden()
+  await expect(card.getByRole('button', { name: 'Stop steps' })).toBeHidden()
 })
 
-test('Stop on a phone ends the batch of its card, and the card says where it stopped', async ({ page, aether }) => {
+test('Stop steps on a phone ends the batch of its card, and the card says where it stopped', async ({ page, aether }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   const { alice } = await shop(aether)
   const stops: unknown[] = []
@@ -71,14 +71,14 @@ test('Stop on a phone ends the batch of its card, and the card says where it sto
     return route.fulfill({ json: { stopped: true } })
   })
   const { planted, card } = await running(page, alice)
-  const stop = card.getByRole('button', { name: 'Stop' })
+  const stop = card.getByRole('button', { name: 'Stop steps' })
   await expect(stop).toBeInViewport()
   await stop.click()
   await expect.poll(() => stops).toEqual([{ card_id: resizeCard.id }])
   await expect(card).toContainText('Stopping before the next step.')
 
-  planted.end(resizeCard, 'failed', 'Stopped at step 2: you pressed Stop.')
-  await expect(card).toContainText('Stopped at step 2: you pressed Stop.')
+  planted.end(resizeCard, 'failed', 'Stopped at step 2: you pressed Stop steps.')
+  await expect(card).toContainText('Stopped at step 2: you pressed Stop steps.')
   await expect(step(card, '✓ 1')).toBeVisible()
   await expect(step(card, '2')).toBeVisible()
 })
@@ -93,7 +93,7 @@ test('a batch a person took over says who, and marks only the steps sent before'
   for (const n of ['✓ 1', '✓ 2', '3']) await expect(step(card, n)).toBeVisible()
 })
 
-test('on a phone with another card waiting, the running card keeps its Stop in sight', async ({ page, aether }) => {
+test('on a phone with another card waiting, the running card keeps its Stop steps in sight', async ({ page, aether }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   const { alice } = await shop(aether)
   const stops: unknown[] = []
@@ -111,14 +111,14 @@ test('on a phone with another card waiting, the running card keeps its Stop in s
   await expect.poll(() => planted.confirmed.length).toBe(1)
   planted.approve(resizeCard)
   await expect(assistant.getByRole('group', { name: `Approve this action? ${editCard.summary}` })).toBeVisible()
-  const stop = assistant.getByRole('group', { name: `Approved, running: ${resizeCard.summary}` }).getByRole('button', { name: 'Stop' })
+  const stop = assistant.getByRole('group', { name: `Approved, running: ${resizeCard.summary}` }).getByRole('button', { name: 'Stop steps' })
   await stop.scrollIntoViewIfNeeded()
   await expect(stop).toBeInViewport()
   await stop.click()
   await expect.poll(() => stops).toEqual([{ card_id: resizeCard.id }])
 })
 
-test('a card approved after its turn ended still shows Stop while it runs', async ({ page, aether }) => {
+test('a card approved after its turn ended still shows Stop steps while it runs', async ({ page, aether }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const { alice } = await shop(aether)
   await page.route('**/api/v1/daily.drive.stop', (route) => route.fulfill({ json: { stopped: true } }))
@@ -132,11 +132,11 @@ test('a card approved after its turn ended still shows Stop while it runs', asyn
   await expect.poll(() => planted.confirmed.length).toBe(1)
   planted.approve(resizeCard)
   const running = assistant.getByRole('group', { name: `Approved, running: ${resizeCard.summary}` })
-  await running.getByRole('button', { name: 'Stop' }).click()
+  await running.getByRole('button', { name: 'Stop steps' }).click()
   await expect(running).toContainText('Stopping before the next step.')
 })
 
-test('on a phone, Stop on a card approved and not yet running ends it before any step', async ({ page, aether }) => {
+test('on a phone, Stop steps on a card approved and not yet running ends it before any step', async ({ page, aether }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   const { alice } = await shop(aether)
   const stops: unknown[] = []
@@ -152,17 +152,17 @@ test('on a phone, Stop on a card approved and not yet running ends it before any
   await assistant.getByRole('group', { name: `Approve this action? ${resizeCard.summary}` }).getByRole('button', { name: 'Resize' }).click()
   await expect.poll(() => planted.confirmed.length).toBe(1)
   planted.approve(resizeCard, 'approved')
-  // One Stop, on whichever copy of the card is in sight.
-  const stop = assistant.locator('[data-slot="request-footer"]').filter({ hasText: 'Running. Stop ends it before its next step.' }).getByRole('button', { name: 'Stop' })
+  // One Stop steps, on whichever copy of the card is in sight.
+  const stop = assistant.locator('[data-slot="request-footer"]').filter({ hasText: 'Running. Stop steps ends the batch before its next step.' }).getByRole('button', { name: 'Stop steps' })
   await expect(stop).toHaveCount(1)
   await expect(stop).toBeInViewport()
   await stop.click()
   await expect.poll(() => stops).toEqual([{ card_id: resizeCard.id }])
   await expect(assistant).toContainText('Stopping before the next step.')
 
-  planted.end(resizeCard, 'failed', 'Stopped: you pressed Stop.')
+  planted.end(resizeCard, 'failed', 'Stopped: you pressed Stop steps.')
   const card = assistant.getByRole('group', { name: resizeCard.daily.title, exact: true })
-  await expect(card).toContainText('Stopped: you pressed Stop.')
+  await expect(card).toContainText('Stopped: you pressed Stop steps.')
   await expect(step(card, '1')).toBeVisible()
   await expect(step(card, '✓ 1')).toBeHidden()
 })
@@ -184,7 +184,7 @@ const browserCard: Card = {
   },
 }
 
-test('a browser batch on a phone shows its steps whole, keeps Stop in sight, and marks the steps it sent', async ({ page, aether }) => {
+test('a browser batch on a phone shows its steps whole, keeps Stop steps in sight, and marks the steps it sent', async ({ page, aether }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   const { alice } = await shop(aether)
   const planted = await plantDaily(page)
@@ -199,7 +199,7 @@ test('a browser batch on a phone shows its steps whole, keeps Stop in sight, and
   await expect.poll(() => planted.confirmed.length).toBe(1)
   planted.approve(browserCard)
   const card = assistant.getByRole('group', { name: browserCard.daily.title, exact: true })
-  const stop = card.getByRole('button', { name: 'Stop' })
+  const stop = card.getByRole('button', { name: 'Stop steps' })
   await expect(stop).toBeInViewport()
   planted.end(browserCard, 'failed', 'Stopped at step 2: Pat took over.')
   await expect(card).toContainText('Stopped at step 2: Pat took over.')
