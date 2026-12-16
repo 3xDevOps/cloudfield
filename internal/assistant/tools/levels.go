@@ -103,7 +103,7 @@ func launchCancel(params, result json.RawMessage) Source {
 // counts as outside.
 var sources = map[string]source{
 	protocol.MethodServerInfo:           serverText,
-	protocol.MethodRunList:              sessions,
+	protocol.MethodRunList:              runList,
 	protocol.MethodRunGet:               sessions,
 	protocol.MethodRunCloseCheck:        sessions,
 	protocol.MethodRunACPHistory:        sessions,
@@ -145,8 +145,8 @@ var sources = map[string]source{
 	protocol.MethodTemplateLaunch: sessions,
 	protocol.MethodRunRelaunch:    sessions,
 	protocol.MethodRunResume:      sessions,
-	protocol.MethodRunInject:      serverText,
-	protocol.MethodRunRoomPost:    serverText,
+	protocol.MethodRunInject:      posted,
+	protocol.MethodRunRoomPost:    posted,
 	protocol.MethodRunPRCreate:    outsideText,
 	protocol.MethodRunPRMerge:     outsideText,
 	protocol.MethodMemoryAdd:      memoryNotes,
@@ -391,7 +391,9 @@ func memoryNotes(params, result json.RawMessage) Source {
 	return src
 }
 
-// room is each room message by its sender and the way it came.
+// room is each room message by its sender and the way it came. A system
+// note quotes members' and their logins' names under the session owner's
+// id, so it is outside text.
 func room(params, result json.RawMessage) Source {
 	src := sessions(params, nil)
 	var r struct {
@@ -401,7 +403,47 @@ func room(params, result json.RawMessage) Source {
 		return Source{Fixed: contextlevel.Outside}
 	}
 	for _, m := range r.Messages {
+		if m.Kind == protocol.RoomMessageSystem {
+			src.Fixed = contextlevel.Outside
+		}
 		src.Authors = append(src.Authors, viaAuthor(m.ActorID, m.RunID, m.Via))
+	}
+	return src
+}
+
+// posted is the message a post or steer returns: server text when it is
+// the Assistant's own with the text the call sent, else, as a repeat
+// returns the earlier message stored under its key, by who wrote it.
+func posted(params, result json.RawMessage) Source {
+	var p struct {
+		Body    string `json:"body"`
+		Message string `json:"message"`
+	}
+	var r protocol.RunRoomPostResult
+	if json.Unmarshal(params, &p) != nil || json.Unmarshal(result, &r) != nil {
+		return Source{Fixed: contextlevel.Outside}
+	}
+	m := r.Message
+	if m.Via == domain.ViaAssistant && m.Body == p.Body+p.Message {
+		return Source{Fixed: contextlevel.Server}
+	}
+	return Source{Authors: []Author{viaAuthor(m.ActorID, m.RunID, m.Via)}}
+}
+
+// runList is the sessions a listing names. A history row with nothing
+// counted, of a workspace no listed session ran in, repeats the
+// workspace_id the call asked for, so it is outside text.
+func runList(params, result json.RawMessage) Source {
+	src := sessions(params, result)
+	var r protocol.RunListResult
+	if json.Unmarshal(result, &r) != nil {
+		return Source{Fixed: contextlevel.Outside}
+	}
+	for _, h := range r.History {
+		ran := slices.ContainsFunc(r.Runs, func(run protocol.Run) bool { return run.WorkspaceID == h.WorkspaceID })
+		if h.Finished+h.Archived+h.Failed+h.ArchivedFailed == 0 && !ran {
+			src.Fixed = contextlevel.Outside
+		}
 	}
 	return src
 }
@@ -518,6 +560,19 @@ type servedKey struct{}
 type servedErrors struct {
 	mu   sync.Mutex
 	errs []*protocol.Error
+}
+
+// Served is c, whose errors are a served call's errors: only they bring a
+// card's line that an earlier action failed. Wrap the caller that reaches
+// the server, under every caller that words its own refusals.
+func Served(c Caller) Caller { return servedCaller{c} }
+
+type servedCaller struct{ Caller }
+
+func (c servedCaller) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+	result, rpcErr := c.Caller.Call(ctx, method, params)
+	servedError(ctx, rpcErr)
+	return result, rpcErr
 }
 
 // servedError records rpcErr as the served call's error in the dispatch

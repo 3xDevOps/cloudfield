@@ -699,7 +699,6 @@ func (s *Server) summarizeWith(ctx context.Context, c *protocol.AssistantConfirm
 // Call makes an allowed call and follows the run it launched or messaged.
 func (s *Server) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
 	result, rpcErr := s.Caller.Call(ctx, method, params)
-	servedError(ctx, rpcErr)
 	if rpcErr == nil && s.Follow != nil {
 		if id := s.followed(protocol.Request{Method: method, Params: params}, result); id != "" {
 			s.Follow(context.WithoutCancel(ctx), id)

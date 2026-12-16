@@ -351,7 +351,7 @@ var outsidePaths = func() map[string][]string {
 		protocol.MethodWatchUpdate:      under("watch.", watch) + " receipt",
 		protocol.MethodAttentionList:    under("items[].", attention) + " " + under("defaulted[].", attention),
 		protocol.MethodAttentionRequest: "answer_id kind title",
-		protocol.MethodRunCloseCheck: `runs[].error.data runs[].error.message runs[].idle_since runs[].warnings[].detail
+		protocol.MethodRunCloseCheck: `runs[].error.code runs[].error.data runs[].error.message runs[].idle_since runs[].warnings[].detail
 			runs[].warnings[].kind runs[].warnings[].observed_at runs[].warnings[].run_ids[] runs[].warnings[].subsession
 			runs[].warnings[].url`,
 		protocol.MethodAccountUsage: `account_member_id login providers[].checked_at providers[].error providers[].plan

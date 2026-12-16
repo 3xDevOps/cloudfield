@@ -115,7 +115,7 @@ func (r replies) Call(_ context.Context, method string, params json.RawMessage) 
 }
 
 func levelServer(store *levelStore, caller Caller, cards *[]protocol.AssistantConfirmation) *Server {
-	return &Server{Caller: caller, Member: "m1", Access: true, Levels: store, Resolver: treeResolver{}, LevelGate: true,
+	return &Server{Caller: Served(caller), Member: "m1", Access: true, Levels: store, Resolver: treeResolver{}, LevelGate: true,
 		Ref: func() contextlevel.Ref {
 			return contextlevel.Ref{Member: "m1", Kind: contextlevel.KindConversation, Generation: 1}
 		},
@@ -212,7 +212,8 @@ func TestResultIsReturnedWithTheGateOffWhenItsContextIsNotStored(t *testing.T) {
 func TestTeamContextCardsAWriteToAnotherTree(t *testing.T) {
 	store := newLevelStore()
 	var cards []protocol.AssistantConfirmation
-	s := levelServer(store, replies{}, &cards)
+	sent := protocol.RunRoomPostResult{Message: protocol.RoomMessage{Via: "the Assistant", Body: "go on"}}
+	s := levelServer(store, replies{protocol.MethodRunInject: sent}, &cards)
 	inject := func(run string) string {
 		t.Helper()
 		cards = nil

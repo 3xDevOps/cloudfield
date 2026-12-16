@@ -62,7 +62,6 @@ func (s *Server) replayDailyAnswer(ctx context.Context, req protocol.Request) (j
 		return nil, false, rpcErr
 	}
 	result, rpcErr := s.Caller.Call(ctx, req.Method, params)
-	servedError(ctx, rpcErr)
 	switch {
 	case rpcErr == nil:
 		return result, true, nil
