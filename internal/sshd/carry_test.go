@@ -246,6 +246,28 @@ func TestAHeldLaunchIsOneItemItsStartRequest(t *testing.T) {
 	}
 }
 
+// A carry request whose stored row no longer waits is no Needs you
+// request, though it is still among the session's inputs.
+func TestAWithdrawnCarryRequestIsNoNeedsYouRequest(t *testing.T) {
+	c := newLiftEnv(t)
+	run := c.run.ID
+	id, err := c.svc.RequestStart(t.Context(), *c.run, reason.LFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.store.UpdateRunStatus(t.Context(), run, domain.RunNeedsAttention,
+		domain.SandboxNotStartedReasonPrefix+domain.CarriedOnlyReasonPrefix+" It cannot right now: a repository uses Git LFS.",
+		domain.ActivityNeedsYou, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.db.WithdrawCarryStarts(t.Context(), run, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if item, ok := attentionItems(t, c.testEnv, c.member.ID, protocol.AttentionListParams{})[run]; ok && item.Request != nil && item.Request.ID == id {
+		t.Fatalf("owner's Needs you item = %+v, want no withdrawn request", item)
+	}
+}
+
 // A start request raised after a restart, for a launch held before it,
 // waits on Needs you since the hold began, not since the request was
 // written.

@@ -227,7 +227,7 @@ func (s *Service) keptStopped(ctx context.Context, run *domain.Run) (bool, error
 }
 
 // readCarry is run and its carry request id while it waits on a member who
-// still reaches run; nil when it no longer does.
+// still reaches run and its stored row waits; nil when it no longer does.
 func (s *Service) readCarry(ctx context.Context, run domain.RunID, id string) (*domain.Run, *domain.RunInputRequest, error) {
 	r, err := s.store.GetRun(ctx, run)
 	if errors.Is(err, store.ErrNotFound) {
@@ -247,6 +247,13 @@ func (s *Service) readCarry(ctx context.Context, run domain.RunID, id string) (*
 		reaches, reachErr := s.reachesRun(ctx, inputs[i].For, r)
 		if reachErr != nil || !reaches {
 			return r, nil, reachErr
+		}
+		stored, getErr := s.store.GetCarryRequest(ctx, id)
+		if getErr == nil && carry.RequestState(stored.State) != carry.RequestWaiting {
+			return r, nil, nil
+		}
+		if getErr != nil && !errors.Is(getErr, store.ErrNotFound) {
+			return nil, nil, getErr
 		}
 		return r, &inputs[i], nil
 	}
