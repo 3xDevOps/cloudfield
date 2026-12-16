@@ -76,16 +76,20 @@ export class BrowserSession {
     page.on('pageerror', (error) => log('console', { level: 'error', text: short(error.message) }));
     page.on('requestfailed', (request) => log('network', { url: short(request.url()), method: request.method(), text: short(request.failure()?.errorText) }));
     page.on('response', (response) => { if (response.status() >= 400) log('network', { url: short(response.url()), status: response.status(), method: response.request().method() }); });
-    page.on('framenavigated', (frame) => {
+    page.on('framenavigated', () => {
       // Child-frame navigations also invalidate the composite DOM observation.
-      if (frame === page.mainFrame()) { state.title = ''; state.titleRead = null; }
       state.pointerX = state.pointerY = null;
-      state.revision++;
       state.viewportID = randomUUID();
       state.viewportChanged = Date.now() / 1000;
       this.invalidateFrames(state);
       void this.clearNodes(state).catch(() => {});
     });
+    // The revision a card pins moves only when the main frame loads another
+    // document: Page.frameNavigated is not sent for a same-document change.
+    void this.cdp(state).then(async (cdp) => {
+      cdp.on('Page.frameNavigated', ({ frame }) => { if (!frame.parentId) { state.revision++; state.title = ''; state.titleRead = null; } });
+      await cdp.send('Page.enable');
+    }).catch(() => {});
     page.on('close', () => {
       void this.clearNodes(state).catch(() => {});
       this.invalidateFrames(state);
@@ -479,7 +483,7 @@ export class BrowserSession {
     requireValue(['http:', 'https:'].includes(url.protocol) || value === 'about:blank', 'Only HTTP(S) and about:blank URLs are supported');
     return url.href;
   }
-  async cdp(state) { state.cdp ||= await this.context.newCDPSession(state.page); return state.cdp; }
+  cdp(state) { state.cdp ||= this.context.newCDPSession(state.page); return state.cdp; }
   // Overlapping restarts would fail with "Screencast is already active".
   restartScreencast(state) {
     state.screencastRestart = (state.screencastRestart ?? Promise.resolve()).catch(() => {}).then(async () => {

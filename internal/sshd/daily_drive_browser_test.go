@@ -1106,6 +1106,37 @@ func TestDailyBrowserBatchSendsTheCardSteps(t *testing.T) {
 	browserFree(t, e)
 }
 
+// TestDailyBrowserCardRunsOnTheDocumentItShows: a card runs while its page
+// reads the revision and address it was made on, which a frame inside the
+// page or a same-address history change leaves as they were; after the
+// page loads another document, or its address changes, nothing runs.
+func TestDailyBrowserCardRunsOnTheDocumentItShows(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	scroll := e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 400})
+	card := mustDriveCard(t, e, scroll)
+	if out, perr := runDrive(t, e, e.member.ID, "card-same", card, card.Params); perr != nil || out.Done != 1 {
+		t.Fatalf("card on the page as it was made = %+v, %+v", out, perr)
+	}
+	browserFree(t, e)
+	for name, change := range map[string]func(*protocol.DevBrowserPage){
+		"another document": func(p *protocol.DevBrowserPage) { p.PageRevision++ },
+		"another address":  func(p *protocol.DevBrowserPage) { p.URL += "?step=2" },
+	} {
+		card := mustDriveCard(t, e, scroll)
+		sent := len(dev.sent(""))
+		dev.mu.Lock()
+		change(&dev.browser.page)
+		dev.mu.Unlock()
+		if _, perr := runDrive(t, e, e.member.ID, "card-"+name, card, card.Params); perr == nil || perr.Message != "Not run: the browser changed after this card was made." {
+			t.Errorf("card after %s = %+v, want it not run", name, perr)
+		}
+		if got := dev.sent("")[sent:]; len(got) != 0 {
+			t.Errorf("card after %s sent %v", name, got)
+		}
+	}
+}
+
 // TestDailyBrowserStepsStayWithThePerson: a step that types into a page is
 // refused before any card, and a URL is http or https.
 func TestDailyBrowserStepsStayWithThePerson(t *testing.T) {

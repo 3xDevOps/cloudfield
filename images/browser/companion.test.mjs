@@ -492,6 +492,39 @@ test('a navigation stops loading when its caller stops waiting or its holder\'s 
   assert.deepEqual([after.url, after.page_revision], [before.url, before.page_revision], 'a navigation whose holder\'s input was released still loaded');
 });
 
+test('the page revision moves only when the main frame loads another document', { timeout: 120000 }, async (t) => {
+  const { session, call, origin } = await liveCompanion(t, (request, response) => {
+    response.setHeader('Content-Type', 'text/html');
+    const pages = {
+      '/ad': '<meta http-equiv="refresh" content="0.2">ad',
+      '/widget': '<title>Widget</title><iframe src="/ad"></iframe>',
+      '/replace': '<title>Replace</title><script>setInterval(() => history.replaceState({}, "", location.href), 200)</script>',
+      '/push': '<title>Push</title><script>window.push = () => history.pushState({}, "", "/push?step=2")</script>',
+    };
+    response.end(`<!doctype html>${pages[request.url.split('?')[0]] ?? '<title>Other</title>other'}`);
+  });
+  let { page } = await call('/command', { operation: 'open', url: `${origin}/widget`, width: 800, height: 600 });
+  const shown = async () => (await call('/command', { operation: 'pages' })).pages.find((entry) => entry.page_id === page.page_id);
+  const still = async (path) => {
+    ({ page } = await call('/command', { ...page, page_revision: (await shown()).page_revision, operation: 'navigate', url: origin + path }));
+    await delay(500);
+    const before = await shown();
+    await delay(2000);
+    const after = await shown();
+    assert.equal(after.page_revision, before.page_revision, `${path} moved the revision without loading another document`);
+    return after;
+  };
+  await still('/widget');
+  await still('/replace');
+  const loaded = await still('/push');
+  await session.pages.get(page.page_id).page.evaluate(() => window.push());
+  const pushed = await shown();
+  assert.deepEqual([pushed.url, pushed.page_revision], [`${origin}/push?step=2`, loaded.page_revision], 'a pushed address is the page\'s address at the same revision');
+  ({ page } = await call('/command', { ...page, page_revision: pushed.page_revision, operation: 'navigate', url: `${origin}/other` }));
+  const other = await shown();
+  assert.equal(other.page_revision, pushed.page_revision + 1, 'loading another document kept the revision');
+});
+
 test('inspect describes the element under a point without touching the page or returning form values', { timeout: 120000 }, async (t) => {
   const { session, origin, call } = await liveCompanion(t, `<!doctype html><title>Inspect fixture</title>
     <style>body{margin:0;font:14px sans-serif}button,ul,form,iframe,#host,#many{position:absolute;margin:0;padding:0}li{height:20px;list-style:none}</style>
