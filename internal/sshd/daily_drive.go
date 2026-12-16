@@ -18,6 +18,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/push"
 	"github.com/3xDevOps/cloudfield/internal/secretscreen"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func init() {
@@ -48,10 +49,12 @@ var (
 )
 
 // driveBatches are the batches running cards of members run, by card id,
-// so the card's Stop, Assistant Off and Assistant Pause end them.
+// so the card's Stop, Assistant Off and Assistant Pause end them. A Stop
+// on a running card whose call has not arrived yet is kept until it does.
 type driveBatches struct {
 	mu      sync.Mutex
 	running map[string]driveBatch
+	stopped map[string]driveStop
 }
 
 type driveBatch struct {
@@ -59,18 +62,33 @@ type driveBatch struct {
 	end    context.CancelCauseFunc
 }
 
-func (b *driveBatches) add(card string, member domain.MemberID, end context.CancelCauseFunc) func() {
+type driveStop struct {
+	member domain.MemberID
+	at     time.Time
+}
+
+// driveStopKept bounds how long a Stop waits for its card's call: past a
+// card's ten minutes to be answered and its batch's two to run.
+const driveStopKept = 15 * time.Minute
+
+// add registers the batch of member's card, and reports whether its Stop
+// was already pressed.
+func (b *driveBatches) add(card string, member domain.MemberID, end context.CancelCauseFunc) (remove func(), stopped bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.running == nil {
 		b.running = map[string]driveBatch{}
+	}
+	if early, ok := b.stopped[card]; ok && early.member == member {
+		delete(b.stopped, card)
+		stopped = true
 	}
 	b.running[card] = driveBatch{member: member, end: end}
 	return func() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		delete(b.running, card)
-	}
+	}, stopped
 }
 
 // stop ends the batch of member's card, and reports whether one ran.
@@ -83,6 +101,26 @@ func (b *driveBatches) stop(member domain.MemberID, card string) bool {
 	}
 	batch.end(errDriveStop)
 	return true
+}
+
+// keep records the Stop of member's running card whose call has not
+// arrived, unless its batch registered meanwhile, which it then ends.
+func (b *driveBatches) keep(member domain.MemberID, card string, now time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if batch, ok := b.running[card]; ok && batch.member == member {
+		batch.end(errDriveStop)
+		return
+	}
+	if b.stopped == nil {
+		b.stopped = map[string]driveStop{}
+	}
+	for id, early := range b.stopped {
+		if now.Sub(early.at) > driveStopKept {
+			delete(b.stopped, id)
+		}
+	}
+	b.stopped[card] = driveStop{member: member, at: now}
 }
 
 // endAll ends every batch of member's with why.
@@ -182,6 +220,17 @@ func (s *Server) dailyDrive(ctx context.Context, member domain.MemberID, raw jso
 	if perr := s.cardCall(ctx, member, driveMethod, raw); perr != nil {
 		return nil, perr
 	}
+	card := grants.VoucherOf(ctx).Card
+	ctx, end := context.WithCancelCause(ctx)
+	defer end(nil)
+	remove, stopped := s.drives.add(card, member, end)
+	defer remove()
+	if stopped {
+		end(errDriveStop)
+	}
+	if perr := s.driveHalted(ctx, member, 0, time.Time{}); perr != nil {
+		return nil, perr
+	}
 	p, perr := decodeDrive(raw)
 	if perr != nil {
 		return nil, perr
@@ -193,6 +242,9 @@ func (s *Server) dailyDrive(ctx context.Context, member domain.MemberID, raw jso
 	p.Incarnation, p.Page, p.Pin = "", "", ""
 	c, perr := s.readDriveChange(ctx, member, p, true)
 	if perr != nil {
+		if halted := s.driveHalted(ctx, member, 0, time.Time{}); halted != nil {
+			return nil, halted
+		}
 		return nil, perr
 	}
 	if c.incarnation() != incarnation || c.browser.page.PageID != page || drivePin(c.card) != pin {
@@ -205,7 +257,6 @@ func (s *Server) dailyDrive(ctx context.Context, member domain.MemberID, raw jso
 		}
 		return nil, notRun(what)
 	}
-	card := grants.VoucherOf(ctx).Card
 	switch p.Action {
 	case protocol.DailyDriveTerminalStart:
 		return s.driveStart(ctx, member, c)
@@ -239,7 +290,21 @@ func (s *Server) dailyDriveStop(ctx context.Context, member domain.MemberID, raw
 	if perr != nil {
 		return nil, perr
 	}
-	return protocol.DailyDriveStopResult{Stopped: s.drives.stop(member, p.CardID)}, nil
+	if s.drives.stop(member, p.CardID) {
+		return protocol.DailyDriveStopResult{Stopped: true}, nil
+	}
+	row, err := s.cfg.Store.AssistantCard(ctx, member, p.CardID)
+	if errors.Is(err, store.ErrNotFound) {
+		return protocol.DailyDriveStopResult{}, nil
+	}
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	if row.State != protocol.AssistantCardRunning || row.Method != driveMethod {
+		return protocol.DailyDriveStopResult{}, nil
+	}
+	s.drives.keep(member, p.CardID, time.Now())
+	return protocol.DailyDriveStopResult{Stopped: true}, nil
 }
 
 // readDriveChange reads the session and the terminal, browser or captures
@@ -529,14 +594,8 @@ func (s *Server) terminalBatch(member domain.MemberID, c driveChange) driveSurfa
 // step once the card's Stop, Assistant Off or Pause, a person's takeover
 // or the lease's two minutes end the batch.
 func (s *Server) driveBatch(ctx context.Context, member domain.MemberID, card string, c driveChange, b driveSurface) (any, *protocol.Error) {
-	ctx, end := context.WithCancelCause(ctx)
-	defer end(nil)
 	ctx, cancel := context.WithTimeoutCause(ctx, control.AssistantLeaseMax, errDriveTime)
 	defer cancel()
-	defer s.drives.add(card, member, end)()
-	if perr := s.driveHalted(ctx, member, 0, time.Time{}); perr != nil {
-		return nil, perr
-	}
 	deadline := s.cfg.Control.Now().Add(control.AssistantLeaseMax)
 	hold := &driveHold{surface: b.surface, fence: protocol.DevControlFence{ControlSessionID: card}}
 	if b.surface.Incarnation != "" {

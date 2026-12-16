@@ -257,6 +257,20 @@ func runDrive(t *testing.T, e *testEnv, member domain.MemberID, id string, card 
 // runDriveIn is runDrive whose call is made in ctx.
 func runDriveIn(ctx context.Context, t *testing.T, e *testEnv, member domain.MemberID, id string, card protocol.DailyDriveCardResult, params json.RawMessage) (protocol.DailyDriveResult, *protocol.Error) {
 	t.Helper()
+	runningDriveCard(t, e, member, id, card, params)
+	var out protocol.DailyDriveResult
+	raw, perr := e.srv.AssistantLocal(member).Call(grants.WithVoucher(ctx, grants.Voucher{Card: id}), protocol.MethodDailyDrive, params)
+	if perr == nil {
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return out, perr
+}
+
+// runningDriveCard stores card id of member's as approved and running params.
+func runningDriveCard(t *testing.T, e *testEnv, member domain.MemberID, id string, card protocol.DailyDriveCardResult, params json.RawMessage) {
+	t.Helper()
 	shown, err := json.Marshal(protocol.AssistantConfirmation{Method: protocol.MethodDailyDrive, Params: params, Daily: &card.Card})
 	if err != nil {
 		t.Fatal(err)
@@ -266,14 +280,6 @@ func runDriveIn(ctx context.Context, t *testing.T, e *testEnv, member domain.Mem
 		Card: string(shown), Origin: "{}", State: protocol.AssistantCardRunning, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	var out protocol.DailyDriveResult
-	raw, perr := e.srv.AssistantLocal(member).Call(grants.WithVoucher(ctx, grants.Voucher{Card: id}), protocol.MethodDailyDrive, params)
-	if perr == nil {
-		if err = json.Unmarshal(raw, &out); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return out, perr
 }
 
 func resizeSteps(sizes ...uint) []protocol.DailyStep {
@@ -747,5 +753,40 @@ func TestDriveAuditKeepsTheCardWhenTheCallEnds(t *testing.T) {
 	}
 	if len(entries) != 1 || entries[0].Approval != store.ApprovalCard || entries[0].CardID != "card-gone" {
 		t.Fatalf("audit = %+v, want the batch recorded from card-gone", entries)
+	}
+}
+
+// TestDailyDriveStopBeforeTheBatchStarts: Stop on a card that runs but
+// whose batch has not started yet is kept, and the batch then sends
+// nothing. Stop on a card that is not running, or not the member's,
+// stops nothing.
+func TestDailyDriveStopBeforeTheBatchStarts(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	card := mustDriveCard(t, e, e.shellSteps(resizeSteps(100, 30)...))
+	runningDriveCard(t, e, e.member.ID, "card-early", card, card.Params)
+	stop := func(member domain.MemberID, id string) string {
+		raw, perr := e.srv.dispatch(t.Context(), member, protocol.MethodDailyDriveStop, repoParams(t, protocol.DailyDriveStopParams{CardID: id}))
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		return string(raw)
+	}
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	if got := stop(bob.ID, "card-early"); got != `{"stopped":false}` {
+		t.Errorf("Stop by another member = %s", got)
+	}
+	if got := stop(e.member.ID, "card-none"); got != `{"stopped":false}` {
+		t.Errorf("Stop on no running card = %s", got)
+	}
+	if got := stop(e.member.ID, "card-early"); got != `{"stopped":true}` {
+		t.Fatalf("Stop before the batch = %s", got)
+	}
+	raw, perr := e.srv.AssistantLocal(e.member.ID).Call(grants.WithVoucher(t.Context(), grants.Voucher{Card: "card-early"}), protocol.MethodDailyDrive, card.Params)
+	if perr == nil || perr.Message != "Stopped: you pressed Stop." {
+		t.Fatalf("batch after an early Stop = %s, %+v", raw, perr)
+	}
+	if got := dev.sent(""); len(got) != 0 {
+		t.Fatalf("a stopped batch sent %v", got)
 	}
 }
