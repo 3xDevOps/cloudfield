@@ -17,7 +17,8 @@ import (
 // assistant-carry-answers on, a launch of a member with a level and a
 // grant is carried, during a Pause too, where its owner reads it as
 // paused; its next sandbox is to be confined, and carry.set reaches the
-// store. Restarted with the option off over the same data, a new launch
+// store, where a call from no signed-in device is denied. Restarted with
+// the option off over the same data, a new launch
 // is not carried, the owner reads no carried state, carry.set answers
 // that carrying is off and a lift is refused; the session, whose sandbox
 // started confined, and a new subsession of it still start confined.
@@ -95,7 +96,11 @@ func TestCarryMarksAreTheStoresOnlyWhileCarryAnswersIsOn(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, perr = s.ssh.Local(ada.ID).Call(ctx, protocol.MethodAssistantCarrySet, params)
-		if perr == nil || (perr.Code == protocol.CodeUnavailable) == on {
+		want := protocol.CodeUnavailable
+		if on {
+			want = protocol.CodeDenied
+		}
+		if perr == nil || perr.Code != want {
 			t.Fatalf("option on %v: carry.set = %v", on, perr)
 		}
 		if err = s.Close(); err != nil {

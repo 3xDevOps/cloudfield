@@ -102,6 +102,14 @@ func TestACarriedSessionOnARealServer(t *testing.T) {
 		t.Fatalf("another member's Assistant reads the carried session's status = %s, %v; want the marked line", raw, perr)
 	}
 
+	var set protocol.RunCarry
+	if err = ada.Call(protocol.MethodAssistantCarrySet, protocol.CarrySetParams{RunID: root.ID, State: store.CarriedAskFirst, ExpectedVersion: 1}, &set); err != nil {
+		t.Fatalf("carry.set from the owner's signed-in device: %v", err)
+	}
+	if tree, err = db.CarriedTreeOf(ctx, e.ada.id, domain.RunID(root.ID)); err != nil || tree.State != store.CarriedAskFirst || tree.Version != 2 {
+		t.Fatalf("the mark after carry.set = %+v, %v; want ask_first at version 2", tree, err)
+	}
+
 	off := e.launch(t, bo, offTask, "fake")
 	if _, err = db.CarriedTreeOf(ctx, e.bo.id, domain.RunID(off.ID)); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("the mark of a launch with the Assistant off: %v; want none", err)
@@ -113,6 +121,10 @@ func TestACarriedSessionOnARealServer(t *testing.T) {
 	setUpForCarry(ctx, t, offSrv.srv.db, optionOff.ada.id, optionOff.ws.ID, false)
 	adaOff, _ := offSrv.control(t, optionOff.ada.key)
 	plain := optionOff.launch(t, adaOff, carriedTask, "fake")
+	var perrOff *protocol.Error
+	if err = adaOff.Call(protocol.MethodAssistantCarrySet, protocol.CarrySetParams{RunID: plain.ID, State: store.CarriedAskFirst, ExpectedVersion: 1}, nil); !errors.As(err, &perrOff) || perrOff.Code != protocol.CodeUnavailable {
+		t.Fatalf("carry.set from a signed-in device with the option off = %v; want unavailable", err)
+	}
 	if _, err = offSrv.srv.db.CarriedTreeOf(ctx, optionOff.ada.id, domain.RunID(plain.ID)); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("the mark of a launch with assistant-carry-answers off: %v; want none", err)
 	}
