@@ -172,7 +172,11 @@ func (s *Service) pushCarry(ctx context.Context, r *domain.Run, in *domain.RunIn
 		allow, deny := carry.Answers(carry.RequestStart)
 		answer = &Answer{Run: string(r.ID), Request: in.ID, Allow: allow, Deny: deny}
 	}
-	results, err := s.Deliver(ctx, in.For, Message{Title: RunTitle(r), Body: in.Title, URL: RequestLink(in.ID), Run: r.ID, Topic: in.ID, Urgent: true, Answer: answer})
+	waits := func(ctx context.Context) bool {
+		_, still, readErr := s.readCarry(ctx, r.ID, in.ID)
+		return readErr == nil && still != nil
+	}
+	results, err := s.Deliver(ctx, in.For, Message{Title: RunTitle(r), Body: in.Title, URL: RequestLink(in.ID), Run: r.ID, Topic: in.ID, Urgent: true, Answer: answer, Still: waits})
 	if err != nil {
 		slog.Warn("push: list subscriptions for a carry request; trying again later", "member", in.For, "error", err)
 		return time.After(retry)

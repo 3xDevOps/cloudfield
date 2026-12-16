@@ -3,6 +3,7 @@ package push
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -299,4 +300,43 @@ func TestAWithdrawnCarryRequestIsNotPushed(t *testing.T) {
 	h.publish(run, events.RunInputPayload{PendingInputs: []domain.RunInputRequest{start, force}})
 	phone.expect(t, notification{Title: "Fix the login form", Body: force.Title, Run: string(run.ID)})
 	phone.expectNone(t, testQuiet)
+}
+
+// TestACarryRequestClosedWhileOneDeviceStallsReachesNoOtherDevice: a carry
+// request decided while its push to the first device stalls is not sent to
+// the member's next device, and both devices are then cleared.
+func TestACarryRequestClosedWhileOneDeviceStallsReachesNoOtherDevice(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	laptop, phone := h.subscribe(h.ada), h.subscribe(h.ada)
+	laptop.slow.Store(true)
+	var once sync.Once
+	release := func() { once.Do(func() { laptop.slow.Store(false); close(laptop.release) }) }
+	t.Cleanup(release)
+	run := h.run(h.ada, "Fix the login form", domain.LaunchACP)
+	r := store.CarryRequest{RunID: run.ID, WorkspaceID: run.WorkspaceID, Kind: string(carry.RequestStart), CreatedAt: time.Now()}
+	if err := h.db.CreateCarryRequest(h.ctx, &r); err != nil {
+		t.Fatal(err)
+	}
+	start := carryInput(r.ID, "Start it?", h.ada.ID)
+	h.runs.set(run.ID, start)
+	h.publish(run, events.RunInputPayload{PendingInputs: []domain.RunInputRequest{start}})
+	select {
+	case got := <-laptop.received:
+		if got.Body != start.Title || got.Answer == nil {
+			t.Fatalf("the laptop's push = %+v, want the start request", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the laptop was not pushed the start request")
+	}
+
+	if _, err := h.db.WithdrawCarryStarts(h.ctx, run.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	h.runs.set(run.ID)
+	h.publish(run, events.RunInputPayload{})
+	release()
+	cleared := notification{Title: "Fix the login form", Body: clearedBody, Run: string(run.ID), Clear: true}
+	phone.expect(t, cleared)
+	laptop.expect(t, cleared)
 }

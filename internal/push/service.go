@@ -784,7 +784,7 @@ func (s *Service) routed(ctx context.Context, run *domain.Run, n *need) bool {
 	if err != nil || sum == nil {
 		return false
 	}
-	if results, err := s.deliverPayload(ctx, n.member, sum.payload, sum.topic, sum.urgency); failed(results, err) {
+	if results, err := s.deliverPayload(ctx, n.member, sum.payload, sum.topic, sum.urgency, nil); failed(results, err) {
 		slog.Warn("push: summary not delivered", "member", n.member, "error", errors.Join(err, deviceErrors(results)))
 	}
 	return true
