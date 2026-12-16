@@ -151,6 +151,10 @@ func peerByID(ctx context.Context, tx *sql.Tx, b peer.Binding, id string, now ti
 
 func peerAudit(ctx context.Context, tx *sql.Tx, p peer.Record, at time.Time) error {
 	entry := &AuditEntry{Member: p.Binding.Member, Method: "assistant.peer." + p.State, Via: "server", Target: p.ID, At: at}
+	// Only the attempt belongs in the sender's personal FYI audit.
+	if p.State == "unavailable" && p.EffectiveKind == "fyi" {
+		entry.Member = ""
+	}
 	if p.State == "pending" {
 		entry.Via = "assistant"
 		entry.Approval, entry.CardID = p.Binding.Approval, p.Binding.CardID
@@ -160,6 +164,9 @@ func peerAudit(ctx context.Context, tx *sql.Tx, p peer.Record, at time.Time) err
 
 // Reserve returns true only to the caller that should perform the work.
 func (s PeerStore) Reserve(ctx context.Context, b peer.Binding, r peer.Request) (PeerReceipt, bool, error) {
+	if r.Kind == "fyi" {
+		return PeerReceipt{}, false, peer.ErrInvalid
+	}
 	return s.reserve(ctx, b, r, nil)
 }
 
@@ -180,6 +187,13 @@ func (s PeerStore) reserve(ctx context.Context, b peer.Binding, r peer.Request, 
 			if !bytes.Equal(prior.hash, h[:]) {
 				return peer.ErrConflict
 			}
+			if r.Kind == "fyi" {
+				a, owner, err := PeerActors(ctx, tx, b, r)
+				if err != nil {
+					return err
+				}
+				return s.Check(ctx, tx, b, peer.Record{Binding: b, Request: r, EffectiveKind: r.Kind}, a, owner, nil)
+			}
 			receipt, err = s.receipt(ctx, tx, b, prior, now)
 			return err
 		}
@@ -195,6 +209,8 @@ func (s PeerStore) reserve(ctx context.Context, b peer.Binding, r peer.Request, 
 		switch r.Kind {
 		case "working_on", "owner_of", "status", "may_i":
 			deadline = now.Add(2 * time.Second)
+		case "fyi":
+			deadline = now.Add(24 * time.Hour)
 		}
 		p := peer.Record{ID: id, Binding: b, Request: r, EffectiveKind: r.Kind, State: "pending", CreatedAt: now, ExpiresAt: &deadline}
 		a, owner, policyErr := PeerActors(ctx, tx, b, r)
@@ -229,12 +245,13 @@ func (s PeerStore) reserve(ctx context.Context, b peer.Binding, r peer.Request, 
 		if err != nil {
 			return err
 		}
+		p.RecipientVisible = r.Kind == "fyi" && policyErr == nil
 		_, err = tx.ExecContext(ctx, `INSERT INTO peer_request
 			(id,from_member,origin,approval,card_id,workspace_id,to_member,kind,effective_kind,subject,
-			 topic_tag,note,idempotency_key,payload_hash,state,created_at,expires_at)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			 topic_tag,note,idempotency_key,payload_hash,state,created_at,expires_at,recipient_visible)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			p.ID, b.Member, b.Turn, b.Approval, b.CardID, r.Workspace, r.To, r.Kind, p.EffectiveKind, string(subject),
-			r.Topic, r.Note, r.Key, h[:], p.State, created, expires)
+			r.Topic, r.Note, r.Key, h[:], p.State, created, expires, p.RecipientVisible)
 		if err != nil {
 			return err
 		}
@@ -445,7 +462,7 @@ func (s PeerStore) receipt(ctx context.Context, tx *sql.Tx, b peer.Binding, p pe
 		return PeerReceipt{}, peer.ErrUnavailable
 	}
 	missing := PeerReceipt{ID: p.ID, State: "unavailable"}
-	if p.State == "unavailable" || p.revoked || p.deliveryStopped {
+	if p.Request.Kind == "fyi" || p.State == "unavailable" || p.revoked || p.deliveryStopped {
 		return missing, nil
 	}
 	if p.ExpiresAt != nil && !now.Before(*p.ExpiresAt) {
@@ -545,13 +562,13 @@ func (s PeerStore) prune(ctx context.Context, drain bool) error {
 			return err
 		}
 		rows, err := tx.QueryContext(ctx, `UPDATE peer_request SET state='unavailable', expires_at=NULL, closed_at=?
-			WHERE state='pending' AND (? OR expires_at<=?) RETURNING id,from_member`, now.UnixNano(), drain, now.UnixNano())
+			WHERE state='pending' AND (? OR expires_at<=?) RETURNING id,from_member,effective_kind`, now.UnixNano(), drain, now.UnixNano())
 		if err != nil {
 			return err
 		}
 		due, err := collect(rows, func(row interface{ Scan(...any) error }) (*peer.Record, error) {
 			p := &peer.Record{State: "unavailable"}
-			return p, row.Scan(&p.ID, &p.Binding.Member)
+			return p, row.Scan(&p.ID, &p.Binding.Member, &p.EffectiveKind)
 		})
 		if err != nil {
 			return err

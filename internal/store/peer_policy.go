@@ -325,13 +325,13 @@ func (s PeerPolicyStore) stopDelivery(ctx context.Context, tx *sql.Tx, scope str
 	}
 	at := s.Now()
 	rows, err := tx.QueryContext(ctx, `UPDATE peer_request SET state='unavailable',closed_at=?,expires_at=NULL,delivery_stopped=1
-		WHERE state IN ('pending','passed_to_person') AND `+scope+" RETURNING id,from_member", append([]any{at.UnixNano()}, args...)...)
+		WHERE state IN ('pending','passed_to_person') AND `+scope+" RETURNING id,from_member,effective_kind", append([]any{at.UnixNano()}, args...)...)
 	if err != nil {
 		return err
 	}
 	closed, err := collect(rows, func(row interface{ Scan(...any) error }) (*peer.Record, error) {
 		p := &peer.Record{State: "unavailable"}
-		return p, row.Scan(&p.ID, &p.Binding.Member)
+		return p, row.Scan(&p.ID, &p.Binding.Member, &p.EffectiveKind)
 	})
 	if err != nil {
 		return err
