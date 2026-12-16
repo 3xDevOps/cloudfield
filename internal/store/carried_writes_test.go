@@ -286,11 +286,36 @@ func TestANewSubsessionOfAnOldMarkIsNoWriterWithNoLaunchRule(t *testing.T) {
 	if db, err = Open(path); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = db.Close() })
+	var unruled *domain.Run
 	for parent, want := range map[*domain.Run]domain.MemberID{fallback: "", confined: m.ID} {
 		child := childOf(t, db, parent, m.ID, "after "+string(parent.ID))
-		if got, err := db.WroteCarried(ctx, child.ID); err != nil || got != want {
-			t.Fatalf("a new subsession of %s writes as carried for %q, %v; want %q", parent.ID, got, err, want)
+		if got, werr := db.WroteCarried(ctx, child.ID); werr != nil || got != want {
+			t.Fatalf("a new subsession of %s writes as carried for %q, %v; want %q", parent.ID, got, werr, want)
 		}
+		if parent == fallback {
+			unruled = child
+		}
+	}
+
+	// Started carrying again, the subsession started without the rule
+	// writes as carried, as written and as read at the next open.
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if db, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	mustMarked(t, db, unruled.ID, true, "a subsession of a tree carried earlier")
+	if err = db.StartCarrying(ctx, LaunchRule(time.Now)); err != nil {
+		t.Fatal(err)
+	}
+	mustWroteCarried(t, db, unruled.ID, m.ID, "a subsession started without the rule, once carrying starts again")
+	opened, err := readCarryScope(db.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !opened.wrote(unruled.ID) {
+		t.Error("the carry scope read at open does not hold the subsession started without the rule")
 	}
 }

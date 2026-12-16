@@ -85,6 +85,38 @@ func (d *DB) SetCarryLaunch(f CarryLaunch) {
 	d.launch.f.Store(&f)
 }
 
+// StartCarrying sets f as the launch rule and records each carried tree's
+// owner as the carried writer of every attached session of it that is
+// Marked by its root's row and has none, such as a subsession started
+// while no launch rule was set.
+func (d *DB) StartCarrying(ctx context.Context, f CarryLaunch) error {
+	d.SetCarryLaunch(f)
+	rows, err := d.db.QueryContext(ctx, `SELECT DISTINCT root_run_id FROM carried_trees WHERE state IN ('carried', 'ask_first')`)
+	if err != nil {
+		return fmt.Errorf("store: read the carried trees: %w", err)
+	}
+	var roots []domain.RunID
+	for rows.Next() {
+		var root domain.RunID
+		if err = rows.Scan(&root); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("store: read the carried trees: %w", err)
+		}
+		roots = append(roots, root)
+	}
+	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+		return fmt.Errorf("store: read the carried trees: %w", err)
+	}
+	return d.carryTx(ctx, func(tx *sql.Tx, adds *scopeAdds) error {
+		for _, root := range roots {
+			if err := stampTree(ctx, tx, adds, root); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // launchFor returns the launch rule for r, nil when there is none or r is
 // not a session its own member launched for themselves in person.
 func (d *DB) launchFor(r *domain.Run) *CarryLaunch {

@@ -635,7 +635,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	}); err != nil {
 		return nil, err
 	}
-	s.carry = s.newCarry(carryAnswers)
+	if s.carry, err = s.newCarry(ctx, carryAnswers); err != nil {
+		return nil, err
+	}
 	mem.SetCarriedReads(s.carry)
 	s.disk = newStorageGauge(Deps{DataDir: cfg.DataDir, Spares: s.db.WithSpares(), Runs: s.sched, Runtime: s.rt})
 	authMu := &ctxlock.Mutex{}
