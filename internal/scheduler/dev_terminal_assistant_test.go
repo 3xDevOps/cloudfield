@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -144,5 +145,69 @@ func TestFailedAcquireLeavesNoLease(t *testing.T) {
 	}
 	if snap, held := e.sched.cfg.Control.SurfaceStatus(string(run.ID), surface); held {
 		t.Fatalf("the failed acquire left the terminal held: %+v", snap)
+	}
+}
+
+// TestAssistantCallBuildsNoSandboxOnWake: an Assistant call that finds a
+// sleeping session's sandbox removed builds no new one, while it wakes or
+// tries the wake again.
+func TestAssistantCallBuildsNoSandboxOnWake(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newSaveEnv(t, false, func(cfg *Config) { cfg.Control = control.New(control.Config{}) })
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchTUI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the container running", func() bool { return containerState(e.container(t, run.ID)) == "running" })
+	e.sched.mu.Lock()
+	e.sched.runs[run.ID].activity = domain.ActivityAnswered
+	e.sched.mu.Unlock()
+	e.sleepRun(t, run.ID)
+	removed := e.container(t, run.ID)
+	e.rt.mu.Lock()
+	delete(e.rt.containers, removed.id)
+	e.rt.mu.Unlock()
+	raw, err := json.Marshal(protocol.DevTerminalStartParams{DevRunParams: protocol.DevRunParams{RunID: string(run.ID)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assistant := control.Principal{Kind: control.PrincipalAssistant, MemberID: e.member.ID}
+	_, err = e.sched.CallDevelopment(t.Context(), run.ID, assistant, protocol.MethodDevTerminalStart, raw, func() error { return nil })
+	if err == nil || !strings.Contains(err.Error(), "the session has no sandbox; resume it first") {
+		t.Fatalf("Assistant start on a removed sleeping sandbox = %v", err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if sandbox := e.sched.Sandbox(run.ID); e.rt.byName(string(run.ID)) != nil || sandbox.State != protocol.SandboxNone {
+		t.Fatalf("after the Assistant's start: sandbox %+v; want none", sandbox)
+	}
+}
+
+// TestAssistantCallBuildsNoSandboxAfterARelease: a release that lands
+// after an Assistant call's check leaves the session without a sandbox,
+// and neither the start nor the wake that follow build one.
+func TestAssistantCallBuildsNoSandboxAfterARelease(t *testing.T) {
+	t.Parallel()
+	e := newReportingEnv(t, func(cfg *Config) {
+		cfg.RunReleaseAfter = time.Hour
+		cfg.captureAnswer = 50 * time.Millisecond
+		cfg.Control = control.New(control.Config{})
+	})
+	run := e.idleSession(t)
+	e.unused(run.ID)
+	e.releasePasses(t, run.ID)
+	e.waitReleased(t, run.ID)
+	ctx := withoutSandboxBuild(t.Context())
+	if err := e.sched.startingSandbox(ctx, run.ID); !errors.Is(err, errSandboxNotLive) {
+		t.Fatalf("start with no sandbox = %v, want %v", err, errSandboxNotLive)
+	}
+	if release, err := e.sched.holdAwake(ctx, run.ID); !errors.Is(err, errSandboxNotLive) {
+		if err == nil {
+			release()
+		}
+		t.Fatalf("wake with no sandbox = %v, want %v", err, errSandboxNotLive)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if state := e.sched.Sandbox(run.ID).State; state != protocol.SandboxNone {
+		t.Fatalf("sandbox after the refused calls = %s, want none", state)
 	}
 }

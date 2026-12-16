@@ -575,6 +575,14 @@ the Assistant's start refuses rather than close it:
 scheduler: shell limit reached: starting a shell would close the ended tab tab-2 and its output; start one yourself with New shell in the session's Terminal tab, which takes that tab's place
 ```
 
+A drive card wakes a sleeping session but never builds it a sandbox. A
+session with none, released or with its sandbox removed while it slept,
+refuses the card's call; resume the session first:
+
+```text
+scheduler: the session has no live environment: the session has no sandbox; resume it first
+```
+
 A resize or stop card pins the shell's incarnation, shown as its first 32
 hex digits. A shell started again under the same name runs nothing:
 `Not run: terminal tab-1 changed after this card was made.`
