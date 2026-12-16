@@ -24,7 +24,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Agent project settings at the reset (ASK 46) | landed | 0 | two rounds, a security read and two reads of its fixes done | 0 |
 | Work strip and start request pictures | landed; pictures at `94a83b2dd` in the PR | 0 | two rounds, a security read and a design review done | 0 |
 | Wiring, first step (ASK 54 ruled: build) | building on `cloudfield/c1b-wiring-1` (lane D), eleven items in six commits, nothing acts with the option off | 0 | not reviewed; two readers and a security pass of its own | 8-14 |
-| Early whole-release read (ASK 54 ruled) | release at `0ce73bd48` | reading | two readers, one Codex | 2-4 |
+| Early whole-release read (ASK 54 ruled) | release at `0ce73bd48` | 4 from the first reader (2 medium, 1 medium-low, 1 low), with lanes B, D and F; second reader still reading | fixes on lane branches, read again at the final whole-release pass | 3-6 |
 
 Release branch `cloudfield/c1b-answers` is at `0ce73bd48` and holds main `4ad58ef8c`. Migrations by position: main's end at v178; ours are v179 grant store, v180 setup, v181 to v183 carried sets, v184 the setup time. They move behind W1's and any other that merges first; re-checked right before the PR leaves draft.
 
