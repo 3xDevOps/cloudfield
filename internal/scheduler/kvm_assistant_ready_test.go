@@ -5,7 +5,6 @@ package scheduler
 import (
 	"bufio"
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -17,7 +16,7 @@ import (
 // run in the ready VM, so the image id a VM's inspect reports equals the one
 // the image store names for the image now.
 func TestKVMAStartTakesTheReadyAssistantVM(t *testing.T) {
-	assistantDir := filepath.Join(t.TempDir(), "assistant")
+	assistantDir := assistantTempDir(t)
 	e, vms := kvmScheduler(t, func(c *Config) {
 		c.AssistantDir = assistantDir
 		_, c.AssistantIssuer = newFakeIssuer(t)
@@ -46,7 +45,7 @@ func TestKVMAStartTakesTheReadyAssistantVM(t *testing.T) {
 			cancel()
 			_ = live.Detach()
 		}
-		exec, err := e.sched.StartAssistantExec(ctx, member, "claude", runtime.ExecSpec{
+		exec, err := e.sched.StartAssistantExec(ctx, member, "claude", "", runtime.ExecSpec{
 			Argv: []string{"/bin/sh", "-c", "echo up; exec cat"}, CreationKey: "assistant-kvm-ready",
 		}, func() {})
 		if err != nil {

@@ -123,6 +123,34 @@ func TestAnInPersonQuestionIsLeftToAPerson(t *testing.T) {
 	}
 }
 
+// TestATurnTheAssistantStartedRecordsAPickOnAnInPersonQuestion: in a
+// turn the Assistant started on its own, an option for a question marked
+// in_person goes to its door, which only records it as a pick; a question
+// with pictures, a group or a later version is still refused before it,
+// and no answer reaches the session.
+func TestATurnTheAssistantStartedRecordsAPickOnAnInPersonQuestion(t *testing.T) {
+	caller := &attentionCaller{}
+	var doors []string
+	recorded := &protocol.Error{Code: protocol.CodeDenied, Message: "Recorded as your pick for question q-person; the person answers it."}
+	s := &Server{Caller: caller, Member: "m1", Wake: true, Confirm: func(_ context.Context, c protocol.AssistantConfirmation) error {
+		doors = append(doors, string(c.Params))
+		return recorded
+	}}
+	req := protocol.Request{Method: protocol.MethodQuestionAnswer, Params: json.RawMessage(`{"question_id":"q-person","option_id":"a"}`)}
+	if _, perr := s.dispatch(t.Context(), req); perr != recorded || len(doors) != 1 {
+		t.Fatalf("an option for an in-person question from a wake turn = %v after %d door calls, want it recorded at the door", perr, len(doors))
+	}
+	for _, id := range []string{"q-pictures", "q-group", "q-v2"} {
+		req := protocol.Request{Method: protocol.MethodQuestionAnswer, Params: json.RawMessage(`{"question_id":"` + id + `","option_id":"a"}`)}
+		if _, perr := s.dispatch(t.Context(), req); perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "so the Assistant cannot answer it") {
+			t.Fatalf("answer to %s from a wake turn = %v, want it refused before the door", id, perr)
+		}
+	}
+	if len(doors) != 1 || slices.Contains(caller.calls, protocol.MethodQuestionAnswer) {
+		t.Fatalf("door calls %v and session calls %v, want only the in-person pick at the door and no answer", doors, caller.calls)
+	}
+}
+
 // TestAPersonOnlyQuestionIsRefusedWithAssistantAccess: with the
 // assistant-access option on, in a conversation that read outside text, an
 // answer to a question with pictures, a group, a later version or the
@@ -175,5 +203,76 @@ func TestAWatchTheServerWouldRefuseIsRefusedBeforeACard(t *testing.T) {
 	}
 	if cards != 0 || len(caller.calls) != 0 {
 		t.Fatalf("refused watches raised %d cards and called %v", cards, caller.calls)
+	}
+}
+
+// TestAPickCarriesItsReasonOffTheCall: in a turn the Assistant started on
+// its own, a reason on question.answer or run.input.respond is taken off
+// the call and given to its door as the pick's reason; in a person's own
+// turn it stays in the call's params, as before.
+func TestAPickCarriesItsReasonOffTheCall(t *testing.T) {
+	for _, tc := range []struct {
+		method, params, want string
+	}{
+		{protocol.MethodQuestionAnswer, `{"question_id":"q-1","option_id":"merge","reason":"the tests pass"}`, `{"option_id":"merge","question_id":"q-1"}`},
+		{protocol.MethodRunInputRespond, `{"run_id":"run-1","request_id":"req-1","option_id":"once","reason":"the tests pass"}`,
+			`{"option_id":"once","request_id":"req-1","run_id":"run-1"}`},
+	} {
+		for _, wake := range []bool{true, false} {
+			caller := &attentionCaller{}
+			var got []protocol.AssistantConfirmation
+			s := &Server{Caller: caller, Member: "m1", Wake: wake, Delegates: func(context.Context) (bool, error) { return true, nil },
+				Confirm: func(_ context.Context, c protocol.AssistantConfirmation) error {
+					got = append(got, c)
+					return &protocol.Error{Code: protocol.CodeDenied, Message: "recorded"}
+				}}
+			_, _ = s.dispatch(t.Context(), protocol.Request{Method: tc.method, Params: json.RawMessage(tc.params)})
+			if len(got) != 1 {
+				t.Fatalf("%s, wake %v: %d door calls, want one", tc.method, wake, len(got))
+			}
+			wantReason, wantParams := "the tests pass", tc.want
+			if !wake {
+				wantReason, wantParams = "", tc.params
+			}
+			var params any
+			_ = json.Unmarshal(got[0].Params, &params)
+			canon, _ := json.Marshal(params)
+			var want any
+			_ = json.Unmarshal([]byte(wantParams), &want)
+			wantCanon, _ := json.Marshal(want)
+			if got[0].Reason != wantReason || string(canon) != string(wantCanon) {
+				t.Fatalf("%s, wake %v: door got reason %q, params %s; want %q, %s", tc.method, wake, got[0].Reason, canon, wantReason, wantCanon)
+			}
+		}
+	}
+}
+
+// TestAnAnswerNamesAnOptionOrWordsNotBoth: every tool socket refuses a
+// question.answer with both option_id and text before any card or door,
+// with the server's own message.
+func TestAnAnswerNamesAnOptionOrWordsNotBoth(t *testing.T) {
+	for _, tc := range []struct {
+		method, params, refusal string
+	}{
+		{protocol.MethodQuestionAnswer, `{"question_id":"q-1","option_id":"merge","text":"long names read better"}`, "one of option_id and text is required"},
+		{protocol.MethodRunInputRespond, `{"run_id":"r-1","request_id":"p-1","option_id":"allow","text":"why"}`,
+			"run.input.respond: a request is answered by option_id alone; it takes no text"},
+	} {
+		for _, wake := range []bool{true, false} {
+			caller := &attentionCaller{}
+			var doors int
+			s := &Server{Caller: caller, Member: "m1", Wake: wake, Delegates: func(context.Context) (bool, error) { return true, nil },
+				Confirm: func(context.Context, protocol.AssistantConfirmation) error {
+					doors++
+					return nil
+				}}
+			_, perr := s.dispatch(t.Context(), protocol.Request{Method: tc.method, Params: json.RawMessage(tc.params)})
+			if perr == nil || perr.Code != protocol.CodeInvalidParams || perr.Message != tc.refusal {
+				t.Fatalf("%s with an option and words, wake %v = %v; want %q", tc.method, wake, perr, tc.refusal)
+			}
+			if doors != 0 || slices.Contains(caller.calls, tc.method) {
+				t.Fatalf("%s, wake %v: %d door calls and session calls %v; want none", tc.method, wake, doors, caller.calls)
+			}
+		}
 	}
 }

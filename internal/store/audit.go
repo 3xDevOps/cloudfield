@@ -56,6 +56,9 @@ type AuditEntry struct {
 	GrantID      string
 	GrantVersion int
 	CardID       string
+	// Pending marks an entry written before its call ran, whose outcome
+	// FinishAudit has not recorded yet.
+	Pending bool
 }
 
 // AuditQuery selects audit entries, newest first: Member's alone unless
@@ -82,6 +85,9 @@ type AuditQuery struct {
 
 type AuditStore interface {
 	AddAudit(ctx context.Context, e *AuditEntry) error
+	// FinishAudit records the outcome of the pending entry seq: e's
+	// fields, with Pending cleared.
+	FinishAudit(ctx context.Context, seq int64, e *AuditEntry) error
 	ListAudit(ctx context.Context, q AuditQuery) ([]*AuditEntry, error)
 }
 
@@ -102,16 +108,30 @@ func (d *DB) AddAudit(ctx context.Context, e *AuditEntry) error {
 	return nil
 }
 
+func (d *DB) FinishAudit(ctx context.Context, seq int64, e *AuditEntry) error {
+	res, err := d.db.ExecContext(ctx, `UPDATE audit SET workspace_id = ?, target = ?, code = ?, security = ?,
+		origin = ?, need_key = ?, approval = ?, grant_id = ?, grant_version = ?, card_id = ?, pending = 0
+		WHERE seq = ? AND pending = 1`,
+		e.WorkspaceID, e.Target, e.Code, e.Security, e.Origin, e.NeedKey, e.Approval, e.GrantID, e.GrantVersion, e.CardID, seq)
+	if err != nil {
+		return fmt.Errorf("store: finish audit %d: %w", seq, err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return fmt.Errorf("store: finish audit %d: no pending entry (%d rows, %v)", seq, n, err)
+	}
+	return nil
+}
+
 func addAudit(ctx context.Context, q execer, e *AuditEntry) error {
 	at, err := encodeTime(e.At)
 	if err != nil {
 		return fmt.Errorf("store: add audit: %w", err)
 	}
 	res, err := q.ExecContext(ctx, `INSERT INTO audit (ts, member_id, via, connector_id, client, method, workspace_id, target, code, security,
-		origin, need_key, approval, grant_id, grant_version, card_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		origin, need_key, approval, grant_id, grant_version, card_id, pending)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		at, e.Member, e.Via, e.ConnectorID, e.Client, e.Method, e.WorkspaceID, e.Target, e.Code, e.Security,
-		e.Origin, e.NeedKey, e.Approval, e.GrantID, e.GrantVersion, e.CardID)
+		e.Origin, e.NeedKey, e.Approval, e.GrantID, e.GrantVersion, e.CardID, e.Pending)
 	if err != nil {
 		return fmt.Errorf("store: add audit: %w", err)
 	}
@@ -159,7 +179,7 @@ func removeConnectors(ctx context.Context, tx *sql.Tx, where string, args ...any
 
 func (d *DB) ListAudit(ctx context.Context, q AuditQuery) ([]*AuditEntry, error) {
 	query, args := `SELECT seq, ts, member_id, via, connector_id, client, method, workspace_id, target, code, security,
-		origin, need_key, approval, grant_id, grant_version, card_id FROM audit WHERE 1 = 1`, []any{}
+		origin, need_key, approval, grant_id, grant_version, card_id, pending FROM audit WHERE 1 = 1`, []any{}
 	if q.Member != "" {
 		query += ` AND (member_id = ?` + strings.Repeat(` OR workspace_id = ?`, len(q.Workspaces)) + `)`
 		args = append(args, q.Member)
@@ -207,7 +227,7 @@ func (d *DB) ListAudit(ctx context.Context, q AuditQuery) ([]*AuditEntry, error)
 			at int64
 		)
 		if err := rows.Scan(&e.Seq, &at, &e.Member, &e.Via, &e.ConnectorID, &e.Client, &e.Method, &e.WorkspaceID, &e.Target, &e.Code, &e.Security,
-			&e.Origin, &e.NeedKey, &e.Approval, &e.GrantID, &e.GrantVersion, &e.CardID); err != nil {
+			&e.Origin, &e.NeedKey, &e.Approval, &e.GrantID, &e.GrantVersion, &e.CardID, &e.Pending); err != nil {
 			return nil, fmt.Errorf("store: scan audit: %w", err)
 		}
 		e.At = decodeTime(at)

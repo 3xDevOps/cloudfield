@@ -217,6 +217,68 @@ func readStream(r io.Reader) <-chan string {
 	return lines
 }
 
+func TestDockerManagedExecCreatedRunsBeforeTheCommand(t *testing.T) {
+	d := newTestDocker(t)
+	binary := buildStagedHelper(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	id := createContainer(t, d, Spec{
+		Name:  fmt.Sprintf("it-created-exec-%d", time.Now().UnixNano()),
+		Image: testImage, TTY: true,
+		Command: []string{"/bin/sh", "-c", "exec sleep 300"},
+		Mounts:  []Mount{{HostPath: binary, ContainerPath: coordtransport.CLIPath, ReadOnly: true}},
+	})
+	if err := d.Start(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	refused := errors.New("record the exec: disk full")
+	_, err := d.StartExecPipe(ctx, id, ExecSpec{CreationKey: "refused", Argv: []string{"touch", "/tmp/refused"},
+		Created: func(ExecIdentity) error { return refused }})
+	if !errors.Is(err, refused) {
+		t.Fatalf("StartExecPipe = %v, want Created's error", err)
+	}
+	var seen []ExecIdentity
+	check, err := d.StartExecPipe(ctx, id, ExecSpec{CreationKey: "check", Argv: []string{"test", "!", "-e", "/tmp/refused"},
+		Created: func(identity ExecIdentity) error {
+			seen = append(seen, identity)
+			return nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer check.Detach()
+	status, err := check.Wait(ctx)
+	if err != nil || status.Code != 0 {
+		t.Fatalf("the refused command ran: %+v, %v", status, err)
+	}
+	if len(seen) != 1 || seen[0] != check.Identity() {
+		t.Fatalf("Created got %+v, want once %+v", seen, check.Identity())
+	}
+	// The identity Created gets already recovers and stops the exec.
+	_, err = d.StartExecPipe(ctx, id, ExecSpec{CreationKey: "recovered", Argv: []string{"touch", "/tmp/recovered"},
+		Created: func(identity ExecIdentity) error {
+			recovered, recoverErr := d.RecoverExec(ctx, identity)
+			if recoverErr != nil {
+				return fmt.Errorf("recover: %w", recoverErr)
+			}
+			if _, stopErr := recovered.Stop(ctx, 0); stopErr != nil {
+				return fmt.Errorf("stop: %w", stopErr)
+			}
+			return nil
+		}})
+	if err == nil || strings.Contains(err.Error(), "recover:") || strings.Contains(err.Error(), "stop:") {
+		t.Fatalf("StartExecPipe of an exec stopped in Created = %v, want its start refused", err)
+	}
+	after, err := d.StartExecPipe(ctx, id, ExecSpec{CreationKey: "after", Argv: []string{"test", "!", "-e", "/tmp/recovered"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer after.Detach()
+	if status, err = after.Wait(ctx); err != nil || status.Code != 0 {
+		t.Fatalf("the stopped command ran: %+v, %v", status, err)
+	}
+}
+
 // TestDockerManagedExecForgottenByDocker: dockerd restarted with
 // live-restore forgets every exec, while the processes keep running. A
 // forgotten exec is recovered, stopped and read from its helper; only a

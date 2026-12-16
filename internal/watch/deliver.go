@@ -168,14 +168,15 @@ func (s *Service) withdraw(ctx context.Context, member domain.MemberID, n *store
 	}
 	attempts := n.PushAttempts + 1
 	next := s.now().Add(backoff(attempts))
-	if err := s.store.SetWatchPush(ctx, n.ID, store.WatchPushWithdraw, attempts, &next, nil); err != nil {
+	if err = s.store.SetWatchPush(ctx, n.ID, store.WatchPushWithdraw, attempts, &next, nil); err != nil {
 		return fmt.Errorf("notice %s: %w", n.ID, err)
 	}
 	m := push.Message{Title: n.Title, URL: n.Link, Topic: topicOf(n), Clear: true}
 	if w.TargetKind == protocol.WatchTargetRun {
 		m.Run = w.RunID
 	}
-	status, detail := pushOutcome(s.push.Deliver(ctx, member, m))
+	results, err := s.push.Deliver(ctx, member, m)
+	status, detail := pushOutcome(results, err, followed(w) || w.Held)
 	switch {
 	case status == protocol.WatchStatusFailed && attempts < maxPushAttempts:
 		slog.Warn("watch: withdraw a push; trying again", "notice", n.ID, "at", next, "error", detail)
@@ -304,7 +305,7 @@ func (s *Service) send(ctx context.Context, member domain.MemberID, n *store.Wat
 		return fmt.Errorf("notice %s: %w", n.ID, err)
 	}
 	results, joined, err := s.push.Push(ctx, member, noticeMessage(n, w), n.Condition == protocol.WatchNeedsYou)
-	status, detail := pushOutcome(results, err)
+	status, detail := pushOutcome(results, err, followed(w) || w.Held)
 	if status == protocol.WatchStatusDelivered && joined {
 		detail = store.WatchPushSummarized + ": " + detail
 	}
@@ -344,7 +345,10 @@ func (s *Service) withdrawIfEnded(ctx context.Context, id string) error {
 	return s.withdrawEnded(ctx, w, held)
 }
 
-func pushOutcome(results []push.DeviceResult, err error) (string, string) {
+// pushOutcome is the status and detail of a push. kindOnly, for a watch
+// the server made, names each device's failure by its kind only: a push
+// service's answer can name the subscription.
+func pushOutcome(results []push.DeviceResult, err error, kindOnly bool) (string, string) {
 	if err != nil {
 		return protocol.WatchStatusFailed, err.Error()
 	}
@@ -357,7 +361,7 @@ func pushOutcome(results []push.DeviceResult, err error) (string, string) {
 		if r.Status == push.DeviceDelivered {
 			delivered++
 		} else if r.Err != nil {
-			failures = append(failures, r.Err.Error())
+			failures = append(failures, deviceFailure(r.Err, kindOnly))
 		}
 	}
 	if delivered == 0 {
@@ -371,6 +375,18 @@ func pushOutcome(results []push.DeviceResult, err error) (string, string) {
 		detail += "; not delivered to the others: " + strings.Join(failures, "; ")
 	}
 	return protocol.WatchStatusDelivered, detail
+}
+
+func deviceFailure(err error, kindOnly bool) string {
+	if !kindOnly {
+		return err.Error()
+	}
+	for _, kind := range []error{push.ErrInvalid, push.ErrDelivery} {
+		if errors.Is(err, kind) {
+			return kind.Error()
+		}
+	}
+	return "push: not delivered"
 }
 
 // settle records n's push state and delivery row, and tells w's owner.

@@ -31,6 +31,14 @@ type fakeStore struct {
 	reads    int
 	// engagedErr is DelegateEngaged's fault.
 	engagedErr error
+	// heldSince is the member's hold, and settingsErr AssistantSettings's
+	// fault.
+	heldSince   *time.Time
+	settingsErr error
+}
+
+func (f *fakeStore) AssistantSettings(context.Context, domain.MemberID) (store.AssistantSettings, error) {
+	return store.AssistantSettings{HeldSince: f.heldSince}, f.settingsErr
 }
 
 func (f *fakeStore) DelegateEngaged(context.Context, domain.MemberID) (bool, error) {
@@ -91,7 +99,7 @@ func questionScopes(q *store.Question) []string {
 }
 
 func decider(f *fakeStore) *Decider {
-	return &Decider{Store: f, Scopes: scopes, QuestionScopes: questionScopes, Now: func() time.Time { return now }}
+	return &Decider{Store: f, Scopes: scopes, QuestionScopes: questionScopes, Now: func() time.Time { return now }, Holds: true}
 }
 
 func covered() *fakeStore {
@@ -404,6 +412,48 @@ func TestResumeOfAnEndedSessionNeedsTheLaunchCapability(t *testing.T) {
 		got, err := decider(f).Decide(t.Context(), Call{Origin: Origin{Running: true}, Member: "m1", Method: protocol.MethodRunResume, Params: json.RawMessage(`{"run_id":"run-1"}`)})
 		if reason := string(want) + " is not granted in this release"; err != nil || got.Kind != Rules || got.Reason != reason {
 			t.Errorf("run.resume of a %s session = %+v, %v; want Rules with %q", status, got, err, reason)
+		}
+	}
+}
+
+// TestHeldCallsGetACard: while the hold that turning the Assistant off
+// wrote stands, a confirmed call from a running turn gets a card whatever
+// rule, grant or auto-approval covers it; an unconfirmed call is decided as
+// before, and a hold that cannot be read passes nothing.
+func TestHeldCallsGetACard(t *testing.T) {
+	t.Parallel()
+	since := now.Add(-time.Hour)
+	person := Origin{Name: "person", Running: true}
+	for _, c := range []Call{
+		{Origin: person, Member: "m1", Method: protocol.MethodRunLaunch, Params: json.RawMessage(`{"workspace_id":"ws-1"}`), Confirmed: true},
+		{Origin: person, Member: "m1", Method: protocol.MethodQuestionAnswer, Params: json.RawMessage(answer), Confirmed: true},
+	} {
+		f := covered()
+		before, err := decider(f).Decide(t.Context(), c)
+		if err != nil || before.Kind == CardOnly {
+			t.Fatalf("%s unheld = %+v, %v; want it decided without the hold", c.Method, before, err)
+		}
+		f.heldSince = &since
+		got, err := decider(f).Decide(t.Context(), c)
+		if err != nil || got.Kind != CardOnly || !strings.HasPrefix(got.Reason, "held since "+since.UTC().Format(time.RFC3339)+": ") {
+			t.Fatalf("%s held = %+v, %v; want a card with the hold time", c.Method, got, err)
+		}
+		unconfirmed := c
+		unconfirmed.Confirmed = false
+		f.heldSince = nil
+		want, _ := decider(f).Decide(t.Context(), unconfirmed)
+		f.heldSince = &since
+		if got, _ = decider(f).Decide(t.Context(), unconfirmed); got.Kind != want.Kind {
+			t.Fatalf("%s unconfirmed held = %+v, want %+v as unheld", c.Method, got, want)
+		}
+		off := decider(f)
+		off.Holds = false
+		if got, err = off.Decide(t.Context(), c); err != nil || got != before {
+			t.Fatalf("%s held with assistant-wake off = %+v, %v; want %+v, as unheld", c.Method, got, err, before)
+		}
+		f.settingsErr = errors.New("disk I/O error")
+		if got, err = decider(f).Decide(t.Context(), c); err == nil || got.Kind != CardOnly {
+			t.Fatalf("%s with an unreadable hold = %+v, %v; want a card and the error", c.Method, got, err)
 		}
 	}
 }

@@ -64,6 +64,13 @@ type unsure struct{ error }
 
 func (u unsure) Unwrap() error { return u.error }
 
+// busy wraps a send the push service did not take and may take later: too
+// many requests, a failure of its own, or no connection to it at all, as
+// when its name does not resolve.
+type busy struct{ error }
+
+func (b busy) Unwrap() error { return b.error }
+
 // errGone means the push service no longer has the subscription.
 var errGone = errors.New("the push service no longer has this subscription")
 
@@ -262,7 +269,11 @@ func (k *vapidKey) send(ctx context.Context, client *http.Client, to *target, pa
 		if errors.As(err, &urlErr) {
 			err = urlErr.Err
 		}
-		return unsure{fmt.Errorf("%s: %w", to.endpoint.Host, err)}
+		err = fmt.Errorf("%s: %w", to.endpoint.Host, err)
+		if dial := new(net.OpError); errors.As(err, &dial) && dial.Op == "dial" {
+			return busy{err}
+		}
+		return unsure{err}
 	}
 	defer resp.Body.Close() //nolint:errcheck // nothing to do about a failed close of a read body
 	switch {
@@ -272,7 +283,11 @@ func (k *vapidKey) send(ctx context.Context, client *http.Client, to *target, pa
 		return errGone
 	}
 	detail, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-	return fmt.Errorf("%s answered %s: %s", to.endpoint.Host, resp.Status, strings.TrimSpace(string(detail)))
+	err = fmt.Errorf("%s answered %s: %s", to.endpoint.Host, resp.Status, strings.TrimSpace(string(detail)))
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+		return busy{err}
+	}
+	return err
 }
 
 // newClient returns the client messages are sent with. A subscription's

@@ -5,7 +5,6 @@ package scheduler
 import (
 	"bufio"
 	"context"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -29,7 +28,7 @@ func TestIntegrationReadyContainerStartsClean(t *testing.T) {
 		t.Skipf("Docker is unavailable: %v", err)
 	}
 	t.Cleanup(func() { _ = docker.Close() })
-	assistantDir := filepath.Join(t.TempDir(), "assistant")
+	assistantDir := assistantTempDir(t)
 	e := newTestEnv(t, func(c *Config) {
 		c.Runtime = docker
 		c.AssistantDir = assistantDir
@@ -53,7 +52,7 @@ func TestIntegrationReadyContainerStartsClean(t *testing.T) {
 	// "end", and its container.
 	start := func(script string) (string, runtime.ManagedExec) {
 		t.Helper()
-		exec, startErr := e.sched.StartAssistantExec(ctx, member, "claude", runtime.ExecSpec{
+		exec, startErr := e.sched.StartAssistantExec(ctx, member, "claude", "", runtime.ExecSpec{
 			Argv: []string{"/bin/sh", "-c", script + "; echo end; exec cat"}, CreationKey: "assistant-integration",
 		}, func() { t.Error("the installed adapter was installed again") })
 		if startErr != nil {

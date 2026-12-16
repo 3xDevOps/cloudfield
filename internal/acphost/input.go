@@ -31,6 +31,8 @@ type agentInput struct {
 	// writer that records them.
 	promptTag, steerTag string
 	promptTurn          int64
+	// written is Config.OnPromptWritten.
+	written func(turn int64, err error)
 }
 
 // keeperWriter is a keeper attachment: it records what a request delivers
@@ -85,6 +87,9 @@ func (in *agentInput) Write(p []byte) (int, error) {
 			in.unsent = nil
 		}
 		in.mu.Unlock()
+		if in.written != nil && method == acp.AgentMethodSessionPrompt {
+			in.written(turn, err)
+		}
 	}
 	return n, err
 }

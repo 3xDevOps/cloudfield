@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -88,6 +89,55 @@ func TestATransferEndsTheEarlierOwnersHeldWatch(t *testing.T) {
 	for id, want := range map[string]string{handed: "expired", transferred: "expired", asked: "active"} {
 		if got, err := db.GetWatch(ctx, id); err != nil || got.State != want || got.Held {
 			t.Fatalf("watch %s after the transfers = %+v, %v; want %s and not held", id, got, err, want)
+		}
+	}
+}
+
+// A watch is held only while its member owns its session, adopted: a
+// held create, a held renewal and HoldWatch on a session that changed
+// hands are refused and write nothing.
+func TestAWatchIsHeldOnlyOnTheMembersOwnSession(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := openTestDB(t)
+	ws := mustCreateWorkspace(t, db)
+	ada, bob := mustCreateMember(t, db), mustCreateMember(t, db)
+	run := mustCreateRun(t, db, ws.ID, ada.ID, domain.RunRunning)
+	now := time.Now().UTC()
+	watch := func(key string, held bool) *Watch {
+		return &Watch{MemberID: ada.ID, WorkspaceID: ws.ID, TargetKind: "run", RunID: run.ID, Conditions: []string{"needs_you"},
+			Source: "assistant", State: "active", IdempotencyKey: key, CreatedAt: now, UpdatedAt: now, ExpiresAt: now.Add(time.Hour), Held: held}
+	}
+	asked, expired := watch("asked", false), watch("expired", false)
+	for _, w := range []*Watch{asked, expired} {
+		if err := db.CreateWatch(ctx, w); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expired.State = "expired"
+	if err := db.UpdateWatch(ctx, expired); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.TransferRun(ctx, run.ID, bob.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := db.CreateWatch(ctx, watch("new", true)); !errors.Is(err, ErrNotOwned) {
+		t.Fatalf("a held watch on a session handed on = %v; want ErrNotOwned", err)
+	}
+	if _, err := db.GetWatchByIdempotencyKey(ctx, ada.ID, "new"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("the refused watch = %v; want none written", err)
+	}
+	expired.State, expired.Held = "active", true
+	if err := db.UpdateWatch(ctx, expired); !errors.Is(err, ErrNotOwned) {
+		t.Fatalf("a held renewal on a session handed on = %v; want ErrNotOwned", err)
+	}
+	if err := db.HoldWatch(ctx, asked.ID); !errors.Is(err, ErrNotOwned) {
+		t.Fatalf("holding a watch on a session handed on = %v; want ErrNotOwned", err)
+	}
+	for id, want := range map[string]string{asked.ID: "active", expired.ID: "expired"} {
+		if got, err := db.GetWatch(ctx, id); err != nil || got.State != want || got.Held {
+			t.Fatalf("watch %s after the refusals = %+v, %v; want %s and not held", id, got, err, want)
 		}
 	}
 }

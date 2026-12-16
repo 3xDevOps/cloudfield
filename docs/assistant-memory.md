@@ -229,7 +229,10 @@ auto-approval) and an index of your active entries, at most 16 KiB in
 all. When everything does not fit, enforced rules are left out first,
 since the server checks them anyway. The server writes it again when the
 Assistant opens a conversation and after a Forget; the Assistant cannot
-edit it.
+edit it. A turn the Assistant starts on its own
+([While you are away](assistant.md#while-you-are-away)) loads none of it:
+the server writes the instructions alone to `CLAUDE.md` and `AGENTS.md`
+and removes `MEMORY.md`, which the next conversation writes again.
 
 ## Privacy
 

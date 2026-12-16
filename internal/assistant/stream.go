@@ -67,7 +67,7 @@ func (s *Service) Subscribe(ctx context.Context, id domain.MemberID, afterSeq, v
 			state := live.acp.State()
 			out.ACPStream = scheduler.ACPStream{
 				Replay: replay.Items, Reset: replay.Reset, TruncatedBefore: replay.TruncatedBefore, Epoch: Epoch(generation, replay.Epoch),
-				Seq: replay.Seq, OldestSeq: replay.OldestSeq, Items: items, State: &state, Started: changed,
+				Seq: replay.Seq, OldestSeq: olderThan(live.acp.Log(), replay.OldestSeq), Items: items, State: &state, Started: changed,
 				Cancel: func() { cancel(); stopWatching() },
 			}
 			return out, nil
@@ -93,8 +93,19 @@ func (s *Service) Subscribe(ctx context.Context, id domain.MemberID, afterSeq, v
 		return Stream{}, err
 	}
 	out.Replay, out.Reset, out.TruncatedBefore = replay.Items, replay.Reset, replay.TruncatedBefore
-	out.Epoch, out.Seq, out.OldestSeq = Epoch(generation, replay.Epoch), replay.Seq, replay.OldestSeq
+	out.Epoch, out.Seq, out.OldestSeq = Epoch(generation, replay.Epoch), replay.Seq, olderThan(log, replay.OldestSeq)
 	return out, nil
+}
+
+// olderThan keeps a replay's oldest seq only when the log holds an item
+// before it: a conversation's seqs continue from the one before, so its first
+// item is above 1 with nothing older to page. History before seq 0 reads no
+// item, so its only error is a closed log, which still reports its first seq.
+func olderThan(log *acphost.Log, oldest int64) int64 {
+	if first, _ := log.History(0, 1); first.OldestSeq == oldest {
+		return 0
+	}
+	return oldest
 }
 
 func (s *Service) History(id domain.MemberID, beforeSeq int64, limit int) (acphost.HistoryPage, error) {

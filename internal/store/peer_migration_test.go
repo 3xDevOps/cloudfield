@@ -48,7 +48,8 @@ func TestPeerMigrationPreservesMembersWithTeamOff(t *testing.T) {
 			t.Fatal(err)
 		}
 		if m != never {
-			if err := old.PutAssistantSettings(t.Context(), m.ID, AssistantSettings{Off: m == off}); err != nil {
+			if _, err := old.db.Exec(`INSERT INTO assistant_settings (member_id, assistant_off, share_view, updated_at)
+				VALUES (?, ?, 0, 1)`, m.ID, m == off); err != nil {
 				t.Fatal(err)
 			}
 		}
