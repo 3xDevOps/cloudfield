@@ -329,8 +329,8 @@ func TerminalChild(argv []string) error {
 // script has no trap for the signal. The session user can write the process
 // id file, so the process it names is taken only once its command line
 // confirms it; otherwise the supervisor is looked for in /proc, as one older
-// than that file is. With none found the swap fails and leaves the state file
-// as it was, which the server reads as what the terminal runs. The state file
+// than that file is. With none found the swap exits 5 and leaves the state
+// file as it was, which the server reads as what the terminal runs. The state file
 // is written just before the signal, by cat, whose error names the cause: a
 // supervisor that cannot write it swaps its child all the same.
 const swapScript = `nonce=$1 settle=$2 state=$3 want="state_file=$4"
@@ -338,7 +338,7 @@ soh=$(printf '\001') unread=0
 unverified="the session supervisor could not be verified through $state.pid or /proc"
 if ! command -v tr >/dev/null 2>&1; then
 	echo "$unverified: tr, which reads a process's command line, is not installed in the session" >&2
-	exit 1
+	exit 5
 fi
 supervises() {
 	[ "$1" -gt 1 ] 2>/dev/null || return 1
@@ -372,7 +372,7 @@ if [ -z "$pid" ]; then
 	why="no process in /proc other than process 1 runs the supervisor's script with the line $want"
 	[ "$unread" -eq 0 ] || why="$why; $unread of their command lines could not be read"
 	echo "$unverified: $why" >&2
-	exit 1
+	exit 5
 fi
 echo waiting | cat > "$state" || exit 4
 kill -ALRM "$pid" || exit 1
@@ -527,6 +527,10 @@ func (s *Scheduler) harnessStarted(ctx context.Context, cid runtime.ID, settle t
 	return nil
 }
 
+// noSupervisorError is a swap that signalled nothing and left the state file
+// as it was: it found no process it could verify as the session's supervisor.
+type noSupervisorError struct{ error }
+
 // What the script prints may quote a file the session user wrote, so it
 // goes into the error without control characters.
 func (s *Scheduler) swapChild(ctx context.Context, cid runtime.ID, nonce string, settle time.Duration) error {
@@ -541,6 +545,8 @@ func (s *Scheduler) swapChild(ctx context.Context, cid runtime.ID, nonce string,
 		return fmt.Errorf("the agent's terminal exited with code %s as it started; the Terminal tab shows its output", harnessUpdateText(stdout))
 	case code == 4:
 		return fmt.Errorf("the session supervisor cannot record the switch in %s: %s", supervisorStateFile, harnessUpdateText(stderr))
+	case code == 5:
+		return noSupervisorError{fmt.Errorf("signal the session supervisor: exit %d: %s", code, harnessUpdateText(stderr))}
 	case code != 0:
 		return fmt.Errorf("signal the session supervisor: exit %d: %s", code, harnessUpdateText(stderr))
 	}

@@ -533,20 +533,15 @@ func TestSwitchToEnhancedRestoresTheTerminalWhenTheAdapterFails(t *testing.T) {
 	}
 }
 
-// A switch whose swap finds no supervisor leaves the session as it was: the
-// state file the swap writes is untouched, so the terminal still reads as
-// running the agent. The real swap script runs here on a state file of the
-// test's, with tr failing, so its scan of /proc finds nothing, and kill a
-// shell function.
-func TestSwitchThatFindsNoSupervisorLeavesTheSessionAsItWas(t *testing.T) {
-	t.Parallel()
-	e := newSwitchEnv(t)
-	run := e.launch(t, "fix the bug", domain.LaunchTUI)
-	if err := e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Working, SessionID: "tui-session"}); err != nil {
-		t.Fatal(err)
-	}
+// withoutSupervisor runs every swap through the real swap script, on a state
+// file of the test's it returns, with tr failing, so the script finds no
+// supervisor, and kill a shell function, whose calls kills counts.
+func (e *switchEnv) withoutSupervisor(t *testing.T) (string, *atomic.Int32) {
+	t.Helper()
 	state := filepath.Join(t.TempDir(), "state")
-	var kills atomic.Int32
+	kills := new(atomic.Int32)
+	e.rt.fakeRuntime.mu.Lock()
+	defer e.rt.fakeRuntime.mu.Unlock()
 	e.rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
 		if len(argv) != 8 || argv[3] != "aether-swap" {
 			return e.sup.exec(id, argv)
@@ -570,14 +565,37 @@ func TestSwitchThatFindsNoSupervisorLeavesTheSessionAsItWas(t *testing.T) {
 		}
 		return 0, "", err
 	}
+	return state, kills
+}
+
+// A switch from Standard whose swap finds no supervisor leaves the session
+// as it was: the state file the swap writes is untouched, so the terminal
+// still reads as running the agent.
+func TestSwitchThatFindsNoSupervisorLeavesTheSessionAsItWas(t *testing.T) {
+	t.Parallel()
+	e := newSwitchEnv(t)
+	run := e.launch(t, "fix the bug", domain.LaunchTUI)
+	if err := e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Working, SessionID: "tui-session"}); err != nil {
+		t.Fatal(err)
+	}
+	state, kills := e.withoutSupervisor(t)
 	before, err := e.db.GetRun(t.Context(), run.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	err = e.sched.SwitchMode(t.Context(), run.ID, e.member.ID, domain.LaunchACP, admitNow)
-	if err == nil || !strings.Contains(err.Error(), "the session supervisor could not be verified through "+state+".pid or /proc: ") {
+	swap := "signal the session supervisor: exit 5: the session supervisor could not be verified through " + state + ".pid or /proc: "
+	if err == nil || !strings.HasPrefix(err.Error(), "The mode was not switched: Cloudfield could not find this session's supervisor process. "+
+		"The session keeps running in its current mode. Detail: switch to Enhanced: stop the agent's terminal: "+swap) ||
+		!strings.Contains(err.Error(), "\nrestore the agent's terminal: "+swap) {
 		t.Fatalf("switch error %v", err)
+	}
+	if _, err = e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "typed after the switch"}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if injects := e.pty.injected(); len(injects) != 1 || injects[0].message != "typed after the switch" {
+		t.Fatalf("PTY injects %+v, want the prompt in the agent's terminal", injects)
 	}
 	if _, statErr := os.Stat(state); !errors.Is(statErr, fs.ErrNotExist) {
 		t.Errorf("the swap left a state file (%v), want none, as before it", statErr)
@@ -589,6 +607,37 @@ func TestSwitchThatFindsNoSupervisorLeavesTheSessionAsItWas(t *testing.T) {
 	if kills.Load() != 0 {
 		t.Error("the swap signalled a process")
 	}
+}
+
+// A switch from Enhanced stops the agent's ACP server before its swap, so
+// one whose swap finds no supervisor starts the server again on the same
+// conversation: the session stays Enhanced, but on a new agent process, and
+// its error does not say the session kept running.
+func TestSwitchToStandardThatFindsNoSupervisorReopensEnhanced(t *testing.T) {
+	t.Parallel()
+	e := newSwitchEnv(t)
+	run := e.launch(t, "say pong", domain.LaunchACP)
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	state, kills := e.withoutSupervisor(t)
+
+	err := e.sched.SwitchMode(t.Context(), run.ID, e.member.ID, domain.LaunchTUI, admitNow)
+	if err == nil || !strings.HasPrefix(err.Error(), "switch to Standard: signal the session supervisor: exit 5: the session supervisor could not be verified through "+state+".pid or /proc: ") {
+		t.Fatalf("switch error %v", err)
+	}
+	execs := e.rt.all()
+	if len(execs) != 2 || !execs[0].exited() || !slices.Contains(execs[1].agent.Methods(), acp.AgentMethodSessionResume) || e.sched.acp.session(run.ID) == nil {
+		t.Fatalf("adapters %+v, want the first stopped and a second resuming the conversation", execs)
+	}
+	if row, _ := e.db.GetRun(t.Context(), run.ID); row.Mode != domain.LaunchACP || !row.ACP {
+		t.Fatalf("row mode %q acp %v", row.Mode, row.ACP)
+	}
+	if kills.Load() != 0 {
+		t.Error("the swap signalled a process")
+	}
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "say pong"}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run.ID, "a turn after the failed switch", turnEnded("end_turn", 2))
 }
 
 func TestFailedRollbackKeepsTheSwitchForRecovery(t *testing.T) {

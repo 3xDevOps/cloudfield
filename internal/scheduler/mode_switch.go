@@ -169,6 +169,11 @@ func (s *Scheduler) SwitchMode(ctx context.Context, run domain.RunID, actor doma
 	done := events.RunModePayload{Mode: now, Previous: from}
 	if err != nil {
 		err = fmt.Errorf("switch to %s: %w", modeName(mode), err)
+		if errors.As(err, new(terminalKeptError)) {
+			// A sentence a person reads first, so capitalised, which an
+			// error string may not be.
+			err = fmt.Errorf("%s Detail: %w", "The mode was not switched: Cloudfield could not find this session's supervisor process. The session keeps running in its current mode.", err)
+		}
 		done.Reason = err.Error()
 	}
 	s.publishMode(ctx, entry, actor, done)
@@ -265,7 +270,12 @@ func (m modeSwitch) toEnhanced(ctx context.Context) error {
 		return err
 	}
 	if err := m.s.swapChild(ctx, m.cid, nonce, 0); err != nil {
-		return errors.Join(fmt.Errorf("stop the agent's terminal: %w", err), m.restoreStandard(ctx))
+		kept := errors.As(err, new(noSupervisorError))
+		err = errors.Join(fmt.Errorf("stop the agent's terminal: %w", err), m.restoreStandard(ctx))
+		if kept {
+			return terminalKeptError{err}
+		}
+		return err
 	}
 	m.s.acp.switchNotice(m.entry.runID, "info", switchedFromStandard,
 		"Turns the agent took in its terminal are not shown here.")
@@ -275,6 +285,13 @@ func (m modeSwitch) toEnhanced(ctx context.Context) error {
 	}
 	return m.s.commitMode(ctx, m.entry, domain.LaunchACP, harness.ReporterFull, false)
 }
+
+// terminalKeptError is a switch to Enhanced that stopped nothing: its swap
+// found no supervisor to signal, so the agent's terminal runs as before.
+type terminalKeptError struct{ err error }
+
+func (e terminalKeptError) Error() string { return e.err.Error() }
+func (e terminalKeptError) Unwrap() error { return e.err }
 
 // restoreEnhanced and restoreStandard keep the switch's intent until the
 // swap back is confirmed: a swap that failed may still have happened.
