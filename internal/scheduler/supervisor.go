@@ -3,7 +3,6 @@ package scheduler
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -17,7 +16,6 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
-	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
@@ -66,11 +64,7 @@ func supervisorCommand(nextFile, stateFile, reporter, notice string, argv []stri
 // server to read the state, drains the terminal's input through
 // TerminalChild, and prints one line just before the shell starts, so that
 // what a person types after reading it reaches the shell. The drain follows
-// every exit of the agent, a swap's included. It starts once the server's
-// claim on the terminal for a typed write (typingCommand) is gone, or after
-// 30 seconds: longer than a claim's longest hold, its read and release
-// (terminalReadTimeout each) and the write (ptyhost stdinWriteTimeout), for
-// a claim a server that stopped mid-write left behind.
+// every exit of the agent, a swap's included.
 //
 // Every child is started through the staged server binary's TerminalChild
 // where that binary has it, which one run of true through it tells.
@@ -231,11 +225,6 @@ do
 		fi
 	else
 		if [ -n "$after_agent" ]; then
-			waited=0
-			while [ -d "$state_file.typing" ] && [ "$waited" -lt 30 ] && [ -z "$pending_signal" ]; do
-				sleep 1
-				waited=$((waited + 1))
-			done
 			export ` + discardInputEnv + `=1
 			run_child HUP /bin/sh -c :
 			unset ` + discardInputEnv + `
@@ -427,38 +416,6 @@ func (s *Scheduler) supervisorState(ctx context.Context, cid runtime.ID) (string
 	return stdout, err
 }
 
-// claimTyping claims entry's terminal for a write typed to its agent, and
-// reports whether its agent runs there by the supervisor's own state: the
-// terminal of a Standard session whose agent exited starts its login shell
-// only once release is called. A paused sandbox cannot change, so its
-// record answers, and a session that is not Standard runs no supervisor.
-func (s *Scheduler) claimTyping(ctx context.Context, entry *supervised) (runs bool, release func(), err error) {
-	s.mu.Lock()
-	standard, cid, paused, shell := entry.launchMode == domain.LaunchTUI, entry.containerID, entry.paused, entry.conversationErr != ""
-	s.mu.Unlock()
-	if !standard || paused {
-		return !shell, func() {}, nil
-	}
-	release = func() {
-		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), terminalReadTimeout)
-		defer cancel()
-		if _, _, _, releaseErr := s.cfg.Runtime.Exec(releaseCtx, cid, releaseCommand(supervisorStateFile), ""); releaseErr != nil {
-			slog.Warn("scheduler: release the agent's terminal", "run", entry.runID, "error", releaseErr)
-		}
-	}
-	readCtx, cancel := context.WithTimeout(ctx, terminalReadTimeout)
-	defer cancel()
-	code, state, _, err := s.cfg.Runtime.Exec(readCtx, cid, typingCommand(supervisorStateFile), "")
-	if err == nil && code != 0 {
-		err = fmt.Errorf("claim %s: the claim exited %d", supervisorStateFile, code)
-	}
-	if err != nil {
-		release()
-		return false, func() {}, fmt.Errorf("read what the agent's terminal runs: %w", err)
-	}
-	return agentRuns(state) && !shell, release, nil
-}
-
 // shellStarted reports whether the supervisor of cid, booted as a login
 // shell, wrote its state within terminalReadTimeout. Until then no file reads
 // as the agent running, and Docker's setup gate starts the supervisor up to a
@@ -481,23 +438,7 @@ func (s *Scheduler) shellStarted(ctx context.Context, cid runtime.ID) bool {
 // The session user can replace the state file with a pipe, which cat would
 // wait on until somebody wrote to it.
 func stateReadCommand(stateFile string) []string {
-	return []string{"/bin/sh", "-c", stateReadScript, "aether-state", stateFile}
-}
-
-const stateReadScript = `if [ -f "$1" ]; then cat "$1" 2>/dev/null || :; elif [ -e "$1" ] || [ -L "$1" ]; then exit 1; fi`
-
-// typingCommand is stateReadCommand that first claims the terminal for a
-// write typed to its agent, by the directory "<state file>.typing": a
-// supervisor whose agent exited starts its login shell only once the
-// directory is gone, so what the claim's holder writes reaches the agent or
-// the drain after it, never the shell.
-func typingCommand(stateFile string) []string {
-	return []string{"/bin/sh", "-c", `mkdir "$1.typing" 2>/dev/null || [ -d "$1.typing" ] || exit 2` + "\n" + stateReadScript, "aether-state", stateFile}
-}
-
-// releaseCommand ends the claim typingCommand made.
-func releaseCommand(stateFile string) []string {
-	return []string{"/bin/sh", "-c", `rmdir "$1.typing" 2>/dev/null || :`, "aether-release", stateFile}
+	return []string{"/bin/sh", "-c", `if [ -f "$1" ]; then cat "$1" 2>/dev/null || :; elif [ -e "$1" ] || [ -L "$1" ]; then exit 1; fi`, "aether-state", stateFile}
 }
 
 // agentRuns reports whether the supervisor's state says its terminal runs

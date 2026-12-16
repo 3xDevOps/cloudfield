@@ -147,50 +147,6 @@ func TestTheShellAfterAnAgentDiscardsWhatWasTypedForIt(t *testing.T) {
 	}
 }
 
-// An agent that exits while the server holds its terminal's claim for a
-// typed write is followed by the drain and the shell only once the claim is
-// released, so what the write typed never reaches the shell.
-func TestTheShellAfterAnAgentWaitsForATypedWriteToEnd(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	state := filepath.Join(dir, "state")
-	ran := filepath.Join(dir, "ran")
-	reporter, _ := testReporter(t)
-	agent := []string{"/bin/sh", "-c", "read -r line; printf 'agent-%s\\n' quitting; exit 3"}
-	p := startTestPTYProcess(t, supervisorCommand(filepath.Join(dir, "next-command"), state, reporter, "", agent))
-	defer func() {
-		_ = p.cmd.Process.Kill()
-		_ = p.master.Close()
-	}()
-	claim := typingCommand(state)
-	if out, err := exec.Command(claim[0], claim[1:]...).CombinedOutput(); err != nil || len(out) != 0 {
-		t.Fatalf("the claim = %q, %v; want the agent's state, no file", out, err)
-	}
-	if _, err := p.master.Write([]byte("quit\n")); err != nil {
-		t.Fatal(err)
-	}
-	p.waitForOutput(t, "agent-quitting")
-	waitFor(t, "the supervisor waiting for the claim", func() bool { return supervisorChild(p.cmd.Process.Pid, "sleep\x001\x00") != 0 })
-	if got, err := os.ReadFile(state); err != nil || string(got) != "exited 3\n" {
-		t.Fatalf("the state is %q, %v; want the agent's exit", got, err)
-	}
-	if _, err := p.master.Write([]byte("touch " + shellquote.QuoteAlways(ran) + "\n")); err != nil {
-		t.Fatal(err)
-	}
-	release := releaseCommand(state)
-	if out, err := exec.Command(release[0], release[1:]...).CombinedOutput(); err != nil {
-		t.Fatalf("the release = %q, %v", out, err)
-	}
-	p.waitForOutput(t, "the agent exited with code 3")
-	if _, err := p.master.Write([]byte("printf 'shell-%s\\n' reads\n")); err != nil {
-		t.Fatal(err)
-	}
-	p.waitForOutput(t, "shell-reads")
-	if _, err := os.Stat(ran); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("the login shell ran a line typed for the agent: stat = %v\n%s", err, p.output.String())
-	}
-}
-
 // A swap that ends the shell after the agent while its terminal's input is
 // drained leaves the terminal's settings as they were.
 func TestASwapDuringTheDrainRestoresTheTerminal(t *testing.T) {

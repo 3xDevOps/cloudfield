@@ -2,7 +2,6 @@ package scheduler
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -277,8 +276,7 @@ func (s *Scheduler) unsentParked(run domain.RunID) []parkedPrompt {
 // under admit, the session's control admission, which protecting the
 // session also holds. A terminal that runs a shell takes nothing, also when
 // the agent exited during the wait for admit: the prompt is the caller's to
-// keep. The write holds the terminal's claim, read with the supervisor's
-// own state after the take, so a shell starts only after it.
+// keep.
 func (s *Scheduler) typePrompt(ctx context.Context, entry *supervised, p parkedPrompt, admit func(func() error) error) (bool, error) {
 	takes, err := s.takesTyped(ctx, entry)
 	if err != nil {
@@ -292,16 +290,12 @@ func (s *Scheduler) typePrompt(ctx context.Context, entry *supervised, p parkedP
 		if takeErr := s.take(id); takeErr != nil {
 			return takeErr
 		}
-		runs, release, claimErr := s.claimTyping(ctx, entry)
-		if claimErr != nil || !runs {
-			if id != "" {
-				if backErr := s.giveBack(id); backErr != nil {
-					return errors.Join(claimErr, backErr)
-				}
+		if s.agentNotRunning(p.run.ID) {
+			if id == "" {
+				return nil
 			}
-			return claimErr
+			return s.giveBack(id)
 		}
-		defer release()
 		typed = true
 		if injectErr := s.cfg.PTY.Inject(ctx, ptyhost.RunSession(p.run.ID), p.member.DisplayName, p.member.Color, p.prompt.TextWithAttachments(), harness.SubmitSequence(p.run.Harness)); injectErr != nil {
 			return injectErr

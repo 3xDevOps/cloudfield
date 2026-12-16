@@ -164,55 +164,6 @@ func TestAMessageNotRecordedAsWaitingIsLetGo(t *testing.T) {
 
 // A held message whose terminal's agent exits once it is taken is not typed
 // into the shell left there: it is given back and stays held.
-// The terminal's own state, read with the write's claim, decides: an exit
-// its supervisor recorded after the take, before the server's record of the
-// session follows, keeps the message from the shell too.
-func TestAHeldMessageIsNotTypedOnceTheTerminalSaysTheAgentExited(t *testing.T) {
-	t.Parallel()
-	const body = "held for the agent"
-	var (
-		once sync.Once
-		e    *terminalEnv
-		took = make(chan struct{})
-	)
-	e = newTerminalEnv(t, func(cfg *Config) {
-		cfg.Store = takeHookStore{Store: cfg.Store, took: func() {
-			once.Do(func() {
-				e.sup.setState("exited 0\n")
-				close(took)
-			})
-		}}
-	})
-	runID := e.launchTerminal(t, "omp", true)
-	e.agentExits(t, runID, "0")
-	e.sleepRun(t, runID)
-	run, err := e.db.GetRun(t.Context(), runID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, send, _ := protectedRoom(t, e.testEnv, run)
-	id := queuedSend(t, send, body)
-	if err := e.sched.Resume(t.Context(), runID, e.member.ID); err != nil {
-		t.Fatalf("Resume: %v", err)
-	}
-	select {
-	case <-took:
-	case <-time.After(waitTimeout):
-		t.Fatal("the held message was never taken")
-	}
-	waitFor(t, "the message given back and held again", func() bool {
-		m, err := e.db.GetRoomMessage(t.Context(), id)
-		e.sched.parkedMu.Lock()
-		defer e.sched.parkedMu.Unlock()
-		held := e.sched.parked[runID]
-		return err == nil && m.State == store.RoomMessageSent && m.AgentDelivery == store.AgentQueued &&
-			held != nil && slices.ContainsFunc(held.prompts, func(p parkedPrompt) bool { return p.prompt.MessageID == id })
-	})
-	if got := e.typed(runID); slices.Contains(got, body) {
-		t.Fatalf("typed %q into the terminal the agent left", got)
-	}
-}
-
 func TestAHeldMessageIsNotTypedOnceTheAgentExited(t *testing.T) {
 	t.Parallel()
 	const body = "held for the agent"
