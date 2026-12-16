@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -367,7 +366,7 @@ func (s *Scheduler) DiscardKept(ctx context.Context, run domain.RunID, actor dom
 		lost = append(lost, "branch "+row.Branch+": "+held)
 	}
 	s.publishRefusedMu.Unlock()
-	s.publishTimeline(ctx, r.WorkspaceID, run, actor, events.TimelineNote,
+	s.publishAgentNote(ctx, r.WorkspaceID, run, actor,
 		"Discarded the checkout Cloudfield kept for this session. What it held that the branches lack is gone:\n"+strings.Join(lost, "\n"))
 	return errors.Join(err, s.clearWorktree(ctx, r))
 }

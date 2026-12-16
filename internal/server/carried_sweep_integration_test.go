@@ -22,6 +22,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/coord"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
@@ -776,6 +777,16 @@ func TestCarriedTextSweep(t *testing.T) {
 	if err := srv.srv.db.SetRunTitle(ctx, domain.RunID(root.ID), agentTitle); err != nil {
 		t.Fatalf("title the root: %v", err)
 	}
+	// The root's agent reports one conversation, then another: the
+	// timeline names both. A carry decision's note names its branch.
+	for _, conversation := range []string{transcript + "conv1", transcript + "conv2"} {
+		if err := srv.srv.sched.ReportAgentState(ctx, domain.RunID(root.ID), agentstatus.Report{State: agentstatus.Working, SessionID: conversation}); err != nil {
+			t.Fatalf("the root's agent reports conversation %s: %v", conversation, err)
+		}
+	}
+	if err := srv.srv.sched.CarrySessions().Note(ctx, domain.RunID(root.ID), e.ada.id, "Ada allowed the force push of cloudfield/"+transcript+"forced (o1..n1).", true); err != nil {
+		t.Fatalf("note a carry decision on the root: %v", err)
+	}
 	lease, _, err := srv.srv.control.Acquire(root.ID, string(di.ID), "di-tab", false)
 	if err != nil {
 		t.Fatalf("Di takes control of the root: %v", err)
@@ -1148,16 +1159,18 @@ func TestCarriedTextSweep(t *testing.T) {
 		t.Errorf("the controller does not list the question the sweep reads its labels in: %+v", controlled.Items)
 	}
 	for where, read := range map[string][2]string{
-		"the event stream": {owner["the event stream"], "detail"},
-		"run.status":       {owner["the event stream"], "wait"},
-		"an egress note":   {owner["the event stream"], "egress"},
-		"an endpoint note": {owner["the event stream"], "endpoint"},
-		"a reset note":     {owner["the event stream"], "resetnote"},
-		"a restore line":   {owner["the event stream"], "resetrepo"},
-		"a failed reset":   {owner["the event stream"], "resetfail"},
-		"terminal.history": {local(e.ada.id, protocol.MethodTerminalHistory, protocol.RunIDParams{RunID: child.RunID}), "terminal"},
-		"run.acp.history":  {local(e.ada.id, protocol.MethodRunACPHistory, protocol.RunACPHistoryParams{RunID: root.ID}), "acp"},
-		"run.acp.item":     {local(e.ada.id, protocol.MethodRunACPItem, protocol.RunACPItemParams{RunID: root.ID, Seq: 1}), "acp"},
+		"the event stream":    {owner["the event stream"], "detail"},
+		"run.status":          {owner["the event stream"], "wait"},
+		"an egress note":      {owner["the event stream"], "egress"},
+		"an endpoint note":    {owner["the event stream"], "endpoint"},
+		"a reset note":        {owner["the event stream"], "resetnote"},
+		"a restore line":      {owner["the event stream"], "resetrepo"},
+		"a failed reset":      {owner["the event stream"], "resetfail"},
+		"a conversation note": {owner["the event stream"], "conv2"},
+		"a carry decision":    {owner["the event stream"], "forced"},
+		"terminal.history":    {local(e.ada.id, protocol.MethodTerminalHistory, protocol.RunIDParams{RunID: child.RunID}), "terminal"},
+		"run.acp.history":     {local(e.ada.id, protocol.MethodRunACPHistory, protocol.RunACPHistoryParams{RunID: root.ID}), "acp"},
+		"run.acp.item":        {local(e.ada.id, protocol.MethodRunACPItem, protocol.RunACPItemParams{RunID: root.ID, Seq: 1}), "acp"},
 	} {
 		if !strings.Contains(read[0], transcript+read[1]) {
 			t.Errorf("the owner does not read %q in %s: %s", transcript+read[1], where, read[0])

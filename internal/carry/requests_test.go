@@ -66,7 +66,7 @@ func TestRequestDecisions(t *testing.T) {
 		if len(msgs) != 1 || !strings.Contains(msgs[0].Text, "git push --force-with-lease origin HEAD:fix-login-form within the hour") {
 			t.Fatalf("messages %+v", msgs)
 		}
-		if notes := f.sessions.Notes(); len(notes) != 1 || notes[0].Text != "Ada allowed the force push of fix-login-form (o1..n1)." {
+		if notes := f.sessions.Notes(); len(notes) != 1 || notes[0].Text != "Ada allowed the force push of fix-login-form (o1..n1)." || !notes[0].AgentNamed {
 			t.Fatalf("notes %+v", notes)
 		}
 		if ok, _ := f.svc.ForcePushAllowed(ctx, r.ID, f.ws.ID, repo, ref, "o1", "other"); ok {

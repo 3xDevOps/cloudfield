@@ -389,6 +389,13 @@ func (s *Scheduler) publish(ctx context.Context, e events.Event) {
 	}
 }
 
+// publishAgentNote publishes a timeline note on run that names what run's
+// agent chose, such as its branch or conversation, tagged AgentNamed.
+func (s *Scheduler) publishAgentNote(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, actor domain.MemberID, message string) {
+	s.publish(ctx, events.Event{WorkspaceID: workspace, RunID: run, ActorID: actor,
+		Payload: events.TimelinePayload{Kind: events.TimelineNote, Message: message, AgentNamed: true}})
+}
+
 func (s *Scheduler) publishTimeline(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, actor domain.MemberID, kind events.TimelineKind, message string) {
 	s.publish(ctx, events.Event{
 		WorkspaceID: workspace,

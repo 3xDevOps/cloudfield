@@ -190,7 +190,7 @@ func (s *Service) tellTree(ctx context.Context, run, root domain.RunID, by domai
 	if err != nil {
 		return fmt.Errorf("carry: read the session tree of %s: %w", root, err)
 	}
-	errs := []error{s.sessions.Note(ctx, run, by, fmt.Sprintf(note, name))}
+	errs := []error{s.sessions.Note(ctx, run, by, fmt.Sprintf(note, name), false)}
 	stamp := s.now().UnixNano()
 	for _, member := range tree {
 		mode, _, err := s.mode(ctx, member)
