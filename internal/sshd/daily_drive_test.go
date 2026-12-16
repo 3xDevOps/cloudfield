@@ -725,7 +725,7 @@ func TestDriveCardRunsAfterARetitle(t *testing.T) {
 	e, _ := newDriveEnv(t)
 	cards := []protocol.DailyDriveCardResult{
 		mustDriveCard(t, e, e.shellSteps(resizeSteps(100, 30)...)),
-		mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Node: "n2"})),
+		mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"})),
 	}
 	e.run.Title = "Renamed while the card waited"
 	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {

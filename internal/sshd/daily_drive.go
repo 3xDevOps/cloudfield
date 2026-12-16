@@ -197,7 +197,7 @@ func (s *Server) dailyDriveCard(ctx context.Context, member domain.MemberID, raw
 	}
 	p.Incarnation, p.Page, p.Pin = "", "", ""
 	for i := range p.Steps {
-		p.Steps[i].Role, p.Steps[i].Name = "", ""
+		p.Steps[i].Node = ""
 	}
 	c, perr := s.readDriveChange(ctx, member, p, false)
 	if perr != nil {
