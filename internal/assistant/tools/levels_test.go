@@ -192,6 +192,20 @@ func TestResultLowersItsContextBeforeItIsReturned(t *testing.T) {
 	}
 }
 
+// With the level gate off, a reply whose level cannot be stored is
+// returned all the same: the context is kept only for the gate.
+func TestResultIsReturnedWithTheGateOffWhenItsContextIsNotStored(t *testing.T) {
+	store := newLevelStore()
+	var cards []protocol.AssistantConfirmation
+	s := levelServer(store, replies{}, &cards)
+	s.LevelGate = false
+	store.fail = errors.New("disk I/O error")
+	result, perr := call(t, s, protocol.MethodRunGet, protocol.RunIDParams{RunID: "own-a"})
+	if perr != nil || result == nil {
+		t.Fatalf("read with the gate off whose level was not stored = %s, %v; want its result", result, perr)
+	}
+}
+
 // From a context that read one of the member's trees, words to that tree
 // pass; words to another tree, or from a context that read a teammate's
 // words to any session, ask first and say why.

@@ -2,6 +2,7 @@ import { connectSessionStream } from '@/lib/acp-stream'
 import type { Api } from '@/lib/api'
 import type { AssistantFrame } from '@/lib/assistant-types'
 import { message } from '@/lib/format'
+import { drawKinds } from '@/lib/kinds'
 import type { RootStore } from '@/store'
 import { assistantSessionID } from '@/store/assistant'
 import { batchNotifications } from '@/store/batch'
@@ -42,7 +43,7 @@ export function connectAssistant(store: RootStore, client: Api): () => void {
     onState: (state, error) => store.getState().acpStream(id, state, error),
   }, {
     url: () => client.assistantSocket(),
-    header: (afterSeq) => ({ after_seq: afterSeq, epoch: store.getState().acpSessions[id]?.epoch ?? 0 }),
+    header: (afterSeq) => ({ after_seq: afterSeq, epoch: store.getState().acpSessions[id]?.epoch ?? 0, kinds: drawKinds }),
   })
   return () => {
     stream.close()

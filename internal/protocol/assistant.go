@@ -504,13 +504,18 @@ type AssistantConfirmResult struct {
 	Rule *AssistantRule `json:"rule,omitempty"`
 }
 
+// Kinds on a conversation read are the DrawScreen names the client draws;
+// with -assistant-screens on, a screen item of any other kind reaches it as
+// a notice with the same seq.
 type AssistantHistoryParams struct {
-	BeforeSeq int64 `json:"before_seq,omitempty"`
-	Limit     int   `json:"limit,omitempty"`
+	BeforeSeq int64    `json:"before_seq,omitempty"`
+	Limit     int      `json:"limit,omitempty"`
+	Kinds     []string `json:"kinds,omitempty"`
 }
 
 type AssistantItemParams struct {
-	Seq int64 `json:"seq"`
+	Seq   int64    `json:"seq"`
+	Kinds []string `json:"kinds,omitempty"`
 }
 
 type AssistantDocsParams struct {
@@ -527,7 +532,8 @@ type AssistantStreamRequest struct {
 	AfterSeq int64 `json:"after_seq"`
 	// Epoch is the epoch of the last ack the viewer holds. A different
 	// conversation than the viewer's replays from the start.
-	Epoch int64 `json:"epoch,omitempty"`
+	Epoch int64    `json:"epoch,omitempty"`
+	Kinds []string `json:"kinds,omitempty"`
 }
 
 // AssistantFrame is one stream frame after the ACPStreamResponse ack: an

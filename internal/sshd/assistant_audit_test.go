@@ -18,11 +18,24 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
+// coveringTest is a test, in a package directory from the repository's
+// root, as package/TestName or package/TestName/subtest.
+type coveringTest struct{ dir, test string }
+
+// serviceAudited are the Assistant's writes the Assistant service answers
+// and audits itself, each with the test that covers its audit.
+var serviceAudited = map[string]coveringTest{
+	protocol.MethodAssistantRemember:       {"internal/assistant", "TestOnlyRememberAndForgetAreAuditedByTheService"},
+	protocol.MethodAssistantForget:         {"internal/assistant", "TestOnlyRememberAndForgetAreAuditedByTheService"},
+	protocol.MethodAssistantMyMemoryWrite:  {"internal/assistant", "TestTheServicesOwnWritesAreAudited/" + protocol.MethodAssistantMyMemoryWrite},
+	protocol.MethodAssistantMyMemoryRetire: {"internal/assistant", "TestTheServicesOwnWritesAreAudited/" + protocol.MethodAssistantMyMemoryRetire},
+	protocol.MethodAssistantPresent:        {"internal/assistant", "TestTheServicesOwnWritesAreAudited/" + protocol.MethodAssistantPresent},
+}
+
 // TestAssistantWriteCallsHaveAuditRows calls every method the Assistant may
 // call that changes state and the server answers, refused or not: each
-// leaves one row with via assistant. The Assistant service answers and
-// audits assistant.remember, assistant.forget, the memory writes and
-// assistant.present itself (TestTheServicesOwnWritesAreAudited).
+// leaves one row with via assistant. The writes of serviceAudited are
+// answered and audited by the Assistant service.
 func TestAssistantWriteCallsHaveAuditRows(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
@@ -31,13 +44,8 @@ func TestAssistantWriteCallsHaveAuditRows(t *testing.T) {
 		t.Fatal("the Assistant offers no write method")
 	}
 	writes = slices.DeleteFunc(writes, func(m string) bool {
-		switch m {
-		case protocol.MethodAssistantRemember, protocol.MethodAssistantForget,
-			protocol.MethodAssistantMyMemoryWrite, protocol.MethodAssistantMyMemoryRetire,
-			protocol.MethodAssistantPresent:
-			return true
-		}
-		return false
+		_, ok := serviceAudited[m]
+		return ok
 	})
 	params := json.RawMessage(`{"run_id":"run-none"}`)
 	for _, method := range writes {

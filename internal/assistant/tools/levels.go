@@ -47,6 +47,27 @@ var (
 	outsideText = fixed(contextlevel.Outside)
 )
 
+// outsideErrors is row for a reply and outside for an error, whose text
+// the method's handler may take from git, Docker or a session's agent.
+func outsideErrors(row source) source {
+	return func(params, result json.RawMessage) Source {
+		if result == nil {
+			return Source{Fixed: contextlevel.Outside}
+		}
+		return row(params, result)
+	}
+}
+
+// agentOptions is the model and effort a session's agent reports, and an
+// error, which may quote the agent, as outside text.
+func agentOptions(params, result json.RawMessage) Source {
+	var r protocol.RunOptionSetResult
+	if result == nil || json.Unmarshal(result, &r) != nil || r.Model != "" || r.Effort != "" {
+		return Source{Fixed: contextlevel.Outside}
+	}
+	return Source{}
+}
+
 // sources is the source row of every method the socket serves. Names and
 // labels count as server. A method with no row counts as outside.
 var sources = map[string]source{
@@ -89,10 +110,10 @@ var sources = map[string]source{
 	protocol.MethodWatchList:            watches,
 	protocol.MethodWatchGet:             watches,
 
-	protocol.MethodRunLaunch:      sessions,
-	protocol.MethodTemplateLaunch: sessions,
-	protocol.MethodRunRelaunch:    sessions,
-	protocol.MethodRunResume:      sessions,
+	protocol.MethodRunLaunch:      outsideErrors(sessions),
+	protocol.MethodTemplateLaunch: outsideErrors(sessions),
+	protocol.MethodRunRelaunch:    outsideErrors(sessions),
+	protocol.MethodRunResume:      outsideErrors(sessions),
 	protocol.MethodRunInject:      serverText,
 	protocol.MethodRunRoomPost:    serverText,
 	protocol.MethodRunPRCreate:    outsideText,
@@ -185,7 +206,7 @@ var sources = map[string]source{
 	protocol.MethodDailyKnowledgeRead:       outsideText,
 	protocol.MethodDailyKnowledgePropose:    serverText,
 	protocol.MethodDailyCheckoutChange:      outsideText,
-	protocol.MethodDailyEnvironment:         serverText,
+	protocol.MethodDailyEnvironment:         outsideErrors(serverText),
 	protocol.MethodTemplateSave:             serverText,
 	protocol.MethodTemplateDelete:           serverText,
 	protocol.MethodScheduleSave:             serverText,
@@ -193,21 +214,21 @@ var sources = map[string]source{
 	protocol.MethodMemoryRm:                 serverText,
 	protocol.MethodWorkspaceAdd:             serverText,
 	protocol.MethodWorkspaceImport:          outsideText,
-	protocol.MethodWorkspaceDelete:          serverText,
-	protocol.MethodWorkspaceSettings:        serverText,
+	protocol.MethodWorkspaceDelete:          outsideErrors(serverText),
+	protocol.MethodWorkspaceSettings:        outsideErrors(serverText),
 	protocol.MethodWorkspaceOrigin:          serverText,
 	protocol.MethodWorkspaceEnvironmentSet:  serverText,
 	protocol.MethodWorkspaceMirrorWarm:      serverText,
 	protocol.MethodWorkspaceMirrorRefresh:   serverText,
 	protocol.MethodWorkspaceMirrorAdopt:     serverText,
-	protocol.MethodWorkspaceMirrorDisable:   serverText,
-	protocol.MethodWorkspaceMirrorConfigure: serverText,
+	protocol.MethodWorkspaceMirrorDisable:   outsideErrors(serverText),
+	protocol.MethodWorkspaceMirrorConfigure: outsideErrors(serverText),
 	protocol.MethodWorkspaceAccessRevoke:    serverText,
 	protocol.MethodChildSettings:            serverText,
 	protocol.MethodNotifyPrefsSet:           serverText,
-	protocol.MethodMemberRename:             serverText,
+	protocol.MethodMemberRename:             outsideErrors(serverText),
 	protocol.MethodMemberColor:              serverText,
-	protocol.MethodMemberGit:                serverText,
+	protocol.MethodMemberGit:                outsideErrors(serverText),
 	protocol.MethodAgentLoginRename:         serverText,
 	protocol.MethodLinearDisconnect:         outsideText,
 	protocol.MethodSlackUnlink:              serverText,
@@ -219,13 +240,13 @@ var sources = map[string]source{
 	protocol.MethodRunSideAsk:               serverText,
 	protocol.MethodRunRoomResolve:           serverText,
 	protocol.MethodRunRoomTakeBack:          serverText,
-	protocol.MethodRunInterrupt:             serverText,
-	protocol.MethodRunOptionSet:             serverText,
-	protocol.MethodRunWake:                  serverText,
+	protocol.MethodRunInterrupt:             outsideErrors(serverText),
+	protocol.MethodRunOptionSet:             agentOptions,
+	protocol.MethodRunWake:                  outsideErrors(serverText),
 	protocol.MethodRunRelease:               serverText,
 	protocol.MethodRunWaitCancel:            serverText,
 	protocol.MethodLaunchWaitingCancel:      serverText,
-	protocol.MethodRunConversation:          serverText,
+	protocol.MethodRunConversation:          outsideErrors(serverText),
 	protocol.MethodRunChildrenAllow:         serverText,
 	protocol.MethodRunRepublish:             serverText,
 }
@@ -467,6 +488,9 @@ func (s *Server) seen(ctx context.Context, req protocol.Request, result json.Raw
 	if !ok {
 		return contextlevel.Seen{Level: contextlevel.Outside, Method: req.Method}, nil
 	}
+	if rpcErr != nil {
+		result = nil
+	}
 	src := row(req.Params, result)
 	if rpcErr != nil && src.Fixed != contextlevel.Outside {
 		src = Source{}
@@ -480,7 +504,8 @@ func (s *Server) seen(ctx context.Context, req protocol.Request, result json.Raw
 }
 
 // lower lowers the context of the socket by what req's reply holds before
-// the reply is returned: a reply whose level cannot be stored is not.
+// the reply is returned: with the level gate on, a reply whose level cannot
+// be stored is not.
 func (s *Server) lower(ctx context.Context, req protocol.Request, result json.RawMessage, rpcErr *protocol.Error) *protocol.Error {
 	if s.Levels == nil {
 		return nil
@@ -488,6 +513,10 @@ func (s *Server) lower(ctx context.Context, req protocol.Request, result json.Ra
 	seen, err := s.seen(ctx, req, result, rpcErr)
 	if err == nil {
 		_, err = s.Levels.Lower(context.WithoutCancel(ctx), s.Ref(), seen)
+	}
+	if err != nil && !s.LevelGate {
+		slog.Warn("assistant tools: record what this conversation has read", "method", req.Method, "error", err)
+		return nil
 	}
 	if err != nil {
 		return &protocol.Error{Code: protocol.CodeInternal, Message: req.Method + ": the result was not returned: recording what this conversation has read failed: " + err.Error()}

@@ -429,7 +429,7 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.assistantMemory = fs.Bool("assistant-memory", false,
 		"let the Assistant keep memory and rules: memory tools, MEMORY.md, Settings → Memory's documents, Settings → Rules, rule and memory chips, and aether_present's rule kind (default off until release M1's proof)")
 	o.assistantScreens = fs.Bool("assistant-screens", false,
-		"announce release M2's screens to clients; takes effect only while -assistant-memory is on (default off until release M2's proof)")
+		"announce the Assistant's memory screens to clients; takes effect only while -assistant-memory is on (default off)")
 	o.agentUpdate = fs.Bool("agent-update", true, "update a shipped agent installed in the member home before launching it")
 	o.gitView = fs.Bool("git-view", true, "run the git that stages or reads a session checkout in a view of that checkout alone")
 	o.stallThreshold = fs.Duration("stall-threshold", 0,
@@ -509,8 +509,8 @@ func serve(args []string) error {
 	if *o.assistantWake && !*o.assistantSandbox {
 		return errors.New("assistant-wake needs assistant-sandbox: the Assistant's own turns run only in its sandbox; set assistant-sandbox=true or assistant-wake=false")
 	}
-	if *o.assistantWake && *o.assistantMemory {
-		return errors.New("assistant-wake and assistant-memory cannot both be on yet: set assistant-wake=false or assistant-memory=false")
+	if *o.assistantSandbox && *o.assistantMemory {
+		return errors.New("assistant-sandbox and assistant-memory cannot both be on yet: set assistant-sandbox=false or assistant-memory=false")
 	}
 	if *o.assistantWake && *o.assistantActions {
 		return errors.New("assistant-wake and assistant-actions cannot both be on yet: set assistant-wake=false or assistant-actions=false")

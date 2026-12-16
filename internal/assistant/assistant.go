@@ -1037,6 +1037,11 @@ func (s *Service) resetLocked(ctx context.Context, m *member, reason ContextRepl
 		return err
 	}
 	floor, err := s.seqFloor(m.id, row.LastSeq)
+	if err != nil && !s.cfg.Sandbox && !s.cfg.Wake {
+		slog.Warn("assistant: the ended item log is unreadable; it is discarded and the next conversation's items continue the stored seqs",
+			"member", m.id, "error", err)
+		floor, err = row.LastSeq, nil
+	}
 	if err != nil {
 		return err
 	}
@@ -1289,7 +1294,11 @@ func (s *Service) send(ctx context.Context, m *member, conv context.Context, gen
 	}
 	if s.cfg.WakeReads != nil {
 		if markErr := s.cfg.WakeReads.MarkAssistantFirstPrompt(context.WithoutCancel(ctx), m.id, time.Now()); markErr != nil {
-			return true, errors.Join(err, fmt.Errorf("assistant: record the first prompt: %w", markErr))
+			markErr = fmt.Errorf("assistant: record the first prompt: %w", markErr)
+			if s.cfg.Sandbox || s.cfg.Wake {
+				return true, errors.Join(err, markErr)
+			}
+			slog.Warn("assistant: prompt sent", "member", m.id, "error", markErr)
 		}
 	}
 	return true, err

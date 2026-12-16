@@ -212,6 +212,46 @@ func TestFailedSeqFloorLeavesTheConversationWhole(t *testing.T) {
 	}
 }
 
+// With assistant-sandbox and assistant-wake off, New conversation after a
+// restart discards an item log it cannot read and withdraws the open cards.
+func TestNewConversationDiscardsAnUnreadableLogWithTheOptionsOff(t *testing.T) {
+	w := newReplaceWorld(t)
+	w.add(2)
+	path := w.svc.logPath(w.m.id)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.WriteString("{not json\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	card := &store.AssistantCard{ID: "card-1", MemberID: "m1", Method: protocol.MethodRunPause, Params: "{}", Card: "{}", Origin: "{}",
+		State: protocol.AssistantCardPending}
+	if err = w.db.AddAssistantCard(t.Context(), card); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(Config{Dir: w.svc.cfg.Dir, Store: w.db, Host: w.host})
+	t.Cleanup(func() { _ = svc.Close() })
+	w.svc, w.m = svc, svc.member("m1")
+	if err = w.reset(t.Context(), ReplaceNewConversation); err != nil {
+		t.Fatalf("new conversation over an unreadable item log = %v", err)
+	}
+	if l, err := acphost.OpenLogReadOnly(path); err == nil {
+		_ = l.Close()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("item log after the new conversation: %v, want it readable or removed", err)
+	}
+	if c, err := w.db.AssistantCard(t.Context(), "m1", "card-1"); err != nil || c.State == protocol.AssistantCardPending {
+		t.Fatalf("card after the new conversation = %+v, %v, want it withdrawn", c, err)
+	}
+	if g, err := svc.Generation(t.Context(), "m1"); err != nil || g != 1 {
+		t.Fatalf("generation after the new conversation = %d, %v, want 1", g, err)
+	}
+}
+
 func TestFailedLogReplaceKeepsTheGeneration(t *testing.T) {
 	w := newReplaceWorld(t)
 	w.add(2)

@@ -134,8 +134,9 @@ func TestATurnTheAssistantStartedSendsAPicksReason(t *testing.T) {
 }
 
 // A turn the Assistant started on its own is offered no op behind
-// assistant-actions and no field behind it, whatever methods it names.
-func TestAssistantSetOffersNothingBehindActions(t *testing.T) {
+// assistant-actions or assistant-memory and no field behind assistant-actions,
+// whatever methods it names and switches are on.
+func TestAssistantSetOffersNothingBehindActionsOrMemory(t *testing.T) {
 	f := newFake(t)
 	var methods []string
 	for _, o := range Ops {
@@ -164,6 +165,9 @@ func TestAssistantSetOffersNothingBehindActions(t *testing.T) {
 		}
 		if Ops[i].Daily {
 			t.Errorf("%s is behind assistant-actions", tool.Name)
+		}
+		if Ops[i].Switch == SwitchMemory {
+			t.Errorf("%s is behind assistant-memory", tool.Name)
 		}
 		props, _ := tool.InputSchema.(map[string]any)["properties"].(map[string]any)
 		for _, field := range Ops[i].dailyFields {
