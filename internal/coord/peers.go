@@ -186,7 +186,7 @@ func (s *Service) statusPeers(ctx context.Context, self *domain.Run, lineage []d
 			peer.ReasonTruncated = false
 		}
 		if s.cfg.Waits != nil {
-			peer.Wait, _, _ = boundStatusText(s.cfg.Waits.Wait(r.ID, r.Activity).Text(time.Now()))
+			peer.Wait, _, _ = boundStatusText(reads.Wait(ctx, r.ID, s.cfg.Waits.Wait(r.ID, r.Activity)).Text(time.Now()))
 		}
 		if overlap.state != "" {
 			peer.Files, peer.FileTotal, peer.FilesTruncated = boundStatusFiles(overlap.files)

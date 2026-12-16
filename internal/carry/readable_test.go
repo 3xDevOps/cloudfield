@@ -82,6 +82,44 @@ func TestReadableByKind(t *testing.T) {
 	}
 }
 
+// TestAnOutsideAgentReadsACarriedSessionsWaitAsTheLine: in a carried
+// session's run.status event and its run an agent outside its tree reads
+// the line in place of its wait's detail, and no source error; people and
+// the owner's own agents read the wait as judged.
+func TestAnOutsideAgentReadsACarriedSessionsWaitAsTheLine(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	root := f.run(t, f.owner.ID)
+	if _, err := f.db.AdoptCarriedTrees(ctx, f.owner.ID, []domain.RunID{root.ID}, "dev-test", f.now); err != nil {
+		t.Fatal(err)
+	}
+	judged := domain.RunWait{Kind: domain.WaitFault, Detail: "pr:acme/ibex#7 errored", Error: "ibex error"}
+	hidden := domain.RunWait{Kind: domain.WaitFault, Detail: fmt.Sprintf(carry.HiddenLine, "Ada")}
+	for _, c := range []struct {
+		who   string
+		reads *carry.Reads
+		want  domain.RunWait
+	}{
+		{"another member's Assistant", f.svc.Reads(carry.Viewer{Member: f.other.ID}), hidden},
+		{"the owner's Assistant", f.svc.Reads(carry.Viewer{Member: f.owner.ID}), judged},
+		{"another member", f.svc.Reads(carry.Person(f.other.ID)), judged},
+	} {
+		wait := judged
+		ev := c.reads.Event(ctx, events.Event{RunID: root.ID, Payload: events.RunStatusPayload{To: domain.RunRunning, Wait: &wait}})
+		if got := ev.Payload.(events.RunStatusPayload).Wait; *got != c.want {
+			t.Errorf("%s reads run.status's wait as %+v, want %+v", c.who, *got, c.want)
+		}
+		run := protocol.Run{ID: string(root.ID), Wait: &wait}
+		c.reads.WireRefusals(ctx, &run)
+		if *run.Wait != c.want {
+			t.Errorf("%s reads the run's wait as %+v, want %+v", c.who, *run.Wait, c.want)
+		}
+		if wait != judged {
+			t.Errorf("%s's read changed the judged wait to %+v", c.who, wait)
+		}
+	}
+}
+
 func TestSessionReasonIsTextTheSessionWrote(t *testing.T) {
 	for _, c := range []struct {
 		reason   string

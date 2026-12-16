@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -84,6 +85,43 @@ func TestARelayedNoticeReadsByItsSourceRun(t *testing.T) {
 	for _, m := range page.Items {
 		if m.FromRun != carried {
 			t.Errorf("session %s wrote %q to the relayed session", m.FromRun, m.Body)
+		}
+	}
+}
+
+type fixedWaits struct{ wait domain.RunWait }
+
+func (f fixedWaits) Wait(domain.RunID, domain.RunActivity) *domain.RunWait {
+	w := f.wait
+	return &w
+}
+
+// TestACarriedPeersWaitReadsAsTheLineOutsideItsTree: in coord.status a
+// session outside a carried session's tree reads the line in place of the
+// carried session's wait; the carried session reads an uncarried peer's
+// wait as written.
+func TestACarriedPeersWaitReadsAsTheLineOutsideItsTree(t *testing.T) {
+	h := newHarness(t, 2)
+	ctx := t.Context()
+	carried, outside := h.run(0), h.run(1)
+	h.svc.cfg.CarriedReads = carry.NewService(h.db, &carrytest.Marks{}, nil)
+	h.svc.cfg.Waits = fixedWaits{domain.RunWait{Kind: domain.WaitFault, Detail: "pr:acme/quokka#7 errored", Error: "quokka error"}}
+	if _, err := h.db.AdoptCarriedTrees(ctx, h.runs[0].MemberID, []domain.RunID{carried}, "dev-test", time.Now()); err != nil {
+		t.Fatalf("carry the tree: %v", err)
+	}
+	h.start()
+	for _, c := range []struct{ reader, peer domain.RunID }{{outside, carried}, {carried, outside}} {
+		st, err := h.svc.Status(ctx, c.reader)
+		if err != nil {
+			t.Fatalf("status of %s: %v", c.reader, err)
+		}
+		want := "pr:acme/quokka#7 errored: quokka error"
+		if c.peer == carried {
+			want = carry.HiddenLineNoName
+		}
+		i := slices.IndexFunc(st.Peers, func(p protocol.CoordPeer) bool { return p.RunID == string(c.peer) })
+		if i < 0 || st.Peers[i].Wait != want {
+			t.Errorf("%s reads its peer %s as %+v, want the wait %q", c.reader, c.peer, st.Peers, want)
 		}
 	}
 }

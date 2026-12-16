@@ -275,15 +275,32 @@ func (v *Reads) WireRun(ctx context.Context, r *protocol.Run) {
 	}
 }
 
-// WireRefusals is WireRun on r's unpublished branches and its refused
-// checkout, read after WireRun: git's error and the note that gives it,
-// which a commit hook writes, and what a session VM reported read as the
-// line, and a branch only as WireRun left r's branches.
+// Wait is run's wait as reader reads it: its detail, which names the
+// conditions its agent chose and what their sources said, reads as the
+// line, and its source's error is left out.
+func (v *Reads) Wait(ctx context.Context, run domain.RunID, w *domain.RunWait) *domain.RunWait {
+	if w == nil || w.Detail == "" && w.Error == "" {
+		return w
+	}
+	line := v.Line(ctx, run)
+	if line == "" {
+		return w
+	}
+	read := *w
+	read.Detail, read.Error = line, ""
+	return &read
+}
+
+// WireRefusals is WireRun on r's wait (Wait), its unpublished branches and
+// its refused checkout, read after WireRun: git's error and the note that
+// gives it, which a commit hook writes, and what a session VM reported
+// read as the line, and a branch only as WireRun left r's branches.
 func (v *Reads) WireRefusals(ctx context.Context, r *protocol.Run) {
 	line := v.Line(ctx, domain.RunID(r.ID))
 	if line == "" {
 		return
 	}
+	r.Wait = v.Wait(ctx, domain.RunID(r.ID), r.Wait)
 	r.PublishRefusals = slices.Clone(r.PublishRefusals)
 	for i := range r.PublishRefusals {
 		p := &r.PublishRefusals[i]
@@ -405,8 +422,8 @@ func (v *Reads) DomainRun(ctx context.Context, r *domain.Run) {
 
 // Event is ev as reader reads it: a report or a status reason a carried
 // session wrote becomes the line, marked as such, and so does an activity
-// detail its agent wrote, its agent's usage-limit message and its diff's
-// text (diffRead). An Assistant notice about such a session reads as its
+// detail its agent wrote, its agent's usage-limit message, its wait (Wait)
+// and its diff's text (diffRead). An Assistant notice about such a session reads as its
 // carried title and the line. Its branch reads as Branch reads it, and
 // its paths in an overlap or a sync conflict are left out.
 func (v *Reads) Event(ctx context.Context, ev events.Event) events.Event {
@@ -422,8 +439,9 @@ func (v *Reads) Event(ctx context.Context, ev events.Event) events.Event {
 	case events.RunStatusPayload:
 		if reason, hidden := v.Reason(ctx, ev.RunID, p.Reason, p.Activity); hidden {
 			p.Reason, p.ReasonRedacted = reason, true
-			ev.Payload = p
 		}
+		p.Wait = v.Wait(ctx, ev.RunID, p.Wait)
+		ev.Payload = p
 	case events.RunTitlePayload:
 		if title, hidden := v.Title(ctx, ev.RunID, p.Title); hidden {
 			p.Title, p.TitleRedacted = title, true

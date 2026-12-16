@@ -889,6 +889,11 @@ func TestCarriedTextSweep(t *testing.T) {
 		Payload: events.AgentEventPayload{Kind: events.AgentToolCall, Tool: "Bash", ToolUseID: "sweep-tool", Detail: transcript + "detail ls"}}); err != nil {
 		t.Fatalf("publish the root's agent activity: %v", err)
 	}
+	if _, err = srv.srv.Bus().Publish(ctx, events.Event{WorkspaceID: e.ws.ID, RunID: domain.RunID(root.ID),
+		Payload: events.RunStatusPayload{From: domain.RunRunning, To: domain.RunRunning, Activity: domain.ActivityWaiting,
+			Wait: &domain.RunWait{Kind: domain.WaitFault, Detail: "pr:acme/" + transcript + "wait#7 errored", Error: transcript + "waiterror"}}}); err != nil {
+		t.Fatalf("publish the root's wait: %v", err)
+	}
 	for _, p := range []events.Payload{
 		events.GitBranchRenamedPayload{From: "cloudfield/walrus-draft", To: "cloudfield/quokkabranch"},
 		events.GitBranchPayload{WorkspaceID: e.ws.ID, Branch: "cloudfield/quokkabranch", Commit: "abc123", Previous: "abc122"},
@@ -1026,6 +1031,7 @@ func TestCarriedTextSweep(t *testing.T) {
 	}
 	for where, read := range map[string][2]string{
 		"the event stream": {owner["the event stream"], "detail"},
+		"run.status":       {owner["the event stream"], "wait"},
 		"terminal.history": {local(e.ada.id, protocol.MethodTerminalHistory, protocol.RunIDParams{RunID: child.RunID}), "terminal"},
 		"run.acp.history":  {local(e.ada.id, protocol.MethodRunACPHistory, protocol.RunACPHistoryParams{RunID: root.ID}), "acp"},
 		"run.acp.item":     {local(e.ada.id, protocol.MethodRunACPItem, protocol.RunACPItemParams{RunID: root.ID, Seq: 1}), "acp"},
