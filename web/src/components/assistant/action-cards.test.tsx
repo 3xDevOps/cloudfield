@@ -203,6 +203,8 @@ describe('action cards', () => {
       'aether_session_drive: browser_open takes no steps; only terminal_steps and browser_steps take steps',
       'daily.drive: step 1 goes back, whose address the card cannot show; navigate to a URL instead',
       'daily.drive: opens an address with a user name or password in it; a card never sends sign-in details in a URL',
+      'validating "arguments": validating root: validating /properties/steps: validating /properties/steps/items: type: scroll has type "string", want "object"',
+      'unknown argument "command"; this tool takes action, capture_ids, cols, notes, rows, run_id, steps, terminal_id, url',
     ]
     const aside = await openPanel([
       item('turn_start', 1),

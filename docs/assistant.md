@@ -987,7 +987,7 @@ says whether you approved it or auto-approval passed it, and links to the sessio
 pull request or environment. A failure shows the server's error as is.
 **Retry** adds `Retry: <what it tried>` to the message box for you to edit and
 send. A call the server refuses for what was asked, such as an action only you
-take or a drive step a card cannot show, has no **Retry**; a refusal over content or settings that can change,
+take, a drive step a card cannot show or arguments its tool refuses before any call, has no **Retry**; a refusal over content or settings that can change,
 such as a card that would show text shaped like a secret, keeps it. A launch card adds what started, such as `session · api · Claude Code opus ·
 your account`. A session the assistant launched that is still going reads
 **Working in the background** with how you hear back; it keeps running after
