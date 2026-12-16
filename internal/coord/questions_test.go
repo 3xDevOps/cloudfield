@@ -89,6 +89,14 @@ func TestAskOwnerReturnsAtOnceAndItsDeadlineTakesTheDefault(t *testing.T) {
 		t.Fatalf("question = %+v, %v; want defaulted to wait", q, err)
 	}
 
+	passed := store.QuestionAnswer{ID: q.ID, OptionID: "merge", By: h.runs[0].MemberID, ByName: "Ada", Through: "Assistant under grant grant-1 v2",
+		Delegate: &store.DelegateAction{Member: h.runs[0].MemberID, NeedKey: domain.QuestionNeed(q.ID), Call: protocol.MethodQuestionAnswer, GrantID: "grant-1", GrantVersion: 2, At: time.Now()}}
+	if _, err = h.db.IntendDelegateAction(ctx, *passed.Delegate); err != nil {
+		t.Fatal(err)
+	}
+	if got, passErr := h.svc.AnswerQuestion(ctx, passed); !errors.Is(passErr, store.ErrQuestionClosed) || got.State != protocol.QuestionDefaulted {
+		t.Fatalf("an answer a grant passed after the default = %+v, %v; want store.ErrQuestionClosed", got, passErr)
+	}
 	late, err := h.svc.AnswerQuestion(ctx, store.QuestionAnswer{ID: q.ID, OptionID: "merge", By: h.runs[0].MemberID, ByName: "Ada"})
 	if err != nil || late.State != protocol.QuestionAnsweredLate {
 		t.Fatalf("late answer = %+v, %v", late, err)
