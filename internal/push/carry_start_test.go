@@ -322,6 +322,43 @@ func TestAHeldStartKeptStoppedIsNotPushedAsItsStatus(t *testing.T) {
 	}
 }
 
+// A held start whose owner kept it stopped on the request raised before
+// that hold, which the hold's retry reused, is not pushed as its status.
+func TestAHeldStartKeptStoppedOnAReusedRequestIsNotPushedAsItsStatus(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	run := h.run(h.ada, "Fix the login form", domain.LaunchACP)
+	held := domain.SandboxNotStartedReasonPrefix + carriedOnlyLFS
+	h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, held)
+	id, title := h.heldStart(run)
+	phone.startPushed(t, id, title)
+	time.Sleep(10 * time.Millisecond)
+	if _, err := h.db.HoldRunForOwner(h.ctx, run.ID, domain.RunNeedsAttention, held, domain.ActivityNeedsYou, nil, nil, string(reason.LFS)); err != nil {
+		t.Fatal(err)
+	}
+	h.publish(run, events.RunStatusPayload{To: domain.RunNeedsAttention, Reason: held, Activity: domain.ActivityNeedsYou})
+	if again, _ := h.heldStart(run); again != id {
+		t.Fatalf("the retry raised %s, want the waiting %s reused", again, id)
+	}
+	if err := h.db.DecideCarryRequest(h.ctx, id, string(carry.RequestDenied), h.ada.ID, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	h.runs.set(run.ID)
+	h.svc.Recheck(run.ID)
+	select {
+	case got := <-phone.received:
+		if !got.Clear {
+			t.Fatalf("push = %+v, want the request cleared", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the answered request was not cleared")
+	}
+	h.clock.advance(startAskSettle)
+	h.svc.Recheck(run.ID)
+	phone.expectNone(t, testQuiet)
+}
+
 // A start held again after a restart is pushed as its status, though the
 // session's first hold came before the restart: the restart judges each
 // held start by when it began, and the first, from before it, stays told.

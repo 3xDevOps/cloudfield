@@ -154,6 +154,42 @@ func TestRecoveryStartsAHeldSessionItsOwnerAllowed(t *testing.T) {
 	})
 }
 
+// TestADenialOfAReusedStartRequestHoldsAfterARestart: a held start retried
+// with its request still waiting reuses that request; when its owner keeps
+// it stopped, recovery asks them nothing more.
+func TestADenialOfAReusedStartRequestHoldsAfterARestart(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.svc.SetStarter(&starts{})
+	r := heldRun(t, f)
+	id, err := f.svc.RequestStart(ctx, *r, reason.LFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	held := domain.SandboxNotStartedReasonPrefix + (&carry.HeldError{Reason: reason.LFS}).Error()
+	if _, err = f.db.HoldRunForOwner(ctx, r.ID, domain.RunNeedsAttention, held, domain.ActivityNeedsYou, nil, nil, string(reason.LFS)); err != nil {
+		t.Fatal(err)
+	}
+	retried, err := f.db.GetRun(ctx, r.ID)
+	if err != nil || retried.StatusChangedAt == nil || !retried.StatusChangedAt.After(f.now) {
+		t.Fatalf("the retried hold %+v, %v; want its status changed after the request", retried, err)
+	}
+	if again, rerr := f.svc.RequestStart(ctx, *retried, reason.LFS); rerr != nil || again != id {
+		t.Fatalf("the retry raised %s, %v; want the waiting %s reused", again, rerr, id)
+	}
+	f.now = time.Now()
+	if _, err = f.svc.Decide(ctx, r.ID, id, false, person(f.owner)); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.svc.RequestHeldStart(ctx, *retried); err != nil {
+		t.Fatal(err)
+	}
+	if waiting, werr := f.svc.Waiting(ctx, r.ID); werr != nil || len(waiting) != 0 {
+		t.Fatalf("waiting requests after recovery %+v, %v; want none", waiting, werr)
+	}
+}
+
 // TestARequestToStartOverAnUntakenAllowanceStartsTheSession: asked to
 // start a held session whose owner's allowance stands and no start took,
 // the service raises nothing, returns that allowance and starts the session
