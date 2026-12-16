@@ -246,6 +246,21 @@ func (v *Reads) Branch(ctx context.Context, run domain.RunID, branch string, sou
 	return "", true
 }
 
+// Base is the base branch of a session whose parent is parent as reader
+// reads it: a base taken from the parent's branch (domain.BaseFromRun) is
+// empty when reader does not read the parent's text, unless a person
+// typed that branch at launch.
+func (v *Reads) Base(ctx context.Context, parent domain.RunID, base, source string) string {
+	if base == "" || source != domain.BaseFromRun || parent == "" || v.Line(ctx, parent) == "" {
+		return base
+	}
+	branch, how, err := v.s.store.BranchOf(ctx, parent)
+	if err == nil && branch == base && how == domain.BranchLaunch {
+		return base
+	}
+	return ""
+}
+
 // Head is the head branch of a pull request run opened as reader reads it:
 // run's own branch, or one of its repos', as Branch reads it; any other
 // branch as one its agent named.
@@ -268,6 +283,12 @@ func (v *Reads) WireRun(ctx context.Context, r *protocol.Run) {
 	r.ChildPurpose, purpose = v.Task(ctx, parent, r.ChildPurpose)
 	r.TaskRedacted = r.TaskRedacted || purpose
 	r.Title, r.TitleRedacted = v.Title(ctx, id, r.Title)
+	r.BaseBranch = v.Base(ctx, parent, r.BaseBranch, r.BaseSource)
+	for i := range r.Repos {
+		if r.Repos[i].Primary {
+			r.Repos[i].BaseBranch = r.BaseBranch
+		}
+	}
 	if r.Branch, r.BranchRedacted = v.Branch(ctx, id, r.Branch, domain.BranchSource(r.BranchSource)); r.BranchRedacted {
 		for i := range r.Repos {
 			r.Repos[i].Branch = ""
@@ -323,17 +344,20 @@ func (v *Reads) WireRefusals(ctx context.Context, r *protocol.Run) {
 }
 
 // WireChild is WireRun on subsession c, whose run is nil while it has
-// none: its purpose is its parent's text, its report its own, and its
-// error the run's status reason when it is one.
+// none: its purpose is its parent's text, its report its own, its error
+// the run's status reason when it is one, and its branch, with no run, a
+// name its agent gave.
 func (v *Reads) WireChild(ctx context.Context, c *protocol.Child, run *domain.Run) {
 	id := domain.RunID(c.RunID)
 	c.Purpose, c.PurposeRedacted = v.Task(ctx, domain.RunID(c.ParentRunID), c.Purpose)
 	if run != nil && c.Error != "" && c.Error == run.Reason {
 		c.Error, c.ErrorRedacted = v.Reason(ctx, id, c.Error, run.Activity)
 	}
+	var source domain.BranchSource
 	if run != nil {
-		c.Branch, c.BranchRedacted = v.Branch(ctx, id, c.Branch, run.BranchSource)
+		source = run.BranchSource
 	}
+	c.Branch, c.BranchRedacted = v.Branch(ctx, id, c.Branch, source)
 	if c.Report != nil {
 		c.Report.Summary, c.Report.SummaryRedacted = v.Text(ctx, id, c.Report.Summary)
 	}
@@ -411,6 +435,7 @@ func (v *Reads) DomainRun(ctx context.Context, r *domain.Run) {
 	r.Task, _ = v.Task(ctx, r.ParentRunID, r.Task)
 	r.ChildPurpose, _ = v.Task(ctx, r.ParentRunID, r.ChildPurpose)
 	r.Title, _ = v.Title(ctx, r.ID, r.Title)
+	r.BaseBranch = v.Base(ctx, r.ParentRunID, r.BaseBranch, r.BaseSource)
 	var hidden bool
 	if r.Branch, hidden = v.Branch(ctx, r.ID, r.Branch, r.BranchSource); hidden && len(r.Extras) > 0 {
 		r.Extras = slices.Clone(r.Extras)

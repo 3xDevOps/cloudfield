@@ -783,9 +783,16 @@ func TestCarriedTextSweep(t *testing.T) {
 
 	var child, child2 protocol.ChildReceipt
 	call(rootSocket, protocol.MethodChildStart, protocol.ChildStartParams{Harness: "fake", Purpose: purpose, Task: childTask, IdempotencyKey: "sweep-child"}, &child)
+	// The second subsession's base is the branch the root's agent named.
+	if err := srv.srv.db.SetRunBranch(ctx, domain.RunID(root.ID), "cloudfield/"+transcript+"base", domain.BranchByAgent); err != nil {
+		t.Fatalf("name the root's branch: %v", err)
+	}
 	call(rootSocket, protocol.MethodChildStart, protocol.ChildStartParams{Harness: "fake", Purpose: purpose, Task: child2Task, IdempotencyKey: "sweep-child2"}, &child2)
 	for _, id := range []string{child.RunID, child2.RunID} {
 		waitRun(t, ada, id, func(r protocol.Run) bool { return r.Status == string(domain.RunRunning) })
+	}
+	if err := srv.srv.db.SetRunBranch(ctx, domain.RunID(child.RunID), "cloudfield/"+transcript+"childbranch", domain.BranchByAgent); err != nil {
+		t.Fatalf("name the subsession's branch: %v", err)
 	}
 	// A carried session that is gone leaves the task and purpose it gave
 	// its subsession its own text.
@@ -1095,6 +1102,8 @@ func TestCarriedTextSweep(t *testing.T) {
 		t.Errorf("the owner does not read the purpose in run.children or the notice in coord.messages.list")
 	}
 	for where, read := range map[string][2]string{
+		"run.children":                           {owner["run.children"], "childbranch"},
+		"run.get of the second subsession":       {local(e.ada.id, protocol.MethodRunGet, protocol.RunIDParams{RunID: child2.RunID}), "base"},
 		"run.get of a gone session's subsession": {local(e.ada.id, protocol.MethodRunGet, protocol.RunIDParams{RunID: string(orphan.RunID)}), "orphanpurpose"},
 	} {
 		if !strings.Contains(read[0], transcript+read[1]) {
