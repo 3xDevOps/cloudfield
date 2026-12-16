@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -388,7 +389,7 @@ func (s *Server) assistantHistory(_ context.Context, member domain.MemberID, raw
 	}
 	frames := make([]protocol.ACPFrame, len(page.Items))
 	for i, it := range page.Items {
-		b, truncated, err := it.Wire(protocol.ACPWireItemBytes)
+		b, truncated, err := s.forClient(it, p.Kinds).Wire(protocol.ACPWireItemBytes)
 		if err != nil {
 			return nil, rpcError(err)
 		}
@@ -410,11 +411,28 @@ func (s *Server) assistantItem(_ context.Context, member domain.MemberID, raw js
 	if err != nil {
 		return nil, assistantError(err)
 	}
-	b, err := json.Marshal(it)
+	b, err := json.Marshal(s.forClient(it, p.Kinds))
 	if err != nil {
 		return nil, rpcError(err)
 	}
 	return protocol.RunACPItemResult{Item: b}, nil
+}
+
+// forClient is it as a client that draws kinds receives it: with
+// -assistant-screens on, a screen of a kind the client did not declare is
+// replaced by one update notice with the same seq, epoch, turn and time,
+// and none of the screen's content.
+func (s *Server) forClient(it acphost.Item, kinds []string) acphost.Item {
+	if !s.cfg.AssistantScreens || it.Screen == nil || slices.Contains(kinds, protocol.DrawScreen(it.Screen.Kind)) {
+		return it
+	}
+	title := "This needs a newer app"
+	switch it.Screen.Kind {
+	case protocol.PresentRecommend, protocol.PresentDecide, protocol.PresentOrder:
+		title = "1 decision needs a newer app"
+	}
+	return acphost.Item{Seq: it.Seq, Epoch: it.Epoch, Time: it.Time, Turn: it.Turn, Kind: acphost.KindNotice,
+		Notice: &acphost.Notice{Severity: "info", Title: title, Description: "Update the app to see it."}}
 }
 
 func (s *Server) fenceAssistant(ctx context.Context, member domain.MemberID) error {
@@ -540,7 +558,7 @@ func (s *Server) serveAssistant(ctx context.Context, member domain.MemberID, ch 
 		return
 	}
 	item := func(it acphost.Item) error {
-		b, truncated, err := it.Wire(protocol.ACPWireItemBytes)
+		b, truncated, err := s.forClient(it, req.Kinds).Wire(protocol.ACPWireItemBytes)
 		if err != nil {
 			return err
 		}

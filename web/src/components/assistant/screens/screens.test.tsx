@@ -2,6 +2,7 @@ import { cleanup, render, screen } from '@testing-library/react'
 import { ScreenStep } from '@/components/assistant/screens/screen-step'
 import type * as apiModule from '@/lib/api'
 import { api } from '@/lib/api'
+import { drawKinds } from '@/lib/kinds'
 import type { SessionScreen } from '@/lib/session-types'
 
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -36,6 +37,20 @@ describe('ScreenStep', () => {
       memory: { entry_id: 'mem-k3x9a2', path: 'lessons/merge-habits.md', version: 1, state: 'active' } }} />)
     expect(screen.getByText('lessons/merge-habits.md')).toBeTruthy()
     expect(screen.getByRole('button', { name: /Undo/ })).toBeTruthy()
+  })
+
+  it('draws every screen kind the dashboard declares, and declares no kind it makes nothing for', () => {
+    const facts: Record<string, SessionScreen> = {
+      'screen:rule': parked,
+      'screen:memory': { kind: 'memory', state: 'active', workspace_id: '',
+        memory: { entry_id: 'mem-k3x9a2', path: 'lessons/merge-habits.md', version: 1, state: 'active' } },
+    }
+    expect(drawKinds).toEqual(Object.keys(facts))
+    for (const kind of drawKinds) {
+      const { container } = render(<ScreenStep screen={facts[kind]!} />)
+      expect(container.innerHTML).not.toBe('')
+      cleanup()
+    }
   })
 
   it('makes nothing for a screen kind it does not draw yet', () => {
