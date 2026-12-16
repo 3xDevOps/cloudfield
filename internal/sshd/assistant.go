@@ -426,12 +426,17 @@ var (
 )
 
 // forClient is it as a client that draws kinds receives it: with
-// -assistant-screens on, a screen of a kind the client did not declare is
-// replaced by one update row with the same seq, epoch, turn and time, and
-// none of the screen's content.
+// -assistant-screens on, a screen of a kind the client did not declare
+// reaches it with the same seq, epoch, turn and time and none of the
+// screen's content: as one update row where the request is first shown, and
+// as an item of unknown kind, which clients skip, where it only replaces an
+// earlier item, so each request makes at most one row.
 func (s *Server) forClient(it acphost.Item, kinds []string) acphost.Item {
 	if !s.cfg.AssistantScreens || it.Screen == nil || slices.Contains(kinds, protocol.DrawScreen(it.Screen.Kind)) {
 		return it
+	}
+	if it.Screen.Replaces {
+		return acphost.Item{Seq: it.Seq, Epoch: it.Epoch, Time: it.Time, Turn: it.Turn, Kind: acphost.KindUnknown}
 	}
 	row := updateRowOther
 	switch it.Screen.Kind {
