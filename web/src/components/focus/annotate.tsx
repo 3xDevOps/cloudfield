@@ -118,8 +118,9 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
     }
   }
 
+  // The result of a send always shows: while it runs, the dialog neither closes nor zooms.
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => !sending && onOpenChange(next)}>
       <DialogContent className="flex h-dvh w-screen max-w-none flex-col gap-0 overflow-hidden p-0 md:h-[90dvh] md:w-[min(90rem,94vw)]">
         <div className="border-b border-seam px-4 py-3 pr-12">
           <DialogTitle className="text-ui font-medium">Notes on this capture</DialogTitle>
@@ -203,10 +204,10 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
               )}
             </div>
             <div className="flex items-center gap-2 border-t border-seam px-4 py-2">
-              <Button variant="secondary" size="icon" label="Zoom out" className="size-11" disabled={smaller === undefined} onClick={() => smaller !== undefined && setScale(smaller)}><ZoomOut /></Button>
+              <Button variant="secondary" size="icon" label="Zoom out" className="size-11" disabled={sending || smaller === undefined} onClick={() => smaller !== undefined && setScale(smaller)}><ZoomOut /></Button>
               <span aria-live="polite" className="w-12 text-center text-ui-sm text-text tabular-nums">{shown ? `${Math.round(shown * 100)}%` : 'Fit'}</span>
-              <Button variant="secondary" size="icon" label="Zoom in" className="size-11" disabled={larger === undefined} onClick={() => larger !== undefined && setScale(larger)}><ZoomIn /></Button>
-              <Button variant="secondary" className="h-11 px-3" disabled={scale === null} onClick={() => setScale(null)}><Maximize2 aria-hidden className="size-4" />Fit</Button>
+              <Button variant="secondary" size="icon" label="Zoom in" className="size-11" disabled={sending || larger === undefined} onClick={() => larger !== undefined && setScale(larger)}><ZoomIn /></Button>
+              <Button variant="secondary" className="h-11 px-3" disabled={sending || scale === null} onClick={() => setScale(null)}><Maximize2 aria-hidden className="size-4" />Fit</Button>
               <Button variant="secondary" className="ml-auto h-11 px-3" disabled={sending || !(loaded && 'url' in loaded && shown)} onClick={addPin}><Plus aria-hidden className="size-4" />Add pin</Button>
             </div>
           </div>
@@ -247,7 +248,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
               )}
             </div>
             <div className="flex justify-end gap-2 border-t border-seam p-4">
-              <Button variant="secondary" className="h-11 px-3" onClick={() => onOpenChange(false)}>Cancel</Button>
+              <Button variant="secondary" className="h-11 px-3" disabled={sending} onClick={() => onOpenChange(false)}>Cancel</Button>
               <Button className="h-11 px-3" disabled={sending || sent !== undefined} onClick={() => void send()}>Send to session</Button>
             </div>
           </div>

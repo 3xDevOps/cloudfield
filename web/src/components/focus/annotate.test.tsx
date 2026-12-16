@@ -235,3 +235,26 @@ test('Add pin lands at the centre of the part of the picture in view, at Fit and
   await user.click(screen.getByRole('button', { name: 'Send to session' }))
   expect(vi.mocked(client.runCaptureFeedback).mock.calls[0][0].pins).toEqual([{ x: 640, y: 360, note: 'fit' }, { x: 695, y: 300, note: 'crop' }])
 })
+
+test('while the notes send, the dialog stays open at its zoom until the result shows', async () => {
+  const user = userEvent.setup()
+  const client = fakeApi()
+  let finish!: () => void
+  vi.mocked(client.runCaptureFeedback).mockReturnValueOnce(new Promise((resolve) => {
+    finish = () => resolve({ receipt: 'sent', message: roomMessage({ kind: 'steer_request', state: 'sent' }) })
+  }))
+  const onOpenChange = vi.fn()
+  render(<Annotate runID="run-1" packetID="packet-1" capture={capture} session="Fix login" open onOpenChange={onOpenChange} onOpenSession={() => {}} client={client} />)
+  tap(await screen.findByAltText('The capture'), 10, 10)
+  await user.click(screen.getByRole('button', { name: 'Send to session' }))
+  for (const name of ['Cancel', 'Zoom in', 'Zoom out', 'Fit', 'Add pin']) {
+    expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true)
+  }
+  await user.keyboard('{Escape}')
+  await user.click(screen.getByRole('button', { name: 'Close' }))
+  expect(onOpenChange).not.toHaveBeenCalled()
+  finish()
+  expect((await screen.findByRole('status')).textContent).toContain('Sent to Fix login')
+  await user.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(onOpenChange).toHaveBeenCalledWith(false)
+})
