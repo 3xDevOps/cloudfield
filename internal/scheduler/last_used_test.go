@@ -75,6 +75,9 @@ func TestWhatCountsAsUse(t *testing.T) {
 		"a person's browser call": func(t *testing.T, e *testEnv, run domain.RunID) {
 			browserCall(t, e, run, control.Principal{Kind: control.PrincipalMember, MemberID: e.member.ID})
 		},
+		"a browser call of a person's Assistant": func(t *testing.T, e *testEnv, run domain.RunID) {
+			browserCall(t, e, run, control.Principal{Kind: control.PrincipalAssistant, MemberID: e.member.ID})
+		},
 		"a resume": func(t *testing.T, e *testEnv, run domain.RunID) {
 			if err := e.sched.Pause(t.Context(), run, e.member.ID); err != nil {
 				t.Fatal(err)

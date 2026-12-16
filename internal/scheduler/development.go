@@ -367,8 +367,9 @@ func (s *Scheduler) CallDevelopment(ctx context.Context, id domain.RunID, p cont
 			s.mu.Lock()
 			if entry := s.runs[id]; entry != nil {
 				entry.browsedAt = time.Now().UTC()
-				// The agent's own browser calls are its turn's.
-				if p.Kind == control.PrincipalMember {
+				// The agent's own browser calls are its turn's; a person's
+				// Assistant runs a card the person approved.
+				if p.Kind != control.PrincipalRunAgent {
 					noteUseLocked(entry, entry.browsedAt)
 				}
 			}
