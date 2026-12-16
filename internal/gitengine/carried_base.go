@@ -91,20 +91,42 @@ func readBaseTree(base string, git ResetGit) (*baseTree, error) {
 				id := hex.EncodeToString([]byte(rest[:len(base)/2]))
 				data = rest[len(base)/2:]
 				rel := path.Join(p.dir, name)
-				switch mode {
-				case "40000":
+				switch canonMode, modeOK := treeMode(mode); {
+				case !modeOK:
+					return nil, fmt.Errorf("%w: tree %s holds %s with mode %q", errBaseUnread, p.id, noteName(rel), mode)
+				case canonMode == "40000":
 					t.dirs[rel] = true
 					next = append(next, pending{rel, id})
-				case "100644", "100755", "120000", "160000":
-					t.files[rel] = baseFile{mode, id}
 				default:
-					return nil, fmt.Errorf("%w: tree %s holds %s with mode %q", errBaseUnread, p.id, noteName(rel), mode)
+					t.files[rel] = baseFile{canonMode, id}
 				}
 			}
 		}
 		level = next
 	}
 	return t, nil
+}
+
+// treeMode is the mode git takes a tree entry's mode for: octal digits,
+// read as a folder, a symlink, a file, executable when its owner may run
+// it, or else a gitlink.
+func treeMode(mode string) (string, bool) {
+	m, err := strconv.ParseUint(mode, 8, 32)
+	if err != nil {
+		return "", false
+	}
+	switch m & 0o170000 {
+	case 0o040000:
+		return "40000", true
+	case 0o120000:
+		return "120000", true
+	case 0o100000:
+		if m&0o100 != 0 {
+			return "100755", true
+		}
+		return "100644", true
+	}
+	return "160000", true
 }
 
 type gitObject struct{ kind, data string }

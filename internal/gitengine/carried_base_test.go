@@ -467,3 +467,47 @@ func TestResetCountsAFileOverTheHashBoundAsChanged(t *testing.T) {
 		})
 	}
 }
+
+// A tree entry's mode is read as git reads it.
+func TestTreeModeReadsAModeAsGitDoes(t *testing.T) {
+	for mode, want := range map[string]string{
+		"100644": "100644", "100664": "100644", "100775": "100755", "100755": "100755",
+		"40000": "40000", "040000": "40000", "120000": "120000", "160000": "160000", "0": "160000",
+		"": "", "1x0644": "", "100648": "", "-100644": "", "+100644": "", "777777777777": "",
+	} {
+		if got, ok := treeMode(mode); got != want || ok != (want != "") {
+			t.Errorf("treeMode(%q) = %q, %v; want %q", mode, got, ok, want)
+		}
+	}
+}
+
+// A base tree whose entries carry modes git writes no more, such as
+// 100664 and 040000, is read whole.
+func TestResetReadsABaseWithOldModes(t *testing.T) {
+	checkout := committedCheckout(t)
+	writeTree(t, checkout, "committed\n", ".mcp.json", "lib/a")
+	commitAll(t, checkout)
+	raw := func(rev string) string {
+		id, err := hex.DecodeString(runCheckoutGit(t, checkout, "rev-parse", rev))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(id)
+	}
+	tree := "100664 .mcp.json\x00" + raw("HEAD:.mcp.json") + "100644 README\x00" + raw("HEAD:README") + "040000 lib\x00" + raw("HEAD:lib")
+	cmd := exec.Command("git", "-C", checkout, "hash-object", "-w", "-t", "tree", "--literally", "--stdin")
+	cmd.Stdin = strings.NewReader(tree)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := runCheckoutGit(t, checkout, "-c", "user.name=Made Up", "-c", "user.email=made-up@example.invalid", "commit-tree", "-m", "base", strings.TrimSpace(string(out)))
+
+	reset, err := ResetCarriedGit(checkout, base, freshOf(t), resetGitIn(checkout))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reset.Notes) != 0 {
+		t.Errorf("notes %q, want none", reset.Notes)
+	}
+}
