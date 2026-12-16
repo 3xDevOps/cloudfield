@@ -423,8 +423,12 @@ func (s *Service) Status(ctx context.Context, id domain.MemberID) (protocol.Assi
 	if err != nil {
 		return protocol.AssistantStatus{}, err
 	}
+	asked, err := s.cfg.Store.AskedAgainCards(ctx, id, row.Generation)
+	if err != nil {
+		return protocol.AssistantStatus{}, fmt.Errorf("assistant: %w", err)
+	}
 	status := protocol.AssistantStatus{
-		Agents: agents, Error: failure, Confirmations: cards, Queue: queue,
+		Agents: agents, Error: failure, Confirmations: cards, Queue: queue, AskedAgain: asked,
 		AutoApprove: settings.AutoApprove, SuggestAutoApprove: settings.SuggestAutoApprove, ShareView: settings.ShareView,
 		PreferencesEnabled: settings.PreferencesEnabled, Temporary: settings.Temporary, ApprovalChosen: settings.ApprovalChosen,
 		SignInRecorded: recorded, UseAssistant: settings.UseAssistant,

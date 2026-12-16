@@ -1266,6 +1266,8 @@ A failed start shows **The assistant stopped** with the error and **Retry**.
 | `the server restarted while this turn ran; it was not sent again` | The turn may have done part of its work. Check, then send it again |
 | `assistant: open the claude session; stderr: ...` | The adapter failed to start. Read stderr, then **Retry** |
 | `the member did not answer before the card expired` | The card timed out. Tap **Ask again** on it for a new card |
+| `assistant.prompt: card <id> was already asked again at <time>` | **Ask again** was tapped for this card already, on this or another device. The card shows `Asked again at <time>.`; read the Assistant's reply to that prompt |
+| `assistant.prompt: only you ask again for a card, in the Assistant panel` | Only the card's member, in their own Assistant panel, asks again for a card. A connector or another member cannot |
 | `The card changed after you approved it, so nothing was run.` followed by `You approved: ...` and `It now reads: ...` | The target changed while the card waited. Read the new text and ask again |
 | `the server restarted while it ran; check before retrying` | The call may or may not have taken effect. Check the session before you ask again |
 | `<method> was not approved: record the approval: <error>` | The approval could not be saved, so the action did not run. Try again |

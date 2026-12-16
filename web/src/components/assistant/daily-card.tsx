@@ -270,20 +270,25 @@ export function dailyEnd(saved: AssistantActionRecord): DailyEnd | undefined {
   return undefined
 }
 
-/** Sends "Ask again" with the card's title to the Assistant, which makes a new card from the current state. */
-export function askAgain(title: string): Promise<boolean> {
-  return sendPrompt(`Ask again: ${title}`)
+/**
+ * Sends "Ask again" with the card's title to the Assistant, which makes a new card from the current state; the
+ * server marks card id asked again with it, once, on every device.
+ */
+export function askAgain(id: string, title: string): Promise<boolean> {
+  return sendPrompt(`Ask again: ${title}`, id)
 }
 
 /**
  * A daily card that no longer waits: done, where and when, with its lines as they were before it ran; or it can
  * no longer run or expired, with its input and facts as of when the card was made. Ask again shows only with `onAskAgain`.
  */
-export function DailyEndedCard({ card, end, onDismiss, onAskAgain }: {
+export function DailyEndedCard({ card, end, onDismiss, onAskAgain, askedAt }: {
   card: { method: string; daily: DailyCard; created_at: string; reason?: string }
   end: DailyEnd
   onDismiss: () => void
   onAskAgain?: () => Promise<boolean> | void
+  /** When the member asked again for the card, from any device, as the server marked it. */
+  askedAt?: string
 }) {
   const harness = useStore((s) => s.assistantStatus?.agent ?? '')
   // Ask again sends once: it waits while the prompt is on its way and stays off once the server took it.
@@ -327,16 +332,16 @@ export function DailyEndedCard({ card, end, onDismiss, onAskAgain }: {
             </div>
           )}
           {past && (
-            <RequestActions>
+            <RequestActions extras={onAskAgain && askedAt && <p className="text-ui-sm whitespace-nowrap text-muted">{`Asked again at ${clockTime(askedAt)}.`}</p>}>
               <RequestAction label="Dismiss" className={dailyAction} onClick={onDismiss} />
               {onAskAgain && (
                 <RequestAction
                   label="Ask again"
                   variant="primary"
                   className={dailyAction}
-                  disabled={asking !== 'idle'}
+                  disabled={askedAt !== undefined || asking !== 'idle'}
                   onClick={() => {
-                    if (asking !== 'idle') return
+                    if (askedAt !== undefined || asking !== 'idle') return
                     setAsking('busy')
                     void Promise.resolve(onAskAgain()).then((sent) => setAsking(sent ? 'sent' : 'idle'))
                   }}
