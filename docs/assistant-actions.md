@@ -591,8 +591,11 @@ refuses the card's call; resume the session first:
 scheduler: the session has no live environment: the session has no sandbox; resume it first
 ```
 
-A resize or stop card pins the shell's incarnation, shown as its first 32
-hex digits. A shell started again under the same name runs nothing:
+A start card pins, by member id, whose session it is, whose home the shell
+runs in and whose agent sign-in it spends; another member taking the
+session, one of the same name included, runs nothing:
+`Not run: terminal start changed after this card was made.` A resize or
+stop card pins the shell's incarnation, shown as its first 32 hex digits. A shell started again under the same name runs nothing:
 `Not run: terminal tab-1 changed after this card was made.`
 
 The card's steps run only while nobody drives the shell:

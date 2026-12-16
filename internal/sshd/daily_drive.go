@@ -507,6 +507,7 @@ func (s *Server) startCard(ctx context.Context, member domain.MemberID, c *drive
 	c.card.Facts = []protocol.DailyFact{
 		{Name: "member", Label: "Runs as", Value: string(home.ID)},
 		{Name: "agent_login", Label: "Agent sign-in of", Value: string(account.ID)},
+		{Name: "owner", Label: "Session of", Value: string(c.run.MemberID)},
 	}
 	return nil
 }

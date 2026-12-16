@@ -774,6 +774,31 @@ func TestTerminalStartCardNamesTheHomeAfterAHandoff(t *testing.T) {
 	}
 }
 
+// TestTerminalStartCardPinsTheSessionOwner: a start card pins whose
+// session it is by member, so another member of the same name taking the
+// session runs nothing.
+func TestTerminalStartCardPinsTheSessionOwner(t *testing.T) {
+	t.Parallel()
+	e, _ := newDriveEnv(t)
+	_, pat := addMember(t, e, "Pat", domain.RoleCollaborator, false)
+	_, other := addMember(t, e, "Pat", domain.RoleCollaborator, false)
+	e.run.HomeMemberID, e.run.AccountMemberID, e.run.MemberID = e.member.ID, e.member.ID, pat.ID
+	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
+		t.Fatal(err)
+	}
+	card := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalStart, RunID: string(e.run.ID)})
+	if !slices.Contains(card.Card.Lines, protocol.DailyLine{Label: "Session", Value: "Pat's"}) {
+		t.Fatalf("start card lines = %+v", card.Card.Lines)
+	}
+	e.run.MemberID = other.ID
+	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := runDrive(t, e, e.member.ID, "card-owner-moved", card, card.Params); perr == nil || perr.Message != "Not run: terminal start changed after this card was made." {
+		t.Fatalf("start after another Pat took the session = %+v, want refused", perr)
+	}
+}
+
 // TestTerminalStopNeedsAConfirmedEnd: a stop succeeds only when the
 // terminal's process is seen to end; one that times out first fails.
 func TestTerminalStopNeedsAConfirmedEnd(t *testing.T) {
