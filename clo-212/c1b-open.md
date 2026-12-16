@@ -217,13 +217,13 @@ a ruling.
 
 ### Card sentences when a level grant does not answer alone (liaison's condition on the level-grant fix)
 
-The card and its push ("<card summary>. <sentence>") name the reason. Lane F is rewording 155, 156 and 166 so each names its reason; the rest are as built.
+The card and its push ("<card summary>. <sentence>") name the reason.
 
 152. `[!]` Option off: "Your Assistant does not answer alone on this server yet."
 153. `[!]` Withheld: "I can do this alone once you say so."
 154. `[!]` Level: "Your level is <level name>, so this one is yours."
-155. `[!]` Level not applied in this workspace yet: "Your level applies here from your next session's need." (being reworded)
-156. `[!]` Workspace cap: "This workspace's admin capped Assistants at <level name>, so this one is yours." (one path still says only "Your Assistant asks you about this one."; being fixed)
+155. `[!]` Level not applied in this workspace yet: "Your level is not applied in this workspace yet; it applies from the next session you start here."
+156. `[!]` Workspace cap (both paths): "This workspace's admin capped Assistants at <level name>, so this one is yours."
 157. `[!]` Paused: "Your Assistant is paused." / "Assistants are paused in <workspace>." / "Assistants are paused on this server."
 158. `[!]` Not the person's own session: "This session is not yours, so I never answer for it."
 159. `[!]` Controlled by another: "<name> controls this session, so it is theirs to answer."
@@ -233,7 +233,7 @@ The card and its push ("<card summary>. <sentence>") name the reason. Lane F is 
 163. `[!]` Bring class: "<Class names>, so it's yours."
 164. `[!]` Outside text read before: "I read text from outside your team before this, so I ask."
 165. `[!]` "I'm not sure: <reason>" / "The session asked this again after my answer, so it's yours now."
-166. `[!]` Over budget: "Your Assistant asks you about this one." (being reworded to name the limit)
+166. `[!]` Over budget: "I've answered as many of this session's needs today as I may, so this one is yours."
 167. `[!]` "I couldn't check this: <error>"
 168. `[!]` "This one is yours: it is not a carried session." / "This one is yours: this session is set to ask you first." / "This one is yours: you took this session over."
 169. `[!]` Any reason with no sentence of its own: "Your Assistant asks you about this one."
