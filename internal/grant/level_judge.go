@@ -94,7 +94,7 @@ func (d *Decider) judged(ctx context.Context, c Call, q *store.Question, option 
 		return dec, nil
 	case v.Code == reason.WorkspaceCap:
 		capped := held(v.Code, v.Reason)
-		capped.Held = capSentence(underCeiling(a.Grant.Level, a.Ceiling, levelCaps(a)))
+		capped.Held = capSentence(store.UnderCeiling(a.Grant.Level, a.Ceiling, levelCaps(a)))
 		return capped, nil
 	}
 	return held(v.Code, v.Reason), nil
@@ -108,7 +108,7 @@ func capSentence(l store.Level) string {
 // with the steps on.
 func levelCaps(a *store.Authority) func(store.Level) []store.GrantCapability {
 	return func(l store.Level) []store.GrantCapability {
-		return slices.DeleteFunc(store.Preset(l, a.StepsOn), func(c store.GrantCapability) bool { return !slices.Contains(a.Grant.Capabilities, c) })
+		return store.GrantHolds(a.Grant, l, a.StepsOn)
 	}
 }
 
@@ -123,7 +123,7 @@ func held(code reason.Reason, detail string) Decision {
 func levelHolds(a *store.Authority, ws domain.WorkspaceID, capability store.GrantCapability) *Decision {
 	g := a.Grant
 	capsOf := levelCaps(a)
-	l := underCeiling(g.Level, a.Ceiling, capsOf)
+	l := store.UnderCeiling(g.Level, a.Ceiling, capsOf)
 	if slices.Contains(capsOf(l), capability) {
 		return nil
 	}
@@ -133,22 +133,4 @@ func levelHolds(a *store.Authority, ws domain.WorkspaceID, capability store.Gran
 	}
 	dec.Reason = "the level that holds in workspace " + string(ws) + ", " + string(l) + ", does not hold " + string(capability)
 	return &dec
-}
-
-// underCeiling is the highest level from top down whose capabilities, as
-// capsOf gives them, ceiling allows: ask_everything when none does.
-func underCeiling(top store.Level, ceiling *store.Ceiling, capsOf func(store.Level) []store.GrantCapability) store.Level {
-	for rank := top.Rank(); rank > 0; rank-- {
-		l := store.Levels[rank]
-		if ceiling == nil {
-			return l
-		}
-		if ceiling.Level != "" && rank > ceiling.Level.Rank() {
-			continue
-		}
-		if !slices.ContainsFunc(capsOf(l), func(c store.GrantCapability) bool { return !slices.Contains(ceiling.Capabilities, c) }) {
-			return l
-		}
-	}
-	return store.LevelAskEverything
 }

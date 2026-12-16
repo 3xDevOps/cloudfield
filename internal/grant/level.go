@@ -34,5 +34,5 @@ func EffectiveLevel(m *store.MemberLevel, a *store.Authority, on []int) store.Le
 		}
 		top = g.Level
 	}
-	return underCeiling(top, a.Ceiling, func(l store.Level) []store.GrantCapability { return store.LevelCapabilities(l, on, m.Accept) })
+	return store.UnderCeiling(top, a.Ceiling, func(l store.Level) []store.GrantCapability { return store.LevelCapabilities(l, on, m.Accept) })
 }
