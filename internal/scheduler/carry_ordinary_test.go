@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"database/sql"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -52,7 +53,9 @@ func TestAnOrdinarySessionReadsNoCarryWithTheConfiner(t *testing.T) {
 	e.sched.SetConfiner(confiner)
 	loaded := len(counted.called())
 
-	raw, oerr := sql.Open("sqlite", filepath.Join(filepath.Dir(e.cfg.StateDir), "aether.db"))
+	// The scheduler writes in the background meanwhile; the renames wait for
+	// its writes as the store's own connections do.
+	raw, oerr := sql.Open("sqlite", "file:"+url.PathEscape(filepath.Join(filepath.Dir(e.cfg.StateDir), "aether.db"))+"?_pragma=busy_timeout(5000)")
 	if oerr != nil {
 		t.Fatal(oerr)
 	}
