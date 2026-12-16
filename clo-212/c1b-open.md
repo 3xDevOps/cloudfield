@@ -25,7 +25,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Work strip and start request pictures | landed; pictures at `94a83b2dd` in the PR | 0 | two rounds, a security read and a design review done | 0 |
 | Wiring, first step (ASK 54 ruled: build) | landed, release at `728e45136`; two rounds, one more read-rule fix, landing run passed | security pass: 0 findings (one reader) | CI on the new head read by the lead | 0 |
 | Early whole-release read (ASK 54 ruled) | both readers done; fixes of lanes B, A and F landed, release at `72527fa5b`; lane D's three are in the wiring range | 16 from two readers (three shared): 13 landed, 3 in the wiring range | each with a test that fails without it, read again at the final whole-release pass | 0 (the rest is under Wiring) |
-| Judge fact reader (unwired) | on `cloudfield/c1b-judge-2` at `fcfef4907`, no caller; both rounds done and their findings fixed with tests | security pass running (one reader) | its real findings fixed with a test each; lands unwired; wired when a W part gives the missing facts a source | 0-4 |
+| Judge fact reader (unwired) | on `cloudfield/c1b-judge-2` at `fcfef4907`, no caller; both rounds and the security pass done (0 findings in the pass) | none open | lands unwired on the release branch after the merge of main, with its own landing run; wired when a W part gives the missing facts a source | 0 |
 
 Release branch `cloudfield/c1b-answers` is at `0ce73bd48` and holds main `4ad58ef8c`. Migrations by position: main's end at v178; ours are v179 grant store, v180 setup, v181 to v183 carried sets, v184 the setup time. They move behind W1's and any other that merges first; re-checked right before the PR leaves draft.
 
