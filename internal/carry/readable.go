@@ -253,7 +253,8 @@ func (v *Reads) Branch(ctx context.Context, run domain.RunID, branch string, sou
 // Base is the base branch of a session whose parent is parent as reader
 // reads it: a base taken from the parent's branch (domain.BaseFromRun) is
 // empty when reader does not read the parent's text, unless a person
-// typed that branch at launch.
+// typed that branch at launch. A deleted parent's base is empty too, typed
+// or not: its branch is gone with it.
 func (v *Reads) Base(ctx context.Context, parent domain.RunID, base, source string) string {
 	if base == "" || source != domain.BaseFromRun || parent == "" || v.Line(ctx, parent) == "" {
 		return base
@@ -263,6 +264,15 @@ func (v *Reads) Base(ctx context.Context, parent domain.RunID, base, source stri
 		return base
 	}
 	return ""
+}
+
+// PRBase is the base branch of a pull request run opened as reader reads
+// it: run's own base as Base reads it, any other branch as it is.
+func (v *Reads) PRBase(ctx context.Context, run *domain.Run, base string) string {
+	if base != run.BaseBranch {
+		return base
+	}
+	return v.Base(ctx, run.ParentRunID, base, run.BaseSource)
 }
 
 // Head is the head branch of a pull request run opened as reader reads it:

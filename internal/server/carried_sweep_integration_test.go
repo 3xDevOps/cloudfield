@@ -799,6 +799,16 @@ func TestCarriedTextSweep(t *testing.T) {
 	if err = srv.srv.db.UpdateRun(ctx, based); err != nil {
 		t.Fatalf("plant the second subsession's base: %v", err)
 	}
+	// Its pull request targets that base, and the first subsession has a
+	// commit no branch holds, which its close check names with its branch.
+	if err = srv.srv.db.RecordRunPullRequest(ctx, &store.RunPullRequest{RunID: domain.RunID(child2.RunID), Repository: "acme/app", Number: 8,
+		URL: "https://github.com/acme/app/pull/8", State: "open", Title: "the second subsession's pull request", HeadBranch: based.Branch,
+		BaseBranch: based.BaseBranch, ObservedAt: time.Now()}); err != nil {
+		t.Fatalf("record the second subsession's pull request: %v", err)
+	}
+	if err = srv.srv.db.UpdateRunCommit(ctx, domain.RunID(child.RunID), "feedface", time.Now()); err != nil {
+		t.Fatalf("plant the first subsession's commit: %v", err)
+	}
 	// A carried session that is gone leaves the task and purpose it gave
 	// its subsession its own text.
 	gone := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.ada.id, Task: "a session deleted later", Harness: "fake", Mode: domain.LaunchTUI,
@@ -1107,9 +1117,10 @@ func TestCarriedTextSweep(t *testing.T) {
 		t.Errorf("the owner does not read the purpose in run.children or the notice in coord.messages.list")
 	}
 	for where, read := range map[string][2]string{
-		"run.children":                           {owner["run.children"], "childbranch"},
-		"run.get of the second subsession":       {local(e.ada.id, protocol.MethodRunGet, protocol.RunIDParams{RunID: child2.RunID}), "base"},
-		"run.get of a gone session's subsession": {local(e.ada.id, protocol.MethodRunGet, protocol.RunIDParams{RunID: string(orphan.RunID)}), "orphanpurpose"},
+		"run.children":                            {owner["run.children"], "childbranch"},
+		"run.get of the second subsession":        {local(e.ada.id, protocol.MethodRunGet, protocol.RunIDParams{RunID: child2.RunID}), "base"},
+		"run.close_check of the first subsession": {local(e.ada.id, protocol.MethodRunCloseCheck, map[string]any{"run_ids": []string{child.RunID}}), "childbranch"},
+		"run.get of a gone session's subsession":  {local(e.ada.id, protocol.MethodRunGet, protocol.RunIDParams{RunID: string(orphan.RunID)}), "orphanpurpose"},
 	} {
 		if !strings.Contains(read[0], transcript+read[1]) {
 			t.Errorf("the owner does not read %q in %s: %s", transcript+read[1], where, read[0])

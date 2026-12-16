@@ -78,7 +78,7 @@ func (s *Server) runChildren(ctx context.Context, member domain.MemberID, raw js
 	for i := range out.Children {
 		c := &out.Children[i]
 		var run *domain.Run
-		if c.Error != "" || c.Branch != "" {
+		if c.Error != "" || c.Branch != "" && !reads.HidesNothing() {
 			if run, err = s.cfg.Store.GetRun(ctx, domain.RunID(c.RunID)); errors.Is(err, store.ErrNotFound) {
 				run, err = nil, nil
 			}

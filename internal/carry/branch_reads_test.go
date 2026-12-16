@@ -116,6 +116,24 @@ func TestAnOutsideAgentReadsAnInheritedBaseAsItsParentsBranch(t *testing.T) {
 	if workspace.BaseBranch != "main" {
 		t.Errorf("an outside agent reads a base from the workspace as %q", workspace.BaseBranch)
 	}
+	// Once its parent is deleted, a base reads hidden even when a person
+	// typed the parent's branch.
+	if err := f.db.SetRunBranch(ctx, root.ID, branch, domain.BranchLaunch); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.db.ReserveChild(ctx, &domain.ChildReservation{ParentRunID: root.ID, RootRunID: root.ID, TreeKey: string(root.ID),
+		WorkspaceID: f.ws.ID, OwnerID: f.owner.ID, AccountID: f.owner.ID, Harness: "claude", Mode: domain.LaunchTUI, Purpose: "kid",
+		Task: "kid", BaseBranch: branch, IdempotencyKey: "kid", RequestHash: "kid"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.DeleteRun(ctx, root.ID); err != nil {
+		t.Fatal(err)
+	}
+	orphaned := protocol.Run{ID: "run-child", ParentRunID: string(root.ID), BaseBranch: branch, BaseSource: domain.BaseFromRun}
+	outside().WireRun(ctx, &orphaned)
+	if orphaned.BaseBranch != "" {
+		t.Errorf("an outside agent reads the base %q of a subsession whose carried parent is deleted", orphaned.BaseBranch)
+	}
 	child := protocol.Child{RunID: string(root.ID), Branch: branch}
 	outside().WireChild(ctx, &child, nil)
 	if child.Branch != "" || !child.BranchRedacted {
