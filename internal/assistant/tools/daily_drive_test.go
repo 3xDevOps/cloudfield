@@ -75,6 +75,36 @@ func TestDailyDriveCardWhole(t *testing.T) {
 	}
 }
 
+// TestDriveStepsCheckedBeforeAnything: the socket refuses a step only the
+// member takes, whatever its case or the fields it carries, in the
+// server's one sentence, and steps on an action that takes none, before it
+// decodes the params, admits a read or asks for a card.
+func TestDriveStepsCheckedBeforeAnything(t *testing.T) {
+	const byHand = "daily.drive: only you click, choose or type in a page; do it in the session's Browser tab"
+	for params, want := range map[string]string{
+		`{"action":"browser_steps","run_id":"run-1","steps":[{"kind":"Click"}]}`:                                             byHand,
+		`{"action":"browser_steps","run_id":"run-1","steps":[{"kind":"wait","condition":"Visible"}]}`:                        byHand,
+		`{"action":"browser_steps","run_id":"run-1","steps":[{"kind":"scroll","delta_y":10,"role":"list","name":"Orders"}]}`: byHand,
+		`{"action":"browser_steps","run_id":"run-1","steps":[{"kind":"scroll","delta_y":10,"node_id":"n1"}]}`:                byHand,
+		`{"action":"browser_open","run_id":"run-1","url":"http://localhost:3000/","steps":[{"kind":"click"}]}`:               byHand,
+		`{"action":"browser_open","run_id":"run-1","url":"http://localhost:3000/","steps":[{"kind":"scroll"}]}`:              "daily.drive: browser_open takes no steps",
+	} {
+		caller := &driveCards{card: resizeCard, pinned: json.RawMessage(resizePinned)}
+		reads := 0
+		s := &Server{Caller: caller, Member: "m1", Access: true, Actions: true, AdmitRead: func(context.Context, string) (func(), *protocol.Error) {
+			reads++
+			return func() {}, nil
+		}, Confirm: func(context.Context, protocol.AssistantConfirmation) error {
+			t.Errorf("%s asked for a card", params)
+			return nil
+		}}
+		_, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodDailyDrive, Params: json.RawMessage(params)})
+		if perr == nil || perr.Message != want || reads != 0 || len(caller.calls) > 0 {
+			t.Errorf("%s = %v, %d reads, calls %v; want %q before anything", params, perr, reads, caller.calls, want)
+		}
+	}
+}
+
 // TestTerminalStepsStayWithThePerson: the socket refuses a step that
 // carries text before any card is asked for, and hands a start with a
 // command to the server, whose refusal is the answer.

@@ -69,6 +69,7 @@ func TestDriveToolLeavesElementsToThePerson(t *testing.T) {
 		{"kind": "wait", "condition": "visible"},
 		{"kind": "wait", "condition": "Visible"},
 		{"kind": "scroll", "role": "list", "name": "Orders", "delta_y": 10},
+		{"kind": "scroll", "node_id": "n1", "delta_y": 10},
 	} {
 		f := newFake(t)
 		f.answers[protocol.MethodDailyDrive] = returns(protocol.DailyDriveResult{})
@@ -77,6 +78,17 @@ func TestDriveToolLeavesElementsToThePerson(t *testing.T) {
 		if !failed || len(f.calls) != 0 || text != want {
 			t.Errorf("%v = %q (failed %v), called %+v; want %q before any call", step, text, failed, f.calls, want)
 		}
+	}
+}
+
+// TestDriveToolRefusesStepsOnAnActionWithout: steps on an action that
+// takes none are refused before any call.
+func TestDriveToolRefusesStepsOnAnActionWithout(t *testing.T) {
+	f := newFake(t)
+	args := map[string]any{"action": "browser_open", "run_id": "run-1", "url": "http://localhost:3000/", "steps": []any{map[string]any{"kind": "scroll", "delta_y": 10}}}
+	text, _, failed := try(t, sessionControlTools(t, f), "aether_session_drive", args)
+	if want := "aether_session_drive: browser_open takes no steps"; !failed || len(f.calls) != 0 || text != want {
+		t.Errorf("open with steps = %q (failed %v), called %+v; want %q before any call", text, failed, f.calls, want)
 	}
 }
 

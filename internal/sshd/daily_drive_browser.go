@@ -51,9 +51,6 @@ func (s *Server) browserCard(ctx context.Context, member domain.MemberID, c *dri
 	if p.Action != protocol.DailyDriveBrowserOpen && p.URL != "" {
 		return invalidParams(fmt.Sprintf("%s: %s takes no url; a navigation is a step", driveMethod, p.Action))
 	}
-	if p.Action != protocol.DailyDriveBrowserSteps && len(p.Steps) > 0 {
-		return invalidParams(fmt.Sprintf("%s: %s takes no steps", driveMethod, p.Action))
-	}
 	run := protocol.DevRunParams{RunID: string(c.run.ID)}
 	var status protocol.DevBrowserStatusResult
 	if err := s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserStatus, protocol.DevBrowserStatusParams{DevRunParams: run}, &status); err != nil {
@@ -499,7 +496,7 @@ const browserURLKept = 2048
 // card that keeps or deletes the ones p names, each with its time and kind.
 func (s *Server) capturesCard(ctx context.Context, member domain.MemberID, c *driveChange) *protocol.Error {
 	p := c.p
-	if p.Terminal != "" || p.Cols != 0 || p.Rows != 0 || len(p.Steps) > 0 || p.URL != "" {
+	if p.Terminal != "" || p.Cols != 0 || p.Rows != 0 || p.URL != "" {
 		return invalidParams(fmt.Sprintf("%s: %s takes capture_ids only", driveMethod, p.Action))
 	}
 	if p.Action == protocol.DailyDriveCapturesDrop && p.Notes != "" {

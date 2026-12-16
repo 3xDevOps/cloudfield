@@ -182,29 +182,14 @@ func (c *driveChange) incarnation() string {
 // a person does before anything else: a step that clicks, chooses or types
 // in a page or types into a terminal, and a start with a command.
 func decodeDrive(raw json.RawMessage) (protocol.DailyDriveParams, *protocol.Error) {
-	var shape struct {
-		Action  string          `json:"action"`
-		Command json.RawMessage `json:"command"`
-		Steps   []struct {
-			Kind      string `json:"kind"`
-			Condition string `json:"condition"`
-		} `json:"steps"`
+	if perr := protocol.DailyDriveRefusal(driveMethod, raw); perr != nil {
+		return protocol.DailyDriveParams{}, perr
 	}
-	if json.Unmarshal(raw, &shape) == nil {
-		if shape.Command != nil {
-			return protocol.DailyDriveParams{}, &protocol.Error{Code: protocol.CodeDenied, Message: terminalCommandRefusal}
-		}
-		for i, step := range shape.Steps {
-			switch protocol.DailyByHandRefusal(shape.Action, step.Kind, step.Condition) {
-			case protocol.DailyBrowserByHandRefusal:
-				return protocol.DailyDriveParams{}, &protocol.Error{Code: protocol.CodeDenied, Message: protocol.DailyBrowserByHandRefusal}
-			case protocol.DailyTerminalTypingRefusal:
-				return protocol.DailyDriveParams{}, &protocol.Error{Code: protocol.CodeDenied, Message: protocol.DailyTerminalTypingRefusal}
-			}
-			if why := protocol.DailyStepKindRefusal(shape.Action, i+1, step.Kind); why != "" {
-				return protocol.DailyDriveParams{}, invalidParams(driveMethod + ": " + why)
-			}
-		}
+	var shape struct {
+		Command json.RawMessage `json:"command"`
+	}
+	if json.Unmarshal(raw, &shape) == nil && shape.Command != nil {
+		return protocol.DailyDriveParams{}, &protocol.Error{Code: protocol.CodeDenied, Message: terminalCommandRefusal}
 	}
 	return decodeLaunchParams[protocol.DailyDriveParams](raw)
 }
@@ -240,7 +225,11 @@ func (s *Server) dailyDrive(ctx context.Context, member domain.MemberID, raw jso
 	if !fromAssistant(ctx) || !s.cfg.AssistantActions {
 		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: driveMethod + ": only the Assistant calls this, from a card you approve, while the server's assistant-actions option is on"}
 	}
-	if perr := s.cardCall(ctx, member, driveMethod, raw); perr != nil {
+	p, perr := decodeDrive(raw)
+	if perr != nil {
+		return nil, perr
+	}
+	if perr = s.cardCall(ctx, member, driveMethod, raw); perr != nil {
 		return nil, perr
 	}
 	card := grants.VoucherOf(ctx).Card
@@ -251,11 +240,7 @@ func (s *Server) dailyDrive(ctx context.Context, member domain.MemberID, raw jso
 	if stopped {
 		end(errDriveStop)
 	}
-	if perr := s.driveHalted(ctx, member, "Stopped: ", time.Time{}); perr != nil {
-		return nil, perr
-	}
-	p, perr := decodeDrive(raw)
-	if perr != nil {
+	if perr = s.driveHalted(ctx, member, "Stopped: ", time.Time{}); perr != nil {
 		return nil, perr
 	}
 	pin, incarnation, page := p.Pin, p.Incarnation, p.Page
@@ -469,8 +454,8 @@ func hostShaped(host string) bool {
 
 func (s *Server) startCard(ctx context.Context, member domain.MemberID, c *driveChange) *protocol.Error {
 	p := c.p
-	if p.Terminal != "" || len(p.Steps) > 0 {
-		return invalidParams(driveMethod + ": terminal_start takes cols and rows; it names no terminal and no steps")
+	if p.Terminal != "" {
+		return invalidParams(driveMethod + ": terminal_start takes cols and rows; it names no terminal")
 	}
 	c.p.Cols, c.p.Rows = cmp.Or(p.Cols, 80), cmp.Or(p.Rows, 24)
 	if perr := terminalSize(fmt.Sprintf("%s: terminal_start is", driveMethod), c.p.Cols, c.p.Rows); perr != nil {
@@ -537,8 +522,6 @@ func (s *Server) terminalStepsCard(ctx context.Context, member domain.MemberID, 
 	}
 	steps := p.Steps
 	switch {
-	case p.Action == protocol.DailyDriveTerminalStop && len(steps) > 0:
-		return invalidParams(driveMethod + ": terminal_stop takes no steps")
 	case p.Action == protocol.DailyDriveTerminalSteps && len(steps) > protocol.DailyDriveMaxSteps:
 		return invalidParams(fmt.Sprintf("%s: the batch has %d steps; a card holds at most %d steps.", driveMethod, len(steps), protocol.DailyDriveMaxSteps))
 	case p.Action == protocol.DailyDriveTerminalSteps && len(steps) == 0:

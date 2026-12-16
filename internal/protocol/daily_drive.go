@@ -68,6 +68,47 @@ func DailyByHandRefusal(action, kind, condition string) string {
 	return ""
 }
 
+// DailyDriveRefusal checks raw daily.drive params before they are decoded
+// or anything is read: a step only the member takes, whatever the case of
+// its kind or condition and whatever it names, is refused in the by-hand
+// sentence; steps on an action that takes none, or of a kind the action
+// does not take, are invalid, said after method.
+func DailyDriveRefusal(method string, raw json.RawMessage) *Error {
+	var shape struct {
+		Action string                       `json:"action"`
+		Steps  []map[string]json.RawMessage `json:"steps"`
+	}
+	if json.Unmarshal(raw, &shape) != nil {
+		return nil
+	}
+	kinds := make([]string, len(shape.Steps))
+	for i, step := range shape.Steps {
+		var kind, condition string
+		_ = json.Unmarshal(step["kind"], &kind)
+		_ = json.Unmarshal(step["condition"], &condition)
+		kinds[i] = kind
+		refusal := DailyByHandRefusal(shape.Action, strings.ToLower(kind), strings.ToLower(condition))
+		if refusal == "" && strings.HasPrefix(shape.Action, "browser_") && slices.ContainsFunc([]string{"role", "name", "node_id", "values"}, func(f string) bool { return step[f] != nil }) {
+			refusal = DailyBrowserByHandRefusal
+		}
+		switch refusal {
+		case DailyBrowserByHandRefusal:
+			return &Error{Code: CodeDenied, Message: DailyBrowserByHandRefusal}
+		case DailyTerminalTypingRefusal:
+			return &Error{Code: CodeDenied, Message: DailyTerminalTypingRefusal}
+		}
+	}
+	if len(shape.Steps) > 0 && shape.Action != DailyDriveTerminalSteps && shape.Action != DailyDriveBrowserSteps {
+		return &Error{Code: CodeInvalidParams, Message: fmt.Sprintf("%s: %s takes no steps", method, shape.Action)}
+	}
+	for i, kind := range kinds {
+		if why := DailyStepKindRefusal(shape.Action, i+1, kind); why != "" {
+			return &Error{Code: CodeInvalidParams, Message: method + ": " + why}
+		}
+	}
+	return nil
+}
+
 // DailyStepKindRefusal is why step n, of kind, is not a step of action's
 // batch, or "" when it is one or action takes no steps.
 func DailyStepKindRefusal(action string, n int, kind string) string {

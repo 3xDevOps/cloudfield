@@ -49,10 +49,17 @@ func init() {
 	Ops = append(Ops, op)
 }
 
-// checkDriveSteps refuses, before the steps are decoded, a step only the
-// member takes, in the same words daily.drive does, and a step of a kind
-// or with a field a card does not take. No typed text is passed on.
+// checkDriveSteps refuses, before the steps are decoded, what daily.drive
+// refuses before anything, in its words, and a step with a field a card
+// does not take as one that types. No typed text is passed on.
 func checkDriveSteps(args map[string]json.RawMessage) error {
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return nil
+	}
+	if perr := protocol.DailyDriveRefusal("aether_session_drive", raw); perr != nil {
+		return perr
+	}
 	var action string
 	var steps []map[string]json.RawMessage
 	if json.Unmarshal(args["action"], &action) != nil || json.Unmarshal(args["steps"], &steps) != nil {
@@ -62,21 +69,11 @@ func checkDriveSteps(args map[string]json.RawMessage) error {
 	for _, f := range reflect.VisibleFields(reflect.TypeFor[driveStep]()) {
 		fields[strings.Split(f.Tag.Get("json"), ",")[0]] = true
 	}
-	for i, step := range steps {
-		var kind, condition string
-		_ = json.Unmarshal(step["kind"], &kind)
-		_ = json.Unmarshal(step["condition"], &condition)
-		refusal := protocol.DailyByHandRefusal(action, strings.ToLower(kind), strings.ToLower(condition))
+	for _, step := range steps {
 		for field := range step {
-			if refusal == "" && !fields[field] {
-				refusal = protocol.DailyByHandRefusal(action, "text", "")
+			if !fields[field] {
+				return &protocol.Error{Code: protocol.CodeDenied, Message: protocol.DailyByHandRefusal(action, "text", "")}
 			}
-		}
-		if refusal != "" {
-			return &protocol.Error{Code: protocol.CodeDenied, Message: refusal}
-		}
-		if why := protocol.DailyStepKindRefusal(action, i+1, kind); why != "" {
-			return &protocol.Error{Code: protocol.CodeInvalidParams, Message: "aether_session_drive: " + why}
 		}
 	}
 	return nil

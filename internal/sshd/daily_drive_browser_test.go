@@ -270,15 +270,15 @@ func browserFree(t *testing.T, e *testEnv) {
 }
 
 // TestDailyBrowserStepsNameNoElement: a step that names an element by
-// role, name or values is refused before anything is sent.
+// role, name or values is refused, in the by-hand sentence, before
+// anything is sent.
 func TestDailyBrowserStepsNameNoElement(t *testing.T) {
 	t.Parallel()
 	e, dev := newDriveEnv(t)
 	for _, field := range []string{`"role":"list"`, `"name":"Orders"`, `"values":["Platform"]`} {
 		raw := json.RawMessage(`{"action":"browser_steps","run_id":"` + string(e.run.ID) + `","steps":[{"kind":"scroll","delta_y":10,` + field + `}]}`)
-		if _, perr := e.srv.AssistantLocal(e.member.ID).Call(t.Context(), protocol.MethodDailyDriveCard, raw); perr == nil || perr.Code != protocol.CodeInvalidParams ||
-			!strings.HasPrefix(perr.Message, "unknown param ") {
-			t.Errorf("scroll naming %s = %+v, want refused as an unknown param", field, perr)
+		if _, perr := e.srv.AssistantLocal(e.member.ID).Call(t.Context(), protocol.MethodDailyDriveCard, raw); perr == nil || perr.Message != protocol.DailyBrowserByHandRefusal {
+			t.Errorf("scroll naming %s = %+v, want %q", field, perr, protocol.DailyBrowserByHandRefusal)
 		}
 	}
 	if got := dev.sent(""); len(got) != 0 {
@@ -1001,6 +1001,44 @@ func TestDailyDriveLeavesElementsToThePerson(t *testing.T) {
 	}
 	if got := dev.sent(""); len(got) != 0 {
 		t.Fatalf("refused element steps sent %v", got)
+	}
+}
+
+// TestDailyDriveStepsCheckedBeforeAnyRead: daily.drive refuses a step only
+// the member takes, whatever its case or the fields it carries, and steps
+// on an action that takes none, before it looks up the session or reads
+// anything of it.
+func TestDailyDriveStepsCheckedBeforeAnyRead(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	n := 0
+	for _, run := range []string{string(e.run.ID), "run-made-up"} {
+		for step, want := range map[string]string{
+			`"steps":[{"kind":"Click"}]`:                                        protocol.DailyBrowserByHandRefusal,
+			`"steps":[{"kind":"wait","condition":"Visible"}]`:                   protocol.DailyBrowserByHandRefusal,
+			`"steps":[{"kind":"scroll","delta_y":10,"node_id":"n1"}]`:           protocol.DailyBrowserByHandRefusal,
+			`"steps":[{"kind":"scroll","delta_y":10,"role":"list"}]`:            protocol.DailyBrowserByHandRefusal,
+			`"url":"http://localhost:3000/","steps":[{"kind":"scroll"}]`:        "daily.drive: browser_open takes no steps",
+			`"url":"http://localhost:3000/","steps":[{"kind":"Select_Option"}]`: protocol.DailyBrowserByHandRefusal,
+		} {
+			action := "browser_steps"
+			if strings.Contains(step, `"url"`) {
+				action = "browser_open"
+			}
+			raw := json.RawMessage(`{"action":"` + action + `","run_id":"` + run + `",` + step + `}`)
+			if _, perr := e.srv.AssistantLocal(e.member.ID).Call(t.Context(), protocol.MethodDailyDriveCard, raw); perr == nil || perr.Message != want {
+				t.Errorf("card of %s on %s = %+v, want %q", step, run, perr, want)
+			}
+			n++
+			if _, perr := runDrive(t, e, e.member.ID, fmt.Sprintf("card-precheck-%d", n), protocol.DailyDriveCardResult{Params: raw}, raw); perr == nil || perr.Message != want {
+				t.Errorf("approved %s on %s = %+v, want %q", step, run, perr, want)
+			}
+		}
+	}
+	dev.mu.Lock()
+	defer dev.mu.Unlock()
+	if len(dev.forCard) != 0 || len(dev.forRun) != 0 {
+		t.Fatalf("refused steps read %v and called %v", dev.forCard, dev.forRun)
 	}
 }
 

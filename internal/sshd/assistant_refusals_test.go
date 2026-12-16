@@ -28,7 +28,7 @@ type refusalSource struct {
 var refusalSources = []refusalSource{
 	{"sshd", ".", []string{"daily_*.go"}},
 	{"tools", "../assistant/tools", []string{"daily_*.go", "tools.go"}},
-	{"protocol", "../protocol", nil},
+	{"protocol", "../protocol", []string{"daily_drive.go"}},
 }
 
 // refusalWrappers are the functions that refuse with a message their
@@ -187,7 +187,7 @@ func refusalShapes(t *testing.T) map[string]string {
 				var msg ast.Expr
 				switch n := n.(type) {
 				case *ast.CompositeLit:
-					if fmt.Sprint(n.Type) != "&{protocol Error}" {
+					if t := fmt.Sprint(n.Type); t != "&{protocol Error}" && (r.pkg != "protocol" || t != "Error") {
 						return true
 					}
 					denied := false
@@ -198,7 +198,7 @@ func refusalShapes(t *testing.T) map[string]string {
 						}
 						switch fmt.Sprint(kv.Key) {
 						case "Code":
-							denied = fmt.Sprint(kv.Value) == "&{protocol CodeDenied}"
+							denied = fmt.Sprint(kv.Value) == "&{protocol CodeDenied}" || (r.pkg == "protocol" && fmt.Sprint(kv.Value) == "CodeDenied")
 						case "Message":
 							msg = kv.Value
 						}

@@ -683,11 +683,14 @@ daily.drive: the steps go to 15 hosts; this card shows at most 13
 
 Clicking, choosing and typing in a page stay with you, in the session's
 Browser tab. When a task needs one of them, the Assistant tells you at once
-and makes no card for it. The tool and the server refuse such a step, and
-a step its action does not take, before they read the session:
+and makes no card for it. The tool and the server refuse such a step,
+whatever the case of its kind or the element it names, steps on an action
+that takes none, and a step its action does not take, before they read the
+session:
 
 ```text
 daily.drive: only you click, choose or type in a page; do it in the session's Browser tab
+daily.drive: browser_open takes no steps
 daily.drive: step 1 is "hover"; a browser step is navigate, scroll, viewport, wait or reset
 daily.drive: step 1 is "click"; a terminal step is a resize
 ```

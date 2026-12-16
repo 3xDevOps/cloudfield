@@ -271,6 +271,12 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMe
 		slog.Info("assistant tool", "method", req.Method, "tier", "none", "outcome", "method_not_found")
 		return nil, s.Reachable(req.Method, req.Params)
 	}
+	if req.Method == protocol.MethodDailyDrive {
+		if rpcErr := protocol.DailyDriveRefusal(req.Method, req.Params); rpcErr != nil {
+			slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", "refused")
+			return nil, rpcErr
+		}
+	}
 	if rpcErr := s.dailyAdditionOff(req.Method, req.Params); rpcErr != nil {
 		slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", "refused")
 		return nil, rpcErr
