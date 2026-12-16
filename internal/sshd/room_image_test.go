@@ -44,6 +44,9 @@ func TestRoomImageViewAfterRunShutdownLocalAndSSH(t *testing.T) {
 			if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
 				t.Fatal(err)
 			}
+			if err := e.store.SetRunProtected(t.Context(), e.run.ID, true); err != nil {
+				t.Fatal(err)
+			}
 			message := roomImageFixture(t, e)
 			e.srv.cfg.Services.Development = nil
 			var encoded bytes.Buffer

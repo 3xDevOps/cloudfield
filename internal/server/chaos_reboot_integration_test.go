@@ -244,7 +244,7 @@ func endRecorded(path string) bool {
 // TestIntegrationChaosRebootLostContainer drives the other half of the
 // "Server reboot" row: the machine went down and took the containers with
 // it. On boot the scheduler must commit the partial work as "wip:", publish
-// the branch, and park the run at interrupted with its checkout preserved.
+// the branch, and park the run at interrupted.
 func TestIntegrationChaosRebootLostContainer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
@@ -642,22 +642,6 @@ func repoRoot(t *testing.T) string {
 		t.Fatalf("locate the repo root: %v", err)
 	}
 	return strings.TrimSpace(string(out))
-}
-
-// reserveAddr picks a loopback port the server child can bind. The child
-// only reports the address it was asked for, so the test has to choose it -
-// and it has to be the same one across a restart.
-func reserveAddr(t *testing.T) string {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("reserve a port: %v", err)
-	}
-	addr := ln.Addr().String()
-	if err := ln.Close(); err != nil {
-		t.Fatalf("release the reserved port: %v", err)
-	}
-	return addr
 }
 
 // shortTempDir is a temp directory outside the test's own name-derived

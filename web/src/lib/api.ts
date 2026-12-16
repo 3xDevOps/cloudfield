@@ -256,6 +256,7 @@ import type {
 } from '@/lib/run-repository-types'
 import type { AssistantAccount, AssistantRule, AssistantSettings, AssistantSettingsParams, AssistantStartParams, AssistantStatus, ViewContext } from '@/lib/assistant-types'
 import { memoryMethods } from '@/lib/api-memory'
+import { drawKinds } from '@/lib/kinds'
 import type { MemberRuleAddParams, MemberRuleEditParams, MemberRuleRead, MemberRuleReadParams, MemberRuleResult, MemberRulesList, MemberRulesListParams, MemberRuleStateParams, MemberRuleUndoResult, RuleRequest } from '@/lib/member-rule-types'
 import type { KnowledgeItemResult, KnowledgeListResult, KnowledgeShowResult, KnowledgeState, KnowledgeSupersedeParams, KnowledgeWriteParams } from '@/lib/knowledge-types'
 import type { SessionHistory, SessionItem, SessionLease } from '@/lib/session-types'
@@ -873,12 +874,12 @@ export const api = {
   assistantMemoryRuleDismiss: (requestID: string) => call<unknown>('assistant.memory.rules.dismiss', { request_id: requestID }),
   assistantMemoryRuleRequest: (requestID: string) => call<RuleRequest>('assistant.memory.rules.request', { request_id: requestID }),
 
-  assistantItem: (seq: number) => call<{ item: SessionItem }>('assistant.item', { seq }).then((r) => r.item),
+  assistantItem: (seq: number) => call<{ item: SessionItem }>('assistant.item', { seq, kinds: drawKinds }).then((r) => r.item),
   assistantReset: () => call<AssistantStatus>('assistant.reset', {}),
   assistantSettings: (params: AssistantSettingsParams = {}) => call<AssistantSettings>('assistant.settings', params),
   assistantAccount: (agent: string) => call<AssistantAccount>('assistant.account', { agent }),
   assistantHistory: (beforeSeq?: number, limit?: number) =>
-    call<SessionHistory>('assistant.history', { before_seq: beforeSeq, limit }),
+    call<SessionHistory>('assistant.history', { before_seq: beforeSeq, limit, kinds: drawKinds }),
   /** The turn's interrupt for a caller with no session stream, refused while another member holds control. */
   runInterrupt: (runID: string) => call<unknown>('run.interrupt', { run_id: runID }),
   runACPCancel: (runID: string, lease: SessionLease) =>
