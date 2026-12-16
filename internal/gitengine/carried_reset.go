@@ -183,7 +183,8 @@ func (e *Engine) TakeCheckoutReset(key domain.RunID) (guest.Reset, error) {
 //     follows or resumes from, are removed;
 //   - each .git in the work tree is removed when it is a file and set aside
 //     when it is a directory, and so is a bare repository and the folder
-//     of each gitlink of the index;
+//     of each gitlink of base's tree, or of the index when that tree
+//     cannot be read whole;
 //   - the replace refs and the index's assume-unchanged and skip-worktree
 //     marks are dropped;
 //   - each agent settings file new or changed since base is set aside, and
@@ -277,7 +278,14 @@ func ResetCarriedGit(dir, base string, fresh FreshSettings, git ResetGit) (guest
 	}
 
 	// git now reads only fresh's settings in the checkout.
-	if err = r.setAsideGitlinks(git); err != nil {
+	if base == "" {
+		return guest.Reset{}, errors.New("compare the work tree with its base commit: no base commit")
+	}
+	tree, err := readBaseTree(base, git)
+	if err != nil {
+		tree = nil
+	}
+	if err = r.setAsideGitlinks(tree, git); err != nil {
 		return guest.Reset{}, err
 	}
 	if err = r.dropIndexMarks(git); err != nil {
@@ -286,7 +294,7 @@ func ResetCarriedGit(dir, base string, fresh FreshSettings, git ResetGit) (guest
 	if err = r.dropReplaceRefs(git); err != nil {
 		return guest.Reset{}, err
 	}
-	if err = r.setAsideAgentSettings(base, git); err != nil {
+	if err = r.setAsideAgentSettings(tree); err != nil {
 		return guest.Reset{}, err
 	}
 	if err = r.writeRestoreLines(); err != nil {

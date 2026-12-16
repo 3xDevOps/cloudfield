@@ -600,20 +600,35 @@ func (r *resetRun) setAside(kind, rel string) error {
 	return nil
 }
 
-// setAsideGitlinks sets aside the folder of each gitlink of the index that
-// is a directory with entries, so the submodule can be checked out again
-// once its git directory under .git/modules is gone.
-func (r *resetRun) setAsideGitlinks(git ResetGit) error {
-	out, err := git(true, nil, "ls-files", "--stage", "-z")
-	if err != nil {
-		return fmt.Errorf("list the gitlinks of the index: %w", err)
+// setAsideGitlinks sets aside the folder of each gitlink of tree, or of
+// the index when there is no tree, that is a directory with entries, so
+// the submodule can be checked out again once its git directory under
+// .git/modules is gone.
+func (r *resetRun) setAsideGitlinks(tree *baseTree, git ResetGit) error {
+	var gitlinks []string
+	if tree != nil {
+		for rel, f := range tree.files {
+			if f.mode == "160000" {
+				gitlinks = append(gitlinks, rel)
+			}
+		}
+		slices.Sort(gitlinks)
+	} else {
+		out, err := git(true, nil, "ls-files", "--stage", "-z")
+		if err != nil {
+			return fmt.Errorf("list the gitlinks of the index: %w", err)
+		}
+		for entry := range strings.SplitSeq(out, "\x00") {
+			if meta, rel, ok := strings.Cut(entry, "\t"); ok && strings.HasPrefix(meta, "160000 ") {
+				gitlinks = append(gitlinks, rel)
+			}
+		}
 	}
-	for entry := range strings.SplitSeq(out, "\x00") {
-		meta, rel, ok := strings.Cut(entry, "\t")
-		if !ok || !strings.HasPrefix(meta, "160000 ") || !r.populated(rel) {
+	for _, rel := range gitlinks {
+		if !r.populated(rel) {
 			continue
 		}
-		if err = r.setAside(movedSubmodule, rel); err != nil {
+		if err := r.setAside(movedSubmodule, rel); err != nil {
 			return err
 		}
 	}

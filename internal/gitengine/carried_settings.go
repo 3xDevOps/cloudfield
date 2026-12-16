@@ -1,7 +1,6 @@
 package gitengine
 
 import (
-	"errors"
 	"path"
 	"slices"
 	"strconv"
@@ -81,21 +80,14 @@ const changedNotChecked = "Instruction files such as AGENTS.md and CLAUDE.md and
 // agentSettingsFiles or in one of agentSettingsDirs, that is not in base
 // or differs from base's, and names every other path changed since base
 // that the reset did not set aside. It compares the work tree with the
-// tree of base that readBaseTree reads, walking it and following no
+// tree of base that readBaseTree read, walking it and following no
 // symlink: a symlink where a settings file or one of the folders on its
 // way belongs is itself the changed entry, and is moved as a link, and a
 // path seen only through a symlinked folder is not walked. A settings
-// file base holds unchanged stays. When base cannot be read whole from
-// the checkout, every agent settings file is moved and no other change is
-// named.
-func (r *resetRun) setAsideAgentSettings(base string, git ResetGit) error {
-	if base == "" {
-		return errors.New("compare the work tree with its base commit: no base commit")
-	}
-	tree, treeErr := readBaseTree(base, git)
-	if treeErr != nil {
-		tree = nil
-	}
+// file base holds unchanged stays. With no tree, when base could not be
+// read whole from the checkout, every agent settings file is moved and no
+// other change is named.
+func (r *resetRun) setAsideAgentSettings(tree *baseTree) error {
 	c, err := r.compareWorkTree(tree)
 	if err != nil {
 		return err

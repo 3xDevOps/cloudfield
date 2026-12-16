@@ -45,12 +45,11 @@ func looseObjectPath(checkout, id string) string {
 	return filepath.Join(checkout, ".git", "objects", id[:2], id[2:])
 }
 
-// A settings file changed since the base commit is moved and named however
-// the checkout's index or objects say it is unchanged: an index entry
-// carrying base's blob id with the changed file's stat, or a commit graph
-// giving the base commit another tree, both of which git diff takes; and
-// a loose object under the base tree's id holding another tree, which git
-// diff refuses and the reset counts as a base it cannot read.
+// A settings file changed since the base commit is moved and named whatever
+// the checkout's index, commit graph or loose objects hold: the comparison
+// reads nothing from the index or the commit graph, and a loose object
+// under the base tree's id holding another tree counts as a base it
+// cannot read.
 func TestResetComparesOnlyWithTheBaseCommitItself(t *testing.T) {
 	for _, forge := range []string{"index", "loose tree", "commit graph"} {
 		t.Run(forge, func(t *testing.T) {
@@ -331,5 +330,57 @@ func TestResetWritesEveryRestoreLineToAFile(t *testing.T) {
 		if got, readErr := os.ReadFile(filepath.Join(checkout, filepath.FromSlash(rel))); readErr != nil || string(got) != "planted\n" {
 			t.Errorf("%s after the file ran: %q, %v", rel, got, readErr)
 		}
+	}
+}
+
+// The folder of a submodule the base commit holds is set aside with what
+// it holds, agent settings included, when the checkout's index no longer
+// lists it.
+func TestResetSetsAsideTheBaseCommitsSubmodules(t *testing.T) {
+	for _, c := range []struct{ gitlink, planted string }{
+		{".claude", ".claude/settings.json"},
+		{"lib/x", "lib/x/.claude/skills/s/SKILL.md"},
+	} {
+		t.Run(c.gitlink, func(t *testing.T) {
+			checkout := committedCheckout(t)
+			runCheckoutGit(t, checkout, "update-index", "--add", "--cacheinfo", "160000,"+headOf(t, checkout)+","+c.gitlink)
+			runCheckoutGit(t, checkout, "-c", "user.name=Made Up", "-c", "user.email=made-up@example.invalid", "commit", "--quiet", "-m", "base")
+			base := headOf(t, checkout)
+			writeTree(t, checkout, "planted\n", c.planted)
+			runCheckoutGit(t, checkout, "rm", "--cached", "--quiet", c.gitlink)
+
+			reset, err := ResetCarriedGit(checkout, base, freshOf(t), resetGitIn(checkout))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = os.Lstat(filepath.Join(checkout, filepath.FromSlash(c.planted))); !os.IsNotExist(err) {
+				t.Errorf("%s stays in the work tree: %v", c.planted, err)
+			}
+			sentence := (moved{Kind: movedSubmodule, Path: c.gitlink, To: asideOf(t, checkout) + "/1"}).sentence()
+			if !slices.Contains(reset.Notes, sentence) {
+				t.Errorf("notes %q, want %q", reset.Notes, sentence)
+			}
+		})
+	}
+}
+
+// A folder where the base commit holds a submodule is walked: its files
+// count as added.
+func TestTheComparisonWalksAFolderAtABaseSubmodule(t *testing.T) {
+	dir := t.TempDir()
+	writeTree(t, dir, "planted\n", "lib/x/.claude/settings.json")
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	tree := &baseTree{format: "sha1", files: map[string]baseFile{"lib/x": {"160000", strings.Repeat("1", 40)}}, dirs: map[string]bool{"lib": true}}
+
+	c, err := (&resetRun{root: root}).compareWorkTree(tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"lib/x/.claude/settings.json"}; !slices.Equal(c.added, want) || len(c.changed)+len(c.deleted) != 0 {
+		t.Errorf("changes %+v, want added %q", c, want)
 	}
 }

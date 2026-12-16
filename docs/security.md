@@ -1166,9 +1166,9 @@ checkout the session keeps before the agent runs:
   A new checkout is never shallow.
 - It clears the assume-unchanged and skip-worktree marks in the index.
 - A `.git` directory anywhere in the work tree, any other directory git
-  takes for a repository, such as a bare one, a submodule's directory
-  with files in it and `.git/modules`, which holds the submodules'
-  commits, are moved under a new `.git/cloudfield-set-aside-<random>/`,
+  takes for a repository, such as a bare one, the directory of a
+  submodule the base commit holds, with files in it, and `.git/modules`,
+  which holds the submodules' commits, are moved under a new `.git/cloudfield-set-aside-<random>/`,
   with any uncommitted work in them. The note gives, with each path in
   single quotes, the command that puts each back: `mv -- <to> <path>`, or
   `git submodule update --init -- <path>` for a submodule, with `./`
