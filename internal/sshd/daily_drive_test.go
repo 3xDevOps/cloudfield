@@ -368,13 +368,13 @@ func TestTerminalStepsStayWithThePerson(t *testing.T) {
 	for _, kind := range []string{"text", "paste", "key", "mouse"} {
 		raw := json.RawMessage(`{"action":"terminal_steps","run_id":"` + string(e.run.ID) + `","terminal_id":"shell","steps":[{"kind":"` + kind + `"}]}`)
 		_, perr := e.srv.AssistantLocal(e.member.ID).Call(t.Context(), protocol.MethodDailyDriveCard, raw)
-		if perr == nil || perr.Code != protocol.CodeDenied || perr.Message != protocol.DailyTypingRefusal(protocol.DailyDriveTerminalSteps, "text") {
-			t.Errorf("%s step = %+v, want %q", kind, perr, protocol.DailyTypingRefusal(protocol.DailyDriveTerminalSteps, "text"))
+		if perr == nil || perr.Code != protocol.CodeDenied || perr.Message != protocol.DailyTerminalTypingRefusal {
+			t.Errorf("%s step = %+v, want %q", kind, perr, protocol.DailyTerminalTypingRefusal)
 		}
 	}
 	raw := json.RawMessage(`{"action":"terminal_steps","run_id":"` + string(e.run.ID) + `","terminal_id":"shell","steps":[{"kind":"text","text":"ls\n"}]}`)
-	if _, perr := e.srv.AssistantLocal(e.member.ID).Call(t.Context(), protocol.MethodDailyDriveCard, raw); perr == nil || perr.Message != protocol.DailyTypingRefusal(protocol.DailyDriveTerminalSteps, "text") {
-		t.Errorf("step with text = %+v, want %q", perr, protocol.DailyTypingRefusal(protocol.DailyDriveTerminalSteps, "text"))
+	if _, perr := e.srv.AssistantLocal(e.member.ID).Call(t.Context(), protocol.MethodDailyDriveCard, raw); perr == nil || perr.Message != protocol.DailyTerminalTypingRefusal {
+		t.Errorf("step with text = %+v, want %q", perr, protocol.DailyTerminalTypingRefusal)
 	}
 	for _, command := range []string{`["/bin/bash","-lc","make"]`, `["/bin/bash"]`, `[]`} {
 		raw = json.RawMessage(`{"action":"terminal_start","run_id":"` + string(e.run.ID) + `","command":` + command + `}`)

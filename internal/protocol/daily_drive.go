@@ -44,18 +44,24 @@ const (
 	DailyStepReset    = "reset"
 )
 
+// The refusals of a step that would type into a page or a terminal. Only
+// the member types; a card never carries typed text.
+const (
+	DailyBrowserTypingRefusal  = MethodDailyDrive + ": only you type into a page, in the session's Browser tab; the Assistant navigates, clicks, chooses options, scrolls and waits"
+	DailyTerminalTypingRefusal = MethodDailyDrive + ": only you type into a terminal, in the session's Terminal tab; the Assistant starts, resizes and stops a terminal"
+)
+
 // DailyTypingRefusal is the refusal of a step of kind that would type into
-// the terminal or page action drives, or "" for any other step. Only the
-// member types; a card never carries typed text.
+// the terminal or page action drives, or "" for any other step.
 func DailyTypingRefusal(action, kind string) string {
 	if strings.HasPrefix(action, "browser_") {
 		if slices.Contains([]string{"fill", "key", "text", "paste", "pointer", "touch", "select"}, kind) {
-			return MethodDailyDrive + ": only you type into a page, in the session's Browser tab; the Assistant navigates, clicks, chooses options, scrolls and waits"
+			return DailyBrowserTypingRefusal
 		}
 		return ""
 	}
 	if slices.Contains([]string{"text", "paste", "key", "mouse"}, kind) {
-		return MethodDailyDrive + ": only you type into a terminal, in the session's Terminal tab; the Assistant starts, resizes and stops a terminal"
+		return DailyTerminalTypingRefusal
 	}
 	return ""
 }

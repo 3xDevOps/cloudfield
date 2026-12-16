@@ -192,8 +192,11 @@ func decodeDrive(raw json.RawMessage) (protocol.DailyDriveParams, *protocol.Erro
 			return protocol.DailyDriveParams{}, &protocol.Error{Code: protocol.CodeDenied, Message: terminalCommandRefusal}
 		}
 		for _, step := range shape.Steps {
-			if refusal := protocol.DailyTypingRefusal(shape.Action, step.Kind); refusal != "" {
-				return protocol.DailyDriveParams{}, &protocol.Error{Code: protocol.CodeDenied, Message: refusal}
+			switch protocol.DailyTypingRefusal(shape.Action, step.Kind) {
+			case protocol.DailyBrowserTypingRefusal:
+				return protocol.DailyDriveParams{}, &protocol.Error{Code: protocol.CodeDenied, Message: protocol.DailyBrowserTypingRefusal}
+			case protocol.DailyTerminalTypingRefusal:
+				return protocol.DailyDriveParams{}, &protocol.Error{Code: protocol.CodeDenied, Message: protocol.DailyTerminalTypingRefusal}
 			}
 		}
 	}

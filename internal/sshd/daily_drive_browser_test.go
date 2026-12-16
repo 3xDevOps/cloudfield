@@ -759,8 +759,8 @@ func TestDailyBrowserStepsStayWithThePerson(t *testing.T) {
 	e, dev := newDriveEnv(t)
 	for _, kind := range []string{"fill", "key", "text", "paste", "pointer", "touch"} {
 		raw := json.RawMessage(`{"action":"browser_steps","run_id":"` + string(e.run.ID) + `","steps":[{"kind":"` + kind + `","role":"textbox","name":"Email"}]}`)
-		if _, perr := e.srv.AssistantLocal(e.member.ID).Call(t.Context(), protocol.MethodDailyDriveCard, raw); perr == nil || perr.Code != protocol.CodeDenied || perr.Message != protocol.DailyTypingRefusal(protocol.DailyDriveBrowserSteps, "fill") {
-			t.Errorf("%s step = %+v, want %q", kind, perr, protocol.DailyTypingRefusal(protocol.DailyDriveBrowserSteps, "fill"))
+		if _, perr := e.srv.AssistantLocal(e.member.ID).Call(t.Context(), protocol.MethodDailyDriveCard, raw); perr == nil || perr.Code != protocol.CodeDenied || perr.Message != protocol.DailyBrowserTypingRefusal {
+			t.Errorf("%s step = %+v, want %q", kind, perr, protocol.DailyBrowserTypingRefusal)
 		}
 	}
 	for _, url := range []string{"file:///etc/passwd", "javascript:alert(1)", "localhost:3000"} {
