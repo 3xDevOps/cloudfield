@@ -252,6 +252,12 @@ The card and its push ("<card summary>. <sentence>") name the reason.
 179. `[!]` Install guide, option row, added: "reading or setting a level or a workspace or server Pause is refused, and a grant a level wrote passes nothing."
 180. `[!]` Guide, a workspace reached after the level was saved: "...when you save it, and in a workspace you reach later at your next session there."
 
+### Option turned off, and sessions not launched in person (ASK 59, ASK 60)
+
+181. `[!]` Strip line, owner only, option off, on a session that started as a carried one; no control: "This session started as a carried session and still runs as one. Its merges come to you as requests on Needs you."
+182. `[!]` Refusal, replaces "lift: session <id> is not a carried session" for such a session only: "lift: session <id> started as a carried session and still runs as one, but it is not carried now, so it cannot be allowed to merge by itself; allow each of its merge requests on Needs you, from the Cloudfield app or the cloudfield CLI on a signed-in device"
+183. `[!]` Strip line with the Carry button, on a session of the owner started after setup and not carried (a connector, a schedule): "Not carried: it started as an ordinary session"
+
 ### Setup, added since
 
 75. `[!]` Refusal: "assistant.setup.save: this server does not check Ask me first rules, so none can be saved"
