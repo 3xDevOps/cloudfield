@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -15,9 +16,11 @@ import (
 // TestCarryMarksAreTheStoresOnlyWhileCarryAnswersIsOn: with
 // assistant-carry-answers on, a launch of a member with a level and a
 // grant is carried, during a Pause too, where its owner reads it as
-// paused; its sandbox is to be confined, and carry.set reaches the store. Restarted with the option off over the same data, the same
-// session is not confined, a new launch is not carried, and carry.set
-// answers that carrying is off.
+// paused; its next sandbox is to be confined, and carry.set reaches the
+// store. Restarted with the option off over the same data, a new launch
+// is not carried, the owner reads no carried state, carry.set answers
+// that carrying is off and a lift is refused; the session, whose sandbox
+// started confined, and a new subsession of it still start confined.
 func TestCarryMarksAreTheStoresOnlyWhileCarryAnswersIsOn(t *testing.T) {
 	root, err := os.MkdirTemp("", "cf-")
 	if err != nil {
@@ -59,27 +62,39 @@ func TestCarryMarksAreTheStoresOnlyWhileCarryAnswersIsOn(t *testing.T) {
 		}
 		if on {
 			carried = launch
+			if err = s.db.RecordCarrySandbox(ctx, store.CarrySandbox{RunID: carried.ID, Sandbox: "sb-1", Confined: true, StartedAt: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
 		}
 		_, err = s.db.CarriedTreeOf(ctx, ada.ID, launch.ID)
 		if on != (err == nil) || !on && !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("option on %v: the launch's mark: %v", on, err)
 		}
-		if on {
-			raw, perr := s.ssh.Local(ada.ID).Call(ctx, protocol.MethodRunGet, mustJSON(t, protocol.RunIDParams{RunID: string(launch.ID)}))
-			var got protocol.RunResult
-			if perr != nil || json.Unmarshal(raw, &got) != nil || got.Run.Carry == nil || !got.Run.Carry.Paused || got.Run.Carry.Mark != store.CarriedCarried {
-				t.Fatalf("the owner reads a launch carried during a Pause = %s, %v; want carried and paused", raw, perr)
+		raw, perr := s.ssh.Local(ada.ID).Call(ctx, protocol.MethodRunGet, mustJSON(t, protocol.RunIDParams{RunID: string(carried.ID)}))
+		var got protocol.RunResult
+		if perr != nil || json.Unmarshal(raw, &got) != nil {
+			t.Fatalf("run.get = %s, %v", raw, perr)
+		}
+		if on && (got.Run.Carry == nil || !got.Run.Carry.Paused || got.Run.Carry.Mark != store.CarriedCarried) || !on && got.Run.Carry != nil {
+			t.Fatalf("option on %v: the owner reads the carried session's state as %s", on, raw)
+		}
+		confiner := carry.NewConfiner(s.carry, s.db, nil, nil, nil)
+		for _, r := range []*domain.Run{carried, {WorkspaceID: ws.ID, MemberID: ada.ID, ParentRunID: carried.ID}} {
+			wanted, werr := confiner.Wanted(ctx, r)
+			if werr != nil || !wanted {
+				t.Fatalf("option on %v: session %q of parent %q is to be confined = %v, %v", on, r.ID, r.ParentRunID, wanted, werr)
 			}
 		}
-		wanted, err := carry.NewConfiner(s.carry, s.db, nil, nil, nil).Wanted(ctx, carried)
-		if err != nil || wanted != on {
-			t.Fatalf("option on %v: the carried session is to be confined = %v, %v", on, wanted, err)
+		if !on {
+			if err = s.carry.Lift(ctx, carried.ID, carry.Caller{Member: ada.ID, Device: "d", Person: true}, nil); !errors.Is(err, carry.ErrNotConfined) {
+				t.Fatalf("option off: a lift = %v, want refused as not carried", err)
+			}
 		}
 		params, err := json.Marshal(protocol.CarrySetParams{RunID: string(carried.ID), State: store.CarriedAskFirst, ExpectedVersion: 1})
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, perr := s.ssh.Local(ada.ID).Call(ctx, protocol.MethodAssistantCarrySet, params)
+		_, perr = s.ssh.Local(ada.ID).Call(ctx, protocol.MethodAssistantCarrySet, params)
 		if perr == nil || (perr.Code == protocol.CodeUnavailable) == on {
 			t.Fatalf("option on %v: carry.set = %v", on, perr)
 		}
