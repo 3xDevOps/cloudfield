@@ -319,6 +319,9 @@ func (s *Server) assistantSettings(ctx context.Context, member domain.MemberID, 
 	var settings protocol.AssistantSettings
 	var err error
 	set := p.AutoApprove != nil || p.Suggestion != "" || p.PreferencesEnabled != nil || p.Temporary != nil || p.Model != nil || p.UseAssistant != nil
+	if p.UseAssistant != nil && !*p.UseAssistant {
+		s.drives.endAll(member, errDriveOff)
+	}
 	if set {
 		if settings, err = svc.SetSettings(ctx, member, p); err != nil {
 			return nil, assistantError(err)

@@ -1,0 +1,584 @@
+package sshd
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	grants "github.com/3xDevOps/cloudfield/internal/grant"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// Incarnations as the scheduler writes them: 48 hex digits.
+const (
+	shellOne = "8f3a51c2d9e04b7a6c1d2e3f405162738495a6b7c8d9e0f1"
+	shellTwo = "1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f708192a3b4c5d6e7"
+)
+
+// driveDev is a development broker with in-memory terminals whose surface
+// leases are the real control service's. It records each call it admits
+// and the principal of each, and runs afterStep after each step it sends.
+type driveDev struct {
+	ctl       *control.Service
+	mu        sync.Mutex
+	terminals map[string]*protocol.DevTerminal
+	calls     []string
+	callers   []control.Principal
+	afterStep func(step int)
+	steps     int
+}
+
+func newDriveDev(ctl *control.Service) *driveDev {
+	return &driveDev{ctl: ctl, terminals: map[string]*protocol.DevTerminal{
+		"shell": {TerminalID: "shell", Incarnation: shellOne, Name: "shell", StartedBy: "member", Cols: 80, Rows: 24, Process: protocol.DevProcessState{State: "running"}},
+	}}
+}
+
+func (d *driveDev) record(p control.Principal, call string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.calls, d.callers = append(d.calls, call), append(d.callers, p)
+}
+
+func (d *driveDev) sent(prefix string) []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(d.calls), func(c string) bool { return !strings.HasPrefix(c, prefix) })
+}
+
+func (d *driveDev) terminal(id string) *protocol.DevTerminal {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.terminals[id]
+}
+
+func (d *driveDev) stepped() {
+	d.mu.Lock()
+	d.steps++
+	n, hook := d.steps, d.afterStep
+	d.mu.Unlock()
+	if hook != nil {
+		hook(n)
+	}
+}
+
+func (d *driveDev) Call(ctx context.Context, run domain.Run, p control.Principal, method string, raw json.RawMessage, authorize func(context.Context) error) (any, error) {
+	if err := authorize(ctx); err != nil {
+		return nil, err
+	}
+	surfaceOf := func(s protocol.DevSurface) control.Surface {
+		return control.Surface{Kind: control.SurfaceKind(s.Kind), ID: s.ID, Incarnation: s.Incarnation}
+	}
+	admit := func() error { return authorize(ctx) }
+	switch method {
+	case protocol.MethodDevTerminalList:
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		out := protocol.DevTerminalListResult{}
+		for _, t := range d.terminals {
+			out.Terminals = append(out.Terminals, *t)
+		}
+		return out, nil
+	case protocol.MethodDevTerminalStart:
+		var req protocol.DevTerminalStartParams
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err
+		}
+		d.record(p, fmt.Sprintf("start:%q:%dx%d", req.Command, req.Cols, req.Rows))
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		t := &protocol.DevTerminal{TerminalID: "tab-1", Incarnation: shellTwo, Name: "tab-1", StartedBy: string(p.Kind), Cols: req.Cols, Rows: req.Rows, Process: protocol.DevProcessState{State: "running"}}
+		d.terminals[t.TerminalID] = t
+		return protocol.DevTerminalStartResult{Terminal: *t}, nil
+	case protocol.MethodDevControlStatus:
+		var req protocol.DevControlStatusParams
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err
+		}
+		out := protocol.DevControlStatusResult{Surface: req.Surface}
+		if snap, ok := d.ctl.SurfaceStatus(string(run.ID), surfaceOf(req.Surface)); ok {
+			out.Controller = &protocol.DevController{Kind: string(snap.Principal.Kind), MemberID: string(snap.Principal.MemberID), RunID: string(snap.Principal.RunID)}
+		}
+		return out, nil
+	case protocol.MethodDevControlAcquire:
+		var req protocol.DevControlAcquireParams
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err
+		}
+		d.record(p, "acquire")
+		snap, _, err := d.ctl.AcquireSurface(string(run.ID), surfaceOf(req.Surface), p, req.ControlSessionID, req.Takeover, req.ExpectedGeneration, admit)
+		if err != nil {
+			return nil, err
+		}
+		return protocol.DevControlAcquireResult{DevControlStatusResult: protocol.DevControlStatusResult{Surface: req.Surface, Controller: &protocol.DevController{
+			Kind: string(p.Kind), MemberID: string(p.MemberID), DevControlFence: protocol.DevControlFence{ControlSessionID: snap.SessionID, ControlGeneration: snap.Generation}}}}, nil
+	case protocol.MethodDevTerminalResize:
+		var req protocol.DevTerminalResizeParams
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err
+		}
+		surface := control.Surface{Kind: control.SurfaceTerminal, ID: req.TerminalID, Incarnation: req.Incarnation}
+		err := d.ctl.AdmitSurface(string(run.ID), surface, p, req.ControlSessionID, req.ControlGeneration, func() error {
+			if err := admit(); err != nil {
+				return err
+			}
+			d.record(p, fmt.Sprintf("resize:%s:%dx%d", req.TerminalID, req.Cols, req.Rows))
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			d.terminals[req.TerminalID].Cols, d.terminals[req.TerminalID].Rows = req.Cols, req.Rows
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		d.stepped()
+		return protocol.DevTerminalResizeResult{Terminal: *d.terminal(req.TerminalID)}, nil
+	case protocol.MethodDevTerminalStop:
+		var req protocol.DevTerminalStopParams
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err
+		}
+		surface := control.Surface{Kind: control.SurfaceTerminal, ID: req.TerminalID, Incarnation: req.Incarnation}
+		err := d.ctl.AdmitSurface(string(run.ID), surface, p, req.ControlSessionID, req.ControlGeneration, func() error {
+			if err := admit(); err != nil {
+				return err
+			}
+			d.record(p, "stop:"+req.TerminalID)
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			d.terminals[req.TerminalID].Process.State = "stopped"
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		d.stepped()
+		return protocol.DevTerminalStopResult{Terminal: *d.terminal(req.TerminalID), Stopped: true}, nil
+	}
+	return nil, fmt.Errorf("driveDev: unused method %s", method)
+}
+
+func (d *driveDev) AttachTerminal(context.Context, domain.Run, control.Principal, protocol.DevTerminalTarget, protocol.DevControlFence, ptyhost.AttachClient, io.ReadWriter, <-chan [2]uint, func(context.Context) error) error {
+	return errors.New("driveDev: no attach")
+}
+
+func (d *driveDev) BrowserFrames(context.Context, domain.Run, control.Principal, protocol.DevBrowserPageTarget, func(context.Context) error) (<-chan protocol.DevBrowserFrame, func(), error) {
+	return nil, nil, errors.New("driveDev: no browser")
+}
+
+func (d *driveDev) OpenArtifact(context.Context, domain.Run, control.Principal, string, func(context.Context) error) (protocol.DevArtifact, io.ReadCloser, error) {
+	return protocol.DevArtifact{}, nil, errors.New("driveDev: no artifacts")
+}
+
+func newDriveEnv(t *testing.T) (*testEnv, *driveDev) {
+	t.Helper()
+	var dev *driveDev
+	e := newTestEnv(t, func(c *Config) {
+		c.AssistantActions = true
+		if c.Control == nil {
+			c.Control = control.New(control.Config{})
+		}
+		dev = newDriveDev(c.Control)
+		c.Services.Development = dev
+	})
+	return e, dev
+}
+
+func driveCard(t *testing.T, e *testEnv, member domain.MemberID, p any) (protocol.DailyDriveCardResult, *protocol.Error) {
+	t.Helper()
+	var card protocol.DailyDriveCardResult
+	raw, perr := e.srv.AssistantLocal(member).Call(t.Context(), protocol.MethodDailyDriveCard, repoParams(t, p))
+	if perr == nil {
+		if err := json.Unmarshal(raw, &card); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return card, perr
+}
+
+func mustDriveCard(t *testing.T, e *testEnv, p any) protocol.DailyDriveCardResult {
+	t.Helper()
+	card, perr := driveCard(t, e, e.member.ID, p)
+	if perr != nil {
+		t.Fatalf("card for %+v: %+v", p, perr)
+	}
+	return card
+}
+
+// runDrive runs params as member's Assistant under running card id, made
+// of card.
+func runDrive(t *testing.T, e *testEnv, member domain.MemberID, id string, card protocol.DailyDriveCardResult, params json.RawMessage) (protocol.DailyDriveResult, *protocol.Error) {
+	t.Helper()
+	shown, err := json.Marshal(protocol.AssistantConfirmation{Method: protocol.MethodDailyDrive, Params: params, Daily: &card.Card})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err = e.db.AddAssistantCard(t.Context(), &store.AssistantCard{ID: id, MemberID: member, Method: protocol.MethodDailyDrive, Params: string(params),
+		Card: string(shown), Origin: "{}", State: protocol.AssistantCardRunning, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	var out protocol.DailyDriveResult
+	raw, perr := e.srv.AssistantLocal(member).Call(grants.WithVoucher(t.Context(), grants.Voucher{Card: id}), protocol.MethodDailyDrive, params)
+	if perr == nil {
+		if err = json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return out, perr
+}
+
+func resizeSteps(sizes ...uint) []protocol.DailyStep {
+	var steps []protocol.DailyStep
+	for i := 0; i+1 < len(sizes); i += 2 {
+		steps = append(steps, protocol.DailyStep{Kind: protocol.DailyStepResize, Cols: sizes[i], Rows: sizes[i+1]})
+	}
+	return steps
+}
+
+func (e *testEnv) shellSteps(steps ...protocol.DailyStep) protocol.DailyDriveParams {
+	return protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalSteps, RunID: string(e.run.ID), Terminal: "shell", Steps: steps}
+}
+
+func surfaceFree(t *testing.T, e *testEnv, incarnation string) {
+	t.Helper()
+	if snap, held := e.srv.cfg.Control.SurfaceStatus(string(e.run.ID), control.Surface{Kind: control.SurfaceTerminal, ID: "shell", Incarnation: incarnation}); held {
+		t.Fatalf("the batch left the terminal held: %+v", snap)
+	}
+}
+
+// TestDailyDrivePrincipalFromSocket: the principal of a card's run is the
+// member's Assistant, from the socket the call came in on: params cannot
+// name one, and the member's own client and a connector cannot run it.
+func TestDailyDrivePrincipalFromSocket(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	start := protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalStart, RunID: string(e.run.ID)}
+	for _, field := range []string{`"principal":{"kind":"member"}`, `"kind":"member"`, `"member_id":"mem-other"`} {
+		raw := json.RawMessage(`{"action":"terminal_start","run_id":"` + string(e.run.ID) + `",` + field + `}`)
+		if _, perr := e.srv.AssistantLocal(e.member.ID).Call(t.Context(), protocol.MethodDailyDriveCard, raw); perr == nil || perr.Code != protocol.CodeInvalidParams {
+			t.Errorf("card naming %s = %+v, want refused", field, perr)
+		}
+	}
+	card := mustDriveCard(t, e, start)
+	if _, perr := e.srv.dispatch(t.Context(), e.member.ID, protocol.MethodDailyDriveCard, repoParams(t, start)); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Errorf("card read from the member's own client = %+v, want refused", perr)
+	}
+	if _, perr := e.srv.dispatch(t.Context(), e.member.ID, protocol.MethodDailyDrive, card.Params); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Errorf("run from the member's own client = %+v, want refused", perr)
+	}
+	connector := e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "ChatGPT", []string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl})
+	if _, perr := connector.Call(t.Context(), protocol.MethodDailyDrive, card.Params); perr == nil {
+		t.Error("run from a connector passed")
+	}
+	if _, perr := e.srv.AssistantLocal(e.member.ID).Call(t.Context(), protocol.MethodDailyDrive, card.Params); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Errorf("run from the Assistant without a card = %+v, want refused", perr)
+	}
+	if got := dev.sent("start"); len(got) != 0 {
+		t.Fatalf("a refused start ran: %v", got)
+	}
+	if _, perr := runDrive(t, e, e.member.ID, "card-start", card, card.Params); perr != nil {
+		t.Fatalf("approved start = %+v", perr)
+	}
+	want := control.Principal{Kind: control.PrincipalAssistant, MemberID: e.member.ID}
+	dev.mu.Lock()
+	defer dev.mu.Unlock()
+	if !slices.Equal(dev.calls, []string{`start:[]:80x24`}) || len(dev.callers) != 1 || dev.callers[0] != want {
+		t.Fatalf("approved start sent %v as %+v, want one start as %+v", dev.calls, dev.callers, want)
+	}
+}
+
+// TestTerminalStepsStayWithThePerson: a card starts the account shell,
+// resizes and stops a terminal; a step that types into a terminal, and a
+// start with a command, are refused before any card.
+func TestTerminalStepsStayWithThePerson(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	for _, kind := range []string{"text", "paste", "key", "mouse"} {
+		raw := json.RawMessage(`{"action":"terminal_steps","run_id":"` + string(e.run.ID) + `","terminal_id":"shell","steps":[{"kind":"` + kind + `"}]}`)
+		_, perr := e.srv.AssistantLocal(e.member.ID).Call(t.Context(), protocol.MethodDailyDriveCard, raw)
+		if perr == nil || perr.Code != protocol.CodeDenied || perr.Message != terminalTypingRefusal {
+			t.Errorf("%s step = %+v, want %q", kind, perr, terminalTypingRefusal)
+		}
+	}
+	raw := json.RawMessage(`{"action":"terminal_steps","run_id":"` + string(e.run.ID) + `","terminal_id":"shell","steps":[{"kind":"text","text":"ls\n"}]}`)
+	if _, perr := e.srv.AssistantLocal(e.member.ID).Call(t.Context(), protocol.MethodDailyDriveCard, raw); perr == nil || perr.Message != terminalTypingRefusal {
+		t.Errorf("step with text = %+v, want %q", perr, terminalTypingRefusal)
+	}
+	for _, command := range []string{`["/bin/bash","-lc","make"]`, `["/bin/bash"]`, `[]`} {
+		raw = json.RawMessage(`{"action":"terminal_start","run_id":"` + string(e.run.ID) + `","command":` + command + `}`)
+		_, perr := e.srv.AssistantLocal(e.member.ID).Call(t.Context(), protocol.MethodDailyDriveCard, raw)
+		if perr == nil || perr.Code != protocol.CodeDenied || perr.Message != terminalCommandRefusal {
+			t.Errorf("start with command %s = %+v, want %q", command, perr, terminalCommandRefusal)
+		}
+	}
+	card := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalStart, RunID: string(e.run.ID), Cols: 120, Rows: 40})
+	if card.Card.Body == nil || card.Card.Body.Kind != protocol.DailyBodyCommand || card.Card.Body.Text != "/bin/bash -l" {
+		t.Errorf("start card body = %+v, want the account shell", card.Card.Body)
+	}
+	if got := dev.sent(""); len(got) != 0 {
+		t.Fatalf("making cards sent %v", got)
+	}
+}
+
+// TestTerminalCardPinsTheIncarnation: a steps or stop card pins the
+// terminal's incarnation, shown cut; a terminal started again under the
+// same name refuses the batch and sends nothing.
+func TestTerminalCardPinsTheIncarnation(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	for i, p := range []protocol.DailyDriveParams{
+		e.shellSteps(resizeSteps(100, 30)...),
+		{Action: protocol.DailyDriveTerminalStop, RunID: string(e.run.ID), Terminal: "shell"},
+	} {
+		card := mustDriveCard(t, e, p)
+		if v := factValueOf(card.Card.Facts, "incarnation"); v != shellOne[:32] {
+			t.Fatalf("%s card incarnation fact = %q, want %q", p.Action, v, shellOne[:32])
+		}
+		dev.mu.Lock()
+		dev.terminals["shell"].Incarnation = shellTwo
+		dev.mu.Unlock()
+		_, perr := runDrive(t, e, e.member.ID, fmt.Sprintf("card-pin-%d", i), card, card.Params)
+		if perr == nil || perr.Message != "Not run: terminal shell changed after this card was made." {
+			t.Fatalf("%s on a new incarnation = %+v", p.Action, perr)
+		}
+		dev.mu.Lock()
+		dev.terminals["shell"].Incarnation = shellOne
+		dev.mu.Unlock()
+	}
+	if got := dev.sent(""); len(got) != 0 {
+		t.Fatalf("refused cards sent %v", got)
+	}
+}
+
+func factValueOf(facts []protocol.DailyFact, name string) string {
+	for _, f := range facts {
+		if f.Name == name {
+			return f.Value
+		}
+	}
+	return ""
+}
+
+// TestDailyDriveSendsOnlyCardSteps: the run sends the card's steps in
+// order and nothing else, and params whose steps differ from the card's
+// send nothing.
+func TestDailyDriveSendsOnlyCardSteps(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	card := mustDriveCard(t, e, e.shellSteps(resizeSteps(100, 30, 120, 40, 90, 20)...))
+	rows := card.Card.Body.Rows
+	if card.Card.Body.Kind != protocol.DailyBodyTable || len(rows) != 4 || !slices.Equal(rows[1], []string{"1", "resize to 100 × 30"}) || !slices.Equal(rows[3], []string{"3", "resize to 90 × 20"}) {
+		t.Fatalf("steps table = %+v", card.Card.Body)
+	}
+	var tampered protocol.DailyDriveParams
+	if err := json.Unmarshal(card.Params, &tampered); err != nil {
+		t.Fatal(err)
+	}
+	tampered.Steps[1].Cols = 500
+	raw, err := json.Marshal(tampered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := runDrive(t, e, e.member.ID, "card-tampered", card, raw); perr == nil || !strings.HasPrefix(perr.Message, "Not run:") {
+		t.Fatalf("steps other than the card's = %+v, want refused", perr)
+	}
+	if got := dev.sent(""); len(got) != 0 {
+		t.Fatalf("tampered steps sent %v", got)
+	}
+	out, perr := runDrive(t, e, e.member.ID, "card-steps", card, card.Params)
+	if perr != nil || out.Done != 3 || out.Total != 3 {
+		t.Fatalf("approved steps = %+v, %+v", out, perr)
+	}
+	want := []string{"acquire", "resize:shell:100x30", "resize:shell:120x40", "resize:shell:90x20"}
+	if got := dev.sent(""); !slices.Equal(got, want) {
+		t.Fatalf("sent %v, want %v", got, want)
+	}
+	surfaceFree(t, e, shellOne)
+}
+
+// TestAssistantLeaseYieldsToPersonTakeover: a person who takes the
+// terminal mid-batch ends it; the next step is not sent and the card says
+// who took over.
+func TestAssistantLeaseYieldsToPersonTakeover(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	card := mustDriveCard(t, e, e.shellSteps(resizeSteps(100, 30, 120, 40, 90, 20)...))
+	_, pat := addMember(t, e, "Pat", domain.RoleCollaborator, false)
+	person := control.Principal{Kind: control.PrincipalMember, MemberID: pat.ID}
+	dev.afterStep = func(step int) {
+		if step == 1 {
+			if _, _, err := e.srv.cfg.Control.AcquireSurface(string(e.run.ID), control.Surface{Kind: control.SurfaceTerminal, ID: "shell", Incarnation: shellOne},
+				person, "tab", true, 0, func() error { return nil }); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	_, perr := runDrive(t, e, e.member.ID, "card-takeover", card, card.Params)
+	if want := "Stopped at step 2: Pat took over."; perr == nil || perr.Message != want {
+		t.Fatalf("batch after a takeover = %+v, want %q", perr, want)
+	}
+	if got := dev.sent("resize"); !slices.Equal(got, []string{"resize:shell:100x30"}) {
+		t.Fatalf("sent %v after the takeover", got)
+	}
+	if snap, held := e.srv.cfg.Control.SurfaceStatus(string(e.run.ID), control.Surface{Kind: control.SurfaceTerminal, ID: "shell", Incarnation: shellOne}); !held || snap.Principal != person {
+		t.Fatalf("after the batch the terminal is held by %+v, %v; want the person", snap, held)
+	}
+}
+
+// endedBy runs a three-step batch whose first step is followed by end, and
+// returns the run's refusal.
+func endedBy(t *testing.T, end func(e *testEnv, card string)) *protocol.Error {
+	t.Helper()
+	e, dev := newDriveEnv(t)
+	card := mustDriveCard(t, e, e.shellSteps(resizeSteps(100, 30, 120, 40, 90, 20)...))
+	id := "card-" + strings.ReplaceAll(t.Name(), "/", "-")
+	dev.afterStep = func(step int) {
+		if step == 1 {
+			end(e, id)
+		}
+	}
+	_, perr := runDrive(t, e, e.member.ID, id, card, card.Params)
+	if got := dev.sent("resize"); !slices.Equal(got, []string{"resize:shell:100x30"}) {
+		t.Fatalf("sent %v after the batch ended", got)
+	}
+	surfaceFree(t, e, shellOne)
+	return perr
+}
+
+// TestAssistantLeaseEndsOnStop: the card's Stop, from the member's own
+// client, ends the batch before its next step and frees the terminal. The
+// Assistant cannot press it, nor another member.
+func TestAssistantLeaseEndsOnStop(t *testing.T) {
+	t.Parallel()
+	perr := endedBy(t, func(e *testEnv, card string) {
+		stop := repoParams(t, protocol.DailyDriveStopParams{CardID: card})
+		if _, perr := e.srv.AssistantLocal(e.member.ID).Call(t.Context(), protocol.MethodDailyDriveStop, stop); perr == nil || perr.Code != protocol.CodeDenied {
+			t.Errorf("Stop from the Assistant = %+v, want refused", perr)
+		}
+		_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+		if raw, perr := e.srv.dispatch(t.Context(), bob.ID, protocol.MethodDailyDriveStop, stop); perr != nil || string(raw) != `{"stopped":false}` {
+			t.Errorf("Stop from another member = %s, %+v, want nothing stopped", raw, perr)
+		}
+		if raw, perr := e.srv.dispatch(t.Context(), e.member.ID, protocol.MethodDailyDriveStop, stop); perr != nil || string(raw) != `{"stopped":true}` {
+			t.Errorf("Stop = %s, %+v", raw, perr)
+		}
+	})
+	if perr == nil || perr.Message != "Stopped at step 2: you pressed Stop." {
+		t.Fatalf("batch after Stop = %+v", perr)
+	}
+}
+
+// TestAssistantLeaseEndsOnOff: turning the Assistant off ends the batch
+// before its next step.
+func TestAssistantLeaseEndsOnOff(t *testing.T) {
+	t.Parallel()
+	perr := endedBy(t, func(e *testEnv, _ string) {
+		settings, err := e.db.AssistantSettings(t.Context(), e.member.ID)
+		if err != nil {
+			t.Error(err)
+		}
+		settings.Off = true
+		if err = e.db.PutAssistantSettings(t.Context(), e.member.ID, settings); err != nil {
+			t.Error(err)
+		}
+	})
+	if perr == nil || perr.Message != "Stopped: the Assistant was turned off." {
+		t.Fatalf("batch after Off = %+v", perr)
+	}
+}
+
+// TestAssistantLeaseEndsOnPause: pausing the Assistant ends the batch
+// before its next step.
+func TestAssistantLeaseEndsOnPause(t *testing.T) {
+	t.Parallel()
+	perr := endedBy(t, func(e *testEnv, _ string) {
+		if _, perr := e.srv.dispatch(t.Context(), e.member.ID, protocol.MethodDelegatePause, json.RawMessage(`{}`)); perr != nil {
+			t.Error(perr)
+		}
+	})
+	if perr == nil || perr.Message != "Stopped: the Assistant was paused." {
+		t.Fatalf("batch after Pause = %+v", perr)
+	}
+}
+
+// TestDailyDriveRechecksSteerPerStep: steer on the session is read again
+// before each step; a session handed to a teammate and protected mid-batch
+// gets no further step.
+func TestDailyDriveRechecksSteerPerStep(t *testing.T) {
+	t.Parallel()
+	perr := endedBy(t, func(e *testEnv, _ string) {
+		_, pat := addMember(t, e, "Pat", domain.RoleSuperAdmin, false)
+		e.run.MemberID, e.run.Protected = pat.ID, true
+		if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
+			t.Error(err)
+		}
+		if _, err := e.store.SetMemberRole(t.Context(), e.member.ID, domain.RoleCollaborator, pat.ID); err != nil {
+			t.Error(err)
+		}
+	})
+	if perr == nil || !strings.HasPrefix(perr.Message, "Stopped at step 2: ") {
+		t.Fatalf("batch after the session was handed over = %+v", perr)
+	}
+}
+
+// TestDailyDriveBatchLimits: a batch holds 1 to 20 steps, each a resize
+// within the terminal's bounds.
+func TestDailyDriveBatchLimits(t *testing.T) {
+	t.Parallel()
+	e, _ := newDriveEnv(t)
+	many := make([]uint, 0, 2*(protocol.DailyDriveMaxSteps+1))
+	for range protocol.DailyDriveMaxSteps + 1 {
+		many = append(many, 80, 24)
+	}
+	for name, c := range map[string]struct {
+		p    protocol.DailyDriveParams
+		want string
+	}{
+		"21 steps": {e.shellSteps(resizeSteps(many...)...), "daily.drive: the batch has 21 steps; a card holds at most 20 steps."},
+		"no steps": {e.shellSteps(), "daily.drive: terminal_steps takes 1 to 20 steps."},
+		"too wide": {e.shellSteps(resizeSteps(501, 24)...), "daily.drive: step 1 resizes to 501 × 24; a terminal is 1 to 500 columns and rows."},
+		"no rows":  {e.shellSteps(resizeSteps(80, 0)...), "daily.drive: step 1 resizes to 80 × 0; a terminal is 1 to 500 columns and rows."},
+	} {
+		if _, perr := driveCard(t, e, e.member.ID, c.p); perr == nil || perr.Message != c.want {
+			t.Errorf("%s = %+v, want %q", name, perr, c.want)
+		}
+	}
+	if _, perr := driveCard(t, e, e.member.ID, e.shellSteps(resizeSteps(many[:2*protocol.DailyDriveMaxSteps]...)...)); perr != nil {
+		t.Errorf("20 steps = %+v", perr)
+	}
+}
+
+// TestDailyDriveRefusesAHeldTerminal: a terminal someone is driving gets
+// no card, and one taken after the card was made runs nothing.
+func TestDailyDriveRefusesAHeldTerminal(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	surface := control.Surface{Kind: control.SurfaceTerminal, ID: "shell", Incarnation: shellOne}
+	card := mustDriveCard(t, e, e.shellSteps(resizeSteps(100, 30)...))
+	agent := control.Principal{Kind: control.PrincipalRunAgent, RunID: e.run.ID}
+	if _, _, err := e.srv.cfg.Control.AcquireSurface(string(e.run.ID), surface, agent, "agent", false, 0, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	const want = "Someone is driving shell. The Assistant waits until it is free."
+	if _, perr := driveCard(t, e, e.member.ID, e.shellSteps(resizeSteps(100, 30)...)); perr == nil || perr.Message != want {
+		t.Errorf("card on a held terminal = %+v, want %q", perr, want)
+	}
+	if _, perr := runDrive(t, e, e.member.ID, "card-held", card, card.Params); perr == nil || perr.Message != want {
+		t.Errorf("run on a terminal taken after the card = %+v, want %q", perr, want)
+	}
+	if got := dev.sent("resize"); len(got) != 0 {
+		t.Fatalf("sent %v to a held terminal", got)
+	}
+}

@@ -64,12 +64,14 @@ var mayPassLater = []string{
 	"{}: the card would show text shaped like a secret, so the Assistant cannot make this change. Make it yourself.",
 	"{}: the Assistant cannot show or make this change. Each edit's old text must be found exactly once in a text file with LF line endings, and the change must alter the file, keep it within 1 MiB, fit a card of 32 KiB or 600 lines, change no sign-in setting and show no control character and nothing shaped like a secret. Make this change yourself.",
 	"workspace.environment.set: the card would show text shaped like a secret, so the Assistant cannot make this change. Make it yourself.",
+	"daily.drive: the card would show text shaped like a secret, so the Assistant cannot make this change. Make it yourself.",
 	// The server's options and the tool socket, which an admin changes.
 	"{}: {} needs the server option assistant-actions, which is off",
 	"{}: this tool socket cannot read your grants, so the Assistant answers no question",
 	"{}: only the Assistant reads this card, while the server's assistant-actions option is on",
 	"daily.checkout.change: only the Assistant calls this, from a card you approve, while the server's assistant-actions option is on",
 	"daily.environment: only the Assistant calls this, from a card you approve, while the server's assistant-actions option is on",
+	"daily.drive: only the Assistant calls this, from a card you approve, while the server's assistant-actions option is on",
 	// The member's role in the workspace, and whether a variable is marked
 	// secret now.
 	"Only the schedule's creator or a workspace admin may change it.",
