@@ -177,6 +177,16 @@ a ruling.
 116. Note prefix when a session has more than one checkout: "In <path>: "
 117. `[!]` Guide, settings list: opencode gains the folders `.opencode/agent/`, `agents/`, `command/`, `commands/`, `mode/`, `modes/`, `plugin/`, `plugins/`, `skills/`, `tools/` and `.opencode/package.json`; Cursor reads `.cursor/cli.json`, `.cursor/mcp.json` and `.cursor/hooks.json`; Codex gains `.codex/agents/`; Claude Code gains `.claude/skills/` in any folder of the work tree.
 
+### Work strip and start request, added
+118. `[!]` Strip: "Carried, but your Assistant is paused" (the owner's own Pause only)
+119. `[!]` Strip suffix on every line of a tree with subsessions: "· with 1 subsession" / "· with N subsessions"
+120. `[!]` Guide: "The buttons beside the line, below it on a phone, change it for the whole tree" and "Only you see it."
+121. `[!]` Request title and push body: "Start <session title> as an ordinary session, with your GitHub login? It cannot start as a carried session: <reason words>."
+122. `[!]` Appended after an allowed start failed: "The start you allowed before failed: <error, screened for secrets, 300 characters at most>."
+123. `[!]` Answers: "Start with my GitHub login" / "Keep it stopped"; on the push the first reads "Start with my GitHub login…" and opens the app
+124. Push after an answer from the notification: "Keep it stopped: <body>"; when refused "Not decided: <server error>"
+125. `[!]` The start request is pushed at once, marked urgent, and once more 30 minutes later while it waits.
+
 ### Setup, added since
 
 75. `[!]` Refusal: "assistant.setup.save: this server does not check Ask me first rules, so none can be saved"
