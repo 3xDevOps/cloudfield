@@ -78,6 +78,8 @@ test('a refusal shows as returned and keeps the pins; Remove and Delete take a p
   const picture = await screen.findByAltText('The capture')
   tap(picture, 10, 10)
   tap(picture, 20, 20)
+  // The new pin's note takes focus after a frame; typing elsewhere waits for it.
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Pin 2')))
   await user.type(screen.getByLabelText('Pin 1'), 'here')
   await user.click(screen.getByRole('button', { name: 'Send to session' }))
   expect((await screen.findByRole('alert')).textContent).toBe(refusal)
@@ -156,4 +158,17 @@ test('only a tap that did not move places a pin, and only a pin stops the pictur
   expect(screen.getByLabelText('Pin 1')).toBeTruthy()
   expect(screen.getByTestId('annotate-picture').className).not.toContain('touch-none')
   expect(screen.getByRole('button', { name: /^Pin 1/ }).className).toContain('touch-none')
+})
+
+test('Add pin places a pin at the centre of what is in view and focuses it for the arrow keys', async () => {
+  const user = userEvent.setup()
+  const { client } = open()
+  await screen.findByAltText('The capture')
+  await user.click(screen.getByRole('button', { name: 'Add pin' }))
+  const pin = screen.getByRole('button', { name: /^Pin 1/ })
+  await waitFor(() => expect(document.activeElement).toBe(pin))
+  await user.keyboard('{ArrowRight}')
+  await user.type(screen.getByLabelText('Pin 1'), 'centre')
+  await user.click(screen.getByRole('button', { name: 'Send to session' }))
+  expect(vi.mocked(client.runCaptureFeedback).mock.calls[0][0].pins).toEqual([{ x: 641, y: 480, note: 'centre' }])
 })

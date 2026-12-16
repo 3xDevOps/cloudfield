@@ -1,5 +1,5 @@
 import { useRef, useState, type PointerEvent } from 'react'
-import { Maximize2, ZoomIn, ZoomOut } from '@/components/icons'
+import { Maximize2, Plus, ZoomIn, ZoomOut } from '@/components/icons'
 import { usePicture } from '@/components/focus/picture'
 import { deliveryLabel } from '@/components/palette/inject-dialog'
 import { Button } from '@/components/ui/button'
@@ -54,6 +54,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
   // Where a press on the picture began; it places a pin only if it ends there, so a pan places none.
   const pressed = useRef<{ x: number; y: number } | null>(null)
   const notes = useRef<(HTMLTextAreaElement | null)[]>([])
+  const marks = useRef<(HTMLButtonElement | null)[]>([])
   const [area, room] = useElementSize<HTMLDivElement>()
   const fit = room.width && room.height ? Math.min(room.width / width, room.height / height) : undefined
   const shown = scale ?? fit
@@ -74,6 +75,13 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
   const move = (index: number, x: number, y: number) =>
     edit(pins.map((pin, i) => (i === index ? { ...pin, x: Math.min(width - 1, Math.max(0, x)), y: Math.min(height - 1, Math.max(0, y)) } : pin)))
   const remove = (index: number) => edit(pins.filter((_, i) => i !== index))
+  // For the keyboard: a pin at the centre of the part of the picture in view, focused for the arrow keys.
+  const addPin = () => {
+    const view = picture.current!.parentElement!.getBoundingClientRect()
+    const { x, y } = pixelAt(view.left + view.width / 2, view.top + view.height / 2, picture.current!.getBoundingClientRect(), width, height)
+    edit([...pins, { x, y, note: '' }])
+    requestAnimationFrame(() => marks.current[pins.length]?.focus())
+  }
   const send = async () => {
     setSending(true)
     setError(undefined)
@@ -149,6 +157,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
                   {pins.map((pin, i) => (
                     <button
                       key={i}
+                      ref={(node) => { marks.current[i] = node }}
                       type="button"
                       aria-label={`Pin ${i + 1}: ${pin.note}`}
                       className="absolute flex size-7 -translate-x-1/2 touch-none -translate-y-1/2 items-center justify-center rounded-full border-2 border-canvas bg-accent text-ui-sm font-medium text-on-accent"
@@ -189,6 +198,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
               <span aria-live="polite" className="w-12 text-center text-ui-sm text-text tabular-nums">{shown ? `${Math.round(shown * 100)}%` : 'Fit'}</span>
               <Button variant="secondary" size="icon" label="Zoom in" className="size-11" disabled={larger === undefined} onClick={() => larger !== undefined && setScale(larger)}><ZoomIn /></Button>
               <Button variant="secondary" className="h-11 px-3" disabled={scale === null} onClick={() => setScale(null)}><Maximize2 aria-hidden className="size-4" />Fit</Button>
+              <Button variant="secondary" className="ml-auto h-11 px-3" disabled={sending || !(loaded && 'url' in loaded && shown)} onClick={addPin}><Plus aria-hidden className="size-4" />Add pin</Button>
             </div>
           </div>
           <div className="flex max-h-[45dvh] flex-col border-t border-seam md:max-h-none md:w-80 md:border-t-0 md:border-l">
