@@ -148,7 +148,7 @@ func ValidateDailyCard(method string, c *DailyCard) *Error {
 		return &Error{Code: CodeInvalidParams, Message: method + ": " + fmt.Sprintf(format, args...)}
 	}
 	short := func(field, text string, maxRunes int) *Error {
-		if at, bad := unshown(text); bad {
+		if at, bad := DailyUnshown(text); bad {
 			return refuse("%s holds a control character at byte %d; a card shows text as it is sent.", field, at)
 		}
 		if n := utf8.RuneCountInString(text); n > maxRunes {
@@ -206,7 +206,7 @@ func ValidateDailyCard(method string, c *DailyCard) *Error {
 		if len(b.Rows) > 0 {
 			return refuse("a %s body has no rows.", b.Kind)
 		}
-		if at, bad := unshown(b.Text); bad {
+		if at, bad := DailyUnshown(b.Text); bad {
 			return refuse("body holds a control character at byte %d; a card shows text as it is sent.", at)
 		}
 		if n := strings.Count(strings.TrimSuffix(b.Text, "\n"), "\n") + 1; n > DailyBodyMaxLines {
@@ -224,7 +224,7 @@ func ValidateDailyCard(method string, c *DailyCard) *Error {
 				return refuse("body row %d has %d cells; a card shows at most %d cells a row, whole.", i+1, len(row), DailyTableMaxCells)
 			}
 			for _, cell := range row {
-				if at, bad := unshown(cell); bad {
+				if at, bad := DailyUnshown(cell); bad {
 					return refuse("body row %d holds a control character at byte %d; a card shows text as it is sent.", i+1, at)
 				}
 				size += len(cell)
@@ -239,10 +239,10 @@ func ValidateDailyCard(method string, c *DailyCard) *Error {
 	return nil
 }
 
-// unshown is the byte offset of the first rune of text a card cannot show
+// DailyUnshown is the byte offset of the first rune of text a card cannot show
 // as it is sent: a byte that is not UTF-8, a control character other than
 // a tab or a newline, or a bidirectional control.
-func unshown(text string) (int, bool) {
+func DailyUnshown(text string) (int, bool) {
 	for i, r := range text {
 		if r == utf8.RuneError || r != '\n' && r != '\t' && unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
 			return i, true

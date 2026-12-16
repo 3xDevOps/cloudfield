@@ -708,7 +708,11 @@ A card pins the browser's incarnation, shown as its first 32 hex digits,
 the selected page and its revision, and each element a step names. If one
 changed before you approve, nothing runs:
 `Not run: the browser changed after this card was made.` The session's
-title is shown as the card's target only; a new title changes nothing.
+title is shown as the card's target only; a new title changes nothing. A
+title holding a character a card cannot show, such as a direction mark,
+shows as the session's id. A page address or title longer than a card line,
+or holding such a character, is cut there and marked, such as
+`cut at 6 characters: Orders`; the card is still made.
 
 Each step that names an element finds it again on the page as it is then.
 None or several there stops the steps before it; a wait until an element is

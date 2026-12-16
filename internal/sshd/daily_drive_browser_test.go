@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/browser"
 	"github.com/3xDevOps/cloudfield/internal/control"
@@ -1080,6 +1081,45 @@ func TestDailyDriveStepKindsPerAction(t *testing.T) {
 	dev.mu.Unlock()
 	if len(read) != 0 {
 		t.Fatalf("refused cards read %v", read)
+	}
+}
+
+// TestDailyBrowserPageLinesCutNotRefused: a page address or title longer
+// than a card line, or holding a character a card cannot show, is cut and
+// marked as cut on the card, which is still made.
+func TestDailyBrowserPageLinesCutNotRefused(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	long := ("http://localhost:3000/" + strings.Repeat("docs/", 500))[:2048]
+	dev.mu.Lock()
+	dev.browser.page.URL, dev.browser.page.Title = long, "Orders‮ for Pat\x07 today"
+	dev.mu.Unlock()
+	card := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10}))
+	lines := map[string]string{}
+	for _, l := range card.Card.Lines {
+		lines[l.Label] = l.Value
+	}
+	if page := lines["Page"]; !strings.HasPrefix(page, "cut at ") || !strings.Contains(page, ": http://localhost:3000/docs/") || utf8.RuneCountInString(page) > protocol.DailyLineMaxRunes {
+		t.Errorf("Page line = %q, want the address cut and marked", page)
+	}
+	if title := lines["Title"]; title != "cut at 6 characters: Orders" {
+		t.Errorf("Title line = %q, want it cut before the first character a card cannot show", title)
+	}
+}
+
+// TestDailyCardSessionTitleWithMarks: a session title holding a character
+// a card cannot show, such as a direction mark, names the session by its
+// id instead and blocks no card.
+func TestDailyCardSessionTitleWithMarks(t *testing.T) {
+	t.Parallel()
+	e, _ := newDriveEnv(t)
+	e.run.Title = "Fix‏ login"
+	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
+		t.Fatal(err)
+	}
+	card := mustDriveCard(t, e, e.shellSteps(resizeSteps(100, 30)...))
+	if card.Card.Target.Label != string(e.run.ID) {
+		t.Fatalf("target label = %q, want the session's id", card.Card.Target.Label)
 	}
 }
 

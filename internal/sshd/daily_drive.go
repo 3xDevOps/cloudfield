@@ -363,6 +363,10 @@ func (s *Server) readDriveChange(ctx context.Context, member domain.MemberID, p 
 		return driveChange{}, rpcError(err)
 	}
 	label := []rune(secretscreen.Text(push.RunTitle(run)))
+	if _, bad := protocol.DailyUnshown(string(label)); bad || slices.Contains(label, '\n') {
+		// A title a card cannot show as it is names the session by its id.
+		label = []rune(string(run.ID))
+	}
 	if len(label) > protocol.DailyTitleMaxRunes {
 		label = append(label[:protocol.DailyTitleMaxRunes-1], '…')
 	}

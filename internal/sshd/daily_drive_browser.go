@@ -97,8 +97,8 @@ func (s *Server) browserCard(ctx context.Context, member domain.MemberID, c *dri
 	}
 	c.browser.page = pages.Pages[at]
 	c.card.Lines = append(c.card.Lines,
-		protocol.DailyLine{Label: "Page", Value: c.browser.page.URL},
-		protocol.DailyLine{Label: "Title", Value: cmpTitle(c.browser.page.Title)})
+		protocol.DailyLine{Label: "Page", Value: pageLine(c.browser.page.URL)},
+		protocol.DailyLine{Label: "Title", Value: pageLine(cmpTitle(c.browser.page.Title))})
 	c.card.Warning = browserLeaseLine
 	c.card.Facts = []protocol.DailyFact{
 		{Name: "incarnation", Label: "Browser incarnation", Value: cardDigest(c.browser.session)},
@@ -138,6 +138,26 @@ func (s *Server) browserCard(ctx context.Context, member domain.MemberID, c *dri
 	c.card.Confirm = "Use the browser"
 	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyTable, Label: "Steps", Rows: rows}
 	return nil
+}
+
+// pageLine is text as a card line shows it: whole, or cut before its first
+// character a card cannot show or to fit the line, marked with how many
+// characters it keeps. An address is not cut inside a percent escape.
+func pageLine(text string) string {
+	end := len(text)
+	if at, bad := protocol.DailyUnshown(text); bad {
+		end = at
+	}
+	kept := []rune(text[:end])
+	if end == len(text) && len(kept) <= protocol.DailyLineMaxRunes {
+		return text
+	}
+	mark := fmt.Sprintf("cut at %d characters: ", protocol.DailyLineMaxRunes)
+	shown := string(kept[:min(len(kept), protocol.DailyLineMaxRunes-utf8.RuneCountInString(mark))])
+	if at := strings.LastIndexByte(shown, '%'); strings.Contains(shown, "://") && at >= 0 && at >= len(shown)-2 {
+		shown = shown[:at]
+	}
+	return fmt.Sprintf("cut at %d characters: %s", utf8.RuneCountInString(shown), shown)
 }
 
 func cmpTitle(title string) string {
