@@ -10,8 +10,12 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 )
 
 // Refusals keeps the refusal of each checkout's objects that stops its
@@ -43,30 +47,77 @@ func (e *Engine) noteRefusal(key domain.RunID, state *events.DiffNotCurrent, sin
 	return e.cfg.Refusals.SetCheckoutRefused(ctx, run, key, since, state.Error, state.Reported)
 }
 
-// refusalText is refusal err as a person reads it: from the outermost error
-// that begins with ErrObjectsRefused, without the server's steps before it
-// or the package's prefixes; err's whole text when none begins so.
-func refusalText(err error) string {
+// ReasonText is err, a refusal or why a checkout is kept or could not be
+// checked, as a person reads it: from the outermost error that begins with
+// ErrObjectsRefused, or from a check that runs again, which says when,
+// without the server's steps before it, or err's whole text when none
+// begins so; either without the package's prefix of each error in it. A
+// failure the VM's git service answered with is that service's own words.
+func ReasonText(err error) string {
 	for e := err; e != nil; {
-		if text := strings.TrimPrefix(e.Error(), "gitengine: "); strings.HasPrefix(text, ErrObjectsRefused.Error()) {
-			return strings.ReplaceAll(text, "gitengine: ", "")
+		if _, again := e.(checkAgain); again || strings.HasPrefix(strings.TrimPrefix(e.Error(), "gitengine: "), ErrObjectsRefused.Error()) {
+			return unprefixed(e.Error())
 		}
-		switch u := e.(type) {
-		case interface{ Unwrap() error }:
-			e = u.Unwrap()
-		case interface{ Unwrap() []error }:
-			e = nil
-			for _, inner := range u.Unwrap() {
-				if errors.Is(inner, ErrObjectsRefused) {
-					e = inner
-					break
-				}
+		var next error
+		for _, inner := range wrapped(e) {
+			if errors.Is(inner, ErrObjectsRefused) {
+				next = inner
+				break
 			}
-		default:
-			e = nil
 		}
+		e = next
 	}
-	return err.Error()
+	var failure *guest.GitError
+	if errors.As(err, &failure) {
+		return failure.Message
+	}
+	var answer interface{ GRPCStatus() *status.Status }
+	if errors.As(err, &answer) && answer.GRPCStatus().Code() == codes.Internal {
+		return answer.GRPCStatus().Message()
+	}
+	return unprefixed(err.Error())
+}
+
+// reportedText is err, a failed snapshot, as a session VM's guest reports
+// it: ReasonText without ErrObjectsRefused's words, which the refusal's
+// mark carries, so the server's sentence and the guest's fit a push.
+func reportedText(err error) string {
+	return strings.TrimPrefix(ReasonText(err), ErrObjectsRefused.Error()+": ")
+}
+
+// unprefixed is text, an error's, also one read back flat, without the
+// package's prefix at its start and after each ": " outside double
+// quotes, where each error in it begins; a quoted name stays whole.
+func unprefixed(text string) string {
+	const prefix = "gitengine: "
+	var b strings.Builder
+	quoted := false
+	for i := 0; i < len(text); i++ {
+		if !quoted && (i == 0 || strings.HasSuffix(text[:i], ": ")) && strings.HasPrefix(text[i:], prefix) {
+			i += len(prefix) - 1
+			continue
+		}
+		switch {
+		case quoted && text[i] == '\\' && i+1 < len(text):
+			b.WriteByte(text[i])
+			i++
+		case text[i] == '"':
+			quoted = !quoted
+		}
+		b.WriteByte(text[i])
+	}
+	return b.String()
+}
+
+// wrapped are the errors err wraps.
+func wrapped(err error) []error {
+	switch u := err.(type) {
+	case interface{ Unwrap() error }:
+		return []error{u.Unwrap()}
+	case interface{ Unwrap() []error }:
+		return u.Unwrap()
+	}
+	return nil
 }
 
 // forgetNotCurrent removes checkout key's not-current state file and its
