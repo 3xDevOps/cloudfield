@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useId, useState } from 'react'
 import { CapLine } from '@/components/assistant/setup/questions'
 import { OrdinaryLines, SetupScreen } from '@/components/assistant/setup/setup-screen'
 import { Button } from '@/components/ui/button'
@@ -64,13 +64,18 @@ function askFirstLine(form: SetupForm): string {
 /**
  * The level editor. It saves against the version it opened on, so a change made elsewhere meanwhile is refused rather
  * than overwritten. A level above the team's limit in every workspace stays a choice, tagged with the limit. It opens on
- * the saved level; with none saved, on the most the team allows. On a phone it is a bottom sheet with Save pinned.
+ * the saved level; with none saved, on the most the team allows. On a phone it is a bottom sheet with Save pinned. The
+ * server refuses a raise from a connection without a signed-in device, which the dashboard the server serves never has,
+ * so there it offers only the saved level and those below.
  */
 function LevelEditor({ read, base, onSaved, onCancel }: { read: LevelGetResult; base: number; onSaved: () => void; onCancel: () => void }) {
   const level = read.level?.level ?? ''
   const capped = (id: string) => read.workspaces.length > 0 && read.workspaces.every((w) => above(id, w.max))
+  const inPerson = useStore((s) => s.capabilities?.gateway !== 'server')
+  const raise = (id: string) => !inPerson && above(id, level || 'ask_everything')
   const allowed = levels.find((l) => !capped(l.id))
-  const [choice, setChoice] = useState(() => level || allowed?.id || '')
+  const [choice, setChoice] = useState(() => level || levels.find((l) => !capped(l.id) && !raise(l.id))?.id || '')
+  const whyId = useId()
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const phone = useIsMobile()
@@ -81,10 +86,10 @@ function LevelEditor({ read, base, onSaved, onCancel }: { read: LevelGetResult; 
   }
   const body = (
     <>
-      <RadioGroup aria-label="Level" value={choice} onValueChange={setChoice} disabled={saving}>
+      <RadioGroup aria-label="Level" aria-describedby={inPerson ? undefined : whyId} value={choice} onValueChange={setChoice} disabled={saving}>
         {levels.map((l) => (
-          <label key={l.id} className="flex min-h-8 items-center gap-2 text-ui-sm coarse:min-h-11">
-            <Radio value={l.id} />
+          <label key={l.id} className={cn('flex min-h-8 items-center gap-2 text-ui-sm coarse:min-h-11', raise(l.id) && 'text-muted')}>
+            <Radio value={l.id} disabled={raise(l.id)} />
             {l.name}
             {capped(l.id) && allowed && (
               <span className="rounded-control bg-chrome px-1.5 py-0.5 text-ui-xs text-muted">Team limit: {allowed.name}</span>
@@ -92,6 +97,7 @@ function LevelEditor({ read, base, onSaved, onCancel }: { read: LevelGetResult; 
           </label>
         ))}
       </RadioGroup>
+      {!inPerson && <p id={whyId} className="text-ui-sm text-muted">Raising your level needs the Cloudfield app or CLI on a signed-in device.</p>}
       {saveError && <p role="alert" className="text-ui-sm text-state-failed">{saveError}</p>}
       <div className={cn('flex gap-2', phone && stickyFooterClass)}>
         <Button size="sm" variant="primary" disabled={saving || !choice || choice === level} onClick={save}>
@@ -118,9 +124,11 @@ function LevelEditor({ read, base, onSaved, onCancel }: { read: LevelGetResult; 
  * The member's level, where a cap, a Pause or a revoked grant changes it, why the team's limit applies, and each change
  * with its words.
  */
-function LevelRows({ identity, generation, options, onSaved }: {
+function LevelRows({ identity, generation, setUp, options, onSaved }: {
   identity: string | null
   generation: number
+  /** Whether the member saved the setup; the server saves a level only after it. */
+  setUp: boolean
   /** The setup's level options, whose caps say why a saved level is lowered. */
   options: SetupOption[]
   onSaved: () => void
@@ -157,7 +165,7 @@ function LevelRows({ identity, generation, options, onSaved }: {
         label="Level"
         help={levelHelp(read)}
         stackControl
-        control={editBase === null && <Button size="sm" variant="secondary" onClick={() => setEditBase(read.level?.version ?? 0)}>Change</Button>}
+        control={setUp && editBase === null && <Button size="sm" variant="secondary" onClick={() => setEditBase(read.level?.version ?? 0)}>Change</Button>}
       >
         {lines.length > 0 && <ul className="flex flex-col gap-0.5 text-ui-sm text-muted">{lines.map((l) => <li key={l}>{l}</li>)}</ul>}
         {cap && <CapLine cap={cap} />}
@@ -222,7 +230,7 @@ function HowIWork({ identity }: { identity: string | null }) {
   }, [on, load, generation])
 
   if (!on) return null
-  const answered = form?.record && form.record.outcome !== 'card_shown'
+  const answered = !!form?.record?.set_up_at
   const review = () => {
     setNotice(null)
     setOpen(true)
@@ -234,7 +242,7 @@ function HowIWork({ identity }: { identity: string | null }) {
           <Callout role="status" tone="neutral" className="text-ui-sm">The Assistant is off. What you save here applies once you turn it on.</Callout>
         </div>
       )}
-      <LevelRows identity={identity} generation={generation} onSaved={saved}
+      <LevelRows identity={identity} generation={generation} onSaved={saved} setUp={answered}
         options={form?.questions.find((q) => q.kind === 'level')?.options ?? []} />
       {form && form.ordinary.length > 0 && !open && (
         <SettingRow label="Ordinary sessions"><OrdinaryLines lines={form.ordinary} /></SettingRow>

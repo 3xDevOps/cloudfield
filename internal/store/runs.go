@@ -1166,6 +1166,8 @@ func deleteRunRows(ctx context.Context, tx *sql.Tx, id domain.RunID) error {
 		{foldDeletedRunCostSQL, []any{id}},
 		{`DELETE FROM run_costs WHERE run_id = ?`, []any{id}},
 		{`DELETE FROM run_messages WHERE from_run = ? OR to_run = ? OR source_run = ?`, []any{id, id, id}},
+		// The task and purpose the run gave its subsessions stay its text.
+		{`UPDATE run_children SET parent_writer = ` + writerOf(`?1`) + ` WHERE parent_run_id = ?1 AND parent_writer IS NULL`, []any{id}},
 		{`DELETE FROM run_steerers WHERE run_id = ?`, []any{id}},
 		{`DELETE FROM events WHERE run_id = ? AND seq < (SELECT MAX(seq) FROM events)`, []any{id}},
 	}

@@ -83,7 +83,7 @@ var Infos = map[Reason]Info{
 	OptionOff:       {Person: "Your Assistant does not answer alone on this server yet.", Next: leaveIt},
 	Withheld:        {Person: "I can do this alone once you say so.", Next: leaveIt},
 	Level:           {Person: "Your level is <level>, so this one is yours.", Next: leaveIt},
-	LevelNotApplied: {Person: "Your level applies here from your next session's need.", Next: leaveIt},
+	LevelNotApplied: {Person: "Your level is not applied in this workspace yet; it applies from the next session you start here.", Next: leaveIt},
 	WorkspaceCap:    {Person: "<workspace>'s admin capped Assistants at <level>.", Next: leaveIt},
 	Paused:          {Person: "Your Assistant is paused.", Next: leaveIt},
 	WorkspacePaused: {Person: "Assistants are paused in <workspace>.", Next: leaveIt},

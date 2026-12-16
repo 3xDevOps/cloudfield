@@ -44,6 +44,7 @@ var memberRefs = map[string]bool{
 	"runs.children_set_by":                     true,
 	"runs.carried_writer":                      true,
 	"run_children.owner_member_id":             true,
+	"run_children.parent_writer":               true,
 	"questions.owner_member_id":                true,
 	"questions.answered_by":                    false,
 	"questions.pictures_requested_by":          true,

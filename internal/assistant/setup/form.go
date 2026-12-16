@@ -37,14 +37,6 @@ const DefaultLevel = LevelCarry
 
 var levelOrder = []string{LevelAsk, LevelRoutine, LevelMoving, LevelCarry}
 
-// LevelNames are the names a person reads for each level.
-var LevelNames = map[string]string{
-	LevelCarry:   "Carry it end to end",
-	LevelMoving:  "Keep work moving",
-	LevelRoutine: "Answer the routine",
-	LevelAsk:     "Ask me everything",
-}
-
 // Rank orders levels; an unknown level is -1.
 func Rank(level string) int { return slices.Index(levelOrder, level) }
 
@@ -178,11 +170,11 @@ func levelQuestion(f Facts) protocol.SetupQuestion {
 		}
 	}
 	for _, l := range slices.Backward(levelOrder) {
-		o := protocol.SetupOption{ID: l, Label: LevelNames[l], Line: lines[l], Cap: optionCap(f, l)}
+		o := protocol.SetupOption{ID: l, Label: store.LevelNames[store.Level(l)], Line: lines[l], Cap: optionCap(f, l)}
 		switch {
 		case o.Cap != nil && o.Cap.Disabled:
 			// Still a choice: it is saved, and capped where the team's limit applies.
-			o.Tag = "Team limit: " + LevelNames[allowed]
+			o.Tag = "Team limit: " + store.LevelNames[store.Level(allowed)]
 		case l == DefaultLevel:
 			o.Tag = "Default"
 		}
@@ -274,7 +266,7 @@ func optionCap(f Facts, level string) *protocol.SetupCap {
 		Workspaces: capNames(workspaces), Admins: capNames(admins)}
 	var parts []string
 	for _, g := range groups[:min(len(groups), capShown)] {
-		part := fmt.Sprintf("up to %s in %s", LevelNames[g.level], joinNames(capNames(g.workspaces)))
+		part := fmt.Sprintf("up to %s in %s", store.LevelNames[store.Level(g.level)], joinNames(capNames(g.workspaces)))
 		if c.Disabled {
 			part += fmt.Sprintf(" (set by %s, %s)", capName(g.by), g.at.UTC().Format("2 Jan 2006"))
 		}
@@ -292,7 +284,7 @@ func optionCap(f Facts, level string) *protocol.SetupCap {
 	} else {
 		c.Reason = "Your team allows " + strings.Join(parts, "; ") + "; I work at that there."
 	}
-	c.Request = fmt.Sprintf("Please let Assistants work at %s in %s (workspace settings → Assistants).", LevelNames[level], joinNames(capNames(workspaces)))
+	c.Request = fmt.Sprintf("Please let Assistants work at %s in %s (workspace settings → Assistants).", store.LevelNames[store.Level(level)], joinNames(capNames(workspaces)))
 	return c
 }
 
@@ -313,7 +305,7 @@ func Disabled(f protocol.SetupForm, level string) bool {
 // switched on now, so a step switched on later is in neither list.
 func Level(level string, base int, steps []int, source, ref string) store.SetupLevel {
 	return store.SetupLevel{Level: level, BaseVersion: base, Source: source, SourceRef: ref,
-		Words:   "How much should I do without asking? " + LevelNames[level],
+		Words:   "How much should I do without asking? " + store.LevelNames[store.Level(level)],
 		StepsOn: slices.Clone(steps), Accept: slices.Clone(steps)}
 }
 

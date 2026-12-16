@@ -563,7 +563,7 @@ func (s *Server) runGet(ctx context.Context, member domain.MemberID, params json
 	for _, pr := range prs {
 		title, _ := reads.Text(ctx, run.ID, pr.Title)
 		out.PullRequests = append(out.PullRequests, protocol.RecordedPullRequest{Repo: string(pr.RepoWorkspace), Repository: pr.Repository,
-			Number: pr.Number, URL: pr.URL, State: pr.State, Title: title, HeadBranch: reads.Head(ctx, run, pr.HeadBranch), BaseBranch: pr.BaseBranch,
+			Number: pr.Number, URL: pr.URL, State: pr.State, Title: title, HeadBranch: reads.Head(ctx, run, pr.HeadBranch), BaseBranch: reads.PRBase(ctx, run, pr.BaseBranch),
 			Draft: pr.Draft != nil && *pr.Draft, MergedAt: pr.MergedAt, CheckedAt: pr.ObservedAt})
 	}
 	return out, nil

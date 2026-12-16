@@ -36,6 +36,8 @@ export type SetupRecord = {
   shown_at: string
   answered_at?: string
   changed_at: string
+  /** The first save with outcome defaults, answered or kept; a level is saved only after it. */
+  set_up_at?: string
 }
 export type SetupForm = {
   form_version: number

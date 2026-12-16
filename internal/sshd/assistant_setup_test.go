@@ -187,13 +187,14 @@ func newSetupEnvWith(t *testing.T, on bool, mod func(*Config)) *setupEnv {
 		c.Services.Push = countingPush{informed: se.informed}
 	})
 	se.fake.db = se.e.db
-	se.dev = registerSetupDevice(t, se.e, se.e.member.ID, "laptop")
+	se.dev = registerSetupDevice(t, se.e, se.e.member.ID)
 	return se
 }
 
 // registerSetupDevice signs a made-up device in for m and returns its id.
-func registerSetupDevice(t *testing.T, e *testEnv, m domain.MemberID, label string) domain.DeviceID {
+func registerSetupDevice(t *testing.T, e *testEnv, m domain.MemberID) domain.DeviceID {
 	t.Helper()
+	const label = "laptop"
 	ctx := context.Background()
 	ids := identities(t, e)
 	subject := "setup-" + label + "-" + string(m)
@@ -309,8 +310,8 @@ func TestSetupSaveGateWalk(t *testing.T) {
 		}
 	}
 	for _, tc := range []outcome{
-		{name: "saved: new member's first show applies the default", prepare: fresh("shown", nil), state: "saved",
-			writes: "record shown; assistant.setup.save shown carry; fake.level carry"},
+		{name: "saved: new member's first show records the offer and no level", prepare: fresh("shown", nil), state: "saved",
+			writes: "record shown; assistant.setup.save shown"},
 		{name: "saved: new member answers", prepare: fresh("answered", carry), state: "saved",
 			writes: "record answered; assistant.setup.save answered carry rules [rule-ci-Ask me first about CI changes]; fake.rule rule-ci-Ask me first about CI changes; fake.level carry"},
 		{name: "saved: existing member sees the card", prepare: func(t *testing.T, se *setupEnv, m domain.MemberID) (context.Context, string) {
@@ -340,7 +341,7 @@ func TestSetupSaveGateWalk(t *testing.T) {
 				t.Fatal(perr)
 			}
 			return se.device(m), saveParams(f, 0, "answered", carry)
-		}, state: "conflict", writes: "record shown; assistant.setup.save shown carry; fake.level carry"},
+		}, state: "conflict", writes: "record shown; assistant.setup.save shown"},
 		{name: "conflict: level version", prepare: func(t *testing.T, se *setupEnv, m domain.MemberID) (context.Context, string) {
 			if _, perr := se.save(se.device(m), m, saveParams(se.get(t, m), 0, "shown", nil)); perr != nil {
 				t.Fatal(perr)
@@ -348,7 +349,7 @@ func TestSetupSaveGateWalk(t *testing.T) {
 			f := se.get(t, m)
 			se.fake.outside = 2 // the level changed from Settings since the form was read
 			return se.device(m), saveParams(f, 1, "answered", carry)
-		}, state: "conflict", writes: "record shown; assistant.setup.save shown carry; fake.level carry"},
+		}, state: "conflict", writes: "record shown; assistant.setup.save shown"},
 		{name: "conflict: a level saved in Settings before the first save", prepare: func(t *testing.T, se *setupEnv, m domain.MemberID) (context.Context, string) {
 			f := se.get(t, m)
 			se.fake.outside = 1
@@ -359,7 +360,7 @@ func TestSetupSaveGateWalk(t *testing.T) {
 				t.Fatal(perr)
 			}
 			return se.device(m), saveParams(se.get(t, m), 1, "defaults", nil)
-		}, state: "saved", writes: "record defaults; assistant.setup.save defaults; assistant.setup.save shown carry; fake.level carry"},
+		}, state: "saved", writes: "record defaults; assistant.setup.save defaults carry; fake.level carry; assistant.setup.save shown"},
 		{name: "saved: an unticked chip turns its rule off", prepare: func(t *testing.T, se *setupEnv, m domain.MemberID) (context.Context, string) {
 			if _, perr := se.save(se.device(m), m, saveParams(se.get(t, m), 0, "answered", carry)); perr != nil {
 				t.Fatal(perr)
@@ -520,9 +521,9 @@ func TestSetupStaleLevelVersionIsAConflict(t *testing.T) {
 	}
 }
 
-// TestSetupShownKeepsALevelSetInSettings: the first show applies the
+// TestSetupDefaultsKeepsALevelSetInSettings: Use defaults applies the
 // default only to a member with no level.
-func TestSetupShownKeepsALevelSetInSettings(t *testing.T) {
+func TestSetupDefaultsKeepsALevelSetInSettings(t *testing.T) {
 	t.Parallel()
 	se := newSetupEnv(t, true)
 	m := se.e.member.ID
@@ -532,15 +533,20 @@ func TestSetupShownKeepsALevelSetInSettings(t *testing.T) {
 	if perr != nil || res.State != protocol.SetupStateSaved || res.Record.Outcome != protocol.SetupShown {
 		t.Fatalf("shown = %+v, %v", res, perr)
 	}
+	f = se.get(t, m)
+	if res, perr = se.save(se.device(m), m, saveParams(f, 1, "defaults", nil)); perr != nil || res.State != protocol.SetupStateSaved {
+		t.Fatalf("defaults = %+v, %v", res, perr)
+	}
 	if len(se.fake.levelCalls) != 0 {
 		t.Fatalf("levels applied = %v, want the Settings level kept", se.fake.levelCalls)
 	}
 }
 
-// TestSetupShownAppliesDefaultLevel: the first show applies the default
-// level with the steps on; defaults and a second show leave it, and the
-// form is offered twice, then never by itself again.
-func TestSetupShownAppliesDefaultLevel(t *testing.T) {
+// TestSetupDefaultsAppliesDefaultLevel: a show records the offer and
+// changes no level or setup time; Use defaults sets both, applies the default level with the steps
+// on, a second show leaves it, and the form is offered twice, then never
+// by itself again.
+func TestSetupDefaultsAppliesDefaultLevel(t *testing.T) {
 	t.Parallel()
 	se := newSetupEnv(t, true)
 	m := se.e.member.ID
@@ -549,11 +555,11 @@ func TestSetupShownAppliesDefaultLevel(t *testing.T) {
 		t.Fatalf("first form = %+v", f)
 	}
 	res, perr := se.save(se.device(m), m, saveParams(f, 0, "shown", nil))
-	if perr != nil || res.State != "saved" || res.Record.Level != setup.LevelCarry || res.Record.Offers != 1 {
-		t.Fatalf("shown = %+v, %v", res, perr)
+	if perr != nil || res.State != "saved" || res.Record.Level != "" || res.Record.Offers != 1 || res.Record.SetUpAt != "" || len(se.fake.levelCalls) != 0 {
+		t.Fatalf("shown = %+v, %v, levels %v; want the offer recorded and no level", res, perr, se.fake.levelCalls)
 	}
 	f = se.get(t, m)
-	if res, perr = se.save(se.device(m), m, saveParams(f, 1, "defaults", nil)); perr != nil || res.Record.Outcome != "defaults" {
+	if res, perr = se.save(se.device(m), m, saveParams(f, 1, "defaults", nil)); perr != nil || res.Record.Outcome != "defaults" || res.Record.Level != setup.LevelCarry || res.Record.SetUpAt == "" {
 		t.Fatalf("defaults = %+v, %v", res, perr)
 	}
 	if f = se.get(t, m); f.Offer != protocol.SetupOfferForm || f.Record.Outcome != "defaults" {
@@ -749,7 +755,10 @@ func TestSetupDefaultUnderCaps(t *testing.T) {
 	if _, perr := se.save(se.device(m), m, saveParams(f, 0, "shown", nil)); perr != nil {
 		t.Fatal(perr)
 	}
-	if strings.Join(se.fake.levelCalls, ",") != setup.LevelAsk || !strings.HasSuffix(se.fake.levelWords[0], setup.LevelNames[setup.LevelAsk]) {
+	if _, perr := se.save(se.device(m), m, saveParams(se.get(t, m), 1, "defaults", nil)); perr != nil {
+		t.Fatal(perr)
+	}
+	if strings.Join(se.fake.levelCalls, ",") != setup.LevelAsk || !strings.HasSuffix(se.fake.levelWords[0], store.LevelNames[store.LevelAskEverything]) {
 		t.Fatalf("level applied = %v %q, want ask_everything in its own words", se.fake.levelCalls, se.fake.levelWords)
 	}
 }
@@ -971,5 +980,53 @@ func TestSetupRulesReadOnlyWhileMemoryIsOff(t *testing.T) {
 	res, perr = se.save(se.device(m), m, saveParams(f, res.Record.Version, "answered", &protocol.SetupAnswers{Level: setup.LevelRoutine, Chips: []string{"ci"}}))
 	if perr != nil || res.State != protocol.SetupStateSaved || !slices.Equal(res.Record.Chips, []string{"ci"}) || se.fake.offRules["rule-ci-Ask me first about CI changes"] {
 		t.Fatalf("level change with memory off = %+v, %v; want saved with the CI rule kept", res, perr)
+	}
+}
+
+// TestSetupShownCarriesNothingUntilAccepted: through the setup methods and
+// the store, a show saves no level and no workspace grant, the two a launch
+// needs to be carried; Use defaults saves both, and a later show keeps them.
+func TestSetupShownCarriesNothingUntilAccepted(t *testing.T) {
+	t.Parallel()
+	se := newSetupEnv(t, true)
+	se.e.srv.cfg.Setup = StoreSetup{DB: se.e.db, MemoryOn: true}
+	m, ws := se.e.member.ID, se.e.run.WorkspaceID
+	ctx := t.Context()
+	if err := se.e.db.GrantWorkspace(ctx, ws, m, ""); err != nil {
+		t.Fatal(err)
+	}
+	carries := func() bool {
+		t.Helper()
+		level, err := se.e.db.MemberLevel(ctx, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g, err := se.e.db.GetGrant(ctx, m, ws)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			t.Fatal(err)
+		}
+		return level != nil && g != nil && !g.Revoked && slices.Contains(g.Capabilities, store.CapAnswerQuestions)
+	}
+	if _, perr := se.save(se.device(m), m, saveParams(se.get(t, m), 0, "shown", nil)); perr != nil {
+		t.Fatal(perr)
+	}
+	if carries() {
+		t.Fatal("a shown setup saved a level and a grant that carry a launch")
+	}
+	if _, perr := se.save(se.device(m), m, saveParams(se.get(t, m), 1, "defaults", nil)); perr != nil {
+		t.Fatal(perr)
+	}
+	if !carries() {
+		t.Fatal("Use defaults saved no level or grant to carry a launch")
+	}
+	before, err := se.e.db.MemberLevel(ctx, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := se.save(se.device(m), m, saveParams(se.get(t, m), 2, "shown", nil)); perr != nil {
+		t.Fatal(perr)
+	}
+	if after, aerr := se.e.db.MemberLevel(ctx, m); aerr != nil || after.Version != before.Version || after.Level != before.Level || !carries() {
+		t.Fatalf("level after a second show = %+v, %v; want %+v kept", after, aerr, before)
 	}
 }

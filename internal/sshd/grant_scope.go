@@ -36,6 +36,10 @@ func joinLevels() string {
 	return strings.Join(names, ", ")
 }
 
+func carryOff(method string) *protocol.Error {
+	return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": carrying is not switched on on this server (assistant-carry-answers)"}
+}
+
 // liftNeedsDevice refuses a call that lifts or raises a limit on
 // Assistants unless it comes from the member's own signed-in device.
 func liftNeedsDevice(ctx context.Context, method string) *protocol.Error {
@@ -57,6 +61,9 @@ func scopePauseWire(p *store.ScopedPause) protocol.DelegateScopePause {
 }
 
 func (s *Server) assistantLevelGet(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	if !s.cfg.CarryAnswers {
+		return nil, carryOff(protocol.MethodAssistantLevelGet)
+	}
 	p, perr := decodeParams[protocol.AssistantLevelGetParams](raw)
 	if perr != nil {
 		return nil, perr
@@ -129,8 +136,12 @@ func (s *Server) assistantLevelGet(ctx context.Context, member domain.MemberID, 
 }
 
 // assistantLevelSet saves the caller's level from Settings, keeping the
-// steps they accepted; a first level accepts every step switched on.
+// steps they accepted; a first level accepts every step switched on. A
+// first level above ask_everything counts as a raise.
 func (s *Server) assistantLevelSet(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	if !s.cfg.CarryAnswers {
+		return nil, carryOff(protocol.MethodAssistantLevelSet)
+	}
 	if perr := memberOnly(ctx, protocol.MethodAssistantLevelSet); perr != nil {
 		return nil, perr
 	}
@@ -142,10 +153,27 @@ func (s *Server) assistantLevelSet(ctx context.Context, member domain.MemberID, 
 	if level.Rank() < 0 {
 		return nil, invalidParams("unknown level " + p.Level + "; levels are " + joinLevels())
 	}
+	setUp := false
+	if trees, ok := s.cfg.Store.(carriedTrees); ok {
+		var err error
+		if _, setUp, err = trees.SetUpAt(ctx, member); err != nil {
+			return nil, rpcError(err)
+		}
+	}
+	if !setUp {
+		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: protocol.MethodAssistantLevelSet + ": set up your Assistant first"}
+	}
 	st := s.cfg.Store
 	cur, err := st.MemberLevel(ctx, member)
 	if err != nil {
 		return nil, rpcError(err)
+	}
+	// Raising the level widens what the Assistant does alone, so it needs
+	// the member in person on a signed-in device; lowering does not.
+	if cur == nil && level != store.LevelAskEverything || cur != nil && level.Rank() > cur.Level.Rank() {
+		if perr := s.setupDevice(ctx, protocol.MethodAssistantLevelSet); perr != nil {
+			return nil, perr
+		}
 	}
 	on := st.StepsOn()
 	accept := on
@@ -193,7 +221,12 @@ func (s *Server) scopeOf(ctx context.Context, member domain.MemberID, method str
 	return store.ServerScope, nil
 }
 
+// delegateScopePause is refused with assistant-carry-answers off;
+// delegateScopeResume is not, so a Pause set while it was on can be lifted.
 func (s *Server) delegateScopePause(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	if !s.cfg.CarryAnswers {
+		return nil, carryOff(protocol.MethodDelegateScopePause)
+	}
 	if perr := memberOnly(ctx, protocol.MethodDelegateScopePause); perr != nil {
 		return nil, perr
 	}

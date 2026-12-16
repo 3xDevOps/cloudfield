@@ -220,6 +220,10 @@ const SandboxNotStartedReasonPrefix = "sandbox did not start: "
 // settings after a confined sandbox, which names paths its agent chose.
 const ResetFailed = "reset the git settings"
 
+// BaseFromRun is the base source of a session whose base is another
+// session's commit and branch: a subsession's, its parent's.
+const BaseFromRun = "run"
+
 // GuestStoppedReasonPrefix starts the reason of a session whose VM was
 // stopped, its disks kept, because it could no longer start a program.
 const GuestStoppedReasonPrefix = "VM stopped: "

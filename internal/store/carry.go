@@ -30,6 +30,9 @@ type CarryStore interface {
 	WroteCarried(ctx context.Context, run domain.RunID) (domain.MemberID, error)
 	// PersonTitle reports whether title is one a member's message gave run.
 	PersonTitle(ctx context.Context, run domain.RunID, title string) (bool, error)
+	// BranchOf returns run's branch and how it was named, both "" for a
+	// run that is gone.
+	BranchOf(ctx context.Context, run domain.RunID) (string, domain.BranchSource, error)
 	// CarryTree returns root and the attached runs of its tree.
 	CarryTree(ctx context.Context, root domain.RunID) ([]domain.RunID, error)
 	// GetPause returns member's Pause, nil when not paused.

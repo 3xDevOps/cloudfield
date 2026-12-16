@@ -35,8 +35,8 @@ export function useSetupClaims(hold: boolean): boolean {
 
 /**
  * The setup questions or the existing-member card, read once per opening of the panel. An opening offers them only when
- * nothing else was in the way: one that starts with a card waiting, or before the option was on, waits for the next. The first show is recorded before the screen appears, which applies the default level; closing
- * the panel or sending a prompt leaves it.
+ * nothing else was in the way: one that starts with a card waiting, or before the option was on, waits for the next. The first show is recorded before the screen appears and sets no level;
+ * closing the panel or sending a prompt leaves it.
  */
 export function SetupSlot({ hold }: { hold: boolean }) {
   const blocked = useSetupBlocked(hold)

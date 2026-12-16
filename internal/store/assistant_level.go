@@ -28,6 +28,14 @@ const (
 // the same names.
 var Levels = []Level{LevelAskEverything, LevelAnswerRoutine, LevelKeepMoving, LevelCarry}
 
+// LevelNames are the names a person reads for each level.
+var LevelNames = map[Level]string{
+	LevelCarry:         "Carry it end to end",
+	LevelKeepMoving:    "Keep work moving",
+	LevelAnswerRoutine: "Answer the routine",
+	LevelAskEverything: "Ask me everything",
+}
+
 // Rank is l's place in Levels, -1 for a name Levels lacks.
 func (l Level) Rank() int { return slices.Index(Levels, l) }
 
@@ -264,9 +272,9 @@ func (d *DB) applyLevel(ctx context.Context, tx *sql.Tx, c LevelChange) (int, er
 }
 
 // writeLevelGrant writes level's grant in ws unless the grant there is
-// revoked or already holds caps at level. With onlyLevel, as in a
-// workspace the member no longer reaches, it rewrites only a grant a level
-// wrote.
+// revoked, already holds caps at level, or was set by a person: its
+// version stores no level. With onlyLevel, as in a workspace the member no
+// longer reaches, it writes none where there is no grant.
 func writeLevelGrant(ctx context.Context, tx *sql.Tx, member domain.MemberID, ws domain.WorkspaceID, level Level, version int,
 	caps []GrantCapability, w GrantWriter, onlyLevel bool) error {
 	cur, err := getGrant(ctx, tx, member, ws)
@@ -276,7 +284,7 @@ func writeLevelGrant(ctx context.Context, tx *sql.Tx, member domain.MemberID, ws
 	case errors.Is(err, ErrNotFound):
 	case err != nil:
 		return err
-	case cur.Revoked, cur.Level == level && slices.Equal(cur.Capabilities, caps), onlyLevel && cur.Level == "":
+	case cur.Revoked, cur.Level == "", cur.Level == level && slices.Equal(cur.Capabilities, caps):
 		return nil
 	}
 	w.Via = LevelVia
@@ -340,8 +348,9 @@ func (d *DB) AnswerStepTx(ctx context.Context, tx *sql.Tx, member domain.MemberI
 		Words: words, SourceRef: sourceRef, Writer: w, BaseVersion: cur.Version})
 }
 
-// EnsureLevelGrantTx writes the member's level grant in ws when they have a
-// level, reach ws and have no grant there, and reports whether it wrote one.
+// EnsureLevelGrantTx writes the member's level grant in ws when a step is
+// on, they have a level, reach ws and have no grant there, and reports
+// whether it wrote one.
 func (d *DB) EnsureLevelGrantTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, ws domain.WorkspaceID) (bool, error) {
 	wrote, err := d.ensureLevelGrant(ctx, tx, member, ws)
 	if err != nil {
@@ -351,6 +360,9 @@ func (d *DB) EnsureLevelGrantTx(ctx context.Context, tx *sql.Tx, member domain.M
 }
 
 func (d *DB) ensureLevelGrant(ctx context.Context, tx *sql.Tx, member domain.MemberID, ws domain.WorkspaceID) (bool, error) {
+	if len(d.StepsOn()) == 0 {
+		return false, nil
+	}
 	level, err := memberLevel(ctx, tx, member)
 	if err != nil || level == nil {
 		return false, err

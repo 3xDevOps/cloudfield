@@ -936,6 +936,15 @@ describe('the approval card', () => {
     expect(within(card).getByText(line)).toBeDefined()
   })
 
+  it('says why the level did not answer alone', async () => {
+    const aside = await openPanel()
+    acpOpen()
+    const why = 'Ada controls this session, so it is theirs to answer.'
+    assistantSocket().send({ status: status({ confirmations: [{ ...stop, not_alone: why }] }) })
+    const card = await within(aside).findByRole('group', { name: `Approve this action? ${stop.summary}` })
+    expect(within(card).getByText(why)).toBeDefined()
+  })
+
   it('shows the server\'s reason when the conversation read a private note', async () => {
     const aside = await openPanel()
     acpOpen()

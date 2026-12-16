@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	grants "github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -17,7 +19,7 @@ import (
 // signed-in device.
 func TestOnlyAdminsSetCapAndPause(t *testing.T) {
 	t.Parallel()
-	e := newScopedTestEnv(t, nil)
+	e := newScopedTestEnv(t, carryAnswersOn)
 	ws := string(e.run.WorkspaceID)
 	as := func(ctx context.Context, member domain.MemberID, method string, params any, out any) *protocol.Error {
 		t.Helper()
@@ -34,6 +36,7 @@ func TestOnlyAdminsSetCapAndPause(t *testing.T) {
 		return perr
 	}
 	admin := e.member.ID
+	setUp(t, e, admin, time.Now())
 	device := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: admin, device: "dev-laptop"})
 	noDevice := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: admin})
 	lift := "lifting a limit on Assistants needs the Cloudfield app or CLI on a signed-in device"
@@ -142,10 +145,11 @@ func TestOnlyAdminsSetCapAndPause(t *testing.T) {
 // the level read names it per workspace with the cap and the Pauses.
 func TestAssistantLevelSetAndGet(t *testing.T) {
 	t.Parallel()
-	e := newScopedTestEnv(t, nil)
+	e := newScopedTestEnv(t, carryAnswersOn)
 	ws := string(e.run.WorkspaceID)
 	member := e.member.ID
-	ctx := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: member, device: "dev-laptop"})
+	setUp(t, e, member, time.Now())
+	ctx := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: member, device: registerSetupDevice(t, e, member)})
 	call := func(method string, params, out any) *protocol.Error {
 		t.Helper()
 		raw, err := json.Marshal(params)
@@ -228,7 +232,7 @@ func TestAssistantLevelSetAndGet(t *testing.T) {
 // neither another workspace nor the server.
 func TestWorkspaceOwnerCapsAndPausesOnlyTheirWorkspace(t *testing.T) {
 	t.Parallel()
-	e := newScopedTestEnv(t, nil)
+	e := newScopedTestEnv(t, carryAnswersOn)
 	ctx := t.Context()
 	_, olu := addMember(t, e, "Olu", domain.RoleAdmin, false)
 	if _, err := e.db.SetWorkspaceOwner(ctx, e.run.WorkspaceID, olu.ID, e.member.ID); err != nil {
@@ -281,7 +285,7 @@ func TestWorkspaceOwnerCapsAndPausesOnlyTheirWorkspace(t *testing.T) {
 // capabilities both need a signed-in device; lowering does not.
 func TestRaisingANamedCapNeedsADevice(t *testing.T) {
 	t.Parallel()
-	e := newScopedTestEnv(t, nil)
+	e := newScopedTestEnv(t, carryAnswersOn)
 	ws := string(e.run.WorkspaceID)
 	admin := e.member.ID
 	set := func(ctx context.Context, p protocol.CeilingSetParams) (protocol.CeilingResult, *protocol.Error) {
@@ -325,5 +329,137 @@ func TestRaisingANamedCapNeedsADevice(t *testing.T) {
 	if _, perr = set(device, protocol.CeilingSetParams{WorkspaceID: ws, Level: "keep_moving", BaseVersion: 1}); perr == nil ||
 		perr.Code != protocol.CodeConflict {
 		t.Fatalf("cap set from a stale version = %v; want a conflict", perr)
+	}
+}
+
+// TestAssistantLevelRaiseNeedsDevice: raising the level, a first level
+// above ask_everything included, needs the member on a signed-in device;
+// lowering it does not.
+func TestAssistantLevelRaiseNeedsDevice(t *testing.T) {
+	t.Parallel()
+	e := newScopedTestEnv(t, carryAnswersOn)
+	member := e.member.ID
+	setUp(t, e, member, time.Now())
+	device := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: member, device: registerSetupDevice(t, e, member)})
+	noDevice := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: member})
+	set := func(ctx context.Context, level string, base int) *protocol.Error {
+		t.Helper()
+		raw, err := json.Marshal(protocol.AssistantLevelSetParams{Level: level, BaseVersion: base})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, perr := e.srv.dispatch(ctx, member, protocol.MethodAssistantLevelSet, raw)
+		return perr
+	}
+	const refusal = "assistant.level.set: changing what the Assistant may do without asking needs the Cloudfield app or CLI on a signed-in device"
+	if perr := set(noDevice, "carry", 0); perr == nil || perr.Code != protocol.CodeDenied || perr.Message != refusal {
+		t.Fatalf("first level carry without a device = %v, want %q", perr, refusal)
+	}
+	if lv, err := e.db.MemberLevel(t.Context(), member); err != nil || lv != nil {
+		t.Fatalf("level after the refusal = %+v, %v; want none", lv, err)
+	}
+	if perr := set(noDevice, "ask_everything", 0); perr != nil {
+		t.Fatalf("first level ask_everything without a device = %v", perr)
+	}
+	if perr := set(noDevice, "answer_routine", 1); perr == nil || perr.Message != refusal {
+		t.Fatalf("raise without a device = %v, want %q", perr, refusal)
+	}
+	if perr := set(device, "carry", 1); perr != nil {
+		t.Fatalf("raise on a signed-in device = %v", perr)
+	}
+	if perr := set(noDevice, "answer_routine", 2); perr != nil {
+		t.Fatalf("lower without a device = %v", perr)
+	}
+}
+
+// carryAnswersOn switches assistant-carry-answers on, as levels and Pauses need.
+func carryAnswersOn(c *Config) { c.CarryAnswers = true }
+
+// TestCarryOffRefusesLevelAndPause: with assistant-carry-answers off, the
+// level, a cap by level and a workspace or server Pause are refused and
+// nothing is saved; a ceiling and a grant set by capabilities still hold.
+func TestCarryOffRefusesLevelAndPause(t *testing.T) {
+	t.Parallel()
+	e := newScopedTestEnv(t, nil)
+	admin := e.member.ID
+	ctx := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: admin, device: registerSetupDevice(t, e, admin)})
+	call := func(method string, params any) *protocol.Error {
+		t.Helper()
+		raw, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, perr := e.srv.dispatch(ctx, admin, method, raw)
+		return perr
+	}
+	for _, c := range []struct {
+		method string
+		params any
+	}{
+		{protocol.MethodAssistantLevelGet, protocol.AssistantLevelGetParams{}},
+		{protocol.MethodAssistantLevelSet, protocol.AssistantLevelSetParams{Level: "carry"}},
+		{protocol.MethodDelegateScopePause, protocol.DelegateScopeParams{WorkspaceID: string(e.run.WorkspaceID)}},
+		{protocol.MethodDelegateScopePause, protocol.DelegateScopeParams{Server: true}},
+		{protocol.MethodCeilingSet, protocol.CeilingSetParams{WorkspaceID: string(e.run.WorkspaceID), Level: "answer_routine"}},
+	} {
+		want := c.method + ": carrying is not switched on on this server (assistant-carry-answers)"
+		if perr := call(c.method, c.params); perr == nil || perr.Code != protocol.CodeUnavailable || perr.Message != want {
+			t.Errorf("%s %+v = %v, want %q", c.method, c.params, perr, want)
+		}
+	}
+	if lv, err := e.db.MemberLevel(t.Context(), admin); err != nil || lv != nil {
+		t.Errorf("level after refusal = %+v, %v, want none", lv, err)
+	}
+	for _, scope := range []string{store.WorkspaceScope(e.run.WorkspaceID), store.ServerScope} {
+		if p, err := e.db.GetScopePause(t.Context(), scope); err != nil || p != nil {
+			t.Errorf("pause %s after refusal = %+v, %v, want none", scope, p, err)
+		}
+	}
+	if c, err := e.db.GetCeiling(t.Context(), e.run.WorkspaceID); err != nil || c.Version != 0 {
+		t.Fatalf("ceiling after refusal = %+v, %v, want none written", c, err)
+	}
+	if perr := call(protocol.MethodCeilingSet, protocol.CeilingSetParams{WorkspaceID: string(e.run.WorkspaceID),
+		Capabilities: []string{string(store.CapObserve), string(store.CapAnswerQuestions)}}); perr != nil {
+		t.Fatalf("ceiling by capabilities = %v", perr)
+	}
+	if perr := call(protocol.MethodGrantSet, protocol.GrantSetParams{WorkspaceID: string(e.run.WorkspaceID),
+		Capabilities: []string{string(store.CapAnswerQuestions)}}); perr != nil {
+		t.Fatalf("grant by capabilities = %v", perr)
+	}
+	a, err := e.db.DelegateAuthority(t.Context(), admin, e.run.WorkspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.StepsOn = []int{}
+	if d := grants.Holds(a, e.run.WorkspaceID, store.CapAnswerQuestions, time.Now()); d.Kind != grants.Pass {
+		t.Errorf("hand-set grant = %+v, want a pass", d)
+	}
+}
+
+// TestAssistantLevelNeedsSetup: a level is saved only after the member set
+// up their Assistant.
+func TestAssistantLevelNeedsSetup(t *testing.T) {
+	t.Parallel()
+	e := newScopedTestEnv(t, carryAnswersOn)
+	member := e.member.ID
+	ctx := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: member, device: registerSetupDevice(t, e, member)})
+	set := func() *protocol.Error {
+		t.Helper()
+		raw, err := json.Marshal(protocol.AssistantLevelSetParams{Level: "ask_everything"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, perr := e.srv.dispatch(ctx, member, protocol.MethodAssistantLevelSet, raw)
+		return perr
+	}
+	if perr := set(); perr == nil || perr.Code != protocol.CodeInvalidState || perr.Message != "assistant.level.set: set up your Assistant first" {
+		t.Fatalf("level before setup = %v, want the setup refusal", perr)
+	}
+	if lv, err := e.db.MemberLevel(t.Context(), member); err != nil || lv != nil {
+		t.Fatalf("level before setup = %+v, %v, want none", lv, err)
+	}
+	setUp(t, e, member, time.Now())
+	if perr := set(); perr != nil {
+		t.Fatalf("level after setup = %v", perr)
 	}
 }

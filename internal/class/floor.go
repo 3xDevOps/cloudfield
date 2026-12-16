@@ -70,8 +70,8 @@ var personOnly = map[reason.Reason]bool{
 	reason.FormRequest:        true,
 }
 
-// Floor is the one check every path that answers for a person calls before
-// anything changes. step1 is the assistant-carry-answers option; without it
+// Floor is the check the carry judge calls before the Assistant answers for
+// a person at its level. step1 is the assistant-carry-answers option; without it
 // only the reasons in always hold.
 //
 // A person passes, an Always allow reply passes all but a person-only item,

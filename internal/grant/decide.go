@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -67,6 +68,9 @@ type Decision struct {
 	GrantID      string
 	GrantVersion int
 	NeedKey      string
+	// Held is the card's line, in the person's words, when a grant a level
+	// wrote does not pass the call alone.
+	Held string
 }
 
 // Store is what Decide reads.
@@ -90,6 +94,9 @@ type Decider struct {
 	// Actions is the server's assistant-actions option: while it is on, a
 	// launch naming permission_prompts or branch runs only from a card.
 	Actions bool
+	// Conditions finds the carry judge of a capability; nil is the
+	// conditions carry registered.
+	Conditions func(store.GrantCapability) (carry.Condition, bool)
 }
 
 // RuleMethods are the methods an approval rule or auto-approval may pass.
@@ -269,6 +276,11 @@ func (d *Decider) Decide(ctx context.Context, c Call) (Decision, error) {
 		return rules(""), fmt.Errorf("grant: read the grant in %s: %w", run.WorkspaceID, err)
 	}
 	dec := Holds(a, run.WorkspaceID, capability, d.Now())
+	if dec.Kind == Pass && a.Grant.Level != "" {
+		if dec, err = d.judged(ctx, c, q, p.OptionID, a, dec); err != nil {
+			return dec, err
+		}
+	}
 	if dec.Kind == Pass {
 		dec.NeedKey = domain.QuestionNeed(q.ID)
 	}
@@ -310,6 +322,11 @@ func Holds(a *store.Authority, ws domain.WorkspaceID, capability store.GrantCapa
 		return rules("the grant does not hold " + string(capability))
 	case g.Level != "" && !stepsHold(a.StepsOn, capability):
 		return rules("the step that holds " + string(capability) + " is switched off, so a level's grant does not pass it")
+	case g.Level != "":
+		// The level under the ceiling decides, so a cap names itself.
+		if dec := levelHolds(a, ws, capability); dec != nil {
+			return *dec
+		}
 	case !slices.Contains(a.Ceiling.Capabilities, capability):
 		return rules("the workspace's ceiling does not allow " + string(capability))
 	}

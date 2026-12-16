@@ -4420,7 +4420,10 @@ ALTER TABLE runs ADD COLUMN held_reason TEXT NOT NULL DEFAULT '';
 	// v183: the run a message relays a notice about, whose tree decides
 	// which agents read it; a watch's relay written before takes its
 	// watched run, or for a pull request the first run that recorded it.
+	// And the carried writer of a deleted parent session, kept for the
+	// task and purpose it gave its subsessions.
 	`ALTER TABLE run_messages ADD COLUMN source_run TEXT;
+ALTER TABLE run_children ADD COLUMN parent_writer TEXT;
 UPDATE run_messages SET source_run = (
 	SELECT COALESCE(w.run_id, (SELECT p.run_id FROM run_pull_requests p
 		WHERE lower(p.repo) = lower(w.repo) AND p.number = w.pr_number ORDER BY p.rowid LIMIT 1))
