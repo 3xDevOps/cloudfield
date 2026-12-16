@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -288,5 +289,65 @@ func TestTheLaunchRuleIsReadAsItStands(t *testing.T) {
 	}
 	if _, err := db.GetGrant(ctx, m.ID, joined.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("the grant after reading the rule: %v; want none written", err)
+	}
+}
+
+// TestAnOrdinarySpareClaimReadsNothingOfCarrying: with no launch rule, or
+// for a launch not made in person, the claim of a root spare or of a
+// subsession spare of a tree outside the carry scope makes no statement,
+// which this test sees by hiding run_children and the carry tables for
+// the claim's check; a subsession spare whose parent started confined is
+// still read.
+func TestAnOrdinarySpareClaimReadsNothingOfCarrying(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := openTestDB(t)
+	ws, ada := mustCreateWorkspace(t, db), mustCreateMember(t, db)
+	root := mustCreateRun(t, db, ws.ID, ada.ID, domain.RunQueued)
+	plain := mustCreateRun(t, db, ws.ID, ada.ID, domain.RunRunning)
+	sub := childOf(t, db, plain, ada.ID, "ordinary-child")
+	confined := mustCreateRun(t, db, ws.ID, ada.ID, domain.RunRunning)
+	if err := db.RecordCarrySandbox(ctx, CarrySandbox{RunID: confined.ID, Sandbox: "sb-1", Confined: true, StartedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	inConfined := childOf(t, db, confined, ada.ID, "confined-child")
+	check := func(id domain.RunID, inPerson bool) error {
+		tx, err := db.db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		for _, stmt := range []string{
+			`ALTER TABLE run_children RENAME TO hidden_run_children`,
+			`ALTER TABLE carried_trees RENAME TO hidden_carried_trees`,
+			`ALTER TABLE carry_sandboxes RENAME TO hidden_carry_sandboxes`,
+		} {
+			if _, err = tx.ExecContext(ctx, stmt); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return db.carriedAtClaim(ctx, tx, id, inPerson)
+	}
+	var calls int
+	for _, c := range []struct {
+		rule     CarryLaunch
+		inPerson bool
+	}{{nil, true}, {nil, false}, {launchRule(true, nil, &calls), false}} {
+		db.SetCarryLaunch(c.rule)
+		for what, id := range map[string]domain.RunID{"a root spare": root.ID, "a subsession spare of an ordinary tree": sub.ID} {
+			if err := check(id, c.inPerson); err != nil {
+				t.Errorf("launch rule set %v, in person %v: the claim of %s = %v, want no statement", c.rule != nil, c.inPerson, what, err)
+			}
+		}
+		if err := check(inConfined.ID, c.inPerson); err == nil || !strings.Contains(err.Error(), "no such table") {
+			t.Errorf("launch rule set %v, in person %v: the claim of a subsession spare whose parent started confined = %v, want the carry statement's error",
+				c.rule != nil, c.inPerson, err)
+		}
+	}
+	if err := check(root.ID, true); err == nil || !strings.Contains(err.Error(), "no such table") {
+		t.Errorf("the claim of a root spare launched in person with a launch rule = %v, want the carry statement's error", err)
+	}
+	if calls != 0 {
+		t.Errorf("the launch rule ran %d times, want none", calls)
 	}
 }

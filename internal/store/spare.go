@@ -84,8 +84,15 @@ var ErrSpareCarried = errors.New("the session would run as a carried session, wh
 // carriedAtClaim returns ErrSpareCarried when spare id, claimed now for a
 // launch made in person or not, is a root the launch rule carries, or a subsession whose tree is carried for
 // its member while a launch rule is set or whose parent's newest sandbox
-// started confined.
+// started confined. With no launch rule, or for a launch not made in
+// person, it reads nothing unless id is a subsession whose root or parent
+// is in the carry scope.
 func (d *DB) carriedAtClaim(ctx context.Context, tx *sql.Tx, id domain.RunID, inPerson bool) error {
+	if !inPerson || d.launch.f.Load() == nil {
+		if l, ok := d.scope.link(id); !ok || (!d.scope.holds(l.root) && !d.scope.holds(l.parent)) {
+			return nil
+		}
+	}
 	var (
 		r      domain.Run
 		parent sql.NullString
