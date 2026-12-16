@@ -48,9 +48,11 @@ type Common struct {
 	GrantVersion int
 	Withheld     []store.GrantCapability
 	GrantCaps    []store.GrantCapability
-	Ceiling      []store.GrantCapability
-	Pause        string
-	Held         bool
+	// Ceiling is what the workspace's ceiling lets the grant hold: what
+	// the level that holds under it holds of the grant.
+	Ceiling []store.GrantCapability
+	Pause   string
+	Held    bool
 	// LevelVerdict is the context level's verdict, LevelNone or LevelCard.
 	LevelVerdict string
 	// ItemKind is the item answered; Class is its stored verdict raised by
