@@ -223,6 +223,9 @@ func (s *Server) assistantConfirm(ctx context.Context, member domain.MemberID, r
 	if p.ConfirmationID == "" {
 		return nil, invalidParams("confirmation_id is required")
 	}
+	if perr := s.dailyDrawn(ctx, member, p); perr != nil {
+		return nil, perr
+	}
 	if !p.Always {
 		if err := svc.Confirm(ctx, member, p.ConfirmationID, p.Approve); err != nil {
 			return nil, assistantError(err)
@@ -254,7 +257,7 @@ func memberOnly(ctx context.Context, what string) *protocol.Error {
 }
 
 func (s *Server) assistantRules(ctx context.Context, member domain.MemberID, _ json.RawMessage) (any, *protocol.Error) {
-	if perr := memberOnly(ctx, protocol.MethodAssistantRules); perr != nil {
+	if perr := s.rulesFromAssistant(ctx); perr != nil {
 		return nil, perr
 	}
 	svc := s.cfg.Services.Assistant
@@ -269,7 +272,7 @@ func (s *Server) assistantRules(ctx context.Context, member domain.MemberID, _ j
 }
 
 func (s *Server) assistantRuleRevoke(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
-	if perr := memberOnly(ctx, protocol.MethodAssistantRuleRevoke); perr != nil {
+	if perr := s.narrowFromAssistant(ctx, member, protocol.MethodAssistantRuleRevoke, raw); perr != nil {
 		return nil, perr
 	}
 	svc := s.cfg.Services.Assistant

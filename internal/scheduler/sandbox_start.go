@@ -119,7 +119,7 @@ func (s *Scheduler) Sandbox(run domain.RunID) SandboxState {
 	if entry == nil {
 		return SandboxState{State: protocol.SandboxNone}
 	}
-	state := SandboxState{State: protocol.SandboxAwake, Error: entry.startErr, Disk: s.sandboxDiskLocked(entry)}
+	state := SandboxState{State: protocol.SandboxAwake, Error: entry.startErr, Disk: s.sandboxDiskLocked(entry), Instance: sandboxInstance(entry)}
 	if entry.endedBefore != nil {
 		state.EndedBefore = string(entry.endedBefore.Status)
 	}
@@ -597,13 +597,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	}
 	// An Enhanced agent's restored conversation may report nothing new.
 	if strings.HasPrefix(entry.reason, domain.DiskLimitReasonPrefix) || strings.HasPrefix(entry.reason, domain.SandboxNotStartedReasonPrefix) {
-		reason := ""
-		// A refused carried start left open the question the agent asked
-		// before it.
-		if domain.CarriedRefusal(entry.reason) && entry.asks() {
-			reason = entry.idleReason
-		}
-		if terr := s.transitionLocked(ctx, run.ID, run.WorkspaceID, entry.status, domain.RunNeedsAttention, reason, ""); terr != nil {
+		if terr := s.endServerReasonLocked(ctx, entry); terr != nil {
 			slog.Warn("scheduler: take a session with a new sandbox off the reason it had none", "run", run.ID, "error", terr)
 		}
 	}

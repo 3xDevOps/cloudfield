@@ -40,6 +40,7 @@ import { pinnedActions } from '@/components/focus/decision'
 import { decisionGroupOf, decisionGroups, isDecision } from '@/components/focus/decisions'
 import { DecisionGroupCard, OpenDecision, useAnsweredGroups, useSentNote } from '@/components/focus/group'
 import { AnswerRefusals, answeredHere, AskCard } from '@/routes/needs-you/ask-card'
+import { AssistantCardRow } from '@/routes/needs-you/assistant-card-row'
 import { History } from '@/routes/needs-you/history'
 import { MergeProposalCard } from '@/routes/board/merge-card'
 import { registerRoute } from '@/routes/registry'
@@ -749,7 +750,9 @@ function NeedsYou() {
           {asks.map((item) => {
             const group = decisionGroupOf(decisions, item.question?.id)
             if (group) return group.item === item ? <DecisionGroupCard key={group.key} group={group} onOpen={(question) => navigate('needs-you', { question })} /> : null
-            return item.question ? <AskCard key={item.question.id} item={item} focused={item.question.id === focus} /> : <AttentionCard key={item.request?.carry ? item.request.id : item.run_id} item={item} />
+            return item.question ? <AskCard key={item.question.id} item={item} focused={item.question.id === focus} />
+              : item.kind === 'assistant_card' && item.card ? <AssistantCardRow key={item.card.id} item={item} card={item.card} />
+                : <AttentionCard key={item.request?.carry ? item.request.id : item.run_id} item={item} />
           })}
         </ul>
       )}
