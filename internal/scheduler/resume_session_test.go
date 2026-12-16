@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -363,6 +364,51 @@ func TestCloseAfterAFailedStartWritesBackTheEarlierStatus(t *testing.T) {
 	}
 	if got, err := e.db.GetCoordReport(ctx, report.ID); err != nil || got.SupersededAt != nil {
 		t.Fatalf("final report after the close = %+v, %v; want it still the session's", got, err)
+	}
+}
+
+// updateHookStore calls before ahead of each write of a whole session row.
+type updateHookStore struct {
+	store.Store
+	before func(*domain.Run)
+}
+
+func (s *updateHookStore) UpdateRun(ctx context.Context, r *domain.Run) error {
+	s.before(r)
+	return s.Store.UpdateRun(ctx, r)
+}
+
+// A session's protection changes only when someone sets it: the close
+// that writes back the earlier end keeps a protection set after it read
+// the row.
+func TestCloseAfterAFailedStartKeepsTheProtectionSetDuringIt(t *testing.T) {
+	t.Parallel()
+	for _, protect := range []bool{true, false} {
+		t.Run(fmt.Sprintf("protected=%v", protect), func(t *testing.T) {
+			t.Parallel()
+			e, ended := endedWithNoSandbox(t)
+			ctx := t.Context()
+			if err := e.db.SetRunProtected(ctx, ended.ID, !protect); err != nil {
+				t.Fatal(err)
+			}
+			failedStart(t, e, ended.ID)
+			var set atomic.Bool
+			e.sched.cfg.Store = &updateHookStore{Store: e.db, before: func(r *domain.Run) {
+				if r.ID != ended.ID || r.Status != domain.RunMerged || !set.CompareAndSwap(false, true) {
+					return
+				}
+				if _, err := e.db.SetRunProtectedAndCancelQueuedSteerRequests(ctx, r.ID, protect, e.member.ID, time.Now().UTC()); err != nil {
+					t.Errorf("set protection: %v", err)
+				}
+			}}
+			if err := e.sched.CloseRun(ctx, ended.ID, e.member.ID, domain.RunAbandoned); err != nil {
+				t.Fatalf("CloseRun: %v", err)
+			}
+			row, err := e.db.GetRun(ctx, ended.ID)
+			if err != nil || !set.Load() || row.Status != domain.RunMerged || row.Protected != protect {
+				t.Fatalf("row after the close = %+v, %v (protection set during the close: %v); want the earlier end with protected %v", row, err, set.Load(), protect)
+			}
+		})
 	}
 }
 

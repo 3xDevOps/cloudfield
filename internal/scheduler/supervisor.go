@@ -318,32 +318,65 @@ func TerminalChild(argv []string) error {
 	return fmt.Errorf("start %s: %w", file, syscall.Exec(file, argv, os.Environ()))
 }
 
-// The signal goes to the supervisor itself: in a VM, PID 1 is the guest
-// helper, which the session user may not signal. A supervisor older than its
-// process id file is found as terminalJobScript finds it, $4 being its state
-// file as its script quotes it, and PID 1 is the last resort. The session
-// user can write the process id file, so one that holds anything but a
-// number counts as none. The state file is written before the signal, by
-// cat, whose error names the cause: a supervisor that cannot write it swaps
-// its child all the same.
+// The signal goes only to a process that is the session's supervisor: one
+// started as supervisorCommand starts it, /bin/sh -c <script>
+// aether-run-supervisor, whose script has the line state_file=$4, $4 being
+// its state file as the script quotes it. Every supervisor since the first
+// has that layout. tr puts one argument on each line and turns the script's
+// own newlines into \001. Process 1 never is the supervisor: in a VM it is
+// the guest helper, and on Docker the init that started the supervisor with
+// the same arguments. Nor is a shell that runs it as a child, whose own
+// script has no trap for the signal. The session user can write the process
+// id file, so the process it names is taken only once its command line
+// confirms it; otherwise the supervisor is looked for in /proc, as one older
+// than that file is. With none found the swap exits 5 and leaves the state
+// file as it was, which the server reads as what the terminal runs. With no
+// nonce it only looks, and exits 0 once it found the supervisor. The state
+// file is written just before the signal, by cat, whose error names the
+// cause: a supervisor that cannot write it swaps its child all the same.
 const swapScript = `nonce=$1 settle=$2 state=$3 want="state_file=$4"
-echo waiting | cat > "$state" || exit 4
+soh=$(printf '\001') unread=0
+unverified="the session supervisor could not be verified through $state.pid or /proc"
+if ! command -v tr >/dev/null 2>&1; then
+	echo "$unverified: tr, which reads a process's command line, is not installed in the session" >&2
+	exit 5
+fi
+supervises() {
+	[ "$1" -gt 1 ] 2>/dev/null || return 1
+	args=$(tr '\0\n' '\n\001' 2>/dev/null <"/proc/$1/cmdline") || {
+		unread=$((unread + 1))
+		return 1
+	}
+	printf '%s\n' "$args" | {
+		IFS= read -r _ && IFS= read -r c && IFS= read -r script && IFS= read -r name || exit 1
+		[ "$c" = -c ] && [ "$name" = aether-run-supervisor ] || exit 1
+		case $soh$script$soh in
+		*"$soh$want$soh"*) exit 0 ;;
+		esac
+		exit 1
+	}
+}
 pid=$(cat "$state.pid" 2>/dev/null) || pid=
 case $pid in
-*[!0-9]*) pid= ;;
+'' | *[!0-9]*) pid= ;;
+*) supervises "$pid" || pid= ;;
 esac
 if [ -z "$pid" ]; then
 	for dir in /proc/[0-9]*; do
-		if tr '\0' '\n' <"$dir/cmdline" 2>/dev/null | {
-			while IFS= read -r arg; do [ "$arg" != "$want" ] || exit 0; done
-			exit 1
-		}; then
+		if supervises "${dir#/proc/}"; then
 			pid=${dir#/proc/}
 			break
 		fi
 	done
 fi
-pid=${pid:-1}
+if [ -z "$pid" ]; then
+	why="no process in /proc other than process 1 runs the supervisor's script with the line $want"
+	[ "$unread" -eq 0 ] || why="$why; $unread of their command lines could not be read"
+	echo "$unverified: $why" >&2
+	exit 5
+fi
+[ -n "$nonce" ] || exit 0
+echo waiting | cat > "$state" || exit 4
 kill -ALRM "$pid" || exit 1
 i=0
 while :
@@ -352,7 +385,7 @@ do
 	"$nonce "*) break ;;
 	esac
 	i=$((i + 1))
-	if [ "$i" -eq 100 ]; then
+	if [ "$i" -eq 100 ] && supervises "$pid"; then
 		kill -ALRM "$pid"
 	fi
 	if [ "$i" -ge 150 ]; then
@@ -492,6 +525,28 @@ func (s *Scheduler) harnessStarted(ctx context.Context, cid runtime.ID, settle t
 	}
 	if _, code, exited := strings.Cut(stdout, "exited "); exited {
 		return fmt.Errorf("the agent's terminal exited with code %s as it started; the Terminal tab shows its output", harnessUpdateText(code))
+	}
+	return nil
+}
+
+// noSupervisorError is a lookup that found no process it could verify as the
+// session's supervisor.
+type noSupervisorError struct{ error }
+
+// findSupervisor runs swapScript's lookup alone, which signals and writes
+// nothing.
+func (s *Scheduler) findSupervisor(ctx context.Context, cid runtime.ID) error {
+	ctx, cancel := context.WithTimeout(ctx, swapBound)
+	defer cancel()
+	argv := []string{"/bin/sh", "-c", swapScript, "aether-swap", "", "0", supervisorStateFile, shellquote.Quote(supervisorStateFile)}
+	code, _, stderr, err := s.cfg.Runtime.Exec(ctx, cid, argv, "")
+	switch {
+	case err != nil:
+		return fmt.Errorf("look for the session supervisor: %w", err)
+	case code == 5:
+		return noSupervisorError{fmt.Errorf("look for the session supervisor: exit %d: %s", code, harnessUpdateText(stderr))}
+	case code != 0:
+		return fmt.Errorf("look for the session supervisor: exit %d: %s", code, harnessUpdateText(stderr))
 	}
 	return nil
 }
