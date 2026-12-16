@@ -546,10 +546,15 @@ var sweepCheckout = map[string]bool{
 	protocol.MethodRunOverlaps: true,
 }
 
+// sweepDigestStatus is a planted session's status as the digest reads it.
+const sweepDigestStatus = `CASE WHEN r.status = 'needs-attention' AND r.reason = 'agent reported success' THEN 'running' ELSE r.status END`
+
 // sweepDigestQuery is one line per planted session of what the sweep's
-// checks read: its title, status, task and carry, and what it holds.
+// checks read: its title, status, task and carry, and what it holds. A
+// session the server parked for its own success report, as it does a
+// while after the report, reads as still running.
 const sweepDigestQuery = `SELECT COALESCE(group_concat(line, char(10)), '') FROM (SELECT r.id ||
-	' title=' || r.title || ' status=' || r.status || ' task=' || r.task || ' archived=' || (r.archived_at IS NOT NULL) ||
+	' title=' || r.title || ' status=' || ` + sweepDigestStatus + ` || ' task=' || r.task || ' archived=' || (r.archived_at IS NOT NULL) ||
 	' carried=' || COALESCE((SELECT group_concat(state) FROM (SELECT state FROM carried_trees WHERE root_run_id = r.id ORDER BY member_id)), '') ||
 	' reports=' || (SELECT COUNT(*) FROM coord_reports WHERE run_id = r.id AND superseded_at IS NULL) ||
 	' state_reports=' || (SELECT COUNT(*) FROM coord_state_reports WHERE run_id = r.id) ||
@@ -1229,6 +1234,21 @@ func TestCarriedTextSweep(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = raw.Close() }()
+	// Only the server's own park of a reported success reads as running:
+	// a planted session that changes status for any other reason changes
+	// the digest.
+	for _, c := range []struct{ status, reason, want string }{
+		{"needs-attention", domain.ReportedSuccessReason, "running"},
+		{"needs-attention", domain.ReportedFailureReason, "needs-attention"},
+		{"needs-attention", "agent asked a question", "needs-attention"},
+		{"completed", domain.ReportedSuccessReason, "completed"},
+		{"running", "", "running"},
+	} {
+		var got string
+		if err := raw.QueryRowContext(ctx, `SELECT `+sweepDigestStatus+` FROM (SELECT ? AS status, ? AS reason) r`, c.status, c.reason).Scan(&got); err != nil || got != c.want {
+			t.Fatalf("the digest reads status %q with reason %q as %q, %v; want %q", c.status, c.reason, got, err, c.want)
+		}
+	}
 	digest := func() string {
 		t.Helper()
 		var d string
