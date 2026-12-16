@@ -22,7 +22,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Home view | landed, `76a58580f` | 0 | 2 and the security pass done | 0 |
 | Carried sets and owner request | landed, release at `bed29fff4` (holds main `ebfdadb36`) | 0 | rounds and security pass done | 0 |
 | Agent project settings at the reset (ASK 46) | `9e7c805b1` pushed; security fixes local, in their landing run | 0 open (5 from the security read, all fixed) | one read of the largest fix, then lands | 1-3 |
-| Work strip and start request pictures | `08003c7e3` pushed (rounds 1 and 2 fixed; adds migration v183); pictures at `94a83b2dd` | 0 open | security read running; then lands | 1-3 |
+| Work strip and start request pictures | `08003c7e3` pushed; pictures at `94a83b2dd` | 2 from the security read (1 low, 1 ruled in), with the lane | security read done; fixes, then lands | 1-2 |
 
 Migrations on the release branch move behind main's at each merge of main. Main now holds
 v173 to v177; the grant store and setup follow by position, then the carried sets. They move behind W1's when it merges.
