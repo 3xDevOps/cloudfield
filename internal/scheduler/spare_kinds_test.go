@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -363,7 +364,126 @@ func TestALaunchNoSpareStandsInForLeavesTheSpare(t *testing.T) {
 	}
 }
 
-// The claim needs its member's cache lock and never waits for it. A launch
+// The server's own upkeep holds a member's cache lock for a moment: a cache
+// sweep, which every start of the server runs, and each session of theirs
+// that ends. A member's own launch that finds the lock held waits that long
+// for it, and claims the spare.
+func TestALaunchThatFindsTheCachesBusyForAMomentClaimsTheSpare(t *testing.T) {
+	t.Parallel()
+	e, _ := newSpareEnv(t)
+	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+	spare := e.waitSpare(t)
+	time.AfterFunc(claimLockWait/10, e.cfg.Homes.LockCaches(e.member.ID))
+	if claimed := e.launchClaude(t, "say pong again", domain.LaunchOptions{}); claimed.ID != spare {
+		t.Fatalf("the launch made %s, want the spare %s once the caches were free", claimed.ID, spare)
+	}
+}
+
+// The wait is for a spare the launch could claim: its caller holds the
+// server's launch lock meanwhile. A launch of a kind the member has no spare
+// for looks for none, and does not wait for their cache lock.
+func TestALaunchWithNoSpareOfItsKindDoesNotWaitForTheCaches(t *testing.T) {
+	logs := captureLog(t)
+	e, _ := newSpareEnv(t)
+	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+	spare := e.waitSpare(t)
+	other := &domain.Workspace{Name: "other", BaseBranch: "main"}
+	if err := e.db.CreateWorkspace(t.Context(), other); err != nil {
+		t.Fatal(err)
+	}
+	unlock := sync.OnceFunc(e.cfg.Homes.LockCaches(e.member.ID))
+	defer unlock()
+	admitted, launched := make(chan struct{}), make(chan error, 1)
+	var cold *domain.Run
+	go func() {
+		var err error
+		cold, err = e.sched.LaunchWithOptions(context.Background(), other.ID, e.member.ID, e.member.ID, "say pong there", "claude", domain.LaunchACP,
+			domain.LaunchOptions{Admitted: func() { close(admitted) }})
+		launched <- err
+	}()
+	select {
+	case <-admitted:
+	case err := <-launched:
+		t.Fatalf("the launch with the caches busy: %v", err)
+	}
+	logs.mu.Lock()
+	logged := logs.buf.String()
+	logs.mu.Unlock()
+	if strings.Contains(logged, "scheduler: launch left the spare sessions") {
+		t.Fatalf("the launch waited for the caches and left a spare, and the member has none of its kind:\n%s", logged)
+	}
+	unlock()
+	if err := <-launched; err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, cold.ID)
+	if again := e.launchClaude(t, "say pong again", domain.LaunchOptions{}); again.ID != spare {
+		t.Fatalf("the next launch in the first workspace made %s, want its spare %s", again.ID, spare)
+	}
+}
+
+// Another launch of the member's holds their cache lock through its VM's
+// boot and its workspace's setup, far longer than the wait. A launch made
+// meanwhile tries the lock once and starts cold: its caller holds the
+// server's launch lock while it waits. It leaves the spare, which the
+// member's next launch claims.
+func TestALaunchDuringAnotherOfTheMembersDoesNotWaitForTheCaches(t *testing.T) {
+	logs := captureLog(t)
+	e, rt := newSpareEnv(t)
+	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+	spare := e.waitSpare(t)
+	other := &domain.Workspace{Name: "other", BaseBranch: "main"}
+	if err := e.db.CreateWorkspace(t.Context(), other); err != nil {
+		t.Fatal(err)
+	}
+	booting, boot := rt.holdColdStart()
+	defer boot()
+	type made struct {
+		run *domain.Run
+		err error
+	}
+	launch := func(ws domain.WorkspaceID, task string, admitted chan struct{}) chan made {
+		done := make(chan made, 1)
+		go func() {
+			run, err := e.sched.LaunchWithOptions(context.Background(), ws, e.member.ID, e.member.ID, task, "claude", domain.LaunchACP,
+				domain.LaunchOptions{Admitted: func() { close(admitted) }})
+			done <- made{run, err}
+		}()
+		return done
+	}
+	first := launch(other.ID, "say pong there", make(chan struct{}))
+	select {
+	case <-booting:
+	case m := <-first:
+		t.Fatalf("the launch in the other workspace ended before its VM started: %v", m.err)
+	}
+	admitted := make(chan struct{})
+	second := launch(e.ws.ID, "say pong meanwhile", admitted)
+	select {
+	case <-admitted:
+	case m := <-second:
+		t.Fatalf("the launch during another of the member's: %v", m.err)
+	}
+	logs.mu.Lock()
+	logged := logs.buf.String()
+	logs.mu.Unlock()
+	if !strings.Contains(logged, `msg="scheduler: launch left the spare sessions"`) || !strings.Contains(logged, " waited=0s") {
+		t.Fatalf("the launch during another of the member's did not leave the spare without a wait for their caches:\n%s", logged)
+	}
+	boot()
+	for _, done := range []chan made{first, second} {
+		m := <-done
+		if m.err != nil || m.run.ID == spare {
+			t.Fatalf("a launch made %v, %v; want a session of its own", m.run, m.err)
+		}
+		e.opened(t, m.run.ID)
+	}
+	if again := e.launchClaude(t, "say pong again", domain.LaunchOptions{}); again.ID != spare {
+		t.Fatalf("the next launch made %s, want the spare %s the launches left", again.ID, spare)
+	}
+}
+
+// A claim waits no longer than that for its member's cache lock. A launch
 // that finds it held, as by another start of the member's, runs cold and
 // leaves the spare, which their next launch claims.
 func TestALaunchThatFindsTheCachesBusyLeavesTheSpare(t *testing.T) {
@@ -395,18 +515,23 @@ func TestALaunchThatFindsTheCachesBusyLeavesTheSpare(t *testing.T) {
 	}
 }
 
-// A subsession that finds the caches busy leaves its spare too. Its launch
-// is tried again once they are free, and claims the spare.
+// A subsession that finds the caches busy leaves its spare too, and is told
+// so at once: its caller holds the server's launch lock, and waits for the
+// caches with that released. Its launch is tried again once they are free,
+// and claims the spare.
 func TestASubsessionThatFindsTheCachesBusyClaimsItsSpareOnceTheyAreFree(t *testing.T) {
-	t.Parallel()
 	e, _ := newSpareEnv(t)
 	parent, spare := leadWithSpare(t, e)
 	e.reserve(t, parent, spare)
 	vm := e.cid(t, spare)
 	unlock := sync.OnceFunc(e.cfg.Homes.LockCaches(e.member.ID))
 	defer unlock()
+	began := time.Now()
 	if _, err := e.subsession(t, parent, "second", spare, testBaseCommit); !e.sched.SpareMissed(err) {
 		t.Fatalf("the launch with the caches busy: %v, want it told to come back for its spare", err)
+	}
+	if waited := time.Since(began); waited >= claimLockWait {
+		t.Fatalf("the launch with the caches busy returned after %s, want it not to wait %s for them", waited, claimLockWait)
 	}
 	free := make(chan struct{})
 	go func() {

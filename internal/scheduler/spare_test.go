@@ -39,6 +39,10 @@ type spareRuntime struct {
 	heldVM      runtime.ID
 	destroyGate chan struct{}
 	destroyHeld chan struct{}
+	// coldHeld is closed when the next Start of a session that is no spare
+	// begins, which then waits for coldGate.
+	coldHeld chan struct{}
+	coldGate chan struct{}
 }
 
 func (r *spareRuntime) PublishCache(_ context.Context, id runtime.ID) error {
@@ -312,10 +316,29 @@ func (r *spareRuntime) holdSpareStart() (started <-chan struct{}, release func()
 	return s, sync.OnceFunc(func() { close(gate) })
 }
 
+// holdColdStart makes the next Runtime.Start of a session that is no spare
+// wait for the returned release: its launch holds its member's cache lock
+// meanwhile, as through a VM's boot.
+func (r *spareRuntime) holdColdStart() (started <-chan struct{}, release func()) {
+	s, gate := make(chan struct{}), make(chan struct{})
+	r.cacheMu.Lock()
+	r.coldHeld, r.coldGate = s, gate
+	r.cacheMu.Unlock()
+	return s, sync.OnceFunc(func() { close(gate) })
+}
+
 func (r *spareRuntime) Start(ctx context.Context, id runtime.ID) error {
 	r.cacheMu.Lock()
 	held := r.startHeld
 	c, err := r.get(id)
+	if err == nil && !c.spec.CacheUnpublished && r.coldHeld != nil {
+		gate := r.coldGate
+		close(r.coldHeld)
+		r.coldHeld = nil
+		r.cacheMu.Unlock()
+		<-gate
+		return r.freezeRuntime.Start(ctx, id)
+	}
 	if held == nil || err != nil || !c.spec.CacheUnpublished {
 		r.cacheMu.Unlock()
 		return r.freezeRuntime.Start(ctx, id)
