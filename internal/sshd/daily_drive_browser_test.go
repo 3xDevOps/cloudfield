@@ -346,6 +346,27 @@ func TestDailyBrowserNodeChangedRefused(t *testing.T) {
 	}
 }
 
+// TestDailyBrowserHiddenWaitOnAGoneElement: a wait until an element is
+// hidden is met when the page no longer shows it, and the batch goes on.
+func TestDailyBrowserHiddenWaitOnAGoneElement(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	card := mustDriveCard(t, e, e.browserSteps(
+		protocol.DailyStep{Kind: protocol.DailyStepWait, Condition: "hidden", Role: "combobox", Name: "Team"},
+		protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"},
+	))
+	dev.mu.Lock()
+	dev.browser.nodes = dev.browser.nodes[:2]
+	dev.mu.Unlock()
+	out, perr := runDrive(t, e, e.member.ID, "card-hidden", card, card.Params)
+	if perr != nil || out.Done != 2 {
+		t.Fatalf("hidden wait on a gone element = %+v, %+v, want met", out, perr)
+	}
+	if got := dev.sent(""); len(got) != 2 || got[0] != "acquire" || !strings.HasPrefix(got[1], "click:") {
+		t.Fatalf("batch sent %v, want the click and no wait", got)
+	}
+}
+
 // TestDailyBrowserElementFoundAgainAtRun: an approved step finds its
 // element again by role and name on the page as it is, whatever id a new
 // snapshot gives it; none or several there stops the batch before the step.

@@ -392,7 +392,7 @@ func (s *Server) browserBatch(member domain.MemberID, c driveChange) driveSurfac
 			var node string
 			if namesElement(step) {
 				var err error
-				if node, err = s.findElement(ctx, member, c, target(hold), &step); err != nil {
+				if node, err = s.findElement(ctx, member, c, target(hold), &step); err != nil || node == "" {
 					return err
 				}
 			}
@@ -620,6 +620,7 @@ func (s *Server) driveDelete(ctx context.Context, member domain.MemberID, c driv
 
 // findElement finds the element step names on the page as it is now, and
 // returns its id; none or several there stops the batch before the step.
+// A wait until it is hidden, with none there, is met: no id and no error.
 func (s *Server) findElement(ctx context.Context, member domain.MemberID, c driveChange, page protocol.DevBrowserPageTarget, step *protocol.DailyStep) (string, error) {
 	var snapshot protocol.DevBrowserSnapshotResult
 	if err := s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserSnapshot, protocol.DevBrowserSnapshotParams{DevBrowserPageTarget: page,
@@ -632,6 +633,8 @@ func (s *Server) findElement(ctx context.Context, member domain.MemberID, c driv
 		return found[0], nil
 	case len(found) <= 1 && snapshot.Truncated:
 		return "", &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("the page is too large to tell whether it shows %s %s once.", step.Role, step.Name)}
+	case len(found) == 0 && step.Kind == protocol.DailyStepWait && step.Condition == "hidden":
+		return "", nil
 	case len(found) == 0:
 		return "", &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("the page changed; %s %s is no longer there.", step.Role, step.Name)}
 	}
