@@ -21,7 +21,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Setup: production wiring and rules half | landed, in `76a58580f` | 0 | 2 done | 0 |
 | Home view | landed, `76a58580f` | 0 | 2 and the security pass done | 0 |
 | Carried sets and owner request | `019599923` pushed; `c691ec890` in its landing run | 3 small additions from the lane's own notes | security pass fixes built; landing run | 2-4 |
-| Agent project settings at the reset (ASK 46) | not started | 0 | not reviewed | 6-9 |
+| Agent project settings at the reset (ASK 46) | built, not pushed | 0 | not reviewed | 4-6 |
 
 Migrations on the release branch move behind main's at each merge of main. Main now holds
 v173 to v177; the grant store and setup follow by position, then the carried sets. They move behind W1's when it merges.
@@ -154,6 +154,19 @@ a ruling.
 82. `[!]` Guide, Codex in a carried session: "They reach Codex only in its launch's `developer_instructions` setting; each start removes the session's own `~/.codex/config.toml`, so what Codex saves there lasts until the next start."
 83. Guide, instructions table, Codex row: "In a carried session this setting alone carries them, after the same screen as an instruction file; the session's own `~/.codex/config.toml` holds none."
 93. `[!]` Guide, carried home list: "its agent's login files, written back to your home, so a token refresh is kept. The exceptions are files that a later session's agent reads as its environment, or that can name a command: Gemini's `~/.gemini/.env` is read-only, so a carried session cannot change it. Pi's `~/.pi/agent/auth.json` is a copy made at each start, so a token refresh in a carried Pi session does not reach your home, and you may need to sign in to Pi again. opencode's `~/.local/share/opencode/auth.json` is a copy made at each start, so a token refresh in a carried opencode session does not reach your home, and you may need to sign in to opencode again."
+
+### Agent settings at the reset (ASK 46, about a person's files)
+
+100. `[!]` Note: "Agent settings file '<path>', new or changed since the base commit, was moved to '<to>'; mv '<to>' '<path>' puts it back."
+101. `[!]` Note: "Agent settings folder '<path>' held more than 32 files new or changed since the base commit and was moved whole to '<to>'; mv '<to>' '<path>' puts it back."
+102. `[!]` Note, a name that cannot go in a command: "Agent settings file "<name>", new or changed since the base commit, was moved to '<to>'; its name cannot go in a command line here, so move it back by hand."
+103. `[!]` Note, once after the moved lines: "The agent settings set aside can run commands or change what the agent may do; read them before you put them back."
+104. `[!]` Note: "Changed since the base commit and left in place: <a>, <b>, <c> and <N> more."
+105. `[!]` Note, right after it: "Instruction files such as AGENTS.md and CLAUDE.md and the repository's scripts are not checked; read these changes before the agent acts on them."
+106. `[!]` Guide: "Each agent settings file in the work tree that is new or differs from the base commit is moved under the same folder: the files a supported agent reads as the project's settings and that can run a command, load a tool, MCP server or code, or change what the agent may do without asking, and the files in the folders it reads so", followed by the list of files for each agent (Claude Code, Codex, Gemini, opencode, Copilot, omp, Pi, Antigravity; Cursor: none).
+107. `[!]` Guide: "A file the base commit holds unchanged stays. A symlink is moved as the link and never followed. A settings folder with more than 32 new or changed files is moved whole. The note gives, for each, the command that puts it back, `mv <to> <path>`; the agent settings set aside can run commands or change what the agent may do, so read them before you put them back."
+108. `[!]` Guide: "The note then names every other path changed since the base commit, tracked or not, up to 50 and then how many more, and says that instruction files such as `AGENTS.md` and `CLAUDE.md` and the repository's scripts are not checked: read those changes before the agent acts on them."
+109. `[!]` Guide, replacing the sentence that begins "Nothing a carried session wrote there runs": "No git setting or hook, and none of the agent settings files above, that a carried session wrote there runs, or decides where git sends your credentials, in the ordinary session."
 
 ### Setup, added since
 
