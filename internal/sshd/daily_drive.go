@@ -487,7 +487,7 @@ func (s *Server) startCard(ctx context.Context, member domain.MemberID, c *drive
 		}
 		return cmp.Or(m.DisplayName, string(m.ID)) + them
 	}
-	runsAs := whose(home, "you, with your home and git identity", ", with their home and git identity")
+	runsWith := whose(home, "your Cloudfield home and git identity", "'s Cloudfield home and git identity")
 	signIn := whose(account, "yours", "'s")
 	if account.ID != home.ID {
 		signIn += ", shared with " + whose(home, "you", "")
@@ -496,12 +496,12 @@ func (s *Server) startCard(ctx context.Context, member domain.MemberID, c *drive
 	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyCommand, Label: "Command", Text: strings.Join(accountShell, " ")}
 	c.card.Lines = append(c.card.Lines,
 		protocol.DailyLine{Label: "Runs in", Value: "The session's checkout"},
-		protocol.DailyLine{Label: "Runs as", Value: runsAs},
+		protocol.DailyLine{Label: "Runs with", Value: runsWith},
 		protocol.DailyLine{Label: "Agent sign-in", Value: signIn},
 		protocol.DailyLine{Label: "Size", Value: fmt.Sprintf("%d × %d", c.p.Cols, c.p.Rows)})
 	c.card.Warning = "This session's agent sign-in is in this sandbox."
 	c.card.Facts = []protocol.DailyFact{
-		{Name: "member", Label: "Runs as", Value: string(home.ID)},
+		{Name: "member", Label: "Runs with", Value: string(home.ID)},
 		{Name: "agent_login", Label: "Agent sign-in of", Value: string(account.ID)},
 		{Name: "owner", Label: "Session of", Value: string(c.run.MemberID)},
 	}

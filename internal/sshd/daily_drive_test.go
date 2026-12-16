@@ -745,7 +745,7 @@ func TestTerminalStartCardNamesHomeAndSignIn(t *testing.T) {
 	for _, l := range card.Card.Lines {
 		lines[l.Label] = l.Value
 	}
-	if lines["Runs as"] != "you, with your home and git identity" || lines["Agent sign-in"] != "Bob's, shared with you" {
+	if lines["Runs with"] != "your Cloudfield home and git identity" || lines["Runs as"] != "" || lines["Agent sign-in"] != "Bob's, shared with you" {
 		t.Fatalf("start card lines = %+v", card.Card.Lines)
 	}
 	if factValueOf(card.Card.Facts, "member") != string(e.member.ID) || factValueOf(card.Card.Facts, "agent_login") != string(bob.ID) {
@@ -775,7 +775,7 @@ func TestTerminalStartCardNamesTheHomeAfterAHandoff(t *testing.T) {
 		lines[l.Label] = l.Value
 	}
 	home := cmp.Or(e.member.DisplayName, string(e.member.ID))
-	if lines["Session"] != "yours" || lines["Runs as"] != home+", with their home and git identity" || lines["Agent sign-in"] != home+"'s" {
+	if lines["Session"] != "yours" || lines["Runs with"] != home+"'s Cloudfield home and git identity" || lines["Runs as"] != "" || lines["Agent sign-in"] != home+"'s" {
 		t.Fatalf("start card lines = %+v", card.Card.Lines)
 	}
 	if factValueOf(card.Card.Facts, "member") != string(e.member.ID) {

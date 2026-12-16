@@ -565,7 +565,7 @@ grant or auto-approval passes it.
 
 | Action | Takes | The card shows | Button |
 |---|---|---|---|
-| `terminal_start` | `run_id`, and `cols` and `rows` (80 × 24 when left out) | The command `/bin/bash -l`, which runs in the session's checkout with the home and git identity of the person who started the session (a handoff keeps them), the agent sign-in the session spends, and `This session's agent sign-in is in this sandbox.` A session without bash fails the start; no other shell runs | **Start terminal** |
+| `terminal_start` | `run_id`, and `cols` and `rows` (80 × 24 when left out) | The command `/bin/bash -l`, which runs in the session's checkout with the Cloudfield home and git identity of the person who started the session (a handoff keeps them), in a line that reads `Runs with: your Cloudfield home and git identity` or `Runs with: Ada's Cloudfield home and git identity`; the agent sign-in the session spends, and `This session's agent sign-in is in this sandbox.` A session without bash fails the start; no other shell runs | **Start terminal** |
 | `terminal_steps` | `run_id`, `terminal_id`, and `steps`: 1 to 20 resizes, each `{"kind":"resize","cols":120,"rows":40}`, 1 to 500 columns and rows | Every step, numbered | **Resize** |
 | `terminal_stop` | `run_id`, `terminal_id` | The shell, who started it and its size, and that stopping ends its process | **Stop terminal** |
 
