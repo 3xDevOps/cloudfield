@@ -21,7 +21,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Setup: production wiring and rules half | landed, in `76a58580f` | 0 | 2 done | 0 |
 | Home view | landed, `76a58580f` | 0 | 2 and the security pass done | 0 |
 | Carried sets and owner request | `c691ec890` pushed, landing run passed | additions ruled on (answers from outside agents, device for two allows, wait details and notes) built on top, not pushed | rounds and security pass done; second short run, then lands | 1-3 |
-| Agent project settings at the reset (ASK 46) | built, not pushed | 0 | not reviewed | 4-6 |
+| Agent project settings at the reset (ASK 46) | `a99689125` pushed; Gemini `.env` commit in its landing run | 0 | not reviewed; two readers when the second commit is pushed | 3-5 |
 
 Migrations on the release branch move behind main's at each merge of main. Main now holds
 v173 to v177; the grant store and setup follow by position, then the carried sets. They move behind W1's when it merges.
@@ -170,6 +170,8 @@ a ruling.
 107. `[!]` Guide: "A file the base commit holds unchanged stays. A symlink is moved as the link and never followed. A settings folder with more than 32 new or changed files is moved whole. The note gives, for each, the command that puts it back, `mv <to> <path>`; the agent settings set aside can run commands or change what the agent may do, so read them before you put them back."
 108. `[!]` Guide: "The note then names every other path changed since the base commit, tracked or not, up to 50 and then how many more, and says that instruction files such as `AGENTS.md` and `CLAUDE.md` and the repository's scripts are not checked: read those changes before the agent acts on them."
 109. `[!]` Guide, replacing the sentence that begins "Nothing a carried session wrote there runs": "No git setting or hook, and none of the agent settings files above, that a carried session wrote there runs, or decides where git sends your credentials, in the ordinary session."
+112. `[!]` Note, Gemini session only: "'.env', new or changed since the base commit, was moved to '<to>' because Gemini loads it as the session's environment; mv '<to>' '.env' puts it back."
+113. `[!]` Guide, Gemini item of the settings list, added: "and, when the session's agent is Gemini, a `.env` at the top of the work tree, which Gemini loads as the session's environment. For any other agent that `.env` stays and is named with the other changed files."
 
 ### Setup, added since
 
