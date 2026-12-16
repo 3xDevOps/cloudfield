@@ -4389,6 +4389,9 @@ ALTER TABLE runs ADD COLUMN held_reason TEXT NOT NULL DEFAULT '';
 	// v182: the run a message relays a notice about, whose tree decides
 	// which agents read it.
 	`ALTER TABLE run_messages ADD COLUMN source_run TEXT;`,
+	// v183: when a member first saved their setup with its defaults, its
+	// answers or their settings kept; no later save moves or clears it.
+	`ALTER TABLE assistant_setup ADD COLUMN set_up_at INTEGER;`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

@@ -299,10 +299,12 @@ line covers too. Only you see it.
   a second line
 - `Your Assistant asks you first on this one`
 - `You took this over. Your Assistant does nothing here.`
-- `Not carried: started before you set up your Assistant`, on a live
-  session you started before you set up your Assistant; until you set it
-  up there is no line, and **Carry this one** is refused with
-  `set up your Assistant first`
+- `Not carried: started before you set up your Assistant`, on a live session
+  you started before you set up your Assistant, which is your first setup
+  saved with **Use defaults for now**, your answers or **Keep current
+  settings** (saving it again later does not move that time); until you set
+  it up there is no line, and **Carry this one** is refused with `set up
+  your Assistant first`
 
 The buttons beside the line, stacked below it on a phone, change it for the
 whole tree: **Ask me first on this one**, **Let it answer**, **Take over**,

@@ -315,6 +315,11 @@ func TestCarryAdoptCarriesOnlyTheListedTrees(t *testing.T) {
 	_, perr = adopt(e.run.ID)
 	wantCarryError(t, "adopting before setup", perr, protocol.CodeInvalidState, "assistant.carry.adopt: set up your Assistant first")
 	setUp(t, e, ada, time.Now())
+	// The form offered once more is saved as shown; Ada, on defaults, is still set up.
+	if _, err := e.db.SaveAssistantSetup(t.Context(), nil, store.SetupSave{Member: ada, BaseVersion: 1, FormVersion: 1, Path: "new",
+		Outcome: protocol.SetupShown, Wording: []byte("{}"), Digest: "test", Writer: store.GrantWriter{By: ada, Via: "test"}, At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
 
 	many := make([]domain.RunID, protocol.CarryAdoptMax+1)
 	for i := range many {

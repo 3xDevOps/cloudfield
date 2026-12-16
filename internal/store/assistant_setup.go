@@ -137,10 +137,12 @@ type SetupRecord struct {
 	ShownAt       time.Time
 	AnsweredAt    *time.Time
 	ChangedAt     time.Time
+	// SetUpAt is the first save with outcome defaults, answered or kept.
+	SetUpAt *time.Time
 }
 
 const setupColumns = `member_id, version, form_version, path, outcome, merge, chips, rule_ids, wording, wording_digest,
-	offers, via, device, taken_at, shown_at, answered_at, changed_at`
+	offers, via, device, taken_at, shown_at, answered_at, changed_at, set_up_at`
 
 // AssistantSetup returns the member's setup record, ErrNotFound when none.
 func (d *DB) AssistantSetup(ctx context.Context, m domain.MemberID) (*SetupRecord, error) {
@@ -151,11 +153,9 @@ func (d *DB) AssistantSetup(ctx context.Context, m domain.MemberID) (*SetupRecor
 	return r, nil
 }
 
-// SetUpAt returns when member set up their Assistant, for a setup saved
-// with its defaults, its answers or their settings kept: when they
-// answered it, else when they took it, else its last save, which only a
-// setup neither answered nor taken has. A later save leaves it where it
-// is. ok is false before that.
+// SetUpAt returns when member set up their Assistant: their first setup
+// saved with its defaults, its answers or their settings kept. A later
+// save of any outcome leaves it where it is. ok is false before that.
 func (d *DB) SetUpAt(ctx context.Context, m domain.MemberID) (at time.Time, ok bool, err error) {
 	r, err := getSetup(ctx, d.db, m)
 	if errors.Is(err, ErrNotFound) {
@@ -164,18 +164,10 @@ func (d *DB) SetUpAt(ctx context.Context, m domain.MemberID) (at time.Time, ok b
 	if err != nil {
 		return time.Time{}, false, fmt.Errorf("store: assistant setup: %w", err)
 	}
-	switch r.Outcome {
-	case "defaults", "answered", "kept":
-	default:
+	if r.SetUpAt == nil {
 		return time.Time{}, false, nil
 	}
-	switch {
-	case r.AnsweredAt != nil:
-		return *r.AnsweredAt, true, nil
-	case r.TakenAt != nil:
-		return *r.TakenAt, true, nil
-	}
-	return r.ChangedAt, true, nil
+	return *r.SetUpAt, true, nil
 }
 
 // SetupExisting reports whether the member used the Assistant before the
@@ -291,6 +283,7 @@ func (d *DB) SaveAssistantSetup(ctx context.Context, x SetupTx, s SetupSave) (*S
 			Via: s.Writer.Via, Device: s.Writer.Device, ShownAt: s.At, ChangedAt: s.At}
 		if cur != nil {
 			next.Merge, next.Offers, next.ShownAt, next.TakenAt, next.AnsweredAt = cur.Merge, cur.Offers, cur.ShownAt, cur.TakenAt, cur.AnsweredAt
+			next.SetUpAt = cur.SetUpAt
 			next.RuleIDs = cur.RuleIDs
 			if s.Rules == nil {
 				next.Chips = cur.Chips
@@ -305,6 +298,10 @@ func (d *DB) SaveAssistantSetup(ctx context.Context, x SetupTx, s SetupSave) (*S
 		if s.Outcome == "answered" {
 			at := s.At
 			next.AnsweredAt = &at
+		}
+		if next.SetUpAt == nil && (s.Outcome == "defaults" || s.Outcome == "answered" || s.Outcome == "kept") {
+			at := s.At
+			next.SetUpAt = &at
 		}
 		if s.Level != nil {
 			lv, lerr := x.ApplyLevel(ctx, tx, s.Member, *s.Level, s.Writer)
@@ -435,13 +432,18 @@ func putSetup(ctx context.Context, tx *sql.Tx, r *SetupRecord) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO assistant_setup (`+setupColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	setUp, err := encodeTimePtr(r.SetUpAt)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO assistant_setup (`+setupColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (member_id) DO UPDATE SET version = excluded.version, form_version = excluded.form_version, path = excluded.path,
 		outcome = excluded.outcome, merge = excluded.merge, chips = excluded.chips, rule_ids = excluded.rule_ids, wording = excluded.wording,
 		wording_digest = excluded.wording_digest, offers = excluded.offers, via = excluded.via, device = excluded.device,
-		taken_at = excluded.taken_at, shown_at = excluded.shown_at, answered_at = excluded.answered_at, changed_at = excluded.changed_at`,
+		taken_at = excluded.taken_at, shown_at = excluded.shown_at, answered_at = excluded.answered_at, changed_at = excluded.changed_at,
+		set_up_at = excluded.set_up_at`,
 		r.Member, r.Version, r.FormVersion, r.Path, r.Outcome, r.Merge, string(chips), string(ruleIDs), string(r.Wording), r.WordingDigest,
-		r.Offers, r.Via, r.Device, taken, shown, answered, changed)
+		r.Offers, r.Via, r.Device, taken, shown, answered, changed, setUp)
 	return mapConstraint(err, ErrNotFound)
 }
 
@@ -449,12 +451,12 @@ func getSetup(ctx context.Context, q queryRower, m domain.MemberID) (*SetupRecor
 	var (
 		r                       SetupRecord
 		chips, ruleIDs, wording string
-		taken, answered         *int64
+		taken, answered, setUp  *int64
 		shown, changed          int64
 	)
 	err := q.QueryRowContext(ctx, `SELECT `+setupColumns+` FROM assistant_setup WHERE member_id = ?`, m).Scan(&r.Member, &r.Version,
 		&r.FormVersion, &r.Path, &r.Outcome, &r.Merge, &chips, &ruleIDs, &wording, &r.WordingDigest, &r.Offers, &r.Via, &r.Device,
-		&taken, &shown, &answered, &changed)
+		&taken, &shown, &answered, &changed, &setUp)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -468,7 +470,7 @@ func getSetup(ctx context.Context, q queryRower, m domain.MemberID) (*SetupRecor
 		return nil, fmt.Errorf("rule ids: %w", err)
 	}
 	r.Wording = []byte(wording)
-	r.TakenAt, r.AnsweredAt = decodeTimePtr(taken), decodeTimePtr(answered)
+	r.TakenAt, r.AnsweredAt, r.SetUpAt = decodeTimePtr(taken), decodeTimePtr(answered), decodeTimePtr(setUp)
 	r.ShownAt, r.ChangedAt = decodeTime(shown), decodeTime(changed)
 	return &r, nil
 }
