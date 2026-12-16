@@ -63,6 +63,8 @@ interface Action {
   caution?: boolean
   /** A change of the mark, which carry.locked refuses. */
   mark?: boolean
+  /** Letting the tree merge, which needs a signed-in device (carry.no_device). */
+  lift?: boolean
 }
 
 const lower = (label: string) => `${label.charAt(0).toLowerCase()}${label.slice(1)}`
@@ -118,7 +120,7 @@ export function WorkStrip({ run }: RunSlotProps) {
     ? [{ label: 'Carry this one', call: () => api.carryAdopt([run.id]), mark: true }]
     : (carry.mark ? choices[carry.mark] : []).map(({ label, to }) => ({ label, call: () => api.carrySet(run.id, to, carry.version), mark: true }))
   const merge: Action | undefined = carry.liftable
-    ? { label: 'Let this one merge', call: () => api.carryLift(run.id, carry.version), caution: true }
+    ? { label: 'Let this one merge', call: () => api.carryLift(run.id, carry.version), caution: true, lift: true }
     : carry.lifted_at && carry.mark !== 'taken_over' ? { label: 'Stop merging', call: () => api.carryLiftUndo(run.id, carry.version) } : undefined
   // Let this one merge is never the last button, so a press meant for the row's end does not let a tree merge.
   const actions = unsure ? [] : merge ? [...marks.slice(0, 1), merge, ...marks.slice(1)] : marks
@@ -141,7 +143,7 @@ export function WorkStrip({ run }: RunSlotProps) {
         <div className={cn('flex items-center gap-1.5', mobile ? 'flex-col items-stretch' : 'flex-wrap')}>
           {unsure && <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={readAgain}>Read again</Button>}
           {actions.map((a) => (
-            <Button key={a.label} type="button" size="sm" variant="secondary" disabled={busy || (a.mark && Boolean(carry.locked))}
+            <Button key={a.label} type="button" size="sm" variant="secondary" disabled={busy || (a.mark && Boolean(carry.locked)) || (a.lift && carry.no_device)}
               onClick={() => act(a)} className={cn(a.caution && 'text-state-needs-you')}>
               {a.label}
             </Button>

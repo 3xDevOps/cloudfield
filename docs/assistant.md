@@ -334,6 +334,9 @@ refuses a change of mark:
 - `<name> controls this session now`, while another member controls the
   session or its tree's top session
 
+Without a signed-in device, **Let this one merge** is off too; **Stop
+merging** stays on.
+
 ### Same account as your sessions
 
 Once the first start has recorded the assistant's account, the panel's empty

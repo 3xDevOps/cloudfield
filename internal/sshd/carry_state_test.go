@@ -86,7 +86,7 @@ func TestRunCarryIsReadByItsOwnerOnly(t *testing.T) {
 		t.Fatalf("the owner's carried session while their Assistant is paused = %+v, want %+v", got, want)
 	}
 	byAssistant := want
-	byAssistant.Locked = "Change this from the Cloudfield app or the cloudfield CLI on a signed-in device"
+	byAssistant.Locked, byAssistant.NoDevice = "Change this from the Cloudfield app or the cloudfield CLI on a signed-in device", true
 	if got := getAs(assistant, ada, run.ID); got == nil || *got != byAssistant {
 		t.Fatalf("the owner's Assistant reads %+v, want %+v", got, byAssistant)
 	}
@@ -121,7 +121,7 @@ func TestRunCarrySaysWhyItsOwnerCannotChangeIt(t *testing.T) {
 	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
 	setUp(t, e, ada, time.Now().Add(time.Minute))
 	run := newCarryRun(t, e, ada)
-	locked := func(ctx context.Context) string {
+	locked := func(ctx context.Context) (string, bool) {
 		t.Helper()
 		raw, perr := carryCall(t, e, ctx, ada, protocol.MethodRunGet, protocol.RunIDParams{RunID: string(run.ID)})
 		if perr != nil {
@@ -131,18 +131,18 @@ func TestRunCarrySaysWhyItsOwnerCannotChangeIt(t *testing.T) {
 		if err := json.Unmarshal(raw, &out); err != nil || out.Run.Carry == nil {
 			t.Fatalf("carry %+v err %v", out.Run.Carry, err)
 		}
-		return out.Run.Carry.Locked
+		return out.Run.Carry.Locked, out.Run.Carry.NoDevice
 	}
-	if got := locked(fromDevice(t, ada)); got != "" {
-		t.Fatalf("from the owner's device = %q, want nothing", got)
+	if got, noDevice := locked(fromDevice(t, ada)); got != "" || noDevice {
+		t.Fatalf("from the owner's device = %q (no device %v), want nothing", got, noDevice)
 	}
-	if got, want := locked(t.Context()), "Change this from the Cloudfield app or the cloudfield CLI on a signed-in device"; got != want {
-		t.Fatalf("with no device = %q, want %q", got, want)
+	if got, noDevice := locked(t.Context()); got != "Change this from the Cloudfield app or the cloudfield CLI on a signed-in device" || !noDevice {
+		t.Fatalf("with no device = %q (no device %v), want the device line and no device", got, noDevice)
 	}
 	if _, _, err := e.srv.cfg.Control.Acquire(string(run.ID), string(bob.ID), "bob-tab", false); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := locked(fromDevice(t, ada)), "Bob controls this session now"; got != want {
-		t.Fatalf("while Bob controls it = %q, want %q", got, want)
+	if got, noDevice := locked(fromDevice(t, ada)); got != "Bob controls this session now" || noDevice {
+		t.Fatalf("while Bob controls it = %q (no device %v), want Bob's line, with a device", got, noDevice)
 	}
 }

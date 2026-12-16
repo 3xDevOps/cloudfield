@@ -34,12 +34,18 @@ func (s *Server) carryMarks(ctx context.Context, method string) (carriedTrees, *
 	if !ok || s.cfg.CarryAnswersOn == nil || !s.cfg.CarryAnswersOn(ctx) {
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "carrying is not switched on on this server (assistant-carry-answers)"}
 	}
-	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
-	if fromAssistant(ctx) || id.connector != "" || domain.ViaFrom(ctx) != "" || id.device == "" {
+	if !signedInDevice(ctx) {
 		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method +
 			": only you can change what your Assistant carries, from the Cloudfield app or the cloudfield CLI on a signed-in device"}
 	}
 	return trees, nil
+}
+
+// signedInDevice reports whether the call is a person's own, on their
+// signed-in device: no Assistant, connector or app relaying for them.
+func signedInDevice(ctx context.Context) bool {
+	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
+	return !fromAssistant(ctx) && id.connector == "" && domain.ViaFrom(ctx) == "" && id.device != ""
 }
 
 // carryLocked says why member cannot change the mark of run's tree on
@@ -47,8 +53,7 @@ func (s *Server) carryMarks(ctx context.Context, method string) (carriedTrees, *
 // signed-in device, or another member controls run or its tree's root.
 // It is "" when they can, or when who controls cannot be read.
 func (s *Server) carryLocked(ctx context.Context, member domain.MemberID, run *domain.Run) string {
-	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
-	if fromAssistant(ctx) || id.connector != "" || domain.ViaFrom(ctx) != "" || id.device == "" {
+	if !signedInDevice(ctx) {
 		return "Change this from the Cloudfield app or the cloudfield CLI on a signed-in device"
 	}
 	for _, on := range []domain.RunID{run.ID, treeRoot(run)} {

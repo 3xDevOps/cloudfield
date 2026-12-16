@@ -129,13 +129,21 @@ describe('WorkStrip', () => {
     expect(buttons()).toEqual(['Ask me first on this one', 'Stop merging', 'Take over'])
   })
 
-  it('says why its owner cannot change the mark here, and still lets the tree merge', () => {
+  it('says why its owner cannot change the mark here, and lets the tree merge only from a signed-in device', () => {
     const locked = 'Change this from the Cloudfield app or the cloudfield CLI on a signed-in device'
     show({ mode: 'confined', mark: 'carried', version: 1, liftable: true, locked })
     expect(screen.getByText(locked)).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Take over' }).hasAttribute('disabled')).toBe(true)
     expect(screen.getByRole('button', { name: 'Ask me first on this one' }).hasAttribute('disabled')).toBe(true)
     expect(screen.getByRole('button', { name: 'Let this one merge' }).hasAttribute('disabled')).toBe(false)
+    cleanup()
+    // With no signed-in device the tree cannot be let merge either; stopping it stays open.
+    show({ mode: 'confined', mark: 'carried', version: 1, liftable: true, locked, no_device: true })
+    expect(screen.getByText(locked)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Let this one merge' }).hasAttribute('disabled')).toBe(true)
+    cleanup()
+    show({ mode: 'confined', mark: 'carried', version: 1, lifted_at: '2026-12-15T09:00:00Z', locked, no_device: true })
+    expect(screen.getByRole('button', { name: 'Stop merging' }).hasAttribute('disabled')).toBe(false)
   })
 
   it('claims no state after a change it cannot confirm, until the session is read again', async () => {

@@ -26,6 +26,10 @@ func (s *Service) Lift(ctx context.Context, run domain.RunID, by Caller, seen *i
 	if err != nil {
 		return err
 	}
+	// Stopping it stays open to the owner anywhere; letting the tree merge needs them on a signed-in device.
+	if by.Device == "" {
+		return refused(ErrNotPerson, "%s: only you can allow merging, from the Cloudfield app or the cloudfield CLI on a signed-in device", MethodLift)
+	}
 	tree := s.treeLock(root)
 	tree.Lock()
 	defer tree.Unlock()

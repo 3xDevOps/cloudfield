@@ -453,6 +453,8 @@ export interface RunCarryState {
   paused?: boolean
   /** Why the caller cannot change the mark now; absent when they can. */
   locked?: string
+  /** The call came with no signed-in device: carry.lift refuses it, as locked says. */
+  no_device?: boolean
 }
 
 /** `assistant.carry.set`'s and `assistant.carry.adopt`'s answer for one session. */

@@ -580,7 +580,7 @@ func (s *Server) runSnapshot(ctx context.Context, member domain.MemberID, run *d
 	if s.cfg.CarryAnswersOn != nil && s.cfg.CarryAnswersOn(ctx) {
 		out.Carry = s.cfg.Carry.Reads(carry.Viewer{Member: member}).WireCarry(ctx, run)
 		if out.Carry != nil {
-			out.Carry.Locked = s.carryLocked(ctx, member, run)
+			out.Carry.Locked, out.Carry.NoDevice = s.carryLocked(ctx, member, run), !signedInDevice(ctx)
 		}
 	}
 	out.AutoAllow, out.AutoAllowOff, out.AutoAllowLostBy = s.runAutoAllow(context.Background(), run)

@@ -127,6 +127,11 @@ func TestLiftGateWalk(t *testing.T) {
 		t.Fatal("a refused caller lifted the tree")
 	}
 
+	denied("the owner lifts with no signed-in device", call(c.member.ID, protocol.MethodCarryLift),
+		"carry.lift: only you can allow merging, from the Cloudfield app or the cloudfield CLI on a signed-in device")
+	if c.lifted(t, run) {
+		t.Fatal("a lift with no signed-in device lifted the tree")
+	}
 	device := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: c.member.ID, device: "dev-laptop"})
 	if _, perr = c.srv.dispatch(device, c.member.ID, protocol.MethodCarryLift, raw); perr != nil {
 		t.Fatalf("the owner lifts: %v", perr)
@@ -134,7 +139,8 @@ func TestLiftGateWalk(t *testing.T) {
 	if l, lifted, err := c.db.CarryLifted(t.Context(), c.member.ID, run); err != nil || !lifted || l.LiftedDevice != "dev-laptop" || l.LiftedBy != c.member.ID {
 		t.Fatalf("lift row %+v lifted %v err %v", l, lifted, err)
 	}
-	denied("a second lift", call(c.member.ID, protocol.MethodCarryLift), "carry.lift: session "+string(run)+" may already merge")
+	_, perr = c.srv.dispatch(device, c.member.ID, protocol.MethodCarryLift, raw)
+	denied("a second lift", perr, "carry.lift: session "+string(run)+" may already merge")
 	denied("another member undoes", call(ann.ID, protocol.MethodCarryLiftUndo),
 		"carry.lift.undo: permission denied: only Ada, whose GitHub login this session uses, can let it merge")
 	_, perr = c.srv.AssistantLocal(c.member.ID).Call(t.Context(), protocol.MethodCarryLiftUndo, raw)
@@ -143,8 +149,9 @@ func TestLiftGateWalk(t *testing.T) {
 		t.Fatal("a refused undo ended the lift")
 	}
 
+	// Stopping needs no signed-in device.
 	if perr = call(c.member.ID, protocol.MethodCarryLiftUndo); perr != nil {
-		t.Fatalf("the owner undoes: %v", perr)
+		t.Fatalf("the owner undoes with no signed-in device: %v", perr)
 	}
 	denied("a second undo", call(c.member.ID, protocol.MethodCarryLiftUndo), "carry.lift.undo: session "+string(run)+" is not allowed to merge")
 	if c.lifted(t, run) {
@@ -160,7 +167,8 @@ func TestLiftGateWalk(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.carried(t, unconfined.ID, false, reason.Machine)
-	_, perr = callJSON(t, c.testEnv, c.member.ID, protocol.MethodCarryLift, protocol.RunIDParams{RunID: string(unconfined.ID)})
+	raw, _ = json.Marshal(protocol.RunIDParams{RunID: string(unconfined.ID)})
+	_, perr = c.srv.dispatch(device, c.member.ID, protocol.MethodCarryLift, raw)
 	denied("a lift of a session that is not confined", perr, "lift: session "+string(unconfined.ID)+" is not a carried session")
 }
 

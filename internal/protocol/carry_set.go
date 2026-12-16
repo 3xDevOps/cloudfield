@@ -36,7 +36,8 @@ type CarryAdoptParams struct {
 // session's tree below its root, which its mark covers too; Paused is set
 // while the owner has paused their Assistant. Locked says why the caller
 // cannot change the mark now, from this connection or while another member
-// controls the session; it is empty when they can.
+// controls the session; it is empty when they can. NoDevice is set when
+// the call came with no signed-in device, so carry.lift refuses it too.
 type RunCarryState struct {
 	Mode        string `json:"mode"`
 	Reason      string `json:"reason,omitempty"`
@@ -48,6 +49,7 @@ type RunCarryState struct {
 	Subsessions int    `json:"subsessions,omitempty"`
 	Paused      bool   `json:"paused,omitempty"`
 	Locked      string `json:"locked,omitempty"`
+	NoDevice    bool   `json:"no_device,omitempty"`
 }
 
 // RunCarry is a session's tree mark: Mark is carried, ask_first,
