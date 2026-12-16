@@ -59,38 +59,35 @@ func (s *Service) FailStart(ctx context.Context, run domain.RunID, err error) er
 }
 
 // RequestHeldStart recovers the held start of run, held for its owner
-// because of run.HeldReason. When its newest start request was allowed
-// within startWindow and not taken, it starts run, whose start takes
-// that allowance. Otherwise it raises a start request when none was raised
-// since its status last changed, which each held start moves, or when the
-// one raised was allowed and the window has passed.
+// because of run.HeldReason, from its newest start request. When that was
+// allowed within startWindow, it starts run, whose start takes that
+// allowance. Otherwise it raises a start request unless that one belongs to
+// the current hold: raised or answered since run's status last changed,
+// which each held start moves, and not an allowance past the window.
 func (s *Service) RequestHeldStart(ctx context.Context, run domain.Run) error {
 	last, err := s.store.NewestCarryStart(ctx, run.ID, time.Time{})
-	switch {
-	case err != nil && !errors.Is(err, store.ErrNotFound):
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return fmt.Errorf("carry: read the start requests of %s: %w", run.ID, err)
-	case err == nil && RequestState(last.State) == RequestAllowed && !last.DecidedAt.Before(s.now().Add(-startWindow)):
-		if s.starter == nil {
-			return nil
-		}
-		if err = s.starter.StartAgain(ctx, run.ID); err != nil {
-			return fmt.Errorf("carry: start session %s: %w", run.ID, err)
-		}
-		return nil
 	}
-	var since time.Time
-	if run.StatusChangedAt != nil {
-		since = *run.StatusChangedAt
-	}
-	last, err = s.store.NewestCarryStart(ctx, run.ID, since)
+	allowed := err == nil && RequestState(last.State) == RequestAllowed
 	switch {
-	case err == nil && RequestState(last.State) != RequestAllowed:
+	case allowed && !last.DecidedAt.Before(s.now().Add(-startWindow)):
+		return s.startAllowance(ctx, run.ID)
+	case err == nil && !allowed && ForHold(last, run):
 		return nil
-	case err != nil && !errors.Is(err, store.ErrNotFound):
-		return fmt.Errorf("carry: read the start requests of %s: %w", run.ID, err)
 	}
 	_, err = s.RequestStart(ctx, run, reason.Reason(run.HeldReason))
 	return err
+}
+
+// ForHold reports whether start request r belongs to run's current hold:
+// raised or answered since run's status last changed, which each held
+// start moves.
+func ForHold(r *store.CarryRequest, run domain.Run) bool {
+	if run.StatusChangedAt == nil {
+		return true
+	}
+	return !r.CreatedAt.Before(*run.StatusChangedAt) || !r.DecidedAt.IsZero() && !r.DecidedAt.Before(*run.StatusChangedAt)
 }
 
 // TakeStart reports whether a start of run may go ahead with its owner's

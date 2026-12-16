@@ -469,6 +469,13 @@ func TestOnlyTheOwnerAnswersAStartRequest(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
+				// The start the owner allowed takes its allowance, as a
+				// start of the session does, before the next request.
+				if row.State == string(carry.RequestAllowed) {
+					if ok, terr := c.svc.TakeStart(t.Context(), run); terr != nil || !ok {
+						t.Fatalf("the allowed start takes its allowance: %v, %v", ok, terr)
+					}
+				}
 			}
 		})
 	}

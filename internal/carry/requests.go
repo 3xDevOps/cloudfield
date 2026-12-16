@@ -294,7 +294,11 @@ func sessionName(run *domain.Run) string { return cmp.Or(run.Title, string(run.I
 // request, waiting since the first. A merge request withdraws the run's
 // waiting merge requests for its pull request as replaced, in the
 // transaction that records it; hiding or announcing those once it is
-// recorded is logged when it fails, as the new request stands.
+// recorded is logged when it fails, as the new request stands. A start
+// request is stored only when the run's newest start request neither waits
+// nor is an allowance within startWindow not taken; that allowance is
+// returned, not shown, as nothing waits on the owner, and the session is
+// started to take it.
 func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 	run, err := s.sessions.Run(ctx, r.RunID)
 	if err != nil {
@@ -307,10 +311,18 @@ func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 	r.WorkspaceID = cmp.Or(r.WorkspaceID, run.WorkspaceID)
 	row := rowOf(r)
 	waiting, err := (*store.CarryRequest)(nil), store.ErrNotFound
-	if r.Kind != RequestMerge {
+	if r.Kind != RequestMerge && r.Kind != RequestStart {
 		waiting, err = s.store.WaitingCarryRequest(ctx, row)
 	}
 	switch {
+	case r.Kind == RequestStart:
+		row.CreatedAt = s.now()
+		if _, err = s.store.RaiseCarryStart(ctx, &row, s.now().Add(-startWindow)); err != nil {
+			return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
+		}
+		if RequestState(row.State) == RequestAllowed {
+			return row.ID, s.startAllowance(ctx, r.RunID)
+		}
 	case r.Kind == RequestMerge:
 		row.CreatedAt = s.now()
 		gone, rerr := s.store.ReplaceCarryMerges(ctx, &row, MergesReplaced, s.now())
@@ -349,6 +361,18 @@ func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 		return row.ID, err
 	}
 	return row.ID, nil
+}
+
+// startAllowance starts run, held though its owner's allowance of its
+// newest start request stands and no start took it: the start takes it.
+func (s *Service) startAllowance(ctx context.Context, run domain.RunID) error {
+	if s.starter == nil {
+		return nil
+	}
+	if err := s.starter.StartAgain(ctx, run); err != nil {
+		return fmt.Errorf("carry: start session %s: %w", run, err)
+	}
+	return nil
 }
 
 // show shows waiting request r of run to owner, then hides it again when
