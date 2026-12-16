@@ -1,0 +1,204 @@
+import { useRef, useState, type PointerEvent } from 'react'
+import { Maximize2, ZoomIn, ZoomOut } from '@/components/icons'
+import { usePicture } from '@/components/focus/picture'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { Textarea } from '@/components/ui/textarea'
+import { api, type Api } from '@/lib/api'
+import { message } from '@/lib/format'
+import { useElementSize } from '@/lib/hooks'
+import type { DevArtifact } from '@/lib/types'
+
+const steps = [1, 1.5, 2, 3]
+
+export interface Pin {
+  x: number
+  y: number
+  note: string
+}
+
+/** The capture pixel under a point of the picture as drawn in `box`, whatever its zoom; the edges clamp to the last pixel. */
+export function pixelAt(clientX: number, clientY: number, box: { left: number; top: number; width: number; height: number }, width: number, height: number): { x: number; y: number } {
+  const clamp = (n: number, size: number) => Math.min(size - 1, Math.max(0, Math.floor(n)))
+  return { x: clamp(((clientX - box.left) / box.width) * width, width), y: clamp(((clientY - box.top) / box.height) * height, height) }
+}
+
+/** Numbered pins with a note each, and a note for the session, on a retained capture, sent to the session as one message from the person. */
+export function Annotate({ runID, packetID, capture, session, open, onOpenChange, onOpenSession, client = api }: {
+  runID: string
+  packetID: string
+  capture: DevArtifact
+  /** The session's name, as the sent line says it. */
+  session: string
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  onOpenSession: () => void
+  client?: Api
+}) {
+  const { width, height } = capture
+  const { loaded, retry } = usePicture(runID, open ? { packet_id: packetID, artifact_id: capture.id } : undefined)
+  const [pins, setPins] = useState<Pin[]>([])
+  const [note, setNote] = useState('')
+  const [scale, setScale] = useState<number | null>(null)
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState<string>()
+  const [sent, setSent] = useState(false)
+  // One key per content: a retry of the same notes posts once, an edit is a new message.
+  const [key, setKey] = useState(() => crypto.randomUUID())
+  const picture = useRef<HTMLDivElement>(null)
+  const dragging = useRef<number | null>(null)
+  const notes = useRef<(HTMLTextAreaElement | null)[]>([])
+  const [area, room] = useElementSize<HTMLDivElement>()
+  const fit = room.width && room.height ? Math.min(room.width / width, room.height / height) : undefined
+  const shown = scale ?? fit
+  const at = scale === null ? -1 : steps.indexOf(scale)
+  const larger = scale === null ? (fit === undefined ? undefined : steps.find((step) => step > fit)) : steps[at + 1]
+  const smaller = scale === null ? (fit === undefined ? undefined : steps.filter((step) => step < fit).at(-1)) : steps[at - 1]
+
+  const edit = (next: Pin[], nextNote = note) => {
+    setPins(next)
+    setNote(nextNote)
+    setKey(crypto.randomUUID())
+    setSent(false)
+    setError(undefined)
+  }
+  const pixel = (event: PointerEvent) => pixelAt(event.clientX, event.clientY, picture.current!.getBoundingClientRect(), width, height)
+  const move = (index: number, x: number, y: number) =>
+    edit(pins.map((pin, i) => (i === index ? { ...pin, x: Math.min(width - 1, Math.max(0, x)), y: Math.min(height - 1, Math.max(0, y)) } : pin)))
+  const remove = (index: number) => edit(pins.filter((_, i) => i !== index))
+  const send = async () => {
+    setSending(true)
+    setError(undefined)
+    try {
+      await client.runCaptureFeedback({ run_id: runID, evidence_packet_id: packetID, artifact_id: capture.id, pins, note: note || undefined, idempotency_key: key })
+      setSent(true)
+    } catch (err) {
+      setError(message(err))
+    } finally {
+      setSending(false)
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="flex h-dvh w-screen max-w-none flex-col gap-0 overflow-hidden p-0 md:h-[90dvh] md:w-[min(90rem,94vw)]">
+        <div className="border-b border-seam px-4 py-3 pr-12">
+          <DialogTitle className="text-ui font-medium">Notes on this capture</DialogTitle>
+          <DialogDescription className="text-ui-sm text-muted">
+            <span className="md:hidden">Tap the picture to place a pin.</span>
+            <span className="hidden md:inline">Click the picture to place a pin.</span>
+          </DialogDescription>
+        </div>
+        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+          <div className="flex min-h-0 flex-1 flex-col">
+            <div ref={area} className="min-h-0 flex-1 overflow-auto bg-canvas">
+              {loaded && 'url' in loaded && shown ? (
+                <div
+                  ref={picture}
+                  data-testid="annotate-picture"
+                  className="relative cursor-crosshair touch-none"
+                  style={{ width: width * shown, height: height * shown }}
+                  onPointerDown={(event) => {
+                    if (event.target !== event.currentTarget && !(event.target instanceof HTMLImageElement)) return
+                    const { x, y } = pixel(event)
+                    edit([...pins, { x, y, note: '' }])
+                    requestAnimationFrame(() => notes.current[pins.length]?.focus())
+                  }}
+                  onPointerMove={(event) => {
+                    if (dragging.current === null) return
+                    const { x, y } = pixel(event)
+                    move(dragging.current, x, y)
+                  }}
+                  onPointerUp={() => (dragging.current = null)}
+                >
+                  <img src={loaded.url} alt="The capture" draggable={false} className="size-full select-none" />
+                  {pins.map((pin, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      aria-label={`Pin ${i + 1}: ${pin.note}`}
+                      className="absolute flex size-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-canvas bg-accent text-ui-sm font-medium text-on-accent"
+                      style={{ left: `${((pin.x + 0.5) / width) * 100}%`, top: `${((pin.y + 0.5) / height) * 100}%` }}
+                      onPointerDown={(event) => {
+                        event.stopPropagation()
+                        event.currentTarget.parentElement?.setPointerCapture(event.pointerId)
+                        dragging.current = i
+                      }}
+                      onKeyDown={(event) => {
+                        const by = event.shiftKey ? 10 : 1
+                        const delta = { ArrowLeft: [-by, 0], ArrowRight: [by, 0], ArrowUp: [0, -by], ArrowDown: [0, by] }[event.key]
+                        if (delta) {
+                          event.preventDefault()
+                          move(i, pin.x + delta[0], pin.y + delta[1])
+                        } else if (event.key === 'Delete' || event.key === 'Backspace') {
+                          event.preventDefault()
+                          remove(i)
+                        }
+                      }}
+                    >
+                      {i + 1}
+                    </button>
+                  ))}
+                </div>
+              ) : loaded && 'error' in loaded ? (
+                <div role="alert" className="flex size-full flex-col items-center justify-center gap-2 p-4 text-center text-ui-sm text-muted">
+                  <p className="text-text">{loaded.denied ? 'You can’t view this picture.' : 'Could not load this picture'}</p>
+                  <p className="break-words">{loaded.error}</p>
+                  {!loaded.denied && <Button size="sm" variant="secondary" className="h-11 px-3" onClick={retry}>Retry</Button>}
+                </div>
+              ) : (
+                <p role="status" className="grid size-full place-items-center text-ui-sm text-muted">Loading picture…</p>
+              )}
+            </div>
+            <div className="flex items-center gap-2 border-t border-seam px-4 py-2">
+              <Button variant="secondary" size="icon" label="Zoom out" className="size-11" disabled={smaller === undefined} onClick={() => smaller !== undefined && setScale(smaller)}><ZoomOut /></Button>
+              <span aria-live="polite" className="w-12 text-center text-ui-sm text-text tabular-nums">{shown ? `${Math.round(shown * 100)}%` : 'Fit'}</span>
+              <Button variant="secondary" size="icon" label="Zoom in" className="size-11" disabled={larger === undefined} onClick={() => larger !== undefined && setScale(larger)}><ZoomIn /></Button>
+              <Button variant="secondary" className="h-11 px-3" disabled={scale === null} onClick={() => setScale(null)}><Maximize2 aria-hidden className="size-4" />Fit</Button>
+            </div>
+          </div>
+          <div className="flex max-h-[45dvh] flex-col border-t border-seam md:max-h-none md:w-80 md:border-t-0 md:border-l">
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+              <ol className="space-y-3">
+                {pins.map((pin, i) => (
+                  <li key={i} className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor={`pin-note-${i}`} className="text-ui-sm font-medium">{`Pin ${i + 1}`}</label>
+                      <span className="flex items-center gap-1">
+                        <Button size="sm" variant="ghost" className="h-11 px-3 md:hidden" onClick={() => notes.current[i]?.blur()}>Done</Button>
+                        <Button size="sm" variant="ghost" className="h-11 px-3" onClick={() => remove(i)}>Remove</Button>
+                      </span>
+                    </div>
+                    <Textarea
+                      id={`pin-note-${i}`}
+                      ref={(node) => { notes.current[i] = node }}
+                      rows={2}
+                      placeholder="What is wrong here?"
+                      value={pin.note}
+                      onChange={(event) => edit(pins.map((p, j) => (j === i ? { ...p, note: event.target.value } : p)))}
+                    />
+                  </li>
+                ))}
+              </ol>
+              <div className="space-y-1">
+                <label htmlFor="capture-note" className="text-ui-sm font-medium">Note for the session</label>
+                <Textarea id="capture-note" rows={3} value={note} onChange={(event) => edit(pins, event.target.value)} />
+              </div>
+              {error && <p role="alert" className="break-words text-ui-sm text-state-failed">{error}</p>}
+              {sent && (
+                <p role="status" className="flex flex-wrap items-center gap-2 text-ui-sm">
+                  {`Sent to ${session}`}
+                  <Button size="sm" variant="secondary" className="h-11 px-3" onClick={onOpenSession}>Open session</Button>
+                </p>
+              )}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-seam p-4">
+              <Button variant="secondary" className="h-11 px-3" onClick={() => onOpenChange(false)}>Cancel</Button>
+              <Button className="h-11 px-3" disabled={sending || sent} onClick={() => void send()}>Send to session</Button>
+            </div>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}

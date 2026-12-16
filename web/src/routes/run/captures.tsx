@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
+import { Annotate } from '@/components/focus/annotate'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { api, type Api } from '@/lib/api'
+import { runLabel } from '@/lib/status'
 import type { DevArtifact, EvidencePacket, EvidencePatchResult, EvidenceTranscriptResult } from '@/lib/types'
 import { useStore } from '@/store'
 const emptyPackets: EvidencePacket[] = []
@@ -250,7 +252,7 @@ function CapturesSession({ runID, workspaceID, client = api, open, onOpenChange:
                     {view === 'summary' && (
                       <>
                         <EvidenceSummary packet={packet} onAnswer={onAnswer ? answerFact : undefined} />
-                        <RetainedCaptures key={packet.id} packet={packet} client={client} />
+                        <RetainedCaptures key={packet.id} packet={packet} client={client} onOpenSession={() => setOpen(false)} />
                       </>
                     )}
                     {view === 'patch' && <EvidenceText value={patch?.packet.id === packet.id ? patch.patch : undefined} truncated={patch?.packet.id === packet.id ? patch.truncated : undefined} empty="Patch unavailable" />}
@@ -462,7 +464,7 @@ function useCaptureRetention({ runID, client, onRetained }: CaptureRetentionProp
   )
 }
 
-function RetainedCaptures({ packet, client }: { packet: EvidencePacket; client: Api }) {
+function RetainedCaptures({ packet, client, onOpenSession }: { packet: EvidencePacket; client: Api; onOpenSession: () => void }) {
   const expired = packet.availability === 'expired' || Boolean(packet.expires_at && Date.parse(packet.expires_at) <= Date.now())
   return (
     <div className="mt-3 space-y-2 text-ui-sm">
@@ -472,7 +474,7 @@ function RetainedCaptures({ packet, client }: { packet: EvidencePacket; client: 
       {packet.captures?.map((capture) => (
         <div key={capture.id} className="rounded border border-seam p-2">
           <CaptureMetadata capture={capture} />
-          <CaptureImage capture={capture} client={client} packetID={packet.id} unavailable={expired ? 'Expired: retained image bytes are no longer available.' : undefined} />
+          <CaptureImage capture={capture} client={client} packetID={packet.id} unavailable={expired ? 'Expired: retained image bytes are no longer available.' : undefined} onOpenSession={onOpenSession} />
         </div>
       ))}
     </div>
@@ -502,9 +504,13 @@ interface CaptureImageProps {
   client: Api
   packetID?: string
   unavailable?: string
+  /** Given on a retained capture: Annotate sends notes on it, and this opens the session after. */
+  onOpenSession?: () => void
 }
 
-function CaptureImage({ capture, client, packetID, unavailable }: CaptureImageProps) {
+function CaptureImage({ capture, client, packetID, unavailable, onOpenSession }: CaptureImageProps) {
+  const [annotating, setAnnotating] = useState(false)
+  const run = useStore((state) => state.runs[capture.run_id])
   const [url, setURL] = useState<string>()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string>()
@@ -551,7 +557,27 @@ function CaptureImage({ capture, client, packetID, unavailable }: CaptureImagePr
   return (
     <div className="mt-2 space-y-2">
       {unavailable ? <p role="status" className="text-ui-sm text-state-failed">{unavailable}</p> : (
-        <Button type="button" size="sm" variant="secondary" disabled={loading} onClick={() => void loadImage()}>{loading ? 'Loading image…' : url ? 'Reload image' : 'Load image / download'}</Button>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" variant="secondary" disabled={loading} onClick={() => void loadImage()}>{loading ? 'Loading image…' : url ? 'Reload image' : 'Load image / download'}</Button>
+          {packetID && onOpenSession && capture.content_type === 'image/png' && (
+            <>
+              <Button type="button" size="sm" variant="secondary" onClick={() => setAnnotating(true)}>Annotate</Button>
+              <Annotate
+                runID={capture.run_id}
+                packetID={packetID}
+                capture={capture}
+                session={run ? runLabel(run) : capture.run_id}
+                open={annotating}
+                onOpenChange={setAnnotating}
+                onOpenSession={() => {
+                  setAnnotating(false)
+                  onOpenSession()
+                }}
+                client={client}
+              />
+            </>
+          )}
+        </div>
       )}
       {error && <p role="alert" className="break-words text-ui-sm text-state-failed">Image unavailable (it may be missing, expired, or access may have changed): {error}</p>}
       {url && !unavailable && (

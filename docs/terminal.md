@@ -228,6 +228,8 @@ attach them.
   ([Codex](harnesses.md#codex)). **Sent** then means Codex accepted it.
 - **Send to agent** in the **Changes** view sends your diff comments as one such
   message.
+- **Annotate** on a retained capture sends your notes on it as one such
+  message ([Send notes on a capture](#send-notes-on-a-capture)).
 - `cfd message <session-id> "<text>"` (or `-` for stdin) prints the receipt:
   `delivered`, `queued for the member in control` with when it is delivered,
   or the reason it was denied or not sent. `--attach <path>` uploads a file from your computer and
@@ -256,6 +258,33 @@ session**. If **Show older** fails, **Retry** asks for the same page of notes.
 Attachments (images up to 8 MiB, other files up to 64 MiB, eight per message)
 are stored under `$HOME/.aether/terminal-images/` and
 `$HOME/.aether/terminal-files/`, and the agent receives their path.
+
+### Send notes on a capture
+
+A capture is a screenshot of a terminal or the app browser; once retained,
+it is listed under **More** > **Captures…**. Open the packet and press
+**Annotate** beside the capture. In **Notes on this capture**, click (on a
+phone, tap) the picture to place a numbered pin and write what is wrong
+there; drag a pin, or focus it and use the arrow keys (Shift moves 10
+pixels), to move it, and press **Delete** or **Remove** to take it off. Add a
+**Note for the session** if you like, then press **Send to session**. The
+session gets one message from you:
+
+```text
+Notes on capture <id> (evidence packet <id>, <width>x<height>, captured <time>, <url or terminal <id>>):
+1. At x=<x>, y=<y>: <note>
+<note for the session>
+```
+
+Coordinates are pixels of the capture, from its top left. **Sent to
+<session>** confirms it, with **Open session**. The server refuses, and the
+dialog shows the refusal with your pins kept: more than 20 pins, an empty
+pin note or one over 500 bytes, a note for the session over 2,000 bytes,
+neither a pin nor a note, a pin outside the picture, a capture not retained
+in this session (`run.capture.feedback: capture <id> is not retained in
+this session`), an ended session, and anyone who may not message the
+session. Only a person sends notes this way; the Assistant and connectors
+cannot.
 
 ## When the agent exits
 
