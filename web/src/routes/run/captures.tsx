@@ -6,6 +6,7 @@ import { api, type Api } from '@/lib/api'
 import { runLabel } from '@/lib/status'
 import type { DevArtifact, EvidencePacket, EvidencePatchResult, EvidenceTranscriptResult } from '@/lib/types'
 import { useStore } from '@/store'
+import { useAssistantActions } from '@/store/hooks'
 const emptyPackets: EvidencePacket[] = []
 
 function when(value: string): string {
@@ -510,6 +511,7 @@ interface CaptureImageProps {
 
 function CaptureImage({ capture, client, packetID, unavailable, onOpenSession }: CaptureImageProps) {
   const [annotating, setAnnotating] = useState(false)
+  const actions = useAssistantActions()
   const run = useStore((state) => state.runs[capture.run_id])
   const [url, setURL] = useState<string>()
   const [loading, setLoading] = useState(false)
@@ -559,7 +561,7 @@ function CaptureImage({ capture, client, packetID, unavailable, onOpenSession }:
       {unavailable ? <p role="status" className="text-ui-sm text-state-failed">{unavailable}</p> : (
         <div className="flex flex-wrap gap-2">
           <Button type="button" size="sm" variant="secondary" disabled={loading} onClick={() => void loadImage()}>{loading ? 'Loading image…' : url ? 'Reload image' : 'Load image / download'}</Button>
-          {packetID && onOpenSession && capture.content_type === 'image/png' && (
+          {actions && packetID && onOpenSession && capture.content_type === 'image/png' && (
             <>
               <Button type="button" size="sm" variant="secondary" onClick={() => setAnnotating(true)}>Annotate</Button>
               <Annotate

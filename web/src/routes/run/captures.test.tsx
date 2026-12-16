@@ -1,0 +1,28 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import type { DevArtifact } from '@/lib/types'
+import { CapturesDialog } from '@/routes/run/captures'
+import { useStore } from '@/store'
+import { evidencePacket, fakeApi, serverInfo, workspace } from '@/test/fixtures'
+
+const capture = { id: 'capture-1', run_id: 'run_1', source: 'terminal', content_type: 'image/png', width: 640, height: 480, bytes: 3, captured_at: '2026-12-16T09:30:00Z' } as DevArtifact
+
+afterEach(cleanup)
+
+async function openPacket(features: string[]) {
+  useStore.setState({ info: { ...serverInfo, features }, evidencePackets: {}, evidenceLoading: {}, evidenceError: {}, selectedEvidence: {} })
+  const packet = evidencePacket({ captures: [capture] })
+  const client = fakeApi({ runEvidenceList: vi.fn(async () => ({ packets: [packet] })), runEvidenceGet: vi.fn(async () => ({ packet })) })
+  render(<CapturesDialog runID="run_1" workspaceID={workspace.id} client={client} open onOpenChange={() => {}} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Open report capture' }))
+  await screen.findByText('Retained captures')
+}
+
+test('a retained capture offers Annotate only while the server option assistant-actions is on', async () => {
+  await openPacket([])
+  expect(screen.getByRole('button', { name: 'Load image / download' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Annotate' })).toBeNull()
+  cleanup()
+
+  await openPacket(['assistant-actions'])
+  expect(screen.getByRole('button', { name: 'Annotate' })).toBeTruthy()
+})

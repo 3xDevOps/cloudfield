@@ -2,11 +2,14 @@
 // sends them to the session as one message.
 
 import { expectNotes, openAnnotate, placePin, retainedCapture } from './capture-feedback'
+import { dailyOptions } from './daily-cards'
 import { dockerReachable } from './harness/server'
 import { expect, test } from './mobile'
 
 test.skip(!dockerReachable(), 'a session and its capture need a reachable Docker daemon')
 test.setTimeout(5 * 60 * 1000)
+// Notes on a capture are part of the server option assistant-actions.
+test.use({ serverOptions: dailyOptions })
 
 test('a phone taps two pins on a retained capture and sends them to the session', async ({ page, aether }) => {
   const alice = await aether.member('alice')

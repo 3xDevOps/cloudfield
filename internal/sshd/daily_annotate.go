@@ -20,9 +20,12 @@ func init() {
 
 // runCaptureFeedback posts a person's pin notes on a capture retained in
 // the session's evidence to the session, as one message from them, through
-// run.inject's path.
+// run.inject's path, while the server's assistant-actions option is on.
 func (s *Server) runCaptureFeedback(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	const method = protocol.MethodRunCaptureFeedback
+	if !s.assistantActions() {
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + ": notes on a capture need the server option assistant-actions, which is off"}
+	}
 	if caller := notAPerson(ctx); caller != "" {
 		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("%s: only a person sends notes on a capture, never %s", method, caller)}
 	}

@@ -229,7 +229,8 @@ attach them.
 - **Send to agent** in the **Changes** view sends your diff comments as one such
   message.
 - **Annotate** on a retained capture sends your notes on it as one such
-  message ([Send notes on a capture](#send-notes-on-a-capture)).
+  message ([Send notes on a capture](#send-notes-on-a-capture)), on a
+  server with the option `assistant-actions` on.
 - `cfd message <session-id> "<text>"` (or `-` for stdin) prints the receipt:
   `delivered`, `queued for the member in control` with when it is delivered,
   or the reason it was denied or not sent. `--attach <path>` uploads a file from your computer and
@@ -261,7 +262,9 @@ are stored under `$HOME/.aether/terminal-images/` and
 
 ### Send notes on a capture
 
-A capture is a screenshot of a terminal or the app browser; once retained,
+This is part of the server option `assistant-actions`
+([What the Assistant does on a card](assistant-actions.md)); with it off,
+**Annotate** does not show. A capture is a screenshot of a terminal or the app browser; once retained,
 it is listed under **More** > **Captures…**. Open the packet and press
 **Annotate** beside the capture. In **Notes on this capture**, click (on a
 phone, tap) the picture to place a numbered pin and write what is wrong

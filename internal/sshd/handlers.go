@@ -53,6 +53,9 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	if s.cfg.Logins != nil && s.cfg.LoginSignIns != nil {
 		features = append(features, protocol.FeatureCodexLogins, protocol.FeatureLogins, protocol.FeatureLoginsPerUseUnshared, protocol.FeatureLoginsShareChoice)
 	}
+	if s.cfg.AssistantActions {
+		features = append(features, protocol.FeatureAssistantActions)
+	}
 	if s.cfg.AssistantMemory {
 		features = append(features, protocol.FeatureAssistantMemory)
 	} else if rules := s.cfg.Services.MemberRules; rules != nil {

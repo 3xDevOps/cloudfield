@@ -5,6 +5,11 @@ package protocol
 // from them. Its result is a RunRoomPostResult.
 const MethodRunCaptureFeedback = "run.capture.feedback"
 
+// FeatureAssistantActions marks a server started with the assistant-actions
+// option: the Assistant's daily actions, and the person's own parts of
+// them, such as notes on a capture.
+const FeatureAssistantActions = "assistant-actions"
+
 // Limits of a capture feedback message.
 const (
 	CaptureFeedbackMaxPins      = 20

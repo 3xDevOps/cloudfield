@@ -3,6 +3,7 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -13,6 +14,8 @@ import (
 )
 
 const feedbackArtifact = "capture-feedback-artifact"
+
+func withActions(c *Config) { c.AssistantActions = true }
 
 // feedbackPacket retains one 64x48 capture of run in a new packet and
 // returns the packet's id.
@@ -61,7 +64,7 @@ func roomBodies(t *testing.T, e *testEnv) []string {
 // reference and each pin's pixel, and the same key posts once.
 func TestCaptureFeedbackSendsOneMessageAsThePersonOnce(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, nil)
+	e := newTestEnv(t, withActions)
 	packet := feedbackPacket(t, e, "packet-1", e.run.ID, nil)
 	p := protocol.RunCaptureFeedbackParams{EvidencePacketID: packet, Note: "Both on the login page.",
 		Pins: []protocol.CapturePin{{X: 0, Y: 0, Note: "The logo is cut off."}, {X: 63, Y: 47, Note: "This button overlaps the footer."}}}
@@ -84,7 +87,7 @@ func TestCaptureFeedbackSendsOneMessageAsThePersonOnce(t *testing.T) {
 // expired is not retained in this session.
 func TestCaptureFeedbackRefusesACaptureNotRetainedInTheRun(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, nil)
+	e := newTestEnv(t, withActions)
 	other := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
 	if err := e.store.CreateRun(t.Context(), other); err != nil {
 		t.Fatal(err)
@@ -118,7 +121,7 @@ func TestCaptureFeedbackRefusesACaptureNotRetainedInTheRun(t *testing.T) {
 // of the capture, from 0 to its width and height less one.
 func TestCaptureFeedbackRefusesAPinOutsideThePicture(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, nil)
+	e := newTestEnv(t, withActions)
 	packet := feedbackPacket(t, e, "packet-1", e.run.ID, nil)
 	for _, pin := range []protocol.CapturePin{{X: 64, Y: 0}, {X: 0, Y: 48}, {X: -1, Y: 3}} {
 		pin.Note = "here"
@@ -138,7 +141,7 @@ func TestCaptureFeedbackRefusesAPinOutsideThePicture(t *testing.T) {
 // overall note at most 2,000 bytes, and at least one pin or the note.
 func TestCaptureFeedbackLimits(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, nil)
+	e := newTestEnv(t, withActions)
 	packet := feedbackPacket(t, e, "packet-1", e.run.ID, nil)
 	pins := make([]protocol.CapturePin, protocol.CaptureFeedbackMaxPins+1)
 	for i := range pins {
@@ -171,7 +174,7 @@ func TestCaptureFeedbackLimits(t *testing.T) {
 // cannot either.
 func TestCaptureFeedbackIsPersonOnly(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, nil)
+	e := newTestEnv(t, withActions)
 	packet := feedbackPacket(t, e, "packet-1", e.run.ID, nil)
 	p := protocol.RunCaptureFeedbackParams{EvidencePacketID: packet, Note: "look"}
 	raw, _ := json.Marshal(protocol.RunCaptureFeedbackParams{RunID: string(e.run.ID), EvidencePacketID: packet, ArtifactID: feedbackArtifact, Note: "look", IdempotencyKey: "k"})
@@ -195,7 +198,7 @@ func TestCaptureFeedbackIsPersonOnly(t *testing.T) {
 // notes, as it takes no message.
 func TestCaptureFeedbackRefusesAnEndedSession(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, nil)
+	e := newTestEnv(t, withActions)
 	packet := feedbackPacket(t, e, "packet-1", e.run.ID, nil)
 	if _, err := e.store.UpdateRunStatus(t.Context(), e.run.ID, domain.RunMerged, "closed", "", nil, nil); err != nil {
 		t.Fatal(err)
@@ -206,5 +209,25 @@ func TestCaptureFeedbackRefusesAnEndedSession(t *testing.T) {
 	}
 	if got := roomBodies(t, e); len(got) != 0 {
 		t.Fatalf("refused feedback posted %q", got)
+	}
+}
+
+// TestCaptureFeedbackNeedsAssistantActions: notes on a capture are part of
+// the server option assistant-actions; while it is off the method is
+// refused and server.info does not list the feature.
+func TestCaptureFeedbackNeedsAssistantActions(t *testing.T) {
+	t.Parallel()
+	for _, on := range []bool{false, true} {
+		e := newTestEnv(t, func(c *Config) { c.AssistantActions = on })
+		packet := feedbackPacket(t, e, "packet-1", e.run.ID, nil)
+		perr := feedback(t.Context(), e, e.member.ID, protocol.RunCaptureFeedbackParams{EvidencePacketID: packet, Note: "look"})
+		want := protocol.MethodRunCaptureFeedback + ": notes on a capture need the server option assistant-actions, which is off"
+		if on != (perr == nil) || (!on && (perr.Code != protocol.CodeDenied || perr.Message != want)) {
+			t.Fatalf("feedback with assistant-actions %v = %v; want refused %q only while off", on, perr, want)
+		}
+		var info protocol.ServerInfoResult
+		if err := handlerCallJSON(t, e, e.member.ID, protocol.MethodServerInfo, struct{}{}, &info); err != nil || slices.Contains(info.Features, protocol.FeatureAssistantActions) != on {
+			t.Fatalf("server.info features with assistant-actions %v = %v, %v", on, info.Features, err)
+		}
 	}
 }
