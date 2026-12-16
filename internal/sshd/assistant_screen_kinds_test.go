@@ -428,3 +428,82 @@ func TestUpdateRowLeavesTheRequestWaiting(t *testing.T) {
 			[]string{protocol.PresentShown, protocol.PresentDismissed}[i])
 	}
 }
+
+// screenBeforeReplaces is protocol.Screen as clients built before its
+// Replaces field decode it.
+type screenBeforeReplaces struct {
+	RequestID   string                 `json:"request_id,omitempty"`
+	Kind        string                 `json:"kind"`
+	State       string                 `json:"state"`
+	WorkspaceID string                 `json:"workspace_id"`
+	Reason      string                 `json:"reason,omitempty"`
+	Refusal     string                 `json:"refusal,omitempty"`
+	RuleID      string                 `json:"rule_id,omitempty"`
+	Rule        *protocol.ScreenRule   `json:"rule,omitempty"`
+	Memory      *protocol.ScreenMemory `json:"memory,omitempty"`
+}
+
+// TestReplacementReadsAsBeforeForAnOlderClient: a client built before the
+// replaces field decodes a replacement screen item to the same fields as
+// the current shape does, and with -assistant-screens off every client
+// receives the item as before plus that one field.
+func TestReplacementReadsAsBeforeForAnOlderClient(t *testing.T) {
+	t.Parallel()
+	req := store.PresentRequest{ID: "prs-1", WorkspaceID: "ws-shop"}
+	saved := &protocol.ScreenRule{Words: screenWords, Sentence: screenWords, Enforcement: protocol.MemberRuleJudged}
+	var items []acphost.Item
+	for i, state := range []string{protocol.PresentShown, protocol.PresentDismissed, protocol.PresentClosed, protocol.PresentWithdrawn} {
+		items = append(items, screenItem(int64(i+1), present.Replaced(req, state, "rule-1", saved)))
+	}
+	for _, it := range items {
+		raw, err := json.Marshal(it)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var older struct {
+			Screen screenBeforeReplaces `json:"screen"`
+		}
+		var current struct {
+			Screen protocol.Screen `json:"screen"`
+		}
+		if err := json.Unmarshal(raw, &older); err != nil {
+			t.Fatalf("an older client cannot decode %s: %v", raw, err)
+		}
+		if err := json.Unmarshal(raw, &current); err != nil {
+			t.Fatal(err)
+		}
+		c := current.Screen
+		c.Replaces = false
+		olderJSON, _ := json.Marshal(older.Screen)
+		currentJSON, _ := json.Marshal(c)
+		if !current.Screen.Replaces || string(olderJSON) != string(currentJSON) {
+			t.Fatalf("an older client reads %s from %s; the current shape reads %s", olderJSON, raw, currentJSON)
+		}
+	}
+
+	e := screenEnv(t, screenConversation{items: items, replay: 2}, false)
+	before := func(it acphost.Item) string {
+		sc := *it.Screen
+		sc.Replaces = false
+		it.Screen = &sc
+		b, err := json.Marshal(it)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	sameBut := func(where string, raw []byte, it acphost.Item) {
+		t.Helper()
+		got := strings.Replace(string(raw), `,"replaces":true`, "", 1)
+		if got == string(raw) || got != before(it) {
+			t.Fatalf("%s sends %s; want %s plus replaces", where, raw, before(it))
+		}
+	}
+	for i, raw := range streamedItems(t, e, protocol.AssistantStreamRequest{}, len(items)) {
+		sameBut("the stream", raw, items[i])
+	}
+	for i, raw := range historyItems(t, e, `{}`) {
+		sameBut("assistant.history", raw, items[i])
+		sameBut("assistant.item", readItem(t, e, itemWith(int64(i+1), nil)), items[i])
+	}
+}
