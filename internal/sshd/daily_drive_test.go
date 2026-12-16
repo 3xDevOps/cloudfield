@@ -1,11 +1,16 @@
 package sshd
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -696,6 +701,53 @@ func TestTerminalStartCardNamesHomeAndSignIn(t *testing.T) {
 	}
 }
 
+// TestTerminalStartCardNamesTheHomeAfterAHandoff: a handed-off session's
+// shell runs in its launcher's home, which its card shows and pins.
+func TestTerminalStartCardNamesTheHomeAfterAHandoff(t *testing.T) {
+	t.Parallel()
+	e, _ := newDriveEnv(t)
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	if _, err := e.db.ShareAccount(t.Context(), e.member.ID, bob.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.run.HomeMemberID, e.run.MemberID = e.member.ID, bob.ID
+	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
+		t.Fatal(err)
+	}
+	card, perr := driveCard(t, e, bob.ID, protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalStart, RunID: string(e.run.ID)})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	lines := map[string]string{}
+	for _, l := range card.Card.Lines {
+		lines[l.Label] = l.Value
+	}
+	home := cmp.Or(e.member.DisplayName, string(e.member.ID))
+	if lines["Session"] != "yours" || lines["Runs as"] != home+", with their home and git identity" || lines["Agent sign-in"] != home+"'s" {
+		t.Fatalf("start card lines = %+v", card.Card.Lines)
+	}
+	if factValueOf(card.Card.Facts, "member") != string(e.member.ID) {
+		t.Fatalf("start card facts = %+v", card.Card.Facts)
+	}
+	moved := card.Card
+	moved.Facts = slices.Clone(card.Card.Facts)
+	for i := range moved.Facts {
+		if moved.Facts[i].Name == "member" {
+			moved.Facts[i].Value = string(bob.ID)
+		}
+	}
+	if drivePin(&driveChange{card: moved}) == drivePin(&driveChange{card: card.Card}) {
+		t.Fatal("the start card's pin leaves out whose home the shell runs in")
+	}
+	e.run.AccountMemberID = bob.ID
+	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := runDrive(t, e, bob.ID, "card-sign-in-moved", card, card.Params); perr == nil || perr.Code != protocol.CodeConflict {
+		t.Fatalf("start after the agent sign-in changed = %+v, want refused", perr)
+	}
+}
+
 // TestTerminalStopNeedsAConfirmedEnd: a stop succeeds only when the
 // terminal's process is seen to end; one that times out first fails.
 func TestTerminalStopNeedsAConfirmedEnd(t *testing.T) {
@@ -704,30 +756,85 @@ func TestTerminalStopNeedsAConfirmedEnd(t *testing.T) {
 	dev.stopLate = true
 	card := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalStop, RunID: string(e.run.ID), Terminal: "shell"})
 	_, perr := runDrive(t, e, e.member.ID, "card-stop-late", card, card.Params)
-	if want := "Stopped at step 1: terminal shell did not confirm that its process ended; it may still be running"; perr == nil || perr.Message != want {
+	if want := "Stop not confirmed: terminal shell's process was not seen to end; it may still be running."; perr == nil || perr.Message != want {
 		t.Fatalf("stop that timed out = %+v, want %q", perr, want)
 	}
 	surfaceFree(t, e, shellOne)
+	entries, err := e.db.ListAudit(t.Context(), store.AuditQuery{Member: e.member.ID, Method: protocol.MethodDailyDrive, Limit: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Code != protocol.CodeStopUnconfirmed || entries[0].Approval != store.ApprovalCard || entries[0].CardID != "card-stop-late" {
+		t.Fatalf("audit = %+v, want a stop not confirmed (%d) from card-stop-late", entries, protocol.CodeStopUnconfirmed)
+	}
+}
+
+// TestOnlyAnUnconfirmedStopWritesItsCode: the code of a stop whose end was
+// not seen is written by that failure alone, so its audit rows can be told
+// apart from every other failure.
+func TestOnlyAnUnconfirmedStopWritesItsCode(t *testing.T) {
+	t.Parallel()
+	fset := token.NewFileSet()
+	var sites []string
+	for _, dir := range []string{".", "../protocol", "../scheduler", "../assistant", "../assistant/tools", "../ops", "../control"} {
+		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range files {
+			if strings.HasSuffix(name, "_test.go") {
+				continue
+			}
+			f, err := parser.ParseFile(fset, name, nil, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ast.Inspect(f, func(n ast.Node) bool {
+				if id, ok := n.(*ast.Ident); ok && id.Name == "CodeStopUnconfirmed" {
+					sites = append(sites, fset.Position(id.Pos()).String())
+				}
+				return true
+			})
+		}
+	}
+	if len(sites) != 2 {
+		t.Fatalf("CodeStopUnconfirmed appears at %q, want its definition and the unconfirmed stop only", sites)
+	}
+	codes := []int{protocol.CodeParse, protocol.CodeInvalidRequest, protocol.CodeMethodNotFound, protocol.CodeInvalidParams, protocol.CodeInternal,
+		protocol.CodeNotFound, protocol.CodeDenied, protocol.CodeInvalidState, protocol.CodeConflict, protocol.CodeUnavailable, protocol.CodeUpgradeRequired}
+	if slices.Contains(codes, protocol.CodeStopUnconfirmed) {
+		t.Fatalf("CodeStopUnconfirmed %d is another code too", protocol.CodeStopUnconfirmed)
+	}
 }
 
 // TestDriveCardRunsAfterARetitle: the session's title, shown on the card,
 // is no part of what the approved call checks, for a terminal and for the
-// browser.
+// browser, whatever words the title shares with the card.
 func TestDriveCardRunsAfterARetitle(t *testing.T) {
 	t.Parallel()
-	e, _ := newDriveEnv(t)
-	cards := []protocol.DailyDriveCardResult{
-		mustDriveCard(t, e, e.shellSteps(resizeSteps(100, 30)...)),
-		mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Node: "n2"})),
-	}
-	e.run.Title = "Renamed while the card waited"
-	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
-		t.Fatal(err)
-	}
-	for i, card := range cards {
-		if _, perr := runDrive(t, e, e.member.ID, fmt.Sprintf("card-retitled-%d", i), card, card.Params); perr != nil {
-			t.Errorf("%s after a retitle = %+v", card.Card.Title, perr)
-		}
+	for _, title := range []string{"", "terminal", "shell", "browser", "Start a terminal"} {
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+			e, _ := newDriveEnv(t)
+			e.run.Title = title
+			if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
+				t.Fatal(err)
+			}
+			cards := []protocol.DailyDriveCardResult{
+				mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalStart, RunID: string(e.run.ID)}),
+				mustDriveCard(t, e, e.shellSteps(resizeSteps(100, 30)...)),
+				mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"})),
+			}
+			e.run.Title = "Renamed while the card waited"
+			if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
+				t.Fatal(err)
+			}
+			for i, card := range cards {
+				if _, perr := runDrive(t, e, e.member.ID, fmt.Sprintf("card-retitled-%d", i), card, card.Params); perr != nil {
+					t.Errorf("%s after a retitle = %+v", card.Card.Title, perr)
+				}
+			}
+		})
 	}
 }
 
@@ -788,5 +895,141 @@ func TestDailyDriveStopBeforeTheBatchStarts(t *testing.T) {
 	}
 	if got := dev.sent(""); len(got) != 0 {
 		t.Fatalf("a stopped batch sent %v", got)
+	}
+}
+
+// stopsApproved is an Assistant that records the Stops of approved cards.
+type stopsApproved struct {
+	AssistantService
+	mu      sync.Mutex
+	stopped []string
+}
+
+func (a *stopsApproved) StopApproved(_ context.Context, _ domain.MemberID, id, why string) (bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.stopped = append(a.stopped, id+": "+why)
+	return true, nil
+}
+
+func pressDriveStop(t *testing.T, e *testEnv, id string) string {
+	t.Helper()
+	raw, perr := e.srv.dispatch(t.Context(), e.member.ID, protocol.MethodDailyDriveStop, repoParams(t, protocol.DailyDriveStopParams{CardID: id}))
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	return string(raw)
+}
+
+// TestDailyDriveStopOnAnApprovedCard: a Stop taken while the card is
+// approved and not yet running ends the card before anything claims it.
+func TestDailyDriveStopOnAnApprovedCard(t *testing.T) {
+	t.Parallel()
+	e, _ := newDriveEnv(t)
+	svc := &stopsApproved{}
+	e.srv.cfg.Services.Assistant = svc
+	card := mustDriveCard(t, e, e.shellSteps(resizeSteps(100, 30)...))
+	runningDriveCard(t, e, e.member.ID, "card-approved", card, card.Params)
+	if ok, err := e.db.MoveAssistantCard(t.Context(), e.member.ID, "card-approved", []string{protocol.AssistantCardRunning}, store.AssistantCardMove{State: protocol.AssistantCardApproved}); err != nil || !ok {
+		t.Fatalf("move to approved = %v, %v", ok, err)
+	}
+	if got := pressDriveStop(t, e, "card-approved"); got != `{"stopped":true}` {
+		t.Fatalf("Stop on the approved card = %s", got)
+	}
+	if want := []string{"card-approved: Stopped: you pressed Stop."}; !slices.Equal(svc.stopped, want) {
+		t.Fatalf("Stops = %q, want %q", svc.stopped, want)
+	}
+}
+
+// TestDailyDriveStopAfterTheBatchEnded: a Stop after the batch's last
+// step, while its card still reads running, has nothing to stop.
+func TestDailyDriveStopAfterTheBatchEnded(t *testing.T) {
+	t.Parallel()
+	e, _ := newDriveEnv(t)
+	card := mustDriveCard(t, e, e.shellSteps(resizeSteps(100, 30)...))
+	if _, perr := runDrive(t, e, e.member.ID, "card-ended", card, card.Params); perr != nil {
+		t.Fatal(perr)
+	}
+	if got := pressDriveStop(t, e, "card-ended"); got != `{"stopped":false}` {
+		t.Fatalf("Stop after the batch ended = %s", got)
+	}
+}
+
+// TestKeptDriveStopsExpire: a kept Stop whose call never arrives goes on
+// its own.
+func TestKeptDriveStopsExpire(t *testing.T) {
+	t.Parallel()
+	var b driveBatches
+	b.keep("mem-1", "card-1", time.Now().Add(-driveStopKept))
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		b.mu.Lock()
+		n := len(b.stopped)
+		b.mu.Unlock()
+		if n == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("a kept Stop past its time is still kept")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// offDuringRead turns the Assistant off while the batch reads read, once
+// dev has sent a step, and fails that read as the ended call makes it.
+type offDuringRead struct {
+	store.Store
+	srv    *Server
+	dev    *driveDev
+	read   string
+	member domain.MemberID
+	once   sync.Once
+}
+
+func (g *offDuringRead) end(ctx context.Context, read string) error {
+	g.dev.mu.Lock()
+	sent := g.dev.steps
+	g.dev.mu.Unlock()
+	var err error
+	if read == g.read && sent == 1 {
+		g.once.Do(func() {
+			g.srv.drives.endAll(g.member, errDriveOff)
+			err = fmt.Errorf("store: read %s: %w", read, ctx.Err())
+		})
+	}
+	return err
+}
+
+func (g *offDuringRead) AssistantSettings(ctx context.Context, member domain.MemberID) (store.AssistantSettings, error) {
+	if err := g.end(ctx, "settings"); err != nil {
+		return store.AssistantSettings{}, err
+	}
+	return g.Store.AssistantSettings(ctx, member)
+}
+
+func (g *offDuringRead) GetPause(ctx context.Context, member domain.MemberID) (*store.Pause, error) {
+	if err := g.end(ctx, "pause"); err != nil {
+		return nil, err
+	}
+	return g.Store.GetPause(ctx, member)
+}
+
+// TestDriveOffDuringItsChecksKeepsTheStepsRun: Assistant Off that ends a
+// batch while it reads the Assistant's settings or pause before a step
+// ends it before that step, with the steps it ran kept.
+func TestDriveOffDuringItsChecksKeepsTheStepsRun(t *testing.T) {
+	t.Parallel()
+	for _, read := range []string{"settings", "pause"} {
+		t.Run(read, func(t *testing.T) {
+			t.Parallel()
+			e, dev := newDriveEnv(t)
+			card := mustDriveCard(t, e, e.shellSteps(resizeSteps(100, 30, 110, 32, 120, 34)...))
+			e.srv.cfg.Store = &offDuringRead{Store: e.store, srv: e.srv, dev: dev, read: read, member: e.member.ID}
+			_, perr := runDrive(t, e, e.member.ID, "card-off-in-"+read, card, card.Params)
+			if want := "Stopped at step 2: the Assistant was turned off."; perr == nil || perr.Message != want {
+				t.Fatalf("Off during the %s read = %+v, want %q", read, perr, want)
+			}
+		})
 	}
 }

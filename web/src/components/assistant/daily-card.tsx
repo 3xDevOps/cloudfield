@@ -313,6 +313,7 @@ export function DailyEndedCard({ card, end, onDismiss, onAskAgain, askedAt }: {
   const past = end.state !== 'done'
   // A batch that stopped part way ran its first steps: it did not fail to start.
   const stopped = drive && end.state === 'stale' && end.why.startsWith('Stopped')
+  const unconfirmed = drive && end.state === 'stale' && end.why.startsWith('Stop not confirmed:')
   return (
     <RequestCard
       aria-label={daily.title}
@@ -320,7 +321,7 @@ export function DailyEndedCard({ card, end, onDismiss, onAskAgain, askedAt }: {
       avatar={<IconTile aria-hidden><AgentGlyph agent={harness} className="size-4" /></IconTile>}
       title={slashed(daily.title)}
       source={<DailySource method={card.method} daily={daily} />}
-      meta={stopped ? 'stopped' : end.state === 'stale' ? 'can no longer run' : end.state === 'expired' ? 'expired' : undefined}
+      meta={stopped ? 'stopped' : unconfirmed ? 'not confirmed' : end.state === 'stale' ? 'can no longer run' : end.state === 'expired' ? 'expired' : undefined}
       footer={(
         <RequestFooter className="static">
           {end.state === 'done' ? (
@@ -333,7 +334,7 @@ export function DailyEndedCard({ card, end, onDismiss, onAskAgain, askedAt }: {
             </div>
           ) : (
             <div className="text-ui-sm break-words">
-              {stopped ? <p className="font-medium">{end.why}</p> : end.state === 'stale' ? (
+              {stopped || unconfirmed ? <p className="font-medium">{end.why}</p> : end.state === 'stale' ? (
                 <>
                   <p><b className="font-medium">Can no longer run.</b> <span>{end.why}</span></p>
                   {end.detail && <p className="text-muted">{end.detail}</p>}

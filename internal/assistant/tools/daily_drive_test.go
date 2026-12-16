@@ -110,3 +110,34 @@ func TestTerminalStepsStayWithThePerson(t *testing.T) {
 		t.Fatalf("card read with %s (%v), want the command passed to the server", caller.params[protocol.MethodDailyDriveCard], err)
 	}
 }
+
+// TestDailyBrowserCardRead: a browser or captures card is read with every
+// field the Assistant sent but the incarnation, page and pin, which the
+// server sets.
+func TestDailyBrowserCardRead(t *testing.T) {
+	for _, params := range []string{
+		`{"action":"browser_steps","run_id":"run-1","steps":[{"kind":"click","role":"button","name":"Sign in"}],"incarnation":"forged","page_id":"forged","pin":"forged"}`,
+		`{"action":"browser_open","run_id":"run-1","url":"http://localhost:3000/"}`,
+		`{"action":"captures_keep","run_id":"run-1","capture_ids":["cap-1"],"notes":"Sign-in works"}`,
+	} {
+		caller := &driveCards{card: resizeCard, pinned: json.RawMessage(params)}
+		s := &Server{Caller: caller, Member: "m1", Access: true, Actions: true}
+		c := protocol.AssistantConfirmation{Method: protocol.MethodDailyDrive, Params: json.RawMessage(params)}
+		if rpcErr := s.Summarize(t.Context(), &c); rpcErr != nil {
+			t.Fatalf("%s: %v", params, rpcErr)
+		}
+		var sent, given map[string]any
+		if err := json.Unmarshal(caller.params[protocol.MethodDailyDriveCard], &sent); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(params), &given); err != nil {
+			t.Fatal(err)
+		}
+		for _, server := range []string{"incarnation", "page_id", "pin"} {
+			delete(given, server)
+		}
+		if !reflect.DeepEqual(sent, given) {
+			t.Errorf("card read with %v, want %v", sent, given)
+		}
+	}
+}

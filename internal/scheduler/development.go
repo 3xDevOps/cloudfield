@@ -132,12 +132,20 @@ func (e *supervised) noSandboxRefusal() error {
 	return errNoSandbox
 }
 
+// noSandboxBuild marks a call that builds no sandbox for a session that has
+// none.
+type noSandboxBuild struct{}
+
+func withoutSandboxBuild(ctx context.Context) context.Context {
+	return context.WithValue(ctx, noSandboxBuild{}, true)
+}
+
 // startingSandbox is what a call that cannot wait answers for run when its
 // session has no sandbox it can use, nil when it has one or is ending. The
 // call is the first use that starts the build, which goes on after it. It
 // starts none for a paused session, nor after a start that failed, which a
 // person's Resume tries again.
-func (s *Scheduler) startingSandbox(run domain.RunID) error {
+func (s *Scheduler) startingSandbox(ctx context.Context, run domain.RunID) error {
 	s.mu.Lock()
 	entry := s.runs[run]
 	if entry == nil || !entry.noSandbox() || entry.status.Terminal() || entry.finalizing || entry.killRequested || entry.ending > 0 {
@@ -155,6 +163,9 @@ func (s *Scheduler) startingSandbox(run domain.RunID) error {
 		return fmt.Errorf("%w: "+diskRemovedRefusal, ErrNoLiveEnvironment, failed)
 	case failed != "":
 		return fmt.Errorf("%w: the session's sandbox did not start; resume the session to try again: %s", ErrNoLiveEnvironment, failed)
+	}
+	if ctx.Value(noSandboxBuild{}) != nil {
+		return errSandboxNotLive
 	}
 	s.goMove(func() {
 		if err := s.wake(s.superCtx, entry); err != nil {
@@ -357,15 +368,9 @@ func (s *Scheduler) CallDevelopment(ctx context.Context, id domain.RunID, p cont
 		protocol.MethodDevBrowserWait:
 		if p.Kind == control.PrincipalAssistant {
 			// A card shows a session as it is; running it builds no sandbox.
-			s.mu.Lock()
-			entry := s.runs[id]
-			absent := entry != nil && entry.noSandbox() && !entry.status.Terminal()
-			s.mu.Unlock()
-			if absent {
-				return nil, fmt.Errorf("%w: the session has no sandbox; resume it first", ErrNoLiveEnvironment)
-			}
+			ctx = withoutSandboxBuild(ctx)
 		}
-		if err := s.startingSandbox(id); err != nil {
+		if err := s.startingSandbox(ctx, id); err != nil {
 			return nil, err
 		}
 		awake, err := s.holdAwake(ctx, id)

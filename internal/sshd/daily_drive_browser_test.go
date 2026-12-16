@@ -215,18 +215,33 @@ func browserFree(t *testing.T, e *testEnv, session string) {
 	}
 }
 
-// TestDailyBrowserNodeChangedRefused: each step's node is in the snapshot
-// the card was made from, and shown by its role and name; a node no longer
-// in the page at run refuses the batch and sends nothing.
+// TestDailyBrowserNodeChangedRefused: a step names its node by role and
+// name, as the snapshot the card was made from shows it once, and the card
+// pins that node; a node no longer in the page at run refuses the batch and
+// sends nothing.
 func TestDailyBrowserNodeChangedRefused(t *testing.T) {
 	t.Parallel()
 	e, dev := newDriveEnv(t)
-	if _, perr := driveCard(t, e, e.member.ID, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Node: "n9"})); perr == nil || perr.Code != protocol.CodeInvalidParams {
+	if _, perr := driveCard(t, e, e.member.ID, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "link", Name: "Made up"})); perr == nil ||
+		perr.Message != "daily.drive: step 1: the page shows no link Made up" {
 		t.Errorf("card naming a node not in the snapshot = %+v, want refused", perr)
 	}
+	if _, perr := driveCard(t, e, e.member.ID, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Node: "n2"})); perr == nil || perr.Code != protocol.CodeInvalidParams {
+		t.Errorf("card naming a node by id = %+v, want refused", perr)
+	}
+	dev.mu.Lock()
+	dev.browser.nodes = append(dev.browser.nodes, protocol.DevBrowserNode{NodeID: "n4", Role: "button", Name: "Sign in"})
+	dev.mu.Unlock()
+	if _, perr := driveCard(t, e, e.member.ID, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"})); perr == nil ||
+		perr.Message != "daily.drive: step 1: the page shows 2 button Sign in; name one it shows once" {
+		t.Errorf("card naming a node the page shows twice = %+v, want refused", perr)
+	}
+	dev.mu.Lock()
+	dev.browser.nodes = dev.browser.nodes[:3]
+	dev.mu.Unlock()
 	card := mustDriveCard(t, e, e.browserSteps(
-		protocol.DailyStep{Kind: protocol.DailyStepSelect, Node: "n3", Values: []string{"Platform"}},
-		protocol.DailyStep{Kind: protocol.DailyStepClick, Node: "n2", Role: "link", Name: "Made up"},
+		protocol.DailyStep{Kind: protocol.DailyStepSelect, Role: "combobox", Name: "Team", Values: []string{"Platform"}},
+		protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"},
 	))
 	rows := card.Card.Body.Rows
 	if len(rows) != 3 || !slices.Equal(rows[1], []string{"1", `select_option: combobox Team: "Platform"`}) || !slices.Equal(rows[2], []string{"2", "click: button Sign in"}) {
@@ -293,7 +308,7 @@ func TestAssistantBrowserLeaseRules(t *testing.T) {
 			t.Parallel()
 			e, dev := newDriveEnv(t)
 			card := mustDriveCard(t, e, e.browserSteps(
-				protocol.DailyStep{Kind: protocol.DailyStepClick, Node: "n2"},
+				protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"},
 				protocol.DailyStep{Kind: protocol.DailyStepViewport, Width: 390, Height: 844},
 				protocol.DailyStep{Kind: protocol.DailyStepNavigate, Direction: "reload"},
 			))
@@ -325,7 +340,7 @@ func TestDailyBrowserBatchSendsTheCardSteps(t *testing.T) {
 	e, dev := newDriveEnv(t)
 	card := mustDriveCard(t, e, e.browserSteps(
 		protocol.DailyStep{Kind: protocol.DailyStepNavigate, URL: "http://localhost:3000/settings"},
-		protocol.DailyStep{Kind: protocol.DailyStepWait, Condition: "text", Text: "Settings"},
+		protocol.DailyStep{Kind: protocol.DailyStepWait, Condition: "text", Match: "Settings"},
 		protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 400},
 	))
 	if got := card.Card.Body.Rows; len(got) != 4 || got[1][1] != "navigate: http://localhost:3000/settings" || got[2][1] != `wait for text: "Settings"` || got[3][1] != "scroll by 0, 400" {
@@ -367,7 +382,7 @@ func TestDailyBrowserStepsStayWithThePerson(t *testing.T) {
 	t.Parallel()
 	e, dev := newDriveEnv(t)
 	for _, kind := range []string{"fill", "key", "text", "paste", "pointer", "touch"} {
-		raw := json.RawMessage(`{"action":"browser_steps","run_id":"` + string(e.run.ID) + `","steps":[{"kind":"` + kind + `","node_id":"n1"}]}`)
+		raw := json.RawMessage(`{"action":"browser_steps","run_id":"` + string(e.run.ID) + `","steps":[{"kind":"` + kind + `","role":"textbox","name":"Email"}]}`)
 		if _, perr := e.srv.AssistantLocal(e.member.ID).Call(t.Context(), protocol.MethodDailyDriveCard, raw); perr == nil || perr.Code != protocol.CodeDenied || perr.Message != browserTypingRefusal {
 			t.Errorf("%s step = %+v, want %q", kind, perr, browserTypingRefusal)
 		}

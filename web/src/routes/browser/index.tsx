@@ -145,6 +145,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   const driverName = driverMember ? memberName({ members, mergedInto }, other?.member_id ?? '') : 'Another member'
   const driver = !other ? ''
     : other.kind === 'run_agent' ? 'The agent is driving'
+      : other.kind === 'assistant' ? 'The Assistant is driving'
       : other.member_id === self ? 'You are driving in another tab'
         : `${driverName} is driving`
   const latest = useRef({ surface, other, driver, page, status, target })
@@ -643,7 +644,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
       )}
       {other && (
         <div role="status" className="flex min-w-0 basis-full items-center gap-2 px-1 @2xl:basis-auto">
-          {other.kind === 'run_agent'
+          {other.kind === 'run_agent' || other.kind === 'assistant'
             ? <Bot aria-hidden className="size-3.5 shrink-0 text-muted" />
             : <Avatar name={driverName} color={driverMember?.color} />}
           <span className="min-w-0 flex-1 truncate text-ui-sm text-muted">{driver}</span>

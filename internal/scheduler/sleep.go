@@ -344,6 +344,9 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 				return failed
 			}
 			continue
+		case entry.gone && ctx.Value(noSandboxBuild{}) != nil:
+			s.mu.Unlock()
+			return errSandboxNotLive
 		case entry.gone:
 			// A new sandbox has its whole time from its start, so a release
 			// does not take it before the turn it was started for begins.

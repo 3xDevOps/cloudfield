@@ -133,3 +133,72 @@ test('a card approved after its turn ended still shows Stop while it runs', asyn
   await running.getByRole('button', { name: 'Stop' }).click()
   await expect(running).toContainText('Stopping before the next step.')
 })
+
+test('on a phone, Stop on a card approved and not yet running ends it before any step', async ({ page, aether }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const { alice } = await shop(aether)
+  const stops: unknown[] = []
+  await page.route('**/api/v1/daily.drive.stop', (route) => {
+    stops.push(route.request().postDataJSON())
+    return route.fulfill({ json: { stopped: true } })
+  })
+  const planted = await plantDaily(page)
+  await page.goto(`${alice.url}&assistant=1`)
+  await planted.connected()
+  planted.raise(resizeCard)
+  const assistant = page.locator('#assistant')
+  await assistant.getByRole('group', { name: `Approve this action? ${resizeCard.summary}` }).getByRole('button', { name: 'Resize' }).click()
+  await expect.poll(() => planted.confirmed.length).toBe(1)
+  planted.approve(resizeCard, 'approved')
+  const stop = assistant.getByRole('group', { name: `Approved, running: ${resizeCard.summary}` }).getByRole('button', { name: 'Stop' })
+  await expect(stop).toBeInViewport()
+  await stop.click()
+  await expect.poll(() => stops).toEqual([{ card_id: resizeCard.id }])
+  await expect(assistant).toContainText('Stopping before the next step.')
+
+  planted.end(resizeCard, 'failed', 'Stopped: you pressed Stop.')
+  const card = assistant.getByRole('group', { name: resizeCard.daily.title, exact: true })
+  await expect(card).toContainText('Stopped: you pressed Stop.')
+  await expect(step(card, '1')).toBeVisible()
+  await expect(step(card, '✓ 1')).toBeHidden()
+})
+
+const browserCard: Card = {
+  id: 'card-browser',
+  method: 'daily.drive',
+  tool: 'aether_session_drive',
+  input: { action: 'browser_steps', run_id: runID, steps: [{ kind: 'click', role: 'button', name: 'Sign in' }, { kind: 'wait', condition: 'text', match: 'Signed in' }] },
+  summary: `Use the browser in session ${runID}`,
+  daily: {
+    title: `Use the browser in ${label}`,
+    target: { kind: 'run', id: runID, label },
+    lines: [{ label: 'Session', value: 'yours' }, { label: 'Page', value: 'http://localhost:3000/login' }, { label: 'Title', value: 'Sign in' }],
+    body: { kind: 'table', label: 'Steps', rows: [['Step', 'Exactly what is sent'], ['1', 'click: button Sign in'], ['2', 'wait for text: "Signed in"']] },
+    facts: [{ name: 'incarnation', label: 'Browser incarnation', value: '5c2e8a91f04d3b7e6a1c9d2f30415263' }, { name: 'page_revision', label: 'Page revision', value: '4' }],
+    confirm: 'Use the browser',
+    warning: 'Takes the browser only if nobody is driving it, for at most 2 minutes.',
+  },
+}
+
+test('a browser batch on a phone shows its steps whole, keeps Stop in sight, and marks the steps it sent', async ({ page, aether }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const { alice } = await shop(aether)
+  const planted = await plantDaily(page)
+  await page.goto(`${alice.url}&assistant=1`)
+  await planted.connected()
+  planted.raise(browserCard)
+  const assistant = page.locator('#assistant')
+  const asked = assistant.getByRole('group', { name: `Approve this action? ${browserCard.summary}` })
+  await expect(asked).toContainText('click: button Sign in')
+  await expect(asked).toContainText('wait for text: "Signed in"')
+  await asked.getByRole('button', { name: 'Use the browser' }).click()
+  await expect.poll(() => planted.confirmed.length).toBe(1)
+  planted.approve(browserCard)
+  const card = assistant.getByRole('group', { name: browserCard.daily.title, exact: true })
+  const stop = card.getByRole('button', { name: 'Stop' })
+  await expect(stop).toBeInViewport()
+  planted.end(browserCard, 'failed', 'Stopped at step 2: Pat took over.')
+  await expect(card).toContainText('Stopped at step 2: Pat took over.')
+  await expect(step(card, '✓ 1')).toBeVisible()
+  await expect(step(card, '2')).toBeVisible()
+})

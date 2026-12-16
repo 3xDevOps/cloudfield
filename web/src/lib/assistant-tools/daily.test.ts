@@ -72,6 +72,11 @@ const designed: Record<string, Record<string, string>> = {
     terminal_start: 'daily.drive',
     terminal_steps: 'daily.drive',
     terminal_stop: 'daily.drive',
+    browser_open: 'daily.drive',
+    browser_steps: 'daily.drive',
+    browser_close: 'daily.drive',
+    captures_keep: 'daily.drive',
+    captures_delete: 'daily.drive',
   },
   aether_team_knowledge: {
     list: 'daily.knowledge.read',
@@ -136,6 +141,11 @@ describe('daily tool rows', () => {
     ['aether_session_drive', { action: 'terminal_start', run_id: 'r1' }, 'Started a terminal in session Fix login'],
     ['aether_session_drive', { action: 'terminal_steps', run_id: 'r1', terminal_id: 'tab-1', steps: [{ kind: 'resize', cols: 120, rows: 40 }] }, 'Resized terminal tab-1 in session Fix login'],
     ['aether_session_drive', { action: 'terminal_stop', run_id: 'r1', terminal_id: 'tab-1' }, 'Stopped terminal tab-1 in session Fix login'],
+    ['aether_session_drive', { action: 'browser_open', run_id: 'r1', url: 'http://localhost:3000/' }, 'Opened the browser in session Fix login'],
+    ['aether_session_drive', { action: 'browser_steps', run_id: 'r1', steps: [{ kind: 'click', role: 'button', name: 'Sign in' }] }, 'Used the browser in session Fix login'],
+    ['aether_session_drive', { action: 'browser_close', run_id: 'r1' }, 'Closed the browser in session Fix login'],
+    ['aether_session_drive', { action: 'captures_keep', run_id: 'r1', capture_ids: ['c1', 'c2'] }, 'Kept 2 captures in session Fix login'],
+    ['aether_session_drive', { action: 'captures_delete', run_id: 'r1', capture_ids: ['c1'] }, 'Deleted 1 capture in session Fix login'],
     ['aether_team_knowledge', { action: 'search', workspace_id: 'ws1', words: 'retry' }, 'Searched team knowledge for "retry" in Shop'],
     ['aether_team_knowledge', { action: 'show', workspace_id: 'ws1', id: 'k7' }, 'Read team item k7 in Shop'],
   ])('says what %s did', (tool, input, done) => {

@@ -38,7 +38,7 @@ func browserDevSurface(session string) protocol.DevSurface {
 
 // browserCard reads the session's browser, refuses one somebody is driving,
 // and writes the card of an open, a batch of steps or a close.
-func (s *Server) browserCard(ctx context.Context, member domain.MemberID, c *driveChange, label string) *protocol.Error {
+func (s *Server) browserCard(ctx context.Context, member domain.MemberID, c *driveChange) *protocol.Error {
 	p := c.p
 	if p.Terminal != "" || p.Cols != 0 || p.Rows != 0 || len(p.Captures) > 0 || p.Notes != "" {
 		return invalidParams(fmt.Sprintf("%s: %s names no terminal, size or captures", driveMethod, p.Action))
@@ -71,7 +71,7 @@ func (s *Server) browserCard(ctx context.Context, member domain.MemberID, c *dri
 		}
 	}
 	if p.Action == protocol.DailyDriveBrowserOpen {
-		return browserOpenCard(c, label)
+		return browserOpenCard(c)
 	}
 	if !status.Running || status.SelectedPageID == "" {
 		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("%s: the browser in session %s has no open page; open it first", driveMethod, c.run.ID)}
@@ -95,7 +95,8 @@ func (s *Server) browserCard(ctx context.Context, member domain.MemberID, c *dri
 		{Name: "page_revision", Label: "Page revision", Value: strconv.FormatUint(c.browser.page.PageRevision, 10)},
 	}
 	if p.Action == protocol.DailyDriveBrowserClose {
-		c.card.Title, c.card.Confirm = "Close the browser in "+label, "Close browser"
+		c.titleIn("Close the browser in ")
+		c.card.Confirm = "Close browser"
 		c.card.Lost = "the page closes, with anything typed in it and not saved."
 		return nil
 	}
@@ -109,7 +110,8 @@ func (s *Server) browserCard(ctx context.Context, member domain.MemberID, c *dri
 	if perr != nil {
 		return perr
 	}
-	c.card.Title, c.card.Confirm = "Use the browser in "+label, "Use the browser"
+	c.titleIn("Use the browser in ")
+	c.card.Confirm = "Use the browser"
 	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyTable, Label: "Steps", Rows: rows}
 	return nil
 }
@@ -121,11 +123,12 @@ func cmpTitle(title string) string {
 	return title
 }
 
-func browserOpenCard(c *driveChange, label string) *protocol.Error {
+func browserOpenCard(c *driveChange) *protocol.Error {
 	if perr := driveURL("browser_open opens", c.p.URL); perr != nil {
 		return perr
 	}
-	c.card.Title, c.card.Confirm = "Open the browser in "+label, "Open browser"
+	c.titleIn("Open the browser in ")
+	c.card.Confirm = "Open browser"
 	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "URL", Text: c.p.URL}
 	browser, incarnation := "Not started; opening starts it", "none"
 	if c.browser.session != "" {
@@ -147,8 +150,8 @@ func driveURL(what, raw string) *protocol.Error {
 }
 
 // browserStepRows checks c's steps and writes each as the card shows it,
-// with each named node's role and name from the snapshot. When the approved
-// call runs, a node no longer there, or no longer the same, refuses it.
+// each named node by its role and name. When the approved call runs, a node
+// no longer there, or no longer the same, refuses it.
 func browserStepRows(c *driveChange) ([][]string, *protocol.Error) {
 	steps := c.p.Steps
 	if len(steps) == 0 || len(steps) > protocol.DailyDriveMaxSteps {
@@ -158,15 +161,8 @@ func browserStepRows(c *driveChange) ([][]string, *protocol.Error) {
 	for i := range steps {
 		step := &steps[i]
 		n := i + 1
-		if step.Node != "" {
-			at := slices.IndexFunc(c.browser.nodes, func(node protocol.DevBrowserNode) bool { return node.NodeID == step.Node })
-			switch {
-			case c.confirmed && (at < 0 || c.browser.nodes[at].Role != step.Role || c.browser.nodes[at].Name != step.Name):
-				return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Not run: the page changed; %s %s is no longer there.", step.Role, step.Name)}
-			case at < 0:
-				return nil, invalidParams(fmt.Sprintf("%s: step %d names node %s, which is not in the page's latest snapshot", driveMethod, n, step.Node))
-			}
-			step.Role, step.Name = c.browser.nodes[at].Role, c.browser.nodes[at].Name
+		if perr := pinNode(c, step, n); perr != nil {
+			return nil, perr
 		}
 		node := step.Role + " " + step.Name
 		var text string
@@ -220,9 +216,39 @@ func browserStepRows(c *driveChange) ([][]string, *protocol.Error) {
 	return rows, nil
 }
 
+// pinNode finds the node step names by role and name in the snapshot and
+// pins its id. When the approved call runs, the pinned node must still be
+// there with that role and name.
+func pinNode(c *driveChange, step *protocol.DailyStep, n int) *protocol.Error {
+	if step.Role == "" && step.Name == "" {
+		return nil
+	}
+	if c.confirmed {
+		at := slices.IndexFunc(c.browser.nodes, func(node protocol.DevBrowserNode) bool { return node.NodeID == step.Node })
+		if step.Node == "" || at < 0 || c.browser.nodes[at].Role != step.Role || c.browser.nodes[at].Name != step.Name {
+			return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Not run: the page changed; %s %s is no longer there.", step.Role, step.Name)}
+		}
+		return nil
+	}
+	var found []string
+	for _, node := range c.browser.nodes {
+		if node.NodeID != "" && node.Role == step.Role && node.Name == step.Name {
+			found = append(found, node.NodeID)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return invalidParams(fmt.Sprintf("%s: step %d: the page shows no %s %s", driveMethod, n, step.Role, step.Name))
+	case 1:
+		step.Node = found[0]
+		return nil
+	}
+	return invalidParams(fmt.Sprintf("%s: step %d: the page shows %d %s %s; name one it shows once", driveMethod, n, len(found), step.Role, step.Name))
+}
+
 func needsNode(step *protocol.DailyStep, n int) *protocol.Error {
 	if step.Node == "" {
-		return invalidParams(fmt.Sprintf("%s: step %d %s names a node_id from the page's latest snapshot", driveMethod, n, step.Kind))
+		return invalidParams(fmt.Sprintf("%s: step %d %s names a node by its role and name", driveMethod, n, step.Kind))
 	}
 	return nil
 }
@@ -230,10 +256,10 @@ func needsNode(step *protocol.DailyStep, n int) *protocol.Error {
 func waitRow(step *protocol.DailyStep, n int) (string, *protocol.Error) {
 	switch step.Condition {
 	case "text", "url":
-		if step.Text == "" {
-			return "", invalidParams(fmt.Sprintf("%s: step %d waits for %s and names it in text", driveMethod, n, step.Condition))
+		if step.Match == "" {
+			return "", invalidParams(fmt.Sprintf("%s: step %d waits for %s and names it in match", driveMethod, n, step.Condition))
 		}
-		return fmt.Sprintf("wait for %s: %q", step.Condition, step.Text), nil
+		return fmt.Sprintf("wait for %s: %q", step.Condition, step.Match), nil
 	case "visible", "hidden":
 		if step.Node == "" {
 			return "", needsNode(step, n)
@@ -294,7 +320,7 @@ func (s *Server) browserBatch(member domain.MemberID, c driveChange) driveSurfac
 					Width: step.Width, Height: step.Height}, &next)
 			case protocol.DailyStepWait:
 				err = s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserWait, protocol.DevBrowserWaitParams{DevBrowserPageTarget: target(hold), Condition: step.Condition,
-					NodeID: step.Node, Text: step.Text, TimeoutMS: driveWaitMS}, &next)
+					NodeID: step.Node, Text: step.Match, TimeoutMS: driveWaitMS}, &next)
 			case protocol.DailyStepReset:
 				var reset protocol.DevBrowserResetResult
 				err = s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserReset, protocol.DevBrowserResetParams{DevBrowserTarget: target(hold).DevBrowserTarget, DevControlFence: hold.fence}, &reset)

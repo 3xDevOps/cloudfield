@@ -71,11 +71,12 @@ type DailyDriveParams struct {
 }
 
 // DailyStep is one step of a batch. A terminal step is a resize to Cols by
-// Rows. A browser step navigates to URL or in Direction, clicks Node,
-// selects Values in Node, scrolls by DeltaX and DeltaY, sets the viewport
-// to Width by Height, waits for Condition on Node or Text, or resets the
-// browser. Role and Name are the server's: the node's role and name in the
-// page snapshot the card was made from.
+// Rows. A browser step navigates to URL or in Direction, clicks a node,
+// selects Values in a node, scrolls by DeltaX and DeltaY, sets the viewport
+// to Width by Height, waits for Condition on a node or Match, or resets the
+// browser. A step names its node by Role and Name, as the page shows it
+// once; Node is the server's: the id of that node in the page snapshot the
+// card was made from.
 type DailyStep struct {
 	Kind      string   `json:"kind"`
 	Cols      uint     `json:"cols,omitempty"`
@@ -91,7 +92,7 @@ type DailyStep struct {
 	Width     int      `json:"width,omitempty"`
 	Height    int      `json:"height,omitempty"`
 	Condition string   `json:"condition,omitempty"`
-	Text      string   `json:"text,omitempty"`
+	Match     string   `json:"match,omitempty"`
 }
 
 // DailyDriveResult is what a daily.drive did: the steps it sent
