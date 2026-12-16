@@ -453,7 +453,7 @@ func (s *Scheduler) CallDevelopment(ctx context.Context, id domain.RunID, p cont
 		return nil, err
 	}
 	if err = auth(); err != nil {
-		return nil, err
+		return nil, &CallRanError{Err: err}
 	}
 	if _, err = protocol.MarshalDevResult(result); err != nil {
 		return nil, err
@@ -596,3 +596,11 @@ func (s *Scheduler) developmentControl(ctx context.Context, id domain.RunID, p c
 func (s *Scheduler) AuthorizeDevelopment(ctx context.Context, id domain.RunID, p control.Principal, authorize func() error) error {
 	return s.developmentAuthorization(ctx, id, p, authorize)
 }
+
+// CallRanError is a development call's failure after the call took effect,
+// in its readback or the authorization checked after it: what it changed
+// stays changed.
+type CallRanError struct{ Err error }
+
+func (e *CallRanError) Error() string { return e.Err.Error() }
+func (e *CallRanError) Unwrap() error { return e.Err }

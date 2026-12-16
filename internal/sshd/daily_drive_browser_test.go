@@ -16,6 +16,7 @@ import (
 	grants "github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/push"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -891,6 +892,19 @@ func TestDailyBrowserFailuresInFixedWords(t *testing.T) {
 	dev.mu.Unlock()
 	if _, perr := runDrive(t, e, e.member.ID, "card-step-breaks", card, card.Params); perr == nil || perr.Message != "Stopped at step 1: the browser did not complete the step." {
 		t.Errorf("step that lost the companion = %+v, want fixed words", perr)
+	}
+	dev.mu.Lock()
+	dev.browser.fails = nil
+	dev.before = func(method string) {
+		if method == protocol.MethodDevBrowserAction {
+			dev.mu.Lock()
+			dev.browser.fails = &scheduler.CallRanError{Err: pageWords}
+			dev.mu.Unlock()
+		}
+	}
+	dev.mu.Unlock()
+	if _, perr := runDrive(t, e, e.member.ID, "card-step-ran", card, card.Params); perr == nil || perr.Message != "Stopped after step 1: the browser did not complete the step." {
+		t.Errorf("step that failed after it took effect = %+v, want it counted, in fixed words", perr)
 	}
 	dev.mu.Lock()
 	dev.before = nil

@@ -17,6 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -454,10 +455,10 @@ func (s *Server) browserBatch(member domain.MemberID, c driveChange) driveSurfac
 		err := send(ctx, i, hold, out)
 		if err != nil && !assistantMayRead(err) {
 			if lost := s.stillHolds(c, member, hold); lost != nil {
-				return lost
+				return keepRan(err, lost)
 			}
 		}
-		return quiet(err)
+		return keepRan(err, quiet(err))
 	}
 	return b
 }
@@ -509,6 +510,15 @@ func quiet(err error) error {
 		return &protocol.Error{Code: protocol.CodeConflict, Message: "the browser did not complete the step."}
 	}
 	return err
+}
+
+// keepRan is next, marked as a failure after its step took effect when err
+// was one.
+func keepRan(err, next error) error {
+	if ran := (*scheduler.CallRanError)(nil); errors.As(err, &ran) && !errors.As(next, &ran) {
+		return &scheduler.CallRanError{Err: next}
+	}
+	return next
 }
 
 // assistantMayRead reports whether a failure of a browser card may reach the

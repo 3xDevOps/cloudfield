@@ -626,7 +626,9 @@ uses.
 
 A server restart ends them too. Your steer on the session, your membership
 and the session's login are read again before each step. A card that ran
-marks each step it sent with ✓. The Assistant reads back the shell's name,
+marks each step it sent with ✓, a step that took effect before Off, Pause
+or a failed check ended the steps included:
+`Stopped at step 3: the Assistant was paused.` marks steps 1 and 2. The Assistant reads back the shell's name,
 size and process state, never its screen.
 
 ## Session browser and captures

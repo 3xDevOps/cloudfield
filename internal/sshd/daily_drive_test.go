@@ -55,6 +55,9 @@ type driveDev struct {
 	// forCard and forRun are the methods called marked as reads for a card
 	// and the methods called unmarked.
 	forCard, forRun []string
+	// ranThen, when set, fails each resize after it took effect, as a
+	// readback or a check after the call does.
+	ranThen error
 	// holderChanged, when set, runs each time a surface lease is taken or
 	// given up, as the control service reports it.
 	holderChanged func()
@@ -204,6 +207,12 @@ func (d *driveDev) Call(ctx context.Context, run domain.Run, p control.Principal
 			return nil, err
 		}
 		d.stepped()
+		d.mu.Lock()
+		ran := d.ranThen
+		d.mu.Unlock()
+		if ran != nil {
+			return nil, &scheduler.CallRanError{Err: ran}
+		}
 		return protocol.DevTerminalResizeResult{Terminal: *d.terminal(req.TerminalID)}, nil
 	case protocol.MethodDevTerminalStop:
 		var req protocol.DevTerminalStopParams
@@ -1128,6 +1137,39 @@ func (g *offDuringRead) GetPause(ctx context.Context, member domain.MemberID) (*
 		return nil, err
 	}
 	return g.Store.GetPause(ctx, member)
+}
+
+// TestDrivePauseAfterAStepRanKeepsThatStep: a Pause that fails a step
+// after the step took effect, in its readback or the check after it, ends
+// the batch with that step counted as run.
+func TestDrivePauseAfterAStepRanKeepsThatStep(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		steps []uint
+		want  string
+	}{
+		"before the last step": {[]uint{100, 30, 110, 32, 120, 34}, "Stopped at step 3: the Assistant was paused."},
+		"at the last step":     {[]uint{100, 30, 110, 32}, "Stopped after step 2: the Assistant was paused."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, dev := newDriveEnv(t)
+			card := mustDriveCard(t, e, e.shellSteps(resizeSteps(c.steps...)...))
+			dev.afterStep = func(step int) {
+				if step == 2 {
+					if _, perr := e.srv.dispatch(t.Context(), e.member.ID, protocol.MethodDelegatePause, json.RawMessage(`{}`)); perr != nil {
+						t.Error(perr)
+					}
+					dev.mu.Lock()
+					dev.ranThen = errors.New("the Assistant is paused")
+					dev.mu.Unlock()
+				}
+			}
+			if _, perr := runDrive(t, e, e.member.ID, "card-paused", card, card.Params); perr == nil || perr.Message != c.want {
+				t.Fatalf("batch paused after step 2 ran = %+v, want %q", perr, c.want)
+			}
+		})
+	}
 }
 
 // TestDriveOffDuringItsChecksKeepsTheStepsRun: Assistant Off that ends a

@@ -217,3 +217,32 @@ func TestBrowserFirstOpenReleasesItsLeaseOnAPanic(t *testing.T) {
 		t.Fatalf("lease %+v held after the open panicked", held)
 	}
 }
+
+// TestDevelopmentCallRefusedAfterItRanSaysSo: a call whose authorization
+// fails after the call reached the browser fails as one that ran.
+func TestDevelopmentCallRefusedAfterItRanSaysSo(t *testing.T) {
+	var reached atomic.Bool
+	e, run, _ := companionFixture(t, func(w http.ResponseWriter, request browser.Request) {
+		if request.Operation == "pages" {
+			reached.Store(true)
+		}
+		_, _ = w.Write([]byte(`{"session_id":"session","pages":[],"released":true}`))
+	})
+	refused := errors.New("steer was handed on")
+	auth := func() error {
+		if reached.Load() {
+			return refused
+		}
+		return nil
+	}
+	raw, err := json.Marshal(protocol.DevBrowserPagesParams{DevBrowserTarget: protocol.DevBrowserTarget{SessionID: "session"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := control.Principal{Kind: control.PrincipalRunAgent, RunID: run.ID}
+	_, err = e.sched.CallDevelopment(t.Context(), run.ID, agent, protocol.MethodDevBrowserPages, raw, auth)
+	var ran *CallRanError
+	if !errors.As(err, &ran) || !errors.Is(err, refused) {
+		t.Fatalf("call refused after it ran = %v, want it marked as run", err)
+	}
+}

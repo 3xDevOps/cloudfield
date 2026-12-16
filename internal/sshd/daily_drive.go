@@ -247,7 +247,7 @@ func (s *Server) dailyDrive(ctx context.Context, member domain.MemberID, raw jso
 	if stopped {
 		end(errDriveStop)
 	}
-	if perr := s.driveHalted(ctx, member, 0, time.Time{}); perr != nil {
+	if perr := s.driveHalted(ctx, member, "Stopped: ", time.Time{}); perr != nil {
 		return nil, perr
 	}
 	p, perr := decodeDrive(raw)
@@ -261,7 +261,7 @@ func (s *Server) dailyDrive(ctx context.Context, member domain.MemberID, raw jso
 	p.Incarnation, p.Page, p.Pin = "", "", ""
 	c, perr := s.readDriveChange(ctx, member, p, true)
 	if perr != nil {
-		if halted := s.driveHalted(ctx, member, 0, time.Time{}); halted != nil {
+		if halted := s.driveHalted(ctx, member, "Stopped: ", time.Time{}); halted != nil {
 			return nil, halted
 		}
 		return nil, perr
@@ -725,7 +725,8 @@ func (s *Server) driveBatch(ctx context.Context, member domain.MemberID, card st
 	}()
 	result := protocol.DailyDriveResult{Total: b.steps}
 	for i := range b.steps {
-		if perr := s.driveHalted(ctx, member, i+1, deadline); perr != nil {
+		where := fmt.Sprintf("Stopped at step %d: ", i+1)
+		if perr := s.driveHalted(ctx, member, where, deadline); perr != nil {
 			return nil, perr
 		}
 		err := b.send(ctx, i, hold, &result)
@@ -733,36 +734,41 @@ func (s *Server) driveBatch(ctx context.Context, member domain.MemberID, card st
 			ended()
 		}
 		if err != nil {
-			if perr := s.driveHalted(ctx, member, i+1, deadline); perr != nil {
-				return nil, perr
-			}
-			if errors.Is(err, control.ErrStale) {
-				return nil, s.tookOver(ctx, member, c, hold, b.name, i+1)
-			}
-			if left := (*pageLeft)(nil); errors.As(err, &left) {
+			// A step that took effect before it failed, or whose page left
+			// its host, counts as run; the batch stops before the next.
+			ran, left := (*scheduler.CallRanError)(nil), (*pageLeft)(nil)
+			if errors.As(err, &ran) || errors.As(err, &left) {
 				result.Done++
-				// The Assistant is told only the host the card showed; the
-				// card shows where the page went too.
-				where := fmt.Sprintf("Stopped at step %d: ", i+2)
+				where = fmt.Sprintf("Stopped at step %d: ", i+2)
 				if i+1 == b.steps {
 					where = fmt.Sprintf("Stopped after step %d: ", i+1)
 				}
+			}
+			if perr := s.driveHalted(ctx, member, where, deadline); perr != nil {
+				return nil, perr
+			}
+			if errors.Is(err, control.ErrStale) {
+				return nil, s.tookOver(ctx, member, c, hold, b.name, where)
+			}
+			if left != nil {
+				// The Assistant is told only the host the card showed; the
+				// card shows where the page went too.
 				return nil, protocol.DailyCardFailure(protocol.CodeConflict, where+"the page left the host the card showed.", where+left.Error())
 			}
 			if errors.Is(err, errStopUnconfirmed) {
 				return nil, &protocol.Error{Code: protocol.CodeStopUnconfirmed, Message: fmt.Sprintf("Stop not confirmed: terminal %s's process was not seen to end; it may still be running.", b.name)}
 			}
-			return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Stopped at step %d: %s", i+1, rpcError(err).Message)}
+			return nil, &protocol.Error{Code: protocol.CodeConflict, Message: where + rpcError(err).Message}
 		}
 		result.Done++
 	}
 	return result, nil
 }
 
-// driveHalted is the end of a batch before step, or before it took the
-// surface at step 0, that the card's Stop, Assistant Off or Pause or the
-// lease's deadline made.
-func (s *Server) driveHalted(ctx context.Context, member domain.MemberID, step int, deadline time.Time) *protocol.Error {
+// driveHalted is the end of a batch, said after where, such as "Stopped
+// at step 2: ", that the card's Stop, Assistant Off or Pause or the lease's
+// deadline made.
+func (s *Server) driveHalted(ctx context.Context, member domain.MemberID, where string, deadline time.Time) *protocol.Error {
 	why := context.Cause(ctx)
 	if why == nil && !deadline.IsZero() && !s.cfg.Control.Now().Before(deadline) {
 		why = errDriveTime
@@ -786,22 +792,19 @@ func (s *Server) driveHalted(ctx context.Context, member domain.MemberID, step i
 			why = errDrivePause
 		}
 	}
-	switch {
-	case why == nil:
+	if why == nil {
 		return nil
-	case step == 0:
-		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Stopped: %s.", why)}
 	}
-	return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Stopped at step %d: %s.", step, why)}
+	return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("%s%s.", where, why)}
 }
 
-// tookOver names who holds the surface now that the Assistant's lease
-// was displaced before step, or says the lease is gone.
-func (s *Server) tookOver(ctx context.Context, member domain.MemberID, c driveChange, hold *driveHold, name string, step int) *protocol.Error {
+// tookOver names, after where, who holds the surface now that the
+// Assistant's lease was displaced, or says the lease is gone.
+func (s *Server) tookOver(ctx context.Context, member domain.MemberID, c driveChange, hold *driveHold, name string, where string) *protocol.Error {
 	var status protocol.DevControlStatusResult
 	if err := s.devCall(ctx, member, c.run, protocol.MethodDevControlStatus, protocol.DevControlStatusParams{DevRunParams: protocol.DevRunParams{RunID: string(c.run.ID)},
 		Surface: hold.surface}, &status); err == nil && status.Controller == nil {
-		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Stopped at step %d: the Assistant no longer holds %s.", step, name)}
+		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("%sthe Assistant no longer holds %s.", where, name)}
 	}
 	who := "someone"
 	if status.Controller != nil {
@@ -816,5 +819,5 @@ func (s *Server) tookOver(ctx context.Context, member domain.MemberID, c driveCh
 			}
 		}
 	}
-	return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Stopped at step %d: %s took over.", step, who)}
+	return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("%s%s took over.", where, who)}
 }
