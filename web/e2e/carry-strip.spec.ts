@@ -42,14 +42,14 @@ test('the strip says what the Assistant does on a carried session, with each but
 
   await bar.getByRole('button', { name: 'Let this one merge' }).click()
   await expect(bar.getByText(lines.lifted)).toBeVisible()
-  expect(plant.sent.at(-1)).toEqual({ method: 'carry.lift', params: { run_id: runID } })
+  expect(plant.sent.at(-1)).toEqual({ method: 'carry.lift', params: { run_id: runID, expected_version: 3 } })
   await expect(bar.getByRole('button')).toHaveText(['Ask me first on this one', 'Stop merging', 'Take over'])
   await page.mouse.move(0, 0)
   await page.screenshot({ path: testInfo.outputPath('carry-strip-lifted-1280.png'), animations: 'disabled' })
 
   await bar.getByRole('button', { name: 'Stop merging' }).click()
   await expect(bar.getByText(lines.confined)).toBeVisible()
-  expect(plant.sent.at(-1)).toEqual({ method: 'carry.lift.undo', params: { run_id: runID } })
+  expect(plant.sent.at(-1)).toEqual({ method: 'carry.lift.undo', params: { run_id: runID, expected_version: 3 } })
   await bar.getByRole('button', { name: 'Let this one merge' }).click()
   await expect(bar.getByText(lines.lifted)).toBeVisible()
 

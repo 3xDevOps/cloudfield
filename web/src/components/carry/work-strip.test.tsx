@@ -55,7 +55,7 @@ describe('WorkStrip', () => {
     expect(buttons()).toEqual(['Ask me first on this one', 'Stop merging', 'Take over'])
     vi.mocked(api.carryLiftUndo).mockReturnValueOnce(new Promise(() => {}))
     fireEvent.click(screen.getByRole('button', { name: 'Stop merging' }))
-    expect(api.carryLiftUndo).toHaveBeenCalledWith('run_1')
+    expect(api.carryLiftUndo).toHaveBeenCalledWith('run_1', 1)
     cleanup()
     show({ mode: 'confined', mark: 'ask_first', version: 2, lifted_at: '2026-12-15T09:00:00Z' })
     expect(line()).toBe('Your Assistant asks you first on this one · may merge')
@@ -112,13 +112,54 @@ describe('WorkStrip', () => {
     expect(api.carryAdopt).toHaveBeenCalledWith(['run_1'])
   })
 
-  it('shows a refusal as the server says it', async () => {
-    show({ mode: 'confined', mark: 'carried', version: 1 })
+  it('shows a refusal as the server says it, and the tree as it is now', async () => {
+    show({ mode: 'confined', mark: 'carried', version: 1, liftable: true })
     const refusal = 'assistant.carry.set: carrying is not switched on on this server (assistant-carry-answers)'
     vi.mocked(api.carrySet).mockRejectedValueOnce(new ApiError(200, refusal, -32004))
+    vi.mocked(api.runGet).mockResolvedValueOnce(run({ id: 'run_1', member_id: alice.id, carry: { mode: 'confined', mark: 'carried', version: 2, lifted_at: '2026-12-15T09:00:00Z' } }))
     fireEvent.click(screen.getByRole('button', { name: 'Take over' }))
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(`Could not take over: ${refusal}`))
-    expect(api.runGet).not.toHaveBeenCalled()
+    await waitFor(() => expect(line()).toBe('Carried by your Assistant · may merge'))
+    expect(screen.getByRole('alert').textContent).toBe(`Could not take over: ${refusal}`)
+    expect(api.runGet).toHaveBeenCalledWith('run_1')
+  })
+
+  it('says a lifted fallback session cannot merge, and why, and stops it merging', () => {
+    show({ mode: 'fallback', reason: 'a repository uses Git LFS', mark: 'carried', version: 2, lifted_at: '2026-12-15T09:00:00Z' })
+    expect(line()).toBe("Carried by your Assistant: answers only with this session's own default · cannot merge · a repository uses Git LFS")
+    expect(buttons()).toEqual(['Ask me first on this one', 'Stop merging', 'Take over'])
+  })
+
+  it('says why its owner cannot change the mark here, and still lets the tree merge', () => {
+    const locked = 'Change this from the Cloudfield app or the cloudfield CLI on a signed-in device'
+    show({ mode: 'confined', mark: 'carried', version: 1, liftable: true, locked })
+    expect(screen.getByText(locked)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Take over' }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: 'Ask me first on this one' }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: 'Let this one merge' }).hasAttribute('disabled')).toBe(false)
+  })
+
+  it('claims no state after a change it cannot confirm, until the session is read again', async () => {
+    show({ mode: 'confined', mark: 'carried', version: 1 })
+    vi.mocked(api.carrySet).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    vi.mocked(api.runGet).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    fireEvent.click(screen.getByRole('button', { name: 'Take over' }))
+    await waitFor(() => expect(line()).toBe('Not known until this session is read again'))
+    expect(buttons()).toEqual(['Read again'])
+    expect(screen.getByRole('alert').textContent).toBe('Could not take over: Failed to fetch')
+    vi.mocked(api.runGet).mockResolvedValueOnce(run({ id: 'run_1', member_id: alice.id, carry: { mode: 'off', mark: 'taken_over', version: 2 } }))
+    fireEvent.click(screen.getByRole('button', { name: 'Read again' }))
+    await waitFor(() => expect(line()).toBe('You took this over. Your Assistant does nothing here.'))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(buttons()).toEqual(['Carry it again'])
+  })
+
+  it('says a change went through when only the read after it failed', async () => {
+    show({ mode: 'confined', mark: 'carried', version: 1 })
+    vi.mocked(api.carrySet).mockResolvedValueOnce({ run_id: 'run_1', root_run_id: 'run_1', mark: 'taken_over', version: 2 })
+    vi.mocked(api.runGet).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    fireEvent.click(screen.getByRole('button', { name: 'Take over' }))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Take over went through, but reading this session again failed: Failed to fetch'))
+    expect(screen.getByRole('status').textContent).toBe('Not known until this session is read again')
   })
 
   it('keeps a conflict\'s words after it shows the tree as another device left it', async () => {

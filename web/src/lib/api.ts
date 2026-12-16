@@ -1239,8 +1239,9 @@ export const api = {
     call<RunCarry>('assistant.carry.set', { run_id: runID, state, expected_version: expectedVersion }),
   carryAdopt: (runIDs: string[]) => call<RunCarry[]>('assistant.carry.adopt', { run_ids: runIDs }),
   /** Lets a carried session's tree merge its own pull requests. */
-  carryLift: (runID: string) => call<Record<string, never>>('carry.lift', { run_id: runID }),
-  carryLiftUndo: (runID: string) => call<Record<string, never>>('carry.lift.undo', { run_id: runID }),
+  /** `version` is the version of the tree's mark the page shows: another one is refused as a conflict. */
+  carryLift: (runID: string, version: number) => call<Record<string, never>>('carry.lift', { run_id: runID, expected_version: version }),
+  carryLiftUndo: (runID: string, version: number) => call<Record<string, never>>('carry.lift.undo', { run_id: runID, expected_version: version }),
   runProtect: (runID: string, protect: boolean) =>
     call<unknown>('run.protect', { run_id: runID, protected: protect }),
   runArchive: (runID: string, archived: boolean) =>

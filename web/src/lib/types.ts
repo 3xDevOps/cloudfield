@@ -451,6 +451,8 @@ export interface RunCarryState {
   subsessions?: number
   /** Set while the owner has paused their Assistant. */
   paused?: boolean
+  /** Why the caller cannot change the mark now; absent when they can. */
+  locked?: string
 }
 
 /** `assistant.carry.set`'s and `assistant.carry.adopt`'s answer for one session. */

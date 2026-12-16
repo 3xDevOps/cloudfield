@@ -135,12 +135,22 @@ export async function plantCarried(page: Page, aether: Aether, carry: CarryState
       plant.carry = marked(plant, 'carried', 1)
       return { status: 200, json: [{ run_id: runID, root_run_id: runID, mark: 'carried', version: 1 }] }
     })
-    await answer('carry.lift.undo', () => {
+    // A lift and its undo are refused when the mark changed since the page read it, as assistant.carry.set is.
+    const stale = (expected: unknown) => {
+      const now: CarryState = plant.carry ?? { mode: 'off', version: 0 }
+      if (expected === now.version) return undefined
+      return { status: 409, json: { error: { code: -32003, message: `changed on another device: it is now ${words[now.mark ?? '']}` } } }
+    }
+    await answer('carry.lift.undo', ({ expected_version }) => {
+      const refused = stale(expected_version)
+      if (refused) return refused
       plant.lifted = undefined
       plant.carry = plant.carry && { ...plant.carry, lifted_at: undefined, liftable: plant.carry.mode === 'confined' || undefined }
       return { status: 200, json: {} }
     })
-    await answer('carry.lift', () => {
+    await answer('carry.lift', ({ expected_version }) => {
+      const refused = stale(expected_version)
+      if (refused) return refused
       plant.lifted = new Date().toISOString()
       plant.carry = plant.carry && { ...plant.carry, lifted_at: plant.lifted, liftable: undefined }
       return { status: 200, json: {} }

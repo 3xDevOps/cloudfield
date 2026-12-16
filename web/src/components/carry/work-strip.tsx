@@ -3,12 +3,13 @@ import { registerSlot, type RunSlotProps } from '@/components/slots'
 import { Sparkles } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Code } from '@/components/ui/code'
-import { ApiError, api, codeConflict } from '@/lib/api'
+import { ApiError, api } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
 import { message } from '@/lib/format'
 import type { CarryMark, RunCarryState } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
+import { readCarryTree } from '@/store/carry-tree'
 
 /** The strip's line: its leading state words, the rest, and whether the tree may merge, which is shown apart. */
 interface StripLine {
@@ -21,15 +22,18 @@ interface StripLine {
 
 /** What the Assistant does on the session, by its tree's mark and mode; null when the strip says nothing. */
 function stripLine(carry: RunCarryState): StripLine | null {
+  // A lift lets a tree merge only while it is confined: one that started again unconfined keeps its lift and asks.
+  const mayMerge = Boolean(carry.lifted_at) && carry.mode === 'confined'
+  const merges = mayMerge ? '' : ' · cannot merge'
   if (carry.pre_setup) return { state: 'Not carried', rest: ': started before you set up your Assistant' }
   switch (carry.mark) {
     case 'taken_over':
       return { state: 'You took this over.', rest: ' Your Assistant does nothing here.' }
     case 'ask_first':
-      return { state: 'Your Assistant asks you first on this one', rest: '', mayMerge: Boolean(carry.lifted_at) || undefined }
+      return { state: 'Your Assistant asks you first on this one', rest: '', mayMerge }
     case 'carried':
-      if (carry.paused) return { state: 'Carried, but your Assistant is paused', rest: carry.lifted_at ? '' : ' · cannot merge', mayMerge: Boolean(carry.lifted_at) || undefined, paused: true }
-      if (carry.lifted_at) return { state: 'Carried by your Assistant', rest: '', mayMerge: true }
+      if (carry.paused) return { state: 'Carried, but your Assistant is paused', rest: merges, mayMerge, paused: true }
+      if (mayMerge) return { state: 'Carried by your Assistant', rest: '', mayMerge }
       if (carry.mode === 'confined') return { state: 'Carried by your Assistant', rest: ': answers routine questions and one-time permissions · cannot merge' }
       if (carry.mode === 'fallback') {
         return { state: 'Carried by your Assistant', rest: `: answers only with this session's own default · cannot merge${carry.reason ? ` · ${carry.reason}` : ''}` }
@@ -56,7 +60,11 @@ interface Action {
   label: string
   call: () => Promise<unknown>
   caution?: boolean
+  /** A change of the mark, which carry.locked refuses. */
+  mark?: boolean
 }
+
+const lower = (label: string) => `${label.charAt(0).toLowerCase()}${label.slice(1)}`
 
 /**
  * The work strip below a session's header: what the owner's Assistant does on the session's tree and the buttons that
@@ -67,62 +75,79 @@ export function WorkStrip({ run }: RunSlotProps) {
   const mobile = useIsMobile()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
+  // A change that may have been written while the session could not be read again: the strip claims no state and
+  // takes no other change until a read succeeds.
+  const [unsure, setUnsure] = useState(false)
   const carry = run.carry
   if (!carry || run.member_id !== selfID) return null
   const line = stripLine(carry)
   if (!line) return null
   const subsessions = carry.subsessions ?? 0
 
+  const read = (done: (failed?: unknown) => void) =>
+    readCarryTree(useStore, api, run.id).then(() => done(), (failed: unknown) => done(failed))
   const act = ({ label, call }: Action) => {
-    const identity = useStore.getState().identityKey
-    const refresh = () =>
-      api.runGet(run.id).then((next) => {
-        const s = useStore.getState()
-        if (s.identityKey === identity) s.upsertRun(next)
-      })
     setBusy(true)
     setError(undefined)
-    call().then(refresh).then(
-      () => setBusy(false),
-      (err: unknown) => {
+    // Whatever the change's outcome, the tree is read again: another device may have changed it either way.
+    call().then(
+      () => read((failed) => {
         setBusy(false)
-        setError(`Could not ${label.charAt(0).toLowerCase()}${label.slice(1)}: ${message(err)}`)
-        // A conflict carries the mark another device set; the strip then offers what applies to it.
-        if (err instanceof ApiError && err.code === codeConflict) refresh().catch(() => {})
-      },
+        setUnsure(failed !== undefined)
+        if (failed !== undefined) setError(`${label} went through, but reading this session again failed: ${message(failed)}`)
+      }),
+      (err: unknown) => read((failed) => {
+        setBusy(false)
+        // A refusal the server gave wrote nothing; a call that got no answer may have.
+        setUnsure(failed !== undefined && !(err instanceof ApiError))
+        setError(`Could not ${lower(label)}: ${message(err)}`)
+      }),
     )
   }
+  const readAgain = () => {
+    setBusy(true)
+    read((failed) => {
+      setBusy(false)
+      setUnsure(failed !== undefined)
+      setError(failed === undefined ? undefined : `Could not read this session again: ${message(failed)}`)
+    })
+  }
+
   const marks: Action[] = carry.pre_setup
-    ? [{ label: 'Carry this one', call: () => api.carryAdopt([run.id]) }]
-    : (carry.mark ? choices[carry.mark] : []).map(({ label, to }) => ({ label, call: () => api.carrySet(run.id, to, carry.version) }))
+    ? [{ label: 'Carry this one', call: () => api.carryAdopt([run.id]), mark: true }]
+    : (carry.mark ? choices[carry.mark] : []).map(({ label, to }) => ({ label, call: () => api.carrySet(run.id, to, carry.version), mark: true }))
   const merge: Action | undefined = carry.liftable
-    ? { label: 'Let this one merge', call: () => api.carryLift(run.id), caution: true }
-    : carry.lifted_at && carry.mark !== 'taken_over' ? { label: 'Stop merging', call: () => api.carryLiftUndo(run.id) } : undefined
+    ? { label: 'Let this one merge', call: () => api.carryLift(run.id, carry.version), caution: true }
+    : carry.lifted_at && carry.mark !== 'taken_over' ? { label: 'Stop merging', call: () => api.carryLiftUndo(run.id, carry.version) } : undefined
   // Let this one merge is never the last button, so a press meant for the row's end does not let a tree merge.
-  const actions = merge ? [...marks.slice(0, 1), merge, ...marks.slice(1)] : marks
+  const actions = unsure ? [] : merge ? [...marks.slice(0, 1), merge, ...marks.slice(1)] : marks
   return (
     <div data-slot="work-strip" className="border-b border-seam px-4 py-1 text-ui-sm">
       <div className={cn('flex gap-1.5', mobile ? 'flex-col py-1' : 'items-center gap-3')}>
-        <p className="flex min-w-0 flex-1 items-start gap-1.5 text-muted">
+        <p role="status" className="flex min-w-0 flex-1 items-start gap-1.5 text-muted">
           <Sparkles aria-hidden className="mt-0.5 size-3.5 shrink-0 text-text" />
-          <span className="min-w-0">
-            <span className="text-text">{line.state}</span>
-            {line.rest}
-            {line.mayMerge && <> · <span className="text-state-needs-you">may merge</span></>}
-            {line.paused && !mobile && <> · resume it with <Code className="select-all">{resume}</Code></>}
-            {subsessions > 0 && ` · with ${subsessions}\u00a0${subsessions === 1 ? 'subsession' : 'subsessions'}`}
-            {line.paused && mobile && <span className="block">Resume it with <Code className="select-all">{resume}</Code></span>}
-          </span>
+          {unsure ? <span className="min-w-0">Not known until this session is read again</span> : (
+            <span className="min-w-0">
+              <span className="text-text">{line.state}</span>
+              {line.rest}
+              {line.mayMerge && <> · <span className="text-state-needs-you">may merge</span></>}
+              {line.paused && !mobile && <> · resume it with <Code className="select-all">{resume}</Code></>}
+              {subsessions > 0 && ` · with ${subsessions} ${subsessions === 1 ? 'subsession' : 'subsessions'}`}
+              {line.paused && mobile && <span className="block">Resume it with <Code className="select-all">{resume}</Code></span>}
+            </span>
+          )}
         </p>
         <div className={cn('flex items-center gap-1.5', mobile ? 'flex-col items-stretch' : 'flex-wrap')}>
+          {unsure && <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={readAgain}>Read again</Button>}
           {actions.map((a) => (
-            <Button key={a.label} type="button" size="sm" variant="secondary" disabled={busy} onClick={() => act(a)}
-              className={cn(a.caution && 'text-state-needs-you')}>
+            <Button key={a.label} type="button" size="sm" variant="secondary" disabled={busy || (a.mark && Boolean(carry.locked))}
+              onClick={() => act(a)} className={cn(a.caution && 'text-state-needs-you')}>
               {a.label}
             </Button>
           ))}
         </div>
       </div>
+      {carry.locked && !unsure && <p className="text-ui-sm text-muted">{carry.locked}</p>}
       {error && <p role="alert" className="break-words text-ui-sm text-state-failed">{error}</p>}
     </div>
   )
