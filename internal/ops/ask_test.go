@@ -33,8 +33,8 @@ func TestConnectorAnswersASessionsQuestion(t *testing.T) {
 	for _, c := range []struct {
 		field, value, params string
 	}{
-		{"option_id", "merge", `{"question_id":"q-1","option_id":"merge","idempotency_key":"connector-answer-q-1-v0"}`},
-		{"answer", "use staging", `{"question_id":"q-1","text":"use staging","idempotency_key":"connector-answer-q-1-v0"}`},
+		{"option_id", "merge", `{"question_id":"q-1","option_id":"merge","idempotency_key":"connector-answer-q-1-v0","run_id":"run-1"}`},
+		{"answer", "use staging", `{"question_id":"q-1","text":"use staging","idempotency_key":"connector-answer-q-1-v0","run_id":"run-1"}`},
 	} {
 		f.calls = nil
 		if text, _ := run(t, cs, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-1", c.field: c.value}); text != "Session run-1's question q-1: answered." {
@@ -61,7 +61,7 @@ func TestConnectorAnswersASessionsQuestion(t *testing.T) {
 	if text, _ := run(t, as, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-1", "option_id": "merge"}); text != "Session run-1's question q-1: answered." {
 		t.Fatalf("assistant's answer = %q", text)
 	}
-	if got := f.acted(); got.method != protocol.MethodQuestionAnswer || got.params != `{"question_id":"q-1","option_id":"merge","idempotency_key":"connector-answer-q-1-v0"}` {
+	if got := f.acted(); got.method != protocol.MethodQuestionAnswer || got.params != `{"question_id":"q-1","option_id":"merge","idempotency_key":"connector-answer-q-1-v0","run_id":"run-1"}` {
 		t.Fatalf("the assistant's aether_answer called %s %s, want question.answer, which its tool socket and grant decide", got.method, got.params)
 	}
 }
@@ -116,7 +116,7 @@ func TestConnectorAnswersAQuestionByVersion(t *testing.T) {
 	if _, _, failed = try(t, cs, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-2", "option_id": "a", "version": 1}); failed {
 		t.Fatal("an answer naming an older version failed before the server judged it")
 	}
-	if got := f.acted(); got.method != protocol.MethodQuestionAnswer || got.params != `{"question_id":"q-2","option_id":"a","version":1,"idempotency_key":"connector-answer-q-2-v1"}` {
+	if got := f.acted(); got.method != protocol.MethodQuestionAnswer || got.params != `{"question_id":"q-2","option_id":"a","version":1,"idempotency_key":"connector-answer-q-2-v1","run_id":"run-1"}` {
 		t.Fatalf("aether_answer called %s %s, want the version named and a key", got.method, got.params)
 	}
 	grouped := *plain.Question
@@ -171,7 +171,7 @@ func TestAssistantLeavesAQuestionByVersionToThePerson(t *testing.T) {
 	if text, _, failed := try(t, as, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-2", "option_id": "a"}); !failed || !strings.Contains(text, refusal) {
 		t.Fatalf("assistant's answer = %q, want the Assistant's own refusal", text)
 	}
-	if got := f.acted(); got.method != protocol.MethodQuestionAnswer || got.params != `{"question_id":"q-2","option_id":"a","idempotency_key":"connector-answer-q-2-v0"}` {
+	if got := f.acted(); got.method != protocol.MethodQuestionAnswer || got.params != `{"question_id":"q-2","option_id":"a","idempotency_key":"connector-answer-q-2-v0","run_id":"run-1"}` {
 		t.Fatalf("assistant's aether_answer called %s %s, want question.answer with no version", got.method, got.params)
 	}
 }

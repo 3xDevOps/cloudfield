@@ -213,6 +213,11 @@ export function useAssistantMemory(): boolean {
   return useStore((s) => !!s.info?.features?.includes('assistant-memory'))
 }
 
+/** Whether the server's assistant-actions option is on: the Assistant's daily actions and the person's own parts of them, such as Annotate. */
+export function useAssistantActions(): boolean {
+  return useStore((s) => !!s.info?.features?.includes('assistant-actions'))
+}
+
 /** Whether rules saved while memory was on still apply after it was switched off: the Rules page stays, read-mostly. */
 export function useAssistantRules(): boolean {
   return useStore((s) => !!s.info?.features?.includes('assistant-rules'))

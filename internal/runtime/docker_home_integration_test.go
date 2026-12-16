@@ -38,19 +38,23 @@ func TestDockerSystemdTmpfilesLeavesTheSharedHome(t *testing.T) {
 		t.Skip("handing the home to uid 1000 requires root; run this scenario with sudo")
 	}
 	t.Parallel()
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
-	defer cancel()
 	d := newTestDocker(t)
 	image := fmt.Sprintf("aether-it-systemd:%d", os.Getpid())
-	build := exec.CommandContext(ctx, "docker", "build", "-t", image, "-")
+	// The build downloads package lists from the public archive, which has
+	// taken over three minutes on CI, so it does not share the scenario's limit.
+	buildCtx, cancelBuild := context.WithTimeout(t.Context(), 10*time.Minute)
+	defer cancelBuild()
+	build := exec.CommandContext(buildCtx, "docker", "build", "-t", image, "-")
 	// docker build runs buildx as a child that inherits the output pipes, so
 	// killing docker alone leaves CombinedOutput waiting on them.
 	build.WaitDelay = 10 * time.Second
 	build.Stdin = strings.NewReader(systemdImageDockerfile)
 	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build %s: %v\n%s", image, errors.Join(err, ctx.Err()), out)
+		t.Fatalf("build %s: %v\n%s", image, errors.Join(err, buildCtx.Err()), out)
 	}
 	t.Cleanup(func() { _ = exec.Command("docker", "image", "rm", "-f", image).Run() })
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
 
 	home := t.TempDir()
 	if err := os.WriteFile(filepath.Join(home, "login"), []byte("signed in\n"), 0o600); err != nil {

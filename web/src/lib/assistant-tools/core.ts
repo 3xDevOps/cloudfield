@@ -36,8 +36,8 @@ export const core: Record<string, ToolRow> = {
     phrase: { verb: ['Open', 'Opened', 'Opening'], object: (a, n) => `a pull request for session ${runName(a, n)}` },
     target: prTarget,
   },
-  // The question the answer_id names decides: an agent's or a teammate's.
-  aether_answer: { methods: ['run.input.respond', 'run.room.post'], phrase: runVerb(['Answer', 'Answered', 'Answering']) },
+  // The question the answer_id names decides: an agent's or a teammate's, or a session's question.
+  aether_answer: { methods: ['run.input.respond', 'run.room.post', 'question.answer'], phrase: runVerb(['Answer', 'Answered', 'Answering']) },
   aether_decide_approval: {
     methods: 'run.input.respond',
     phrase: { verb: ['Decide', 'Decided', 'Deciding'], object: (a, n) => `an approval for session ${runName(a, n)}` },
