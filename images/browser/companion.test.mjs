@@ -491,6 +491,10 @@ test('a navigation stops loading when its caller stops waiting or its holder\'s 
   const released = call('/command', { ...page, page_revision: stopped.page_revision, operation: 'navigate', url: `${origin}/slow?n=2`, timeout_ms: 30000 });
   released.catch(() => {});
   await delay(300);
+  const listed = Date.now();
+  const loading = await shown();
+  assert.ok(Date.now() - listed < 1000, 'the page list waited for the navigation to load');
+  assert.equal(loading.loading, true, 'a page loading another document read as loaded');
   const started = Date.now();
   await call('/release-input', { session_id: session.sessionID });
   assert.ok(Date.now() - started < 2000, 'releasing input waited for the navigation to load');

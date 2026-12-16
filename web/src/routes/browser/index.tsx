@@ -253,6 +253,8 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
       const next = await api.devBrowserStatus({ run_id: runID })
       const session = next.session_id ? browserSurface(next.session_id) : null
       if (session?.incarnation !== lastSurface.current?.incarnation) lastSurface.current = session
+      // Take over acts on this status while a step still holds the page list.
+      if (alive.current && version === mutation.current) setStatus(next)
       const [inventory] = await Promise.all([
         next.running && next.session_id ? api.devBrowserPages({ run_id: runID, session_id: next.session_id }) : null,
         owner(),

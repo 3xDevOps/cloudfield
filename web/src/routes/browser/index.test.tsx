@@ -195,6 +195,15 @@ describe('control', () => {
     expect(await screen.findByText('The Assistant is driving')).toBeDefined()
   })
 
+  it('offers Take over in a Browser opened while the Assistant’s step holds the page list', async () => {
+    controller = { ...peer, kind: 'assistant', control_session_id: 'card_drive' }
+    vi.mocked(api.devBrowserPages).mockImplementation(() => new Promise(() => {}))
+    render(<BrowserView {...shared} runID="run_1" />)
+    expect(await screen.findByText('The Assistant is driving')).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Take over' }))
+    await waitFor(() => expect(api.devControlAcquire).toHaveBeenCalledWith(expect.objectContaining({ surface, takeover: true, expected_generation: 9 })))
+  })
+
   it('says the Assistant is driving at once while its step holds the browser status', async () => {
     render(<BrowserView {...shared} runID="run_1" />)
     await ready()

@@ -773,7 +773,8 @@ existed refuses it and closes nothing:
 The steps take the browser only while nobody drives it:
 `Someone is driving the browser. The Assistant waits until it is free.`
 While they run, the Browser tab's toolbar reads **The Assistant is
-driving**, and the card shows **Stop steps**. Stop steps, Off, Pause, a takeover, the
+driving** with **Take over** beside it, also while a step's page is
+still loading, and the card shows **Stop steps**. Stop steps, Off, Pause, a takeover, the
 2 minutes and a server restart end them as they end a terminal's steps; a
 takeover during a wait ends them at that wait, naming who took over even
 when the page changed under the wait. A page still loading from a step
