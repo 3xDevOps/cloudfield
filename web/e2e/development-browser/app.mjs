@@ -64,6 +64,11 @@ const server = createServer(async (request, response) => {
       response.write(': connected\n\n')
       subscribers.add(response)
       response.on('close', () => subscribers.delete(response))
+    } else if (url.pathname === '/slow') {
+      // A page that answers after a few seconds, while its load holds a step.
+      await new Promise((resolve) => setTimeout(resolve, 6000))
+      response.setHeader('Content-Type', 'text/html')
+      response.end('<!doctype html><title>Slow page</title><h1>Slow page</h1>')
     } else if (url.pathname === '/popup') {
       response.setHeader('Content-Type', 'text/html')
       response.end('<!doctype html><title>Authentication popup</title><h1>Shared popup</h1><button onclick="window.close()">Close popup</button>')
