@@ -394,13 +394,13 @@ func TestDailyBrowserElementFoundAgainAtRun(t *testing.T) {
 	}
 }
 
-// TestDailyBrowserScrollMovesThePage: a scroll step moves the page at the
+// TestDailyBrowserScrollMovesThePage: a scroll step turns the wheel at the
 // middle of its viewport; a scroll inside an element is refused.
 func TestDailyBrowserScrollMovesThePage(t *testing.T) {
 	t.Parallel()
 	e, _ := newDriveEnv(t)
 	_, perr := driveCard(t, e, e.member.ID, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, Role: "list", Name: "Orders", DeltaY: 10}))
-	if perr == nil || perr.Message != "daily.drive: step 1 scrolls inside an element; a scroll step moves the whole page" {
+	if perr == nil || perr.Message != "daily.drive: step 1 scrolls inside an element; a scroll step turns the mouse wheel at the middle of the view" {
 		t.Fatalf("element scroll = %+v", perr)
 	}
 }
@@ -877,7 +877,7 @@ func TestDailyBrowserBatchSendsTheCardSteps(t *testing.T) {
 		protocol.DailyStep{Kind: protocol.DailyStepWait, Condition: "text", Match: "Settings"},
 		protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 400},
 	))
-	if got := card.Card.Body.Rows; len(got) != 4 || got[1][1] != "navigate: http://localhost:3000/settings" || got[2][1] != `wait for text: "Settings"` || got[3][1] != "scroll by 0, 400" {
+	if got := card.Card.Body.Rows; len(got) != 4 || got[1][1] != "navigate: http://localhost:3000/settings" || got[2][1] != `wait for text: "Settings"` || got[3][1] != "scroll by 0, 400 at the middle of the view" {
 		t.Fatalf("steps table = %q", got)
 	}
 	out, perr := runDrive(t, e, e.member.ID, "card-browser", card, card.Params)

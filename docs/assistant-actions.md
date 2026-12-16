@@ -671,7 +671,7 @@ daily.drive: the steps go to 15 hosts; this card shows at most 13
 | `navigate` | `url`, or `direction`: `reload` | `navigate: http://localhost:3000/settings` |
 | `click` | `role`, `name` | `click: button Sign in` |
 | `select_option` | `role`, `name`, `values` | `select_option: combobox Team: "Platform"` |
-| `scroll` | `delta_x`, `delta_y`; it scrolls the page at the middle of its view, never inside an element | `scroll by 0, 400` |
+| `scroll` | `delta_x`, `delta_y`; it turns the mouse wheel at the middle of the view, so it scrolls what is under that point: a scrollable panel there, else the page. It names no element | `scroll by 0, 400 at the middle of the view` |
 | `viewport` | `width`, `height` | `viewport to 390 × 844` |
 | `wait` | `condition`: `text` or `url` with `match`, `visible` or `hidden` with `role` and `name`, or `load` | `wait for text: "Saved"` |
 | `reset` | nothing; only as the last step | `reset: a new browser; every page closes` |

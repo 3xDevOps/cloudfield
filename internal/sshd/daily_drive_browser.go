@@ -220,7 +220,7 @@ func browserStepRows(c *driveChange) ([][]string, *protocol.Error) {
 		step := &steps[i]
 		n := i + 1
 		if step.Kind == protocol.DailyStepScroll && namesElement(*step) {
-			return nil, invalidParams(fmt.Sprintf("%s: step %d scrolls inside an element; a scroll step moves the whole page", driveMethod, n))
+			return nil, invalidParams(fmt.Sprintf("%s: step %d scrolls inside an element; a scroll step turns the mouse wheel at the middle of the view", driveMethod, n))
 		}
 		if left > 0 && namesElement(*step) {
 			return nil, invalidParams(fmt.Sprintf("%s: step %d names %s %s after step %d leaves the page the card shows; make another card on the page it reaches",
@@ -260,7 +260,7 @@ func browserStepRows(c *driveChange) ([][]string, *protocol.Error) {
 				perr = invalidParams(fmt.Sprintf("%s: step %d selects no values", driveMethod, n))
 			}
 		case protocol.DailyStepScroll:
-			text = fmt.Sprintf("scroll by %g, %g", step.DeltaX, step.DeltaY)
+			text = fmt.Sprintf("scroll by %g, %g at the middle of the view", step.DeltaX, step.DeltaY)
 		case protocol.DailyStepViewport:
 			text = fmt.Sprintf("viewport to %d × %d", step.Width, step.Height)
 			if step.Width < 1 || step.Height < 1 {
