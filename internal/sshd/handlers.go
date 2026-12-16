@@ -276,7 +276,8 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	wait := p.Wait && !fromAssistant(ctx)
 	p.Wait = false
 	attempt := attemptOf(ctx)
-	if _, person := s.PersonPresent(ctx); person {
+	// A waiting launch's try is in person only as its stored request says.
+	if _, person := s.PersonPresent(ctx); person && attempt == nil {
 		ctx = domain.WithInPerson(ctx)
 	}
 	var earlier any

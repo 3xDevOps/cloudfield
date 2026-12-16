@@ -443,10 +443,7 @@ func (s *Server) startWaitingLaunch(ctx context.Context, in *domain.LaunchIntent
 	done := make(chan *protocol.Error, 1)
 	go func() {
 		defer s.wg.Done()
-		try := domain.WithVia(context.WithValue(ctx, launchAttemptKey{}, attempt), in.Via)
-		if in.InPerson {
-			try = domain.WithInPerson(try)
-		}
+		try := domain.WithInPersonAs(domain.WithVia(context.WithValue(ctx, launchAttemptKey{}, attempt), in.Via), in.InPerson)
 		_, perr := local.Call(try, in.Method, params)
 		done <- perr
 	}()

@@ -1030,3 +1030,52 @@ func TestAWaitingLaunchStartsInPersonOnlyAsItsRequestWas(t *testing.T) {
 		t.Fatalf("a launch asked in person that starts once the rule no longer carries: %v; want no mark", err)
 	}
 }
+
+// TestAWaitingLaunchsTryReadsOnlyItsStoredRequestForInPerson: a waiting
+// launch whose member did not ask in person starts, and starts not in
+// person, when the context that tries it says it is in person or holds a
+// person's connection; one asked in person starts in person from a
+// context that says nothing.
+func TestAWaitingLaunchsTryReadsOnlyItsStoredRequestForInPerson(t *testing.T) {
+	devices := func(e waitEnv) []*domain.Device {
+		ds, err := e.db.ListDevices(t.Context(), e.member.ID)
+		if err != nil || len(ds) == 0 {
+			t.Fatalf("devices: %v", err)
+		}
+		return ds
+	}
+	for name, try := range map[string]func(e waitEnv) context.Context{
+		"marked in person": func(waitEnv) context.Context { return domain.WithInPerson(t.Context()) },
+		"a person's connection": func(e waitEnv) context.Context {
+			return context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: e.member.ID, device: devices(e)[0].ID})
+		},
+		"saying nothing": func(waitEnv) context.Context { return t.Context() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newWaitEnv(t)
+			e.db.SetCarryLaunch(func(context.Context, *sql.Tx, *domain.Run) (string, int, bool, error) { return "grant-1", 1, true, nil })
+			store1 := func(task string, inPerson bool) domain.RunID {
+				in, _, err := e.db.CreateLaunchIntent(t.Context(), &domain.LaunchIntent{
+					MemberID: e.member.ID, WorkspaceID: e.ws.ID, Method: protocol.MethodRunLaunch, Device: devices(e)[0].ID, InPerson: inPerson,
+					Params: []byte(fmt.Sprintf(`{"workspace_id":%q,"harness":"claude","task":%q}`, e.ws.ID, task)), Refusal: errTestNoRoom.Error(),
+				}, maxWaitingLaunches, maxDailyWaiting)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return in.ID
+			}
+			asked, notAsked := store1("asked in person", true), store1("not asked in person", false)
+			e.setRoom(true)
+			e.srv.startWaitingLaunches(try(e), time.Now().Add(launchRetryEvery))
+			for id, want := range map[domain.RunID]bool{asked: true, notAsked: false} {
+				if _, err := e.db.GetRun(t.Context(), id); err != nil {
+					t.Fatalf("waiting launch %s did not start: %v", id, err)
+				}
+				_, terr := e.db.CarriedTreeOf(t.Context(), e.member.ID, id)
+				if got := terr == nil; got != want || terr != nil && !errors.Is(terr, store.ErrNotFound) {
+					t.Errorf("waiting launch %s started in person = %v (%v), want %v", id, got, terr, want)
+				}
+			}
+		})
+	}
+}

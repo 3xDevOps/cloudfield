@@ -1227,6 +1227,12 @@ func WithInPerson(ctx context.Context) context.Context {
 	return context.WithValue(ctx, inPersonKey{}, true)
 }
 
+// WithInPersonAs marks ctx as WithInPerson does when in is set, and as a
+// launch not made in person otherwise, whatever ctx said before.
+func WithInPersonAs(ctx context.Context, in bool) context.Context {
+	return context.WithValue(ctx, inPersonKey{}, in)
+}
+
 // InPersonFrom reports whether WithInPerson marked ctx.
 func InPersonFrom(ctx context.Context) bool {
 	in, _ := ctx.Value(inPersonKey{}).(bool)
