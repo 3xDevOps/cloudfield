@@ -183,6 +183,15 @@ func (d *DB) Marked(ctx context.Context, run domain.RunID) (bool, error) {
 	return marked, nil
 }
 
+// InCarryScope reports whether run, or the root of its tree, is carried or
+// started a sandbox confined on this database. It runs no statement.
+func (d *DB) InCarryScope(run domain.RunID) bool { return d.scope.holds(run) }
+
+// CarriesNothing reports whether no session on this database is carried,
+// started a sandbox confined or writes as a carried session. It runs no
+// statement.
+func (d *DB) CarriesNothing() bool { return d.scope.empty() }
+
 // WroteCarried returns the member whose agents, with the sessions of its
 // tree, read what run writes: the tree owner recorded as its carried
 // writer when its tree was carried, its subsession was started in a
@@ -266,9 +275,9 @@ func stamp(ctx context.Context, tx *sql.Tx, adds *scopeAdds, query string, args 
 
 // carryScope is what this database carries, kept in memory so an
 // ordinary session costs no carry statement: runs holds the roots of trees
-// carried on it and the runs a sandbox started confined; writers holds the
-// runs with a carried writer; links holds each attached subsession's root
-// and parent. A transaction adds to runs and writers pending (scopeAdds),
+// with a row in carried_trees and the runs a sandbox started confined;
+// writers holds the runs with a carried writer; links holds each attached
+// subsession's root and parent. A transaction adds to runs and writers pending (scopeAdds),
 // and they count from then on; its commit keeps them and its rollback
 // drops them. Nothing else leaves: a run in it whose tree stopped being
 // carried costs a statement that then finds nothing. A nil carryScope
@@ -339,6 +348,17 @@ func (c *carryScope) holds(run domain.RunID) bool {
 	}
 	l, ok := c.links[run]
 	return ok && c.runs.has(l.root)
+}
+
+// empty is whether c holds no run and no writer, pending ones included. A
+// nil carryScope holds every run.
+func (c *carryScope) empty() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return len(c.runs.in)+len(c.runs.pending)+len(c.writers.in)+len(c.writers.pending) == 0
 }
 
 func (c *carryScope) wrote(run domain.RunID) bool {
@@ -425,7 +445,7 @@ func (d *DB) CarriedSince() time.Time { return d.carriedSince }
 // readCarryScope reads the carryScope of db.
 func readCarryScope(db *sql.DB) (*carryScope, error) {
 	c := newCarryScope()
-	rows, err := db.Query(`SELECT 'run', root_run_id, '', '' FROM carried_trees WHERE state IN ('carried', 'ask_first')
+	rows, err := db.Query(`SELECT 'run', root_run_id, '', '' FROM carried_trees
 		UNION SELECT 'run', run_id, '', '' FROM carry_sandboxes WHERE confined = 1
 		UNION ALL SELECT 'writer', id, '', '' FROM runs WHERE carried_writer IS NOT NULL
 		UNION ALL SELECT 'link', run_id, root_run_id, parent_run_id FROM run_children WHERE detached = 0`)

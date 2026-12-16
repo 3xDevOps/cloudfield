@@ -78,9 +78,12 @@ func (v *Reads) WireCarry(ctx context.Context, run *domain.Run) *protocol.RunCar
 	if run.AdoptionNeeded || (run.HomeMemberID != "" && run.HomeMemberID != run.MemberID) {
 		return nil
 	}
-	st, row, err := v.s.stateOf(ctx, run)
-	if err != nil {
-		return nil
+	st, row := State{Mode: ModeOff, Code: reason.NotCarried}, (*store.CarriedTree)(nil)
+	if v.s.store.InCarryScope(run.ID) {
+		var err error
+		if st, row, err = v.s.stateOf(ctx, run); err != nil {
+			return nil
+		}
 	}
 	out := &protocol.RunCarryState{Mode: string(st.Mode)}
 	root := run.ID
@@ -95,11 +98,11 @@ func (v *Reads) WireCarry(ctx context.Context, run *domain.Run) *protocol.RunCar
 	if err != nil {
 		return nil
 	}
-	pause, err := v.s.store.GetPause(ctx, run.MemberID)
+	paused, err := v.s.paused(ctx, run)
 	if err != nil {
 		return nil
 	}
-	out.Subsessions, out.Paused = len(tree)-1, pause != nil
+	out.Subsessions, out.Paused = len(tree)-1, paused
 	if row == nil {
 		out.PreSetup = true
 		return out
@@ -118,4 +121,18 @@ func (v *Reads) WireCarry(ctx context.Context, run *domain.Run) *protocol.RunCar
 		}
 	}
 	return out
+}
+
+// paused reports whether the member's Pause, the server's or that of run's
+// workspace holds.
+func (s *Service) paused(ctx context.Context, run *domain.Run) (bool, error) {
+	if p, err := s.store.GetPause(ctx, run.MemberID); err != nil || p != nil {
+		return p != nil, err
+	}
+	for _, scope := range []string{store.ServerScope, store.WorkspaceScope(run.WorkspaceID)} {
+		if p, err := s.store.GetScopePause(ctx, scope); err != nil || p != nil {
+			return p != nil, err
+		}
+	}
+	return false, nil
 }

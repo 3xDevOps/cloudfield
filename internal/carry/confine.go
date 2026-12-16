@@ -266,6 +266,10 @@ func (c *Confiner) EverMarked(ctx context.Context, run domain.RunID) (bool, erro
 	return c.everMarked(ctx, run)
 }
 
+// InScope reports whether run, or its tree's root, is carried or started a
+// sandbox confined; it reads the store's memory, never a table.
+func (c *Confiner) InScope(run domain.RunID) bool { return c.svc.store.InCarryScope(run) }
+
 // everMarked reports whether run has a marked sandbox row.
 func (c *Confiner) everMarked(ctx context.Context, run domain.RunID) (bool, error) {
 	ever, _, err := c.markedRun(ctx, run)

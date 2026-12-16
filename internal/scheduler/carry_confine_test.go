@@ -31,6 +31,8 @@ type fakeConfiner struct {
 	newest   map[domain.RunID]carry.Confinement
 	// sandboxErr fails Sandbox.
 	sandboxErr error
+	// scoped holds the runs Record saw start confined.
+	scoped map[domain.RunID]bool
 }
 
 func (f *fakeConfiner) set(on bool, err error) {
@@ -66,6 +68,12 @@ func (f *fakeConfiner) Record(_ context.Context, run domain.RunID, c carry.Confi
 	}
 	f.newest[run] = c
 	f.recorded = append(f.recorded, c)
+	if c.Confined {
+		if f.scoped == nil {
+			f.scoped = map[domain.RunID]bool{}
+		}
+		f.scoped[run] = true
+	}
 	return nil
 }
 
@@ -90,6 +98,12 @@ func (f *fakeConfiner) Sandbox(_ context.Context, run domain.RunID) (carry.Confi
 	}
 	c := f.newest[run]
 	return c, c.Confined, nil
+}
+
+func (f *fakeConfiner) InScope(run domain.RunID) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.scoped[run]
 }
 
 func (f *fakeConfiner) records() []carry.Confinement {

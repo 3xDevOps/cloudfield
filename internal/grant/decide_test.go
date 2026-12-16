@@ -227,7 +227,8 @@ func TestDecideComposition(t *testing.T) {
 // TestDecideWithoutGrantsIsTodaysCheck: with no grant and no Pause every
 // call gets what the connector scope check gave it before grants. A call a
 // rule or auto-approval could pass, and one with no running turn, reads
-// whether grants apply and the Pauses where it acts; other calls but
+// whether grants apply and the Pauses where it acts; so does a call in a
+// running turn that acts with no person's confirmation. Other calls but
 // question.answer read nothing.
 func TestDecideWithoutGrantsIsTodaysCheck(t *testing.T) {
 	t.Parallel()
@@ -250,6 +251,8 @@ func TestDecideWithoutGrantsIsTodaysCheck(t *testing.T) {
 				if origin.Connector && !slices.ContainsFunc(scopes(method), func(s string) bool { return slices.Contains(origin.Scopes, s) }) {
 					want = CardOnly
 				} else if confirmed && slices.Contains(RuleMethods, method) {
+					reads = true
+				} else if capability, _, _ := Capability(method, false); origin.Running && !confirmed && Acts(method) && !slices.Contains(released, capability) {
 					reads = true
 				}
 				if err != nil || got.Kind != want {
