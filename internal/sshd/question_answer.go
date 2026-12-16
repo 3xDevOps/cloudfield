@@ -296,7 +296,7 @@ func (s *Server) deliverNeedsInputAnswer(ctx context.Context, member domain.Memb
 	if perr != nil {
 		return perr, true
 	}
-	posted, _, _, perr := s.inject(ctx, rooms, member, protocol.RunInjectParams{RunID: string(q.RunID), Message: text, IdempotencyKey: fmt.Sprintf("question:%s:%d", q.ID, q.ClosedAt.UnixNano())})
+	posted, _, _, perr := s.inject(ctx, rooms, member, protocol.RunInjectParams{RunID: string(q.RunID), Message: text, IdempotencyKey: needsInputPromptKey(q)})
 	if perr != nil {
 		if perr.Code == protocol.CodeInternal {
 			perr.Message += fmt.Sprintf("; the answer may have reached the session, so question %s stays answered: check the session before sending it again", q.ID)
@@ -304,20 +304,33 @@ func (s *Server) deliverNeedsInputAnswer(ctx context.Context, member domain.Memb
 		}
 		return perr, true
 	}
+	perr = needsInputReceipt(q, posted.Receipt, posted.Message.ID, posted.Message.Failure)
+	return perr, posted.Receipt == string(collab.ReceiptNotSent)
+}
+
+// needsInputPromptKey is the idempotency key of the prompt that carries
+// the answer q closed with.
+func needsInputPromptKey(q *store.Question) string {
+	return fmt.Sprintf("question:%s:%d", q.ID, q.ClosedAt.UnixNano())
+}
+
+// needsInputReceipt is the refusal for an answer to q whose prompt,
+// room message id, has receipt; nil when it was sent.
+func needsInputReceipt(q *store.Question, receipt, id string, failure *protocol.RoomMessageFailure) *protocol.Error {
 	why := ""
-	if f := posted.Message.Failure; f != nil {
-		why = f.Code + ": " + f.Message
+	if failure != nil {
+		why = failure.Code + ": " + failure.Message
 	}
-	switch posted.Receipt {
+	switch receipt {
 	case string(collab.ReceiptNotSent):
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf(
-			"%s: the answer did not reach session %s: %s", protocol.MethodQuestionAnswer, q.RunID, cmp.Or(why, "it was not sent"))}, true
+			"%s: the answer did not reach session %s: %s", protocol.MethodQuestionAnswer, q.RunID, cmp.Or(why, "it was not sent"))}
 	case string(collab.ReceiptUncertain):
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf(
 			"%s: the answer may have reached session %s, so question %s stays answered: its delivery, room message %s, is uncertain (%s); check the session before sending it again",
-			protocol.MethodQuestionAnswer, q.RunID, q.ID, posted.Message.ID, cmp.Or(why, "no failure recorded"))}, false
+			protocol.MethodQuestionAnswer, q.RunID, q.ID, id, cmp.Or(why, "no failure recorded"))}
 	}
-	return nil, false
+	return nil
 }
 
 // admitRecipient runs act for the question's recipient: the member in

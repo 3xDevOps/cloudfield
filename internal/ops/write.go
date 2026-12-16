@@ -784,8 +784,8 @@ func answer(ctx context.Context, c calls, in answerInput) (string, any, error) {
 	var perr *protocol.Error
 	notPending := errors.As(err, &perr) && perr.Code == protocol.CodeNotFound
 	if notPending && c.surface == Assistant && c.actions {
-		if text, result, ok := replayAnswer(ctx, c, in); ok {
-			return text, result, nil
+		if text, result, ok, rerr := replayAnswer(ctx, c, in); ok || rerr != nil {
+			return text, result, rerr
 		}
 	}
 	if notPending && in.IdempotencyKey != "" && in.Answer != "" {
@@ -839,18 +839,24 @@ func answer(ctx context.Context, c calls, in answerInput) (string, any, error) {
 
 // replayAnswer returns the result of the Assistant's first answer to a
 // session's question that is no longer pending, which the server returns
-// for the same answer and version without answering again; ok is false
-// when it recorded none.
-func replayAnswer(ctx context.Context, c calls, in answerInput) (string, any, bool) {
+// for the same answer and version without answering again, or the
+// server's word that its delivery did not surely land; ok is false and
+// err nil when it recorded none.
+func replayAnswer(ctx context.Context, c calls, in answerInput) (string, any, bool, error) {
 	if (in.OptionID == "") == (in.Answer == "") || in.Values != nil {
-		return "", nil, false
+		return "", nil, false, nil
 	}
 	var res protocol.QuestionAnswerResult
-	if c.act(ctx, protocol.MethodQuestionAnswer, protocol.QuestionAnswerParams{QuestionID: in.AnswerID, OptionID: in.OptionID, Text: in.Answer,
-		Version: in.Version, ReplayOnly: true, RunID: in.RunID}, &res) != nil {
-		return "", nil, false
+	err := c.act(ctx, protocol.MethodQuestionAnswer, protocol.QuestionAnswerParams{QuestionID: in.AnswerID, OptionID: in.OptionID, Text: in.Answer,
+		Version: in.Version, ReplayOnly: true, RunID: in.RunID}, &res)
+	var perr *protocol.Error
+	if errors.As(err, &perr) && perr.Code == protocol.CodeUnavailable {
+		return "", nil, false, err
 	}
-	return fmt.Sprintf("Session %s's question %s: %s.", in.RunID, in.AnswerID, res.State), map[string]any{"run_id": in.RunID, "question_id": in.AnswerID, "state": res.State}, true
+	if err != nil {
+		return "", nil, false, nil
+	}
+	return fmt.Sprintf("Session %s's question %s: %s.", in.RunID, in.AnswerID, res.State), map[string]any{"run_id": in.RunID, "question_id": in.AnswerID, "state": res.State}, true, nil
 }
 
 // answerAgain repeats a keyed teammate answer whose question is no longer

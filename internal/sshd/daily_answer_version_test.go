@@ -3,13 +3,17 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/coord"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	grants "github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // replaceOwnerQuestion has the session replace question id, which askOwner
@@ -166,5 +170,71 @@ func TestDailyAnswerVersionDoesNotOpenPersonOnly(t *testing.T) {
 		if q, err = e.db.QuestionByID(t.Context(), id); err != nil || q.State != protocol.QuestionOpen {
 			t.Fatalf("%s question = %+v, %v; want it open", name, q, err)
 		}
+	}
+}
+
+// TestDailyAnswerReplayKeepsADeliveryItsReceipt: a replay of an answer
+// to a needs-input question reports the stored receipt of the prompt that
+// carried it, and an answer whose prompt has none recorded is not a
+// success.
+func TestDailyAnswerReplayKeepsADeliveryItsReceipt(t *testing.T) {
+	t.Parallel()
+	e := newDailyEnv(t, true)
+	questionService(t, e)
+	rooms := &handlerRoomService{postResult: collab.Result{Receipt: collab.ReceiptSent, Message: &store.RoomMessage{
+		ID: "rm-fake", WorkspaceID: e.ws.ID, RunID: e.run.ID, Kind: store.RoomMessageSteerRequest, Body: "eu-west"}}}
+	e.srv.cfg.Services.Rooms = rooms
+	turn := grants.WithVoucher(t.Context(), grants.Voucher{Turn: "entry-1"})
+	replay := func(id string) (protocol.QuestionAnswerResult, *protocol.Error) {
+		raw, _ := json.Marshal(protocol.QuestionAnswerParams{QuestionID: id, Text: "eu-west", IdempotencyKey: "a-" + id, RunID: string(e.run.ID), ReplayOnly: true})
+		out, perr := e.srv.AssistantLocal(e.member.ID).Call(turn, protocol.MethodQuestionAnswer, raw)
+		var res protocol.QuestionAnswerResult
+		if perr == nil {
+			_ = json.Unmarshal(out, &res)
+		}
+		return res, perr
+	}
+	answered := func(key string, state store.RoomMessageState) string {
+		t.Helper()
+		needs := &store.Question{RunID: e.run.ID, Source: store.QuestionFromNeedsInput, IdempotencyKey: "needs-input:" + key,
+			Text: "Which region?", Urgency: protocol.QuestionUrgencyBlocking}
+		if _, err := e.db.CreateQuestion(t.Context(), needs, 0); err != nil {
+			t.Fatal(err)
+		}
+		if _, perr := answerQuestion(t, e.srv.Local(e.member.ID), protocol.QuestionAnswerParams{QuestionID: needs.ID, Text: "eu-west", IdempotencyKey: "a-" + needs.ID}); perr != nil {
+			t.Fatalf("answer: %v", perr)
+		}
+		if state == "" {
+			return needs.ID
+		}
+		q, err := e.db.QuestionByID(t.Context(), needs.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := &store.RoomMessage{WorkspaceID: e.ws.ID, RunID: e.run.ID, ActorID: e.member.ID, Kind: store.RoomMessageSteerRequest, Body: "eu-west",
+			IdempotencyKey: fmt.Sprintf("question:%s:%d", q.ID, q.ClosedAt.UnixNano())}
+		if err := e.db.CreateRoomMessage(t.Context(), m); err != nil {
+			t.Fatal(err)
+		}
+		var failure *store.RoomMessageFailure
+		if state != store.RoomMessageSent {
+			failure = &store.RoomMessageFailure{Code: "write_uncertain", Message: "the terminal write failed part-way"}
+		}
+		now := time.Now()
+		if err := e.db.TransitionRoomMessage(t.Context(), m.ID, state, &now, failure); err != nil {
+			t.Fatal(err)
+		}
+		return needs.ID
+	}
+
+	if res, perr := replay(answered("sent", store.RoomMessageSent)); perr != nil || res.State != protocol.QuestionAnswered {
+		t.Fatalf("replay of a delivered answer = %+v, %v; want answered", res, perr)
+	}
+	if res, perr := replay(answered("uncertain", store.RoomMessageUncertain)); perr == nil || perr.Code != protocol.CodeUnavailable ||
+		!strings.Contains(perr.Message, "may have reached session") || !strings.Contains(perr.Message, "write_uncertain: the terminal write failed part-way") {
+		t.Fatalf("replay of an answer whose delivery is uncertain = %+v, %v; want it uncertain", res, perr)
+	}
+	if res, perr := replay(answered("unrecorded", "")); perr == nil || perr.Code != protocol.CodeUnavailable || !strings.Contains(perr.Message, "no delivery of it is recorded") {
+		t.Fatalf("replay of an answer with no recorded delivery = %+v, %v; want it uncertain", res, perr)
 	}
 }
