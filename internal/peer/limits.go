@@ -10,6 +10,9 @@ import (
 
 const ReuseWindow = 10 * time.Minute
 
+// ErrFYIOpen charges the attempt like a policy refusal while keeping one open update.
+var ErrFYIOpen = fmt.Errorf("peer: one open FYI: %w", ErrUnavailable)
+
 func ReadOnly(kind string) bool {
 	switch kind {
 	case "working_on", "owner_of", "status", "may_i", "decision", "preference", "why", "prefers", "doing":
@@ -37,15 +40,14 @@ func Check(ctx context.Context, tx *sql.Tx, b Binding, r Request, effectiveKind 
 		return "", fmt.Errorf("peer: count requests: %w", err)
 	}
 	if turn >= 3 || daily >= 30 || pair >= 10 ||
-		effectiveKind == "ask_person" && human >= 5 ||
-		effectiveKind == "fyi" && openFYI {
+		effectiveKind == "ask_person" && human >= 5 {
 		return "", ErrUnavailable
 	}
 
 	// A replay consumes quota but the original starts the cooldown.
 	var pending, cooling bool
 	err = tx.QueryRowContext(ctx, `SELECT
-		COUNT(*) FILTER (WHERE revoked = 0 AND expires_at > ?) > 0,
+		COUNT(*) FILTER (WHERE effective_kind <> 'fyi' AND revoked = 0 AND expires_at > ?) > 0,
 		COUNT(*) FILTER (WHERE created_at > ?) > 0
 		FROM peer_request WHERE reuse_of IS NULL AND topic_tag = ? AND
 		((from_member = ? AND to_member = ?) OR
@@ -59,6 +61,9 @@ func Check(ctx context.Context, tx *sql.Tx, b Binding, r Request, effectiveKind 
 		return "", ErrUnavailable
 	}
 	if !cooling {
+		if effectiveKind == "fyi" && openFYI {
+			return "", ErrFYIOpen
+		}
 		return "", nil
 	}
 	if effectiveKind != r.Kind || !ReadOnly(effectiveKind) {

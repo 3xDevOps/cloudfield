@@ -506,12 +506,11 @@ func clipID(id string) string {
 	return id
 }
 
-// personalAudit reports whether method's audit entries are about a
-// member's own rules, memory or rule requests, which only that member
-// lists, whatever the reader's role.
+// personalAudit reports whether only the member named on an entry
+// can list it, whatever the reader's role.
 func personalAudit(method string) bool {
 	return strings.HasPrefix(method, "assistant.memory.") || strings.HasPrefix(method, "assistant.my_memory.") ||
-		method == protocol.MethodAssistantPresent
+		strings.HasPrefix(method, "assistant.peer.fyi.") || method == protocol.MethodAssistantPresent
 }
 
 func (s *Server) auditList(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {

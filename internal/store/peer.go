@@ -152,8 +152,11 @@ func peerByID(ctx context.Context, tx *sql.Tx, b peer.Binding, id string, now ti
 func peerAudit(ctx context.Context, tx *sql.Tx, p peer.Record, at time.Time) error {
 	entry := &AuditEntry{Member: p.Binding.Member, Method: "assistant.peer." + p.State, Via: "server", Target: p.ID, At: at}
 	// Only the attempt belongs in the sender's personal FYI audit.
-	if p.State == "unavailable" && p.EffectiveKind == "fyi" {
-		entry.Member = ""
+	if p.EffectiveKind == "fyi" {
+		entry.Method = "assistant.peer.fyi." + p.State
+		if p.State == "unavailable" {
+			entry.Member = ""
+		}
 	}
 	if p.State == "pending" {
 		entry.Via = "assistant"
@@ -164,9 +167,6 @@ func peerAudit(ctx context.Context, tx *sql.Tx, p peer.Record, at time.Time) err
 
 // Reserve returns true only to the caller that should perform the work.
 func (s PeerStore) Reserve(ctx context.Context, b peer.Binding, r peer.Request) (PeerReceipt, bool, error) {
-	if r.Kind == "fyi" {
-		return PeerReceipt{}, false, peer.ErrInvalid
-	}
 	return s.reserve(ctx, b, r, nil)
 }
 
@@ -174,7 +174,7 @@ func (s PeerStore) reserve(ctx context.Context, b peer.Binding, r peer.Request, 
 	if err := r.Validate(b); err != nil {
 		return PeerReceipt{}, false, err
 	}
-	if s.Check == nil {
+	if s.Check == nil || r.Kind == "fyi" && authorizeMiss == nil {
 		return PeerReceipt{}, false, peer.ErrInvalid
 	}
 	var receipt PeerReceipt
@@ -184,15 +184,22 @@ func (s PeerStore) reserve(ctx context.Context, b peer.Binding, r peer.Request, 
 		h := r.Hash()
 		prior, err := scanPeer(tx.QueryRowContext(ctx, "SELECT "+peerColumns+" FROM peer_request WHERE from_member=? AND idempotency_key=?", b.Member, r.Key))
 		if err == nil {
-			if !bytes.Equal(prior.hash, h[:]) {
-				return peer.ErrConflict
-			}
+			match := bytes.Equal(prior.hash, h[:])
 			if r.Kind == "fyi" {
 				a, owner, err := PeerActors(ctx, tx, b, r)
 				if err != nil {
 					return err
 				}
-				return s.Check(ctx, tx, b, peer.Record{Binding: b, Request: r, EffectiveKind: r.Kind}, a, owner, nil)
+				p := peer.Record{Binding: b, Request: r, EffectiveKind: r.Kind}
+				if match {
+					return s.Check(ctx, tx, b, p, a, owner, nil)
+				}
+				if err = authorizeMiss(ctx, tx, b, p, a, owner, nil); err != nil {
+					return err
+				}
+			}
+			if !match {
+				return peer.ErrConflict
 			}
 			receipt, err = s.receipt(ctx, tx, b, prior, now)
 			return err
@@ -230,7 +237,9 @@ func (s PeerStore) reserve(ctx context.Context, b peer.Binding, r peer.Request, 
 			return policyErr
 		}
 		source, err := peer.Check(ctx, tx, b, r, p.EffectiveKind, now)
-		if err != nil {
+		if errors.Is(err, peer.ErrFYIOpen) {
+			policyErr = peer.ErrUnavailable
+		} else if err != nil {
 			return err
 		}
 		subject, err := json.Marshal(r.Subject)

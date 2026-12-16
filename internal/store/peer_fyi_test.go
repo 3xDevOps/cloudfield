@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memstore"
 	"github.com/3xDevOps/cloudfield/internal/peer"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 )
@@ -92,6 +93,10 @@ func TestFYIRequiresAuthorizedSender(t *testing.T) {
 	}
 	f.countFYI(t, to, 1)
 	f.r.Note = "Other note"
+	f.sendFYI(t, check)
+	f.r.Key = "unused"
+	f.sendFYI(t, check)
+	f.r.Key, f.b = "ask-1", turn
 	if _, err := f.policy.SendFYI(t.Context(), f.b, f.r, check); !errors.Is(err, peer.ErrConflict) {
 		t.Fatalf("changed payload = %v", err)
 	}
@@ -298,7 +303,7 @@ func TestFYIOneOpenAcrossWorkspaces(t *testing.T) {
 	f.r.Workspace, f.r.Key, f.r.Topic = ws.ID, "second", "release"
 	f.enroll(t)
 	f.sendFYI(t, f.Check)
-	f.count(t, "peer_request", 1)
+	f.count(t, "peer_request WHERE state='pending'", 1)
 	second := f.r
 	f.r = first
 	if _, err := f.policy.ReadFYI(ctx, peer.Binding{Member: first.To, Turn: "turn-b"}, id, f.readTurn); err != nil {
@@ -306,8 +311,11 @@ func TestFYIOneOpenAcrossWorkspaces(t *testing.T) {
 	}
 	f.r.Key = "cooldown"
 	f.sendFYI(t, f.Check)
-	f.count(t, "peer_request", 1)
+	f.count(t, "peer_request WHERE state='pending'", 0)
 	f.r = second
+	f.sendFYI(t, f.Check)
+	f.countFYI(t, f.r.To, 0)
+	f.r.Key, f.r.Topic = "third", "next"
 	f.sendFYI(t, f.Check)
 	f.countFYI(t, f.r.To, 1)
 }
@@ -382,4 +390,60 @@ func TestFYIBriefRequiresActiveAssistant(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.countFYI(t, f.r.To, 0)
+}
+
+func TestFYISenderObservesOnlyAttempts(t *testing.T) {
+	for _, state := range []string{"unread", "read", "signed out"} {
+		t.Run(state, func(t *testing.T) {
+			f := newFYI(t)
+			ctx := t.Context()
+			enableTeamForTest(t, f.DB)
+			f.enroll(t)
+			f.r.Subject = peer.Subject{}
+			f.now = time.Now().UTC()
+			f.share(t, personWrite(memstore.KindContext, f.r.Topic, "Queue"))
+			f.signed[f.r.To] = state != "signed out"
+			f.sendFYI(t, f.Check)
+			f.signed[f.r.To] = true
+			if state == "read" {
+				var id string
+				if err := f.DB.db.QueryRow("SELECT id FROM peer_request").Scan(&id); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.policy.ReadFYI(ctx, peer.Binding{Member: f.r.To, Turn: "turn-b"}, id, f.readTurn); err != nil {
+					t.Fatal(err)
+				}
+			}
+			query := f.r
+			f.r.Topic, f.r.Key = "release", "second"
+			f.sendFYI(t, f.Check)
+			rows, err := f.DB.ListAudit(ctx, AuditQuery{Member: f.b.Member, Limit: 20})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var attempts int
+			for _, e := range rows {
+				if e.Target != "" {
+					attempts++
+					if e.Method != "assistant.peer.fyi.pending" || e.Via != "assistant" {
+						t.Errorf("sender event = %q via %q", e.Method, e.Via)
+					}
+				}
+			}
+			if attempts != 2 {
+				t.Errorf("attempts = %d", attempts)
+			}
+			f.r.Note = "Changed"
+			if _, err := f.policy.SendFYI(ctx, f.b, f.r, f.Check); !errors.Is(err, peer.ErrConflict) {
+				t.Errorf("authorized key change = %v", err)
+			}
+			f.countFYI(t, f.r.To, 1)
+			f.now = f.now.Add(31 * time.Minute)
+			query.Kind, query.Note, query.Key = "preference", "", "quote"
+			rec, err := f.policy.AskShared(ctx, f.b, query, allowQuote)
+			if err != nil || rec.State != "answered" || rec.Answer == nil {
+				t.Fatalf("shared note = %+v, %v", rec, err)
+			}
+		})
+	}
 }
