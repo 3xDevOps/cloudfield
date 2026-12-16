@@ -124,9 +124,12 @@ func (s *Server) browserCard(ctx context.Context, member domain.MemberID, c *dri
 	if perr := hostLines(c, urls...); perr != nil {
 		return perr
 	}
-	c.card.Title = "Use the browser"
-	c.card.Confirm = "Use the browser"
+	c.card.Title, c.card.Confirm = "Use the browser", "Use the browser"
 	if c.p.Steps[len(c.p.Steps)-1].Kind == protocol.DailyStepReset {
+		c.card.Title, c.card.Confirm = "Use and reset the browser", "Reset browser"
+		if len(c.p.Steps) == 1 {
+			c.card.Title = "Reset the browser"
+		}
 		c.card.Lost = "every page in the session's browser closes, with anything typed in it and not saved."
 	}
 	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyTable, Label: "Steps", Rows: rows}

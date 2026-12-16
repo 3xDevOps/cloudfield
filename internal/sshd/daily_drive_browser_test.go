@@ -913,8 +913,8 @@ func TestDailyStepRanOnlyByItsOwnCall(t *testing.T) {
 	}
 }
 
-// TestDailyBrowserResetSaysWhatItCloses: a card with a reset says, in its
-// step and in what is lost, that every page in the session's browser
+// TestDailyBrowserResetSaysWhatItCloses: a card with a reset says so in
+// its title and button and says, in its step and in what is lost, that every page in the session's browser
 // closes; a browser too old to check the reset refuses it, closes nothing,
 // and the card says what to do instead.
 func TestDailyBrowserResetSaysWhatItCloses(t *testing.T) {
@@ -927,8 +927,15 @@ func TestDailyBrowserResetSaysWhatItCloses(t *testing.T) {
 	if want := "every page in the session's browser closes, with anything typed in it and not saved."; card.Card.Lost != want {
 		t.Errorf("lost = %q, want %q", card.Card.Lost, want)
 	}
-	if plain := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10})); plain.Card.Lost != "" {
-		t.Errorf("a card with no reset says it loses %q", plain.Card.Lost)
+	if card.Card.Title != "Use and reset the browser" || card.Card.Confirm != "Reset browser" {
+		t.Errorf("steps then a reset = %q / %q, want Use and reset the browser / Reset browser", card.Card.Title, card.Card.Confirm)
+	}
+	if only := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepReset})); only.Card.Title != "Reset the browser" || only.Card.Confirm != "Reset browser" {
+		t.Errorf("a reset alone = %q / %q, want Reset the browser / Reset browser", only.Card.Title, only.Card.Confirm)
+	}
+	plain := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10}))
+	if plain.Card.Lost != "" || plain.Card.Title != "Use the browser" || plain.Card.Confirm != "Use the browser" {
+		t.Errorf("a card with no reset = %q / %q, loses %q", plain.Card.Title, plain.Card.Confirm, plain.Card.Lost)
 	}
 	dev.mu.Lock()
 	dev.browser.older = true

@@ -653,7 +653,7 @@ browser, or closes the page.
 | Action | Takes | The card shows | Button |
 |---|---|---|---|
 | `browser_open` | `run_id`, `url`, an http or https address | The URL, its Host line, and whether the browser is running (`Running; opens a new page`) or not (`Not started; opening starts it`) | **Open browser** |
-| `browser_steps` | `run_id`, `steps`: 1 to 20 | The selected page's address and title, a Host line for each host its steps navigate to, and every step, numbered | **Use the browser** |
+| `browser_steps` | `run_id`, `steps`: 1 to 20 | The selected page's address and title, a Host line for each host its steps navigate to, and every step, numbered. Titled `Reset the browser` for a reset alone, and `Use and reset the browser` for steps that end in one | **Use the browser**, or **Reset browser** when the last step is a reset |
 | `browser_close` | `run_id` | The selected page's address and title, and `the page closes, with anything typed in it and not saved.` | **Close browser** |
 | `captures_keep` | `run_id`, `capture_ids`: 1 to 20, and `notes`, at most 2 KiB | Each capture's id, when it was taken, and whether it is of the browser, with its address, or of a terminal; the notes whole, in Notes lines; `Kept for: Your team, as the session's evidence`; `Kept with them: The session's checkout revision and its transcript` | **Keep** |
 | `captures_delete` | `run_id`, `capture_ids`: 1 to 20 | The same captures, and `the captures are deleted and cannot be brought back. Copies already kept as the session's evidence stay.` | **Delete** |
