@@ -482,3 +482,47 @@ func TestWhatACarriedSessionWroteStaysItsTreesAfterItsMarkChanges(t *testing.T) 
 		t.Error("after a handoff, want only the search of the owner the title was written for to find it")
 	}
 }
+
+// TestMarkedReadsEveryRunOfACarriedTree holds that the in-memory scope
+// never answers "not carried" for a run of a carried tree: a subsession
+// reserved before or after its root was carried, a subsession of a
+// subsession, and the same runs after the database is opened again.
+func TestMarkedReadsEveryRunOfACarriedTree(t *testing.T) {
+	t.Parallel()
+	path := templateDBPath(t)
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := mustCreateWorkspace(t, db)
+	ada := mustCreateMember(t, db)
+	root := mustCreateRun(t, db, ws.ID, ada.ID, domain.RunRunning)
+	before := childOf(t, db, root, ada.ID, "before")
+	mustMarked(t, db, before.ID, false, "a subsession before its root is carried")
+	mustSetCarried(t, db, ada.ID, root.ID, CarriedCarried, 0)
+	after := childOf(t, db, root, ada.ID, "after")
+	grand, _, err := db.ReserveChild(context.Background(), &domain.ChildReservation{ParentRunID: after.ID, RootRunID: root.ID, TreeKey: string(root.ID),
+		WorkspaceID: ws.ID, OwnerID: ada.ID, AccountID: ada.ID, Harness: "claude", Mode: domain.LaunchTUI, Purpose: "grand", Task: "grand",
+		IdempotencyKey: "grand", RequestHash: "grand"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.CreateRunWithID(context.Background(), &domain.Run{ID: grand.RunID, WorkspaceID: ws.ID, MemberID: ada.ID, Harness: "claude",
+		Mode: domain.LaunchTUI, Status: domain.RunRunning, Task: "grand"}); err != nil {
+		t.Fatal(err)
+	}
+	runs := map[string]domain.RunID{"root": root.ID, "subsession reserved before": before.ID, "subsession reserved after": after.ID, "its subsession": grand.RunID}
+	for what, id := range runs {
+		mustMarked(t, db, id, true, what)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if db, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	for what, id := range runs {
+		mustMarked(t, db, id, true, what+", opened again")
+	}
+}
