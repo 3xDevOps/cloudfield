@@ -21,7 +21,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Setup: production wiring and rules half | landed, in `76a58580f` | 0 | 2 done | 0 |
 | Home view | landed, `76a58580f` | 0 | 2 and the security pass done | 0 |
 | Carried sets and owner request | landed | 0 | rounds and security pass done | 0 |
-| Agent project settings at the reset (ASK 46) | `5fa035369` pushed | 1 from the last narrow read, with the lane | all reads done; fix, merge the release head, landing run, then lands | 1-3 |
+| Agent project settings at the reset (ASK 46) | `5fa035369` pushed; last fix local | 0 open | all reads done; waits for the main merge, then one landing run and lands | 1-2 |
 | Work strip and start request pictures | landed, release at `4e5dc12c1`; pictures at `94a83b2dd` in the PR | 0 | two rounds, a security read and a design review done | 0 |
 
 Migrations on the release branch move behind main's at each merge of main. Main now holds
@@ -208,6 +208,8 @@ a ruling.
 144. `[!]` (build as written) Refusal: "carry.lift: only you can allow merging, from the Cloudfield app or the cloudfield CLI on a signed-in device"
 145. `[!]` Refusal when a set-up member changes the mode of a session that is not carried: "assistant.carry.set: your Assistant does not carry this session; Carry this one carries a session you started before setup"
 146. (approved) Refusal with no setup, same words as line 133 under the other method: "assistant.carry.set: set up your Assistant first"
+147. `[!]` Guide (a limit): a git call of the reset that does not finish within two minutes fails the start with "git <args> did not finish within 2m0s", except a call reading the base commit, which then counts as a base that could not be read whole (line 132).
+148. Guide: "The submodules the index lists count only when the base commit cannot be read whole. A file or symlink where the base commit holds a submodule counts as changed."
 
 ### Setup, added since
 
