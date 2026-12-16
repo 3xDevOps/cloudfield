@@ -4218,9 +4218,11 @@ UPDATE run_publish_refusals SET told_at = updated_at WHERE outcome = 'checkout-k
 ALTER TABLE push_cards ADD COLUMN own INTEGER NOT NULL DEFAULT 1 CHECK (own IN (0, 1));
 `,
 	// v178: when the member asked again for an ended daily card, 0 before;
-	// set with the prompt that asks, so a card is asked again once.
+	// set with the prompt that asks, so a card is asked again once, and
+	// the card that prompt asks again for.
 	`
 ALTER TABLE assistant_cards ADD COLUMN asked_again_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE assistant_queue ADD COLUMN ask_again TEXT NOT NULL DEFAULT '';
 `,
 }
 

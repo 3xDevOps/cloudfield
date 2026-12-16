@@ -46,6 +46,10 @@ type AssistantCard struct {
 	AskedAgainAt time.Time
 }
 
+// ErrAskAgainEarlier refuses asking again for a card of an earlier
+// conversation than the member's, or from a prompt read before a new one.
+var ErrAskAgainEarlier = errors.New("it is from an earlier conversation; ask the Assistant in your own words")
+
 // AskedAgainError refuses a prompt asking again for a card that was
 // already asked again, at At.
 type AskedAgainError struct {
@@ -81,9 +85,6 @@ type AssistantCardStore interface {
 	// from, and reports whether it did. Two moves from the same state race;
 	// one wins.
 	MoveAssistantCard(ctx context.Context, member domain.MemberID, id string, from []string, move AssistantCardMove) (bool, error)
-	// UnmarkAssistantCardAskedAgain clears card id's ask again mark if it
-	// is still at, after the prompt that set it was not taken.
-	UnmarkAssistantCardAskedAgain(ctx context.Context, member domain.MemberID, id string, at time.Time) error
 	// AskedAgainCards maps the newest 200 of member's cards in generation
 	// that were asked again to when.
 	AskedAgainCards(ctx context.Context, member domain.MemberID, generation int64) (map[string]time.Time, error)
@@ -206,14 +207,6 @@ func nanos(t time.Time) int64 {
 	return t.UnixNano()
 }
 
-func (d *DB) UnmarkAssistantCardAskedAgain(ctx context.Context, member domain.MemberID, id string, at time.Time) error {
-	if _, err := d.db.ExecContext(ctx, `UPDATE assistant_cards SET asked_again_at = 0, updated_at = ? WHERE member_id = ? AND id = ? AND asked_again_at = ?`,
-		time.Now().UnixMilli(), member, id, at.UnixMilli()); err != nil {
-		return fmt.Errorf("store: unmark assistant card %s: %w", id, err)
-	}
-	return nil
-}
-
 func (d *DB) AskedAgainCards(ctx context.Context, member domain.MemberID, generation int64) (map[string]time.Time, error) {
 	rows, err := d.db.QueryContext(ctx, `SELECT id, asked_again_at FROM assistant_cards
 		WHERE member_id = ? AND generation = ? AND asked_again_at <> 0 ORDER BY asked_again_at DESC LIMIT 200`, member, generation)
@@ -236,25 +229,27 @@ func (d *DB) AskedAgainCards(ctx context.Context, member domain.MemberID, genera
 	return asked, nil
 }
 
-// markAskedAgain marks member's card id asked again at now in tx, unless
-// it was already, which AskedAgainError refuses.
-func markAskedAgain(ctx context.Context, tx *sql.Tx, member domain.MemberID, id string, now int64) error {
-	res, err := tx.ExecContext(ctx, `UPDATE assistant_cards SET asked_again_at = ?, updated_at = ? WHERE member_id = ? AND id = ? AND asked_again_at = 0`,
-		now, now, member, id)
-	if err != nil {
-		return fmt.Errorf("store: mark assistant card %s asked again: %w", id, err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil || n == 1 {
-		return err
-	}
-	var at int64
-	err = tx.QueryRowContext(ctx, `SELECT asked_again_at FROM assistant_cards WHERE member_id = ? AND id = ?`, member, id).Scan(&at)
-	if errors.Is(err, sql.ErrNoRows) {
+// markAskedAgain marks member's card id asked again at now in tx, for a
+// prompt of generation, unless it was already, which AskedAgainError
+// refuses, or the card or generation is not the member's conversation,
+// which ErrAskAgainEarlier refuses.
+func markAskedAgain(ctx context.Context, tx *sql.Tx, member domain.MemberID, id string, generation, now int64) error {
+	var card, conversation, at int64
+	err := tx.QueryRowContext(ctx, `SELECT generation, asked_again_at, COALESCE((SELECT generation FROM assistant_sessions WHERE member_id = ?), 0)
+		FROM assistant_cards WHERE member_id = ? AND id = ?`, member, member, id).Scan(&card, &at, &conversation)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
 		return ErrNotFound
+	case err != nil:
+		return fmt.Errorf("store: mark assistant card %s asked again: %w", id, err)
+	case card != generation || conversation != generation:
+		return fmt.Errorf("card %s is not asked again: %w", id, ErrAskAgainEarlier)
+	case at != 0:
+		return &AskedAgainError{Card: id, At: time.UnixMilli(at).UTC()}
 	}
-	if err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE assistant_cards SET asked_again_at = ?, updated_at = ? WHERE member_id = ? AND id = ?`,
+		now, now, member, id); err != nil {
 		return fmt.Errorf("store: mark assistant card %s asked again: %w", id, err)
 	}
-	return &AskedAgainError{Card: id, At: time.UnixMilli(at).UTC()}
+	return nil
 }

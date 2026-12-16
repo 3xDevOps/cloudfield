@@ -5,7 +5,7 @@ import { DailyEndedCard } from '@/components/assistant/daily-card'
 import { AppShell } from '@/components/shell/app-shell'
 import type * as xtermHostModule from '@/components/xterm-host'
 import type * as apiModule from '@/lib/api'
-import { api } from '@/lib/api'
+import { api, ApiError } from '@/lib/api'
 import type { AssistantAction } from '@/lib/assistant-actions'
 import type { AssistantConfirmation } from '@/lib/assistant-types'
 import type { DailyBody, DailyCard } from '@/lib/daily-card'
@@ -276,7 +276,7 @@ describe('a daily card that no longer waits', () => {
   const asOf = `As of ${clockTime(created)}, out of date.`
 
   it('stale card: Ask again only when it can help', () => {
-    const askAgain = vi.fn()
+    const askAgain = vi.fn(async () => ({ sent: true }))
     const dismiss = vi.fn()
     const end = { state: 'stale', why: 'The branch moved after this card was made.', detail: 'fix-login-redirect committed 9d0e6aa at 10:39, after the pinned head 7c41e0d. Nothing was pushed.' } as const
     render(<DailyEndedCard card={card()} end={end} onDismiss={dismiss} onAskAgain={askAgain} />)
@@ -315,7 +315,7 @@ describe('a daily card that no longer waits', () => {
   })
 
   it('expired card offers Ask again', () => {
-    const askAgain = vi.fn()
+    const askAgain = vi.fn(async () => ({ sent: true }))
     render(<DailyEndedCard card={card()} end={{ state: 'expired' }} onDismiss={vi.fn()} onAskAgain={askAgain} />)
     expect(screen.getByText('Expired.')).toBeTruthy()
     expect(screen.getByText('No answer in 10 minutes.')).toBeTruthy()
@@ -400,6 +400,44 @@ describe('a daily card in the transcript', () => {
     render(<ActionCard action={failed} />)
     expect(ask().disabled).toBe(true)
     expect(screen.getByText(`Asked again at ${clockTime(at)}.`)).toBeTruthy()
+  })
+
+  it('turns Ask again on again when a later status shows the card no longer marked', async () => {
+    useStore.setState({ expandedRows: {}, assistantStatus: { ...assistantOn } })
+    vi.mocked(api.assistantPrompt).mockClear().mockResolvedValueOnce({})
+    render(<ActionCard action={failed} />)
+    const ask = () => screen.getByRole('button', { name: 'Ask again' }) as HTMLButtonElement
+    fireEvent.click(ask())
+    await waitFor(() => expect(api.assistantPrompt).toHaveBeenCalledTimes(1))
+    await act(async () => {})
+    act(() => useStore.setState({ assistantStatus: { ...assistantOn, asked_again: { 'card-push': '2026-12-16T18:46:00Z' } } }))
+    expect(ask().disabled).toBe(true)
+    act(() => useStore.setState({ assistantStatus: { ...assistantOn } }))
+    await waitFor(() => expect(ask().disabled).toBe(false))
+    expect(screen.queryByText(/^Asked again at/)).toBeNull()
+  })
+
+  it('shows the card asked again at the time the server answers, with Ask again off', async () => {
+    const at = '2026-12-16T18:46:00Z'
+    useStore.setState({ expandedRows: {}, assistantStatus: { ...assistantOn } })
+    vi.mocked(api.assistantPrompt).mockClear().mockRejectedValueOnce(
+      new ApiError(200, `assistant.prompt: card card-push was already asked again at ${at}`, -32003, { asked_again_at: at }))
+    render(<ActionCard action={failed} />)
+    const ask = () => screen.getByRole('button', { name: 'Ask again' }) as HTMLButtonElement
+    fireEvent.click(ask())
+    expect(await screen.findByText(`Asked again at ${clockTime(at)}.`)).toBeTruthy()
+    expect(ask().disabled).toBe(true)
+  })
+
+  it('turns Ask again off for a card the server no longer keeps', async () => {
+    useStore.setState({ expandedRows: {}, assistantStatus: { ...assistantOn }, assistantError: undefined })
+    const gone = 'assistant: card card-push is no longer kept; ask the Assistant in your own words'
+    vi.mocked(api.assistantPrompt).mockClear().mockRejectedValueOnce(new ApiError(200, gone, -32000))
+    render(<ActionCard action={failed} />)
+    const ask = () => screen.getByRole('button', { name: 'Ask again' }) as HTMLButtonElement
+    fireEvent.click(ask())
+    await waitFor(() => expect(useStore.getState().assistantError).toBe(gone))
+    expect(ask().disabled).toBe(true)
   })
 
   it('offers no Ask again when no fact changed', () => {

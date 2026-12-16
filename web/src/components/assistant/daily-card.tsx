@@ -11,7 +11,7 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/request-choice'
 import { RequestSection } from '@/components/ui/request-section'
-import { api } from '@/lib/api'
+import { ApiError, api, codeConflict, codeNotFound } from '@/lib/api'
 import type { AssistantActionRecord } from '@/lib/assistant-types'
 import { bodyBytes, type DailyBody, type DailyCard, type DailyEnd, lineCount, markSent } from '@/lib/daily-card'
 import { clockTime, formatBytes, message } from '@/lib/format'
@@ -274,8 +274,18 @@ export function dailyEnd(saved: AssistantActionRecord): DailyEnd | undefined {
  * Sends "Ask again" with the card's title to the Assistant, which makes a new card from the current state; the
  * server marks card id asked again with it, once, on every device.
  */
-export function askAgain(id: string, title: string): Promise<boolean> {
-  return sendPrompt(`Ask again: ${title}`, id)
+export async function askAgain(id: string, title: string): Promise<AskedAgain> {
+  const err = await sendPrompt(`Ask again: ${title}`, id)
+  if (err === undefined) return { sent: true }
+  const at = err instanceof ApiError && err.code === codeConflict ? err.data?.asked_again_at : undefined
+  return { sent: false, askedAt: typeof at === 'string' ? at : undefined, gone: err instanceof ApiError && err.code === codeNotFound }
+}
+
+/** Whether the server took an Ask again, when the card was asked again if it already was, and whether the server no longer keeps it. */
+export interface AskedAgain {
+  sent: boolean
+  askedAt?: string
+  gone?: boolean
 }
 
 /**
@@ -286,13 +296,18 @@ export function DailyEndedCard({ card, end, onDismiss, onAskAgain, askedAt }: {
   card: { method: string; daily: DailyCard; created_at: string; reason?: string }
   end: DailyEnd
   onDismiss: () => void
-  onAskAgain?: () => Promise<boolean> | void
+  onAskAgain?: () => Promise<AskedAgain>
   /** When the member asked again for the card, from any device, as the server marked it. */
   askedAt?: string
 }) {
   const harness = useStore((s) => s.assistantStatus?.agent ?? '')
-  // Ask again sends once: it waits while the prompt is on its way and stays off once the server took it.
-  const [asking, setAsking] = useState<'idle' | 'busy' | 'sent'>('idle')
+  // Ask again sends once: it waits while the prompt is on its way and stays off once the server took it, until the
+  // server's mark shows; from then the mark alone decides, so a mark the server releases turns it on again.
+  const [asking, setAsking] = useState<'idle' | 'busy' | 'sent' | 'gone'>('idle')
+  if (asking === 'sent' && askedAt !== undefined) setAsking('idle')
+  // When the server answers that the card was already asked again, beyond the marks the status lists.
+  const [answeredAt, setAnsweredAt] = useState<string>()
+  const asked = askedAt ?? answeredAt
   const drive = card.method === 'daily.drive'
   const daily = drive ? markSent(card.daily, end) : card.daily
   const past = end.state !== 'done'
@@ -332,18 +347,21 @@ export function DailyEndedCard({ card, end, onDismiss, onAskAgain, askedAt }: {
             </div>
           )}
           {past && (
-            <RequestActions extras={onAskAgain && askedAt && <p className="text-ui-sm whitespace-nowrap text-muted">{`Asked again at ${clockTime(askedAt)}.`}</p>}>
+            <RequestActions extras={onAskAgain && asked && <p className="text-ui-sm whitespace-nowrap text-muted">{`Asked again at ${clockTime(asked)}.`}</p>}>
               <RequestAction label="Dismiss" className={dailyAction} onClick={onDismiss} />
               {onAskAgain && (
                 <RequestAction
                   label="Ask again"
                   variant="primary"
                   className={dailyAction}
-                  disabled={askedAt !== undefined || asking !== 'idle'}
+                  disabled={asked !== undefined || asking !== 'idle'}
                   onClick={() => {
-                    if (askedAt !== undefined || asking !== 'idle') return
+                    if (asked !== undefined || asking !== 'idle') return
                     setAsking('busy')
-                    void Promise.resolve(onAskAgain()).then((sent) => setAsking(sent ? 'sent' : 'idle'))
+                    void onAskAgain().then((result) => {
+                      setAnsweredAt(result.askedAt)
+                      setAsking(result.sent ? 'sent' : result.gone ? 'gone' : 'idle')
+                    })
                   }}
                 />
               )}

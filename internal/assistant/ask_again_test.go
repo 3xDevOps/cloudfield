@@ -91,7 +91,7 @@ func TestAskAgainRefusesAnotherMembersOrALiveCard(t *testing.T) {
 		t.Fatal(err)
 	}
 	endedDailyCard(t, w, grace.ID, "card-grace", protocol.AssistantCardExpired, false)
-	cards := map[string]string{"card-grace": "not found"}
+	cards := map[string]string{"card-grace": "is no longer kept"}
 	for _, state := range []string{protocol.AssistantCardPending, protocol.AssistantCardApproved, protocol.AssistantCardRunning,
 		protocol.AssistantCardDeclined, protocol.AssistantCardSucceeded, protocol.AssistantCardWithdrawn} {
 		endedDailyCard(t, w, w.member, "card-"+state, state, false)
@@ -127,5 +127,60 @@ func TestAskAgainNotTakenLeavesNoMark(t *testing.T) {
 	}
 	if _, ok := w.askedAgain("card-expired"); ok {
 		t.Fatal("card marked though its prompt was not taken")
+	}
+}
+
+// TestAskAgainRemovedBeforeItRanReleasesTheMark: an ask again waiting
+// behind a running turn that the member removes never reached the agent,
+// so the card may be asked again.
+func TestAskAgainRemovedBeforeItRanReleasesTheMark(t *testing.T) {
+	w := newQueueWorld(t)
+	endedDailyCard(t, w, w.member, "card-expired", protocol.AssistantCardExpired, false)
+	w.prompt(acpmock.PromptWait, "k0")
+	e, err := w.svc.AskAgain(t.Context(), w.member, "card-expired", "Ask again: Resume session", "k-ask", nil, Door(protocol.AssistantDoorDashboard))
+	if err != nil || e.State != protocol.AssistantQueueQueued {
+		t.Fatalf("ask again behind a running turn = %+v, %v; want it queued", e, err)
+	}
+	if _, ok := w.askedAgain("card-expired"); !ok {
+		t.Fatal("queued ask again left the card unmarked")
+	}
+	if err = w.svc.RemoveQueued(t.Context(), w.member, e.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := w.askedAgain("card-expired"); ok {
+		t.Fatal("card still marked after its prompt was removed unsent")
+	}
+	if _, err = w.svc.AskAgain(t.Context(), w.member, "card-expired", "Ask again: Resume session", "k-ask-2", nil, Door(protocol.AssistantDoorDashboard)); err != nil {
+		t.Fatalf("ask again after the removal: %v", err)
+	}
+}
+
+// TestAskAgainAfterANewConversationIsRefused: a tap on a card of the
+// conversation before New conversation marks nothing and sends nothing.
+func TestAskAgainAfterANewConversationIsRefused(t *testing.T) {
+	w := newQueueWorld(t)
+	endedDailyCard(t, w, w.member, "card-expired", protocol.AssistantCardExpired, false)
+	if _, err := w.svc.Reset(t.Context(), w.member); err != nil {
+		t.Fatal(err)
+	}
+	_, err := w.svc.AskAgain(t.Context(), w.member, "card-expired", "Ask again: Resume session", "k-ask", nil, Door(protocol.AssistantDoorDashboard))
+	if want := "card card-expired is not asked again: it is from an earlier conversation; ask the Assistant in your own words"; !errors.Is(err, ErrAskAgainEarlier) || err.Error() != want {
+		t.Fatalf("ask again after a new conversation = %v; want %q", err, want)
+	}
+	if q, err := w.svc.queueOf(t.Context(), w.member, 1); err != nil || len(q) != 0 {
+		t.Fatalf("queue = %+v, %v; want nothing sent", q, err)
+	}
+	if asked, err := w.db.AskedAgainCards(t.Context(), w.member, 0); err != nil || len(asked) != 0 {
+		t.Fatalf("marks = %v, %v; want none", asked, err)
+	}
+}
+
+// TestAskAgainOfACardNoLongerKeptSaysSo: a card the store no longer keeps
+// answers in words a person can act on.
+func TestAskAgainOfACardNoLongerKeptSaysSo(t *testing.T) {
+	w := newQueueWorld(t)
+	_, err := w.svc.AskAgain(t.Context(), w.member, "card-gone", "Ask again: Resume session", "k-ask", nil, Door(protocol.AssistantDoorDashboard))
+	if want := "assistant: card card-gone is no longer kept; ask the Assistant in your own words"; !errors.Is(err, ErrNoCard) || err.Error() != want {
+		t.Fatalf("ask again on a card no longer kept = %v; want %q", err, want)
 	}
 }

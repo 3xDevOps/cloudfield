@@ -30,19 +30,19 @@ function timedOut(err: unknown, method: string, ms: number): string {
 
 /**
  * Sends `text` as a prompt of its own, as Send does but leaving the draft and its chips alone; the server queues it
- * while a turn runs, and with `askAgain` marks that daily card asked again. Whether the server took it; a failure
- * shows as the composer's error.
+ * while a turn runs, and with `askAgain` marks that daily card asked again. Undefined once the server took it, else
+ * the failure, which shows as the composer's error.
  */
-export async function sendPrompt(text: string, askAgain?: string): Promise<boolean> {
+export async function sendPrompt(text: string, askAgain?: string): Promise<unknown> {
   const state = useStore.getState()
   const generation = state.assistantGeneration
   const key = await promptKey(JSON.stringify([state.identityKey, text, null, askAgain ?? null]))
   try {
     await api.assistantPrompt(text, key, undefined, door(), AbortSignal.timeout(promptTimeout), askAgain)
-    return true
+    return undefined
   } catch (err) {
     if (useStore.getState().assistantGeneration === generation) useStore.getState().setAssistantError(timedOut(err, 'assistant.prompt', promptTimeout))
-    return false
+    return err
   } finally {
     settlePromptKey(key)
   }
