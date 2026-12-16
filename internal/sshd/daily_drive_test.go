@@ -50,6 +50,8 @@ type driveDev struct {
 	// stopLate makes a terminal stop time out before its process is seen
 	// to end.
 	stopLate bool
+	// before, when set, runs at the start of every call with its method.
+	before func(method string)
 	// forCard and forRun are the methods called marked as reads for a card
 	// and the methods called unmarked.
 	forCard, forRun []string
@@ -110,6 +112,12 @@ func (d *driveDev) stepped() {
 func (d *driveDev) Call(ctx context.Context, run domain.Run, p control.Principal, method string, raw json.RawMessage, authorize func(context.Context) error) (any, error) {
 	if err := authorize(ctx); err != nil {
 		return nil, err
+	}
+	d.mu.Lock()
+	before := d.before
+	d.mu.Unlock()
+	if before != nil {
+		before(method)
 	}
 	surfaceOf := func(s protocol.DevSurface) control.Surface {
 		return control.Surface{Kind: control.SurfaceKind(s.Kind), ID: s.ID, Incarnation: s.Incarnation}

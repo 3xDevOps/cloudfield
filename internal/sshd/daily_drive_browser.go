@@ -380,6 +380,10 @@ func (s *Server) browserBatch(member domain.MemberID, c driveChange) driveSurfac
 		}
 	default:
 		b.steps = len(c.p.Steps)
+		// approved is the host the card shows the page on, and after a
+		// navigation to an address, that address's host; every step must
+		// leave the page there.
+		approved := hostOf(page.URL)
 		b.send = func(ctx context.Context, i int, hold *driveHold, _ *protocol.DailyDriveResult) error {
 			step := c.p.Steps[i]
 			var next struct {
@@ -395,12 +399,11 @@ func (s *Server) browserBatch(member domain.MemberID, c driveChange) driveSurfac
 			var err error
 			switch step.Kind {
 			case protocol.DailyStepNavigate:
-				approved := hostOf(cmp.Or(step.URL, page.URL))
+				if step.URL != "" {
+					approved = hostOf(step.URL)
+				}
 				err = s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserNavigate, protocol.DevBrowserNavigateParams{DevBrowserPageTarget: target(hold), DevControlFence: hold.fence,
 					URL: step.URL, Direction: step.Direction, TimeoutMS: driveNavigateMS}, &next)
-				if err == nil {
-					err = stayed(next.Page, approved)
-				}
 			case protocol.DailyStepViewport:
 				err = s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserViewport, protocol.DevBrowserViewportParams{DevBrowserPageTarget: target(hold), DevControlFence: hold.fence,
 					Width: step.Width, Height: step.Height}, &next)
@@ -419,6 +422,9 @@ func (s *Server) browserBatch(member domain.MemberID, c driveChange) driveSurfac
 					err = &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("the wait timed out after %d seconds.", driveWaitMS/1000)}
 				}
 			case protocol.DailyStepReset:
+				if err = s.samePage(ctx, member, c, target(hold)); err != nil {
+					return err
+				}
 				var reset protocol.DevBrowserResetResult
 				err = s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserReset, protocol.DevBrowserResetParams{DevBrowserTarget: target(hold).DevBrowserTarget, DevControlFence: hold.fence}, &reset)
 			case protocol.DailyStepScroll:
@@ -427,6 +433,9 @@ func (s *Server) browserBatch(member domain.MemberID, c driveChange) driveSurfac
 			default:
 				err = s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserAction, protocol.DevBrowserActionParams{DevBrowserPageTarget: target(hold), DevControlFence: hold.fence,
 					Action: step.Kind, NodeID: node, Values: step.Values}, &next)
+			}
+			if err == nil && next.Page.PageID != "" {
+				err = stayed(next.Page, approved)
 			}
 			done(next.Page)
 			return err
@@ -437,6 +446,21 @@ func (s *Server) browserBatch(member domain.MemberID, c driveChange) driveSurfac
 		return quiet(send(ctx, i, hold, out))
 	}
 	return b
+}
+
+// samePage refuses a reset once the selected page is not the one, at the
+// revision, the steps before it left: a reset closes every page.
+func (s *Server) samePage(ctx context.Context, member domain.MemberID, c driveChange, page protocol.DevBrowserPageTarget) error {
+	var pages protocol.DevBrowserPagesResult
+	if err := s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserPages, protocol.DevBrowserPagesParams{DevBrowserTarget: page.DevBrowserTarget}, &pages); err != nil {
+		return err
+	}
+	if pages.SelectedPageID != page.PageID || !slices.ContainsFunc(pages.Pages, func(p protocol.DevBrowserPage) bool {
+		return p.PageID == page.PageID && p.PageRevision == page.PageRevision
+	}) {
+		return &protocol.Error{Code: protocol.CodeConflict, Message: "the page changed; the browser was not reset."}
+	}
+	return nil
 }
 
 // stillHolds is control.ErrStale once the batch's lease is not exactly the

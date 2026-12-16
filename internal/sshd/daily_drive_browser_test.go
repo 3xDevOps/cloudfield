@@ -38,8 +38,8 @@ type driveBrowser struct {
 	truncated bool
 	// waitTimesOut makes every wait end unmatched at its timeout.
 	waitTimesOut bool
-	// lands, when set, is where the next navigation, reload or open ends
-	// up, as after a redirect.
+	// lands, when set, is where the next navigation, reload, open or
+	// action ends up, as after a redirect or a link.
 	lands string
 	// fails, when set, is the companion's failure of every action and
 	// snapshot, in the page's own words.
@@ -206,7 +206,12 @@ func (d *driveDev) browserCall(run domain.Run, p control.Principal, method strin
 		if req.Action == "scroll" {
 			call += fmt.Sprintf(":%g,%g", req.DeltaX, req.DeltaY)
 		}
-		err = fenced(req.SessionID, req.DevControlFence, call, nil)
+		err = fenced(req.SessionID, req.DevControlFence, call, func() {
+			if d.browser.lands != "" {
+				d.browser.page.PageRevision++
+				d.browser.page.URL, d.browser.lands = d.browser.lands, ""
+			}
+		})
 		return protocol.DevBrowserActionResult{Page: page()}, err, true
 	case protocol.MethodDevBrowserViewport:
 		var req protocol.DevBrowserViewportParams
@@ -561,6 +566,60 @@ func TestDailyBrowserNavigateStaysOnItsHost(t *testing.T) {
 	dev.mu.Unlock()
 	if out, perr := runDrive(t, e, e.member.ID, "card-same", same, same.Params); perr != nil || out.Done != 2 {
 		t.Fatalf("redirect on the same host = %+v, %+v, want both steps done", out, perr)
+	}
+}
+
+// TestDailyBrowserEveryStepStaysOnItsHost: a click or any other step that
+// lands on another host than the one approved stops the batch, the last
+// step's too; a reset runs only on the page the steps left it at.
+func TestDailyBrowserEveryStepStaysOnItsHost(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	cont := protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"}
+	away := mustDriveCard(t, e, e.browserSteps(cont, protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10}))
+	dev.mu.Lock()
+	dev.browser.lands = "http://sso.example.test/login"
+	dev.mu.Unlock()
+	if _, perr := runDrive(t, e, e.member.ID, "card-click-away", away, away.Params); perr == nil || !strings.HasPrefix(perr.Message, "Stopped at step 2: ") {
+		t.Fatalf("click that left its host = %+v", perr)
+	}
+	if got := dev.sent("scroll"); len(got) != 0 {
+		t.Fatalf("sent %v after the click left its host", got)
+	}
+	dev.mu.Lock()
+	dev.browser.page.URL = "http://localhost:3000/login"
+	dev.mu.Unlock()
+	last := mustDriveCard(t, e, e.browserSteps(cont))
+	dev.mu.Lock()
+	dev.browser.lands = "http://sso.example.test/login"
+	dev.mu.Unlock()
+	if _, perr := runDrive(t, e, e.member.ID, "card-click-last", last, last.Params); perr == nil || !strings.HasPrefix(perr.Message, "Stopped after step 1: ") {
+		t.Fatalf("last click that left its host = %+v", perr)
+	}
+	dev.mu.Lock()
+	dev.browser.page.URL = "http://localhost:3000/login"
+	dev.mu.Unlock()
+	reset := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10}, protocol.DailyStep{Kind: protocol.DailyStepReset}))
+	// The run reads the pages once to check the card, then again before
+	// the reset.
+	reads := 0
+	dev.mu.Lock()
+	dev.before = func(method string) {
+		if method == protocol.MethodDevBrowserPages {
+			if reads++; reads < 2 {
+				return
+			}
+			dev.mu.Lock()
+			dev.browser.page.PageRevision++
+			dev.mu.Unlock()
+		}
+	}
+	dev.mu.Unlock()
+	if _, perr := runDrive(t, e, e.member.ID, "card-reset-moved", reset, reset.Params); perr == nil || perr.Message != "Stopped at step 2: the page changed; the browser was not reset." {
+		t.Fatalf("reset after the page changed = %+v", perr)
+	}
+	if got := dev.sent("reset"); len(got) != 0 {
+		t.Fatalf("sent %v after the page changed", got)
 	}
 }
 
