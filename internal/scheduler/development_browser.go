@@ -488,6 +488,10 @@ func (s *Scheduler) openDevelopmentBrowser(ctx context.Context, live LiveRun, p 
 	}
 	surface := browserSurface(status.SessionID)
 	fence := req.DevControlFence
+	// handed is set once the open's result, with the lease a first open
+	// took, is returned; until then the lease is given up on any way out,
+	// a panic included.
+	handed := false
 	if req.SessionID == "" {
 		if req.ControlGeneration != 0 {
 			return nil, control.ErrStale
@@ -511,8 +515,12 @@ func (s *Scheduler) openDevelopmentBrowser(ctx context.Context, live LiveRun, p 
 			return nil, err
 		}
 		fence = protocol.DevControlFence{ControlSessionID: acquired.SessionID, ControlGeneration: acquired.Generation}
+		defer func() {
+			if !handed {
+				_ = s.cfg.Control.ReleaseSurface(string(live.Run.ID), surface, p, fence.ControlSessionID, fence.ControlGeneration, func() error { return nil })
+			}
+		}()
 		if err := s.markBrowserOpened(live.Run.ID, status.SessionID); err != nil {
-			_ = s.cfg.Control.ReleaseSurface(string(live.Run.ID), surface, p, fence.ControlSessionID, fence.ControlGeneration, func() error { return nil })
 			return nil, err
 		}
 	} else if req.SessionID != status.SessionID {
@@ -534,11 +542,9 @@ func (s *Scheduler) openDevelopmentBrowser(ctx context.Context, live LiveRun, p 
 		return err
 	})
 	if openErr != nil {
-		if req.SessionID == "" {
-			_ = s.cfg.Control.ReleaseSurface(string(live.Run.ID), surface, p, fence.ControlSessionID, fence.ControlGeneration, func() error { return nil })
-		}
 		return nil, fmt.Errorf("browser open: %w", openErr)
 	}
+	handed = true
 	return protocol.DevBrowserOpenResult{Page: browserPage(result.Page), Control: fence}, nil
 }
 

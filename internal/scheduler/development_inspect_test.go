@@ -178,3 +178,42 @@ func TestBrowserResetCarriesItsPage(t *testing.T) {
 		t.Fatalf("companion request = %+v, want the reset bound to its page", r)
 	}
 }
+
+// TestBrowserFirstOpenReleasesItsLeaseOnAPanic: a first open whose
+// admission panics after it took the browser's lease gives the lease up.
+func TestBrowserFirstOpenReleasesItsLeaseOnAPanic(t *testing.T) {
+	var listed atomic.Bool
+	e, run, _ := companionFixture(t, func(w http.ResponseWriter, request browser.Request) {
+		if request.Operation == "pages" {
+			listed.Store(true)
+		}
+		_, _ = w.Write([]byte(`{"session_id":"session","pages":[],"released":true}`))
+	})
+	after := 0
+	auth := func() error {
+		// The first check after the page list is the lease's own; the
+		// next is the open's admission.
+		if listed.Load() {
+			if after++; after == 2 {
+				panic("admission")
+			}
+		}
+		return nil
+	}
+	raw, err := json.Marshal(protocol.DevBrowserOpenParams{DevControlFence: protocol.DevControlFence{ControlSessionID: "agent-controller"}, URL: "http://localhost:3000/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := control.Principal{Kind: control.PrincipalRunAgent, RunID: run.ID}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("open did not reach its admission")
+			}
+		}()
+		_, _ = e.sched.CallDevelopment(t.Context(), run.ID, agent, protocol.MethodDevBrowserOpen, raw, auth)
+	}()
+	if held, ok := e.sched.cfg.Control.SurfaceStatus(string(run.ID), browserSurface("session")); ok {
+		t.Fatalf("lease %+v held after the open panicked", held)
+	}
+}
