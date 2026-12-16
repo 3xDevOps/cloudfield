@@ -21,7 +21,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Setup: production wiring and rules half | landed, in `76a58580f` | 0 | 2 done | 0 |
 | Home view | landed, `76a58580f` | 0 | 2 and the security pass done | 0 |
 | Carried sets and owner request | `c691ec890` pushed, landing run passed | additions ruled on (answers from outside agents, device for two allows, wait details and notes) built on top, not pushed | rounds and security pass done; second short run, then lands | 1-3 |
-| Agent project settings at the reset (ASK 46) | `a99689125` pushed; Gemini `.env` commit in its landing run | 0 | not reviewed; two readers when the second commit is pushed | 3-5 |
+| Agent project settings at the reset (ASK 46) | `8e68c56f9` pushed, landing run passed | 0 | round 1 with two readers | 2-4 |
 
 Migrations on the release branch move behind main's at each merge of main. Main now holds
 v173 to v177; the grant store and setup follow by position, then the carried sets. They move behind W1's when it merges.
