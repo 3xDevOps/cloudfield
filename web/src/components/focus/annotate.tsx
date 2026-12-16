@@ -185,12 +185,12 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
                 >
                   <img src={loaded.url} alt="The capture" draggable={false} className="size-full select-none" />
                   {pins.map((pin, i) => (
-                    <button
+                    <Button
                       key={i}
                       ref={(node) => { marks.current[i] = node }}
                       type="button"
                       aria-label={`Pin ${i + 1}: ${pin.note}`}
-                      className="absolute flex size-7 -translate-x-1/2 touch-none -translate-y-1/2 items-center justify-center rounded-full border-2 border-canvas bg-accent text-ui-sm font-medium text-on-accent"
+                      className="absolute size-7 -translate-x-1/2 touch-none -translate-y-1/2 rounded-full border-2 border-canvas bg-accent px-0 text-ui-sm text-on-accent hover:not-aria-disabled:bg-accent coarse:size-7 coarse:px-0"
                       style={{ left: `${((pin.x + 0.5) / width) * 100}%`, top: `${((pin.y + 0.5) / height) * 100}%` }}
                       onPointerDown={(event) => {
                         event.stopPropagation()
@@ -214,7 +214,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
                       }}
                     >
                       {i + 1}
-                    </button>
+                    </Button>
                   ))}
                 </div>
               ) : loaded && 'error' in loaded ? (
