@@ -575,6 +575,7 @@ var noReplay = map[string]bool{
 	protocol.MethodMemberRulesUndo:               true,
 	protocol.MethodMemberRulesLiftHold:           true,
 	protocol.MethodMemberRulesRemove:             true,
+	protocol.MethodMemberRulesDismiss:            true,
 
 	protocol.MethodAssistantMemoryPeerSuggestions:       true,
 	protocol.MethodAssistantMemoryPeerResolveSuggestion: true,

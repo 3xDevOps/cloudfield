@@ -281,7 +281,7 @@ func TestSuggestionDismissalFollowsVersion(t *testing.T) {
 		t.Fatalf("dismissed version = %v", err)
 	}
 	f.DB.memory.team.Store(false)
-	if _, err := f.DB.ForgetMemoryEntry(ctx, f.r.To, e.ID, e.Version, memstore.PurgeForget, string(f.bDevice.ID), noPurgeCommit); err != nil {
+	if _, _, err := f.DB.ForgetMemoryEntry(ctx, f.r.To, e.ID, e.Version, memstore.PurgeForget, string(f.bDevice.ID), noPurgeCommit); err != nil {
 		t.Fatal(err)
 	}
 	f.count(t, "peer_suggestion_dismissal", 0)

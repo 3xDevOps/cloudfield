@@ -701,10 +701,15 @@ func rereads(method string) bool {
 }
 
 // unchanged refuses the call of approved card c when the card would read
-// differently now, or when a fact its daily card was made on changed. A
+// differently now, or when a fact its daily card was made on changed; an
+// answer's, while assistant-actions is on, when the session replaced its
+// question since. A
 // card rereads names, or a daily card, may differ in the session's title
 // alone, which its agent rewrites while it works.
 func unchanged(ctx context.Context, srv *tools.Server, c protocol.AssistantConfirmation) *protocol.Error {
+	if c.Method == protocol.MethodQuestionAnswer && srv.Actions {
+		return srv.AnswerReplaced(ctx, c)
+	}
 	if rpcErr := srv.Recheck(ctx, c); rpcErr != nil {
 		return rpcErr
 	}

@@ -21,7 +21,8 @@ is not repeated. Digests, versions and instance ids show dimmed: compare
 them, there is nothing to read.
 
 A card that expired, or that can no longer run because what it was made
-on changed, offers **Ask again**. One tap sends `Ask again: <title>` to
+on changed, shows those values under **When it was made** and offers
+**Ask again**. One tap sends `Ask again: <title>` to
 the Assistant, which makes a new card from the current state. While a turn
 runs, the prompt waits in the queue, as a typed one does. What you typed in
 the message box stays there, unsent.
@@ -446,7 +447,8 @@ reports to), with the id of the session that reads it, and that it is sent
 as your answer. A question that already took its default says the answer
 arrives late. **Send answer** runs it. Like the other actions here, an
 answer runs only in a turn you started, and the Assistant reads back only
-the question's state and version.
+the question's state and version, and on a repeated answer whether it
+still waits to reach the session (`delivery`).
 
 The Assistant does not answer, even on a card:
 
@@ -466,9 +468,32 @@ If the session that reads the answer changes while the answer is being
 written, for example because a subsession ended and its parent would read it
 instead, nothing is written:
 `Nothing was run: the session that reads an answer to question <id> changed after the card was made; ask again for a new card`.
-If the session replaced the question with a new version, the card is
-refused with the server's version error,
-`question.answer: question <id> changed: it is at version 2 now; review it again and answer that version`.
+
+A question the session replaced is past version 1. The Assistant answers it
+by the version it read, which `aether_needs_attention` lists and
+`aether_answer` takes as `version`. The card shows
+`Version: 2 (the session replaced its question once)` and pins that
+version, with the session's pick and its reason for that version
+(`Session's pick` and `Session's reason`) when it gave them. An answer to any
+other version, or to none, gets no card:
+`question.answer: question <id> is at version 3 now; read it again and answer that version`.
+Neither does one to a version `aether_needs_attention` has not listed in
+this conversation, such as one only that refusal named:
+`question.answer: you have not read version 3 of question <id>; read it with aether_needs_attention, then answer the version it shows`.
+No grant passes an answer to a replaced question; only its card does. If
+the session replaces the question again while the card waits, nothing runs
+and the card offers **Ask again**:
+`Nothing was run: the session replaced this question; it is at version 3 now.`
+Should the session replace it as the answer is written, the server refuses
+it with
+`question.answer: question <id> changed: it is at version 3 now; review it again and answer that version`,
+and the card ends the same way, with **Ask again**.
+
+The card's call carries an `idempotency_key` made from the question, the
+version and the answer. When the Assistant sends the same answer again, for
+example after a lost reply, it first asks the server for the result that
+key already had (`question.answer` with `replay_only`, which answers
+nothing and writes no audit entry) and returns it without a second card.
 
 ### Follow up on a session
 

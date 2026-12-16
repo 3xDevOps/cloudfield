@@ -228,6 +228,15 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 			return
 		}
 	}
+	if method == protocol.MethodQuestionAnswer {
+		var p struct {
+			ReplayOnly bool `json:"replay_only"`
+		}
+		// A replay sends and changes nothing; the answer it returns has its own entry.
+		if json.Unmarshal(params, &p) == nil && p.ReplayOnly {
+			return
+		}
+	}
 	switch method {
 	case protocol.MethodAssistantMemoryPeerSuggestions, protocol.MethodAssistantMemoryPeerResolveSuggestion:
 		// Share choices are recorded with the memory version.

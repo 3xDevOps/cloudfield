@@ -728,7 +728,7 @@ func TestRunShellAttachDropsOnSteerAndMembershipRevocation(t *testing.T) {
 		}
 		c.expectOpen(t, 4*e.srv.cfg.revalidateInterval)
 		e.run.Protected = true
-		if err := e.store.UpdateRun(context.Background(), e.run); err != nil {
+		if err := e.store.SetRunProtected(context.Background(), e.run.ID, true); err != nil {
 			t.Fatalf("protect run: %v", err)
 		}
 		c.expectExit(t, protocol.AttachExitSteerRevoked)
@@ -867,7 +867,7 @@ func TestAttachDropsWriterOnEveryRevocationPath(t *testing.T) {
 			name: "run protected",
 			revoke: func(t *testing.T, e *testEnv, _ *domain.Member) {
 				e.run.Protected = true
-				if err := e.store.UpdateRun(ctx, e.run); err != nil {
+				if err := e.store.SetRunProtected(ctx, e.run.ID, true); err != nil {
 					t.Fatal(err)
 				}
 			},
@@ -887,6 +887,9 @@ func TestAttachDropsWriterOnEveryRevocationPath(t *testing.T) {
 			setup: func(t *testing.T, e *testEnv, cody *domain.Member) {
 				e.run.MemberID, e.run.Protected = cody.ID, true
 				if err := e.store.UpdateRun(ctx, e.run); err != nil {
+					t.Fatal(err)
+				}
+				if err := e.store.SetRunProtected(ctx, e.run.ID, true); err != nil {
 					t.Fatal(err)
 				}
 			},
@@ -946,7 +949,7 @@ func TestAttachReadOnlySurvivesSteerLossUntilMembershipGoes(t *testing.T) {
 		t.Fatalf("ack = %+v, want ok", ack)
 	}
 	e.run.Protected = true
-	if err := e.store.UpdateRun(ctx, e.run); err != nil {
+	if err := e.store.SetRunProtected(ctx, e.run.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.store.SetWorkspaceSteerOthers(ctx, e.ws.ID, domain.SteerOthersAdminsOnly); err != nil {

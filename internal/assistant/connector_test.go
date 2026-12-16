@@ -243,7 +243,7 @@ func TestConnectorTurnReplyStaysWithheld(t *testing.T) {
 	if got, rerr := w.svc.ConnectorReply(ctx, w.member, done.Reply); rerr != nil || got != want {
 		t.Fatalf("first poll = %q, %v; want %q", got, rerr, want)
 	}
-	if _, err = w.db.ForgetMemoryEntry(ctx, w.member, r.EntryID, 1, memstore.PurgeForget, "dev-a",
+	if _, _, err = w.db.ForgetMemoryEntry(ctx, w.member, r.EntryID, 1, memstore.PurgeForget, "dev-a",
 		func([]memstore.PurgedEntry) error { return nil }); err != nil {
 		t.Fatal(err)
 	}

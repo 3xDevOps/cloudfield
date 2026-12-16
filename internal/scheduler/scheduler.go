@@ -5,6 +5,7 @@ package scheduler
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -774,6 +775,10 @@ type supervised struct {
 	idleShown    bool
 	idleReportID string
 	idleReportAt time.Time
+	// answeredAt is when the server last took a person's message for the
+	// agent after it asked a question: a question asked before it has its
+	// answer, though the agent may not have read it yet.
+	answeredAt time.Time
 	// workersReason is the reason Aether wrote for a parent waiting on its
 	// child runs, so a hook's reason that reads the same is never rewritten.
 	workersReason string
@@ -1341,12 +1346,13 @@ func (s *Scheduler) Start(ctx context.Context) error {
 // so a stopped scheduler reports a clean shutdown while a real failure that
 // merely raced it still reaches Server.Run. A store read cut short by the
 // shutdown usually wraps ctx.Err(), but can surface as SQLITE_INTERRUPT when
-// the cancel lands as the query returns its first row.
+// the cancel lands as the query returns its first row. A write transaction
+// the shutdown rolled back reports sql.ErrTxDone at its commit.
 func recoveryError(ctx context.Context, err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return nil
 	}
-	if ctx.Err() != nil && store.IsInterrupted(err) {
+	if ctx.Err() != nil && (store.IsInterrupted(err) || errors.Is(err, sql.ErrTxDone)) {
 		return nil
 	}
 	return err

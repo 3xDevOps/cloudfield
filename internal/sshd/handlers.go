@@ -53,8 +53,14 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	if s.cfg.Logins != nil && s.cfg.LoginSignIns != nil {
 		features = append(features, protocol.FeatureCodexLogins, protocol.FeatureLogins, protocol.FeatureLoginsPerUseUnshared, protocol.FeatureLoginsShareChoice)
 	}
+	if s.cfg.AssistantActions {
+		features = append(features, protocol.FeatureAssistantActions)
+	}
 	if s.cfg.AssistantMemory {
 		features = append(features, protocol.FeatureAssistantMemory)
+		if s.cfg.AssistantScreens {
+			features = append(features, protocol.FeatureAssistantScreens)
+		}
 		if s.cfg.PeerPreview != nil {
 			features = append(features, protocol.FeatureAssistantTeam)
 		}
@@ -826,7 +832,16 @@ func (s *Server) inject(ctx context.Context, rooms RoomService, member domain.Me
 	// A Standard session whose agent is not running holds the message as
 	// it is, asleep too. A session with no sandbox holds it for the agent
 	// its next sandbox starts, which is built once the message is stored.
-	wakes := run.Mode != domain.LaunchTUI || s.cfg.Runs.Sleep(run.ID).ConversationError == ""
+	// A repeat of a stored post wakes nothing; the room's insert guard
+	// still decides which post is stored.
+	stored := false
+	if lookup, ok := s.cfg.Store.(interface {
+		GetRoomMessageByIdempotency(context.Context, domain.MemberID, domain.RunID, string) (*store.RoomMessage, error)
+	}); ok {
+		_, err = lookup.GetRoomMessageByIdempotency(ctx, member, run.ID, p.IdempotencyKey)
+		stored = err == nil
+	}
+	wakes := !stored && (run.Mode != domain.LaunchTUI || s.cfg.Runs.Sleep(run.ID).ConversationError == "")
 	built := !s.noSandbox(run.ID)
 	if wakes && built {
 		if err = s.cfg.Runs.WakeRun(ctx, run.ID, member); err != nil {

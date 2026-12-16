@@ -1,10 +1,11 @@
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { Undo2 } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import { api, ApiError, codeNotFound } from '@/lib/api'
 import { message } from '@/lib/format'
-import type { MemberRule } from '@/lib/member-rule-types'
+import type { MemberRule, RuleRequest } from '@/lib/member-rule-types'
 import type { SessionScreen } from '@/lib/session-types'
 
 const readFrom: Record<string, string> = { own: 'your sessions', team: 'a teammate', outside: 'outside your team' }
@@ -18,9 +19,6 @@ function parkedLine(screen: SessionScreen): string {
   return `Not saved yet: this conversation has read text from ${readFrom[screen.rule?.level ?? ''] ?? readFrom.outside}.`
 }
 
-/** Dismiss is the person's own and kept only in this page: the request stays parked on the server. */
-const dismissed = new Set<string>()
-
 type Local = { kind: 'saved'; rule: MemberRule } | { kind: 'undone' } | { kind: 'dismissed' } | null
 
 /** The server's sentence, with its `code` spans (path globs) set as code. */
@@ -31,11 +29,24 @@ export function RuleSentence({ text }: { text: string }) {
 /** The rule chip: a rule the person asked for in the conversation, saved, waiting for their Save rule, or refused. */
 export function RuleChip({ screen }: { screen: SessionScreen }) {
   const requestID = screen.request_id ?? ''
-  const [local, setLocal] = useState<Local>(() => (dismissed.has(requestID) ? { kind: 'dismissed' } : null))
+  const [local, setLocal] = useState<Local>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   // The server no longer holds the request: saying the rule again is the way forward.
   const [gone, setGone] = useState(false)
+  // A waiting chip names its request only; its words are read from the server.
+  const waiting = screen.state === 'parked'
+  const [request, setRequest] = useState<RuleRequest | null>(null)
+  const [readError, setReadError] = useState('')
+  useEffect(() => {
+    if (!waiting || !requestID) return
+    let live = true
+    api.assistantMemoryRuleRequest(requestID).then(
+      (r) => { if (live) setRequest(r) },
+      (err: unknown) => { if (live) setReadError(message(err)) },
+    )
+    return () => { live = false }
+  }, [waiting, requestID])
   const act = (call: () => Promise<Local>) => {
     setBusy(true)
     setError('')
@@ -44,9 +55,10 @@ export function RuleChip({ screen }: { screen: SessionScreen }) {
       if (err instanceof ApiError && err.code === codeNotFound) setGone(true)
     }).finally(() => setBusy(false))
   }
-  const failure = error && <p role="alert" className="rounded-control bg-state-failed-soft px-2 py-1 font-code text-ui-sm break-words whitespace-pre-wrap text-text">{error}</p>
+  const alert = (text: string) => <p role="alert" className="rounded-control bg-state-failed-soft px-2 py-1 font-code text-ui-sm break-words whitespace-pre-wrap text-text">{text}</p>
+  const failure = error && alert(error)
 
-  if (local?.kind === 'dismissed' || screen.state === 'closed') return null
+  if (local?.kind === 'dismissed' || screen.state === 'closed' || screen.state === 'dismissed') return null
   if (local?.kind === 'undone' || screen.state === 'withdrawn') {
     return <Chip state="undone"><p className="text-muted">Rule removed. Nothing else changed.</p></Chip>
   }
@@ -56,13 +68,15 @@ export function RuleChip({ screen }: { screen: SessionScreen }) {
   const words = local?.kind === 'saved' ? local.rule.words : screen.rule?.words ?? ''
   const quote = words && <q className="break-words">{words}</q>
 
-  if (screen.state === 'parked' && !local) {
-    const enforcement = screen.rule?.enforcement
-    const sentence = enforcement === 'enforced' ? screen.rule?.sentence : undefined
+  if (waiting && !local) {
+    if (request && request.state !== 'parked') return null
+    const enforcement = request?.enforcement
+    const sentence = enforcement === 'enforced' ? request?.sentence : undefined
     return (
       <Chip state="parked">
         <p className="font-medium">{parkedLine(screen)}</p>
-        {quote}
+        {request?.words ? <q className="break-words">{request.words}</q> : !readError && <Skeleton className="h-4 w-48" />}
+        {readError && alert(readError)}
         {(enforcement === 'enforced' || enforcement === 'judged') && (
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <Badge tone={enforcement === 'enforced' ? 'done' : 'neutral'}>{enforcement === 'enforced' ? 'Enforced' : 'Judged'}</Badge>
@@ -72,16 +86,17 @@ export function RuleChip({ screen }: { screen: SessionScreen }) {
         {sentence && <p className="text-ui-sm break-words text-muted"><RuleSentence text={sentence} /></p>}
         {failure}
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" disabled={busy || gone} onClick={() => act(async () => ({
+          <Button size="sm" disabled={busy || gone || !request?.payload_hash} onClick={() => act(async () => ({
             kind: 'saved',
-            rule: (await api.assistantMemoryRuleAdd({ request_id: requestID, payload_hash: screen.rule?.payload_hash ?? '' })).rule,
+            rule: (await api.assistantMemoryRuleAdd({ request_id: requestID, payload_hash: request?.payload_hash ?? '' })).rule,
           }))}>
             Save rule
           </Button>
-          <Button variant="ghost" size="sm" disabled={busy} onClick={() => {
-            dismissed.add(requestID)
-            setLocal({ kind: 'dismissed' })
-          }}>
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => act(async () => {
+            // A request the server no longer holds has nothing left to clear.
+            if (!gone) await api.assistantMemoryRuleDismiss(requestID)
+            return { kind: 'dismissed' }
+          })}>
             Dismiss
           </Button>
         </div>

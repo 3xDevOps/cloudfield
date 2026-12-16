@@ -231,6 +231,9 @@ func (h *coordHarness) ownBy(i int, owner domain.MemberID, protected bool) {
 	if err := h.db.UpdateRun(context.Background(), r); err != nil {
 		h.t.Fatalf("update session %d: %v", i, err)
 	}
+	if err := h.db.SetRunProtected(context.Background(), r.ID, protected); err != nil {
+		h.t.Fatalf("protect session %d: %v", i, err)
+	}
 }
 
 // isolate gives each run its own protected owner, so only the lineage and

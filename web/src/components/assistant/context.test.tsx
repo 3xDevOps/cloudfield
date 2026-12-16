@@ -342,6 +342,7 @@ describe('the composer', () => {
     fireEvent.keyDown(box(aside), { key: 'Enter' })
     await removeChip(aside, 'Remove check lint from the message')
     await act(async () => keyed())
+    await waitFor(() => expect(useStore.getState().assistantSending).toBe(false))
     expect(api.assistantPrompt).not.toHaveBeenCalled()
 
     await userEvent.type(box(aside), '{Enter}')

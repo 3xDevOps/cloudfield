@@ -158,7 +158,11 @@ type Config struct {
 	CoordinationDisabled bool
 	// AssistantMemory is -assistant-memory: the Assistant keeps memory and
 	// rules. Off, the server behaves as before release M1.
-	AssistantMemory        bool
+	AssistantMemory bool
+	// AssistantScreens is -assistant-screens: the Assistant raises screens
+	// beyond the rule chip. It takes effect only while AssistantMemory is
+	// on.
+	AssistantScreens       bool
 	AssistantTeam          bool
 	AssistantTeamResponder bool
 	// HarnessUpdateDisabled stops pre-launch harness updates. The zero
@@ -682,6 +686,10 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 
 		StagingGitUnconfined: !cfg.GitView,
 		AssistantMemory:      cfg.AssistantMemory,
+		AssistantScreens:     cfg.AssistantMemory && cfg.AssistantScreens,
+	}
+	if cfg.AssistantScreens && !cfg.AssistantMemory {
+		slog.Warn("assistant-screens is on but assistant-memory is off; screens stay off until assistant-memory is on")
 	}
 	if cfg.AssistantTeam {
 		policy := store.PeerPolicyStore{DB: s.db, Now: time.Now, SignedIn: teamSignIn(s.sched.AssistantLoginFound)}

@@ -4217,7 +4217,38 @@ UPDATE run_publish_refusals SET told_at = updated_at WHERE outcome = 'checkout-k
 	`
 ALTER TABLE push_cards ADD COLUMN own INTEGER NOT NULL DEFAULT 1 CHECK (own IN (0, 1));
 `,
-	// v178: revoke saved Team answers in the transaction that changes
+	// v178: a rule request the person dismissed before saving it is kept
+	// as dismissed, without its words or reason (store/present.go).
+	`
+CREATE TABLE present_requests_v178 (
+	id              TEXT PRIMARY KEY,
+	member_id       TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	workspace_id    TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+	kind            TEXT NOT NULL CHECK (kind IN ('recommend', 'decide', 'order', 'rule', 'open')),
+	idempotency_key TEXT NOT NULL CHECK (length(idempotency_key) BETWEEN 1 AND 128),
+	payload_hash    TEXT NOT NULL,
+	subject         TEXT NOT NULL,
+	reason          TEXT NOT NULL,
+	body            TEXT NOT NULL,
+	state           TEXT NOT NULL CHECK (state IN ('shown', 'parked', 'refused', 'withdrawn', 'closed', 'dismissed')),
+	refusal         TEXT NOT NULL DEFAULT '',
+	refusal_limit   TEXT NOT NULL DEFAULT '',
+	question_id     TEXT,
+	origin          TEXT NOT NULL CHECK (origin IN ('conversation', 'wake')),
+	context_level   TEXT NOT NULL CHECK (context_level IN ('person', 'server', 'own', 'team', 'outside')),
+	item_seq        INTEGER,
+	created_at      INTEGER NOT NULL,
+	closed_at       INTEGER,
+	UNIQUE (member_id, idempotency_key),
+	CHECK ((state = 'refused') = (refusal <> ''))
+);
+INSERT INTO present_requests_v178 SELECT id, member_id, workspace_id, kind, idempotency_key, payload_hash, subject, reason, body,
+	state, refusal, refusal_limit, question_id, origin, context_level, item_seq, created_at, closed_at FROM present_requests;
+DROP TABLE present_requests;
+ALTER TABLE present_requests_v178 RENAME TO present_requests;
+CREATE INDEX idx_present_requests_hour ON present_requests(member_id, created_at);
+`,
+	// v179: revoke saved Team answers in the transaction that changes
 	// their sources, including reads omitted from an answer's citations.
 	`
 CREATE INDEX peer_quote_session ON peer_request(json_extract(subject, '$.run_id'))
@@ -4281,7 +4312,7 @@ BEGIN
 	);
 END;
 `,
-	// v179: only the owner's device matches a completed empty search.
+	// v180: only the owner's device matches a completed empty search.
 	`
 ALTER TABLE peer_request ADD COLUMN suggestion_id TEXT;
 ALTER TABLE peer_request ADD COLUMN suggestion_version INTEGER CHECK (suggestion_version > 0);

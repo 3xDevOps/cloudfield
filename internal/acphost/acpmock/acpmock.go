@@ -216,6 +216,10 @@ type Fixture struct {
 	// servers each session/new, session/resume and session/load names, and
 	// runs a prompt's call and raw lines (see assistant.go).
 	Assistant bool `json:"-"`
+	// CodexCalls makes the scripted assistant report its MCP calls as
+	// codex-acp 2.13.0 does: titled "<server>: <tool>", with no tool name,
+	// the input as {server, tool, arguments} and the result as {result, error}.
+	CodexCalls bool `json:"-"`
 }
 
 func Load(name string) (Fixture, error) {

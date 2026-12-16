@@ -107,7 +107,10 @@ type Config struct {
 	StagingGitUnconfined bool
 	// AssistantMemory is -assistant-memory, announced as
 	// protocol.FeatureAssistantMemory.
-	AssistantMemory       bool
+	AssistantMemory bool
+	// AssistantScreens is -assistant-screens while AssistantMemory is on,
+	// announced as protocol.FeatureAssistantScreens.
+	AssistantScreens      bool
 	PeerPreview           PeerPreviewFunc
 	PeerSuggestions       PeerSuggestionsFunc
 	PeerResolveSuggestion PeerResolveSuggestionFunc

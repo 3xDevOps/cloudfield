@@ -84,7 +84,7 @@ func TestForgetPurgesEveryDerivedAnswerWithTeamOff(t *testing.T) {
 			case "retire":
 				_, err = f.DB.ReviewMemoryEntry(ctx, f.r.To, e.ID, "retire", e.Version, "phone")
 			case "forget":
-				_, err = f.DB.ForgetMemoryEntry(ctx, f.r.To, e.ID, e.Version, memstore.PurgeForget, "phone", noPurgeCommit)
+				_, _, err = f.DB.ForgetMemoryEntry(ctx, f.r.To, e.ID, e.Version, memstore.PurgeForget, "phone", noPurgeCommit)
 			case "tombstone":
 				_, err = f.DB.ApplyPreferenceTombstones(ctx, []string{e.ID}, nil)
 			case "workspace access":
@@ -110,7 +110,7 @@ func TestPeerSourceRevocationCommitsWithForget(t *testing.T) {
 		}
 		return stop
 	})
-	if _, err := f.DB.ForgetMemoryEntry(t.Context(), f.r.To, e.ID, e.Version, memstore.PurgeForget, "phone", noPurgeCommit); !errors.Is(err, stop) {
+	if _, _, err := f.DB.ForgetMemoryEntry(t.Context(), f.r.To, e.ID, e.Version, memstore.PurgeForget, "phone", noPurgeCommit); !errors.Is(err, stop) {
 		t.Fatalf("forget: %v", err)
 	}
 	for _, id := range ids {

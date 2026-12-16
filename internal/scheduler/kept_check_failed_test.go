@@ -1,13 +1,39 @@
 package scheduler
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 )
+
+// refusingCheckGit is fakeGit whose check for work a commit cannot carry
+// meets an object of the checkout the server refused.
+type refusingCheckGit struct{ *fakeGit }
+
+func (refusingCheckGit) CheckUncarried(_ context.Context, run domain.RunID) error {
+	refused := fmt.Errorf("gitengine: %w: file .git/objects/ab/cd is cut short and git will not replace it: delete it in the session, resumed if it ended", gitengine.ErrObjectsRefused)
+	return fmt.Errorf("gitengine: checkout reader of session %s: %w", run, fmt.Errorf("gitengine: read checkout objects/ab: %w", refused))
+}
+
+// A checkout kept because its check met a refused object gives the
+// refusal's own sentence after why it is kept, with no step of the
+// server's.
+func TestACheckoutKeptForARefusedObjectSaysTheRefusal(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(cfg *Config) { cfg.Git = refusingCheckGit{cfg.Git.(*fakeGit)} })
+	run, _ := e.launchFake(t, "a refused object")
+	closeEnded(t, e, run)
+	want := keptCheckFailed + ": the server refused an object of the checkout: file .git/objects/ab/cd is cut short"
+	if rows := e.refusals(t, run.ID); len(rows) != 1 || !strings.HasPrefix(rows[0].Failure, want) || strings.Contains(rows[0].Failure, "gitengine:") {
+		t.Fatalf("rows after the end = %+v; want the checkout kept, why starting %q", rows, want)
+	}
+}
 
 // A container session whose check for work a commit cannot carry never
 // finishes keeps its checkout with a checkout-kept row giving the check's

@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,9 +66,10 @@ func (d *DB) presentRequest(ctx context.Context, op, where string, args ...any) 
 	return r, nil
 }
 
-// PresentRequestByKey is the member's request stored under key.
+// PresentRequestByKey is the member's request stored under key, or cleared
+// from under it.
 func (d *DB) PresentRequestByKey(ctx context.Context, member domain.MemberID, key string) (PresentRequest, error) {
-	return d.presentRequest(ctx, "present request by key", `member_id = ? AND idempotency_key = ?`, member, key)
+	return d.presentRequest(ctx, "present request by key", `member_id = ? AND idempotency_key IN (?, ?)`, member, key, clearedKey(key))
 }
 
 // PresentRequest is the member's request id; another member's reads as
@@ -106,10 +109,13 @@ func (d *DB) AddPresentRequest(ctx context.Context, r *PresentRequest) error {
 }
 
 // SettlePresentRequest stores what was decided for the member's request
-// while it held its key: its state, reason, body and refusal.
+// while it held its key: its state, reason, body and refusal. Only a
+// request still reserved under r's payload hash is settled; one a Dismiss
+// or Forget cleared meanwhile reads as missing.
 func (d *DB) SettlePresentRequest(ctx context.Context, r PresentRequest) error {
 	res, err := d.db.ExecContext(ctx, `UPDATE present_requests SET state = ?, reason = ?, body = ?, refusal = ?, refusal_limit = ?
-		WHERE member_id = ? AND id = ?`, r.State, r.Reason, r.Body, r.Refusal, r.RefusalLimit, r.MemberID, r.ID)
+		WHERE member_id = ? AND id = ? AND state = 'parked' AND payload_hash = ? AND payload_hash <> ''`,
+		r.State, r.Reason, r.Body, r.Refusal, r.RefusalLimit, r.MemberID, r.ID, r.PayloadHash)
 	if err != nil {
 		return fmt.Errorf("store: settle present request: %w", err)
 	}
@@ -185,9 +191,55 @@ func (d *DB) PresentRuleRequestsNaming(ctx context.Context, member domain.Member
 	return out, nil
 }
 
+// clearRequest clears what a rule request held of its caller's text: its
+// reason, body and payload hash. rekeyClearedTx then replaces its key.
+const clearRequest = `reason = '', body = '{}', payload_hash = ''`
+
+// clearedKey is the key a cleared request keeps in place of key, which may
+// repeat the words: a newline, which no caller key may hold, then key's
+// sha256, so a retry with key still finds the request.
+func clearedKey(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return "\n" + hex.EncodeToString(sum[:])
+}
+
+// rekeyClearedTx gives each request rs just cleared its cleared key.
+func rekeyClearedTx(ctx context.Context, tx *sql.Tx, rs []PresentRequest) error {
+	for i := range rs {
+		if strings.HasPrefix(rs[i].Key, "\n") {
+			continue
+		}
+		rs[i].Key = clearedKey(rs[i].Key)
+		if _, err := tx.ExecContext(ctx, `UPDATE present_requests SET idempotency_key = ? WHERE id = ?`, rs[i].Key, rs[i].ID); err != nil {
+			return fmt.Errorf("store: rekey cleared request %s: %w", rs[i].ID, err)
+		}
+	}
+	return nil
+}
+
+func scanPresentRequests(rows *sql.Rows, op string) ([]PresentRequest, error) {
+	defer func() { _ = rows.Close() }()
+	var out []PresentRequest
+	for rows.Next() {
+		r, err := scanPresentRequest(rows)
+		if err != nil {
+			return nil, fmt.Errorf("store: %s: %w", op, err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: %s: %w", op, err)
+	}
+	return out, nil
+}
+
+func ruleIDList(ruleIDs []string) string {
+	return `json_extract(CASE WHEN json_valid(body) THEN body END, '$.rule_id') IN (?` + strings.Repeat(", ?", len(ruleIDs)-1) + `)`
+}
+
 // ClosePresentRulesTx closes every rule request of the member whose body
-// names one of ruleIDs and clears its reason, body and payload hash, so no
-// copy of a forgotten rule's words stays. It returns the requests closed.
+// names one of ruleIDs and clears it, so no copy of a forgotten rule's
+// words stays. It returns the requests closed.
 func ClosePresentRulesTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, ruleIDs []string, now time.Time) ([]PresentRequest, error) {
 	if len(ruleIDs) == 0 {
 		return nil, nil
@@ -196,60 +248,70 @@ func ClosePresentRulesTx(ctx context.Context, tx *sql.Tx, member domain.MemberID
 	for _, id := range ruleIDs {
 		args = append(args, id)
 	}
-	rows, err := tx.QueryContext(ctx, `UPDATE present_requests SET state = 'closed', closed_at = ?, reason = '', body = '{}', payload_hash = ''
-		WHERE member_id = ? AND kind = 'rule' AND json_extract(CASE WHEN json_valid(body) THEN body END, '$.rule_id') IN (?`+strings.Repeat(", ?", len(ruleIDs)-1)+`)
-		RETURNING `+presentRequestColumns, args...)
+	rows, err := tx.QueryContext(ctx, `UPDATE present_requests SET state = 'closed', closed_at = ?, `+clearRequest+`
+		WHERE member_id = ? AND kind = 'rule' AND `+ruleIDList(ruleIDs)+` RETURNING `+presentRequestColumns, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: close present rule requests: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
-	var out []PresentRequest
-	for rows.Next() {
-		r, serr := scanPresentRequest(rows)
-		if serr != nil {
-			return nil, fmt.Errorf("store: close present rule requests: %w", serr)
-		}
-		out = append(out, r)
+	closed, err := scanPresentRequests(rows, "close present rule requests")
+	if err != nil {
+		return nil, err
 	}
-	if err = rows.Err(); err != nil {
-		return nil, fmt.Errorf("store: close present rule requests: %w", err)
-	}
-	return out, nil
+	return closed, rekeyClearedTx(ctx, tx, closed)
 }
 
-// PresentRuleRequestsOfEntry is every saved rule request of the member
-// naming a rule kept in entry id or its lineage: the requests a Forget of
-// that entry closes.
-func (d *DB) PresentRuleRequestsOfEntry(ctx context.Context, member domain.MemberID, id string) ([]PresentRequest, error) {
-	tx, err := d.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+// closeForgottenRuleRequestsTx closes, in a Forget's transaction, every
+// rule request of the member still waiting for Save rule and every saved
+// one naming one of ruleIDs, clearing each. It returns exactly the
+// requests it changed, whose chips the Forget replaces.
+func closeForgottenRuleRequestsTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, ruleIDs []string, now time.Time) ([]PresentRequest, error) {
+	args := []any{now.Unix(), member}
+	saved := ""
+	if len(ruleIDs) > 0 {
+		saved = ` OR (state = 'shown' AND ` + ruleIDList(ruleIDs) + `)`
+		for _, id := range ruleIDs {
+			args = append(args, id)
+		}
+	}
+	rows, err := tx.QueryContext(ctx, `UPDATE present_requests SET state = 'closed', closed_at = ?, `+clearRequest+`
+		WHERE member_id = ? AND kind = 'rule' AND (state = 'parked'`+saved+`) RETURNING `+presentRequestColumns, args...)
+	if err != nil {
+		return nil, fmt.Errorf("store: close forgotten rule requests: %w", err)
+	}
+	closed, err := scanPresentRequests(rows, "close forgotten rule requests")
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = tx.Rollback() }()
-	lineage, err := memoryLineageTx(ctx, tx, member, id)
+	return closed, rekeyClearedTx(ctx, tx, closed)
+}
+
+// DismissPresentRule marks the member's rule request id dismissed while it
+// waits for Save rule and clears it. A request the member already
+// dismissed is returned as it is; any other request, saved or not the
+// member's, reads as missing.
+func (d *DB) DismissPresentRule(ctx context.Context, member domain.MemberID, id string) (PresentRequest, error) {
+	var r PresentRequest
+	err := d.inTx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `UPDATE present_requests SET state = 'dismissed', closed_at = ?, `+clearRequest+`
+			WHERE member_id = ? AND id = ? AND kind = 'rule' AND state = 'parked' RETURNING `+presentRequestColumns,
+			time.Now().Unix(), member, id)
+		if err != nil {
+			return err
+		}
+		got, err := scanPresentRequests(rows, "dismiss rule request")
+		if err != nil || len(got) == 0 {
+			return err
+		}
+		r = got[0]
+		return rekeyClearedTx(ctx, tx, got)
+	})
 	if err != nil {
-		return nil, err
+		return PresentRequest{}, fmt.Errorf("store: dismiss rule request: %w", err)
 	}
-	var rules []string
-	for _, e := range lineage {
-		ids, rerr := ruleIDsOfEntryTx(ctx, tx, member, e.ID)
-		if rerr != nil {
-			return nil, rerr
-		}
-		rules = append(rules, ids...)
+	if r.ID == "" {
+		return d.presentRequest(ctx, "dismiss rule request", "member_id = ? AND id = ? AND kind = 'rule' AND state = 'dismissed'", member, id)
 	}
-	if err = tx.Rollback(); err != nil {
-		return nil, err
-	}
-	var out []PresentRequest
-	for _, rule := range rules {
-		reqs, qerr := d.PresentRuleRequestsNaming(ctx, member, rule)
-		if qerr != nil {
-			return nil, qerr
-		}
-		out = append(out, reqs...)
-	}
-	return out, nil
+	return r, nil
 }
 
 // SavedPresentRule is the member's rule request id once its rule is saved;

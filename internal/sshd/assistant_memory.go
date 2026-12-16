@@ -362,21 +362,14 @@ func memoryForget(ctx context.Context, c memoryCall, p protocol.AssistantMemoryF
 }
 
 // purge forgets the entry's lineage, tombstoning every id before the
-// commit and scrubbing the log after it; the chip of each saved rule
-// request naming a forgotten rule is replaced by a closed one.
+// commit and scrubbing the log after it; the chip of each rule request the
+// purge closed is replaced by a closed one.
 func (c memoryCall) purge(ctx context.Context, id string, version int, why string) (any, error) {
 	prefs := c.s.cfg.Services.Preferences
 	if prefs == nil {
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "preference service not configured"}
 	}
-	var chips []store.PresentRequest
-	if rules := c.s.cfg.Services.MemberRules; rules != nil {
-		var err error
-		if chips, err = rules.PresentRuleRequestsOfEntry(ctx, c.member, id); err != nil {
-			return nil, err
-		}
-	}
-	purged, err := c.s.cfg.Store.ForgetMemoryEntry(context.WithoutCancel(ctx), c.member, id, version, why, c.device, func(purged []memstore.PurgedEntry) error {
+	purged, chips, err := c.s.cfg.Store.ForgetMemoryEntry(context.WithoutCancel(ctx), c.member, id, version, why, c.device, func(purged []memstore.PurgedEntry) error {
 		ids := make([]string, len(purged))
 		for i, e := range purged {
 			ids[i] = e.EntryID

@@ -114,11 +114,15 @@ func TestPeerPreviewOffMatchesAbsentMethod(t *testing.T) {
 		e := newAssistantMemoryEnv(t, memory)
 		dev := previewDevice(t, e, e.member.ID)
 		ctx := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: e.member.ID, device: dev})
-		var info protocol.ServerInfoResult
 		call := memoryCaller(t, e, e.member.ID, dev)
-		if err := call(protocol.MethodServerInfo, nil, &info); err != nil || slices.Contains(info.Features, protocol.FeatureAssistantTeam) ||
-			slices.Contains(info.Features, protocol.FeatureAssistantMemoryPeerPreview) || slices.Contains(info.Features, protocol.FeatureAssistantMemory) != memory {
-			t.Fatalf("memory %v: features = %v, %v", memory, info.Features, err)
+		for _, screens := range []bool{false, true} {
+			e.srv.cfg.AssistantScreens = screens
+			var info protocol.ServerInfoResult
+			if err := call(protocol.MethodServerInfo, nil, &info); err != nil || slices.Contains(info.Features, protocol.FeatureAssistantTeam) ||
+				slices.Contains(info.Features, protocol.FeatureAssistantMemoryPeerPreview) || slices.Contains(info.Features, protocol.FeatureAssistantMemoryPeerSuggestion) ||
+				slices.Contains(info.Features, protocol.FeatureAssistantMemory) != memory || slices.Contains(info.Features, protocol.FeatureAssistantScreens) != (memory && screens) {
+				t.Fatalf("memory %v screens %v: features = %v, %v", memory, screens, info.Features, err)
+			}
 		}
 		var preview PeerPreviewFunc
 		if !memory {

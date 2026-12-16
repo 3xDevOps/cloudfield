@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -266,6 +267,43 @@ func TestUpdateRunIgnoresStaleArchivedAt(t *testing.T) {
 	}
 	if got.ArchivedAt == nil || !got.ArchivedAt.Equal(at) {
 		t.Fatalf("UpdateRun with a stale bogus ArchivedAt changed the column: got %v, want %v", got.ArchivedAt, at)
+	}
+}
+
+// A session's protection changes only when someone sets it: a row written
+// back from a copy read before the change keeps it, in either direction.
+func TestUpdateRunKeepsTheProtectionSetSinceTheRead(t *testing.T) {
+	t.Parallel()
+	for _, protect := range []bool{true, false} {
+		t.Run(fmt.Sprintf("protected=%v", protect), func(t *testing.T) {
+			t.Parallel()
+			db := openTestDB(t)
+			ctx := context.Background()
+			w := mustCreateWorkspace(t, db)
+			m := mustCreateMember(t, db)
+			r := mustCreateRun(t, db, w.ID, m.ID, domain.RunRunning)
+			if err := db.SetRunProtected(ctx, r.ID, !protect); err != nil {
+				t.Fatal(err)
+			}
+			read, err := db.GetRun(ctx, r.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = db.SetRunProtected(ctx, r.ID, protect); err != nil {
+				t.Fatal(err)
+			}
+			read.Status = domain.RunMerged
+			if err = db.UpdateRun(ctx, read); err != nil {
+				t.Fatalf("UpdateRun: %v", err)
+			}
+			if err = db.ClaimRunSandbox(ctx, read); err != nil {
+				t.Fatalf("ClaimRunSandbox: %v", err)
+			}
+			got, err := db.GetRun(ctx, r.ID)
+			if err != nil || got.Status != read.Status || got.Protected != protect {
+				t.Fatalf("row after writes from the earlier read = %+v, %v; want status %s and protected %v", got, err, read.Status, protect)
+			}
+		})
 	}
 }
 

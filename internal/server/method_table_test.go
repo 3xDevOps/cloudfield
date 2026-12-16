@@ -33,7 +33,7 @@ func TestServerRegistersEachMethodOnce(t *testing.T) {
 		protocol.MethodAssistantMemorySearch, protocol.MethodAssistantMemoryUndo, protocol.MethodAssistantMemoryReview,
 		protocol.MethodMemberRulesList, protocol.MethodMemberRulesRead, protocol.MethodMemberRulesAdd, protocol.MethodMemberRulesEdit,
 		protocol.MethodMemberRulesSetState, protocol.MethodMemberRulesUndo, protocol.MethodMemberRulesLiftHold,
-		protocol.MethodMemberRulesRemove, protocol.MethodAssistantSettings,
+		protocol.MethodMemberRulesRemove, protocol.MethodMemberRulesDismiss, protocol.MethodMemberRulesRequest, protocol.MethodAssistantSettings,
 	} {
 		if _, perr := s.ssh.Local(ada).Call(t.Context(), method, json.RawMessage(`{}`)); perr != nil && perr.Code == protocol.CodeMethodNotFound {
 			t.Errorf("%s has no handler: %v", method, perr)
