@@ -18,8 +18,14 @@ D-13) are being built. The full wording of the merged cards is
 | 6 | D-08b, start a shell when the person already has the most tabs and one of them has ended. | Refused, and the card says why; the Assistant never closes a person's tab to make room |
 | 7 | D-08b, a session launched on a login another member shares: whose name the start card shows. | The card says whose session and home the shell runs in, and names the agent login separately |
 | 8 | D-03: a card whose question the session replaced shows "Can no longer run" with "Ask again"; the design had an "Open question" button. | Keep "Ask again" |
+| 9 | D-08b, a terminal stop whose end is not seen in time: where the words "stop not confirmed" are kept. The server's audit row holds a code, the approval kind and the card, and has no text field. | No new column: the call fails with "Stop not confirmed: terminal <id>'s process was not seen to end; it may still be running.", which is the card's ended line and the Assistant's record of the card; the audit row holds the failure code, approval by card and the card id |
+| 10 | D-08c, how a browser step names what it acts on. The Assistant reads no page text. | A step names its target by role and name as the card shows it ("click: button Sign in"); the server finds exactly one such element when it makes the card and refuses none or several; a page that changed before the run refuses the steps |
+| 11 | D-08b, a session handed to another member: whose home the start card names. | "Runs as" names the member whose home and git identity the shell uses, the session's owner is shown apart, and "Agent sign-in" names the login's owner |
+| 12 | D-13, where a person starts a note on a kept capture. | "Annotate" beside the kept capture in Captures, in its own picture area with Zoom's steps; not inside Zoom |
 
 ## Settled since the last round
+
+- Asks 2, 5, 6 and 7 are accepted as told-and-reversible; the sentence a person reads when refused is under Wording in #2806.
 
 - The launch card's row and button use one name: "Always allow". The button reads "Launch with Always allow" (range 3).
 - "Ask again" stays off after the page is opened anew, once its prompt was sent (range 3, with a test).
