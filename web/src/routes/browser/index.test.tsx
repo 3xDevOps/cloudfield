@@ -179,6 +179,13 @@ describe('control', () => {
     expect(await screen.findByText('The agent is driving')).toBeDefined()
   })
 
+  it("says the Assistant is driving, whoever's Assistant it is", async () => {
+    controller = { ...peer, kind: 'assistant', control_session_id: 'card_drive' }
+    render(<BrowserView {...shared} runID="run_1" />)
+    expect(await screen.findByText('The Assistant is driving')).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Take over' })).toBeDefined()
+  })
+
   it('gives the lease up on window blur and takes it back with the next action', async () => {
     const view = render(<BrowserView {...shared} runID="run_1" />)
     await ready()

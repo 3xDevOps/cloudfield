@@ -1086,12 +1086,16 @@ terminal whose process is provably gone removes it without a control lease.
 
 A member's Assistant is a third kind of controller, `assistant` in a
 controller's `kind`, beside `member` and `run_agent`. It drives a terminal
-only from a card the member approved
-([assistant-actions.md](assistant-actions.md#session-terminals)): it takes a
+or the browser only from a card the member approved
+([assistant-actions.md](assistant-actions.md#session-terminals),
+[browser](assistant-actions.md#session-browser-and-captures)): it takes a
 surface only while nobody holds it, never by takeover, and holds it for at
 most 2 minutes, which a server restart ends. A person's takeover displaces
 it, as it displaces the agent. A terminal it started reads `started_by`
-`assistant` and counts among the terminals people opened.
+`assistant` and counts among the terminals people opened. Its browser
+lease is on the browser's surface, kind and id `browser`, whose
+incarnation is the browser's session id; an open that starts the browser
+takes the lease itself.
 
 Browser startup is lazy and works on a standard **headless Ubuntu server**.
 There is no X11, Wayland, Xvfb, desktop session, host browser or disabled

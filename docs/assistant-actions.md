@@ -596,8 +596,8 @@ phone. The approved card in the list of cards shows Stop too, so it stays
 in reach with another card waiting or after the Assistant's turn ended.
 Stop pressed from the moment you approve, before the first step, runs none
 of them, a server restart in between included, and the card says
-`Stopped: you pressed Stop.`; a start card has no Stop. If the steps already ended, Stop says
-`Nothing to stop: the steps already ended.` The steps end before the next
+`Stopped: you pressed Stop.`; a start card has no Stop. If the steps
+already ended, Stop says `Nothing to stop: the steps already ended.` The steps end before the next
 one, and the card says why:
 
 - `Stopped at step 2: you pressed Stop.`
@@ -615,6 +615,67 @@ A server restart ends them too. Your steer on the session, your membership
 and the session's login are read again before each step. A card that ran
 marks each step it sent with ✓. The Assistant reads back the shell's name,
 size and process state, never its screen.
+
+## Session browser and captures
+
+The same tool, `aether_session_drive`, opens, steps and closes a session's
+browser, the one its Browser tab shows, and keeps or deletes the session's
+captures, the screenshots and transcripts recorded in it
+([coordination.md](coordination.md#development-terminals-browser-and-captures)).
+Every call is a card you approve; no approval rule, grant or auto-approval
+passes it.
+
+| Action | Takes | The card shows | Button |
+|---|---|---|---|
+| `browser_open` | `run_id`, `url`, an http or https address | The URL, and whether the browser is running (`Running; opens a new page`) or not (`Not started; opening starts it`) | **Open browser** |
+| `browser_steps` | `run_id`, `steps`: 1 to 20 | The selected page's address and title, and every step, numbered | **Use the browser** |
+| `browser_close` | `run_id` | The selected page's address and title, and `the page closes, with anything typed in it and not saved.` | **Close browser** |
+| `captures_keep` | `run_id`, `capture_ids`: 1 to 20, and `notes`, at most 2 KiB | Each capture's id, when it was taken, and whether it is of the browser, with its address, or of a terminal; the notes whole; `Kept for: Your team, as the session's evidence` | **Keep** |
+| `captures_delete` | `run_id`, `capture_ids`: 1 to 20 | The same captures, and `the captures are deleted. They cannot be brought back.` | **Delete** |
+
+A step names the element it acts on by the role and name the page shows,
+such as `{"kind":"click","role":"button","name":"Sign in"}`. The page must
+show exactly one such element when the card is made; otherwise there is no
+card:
+
+```text
+daily.drive: step 1: the page shows no link Pricing
+daily.drive: step 1: the page shows 2 button Sign in; name one it shows once
+```
+
+| Step | Takes | The card shows |
+|---|---|---|
+| `navigate` | `url`, or `direction`: `back`, `forward` or `reload` | `navigate: http://localhost:3000/settings` |
+| `click` | `role`, `name` | `click: button Sign in` |
+| `select_option` | `role`, `name`, `values` | `select_option: combobox Team: "Platform"` |
+| `scroll` | `delta_x`, `delta_y` | `scroll by 0, 400` |
+| `viewport` | `width`, `height` | `viewport to 390 × 844` |
+| `wait` | `condition`: `text` or `url` with `match`, `visible` or `hidden` with `role` and `name`, or `load` | `wait for text: "Saved"` |
+| `reset` | nothing; only as the last step | `reset: a new browser; every page closes` |
+
+Only you type into a page. The Assistant refuses a step that fills, presses
+keys, pastes or types before any card:
+
+```text
+daily.drive: only you type into a page, in the session's Browser tab; the Assistant navigates, clicks, chooses options, scrolls and waits
+```
+
+A card pins the browser's incarnation, shown as its first 32 hex digits,
+the selected page and its revision, and each element a step names. If one
+changed before you approve, nothing runs:
+`Not run: the browser changed after this card was made.`, or, for an
+element, `Not run: the page changed; button Sign in is no longer there.`
+
+The steps take the browser only while nobody drives it:
+`Someone is driving the browser. The Assistant waits until it is free.`
+While they run, the Browser tab's toolbar reads **The Assistant is
+driving**, and the card shows **Stop**. Stop, Off, Pause, a takeover, the
+2 minutes and a server restart end them as they end a terminal's steps.
+When the browser is reset or restarted while they run, the card says
+`Stopped at step 2: the Assistant no longer holds the browser.` The
+Assistant reads back the page's address and title, never what the page
+shows. A kept capture is kept once per card, in the evidence packet whose
+id the Assistant reads back.
 
 ## Your environment
 
