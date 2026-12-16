@@ -727,6 +727,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		sshCfg.PeerPreview = teamPreview(policy)
 		sshCfg.PeerSuggestions = teamSuggestions(policy)
 		sshCfg.PeerResolveSuggestion = policy.ResolveSuggestion
+		sshCfg.PeerCountFYI = policy.CountFYI
 	}
 	if err = s.db.AssistantOptionsAtStart(ctx, cfg.AssistantSandbox, cfg.AssistantWake); err != nil {
 		return nil, err

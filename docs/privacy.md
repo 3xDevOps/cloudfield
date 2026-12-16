@@ -814,6 +814,11 @@ If you choose **Not this one**, the server keeps only the entry ID and
 version for that choice until the entry changes or you forget it.
 Sharing applies to future requests.
 
+With Team lookups and the Assistant brief on, only your signed-in device
+gets the count of unread updates. The brief leaves out names and text.
+Each update is available for up to 24 hours. It sends no push and never
+pauses your work.
+
 Only you change entries and rules, in the Cloudfield app or CLI on a
 signed-in device. Any other caller gets
 `memory is changed only by you in the Cloudfield app or CLI on a signed-in device`
