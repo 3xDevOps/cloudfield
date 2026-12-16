@@ -295,7 +295,7 @@ func (s *gitService) setup(ctx context.Context, checkouts []*guestpb.Checkout) (
 				})
 			})
 			if err != nil {
-				return nil, fmt.Errorf("checkout %s: reset the git settings: %w", id.Key, err)
+				return nil, fmt.Errorf("checkout %s: %s: %w", id.Key, domain.ResetFailed, err)
 			}
 			resets = append(resets, &guestpb.CheckoutReset{Key: id.Key, Removed: reset.Removed, Notes: reset.Notes})
 		} else if c.GetResetToken() != "" {

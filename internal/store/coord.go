@@ -316,6 +316,16 @@ func (d *DB) AppendRunMessageCreated(ctx context.Context, m *RunMessage, maxUnac
 		}
 	}
 
+	// A message about a session that is gone is not written: its tree,
+	// which decides who reads it, can no longer be read.
+	if m.SourceRun != "" {
+		var found int
+		if qerr := tx.QueryRowContext(ctx, `SELECT 1 FROM visible_runs WHERE id = ?`, m.SourceRun).Scan(&found); errors.Is(qerr, sql.ErrNoRows) {
+			return false, fmt.Errorf("store: append session message: session %s it is about: %w", m.SourceRun, ErrNotFound)
+		} else if qerr != nil {
+			return false, fmt.Errorf("store: append session message: read session %s it is about: %w", m.SourceRun, qerr)
+		}
+	}
 	res, err := tx.ExecContext(ctx,
 		`INSERT INTO run_messages (`+runMessageCols+`)
 		 SELECT ?, ?, ?, ?, ?, ?, ?, ?, '', ?, NULL, NULL, NULL, NULLIF(?, '')

@@ -655,8 +655,8 @@ func TestResetNotesGiveEveryRestoreLineByCheckout(t *testing.T) {
 		"In /workspace/lib: " + strings.Join(moved[19:], " "),
 	}
 	for _, w := range want {
-		if note := waitTimelineEvent(t, sub, run.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message; note != w {
-			t.Errorf("note\n%q\nwant\n%q", note, w)
+		if note := waitTimelineEvent(t, sub, run.ID, events.TimelineNote).Payload.(events.TimelinePayload); note.Message != w || !note.AgentNamed {
+			t.Errorf("note\n%q, marked as naming the agent's choice %v\nwant\n%q, marked", note.Message, note.AgentNamed, w)
 		}
 	}
 	e.sched.noteCheckoutReset(t.Context(), run)

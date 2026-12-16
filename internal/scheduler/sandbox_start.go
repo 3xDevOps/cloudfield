@@ -876,7 +876,8 @@ func (s *Scheduler) checkoutResetAfter(ctx context.Context, run domain.RunID) (s
 // the session has more than one: the keys and paths it removed, never a value, past maxNamedLeftOut
 // counted, then every one of its sentences, such as where it moved
 // something and the command that puts it back, maxNamedLeftOut sentences
-// to a note at most.
+// to a note at most. The notes name paths the session's agent chose and
+// are marked so (AgentNamed).
 func (s *Scheduler) noteCheckoutReset(ctx context.Context, run *domain.Run) {
 	if !s.carryScoped(run.ID) {
 		return
@@ -904,7 +905,8 @@ func (s *Scheduler) noteCheckoutReset(ctx context.Context, run *domain.Run) {
 		}
 		for len(text) > 0 {
 			n := min(len(text), maxNamedLeftOut)
-			s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, prefix+strings.Join(text[:n], " "))
+			s.publish(ctx, events.Event{WorkspaceID: run.WorkspaceID, RunID: run.ID,
+				Payload: events.TimelinePayload{Kind: events.TimelineNote, Message: prefix + strings.Join(text[:n], " "), AgentNamed: true}})
 			text = text[n:]
 		}
 	}
