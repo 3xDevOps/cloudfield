@@ -1032,19 +1032,10 @@ func (s *Service) resetLocked(ctx context.Context, m *member, reason ContextRepl
 	defer stopAfter()
 	m.reset.Lock()
 	defer m.reset.Unlock()
-	if err := s.dropQueue(ctx, m); err != nil {
-		return err
-	}
-	if err := s.stop(ctx, m); err != nil {
-		return err
-	}
-	row, err := s.stored(ctx, m.id)
-	if err != nil {
-		return err
-	}
-	floor, unreadable, err := s.seqFloor(m.id, row.LastSeq)
 	// What fails over a log that cannot be read goes to the server log
-	// alone: its errors name the log's path and what it holds.
+	// alone: its errors name the log's path and what it holds. A failure
+	// before the log is read reads it to tell.
+	var unreadable error
 	hide := func(failed error) error {
 		if failed == nil || unreadable == nil {
 			return failed
@@ -1052,6 +1043,22 @@ func (s *Service) resetLocked(ctx context.Context, m *member, reason ContextRepl
 		slog.Warn("assistant: New conversation over an unreadable item log", "member", m.id, "error", failed)
 		return errUnreadableReset
 	}
+	early := func(failed error) error {
+		_, unreadable, _ = s.seqFloor(m.id, 0)
+		return hide(failed)
+	}
+	if err := s.dropQueue(ctx, m); err != nil {
+		return early(err)
+	}
+	if err := s.stop(ctx, m); err != nil {
+		return early(err)
+	}
+	row, err := s.stored(ctx, m.id)
+	if err != nil {
+		return early(err)
+	}
+	var floor int64
+	floor, unreadable, err = s.seqFloor(m.id, row.LastSeq)
 	if unreadable != nil {
 		slog.Warn("assistant: the ended item log is unreadable; it is discarded and the next conversation's items start above every seq it can hold",
 			"member", m.id, "error", unreadable)

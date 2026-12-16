@@ -225,32 +225,50 @@ func (s *Service) recoverLogs(ctx context.Context) error {
 
 // discardedLocked tells the person, with an Assistant option on, that the
 // conversation whose unreadable log kept holds was discarded, unless the
-// item log already opens with that notice, and then removes kept. It runs
-// once the next generation is committed. The caller holds m.op.
+// item log already holds that notice, and then removes kept. Kept stays
+// while the notice is owed, so the next start writes it. It runs once the
+// next generation is committed. The caller holds m.op.
 func (s *Service) discardedLocked(ctx context.Context, m *member, kept string) error {
-	var err error
 	if s.cfg.Sandbox || s.cfg.Wake {
-		var told bool
-		if told, err = s.toldDiscarded(m.id); err == nil && !told {
+		told, err := s.toldDiscarded(m.id)
+		if err == nil && !told {
 			err = s.recordLocked(ctx, m, acphost.Notice{Severity: "warning", Title: unreadableConversation, Description: "Your new conversation starts empty."})
 		}
+		if err != nil {
+			return err
+		}
 	}
-	return errors.Join(err, removeKept(kept))
+	return removeKept(kept)
 }
 
-// toldDiscarded reports whether the member's item log opens with the
-// notice that the previous conversation was discarded.
+// toldDiscarded reports whether the member's item log, which each New
+// conversation starts again, holds the notice that the previous
+// conversation was discarded.
 func (s *Service) toldDiscarded(id domain.MemberID) (bool, error) {
 	l, err := s.openLog(id)
 	if err != nil || l == nil {
 		return false, err
 	}
 	defer func() { _ = l.Close() }()
-	first, err := l.ReadAfter(0, 1)
-	if err != nil || len(first) == 0 {
-		return false, err
+	for after := int64(0); ; {
+		page, err := l.ReadAfter(after, protocol.ACPHistoryMaxLimit)
+		if err != nil || len(page) == 0 {
+			return false, err
+		}
+		for _, it := range page {
+			if it.Kind == acphost.KindNotice && it.Notice != nil && it.Notice.Title == unreadableConversation {
+				return true, nil
+			}
+		}
+		after = page[len(page)-1].Seq
 	}
-	return first[0].Kind == acphost.KindNotice && first[0].Notice != nil && first[0].Notice.Title == unreadableConversation, nil
+}
+
+// unparsable reports whether err, from opening an item log, is about what
+// the log holds rather than a failure to read it.
+func unparsable(err error) bool {
+	var pathErr *fs.PathError
+	return err != nil && !errors.As(err, &pathErr)
 }
 
 func (s *Service) recoverLog(ctx context.Context, id domain.MemberID, kept string) error {
@@ -272,7 +290,8 @@ func (s *Service) recoverLog(ctx context.Context, id domain.MemberID, kept strin
 	switch {
 	case err == nil:
 		return errors.Join(l.Close(), removeKept(kept))
-	case errors.Is(err, fs.ErrNotExist):
+	case !unparsable(err):
+		slog.Warn("assistant: read the ended item log; the next start reads it again", "member", id, "error", err)
 		return nil
 	}
 	m := s.member(id)

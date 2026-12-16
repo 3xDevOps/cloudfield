@@ -26,8 +26,15 @@ import (
 // write whose context ended. onReset, when set, runs before each reset.
 type floorStore struct {
 	*memStore
-	fail, failReset bool
-	onReset         func()
+	fail, failReset, failQueue bool
+	onReset                    func()
+}
+
+func (f *floorStore) DeleteAssistantQueue(ctx context.Context, id domain.MemberID) error {
+	if f.failQueue {
+		return errors.New("store unavailable")
+	}
+	return f.memStore.DeleteAssistantQueue(ctx, id)
 }
 
 func (f *floorStore) ResetAssistantSession(ctx context.Context, id domain.MemberID) (int64, error) {
@@ -527,6 +534,108 @@ func TestStartFinishesNewConversationOverAnUnreadableLog(t *testing.T) {
 	toldOnce(t, w, path)
 	if _, err = os.Stat(kept); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("ended log after the start: %v, want it gone", err)
+	}
+}
+
+// told counts the notices in the item log at path that the previous
+// conversation was discarded.
+func told(t *testing.T, path string) int {
+	t.Helper()
+	n := 0
+	for _, it := range items(t, path) {
+		if it.Kind == acphost.KindNotice && it.Notice.Title == unreadableConversation {
+			n++
+		}
+	}
+	return n
+}
+
+// restart starts the service again over w's store, as a server start does.
+func restart(t *testing.T, w *replaceWorld) {
+	t.Helper()
+	svc := New(Config{Dir: w.svc.cfg.Dir, Store: w.db, Host: w.host, Sandbox: true})
+	t.Cleanup(func() { _ = svc.Close() })
+	if err := svc.Resume(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	w.svc, w.m = svc, svc.member("m1")
+}
+
+func TestNoticeThatFailsIsWrittenByTheNextStart(t *testing.T) {
+	w, path := unreadableWorld(t)
+	w.db.onReset = func() {
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := w.reset(t.Context(), ReplaceNewConversation); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	restart(t, w)
+	if n := told(t, path); n != 1 {
+		t.Fatalf("notices after the start = %d, want the one the failed write owed", n)
+	}
+}
+
+func TestStartTellsOnceWhenItemsCameBeforeTheNotice(t *testing.T) {
+	w, path := unreadableWorld(t)
+	kept := path + keptSuffix + "0"
+	unreadable, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Rename(path, kept); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.db.ResetAssistantSession(t.Context(), "m1"); err != nil {
+		t.Fatal(err)
+	}
+	w.add(2)
+	for range 2 {
+		restart(t, w)
+		if err = os.WriteFile(kept, unreadable, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restart(t, w)
+	if n := told(t, path); n != 1 {
+		t.Fatalf("notices after three starts = %d, want 1", n)
+	}
+}
+
+func TestStartLeavesAnEndedLogItCouldNotRead(t *testing.T) {
+	w, path := unreadableWorld(t)
+	kept := path + keptSuffix + "0"
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(kept, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.db.ResetAssistantSession(t.Context(), "m1"); err != nil {
+		t.Fatal(err)
+	}
+	restart(t, w)
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("item log after the start: %v, want no notice written", err)
+	}
+	if _, err := os.Stat(kept); err != nil {
+		t.Fatalf("ended log after the start: %v, want it kept for the next start", err)
+	}
+}
+
+func TestFailureBeforeTheLogIsReadKeepsItsCauseInTheServerLog(t *testing.T) {
+	w, _ := unreadableWorld(t)
+	w.db.failQueue = true
+	unreadableReset(t, w.reset(t.Context(), ReplaceNewConversation))
+	r := newReplaceWorld(t)
+	r.add(1)
+	r.db.failQueue = true
+	if err := r.reset(t.Context(), ReplaceNewConversation); err == nil || err.Error() != "assistant: store unavailable" {
+		t.Fatalf("failed new conversation over a readable log = %v, want the store's error", err)
 	}
 }
 
