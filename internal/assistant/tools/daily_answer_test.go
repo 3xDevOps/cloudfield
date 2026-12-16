@@ -70,15 +70,38 @@ func answerCard(t *testing.T, actions bool, caller *askCaller, p protocol.Questi
 func answerCardAdmitted(t *testing.T, actions, grants bool, admit func(context.Context, string) (func(), *protocol.Error), caller *askCaller, p protocol.QuestionAnswerParams) (*protocol.AssistantConfirmation, *protocol.Error) {
 	t.Helper()
 	var card *protocol.AssistantConfirmation
-	s := &Server{Caller: caller, Member: "m1", Access: actions, Actions: actions, AdmitRead: admit,
+	s := &Server{Caller: caller, Member: "m1", Access: actions, Actions: actions, AdmitRead: admit, Shown: &seenVersions{},
 		Delegates: func(context.Context) (bool, error) { return grants, nil },
 		Confirm: func(_ context.Context, c protocol.AssistantConfirmation) error {
 			card = &c
 			return nil
 		}}
+	readNeedsYou(t, s)
 	raw, _ := json.Marshal(p)
 	_, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodQuestionAnswer, Params: raw})
 	return card, perr
+}
+
+// seenVersions keeps the question versions reads returned, for one
+// conversation.
+type seenVersions map[string]map[int]bool
+
+func (v seenVersions) Saw(id string, version int) {
+	if v[id] == nil {
+		v[id] = map[int]bool{}
+	}
+	v[id][version] = true
+}
+
+func (v seenVersions) Seen(id string, version int) bool { return v[id][version] }
+
+// readNeedsYou has the Assistant read Needs you through s, as
+// aether_needs_attention does.
+func readNeedsYou(t *testing.T, s *Server) {
+	t.Helper()
+	if _, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodAttentionList, Params: json.RawMessage(`{}`)}); perr != nil {
+		t.Fatalf("read Needs you: %v", perr)
+	}
 }
 
 // answered reports whether c was asked to answer, not only to replay.

@@ -70,11 +70,12 @@ func (s *Server) replayDailyAnswer(ctx context.Context, req protocol.Request) (j
 }
 
 // pinAnswerVersion refuses an answer to a version q no longer has, or to
-// none for a replaced q, and pins c's call to q's version and the answer's
-// key. A call that already carries its pin is an approved card's, which a
+// none for a replaced q, or to a replaced q's version no read the
+// conversation made returned, and pins c's call to q's version and the
+// answer's key. A call that already carries its pin is an approved card's, which a
 // replacement since stops as a changed fact. The server's version pin
 // refuses it again at run.
-func pinAnswerVersion(req protocol.Request, p protocol.QuestionAnswerParams, q *protocol.AttentionQuestion, c *protocol.AssistantConfirmation) *protocol.Error {
+func pinAnswerVersion(req protocol.Request, p protocol.QuestionAnswerParams, q *protocol.AttentionQuestion, shown ShownVersions, c *protocol.AssistantConfirmation) *protocol.Error {
 	version := max(p.Version, 1)
 	if version != q.Version && p.IdempotencyKey == answerKey(p.QuestionID, version, p.OptionID, p.Text) {
 		return &protocol.Error{Code: protocol.CodeConflict, Data: factChanged, Message: fmt.Sprintf(
@@ -83,6 +84,10 @@ func pinAnswerVersion(req protocol.Request, p protocol.QuestionAnswerParams, q *
 	if version != q.Version {
 		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
 			"%s: question %s is at version %d now; read it again and answer that version", req.Method, q.ID, q.Version)}
+	}
+	if q.Version > 1 && p.IdempotencyKey != answerKey(p.QuestionID, version, p.OptionID, p.Text) && (shown == nil || !shown.Seen(q.ID, q.Version)) {
+		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
+			"%s: you have not read version %d of question %s; read it with aether_needs_attention, then answer the version it shows", req.Method, q.Version, q.ID)}
 	}
 	params, rpcErr := pinnedAnswer(req, p, q.Version, false)
 	if rpcErr != nil {
@@ -102,4 +107,18 @@ func replacedLine(q *protocol.AttentionQuestion) []protocol.DailyLine {
 		return []protocol.DailyLine{{Label: "Version", Value: "2 (the session replaced its question once)"}}
 	}
 	return []protocol.DailyLine{{Label: "Version", Value: fmt.Sprintf("%d (the session replaced its question %d times)", q.Version, q.Version-1)}}
+}
+
+// sawVersions keeps the version of each question an attention.list reply
+// the Assistant read lists.
+func (s *Server) sawVersions(result json.RawMessage) {
+	var res protocol.AttentionListResult
+	if s.Shown == nil || json.Unmarshal(result, &res) != nil {
+		return
+	}
+	for _, it := range append(res.Items, res.Defaulted...) {
+		if it.Question != nil {
+			s.Shown.Saw(it.Question.ID, it.Question.Version)
+		}
+	}
 }

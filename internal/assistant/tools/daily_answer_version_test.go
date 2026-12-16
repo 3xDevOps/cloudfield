@@ -87,7 +87,7 @@ func TestDailyAnswerRetryReturnsFirstResultWithoutCard(t *testing.T) {
 	first := json.RawMessage(`{"state":"answered","version":2}`)
 	caller := &askCaller{question: replacedQuestion(2), replayed: first}
 	var cards int
-	s := &Server{Caller: caller, Member: "m1", Access: true, Actions: true, AdmitRead: allowReads,
+	s := &Server{Caller: caller, Member: "m1", Access: true, Actions: true, AdmitRead: allowReads, Shown: &seenVersions{},
 		Delegates: func(context.Context) (bool, error) { return false, nil },
 		Confirm: func(context.Context, protocol.AssistantConfirmation) error {
 			cards++
@@ -96,6 +96,7 @@ func TestDailyAnswerRetryReturnsFirstResultWithoutCard(t *testing.T) {
 	call := func(params string) (json.RawMessage, *protocol.Error) {
 		return s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodQuestionAnswer, Params: json.RawMessage(params)})
 	}
+	readNeedsYou(t, s)
 	got, perr := call(`{"question_id":"q-1","option_id":"merge","version":2,"idempotency_key":"mine"}`)
 	if perr != nil || string(got) != string(first) || cards != 0 {
 		t.Fatalf("retry = %s, %v, %d cards; want the first result and no card", got, perr, cards)
@@ -177,5 +178,39 @@ func TestDailyAnswerCardRefusedAtRunWhenReplaced(t *testing.T) {
 	want := "Nothing was run: the session replaced this question; it is at version 3 now."
 	if perr == nil || perr.Code != protocol.CodeConflict || perr.Message != want || !FactChanged(perr) {
 		t.Fatalf("approved card after a replacement = %v; want %q as a changed fact", perr, want)
+	}
+}
+
+// TestDailyAnswerCardOnlyForAVersionTheAssistantRead: an answer to a
+// replaced question gets a card only for a version a read of Needs you
+// returned in the conversation, not one a refusal named, and the card
+// shows the session's pick and reason of that version.
+func TestDailyAnswerCardOnlyForAVersionTheAssistantRead(t *testing.T) {
+	q := replacedQuestion(3)
+	q.Pick, q.Reason = "merge", "the review passed"
+	caller := &askCaller{question: q}
+	var card *protocol.AssistantConfirmation
+	s := &Server{Caller: caller, Member: "m1", Access: true, Actions: true, AdmitRead: allowReads, Shown: &seenVersions{},
+		Delegates: func(context.Context) (bool, error) { return false, nil },
+		Confirm: func(_ context.Context, c protocol.AssistantConfirmation) error {
+			card = &c
+			return nil
+		}}
+	answer := func() *protocol.Error {
+		_, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodQuestionAnswer, Params: json.RawMessage(`{"question_id":"q-1","option_id":"merge","version":3}`)})
+		return perr
+	}
+	want := "question.answer: you have not read version 3 of question q-1; read it with aether_needs_attention, then answer the version it shows"
+	if perr := answer(); perr == nil || perr.Code != protocol.CodeConflict || perr.Message != want || card != nil || answered(caller) {
+		t.Fatalf("answer to a version no read returned = %v, card %+v; want %q", perr, card, want)
+	}
+	readNeedsYou(t, s)
+	if perr := answer(); perr != nil || card == nil {
+		t.Fatalf("answer to the version read = %v, card %+v; want a card", perr, card)
+	}
+	for _, line := range []protocol.DailyLine{{Label: "Session's pick", Value: "merge · Merge now"}, {Label: "Its reason", Value: "the review passed"}} {
+		if !slices.Contains(card.Daily.Lines, line) {
+			t.Fatalf("card lines = %+v; want %+v", card.Daily.Lines, line)
+		}
 	}
 }

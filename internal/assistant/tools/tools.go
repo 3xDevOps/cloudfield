@@ -161,6 +161,16 @@ type Server struct {
 	// to its model; without it a reply keeps no picture field. Nil passes
 	// none.
 	Pictures func() bool
+	// Shown keeps the question versions the Assistant's reads of Needs you
+	// returned in the conversation running; an answer to a replaced
+	// question gets a card only for one of them. Nil keeps none.
+	Shown ShownVersions
+}
+
+// ShownVersions is the question versions a conversation's reads returned.
+type ShownVersions interface {
+	Saw(id string, version int)
+	Seen(id string, version int) bool
 }
 
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
@@ -332,6 +342,9 @@ func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMe
 		tier = tierConfirmed
 	}
 	result, rpcErr := s.run(ctx, req, tier)
+	if req.Method == protocol.MethodAttentionList && rpcErr == nil {
+		s.sawVersions(result)
+	}
 	if screened {
 		var returned bool
 		if result, rpcErr, returned = screenReply(req.Method, shape, req.Params, result, rpcErr); returned && admitted != nil {

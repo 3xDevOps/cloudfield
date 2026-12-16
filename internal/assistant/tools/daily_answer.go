@@ -71,7 +71,7 @@ func (s *Server) summarizeDailyAnswer(ctx context.Context, req protocol.Request,
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
 			"%s: question %s is %s and nothing reads an answer to it now; open it in Needs you: %s", method, q.ID, q.State, push.QuestionLink(q.ID))}
 	}
-	if rpcErr := pinAnswerVersion(req, p, q, c); rpcErr != nil {
+	if rpcErr := pinAnswerVersion(req, p, q, s.Shown, c); rpcErr != nil {
 		return rpcErr
 	}
 	run, rpcErr := s.ownedRun(ctx, it.RunID, c)
@@ -112,15 +112,15 @@ func (s *Server) summarizeDailyAnswer(ctx context.Context, req protocol.Request,
 		return rpcErr
 	}
 	lines := append(replacedLine(q), protocol.DailyLine{Label: "Question", Value: q.Text})
+	if q.Pick != "" {
+		lines = append(lines, protocol.DailyLine{Label: "Session's pick", Value: optionLabel(q, q.Pick)})
+	}
+	if q.Reason != "" {
+		lines = append(lines, protocol.DailyLine{Label: "Its reason", Value: q.Reason})
+	}
 	var body *protocol.DailyBody
 	if p.OptionID != "" {
-		option := p.OptionID
-		for _, o := range q.Options {
-			if o.ID == p.OptionID && o.Label != "" {
-				option = o.ID + " · " + o.Label
-			}
-		}
-		lines = append(lines, protocol.DailyLine{Label: "Answer", Value: option})
+		lines = append(lines, protocol.DailyLine{Label: "Answer", Value: optionLabel(q, p.OptionID)})
 	} else {
 		body = &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "Answer", Text: p.Text}
 	}
@@ -141,6 +141,16 @@ func (s *Server) summarizeDailyAnswer(ctx context.Context, req protocol.Request,
 	}
 	c.Daily = card
 	return nil
+}
+
+// optionLabel is option id of q with its label.
+func optionLabel(q *protocol.AttentionQuestion, id string) string {
+	for _, o := range q.Options {
+		if o.ID == id && o.Label != "" {
+			return o.ID + " · " + o.Label
+		}
+	}
+	return id
 }
 
 // personOnly refuses the Assistant an action on question id, which is for
