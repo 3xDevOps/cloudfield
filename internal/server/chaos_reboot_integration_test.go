@@ -244,7 +244,7 @@ func endRecorded(path string) bool {
 // TestIntegrationChaosRebootLostContainer drives the other half of the
 // "Server reboot" row: the machine went down and took the containers with
 // it. On boot the scheduler must commit the partial work as "wip:", publish
-// the branch, and park the run at interrupted with its checkout preserved.
+// the branch, and park the run at interrupted.
 func TestIntegrationChaosRebootLostContainer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()

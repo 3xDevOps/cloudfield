@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -453,16 +454,32 @@ func TestRebootRecoveryContainerGone(t *testing.T) {
 	if e.git.publishedCount(run.ID) == 0 {
 		t.Fatal("branch not published during recovery")
 	}
-	if r.Worktree == "" {
-		t.Fatal("interrupted session must keep its worktree")
-	}
-	if _, err := os.Stat(r.Worktree); err != nil {
-		t.Fatalf("checkout must survive recovery: %v", err)
-	}
 	waitFor(t, "sidecar removed", func() bool {
 		_, err := os.Stat(s2.sidecarPath(run.ID))
 		return os.IsNotExist(err)
 	})
+	waitFor(t, "the checkout removed once its work is on its branch", func() bool {
+		row, err := e.db.GetRun(t.Context(), run.ID)
+		_, statErr := os.Stat(e.git.checkoutPath(run.ID))
+		s2.mu.Lock()
+		held := s2.runs[run.ID] != nil
+		s2.mu.Unlock()
+		return err == nil && row.Worktree == "" && os.IsNotExist(statErr) && !held
+	})
+	reopened, err := s2.ResumeSession(t.Context(), run.ID, e.member.ID, ResumeOptions{})
+	if err != nil {
+		t.Fatalf("ResumeSession: %v", err)
+	}
+	if reopened.Branch != r.Branch {
+		t.Fatalf("resumed branch = %q, want %q", reopened.Branch, r.Branch)
+	}
+	waitAwake(t, s2, run.ID)
+	e.git.mu.Lock()
+	did := slices.Clone(e.git.reopened)
+	e.git.mu.Unlock()
+	if len(did) != 1 || did[0].Key != run.ID || did[0].How != gitengine.ReopenAtTip {
+		t.Fatalf("checkouts made for the resume = %+v; want one, new, at the branch tip", did)
+	}
 }
 
 // A host reboot or a Docker restart stops every container before the server
@@ -515,13 +532,15 @@ func TestRebootRecoveryContainerStopped(t *testing.T) {
 			if e.git.publishedCount(run.ID) == 0 {
 				t.Fatal("branch not published during recovery")
 			}
-			if _, err := os.Stat(r.Worktree); err != nil {
-				t.Fatalf("checkout must survive recovery: %v", err)
-			}
 			waitFor(t, "container destroyed", func() bool { return e.rt.byName(string(run.ID)) == nil })
 			waitFor(t, "sidecar removed", func() bool {
 				_, err := os.Stat(s2.sidecarPath(run.ID))
 				return os.IsNotExist(err)
+			})
+			waitFor(t, "the checkout removed once its work is on its branch", func() bool {
+				row, err := e.db.GetRun(t.Context(), run.ID)
+				_, statErr := os.Stat(e.git.checkoutPath(run.ID))
+				return err == nil && row.Worktree == "" && os.IsNotExist(statErr)
 			})
 		})
 	}
