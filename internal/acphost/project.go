@@ -80,9 +80,11 @@ type toolState struct {
 	updated       uint64
 	// ended is set when a turn ends.
 	ended bool
-	// words is the text of an aether_present call's input that may repeat
-	// the member, which its stored error may not quote.
-	words []string
+	// present marks a call of the Assistant's aether_present tool, which
+	// a later update may no longer show. words is the text of its input
+	// that may repeat the member, which its stored error may not quote.
+	present bool
+	words   []string
 }
 
 func newProjector(emit func(Item), arm func(), activity func(kind, target string)) *projector {
@@ -308,18 +310,23 @@ func claudeMeta(meta map[string]any) (parent, toolName string) {
 	return parent, toolName
 }
 
-// claudePresent is Claude Code's name for a call of the Assistant's
-// aether_present tool; Codex names none and titles it codexPresent.
+// claudePresent is Claude Code's tool name for a call of the Assistant's
+// aether_present tool. Codex sends no tool name: it titles the call
+// codexPresent and sends its input as {server, tool, arguments}.
 var (
 	claudePresent = "mcp__" + mcpbridge.ServerName + "__" + ops.PresentTool
-	codexPresent  = "mcp." + mcpbridge.ServerName + "." + ops.PresentTool
+	codexPresent  = mcpbridge.ServerName + ": " + ops.PresentTool
 )
 
 func presentCall(c *ToolCall) bool {
 	if c.ToolName != "" {
-		return c.ToolName == claudePresent || c.ToolName == codexPresent
+		return c.ToolName == claudePresent
 	}
-	return c.Title == codexPresent
+	var in struct {
+		Server string `json:"server"`
+		Tool   string `json:"tool"`
+	}
+	return c.Title == codexPresent || json.Unmarshal(c.RawInput, &in) == nil && in.Server == mcpbridge.ServerName && in.Tool == ops.PresentTool
 }
 
 // presentWords is the text of a screen request's input that may repeat the
@@ -343,13 +350,23 @@ func presentWords(raw json.RawMessage) []string {
 	return out
 }
 
-// refusedResult reports whether c's result, as its output or a text block,
-// is a request the server refused, which holds no sentence.
+// refusedResult reports whether c's result, as its output, a text block or
+// Codex's {result, error} output, is a request the server refused, which
+// holds no sentence.
 func refusedResult(c *ToolCall) bool {
 	var texts []string
 	var out string
+	var codex struct {
+		Result struct {
+			Content []Content `json:"content"`
+		} `json:"result"`
+	}
 	if json.Unmarshal(c.RawOutput, &out) == nil {
 		texts = append(texts, out)
+	} else if json.Unmarshal(c.RawOutput, &codex) == nil {
+		for _, block := range codex.Result.Content {
+			texts = append(texts, block.Text)
+		}
 	}
 	for _, block := range c.Content {
 		texts = append(texts, block.Text)
@@ -633,7 +650,8 @@ func (p *projector) tool(id string, patch toolPatch) {
 		c.RawOutput, cut = capRaw(withoutPictures(patch.rawOutput, false), maxRawBytes)
 		st.truncated = st.truncated || cut
 	}
-	if presentCall(c) {
+	st.present = st.present || presentCall(c)
+	if st.present {
 		st.words = append(st.words, presentWords(c.RawInput)...)
 		c.RawInput = presentInput(c.RawInput)
 		if failed := c.Status == string(acp.ToolCallStatusFailed); !failed && !refusedResult(c) || quotes(c, st.words) {

@@ -130,9 +130,9 @@ func (c presentCaller) Call(ctx context.Context, method string, params json.RawM
 
 // presentWaitingRule has the member's Assistant raise a rule request that
 // waits for Save rule, through agentPresents.
-func presentWaitingRule(t *testing.T, e *testEnv, db *store.DB, dir string, member domain.MemberID) store.PresentRequest {
+func presentWaitingRule(t *testing.T, e *testEnv, db *store.DB, dir string, member domain.MemberID, codex bool) store.PresentRequest {
 	t.Helper()
-	got := agentPresents(t, e, db, dir, member, map[string]any{"v": 1, "kind": "rule", "key": waitingWords,
+	got := agentPresents(t, e, db, dir, member, codex, map[string]any{"v": 1, "kind": "rule", "key": waitingWords,
 		"subject": map[string]string{"workspace": string(e.ws.ID)}, "reason": waitingReason, "body": map[string]any{"words": waitingWords, "scope": map[string]string{}}})
 	if len(got) != 1 || got[0].State != protocol.PresentParked {
 		t.Fatalf("present = %+v; want it waiting", got)
@@ -144,11 +144,12 @@ func presentWaitingRule(t *testing.T, e *testEnv, db *store.DB, dir string, memb
 	return req
 }
 
-// agentPresents has the member's scripted Assistant call aether_present
-// once for each input, in one turn, through the real assistant bridge and
+// agentPresents has the member's scripted Assistant, reporting its calls
+// as Codex's adapter does when codex is set and as Claude Code's otherwise,
+// call aether_present once for each input, in one turn, through the real assistant bridge and
 // tool socket, and returns the results of the calls that did not fail. The
 // conversation log records the member's prompt, the tool calls and chips.
-func agentPresents(t *testing.T, e *testEnv, db *store.DB, dir string, member domain.MemberID, inputs ...map[string]any) []protocol.PresentResult {
+func agentPresents(t *testing.T, e *testEnv, db *store.DB, dir string, member domain.MemberID, codex bool, inputs ...map[string]any) []protocol.PresentResult {
 	t.Helper()
 	var prompt strings.Builder
 	for _, in := range inputs {
@@ -187,7 +188,7 @@ func agentPresents(t *testing.T, e *testEnv, db *store.DB, dir string, member do
 	if err != nil {
 		t.Fatal(err)
 	}
-	fix.Assistant = true
+	fix.Assistant, fix.CodexCalls = true, codex
 	agentIn, hostOut := io.Pipe()
 	hostIn, agentOut := io.Pipe()
 	go acpmock.New(fix).Serve(agentIn, agentOut)
@@ -248,7 +249,7 @@ func requireChipsWithoutWords(t *testing.T, e *testEnv, dir string, member domai
 		if it.Screen != nil && it.Screen.RequestID == id {
 			got = append(got, it.Screen.State)
 		}
-		if tc := it.ToolCall; tc != nil && strings.HasSuffix(tc.ToolName, "aether_present") {
+		if tc := it.ToolCall; tc != nil && (tc.ToolName == "mcp__aether__aether_present" || tc.Title == "aether: aether_present") {
 			calls++
 			if string(tc.RawInput) != `{"kind":"rule","v":1}` {
 				t.Fatalf("aether_present input = %s; want only its kind and version", tc.RawInput)
@@ -327,10 +328,16 @@ func conversationItems(t *testing.T, dir string, member domain.MemberID) []acpho
 
 func TestDismissedRuleRequestKeepsNoWords(t *testing.T) {
 	t.Parallel()
+	for name, codex := range map[string]bool{"claude": false, "codex": true} {
+		t.Run(name, func(t *testing.T) { dismissedKeepsNoWords(t, codex) })
+	}
+}
+
+func dismissedKeepsNoWords(t *testing.T, codex bool) {
 	e, db, dir := ruleRequestEnv(t)
 	_, a := addMember(t, e, "member-a", domain.RoleCollaborator, false)
 	_, b := addMember(t, e, "member-b", domain.RoleCollaborator, false)
-	req := presentWaitingRule(t, e, db, dir, a.ID)
+	req := presentWaitingRule(t, e, db, dir, a.ID, codex)
 	params := protocol.RulesDismissParams{RequestID: req.ID}
 	notFound := protocol.MethodMemberRulesDismiss + ": request " + req.ID + " not found"
 
@@ -455,7 +462,7 @@ func TestForgetClearsUnsavedRuleRequests(t *testing.T) {
 	e, db, dir := ruleRequestEnv(t)
 	_, a := addMember(t, e, "member-a", domain.RoleCollaborator, false)
 	_, b := addMember(t, e, "member-b", domain.RoleCollaborator, false)
-	req := presentWaitingRule(t, e, db, dir, a.ID)
+	req := presentWaitingRule(t, e, db, dir, a.ID, false)
 	other := addWaitingRuleRequest(t, e, db, b.ID, "k1")
 	saved := addWaitingRuleRequest(t, e, db, a.ID, "k2")
 	rule, _, err := db.AddMemberRuleFromRequest(t.Context(), store.RuleWrite{Member: a.ID, Words: waitingWords, Source: "message", SourceRef: saved.ID,
@@ -511,6 +518,30 @@ func TestWaitingRuleRequestReadAfterItsEnd(t *testing.T) {
 // neither the words nor the reason; only the member's message holds them.
 func TestRefusedPresentCallsKeepNoWords(t *testing.T) {
 	t.Parallel()
+	for name, codex := range map[string]bool{"claude": false, "codex": true} {
+		t.Run(name, func(t *testing.T) { refusedKeepNoWords(t, codex) })
+	}
+}
+
+// toolText is the text of a tool call item's result: Claude's output, or
+// the first text block of Codex's {result, error}.
+func toolText(tc *acphost.ToolCall) string {
+	var said string
+	if json.Unmarshal(tc.RawOutput, &said) == nil {
+		return said
+	}
+	var codex struct {
+		Result struct {
+			Content []acphost.Content `json:"content"`
+		} `json:"result"`
+	}
+	if json.Unmarshal(tc.RawOutput, &codex) == nil && len(codex.Result.Content) > 0 {
+		return codex.Result.Content[0].Text
+	}
+	return ""
+}
+
+func refusedKeepNoWords(t *testing.T, codex bool) {
 	const words, reason = "markerwords alpha bravo charlie", "markerreason delta echo foxtrot"
 	e, db, dir := ruleRequestEnv(t)
 	_, a := addMember(t, e, "member-a", domain.RoleCollaborator, false)
@@ -523,7 +554,7 @@ func TestRefusedPresentCallsKeepNoWords(t *testing.T) {
 	version["v"] = 2
 	reused := call("k-waiting", ws, map[string]any{"scope": map[string]string{}})
 	reused["reason"] = reason + " again"
-	agentPresents(t, e, db, dir, a.ID,
+	agentPresents(t, e, db, dir, a.ID, codex,
 		call("k-workspace", map[string]string{"workspace": "ws-missing"}, map[string]any{"scope": map[string]string{}}),
 		version,
 		call("k-field", ws, map[string]any{"scope": map[string]string{"session_tree": "run-a1"}}),
@@ -533,13 +564,14 @@ func TestRefusedPresentCallsKeepNoWords(t *testing.T) {
 	for i := range protocol.PresentMaxPerHour {
 		addWaitingRuleRequest(t, e, db, a.ID, fmt.Sprintf("k-fill-%d", i))
 	}
-	agentPresents(t, e, db, dir, a.ID, call("k-limit", ws, map[string]any{"scope": map[string]string{}}))
+	agentPresents(t, e, db, dir, a.ID, codex, call("k-limit", ws, map[string]any{"scope": map[string]string{}}))
 
 	file, err := os.ReadFile(filepath.Join(dir, string(a.ID), "items.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var errs, refusals []string
+	kept := 0
 	for line := range bytes.SplitSeq(bytes.TrimSpace(file), []byte("\n")) {
 		var it acphost.Item
 		if uerr := json.Unmarshal(line, &it); uerr != nil {
@@ -552,11 +584,14 @@ func TestRefusedPresentCallsKeepNoWords(t *testing.T) {
 			t.Fatalf("an item other than the member's message holds the words or the reason: %s", line)
 		}
 		if tc := it.ToolCall; tc != nil && tc.Status == "failed" {
-			var said string
-			if json.Unmarshal(tc.RawOutput, &said) != nil || len(tc.Content) != 1 {
+			said := toolText(tc)
+			if said == "" || !codex && len(tc.Content) != 1 {
 				t.Fatalf("failed call item = %s; want the server's error", line)
 			}
 			errs = append(errs, said)
+		}
+		if tc := it.ToolCall; tc != nil && tc.Status == "completed" && strings.Contains(toolText(tc), `"state":"refused"`) {
+			kept++
 		}
 		if it.Screen != nil && it.Screen.State == protocol.PresentRefused {
 			refusals = append(refusals, it.Screen.Refusal)
@@ -569,6 +604,10 @@ func TestRefusedPresentCallsKeepNoWords(t *testing.T) {
 		"present: the key was used for another request; use a new key for a new request"}
 	if !slices.Equal(errs, want) {
 		t.Fatalf("failed calls carry %q; want %q", errs, want)
+	}
+	// The scripted agent sends a result on success only as Codex does.
+	if wantKept := map[bool]int{false: 0, true: 3}[codex]; kept != wantKept {
+		t.Fatalf("%d refused results kept; want %d", kept, wantKept)
 	}
 	page, err := e.srv.cfg.Services.Assistant.(*assistant.Service).History(a.ID, 0, 200)
 	if err != nil {
