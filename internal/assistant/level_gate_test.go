@@ -116,7 +116,7 @@ func TestARetriedCallShowsTheConversationsCurrentLevel(t *testing.T) {
 		t.Fatal("pause of a session that cannot be read returned no error")
 	}
 
-	const note = "Asked because this conversation has read text from outside your team."
+	const note = "Asked because an earlier action failed and its error message came from outside your team."
 	retry := kill()
 	if !announced() {
 		t.Fatal("the retried call's card was not announced")

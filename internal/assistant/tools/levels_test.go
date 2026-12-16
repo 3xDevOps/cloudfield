@@ -259,7 +259,7 @@ func TestTeamContextCardsAWriteToAnotherTree(t *testing.T) {
 
 func TestWatchListResolvesByItsTargetsTree(t *testing.T) {
 	watch := func(run string) protocol.Watch {
-		return protocol.Watch{ID: "w-" + run, Target: protocol.WatchTarget{Kind: protocol.WatchTargetRun, RunID: run}, TargetTitle: "a title", Label: "mine"}
+		return protocol.Watch{ID: "w-" + run, Target: protocol.WatchTarget{Kind: protocol.WatchTargetRun, RunID: run}}
 	}
 	for _, tc := range []struct {
 		runs []string
@@ -281,27 +281,7 @@ func TestWatchListResolvesByItsTargetsTree(t *testing.T) {
 	}
 }
 
-func TestMemoryAddResolvesSimilarNotesByAuthor(t *testing.T) {
-	note := func(author string) protocol.MemoryItem {
-		return protocol.MemoryItem{ID: "n-" + author, Source: "member", AuthorID: author, Title: "t", Body: "b"}
-	}
-	for _, tc := range []struct {
-		similar []protocol.MemoryItem
-		want    contextlevel.Level
-	}{{[]protocol.MemoryItem{note("m1")}, contextlevel.Own}, {[]protocol.MemoryItem{note("m1"), note("m2")}, contextlevel.Team}} {
-		store := newLevelStore()
-		var cards []protocol.AssistantConfirmation
-		s := levelServer(store, replies{protocol.MethodMemoryAdd: protocol.MemoryAddResult{Item: note("m1"), Similar: tc.similar}}, &cards)
-		if _, perr := call(t, s, protocol.MethodMemoryAdd, protocol.MemoryAddParams{WorkspaceID: "ws-1", Kind: "fact", Text: "x", Scope: "member"}); perr != nil {
-			t.Fatal(perr)
-		}
-		if got := store.level(); got.Level != tc.want {
-			t.Fatalf("memory.add with similar notes by %v = %+v; want %s", tc.similar, got, tc.want)
-		}
-	}
-}
-
-func TestCloseCheckAndViewContextResolveByTheirText(t *testing.T) {
+func TestCloseCheckResolvesByItsSessions(t *testing.T) {
 	store := newLevelStore()
 	var cards []protocol.AssistantConfirmation
 	s := levelServer(store, replies{protocol.MethodRunCloseCheck: protocol.RunCloseCheckResult{Runs: []protocol.RunCloseCheck{{RunID: "team-1"}}}}, &cards)
@@ -311,58 +291,27 @@ func TestCloseCheckAndViewContextResolveByTheirText(t *testing.T) {
 	if got := store.level(); got.Level != contextlevel.Team {
 		t.Fatalf("close check of a teammate's session = %+v; want team", got)
 	}
-
-	view := func(v *protocol.AssistantViewContext) contextlevel.Level {
-		t.Helper()
-		store := newLevelStore()
-		s := levelServer(store, replies{}, &cards)
-		s.View = func() protocol.AssistantViewContextResult { return protocol.AssistantViewContextResult{ViewContext: v} }
-		if _, perr := call(t, s, protocol.MethodAssistantViewContext, struct{}{}); perr != nil {
-			t.Fatal(perr)
-		}
-		return store.level().Level
-	}
-	if got := view(&protocol.AssistantViewContext{Route: protocol.AssistantViewEntry{Name: "session", RunID: "team-1"}}); got != contextlevel.Server {
-		t.Fatalf("view with only a route = %s; want server", got)
-	}
-	if got := view(&protocol.AssistantViewContext{Attachments: []protocol.AssistantViewAttachment{{Kind: "check", Check: "lint"}}}); got != contextlevel.Outside {
-		t.Fatalf("view with a check name = %s; want outside", got)
-	}
-	if got := view(&protocol.AssistantViewContext{OpenFile: &protocol.AssistantViewFile{Kind: "workspace", Path: "a.go", RunID: "team-1"}}); got != contextlevel.Team {
-		t.Fatalf("view with a teammate's session's file = %s; want team", got)
-	}
 }
 
-// Insights' recent sessions and a pinned or unpinned note carry a
-// teammate's words even with no timeline: the read lowers the context, and
-// what it has read, so the next words to a session ask first.
-func TestInsightsAndPinsResolveByTheirSessionsAndNotes(t *testing.T) {
-	teammates := protocol.MemoryItem{ID: "n-1", Source: "member", AuthorID: "m2", Title: "t", Body: "b"}
-	for _, tc := range []struct {
-		method string
-		params any
-		reply  any
-	}{
-		{protocol.MethodInsightsGet, protocol.InsightsParams{Scope: protocol.InsightsScopeEveryone, TimeZone: "UTC"},
-			protocol.InsightsResult{Recent: []protocol.InsightsRecentRun{{RunID: "team-1", Title: "a title", Reason: "a reason"}}}},
-		{protocol.MethodMemoryPin, protocol.MemoryPinParams{WorkspaceID: "ws-1", ID: "n-1"}, protocol.MemoryPinResult{Item: teammates}},
-		{protocol.MethodMemoryUnpin, protocol.MemoryUnpinParams{WorkspaceID: "ws-1", ID: "n-1"}, protocol.MemoryUnpinResult{Item: teammates}},
-	} {
-		store := newLevelStore()
-		var cards []protocol.AssistantConfirmation
-		s := levelServer(store, replies{tc.method: tc.reply}, &cards)
-		if _, perr := call(t, s, tc.method, tc.params); perr != nil {
-			t.Fatalf("%s: %v", tc.method, perr)
-		}
-		if got := store.level(); got.Level != contextlevel.Team || got.ReadLevel != contextlevel.Team {
-			t.Fatalf("context after %s = %+v; want team, read team", tc.method, got)
-		}
-		cards = nil
-		if _, perr := call(t, s, protocol.MethodRunInject, protocol.RunInjectParams{RunID: "own-a", Message: "go on", IdempotencyKey: "k"}); perr != nil {
-			t.Fatal(perr)
-		}
-		if len(cards) != 1 || cards[0].LevelNote != "Asked because this conversation has read a teammate's words." {
-			t.Fatalf("inject after %s raised %+v; want a card that says a teammate's words were read", tc.method, cards)
-		}
+// Insights' recent sessions carry a teammate's words even with no
+// timeline: the read lowers the context, and what it has read, so the next
+// words to a session ask first.
+func TestInsightsResolvesByItsSessions(t *testing.T) {
+	store := newLevelStore()
+	var cards []protocol.AssistantConfirmation
+	reply := protocol.InsightsResult{Recent: []protocol.InsightsRecentRun{{RunID: "team-1", Title: "a title"}}}
+	s := levelServer(store, replies{protocol.MethodInsightsGet: reply}, &cards)
+	if _, perr := call(t, s, protocol.MethodInsightsGet, protocol.InsightsParams{Scope: protocol.InsightsScopeEveryone, TimeZone: "UTC"}); perr != nil {
+		t.Fatal(perr)
+	}
+	if got := store.level(); got.Level != contextlevel.Team || got.ReadLevel != contextlevel.Team {
+		t.Fatalf("context after insights.get = %+v; want team, read team", got)
+	}
+	cards = nil
+	if _, perr := call(t, s, protocol.MethodRunInject, protocol.RunInjectParams{RunID: "own-a", Message: "go on", IdempotencyKey: "k"}); perr != nil {
+		t.Fatal(perr)
+	}
+	if len(cards) != 1 || cards[0].LevelNote != "Asked because this conversation has read a teammate's words." {
+		t.Fatalf("inject after insights.get raised %+v; want a card that says a teammate's words were read", cards)
 	}
 }

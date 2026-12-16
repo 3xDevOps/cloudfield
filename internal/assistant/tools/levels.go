@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"log/slog"
 	"slices"
-	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/contextlevel"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -56,71 +55,41 @@ var serverErrors = map[string]bool{
 	protocol.MethodAssistantViewContext: true,
 }
 
-// outsideFields are, by method, the fields of a reply that hold text from
-// a session's agent, git, Docker, a vendor or another machine: a reply
-// with any of them set counts as outside text, and so does a reply of one
-// of these methods that is not a JSON object.
-var outsideFields = map[string][]string{
-	protocol.MethodServerInfo:         {"tailnet_dashboard_error"},
-	protocol.MethodAgentList:          {"agents[].login_problem"},
-	protocol.MethodAgentModels:        {"models", "default_label", "error"},
-	protocol.MethodRunInject:          {"message.failure"},
-	protocol.MethodRunRoomPost:        {"message.failure"},
-	protocol.MethodRunRoomList:        {"messages[].failure"},
-	protocol.MethodRunOptionSet:       {"model", "effort"},
-	protocol.MethodServerUpdateStatus: {"notes", "check_error", "error"},
-	protocol.MethodServerDisk:         {"docker.error", "containers_error", "warnings"},
-	protocol.MethodServerCapacity:     {"disk_error", "last_launch_refusal.text", "last_wake_refusal.text"},
-	protocol.MethodSystemStats:        {"containers_error"},
-	protocol.MethodHostList:           {"hosts[].release", "hosts[].report"},
-	protocol.MethodServerSysboxStatus: {"reason"},
-	protocol.MethodSlackStatus:        {"error"},
-}
-
-// runDiagnostics are the fields of a session in any reply that hold text
-// from its agent's adapter, git, the runtime or a forge rather than the
-// session's own words; a failed session's reason may quote any of them.
-var runDiagnostics = []string{"model_error", "conversation_error", "wake_error", "sandbox.error", "publish_refusals",
-	"checkout_refused", "wait.error"}
-
-// holdsOutside reports whether reply v sets one of paths, each a dotted
-// path in which "name[]" steps into every element of a list.
-func holdsOutside(v any, paths []string) bool {
-	return slices.ContainsFunc(paths, func(p string) bool { return set(v, strings.Split(p, ".")) })
-}
-
-func set(v any, path []string) bool {
-	if len(path) == 0 {
-		switch v := v.(type) {
-		case nil:
-			return false
-		case string:
-			return v != ""
-		case bool:
-			return v
-		case float64:
-			return v != 0
-		case []any:
-			return len(v) > 0
-		case map[string]any:
-			return len(v) > 0
-		}
-		return true
-	}
-	m, ok := v.(map[string]any)
-	if !ok {
+// unkept reports whether reply v, at path, sets a field keep does not
+// hold. A kept path keeps its whole value; "name[]" in a path steps into
+// a list's elements.
+func unkept(v any, path string, keep fieldSet) bool {
+	if keep[path] {
 		return false
 	}
-	name, list := strings.CutSuffix(path[0], "[]")
-	if !list {
-		return set(m[name], path[1:])
+	switch v := v.(type) {
+	case nil:
+		return false
+	case string:
+		return v != ""
+	case bool:
+		return v
+	case float64:
+		return v != 0
+	case []any:
+		return slices.ContainsFunc(v, func(e any) bool { return unkept(e, path+"[]", keep) })
+	case map[string]any:
+		for k, e := range v {
+			next := k
+			if path != "" {
+				next = path + "." + k
+			}
+			if unkept(e, next, keep) {
+				return true
+			}
+		}
 	}
-	items, _ := m[name].([]any)
-	return slices.ContainsFunc(items, func(e any) bool { return set(e, path[1:]) })
+	return false
 }
 
 // sessionDiagnostics reports whether a session object anywhere in reply v
-// holds one of runDiagnostics, or is a failed session with a reason.
+// is a failed session with a reason, which may quote its agent's adapter,
+// git, the runtime or a forge.
 func sessionDiagnostics(v any) bool {
 	switch v := v.(type) {
 	case []any:
@@ -153,7 +122,8 @@ func runMaps(v any) []map[string]any {
 }
 
 func diagnosed(run map[string]any) bool {
-	return holdsOutside(run, runDiagnostics) || run["status"] == string(domain.RunFailed) && set(run["reason"], nil)
+	reason, _ := run["reason"].(string)
+	return run["status"] == string(domain.RunFailed) && reason != ""
 }
 
 // launchCancel is a cancelled waiting launch; one that had already ended
@@ -166,8 +136,9 @@ func launchCancel(params, result json.RawMessage) Source {
 	return Source{}
 }
 
-// sources is the source row of every method the socket serves. Names and
-// labels count as server. A method with no row counts as outside.
+// sources is the source row of every method the socket serves: the level
+// of a success reply whose fields kept all holds. A method with no row
+// counts as outside.
 var sources = map[string]source{
 	protocol.MethodServerInfo:           serverText,
 	protocol.MethodRunList:              sessions,
@@ -580,12 +551,16 @@ func myMemory(params, result json.RawMessage) Source {
 }
 
 // seen is what the reply of req holds. An error, unless the server words
-// every error of the method, and a reply that is not JSON, hold outside
-// text.
+// every error of the method, a reply that is not JSON, and a reply that
+// sets a field its method's kept entry does not hold, hold outside text.
 func (s *Server) seen(ctx context.Context, req protocol.Request, result json.RawMessage, rpcErr *protocol.Error) (contextlevel.Seen, error) {
+	var cause contextlevel.Cause
+	if rpcErr != nil && !serverErrors[req.Method] {
+		cause = contextlevel.CauseError
+	}
 	row, ok := sources[req.Method]
 	if !ok {
-		return contextlevel.Seen{Level: contextlevel.Outside, Method: req.Method}, nil
+		return contextlevel.Seen{Level: contextlevel.Outside, Method: req.Method, Cause: cause}, nil
 	}
 	var src Source
 	switch {
@@ -596,9 +571,8 @@ func (s *Server) seen(ctx context.Context, req protocol.Request, result json.Raw
 		src = row(req.Params, result)
 		var v any
 		_ = json.Unmarshal(result, &v)
-		_, object := v.(map[string]any)
-		paths, listed := outsideFields[req.Method]
-		if listed && (!object || holdsOutside(v, paths)) || sessionDiagnostics(v) {
+		keep, declared := kept[req.Method]
+		if !declared || unkept(v, "", keep) || sessionDiagnostics(v) {
 			src.Fixed = contextlevel.Outside
 		}
 	}
@@ -606,7 +580,7 @@ func (s *Server) seen(ctx context.Context, req protocol.Request, result json.Raw
 	if err != nil {
 		return contextlevel.Seen{}, err
 	}
-	seen.Method = req.Method
+	seen.Method, seen.Cause = req.Method, cause
 	return seen, nil
 }
 

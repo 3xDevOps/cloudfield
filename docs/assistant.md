@@ -918,6 +918,16 @@ assistant saves it with `aether_save_launch_defaults`, behind a card that
 spells out every saved choice; a choice for one launch is never saved. The
 launch dialog and **Settings → Launch** show the same choices.
 
+With [`assistant-sandbox` on](#with-assistant-sandbox-on), a card can carry
+a line saying why it asked:
+
+- `Asked because this conversation has read text from outside your team.`
+  shows when a tool reply in the conversation held text written outside
+  your team, such as a commit message or a vendor's error.
+- `Asked because an earlier action failed and its error message came from outside your team.`
+  shows when the first such text was an action's error
+  message.
+
 **Approve** runs it. **Decline** or no answer before the card expires fails
 the action with the reason, for example `run.kill was not approved: the member
 declined this action`. The assistant is told to report the failure and not

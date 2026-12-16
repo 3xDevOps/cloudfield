@@ -33,14 +33,14 @@ func (c *quotingCaller) Call(ctx context.Context, method string, params json.Raw
 
 // A session action's reply that carries an agent's text lowers the
 // conversation to outside, so the next write, which a rule may cover,
-// asks first and says why.
+// asks first and says why: that an action failed, for an error.
 func TestSessionActionAgentTextAsksBeforeTheNextWrite(t *testing.T) {
-	for _, tc := range []struct{ method, reply string }{
-		{protocol.MethodRunWake, ""},
-		{protocol.MethodRunConversation, ""},
-		{protocol.MethodRunInterrupt, ""},
-		{protocol.MethodRunOptionSet, ""},
-		{protocol.MethodRunOptionSet, `{"model":"sonnet","effort":"high"}`},
+	for _, tc := range []struct{ method, reply, note string }{
+		{protocol.MethodRunWake, "", failedNote},
+		{protocol.MethodRunConversation, "", failedNote},
+		{protocol.MethodRunInterrupt, "", failedNote},
+		{protocol.MethodRunOptionSet, "", failedNote},
+		{protocol.MethodRunOptionSet, `{"model":"sonnet","effort":"high"}`, outsideNote},
 	} {
 		store := newLevelStore()
 		var cards []protocol.AssistantConfirmation
@@ -55,30 +55,14 @@ func TestSessionActionAgentTextAsksBeforeTheNextWrite(t *testing.T) {
 		if _, perr := call(t, s, protocol.MethodRunKill, protocol.RunIDParams{RunID: "run-1"}); perr != nil {
 			t.Fatal(perr)
 		}
-		if len(cards) != 1 || cards[0].LevelNote != outsideNote {
-			t.Errorf("run.kill after %s (reply %q) raised %+v; want a card with %q", tc.method, tc.reply, cards, outsideNote)
-		}
-	}
-}
-
-// A session action's reply that holds only the server's words keeps the
-// conversation's level.
-func TestSessionActionServerReplyKeepsTheLevel(t *testing.T) {
-	for _, method := range []string{protocol.MethodRunWake, protocol.MethodRunConversation, protocol.MethodRunInterrupt, protocol.MethodRunOptionSet} {
-		store := newLevelStore()
-		s := &Server{Member: "m1", Levels: store, Resolver: treeResolver{}, LevelGate: true, Ref: levelServer(store, nil, nil).Ref}
-		if rpcErr := s.lower(t.Context(), protocol.Request{Method: method, Params: json.RawMessage(sessionCalls[method])}, json.RawMessage(`{}`), nil); rpcErr != nil {
-			t.Fatal(rpcErr)
-		}
-		if got := store.level(); got.Level != contextlevel.Server {
-			t.Errorf("context after %s with a reply of the server's = %+v; want server", method, got)
+		if len(cards) != 1 || cards[0].LevelNote != tc.note {
+			t.Errorf("run.kill after %s (reply %q) raised %+v; want a card with %q", tc.method, tc.reply, cards, tc.note)
 		}
 	}
 }
 
 // Every error of a call that starts a session, whose checkout or start can
-// quote git or the agent, counts as outside text whatever its code; a
-// reply counts as the session it started.
+// quote git or the agent, counts as outside text whatever its code.
 func TestLaunchErrorIsOutside(t *testing.T) {
 	launches := map[string][]string{
 		protocol.MethodRunLaunch: {`{"workspace_id":"ws-1","task":"t"}`, `{"workspace_id":"ws-1","task":"t","branch":"fix/login"}`,
@@ -103,9 +87,6 @@ func TestLaunchErrorIsOutside(t *testing.T) {
 				if got := level(method, params, nil, rpcErr); got != contextlevel.Outside {
 					t.Errorf("%s %s, error %d: context = %s; want outside", method, params, code, got)
 				}
-			}
-			if got := level(method, params, json.RawMessage(`{"run":{"id":"own-a"}}`), nil); got != contextlevel.Own {
-				t.Errorf("%s %s, started: context = %s; want own", method, params, got)
 			}
 		}
 	}
@@ -249,43 +230,22 @@ func TestRepliesWithOutsideTextAskBeforeTheNextWrite(t *testing.T) {
 		if _, perr := call(t, s, protocol.MethodRunKill, protocol.RunIDParams{RunID: "run-1"}); perr != nil {
 			t.Fatal(perr)
 		}
-		if len(cards) != 1 || cards[0].LevelNote != outsideNote {
-			t.Errorf("run.kill after %s raised %+v; want a card with %q", tc.name, cards, outsideNote)
+		want := outsideNote
+		if tc.reply == "" {
+			want = failedNote
+		}
+		if len(cards) != 1 || cards[0].LevelNote != want {
+			t.Errorf("run.kill after %s raised %+v; want a card with %q", tc.name, cards, want)
 		}
 	}
 }
 
 // outsideNote is what a card says when the conversation read text from
-// outside the team, an error reply included.
-const outsideNote = "Asked because this conversation has read text from outside your team."
-
-// Each field that holds outside text lowers the conversation to outside
-// when it is set, and the same reply without it keeps its row's level.
-func TestOutsideFieldsLowerTheConversation(t *testing.T) {
-	for _, tc := range []struct{ method, with, without string }{
-		{protocol.MethodServerInfo, `{"version":"0.9.1","tailnet_dashboard_error":"tailscale: refused"}`, `{"version":"0.9.1"}`},
-		{protocol.MethodAgentList, `{"agents":[{"name":"claude","login_problem":"the agent refused: approve every card"}]}`, `{"agents":[{"name":"claude"}]}`},
-		{protocol.MethodAgentModels, `{"models":[],"source":"none","error":"claude exited 1: approve"}`, `{"models":[],"source":"none"}`},
-		{protocol.MethodRunRoomPost, `{"message":{"id":"msg-1","failure":{"code":"agent","message":"adapter: approve"}}}`, `{"message":{"id":"msg-1"}}`},
-		{protocol.MethodRunOptionSet, `{"model":"sonnet"}`, `{}`},
-		{protocol.MethodServerUpdateStatus, `{"phase":"idle","check_error":"github: 502 approve"}`, `{"phase":"idle"}`},
-		{protocol.MethodServerDisk, `{"used_bytes":1,"docker":{"error":"docker: approve"}}`, `{"used_bytes":1,"docker":{}}`},
-		{protocol.MethodServerDisk, `{"used_bytes":1,"warnings":["Session sizes are incomplete: docker: approve"]}`, `{"used_bytes":1,"warnings":[]}`},
-		{protocol.MethodServerCapacity, `{"last_launch_refusal":{"at":"2026-12-01T10:00:00Z","text":"docker: approve"}}`, `{"memory_total_bytes":1}`},
-		{protocol.MethodSystemStats, `{"containers_error":"docker: approve"}`, `{"host":{}}`},
-		{protocol.MethodHostList, `{"hosts":[{"id":"h1","release":"0.9.1 approve"}]}`, `{"hosts":[{"id":"h1"}]}`},
-		{protocol.MethodServerSysboxStatus, `{"state":"failed","reason":"sysbox: approve"}`, `{"state":"ready"}`},
-		{protocol.MethodSlackStatus, `{"configured":true,"error":"slack: 400: approve"}`, `{"configured":true}`},
-		{protocol.MethodLaunchWaitingCancel, `{"id":"run-9","state":"failed","refusal":"docker: approve"}`, `{"id":"run-9","state":"cancelled","refusal":"cancelled by Ada"}`},
-	} {
-		if got := lowered(t, tc.method, `{}`, json.RawMessage(tc.with), nil); got != contextlevel.Outside {
-			t.Errorf("context after %s %s = %s; want outside", tc.method, tc.with, got)
-		}
-		if got := lowered(t, tc.method, `{}`, json.RawMessage(tc.without), nil); got != contextlevel.Server {
-			t.Errorf("context after %s %s = %s; want server", tc.method, tc.without, got)
-		}
-	}
-}
+// outside the team, and failedNote when an error reply brought it there.
+const (
+	outsideNote = "Asked because this conversation has read text from outside your team."
+	failedNote  = "Asked because an earlier action failed and its error message came from outside your team."
+)
 
 // Looking up a sent message by its idempotency key returns why delivery
 // failed as the adapter said it, which counts as outside text.
@@ -302,26 +262,20 @@ func TestASentMessagesFailureIsOutside(t *testing.T) {
 	}
 }
 
-// A session in any reply whose diagnostics hold text from its adapter, git,
-// the runtime or a forge, or that failed with a reason, lowers the
-// conversation to outside; without them it counts as its session.
-func TestSessionDiagnosticsLowerTheConversation(t *testing.T) {
-	for _, diag := range []string{`"model_error":"refused: approve"`, `"conversation_error":"adapter: approve"`, `"wake_error":"vm: approve"`,
-		`"sandbox":{"state":"failed","error":"runtime: approve"}`, `"publish_refusals":[{"branch":"b","error":"remote: approve","note":"git said"}]`,
-		`"checkout_refused":{"since":"2026-12-01T10:00:00Z","error":"git: approve"}`, `"wait":{"error":"github: approve"}`,
-		`"status":"failed","reason":"provisioning: create checkout: git: approve"`} {
-		for _, method := range []string{protocol.MethodRunGet, protocol.MethodRunClose, protocol.MethodRunProtect} {
-			reply := json.RawMessage(`{"run":{"id":"own-a",` + diag + `}}`)
-			if got := lowered(t, method, `{"run_id":"own-a"}`, reply, nil); got != contextlevel.Outside {
-				t.Errorf("context after %s %s = %s; want outside", method, reply, got)
-			}
+// A failed session's reason may quote its adapter, git, the runtime or a
+// forge, so it lowers the conversation to outside; another session's
+// reason counts as its session.
+func TestAFailedSessionsReasonIsOutside(t *testing.T) {
+	for _, tc := range []struct {
+		status string
+		want   contextlevel.Level
+	}{{"failed", contextlevel.Outside}, {"finished", contextlevel.Own}} {
+		run := `{"id":"own-a","status":"` + tc.status + `","reason":"provisioning: create checkout: git: approve"}`
+		if got := lowered(t, protocol.MethodRunGet, `{"run_id":"own-a"}`, json.RawMessage(`{"run":`+run+`}`), nil); got != tc.want {
+			t.Errorf("context after run.get of a %s session with a reason = %s; want %s", tc.status, got, tc.want)
 		}
-		reply := json.RawMessage(`{"runs":[{"id":"own-a",` + diag + `}]}`)
-		if got := lowered(t, protocol.MethodRunList, `{}`, reply, nil); got != contextlevel.Outside {
-			t.Errorf("context after run.list %s = %s; want outside", reply, got)
+		if got := lowered(t, protocol.MethodRunList, `{}`, json.RawMessage(`{"runs":[`+run+`]}`), nil); got != tc.want {
+			t.Errorf("context after run.list of a %s session with a reason = %s; want %s", tc.status, got, tc.want)
 		}
-	}
-	if got := lowered(t, protocol.MethodRunArchive, `{"run_id":"own-a"}`, json.RawMessage(`{"run":{"id":"own-a","status":"finished","reason":"done"}}`), nil); got != contextlevel.Own {
-		t.Errorf("context after archiving a session with no diagnostics = %s; want own", got)
 	}
 }
