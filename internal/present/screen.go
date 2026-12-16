@@ -11,7 +11,7 @@ import (
 // dismissed before it was saved (dismissed). Only a saved chip carries
 // words, and a forgotten one names no rule.
 func Replaced(r store.PresentRequest, state, ruleID string, rule *protocol.ScreenRule) protocol.Screen {
-	sc := protocol.Screen{RequestID: r.ID, Kind: protocol.ScreenRuleKind, State: state, WorkspaceID: r.WorkspaceID, RuleID: ruleID}
+	sc := protocol.Screen{RequestID: r.ID, Kind: protocol.ScreenRuleKind, State: state, WorkspaceID: r.WorkspaceID, RuleID: ruleID, Replaces: true}
 	switch state {
 	case protocol.PresentShown:
 		if rule != nil {
