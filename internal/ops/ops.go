@@ -410,9 +410,9 @@ func (o Op) shape(c calls, schema *jsonschema.Schema) {
 			prop.Items.Enum = values
 			continue
 		}
-		// An optional value sent empty means its default, as it did
+		// An optional input field sent empty means its default, as it did
 		// before the enum.
-		if !slices.Contains(parent.Required, path[strings.LastIndex(path, ".")+1:]) {
+		if !strings.Contains(path, ".") && !slices.Contains(parent.Required, path) {
 			values = append([]any{""}, values...)
 		}
 		prop.Enum = values
@@ -447,6 +447,9 @@ func (o Op) description(s Surface) string {
 	case TierReversible:
 		return "Reversible tier, runs immediately. " + o.Does
 	case TierConfirmed:
+		if o.Daily {
+			return "Waits for the member's card approval; fails if declined or unanswered. " + o.Does
+		}
 		return "Confirmed tier: asks the member to approve first, and blocks until they answer. " + o.Does +
 			" Fails if the member declines or does not answer."
 	}

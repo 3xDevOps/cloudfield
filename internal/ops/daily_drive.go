@@ -3,18 +3,19 @@ package ops
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 type driveStep struct {
 	Kind      string   `json:"kind"`
-	Cols      uint     `json:"cols,omitempty"`
-	Rows      uint     `json:"rows,omitempty"`
+	Cols      int      `json:"cols,omitempty"`
+	Rows      int      `json:"rows,omitempty"`
 	URL       string   `json:"url,omitempty"`
 	Direction string   `json:"direction,omitempty"`
 	Role      string   `json:"role,omitempty"`
-	Name      string   `json:"name,omitempty" jsonschema:"a node the page shows once"`
+	Name      string   `json:"name,omitempty"`
 	Values    []string `json:"values,omitempty"`
 	DeltaX    float64  `json:"delta_x,omitempty"`
 	DeltaY    float64  `json:"delta_y,omitempty"`
@@ -28,8 +29,8 @@ type driveInput struct {
 	Action   string      `json:"action"`
 	RunID    string      `json:"run_id"`
 	Terminal string      `json:"terminal_id,omitempty"`
-	Cols     uint        `json:"cols,omitempty"`
-	Rows     uint        `json:"rows,omitempty"`
+	Cols     int         `json:"cols,omitempty"`
+	Rows     int         `json:"rows,omitempty"`
 	Steps    []driveStep `json:"steps,omitempty"`
 	URL      string      `json:"url,omitempty"`
 	Captures []string    `json:"capture_ids,omitempty"`
@@ -38,7 +39,7 @@ type driveInput struct {
 
 func init() {
 	op := opOf("aether_session_drive", "Drive a session's terminal or browser", "", false, "",
-		"Start (the account shell), resize or stop a session's terminal; open, step or close its browser; keep or delete its captures.", driveSession).
+		"A session's terminal (account shell only), browser and captures.", driveSession).
 		enum("action", protocol.DailyDriveTerminalStart, protocol.DailyDriveTerminalSteps, protocol.DailyDriveTerminalStop,
 			protocol.DailyDriveBrowserOpen, protocol.DailyDriveBrowserSteps, protocol.DailyDriveBrowserClose,
 			protocol.DailyDriveCapturesKeep, protocol.DailyDriveCapturesDrop).
@@ -52,10 +53,17 @@ func init() {
 }
 
 func driveSession(ctx context.Context, c calls, in driveInput) (string, any, error) {
-	p := protocol.DailyDriveParams{Action: in.Action, RunID: in.RunID, Terminal: in.Terminal, Cols: in.Cols, Rows: in.Rows,
+	sizes := []int{in.Cols, in.Rows}
+	for _, s := range in.Steps {
+		sizes = append(sizes, s.Cols, s.Rows)
+	}
+	if slices.ContainsFunc(sizes, func(n int) bool { return n < 0 }) {
+		return "", nil, fmt.Errorf("aether_session_drive: cols and rows are 1 to %d", protocol.MaxDevTerminalDimension)
+	}
+	p := protocol.DailyDriveParams{Action: in.Action, RunID: in.RunID, Terminal: in.Terminal, Cols: uint(in.Cols), Rows: uint(in.Rows),
 		URL: in.URL, Captures: in.Captures, Notes: in.Notes}
 	for _, s := range in.Steps {
-		p.Steps = append(p.Steps, protocol.DailyStep{Kind: s.Kind, Cols: s.Cols, Rows: s.Rows, URL: s.URL, Direction: s.Direction, Role: s.Role, Name: s.Name,
+		p.Steps = append(p.Steps, protocol.DailyStep{Kind: s.Kind, Cols: uint(s.Cols), Rows: uint(s.Rows), URL: s.URL, Direction: s.Direction, Role: s.Role, Name: s.Name,
 			Values: s.Values, DeltaX: s.DeltaX, DeltaY: s.DeltaY, Width: s.Width, Height: s.Height, Condition: s.Condition, Match: s.Match})
 	}
 	var out protocol.DailyDriveResult

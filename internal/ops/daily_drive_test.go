@@ -15,8 +15,8 @@ import (
 func TestDailyDriveToolBytes(t *testing.T) {
 	n := dailyToolBytes(t, "aether_session_drive")
 	t.Logf("aether_session_drive: %d bytes", n)
-	if n > 1550 {
-		t.Errorf("aether_session_drive is %d bytes, want at most 1550", n)
+	if n > 1316 {
+		t.Errorf("aether_session_drive is %d bytes, want at most 1316", n)
 	}
 }
 
@@ -99,6 +99,20 @@ func TestDriveToolOffersNoTyping(t *testing.T) {
 		}
 		if _, ok := step[typed]; ok {
 			t.Errorf("aether_session_drive's steps take a %s field", typed)
+		}
+	}
+}
+
+// TestDriveRefusesANegativeSize: a negative size is refused before any call.
+func TestDriveRefusesANegativeSize(t *testing.T) {
+	for _, args := range []map[string]any{
+		{"action": "terminal_start", "run_id": "run-1", "cols": -1},
+		{"action": "terminal_steps", "run_id": "run-1", "terminal_id": "tab-1", "steps": []any{map[string]any{"kind": "resize", "cols": 100, "rows": -30}}},
+	} {
+		f := newFake(t)
+		text, _, failed := try(t, sessionControlTools(t, f), "aether_session_drive", args)
+		if !failed || text != "aether_session_drive: cols and rows are 1 to 500" || len(f.calls) != 0 {
+			t.Errorf("%v = %q (failed %v), calls %+v; want refused before any call", args, text, failed, f.calls)
 		}
 	}
 }
