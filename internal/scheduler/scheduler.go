@@ -5,6 +5,7 @@ package scheduler
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1345,12 +1346,13 @@ func (s *Scheduler) Start(ctx context.Context) error {
 // so a stopped scheduler reports a clean shutdown while a real failure that
 // merely raced it still reaches Server.Run. A store read cut short by the
 // shutdown usually wraps ctx.Err(), but can surface as SQLITE_INTERRUPT when
-// the cancel lands as the query returns its first row.
+// the cancel lands as the query returns its first row. A write transaction
+// the shutdown rolled back reports sql.ErrTxDone at its commit.
 func recoveryError(ctx context.Context, err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return nil
 	}
-	if ctx.Err() != nil && store.IsInterrupted(err) {
+	if ctx.Err() != nil && (store.IsInterrupted(err) || errors.Is(err, sql.ErrTxDone)) {
 		return nil
 	}
 	return err

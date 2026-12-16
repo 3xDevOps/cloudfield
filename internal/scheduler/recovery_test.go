@@ -50,6 +50,19 @@ func (s *failingRecoveryStore) CopyAgentCosts(context.Context, map[domain.RunID]
 	return s.err
 }
 
+// cancellingRecoveryStore stops the scheduler inside the transaction of
+// recovery's first write. database/sql rolls the transaction back when its
+// context ends, and the commit then reports sql.ErrTxDone.
+type cancellingRecoveryStore struct {
+	store.Store
+	cancel context.CancelFunc
+}
+
+func (s *cancellingRecoveryStore) CopyAgentCosts(context.Context, map[domain.RunID]float64) error {
+	s.cancel()
+	return fmt.Errorf("store: copy session agent costs: %w", sql.ErrTxDone)
+}
+
 // A shutdown inside recovery is a clean stop, but a failure it only raced
 // must still be reported: Server.Run names whatever Start returns as the
 // reason the server went down.
@@ -62,6 +75,27 @@ func TestStartCancelledDuringRecoveryIsACleanStop(t *testing.T) {
 		cancel()
 		if err := e.sched.Start(ctx); err != nil {
 			t.Fatalf("Start after shutdown = %v, want nil", err)
+		}
+	})
+
+	t.Run("cancellation inside a write transaction", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(t.Context())
+		e := newTestEnv(t, func(c *Config) {
+			c.Store = &cancellingRecoveryStore{Store: c.Store, cancel: cancel}
+		})
+		if err := e.sched.Start(ctx); err != nil {
+			t.Fatalf("Start stopped inside a transaction = %v, want nil", err)
+		}
+	})
+
+	t.Run("finished transaction while running", func(t *testing.T) {
+		t.Parallel()
+		e := newTestEnv(t, func(c *Config) {
+			c.Store = &cancellingRecoveryStore{Store: c.Store, cancel: func() {}}
+		})
+		if err := e.sched.Start(t.Context()); !errors.Is(err, sql.ErrTxDone) {
+			t.Fatalf("Start while running = %v, want %v", err, sql.ErrTxDone)
 		}
 	})
 
