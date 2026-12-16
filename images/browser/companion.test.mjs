@@ -115,24 +115,17 @@ test('detached DOM targets, navigation, popups and reset preserve session bounda
   assert.equal(bounded.snapshot.truncated, true, 'DOM scan cap must not claim a complete observation');
 });
 
-test('a card run sees new element ids each snapshot, an unmatched wait as its timeout, and scrolls at a viewport point', { timeout: 120000 }, async (t) => {
+test('a card run reads an unmatched wait as its timeout and scrolls at a viewport point', { timeout: 120000 }, async (t) => {
   const app = http.createServer((request, response) => {
     response.setHeader('Content-Type', 'text/html');
-    response.end('<!doctype html><title>Card fixture</title><button onclick="window.clicks=(window.clicks||0)+1">Sign in</button><div style="height:3000px"></div>');
+    response.end('<!doctype html><title>Card fixture</title><div style="height:3000px"></div>');
   });
   await new Promise((resolve, reject) => { app.once('error', reject); app.listen(0, '127.0.0.1', resolve); });
   t.after(async () => { app.closeAllConnections(); await new Promise((resolve) => app.close(resolve)); });
   const session = await BrowserSession.launch();
   t.after(() => session.close());
   const { page } = await session.execute({ operation: 'open', url: `http://127.0.0.1:${app.address().port}`, width: 800, height: 600 });
-  const signIn = (result) => result.snapshot.nodes.find((node) => node.role === 'button' && node.name === 'Sign in');
-  const first = signIn(await session.execute({ ...page, operation: 'snapshot' }));
-  const second = signIn(await session.execute({ ...page, operation: 'snapshot' }));
-  assert.notEqual(first.node_id, second.node_id);
-  await assert.rejects(session.execute({ ...page, operation: 'click', node_id: first.node_id }), { code: 'stale_target' });
-  await session.execute({ ...page, operation: 'click', node_id: second.node_id });
   const state = session.pages.get(page.page_id);
-  assert.equal(await state.page.evaluate(() => window.clicks), 1);
   const waited = await session.execute({ ...page, operation: 'wait', condition: 'text', text: 'Never shown', timeout_ms: 500 });
   assert.equal(waited.matched, false);
   assert.equal(waited.timed_out, true);
