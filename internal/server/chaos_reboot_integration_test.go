@@ -644,22 +644,6 @@ func repoRoot(t *testing.T) string {
 	return strings.TrimSpace(string(out))
 }
 
-// reserveAddr picks a loopback port the server child can bind. The child
-// only reports the address it was asked for, so the test has to choose it -
-// and it has to be the same one across a restart.
-func reserveAddr(t *testing.T) string {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("reserve a port: %v", err)
-	}
-	addr := ln.Addr().String()
-	if err := ln.Close(); err != nil {
-		t.Fatalf("release the reserved port: %v", err)
-	}
-	return addr
-}
-
 // shortTempDir is a temp directory outside the test's own name-derived
 // path: a run's coordination socket lives under the data directory, and
 // the 108-byte unix socket limit does not survive t.TempDir()'s naming.
