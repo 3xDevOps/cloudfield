@@ -393,15 +393,27 @@ func (s *Scheduler) CallDevelopment(ctx context.Context, id domain.RunID, p cont
 			return nil, err
 		}
 		defer awake()
-		if strings.HasPrefix(method, "dev.browser.") {
+		// What a card reads before the person approves it is no use and
+		// keeps no browser awake.
+		if strings.HasPrefix(method, "dev.browser.") && !ReadsForACard(ctx) {
 			s.mu.Lock()
 			if entry := s.runs[id]; entry != nil {
 				entry.browsedAt = time.Now().UTC()
 				// The agent's own browser calls are its turn's; a person's
 				// Assistant runs a card the person approved.
-				if p.Kind != control.PrincipalRunAgent && !ReadsForACard(ctx) {
+				if p.Kind != control.PrincipalRunAgent {
 					noteUseLocked(entry, entry.browsedAt)
 				}
+			}
+			s.mu.Unlock()
+		}
+	case protocol.MethodDevBrowserClose:
+		// Closing a page wakes nothing, but a person's close, or their
+		// Assistant's from a card they approved, is their use.
+		if p.Kind != control.PrincipalRunAgent && !ReadsForACard(ctx) {
+			s.mu.Lock()
+			if entry := s.runs[id]; entry != nil {
+				noteUseLocked(entry, time.Now().UTC())
 			}
 			s.mu.Unlock()
 		}
