@@ -59,12 +59,12 @@ export function lineCount(text: string): number {
 
 /**
  * A drive card's step table with each step its batch sent marked, read from how the batch ended: every step when it
- * is done, those before the step it stopped at, and none when the end names no step.
+ * is done, those before the step it stopped at or up to the step it stopped after, and none when the end names no step.
  */
 export function markSent(daily: DailyCard, end: DailyEnd): DailyCard {
   const rows = daily.body?.kind === 'table' ? daily.body.rows : undefined
   if (!daily.body || !rows) return daily
-  const stopped = end.state === 'stale' ? /^Stopped at step (\d+):/.exec(end.why) : null
-  const sent = end.state === 'done' ? rows.length - 1 : stopped ? Number(stopped[1]) - 1 : 0
+  const stopped = end.state === 'stale' ? /^Stopped (at|after) step (\d+):/.exec(end.why) : null
+  const sent = end.state === 'done' ? rows.length - 1 : stopped ? Number(stopped[2]) - (stopped[1] === 'at' ? 1 : 0) : 0
   return { ...daily, body: { ...daily.body, rows: rows.map((row, i) => (i === 0 || i > sent ? row : [`✓ ${row[0] ?? ''}`, ...row.slice(1)])) } }
 }

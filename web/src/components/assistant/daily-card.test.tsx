@@ -561,6 +561,14 @@ describe('a terminal card', () => {
     expect(screen.queryByText('✓ 2')).toBeNull()
   })
 
+  it('when the page left its host after the last step, marks every step it sent', () => {
+    const why = 'Stopped after step 3: the page went to sso.example.test, not localhost:3000.'
+    render(<ActionCard action={action('failed', why)} />)
+    expect(screen.getByText(why)).toBeTruthy()
+    expect(screen.getByText('stopped')).toBeTruthy()
+    for (const n of ['✓ 1', '✓ 2', '✓ 3']) expect(screen.getByText(n)).toBeTruthy()
+  })
+
   it('when a stop is not confirmed, says so and marks nothing sent', () => {
     const why = "Stop not confirmed: terminal tab-1's process was not seen to end; it may still be running."
     render(<ActionCard action={action('failed', why)} />)

@@ -460,6 +460,81 @@ func TestDailyBrowserOrdinaryURLsShowWhole(t *testing.T) {
 	}
 }
 
+// TestDailyBrowserNavigateStaysOnItsHost: a card shows each host its
+// steps go to on a line of its own; an address with sign-in details and a
+// step back or forward are refused; a page that lands on another host than
+// the one approved stops the batch before the next step.
+func TestDailyBrowserNavigateStaysOnItsHost(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	card := mustDriveCard(t, e, e.browserSteps(
+		protocol.DailyStep{Kind: protocol.DailyStepNavigate, URL: "http://shop.example.test/orders/42?tab=items"},
+		protocol.DailyStep{Kind: protocol.DailyStepNavigate, URL: "http://localhost:3000/a"},
+		protocol.DailyStep{Kind: protocol.DailyStepNavigate, URL: "http://shop.example.test/cart"},
+	))
+	var hosts []string
+	for _, l := range card.Card.Lines {
+		if l.Label == "Host" {
+			hosts = append(hosts, l.Value)
+		}
+	}
+	if !slices.Equal(hosts, []string{"shop.example.test", "localhost:3000"}) {
+		t.Fatalf("Host lines = %q", hosts)
+	}
+	open := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveBrowserOpen, RunID: string(e.run.ID), URL: "http://localhost:3000/"})
+	if !slices.Contains(open.Card.Lines, protocol.DailyLine{Label: "Host", Value: "localhost:3000"}) {
+		t.Fatalf("open card lines = %+v", open.Card.Lines)
+	}
+	for _, p := range []protocol.DailyDriveParams{
+		e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepNavigate, URL: "http://pat:hunter2@localhost:3000/"}),
+		{Action: protocol.DailyDriveBrowserOpen, RunID: string(e.run.ID), URL: "http://pat@localhost:3000/"},
+	} {
+		if _, perr := driveCard(t, e, e.member.ID, p); perr == nil || !strings.HasSuffix(perr.Message, "an address with a user name or password in it; a card never sends sign-in details in a URL") {
+			t.Errorf("%+v = %+v, want refused", p, perr)
+		}
+	}
+	for _, way := range []string{"back", "forward"} {
+		_, perr := driveCard(t, e, e.member.ID, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepNavigate, Direction: way}))
+		if want := "daily.drive: step 1 goes " + way + ", whose address the card cannot show; navigate to a URL instead"; perr == nil || perr.Message != want {
+			t.Errorf("navigate %s = %+v, want %q", way, perr, want)
+		}
+	}
+	away := mustDriveCard(t, e, e.browserSteps(
+		protocol.DailyStep{Kind: protocol.DailyStepNavigate, URL: "http://localhost:3000/settings"},
+		protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10},
+	))
+	dev.mu.Lock()
+	dev.browser.lands = "http://sso.example.test/login?next=%2Fsettings"
+	dev.mu.Unlock()
+	out, perr := runDrive(t, e, e.member.ID, "card-away", away, away.Params)
+	if want := "Stopped at step 2: the page went to sso.example.test, not localhost:3000."; perr == nil || perr.Message != want {
+		t.Fatalf("batch that left its host = %+v, %+v, want %q", out, perr, want)
+	}
+	if got := dev.sent("scroll"); len(got) != 0 {
+		t.Fatalf("sent %v after the page left its host", got)
+	}
+	dev.mu.Lock()
+	dev.browser.page.URL = "http://localhost:3000/settings"
+	dev.mu.Unlock()
+	last := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepNavigate, URL: "http://localhost:3000/a"}))
+	dev.mu.Lock()
+	dev.browser.lands = "http://sso.example.test/"
+	dev.mu.Unlock()
+	if _, perr := runDrive(t, e, e.member.ID, "card-last", last, last.Params); perr == nil || perr.Message != "Stopped after step 1: the page went to sso.example.test, not localhost:3000." {
+		t.Fatalf("last step that left its host = %+v", perr)
+	}
+	same := mustDriveCard(t, e, e.browserSteps(
+		protocol.DailyStep{Kind: protocol.DailyStepNavigate, URL: "http://localhost:3000/a"},
+		protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10},
+	))
+	dev.mu.Lock()
+	dev.browser.lands = "http://localhost:3000/b"
+	dev.mu.Unlock()
+	if out, perr := runDrive(t, e, e.member.ID, "card-same", same, same.Params); perr != nil || out.Done != 2 {
+		t.Fatalf("redirect on the same host = %+v, %+v, want both steps done", out, perr)
+	}
+}
+
 // TestAssistantBrowserLeaseRules: a browser batch holds the browser only
 // while it runs, and a person's takeover, the card's Stop, Assistant Off,
 // Assistant Pause, the lease's two minutes and a browser reset each end it

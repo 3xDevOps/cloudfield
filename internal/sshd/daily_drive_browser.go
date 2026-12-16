@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/url"
@@ -118,6 +119,15 @@ func (s *Server) browserCard(ctx context.Context, member domain.MemberID, c *dri
 	if perr != nil {
 		return perr
 	}
+	var urls []string
+	for _, step := range c.p.Steps {
+		if step.Kind == protocol.DailyStepNavigate && step.URL != "" {
+			urls = append(urls, step.URL)
+		}
+	}
+	if perr = hostLines(c, urls...); perr != nil {
+		return perr
+	}
 	c.titleIn("Use the browser in ")
 	c.card.Confirm = "Use the browser"
 	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyTable, Label: "Steps", Rows: rows}
@@ -144,6 +154,9 @@ func browserOpenCard(c *driveChange) *protocol.Error {
 		c.card.Warning = browserLeaseLine
 	}
 	c.card.Lines = append(c.card.Lines, protocol.DailyLine{Label: "Browser", Value: browser})
+	if perr := hostLines(c, c.p.URL); perr != nil {
+		return perr
+	}
 	c.card.Facts = []protocol.DailyFact{{Name: "incarnation", Label: "Browser incarnation", Value: incarnation}}
 	return nil
 }
@@ -153,6 +166,35 @@ func driveURL(what, raw string) *protocol.Error {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return invalidParams(fmt.Sprintf("%s: %s %q; a URL is an http or https address", driveMethod, what, raw))
+	}
+	if u.User != nil {
+		return invalidParams(fmt.Sprintf("%s: %s an address with a user name or password in it; a card never sends sign-in details in a URL", driveMethod, what))
+	}
+	return nil
+}
+
+// hostOf is the host, with its port, of the address raw.
+func hostOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Host
+}
+
+// hostLines adds one Host line for each host the card goes to, in order.
+func hostLines(c *driveChange, urls ...string) *protocol.Error {
+	var hosts []string
+	for _, u := range urls {
+		if h := hostOf(u); !slices.Contains(hosts, h) {
+			hosts = append(hosts, h)
+		}
+	}
+	if room := protocol.DailyMaxLines - len(c.card.Lines); len(hosts) > room {
+		return invalidParams(fmt.Sprintf("%s: the steps go to %d hosts; this card shows at most %d", driveMethod, len(hosts), room))
+	}
+	for _, h := range hosts {
+		c.card.Lines = append(c.card.Lines, protocol.DailyLine{Label: "Host", Value: h})
 	}
 	return nil
 }
@@ -190,8 +232,10 @@ func browserStepRows(c *driveChange) ([][]string, *protocol.Error) {
 			switch {
 			case step.URL != "" && step.Direction == "":
 				perr, text = driveURL(fmt.Sprintf("step %d navigates to", n), step.URL), "navigate: "+step.URL
-			case step.URL == "" && slices.Contains([]string{"back", "forward", "reload"}, step.Direction):
-				text = "navigate: " + step.Direction
+			case step.URL == "" && step.Direction == "reload":
+				text = "navigate: reload"
+			case step.URL == "" && (step.Direction == "back" || step.Direction == "forward"):
+				perr = invalidParams(fmt.Sprintf("%s: step %d goes %s, whose address the card cannot show; navigate to a URL instead", driveMethod, n, step.Direction))
 			default:
 				perr = invalidParams(fmt.Sprintf("%s: step %d navigates to a url, or back, forward or reload", driveMethod, n))
 			}
@@ -319,6 +363,9 @@ func (s *Server) browserBatch(member domain.MemberID, c driveChange) driveSurfac
 				hold.surface.Incarnation, hold.fence = opened.Page.SessionID, opened.Control
 			}
 			done(out, opened.Page)
+			if err == nil {
+				err = stayed(opened.Page, hostOf(c.p.URL))
+			}
 			return err
 		}
 	case protocol.DailyDriveBrowserClose:
@@ -343,8 +390,12 @@ func (s *Server) browserBatch(member domain.MemberID, c driveChange) driveSurfac
 			var err error
 			switch step.Kind {
 			case protocol.DailyStepNavigate:
+				approved := hostOf(cmp.Or(step.URL, page.URL))
 				err = s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserNavigate, protocol.DevBrowserNavigateParams{DevBrowserPageTarget: target(hold), DevControlFence: hold.fence,
 					URL: step.URL, Direction: step.Direction, TimeoutMS: driveNavigateMS}, &next)
+				if err == nil {
+					err = stayed(next.Page, approved)
+				}
 			case protocol.DailyStepViewport:
 				err = s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserViewport, protocol.DevBrowserViewportParams{DevBrowserPageTarget: target(hold), DevControlFence: hold.fence,
 					Width: step.Width, Height: step.Height}, &next)
@@ -482,4 +533,20 @@ func (s *Server) findElement(ctx context.Context, member domain.MemberID, c driv
 		return "", &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("the page changed; %s %s is no longer there.", step.Role, step.Name)}
 	}
 	return "", &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("the page changed; it shows %d %s %s.", len(found), step.Role, step.Name)}
+}
+
+// pageLeft is a navigation that landed on another host than the approved
+// one: the step ran, and the batch stops before its next step.
+type pageLeft struct{ landed, approved string }
+
+func (p *pageLeft) Error() string {
+	return fmt.Sprintf("the page went to %s, not %s.", cmp.Or(p.landed, "an address with no host"), p.approved)
+}
+
+// stayed is a pageLeft when page is on another host than approved.
+func stayed(page protocol.DevBrowserPage, approved string) error {
+	if landed := hostOf(page.URL); landed != approved {
+		return &pageLeft{landed: landed, approved: approved}
+	}
+	return nil
 }
