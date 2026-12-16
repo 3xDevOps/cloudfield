@@ -56,6 +56,7 @@ test('a carried session\'s start request waits in Needs you with how long it wai
   await expect(card.getByRole('button', { name: 'Start with my GitHub login' })).toBeVisible()
   await expect(card.getByRole('button', { name: 'Keep it stopped' })).toBeVisible()
   expect(await overflowX(page)).toBe(0)
+  await page.mouse.move(0, 0)
   await page.screenshot({ path: testInfo.outputPath('carry-request-1280.png'), animations: 'disabled' })
 
   for (const width of [430, 360]) {
