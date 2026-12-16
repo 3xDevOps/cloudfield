@@ -92,6 +92,12 @@ func TestWhatCountsAsUse(t *testing.T) {
 		"a browser close of a person's Assistant": func(t *testing.T, e *testEnv, run domain.RunID) {
 			browserMethodIn(t.Context(), t, e, run, control.Principal{Kind: control.PrincipalAssistant, MemberID: e.member.ID}, protocol.MethodDevBrowserClose)
 		},
+		"a capture keep of a person's Assistant": func(t *testing.T, e *testEnv, run domain.RunID) {
+			browserMethodIn(t.Context(), t, e, run, control.Principal{Kind: control.PrincipalAssistant, MemberID: e.member.ID}, protocol.MethodDevArtifactRetain)
+		},
+		"a capture delete of a person's Assistant": func(t *testing.T, e *testEnv, run domain.RunID) {
+			browserMethodIn(t.Context(), t, e, run, control.Principal{Kind: control.PrincipalAssistant, MemberID: e.member.ID}, protocol.MethodDevArtifactDelete)
+		},
 		"a resume": func(t *testing.T, e *testEnv, run domain.RunID) {
 			if err := e.sched.Pause(t.Context(), run, e.member.ID); err != nil {
 				t.Fatal(err)

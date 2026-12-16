@@ -743,6 +743,31 @@ func TestWakeTriggers(t *testing.T) {
 	}
 }
 
+// TestACardReadWakesNothing: what the Assistant reads to make a card
+// neither wakes a sleeping session nor keeps one awake; it fails instead.
+func TestACardReadWakesNothing(t *testing.T) {
+	t.Parallel()
+	e, _ := newACPEnv(t, func(cfg *Config) {
+		cfg.RunSleepAfter = time.Nanosecond
+		cfg.sleepAnyAgent = true
+		cfg.Control = control.New(control.Config{})
+	})
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	raw, err := json.Marshal(protocol.DevBrowserSnapshotParams{DevBrowserPageTarget: protocol.DevBrowserPageTarget{DevBrowserTarget: protocol.DevBrowserTarget{DevRunParams: protocol.DevRunParams{RunID: string(run.ID)}, SessionID: "session"}, PageID: "page", PageRevision: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assistant := control.Principal{Kind: control.PrincipalAssistant, MemberID: e.member.ID}
+	if _, err = e.sched.CallDevelopment(ForACard(t.Context()), run.ID, assistant, protocol.MethodDevBrowserSnapshot, raw, func() error { return nil }); !errors.Is(err, errAsleep) {
+		t.Fatalf("card read of a sleeping session = %v, want %v", err, errAsleep)
+	}
+	if e.sched.Sleep(run.ID).AsleepSince == nil {
+		t.Fatal("a card read woke the session")
+	}
+}
+
 // Coordination mail whose delivery deadline passes during the wake still
 // wakes the session, and the coordination service's retry delivers it.
 func TestMailPastItsDeadlineStillWakesTheSession(t *testing.T) {

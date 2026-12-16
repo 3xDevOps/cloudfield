@@ -523,14 +523,15 @@ func keepRan(err, next error) error {
 
 // assistantMayRead reports whether a failure of a browser card may reach the
 // Assistant as it is: the server's own sentences, a lease lost or taken,
-// and a refused authority or session.
+// and a refused authority or session, such as one asleep.
 func assistantMayRead(err error) bool {
 	var own *protocol.Error
 	var left *pageLeft
 	return errors.As(err, &own) || errors.As(err, &left) || errors.Is(err, control.ErrStale) || errors.Is(err, control.ErrOccupied) ||
 		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
 		errors.Is(err, permissions.ErrDenied) || errors.Is(err, errWriteDenied) || errors.Is(err, errMemberRemoved) || errors.Is(err, errMemberPending) ||
-		errors.Is(err, errNoSession) || errors.Is(err, errSessionEnded) || errors.Is(err, store.ErrNotFound)
+		errors.Is(err, errNoSession) || errors.Is(err, errSessionEnded) || errors.Is(err, store.ErrNotFound) ||
+		errors.Is(err, scheduler.ErrInvalidTransition)
 }
 
 // browserURLKept is how many characters of a page's address the browser

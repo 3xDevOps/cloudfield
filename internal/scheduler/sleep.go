@@ -211,19 +211,11 @@ func (s *Scheduler) holdAwakeNow(run domain.RunID) (func(), error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry := s.runs[run]
-	switch {
-	case entry == nil:
+	if entry == nil {
 		return func() {}, nil
-	case entry.endingLocked():
-		return nil, entry.endingErrLocked()
-	case entry.sleeping:
-		return nil, errFallingAsleep
-	case !entry.asleepSince.IsZero():
-		return nil, errAsleep
-	case entry.starting != nil:
-		return nil, errStarting
-	case entry.gone:
-		return nil, errNoSandbox
+	}
+	if err := entry.notAwakeLocked(); err != nil {
+		return nil, err
 	}
 	entry.awake++
 	return func() {
@@ -231,6 +223,36 @@ func (s *Scheduler) holdAwakeNow(run domain.RunID) (func(), error) {
 		entry.awake--
 		s.mu.Unlock()
 	}, nil
+}
+
+// notAwakeLocked is why entry cannot be used as it is now, without waking
+// or building it: ending, asleep or falling asleep, starting, or with no
+// sandbox.
+func (entry *supervised) notAwakeLocked() error {
+	switch {
+	case entry.endingLocked():
+		return entry.endingErrLocked()
+	case entry.sleeping:
+		return errFallingAsleep
+	case !entry.asleepSince.IsZero():
+		return errAsleep
+	case entry.starting != nil:
+		return errStarting
+	case entry.gone:
+		return errNoSandbox
+	}
+	return nil
+}
+
+// awakeNow refuses run, without waking it or keeping it awake, when it is
+// not awake now.
+func (s *Scheduler) awakeNow(run domain.RunID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if entry := s.runs[run]; entry != nil {
+		return entry.notAwakeLocked()
+	}
+	return nil
 }
 
 // holdAwake wakes run if it is asleep, builds its sandbox if it has none,

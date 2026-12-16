@@ -860,6 +860,12 @@ func TestDailyBrowserFailuresInFixedWords(t *testing.T) {
 	if _, perr := runDrive(t, e, e.member.ID, "card-acquire-fails", card, card.Params); perr == nil || perr.Message != "Stopped: the browser did not complete the step." {
 		t.Errorf("batch whose acquire failed = %+v, want fixed words", perr)
 	}
+	dev.mu.Lock()
+	dev.before, dev.browser.fails = nil, fmt.Errorf("%w: the session is asleep; wake it first", scheduler.ErrInvalidTransition)
+	dev.mu.Unlock()
+	if _, perr := driveCard(t, e, e.member.ID, click); perr == nil || !strings.HasSuffix(perr.Message, "the session is asleep; wake it first") {
+		t.Errorf("card read of a sleeping session = %+v, want the server's words", perr)
+	}
 	transport := fmt.Errorf("browser companion: %w", errors.New("read tcp 10.0.0.2:51234: connection reset after <title>Order 42 for Pat</title>"))
 	dev.mu.Lock()
 	dev.before, dev.browser.fails = nil, transport

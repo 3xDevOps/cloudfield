@@ -381,6 +381,15 @@ func (s *Scheduler) CallDevelopment(ctx context.Context, id domain.RunID, p cont
 		protocol.MethodDevBrowserAction, protocol.MethodDevBrowserViewport, protocol.MethodDevBrowserReset,
 		protocol.MethodDevBrowserSnapshot, protocol.MethodDevBrowserInspect, protocol.MethodDevBrowserScreenshot,
 		protocol.MethodDevBrowserWait:
+		if ReadsForACard(ctx) {
+			// What a card reads before the person approves it wakes nothing,
+			// keeps nothing awake and is no use: it fails on a session
+			// asleep or falling asleep.
+			if err := s.awakeNow(id); err != nil {
+				return nil, err
+			}
+			break
+		}
 		if p.Kind == control.PrincipalAssistant {
 			// A card shows a session as it is; running it builds no sandbox.
 			ctx = withoutSandboxBuild(ctx)
@@ -393,9 +402,7 @@ func (s *Scheduler) CallDevelopment(ctx context.Context, id domain.RunID, p cont
 			return nil, err
 		}
 		defer awake()
-		// What a card reads before the person approves it is no use and
-		// keeps no browser awake.
-		if strings.HasPrefix(method, "dev.browser.") && !ReadsForACard(ctx) {
+		if strings.HasPrefix(method, "dev.browser.") {
 			s.mu.Lock()
 			if entry := s.runs[id]; entry != nil {
 				entry.browsedAt = time.Now().UTC()
@@ -404,6 +411,16 @@ func (s *Scheduler) CallDevelopment(ctx context.Context, id domain.RunID, p cont
 				if p.Kind != control.PrincipalRunAgent {
 					noteUseLocked(entry, entry.browsedAt)
 				}
+			}
+			s.mu.Unlock()
+		}
+	case protocol.MethodDevArtifactRetain, protocol.MethodDevArtifactDelete:
+		// A keep or delete of captures wakes nothing; one a person approved
+		// on their Assistant's card is their use.
+		if p.Kind == control.PrincipalAssistant && !ReadsForACard(ctx) {
+			s.mu.Lock()
+			if entry := s.runs[id]; entry != nil {
+				noteUseLocked(entry, time.Now().UTC())
 			}
 			s.mu.Unlock()
 		}
