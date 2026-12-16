@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -37,7 +38,7 @@ func (s *Service) Lift(ctx context.Context, run domain.RunID, by Caller, seen *i
 	if err != nil {
 		return err
 	}
-	mode, lifted, err := s.mode(ctx, run)
+	mode, why, lifted, err := s.modeWhy(ctx, run)
 	if err != nil {
 		return fmt.Errorf("%s: %w", MethodLift, err)
 	}
@@ -48,6 +49,10 @@ func (s *Service) Lift(ctx context.Context, run domain.RunID, by Caller, seen *i
 		}
 		if !confined {
 			return refused(ErrNotConfined, "lift: session %s is not a carried session", run)
+		}
+		if mode == ModeFallback {
+			return refused(ErrNotConfined, "lift: session %s runs as a carried session, but %s, so it cannot be allowed to merge by itself; "+
+				"allow each of its merge requests on Needs you, from the Cloudfield app or the cloudfield CLI on a signed-in device", run, why.Words())
 		}
 		return refused(ErrNotConfined, "lift: session %s started as a carried session and still runs as one, but it is not carried now, so it cannot be allowed to merge by itself; "+
 			"allow each of its merge requests on Needs you, from the Cloudfield app or the cloudfield CLI on a signed-in device", run)
@@ -169,12 +174,18 @@ func (s *Service) liftCheck(ctx context.Context, method string, run domain.RunID
 
 // mode reads run's mark and gives its mode and whether it may merge.
 func (s *Service) mode(ctx context.Context, run domain.RunID) (mode Mode, lifted bool, err error) {
+	mode, _, lifted, err = s.modeWhy(ctx, run)
+	return mode, lifted, err
+}
+
+// modeWhy is mode with the reason a carried run is in fallback.
+func (s *Service) modeWhy(ctx context.Context, run domain.RunID) (mode Mode, why reason.Reason, lifted bool, err error) {
 	carried, err := s.marks.Marked(ctx, run)
 	if err != nil {
-		return ModeOff, false, fmt.Errorf("carry: read the mark of %s: %w", run, err)
+		return ModeOff, "", false, fmt.Errorf("carry: read the mark of %s: %w", run, err)
 	}
-	mode, _, _, lifted, err = s.modeOf(ctx, run, carried)
-	return mode, lifted, err
+	mode, why, _, lifted, err = s.modeOf(ctx, run, carried)
+	return mode, why, lifted, err
 }
 
 // tellTree writes note on run's timeline and sends message to each confined
