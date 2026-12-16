@@ -24,7 +24,7 @@ var (
 		// Gemini.
 		".gemini/settings.json", ".gemini/.env", ".gemini/sandbox.Dockerfile", ".gemini/sandbox-macos-custom.sb",
 		// opencode.
-		"opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc",
+		"opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc", ".opencode/package.json",
 		// Cursor.
 		".cursor/cli.json", ".cursor/hooks.json", ".cursor/mcp.json",
 		// Copilot.

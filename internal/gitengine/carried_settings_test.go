@@ -21,7 +21,7 @@ var settingsSamples = []string{
 	".claude/settings.json", ".claude/settings.local.json", ".mcp.json",
 	".codex/config.toml", ".codex/hooks.json",
 	".gemini/settings.json", ".gemini/.env", ".gemini/sandbox.Dockerfile", ".gemini/sandbox-macos-custom.sb",
-	"opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc",
+	"opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc", ".opencode/package.json",
 	".cursor/cli.json", ".cursor/hooks.json", ".cursor/mcp.json",
 	".github/copilot/settings.json", ".github/copilot/settings.local.json", ".github/mcp.json",
 	"mcp.json", ".claude/mcp.json", ".claude/.mcp.json",

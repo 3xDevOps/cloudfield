@@ -1193,9 +1193,10 @@ checkout the session keeps before the agent runs:
     tree, which Gemini loads as the session's environment. For any other
     agent that `.env` stays and is named with the other changed files.
   - opencode: `opencode.json`, `opencode.jsonc`,
-    `.opencode/opencode.json`, `.opencode/opencode.jsonc`, and the
-    folders `.opencode/agent/`, `agents/`, `command/`, `commands/`,
-    `mode/`, `modes/`, `plugin/`, `plugins/`, `skills/` and `tools/`.
+    `.opencode/opencode.json`, `.opencode/opencode.jsonc`,
+    `.opencode/package.json`, and the folders `.opencode/agent/`,
+    `agents/`, `command/`, `commands/`, `mode/`, `modes/`, `plugin/`,
+    `plugins/`, `skills/` and `tools/`.
   - Copilot: `.github/copilot/settings.json`,
     `.github/copilot/settings.local.json`, `.github/mcp.json`,
     `.github/agents/`, `.github/hooks/` and `.github/skills/`, besides
