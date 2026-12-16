@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/browser"
@@ -187,13 +188,22 @@ func driveURL(what string, raw *string) *protocol.Error {
 
 // hostOf is the host, with its port, of the address raw, read from its
 // authority alone: the browser cuts a long address, maybe inside an escape
-// of its path, never in its host.
+// of its path. An address at the browser's full cut length whose
+// authority runs to its end may have been cut inside it, so it names no
+// host.
 func hostOf(raw string) string {
 	scheme, rest, ok := strings.Cut(raw, "://")
 	if !ok {
 		return ""
 	}
-	u, err := url.Parse(scheme + "://" + rest[:strings.IndexAny(rest+"/", "/?#")])
+	end := strings.IndexAny(rest, "/?#")
+	if end < 0 && len(utf16.Encode([]rune(raw))) >= browserURLKept {
+		return ""
+	}
+	if end < 0 {
+		end = len(rest)
+	}
+	u, err := url.Parse(scheme + "://" + rest[:end])
 	if err != nil {
 		return ""
 	}

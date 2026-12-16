@@ -780,6 +780,24 @@ func TestDailyBrowserCutAddressKeepsItsHost(t *testing.T) {
 	}
 }
 
+// TestDailyBrowserAddressCutInItsAuthorityHasNoHost: an address the browser
+// cut at its full length before its authority ended names no host the card
+// can trust, so a step that lands there stops the card.
+func TestDailyBrowserAddressCutInItsAuthorityHasNoHost(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	dev.mu.Lock()
+	dev.browser.page.URL = "https://a.test/"
+	dev.mu.Unlock()
+	card := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10}, protocol.DailyStep{Kind: protocol.DailyStepViewport, Width: 390, Height: 844}))
+	dev.mu.Lock()
+	dev.browser.lands = ("https://" + strings.Repeat("u", 2033) + "@a.test.other.test/")[:2048]
+	dev.mu.Unlock()
+	if _, perr := runDrive(t, e, e.member.ID, "card-cut-authority", card, card.Params); perr == nil || perr.Message != "Stopped at step 2: the page left the host the card showed." {
+		t.Fatalf("step that landed on an address cut inside its authority = %+v", perr)
+	}
+}
+
 // TestDailyStepRanOnlyByItsOwnCall: a step counts as run when its own call
 // took effect: a reset whose page check is ended after it read the pages
 // is not sent and not counted, and a capture delete that took effect
