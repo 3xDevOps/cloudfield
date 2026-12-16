@@ -381,6 +381,25 @@ func TestDailyBrowserElementNeedsRoleAndName(t *testing.T) {
 	}
 }
 
+// TestDailyBrowserElementAfterANavigateRefused: a card names elements
+// only on the page it shows, so an element step after a step that leaves
+// that page is refused.
+func TestDailyBrowserElementAfterANavigateRefused(t *testing.T) {
+	t.Parallel()
+	e, _ := newDriveEnv(t)
+	click := protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"}
+	for _, leave := range []protocol.DailyStep{
+		{Kind: protocol.DailyStepNavigate, URL: "http://localhost:3000/settings"},
+		{Kind: protocol.DailyStepNavigate, Direction: "reload"},
+	} {
+		_, perr := driveCard(t, e, e.member.ID, e.browserSteps(leave, protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10}, click))
+		if want := "daily.drive: step 3 names button Sign in after step 1 leaves the page the card shows; make another card on the page it reaches"; perr == nil || perr.Message != want {
+			t.Errorf("element after %+v = %+v, want %q", leave, perr, want)
+		}
+	}
+	mustDriveCard(t, e, e.browserSteps(click, protocol.DailyStep{Kind: protocol.DailyStepNavigate, Direction: "reload"}))
+}
+
 // TestAssistantBrowserLeaseRules: a browser batch holds the browser only
 // while it runs, and a person's takeover, the card's Stop, Assistant Off,
 // Assistant Pause, the lease's two minutes and a browser reset each end it

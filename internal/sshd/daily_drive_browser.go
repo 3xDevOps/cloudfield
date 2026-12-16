@@ -166,11 +166,21 @@ func browserStepRows(c *driveChange) ([][]string, *protocol.Error) {
 		return nil, invalidParams(fmt.Sprintf("%s: browser_steps takes 1 to %d steps.", driveMethod, protocol.DailyDriveMaxSteps))
 	}
 	rows := [][]string{{"Step", "Exactly what is sent"}}
+	// left is the step that leaves the page the card shows, whose elements
+	// are the only ones a card can name.
+	left := 0
 	for i := range steps {
 		step := &steps[i]
 		n := i + 1
+		if left > 0 && namesElement(*step) {
+			return nil, invalidParams(fmt.Sprintf("%s: step %d names %s %s after step %d leaves the page the card shows; make another card on the page it reaches",
+				driveMethod, n, step.Role, step.Name, left))
+		}
 		if perr := oneElement(c, step, n); perr != nil {
 			return nil, perr
+		}
+		if left == 0 && (step.Kind == protocol.DailyStepNavigate || step.Kind == protocol.DailyStepReset) {
+			left = n
 		}
 		node := step.Role + " " + step.Name
 		var text string
