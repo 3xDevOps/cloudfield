@@ -685,7 +685,7 @@ func (s *Server) driveBatch(ctx context.Context, member domain.MemberID, card st
 				return nil, s.tookOver(ctx, member, c, hold, b.name, i+1)
 			}
 			if errors.Is(err, errStopUnconfirmed) {
-				return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Stop not confirmed: terminal %s's process was not seen to end; it may still be running.", b.name)}
+				return nil, &protocol.Error{Code: protocol.CodeStopUnconfirmed, Message: fmt.Sprintf("Stop not confirmed: terminal %s's process was not seen to end; it may still be running.", b.name)}
 			}
 			return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Stopped at step %d: %s", i+1, rpcError(err).Message)}
 		}

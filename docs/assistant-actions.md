@@ -610,6 +610,8 @@ one, and the card says why:
 A stop card succeeds only when the shell's process is seen to end. Otherwise
 the card, the Assistant's tool result and its record of the card fail with
 `Stop not confirmed: terminal tab-1's process was not seen to end; it may still be running.`
+The audit log records that call with code `-32006`, which no other failure
+uses.
 
 A server restart ends them too. Your steer on the session, your membership
 and the session's login are read again before each step. A card that ran

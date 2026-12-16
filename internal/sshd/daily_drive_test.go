@@ -6,7 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -760,8 +764,46 @@ func TestTerminalStopNeedsAConfirmedEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 1 || entries[0].Code == 0 || entries[0].Approval != store.ApprovalCard || entries[0].CardID != "card-stop-late" {
-		t.Fatalf("audit = %+v, want a failed call from card-stop-late", entries)
+	if len(entries) != 1 || entries[0].Code != protocol.CodeStopUnconfirmed || entries[0].Approval != store.ApprovalCard || entries[0].CardID != "card-stop-late" {
+		t.Fatalf("audit = %+v, want a stop not confirmed (%d) from card-stop-late", entries, protocol.CodeStopUnconfirmed)
+	}
+}
+
+// TestOnlyAnUnconfirmedStopWritesItsCode: the code of a stop whose end was
+// not seen is written by that failure alone, so its audit rows can be told
+// apart from every other failure.
+func TestOnlyAnUnconfirmedStopWritesItsCode(t *testing.T) {
+	t.Parallel()
+	fset := token.NewFileSet()
+	var sites []string
+	for _, dir := range []string{".", "../protocol", "../scheduler", "../assistant", "../assistant/tools", "../ops", "../control"} {
+		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range files {
+			if strings.HasSuffix(name, "_test.go") {
+				continue
+			}
+			f, err := parser.ParseFile(fset, name, nil, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ast.Inspect(f, func(n ast.Node) bool {
+				if id, ok := n.(*ast.Ident); ok && id.Name == "CodeStopUnconfirmed" {
+					sites = append(sites, fset.Position(id.Pos()).String())
+				}
+				return true
+			})
+		}
+	}
+	if len(sites) != 2 {
+		t.Fatalf("CodeStopUnconfirmed appears at %q, want its definition and the unconfirmed stop only", sites)
+	}
+	codes := []int{protocol.CodeParse, protocol.CodeInvalidRequest, protocol.CodeMethodNotFound, protocol.CodeInvalidParams, protocol.CodeInternal,
+		protocol.CodeNotFound, protocol.CodeDenied, protocol.CodeInvalidState, protocol.CodeConflict, protocol.CodeUnavailable, protocol.CodeUpgradeRequired}
+	if slices.Contains(codes, protocol.CodeStopUnconfirmed) {
+		t.Fatalf("CodeStopUnconfirmed %d is another code too", protocol.CodeStopUnconfirmed)
 	}
 }
 
