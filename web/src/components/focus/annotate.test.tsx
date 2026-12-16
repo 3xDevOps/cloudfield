@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Annotate, pixelAt } from '@/components/focus/annotate'
 import type * as apiModule from '@/lib/api'
@@ -306,6 +306,26 @@ test('on a phone, a pin placed by Add pin or a tap brings its note into view and
   tap(screen.getByAltText('The capture'), 10, 10)
   await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Pin 2')))
   expect(shown.mock.contexts.at(-1)).toBe(screen.getByLabelText('Pin 2').closest('li'))
+})
+
+test('a focused or tapped pin marks its note, and a focused note marks its pin', async () => {
+  open()
+  const picture = await screen.findByAltText('The capture')
+  tap(picture, 10, 10)
+  tap(picture, 200, 200)
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Pin 2')))
+  const pin = (n: number) => screen.getByRole('button', { name: new RegExp(`^Pin ${n}`) })
+  const row = (n: number) => screen.getByLabelText(`Pin ${n}`).closest('li')!
+  act(() => pin(1).focus())
+  expect(row(1).hasAttribute('data-active')).toBe(true)
+  expect(row(2).hasAttribute('data-active')).toBe(false)
+  act(() => screen.getByLabelText('Pin 2').focus())
+  expect(pin(2).hasAttribute('data-active')).toBe(true)
+  expect(pin(1).hasAttribute('data-active')).toBe(false)
+  expect(row(1).hasAttribute('data-active')).toBe(false)
+  fireEvent.pointerDown(pin(1), { button: 0 })
+  expect(row(1).hasAttribute('data-active')).toBe(true)
+  expect(pin(2).hasAttribute('data-active')).toBe(false)
 })
 
 test('Fit reads as selected while the picture fits, and as a button to press once zoomed', async () => {

@@ -51,6 +51,8 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
   const [scale, setScale] = useState<number | null>(null)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string>()
+  // The pin whose mark or note has the focus, or was last pressed; both are marked.
+  const [active, setActive] = useState<number | null>(null)
   // The notes as they would be sent. Each keeps its key and what reached the session, so the same notes post once
   // whatever edits came between, and other notes are a new message.
   const payload = JSON.stringify([pins, note])
@@ -83,7 +85,10 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
   const pixel = (event: PointerEvent) => pixelAt(event.clientX, event.clientY, picture.current!.getBoundingClientRect(), width, height)
   const move = (index: number, x: number, y: number) =>
     edit(pins.map((pin, i) => (i === index ? { ...pin, x: Math.min(width - 1, Math.max(0, x)), y: Math.min(height - 1, Math.max(0, y)) } : pin)))
-  const remove = (index: number) => edit(pins.filter((_, i) => i !== index))
+  const remove = (index: number) => {
+    setActive(null)
+    edit(pins.filter((_, i) => i !== index))
+  }
   // A new pin's note takes the focus, scrolled into the list below the picture on a phone; Add pin on a wider
   // screen focuses the pin itself, for the arrow keys.
   const place = (pin: Pin, focusPin: boolean) => {
@@ -202,10 +207,13 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
                       ref={(node) => { marks.current[i] = node }}
                       type="button"
                       aria-label={`Pin ${i + 1}: ${pin.note}`}
-                      className="absolute size-7 -translate-x-1/2 touch-none -translate-y-1/2 rounded-full border-2 border-canvas bg-accent px-0 text-ui-sm text-on-accent hover:not-aria-disabled:bg-accent coarse:size-7 coarse:px-0"
+                      data-active={active === i || undefined}
+                      onFocus={() => setActive(i)}
+                      className="absolute size-7 data-active:ring-2 data-active:ring-text -translate-x-1/2 touch-none -translate-y-1/2 rounded-full border-2 border-canvas bg-accent px-0 text-ui-sm text-on-accent hover:not-aria-disabled:bg-accent coarse:size-7 coarse:px-0"
                       style={{ left: `${((pin.x + 0.5) / width) * 100}%`, top: `${((pin.y + 0.5) / height) * 100}%` }}
                       onPointerDown={(event) => {
                         event.stopPropagation()
+                        setActive(i)
                         if (pressed.current || dragging.current) {
                           pressed.current = null
                           return
@@ -251,7 +259,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
               <ol className="space-y-3">
                 {pins.map((pin, i) => (
-                  <li key={i} className="space-y-1">
+                  <li key={i} data-active={active === i || undefined} className="-mx-2 space-y-1 rounded-control px-2 py-1 data-active:bg-accent-soft">
                     <div className="flex items-center justify-between gap-2">
                       <label htmlFor={`pin-note-${i}`} className="text-ui-sm font-medium">{`Pin ${i + 1}`}</label>
                       <span className="flex items-center gap-1">
@@ -266,6 +274,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
                       placeholder="What is wrong here?"
                       disabled={sending}
                       value={pin.note}
+                      onFocus={() => setActive(i)}
                       onChange={(event) => edit(pins.map((p, j) => (j === i ? { ...p, note: event.target.value } : p)))}
                     />
                   </li>
