@@ -206,6 +206,9 @@ type AttentionRequest struct {
 	// are its answers, given by the member it is for whoever controls the
 	// session.
 	Carry bool `json:"carry,omitempty"`
+	// CarryKind is a carried session's request's kind: force_push, merge,
+	// publish, protected, github_login or unconfined_start.
+	CarryKind string `json:"carry_kind,omitempty"`
 }
 
 // AttentionOption.Kind is the ACP permission option kind: allow_once,

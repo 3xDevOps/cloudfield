@@ -94,6 +94,8 @@ export interface AttentionRequest {
   tool_kind?: string
   /** Set by the server on a carried session's request to its person (internal/carry): its options are the answers. */
   carry?: boolean
+  /** A carried session's request's kind (internal/carry RequestKind), such as `merge` or `unconfined_start`. */
+  carry_kind?: string
 }
 
 /** In the order the server checks a session, as internal/protocol/attention.go lists them. */

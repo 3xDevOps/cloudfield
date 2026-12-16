@@ -239,7 +239,7 @@ function Decision({ item, onError }: { item: AttentionItem; onError: (error?: st
   if (answered) return <Answered />
   // A carried session's request names in its title all its answer acts on: the server's own labels answer it here.
   if (request.carry) {
-    const answers: DecisionAnswers = { approve: [allow.label, `${allow.label}…`], deny: [deny.label, `${deny.label}…`], denyVariant: 'secondary', approveVariant: 'primary' }
+    const answers: DecisionAnswers = { approve: [allow.label, `${allow.label}…`], deny: [deny.label, `${deny.label}…`], denyVariant: 'secondary', approveVariant: request.carry_kind === 'unconfined_start' ? 'primary' : undefined }
     return <div className="grid gap-2 md:grid-cols-2"><DecisionButtons decide={decide} answers={answers} /></div>
   }
   // Yes is offered only where the card shows the whole action: never allow a call the person cannot see.
@@ -504,7 +504,7 @@ function AttentionCard({ item }: { item: AttentionItem }) {
   const noteID = useId()
   // A carried session's start request is its owner's to answer, not an agent's permission: it is labelled as one, and
   // says in full why it waits and since when.
-  const start = item.request?.carry === true
+  const start = item.request?.carry_kind === 'unconfined_start'
   return (
     <li>
       <RequestCard
