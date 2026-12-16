@@ -270,6 +270,7 @@ The card and its push ("<card summary>. <sentence>") name the reason.
 191. (approved; on the owner's page) Security guide, replaces 150 and 151: "The request is pushed when it is raised and once more 30 minutes later. Keep it stopped on the push answers it there; a tap opens the request on Needs you. Starting it needs the Cloudfield app or the `cloudfield` CLI on a signed-in device, so the server's dashboard shows Start with my GitHub login disabled; Keep it stopped works anywhere. Needs you shows the request at once; while you use a dashboard, the push waits until you have left every dashboard alone for a minute, and in your quiet hours until they end."
 192. (approved; on the owner's page) Lift refusal for a carried session that runs as an ordinary session for a recorded reason: "lift: session %s is carried but runs as an ordinary session, with your GitHub login, because %s; it merges with that login, so there is nothing to allow". The second part is the server's recorded reason, such as "GitHub Actions can write to the repository".
 193. (approved; on the owner's page) Security guide, replaces the second sentence of 191: "Where the browser shows a notification's buttons, Keep it stopped on the push answers it there; in Safari and the Android app, tap the push to open the request on Needs you."
+194. `[!]` (sent) Assistant guide, the paragraph on turns the Assistant starts itself: "While a workspace or the server is paused (`cfd grant pause --workspace` or `--server`), a turn records no pick for a session there."
 
 ### Setup, added since
 
