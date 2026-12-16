@@ -987,3 +987,37 @@ func TestAWakeStopsWaitingOnAContainerThatExited(t *testing.T) {
 		t.Fatalf("cause = %v, want the container's exit", cause)
 	}
 }
+
+// TestBrowserStatusAnswersWhileAStepHoldsTheBrowser: the browser status,
+// which the Browser tab polls, answers while another browser call, such
+// as an Assistant's wait step, holds the session's browser.
+func TestBrowserStatusAnswersWhileAStepHoldsTheBrowser(t *testing.T) {
+	t.Parallel()
+	e, _ := newACPEnv(t, func(cfg *Config) { cfg.Control = control.New(control.Config{}) })
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	watcher := control.Principal{Kind: control.PrincipalMember, MemberID: e.member.ID}
+	raw := json.RawMessage(`{"run_id":"` + string(run.ID) + `"}`)
+	waitFor(t, "the browser status", func() bool {
+		_, err := e.sched.CallDevelopment(t.Context(), run.ID, watcher, protocol.MethodDevBrowserStatus, raw, func() error { return nil })
+		return err == nil
+	})
+	step := e.sched.developmentState().lock(run.ID)
+	step.Lock()
+	answered := make(chan error, 1)
+	go func() {
+		_, err := e.sched.CallDevelopment(t.Context(), run.ID, watcher, protocol.MethodDevBrowserStatus, raw, func() error { return nil })
+		answered <- err
+	}()
+	select {
+	case err := <-answered:
+		step.Unlock()
+		if err != nil {
+			t.Fatalf("browser status while a step holds the browser = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		step.Unlock()
+		<-answered
+		t.Fatal("browser status waited behind the step that holds the browser")
+	}
+}

@@ -185,15 +185,23 @@ func (s *Scheduler) StopDevelopmentRun(ctx context.Context, id domain.RunID) err
 // mark is read and cleared under the browser lock, so a companion opened
 // after the removal is never taken for the old one.
 func (s *Scheduler) removeLeftBrowser(ctx context.Context, id domain.RunID) error {
+	left := func() (*supervised, bool) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		entry := s.runs[id]
+		return entry, entry != nil && entry.browserLeft
+	}
+	// The browser lock is held by a running browser call, such as a wait
+	// step; a call with no left browser to remove does not queue behind it.
+	if _, ok := left(); !ok {
+		return nil
+	}
 	d := s.developmentState()
 	lock := d.lock(id)
 	lock.Lock()
 	defer lock.Unlock()
-	s.mu.Lock()
-	entry := s.runs[id]
-	left := entry != nil && entry.browserLeft
-	s.mu.Unlock()
-	if !left {
+	entry, ok := left()
+	if !ok {
 		return nil
 	}
 	if d.manager != nil {
