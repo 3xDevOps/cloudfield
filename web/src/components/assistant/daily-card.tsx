@@ -158,10 +158,11 @@ const shownBy = (fact: { label: string; value: string }, lines: { label: string;
 
 /**
  * A daily card's content in its order: the input first, then the lines and facts the server read, then the Assistant's reason.
- * A fact a line already shows is left out. While the card waits, its facts follow its lines under Now; `before` heads the
- * lines and facts of a card that ran, which the server read before it did.
+ * A fact a line already shows is left out. While the card waits, its facts follow its lines under Now, and on a card that
+ * can no longer run or expired, under When it was made; `before` heads the lines and facts of a card that ran, which the
+ * server read before it did.
  */
-export function DailyCardBody({ daily, reason, before, waiting }: { daily: DailyCard; reason?: string; before?: boolean; waiting?: boolean }) {
+export function DailyCardBody({ daily, reason, before, waiting, ended }: { daily: DailyCard; reason?: string; before?: boolean; waiting?: boolean; ended?: boolean }) {
   const said = (label: string) => (before ? pastLabels[label] ?? label : label)
   const lines = daily.lines.map((row) => ({ ...row, label: said(row.label), fact: false }))
   const me = useStore((s) => s.info?.member.id)
@@ -171,10 +172,10 @@ export function DailyCardBody({ daily, reason, before, waiting }: { daily: Daily
   return (
     <>
       {daily.body && <Input body={{ ...daily.body, label: said(daily.body.label) }} />}
-      {waiting && lines.length > 0 ? (
+      {(waiting || ended) && lines.length > 0 ? (
         <>
           <Rows rows={lines} />
-          <Rows rows={facts} label="Now" />
+          <Rows rows={facts} label={waiting ? 'Now' : 'When it was made'} />
         </>
       ) : <Rows rows={[...lines, ...facts]} label={before ? 'Before it ran' : undefined} />}
       {reason && (
@@ -349,7 +350,7 @@ export function DailyEndedCard({ card, end, onDismiss, onAskAgain }: {
         </RequestSection>
       )}
       <div className={cn('flex min-w-0 flex-col', past && 'opacity-70')}>
-        <DailyCardBody daily={daily} reason={card.reason} before={!past} />
+        <DailyCardBody daily={daily} reason={card.reason} before={!past} ended={past} />
       </div>
     </RequestCard>
   )

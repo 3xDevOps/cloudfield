@@ -21,7 +21,8 @@ is not repeated. Digests, versions and instance ids show dimmed: compare
 them, there is nothing to read.
 
 A card that expired, or that can no longer run because what it was made
-on changed, offers **Ask again**. One tap sends `Ask again: <title>` to
+on changed, shows those values under **When it was made** and offers
+**Ask again**. One tap sends `Ask again: <title>` to
 the Assistant, which makes a new card from the current state. While a turn
 runs, the prompt waits in the queue, as a typed one does. What you typed in
 the message box stays there, unsent.

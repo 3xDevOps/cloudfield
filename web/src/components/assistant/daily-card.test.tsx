@@ -295,6 +295,23 @@ describe('a daily card that no longer waits', () => {
     expect(dismiss).toHaveBeenCalled()
   })
 
+  it('keeps the facts of a card that cannot run apart, under when it was made', () => {
+    const answer = card({
+      title: 'Answer Fix login\'s question',
+      lines: [{ label: 'Question', value: 'Merge #12 now?' }, { label: 'Goes to', value: 'Fix login, as its next prompt' }],
+      facts: [{ name: 'question_state', label: 'Question', value: 'open' }, { name: 'answer_goes', label: 'Goes to', value: 'next-prompt' }, { name: 'question_version', label: 'Version', value: '1' }],
+    })
+    for (const end of [{ state: 'stale', why: 'Nothing was run: the session replaced this question; it is at version 2 now.' }, { state: 'expired' }] as const) {
+      render(<DailyEndedCard card={answer} end={end} onDismiss={vi.fn()} />)
+      const made = screen.getByRole('region', { name: 'When it was made' })
+      expect(within(made).getByText('open')).toBeTruthy()
+      expect(within(made).getByText('1')).toBeTruthy()
+      expect(within(made).queryByText('Merge #12 now?')).toBeNull()
+      expect(screen.queryByRole('region', { name: 'Now' })).toBeNull()
+      cleanup()
+    }
+  })
+
   it('base branch push refused', () => {
     const end = { state: 'stale', why: 'Pushes to main, the repository’s base branch, are refused.', detail: 'Push to the session’s branch and open a pull request instead. Nothing was pushed.' } as const
     render(<DailyEndedCard card={card({ title: 'Push 1 commit to main' })} end={end} onDismiss={vi.fn()} />)
