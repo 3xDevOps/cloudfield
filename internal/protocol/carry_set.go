@@ -38,18 +38,22 @@ type CarryAdoptParams struct {
 // cannot change the mark now, from this connection or while another member
 // controls the session; it is empty when they can. NoDevice is set when
 // the call came with no signed-in device, so carry.lift refuses it too.
+// StillCarried marks, while the server carries no session, one whose
+// newest sandbox started confined, so it still runs as a carried session;
+// Mark is empty and Version 0.
 type RunCarryState struct {
-	Mode        string `json:"mode"`
-	Reason      string `json:"reason,omitempty"`
-	LiftedAt    string `json:"lifted_at,omitempty"`
-	Liftable    bool   `json:"liftable,omitempty"`
-	Mark        string `json:"mark,omitempty"`
-	Version     int    `json:"version"`
-	PreSetup    bool   `json:"pre_setup,omitempty"`
-	Subsessions int    `json:"subsessions,omitempty"`
-	Paused      bool   `json:"paused,omitempty"`
-	Locked      string `json:"locked,omitempty"`
-	NoDevice    bool   `json:"no_device,omitempty"`
+	Mode         string `json:"mode"`
+	Reason       string `json:"reason,omitempty"`
+	LiftedAt     string `json:"lifted_at,omitempty"`
+	Liftable     bool   `json:"liftable,omitempty"`
+	Mark         string `json:"mark,omitempty"`
+	Version      int    `json:"version"`
+	PreSetup     bool   `json:"pre_setup,omitempty"`
+	Subsessions  int    `json:"subsessions,omitempty"`
+	Paused       bool   `json:"paused,omitempty"`
+	Locked       string `json:"locked,omitempty"`
+	NoDevice     bool   `json:"no_device,omitempty"`
+	StillCarried bool   `json:"still_carried,omitempty"`
 }
 
 // RunCarry is a session's tree mark: Mark is carried, ask_first,

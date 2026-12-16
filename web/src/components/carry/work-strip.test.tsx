@@ -112,6 +112,12 @@ describe('WorkStrip', () => {
     expect(api.carryAdopt).toHaveBeenCalledWith(['run_1'])
   })
 
+  it('says a session that started carried still runs as one while the server carries none, with no control', () => {
+    show({ mode: 'confined', version: 0, still_carried: true })
+    expect(line()).toBe('This session started as a carried session and still runs as one. Its merges come to you as requests on Needs you.')
+    expect(buttons()).toEqual([])
+  })
+
   it('shows a refusal as the server says it, and the tree as it is now', async () => {
     show({ mode: 'confined', mark: 'carried', version: 1, liftable: true })
     const refusal = 'assistant.carry.set: carrying is not switched on on this server (assistant-carry-answers)'

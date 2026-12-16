@@ -49,6 +49,24 @@ func (s *Service) stateOf(ctx context.Context, run *domain.Run) (State, *store.C
 	return st, row, nil
 }
 
+// WireStillCarried is run's carried state as reader reads it while the
+// server carries no session: only run's owner, reading as a member, reads
+// it, and only for a session whose newest sandbox started confined, which
+// still runs as a carried session; otherwise, or on a failed read, it is
+// nil.
+func (v *Reads) WireStillCarried(ctx context.Context, run *domain.Run) *protocol.RunCarryState {
+	if v == nil || v.s == nil || v.reader.Run != "" || v.reader.Member != run.MemberID {
+		return nil
+	}
+	if run.AdoptionNeeded || (run.HomeMemberID != "" && run.HomeMemberID != run.MemberID) {
+		return nil
+	}
+	if confined, err := v.s.Confined(ctx, run.ID); err != nil || !confined {
+		return nil
+	}
+	return &protocol.RunCarryState{Mode: string(ModeConfined), StillCarried: true}
+}
+
 // WireCarry is run's carried state as reader reads it. Only run's owner,
 // reading as a member, reads it, and only for a tree with a mark or a live
 // root of their own that no mark carries and that started before they set

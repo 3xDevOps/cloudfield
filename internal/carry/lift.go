@@ -41,7 +41,15 @@ func (s *Service) Lift(ctx context.Context, run domain.RunID, by Caller, seen *i
 		return fmt.Errorf("%s: %w", MethodLift, err)
 	}
 	if mode != ModeConfined {
-		return refused(ErrNotConfined, "lift: session %s is not a carried session", run)
+		confined, cerr := s.Confined(ctx, run)
+		if cerr != nil {
+			return fmt.Errorf("%s: %w", MethodLift, cerr)
+		}
+		if !confined {
+			return refused(ErrNotConfined, "lift: session %s is not a carried session", run)
+		}
+		return refused(ErrNotConfined, "lift: session %s started as a carried session and still runs as one, but it is not carried now, so it cannot be allowed to merge by itself; "+
+			"allow each of its merge requests on Needs you, from the Cloudfield app or the cloudfield CLI on a signed-in device", run)
 	}
 	if lifted {
 		return refused(ErrAlreadyLifted, "%s: session %s may already merge", MethodLift, run)

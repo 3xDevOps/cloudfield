@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,8 +20,11 @@ import (
 // paused; its next sandbox is to be confined, and carry.set reaches the
 // store, where a call from no signed-in device is denied. Restarted with
 // the option off over the same data, a new launch
-// is not carried, the owner reads no carried state, carry.set answers
-// that carrying is off and a lift is refused; the session, whose sandbox
+// is not carried, the owner alone reads the session that started confined
+// as one that still runs carried and reads nothing for the new one,
+// carry.set answers
+// that carrying is off and a lift is refused with the words for each; the
+// session, whose sandbox
 // started confined, and a new subsession of it still start confined.
 func TestCarryMarksAreTheStoresOnlyWhileCarryAnswersIsOn(t *testing.T) {
 	root, err := os.MkdirTemp("", "cf-")
@@ -76,8 +80,30 @@ func TestCarryMarksAreTheStoresOnlyWhileCarryAnswersIsOn(t *testing.T) {
 		if perr != nil || json.Unmarshal(raw, &got) != nil {
 			t.Fatalf("run.get = %s, %v", raw, perr)
 		}
-		if on && (got.Run.Carry == nil || !got.Run.Carry.Paused || got.Run.Carry.Mark != store.CarriedCarried) || !on && got.Run.Carry != nil {
+		if on && (got.Run.Carry == nil || !got.Run.Carry.Paused || got.Run.Carry.Mark != store.CarriedCarried || got.Run.Carry.StillCarried) ||
+			!on && (got.Run.Carry == nil || !got.Run.Carry.StillCarried || got.Run.Carry.Mark != "" || got.Run.Carry.Mode != string(carry.ModeConfined)) {
 			t.Fatalf("option on %v: the owner reads the carried session's state as %s", on, raw)
+		}
+		if !on {
+			bob := &domain.Member{DisplayName: "Bob", TailnetLogin: "bob@example.test", Role: domain.RoleCollaborator}
+			if err = s.db.CreateMember(ctx, bob); err != nil {
+				t.Fatal(err)
+			}
+			if c := s.carry.Reads(carry.Viewer{Member: bob.ID}).WireStillCarried(ctx, carried); c != nil {
+				t.Fatalf("option off: another member reads the carried session's state as %+v", c)
+			}
+			if c := s.carry.Reads(carry.Viewer{Member: ada.ID, Run: carried.ID}).WireStillCarried(ctx, carried); c != nil {
+				t.Fatalf("option off: a session reads the carried session's state as %+v", c)
+			}
+			raw, perr = s.ssh.Local(ada.ID).Call(ctx, protocol.MethodRunGet, mustJSON(t, protocol.RunIDParams{RunID: string(launch.ID)}))
+			var plain protocol.RunResult
+			if perr != nil || json.Unmarshal(raw, &plain) != nil || plain.Run.Carry != nil {
+				t.Fatalf("option off: the owner reads a session that never ran carried as %s, %v", raw, perr)
+			}
+			err = s.carry.Lift(ctx, launch.ID, carry.Caller{Member: ada.ID, Device: "d", Person: true}, nil)
+			if !errors.Is(err, carry.ErrNotConfined) || !strings.Contains(err.Error(), "is not a carried session") {
+				t.Fatalf("option off: a lift of a session that never ran carried = %v", err)
+			}
 		}
 		confiner := carry.NewConfiner(s.carry, s.db, nil, nil, nil)
 		for _, r := range []*domain.Run{carried, {WorkspaceID: ws.ID, MemberID: ada.ID, ParentRunID: carried.ID}} {
@@ -87,8 +113,10 @@ func TestCarryMarksAreTheStoresOnlyWhileCarryAnswersIsOn(t *testing.T) {
 			}
 		}
 		if !on {
-			if err = s.carry.Lift(ctx, carried.ID, carry.Caller{Member: ada.ID, Device: "d", Person: true}, nil); !errors.Is(err, carry.ErrNotConfined) {
-				t.Fatalf("option off: a lift = %v, want refused as not carried", err)
+			err = s.carry.Lift(ctx, carried.ID, carry.Caller{Member: ada.ID, Device: "d", Person: true}, nil)
+			if !errors.Is(err, carry.ErrNotConfined) || !strings.Contains(err.Error(), "started as a carried session and still runs as one") ||
+				!strings.Contains(err.Error(), "allow each of its merge requests on Needs you") {
+				t.Fatalf("option off: a lift = %v, want refused as still running carried", err)
 			}
 		}
 		params, err := json.Marshal(protocol.CarrySetParams{RunID: string(carried.ID), State: store.CarriedAskFirst, ExpectedVersion: 1})

@@ -588,6 +588,8 @@ func (s *Server) runSnapshot(ctx context.Context, member domain.MemberID, run *d
 		if out.Carry != nil {
 			out.Carry.Locked, out.Carry.NoDevice = s.carryLocked(ctx, member, run), !signedInDevice(ctx)
 		}
+	} else {
+		out.Carry = s.cfg.Carry.Reads(carry.Viewer{Member: member}).WireStillCarried(ctx, run)
 	}
 	out.AutoAllow, out.AutoAllowOff, out.AutoAllowLostBy = s.runAutoAllow(context.Background(), run)
 	if run.AccountLogin.Added() {

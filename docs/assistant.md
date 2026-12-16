@@ -306,6 +306,12 @@ line covers too. Only you see it.
   it up there is no line, and **Carry this one** is refused with `set up
   your Assistant first`
 
+With the option off, a session whose sandbox started confined keeps running
+confined. Its line reads `This session started as a carried session and still
+runs as one. Its merges come to you as requests on Needs you.`, with no
+buttons, and `cloudfield session lift` is refused with `started as a carried
+session and still runs as one, but it is not carried now`.
+
 The buttons beside the line, stacked below it on a phone, change it for the
 whole tree: **Ask me first on this one**, **Let it answer**, **Take over**,
 **Carry it again**, **Carry this one**, **Let this one merge** and **Stop

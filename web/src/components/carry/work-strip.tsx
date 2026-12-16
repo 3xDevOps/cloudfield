@@ -26,6 +26,9 @@ function stripLine(carry: RunCarryState): StripLine | null {
   // A lift lets a tree merge only while it is confined: one that started again unconfined keeps its lift and asks.
   const mayMerge = Boolean(carry.lifted_at) && carry.mode === 'confined'
   const merges = mayMerge ? '' : ' · cannot merge'
+  if (carry.still_carried) {
+    return { state: 'This session started as a carried session and still runs as one.', rest: ' Its merges come to you as requests on Needs you.' }
+  }
   if (carry.pre_setup) return { state: 'Not carried', rest: ': started before you set up your Assistant' }
   switch (carry.mark) {
     case 'taken_over':

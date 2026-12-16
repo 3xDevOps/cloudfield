@@ -447,6 +447,8 @@ export interface RunCarryState {
   mark?: CarryMark
   version: number
   pre_setup?: boolean
+  /** Sent while the server carries no session, for one that started confined and still runs so. */
+  still_carried?: boolean
   /** The sessions of the tree below its root, which its mark covers too. */
   subsessions?: number
   /** Set while the owner has paused their Assistant. */
