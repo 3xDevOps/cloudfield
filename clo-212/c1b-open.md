@@ -24,7 +24,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Agent project settings at the reset (ASK 46) | landed | 0 | two rounds, a security read and two reads of its fixes done | 0 |
 | Work strip and start request pictures | landed; pictures at `94a83b2dd` in the PR | 0 | two rounds, a security read and a design review done | 0 |
 | Wiring, first step (ASK 54 ruled: build) | building on `cloudfield/c1b-wiring-1` (lane D), eleven items in six commits, nothing acts with the option off | 0 | not reviewed; two readers and a security pass of its own | 8-14 |
-| Early whole-release read (ASK 54 ruled) | release at `0ce73bd48` | 4 from the first reader (2 medium, 1 medium-low, 1 low), with lanes B, D and F; second reader still reading | fixes on lane branches, read again at the final whole-release pass | 3-6 |
+| Early whole-release read (ASK 54 ruled) | both readers done, release at `0ce73bd48` | 16 from two readers (12 and 4, three shared), with lanes A, B, D and F | fixes on lane branches, each with a test that fails without it, read again at the final whole-release pass | 8-14 |
 
 Release branch `cloudfield/c1b-answers` is at `0ce73bd48` and holds main `4ad58ef8c`. Migrations by position: main's end at v178; ours are v179 grant store, v180 setup, v181 to v183 carried sets, v184 the setup time. They move behind W1's and any other that merges first; re-checked right before the PR leaves draft.
 
@@ -35,6 +35,7 @@ Release branch `cloudfield/c1b-answers` is at `0ce73bd48` and holds main `4ad58e
 | 35 | in chat | in chat | waits on the owner |
 | 51 | A carried session's question goes to whoever holds control of the session. When that is not the tree's owner and the controller's Assistant is refused, who is pushed at once? | The controller, in person, at once, with the waited time shown; the owner sees the question when they hold control or nobody does. The alternative also pushes the owner and lists it on their Needs you with a reason to take control first. | open |
 | 44 | Where do a widening rule's classes live: a table beside the rule, or a field of the rule's predicate? | A table beside the rule, in this release's own migration; moved to the predicate before widenings ship if the rules' owner prefers it. | with the rules' owner |
+| 56 | A start request is pushed at once and again after 30 minutes. Does it wait, like other pushes, while the dashboard is open and during quiet hours? | It waits in both cases, and the guide says so: an open dashboard already shows the request, and quiet hours are the person's own setting. | new |
 
 Ruled since the last list: 43 (the lead's pick, refined: where memory is on now or was used before), 47 (yes), 39, 45, 48, 49 and 50 (the lead's picks), 46 (build it), and a signed-in device for allowing a force-push or a merge on a carried session (build it).
 
