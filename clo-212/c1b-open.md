@@ -22,7 +22,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Home view | landed, `76a58580f` | 0 | 2 and the security pass done | 0 |
 | Carried sets and owner request | landed, release at `bed29fff4` (holds main `ebfdadb36`) | 0 | rounds and security pass done | 0 |
 | Agent project settings at the reset (ASK 46) | `9e7c805b1` pushed (rounds 1 and 2 fixed) | 5 from the security read (1 high), with the lane | security read done; fixes, one read of the largest fix, then lands | 4-7 |
-| Work strip and start request pictures | `4942fc4f7` pushed on `cloudfield/c1b-work-strip`; re-shoot running | 13 distinct from two readers (2 answered without a change), with the lane | round 1 read; fixes, then round 2 | 4-7 |
+| Work strip and start request pictures | `454e43687` pushed; round 1 fixes local, in their landing run | 0 open (13 distinct: 11 fixed, 2 answered); one part moved to the wiring part | round 2 next, the fixes only | 2-4 |
 
 Migrations on the release branch move behind main's at each merge of main. Main now holds
 v173 to v177; the grant store and setup follow by position, then the carried sets. They move behind W1's when it merges.
@@ -195,6 +195,10 @@ a ruling.
 131. `[!]` Paused line, how to resume (ASK 52 ruled: no button): "Carried, but your Assistant is paused · cannot merge · resume it with cloudfield grant resume"; on a phone the last part may sit on its own line as "Resume it with cloudfield grant resume"
 132. `[!]` Note, when the base commit cannot be checked in the checkout: "The base commit could not be read whole from this checkout, so every agent settings file in the work tree was moved aside and no other change is named; compare the work tree with the base commit before the agent acts on it."
 133. `[!]` Refusal when a member who has not set up the Assistant tries to carry a session: "assistant.carry.adopt: set up your Assistant first"
+134. `[!]` Strip, buttons disabled on a device with no sign-in: "Change this from the Cloudfield app or the cloudfield CLI on a signed-in device"
+135. `[!]` Strip, buttons disabled while another member controls the session: "<Name> controls this session now"
+136. Strip, after a change whose result is not known: "Not known until this session is read again" with the button "Read again"
+137. Strip errors: "<Button> went through, but reading this session again failed: <error>" and "Could not read this session again: <error>"
 
 ### Setup, added since
 
