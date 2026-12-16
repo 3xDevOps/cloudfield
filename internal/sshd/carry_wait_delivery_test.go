@@ -67,6 +67,58 @@ func TestCarriedWaitDetailReadsTheLineToOutsideAgents(t *testing.T) {
 	}
 }
 
+// TestCarriedPullRequestWaitDetailReadsTheLineToOutsideAgents: the detail
+// of a wait on a pull request a carried session recorded, its check
+// names, reads in run.get and run.wait.cancel to an agent outside the
+// carried tree as the line, and to the waiter's owner in person as it is.
+func TestCarriedPullRequestWaitDetailReadsTheLineToOutsideAgents(t *testing.T) {
+	c := newLiftEnv(t)
+	ctx := t.Context()
+	if err := c.db.RecordRunPullRequest(ctx, &store.RunPullRequest{RunID: c.run.ID, Repository: "acme/app", Number: 7, URL: "https://github.com/acme/app/pull/7",
+		State: "open", Title: "quokkapr", HeadBranch: "cloudfield/run", BaseBranch: "main", ObservedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.db.AdoptCarriedTrees(ctx, c.member.ID, []domain.RunID{c.run.ID}, "dev-test", time.Now()); err != nil {
+		t.Fatalf("carry the tree: %v", err)
+	}
+	_, eve := addMember(t, c.testEnv, "Eve", domain.RoleCollaborator, false)
+	waiter := &domain.Run{WorkspaceID: c.ws.ID, MemberID: eve.ID, Task: "wait for checks", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	if err := c.db.CreateRun(ctx, waiter); err != nil {
+		t.Fatal(err)
+	}
+	c.srv.cfg.Services.Watches = fakeRunWaits{waits: []protocol.WaitCondition{{ID: "wat-pr", Spec: "pr:acme/app#7:checks",
+		Kind: protocol.WaitKindPRChecks, Repo: "acme/app", Number: 7, State: protocol.WaitCancelled, Detail: "quokka-check failed"}}}
+	assistant := context.WithValue(ctx, assistantCallKey{}, true)
+	line := fmt.Sprintf(carry.HiddenLine, "Ada")
+	cancel := func(ctx context.Context) string {
+		t.Helper()
+		res, perr := c.srv.runWaitCancel(ctx, eve.ID, []byte(`{"run_id":"`+string(waiter.ID)+`","wait_id":"wat-pr"}`))
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		return res.(protocol.RunWaitCancelResult).Wait.Detail
+	}
+	listed := func(ctx context.Context) string {
+		t.Helper()
+		out := make([]protocol.Run, 1)
+		if err := c.srv.fillWaitConditions(ctx, eve.ID, []*domain.Run{waiter}, out); err != nil {
+			t.Fatal(err)
+		}
+		if len(out[0].WaitConditions) != 1 {
+			t.Fatalf("the waiter's wait conditions = %+v, want the one on the pull request", out[0].WaitConditions)
+		}
+		return out[0].WaitConditions[0].Detail
+	}
+	for name, read := range map[string]func(context.Context) string{"run.wait.cancel": cancel, "run.get": listed} {
+		if got := read(assistant); got != line {
+			t.Errorf("%s by the waiter's owner's Assistant has a pull request wait detail %q, want %q", name, got, line)
+		}
+		if got := read(ctx); got != "quokka-check failed" {
+			t.Errorf("%s by the waiter's owner in person has a pull request wait detail %q, want the check names", name, got)
+		}
+	}
+}
+
 // TestCarriedDeliveryReadsTheLineToOutsideAgents: knowledge.delivery of a
 // carried session's pack answers an admin's Assistant, outside the tree,
 // with the line in place of a subsession's task, which the

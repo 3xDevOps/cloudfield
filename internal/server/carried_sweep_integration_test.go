@@ -928,6 +928,27 @@ func TestCarriedTextSweep(t *testing.T) {
 	if err != nil || len(waits) == 0 {
 		t.Fatalf("the root's wait: %v %+v", err, waits)
 	}
+	// Another member's session waits on the checks of a pull request the
+	// root recorded, whose names come from workflow files the root can
+	// write.
+	if err = srv.srv.db.RecordRunPullRequest(ctx, &store.RunPullRequest{RunID: domain.RunID(root.ID), Repository: "acme/app", Number: 7,
+		URL: "https://github.com/acme/app/pull/7", State: "open", Title: "the root's pull request", HeadBranch: "cloudfield/sweep-pr", BaseBranch: "main",
+		ObservedAt: time.Now()}); err != nil {
+		t.Fatalf("record the root's pull request: %v", err)
+	}
+	call(cySocket, protocol.MethodCoordReport, protocol.CoordReportParams{Outcome: protocol.CoordOutcomeWaiting, Summary: "waiting on the checks",
+		Until: []string{"pr:acme/app#7:checks"}, IdempotencyKey: "sweep-pr-wait"}, &protocol.CoordReportResult{})
+	prWaits, err := srv.srv.db.RunWaitConditions(ctx, domain.RunID(cySession.ID))
+	if err != nil || len(prWaits) != 1 {
+		t.Fatalf("the wait on the root's pull request: %v %+v", err, prWaits)
+	}
+	// The next check is after the sweep, so no read of the pull request
+	// writes over the planted check names while it reads.
+	nextCheck := time.Now().Add(time.Hour)
+	prWaits[0].Detail, prWaits[0].NextCheckAt = transcript+"check failed", &nextCheck
+	if _, err = srv.srv.db.CommitRunWait(ctx, prWaits[0], nil); err != nil {
+		t.Fatalf("plant the checks of the root's pull request: %v", err)
+	}
 	var note protocol.RunRoomPostResult
 	if err = ada.Call(protocol.MethodRunRoomPost, protocol.RunRoomPostParams{WorkspaceID: string(e.ws.ID), RunID: root.ID,
 		Kind: protocol.RoomMessageComment, Body: "a person's note on the root", IdempotencyKey: "sweep-note"}, &note); err != nil {
@@ -1295,6 +1316,15 @@ func TestCarriedTextSweep(t *testing.T) {
 					leaks = append(leaks, fmt.Sprintf("%s: %s finds %s by %q in run.list = %v, want %v", pass, r.name, run, q, finds, r.person))
 				}
 			}
+			// Another member's session, which waits on the root's pull
+			// request.
+			if !r.person {
+				for method, params := range map[string]any{protocol.MethodRunList: protocol.RunListParams{IDs: []string{cySession.ID}},
+					protocol.MethodRunGet: protocol.RunIDParams{RunID: cySession.ID}} {
+					text, _ := read(r.client, r.person, method, params)
+					agentLeak(pass, r.name, method+" on another member's session", text)
+				}
+			}
 		}
 		// Sessions outside the tree, another member's and the owner's own,
 		// read over their tool socket.
@@ -1321,6 +1351,9 @@ func TestCarriedTextSweep(t *testing.T) {
 		t.Fatalf("take the tree over: %v", err)
 	}
 	sweep("taken over")
+	if planted, getErr := srv.srv.db.GetRunWait(ctx, prWaits[0].ID); getErr != nil || planted.Detail != transcript+"check failed" {
+		t.Fatalf("the planted check names after both passes = %+v, %v; want them unchanged", planted, getErr)
+	}
 	// The writes run once, after every read of both passes. The ACP methods
 	// among them act only on a session that runs its agent over ACP, which
 	// the root does from here.
