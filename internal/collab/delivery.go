@@ -160,17 +160,22 @@ func (s *Service) deliver(ctx context.Context, msg *store.RoomMessage, actor *do
 		if ClassifyReceipt(err) != ReceiptNotSent {
 			return ReceiptUncertain, "", nil
 		}
-		return ReceiptNotSent, "", handoffFailure(err)
+		return ReceiptNotSent, "", handoffFailure(msg.ID, err)
 	}
 	return ReceiptSent, outcome, nil
 }
 
-// handoffFailure is the failure of a message the server could not hand to the
-// agent.
-func handoffFailure(err error) *store.RoomMessageFailure {
+// handoffFailure is the failure of message id, which the server could not
+// hand to the agent. A failed take is logged with its cause, which names
+// the server's own state, and recorded without it.
+func handoffFailure(id string, err error) *store.RoomMessageFailure {
 	if errors.Is(err, store.ErrProtected) {
 		protected := store.ProtectedFailure
 		return &protected
+	}
+	if errors.Is(err, acphost.ErrNotTaken) {
+		slog.Warn("collab: hand a message to the agent", "message", id, "error", err)
+		return &store.RoomMessageFailure{Code: "prompt_not_sent", Message: "the server did not hand the message to the agent"}
 	}
 	code := "session_unavailable"
 	switch {
@@ -214,7 +219,7 @@ func (s *Service) agentDelivered(ctx context.Context, id string, deliveryErr err
 	// A message held while the agent started, which the server then could
 	// not hand over.
 	case deliveryErr != nil && ClassifyReceipt(deliveryErr) == ReceiptNotSent:
-		failure = handoffFailure(deliveryErr)
+		failure = handoffFailure(id, deliveryErr)
 	case deliveryErr != nil:
 		failure = &store.RoomMessageFailure{Code: "agent_refused", Message: deliveryErr.Error()}
 	}
