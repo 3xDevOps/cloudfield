@@ -168,6 +168,8 @@ func (h *Host) DiscardAssistantState(ctx context.Context, m domain.MemberID) err
 	return h.removeLocked(ctx, m)
 }
 
+func (*Host) RecordAssistantTitle(domain.MemberID, string, string) error { return nil }
+
 func (h *Host) RemoveAssistant(ctx context.Context, m domain.MemberID) error {
 	return h.DiscardAssistantState(ctx, m)
 }

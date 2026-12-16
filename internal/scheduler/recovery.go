@@ -75,7 +75,9 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 	if err := s.copyAgentCosts(ctx); err != nil {
 		return err
 	}
+	s.launchRows.Lock()
 	active, err := s.cfg.Store.ListActiveRuns(ctx)
+	s.launchRows.Unlock()
 	if err != nil {
 		return fmt.Errorf("scheduler: recovery: %w", err)
 	}
@@ -106,8 +108,9 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 			}
 			s.mu.Lock()
 			_, alreadySupervised := s.runs[r.ID]
+			launching := s.pending[r.ID] != nil
 			s.mu.Unlock()
-			if alreadySupervised {
+			if alreadySupervised || launching {
 				return
 			}
 			slog.Info("scheduler: recovery: session started", "run", r.ID)
@@ -670,7 +673,7 @@ func (s *Scheduler) interrupt(ctx context.Context, r *domain.Run) {
 	s.mu.Lock()
 	fresh, err := s.cfg.Store.GetRun(ctx, r.ID)
 	if err == nil {
-		if fresh.Status.Terminal() || s.runs[r.ID] != nil {
+		if fresh.Status.Terminal() || s.runs[r.ID] != nil || s.pending[r.ID] != nil {
 			s.mu.Unlock()
 			return
 		}
@@ -1286,12 +1289,15 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 			reportedAt = reportedAt.Add(-reportFinishDeadline)
 		}
 	}
-	var relaunched, idleAt, turnStarted time.Time
+	var relaunched, idleAt, answeredAt, turnStarted time.Time
 	if sc.RelaunchedAt != nil {
 		relaunched = *sc.RelaunchedAt
 	}
 	if sc.IdleReportAt != nil {
 		idleAt = *sc.IdleReportAt
+	}
+	if sc.IdleAnsweredAt != nil {
+		answeredAt = *sc.IdleAnsweredAt
 	}
 	if sc.TurnStartedAt != nil {
 		turnStarted = *sc.TurnStartedAt
@@ -1397,6 +1403,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		idleShown:           sc.IdleShown,
 		idleReportID:        sc.IdleReportID,
 		idleReportAt:        idleAt,
+		answeredAt:          answeredAt,
 		launchMode:          mode,
 		acp:                 acp,
 		appServer:           sc.AppServer,

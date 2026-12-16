@@ -16,16 +16,18 @@ const AssistantSocketPath = "/run/aether-assistant/assistant.sock"
 
 // registerAssistantTools registers the assistant's tools, or with methods
 // only those that call nothing else. It lists the reads behind the server's
-// assistant-access option only while the server says it is on. The list is
-// presentation: the tool socket refuses those reads itself while it is off.
-func registerAssistantTools(srv *mcp.Server, socket string, methods []string) {
+// assistant-access option, and the actions behind assistant-actions, only
+// while the server says each is on. The list is presentation: the tool
+// socket refuses those calls itself while it is off.
+func registerAssistantTools(srv *mcp.Server, socket string, methods []string, memory bool) {
 	call := func(ctx context.Context, method string, params, out any) error {
 		return coordtransport.ProtocolError(coordtransport.Call(ctx, socket, method, params, out))
 	}
 	access := os.Getenv(coordtransport.AssistantAccessEnv) == "1"
+	on := func(name string) bool { return name == ops.SwitchMemory && memory }
 	if len(methods) > 0 {
-		ops.RegisterAssistantSet(srv, call, methods, access)
+		ops.RegisterAssistantSet(srv, call, methods, access, on)
 		return
 	}
-	ops.RegisterAssistant(srv, call, access)
+	ops.RegisterAssistant(srv, call, access, os.Getenv(coordtransport.AssistantActionsEnv) == "1", on)
 }

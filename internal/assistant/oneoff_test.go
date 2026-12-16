@@ -740,3 +740,89 @@ func TestOneOffCallbacksBracketTheExecAndThePrompt(t *testing.T) {
 		}
 	})
 }
+
+// A one-off loads its own instructions alone: no MEMORY.md is beside them.
+func TestAOneOffLoadsNoMemoryFile(t *testing.T) {
+	w := newIdleWorld(t)
+	w.configure = func(c *Config) { c.Wake = true }
+	w.boot()
+	dir := scheduler.AssistantInstructionsDir(w.dir, w.member)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "MEMORY.md"), []byte("a remembered line"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	spec := wakeSpec("hello")
+	if res, err := w.svc.RunOneOff(t.Context(), w.member, spec); err != nil || res.Ended != OneOffDone {
+		t.Fatalf("RunOneOff = %+v, %v", res, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "MEMORY.md")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("MEMORY.md after a one-off: %v; want none", err)
+	}
+	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
+		if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != spec.Instructions {
+			t.Fatalf("%s = %q, %v; want the one-off's instructions alone", name, got, err)
+		}
+	}
+}
+
+// TestOneOffTitlesItsSessionBeforeItsPrompt: a one-off titles its session
+// through the host before it prompts the agent, and a title the host
+// refuses fails the one-off with nothing prompted.
+func TestOneOffTitlesItsSessionBeforeItsPrompt(t *testing.T) {
+	for name, refused := range map[string]error{"titled": nil, "refused": errors.New("scheduler: the Claude Code transcript is not a regular file")} {
+		t.Run(name, func(t *testing.T) {
+			w := newIdleWorld(t)
+			w.configure = func(c *Config) { c.Wake = true }
+			w.host.sessions = true
+			w.start()
+			conversation := w.lastExec().sessionID
+			var mu sync.Mutex
+			var order []string
+			w.host.onRequest = func(method string, params json.RawMessage) {
+				if method != acp.AgentMethodSessionPrompt {
+					return
+				}
+				var p struct {
+					SessionID string `json:"sessionId"`
+				}
+				_ = json.Unmarshal(params, &p)
+				mu.Lock()
+				order = append(order, "prompt "+p.SessionID)
+				mu.Unlock()
+			}
+			w.host.mu.Lock()
+			w.host.titled = func(agent, sessionID string) error {
+				mu.Lock()
+				order = append(order, "title "+agent+" "+sessionID)
+				mu.Unlock()
+				return refused
+			}
+			w.host.mu.Unlock()
+			res, err := w.svc.RunOneOff(t.Context(), w.member, wakeSpec("what changed?"))
+			mu.Lock()
+			defer mu.Unlock()
+			var oneOff string
+			for _, o := range order {
+				if id, ok := strings.CutPrefix(o, "title claude "); ok && id != conversation {
+					oneOff = id
+					break
+				}
+			}
+			if oneOff == "" {
+				t.Fatalf("calls %v, want the one-off's session titled", order)
+			}
+			title, prompt := slices.Index(order, "title claude "+oneOff), slices.Index(order, "prompt "+oneOff)
+			if refused == nil {
+				if err != nil || res.Ended != OneOffDone || prompt < title {
+					t.Fatalf("RunOneOff = %+v, %v; calls %v, want done with the title before the prompt", res, err, order)
+				}
+				return
+			}
+			if err != nil || res.Ended != OneOffFailed || !strings.Contains(res.Error, refused.Error()) || prompt >= 0 {
+				t.Fatalf("RunOneOff = %+v, %v; calls %v, want failed with the title's error and no prompt", res, err, order)
+			}
+		})
+	}
+}

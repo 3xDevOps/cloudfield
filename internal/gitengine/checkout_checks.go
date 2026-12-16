@@ -89,6 +89,18 @@ var (
 	ErrObjectsChecking = errors.New("the session's objects are being checked; try again when the check ends")
 )
 
+// checkAgain is the refusal of a pack whose check passed its limit below
+// checkCeiling: it is checked again later.
+type checkAgain struct{ error }
+
+func (c checkAgain) Unwrap() error { return c.error }
+
+// Refused reports whether err holds a refusal a person must act on: an
+// object the server's check refused, apart from a check checked again later.
+func Refused(err error) bool {
+	return errors.Is(err, ErrObjectsRefused) && !errors.As(err, new(checkAgain))
+}
+
 type engineLocksKey struct{}
 
 // underEngineLocks marks ctx as held under fileWriteMu or repoMaintenanceMu,
@@ -399,11 +411,11 @@ func (e *Engine) checkPacks(ctx context.Context, run domain.RunID, checkout stri
 			passed := fmt.Sprintf("the check of the %d-byte pack passed its %s limit", p.info.Size(), p.limit)
 			if p.limit < checkCeiling {
 				retry = time.Now().Add(p.limit)
-				checkErr = fmt.Errorf("gitengine: %s; it is checked again from %s with a %s limit: %w",
-					passed, retry.UTC().Format(time.RFC3339), min(2*p.limit, checkCeiling), checkErr)
+				checkErr = checkAgain{fmt.Errorf("gitengine: %s; it is checked again from %s with a %s limit: %w",
+					passed, retry.UTC().Format(time.RFC3339), min(2*p.limit, checkCeiling), checkErr)}
 			} else {
-				checkErr = fmt.Errorf("gitengine: %s, the longest a check gets: split it in the session with git repack -a -d --max-pack-size=64m, or close the session and Discard its checkout: %w",
-					passed, checkErr)
+				checkErr = fmt.Errorf("gitengine: %w: the %d-byte pack's check passed its %s maximum: split it in the session with git repack -a -d --max-pack-size=64m, or close it and Discard its checkout",
+					ErrObjectsRefused, p.info.Size(), p.limit)
 			}
 			if !errors.Is(checkErr, ErrObjectsRefused) {
 				checkErr = fmt.Errorf("%w: %w", ErrObjectsRefused, checkErr)
@@ -482,9 +494,12 @@ func (e *Engine) checkPack(ctx context.Context, run domain.RunID, in *os.File, s
 	cmd := e.quarantineGit(ctx, quarantine, "index-pack", "--stdin", "--max-input-size="+strconv.FormatInt(size, 10))
 	cmd.Stdin = contextReader{ctx, io.NewSectionReader(in, 0, size)}
 	if out, runErr := cmd.CombinedOutput(); runErr != nil {
-		return nil, fmt.Errorf("gitengine: %w: index-pack of the checkout's pack: %w: %s", ErrObjectsRefused, runErr, strings.TrimSpace(string(out)))
+		if words := sessionText(string(out)); words != "" {
+			return nil, fmt.Errorf("gitengine: %w: index-pack of the checkout's pack: %w. git said: %s", ErrObjectsRefused, runErr, words)
+		}
+		return nil, fmt.Errorf("gitengine: %w: index-pack of the checkout's pack: %w", ErrObjectsRefused, runErr)
 	}
-	if err = e.fsckAlone(ctx, run, quarantine, "the checkout's pack"); err != nil {
+	if err = e.fsckAlone(ctx, run, quarantine); err != nil {
 		return nil, err
 	}
 	entries, err := os.ReadDir(filepath.Join(quarantine, "objects", "pack"))
@@ -525,7 +540,7 @@ func (e *Engine) quarantineGit(ctx context.Context, quarantine string, args ...s
 
 // fsckAlone checks quarantine's objects without checkoutFsck, or the ids git
 // does not know, then with the workspace's fetch.fsck severities.
-func (e *Engine) fsckAlone(ctx context.Context, run domain.RunID, quarantine, what string) error {
+func (e *Engine) fsckAlone(ctx context.Context, run domain.RunID, quarantine string) error {
 	// A session VM's guest holds no workspace repository, so not its
 	// fetch.fsck severities, which the server applies when it takes the
 	// guest's objects: the guest refuses only what git cannot index.
@@ -561,7 +576,12 @@ func (e *Engine) fsckAlone(ctx context.Context, run domain.RunID, quarantine, wh
 			ignore = known
 			continue
 		} else if fsckErr != nil {
-			return fmt.Errorf("gitengine: %w: git fsck of %s: %w: %s", ErrObjectsRefused, what, fsckErr, strings.TrimSpace(string(out)))
+			// git's notices are of the quarantine's own HEAD and refs.
+			said := slices.DeleteFunc(strings.Split(string(out), "\n"), func(line string) bool { return strings.HasPrefix(line, "notice: ") })
+			if words := sessionText(strings.Join(said, "\n")); words != "" {
+				return fmt.Errorf("gitengine: %w: git fsck failed. git said: %s", ErrObjectsRefused, words)
+			}
+			return fmt.Errorf("gitengine: %w: git fsck failed: %w", ErrObjectsRefused, fsckErr)
 		}
 		return nil
 	}
@@ -601,7 +621,7 @@ func (e *Engine) checkAside(ctx context.Context, run domain.RunID, dst string, c
 		}
 	}
 	if err != nil {
-		return fmt.Errorf("gitengine: %w: index-pack of the checkout's loose objects: %w: %s", ErrObjectsRefused, err, strings.TrimSpace(packErr.String()+"\n"+indexErr.String()))
+		return fmt.Errorf("gitengine: %w: index-pack of the checkout's loose objects: %w. git said: %s", ErrObjectsRefused, err, sessionText(packErr.String()+"\n"+indexErr.String()))
 	}
 	// A wrong declared size packs under another id, maybe another's: one each.
 	packs := filepath.Join(quarantine, "objects", "pack")
@@ -621,7 +641,7 @@ func (e *Engine) checkAside(ctx context.Context, run domain.RunID, dst string, c
 		}
 		delete(copies.aside, got)
 	}
-	if err = e.fsckAlone(ctx, run, quarantine, "the checkout's loose objects"); err != nil {
+	if err = e.fsckAlone(ctx, run, quarantine); err != nil {
 		return err
 	}
 	for _, id := range ids {
@@ -724,8 +744,8 @@ func checkLoose(ctx context.Context, in *os.File, dst string, copies *objectCopi
 		_, err = io.Copy(io.Discard, raw)
 	}
 	if err = errors.Join(err, tmp.Close()); errors.Is(err, io.ErrUnexpectedEOF) {
-		return fmt.Errorf("gitengine: %w: the checkout's object file %s is cut short and git writes no object over it: delete that file in the session (Resume it first if it has ended), then end the session again: %w",
-			ErrObjectsRefused, filepath.Join(".git", "objects", id[:2], id[2:]), err)
+		return fmt.Errorf("gitengine: %w: file %s is cut short and git will not replace it: delete it in the session, resumed if it ended",
+			ErrObjectsRefused, filepath.Join(".git", "objects", id[:2], id[2:]))
 	} else if err != nil {
 		return fmt.Errorf("gitengine: %w: read the checkout's object %s: %w", ErrObjectsRefused, id, err)
 	}
@@ -792,8 +812,8 @@ func (w *retryWait) err() error {
 	} else if ahead > 1 {
 		place = fmt.Sprintf("behind %d other checks", ahead)
 	}
-	return fmt.Errorf("%w: gitengine: The check of the %d-byte pack passed its %s limit. It is waiting its turn to be checked again with a %s limit: %s",
-		ErrObjectsRefused, w.size, w.limit, w.after, place)
+	return checkAgain{fmt.Errorf("%w: The check of the %d-byte pack passed its %s limit. It is waiting its turn to be checked again with a %s limit: %s",
+		ErrObjectsRefused, w.size, w.limit, w.after, place)}
 }
 
 // drop takes w out of the queue, and reports false when its turn came first.

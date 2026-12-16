@@ -9,7 +9,7 @@ import { createRootStore, useStore, type RootState } from '@/store'
 import { saveSnapshot } from '@/lib/snapshot-cache'
 import { runLabel } from '@/lib/status'
 import { toRecord } from '@/store/runs'
-import { alice, bob, fakeApi, run, serverInfo, serverUpdateStatus, updateStatus, workspace } from '@/test/fixtures'
+import { alice, assistantOn, bob, fakeApi, run, serverInfo, serverUpdateStatus, updateStatus, workspace } from '@/test/fixtures'
 import { pickOption } from '@/test/select'
 import { atViewport } from '@/test/viewport'
 
@@ -275,9 +275,56 @@ describe('settings view', () => {
   })
 
   it('offers Automatic updates in search only where the row shows', () => {
-    const gates = (autoUpdate: boolean) => ({ cap: { hasMethod: () => true, hasLocal: () => false, hasWS: () => false }, admin: true, superAdmin: true, assistant: false, onboarding: false, member: true, workspace: true, autoUpdate, branchPrefix: true })
+    const gates = (autoUpdate: boolean) => ({ cap: { hasMethod: () => true, hasLocal: () => false, hasWS: () => false }, admin: true, superAdmin: true, assistant: false, onboarding: false, member: true, workspace: true, autoUpdate, branchPrefix: true, memory: false, rules: false })
     expect(visibleEntries(gates(false)).some((entry) => entry.id === 'auto-update')).toBe(false)
     expect(visibleEntries(gates(true)).some((entry) => entry.id === 'auto-update')).toBe(true)
+  })
+
+  it('Rules shows only with assistant-memory and links to Approval rules, which link back', async () => {
+    seed({ capabilities: { gateway: 'remote', methods: ['*'], ws: ['events'] }, assistantStatus: assistantOn })
+    const { unmount } = render(<SettingsRoute params={{ section: 'rules' }} client={fakeApi()} />)
+    expect(screen.queryByRole('heading', { name: 'Rules', level: 2 })).toBeNull()
+    expect(screen.queryByRole('link', { name: /^Rules/ })).toBeNull()
+    unmount()
+    seed({ info: { ...serverInfo, features: ['assistant-memory'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: ['events'] }, assistantStatus: assistantOn })
+    const view = render(<SettingsRoute params={{ section: 'rules' }} client={fakeApi()} />)
+    expect(await screen.findByRole('heading', { name: 'Rules', level: 2 })).toBeDefined()
+    expect(screen.getByText('Your own words that change what your Assistant asks you about.')).toBeDefined()
+    fireEvent.click(await screen.findByRole('button', { name: 'Open' }))
+    expect(useStore.getState().route.params.section).toBe('approval-rules')
+    view.rerender(<SettingsRoute params={{ section: 'approval-rules' }} client={fakeApi()} />)
+    const approval = await screen.findByRole('region', { name: 'Approval rules' })
+    expect(within(approval).getByText(/Rules in your own words are on the Rules page\./)).toBeDefined()
+    fireEvent.click(within(approval).getByRole('button', { name: 'Open' }))
+    expect(useStore.getState().route.params.section).toBe('rules')
+  })
+
+  it("on a phone a rule's History is its own screen: one way back to Rules and no page header", async () => {
+    atViewport(390)
+    const params = { section: 'rules', entry: 'rul-1' }
+    seed({ info: { ...serverInfo, features: ['assistant-memory'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: ['events'] }, assistantStatus: assistantOn, route: { name: 'settings', params } })
+    render(<SettingsRoute params={params} client={fakeApi()} />)
+    expect(await screen.findByRole('heading', { name: 'History', level: 2 })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Rules' })).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Settings' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Rules', level: 2 })).toBeNull()
+    expect(screen.queryByText('Your own words that change what your Assistant asks you about.')).toBeNull()
+  })
+
+  it('on a phone the Rules page keeps room above the docked Add a rule… when it scrolls a control into view', async () => {
+    atViewport(390)
+    seed({ info: { ...serverInfo, features: ['assistant-memory'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: ['events'] }, assistantStatus: assistantOn, route: { name: 'settings', params: { section: 'rules' } } })
+    render(<SettingsRoute params={{ section: 'rules' }} client={fakeApi()} />)
+    const page = (await screen.findByRole('heading', { name: 'Rules', level: 2 })).closest('section')!
+    expect(page.className).toContain('scroll-pb-20')
+  })
+
+  it('lists Rules read-mostly with only the assistant-rules feature', () => {
+    const gates = (memory: boolean, rules: boolean) => visibleEntries({ cap: { hasMethod: () => true, hasLocal: () => false, hasWS: () => false }, admin: false, superAdmin: false, assistant: true, onboarding: false, member: true, workspace: true, autoUpdate: false, branchPrefix: false, memory, rules } as never).map((entry) => entry.id)
+    expect(gates(false, false)).not.toContain('rule-list')
+    expect(gates(false, true)).toContain('rule-list')
+    expect(gates(false, true)).not.toContain('rule-add')
+    expect(gates(true, false)).toEqual(expect.arrayContaining(['rule-list', 'rule-add']))
   })
 
   it.each([['cloudfield/', true], ['', true], [undefined, false]])('offers Session branch prefix in search for a workspace prefix %j: %s', (prefix, offered) => {
@@ -679,7 +726,7 @@ describe('settings view', () => {
     })
 
     it('renders an anchor for every entry its category lists, and lists every anchored section', () => {
-      const shown = visibleEntries({ cap: { hasMethod: () => true, hasLocal: () => true, hasWS: () => true }, admin: true, superAdmin: true, assistant: true, onboarding: true, member: true, workspace: true, autoUpdate: true, branchPrefix: true })
+      const shown = visibleEntries({ cap: { hasMethod: () => true, hasLocal: () => true, hasWS: () => true }, admin: true, superAdmin: true, assistant: true, onboarding: true, member: true, workspace: true, autoUpdate: true, branchPrefix: true, memory: false, rules: false })
       for (const category of categories) {
         seed({ capabilities: everything })
         const view = render(<SettingsRoute params={{ section: category.id }} client={fakeApi()} />)

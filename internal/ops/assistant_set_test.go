@@ -23,7 +23,7 @@ func TestAssistantSetOffersOnlyItsMethods(t *testing.T) {
 		got = append(got, tool.Name)
 	}
 	for _, o := range Ops {
-		if o.Tier != TierNone && !slices.ContainsFunc(o.Methods, func(m string) bool { return !slices.Contains(methods, m) }) {
+		if o.Tier != TierNone && o.Switch == "" && !slices.ContainsFunc(o.Methods, func(m string) bool { return !slices.Contains(methods, m) }) {
 			want = append(want, o.Name)
 		}
 	}
@@ -37,7 +37,7 @@ func TestAssistantSetOffersOnlyItsMethods(t *testing.T) {
 func assistantSetSession(t *testing.T, f *fakeServer, methods []string) *mcp.ClientSession {
 	t.Helper()
 	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "v0"}, nil)
-	RegisterAssistantSet(srv, f.call, methods, false)
+	RegisterAssistantSet(srv, f.call, methods, false, func(string) bool { return false })
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(t.Context(), st, nil); err != nil {
 		t.Fatal(err)
@@ -130,5 +130,50 @@ func TestATurnTheAssistantStartedSendsAPicksReason(t *testing.T) {
 				t.Fatalf("%s: a refused answer called %s %s", name, c.method, c.params)
 			}
 		}
+	}
+}
+
+// A turn the Assistant started on its own is offered no op behind
+// assistant-actions and no field behind it, whatever methods it names.
+func TestAssistantSetOffersNothingBehindActions(t *testing.T) {
+	f := newFake(t)
+	var methods []string
+	for _, o := range Ops {
+		methods = append(methods, o.Methods...)
+	}
+	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "v0"}, nil)
+	RegisterAssistantSet(srv, f.call, methods, true, func(string) bool { return true })
+	st, ct := mcp.NewInMemoryTransports()
+	if _, err := srv.Connect(t.Context(), st, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "v0"}, nil).Connect(t.Context(), ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	res, err := cs.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields int
+	for _, tool := range res.Tools {
+		i := slices.IndexFunc(Ops, func(o Op) bool { return o.Name == tool.Name })
+		if i < 0 {
+			t.Fatalf("%s is not an op", tool.Name)
+		}
+		if Ops[i].Daily {
+			t.Errorf("%s is behind assistant-actions", tool.Name)
+		}
+		props, _ := tool.InputSchema.(map[string]any)["properties"].(map[string]any)
+		for _, field := range Ops[i].dailyFields {
+			fields++
+			if props[field] != nil {
+				t.Errorf("%s offers %s, which is behind assistant-actions", tool.Name, field)
+			}
+		}
+	}
+	if fields == 0 {
+		t.Fatal("no listed op has a field behind assistant-actions")
 	}
 }

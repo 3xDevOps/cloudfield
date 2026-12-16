@@ -255,6 +255,8 @@ import type {
   WorkspaceImportResult,
 } from '@/lib/run-repository-types'
 import type { AssistantAccount, AssistantRule, AssistantSettings, AssistantSettingsParams, AssistantStartParams, AssistantStatus, ViewContext } from '@/lib/assistant-types'
+import { memoryMethods } from '@/lib/api-memory'
+import type { MemberRuleAddParams, MemberRuleEditParams, MemberRuleRead, MemberRuleReadParams, MemberRuleResult, MemberRulesList, MemberRulesListParams, MemberRuleStateParams, MemberRuleUndoResult, RuleRequest } from '@/lib/member-rule-types'
 import type { KnowledgeItemResult, KnowledgeListResult, KnowledgeShowResult, KnowledgeState, KnowledgeSupersedeParams, KnowledgeWriteParams } from '@/lib/knowledge-types'
 import type { SessionHistory, SessionItem, SessionLease } from '@/lib/session-types'
 
@@ -848,12 +850,24 @@ export const api = {
   assistantCancel: (signal?: AbortSignal) => call<unknown>('assistant.cancel', {}, signal),
   assistantAnswer: (requestID: string, optionID: string, values?: Record<string, unknown>) =>
     call<unknown>('assistant.answer', { request_id: requestID, option_id: optionID, ...(values ? { values } : {}) }),
-  assistantConfirm: (confirmationID: string, approve: boolean) =>
-    call<unknown>('assistant.confirm', { confirmation_id: confirmationID, approve }),
+  assistantConfirm: (confirmationID: string, approve: boolean, dailyDigest?: string) =>
+    call<unknown>('assistant.confirm', { confirmation_id: confirmationID, approve, ...(dailyDigest ? { daily_digest: dailyDigest } : {}) }),
   assistantApproveAlways: (confirmationID: string) =>
     call<{ rule?: AssistantRule }>('assistant.confirm', { confirmation_id: confirmationID, approve: true, always: true }),
   assistantRules: () => call<{ rules: AssistantRule[] }>('assistant.rules', {}).then((r) => r.rules),
   assistantRuleRevoke: (id: string) => call<unknown>('assistant.rules.revoke', { id }),
+
+  assistantMemoryRules: (params: MemberRulesListParams = {}) => call<MemberRulesList>('assistant.memory.rules.list', params),
+  assistantMemoryRule: (params: MemberRuleReadParams) => call<MemberRuleRead>('assistant.memory.rules.read', params),
+  assistantMemoryRuleAdd: (params: MemberRuleAddParams) => call<MemberRuleResult>('assistant.memory.rules.add', params),
+  assistantMemoryRuleEdit: (params: MemberRuleEditParams) => call<MemberRuleResult>('assistant.memory.rules.edit', params),
+  assistantMemoryRuleState: (params: MemberRuleStateParams) => call<MemberRuleResult>('assistant.memory.rules.set_state', params),
+  assistantMemoryRuleUndo: (id: string) => call<MemberRuleUndoResult>('assistant.memory.rules.undo', { id }),
+  assistantMemoryRuleRemove: (id: string) => call<MemberRuleResult>('assistant.memory.rules.remove', { id }),
+  assistantMemoryRuleLiftHold: (id: string) => call<MemberRuleResult>('assistant.memory.rules.lift_hold', { id }),
+  assistantMemoryRuleDismiss: (requestID: string) => call<unknown>('assistant.memory.rules.dismiss', { request_id: requestID }),
+  assistantMemoryRuleRequest: (requestID: string) => call<RuleRequest>('assistant.memory.rules.request', { request_id: requestID }),
+
   assistantItem: (seq: number) => call<{ item: SessionItem }>('assistant.item', { seq }).then((r) => r.item),
   assistantReset: () => call<AssistantStatus>('assistant.reset', {}),
   assistantSettings: (params: AssistantSettingsParams = {}) => call<AssistantSettings>('assistant.settings', params),
@@ -1253,6 +1267,7 @@ export const api = {
   preferenceAdd: (params: PreferenceAddParams) => call<PreferenceResult>('preference.add', params),
   preferenceUpdate: (params: PreferenceUpdateParams) => call<PreferenceResult>('preference.update', params),
   preferenceDelete: (id: string, expect: PreferenceExpect = {}) => call<PreferenceDeleteResult>('preference.delete', { id, ...expect }),
+  ...memoryMethods(call),
   memberExport: (params: MemberExportParams) => call<MemberExportResult>('member.export', params),
   memberImport: (params: MemberImportParams) => call<MemberImportResult>('member.import', params),
   memberSignInsExport: (params: MemberSignInsExportParams) => call<MemberSignInsExportResult>('member.signins.export', params),

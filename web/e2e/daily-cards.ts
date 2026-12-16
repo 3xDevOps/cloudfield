@@ -1,0 +1,269 @@
+// Daily cards for the dashboard suite. The Assistant that raises them runs
+// in the member's environment container with a provider sign-in, which CI
+// does not have, so these specs answer assistant.status, assistant.confirm,
+// assistant.prompt and the Assistant's stream with the server's card and
+// record shapes (internal/protocol/daily_card.go), add a waiting card to
+// attention.list as internal/sshd/daily_attention.go lists it, and send the
+// assistant.cards event the server sends when a card waits or ends. The
+// server, gateway, workspace and every other call are the real ones. The
+// server's cards are covered by the daily_* tests in internal/sshd and
+// internal/assistant.
+
+import type { Locator, Page, WebSocketRoute } from '@playwright/test'
+import { type Aether, expect, type Member } from './fixtures'
+import { seedWorkspace } from './harness/setup'
+import type { ServerOptions } from './harness/server'
+
+/** The server options a daily card needs. */
+export const dailyOptions: ServerOptions = { args: ['--assistant-access', '--assistant-actions'] }
+
+export interface DailyCard {
+  title: string
+  target: { kind: string; id: string; label: string }
+  lines: { label: string; value: string }[]
+  body?: { kind: 'text' | 'diff' | 'command' | 'table'; label: string; text?: string; rows?: string[][] }
+  facts: { name: string; label: string; value: string }[]
+  confirm?: string
+  keep?: string
+  lost?: string
+  warning?: string
+}
+
+export interface Card {
+  id: string
+  method: string
+  /** The Assistant's tool and input that raised the card, as its stream shows the call. */
+  tool: string
+  input: Record<string, unknown>
+  summary: string
+  daily: DailyCard
+  reason?: string
+}
+
+/**
+ * The card's target label keeps a line of its own beside or below the method, and the
+ * card's input starts on the first screen, not below a header the label stretched.
+ */
+export async function headerHolds(card: Locator, daily: DailyCard) {
+  const label = (await card.getByText(daily.target.label, { exact: true }).boundingBox())!
+  expect(label.width).toBeGreaterThanOrEqual(100)
+  if (daily.body) await expect(card.getByRole('region', { name: new RegExp(`^${daily.body.label}`) }).getByRole('heading')).toBeInViewport()
+}
+
+const at = (offset = 0) => new Date(Date.now() + offset).toISOString()
+
+/** A signed-in member with one workspace, `shop`. */
+export async function shop(aether: Aether): Promise<{ alice: Member; workspace: { id: string; name: string } }> {
+  const alice = await aether.member('alice')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
+  const { workspaces } = await alice.api.rpc<{ workspaces: { id: string; name: string }[] }>('workspace.list')
+  return { alice, workspace: workspaces[0]! }
+}
+
+export async function plantDaily(page: Page) {
+  const confirmed: { confirmation_id: string; approve: boolean; daily_digest?: string }[] = []
+  const waiting = new Map<string, { card: Card; created_at: string; expires_at: string }>()
+  let assistant: WebSocketRoute | undefined
+  let events: WebSocketRoute | undefined
+  let seq = 0
+  let turn = 0
+  let calls = 0
+
+  const confirmation = ({ card, created_at, expires_at }: { card: Card; created_at: string; expires_at: string }) => ({
+    id: card.id,
+    method: card.method,
+    summary: card.summary,
+    params: card.input,
+    created_at,
+    expires_at,
+    ...(card.reason && { reason: card.reason }),
+    daily: card.daily,
+    daily_digest: `digest-${card.id}`,
+  })
+  const status = (state = 'idle') => ({
+    state,
+    agent: 'claude',
+    agents: [{ name: 'claude', display_name: 'Claude Code', ready: true }],
+    confirmations: [...waiting.values()].map(confirmation),
+    auto_approve: false,
+    suggest_auto_approve: false,
+    approval_chosen: true,
+    share_view: true,
+  })
+  const frame = (kind: string, fields: Record<string, unknown>) => {
+    seq++
+    return { seq, item: { seq, epoch: 0, time: at(), turn, kind, ...fields } }
+  }
+  const call = (card: Card, state: string) => frame('tool_call', {
+    tool_call: { id: `call-${card.id}`, title: card.tool, tool_kind: 'other', status: state, tool_name: `mcp__aether__${card.tool}`, raw_input: card.input },
+  })
+  // What the stream has carried, which a stream opened later replays, as the server's does.
+  const history: unknown[] = []
+  const stream = (...frames: unknown[]) => {
+    history.push(...frames)
+    assistant?.send(frames.map((f) => JSON.stringify(f)).join('\n'))
+  }
+  // Seq 0 is outside the server's own sequence, so the page applies it without replaying.
+  const cardsChanged = () => events?.send(JSON.stringify({ id: `evt-cards-${++calls}`, seq: 0, time: at(), workspace_id: '', run_id: '', actor_id: '', type: 'assistant.cards', payload: null }))
+
+  await page.route('**/api/v1/assistant.status', (route) => route.fulfill({ json: status(waiting.size > 0 ? 'running' : 'idle') }))
+  const prompts: string[] = []
+  await page.route('**/api/v1/assistant.prompt', (route) => {
+    const { text } = route.request().postDataJSON() as { text: string }
+    prompts.push(text)
+    turn++
+    stream(frame('turn_start', {}), frame('message', { message: { role: 'user', message_id: `prompt-${prompts.length}`, text, complete: true } }))
+    return route.fulfill({ json: {} })
+  })
+  await page.route('**/api/v1/assistant.confirm', (route) => {
+    confirmed.push(route.request().postDataJSON() as (typeof confirmed)[number])
+    return route.fulfill({ json: {} })
+  })
+  await page.route('**/api/v1/attention.list', async (route) => {
+    // A read still in flight when the test ends has no gateway left to answer it.
+    const answer = await route.fetch().catch(() => undefined)
+    if (!answer) return route.abort()
+    const body = await answer.json() as { items?: unknown[] }
+    const cards = [...waiting.values()].map(({ card, created_at, expires_at }) => ({
+      kind: 'assistant_card', run_id: '', workspace_id: '', harness: '', title: card.daily.title, reason: card.daily.target.label, since: created_at,
+      card: { id: card.id, expires_at },
+    }))
+    return route.fulfill({ response: answer, json: { ...body, items: [...cards, ...(body.items ?? [])] } })
+  })
+  await page.routeWebSocket(/\/ws\/assistant/, (ws) => {
+    let acked = false
+    ws.onMessage(() => {
+      ws.send(JSON.stringify({ ok: true, seq: 0, replay: 0, epoch: 0, live: true, has_control: false, state: { turn_in_flight: false, queued: 0, pending: [], prompt_images: false } }))
+      if (acked) return
+      acked = true
+      if (history.length > 0) ws.send(history.map((f) => JSON.stringify(f)).join('\n'))
+      assistant = ws
+    })
+  })
+  await page.routeWebSocket(/\/ws\/events/, (ws) => {
+    ws.connectToServer()
+    events = ws
+  })
+
+  return {
+    confirmed,
+    /** The prompts the page sent, each streamed back as the member's message in a turn of its own. */
+    prompts,
+    /** The card waits: its call runs in a new turn of the Assistant's, after `prompt` when given, and Needs you hears of it. */
+    raise: (card: Card, prompt?: string) => {
+      waiting.set(card.id, { card, created_at: at(), expires_at: at(600_000) })
+      turn++
+      const asked = prompt ? [frame('message', { message: { role: 'user', message_id: `ask-${card.id}`, text: prompt, complete: true } })] : []
+      stream(frame('turn_start', {}), ...asked, call(card, 'in_progress'), { status: status('running') })
+      cardsChanged()
+    },
+    /** The card ends as the server records it: done, a fact changed, declined or expired; the Assistant then says `reply` when given. */
+    end: (card: Card, outcome: 'succeeded' | 'failed' | 'declined' | 'expired', error?: string, reply?: string) => {
+      const was = waiting.get(card.id)
+      waiting.delete(card.id)
+      const record = {
+        id: `rec-${card.id}`, method: card.method, summary: card.summary, target: { run_id: card.input.run_id, workspace_id: card.input.workspace_id },
+        outcome, approval: 'card', confirmation_id: card.id, created_at: was?.created_at ?? at(), decided_at: at(), finished_at: at(),
+        ...(error && { error, again: true }), daily: card.daily,
+      }
+      const title = { declined: 'Declined', failed: 'Not run', expired: 'Expired', succeeded: 'Approved' }[outcome] + `: ${card.summary}`
+      stream(
+        { status: status('running') },
+        frame('notice', { notice: { severity: outcome === 'failed' ? 'error' : 'info', title, action: record } }),
+        call(card, outcome === 'succeeded' ? 'completed' : 'failed'),
+        ...(reply ? [frame('message', { message: { role: 'assistant', message_id: `reply-${card.id}`, text: reply, complete: true } })] : []),
+        frame('turn_end', { stop_reason: 'end_turn' }),
+        { status: status() },
+      )
+      cardsChanged()
+    },
+    /** Both live sockets are open, so a raise reaches the page at once. */
+    connected: async () => {
+      await expect.poll(() => events !== undefined && assistant !== undefined).toBe(true)
+    },
+    eventsOpen: async () => {
+      await expect.poll(() => events !== undefined).toBe(true)
+    },
+  }
+}
+
+export const wakeCard = (runID: string, label: string): Card => ({
+  id: 'card-wake',
+  method: 'run.wake',
+  tool: 'aether_session_control',
+  input: { action: 'wake', run_id: runID },
+  summary: `Resume session ${label}`,
+  reason: 'You asked to pick this session up again this morning.',
+  daily: {
+    title: 'Resume session',
+    target: { kind: 'run', id: runID, label },
+    lines: [{ label: 'Then', value: 'A new sandbox starts on your account.' }],
+    facts: [{ name: 'sandbox', label: 'Sandbox', value: 'none' }],
+    confirm: 'Resume',
+  },
+})
+
+export const launchCard = (workspace: { id: string; name: string }): Card => {
+  const task = 'Add a retry with backoff to the nightly export job'
+  const starts = `Claude Code (Enhanced) in ${workspace.name} on your account`
+  const head = `Launch ${starts}`
+  return {
+    id: 'card-launch',
+    method: 'run.launch',
+    tool: 'aether_launch_session',
+    input: { workspace_id: workspace.id, harness: 'claude', mode: 'acp', task, permission_prompts: 'allow' },
+    summary: `${head}, tool requests always allowed: "${task}"`,
+    daily: {
+      title: `Launch Claude Code in ${workspace.name}`,
+      target: { kind: 'workspace', id: workspace.id, label: workspace.name },
+      body: { kind: 'text', label: 'Task', text: task },
+      lines: [
+        { label: 'Launch', value: starts },
+        { label: 'Tool requests', value: "Always allow: Cloudfield answers this session's tool requests, and its subsessions', with allow once, without asking you" },
+      ],
+      facts: [],
+      confirm: 'Launch without asking',
+      warning: 'This session will run tools without asking you.',
+    },
+  }
+}
+
+const editRun = 'run-login-redirect'
+const editLabel = 'Limit the login redirect to same-origin paths'
+
+export const editDiff = [
+  '--- a/web/src/auth/redirect.ts',
+  '+++ b/web/src/auth/redirect.ts',
+  '@@ -1,9 +1,13 @@',
+  ' export function nextPath(next: string | null): string {',
+  '-  if (!next) return \'/\'',
+  '-  return next',
+  '+  if (!next || !next.startsWith(\'/\') || next.startsWith(\'//\')) return \'/\'',
+  '+  const url = new URL(next, window.location.origin)',
+  '+  if (url.origin !== window.location.origin) return \'/\'',
+  '+  if (url.pathname === \'/login\') return \'/\'',
+  '+  return url.pathname + url.search + url.hash',
+  ' }',
+  ' ',
+  ' export function loginURL(next: string): string {',
+  '   return `/login?next=${encodeURIComponent(next)}`',
+  ' }',
+  ' ',
+].join('\n')
+
+export const editCard: Card = {
+  id: 'card-edit',
+  method: 'daily.checkout.change',
+  tool: 'aether_checkout_change',
+  input: { action: 'write', run_id: editRun, path: 'web/src/auth/redirect.ts' },
+  summary: `Edit web/src/auth/redirect.ts: ${editLabel}`,
+  reason: 'The redirect test fails on an absolute URL; this keeps next to same-origin paths.',
+  daily: {
+    title: 'Edit web/src/auth/redirect.ts',
+    target: { kind: 'run', id: editRun, label: editLabel },
+    lines: [{ label: 'Session', value: 'yours' }, { label: 'File', value: 'web/src/auth/redirect.ts' }],
+    body: { kind: 'diff', label: 'Diff', text: editDiff },
+    facts: [{ name: 'file_sha256', label: 'SHA-256 of web/src/auth/redirect.ts', value: 'b4c1e0f6a2d9c7e3815f0a4b6d2e9c1f' }],
+    confirm: 'Save edit',
+  },
+}

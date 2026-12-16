@@ -19,6 +19,7 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // ErrClosed is returned once the agent connection has ended.
@@ -110,6 +111,10 @@ type Config struct {
 	// QuestionRefusal, when set, answers each of Codex's request_user_input
 	// questions with this text instead of asking a person.
 	QuestionRefusal string
+	// Title, when set, names each session, new or restored, with
+	// session/set_title before its first prompt, so codex-acp runs no model
+	// turn to title it.
+	Title string
 	// ChildUpdates marks opencode acp: the session asks it for its child
 	// sessions' updates, holds the run while a child runs, and takes agent
 	// output that arrives with no prompt open while it waits on one for a
@@ -594,6 +599,11 @@ func (s *Session) openConversation(ctx context.Context) error {
 			return errors.Join(restoreErr, err)
 		}
 	}
+	if s.cfg.Title != "" {
+		if _, err = call[json.RawMessage](s.conn, ctx, methodSessionSetTitle, map[string]string{"sessionId": res.SessionID, "title": s.cfg.Title}); err != nil {
+			return errors.Join(restoreErr, err)
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.cfg.SessionID == "" || restoreErr != nil {
@@ -739,6 +749,22 @@ func (s *Session) NoticeQueued(tag string, n Notice) (bool, error) {
 	}
 	s.queue[i].noticed = true
 	return true, nil
+}
+
+// RecordScreen writes sc as a screen item of the current turn and returns
+// its sequence number.
+func (s *Session) RecordScreen(sc protocol.Screen) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.silent {
+		return 0, ErrClosed
+	}
+	it := Item{Kind: KindScreen, Screen: &sc, Turn: s.turn}
+	if err := s.log.Append(&it); err != nil {
+		return 0, fmt.Errorf("acphost: record screen: %w", err)
+	}
+	s.fanoutLocked(it)
+	return it.Seq, nil
 }
 
 func (s *Session) recordLocked(n Notice) error {

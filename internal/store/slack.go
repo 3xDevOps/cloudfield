@@ -44,6 +44,10 @@ type SlackStore interface {
 	// DeleteSlackLink removes member's link and returns it, or returns
 	// ErrNotFound.
 	DeleteSlackLink(ctx context.Context, member domain.MemberID) (*SlackLink, error)
+	// DeleteSlackLinkIf removes l while it is still its member's link, to
+	// the same Slack user and made at the same time, or returns
+	// ErrNotFound.
+	DeleteSlackLinkIf(ctx context.Context, l *SlackLink) error
 	// PutSlackMessage stores m as its run's message, replacing the last.
 	PutSlackMessage(ctx context.Context, m *SlackMessage) error
 	GetSlackMessage(ctx context.Context, run domain.RunID) (*SlackMessage, error)
@@ -107,6 +111,26 @@ func (d *DB) SlackLinkByUser(ctx context.Context, team, user string) (*SlackLink
 
 func (d *DB) DeleteSlackLink(ctx context.Context, member domain.MemberID) (*SlackLink, error) {
 	return d.slackLink(ctx, "delete slack link", `DELETE FROM slack_links WHERE member_id = ? RETURNING `+slackLinkCols, member)
+}
+
+func (d *DB) DeleteSlackLinkIf(ctx context.Context, l *SlackLink) error {
+	created, err := encodeTime(l.CreatedAt)
+	if err != nil {
+		return fmt.Errorf("store: delete slack link: %w", err)
+	}
+	res, err := d.db.ExecContext(ctx, `DELETE FROM slack_links WHERE member_id = ? AND team_id = ? AND user_id = ? AND created_at = ?`,
+		l.Member, l.TeamID, l.UserID, created)
+	if err != nil {
+		return fmt.Errorf("store: delete slack link: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("store: delete slack link: %w", err)
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (d *DB) slackLink(ctx context.Context, op, query string, args ...any) (*SlackLink, error) {

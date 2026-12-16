@@ -42,7 +42,8 @@ Your sessions and your [environment](environments.md) (the persistent sandbox
   settings, are read-only and hold only what the server writes there:
   `/etc/claude-code/managed-settings.json` denies Claude Code's
   `ScheduleWakeup` and `CronCreate` tools and sets `cleanupPeriodDays` to
-  3650, and `/etc/codex` is empty. The
+  3650, and `/etc/codex` is empty unless `assistant-sandbox` is on
+  ([below](#with-assistant-sandbox-on)). The
   server also rejects a Claude Code permission request for either tool and
   records no timer from a call that completes anyway. The conversation
   shows why: `ScheduleWakeup is refused: the Assistant has no timers of its
@@ -162,18 +163,37 @@ Cloudfield tool call, recorded in the audit log.
 - Every Claude Code session it opens offers the model no built-in tool, only
   Cloudfield's `mcp__aether__*` tools, and loads no user-level settings,
   `CLAUDE.md` or auto-memory (`tools: []`, `settingSources: ["project"]`,
-  `strictMcpConfig`, `autoMemoryEnabled: false`).
+  `strictMcpConfig`, `autoMemoryEnabled: false`). The server titles each
+  Claude Code session `Cloudfield Assistant` before its first prompt, with a
+  `custom-title` line in the session's transcript
+  (`~/.claude/projects/-assistant/<session id>.jsonl` in the Assistant's
+  home), so every request runs on the session's model. An adapter version
+  that stopped adopting that title would make one title request on another
+  model, so the pinned adapter version moves only with
+  `TestIntegrationAssistantEveryModelRequestKeepsTheRules` passing.
 - Codex runs with no shell, patch, web search, image, goal, sleep, skill,
   memory or multi-agent tool. The built-in tools Codex keeps under these
-  settings are its MCP resource reads, `request_user_input`, and
-  `tool_search` or its JavaScript `exec`, which reach only Cloudfield's tools.
-  A `request_user_input` question gets `Cloudfield answers no question here;
-  ask in your reply instead.` as its answer. Codex runs only on a model of its
+  settings are its MCP resource reads, which find nothing because
+  Cloudfield's MCP server offers no resources, and either `tool_search` or,
+  on a model that calls tools from JavaScript, `exec` and `wait`; `exec`
+  reaches only Cloudfield's tools and those reads. The model's catalog entry
+  lists no experimental tools.
+  The rules hold for every thread Codex starts, not only the conversation:
+  each start writes them to `/etc/codex/config.toml`, and
+  `/etc/codex/requirements.toml` enforces the feature, web search, feedback,
+  update-check and model catalog settings over any other configuration.
+  Its `request_user_input` tool is off
+  (`tools.experimental_request_user_input.enabled = false`), and a question
+  Codex asks gets `Cloudfield answers no question here; ask in your reply
+  instead.` as its answer. Codex runs only on a model of its
   pinned catalog whose tool settings Cloudfield checked; any other is refused
   with `scheduler: Codex <version> has no catalog entry for model <model>, so
   the Assistant cannot limit its tools; choose another model: <models>`,
   naming only the models its catalog can run, or ending `no model in its
-  catalog can be used` when there are none.
+  catalog can be used` when there are none. Each Codex session, new or
+  restored, gets the title `Cloudfield Assistant` (ACP `session/set_title`)
+  before its first prompt, so codex-acp runs no model turn of its own to
+  title it.
 - Claude Code's nonessential traffic and claude.ai MCP servers are off
   (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`,
   `ENABLE_CLAUDEAI_MCP_SERVERS=false`), as are Codex's analytics, feedback and
@@ -835,6 +855,25 @@ dashboard link, without a SHA-256, with `the picture is over 3670016 bytes or
 its details and expiry. Pictures are not screened for secrets. The conversation's
 record keeps a picture's size, never its bytes.
 
+## What it does on a card
+
+Some actions sit behind the server option `assistant-actions`
+([install.md](install.md#server-options)), off by default, which needs
+`assistant-access` on. Each always shows its card and waits for your
+**Approve**: no approval rule, grant or auto-approval passes it. With the
+option off, the assistant's tools do not list them, its tool socket answers
+`method not found: <method>`, and a card approved for one fails with that
+error and runs nothing.
+
+Such a card also shows in **Needs you** while it waits; a connector's
+`aether_needs_attention` and the assistant's own read of Needs you do not
+list it. It is made on facts it names, such as a session's head commit.
+When one changes before the action runs, nothing runs: the card fails, leaves Needs you, and the
+conversation gets one line, `Nothing was run: <fact> changed after the card
+was made. It was <old>; it is now <new>.` A card that expires, or that **New
+conversation** or turning the Assistant off withdraws, also ends with one
+line in the conversation that says why.
+
 ## Approve an action
 
 An action that asks waits for you. The panel shows a card, **Approve this
@@ -980,9 +1019,14 @@ These cards never offer a rule, and a rule never passes them:
   any account is shared with you, or with a fallback order, extra
   repositories, a subsession setting or resource limits.
 - A card whose text holds one of your saved [preferences](#preferences).
+- With `assistant-actions` on, a launch with a Linear issue and every other
+  card in [What the Assistant does on a card](assistant-actions.md).
 - Everything auto-approval does not cover: template launches, merges,
   closes, handoffs, memory notes and pins, forgetting a preference, saving
   launch choices, and answering a session's question.
+- With the server option `assistant-memory` on, a card one of your own
+  [rules](assistant-memory.md#rules-on-approval-cards) raised: it asks even
+  where an approval rule covers it.
 
 Only you create rules, by clicking **Always approve** on a card in the
 Cloudfield app. The assistant, its tool socket and connectors cannot create,
@@ -1015,9 +1059,13 @@ times in a row.`
 ## Grants and Pause
 
 A grant says what your assistant may do in one workspace without a card.
-You write only your own grants. The server refuses setting or revoking a
-grant, setting a ceiling and resuming when the call comes from the
-assistant or a connector.
+You write only your own grants. The server refuses setting a grant,
+setting a ceiling and resuming when the call comes from the assistant or a
+connector, and revoking a grant from a connector. With `assistant-actions`
+on, the assistant revokes your grant in a workspace and removes an
+approval rule only on a card you approve
+([assistant-actions.md](assistant-actions.md#your-own-settings)); it never
+grants.
 
 This release grants two capabilities. Any other name is refused with
 `<capability> is not granted in this release`.
@@ -1090,7 +1138,9 @@ call waiting for your approval is one line above the approval card. It also
 says whether you approved it or auto-approval passed it, and links to the session,
 pull request or environment. A failure shows the server's error as is.
 **Retry** adds `Retry: <what it tried>` to the message box for you to edit and
-send. A launch card adds what started, such as `session · api · Claude Code opus ·
+send. A call the server refuses for what was asked, such as an action only you
+take, has no **Retry**; a refusal over content or settings that can change,
+such as a card that would show text shaped like a secret, keeps it. A launch card adds what started, such as `session · api · Claude Code opus ·
 your account`. A session the assistant launched that is still going reads
 **Working in the background** with how you hear back; it keeps running after
 you close the panel. Reads fold
@@ -1313,6 +1363,12 @@ assistant to remember, such as "remember that I prefer table output". Only
 you can read, change or forget your preferences; teammates, admins, your sessions
 and connected apps such as ChatGPT cannot reach them.
 
+With the server option `assistant-memory` on, your preferences become judged
+rules in **Settings → Rules**, the assistant cannot save one itself, and
+**Settings → Memory** shows its memory instead of this list
+([Assistant memory and rules](assistant-memory.md)). The rest of this
+section describes the option off.
+
 - **Save one:** say "remember", "from now on" or "always". The assistant
   saves your own words from that message without a card, and the transcript
   shows **Saved** or **Updated** with the text. In a conversation that read
@@ -1365,9 +1421,13 @@ and connected apps such as ChatGPT cannot reach them.
   **Settings → Memory** has both as **Export…** and **Import…**; an
   imported preference reads **Imported**.
 
-The assistant never saves anything you did not ask it to, never imports your
-agent's own memory files or past conversations, and never stores pull
-request, CI or session state. What forgetting does not remove is listed in
+With `assistant-memory` off, the assistant never saves anything you did not
+ask it to, never imports your agent's own memory files or past conversations,
+and never stores pull request, CI or session state. With it on, the assistant
+also writes memory entries without being asked; each waits, unused, until you
+keep it. [What the Assistant writes](assistant-memory.md#what-the-assistant-writes)
+says what keeps pull request, CI and session state out of an entry.
+What forgetting does not remove is listed in
 [Privacy](privacy.md#assistant-preferences).
 
 ## Limits
@@ -1395,7 +1455,7 @@ A failed start shows **The assistant stopped** with the error and **Retry**.
 | `assistant: 5 prompts are already queued; wait or remove one` | Five messages already wait. **Remove** one, or wait for the running turn |
 | `the server restarted while this turn ran; it was not sent again` | The turn may have done part of its work. Check, then send it again |
 | `assistant: open the claude session; stderr: ...` | The adapter failed to start. Read stderr, then **Retry** |
-| `the member did not answer before the card expired` | The card timed out. Ask again |
+| `the member did not answer before the card expired` | The card timed out. Tap **Ask again** on it for a new card |
 | `The card changed after you approved it, so nothing was run.` followed by `You approved: ...` and `It now reads: ...` | The target changed while the card waited. Read the new text and ask again |
 | `the server restarted while it ran; check before retrying` | The call may or may not have taken effect. Check the session before you ask again |
 | `<method> was not approved: record the approval: <error>` | The approval could not be saved, so the action did not run. Try again |

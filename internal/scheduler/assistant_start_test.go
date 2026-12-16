@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -183,7 +184,9 @@ func TestAssistantStartsForOneMemberRunOneAtATime(t *testing.T) {
 
 // TestAssistantCodexStartRunsOnTheModelItIsGiven: CODEX_CONFIG and the
 // catalog the start writes name the model the caller passes, whatever the
-// member's settings hold, and Codex's default when it passes none.
+// member's settings hold, and Codex's default when it passes none. With the
+// sandbox off a start passes no CODEX_CONFIG and leaves Codex no sandbox
+// settings in /etc/codex.
 func TestAssistantCodexStartRunsOnTheModelItIsGiven(t *testing.T) {
 	t.Parallel()
 	rt := newFakeRuntime()
@@ -253,6 +256,26 @@ func TestAssistantCodexStartRunsOnTheModelItIsGiven(t *testing.T) {
 		}
 		if err = json.Unmarshal(written, &entries); err != nil || len(entries.Models) != 1 || entries.Models[0].Slug != tc.want {
 			t.Errorf("model %q: catalog %s (%v), want only %q", tc.model, written, err, tc.want)
+		}
+	}
+	policy := assistantPolicyDir(assistantDir, member, codexPolicyPath)
+	for _, name := range []string{codexSystemConfigFile, codexRequirementsFile} {
+		if _, err := os.Stat(filepath.Join(policy, name)); err != nil {
+			t.Errorf("the sandboxed start wrote no %s: %v", name, err)
+		}
+	}
+	e.sched.cfg.AssistantSandbox = false
+	if _, err := e.sched.StartAssistantExec(t.Context(), member, "codex", "", runtime.ExecSpec{CreationKey: "assistant-test"}, nil); err == nil {
+		t.Fatal("the start succeeded with an exec that cannot start")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(configs) > 0 {
+		t.Errorf("with the sandbox off the exec ran with CODEX_CONFIG %s", configs)
+	}
+	for _, name := range []string{codexSystemConfigFile, codexRequirementsFile} {
+		if _, err := os.Stat(filepath.Join(policy, name)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("with the sandbox off %s is still in /etc/codex: %v", name, err)
 		}
 	}
 }

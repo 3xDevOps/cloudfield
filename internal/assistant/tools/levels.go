@@ -174,6 +174,60 @@ var sources = map[string]source{
 	protocol.MethodWorkspaceMirrorStatus: outsideText,
 	protocol.MethodDevPortList:           outsideText,
 	protocol.MethodRunReview:             outsideText,
+
+	protocol.MethodAssistantMyMemorySearch: myMemory,
+	protocol.MethodAssistantMyMemoryRead:   myMemory,
+	protocol.MethodAssistantMyMemoryWrite:  serverText,
+	protocol.MethodAssistantMyMemoryRetire: serverText,
+	protocol.MethodAssistantPresent:        serverText,
+
+	protocol.MethodAssistantRules:           serverText,
+	protocol.MethodDailyKnowledgeRead:       outsideText,
+	protocol.MethodDailyKnowledgePropose:    serverText,
+	protocol.MethodDailyCheckoutChange:      outsideText,
+	protocol.MethodDailyEnvironment:         serverText,
+	protocol.MethodTemplateSave:             serverText,
+	protocol.MethodTemplateDelete:           serverText,
+	protocol.MethodScheduleSave:             serverText,
+	protocol.MethodScheduleDelete:           serverText,
+	protocol.MethodMemoryRm:                 serverText,
+	protocol.MethodWorkspaceAdd:             serverText,
+	protocol.MethodWorkspaceImport:          outsideText,
+	protocol.MethodWorkspaceDelete:          serverText,
+	protocol.MethodWorkspaceSettings:        serverText,
+	protocol.MethodWorkspaceOrigin:          serverText,
+	protocol.MethodWorkspaceEnvironmentSet:  serverText,
+	protocol.MethodWorkspaceMirrorWarm:      serverText,
+	protocol.MethodWorkspaceMirrorRefresh:   serverText,
+	protocol.MethodWorkspaceMirrorAdopt:     serverText,
+	protocol.MethodWorkspaceMirrorDisable:   serverText,
+	protocol.MethodWorkspaceMirrorConfigure: serverText,
+	protocol.MethodWorkspaceAccessRevoke:    serverText,
+	protocol.MethodChildSettings:            serverText,
+	protocol.MethodNotifyPrefsSet:           serverText,
+	protocol.MethodMemberRename:             serverText,
+	protocol.MethodMemberColor:              serverText,
+	protocol.MethodMemberGit:                serverText,
+	protocol.MethodAgentLoginRename:         serverText,
+	protocol.MethodLinearDisconnect:         outsideText,
+	protocol.MethodSlackUnlink:              serverText,
+	protocol.MethodConnectorRevoke:          serverText,
+	protocol.MethodMemberInvitationRevoke:   serverText,
+	protocol.MethodGrantRevoke:              serverText,
+	protocol.MethodAssistantRuleRevoke:      serverText,
+	protocol.MethodQuestionDismiss:          serverText,
+	protocol.MethodRunSideAsk:               serverText,
+	protocol.MethodRunRoomResolve:           serverText,
+	protocol.MethodRunRoomTakeBack:          serverText,
+	protocol.MethodRunInterrupt:             serverText,
+	protocol.MethodRunOptionSet:             serverText,
+	protocol.MethodRunWake:                  serverText,
+	protocol.MethodRunRelease:               serverText,
+	protocol.MethodRunWaitCancel:            serverText,
+	protocol.MethodLaunchWaitingCancel:      serverText,
+	protocol.MethodRunConversation:          serverText,
+	protocol.MethodRunChildrenAllow:         serverText,
+	protocol.MethodRunRepublish:             serverText,
 }
 
 // runKeys name a session in any reply; runLists hold session objects whose
@@ -373,6 +427,29 @@ func ViewSource(v *protocol.AssistantViewContext) Source {
 
 // updateStatus is the server's update state; release notes are the
 // outside's.
+// myMemory is the level the memory read or search reply states for the
+// entries it holds; a reply that states none is outside.
+func myMemory(params, result json.RawMessage) Source {
+	if result == nil {
+		return Source{}
+	}
+	var r struct {
+		Level protocol.ContextLevel `json:"level"`
+	}
+	_ = json.Unmarshal(result, &r)
+	switch r.Level {
+	case protocol.ContextLevelPerson:
+		return Source{Fixed: contextlevel.Person}
+	case protocol.ContextLevelServer:
+		return Source{Fixed: contextlevel.Server}
+	case protocol.ContextLevelOwn:
+		return Source{Fixed: contextlevel.Own}
+	case protocol.ContextLevelTeam:
+		return Source{Fixed: contextlevel.Team}
+	}
+	return Source{Fixed: contextlevel.Outside}
+}
+
 func updateStatus(params, result json.RawMessage) Source {
 	var r struct {
 		Notes string `json:"notes"`

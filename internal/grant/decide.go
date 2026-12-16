@@ -93,6 +93,9 @@ type Decider struct {
 	// the hold since turning the Assistant off keep rules, grants and
 	// auto-approval from passing a call.
 	Holds bool
+	// Actions is the server's assistant-actions option: while it is on, a
+	// launch naming permission_prompts or branch runs only from a card.
+	Actions bool
 }
 
 // RuleMethods are the methods an approval rule or auto-approval may pass.
@@ -108,7 +111,8 @@ var restricted = []string{
 }
 
 // ungranted are the methods that change state but no capability names.
-var ungranted = []string{protocol.MethodMemoryAdd}
+var ungranted = []string{protocol.MethodMemoryAdd, protocol.MethodAssistantMyMemoryWrite, protocol.MethodAssistantMyMemoryRetire,
+	protocol.MethodAssistantPresent}
 
 var capabilities = map[string]store.GrantCapability{
 	protocol.MethodQuestionAnswer:  store.CapAnswerQuestions,
@@ -194,6 +198,9 @@ func (d *Decider) Decide(ctx context.Context, c Call) (Decision, error) {
 		if engaged {
 			return d.Unattended(ctx, c)
 		}
+	}
+	if d.Actions && LaunchNeedsCard(c.Method, c.Params) {
+		return Decision{Kind: CardOnly, Reason: c.Method + " with permission_prompts or branch runs only from a card you approve"}, nil
 	}
 	if !Covers(c.Origin, c.Method, d.Scopes) {
 		return Decision{Kind: CardOnly, Reason: "the connector's scopes do not cover " + c.Method}, nil

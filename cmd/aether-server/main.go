@@ -365,7 +365,10 @@ type serveOptions struct {
 	assistantSandbox     *bool
 	assistantWake        *bool
 	assistantAccess      *bool
+	assistantActions     *bool
 	conflictCoordination *bool
+	assistantMemory      *bool
+	assistantScreens     *bool
 	agentUpdate          *bool
 	gitView              *bool
 	stallThreshold       *time.Duration
@@ -420,7 +423,13 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 		"let each member's Assistant look at their sessions' needs while they are away and prepare picks (needs assistant-sandbox)")
 	o.assistantAccess = fs.Bool("assistant-access", false,
 		"let each member's assistant use the reads its guide lists under \"What it reads\" (docs/assistant.md)")
+	o.assistantActions = fs.Bool("assistant-actions", false,
+		"let each member's assistant offer the actions its guide lists under \"What it does on a card\" (docs/assistant.md); needs -assistant-access")
 	o.conflictCoordination = fs.Bool("conflict-coordination", true, "let overlapping sessions exchange coordination messages")
+	o.assistantMemory = fs.Bool("assistant-memory", false,
+		"let the Assistant keep memory and rules: memory tools, MEMORY.md, Settings → Memory's documents, Settings → Rules, rule and memory chips, and aether_present's rule kind (default off until release M1's proof)")
+	o.assistantScreens = fs.Bool("assistant-screens", false,
+		"announce release M2's screens to clients; takes effect only while -assistant-memory is on (default off until release M2's proof)")
 	o.agentUpdate = fs.Bool("agent-update", true, "update a shipped agent installed in the member home before launching it")
 	o.gitView = fs.Bool("git-view", true, "run the git that stages or reads a session checkout in a view of that checkout alone")
 	o.stallThreshold = fs.Duration("stall-threshold", 0,
@@ -500,6 +509,15 @@ func serve(args []string) error {
 	if *o.assistantWake && !*o.assistantSandbox {
 		return errors.New("assistant-wake needs assistant-sandbox: the Assistant's own turns run only in its sandbox; set assistant-sandbox=true or assistant-wake=false")
 	}
+	if *o.assistantWake && *o.assistantMemory {
+		return errors.New("assistant-wake and assistant-memory cannot both be on yet: set assistant-wake=false or assistant-memory=false")
+	}
+	if *o.assistantWake && *o.assistantActions {
+		return errors.New("assistant-wake and assistant-actions cannot both be on yet: set assistant-wake=false or assistant-actions=false")
+	}
+	if *o.assistantActions && !*o.assistantAccess {
+		return errors.New("-assistant-actions needs -assistant-access: turn both on, or neither")
+	}
 
 	var harnesses map[string]scheduler.HarnessSpec
 	if *o.agentDefinitions != "" {
@@ -564,8 +582,12 @@ func serve(args []string) error {
 		AssistantSandbox: *o.assistantSandbox,
 		AssistantWake:    *o.assistantWake,
 		AssistantAccess:  *o.assistantAccess,
+		AssistantActions: *o.assistantActions,
 
 		CoordinationDisabled: !*o.conflictCoordination,
+
+		AssistantMemory:  *o.assistantMemory,
+		AssistantScreens: *o.assistantScreens,
 
 		HarnessUpdateDisabled: !*o.agentUpdate,
 

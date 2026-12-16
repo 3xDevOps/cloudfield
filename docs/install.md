@@ -1005,8 +1005,9 @@ after the key and value of `config set`.
 | `edge-url` | off; setup and install set `https://edge.cloudfield.ai` | The edge the server enrolls with, through which people sign in and join with GitHub. Empty, nobody new joins, and only tailnet logins and devices that signed in before reach the server, at its address. An invited GitHub account reaches the server through it from every device it signs in on ([edge.md](edge.md#access-policy)). The retired `edge-access` key is ignored. |
 | `edge-reviewer` | off | A connector authorized by the edge's [reviewer account](edge.md#reviewer-account) acts as the member an admin binds it to with `cfd member link --reviewer <login> <member-id>`. |
 | `assistant-sandbox` | off | Run each member's Assistant with no shell or file tools and no network but its agent's own hosts ([assistant.md](assistant.md#with-assistant-sandbox-on)). |
-| `assistant-wake` | off | Let each member's Assistant look at their sessions' needs while they are away and prepare picks. Needs `assistant-sandbox`: the server refuses to start with `assistant-wake` on and `assistant-sandbox` off. |
+| `assistant-wake` | off | Let each member's Assistant look at their sessions' needs while they are away and prepare picks. Needs `assistant-sandbox`: the server refuses to start with `assistant-wake` on and `assistant-sandbox` off. It also refuses to start with `assistant-wake` and `assistant-memory` both on, or with `assistant-wake` and `assistant-actions` both on. |
 | `assistant-access` | off | Let each member's assistant use the reads [What it reads](assistant.md#what-it-reads) lists. Off, its tools do not list them and the server refuses them. |
+| `assistant-actions` | off | Let each member's assistant offer, each on a card you approve, the actions [What it does on a card](assistant.md#what-it-does-on-a-card) lists. Needs `assistant-access`: with this on and that off, the server refuses to start with `-assistant-actions needs -assistant-access: turn both on, or neither`. |
 | `tailnet-sign-in` | on; setup writes `false` on a server where no member has a tailnet login | When tailscaled runs on the host, a member who joined by tailnet login before GitHub sign-in signs in by it, over SSH and on the dashboard ([networking.md](networking.md#who-is-let-in)). A tailnet login admits nobody new. `false` leaves signed-in devices as the only way in, over the tailnet too, and cannot be combined with `web-port`. The retired `tailnet-require-key = true` reads as `false`; `tailnet-require-key = false` and `tailnet-auto-join` are ignored. |
 | `run-cpus`, `run-memory`, `run-pids` | 8 CPUs (at most the host's), 8 GiB, 4096 | Ceilings per session and member environment, not reservations. |
 | `min-free-disk` | `0` (5% of the filesystem, 5 to 20 GiB) | Free-space reserve the server's own writes leave free and below which a VM session's home takes no new space. With `session-runtime vm`, new sessions are refused that far plus the save band above it, and the writes the server can skip need 4 GiB more ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)). Negative turns every one of these checks off. |
@@ -1016,6 +1017,7 @@ after the key and value of `config set`.
 | `run-disk` | `0` (32 GiB) | The disk one session's sandbox is held to, in bytes, saved memory included; Docker run inside a container session is not counted. At it Cloudfield commits the work to the branch and removes the sandbox; the session stays open, and only a person's **Resume** starts a new one, or a Background session ends ([Disk limit per session](failure-handling.md#disk-limit-per-session)). Negative sets no limit; sizes are still measured and shown. |
 | `browser-image` | `ghcr.io/3xdevops/cloudfield-browser:<release>` when the release's `aether-release.json` lists it, else `ghcr.io/3xdevops/aether-browser:<release>` ([the standard image](environments.md#the-standard-image) says how the server decides) | The image a session's **Browser** tab starts from. Set it and updates stop moving it. `CLOUDFIELD_BROWSER_IMAGE` in the env file sets it when neither `server.conf` nor the command line does; `AETHER_BROWSER_IMAGE` still works. |
 | `conflict-coordination` | on | Let overlapping sessions message each other ([coordination.md](coordination.md)). |
+| `assistant-memory` | off | Let the Assistant keep memory and rules ([assistant-memory.md](assistant-memory.md)). While off, the Assistant's preferences work as before and nothing is written to the memory tables. When on, each start brings every member's preferences into their memory as rules; switching off again shows each member the preferences they last saw. |
 | `git-view` | on | Run every git over a session checkout, its history or their scratch folders in a view of that checkout alone ([security.md](security.md#the-agent-container)). The server does not start when git cannot start in a view; the error names the step or file. A server that does not run as root, or runs in a container whose profile forbids mounts, needs it off; then staging git is no longer limited to the checkout's own objects, every start logs `staging git is not confined` and `cfd-server status` says so. The server writes the key only when you run `config set git-view` or name it to `install`. A build older than this option refuses to start while the file holds it (`serversetup: unknown option "git-view"`); before installing one by hand, remove the line: `sudo sed -i '/^git-view = /d' "$(cfd-server config path)"`. |
 
 API keys for key-based agents go in `/etc/aether/aether-server.env`, which the
@@ -2103,6 +2105,11 @@ and a Background session ends
 - **Files git ignores**, such as `.env`, `node_modules` or build output,
   go with each removal, as do installed packages, `/tmp`, the build cache
   and running processes.
+
+### Upgrading to the Assistant's memory
+
+Set `assistant-memory` to `true` only once every member's dashboard runs
+the server's release ([Update a client](#update-a-client)).
 
 ### Verified releases
 

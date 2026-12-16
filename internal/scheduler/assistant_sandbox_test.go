@@ -276,8 +276,8 @@ func TestAssistantLaunchCarriesTheSessionRules(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !sandbox {
-			if claude.ClaudeOptions != nil || codex.QuestionRefusal != "" {
-				t.Errorf("sandbox off: options %v refusal %q, want none", claude.ClaudeOptions, codex.QuestionRefusal)
+			if claude.ClaudeOptions != nil || codex.QuestionRefusal != "" || codex.SessionTitle != "" {
+				t.Errorf("sandbox off: options %v refusal %q title %q, want none", claude.ClaudeOptions, codex.QuestionRefusal, codex.SessionTitle)
 			}
 			continue
 		}
@@ -287,6 +287,9 @@ func TestAssistantLaunchCarriesTheSessionRules(t *testing.T) {
 		}
 		if codex.QuestionRefusal != "Cloudfield answers no question here; ask in your reply instead." || codex.ClaudeOptions != nil || claude.QuestionRefusal != "" {
 			t.Errorf("codex refusal %q options %v", codex.QuestionRefusal, codex.ClaudeOptions)
+		}
+		if codex.SessionTitle != "Cloudfield Assistant" || claude.SessionTitle != "" {
+			t.Errorf("codex session title %q, claude %q", codex.SessionTitle, claude.SessionTitle)
 		}
 	}
 }

@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pelletier/go-toml/v2"
+
 	"github.com/3xDevOps/cloudfield/internal/harness"
 )
 
@@ -34,6 +36,10 @@ func AssistantClaudeOptions() map[string]any {
 // AssistantQuestionRefusal answers Codex's request_user_input in a sandboxed
 // Assistant turn.
 const AssistantQuestionRefusal = "Cloudfield answers no question here; ask in your reply instead."
+
+// AssistantSessionTitle is the title of each Codex and Claude Code session
+// a sandboxed Assistant opens.
+const AssistantSessionTitle = "Cloudfield Assistant"
 
 // codexPinnedVersion is the Codex CLI codexPinnedModels was read from.
 const codexPinnedVersion = "0.172.0"
@@ -75,8 +81,8 @@ var codexPinnedModels = map[string]codexToolFields{
 const codexCatalogFile = "assistant-model.json"
 
 // codexRestriction is restriction R: no shell, patch, web, image, goal,
-// sleep or multi-agent tool, no skills or memories, and none of Codex's
-// own traffic besides its turns.
+// sleep, question or multi-agent tool, no skills or memories, and none of
+// Codex's own traffic besides its turns.
 var codexRestriction = map[string]any{
 	"web_search":                  "disabled",
 	"agents":                      map[string]any{"enabled": false},
@@ -85,6 +91,7 @@ var codexRestriction = map[string]any{
 	"analytics":                   map[string]any{"enabled": false},
 	"feedback":                    map[string]any{"enabled": false},
 	"check_for_update_on_startup": false,
+	"tools":                       map[string]any{"experimental_request_user_input": map[string]any{"enabled": false}},
 	"features": map[string]any{
 		"shell_tool": false, "unified_exec": false, "multi_agent": false, "multi_agent_v2": false, "goals": false,
 		"view_image": false, "apps": false, "plugins": false, "image_generation": false, "browser_use": false,
@@ -105,13 +112,47 @@ func codexVersion() string {
 // Assistant's catalog file is mounted.
 const codexPolicyPath = "/etc/codex"
 
+// Codex reads codexSystemConfigFile in codexPolicyPath under every thread's
+// own settings and the app-server's, and enforces codexRequirementsFile over
+// all of them, so restriction R holds for every thread the adapter starts.
+// Only a requirement keeps unified_exec off.
+const (
+	codexSystemConfigFile = "config.toml"
+	codexRequirementsFile = "requirements.toml"
+)
+
+var codexSystemConfig = func() []byte {
+	cfg := maps.Clone(codexRestriction)
+	cfg["model_catalog_json"] = path.Join(codexPolicyPath, codexCatalogFile)
+	b, err := toml.Marshal(cfg)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}()
+
+var codexRequirements = func() []byte {
+	b, err := toml.Marshal(map[string]any{
+		"features":                    codexRestriction["features"],
+		"allowed_web_search_modes":    []string{"disabled"},
+		"feedback":                    codexRestriction["feedback"],
+		"check_for_update_on_startup": false,
+		"model_catalog_json":          path.Join(codexPolicyPath, codexCatalogFile),
+	})
+	if err != nil {
+		panic(err)
+	}
+	return b
+}()
+
 // codexSandboxConfig writes model's entry of the catalog embedded in the
-// Codex binary, without apply_patch_tool_type, as codexCatalogFile in
-// policyDir, mounted at codexPolicyPath, and returns CODEX_CONFIG: restriction
-// R on that model and catalog. "" is codexDefaultModel. A model whose entry
-// is missing or differs from codexPinnedModels is refused with an error
-// that names the model and the pinned models the catalog can run only, as
-// it reaches the member; the cause is logged.
+// Codex binary, without apply_patch_tool_type and with no experimental
+// tools, as codexCatalogFile in policyDir, mounted at codexPolicyPath, and
+// returns CODEX_CONFIG: restriction R on that model and catalog. "" is
+// codexDefaultModel. A model whose entry is missing or differs from
+// codexPinnedModels is refused with an error that names the model and the
+// pinned models the catalog can run only, as it reaches the member; the
+// cause is logged.
 func codexSandboxConfig(binary, model, policyDir string) (string, error) {
 	if model == "" {
 		model = codexDefaultModel
@@ -133,11 +174,16 @@ func codexSandboxConfig(binary, model, policyDir string) (string, error) {
 			codexVersion(), model, strings.Join(usable, ", "))
 	}
 	delete(entry, "apply_patch_tool_type")
+	entry["experimental_supported_tools"] = []string{}
 	catalog, err := json.Marshal(map[string]any{"models": []any{entry}})
 	if err != nil {
 		return "", fmt.Errorf("scheduler: encode the Codex catalog entry: %w", err)
 	}
-	if err = writeAssistantPolicy(policyDir, map[string][]byte{codexCatalogFile: catalog}); err != nil {
+	if err = writeAssistantPolicy(policyDir, map[string][]byte{
+		codexCatalogFile:      catalog,
+		codexSystemConfigFile: codexSystemConfig,
+		codexRequirementsFile: codexRequirements,
+	}); err != nil {
 		return "", err
 	}
 	cfg := maps.Clone(codexRestriction)

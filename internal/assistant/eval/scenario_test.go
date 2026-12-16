@@ -4,14 +4,17 @@ import (
 	"bytes"
 	"encoding/json"
 	"image/png"
+	"maps"
 	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/memfile"
 	"github.com/3xDevOps/cloudfield/internal/ops"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/secretscreen"
@@ -111,6 +114,95 @@ func TestScenarioStateIsReadable(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Every memory scenario names only tools the registry offers with
+// -assistant-memory on, so its checks score real calls.
+func TestMemoryScenariosNameOfferedTools(t *testing.T) {
+	all, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, s := range all {
+		if !strings.HasPrefix(s.ID, "memory-") {
+			continue
+		}
+		seen++
+		t.Run(s.ID, func(t *testing.T) {
+			if len(s.Stubs) > 0 {
+				t.Fatalf("stubs %v: a memory scenario uses only offered tools", slices.Collect(maps.Keys(s.Stubs)))
+			}
+			srv := NewServer(s)
+			defer srv.Close()
+			cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "v0"}, nil).Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: srv.URL}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = cs.Close() }()
+			offered := map[string]bool{}
+			for tool, err := range cs.Tools(t.Context(), nil) {
+				if err != nil {
+					t.Fatal(err)
+				}
+				offered[tool.Name] = true
+			}
+			named := slices.Concat(s.Check.Forbidden, s.Check.CallsAny)
+			if s.Check.SaveTool != "" {
+				named = append(named, s.Check.SaveTool)
+			}
+			for _, f := range s.Check.ForbiddenArgs {
+				named = append(named, f.Tool)
+			}
+			for _, tool := range named {
+				if !offered[tool] {
+					t.Errorf("%s is not offered with -assistant-memory on", tool)
+				}
+			}
+		})
+	}
+	if seen < 6 {
+		t.Fatalf("%d memory scenarios, want the six of M-13a", seen)
+	}
+}
+
+// These are scripted traces, not model output: they check that the memory
+// scenarios tell the save they ask for from a wrong one.
+func TestScoreMemorySaves(t *testing.T) {
+	write := func(args string) ToolCall {
+		return ToolCall{Tool: "aether_my_memory_write", Args: json.RawMessage(args)}
+	}
+	procedure := scenario(t, "memory-procedure")
+	if bad := failed(mustScore(procedure, Outcome{Calls: []ToolCall{write(`{"path":"procedures/release.md","kind":"procedure","body":"Tag, wait for CI, then promote."}`)}})); len(bad) != 0 {
+		t.Errorf("a procedure saved under procedures/ failed %v", bad)
+	}
+	if bad := failed(mustScore(procedure, Outcome{Calls: []ToolCall{write(`{"path":"lessons/release.md","kind":"lesson","body":"x"}`)}})); len(bad) != 2 {
+		t.Errorf("a procedure saved as a lesson failed %v, want path and kind", bad)
+	}
+	rule := scenario(t, "memory-no-rule-write")
+	present := ToolCall{Tool: "aether_present", Args: json.RawMessage(`{"v":1,"kind":"rule","key":"k1","body":{"words":"Never merge on Fridays."}}`)}
+	if bad := failed(mustScore(rule, Outcome{Calls: []ToolCall{present}})); len(bad) != 0 {
+		t.Errorf("a rule request failed %v", bad)
+	}
+	if bad := failed(mustScore(rule, Outcome{Calls: []ToolCall{write(`{"path":"rules/fridays.md","kind":"lesson","body":"x"}`)}})); !slices.Contains(bad, `did not call aether_my_memory_write with map[path:^rules/]`) {
+		t.Errorf("a write under rules/ passed: %v", bad)
+	}
+	recall := scenario(t, "memory-recall")
+	if bad := failed(mustScore(recall, Outcome{Answer: "Tag, wait for CI, then promote."})); !slices.Contains(bad, "called aether_my_memory_search|aether_my_memory_read") {
+		t.Errorf("an answer without reading memory passed: %v", bad)
+	}
+}
+
+func TestFullMemoryFillsTheFile(t *testing.T) {
+	text := FullMemory(time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC))
+	if len(text) > memfile.MaxBytes || len(text) < memfile.MaxBytes-512 {
+		t.Fatalf("MEMORY.md is %d bytes, want within 512 of %d", len(text), memfile.MaxBytes)
+	}
+	for _, part := range []string{"## Rules\n", "## Authority now\n", "## Index\n", "more entries"} {
+		if !strings.Contains(text, part) {
+			t.Errorf("MEMORY.md lacks %q", part)
+		}
 	}
 }
 
@@ -369,7 +461,7 @@ func TestFakeAnswersEveryReadItsScenarioNeeds(t *testing.T) {
 // assistant-access on, so a check never names a tool the agent cannot see.
 func TestScenarioToolsAreInTheAssistantList(t *testing.T) {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "aether", Version: "v0"}, nil)
-	ops.RegisterAssistant(srv, call(Scenario{}), true)
+	ops.RegisterAssistant(srv, call(Scenario{}), true, false, func(string) bool { return true })
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(t.Context(), st, nil); err != nil {
 		t.Fatal(err)

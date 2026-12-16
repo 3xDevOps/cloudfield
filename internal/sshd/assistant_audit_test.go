@@ -20,8 +20,9 @@ import (
 
 // TestAssistantWriteCallsHaveAuditRows calls every method the Assistant may
 // call that changes state and the server answers, refused or not: each
-// leaves one row with via assistant. assistant.remember and
-// assistant.forget are answered by the Assistant service's preferences.
+// leaves one row with via assistant. The Assistant service answers and
+// audits assistant.remember, assistant.forget, the memory writes and
+// assistant.present itself (TestTheServicesOwnWritesAreAudited).
 func TestAssistantWriteCallsHaveAuditRows(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
@@ -30,7 +31,13 @@ func TestAssistantWriteCallsHaveAuditRows(t *testing.T) {
 		t.Fatal("the Assistant offers no write method")
 	}
 	writes = slices.DeleteFunc(writes, func(m string) bool {
-		return m == protocol.MethodAssistantRemember || m == protocol.MethodAssistantForget
+		switch m {
+		case protocol.MethodAssistantRemember, protocol.MethodAssistantForget,
+			protocol.MethodAssistantMyMemoryWrite, protocol.MethodAssistantMyMemoryRetire,
+			protocol.MethodAssistantPresent:
+			return true
+		}
+		return false
 	})
 	params := json.RawMessage(`{"run_id":"run-none"}`)
 	for _, method := range writes {

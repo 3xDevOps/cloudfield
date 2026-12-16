@@ -74,6 +74,11 @@ var memberRefs = map[string]bool{
 	"watch_pr_snapshots.member_id":             false,
 	"watches.wait_ended_by":                    false,
 	"member_preferences.member_id":             true,
+	"assistant_memory.member_id":               true,
+	"assistant_memory_purges.member_id":        true,
+	"member_rules.member_id":                   true,
+	"member_rule_events.member_id":             true,
+	"present_requests.member_id":               true,
 	"assistant_settings.member_id":             false,
 	"assistant_rules.member_id":                false,
 	"assistant_rules.account_member_id":        false,
@@ -154,12 +159,19 @@ var memberRefs = map[string]bool{
 // notMemberRefs are the columns a member-reference name pattern matches
 // that hold no member id.
 var notMemberRefs = map[string]string{
-	"peer_request.answered_by":           "the kind of answer provider",
-	"member_merges.confirmed_by":         "describes the accepting connection",
-	"evidence_packets.publication_owner": "an enum, not a member",
-	"knowledge_items.superseded_by":      "an item id, not a member",
-	"memory.superseded_by":               "a note id, not a member",
-	"watches.owner_run_id":               "a run id, not a member",
+	"peer_request.answered_by":             "the kind of answer provider",
+	"member_merges.confirmed_by":           "describes the accepting connection",
+	"evidence_packets.publication_owner":   "an enum, not a member",
+	"knowledge_items.superseded_by":        "an item id, not a member",
+	"assistant_memory.superseded_by":       "an entry id, not a member",
+	"assistant_memory.written_by":          "person, assistant or server, not a member",
+	"assistant_memory.reason_by":           "person or assistant, not a member",
+	"assistant_memory_versions.written_by": "person, assistant or server, not a member",
+	"assistant_memory_versions.reason_by":  "person or assistant, not a member",
+	"assistant_memory_versions.changed_by": "person, assistant or server, not a member",
+	"member_rules.reason_by":               "person or assistant, not a member",
+	"memory.superseded_by":                 "a note id, not a member",
+	"watches.owner_run_id":                 "a run id, not a member",
 }
 
 // TestMergeClassifiesEveryMemberColumn fails when a column that can hold a

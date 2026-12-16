@@ -31,7 +31,7 @@ func init() {
 			WaitPoll:  d.Config.WaitPoll,
 		}
 		if gs, ok := d.Store.(grant.Store); ok {
-			cfg.Grants = &grant.Decider{Store: gs, Now: time.Now}
+			cfg.Grants = &grant.Decider{Store: gs, Now: time.Now, Actions: d.Config.AssistantActions}
 		}
 		if rec := d.memberEvents(); rec != nil {
 			cfg.Events = rec

@@ -428,7 +428,7 @@ func TestSyncRevokesStreamWhenAuthorizationIsLost(t *testing.T) {
 
 	// Protect the run: a non-owner collaborator may no longer steer it.
 	e.run.Protected = true
-	if err := e.store.UpdateRun(context.Background(), e.run); err != nil {
+	if err := e.store.SetRunProtected(context.Background(), e.run.ID, true); err != nil {
 		t.Fatal(err)
 	}
 

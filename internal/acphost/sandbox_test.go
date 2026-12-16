@@ -1,6 +1,7 @@
 package acphost
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"slices"
@@ -82,5 +83,46 @@ func TestCodexRequestUserInputIsRefused(t *testing.T) {
 	rec.waitIdle(t)
 	if reqs := ofKind(items(t, s), KindRequest); len(reqs) == 0 || slices.ContainsFunc(reqs, func(it Item) bool { return it.Request.Title != "Which branch?" }) {
 		t.Fatalf("requests %+v, want only the plain question", reqs)
+	}
+}
+
+// TestTitleNamesEachSessionBeforeItsFirstPrompt: a Title names a new,
+// resumed or loaded session with session/set_title before its first prompt.
+func TestTitleNamesEachSessionBeforeItsFirstPrompt(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		cfg      Config
+		noResume bool
+		want     []string
+	}{
+		{"new", Config{Title: "Assistant"}, false, []string{acp.AgentMethodSessionNew, methodSessionSetTitle, acp.AgentMethodSessionPrompt}},
+		{"resumed", Config{Title: "Assistant", SessionID: "s1"}, false, []string{acp.AgentMethodSessionResume, methodSessionSetTitle, acp.AgentMethodSessionPrompt}},
+		{"loaded", Config{Title: "Assistant", SessionID: "s1"}, true, []string{acp.AgentMethodSessionResume, acp.AgentMethodSessionLoad, methodSessionSetTitle, acp.AgentMethodSessionPrompt}},
+		{"untitled", Config{}, false, []string{acp.AgentMethodSessionNew, acp.AgentMethodSessionPrompt}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newMockAgent(t, loadFixture(t, "codex"))
+			if tc.noResume {
+				m.resume = func() *acp.RequestError { return acp.NewMethodNotFound(acp.AgentMethodSessionResume) }
+			}
+			s, rec := startMock(t, m, tc.cfg)
+			if _, err := s.Prompt(context.Background(), textPrompt("hello"), false, nil); err != nil {
+				t.Fatal(err)
+			}
+			rec.waitIdle(t)
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			got := slices.DeleteFunc(slices.Clone(m.methods), func(method string) bool { return method == acp.AgentMethodInitialize })
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("the agent got %v, want %v", got, tc.want)
+			}
+			if tc.cfg.Title == "" {
+				return
+			}
+			id := cmp.Or(tc.cfg.SessionID, m.sessionID())
+			if params := string(m.received[methodSessionSetTitle]); params != `{"sessionId":"`+id+`","title":"Assistant"}` {
+				t.Fatalf("%s params %s", methodSessionSetTitle, params)
+			}
+		})
 	}
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/secretstore"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/serverunit"
@@ -104,6 +105,19 @@ type Config struct {
 	TailnetAddr string
 	// StagingGitUnconfined is reported by server.info: git-view is off.
 	StagingGitUnconfined bool
+	// AssistantMemory is -assistant-memory, announced as
+	// protocol.FeatureAssistantMemory.
+	AssistantMemory bool
+	// AssistantScreens is -assistant-screens while AssistantMemory is on,
+	// announced as protocol.FeatureAssistantScreens.
+	AssistantScreens bool
+	// RewriteMemoryFiles re-renders the member's instruction files from
+	// memory. A Forget or Drop calls it after the purge commits, before it
+	// answers.
+	RewriteMemoryFiles func(ctx context.Context, member domain.MemberID) error
+	// RecordScreens appends screen items to the member's Assistant
+	// conversation, replacing the chips of the rule requests they name.
+	RecordScreens func(ctx context.Context, member domain.MemberID, screens []protocol.Screen) error
 
 	// MergedDir receives the home of each member a merge absorbs, in
 	// <MergedDir>/<merge id>/home (<data>/merged). Empty leaves homes in
@@ -117,6 +131,9 @@ type Config struct {
 	// member who is no admin, and a connector authorized by signing in
 	// with it act as that member. False refuses both.
 	EdgeReviewer bool
+	// AssistantActions is the server's assistant-actions option; a handler
+	// serves what it adds for the Assistant only with it on.
+	AssistantActions bool
 	// Name is the server's host name, as its edge refusals name it.
 	Name string
 
@@ -294,6 +311,7 @@ type Server struct {
 	controlAttaches map[string]map[string]controlAttach
 	controlAttachID atomic.Uint64
 	takeovers       takeoverCoordinator
+	draftNow        func() time.Time
 	acpViewersMu    sync.Mutex
 	acpViewers      map[domain.RunID]int
 

@@ -196,9 +196,9 @@ func (s *Scheduler) workspaceVariables(ctx context.Context, workspace domain.Wor
 	return explicitEnvironment(profile, ws, secrets)
 }
 
-// signInKeys are the variables that sign agent in, in mode, whatever its
+// SignInKeys are the variables that sign agent in, in mode, whatever its
 // login, as the installed agent names them.
-func signInKeys(agent string, mode domain.LaunchMode) []string {
+func SignInKeys(agent string, mode domain.LaunchMode) []string {
 	switch {
 	case agent == "claude":
 		return []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID",
@@ -220,7 +220,7 @@ func signsIn(env map[string]string, agent string, mode domain.LaunchMode) bool {
 // when it is 1, true, yes or on, in any case, and signs in by workload
 // identity federation only when both its rule and its organization are set.
 func signingKey(env map[string]string, agent string, mode domain.LaunchMode) string {
-	keys := signInKeys(agent, mode)
+	keys := SignInKeys(agent, mode)
 	if i := slices.IndexFunc(keys, func(key string) bool {
 		switch {
 		case strings.HasPrefix(key, "CLAUDE_CODE_USE_"):
@@ -251,7 +251,7 @@ func EnvironmentPays(login domain.LoginID, payer string) error {
 // file. Empty when nothing does.
 func (s *Scheduler) loginPayer(ctx context.Context, workspace domain.WorkspaceID, home domain.MemberID, agent string, profile harness.Profile, mode domain.LaunchMode) (string, error) {
 	var env map[string]string
-	if signInKeys(agent, mode) != nil {
+	if SignInKeys(agent, mode) != nil {
 		var err error
 		if env, err = s.workspaceVariables(ctx, workspace, profile); err != nil {
 			return "", err

@@ -151,6 +151,10 @@ type Config struct {
 	// AssistantAccess lets each member's assistant reach the reads behind
 	// the assistant-access option (docs/assistant.md#what-it-reads).
 	AssistantAccess bool
+	// AssistantActions lets each member's assistant offer, each on a card,
+	// the actions behind the assistant-actions option; it needs
+	// AssistantAccess.
+	AssistantActions bool
 	// ConfigPath is the options file the server read at start; server.edge
 	// reads its edge-url again to tell a move waiting for a restart.
 	ConfigPath string
@@ -162,6 +166,13 @@ type Config struct {
 	// The zero value keeps coordination enabled, which is the shipped
 	// default.
 	CoordinationDisabled bool
+	// AssistantMemory is -assistant-memory: the Assistant keeps memory and
+	// rules. Off, the server behaves as before release M1.
+	AssistantMemory bool
+	// AssistantScreens is -assistant-screens: the Assistant raises screens
+	// beyond the rule chip. It takes effect only while AssistantMemory is
+	// on.
+	AssistantScreens bool
 	// HarnessUpdateDisabled stops pre-launch harness updates. The zero
 	// value keeps them on, which is the shipped default.
 	HarnessUpdateDisabled bool
@@ -257,6 +268,7 @@ const (
 // Server is the assembled Aether server.
 type Server struct {
 	db        *store.DB
+	prefs     *preference.Service
 	log       *events.SQLiteLog
 	bus       *events.InProc
 	rt        runtime.Runtime
@@ -377,9 +389,18 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if s.db, err = openStore(StorePath(cfg.DataDir)); err != nil {
 		return nil, err
 	}
+	s.db.SetAssistantMemory(cfg.AssistantMemory)
 	preferences := preference.New(s.db, filepath.Join(cfg.DataDir, "preference-tombstones"))
+	s.prefs = preferences
 	if _, err = preferences.Restore(ctx); err != nil {
 		return nil, err
+	}
+	if cfg.AssistantMemory {
+		// A member whose preferences cannot be synced keeps them as they
+		// are; the others are synced and the server starts.
+		if syncErr := s.db.SyncAllPreferencesIntoMemory(ctx); syncErr != nil {
+			slog.Error("assistant memory: preferences not synced", "err", syncErr)
+		}
 	}
 	if s.log, err = events.OpenSQLiteLog(StorePath(cfg.DataDir)); err != nil {
 		return nil, err
@@ -443,6 +464,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		RemoveCheckout: removeAgentFiles,
 		VM:             vmCheckouts,
 		View:           s.gitView,
+		Refusals:       s.db,
 		OnBranchPublished: func(run domain.RunID, commit string, at time.Time) {
 			if s.sched == nil {
 				return
@@ -682,6 +704,11 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		DeleteWorkspace: workspaces.Delete,
 
 		StagingGitUnconfined: !cfg.GitView,
+		AssistantMemory:      cfg.AssistantMemory,
+		AssistantScreens:     cfg.AssistantMemory && cfg.AssistantScreens,
+	}
+	if cfg.AssistantScreens && !cfg.AssistantMemory {
+		slog.Warn("assistant-screens is on but assistant-memory is off; screens stay off until assistant-memory is on")
 	}
 	if err = s.db.AssistantOptionsAtStart(ctx, cfg.AssistantSandbox, cfg.AssistantWake); err != nil {
 		return nil, err
@@ -707,7 +734,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			return s.wake.Cancel(ctx, member, cause)
 		}
 	}
-	s.assistant = assistant.New(assistant.Config{
+	assistantCfg := assistant.Config{
 		Dir:             assistantDir,
 		Store:           s.db,
 		Runs:            s.sched,
@@ -715,6 +742,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Caller:          func(member domain.MemberID) tools.Caller { return s.ssh.AssistantLocal(member) },
 		Bus:             s.bus,
 		Preferences:     preferences,
+		Memory:          cfg.AssistantMemory,
 		ConnectorScopes: sshd.ConnectorScopes,
 		QuestionScopes:  sshd.QuestionAnswerScopes,
 		Events:          memberEvents,
@@ -724,6 +752,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			return s.ssh.ConnectorGrantScopes(ctx, member, id)
 		},
 		Access:    cfg.AssistantAccess,
+		Actions:   cfg.AssistantActions,
+		Rules:     s.db,
+		Snapshots: s.git,
 		WakeReads: s.db,
 		Picks:     picks,
 		Contexts:  s.db,
@@ -748,12 +779,32 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			run func() (json.RawMessage, *protocol.Error)) (json.RawMessage, *protocol.Error) {
 			return s.ssh.AuditAssistantWrite(ctx, member, method, params, run)
 		},
-	})
+	}
+	// Rules saved while -assistant-memory was on keep loading and stay on
+	// the Rules page after it is switched off; with none saved, both answer
+	// as if M1 were not there.
+	memory := assistant.StoreMemory{DB: s.db}
+	assistantCfg.MemoryIndex = memory
+	if !cfg.AssistantMemory {
+		used, uerr := s.db.AssistantMemoryUsed(ctx)
+		if uerr != nil {
+			return nil, fmt.Errorf("server: %w", uerr)
+		}
+		assistantCfg.MemoryNeverOn = !used
+	}
+	sshCfg.Services.MemberRules = s.db
+	if cfg.AssistantMemory {
+		assistantCfg.MemoryStore = memory
+	}
+	s.assistant = assistant.New(assistantCfg)
 	sshCfg.Services.Assistant = s.assistant
+	sshCfg.RewriteMemoryFiles = s.assistant.RewriteMemoryFiles
+	sshCfg.RecordScreens = s.assistant.RecordScreens
 	sshCfg.Services.Disk = s.disk
 	sshCfg.Services.Log = cfg.Log
 	sshCfg.Services.Preferences = preferences
 	sshCfg.EdgeReviewer = cfg.EdgeReviewer
+	sshCfg.AssistantActions = cfg.AssistantActions
 	sshCfg.ConfigPath = cfg.ConfigPath
 	sshCfg.Services.Usage = cfg.Usage
 	if sshCfg.Services.Usage == nil {
@@ -1226,6 +1277,11 @@ func (s *Server) Run(ctx context.Context) error {
 		ticker := time.NewTicker(sweepInterval)
 		defer ticker.Stop()
 		sweep(runCtx, s.db, s.assistant, ticker.C, time.Now)
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		expireMemory(runCtx, s.db, s.prefs)
 	}()
 	go func() {
 		defer wg.Done()

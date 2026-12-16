@@ -23,6 +23,9 @@ import (
 type DB struct {
 	db     *sql.DB
 	spares bool
+	memory *memorySettings
+	// ruleEntries keeps the rules/ entry of each member rule.
+	ruleEntries ruleEntries
 }
 
 var _ Store = (*DB)(nil)
@@ -30,7 +33,9 @@ var _ Store = (*DB)(nil)
 // WithSpares returns a handle on the same database whose run snapshot reads,
 // GetRun and the run lists, include spare runs. Only the scheduler, which
 // owns spares, takes this handle.
-func (d *DB) WithSpares() *DB { return &DB{db: d.db, spares: true} }
+func (d *DB) WithSpares() *DB {
+	return &DB{db: d.db, spares: true, memory: d.memory, ruleEntries: d.ruleEntries}
+}
 
 // Open opens (creating if necessary) the SQLite database at path, enables
 // foreign keys and WAL, and applies any pending migrations. The file is
@@ -68,7 +73,10 @@ func Open(path string) (*DB, error) {
 		db.Close() //nolint:errcheck // migrate error takes precedence
 		return nil, err
 	}
-	return &DB{db: db}, nil
+	d := &DB{db: db, memory: &memorySettings{}}
+	d.RegisterMemoryPurgeHook(holdRulesForPurgeTx)
+	d.RegisterMemoryHoldCheck(rulesKeepRestrictionTx)
+	return d, nil
 }
 
 // OpenReadOnly opens the database at path for reading alone: it creates
@@ -83,7 +91,7 @@ func OpenReadOnly(path string) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: open %s: %w", path, err)
 	}
-	return &DB{db: db}, nil
+	return &DB{db: db, memory: &memorySettings{}}, nil
 }
 
 // Close closes the underlying database.

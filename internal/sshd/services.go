@@ -86,6 +86,8 @@ type Services struct {
 	Dictation DictationService
 	// Questions keeps the questions sessions ask their owners.
 	Questions QuestionService
+	// MemberRules keeps each member's rules for the Rules page.
+	MemberRules MemberRuleService
 	// Log reads the running server's own log, redacted as it was written.
 	Log LogReader
 }

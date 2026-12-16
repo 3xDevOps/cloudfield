@@ -206,21 +206,68 @@ func (a *Agent) callTool(ctx, turn context.Context, name, args string) string {
 		return head + "error: the session named no MCP server\n"
 	}
 	b := bridges[0]
+	if a.fix.CodexCalls {
+		return a.codexCall(ctx, turn, b, name, input, head)
+	}
 	id, tool := "mcp-"+rand.Text(), "mcp__"+b.name+"__"+name
 	a.update(ctx, claudeUpdate(map[string]any{"sessionUpdate": "tool_call", "toolCallId": id, "kind": "other", "title": tool,
 		"status": "pending", "rawInput": input}, "", tool))
 	res, err := b.session.CallTool(turn, &mcp.CallToolParams{Name: name, Arguments: input})
-	status, out := "completed", head+"ok\n"
+	update := map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "completed"}
+	out := head + "ok\n"
 	switch {
 	case err != nil:
-		status, out = "failed", head+"error: "+clip(err.Error())+"\n"
+		update["status"], out = "failed", head+"error: "+clip(err.Error())+"\n"
 	case res.IsError:
-		status, out = "failed", head+"error\n"+describe(res.Content)
+		said := failedText(res.Content)
+		update["status"], update["rawOutput"] = "failed", said
+		update["content"] = []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": "```\n" + said + "\n```"}}}
+		out = head + "error\n" + describe(res.Content)
 	default:
 		out += describe(res.Content)
 	}
-	a.update(ctx, claudeUpdate(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": id, "status": status}, "", tool))
+	a.update(ctx, claudeUpdate(update, "", tool))
 	return out
+}
+
+// codexCall plays callTool as codex-acp 2.13.0 reports an MCP call.
+func (a *Agent) codexCall(ctx, turn context.Context, b bridge, name string, input map[string]any, head string) string {
+	id, title := "mcp-"+rand.Text(), b.name+": "+name
+	raw := map[string]any{"server": b.name, "tool": name, "arguments": input}
+	a.update(ctx, claudeUpdate(map[string]any{"sessionUpdate": "tool_call", "toolCallId": id, "kind": "execute", "title": title,
+		"status": "in_progress", "rawInput": raw}, "", ""))
+	res, err := b.session.CallTool(turn, &mcp.CallToolParams{Name: name, Arguments: input})
+	update := map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": id, "title": title, "status": "completed", "rawInput": raw}
+	out := head + "ok\n"
+	switch {
+	case err != nil:
+		update["status"], update["rawOutput"] = "failed", map[string]any{"result": nil, "error": map[string]any{"message": err.Error()}}
+		out = head + "error: " + clip(err.Error()) + "\n"
+	case res.IsError:
+		update["status"], update["rawOutput"] = "failed", map[string]any{"result": res, "error": nil}
+		out = head + "error\n" + describe(res.Content)
+	default:
+		update["rawOutput"] = map[string]any{"result": res, "error": nil}
+		out += describe(res.Content)
+	}
+	a.update(ctx, claudeUpdate(update, "", ""))
+	return out
+}
+
+// failedText is the text Claude Code gives claude-agent-acp for an MCP
+// result with isError: its text blocks joined by a space, or "Unknown
+// error". The adapter sends it as rawOutput and, fenced, as content.
+func failedText(content []mcp.Content) string {
+	var texts []string
+	for _, c := range content {
+		if t, ok := c.(*mcp.TextContent); ok {
+			texts = append(texts, t.Text)
+		}
+	}
+	if len(texts) == 0 {
+		return "Unknown error"
+	}
+	return strings.Join(texts, " ")
 }
 
 func (a *Agent) rawCall(turn context.Context, method, params string) string {

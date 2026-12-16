@@ -105,8 +105,11 @@ func (s *Scheduler) storePublishRefusalsLocked(ctx context.Context, run domain.R
 		return true
 	})
 	if published {
+		_, hourly := ctx.Value(hourlyPassKey{}).(bool)
 		for _, row := range held {
-			s.dropPublishRefusalLocked(ctx, workspace, row, publishedNote)
+			if !hourly || row.Outcome != domain.PublishCheckoutKept {
+				s.dropPublishRefusalLocked(ctx, workspace, row, publishedNote)
+			}
 		}
 		return
 	}
@@ -286,7 +289,7 @@ func (s *Scheduler) retryRefusedPublish(ctx context.Context, run domain.RunID, r
 			}
 			s.setPublishRefusalLocked(ctx, r.WorkspaceID, run, row.Outcome, found[0])
 		case row.Outcome.Failed() && len(found) == 0:
-			row.Failure = boundedError(err)
+			row.Failure = boundedError(gitengine.ReasonText(err))
 			s.setPublishRefusalLocked(ctx, r.WorkspaceID, run, row.Outcome, row)
 			slog.Warn("scheduler: retry a failed publish", "run", run, "repo", row.Key, "error", err)
 		default:

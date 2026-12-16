@@ -129,7 +129,7 @@ func (s *Scheduler) removeCheckoutByRule(ctx context.Context, r *domain.Run, evi
 			return errors.Join(err, fmt.Errorf("scheduler: read session %s's unpublished branches: %w", r.ID, listErr))
 		}
 		kept := slices.DeleteFunc(held, func(h domain.PublishRefusal) bool { return h.Outcome != domain.PublishCheckoutKept || h.Key == r.ID })
-		failure := boundedError(fmt.Errorf("%s: %w", keptCheckFailed, checkErr))
+		failure := boundedError(keptCheckFailed + ": " + gitengine.ReasonText(checkErr))
 		s.recordKeptCheckouts(ctx, r, append(kept, domain.PublishRefusal{Key: r.ID, Outcome: domain.PublishCheckoutKept, Failure: failure}))
 		return err
 	}
@@ -153,7 +153,7 @@ func (s *Scheduler) removeCheckoutByRule(ctx context.Context, r *domain.Run, evi
 	for _, f := range gitengine.FinalFailures(err) {
 		if f.Outcome == domain.PublishCheckoutKept {
 			row := f.PublishRefusal
-			row.Failure = boundedError(f.Err)
+			row.Failure = boundedError(row.Failure)
 			kept = append(kept, row)
 		}
 	}
@@ -286,6 +286,11 @@ func (s *Scheduler) keptRuns(ctx context.Context) ([]domain.RunID, error) {
 	return runs, nil
 }
 
+// hourlyPassKey marks retryKept's context: a publish in it leaves the kept
+// checkout rows to the removal that follows in the same pass, so a reader
+// never finds a kept checkout gone and then kept anew.
+type hourlyPassKey struct{}
+
 // retryKept is goRetryKept's pass over run.
 func (s *Scheduler) retryKept(ctx context.Context, run domain.RunID) error {
 	r, release, err := s.holdKept(ctx, run)
@@ -298,6 +303,7 @@ func (s *Scheduler) retryKept(ctx context.Context, run domain.RunID) error {
 	if elsewhere(r) || !r.Status.Terminal() {
 		return nil
 	}
+	ctx = context.WithValue(ctx, hourlyPassKey{}, true)
 	if err = s.retryHeld(ctx, r); err != nil {
 		return err
 	}

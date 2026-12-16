@@ -239,7 +239,7 @@ type VMState struct {
 
 // Profile converts a generic definition to a launch profile. The registry
 // entry of the same name still supplies what is not part of the argv:
-// EnvPassthrough, Env, PermissionEnv, ACPMode, ModelArgs, ModelEnv and the
+// EnvPassthrough, ConfigEnv, Env, PermissionEnv, ACPMode, ModelArgs, ModelEnv and the
 // effort settings.
 func (d Definition) Profile() Profile {
 	p := Profile{
@@ -254,6 +254,7 @@ func (d Definition) Profile() Profile {
 	}
 	if registered, ok := profiles[d.Name]; ok {
 		p.EnvPassthrough = append([]string(nil), registered.EnvPassthrough...)
+		p.ConfigEnv = slices.Clone(registered.ConfigEnv)
 		p.Env = maps.Clone(registered.Env)
 		p.PermissionEnv = maps.Clone(registered.PermissionEnv)
 		p.VMState = slices.Clone(registered.VMState)
@@ -317,6 +318,10 @@ type Profile struct {
 	// EnvPassthrough names server environment variables copied into run
 	// containers when set; keys are never baked into images.
 	EnvPassthrough []string
+	// ConfigEnv names the variables the agent reads to find its config,
+	// login, profile or login broker: a workspace setting one chooses
+	// which sign-in a session uses.
+	ConfigEnv []string
 	// Env are fixed variables the CLI needs to start at all; a workspace
 	// variable never overrides them.
 	Env map[string]string
@@ -325,6 +330,9 @@ type Profile struct {
 	// CredentialPaths is the allowlist of paths an account share exposes from
 	// the owner's home. Resolve them with LoginPaths.
 	CredentialPaths []string
+	// ProjectSettings are the checkout-relative files the agent reads as a
+	// project's own settings, which can choose how it signs in.
+	ProjectSettings []string
 	// InstallPaths are home-relative directories the ~/.local/bin launcher
 	// links into, mounted read-only when a launch borrows the owner's install.
 	InstallPaths []string
@@ -505,6 +513,7 @@ var profiles = map[string]Profile{
 			// Claude Code's own /btw runs no hook and starts no MCP server.
 			"--settings", `{"disableAllHooks":true}`, "--strict-mcp-config"},
 		EnvPassthrough: []string{"ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"},
+		ConfigEnv:      []string{"CLAUDE_CONFIG_DIR", "ANTHROPIC_CONFIG_DIR", "ANTHROPIC_PROFILE"},
 		// Claude Code refuses --dangerously-skip-permissions as root unless the
 		// environment declares a sandbox; the run container is one.
 		// Claude Code reruns a model call that ended without text, as Aether's
@@ -518,6 +527,7 @@ var profiles = map[string]Profile{
 			"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_ENABLE_TODO_TOOLS": "1",
 			"CLAUDE_CODE_UPFRONT_TOOLS": "TaskCreate,TaskUpdate,TaskList,TaskGet"},
 		CredentialPaths: []string{".claude/.credentials.json"},
+		ProjectSettings: []string{".claude/settings.json", ".claude/settings.local.json"},
 		// The native installer links ~/.local/bin/claude, by absolute
 		// path, to ~/.local/share/claude/versions/<version>.
 		InstallPaths: []string{".local/share/claude"},
@@ -577,7 +587,9 @@ var profiles = map[string]Profile{
 		// permissions and refuses permission flags.
 		ResumeArgs:      []string{"codex", "resume", SessionPlaceholder, TaskPlaceholder},
 		EnvPassthrough:  []string{"CODEX_API_KEY", "OPENAI_API_KEY"},
+		ConfigEnv:       []string{"CODEX_HOME", "CODEX_SQLITE_HOME"},
 		CredentialPaths: []string{".codex/auth.json"},
+		ProjectSettings: []string{".codex/config.toml"},
 		VMState:         []VMState{{Dir: ".codex/vm-sqlite", Env: "CODEX_SQLITE_HOME"}},
 		LocalRoot:       ".codex",
 		DenyNames:       []string{"auth.json", "keychain", "token.json"},
@@ -609,7 +621,9 @@ var profiles = map[string]Profile{
 		EffortArgs:       []string{"--thinking", EffortPlaceholder},
 		EffortLevels:     []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"},
 		EnvPassthrough:   []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY"},
+		ConfigEnv:        []string{"PI_CODING_AGENT_DIR"},
 		CredentialPaths:  []string{".pi/agent/auth.json"},
+		ProjectSettings:  []string{".pi/settings.json"},
 		LocalRoot:        ".pi",
 		DenyNames:        []string{"auth.json", "oauth.json"},
 		InstructionArgs:  []string{"--append-system-prompt", InstructionsPlaceholder},
@@ -648,6 +662,8 @@ var profiles = map[string]Profile{
 		EffortArgs:     []string{"--thinking=" + EffortPlaceholder},
 		EffortLevels:   []string{"off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"},
 		EnvPassthrough: []string{"ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "OPENAI_API_KEY"},
+		ConfigEnv: []string{"PI_CONFIG_DIR", "PI_CODING_AGENT_DIR", "OMP_PROFILE", "PI_PROFILE",
+			"OMP_AUTH_BROKER_URL", "OMP_AUTH_BROKER_TOKEN", "OMP_AUTH_BROKER_SNAPSHOT_TTL_MS"},
 		// omp keeps its login in a SQLite WAL database beside its config,
 		// and a WAL database cannot be shared file by file. In session VMs
 		// omp uses the XDG layout, which moves every database it keeps out
@@ -683,7 +699,9 @@ var profiles = map[string]Profile{
 		ResumeArgs:      []string{"opencode", "--session=" + SessionPlaceholder},
 		PermissionEnv:   map[string]string{"OPENCODE_CONFIG_CONTENT": `{"permission":"allow"}`},
 		EnvPassthrough:  []string{"ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL"},
+		ConfigEnv:       []string{"OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCODE_DB"},
 		CredentialPaths: []string{".local/share/opencode/auth.json"},
+		ProjectSettings: []string{"opencode.json", "opencode.jsonc"},
 		VMState:         []VMState{{Dir: ".local/share/opencode/vm-db", Env: "OPENCODE_DB", File: "opencode.db"}},
 		LocalRoot:       ".config/opencode",
 		DenyNames:       []string{"auth.json", "token.json", "tokens.json"},
@@ -738,10 +756,12 @@ var profiles = map[string]Profile{
 		InstructionEnv:   map[string]string{"COPILOT_CUSTOM_INSTRUCTIONS_DIRS": CoordPlaceholder},
 		InstructionsFile: "aether.instructions.md",
 		EnvPassthrough:   []string{"COPILOT_GITHUB_TOKEN", "COPILOT_PROVIDER_BASE_URL", "COPILOT_PROVIDER_API_KEY"},
+		ConfigEnv:        []string{"COPILOT_HOME"},
 		// With no system keychain, as in a run container, copilot login keeps
 		// the token in config.json. Copilot replaces it by rename, but it is
 		// not pinned: whether Copilot can write it as a mount is unverified.
 		CredentialPaths: []string{".copilot/config.json"},
+		ProjectSettings: []string{".github/copilot/settings.json", ".github/copilot/settings.local.json", ".claude/settings.json", ".claude/settings.local.json"},
 		// The session index ~/.copilot/session-store.db sits beside the
 		// login, and COPILOT_HOME moves both. The login is a GitHub OAuth
 		// app token, which no use invalidates, so a copy of it is safe.
@@ -770,7 +790,9 @@ var profiles = map[string]Profile{
 		// --include-directories entry, and GEMINI_CLI_TRUST_WORKSPACE covers
 		// only the working directory.
 		EnvPassthrough:  []string{"GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"},
+		ConfigEnv:       []string{"GEMINI_CLI_HOME"},
 		CredentialPaths: []string{".gemini/oauth_creds.json", ".gemini/.env"},
+		ProjectSettings: []string{".gemini/settings.json", ".gemini/.env"},
 		// Gemini writes oauth_creds.json to a temporary file and renames it
 		// over the old one, and rewrites it in place when that rename fails.
 		PinnedLogins:  []string{".gemini/oauth_creds.json"},
@@ -790,7 +812,9 @@ var profiles = map[string]Profile{
 		Capabilities:    Capabilities{Hooks: HooksByHand, IdleWake: true, TypedWake: true, EnhancedDefault: true},
 		ModelArgs:       []string{"--model", ModelPlaceholder},
 		EnvPassthrough:  []string{"CURSOR_API_KEY"},
+		ConfigEnv:       []string{"CURSOR_CONFIG_DIR"},
 		CredentialPaths: []string{".config/cursor/auth.json"},
+		ProjectSettings: []string{".cursor/cli.json"},
 		VMState: []VMState{
 			{Dir: ".cursor/ai-tracking"},
 			{Dir: ".local/state/cursor/agent-stores", Env: "CURSOR_AGENT_STORE_DIR"},
@@ -845,6 +869,22 @@ func Profiles() []Profile {
 	}
 	slices.SortFunc(out, func(a, b Profile) int { return strings.Compare(a.Name, b.Name) })
 	return out
+}
+
+// AgentConfigPaths lists every profile's ProjectSettings, CredentialPaths
+// and AccountConfig file: the paths that set how a supported agent runs
+// or signs in.
+func AgentConfigPaths() []string {
+	var out []string
+	for _, p := range profiles {
+		out = append(out, p.ProjectSettings...)
+		out = append(out, p.CredentialPaths...)
+		if p.AccountConfig != nil {
+			out = append(out, p.AccountConfig.File)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // SetupHarnesses lists the harnesses that may drive environment setup, in

@@ -64,3 +64,67 @@ func TestServerRefusesWakeWithoutSandbox(t *testing.T) {
 		}
 	}
 }
+
+func TestServerRefusesWakeWithMemory(t *testing.T) {
+	hostProcess = func() serverupdate.Host {
+		return serverupdate.Host{UnderSystemd: func() bool { return false }}
+	}
+	t.Cleanup(func() { hostProcess = serverupdate.HostProcess })
+	logger := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(logger) })
+	t.Setenv(selfupdate.OptOutEnv, "1")
+	const want = "assistant-wake and assistant-memory cannot both be on yet: set assistant-wake=false or assistant-memory=false"
+
+	dir := t.TempDir()
+	empty := filepath.Join(dir, "empty.conf")
+	if err := serversetup.WriteConfig(empty, map[string]string{}); err != nil {
+		t.Fatal(err)
+	}
+	both := filepath.Join(dir, "both.conf")
+	if err := serversetup.WriteConfig(both, map[string]string{
+		"assistant-sandbox": "true", "assistant-wake": "true", "assistant-memory": "true",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dataDir := filepath.Join(dir, "data")
+	for name, args := range map[string][]string{
+		"flags":            {"--config", empty, "--data-dir", dataDir, "--assistant-sandbox", "--assistant-wake", "--assistant-memory"},
+		"config file keys": {"--config", both, "--data-dir", dataDir},
+	} {
+		if err := serve(args); err == nil || err.Error() != want {
+			t.Errorf("%s: serve = %v, want %q", name, err, want)
+		}
+	}
+}
+
+func TestServerRefusesWakeWithActions(t *testing.T) {
+	hostProcess = func() serverupdate.Host {
+		return serverupdate.Host{UnderSystemd: func() bool { return false }}
+	}
+	t.Cleanup(func() { hostProcess = serverupdate.HostProcess })
+	logger := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(logger) })
+	t.Setenv(selfupdate.OptOutEnv, "1")
+	const want = "assistant-wake and assistant-actions cannot both be on yet: set assistant-wake=false or assistant-actions=false"
+
+	dir := t.TempDir()
+	empty := filepath.Join(dir, "empty.conf")
+	if err := serversetup.WriteConfig(empty, map[string]string{}); err != nil {
+		t.Fatal(err)
+	}
+	both := filepath.Join(dir, "both.conf")
+	if err := serversetup.WriteConfig(both, map[string]string{
+		"assistant-sandbox": "true", "assistant-wake": "true", "assistant-access": "true", "assistant-actions": "true",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dataDir := filepath.Join(dir, "data")
+	for name, args := range map[string][]string{
+		"flags":            {"--config", empty, "--data-dir", dataDir, "--assistant-sandbox", "--assistant-wake", "--assistant-access", "--assistant-actions"},
+		"config file keys": {"--config", both, "--data-dir", dataDir},
+	} {
+		if err := serve(args); err == nil || err.Error() != want {
+			t.Errorf("%s: serve = %v, want %q", name, err, want)
+		}
+	}
+}

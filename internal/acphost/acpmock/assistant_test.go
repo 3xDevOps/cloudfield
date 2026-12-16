@@ -183,6 +183,80 @@ func TestScriptedAssistantCallsAToolThroughTheBridge(t *testing.T) {
 	}
 }
 
+type refusingCaller struct{ message string }
+
+func (c refusingCaller) Call(context.Context, string, json.RawMessage) (json.RawMessage, *protocol.Error) {
+	return nil, &protocol.Error{Code: protocol.CodeDenied, Message: c.message}
+}
+
+// TestScriptedAssistantReportsARefusalAsClaudeAgentACPDoes: a failed MCP
+// call updates its tool call with the refusal as rawOutput and, fenced,
+// as content, as claude-agent-acp does for a client that is not AIR.
+func TestScriptedAssistantReportsARefusalAsClaudeAgentACPDoes(t *testing.T) {
+	const refusal = "workspace.list: only you list these"
+	s := startScripted(t)
+	s.request("initialize", map[string]any{"protocolVersion": 1})
+	s.request("session/new", map[string]any{"cwd": "/", "mcpServers": bridgeServers(toolSocket(t, refusingCaller{refusal}))})
+	var update map[string]any
+	for _, line := range s.request("session/prompt", map[string]any{"sessionId": "s",
+		"prompt": []map[string]string{{"type": "text", "text": "call aether_list_workspaces {}"}}}) {
+		var msg struct {
+			Params struct {
+				Update map[string]any `json:"update"`
+			} `json:"params"`
+		}
+		if json.Unmarshal([]byte(line), &msg) == nil && msg.Params.Update["sessionUpdate"] == "tool_call_update" {
+			update = msg.Params.Update
+		}
+	}
+	content, _ := json.Marshal(update["content"])
+	if update["status"] != "failed" || update["rawOutput"] != refusal ||
+		string(content) != `[{"content":{"text":"`+"```\\n"+refusal+"\\n```"+`","type":"text"},"type":"content"}]` {
+		t.Fatalf("tool_call_update = %+v, content %s", update, content)
+	}
+}
+
+// answeringCaller answers each method from answers and records the
+// parameters it was called with, in order.
+type answeringCaller struct {
+	answers map[string]string
+	mu      sync.Mutex
+	calls   []string
+}
+
+func (c *answeringCaller) Call(_ context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+	c.mu.Lock()
+	c.calls = append(c.calls, method+" "+string(params))
+	c.mu.Unlock()
+	if a, ok := c.answers[method]; ok {
+		return json.RawMessage(a), nil
+	}
+	return json.RawMessage(`{}`), nil
+}
+
+func TestScriptedAssistantCallsANamedTool(t *testing.T) {
+	caller := &answeringCaller{answers: map[string]string{
+		protocol.MethodRunGet: `{"run":{"id":"run-b1","workspace_id":"ws-shop","title":"Fix the orders test","status":"running"}}`,
+	}}
+	socket := toolSocket(t, caller)
+	s := startScripted(t)
+	s.request("initialize", map[string]any{"protocolVersion": 1})
+	s.request("session/new", map[string]any{"cwd": "/", "mcpServers": bridgeServers(socket)})
+	out := s.prompt("s", "call aether_get_session {\"run_id\":\"run-b1\"}\ncall aether_list_workspaces {}")
+	first, second := strings.Index(out, "call aether_get_session: ok"), strings.Index(out, "call aether_list_workspaces: ok")
+	if first < 0 || second < first {
+		t.Fatalf("the two calls did not reply in order:\n%s", out)
+	}
+	if !strings.Contains(out, "Fix the orders test") {
+		t.Errorf("the reply lacks the tool's text:\n%s", out)
+	}
+	caller.mu.Lock()
+	defer caller.mu.Unlock()
+	if len(caller.calls) == 0 || !strings.HasPrefix(caller.calls[0], protocol.MethodRunGet+" ") || !strings.Contains(caller.calls[0], `"run_id":"run-b1"`) {
+		t.Errorf("the first call reached the server as %q, want run.get with run_id run-b1", caller.calls)
+	}
+}
+
 func TestScriptedAssistantKeepsTheBridgeAfterResume(t *testing.T) {
 	socket := toolSocket(t, &recordingCaller{})
 	for _, method := range []string{"session/resume", "session/load"} {

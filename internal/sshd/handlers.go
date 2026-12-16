@@ -53,6 +53,20 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	if s.cfg.Logins != nil && s.cfg.LoginSignIns != nil {
 		features = append(features, protocol.FeatureCodexLogins, protocol.FeatureLogins, protocol.FeatureLoginsPerUseUnshared, protocol.FeatureLoginsShareChoice)
 	}
+	if s.cfg.AssistantMemory {
+		features = append(features, protocol.FeatureAssistantMemory)
+		if s.cfg.AssistantScreens {
+			features = append(features, protocol.FeatureAssistantScreens)
+		}
+	} else if rules := s.cfg.Services.MemberRules; rules != nil {
+		has, err := rules.HasMemberRules(ctx, member)
+		if err != nil {
+			return nil, rpcError(err)
+		}
+		if has {
+			features = append(features, protocol.FeatureAssistantRules)
+		}
+	}
 	floor := s.minClient()
 	return protocol.ServerInfoResult{
 		ServerVersion:         s.cfg.release,
@@ -157,6 +171,15 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	if p.WorkspaceID == "" || p.Harness == "" {
 		return nil, invalidParams("workspace_id and harness are required")
 	}
+	if perr = s.launchAdditions(ctx, p); perr != nil {
+		return nil, perr
+	}
+	assistantCard := fromAssistant(ctx) && s.assistantActions()
+	if assistantCard {
+		if perr = s.assistantLaunchCard(ctx, member, params, p); perr != nil {
+			return nil, perr
+		}
+	}
 	mode := domain.LaunchMode(p.Mode)
 	if mode != "" && !mode.Valid() {
 		return nil, invalidParams("invalid mode: " + p.Mode)
@@ -205,7 +228,7 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	// A launch that waited for room is tried again with the client its
 	// first try recorded here.
 	switch {
-	case prompts == "":
+	case prompts == "" || assistantCard:
 		p.Client = ""
 	case attemptOf(ctx) == nil:
 		if p.Client, perr = autoAllowClient(ctx, protocol.MethodRunLaunch, p.Client); perr != nil {
@@ -578,6 +601,7 @@ func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
 		if l, ok := s.cfg.Runs.Liveness(run.ID); ok {
 			out.Liveness = protocol.RunLivenessFromDomain(l)
 		}
+		out.TurnStartedAt = s.currentTurn(run.ID)
 		out.PendingInputs = s.cfg.Runs.PendingInputs(run.ID)
 		// Only a request this record lists counts, and none while the
 		// session is paused, which needs nobody. A Background run has no
@@ -596,6 +620,9 @@ func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
 		}
 		out.Switching = string(s.cfg.Runs.Switching(run.ID))
 		out.PublishRefusals = s.cfg.Runs.PublishRefusals(context.Background(), run)
+	}
+	if run.Status.Live() {
+		out.CheckoutRefused = s.checkoutRefused(context.Background(), run.ID)
 	}
 	if s.cfg.Control != nil {
 		if holder, ok := s.cfg.Control.Status(string(run.ID)); ok {
@@ -629,6 +656,9 @@ func (s *Server) runKill(ctx context.Context, member domain.MemberID, params jso
 }
 
 func (s *Server) runRelease(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
+	if fromAssistant(ctx) {
+		return s.assistantRelease(ctx, member, params)
+	}
 	return s.runAct(ctx, member, params, s.cfg.Runs.Release)
 }
 

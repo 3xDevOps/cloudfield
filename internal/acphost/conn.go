@@ -37,6 +37,10 @@ var (
 
 const methodSteering = "_session/steering"
 
+// methodSessionSetTitle sets a session's title. codex-acp starts no title
+// turn of its own for a session titled this way before its first prompt.
+const methodSessionSetTitle = "session/set_title"
+
 // deliveryMarker is fed to the SDK ahead of the agent's output and never
 // sent on the wire. The SDK hands every notification to the handler with one
 // context, which it cancels only once the notifications read before the

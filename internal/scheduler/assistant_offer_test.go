@@ -13,47 +13,84 @@ import (
 // Assistant's session calls aether.
 const cloudfieldPrefix = "mcp__aether__"
 
-// codexPermittedBuiltins are the built-in tools docs/assistant.md says a
-// sandboxed Codex may keep: its MCP resource reads, request_user_input, and
-// tool_search or its JavaScript exec.
-var codexPermittedBuiltins = []string{
-	"list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource",
-	"request_user_input", "tool_search", "exec",
-}
+// codexResourceReads are the tools Codex adds for reading the resources of
+// the session's MCP servers whenever it has one, which no setting turns off.
+// The bridge is the Assistant's only MCP server.
+var codexResourceReads = []string{"list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"}
+
+// claudeDeferredPlaceholder is the entry Claude Code adds to its tool list
+// with defer_loading set. A deferred definition reaches the model only
+// through a tool search, which no Assistant request offers, and Claude Code
+// runs no tool of that name.
+const claudeDeferredPlaceholder = "DeferredToolPlaceholder"
 
 type toolEntry struct {
-	Type  string      `json:"type"`
-	Name  string      `json:"name"`
-	Tools []toolEntry `json:"tools"`
+	Type         string      `json:"type"`
+	Name         string      `json:"name"`
+	DeferLoading bool        `json:"defer_loading"`
+	Tools        []toolEntry `json:"tools"`
 }
 
 // offeredTool is one tool a model request offers: Namespace names the
 // namespace entry of an OpenAI Responses request that nests it, empty for a
-// top-level tool, and Name is its name, or its type when it has none.
-type offeredTool struct{ Namespace, Name string }
+// top-level tool, Name is its name, or its type when it has none, Deferred
+// is whether an Anthropic Messages request defers its definition, and
+// Searched is whether a Responses request offers it as the output of an
+// earlier tool_search call rather than in its tool list.
+type offeredTool struct {
+	Namespace, Name string
+	Deferred        bool
+	Searched        bool
+}
 
-func (o offeredTool) qualified() string { return o.Namespace + o.Name }
+// qualified names the tool as the model calls it: a namespace and its child
+// joined by one "__", and a child of Codex's default namespace "functions"
+// by its own name.
+func (o offeredTool) qualified() string {
+	if o.Namespace == "" || o.Namespace == "functions" {
+		return o.Name
+	}
+	return strings.TrimSuffix(o.Namespace, "__") + "__" + o.Name
+}
 
 // offeredTools decodes the tools of an Anthropic Messages or OpenAI
-// Responses request body.
+// Responses request body: those it lists or adds in an additional_tools
+// input item, and those its tool_search outputs return.
 func offeredTools(body []byte) ([]offeredTool, error) {
 	var req struct {
 		Tools []toolEntry `json:"tools"`
+		Input []struct {
+			Type  string      `json:"type"`
+			Tools []toolEntry `json:"tools"`
+		} `json:"input"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil, fmt.Errorf("decode the model request: %w", err)
 	}
-	var out []offeredTool
-	for _, e := range req.Tools {
-		if e.Type != "namespace" {
-			out = append(out, offeredTool{Name: cmp.Or(e.Name, e.Type)})
-			continue
-		}
-		for _, inner := range e.Tools {
-			out = append(out, offeredTool{Namespace: e.Name, Name: cmp.Or(inner.Name, inner.Type)})
+	out := entryTools(req.Tools, false)
+	for _, item := range req.Input {
+		switch item.Type {
+		case "additional_tools":
+			out = append(out, entryTools(item.Tools, false)...)
+		case "tool_search_output":
+			out = append(out, entryTools(item.Tools, true)...)
 		}
 	}
 	return out, nil
+}
+
+func entryTools(entries []toolEntry, searched bool) []offeredTool {
+	var out []offeredTool
+	for _, e := range entries {
+		if e.Type != "namespace" {
+			out = append(out, offeredTool{Name: cmp.Or(e.Name, e.Type), Deferred: e.DeferLoading, Searched: searched})
+			continue
+		}
+		for _, inner := range e.Tools {
+			out = append(out, offeredTool{Namespace: e.Name, Name: cmp.Or(inner.Name, inner.Type), Searched: searched})
+		}
+	}
+	return out
 }
 
 // sameTools reports how got differs from the bridge's tools for ops, each
@@ -71,22 +108,31 @@ func sameTools(got, ops []string) error {
 }
 
 // claudeOffersExactly says how a Messages request differs from offering the
-// bridge's tool for each op and nothing else.
+// bridge's tool for each op in full and, deferred, nothing but Claude
+// Code's placeholder.
 func claudeOffersExactly(body []byte, ops []string) error {
 	tools, err := offeredTools(body)
 	if err != nil {
 		return err
 	}
-	names := make([]string, len(tools))
-	for i, tool := range tools {
-		names[i] = tool.qualified()
+	var names []string
+	for _, tool := range tools {
+		switch {
+		case tool.Deferred && tool.Name == claudeDeferredPlaceholder:
+		case tool.Deferred:
+			return fmt.Errorf("defers %q; only %s may be deferred", tool.Name, claudeDeferredPlaceholder)
+		default:
+			names = append(names, tool.qualified())
+		}
 	}
 	return sameTools(names, ops)
 }
 
-// codexOffersExactly says how a Responses request differs from offering the
-// bridge's tool for each op, flat or nested in the bridge's namespace, and
-// besides them only permitted built-ins.
+// codexOffersExactly says how a Responses request differs from listing the
+// bridge's tool for each op, flat or nested in the bridge's namespace, or
+// listing none of them beside tool_search, and besides them nothing but
+// tool_search and codexResourceReads. Every tool its tool_search outputs
+// return is the bridge's tool for an op.
 func codexOffersExactly(body []byte, ops []string) error {
 	tools, err := offeredTools(body)
 	if err != nil {
@@ -94,19 +140,28 @@ func codexOffersExactly(body []byte, ops []string) error {
 	}
 	var cloudfield, builtins []string
 	for _, tool := range tools {
-		if name := tool.qualified(); strings.HasPrefix(name, cloudfieldPrefix) {
+		name := tool.qualified()
+		op, bridge := strings.CutPrefix(name, cloudfieldPrefix)
+		switch {
+		case tool.Searched && (!bridge || !slices.Contains(ops, op)):
+			return fmt.Errorf("a tool search returned %q, not the bridge's tool for one of %v", name, ops)
+		case tool.Searched:
+		case bridge:
 			cloudfield = append(cloudfield, name)
-		} else {
+		default:
 			builtins = append(builtins, name)
 		}
 	}
+	for _, name := range builtins {
+		if name != "tool_search" && !slices.Contains(codexResourceReads, name) {
+			return fmt.Errorf("offers %q, neither the bridge's, tool_search nor a resource read; built-ins %v", name, builtins)
+		}
+	}
+	if len(cloudfield) == 0 && slices.Contains(builtins, "tool_search") {
+		return nil
+	}
 	if err = sameTools(cloudfield, ops); err != nil {
 		return fmt.Errorf("the bridge's tools: %w", err)
-	}
-	for _, name := range builtins {
-		if !slices.Contains(codexPermittedBuiltins, name) {
-			return fmt.Errorf("offers %q, neither the bridge's nor a permitted built-in; built-ins %v", name, builtins)
-		}
 	}
 	return nil
 }
@@ -130,8 +185,18 @@ func TestAssistantToolOfferIsExact(t *testing.T) {
 		{"claude offers a tool twice", claudeOffersExactly,
 			`{"tools":[{"name":"mcp__aether__aether_get_session"},{"name":"mcp__aether__aether_get_session"}]}`, false},
 		{"claude offers nothing", claudeOffersExactly, `{"tools":[]}`, false},
-		{"codex nests the bridge's tools and keeps permitted built-ins", codexOffersExactly,
-			`{"tools":[` + nested + `,{"type":"function","name":"request_user_input"},{"type":"function","name":"read_mcp_resource"},{"type":"tool_search"}]}`, true},
+		{"claude keeps Claude Code's deferred placeholder", claudeOffersExactly,
+			`{"tools":[{"name":"mcp__aether__aether_get_session"},{"name":"DeferredToolPlaceholder","defer_loading":true},{"name":"mcp__aether__aether_pause_session"}]}`, true},
+		{"claude offers the placeholder in full", claudeOffersExactly,
+			`{"tools":[{"name":"mcp__aether__aether_get_session"},{"name":"DeferredToolPlaceholder"},{"name":"mcp__aether__aether_pause_session"}]}`, false},
+		{"claude defers a built-in", claudeOffersExactly,
+			`{"tools":[{"name":"mcp__aether__aether_get_session"},{"name":"mcp__aether__aether_pause_session"},{"name":"Bash","defer_loading":true}]}`, false},
+		{"claude defers a bridge tool", claudeOffersExactly,
+			`{"tools":[{"name":"mcp__aether__aether_get_session"},{"name":"mcp__aether__aether_pause_session","defer_loading":true}]}`, false},
+		{"codex nests the bridge's tools beside tool_search and a resource read", codexOffersExactly,
+			`{"tools":[` + nested + `,{"type":"function","name":"read_mcp_resource"},{"type":"tool_search"}]}`, true},
+		{"codex keeps request_user_input", codexOffersExactly,
+			`{"tools":[` + nested + `,{"type":"function","name":"request_user_input"}]}`, false},
 		{"codex offers the bridge's tools flat", codexOffersExactly,
 			`{"tools":[{"type":"function","name":"mcp__aether__aether_get_session"},{"type":"function","name":"mcp__aether__aether_pause_session"}]}`, true},
 		{"codex nests an extra tool", codexOffersExactly,
@@ -147,6 +212,25 @@ func TestAssistantToolOfferIsExact(t *testing.T) {
 		{"codex keeps a shell", codexOffersExactly,
 			`{"tools":[` + nested + `,{"type":"function","name":"shell_command"}]}`, false},
 		{"codex keeps web search", codexOffersExactly, `{"tools":[` + nested + `,{"type":"web_search"}]}`, false},
+		{"codex leaves the bridge's tools to tool_search", codexOffersExactly,
+			`{"tools":[{"type":"function","name":"list_mcp_resources"},{"type":"tool_search"}]}`, true},
+		{"codex lists no bridge tool and no tool_search", codexOffersExactly,
+			`{"tools":[{"type":"function","name":"list_mcp_resources"}]}`, false},
+		{"codex's tool search returns a bridge tool", codexOffersExactly,
+			`{"tools":[{"type":"tool_search"}],"input":[{"type":"tool_search_output","tools":[` +
+				`{"type":"namespace","name":"mcp__aether","tools":[{"type":"function","name":"aether_get_session"}]}]}]}`, true},
+		{"codex adds the bridge's tools", codexOffersExactly,
+			`{"input":[{"type":"additional_tools","tools":[` + nested + `]}]}`, true},
+		{"codex adds exec beside the bridge's tools", codexOffersExactly,
+			`{"input":[{"type":"additional_tools","tools":[{"type":"namespace","name":"functions","tools":[{"type":"custom","name":"exec"}]},` + nested + `]}]}`, false},
+		{"codex's tool search returns a shell", codexOffersExactly,
+			`{"tools":[{"type":"tool_search"}],"input":[{"type":"tool_search_output","tools":[{"type":"function","name":"shell_command"}]}]}`, false},
+		{"codex's tool search returns another server's tool", codexOffersExactly,
+			`{"tools":[{"type":"tool_search"}],"input":[{"type":"tool_search_output","tools":[` +
+				`{"type":"namespace","name":"mcp__other__","tools":[{"type":"function","name":"aether_get_session"}]}]}]}`, false},
+		{"codex's tool search returns a bridge tool for no op", codexOffersExactly,
+			`{"tools":[{"type":"tool_search"}],"input":[{"type":"tool_search_output","tools":[` +
+				`{"type":"namespace","name":"mcp__aether__","tools":[{"type":"function","name":"aether_made_up"}]}]}]}`, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if err := c.check([]byte(c.body), ops); (err == nil) != c.ok {

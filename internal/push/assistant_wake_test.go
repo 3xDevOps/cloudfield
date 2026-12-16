@@ -130,7 +130,7 @@ func TestAssistantWakeLogsNoProviderText(t *testing.T) {
 type unlinked struct{}
 
 func (unlinked) Need(context.Context, *domain.Run, Need) error         { return nil }
-func (unlinked) Clear(context.Context, domain.RunID) error             { return nil }
+func (unlinked) Clear(context.Context, domain.RunID, string) error     { return nil }
 func (unlinked) Notice(context.Context, domain.MemberID, Notice) error { return ErrNoRecipient }
 
 // A notice nothing took, where nothing was sent, is ErrNotTaken: a sole

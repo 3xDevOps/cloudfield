@@ -7,10 +7,13 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/pelletier/go-toml/v2"
 )
 
 // fakeCodexBinary writes a made-up binary that embeds catalog the way the
@@ -79,7 +82,7 @@ func TestAssistantCodexConfigHoldsRestrictionR(t *testing.T) {
 		for path, wantValue := range map[string]any{
 			"web_search": "disabled", "agents.enabled": false, "skills.include_instructions": false, "skills.bundled.enabled": false,
 			"memories.use_memories": false, "memories.generate_memories": false, "analytics.enabled": false, "feedback.enabled": false,
-			"check_for_update_on_startup": false, "model": want, "model_catalog_json": "/etc/codex/" + codexCatalogFile,
+			"check_for_update_on_startup": false, "tools.experimental_request_user_input.enabled": false, "model": want, "model_catalog_json": "/etc/codex/" + codexCatalogFile,
 		} {
 			var v any = cfg
 			for key := range strings.SplitSeq(path, ".") {
@@ -105,6 +108,30 @@ func TestAssistantCodexConfigHoldsRestrictionR(t *testing.T) {
 		}
 		if _, ok := catalog.Models[0]["apply_patch_tool_type"]; ok {
 			t.Error("the catalog entry keeps apply_patch_tool_type")
+		}
+		if tools, ok := catalog.Models[0]["experimental_supported_tools"].([]any); !ok || len(tools) != 0 {
+			t.Errorf("the catalog entry offers experimental tools %v, want none", catalog.Models[0]["experimental_supported_tools"])
+		}
+		var system, requirements map[string]any
+		for name, into := range map[string]*map[string]any{codexSystemConfigFile: &system, codexRequirementsFile: &requirements} {
+			b, err = os.ReadFile(filepath.Join(dir, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = toml.Unmarshal(b, into); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+		}
+		delete(cfg, "model")
+		if !reflect.DeepEqual(system, cfg) {
+			t.Errorf("%s = %v, want CODEX_CONFIG without the model: %v", codexSystemConfigFile, system, cfg)
+		}
+		wantRequirements := map[string]any{
+			"features": features, "allowed_web_search_modes": []any{"disabled"}, "feedback": map[string]any{"enabled": false},
+			"check_for_update_on_startup": false, "model_catalog_json": "/etc/codex/" + codexCatalogFile,
+		}
+		if !reflect.DeepEqual(requirements, wantRequirements) {
+			t.Errorf("%s = %v, want %v", codexRequirementsFile, requirements, wantRequirements)
 		}
 	}
 }

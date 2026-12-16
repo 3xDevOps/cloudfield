@@ -73,6 +73,9 @@ type AssistantSettings struct {
 	// HeldSince is when turning the assistant off wrote the hold that
 	// still stands; nil when nothing is held.
 	HeldSince *time.Time
+	// MemoryHistory keeps versions of entries and rules from before
+	// memory; only SetMemoryHistory sets it, for good.
+	MemoryHistory bool
 }
 
 // AssistantStore persists each member's assistant session. Removing a member
@@ -96,6 +99,12 @@ type AssistantStore interface {
 	// the agent, harness session, temporary flag, outside read mark and
 	// prompt keys, and returns the new generation.
 	ResetAssistantSession(ctx context.Context, member domain.MemberID) (int64, error)
+	// PrivateRead reports whether the member's current conversation read a
+	// private or private-touched memory entry.
+	PrivateRead(ctx context.Context, member domain.MemberID) (bool, error)
+	// MemoryRead reports whether the member's current conversation's
+	// memory tools returned an entry.
+	MemoryRead(ctx context.Context, member domain.MemberID) (bool, error)
 	// HasAssistantPromptKey reports whether key was accepted in generation.
 	HasAssistantPromptKey(ctx context.Context, member domain.MemberID, generation int64, key string) (bool, error)
 	// AddAssistantPromptKey records key, keeping the newest MaxAssistantPromptKeys.
@@ -255,10 +264,10 @@ func (d *DB) AssistantSettings(ctx context.Context, member domain.MemberID) (Ass
 	var held sql.NullInt64
 	err := d.db.QueryRowContext(ctx,
 		`SELECT auto_approve, manual_approvals, suggest_snoozes, suggest_after, suggest_off, share_view, preferences_enabled, rule_streak_key, rule_streak,
-		   approval_chosen, model, model_agent, assistant_off, held_since
+		   approval_chosen, model, model_agent, assistant_off, held_since, memory_history
 		 FROM assistant_settings WHERE member_id = ?`, member).
 		Scan(&settings.AutoApprove, &settings.Approvals, &settings.Snoozes, &until, &settings.NoSuggest, &settings.ShareView, &settings.PreferencesEnabled,
-			&settings.RuleStreakKey, &settings.RuleStreak, &settings.ApprovalChosen, &settings.Model, &settings.ModelAgent, &settings.Off, &held)
+			&settings.RuleStreakKey, &settings.RuleStreak, &settings.ApprovalChosen, &settings.Model, &settings.ModelAgent, &settings.Off, &held, &settings.MemoryHistory)
 	if errors.Is(err, sql.ErrNoRows) {
 		return AssistantSettings{ShareView: true, PreferencesEnabled: true}, nil
 	}

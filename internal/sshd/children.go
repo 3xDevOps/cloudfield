@@ -48,6 +48,9 @@ func (s *Server) childSettings(ctx context.Context, member domain.MemberID, raw 
 	if perr != nil {
 		return nil, perr
 	}
+	if perr = subsessionsOnFromAssistant(ctx, p); perr != nil {
+		return nil, perr
+	}
 	if p.Enabled == nil && p.Choice == nil {
 		out, err := svc.Settings(ctx, member)
 		return childResult(out, err)
@@ -85,8 +88,41 @@ func (s *Server) runChildrenAllow(ctx context.Context, member domain.MemberID, r
 	if err != nil {
 		return nil, rpcError(err)
 	}
+	if fromAssistant(ctx) {
+		if perr = s.assistantChildren(ctx, member, domain.RunID(p.RunID), p.Children); perr != nil {
+			return nil, perr
+		}
+	}
 	out, err := svc.Allow(ctx, actor, domain.RunID(p.RunID), p.Children)
 	return childResult(out, err)
+}
+
+// assistantChildren refuses the Assistant a change of run's subsessions
+// that could leave them on: on another member's session it only turns
+// them off, and on the member's own it never turns them on.
+func (s *Server) assistantChildren(ctx context.Context, member domain.MemberID, id domain.RunID, value string) *protocol.Error {
+	refuse := func(msg string) *protocol.Error { return denied(protocol.MethodRunChildrenAllow + ": " + msg) }
+	if value == domain.ChildrenOff {
+		return nil
+	}
+	run, err := s.cfg.Store.GetRun(ctx, id)
+	if err != nil {
+		return rpcError(err)
+	}
+	switch {
+	case run.MemberID != member:
+		return refuse(protocol.ChildrenOthersOffOnly)
+	case value == domain.ChildrenOn:
+		return refuse(protocol.ChildrenOnByHand)
+	}
+	settings, err := s.cfg.Store.ChildSettings(ctx, member)
+	if err != nil {
+		return rpcError(err)
+	}
+	if settings.Enabled {
+		return refuse(protocol.ChildrenDefaultOnByHand)
+	}
+	return nil
 }
 
 // workspaceChildLimits reads limits for a member who reaches the workspace

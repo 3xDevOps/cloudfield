@@ -144,11 +144,19 @@ export function useAskingCount(): number {
   return useAttention((s) => (s.items ? asking(s.items).length : 0)) + merges.length
 }
 
-/** Per workspace, what asks the viewer; null until the list loads. */
+/** The viewer's Assistant cards that wait: not sessions, so the session groups do not count them. */
+export function useWaitingCards(): number {
+  return useAttention((s) => s.items?.filter((item) => item.kind === 'assistant_card').length ?? 0)
+}
+
+/** What asks the viewer in a session: an Assistant card is in no session. */
+const sessionAsks = (items: AttentionItem[]) => asking(items).filter((item) => item.kind !== 'assistant_card')
+
+/** Per workspace, what asks the viewer in a session; null until the list loads. */
 export function askingByWorkspace(items: AttentionItem[] | null): Record<string, number> | undefined {
   if (!items) return undefined
   const counts: Record<string, number> = {}
-  for (const item of asking(items)) counts[item.workspace_id] = (counts[item.workspace_id] ?? 0) + 1
+  for (const item of sessionAsks(items)) counts[item.workspace_id] = (counts[item.workspace_id] ?? 0) + 1
   return counts
 }
 
@@ -160,7 +168,7 @@ export function askingByWorkspace(items: AttentionItem[] | null): Record<string,
  */
 export function byAttention(groups: SidebarGroup[], items: AttentionItem[] | null, accountNeeds: number): SidebarGroup[] {
   if (!items) return groups
-  const asks = asking(items)
+  const asks = sessionAsks(items)
   const order = new Map(asks.map((item, index) => [item.run_id, index]))
   const asked = (tree: RunTree) => [tree, ...tree.children].some((row) => order.has(row.run.id))
   // A session the server lists as asking joins Needs you from whichever group the dashboard put it in.
@@ -253,17 +261,18 @@ export async function freshAttention(): Promise<boolean> {
 
 // Every field the server's Needs you rows read: status_seq moves with status, state and reason;
 // requests, outcome flags, pause, owner, room messages (opened here or not) and their decisions,
-// review, control, whether a finished one was opened and whether the server keeps its checkout
-// move apart from it. A listed session the store does not hold changes only by its events, and
-// a pull request changes an ended session's words. A reconnect retries a failed read.
+// review, control, whether a finished one was opened, whether the server keeps its checkout and
+// which refusal stopped its diff move apart from it. A listed session the store does not hold
+// changes only by its events, and a pull request changes an ended session's words. A reconnect
+// retries a failed read.
 const changeKey = (s: ReturnType<typeof useStore.getState>) => {
-  let key = `${s.identityKey}|${s.connection}|${s.roomEvents}|${s.questionEvents}`
+  let key = `${s.identityKey}|${s.connection}|${s.roomEvents}|${s.questionEvents}|${s.cardEvents}`
   for (const item of useAttention.getState().items ?? []) key += `|${item.run_id}:${s.openedSeq[item.run_id]}:${s.prSeq[item.run_id]}`
   for (const run of Object.values(s.runs)) {
     const messages = s.roomMessages[run.id]
     key += `|${run.id}:${run.member_id}:${run.status_seq}:${run.state}:${run.review}:${run.outcome_unseen}:${run.unanswered_questions}:${run.controller_member_id}:${run.archived_at}:${run.finish_unopened}:${s.pausedRuns[run.id] ?? run.paused}`
     key += `:${run.pending_inputs?.map((input) => input.id).join(',')}:${messages && queuedSteers(messages).length}:${messages?.length}:${s.roomStatus[run.id]?.queued_steers}`
-    key += `:${run.publish_refusals?.some((refusal) => refusal.kept)}`
+    key += `:${run.publish_refusals?.some((refusal) => refusal.kept)}:${run.checkout_refused?.since}:${run.checkout_refused?.error}:${run.checkout_refused?.reported}`
   }
   return key
 }

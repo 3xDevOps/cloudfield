@@ -124,6 +124,9 @@ type diffWatch struct {
 	// notCurrent is the not-current state last published; nil while the
 	// published diff is current.
 	notCurrent *events.DiffNotCurrent
+	// noted is whether the engine's Refusals holds whether notCurrent is a
+	// refusal; false from the watch's start until it is noted.
+	noted bool
 	// leftOut is the files the last published tree left out.
 	leftOut []events.DiffLeftOut
 }
@@ -947,6 +950,12 @@ func (w *diffWatch) snapshot() {
 		if w.polling {
 			w.lastChange.Store(time.Now().UnixNano())
 		}
+		if w.notCurrent != nil || !w.noted {
+			err := w.e.noteRefusal(w.run, nil, time.Time{})
+			if w.noted = err == nil; err != nil {
+				w.warnSnapshot(err)
+			}
+		}
 		if err := w.e.publishRunDiff(ctx, w.run, payload); err != nil {
 			return err
 		}
@@ -1010,7 +1019,7 @@ func (w *diffWatch) snapshot() {
 				payload.SnapshotError = "Snapshot history unavailable: visible input exceeds 128 MiB or free disk headroom."
 			}
 			if w.e.cfg.Relay != nil {
-				payload.NotCurrent = &events.DiffNotCurrent{Error: treeErr.Error()}
+				payload.NotCurrent = &events.DiffNotCurrent{Error: reportedText(treeErr), Refused: Refused(treeErr)}
 			}
 			if err := publish(payload); err != nil {
 				w.warnSnapshot(err)
@@ -1051,15 +1060,50 @@ func (w *diffWatch) awaitsCheck(err error) bool {
 }
 
 // publishNotCurrent publishes that the diff stopped being current when a
-// snapshot first fails, and again when the error changes. In a VM the guest
-// publishes none: the server records the state itself (vmWatch.notCurrent).
+// snapshot first fails, and again when the error or whether it is a
+// refusal changes, which it notes first. A state the watch read back is
+// noted once, a refusal since that state's time. A refusal noted late, read
+// back or after its note failed, is published again once noted. In a VM
+// the guest publishes none: the server records the state itself
+// (vmWatch.notCurrent).
 func (w *diffWatch) publishNotCurrent(cause error) {
-	if w.e.cfg.Relay != nil || (w.notCurrent != nil && w.notCurrent.Error == cause.Error()) {
+	if w.e.cfg.Relay != nil {
 		return
 	}
-	state := &events.DiffNotCurrent{Since: time.Now().UTC(), Error: cause.Error()}
-	if w.notCurrent != nil && !w.notCurrent.Since.IsZero() {
-		state.Since = w.notCurrent.Since
+	refused, reason := Refused(cause), cause.Error()
+	if errors.Is(cause, ErrObjectsRefused) {
+		reason = ReasonText(cause)
+	}
+	readBack := !w.noted && w.notCurrent != nil && w.notCurrent.Error == reason
+	state := w.notCurrent
+	same := state != nil && state.Error == reason && state.Refused == refused
+	switch {
+	case same && w.noted:
+		return
+	case same:
+		err := w.e.noteRefusal(w.run, state, state.Since)
+		if w.noted = err == nil; err != nil || !refused {
+			if err != nil {
+				w.warnSnapshot(err)
+			}
+			return
+		}
+	default:
+		if refused {
+			slog.Warn("gitengine: a refusal stopped the diff", "run", string(w.run), "error", cause)
+		}
+		state = &events.DiffNotCurrent{Since: time.Now().UTC(), Error: reason, Refused: refused}
+		refusedAt := state.Since
+		if w.notCurrent != nil && !w.notCurrent.Since.IsZero() {
+			state.Since = w.notCurrent.Since
+		}
+		if readBack {
+			refusedAt = state.Since
+		}
+		err := w.e.noteRefusal(w.run, state, refusedAt)
+		if w.noted = err == nil; err != nil {
+			w.warnSnapshot(err)
+		}
 	}
 	// The failed snapshot may have spent its own deadline.
 	ctx, cancel := context.WithTimeout(context.Background(), snapshotTimeout)

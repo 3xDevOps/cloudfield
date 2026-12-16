@@ -42,3 +42,31 @@ func TestOnlyRememberAndForgetAreAuditedByTheService(t *testing.T) {
 		t.Fatalf("answered = %v; want every call answered once: %v", next.calls, methods)
 	}
 }
+
+// The writes the service answers itself besides remember and forget,
+// my_memory.write, my_memory.retire and present, are each audited as the
+// Assistant's writes, refused or not, through the member's tool socket.
+func TestTheServicesOwnWritesAreAudited(t *testing.T) {
+	for _, method := range []string{protocol.MethodAssistantMyMemoryWrite, protocol.MethodAssistantMyMemoryRetire, protocol.MethodAssistantPresent} {
+		t.Run(method, func(t *testing.T) {
+			var audited []string
+			w := newIdleWorld(t)
+			w.configure = func(c *Config) {
+				c.AuditWrite = func(_ context.Context, member domain.MemberID, method string, _ json.RawMessage,
+					run func() (json.RawMessage, *protocol.Error)) (json.RawMessage, *protocol.Error) {
+					if member != w.member {
+						t.Errorf("audited as %q; want %q", member, w.member)
+					}
+					audited = append(audited, method)
+					return run()
+				}
+			}
+			w.boot()
+			below := w.svc.toolServer(w.svc.member(w.member)).Caller.(grantGate).Caller
+			_, _ = below.Call(t.Context(), method, json.RawMessage(`{}`))
+			if !slices.Equal(audited, []string{method}) {
+				t.Fatalf("audited = %v; want %s once", audited, method)
+			}
+		})
+	}
+}

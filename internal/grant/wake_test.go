@@ -150,14 +150,15 @@ func wakeCall(method, params string) DoorCall {
 const permissionAnswer = `{"run_id":"run-1","request_id":"req-1","option_id":"allow-once"}`
 
 // decide runs the door and checks what every wake decision holds: never a
-// Pass, and no reason a person reads says "wake".
+// Pass, and no reason a person reads says "wake" besides the name of the
+// method it quotes.
 func (w *wakeFixture) decide(t *testing.T, c DoorCall) (DoorDecision, error) {
 	t.Helper()
 	d, err := w.doors.Decide(context.Background(), c)
 	if c.Door == DoorWake && d.Kind != Recorded && d.Kind != Park && d.Kind != Refuse {
 		t.Fatalf("%s from a wake: kind %d, want Recorded, Park or Refuse", c.Method, d.Kind)
 	}
-	if strings.Contains(strings.ToLower(d.Reason), "wake") {
+	if strings.Contains(strings.ToLower(strings.ReplaceAll(d.Reason, c.Method, "")), "wake") {
 		t.Fatalf("%s: reason %q says wake", c.Method, d.Reason)
 	}
 	return d, err
@@ -204,16 +205,19 @@ func TestWakeCallNeverPassesInReleaseW(t *testing.T) {
 		protocol.MethodCoordMessagesList, protocol.MethodRunRoomList, protocol.MethodRunGitLog, protocol.MethodRunGitDiff,
 		protocol.MethodRunEvidenceList, protocol.MethodRunPRStatus, protocol.MethodRunPRFeedback, protocol.MethodRunOverlaps,
 		protocol.MethodMemberList, protocol.MethodMemoryShow, protocol.MethodAssistantPreferences, protocol.MethodLaunchDefaultsGet,
-		protocol.MethodWatchList, protocol.MethodWatchGet,
+		protocol.MethodWatchList, protocol.MethodWatchGet, protocol.MethodAssistantMyMemorySearch, protocol.MethodAssistantMyMemoryRead,
 	}
 	type want struct {
 		kind   Kind
 		reason string
 	}
 	cases := map[string]want{
-		protocol.MethodQuestionAnswer:  {kind: Recorded},
-		protocol.MethodRunInputRespond: {kind: Recorded},
-		protocol.MethodMemoryAdd:       {Refuse, noRule(protocol.MethodMemoryAdd)},
+		protocol.MethodQuestionAnswer:          {kind: Recorded},
+		protocol.MethodRunInputRespond:         {kind: Recorded},
+		protocol.MethodMemoryAdd:               {Refuse, noRule(protocol.MethodMemoryAdd)},
+		protocol.MethodAssistantMyMemoryWrite:  {Refuse, noRule(protocol.MethodAssistantMyMemoryWrite)},
+		protocol.MethodAssistantMyMemoryRetire: {Refuse, noRule(protocol.MethodAssistantMyMemoryRetire)},
+		protocol.MethodAssistantPresent:        {Refuse, noRule(protocol.MethodAssistantPresent)},
 	}
 	for _, m := range reads {
 		cases[m] = want{Refuse, noRule(m)}
@@ -229,8 +233,24 @@ func TestWakeCallNeverPassesInReleaseW(t *testing.T) {
 		protocol.MethodTemplateLaunch, protocol.MethodRunDiscard, protocol.MethodEnvSave, protocol.MethodRunProtect,
 		protocol.MethodRunHandoff, protocol.MethodRunAdopt, protocol.MethodMemoryPin, protocol.MethodMemoryUnpin,
 		protocol.MethodAssistantRemember, protocol.MethodAssistantForget, protocol.MethodLaunchDefaultsSet,
+		protocol.MethodDailyCheckoutChange, protocol.MethodDailyEnvironment, protocol.MethodDailyKnowledgePropose,
+		protocol.MethodTemplateSave, protocol.MethodTemplateDelete, protocol.MethodScheduleSave, protocol.MethodScheduleDelete,
+		protocol.MethodMemoryRm, protocol.MethodWorkspaceAdd, protocol.MethodWorkspaceImport, protocol.MethodWorkspaceDelete,
+		protocol.MethodWorkspaceSettings, protocol.MethodWorkspaceOrigin, protocol.MethodWorkspaceEnvironmentSet,
+		protocol.MethodWorkspaceMirrorWarm, protocol.MethodWorkspaceMirrorRefresh, protocol.MethodWorkspaceMirrorAdopt,
+		protocol.MethodWorkspaceMirrorDisable, protocol.MethodWorkspaceMirrorConfigure, protocol.MethodWorkspaceAccessRevoke,
+		protocol.MethodChildSettings, protocol.MethodNotifyPrefsSet, protocol.MethodMemberRename, protocol.MethodMemberColor,
+		protocol.MethodMemberGit, protocol.MethodAgentLoginRename, protocol.MethodLinearDisconnect, protocol.MethodSlackUnlink,
+		protocol.MethodConnectorRevoke, protocol.MethodMemberInvitationRevoke, protocol.MethodGrantRevoke,
+		protocol.MethodAssistantRuleRevoke, protocol.MethodQuestionDismiss, protocol.MethodRunSideAsk,
+		protocol.MethodRunRoomResolve, protocol.MethodRunRoomTakeBack, protocol.MethodRunInterrupt, protocol.MethodRunOptionSet,
+		protocol.MethodRunWake, protocol.MethodRunRelease, protocol.MethodRunWaitCancel, protocol.MethodLaunchWaitingCancel,
+		protocol.MethodRunConversation, protocol.MethodRunChildrenAllow, protocol.MethodRunRepublish,
 	} {
 		cases[m] = want{Refuse, never(m)}
+	}
+	for _, m := range []string{protocol.MethodAssistantRules, protocol.MethodDailyKnowledgeRead} {
+		cases[m] = want{Refuse, noRule(m)}
 	}
 	for _, m := range []string{protocol.MethodRunPause, protocol.MethodRunResume, protocol.MethodWatchCreate, protocol.MethodWatchUpdate} {
 		cases[m] = want{Refuse, noCard(m)}

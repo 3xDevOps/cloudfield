@@ -420,6 +420,12 @@ func (s *Server) auditEntry(ctx context.Context, member domain.MemberID, method 
 	if p, ok := grants.PassOf(ctx); ok && via == ViaAssistant {
 		e.Origin, e.NeedKey, e.Approval, e.GrantID, e.GrantVersion = p.Origin, p.NeedKey, store.ApprovalGrant, p.GrantID, p.GrantVersion
 	}
+	if card := s.dailyCardOf(ctx, member, method, params); card != "" {
+		e.Approval, e.CardID = store.ApprovalCard, card
+		if perr == nil && protocol.DailyFailure(result) != "" {
+			e.Code = protocol.CodeInternal
+		}
+	}
 	return e
 }
 
@@ -476,6 +482,14 @@ func clipID(id string) string {
 		return id[:auditTargetMax]
 	}
 	return id
+}
+
+// personalAudit reports whether method's audit entries are about a
+// member's own rules, memory or rule requests, which only that member
+// lists, whatever the reader's role.
+func personalAudit(method string) bool {
+	return strings.HasPrefix(method, "assistant.memory.") || strings.HasPrefix(method, "assistant.my_memory.") ||
+		method == protocol.MethodAssistantPresent
 }
 
 func (s *Server) auditList(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
@@ -548,7 +562,7 @@ func (s *Server) auditList(ctx context.Context, member domain.MemberID, raw json
 			return nil, rpcError(err)
 		}
 		for _, e := range page {
-			if len(entries) < limit && shows(e) {
+			if len(entries) < limit && (e.Member == member || !personalAudit(e.Method)) && shows(e) {
 				entries = append(entries, e)
 			}
 		}

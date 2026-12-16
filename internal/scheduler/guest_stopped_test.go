@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -176,6 +177,40 @@ func TestAStoppedVMOutranksItsReportedWaitAcrossARestart(t *testing.T) {
 	got, err := e.db.GetRun(t.Context(), run.ID)
 	if err != nil || got.Activity != domain.ActivityNeedsYou || !strings.HasPrefix(got.Reason, domain.GuestStoppedReasonPrefix) {
 		t.Fatalf("after the restart: %s %q, %v; want the stopped VM still in Needs you", got.Activity, got.Reason, err)
+	}
+}
+
+// The question an agent asked before its VM was stopped is shown again once
+// a wake that answers nothing starts the VM.
+func TestAWakeAfterAStoppedVMKeepsTheAgentsQuestion(t *testing.T) {
+	t.Parallel()
+	e, _, sr := newSaveEnv(t, true)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	asked := needsInputReasonPrefix + "Which branch should the fix go on?"
+	if err := e.sched.ReportNeedsInput(t.Context(), run.ID, "ask-1", "Which branch should the fix go on?", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the agent's question", func() bool {
+		got, err := e.db.GetRun(t.Context(), run.ID)
+		return err == nil && got.Reason == asked && got.Activity == domain.ActivityNeedsYou
+	})
+	e.guestFindsNoShell()
+	sub := e.subscribe(t)
+	e.waitIdle(t, run.ID)
+	e.stayAwake(t, run.ID, "its guest had only begun to fail to start programs")
+	e.guestStopped(t, sub, sr, run.ID)
+
+	e.idleGuestCPU()
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	e.sched.mu.Unlock()
+	if err := e.sched.wake(context.WithValue(t.Context(), resuming{}, true), entry); err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.db.GetRun(t.Context(), run.ID)
+	if err != nil || got.Reason != asked || got.Activity != domain.ActivityNeedsYou {
+		t.Fatalf("after the wake: %s %q, %v; want the agent's question %q in Needs you", got.Activity, got.Reason, err, asked)
 	}
 }
 

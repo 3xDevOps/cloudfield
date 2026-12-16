@@ -43,6 +43,8 @@ func (h *fakeHost) DiscardAssistantState(_ context.Context, member domain.Member
 	return nil
 }
 
+func (*fakeHost) RecordAssistantTitle(domain.MemberID, string, string) error { return nil }
+
 func (h *fakeHost) RemoveAssistant(_ context.Context, member domain.MemberID) error {
 	h.removed = append(h.removed, member)
 	return nil

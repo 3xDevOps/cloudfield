@@ -49,6 +49,8 @@ type queueWorld struct {
 	caller tools.Caller
 	// access is the server's assistant-access option.
 	access bool
+	// actions is the server's assistant-actions option.
+	actions bool
 }
 
 func newQueueWorld(t *testing.T) *queueWorld {
@@ -103,7 +105,7 @@ func (w *queueWorld) boot() {
 		caller = w.caller
 	}
 	cfg := Config{Dir: w.dir, Store: st, Host: w.host,
-		Caller: func(domain.MemberID) tools.Caller { return caller }, Access: w.access}
+		Caller: func(domain.MemberID) tools.Caller { return caller }, Access: w.access, Actions: w.actions}
 	if w.configure != nil {
 		w.configure(&cfg)
 	}
@@ -189,6 +191,18 @@ type mockHost struct {
 	write func(p []byte) error
 	// attaching, when set, runs in each adapter's Attachment.
 	attaching func(*mockExec)
+	// titled, when set, answers each RecordAssistantTitle.
+	titled func(agent, sessionID string) error
+}
+
+func (h *mockHost) RecordAssistantTitle(_ domain.MemberID, agent, sessionID string) error {
+	h.mu.Lock()
+	titled := h.titled
+	h.mu.Unlock()
+	if titled == nil {
+		return nil
+	}
+	return titled(agent, sessionID)
 }
 
 func (h *mockHost) AssistantContainerRemoved(context.Context, runtime.ID) (bool, error) {

@@ -1691,11 +1691,15 @@ item with `released_for` `disk` and the reason `Sandbox removed at its disk
 limit: <size> of <limit>`; only `run.resume` answers it. `kind` is one of
 `permission`, `question`, `queued-message`, `room-question`,
 `conversation`, `disconnected`,
-`blocked`, `needs-input`, `ready`, `failed`, `ended`, `checkout-kept` or
-`ask`. `checkout-kept` is an ended, unarchived session
+`blocked`, `needs-input`, `ready`, `failed`, `ended`, `checkout-kept`,
+`checkout-refused` or `ask`. `checkout-kept` is an ended, unarchived session
 of the caller's whose checkout the server keeps (reason `Checkout kept for
 branch <branch>: <reason>`), in place of its `ended` or `ready` item;
-`run.resume` takes the checkout up and `run.discard` deletes it. `ask` is an
+`run.resume` takes the checkout up and `run.discard` deletes it.
+`checkout-refused` is an open session of the caller's whose diff a refused
+object of its checkout stopped. Its reason is `Diff not current: <error>`,
+and its time is when the refusal began. While the session has a `failed` or
+`ready` item, that item is listed instead. `ask` is an
 open question a session asked the caller, one item per question beside the
 session's own item, listed only in a workspace with the questions setting
 on. It carries `question: {id, text, source, options, pick, reason,
@@ -1910,8 +1914,8 @@ The dashboard also calls these methods through the same route:
 | `assistant.queue.remove` | `{"entry_id":"..."}` | empty result; removes one of the caller's queued prompts before it runs, or dismisses one that failed or was interrupted. One running or done is `not found`. The assistant's tool socket and connectors cannot call it |
 | `assistant.answer` | `{"request_id":"...","option_id":"...","values":{}}` | empty result; answers one of the harness's permission prompts or questions |
 | `assistant.confirm` | `{"confirmation_id":"...","approve":true}`, or `{"confirmation_id":"...","approve":true,"always":true}` | `{}`; decides a pending card. Its tool call gets the answer while it waits; otherwise the server runs an approved call itself. A card expires after 10 minutes, or 24 hours from a connector turn. A decided or expired card, or one a new conversation withdrew, is `not found`. `always` also saves the rule the card offers, built by the server from the card it stored, and returns it as `{"rule":AssistantRule}`; a card that offers none answers `-32002`. The assistant's own calls and connectors cannot use `always` (`-32001`) |
-| `assistant.rules` | none | `{"rules":[AssistantRule]}` - the caller's [approval rules](assistant.md#approval-rules), oldest first: `{"id":"rule-...","method":"run.launch","wording":"Always approve ...","summary":"<the card it came from>","created_at":"...","last_used_at":"...","uses":3,"inactive":"<reason>"}`; `inactive` is set when the rule's workspace is gone or its account is no longer shared with the caller. Refused to the assistant's own calls and to connectors (`-32001`); the tool socket does not serve it |
-| `assistant.rules.revoke` | `{"id":"rule-..."}` | empty result; deletes the caller's rule, which applies to the next card. `-32000` when the caller has no such rule. Refused like `assistant.rules` |
+| `assistant.rules` | none | `{"rules":[AssistantRule]}` - the caller's [approval rules](assistant.md#approval-rules), oldest first: `{"id":"rule-...","method":"run.launch","wording":"Always approve ...","summary":"<the card it came from>","created_at":"...","last_used_at":"...","uses":3,"inactive":"<reason>"}`; `inactive` is set when the rule's workspace is gone or its account is no longer shared with the caller. Refused to connectors and to the assistant's own calls (`-32001`), except that with `assistant-actions` on the tool socket serves the assistant each rule's `id` and `wording` |
+| `assistant.rules.revoke` | `{"id":"rule-..."}` | empty result; deletes the caller's rule, which applies to the next card. `-32000` when the caller has no such rule. Refused to connectors and to the assistant's own calls, except from a card you approve while `assistant-actions` is on |
 | `assistant.reset` | none | `AssistantStatus` - stops the session, discards the conversation and deletes the agent's state in the assistant's home |
 | `assistant.settings` | `{"auto_approve":true,"share_view":false}`, `{"suggestion":"later"}`, `{"suggestion":"never"}`, `{"model":"sonnet","model_agent":"claude"}` or `{"use_assistant":false}` (each optional; omitted reads) | `AssistantSettings` (`{"auto_approve":true,"suggest_auto_approve":false,"suggestion_off":false,"share_view":false,"approval_chosen":true,"model":"sonnet","model_agent":"claude","use_assistant":true}`) - the caller's own assistant settings. `approval_chosen` is set once the caller set `auto_approve` or answered the suggestion, and the dashboard then stops asking how the assistant should act. With `auto_approve` on, the assistant's confirmed tools run without a card, except on another member's session. `suggestion` answers the [suggestion](assistant.md#auto-approval) to turn it on; `suggestion_off` means it will not show again. `share_view` (default on) lets prompts and `assistant.view` carry the caller's view context; off forgets the one held. `model` is the model the assistant uses while its agent is `model_agent` ([Model](assistant.md#model)); it must be one `agent.models` lists for that agent, else the call fails with invalid params (`assistant: unknown model: claude does not offer "gpt-9"; it offers opus, sonnet`), and `""` clears both without that check, which leaves the agent's default. `use_assistant` false turns the caller's assistant off ([Turn it off](assistant.md#turn-it-off)): the call destroys its sandbox, its ready sandbox and an agent install's, stops its adapter and withdraws its pending cards, keeping its home, and runs to the end even if the request goes away; and `assistant.start` and `assistant.prompt` then fail with invalid state (`the assistant is off: turn on Settings → Assistant → Use the Assistant to use it`); true starts nothing. `assistant.status` carries the same `use_assistant`. The assistant's tool socket does not serve this method |
 | `assistant.account` | `{"agent":"claude"}` | `AssistantAccount` (`{"agent":"claude","state":"other","environment":"account <uuid>, organization <uuid>","email":"..."}`) - compares the account recorded for the assistant's sign-in with the caller's environment login. `state` is `unrecorded` (no start has recorded it yet), `same`, `other`, `expired` (the environment's Claude token is past its expiry) or `error` with `error`. It reads the login read-only and never refreshes it; see [Same account as your sessions](assistant.md#same-account-as-your-sessions). The assistant's tool socket does not serve this method |
@@ -2750,7 +2754,17 @@ joiner characters among them) removed, each run of white space one space,
 at most 1 KiB. The
 dashboard shows it as plain text after "Reported by the session:", the CLI
 quotes it, and the server log quotes it with `%q`; nothing on the server
-acts on it. An older VM that sends no error has its `snapshot_error` shown
+acts on it. `not_current.refused` is true when a refusal of the session's
+objects stopped the diff, such as a check past its 2-hour ceiling or a
+cut-short loose object. It is never true while a check runs or waits to run
+again. A VM's snapshot sets it the same way. While a refusal stops the diff
+of any of an open session's repositories, the session's snapshot carries
+`checkout_refused` with its `error` and `reported`. Its `since` is the time
+the refusal began, which the server keeps across a restart and the
+session's sleep. The owner's Needs you lists the session as kind
+`checkout-refused` since that time
+([failure-handling.md](failure-handling.md#what-stays-after-a-session-ends)).
+An older VM that sends no error has its `snapshot_error` shown
 there instead. Memory notes, session context and file overlaps read the
 newest `run.diff` without `not_current`, so a VM session keeps its last
 verified file list while its diff is not current.

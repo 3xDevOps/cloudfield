@@ -1,4 +1,5 @@
 import type { Api } from '@/lib/api'
+import { memoryMethods } from '@/lib/api-memory'
 import type {
   AgentInfo,
   BudgetReport,
@@ -626,6 +627,16 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     assistantApproveAlways: vi.fn(async () => needsOverride('assistantApproveAlways')),
     assistantRules: vi.fn(async () => []),
     assistantRuleRevoke: vi.fn(async () => needsOverride('assistantRuleRevoke')),
+    assistantMemoryRules: vi.fn<Api['assistantMemoryRules']>(async () => ({ rules: [], budget: { bytes: 0, limit: 6144, left_ids: [] } })),
+    assistantMemoryRule: vi.fn<Api['assistantMemoryRule']>(async () => needsOverride('assistantMemoryRule')),
+    assistantMemoryRuleAdd: vi.fn<Api['assistantMemoryRuleAdd']>(async () => needsOverride('assistantMemoryRuleAdd')),
+    assistantMemoryRuleEdit: vi.fn<Api['assistantMemoryRuleEdit']>(async () => needsOverride('assistantMemoryRuleEdit')),
+    assistantMemoryRuleState: vi.fn<Api['assistantMemoryRuleState']>(async () => needsOverride('assistantMemoryRuleState')),
+    assistantMemoryRuleUndo: vi.fn<Api['assistantMemoryRuleUndo']>(async () => needsOverride('assistantMemoryRuleUndo')),
+    assistantMemoryRuleRemove: vi.fn<Api['assistantMemoryRuleRemove']>(async () => needsOverride('assistantMemoryRuleRemove')),
+    assistantMemoryRuleLiftHold: vi.fn<Api['assistantMemoryRuleLiftHold']>(async () => needsOverride('assistantMemoryRuleLiftHold')),
+    assistantMemoryRuleDismiss: vi.fn<Api['assistantMemoryRuleDismiss']>(async () => needsOverride('assistantMemoryRuleDismiss')),
+    assistantMemoryRuleRequest: vi.fn<Api['assistantMemoryRuleRequest']>(async () => needsOverride('assistantMemoryRuleRequest')),
     assistantQueueRemove: vi.fn(async () => needsOverride('assistantQueueRemove')),
     assistantItem: vi.fn(async () => needsOverride('assistantItem')),
     assistantReset: vi.fn(async () => needsOverride('assistantReset')),
@@ -866,6 +877,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     preferenceAdd: vi.fn<Api['preferenceAdd']>(async () => needsOverride('preferenceAdd')),
     preferenceUpdate: vi.fn<Api['preferenceUpdate']>(async () => needsOverride('preferenceUpdate')),
     preferenceDelete: vi.fn<Api['preferenceDelete']>(async () => needsOverride('preferenceDelete')),
+    ...(Object.fromEntries(Object.entries(memoryMethods(async (method) => needsOverride(method))).map(([name, method]) => [name, vi.fn(method)])) as unknown as ReturnType<typeof memoryMethods>),
     memberExport: vi.fn<Api['memberExport']>(async () => needsOverride('memberExport')),
     memberImport: vi.fn<Api['memberImport']>(async () => needsOverride('memberImport')),
     memberSignInsExport: vi.fn<Api['memberSignInsExport']>(async () => needsOverride('memberSignInsExport')),

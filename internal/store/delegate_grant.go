@@ -51,16 +51,19 @@ const DelegateAssistant = "assistant"
 
 // The methods of the security audit entries the grant store writes.
 const (
-	AuditGrantSet     = "grant.set"
-	AuditGrantRevoke  = "grant.revoke"
-	AuditCeilingSet   = "grant.ceiling.set"
-	AuditGrantPause   = "grant.pause"
-	AuditGrantResume  = "grant.resume"
-	auditApprovalCard = "card"
+	AuditGrantSet    = "grant.set"
+	AuditGrantRevoke = "grant.revoke"
+	AuditCeilingSet  = "grant.ceiling.set"
+	AuditGrantPause  = "grant.pause"
+	AuditGrantResume = "grant.resume"
 )
 
-// ApprovalGrant is the audit approval of a call a grant passed.
-const ApprovalGrant = "grant"
+// The audit approvals of a call a grant passed and of a card a person
+// decided, or a call run from it.
+const (
+	ApprovalGrant = "grant"
+	ApprovalCard  = "card"
+)
 
 // ErrUnknownCapability refuses a capability name GrantCapabilities lacks.
 var ErrUnknownCapability = errors.New("store: unknown grant capability")
@@ -340,7 +343,7 @@ func grantAudit(w GrantWriter, method, workspace, target, grantID string, versio
 	e := &AuditEntry{At: time.Now(), Member: w.By, Via: w.Via, Method: method, WorkspaceID: workspace,
 		Target: target, Security: true, GrantID: grantID, GrantVersion: version, CardID: w.Card}
 	if w.Card != "" {
-		e.Approval = auditApprovalCard
+		e.Approval = ApprovalCard
 	}
 	return e
 }

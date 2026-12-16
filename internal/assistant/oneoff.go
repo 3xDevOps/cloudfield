@@ -337,7 +337,7 @@ func (s *Service) oneOff(run context.Context, m *member, agent string, spec OneO
 	if err = s.removeOneOffSession(m.id); err != nil {
 		return OneOffResult{}, nil, err
 	}
-	if err = s.writeInstructions(m.id, spec.Instructions); err != nil {
+	if err = s.writeOneOffInstructions(m.id, spec.Instructions); err != nil {
 		return OneOffResult{}, nil, err
 	}
 	logPath, err := s.oneOffLog(m.id, spec)
@@ -513,7 +513,7 @@ func (s *Service) oneOff(run context.Context, m *member, agent string, spec OneO
 		DenyTools:       scheduler.AssistantDeniedTools,
 		DenyReason:      "the Assistant has no timers of its own",
 	}
-	if sess, err = acphost.Start(start, att.Stdout(), att.Stdin(), cfg); err != nil {
+	if sess, err = scheduler.StartAssistantSession(start, s.cfg.Host, m.id, agent, att.Stdout(), att.Stdin(), cfg); err != nil {
 		sess = nil
 		return failed(fmt.Errorf("assistant: open the %s one-off session%s: %w", agent, stderr.suffix(), err)), nil, nil
 	}

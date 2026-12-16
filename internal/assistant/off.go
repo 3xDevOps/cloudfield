@@ -77,13 +77,14 @@ func (s *Service) SetSettings(ctx context.Context, id domain.MemberID, p protoco
 // m.raising: a call that read the switch before it was stored has stored
 // its card by then, and a later one raises none. Then, under m.op, a start that read the setting before
 // it changed has finished and is stopped, the cards nothing has started are
-// withdrawn and its containers destroyed again; every later start refuses. A failed step does
+// withdrawn and its containers destroyed again; every later start refuses. The
+// daily cards it withdrew each leave a line. A failed step does
 // not skip the others.
 func (s *Service) turnOff(ctx context.Context, id domain.MemberID) error {
 	first := s.cfg.Host.StopAssistantContainers(ctx, id)
 	m := s.member(id)
 	m.raising.Lock()
-	withdrawn := s.withdrawAll(ctx, m, ErrOff)
+	lines, withdrawn := s.withdrawAll(ctx, m, ErrOff)
 	m.raising.Unlock()
 	m.op.Lock()
 	defer m.op.Unlock()
@@ -97,8 +98,13 @@ func (s *Service) turnOff(ctx context.Context, id domain.MemberID) error {
 		errs = append(errs, fmt.Errorf("list the cards to withdraw: %w", err))
 	}
 	for _, row := range rows {
-		errs = append(errs, s.withdraw(ctx, m, row.ID, ErrOff))
+		moved, werr := s.withdrawCard(ctx, m, row.ID, ErrOff)
+		errs = append(errs, werr)
+		if moved {
+			lines = append(lines, withdrawnLines(row, ErrOff)...)
+		}
 	}
+	errs = append(errs, s.recordLinesLocked(ctx, m, lines))
 	return errors.Join(append(errs, s.cfg.Host.StopAssistantContainers(ctx, id))...)
 }
 

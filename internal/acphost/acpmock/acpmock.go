@@ -36,7 +36,8 @@ const (
 	// PromptAskPermissionTwice is PromptAskPermission twice in one turn:
 	// the second request opens once the first is answered.
 	PromptAskPermissionTwice = "ask permission twice"
-	// PromptWait makes the turn run until session/cancel arrives.
+	// PromptWait makes the turn run until session/cancel arrives, also
+	// with run instructions appended after a blank line.
 	PromptWait = "wait"
 	// PromptChatter runs the turn until session/cancel arrives, sending
 	// only usage and command updates, every ChatterInterval: no progress.
@@ -221,6 +222,10 @@ type Fixture struct {
 	// Script holds the scripted assistant's lines for prompts it did not
 	// type itself, such as a server-written wake prompt (see LoadScript).
 	Script []ScriptEntry `json:"-"`
+	// CodexCalls makes the scripted assistant report its MCP calls as
+	// codex-acp 2.13.0 does: titled "<server>: <tool>", with no tool name,
+	// the input as {server, tool, arguments} and the result as {result, error}.
+	CodexCalls bool `json:"-"`
 }
 
 func Load(name string) (Fixture, error) {
@@ -661,6 +666,9 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 	}
 	if strings.HasPrefix(text, PromptDemoAsk) {
 		return a.demo(ctx, cancelled, true, true), nil
+	}
+	if strings.HasPrefix(text, PromptWait+"\n\n") {
+		text = PromptWait
 	}
 	switch text {
 	case PromptAskPermission, PromptAskPermissionTwice:

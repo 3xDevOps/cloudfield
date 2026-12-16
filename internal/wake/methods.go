@@ -44,6 +44,8 @@ var Methods = []string{
 	protocol.MethodLaunchDefaultsGet,
 	protocol.MethodWatchList,
 	protocol.MethodWatchGet,
+	protocol.MethodAssistantMyMemorySearch,
+	protocol.MethodAssistantMyMemoryRead,
 
 	protocol.MethodQuestionAnswer,
 	protocol.MethodRunInputRespond,

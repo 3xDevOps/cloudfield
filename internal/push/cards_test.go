@@ -29,6 +29,18 @@ func (f *fakeCards) CardState(_ context.Context, _ domain.MemberID, id string) (
 	return protocol.AssistantCardDeclined, "card " + id, nil
 }
 
+func (f *fakeCards) CardMembers(context.Context) ([]domain.MemberID, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var members []domain.MemberID
+	for member, cards := range f.pending {
+		if len(cards) > 0 {
+			members = append(members, member)
+		}
+	}
+	return members, nil
+}
+
 func (f *fakeCards) set(member domain.MemberID, cards ...Card) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -85,6 +97,16 @@ func TestACardPushOffersActionsOnlyWhenItShowsTheWholeCard(t *testing.T) {
 		Card{ID: "c2", Summary: long, CreatedAt: h.clock.now()})
 	h.cardsChanged(h.ada)
 	phone.expect(t, notification{Title: cardTitle, Body: strings.TrimSpace(strings.Repeat("word ", (maxBodyRunes-24)/5)) + "… Open to read the rest."})
+}
+
+func TestAPrivateReadCardPushSaysOnlyWhatWaitsAndWhy(t *testing.T) {
+	t.Parallel()
+	h, cards := newCardHarness(t)
+	phone := h.subscribe(h.ada)
+	body := "run.inject waits for you: this conversation read a private note"
+	cards.set(h.ada.ID, Card{ID: "c1", Summary: body, Private: true, SaysWhy: true, CreatedAt: h.clock.now()})
+	h.cardsChanged(h.ada)
+	phone.expect(t, notification{Title: cardTitle, Body: body})
 }
 
 func TestACardWaitsWhileItsMemberUsesADashboard(t *testing.T) {

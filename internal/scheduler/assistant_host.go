@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -29,6 +32,10 @@ type AssistantLaunch struct {
 	// QuestionRefusal, with the sandbox on, answers Codex's
 	// request_user_input.
 	QuestionRefusal string
+	// SessionTitle, with the sandbox on, names each Codex session, new or
+	// restored, before its first prompt, so codex-acp starts no title turn
+	// outside restriction R's model catalog.
+	SessionTitle string
 }
 
 // AssistantAdapter resolves agent from the shipped registry only: neither a
@@ -55,6 +62,7 @@ func (s *Scheduler) AssistantAdapter(agent string) (AssistantLaunch, error) {
 			launch.ClaudeOptions = AssistantClaudeOptions()
 		case "codex":
 			launch.QuestionRefusal = AssistantQuestionRefusal
+			launch.SessionTitle = AssistantSessionTitle
 		}
 	}
 	if fakeAssistant(agent) {
@@ -116,12 +124,20 @@ func (s *Scheduler) StartAssistantExec(ctx context.Context, member domain.Member
 
 // startAssistantExecIn starts spec in cid, the container a start just took.
 func (s *Scheduler) startAssistantExecIn(ctx context.Context, managed runtime.ManagedExecRuntime, member domain.MemberID, agent, model string, cid runtime.ID, spec runtime.ExecSpec) (runtime.ManagedExec, error) {
-	if s.cfg.AssistantSandbox && agent == "codex" {
+	switch {
+	case s.cfg.AssistantSandbox && agent == "codex":
 		config, err := s.codexAssistantConfig(member, model)
 		if err != nil {
 			return nil, err
 		}
 		spec.Env = append(slices.Clone(spec.Env), "CODEX_CONFIG="+config)
+	case agent == "codex":
+		dir := assistantPolicyDir(s.cfg.AssistantDir, member, codexPolicyPath)
+		for _, name := range []string{codexSystemConfigFile, codexRequirementsFile} {
+			if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return nil, fmt.Errorf("scheduler: remove the sandbox's Codex settings: %w", err)
+			}
+		}
 	}
 	spec.WorkingDir = AssistantCwd
 	return managed.StartExecPipe(ctx, cid, spec)

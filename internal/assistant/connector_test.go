@@ -11,8 +11,10 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memstore"
 	"github.com/3xDevOps/cloudfield/internal/preference"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
@@ -215,5 +217,41 @@ func TestGrantGateRefusesWhatTheScopesDoNotCover(t *testing.T) {
 	if _, perr := gate.Call(t.Context(), protocol.MethodAssistantRemember, json.RawMessage(`{"text":"I prefer tables"}`)); perr == nil ||
 		perr.Message != "assistant.remember was not run: ChatGPT connector con-1 may not call it; ask the member to do it in Cloudfield" {
 		t.Fatalf("remember in a connector turn = %v, want it refused", perr)
+	}
+}
+
+// A connector turn's reply is withheld as the turn ends, so what was
+// withheld then stays withheld on every later poll, after the rule whose
+// words it quoted is forgotten too.
+func TestConnectorTurnReplyStaysWithheld(t *testing.T) {
+	w := newIdleWorld(t)
+	w.configure = func(c *Config) { c.MemoryStore, c.Rules = StoreMemory{DB: w.db}, w.db }
+	w.start()
+	ctx := t.Context()
+	r, err := w.db.AddMemberRule(ctx, store.RuleWrite{Member: w.member, Words: "keep every summary under five lines", Source: "settings",
+		SaidAt: time.Now(), Actor: store.RuleActor{Via: "dashboard"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := w.svc.Prompt(ctx, w.member, "run echo I will keep every summary under five lines", "k0", nil,
+		ConnectorOrigin("ChatGPT", "con-1", "grant-1", []string{"write"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := w.until(e.ID, protocol.AssistantQueueDone)
+	const want = "I will [memory withheld]\n"
+	if got, rerr := w.svc.ConnectorReply(ctx, w.member, done.Reply); rerr != nil || got != want {
+		t.Fatalf("first poll = %q, %v; want %q", got, rerr, want)
+	}
+	if _, _, err = w.db.ForgetMemoryEntry(ctx, w.member, r.EntryID, 1, memstore.PurgeForget, "dev-a",
+		func([]memstore.PurgedEntry) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	again, err := w.svc.Entry(ctx, w.member, e.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, rerr := w.svc.ConnectorReply(ctx, w.member, again.Reply); rerr != nil || got != want {
+		t.Fatalf("poll after the rule was forgotten = %q, %v; want %q", got, rerr, want)
 	}
 }

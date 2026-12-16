@@ -58,3 +58,21 @@ func (m *member) approval(ctx context.Context, method string, params json.RawMes
 	}
 	return m.actions.take(method, params)
 }
+
+// auditedOwnWrites audits my_memory.write, my_memory.retire and present,
+// which memoryCaller and presentCaller answer without reaching the
+// server's dispatch and its audit.
+type auditedOwnWrites struct {
+	tools.Caller
+	s *Service
+	m *member
+}
+
+func (c auditedOwnWrites) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+	switch {
+	case c.s.cfg.AuditWrite == nil:
+	case method == protocol.MethodAssistantMyMemoryWrite, method == protocol.MethodAssistantMyMemoryRetire, method == protocol.MethodAssistantPresent:
+		return c.s.cfg.AuditWrite(ctx, c.m.id, method, params, func() (json.RawMessage, *protocol.Error) { return c.Caller.Call(ctx, method, params) })
+	}
+	return c.Caller.Call(ctx, method, params)
+}

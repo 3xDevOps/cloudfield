@@ -497,7 +497,8 @@ reported to its parent" in a muted check, and `cfd sessions` as
 | `failed`, result not yet seen by the owner | Yes, while the session is live | Once: `Failed, review the result`. |
 | `failed`, result seen | No | No. |
 | `interrupted`, or `failed` with no report from its agent, not opened since | Yes, as Ended, for 7 days, the owner only | No. |
-| Ended, unarchived, with a [kept checkout](#a-kept-checkout) | Yes, as Checkout kept, in place of Ended or Finished: review, the owner only | No. |
+| Ended, unarchived, with a [kept checkout](#a-kept-checkout) | Yes, as Checkout kept, in place of Ended or Finished: review, the owner only | Once each time a repository's checkout is first kept: `Checkout kept for branch <branch>: Resume the session to work in it, or Discard it`, or with more than one kept, `Checkouts kept in <n> repositories for branch <branch>: Resume the session to work in them, or Discard them` (`branches <a>, <b>` when they differ). |
+| Live, its diff not current because the server refused an object of its checkout, with no unseen reported failure or success awaiting review | Yes, as Diff not current, the owner only, asleep too | Once per refusal, at most once an hour for the session: `Diff not current: <error>`; over 240 characters, `Diff not current: Reported by the session: <the VM's error>` when a session VM reported it and that fits, else `Diff not current: open the session's Changes tab to see what to do.` Not while a check runs, or while a check past its limit waits to run again. |
 | Review ready, live or `completed` | No: Finished: review | Once per success, quietly: `Finished: review the result`, at normal urgency, never in the desktop badge. |
 | Review marked **Review later**, **Not yet** or complete | No | No. |
 | A broken wait (`wait-fault`), including a [stalled](#stalled) session | Yes | Once: `Wait broken, send a message to continue: <condition> ...`; for `ready-not-queued`, `Stalled: a pull request this session waits on can merge and is not queued: merge or queue it`. |
@@ -2363,7 +2364,9 @@ it again from its disk.` The timeline notes `Stopped this session's VM:
 since <time>, Cloudfield could not start a program in it.`, what is kept,
 and the last error. A message, mail or **Resume** (`cfd resume
 <session-id>`) starts the VM again from its disk, as after a failed
-restore, and the stop's reason is cleared. A subsession's parent is told
+restore, and the stop's reason is cleared. If the agent's last report
+before the stop was `needs-input` and no message has answered it since,
+the session shows that question again. A subsession's parent is told
 once, a minute after the stop, who can start it, and does not wait on it
 until it starts again.
 
@@ -2772,7 +2775,9 @@ carries `released_for: "disk"`
 Messages, mail and keys typed in its terminal do not start it again: they
 wait for **Resume** or `cfd resume <session-id>`, which builds a new
 sandbox on its branch ([A new sandbox](#a-new-sandbox)) and, once it is
-up, takes the session off **Needs you**. While the release
+up, clears the `disk limit:` reason. If the agent's last report before the
+release was `needs-input` and no message has answered it since, the session
+shows that question again. While the release
 runs, `cfd attach` is refused with `...; only a person's Resume starts a
 new sandbox once that is done`, a wake, model change or Files write with
 `the session's sandbox is being removed at its disk limit; only a person's
@@ -3062,10 +3067,9 @@ checkout: <git's error>` until its file changes or goes. git does not
 flush loose objects to disk by default, so a sandbox that stops uncleanly
 can leave one cut short; a checkout made since this release sets
 `core.fsync=objects,derived-metadata` and `core.fsyncMethod=batch` in its
-`.git/config` against that. A cut-short object is refused with `the
-checkout's object file .git/objects/<xx>/<rest> is cut short and git writes
-no object over it: delete that file in the session (Resume it first if it
-has ended), then end the session again`: `git add` of the same content
+`.git/config` against that. A cut-short object is refused with `file
+.git/objects/<xx>/<rest> is cut short and git will not replace it: delete
+it in the session, resumed if it ended`: `git add` of the same content
 leaves the file as it is, and `git gc` fails on it. Checks run apart
 from reads, one at a time per session and at most one per four CPUs on the
 server (at least one), each with one thread, in the order asked; a session
@@ -3081,10 +3085,40 @@ turns; while one waits, the pack is refused with `The check of the
 again with a <twice the limit> limit: next in line`, or `behind <k> other
 checks` in place of `next in line`, and its limit starts when its turn
 comes. A check past 2 hours is not
-tried again, and refuses the pack with `the check of the <n>-byte pack
-passed its 2h0m0s limit, the longest a check gets: split it in the session
-with git repack -a -d --max-pack-size=64m, or close the session and Discard
-its checkout` until it changes. A pause of a session's VM, whose clock
+tried again, and refuses the pack with `the <n>-byte pack's check passed
+its 2h0m0s maximum: split it in the session with git repack -a -d
+--max-pack-size=64m, or close it and Discard its checkout` until it
+changes. When a refusal, such as that one or a
+cut-short object, stops an open session's diff, the session is in its
+owner's **Needs you** as `Diff not current: <error>`, since the refusal
+began, also while the session is asleep. `attention.list` returns it as
+kind `checkout-refused`. While a failure its agent reported is unseen
+by its owner, or a success it reported awaits review, the session is
+listed and pushed as that outcome instead. Once the failure is seen or
+the success reviewed, the refusal is listed and pushed. A question the
+session asks its owner is pushed first and listed beside it. Its owner
+gets one push for it, which the device shows at the time the refusal
+began, and at most one an hour for the session. A refusal that begins
+within an hour of the last push is pushed when the hour ends if it still
+stands. A push tells of every refusal of the session standing when it
+goes out. A refusal
+standing when the server starts that was never pushed is pushed then. A
+reason longer than a push carries (240 characters) is pushed as `Diff not
+current: open the session's Changes tab to see what to do.`, unless a
+session VM reported it (below). In a push that groups several sessions,
+and in a digest, a refusal's line is the whole reason when it is at most
+100 characters, and that same direction otherwise. A check still
+running, and a pack waiting for its next check, neither start an item nor
+end one. The item ends with the next current diff, or when the checkout's
+discard or the removal of the session's history succeeds. `cfd wait`
+exits 3 for it, also for a session whose reported failure its owner has
+seen; `cfd sessions --needs-you`, which lists by the session's activity,
+leaves it out, as it does a kept checkout. A session in a VM
+is listed the same way when its VM reports the refusal; the VM's own error
+follows as `Reported by the session: <error>`, from the refusal's own
+words, such as `file .git/objects/<xx>/<rest> is cut short ...`. When the
+two are over 240 characters, the push carries `Diff not current: Reported
+by the session: <error>` alone if that fits. A pause of a session's VM, whose clock
 goes on, takes at most a 64th of the limit. A pack's check is not bound by a
 read's deadline and runs once; for 5 seconds from its start reads wait for
 it, then they fail with `the session's objects are being checked; try again
@@ -3096,9 +3130,13 @@ stops, waits for none. Evidence capture and checkout removal,
 which hold every session's operations, check nothing themselves and fail at
 once with that error on an object not yet checked. Cleanup that meets a
 refused object, or one not yet checked, keeps the checkout as for
-unpublished commits, with `keep the checkout of session <run-id>: <the
-error>` as its reason. Each copy, and each pack indexed, needs its size
-plus 128 MiB free on that disk beyond other writes in progress. Otherwise that session's snapshots, diffs and
+unpublished commits, with the refusal or that error as its reason; when
+the check for work a commit cannot carry meets it first, the reason is
+`Cloudfield could not check this checkout for work a commit cannot carry:`
+followed by the refusal. When the session's final commit already failed
+on it, the session's page shows that failed commit instead, with the
+refusal as its error.
+Each copy, and each pack indexed, needs its size plus 128 MiB free on that disk beyond other writes in progress. Otherwise that session's snapshots, diffs and
 publishes fail with `snapshot input exceeds storage limit: the disk of
 <folder> has <n> bytes free`; free space on that disk and the next one
 succeeds. Files the checkout no longer holds leave after what it holds now
@@ -3383,8 +3421,14 @@ reason. The session's page shows it in a **Checkout kept** box with
 no sandbox shows it too. An ended session's kept checkout is in its
 owner's **Needs you** as `Checkout kept for branch <branch>: <reason>`,
 since the session ended, with **Resume** and **Discard…** on the row, and
-`attention.list` returns it as kind `checkout-kept`. The item ends when
-the checkout is resumed, discarded or removed, or the session is archived.
+`attention.list` returns it as kind `checkout-kept`. Its owner gets one
+push each time a repository's checkout is first kept, naming how many are
+kept; the hourly pass and a server restart do not repeat it, and a
+checkout kept again at the end of a resumed session is pushed again.
+A checkout kept just before the server stopped, and not yet pushed, is
+pushed when it starts; checkouts kept before the server had these pushes
+are not pushed. The item ends when the checkout is resumed, discarded or
+removed, or the session is archived.
 
 At start and then hourly, a pass goes over every ended session with an
 unpublished branch or whose checkout is still on the server, one session

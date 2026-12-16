@@ -28,6 +28,25 @@ function timedOut(err: unknown, method: string, ms: number): string {
   return err instanceof DOMException && err.name === 'TimeoutError' ? `${method} got no answer within ${ms / 1000} seconds` : message(err)
 }
 
+/**
+ * Sends `text` as a prompt of its own, as Send does but leaving the draft and its chips alone; the server queues it
+ * while a turn runs. Whether the server took it; a failure shows as the composer's error.
+ */
+export async function sendPrompt(text: string): Promise<boolean> {
+  const state = useStore.getState()
+  const generation = state.assistantGeneration
+  const key = await promptKey(JSON.stringify([state.identityKey, text, null]))
+  try {
+    await api.assistantPrompt(text, key, undefined, door(), AbortSignal.timeout(promptTimeout))
+    return true
+  } catch (err) {
+    if (useStore.getState().assistantGeneration === generation) useStore.getState().setAssistantError(timedOut(err, 'assistant.prompt', promptTimeout))
+    return false
+  } finally {
+    settlePromptKey(key)
+  }
+}
+
 /** The Aether client the dashboard runs in, for the prompt's origin chip: the desktop app, or the Android app's WebView. It decides nothing. */
 function door(): 'desktop' | 'phone' | undefined {
   if (desktopBridge()) return 'desktop'

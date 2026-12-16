@@ -1,7 +1,9 @@
 import type { Tone } from '@/components/ui/status-dot'
 import type { AssistantActionRecord, AssistantConfirmation } from '@/lib/assistant-types'
+import type { DailyCard } from '@/lib/daily-card'
 import { phrases, readTools, toolMethods, toolRows } from '@/lib/assistant-tools'
 import { record, text, type Phrase } from '@/lib/assistant-tools/row'
+import refusals from '@/lib/assistant-refusals.json'
 import { routeFromQuery } from '@/lib/url-state'
 import type { SessionToolCall } from '@/lib/session-types'
 import type { SessionRow, Turn } from '@/store/session-rows'
@@ -33,6 +35,8 @@ export interface AssistantAction {
   target?: ActionTarget
   /** The log holds a cut-down item; `assistant.item` reads the whole one. */
   seq?: number
+  /** The record of a daily action's card, which keeps the card with how it ended. */
+  daily?: AssistantActionRecord & { daily: DailyCard }
 }
 
 export type ActionGroup =
@@ -161,6 +165,11 @@ function summaryLine(raw: unknown, result: unknown): string | undefined {
   return end > 0 && !/^[[{]/.test(said) ? said.slice(0, end) : undefined
 }
 
+/** The text of a failed call, which claude-agent-acp sends fenced as "```\n<error>\n```". */
+function unfenced(said: string | undefined): string | undefined {
+  return said?.match(/^```\n([\s\S]*)\n```$/)?.[1] ?? said
+}
+
 function contentText(call: SessionToolCall): string | undefined {
   return (call.content ?? []).filter((c) => c.type === 'text' && c.text).map((c) => c.text).join('\n\n') || undefined
 }
@@ -185,7 +194,8 @@ function callValues(call: SessionToolCall | undefined, entry: WorkItem): { input
     const result = out.error ? out.error : mcp.structuredContent ?? parsed(said) ?? out.result
     return { input, result, said: out.error ? undefined : summaryLine(said, result) }
   }
-  const wrote = contentText(call) ?? call.raw_output
+  const said = contentText(call)
+  const wrote = (call.status === 'failed' ? unfenced(said) : said) ?? call.raw_output
   const result = parsed(wrote)
   return { input, result, said: summaryLine(wrote, result) }
 }
@@ -206,6 +216,24 @@ function recordApproval(saved: AssistantActionRecord): Approval | undefined {
 /** The error of a call that stopped waiting for its card, which then runs on the server if approved. */
 function stoppedWaiting(error: string | undefined): boolean {
   return !!error && (error.includes('the turn ended before the member answered') || error.includes('context canceled'))
+}
+
+/**
+ * The server's refusals fixed by what a call asked, which the same call meets again, each with `{}` where a part varies: at the
+ * start one word, as a method or a name is, and elsewhere any text. A Go test walks the server's refusals and fails when
+ * one is in neither this list nor its list of refusals that may pass later.
+ */
+const refusalPatterns = refusals.map((entry) => {
+  const pieces = entry.split('{}').map((piece) => piece.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  const parts = pieces.slice(1).map((piece, i) => (i === 0 && pieces[0] === '' ? '\\S+' : '.+') + piece)
+  return new RegExp(`^${pieces[0]}${parts.join('')}$`)
+})
+
+/** Whether the same call would be refused again, so retrying it is no use; a method prefix the list does not show is dropped. */
+export function refusedAgain(error: string | undefined): boolean {
+  if (!error) return false
+  const bare = error.replace(/^[a-z_]+(?:\.[a-z_]+)+: /, '')
+  return refusalPatterns.some((pattern) => pattern.test(error) || pattern.test(bare))
 }
 
 function actionOutcome(
@@ -519,7 +547,14 @@ export function assistantView(rows: SessionRow[], confirmations: AssistantConfir
       action.state = 'failed'
       action.error ??= text(watched.error)
     }
+    // A write whose reply carries an error ran only in part: the call says it did not finish.
+    const partial = action.state === 'done' && record(action.result).write === 'done' ? text(record(record(action.result).result).error) : undefined
+    if (partial) {
+      action.state = 'failed'
+      action.error = line ?? `${text(action.input.action) ?? action.tool} did not finish: ${partial}`
+    }
     action.target = target(action.tool, action.input, record(action.result), saved)
+    if (saved?.daily && !partial) action.daily = { ...saved, daily: saved.daily }
   }
   // The live line would name the running call by its raw tool title; its card already says what it does, and the approval card asks for a call waiting on it.
   const running = new Map(drafts.filter((d) => d.entry.status === 'running').map((d) => [d.entry.label, d.action]))

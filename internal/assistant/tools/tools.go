@@ -113,6 +113,12 @@ var tiers = map[string]string{
 	protocol.MethodWatchUpdate:          tierReversible,
 	protocol.MethodWatchDelete:          tierConfirmed,
 	protocol.MethodQuestionAnswer:       tierConfirmed,
+
+	protocol.MethodAssistantMyMemorySearch: tierRead,
+	protocol.MethodAssistantMyMemoryRead:   tierRead,
+	protocol.MethodAssistantMyMemoryWrite:  tierReversible,
+	protocol.MethodAssistantMyMemoryRetire: tierReversible,
+	protocol.MethodAssistantPresent:        tierReversible,
 }
 
 // Reversible reports whether the assistant may call method without a card
@@ -140,6 +146,9 @@ type Server struct {
 	// Access is the server's assistant-access option: with it off, the
 	// methods of accessTiers are not served.
 	Access bool
+	// Actions is the server's assistant-actions option: with it off, the
+	// methods of dailyMethods are not served.
+	Actions bool
 	// Marked reports whether the conversation read outside text: a read of
 	// accessTiers passed in it. Then every call that changes state shows
 	// its card. Nil marks none.
@@ -314,21 +323,35 @@ func (s *Server) serveCall(ctx context.Context, req protocol.Request) (json.RawM
 	tier, allowed := s.tier(req.Method)
 	if !allowed {
 		slog.Info("assistant tool", "method", req.Method, "tier", "none", "outcome", "method_not_found")
-		return nil, s.Reachable(req.Method)
+		return nil, s.Reachable(req.Method, req.Params)
+	}
+	if rpcErr := s.dailyAdditionOff(req.Method, req.Params); rpcErr != nil {
+		slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", "refused")
+		return nil, rpcErr
 	}
 	shape, screened := accessShape(req.Method)
+	admit := screened
+	if addition, used := s.dailyAdditionUsed(req.Method, req.Params); used {
+		var rpcErr *protocol.Error
+		if admit, rpcErr = s.admits(ctx, addition); rpcErr != nil {
+			return nil, &protocol.Error{Code: rpcErr.Code, Message: req.Method + ": " + rpcErr.Message}
+		}
+		shape, screened = addition.shape, true
+	}
 	if shape.Picture != "" && (s.Pictures == nil || !s.Pictures()) {
 		shape.Fields = slices.DeleteFunc(slices.Clone(shape.Fields), func(f string) bool { return f == shape.Picture })
 	}
 	var admitted func()
 	if screened {
-		passed, rpcErr := s.admitRead(ctx, req.Method)
-		if rpcErr != nil {
-			slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", "refused")
-			return nil, rpcErr
-		}
-		if tier == tierRead {
-			admitted = passed
+		if admit {
+			passed, rpcErr := s.admitRead(ctx, req.Method)
+			if rpcErr != nil {
+				slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", "refused")
+				return nil, rpcErr
+			}
+			if tier == tierRead {
+				admitted = passed
+			}
 		}
 		params, err := secretscreen.Request(shape, req.Params)
 		if err != nil {
@@ -336,7 +359,7 @@ func (s *Server) serveCall(ctx context.Context, req protocol.Request) (json.RawM
 		}
 		req.Params = params
 	}
-	if req.Method == protocol.MethodQuestionAnswer && !s.Wake {
+	if req.Method == protocol.MethodQuestionAnswer && !s.Wake && !s.Actions {
 		if rpcErr := s.answersQuestions(ctx, req); rpcErr != nil {
 			slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", "no_grants")
 			return nil, rpcErr
@@ -636,6 +659,9 @@ func (s *Server) summarizeWith(ctx context.Context, c *protocol.AssistantConfirm
 	if c.Reason != "" {
 		c.Summary += fmt.Sprintf(". The assistant's reason: %q", c.Reason)
 	}
+	if c.Daily != nil && !dailyShowable(c) {
+		return cardCannotShow(c.Method)
+	}
 	return nil
 }
 
@@ -706,6 +732,9 @@ func (s *Server) summarize(ctx context.Context, req protocol.Request, c *protoco
 		c.Summary = "Save your environment as a new image; new sessions and terminals start from it"
 		return nil
 	case protocol.MethodRunLaunch:
+		if s.Actions {
+			return s.summarizeDailyLaunch(ctx, req, c)
+		}
 		return s.summarizeLaunch(ctx, req, c)
 	case protocol.MethodTemplateLaunch:
 		return s.summarizeTemplate(ctx, req, c)
@@ -727,6 +756,9 @@ func (s *Server) summarize(ctx context.Context, req protocol.Request, c *protoco
 	case protocol.MethodRunInputRespond:
 		return s.summarizeRespond(ctx, req, c)
 	case protocol.MethodQuestionAnswer:
+		if s.Actions {
+			return s.summarizeDailyAnswer(ctx, req, c)
+		}
 		return s.summarizeAnswer(ctx, req, c)
 	case protocol.MethodRunRoomPost:
 		p, err := protocol.DecodeParams[protocol.RunRoomPostParams](req.Params)
@@ -986,13 +1018,20 @@ func (n launchNames) options(order []string, off bool, extras []string, c *proto
 		out = ", falling back to " + named(accounts) + " in order"
 	}
 	if len(extras) > 0 {
-		repos := make([]string, len(extras))
-		for i, id := range extras {
-			repos[i] = fmt.Sprintf("%q", truncate(cmp.Or(n.workspaces[id], id)))
-		}
-		out += ", with repositories " + named(repos)
+		out += reposPrefix + named(n.repos(extras))
 	}
 	return out
+}
+
+const reposPrefix = ", with repositories "
+
+// repos names each extra repository a launch's card shows.
+func (n launchNames) repos(extras []string) []string {
+	repos := make([]string, len(extras))
+	for i, id := range extras {
+		repos[i] = fmt.Sprintf("%q", truncate(cmp.Or(n.workspaces[id], id)))
+	}
+	return repos
 }
 
 func (s *Server) summarizeLaunch(ctx context.Context, req protocol.Request, c *protocol.AssistantConfirmation) *protocol.Error {
@@ -1365,7 +1404,8 @@ func truncate(text string) string {
 // names one as the actor. It may name the agent accounts a call runs on or
 // reads, the accountFields, which the server checks member may use;
 // run.list takes member_id as a read filter, where "mine" selects member;
-// and run.handoff names the teammate it hands the run to.
+// run.handoff names the teammate it hands the run to; and a method of
+// namedMembers names the member its card names.
 func Prepare(member, method string, params json.RawMessage) (json.RawMessage, error) {
 	if len(params) == 0 || string(params) == "null" {
 		return params, nil
@@ -1376,7 +1416,7 @@ func Prepare(member, method string, params json.RawMessage) (json.RawMessage, er
 	}
 	for name := range fields {
 		if strings.Contains(strings.ToLower(name), "member_id") && !slices.Contains(accountFields[method], name) &&
-			(method != protocol.MethodRunList || name != "member_id") && (method != protocol.MethodRunHandoff || name != "to_member_id") {
+			(method != protocol.MethodRunList || name != "member_id") && (method != protocol.MethodRunHandoff || name != "to_member_id") && namedMembers[method] != name {
 			return nil, fmt.Errorf("%s is not accepted: calls act as the member this socket belongs to", name)
 		}
 	}
@@ -1396,6 +1436,10 @@ func Prepare(member, method string, params json.RawMessage) (json.RawMessage, er
 	}
 	return json.Marshal(fields)
 }
+
+// namedMembers is the param, by method behind assistant-actions, naming the
+// member a call acts on, whom its card names.
+var namedMembers = map[string]string{}
 
 // accountFields are the params, by method, that name an agent account to
 // launch on or read; the server refuses one not shared with the caller.

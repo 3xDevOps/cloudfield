@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react'
-import { Bell, Bot, Brain, Cable, Eye, Gauge, Globe, Monitor, Network, Rocket, Server, ServerCog, Settings, Sparkles } from '@/components/icons'
+import { Bell, Bot, Brain, Cable, Eye, Gauge, Globe, Monitor, Network, Rocket, Server, ServerCog, Settings, Shield, Sparkles } from '@/components/icons'
 import type { Capability } from '@/lib/capability'
 
 export type CategoryID =
@@ -10,6 +10,7 @@ export type CategoryID =
   | 'notifications'
   | 'watches'
   | 'memory'
+  | 'rules'
   | 'assistant'
   | 'children'
   | 'usage'
@@ -29,6 +30,8 @@ export type Gates = {
   workspace: boolean
   autoUpdate: boolean
   branchPrefix: boolean
+  memory: boolean
+  rules: boolean
 }
 
 export type Category = {
@@ -56,7 +59,8 @@ export const categories: Category[] = [
   { id: 'connections', group: 'You', title: 'Connections', purpose: 'Services Cloudfield works with on your behalf.', Icon: Cable },
   { id: 'notifications', group: 'You', title: 'Notifications', purpose: 'Where and how often Cloudfield pushes to you.', Icon: Bell },
   { id: 'watches', group: 'You', title: 'Watches', purpose: 'Sessions and pull requests the server watches for you, and what it told you.', Icon: Eye },
-  { id: 'memory', group: 'You', title: 'Memory', purpose: 'Private preferences the assistant uses.', Icon: Brain },
+  { id: 'memory', group: 'You', title: 'Memory', purpose: 'What your Assistant remembers for you.', Icon: Brain },
+  { id: 'rules', group: 'You', title: 'Rules', purpose: 'Your own words that change what your Assistant asks you about.', Icon: Shield },
   { id: 'assistant', group: 'You', title: 'Assistant', purpose: 'Whether you use the built-in assistant, its model and what it may do without asking.', Icon: Sparkles },
   { id: 'children', group: 'You', title: 'Subsessions', purpose: 'Whether agents in your sessions may start other agents, and on which accounts.', Icon: Network },
   { id: 'usage', group: 'You', title: 'Usage', purpose: 'Subscription usage of your agent accounts.', Icon: Gauge },
@@ -86,9 +90,14 @@ export const entries: SettingEntry[] = [
   { id: 'quiet-hours', category: 'notifications', label: 'Quiet hours', help: 'Hold pushes overnight and send one digest when they end.', keywords: 'quiet hours night sleep do not disturb mute time zone', visible: (g) => g.cap.hasMethod('notify.prefs.get') },
   { id: 'slack', category: 'notifications', label: 'Slack', help: 'Get a direct message in Slack when a session needs you.', keywords: 'slack dm message' },
   { id: 'watch-list', category: 'watches', label: 'Watches', help: 'What the server watches for you, its state and every notice it sent.', keywords: 'watch follow notify subscribe session pull request ci merged review', visible: (g) => g.member && g.cap.hasMethod('watch.list') },
-  { id: 'preferences-enabled', category: 'memory', label: 'Use my preferences in the assistant', help: 'Turn off to stop the assistant reading or saving preferences.', keywords: 'memory remember preferences assistant private', visible: (g) => g.member && g.assistant && g.cap.hasMethod('preference.list') },
-  { id: 'preference-list', category: 'memory', label: 'What the assistant remembers about me', help: 'Add, edit, turn off or forget your private preferences.', keywords: 'memory remember preferences forget private assistant', visible: (g) => g.member && g.cap.hasMethod('preference.list') },
+  { id: 'preferences-enabled', category: 'memory', label: 'Use my preferences in the assistant', help: 'Turn off to stop the assistant reading or saving preferences.', keywords: 'memory remember preferences assistant private', visible: (g) => g.member && g.assistant && g.cap.hasMethod('preference.list') && !g.memory },
+  { id: 'preference-list', category: 'memory', label: 'What the assistant remembers about me', help: 'Add, edit, turn off or forget your private preferences.', keywords: 'memory remember preferences forget private assistant', visible: (g) => g.member && g.cap.hasMethod('preference.list') && !g.memory },
+  { id: 'memory-enabled', category: 'memory', label: 'Use my memory in the Assistant', help: 'Turn off to stop your Assistant reading or writing memory. Rules still apply.', keywords: 'memory remember assistant private', visible: (g) => g.member && g.memory && g.assistant },
+  { id: 'memory-browser', category: 'memory', label: 'What your Assistant remembers', help: 'Read, edit, share and forget what your Assistant remembers.', keywords: 'memory remember forget share private history entries folders quarantined', visible: (g) => g.member && g.memory },
+  { id: 'memory-search', category: 'memory', label: 'Search memory', help: 'Search memory.', keywords: 'memory search find', visible: (g) => g.member && g.memory },
   { id: 'export-import', category: 'memory', label: 'Export and import', help: 'One file with your preferences, the team-memory notes you typed and your environment recipe.', keywords: 'export import download backup move file portable json recipe environment', visible: (g) => g.member && g.cap.hasMethod('member.export') },
+  { id: 'rule-list', category: 'rules', label: 'Rules', help: 'Your rules, with Off, Edit and History.', keywords: 'rules ask me before never without me enforced judged lapsed restriction lift', visible: (g) => g.member && (g.memory || g.rules) },
+  { id: 'rule-add', category: 'rules', label: 'Add a rule', help: 'Type a rule your Assistant applies from your words.', keywords: 'rules add ask me before', visible: (g) => g.member && g.memory },
   { id: 'assistant-use', category: 'assistant', label: 'Use the Assistant', help: 'Off hides the assistant everywhere but here and starts nothing for it.', keywords: 'assistant turn on turn off enable disable show assistant hide panel button shortcut', visible: (g) => g.assistant },
   { id: 'saved-connection-signins', category: 'assistant', label: 'Saved sign-ins', help: 'Sign out of a tool server.', keywords: 'mcp connections', visible: (g) => g.connections === 'removal' },
   { id: 'assistant-model', category: 'assistant', label: 'Model', help: 'The model the assistant answers with, or its agent’s default.', keywords: 'model claude codex opus sonnet llm', visible: (g) => g.assistant },

@@ -153,6 +153,8 @@ internal/github: reached only through the scheduler
 internal/jsonc: reached only through the scheduler
 internal/memberhome: the VM engine takes one function from it, which its unit tests cover
 internal/memory: reached only through the scheduler
+internal/memstore: reached only through the store, whose types it holds
+internal/memfile: reached only through the store, which hands MEMORY.md its rules
 internal/mirror: reached only through the scheduler
 internal/overlap: reached only through the scheduler
 internal/permissions: reached only through the scheduler

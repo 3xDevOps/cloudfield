@@ -1,5 +1,6 @@
 // Wire types of assistant.* and /ws/assistant (internal/protocol/assistant.go).
 
+import type { DailyCard } from '@/lib/daily-card'
 import type { SessionFrame } from '@/lib/session-types'
 import type { WatchTarget } from '@/lib/types'
 
@@ -43,6 +44,8 @@ export interface AssistantConfirmation {
   defaults?: { applied?: string[]; skipped?: { field: string; reason: string }[] }
   /** The approval rule approving with always saves, in the server's wording; absent when the card cannot become one. */
   rule?: AssistantRuleOffer
+  /** The member's rule that made this call a card; its words and `line`, the card's line naming it, are written when the card is served. */
+  asked_by?: { rule_id?: string; overflow?: boolean; error?: string; path_read?: boolean; words?: string; held?: boolean; line?: string }
   /** Pending until decided; approved and running cards stay listed until their call's outcome is in the transcript. Absent from a server without durable cards. */
   state?: 'pending' | 'approved' | 'running'
   /** When an approved or running card was decided. */
@@ -51,6 +54,12 @@ export interface AssistantConfirmation {
   origin?: AssistantOrigin
   /** The card saves, forgets or sends a saved preference: notifications show only what kind of action it is. */
   private?: boolean
+  /** A daily action's card: drawn in place of the param rows. */
+  daily?: DailyCard
+  /** The server's digest of `daily`, echoed when approving so the server approves only the card drawn. */
+  daily_digest?: string
+  /** The card's reason, in the server's wording, when the conversation that made the call had read a private note. */
+  private_read?: string
 }
 
 /** One prompt of the member's queue; its id names the turn it runs. */
@@ -125,6 +134,10 @@ export interface AssistantActionRecord {
   created_at: string
   decided_at?: string
   finished_at?: string
+  /** A daily action's card, kept with how it ended. */
+  daily?: DailyCard
+  /** A fact of the card changed, so a new card could run. */
+  again?: boolean
 }
 
 export interface AssistantStatus {
@@ -169,6 +182,8 @@ export interface AssistantSettings {
   model_agent?: string
   /** Absent from a server without the switch, which reads as on. */
   use_assistant?: boolean
+  /** Rules and entries from before memory keep versions on Edit; it cannot be turned back off. */
+  memory_history?: boolean
 }
 
 /** Fields left out are not changed; none reads the settings. */
@@ -184,6 +199,7 @@ export interface AssistantSettingsParams {
   model_agent?: string
   /** Off stops the assistant, ending a turn that runs, and refuses to start it until it is turned on. */
   use_assistant?: boolean
+  memory_history?: true
 }
 
 export interface AssistantStartParams {

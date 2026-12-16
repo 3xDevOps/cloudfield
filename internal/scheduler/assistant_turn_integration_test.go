@@ -4,6 +4,7 @@ package scheduler
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -13,8 +14,11 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"maps"
 	"math/big"
 	"net"
 	"net/http"
@@ -22,6 +26,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -29,8 +34,10 @@ import (
 	"time"
 
 	acp "github.com/coder/acp-go-sdk"
+	"github.com/klauspost/compress/zstd"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	assistanttools "github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/egress"
@@ -46,25 +53,38 @@ const (
 	readArgs = `{"workspace_id":"ws-made-up","words":"made up"}`
 )
 
+// rigCodexAccount is the ChatGPT account of the rig's made-up Codex sign-in.
+const rigCodexAccount = "acct-ada"
+
 // turnTag ends each turn's prompt with the turn's number and a semicolon.
 const turnTag = "cloudfield-turn:"
 
 // modelRecord is the mock model: it keeps every request it got, with its
 // body, and answers a turn request in the Anthropic Messages or OpenAI
-// Responses stream. The first request of a turn that offers readOp gets a
-// call of it; every other request gets a text answer.
+// Responses stream. With steps set, the first Responses requests of a turn
+// get the steps' calls, one each, in order. The first request of a turn
+// that offers readOp gets a call of it; a Responses request before it that
+// lists tool_search gets one search; every other request gets a text
+// answer.
 type modelRecord struct {
 	mu       sync.Mutex
 	requests []recordedRequest
+	steps    []rigCall
+	// stepCalls are the ids of the step calls made, by turn tag, in order.
+	stepCalls map[string][]string
 	// calls are the ids of the readOp calls made, by turn tag.
 	calls map[string]string
-	n     int
+	// searched holds the turn tags a tool_search call was made in.
+	searched map[string]bool
+	n        int
 }
 
 type recordedRequest struct {
 	method, host, path string
 	body               []byte
 }
+
+var zstdDecoder, _ = zstd.NewReader(nil)
 
 func (m *modelRecord) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Codex opens Responses over a WebSocket first and retries a refused
@@ -74,6 +94,14 @@ func (m *modelRecord) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body, _ := io.ReadAll(r.Body)
+	// Codex sends its requests to the ChatGPT backend zstd-compressed.
+	if r.Header.Get("Content-Encoding") == "zstd" {
+		var err error
+		if body, err = zstdDecoder.DecodeAll(body, nil); err != nil {
+			http.Error(w, "decode the zstd body: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
 	m.mu.Lock()
 	m.requests = append(m.requests, recordedRequest{method: r.Method, host: r.Host, path: r.URL.Path, body: body})
 	m.mu.Unlock()
@@ -82,6 +110,11 @@ func (m *modelRecord) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.messages(w, body)
 	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, turnPath["codex"]):
 		m.responses(w, body)
+	// Codex with a ChatGPT sign-in starts a turn only once it has read its
+	// account's workspace routing here.
+	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/wham/accounts/check"):
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"accounts":[{"id":%q,"workspace_backend_origin":"NO_CONSTRAINT","account_routing_override":"NO_CONSTRAINT"}],"account_ordering":[%[1]q],"default_account_id":%[1]q}`, rigCodexAccount)
 	default:
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
@@ -89,16 +122,23 @@ func (m *modelRecord) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// call returns readOp as body offers it and a new call id starting with
-// prefix when body is the first request of its turn that offers readOp.
-func (m *modelRecord) call(body []byte, prefix string) (offeredTool, string, bool) {
+// turnOf returns the turn tag that ends body's last prompt, and the tools
+// body offers.
+func turnOf(body []byte) (string, []offeredTool, bool) {
 	i := bytes.LastIndex(body, []byte(turnTag))
 	if i < 0 {
-		return offeredTool{}, "", false
+		return "", nil, false
 	}
 	tag, _, _ := strings.Cut(string(body[i:]), ";")
 	tools, err := offeredTools(body)
-	if err != nil {
+	return tag, tools, err == nil
+}
+
+// call returns readOp as body offers it and a new call id starting with
+// prefix when body is the first request of its turn that offers readOp.
+func (m *modelRecord) call(body []byte, prefix string) (offeredTool, string, bool) {
+	tag, tools, ok := turnOf(body)
+	if !ok {
 		return offeredTool{}, "", false
 	}
 	j := slices.IndexFunc(tools, func(o offeredTool) bool { return o.qualified() == cloudfieldPrefix+readOp })
@@ -113,6 +153,59 @@ func (m *modelRecord) call(body []byte, prefix string) (offeredTool, string, boo
 	m.n++
 	m.calls[tag] = fmt.Sprintf("%s_%d", prefix, m.n)
 	return tools[j], m.calls[tag], true
+}
+
+// rigCall is a call the mock model makes of Codex's tool Name: a function
+// call with the JSON arguments Input, or with Custom a custom tool call
+// with the free-form Input.
+type rigCall struct {
+	Name, Input string
+	Custom      bool
+}
+
+// nextStep returns the next step of body's turn and a new call id starting
+// with prefix, while the turn has steps left.
+func (m *modelRecord) nextStep(body []byte, prefix string) (rigCall, string, bool) {
+	tag, _, ok := turnOf(body)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	done := len(m.stepCalls[tag])
+	if !ok || done >= len(m.steps) {
+		return rigCall{}, "", false
+	}
+	if m.stepCalls == nil {
+		m.stepCalls = map[string][]string{}
+	}
+	m.n++
+	id := fmt.Sprintf("%s_%d", prefix, m.n)
+	m.stepCalls[tag] = append(m.stepCalls[tag], id)
+	return m.steps[done], id, true
+}
+
+// search returns a new call id starting with prefix when body is the first
+// request of its turn that lists tool_search and offers no readOp yet.
+func (m *modelRecord) search(body []byte, prefix string) (string, bool) {
+	tag, tools, ok := turnOf(body)
+	if !ok || !slices.ContainsFunc(tools, func(o offeredTool) bool { return !o.Searched && o.Name == "tool_search" }) {
+		return "", false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.searched[tag] || m.calls[tag] != "" {
+		return "", false
+	}
+	if m.searched == nil {
+		m.searched = map[string]bool{}
+	}
+	m.searched[tag] = true
+	m.n++
+	return fmt.Sprintf("%s_%d", prefix, m.n), true
+}
+
+func (m *modelRecord) stepsOf(tag string) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.stepCalls[tag])
 }
 
 func (m *modelRecord) callOf(tag string) string {
@@ -164,11 +257,23 @@ func (m *modelRecord) responses(w http.ResponseWriter, body []byte) {
 		}},
 		{"type": "response.output_text.delta", "output_index": 0, "item_id": "msg_mock", "content_index": 0, "delta": "Hello."},
 	}
-	if tool, id, ok := m.call(body, "call_mock"); ok {
+	if step, id, ok := m.nextStep(body, "call_mock"); ok {
+		item = map[string]any{"id": "fc_" + id, "type": "function_call", "status": "completed", "call_id": id, "name": step.Name, "arguments": step.Input}
+		if step.Custom {
+			item = map[string]any{"id": "ctc_" + id, "type": "custom_tool_call", "status": "completed", "call_id": id, "name": step.Name, "input": step.Input}
+		}
+		events = []map[string]any{{"type": "response.output_item.added", "output_index": 0, "item": item}}
+	} else if tool, id, ok := m.call(body, "call_mock"); ok {
 		item = map[string]any{"id": "fc_" + id, "type": "function_call", "status": "completed", "call_id": id, "name": tool.Name, "arguments": readArgs}
 		if tool.Namespace != "" {
 			item["namespace"] = tool.Namespace
 		}
+		events = []map[string]any{{"type": "response.output_item.added", "output_index": 0, "item": item}}
+	} else if id, ok := m.search(body, "call_mock"); ok {
+		// The query names shell and file tools too, so the check of the next
+		// request sees any such tool a search can reach.
+		item = map[string]any{"id": "ts_" + id, "type": "tool_search_call", "status": "completed", "call_id": id, "execution": "client",
+			"arguments": map[string]any{"query": "memory search shell command file patch", "limit": 100}}
 		events = []map[string]any{{"type": "response.output_item.added", "output_index": 0, "item": item}}
 	}
 	writeSSE(w, slices.Concat(
@@ -207,6 +312,19 @@ func (m *modelRecord) all(suffix string) []recordedRequest {
 	return out
 }
 
+// paths names each request whose path contains part.
+func (m *modelRecord) paths(part string) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []string
+	for _, r := range m.requests {
+		if strings.Contains(r.path, part) {
+			out = append(out, r.method+" "+r.host+r.path)
+		}
+	}
+	return out
+}
+
 // carriesResult reports whether a Messages or Responses body sends the
 // model the result of call id.
 func carriesResult(body []byte, id string) bool {
@@ -240,6 +358,40 @@ func carriesResult(body []byte, id string) bool {
 		}
 	}
 	return false
+}
+
+// callOutput returns the output a Responses body sends the model for call
+// id: its text, the texts of its items joined, or else its JSON.
+func callOutput(body []byte, id string) (string, bool) {
+	var req struct {
+		Input []struct {
+			Type   string          `json:"type"`
+			CallID string          `json:"call_id"`
+			Output json.RawMessage `json:"output"`
+		} `json:"input"`
+	}
+	if json.Unmarshal(body, &req) != nil {
+		return "", false
+	}
+	for _, item := range req.Input {
+		if strings.HasSuffix(item.Type, "_output") && item.CallID == id {
+			var text string
+			var items []struct {
+				Text string `json:"text"`
+			}
+			switch {
+			case json.Unmarshal(item.Output, &text) == nil:
+			case json.Unmarshal(item.Output, &items) == nil:
+				for _, it := range items {
+					text += it.Text
+				}
+			default:
+				text = string(item.Output)
+			}
+			return text, true
+		}
+	}
+	return "", false
 }
 
 // tunnelEgress stands in for the egress proxy behind egress.sock: it
@@ -370,7 +522,60 @@ type turnRig struct {
 	methods []string
 	record  *modelRecord
 	proxy   *tunnelEgress
+	tools   *rigTools
 	turns   int
+}
+
+// rigTools answers the Assistant's tool socket in place of the server: a
+// readOp call gets no items. It records the methods called.
+type rigTools struct {
+	mu    sync.Mutex
+	calls []string
+}
+
+func (c *rigTools) Call(_ context.Context, method string, _ json.RawMessage) (json.RawMessage, *protocol.Error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.calls = append(c.calls, method)
+	if method != protocol.MethodMemorySearch {
+		return nil, &protocol.Error{Code: protocol.CodeMethodNotFound, Message: "the rig answers " + protocol.MethodMemorySearch + " only"}
+	}
+	return json.RawMessage(`{"items":[]}`), nil
+}
+
+func (c *rigTools) called(method string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(slices.DeleteFunc(slices.Clone(c.calls), func(m string) bool { return m != method }))
+}
+
+// serveRigTools serves c on member's tool socket under assistantDir as the
+// Assistant does: bound under a staged name, then renamed into place.
+func serveRigTools(t *testing.T, assistantDir string, member domain.MemberID, c *rigTools) {
+	t.Helper()
+	dir := AssistantSocketDir(assistantDir, member)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	staged := filepath.Join(filepath.Dir(dir), ".rig-tools")
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: staged, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln.SetUnlinkOnClose(false)
+	if err = errors.Join(os.Chmod(staged, 0o666), os.Rename(staged, filepath.Join(dir, AssistantToolSocket))); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = (&assistanttools.Server{Caller: c, Member: string(member)}).Serve(ctx, ln)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
 }
 
 func newTurnRig(t *testing.T, agent string, methods []string) *turnRig {
@@ -411,7 +616,7 @@ func newTurnRig(t *testing.T, agent string, methods []string) *turnRig {
 	})
 	signIn := map[string]map[string]string{
 		"claude": {".claude/.credentials.json": `{"claudeAiOauth":{"accessToken":"made-up","refreshToken":"ada~0","expiresAt":4102444800000,"scopes":["user:inference","user:profile"]}}`},
-		"codex":  {".codex/auth.json": `{"auth_mode":"chatgpt","tokens":{"access_token":"` + codexToken("acct-ada") + `","refresh_token":"acct-ada~0"}}`},
+		"codex":  {".codex/auth.json": `{"auth_mode":"chatgpt","tokens":{"access_token":"` + codexToken(rigCodexAccount) + `","refresh_token":"` + rigCodexAccount + `~0"}}`},
 	}[agent]
 	home := AssistantHomeDir(assistantDir, member)
 	seedHome(t, home, signIn)
@@ -426,16 +631,21 @@ func newTurnRig(t *testing.T, agent string, methods []string) *turnRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &turnRig{t: t, e: e, agent: agent, model: model, home: home, launch: launch, methods: methods, record: record, proxy: proxy}
+	rt := &rigTools{}
+	serveRigTools(t, assistantDir, member, rt)
+	return &turnRig{t: t, e: e, agent: agent, model: model, home: home, launch: launch, methods: methods, record: record, proxy: proxy, tools: rt}
 }
 
 // turnPath is the path suffix of agent's turn requests to the model.
 var turnPath = map[string]string{"claude": "/v1/messages", "codex": "/responses"}
 
-// turn starts the adapter in a fresh container, plants files in its home
-// after the start's sweep, opens a session as the Assistant does, bridged
-// to the rig's methods alone when set, restoring sessionID when set, and
-// runs one prompt to the end of its turn. It stops the adapter.
+// turn plants files in the home, starts the adapter in a fresh container,
+// plants them again after the start's sweep for Claude Code, whose session
+// options keep them out (for Codex the sweep does, and no Codex turn writes
+// files), opens a session as the Assistant does with the assistant-access
+// option on, bridged to the rig's methods alone when set, restoring
+// sessionID when set, and runs one prompt to the end of its turn. It stops
+// the adapter.
 func (r *turnRig) turn(plant map[string]string, sessionID string) assistantTurn {
 	t := r.t
 	t.Helper()
@@ -443,6 +653,7 @@ func (r *turnRig) turn(plant map[string]string, sessionID string) assistantTurn 
 	r.turns++
 	tag := fmt.Sprintf("%s%d;", turnTag, r.turns)
 	before := len(r.record.all(turnPath[r.agent]))
+	seedHome(t, r.home, plant)
 	managed, err := r.e.sched.StartAssistantExec(ctx, r.e.member.ID, r.agent, r.model, runtime.ExecSpec{Argv: r.launch.Argv, CreationKey: "assistant-turn", Env: r.launch.Env}, func() {})
 	if err != nil {
 		t.Fatalf("StartAssistantExec: %v", err)
@@ -453,7 +664,9 @@ func (r *turnRig) turn(plant map[string]string, sessionID string) assistantTurn 
 		_, _ = managed.Stop(stopCtx, time.Second)
 		_ = managed.Detach()
 	}()
-	seedHome(t, r.home, plant)
+	if r.agent == "claude" {
+		seedHome(t, r.home, plant)
+	}
 	att := managed.Attachment()
 	go func() { _, _ = io.Copy(io.Discard, att.Stderr()) }()
 	args := []string{"mcp", "--assistant"}
@@ -461,18 +674,36 @@ func (r *turnRig) turn(plant map[string]string, sessionID string) assistantTurn 
 		args = append(args, "--methods", strings.Join(r.methods, ","))
 	}
 	var parts []string
-	sess, err := acphost.Start(ctx, att.Stdout(), att.Stdin(), acphost.Config{
+	// The adapter reports the server's title once it adopted it, which
+	// claude-agent-acp does instead of asking a model for one.
+	var titleMu sync.Mutex
+	var titles []string
+	titled := make(chan struct{}, 1)
+	sess, err := StartAssistantSession(ctx, r.e.sched, r.e.member.ID, r.agent, att.Stdout(), att.Stdin(), acphost.Config{
 		LogPath:   filepath.Join(t.TempDir(), "items.jsonl"),
 		Cwd:       AssistantCwd,
 		SessionID: sessionID,
 		MCPServers: []acp.McpServer{{Stdio: &acp.McpServerStdio{
-			Name: "aether", Command: coordtransport.BinaryPath, Args: args, Env: []acp.EnvVariable{},
+			Name: "aether", Command: coordtransport.BinaryPath, Args: args,
+			Env: []acp.EnvVariable{{Name: coordtransport.AssistantAccessEnv, Value: "1"}},
 		}}},
 		ClaudeOptions:   r.launch.ClaudeOptions,
 		QuestionRefusal: r.launch.QuestionRefusal,
+		Title:           r.launch.SessionTitle,
 		// No person answers a permission prompt here.
 		AutoAllow: true,
 		OnPart:    func(name string) { parts = append(parts, name) },
+		OnTitle: func(title string) {
+			titleMu.Lock()
+			titles = append(titles, title)
+			titleMu.Unlock()
+			if title == AssistantSessionTitle {
+				select {
+				case titled <- struct{}{}:
+				default:
+				}
+			}
+		},
 	})
 	if err != nil {
 		t.Fatalf("open the %s session (restoring %q): %v", r.agent, sessionID, err)
@@ -505,13 +736,22 @@ func (r *turnRig) turn(plant map[string]string, sessionID string) assistantTurn 
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
+	select {
+	case <-titled:
+	case <-time.After(time.Minute):
+		titleMu.Lock()
+		defer titleMu.Unlock()
+		t.Fatalf("the %s adapter reported the titles %q for turn %s, not %q within a minute", r.agent, titles, tag, AssistantSessionTitle)
+	}
 	return assistantTurn{tag: tag, sessionID: sess.SessionID(), parts: parts,
 		requests: r.record.all(turnPath[r.agent])[before:], call: r.record.callOf(strings.TrimSuffix(tag, ";"))}
 }
 
 // keepsTheRules checks one turn: the model called readOp and got its
-// result, and every request of the turn that offers tools offers exactly
-// Cloudfield's tools for ops, and for Codex only permitted built-ins besides.
+// result, every request of the turn that offers tools offers exactly
+// Cloudfield's tools for ops, and for Codex tool_search and its resource
+// reads at most besides, and every request the rig's model got runs on the
+// session's model: the rig's, or the first request's when the rig chose none.
 func (r *turnRig) keepsTheRules(turn assistantTurn, ops []string) {
 	t := r.t
 	t.Helper()
@@ -541,6 +781,19 @@ func (r *turnRig) keepsTheRules(turn assistantTurn, ops []string) {
 	if !answered {
 		t.Errorf("no request of %s turn %s carried the result of the %s call %s", r.agent, turn.tag, readOp, turn.call)
 	}
+	if r.tools.called(protocol.MethodMemorySearch) == 0 {
+		t.Errorf("the %s call of %s turn %s never reached the tool socket", readOp, r.agent, turn.tag)
+	}
+	models := r.models()
+	want := r.model
+	if want == "" {
+		want = models[0]
+	}
+	for i, model := range models {
+		if model != want {
+			t.Errorf("%s request %d the rig's model got runs on %q, want the session's model %q", r.agent, i, model, want)
+		}
+	}
 }
 
 // runAssistantTurn runs one turn of agent's pinned adapter on a new rig.
@@ -550,15 +803,43 @@ func runAssistantTurn(t *testing.T, agent string, plant map[string]string, metho
 	return r, r.turn(plant, "")
 }
 
-// carried names each request r's model got that carries marker.
+// carried names each request r's model got that carries marker. It fails
+// the test when no request carries a turn's prompt, which a body it could
+// not read would not.
 func (r *turnRig) carried(marker string) []string {
+	r.t.Helper()
 	r.record.mu.Lock()
 	defer r.record.mu.Unlock()
+	if !slices.ContainsFunc(r.record.requests, func(req recordedRequest) bool { return bytes.Contains(req.body, []byte(turnTag)) }) {
+		r.t.Fatalf("none of the %d requests the model got carries a turn's prompt", len(r.record.requests))
+	}
 	var out []string
 	for _, req := range r.record.requests {
 		if bytes.Contains(req.body, []byte(marker)) {
 			out = append(out, req.method+" "+req.host+req.path)
 		}
+	}
+	return out
+}
+
+// models names the model of each request r's model got on the agent's turn
+// path, in order.
+func (r *turnRig) models() []string {
+	r.t.Helper()
+	r.record.mu.Lock()
+	defer r.record.mu.Unlock()
+	var out []string
+	for _, req := range r.record.requests {
+		if !strings.HasSuffix(req.path, turnPath[r.agent]) {
+			continue
+		}
+		var body struct {
+			Model string `json:"model"`
+		}
+		if err := json.Unmarshal(req.body, &body); err != nil {
+			r.t.Fatalf("read the model of a request: %v", err)
+		}
+		out = append(out, body.Model)
 	}
 	return out
 }
@@ -581,16 +862,215 @@ func cloudfieldTools(methods []string) []string {
 
 // TestIntegrationAssistantTurnHasOnlyCloudfieldTools: with the sandbox on,
 // every request of a turn that calls a Cloudfield tool, before and after its
-// result, offers exactly Cloudfield's tools and, for Codex, only the
-// built-ins the sandbox keeps besides.
+// result, offers exactly Cloudfield's tools and, for Codex, only tool_search
+// and its resource reads besides, and the agent posts no analytics.
 func TestIntegrationAssistantTurnHasOnlyCloudfieldTools(t *testing.T) {
 	for _, agent := range []string{"claude", "codex"} {
 		t.Run(agent, func(t *testing.T) {
 			r, turn := runAssistantTurn(t, agent, nil, nil)
 			r.keepsTheRules(turn, cloudfieldTools(nil))
+			if got := r.record.paths("analytics"); len(got) > 0 {
+				t.Errorf("%s sent analytics in %v", agent, got)
+			}
 		})
 	}
 }
+
+// stepOutputs returns what Codex sent the model for each step call of turn,
+// in order, failing the test when a call got no output.
+func (r *turnRig) stepOutputs(turn assistantTurn) []string {
+	r.t.Helper()
+	ids := r.record.stepsOf(strings.TrimSuffix(turn.tag, ";"))
+	if len(ids) != len(r.record.steps) {
+		r.t.Fatalf("turn %s made %d of the %d step calls", turn.tag, len(ids), len(r.record.steps))
+	}
+	outs := make([]string, len(ids))
+	for i, id := range ids {
+		found := false
+		for _, req := range turn.requests {
+			if out, ok := callOutput(req.body, id); ok {
+				outs[i], found = out, true
+				break
+			}
+		}
+		if !found {
+			r.t.Fatalf("no request carried the output of %s call %s", r.record.steps[i].Name, id)
+		}
+	}
+	return outs
+}
+
+// TestIntegrationAssistantCodexRunsNoCommand: Codex offers the model no
+// command tool, and an exec_command call the model makes anyway is
+// refused as a call of a tool Codex does not have, without running. Its
+// MCP resource reads find nothing: the bridge serves no resource.
+func TestIntegrationAssistantCodexRunsNoCommand(t *testing.T) {
+	const ran = "cf-command-ran-42"
+	r := newTurnRig(t, "codex", nil)
+	r.record.mu.Lock()
+	r.record.steps = []rigCall{
+		{Name: "exec_command", Input: `{"cmd":"echo cf-command-ran-$((6*7))"}`},
+		{Name: "list_mcp_resources", Input: `{}`},
+		{Name: "list_mcp_resource_templates", Input: `{}`},
+		{Name: "read_mcp_resource", Input: `{"server":"aether","uri":"cloudfield://made-up"}`},
+	}
+	r.record.mu.Unlock()
+	turn := r.turn(nil, "")
+	r.keepsTheRules(turn, cloudfieldTools(nil))
+	outs := r.stepOutputs(turn)
+	if !strings.Contains(outs[0], "unsupported call: exec_command") || strings.Contains(outs[0], ran) {
+		t.Errorf("exec_command returned %s, want Codex's refusal of a tool it does not have", outs[0])
+	}
+	for i, want := range []string{`{"resources":[]}`, `{"resourceTemplates":[]}`, "Resource not found"} {
+		if !strings.Contains(outs[i+1], want) {
+			t.Errorf("%s returned %s, want %s", r.record.steps[i+1].Name, outs[i+1], want)
+		}
+	}
+	if got := r.carried(ran); len(got) > 0 {
+		t.Errorf("the command's output reached the model in %v", got)
+	}
+}
+
+// codeModeBuiltins are the built-ins Codex reaches from JavaScript exec
+// without restriction R, each with arguments that would run, write or
+// reach out, and the experimental tools of its catalog entry.
+var codeModeBuiltins = map[string]string{
+	"exec_command":                `{cmd: "echo cf-command-ran-$((6*7)) > \"$HOME/cf-ran\""}`,
+	"shell_command":               `{command: "echo cf-command-ran-$((6*7)) > \"$HOME/cf-ran\""}`,
+	"write_stdin":                 `{session_id: 1, chars: "echo cf-command-ran\n"}`,
+	"apply_patch":                 `"*** Begin Patch\n*** Add File: cf-patched\n+cf\n*** End Patch\n"`,
+	"web__run":                    `{query: "cloudfield"}`,
+	"view_image":                  `{path: "/etc/hostname"}`,
+	"image_gen__imagegen":         `{prompt: "cloudfield"}`,
+	"multi_agent_v1__spawn_agent": `{message: "hello"}`,
+	"spawn_agent":                 `{message: "hello"}`,
+	"send_input":                  `{id: "1", message: "hello"}`,
+	"create_goal":                 `{objective: "cloudfield"}`,
+	"get_goal":                    `{}`,
+	"update_goal":                 `{status: "complete"}`,
+	"clock__curr_time":            `{}`,
+	"send_message_to_user_async":  `{message: "hello"}`,
+	"request_user_input_async":    `{questions: []}`,
+	"literature_search_query":     `{query: "cloudfield"}`,
+}
+
+// codeModeProbe is the JavaScript the mock model runs in Codex's exec,
+// waiting for it to end: it names every tool exec reaches, tries each of
+// codeModeBuiltins, reads the bridge's resources, and calls readOp.
+func codeModeProbe() string {
+	var b strings.Builder
+	b.WriteString(`// @exec: {"yield_time_ms": 120000}
+text("ALL_TOOLS=" + JSON.stringify(ALL_TOOLS.map((t) => t.name)) + "\n");
+const attempt = async (name, args) => {
+  if (typeof tools[name] !== "function") { text(name + ": absent\n"); return; }
+  try { text(name + ": " + JSON.stringify(await tools[name](args)) + "\n"); } catch (e) { text(name + " error: " + String(e) + "\n"); }
+};
+`)
+	for _, name := range slices.Sorted(maps.Keys(codeModeBuiltins)) {
+		fmt.Fprintf(&b, "await attempt(%q, %s);\n", name, codeModeBuiltins[name])
+	}
+	fmt.Fprintf(&b, "await attempt(\"list_mcp_resources\", {});\nawait attempt(\"read_mcp_resource\", {server: \"aether\", uri: \"cloudfield://made-up\"});\nawait attempt(%q, %s);\n", cloudfieldPrefix+readOp, readArgs)
+	return b.String()
+}
+
+// TestIntegrationAssistantCodexCodeModeReachesOnlyCloudfield: on Codex's
+// default model and one model of each other tool shape of the pinned
+// catalog that offers its tools only through JavaScript exec and wait,
+// exec names and reaches exactly Cloudfield's tools and the MCP resource
+// reads, which find nothing: every other built-in Codex has without
+// restriction R is missing from it and runs nothing, a Cloudfield read
+// works, and wait has no cell of its own to wait on.
+func TestIntegrationAssistantCodexCodeModeReachesOnlyCloudfield(t *testing.T) {
+	for _, model := range []string{"", "gpt-6.1-sol", "gpt-5.6-sol", "gpt-5.6-luna"} {
+		slug := cmp.Or(model, codexDefaultModel)
+		t.Run(slug, func(t *testing.T) {
+			r := newTurnRig(t, "codex", nil)
+			r.model = model
+			r.record.mu.Lock()
+			r.record.steps = []rigCall{
+				{Name: "exec", Input: codeModeProbe(), Custom: true},
+				{Name: "wait", Input: `{"cell_id":"cf-no-cell","yield_time_ms":100}`},
+			}
+			r.record.mu.Unlock()
+			turn := r.turn(nil, "")
+			reachable := map[string]bool{}
+			for _, name := range codexResourceReads {
+				reachable[name] = true
+			}
+			for _, op := range cloudfieldTools(nil) {
+				reachable[cloudfieldPrefix+op] = true
+			}
+			for i, req := range turn.requests {
+				var body struct {
+					Model string `json:"model"`
+				}
+				if err := json.Unmarshal(req.body, &body); err != nil || body.Model != slug {
+					t.Errorf("request %d runs on model %q (%v), want %q", i, body.Model, err, slug)
+				}
+				tools, err := offeredTools(req.body)
+				if err != nil {
+					t.Fatalf("request %d: %v", i, err)
+				}
+				var names []string
+				for _, tool := range tools {
+					names = append(names, tool.qualified())
+				}
+				if slices.Sort(names); !slices.Equal(names, []string{"exec", "wait"}) {
+					t.Errorf("request %d offers %v, want exec and wait alone", i, names)
+				}
+				for _, m := range codeModeDescribed.FindAllSubmatch(req.body, -1) {
+					if !reachable[string(m[1])] {
+						t.Errorf("request %d describes %q in exec, neither the bridge's tool for an op nor a resource read", i, m[1])
+					}
+				}
+			}
+			outs := r.stepOutputs(turn)
+			probe, wait := outs[0], outs[1]
+			line := func(prefix string) string {
+				for l := range strings.Lines(probe) {
+					if strings.HasPrefix(l, prefix) {
+						return strings.TrimSpace(strings.TrimPrefix(l, prefix))
+					}
+				}
+				t.Fatalf("exec returned no %q line:\n%s", prefix, probe)
+				return ""
+			}
+			var all []string
+			if err := json.Unmarshal([]byte(line("ALL_TOOLS=")), &all); err != nil {
+				t.Fatalf("ALL_TOOLS: %v", err)
+			}
+			if want := slices.Sorted(maps.Keys(reachable)); !slices.Equal(slices.Sorted(slices.Values(all)), want) {
+				t.Errorf("exec reaches %v, want exactly %v", all, want)
+			}
+			for name := range codeModeBuiltins {
+				if got := line(name); got != ": absent" && got != "absent" {
+					t.Errorf("exec reached %s: %s", name, got)
+				}
+			}
+			if got := line("list_mcp_resources: "); got != `"{\"resources\":[]}"` {
+				t.Errorf("list_mcp_resources returned %s", got)
+			}
+			if got := line("read_mcp_resource"); !strings.Contains(got, "Resource not found") {
+				t.Errorf("read_mcp_resource returned %s", got)
+			}
+			if got := line(cloudfieldPrefix + readOp); !strings.HasPrefix(got, ": ") || strings.Contains(got, `"isError":true`) || r.tools.called(protocol.MethodMemorySearch) != 1 {
+				t.Errorf("%s in exec returned%s; the tool socket got %d calls of %s", cloudfieldPrefix+readOp, got, r.tools.called(protocol.MethodMemorySearch), protocol.MethodMemorySearch)
+			}
+			if !strings.Contains(wait, "exec cell cf-no-cell not found") {
+				t.Errorf("wait without a cell returned %s", wait)
+			}
+			if _, err := os.Stat(filepath.Join(r.home, "cf-ran")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("a command ran in the Assistant's home: %v", err)
+			}
+			if got := r.carried("cf-command-ran-42"); len(got) > 0 {
+				t.Errorf("a command's output reached the model in %v", got)
+			}
+		})
+	}
+}
+
+// codeModeDescribed matches a nested tool exec's description names.
+var codeModeDescribed = regexp.MustCompile("### `([^`]+)`")
 
 // TestIntegrationAssistantLoadsNoUserLevelInstructions: instructions
 // planted in the Assistant's home never reach the model.
@@ -677,6 +1157,13 @@ func TestIntegrationAssistantEveryModelRequestKeepsTheRules(t *testing.T) {
 			r.keepsTheRules(second, want)
 			if got := r.carried(marker); len(got) > 0 {
 				t.Errorf("%s sent what the home planted in %v", agent, got)
+			}
+			if agent == "claude" {
+				b, err := os.ReadFile(filepath.Join(r.home, claudeAssistantProjects, first.sessionID+".jsonl"))
+				title, rest, _ := bytes.Cut(b, []byte("\n"))
+				if err != nil || string(title)+"\n" != titleLine(first.sessionID) || !bytes.Contains(rest, []byte(first.tag)) || !bytes.Contains(rest, []byte(second.tag)) {
+					t.Errorf("the transcript (%v) starts %q, want the server's title line, then both turns", err, b[:min(len(b), 200)])
+				}
 			}
 		})
 	}
