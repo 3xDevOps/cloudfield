@@ -429,6 +429,17 @@ describe('a daily card in the transcript', () => {
     expect(ask().disabled).toBe(true)
   })
 
+  it('turns Ask again off for a card the server no longer keeps', async () => {
+    useStore.setState({ expandedRows: {}, assistantStatus: { ...assistantOn }, assistantError: undefined })
+    const gone = 'assistant: card card-push is no longer kept; ask the Assistant in your own words'
+    vi.mocked(api.assistantPrompt).mockClear().mockRejectedValueOnce(new ApiError(200, gone, -32000))
+    render(<ActionCard action={failed} />)
+    const ask = () => screen.getByRole('button', { name: 'Ask again' }) as HTMLButtonElement
+    fireEvent.click(ask())
+    await waitFor(() => expect(useStore.getState().assistantError).toBe(gone))
+    expect(ask().disabled).toBe(true)
+  })
+
   it('offers no Ask again when no fact changed', () => {
     render(<ActionCard action={{ ...failed, id: 'a2', daily: { ...failed.daily!, again: false, error: 'run.release: the sandbox is busy' } }} />)
     expect(screen.getByText('run.release: the sandbox is busy')).toBeTruthy()

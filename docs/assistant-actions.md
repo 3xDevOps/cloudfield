@@ -35,7 +35,9 @@ Assistant took it, or you removed it from the queue), the mark goes and the
 button turns on again on every device. A prompt that may have reached it,
 such as one a server restart interrupted, keeps the mark. A card from
 before **New conversation** is not asked again:
-`assistant.prompt: card <id> is not asked again: it is from an earlier conversation; ask the Assistant in your own words`.
+`assistant.prompt: card <id> is not asked again: it is from an earlier conversation; ask the Assistant in your own words`. The server keeps an ended card for 30 days; asking again for an older one
+turns the button off and answers
+`assistant: card <id> is no longer kept; ask the Assistant in your own words`.
 
 ## Checkouts
 

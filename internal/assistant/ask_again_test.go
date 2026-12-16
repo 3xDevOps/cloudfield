@@ -91,7 +91,7 @@ func TestAskAgainRefusesAnotherMembersOrALiveCard(t *testing.T) {
 		t.Fatal(err)
 	}
 	endedDailyCard(t, w, grace.ID, "card-grace", protocol.AssistantCardExpired, false)
-	cards := map[string]string{"card-grace": "not found"}
+	cards := map[string]string{"card-grace": "is no longer kept"}
 	for _, state := range []string{protocol.AssistantCardPending, protocol.AssistantCardApproved, protocol.AssistantCardRunning,
 		protocol.AssistantCardDeclined, protocol.AssistantCardSucceeded, protocol.AssistantCardWithdrawn} {
 		endedDailyCard(t, w, w.member, "card-"+state, state, false)
@@ -172,5 +172,15 @@ func TestAskAgainAfterANewConversationIsRefused(t *testing.T) {
 	}
 	if asked, err := w.db.AskedAgainCards(t.Context(), w.member, 0); err != nil || len(asked) != 0 {
 		t.Fatalf("marks = %v, %v; want none", asked, err)
+	}
+}
+
+// TestAskAgainOfACardNoLongerKeptSaysSo: a card the store no longer keeps
+// answers in words a person can act on.
+func TestAskAgainOfACardNoLongerKeptSaysSo(t *testing.T) {
+	w := newQueueWorld(t)
+	_, err := w.svc.AskAgain(t.Context(), w.member, "card-gone", "Ask again: Resume session", "k-ask", nil, Door(protocol.AssistantDoorDashboard))
+	if want := "assistant: card card-gone is no longer kept; ask the Assistant in your own words"; !errors.Is(err, ErrNoCard) || err.Error() != want {
+		t.Fatalf("ask again on a card no longer kept = %v; want %q", err, want)
 	}
 }

@@ -11,7 +11,7 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/request-choice'
 import { RequestSection } from '@/components/ui/request-section'
-import { ApiError, codeConflict } from '@/lib/api'
+import { ApiError, codeConflict, codeNotFound } from '@/lib/api'
 import type { AssistantActionRecord } from '@/lib/assistant-types'
 import { bodyBytes, type DailyBody, type DailyCard, type DailyEnd, lineCount } from '@/lib/daily-card'
 import { clockTime, formatBytes } from '@/lib/format'
@@ -278,13 +278,14 @@ export async function askAgain(id: string, title: string): Promise<AskedAgain> {
   const err = await sendPrompt(`Ask again: ${title}`, id)
   if (err === undefined) return { sent: true }
   const at = err instanceof ApiError && err.code === codeConflict ? err.data?.asked_again_at : undefined
-  return { sent: false, askedAt: typeof at === 'string' ? at : undefined }
+  return { sent: false, askedAt: typeof at === 'string' ? at : undefined, gone: err instanceof ApiError && err.code === codeNotFound }
 }
 
-/** Whether the server took an Ask again, and when the card was asked again if it already was. */
+/** Whether the server took an Ask again, when the card was asked again if it already was, and whether the server no longer keeps it. */
 export interface AskedAgain {
   sent: boolean
   askedAt?: string
+  gone?: boolean
 }
 
 /**
@@ -302,7 +303,7 @@ export function DailyEndedCard({ card, end, onDismiss, onAskAgain, askedAt }: {
   const harness = useStore((s) => s.assistantStatus?.agent ?? '')
   // Ask again sends once: it waits while the prompt is on its way and stays off once the server took it, until the
   // server's mark shows; from then the mark alone decides, so a mark the server releases turns it on again.
-  const [asking, setAsking] = useState<'idle' | 'busy' | 'sent'>('idle')
+  const [asking, setAsking] = useState<'idle' | 'busy' | 'sent' | 'gone'>('idle')
   if (asking === 'sent' && askedAt !== undefined) setAsking('idle')
   // When the server answers that the card was already asked again, beyond the marks the status lists.
   const [answeredAt, setAnsweredAt] = useState<string>()
@@ -356,7 +357,7 @@ export function DailyEndedCard({ card, end, onDismiss, onAskAgain, askedAt }: {
                     setAsking('busy')
                     void onAskAgain().then((result) => {
                       setAnsweredAt(result.askedAt)
-                      setAsking(result.sent ? 'sent' : 'idle')
+                      setAsking(result.sent ? 'sent' : result.gone ? 'gone' : 'idle')
                     })
                   }}
                 />

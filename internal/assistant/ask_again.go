@@ -19,8 +19,9 @@ type AskedAgainError = store.AskedAgainError
 var ErrAskAgainEarlier = store.ErrAskAgainEarlier
 
 var (
-	// ErrNoCard is a card the member does not have.
-	ErrNoCard = errors.New("assistant: no such card")
+	// ErrNoCard is a card the member does not have, as one the store no
+	// longer keeps.
+	ErrNoCard = errors.New("no longer kept; ask the Assistant in your own words")
 	// ErrNotAskable is a card that is not a daily card that expired or can
 	// no longer run.
 	ErrNotAskable = errors.New("only a daily card that expired or can no longer run can be asked again")
@@ -42,7 +43,7 @@ func (s *Service) AskAgain(ctx context.Context, id domain.MemberID, card, text, 
 func (s *Service) askable(ctx context.Context, id domain.MemberID, card string) error {
 	row, err := s.cfg.Store.AssistantCard(ctx, id, card)
 	if errors.Is(err, store.ErrNotFound) {
-		return fmt.Errorf("%w: card %s not found", ErrNoCard, card)
+		return fmt.Errorf("assistant: card %s is %w", card, ErrNoCard)
 	}
 	if err != nil {
 		return fmt.Errorf("assistant: read card %s: %w", card, err)
