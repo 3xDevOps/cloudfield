@@ -287,9 +287,10 @@ The terminal is named only for a capture of one. The message carries
 what the server wrote and what you typed, never the captured page's
 address. Coordinates are pixels of the capture, from its top left. The
 dialog then says what reached the session, with **Open session**: **Sent to
-<session>**; **Queued for <session>** while the agent's turn runs; or
+<session>**, or **Queued for <session>** while the agent's turn runs, at
+the foot of the dialog with **Close**, the notes read-only; or
 **Delivery uncertain** with the reason, when the session may have it, so
-check before sending again. The same notes keep that result, and post
+check before sending again. Uncertain notes keep that result, and post
 once, even after edits you undo. **Not sent** with the reason keeps your
 pins, and **Send to session** tries again as a new message. While notes
 send, the dialog stays open and nothing in it changes. The server refuses, and the

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Annotate, pixelAt } from '@/components/focus/annotate'
 import type * as apiModule from '@/lib/api'
@@ -68,6 +68,31 @@ test('a click places a numbered pin at the capture pixel, and Send to session se
   expect((await screen.findByRole('status')).textContent).toContain('Sent to Fix login')
   await user.click(screen.getByRole('button', { name: 'Open session' }))
   expect(onOpenSession).toHaveBeenCalled()
+})
+
+test('notes that reached the session end in the footer with Open session and Close, read-only, without Send', async () => {
+  const user = userEvent.setup()
+  const client = fakeApi()
+  vi.mocked(client.runCaptureFeedback).mockResolvedValueOnce({ receipt: 'sent', message: roomMessage({ kind: 'steer_request', state: 'sent' }) })
+  const onOpenChange = vi.fn()
+  render(<Annotate runID="run-1" packetID="packet-1" capture={capture} session="Fix login" open onOpenChange={onOpenChange} onOpenSession={() => {}} client={client} />)
+  const picture = await screen.findByAltText('The capture')
+  tap(picture, 10, 10)
+  await user.type(screen.getByLabelText('Pin 1'), 'here')
+  await user.click(screen.getByRole('button', { name: 'Send to session' }))
+  const footer = (await screen.findByRole('status')).closest('[data-slot="annotate-footer"]') as HTMLElement
+  expect(footer).not.toBeNull()
+  expect(within(footer).getByRole('status').textContent).toBe('Sent to Fix login')
+  expect(within(footer).getAllByRole('button').map((b) => b.textContent)).toEqual(['Open session', 'Close'])
+  expect(screen.queryByRole('button', { name: 'Send to session' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull()
+  expect((screen.getByRole('button', { name: 'Add pin' }) as HTMLButtonElement).disabled).toBe(true)
+  for (const label of ['Pin 1', 'Note for the session']) expect((screen.getByLabelText(label) as HTMLTextAreaElement).readOnly).toBe(true)
+  tap(picture, 40, 40)
+  expect(screen.queryByLabelText('Pin 2')).toBeNull()
+  await user.click(within(footer).getByRole('button', { name: 'Close' }))
+  expect(onOpenChange).toHaveBeenCalledWith(false)
 })
 
 test('a refusal shows as returned and keeps the pins; Remove and Delete take a pin off', async () => {
@@ -359,8 +384,9 @@ test('while the notes send, the dialog stays open at its zoom until the result s
   await user.click(screen.getByRole('button', { name: 'Close' }))
   expect(onOpenChange).not.toHaveBeenCalled()
   finish()
-  expect((await screen.findByRole('status')).textContent).toContain('Sent to Fix login')
-  await user.click(screen.getByRole('button', { name: 'Cancel' }))
+  const status = await screen.findByRole('status')
+  expect(status.textContent).toContain('Sent to Fix login')
+  await user.click(within(status.closest('[data-slot="annotate-footer"]') as HTMLElement).getByRole('button', { name: 'Close' }))
   expect(onOpenChange).toHaveBeenCalledWith(false)
 })
 

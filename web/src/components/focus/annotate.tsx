@@ -57,8 +57,10 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
   // whatever edits came between, and other notes are a new message.
   const payload = JSON.stringify([pins, note])
   const keys = useRef(new Map<string, string>())
-  const [outcomes, setOutcomes] = useState(new Map<string, string>())
+  const [outcomes, setOutcomes] = useState(new Map<string, { text: string; reached: boolean }>())
   const sent = outcomes.get(payload)
+  // Notes that reached the session are done: they stay as sent, and the dialog only closes or opens the session.
+  const done = sent?.reached === true
   const picture = useRef<HTMLDivElement>(null)
   // The pin one pointer drags; any other pointer moves nothing.
   const dragging = useRef<{ pointer: number; index: number } | null>(null)
@@ -76,8 +78,8 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
   const smaller = scale === null ? (fit === undefined ? undefined : steps.filter((step) => step < fit).at(-1)) : steps[at - 1]
 
   const edit = (next: Pin[], nextNote = note) => {
-    // The notes being sent are the ones the result is about.
-    if (sending) return
+    // The notes being sent, or that reached the session, are the ones the result is about.
+    if (sending || done) return
     setPins(next)
     setNote(nextNote)
     setError(undefined)
@@ -124,7 +126,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
     const drafted = payload
     const key = keys.current.get(drafted) ?? crypto.randomUUID()
     keys.current.set(drafted, key)
-    const setSent = (text: string) => setOutcomes((was) => new Map(was).set(drafted, text))
+    const setSent = (text: string, reached = true) => setOutcomes((was) => new Map(was).set(drafted, { text, reached }))
     setSending(true)
     setError(undefined)
     try {
@@ -136,7 +138,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
         keys.current.delete(drafted)
         setError(reason ? `${label}: ${reason}` : label)
       } else if (result.receipt === 'uncertain' || result.message.state === 'uncertain') {
-        setSent(`${label}${reason ? `: ${reason}` : ''}. Check ${session} before sending again.`)
+        setSent(`${label}${reason ? `: ${reason}` : ''}. Check ${session} before sending again.`, false)
       } else if (label === 'Sent') {
         setSent(`Sent to ${session}`)
       } else if (label === 'queued') {
@@ -252,7 +254,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
               <span aria-live="polite" className="w-12 text-center text-ui-sm text-text tabular-nums">{shown ? `${Math.round(shown * 100)}%` : 'Fit'}</span>
               <Button variant="secondary" size="icon" label="Zoom in" className="size-11" disabled={sending || larger === undefined} onClick={() => larger !== undefined && setScale(larger)}><ZoomIn /></Button>
               <Button variant="secondary" aria-pressed={scale === null} className="h-11 px-3 aria-pressed:border-accent aria-pressed:bg-accent-soft aria-pressed:hover:not-aria-disabled:bg-accent-soft" disabled={sending} onClick={() => setScale(null)}><Maximize2 aria-hidden className="size-4" />Fit</Button>
-              <Button variant="secondary" className="ml-auto h-11 px-3" disabled={sending || !(loaded && 'url' in loaded && shown)} onClick={addPin}><Plus aria-hidden className="size-4" />Add pin</Button>
+              <Button variant="secondary" className="ml-auto h-11 px-3" disabled={sending || done || !(loaded && 'url' in loaded && shown)} onClick={addPin}><Plus aria-hidden className="size-4" />Add pin</Button>
             </div>
           </div>
           <div className="flex max-h-[45dvh] flex-col border-t border-seam md:max-h-none md:w-80 md:border-t-0 md:border-l">
@@ -264,7 +266,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
                       <label htmlFor={`pin-note-${i}`} className="text-ui-sm font-medium">{`Pin ${i + 1}`}</label>
                       <span className="flex items-center gap-1">
                         <Button size="sm" variant="ghost" className="h-11 px-3 md:hidden" onClick={() => notes.current[i]?.blur()}>Done</Button>
-                        <Button size="sm" variant="ghost" className="h-11 px-3" disabled={sending} onClick={() => remove(i)}>Remove</Button>
+                        {!done && <Button size="sm" variant="ghost" className="h-11 px-3" disabled={sending} onClick={() => remove(i)}>Remove</Button>}
                       </span>
                     </div>
                     <Textarea
@@ -273,6 +275,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
                       rows={2}
                       placeholder="What is wrong here?"
                       disabled={sending}
+                      readOnly={done}
                       value={pin.note}
                       onFocus={() => setActive(i)}
                       onChange={(event) => edit(pins.map((p, j) => (j === i ? { ...p, note: event.target.value } : p)))}
@@ -282,19 +285,29 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
               </ol>
               <div className="space-y-1">
                 <label htmlFor="capture-note" className="text-ui-sm font-medium">Note for the session</label>
-                <Textarea id="capture-note" rows={3} disabled={sending} value={note} onChange={(event) => edit(pins, event.target.value)} />
+                <Textarea id="capture-note" rows={3} disabled={sending} readOnly={done} value={note} onChange={(event) => edit(pins, event.target.value)} />
               </div>
               {error && <p role="alert" className="break-words text-ui-sm text-state-failed">{error}</p>}
-              {sent && (
+              {sent && !done && (
                 <p role="status" className="flex flex-wrap items-center gap-2 text-ui-sm">
-                  {sent}
+                  {sent.text}
                   <Button size="sm" variant="secondary" className="h-11 px-3" onClick={onOpenSession}>Open session</Button>
                 </p>
               )}
             </div>
-            <div className="flex justify-end gap-2 border-t border-seam p-4">
-              <Button variant="secondary" className="h-11 px-3" disabled={sending} onClick={() => onOpenChange(false)}>Cancel</Button>
-              <Button className="h-11 px-3" disabled={sending || sent !== undefined} onClick={() => void send()}>Send to session</Button>
+            <div data-slot="annotate-footer" className="flex flex-wrap items-center justify-end gap-2 border-t border-seam p-4">
+              {done ? (
+                <>
+                  <p role="status" className="mr-auto min-w-0 break-words text-ui-sm font-medium text-state-done">{sent.text}</p>
+                  <Button variant="secondary" className="h-11 px-3" onClick={onOpenSession}>Open session</Button>
+                  <Button className="h-11 px-3" onClick={() => onOpenChange(false)}>Close</Button>
+                </>
+              ) : (
+                <>
+                  <Button variant="secondary" className="h-11 px-3" disabled={sending} onClick={() => onOpenChange(false)}>Cancel</Button>
+                  <Button className="h-11 px-3" disabled={sending || sent !== undefined} onClick={() => void send()}>Send to session</Button>
+                </>
+              )}
             </div>
           </div>
         </div>
