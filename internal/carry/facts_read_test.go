@@ -379,6 +379,23 @@ func TestAChangeWhileTheFactsAreReadFailsTheRead(t *testing.T) {
 			_, err := f.db.PauseDelegates(ctx, f.owner.ID, f.writer())
 			return err
 		},
+		"workspace paused": func(f *factFixture, ctx context.Context) error {
+			_, err := f.db.PauseScope(ctx, store.WorkspaceScope(f.ws.ID), store.GrantWriter{By: f.other.ID, Via: "dashboard"})
+			return err
+		},
+		"server paused": func(f *factFixture, ctx context.Context) error {
+			_, err := f.db.PauseScope(ctx, store.ServerScope, store.GrantWriter{By: f.other.ID, Via: "dashboard"})
+			return err
+		},
+		"step accepted": func(f *factFixture, ctx context.Context) error {
+			_, err := f.steps.SaveLevel(ctx, store.LevelChange{Member: f.owner.ID, Level: store.LevelKeepMoving, StepsOn: []int{1, 2}, Accept: []int{2},
+				SourceRef: "settings", Writer: f.writer()})
+			return err
+		},
+		"session ended": func(f *factFixture, ctx context.Context) error {
+			_, err := f.db.UpdateRunStatus(ctx, f.run.ID, domain.RunCompleted, "", "", nil, nil)
+			return err
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFactFixture(t)
@@ -394,6 +411,64 @@ func TestAChangeWhileTheFactsAreReadFailsTheRead(t *testing.T) {
 				t.Fatalf("read = %v; want ErrFactsChanged", err)
 			}
 		})
+	}
+}
+
+// TestFactsReadWhileOtherRecordsChangeReadClean: writes that change no
+// record the facts come from, to the session's activity and to another
+// member's Pause, never fail reads made meanwhile.
+func TestFactsReadWhileOtherRecordsChangeReadClean(t *testing.T) {
+	f := newFactFixture(t)
+	ctx := context.Background()
+	read := carry.NewQuestionReader(f.svc, f.steps, unread(class.Verdict{})).Read
+	stop := make(chan struct{})
+	wrote := make(chan error, 1)
+	go func() {
+		other := store.GrantWriter{By: f.other.ID, Via: "dashboard"}
+		activity := []domain.RunActivity{domain.ActivityWorking, domain.ActivityWaitingCI}
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				wrote <- nil
+				return
+			default:
+			}
+			if _, err := f.db.UpdateRunStatus(ctx, f.run.ID, domain.RunRunning, "", activity[i%2], nil, nil); err != nil {
+				wrote <- err
+				return
+			}
+			var err error
+			if i%2 == 0 {
+				_, err = f.db.PauseDelegates(ctx, f.other.ID, other)
+			} else {
+				_, err = f.db.ResumeDelegates(ctx, f.other.ID, other)
+			}
+			if err != nil {
+				wrote <- err
+				return
+			}
+		}
+	}()
+	errs := make(chan error, 8)
+	for range 8 {
+		go func() {
+			for range 10 {
+				if _, err := read(ctx, f.call); err != nil {
+					errs <- err
+					return
+				}
+			}
+			errs <- nil
+		}()
+	}
+	for range 8 {
+		if err := <-errs; err != nil {
+			t.Errorf("a read while other records changed: %v", err)
+		}
+	}
+	close(stop)
+	if err := <-wrote; err != nil {
+		t.Fatal(err)
 	}
 }
 
