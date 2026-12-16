@@ -270,7 +270,10 @@ func (s *collabStore) MarkRoomMessageAgentUncertain(_ context.Context, id string
 	if m == nil || m.State != store.RoomMessageSent || m.AgentDelivery == "" {
 		return false, nil
 	}
-	m.State, m.AgentDelivery, m.Failure = store.RoomMessageUncertain, "", failure
+	if m.AgentDelivery == store.AgentQueued {
+		m.AgentDelivery = ""
+	}
+	m.State, m.Failure = store.RoomMessageUncertain, failure
 	return true, nil
 }
 func (s *collabStore) SettleRoomMessageAgentDelivery(_ context.Context, id string, failure *store.RoomMessageFailure) (bool, error) {

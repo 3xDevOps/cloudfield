@@ -56,7 +56,7 @@ func TestEnhancedRunRoomMessageStaysQueuedUntilTheAgentTakesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	settles(waiting, func(m *store.RoomMessage) bool {
-		return m.State == store.RoomMessageUncertain && m.AgentDelivery == "" && m.Failure != nil && m.Failure.Code == "agent_disconnected"
+		return m.State == store.RoomMessageUncertain && m.AgentDelivery == store.AgentDelivered && m.Failure != nil && m.Failure.Code == "agent_disconnected"
 	})
 	settles(lost, func(m *store.RoomMessage) bool {
 		return m.State == store.RoomMessageNotSent && m.Failure != nil && m.Failure.Code == "agent_disconnected"

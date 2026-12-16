@@ -62,7 +62,8 @@ func (d *DB) SettleRoomMessageAgentDelivery(ctx context.Context, id string, fail
 
 // MarkRoomMessageAgentUncertain records a steer that left the agent's queue
 // for a write to the agent whose outcome is unknown. It returns false once
-// the steer is no longer queued.
+// the steer is no longer queued. One taken or delivered keeps that record,
+// so it still reads as handed to the agent.
 func (d *DB) MarkRoomMessageAgentUncertain(ctx context.Context, id string, failure *RoomMessageFailure) (bool, error) {
 	if id == "" {
 		return false, errors.New("store: mark room message uncertain: id is required")
@@ -75,9 +76,9 @@ func (d *DB) MarkRoomMessageAgentUncertain(ctx context.Context, id string, failu
 	if err != nil {
 		return false, fmt.Errorf("store: mark room message uncertain: %w", err)
 	}
-	res, err := d.db.ExecContext(ctx, `UPDATE room_messages SET state = ?, agent_delivery = '', failure = ?, updated_at = ?
+	res, err := d.db.ExecContext(ctx, `UPDATE room_messages SET state = ?, agent_delivery = CASE agent_delivery WHEN ? THEN '' ELSE agent_delivery END, failure = ?, updated_at = ?
 		WHERE id = ? AND state = ? AND agent_delivery IN (?, ?, ?)`,
-		RoomMessageUncertain, nullableJSON(failureJSON), now, id, RoomMessageSent, AgentQueued, AgentTaken, AgentDelivered)
+		RoomMessageUncertain, AgentQueued, nullableJSON(failureJSON), now, id, RoomMessageSent, AgentQueued, AgentTaken, AgentDelivered)
 	if err != nil {
 		return false, fmt.Errorf("store: mark room message %s uncertain: %w", id, err)
 	}

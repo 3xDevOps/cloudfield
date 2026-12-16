@@ -113,10 +113,53 @@ func TestAMessageWrittenThenLeftUncertainDoesNotWaitAgain(t *testing.T) {
 		}
 	})
 	sent := f.send(t, svc, "written, then unknown")
-	if got := f.row(t, sent.ID); got.State != store.RoomMessageUncertain {
-		t.Fatalf("the message is %s, %q, %+v; want uncertain", got.State, got.AgentDelivery, got.Failure)
+	if got := f.row(t, sent.ID); got.State != store.RoomMessageUncertain || got.AgentDelivery != store.AgentDelivered {
+		t.Fatalf("the message is %s, %q, %+v; want uncertain and delivered", got.State, got.AgentDelivery, got.Failure)
 	}
 	if taken, err := f.db.TakeRoomMessage(context.Background(), sent.ID); err != nil || taken {
 		t.Fatalf("take of the written message = (%v, %v), want refused", taken, err)
+	}
+}
+
+// A message recorded written to the agent still reads delivered when the
+// send then ends with an unknown outcome: the sender is told not to send it
+// again.
+func TestAWrittenMessageWhoseSendEndsUnknownStaysDelivered(t *testing.T) {
+	write := func(f *heldFixture, ctx context.Context, id string) error {
+		if taken, err := f.db.TakeRoomMessage(ctx, id); err != nil || !taken {
+			return fmt.Errorf("take = (%v, %v)", taken, err)
+		}
+		return f.db.ConfirmRoomMessage(ctx, id)
+	}
+	for name, change := range map[string]func(f *heldFixture) func(*Config){
+		"the connection closes": func(f *heldFixture) func(*Config) {
+			return func(cfg *Config) {
+				cfg.Inject = func(ctx context.Context, _ domain.RunID, _ domain.MemberID, prompt domain.AgentPrompt, _ bool, _ func(error)) (string, error) {
+					if err := write(f, ctx, prompt.MessageID); err != nil {
+						return "", err
+					}
+					return "", errors.New("agent connection closed")
+				}
+			}
+		},
+		"its hold is not recorded": func(f *heldFixture) func(*Config) {
+			return func(cfg *Config) {
+				cfg.Store = &failingWaitStore{DB: f.db, fail: 2}
+				cfg.LetGo = func(domain.RunID, []string) bool { return false }
+				cfg.Inject = func(ctx context.Context, _ domain.RunID, _ domain.MemberID, prompt domain.AgentPrompt, _ bool, delivered func(error)) (string, error) {
+					if err := write(f, ctx, prompt.MessageID); err != nil {
+						return "", err
+					}
+					delivered(nil)
+					return acphost.OutcomeQueued, nil
+				}
+			}
+		},
+	} {
+		f := newHeldFixture(t)
+		sent := f.send(t, f.serviceWith(t, change(f)), name)
+		if got := f.row(t, sent.ID); got.State != store.RoomMessageUncertain || got.AgentDelivery != store.AgentDelivered {
+			t.Errorf("%s: the message is %s, %q, %+v; want uncertain and delivered", name, got.State, got.AgentDelivery, got.Failure)
+		}
 	}
 }
