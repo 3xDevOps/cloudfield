@@ -215,6 +215,43 @@ a ruling.
 150. (approved) Guide, by the push line: "a tap on the push, or its Start with my GitHub login, opens the request on Needs you."
 151. (approved) Guide (ASK 56): "While the dashboard is open, Needs you shows it at once and the push waits until you leave; in your quiet hours the push waits until they end."
 
+### Card sentences when a level grant does not answer alone (liaison's condition on the level-grant fix)
+
+The card and its push ("<card summary>. <sentence>") name the reason. Lane F is rewording 155, 156 and 166 so each names its reason; the rest are as built.
+
+152. `[!]` Option off: "Your Assistant does not answer alone on this server yet."
+153. `[!]` Withheld: "I can do this alone once you say so."
+154. `[!]` Level: "Your level is <level name>, so this one is yours."
+155. `[!]` Level not applied in this workspace yet: "Your level applies here from your next session's need." (being reworded)
+156. `[!]` Workspace cap: "This workspace's admin capped Assistants at <level name>, so this one is yours." (one path still says only "Your Assistant asks you about this one."; being fixed)
+157. `[!]` Paused: "Your Assistant is paused." / "Assistants are paused in <workspace>." / "Assistants are paused on this server."
+158. `[!]` Not the person's own session: "This session is not yours, so I never answer for it."
+159. `[!]` Controlled by another: "<name> controls this session, so it is theirs to answer."
+160. `[!]` Person-only or floor class: "This one is yours: <class words>."
+161. `[!]` Fallback: "On this session your Assistant can only pick the session's own default answer."
+162. `[!]` "This needs an answer in words." / "None of its options fits."
+163. `[!]` Bring class: "<Class names>, so it's yours."
+164. `[!]` Outside text read before: "I read text from outside your team before this, so I ask."
+165. `[!]` "I'm not sure: <reason>" / "The session asked this again after my answer, so it's yours now."
+166. `[!]` Over budget: "Your Assistant asks you about this one." (being reworded to name the limit)
+167. `[!]` "I couldn't check this: <error>"
+168. `[!]` "This one is yours: it is not a carried session." / "This one is yours: this session is set to ask you first." / "This one is yours: you took this session over."
+169. `[!]` Any reason with no sentence of its own: "Your Assistant asks you about this one."
+
+### Levels and setup (whole-release read fixes)
+
+170. Settings, on a page with no signed-in device: "Raising your level needs the Cloudfield app or CLI on a signed-in device."
+171. Refusal: "<method>: carrying is not switched on on this server (assistant-carry-answers)" (reading or setting a level, pausing a workspace or the server)
+172. Refusal: "assistant.level.set: set up your Assistant first"
+173. Refusal: "assistant.level.set: changing what the Assistant may do without asking needs the Cloudfield app or CLI on a signed-in device"
+174. `[!]` Guide, replaces "Closing it or Use defaults for now keeps Carry it end to end, ...": "Closing it sets no level. Use defaults for now sets Carry it end to end, or the most your team allows where it caps that everywhere. Either way it shows once more on your next visit."
+175. `[!]` Guide: "A grant your level wrote answers a question alone only when the checks of carried sessions pass that answer as it would run. Otherwise the question waits on a card that says why; neither an approval rule nor auto-approval passes that card. A grant you set by capabilities is not checked this way."
+176. `[!]` Guide, the cap: a cap "brings it down to the highest level whose whole set the cap allows"; with carrying off "a grant a level wrote passes nothing" and "Grants you set by capabilities still hold".
+177. `[!]` Guide: "... and one where you set a grant by capabilities keeps it."
+178. Guide, replaces "or resuming needs the Cloudfield app or CLI": "or lifting a workspace or server Pause needs the Cloudfield app or CLI"
+179. `[!]` Install guide, option row, added: "reading or setting a level or a workspace or server Pause is refused, and a grant a level wrote passes nothing."
+180. `[!]` Guide, a workspace reached after the level was saved: "...when you save it, and in a workspace you reach later at your next session there."
+
 ### Setup, added since
 
 75. `[!]` Refusal: "assistant.setup.save: this server does not check Ask me first rules, so none can be saved"
