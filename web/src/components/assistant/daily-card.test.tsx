@@ -468,6 +468,22 @@ describe('a daily card in the transcript', () => {
     expect(ask().disabled).toBe(true)
   })
 
+  it('on a second device, follows the mark once the status shows it, so a released mark turns Ask again on', async () => {
+    const at = '2026-12-16T18:46:00Z'
+    useStore.setState({ expandedRows: {}, assistantStatus: { ...assistantOn } })
+    vi.mocked(api.assistantPrompt).mockClear().mockRejectedValueOnce(
+      new ApiError(200, `assistant.prompt: card card-push was already asked again at ${at}`, -32003, { asked_again_at: at }))
+    render(<ActionCard action={failed} />)
+    const ask = () => screen.getByRole('button', { name: 'Ask again' }) as HTMLButtonElement
+    fireEvent.click(ask())
+    expect(await screen.findByText(`Asked again at ${clockTime(at)}.`)).toBeTruthy()
+    act(() => useStore.setState({ assistantStatus: { ...assistantOn, asked_again: { 'card-push': at } } }))
+    expect(ask().disabled).toBe(true)
+    act(() => useStore.setState({ assistantStatus: { ...assistantOn } }))
+    await waitFor(() => expect(ask().disabled).toBe(false))
+    expect(screen.queryByText(/^Asked again at/)).toBeNull()
+  })
+
   it('turns Ask again off for a card the server no longer keeps', async () => {
     useStore.setState({ expandedRows: {}, assistantStatus: { ...assistantOn }, assistantError: undefined })
     const gone = 'assistant: card card-push is no longer kept; ask the Assistant in your own words'

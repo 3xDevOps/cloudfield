@@ -308,8 +308,10 @@ export function DailyEndedCard({ card, end, onDismiss, onAskAgain, askedAt }: {
   // server's mark shows; from then the mark alone decides, so a mark the server releases turns it on again.
   const [asking, setAsking] = useState<'idle' | 'busy' | 'sent' | 'gone'>('idle')
   if (asking === 'sent' && askedAt !== undefined) setAsking('idle')
-  // When the server answers that the card was already asked again, beyond the marks the status lists.
+  // When the server answers that the card was already asked again, beyond the marks the status lists, until the
+  // status shows the mark: from then the mark alone decides here too.
   const [answeredAt, setAnsweredAt] = useState<string>()
+  if (answeredAt !== undefined && askedAt !== undefined) setAnsweredAt(undefined)
   const asked = askedAt ?? answeredAt
   const drive = card.method === 'daily.drive'
   const daily = drive ? markSent(card.daily, end) : card.daily
