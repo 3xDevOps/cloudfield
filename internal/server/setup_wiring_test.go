@@ -105,3 +105,31 @@ func TestServerSetupRulesReadOnlyAfterMemoryOff(t *testing.T) {
 		}
 	}
 }
+
+// TestServerSetupNamesAnAgentWhoseSessionsStartOrdinary: with
+// assistant-carry-answers on, setup lists the member's launch agent whose
+// sessions cannot run as carried sessions, as their launches start them.
+func TestServerSetupNamesAnAgentWhoseSessionsStartOrdinary(t *testing.T) {
+	root, err := os.MkdirTemp("", "cf-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	s, err := New(t.Context(), Config{DataDir: root, Runtime: carryRuntime{}, StandardImage: "busybox:1.36", AssistantCarryAnswers: true, AssistantMemory: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	ada := &domain.Member{DisplayName: "Ada", TailnetLogin: "ada@example.test", Role: domain.RoleSuperAdmin}
+	if err = s.db.CreateMember(t.Context(), ada); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.db.PutLaunchDefaults(t.Context(), ada.ID, store.LaunchDefaults{Agent: "copilot", Source: "member"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	raw, perr := s.ssh.Local(ada.ID).Call(t.Context(), protocol.MethodAssistantSetupGet, nil)
+	var f protocol.SetupForm
+	if perr != nil || json.Unmarshal(raw, &f) != nil || len(f.Ordinary) != 1 || f.Ordinary[0].Agent != "copilot" || f.Ordinary[0].Reason == "" {
+		t.Fatalf("setup get = %s, %v; want Copilot listed as starting ordinary sessions, with its reason", raw, perr)
+	}
+}

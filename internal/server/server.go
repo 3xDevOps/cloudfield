@@ -735,7 +735,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	sshCfg.EdgeReviewer = cfg.EdgeReviewer
 	sshCfg.CarryAnswers = carryAnswers
 	if carryAnswers {
-		sshCfg.Setup = sshd.StoreSetup{DB: s.db, MemoryOn: cfg.AssistantMemory}
+		sshCfg.Setup = sshd.StoreSetup{DB: s.db, Carry: s.sched.CarryReason, MemoryOn: cfg.AssistantMemory}
 		sshCfg.CarryAnswersOn = func(context.Context) bool { return true }
 	} else if cfg.AssistantCarryAnswers {
 		sshCfg.CarryAnswersNote = protocol.CarryAnswersNoRules
