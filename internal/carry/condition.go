@@ -23,7 +23,14 @@ type Call struct {
 	Option string
 	Text   string
 	Values bool
+	// Seen is the versions the decision that asked for the facts read,
+	// nil when no decision did: facts are then read only at them.
+	Seen *Seen
 }
+
+// Seen is the versions of the question, the grant and the ceiling a
+// decision read.
+type Seen struct{ Question, Grant, Ceiling int }
 
 // CallFacts are what a condition decides on for Call: the facts every condition
 // shares, and its own, typed by the condition and versioned with it.
