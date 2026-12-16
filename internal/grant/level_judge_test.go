@@ -78,8 +78,9 @@ func TestLevelGrantAnswersOnlyWhatTheJudgePasses(t *testing.T) {
 			f := covered()
 			if tc.level {
 				levelGrant(f)
-				f.authority.Ceiling = &store.Ceiling{Level: store.LevelAnswerRoutine, Capabilities: store.Preset(store.LevelAnswerRoutine, []int{1})}
+				f.authority.Ceiling = &store.Ceiling{Version: 4, Level: store.LevelAnswerRoutine, Capabilities: store.Preset(store.LevelAnswerRoutine, []int{1})}
 			}
+			f.question.Version = 1
 			var calls []carry.Call
 			d := decider(f)
 			d.Conditions = func(c store.GrantCapability) (carry.Condition, bool) {
@@ -98,8 +99,16 @@ func TestLevelGrantAnswersOnlyWhatTheJudgePasses(t *testing.T) {
 			if unreadable && !strings.Contains(err.Error(), tc.cond.err.Error()) {
 				t.Fatalf("Decide error = %v; want the read's own error for an operator", err)
 			}
-			if tc.level && tc.cond != nil && (len(calls) != 1 || calls[0] != carry.Call{Member: "m1", Run: "run-1", Method: "question.answer", Item: "q-1", Option: "yes"}) {
-				t.Fatalf("judged calls = %+v; want the answer itself", calls)
+			if tc.level && tc.cond != nil {
+				want := carry.Call{Member: "m1", Run: "run-1", Method: "question.answer", Item: "q-1", Option: "yes"}
+				if len(calls) != 1 || calls[0].Seen == nil || *calls[0].Seen != (carry.Seen{Question: 1, Grant: 2, Ceiling: 4}) {
+					t.Fatalf("judged calls = %+v; want the versions the decision read", calls)
+				}
+				got := calls[0]
+				got.Seen = nil
+				if got != want {
+					t.Fatalf("judged call = %+v; want the answer itself", got)
+				}
 			}
 			if !tc.level && len(calls) != 0 {
 				t.Fatalf("a grant by capabilities was judged: %+v", calls)

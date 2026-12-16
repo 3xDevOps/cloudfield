@@ -71,7 +71,8 @@ func levelName(l store.Level) string {
 
 // judged keeps dec, a level grant's pass of an answer to q with option,
 // only when the carry judge of dec's capability passes that answer as the
-// facts are now. Anything else, a judge refusal, no judge or facts that
+// facts are now, read only at the versions of q, the grant and the
+// ceiling that a holds. Anything else, a judge refusal, no judge or facts that
 // cannot be read, is a card that says why: never a rule or auto-approval.
 // A read's error is returned beside its card and never shown on it.
 func (d *Decider) judged(ctx context.Context, c Call, q *store.Question, option string, a *store.Authority, dec Decision) (Decision, error) {
@@ -83,7 +84,11 @@ func (d *Decider) judged(ctx context.Context, c Call, q *store.Question, option 
 	if !ok {
 		return Decision{Kind: CardOnly, Reason: "no carry judge decides " + string(dec.Capability), NotAlone: HeldSentence(reason.OptionOff, "")}, nil
 	}
-	call := carry.Call{Member: c.Member, Run: q.RunID, Method: c.Method, Item: q.ID, Option: option}
+	seen := carry.Seen{Question: q.Version, Grant: a.Grant.Version}
+	if a.Ceiling != nil {
+		seen.Ceiling = a.Ceiling.Version
+	}
+	call := carry.Call{Member: c.Member, Run: q.RunID, Method: c.Method, Item: q.ID, Option: option, Seen: &seen}
 	facts, err := cond.Facts(ctx, call)
 	if err != nil {
 		return held(reason.ReadError, ""), fmt.Errorf("grant: read the facts the carry judge of %s needs: %w", dec.Capability, err)

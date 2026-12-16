@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
@@ -16,11 +17,13 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// factFixture is a member's session with an open question, a saved level
-// with step 2 on but not accepted, and the level's grant.
+// factFixture is a carried tree whose child session, confined, has an
+// open question, and the member's saved level with step 2 on but not
+// accepted, and the level's grant.
 type factFixture struct {
 	*fixture
 	steps *store.DB
+	root  *domain.Run
 	run   *domain.Run
 	q     *store.Question
 	call  carry.Call
@@ -31,16 +34,29 @@ func newFactFixture(t *testing.T) *factFixture {
 	ctx := context.Background()
 	f := &factFixture{fixture: newFixture(t)}
 	f.steps = f.db.WithStepsOn([]int{1, 2})
-	f.run = f.fixture.run(t, f.owner.ID)
+	f.root = f.confined(t, f.owner.ID)
+	if _, err := f.db.SetCarriedTree(ctx, store.CarryWrite{Member: f.owner.ID, Run: f.root.ID, To: store.CarriedCarried,
+		Source: store.CarrySourcePerson, Device: "dev-laptop", At: f.now}); err != nil {
+		t.Fatal(err)
+	}
+	f.run = &domain.Run{WorkspaceID: f.ws.ID, MemberID: f.owner.ID, HomeMemberID: f.owner.ID, ParentRunID: f.root.ID,
+		Task: "write the tests", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "login-tests"}
+	if err := f.db.CreateRun(ctx, f.run); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.db.ReserveChild(ctx, &domain.ChildReservation{RunID: f.run.ID, ParentRunID: f.root.ID, RootRunID: f.root.ID,
+		TreeKey: string(f.root.ID), WorkspaceID: f.ws.ID, OwnerID: f.owner.ID, AccountID: f.owner.ID, Harness: "claude",
+		Mode: domain.LaunchTUI, Purpose: "tests", Task: "write the tests", IdempotencyKey: "tests", RequestHash: "tests"}); err != nil {
+		t.Fatal(err)
+	}
+	f.marks.Mark(f.run.ID, true)
+	f.start(t, f.run.ID, "sb-"+string(f.run.ID), true, "")
 	f.q = &store.Question{RunID: f.run.ID, WorkspaceID: f.ws.ID, OwnerMemberID: f.owner.ID, Source: "ask", IdempotencyKey: "q1",
 		Text: "which way?", Options: []store.QuestionOption{{ID: "left", Label: "Left"}, {ID: "right", Label: "Right"}}, State: protocol.QuestionOpen}
 	if _, err := f.db.CreateQuestion(ctx, f.q, 10); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.steps.SaveLevel(ctx, store.LevelChange{Member: f.owner.ID, Level: store.LevelKeepMoving, StepsOn: []int{1, 2},
-		SourceRef: "settings", Writer: store.GrantWriter{By: f.owner.ID, Via: "dashboard"}, FirstSave: true}); err != nil {
-		t.Fatal(err)
-	}
+	f.level(t, store.LevelKeepMoving, nil)
 	if err := f.db.GrantWorkspace(ctx, f.ws.ID, f.owner.ID, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +67,44 @@ func newFactFixture(t *testing.T) *factFixture {
 	return f
 }
 
-// unread reads every fact no record holds as a fixed value.
+func (f *factFixture) level(t *testing.T, l store.Level, accept []int) {
+	t.Helper()
+	first, err := f.db.MemberLevel(context.Background(), f.owner.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.steps.SaveLevel(context.Background(), store.LevelChange{Member: f.owner.ID, Level: l, StepsOn: []int{1, 2}, Accept: accept,
+		SourceRef: "settings", Writer: store.GrantWriter{By: f.owner.ID, Via: "dashboard"}, FirstSave: first == nil}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *factFixture) writer() store.GrantWriter {
+	return store.GrantWriter{By: f.owner.ID, Via: "dashboard"}
+}
+
+// seen is the versions of the question, the grant and the ceiling as they
+// are now.
+func (f *factFixture) seen(t *testing.T) *carry.Seen {
+	t.Helper()
+	ctx := context.Background()
+	g, err := f.db.GetGrant(ctx, f.owner.ID, f.ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := f.db.GetCeiling(ctx, f.ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, err := f.db.QuestionByID(ctx, f.q.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &carry.Seen{Question: q.Version, Grant: g.Version, Ceiling: c.Version}
+}
+
+// unread reads every fact no record holds as one that lets the answer
+// through, stored as the question's verdict.
 func unread(stored class.Verdict) carry.Unread {
 	return carry.Unread{
 		Question: func(_ context.Context, q *store.Question) (class.QuestionFacts, class.Verdict, error) {
@@ -66,25 +119,33 @@ func unread(stored class.Verdict) carry.Unread {
 	}
 }
 
+// sentinels reads every fact no record holds as a value no default gives.
+func sentinels(stored class.Verdict) carry.Unread {
+	u := unread(stored)
+	u.Controller = func(context.Context, *domain.Run) (domain.MemberID, error) { return "m-sentinel", nil }
+	u.Held = func(context.Context, carry.Call) (bool, error) { return true, nil }
+	u.BringNext = func(context.Context, carry.Call) (reason.Reason, error) { return reason.AssistantBring, nil }
+	u.Stuck = func(context.Context, carry.Call) (reason.Reason, error) { return reason.Repeat, nil }
+	u.Budget = func(context.Context, carry.Call) (int, int, error) { return 3, 7, nil }
+	u.LevelVerdict = func(context.Context, carry.Call) (string, error) { return carry.LevelCard, nil }
+	return u
+}
+
 // TestAnAnswersFactsAreReadFromTheStoreAsTheyAreNow: the reader gives the
-// session, its question and its options, the member's level and what it
-// withholds while a step is not accepted, the level's grant, the
-// workspace's ceiling and the Pause that holds, and the rest as Unread
-// reads it.
+// session, the tree it is carried in, its question and its options, the
+// member's level and what it withholds while a step is not accepted, the
+// level's grant, what the workspace's ceiling lets it hold and the Pause
+// that holds, the rest as Unread reads it, and no widening rule.
 func TestAnAnswersFactsAreReadFromTheStoreAsTheyAreNow(t *testing.T) {
 	f := newFactFixture(t)
 	ctx := context.Background()
-	stored := class.Of(class.Plain, class.Reason{Code: reason.Method})
-	read := carry.NewQuestionReader(f.svc, f.steps, unread(stored)).Read
+	stored := class.Of(class.Outward, class.Reason{Code: reason.Method})
+	read := carry.NewQuestionReader(f.svc, f.steps, sentinels(stored)).Read
 	got, err := read(ctx, f.call)
 	if err != nil {
 		t.Fatal(err)
 	}
 	g, err := f.db.GetGrant(ctx, f.owner.ID, f.ws.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ceiling, err := f.db.GetCeiling(ctx, f.ws.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,67 +156,244 @@ func TestAnAnswersFactsAreReadFromTheStoreAsTheyAreNow(t *testing.T) {
 	switch {
 	case got.Call != f.call || got.Version != (carry.AnswerQuestions{}).Version():
 		t.Fatalf("facts of call %+v version %d", got.Call, got.Version)
-	case com.Member != f.owner.ID || com.Workspace != f.ws.ID || com.Run != f.run.ID || com.Tree != f.run.ID || com.Need != f.q.ID:
+	case com.Member != f.owner.ID || com.Workspace != f.ws.ID || com.Run != f.run.ID || com.Tree != f.root.ID || com.Need != domain.QuestionNeed(f.q.ID):
 		t.Fatalf("ids %+v", com)
+	case !com.State.Carried || com.State.Mode != carry.ModeConfined:
+		t.Fatalf("carried state %+v", com.State)
 	case !slices.Equal(com.StepsOn, []int{1, 2}) || com.ItemKind != class.ItemQuestion:
 		t.Fatalf("steps %v, item %q", com.StepsOn, com.ItemKind)
 	case com.Level != string(store.LevelKeepMoving) || len(withheld) == 0 || !slices.Equal(com.Withheld, withheld):
 		t.Fatalf("level %q withholds %v; want %v", com.Level, com.Withheld, withheld)
 	case !com.HasGrant || com.GrantVersion != g.Version || !slices.Equal(com.GrantCaps, g.Capabilities):
 		t.Fatalf("grant %v v%d %v; want v%d %v", com.HasGrant, com.GrantVersion, com.GrantCaps, g.Version, g.Capabilities)
-	case !slices.Equal(com.Ceiling, ceiling.Capabilities) || com.Pause != carry.PauseNone:
+	case !slices.Equal(com.Ceiling, store.GrantHolds(g, store.LevelKeepMoving, []int{1, 2})) || com.Pause != carry.PauseNone:
 		t.Fatalf("ceiling %v, pause %q", com.Ceiling, com.Pause)
-	case !reflect.DeepEqual(com.Class, stored) || com.BudgetUsed != 1 || com.BudgetLimit != 5 || com.LevelVerdict != carry.LevelNone || com.Held:
+	case !reflect.DeepEqual(com.Class, stored) || com.BudgetUsed != 3 || com.BudgetLimit != 7 || com.LevelVerdict != carry.LevelCard ||
+		!com.Held || com.BringNext != reason.AssistantBring || com.Stuck != reason.Repeat:
 		t.Fatalf("unread facts %+v", com)
+	case com.Widening != nil:
+		t.Fatalf("widening rules %+v; want none", com.Widening)
 	}
 	var own carry.QuestionOwn
 	if err = json.Unmarshal(got.Own, &own); err != nil {
 		t.Fatal(err)
 	}
 	if own.ID != f.q.ID || !own.Open || !slices.Equal(own.Options, []string{"left", "right"}) || own.Question.Run != f.run.ID ||
-		own.Run.ID != f.run.ID || own.Run.Owner != f.owner.ID || own.Run.Workspace != f.ws.ID {
+		own.Run.ID != f.run.ID || own.Run.Owner != f.owner.ID || own.Run.Workspace != f.ws.ID || own.Run.Controller != "m-sentinel" ||
+		!own.Run.Carry.Carried || !own.Run.Carry.Confined {
 		t.Fatalf("own facts %+v", own)
 	}
 
-	if _, err = f.db.PauseScope(ctx, store.ServerScope, store.GrantWriter{By: f.other.ID, Via: "dashboard"}); err != nil {
-		t.Fatal(err)
-	}
-	if got, err = read(ctx, f.call); err != nil || got.Common.Pause != carry.PauseServer {
-		t.Fatalf("with the server paused: %q, %v", got.Common.Pause, err)
-	}
-	if _, err = f.db.PauseScope(ctx, store.WorkspaceScope(f.ws.ID), store.GrantWriter{By: f.other.ID, Via: "dashboard"}); err != nil {
-		t.Fatal(err)
-	}
-	if got, err = read(ctx, f.call); err != nil || got.Common.Pause != carry.PauseWorkspace {
-		t.Fatalf("with the workspace paused: %q, %v", got.Common.Pause, err)
-	}
-	if _, err = f.db.PauseDelegates(ctx, f.owner.ID, store.GrantWriter{By: f.owner.ID, Via: "dashboard"}); err != nil {
-		t.Fatal(err)
-	}
-	if got, err = read(ctx, f.call); err != nil || got.Common.Pause != carry.PauseMember {
-		t.Fatalf("with the member paused: %q, %v", got.Common.Pause, err)
-	}
-	if _, err = f.db.RevokeGrant(ctx, f.owner.ID, f.ws.ID, store.GrantWriter{By: f.owner.ID, Via: "dashboard"}); err != nil {
-		t.Fatal(err)
-	}
-	if got, err = read(ctx, f.call); err != nil || got.Common.HasGrant || got.Common.GrantCaps != nil {
-		t.Fatalf("with the grant revoked: %v %v, %v", got.Common.HasGrant, got.Common.GrantCaps, err)
-	}
 	f.call.Method = "run.input.respond"
 	if _, err = read(ctx, f.call); err == nil {
 		t.Fatal("a permission reply read question facts")
 	}
+	f.call.Method = "question.answer"
+	f.call.Run = f.root.ID
+	if _, err = read(ctx, f.call); err == nil {
+		t.Fatal("a call naming the tree's root read the facts of its child's question")
+	}
 }
 
-// TestTheContextLevelReadsAsACardWithNoReader: with no context level read
-// the facts read LevelCard.
-func TestTheContextLevelReadsAsACardWithNoReader(t *testing.T) {
+// TestTheServersPauseIsNamedBeforeTheWorkspacesAndTheMembers: the Pause
+// read is the one the Decider names first: the server's, the
+// workspace's, then the member's.
+func TestTheServersPauseIsNamedBeforeTheWorkspacesAndTheMembers(t *testing.T) {
 	f := newFactFixture(t)
-	u := unread(class.Verdict{})
-	u.LevelVerdict = nil
-	got, err := carry.NewQuestionReader(f.svc, f.steps, u).Read(context.Background(), f.call)
-	if err != nil || got.Common.LevelVerdict != carry.LevelCard {
-		t.Fatalf("context level %q, %v; want card", got.Common.LevelVerdict, err)
+	ctx := context.Background()
+	read := carry.NewQuestionReader(f.svc, f.steps, unread(class.Verdict{})).Read
+	steps := []struct {
+		pause func() error
+		want  string
+	}{
+		{func() error { _, err := f.db.PauseDelegates(ctx, f.owner.ID, f.writer()); return err }, carry.PauseMember},
+		{func() error {
+			_, err := f.db.PauseScope(ctx, store.WorkspaceScope(f.ws.ID), store.GrantWriter{By: f.other.ID, Via: "dashboard"})
+			return err
+		}, carry.PauseWorkspace},
+		{func() error {
+			_, err := f.db.PauseScope(ctx, store.ServerScope, store.GrantWriter{By: f.other.ID, Via: "dashboard"})
+			return err
+		}, carry.PauseServer},
+	}
+	for _, s := range steps {
+		if err := s.pause(); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := read(ctx, f.call); err != nil || got.Common.Pause != s.want {
+			t.Fatalf("pause %q, %v; want %q", got.Common.Pause, err, s.want)
+		}
+	}
+}
+
+// TestTheJudgePassesAnAnswerOnlyWhatTheLevelHoldsUnderTheCeiling: on the
+// facts read, the answer.questions judge passes a listed option in a
+// carried, confined child; a ceiling that leaves the grant's level less
+// than answer.questions' whole step, as How I work shows it, is the
+// workspace's cap.
+func TestTheJudgePassesAnAnswerOnlyWhatTheLevelHoldsUnderTheCeiling(t *testing.T) {
+	f := newFactFixture(t)
+	ctx := context.Background()
+	cond := carry.AnswerQuestions{Read: carry.NewQuestionReader(f.svc, f.steps, unread(class.Of(class.Plain, class.Reason{Code: reason.Method}))).Read}
+	check := func() carry.Verdict {
+		t.Helper()
+		facts, err := cond.Facts(ctx, f.call)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cond.Check(f.call, facts)
+	}
+	if v := check(); v.Kind != carry.VerdictPass {
+		t.Fatalf("verdict %+v; want a pass", v)
+	}
+	if _, err := f.db.SetCeiling(ctx, f.ws.ID, []store.GrantCapability{store.CapObserve, store.CapAnswerQuestions}, 0,
+		store.GrantWriter{By: f.other.ID, Via: "dashboard"}); err != nil {
+		t.Fatal(err)
+	}
+	if v := check(); v.Kind == carry.VerdictPass || v.Code != reason.WorkspaceCap {
+		t.Fatalf("under a cap without answer.permissions: %+v; want the workspace's cap", v)
+	}
+}
+
+// TestOnlyALiveGrantALevelWroteCounts: a grant that is revoked, expired
+// or set by hand counts as none; with every step accepted the level
+// withholds nothing.
+func TestOnlyALiveGrantALevelWroteCounts(t *testing.T) {
+	f := newFactFixture(t)
+	ctx := context.Background()
+	read := func(db carry.FactStore) carry.Common {
+		t.Helper()
+		got, err := carry.NewQuestionReader(f.svc, db, unread(class.Verdict{})).Read(ctx, f.call)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Common
+	}
+	f.level(t, store.LevelKeepMoving, []int{2})
+	if com := read(f.steps); len(com.Withheld) != 0 {
+		t.Fatalf("with step 2 accepted the level withholds %v", com.Withheld)
+	}
+	if com := read(expiring{DB: f.steps, at: time.Now().Add(-time.Minute)}); com.HasGrant || com.GrantCaps != nil {
+		t.Fatalf("an expired grant counted: %+v", com)
+	}
+	g, err := f.db.GetGrant(ctx, f.owner.ID, f.ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.db.SetGrant(ctx, store.GrantChange{Member: f.owner.ID, Workspace: f.ws.ID, Capabilities: g.Capabilities,
+		BaseVersion: g.Version, Writer: f.writer()}); err != nil {
+		t.Fatal(err)
+	}
+	if com := read(f.steps); com.HasGrant || com.GrantCaps != nil {
+		t.Fatalf("a grant set by hand counted as the level's: %+v", com)
+	}
+	if _, err = f.db.RevokeGrant(ctx, f.owner.ID, f.ws.ID, f.writer()); err != nil {
+		t.Fatal(err)
+	}
+	if com := read(f.steps); com.HasGrant || com.GrantCaps != nil {
+		t.Fatalf("a revoked grant counted: %+v", com)
+	}
+}
+
+// expiring reads the grant as expiring at at.
+type expiring struct {
+	*store.DB
+	at time.Time
+}
+
+func (s expiring) GetGrant(ctx context.Context, m domain.MemberID, ws domain.WorkspaceID) (*store.Grant, error) {
+	g, err := s.DB.GetGrant(ctx, m, ws)
+	if err == nil {
+		g.ExpiresAt = &s.at
+	}
+	return g, err
+}
+
+// TestFactsAreReadOnlyForTheVersionsTheDecisionSaw: a call that names
+// the versions its decision saw reads facts only while the question, the
+// grant and the ceiling are at them, and the grant is the level's.
+func TestFactsAreReadOnlyForTheVersionsTheDecisionSaw(t *testing.T) {
+	f := newFactFixture(t)
+	ctx := context.Background()
+	read := carry.NewQuestionReader(f.svc, f.steps, unread(class.Verdict{})).Read
+	f.call.Seen = f.seen(t)
+	if _, err := read(ctx, f.call); err != nil {
+		t.Fatalf("at the versions seen: %v", err)
+	}
+	for name, bump := range map[string]func(*carry.Seen){
+		"question": func(s *carry.Seen) { s.Question++ },
+		"grant":    func(s *carry.Seen) { s.Grant-- },
+		"ceiling":  func(s *carry.Seen) { s.Ceiling++ },
+	} {
+		c := f.call
+		s := *f.call.Seen
+		bump(&s)
+		c.Seen = &s
+		if _, err := read(ctx, c); !errors.Is(err, carry.ErrFactsChanged) {
+			t.Errorf("another %s version than seen: %v; want ErrFactsChanged", name, err)
+		}
+	}
+	g, err := f.db.GetGrant(ctx, f.owner.ID, f.ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g, err = f.db.SetGrant(ctx, store.GrantChange{Member: f.owner.ID, Workspace: f.ws.ID, Capabilities: g.Capabilities,
+		BaseVersion: g.Version, Writer: f.writer()}); err != nil {
+		t.Fatal(err)
+	}
+	f.call.Seen.Grant = g.Version
+	if _, err = read(ctx, f.call); !errors.Is(err, carry.ErrFactsChanged) {
+		t.Fatalf("a grant set by hand at the version seen: %v; want ErrFactsChanged", err)
+	}
+}
+
+// TestAChangeWhileTheFactsAreReadFailsTheRead: a write between the
+// reader's reads, to the question, the carried tree, the grant, the
+// ceiling, the level or a Pause, fails the read, so no answer is judged on
+// facts that never held together.
+func TestAChangeWhileTheFactsAreReadFailsTheRead(t *testing.T) {
+	for name, write := range map[string]func(*factFixture, context.Context) error{
+		"question defaulted": func(f *factFixture, ctx context.Context) error {
+			_, _, err := f.db.CloseQuestion(ctx, store.QuestionClose{ID: f.q.ID, To: protocol.QuestionDefaulted, Kind: "default", Answer: "left", At: time.Now()})
+			return err
+		},
+		"tree taken over": func(f *factFixture, ctx context.Context) error {
+			_, err := f.db.SetCarriedTree(ctx, store.CarryWrite{Member: f.owner.ID, Run: f.root.ID, To: store.CarriedTakenOver,
+				Source: store.CarrySourcePerson, Device: "dev-phone", Version: 1, At: f.now})
+			return err
+		},
+		"grant revoked": func(f *factFixture, ctx context.Context) error {
+			_, err := f.db.RevokeGrant(ctx, f.owner.ID, f.ws.ID, f.writer())
+			return err
+		},
+		"ceiling capped": func(f *factFixture, ctx context.Context) error {
+			_, err := f.db.SetCeiling(ctx, f.ws.ID, []store.GrantCapability{store.CapObserve}, 0, store.GrantWriter{By: f.other.ID, Via: "dashboard"})
+			return err
+		},
+		"level lowered": func(f *factFixture, ctx context.Context) error {
+			_, err := f.steps.SaveLevel(ctx, store.LevelChange{Member: f.owner.ID, Level: store.LevelAnswerRoutine, StepsOn: []int{1, 2},
+				SourceRef: "settings", Writer: f.writer()})
+			return err
+		},
+		"member paused": func(f *factFixture, ctx context.Context) error {
+			_, err := f.db.PauseDelegates(ctx, f.owner.ID, f.writer())
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFactFixture(t)
+			ctx := context.Background()
+			u := unread(class.Verdict{})
+			u.Budget = func(ctx context.Context, _ carry.Call) (int, int, error) {
+				if err := write(f, ctx); err != nil {
+					t.Fatal(err)
+				}
+				return 1, 5, nil
+			}
+			if _, err := carry.NewQuestionReader(f.svc, f.steps, u).Read(ctx, f.call); !errors.Is(err, carry.ErrFactsChanged) {
+				t.Fatalf("read = %v; want ErrFactsChanged", err)
+			}
+		})
 	}
 }
 
@@ -216,15 +454,67 @@ func (s failing) GetScopePause(ctx context.Context, scope string) (*store.Scoped
 	return s.DB.GetScopePause(ctx, scope)
 }
 
-// TestEveryFactThatCannotBeReadFailsTheRead: a failed store read, and a
-// fact no record holds, each fail the read, so the answer becomes a card
-// and never reads an unread fact as its empty value.
+// carryFailing fails the one carried-state read it names.
+type carryFailing struct {
+	store.CarryStore
+	fail string
+}
+
+func (s carryFailing) CarriedTreeOf(ctx context.Context, m domain.MemberID, run domain.RunID) (*store.CarriedTree, error) {
+	if s.fail == "tree" {
+		return nil, errRead
+	}
+	return s.CarryStore.CarriedTreeOf(ctx, m, run)
+}
+
+func (s carryFailing) NewestCarrySandbox(ctx context.Context, run domain.RunID) (store.CarrySandbox, error) {
+	if s.fail == "sandbox" {
+		return store.CarrySandbox{}, errRead
+	}
+	return s.CarryStore.NewestCarrySandbox(ctx, run)
+}
+
+func (s carryFailing) CarryTreeOwner(ctx context.Context, run domain.RunID) (domain.RunID, domain.MemberID, error) {
+	if s.fail == "tree owner" {
+		return "", "", errRead
+	}
+	return s.CarryStore.CarryTreeOwner(ctx, run)
+}
+
+func (s carryFailing) CarryLifted(ctx context.Context, m domain.MemberID, run domain.RunID) (store.CarryLift, bool, error) {
+	if s.fail == "lift" {
+		return store.CarryLift{}, false, errRead
+	}
+	return s.CarryStore.CarryLifted(ctx, m, run)
+}
+
+type failingCI struct{}
+
+func (failingCI) Fallback(context.Context, domain.RunID) (reason.Reason, bool, error) {
+	return "", false, errRead
+}
+
+// TestEveryFactThatCannotBeReadFailsTheRead: a failed store read, a
+// failed read of the carried state, and a fact no record holds, each fail
+// the read, so the answer becomes a card and never reads an unread fact as
+// its empty value.
 func TestEveryFactThatCannotBeReadFailsTheRead(t *testing.T) {
 	f := newFactFixture(t)
 	ctx := context.Background()
 	stores := []string{"run", "question", "level", "grant", "ceiling", "member pause", store.WorkspaceScope(f.ws.ID), store.ServerScope}
 	for _, fail := range stores {
 		_, err := carry.NewQuestionReader(f.svc, failing{DB: f.steps, fail: fail}, unread(class.Verdict{})).Read(ctx, f.call)
+		if !errors.Is(err, errRead) {
+			t.Errorf("a failed read of the %s: %v; want it to fail the read", fail, err)
+		}
+	}
+	for _, fail := range []string{"tree", "sandbox", "tree owner", "lift", "ci"} {
+		svc := carry.NewService(carryFailing{CarryStore: f.db, fail: fail}, f.marks, f.sink)
+		svc.SetSessions(f.sessions)
+		if fail == "ci" {
+			svc.SetCI(failingCI{})
+		}
+		_, err := carry.NewQuestionReader(svc, f.steps, unread(class.Verdict{})).Read(ctx, f.call)
 		if !errors.Is(err, errRead) {
 			t.Errorf("a failed read of the %s: %v; want it to fail the read", fail, err)
 		}
@@ -236,6 +526,7 @@ func TestEveryFactThatCannotBeReadFailsTheRead(t *testing.T) {
 		"bring next":       func(u *carry.Unread) { u.BringNext = nil },
 		"stuck rule":       func(u *carry.Unread) { u.Stuck = nil },
 		"budget":           func(u *carry.Unread) { u.Budget = nil },
+		"context level":    func(u *carry.Unread) { u.LevelVerdict = nil },
 	}
 	for what, drop := range unset {
 		u := unread(class.Verdict{})
