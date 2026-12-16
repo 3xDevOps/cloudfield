@@ -111,10 +111,9 @@ func feedbackMessage(p protocol.RunCaptureFeedbackParams, c protocol.DevArtifact
 	if c.CapturedAt != "" {
 		about = append(about, "captured "+c.CapturedAt)
 	}
-	switch {
-	case c.URL != "":
-		about = append(about, c.URL)
-	case c.TerminalID != "":
+	// The page address is the captured page's text, not the server's, so
+	// it stays out of the message.
+	if c.TerminalID != "" {
 		about = append(about, "terminal "+c.TerminalID)
 	}
 	var b strings.Builder

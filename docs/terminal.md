@@ -274,12 +274,14 @@ pixels), to move it, and press **Delete** or **Remove** to take it off. Add a
 session gets one message from you:
 
 ```text
-Notes on capture <id> (evidence packet <id>, <width>x<height>, captured <time>, <url or terminal <id>>):
+Notes on capture <id> (evidence packet <id>, <width>x<height>, captured <time>, terminal <id>):
 1. At x=<x>, y=<y>: <note>
 <note for the session>
 ```
 
-Coordinates are pixels of the capture, from its top left. **Sent to
+The terminal is named only for a capture of one. The message carries
+what the server wrote and what you typed, never the captured page's
+address. Coordinates are pixels of the capture, from its top left. **Sent to
 <session>** confirms it, with **Open session**. The server refuses, and the
 dialog shows the refusal with your pins kept: more than 20 pins, an empty
 pin note or one over 500 bytes, a note for the session over 2,000 bytes,
