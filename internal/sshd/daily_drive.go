@@ -97,7 +97,7 @@ func (b *driveBatches) remember(m *map[string]driveStop, card string, member dom
 }
 
 // add registers the batch of member's card, and reports whether its Stop
-// was already pressed.
+// was already pressed. remove, called once or more, ends its Stop.
 func (b *driveBatches) add(card string, member domain.MemberID, end context.CancelCauseFunc) (remove func(), stopped bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -109,12 +109,12 @@ func (b *driveBatches) add(card string, member domain.MemberID, end context.Canc
 		stopped = true
 	}
 	b.running[card] = driveBatch{member: member, end: end}
-	return func() {
+	return sync.OnceFunc(func() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		delete(b.running, card)
 		b.remember(&b.ended, card, member, time.Now())
-	}, stopped
+	}), stopped
 }
 
 // stop ends the batch of member's card, and reports whether one ran.
@@ -280,13 +280,13 @@ func (s *Server) dailyDrive(ctx context.Context, member domain.MemberID, raw jso
 	case protocol.DailyDriveTerminalStart:
 		return s.driveStart(ctx, member, c)
 	case protocol.DailyDriveTerminalSteps, protocol.DailyDriveTerminalStop:
-		return s.driveBatch(ctx, member, card, c, s.terminalBatch(member, c))
+		return s.driveBatch(ctx, member, card, c, s.terminalBatch(member, c), remove)
 	case protocol.DailyDriveCapturesKeep:
 		return s.driveKeep(ctx, member, card, c)
 	case protocol.DailyDriveCapturesDrop:
 		return s.driveDelete(ctx, member, c)
 	}
-	return s.driveBatch(ctx, member, card, c, s.browserBatch(member, c))
+	return s.driveBatch(ctx, member, card, c, s.browserBatch(member, c), remove)
 }
 
 // drivePin is the digest of c's card that its approved call checks: all of
@@ -691,8 +691,9 @@ func (s *Server) terminalBatch(member domain.MemberID, c driveChange) driveSurfa
 // driveBatch takes the surface's lease for the card, sends the card's
 // steps in order and gives the lease up when they end. It stops before a
 // step once the card's Stop, Assistant Off or Pause, a person's takeover
-// or the lease's two minutes end the batch.
-func (s *Server) driveBatch(ctx context.Context, member domain.MemberID, card string, c driveChange, b driveSurface) (any, *protocol.Error) {
+// or the lease's two minutes end the batch. Its Stop ends, by ended, once
+// its last step returned, before it gives the lease up.
+func (s *Server) driveBatch(ctx context.Context, member domain.MemberID, card string, c driveChange, b driveSurface, ended func()) (any, *protocol.Error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, control.AssistantLeaseMax, errDriveTime)
 	defer cancel()
 	deadline := s.cfg.Control.Now().Add(control.AssistantLeaseMax)
@@ -727,7 +728,11 @@ func (s *Server) driveBatch(ctx context.Context, member domain.MemberID, card st
 		if perr := s.driveHalted(ctx, member, i+1, deadline); perr != nil {
 			return nil, perr
 		}
-		if err := b.send(ctx, i, hold, &result); err != nil {
+		err := b.send(ctx, i, hold, &result)
+		if i+1 == b.steps {
+			ended()
+		}
+		if err != nil {
 			if perr := s.driveHalted(ctx, member, i+1, deadline); perr != nil {
 				return nil, perr
 			}

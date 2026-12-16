@@ -55,6 +55,9 @@ type driveDev struct {
 	// forCard and forRun are the methods called marked as reads for a card
 	// and the methods called unmarked.
 	forCard, forRun []string
+	// holderChanged, when set, runs each time a surface lease is taken or
+	// given up, as the control service reports it.
+	holderChanged func()
 }
 
 // driveClock is the control service's clock, which a test moves on.
@@ -249,7 +252,15 @@ func newDriveEnv(t *testing.T) (*testEnv, *driveDev) {
 	e := newTestEnv(t, func(c *Config) {
 		c.AssistantActions = true
 		if c.Control == nil {
-			c.Control = control.New(control.Config{Now: clock.now})
+			c.Control = control.New(control.Config{Now: clock.now, PersistSurface: func(domain.RunID, control.Surface, control.SurfaceLease) error {
+				dev.mu.Lock()
+				hook := dev.holderChanged
+				dev.mu.Unlock()
+				if hook != nil {
+					hook()
+				}
+				return nil
+			}})
 		}
 		dev = newDriveDev(c.Control, clock)
 		c.Services.Development = dev
@@ -1016,6 +1027,32 @@ func TestDailyDriveStopOnAnApprovedCard(t *testing.T) {
 	}
 	if want := []string{"card-approved: Stopped: you pressed Stop."}; !slices.Equal(svc.stopped, want) {
 		t.Fatalf("Stops = %q, want %q", svc.stopped, want)
+	}
+}
+
+// TestDailyDriveStopEndsWithTheLastStep: once the last step is done, a
+// Stop has nothing to stop, while the batch still gives up its lease.
+func TestDailyDriveStopEndsWithTheLastStep(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	steps := resizeSteps(100, 30)
+	card := mustDriveCard(t, e, e.shellSteps(steps...))
+	var got []string
+	dev.mu.Lock()
+	dev.holderChanged = func() {
+		dev.mu.Lock()
+		done := dev.steps
+		dev.mu.Unlock()
+		if done == len(steps) {
+			got = append(got, pressDriveStop(t, e, "card-last"))
+		}
+	}
+	dev.mu.Unlock()
+	if out, perr := runDrive(t, e, e.member.ID, "card-last", card, card.Params); perr != nil || out.Done != len(steps) {
+		t.Fatalf("batch = %+v, %+v", out, perr)
+	}
+	if !slices.Equal(got, []string{`{"stopped":false}`}) {
+		t.Fatalf("Stop while the batch gave up its lease = %q, want nothing to stop", got)
 	}
 }
 
