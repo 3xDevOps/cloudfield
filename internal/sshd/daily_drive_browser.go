@@ -590,7 +590,7 @@ func (s *Server) capturesCard(ctx context.Context, member domain.MemberID, c *dr
 	if n == 1 {
 		noun = "capture"
 	}
-	table := &protocol.DailyBody{Kind: protocol.DailyBodyTable, Label: "Captures", Rows: rows}
+	table := &protocol.DailyBody{Kind: protocol.DailyBodyTable, Label: "Captures", Rows: rows, Times: []int{1}}
 	c.card.Facts = []protocol.DailyFact{}
 	if p.Action == protocol.DailyDriveCapturesDrop {
 		c.card.Title, c.card.Confirm = fmt.Sprintf("Delete %d %s", n, noun), "Delete"

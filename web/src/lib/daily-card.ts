@@ -17,6 +17,8 @@ export interface DailyBody {
   text?: string
   /** A table's rows; the first is the header. */
   rows?: string[][]
+  /** Table columns whose cells are RFC 3339 times, shown in the dashboard's clock. */
+  times?: number[]
 }
 
 /** A fact the card pins, read again when the card runs: a change runs nothing. */

@@ -99,14 +99,18 @@ function Input({ body }: { body: DailyBody }) {
             <CopyButton text={text} label="Copy the command" source={code} />
           </>
         ) : body.kind === 'table' ? (
-          <table className="w-max min-w-full text-left text-ui-sm">
+          <table className="w-full text-left text-ui-sm">
             <thead className="sticky top-0 bg-chrome text-muted">
               <tr>{rows[0]?.map((cell, index) => <th key={index} scope="col" className="px-2 py-1 font-normal">{cell}</th>)}</tr>
             </thead>
             <tbody>
               {rows.slice(1).map((row, index) => (
                 <tr key={index} className="border-t border-seam">
-                  {row.map((cell, column) => <td key={column} className="max-w-[40ch] px-2 py-1 align-top break-words whitespace-pre-wrap">{cell}</td>)}
+                  {row.map((cell, column) => (
+                    <td key={column} className="px-2 py-1 align-top whitespace-pre-wrap [overflow-wrap:anywhere]">
+                      {body.times?.includes(column) ? <time dateTime={cell} title={cell} className="whitespace-nowrap">{clockTime(cell)}</time> : cell}
+                    </td>
+                  ))}
                 </tr>
               ))}
             </tbody>

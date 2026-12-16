@@ -21,7 +21,7 @@ export interface DailyCard {
   title: string
   target: { kind: string; id: string; label: string }
   lines: { label: string; value: string }[]
-  body?: { kind: 'text' | 'diff' | 'command' | 'table'; label: string; text?: string; rows?: string[][] }
+  body?: { kind: 'text' | 'diff' | 'command' | 'table'; label: string; text?: string; rows?: string[][]; times?: number[] }
   facts: { name: string; label: string; value: string }[]
   confirm?: string
   keep?: string

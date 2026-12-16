@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -104,12 +105,14 @@ type DailyLine struct {
 // DailyBody is the one long input a card shows: Text for a text, diff or
 // command body, Rows for a table, whose first row is its header. A card
 // with a second input, such as a commit's message beside its files, shows
-// it as a line, which keeps its line breaks.
+// it as a line, which keeps its line breaks. Times names the table columns
+// whose cells are RFC 3339 times, which the dashboard shows in its clock.
 type DailyBody struct {
 	Kind  string     `json:"kind"`
 	Label string     `json:"label"`
 	Text  string     `json:"text,omitempty"`
 	Rows  [][]string `json:"rows,omitempty"`
+	Times []int      `json:"times,omitempty"`
 }
 
 // Kinds of DailyBody.
@@ -203,7 +206,7 @@ func ValidateDailyCard(method string, c *DailyCard) *Error {
 	size := len(b.Text)
 	switch b.Kind {
 	case DailyBodyText, DailyBodyDiff, DailyBodyCommand:
-		if len(b.Rows) > 0 {
+		if len(b.Rows) > 0 || len(b.Times) > 0 {
 			return refuse("a %s body has no rows.", b.Kind)
 		}
 		if at, bad := DailyUnshown(b.Text); bad {
@@ -228,6 +231,16 @@ func ValidateDailyCard(method string, c *DailyCard) *Error {
 					return refuse("body row %d holds a control character at byte %d; a card shows text as it is sent.", i+1, at)
 				}
 				size += len(cell)
+			}
+		}
+		for _, column := range b.Times {
+			for i, row := range b.Rows {
+				if column < 0 || column >= len(row) {
+					return refuse("body row %d has no column %d to show as a time.", i+1, column+1)
+				}
+				if _, err := time.Parse(time.RFC3339, row[column]); i > 0 && err != nil {
+					return refuse("body row %d column %d is not an RFC 3339 time.", i+1, column+1)
+				}
 			}
 		}
 	default:

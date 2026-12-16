@@ -175,3 +175,35 @@ test('below-fold size shown', async ({ page, aether }) => {
   await waiting.locator('dl').last().scrollIntoViewIfNeeded()
   await expect(bar.getByText(/more changed line/)).toBeHidden()
 })
+
+test('a table fits the phone: a long address wraps like any row, and a time reads in the clock', async ({ page, aether }) => {
+  const { alice } = await shop(aether)
+  const planted = await plantDaily(page)
+  const address = `https://shop.example.test/checkout/slow?phone=${'4'.repeat(120)}`
+  const taken = '2026-12-16T09:43:33Z'
+  const card: Card = {
+    ...wakeCard('run-nightly-export', 'Add a retry to the nightly export job'),
+    id: 'card-captures',
+    daily: {
+      title: 'Keep 1 capture',
+      target: { kind: 'run', id: 'run-nightly-export', label: 'Add a retry to the nightly export job' },
+      lines: [],
+      body: { kind: 'table', label: 'Captures', rows: [['Capture', 'Taken', 'Kind'], ['9f2c4e1a7b3d5c60', taken, `browser: ${address}`]], times: [1] },
+      facts: [],
+      confirm: 'Keep',
+    },
+  }
+  await page.goto(alice.url)
+  await planted.eventsOpen()
+  planted.raise(card)
+
+  const { waiting } = await openFromNeedsYou(page, card)
+  const box = waiting.locator('[data-slot="daily-input"]')
+  await expect.poll(() => box.evaluate((input) => input.scrollWidth <= input.clientWidth)).toBe(true)
+  await expect(waiting.getByText('Scrolls inside the card. Nothing is cut.')).toBeHidden()
+  const time = box.locator('td time')
+  await expect(time).toHaveAttribute('datetime', taken)
+  await expect(time).not.toHaveText(taken)
+  await expect(time).toHaveText(/\d{1,2}:\d{2}/)
+  for (const header of ['Capture', 'Taken', 'Kind']) await expect(box.getByRole('columnheader', { name: header })).toBeInViewport({ ratio: 1 })
+})

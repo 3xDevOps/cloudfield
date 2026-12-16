@@ -1265,10 +1265,10 @@ func TestDailyCaptureDeleteListPinned(t *testing.T) {
 	ids := []string{driveCaptures()[0].ID, driveCaptures()[1].ID}
 	card := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveCapturesDrop, RunID: string(e.run.ID), Captures: ids})
 	rows := card.Card.Body.Rows
-	if card.Card.Title != "Delete 2 captures" || len(rows) != 3 ||
+	if card.Card.Title != "Delete 2 captures" || len(rows) != 3 || !slices.Equal(card.Card.Body.Times, []int{1}) ||
 		!slices.Equal(rows[1], []string{ids[0], "2026-12-15T10:00:00Z", "browser: http://localhost:3000/login"}) ||
 		!slices.Equal(rows[2], []string{ids[1], "2026-12-15T10:05:00Z", "terminal: shell"}) {
-		t.Fatalf("delete card = %q, %q", card.Card.Title, rows)
+		t.Fatalf("delete card = %q, %q, times %v", card.Card.Title, rows, card.Card.Body.Times)
 	}
 	if card.Card.Lost != "the captures are deleted and cannot be brought back. Copies already kept as the session's evidence stay." {
 		t.Fatalf("delete card lost line = %q", card.Card.Lost)

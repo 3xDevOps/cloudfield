@@ -155,3 +155,28 @@ func TestDailyDigestIsOfTheCardAsSent(t *testing.T) {
 		t.Fatal("the digest did not change with a fact")
 	}
 }
+
+func TestDailyCardTimeColumnHoldsOnlyTimes(t *testing.T) {
+	c := validDailyCard()
+	rows := [][]string{{"Capture", "Taken"}, {"a1", "2026-12-16T09:43:33Z"}}
+	c.Body = &DailyBody{Kind: DailyBodyTable, Label: "Captures", Rows: rows, Times: []int{1}}
+	if rpcErr := ValidateDailyCard("daily.x", c); rpcErr != nil {
+		t.Fatalf("a time column of times = %v", rpcErr)
+	}
+	for _, tc := range []struct {
+		body *DailyBody
+		want string
+	}{
+		{&DailyBody{Kind: DailyBodyTable, Label: "Captures", Rows: [][]string{{"Capture", "Taken"}, {"a1", "today"}}, Times: []int{1}},
+			"daily.x: body row 2 column 2 is not an RFC 3339 time."},
+		{&DailyBody{Kind: DailyBodyTable, Label: "Captures", Rows: rows, Times: []int{2}},
+			"daily.x: body row 1 has no column 3 to show as a time."},
+		{&DailyBody{Kind: DailyBodyText, Label: "Text", Text: "2026-12-16T09:43:33Z", Times: []int{0}},
+			"daily.x: a text body has no rows."},
+	} {
+		c.Body = tc.body
+		if rpcErr := ValidateDailyCard("daily.x", c); rpcErr == nil || rpcErr.Message != tc.want {
+			t.Fatalf("%+v = %v, want %q", tc.body, rpcErr, tc.want)
+		}
+	}
+}
