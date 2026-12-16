@@ -619,7 +619,18 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	}); err != nil {
 		return nil, err
 	}
-	s.carry = s.newCarry()
+	memoryNeverOn := false
+	if !cfg.AssistantMemory {
+		used, uerr := s.db.AssistantMemoryUsed(ctx)
+		if uerr != nil {
+			return nil, fmt.Errorf("server: %w", uerr)
+		}
+		memoryNeverOn = !used
+	}
+	// Carried answers take effect only where the Assistant checks the
+	// member's rules: assistant-memory is on, or its store was used.
+	carryAnswers := cfg.AssistantCarryAnswers && !memoryNeverOn
+	s.carry = s.newCarry(carryAnswers)
 	mem.SetCarriedReads(s.carry)
 	s.disk = newStorageGauge(Deps{DataDir: cfg.DataDir, Spares: s.db.WithSpares(), Runs: s.sched, Runtime: s.rt})
 	authMu := &ctxlock.Mutex{}
@@ -709,13 +720,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	// as if M1 were not there.
 	memory := assistant.StoreMemory{DB: s.db}
 	assistantCfg.MemoryIndex = memory
-	if !cfg.AssistantMemory {
-		used, uerr := s.db.AssistantMemoryUsed(ctx)
-		if uerr != nil {
-			return nil, fmt.Errorf("server: %w", uerr)
-		}
-		assistantCfg.MemoryNeverOn = !used
-	}
+	assistantCfg.MemoryNeverOn = memoryNeverOn
 	sshCfg.Services.MemberRules = s.db
 	if cfg.AssistantMemory {
 		assistantCfg.MemoryStore = memory
@@ -728,11 +733,10 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	sshCfg.Services.Log = cfg.Log
 	sshCfg.Services.Preferences = preferences
 	sshCfg.EdgeReviewer = cfg.EdgeReviewer
-	// Carried answers take effect only where the Assistant checks the
-	// member's rules: assistant-memory is on, or its store was used.
-	sshCfg.CarryAnswers = cfg.AssistantCarryAnswers && !assistantCfg.MemoryNeverOn
-	if sshCfg.CarryAnswers {
+	sshCfg.CarryAnswers = carryAnswers
+	if carryAnswers {
 		sshCfg.Setup = sshd.StoreSetup{DB: s.db, MemoryOn: cfg.AssistantMemory}
+		sshCfg.CarryAnswersOn = func(context.Context) bool { return true }
 	} else if cfg.AssistantCarryAnswers {
 		sshCfg.CarryAnswersNote = protocol.CarryAnswersNoRules
 		slog.Warn("server: " + protocol.CarryAnswersNoRules)

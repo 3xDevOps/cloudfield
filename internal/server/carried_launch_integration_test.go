@@ -1,0 +1,119 @@
+//go:build integration
+
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// setUpForCarry gives member a level and the grant it writes in ws, and
+// turns their Assistant off when off is set.
+func setUpForCarry(ctx context.Context, t *testing.T, db *store.DB, member domain.MemberID, ws domain.WorkspaceID, off bool) {
+	t.Helper()
+	if _, err := db.SaveLevel(ctx, store.LevelChange{Member: member, Level: store.LevelKeepMoving, StepsOn: db.StepsOn(), SourceRef: "settings",
+		Writer: store.GrantWriter{By: member, Via: "dashboard"}, FirstSave: true}); err != nil {
+		t.Fatalf("save the level of %s: %v", member, err)
+	}
+	if _, err := db.EnsureLevelGrant(ctx, member, ws); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.GetGrant(ctx, member, ws); err != nil {
+		t.Fatalf("the level wrote %s no grant in %s: %v", member, ws, err)
+	}
+	if !off {
+		return
+	}
+	settings, err := db.AssistantSettings(ctx, member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.Off = true
+	if err = db.PutAssistantSettings(ctx, member, settings); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestACarriedSessionOnARealServer: with assistant-carry-answers on, a
+// session that a member with a level and a grant launches is carried
+// from its launch: its sandbox is to start confined, and what it writes
+// reads as the marked line to another member's Assistant. A member set up the same way whose Assistant
+// is off launches a session with no mark, and so does a member set up
+// on a server with the option off.
+func TestACarriedSessionOnARealServer(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	t.Setenv("AETHER_FAKE_AGENT", "fake-agent {task}")
+	const (
+		carriedTask = "carried from its launch"
+		offTask     = "launched with the Assistant off"
+		reasonTxt   = "status the carried session wrote"
+	)
+	release := make(chan struct{})
+	defer close(release)
+
+	e := &coordEnv{rt: newE2ERuntime(), image: "e2e/fake", tune: func(c *Config) {
+		c.AssistantCarryAnswers, c.AssistantMemory = true, true
+	}}
+	srv := e.seed(ctx, t, false)
+	for _, task := range []string{carriedTask, offTask} {
+		e.e2e(t).script(task, func(*e2eContainer) { <-release })
+	}
+	db := srv.srv.db
+	setUpForCarry(ctx, t, db, e.ada.id, e.ws.ID, false)
+	setUpForCarry(ctx, t, db, e.bo.id, e.ws.ID, true)
+	ada, _ := srv.control(t, e.ada.key)
+	bo, _ := srv.control(t, e.bo.key)
+
+	root := e.launch(t, ada, carriedTask, "fake")
+	tree, err := db.CarriedTreeOf(ctx, e.ada.id, domain.RunID(root.ID))
+	if err != nil || tree.Source != store.CarrySourceLaunch || tree.State != store.CarriedCarried {
+		t.Fatalf("the mark of a launch of a member with a level and a grant = %+v, %v; want carried from its launch", tree, err)
+	}
+	sandbox, err := db.NewestCarrySandbox(ctx, domain.RunID(root.ID))
+	// The in-process runtime runs no egress proxy, so the confinement the
+	// mark asks for names the proxy it lacks.
+	if err != nil || sandbox.Confined || sandbox.Reason != string(reason.NoProxy) {
+		t.Fatalf("the carried session's sandbox = %+v, %v; want a confinement refused for the missing proxy", sandbox, err)
+	}
+
+	socket := waitCoordSocket(t, e.coordDir(root.ID))
+	if err = coordtransport.Call(ctx, socket, protocol.MethodRunReport,
+		protocol.RunReportParams{State: string(agentstatus.Idle), Reason: reasonTxt}, nil); err != nil {
+		t.Fatalf("run.report: %v", err)
+	}
+	reason := agentstatus.ReasonReporterPrefix + reasonTxt
+	waitRun(t, ada, root.ID, func(r protocol.Run) bool { return r.Reason == reason })
+	raw, perr := srv.srv.ssh.AssistantLocal(e.bo.id).Call(ctx, protocol.MethodRunGet, mustJSON(t, protocol.RunIDParams{RunID: root.ID}))
+	var read protocol.RunResult
+	if perr != nil || json.Unmarshal(raw, &read) != nil || read.Run.Reason != fmt.Sprintf(carry.HiddenLine, "Ada") || !read.Run.ReasonRedacted {
+		t.Fatalf("another member's Assistant reads the carried session's status = %s, %v; want the marked line", raw, perr)
+	}
+
+	off := e.launch(t, bo, offTask, "fake")
+	if _, err = db.CarriedTreeOf(ctx, e.bo.id, domain.RunID(off.ID)); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("the mark of a launch with the Assistant off: %v; want none", err)
+	}
+
+	optionOff := &coordEnv{rt: newE2ERuntime(), image: "e2e/fake", tune: func(c *Config) { c.AssistantMemory = true }}
+	offSrv := optionOff.seed(ctx, t, false)
+	optionOff.e2e(t).script(carriedTask, func(*e2eContainer) { <-release })
+	setUpForCarry(ctx, t, offSrv.srv.db, optionOff.ada.id, optionOff.ws.ID, false)
+	adaOff, _ := offSrv.control(t, optionOff.ada.key)
+	plain := optionOff.launch(t, adaOff, carriedTask, "fake")
+	if _, err = offSrv.srv.db.CarriedTreeOf(ctx, optionOff.ada.id, domain.RunID(plain.ID)); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("the mark of a launch with assistant-carry-answers off: %v; want none", err)
+	}
+}

@@ -3,18 +3,27 @@ package server
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/coord"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// newCarry builds the carry service: the store, no marked run until the
-// carry marks exist, and no refusal sink beyond the carry_refusals rows.
-// Its requests show through the scheduler, a GitHub connection closes the
-// member's login requests, and a held start asks its owner through it and
-// starts again through the scheduler.
-func (s *Server) newCarry() *carry.Service {
-	svc := carry.NewService(s.db, carry.NoMarks{}, nil)
+// newCarry builds the carry service: the store, and no refusal sink
+// beyond the carry_refusals rows. While on, the store's carried marks
+// mark runs and the launch rule marks new roots; while off, no run is
+// marked and no launch is carried. Its requests show through the
+// scheduler, a GitHub connection closes the member's login requests, and
+// a held start asks its owner through it and starts again through the
+// scheduler.
+func (s *Server) newCarry(on bool) *carry.Service {
+	var marks carry.Marks = carry.NoMarks{}
+	if on {
+		marks = s.db
+		s.db.SetCarryLaunch(store.LaunchRule(time.Now))
+	}
+	svc := carry.NewService(s.db, marks, nil)
 	svc.SetSessions(s.sched.CarrySessions())
 	svc.SetStarter(s.sched)
 	s.sched.SetCarryLoginWorked(svc.LoginWorked)
