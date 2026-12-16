@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/browser"
 	"github.com/3xDevOps/cloudfield/internal/control"
@@ -521,14 +522,30 @@ func (s *Server) capturesCard(ctx context.Context, member domain.MemberID, c *dr
 	}
 	c.card.Title, c.card.Confirm = fmt.Sprintf("Keep %d %s", n, noun), "Keep"
 	c.card.Body = table
-	if p.Notes != "" {
-		c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "Notes", Text: p.Notes}
-		for _, row := range rows[1:] {
-			c.card.Lines = append(c.card.Lines, protocol.DailyLine{Label: "Capture", Value: strings.Join(row, " · ")})
-		}
+	label := "Notes"
+	for _, part := range noteLines(p.Notes) {
+		c.card.Lines = append(c.card.Lines, protocol.DailyLine{Label: label, Value: part})
+		label = "Notes, continued"
 	}
 	c.card.Lines = append(c.card.Lines, protocol.DailyLine{Label: "Kept for", Value: "Your team, as the session's evidence"})
 	return nil
+}
+
+// noteLines cuts notes into card lines, each as long as a line may be and
+// ending after a space or line break where one falls in it; joined, they
+// are the notes.
+func noteLines(notes string) []string {
+	var parts []string
+	for rest := []rune(notes); len(rest) > 0; {
+		n := min(len(rest), protocol.DailyLineMaxRunes)
+		if n < len(rest) {
+			if at := strings.LastIndexAny(string(rest[:n]), " \n"); at >= 0 {
+				n = utf8.RuneCountInString(string(rest[:n])[:at]) + 1
+			}
+		}
+		parts, rest = append(parts, string(rest[:n])), rest[n:]
+	}
+	return parts
 }
 
 // driveKeep keeps the card's captures once, under the card's id.

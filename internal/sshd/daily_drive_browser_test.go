@@ -839,6 +839,42 @@ func TestDailyCaptureCardsSendTheirFacts(t *testing.T) {
 	}
 }
 
+// TestDailyCaptureKeepTwentyWithNotes: a keep card for the most captures
+// a card takes, with the longest notes, lists every capture in its table
+// and shows the notes whole beside it.
+func TestDailyCaptureKeepTwentyWithNotes(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	var ids []string
+	dev.mu.Lock()
+	dev.captures = nil
+	for i := range protocol.DailyDriveMaxSteps {
+		id := fmt.Sprintf("%032x", i+1)
+		ids = append(ids, id)
+		dev.captures = append(dev.captures, protocol.DevArtifact{ID: id, Source: "terminal", TerminalID: "shell", CapturedAt: "2026-12-15T10:00:00.000000000Z", ContentType: "image/png"})
+	}
+	dev.mu.Unlock()
+	for _, notes := range []string{
+		strings.Repeat("The team picker shows.\n", 100)[:protocol.DailyNotesMaxBytes],
+		strings.Repeat("n", protocol.DailyNotesMaxBytes),
+		strings.Repeat("Équipe é ", 186),
+	} {
+		card := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveCapturesKeep, RunID: string(e.run.ID), Captures: ids, Notes: notes})
+		if body := card.Card.Body; body == nil || body.Kind != protocol.DailyBodyTable || len(body.Rows) != len(ids)+1 {
+			t.Fatalf("keep card body = %+v, want every capture in the table", body)
+		}
+		var shown strings.Builder
+		for _, l := range card.Card.Lines {
+			if strings.HasPrefix(l.Label, "Notes") {
+				shown.WriteString(l.Value)
+			}
+		}
+		if shown.String() != notes {
+			t.Fatalf("keep card notes = %q, want them whole", shown.String())
+		}
+	}
+}
+
 // TestDailyCaptureNotesLimit: notes kept with captures are at most 2 KiB
 // and shown whole; the card's id keeps the captures once.
 func TestDailyCaptureNotesLimit(t *testing.T) {
@@ -851,7 +887,7 @@ func TestDailyCaptureNotesLimit(t *testing.T) {
 	}
 	notes := strings.Repeat("Sign-in shows the team picker. ", 70)[:protocol.DailyNotesMaxBytes]
 	card := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveCapturesKeep, RunID: string(e.run.ID), Captures: ids, Notes: notes})
-	if card.Card.Title != "Keep 1 capture" || card.Card.Body == nil || card.Card.Body.Text != notes {
+	if card.Card.Title != "Keep 1 capture" || len(card.Card.Lines) < 2 || card.Card.Lines[1].Label != "Notes" {
 		t.Fatalf("keep card = %q, body %+v", card.Card.Title, card.Card.Body)
 	}
 	out, perr := runDrive(t, e, e.member.ID, "card-keep", card, card.Params)
