@@ -287,8 +287,10 @@ address. Coordinates are pixels of the capture, from its top left. The
 dialog then says what reached the session, with **Open session**: **Sent to
 <session>**; **Queued for <session>** while the agent's turn runs; or
 **Delivery uncertain** with the reason, when the session may have it, so
-check before sending again. **Not sent** with the reason keeps your pins,
-and **Send to session** tries again as a new message. The server refuses, and the
+check before sending again. The same notes keep that result, and post
+once, even after edits you undo. **Not sent** with the reason keeps your
+pins, and **Send to session** tries again as a new message. While notes
+send, the dialog stays open and nothing in it changes. The server refuses, and the
 dialog shows the refusal with your pins kept: more than 20 pins, an empty
 pin note or one over 500 bytes, a note for the session over 2,000 bytes,
 neither a pin nor a note, a pin outside the picture, a capture not retained

@@ -52,9 +52,11 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
   const [outcomes, setOutcomes] = useState(new Map<string, string>())
   const sent = outcomes.get(payload)
   const picture = useRef<HTMLDivElement>(null)
-  const dragging = useRef<number | null>(null)
-  // Where a press on the picture began; it places a pin only if it ends there, so a pan places none.
-  const pressed = useRef<{ x: number; y: number } | null>(null)
+  // The pin one pointer drags; any other pointer moves nothing.
+  const dragging = useRef<{ pointer: number; index: number } | null>(null)
+  // Where one pointer's press on the picture began; it places a pin only if it ends there, so a pan places none,
+  // and a second pointer, as in a pinch, ends it.
+  const pressed = useRef<{ pointer: number; x: number; y: number } | null>(null)
   const notes = useRef<(HTMLTextAreaElement | null)[]>([])
   const marks = useRef<(HTMLButtonElement | null)[]>([])
   const [area, room] = useElementSize<HTMLDivElement>()
@@ -140,27 +142,32 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
                   style={{ width: width * shown, height: height * shown }}
                   onPointerDown={(event) => {
                     if (event.target !== event.currentTarget && !(event.target instanceof HTMLImageElement)) return
-                    pressed.current = { x: event.clientX, y: event.clientY }
+                    if (pressed.current || dragging.current) {
+                      pressed.current = null
+                      return
+                    }
+                    pressed.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY }
                   }}
                   onPointerMove={(event) => {
                     const start = pressed.current
-                    if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > slop) pressed.current = null
-                    if (dragging.current === null) return
+                    if (start?.pointer === event.pointerId && Math.hypot(event.clientX - start.x, event.clientY - start.y) > slop) pressed.current = null
+                    if (dragging.current?.pointer !== event.pointerId) return
                     const { x, y } = pixel(event)
-                    move(dragging.current, x, y)
+                    move(dragging.current.index, x, y)
                   }}
                   onPointerUp={(event) => {
+                    if (dragging.current?.pointer === event.pointerId) dragging.current = null
                     const start = pressed.current
+                    if (start?.pointer !== event.pointerId) return
                     pressed.current = null
-                    dragging.current = null
-                    if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) > slop) return
+                    if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > slop) return
                     const { x, y } = pixel(event)
                     edit([...pins, { x, y, note: '' }])
                     requestAnimationFrame(() => notes.current[pins.length]?.focus())
                   }}
-                  onPointerCancel={() => {
+                  onPointerCancel={(event) => {
                     pressed.current = null
-                    dragging.current = null
+                    if (dragging.current?.pointer === event.pointerId) dragging.current = null
                   }}
                 >
                   <img src={loaded.url} alt="The capture" draggable={false} className="size-full select-none" />
@@ -174,8 +181,12 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
                       style={{ left: `${((pin.x + 0.5) / width) * 100}%`, top: `${((pin.y + 0.5) / height) * 100}%` }}
                       onPointerDown={(event) => {
                         event.stopPropagation()
+                        if (pressed.current || dragging.current) {
+                          pressed.current = null
+                          return
+                        }
                         event.currentTarget.parentElement?.setPointerCapture(event.pointerId)
-                        dragging.current = i
+                        dragging.current = { pointer: event.pointerId, index: i }
                       }}
                       onKeyDown={(event) => {
                         const by = event.shiftKey ? 10 : 1
