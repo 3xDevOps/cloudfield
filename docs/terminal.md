@@ -266,7 +266,7 @@ This is part of the server option `assistant-actions`
 ([What the Assistant does on a card](assistant-actions.md)); with it off,
 **Annotate** does not show. A capture is a screenshot of a terminal or the app browser; once retained,
 it is listed under **More** > **Captures…**. Open the packet and press
-**Annotate** beside the capture. In **Notes on this capture**, click (on a
+**Annotate** in the capture's header row, beside its source and time. In **Notes on this capture**, click (on a
 phone, tap) the picture to place a numbered pin and write what is wrong
 there; a press that moves places none, so on a phone a swipe pans a
 zoomed picture. **Add pin** places one at the centre of the part of the

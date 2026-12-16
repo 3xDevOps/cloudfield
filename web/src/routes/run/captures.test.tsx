@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { DevArtifact } from '@/lib/types'
 import { CapturesDialog } from '@/routes/run/captures'
 import { useStore } from '@/store'
@@ -25,4 +25,15 @@ test('a retained capture offers Annotate only while the server option assistant-
 
   await openPacket(['assistant-actions'])
   expect(screen.getByRole('button', { name: 'Annotate' })).toBeTruthy()
+})
+
+test("Annotate sits in a retained capture's header row, beside its source and time, and the list no longer repeats the source", async () => {
+  await openPacket(['assistant-actions'])
+  const header = screen.getByRole('button', { name: 'Annotate' }).closest('[data-slot="capture-header"]') as HTMLElement
+  expect(header).not.toBeNull()
+  expect(header.textContent).toContain('terminal capture')
+  expect(header.textContent).toContain('capture-1')
+  expect(within(header).getByText(/^Captured /)).toBeTruthy()
+  expect(screen.queryByText('Original source:')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Annotate' }).compareDocumentPosition(screen.getByRole('button', { name: 'Load image / download' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 })

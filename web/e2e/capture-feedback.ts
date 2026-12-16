@@ -41,7 +41,15 @@ export async function openAnnotate(page: Page, alice: Member, runID: string, pre
   await press(page.getByRole('menuitem', { name: 'Captures…' }))
   const captures = page.getByRole('dialog', { name: 'Captures', exact: true })
   await press(captures.getByRole('button', { name: 'Open report capture' }))
-  await press(captures.getByRole('button', { name: 'Annotate', exact: true }))
+  // A common action sits beside what it acts on: the capture's header row, in view without scrolling.
+  const annotate = captures.getByRole('button', { name: 'Annotate', exact: true })
+  await expect(annotate).toBeInViewport({ ratio: 1 })
+  const header = annotate.locator('xpath=ancestor::*[@data-slot="capture-header"]')
+  await expect(header).toContainText('capture')
+  const [row, button] = [await header.boundingBox(), await annotate.boundingBox()]
+  expect(button!.y + button!.height).toBeLessThanOrEqual(row!.y + row!.height)
+  expect(button!.x + button!.width).toBeLessThanOrEqual(row!.x + row!.width + 1)
+  await press(annotate)
   const notes = page.getByRole('dialog', { name: 'Notes on this capture', exact: true })
   await expect(notes.getByAltText('The capture')).toBeVisible()
   return notes
