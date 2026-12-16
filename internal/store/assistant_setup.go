@@ -151,6 +151,28 @@ func (d *DB) AssistantSetup(ctx context.Context, m domain.MemberID) (*SetupRecor
 	return r, nil
 }
 
+// SetUpAt returns when member set up their Assistant, for a setup saved
+// with its defaults, its answers or their settings kept: when they
+// answered it, else its last save. ok is false before that.
+func (d *DB) SetUpAt(ctx context.Context, m domain.MemberID) (at time.Time, ok bool, err error) {
+	r, err := getSetup(ctx, d.db, m)
+	if errors.Is(err, ErrNotFound) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("store: assistant setup: %w", err)
+	}
+	switch r.Outcome {
+	case "defaults", "answered", "kept":
+	default:
+		return time.Time{}, false, nil
+	}
+	if r.AnsweredAt != nil {
+		return *r.AnsweredAt, true, nil
+	}
+	return r.ChangedAt, true, nil
+}
+
 // SetupExisting reports whether the member used the Assistant before the
 // setup questions: an approval choice made, auto-approval on, an approval
 // rule, or a grant or Pause.

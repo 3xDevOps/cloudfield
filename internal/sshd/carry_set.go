@@ -23,6 +23,7 @@ type carriedTrees interface {
 	CarriedTreeOf(ctx context.Context, member domain.MemberID, run domain.RunID) (*store.CarriedTree, error)
 	SetCarriedTree(ctx context.Context, w store.CarryWrite) (*store.CarriedTree, error)
 	AdoptCarriedTrees(ctx context.Context, member domain.MemberID, roots []domain.RunID, device string, at time.Time) ([]store.CarriedTree, error)
+	SetUpAt(ctx context.Context, member domain.MemberID) (at time.Time, ok bool, err error)
 }
 
 // carryMarks is the store of carried trees while assistant-carry-answers
@@ -171,6 +172,11 @@ func (s *Server) assistantCarryAdopt(ctx context.Context, member domain.MemberID
 	p, perr := decodeParams[protocol.CarryAdoptParams](raw)
 	if perr != nil {
 		return nil, perr
+	}
+	if _, setUp, err := trees.SetUpAt(ctx, member); err != nil {
+		return nil, rpcError(err)
+	} else if !setUp {
+		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: method + ": set up your Assistant first"}
 	}
 	if len(p.RunIDs) > protocol.CarryAdoptMax {
 		return nil, invalidParams(fmt.Sprintf("%s: at most %d sessions at once", method, protocol.CarryAdoptMax))

@@ -51,8 +51,8 @@ func (s *Service) stateOf(ctx context.Context, run *domain.Run) (State, *store.C
 
 // WireCarry is run's carried state as reader reads it. Only run's owner,
 // reading as a member, reads it, and only for a tree with a mark or a live
-// root of their own that no mark carries; otherwise, or on a failed read,
-// it is nil.
+// root of their own that no mark carries and that started before they set
+// up their Assistant; otherwise, or on a failed read, it is nil.
 func (v *Reads) WireCarry(ctx context.Context, run *domain.Run) *protocol.RunCarryState {
 	if v == nil || v.s == nil || v.reader.Run != "" || v.reader.Member != run.MemberID {
 		return nil
@@ -69,6 +69,8 @@ func (v *Reads) WireCarry(ctx context.Context, run *domain.Run) *protocol.RunCar
 	if row != nil {
 		root = row.RootRunID
 	} else if run.ParentRunID != "" || run.Status.Terminal() {
+		return nil
+	} else if at, ok, serr := v.s.store.SetUpAt(ctx, run.MemberID); serr != nil || !ok || !run.CreatedAt.Before(at) {
 		return nil
 	}
 	tree, err := v.s.store.CarryTree(ctx, root)

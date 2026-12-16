@@ -62,6 +62,15 @@ func newCarryRun(t *testing.T, e *testEnv, member domain.MemberID) *domain.Run {
 	return r
 }
 
+// setUp saves member's Assistant setup with its defaults at at.
+func setUp(t *testing.T, e *testEnv, member domain.MemberID, at time.Time) {
+	t.Helper()
+	if _, err := e.db.SaveAssistantSetup(t.Context(), nil, store.SetupSave{Member: member, FormVersion: 1, Path: "new",
+		Outcome: protocol.SetupDefaults, Wording: []byte("{}"), Digest: "test", Writer: store.GrantWriter{By: member, Via: "test"}, At: at}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func newCarryChild(t *testing.T, e *testEnv, parent *domain.Run, owner domain.MemberID, key string) *domain.Run {
 	t.Helper()
 	c, _, err := e.db.ReserveChild(t.Context(), &domain.ChildReservation{ParentRunID: parent.ID, RootRunID: parent.ID, TreeKey: string(parent.ID),
@@ -298,11 +307,20 @@ func TestCarryAdoptCarriesOnlyTheListedTrees(t *testing.T) {
 		return out, perr
 	}
 
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	bobs := newCarryRun(t, e, bob.ID)
+	_, perr := carryCall(t, e, fromDevice(t, bob.ID), bob.ID, protocol.MethodAssistantCarryAdopt, protocol.CarryAdoptParams{RunIDs: []string{string(bobs.ID)}})
+	wantCarryError(t, "a member who never set up their Assistant adopts", perr, protocol.CodeInvalidState, "assistant.carry.adopt: set up your Assistant first")
+	wantNoMark(t, e, bob.ID, bobs.ID)
+	_, perr = adopt(e.run.ID)
+	wantCarryError(t, "adopting before setup", perr, protocol.CodeInvalidState, "assistant.carry.adopt: set up your Assistant first")
+	setUp(t, e, ada, time.Now())
+
 	many := make([]domain.RunID, protocol.CarryAdoptMax+1)
 	for i := range many {
 		many[i] = domain.RunID(fmt.Sprintf("run-%d", i))
 	}
-	_, perr := adopt(many...)
+	_, perr = adopt(many...)
 	wantCarryError(t, "more sessions than one call carries", perr, protocol.CodeInvalidParams,
 		fmt.Sprintf("assistant.carry.adopt: at most %d sessions at once", protocol.CarryAdoptMax))
 
@@ -324,7 +342,6 @@ func TestCarryAdoptCarriesOnlyTheListedTrees(t *testing.T) {
 		"assistant.carry.adopt: session "+string(e.run.ID)+" is not a live session of yours that nobody carries")
 	wantNoMark(t, e, ada, unlisted.ID)
 
-	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
 	controlled := newCarryRun(t, e, ada)
 	if _, _, err := e.srv.cfg.Control.Acquire(string(controlled.ID), string(bob.ID), "bob-tab", false); err != nil {
 		t.Fatal(err)

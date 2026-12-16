@@ -31,6 +31,9 @@ type CarryStore interface {
 	CarryTree(ctx context.Context, root domain.RunID) ([]domain.RunID, error)
 	// GetPause returns member's Pause, nil when not paused.
 	GetPause(ctx context.Context, member domain.MemberID) (*Pause, error)
+	// SetUpAt returns when member set up their Assistant; ok is false
+	// before they have.
+	SetUpAt(ctx context.Context, member domain.MemberID) (at time.Time, ok bool, err error)
 
 	RecordCarrySandbox(ctx context.Context, s CarrySandbox) error
 	// NewestCarrySandbox returns run's newest sandbox, or ErrNotFound.

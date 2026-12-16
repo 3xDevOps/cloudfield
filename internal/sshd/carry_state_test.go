@@ -40,6 +40,14 @@ func TestRunCarryIsReadByItsOwnerOnly(t *testing.T) {
 	assistant := context.WithValue(t.Context(), assistantCallKey{}, true)
 
 	run := newCarryRun(t, e, ada)
+	if got := get(ada, run.ID); got != nil {
+		t.Fatalf("an own live session of a member who never set up their Assistant = %+v, want no carry", got)
+	}
+	setUp(t, e, bob.ID, time.Now().Add(-time.Hour))
+	if got := get(bob.ID, newCarryRun(t, e, bob.ID).ID); got != nil {
+		t.Fatalf("an own live session started after setup = %+v, want no carry", got)
+	}
+	setUp(t, e, ada, time.Now().Add(time.Minute))
 	if got, want := get(ada, run.ID), (protocol.RunCarryState{Mode: string(carry.ModeOff), PreSetup: true}); got == nil || *got != want {
 		t.Fatalf("an own live session no mark carries = %+v, want %+v", got, want)
 	}
