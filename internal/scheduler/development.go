@@ -393,6 +393,12 @@ func (s *Scheduler) CallDevelopment(ctx context.Context, id domain.RunID, p cont
 	}
 	var result any
 	var err error
+	handed := false
+	defer func() {
+		if !handed {
+			s.releaseInstalled(id, p, method, raw, result)
+		}
+	}()
 	switch {
 	case strings.HasPrefix(method, "dev.control."):
 		result, err = s.developmentControl(ctx, id, p, method, raw, auth)
@@ -420,7 +426,33 @@ func (s *Scheduler) CallDevelopment(ctx context.Context, id domain.RunID, p cont
 	if _, err = protocol.MarshalDevResult(result); err != nil {
 		return nil, err
 	}
+	handed = true
 	return result, nil
+}
+
+// releaseInstalled gives up a lease the call installed, an acquire's or a
+// first browser open's, when the call fails or panics before its caller
+// holds the fence.
+func (s *Scheduler) releaseInstalled(id domain.RunID, p control.Principal, method string, raw json.RawMessage, result any) {
+	var surface protocol.DevSurface
+	var fence protocol.DevControlFence
+	switch r := result.(type) {
+	case protocol.DevControlAcquireResult:
+		if r.Controller == nil {
+			return
+		}
+		surface, fence = r.Surface, r.Controller.DevControlFence
+	case protocol.DevBrowserOpenResult:
+		var req protocol.DevBrowserOpenParams
+		if method != protocol.MethodDevBrowserOpen || json.Unmarshal(raw, &req) != nil || req.SessionID != "" || r.Control.ControlGeneration == 0 {
+			return
+		}
+		surface, fence = protocol.DevSurface{Kind: string(control.SurfaceBrowser), ID: "browser", Incarnation: r.Page.SessionID}, r.Control
+	default:
+		return
+	}
+	_ = s.cfg.Control.ReleaseSurface(string(id), control.Surface{Kind: control.SurfaceKind(surface.Kind), ID: surface.ID, Incarnation: surface.Incarnation},
+		p, fence.ControlSessionID, fence.ControlGeneration, func() error { return nil })
 }
 func controllerDTO(s *control.SurfaceSnapshot) *protocol.DevController {
 	if s == nil {
