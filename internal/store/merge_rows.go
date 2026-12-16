@@ -90,6 +90,7 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 		{"run child settings", `UPDATE runs SET children_set_by = ?2 WHERE children_set_by = ?1`},
 		{"carried writers", `UPDATE runs SET carried_writer = ?2 WHERE carried_writer = ?1`},
 		{"subsessions", `UPDATE run_children SET owner_member_id = ?2 WHERE owner_member_id = ?1`},
+		{"subsessions' carried writers", `UPDATE run_children SET parent_writer = ?2 WHERE parent_writer = ?1`},
 		// A key the survivor has used stays its own: a launch under it must
 		// not answer the survivor's request, so it moves without the key.
 		{"waiting launches' keys", `UPDATE launch_intents SET idempotency_key = ''

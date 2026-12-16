@@ -53,8 +53,8 @@ func prReads(h methodHandler) methodHandler {
 }
 
 // readPR puts in pr, a pull request run opened, the line in place of its
-// title when the reader does not read run's text (line), and its head
-// branch as the reader reads it (carry.Reads Head).
+// title when the reader does not read run's text (line), and its head and
+// base branches as the reader reads them (carry.Reads Head and PRBase).
 func readPR(ctx context.Context, reads *carry.Reads, run *domain.Run, line string, pr *protocol.RunPullRequest) {
 	if pr == nil {
 		return
@@ -63,6 +63,7 @@ func readPR(ctx context.Context, reads *carry.Reads, run *domain.Run, line strin
 		pr.Title = line
 	}
 	pr.HeadBranch = reads.Head(ctx, run, pr.HeadBranch)
+	pr.BaseBranch = reads.PRBase(ctx, run, pr.BaseBranch)
 }
 
 // prLine is the line the caller of a pr.* read reads in place of what
