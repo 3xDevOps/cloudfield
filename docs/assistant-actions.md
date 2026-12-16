@@ -571,7 +571,9 @@ The card's steps run only while nobody drives the shell:
 Assistant then holds the shell, and its toolbar reads **The Assistant
 controls this shell.**, until the steps end, for at most 2 minutes. While
 they run, the card shows **Stop**, which stays at the card's foot on a
-phone. Stop pressed before the first step runs none of them; a start card
+phone. The approved card in the list of cards shows Stop too, so it stays
+in reach with another card waiting or after the Assistant's turn ended.
+Stop pressed before the first step runs none of them; a start card
 has no Stop. If the steps already ended, Stop says
 `Nothing to stop: the steps already ended.` The steps end before the next
 one, and the card says why:

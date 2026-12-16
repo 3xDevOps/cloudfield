@@ -522,4 +522,18 @@ describe('a terminal card', () => {
     render(<ActionCard action={{ ...start, input: { action: 'terminal_start', run_id: 'run_push' } }} />)
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
   })
+
+  it('shows Stop on its approved confirmation, with no conversation row, at phone width', () => {
+    atViewport(390, { pointer: 'coarse' })
+    vi.mocked(api.dailyDriveStop).mockClear().mockResolvedValue({ stopped: true })
+    const running: AssistantConfirmation = {
+      id: 'card_drive', method: 'daily.drive', summary: 'Resize terminal tab-1', created_at: created, expires_at: created,
+      params: { action: 'terminal_steps', run_id: 'run_push', terminal_id: 'tab-1' }, state: 'running', decided_at: created, daily: resizeCard, daily_digest: 'd',
+    }
+    render(<ConfirmationCard confirmation={running} />)
+    const stop = screen.getByRole('button', { name: 'Stop' })
+    expect(stop.closest('[data-slot="request-footer"]')?.className).toMatch(/sticky/)
+    fireEvent.click(stop)
+    expect(api.dailyDriveStop).toHaveBeenCalledWith('card_drive')
+  })
 })
