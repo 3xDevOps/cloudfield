@@ -64,9 +64,9 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
   const picture = useRef<HTMLDivElement>(null)
   // The pin one pointer drags; any other pointer moves nothing.
   const dragging = useRef<{ pointer: number; index: number } | null>(null)
-  // Where one pointer's press on the picture began; it places a pin only if it ends there, so a pan places none,
-  // and a second pointer, as in a pinch, ends it.
-  const pressed = useRef<{ pointer: number; x: number; y: number } | null>(null)
+  // Where one pointer's press on the picture began, and the capture pixel under it then; it places a pin on that pixel
+  // only if it ends there, so a pan places none, and a second pointer, as in a pinch, ends it.
+  const pressed = useRef<{ pointer: number; x: number; y: number; pixel: { x: number; y: number } } | null>(null)
   const notes = useRef<(HTMLTextAreaElement | null)[]>([])
   const marks = useRef<(HTMLButtonElement | null)[]>([])
   const phone = useIsMobile()
@@ -179,7 +179,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
                       pressed.current = null
                       return
                     }
-                    pressed.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY }
+                    pressed.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, pixel: pixel(event) }
                   }}
                   onPointerMove={(event) => {
                     const start = pressed.current
@@ -194,8 +194,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
                     if (start?.pointer !== event.pointerId) return
                     pressed.current = null
                     if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > slop) return
-                    const { x, y } = pixel(event)
-                    place({ x, y, note: '' }, false)
+                    place({ ...start.pixel, note: '' }, false)
                   }}
                   onPointerCancel={(event) => {
                     pressed.current = null

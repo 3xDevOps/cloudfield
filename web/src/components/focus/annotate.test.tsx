@@ -353,6 +353,24 @@ test('a focused or tapped pin marks its note, and a focused note marks its pin',
   expect(pin(2).hasAttribute('data-active')).toBe(false)
 })
 
+test('a pin lands on the pixel under the pointer when it went down, though the picture moved before it came up', async () => {
+  const user = userEvent.setup()
+  const { client } = open()
+  const picture = await screen.findByAltText('The capture')
+  const rect = (left: number, top: number, width: number, height: number) =>
+    ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }) as DOMRect
+  let drawn = rect(10, 10, 627.2, 470.4)
+  vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+    return (this as HTMLElement).dataset?.testid === 'annotate-picture' ? drawn : rect(0, 0, 640, 480)
+  })
+  fireEvent.pointerDown(picture, { button: 0, clientX: 166.8, clientY: 127.6 })
+  drawn = rect(0, 0, 640, 480)
+  fireEvent.pointerUp(picture, { button: 0, clientX: 166.8, clientY: 127.6 })
+  await user.type(screen.getByLabelText('Pin 1'), 'here')
+  await user.click(screen.getByRole('button', { name: 'Send to session' }))
+  expect(vi.mocked(client.runCaptureFeedback).mock.calls[0][0].pins).toEqual([{ x: 320, y: 240, note: 'here' }])
+})
+
 test('Fit reads as selected while the picture fits, and as a button to press once zoomed', async () => {
   const user = userEvent.setup()
   open()
