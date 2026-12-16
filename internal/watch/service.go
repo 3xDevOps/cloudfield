@@ -95,6 +95,8 @@ type Pusher interface {
 	Summarizes(member domain.MemberID, topic string) bool
 	Devices(ctx context.Context, member domain.MemberID) (int, error)
 	HeldUntil(member domain.MemberID) time.Time
+	// PrefsChanged is told after a member saves notification settings.
+	PrefsChanged()
 }
 
 // Config wires the service. Store, Bus, Runs are required. Push

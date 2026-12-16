@@ -60,6 +60,25 @@ func (s *Service) carrySeen(ctx context.Context, run domain.RunID, inputs []doma
 	}
 }
 
+// PrefsChanged has the watcher of every carry request read it again, so a
+// push waiting out quiet hours that a member just changed is due by the
+// hours they saved.
+func (s *Service) PrefsChanged() {
+	if s.carry.count.Load() == 0 {
+		return
+	}
+	s.carry.mu.Lock()
+	defer s.carry.mu.Unlock()
+	for _, watching := range s.carry.watched {
+		for _, signal := range watching {
+			select {
+			case signal <- struct{}{}:
+			default:
+			}
+		}
+	}
+}
+
 func isCarry(in domain.RunInputRequest) bool { return in.SessionID == domain.CarrySessionID }
 
 // startAskSettle is how long after a session's status became a refused

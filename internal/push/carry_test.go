@@ -9,6 +9,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -245,4 +246,31 @@ func TestUnconfinedStartIsAnsweredFromThePush(t *testing.T) {
 	if got := next(); got.Body != force.Title || got.Answer != nil {
 		t.Fatalf("the force push's push = %+v, want no answer on the device", got)
 	}
+}
+
+// TestACarryRequestHeldByQuietHoursIsPushedWhenTheyAreShortened: a carry
+// request raised in quiet hours waits for their end, and is pushed at once
+// when the member saves hours that ended, with no other event.
+func TestACarryRequestHeldByQuietHoursIsPushedWhenTheyAreShortened(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	now := h.clock.now().UTC()
+	prefs := store.NotifyPrefs{Push: true, Level: protocol.NotifyBlockers, DigestAt: now.Add(10 * time.Hour).Format("15:04"),
+		QuietStart: now.Add(-time.Hour).Format("15:04"), QuietEnd: now.Add(8 * time.Hour).Format("15:04"), QuietTZ: "UTC"}
+	if err := h.db.PutNotifyPrefs(h.ctx, h.ada.ID, prefs); err != nil {
+		t.Fatal(err)
+	}
+	run := h.run(h.ada, "Fix the login form", domain.LaunchACP)
+	merge := carryInput("carry-merge", "Merge #7 into main", h.ada.ID)
+	h.runs.set(run.ID, merge)
+	h.publish(run, events.RunInputPayload{PendingInputs: []domain.RunInputRequest{merge}})
+	phone.expectNone(t, testQuiet)
+
+	prefs.QuietEnd = now.Add(-time.Minute).Format("15:04")
+	if err := h.db.PutNotifyPrefs(h.ctx, h.ada.ID, prefs); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.PrefsChanged()
+	phone.expect(t, notification{Title: "Fix the login form", Body: merge.Title, Run: string(run.ID)})
 }

@@ -412,6 +412,12 @@ type pusher struct {
 	clock     *clock
 	dashboard sync.Map
 	delivers  atomic.Int64
+	prefs     atomic.Int64
+}
+
+func (p *pusher) PrefsChanged() {
+	p.prefs.Add(1)
+	p.Service.PrefsChanged()
 }
 
 // active holds member's pushes for the next hour of the test's clock, as
@@ -1732,9 +1738,15 @@ func TestNotificationPreferencesRefuseTheServersOwnZone(t *testing.T) {
 			t.Errorf("SetPrefs(%+v) = %v, want refused", p, err)
 		}
 	}
+	if n := h.push.prefs.Load(); n != 0 {
+		t.Fatalf("refused preferences told push %d times, want none", n)
+	}
 	got, err := h.svc.SetPrefs(h.ctx, h.ada.ID, protocol.NotifyPrefs{Level: protocol.NotifyBlockers, Digest: &protocol.NotifyDigest{At: "08:30", TZ: "Europe/Berlin"}})
 	if err != nil || got.Level != protocol.NotifyBlockers || *got.Digest != (protocol.NotifyDigest{At: "08:30", TZ: "Europe/Berlin"}) {
 		t.Fatalf("SetPrefs = %+v, %v, want the level and digest time saved", got, err)
+	}
+	if n := h.push.prefs.Load(); n != 1 {
+		t.Fatalf("saved preferences told push %d times, want once", n)
 	}
 }
 
