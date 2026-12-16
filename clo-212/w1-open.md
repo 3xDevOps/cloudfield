@@ -1,6 +1,6 @@
 # W1 status and open points
 
-Pull request #2784, draft. Last pushed head `5ee4dac8f`. Updated 2026-12-15 23:30Z.
+Pull request #2784, draft. Last pushed head `5ee4dac8f`. Updated 2026-12-16 06:20Z.
 
 This file states the rules W1 adds and the steps left before it is marked
 ready. Detail that does not belong in a public file goes to the liaison by
@@ -28,6 +28,27 @@ Server options:
 6. The server refuses to start with `assistant-wake` and `assistant-memory`
    both on: `assistant-wake and assistant-memory cannot both be on yet: set
    assistant-wake=false or assistant-memory=false`.
+
+7. The server refuses to start with `assistant-wake` and `assistant-actions`
+   both on: `assistant-wake and assistant-actions cannot both be on yet: set
+   assistant-wake=false or assistant-actions=false`. Test
+   `TestServerRefusesWakeWithActions`. Removed in W2 once that pair has run.
+8. A sandboxed Codex model is written to the catalog with no experimental
+   tools. `TestIntegrationAssistantCodexCodeModeReachesOnlyCloudfield` runs
+   on four pinned models, one per tool shape.
+9. The session title is in the part of the record the adapter reads, the
+   record must be a regular file, and a turn the Assistant starts on its own
+   is titled like a conversation. A restored Codex session is titled again.
+10. `my_memory.write`, `my_memory.retire` and `assistant.present` leave an
+    audit row, written before the call and finished after, through the same
+    wrapper as remember and forget. The row holds no written text. Test
+    `TestTheServicesOwnWritesAreAudited`, one subtest per method.
+
+Merged with main through #2804. Migrations follow main's last. Daily
+actions' 49 tool-socket methods are in W1's level table; the door refuses
+all of them in a turn the Assistant starts on its own, and that turn's tool
+list holds no action behind `assistant-actions`
+(`TestAssistantSetOffersNothingBehindActions`).
 
 Merged with main through M1 (#2748): M1's five tool-socket methods are in
 W1's level table; a turn the Assistant starts on its own has no rule for
@@ -68,6 +89,13 @@ the merge queue is with the liaison as a patch.
 
 ## Open
 
+- `TestAssistantWriteCallsHaveAuditRows` calls the server's method handlers
+  directly. The Assistant service, not those handlers, answers the three
+  methods of rule 10, as it answers remember and forget, so the test leaves
+  all five to `TestTheServicesOwnWritesAreAudited`. Making the first test
+  cover them needs server handlers for them, a routing change. Liaison to
+  rule.
+
 - The list of methods a self-started turn is offered includes the two
   memory reads, which the door has no rule for. The Codex reader of the
   merge decides whether the list or the test that fills it changes.
@@ -77,7 +105,7 @@ the merge queue is with the liaison as a patch.
 1. Default-model, resource and Claude Code title tests pass.
 2. Lead reads the "runs no command" test.
 3. Opus security pass on the sandbox changes.
-4. Merge main (migrations become v178 to v187; re-check before ready).
+4. Merge main (done through #2804; re-check before ready).
 5. Codex reader on the merge resolution: placements, options off equals
    main, no assertion lost.
 6. `AETHER_ACP_IMAGE` and agents-image tests on the final head; counts to
