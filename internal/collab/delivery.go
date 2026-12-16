@@ -165,6 +165,10 @@ func (s *Service) deliver(ctx context.Context, msg *store.RoomMessage, actor *do
 	return ReceiptSent, outcome, nil
 }
 
+// notHandedOver is what a person reads of a message the server did not hand
+// to the agent.
+const notHandedOver = "the server did not hand the message to the agent"
+
 // handoffFailure is the failure of message id, which the server could not
 // hand to the agent. A failed take is logged with its cause, which names
 // the server's own state, and recorded without it.
@@ -175,7 +179,7 @@ func handoffFailure(id string, err error) *store.RoomMessageFailure {
 	}
 	if errors.Is(err, acphost.ErrNotTaken) {
 		slog.Warn("collab: hand a message to the agent", "message", id, "error", err)
-		return &store.RoomMessageFailure{Code: "prompt_not_sent", Message: "the server did not hand the message to the agent"}
+		return &store.RoomMessageFailure{Code: "prompt_not_sent", Message: notHandedOver}
 	}
 	code := "session_unavailable"
 	switch {

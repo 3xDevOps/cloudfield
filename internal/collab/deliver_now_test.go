@@ -3,6 +3,7 @@ package collab
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -29,6 +30,9 @@ func TestDeliverNowSettlesByWhatTheSteerProved(t *testing.T) {
 				m.Failure.Code == "write_uncertain" && strings.Contains(m.Failure.Message, "broken pipe")
 		}},
 		{"refused before sending", domain.ErrPromptNotSent, domain.ErrPromptNotSent.Error(), func(m *store.RoomMessage) bool {
+			return m.State == store.RoomMessageSent && m.AgentDelivery == store.AgentQueued && m.Failure == nil
+		}},
+		{"not taken", fmt.Errorf("%w: %w", acphost.ErrNotTaken, errors.New("store: database is locked")), "the server did not hand the message to the agent", func(m *store.RoomMessage) bool {
 			return m.State == store.RoomMessageSent && m.AgentDelivery == store.AgentQueued && m.Failure == nil
 		}},
 		{"no longer queued", acphost.ErrNotQueued, "", func(m *store.RoomMessage) bool {
