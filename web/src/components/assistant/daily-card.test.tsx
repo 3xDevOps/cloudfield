@@ -549,13 +549,13 @@ describe('a waiting card in Needs you', () => {
 
   const later: AttentionItem = { ...item, kind: 'some-later-kind' as AttentionItem['kind'], run_id: 'run_other', title: 'A later kind', reason: 'Waits for you', card: undefined }
 
-  async function showNeedsYou(width: number, first: AttentionItem[]) {
+  async function showNeedsYou(width: number, first: AttentionItem[], route: 'needs-you' | 'board' = 'needs-you') {
     atViewport(width, width < 768 ? { pointer: 'coarse' } : {})
     useStore.getState().setOnboarded(true)
     await hydrate(useStore, fakeApi({ workspaceListFull: vi.fn(async () => [workspace]) }))
     useStore.setState({
       runs: {},
-      route: { name: 'needs-you', params: {} },
+      route: { name: route, params: {} },
       capabilities: { gateway: 'local', methods: ['*'], ws: ['events'], local: [] },
       assistantOpen: false,
       assistantCard: null,
@@ -577,6 +577,16 @@ describe('a waiting card in Needs you', () => {
     await act(async () => void (await applyEvent(useStore, { id: 'e1', seq: 0, time: '', workspace_id: workspace.id, run_id: '', actor_id: '', type: 'assistant.cards', payload: null })))
     expect(await cards.findByRole('group', { name: 'Push 2 commits to cloudfield/fix-login-redirect' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Needs you, 2' })).toBeTruthy()
+  })
+
+  it('Needs you re-reads when a card is raised, with the Assistant panel closed', async () => {
+    const list = await showNeedsYou(1280, [], 'board')
+    await waitFor(() => expect(useAttention.getState().items).toEqual([]))
+    const reads = list.mock.calls.length
+    list.mockResolvedValue({ items: [item] })
+    await act(async () => void (await applyEvent(useStore, { id: 'e1', seq: 0, time: '', workspace_id: '', run_id: '', actor_id: '', type: 'assistant.cards', payload: null })))
+    expect(await screen.findByRole('button', { name: 'Needs you, 1 waiting' })).toBeTruthy()
+    expect(list).toHaveBeenCalledTimes(reads + 1)
   })
 
   it('the desktop Needs you button counts a waiting card', async () => {

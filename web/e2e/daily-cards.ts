@@ -9,7 +9,7 @@
 // server's cards are covered by the daily_* tests in internal/sshd and
 // internal/assistant.
 
-import type { BrowserContext, Locator, Page, WebSocketRoute } from '@playwright/test'
+import type { BrowserContext, Locator, Page, Route, WebSocketRoute } from '@playwright/test'
 import { type Aether, expect, type Member } from './fixtures'
 import { seedWorkspace } from './harness/setup'
 import type { ServerOptions } from './harness/server'
@@ -145,7 +145,18 @@ export async function plantDaily(page: Page | BrowserContext) {
     confirmed.push(route.request().postDataJSON() as (typeof confirmed)[number])
     return route.fulfill({ json: {} })
   })
+  let reading = 0
+  let readAt = 0
   await page.route('**/api/v1/attention.list', async (route) => {
+    reading++
+    try {
+      return await listed(route)
+    } finally {
+      reading--
+      readAt = Date.now()
+    }
+  })
+  const listed = async (route: Route) => {
     // A read still in flight when the test ends has no gateway left to answer it.
     const answer = await route.fetch().catch(() => undefined)
     if (!answer) return route.abort()
@@ -155,7 +166,7 @@ export async function plantDaily(page: Page | BrowserContext) {
       card: { id: card.id, expires_at },
     }))
     return route.fulfill({ response: answer, json: { ...body, items: [...cards, ...(body.items ?? [])] } })
-  })
+  }
   await page.routeWebSocket(/\/ws\/assistant/, (ws) => {
     let acked = false
     ws.onMessage(() => {
@@ -233,6 +244,10 @@ export async function plantDaily(page: Page | BrowserContext) {
     },
     eventsOpen: async () => {
       await expect.poll(() => events.size > 0).toBe(true)
+    },
+    /** Needs you was read, and no read has been in flight for a second. */
+    settled: async () => {
+      await expect.poll(() => reading === 0 && readAt > 0 && Date.now() - readAt > 1000).toBe(true)
     },
   }
 }
