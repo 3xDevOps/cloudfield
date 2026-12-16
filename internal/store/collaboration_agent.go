@@ -169,10 +169,10 @@ func (d *DB) ListAgentQueuedRoomMessages(ctx context.Context, before time.Time) 
 	return collect(rows, scanRoomMessage)
 }
 
-// MarkRoomMessageWaiting records message id, claimed for delivery or sent
-// before, as sent at and waiting for the agent, with the cause its session
-// holds it for, in one write. It reports false once the session settled the
-// message first.
+// MarkRoomMessageWaiting records message id as sent at and waiting for the
+// agent, with the cause its session holds it for, in one write. Only a claim
+// nothing has settled yet, uncertain with no failure and no delivery, or a
+// message already waiting is recorded so; it reports false for any other.
 func (d *DB) MarkRoomMessageWaiting(ctx context.Context, id string, at time.Time, cause string) (bool, error) {
 	if id == "" {
 		return false, errors.New("store: mark room message waiting: id is required")
@@ -187,14 +187,12 @@ func (d *DB) MarkRoomMessageWaiting(ctx context.Context, id string, at time.Time
 	}
 	res, err := d.db.ExecContext(ctx, `UPDATE room_messages SET
 		delivered_at = CASE state WHEN ? THEN delivered_at ELSE ? END,
-		failure = CASE state WHEN ? THEN failure ELSE NULL END,
 		state = ?, agent_delivery = ?, cause = ?, updated_at = ?
-		WHERE id = ? AND (state = ? AND agent_delivery IN ('', ?)
-			OR state = ? AND agent_delivery = ''
-			OR state = ? AND agent_delivery = '' AND (deliver_after IS NULL OR deliver_after <= ?))`,
-		RoomMessageSent, atN, RoomMessageSent,
+		WHERE id = ? AND (state = ? AND agent_delivery = ?
+			OR state = ? AND agent_delivery = '' AND failure IS NULL)`,
+		RoomMessageSent, atN,
 		RoomMessageSent, AgentQueued, cause, now,
-		id, RoomMessageSent, AgentQueued, RoomMessageUncertain, RoomMessageQueued, now)
+		id, RoomMessageSent, AgentQueued, RoomMessageUncertain)
 	if err != nil {
 		return false, fmt.Errorf("store: mark room message %s waiting: %w", id, err)
 	}
@@ -364,8 +362,8 @@ func (d *DB) GiveBackRoomMessage(ctx context.Context, id string) (bool, error) {
 	}
 	return d.handOver(ctx, "give back", id, func(now int64) (string, []any) {
 		return `UPDATE room_messages SET agent_delivery = CASE state WHEN ? THEN ? ELSE '' END, updated_at = ?
-			WHERE id = ? AND state IN (?, ?) AND agent_delivery IN (?, ?)`,
-			[]any{RoomMessageSent, AgentQueued, now, id, RoomMessageSent, RoomMessageUncertain, AgentTaken, AgentDelivered}
+			WHERE id = ? AND state IN (?, ?) AND agent_delivery = ?`,
+			[]any{RoomMessageSent, AgentQueued, now, id, RoomMessageSent, RoomMessageUncertain, AgentTaken}
 	})
 }
 

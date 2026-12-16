@@ -72,11 +72,55 @@ func TestOnlyAWaitingMessageIsTaken(t *testing.T) {
 	if taken, err := db.TakeRoomMessage(ctx, claimed.ID); err != nil || taken {
 		t.Fatalf("take of a message sent without waiting = (%v, %v), want refused", taken, err)
 	}
-	if ok, err := db.MarkRoomMessageWaiting(ctx, claimed.ID, time.Now(), ""); err != nil || !ok {
-		t.Fatalf("mark waiting = (%v, %v)", ok, err)
+	if ok, err := db.MarkRoomMessageWaiting(ctx, claimed.ID, time.Now(), ""); err != nil || ok {
+		t.Fatalf("mark waiting of a message sent without waiting = (%v, %v), want refused", ok, err)
 	}
-	if taken, err := db.TakeRoomMessage(ctx, claimed.ID); err != nil || !taken {
+	waiting := waitingFrom(t, db, msg, msg.ActorID, "waiting")
+	if taken, err := db.TakeRoomMessage(ctx, waiting.ID); err != nil || !taken {
 		t.Fatalf("take of the waiting message = (%v, %v), want taken", taken, err)
+	}
+}
+
+// A message once taken never waits again: not after its write is recorded
+// done, nor after a doubt about it, and the waiting write refuses it in every
+// such state.
+func TestATakenMessageNeverWaitsAgain(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	like := testRoomMessage(t, db, RoomMessageSteerRequest, "like")
+	doubt := &RoomMessageFailure{Code: "agent_disconnected", Message: "acphost: agent connection closed"}
+	for name, after := range map[string]func(id string) error{
+		"confirmed": func(id string) error { return db.ConfirmRoomMessage(ctx, id) },
+		"left uncertain": func(id string) error {
+			_, err := db.MarkRoomMessageAgentUncertain(ctx, id, doubt)
+			return err
+		},
+		"confirmed, then left uncertain": func(id string) error {
+			if err := db.ConfirmRoomMessage(ctx, id); err != nil {
+				return err
+			}
+			_, err := db.MarkRoomMessageAgentUncertain(ctx, id, doubt)
+			return err
+		},
+	} {
+		msg := waitingFrom(t, db, like, like.ActorID, name)
+		if taken, err := db.TakeRoomMessage(ctx, msg.ID); err != nil || !taken {
+			t.Fatalf("%s: take = (%v, %v)", name, taken, err)
+		}
+		if err := after(msg.ID); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if ok, err := db.MarkRoomMessageWaiting(ctx, msg.ID, time.Now(), CauseSandbox); err != nil || ok {
+			t.Errorf("%s: mark waiting = (%v, %v), want refused", name, ok, err)
+		}
+		if name != "left uncertain" {
+			if back, err := db.GiveBackRoomMessage(ctx, msg.ID); err != nil || back {
+				t.Errorf("%s: give back = (%v, %v), want refused", name, back, err)
+			}
+		}
+		if taken, err := db.TakeRoomMessage(ctx, msg.ID); err != nil || taken {
+			t.Errorf("%s: take again = (%v, %v), want refused", name, taken, err)
+		}
 	}
 }
 

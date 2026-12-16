@@ -95,3 +95,28 @@ func TestAMessageTakenBeforeItsQueueingReturnsReadsDelivered(t *testing.T) {
 		t.Fatalf("the message is %s, %q, %+v; want sent and delivered", got.State, got.AgentDelivery, got.Failure)
 	}
 }
+
+// A message written to the agent, whose acceptance the agent's connection
+// left unknown before the queueing returns, never waits to be sent again.
+func TestAMessageWrittenThenLeftUncertainDoesNotWaitAgain(t *testing.T) {
+	f := newHeldFixture(t)
+	svc := f.serviceWith(t, func(cfg *Config) {
+		cfg.Inject = func(ctx context.Context, _ domain.RunID, _ domain.MemberID, prompt domain.AgentPrompt, _ bool, delivered func(error)) (string, error) {
+			if taken, err := f.db.TakeRoomMessage(ctx, prompt.MessageID); err != nil || !taken {
+				return "", fmt.Errorf("take = (%v, %v)", taken, err)
+			}
+			if err := f.db.ConfirmRoomMessage(ctx, prompt.MessageID); err != nil {
+				return "", err
+			}
+			delivered(acphost.ErrPromptUnaccepted)
+			return acphost.OutcomeQueued, nil
+		}
+	})
+	sent := f.send(t, svc, "written, then unknown")
+	if got := f.row(t, sent.ID); got.State != store.RoomMessageUncertain {
+		t.Fatalf("the message is %s, %q, %+v; want uncertain", got.State, got.AgentDelivery, got.Failure)
+	}
+	if taken, err := f.db.TakeRoomMessage(context.Background(), sent.ID); err != nil || taken {
+		t.Fatalf("take of the written message = (%v, %v), want refused", taken, err)
+	}
+}

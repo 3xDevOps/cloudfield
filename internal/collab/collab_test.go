@@ -249,13 +249,13 @@ func (s *collabStore) MarkRoomMessageWaiting(_ context.Context, id string, at ti
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m := s.messages[id]
-	waits := m != nil && (m.State == store.RoomMessageUncertain && m.AgentDelivery == "" ||
-		m.State == store.RoomMessageSent && (m.AgentDelivery == "" || m.AgentDelivery == store.AgentQueued))
+	waits := m != nil && (m.State == store.RoomMessageUncertain && m.AgentDelivery == "" && m.Failure == nil ||
+		m.State == store.RoomMessageSent && m.AgentDelivery == store.AgentQueued)
 	if !waits {
 		return false, nil
 	}
 	if m.State != store.RoomMessageSent {
-		m.State, m.DeliveredAt, m.Failure = store.RoomMessageSent, &at, nil
+		m.State, m.DeliveredAt = store.RoomMessageSent, &at
 	}
 	m.AgentDelivery, m.Cause = store.AgentQueued, cause
 	return true, nil
