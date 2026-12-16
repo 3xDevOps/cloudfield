@@ -8,8 +8,11 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
-func searchHits(t *testing.T, db *DB, f RunFilter, word string) []domain.RunID {
+// zebraHits are the sessions an agent's search for "zebra" finds with f;
+// the current list finds as many, and the other lists read with f too.
+func zebraHits(t *testing.T, db *DB, f RunFilter) []domain.RunID {
 	t.Helper()
+	const word = "zebra"
 	ctx := context.Background()
 	runs, err := db.SearchRuns(ctx, f, []string{word}, 10)
 	if err != nil {
@@ -52,7 +55,7 @@ func TestAnAgentsSearchOfAStoreThatCarriesNothingNamesNoCarryTable(t *testing.T)
 		t.Fatal("a store with no carried session holds one in its carry scope")
 	}
 	hideCarryTables(t, db)
-	if got := searchHits(t, db, RunFilter{Searcher: bo.ID}, "zebra"); len(got) != 1 || got[0] != run.ID {
+	if got := zebraHits(t, db, RunFilter{Searcher: bo.ID}); len(got) != 1 || got[0] != run.ID {
 		t.Fatalf("search hits %v, want %s", got, run.ID)
 	}
 }
@@ -71,7 +74,7 @@ func TestASessionCarriedAfterAReadIsHiddenOnTheNextRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent := RunFilter{Searcher: bo.ID}
-	if got := searchHits(t, db, agent, "zebra"); len(got) != 1 {
+	if got := zebraHits(t, db, agent); len(got) != 1 {
 		t.Fatalf("first search hits %v, want the session", got)
 	}
 	if _, err := db.SetCarriedTree(ctx, CarryWrite{Member: ada.ID, Run: run.ID, To: CarriedCarried, Source: CarrySourcePerson,
@@ -81,10 +84,10 @@ func TestASessionCarriedAfterAReadIsHiddenOnTheNextRead(t *testing.T) {
 	if db.CarriesNothing() || !db.InCarryScope(run.ID) {
 		t.Fatal("the carried session is not in the carry scope")
 	}
-	if got := searchHits(t, db, agent, "zebra"); len(got) != 0 {
+	if got := zebraHits(t, db, agent); len(got) != 0 {
 		t.Fatalf("another member's agent finds the carried session's title: %v", got)
 	}
-	if got := searchHits(t, db, RunFilter{Searcher: ada.ID}, "zebra"); len(got) != 1 {
+	if got := zebraHits(t, db, RunFilter{Searcher: ada.ID}); len(got) != 1 {
 		t.Fatalf("the owner's agent search hits %v, want the session", got)
 	}
 }
@@ -142,7 +145,7 @@ func TestTheCarryScopeIsReadAtOpen(t *testing.T) {
 	if db.InCarryScope(ordinary.ID) {
 		t.Error("an ordinary session is in the carry scope read at open")
 	}
-	if got := searchHits(t, db, RunFilter{Searcher: bo.ID}, "zebra"); len(got) != 0 {
+	if got := zebraHits(t, db, RunFilter{Searcher: bo.ID}); len(got) != 0 {
 		t.Fatalf("after the store opened again another member's agent finds the carried title: %v", got)
 	}
 }
