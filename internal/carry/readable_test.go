@@ -120,6 +120,46 @@ func TestAnOutsideAgentReadsACarriedSessionsWaitAsTheLine(t *testing.T) {
 	}
 }
 
+// TestAnOutsideAgentReadsANoteNamingWhatACarriedAgentChoseAsTheLine: an
+// agent outside a carried session's tree reads the line in place of a
+// timeline note that names a host or a branch its agent chose, and any
+// other note as written; people and the owner's own agents read every
+// note as written.
+func TestAnOutsideAgentReadsANoteNamingWhatACarriedAgentChoseAsTheLine(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	root := f.run(t, f.owner.ID)
+	if _, err := f.db.AdoptCarriedTrees(ctx, f.owner.ID, []domain.RunID{root.ID}, "dev-test", f.now); err != nil {
+		t.Fatal(err)
+	}
+	line := fmt.Sprintf(carry.HiddenLine, "Ada")
+	named := []string{"cloudfield: egress to ibex.example denied", "cloudfield: run-1 pushed ibex-branch through Cloudfield"}
+	for _, c := range []struct {
+		who    string
+		reads  *carry.Reads
+		hidden bool
+	}{
+		{"another member's Assistant", f.svc.Reads(carry.Viewer{Member: f.other.ID}), true},
+		{"the owner's Assistant", f.svc.Reads(carry.Viewer{Member: f.owner.ID}), false},
+		{"another member", f.svc.Reads(carry.Person(f.other.ID)), false},
+	} {
+		for _, text := range named {
+			want := text
+			if c.hidden {
+				want = line
+			}
+			ev := c.reads.Event(ctx, events.Event{RunID: root.ID, Payload: events.TimelinePayload{Kind: events.TimelineNote, Message: text, AgentNamed: true}})
+			if got := ev.Payload.(events.TimelinePayload).Message; got != want {
+				t.Errorf("%s reads the note %q as %q, want %q", c.who, text, got, want)
+			}
+		}
+		ev := c.reads.Event(ctx, events.Event{RunID: root.ID, Payload: events.TimelinePayload{Kind: events.TimelineNote, Message: "outcome seen by owner"}})
+		if got := ev.Payload.(events.TimelinePayload).Message; got != "outcome seen by owner" {
+			t.Errorf("%s reads the server's note as %q", c.who, got)
+		}
+	}
+}
+
 func TestSessionReasonIsTextTheSessionWrote(t *testing.T) {
 	for _, c := range []struct {
 		reason   string

@@ -529,6 +529,9 @@ type TimelinePayload struct {
 	Message string `json:"message,omitempty"`
 	// Via is a steer's room message's, such as domain.ViaAssistant.
 	Via string `json:"via,omitempty"`
+	// AgentNamed marks a note whose Message names what the session's agent
+	// chose, such as a host it reached for or a branch it pushed.
+	AgentNamed bool `json:"agent_named,omitempty"`
 	// Report fields are populated only for TimelineReport. They are bounded
 	// projections; the durable report/evidence APIs remain authoritative.
 	ReportID     string   `json:"report_id,omitempty"`

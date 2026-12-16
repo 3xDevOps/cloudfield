@@ -90,7 +90,7 @@ func TestAnOutsideAgentReadsACarriedSessionsGitEventsAsItsBranch(t *testing.T) {
 // eventReadsSessionText names each event payload type Reads.Event reads
 // for an agent, with what it reads.
 var eventReadsSessionText = map[string]string{
-	"TimelinePayload":         "a report: Line",
+	"TimelinePayload":         "a report: Line; a note AgentNamed marks: Text",
 	"RunStatusPayload":        "Reason",
 	"RunTitlePayload":         "Title",
 	"RunInputPayload":         "Inputs",
