@@ -78,7 +78,12 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
   // For the keyboard: a pin at the centre of the part of the picture in view, focused for the arrow keys.
   const addPin = () => {
     const view = picture.current!.parentElement!.getBoundingClientRect()
-    const { x, y } = pixelAt(view.left + view.width / 2, view.top + view.height / 2, picture.current!.getBoundingClientRect(), width, height)
+    const drawn = picture.current!.getBoundingClientRect()
+    const left = Math.max(view.left, drawn.left)
+    const top = Math.max(view.top, drawn.top)
+    const right = Math.min(view.right, drawn.right)
+    const bottom = Math.min(view.bottom, drawn.bottom)
+    const { x, y } = pixelAt((left + right) / 2, (top + bottom) / 2, drawn, width, height)
     edit([...pins, { x, y, note: '' }])
     requestAnimationFrame(() => marks.current[pins.length]?.focus())
   }

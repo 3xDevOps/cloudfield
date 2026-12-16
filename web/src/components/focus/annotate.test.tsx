@@ -213,3 +213,25 @@ test('a receipt of sent over a message reread as not sent or uncertain never rea
   expect((await screen.findByRole('status')).textContent).toContain('Delivery uncertain: the terminal write failed part-way. Check Fix login before sending again.')
   expect(screen.queryByText(/Sent/)).toBeNull()
 })
+
+test('Add pin lands at the centre of the part of the picture in view, at Fit and in a scrolled crop', async () => {
+  const user = userEvent.setup()
+  const client = fakeApi()
+  const wide = { ...capture, width: 1280, height: 720 }
+  const rect = (left: number, top: number, width: number, height: number) =>
+    ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }) as DOMRect
+  let drawn = rect(0, 0, 390, 219.375)
+  vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+    return (this as HTMLElement).dataset?.testid === 'annotate-picture' ? drawn : rect(0, 0, 390, 400)
+  })
+  render(<Annotate runID="run-1" packetID="packet-1" capture={wide} session="Fix login" open onOpenChange={() => {}} onOpenSession={() => {}} client={client} />)
+  await screen.findByAltText('The capture')
+  await user.click(screen.getByRole('button', { name: 'Add pin' }))
+  drawn = rect(-500, -100, 1280, 720)
+  await user.click(screen.getByRole('button', { name: 'Add pin' }))
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Pin 2/ })))
+  await user.type(screen.getByLabelText('Pin 1'), 'fit')
+  await user.type(screen.getByLabelText('Pin 2'), 'crop')
+  await user.click(screen.getByRole('button', { name: 'Send to session' }))
+  expect(vi.mocked(client.runCaptureFeedback).mock.calls[0][0].pins).toEqual([{ x: 640, y: 360, note: 'fit' }, { x: 695, y: 300, note: 'crop' }])
+})
