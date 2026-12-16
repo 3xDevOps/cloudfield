@@ -378,7 +378,7 @@ func (s *Scheduler) checkStalls(ctx context.Context) {
 			// it is waiting is released by the agent's own next report, not
 			// by anything on the terminal.
 			heldForTheMember := (e.agentReport.State == agentstatus.Idle &&
-				e.reporter == harness.ReporterFull) || e.questionHeld(e.agentReport)
+				e.reporter == harness.ReporterFull) || e.questionHeld(e.agentReport, false)
 			limit := s.cfg.stallLimit(liveness.Phase, heldByTasks(e.agentReport), reminder)
 			// Released only by activity newer than what parked it.
 			released := e.status == domain.RunNeedsAttention && observed &&

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func TestClaudeCorrelatedInput(t *testing.T) {
@@ -29,7 +30,7 @@ func TestClaudeCorrelatedInput(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, ok := FromClaudeHook([]byte(tc.payload))
-			want := Report{State: tc.state, SessionID: "root", InputUpdates: []domain.RunInputUpdate{{
+			want := Report{State: tc.state, SessionID: "root", PromptTurns: true, InputUpdates: []domain.RunInputUpdate{{
 				Operation: tc.operation, Kind: tc.kind, ID: tc.id, SessionID: tc.session,
 			}}}
 			if !ok || !reflect.DeepEqual(got, want) {
@@ -55,7 +56,7 @@ func TestClaudeDoesNotInventInput(t *testing.T) {
 			t.Errorf("uncorrelated callback %s produced %+v", payload, got)
 		}
 	}
-	if got, ok := FromClaudeHook([]byte(`{"hook_event_name":"UserPromptSubmit","session_id":"root"}`)); !ok || got.State != Working || !got.TurnStart {
+	if got, ok := FromClaudeHook([]byte(`{"hook_event_name":"UserPromptSubmit","session_id":"root"}`)); !ok || got.State != Working || !got.TurnStart || !got.PromptTurns {
 		t.Errorf("a prompt must start a turn: %+v", got)
 	}
 	ended := []domain.RunInputUpdate{{Operation: "replace", Requests: []domain.RunInputRequest{}}}
@@ -138,11 +139,11 @@ func TestClaudeStopFailureUsageLimit(t *testing.T) {
 	limit := "You've hit your session limit · resets 3pm (UTC)"
 	ended := []domain.RunInputUpdate{{Operation: "replace", Requests: []domain.RunInputRequest{}}}
 	got, ok := FromClaudeHook([]byte(`{"session_id":"s1","transcript_path":"/root/.claude/projects/x/s1.jsonl","cwd":"/workspace","hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"` + limit + `"}`))
-	if want := (Report{State: Idle, Reason: limit, InputUpdates: ended, SessionID: "s1", UsageLimit: true}); !ok || !reflect.DeepEqual(got, want) {
+	if want := (Report{State: Idle, Reason: limit, InputUpdates: ended, SessionID: "s1", UsageLimit: true, PromptTurns: true}); !ok || !reflect.DeepEqual(got, want) {
 		t.Fatalf("usage limit = %+v, mapped=%v; want %+v", got, ok, want)
 	}
 	got, ok = FromClaudeHook([]byte(`{"session_id":"s1","hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"API Error: Server is temporarily limiting requests (not your usage limit) · Rate limited"}`))
-	if want := (Report{State: Idle, TurnEnd: TurnFailed, InputUpdates: ended, SessionID: "s1"}); !ok || !reflect.DeepEqual(got, want) {
+	if want := (Report{State: Idle, TurnEnd: TurnFailed, InputUpdates: ended, SessionID: "s1", PromptTurns: true}); !ok || !reflect.DeepEqual(got, want) {
 		t.Fatalf("transient 429 = %+v, mapped=%v; want %+v", got, ok, want)
 	}
 }
@@ -368,5 +369,31 @@ func TestExtensionWarnsReporterFailureOnce(t *testing.T) {
 	_, out := runExtension(t, "unreachable")
 	if strings.Count(out, "coordination socket unavailable") != 1 {
 		t.Fatalf("reporter diagnostics = %q", out)
+	}
+}
+
+// A mail wake's text reaching Claude Code as a submitted prompt starts no
+// turn, wrapped in the harness's words or naming another CLI path; any
+// other prompt does, and every report says so.
+func TestClaudeMailWakeStartsNoPromptTurn(t *testing.T) {
+	wake := protocol.CoordInboxContext(2) + protocol.CoordReportReminder
+	for name, prompt := range map[string]string{
+		"as sent":          wake,
+		"wrapped":          "Stop hook feedback:\n" + wake,
+		"another CLI path": strings.ReplaceAll(wake, "/usr/local/bin/aether-internal", "/usr/local/bin/cloudfield-internal"),
+	} {
+		payload, _ := json.Marshal(map[string]string{"hook_event_name": "UserPromptSubmit", "session_id": "root", "prompt": prompt})
+		if got, ok := FromClaudeHook(payload); !ok || got.State != Working || got.TurnStart || !got.PromptTurns {
+			t.Errorf("%s: mail wake prompt = %+v, %v; want working with no turn start", name, got, ok)
+		}
+	}
+	for _, prompt := range []string{"us-east", "Cloudfield has a question for you", "Cloudfield has 2 open questions"} {
+		payload, _ := json.Marshal(map[string]string{"hook_event_name": "UserPromptSubmit", "session_id": "root", "prompt": prompt})
+		if got, ok := FromClaudeHook(payload); !ok || !got.TurnStart || !got.PromptTurns {
+			t.Errorf("prompt %q = %+v, %v; want a turn start", prompt, got, ok)
+		}
+	}
+	if got, ok := FromClaudeHook([]byte(`{"hook_event_name":"PreToolUse","session_id":"root","tool_name":"Bash"}`)); !ok || got.TurnStart || !got.PromptTurns {
+		t.Errorf("tool use = %+v, %v; want prompt_turns and no turn start", got, ok)
 	}
 }

@@ -575,9 +575,11 @@ func (e *supervised) outcomeDue() bool {
 // work: background tasks and turns the agent or its mail start go on until a
 // member's message reaches the agent (answerReached). A Standard run's next
 // working report is the user's answer, unless mail started that turn
-// (serverTurn). The caller must hold s.mu.
-func (e *supervised) questionHeld(report agentstatus.Report) bool {
-	return e.idleShown && e.asks() && (e.launchMode == domain.LaunchACP || e.serverTurn) && report.State == agentstatus.Working
+// (serverTurn) or its reporter says only a prompt starts a turn
+// (promptTurns) and it starts none. The caller must hold s.mu.
+func (e *supervised) questionHeld(report agentstatus.Report, turnStart bool) bool {
+	return e.idleShown && e.asks() && report.State == agentstatus.Working &&
+		(e.launchMode == domain.LaunchACP || e.serverTurn || e.promptTurns && !turnStart)
 }
 
 // answerReached clears the run's question once a member's message sent after

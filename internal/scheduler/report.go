@@ -172,7 +172,11 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 	finishes := entry.reported != "" && turnEnd(execution) && len(pending) == 0
 	reason := report.Reason
 	showsIdle, clearsIdle := false, false
-	held := entry.questionHeld(execution)
+	priorPromptTurns := entry.promptTurns
+	if report.State != "" {
+		entry.promptTurns = report.PromptTurns
+	}
+	held := entry.questionHeld(execution, report.TurnStart)
 	settled := turnEnd(execution) || (entry.betweenTurns && entry.asks() && backgroundWork(execution))
 	switch {
 	case settled && len(pending) == 0 && !finishes && entry.idleReason != "":
@@ -202,7 +206,8 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 		turnAt = report.StartedAt.UTC()
 	}
 	var oldSidecar sidecar
-	persist := inputsChanged || reportChanged || showsIdle || clearsIdle || unshows || turnStarts
+	persist := inputsChanged || reportChanged || showsIdle || clearsIdle || unshows || turnStarts ||
+		entry.promptTurns != priorPromptTurns
 	if persist {
 		oldSidecar = entry.sidecar()
 		next := oldSidecar
@@ -232,6 +237,7 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 			next.IdleReason, next.IdleShown = "", false
 		}
 		if err := s.writeSidecar(next); err != nil {
+			entry.promptTurns = priorPromptTurns
 			return nil, fmt.Errorf("scheduler: persist agent report: %w", err)
 		}
 	}

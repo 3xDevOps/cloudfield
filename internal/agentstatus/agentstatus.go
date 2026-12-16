@@ -11,6 +11,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // State describes execution, independently of outstanding input requests.
@@ -159,6 +160,9 @@ type Report struct {
 	// TurnStart marks a Working report sent as a prompt starts a turn, also
 	// one that arrives while the agent already works.
 	TurnStart bool `json:"turn_start,omitempty"`
+	// PromptTurns says the reporter never sets TurnStart for a turn a mail
+	// wake starts (protocol.RunReportParams).
+	PromptTurns bool `json:"prompt_turns,omitempty"`
 	// StartedAt is when the turn a Working report starts began, when the
 	// reporter knows it and the report can arrive after the agent acted.
 	StartedAt time.Time `json:"-"`
@@ -209,11 +213,15 @@ type claudeHook struct {
 	// agent's last message on a Stop.
 	Error                string `json:"error"`
 	LastAssistantMessage string `json:"last_assistant_message"`
+	// Prompt is UserPromptSubmit's, read only to tell a mail wake's text
+	// from a prompt.
+	Prompt string `json:"prompt"`
 }
 
 // FromClaudeHook reads identifiers only, never tool inputs, answers or
 // transcripts, plus the usage-limit message of a StopFailure and the last
-// message of a Stop, which the reporter sends only from a subsession.
+// message of a Stop, which the reporter sends only from a subsession, and
+// whether a submitted prompt is a mail wake's, which it never sends.
 // PermissionRequest explicitly lacks tool_use_id; Notification is advisory.
 // Neither can establish a correlated request using the command-hook contract.
 func FromClaudeHook(stdin []byte) (Report, bool) {
@@ -223,7 +231,7 @@ func FromClaudeHook(stdin []byte) (Report, bool) {
 	}
 	report, ok := fromClaudeHook(hook)
 	if ok {
-		report.SessionID = hook.SessionID
+		report.SessionID, report.PromptTurns = hook.SessionID, true
 	}
 	return report, ok
 }
@@ -251,7 +259,7 @@ func fromClaudeHook(hook claudeHook) (Report, bool) {
 	}
 	switch hook.Event {
 	case "UserPromptSubmit":
-		return Report{State: Working, TurnStart: true}, true
+		return Report{State: Working, TurnStart: !protocol.HasCoordInboxContext(hook.Prompt)}, true
 	case "SubagentStart":
 		return Report{Subagent: true}, true
 	case "PreToolUse":

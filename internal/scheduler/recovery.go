@@ -1408,6 +1408,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		acp:                 acp,
 		appServer:           sc.AppServer,
 		serverTurn:          sc.ServerTurn,
+		promptTurns:         sc.PromptTurns,
 		idleWake:            sc.IdleWake,
 		harness:             r.Harness,
 		status:              r.Status,

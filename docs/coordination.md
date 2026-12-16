@@ -1826,7 +1826,14 @@ agent cannot tell that prompt from an answer. The session's next report of
 any outcome marks it `superseded`, and so does a `run.inject` prompt whose
 receipt is `sent` (only a question filed before the prompt was posted: one
 the agent files while the prompt is delivered stays open), or an answer typed into a Standard session's terminal,
-once the agent's working report clears the question the session showed. An
+once the agent's working report clears the question the session showed. In
+a Standard Claude Code session only a turn a prompt starts clears it: a turn
+mail woke the agent for does not, and neither does the turn's continuation
+for a report. A message you queue while the agent works may reach it inside
+the running turn, with no new prompt; the question then stays until the
+agent's next report, your next prompt or an answer in Needs you. In
+sessions of other agents with native hooks (OpenCode, pi, omp and the
+generic hook) any working report still clears it. An
 answer from a page that still shows the question is then
 refused with `question q-… is already superseded … : the session reported
 again, or a prompt sent to it took its place`.

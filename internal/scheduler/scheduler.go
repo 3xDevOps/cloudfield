@@ -750,6 +750,9 @@ type supervised struct {
 	// a report reminder started there, which does not answer a shown question.
 	appServer  bool
 	serverTurn bool
+	// promptTurns marks a run whose reporter starts a turn (TurnStart) only
+	// for a prompt, never for a mail wake (agentstatus.Report.PromptTurns).
+	promptTurns bool
 	// idleWake marks a Standard run whose terminal loads an idle wake
 	// (harness.NativeLaunch.IdleWake).
 	idleWake bool
