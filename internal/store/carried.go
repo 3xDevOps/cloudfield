@@ -273,18 +273,27 @@ func (d *DB) wroteCarried(ctx context.Context, q queryRower, run domain.RunID) (
 const treeOwner = `SELECT COALESCE(NULLIF(o.home_member_id, ''), o.member_id) FROM visible_runs o
 		WHERE o.id = COALESCE((SELECT root_run_id FROM run_children WHERE run_id = ?1 AND detached = 0), ?1)`
 
-// stampTree records the owner of root's tree as the carried writer of
-// root and of every attached session of its tree, ended ones included,
-// that has none and is Marked by root's row.
+// writerOwner is the carried writer recorded for the runs row updated with
+// ?1 bound as for treeOwner: its tree's owner or, once its root reads as no
+// session, its own member where its root's carried_trees row marks it.
+const writerOwner = `COALESCE((` + treeOwner + `), (SELECT ct.member_id FROM carried_trees ct
+		WHERE ct.root_run_id = COALESCE((SELECT root_run_id FROM run_children WHERE run_id = ?1 AND detached = 0), ?1)
+		AND ct.member_id = runs.member_id AND COALESCE(NULLIF(runs.home_member_id, ''), runs.member_id) = runs.member_id
+		AND runs.adoption_needed = 0 AND ct.state IN ('carried', 'ask_first')
+		AND NOT EXISTS (SELECT 1 FROM visible_runs r WHERE r.id = ct.root_run_id)))`
+
+// stampTree records writerOwner as the carried writer of root and of
+// every attached session of its tree, ended ones included, that has none
+// and is Marked by root's row; a run it names no writer for keeps none.
 func stampTree(ctx context.Context, tx *sql.Tx, adds *scopeAdds, root domain.RunID) error {
-	return stamp(ctx, tx, adds, `UPDATE runs SET carried_writer = (`+treeOwner+`) WHERE carried_writer IS NULL
+	return stamp(ctx, tx, adds, `UPDATE runs SET carried_writer = `+writerOwner+` WHERE carried_writer IS NULL
 		AND (id = ?1 OR id IN (SELECT run_id FROM run_children WHERE root_run_id = ?1 AND detached = 0))
 		AND COALESCE(NULLIF(home_member_id, ''), member_id) = member_id AND adoption_needed = 0
 		AND member_id IN (SELECT member_id FROM carried_trees WHERE root_run_id = ?1 AND state IN ('carried', 'ask_first'))
-		RETURNING id`, root)
+		RETURNING id, carried_writer`, root)
 }
 
-// stampChild records its tree's owner as the carried writer of subsession
+// stampChild records writerOwner as the carried writer of subsession
 // run, whose row may not exist yet, when its root's tree is carried for
 // its member while a launch rule is set, or its parent's newest sandbox
 // started confined. It runs no statement when neither its root nor its
@@ -293,13 +302,14 @@ func (d *DB) stampChild(ctx context.Context, tx *sql.Tx, adds *scopeAdds, run do
 	if !d.scope.holds(link.root) && !d.scope.holds(link.parent) {
 		return nil
 	}
-	return stamp(ctx, tx, adds, `UPDATE runs SET carried_writer = (`+treeOwner+`) WHERE id = ?1 AND carried_writer IS NULL AND ((?3 AND `+markedIn("runs")+`)
+	return stamp(ctx, tx, adds, `UPDATE runs SET carried_writer = `+writerOwner+` WHERE id = ?1 AND carried_writer IS NULL AND ((?3 AND `+markedIn("runs")+`)
 		OR COALESCE((SELECT confined FROM carry_sandboxes WHERE run_id = ?2 ORDER BY started_at DESC, rowid DESC LIMIT 1), 0) = 1)
-		RETURNING id`, run, link.parent, d.launch.f.Load() != nil)
+		RETURNING id, carried_writer`, run, link.parent, d.launch.f.Load() != nil)
 }
 
-// stamp runs query, an UPDATE of runs.carried_writer returning the id of
-// each run it recorded, and adds each to adds' writers.
+// stamp runs query, an UPDATE of runs.carried_writer returning the id and
+// writer of each run it updated, and adds to adds' writers each it
+// recorded a writer for.
 func stamp(ctx context.Context, tx *sql.Tx, adds *scopeAdds, query string, args ...any) error {
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -307,12 +317,17 @@ func stamp(ctx context.Context, tx *sql.Tx, adds *scopeAdds, query string, args 
 	}
 	var ids []domain.RunID
 	for rows.Next() {
-		var id domain.RunID
-		if err = rows.Scan(&id); err != nil {
+		var (
+			id     domain.RunID
+			writer sql.NullString
+		)
+		if err = rows.Scan(&id, &writer); err != nil {
 			_ = rows.Close()
 			return fmt.Errorf("store: record the carried writer: %w", err)
 		}
-		ids = append(ids, id)
+		if writer.Valid {
+			ids = append(ids, id)
+		}
 	}
 	if err = rows.Err(); err != nil {
 		_ = rows.Close()
