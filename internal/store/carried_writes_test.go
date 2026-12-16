@@ -322,8 +322,8 @@ func TestANewSubsessionOfAnOldMarkIsNoWriterWithNoLaunchRule(t *testing.T) {
 
 // TestStartCarryingRecordsTheWriterOfADeletedRoot: once carrying starts
 // again, the sessions started without the launch rule in a tree whose root
-// was deleted write as carried for the member the root's row marks, as
-// written and as read at the next open. A confined sandbox of a session no
+// was deleted, one under a subsession deleted after it included, write as
+// carried for the tree's owner, as written and as read at the next open. A confined sandbox of a session no
 // writer is named for leaves it out of the writer scope.
 func TestStartCarryingRecordsTheWriterOfADeletedRoot(t *testing.T) {
 	t.Parallel()
@@ -351,23 +351,15 @@ func TestStartCarryingRecordsTheWriterOfADeletedRoot(t *testing.T) {
 	}
 	reopen()
 	child := childOf(t, db, root, m.ID, "without the rule")
-	key := "under the subsession"
-	c, _, err := db.ReserveChild(ctx, &domain.ChildReservation{ParentRunID: child.ID, RootRunID: root.ID, TreeKey: string(root.ID),
-		WorkspaceID: w.ID, OwnerID: m.ID, AccountID: m.ID, Harness: "claude", Mode: domain.LaunchTUI, Purpose: key, Task: key,
-		IdempotencyKey: key, RequestHash: key})
-	if err != nil {
-		t.Fatal(err)
-	}
-	grandchild := &domain.Run{ID: c.RunID, WorkspaceID: w.ID, MemberID: m.ID, Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Task: key}
-	if err = db.CreateRunWithID(ctx, grandchild); err != nil {
-		t.Fatal(err)
-	}
+	grandchild := subsessionIn(t, db, root.ID, child, m.ID, "under the subsession")
+	middle := childOf(t, db, root, m.ID, "deleted after its root")
+	orphan := subsessionIn(t, db, root.ID, middle, m.ID, "under a deleted subsession")
 	unmarked := mustCreateRun(t, db, w.ID, m.ID, domain.RunRunning)
 	ownerless := childOf(t, db, unmarked, m.ID, "under a root never carried")
-	for _, run := range []domain.RunID{child.ID, grandchild.ID} {
+	for _, run := range []domain.RunID{child.ID, grandchild.ID, orphan.ID} {
 		mustWroteCarried(t, db, run, "", "a session started without the rule")
 	}
-	for _, gone := range []domain.RunID{root.ID, unmarked.ID} {
+	for _, gone := range []domain.RunID{root.ID, middle.ID, unmarked.ID} {
 		if err = db.DeleteRun(ctx, gone); err != nil {
 			t.Fatal(err)
 		}
@@ -376,7 +368,7 @@ func TestStartCarryingRecordsTheWriterOfADeletedRoot(t *testing.T) {
 	if err = db.StartCarrying(ctx, LaunchRule(time.Now)); err != nil {
 		t.Fatal(err)
 	}
-	for _, run := range []domain.RunID{child.ID, grandchild.ID} {
+	for _, run := range []domain.RunID{child.ID, grandchild.ID, orphan.ID} {
 		mustWroteCarried(t, db, run, m.ID, "a session of a deleted root, once carrying starts again")
 	}
 	if err = db.RecordCarrySandbox(ctx, CarrySandbox{RunID: ownerless.ID, Sandbox: "sb-confined", Confined: true, StartedAt: time.Now()}); err != nil {
@@ -387,7 +379,128 @@ func TestStartCarryingRecordsTheWriterOfADeletedRoot(t *testing.T) {
 	}
 	reopen()
 	t.Cleanup(func() { _ = db.Close() })
-	for _, run := range []domain.RunID{child.ID, grandchild.ID} {
+	for _, run := range []domain.RunID{child.ID, grandchild.ID, orphan.ID} {
 		mustWroteCarried(t, db, run, m.ID, "a session of a deleted root, at the next open")
 	}
+}
+
+// heldTree is a database, which reopen closes and opens again with the
+// launch rule, holding a root carried from its launch, its subsession q
+// and a member of the workspace other than their owner.
+func heldTree(t *testing.T) (db *DB, reopen func() *DB, owner, other domain.MemberID, root, q *domain.Run) {
+	t.Helper()
+	path := templateDBPath(t)
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopen = func() *DB {
+		t.Helper()
+		if err = db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if db, err = Open(path); err != nil {
+			t.Fatal(err)
+		}
+		db.SetCarryLaunch(LaunchRule(time.Now))
+		return db
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	db.SetCarryLaunch(LaunchRule(time.Now))
+	w, m, _ := levelGrantMember(t, db)
+	o := mustCreateMember(t, db)
+	if err = db.GrantWorkspace(context.Background(), w.ID, o.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	root = mustCreateRun(t, db, w.ID, m.ID, domain.RunRunning)
+	mustMarked(t, db, root.ID, true, "a root carried from its launch")
+	q = childOf(t, db, root, m.ID, "the subsession")
+	mustWroteCarried(t, db, q.ID, m.ID, "a subsession of a carried root")
+	return db, reopen, m.ID, o.ID, root, q
+}
+
+func sandboxOf(t *testing.T, db *DB, run domain.RunID, confined bool) {
+	t.Helper()
+	sb := CarrySandbox{RunID: run, Sandbox: "sb-" + string(run), Confined: confined, StartedAt: time.Now()}
+	if !confined {
+		sb.Reason = "no_proxy"
+	}
+	if err := db.RecordCarrySandbox(context.Background(), sb); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestASessionHeldByACarriedParentWritesUnderTheTreeOwnerOnceItsRootIsDeleted:
+// once a carried tree's root is deleted, a session its confined parent
+// holds is recorded under the tree's owner, whether it is started then or,
+// started earlier with no writer, starts a confined sandbox then, as is a
+// session the deleted root started that starts a confined sandbox then;
+// and it stays so at the next open. In a tree taken over, nothing is
+// recorded.
+func TestASessionHeldByACarriedParentWritesUnderTheTreeOwnerOnceItsRootIsDeleted(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	atOpen := func(t *testing.T, db *DB, run domain.RunID, want bool) {
+		t.Helper()
+		opened, err := readCarryScope(db.db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if opened.wrote(run) != want || db.scope.wrote(run) != want {
+			t.Errorf("the carry scope holds %s as a writer: at open %v, in use %v; want %v", run, opened.wrote(run), db.scope.wrote(run), want)
+		}
+	}
+	t.Run("started after the deletion", func(t *testing.T) {
+		t.Parallel()
+		db, reopen, owner, other, root, q := heldTree(t)
+		sandboxOf(t, db, q.ID, true)
+		if err := db.DeleteRun(ctx, root.ID); err != nil {
+			t.Fatal(err)
+		}
+		held := subsessionIn(t, db, root.ID, q, other, "held by its confined parent")
+		mustWroteCarried(t, db, held.ID, owner, "a subsession its confined parent holds, started after the root is deleted")
+		db = reopen()
+		mustWroteCarried(t, db, held.ID, owner, "the same subsession at the next open")
+		atOpen(t, db, held.ID, true)
+	})
+	t.Run("confined after the deletion", func(t *testing.T) {
+		t.Parallel()
+		db, reopen, owner, other, root, q := heldTree(t)
+		p := subsessionIn(t, db, root.ID, q, other, "started before its parent ran confined")
+		ofRoot := subsessionIn(t, db, root.ID, root, other, "started by the root")
+		for _, run := range []domain.RunID{p.ID, ofRoot.ID} {
+			mustWroteCarried(t, db, run, "", "another member's subsession of a parent not confined")
+		}
+		sandboxOf(t, db, q.ID, true)
+		if err := db.DeleteRun(ctx, root.ID); err != nil {
+			t.Fatal(err)
+		}
+		for _, run := range []domain.RunID{p.ID, ofRoot.ID} {
+			sandboxOf(t, db, run, true)
+			mustWroteCarried(t, db, run, owner, "a session confined after the root is deleted")
+		}
+		db = reopen()
+		for _, run := range []domain.RunID{p.ID, ofRoot.ID} {
+			mustWroteCarried(t, db, run, owner, "the same session at the next open")
+			atOpen(t, db, run, true)
+		}
+	})
+	t.Run("taken over", func(t *testing.T) {
+		t.Parallel()
+		db, reopen, owner, _, root, q := heldTree(t)
+		sandboxOf(t, db, q.ID, true)
+		mustSetCarried(t, db, owner, root.ID, CarriedTakenOver, 1)
+		sandboxOf(t, db, q.ID, false)
+		if err := db.DeleteRun(ctx, root.ID); err != nil {
+			t.Fatal(err)
+		}
+		late := subsessionIn(t, db, root.ID, q, owner, "in a tree taken over")
+		mustWroteCarried(t, db, late.ID, "", "a subsession in a tree taken over")
+		db = reopen()
+		if err := db.StartCarrying(ctx, LaunchRule(time.Now)); err != nil {
+			t.Fatal(err)
+		}
+		mustWroteCarried(t, db, late.ID, "", "a subsession in a tree taken over, once carrying starts")
+		atOpen(t, db, late.ID, false)
+	})
 }
