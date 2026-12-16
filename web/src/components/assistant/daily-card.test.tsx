@@ -262,6 +262,19 @@ describe('daily card', () => {
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_push' } })
   })
 
+  it('draws the keep and delete capture cards as the server sends them', () => {
+    // The cards daily.drive.card returns for captures_keep and captures_delete.
+    const keep: DailyCard = {"title": "Keep 1 capture", "target": {"kind": "run", "id": "run-ysxv0xfwy7", "label": "do things"}, "lines": [{"label": "Session", "value": "yours"}, {"label": "Capture", "value": "0f1e2d3c4b5a69788796a5b4c3d2e1f0 · 2026-12-15T10:00:00Z · browser: http://localhost:3000/login"}, {"label": "Kept for", "value": "Your team, as the session's evidence"}], "body": {"kind": "text", "label": "Notes", "text": "Sign-in works"}, "facts": [], "confirm": "Keep"}
+    const drop: DailyCard = {"title": "Delete 1 capture", "target": {"kind": "run", "id": "run-ysxv0xfwy7", "label": "do things"}, "lines": [{"label": "Session", "value": "yours"}], "body": {"kind": "table", "label": "Captures", "rows": [["Capture", "Taken", "Kind"], ["0f1e2d3c4b5a69788796a5b4c3d2e1f0", "2026-12-15T10:00:00Z", "browser: http://localhost:3000/login"]]}, "facts": [], "confirm": "Delete", "lost": "the captures are deleted. They cannot be brought back."}
+    for (const daily of [keep, drop]) {
+      cleanup()
+      render(<ConfirmationCard confirmation={{ ...card(), method: 'daily.drive', params: { run_id: 'run-ysxv0xfwy7' }, daily }} />)
+      expect(screen.getByText(daily.title)).toBeTruthy()
+      expect(screen.getAllByText(/0f1e2d3c/).length).toBeGreaterThan(0)
+    }
+    expect(screen.getByText(/Cannot be undone: the captures are deleted/)).toBeTruthy()
+  })
+
   it('keeps the buttons in a bar outside the scrolling input at 390 wide', () => {
     atViewport(390, { pointer: 'coarse' })
     render(<ConfirmationCard confirmation={card({ body: { kind: 'diff', label: 'The whole change', text: diffOf(1000) } })} />)

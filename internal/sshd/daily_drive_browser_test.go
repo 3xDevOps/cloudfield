@@ -758,6 +758,34 @@ func TestDailyCaptureDeleteListPinned(t *testing.T) {
 	}
 }
 
+// TestDailyCaptureCardsSendTheirFacts: a keep or delete card sends its
+// facts as a list, empty or not, as the dashboard reads every card.
+func TestDailyCaptureCardsSendTheirFacts(t *testing.T) {
+	t.Parallel()
+	e, _ := newDriveEnv(t)
+	ids := []string{driveCaptures()[0].ID}
+	for _, p := range []protocol.DailyDriveParams{
+		{Action: protocol.DailyDriveCapturesKeep, RunID: string(e.run.ID), Captures: ids, Notes: "Sign-in works"},
+		{Action: protocol.DailyDriveCapturesDrop, RunID: string(e.run.ID), Captures: ids},
+	} {
+		raw, perr := e.srv.AssistantLocal(e.member.ID).Call(t.Context(), protocol.MethodDailyDriveCard, repoParams(t, p))
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		var card struct {
+			Card struct {
+				Facts json.RawMessage `json:"facts"`
+			} `json:"card"`
+		}
+		if err := json.Unmarshal(raw, &card); err != nil {
+			t.Fatal(err)
+		}
+		if f := string(card.Card.Facts); f == "null" || !strings.HasPrefix(f, "[") {
+			t.Errorf("%s card facts = %s, want a list", p.Action, f)
+		}
+	}
+}
+
 // TestDailyCaptureNotesLimit: notes kept with captures are at most 2 KiB
 // and shown whole; the card's id keeps the captures once.
 func TestDailyCaptureNotesLimit(t *testing.T) {
