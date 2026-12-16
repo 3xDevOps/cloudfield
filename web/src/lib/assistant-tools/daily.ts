@@ -1,4 +1,5 @@
 import type { ActionNames, AssistantAction } from '@/lib/assistant-actions'
+import { shellName } from '@/lib/shell-name'
 import { record, runName, text, type Phrase, type ToolRow } from './row'
 
 type Verb = [imperative: string, past: string, present: string]
@@ -126,8 +127,8 @@ export const daily: Record<string, ToolRow> = {
   }),
   aether_session_drive: actions({
     terminal_start: ['daily.drive', ['Start', 'Started', 'Starting'], inSession(() => 'a terminal')],
-    terminal_steps: ['daily.drive', ['Resize', 'Resized', 'Resizing'], inSession((a) => `terminal ${text(a.input.terminal_id) ?? ''}`.trimEnd())],
-    terminal_stop: ['daily.drive', ['Stop', 'Stopped', 'Stopping'], inSession((a) => `terminal ${text(a.input.terminal_id) ?? ''}`.trimEnd())],
+    terminal_steps: ['daily.drive', ['Resize', 'Resized', 'Resizing'], inSession((a) => `terminal ${shellName(text(a.input.terminal_id) ?? '')}`.trimEnd())],
+    terminal_stop: ['daily.drive', ['Stop', 'Stopped', 'Stopping'], inSession((a) => `terminal ${shellName(text(a.input.terminal_id) ?? '')}`.trimEnd())],
     browser_open: ['daily.drive', ['Open', 'Opened', 'Opening'], inSession(() => 'the browser')],
     browser_steps: ['daily.drive', ['Use', 'Used', 'Using'], inSession(() => 'the browser')],
     browser_close: ['daily.drive', ['Close', 'Closed', 'Closing'], inSession(() => 'the browser')],
