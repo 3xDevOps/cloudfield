@@ -626,7 +626,6 @@ func TestRunCRUDRoundTripsEveryField(t *testing.T) {
 	r.Status = domain.RunMerged
 	r.Mode = domain.LaunchHeadless
 	r.Task = "updated task"
-	r.Protected = true
 	r.Harness = "codex"
 	r.StartedAt = &started
 	r.FinishedAt = &finished

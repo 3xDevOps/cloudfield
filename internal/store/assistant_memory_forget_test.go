@@ -158,7 +158,7 @@ func TestMemoryForgetPurgesAll(t *testing.T) {
 		}
 		return nil
 	})
-	purged, err := db.ForgetMemoryEntry(ctx, a, second.ID, second.Version, memstore.PurgeForget, "dev-a", noPurgeCommit)
+	purged, _, err := db.ForgetMemoryEntry(ctx, a, second.ID, second.Version, memstore.PurgeForget, "dev-a", noPurgeCommit)
 	if err != nil || len(purged) != 2 || len(hooked) != 2 {
 		t.Fatalf("purged %+v (hooks saw %v), %v; want the whole lineage", purged, hooked, err)
 	}
@@ -184,7 +184,7 @@ func TestMemoryForgetTombstoneFirst(t *testing.T) {
 	a, _ := memoryMembers(t, db)
 	e := mustPut(t, db, a, personWrite(memstore.KindLesson, "flaky-ci", "retry once"))
 	failed := errors.New("tombstone sync failed")
-	if _, err := db.ForgetMemoryEntry(ctx, a, e.ID, e.Version, memstore.PurgeForget, "d", func([]memstore.PurgedEntry) error { return failed }); !errors.Is(err, failed) {
+	if _, _, err := db.ForgetMemoryEntry(ctx, a, e.ID, e.Version, memstore.PurgeForget, "d", func([]memstore.PurgedEntry) error { return failed }); !errors.Is(err, failed) {
 		t.Fatalf("forget with a failed tombstone: %v", err)
 	}
 	if got, err := db.GetMemoryEntry(ctx, a, e.ID, memstore.AudiencePage); err != nil || got.Body != e.Body {
@@ -199,7 +199,7 @@ func TestMemoryForgetStale(t *testing.T) {
 	a, _ := memoryMembers(t, db)
 	e := mustPut(t, db, a, personWrite(memstore.KindLesson, "flaky-ci", "retry once"))
 	var stale *memstore.StaleError
-	if _, err := db.ForgetMemoryEntry(ctx, a, e.ID, e.Version+1, memstore.PurgeForget, "d", noPurgeCommit); !errors.As(err, &stale) {
+	if _, _, err := db.ForgetMemoryEntry(ctx, a, e.ID, e.Version+1, memstore.PurgeForget, "d", noPurgeCommit); !errors.As(err, &stale) {
 		t.Fatalf("a stale forget: %v", err)
 	}
 	if _, err := db.MemoryForgetPreview(ctx, a, e.ID, e.Version+1); !errors.As(err, &stale) {
@@ -222,11 +222,11 @@ func TestMemoryForgetIsolation(t *testing.T) {
 	if _, err := db.MemoryForgetPreview(ctx, a, be.ID, be.Version); !isNotFound(err) {
 		t.Fatalf("a previews b's forget: %v", err)
 	}
-	if _, err := db.ForgetMemoryEntry(ctx, a, be.ID, be.Version, memstore.PurgeForget, "d", noPurgeCommit); !isNotFound(err) {
+	if _, _, err := db.ForgetMemoryEntry(ctx, a, be.ID, be.Version, memstore.PurgeForget, "d", noPurgeCommit); !isNotFound(err) {
 		t.Fatalf("a forgets b's entry: %v", err)
 	}
 	ae := mustPut(t, db, a, personWrite(memstore.KindLesson, "mine", "a's"))
-	if _, err := db.ForgetMemoryEntry(ctx, a, ae.ID, ae.Version, memstore.PurgeForget, "d", noPurgeCommit); err != nil {
+	if _, _, err := db.ForgetMemoryEntry(ctx, a, ae.ID, ae.Version, memstore.PurgeForget, "d", noPurgeCommit); err != nil {
 		t.Fatal(err)
 	}
 	if n, _ := db.ExpireMemory(ctx, time.Now()); n != 0 {

@@ -159,6 +159,10 @@ type Config struct {
 	// AssistantMemory is -assistant-memory: the Assistant keeps memory and
 	// rules. Off, the server behaves as before release M1.
 	AssistantMemory bool
+	// AssistantScreens is -assistant-screens: the Assistant raises screens
+	// beyond the rule chip. It takes effect only while AssistantMemory is
+	// on.
+	AssistantScreens bool
 	// HarnessUpdateDisabled stops pre-launch harness updates. The zero
 	// value keeps them on, which is the shipped default.
 	HarnessUpdateDisabled bool
@@ -670,6 +674,10 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 
 		StagingGitUnconfined: !cfg.GitView,
 		AssistantMemory:      cfg.AssistantMemory,
+		AssistantScreens:     cfg.AssistantMemory && cfg.AssistantScreens,
+	}
+	if cfg.AssistantScreens && !cfg.AssistantMemory {
+		slog.Warn("assistant-screens is on but assistant-memory is off; screens stay off until assistant-memory is on")
 	}
 	assistantCfg := assistant.Config{
 		Dir:             filepath.Join(cfg.DataDir, "assistant"),

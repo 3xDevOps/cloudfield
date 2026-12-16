@@ -483,7 +483,7 @@ func TestRunSSHRefusals(t *testing.T) {
 					t.Fatal(err)
 				}
 				e.run.Protected = true
-				if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
+				if err := e.store.SetRunProtected(t.Context(), e.run.ID, true); err != nil {
 					t.Fatal(err)
 				}
 				return signer, string(e.run.ID)
@@ -562,7 +562,7 @@ func TestRunSSHEndsWhenAuthorizationOrTheRunGoes(t *testing.T) {
 	for name, revoke := range map[string]func(t *testing.T, e *testEnv, svc *runSSHTestService, bo *domain.Member){
 		"steer withdrawn": func(t *testing.T, e *testEnv, _ *runSSHTestService, _ *domain.Member) {
 			e.run.Protected = true
-			if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
+			if err := e.store.SetRunProtected(t.Context(), e.run.ID, true); err != nil {
 				t.Fatal(err)
 			}
 		},

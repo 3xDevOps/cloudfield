@@ -28,8 +28,7 @@ func (s *Service) rule(ctx context.Context, c Call, r store.PresentRequest, reas
 	if err != nil {
 		return protocol.PresentResult{}, s.drop(ctx, r, internal(err))
 	}
-	screen := protocol.Screen{RequestID: r.ID, Kind: protocol.ScreenRuleKind, WorkspaceID: r.WorkspaceID,
-		Rule: &protocol.ScreenRule{Words: body.Words, Sentence: got.Sentence, Enforcement: got.Enforcement}}
+	screen := protocol.Screen{RequestID: r.ID, Kind: protocol.ScreenRuleKind, WorkspaceID: r.WorkspaceID}
 	switch got.State {
 	case protocol.PresentShown:
 		saved, encErr := json.Marshal(struct {
@@ -41,15 +40,18 @@ func (s *Service) rule(ctx context.Context, c Call, r store.PresentRequest, reas
 		}
 		r.State, r.Body, screen.RuleID = protocol.PresentShown, string(saved), got.RuleID
 		r.Reason, screen.Reason = reason, reason
+		screen.Rule = &protocol.ScreenRule{Words: body.Words, Sentence: got.Sentence, Enforcement: got.Enforcement}
 	case protocol.PresentParked:
-		r.Body, r.Reason, screen.Reason = string(raw), reason, reason
-		screen.Rule.Level, screen.Rule.PayloadHash, screen.Rule.ParkedBy = r.ContextLevel, r.PayloadHash, got.Reason
+		// The chip names the request only: its words, reason and sentence
+		// are read from the stored request, so clearing it clears them.
+		r.Body, r.Reason = string(raw), reason
+		screen.Rule = &protocol.ScreenRule{Level: r.ContextLevel, ParkedBy: got.Reason}
 		got.Reason = ""
 	case protocol.PresentRefused:
 		if got.Reason == "" {
 			got.Reason = "present: the rule was refused"
 		}
-		r.State, r.Refusal, screen.Rule, screen.Refusal = protocol.PresentRefused, got.Reason, nil, got.Reason
+		r.State, r.Refusal, screen.Refusal = protocol.PresentRefused, got.Reason, got.Reason
 	default:
 		return protocol.PresentResult{}, s.drop(ctx, r, internal(fmt.Errorf("the rule saver answered state %q", got.State)))
 	}

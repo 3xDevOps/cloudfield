@@ -35,7 +35,7 @@ type AssistantMemoryStore interface {
 	MemoryChangesSince(ctx context.Context, member domain.MemberID, t time.Time) ([]memstore.Change, error)
 	SetMemoryHistory(ctx context.Context, member domain.MemberID) error
 	MemoryForgetPreview(ctx context.Context, member domain.MemberID, id string, expectVersion int) (memstore.ForgetPreview, error)
-	ForgetMemoryEntry(ctx context.Context, member domain.MemberID, id string, expectVersion int, why, device string, commit func([]memstore.PurgedEntry) error) ([]memstore.PurgedEntry, error)
+	ForgetMemoryEntry(ctx context.Context, member domain.MemberID, id string, expectVersion int, why, device string, commit func([]memstore.PurgedEntry) error) ([]memstore.PurgedEntry, []PresentRequest, error)
 	AssistantMemoryOn() bool
 }
 

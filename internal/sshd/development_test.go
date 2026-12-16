@@ -104,7 +104,7 @@ func TestDevelopmentReadsRequireSteerAndAccountUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.run.Protected = true
-	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
+	if err := e.store.SetRunProtected(t.Context(), e.run.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := local.Call(t.Context(), protocol.MethodDevTerminalList, raw); err == nil || err.Code != protocol.CodeDenied {
@@ -243,6 +243,9 @@ func TestRetainedArtifactUsesEvidenceViewAfterRunShutdown(t *testing.T) {
 	e.run.Status = domain.RunCompleted
 	e.run.Protected = true
 	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.SetRunProtected(t.Context(), e.run.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	packet := handlerPacket("retained-capture", e.ws.ID, e.run.ID, e.member.ID)
