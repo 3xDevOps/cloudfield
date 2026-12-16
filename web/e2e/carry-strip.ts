@@ -66,10 +66,12 @@ export async function plantCarried(page: Page, aether: Aether, carry: CarryState
   const owner = await memberID(alice)
   const plant: Plant = { carry, sandbox, lifted: carry?.lifted_at, sent: [] }
   const iso = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString()
+  // Fixed once: the page keys a session's frames by its created_at, as a real session's never changes.
+  const created = iso(30)
   const run = () => ({
     id: runID, workspace_id: workspaces[0].id, member_id: owner, account_member_id: owner, task: title, title, harness: 'claude', mode: 'acp', acp: true,
-    status: 'running', state: 'working', status_seq: 5, branch: `cloudfield/${runID}`, created_at: iso(30), started_at: iso(30),
-    status_changed_at: iso(30), sandbox: { state: 'running' }, carry: plant.carry,
+    status: 'running', state: 'working', status_seq: 5, branch: `cloudfield/${runID}`, created_at: created, started_at: created,
+    status_changed_at: created, sandbox: { state: 'running' }, carry: plant.carry,
   })
   const open = async (on: Page) => {
     await on.route('**/api/v1/run.list', (route) => {
