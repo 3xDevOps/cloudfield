@@ -5,6 +5,7 @@ import type * as apiModule from '@/lib/api'
 import { api, ApiError } from '@/lib/api'
 import type { DevArtifact } from '@/lib/types'
 import { fakeApi, roomMessage } from '@/test/fixtures'
+import { atViewport } from '@/test/viewport'
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof apiModule>()
@@ -288,6 +289,23 @@ test('at Fit on a wide capture, ten added pins sit apart on screen and inside th
     expect(a.y + 14).toBeLessThanOrEqual(drawn.height)
     for (const b of onScreen.slice(i + 1)) expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(28)
   }
+})
+
+test('on a phone, a pin placed by Add pin or a tap brings its note into view and focuses it', async () => {
+  atViewport(390, { pointer: 'coarse', height: 844 })
+  const shown = vi.fn()
+  const was = Element.prototype.scrollIntoView
+  Element.prototype.scrollIntoView = shown
+  onTestFinished(() => { Element.prototype.scrollIntoView = was })
+  const user = userEvent.setup()
+  open()
+  await screen.findByAltText('The capture')
+  await user.click(screen.getByRole('button', { name: 'Add pin' }))
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Pin 1')))
+  expect(shown.mock.contexts.at(-1)).toBe(screen.getByLabelText('Pin 1').closest('li'))
+  tap(screen.getByAltText('The capture'), 10, 10)
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Pin 2')))
+  expect(shown.mock.contexts.at(-1)).toBe(screen.getByLabelText('Pin 2').closest('li'))
 })
 
 test('Fit reads as selected while the picture fits, and as a button to press once zoomed', async () => {

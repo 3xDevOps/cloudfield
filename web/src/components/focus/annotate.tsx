@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { Textarea } from '@/components/ui/textarea'
 import { api, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
+import { useIsMobile } from '@/lib/breakpoints'
 import { useElementSize } from '@/lib/hooks'
 import type { DevArtifact } from '@/lib/types'
 
@@ -64,6 +65,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
   const pressed = useRef<{ pointer: number; x: number; y: number } | null>(null)
   const notes = useRef<(HTMLTextAreaElement | null)[]>([])
   const marks = useRef<(HTMLButtonElement | null)[]>([])
+  const phone = useIsMobile()
   const [area, room] = useElementSize<HTMLDivElement>()
   const fit = room.width && room.height ? Math.min(room.width / width, room.height / height) : undefined
   const shown = scale ?? fit
@@ -82,7 +84,19 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
   const move = (index: number, x: number, y: number) =>
     edit(pins.map((pin, i) => (i === index ? { ...pin, x: Math.min(width - 1, Math.max(0, x)), y: Math.min(height - 1, Math.max(0, y)) } : pin)))
   const remove = (index: number) => edit(pins.filter((_, i) => i !== index))
-  // For the keyboard: a pin at the centre of the part of the picture in view, focused for the arrow keys.
+  // A new pin's note takes the focus, scrolled into the list below the picture on a phone; Add pin on a wider
+  // screen focuses the pin itself, for the arrow keys.
+  const place = (pin: Pin, focusPin: boolean) => {
+    const index = pins.length
+    edit([...pins, pin])
+    requestAnimationFrame(() => {
+      if (focusPin && !phone) return marks.current[index]?.focus()
+      const field = notes.current[index]
+      if (phone) field?.closest('li')?.scrollIntoView({ block: 'nearest' })
+      field?.focus({ preventScroll: phone })
+    })
+  }
+  // For the keyboard: a pin at the centre of the part of the picture in view.
   const addPin = () => {
     const view = picture.current!.parentElement!.getBoundingClientRect()
     const drawn = picture.current!.getBoundingClientRect()
@@ -99,8 +113,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
     const rings = [[0, 0], ...Array.from({ length: 8 }, (_, k) => k + 1).flatMap((k) => [[k, 0], [0, k], [-k, 0], [0, -k], [k, k], [-k, k], [k, -k], [-k, -k]])]
     const [dx, dy] = rings.find(([dx, dy]) => free(cx + dx * pinGap, cy + dy * pinGap)) ?? [0, 0]
     const { x, y } = pixelAt(cx + dx * pinGap, cy + dy * pinGap, drawn, width, height)
-    edit([...pins, { x, y, note: '' }])
-    requestAnimationFrame(() => marks.current[pins.length]?.focus())
+    place({ x, y, note: '' }, true)
   }
   const send = async () => {
     const drafted = payload
@@ -175,8 +188,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
                     pressed.current = null
                     if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > slop) return
                     const { x, y } = pixel(event)
-                    edit([...pins, { x, y, note: '' }])
-                    requestAnimationFrame(() => notes.current[pins.length]?.focus())
+                    place({ x, y, note: '' }, false)
                   }}
                   onPointerCancel={(event) => {
                     pressed.current = null
