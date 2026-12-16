@@ -748,7 +748,7 @@ func pendingItem(ctx context.Context, read Call, runID, id string, late bool) (p
 		items = append(items, res.Defaulted...)
 	}
 	for _, it := range items {
-		if it.RunID == runID && attentionRowOf(it, "", Connector).AnswerID == id {
+		if it.RunID == runID && attentionRowOf(it, "", Connector, false).AnswerID == id {
 			return it, nil
 		}
 	}
@@ -782,7 +782,13 @@ func answer(ctx context.Context, c calls, in answerInput) (string, any, error) {
 	// that says it is late.
 	it, err := pendingItem(ctx, c.read, in.RunID, in.AnswerID, c.actions)
 	var perr *protocol.Error
-	if errors.As(err, &perr) && perr.Code == protocol.CodeNotFound && in.IdempotencyKey != "" && in.Answer != "" {
+	notPending := errors.As(err, &perr) && perr.Code == protocol.CodeNotFound
+	if notPending && c.surface == Assistant && c.actions {
+		if text, result, ok := replayAnswer(ctx, c, in); ok {
+			return text, result, nil
+		}
+	}
+	if notPending && in.IdempotencyKey != "" && in.Answer != "" {
 		return answerAgain(ctx, c, in, err)
 	}
 	if err != nil {
@@ -818,7 +824,7 @@ func answer(ctx context.Context, c calls, in answerInput) (string, any, error) {
 			return "", nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
 				"question %s has pictures, a group or the in-person mark, so only a person answers it: under Needs you in the Cloudfield dashboard, or with `cloudfield answer`", in.AnswerID)}
 		}
-		if in.Version == 0 && pinned(it.Question) && c.surface != Assistant {
+		if in.Version == 0 && pinned(it.Question) && (c.surface != Assistant || c.actions) {
 			return "", nil, invalid("question %s has a later version, so aether_answer takes version, the one its aether_needs_attention item lists", in.AnswerID)
 		}
 		var res protocol.QuestionAnswerResult
@@ -829,6 +835,22 @@ func answer(ctx context.Context, c calls, in answerInput) (string, any, error) {
 		return fmt.Sprintf("Session %s's question %s: %s.", in.RunID, in.AnswerID, res.State), map[string]any{"run_id": in.RunID, "question_id": in.AnswerID, "state": res.State}, nil
 	}
 	return "", nil, invalid("this item is a %s, which is answered with %s", it.Kind, answerWith(it))
+}
+
+// replayAnswer returns the result of the Assistant's first answer to a
+// session's question that is no longer pending, which the server returns
+// for the same answer and version without answering again; ok is false
+// when it recorded none.
+func replayAnswer(ctx context.Context, c calls, in answerInput) (string, any, bool) {
+	if (in.OptionID == "") == (in.Answer == "") || in.Values != nil {
+		return "", nil, false
+	}
+	var res protocol.QuestionAnswerResult
+	if c.act(ctx, protocol.MethodQuestionAnswer, protocol.QuestionAnswerParams{QuestionID: in.AnswerID, OptionID: in.OptionID, Text: in.Answer,
+		Version: in.Version, ReplayOnly: true}, &res) != nil {
+		return "", nil, false
+	}
+	return fmt.Sprintf("Session %s's question %s: %s.", in.RunID, in.AnswerID, res.State), map[string]any{"run_id": in.RunID, "question_id": in.AnswerID, "state": res.State}, true
 }
 
 // answerAgain repeats a keyed teammate answer whose question is no longer

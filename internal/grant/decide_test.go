@@ -213,6 +213,28 @@ func TestDecideComposition(t *testing.T) {
 	}
 }
 
+// TestOnlyACardAnswersALaterQuestionVersion: a grant never passes an
+// answer to a question past version 1, or one naming such a version; it
+// runs only from a card a person approves.
+func TestOnlyACardAnswersALaterQuestionVersion(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		version int
+		params  string
+	}{
+		"replaced question":     {2, answer},
+		"answer naming version": {1, `{"question_id":"q-1","option_id":"yes","version":2}`},
+	} {
+		f := covered()
+		f.question.Version = tc.version
+		got, err := decider(f).Decide(t.Context(), Call{Origin: Origin{Name: "phone", Running: true}, Member: "m1", Method: protocol.MethodQuestionAnswer,
+			Params: json.RawMessage(tc.params), Confirmed: true})
+		if err != nil || got.Kind != CardOnly || !strings.Contains(got.Reason, "runs only from a card you approve") {
+			t.Fatalf("%s: Decide = %+v, %v; want card only", name, got, err)
+		}
+	}
+}
+
 // TestDecideWithoutGrantsIsTodaysCheck: with no grant and no Pause every
 // call gets what the connector scope check gave it before grants. A call a
 // rule or auto-approval could pass reads one thing, whether grants apply;

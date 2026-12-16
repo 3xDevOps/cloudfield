@@ -347,6 +347,10 @@ type QuestionAnswerParams struct {
 	Version        int            `json:"version,omitempty"`
 	IdempotencyKey string         `json:"idempotency_key,omitempty"`
 	ShownCheckout  *ShownCheckout `json:"shown_checkout,omitempty"`
+	// ReplayOnly answers nothing: it returns the result the Assistant's
+	// answer under IdempotencyKey already had, while assistant-actions is
+	// on, and refuses any other call.
+	ReplayOnly bool `json:"replay_only,omitempty"`
 }
 
 // ShownCheckout is the asking session's checkout as the answerer's Needs

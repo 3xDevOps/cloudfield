@@ -1,0 +1,77 @@
+package ops
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+)
+
+func replacedAsk() protocol.AttentionItem {
+	return protocol.AttentionItem{Kind: protocol.AttentionKindAsk, RunID: "run-1", WorkspaceID: "ws-1", Reason: "Asks you",
+		Question: &protocol.AttentionQuestion{ID: "q-2", Version: 2, Text: "Which chart?", Source: "ask", State: protocol.QuestionOpen,
+			Options: []protocol.CoordQuestionOption{{ID: "a", Label: "Bars"}, {ID: "b", Label: "Line"}}}}
+}
+
+// TestAssistantAnswersByTheVersionItRead: with assistant-actions on, the
+// Assistant's list shows a replaced question's version and aether_answer,
+// and its answer must name that version, which goes with the call.
+func TestAssistantAnswersByTheVersionItRead(t *testing.T) {
+	f := newFake(t)
+	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{replacedAsk()}})
+	f.answers[protocol.MethodQuestionAnswer] = returns(protocol.QuestionAnswerResult{State: protocol.QuestionAnswered, Version: 2})
+	as := dailyAssistantSession(t, f.call, true)
+
+	_, out := run(t, as, "aether_needs_attention", map[string]any{})
+	row := out["items"].([]any)[0].(map[string]any)
+	if row["version"] != float64(2) || row["answer_with"] != "aether_answer with version and option_id or answer" {
+		t.Fatalf("assistant's row of a replaced question = %v, want its version and aether_answer", row)
+	}
+	if text, _, failed := try(t, as, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-2", "option_id": "a"}); !failed ||
+		!strings.Contains(text, "aether_answer takes version") {
+		t.Fatalf("answer naming no version = %q, want it refused", text)
+	}
+	f.calls = nil
+	if text, _, failed := try(t, as, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-2", "option_id": "a", "version": 2}); failed {
+		t.Fatalf("answer naming version 2 = %q", text)
+	}
+	got := f.acted()
+	p, _ := protocol.DecodeParams[protocol.QuestionAnswerParams](json.RawMessage(got.params))
+	if got.method != protocol.MethodQuestionAnswer || p.Version != 2 {
+		t.Fatalf("aether_answer called %s %s, want question.answer at version 2", got.method, got.params)
+	}
+
+	off := newFake(t)
+	off.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{replacedAsk()}})
+	_, out = run(t, dailyAssistantSession(t, off.call, false), "aether_needs_attention", map[string]any{})
+	if row = out["items"].([]any)[0].(map[string]any); row["answer_with"] != "a person in Needs you in the Cloudfield dashboard or cloudfield answer; the Assistant may not answer it" {
+		t.Fatalf("assistant's row with the option off = %v", row)
+	}
+}
+
+// TestAssistantAnswerRetryReturnsTheFirstResult: with assistant-actions
+// on, the Assistant's answer to a question no longer pending asks the
+// server for the result of its first answer, writing nothing, and returns
+// it; with none recorded, it says the question is not pending.
+func TestAssistantAnswerRetryReturnsTheFirstResult(t *testing.T) {
+	f := newFake(t)
+	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{})
+	f.answers[protocol.MethodQuestionAnswer] = returns(protocol.QuestionAnswerResult{State: protocol.QuestionAnswered, Version: 2})
+	as := dailyAssistantSession(t, f.call, true)
+	text, _, failed := try(t, as, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-2", "option_id": "a", "version": 2})
+	if failed || text != "Session run-1's question q-2: answered." {
+		t.Fatalf("retry = %q, failed %v; want the first result", text, failed)
+	}
+	got := f.acted()
+	p, _ := protocol.DecodeParams[protocol.QuestionAnswerParams](json.RawMessage(got.params))
+	if got.method != protocol.MethodQuestionAnswer || !p.ReplayOnly || p.QuestionID != "q-2" || p.OptionID != "a" || p.Version != 2 {
+		t.Fatalf("retry called %s %s, want question.answer with replay_only", got.method, got.params)
+	}
+
+	f.answers[protocol.MethodQuestionAnswer] = failsWith(&protocol.Error{Code: protocol.CodeNotFound, Message: "question.answer: question q-2 records no answer under this idempotency_key"})
+	if text, _, failed = try(t, as, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-2", "option_id": "a", "version": 2}); !failed ||
+		strings.Contains(text, "idempotency_key") {
+		t.Fatalf("retry with nothing recorded = %q, failed %v; want the not-pending refusal", text, failed)
+	}
+}

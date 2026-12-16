@@ -128,6 +128,9 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 	if perr != nil {
 		return nil, perr
 	}
+	if p.ReplayOnly {
+		return s.dailyAnswerReplay(ctx, member, q, p)
+	}
 	readBy, perr := s.dailyAnswerAuthority(ctx, member, raw, q)
 	if perr != nil {
 		return nil, perr
@@ -221,7 +224,8 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 }
 
 // intendDelegateAnswer refuses the Assistant a question for a person or
-// one with pictures, a group or a later version, and records its answer to
+// one with pictures or a group, and one with a later version unless a card
+// answers it while assistant-actions is on, and records its answer to
 // any other in delegate_actions as intended before it runs, refusing a
 // second one for the question, and marks a with it. An
 // answer a grant passed names the grant in a.Through; one a person approved
@@ -231,9 +235,14 @@ func (s *Server) intendDelegateAnswer(ctx context.Context, member domain.MemberI
 	if !fromAssistant(ctx) {
 		return nil
 	}
-	if q.Version > 1 {
+	pass, passed := grants.PassOf(ctx)
+	switch {
+	case q.Version > 1 && !s.assistantActions():
 		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
 			"%s: question %s has a later version, so the Assistant cannot answer it, even on a card", method, q.ID)}
+	case q.Version > 1 && passed:
+		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
+			"%s: question %s has a later version, so only a card you approve answers it, never a grant", method, q.ID)}
 	}
 	// Pinned to the version judged here: a replacement before the answer
 	// is written raises the version, and the write refuses it.
@@ -243,9 +252,9 @@ func (s *Server) intendDelegateAnswer(ctx context.Context, member domain.MemberI
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": this server keeps no record of the Assistant's answers, so the Assistant cannot answer"}
 	}
 	d := store.DelegateAction{Member: member, NeedKey: domain.QuestionNeed(q.ID), Call: method, At: time.Now()}
-	if p, passed := grants.PassOf(ctx); passed {
-		d.GrantID, d.GrantVersion = p.GrantID, p.GrantVersion
-		a.Through = fmt.Sprintf("Assistant under grant %s v%d", p.GrantID, p.GrantVersion)
+	if passed {
+		d.GrantID, d.GrantVersion = pass.GrantID, pass.GrantVersion
+		a.Through = fmt.Sprintf("Assistant under grant %s v%d", pass.GrantID, pass.GrantVersion)
 	}
 	held, err := st.IntendDelegateAction(ctx, d)
 	if errors.Is(err, store.ErrDelegateActed) {

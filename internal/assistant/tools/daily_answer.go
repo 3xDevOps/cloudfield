@@ -17,7 +17,12 @@ import (
 // member who uses grants answers as without the option.
 func init() {
 	dailyAdditions[protocol.MethodQuestionAnswer] = dailyAddition{
-		used:      func(json.RawMessage) string { return "" },
+		used: func(params json.RawMessage) string {
+			if p, err := protocol.DecodeParams[protocol.QuestionAnswerParams](params); err == nil && p.ReplayOnly {
+				return "replay_only"
+			}
+			return ""
+		},
 		shape:     secretscreen.Shape{Params: protocol.QuestionAnswerParams{}, Fields: []string{"state", "version"}},
 		always:    true,
 		grantable: true,
@@ -66,6 +71,9 @@ func (s *Server) summarizeDailyAnswer(ctx context.Context, req protocol.Request,
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
 			"%s: question %s is %s and nothing reads an answer to it now; open it in Needs you: %s", method, q.ID, q.State, push.QuestionLink(q.ID))}
 	}
+	if rpcErr := pinAnswerVersion(req, p, q, c); rpcErr != nil {
+		return rpcErr
+	}
 	run, rpcErr := s.ownedRun(ctx, it.RunID, c)
 	if rpcErr != nil {
 		return rpcErr
@@ -103,7 +111,7 @@ func (s *Server) summarizeDailyAnswer(ctx context.Context, req protocol.Request,
 	if rpcErr != nil {
 		return rpcErr
 	}
-	lines := []protocol.DailyLine{{Label: "Question", Value: q.Text}}
+	lines := append(replacedLine(q), protocol.DailyLine{Label: "Question", Value: q.Text})
 	var body *protocol.DailyBody
 	if p.OptionID != "" {
 		option := p.OptionID

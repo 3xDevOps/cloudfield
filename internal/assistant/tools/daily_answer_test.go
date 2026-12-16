@@ -15,12 +15,16 @@ import (
 
 // askCaller answers attention.list with one question of run-1, run.get
 // with run-1, its controller set to controller and its parent to parent,
-// or with run-0, and member.list with m1 and m2.
+// or with run-0, and member.list with m1 and m2. A question.answer with
+// replay_only returns replayed, or not found without it; answers keeps the
+// params of every question.answer.
 type askCaller struct {
 	fakeCaller
 	question   protocol.AttentionQuestion
 	controller string
 	parent     string
+	replayed   json.RawMessage
+	answers    []protocol.QuestionAnswerParams
 }
 
 func (c *askCaller) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
@@ -36,6 +40,15 @@ func (c *askCaller) Call(ctx context.Context, method string, params json.RawMess
 		return json.RawMessage(fmt.Sprintf(`{"run":{"id":"run-1","title":"Fix login","task":"t","member_id":"m1","controller_member_id":%q,"parent_run_id":%q}}`, c.controller, c.parent)), nil
 	case protocol.MethodMemberList:
 		return json.RawMessage(`{"members":[{"id":"m1","display_name":"Ada"},{"id":"m2","display_name":"Grace"}]}`), nil
+	case protocol.MethodQuestionAnswer:
+		p, _ := protocol.DecodeParams[protocol.QuestionAnswerParams](params)
+		c.answers = append(c.answers, p)
+		if p.ReplayOnly && c.replayed == nil {
+			return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: "question.answer: no answer to return"}
+		}
+		if p.ReplayOnly {
+			return c.replayed, nil
+		}
 	}
 	return c.fakeCaller.Call(ctx, method, params)
 }
@@ -68,8 +81,9 @@ func answerCardAdmitted(t *testing.T, actions, grants bool, admit func(context.C
 	return card, perr
 }
 
+// answered reports whether c was asked to answer, not only to replay.
 func answered(c *askCaller) bool {
-	return slices.Contains(c.called(), protocol.MethodQuestionAnswer)
+	return slices.ContainsFunc(c.answers, func(p protocol.QuestionAnswerParams) bool { return !p.ReplayOnly })
 }
 
 // TestDailyAnswerWithoutGrantsRaisesCard: with assistant-actions on, the

@@ -466,9 +466,26 @@ If the session that reads the answer changes while the answer is being
 written, for example because a subsession ended and its parent would read it
 instead, nothing is written:
 `Nothing was run: the session that reads an answer to question <id> changed after the card was made; ask again for a new card`.
-If the session replaced the question with a new version, the card is
-refused with the server's version error,
-`question.answer: question <id> changed: it is at version 2 now; review it again and answer that version`.
+
+A question the session replaced is past version 1. The Assistant answers it
+by the version it read, which `aether_needs_attention` lists and
+`aether_answer` takes as `version`. The card shows
+`Version: 2 (the session replaced its question once)` and pins that
+version. An answer to any other version, or to none, gets no card:
+`question.answer: question <id> is at version 3 now; read it again and answer that version`.
+No grant passes an answer to a replaced question; only its card does. If
+the session replaces the question again while the card waits, nothing runs
+and the card offers **Ask again**:
+`Nothing was run: the session replaced this question; it is at version 3 now.`
+Should the session replace it as the answer is written, the server refuses
+it:
+`question.answer: question <id> changed: it is at version 3 now; review it again and answer that version`.
+
+The card's call carries an `idempotency_key` made from the question, the
+version and the answer. When the Assistant sends the same answer again, for
+example after a lost reply, it first asks the server for the result that
+key already had (`question.answer` with `replay_only`, which answers
+nothing) and returns it without a second card.
 
 ### Follow up on a session
 

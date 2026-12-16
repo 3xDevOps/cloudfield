@@ -134,7 +134,10 @@ func attentionLabel(it protocol.AttentionItem) string {
 	return cmp.Or(attentionLabels[it.Kind], it.Kind)
 }
 
-func attentionRowOf(it protocol.AttentionItem, l links, s Surface) attentionRow {
+// attentionRowOf is it as surface s lists it; with actions, the
+// Assistant answers a replaced question no person-only mark keeps from it,
+// by the version the row shows.
+func attentionRowOf(it protocol.AttentionItem, l links, s Surface, actions bool) attentionRow {
 	text := &attentionText{Title: clip(it.Title, maxReport), Reason: clip(it.Reason, maxText)}
 	row := attentionRow{Kind: it.Kind, Reason: attentionLabel(it), RunID: it.RunID, WorkspaceID: it.WorkspaceID,
 		Harness: it.Harness, Since: it.Since, Stalled: it.Stalled, URL: l.run(it.RunID), Untrusted: text}
@@ -164,9 +167,9 @@ func attentionRowOf(it protocol.AttentionItem, l links, s Surface) attentionRow 
 	row.AnswerWith = answerWith(it)
 	switch q := it.Question; {
 	case q == nil:
-	case s == Assistant && (strings.HasPrefix(row.AnswerWith, personAnswers) || pinned(q) && strings.HasPrefix(row.AnswerWith, "aether_answer")):
+	case s == Assistant && (strings.HasPrefix(row.AnswerWith, personAnswers) || pinned(q) && !actions && strings.HasPrefix(row.AnswerWith, "aether_answer")):
 		row.AnswerWith = personAnswers + "; the Assistant may not answer it"
-	case s != Assistant && pinned(q):
+	case pinned(q):
 		row.Version, row.Pictures = q.Version, pictures(q)
 	}
 	return row
@@ -270,7 +273,7 @@ func needsAttention(ctx context.Context, c calls, in workspaceFilterInput) (stri
 	})
 	rows := make([]attentionRow, 0, min(len(items), maxAttention))
 	for _, it := range items[:min(len(items), maxAttention)] {
-		row := attentionRowOf(it, l, c.surface)
+		row := attentionRowOf(it, l, c.surface, c.actions)
 		row.Cut = cutOf(ctx, c.read, it, row)
 		rows = append(rows, row)
 	}
