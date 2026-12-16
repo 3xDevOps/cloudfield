@@ -22,7 +22,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Home view | landed, `76a58580f` | 0 | 2 and the security pass done | 0 |
 | Carried sets and owner request | landed, release at `bed29fff4` (holds main `ebfdadb36`) | 0 | rounds and security pass done | 0 |
 | Agent project settings at the reset (ASK 46) | `19651d5ee` pushed (security fixes) | 4 from the read of those fixes (1 high) plus 2 notes ruled in, with the lane | fixes; ASK 53 decides a last narrow read; then lands | 3-5 |
-| Work strip and start request pictures | `08003c7e3` pushed; pictures at `94a83b2dd` | 2 from the security read (1 low, 1 ruled in), with the lane | security read done; fixes, then lands | 1-2 |
+| Work strip and start request pictures | `08003c7e3` pushed; security fixes local, in their landing run | 0 open | all reads done; lands after the run | 1 |
 
 Migrations on the release branch move behind main's at each merge of main. Main now holds
 v173 to v177; the grant store and setup follow by position, then the carried sets. They move behind W1's when it merges.
@@ -206,6 +206,9 @@ a ruling.
 141. In that file, for a name with no safe command: "# <quoted name> cannot go in a command line; move it back by hand from '<to>'."
 142. Line 115's names are each quoted, as in the restore lines.
 143. Guide: setup is the first save with "Use defaults for now", your answers or "Keep current settings"; a later save does not move it (so which sessions read "started before you set up your Assistant" does not change).
+144. `[!]` Refusal: "carry.lift: only you can allow merging, from the Cloudfield app or the cloudfield CLI on a signed-in device"
+145. `[!]` Refusal when a set-up member changes the mode of a session that is not carried: "assistant.carry.set: your Assistant does not carry this session; Carry this one carries a session you started before setup"
+146. Refusal with no setup, same words as line 133 under the other method: "assistant.carry.set: set up your Assistant first"
 
 ### Setup, added since
 
