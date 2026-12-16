@@ -344,10 +344,30 @@ func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 	if shown.Kept, err = s.kept(ctx, shown); err != nil {
 		return row.ID, fmt.Errorf("carry: show request %s: %w", row.ID, err)
 	}
-	if err = s.sessions.ShowRequest(ctx, r.RunID, row.ID, RequestTitle(shown, sessionName(run)), owner, ShownSince(run, shown.Kind, row.CreatedAt)); err != nil {
-		return row.ID, fmt.Errorf("carry: show request %s: %w", row.ID, err)
+	if err = s.show(ctx, run, shown, owner); err != nil {
+		return row.ID, err
 	}
 	return row.ID, nil
+}
+
+// show shows waiting request r of run to owner, then hides it again when
+// its row no longer waits: a withdrawal or an answer stored before the
+// item was shown hid nothing, as there was nothing yet to hide.
+func (s *Service) show(ctx context.Context, run *domain.Run, r Request, owner domain.MemberID) error {
+	if err := s.sessions.ShowRequest(ctx, run.ID, r.ID, RequestTitle(r, sessionName(run)), owner, ShownSince(run, r.Kind, r.CreatedAt)); err != nil {
+		return fmt.Errorf("carry: show request %s: %w", r.ID, err)
+	}
+	row, err := s.store.GetCarryRequest(ctx, r.ID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return fmt.Errorf("carry: read request %s: %w", r.ID, err)
+	}
+	if err == nil && RequestState(row.State) == RequestWaiting {
+		return nil
+	}
+	if err = s.sessions.HideRequest(ctx, run.ID, r.ID); err != nil {
+		return fmt.Errorf("carry: close request %s: %w", r.ID, err)
+	}
+	return nil
 }
 
 // RequestMerge raises a merge request for the pull request m names.
@@ -703,7 +723,7 @@ func (s *Service) ShowWaiting(ctx context.Context) error {
 			errs = append(errs, err)
 			continue
 		}
-		errs = append(errs, s.sessions.ShowRequest(ctx, run.ID, r.ID, RequestTitle(r, sessionName(run)), owner, ShownSince(run, r.Kind, r.CreatedAt)))
+		errs = append(errs, s.show(ctx, run, r, owner))
 	}
 	return errors.Join(errs...)
 }

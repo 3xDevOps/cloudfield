@@ -274,3 +274,29 @@ func TestACarryRequestHeldByQuietHoursIsPushedWhenTheyAreShortened(t *testing.T)
 	h.svc.PrefsChanged()
 	phone.expect(t, notification{Title: "Fix the login form", Body: merge.Title, Run: string(run.ID)})
 }
+
+// TestAWithdrawnCarryRequestIsNotPushed: a carry request whose stored row
+// no longer waits is not pushed, though it is still among the run's
+// inputs; one beside it that waits is.
+func TestAWithdrawnCarryRequestIsNotPushed(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	run := h.run(h.ada, "Fix the login form", domain.LaunchACP)
+	raise := func(kind string) domain.RunInputRequest {
+		t.Helper()
+		r := store.CarryRequest{RunID: run.ID, WorkspaceID: run.WorkspaceID, Kind: kind, Ref: "refs/heads/fix-login-form", Old: "o1", New: "n1", CreatedAt: time.Now()}
+		if err := h.db.CreateCarryRequest(h.ctx, &r); err != nil {
+			t.Fatal(err)
+		}
+		return carryInput(r.ID, kind+" request", h.ada.ID)
+	}
+	start, force := raise(string(carry.RequestStart)), raise(string(carry.RequestForcePush))
+	if _, err := h.db.WithdrawCarryStarts(h.ctx, run.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	h.runs.set(run.ID, start, force)
+	h.publish(run, events.RunInputPayload{PendingInputs: []domain.RunInputRequest{start, force}})
+	phone.expect(t, notification{Title: "Fix the login form", Body: force.Title, Run: string(run.ID)})
+	phone.expectNone(t, testQuiet)
+}

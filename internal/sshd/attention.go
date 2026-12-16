@@ -309,6 +309,9 @@ func (s *Server) attentionRun(ctx context.Context, run *domain.Run) (*attentionR
 			if err != nil {
 				return nil, err
 			}
+			if req.State != carry.RequestWaiting {
+				continue
+			}
 			r.carry = append(r.carry, carryRequest{input: in, kind: req.Kind, since: carry.ShownSince(run, req.Kind, req.CreatedAt)})
 		}
 		if run.ACP && len(r.inputs) > 0 {
