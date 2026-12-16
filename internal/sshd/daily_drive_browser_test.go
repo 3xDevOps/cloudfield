@@ -787,7 +787,7 @@ func TestDailyCaptureDeleteListPinned(t *testing.T) {
 		!slices.Equal(rows[2], []string{ids[1], "2026-12-15T10:05:00Z", "terminal: shell"}) {
 		t.Fatalf("delete card = %q, %q", card.Card.Title, rows)
 	}
-	if card.Card.Lost != "the captures are deleted. They cannot be brought back." {
+	if card.Card.Lost != "the captures are deleted and cannot be brought back. Copies already kept as the session's evidence stay." {
 		t.Fatalf("delete card lost line = %q", card.Card.Lost)
 	}
 	if _, perr := driveCard(t, e, e.member.ID, protocol.DailyDriveParams{Action: protocol.DailyDriveCapturesDrop, RunID: string(e.run.ID), Captures: []string{"00000000000000000000000000000000"}}); perr == nil {
@@ -872,6 +872,22 @@ func TestDailyCaptureKeepTwentyWithNotes(t *testing.T) {
 		if shown.String() != notes {
 			t.Fatalf("keep card notes = %q, want them whole", shown.String())
 		}
+	}
+}
+
+// TestDailyCaptureCardsSayWhatStays: a keep card says what is kept with
+// the captures; a delete card says copies already kept stay.
+func TestDailyCaptureCardsSayWhatStays(t *testing.T) {
+	t.Parallel()
+	e, _ := newDriveEnv(t)
+	ids := []string{driveCaptures()[0].ID}
+	keep := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveCapturesKeep, RunID: string(e.run.ID), Captures: ids})
+	if !slices.Contains(keep.Card.Lines, protocol.DailyLine{Label: "Kept with them", Value: "The session's checkout revision and its transcript"}) {
+		t.Errorf("keep card lines = %+v", keep.Card.Lines)
+	}
+	drop := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveCapturesDrop, RunID: string(e.run.ID), Captures: ids})
+	if want := "the captures are deleted and cannot be brought back. Copies already kept as the session's evidence stay."; drop.Card.Lost != want {
+		t.Errorf("delete card lost = %q, want %q", drop.Card.Lost, want)
 	}
 }
 

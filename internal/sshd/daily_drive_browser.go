@@ -517,7 +517,7 @@ func (s *Server) capturesCard(ctx context.Context, member domain.MemberID, c *dr
 	if p.Action == protocol.DailyDriveCapturesDrop {
 		c.card.Title, c.card.Confirm = fmt.Sprintf("Delete %d %s", n, noun), "Delete"
 		c.card.Body = table
-		c.card.Lost = "the captures are deleted. They cannot be brought back."
+		c.card.Lost = "the captures are deleted and cannot be brought back. Copies already kept as the session's evidence stay."
 		return nil
 	}
 	c.card.Title, c.card.Confirm = fmt.Sprintf("Keep %d %s", n, noun), "Keep"
@@ -527,7 +527,8 @@ func (s *Server) capturesCard(ctx context.Context, member domain.MemberID, c *dr
 		c.card.Lines = append(c.card.Lines, protocol.DailyLine{Label: label, Value: part})
 		label = "Notes, continued"
 	}
-	c.card.Lines = append(c.card.Lines, protocol.DailyLine{Label: "Kept for", Value: "Your team, as the session's evidence"})
+	c.card.Lines = append(c.card.Lines, protocol.DailyLine{Label: "Kept for", Value: "Your team, as the session's evidence"},
+		protocol.DailyLine{Label: "Kept with them", Value: "The session's checkout revision and its transcript"})
 	return nil
 }
 

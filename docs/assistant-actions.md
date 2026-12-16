@@ -640,8 +640,8 @@ passes it.
 | `browser_open` | `run_id`, `url`, an http or https address | The URL, and whether the browser is running (`Running; opens a new page`) or not (`Not started; opening starts it`) | **Open browser** |
 | `browser_steps` | `run_id`, `steps`: 1 to 20 | The selected page's address and title, and every step, numbered | **Use the browser** |
 | `browser_close` | `run_id` | The selected page's address and title, and `the page closes, with anything typed in it and not saved.` | **Close browser** |
-| `captures_keep` | `run_id`, `capture_ids`: 1 to 20, and `notes`, at most 2 KiB | Each capture's id, when it was taken, and whether it is of the browser, with its address, or of a terminal; the notes whole; `Kept for: Your team, as the session's evidence` | **Keep** |
-| `captures_delete` | `run_id`, `capture_ids`: 1 to 20 | The same captures, and `the captures are deleted. They cannot be brought back.` | **Delete** |
+| `captures_keep` | `run_id`, `capture_ids`: 1 to 20, and `notes`, at most 2 KiB | Each capture's id, when it was taken, and whether it is of the browser, with its address, or of a terminal; the notes whole, in Notes lines; `Kept for: Your team, as the session's evidence`; `Kept with them: The session's checkout revision and its transcript` | **Keep** |
+| `captures_delete` | `run_id`, `capture_ids`: 1 to 20 | The same captures, and `the captures are deleted and cannot be brought back. Copies already kept as the session's evidence stay.` | **Delete** |
 
 A step names the element it acts on by the role and name the page shows,
 such as `{"kind":"click","role":"button","name":"Sign in"}`. The page must
