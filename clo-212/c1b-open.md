@@ -23,6 +23,8 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Carried sets and owner request | landed | 0 | rounds and security pass done | 0 |
 | Agent project settings at the reset (ASK 46) | landed | 0 | two rounds, a security read and two reads of its fixes done | 0 |
 | Work strip and start request pictures | landed; pictures at `94a83b2dd` in the PR | 0 | two rounds, a security read and a design review done | 0 |
+| Wiring, first step (ASK 54 ruled: build) | building on `cloudfield/c1b-wiring-1` (lane D), eleven items in six commits, nothing acts with the option off | 0 | not reviewed; two readers and a security pass of its own | 8-14 |
+| Early whole-release read (ASK 54 ruled) | release at `0ce73bd48` | reading | two readers, one Codex | 2-4 |
 
 Release branch `cloudfield/c1b-answers` is at `0ce73bd48` and holds main `4ad58ef8c`. Migrations by position: main's end at v178; ours are v179 grant store, v180 setup, v181 to v183 carried sets, v184 the setup time. They move behind W1's and any other that merges first; re-checked right before the PR leaves draft.
 
@@ -32,8 +34,6 @@ Release branch `cloudfield/c1b-answers` is at `0ce73bd48` and holds main `4ad58e
 |---|---|---|---|
 | 35 | in chat | in chat | waits on the owner |
 | 51 | A carried session's question goes to whoever holds control of the session. When that is not the tree's owner and the controller's Assistant is refused, who is pushed at once? | The controller, in person, at once, with the waited time shown; the owner sees the question when they hold control or nobody does. The alternative also pushes the owner and lists it on their Needs you with a reason to take control first. | open |
-| 54 | Every C1b part that needs nothing from W1, W2 or CLO-177 is on the release branch. While those are unmerged, what do the lanes do: stay idle; run an early whole-release read of what has landed (repeated in small at the end); or build the first step of the wiring (only what needs none of the three)? | The wiring's first step, as planned by lane D (eleven items in six commits; all of it does nothing while the option is off), and one early whole-release read with two readers. | open; the plan is written, no code yet |
-| 55 | A session started before this release can be carried later, and its older timeline notes about an answered sudo request or an automatic answer carry no mark saying they name the agent's command. How does an agent outside the tree read those older notes? | As the line, recognised by how the server words those two kinds of note (narrow, nothing stored); the alternative treats every note on that session from before the release as the line. | open; part of the wiring's first step |
 | 44 | Where do a widening rule's classes live: a table beside the rule, or a field of the rule's predicate? | A table beside the rule, in this release's own migration; moved to the predicate before widenings ship if the rules' owner prefers it. | with the rules' owner |
 
 Ruled since the last list: 43 (the lead's pick, refined: where memory is on now or was used before), 47 (yes), 39, 45, 48, 49 and 50 (the lead's picks), 46 (build it), and a signed-in device for allowing a force-push or a merge on a carried session (build it).
