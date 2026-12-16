@@ -14,6 +14,10 @@ import (
 	"strings"
 )
 
+// maxBaseBytes bounds the bytes of the commit and trees a reset reads to
+// take a base commit's tree.
+var maxBaseBytes = 256 << 20
+
 // errBaseUnread wraps every reason a reset cannot take the base commit's
 // tree from the checkout.
 var errBaseUnread = errors.New("the base commit could not be read whole from the checkout")
@@ -33,7 +37,8 @@ type baseFile struct{ mode, id string }
 // counts only when it hashes to the id it was read for, from base down
 // through every tree, so neither the index nor a forged object, commit
 // graph or replace ref decides what base holds. It reads at most
-// maxResetEntries tree entries. Every error wraps errBaseUnread.
+// maxResetEntries tree entries and maxBaseBytes of objects. Every error
+// wraps errBaseUnread.
 func readBaseTree(base string, git ResetGit) (*baseTree, error) {
 	if !validObjectID(base) {
 		return nil, fmt.Errorf("%w: %q is not a commit id", errBaseUnread, base)
@@ -42,7 +47,8 @@ func readBaseTree(base string, git ResetGit) (*baseTree, error) {
 	if len(base) == 64 {
 		t.format = "sha256"
 	}
-	got, err := readObjects([]string{base}, t.format, git)
+	budget := maxBaseBytes
+	got, err := readObjects([]string{base}, t.format, git, &budget)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +67,7 @@ func readBaseTree(base string, git ResetGit) (*baseTree, error) {
 				ids = append(ids, p.id)
 			}
 		}
-		if got, err = readObjects(ids, t.format, git); err != nil {
+		if got, err = readObjects(ids, t.format, git, &budget); err != nil {
 			return nil, err
 		}
 		var next []pending
@@ -97,11 +103,31 @@ func readBaseTree(base string, git ResetGit) (*baseTree, error) {
 
 type gitObject struct{ kind, data string }
 
-// readObjects reads ids with one git cat-file --batch and keeps each
-// object only when its type, size and content hash to its id.
-func readObjects(ids []string, format string, git ResetGit) (map[string]gitObject, error) {
-	out, err := git(true, []byte(strings.Join(ids, "\n")+"\n"), "--no-replace-objects", "cat-file", "--batch")
+// readObjects reads ids with one git cat-file --batch, once git cat-file
+// --batch-check gives sizes that add up to no more than budget, takes them
+// from budget, and keeps each object only when it has the size checked
+// and its type, size and content hash to its id.
+func readObjects(ids []string, format string, git ResetGit, budget *int) (map[string]gitObject, error) {
+	input := []byte(strings.Join(ids, "\n") + "\n")
+	out, err := git(true, input, "--no-replace-objects", "cat-file", "--batch-check")
 	if err != nil {
+		return nil, fmt.Errorf("%w: %v", errBaseUnread, err)
+	}
+	sizes := make(map[string]int, len(ids))
+	for _, id := range ids {
+		var line string
+		line, out, _ = strings.Cut(out, "\n")
+		fields := strings.Fields(line)
+		if len(fields) != 3 || fields[0] != id {
+			return nil, fmt.Errorf("%w: object %s is not in the checkout", errBaseUnread, id)
+		}
+		size, sizeErr := strconv.Atoi(fields[2])
+		if *budget -= size; sizeErr != nil || size < 0 || *budget < 0 {
+			return nil, fmt.Errorf("%w: its commit and trees hold more than %d bytes", errBaseUnread, maxBaseBytes)
+		}
+		sizes[id] = size
+	}
+	if out, err = git(true, input, "--no-replace-objects", "cat-file", "--batch"); err != nil {
 		return nil, fmt.Errorf("%w: %v", errBaseUnread, err)
 	}
 	got := make(map[string]gitObject, len(ids))
@@ -112,7 +138,7 @@ func readObjects(ids []string, format string, git ResetGit) (map[string]gitObjec
 			return nil, fmt.Errorf("%w: object %s is not in the checkout", errBaseUnread, id)
 		}
 		size, sizeErr := strconv.Atoi(fields[2])
-		if sizeErr != nil || size < 0 || len(rest) <= size || rest[size] != '\n' {
+		if sizeErr != nil || size != sizes[id] || len(rest) <= size || rest[size] != '\n' {
 			return nil, fmt.Errorf("%w: object %s was not read whole", errBaseUnread, id)
 		}
 		obj := gitObject{kind: fields[1], data: rest[:size]}

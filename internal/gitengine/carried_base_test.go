@@ -384,3 +384,52 @@ func TestTheComparisonWalksAFolderAtABaseSubmodule(t *testing.T) {
 		t.Errorf("changes %+v, want added %q", c, want)
 	}
 }
+
+// A base commit whose commit and trees hold more bytes than a reset reads
+// counts as one it cannot read whole.
+func TestResetCountsABaseOfTooManyBytesAsUnread(t *testing.T) {
+	defer func(was int) { maxBaseBytes = was }(maxBaseBytes)
+	for _, over := range []bool{false, true} {
+		t.Run("over "+strconv.FormatBool(over), func(t *testing.T) {
+			checkout := committedCheckout(t)
+			writeTree(t, checkout, "committed\n", ".claude/settings.json")
+			base := commitAll(t, checkout)
+			total := 0
+			for _, rev := range []string{base, base + "^{tree}", base + ":.claude"} {
+				size, err := strconv.Atoi(runCheckoutGit(t, checkout, "cat-file", "-s", rev))
+				if err != nil {
+					t.Fatal(err)
+				}
+				total += size
+			}
+			maxBaseBytes = total
+			if over {
+				maxBaseBytes--
+			}
+
+			reset, err := ResetCarriedGit(checkout, base, freshOf(t), resetGitIn(checkout))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if slices.Contains(reset.Notes, baseUnread) != over {
+				t.Errorf("notes %q with %d of %d bytes read", reset.Notes, maxBaseBytes, total)
+			}
+		})
+	}
+}
+
+// An object counts only at the size git cat-file --batch-check gave.
+func TestReadObjectsTakesOnlyTheCheckedSize(t *testing.T) {
+	const data = "made-up blob\n"
+	id := objectID("sha1", "blob", data)
+	git := func(_ bool, _ []byte, args ...string) (string, error) {
+		if slices.Contains(args, "--batch-check") {
+			return id + " blob 1\n", nil
+		}
+		return id + " blob " + strconv.Itoa(len(data)) + "\n" + data + "\n", nil
+	}
+	budget := maxBaseBytes
+	if _, err := readObjects([]string{id}, "sha1", git, &budget); err == nil {
+		t.Error("an object of another size than checked was read")
+	}
+}
