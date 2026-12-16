@@ -209,15 +209,15 @@ test('only a tap that did not move places a pin, and only a pin stops the pictur
   expect(screen.getByRole('button', { name: /^Pin 1/ }).className).toContain('touch-none')
 })
 
-test('Add pin places a pin at the centre of what is in view and focuses it for the arrow keys', async () => {
+test('Add pin places a pin at the centre of what is in view and focuses its note', async () => {
   const user = userEvent.setup()
   const { client } = open()
   await screen.findByAltText('The capture')
   await user.click(screen.getByRole('button', { name: 'Add pin' }))
-  const pin = screen.getByRole('button', { name: /^Pin 1/ })
-  await waitFor(() => expect(document.activeElement).toBe(pin))
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Pin 1')))
+  await user.keyboard('centre')
+  screen.getByRole('button', { name: /^Pin 1/ }).focus()
   await user.keyboard('{ArrowRight}')
-  await user.type(screen.getByLabelText('Pin 1'), 'centre')
   await user.click(screen.getByRole('button', { name: 'Send to session' }))
   expect(vi.mocked(client.runCaptureFeedback).mock.calls[0][0].pins).toEqual([{ x: 641, y: 480, note: 'centre' }])
 })
@@ -278,7 +278,7 @@ test('Add pin lands at the centre of the part of the picture in view, at Fit and
   await user.click(screen.getByRole('button', { name: 'Add pin' }))
   drawn = rect(-500, -100, 1280, 720)
   await user.click(screen.getByRole('button', { name: 'Add pin' }))
-  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Pin 2/ })))
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Pin 2')))
   await user.type(screen.getByLabelText('Pin 1'), 'fit')
   await user.type(screen.getByLabelText('Pin 2'), 'crop')
   await user.click(screen.getByRole('button', { name: 'Send to session' }))
@@ -298,7 +298,7 @@ test('Add pin over a pin at the centre places the new one beside it, inside what
   render(<Annotate runID="run-1" packetID="packet-1" capture={wide} session="Fix login" open onOpenChange={() => {}} onOpenSession={() => {}} client={client} />)
   await screen.findByAltText('The capture')
   for (let i = 0; i < 3; i++) await user.click(screen.getByRole('button', { name: 'Add pin' }))
-  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Pin 3/ })))
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Pin 3')))
   for (const i of [1, 2, 3]) await user.type(screen.getByLabelText(`Pin ${i}`), `p${i}`)
   await user.click(screen.getByRole('button', { name: 'Send to session' }))
   const pins = vi.mocked(client.runCaptureFeedback).mock.calls[0][0].pins

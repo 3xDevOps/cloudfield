@@ -72,7 +72,6 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
   // new pin under the finger, and would take the focus from its note.
   const tapped = useRef<number | null>(null)
   const notes = useRef<(HTMLTextAreaElement | null)[]>([])
-  const marks = useRef<(HTMLButtonElement | null)[]>([])
   const phone = useIsMobile()
   const [area, room] = useElementSize<HTMLDivElement>()
   const fit = room.width && room.height ? Math.min(room.width / width, room.height / height) : undefined
@@ -95,13 +94,11 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
     setActive(null)
     edit(pins.filter((_, i) => i !== index))
   }
-  // A new pin's note takes the focus, scrolled into the list below the picture on a phone; Add pin on a wider
-  // screen focuses the pin itself, for the arrow keys.
-  const place = (pin: Pin, focusPin: boolean) => {
+  // A new pin's note takes the focus, scrolled into the list below the picture on a phone.
+  const place = (pin: Pin) => {
     const index = pins.length
     edit([...pins, pin])
     requestAnimationFrame(() => {
-      if (focusPin && !phone) return marks.current[index]?.focus()
       const field = notes.current[index]
       if (phone) field?.closest('li')?.scrollIntoView({ block: 'nearest' })
       field?.focus({ preventScroll: phone })
@@ -124,7 +121,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
     const rings = [[0, 0], ...Array.from({ length: 8 }, (_, k) => k + 1).flatMap((k) => [[k, 0], [0, k], [-k, 0], [0, -k], [k, k], [-k, k], [k, -k], [-k, -k]])]
     const [dx, dy] = rings.find(([dx, dy]) => free(cx + dx * pinGap, cy + dy * pinGap)) ?? [0, 0]
     const { x, y } = pixelAt(cx + dx * pinGap, cy + dy * pinGap, drawn, width, height)
-    place({ x, y, note: '' }, true)
+    place({ x, y, note: '' })
   }
   const send = async () => {
     const drafted = payload
@@ -200,7 +197,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
                     pressed.current = null
                     if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > slop) return
                     if (event.pointerType !== 'mouse') tapped.current = pins.length
-                    place({ ...start.pixel, note: '' }, false)
+                    place({ ...start.pixel, note: '' })
                   }}
                   onPointerCancel={(event) => {
                     pressed.current = null
@@ -211,7 +208,6 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
                   {pins.map((pin, i) => (
                     <Button
                       key={i}
-                      ref={(node) => { marks.current[i] = node }}
                       type="button"
                       aria-label={`Pin ${i + 1}: ${pin.note}`}
                       data-active={marked === i || undefined}
