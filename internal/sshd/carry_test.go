@@ -169,7 +169,17 @@ func TestLiftGateWalk(t *testing.T) {
 	c.carried(t, unconfined.ID, false, reason.Machine)
 	raw, _ = json.Marshal(protocol.RunIDParams{RunID: string(unconfined.ID)})
 	_, perr = c.srv.dispatch(device, c.member.ID, protocol.MethodCarryLift, raw)
-	denied("a lift of a session that is not confined", perr, "lift: session "+string(unconfined.ID)+" is not a carried session")
+	denied("a lift of a carried session running ordinary", perr, "lift: session "+string(unconfined.ID)+
+		" is carried but runs as an ordinary session, with your GitHub login, because its VM is on another machine; it merges with that login, so there is nothing to allow")
+
+	before := &domain.Run{WorkspaceID: c.ws.ID, MemberID: c.member.ID, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	if err := c.db.CreateRun(t.Context(), before); err != nil {
+		t.Fatal(err)
+	}
+	c.carried(t, before.ID, false, "")
+	raw, _ = json.Marshal(protocol.RunIDParams{RunID: string(before.ID)})
+	_, perr = c.srv.dispatch(device, c.member.ID, protocol.MethodCarryLift, raw)
+	denied("a lift of a session whose sandbox started before its mark", perr, "lift: session "+string(before.ID)+" is not a carried session")
 }
 
 // A lift or its undo from a page that shows another version of the tree's
