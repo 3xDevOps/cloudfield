@@ -511,3 +511,31 @@ func TestResetReadsABaseWithOldModes(t *testing.T) {
 		t.Errorf("notes %q, want none", reset.Notes)
 	}
 }
+
+// A symlink where the base commit holds a submodule at a settings path
+// counts as changed: it is moved as the link, with its restore line.
+func TestResetMovesALinkAtABaseSubmodule(t *testing.T) {
+	checkout := committedCheckout(t)
+	runCheckoutGit(t, checkout, "update-index", "--add", "--cacheinfo", "160000,"+headOf(t, checkout)+",.claude/skills")
+	runCheckoutGit(t, checkout, "-c", "user.name=Made Up", "-c", "user.email=made-up@example.invalid", "commit", "--quiet", "-m", "base")
+	base := headOf(t, checkout)
+	writeTree(t, checkout, "planted\n", ".git/x/skills/s/SKILL.md")
+	if err := os.MkdirAll(filepath.Join(checkout, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../.git/x/skills", filepath.Join(checkout, ".claude", "skills")); err != nil {
+		t.Fatal(err)
+	}
+
+	reset, err := ResetCarriedGit(checkout, base, freshOf(t), resetGitIn(checkout))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Lstat(filepath.Join(checkout, ".claude", "skills")); !os.IsNotExist(err) {
+		t.Errorf(".claude/skills stays in the work tree: %v", err)
+	}
+	m := moved{Kind: movedSettings, Path: ".claude/skills", To: asideOf(t, checkout) + "/1"}
+	if !slices.Contains(reset.Notes, m.sentence()) || !strings.Contains(m.sentence(), "mv -- ") {
+		t.Errorf("notes %q, want %q", reset.Notes, m.sentence())
+	}
+}

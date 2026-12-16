@@ -1168,8 +1168,11 @@ checkout the session keeps before the agent runs:
 - A `.git` directory anywhere in the work tree, any other directory git
   takes for a repository, such as a bare one, the directory of a
   submodule the base commit holds, with files in it, and `.git/modules`,
-  which holds the submodules' commits, are moved under a new `.git/cloudfield-set-aside-<random>/`,
-  with any uncommitted work in them. The note gives, with each path in
+  which holds the submodules' commits, are moved under a new
+  `.git/cloudfield-set-aside-<random>/`, with any uncommitted work in
+  them. The submodules the index lists count only when the base commit
+  cannot be read whole. A file or symlink where the base commit holds a
+  submodule counts as changed. The note gives, with each path in
   single quotes, the command that puts each back: `mv -- <to> <path>`, or
   `git submodule update --init -- <path>` for a submodule, with `./`
   before a path that starts with `-`; a path with a

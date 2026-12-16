@@ -200,8 +200,8 @@ type treeChanges struct {
 // compareWorkTree walks the work tree, following no symlink and reading
 // at most maxResetEntries entries, and compares it with t, hashing each
 // file and symlink t holds, with no filter: a folder at a gitlink of t is
-// walked, its files counted as added, and any other entry there is not
-// compared; an entry that is neither a file, a symlink nor a folder is
+// walked, its files counted as added, and a file or symlink there counts
+// as changed; an entry that is neither a file, a symlink nor a folder is
 // not counted. With no t every file and symlink is added.
 func (r *resetRun) compareWorkTree(t *baseTree) (treeChanges, error) {
 	c := treeChanges{links: map[string]string{}}
@@ -226,11 +226,9 @@ func (r *resetRun) compareWorkTree(t *baseTree) (treeChanges, error) {
 			}
 			switch {
 			case rel == ".git":
-			case inBase && f.mode == "160000":
+			case inBase && f.mode == "160000" && e.IsDir():
 				seen[rel] = true
-				if e.IsDir() {
-					queue = append(queue, rel)
-				}
+				queue = append(queue, rel)
 			case e.IsDir():
 				queue = append(queue, rel)
 			case !e.Type().IsRegular() && e.Type()&fs.ModeSymlink == 0:
