@@ -236,10 +236,11 @@ func (v *Reads) Name(ctx context.Context, run domain.RunID) string {
 }
 
 // Branch is run's branch as reader reads it, and whether it is hidden:
-// empty when branchShown does not show it and reader does not read run's
-// text.
+// empty when reader does not read run's text, unless a person typed the
+// branch at launch; a name its agent gave or the server made from its task
+// or title is hidden.
 func (v *Reads) Branch(ctx context.Context, run domain.RunID, branch string, source domain.BranchSource) (string, bool) {
-	if branch == "" || branchShown(source) || v.Line(ctx, run) == "" {
+	if branch == "" || source == domain.BranchLaunch || v.Line(ctx, run) == "" {
 		return branch, false
 	}
 	return "", true
@@ -255,13 +256,6 @@ func (v *Reads) Head(ctx context.Context, run *domain.Run, head string) string {
 	}
 	head, _ = v.Branch(ctx, run.ID, head, source)
 	return head
-}
-
-// branchShown reports whether an agent that does not read a session's text
-// reads its branch, named by source: a name a person typed at launch, but
-// not one its agent gave or the server made from its task or title.
-func branchShown(source domain.BranchSource) bool {
-	return source == domain.BranchLaunch
 }
 
 // WireRun puts in r, in place of each field its session or its parent
