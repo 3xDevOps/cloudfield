@@ -33,7 +33,6 @@ v173 to v177; the grant store and setup follow by position, then the carried set
 |---|---|---|---|
 | 35 | in chat | in chat | waits on the owner |
 | 51 | A carried session's question goes to whoever holds control of the session. When that is not the tree's owner and the controller's Assistant is refused, who is pushed at once? | The controller, in person, at once, with the waited time shown; the owner sees the question when they hold control or nobody does. The alternative also pushes the owner and lists it on their Needs you with a reason to take control first. | open |
-| 53 | The read of this part's security fixes found four more things, one of them in the largest fix itself. After they are fixed with tests, does one more narrow read of only those new fixes run before the part lands (a fifth read of this part), or does it land on its tests? | One more narrow read, limited to the new fix commits, about half an hour; nothing lands meanwhile. | open; the lane builds the fixes either way |
 | 44 | Where do a widening rule's classes live: a table beside the rule, or a field of the rule's predicate? | A table beside the rule, in this release's own migration; moved to the predicate before widenings ship if the rules' owner prefers it. | with the rules' owner |
 
 Ruled since the last list: 43 (the lead's pick, refined: where memory is on now or was used before), 47 (yes), 39, 45, 48, 49 and 50 (the lead's picks), 46 (build it), and a signed-in device for allowing a force-push or a merge on a carried session (build it).
@@ -206,9 +205,9 @@ a ruling.
 141. In that file, for a name with no safe command: "# <quoted name> cannot go in a command line; move it back by hand from '<to>'."
 142. Line 115's names are each quoted, as in the restore lines.
 143. Guide: setup is the first save with "Use defaults for now", your answers or "Keep current settings"; a later save does not move it (so which sessions read "started before you set up your Assistant" does not change).
-144. `[!]` Refusal: "carry.lift: only you can allow merging, from the Cloudfield app or the cloudfield CLI on a signed-in device"
+144. `[!]` (build as written) Refusal: "carry.lift: only you can allow merging, from the Cloudfield app or the cloudfield CLI on a signed-in device"
 145. `[!]` Refusal when a set-up member changes the mode of a session that is not carried: "assistant.carry.set: your Assistant does not carry this session; Carry this one carries a session you started before setup"
-146. Refusal with no setup, same words as line 133 under the other method: "assistant.carry.set: set up your Assistant first"
+146. (approved) Refusal with no setup, same words as line 133 under the other method: "assistant.carry.set: set up your Assistant first"
 
 ### Setup, added since
 
