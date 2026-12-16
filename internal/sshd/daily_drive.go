@@ -17,6 +17,7 @@ import (
 	grants "github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/push"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/secretscreen"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -345,6 +346,9 @@ func (s *Server) dailyDriveStop(ctx context.Context, member domain.MemberID, raw
 func (s *Server) readDriveChange(ctx context.Context, member domain.MemberID, p protocol.DailyDriveParams, confirmed bool) (driveChange, *protocol.Error) {
 	if p.RunID == "" {
 		return driveChange{}, invalidParams(driveMethod + ": run_id is required")
+	}
+	if !confirmed {
+		ctx = scheduler.ForACard(ctx)
 	}
 	run, err := s.reachableRun(ctx, member, domain.RunID(p.RunID))
 	if err != nil {

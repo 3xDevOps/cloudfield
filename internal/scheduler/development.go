@@ -132,6 +132,21 @@ func (e *supervised) noSandboxRefusal() error {
 	return errNoSandbox
 }
 
+// forACard marks a call that reads a session for a card the member has not
+// approved yet.
+type forACard struct{}
+
+// ForACard marks ctx's development calls as reads for a card the member
+// has not approved: they are no use of the session.
+func ForACard(ctx context.Context) context.Context {
+	return context.WithValue(ctx, forACard{}, true)
+}
+
+// ReadsForACard reports whether ForACard marked ctx.
+func ReadsForACard(ctx context.Context) bool {
+	return ctx.Value(forACard{}) != nil
+}
+
 // noSandboxBuild marks a call that builds no sandbox for a session that has
 // none.
 type noSandboxBuild struct{}
@@ -384,7 +399,7 @@ func (s *Scheduler) CallDevelopment(ctx context.Context, id domain.RunID, p cont
 				entry.browsedAt = time.Now().UTC()
 				// The agent's own browser calls are its turn's; a person's
 				// Assistant runs a card the person approved.
-				if p.Kind != control.PrincipalRunAgent {
+				if p.Kind != control.PrincipalRunAgent && !ReadsForACard(ctx) {
 					noteUseLocked(entry, entry.browsedAt)
 				}
 			}

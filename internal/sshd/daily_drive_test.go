@@ -23,6 +23,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/push"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -49,6 +50,9 @@ type driveDev struct {
 	// stopLate makes a terminal stop time out before its process is seen
 	// to end.
 	stopLate bool
+	// forCard and forRun are the methods called marked as reads for a card
+	// and the methods called unmarked.
+	forCard, forRun []string
 }
 
 // driveClock is the control service's clock, which a test moves on.
@@ -111,6 +115,13 @@ func (d *driveDev) Call(ctx context.Context, run domain.Run, p control.Principal
 		return control.Surface{Kind: control.SurfaceKind(s.Kind), ID: s.ID, Incarnation: s.Incarnation}
 	}
 	admit := func() error { return authorize(ctx) }
+	d.mu.Lock()
+	if scheduler.ReadsForACard(ctx) {
+		d.forCard = append(d.forCard, method)
+	} else {
+		d.forRun = append(d.forRun, method)
+	}
+	d.mu.Unlock()
 	if out, err, ok := d.browserCall(run, p, method, raw, admit); ok {
 		return out, err
 	}
@@ -805,6 +816,28 @@ func TestOnlyAnUnconfirmedStopWritesItsCode(t *testing.T) {
 		protocol.CodeNotFound, protocol.CodeDenied, protocol.CodeInvalidState, protocol.CodeConflict, protocol.CodeUnavailable, protocol.CodeUpgradeRequired}
 	if slices.Contains(codes, protocol.CodeStopUnconfirmed) {
 		t.Fatalf("CodeStopUnconfirmed %d is another code too", protocol.CodeStopUnconfirmed)
+	}
+}
+
+// TestDriveCardIsNoUseOfTheSession: what a card reads to be made is no
+// use of the session; what its approved run calls is.
+func TestDriveCardIsNoUseOfTheSession(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	card := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"}))
+	dev.mu.Lock()
+	carded, ran := slices.Clone(dev.forCard), len(dev.forRun)
+	dev.mu.Unlock()
+	if !slices.Contains(carded, protocol.MethodDevBrowserSnapshot) || ran != 0 {
+		t.Fatalf("making the card called %v for a card and %d methods as use", carded, ran)
+	}
+	if _, perr := runDrive(t, e, e.member.ID, "card-use", card, card.Params); perr != nil {
+		t.Fatal(perr)
+	}
+	dev.mu.Lock()
+	defer dev.mu.Unlock()
+	if len(dev.forCard) != len(carded) || !slices.Contains(dev.forRun, protocol.MethodDevBrowserAction) {
+		t.Fatalf("the approved run called %v for a card and %v as use", dev.forCard[len(carded):], dev.forRun)
 	}
 }
 

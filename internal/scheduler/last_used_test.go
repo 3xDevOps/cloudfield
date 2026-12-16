@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -42,11 +43,16 @@ func quietTerminal(t *testing.T) (*testEnv, domain.RunID, time.Time) {
 
 func browserCall(t *testing.T, e *testEnv, run domain.RunID, p control.Principal) {
 	t.Helper()
+	browserCallIn(t.Context(), t, e, run, p)
+}
+
+func browserCallIn(ctx context.Context, t *testing.T, e *testEnv, run domain.RunID, p control.Principal) {
+	t.Helper()
 	raw, err := json.Marshal(protocol.DevBrowserOpenParams{DevRunParams: protocol.DevRunParams{RunID: string(run)}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = e.sched.CallDevelopment(t.Context(), run, p, protocol.MethodDevBrowserOpen, raw, func() error { return nil })
+	_, _ = e.sched.CallDevelopment(ctx, run, p, protocol.MethodDevBrowserOpen, raw, func() error { return nil })
 }
 
 func TestWhatCountsAsUse(t *testing.T) {
@@ -141,6 +147,9 @@ func TestWhatIsNoUse(t *testing.T) {
 		},
 		"the agent's own browser call": func(t *testing.T, e *testEnv, run domain.RunID) {
 			browserCall(t, e, run, control.Principal{Kind: control.PrincipalRunAgent, RunID: run})
+		},
+		"a read of a person's Assistant for a card": func(t *testing.T, e *testEnv, run domain.RunID) {
+			browserCallIn(ForACard(t.Context()), t, e, run, control.Principal{Kind: control.PrincipalAssistant, MemberID: e.member.ID})
 		},
 		"output from an agent that reports nothing": func(t *testing.T, e *testEnv, run domain.RunID) {
 			// Its terminal's output reads as working.
