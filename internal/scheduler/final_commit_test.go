@@ -161,7 +161,7 @@ func TestAKillWhoseCallerLeavesStillCommitsAndKeepsTheFailure(t *testing.T) {
 	s2.publishRefusedMu.Lock()
 	kept := slices.Clone(s2.publishRefused[run.ID])
 	s2.publishRefusedMu.Unlock()
-	if len(kept) != 1 || kept[0].Outcome != domain.PublishFailed || kept[0].Failure != gitFailure {
+	if len(kept) != 1 || kept[0].Outcome != domain.PublishFailed || kept[0].Failure != strings.TrimPrefix(gitFailure, "gitengine: ") {
 		t.Fatalf("Kill = %v keeps %+v, want the failed publish", err, kept)
 	}
 	if r, getErr := e.db.GetRun(t.Context(), run.ID); !errors.Is(err, context.Canceled) || getErr != nil || r.Status.Terminal() {
@@ -303,7 +303,8 @@ func TestAPersonsRetryPublishesAFailedFinalPublishNow(t *testing.T) {
 		t.Fatal(err)
 	}
 	shown, err := e.sched.RetryPublish(t.Context(), ended)
-	if err != nil || len(shown) != 1 || shown[0].Outcome != string(domain.PublishFailed) || shown[0].Head != head || !strings.Contains(shown[0].Error, ".lock") {
+	if err != nil || len(shown) != 1 || shown[0].Outcome != string(domain.PublishFailed) || shown[0].Head != head || !strings.Contains(shown[0].Error, ".lock") ||
+		strings.Contains(shown[0].Error, "gitengine:") {
 		t.Fatalf("RetryPublish with the ref locked = %+v, %v; want the failed publish of %s with git's error", shown, err, head)
 	}
 	if err = os.Remove(lock); err != nil {
