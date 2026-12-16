@@ -33,6 +33,28 @@ type DailyCard struct {
 	Warning string `json:"warning,omitempty"`
 }
 
+// DailyCardFailure is a daily call's failure whose card shows the person
+// more than the Assistant is told: message is the Assistant's, card the
+// card's.
+func DailyCardFailure(code int, message, card string) *Error {
+	data, _ := json.Marshal(struct {
+		Card string `json:"card"`
+	}{card})
+	return &Error{Code: code, Message: message, Data: data}
+}
+
+// DailyCardMessage is what err's card shows: its card words when it has
+// them, its message otherwise.
+func DailyCardMessage(err *Error) string {
+	var data struct {
+		Card string `json:"card"`
+	}
+	if json.Unmarshal(err.Data, &data) == nil && data.Card != "" {
+		return data.Card
+	}
+	return err.Message
+}
+
 // SameDailyCard reports whether a and b are one card but for their
 // targets' labels.
 func SameDailyCard(a, b *DailyCard) bool {

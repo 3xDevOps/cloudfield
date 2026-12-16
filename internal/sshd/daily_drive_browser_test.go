@@ -541,8 +541,9 @@ func TestDailyBrowserNavigateStaysOnItsHost(t *testing.T) {
 	dev.browser.lands = "http://sso.example.test/login?next=%2Fsettings"
 	dev.mu.Unlock()
 	out, perr := runDrive(t, e, e.member.ID, "card-away", away, away.Params)
-	if want := "Stopped at step 2: the page went to sso.example.test, not localhost:3000."; perr == nil || perr.Message != want {
-		t.Fatalf("batch that left its host = %+v, %+v, want %q", out, perr, want)
+	if perr == nil || perr.Message != "Stopped at step 2: the page left localhost:3000." ||
+		protocol.DailyCardMessage(perr) != "Stopped at step 2: the page went to sso.example.test, not localhost:3000." {
+		t.Fatalf("batch that left its host = %+v, %+v", out, perr)
 	}
 	if got := dev.sent("scroll"); len(got) != 0 {
 		t.Fatalf("sent %v after the page left its host", got)
@@ -554,7 +555,8 @@ func TestDailyBrowserNavigateStaysOnItsHost(t *testing.T) {
 	dev.mu.Lock()
 	dev.browser.lands = "http://sso.example.test/"
 	dev.mu.Unlock()
-	if _, perr := runDrive(t, e, e.member.ID, "card-last", last, last.Params); perr == nil || perr.Message != "Stopped after step 1: the page went to sso.example.test, not localhost:3000." {
+	if _, perr := runDrive(t, e, e.member.ID, "card-last", last, last.Params); perr == nil || perr.Message != "Stopped after step 1: the page left localhost:3000." ||
+		protocol.DailyCardMessage(perr) != "Stopped after step 1: the page went to sso.example.test, not localhost:3000." {
 		t.Fatalf("last step that left its host = %+v", perr)
 	}
 	same := mustDriveCard(t, e, e.browserSteps(

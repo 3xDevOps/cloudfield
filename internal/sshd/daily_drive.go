@@ -699,10 +699,13 @@ func (s *Server) driveBatch(ctx context.Context, member domain.MemberID, card st
 			}
 			if left := (*pageLeft)(nil); errors.As(err, &left) {
 				result.Done++
-				if i+1 < b.steps {
-					return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Stopped at step %d: %s", i+2, left)}
+				// The Assistant is told only the host the card showed; the
+				// card shows where the page went too.
+				where := fmt.Sprintf("Stopped at step %d: ", i+2)
+				if i+1 == b.steps {
+					where = fmt.Sprintf("Stopped after step %d: ", i+1)
 				}
-				return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Stopped after step %d: %s", i+1, left)}
+				return nil, protocol.DailyCardFailure(protocol.CodeConflict, where+"the page left "+left.approved+".", where+left.Error())
 			}
 			if errors.Is(err, errStopUnconfirmed) {
 				return nil, &protocol.Error{Code: protocol.CodeStopUnconfirmed, Message: fmt.Sprintf("Stop not confirmed: terminal %s's process was not seen to end; it may still be running.", b.name)}

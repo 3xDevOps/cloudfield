@@ -640,3 +640,31 @@ func TestRecordsOfADiscardedConversationAreDropped(t *testing.T) {
 		t.Fatalf("records = %+v, want the pause made in the new conversation", got)
 	}
 }
+
+// cardFailCaller fails every call with a failure whose card shows more than
+// the Assistant is told.
+type cardFailCaller struct{}
+
+func (cardFailCaller) Call(context.Context, string, json.RawMessage) (json.RawMessage, *protocol.Error) {
+	return nil, protocol.DailyCardFailure(protocol.CodeConflict, "Stopped at step 2: the page left localhost:3000.",
+		"Stopped at step 2: the page went to sso.example.test, not localhost:3000.")
+}
+
+// TestACardFailureShowsThePersonMoreThanTheAssistant: a failure whose card
+// shows more is recorded with the card's words; the call returns the
+// Assistant's.
+func TestACardFailureShowsThePersonMoreThanTheAssistant(t *testing.T) {
+	svc, m, _ := newActionService(t)
+	c := protocol.AssistantConfirmation{Method: protocol.MethodEnvSave, Summary: "Save your environment", Params: json.RawMessage(`{}`), CreatedAt: time.Now()}
+	if err := answerCard(t, svc, m, c, true); err != nil {
+		t.Fatal(err)
+	}
+	_, rpcErr := actionCaller{Caller: cardFailCaller{}, s: svc, m: m}.Call(t.Context(), c.Method, c.Params)
+	if rpcErr == nil || rpcErr.Message != "Stopped at step 2: the page left localhost:3000." {
+		t.Fatalf("call = %+v, want the Assistant's words", rpcErr)
+	}
+	got := actions(t, svc, m)
+	if len(got) != 1 || got[0][len(got[0])-1].Error != "Stopped at step 2: the page went to sso.example.test, not localhost:3000." {
+		t.Fatalf("records = %+v, want the card's words", got)
+	}
+}

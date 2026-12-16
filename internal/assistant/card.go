@@ -713,9 +713,9 @@ func (s *Service) runParked(m *member, id string, ready <-chan struct{}) {
 		}
 	}
 	if rpcErr != nil {
-		a.Outcome, a.Approval, a.Error, a.FinishedAt = protocol.AssistantActionFailed, "", rpcErr.Message, time.Now().UTC()
+		a.Outcome, a.Approval, a.Error, a.FinishedAt = protocol.AssistantActionFailed, "", protocol.DailyCardMessage(rpcErr), time.Now().UTC()
 		a.Again = tools.FactChanged(rpcErr)
-		if nerr := s.noteOutcome(conv, m, a, rpcErr.Message); nerr != nil {
+		if nerr := s.noteOutcome(conv, m, a, a.Error); nerr != nil {
 			slog.Warn("assistant: record the approved card's failure", "member", m.id, "card", id, "error", nerr)
 		}
 		return
