@@ -621,40 +621,54 @@ func TestResetAfterTellsRebuildsApart(t *testing.T) {
 	}
 }
 
-// TestResetNoteKeepsTheLFSLineOutOfTheCap holds that the note on a reset
-// names at most maxNamedLeftOut keys and paths from the session's
-// checkouts, extras included, then at most maxNamedLeftOut of the reset's
-// sentences, and ends with the .lfsconfig sentence however many names
-// come before it.
-func TestResetNoteKeepsTheLFSLineOutOfTheCap(t *testing.T) {
+// TestResetNotesGiveEveryRestoreLineByCheckout holds that the notes on a
+// reset give each checkout of the session its own notes, named by its
+// path when there is more than one, with at most maxNamedLeftOut keys and
+// paths and then a count, and every sentence of its reset, maxNamedLeftOut
+// sentences to a note at most; a session with one checkout gets notes
+// without a path.
+func TestResetNotesGiveEveryRestoreLineByCheckout(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	sub := e.subscribe(t)
-	run := &domain.Run{ID: "run-reset", WorkspaceID: e.ws.ID, Extras: []domain.RunRepo{{Key: "run-reset-lib"}}}
+	run := &domain.Run{ID: "run-reset", WorkspaceID: e.ws.ID, Extras: []domain.RunRepo{{Key: "run-reset-lib", Path: "/workspace/lib"}}}
 	var names []string
 	for i := range 25 {
 		names = append(names, "key"+strconv.Itoa(i))
 	}
 	var moved []string
-	for i := range 22 {
-		moved = append(moved, fmt.Sprintf("tools/%d was moved to .git/cloudfield-set-aside-1/%d; mv .git/cloudfield-set-aside-1/%d tools/%d puts it back.", i, i+1, i+1, i))
+	for i := range 33 {
+		moved = append(moved, fmt.Sprintf("'tools/%d' was moved to '.git/cloudfield-set-aside-1/%d'; mv '.git/cloudfield-set-aside-1/%d' 'tools/%d' puts it back.", i, i+1, i+1, i))
 	}
 	e.git.mu.Lock()
 	e.git.resetRemoved = map[domain.RunID]guest.Reset{
-		run.ID:          {Removed: names[:20], Notes: []string{gitengine.LFSConfigChanged}},
-		"run-reset-lib": {Removed: names[20:], Notes: moved},
+		run.ID:          {Removed: names[:3], Notes: []string{gitengine.LFSConfigChanged}},
+		"run-reset-lib": {Removed: names, Notes: moved},
+		"run-alone":     {Notes: moved[:2]},
 	}
 	e.git.mu.Unlock()
 	e.sched.noteCheckoutReset(t.Context(), run)
-	note := waitTimelineEvent(t, sub, run.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
-	want := "Removed from this session's git settings after its carried sandbox: " + strings.Join(names[:20], "; ") + "; and 5 more. " + strings.Join(moved[:20], " ") + " And 2 more. " + gitengine.LFSConfigChanged
-	if note != want {
-		t.Errorf("note\n%q\nwant\n%q", note, want)
+	removed := "Removed from this session's git settings after its carried sandbox: "
+	want := []string{
+		"In /workspace: " + removed + strings.Join(names[:3], "; ") + ". " + gitengine.LFSConfigChanged,
+		"In /workspace/lib: " + removed + strings.Join(names[:20], "; ") + "; and 5 more. " + strings.Join(moved[:19], " "),
+		"In /workspace/lib: " + strings.Join(moved[19:], " "),
+	}
+	for _, w := range want {
+		if note := waitTimelineEvent(t, sub, run.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message; note != w {
+			t.Errorf("note\n%q\nwant\n%q", note, w)
+		}
 	}
 	e.sched.noteCheckoutReset(t.Context(), run)
 	const last = "the test's last note"
 	e.sched.publishTimeline(t.Context(), e.ws.ID, run.ID, "", events.TimelineNote, last)
 	if next := waitTimelineEvent(t, sub, run.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message; next != last {
 		t.Errorf("a second note on the same reset: %q", next)
+	}
+
+	alone := &domain.Run{ID: "run-alone", WorkspaceID: e.ws.ID}
+	e.sched.noteCheckoutReset(t.Context(), alone)
+	if note := waitTimelineEvent(t, sub, alone.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message; note != strings.Join(moved[:2], " ") {
+		t.Errorf("the note of a session with one checkout is %q, want its sentences alone", note)
 	}
 }

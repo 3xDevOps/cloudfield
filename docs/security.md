@@ -1225,12 +1225,15 @@ checkout the session keeps before the agent runs:
 
 No git setting or hook, and none of the agent settings files above, that
 a carried session wrote there runs, or decides where git sends your
-credentials, in the ordinary session. A timeline note names the
-keys and paths removed, never their values; a key whose subsection is
-not a plain name, such as `url.<base>.insteadOf`, shows as
-`url.*.insteadof`. A failed reset fails the start with its error; the
-next start runs the reset again, and its note also names what the failed
-attempt removed and set aside. A work tree of more than 1,048,576 files and
+credentials, in the ordinary session. Timeline notes name the keys and
+paths removed, never their values, and give every sentence above with
+its restore command; a session with more than one repository gets notes
+for each checkout, starting with its path, such as `In /workspace/lib:`.
+A key whose subsection is not a plain name, such as
+`url.<base>.insteadOf`, shows as `url.*.insteadof`. A failed reset, or a
+later step of the start that fails, fails the start with its error; the
+next start runs the reset again, and its note also names what the
+earlier attempt removed and set aside. A work tree of more than 1,048,576 files and
 directories fails the reset and the start with an error saying so, and
 the session stays stopped: start a new session from its branch. Work
 that was not pushed stays in the stopped session's checkout. Settings git reads from tracked files, `.lfsconfig` and

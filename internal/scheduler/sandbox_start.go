@@ -839,51 +839,40 @@ func (s *Scheduler) checkoutResetAfter(ctx context.Context, run domain.RunID) (s
 	return string(newest.Sandbox) + "@" + strconv.FormatInt(newest.StartedAt.UnixNano(), 10), nil
 }
 
-// noteCheckoutReset writes, once, a timeline note on what the reset of
-// each of run's checkouts after a confined sandbox did: the keys and paths
-// it removed, never a value, then its sentences, such as where it moved
-// something. Past maxNamedLeftOut of each, the rest are counted; the
-// .lfsconfig sentence is never one of them.
+// noteCheckoutReset writes, once, timeline notes on what the reset of
+// each of run's checkouts after a confined sandbox did, a checkout at a
+// time, named by its path in the session when the session has more than
+// one: the keys and paths it removed, never a value, past maxNamedLeftOut
+// counted, then every one of its sentences, such as where it moved
+// something and the command that puts it back, maxNamedLeftOut sentences
+// to a note at most.
 func (s *Scheduler) noteCheckoutReset(ctx context.Context, run *domain.Run) {
-	keys := []domain.RunID{run.ID}
-	for _, extra := range run.Extras {
-		keys = append(keys, extra.Key)
-	}
-	var removed, notes []string
-	lfs := false
-	for _, key := range keys {
-		got, err := s.cfg.Git.TakeCheckoutReset(key)
+	checkouts := append([]domain.RunRepo{{Key: run.ID, Path: domain.PrimaryRepoPath}}, run.Extras...)
+	for _, c := range checkouts {
+		got, err := s.cfg.Git.TakeCheckoutReset(c.Key)
 		if err != nil {
-			slog.Warn("scheduler: read what a reset of the git settings did", "run", run.ID, "checkout", key, "error", err)
+			slog.Warn("scheduler: read what a reset of the git settings did", "run", run.ID, "checkout", c.Key, "error", err)
 			continue
 		}
-		removed = append(removed, got.Removed...)
-		for _, n := range got.Notes {
-			if n == gitengine.LFSConfigChanged {
-				lfs = true
-			} else {
-				notes = append(notes, n)
+		var text []string
+		if len(got.Removed) > 0 {
+			named, more := got.Removed, ""
+			if len(got.Removed) > maxNamedLeftOut {
+				named = got.Removed[:maxNamedLeftOut]
+				more = "; and " + strconv.Itoa(len(got.Removed)-maxNamedLeftOut) + " more"
 			}
+			text = append(text, "Removed from this session's git settings after its carried sandbox: "+strings.Join(named, "; ")+more+".")
 		}
-	}
-	var text []string
-	if len(removed) > 0 {
-		named, more := removed, ""
-		if len(removed) > maxNamedLeftOut {
-			named = removed[:maxNamedLeftOut]
-			more = "; and " + strconv.Itoa(len(removed)-maxNamedLeftOut) + " more"
+		text = append(text, got.Notes...)
+		prefix := ""
+		if len(checkouts) > 1 {
+			prefix = "In " + c.Path + ": "
 		}
-		text = append(text, "Removed from this session's git settings after its carried sandbox: "+strings.Join(named, "; ")+more+".")
-	}
-	if len(notes) > maxNamedLeftOut {
-		notes = append(notes[:maxNamedLeftOut:maxNamedLeftOut], "And "+strconv.Itoa(len(notes)-maxNamedLeftOut)+" more.")
-	}
-	text = append(text, notes...)
-	if lfs {
-		text = append(text, gitengine.LFSConfigChanged)
-	}
-	if len(text) > 0 {
-		s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, strings.Join(text, " "))
+		for len(text) > 0 {
+			n := min(len(text), maxNamedLeftOut)
+			s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote, prefix+strings.Join(text[:n], " "))
+			text = text[n:]
+		}
 	}
 }
 

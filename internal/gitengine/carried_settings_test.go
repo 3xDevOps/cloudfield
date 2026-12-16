@@ -168,8 +168,14 @@ func TestResetMovesASettingsFolderWholePastItsCap(t *testing.T) {
 			}
 			continue
 		}
-		if whole || keptErr != nil {
+		if whole || keptErr != nil || len(reset.Notes) != n+2 {
 			t.Errorf("%d files: notes %q, kept.md %v; want each file moved alone", n, reset.Notes, keptErr)
+		}
+		for _, rel := range planted {
+			restoreBySh(t, checkout, reset.Notes, rel)
+			if data, readErr := os.ReadFile(filepath.Join(checkout, filepath.FromSlash(rel))); readErr != nil || string(data) != "planted\n" {
+				t.Errorf("%s after its restore line: %q, %v", rel, data, readErr)
+			}
 		}
 	}
 }
