@@ -138,6 +138,9 @@ func (a *Agent) callTool(ctx, turn context.Context, name, args string) string {
 		return head + "error: the session named no MCP server\n"
 	}
 	b := bridges[0]
+	if a.fix.CodexCalls {
+		return a.codexCall(ctx, turn, b, name, input, head)
+	}
 	id, tool := "mcp-"+rand.Text(), "mcp__"+b.name+"__"+name
 	a.update(ctx, claudeUpdate(map[string]any{"sessionUpdate": "tool_call", "toolCallId": id, "kind": "other", "title": tool,
 		"status": "pending", "rawInput": input}, "", tool))
@@ -156,6 +159,30 @@ func (a *Agent) callTool(ctx, turn context.Context, name, args string) string {
 		out += describe(res.Content)
 	}
 	a.update(ctx, claudeUpdate(update, "", tool))
+	return out
+}
+
+// codexCall plays callTool as codex-acp 2.13.0 reports an MCP call.
+func (a *Agent) codexCall(ctx, turn context.Context, b bridge, name string, input map[string]any, head string) string {
+	id, title := "mcp-"+rand.Text(), b.name+": "+name
+	raw := map[string]any{"server": b.name, "tool": name, "arguments": input}
+	a.update(ctx, claudeUpdate(map[string]any{"sessionUpdate": "tool_call", "toolCallId": id, "kind": "execute", "title": title,
+		"status": "in_progress", "rawInput": raw}, "", ""))
+	res, err := b.session.CallTool(turn, &mcp.CallToolParams{Name: name, Arguments: input})
+	update := map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": id, "title": title, "status": "completed", "rawInput": raw}
+	out := head + "ok\n"
+	switch {
+	case err != nil:
+		update["status"], update["rawOutput"] = "failed", map[string]any{"result": nil, "error": map[string]any{"message": err.Error()}}
+		out = head + "error: " + clip(err.Error()) + "\n"
+	case res.IsError:
+		update["status"], update["rawOutput"] = "failed", map[string]any{"result": res, "error": nil}
+		out = head + "error\n" + describe(res.Content)
+	default:
+		update["rawOutput"] = map[string]any{"result": res, "error": nil}
+		out += describe(res.Content)
+	}
+	a.update(ctx, claudeUpdate(update, "", ""))
 	return out
 }
 

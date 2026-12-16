@@ -1,17 +1,26 @@
 import { cleanup, render, screen } from '@testing-library/react'
 import { ScreenStep } from '@/components/assistant/screens/screen-step'
+import type * as apiModule from '@/lib/api'
+import { api } from '@/lib/api'
 import type { SessionScreen } from '@/lib/session-types'
+
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof apiModule>()
+  const { fakeApi } = await import('@/test/fixtures')
+  return { ...actual, api: fakeApi() }
+})
 
 afterEach(cleanup)
 
 const words = 'ask me about database migrations first'
 const parked: SessionScreen = { request_id: 'prs-1', kind: 'rule', state: 'parked', workspace_id: 'ws-shop',
-  rule: { words, level: 'outside', payload_hash: 'hash-1' } }
+  rule: { level: 'outside' } }
 
 describe('ScreenStep', () => {
-  it('draws a rule screen as the rule chip', () => {
+  it('draws a rule screen as the rule chip', async () => {
+    vi.mocked(api.assistantMemoryRuleRequest).mockResolvedValue({ request_id: 'prs-1', state: 'parked', words, payload_hash: 'hash-1' })
     render(<ScreenStep screen={parked} />)
-    expect(screen.getByText(words)).toBeTruthy()
+    expect(await screen.findByText(words)).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Save rule' })).toBeTruthy()
   })
 

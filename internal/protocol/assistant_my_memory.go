@@ -29,6 +29,10 @@ const FeatureAssistantMemory = "assistant-memory"
 // Rules read-mostly.
 const FeatureAssistantRules = "assistant-rules"
 
+// FeatureAssistantScreens marks a server started with -assistant-screens
+// and -assistant-memory: aether_present offers kinds beyond rule.
+const FeatureAssistantScreens = "assistant-screens"
+
 // The Assistant's memory methods, served only on its tool socket for the
 // socket's member; never on the control channel, never to a connector.
 const (

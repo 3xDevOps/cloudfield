@@ -2,8 +2,8 @@ import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { RuleChip } from '@/components/assistant/screens/rule-chip'
 import type * as apiModule from '@/lib/api'
-import { ApiError, api, codeInvalidState, codeNotFound } from '@/lib/api'
-import type { MemberRule } from '@/lib/member-rule-types'
+import { ApiError, api, codeDenied, codeInvalidState, codeNotFound } from '@/lib/api'
+import type { MemberRule, RuleRequest } from '@/lib/member-rule-types'
 import type { SessionScreen } from '@/lib/session-types'
 
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -23,8 +23,16 @@ const shown = (over: Partial<SessionScreen> = {}): SessionScreen => ({
 })
 
 const parked = (request = 'prs-1', level = 'team', parkedBy = 'level'): SessionScreen => ({
-  request_id: request, kind: 'rule', state: 'parked', workspace_id: 'ws-shop',
-  rule: { words, sentence, enforcement: 'enforced', level, payload_hash: 'hash-1', parked_by: parkedBy },
+  request_id: request, kind: 'rule', state: 'parked', workspace_id: 'ws-shop', rule: { level, parked_by: parkedBy },
+})
+
+/** The waiting request as the server reads it to the chip. */
+const waiting = (request: string, over: Partial<RuleRequest> = {}): RuleRequest => ({
+  request_id: request, state: 'parked', words, reason: 'You asked to be asked first.', sentence, enforcement: 'enforced', payload_hash: 'hash-1', ...over,
+})
+
+beforeEach(() => {
+  vi.mocked(api.assistantMemoryRuleRequest).mockImplementation(async (id) => waiting(id))
 })
 
 const rule = (over: Partial<MemberRule> = {}): MemberRule => ({
@@ -85,10 +93,11 @@ describe('rule chip', () => {
     ['own', 'your sessions'],
     ['team', 'a teammate'],
     ['outside', 'outside your team'],
-  ])('a rule parked at level %s says what the conversation read and shows the words Save rule saves', (level, from) => {
+  ])('a rule parked at level %s says what the conversation read and shows the words Save rule saves', async (level, from) => {
     render(<RuleChip screen={parked('prs-1', level)} />)
     expect(screen.getByText(`Not saved yet: this conversation has read text from ${from}.`)).toBeTruthy()
-    expect(screen.getByText(words)).toBeTruthy()
+    expect(await screen.findByText(words)).toBeTruthy()
+    expect(api.assistantMemoryRuleRequest).toHaveBeenLastCalledWith('prs-1')
     expect(screen.getByText('**/migrations/**')).toBeTruthy()
   })
 
@@ -104,6 +113,7 @@ describe('rule chip', () => {
   it('Save rule sends the request id and the payload hash the chip showed', async () => {
     vi.mocked(api.assistantMemoryRuleAdd).mockResolvedValueOnce({ rule: rule() })
     render(<RuleChip screen={parked()} />)
+    await screen.findByText(words)
     await userEvent.click(screen.getByRole('button', { name: 'Save rule' }))
     expect(api.assistantMemoryRuleAdd).toHaveBeenCalledWith({ request_id: 'prs-1', payload_hash: 'hash-1' })
     expect(await screen.findByText('Rule saved · Enforced')).toBeTruthy()
@@ -114,6 +124,7 @@ describe('rule chip', () => {
   it('shows the server\'s refusal of Save rule as it came and keeps Save rule for another try', async () => {
     vi.mocked(api.assistantMemoryRuleAdd).mockRejectedValueOnce(new ApiError(409, 'assistant.memory.rules.add: you have 200 rules', codeInvalidState))
     render(<RuleChip screen={parked()} />)
+    await screen.findByText(words)
     await userEvent.click(screen.getByRole('button', { name: 'Save rule' }))
     expect((await screen.findByRole('alert')).textContent).toBe('assistant.memory.rules.add: you have 200 rules')
     expect((screen.getByRole('button', { name: 'Save rule' }) as HTMLButtonElement).disabled).toBe(false)
@@ -122,6 +133,7 @@ describe('rule chip', () => {
   it('after Save rule answers not found, the chip keeps the answer and Dismiss and offers Save rule no more', async () => {
     vi.mocked(api.assistantMemoryRuleAdd).mockRejectedValueOnce(new ApiError(404, 'assistant.memory.rules.add: request prs-1 not found', codeNotFound))
     render(<RuleChip screen={parked()} />)
+    await screen.findByText(words)
     await userEvent.click(screen.getByRole('button', { name: 'Save rule' }))
     expect((await screen.findByRole('alert')).textContent).toBe('assistant.memory.rules.add: request prs-1 not found')
     expect((screen.getByRole('button', { name: 'Save rule' }) as HTMLButtonElement).disabled).toBe(true)
@@ -131,38 +143,92 @@ describe('rule chip', () => {
   it.each([
     ['enforced', 'Enforced', true],
     ['judged', 'Judged', false],
-  ])('a waiting %s rule shows the %s badge, and the sentence only when enforced', (enforcement, badge, withSentence) => {
-    render(<RuleChip screen={{ ...parked(), rule: { ...parked().rule!, enforcement } }} />)
-    expect(screen.getByText(badge)).toBeTruthy()
+  ])('a waiting %s rule shows the %s badge, and the sentence only when enforced', async (enforcement, badge, withSentence) => {
+    vi.mocked(api.assistantMemoryRuleRequest).mockResolvedValueOnce(waiting('prs-1', { enforcement }))
+    render(<RuleChip screen={parked()} />)
+    expect(await screen.findByText(badge)).toBeTruthy()
     expect(screen.queryByText('**/migrations/**') !== null).toBe(withSentence)
   })
 
-  it('a waiting judged rule says beside its badge that the Assistant can miss it', () => {
-    render(<RuleChip screen={{ ...parked(), rule: { ...parked().rule!, enforcement: 'judged' } }} />)
-    const line = screen.getByText('I apply this myself and can miss it')
+  it('a waiting judged rule says beside its badge that the Assistant can miss it', async () => {
+    vi.mocked(api.assistantMemoryRuleRequest).mockResolvedValueOnce(waiting('prs-1', { enforcement: 'judged' }))
+    render(<RuleChip screen={parked()} />)
+    const line = await screen.findByText('I apply this myself and can miss it')
     expect(line.previousElementSibling?.textContent).toBe('Judged')
     expect(line.compareDocumentPosition(screen.getByRole('button', { name: 'Save rule' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
-  it('a waiting enforced rule does not say the Assistant can miss it', () => {
+  it('a waiting enforced rule does not say the Assistant can miss it', async () => {
     render(<RuleChip screen={parked()} />)
+    await screen.findByText(words)
     expect(screen.queryByText('I apply this myself and can miss it')).toBeNull()
   })
 
-  it('a waiting rule without an enforcement shows no badge', () => {
-    render(<RuleChip screen={{ ...parked(), rule: { words, level: 'team', payload_hash: 'hash-1', parked_by: 'temporary' } }} />)
+  it('a waiting rule without an enforcement shows no badge', async () => {
+    vi.mocked(api.assistantMemoryRuleRequest).mockResolvedValueOnce(waiting('prs-1', { enforcement: undefined }))
+    render(<RuleChip screen={parked('prs-1', 'team', 'temporary')} />)
+    await screen.findByText(words)
     expect(screen.queryByText('Enforced')).toBeNull()
     expect(screen.queryByText('Judged')).toBeNull()
   })
 
-  it('Dismiss hides the chip in this page only, without a call', async () => {
-    const { unmount } = render(<RuleChip screen={parked('prs-9')} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
-    expect(screen.queryByText(words)).toBeNull()
-    expect(api.assistantMemoryRuleAdd).not.toHaveBeenCalledWith(expect.objectContaining({ request_id: 'prs-9' }))
-    unmount()
+  it('Dismiss asks the server to dismiss the request, then hides the chip', async () => {
+    vi.mocked(api.assistantMemoryRuleDismiss).mockResolvedValueOnce({ request_id: 'prs-9', state: 'dismissed' })
     render(<RuleChip screen={parked('prs-9')} />)
+    await screen.findByText(words)
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(api.assistantMemoryRuleDismiss).toHaveBeenCalledWith('prs-9')
+    await vi.waitFor(() => expect(screen.queryByText(words)).toBeNull())
+    expect(api.assistantMemoryRuleAdd).not.toHaveBeenCalledWith(expect.objectContaining({ request_id: 'prs-9' }))
+  })
+
+  it('a Dismiss the server refuses keeps the chip and shows the server\'s answer', async () => {
+    vi.mocked(api.assistantMemoryRuleDismiss).mockRejectedValueOnce(
+      new ApiError(403, 'assistant.memory.rules.dismiss: rules are changed only by you in the Cloudfield app or CLI on a signed-in device', codeDenied))
+    render(<RuleChip screen={parked('prs-8')} />)
+    await screen.findByText(words)
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('assistant.memory.rules.dismiss: rules are changed only by you in the Cloudfield app or CLI on a signed-in device')
+    expect(screen.getByText(words)).toBeTruthy()
+  })
+
+  it('Dismiss of a request the server no longer holds hides the chip without a call', async () => {
+    vi.mocked(api.assistantMemoryRuleAdd).mockRejectedValueOnce(new ApiError(404, 'assistant.memory.rules.add: request prs-7 not found', codeNotFound))
+    render(<RuleChip screen={parked('prs-7')} />)
+    await screen.findByText(words)
+    await userEvent.click(screen.getByRole('button', { name: 'Save rule' }))
+    await screen.findByRole('alert')
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    await vi.waitFor(() => expect(screen.queryByText(words)).toBeNull())
+    expect(api.assistantMemoryRuleDismiss).not.toHaveBeenCalledWith('prs-7')
+  })
+
+  it('while its words load, a waiting chip shows its line without words and cannot be saved yet', () => {
+    vi.mocked(api.assistantMemoryRuleRequest).mockReturnValueOnce(new Promise(() => {}))
+    const { container } = render(<RuleChip screen={parked('prs-6')} />)
+    expect(screen.getByText('Not saved yet: this conversation has read text from a teammate.')).toBeTruthy()
+    expect(container.querySelector('[data-slot="skeleton"]')).toBeTruthy()
     expect(screen.queryByText(words)).toBeNull()
+    expect((screen.getByRole('button', { name: 'Save rule' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('a failed read of the words shows the server\'s error and keeps Dismiss', async () => {
+    vi.mocked(api.assistantMemoryRuleRequest).mockRejectedValueOnce(new ApiError(404, 'assistant.memory.rules.request: request prs-5 not found', codeNotFound))
+    render(<RuleChip screen={parked('prs-5')} />)
+    expect((await screen.findByRole('alert')).textContent).toBe('assistant.memory.rules.request: request prs-5 not found')
+    expect((screen.getByRole('button', { name: 'Save rule' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Dismiss' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('draws nothing once the server reads the request as dismissed', async () => {
+    vi.mocked(api.assistantMemoryRuleRequest).mockResolvedValueOnce({ request_id: 'prs-4', state: 'dismissed' })
+    const { container } = render(<RuleChip screen={parked('prs-4')} />)
+    await vi.waitFor(() => expect(container.innerHTML).toBe(''))
+  })
+
+  it('draws nothing once the request was dismissed', () => {
+    const { container } = render(<RuleChip screen={{ request_id: 'prs-1', kind: 'rule', state: 'dismissed', workspace_id: 'ws-shop' }} />)
+    expect(container.innerHTML).toBe('')
   })
 
   it('shows the server\'s refusal in the conversation', () => {
