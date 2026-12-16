@@ -347,3 +347,30 @@ func TestAStartHeldAgainAfterARestartIsPushed(t *testing.T) {
 	h.svc.Recheck(run.ID)
 	phone.expect(t, notification{Title: "Fix the login form", Body: "Sandbox did not start: " + carriedOnlyLFS, Run: string(run.ID)})
 }
+
+// TestAStartHeldInQuietHoursIsPushedWhenTheyEnd: a start request raised in
+// quiet hours goes out as they end, on the service's own wake, not at the
+// next repush.
+func TestAStartHeldInQuietHoursIsPushedWhenTheyEnd(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	now := h.clock.now().UTC()
+	end := now.Truncate(time.Minute).Add(2 * time.Minute)
+	h.clock.advance(end.Sub(now) - 1500*time.Millisecond)
+	prefs, err := h.db.GetNotifyPrefs(h.ctx, h.ada.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefs.QuietStart, prefs.QuietEnd, prefs.QuietTZ = end.Add(-time.Hour).Format("15:04"), end.Format("15:04"), "UTC"
+	if err = h.db.PutNotifyPrefs(h.ctx, h.ada.ID, prefs); err != nil {
+		t.Fatal(err)
+	}
+	run := h.run(h.ada, "Fix the login form", domain.LaunchACP)
+	id, title := h.heldStart(run)
+	phone.expectNone(t, testQuiet)
+	phone.startPushed(t, id, title)
+	if at := h.clock.now(); at.Before(end) {
+		t.Fatalf("pushed at %s, before quiet hours ended at %s", at, end)
+	}
+}

@@ -787,3 +787,41 @@ func TestNeverStartedOrdinarySessionResumesAsBefore(t *testing.T) {
 		t.Fatalf("the reopened session runs %q, want it reopened without its task", command)
 	}
 }
+
+// TestAShownStartRequestReachesAnOpenDashboardAtOnce: showing a request to
+// start a held session publishes the session's pending inputs with it, for
+// its owner, so an open dashboard lists it with no read of its own.
+func TestAShownStartRequestReachesAnOpenDashboardAtOnce(t *testing.T) {
+	t.Parallel()
+	h := heldChild(t)
+	e, child, request := h.e, h.child, h.request
+	ctx := t.Context()
+	if err := e.sched.HideCarryRequest(ctx, child, request.ID); err != nil {
+		t.Fatal(err)
+	}
+	sub, err := e.bus.Subscribe(ctx, events.SubscribeOptions{Buffer: 256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sub.Close() }()
+	if err = h.svc.ShowWaiting(ctx); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case ev := <-sub.Events():
+			p, ok := ev.Payload.(events.RunInputPayload)
+			if !ok || ev.RunID != child {
+				continue
+			}
+			if slices.ContainsFunc(p.PendingInputs, func(in domain.RunInputRequest) bool {
+				return in.ID == request.ID && in.For == e.member.ID && in.SessionID == domain.CarrySessionID
+			}) {
+				return
+			}
+		case <-deadline:
+			t.Fatal("no published pending inputs carried the start request")
+		}
+	}
+}
