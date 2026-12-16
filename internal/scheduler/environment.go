@@ -258,7 +258,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 		plan.Emptied = view.Emptied
 		confineGitConfig(env, home, confined)
 		plan.Mounts = append(plan.Mounts, homeMount)
-		if !confined && purpose == EnvironmentPurposeRun && run != nil {
+		if !confined && purpose == EnvironmentPurposeRun && run != nil && s.carryScoped(run.ID) {
 			if removeErr := s.removeCarriedInstalls(run.ID); removeErr != nil {
 				return nil, removeErr
 			}

@@ -60,9 +60,12 @@ func (v *Reads) WireCarry(ctx context.Context, run *domain.Run) *protocol.RunCar
 	if run.AdoptionNeeded || (run.HomeMemberID != "" && run.HomeMemberID != run.MemberID) {
 		return nil
 	}
-	st, row, err := v.s.stateOf(ctx, run)
-	if err != nil {
-		return nil
+	st, row := State{Mode: ModeOff, Code: reason.NotCarried}, (*store.CarriedTree)(nil)
+	if v.s.store.InCarryScope(run.ID) {
+		var err error
+		if st, row, err = v.s.stateOf(ctx, run); err != nil {
+			return nil
+		}
 	}
 	out := &protocol.RunCarryState{Mode: string(st.Mode)}
 	root := run.ID

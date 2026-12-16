@@ -31,6 +31,12 @@ type CarryStore interface {
 	CarryTree(ctx context.Context, root domain.RunID) ([]domain.RunID, error)
 	// GetPause returns member's Pause, nil when not paused.
 	GetPause(ctx context.Context, member domain.MemberID) (*Pause, error)
+	// InCarryScope reports whether run, or its tree's root, is carried or
+	// started a sandbox confined; no statement.
+	InCarryScope(run domain.RunID) bool
+	// CarriesNothing reports whether nothing on the store is carried,
+	// started confined or writes as carried; no statement.
+	CarriesNothing() bool
 	// GetScopePause returns the Pause of scope, nil when none holds.
 	GetScopePause(ctx context.Context, scope string) (*ScopedPause, error)
 	// SetUpAt returns when member set up their Assistant; ok is false

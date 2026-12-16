@@ -870,14 +870,17 @@ func (s *Scheduler) checkoutResetAfter(ctx context.Context, run domain.RunID) (s
 	return string(newest.Sandbox) + "@" + strconv.FormatInt(newest.StartedAt.UnixNano(), 10), nil
 }
 
-// noteCheckoutReset writes, once, timeline notes on what the reset of
-// each of run's checkouts after a confined sandbox did, a checkout at a
-// time, named by its path in the session when the session has more than
-// one: the keys and paths it removed, never a value, past maxNamedLeftOut
+// noteCheckoutReset writes, once, for a run in the carry scope, timeline
+// notes on what the reset of each of run's checkouts after a confined
+// sandbox did, a checkout at a time, named by its path in the session when
+// the session has more than one: the keys and paths it removed, never a value, past maxNamedLeftOut
 // counted, then every one of its sentences, such as where it moved
 // something and the command that puts it back, maxNamedLeftOut sentences
 // to a note at most.
 func (s *Scheduler) noteCheckoutReset(ctx context.Context, run *domain.Run) {
+	if !s.carryScoped(run.ID) {
+		return
+	}
 	checkouts := append([]domain.RunRepo{{Key: run.ID, Path: domain.PrimaryRepoPath}}, run.Extras...)
 	for _, c := range checkouts {
 		got, err := s.cfg.Git.TakeCheckoutReset(c.Key)

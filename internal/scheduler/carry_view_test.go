@@ -672,3 +672,33 @@ func TestResetNotesGiveEveryRestoreLineByCheckout(t *testing.T) {
 		t.Errorf("the note of a session with one checkout is %q, want its sentences alone", note)
 	}
 }
+
+// TestResetNotesAreReadOnlyInTheCarryScope holds that a run outside the
+// carry scope takes no reset of its checkouts, and one that started a
+// sandbox confined takes it.
+func TestResetNotesAreReadOnlyInTheCarryScope(t *testing.T) {
+	t.Parallel()
+	confiner := &fakeConfiner{}
+	e := newTestEnv(t, func(cfg *Config) { cfg.Carry = confiner })
+	run := &domain.Run{ID: "run-ordinary", WorkspaceID: e.ws.ID}
+	e.git.mu.Lock()
+	e.git.resetRemoved = map[domain.RunID]guest.Reset{run.ID: {Removed: []string{"core.fsmonitor"}}}
+	e.git.mu.Unlock()
+	taken := func() bool {
+		e.git.mu.Lock()
+		defer e.git.mu.Unlock()
+		_, left := e.git.resetRemoved[run.ID]
+		return !left
+	}
+	e.sched.noteCheckoutReset(t.Context(), run)
+	if taken() {
+		t.Fatal("a run outside the carry scope took the reset of its checkout")
+	}
+	if err := confiner.Record(t.Context(), run.ID, carry.Confinement{Confined: true, Sandbox: "sbx-1"}); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.noteCheckoutReset(t.Context(), run)
+	if !taken() {
+		t.Error("a run that started a sandbox confined did not take the reset of its checkout")
+	}
+}
