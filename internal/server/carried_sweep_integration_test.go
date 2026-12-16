@@ -905,6 +905,19 @@ func TestCarriedTextSweep(t *testing.T) {
 			t.Fatalf("publish the root's note %q: %v", note, err)
 		}
 	}
+	// The reset of its checkout after a confined sandbox notes the paths
+	// it moved, and a failed one names a path in the status reason.
+	if _, err = srv.srv.Bus().Publish(ctx, events.Event{WorkspaceID: e.ws.ID, RunID: domain.RunID(root.ID),
+		Payload: events.TimelinePayload{Kind: events.TimelineNote, AgentNamed: true,
+			Message: "Agent settings file '.claude/" + transcript + "resetnote', new or changed since the base commit, was moved to '.git/cloudfield-set-aside-1/1'. " +
+				"Repository '" + transcript + "resetrepo/.git' was moved to '.git/cloudfield-set-aside-1/2'; mv -- '.git/cloudfield-set-aside-1/2' '" + transcript + "resetrepo/.git' puts it back."}}); err != nil {
+		t.Fatalf("publish the root's reset note: %v", err)
+	}
+	if _, err = srv.srv.Bus().Publish(ctx, events.Event{WorkspaceID: e.ws.ID, RunID: domain.RunID(root.ID),
+		Payload: events.RunStatusPayload{From: domain.RunRunning, To: domain.RunRunning, Activity: domain.ActivityWaiting,
+			Reason: domain.SandboxNotStartedReasonPrefix + "gitengine: " + domain.ResetFailed + " of session " + root.ID + ": compare '" + transcript + "resetfail' with its base commit: permission denied"}}); err != nil {
+		t.Fatalf("publish the root's failed reset: %v", err)
+	}
 	for _, p := range []events.Payload{
 		events.GitBranchRenamedPayload{From: "cloudfield/walrus-draft", To: "cloudfield/quokkabranch"},
 		events.GitBranchPayload{WorkspaceID: e.ws.ID, Branch: "cloudfield/quokkabranch", Commit: "abc123", Previous: "abc122"},
@@ -1075,6 +1088,9 @@ func TestCarriedTextSweep(t *testing.T) {
 		"run.status":       {owner["the event stream"], "wait"},
 		"an egress note":   {owner["the event stream"], "egress"},
 		"an endpoint note": {owner["the event stream"], "endpoint"},
+		"a reset note":     {owner["the event stream"], "resetnote"},
+		"a restore line":   {owner["the event stream"], "resetrepo"},
+		"a failed reset":   {owner["the event stream"], "resetfail"},
 		"terminal.history": {local(e.ada.id, protocol.MethodTerminalHistory, protocol.RunIDParams{RunID: child.RunID}), "terminal"},
 		"run.acp.history":  {local(e.ada.id, protocol.MethodRunACPHistory, protocol.RunACPHistoryParams{RunID: root.ID}), "acp"},
 		"run.acp.item":     {local(e.ada.id, protocol.MethodRunACPItem, protocol.RunACPItemParams{RunID: root.ID, Seq: 1}), "acp"},

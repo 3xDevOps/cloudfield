@@ -171,6 +171,7 @@ func TestSessionReasonIsTextTheSessionWrote(t *testing.T) {
 		{"agent: reading the logs", "", true},
 		{"You've hit your limit", "", true},
 		{"no update for 15m: waiting for the deploy", "", true},
+		{domain.SandboxNotStartedReasonPrefix + "gitengine: " + domain.ResetFailed + " of session run-1: compare 'chosen' with its base commit: denied", "", true},
 		{"a summary", domain.ActivityAnswered, true},
 		{"no update for 15m", "", false},
 		{domain.ReportedSuccessReason, "", false},

@@ -138,7 +138,7 @@ func (e *Engine) resetKept(ctx context.Context, key domain.RunID, checkout, orig
 		})
 	})
 	if err != nil {
-		return fmt.Errorf("gitengine: reset the git settings of session %s: %w", key, err)
+		return fmt.Errorf("gitengine: %s of session %s: %w", domain.ResetFailed, key, err)
 	}
 	meta.ResetAfter, meta.ResetRemoved, meta.ResetNotes = after, reset.Removed, reset.Notes
 	if err = e.writeRunMeta(key, meta); err != nil {
