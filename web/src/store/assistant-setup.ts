@@ -100,7 +100,7 @@ export function disarmSetup() {
   useSetupStore.setState({ armed: false })
 }
 
-/** Ends the setup for this visit: a sent prompt goes to the conversation, with the default in place. */
+/** Ends the setup for this visit: a sent prompt goes to the conversation, and no level is set. */
 export function dismissSetup() {
   useSetupStore.setState({ dismissed: true, reviewing: false })
 }

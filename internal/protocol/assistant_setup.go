@@ -170,6 +170,9 @@ type SetupRecord struct {
 	ShownAt     string   `json:"shown_at"`
 	AnsweredAt  string   `json:"answered_at,omitempty"`
 	ChangedAt   string   `json:"changed_at"`
+	// SetUpAt is the first save with outcome defaults, answered or kept;
+	// a level is saved only after it.
+	SetUpAt string `json:"set_up_at,omitempty"`
 }
 
 // SetupSaveParams saves the setup against the versions the client read.

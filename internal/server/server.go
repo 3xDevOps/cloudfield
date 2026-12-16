@@ -375,6 +375,22 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		return nil, err
 	}
 	s.db.SetAssistantMemory(cfg.AssistantMemory)
+	memoryNeverOn := false
+	if !cfg.AssistantMemory {
+		used, uerr := s.db.AssistantMemoryUsed(ctx)
+		if uerr != nil {
+			return nil, fmt.Errorf("server: %w", uerr)
+		}
+		memoryNeverOn = !used
+	}
+	// Carried answers take effect only where the Assistant checks the
+	// member's rules: assistant-memory is on, or its store was used. Where
+	// they do not, no step is on, so a level's grants pass nothing; every
+	// part takes this handle.
+	carryAnswers := cfg.AssistantCarryAnswers && !memoryNeverOn
+	if !carryAnswers {
+		s.db = s.db.WithStepsOn([]int{})
+	}
 	preferences := preference.New(s.db, filepath.Join(cfg.DataDir, "preference-tombstones"))
 	s.prefs = preferences
 	if _, err = preferences.Restore(ctx); err != nil {
@@ -709,13 +725,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	// as if M1 were not there.
 	memory := assistant.StoreMemory{DB: s.db}
 	assistantCfg.MemoryIndex = memory
-	if !cfg.AssistantMemory {
-		used, uerr := s.db.AssistantMemoryUsed(ctx)
-		if uerr != nil {
-			return nil, fmt.Errorf("server: %w", uerr)
-		}
-		assistantCfg.MemoryNeverOn = !used
-	}
+	assistantCfg.MemoryNeverOn = memoryNeverOn
 	sshCfg.Services.MemberRules = s.db
 	if cfg.AssistantMemory {
 		assistantCfg.MemoryStore = memory
@@ -728,9 +738,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	sshCfg.Services.Log = cfg.Log
 	sshCfg.Services.Preferences = preferences
 	sshCfg.EdgeReviewer = cfg.EdgeReviewer
-	// Carried answers take effect only where the Assistant checks the
-	// member's rules: assistant-memory is on, or its store was used.
-	sshCfg.CarryAnswers = cfg.AssistantCarryAnswers && !assistantCfg.MemoryNeverOn
+	sshCfg.CarryAnswers = carryAnswers
 	if sshCfg.CarryAnswers {
 		sshCfg.Setup = sshd.StoreSetup{DB: s.db, MemoryOn: cfg.AssistantMemory}
 	} else if cfg.AssistantCarryAnswers {

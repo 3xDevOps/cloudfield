@@ -250,9 +250,10 @@ place of that question, the first time you open it after sign-in: how much the
 Assistant does without asking and what it always asks you first, checked
 against your [rules](assistant-memory.md#settings--rules). The option takes
 effect only on a server that checks rules.
-Closing it or
-**Use defaults for now** keeps **Carry it end to end**, or the most your team
-allows where it caps that everywhere; it shows once more on your next visit. An
+Closing it sets
+no level. **Use defaults for now** sets **Carry it end to end**, or the most
+your team allows where it caps that everywhere. Either way it shows once more
+on your next visit. An
 open with a card waiting, or from a notification, leaves it for the next. A
 member who used the Assistant before gets a card instead, **Review how I work**
 or **Keep current settings**, and nothing changes until they save. Only you save
@@ -1082,10 +1083,14 @@ since is refused as a conflict that carries it), `delegate.scope.pause` and
 `ceiling.set` takes `level` or `capabilities`. Raising your own level also
 needs a signed-in device and is refused with `changing what the Assistant may
 do without asking needs the Cloudfield app or CLI on a signed-in device`;
-lowering it does not. With `assistant-carry-answers` off, `assistant.level.set`
-and `delegate.scope.pause` are refused with `carrying is not switched on on
-this server (assistant-carry-answers)`; `delegate.scope.resume` still lifts a
-Pause. On the tailnet dashboard, **Settings > Assistant > How
+lowering it does not. A level is saved only after you set up your Assistant;
+before that `assistant.level.set` is refused with `set up your Assistant
+first`. With `assistant-carry-answers` off, or where it takes no effect,
+`assistant.level.get`, `assistant.level.set` and `delegate.scope.pause` are
+refused with `carrying is not switched on on this server
+(assistant-carry-answers)`, a grant a level wrote passes nothing, and
+`cfd grant show` prints that refusal on its `level` line. Grants you set by
+capabilities still hold, and `delegate.scope.resume` still lifts a Pause. On the tailnet dashboard, **Settings > Assistant > How
 I work** offers only your level and those below it.
 
 With an `answer.questions` grant, the assistant answers a question your own

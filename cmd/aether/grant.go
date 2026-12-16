@@ -75,10 +75,12 @@ func grantShow(args []string) error {
 		}
 		if got.Grant != nil && got.Grant.Level != "" {
 			var level protocol.AssistantLevelGetResult
-			if err := c.Call(protocol.MethodAssistantLevelGet, protocol.AssistantLevelGetParams{Limit: 1}, &level); err != nil {
+			var rpc *protocol.Error
+			if err := c.Call(protocol.MethodAssistantLevelGet, protocol.AssistantLevelGetParams{Limit: 1}, &level); errors.As(err, &rpc) && rpc.Code == protocol.CodeUnavailable {
+				fmt.Printf("level      %s\n", rpc.Message)
+			} else if err != nil {
 				return err
-			}
-			if line := describeLevel(level, ws); line != "" {
+			} else if line := describeLevel(level, ws); line != "" {
 				fmt.Printf("level      %s\n", line)
 			}
 		}

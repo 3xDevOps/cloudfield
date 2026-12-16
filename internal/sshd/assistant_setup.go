@@ -305,6 +305,9 @@ func setupRecord(r *store.SetupRecord, level string) protocol.SetupRecord {
 	if r.AnsweredAt != nil {
 		out.AnsweredAt = r.AnsweredAt.UTC().Format(time.RFC3339)
 	}
+	if r.SetUpAt != nil {
+		out.SetUpAt = r.SetUpAt.UTC().Format(time.RFC3339)
+	}
 	return out
 }
 
@@ -402,10 +405,10 @@ func (s *Server) assistantSetupSave(ctx context.Context, member domain.MemberID,
 				save.Chips = append(save.Chips, r.Key)
 			}
 		}
-	case protocol.SetupShown:
+	case protocol.SetupDefaults:
 		// The default applies only to a member with no level: one set in
-		// Settings before the first show stays.
-		if x.record == nil && x.level == "" {
+		// Settings before stays.
+		if x.level == "" {
 			l := setup.Level(x.form.Prefill.Level, p.LevelVersion, x.form.Steps, "setup_defaults", fmt.Sprintf("setup:v%d:q2", setup.FormVersion))
 			save.Level = &l
 		}

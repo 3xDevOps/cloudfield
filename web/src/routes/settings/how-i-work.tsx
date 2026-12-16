@@ -124,9 +124,11 @@ function LevelEditor({ read, base, onSaved, onCancel }: { read: LevelGetResult; 
  * The member's level, where a cap, a Pause or a revoked grant changes it, why the team's limit applies, and each change
  * with its words.
  */
-function LevelRows({ identity, generation, options, onSaved }: {
+function LevelRows({ identity, generation, setUp, options, onSaved }: {
   identity: string | null
   generation: number
+  /** Whether the member saved the setup; the server saves a level only after it. */
+  setUp: boolean
   /** The setup's level options, whose caps say why a saved level is lowered. */
   options: SetupOption[]
   onSaved: () => void
@@ -163,7 +165,7 @@ function LevelRows({ identity, generation, options, onSaved }: {
         label="Level"
         help={levelHelp(read)}
         stackControl
-        control={editBase === null && <Button size="sm" variant="secondary" onClick={() => setEditBase(read.level?.version ?? 0)}>Change</Button>}
+        control={setUp && editBase === null && <Button size="sm" variant="secondary" onClick={() => setEditBase(read.level?.version ?? 0)}>Change</Button>}
       >
         {lines.length > 0 && <ul className="flex flex-col gap-0.5 text-ui-sm text-muted">{lines.map((l) => <li key={l}>{l}</li>)}</ul>}
         {cap && <CapLine cap={cap} />}
@@ -228,7 +230,7 @@ function HowIWork({ identity }: { identity: string | null }) {
   }, [on, load, generation])
 
   if (!on) return null
-  const answered = form?.record && form.record.outcome !== 'card_shown'
+  const answered = !!form?.record?.set_up_at
   const review = () => {
     setNotice(null)
     setOpen(true)
@@ -240,7 +242,7 @@ function HowIWork({ identity }: { identity: string | null }) {
           <Callout role="status" tone="neutral" className="text-ui-sm">The Assistant is off. What you save here applies once you turn it on.</Callout>
         </div>
       )}
-      <LevelRows identity={identity} generation={generation} onSaved={saved}
+      <LevelRows identity={identity} generation={generation} onSaved={saved} setUp={answered}
         options={form?.questions.find((q) => q.kind === 'level')?.options ?? []} />
       {form && form.ordinary.length > 0 && !open && (
         <SettingRow label="Ordinary sessions"><OrdinaryLines lines={form.ordinary} /></SettingRow>

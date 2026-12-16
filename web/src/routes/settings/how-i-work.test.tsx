@@ -46,7 +46,7 @@ const form: SetupForm = {
   locked: {},
   rules_digest: 'r1',
   record: { version: 2, form_version: 1, path: 'new', outcome: 'defaults', level: 'carry', chips: [], offers: 1, via: 'dashboard',
-    shown_at: '2026-12-15T10:00:00Z', changed_at: '2026-12-15T10:00:00Z' },
+    shown_at: '2026-12-15T10:00:00Z', changed_at: '2026-12-15T10:00:00Z', set_up_at: '2026-12-15T10:00:00Z' },
 }
 
 function show(features: string[], gateway: 'remote' | 'server' = 'remote') {
@@ -178,6 +178,15 @@ describe('How I work', () => {
     expect((screen.getByRole('radio', { name: /^Carry it end to end/ }) as HTMLButtonElement).disabled).toBe(false)
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(levelApi.set).toHaveBeenCalledWith('carry', 3)
+  })
+
+  it('offers no level change before the setup is saved', async () => {
+    vi.mocked(setupApi.get).mockResolvedValue({ ...form, record: { ...form.record!, outcome: 'shown', set_up_at: undefined } })
+    vi.mocked(levelApi.get).mockResolvedValue({ ...level, level: null, changes: [] })
+    show(['assistant-carry-answers'])
+    expect(await screen.findByRole('button', { name: 'Answer them now' })).toBeDefined()
+    await waitFor(() => expect(screen.getByText('No changes yet.')).toBeDefined())
+    expect(screen.queryByRole('button', { name: 'Change' })).toBeNull()
   })
 
   it('offers only lower levels where no device is signed in, and says why', async () => {

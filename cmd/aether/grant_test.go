@@ -147,6 +147,25 @@ func TestGrantLevelAndScopeCommands(t *testing.T) {
 	}
 }
 
+// TestGrantShowWithCarryingOff: where the server refuses the level as
+// unavailable, grant show prints that refusal on the level line and goes on.
+func TestGrantShowWithCarryingOff(t *testing.T) {
+	off := "assistant.level.get: carrying is not switched on on this server (assistant-carry-answers)"
+	fakeLinkedServer(t, map[string]*fakeReply{
+		protocol.MethodWorkspaceList: {result: protocol.WorkspaceListResult{Workspaces: []protocol.Workspace{{ID: "ws-1", Name: "shop"}}}},
+		protocol.MethodGrantGet: {result: protocol.GrantGetResult{Grant: &protocol.Grant{ID: "grant-1", WorkspaceID: "ws-1", Version: 3,
+			Capabilities: []string{"observe"}, Level: "carry", LevelVersion: 3}}},
+		protocol.MethodAssistantLevelGet: {err: &protocol.Error{Code: protocol.CodeUnavailable, Message: off}},
+		protocol.MethodCeilingGet:        {result: protocol.CeilingResult{}},
+	})
+	out, err := captureStdout(t, func() error { return runGrant([]string{"show"}) })
+	for _, want := range []string{"level      " + off + "\n", "my pause   off\n"} {
+		if err != nil || !strings.Contains(out, want) {
+			t.Fatalf("grant show = %q, %v; want %q", out, err, want)
+		}
+	}
+}
+
 func TestDescribeLevelNamesAGrantSetByCapabilities(t *testing.T) {
 	l := protocol.AssistantLevelGetResult{Level: &protocol.AssistantLevel{Level: "carry", Version: 2},
 		Workspaces: []protocol.AssistantLevelWorkspace{{WorkspaceID: "ws-1", Effective: "capabilities"}, {WorkspaceID: "ws-2", Effective: "carry"}}}

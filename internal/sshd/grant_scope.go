@@ -61,6 +61,9 @@ func scopePauseWire(p *store.ScopedPause) protocol.DelegateScopePause {
 }
 
 func (s *Server) assistantLevelGet(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	if !s.cfg.CarryAnswers {
+		return nil, carryOff(protocol.MethodAssistantLevelGet)
+	}
 	p, perr := decodeParams[protocol.AssistantLevelGetParams](raw)
 	if perr != nil {
 		return nil, perr
@@ -149,6 +152,16 @@ func (s *Server) assistantLevelSet(ctx context.Context, member domain.MemberID, 
 	level := store.Level(p.Level)
 	if level.Rank() < 0 {
 		return nil, invalidParams("unknown level " + p.Level + "; levels are " + joinLevels())
+	}
+	setUp := false
+	if trees, ok := s.cfg.Store.(carriedTrees); ok {
+		var err error
+		if _, setUp, err = trees.SetUpAt(ctx, member); err != nil {
+			return nil, rpcError(err)
+		}
+	}
+	if !setUp {
+		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: protocol.MethodAssistantLevelSet + ": set up your Assistant first"}
 	}
 	st := s.cfg.Store
 	cur, err := st.MemberLevel(ctx, member)
