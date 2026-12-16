@@ -35,10 +35,8 @@ Release branch `cloudfield/c1b-answers` is at `0ce73bd48` and holds main `4ad58e
 | 35 | in chat | in chat | waits on the owner |
 | 51 | A carried session's question goes to whoever holds control of the session. When that is not the tree's owner and the controller's Assistant is refused, who is pushed at once? | The controller, in person, at once, with the waited time shown; the owner sees the question when they hold control or nobody does. The alternative also pushes the owner and lists it on their Needs you with a reason to take control first. | open |
 | 44 | Where do a widening rule's classes live: a table beside the rule, or a field of the rule's predicate? | A table beside the rule, in this release's own migration; moved to the predicate before widenings ship if the rules' owner prefers it. | with the rules' owner |
-| 56 | A start request is pushed at once and again after 30 minutes. Does it wait, like other pushes, while the dashboard is open and during quiet hours? | It waits in both cases, and the guide says so: an open dashboard already shows the request, and quiet hours are the person's own setting. | new |
-| 57 | A member whose Assistant is paused launches a session. Is that session carried from launch (and shown as paused), or left uncarried? | Carried and shown as paused: a Pause stops acting, not marking, and resuming then needs no further step. | new, built as the pick |
 
-Ruled since the last list: 43 (the lead's pick, refined: where memory is on now or was used before), 47 (yes), 39, 45, 48, 49 and 50 (the lead's picks), 46 (build it), and a signed-in device for allowing a force-push or a merge on a carried session (build it).
+Ruled since the last list: 56 (the lead's pick, with three conditions: shown in Needs you at once while the dashboard is open; pushed at once when quiet hours end; the waited time shown), 57 (the lead's pick; the strip says in plain words that nothing is answered while paused), 43 (the lead's pick, refined: where memory is on now or was used before), 47 (yes), 39, 45, 48, 49 and 50 (the lead's picks), 46 (build it), and a signed-in device for allowing a force-push or a merge on a carried session (build it).
 
 ## Wording awaiting a ruling
 
