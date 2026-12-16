@@ -187,13 +187,14 @@ func newSetupEnvWith(t *testing.T, on bool, mod func(*Config)) *setupEnv {
 		c.Services.Push = countingPush{informed: se.informed}
 	})
 	se.fake.db = se.e.db
-	se.dev = registerSetupDevice(t, se.e, se.e.member.ID, "laptop")
+	se.dev = registerSetupDevice(t, se.e, se.e.member.ID)
 	return se
 }
 
 // registerSetupDevice signs a made-up device in for m and returns its id.
-func registerSetupDevice(t *testing.T, e *testEnv, m domain.MemberID, label string) domain.DeviceID {
+func registerSetupDevice(t *testing.T, e *testEnv, m domain.MemberID) domain.DeviceID {
 	t.Helper()
+	const label = "laptop"
 	ctx := context.Background()
 	ids := identities(t, e)
 	subject := "setup-" + label + "-" + string(m)
@@ -979,5 +980,53 @@ func TestSetupRulesReadOnlyWhileMemoryIsOff(t *testing.T) {
 	res, perr = se.save(se.device(m), m, saveParams(f, res.Record.Version, "answered", &protocol.SetupAnswers{Level: setup.LevelRoutine, Chips: []string{"ci"}}))
 	if perr != nil || res.State != protocol.SetupStateSaved || !slices.Equal(res.Record.Chips, []string{"ci"}) || se.fake.offRules["rule-ci-Ask me first about CI changes"] {
 		t.Fatalf("level change with memory off = %+v, %v; want saved with the CI rule kept", res, perr)
+	}
+}
+
+// TestSetupShownCarriesNothingUntilAccepted: through the setup methods and
+// the store, a show saves no level and no workspace grant, the two a launch
+// needs to be carried; Use defaults saves both, and a later show keeps them.
+func TestSetupShownCarriesNothingUntilAccepted(t *testing.T) {
+	t.Parallel()
+	se := newSetupEnv(t, true)
+	se.e.srv.cfg.Setup = StoreSetup{DB: se.e.db, MemoryOn: true}
+	m, ws := se.e.member.ID, se.e.run.WorkspaceID
+	ctx := t.Context()
+	if err := se.e.db.GrantWorkspace(ctx, ws, m, ""); err != nil {
+		t.Fatal(err)
+	}
+	carries := func() bool {
+		t.Helper()
+		level, err := se.e.db.MemberLevel(ctx, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g, err := se.e.db.GetGrant(ctx, m, ws)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			t.Fatal(err)
+		}
+		return level != nil && g != nil && !g.Revoked && slices.Contains(g.Capabilities, store.CapAnswerQuestions)
+	}
+	if _, perr := se.save(se.device(m), m, saveParams(se.get(t, m), 0, "shown", nil)); perr != nil {
+		t.Fatal(perr)
+	}
+	if carries() {
+		t.Fatal("a shown setup saved a level and a grant that carry a launch")
+	}
+	if _, perr := se.save(se.device(m), m, saveParams(se.get(t, m), 1, "defaults", nil)); perr != nil {
+		t.Fatal(perr)
+	}
+	if !carries() {
+		t.Fatal("Use defaults saved no level or grant to carry a launch")
+	}
+	before, err := se.e.db.MemberLevel(ctx, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := se.save(se.device(m), m, saveParams(se.get(t, m), 2, "shown", nil)); perr != nil {
+		t.Fatal(perr)
+	}
+	if after, aerr := se.e.db.MemberLevel(ctx, m); aerr != nil || after.Version != before.Version || after.Level != before.Level || !carries() {
+		t.Fatalf("level after a second show = %+v, %v; want %+v kept", after, aerr, before)
 	}
 }

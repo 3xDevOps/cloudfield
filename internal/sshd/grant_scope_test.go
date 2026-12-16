@@ -148,7 +148,7 @@ func TestAssistantLevelSetAndGet(t *testing.T) {
 	ws := string(e.run.WorkspaceID)
 	member := e.member.ID
 	setUp(t, e, member, time.Now())
-	ctx := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: member, device: registerSetupDevice(t, e, member, "laptop")})
+	ctx := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: member, device: registerSetupDevice(t, e, member)})
 	call := func(method string, params, out any) *protocol.Error {
 		t.Helper()
 		raw, err := json.Marshal(params)
@@ -339,7 +339,7 @@ func TestAssistantLevelRaiseNeedsDevice(t *testing.T) {
 	e := newScopedTestEnv(t, carryAnswersOn)
 	member := e.member.ID
 	setUp(t, e, member, time.Now())
-	device := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: member, device: registerSetupDevice(t, e, member, "laptop")})
+	device := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: member, device: registerSetupDevice(t, e, member)})
 	noDevice := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: member})
 	set := func(ctx context.Context, level string, base int) *protocol.Error {
 		t.Helper()
@@ -380,7 +380,7 @@ func TestCarryOffRefusesLevelAndPause(t *testing.T) {
 	t.Parallel()
 	e := newScopedTestEnv(t, nil)
 	admin := e.member.ID
-	ctx := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: admin, device: registerSetupDevice(t, e, admin, "laptop")})
+	ctx := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: admin, device: registerSetupDevice(t, e, admin)})
 	call := func(method string, params any) *protocol.Error {
 		t.Helper()
 		raw, err := json.Marshal(params)
@@ -420,7 +420,7 @@ func TestAssistantLevelNeedsSetup(t *testing.T) {
 	t.Parallel()
 	e := newScopedTestEnv(t, carryAnswersOn)
 	member := e.member.ID
-	ctx := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: member, device: registerSetupDevice(t, e, member, "laptop")})
+	ctx := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: member, device: registerSetupDevice(t, e, member)})
 	set := func() *protocol.Error {
 		t.Helper()
 		raw, err := json.Marshal(protocol.AssistantLevelSetParams{Level: "ask_everything"})
