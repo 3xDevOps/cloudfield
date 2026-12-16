@@ -27,7 +27,7 @@ func init() {
 		if !ok {
 			return nil, errors.New("push: the store does not keep held pushes")
 		}
-		holder := &carry.Holder{Store: holds}
+		holder := &carry.Holder{Store: holds, Carry: d.SSH.Carry}
 		cfg := push.Config{
 			Holds:     pushHolds(holder),
 			Store:     st,

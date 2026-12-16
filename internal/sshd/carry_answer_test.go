@@ -3,6 +3,7 @@ package sshd
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -15,7 +16,8 @@ import (
 // TestAnOutsideAgentAnswersNoCarriedQuestion: the Assistant and the
 // connector of the member who controls a carried session, outside its
 // tree, are refused with the line an answer to its questions and its
-// permission requests; before the tree is carried they answer its
+// permission requests; the question stays on the controller's Needs you,
+// waiting since it was asked. Before the tree is carried they answer its
 // questions, and the controller in person answers as before.
 func TestAnOutsideAgentAnswersNoCarriedQuestion(t *testing.T) {
 	c := newLiftEnv(t)
@@ -55,8 +57,15 @@ func TestAnOutsideAgentAnswersNoCarriedQuestion(t *testing.T) {
 		if perr := answer(caller, id); perr == nil || perr.Code != protocol.CodeDenied || perr.Message != line {
 			t.Errorf("%s answers the carried session's question = %v, want CodeDenied with the line", who, perr)
 		}
-		if q, err := c.db.QuestionByID(t.Context(), id); err != nil || q.State != protocol.QuestionOpen {
-			t.Errorf("the question after %s's answer = %+v, %v; want it open", who, q, err)
+		q, err := c.db.QuestionByID(t.Context(), id)
+		if err != nil || q.State != protocol.QuestionOpen {
+			t.Fatalf("the question after %s's answer = %+v, %v; want it open", who, q, err)
+		}
+		listed := slices.ContainsFunc(attentionResult(t, c.testEnv, bob.ID).Items, func(it protocol.AttentionItem) bool {
+			return it.Kind == protocol.AttentionKindAsk && it.Question != nil && it.Question.ID == id && it.Since == since(&q.CreatedAt)
+		})
+		if !listed {
+			t.Errorf("Bob's Needs you after %s was refused holds no ask item for %s waiting since it was asked", who, id)
 		}
 		if _, perr := caller.Call(turn, protocol.MethodRunInputRespond, respond); perr == nil || perr.Code != protocol.CodeDenied || perr.Message != line {
 			t.Errorf("%s answers the carried session's permission request = %v, want CodeDenied with the line", who, perr)

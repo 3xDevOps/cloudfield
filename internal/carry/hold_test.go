@@ -423,3 +423,22 @@ func TestCanaryAbsentFromForgeAndWakeErrors(t *testing.T) {
 		t.Fatalf("kept wake error = %q", h.ReleasedError)
 	}
 }
+
+// TestNoHoldForAMemberOutsideACarriedTree: a carried session's question is
+// pushed at once to a member whose agents do not read the session, and held
+// for the tree's owner, whose Assistant may answer it.
+func TestNoHoldForAMemberOutsideACarriedTree(t *testing.T) {
+	ctx := context.Background()
+	f := newHoldFix(t)
+	f.holder.Carry = f.svc
+	if _, err := f.fixture.db.AdoptCarriedTrees(ctx, f.owner.ID, []domain.RunID{f.run.ID}, "dev-test", f.now); err != nil {
+		t.Fatal(err)
+	}
+	need := f.question("q1", f.now, 0)
+	if d, err := f.holder.Decide(ctx, f.other.ID, f.run, need); err != nil || !d.Until.IsZero() || d.Code != carry.CodeOutsideTree {
+		t.Fatalf("Decide for a member outside the tree = %+v, %v; want push now with code %q", d, err, carry.CodeOutsideTree)
+	}
+	if d, err := f.holder.Decide(ctx, f.owner.ID, f.run, need); err != nil || d.Until.IsZero() {
+		t.Fatalf("Decide for the tree's owner = %+v, %v; want it held", d, err)
+	}
+}

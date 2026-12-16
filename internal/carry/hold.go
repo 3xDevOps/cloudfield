@@ -26,6 +26,9 @@ const (
 	CodeNotRouted = "not_routed"
 	// CodeTooLate: the claim time is not after now.
 	CodeTooLate = "too_late"
+	// CodeOutsideTree: the member's agents do not read the carried
+	// session, so their Assistant cannot answer it.
+	CodeOutsideTree = "outside_tree"
 )
 
 const (
@@ -98,7 +101,10 @@ type HoldDecision struct {
 // may answer it, and releases it. Recheck has the push path read run
 // again; Now defaults to time.Now.
 type Holder struct {
-	Store   HoldStore
+	Store HoldStore
+	// Carry decides which agents read a carried session; nil reads every
+	// session as readable.
+	Carry   *Service
 	Wakes   WakeStatus
 	Events  EventRoutes
 	Passes  Passer
@@ -127,7 +133,8 @@ func (h *Holder) Hold(ctx context.Context, member domain.MemberID, run *domain.R
 // while it is holding, its until has not passed and its question did not
 // change; one whose until passed or whose question changed is released.
 // A need with no row is held only when it is an open question or a
-// permission request outside a carry request, a wake can run, its event
+// permission request outside a carry request, the member's agents read its
+// session, a wake can run, its event
 // is routed to a wake, the grant could pass it and its claim time is
 // after now. Any read error means push now.
 func (h *Holder) Decide(ctx context.Context, member domain.MemberID, run *domain.Run, need HoldNeed) (HoldDecision, error) {
@@ -146,6 +153,8 @@ func (h *Holder) Decide(ctx context.Context, member domain.MemberID, run *domain
 		return HoldDecision{Code: CodeNeedKind}, nil
 	case !h.Wired():
 		return HoldDecision{Code: CodeUnwired}, nil
+	case !h.Carry.Readable(ctx, Viewer{Member: member}, run.ID):
+		return HoldDecision{Code: CodeOutsideTree}, nil
 	}
 	if need.Question != "" {
 		if item.Question, err = h.Store.QuestionByID(ctx, need.Question); err != nil {
