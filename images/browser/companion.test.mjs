@@ -666,6 +666,43 @@ test('a page reads as loading until its new document commits and its title is re
   assert.deepEqual([loaded.loading, loaded.title], [false, 'Slow page'], 'a loaded page reads as loading or without its title');
 });
 
+test('the page list read beside a close or a reset shows each page whole, from one browser session', { timeout: 120000 }, async (t) => {
+  const { call, origin } = await liveCompanion(t, (request, response) => {
+    response.setHeader('Content-Type', 'text/html');
+    response.end('<!doctype html><title>Page</title>page');
+  });
+  const { page: kept } = await call('/command', { operation: 'open', url: origin, width: 800, height: 600 });
+  const whole = (list) => {
+    for (const entry of list.pages) {
+      assert.equal(entry.session_id, list.session_id, 'a listed page came from another browser session');
+      assert.ok(entry.page_id && Number.isSafeInteger(entry.page_revision) && typeof entry.url === 'string', 'a listed page was not whole');
+    }
+    return list;
+  };
+  const beside = async (command) => {
+    const lists = [];
+    let done = false;
+    const ended = command().finally(() => { done = true; });
+    while (!done) lists.push(whole(await call('/command', { operation: 'pages' })));
+    await ended;
+    return lists;
+  };
+  for (let i = 0; i < 5; i++) {
+    const { page } = await call('/command', { operation: 'open', url: origin, width: 800, height: 600 });
+    const lists = await beside(() => call('/command', { ...page, operation: 'close' }));
+    assert.ok(lists.length > 0);
+    assert.ok(lists.every((list) => list.pages.some((entry) => entry.page_id === kept.page_id)), 'a close of another page hid the kept page');
+    assert.ok(!whole(await call('/command', { operation: 'pages' })).pages.some((entry) => entry.page_id === page.page_id), 'a closed page was still listed');
+  }
+  const lists = await beside(() => call('/command', { operation: 'reset', session_id: kept.session_id }));
+  const after = whole(await call('/command', { operation: 'pages' }));
+  assert.notEqual(after.session_id, kept.session_id, 'the reset kept the browser session');
+  for (const list of lists) {
+    if (list.session_id === kept.session_id) assert.ok(list.pages.some((entry) => entry.page_id === kept.page_id), 'a list of the old session missed its page');
+    else assert.equal(list.session_id, after.session_id, 'a list read during the reset named a third session');
+  }
+});
+
 test('inspect describes the element under a point without touching the page or returning form values', { timeout: 120000 }, async (t) => {
   const { session, origin, call } = await liveCompanion(t, `<!doctype html><title>Inspect fixture</title>
     <style>body{margin:0;font:14px sans-serif}button,ul,form,iframe,#host,#many{position:absolute;margin:0;padding:0}li{height:20px;list-style:none}</style>
