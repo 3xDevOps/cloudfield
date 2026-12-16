@@ -733,14 +733,14 @@ func TestDailyBrowserBatchSendsTheCardSteps(t *testing.T) {
 	browserFree(t, e, browserOne)
 
 	closeCard := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveBrowserClose, RunID: string(e.run.ID)})
-	if closeCard.Card.Title != "Close the browser in "+push.RunTitle(e.run) {
+	if closeCard.Card.Title != "Close the browser" || closeCard.Card.Target.Label != push.RunTitle(e.run) {
 		t.Fatalf("close card title = %q", closeCard.Card.Title)
 	}
 	if _, perr = runDrive(t, e, e.member.ID, "card-close", closeCard, closeCard.Params); perr != nil {
 		t.Fatalf("approved close = %+v", perr)
 	}
 	open := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveBrowserOpen, RunID: string(e.run.ID), URL: "http://localhost:3000/"})
-	if open.Card.Title != "Open the browser in "+push.RunTitle(e.run) {
+	if open.Card.Title != "Open the browser" || open.Card.Target.Label != push.RunTitle(e.run) {
 		t.Fatalf("open card title = %q", open.Card.Title)
 	}
 	if out, perr = runDrive(t, e, e.member.ID, "card-open", open, open.Params); perr != nil || out.Done != 1 {

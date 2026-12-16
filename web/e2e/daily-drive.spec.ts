@@ -170,7 +170,7 @@ const browserCard: Card = {
   input: { action: 'browser_steps', run_id: runID, steps: [{ kind: 'click', role: 'button', name: 'Sign in' }, { kind: 'wait', condition: 'text', match: 'Signed in' }] },
   summary: `Use the browser in session ${runID}`,
   daily: {
-    title: `Use the browser in ${label}`,
+    title: 'Use the browser',
     target: { kind: 'run', id: runID, label },
     lines: [{ label: 'Session', value: 'yours' }, { label: 'Page', value: 'http://localhost:3000/login' }, { label: 'Title', value: 'Sign in' }],
     body: { kind: 'table', label: 'Steps', rows: [['Step', 'Exactly what is sent'], ['1', 'click: button Sign in'], ['2', 'wait for text: "Signed in"']] },

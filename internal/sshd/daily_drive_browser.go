@@ -101,7 +101,7 @@ func (s *Server) browserCard(ctx context.Context, member domain.MemberID, c *dri
 		{Name: "page_revision", Label: "Page revision", Value: strconv.FormatUint(c.browser.page.PageRevision, 10)},
 	}
 	if p.Action == protocol.DailyDriveBrowserClose {
-		c.titleIn("Close the browser in ")
+		c.card.Title = "Close the browser"
 		c.card.Confirm = "Close browser"
 		c.card.Lost = "the page closes, with anything typed in it and not saved."
 		return nil
@@ -133,7 +133,7 @@ func (s *Server) browserCard(ctx context.Context, member domain.MemberID, c *dri
 	if perr = hostLines(c, urls...); perr != nil {
 		return perr
 	}
-	c.titleIn("Use the browser in ")
+	c.card.Title = "Use the browser"
 	c.card.Confirm = "Use the browser"
 	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyTable, Label: "Steps", Rows: rows}
 	return nil
@@ -150,7 +150,7 @@ func browserOpenCard(c *driveChange) *protocol.Error {
 	if perr := driveURL("browser_open opens", c.p.URL); perr != nil {
 		return perr
 	}
-	c.titleIn("Open the browser in ")
+	c.card.Title = "Open the browser"
 	c.card.Confirm = "Open browser"
 	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyText, Label: "URL", Text: c.p.URL}
 	browser, incarnation := "Not started; opening starts it", "none"

@@ -167,14 +167,6 @@ type driveChange struct {
 	browser   driveBrowserView
 	captures  []protocol.DevArtifact
 	confirmed bool
-	// titled is the card's title before the session's title, which the
-	// card's title ends with; empty when it shows none.
-	titled string
-}
-
-// titleIn titles the card title followed by the session's title.
-func (c *driveChange) titleIn(title string) {
-	c.titled, c.card.Title = title, title+c.card.Target.Label
 }
 
 // incarnation is the terminal's or browser's incarnation the card pins.
@@ -302,9 +294,6 @@ func (s *Server) dailyDrive(ctx context.Context, member domain.MemberID, raw jso
 func drivePin(c *driveChange) string {
 	card := c.card
 	card.Target.Label = ""
-	if c.titled != "" {
-		card.Title = c.titled
-	}
 	return protocol.DailyDigest(&card)
 }
 

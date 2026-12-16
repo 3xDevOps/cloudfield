@@ -22,6 +22,7 @@ import (
 	grants "github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/push"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -807,12 +808,12 @@ func TestOnlyAnUnconfirmedStopWritesItsCode(t *testing.T) {
 	}
 }
 
-// TestDriveCardRunsAfterARetitle: the session's title, shown on the card,
-// is no part of what the approved call checks, for a terminal and for the
-// browser, whatever words the title shares with the card.
+// TestDriveCardRunsAfterARetitle: the session's title, shown on the card
+// as its target only, is no part of what the approved call checks, for a
+// terminal and for the browser, whatever words or length the title has.
 func TestDriveCardRunsAfterARetitle(t *testing.T) {
 	t.Parallel()
-	for _, title := range []string{"", "terminal", "shell", "browser", "Start a terminal"} {
+	for _, title := range []string{"", "terminal", "shell", "browser", "Start a terminal", strings.Repeat("a long title ", 10)} {
 		t.Run(title, func(t *testing.T) {
 			t.Parallel()
 			e, _ := newDriveEnv(t)
@@ -824,6 +825,11 @@ func TestDriveCardRunsAfterARetitle(t *testing.T) {
 				mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalStart, RunID: string(e.run.ID)}),
 				mustDriveCard(t, e, e.shellSteps(resizeSteps(100, 30)...)),
 				mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"})),
+			}
+			for i, want := range []string{"Start a terminal", "Resize terminal shell", "Use the browser"} {
+				if got := cards[i].Card; got.Title != want || !strings.HasPrefix(push.RunTitle(e.run), strings.TrimSuffix(got.Target.Label, "…")) {
+					t.Errorf("card %q for %q, want %q for the session's title", got.Title, got.Target.Label, want)
+				}
 			}
 			e.run.Title = "Renamed while the card waited"
 			if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
