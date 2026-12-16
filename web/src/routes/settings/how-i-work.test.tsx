@@ -49,8 +49,9 @@ const form: SetupForm = {
     shown_at: '2026-12-15T10:00:00Z', changed_at: '2026-12-15T10:00:00Z' },
 }
 
-function show(features: string[]) {
-  useStore.setState({ ...useStore.getInitialState(), identityKey: 'alice', info: { ...serverInfo, features }, members: { [alice.id]: alice } }, true)
+function show(features: string[], gateway: 'remote' | 'server' = 'remote') {
+  useStore.setState({ ...useStore.getInitialState(), identityKey: 'alice', info: { ...serverInfo, features }, members: { [alice.id]: alice },
+    capabilities: { gateway, methods: ['*'], ws: [] } }, true)
   render(<HowIWorkSection />)
 }
 
@@ -177,6 +178,28 @@ describe('How I work', () => {
     expect((screen.getByRole('radio', { name: /^Carry it end to end/ }) as HTMLButtonElement).disabled).toBe(false)
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(levelApi.set).toHaveBeenCalledWith('carry', 3)
+  })
+
+  it('offers only lower levels where no device is signed in, and says why', async () => {
+    vi.mocked(setupApi.get).mockResolvedValue(form)
+    vi.mocked(levelApi.get).mockResolvedValue({ ...level, level: { ...level.level!, level: 'answer_routine' } })
+    vi.mocked(levelApi.set).mockResolvedValue({ level: { ...level.level!, level: 'ask_everything', version: 4 } })
+    show(['assistant-carry-answers'], 'server')
+    await userEvent.click(await screen.findByRole('button', { name: 'Change' }))
+    const disabled = (name: RegExp) => (screen.getByRole('radio', { name }) as HTMLButtonElement).disabled
+    expect([/^Carry it end to end/, /^Keep work moving/, /^Answer the routine/, /^Ask me everything/].map(disabled)).toEqual([true, true, false, false])
+    const group = screen.getByRole('radiogroup', { name: 'Level' })
+    const why = document.getElementById(group.getAttribute('aria-describedby') ?? '')
+    expect(why?.textContent).toBe('Raising your level needs the Cloudfield app or CLI on a signed-in device.')
+    await userEvent.click(screen.getByRole('radio', { name: /^Ask me everything/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(levelApi.set).toHaveBeenCalledWith('ask_everything', 3)
+    cleanup()
+    vi.mocked(levelApi.get).mockResolvedValue({ ...level, level: null })
+    show(['assistant-carry-answers'], 'server')
+    await userEvent.click(await screen.findByRole('button', { name: 'Change' }))
+    expect(screen.getByRole('radio', { name: /^Ask me everything/ }).getAttribute('aria-checked')).toBe('true')
+    expect([/^Carry it end to end/, /^Keep work moving/, /^Answer the routine/, /^Ask me everything/].map(disabled)).toEqual([true, true, true, false])
   })
 
   it('opens the editor on the saved level when the team caps it everywhere, and saves nothing unchanged', async () => {
