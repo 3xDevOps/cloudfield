@@ -21,10 +21,10 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Setup: production wiring and rules half | landed, in `76a58580f` | 0 | 2 done | 0 |
 | Home view | landed, `76a58580f` | 0 | 2 and the security pass done | 0 |
 | Carried sets and owner request | landed | 0 | rounds and security pass done | 0 |
-| Agent project settings at the reset (ASK 46) | `5fa035369` pushed; last fix local | 0 open | all reads done; waits for the main merge, then one landing run and lands | 1-2 |
+| Agent project settings at the reset (ASK 46) | landed | 0 | two rounds, a security read and two reads of its fixes done | 0 |
 | Work strip and start request pictures | landed; pictures at `94a83b2dd` in the PR | 0 | two rounds, a security read and a design review done | 0 |
 
-Release branch `cloudfield/c1b-answers` is at `be5027dad` and holds main `4ad58ef8c`. Migrations by position: main's end at v178; ours are v179 grant store, v180 setup, v181 to v183 carried sets, v184 the setup time. They move behind W1's and any other that merges first; re-checked right before the PR leaves draft.
+Release branch `cloudfield/c1b-answers` is at `0ce73bd48` and holds main `4ad58ef8c`. Migrations by position: main's end at v178; ours are v179 grant store, v180 setup, v181 to v183 carried sets, v184 the setup time. They move behind W1's and any other that merges first; re-checked right before the PR leaves draft.
 
 ## Open questions
 
