@@ -61,6 +61,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
   const sent = outcomes.get(payload)
   // Notes that reached the session are done: they stay as sent, and the dialog only closes or opens the session.
   const done = sent?.reached === true
+  const marked = done ? null : active
   const picture = useRef<HTMLDivElement>(null)
   // The pin one pointer drags; any other pointer moves nothing.
   const dragging = useRef<{ pointer: number; index: number } | null>(null)
@@ -213,7 +214,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
                       ref={(node) => { marks.current[i] = node }}
                       type="button"
                       aria-label={`Pin ${i + 1}: ${pin.note}`}
-                      data-active={active === i || undefined}
+                      data-active={marked === i || undefined}
                       onFocus={() => setActive(i)}
                       className="absolute size-7 data-active:ring-2 data-active:ring-text -translate-x-1/2 touch-none -translate-y-1/2 rounded-full border-2 border-canvas bg-accent px-0 text-ui-sm text-on-accent hover:not-aria-disabled:bg-accent coarse:size-7 coarse:px-0"
                       style={{ left: `${((pin.x + 0.5) / width) * 100}%`, top: `${((pin.y + 0.5) / height) * 100}%` }}
@@ -271,7 +272,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
               <ol className="space-y-3">
                 {pins.map((pin, i) => (
-                  <li key={i} data-active={active === i || undefined} className="space-y-1 rounded-control data-active:bg-accent-soft data-active:outline-4 data-active:outline-accent-soft data-active:outline-solid">
+                  <li key={i} data-active={marked === i || undefined} className="space-y-1 rounded-control data-active:bg-accent-soft data-active:outline-4 data-active:outline-accent-soft data-active:outline-solid">
                     <div className="flex items-center justify-between gap-2">
                       <label htmlFor={`pin-note-${i}`} className="text-ui-sm font-medium">{`Pin ${i + 1}`}</label>
                       <span className="flex items-center gap-1">

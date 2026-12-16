@@ -91,6 +91,10 @@ test('notes that reached the session end in the footer with Open session and Clo
   for (const label of ['Pin 1', 'Note for the session']) expect((screen.getByLabelText(label) as HTMLTextAreaElement).readOnly).toBe(true)
   tap(picture, 40, 40)
   expect(screen.queryByLabelText('Pin 2')).toBeNull()
+  // Nothing is editable, so nothing stays marked, whatever takes the focus.
+  act(() => screen.getByRole('button', { name: /^Pin 1/ }).focus())
+  fireEvent.pointerDown(screen.getByRole('button', { name: /^Pin 1/ }), { button: 0 })
+  expect(document.querySelectorAll('[data-active]')).toHaveLength(0)
   await user.click(within(footer).getByRole('button', { name: 'Close' }))
   expect(onOpenChange).toHaveBeenCalledWith(false)
 })
