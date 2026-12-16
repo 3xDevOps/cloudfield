@@ -2,10 +2,13 @@ package collab
 
 import (
 	"context"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -78,6 +81,54 @@ func (f *heldFixture) redelivered() int {
 	f.session.mu.Lock()
 	defer f.session.mu.Unlock()
 	return len(f.session.redeliver)
+}
+
+// recordingBus keeps every event published through it.
+type recordingBus struct {
+	events.Bus
+	mu  sync.Mutex
+	got []events.Event
+}
+
+func (b *recordingBus) Publish(ctx context.Context, e events.Event) (events.Event, error) {
+	b.mu.Lock()
+	b.got = append(b.got, e)
+	b.mu.Unlock()
+	return b.Bus.Publish(ctx, e)
+}
+
+// An owner made a viewer, who may no longer steer the session, has the
+// message waiting for its agent cancelled when they protect it: its row says
+// why at once, and the room is told it changed.
+func TestAnOwnerWhoMayNotSteerHasTheirWaitingMessageCancelledWithTheReason(t *testing.T) {
+	f := newHeldFixture(t)
+	inproc, err := events.NewInProc(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = inproc.Close() })
+	bus := &recordingBus{Bus: inproc}
+	f.bus = bus
+	svc := f.service(t)
+	ctx := context.Background()
+	sent := f.send(t, svc, "owner's")
+	if _, err = f.db.SetMemberRole(ctx, f.owner.ID, domain.RoleViewer, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err = svc.Protect(ctx, f.run.ID, f.owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.row(t, sent.ID); got.State != store.RoomMessageCancelled || got.Failure == nil || *got.Failure != store.ProtectedFailure {
+		t.Fatalf("the owner's message is %s, %+v; want cancelled with the protection's reason", got.State, got.Failure)
+	}
+	bus.mu.Lock()
+	defer bus.mu.Unlock()
+	if !slices.ContainsFunc(bus.got, func(e events.Event) bool {
+		p, ok := e.Payload.(events.RoomMessagePayload)
+		return ok && p.MessageID == sent.ID && p.State == string(store.RoomMessageCancelled)
+	}) {
+		t.Fatalf("no event says the owner's message was cancelled: %+v", bus.got)
+	}
 }
 
 // The owner of a protected session who may no longer steer it, made a

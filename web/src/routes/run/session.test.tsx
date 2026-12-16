@@ -418,7 +418,7 @@ describe('the Enhanced session view', () => {
     acpSocket().open({}, [start, task])
     const log = await screen.findByRole('log', { name: 'Chat' })
     expect(await within(log).findByText('continue')).toBeDefined()
-    const reason = 'the session was protected before delivery; it takes no messages but its owner\'s and admins\' until it is unprotected'
+    const reason = 'the session was protected before delivery; until it is unprotected it takes messages only from members who may steer it while protected: its admins, and its owner with the collaborator role'
     act(() => useStore.getState().upsertRoomMessage(roomMessage({
       id: 'msg_mate', kind: 'steer_request', actor_id: bob.id, body: 'continue', state: 'cancelled',
       failure: { code: 'session_protected', message: reason }, created_at: new Date(Date.parse(task.time) + 30_000).toISOString(),
