@@ -20,7 +20,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Widening writer, store side | landed, in `76a58580f` | 0 | 2 done | 0 |
 | Setup: production wiring and rules half | landed, in `76a58580f` | 0 | 2 done | 0 |
 | Home view | landed, `76a58580f` | 0 | 2 and the security pass done | 0 |
-| Carried sets and owner request | landed, release at `a88233e1d` (holds main `ebfdadb36`) | 0 | rounds and security pass done | 0 |
+| Carried sets and owner request | landed, release at `e45046928` (holds main `ebfdadb36`) | 0 | rounds and security pass done | 0 |
 | Agent project settings at the reset (ASK 46) | `8e68c56f9` pushed; round 1 fixes local, in their landing run | 0 open (12 distinct: 11 fixed, 1 no change) | round 2 next, the fixes only | 2-4 |
 
 Migrations on the release branch move behind main's at each merge of main. Main now holds
