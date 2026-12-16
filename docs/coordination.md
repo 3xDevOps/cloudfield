@@ -1839,10 +1839,11 @@ A `run_id` other than the question's session is refused with
 `assistant-actions` is on, it answers nothing: it returns the state and
 version of the Assistant's answer that the question records for the same
 member, `run_id`, `idempotency_key`, answer and version; `replay_only`
-needs `run_id`. For a needs-input question it returns that only when the
-prompt carrying the answer is recorded as sent; one not sent, uncertain or
-not recorded answers `CodeUnavailable` with the same words as the first
-answer, such as `question.answer: the answer may have reached session
+needs `run_id`. For a needs-input question it reads the prompt carrying
+the answer: sent with nothing outstanding returns the result; one still
+waiting in the room or for the agent returns it with `delivery`
+`"queued"`; one not sent, denied, cancelled, uncertain or not recorded
+answers `CodeUnavailable` with the same words as the first answer, such as `question.answer: the answer may have reached session
 run-…, so question q-… stays answered: no delivery of it is recorded;
 check the session before sending it again`. Another answer is refused as
 `already_answered` below, and an open question with `CodeNotFound`. `version` is

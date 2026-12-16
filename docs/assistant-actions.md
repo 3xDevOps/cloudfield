@@ -446,7 +446,8 @@ reports to), with the id of the session that reads it, and that it is sent
 as your answer. A question that already took its default says the answer
 arrives late. **Send answer** runs it. Like the other actions here, an
 answer runs only in a turn you started, and the Assistant reads back only
-the question's state and version.
+the question's state and version, and on a repeated answer whether it
+still waits to reach the session (`delivery`).
 
 The Assistant does not answer, even on a card:
 

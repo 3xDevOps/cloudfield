@@ -113,6 +113,12 @@ func TestDailyAnswerRetryReturnsFirstResultWithoutCard(t *testing.T) {
 		t.Fatalf("calls = %+v; want a replay, then the answer", caller.answers)
 	}
 
+	caller.replayed = json.RawMessage(`{"state":"answered","version":2,"delivery":"queued"}`)
+	if got, perr = call(`{"question_id":"q-1","option_id":"merge","version":2,"replay_only":true}`); perr != nil || !strings.Contains(string(got), `"delivery":"queued"`) {
+		t.Fatalf("replay of an answer still queued = %s, %v; want its delivery kept", got, perr)
+	}
+	caller.replayed = nil
+
 	caller.answers = nil
 	_, perr = call(`{"question_id":"q-1","option_id":"merge","version":2,"replay_only":true}`)
 	if perr == nil || perr.Code != protocol.CodeNotFound || cards != 1 || answered(caller) {

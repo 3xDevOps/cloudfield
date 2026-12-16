@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -31,12 +32,14 @@ func (s *Server) dailyAnswerReplay(ctx context.Context, member domain.MemberID, 
 	}
 	if q.AnswerKey == p.IdempotencyKey && q.AnsweredBy == member && q.AnswerKind == kind && q.AnswerOption == option && q.AnswerWords == words &&
 		q.AnswerVersion == max(p.Version, 1) {
+		result := protocol.QuestionAnswerResult{State: q.State, Version: q.AnswerVersion}
 		if q.Source == store.QuestionFromNeedsInput {
-			if perr := s.needsInputDelivery(ctx, member, q); perr != nil {
+			var perr *protocol.Error
+			if result.Delivery, perr = s.needsInputDelivery(ctx, member, q); perr != nil {
 				return nil, perr
 			}
 		}
-		return protocol.QuestionAnswerResult{State: q.State, Version: q.AnswerVersion}, nil
+		return result, nil
 	}
 	if q.State != protocol.QuestionOpen {
 		return nil, s.questionClosed(ctx, q)
@@ -44,10 +47,12 @@ func (s *Server) dailyAnswerReplay(ctx context.Context, member domain.MemberID, 
 	return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("%s: question %s records no answer under this idempotency_key", method, q.ID)}
 }
 
-// needsInputDelivery is the refusal for the answer q closed with when the
-// prompt carrying it is not recorded as sent; nil when it was. A closed
-// question says nothing of the prompt's delivery.
-func (s *Server) needsInputDelivery(ctx context.Context, member domain.MemberID, q *store.Question) *protocol.Error {
+// needsInputDelivery is how the prompt carrying the answer q closed with
+// stands: "" once sent with nothing outstanding, AnswerDeliveryQueued
+// while it waits in the room or for the agent, and a refusal once it
+// failed, was denied or cancelled, or is uncertain or not recorded. A
+// closed question says nothing of the prompt's delivery.
+func (s *Server) needsInputDelivery(ctx context.Context, member domain.MemberID, q *store.Question) (string, *protocol.Error) {
 	lookup, ok := s.cfg.Store.(interface {
 		GetRoomMessageByIdempotency(context.Context, domain.MemberID, domain.RunID, string) (*store.RoomMessage, error)
 	})
@@ -61,10 +66,22 @@ func (s *Server) needsInputDelivery(ctx context.Context, member domain.MemberID,
 		if !errors.Is(err, store.ErrNotFound) {
 			why = "its delivery could not be read: " + err.Error()
 		}
-		return &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf(
+		return "", &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf(
 			"%s: the answer may have reached session %s, so question %s stays answered: %s; check the session before sending it again",
 			protocol.MethodQuestionAnswer, q.RunID, q.ID, why)}
 	}
 	m := protocol.RoomMessageFromStore(msg)
-	return needsInputReceipt(q, string(msg.State), m.ID, m.Failure)
+	switch {
+	case msg.State == store.RoomMessageQueued, msg.State == store.RoomMessageSent && msg.AgentDelivery == store.AgentQueued:
+		return protocol.AnswerDeliveryQueued, nil
+	case msg.State == store.RoomMessageSent:
+		return "", nil
+	case msg.State == store.RoomMessageUncertain:
+		return "", needsInputReceipt(q, string(collab.ReceiptUncertain), m.ID, m.Failure)
+	}
+	failure := m.Failure
+	if failure == nil {
+		failure = &protocol.RoomMessageFailure{Code: string(msg.State), Message: "its prompt, room message " + m.ID + ", was " + string(msg.State)}
+	}
+	return "", needsInputReceipt(q, string(collab.ReceiptNotSent), m.ID, failure)
 }

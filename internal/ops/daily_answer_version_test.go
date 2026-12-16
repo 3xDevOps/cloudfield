@@ -83,6 +83,12 @@ func TestAssistantAnswerRetryReturnsTheFirstResult(t *testing.T) {
 		t.Fatalf("retry with nothing recorded = %q, failed %v; want the not-pending refusal", text, failed)
 	}
 
+	f.answers[protocol.MethodQuestionAnswer] = returns(protocol.QuestionAnswerResult{State: protocol.QuestionAnswered, Version: 2, Delivery: protocol.AnswerDeliveryQueued})
+	if text, _, failed = try(t, as, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-2", "option_id": "a", "version": 2}); failed ||
+		text != "Session run-1's question q-2: answered; the answer has not reached the session yet: it is queued." {
+		t.Fatalf("retry of an answer still queued = %q, failed %v; want it pending", text, failed)
+	}
+
 	uncertain := "question.answer: the answer may have reached session run-1, so question q-2 stays answered: no delivery of it is recorded; check the session before sending it again"
 	f.answers[protocol.MethodQuestionAnswer] = failsWith(&protocol.Error{Code: protocol.CodeUnavailable, Message: uncertain})
 	if text, _, failed = try(t, as, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-2", "option_id": "a", "version": 2}); !failed ||

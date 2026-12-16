@@ -23,7 +23,7 @@ func init() {
 			}
 			return ""
 		},
-		shape:     secretscreen.Shape{Params: protocol.QuestionAnswerParams{}, Fields: []string{"state", "version"}},
+		shape:     secretscreen.Shape{Params: protocol.QuestionAnswerParams{}, Fields: []string{"state", "version", "delivery"}},
 		always:    true,
 		grantable: true,
 	}

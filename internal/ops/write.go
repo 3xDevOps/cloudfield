@@ -856,7 +856,13 @@ func replayAnswer(ctx context.Context, c calls, in answerInput) (string, any, bo
 	if err != nil {
 		return "", nil, false, nil
 	}
-	return fmt.Sprintf("Session %s's question %s: %s.", in.RunID, in.AnswerID, res.State), map[string]any{"run_id": in.RunID, "question_id": in.AnswerID, "state": res.State}, true, nil
+	out := map[string]any{"run_id": in.RunID, "question_id": in.AnswerID, "state": res.State}
+	text := fmt.Sprintf("Session %s's question %s: %s.", in.RunID, in.AnswerID, res.State)
+	if res.Delivery != "" {
+		out["delivery"] = res.Delivery
+		text = fmt.Sprintf("Session %s's question %s: %s; the answer has not reached the session yet: it is %s.", in.RunID, in.AnswerID, res.State, res.Delivery)
+	}
+	return text, out, true, nil
 }
 
 // answerAgain repeats a keyed teammate answer whose question is no longer

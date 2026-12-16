@@ -368,7 +368,13 @@ type ShownCheckout struct {
 type QuestionAnswerResult struct {
 	State   string `json:"state"`
 	Version int    `json:"version,omitempty"`
+	// Delivery is AnswerDeliveryQueued on a replay of an answer whose
+	// prompt still waits in the room or for the agent; "" once delivered.
+	Delivery string `json:"delivery,omitempty"`
 }
+
+// AnswerDeliveryQueued is the Delivery of an answer not delivered yet.
+const AnswerDeliveryQueued = "queued"
 
 // ErrorReasonVersionChanged is the data.reason of the CodeConflict
 // question.answer returns when the question is at another version than
