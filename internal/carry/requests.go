@@ -378,8 +378,9 @@ func (s *Service) Owner(ctx context.Context, run domain.RunID) (domain.MemberID,
 
 // Decide answers request id for by. Only the owner of the session tree,
 // whose GitHub login the request uses, may allow, and only they answer a
-// request to start the session at all. They allow a force push or a merge,
-// and answer a start, only from a signed-in device. Anyone the caller lets
+// request to start the session at all. They allow a force push, a merge or
+// a start only from a signed-in device, and keep a session stopped from
+// anywhere. Anyone the caller lets
 // steer the session may deny another request. A request of a closed
 // session is withdrawn.
 func (s *Service) Decide(ctx context.Context, runID domain.RunID, id string, allow bool, by Caller) (Request, error) {
@@ -421,11 +422,10 @@ func (s *Service) Decide(ctx context.Context, runID domain.RunID, id string, all
 		}
 		return Request{}, refused(ErrNotOwner, "%s: permission denied: allowing this needs %s, whose GitHub login it uses", method, name)
 	}
-	if RequestKind(row.Kind) == RequestStart && by.Device == "" {
-		return Request{}, refused(ErrNotPerson, "%s: only you can answer a request to start a carried session, from the Cloudfield app or the cloudfield CLI on a signed-in device", method)
-	}
 	if allow && by.Device == "" {
 		switch RequestKind(row.Kind) {
+		case RequestStart:
+			return Request{}, refused(ErrNotPerson, "%s: only you can start this session with your GitHub login, from the Cloudfield app or the cloudfield CLI on a signed-in device", method)
 		case RequestForcePush:
 			return Request{}, refused(ErrNotPerson, "%s: only you can allow a carried session's force push, from the Cloudfield app or the cloudfield CLI on a signed-in device", method)
 		case RequestMerge:

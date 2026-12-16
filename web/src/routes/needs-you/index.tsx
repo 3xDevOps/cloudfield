@@ -222,6 +222,9 @@ function Decision({ item, onError }: { item: AttentionItem; onError: (error?: st
   const { allow, deny } = decisionOptions(item)!
   const request = item.request!
   const navigate = useStore((s) => s.navigate)
+  // The server's own dashboard has no signed-in device, which starting a carried session's held start needs.
+  const noDevice = useStore((s) => s.capabilities?.gateway === 'server')
+  const whyID = useId()
   // The permission's preview is in the session view, whatever tab the session last showed.
   const review = () => {
     const route = runRoute(item.run_id, 'session')
@@ -239,8 +242,18 @@ function Decision({ item, onError }: { item: AttentionItem; onError: (error?: st
   if (answered) return <Answered />
   // A carried session's request names in its title all its answer acts on: the server's own labels answer it here.
   if (request.carry) {
-    const answers: DecisionAnswers = { approve: [allow.label, `${allow.label}…`], deny: [deny.label, `${deny.label}…`], denyVariant: 'secondary', approveVariant: request.carry_kind === 'unconfined_start' ? 'primary' : undefined }
-    return <div className="grid gap-2 md:grid-cols-2"><DecisionButtons decide={decide} answers={answers} /></div>
+    const start = request.carry_kind === 'unconfined_start'
+    const blocked = start && noDevice
+    const answers: DecisionAnswers = {
+      approve: [allow.label, `${allow.label}…`], deny: [deny.label, `${deny.label}…`], denyVariant: 'secondary',
+      approveVariant: start ? 'primary' : undefined, approveBlockedBy: blocked ? whyID : undefined,
+    }
+    return (
+      <div className="grid gap-2 md:grid-cols-2">
+        <DecisionButtons decide={decide} answers={answers} />
+        {blocked && <p id={whyID} className="text-ui-sm text-muted md:col-span-2">Starting it needs the Cloudfield app or CLI on a signed-in device.</p>}
+      </div>
+    )
   }
   // Yes is offered only where the card shows the whole action: never allow a call the person cannot see.
   if (toolRequest(request) === allow.id && pageAnswerableKinds.has(request.tool_kind ?? '') && shownDetail(item) && request.title !== untitled) return <ToolDecision item={item} allow={allow.id} deny={deny.id} onReview={review} onError={onError} onAnswered={() => setAnswered(true)} />

@@ -62,10 +62,10 @@ async function display(message) {
     // phone; Decline is decided from here with this device's own sign-in.
     // Safari shows no actions, so a tap opens the card.
     ...(message.card ? { actions: [{ action: 'review', title: 'Review…' }, { action: 'decline', title: 'Decline' }] } : {}),
-    // A request to start a carried session: its allow opens the request on
-    // Needs you, as Review opens a card; its deny is answered from here
-    // with this device's own sign-in.
-    ...(message.answer ? { actions: [{ action: 'open', title: `${message.answer.allow}…` }, { action: 'deny-once', title: message.answer.deny }] } : {}),
+    // A request to start a carried session: only the server's own dashboard
+    // takes a push, and it has no signed-in device to allow a start, so the
+    // push offers its deny alone, answered from here; a tap opens it.
+    ...(message.answer ? { actions: [{ action: 'deny-once', title: message.answer.deny }] } : {}),
     data: { run: message.run, workspace: message.workspace, notice: message.notice, url: message.url, card: message.card, answer: message.answer },
   })
 }

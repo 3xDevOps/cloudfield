@@ -110,6 +110,23 @@ func TestUnconfinedStartWaitsForTheOwner(t *testing.T) {
 		}
 	})
 
+	t.Run("kept stopped with no device, started only from one", func(t *testing.T) {
+		f, r, st, id := setup(t)
+		unsigned := person(f.owner)
+		unsigned.Device = ""
+		var refusal *carry.RefusedError
+		const want = "run.input.respond: only you can start this session with your GitHub login, from the Cloudfield app or the cloudfield CLI on a signed-in device"
+		if _, err := f.svc.Decide(ctx, r.ID, id, true, unsigned); !errors.As(err, &refusal) || !errors.Is(err, carry.ErrNotPerson) || refusal.Message != want {
+			t.Fatalf("the owner starts it with no device = %v, want %q", err, want)
+		}
+		if got, err := f.svc.Decide(ctx, r.ID, id, false, unsigned); err != nil || got.State != carry.RequestDenied {
+			t.Fatalf("the owner keeps it stopped with no device = %+v, %v; want it kept stopped", got, err)
+		}
+		if taken(t, f, r) || len(st.runs) != 0 {
+			t.Fatal("a start went ahead after Keep it stopped")
+		}
+	})
+
 	t.Run("start with my GitHub login", func(t *testing.T) {
 		f, r, st, id := setup(t)
 		if _, err := f.svc.Decide(ctx, r.ID, id, true, person(f.owner)); err != nil {
