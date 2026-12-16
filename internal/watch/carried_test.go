@@ -133,3 +133,57 @@ func TestARelayedNoticeOfACarriedSessionsPullRequestReadsAsTheLine(t *testing.T)
 		t.Fatalf("the session the notice is relayed to reads %q, want the line", m.Body)
 	}
 }
+
+// TestAWakeQuotingACarriedSessionsTextNamesItAsTheSource: the wake of a
+// wait that quotes the reason of a carried session it waits on, or the
+// failing checks of a pull request a carried session recorded, names that
+// session as its source, by which a session outside its tree reads the
+// line in place of the wake and the tree's owner in person reads it as
+// written.
+func TestAWakeQuotingACarriedSessionsTextNamesItAsTheSource(t *testing.T) {
+	h, gh := newWaitPRHarness(t)
+	h.carried = carry.NewService(h.db, &carrytest.Marks{}, nil)
+	h.restart()
+	build, other := h.run(h.ada, "Build"), h.run(h.ada, "Other")
+	if err := h.db.RecordRunPullRequest(h.ctx, &store.RunPullRequest{RunID: build.ID, Repository: "acme/app", Number: 7,
+		URL: "https://github.com/acme/app/pull/7", State: "open", Title: "Fix login", ObservedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.db.AdoptCarriedTrees(h.ctx, h.ada.ID, []domain.RunID{build.ID, other.ID}, "dev-test", time.Now()); err != nil {
+		t.Fatalf("carry the trees: %v", err)
+	}
+	gh.set(func(f *fakeGitHub) {
+		f.checks[shaOne] = []fakeCheck{{ID: 1, Name: "quokka-lint", Status: "in_progress"}}
+	})
+	checks, finish := h.run(h.ada, "Ship"), h.run(h.ada, "Integrate")
+	h.mustReport(checks, "pr:acme/app#7:checks")
+	h.mustReport(finish, finished(other.ID))
+	h.eventually("the first read", func() bool { return h.only(checks.ID).SourceCheckedAt != "" })
+	gh.set(func(f *fakeGitHub) {
+		f.checks[shaOne] = []fakeCheck{{ID: 1, Name: "quokka-lint", Status: "completed", Conclusion: "failure", Completed: "2026-10-27T00:01:00Z"}}
+	})
+	h.clock.advance(2 * PRPollBusy)
+	h.awaitWake(checks.ID)
+	h.status(other, domain.RunFailed, "", "quokka failed")
+	h.eventually("the run wake", func() bool { return len(h.inbox.messages(finish.ID)) == 1 })
+	for _, tc := range []struct {
+		waiter, source domain.RunID
+		quoted         string
+	}{{checks.ID, build.ID, "quokka-lint"}, {finish.ID, other.ID, "quokka failed"}} {
+		msgs := h.inbox.messages(tc.waiter)
+		if len(msgs) != 1 || msgs[0].source != tc.source || !strings.Contains(msgs[0].body, tc.quoted) {
+			t.Fatalf("wake = %+v, want %q quoted from %s", msgs, tc.quoted, tc.source)
+		}
+		read := func(viewer carry.Viewer) string {
+			m := protocol.RunMessage{FromRunID: string(msgs[0].from), SourceRunID: string(msgs[0].source), Kind: "message", Body: msgs[0].body}
+			h.carried.Reads(viewer).WireMessage(h.ctx, &m)
+			return m.Body
+		}
+		if got := read(carry.Viewer{Member: h.ada.ID, Run: tc.waiter}); got != carry.HiddenLineNoName {
+			t.Errorf("the waiting session reads %q, want the line", got)
+		}
+		if got := read(carry.Viewer{Member: h.ada.ID}); got != msgs[0].body {
+			t.Errorf("the tree's owner's agent reads %q, want the wake as written", got)
+		}
+	}
+}

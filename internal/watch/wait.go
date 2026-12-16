@@ -586,8 +586,12 @@ func (s *Service) deliverWait(ctx context.Context, w *store.RunWait, now time.Ti
 	if len(notes) > 0 {
 		link = notes[0].Link
 	}
+	source, err := s.waitSource(ctx, w)
+	if err != nil {
+		return err
+	}
 	key := "wait:" + w.ID + ":" + w.Outcome
-	written, err := s.notifier.NotifyRun(ctx, w.OwnerRunID, w.OwnerRunID, "", waitBody(w, link), w.ID, key)
+	written, err := s.notifier.NotifyRun(ctx, w.OwnerRunID, w.OwnerRunID, source, waitBody(w, link), w.ID, key)
 	if err != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -640,4 +644,24 @@ func (s *Service) waitChanged(ctx context.Context, w *store.RunWait) {
 	if err != nil && ctx.Err() == nil {
 		slog.Warn("watch: publish run.wait.changed", "wait", w.ID, "error", err)
 	}
+}
+
+// waitSource is the session whose text the wake of w quotes, by which its
+// reader reads it: the detail of a run_finished wait is the waited-on
+// session's reason, and of a pull request wait check names from workflow
+// files the session the pull request reads as written by (carry
+// PullRequestWriter) can write. A wake that quotes no detail, or a failed
+// read's, has none.
+func (s *Service) waitSource(ctx context.Context, w *store.RunWait) (domain.RunID, error) {
+	switch {
+	case w.Detail == "" || w.WaitState == protocol.WaitError:
+		return "", nil
+	case w.Kind == protocol.WaitKindRunFinished:
+		return w.TargetRun, nil
+	}
+	runs, err := s.store.PullRequestRuns(ctx, w.Repo, w.Number)
+	if err != nil {
+		return "", fmt.Errorf("read the sessions behind wait %s: %w", w.ID, err)
+	}
+	return s.carried.PullRequestWriter(ctx, runs), nil
 }

@@ -93,8 +93,9 @@ type RunMessage struct {
 	WorkspaceID domain.WorkspaceID
 	FromRun     domain.RunID
 	ToRun       domain.RunID
-	// SourceRun is the run a relayed notice is about, "" for any other
-	// message: an agent reads Body only if it reads what SourceRun writes.
+	// SourceRun is the run a relayed notice is about or whose text a wait's
+	// wake quotes, "" for any other message: an agent reads Body only if it
+	// reads what SourceRun writes.
 	SourceRun      domain.RunID
 	Body           string
 	Kind           RunMessageKind

@@ -942,12 +942,21 @@ func TestCarriedTextSweep(t *testing.T) {
 	if err != nil || len(prWaits) != 1 {
 		t.Fatalf("the wait on the root's pull request: %v %+v", err, prWaits)
 	}
-	// The next check is after the sweep, so no read of the pull request
-	// writes over the planted check names while it reads.
-	nextCheck := time.Now().Add(time.Hour)
-	prWaits[0].Detail, prWaits[0].NextCheckAt = transcript+"check failed", &nextCheck
+	// The wait resolves on the planted check names, so no read of the pull
+	// request writes over them, and the server wakes the session with them.
+	resolved := time.Now()
+	prWaits[0].Detail, prWaits[0].WaitState, prWaits[0].Outcome = transcript+"check failed", protocol.WaitResolved, "failed"
+	prWaits[0].ResolvedAt, prWaits[0].DeliveryNextAt = &resolved, &resolved
 	if _, err = srv.srv.db.CommitRunWait(ctx, prWaits[0], nil); err != nil {
 		t.Fatalf("plant the checks of the root's pull request: %v", err)
+	}
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(100 * time.Millisecond) {
+		if _, wakeErr := srv.srv.db.GetRunMessageByIdempotency(ctx, domain.RunID(cySession.ID), "wait:"+prWaits[0].ID+":failed"); wakeErr == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no wake for the wait on the root's pull request")
+		}
 	}
 	var note protocol.RunRoomPostResult
 	if err = ada.Call(protocol.MethodRunRoomPost, protocol.RunRoomPostParams{WorkspaceID: string(e.ws.ID), RunID: root.ID,
