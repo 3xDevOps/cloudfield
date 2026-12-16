@@ -218,6 +218,28 @@ func TestResetCarriedGitRemovesResumableState(t *testing.T) {
 	}
 }
 
+// Each index mark is cleared, whether a path carries one or both.
+func TestResetCarriedGitClearsEveryIndexMark(t *testing.T) {
+	checkout := committedCheckout(t)
+	writeTree(t, checkout, "planted\n", "assumed", "skipped", "both")
+	base := commitAll(t, checkout)
+	runCheckoutGit(t, checkout, "update-index", "--assume-unchanged", "assumed", "both")
+	runCheckoutGit(t, checkout, "update-index", "--skip-worktree", "skipped", "both")
+
+	reset, err := ResetCarriedGit(checkout, base, freshOf(t), resetGitIn(checkout))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tags := runCheckoutGit(t, checkout, "ls-files", "-v"); tags != "H README\nH assumed\nH both\nH skipped" {
+		t.Errorf("index marks %q, want every path unmarked", tags)
+	}
+	for _, rel := range []string{"assumed", "skipped", "both"} {
+		if !slices.Contains(reset.Removed, "index mark on "+rel) {
+			t.Errorf("the reset names %v, want the index mark on %s among them", reset.Removed, rel)
+		}
+	}
+}
+
 // A reset that fails part way records what it removed and set aside, so
 // the next attempt names it all, each restore line whole however long the
 // path, and removes the record when it ends.

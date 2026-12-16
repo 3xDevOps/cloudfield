@@ -564,8 +564,11 @@ func (r *resetRun) dropIndexMarks(git ResetGit) error {
 	if err = r.writePlan(); err != nil {
 		return err
 	}
-	if _, err = git(true, []byte(strings.Join(marked, "\x00")+"\x00"), "update-index", "--no-assume-unchanged", "--no-skip-worktree", "-z", "--stdin"); err != nil {
-		return fmt.Errorf("clear the marks of the index: %w", err)
+	// git update-index acts on only one of these flags in a run.
+	for _, flag := range []string{"--no-assume-unchanged", "--no-skip-worktree"} {
+		if _, err = git(true, []byte(strings.Join(marked, "\x00")+"\x00"), "update-index", flag, "-z", "--stdin"); err != nil {
+			return fmt.Errorf("clear the marks of the index: %w", err)
+		}
 	}
 	return nil
 }
