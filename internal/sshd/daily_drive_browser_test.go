@@ -262,6 +262,12 @@ func (d *driveDev) browserCall(run domain.Run, p control.Principal, method strin
 			return nil, err, true
 		}
 		d.record(p, fmt.Sprintf("retain:%v:%s:%s", req.ArtifactIDs, req.IdempotencyKey, req.VerificationNotes))
+		d.mu.Lock()
+		ran := d.ranThen
+		d.mu.Unlock()
+		if ran != nil {
+			return nil, &scheduler.CallRanError{Err: ran}, true
+		}
 		return protocol.DevArtifactRetainResult{PacketID: "pkt-1"}, nil, true
 	}
 	return nil, nil, false
@@ -847,6 +853,14 @@ func TestDailyStepRanOnlyByItsOwnCall(t *testing.T) {
 			t.Errorf("%s: sent %v, want the first delete only", name, got)
 		}
 	}
+	ke, kdev := newDriveEnv(t)
+	keep := mustDriveCard(t, ke, protocol.DailyDriveParams{Action: protocol.DailyDriveCapturesKeep, RunID: string(ke.run.ID), Captures: []string{driveCaptures()[0].ID, driveCaptures()[1].ID}})
+	kdev.mu.Lock()
+	kdev.ranThen = errors.New("the Assistant is off")
+	kdev.mu.Unlock()
+	if _, perr := runDrive(t, ke, ke.member.ID, "card-keep-off", keep, keep.Params); perr == nil || !strings.HasPrefix(perr.Message, "Stopped after step 2: ") {
+		t.Errorf("keep that took effect before Off = %+v, want it counted", perr)
+	}
 }
 
 // TestDailyBrowserResetSaysWhatItCloses: a card with a reset says, in its
@@ -898,6 +912,25 @@ func TestDailyBrowserFirstOpenFailureNamesNobody(t *testing.T) {
 		t.Fatalf("first open that failed = %+v, want %q", perr, want)
 	}
 	browserFree(t, e)
+	for name, c := range map[string]struct {
+		fails error
+		want  string
+	}{
+		"stopped after it opened": {&scheduler.CallRanError{Err: errors.New("the Assistant is off")}, "Stopped after step 1: the browser is unavailable; the session's Browser tab says why."},
+	} {
+		e, dev := newDriveEnv(t)
+		dev.mu.Lock()
+		dev.browser.session, dev.browser.page = "", protocol.DevBrowserPage{}
+		dev.mu.Unlock()
+		open := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveBrowserOpen, RunID: string(e.run.ID), URL: "http://localhost:3000/"})
+		dev.mu.Lock()
+		dev.browser.fails = c.fails
+		dev.mu.Unlock()
+		if _, perr := runDrive(t, e, e.member.ID, "card-first-open", open, open.Params); perr == nil || perr.Message != c.want {
+			t.Errorf("%s: first open = %+v, want %q", name, perr, c.want)
+		}
+		browserFree(t, e)
+	}
 }
 
 // TestAssistantBrowserLeaseRules: a browser batch holds the browser only

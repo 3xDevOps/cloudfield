@@ -395,7 +395,7 @@ func (s *Server) browserBatch(member domain.MemberID, c driveChange) driveSurfac
 		if hold.fence.ControlGeneration == 0 {
 			// A first open that failed handed off no lease, so nobody took
 			// it over.
-			return errBrowserUnavailable
+			return keepRan(err, errBrowserUnavailable)
 		}
 		if lost := s.stillHolds(c, member, hold); lost != nil {
 			return keepRan(err, lost)
