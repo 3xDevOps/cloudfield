@@ -435,9 +435,9 @@ func (e *Engine) recordUncarried(key domain.RunID, found []UncarriedWork, failur
 	var reasons []string
 	switch {
 	case errors.Is(failure, context.DeadlineExceeded):
-		reasons = append(reasons, "the check for work a commit cannot carry did not finish in time: "+failure.Error())
+		reasons = append(reasons, "the check for work a commit cannot carry did not finish in time: "+ReasonText(failure))
 	case failure != nil:
-		reasons = append(reasons, "the check for work a commit cannot carry did not run: "+failure.Error())
+		reasons = append(reasons, "the check for work a commit cannot carry did not run: "+ReasonText(failure))
 	}
 	for i, w := range found {
 		if i == maxUncarriedShown {

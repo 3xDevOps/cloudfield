@@ -49,15 +49,18 @@ func (e *testEnv) failRemoval(err error) {
 }
 
 func keptError(run domain.RunID) error {
-	f := &gitengine.FinalFailure{Err: fmt.Errorf("gitengine: keep the checkout of session %s, %w: its VM reported HEAD %s, which was never copied to the server", run, gitengine.ErrCheckoutKept, strings.Repeat("ab", 20))}
-	f.Key, f.Outcome = run, domain.PublishCheckoutKept
+	reason := fmt.Sprintf("its VM reported HEAD %s, which was never copied to the server", strings.Repeat("ab", 20))
+	f := &gitengine.FinalFailure{Err: fmt.Errorf("gitengine: keep the checkout of session %s, %w: %s", run, gitengine.ErrCheckoutKept, reason)}
+	f.Key, f.Outcome, f.Failure = run, domain.PublishCheckoutKept, reason
 	return f
 }
 
+// A kept checkout's row holds why in a person's words, not the server's
+// error.
 func TestACheckoutKeptForItsUnpublishedCommitsIsOneRowUntilItIsRemoved(t *testing.T) {
 	t.Parallel()
 	e, row, _ := endedKeeping(t, keptError)
-	kept := keptError(row.ID)
+	kept := keptError(row.ID).(*gitengine.FinalFailure)
 	e.sched.sweepKept(t, t.Context())
 	e.sched.sweepKept(t, t.Context())
 
@@ -66,11 +69,11 @@ func TestACheckoutKeptForItsUnpublishedCommitsIsOneRowUntilItIsRemoved(t *testin
 		t.Fatal(err)
 	}
 	if len(rows) != 1 || rows[0].Key != row.ID || rows[0].Outcome != domain.PublishCheckoutKept ||
-		rows[0].Failure != kept.Error() || rows[0].Branch != row.Branch || rows[0].Workspace != row.WorkspaceID {
-		t.Fatalf("rows after two passes over a kept checkout = %+v, want one %s row for branch %s with %q", rows, domain.PublishCheckoutKept, row.Branch, kept.Error())
+		rows[0].Failure != kept.Failure || rows[0].Branch != row.Branch || rows[0].Workspace != row.WorkspaceID {
+		t.Fatalf("rows after two passes over a kept checkout = %+v, want one %s row for branch %s with %q", rows, domain.PublishCheckoutKept, row.Branch, kept.Failure)
 	}
 	if shown := e.sched.PublishRefusals(t.Context(), row); len(shown) != 1 || shown[0].Outcome != string(domain.PublishCheckoutKept) ||
-		shown[0].Branch != row.Branch || shown[0].Error != kept.Error() || shown[0].Retry || shown[0].RetryReason == "" || !shown[0].Kept {
+		shown[0].Branch != row.Branch || shown[0].Error != kept.Failure || shown[0].Retry || shown[0].RetryReason == "" || !shown[0].Kept {
 		t.Fatalf("the session shows %+v, want its kept checkout with the error, why Publish again does not try it, and that it is kept", shown)
 	}
 	e.sched.retryRefusedPublish(t.Context(), row.ID, rows)
