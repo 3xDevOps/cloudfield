@@ -141,3 +141,17 @@ func TestDailyBrowserCardRead(t *testing.T) {
 		}
 	}
 }
+
+// TestDriveRecheckShowsNoValues: a drive card's fact that changed is named,
+// never with what it was or is now.
+func TestDriveRecheckShowsNoValues(t *testing.T) {
+	now := resizeCard
+	now.Facts = []protocol.DailyFact{{Name: "incarnation", Label: "Terminal incarnation", Value: "8f3a51c2d9e04b7a6c1d2e3f40516273"},
+		{Name: "process", Label: "Process", Value: "exited"}}
+	s := &Server{Caller: &driveCards{card: now, pinned: json.RawMessage(resizePinned)}, Member: "m1", Access: true, Actions: true}
+	was := resizeCard
+	c := protocol.AssistantConfirmation{Method: protocol.MethodDailyDrive, Params: json.RawMessage(resizePinned), Daily: &was}
+	if rpcErr := s.Recheck(t.Context(), c); rpcErr == nil || rpcErr.Message != "Nothing was run: Process changed after the card was made." {
+		t.Fatalf("recheck = %+v", rpcErr)
+	}
+}

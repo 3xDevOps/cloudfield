@@ -41,9 +41,12 @@ type driveBrowser struct {
 	// lands, when set, is where the next navigation, reload, open or
 	// action ends up, as after a redirect or a link.
 	lands string
-	// fails, when set, is the companion's failure of every action and
-	// snapshot, in the page's own words.
+	// fails, when set, is the companion's failure of every action,
+	// snapshot, page list and browser acquire, in the page's own words.
 	fails *browser.Error
+	// unavailable, when set, is why the browser is unavailable, in the
+	// companion's words.
+	unavailable string
 }
 
 // liveID is the id element id has in the latest snapshot.
@@ -121,11 +124,17 @@ func (d *driveDev) browserCall(run domain.Run, p control.Principal, method strin
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		b := d.browser
+		if b.unavailable != "" {
+			return protocol.DevBrowserStatusResult{DevCapability: protocol.DevCapability{Available: false, Reason: b.unavailable}}, nil, true
+		}
 		return protocol.DevBrowserStatusResult{DevCapability: protocol.DevCapability{Available: true}, Running: b.session != "", State: "running",
 			SessionID: b.session, SelectedPageID: b.page.PageID}, nil, true
 	case protocol.MethodDevBrowserPages:
 		d.mu.Lock()
 		defer d.mu.Unlock()
+		if d.browser.fails != nil {
+			return nil, fmt.Errorf("browser pages: %w", d.browser.fails), true
+		}
 		out := protocol.DevBrowserPagesResult{Pages: []protocol.DevBrowserPage{}, SelectedPageID: d.browser.page.PageID}
 		if d.browser.page.PageID != "" {
 			out.Pages = append(out.Pages, d.browser.page)
@@ -650,11 +659,20 @@ func TestDailyBrowserPageTellsTheAssistantNothing(t *testing.T) {
 	click := mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10}))
 	pageWords := &browser.Error{Code: "timeout", Message: "Locator.click: <div>Order 42 for Pat</div> intercepts pointer events"}
 	dev.mu.Lock()
-	dev.browser.fails = pageWords
+	dev.before = func(method string) {
+		if method == protocol.MethodDevBrowserAction {
+			dev.mu.Lock()
+			dev.browser.fails = pageWords
+			dev.mu.Unlock()
+		}
+	}
 	dev.mu.Unlock()
 	if _, perr := runDrive(t, e, e.member.ID, "card-fails", click, click.Params); perr == nil || perr.Message != "Stopped at step 1: the browser did not complete the step." {
 		t.Errorf("page-side failure = %+v, want the fixed words", perr)
 	}
+	dev.mu.Lock()
+	dev.before = nil
+	dev.mu.Unlock()
 	if _, perr := driveCard(t, e, e.member.ID, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Role: "button", Name: "Sign in"})); perr == nil ||
 		perr.Message != "daily.drive: the browser could not read the page; ask again in a moment" {
 		t.Errorf("snapshot failure = %+v, want the fixed words", perr)
@@ -696,6 +714,43 @@ func TestDailyBrowserWaitEndsAtATakeover(t *testing.T) {
 				t.Errorf("sent waits %v, want %d", got, c.waits)
 			}
 		})
+	}
+}
+
+// TestDailyBrowserFailuresInFixedWords: why the browser is unavailable,
+// and a failure the companion reports while a card reads the browser or a
+// batch takes it, reach the Assistant in fixed words.
+func TestDailyBrowserFailuresInFixedWords(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	click := e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 10})
+	card := mustDriveCard(t, e, click)
+	pageWords := &browser.Error{Code: "resource_limit", Message: "Companion operation queue is full at <div>Order 42 for Pat</div>"}
+	dev.mu.Lock()
+	dev.browser.fails = pageWords
+	dev.mu.Unlock()
+	if _, perr := driveCard(t, e, e.member.ID, click); perr == nil || perr.Message != "daily.drive: the browser could not read the page; ask again in a moment" {
+		t.Errorf("card read that failed = %+v", perr)
+	}
+	dev.mu.Lock()
+	dev.browser.fails = nil
+	dev.before = func(method string) {
+		if method == protocol.MethodDevControlAcquire {
+			dev.mu.Lock()
+			dev.browser.fails = pageWords
+			dev.mu.Unlock()
+		}
+	}
+	dev.mu.Unlock()
+	if _, perr := runDrive(t, e, e.member.ID, "card-acquire-fails", card, card.Params); perr == nil || perr.Message != "Stopped: the browser did not complete the step." {
+		t.Errorf("batch whose acquire failed = %+v, want fixed words", perr)
+	}
+	dev.mu.Lock()
+	dev.before = nil
+	dev.browser.fails, dev.browser.unavailable = nil, "chromium exited: <title>Order 42 for Pat</title>"
+	dev.mu.Unlock()
+	if _, perr := driveCard(t, e, e.member.ID, click); perr == nil || perr.Message != "daily.drive: the browser is unavailable; the session's Browser tab says why" {
+		t.Errorf("unavailable browser = %+v", perr)
 	}
 }
 

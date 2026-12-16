@@ -58,11 +58,11 @@ func (s *Server) browserCard(ctx context.Context, member domain.MemberID, c *dri
 	}
 	run := protocol.DevRunParams{RunID: string(c.run.ID)}
 	var status protocol.DevBrowserStatusResult
-	if perr := s.devCall(ctx, member, c.run, protocol.MethodDevBrowserStatus, protocol.DevBrowserStatusParams{DevRunParams: run}, &status); perr != nil {
-		return perr
+	if err := s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserStatus, protocol.DevBrowserStatusParams{DevRunParams: run}, &status); err != nil {
+		return browserRead(err)
 	}
 	if !status.Available {
-		return &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf("%s: the browser is unavailable: %s", driveMethod, status.Reason)}
+		return &protocol.Error{Code: protocol.CodeUnavailable, Message: driveMethod + ": the browser is unavailable; the session's Browser tab says why"}
 	}
 	c.browser = driveBrowserView{session: status.SessionID, running: status.Running}
 	if !status.Running {
@@ -70,8 +70,8 @@ func (s *Server) browserCard(ctx context.Context, member domain.MemberID, c *dri
 	}
 	if c.browser.session != "" {
 		var held protocol.DevControlStatusResult
-		if perr := s.devCall(ctx, member, c.run, protocol.MethodDevControlStatus, protocol.DevControlStatusParams{DevRunParams: run, Surface: browserDevSurface(c.browser.session)}, &held); perr != nil {
-			return perr
+		if err := s.devCallErr(ctx, member, c.run, protocol.MethodDevControlStatus, protocol.DevControlStatusParams{DevRunParams: run, Surface: browserDevSurface(c.browser.session)}, &held); err != nil {
+			return browserRead(err)
 		}
 		if held.Controller != nil {
 			return someoneDriving("the browser")
@@ -85,8 +85,8 @@ func (s *Server) browserCard(ctx context.Context, member domain.MemberID, c *dri
 	}
 	var pages protocol.DevBrowserPagesResult
 	target := protocol.DevBrowserTarget{DevRunParams: run, SessionID: c.browser.session}
-	if perr := s.devCall(ctx, member, c.run, protocol.MethodDevBrowserPages, protocol.DevBrowserPagesParams{DevBrowserTarget: target}, &pages); perr != nil {
-		return perr
+	if err := s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserPages, protocol.DevBrowserPagesParams{DevBrowserTarget: target}, &pages); err != nil {
+		return browserRead(err)
 	}
 	at := slices.IndexFunc(pages.Pages, func(page protocol.DevBrowserPage) bool { return page.PageID == status.SelectedPageID })
 	if at < 0 {
@@ -114,10 +114,7 @@ func (s *Server) browserCard(ctx context.Context, member domain.MemberID, c *dri
 		var snapshot protocol.DevBrowserSnapshotResult
 		if err := s.devCallErr(ctx, member, c.run, protocol.MethodDevBrowserSnapshot, protocol.DevBrowserSnapshotParams{DevBrowserPageTarget: protocol.DevBrowserPageTarget{
 			DevBrowserTarget: target, PageID: c.browser.page.PageID, PageRevision: c.browser.page.PageRevision}, MaxNodes: protocol.MaxDevSnapshotNodes}, &snapshot); err != nil {
-			if refused := (*browser.Error)(nil); errors.As(err, &refused) {
-				return &protocol.Error{Code: protocol.CodeConflict, Message: driveMethod + ": the browser could not read the page; ask again in a moment"}
-			}
-			return rpcError(err)
+			return browserRead(err)
 		}
 		c.browser.nodes, c.browser.truncated = snapshot.Nodes, snapshot.Truncated
 	}
@@ -473,6 +470,16 @@ func (s *Server) stillHolds(c driveChange, member domain.MemberID, hold *driveHo
 		return control.ErrStale
 	}
 	return nil
+}
+
+// browserRead is the refusal of a card whose read of the browser failed:
+// a failure the browser reports, in the page's or its own words, in fixed
+// ones; any other, such as a refused authorization, as it is.
+func browserRead(err error) *protocol.Error {
+	if refused := (*browser.Error)(nil); errors.As(err, &refused) {
+		return &protocol.Error{Code: protocol.CodeConflict, Message: driveMethod + ": the browser could not read the page; ask again in a moment"}
+	}
+	return rpcError(err)
 }
 
 // quiet puts a failure the browser reports, in the page's own words, in

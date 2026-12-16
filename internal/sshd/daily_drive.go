@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/browser"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	grants "github.com/3xDevOps/cloudfield/internal/grant"
@@ -669,6 +670,9 @@ func (s *Server) driveBatch(ctx context.Context, member domain.MemberID, card st
 			DevControlStatusParams: protocol.DevControlStatusParams{DevRunParams: protocol.DevRunParams{RunID: string(c.run.ID)}, Surface: b.surface}, ControlSessionID: card}, &acquired)
 		if errors.Is(err, control.ErrOccupied) {
 			return nil, someoneDriving(b.name)
+		}
+		if refused := (*browser.Error)(nil); errors.As(err, &refused) {
+			return nil, &protocol.Error{Code: protocol.CodeConflict, Message: "Stopped: the browser did not complete the step."}
 		}
 		if err != nil {
 			return nil, rpcError(err)

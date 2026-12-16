@@ -169,6 +169,12 @@ func (d *driveDev) Call(ctx context.Context, run domain.Run, p control.Principal
 			return nil, err
 		}
 		d.record(p, "acquire")
+		d.mu.Lock()
+		fails := d.browser.fails
+		d.mu.Unlock()
+		if fails != nil && req.Surface.Kind == string(control.SurfaceBrowser) {
+			return nil, fmt.Errorf("browser acquire: %w", fails)
+		}
 		snap, _, err := d.ctl.AcquireSurface(string(run.ID), surfaceOf(req.Surface), p, req.ControlSessionID, req.Takeover, req.ExpectedGeneration, admit)
 		if err != nil {
 			return nil, err
