@@ -610,7 +610,7 @@ the Assistant's start refuses rather than close it:
 scheduler: shell limit reached: starting a shell would close the ended tab tab-2 and its output; start one yourself with New shell in the session's Terminal tab, which takes that tab's place
 ```
 
-Making a browser card reads the session as it is: on a session asleep or
+Making a terminal or browser card reads the session as it is: on a session asleep or
 falling asleep the Assistant makes no card, gets
 `daily.drive: the session is not awake; wake or resume it, then ask again`,
 and wakes nothing. An approved drive card wakes a sleeping session but

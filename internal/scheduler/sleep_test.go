@@ -761,6 +761,7 @@ func TestACardReadWakesNothing(t *testing.T) {
 		protocol.MethodDevBrowserSnapshot: protocol.DevBrowserSnapshotParams{DevBrowserPageTarget: protocol.DevBrowserPageTarget{DevBrowserTarget: target, PageID: "page", PageRevision: 1}},
 		protocol.MethodDevBrowserStatus:   protocol.DevBrowserStatusParams{DevRunParams: target.DevRunParams},
 		protocol.MethodDevBrowserPages:    protocol.DevBrowserPagesParams{DevBrowserTarget: target},
+		protocol.MethodDevTerminalList:    protocol.DevTerminalListParams{DevRunParams: target.DevRunParams},
 	} {
 		raw, err := json.Marshal(params)
 		if err != nil {

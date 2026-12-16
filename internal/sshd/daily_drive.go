@@ -471,6 +471,10 @@ func (s *Server) startCard(ctx context.Context, member domain.MemberID, c *drive
 	if err = authorize(ctx); err != nil {
 		return rpcError(err)
 	}
+	var list protocol.DevTerminalListResult
+	if err = s.devCallErr(ctx, member, c.run, protocol.MethodDevTerminalList, protocol.DevTerminalListParams{DevRunParams: protocol.DevRunParams{RunID: string(c.run.ID)}}, &list); err != nil {
+		return terminalRead(err)
+	}
 	// The shell runs with the launcher's home and git identity, which a
 	// handoff keeps; a shared account supplies only the agent sign-in.
 	home, err := s.cfg.Store.GetMember(ctx, c.run.HomeMember())
@@ -566,8 +570,8 @@ func (s *Server) terminalStepsCard(ctx context.Context, member domain.MemberID, 
 // one somebody is driving.
 func (s *Server) driveTerminal(ctx context.Context, member domain.MemberID, run *domain.Run, id string) (protocol.DevTerminal, *protocol.Error) {
 	var list protocol.DevTerminalListResult
-	if perr := s.devCall(ctx, member, run, protocol.MethodDevTerminalList, protocol.DevTerminalListParams{DevRunParams: protocol.DevRunParams{RunID: string(run.ID)}}, &list); perr != nil {
-		return protocol.DevTerminal{}, perr
+	if err := s.devCallErr(ctx, member, run, protocol.MethodDevTerminalList, protocol.DevTerminalListParams{DevRunParams: protocol.DevRunParams{RunID: string(run.ID)}}, &list); err != nil {
+		return protocol.DevTerminal{}, terminalRead(err)
 	}
 	at := slices.IndexFunc(list.Terminals, func(t protocol.DevTerminal) bool { return t.TerminalID == id })
 	if at < 0 {
@@ -583,6 +587,15 @@ func (s *Server) driveTerminal(ctx context.Context, member domain.MemberID, run 
 		return terminal, someoneDriving(id)
 	}
 	return terminal, nil
+}
+
+// terminalRead is the refusal of a terminal card whose read of the
+// session failed: a session not awake in the browser card's fixed words.
+func terminalRead(err error) *protocol.Error {
+	if browserWords(err) == errNotAwake {
+		return browserRead(err)
+	}
+	return rpcError(err)
 }
 
 func someoneDriving(terminal string) *protocol.Error {

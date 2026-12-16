@@ -372,9 +372,9 @@ func (s *Scheduler) CallDevelopment(ctx context.Context, id domain.RunID, p cont
 	if err := auth(); err != nil {
 		return nil, err
 	}
-	if ReadsForACard(ctx) && strings.HasPrefix(method, "dev.browser.") {
-		// A browser card shows the session as it is, so it is not made on
-		// one asleep, falling asleep or starting.
+	if ReadsForACard(ctx) && (strings.HasPrefix(method, "dev.browser.") || method == protocol.MethodDevTerminalList) {
+		// A browser or terminal card shows the session as it is, so it is
+		// not made on one asleep, falling asleep or starting.
 		if err := s.awakeNow(id); err != nil {
 			return nil, err
 		}

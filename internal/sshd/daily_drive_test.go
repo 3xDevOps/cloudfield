@@ -58,6 +58,9 @@ type driveDev struct {
 	// ranThen, when set, fails each resize after it took effect, as a
 	// readback or a check after the call does.
 	ranThen error
+	// asleep, when set, fails a card's terminal read as the scheduler fails
+	// one of a session not awake.
+	asleep error
 	// holderChanged, when set, runs each time a surface lease is taken or
 	// given up, as the control service reports it.
 	holderChanged func()
@@ -143,6 +146,9 @@ func (d *driveDev) Call(ctx context.Context, run domain.Run, p control.Principal
 	case protocol.MethodDevTerminalList:
 		d.mu.Lock()
 		defer d.mu.Unlock()
+		if d.asleep != nil && scheduler.ReadsForACard(ctx) {
+			return nil, d.asleep
+		}
 		out := protocol.DevTerminalListResult{}
 		for _, t := range d.terminals {
 			out.Terminals = append(out.Terminals, *t)
@@ -706,6 +712,28 @@ func TestTerminalStartChecksAuthority(t *testing.T) {
 	}
 	if got := dev.sent("start"); len(got) != 0 {
 		t.Fatalf("a refused start sent %v", got)
+	}
+}
+
+// TestTerminalCardRefusesASleepingSession: a terminal card is not made
+// on a session that is not awake, in the browser card's fixed words, and
+// nothing is started.
+func TestTerminalCardRefusesASleepingSession(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	dev.mu.Lock()
+	dev.asleep = fmt.Errorf("%w: the session is asleep; wake it first", scheduler.ErrInvalidTransition)
+	dev.mu.Unlock()
+	start := protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalStart, RunID: string(e.run.ID)}
+	if _, perr := driveCard(t, e, e.member.ID, start); perr == nil || perr.Message != "daily.drive: the session is not awake; wake or resume it, then ask again" {
+		t.Errorf("start card on a sleeping session = %+v, want fixed words", perr)
+	}
+	resize := protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalSteps, RunID: string(e.run.ID), Terminal: "shell", Steps: []protocol.DailyStep{{Kind: protocol.DailyStepResize, Cols: 100, Rows: 30}}}
+	if _, perr := driveCard(t, e, e.member.ID, resize); perr == nil || perr.Message != "daily.drive: the session is not awake; wake or resume it, then ask again" {
+		t.Errorf("resize card on a sleeping session = %+v, want fixed words", perr)
+	}
+	if got := dev.sent("start"); len(got) != 0 {
+		t.Fatalf("a start card on a sleeping session sent %v", got)
 	}
 }
 
