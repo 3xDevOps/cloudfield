@@ -101,13 +101,13 @@ func (s *Service) PullRequestWriter(ctx context.Context, runs []domain.RunID) do
 // SessionReason reports whether a session's status reason is text the
 // session wrote: a summary it reported (the only reason a run in an
 // activity that shows one gives), a blocked or needs-input report, a
-// reporter's own text, an agent's usage-limit message, or a stale wait
-// with its summary.
+// reporter's own text, an agent's usage-limit message, a stale wait with
+// its summary, or a failed reset's error (domain.ResetFailed).
 func SessionReason(reason string, activity domain.RunActivity) bool {
 	if reason == "" {
 		return false
 	}
-	if activity.ShowsSummary() || agentstatus.IsUsageLimitMessage(reason) {
+	if activity.ShowsSummary() || agentstatus.IsUsageLimitMessage(reason) || strings.Contains(reason, domain.ResetFailed) {
 		return true
 	}
 	for _, prefix := range []string{domain.BlockedReasonPrefix, domain.NeedsInputReasonPrefix, agentstatus.ReasonReporterPrefix} {

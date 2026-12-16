@@ -216,6 +216,10 @@ const AgentNotRunningReasonPrefix = "agent not running: "
 // did not start: nothing starts one again until a person resumes it.
 const SandboxNotStartedReasonPrefix = "sandbox did not start: "
 
+// ResetFailed is in the error of a failed reset of a checkout's git
+// settings after a confined sandbox, which names paths its agent chose.
+const ResetFailed = "reset the git settings"
+
 // GuestStoppedReasonPrefix starts the reason of a session whose VM was
 // stopped, its disks kept, because it could no longer start a program.
 const GuestStoppedReasonPrefix = "VM stopped: "

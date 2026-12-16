@@ -125,3 +125,29 @@ func TestACarriedPeersWaitReadsAsTheLineOutsideItsTree(t *testing.T) {
 		}
 	}
 }
+
+// TestAFinishedCarriedPeerReadsByTheReadRuleInARefusal: mail from a
+// session outside a carried session's tree to it once it has finished is
+// refused with its reason as the line and no branch its agent named.
+func TestAFinishedCarriedPeerReadsByTheReadRuleInARefusal(t *testing.T) {
+	h := newHarness(t, 2)
+	ctx := t.Context()
+	carried, outside := h.run(0), h.run(1)
+	h.svc.cfg.CarriedReads = carry.NewService(h.db, &carrytest.Marks{}, nil)
+	if _, err := h.db.AdoptCarriedTrees(ctx, h.runs[0].MemberID, []domain.RunID{carried}, "dev-test", time.Now()); err != nil {
+		t.Fatalf("carry the tree: %v", err)
+	}
+	h.start()
+	h.peers.pair(outside, carried, "src/auth.go")
+	if err := h.db.SetRunCheckout(ctx, carried, "/checkouts/carried", "cloudfield/quokka-branch"); err != nil {
+		t.Fatalf("set checkout: %v", err)
+	}
+	if _, err := h.db.UpdateRunStatus(ctx, carried, domain.RunFailed, domain.BlockedReasonPrefix+"quokka reason", "", nil, nil); err != nil {
+		t.Fatalf("end the carried session: %v", err)
+	}
+	_, rpcErr := h.svc.Send(ctx, outside, sendParams(carried, "one more thing"))
+	want := "coord.send: session " + string(carried) + " has finished (failed: " + carry.HiddenLineNoName + ") and reads no mail"
+	if rpcErr == nil || rpcErr.Code != protocol.CodeUnavailable || rpcErr.Message != want {
+		t.Errorf("send from outside the tree = %v, want CodeUnavailable %q", rpcErr, want)
+	}
+}
