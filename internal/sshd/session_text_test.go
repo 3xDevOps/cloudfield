@@ -142,7 +142,7 @@ func init() {
 			protocol.MethodAssistantRules, protocol.MethodAssistantRuleRevoke, protocol.MethodMemberRulesList,
 			protocol.MethodMemberRulesRead, protocol.MethodMemberRulesAdd, protocol.MethodMemberRulesEdit,
 			protocol.MethodMemberRulesSetState, protocol.MethodMemberRulesUndo, protocol.MethodMemberRulesLiftHold,
-			protocol.MethodMemberRulesRemove,
+			protocol.MethodMemberRulesRemove, protocol.MethodMemberRulesDismiss, protocol.MethodMemberRulesRequest,
 		},
 		"answers with the caller's own preferences, notifications, push devices, templates and schedules; names no session's text": {
 			protocol.MethodPreferenceAdd, protocol.MethodPreferenceDelete, protocol.MethodPreferenceList, protocol.MethodPreferenceUpdate,
