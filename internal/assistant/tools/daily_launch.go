@@ -17,7 +17,7 @@ const maxBranchBytes = 200
 
 // Tool requests, as a launch card words a permission_prompts choice.
 const (
-	promptsAllowLine = "Always allow: Cloudfield answers this session's tool requests, and its subsessions', with allow once, without asking you"
+	promptsAllowLine = "Cloudfield answers every tool request from this session and its subsessions with allow once, and does not ask you."
 	promptsAskLine   = "Ask me: tool requests in this session wait for you"
 	promptsAllowNote = "This session will run tools without asking you."
 )
@@ -166,7 +166,7 @@ func (s *Server) summarizeDailyLaunch(ctx context.Context, req protocol.Request,
 	}
 	switch p.PermissionPrompts {
 	case protocol.PermissionPromptsAllow:
-		lines = append(lines, protocol.DailyLine{Label: "Tool requests", Value: promptsAllowLine})
+		lines = append(lines, protocol.DailyLine{Label: "Always allow", Value: promptsAllowLine})
 		extra += ", tool requests always allowed"
 	case protocol.PermissionPromptsAsk:
 		lines = append(lines, protocol.DailyLine{Label: "Tool requests", Value: promptsAskLine})

@@ -408,10 +408,10 @@ card, after you tap **Approve**: no approval rule, grant or auto-approval
 passes it, and its card offers no **Always approve**. With
 `assistant-actions` off, the server refuses both from the Assistant:
 `run.launch: branch needs the server option assistant-actions, which is off`. The card shows the
-branch, the effort, the choice and the whole task. For `allow` it reads
-"Always allow: Cloudfield answers this session's tool requests, and its
-subsessions', with allow once, without asking you" and warns "This session
-will run tools without asking you." Its button is **Launch with Always
+branch, the effort, the choice and the whole task. For `allow` its
+**Always allow** line reads "Cloudfield answers every tool request from
+this session and its subsessions with allow once, and does not ask you."
+and warns "This session will run tools without asking you." Its button is **Launch with Always
 allow**. A launch that names `effort` alone
 passes a rule whose key names the same effort, as before.
 

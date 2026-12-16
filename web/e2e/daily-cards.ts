@@ -269,7 +269,7 @@ export const launchCard = (workspace: { id: string; name: string }): Card => {
       body: { kind: 'text', label: 'Task', text: task },
       lines: [
         { label: 'Launch', value: starts },
-        { label: 'Tool requests', value: "Always allow: Cloudfield answers this session's tool requests, and its subsessions', with allow once, without asking you" },
+        { label: 'Always allow', value: 'Cloudfield answers every tool request from this session and its subsessions with allow once, and does not ask you.' },
       ],
       facts: [],
       confirm: 'Launch with Always allow',
