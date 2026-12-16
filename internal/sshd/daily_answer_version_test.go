@@ -114,6 +114,10 @@ func TestDailyAnswerReplayOnlyForSameMemberKeyAndAnswer(t *testing.T) {
 	if _, perr := replay(t.Context(), e.srv.Local(e.member.ID), first); perr == nil || perr.Code != protocol.CodeInvalidParams {
 		t.Fatalf("replay by a person = %v; want it refused", perr)
 	}
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	if res, perr := replay(turn, e.srv.AssistantLocal(bob.ID), first); perr == nil || perr.Code != protocol.CodeConflict {
+		t.Fatalf("replay by another member's Assistant = %+v, %v; want already answered", res, perr)
+	}
 
 	off := newDailyEnv(t, false)
 	offSvc := questionService(t, off)
