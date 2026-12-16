@@ -203,7 +203,7 @@ func (d *DB) TakeBackRoomMessage(ctx context.Context, id string, by domain.Membe
 
 // unprotected limits an update of room_messages to the rows of sessions that
 // are not protected.
-const unprotected = `NOT EXISTS (SELECT 1 FROM runs WHERE runs.id = room_messages.run_id AND runs.protected <> 0)`
+const unprotected = `NOT EXISTS (SELECT 1 FROM visible_runs r WHERE r.id = room_messages.run_id AND r.protected <> 0)`
 
 // TakeRoomMessage records that message id is handed to its session's agent
 // now; a person's message reaches the agent only through this write. A
