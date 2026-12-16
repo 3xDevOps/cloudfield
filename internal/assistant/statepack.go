@@ -49,6 +49,13 @@ func BuildStatePack(ctx context.Context, st StatePackStore, carried *carry.Servi
 	if err != nil {
 		return nil, fmt.Errorf("build the state pack: %w", err)
 	}
+	readCarried(ctx, carried, member, s)
+	return statePack(s, now), nil
+}
+
+// readCarried sets what a carried session wrote in s to what carried.Reads
+// shows member's Assistant.
+func readCarried(ctx context.Context, carried *carry.Service, member domain.MemberID, s *store.WakeState) {
 	reads := carried.Reads(carry.Viewer{Member: member})
 	for _, r := range s.Runs {
 		reads.DomainRun(ctx, r)
@@ -63,7 +70,6 @@ func BuildStatePack(ctx context.Context, st StatePackStore, carried *carry.Servi
 			q.Options[i].Label = line
 		}
 	}
-	return statePack(s, now), nil
 }
 
 // Text is the pack as the wake turn reads it. Each agent string is quoted

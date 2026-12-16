@@ -868,7 +868,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		}
 		runner := assistant.WakeRunner{S: s.assistant}
 		if s.wake, err = wake.New(wake.Config{Store: s.db, Runner: runner, Agents: runner, Contexts: wakeContexts{s.db}, Notify: notify,
-			Eligible: memberEvents, Pack: assistant.WakePack, Handled: picks.Handled, HeldSince: heldSince(s.db),
+			Eligible: memberEvents, Pack: assistant.WakePack(s.carry), Handled: picks.Handled, HeldSince: heldSince(s.db),
 			Limits: store.DefaultBudgetLimits}); err != nil {
 			return nil, err
 		}
