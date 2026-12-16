@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/3xDevOps/cloudfield/internal/ops"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -70,8 +71,8 @@ func (s *Server) replayDailyAnswer(ctx context.Context, req protocol.Request) (j
 }
 
 // pinAnswerVersion refuses an answer to a version q no longer has, or to
-// none for a replaced q, or to a replaced q's version no read the
-// conversation made returned, and pins c's call to q's version and the
+// none for a replaced q, or to a replaced q's version aether_needs_attention
+// has not returned in the conversation, and pins c's call to q's version and the
 // answer's key. A call that already carries its pin is an approved card's, which a
 // replacement since stops as a changed fact. The server's version pin
 // refuses it again at run.
@@ -84,7 +85,7 @@ func pinAnswerVersion(req protocol.Request, p protocol.QuestionAnswerParams, q *
 		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
 			"%s: question %s is at version %d now; read it again and answer that version", req.Method, q.ID, q.Version)}
 	}
-	if q.Version > 1 && p.IdempotencyKey != answerKey(p.QuestionID, version, p.OptionID, p.Text) && (shown == nil || !shown.Seen(q.ID, q.Version)) {
+	if q.Version > 1 && (shown == nil || !shown.Seen(q.ID, q.Version)) {
 		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
 			"%s: you have not read version %d of question %s; read it with aether_needs_attention, then answer the version it shows", req.Method, q.Version, q.ID)}
 	}
@@ -108,14 +109,16 @@ func replacedLine(q *protocol.AttentionQuestion) []protocol.DailyLine {
 	return []protocol.DailyLine{{Label: "Version", Value: fmt.Sprintf("%d (the session replaced its question %d times)", q.Version, q.Version-1)}}
 }
 
-// sawVersions keeps the version of each question an attention.list reply
-// the Assistant read lists.
-func (s *Server) sawVersions(result json.RawMessage) {
+// sawVersions keeps the version of each question in the rows of an
+// attention.list reply aether_needs_attention returns to the Assistant;
+// any other read, such as aether_answer's own lookup, keeps none.
+func (s *Server) sawVersions(params, result json.RawMessage) {
+	p, err := protocol.DecodeParams[protocol.AttentionListParams](params)
 	var res protocol.AttentionListResult
-	if s.Shown == nil || json.Unmarshal(result, &res) != nil {
+	if s.Shown == nil || err != nil || !p.Shown || json.Unmarshal(result, &res) != nil {
 		return
 	}
-	for _, it := range append(res.Items, res.Defaulted...) {
+	for _, it := range ops.ShownAttention(res.Items) {
 		if it.Question != nil {
 			s.Shown.Saw(it.Question.ID, it.Question.Version)
 		}

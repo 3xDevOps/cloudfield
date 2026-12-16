@@ -64,7 +64,7 @@ func (r *replacingSession) serve(method string, params json.RawMessage) (json.Ra
 // call's outcome.
 func (w *cardWorld) answerWaits(t *testing.T) (protocol.AssistantConfirmation, <-chan error) {
 	t.Helper()
-	if err := coordtransport.Call(t.Context(), w.sock, protocol.MethodAttentionList, json.RawMessage(`{}`), nil); err != nil {
+	if err := coordtransport.Call(t.Context(), w.sock, protocol.MethodAttentionList, json.RawMessage(`{"shown":true}`), nil); err != nil {
 		t.Fatalf("read Needs you: %v", err)
 	}
 	done := make(chan error, 1)

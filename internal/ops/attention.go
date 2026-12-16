@@ -245,6 +245,18 @@ func answerWith(it protocol.AttentionItem) string {
 	return dashboard
 }
 
+// ShownAttention is items in the order aether_needs_attention lists them,
+// cut where it stops: a request blocks its agent and a sudo request
+// expires in minutes, so past the cap it must not fall behind other
+// items; a finished session blocks nothing, so it comes last. It sorts
+// items in place.
+func ShownAttention(items []protocol.AttentionItem) []protocol.AttentionItem {
+	slices.SortStableFunc(items, func(a, b protocol.AttentionItem) int {
+		return cmp.Compare(rank(a), rank(b))
+	})
+	return items[:min(len(items), maxAttention)]
+}
+
 func rank(it protocol.AttentionItem) int {
 	switch it.Kind {
 	case protocol.AttentionKindPermission, protocol.AttentionKindQuestion, protocol.AttentionKindQueuedMessage, protocol.AttentionKindRoomQuestion,
@@ -261,18 +273,14 @@ func needsAttention(ctx context.Context, c calls, in workspaceFilterInput) (stri
 	if err != nil {
 		return "", nil, err
 	}
-	items, err := attention(ctx, c.read, in.WorkspaceID)
-	if err != nil {
+	var res protocol.AttentionListResult
+	if err = c.read(ctx, protocol.MethodAttentionList, protocol.AttentionListParams{WorkspaceID: in.WorkspaceID, Shown: c.surface == Assistant}, &res); err != nil {
 		return "", nil, err
 	}
-	// A request blocks its agent and a sudo request expires in minutes, so
-	// past the cap it must not fall behind other items; a finished session
-	// blocks nothing, so it comes last.
-	slices.SortStableFunc(items, func(a, b protocol.AttentionItem) int {
-		return cmp.Compare(rank(a), rank(b))
-	})
-	rows := make([]attentionRow, 0, min(len(items), maxAttention))
-	for _, it := range items[:min(len(items), maxAttention)] {
+	items := res.Items
+	shown := ShownAttention(items)
+	rows := make([]attentionRow, 0, len(shown))
+	for _, it := range shown {
 		row := attentionRowOf(it, l, c.surface, c.actions)
 		row.Cut = cutOf(ctx, c.read, it, row)
 		rows = append(rows, row)
