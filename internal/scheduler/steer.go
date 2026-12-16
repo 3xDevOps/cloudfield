@@ -1002,6 +1002,7 @@ var ErrMoving = errors.New("scheduler: the session is moving")
 // driver; the tui driver ends it with the harness's submit sequence so the
 // text reaches the agent's conversation rather than sitting in its input box.
 func (s *Scheduler) Inject(ctx context.Context, run domain.RunID, actor domain.MemberID, prompt domain.AgentPrompt, steer bool, delivered func(error)) (string, error) {
+	sent := time.Now().UTC()
 	s.mu.Lock()
 	entry := s.runs[run]
 	// A message sent again after a restart was a use when it was first sent.
@@ -1033,6 +1034,9 @@ func (s *Scheduler) Inject(ctx context.Context, run domain.RunID, actor domain.M
 		}
 		s.mu.Unlock()
 		if held, err := s.holdPrompt(ctx, entry, actor, prompt, steer, delivered); held || err != nil {
+			if err == nil {
+				s.promptTaken(run, sent)
+			}
 			return acphost.OutcomeQueued, err
 		}
 		// The agent started meanwhile.
@@ -1046,7 +1050,11 @@ func (s *Scheduler) Inject(ctx context.Context, run domain.RunID, actor domain.M
 	if live {
 		workspace := entry.workspaceID
 		s.mu.Unlock()
-		return s.injectLive(ctx, entry, workspace, actor, prompt, steer, delivered)
+		outcome, err := s.injectLive(ctx, entry, workspace, actor, prompt, steer, delivered)
+		if err == nil {
+			s.promptTaken(run, sent)
+		}
+		return outcome, err
 	}
 	s.mu.Unlock()
 

@@ -454,6 +454,7 @@ type sidecar struct {
 	IdleShown           bool             `json:"blocked_shown,omitempty"`
 	IdleReportID        string           `json:"blocked_report_id,omitempty"`
 	IdleReportAt        *time.Time       `json:"blocked_report_at,omitempty"`
+	IdleAnsweredAt      *time.Time       `json:"blocked_answered_at,omitempty"`
 	WorkersReason       string           `json:"workers_reason,omitempty"`
 	// Stalled names the fact that made the run need a member, and
 	// StalledOver is the raw reason its reason replaced.
@@ -559,7 +560,7 @@ func (e *supervised) sidecar() sidecar {
 		copied := *e.accountSwap
 		swap = &copied
 	}
-	var relaunchedAt, idleReportAt, turnStartedAt, asleepSince *time.Time
+	var relaunchedAt, idleReportAt, answeredAt, turnStartedAt, asleepSince *time.Time
 	if t := e.asleepSince; !t.IsZero() {
 		asleepSince = &t
 	}
@@ -575,6 +576,9 @@ func (e *supervised) sidecar() sidecar {
 	}
 	if t := e.idleReportAt; !t.IsZero() {
 		idleReportAt = &t
+	}
+	if t := e.answeredAt; !t.IsZero() {
+		answeredAt = &t
 	}
 	return sidecar{
 		RunID:               string(e.runID),
@@ -617,6 +621,7 @@ func (e *supervised) sidecar() sidecar {
 		IdleShown:           e.idleShown,
 		IdleReportID:        e.idleReportID,
 		IdleReportAt:        idleReportAt,
+		IdleAnsweredAt:      answeredAt,
 		WorkersReason:       e.workersReason,
 		Stalled:             e.stalled,
 		StalledReason:       stalledReason,

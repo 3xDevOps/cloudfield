@@ -614,17 +614,11 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	}
 	// An Enhanced agent's restored conversation may report nothing new.
 	if first || strings.HasPrefix(entry.reason, domain.DiskLimitReasonPrefix) || strings.HasPrefix(entry.reason, domain.SandboxNotStartedReasonPrefix) {
-		reason := ""
-		// A refused carried start left open the question the agent asked
-		// before it.
-		if domain.CarriedRefusal(entry.reason) && entry.asks() {
-			reason = entry.idleReason
-		}
 		tctx := ctx
 		if first {
 			tctx = context.WithValue(ctx, firstStart{}, true)
 		}
-		if terr := s.transitionLocked(tctx, run.ID, run.WorkspaceID, entry.status, domain.RunNeedsAttention, reason, ""); terr != nil {
+		if terr := s.endServerReasonLocked(tctx, entry); terr != nil {
 			slog.Warn("scheduler: take a session with a new sandbox off the reason it had none", "run", run.ID, "error", terr)
 		}
 	}
