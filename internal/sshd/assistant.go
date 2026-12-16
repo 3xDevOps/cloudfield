@@ -460,7 +460,8 @@ func assistantError(err error) *protocol.Error {
 	case errors.As(err, &notReady):
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: err.Error()}
 	case errors.As(err, &asked):
-		return &protocol.Error{Code: protocol.CodeConflict, Message: protocol.MethodAssistantPrompt + ": " + asked.Error()}
+		data, _ := json.Marshal(map[string]time.Time{"asked_again_at": asked.At})
+		return &protocol.Error{Code: protocol.CodeConflict, Message: protocol.MethodAssistantPrompt + ": " + asked.Error(), Data: data}
 	case errors.Is(err, assistant.ErrNoCard):
 		return &protocol.Error{Code: protocol.CodeNotFound, Message: err.Error()}
 	case errors.Is(err, assistant.ErrNotAskable):

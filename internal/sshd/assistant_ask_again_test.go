@@ -53,3 +53,16 @@ func TestOnlyTheMembersPanelAsksAgainForACard(t *testing.T) {
 		t.Fatalf("second ask again = %v; want %q", perr, want)
 	}
 }
+
+// TestAskedAgainConflictCarriesItsTime: the answer to a second ask again
+// carries when the card was asked again, for the dashboard to show.
+func TestAskedAgainConflictCarriesItsTime(t *testing.T) {
+	at := time.Date(2026, 12, 16, 18, 46, 0, 0, time.UTC)
+	perr := assistantError(&assistant.AskedAgainError{Card: "card-1", At: at})
+	var data struct {
+		AskedAgainAt time.Time `json:"asked_again_at"`
+	}
+	if perr.Code != protocol.CodeConflict || json.Unmarshal(perr.Data, &data) != nil || !data.AskedAgainAt.Equal(at) {
+		t.Fatalf("conflict = %+v; want -32003 with asked_again_at %v", perr, at)
+	}
+}

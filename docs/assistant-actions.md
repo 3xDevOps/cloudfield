@@ -28,7 +28,8 @@ the message box stays there, unsent. The server marks the card asked
 again as it takes the prompt, once: the button turns off on every device
 signed in as you, and the card says `Asked again at 6:46 PM.` A second
 **Ask again**, from any device, sends nothing:
-`assistant.prompt: card <id> was already asked again at <time>`. If the
+`assistant.prompt: card <id> was already asked again at <time>`, and the
+card shows that time with the button off. If the
 prompt never reaches the Assistant (it could not be sent, failed before the
 Assistant took it, or you removed it from the queue), the mark goes and the
 button turns on again on every device. A prompt that may have reached it,

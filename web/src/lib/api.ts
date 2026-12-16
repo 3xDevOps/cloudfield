@@ -337,6 +337,7 @@ export type ApiErrorData = { refusal?: EdgeRefusal; edge_path?: EdgePath; retire
 export const codeNotFound = -32000
 export const codeDenied = -32001
 export const codeInvalidState = -32002
+export const codeConflict = -32003
 export const codeUnavailable = -32004
 export const codeUpgradeRequired = -32005
 export const codeMethodNotFound = -32601
