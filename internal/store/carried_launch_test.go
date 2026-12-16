@@ -227,3 +227,39 @@ func TestOnlyALaunchMadeInPersonIsCarried(t *testing.T) {
 	mustMarked(t, db, r.ID, false, "a launch not made in person")
 	launchOf(t, db, w.ID, m.ID, true, "a launch made in person")
 }
+
+// TestALaunchInAWorkspaceJoinedAfterTheLevelIsCarried: a member who saved
+// their level, then joined a workspace, launches there in person carried,
+// under the level's grant written by the launch; a grant they set by hand
+// stays as set.
+func TestALaunchInAWorkspaceJoinedAfterTheLevelIsCarried(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := openTestDB(t)
+	db.SetCarryLaunch(LaunchRule(time.Now))
+	_, m, _ := levelGrantMember(t, db)
+	joined := mustCreateWorkspace(t, db)
+	if err := db.GrantWorkspace(ctx, joined.ID, m.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.GetGrant(ctx, m.ID, joined.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("the joined workspace's grant before a launch: %v; want none", err)
+	}
+	launchOf(t, db, joined.ID, m.ID, true, "a launch in a workspace joined after the level")
+	if g, err := db.GetGrant(ctx, m.ID, joined.ID); err != nil || g.Level == "" {
+		t.Fatalf("the joined workspace's grant after a launch = %+v, %v; want the level's", g, err)
+	}
+
+	handSet := mustCreateWorkspace(t, db)
+	if err := db.GrantWorkspace(ctx, handSet.ID, m.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SetGrant(ctx, GrantChange{Member: m.ID, Workspace: handSet.ID, Capabilities: []GrantCapability{CapObserve},
+		Writer: GrantWriter{By: m.ID, Via: "dashboard"}}); err != nil {
+		t.Fatal(err)
+	}
+	launchOf(t, db, handSet.ID, m.ID, false, "a launch where the member set the grant by hand")
+	if g, err := db.GetGrant(ctx, m.ID, handSet.ID); err != nil || g.Level != "" {
+		t.Fatalf("the hand-set grant after a launch = %+v, %v; want it as set", g, err)
+	}
+}

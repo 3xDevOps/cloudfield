@@ -108,7 +108,7 @@ func (d *DB) carriedAtClaim(ctx context.Context, tx *sql.Tx, id domain.RunID, in
 		}
 	} else if f := d.launchFor(&r); f != nil {
 		var err error
-		if _, _, carried, err = (*f)(ctx, tx, &r); err != nil {
+		if _, _, carried, err = d.carriedNow(ctx, tx, f, &r); err != nil {
 			return fmt.Errorf("decide whether %s is carried: %w", id, err)
 		}
 	}

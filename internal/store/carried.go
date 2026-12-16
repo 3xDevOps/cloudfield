@@ -95,22 +95,32 @@ func (d *DB) launchFor(r *domain.Run) *CarryLaunch {
 }
 
 // CarriedAtLaunch reports whether the launch rule marks root run r carried
-// when it is inserted now. r is not inserted yet and has no ID.
+// when it is inserted now. r is not inserted yet and has no ID. What the
+// insert would write first, the level's grant, is written and rolled back.
 func (d *DB) CarriedAtLaunch(ctx context.Context, r *domain.Run) (bool, error) {
 	f := d.launchFor(r)
 	if f == nil {
 		return false, nil
 	}
-	tx, err := d.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("store: decide whether a launch is carried: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	_, _, ok, err := (*f)(ctx, tx, r)
+	_, _, ok, err := d.carriedNow(ctx, tx, f, r)
 	if err != nil {
 		return false, fmt.Errorf("store: decide whether a launch is carried: %w", err)
 	}
 	return ok, nil
+}
+
+// carriedNow writes the level's grant in r's workspace where the member
+// reaches it with none, then applies launch rule f to r.
+func (d *DB) carriedNow(ctx context.Context, tx *sql.Tx, f *CarryLaunch, r *domain.Run) (grantID string, grantVersion int, ok bool, err error) {
+	if _, err = d.ensureLevelGrant(ctx, tx, r.MemberID, r.WorkspaceID); err != nil {
+		return "", 0, false, fmt.Errorf("write the level's grant of %s: %w", r.MemberID, err)
+	}
+	return (*f)(ctx, tx, r)
 }
 
 // markCarriedAtLaunch marks r's tree carried when r is a root its own
@@ -132,7 +142,7 @@ func (d *DB) markCarriedAtLaunch(ctx context.Context, tx *sql.Tx, adds *scopeAdd
 	if child {
 		return nil
 	}
-	grant, version, ok, err := (*f)(ctx, tx, r)
+	grant, version, ok, err := d.carriedNow(ctx, tx, f, r)
 	if err != nil || !ok {
 		return err
 	}
