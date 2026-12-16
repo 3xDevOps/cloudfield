@@ -135,6 +135,12 @@ func TestRoomImageReadFailureAllowsFreshKeyRetry(t *testing.T) {
 			} else if retry.Receipt != collab.ReceiptSent || retry.Outcome != acphost.OutcomeSent {
 				t.Fatalf("fresh-key receipt = %+v, want sent", retry)
 			}
+			// The agent can answer before the write handing it the prompt
+			// records its end.
+			waitFor(t, "the retry written to the agent", func() bool {
+				m, err := e.db.GetRoomMessage(t.Context(), retry.Message.ID)
+				return err == nil && m.AgentDelivery == store.AgentDelivered
+			})
 			sent, err := e.db.GetRoomMessage(t.Context(), retry.Message.ID)
 			if err != nil || sent.State != store.RoomMessageSent || sent.DeliveredAt == nil || sent.Failure != nil || sent.AgentDelivery != store.AgentDelivered {
 				t.Fatalf("stored retry = %+v, %v; want sent and handed to the agent", sent, err)
