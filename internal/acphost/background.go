@@ -539,6 +539,7 @@ func (s *Session) endAutonomousLocked(stop string) {
 	if s.idleStop == "" || s.idleStop == "end_turn" {
 		s.idleStop = stop
 	}
+	s.dropWithheldLocked()
 	if len(s.queue) > 0 && !s.closingLocked() {
 		next := s.queue[0]
 		s.queue = s.queue[1:]

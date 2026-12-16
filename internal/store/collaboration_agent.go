@@ -199,6 +199,49 @@ func (d *DB) TakeBackRoomMessage(ctx context.Context, id string, by domain.Membe
 	return fmt.Errorf("store: take back room message %s: it no longer waits for the agent: %w", id, ErrConflict)
 }
 
+// CancelWithheldRoomMessages leaves agent_delivery as it was, as
+// TakeBackRoomMessage does. A message the agent took, whose delivery is not
+// recorded yet, is not among ids.
+func (d *DB) CancelWithheldRoomMessages(ctx context.Context, run domain.RunID, ids []string, by domain.MemberID, at time.Time) ([]*RoomMessage, error) {
+	if run == "" || by == "" {
+		return nil, errors.New("store: cancel withheld room messages: session and member are required")
+	}
+	decidedAt, err := encodeTime(at)
+	if err != nil {
+		return nil, fmt.Errorf("store: cancel withheld room messages: %w", err)
+	}
+	now, err := encodeTime(time.Now().UTC())
+	if err != nil {
+		return nil, fmt.Errorf("store: cancel withheld room messages: %w", err)
+	}
+	failureJSON, err := marshalCollaborationJSON(&ProtectedFailure, "")
+	if err != nil {
+		return nil, fmt.Errorf("store: cancel withheld room messages: %w", err)
+	}
+	var cancelled []*RoomMessage
+	for _, id := range ids {
+		res, err := d.db.ExecContext(ctx, `UPDATE room_messages SET state = ?, decided_by = ?, decided_at = ?, failure = ?, updated_at = ?
+			WHERE id = ? AND run_id = ? AND state = ? AND agent_delivery = ?`,
+			RoomMessageCancelled, by, decidedAt, nullableJSON(failureJSON), now, id, run, RoomMessageSent, AgentQueued)
+		if err != nil {
+			return cancelled, fmt.Errorf("store: cancel withheld room message %s: %w", id, err)
+		}
+		changed, err := affected(res)
+		if err != nil {
+			return cancelled, err
+		}
+		if !changed {
+			continue
+		}
+		m, err := d.GetRoomMessage(ctx, id)
+		if err != nil {
+			return cancelled, err
+		}
+		cancelled = append(cancelled, m)
+	}
+	return cancelled, nil
+}
+
 func affected(res sql.Result) (bool, error) {
 	n, err := res.RowsAffected()
 	if err != nil {

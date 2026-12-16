@@ -40,6 +40,10 @@ var ErrUnsupportedImage = errors.New("acphost: agent does not support image prom
 // agent already took it, or it was settled otherwise. Nothing was sent.
 var ErrNotQueued = errors.New("acphost: the message is no longer queued behind the turn")
 
+// ErrWithheld is what a person's message the session takes none of, as
+// Config.Withheld says, becomes: none of it reached the agent.
+var ErrWithheld = fmt.Errorf("acphost: %w: the session takes no messages now", domain.ErrPromptNotSent)
+
 // RestoreError is why the agent did not restore the session Start was given.
 // No other session was started in its place.
 type RestoreError struct {
@@ -132,6 +136,11 @@ type Config struct {
 	// conversation under the same session ID, once it is sent, and after
 	// one was steered into a running turn, at every later turn's end.
 	OnCleared func()
+	// Withheld, when set and true, keeps every prompt sent with WithTag, a
+	// person's message, from the agent: Prompt refuses one, and one queued
+	// behind a turn is let go with ErrWithheld instead of starting a turn.
+	// It is read under the session's lock and must not wait on the session.
+	Withheld func() bool
 	// OnPart, when set, is called as each request that opens the session
 	// returns, answered or not: initialize, then session_resume,
 	// session_load or session_new as Start sends them.

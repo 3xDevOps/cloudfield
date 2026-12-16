@@ -510,29 +510,41 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		// agent only in front of a message a person sent it.
 		note := s.newSandboxLine(run, reopened, false)
 		line = strings.TrimPrefix(note, fromCloudfield)
+		var resume func(prompt string) []string
+		if resume, open, shell, err = s.terminalBoot(ctx, entry, run, profile); err != nil {
+			return err
+		}
 		var boot, prompt string
-		if profile.ResumeTakesPrompt() {
+		if resume != nil && profile.ResumeTakesPrompt() {
 			if boot, prompt, rode = s.bootPrompt(run.ID); prompt != "" {
 				prompt = note + "\n\n" + prompt
 			}
 		}
-		if argv, open, shell, err = s.terminalBoot(ctx, entry, run, profile, prompt); err != nil {
-			return err
-		}
-		riding = prompt != "" && argv != nil
-		if riding {
+		if prompt != "" {
 			// On disk before the room stops showing it held, so a restart
-			// before the agent starts holds it again.
+			// before the agent starts holds it again. Withheld is read under
+			// s.mu with that write: once written, the message is the agent's.
 			s.mu.Lock()
-			intent := *entry.starting
-			intent.Boot = boot
-			entry.starting = &intent
-			err = s.writeSidecar(entry.sidecar())
+			riding = !s.withholds(run.ID)
+			if riding {
+				intent := *entry.starting
+				intent.Boot = boot
+				entry.starting = &intent
+				err = s.writeSidecar(entry.sidecar())
+			}
 			s.mu.Unlock()
 			if err != nil {
 				return fmt.Errorf("record the message the agent starts with: %w", err)
 			}
-			s.changedHold(run.ID, boot)
+			if riding {
+				s.changedHold(run.ID, boot)
+			} else {
+				prompt = ""
+				rode(false)
+			}
+		}
+		if resume != nil {
+			argv = resume(prompt)
 		}
 		if open != nil {
 			run.MemberID = open.run.MemberID

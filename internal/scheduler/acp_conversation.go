@@ -104,6 +104,12 @@ func (d *acpDriver) park(ctx context.Context, run *domain.Run, prompt domain.Age
 // deliverHeld sends a prompt kept while run had no session to take it to
 // the one it has now; delivered gets what became of it.
 func (d *acpDriver) deliverHeld(ctx context.Context, run *domain.Run, prompt domain.AgentPrompt, steer bool, delivered func(error)) {
+	if prompt.MessageID != "" && d.s.withholds(run.ID) {
+		if delivered != nil {
+			delivered(acphost.ErrWithheld)
+		}
+		return
+	}
 	moving := d.s.moving(run.ID)
 	sess, err, _ := d.liveNow(run.ID)
 	var outcome string

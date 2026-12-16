@@ -75,6 +75,9 @@ type RunController interface {
 	// and returns the release; it reports false at once while a launch
 	// gives the session's agent its first context.
 	TryHoldOwnership(run domain.RunID) (func(), bool)
+	// Unwithhold lets people's messages reach run's agent again once its
+	// protection is turned off.
+	Unwithhold(run domain.RunID)
 	// RevokeHandedOffPack takes the owner's context pack out of run's
 	// files, under the hold, before a handoff transfers it.
 	RevokeHandedOffPack(ctx context.Context, run domain.RunID) error

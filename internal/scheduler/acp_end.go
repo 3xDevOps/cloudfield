@@ -424,9 +424,20 @@ func (d *acpDriver) letGo(run domain.RunID) *acpRun {
 	r.stopping = true
 	d.mu.Unlock()
 	if queued := r.session.Detach(); len(queued) > 0 {
+		var withheld []acphost.Queued
 		d.mu.Lock()
-		d.behind[run] = append(d.behind[run], queued...)
+		for _, q := range queued {
+			// Read under d.mu: a Withhold after it finds q in behind.
+			if q.Tag() != "" && d.s.withholds(run) {
+				withheld = append(withheld, q)
+				continue
+			}
+			d.behind[run] = append(d.behind[run], q)
+		}
 		d.mu.Unlock()
+		for _, q := range withheld {
+			q.Withheld()
+		}
 	}
 	return r
 }

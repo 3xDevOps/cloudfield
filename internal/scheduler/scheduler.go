@@ -478,9 +478,13 @@ type Scheduler struct {
 	// not open, until one opens or the run stops. parkedMu guards it and
 	// every entry; it is taken before s.mu and the Enhanced driver's lock,
 	// never under them.
-	parkedMu      sync.Mutex
-	parked        map[domain.RunID]*parked
-	holdChanged   func(domain.RunID, []string) error
+	parkedMu    sync.Mutex
+	parked      map[domain.RunID]*parked
+	holdChanged func(domain.RunID, []string) error
+	// withheld are the runs whose agent takes no message a person sent;
+	// withheldMu guards it and is taken last, under any other lock.
+	withheldMu    sync.Mutex
+	withheld      map[domain.RunID]bool
 	itemLogs      acphost.ReadOnlyLogCache
 	usageFallback *UsageFallback
 	// sudoWait is sudoTimeout outside tests.
@@ -1183,6 +1187,7 @@ func New(cfg Config) (*Scheduler, error) {
 		publishRefused:       make(map[domain.RunID][]domain.PublishRefusal),
 		slowChecks:           make(map[domain.RunID]int),
 		parked:               make(map[domain.RunID]*parked),
+		withheld:             make(map[domain.RunID]bool),
 	}
 	s.cfg.Git = refusalRecordingGit{GitEngine: cfg.Git, s: s}
 	if s.cfg.Ledger == nil {

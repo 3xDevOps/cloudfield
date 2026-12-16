@@ -147,8 +147,12 @@ type Config struct {
 	// takes one out of that hold, reporting whether it was in it. With
 	// both, a held message is stored with its cause, is held again after a
 	// restart and can be taken back by its author.
-	Awaiting         func(run domain.RunID, messageID string) string
-	TakeBackHeld     func(run domain.RunID, messageID string) bool
+	Awaiting     func(run domain.RunID, messageID string) string
+	TakeBackHeld func(run domain.RunID, messageID string) bool
+	// Withhold has run's session take no person's message and let go of
+	// those it holds, as scheduler.Scheduler.Withhold says. Protect calls
+	// it, cancels the messages it let go, and then calls settle.
+	Withhold         func(run domain.RunID) (messages []string, settle func())
 	BodyLimit        int
 	AttachmentLimit  int
 	AttachmentBytes  int
@@ -769,9 +773,10 @@ func (s *Service) scopeRunActor(ctx context.Context, runID domain.RunID, actorID
 	return run, actor, ws, nil
 }
 
-// Protect fences the live controller and cancels queued steering requests at
-// one durable/admission boundary. Publication occurs after that safety
-// boundary; publication failures are returned after the durable change.
+// Protect fences the live controller and cancels every message queued for
+// the session, wherever it is held, at one durable/admission boundary.
+// Publication occurs after that safety boundary; publication failures are
+// returned after the durable change.
 func (s *Service) Protect(ctx context.Context, runID domain.RunID, by domain.MemberID) error {
 	run, actor, ws, err := s.scopeRunActor(ctx, runID, by)
 	if err != nil {
@@ -780,23 +785,44 @@ func (s *Service) Protect(ctx context.Context, runID domain.RunID, by domain.Mem
 	if err := permissions.Check(permissions.Protect, permissions.ActorOf(actor), permissions.Target{Workspace: ws.ID, Owner: run.MemberID}); err != nil {
 		return err
 	}
-	var cancelled []*store.RoomMessage
+	var (
+		cancelled []*store.RoomMessage
+		cancelErr error
+		settle    = func() {}
+	)
+	// Once the cancelled rows are stored: a message the session let go that
+	// the cancel did not reach is then saved as not sent.
+	defer func() { settle() }()
 	commit := func() error {
 		if atomic, ok := s.cfg.Store.(store.RunProtectionStore); ok {
 			var err error
-			cancelled, err = atomic.SetRunProtectedAndCancelQueuedSteerRequests(ctx, runID, true, by, s.now())
-			return err
+			if cancelled, err = atomic.SetRunProtectedAndCancelQueuedSteerRequests(ctx, runID, true, by, s.now()); err != nil {
+				return err
+			}
+		} else {
+			ps, ok := s.cfg.Store.(ProtectedStore)
+			if !ok {
+				return fmt.Errorf("%w: store cannot protect sessions", ErrInvalidRequest)
+			}
+			if err := ps.SetRunProtected(ctx, runID, true); err != nil {
+				return err
+			}
+			var err error
+			if cancelled, err = s.cfg.Store.CancelQueuedSteerRequests(ctx, runID, by, s.now()); err != nil {
+				return err
+			}
 		}
-		ps, ok := s.cfg.Store.(ProtectedStore)
-		if !ok {
-			return fmt.Errorf("%w: store cannot protect sessions", ErrInvalidRequest)
+		if s.cfg.Withhold == nil {
+			return nil
 		}
-		if err := ps.SetRunProtected(ctx, runID, true); err != nil {
-			return err
+		var held []string
+		held, settle = s.cfg.Withhold(runID)
+		if withheld, ok := s.cfg.Store.(store.OpenRoomRequestStore); ok && len(held) > 0 {
+			var more []*store.RoomMessage
+			more, cancelErr = withheld.CancelWithheldRoomMessages(ctx, runID, held, by, s.now())
+			cancelled = append(cancelled, more...)
 		}
-		var err error
-		cancelled, err = s.cfg.Store.CancelQueuedSteerRequests(ctx, runID, by, s.now())
-		return err
+		return nil
 	}
 	if s.cfg.Control != nil {
 		if _, err := s.cfg.Control.AdmitRevoke(string(runID), control.RevocationPermission, commit); err != nil {
@@ -805,19 +831,11 @@ func (s *Service) Protect(ctx context.Context, runID domain.RunID, by domain.Mem
 	} else if err := commit(); err != nil {
 		return err
 	}
-	var publicationErrs []error
-	if err := s.publishProtected(ctx, run, by); err != nil {
-		publicationErrs = append(publicationErrs, err)
-	}
+	errs := []error{cancelErr, s.publishProtected(ctx, run, by)}
 	for _, msg := range cancelled {
-		if err := s.publishMessage(ctx, msg); err != nil {
-			publicationErrs = append(publicationErrs, err)
-		}
+		errs = append(errs, s.publishMessage(ctx, msg))
 	}
-	if len(publicationErrs) != 0 {
-		return errors.Join(publicationErrs...)
-	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // Purge is the explicit cancellation operation used by cleanup. It fences

@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
@@ -65,5 +67,25 @@ func TestRunProtectReportsPublicationFailures(t *testing.T) {
 				t.Fatal("protection mutation was lost when publication failed")
 			}
 		})
+	}
+}
+
+// Unprotecting a session lets the messages people send it later reach its
+// agent again.
+func TestUnprotectLetsLaterMessagesThrough(t *testing.T) {
+	env := newTestEnv(t, nil)
+	for _, protected := range []bool{true, false} {
+		params, err := json.Marshal(protocol.RunProtectParams{RunID: string(env.run.ID), Protected: protected})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, perr := env.srv.runProtect(context.Background(), env.member.ID, params); perr != nil {
+			t.Fatalf("runProtect(%t): %+v", protected, perr)
+		}
+	}
+	env.runs.mu.Lock()
+	defer env.runs.mu.Unlock()
+	if !slices.Equal(env.runs.unwithheld, []domain.RunID{env.run.ID}) {
+		t.Fatalf("let through %q, want the session once, when unprotected", env.runs.unwithheld)
 	}
 }

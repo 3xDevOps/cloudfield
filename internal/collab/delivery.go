@@ -108,7 +108,8 @@ func (s *Service) deliver(ctx context.Context, msg *store.RoomMessage, actor *do
 			return err
 		}
 		if freshRun.Protected {
-			revoked = &store.RoomMessageFailure{Code: "session_protected", Message: "the session was protected before delivery; it takes no messages until it is unprotected"}
+			protected := store.ProtectedFailure
+			revoked = &protected
 			return nil
 		}
 		if denied := permissions.Check(permissions.Steer,
@@ -147,6 +148,10 @@ func (s *Service) deliver(ctx context.Context, msg *store.RoomMessage, actor *do
 // handoffFailure is the failure of a message the server could not hand to the
 // agent.
 func handoffFailure(err error) *store.RoomMessageFailure {
+	if errors.Is(err, acphost.ErrWithheld) {
+		protected := store.ProtectedFailure
+		return &protected
+	}
 	code := "session_unavailable"
 	switch {
 	case errors.Is(err, acphost.ErrUnsupportedImage):

@@ -1536,10 +1536,9 @@ unchanged with no `outcome` when the agent no longer held it queued; or
 failed. A member without **Steer** on the session is denied (`-32001`) by the
 route's guard before the repeat is looked at, as for any `run.inject`. A
 repeat that sends nothing because its text or attachments differ from the
-stored message, the session is protected, the member does not control it, the
-session is paused, still waking or starting, or the agent does not support
-steering returns the message as stored, still queued, with the reason in
-`not_delivered`. A server from before this returns the message
+stored message, the member does not control it, the session is paused, still
+waking or starting, or the agent does not support steering returns the
+message as stored, still queued, with the reason in `not_delivered`. A server from before this returns the message
 unchanged, without `not_delivered`.
 `run.room.list` and the `run.inject` result give a message queued behind a
 running turn `behind_turn_steerable` when its agent can take it into the turn
@@ -1559,7 +1558,9 @@ agent reported still in `pending_inputs`, or a caller that left or whose
 deadline passed before the write began), `unsupported_image`,
 `session_protected`, `steer_denied` or `access_revoked` (the sender lost
 **Steer** or membership before delivery), or `control_changed` (the session's
-control lease changed before delivery).
+control lease changed before delivery). Protecting a session cancels every
+message the agent has not taken yet: each is `cancelled` with `failure.code`
+`session_protected`, or `not_sent` with it when the agent was still starting.
 A message is `uncertain` when the write to the agent began and the server
 cannot say that the agent has it: an Enhanced agent that did not answer a
 message added to its running turn within the server's limit (15 seconds from

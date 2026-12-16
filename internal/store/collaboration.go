@@ -102,6 +102,10 @@ type RoomMessageFailure struct {
 	Retryable bool   `json:"retryable,omitempty"`
 }
 
+// ProtectedFailure is why a message its session's protection kept from the
+// agent did not reach it, cancelled or not sent.
+var ProtectedFailure = RoomMessageFailure{Code: "session_protected", Message: "the session was protected before delivery; it takes no messages until it is unprotected"}
+
 // RoomMessage is one durable run-room message. Attachments are opaque
 // container-visible references and are not interpreted by the store.
 type RoomMessage struct {
@@ -379,6 +383,10 @@ type OpenRoomRequestStore interface {
 	// its author only: ErrConflict once it is not theirs or no longer
 	// waits.
 	TakeBackRoomMessage(ctx context.Context, id string, by domain.MemberID, at time.Time) error
+	// CancelWithheldRoomMessages cancels those of run's messages ids that
+	// still wait for its agent, as decided by by at at, with
+	// ProtectedFailure, and returns them.
+	CancelWithheldRoomMessages(ctx context.Context, run domain.RunID, ids []string, by domain.MemberID, at time.Time) ([]*RoomMessage, error)
 }
 
 // EvidencePacketStore is the durable evidence packet persistence surface.
@@ -880,6 +888,10 @@ func (d *DB) SetRunProtectedAndCancelQueuedSteerRequests(ctx context.Context, ru
 	if err != nil {
 		return nil, fmt.Errorf("store: protect session: %w", err)
 	}
+	failureJSON, err := marshalCollaborationJSON(&ProtectedFailure, "")
+	if err != nil {
+		return nil, fmt.Errorf("store: protect session: %w", err)
+	}
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("store: protect session: begin: %w", err)
@@ -924,8 +936,8 @@ func (d *DB) SetRunProtectedAndCancelQueuedSteerRequests(ctx context.Context, ru
 		}
 		return nil, nil
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE room_messages SET state = ?, decided_by = ?, decided_at = ?, updated_at = ?
-		WHERE run_id = ? AND kind = ? AND state = ?`, RoomMessageCancelled, by, decidedAtN, updatedAt, run, RoomMessageSteerRequest, RoomMessageQueued); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE room_messages SET state = ?, decided_by = ?, decided_at = ?, failure = ?, updated_at = ?
+		WHERE run_id = ? AND kind = ? AND state = ?`, RoomMessageCancelled, by, decidedAtN, nullableJSON(failureJSON), updatedAt, run, RoomMessageSteerRequest, RoomMessageQueued); err != nil {
 		return nil, fmt.Errorf("store: protect session: cancel: %w", err)
 	}
 	messages := make([]*RoomMessage, 0, len(ids))

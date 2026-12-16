@@ -89,6 +89,49 @@ func (q Queued) Unsent() {
 	}
 }
 
+// Tag is what WithTag marked the prompt with, "" for none.
+func (q Queued) Tag() string { return q.prompt.tag }
+
+// Withheld tells the prompt's sender that it was withheld: no agent took it.
+func (q Queued) Withheld() {
+	if q.prompt.delivered != nil {
+		q.prompt.delivered(ErrWithheld)
+	}
+}
+
+// Withhold takes the prompts sent with WithTag off the queue behind the
+// turn and returns them, for the caller to tell their senders.
+func (s *Session) Withhold() []Queued {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var taken []Queued
+	s.queue = slices.DeleteFunc(s.queue, func(q queuedPrompt) bool {
+		if q.tag == "" {
+			return false
+		}
+		taken = append(taken, Queued{q})
+		return true
+	})
+	return taken
+}
+
+func (s *Session) withheldLocked(tag string) bool {
+	return tag != "" && s.cfg.Withheld != nil && s.cfg.Withheld()
+}
+
+// dropWithheldLocked lets go of every queued prompt the session withholds.
+func (s *Session) dropWithheldLocked() {
+	s.queue = slices.DeleteFunc(s.queue, func(q queuedPrompt) bool {
+		if !s.withheldLocked(q.tag) {
+			return false
+		}
+		if q.delivered != nil {
+			s.callback(func() { q.delivered(ErrWithheld) })
+		}
+		return true
+	})
+}
+
 func blocksText(blocks []acp.ContentBlock) string {
 	var text strings.Builder
 	for _, b := range blocks {
@@ -131,6 +174,7 @@ func (s *Session) Requeue(prompts []Queued) bool {
 		q.prompt.shown = s.shown
 		s.queue = append(s.queue, q.prompt)
 	}
+	s.dropWithheldLocked()
 	if len(s.queue) > 0 && !s.turnActive && !s.autonomous {
 		next := s.queue[0]
 		s.queue = s.queue[1:]
@@ -173,6 +217,10 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 		return Receipt{}, ErrPromptUnsent
 	}
 	tag := tagOf(ctx)
+	if s.withheldLocked(tag) {
+		s.mu.Unlock()
+		return Receipt{}, ErrWithheld
+	}
 	s.yieldAutonomousLocked()
 	if !s.turnActive && !s.autonomous {
 		ack := s.startTurnLocked(blocks, nil, report(delivered, false), tag)
@@ -314,6 +362,10 @@ func (s *Session) steerLocked(ctx context.Context, q queuedPrompt, now func(erro
 	if s.closingLocked() {
 		s.mu.Unlock()
 		return Receipt{}, ErrPromptUnsent
+	}
+	if s.withheldLocked(tag) {
+		s.mu.Unlock()
+		return Receipt{}, ErrWithheld
 	}
 	s.yieldAutonomousLocked()
 	if !s.turnActive && !s.autonomous {
@@ -618,6 +670,7 @@ func (s *Session) runTurn(blocks []acp.ContentBlock, ack *turnAck, sent func()) 
 	}
 	s.emitLocked(Item{Kind: KindTurnEnd, StopReason: reason})
 	s.turnActive = false
+	s.dropWithheldLocked()
 	if len(s.queue) > 0 && !s.closingLocked() {
 		next := s.queue[0]
 		s.queue = s.queue[1:]

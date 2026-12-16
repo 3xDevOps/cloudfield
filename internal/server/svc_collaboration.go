@@ -38,6 +38,7 @@ func init() {
 			Reattached:   d.Runs.Reattached,
 			Awaiting:     d.Runs.Awaiting,
 			TakeBackHeld: d.Runs.TakeBackHeld,
+			Withhold:     d.Runs.Withhold,
 		})
 		if err != nil {
 			return nil, err

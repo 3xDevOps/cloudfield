@@ -291,11 +291,16 @@ func (s *Server) runProtect(ctx context.Context, member domain.MemberID, params 
 		}
 	} else {
 		update := func() error {
+			var storeErr error
 			if atomicStore, ok := s.cfg.Store.(store.RunProtectionStore); ok {
-				_, storeErr := atomicStore.SetRunProtectedAndCancelQueuedSteerRequests(ctx, id, false, member, time.Now().UTC())
-				return storeErr
+				_, storeErr = atomicStore.SetRunProtectedAndCancelQueuedSteerRequests(ctx, id, false, member, time.Now().UTC())
+			} else {
+				storeErr = s.cfg.Store.SetRunProtected(ctx, id, false)
 			}
-			return s.cfg.Store.SetRunProtected(ctx, id, false)
+			if storeErr == nil {
+				s.cfg.Runs.Unwithhold(id)
+			}
+			return storeErr
 		}
 		if s.cfg.Control != nil {
 			if _, updateErr := s.cfg.Control.AdmitRevoke(string(id), control.RevocationRevoked, update); updateErr != nil {

@@ -52,10 +52,10 @@ func TestAnIsolatedTerminalRebuildIsAShellWithTheOldIdOnTheTimeline(t *testing.T
 	resume := profile.ResumeCommand("sess-1", "", row.Model, row.Effort)
 	boots := func(what string, run *domain.Run) {
 		t.Helper()
-		argv, open, shell, err := e.sched.terminalBoot(t.Context(), entry, run, profile, "")
+		boot, open, shell, err := e.sched.terminalBoot(t.Context(), entry, run, profile)
 		e.sched.finishStandard(t.Context(), entry, open, nil)
-		if err != nil || shell != "" || !slices.Equal(argv, resume) {
-			t.Fatalf("%s boots %q under %q, %v; want the agent on sess-1", what, argv, shell, err)
+		if err != nil || shell != "" || boot == nil || !slices.Equal(boot(""), resume) {
+			t.Fatalf("%s boots under %q, %v; want the agent on sess-1", what, shell, err)
 		}
 	}
 	boots("a rebuilt session on the member's home", row)
@@ -67,9 +67,9 @@ func TestAnIsolatedTerminalRebuildIsAShellWithTheOldIdOnTheTimeline(t *testing.T
 
 	sub := e.subscribe(t)
 	const why = "the conversation was kept in this Isolated session's own copy of the home, which went with its sandbox"
-	argv, open, shell, err := e.sched.terminalBoot(t.Context(), entry, &isolated, profile, "")
-	if err != nil || argv != nil || open != nil {
-		t.Fatalf("the rebuilt Isolated session boots %q, %v; want no agent", argv, err)
+	boot, open, shell, err := e.sched.terminalBoot(t.Context(), entry, &isolated, profile)
+	if err != nil || boot != nil || open != nil {
+		t.Fatalf("the rebuilt Isolated session boots an agent, %v; want none", err)
 	}
 	if want := "no agent was started: " + why + ". omp's own resume command opens earlier conversations."; shell != want {
 		t.Fatalf("the shell's line is %q, want %q", shell, want)
@@ -125,11 +125,12 @@ func TestAQueuedMessageIsTheBootPromptOfATerminalResume(t *testing.T) {
 		if !ok {
 			t.Fatalf("no profile for %s", agent)
 		}
-		argv, open, shell, err := e.sched.terminalBoot(t.Context(), entry, row, profile, message)
+		boot, open, shell, err := e.sched.terminalBoot(t.Context(), entry, row, profile)
 		e.sched.finishStandard(t.Context(), entry, open, nil)
-		if err != nil || shell != "" {
+		if err != nil || shell != "" || boot == nil {
 			t.Fatalf("%s boots a shell under %q, %v; want its resume command", agent, shell, err)
 		}
+		argv := boot(message)
 		carried := len(argv) - len(slices.DeleteFunc(slices.Clone(argv), func(a string) bool { return a == message }))
 		if want := map[bool]int{true: 1}[takes]; carried != want || !slices.ContainsFunc(argv, func(a string) bool { return strings.Contains(a, "sess-1") }) {
 			t.Fatalf("%s boots %q, want sess-1 resumed with the message %d times", agent, argv, want)

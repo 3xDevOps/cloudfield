@@ -1207,6 +1207,46 @@ func TestProtectCancelsQueuedAndFences(t *testing.T) {
 	}
 }
 
+// A message the session holds behind its agent's turn is queued too:
+// protection leaves none of them for the agent.
+func TestProtectCancelsMessagesQueuedBehindTheTurn(t *testing.T) {
+	st, clock, ws, owner, other, run := setupCollab(t)
+	var (
+		held      string
+		delivered func(error)
+	)
+	service, err := New(Config{
+		Store: st, Runs: st, Workspaces: st, Control: control.New(control.Config{Now: clock.Now}), Now: clock.Now,
+		Inject: func(_ context.Context, _ domain.RunID, _ domain.MemberID, prompt domain.AgentPrompt, _ bool, d func(error)) (string, error) {
+			held, delivered = prompt.MessageID, d
+			return acphost.OutcomeQueued, nil
+		},
+		Withhold: func(domain.RunID) ([]string, func()) {
+			return []string{held}, func() { delivered(acphost.ErrWithheld) }
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := service.Post(context.Background(), MessageInput{WorkspaceID: ws.ID, RunID: run.ID, ActorID: other.ID, Kind: store.RoomMessageSteerRequest, Body: "behind the turn", IdempotencyKey: "behind"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.Add(SteeringDelay + time.Second)
+	if _, err = service.DeliverDue(context.Background(), 0); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.GetRoomMessage(context.Background(), result.Message.ID); got.State != store.RoomMessageSent || got.AgentDelivery != store.AgentQueued {
+		t.Fatalf("before protection: state %q, agent delivery %q, want sent and queued", got.State, got.AgentDelivery)
+	}
+	if err = service.Protect(context.Background(), run.ID, owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.GetRoomMessage(context.Background(), result.Message.ID); got.State == store.RoomMessageSent && got.AgentDelivery == store.AgentQueued {
+		t.Fatalf("after protection: state %q, agent delivery %q: still waiting for the agent, want cancelled", got.State, got.AgentDelivery)
+	}
+}
+
 func TestProtectedRunRejectsOwnerAndAdminSteering(t *testing.T) {
 	st, clock, ws, owner, admin, run := setupCollab(t)
 	run.Protected = true

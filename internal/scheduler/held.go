@@ -164,7 +164,9 @@ func (s *Scheduler) bootPrompt(run domain.RunID) (message, text string, settle f
 	q := s.parked[run]
 	// No command can carry a NUL byte: such a message waits for the agent's
 	// terminal, as one sent while it runs does.
-	if q == nil || q.draining || len(q.prompts) == 0 || strings.ContainsRune(q.prompts[0].prompt.TextWithAttachments(), 0) {
+	// A message withheld here is Withhold's to take out of the hold.
+	if q == nil || q.draining || len(q.prompts) == 0 || strings.ContainsRune(q.prompts[0].prompt.TextWithAttachments(), 0) ||
+		q.prompts[0].prompt.MessageID != "" && s.withholds(run) {
 		s.parkedMu.Unlock()
 		return "", "", func(bool) {}
 	}
@@ -176,10 +178,11 @@ func (s *Scheduler) bootPrompt(run domain.RunID) (message, text string, settle f
 		once.Do(func() {
 			s.parkedMu.Lock()
 			q := s.parked[run]
+			withheld := !rode && p.prompt.MessageID != "" && s.withholds(run)
 			switch {
-			case !rode && q == nil:
+			case !rode && !withheld && q == nil:
 				s.parked[run] = &parked{prompts: []parkedPrompt{p}}
-			case !rode:
+			case !rode && !withheld:
 				q.prompts = append([]parkedPrompt{p}, q.prompts...)
 			// An empty hold left behind would keep every later prompt.
 			case q != nil && len(q.prompts) == 0 && !q.draining:
@@ -187,6 +190,10 @@ func (s *Scheduler) bootPrompt(run domain.RunID) (message, text string, settle f
 			}
 			s.parkedMu.Unlock()
 			switch {
+			case withheld:
+				if p.delivered != nil {
+					p.delivered(acphost.ErrWithheld)
+				}
 			case !rode:
 				s.changedHold(run, p.prompt.MessageID)
 			case p.delivered != nil:
@@ -220,7 +227,14 @@ func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
 		}
 		next := p.prompts[0]
 		p.prompts = p.prompts[1:]
+		withheld := next.prompt.MessageID != "" && s.withholds(run)
 		s.parkedMu.Unlock()
+		if withheld {
+			if next.delivered != nil {
+				next.delivered(acphost.ErrWithheld)
+			}
+			continue
+		}
 		s.changedHold(run, next.prompt.MessageID)
 		s.mu.Lock()
 		entry := s.runs[run]

@@ -549,7 +549,7 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 	if err != nil {
 		return nil, err
 	}
-	argv, opened, shell, err := s.terminalBoot(ctx, entry, run, profile, "")
+	resume, opened, shell, err := s.terminalBoot(ctx, entry, run, profile)
 	if err != nil {
 		return nil, err
 	}
@@ -566,6 +566,7 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 	}()
 	how.unproven = true
 	// As a launch without coordination, which adds nothing to the command.
+	argv := resume("")
 	boot := nextCommand("", dir, argv, nil)
 	var idleWake bool
 	if c := s.coordinationSeam(); c != nil {
