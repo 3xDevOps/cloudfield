@@ -1212,7 +1212,9 @@ checkout the session keeps before the agent runs:
 
   A file the base commit holds unchanged stays. A symlink is moved as the
   link and never followed; one the base commit holds unchanged is moved
-  when the path it names in the work tree is new or changed. A settings folder with more than 32 new or
+  when the path it names in the work tree is new or changed. A settings
+  file reached only through a symlinked folder is not moved and is named
+  with the other changed paths. A settings folder with more than 32 new or
   changed files is moved whole. The note gives, for each, the command
   that puts it back, `mv <to> <path>`; the agent settings set aside can
   run commands or change what the agent may do, so read them before you

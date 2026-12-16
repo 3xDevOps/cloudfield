@@ -329,6 +329,74 @@ func TestResetMovesAnUnchangedLinkToAChangedTarget(t *testing.T) {
 	}
 }
 
+// A settings path seen only through a symlinked folder is not moved and
+// is named as not moved: neither one moved to where the link points nor
+// an unchanged one the link reaches, nor a link it reaches whose target
+// changed.
+func TestResetMovesNoSettingsThroughALinkedFolder(t *testing.T) {
+	for _, tc := range []struct {
+		name, target string
+		wantMoved    []string
+		wantNamed    string
+	}{
+		{"folder moved and linked", "../apps/web", []string{"apps/web/.claude/skills/a/SKILL.md"},
+			"Changed or deleted since the base commit and not moved: packages/web, packages/web/.claude/skills/a/SKILL.md."},
+		{"linked to an unchanged skill", "../shared", nil,
+			"Changed or deleted since the base commit and not moved: packages/web, packages/web/.claude/skills/a/SKILL.md."},
+		{"linked to a link whose target changed", "../shared", nil,
+			"Changed or deleted since the base commit and not moved: config.json, packages/web, packages/web/.claude/skills/a/SKILL.md, packages/web/.claude/skills/x."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkout := committedCheckout(t)
+			writeTree(t, checkout, "committed\n", "packages/web/.claude/skills/a/SKILL.md", "shared/.claude/skills/a/SKILL.md", "config.json")
+			changedTarget := strings.HasPrefix(tc.name, "linked to a link")
+			if changedTarget {
+				for _, rel := range []string{"packages/web/.claude/skills/x", "shared/.claude/skills/x"} {
+					if err := os.Symlink("../../../../config.json", filepath.Join(checkout, filepath.FromSlash(rel))); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			base := commitAll(t, checkout)
+			if changedTarget {
+				writeTree(t, checkout, "planted\n", "config.json")
+			}
+			web := filepath.Join(checkout, "packages", "web")
+			if tc.target == "../apps/web" {
+				if err := os.MkdirAll(filepath.Join(checkout, "apps"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(web, filepath.Join(checkout, "apps", "web")); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.RemoveAll(web); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(tc.target, web); err != nil {
+				t.Fatal(err)
+			}
+			reset, err := ResetCarriedGit(checkout, base, freshOf(t), resetGitIn(checkout))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want []string
+			for i, rel := range tc.wantMoved {
+				want = append(want, (moved{Kind: movedSettings, Path: rel, To: asideOf(t, checkout) + "/" + strconv.Itoa(i+1)}).sentence(), settingsKept)
+			}
+			want = append(want, tc.wantNamed, changedNotChecked)
+			if !slices.Equal(reset.Notes, want) {
+				t.Errorf("notes %q, want %q", reset.Notes, want)
+			}
+			if data, readErr := os.ReadFile(filepath.Join(checkout, "shared", ".claude", "skills", "a", "SKILL.md")); readErr != nil || string(data) != "committed\n" {
+				t.Errorf("shared's unchanged skill: %q, %v", data, readErr)
+			}
+			if _, statErr := os.Lstat(filepath.Join(checkout, "shared", ".claude", "skills", "x")); changedTarget && statErr != nil {
+				t.Errorf("shared's link was moved: %v", statErr)
+			}
+		})
+	}
+}
+
 // A symlink where a settings folder belongs, new or in place of a folder
 // the base commit holds, is moved as the link, and what it points to,
 // outside the work tree or in it, stays where it is.

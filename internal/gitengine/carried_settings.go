@@ -187,6 +187,9 @@ func (r *resetRun) linksToChanged(tracked []string, git ResetGit) ([]string, err
 		if !ok || !strings.HasPrefix(meta, "120000 ") || !settingsPath(rel) {
 			continue
 		}
+		if !r.present(rel) {
+			continue
+		}
 		target, linkErr := r.root.Readlink(rel)
 		if linkErr != nil || path.IsAbs(target) {
 			continue
@@ -218,11 +221,12 @@ func changedSince(base string, git ResetGit) ([]string, error) {
 	return splitNull(out), nil
 }
 
-// present reports whether rel is in the work tree: git lists a deleted
-// file as changed too.
+// present reports whether rel is in the work tree, each folder on its way
+// a folder and not a symlink: git lists a deleted file as changed too,
+// and a path seen only through a symlinked folder is not there.
 func (r *resetRun) present(rel string) bool {
-	_, err := r.root.Lstat(rel)
-	return err == nil
+	at, err := underPath(r.root, rel)
+	return err == nil && at == rel
 }
 
 // settingsPathspecs are the paths git lists added settings under: each
