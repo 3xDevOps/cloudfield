@@ -345,6 +345,31 @@ func TestApplyLevelLeavesAHandSetGrant(t *testing.T) {
 	}
 }
 
+// TestEnsureLevelGrantWritesNothingWithEveryStepOff: with no step on, as
+// while assistant-carry-answers is off, a reached workspace gets no level
+// grant.
+func TestEnsureLevelGrantWritesNothingWithEveryStepOff(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	m, ws := levelMember(t, db, 1)
+	if _, err := applyLevel(t, db, levelChange(m.ID, LevelCarry)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.db.Exec(`DELETE FROM delegate_grants WHERE member_id = ?`, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if wrote, err := db.WithStepsOn([]int{}).EnsureLevelGrant(ctx, m.ID, ws[0]); err != nil || wrote {
+		t.Fatalf("EnsureLevelGrant with every step off = %v, %v; want nothing written", wrote, err)
+	}
+	if g, err := db.GetGrant(ctx, m.ID, ws[0]); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("grant with every step off = %+v, %v; want none", g, err)
+	}
+	if wrote, err := db.EnsureLevelGrant(ctx, m.ID, ws[0]); err != nil || !wrote {
+		t.Fatalf("EnsureLevelGrant with step 1 on = %v, %v; want the level's grant", wrote, err)
+	}
+}
+
 func TestLevelChangeRecordsWordsDoorDevice(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)

@@ -340,8 +340,9 @@ func (d *DB) AnswerStepTx(ctx context.Context, tx *sql.Tx, member domain.MemberI
 		Words: words, SourceRef: sourceRef, Writer: w, BaseVersion: cur.Version})
 }
 
-// EnsureLevelGrantTx writes the member's level grant in ws when they have a
-// level, reach ws and have no grant there, and reports whether it wrote one.
+// EnsureLevelGrantTx writes the member's level grant in ws when a step is
+// on, they have a level, reach ws and have no grant there, and reports
+// whether it wrote one.
 func (d *DB) EnsureLevelGrantTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, ws domain.WorkspaceID) (bool, error) {
 	wrote, err := d.ensureLevelGrant(ctx, tx, member, ws)
 	if err != nil {
@@ -351,6 +352,9 @@ func (d *DB) EnsureLevelGrantTx(ctx context.Context, tx *sql.Tx, member domain.M
 }
 
 func (d *DB) ensureLevelGrant(ctx context.Context, tx *sql.Tx, member domain.MemberID, ws domain.WorkspaceID) (bool, error) {
+	if len(d.StepsOn()) == 0 {
+		return false, nil
+	}
 	level, err := memberLevel(ctx, tx, member)
 	if err != nil || level == nil {
 		return false, err
