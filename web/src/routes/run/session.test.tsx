@@ -428,6 +428,25 @@ describe('the Enhanced session view', () => {
     expect(within(log).getByText(reason)).toBeDefined()
   })
 
+  it('shows a message the server cancelled as failed, outlined without its sender\'s colour', async () => {
+    open()
+    acpSocket().open({}, [item('turn_start', 1)])
+    const log = await screen.findByRole('log', { name: 'Chat' })
+    const outline = (body: string) => within(log).getByText(body).closest('[data-slot="message-row"]')?.querySelector('path')?.style.stroke
+    act(() => useStore.getState().upsertRoomMessage(roomMessage({ id: 'msg_waits', kind: 'steer_request', actor_id: bob.id, body: 'still waiting', state: 'sent', agent_delivery: 'queued' })))
+    expect(await within(log).findByText('still waiting')).toBeDefined()
+    expect(outline('still waiting')).toBe('rgb(60, 180, 75)')
+    act(() => useStore.getState().upsertRoomMessage(roomMessage({
+      id: 'msg_refused', kind: 'steer_request', actor_id: bob.id, body: 'refused', state: 'cancelled',
+      failure: { code: 'session_protected', message: 'the session was protected' },
+    })))
+    const word = await within(log).findByText('Cancelled')
+    expect(word.className).toContain('text-state-failed')
+    expect(outline('refused')).toBe('var(--color-seam)')
+    act(() => useStore.getState().upsertRoomMessage(roomMessage({ id: 'msg_back', kind: 'steer_request', actor_id: bob.id, body: 'taken back', state: 'cancelled' })))
+    await waitFor(() => expect(within(log).queryByText('taken back')).toBeNull())
+  })
+
   it('a cancelled mail-wake notice is not shown as the owner\'s message', async () => {
     open()
     acpSocket().open({ has_control: true, control_generation: 4, state: state({ turn_in_flight: true }) }, [item('turn_start', 1)])
