@@ -155,6 +155,9 @@ func (s *Service) enqueue(ctx context.Context, m *member, text, key string, view
 	if errors.Is(err, store.ErrAssistantQueueFull) {
 		return Entry{}, ErrQueueFull
 	}
+	if errors.Is(err, store.ErrAskAgainEarlier) {
+		return Entry{}, err
+	}
 	if err != nil {
 		return Entry{}, fmt.Errorf("assistant: %w", err)
 	}

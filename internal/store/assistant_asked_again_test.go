@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -115,5 +116,37 @@ func TestAskedAgainMarkGoesWithAPromptThatNeverReachedTheAgent(t *testing.T) {
 				t.Fatalf("%s: asking again after the release: %v", name, err)
 			}
 		}
+	}
+}
+
+// TestAskAgainOfAnEarlierConversationMarksNothing: a card, its asking
+// prompt and the member's conversation share a generation; a tap that
+// arrives after a new conversation began marks nothing and queues nothing.
+func TestAskAgainOfAnEarlierConversationMarksNothing(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := context.Background()
+	ada := mustCreateMember(t, db).ID
+	now := time.Now()
+	if err := db.AddAssistantCard(ctx, &AssistantCard{ID: "card-g0", MemberID: ada, Method: "x", Params: "{}", Card: "{}", Origin: "{}",
+		State: "expired", CreatedAt: now, ExpiresAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ResetAssistantSession(ctx, ada); err != nil {
+		t.Fatal(err)
+	}
+	for _, generation := range []int64{0, 1} {
+		_, _, err := db.EnqueueAssistantPrompt(ctx, &AssistantQueueEntry{ID: "entry-" + strconv.FormatInt(generation, 10), MemberID: ada, Generation: generation,
+			Key: "key-" + strconv.FormatInt(generation, 10), Text: "Ask again: x", View: "{}", Origin: "{}", AskAgain: "card-g0"}, 50)
+		if !errors.Is(err, ErrAskAgainEarlier) {
+			t.Fatalf("ask again queued in generation %d = %v; want ErrAskAgainEarlier", generation, err)
+		}
+	}
+	var queued int
+	if err := db.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM assistant_queue`).Scan(&queued); err != nil || queued != 0 {
+		t.Fatalf("queued %d (%v); want none", queued, err)
+	}
+	if asked, err := db.AskedAgainCards(ctx, ada, 0); err != nil || len(asked) != 0 {
+		t.Fatalf("marks %v (%v); want none", asked, err)
 	}
 }

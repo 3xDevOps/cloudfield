@@ -14,6 +14,10 @@ import (
 // AskedAgainError refuses asking again for a card that already was.
 type AskedAgainError = store.AskedAgainError
 
+// ErrAskAgainEarlier refuses asking again for a card of an earlier
+// conversation.
+var ErrAskAgainEarlier = store.ErrAskAgainEarlier
+
 var (
 	// ErrNoCard is a card the member does not have.
 	ErrNoCard = errors.New("assistant: no such card")

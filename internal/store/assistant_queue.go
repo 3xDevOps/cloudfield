@@ -144,7 +144,7 @@ func (d *DB) EnqueueAssistantPrompt(ctx context.Context, e *AssistantQueueEntry,
 	}
 	now := time.Now().UnixMilli()
 	if e.AskAgain != "" {
-		if err = markAskedAgain(ctx, tx, e.MemberID, e.AskAgain, now); err != nil {
+		if err = markAskedAgain(ctx, tx, e.MemberID, e.AskAgain, e.Generation, now); err != nil {
 			return AssistantQueueEntry{}, false, err
 		}
 	}
