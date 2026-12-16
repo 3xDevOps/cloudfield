@@ -64,7 +64,7 @@ export class BrowserSession {
     const known = [...this.pages.values()].find((entry) => entry.page === page);
     if (known) return known;
     if (this.pages.size >= limits.pages) { void page.close().catch(() => {}); return null; }
-    const state = { page, id: randomUUID(), revision: 1, viewportID: randomUUID(), viewportChanged: Date.now() / 1000, title: '', titleRead: null, titled: false, navigating: null, loads: 0, pointerX: null, pointerY: null, nodes: new Map(), console: [], network: [], discarded: { console: 0, network: 0 }, streams: new Set(), latestFrame: null, cdp: null, touches: new Map(), keys: new Set(), buttons: new Set() };
+    const state = { page, id: randomUUID(), revision: 1, viewportID: randomUUID(), viewportChanged: Date.now() / 1000, title: '', titleRead: null, titled: false, navigating: null, loads: 0, mainFrame: undefined, revisionURL: undefined, pointerX: null, pointerY: null, nodes: new Map(), console: [], network: [], discarded: { console: 0, network: 0 }, streams: new Set(), latestFrame: null, cdp: null, touches: new Map(), keys: new Set(), buttons: new Set() };
     this.pages.set(state.id, state);
     this.selected ||= state.id;
     const log = (kind, value) => {
@@ -89,11 +89,29 @@ export class BrowserSession {
       this.invalidateFrames(state);
       void this.clearNodes(state).catch(() => {});
     });
-    // The revision a card pins moves only when the main frame loads another
-    // document: Page.frameNavigated is not sent for a same-document change.
+    // The revision a card pins moves when the main frame loads another
+    // document or its address changes within the document; a child frame
+    // or a history change to the same address leaves it.
     void this.cdp(state).then(async (cdp) => {
-      cdp.on('Page.frameNavigated', ({ frame }) => { if (!frame.parentId) { state.revision++; state.navigating = null; state.title = ''; state.titled = false; state.titleRead = null; } });
+      cdp.on('Page.frameNavigated', ({ frame }) => {
+        if (frame.parentId) return;
+        state.mainFrame = frame.id;
+        state.revision++;
+        state.revisionURL = frame.url + (frame.urlFragment ?? '');
+        state.navigating = null;
+        state.title = '';
+        state.titled = false;
+        state.titleRead = null;
+      });
+      cdp.on('Page.navigatedWithinDocument', ({ frameId, url }) => {
+        if (frameId !== state.mainFrame || url === state.revisionURL) return;
+        state.revision++;
+        state.revisionURL = url;
+      });
       await cdp.send('Page.enable');
+      const { frameTree } = await cdp.send('Page.getFrameTree');
+      state.mainFrame ??= frameTree.frame.id;
+      state.revisionURL ??= page.url();
     }).catch(() => {});
     page.on('close', () => {
       void this.clearNodes(state).catch(() => {});
@@ -167,8 +185,13 @@ export class BrowserSession {
     requireValue(request && typeof request === 'object' && request.session_id === this.sessionID, 'Browser session changed; list pages again', 'stale_target');
     const state = this.pages.get(request.page_id);
     requireValue(state && !state.page.isClosed(), 'Page closed or unknown; list pages again', 'stale_target');
-    requireValue(request.page_revision === state.revision, 'Page navigated; list pages again for the current revision', 'stale_target');
+    requireValue(this.current(state, request.page_revision), 'Page navigated; list pages again for the current revision', 'stale_target');
     return state;
+  }
+  // An address event can follow the script that changed it, so the page's
+  // live address must also be the one its revision last moved with.
+  current(state, revision) {
+    return state.revision === revision && (state.revisionURL === undefined || state.page.url() === state.revisionURL);
   }
   async node(state, request) {
     const node = state.nodes.get(request.node_id);
@@ -316,7 +339,7 @@ export class BrowserSession {
         const state = this.pages.get(request.page_id);
         let host = '';
         try { host = new URL(state?.page.url()).host; } catch { host = ''; }
-        requireValue(state && !state.page.isClosed() && this.selected === request.page_id && state.revision === request.page_revision && host === (request.host ?? ''), 'Page changed before reset', 'stale_target');
+        requireValue(state && !state.page.isClosed() && this.selected === request.page_id && this.current(state, request.page_revision) && host === (request.host ?? ''), 'Page changed before reset', 'stale_target');
       }
       this.resetting = true;
       try {

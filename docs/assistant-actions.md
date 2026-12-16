@@ -731,8 +731,11 @@ A card pins the browser's incarnation, shown as its first 32 hex digits,
 the selected page, its address and its revision. If one changed before you
 approve, nothing runs:
 `Not run: the browser changed after this card was made.` The revision
-moves when the page loads another document, not when a frame inside it
-loads or the page changes its address without loading. The page's title
+moves when the page loads another document or its address changes in any
+part, also past where the card cuts it; not when a frame inside it loads
+or the page rewrites its history at the same address. The browser checks
+it again before each step, so a page whose address changed after you
+approved runs nothing. The page's title
 is shown, not pinned, and the session's title is shown as the card's
 target only: a new title of either changes nothing.
 

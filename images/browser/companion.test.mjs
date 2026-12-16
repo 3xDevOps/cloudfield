@@ -492,7 +492,7 @@ test('a navigation stops loading when its caller stops waiting or its holder\'s 
   assert.deepEqual([after.url, after.page_revision], [before.url, before.page_revision], 'a navigation whose holder\'s input was released still loaded');
 });
 
-test('the page revision moves only when the main frame loads another document', { timeout: 120000 }, async (t) => {
+test('the page revision moves when the main frame loads another document or changes its address', { timeout: 120000 }, async (t) => {
   const { session, call, origin } = await liveCompanion(t, (request, response) => {
     response.setHeader('Content-Type', 'text/html');
     const pages = {
@@ -500,29 +500,61 @@ test('the page revision moves only when the main frame loads another document', 
       '/widget': '<title>Widget</title><iframe src="/ad"></iframe>',
       '/replace': '<title>Replace</title><script>setInterval(() => history.replaceState({}, "", location.href), 200)</script>',
       '/push': '<title>Push</title><script>window.push = () => history.pushState({}, "", "/push?step=2")</script>',
+      '/router': '<title>Router</title><script>let n = 0; setInterval(() => history.pushState({}, "", "/router?n=" + (++n)), 500)</script>',
+      '/long': '<title>Long</title>long',
     };
     response.end(`<!doctype html>${pages[request.url.split('?')[0]] ?? '<title>Other</title>other'}`);
   });
   let { page } = await call('/command', { operation: 'open', url: `${origin}/widget`, width: 800, height: 600 });
   const shown = async () => (await call('/command', { operation: 'pages' })).pages.find((entry) => entry.page_id === page.page_id);
-  const still = async (path) => {
-    ({ page } = await call('/command', { ...page, page_revision: (await shown()).page_revision, operation: 'navigate', url: origin + path }));
+  // The address event can follow the script that pushed it.
+  const nextRevision = async (revision) => {
+    let now = await shown();
+    for (let i = 0; i < 20 && now.page_revision === revision; i++) { await delay(50); now = await shown(); }
+    return now;
+  };
+  const go = async (url) => {
+    ({ page } = await call('/command', { ...page, page_revision: (await shown()).page_revision, operation: 'navigate', url }));
     await delay(500);
-    const before = await shown();
+    return shown();
+  };
+  const still = async (path) => {
+    const before = await go(origin + path);
     await delay(2000);
     const after = await shown();
-    assert.equal(after.page_revision, before.page_revision, `${path} moved the revision without loading another document`);
+    assert.equal(after.page_revision, before.page_revision, `${path} moved the revision without loading another document or changing its address`);
     return after;
   };
   await still('/widget');
   await still('/replace');
-  const loaded = await still('/push');
-  await session.pages.get(page.page_id).page.evaluate(() => window.push());
-  const pushed = await shown();
-  assert.deepEqual([pushed.url, pushed.page_revision], [`${origin}/push?step=2`, loaded.page_revision], 'a pushed address is the page\'s address at the same revision');
-  ({ page } = await call('/command', { ...page, page_revision: pushed.page_revision, operation: 'navigate', url: `${origin}/other` }));
-  const other = await shown();
-  assert.equal(other.page_revision, pushed.page_revision + 1, 'loading another document kept the revision');
+  const pinned = await still('/push');
+  const native = session.pages.get(page.page_id).page;
+  await native.evaluate(() => window.push());
+  const pushed = await nextRevision(pinned.page_revision);
+  assert.deepEqual([pushed.url, pushed.page_revision], [`${origin}/push?step=2`, pinned.page_revision + 1], 'a pushed address kept the revision');
+  const stale = { ...page, page_revision: pinned.page_revision };
+  await assert.rejects(call('/command', { ...stale, operation: 'viewport', width: 640, height: 480 }), { code: 'stale_target' });
+  await assert.rejects(call('/command', { ...stale, operation: 'close' }), { code: 'stale_target' });
+  await assert.rejects(call('/command', { operation: 'reset_page', session_id: page.session_id, page_id: page.page_id, page_revision: pinned.page_revision, host: new URL(origin).host }), { code: 'stale_target' });
+  assert.deepEqual([native.isClosed(), native.url()], [false, `${origin}/push?step=2`], 'a command made on the old address acted');
+
+  const state = session.pages.get(page.page_id);
+  const recorded = state.revisionURL;
+  state.revisionURL = `${origin}/push?step=1`;
+  await assert.rejects(call('/command', { ...page, page_revision: pushed.page_revision, operation: 'viewport', width: 640, height: 480 }), { code: 'stale_target' });
+  state.revisionURL = recorded;
+
+  const routed = await go(`${origin}/router`);
+  await delay(2000);
+  assert.ok((await shown()).page_revision >= routed.page_revision + 3, 'a page pushing new addresses kept its revision');
+
+  const long = await go(`${origin}/long?x=${'a'.repeat(2900)}#summary`);
+  await native.evaluate(() => { location.hash = 'editor'; });
+  const moved = await nextRevision(long.page_revision);
+  assert.deepEqual([moved.url, moved.page_revision], [long.url, long.page_revision + 1], 'an address change past the reported cut kept the revision');
+
+  const other = await go(`${origin}/other`);
+  assert.equal(other.page_revision, moved.page_revision + 1, 'loading another document kept the revision');
 });
 
 test('a page reads as loading until its new document commits and its title is read', { timeout: 120000 }, async (t) => {
@@ -534,14 +566,14 @@ test('a page reads as loading until its new document commits and its title is re
   const { page } = await call('/command', { operation: 'open', url: origin, width: 800, height: 600 });
   const shown = async () => (await call('/command', { operation: 'pages' })).pages.find((entry) => entry.page_id === page.page_id);
   let start = await shown();
-  for (let i = 0; i < 20 && start.loading; i++) start = await shown();
+  for (let i = 0; i < 50 && start.loading; i++) { await delay(100); start = await shown(); }
   assert.deepEqual([start.loading, start.title], [false, 'Start']);
   await session.pages.get(page.page_id).page.evaluate(() => { location.href = '/slow'; });
   await delay(300);
   assert.equal((await shown()).loading, true, 'a page whose next document has not committed reads as loaded');
   await delay(1500);
   let loaded = await shown();
-  for (let i = 0; i < 20 && loaded.loading; i++) loaded = await shown();
+  for (let i = 0; i < 50 && loaded.loading; i++) { await delay(100); loaded = await shown(); }
   assert.deepEqual([loaded.loading, loaded.title], [false, 'Slow page'], 'a loaded page reads as loading or without its title');
 });
 
