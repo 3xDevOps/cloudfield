@@ -492,7 +492,7 @@ The card's call carries an `idempotency_key` made from the question, the
 version and the answer. When the Assistant sends the same answer again, for
 example after a lost reply, it first asks the server for the result that
 key already had (`question.answer` with `replay_only`, which answers
-nothing) and returns it without a second card.
+nothing and writes no audit entry) and returns it without a second card.
 
 ### Follow up on a session
 
