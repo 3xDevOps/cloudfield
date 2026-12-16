@@ -609,8 +609,9 @@ The card's steps run only while nobody drives the shell:
 Assistant then holds the shell, and its toolbar reads **The Assistant
 controls this shell.**, until the steps end, for at most 2 minutes. While
 they run, the card shows **Stop**, which stays at the card's foot on a
-phone. The approved card in the list of cards shows Stop too, so it stays
-in reach with another card waiting or after the Assistant's turn ended.
+phone. The approved card in the list of cards shows Stop while the card in
+the conversation is out of sight, so it stays in reach with another card
+waiting or after the Assistant's turn ended, and the panel never shows two.
 Stop pressed from the moment you approve, before the first step, runs none
 of them, a server restart in between included, and the card says
 `Stopped: you pressed Stop.`; a start card has no Stop. Once the last

@@ -53,6 +53,8 @@ test('a batch shows Stop while it runs and marks every step once done', async ({
   const { planted, card } = await running(page, alice)
   for (const size of sizes) await expect(step(card, `resize to ${size}`)).toBeVisible()
   await expect(card.getByRole('button', { name: 'Stop' })).toBeInViewport()
+  // The card is in sight, so the docked copy of it offers no second Stop.
+  await expect(page.locator('#assistant').getByText('Running. Stop ends it before its next step.')).toHaveCount(1)
 
   planted.end(resizeCard, 'succeeded')
   await expect(card).toContainText(/Done · \S/)
@@ -150,7 +152,9 @@ test('on a phone, Stop on a card approved and not yet running ends it before any
   await assistant.getByRole('group', { name: `Approve this action? ${resizeCard.summary}` }).getByRole('button', { name: 'Resize' }).click()
   await expect.poll(() => planted.confirmed.length).toBe(1)
   planted.approve(resizeCard, 'approved')
-  const stop = assistant.getByRole('group', { name: `Approved, running: ${resizeCard.summary}` }).getByRole('button', { name: 'Stop' })
+  // One Stop, on whichever copy of the card is in sight.
+  const stop = assistant.locator('[data-slot="request-footer"]').filter({ hasText: 'Running. Stop ends it before its next step.' }).getByRole('button', { name: 'Stop' })
+  await expect(stop).toHaveCount(1)
   await expect(stop).toBeInViewport()
   await stop.click()
   await expect.poll(() => stops).toEqual([{ card_id: resizeCard.id }])

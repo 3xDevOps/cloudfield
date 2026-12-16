@@ -652,6 +652,31 @@ describe('a terminal card', () => {
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
   })
 
+  it('leaves Stop to the conversation card while it is on screen, and shows it again once it is not', () => {
+    const running: AssistantConfirmation = {
+      id: 'card_drive', method: 'daily.drive', summary: 'Resize terminal tab-1', created_at: created, expires_at: created,
+      params: { action: 'terminal_steps', run_id: 'run_push', terminal_id: 'tab-1' }, state: 'running', decided_at: created, daily: resizeCard, daily_digest: 'd',
+    }
+    let seen: (inView: boolean) => void = () => {}
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(callback: IntersectionObserverCallback) {
+        seen = (isIntersecting) => callback([{ isIntersecting } as IntersectionObserverEntry], this as unknown as IntersectionObserver)
+      }
+      observe() {}
+      disconnect() {}
+    })
+    try {
+      render(<><ActionCard action={action('approved')} /><ConfirmationCard confirmation={running} /></>)
+      act(() => seen(true))
+      expect(screen.getAllByRole('button', { name: 'Stop' })).toHaveLength(1)
+      expect(screen.getByText(/running…$/)).toBeDefined()
+      act(() => seen(false))
+      expect(screen.getAllByRole('button', { name: 'Stop' })).toHaveLength(2)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('shows Stop on its approved confirmation, with no conversation row, at phone width', () => {
     atViewport(390, { pointer: 'coarse' })
     vi.mocked(api.dailyDriveStop).mockClear().mockResolvedValue({ stopped: true })

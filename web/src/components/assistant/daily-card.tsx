@@ -1,4 +1,4 @@
-import { Fragment, type RefObject, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useOpenTarget } from '@/components/assistant/action-card'
 import { sendPrompt } from '@/components/assistant/composer'
 import { TriangleAlert } from '@/components/icons'
@@ -401,13 +401,32 @@ export function driveStoppable(method: string, params: unknown): boolean {
   return method === 'daily.drive' && typeof action === 'string' && stoppable.has(action)
 }
 
-/** A running drive card's status and Stop, which ends the batch of card `cardID` before its next step. */
-export function DriveStop({ cardID }: { cardID: string }) {
+/** Tells the store while the element is on screen, and that it is not once it unmounts. */
+function useInView(ref: RefObject<HTMLElement | null>, cardID: string) {
+  useEffect(() => {
+    const element = ref.current
+    if (!element || !cardID) return
+    const { setDriveStopInView } = useStore.getState()
+    const observer = new IntersectionObserver((entries) => setDriveStopInView(cardID, entries.at(-1)?.isIntersecting ?? false))
+    observer.observe(element)
+    return () => {
+      observer.disconnect()
+      setDriveStopInView(cardID, false)
+    }
+  }, [ref, cardID])
+}
+
+const none = { current: null }
+
+/** A running drive card's status and Stop, which ends the batch of card `cardID` before its next step. `seen` reports whether this Stop is on screen. */
+export function DriveStop({ cardID, seen }: { cardID: string; seen?: boolean }) {
+  const footer = useRef<HTMLDivElement>(null)
+  useInView(seen ? footer : none, cardID)
   const [stop, setStop] = useState<{ state: 'idle' | 'busy' | 'sent' | 'ended' } | { state: 'failed'; error: string }>({ state: 'idle' })
   const words: Record<string, string> = { sent: 'Stopping before the next step.', ended: 'Nothing to stop: the steps already ended.' }
   const status = words[stop.state] ?? 'Running. Stop ends it before its next step.'
   return (
-    <RequestFooter>
+    <RequestFooter ref={footer}>
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
         <p role="status" className="min-w-0 text-ui-sm break-words text-muted">{status}</p>
         <RequestActions>
@@ -443,7 +462,7 @@ export function DailyRunningCard({ card }: { card: AssistantActionRecord & { dai
       title={slashed(daily.title)}
       source={<DailySource method={card.method} daily={daily} />}
       meta="running"
-      footer={<DriveStop cardID={card.confirmation_id ?? ''} />}
+      footer={<DriveStop cardID={card.confirmation_id ?? ''} seen />}
     >
       <DailyCardBody daily={daily} />
     </RequestCard>
