@@ -2,8 +2,11 @@ package ops
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
@@ -45,17 +48,46 @@ func init() {
 			protocol.DailyDriveCapturesKeep, protocol.DailyDriveCapturesDrop).
 		enum("steps.direction", "back", "forward", "reload").
 		enum("steps.condition", "text", "url", "visible", "hidden", "load").
-		hints(true, false).offer(TierConfirmed).behindAccess().calling(protocol.MethodDailyDrive)
+		hints(true, false).offer(TierConfirmed).behindAccess().calling(protocol.MethodDailyDrive).checking(checkDriveSteps, "steps")
 	op.Daily = true
 	Ops = append(Ops, op)
 }
 
-func driveSession(ctx context.Context, c calls, in driveInput) (string, any, error) {
-	for _, s := range in.Steps {
-		if refusal := protocol.DailyTypingRefusal(in.Action, s.Kind); refusal != "" {
-			return "", nil, &protocol.Error{Code: protocol.CodeDenied, Message: refusal}
+// checkDriveSteps refuses, before the steps are decoded, a step that would
+// type, in the same words daily.drive does, and a step of a kind or with a
+// field a card does not take. No typed text is passed on.
+func checkDriveSteps(args map[string]json.RawMessage) error {
+	var action string
+	var steps []map[string]json.RawMessage
+	if json.Unmarshal(args["action"], &action) != nil || json.Unmarshal(args["steps"], &steps) != nil {
+		return nil
+	}
+	fields := map[string]bool{}
+	for _, f := range reflect.VisibleFields(reflect.TypeFor[driveStep]()) {
+		fields[strings.Split(f.Tag.Get("json"), ",")[0]] = true
+	}
+	for i, step := range steps {
+		var kind string
+		_ = json.Unmarshal(step["kind"], &kind)
+		refusal := protocol.DailyTypingRefusal(action, strings.ToLower(kind))
+		for field := range step {
+			if refusal == "" && !fields[field] {
+				refusal = protocol.DailyTypingRefusal(action, "text")
+			}
+		}
+		if refusal != "" {
+			return &protocol.Error{Code: protocol.CodeDenied, Message: refusal}
+		}
+		if !slices.Contains([]string{protocol.DailyStepResize, protocol.DailyStepNavigate, protocol.DailyStepClick, protocol.DailyStepSelect,
+			protocol.DailyStepScroll, protocol.DailyStepViewport, protocol.DailyStepWait, protocol.DailyStepReset}, kind) {
+			return &protocol.Error{Code: protocol.CodeInvalidParams, Message: fmt.Sprintf(
+				"aether_session_drive: step %d is %q; a step is resize, or navigate, click, select_option, scroll, viewport, wait or reset", i+1, kind)}
 		}
 	}
+	return nil
+}
+
+func driveSession(ctx context.Context, c calls, in driveInput) (string, any, error) {
 	sizes := []int{in.Cols, in.Rows}
 	for _, s := range in.Steps {
 		sizes = append(sizes, s.Cols, s.Rows)

@@ -55,12 +55,12 @@ const (
 // the terminal or page action drives, or "" for any other step.
 func DailyTypingRefusal(action, kind string) string {
 	if strings.HasPrefix(action, "browser_") {
-		if slices.Contains([]string{"fill", "key", "text", "paste", "pointer", "touch", "select"}, kind) {
+		if slices.Contains([]string{"fill", "key", "text", "type", "paste", "pointer", "touch", "select"}, kind) {
 			return DailyBrowserTypingRefusal
 		}
 		return ""
 	}
-	if slices.Contains([]string{"text", "paste", "key", "mouse"}, kind) {
+	if slices.Contains([]string{"text", "type", "paste", "key", "mouse"}, kind) {
 		return DailyTerminalTypingRefusal
 	}
 	return ""
