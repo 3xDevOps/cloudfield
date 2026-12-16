@@ -999,6 +999,32 @@ func TestConnectorMessageNotSentFailsWithTheReason(t *testing.T) {
 	}
 }
 
+// A keyless message that a protection cancelled after it was sent is
+// answered, when repeated, as a refusal: the answer says to send it with a
+// new key, and the repeat after it is a new message.
+func TestConnectorRepeatOfAProtectionCancelledKeylessMessageSendsAnew(t *testing.T) {
+	f := newFake(t)
+	f.answers[protocol.MethodServerInfo] = returns(protocol.ServerInfoResult{DashboardURL: "https://aether.example", Member: protocol.Member{ID: "mem-bo"}})
+	cs := connectorSession(t, f, ScopeWrite)
+	f.answers[protocol.MethodRunInject] = returns(protocol.RunRoomPostResult{Message: protocol.RoomMessage{ID: "msg-1", State: protocol.RoomMessageSent, AgentDelivery: "queued"}})
+	if text, _, failed := try(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "keyless, then protected"}); failed {
+		t.Fatalf("the first send = %q, want it sent", text)
+	}
+	sentKey := f.acted().params
+	f.calls = nil
+	f.answers[protocol.MethodRunInject] = returns(protocol.RunRoomPostResult{Message: protocol.RoomMessage{ID: "msg-1", State: protocol.RoomMessageCancelled,
+		Failure: &protocol.RoomMessageFailure{Code: "session_protected", Message: "the session was protected before delivery"}}})
+	text, _, failed := try(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "keyless, then protected"})
+	if !failed || f.acted().params != sentKey || !strings.Contains(text, "unprotect it with aether_session_lifecycle; send it again with a new idempotency_key; this refusal is stored under idempotency_key ") {
+		t.Fatalf("the repeat = %q (failed %v) with params %s, want the cancellation read back under %s and the advice to send it with a new key", text, failed, f.acted().params, sentKey)
+	}
+	f.calls = nil
+	f.answers[protocol.MethodRunInject] = returns(protocol.RunRoomPostResult{Message: protocol.RoomMessage{ID: "msg-2", State: protocol.RoomMessageSent}})
+	if text, _, failed := try(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "keyless, then protected"}); failed || f.acted().params == sentKey {
+		t.Fatalf("sending it again = %q (failed %v) with params %s, want a new send under a new key", text, failed, f.acted().params)
+	}
+}
+
 func TestConnectorAnswerAndDecide(t *testing.T) {
 	// A heredoc the item shows cut: three parts for aether_read_request.
 	long := "cd /tmp/wt9 && python3 -I - <<'EOF'\n" + strings.Repeat("print('é')\n", 800) + "EOF"

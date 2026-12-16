@@ -636,9 +636,11 @@ unprotect it with aether_session_lifecycle`, and the real error under
 reason recorded only before anything is written to the agent it says to send
 it again, with a new `idempotency_key` if you passed one. For any other
 reason it says that whether the message reached the agent is unknown and to
-send it again only on your word. The same text sent again without a key
-after a refusal is a new message, as before. A repeat within 60 seconds of
-one still `queued`, or `denied` or `cancelled`, returns that message and
+send it again only on your word. A message that protecting the session
+cancelled gets the refusal's answer, which says to send it again with a new
+`idempotency_key`. The same text sent again without a key after a refusal
+or that cancellation is a new message, as before. A repeat within 60 seconds of
+one still `queued`, or `denied` or otherwise `cancelled`, returns that message and
 says to ask you before the text is sent again. A failure that leaves it unknown whether the
 write happened, such as a timeout, ends with the key to retry with.
 
