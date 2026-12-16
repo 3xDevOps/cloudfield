@@ -41,10 +41,12 @@ export async function openAnnotate(page: Page, alice: Member, runID: string, pre
   await press(page.getByRole('menuitem', { name: 'Captures…' }))
   const captures = page.getByRole('dialog', { name: 'Captures', exact: true })
   await press(captures.getByRole('button', { name: 'Open report capture' }))
-  // A common action sits beside what it acts on: the capture's header row, in view without scrolling.
+  // A common action sits beside what it acts on: the capture's header row, in view without scrolling on a desktop.
+  // A phone's sheet opens on the packet details; once the capture's header row is in view, Annotate shows whole in it.
   const annotate = captures.getByRole('button', { name: 'Annotate', exact: true })
-  await expect(annotate).toBeInViewport({ ratio: 1 })
   const header = annotate.locator('xpath=ancestor::*[@data-slot="capture-header"]')
+  if (page.viewportSize()!.width < 768) await header.scrollIntoViewIfNeeded()
+  await expect(annotate).toBeInViewport({ ratio: 1 })
   await expect(header).toContainText('capture')
   const [row, button] = [await header.boundingBox(), await annotate.boundingBox()]
   expect(button!.y + button!.height).toBeLessThanOrEqual(row!.y + row!.height)
@@ -52,6 +54,8 @@ export async function openAnnotate(page: Page, alice: Member, runID: string, pre
   await press(annotate)
   const notes = page.getByRole('dialog', { name: 'Notes on this capture', exact: true })
   await expect(notes.getByAltText('The capture')).toBeVisible()
+  // The dialog scales in as it opens; a box measured before that ends is not where the picture settles.
+  await notes.evaluate((dialog) => Promise.all(dialog.getAnimations({ subtree: true }).map((a) => a.finished)))
   return notes
 }
 
