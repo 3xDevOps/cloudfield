@@ -56,19 +56,19 @@ export async function placePin(notes: Locator, press: (target: Locator, position
   return { x: Math.floor(capture.width * at.x), y: Math.floor(capture.height * at.y) }
 }
 
-/** The one message the session received, each pin within a pixel of where it was placed, then the note when given. */
+/** The one message the session received: each pin within a pixel of where it was placed, then the note when given, then the capture it is about. */
 export async function expectNotes(alice: Member, capture: Capture, pins: { x: number; y: number; note: string }[], note?: string): Promise<void> {
   const { messages } = await alice.api.rpc<{ messages: { body: string }[] }>('run.room.list', { workspace_id: capture.workspaceID, run_id: capture.runID, limit: 50 })
-  const sent = messages.filter((m) => m.body.startsWith('Notes on capture '))
+  const about = new RegExp(`^On capture \\S+ \\(evidence packet \\S+, ${capture.width}x${capture.height}, captured .+, terminal \\S+\\)\\.$`)
+  const sent = messages.filter((m) => about.test(m.body.split('\n').at(-1)!))
   expect(sent).toHaveLength(1)
   const lines = sent[0]!.body.split('\n')
-  expect(lines[0]).toMatch(new RegExp(`^Notes on capture \\S+ \\(evidence packet \\S+, ${capture.width}x${capture.height}, captured .+, terminal \\S+\\):$`))
   pins.forEach((pin, i) => {
-    const got = new RegExp(`^${i + 1}\\. At x=(\\d+), y=(\\d+): (.*)$`).exec(lines[i + 1]!)
-    expect(got, lines[i + 1]).not.toBeNull()
+    const got = new RegExp(`^${i + 1}\\. At x=(\\d+), y=(\\d+): (.*)$`).exec(lines[i]!)
+    expect(got, lines[i]).not.toBeNull()
     expect(Math.abs(Number(got![1]) - pin.x)).toBeLessThanOrEqual(1)
     expect(Math.abs(Number(got![2]) - pin.y)).toBeLessThanOrEqual(1)
     expect(got![3]).toBe(pin.note)
   })
-  expect(lines.slice(pins.length + 1)).toEqual(note === undefined ? [] : [note])
+  expect(lines.slice(pins.length, -1)).toEqual(note === undefined ? [] : [note])
 }

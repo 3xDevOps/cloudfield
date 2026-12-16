@@ -277,9 +277,9 @@ pixels), to move it, and press **Delete** or **Remove** to take it off. Add a
 session gets one message from you:
 
 ```text
-Notes on capture <id> (evidence packet <id>, <width>x<height>, captured <time>, terminal <id>):
 1. At x=<x>, y=<y>: <note>
 <note for the session>
+On capture <id> (evidence packet <id>, <width>x<height>, captured <time>, terminal <id>).
 ```
 
 The terminal is named only for a capture of one. The message carries

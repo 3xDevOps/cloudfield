@@ -117,12 +117,12 @@ func feedbackMessage(p protocol.RunCaptureFeedbackParams, c protocol.DevArtifact
 		about = append(about, "terminal "+c.TerminalID)
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Notes on capture %s (%s):", c.ID, strings.Join(about, ", "))
 	for i, pin := range p.Pins {
-		fmt.Fprintf(&b, "\n%d. At x=%d, y=%d: %s", i+1, pin.X, pin.Y, pin.Note)
+		fmt.Fprintf(&b, "%d. At x=%d, y=%d: %s\n", i+1, pin.X, pin.Y, pin.Note)
 	}
 	if p.Note != "" {
-		b.WriteString("\n" + p.Note)
+		b.WriteString(p.Note + "\n")
 	}
+	fmt.Fprintf(&b, "On capture %s (%s).", c.ID, strings.Join(about, ", "))
 	return b.String()
 }
