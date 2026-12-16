@@ -433,6 +433,11 @@ func (h *updateHarness) start(t *testing.T, ctx context.Context, ver string) *ru
 		once.Do(func() {
 			cancel()
 			runErr = <-done
+			// A process's exit frees the update lock a drained update holds;
+			// this one keeps it open, so the next start gets a new lock file.
+			if rerr := os.Remove(filepath.Join(UpdateStateDir(h.dataDir), "update.lock")); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+				runErr = errors.Join(runErr, rerr)
+			}
 		})
 		return runErr
 	}
