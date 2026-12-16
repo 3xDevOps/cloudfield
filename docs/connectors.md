@@ -613,8 +613,8 @@ conversation**. One held because the session has no sandbox, or because its
 Standard agent is not running, has `cause` `sandbox` or `agent_not_running`,
 and the answer says what brings it on. `deliver_after`
 is given for a `queued` message, `delivered_at` for a `sent` one, and
-`agent_delivery` for a `sent` one (`taken` while its write to the agent is
-under way) or an `uncertain` one the agent took. The
+`agent_delivery` for a `sent` one (`taken` until the agent accepts
+it) or an `uncertain` one the agent took. The
 record of an `uncertain` message cannot say whether it was delivered, unless
 it has `agent_delivery: "delivered"`, whose answer says not to send it again
 while its `write` stays `unknown`, and a prompt with its text in the session's

@@ -1517,8 +1517,9 @@ rather than after the room's moderation delay; its result's `outcome` is
 whose agent is not running (`conversation_error` on the run) answers
 `queued` too: the message wakes nothing and is delivered once the agent runs
 ([When the agent exits](terminal.md#when-the-agent-exits)). A `queued` message
-carries `agent_delivery: "queued"` until the agent takes it
-(`"taken"`, then `"delivered"` once written to the agent), or turns `not_sent` with `failure.code` `agent_refused`,
+carries `agent_delivery: "queued"` until the agent takes it (`"taken"`, then
+`"delivered"` once the agent accepts it), or turns `not_sent` with
+`failure.code` `agent_refused`,
 `agent_disconnected` (the agent's connection closed while it still waited, or
 a restarted server could not reattach to the agent), or, when it was held while the agent started and the server then
 could not hand it over, `session_unavailable`, `prompt_not_sent` or
@@ -1566,8 +1567,8 @@ waits: each reads `cancelled`, with `failure.code` `session_protected`, as
 soon as protection is on; a message the agent already took reads `sent`.
 Messages from someone who may steer the protected session, an admin or its
 owner with the collaborator role, stay waiting; one whose sender can no longer
-steer it when the agent takes it is `not_sent` with `session_protected`. A message whose write to the agent a server exit
-interrupted reads `uncertain` after the restart, with `failure.code`
+steer it when the agent takes it is `not_sent` with `session_protected`. A
+message whose write to the agent a server exit interrupted reads `uncertain` after the restart, with `failure.code`
 `write_uncertain`: the agent may not have it.
 A message is `uncertain` when the write to the agent began and the server
 cannot say that the agent has it: an Enhanced agent that did not answer a
@@ -1583,8 +1584,11 @@ its delay is stored `not_sent` for it, as above.
 `sent` is the server's handover: for an Enhanced agent that says nothing for
 1.5 seconds after a prompt that starts a turn it is recorded without the
 agent's word. The server records the handover as `agent_delivery:
-"taken"` right before its write to the agent, and `"delivered"` once the write
-is done; an agent that then refuses the message turns it `not_sent`. A message the agent held behind its turn, or that waited for
+"taken"` right before its write to the agent, and `"delivered"` once the
+Enhanced agent accepts the prompt, starting a turn with it or adding it to the
+running one, or once the message is typed into a Standard session's terminal;
+an agent that then refuses the message turns it `not_sent`. A message the
+agent held behind its turn, or that waited for
 the agent to start, and whose agent then disconnected is `uncertain` with
 `agent_disconnected` if its prompt had started a turn, and `not_sent` if not. A caller that leaves once the write
 to an Enhanced agent has begun does not cut it short; the write ends on the
