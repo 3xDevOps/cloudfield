@@ -362,7 +362,7 @@ func (s *Scheduler) CallDevelopment(ctx context.Context, id domain.RunID, p cont
 			absent := entry != nil && entry.noSandbox() && !entry.status.Terminal()
 			s.mu.Unlock()
 			if absent {
-				return nil, fmt.Errorf("%w: the session has no sandbox; resume it first", ErrNoLiveEnvironment)
+				return nil, errSandboxNotLive
 			}
 		}
 		if err := s.startingSandbox(id); err != nil {
