@@ -697,3 +697,24 @@ func TestTerminalStopNeedsAConfirmedEnd(t *testing.T) {
 	}
 	surfaceFree(t, e, shellOne)
 }
+
+// TestDriveCardRunsAfterARetitle: the session's title, shown on the card,
+// is no part of what the approved call checks, for a terminal and for the
+// browser.
+func TestDriveCardRunsAfterARetitle(t *testing.T) {
+	t.Parallel()
+	e, _ := newDriveEnv(t)
+	cards := []protocol.DailyDriveCardResult{
+		mustDriveCard(t, e, e.shellSteps(resizeSteps(100, 30)...)),
+		mustDriveCard(t, e, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepClick, Node: "n2"})),
+	}
+	e.run.Title = "Renamed while the card waited"
+	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
+		t.Fatal(err)
+	}
+	for i, card := range cards {
+		if _, perr := runDrive(t, e, e.member.ID, fmt.Sprintf("card-retitled-%d", i), card, card.Params); perr != nil {
+			t.Errorf("%s after a retitle = %+v", card.Card.Title, perr)
+		}
+	}
+}

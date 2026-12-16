@@ -163,7 +163,7 @@ func (s *Server) dailyDriveCard(ctx context.Context, member domain.MemberID, raw
 	}
 	c.p.Incarnation = c.incarnation()
 	c.p.Page = c.browser.page.PageID
-	c.p.Pin = protocol.DailyDigest(&c.card)
+	c.p.Pin = drivePin(c.card)
 	params, err := json.Marshal(c.p)
 	if err != nil {
 		return nil, &protocol.Error{Code: protocol.CodeInternal, Message: driveMethod + ": " + err.Error()}
@@ -195,7 +195,7 @@ func (s *Server) dailyDrive(ctx context.Context, member domain.MemberID, raw jso
 	if perr != nil {
 		return nil, perr
 	}
-	if c.incarnation() != incarnation || c.browser.page.PageID != page || protocol.DailyDigest(&c.card) != pin {
+	if c.incarnation() != incarnation || c.browser.page.PageID != page || drivePin(c.card) != pin {
 		what := "terminal " + cmp.Or(p.Terminal, "start")
 		switch {
 		case strings.HasPrefix(p.Action, "browser_"):
@@ -217,6 +217,16 @@ func (s *Server) dailyDrive(ctx context.Context, member domain.MemberID, raw jso
 		return s.driveDelete(ctx, member, c)
 	}
 	return s.driveBatch(ctx, member, card, c, s.browserBatch(member, c))
+}
+
+// drivePin is the digest of card that its approved call checks: all of it
+// but the session's title, which a card shows and the session may change.
+func drivePin(card protocol.DailyCard) string {
+	if label := card.Target.Label; label != "" {
+		card.Title = strings.Replace(card.Title, label, "", 1)
+		card.Target.Label = ""
+	}
+	return protocol.DailyDigest(&card)
 }
 
 // dailyDriveStop is a running card's Stop, from the member's own client.
