@@ -414,20 +414,10 @@ func (s *Scheduler) CallDevelopment(ctx context.Context, id domain.RunID, p cont
 			}
 			s.mu.Unlock()
 		}
-	case protocol.MethodDevArtifactRetain, protocol.MethodDevArtifactDelete:
-		// A keep or delete of captures wakes nothing; one a person approved
-		// on their Assistant's card is their use.
+	case protocol.MethodDevBrowserClose, protocol.MethodDevArtifactRetain, protocol.MethodDevArtifactDelete:
+		// A close, keep or delete wakes nothing; one a person approved on
+		// their Assistant's card is their use.
 		if p.Kind == control.PrincipalAssistant && !ReadsForACard(ctx) {
-			s.mu.Lock()
-			if entry := s.runs[id]; entry != nil {
-				noteUseLocked(entry, time.Now().UTC())
-			}
-			s.mu.Unlock()
-		}
-	case protocol.MethodDevBrowserClose:
-		// Closing a page wakes nothing, but a person's close, or their
-		// Assistant's from a card they approved, is their use.
-		if p.Kind != control.PrincipalRunAgent && !ReadsForACard(ctx) {
 			s.mu.Lock()
 			if entry := s.runs[id]; entry != nil {
 				noteUseLocked(entry, time.Now().UTC())

@@ -159,6 +159,9 @@ func TestWhatIsNoUse(t *testing.T) {
 			e.sched.mu.Unlock()
 			e.sched.flushLastUsed(t.Context())
 		},
+		"a person's close": func(t *testing.T, e *testEnv, run domain.RunID) {
+			browserMethodIn(t.Context(), t, e, run, control.Principal{Kind: control.PrincipalMember, MemberID: e.member.ID}, protocol.MethodDevBrowserClose)
+		},
 		"the agent's own browser call": func(t *testing.T, e *testEnv, run domain.RunID) {
 			browserCall(t, e, run, control.Principal{Kind: control.PrincipalRunAgent, RunID: run})
 		},
