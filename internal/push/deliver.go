@@ -38,6 +38,7 @@ type Message struct {
 	Notice           bool
 	Clear            bool
 	Card             string
+	Answer           *Answer
 }
 
 type message struct {
@@ -52,7 +53,7 @@ type message struct {
 // Deliver does not wait for member to leave a dashboard. No result means
 // member has no device.
 func (s *Service) Deliver(ctx context.Context, member domain.MemberID, m Message) ([]DeviceResult, error) {
-	n := notification{Title: clip(m.Title, fallbackTitleRunes), Body: clip(m.Body, maxBodyRunes), Run: string(m.Run), Notice: m.Notice, Card: m.Card}
+	n := notification{Title: clip(m.Title, fallbackTitleRunes), Body: clip(m.Body, maxBodyRunes), Run: string(m.Run), Notice: m.Notice, Card: m.Card, Answer: m.Answer}
 	if m.Clear {
 		n.Body, n.Clear = cmp.Or(n.Body, clearedBody), true
 	}

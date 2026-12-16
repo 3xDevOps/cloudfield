@@ -1,0 +1,531 @@
+package carry
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+)
+
+// HiddenLine is what an agent outside a carried session's tree reads in
+// place of text the session wrote, with the name of the tree's owner;
+// HiddenLineNoName when that name cannot be read.
+const (
+	HiddenLine       = "Only %s and this session's own sessions' agents can read what a carried session writes."
+	HiddenLineNoName = "Only the owner and this session's own sessions' agents can read what a carried session writes."
+)
+
+// HiddenTitle is what such an agent reads in place of a title the session
+// set, with the name of the tree's owner, or hiddenOwner when that name
+// cannot be read.
+const HiddenTitle = "%s's carried session"
+
+const hiddenOwner = "Its owner"
+
+// waitedSummary starts the scheduler's reason for a wait that went stale
+// (its waitedReasonPrefix); after the span, ": " and the agent's summary.
+const waitedSummary = "no update for "
+
+// Viewer is who reads what a session wrote. A person, built by Person,
+// reads everything. Every other Viewer is an agent: a session, with Run
+// set, which reads as a session of its own tree whatever member it runs
+// for, or an agent acting for Member, such as their Assistant or a
+// connector.
+type Viewer struct {
+	Member domain.MemberID
+	Run    domain.RunID
+	person bool
+}
+
+// Person is member reading as a person.
+func Person(member domain.MemberID) Viewer {
+	return Viewer{Member: member, person: true}
+}
+
+// Readable reports whether reader may read what run wrote (readable).
+func (s *Service) Readable(ctx context.Context, reader Viewer, run domain.RunID) bool {
+	ok, _ := s.readable(ctx, reader, run)
+	return ok
+}
+
+// readable reports whether reader may read what run wrote: a person
+// always; an agent unless run writes as a carried session or once did
+// (store WroteCarried), and then only the agents of the tree owner it
+// wrote for, who it also returns, and the sessions of its tree. A failed
+// read answers false.
+func (s *Service) readable(ctx context.Context, reader Viewer, run domain.RunID) (bool, domain.MemberID) {
+	if s == nil || reader.person {
+		return true, ""
+	}
+	owner, err := s.store.WroteCarried(ctx, run)
+	if err != nil {
+		return false, ""
+	}
+	if owner == "" {
+		return true, ""
+	}
+	if reader.Run == "" {
+		return reader.Member == owner, owner
+	}
+	root, _, err := s.store.CarryTreeOwner(ctx, run)
+	if err != nil {
+		return false, owner
+	}
+	readerRoot, _, err := s.store.CarryTreeOwner(ctx, reader.Run)
+	return err == nil && readerRoot == root, owner
+}
+
+// PullRequestWriter is the one of runs, the sessions that recorded one pull
+// request, what the pull request holds reads as written by: the first
+// whose text an agent of no member does not read (readable), else the
+// first.
+func (s *Service) PullRequestWriter(ctx context.Context, runs []domain.RunID) domain.RunID {
+	for _, run := range runs {
+		if ok, _ := s.readable(ctx, Viewer{}, run); !ok {
+			return run
+		}
+	}
+	if len(runs) == 0 {
+		return ""
+	}
+	return runs[0]
+}
+
+// SessionReason reports whether a session's status reason is text the
+// session wrote: a summary it reported (the only reason a run in an
+// activity that shows one gives), a blocked or needs-input report, a
+// reporter's own text, an agent's usage-limit message, or a stale wait
+// with its summary.
+func SessionReason(reason string, activity domain.RunActivity) bool {
+	if reason == "" {
+		return false
+	}
+	if activity.ShowsSummary() || agentstatus.IsUsageLimitMessage(reason) {
+		return true
+	}
+	for _, prefix := range []string{domain.BlockedReasonPrefix, domain.NeedsInputReasonPrefix, agentstatus.ReasonReporterPrefix} {
+		if strings.HasPrefix(reason, prefix) {
+			return true
+		}
+	}
+	return strings.HasPrefix(reason, waitedSummary) && strings.Contains(reason, ": ")
+}
+
+// Reads is what one reader reads of what sessions wrote. It reads each
+// session's answer once; a long-lived reader takes a new Reads per read.
+type Reads struct {
+	s      *Service
+	reader Viewer
+	owners map[domain.RunID]hiding
+}
+
+// hiding is whether a reader reads the line in place of what a session
+// wrote, and the name of its tree's owner, "" when it cannot be read.
+type hiding struct {
+	hidden bool
+	owner  string
+}
+
+// Reads returns reader's Reads: nil, which hides nothing, for a person or
+// a nil Service.
+func (s *Service) Reads(reader Viewer) *Reads {
+	if s == nil || reader.person {
+		return nil
+	}
+	return &Reads{s: s, reader: reader, owners: map[domain.RunID]hiding{}}
+}
+
+// Line is the line reader reads in place of what run wrote, "" when it
+// reads the text itself.
+func (v *Reads) Line(ctx context.Context, run domain.RunID) string {
+	h := v.hidden(ctx, run)
+	switch {
+	case !h.hidden:
+		return ""
+	case h.owner == "":
+		return HiddenLineNoName
+	}
+	return fmt.Sprintf(HiddenLine, h.owner)
+}
+
+func (v *Reads) hidden(ctx context.Context, run domain.RunID) hiding {
+	if v == nil || run == "" {
+		return hiding{}
+	}
+	if h, ok := v.owners[run]; ok {
+		return h
+	}
+	var h hiding
+	if ok, owner := v.s.readable(ctx, v.reader, run); !ok {
+		h = hiding{hidden: true, owner: v.s.ownerName(ctx, owner)}
+	}
+	v.owners[run] = h
+	return h
+}
+
+func (s *Service) ownerName(ctx context.Context, owner domain.MemberID) string {
+	if owner == "" || s.sessions == nil {
+		return ""
+	}
+	if name, err := s.sessions.Name(ctx, owner); err == nil {
+		return name
+	}
+	return ""
+}
+
+// Text is text run's session wrote as reader reads it, and whether it is
+// the line in its place.
+func (v *Reads) Text(ctx context.Context, run domain.RunID, text string) (string, bool) {
+	if text == "" {
+		return text, false
+	}
+	if line := v.Line(ctx, run); line != "" {
+		return line, true
+	}
+	return text, false
+}
+
+// Reason is run's status reason as reader reads it: a reason the session
+// wrote (SessionReason) is its text.
+func (v *Reads) Reason(ctx context.Context, run domain.RunID, reason string, activity domain.RunActivity) (string, bool) {
+	if !SessionReason(reason, activity) {
+		return reason, false
+	}
+	return v.Text(ctx, run, reason)
+}
+
+// Task is a session's task or purpose as reader reads it: a subsession's
+// are the text its parent session gave child.start; a root's, a person's.
+func (v *Reads) Task(ctx context.Context, parent domain.RunID, task string) (string, bool) {
+	if parent == "" {
+		return task, false
+	}
+	return v.Text(ctx, parent, task)
+}
+
+// Title is run's title as reader reads it: a title its agent set reads as
+// HiddenTitle, one a person typed (store PersonTitle) as itself.
+func (v *Reads) Title(ctx context.Context, run domain.RunID, title string) (string, bool) {
+	if title == "" {
+		return title, false
+	}
+	name := v.Name(ctx, run)
+	if name == "" {
+		return title, false
+	}
+	if typed, err := v.s.store.PersonTitle(ctx, run, title); err == nil && typed {
+		return title, false
+	}
+	return name, true
+}
+
+// Name is what reader reads in place of a name run's session gave itself
+// (HiddenTitle), "" when it reads the name.
+func (v *Reads) Name(ctx context.Context, run domain.RunID) string {
+	h := v.hidden(ctx, run)
+	if !h.hidden {
+		return ""
+	}
+	return fmt.Sprintf(HiddenTitle, cmp.Or(h.owner, hiddenOwner))
+}
+
+// Branch is run's branch as reader reads it, and whether it is hidden:
+// empty when reader does not read run's text, unless a person typed the
+// branch at launch; a name its agent gave or the server made from its task
+// or title is hidden.
+func (v *Reads) Branch(ctx context.Context, run domain.RunID, branch string, source domain.BranchSource) (string, bool) {
+	if branch == "" || source == domain.BranchLaunch || v.Line(ctx, run) == "" {
+		return branch, false
+	}
+	return "", true
+}
+
+// Head is the head branch of a pull request run opened as reader reads it:
+// run's own branch, or one of its repos', as Branch reads it; any other
+// branch as one its agent named.
+func (v *Reads) Head(ctx context.Context, run *domain.Run, head string) string {
+	var source domain.BranchSource
+	if head == run.Branch || slices.ContainsFunc(run.Extras, func(r domain.RunRepo) bool { return r.Branch == head }) {
+		source = run.BranchSource
+	}
+	head, _ = v.Branch(ctx, run.ID, head, source)
+	return head
+}
+
+// WireRun puts in r, in place of each field its session or its parent
+// session wrote that reader does not read, the line, and marks the field.
+func (v *Reads) WireRun(ctx context.Context, r *protocol.Run) {
+	id, parent := domain.RunID(r.ID), domain.RunID(r.ParentRunID)
+	r.Reason, r.ReasonRedacted = v.Reason(ctx, id, r.Reason, domain.RunActivity(r.Activity))
+	var purpose bool
+	r.Task, r.TaskRedacted = v.Task(ctx, parent, r.Task)
+	r.ChildPurpose, purpose = v.Task(ctx, parent, r.ChildPurpose)
+	r.TaskRedacted = r.TaskRedacted || purpose
+	r.Title, r.TitleRedacted = v.Title(ctx, id, r.Title)
+	if r.Branch, r.BranchRedacted = v.Branch(ctx, id, r.Branch, domain.BranchSource(r.BranchSource)); r.BranchRedacted {
+		for i := range r.Repos {
+			r.Repos[i].Branch = ""
+		}
+	}
+}
+
+// Wait is run's wait as reader reads it: its detail, which names the
+// conditions its agent chose and what their sources said, reads as the
+// line, and its source's error is left out.
+func (v *Reads) Wait(ctx context.Context, run domain.RunID, w *domain.RunWait) *domain.RunWait {
+	if w == nil || w.Detail == "" && w.Error == "" {
+		return w
+	}
+	line := v.Line(ctx, run)
+	if line == "" {
+		return w
+	}
+	read := *w
+	read.Detail, read.Error = line, ""
+	return &read
+}
+
+// WireRefusals is WireRun on r's wait (Wait), its unpublished branches and
+// its refused checkout, read after WireRun: git's error and the note that
+// gives it, which a commit hook writes, and what a session VM reported
+// read as the line, and a branch only as WireRun left r's branches.
+func (v *Reads) WireRefusals(ctx context.Context, r *protocol.Run) {
+	line := v.Line(ctx, domain.RunID(r.ID))
+	if line == "" {
+		return
+	}
+	r.Wait = v.Wait(ctx, domain.RunID(r.ID), r.Wait)
+	r.PublishRefusals = slices.Clone(r.PublishRefusals)
+	for i := range r.PublishRefusals {
+		p := &r.PublishRefusals[i]
+		if r.BranchRedacted || p.Branch != r.Branch && !slices.ContainsFunc(r.Repos, func(repo protocol.RunRepo) bool { return repo.Branch == p.Branch }) {
+			p.Branch = ""
+		}
+		p.Note = line
+		if p.Error != "" {
+			p.Error = line
+		}
+	}
+	if r.CheckoutRefused != nil {
+		c := *r.CheckoutRefused
+		c.Error = line
+		if c.Reported != "" {
+			c.Reported = line
+		}
+		r.CheckoutRefused = &c
+	}
+}
+
+// WireChild is WireRun on subsession c, whose run is nil while it has
+// none: its purpose is its parent's text, its report its own, and its
+// error the run's status reason when it is one.
+func (v *Reads) WireChild(ctx context.Context, c *protocol.Child, run *domain.Run) {
+	id := domain.RunID(c.RunID)
+	c.Purpose, c.PurposeRedacted = v.Task(ctx, domain.RunID(c.ParentRunID), c.Purpose)
+	if run != nil && c.Error != "" && c.Error == run.Reason {
+		c.Error, c.ErrorRedacted = v.Reason(ctx, id, c.Error, run.Activity)
+	}
+	if run != nil {
+		c.Branch, c.BranchRedacted = v.Branch(ctx, id, c.Branch, run.BranchSource)
+	}
+	if c.Report != nil {
+		c.Report.Summary, c.Report.SummaryRedacted = v.Text(ctx, id, c.Report.Summary)
+	}
+}
+
+// WireReport is WireRun on a stored report.
+func (v *Reads) WireReport(ctx context.Context, r *protocol.StoredReport) {
+	if r.Summary, r.SummaryRedacted = v.Text(ctx, domain.RunID(r.RunID), r.Summary); r.SummaryRedacted {
+		r.NextAction, r.Body = "", ""
+	}
+}
+
+// WireMessage is WireRun on a message: what its sending session wrote, a
+// report it forwards or any other mail, notice or provisional report. A
+// relayed notice is what its source run wrote.
+func (v *Reads) WireMessage(ctx context.Context, m *protocol.RunMessage) {
+	from := domain.RunID(cmp.Or(m.SourceRunID, m.FromRunID))
+	if m.Kind != protocol.CoordMessageKindReport {
+		m.Body, m.SummaryRedacted = v.Text(ctx, from, m.Body)
+		return
+	}
+	if m.Summary, m.SummaryRedacted = v.Text(ctx, from, m.Summary); m.SummaryRedacted {
+		m.Body, m.NextAction, m.ReportBody = m.Summary, "", ""
+	}
+}
+
+// WirePacket is WireRun on an evidence packet of a session whose parent is
+// parent: its objective is the session's task, and its next action, facts
+// and notes what the session wrote.
+func (v *Reads) WirePacket(ctx context.Context, p *protocol.EvidencePacket, parent domain.RunID) {
+	p.Objective, _ = v.Task(ctx, parent, p.Objective)
+	line := v.Line(ctx, domain.RunID(p.RunID))
+	if line == "" {
+		return
+	}
+	if p.NextAction != "" {
+		p.NextAction = line
+	}
+	if p.VerificationNotes != "" {
+		p.VerificationNotes = line
+	}
+	if len(p.UnresolvedFacts) > 0 {
+		p.UnresolvedFacts = []string{line}
+	}
+}
+
+// Inputs is run's pending inputs as reader reads them: a carried session's
+// request, whose title names the session, reads as Name, and a titled
+// request of its own, such as a sudo command, reads as Line.
+func (v *Reads) Inputs(ctx context.Context, run domain.RunID, inputs []domain.RunInputRequest) []domain.RunInputRequest {
+	name, line := "", ""
+	for i, in := range inputs {
+		if in.Title == "" {
+			continue
+		}
+		if line == "" {
+			if line = v.Line(ctx, run); line == "" {
+				return inputs
+			}
+			name = v.Name(ctx, run)
+			inputs = slices.Clone(inputs)
+		}
+		if in.SessionID == domain.CarrySessionID {
+			inputs[i].Title = name
+		} else {
+			inputs[i].Title = line
+		}
+	}
+	return inputs
+}
+
+// DomainRun is WireRun on a run as the server holds it.
+func (v *Reads) DomainRun(ctx context.Context, r *domain.Run) {
+	r.Reason, _ = v.Reason(ctx, r.ID, r.Reason, r.Activity)
+	r.Task, _ = v.Task(ctx, r.ParentRunID, r.Task)
+	r.ChildPurpose, _ = v.Task(ctx, r.ParentRunID, r.ChildPurpose)
+	r.Title, _ = v.Title(ctx, r.ID, r.Title)
+	var hidden bool
+	if r.Branch, hidden = v.Branch(ctx, r.ID, r.Branch, r.BranchSource); hidden && len(r.Extras) > 0 {
+		r.Extras = slices.Clone(r.Extras)
+		for i := range r.Extras {
+			r.Extras[i].Branch = ""
+		}
+	}
+}
+
+// Event is ev as reader reads it: a report or a status reason a carried
+// session wrote becomes the line, marked as such, and so does an activity
+// detail its agent wrote, its agent's usage-limit message, its wait (Wait),
+// a note that names what its agent chose and its diff's text (diffRead). An Assistant notice about such a session reads as its
+// carried title and the line. Its branch reads as Branch reads it, and
+// its paths in an overlap or a sync conflict are left out.
+func (v *Reads) Event(ctx context.Context, ev events.Event) events.Event {
+	switch p := ev.Payload.(type) {
+	case events.TimelinePayload:
+		switch {
+		case p.Kind == events.TimelineReport:
+			if line := v.Line(ctx, ev.RunID); line != "" {
+				p.Summary, p.NextAction, p.EvidenceRefs, p.SummaryRedacted = line, "", nil, true
+				ev.Payload = p
+			}
+		case p.AgentNamed:
+			p.Message, _ = v.Text(ctx, ev.RunID, p.Message)
+			ev.Payload = p
+		}
+	case events.RunStatusPayload:
+		if reason, hidden := v.Reason(ctx, ev.RunID, p.Reason, p.Activity); hidden {
+			p.Reason, p.ReasonRedacted = reason, true
+		}
+		p.Wait = v.Wait(ctx, ev.RunID, p.Wait)
+		ev.Payload = p
+	case events.RunTitlePayload:
+		if title, hidden := v.Title(ctx, ev.RunID, p.Title); hidden {
+			p.Title, p.TitleRedacted = title, true
+			ev.Payload = p
+		}
+	case events.RunInputPayload:
+		p.PendingInputs = v.Inputs(ctx, ev.RunID, p.PendingInputs)
+		ev.Payload = p
+	case events.AgentEventPayload:
+		if p.Detail == "" {
+			return ev
+		}
+		if line := v.Line(ctx, ev.RunID); line != "" {
+			p.Detail = line
+			ev.Payload = p
+		}
+	case events.AssistantNoticePayload:
+		source := cmp.Or(p.SourceRunID, p.RunID)
+		if line := v.Line(ctx, source); line != "" {
+			p.Title, p.Body = v.Name(ctx, source), line
+			ev.Payload = p
+		}
+	case events.RunUsageLimitPayload:
+		p.Message, _ = v.Text(ctx, ev.RunID, p.Message)
+		ev.Payload = p
+	case events.GitBranchPayload:
+		p.Branch = v.sessionBranch(ctx, ev.RunID, p.Branch)
+		ev.Payload = p
+	case events.GitBranchRenamedPayload:
+		// Only a name no person typed is renamed.
+		p.From, _ = v.Branch(ctx, ev.RunID, p.From, "")
+		p.To = v.sessionBranch(ctx, ev.RunID, p.To)
+		ev.Payload = p
+	case events.RunDiffPayload:
+		if line := v.Line(ctx, ev.RunID); line != "" {
+			ev.Payload = diffRead(p, line)
+		}
+	case events.OverlapPayload:
+		ev.Payload = p.ScopedTo(func(peer domain.RunID) bool { return v.Line(ctx, ev.RunID) == "" && v.Line(ctx, peer) == "" })
+	case events.SyncConflictPayload:
+		if v.Line(ctx, cmp.Or(p.RunID, ev.RunID)) != "" {
+			p.Files = []string{}
+			ev.Payload = p
+		}
+	}
+	return ev
+}
+
+// sessionBranch is branch, a name of run's branch, as Branch reads it by
+// the source of run's branch; read as hidden when run cannot be read.
+func (v *Reads) sessionBranch(ctx context.Context, run domain.RunID, branch string) string {
+	if branch == "" || v.Line(ctx, run) == "" {
+		return branch
+	}
+	var source domain.BranchSource
+	if v.s.sessions != nil {
+		if r, err := v.s.sessions.Run(ctx, run); err == nil {
+			source = r.BranchSource
+		}
+	}
+	branch, _ = v.Branch(ctx, run, branch, source)
+	return branch
+}
+
+// diffRead is a diff snapshot with its paths, its head commit's subject
+// and its errors read as line. Files stays an empty list, which the
+// dashboard reads as a snapshot with no changed file.
+func diffRead(p events.RunDiffPayload, line string) events.RunDiffPayload {
+	p.Files, p.LeftOut = []events.FileDiffStat{}, nil
+	if p.HeadSubject != "" {
+		p.HeadSubject = line
+	}
+	if p.NotCurrent != nil {
+		c := *p.NotCurrent
+		if c.Error != "" {
+			c.Error = line
+		}
+		if c.Reported != "" {
+			c.Reported = line
+		}
+		p.NotCurrent = &c
+	}
+	return p
+}

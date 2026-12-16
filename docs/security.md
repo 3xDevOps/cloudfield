@@ -1242,14 +1242,20 @@ work tree differs from the base commit.` when that file is new or
 changed, since git-lfs takes its server from it.
 
 A session that ran as a carried session before, or whose parent session
-runs as one, never starts as an ordinary session. When it cannot run as a
-carried session, its launch is refused, a wake or resume leaves it with no
-sandbox and shows it on Needs you, and a move to another account leaves it
-on the account it is on. A move decides again once the old sandbox is
-gone; refused then, the session stays on the new account with no sandbox
-and shows on Needs you. The refusal says the reason in the words of the
-table; for `home_links` or `home_token`, a second line names the file, such
-as `File: ~/.bashrc`. Fix that cause, or start a new session.
+runs as one, starts as an ordinary session only when its owner allows it.
+When it cannot run as a carried session, its launch, wake or resume leaves
+it open with no sandbox and shows it on its owner's Needs you, where the
+owner may start it once as an ordinary session with their GitHub login
+(Start with my GitHub login) or keep it stopped (Keep it stopped). An
+allowed start counts once: when it fails, such as on the checkout reset,
+the next start asks again, and that request ends with `The start you
+allowed before failed:` and the error. The request is pushed when it is raised and once more 30 minutes later. A move
+to another account leaves it on the account it is on. A move decides again
+once the old sandbox is gone; refused then, the session stays on the new
+account with no sandbox and shows on Needs you. The refusal says the
+reason in the words of the table; for `home_links` or `home_token`, a
+second line names the file, such as `File: ~/.bashrc`. Fix that cause, or
+start a new session.
 
 A carried session cannot push a change to a file under `.github/workflows/`.
 One exception: the file may be brought in line with the same file on the
@@ -1262,6 +1268,24 @@ tree merge its own pull requests with your GitHub login;
 `cloudfield session lift --undo <session-id>` makes their merges requests to
 you again. A carried session's requests show on Needs you, where its two
 buttons answer them.
+
+Every person on the team reads what a carried session writes, as with
+any session. An agent reads it only if it is your Assistant, your
+connector or a session of the tree. Any other agent, such as another
+member's session, Assistant or connector, reads this line instead: "Only
+<your name> and this session's own sessions' agents can read what a
+carried session writes." A title the session set reads as "<your
+name>'s carried session". The rule covers its reports, status, titles,
+subsession tasks, questions, requests, mail and transcripts. It also
+covers what the session wrote before its tree was carried, except team
+memory and knowledge, which stay as they were written. It holds
+after the tree stops being carried. After a handoff, the new owner reads
+the text in person, but only the first owner's agents read it. An agent
+that uses your teammate's signed-in CLI on their own machine reads as
+that teammate. In the API, the field holds the line and a
+`<field>_redacted` flag beside it is `true`. That agent's search skips
+the words, and its live streams are refused. A carried session writes no
+team memory note or knowledge item.
 
 ## Workspace secrets
 

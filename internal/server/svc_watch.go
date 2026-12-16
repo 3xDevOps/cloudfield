@@ -30,6 +30,7 @@ func init() {
 			Recovered: d.Runs.RecoveryReady(),
 			Tick:      d.Config.WaitPoll / 4,
 			WaitPoll:  d.Config.WaitPoll,
+			Carried:   d.SSH.Carry,
 		}
 		if gs, ok := d.Store.(grant.Store); ok {
 			cfg.Grants = &grant.Decider{Store: gs, Now: time.Now, Actions: d.Config.AssistantActions}

@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"slices"
@@ -962,5 +963,27 @@ func TestALaunchThatClaimsTheSpareRecordsItsPermissionPromptsChoice(t *testing.T
 	}
 	if !a.On || a.From != domain.AutoAllowSession || a.SetBy != e.member.ID || a.Source != domain.AutoAllowSourceLaunch || a.Client != domain.AutoAllowClientCLI {
 		t.Fatalf("the claimed session's choice: %+v", a)
+	}
+}
+
+// TestLaunchCarriedAtLaunchNeverClaimsSpare holds that a launch the launch
+// rule carries never claims a spare, which is not carried: it goes on
+// cold, and its insert marks it.
+func TestLaunchCarriedAtLaunchNeverClaimsSpare(t *testing.T) {
+	t.Parallel()
+	e, _ := newSpareEnv(t)
+	e.launchClaude(t, "say pong", domain.LaunchOptions{})
+	spare := e.waitSpare(t)
+	e.db.SetCarryLaunch(func(context.Context, *sql.Tx, *domain.Run) (string, int, bool, error) { return "grant-1", 1, true, nil })
+	launched := e.launchClaude(t, "say pong again", domain.LaunchOptions{})
+	if launched.ID == spare {
+		t.Fatalf("the carried launch claimed the spare %s", spare)
+	}
+	tree, err := e.db.CarriedTreeOf(t.Context(), e.member.ID, launched.ID)
+	if err != nil || tree.State != store.CarriedCarried || tree.Source != store.CarrySourceLaunch {
+		t.Fatalf("the carried launch's tree is %+v, %v; want it carried from its launch", tree, err)
+	}
+	if e.spare() != spare {
+		t.Fatalf("the member's spare is %q, want %s kept", e.spare(), spare)
 	}
 }

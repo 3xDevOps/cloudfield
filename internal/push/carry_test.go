@@ -6,8 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func carryInput(id, title string, to domain.MemberID) domain.RunInputRequest {
@@ -204,4 +206,43 @@ func TestACarryRequestWithNewWordsIsPushedAgainOnce(t *testing.T) {
 	}
 	phone.expect(t, notification{Title: "Fix the login form", Body: next.Title, Run: string(run.ID)})
 	phone.expectNone(t, testQuiet)
+}
+
+func TestUnconfinedStartIsAnsweredFromThePush(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	run := h.run(h.ada, "Fix the login form", domain.LaunchACP)
+	raise := func(kind string) domain.RunInputRequest {
+		t.Helper()
+		r := store.CarryRequest{RunID: run.ID, WorkspaceID: run.WorkspaceID, Kind: kind, Ref: "refs/heads/fix-login-form", Old: "o1", New: "n1", CreatedAt: time.Now()}
+		if err := h.db.CreateCarryRequest(h.ctx, &r); err != nil {
+			t.Fatal(err)
+		}
+		return carryInput(r.ID, kind+" request", h.ada.ID)
+	}
+	start, force := raise(string(carry.RequestStart)), raise(string(carry.RequestForcePush))
+	next := func() notification {
+		t.Helper()
+		select {
+		case got := <-phone.received:
+			return got
+		case <-time.After(10 * time.Second):
+			t.Fatal("no notification arrived")
+		}
+		return notification{}
+	}
+
+	h.runs.set(run.ID, start)
+	h.publish(run, events.RunInputPayload{PendingInputs: []domain.RunInputRequest{start}})
+	want := Answer{Run: string(run.ID), Request: start.ID, Allow: "Start with my GitHub login", Deny: "Keep it stopped"}
+	if got := next(); got.Body != start.Title || got.Answer == nil || *got.Answer != want {
+		t.Fatalf("the start request's push = %+v (answer %+v), want answer %+v", got, got.Answer, want)
+	}
+
+	h.runs.set(run.ID, start, force)
+	h.publish(run, events.RunInputPayload{PendingInputs: []domain.RunInputRequest{start, force}})
+	if got := next(); got.Body != force.Title || got.Answer != nil {
+		t.Fatalf("the force push's push = %+v, want no answer on the device", got)
+	}
 }

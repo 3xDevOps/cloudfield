@@ -185,6 +185,12 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 	if revErr != nil {
 		return nil, rpcError(revErr)
 	}
+	if holdErr := s.withHolds(ctx, member, items); holdErr != nil {
+		return nil, rpcError(holdErr)
+	}
+	if readErr := s.attentionReads(ctx, member, items, defaulted); readErr != nil {
+		return nil, rpcError(readErr)
+	}
 	result := protocol.AttentionListResult{Items: items, Defaulted: defaulted}
 	if asked {
 		result.ReadAt = readAt.UTC().Format(time.RFC3339Nano)
@@ -237,7 +243,7 @@ func (s *Server) endedItem(ctx context.Context, run *domain.Run) (protocol.Atten
 	item := func() (protocol.AttentionItem, error) {
 		return protocol.AttentionItem{
 			Kind: protocol.AttentionKindEnded, RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID),
-			Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusChangedAt), Reason: reason,
+			Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusSince()), Reason: reason,
 		}, nil
 	}
 	if _, held := carriedParentRefusal(run.Reason); held || run.LastCommit == "" || run.LastCommit == run.BaseCommit {
@@ -398,6 +404,13 @@ func (r *attentionRun) live() bool {
 	return r.run.Status.Live()
 }
 
+// startAsked reports whether r is a session refused a start it can only
+// make carried while a request to start it waits: that request is its
+// one item.
+func (r *attentionRun) startAsked() bool {
+	return domain.CarriedRefusal(r.run.Reason) && slices.ContainsFunc(r.carry, func(c carryRequest) bool { return c.kind == carry.RequestStart })
+}
+
 // firstInput is the agent's own first request of one of kinds, in the order
 // push.needOf announces them: the Slack sink finds the request it announced
 // in this list by id.
@@ -435,20 +448,9 @@ func carryItems(r *attentionRun, viewer attentionViewer) []protocol.AttentionIte
 	return out
 }
 
-// carryOptions are the answers to a carried session's request of kind:
-// allow, which only the member it is for may give, and not now.
+// carryOptions are the answers to a carried session's request of kind.
 func carryOptions(kind carry.RequestKind) []protocol.AttentionOption {
-	allow, deny := "Allow", "Not now"
-	switch kind {
-	case carry.RequestForcePush:
-		allow, deny = "Force push", "Keep history"
-	case carry.RequestMerge:
-		allow = "Merge"
-	case carry.RequestGitHubLogin:
-		allow = "Connect GitHub"
-	case carry.RequestPublish, carry.RequestProtected:
-		allow = "Publish myself"
-	}
+	allow, deny := carry.Answers(kind)
 	return []protocol.AttentionOption{
 		{ID: domain.SudoAllow, Label: allow, Kind: "allow_once"},
 		{ID: domain.SudoDeny, Label: deny, Kind: "reject_once"},
@@ -630,7 +632,7 @@ var attentionRows = []attentionRow{
 	{
 		kind:       protocol.AttentionKindNeedsInput,
 		background: true,
-		holds:      func(r *attentionRun) bool { return r.run.Activity == domain.ActivityNeedsYou },
+		holds:      func(r *attentionRun) bool { return r.run.Activity == domain.ActivityNeedsYou && !r.startAsked() },
 		resolvers:  owner,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
 			reason, warning := r.run.Reason, warned(r.warning)
@@ -717,7 +719,7 @@ func (row attentionRow) item(r *attentionRun, viewer attentionViewer) protocol.A
 	run := r.run
 	item := protocol.AttentionItem{
 		Kind: row.kind, RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID),
-		Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusChangedAt),
+		Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusSince()),
 	}
 	r.asked = nil
 	row.fill(r, viewer, &item)

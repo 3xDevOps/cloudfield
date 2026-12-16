@@ -114,6 +114,51 @@ describe('service worker', () => {
     vi.unstubAllGlobals()
   })
 
+  it('offers a carried session’s start request on the push: Start opens the session, Keep it stopped answers with this device’s sign-in', async () => {
+    const fetch = vi.fn(async () => new Response('{}', { status: 200 }))
+    vi.stubGlobal('fetch', fetch)
+    const { self, dispatch } = worker()
+    const answer = { run: 'run-7k2m9q4xbd', request: 'carry-q8w2', allow: 'Start with my GitHub login', deny: 'Keep it stopped' }
+    await dispatch('push', {
+      data: { json: () => ({ title: 'Fix the login form', body: 'Start Fix the login form as an ordinary session, with your GitHub login?', run: 'run-7k2m9q4xbd', tag: 'carry-q8w2', answer }) },
+    })
+    expect(self.registration.showNotification).toHaveBeenCalledWith('Fix the login form', expect.objectContaining({
+      tag: 'carry-q8w2',
+      actions: [{ action: 'open', title: 'Start with my GitHub login…' }, { action: 'deny-once', title: 'Keep it stopped' }],
+      data: expect.objectContaining({ answer }),
+    }))
+    const notification = { title: 'Fix the login form', body: 'Start Fix the login form as an ordinary session, with your GitHub login?', tag: 'carry-q8w2', data: { run: 'run-7k2m9q4xbd', answer }, close: vi.fn() }
+
+    // A locked phone runs actions, so none starts the session: Start opens it.
+    await dispatch('notificationclick', { notification, action: 'open' })
+    expect(fetch).not.toHaveBeenCalled()
+    expect(self.clients.openWindow).toHaveBeenCalledWith('/?run=run-7k2m9q4xbd')
+
+    await dispatch('notificationclick', { notification, action: 'deny-once' })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(fetch).toHaveBeenCalledWith('/api/v1/run.input.respond', expect.objectContaining({
+      method: 'POST', credentials: 'same-origin', body: JSON.stringify({ run_id: 'run-7k2m9q4xbd', request_id: 'carry-q8w2', option_id: 'deny-once' }),
+    }))
+    expect(self.registration.showNotification).toHaveBeenLastCalledWith('Fix the login form', expect.objectContaining({
+      tag: 'carry-q8w2', body: 'Keep it stopped: Start Fix the login form as an ordinary session, with your GitHub login?', silent: true, requireInteraction: false,
+    }))
+    vi.unstubAllGlobals()
+  })
+
+  it('shows the server’s refusal of a start request answered from the push', async () => {
+    const refusal = { error: { code: -32003, message: 'run.input.respond: request carry-q8w2 no longer waits' } }
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(refusal), { status: 409 })))
+    const { self, dispatch } = worker()
+    const answer = { run: 'run-7k2m9q4xbd', request: 'carry-q8w2', allow: 'Start with my GitHub login', deny: 'Keep it stopped' }
+    const notification = { title: 'Fix the login form', body: 'Start it?', tag: 'carry-q8w2', data: { run: 'run-7k2m9q4xbd', answer }, close: vi.fn() }
+    await dispatch('notificationclick', { notification, action: 'deny-once' })
+    expect(self.registration.showNotification).toHaveBeenLastCalledWith('Fix the login form', expect.objectContaining({
+      body: 'Not decided: run.input.respond: request carry-q8w2 no longer waits',
+      requireInteraction: true,
+    }))
+    vi.unstubAllGlobals()
+  })
+
   it('shows a decline apart from a summary that took the card\u2019s notification meanwhile', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 200 })))
     const shown = [{ tag: 'card:c1', title: '2 things need you', body: 'Stop run-8x2\nStop run-9y3', data: { url: '/?assistant=1' } }]

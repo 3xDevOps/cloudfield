@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/evidence"
@@ -432,8 +434,10 @@ func (s *Service) Reply(ctx context.Context, from domain.RunID, p protocol.Coord
 }
 
 // Inbox answers coord.inbox for run: acknowledge the previous batch, then
-// return the next one unless ack_only is set. If no batch is ready,
-// wait_seconds performs one bounded server-side wait without polling.
+// return the next one unless ack_only is set. A body a carried session
+// outside run's tree sent, or a notice relayed about one, reads as the
+// line (carry.Reads). If no batch is ready, wait_seconds performs one
+// bounded server-side wait without polling.
 func (s *Service) Inbox(ctx context.Context, run domain.RunID, p protocol.CoordInboxParams) (protocol.CoordInboxResult, *protocol.Error) {
 	const method = protocol.MethodCoordInbox
 	if s.cfg.Disabled {
@@ -527,6 +531,7 @@ func (s *Service) Inbox(ctx context.Context, run domain.RunID, p protocol.CoordI
 		}
 	}
 	out := make([]protocol.CoordMessage, 0, len(msgs))
+	reads := s.cfg.CarriedReads.Reads(carry.Viewer{Member: self.MemberID, Run: self.ID})
 	for _, m := range msgs {
 		item := protocol.CoordMessage{
 			ID:            m.ID,
@@ -552,6 +557,9 @@ func (s *Service) Inbox(ctx context.Context, run domain.RunID, p protocol.CoordI
 					item.Body += "\n\n" + report.Body
 				}
 			}
+		}
+		if line := reads.Line(ctx, cmp.Or(m.SourceRun, m.FromRun)); line != "" {
+			item.Body, item.ReportBody = line, ""
 		}
 		out = append(out, item)
 	}

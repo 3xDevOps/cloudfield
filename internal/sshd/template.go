@@ -181,7 +181,7 @@ func (s *Server) templateLaunch(ctx context.Context, member domain.MemberID, par
 		return nil, perr
 	}
 	out := protocol.TemplateLaunchResult{
-		Run:        s.runSnapshot(run),
+		Run:        s.runSnapshot(ctx, member, run),
 		BaseCommit: run.BaseCommit,
 		BaseBranch: run.BaseBranch,
 		BaseSource: run.BaseSource,

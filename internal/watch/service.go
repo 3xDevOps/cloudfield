@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/grant"
@@ -60,6 +61,7 @@ type Store interface {
 	GetCoordStateReport(ctx context.Context, run domain.RunID, key string) (*store.CoordStateReport, error)
 	GetRunMessageByIdempotency(ctx context.Context, from domain.RunID, key string) (*store.RunMessage, error)
 	GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error)
+	PullRequestRuns(ctx context.Context, repository string, number int) ([]domain.RunID, error)
 	GetMember(ctx context.Context, id domain.MemberID) (*domain.Member, error)
 	GetWorkspace(ctx context.Context, id domain.WorkspaceID) (*domain.Workspace, error)
 	RunResumedSince(ctx context.Context, id domain.RunID, at time.Time) (bool, error)
@@ -119,6 +121,11 @@ type Config struct {
 	// housekeeping close wake batches, follow the runs grants cover and
 	// sweep for needs with no event; nil does none of it.
 	Events Events
+	// Carried hides from the sessions a watch relays to what a carried
+	// session outside their tree wrote; nil hides nothing. The Assistant's
+	// conversation and toast, which its member reads, hold the notice as
+	// written.
+	Carried *carry.Service
 
 	// Recovered closes once the scheduler has reconciled the runs a restart
 	// left. Until then a run's open requests are not known yet, and its
@@ -141,6 +148,7 @@ type Service struct {
 	notifier RunNotifier
 	grants   *grant.Decider
 	events   Events
+	carried  *carry.Service
 
 	assistant Assistant
 	amu       sync.Mutex
@@ -188,7 +196,7 @@ func New(cfg Config) (*Service, error) {
 	return &Service{
 		store: cfg.Store, bus: cfg.Bus, runs: cfg.Runs, push: cfg.Push, head: cfg.Head, recovered: cfg.Recovered,
 		debounce: cfg.Debounce, tick: cfg.Tick, waitPoll: cfg.WaitPoll, now: cfg.Now, kick: make(chan struct{}, 1),
-		transcribing: map[domain.MemberID]bool{}, grants: cfg.Grants, events: cfg.Events,
+		transcribing: map[domain.MemberID]bool{}, grants: cfg.Grants, events: cfg.Events, carried: cfg.Carried,
 	}, nil
 }
 

@@ -35,9 +35,12 @@ type Run struct {
 	// Subsessions is set on a run.list row with finished subsessions.
 	Subsessions *RunSubsessions `json:"subsessions,omitempty"`
 	Title       string          `json:"title,omitempty"`
-	Harness     string          `json:"harness"`
-	Mode        string          `json:"mode"`
-	Model       string          `json:"model,omitempty"`
+	// TitleRedacted marks a Title a carried session's agent set that the
+	// reader does not read: Title is then "<owner name>'s carried session".
+	TitleRedacted bool   `json:"title_redacted,omitempty"`
+	Harness       string `json:"harness"`
+	Mode          string `json:"mode"`
+	Model         string `json:"model,omitempty"`
 	// RefusedModel is the model the run asked for and the agent refused,
 	// ModelError why; Model is then the one the session runs on, empty for
 	// the agent's default.
@@ -66,6 +69,12 @@ type Run struct {
 	ACP    bool   `json:"acp,omitempty"`
 	Status string `json:"status"`
 	Reason string `json:"reason,omitempty"`
+	// ReasonRedacted marks a Reason the session wrote in a carried tree the
+	// reader is outside of: Reason is then the line that says who reads it.
+	// TaskRedacted marks Task and ChildPurpose the same way, as its parent
+	// session wrote them.
+	ReasonRedacted bool `json:"reason_redacted,omitempty"`
+	TaskRedacted   bool `json:"task_redacted,omitempty"`
 	// Activity is the live run's state on the wire; see domain.RunActivity.
 	Activity  string `json:"state,omitempty"`
 	StatusSeq int64  `json:"status_seq"`
@@ -147,11 +156,14 @@ type Run struct {
 	Branch         string          `json:"branch"`
 	// BranchSource is who named Branch: agent, fallback, or launch for a
 	// person at launch; empty while the name is provisional.
-	BranchSource string  `json:"branch_source,omitempty"`
-	LastCommit   string  `json:"last_commit,omitempty"`
-	LastCommitAt *string `json:"last_commit_at,omitempty"`
-	Protected    bool    `json:"protected,omitempty"`
-	ArchivedAt   *string `json:"archived_at,omitempty"`
+	BranchSource string `json:"branch_source,omitempty"`
+	// BranchRedacted marks a branch of a carried session that the reader
+	// does not read: Branch and each repo's branch are then empty.
+	BranchRedacted bool    `json:"branch_redacted,omitempty"`
+	LastCommit     string  `json:"last_commit,omitempty"`
+	LastCommitAt   *string `json:"last_commit_at,omitempty"`
+	Protected      bool    `json:"protected,omitempty"`
+	ArchivedAt     *string `json:"archived_at,omitempty"`
 	// run.seen clears OutcomeUnseen for the owner and FinishUnopened for
 	// any member.
 	OutcomeUnseen   bool    `json:"outcome_unseen,omitempty"`
@@ -161,6 +173,7 @@ type Run struct {
 	CreatedAt       string  `json:"created_at"`
 	StartedAt       *string `json:"started_at"`
 	FinishedAt      *string `json:"finished_at"`
+	// StatusChangedAt is domain.Run.StatusSince.
 	StatusChangedAt *string `json:"status_changed_at,omitempty"`
 	// NeedsYouSince is when the oldest request the run still waits on a
 	// person for opened. A request that opens during a running turn does
@@ -405,7 +418,7 @@ func RunFromDomain(r *domain.Run) Run {
 		CreatedAt:           rfc3339(r.CreatedAt),
 		StartedAt:           rfc3339Ptr(r.StartedAt),
 		FinishedAt:          rfc3339Ptr(r.FinishedAt),
-		StatusChangedAt:     rfc3339Ptr(r.StatusChangedAt),
+		StatusChangedAt:     rfc3339Ptr(r.StatusSince()),
 		ProfileSnapshotID:   string(r.ProfileSnapshotID),
 		UnansweredQuestions: r.UnansweredQuestions,
 		UnackedMessages:     r.UnackedMessages,

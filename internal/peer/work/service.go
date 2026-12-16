@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/peer"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
@@ -18,6 +19,8 @@ type Service struct {
 	Eligible store.PeerCheck
 	// Controller must respect the lookup deadline while sampling the lease.
 	Controller func(context.Context, domain.RunID) (domain.MemberID, error)
+	// Carry hides from each reader what a carried session wrote.
+	Carry *carry.Service
 }
 
 func (s Service) store() store.PeerStore {
@@ -29,7 +32,7 @@ func (s Service) store() store.PeerStore {
 			return err
 		}
 		if r.State == "answered" || len(reads) > 0 {
-			return Recheck(ctx, tx, r, reads)
+			return Recheck(ctx, tx, r, s.Carry, reads)
 		}
 		return nil
 	}}
@@ -76,7 +79,7 @@ func (s Service) Ask(ctx context.Context, b peer.Binding, r peer.Request) (resul
 	err = db.Snapshot(ctx, b, rec.ID, func(tx *sql.Tx, p peer.Record) error {
 		record = p
 		var lookupErr error
-		answer, reads, lookupErr = Lookup(ctx, tx, p, s.Now())
+		answer, reads, lookupErr = Lookup(ctx, tx, p, s.Carry, s.Now())
 		return lookupErr
 	})
 	// A lease is sampled outside the database transaction, then ownership

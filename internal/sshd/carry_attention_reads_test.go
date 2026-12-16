@@ -1,0 +1,249 @@
+package sshd
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// TestCarriedRequestsAndAsksReadByKind: in attention.list, a person who
+// controls a carried session reads its agent's request (its title, its
+// options' labels, its form and its link), its questions' options' labels
+// and the label of a default it took, and no person reads the line. An
+// outsider's Assistant reads the line in their place, while that it went
+// ahead on its default still reads.
+func TestCarriedRequestsAndAsksReadByKind(t *testing.T) {
+	c := newLiftEnv(t)
+	svc := questionService(t, c.testEnv)
+	ctx := t.Context()
+	run := &domain.Run{WorkspaceID: c.ws.ID, MemberID: c.member.ID, Task: "ship it", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+	if err := c.store.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.store.UpdateRunStatus(ctx, run.ID, domain.RunNeedsAttention, "", domain.ActivityNeedsYou, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.db.AdoptCarriedTrees(ctx, c.member.ID, []domain.RunID{run.ID}, "dev-test", time.Now()); err != nil {
+		t.Fatalf("carry the tree: %v", err)
+	}
+	c.runs.mu.Lock()
+	c.runs.acpPending = map[domain.RunID][]acphost.Request{run.ID: {{
+		ID: "req-1", Kind: acphost.RequestPermission, Title: "quokkatool rm -rf build", ToolKind: "execute",
+		Schema: json.RawMessage(`{"title":"quokkaform"}`), URL: "https://example.com/quokkalink",
+		Options: []acphost.Option{{ID: "a1", Name: "quokkaallow", Kind: "allow_once"}, {ID: "r1", Name: "quokkareject", Kind: "reject_once"}},
+	}}}
+	c.runs.mu.Unlock()
+	choice := protocol.CoordQuestionChoice{Options: []protocol.CoordQuestionOption{{ID: "wait", Label: "quokkawait"}, {ID: "go", Label: "quokkago"}}, Default: "wait"}
+	open := askOwner(t, svc, run.ID, "open", choice)
+	defaulted := askOwner(t, svc, run.ID, "defaulted", choice)
+	if _, _, err := c.db.CloseQuestion(ctx, store.QuestionClose{ID: defaulted, To: protocol.QuestionDefaulted, Answer: "wait",
+		Kind: protocol.AnswerKindDefault, OptionID: "wait", At: time.Now()}); err != nil {
+		t.Fatalf("take the default: %v", err)
+	}
+
+	find := func(list protocol.AttentionListResult) (request *protocol.AttentionRequest, asked, went *protocol.AttentionItem) {
+		for i, it := range list.Items {
+			switch {
+			case it.RunID == string(run.ID) && it.Request != nil:
+				request = it.Request
+			case it.Question != nil && it.Question.ID == open:
+				asked = &list.Items[i]
+			}
+		}
+		for i, it := range list.Defaulted {
+			if it.Question != nil && it.Question.ID == defaulted {
+				went = &list.Defaulted[i]
+			}
+		}
+		return request, asked, went
+	}
+	reads := func(who string, list protocol.AttentionListResult) {
+		t.Helper()
+		request, asked, went := find(list)
+		if request == nil || request.Title != "quokkatool rm -rf build" || request.URL == "" || len(request.Schema) == 0 ||
+			len(request.Options) != 2 || request.Options[0].Label != "quokkaallow" {
+			t.Errorf("%s reads the request = %+v, want the agent's own", who, request)
+		}
+		if asked == nil || asked.Question.Options[0].Label != "quokkawait" {
+			t.Errorf("%s reads the ask = %+v, want its labels", who, asked)
+		}
+		if went == nil || went.Reason != wentAhead+"quokkawait" {
+			t.Errorf("%s reads the defaulted ask = %+v, want its default's label", who, went)
+		}
+	}
+	reads("the owner", attentionResult(t, c.testEnv, c.member.ID))
+
+	line := fmt.Sprintf(carry.HiddenLine, "Ada")
+	outsiders := carryOutsiders(t, c, run.ID)
+	for who, member := range outsiders {
+		person := attentionResult(t, c.testEnv, member)
+		if who == "a member who controls the session" {
+			reads(who, person)
+		}
+		if raw, err := json.Marshal(person); err != nil || strings.Contains(string(raw), line) {
+			t.Errorf("%s, a person, reads the line in attention.list: %s (%v)", who, raw, err)
+		}
+		raw, perr := c.srv.AssistantLocal(member).Call(t.Context(), protocol.MethodAttentionList, json.RawMessage(`{}`))
+		if perr != nil {
+			t.Fatalf("%s's Assistant: attention.list: %v", who, perr)
+		}
+		if strings.Contains(string(raw), "quokka") {
+			t.Errorf("%s's Assistant reads the carried session's text in attention.list: %s", who, raw)
+		}
+		if who != "a member who controls the session" {
+			continue
+		}
+		var list protocol.AttentionListResult
+		if err := json.Unmarshal(raw, &list); err != nil {
+			t.Fatal(err)
+		}
+		who += "'s Assistant"
+		request, asked, went := find(list)
+		if request == nil || request.Title != line || request.URL != "" || request.Schema != nil || request.ToolKind != "execute" ||
+			len(request.Options) != 2 || request.Options[0].Label != line || request.Options[0].ID != "a1" {
+			t.Errorf("%s reads the request %+v, want the line in its title and labels, with its option ids", who, request)
+		}
+		if asked == nil || len(asked.Question.Options) != 2 || asked.Question.Options[1].Label != line || asked.Question.Options[1].ID != "go" {
+			t.Errorf("%s reads the ask %+v, want the line in its labels", who, asked)
+		}
+		if went == nil || went.Reason != wentAhead+line {
+			t.Errorf("%s reads the defaulted ask %+v, want %q", who, went, wentAhead+line)
+		}
+	}
+}
+
+// carriedAsk asks, on a carried session of c's member, a question in a
+// group with a picture, and replaces it, so it is at version 2.
+func carriedAsk(t *testing.T, c *liftEnv) (*domain.Run, string) {
+	t.Helper()
+	svc := questionService(t, c.testEnv)
+	ctx := t.Context()
+	run := &domain.Run{WorkspaceID: c.ws.ID, MemberID: c.member.ID, Task: "ship it", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+	if err := c.store.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.db.AdoptCarriedTrees(ctx, c.member.ID, []domain.RunID{run.ID}, "dev-test", time.Now()); err != nil {
+		t.Fatalf("carry the tree: %v", err)
+	}
+	packet := retainPictures(t, c.testEnv, run)
+	choice := func(artifact string) protocol.CoordQuestionChoice {
+		return protocol.CoordQuestionChoice{Default: "wait", Pick: "go", Reason: "quokkareason", Group: &protocol.QuestionGroup{ID: "g1", Name: "quokkagroup"},
+			Options: []protocol.CoordQuestionOption{{ID: "wait", Label: "quokkawait"}, {ID: "go", Label: "quokkago",
+				Pictures: []protocol.QuestionPicture{{PacketID: packet, ArtifactID: artifact, Viewport: protocol.PictureViewportDesktop,
+					Caption: "quokkacaption", Alt: "quokkaalt"}}}}}
+	}
+	asked, perr := svc.Ask(ctx, run.ID, protocol.CoordAskParams{To: protocol.CoordAskOwner, Body: "quokkaquestion", IdempotencyKey: "k1", CoordQuestionChoice: choice("ar1")})
+	if perr != nil {
+		t.Fatalf("ask: %v", perr)
+	}
+	replaced, perr := svc.Ask(ctx, run.ID, protocol.CoordAskParams{To: protocol.CoordAskOwner, Body: "quokkaquestion", IdempotencyKey: "k2",
+		Replaces: asked.QuestionID, CoordQuestionChoice: choice("ar2")})
+	if perr != nil || replaced.Version != 2 {
+		t.Fatalf("replace = %+v, %v", replaced, perr)
+	}
+	return run, asked.QuestionID
+}
+
+// TestCarriedAskGroupAndPicturesReadByKind: in attention.list, the owner
+// of a carried session reads its question's group name and its pictures'
+// captions and alt text, and the Assistant of a member who controls it
+// reads the line in their place.
+func TestCarriedAskGroupAndPicturesReadByKind(t *testing.T) {
+	c := newLiftEnv(t)
+	run, id := carriedAsk(t, c)
+	find := func(list protocol.AttentionListResult) *protocol.AttentionQuestion {
+		for _, it := range list.Items {
+			if it.Question != nil && it.Question.ID == id {
+				return it.Question
+			}
+		}
+		return nil
+	}
+	picture := func(q *protocol.AttentionQuestion) *protocol.QuestionPicture {
+		if q == nil || q.Group == nil || len(q.Options) != 2 || len(q.Options[1].Pictures) != 1 {
+			return nil
+		}
+		return &q.Options[1].Pictures[0]
+	}
+	owner := find(attentionResult(t, c.testEnv, c.member.ID))
+	if p := picture(owner); p == nil || owner.Group.Name != "quokkagroup" || p.Caption != "quokkacaption" || p.Alt != "quokkaalt" {
+		t.Errorf("the owner reads the ask %+v, want its group name, caption and alt text", owner)
+	}
+	di := carryOutsiders(t, c, run.ID)["a member who controls the session"]
+	raw, perr := c.srv.AssistantLocal(di).Call(t.Context(), protocol.MethodAttentionList, json.RawMessage(`{}`))
+	if perr != nil {
+		t.Fatalf("attention.list: %v", perr)
+	}
+	if strings.Contains(string(raw), "quokka") {
+		t.Errorf("the Assistant reads the carried session's text in attention.list: %s", raw)
+	}
+	var list protocol.AttentionListResult
+	if err := json.Unmarshal(raw, &list); err != nil {
+		t.Fatal(err)
+	}
+	line := fmt.Sprintf(carry.HiddenLine, "Ada")
+	q := find(list)
+	if p := picture(q); p == nil || q.Group.ID != "g1" || q.Group.Name != line || p.Caption != line || p.Alt != line || p.ArtifactID != "ar2" {
+		t.Errorf("the Assistant reads the ask %+v, want the line in its group name, caption and alt text", q)
+	}
+}
+
+// TestCarriedSudoRequestReadsByKind: a carried session's sudo request,
+// which lists for every workspace admin, holds the agent's command in its
+// title: an admin reads it in attention.list, and an admin's Assistant
+// reads the line in its place, with the server's options, and is refused
+// an answer to it with the line.
+func TestCarriedSudoRequestReadsByKind(t *testing.T) {
+	c := newLiftEnv(t)
+	run := c.run.ID
+	if _, err := c.db.AdoptCarriedTrees(t.Context(), c.member.ID, []domain.RunID{run}, "dev-test", time.Now()); err != nil {
+		t.Fatalf("carry the tree: %v", err)
+	}
+	const title = "Run as 'root' in /work: echo quokka"
+	id := domain.SudoRequestPrefix + "r1"
+	c.runs.mu.Lock()
+	c.runs.sudo = map[domain.RunID][]domain.RunInputRequest{run: {{ID: id, SessionID: domain.SudoSessionID, Kind: "permission", Title: title}}}
+	c.runs.mu.Unlock()
+	_, ann := addMember(t, c.testEnv, "Ann", domain.RoleAdmin, false)
+	request := func(who string, list protocol.AttentionListResult) *protocol.AttentionRequest {
+		t.Helper()
+		for _, it := range list.Items {
+			if it.RunID == string(run) && it.Request != nil && it.Request.ID == id {
+				return it.Request
+			}
+		}
+		t.Fatalf("%s's attention.list holds no sudo request: %+v", who, list.Items)
+		return nil
+	}
+	if got := request("Ann", attentionResult(t, c.testEnv, ann.ID)); got.Title != title {
+		t.Errorf("Ann reads the sudo request %+v, want its command", got)
+	}
+	raw, perr := c.srv.AssistantLocal(ann.ID).Call(t.Context(), protocol.MethodAttentionList, json.RawMessage(`{}`))
+	if perr != nil {
+		t.Fatalf("Ann's Assistant: attention.list: %v", perr)
+	}
+	if strings.Contains(string(raw), "quokka") {
+		t.Errorf("Ann's Assistant reads the carried agent's command in attention.list: %s", raw)
+	}
+	var list protocol.AttentionListResult
+	if err := json.Unmarshal(raw, &list); err != nil {
+		t.Fatal(err)
+	}
+	got := request("Ann's Assistant", list)
+	if line := fmt.Sprintf(carry.HiddenLine, "Ada"); got.Title != line || len(got.Options) != 2 || got.Options[0].Label != "Allow once" {
+		t.Errorf("Ann's Assistant reads the sudo request %+v, want the line as its title with the server's options", got)
+	}
+	respond, _ := json.Marshal(protocol.RunInputRespondParams{RunID: string(run), RequestID: id, OptionID: got.Options[0].ID})
+	if _, perr := c.srv.AssistantLocal(ann.ID).Call(t.Context(), protocol.MethodRunInputRespond, respond); perr == nil ||
+		perr.Code != protocol.CodeDenied || perr.Message != fmt.Sprintf(carry.HiddenLine, "Ada") {
+		t.Errorf("Ann's Assistant answers the carried sudo request = %v, want CodeDenied with the line", perr)
+	}
+}

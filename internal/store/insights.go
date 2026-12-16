@@ -26,6 +26,9 @@ type InsightsStore interface {
 	// RunPullRequests lists the pull requests recorded for run, newest
 	// first.
 	RunPullRequests(ctx context.Context, run domain.RunID) ([]*RunPullRequest, error)
+	// PullRequestRuns lists the runs that recorded pull request number of
+	// repository, an owner/name in any case.
+	PullRequestRuns(ctx context.Context, repository string, number int) ([]domain.RunID, error)
 	// Insights aggregates q in one read snapshot.
 	Insights(ctx context.Context, q InsightsQuery) (*Insights, error)
 }
@@ -172,7 +175,9 @@ type InsightsPullRequests struct {
 }
 
 type InsightsRun struct {
-	ID          domain.RunID
+	ID domain.RunID
+	// Parent is the session that started the run, empty for a root.
+	Parent      domain.RunID
 	Title       string
 	Task        string
 	WorkspaceID domain.WorkspaceID
@@ -291,6 +296,14 @@ func (d *DB) RunPullRequests(ctx context.Context, run domain.RunID) ([]*RunPullR
 		return nil, fmt.Errorf("store: session pull requests: %w", err)
 	}
 	return prs, nil
+}
+
+func (d *DB) PullRequestRuns(ctx context.Context, repository string, number int) ([]domain.RunID, error) {
+	runs, err := d.runIDs(ctx, `SELECT run_id FROM run_pull_requests WHERE lower(repo) = lower(?) AND number = ?`, repository, number)
+	if err != nil {
+		return nil, fmt.Errorf("store: pull request sessions: %w", err)
+	}
+	return runs, nil
 }
 
 func encodePullRequestTimes(pr *RunPullRequest) (int64, *int64, error) {
@@ -687,7 +700,7 @@ func insightsRecent(ctx context.Context, tx *sql.Tx, q InsightsQuery, args []any
 		where += " AND NOT EXISTS (SELECT 1 FROM run_repos rr WHERE rr.run_id = r.id AND rr.workspace_id NOT IN " + insightsReachable + ")"
 	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT r.id, r.title, r.task, r.workspace_id, r.status, r.reason, r.harness, r.model,
+		SELECT r.id, COALESCE((SELECT parent_run_id FROM run_children WHERE run_id = r.id), ''), r.title, r.task, r.workspace_id, r.status, r.reason, r.harness, r.model,
 			r.created_at, r.started_at, r.finished_at, COALESCE(p.url, ''), COALESCE(p.state, '')
 		FROM visible_runs r
 		LEFT JOIN run_pull_requests p ON p.rowid = (
@@ -703,7 +716,7 @@ func insightsRecent(ctx context.Context, tx *sql.Tx, q InsightsQuery, args []any
 			created, finished int64
 			started           *int64
 		)
-		if scanErr := row.Scan(&r.ID, &r.Title, &r.Task, &r.WorkspaceID, &r.Status, &r.Reason, &r.Harness, &r.Model,
+		if scanErr := row.Scan(&r.ID, &r.Parent, &r.Title, &r.Task, &r.WorkspaceID, &r.Status, &r.Reason, &r.Harness, &r.Model,
 			&created, &started, &finished, &r.PRURL, &r.PRState); scanErr != nil {
 			return nil, scanErr
 		}

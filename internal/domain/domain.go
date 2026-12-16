@@ -334,6 +334,17 @@ func (r *Run) NeedKey() string {
 	return string(r.Status) + "|" + string(r.Activity) + "|" + r.Reason + "|" + changed
 }
 
+// StatusSince is when the run entered its status as a person reads its
+// age: for a session held for its owner and not started since, when a
+// start of it was first held, while each held start moves StatusChangedAt
+// and so NeedKey.
+func (r *Run) StatusSince() *time.Time {
+	if r.HeldForOwnerAt != nil && (r.StartedAt == nil || r.StartedAt.Before(*r.HeldForOwnerAt)) {
+		return r.HeldForOwnerAt
+	}
+	return r.StatusChangedAt
+}
+
 // BranchSource is who named a session's branch. Until one did, the name
 // is provisional and the session's agent may rename it.
 type BranchSource string
@@ -1107,6 +1118,13 @@ type Run struct {
 	// it has one or is starting one. An ended run from before the column
 	// reads nil too.
 	SandboxReleasedAt *time.Time
+	// HeldForOwnerAt is when a start of the run was first held for its
+	// owner; nil while none was.
+	HeldForOwnerAt *time.Time
+	// HeldReason is the carry reason code of the last start of the run held
+	// for its owner; empty while none was, or for a row held before it was
+	// recorded.
+	HeldReason string
 	// LastUsedAt is when a person last used the run, as the server last
 	// stored it; nil until its first write. An open run unused for long
 	// enough gives up its sandbox.

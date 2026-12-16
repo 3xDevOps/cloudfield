@@ -202,6 +202,10 @@ func (s *Server) serveAttach(ctx context.Context, member domain.MemberID, st *se
 		_ = writeJSONLine(ch, protocol.AttachResponse{OK: false, Code: protocol.CodeInvalidParams, Error: "interactive attach requires framed session stream"})
 		return
 	}
+	if perr := s.transcriptRefusal(ctx, member, run.ID); perr != nil {
+		_ = writeJSONLine(ch, protocol.AttachResponse{OK: false, Code: perr.Code, Error: perr.Message})
+		return
+	}
 	var controlLease *attachControlLease
 	var controlSnap control.Snapshot
 	controlHeld := false
@@ -451,6 +455,7 @@ func (s *Server) serveAttach(ctx context.Context, member domain.MemberID, st *se
 	}
 	conn = newAttachConn(ch, r, ack, req.Framed, beforeAck)
 	conn.interactive = req.Interactive
+	conn.refuse = func() *protocol.Error { return s.transcriptRefusal(ctx, member, run.ID) }
 	recordRevoked := func(lease *attachControlLease, err error) {
 		if lease == nil {
 			return
@@ -893,6 +898,10 @@ func (s *Server) serveAttach(ctx context.Context, member domain.MemberID, st *se
 	}
 	if returned && attachErr != nil {
 		if !conn.okSent() {
+			if perr := conn.refusal(); perr != nil {
+				_ = writeJSONLine(ch, protocol.AttachResponse{OK: false, Code: perr.Code, Error: perr.Message})
+				return
+			}
 			if controlCommitErr != nil {
 				ack := protocol.AttachResponse{OK: false}
 				ack.Code, ack.Error = attachControlError(controlCommitErr)

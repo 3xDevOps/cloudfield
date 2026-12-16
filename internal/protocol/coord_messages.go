@@ -33,6 +33,10 @@ type StoredReport struct {
 	NextAction string `json:"next_action,omitempty"`
 	Body       string `json:"body,omitempty"`
 	CreatedAt  string `json:"created_at"`
+	// SummaryRedacted marks a report of a carried session the caller does not
+	// read: Summary is then the line that says who does, and NextAction and
+	// Body are left out.
+	SummaryRedacted bool `json:"summary_redacted,omitempty"`
 }
 
 // CoordMessagesListParams.RunID matches either side of a message.
@@ -48,10 +52,12 @@ type CoordMessagesListParams struct {
 }
 
 type RunMessage struct {
-	ID            string  `json:"id"`
-	WorkspaceID   string  `json:"workspace_id"`
-	FromRunID     string  `json:"from_run_id"`
-	ToRunID       string  `json:"to_run_id"`
+	ID          string `json:"id"`
+	WorkspaceID string `json:"workspace_id"`
+	FromRunID   string `json:"from_run_id"`
+	ToRunID     string `json:"to_run_id"`
+	// SourceRunID is the run a relayed notice is about.
+	SourceRunID   string  `json:"source_run_id,omitempty"`
 	Kind          string  `json:"kind"`
 	CorrelationID string  `json:"correlation_id,omitempty"`
 	Body          string  `json:"body"`
@@ -65,6 +71,10 @@ type RunMessage struct {
 	// summary, and ReportBody that body where the request asked for it.
 	ReportBodyBytes int    `json:"report_body_bytes,omitempty"`
 	ReportBody      string `json:"report_body,omitempty"`
+	// SummaryRedacted marks a message of a carried session the caller does
+	// not read: Body, and a report's Summary, are then the line that says
+	// who does, and a report's other text is left out.
+	SummaryRedacted bool `json:"summary_redacted,omitempty"`
 }
 
 type CoordMessagesListResult struct {
@@ -77,7 +87,7 @@ func CoordMessagesPageFromStore(page *store.RunMessagePage) CoordMessagesListRes
 	for _, m := range page.Items {
 		row := RunMessage{
 			ID: m.ID, WorkspaceID: string(m.WorkspaceID),
-			FromRunID: string(m.FromRun), ToRunID: string(m.ToRun), Kind: string(m.Kind),
+			FromRunID: string(m.FromRun), ToRunID: string(m.ToRun), SourceRunID: string(m.SourceRun), Kind: string(m.Kind),
 			CorrelationID: m.CorrelationID, Body: m.Body,
 			CreatedAt:   m.CreatedAt.UTC().Format(time.RFC3339Nano),
 			DeliveredAt: nanoTimePtr(m.DeliveredAt), AckedAt: nanoTimePtr(m.AckedAt),

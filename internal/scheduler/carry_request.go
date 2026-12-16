@@ -74,12 +74,12 @@ func (c carrySessions) Message(ctx context.Context, run domain.RunID, text, key 
 		return fmt.Errorf("scheduler: message session %s: %w", run, err)
 	}
 	inbox, ok := coord.(interface {
-		NotifyRun(ctx context.Context, from, to domain.RunID, body, correlation, key string) (bool, error)
+		NotifyRun(ctx context.Context, from, to, source domain.RunID, body, correlation, key string) (bool, error)
 	})
 	if !ok {
 		return fmt.Errorf("scheduler: message session %s: coordination cannot deliver a notice", run)
 	}
-	if _, err := inbox.NotifyRun(ctx, run, run, text, "", key); err != nil {
+	if _, err := inbox.NotifyRun(ctx, run, run, "", text, "", key); err != nil {
 		return fmt.Errorf("scheduler: message session %s: %w", run, err)
 	}
 	return nil

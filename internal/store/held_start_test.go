@@ -1,0 +1,51 @@
+package store
+
+import (
+	"context"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+// TestEveryHeldStartMovesTheStatusTime: a start held again with the same
+// status and reason moves the run's StatusChangedAt, while its
+// HeldForOwnerAt keeps the first hold; the same status and reason written
+// with no hold keep StatusChangedAt.
+func TestEveryHeldStartMovesTheStatusTime(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := openTestDB(t)
+	ws := mustCreateWorkspace(t, db)
+	ada := mustCreateMember(t, db)
+	run := mustCreateRun(t, db, ws.ID, ada.ID, domain.RunProvisioning)
+	const held = "a start held for its owner"
+	read := func() *domain.Run {
+		t.Helper()
+		row, err := db.GetRun(ctx, run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	hold := func() *domain.Run {
+		t.Helper()
+		if _, err := db.HoldRunForOwner(ctx, run.ID, domain.RunNeedsAttention, held, domain.ActivityNeedsYou, nil, nil, "lfs"); err != nil {
+			t.Fatal(err)
+		}
+		return read()
+	}
+	first := hold()
+	if _, err := db.UpdateRunStatus(ctx, run.ID, domain.RunNeedsAttention, held, domain.ActivityNeedsYou, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if kept := read(); !kept.StatusChangedAt.Equal(*first.StatusChangedAt) {
+		t.Fatalf("a write with no hold moved the status time from %s to %s", first.StatusChangedAt, kept.StatusChangedAt)
+	}
+	again := hold()
+	if !again.StatusChangedAt.After(*first.StatusChangedAt) {
+		t.Fatalf("a second held start left the status time at %s, want it after %s", again.StatusChangedAt, first.StatusChangedAt)
+	}
+	if again.HeldForOwnerAt == nil || !again.HeldForOwnerAt.Equal(*first.HeldForOwnerAt) {
+		t.Fatalf("a second held start moved the first hold from %s to %v", first.HeldForOwnerAt, again.HeldForOwnerAt)
+	}
+}

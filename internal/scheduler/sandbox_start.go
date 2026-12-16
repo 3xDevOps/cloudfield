@@ -224,6 +224,10 @@ func (s *Scheduler) sandboxGoneLocked(entry *supervised, why error) {
 	entry.disk = diskMeasure{}
 	if why != nil {
 		entry.startErr = publicRunStatusReason(why.Error())
+		entry.heldReason = ""
+		if held, ok := errors.AsType[*carry.HeldError](why); ok {
+			entry.heldReason = held.Reason
+		}
 	}
 	if entry.releasedAt.IsZero() {
 		entry.releasedAt = time.Now().UTC()
@@ -464,7 +468,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err != nil {
 		return err
 	}
-	if err = s.decideConfinement(ctx, entry, run, ws, home); err != nil {
+	if err = s.decideStart(ctx, entry, run, ws, home); err != nil {
 		return err
 	}
 	origins, err := s.checkoutOrigins(ctx, run, ws)
@@ -506,12 +510,17 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err != nil {
 		return err
 	}
-	if !resumable(run) {
+	first := heldNeverStarted(run)
+	if !first && !resumable(run) {
 		return fmt.Errorf("%w: a background session of %s has no conversation to take up again", ErrInvalidTransition, run.Harness)
 	}
 	var argv []string
 	switch {
 	case run.ACP:
+	case first:
+		if argv, _, _, err = s.command(ctx, run.WorkspaceID, run.MemberID, run.AccountMember(), run.Harness, run.Mode, false, run.Task, run.Model, run.Effort, run.Extras...); err != nil {
+			return err
+		}
 	case run.Mode == domain.LaunchTUI:
 		// A terminal agent is told nothing it was not asked: the line is for
 		// the person, in the terminal and on the timeline, and reaches the
@@ -604,14 +613,12 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		slog.Warn("scheduler: persist the session's new sandbox", "run", run.ID, "error", werr)
 	}
 	// An Enhanced agent's restored conversation may report nothing new.
-	if strings.HasPrefix(entry.reason, domain.DiskLimitReasonPrefix) || strings.HasPrefix(entry.reason, domain.SandboxNotStartedReasonPrefix) {
-		reason := ""
-		// A refused carried start left open the question the agent asked
-		// before it.
-		if domain.CarriedRefusal(entry.reason) && entry.asks() {
-			reason = entry.idleReason
+	if first || strings.HasPrefix(entry.reason, domain.DiskLimitReasonPrefix) || strings.HasPrefix(entry.reason, domain.SandboxNotStartedReasonPrefix) {
+		tctx := ctx
+		if first {
+			tctx = context.WithValue(ctx, firstStart{}, true)
 		}
-		if terr := s.transitionLocked(ctx, run.ID, run.WorkspaceID, entry.status, domain.RunNeedsAttention, reason, ""); terr != nil {
+		if terr := s.endServerReasonLocked(tctx, entry); terr != nil {
 			slog.Warn("scheduler: take a session with a new sandbox off the reason it had none", "run", run.ID, "error", terr)
 		}
 	}
@@ -672,6 +679,15 @@ func (s *Scheduler) supersedeReport(ctx context.Context, run domain.RunID) {
 	}
 }
 
+// heldNeverStarted reports whether run is a session held for its owner
+// whose agent never started: its next start, whichever it is, starts the
+// agent on its task as its launch would have. A start of it that failed
+// for another reason replaces its held reason, so its row also records
+// that a start of it was held.
+func heldNeverStarted(run *domain.Run) bool {
+	return run.StartedAt == nil && (domain.CarriedRefusal(run.Reason) || run.HeldForOwnerAt != nil)
+}
+
 // resumable reports whether a new sandbox can take up run's conversation:
 // a background session's agent cannot be started again.
 func resumable(run *domain.Run) bool {
@@ -691,8 +707,19 @@ func (s *Scheduler) startFailed(ctx context.Context, entry *supervised, err erro
 		s.sandboxGone(entry, nil)
 		return errStartStopped
 	}
+	s.mu.Lock()
+	allowed := entry.allowedStart
+	s.mu.Unlock()
+	if starts := s.carryStarts(); allowed && starts != nil {
+		if failErr := starts.FailStart(context.WithoutCancel(ctx), entry.runID, err); failErr != nil {
+			slog.Warn("scheduler: record the failed start the owner allowed", "run", entry.runID, "error", failErr)
+		}
+	}
 	s.sandboxGone(entry, err)
 	s.showNotStarted(ctx, entry)
+	if held, ok := errors.AsType[*carry.HeldError](err); ok {
+		s.askToStart(context.WithoutCancel(ctx), entry.runID, held.Reason)
+	}
 	return err
 }
 
@@ -702,7 +729,11 @@ func (s *Scheduler) showNotStarted(ctx context.Context, entry *supervised) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.runs[entry.runID] == entry && entry.status.Live() && entry.startErr != "" {
-		if err := s.transitionLocked(context.WithoutCancel(ctx), entry.runID, entry.workspaceID, entry.status, domain.RunNeedsAttention, domain.SandboxNotStartedReasonPrefix+entry.startErr, ""); err != nil {
+		cause := causeUnattended
+		if domain.CarriedRefusal(entry.startErr) {
+			cause = causeHeld
+		}
+		if err := s.transitionOutcomeLocked(context.WithoutCancel(ctx), entry.runID, entry.workspaceID, entry.status, domain.RunNeedsAttention, domain.SandboxNotStartedReasonPrefix+entry.startErr, "", cause); err != nil {
 			slog.Warn("scheduler: show that a session's sandbox did not start", "run", entry.runID, "error", err)
 		}
 	}

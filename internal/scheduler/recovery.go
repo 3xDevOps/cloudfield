@@ -144,6 +144,7 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 		})
 	}
 	wg.Wait()
+	s.askHeld(ctx, active)
 	if len(active) > 0 {
 		slog.Info("scheduler: recovery: sessions done", "sessions", recovered.Load(), "took", time.Since(began).Round(time.Millisecond))
 	}
@@ -1289,12 +1290,15 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 			reportedAt = reportedAt.Add(-reportFinishDeadline)
 		}
 	}
-	var relaunched, idleAt, turnStarted time.Time
+	var relaunched, idleAt, answeredAt, turnStarted time.Time
 	if sc.RelaunchedAt != nil {
 		relaunched = *sc.RelaunchedAt
 	}
 	if sc.IdleReportAt != nil {
 		idleAt = *sc.IdleReportAt
+	}
+	if sc.IdleAnsweredAt != nil {
+		answeredAt = *sc.IdleAnsweredAt
 	}
 	if sc.TurnStartedAt != nil {
 		turnStarted = *sc.TurnStartedAt
@@ -1400,6 +1404,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		idleShown:           sc.IdleShown,
 		idleReportID:        sc.IdleReportID,
 		idleReportAt:        idleAt,
+		answeredAt:          answeredAt,
 		launchMode:          mode,
 		acp:                 acp,
 		appServer:           sc.AppServer,

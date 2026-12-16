@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // legalTransition encodes the run lifecycle table. Any state that holds a
@@ -41,8 +42,9 @@ func legalTransition(from, to domain.RunStatus) bool {
 		// running run whose reason changes.
 		return from == domain.RunProvisioning || from == domain.RunNeedsAttention || from == domain.RunRunning
 	case domain.RunNeedsAttention:
-		// A live run stalls while the agent still has a container.
-		return from == domain.RunRunning || from == domain.RunNeedsAttention
+		// A live run stalls while the agent still has a container; a launch
+		// held to a carried start waits for its owner with none.
+		return from == domain.RunProvisioning || from == domain.RunRunning || from == domain.RunNeedsAttention
 	case domain.RunCompleted:
 		return from == domain.RunRunning || from == domain.RunNeedsAttention
 	case domain.RunFailed:
@@ -204,6 +206,9 @@ const (
 	// causeParent is a close a parent asked for, written only while the
 	// child is attached to it.
 	causeParent
+	// causeHeld is a start held for the run's owner, which the row
+	// records.
+	causeHeld
 )
 
 // memberCause is the cause of a close or kill asked for by actor. CloseRun
@@ -222,6 +227,11 @@ func (s *Scheduler) transitionLocked(ctx context.Context, run domain.RunID, work
 	return s.transitionOutcomeLocked(ctx, run, workspace, from, to, reason, actor, causeUnattended)
 }
 
+// firstStart marks the context of the status change that records a
+// session started: the first once the sandbox of a session whose agent
+// never started is up.
+type firstStart struct{}
+
 // transitionOutcomeLocked also marks a newly reported outcome unseen and
 // unopened, including a nonterminal interactive park. Other transitions
 // clear outcome_unseen and leave finish_unopened set only on a terminal
@@ -233,13 +243,13 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 	}
 	now := time.Now().UTC()
 	var startedAt, finishedAt *time.Time
-	if to == domain.RunRunning && from == domain.RunProvisioning {
+	e := s.runs[run]
+	if to == domain.RunRunning && from == domain.RunProvisioning || ctx.Value(firstStart{}) != nil && to.Live() {
 		startedAt = &now
 	}
 	if to.Terminal() && !from.Terminal() {
 		finishedAt = &now
 	}
-	e := s.runs[run]
 	// A turn ends when the run parks, or when a turn shown on a parked run
 	// (turnShown) gives way to another reason, which keeps the status.
 	// Mail read as owed during the turn is not owed at its end.
@@ -293,6 +303,14 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 		write = s.cfg.Store.FinishRunByMember
 	case causeParent:
 		write = s.cfg.Store.FinishRunForParent
+	case causeHeld:
+		held := ""
+		if e != nil {
+			held = string(e.heldReason)
+		}
+		write = func(c context.Context, id domain.RunID, st domain.RunStatus, why string, act domain.RunActivity, began, ended *time.Time) (store.RunStatusStamp, error) {
+			return s.cfg.Store.HoldRunForOwner(c, id, st, why, act, began, ended, held)
+		}
 	}
 	stamp, err := write(ctx, run, to, public, activity, startedAt, finishedAt)
 	if err != nil {
@@ -436,6 +454,7 @@ type sidecar struct {
 	IdleShown           bool             `json:"blocked_shown,omitempty"`
 	IdleReportID        string           `json:"blocked_report_id,omitempty"`
 	IdleReportAt        *time.Time       `json:"blocked_report_at,omitempty"`
+	IdleAnsweredAt      *time.Time       `json:"blocked_answered_at,omitempty"`
 	WorkersReason       string           `json:"workers_reason,omitempty"`
 	// Stalled names the fact that made the run need a member, and
 	// StalledOver is the raw reason its reason replaced.
@@ -541,7 +560,7 @@ func (e *supervised) sidecar() sidecar {
 		copied := *e.accountSwap
 		swap = &copied
 	}
-	var relaunchedAt, idleReportAt, turnStartedAt, asleepSince *time.Time
+	var relaunchedAt, idleReportAt, answeredAt, turnStartedAt, asleepSince *time.Time
 	if t := e.asleepSince; !t.IsZero() {
 		asleepSince = &t
 	}
@@ -557,6 +576,9 @@ func (e *supervised) sidecar() sidecar {
 	}
 	if t := e.idleReportAt; !t.IsZero() {
 		idleReportAt = &t
+	}
+	if t := e.answeredAt; !t.IsZero() {
+		answeredAt = &t
 	}
 	return sidecar{
 		RunID:               string(e.runID),
@@ -599,6 +621,7 @@ func (e *supervised) sidecar() sidecar {
 		IdleShown:           e.idleShown,
 		IdleReportID:        e.idleReportID,
 		IdleReportAt:        idleReportAt,
+		IdleAnsweredAt:      answeredAt,
 		WorkersReason:       e.workersReason,
 		Stalled:             e.stalled,
 		StalledReason:       stalledReason,

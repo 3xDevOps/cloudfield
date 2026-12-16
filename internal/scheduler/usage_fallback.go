@@ -1162,7 +1162,7 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 		}
 		next.MemberID = move.run.MemberID
 	}
-	if err = s.decideConfinement(ctx, entry, &next, ws, home); err != nil {
+	if err = s.decideStart(ctx, entry, &next, ws, home); err != nil {
 		s.finishStandard(ctx, entry, move, err)
 		if _, held := errors.AsType[*carry.HeldError](err); held && s.moveRefused(ctx, entry, run, from, err) {
 			return usageContinued, ""

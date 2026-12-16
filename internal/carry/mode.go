@@ -36,6 +36,7 @@ type Service struct {
 	ci       CIFallback
 	sessions Sessions
 	merger   Merger
+	starter  Starter
 	now      func() time.Time
 	// trees holds, by tree root, what orders a lift, its undo and the
 	// merges made while lifted: a merge holds its tree's lock shared, a

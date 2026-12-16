@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 	_ "time/tzdata" // a server without system zoneinfo still buckets in the member's time zone
 
@@ -194,14 +195,21 @@ func (s *Server) insightsGet(ctx context.Context, member domain.MemberID, raw js
 			Harness: a.Harness, Model: a.Model, Launched: a.Launched, Finished: a.Finished, Failed: a.Failed,
 		})
 	}
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	for _, r := range got.Recent {
 		start := r.CreatedAt
 		if r.StartedAt != nil {
 			start = *r.StartedAt
 		}
+		title, titleHidden := reads.Title(ctx, r.ID, r.Title)
+		task, taskHidden := reads.Task(ctx, r.Parent, r.Task)
+		if strings.TrimSpace(title) == "" && taskHidden {
+			title, titleHidden = reads.Name(ctx, r.ID), true
+		}
+		reason, reasonHidden := reads.Reason(ctx, r.ID, r.Reason, "")
 		out.Recent = append(out.Recent, protocol.InsightsRecentRun{
-			RunID: string(r.ID), Title: push.RunTitle(&domain.Run{Title: r.Title, Task: r.Task}), WorkspaceID: string(r.WorkspaceID), Status: string(r.Status),
-			Reason: r.Reason, Harness: r.Harness, Model: r.Model,
+			RunID: string(r.ID), Title: push.RunTitle(&domain.Run{Title: title, Task: task}), WorkspaceID: string(r.WorkspaceID), Status: string(r.Status),
+			TitleRedacted: titleHidden, Reason: reason, ReasonRedacted: reasonHidden, Harness: r.Harness, Model: r.Model,
 			CreatedAt: r.CreatedAt.Format(time.RFC3339), FinishedAt: r.FinishedAt.Format(time.RFC3339),
 			DurationSeconds: seconds(r.FinishedAt.Sub(start)), PRURL: r.PRURL, PRState: r.PRState,
 		})

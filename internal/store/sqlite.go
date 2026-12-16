@@ -23,6 +23,8 @@ import (
 type DB struct {
 	db     *sql.DB
 	spares bool
+	launch *launchMark
+	scope  *carryScope
 	// stepsOn is the Assistant's steps switched on that level writes use;
 	// nil is step 1 only.
 	stepsOn []int
@@ -37,7 +39,7 @@ var _ Store = (*DB)(nil)
 // GetRun and the run lists, include spare runs. Only the scheduler, which
 // owns spares, takes this handle.
 func (d *DB) WithSpares() *DB {
-	return &DB{db: d.db, spares: true, memory: d.memory, ruleEntries: d.ruleEntries, stepsOn: d.stepsOn}
+	return &DB{db: d.db, spares: true, launch: d.launch, scope: d.scope, memory: d.memory, ruleEntries: d.ruleEntries, stepsOn: d.stepsOn}
 }
 
 // Open opens (creating if necessary) the SQLite database at path, enables
@@ -72,11 +74,16 @@ func Open(path string) (*DB, error) {
 	// database/sql keeps 2 idle connections by default, so a burst of
 	// concurrent reads reopens SQLite connections and reapplies the pragmas.
 	db.SetMaxIdleConns(16)
-	if err := migrate(db); err != nil {
+	if err = migrate(db); err != nil {
 		db.Close() //nolint:errcheck // migrate error takes precedence
 		return nil, err
 	}
-	d := &DB{db: db, memory: &memorySettings{}}
+	scope, err := readCarryScope(db)
+	if err != nil {
+		db.Close() //nolint:errcheck // the read error takes precedence
+		return nil, fmt.Errorf("store: open %s: %w", path, err)
+	}
+	d := &DB{db: db, launch: &launchMark{}, scope: scope, memory: &memorySettings{}}
 	d.RegisterMemoryPurgeHook(holdRulesForPurgeTx)
 	d.RegisterMemoryHoldCheck(rulesKeepRestrictionTx)
 	return d, nil
@@ -94,7 +101,7 @@ func OpenReadOnly(path string) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: open %s: %w", path, err)
 	}
-	return &DB{db: db, memory: &memorySettings{}}, nil
+	return &DB{db: db, launch: &launchMark{}, memory: &memorySettings{}}, nil
 }
 
 // Close closes the underlying database.

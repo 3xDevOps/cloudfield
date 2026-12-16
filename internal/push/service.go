@@ -15,6 +15,7 @@
 package push
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -57,6 +58,9 @@ type Store interface {
 	ListMembers(ctx context.Context) ([]*domain.Member, error)
 	RunQuestions(ctx context.Context, runs []domain.RunID, defaultedSince time.Time) ([]*store.Question, error)
 	WithdrawnQuestions(ctx context.Context, run domain.RunID, since time.Time) (int, error)
+	GetCarryRequest(ctx context.Context, id string) (*store.CarryRequest, error)
+	NewestCarryStart(ctx context.Context, run domain.RunID, since time.Time) (*store.CarryRequest, error)
+	SetCarryRequestPushes(ctx context.Context, id string, pushes int, first time.Time) error
 	ListPublishRefusals(ctx context.Context, run domain.RunID) ([]domain.PublishRefusal, error)
 	CheckoutRefusal(ctx context.Context, run domain.RunID) (store.CheckoutRefusal, bool, error)
 	TellCheckoutRefusal(ctx context.Context, run, key domain.RunID, since, at time.Time) error
@@ -100,6 +104,9 @@ type Config struct {
 	// re-read Now when they fire, so a clock that jumps does not wake a
 	// waiting notice early.
 	Now func() time.Time
+	// Holds has a question's or a request's push wait while the member's
+	// Assistant may answer it. Nil holds none.
+	Holds Holds
 }
 
 // Need is a need as a Sink hears of it: Key identifies it, Body is the
@@ -151,6 +158,7 @@ type Service struct {
 	sink    Sink
 	sources map[string]DigestSource
 	cards   Cards
+	holds   Holds
 	// recovered is Config.Recovered.
 	recovered <-chan struct{}
 	// started is when Start ran. A run standing in a need it entered before
@@ -161,8 +169,10 @@ type Service struct {
 	stop  context.CancelFunc
 	carry carryWatch
 
-	mu     sync.Mutex
-	sub    events.Subscription
+	mu  sync.Mutex
+	sub events.Subscription
+	// loop is the context the watchers run in, set by Start.
+	loop   context.Context
 	closed bool
 	active map[domain.MemberID]time.Time
 	// watched holds, for every run with a watcher, the signal that has it
@@ -199,6 +209,18 @@ type notification struct {
 	// Card is the assistant card a notification asks to decide, which the
 	// device approves or declines with its own sign-in.
 	Card string `json:"card,omitempty"`
+	// Answer is the carry request a notification answers from the device,
+	// with that device's own sign-in.
+	Answer *Answer `json:"answer,omitempty"`
+}
+
+// Answer is a carry request of Run and the labels of its two answers,
+// allow-once and deny-once.
+type Answer struct {
+	Run     string `json:"run"`
+	Request string `json:"request"`
+	Allow   string `json:"allow"`
+	Deny    string `json:"deny"`
 }
 
 // clearedBody is what a device shows in place of a need that ended, and
@@ -237,6 +259,7 @@ func New(cfg Config) (*Service, error) {
 		client:  cfg.Client,
 		quiet:   cfg.Quiet,
 		now:     cfg.Now,
+		holds:   cfg.Holds,
 
 		recovered: cfg.Recovered,
 		sink:      noSink{},
@@ -272,11 +295,14 @@ func (s *Service) Start(ctx context.Context) error {
 	}
 	loopCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	s.mu.Lock()
-	s.sub, s.stop, s.started = sub, cancel, time.Now()
+	s.sub, s.stop, s.started, s.loop = sub, cancel, time.Now(), loopCtx
 	s.mu.Unlock()
 	restored := s.restoreCards(ctx)
 	s.wg.Go(func() { s.consume(loopCtx, sub) })
 	s.wg.Go(func() { s.digests(loopCtx) })
+	if s.holds != nil {
+		s.wg.Go(func() { s.recheckOwed(loopCtx) })
+	}
 	s.wg.Go(func() { s.untold(loopCtx) })
 	s.wg.Go(func() {
 		for _, member := range restored {
@@ -382,6 +408,8 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 	// shown is the need the sink last took, so one announced before and
 	// back after another is shown again.
 	var shown string
+	// pushNow is every need whose push no longer waits on a hold.
+	pushNow := map[string]bool{}
 	// stamped is every need this watcher recorded told, as it set out to
 	// hand it on.
 	stamped := map[string]bool{}
@@ -390,17 +418,20 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 	// what showed in its place was cleared.
 	settled := false
 	for {
-		run, n, inputs, held, err := s.readInputs(ctx, id)
+		run, needs, inputs, held, err := s.readInputs(ctx, id)
+		var n *need
+		var holding time.Duration
 		if err == nil {
 			s.carrySeen(ctx, id, inputs)
+			n, holding = s.pick(ctx, run, needs, announced, pushNow)
 			s.markRefused(id, run, n)
 		}
 		if n != nil && n.stamp == nil {
 			settled = false
 		}
-		// A need the store keeps was told when it says so; any other one
-		// entered before this server started was told by the one before.
-		if n != nil && !stamped[n.key] && (n.told || n.stamp == nil && !n.since.IsZero() && n.since.Before(s.startedAt())) {
+		// A need the store keeps was told when it says so; pick judges any
+		// other one entered before this server started.
+		if n != nil && !stamped[n.key] && n.told {
 			announced[n.key] = true
 		}
 		// A stamped need is shown once: for what was shown in its place
@@ -415,6 +446,8 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 		case err != nil:
 			slog.Warn("push: read session; trying again later", "run", id, "in", retry, "error", err)
 			wake = time.After(retry)
+		case n == nil && holding > 0:
+			wake = time.After(holding)
 		case n == nil || stays != "" && !settled:
 			// Devices and the sink are cleared independently, each tried
 			// again while it fails.
@@ -481,7 +514,11 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 		if n != nil && !announced[n.key] && !stamped[n.key] && n.quietUntil.After(s.now()) {
 			wake = time.After(n.quietUntil.Sub(s.now()))
 		} else if n != nil && (!announced[n.key] || shown != "" && shown != n.key && n.stamp == nil) {
-			if wait := s.freeAt(n.member).Sub(s.now()); wait > 0 {
+			wait := s.freeAt(n.member).Sub(s.now())
+			if wait <= 0 && !announced[n.key] {
+				wait = s.holdFor(ctx, run, n, pushNow)
+			}
+			if wait > 0 {
 				wake = time.After(wait)
 			} else if !announced[n.key] && n.stamp != nil && !stamped[n.key] {
 				// Recorded before it is sent: a server that stops between
@@ -502,8 +539,14 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 				slog.Warn("push: the sink did not take a need; trying again later", "run", id, "in", retry, "error", err)
 				wake = time.After(retry)
 			} else {
+				if !announced[n.key] {
+					s.pushed(ctx, run, n)
+				}
 				announced[n.key], shown = true, n.key
 			}
+		}
+		if wake == nil && holding > 0 {
+			wake = time.After(holding)
 		}
 		select {
 		case <-ctx.Done():
@@ -512,6 +555,41 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 		case <-wake:
 		}
 	}
+}
+
+// pick is the first of needs whose push does not wait on its hold or its
+// due time, and how long until the soonest of those waits before it ends:
+// a need that waits is passed over, so each need is pushed on its own. A
+// need announced, or one its member's dashboard still holds back, does
+// not wait on its hold.
+func (s *Service) pick(ctx context.Context, run *domain.Run, needs []*need, announced, pushNow map[string]bool) (*need, time.Duration) {
+	var holding time.Duration
+	for _, n := range needs {
+		// A need whose hold a restart released is still owed its push.
+		if began := cmp.Or(n.began, n.since); n.stamp == nil && !announced[n.key] && !began.IsZero() && began.Before(s.startedAt()) && !s.owed(ctx, run, n) {
+			announced[n.key] = true
+		}
+		if announced[n.key] {
+			return n, holding
+		}
+		if wait := n.due.Sub(s.now()); wait > 0 {
+			if holding == 0 || wait < holding {
+				holding = wait
+			}
+			continue
+		}
+		if s.freeAt(n.member).After(s.now()) {
+			return n, holding
+		}
+		wait := s.holdFor(ctx, run, n, pushNow)
+		if wait <= 0 {
+			return n, holding
+		}
+		if holding == 0 || wait < holding {
+			holding = wait
+		}
+	}
+	return nil, holding
 }
 
 // withdraw sends every device that took a need of the run, except those of
@@ -717,12 +795,16 @@ func (s *Service) routed(ctx context.Context, run *domain.Run, n *need) bool {
 // another member is theirs to hear about. held is whether the same read
 // found the run's needs held.
 func (s *Service) read(ctx context.Context, id domain.RunID) (*domain.Run, *need, bool, error) {
-	run, n, _, held, err := s.readInputs(ctx, id)
-	return run, n, held, err
+	run, needs, _, held, err := s.readInputs(ctx, id)
+	if len(needs) == 0 {
+		return run, nil, held, err
+	}
+	return run, needs[0], held, err
 }
 
-// readInputs is read, with the run's open requests it read the need from.
-func (s *Service) readInputs(ctx context.Context, id domain.RunID) (*domain.Run, *need, []domain.RunInputRequest, bool, error) {
+// readInputs is each need read reads, in its order, with the run's open
+// requests it read them from.
+func (s *Service) readInputs(ctx context.Context, id domain.RunID) (*domain.Run, []*need, []domain.RunInputRequest, bool, error) {
 	run, err := s.store.GetRun(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, nil, nil, false, nil
@@ -730,7 +812,7 @@ func (s *Service) readInputs(ctx context.Context, id domain.RunID) (*domain.Run,
 	if err != nil {
 		return nil, nil, nil, false, err
 	}
-	var n *need
+	var needs []*need
 	var held bool
 	var inputs []domain.RunInputRequest
 	for {
@@ -742,32 +824,72 @@ func (s *Service) readInputs(ctx context.Context, id domain.RunID) (*domain.Run,
 			return nil, nil, nil, false, fmt.Errorf("read session %s: %w", id, err)
 		}
 		if needFactsOf(run) == before {
-			n = needOf(run, inputs, held)
+			needs = needsOf(run, inputs, held)
 			break
+		}
+	}
+	// A session refused a start it can only make carried is announced by
+	// the request to start it, which is raised after the refusal is
+	// written: its status waits startAskSettle for that request, and is
+	// not pushed once its owner kept the held start stopped.
+	if len(needs) == 1 && strings.HasPrefix(needs[0].key, "status:") && domain.CarriedRefusal(run.Reason) {
+		quiet, werr := s.startWaits(ctx, inputs)
+		if werr == nil && !quiet {
+			quiet, werr = s.keptStopped(ctx, run)
+		}
+		if werr != nil {
+			return nil, nil, nil, false, werr
+		}
+		if quiet {
+			needs = nil
+		} else if run.StatusChangedAt != nil {
+			needs[0].due = run.StatusChangedAt.Add(startAskSettle)
 		}
 	}
 	// A question follows the agent's own requests and the run's status,
 	// and comes before a finished run's notice.
 	if !held {
-		if n, err = s.asked(ctx, run, n); err != nil {
+		if needs, err = s.asked(ctx, run, needs); err != nil {
 			return nil, nil, nil, false, err
 		}
 	}
-	if n, err = s.checkoutNeed(ctx, run, n, held); err != nil {
+	var first *need
+	if len(needs) > 0 {
+		first = needs[0]
+	}
+	checkout, err := s.checkoutNeed(ctx, run, first, held)
+	if err != nil {
 		return nil, nil, nil, false, err
 	}
-	if n == nil {
+	switch {
+	case checkout == first:
+	case first == nil:
+		needs = []*need{checkout}
+	default:
+		needs[0] = checkout
+	}
+	if len(needs) == 0 {
 		return run, nil, inputs, held, nil
 	}
-	if n.member == "" {
-		n.member = run.MemberID
+	reaches := map[domain.MemberID]bool{}
+	kept := make([]*need, 0, len(needs))
+	for _, n := range needs {
+		if n.member == "" {
+			n.member = run.MemberID
+		}
+		n.key = string(n.member) + "|" + n.key
+		reached, ok := reaches[n.member]
+		if !ok {
+			if reached, err = s.reachesRun(ctx, n.member, run); err != nil {
+				return run, nil, inputs, false, err
+			}
+			reaches[n.member] = reached
+		}
+		if reached {
+			kept = append(kept, n)
+		}
 	}
-	n.key = string(n.member) + "|" + n.key
-	reaches, err := s.reachesRun(ctx, n.member, run)
-	if err != nil || !reaches {
-		return run, nil, inputs, false, err
-	}
-	return run, n, inputs, false, nil
+	return run, kept, inputs, false, nil
 }
 
 // needFacts is every field of a run's row that read and needOf depend on.

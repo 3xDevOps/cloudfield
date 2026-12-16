@@ -288,6 +288,9 @@ func (s *Server) openDevelopmentArtifact(ctx context.Context, member domain.Memb
 		if permissionErr := permissions.Check(permissions.View, actor, target); permissionErr != nil {
 			return permissionErr
 		}
+		if refusal := s.transcriptRefusal(ctx, member, packet.RunID); refusal != nil {
+			return refusal
+		}
 		if packet.Availability == store.EvidenceExpired || (packet.ExpiresAt != nil && !time.Now().Before(*packet.ExpiresAt)) {
 			return collaborationRPCError(evidence.ErrExpired)
 		}

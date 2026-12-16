@@ -25,6 +25,10 @@ type RunFilter struct {
 	Member    domain.MemberID
 	Query     string
 	TopLevel  bool
+	// Searcher, when set, is the member whose agent searches: what a
+	// carried session wrote that it does not read holds no word for it
+	// (hiddenFrom). A person searches with none.
+	Searcher domain.MemberID
 }
 
 // SubsessionCounts counts the finished runs listed below a run: Failed are
@@ -148,16 +152,53 @@ func (f RunFilter) where() (string, []any, error) {
 		args = append(args, f.Member)
 	}
 	for _, word := range strings.Fields(f.Query) {
-		clauses = append(clauses, holdsWord)
-		args = append(args, word)
+		clauses = append(clauses, f.holdsWord())
+		args = append(args, f.wordArgs(word)...)
 	}
 	return strings.Join(clauses, " AND "), args, nil
 }
 
 // holdsWord is whether the run under alias r holds a word in what a member
-// searches it by.
-const holdsWord = `(instr(lower(r.title || char(10) || r.task || char(10) || r.branch || char(10) || r.id || char(10) || r.harness
+// searches it by, bound by wordArgs. A Searcher does not search by what a
+// carried session wrote that they do not read: the title the run wrote,
+// the task its parent session gave it, and the branch named from either.
+func (f RunFilter) holdsWord() string {
+	if f.Searcher == "" {
+		return wordIn(`r.title`, `r.task`, `r.branch`)
+	}
+	parent := hiddenFrom(`(SELECT parent_run_id FROM run_children WHERE run_id = r.id)`)
+	return wordIn(`CASE WHEN `+hiddenFrom(`r.id`)+` THEN '' ELSE r.title END`,
+		`CASE WHEN `+parent+` THEN '' ELSE r.task END`,
+		`CASE WHEN `+hiddenFrom(`r.id`)+` OR `+parent+` THEN '' ELSE r.branch END`)
+}
+
+// wordArgs binds holdsWord to word.
+func (f RunFilter) wordArgs(word string) []any {
+	if f.Searcher == "" {
+		return []any{word}
+	}
+	return []any{f.Searcher, f.Searcher, f.Searcher, f.Searcher, word}
+}
+
+// hiddenFrom is whether what the run with id x wrote is hidden from the
+// agent of the member bound, as carry.Service.Readable reads it: it wrote
+// for another tree owner (DB.WroteCarried).
+func hiddenFrom(x string) string {
+	root := `COALESCE((SELECT root_run_id FROM run_children WHERE run_id = ` + x + ` AND detached = 0), ` + x + `)`
+	return `(SELECT COALESCE(w.carried_writer, CASE WHEN EXISTS (
+		SELECT 1 FROM carried_trees ct WHERE ct.root_run_id = ` + root + ` AND ct.member_id = w.member_id
+		AND COALESCE(NULLIF(w.home_member_id, ''), w.member_id) = w.member_id AND w.adoption_needed = 0
+		AND ct.state IN ('carried', 'ask_first'))
+		THEN (SELECT COALESCE(NULLIF(o.home_member_id, ''), o.member_id) FROM visible_runs o WHERE o.id = ` + root + `) END)
+		FROM visible_runs w WHERE w.id = ` + x + `) <> ?`
+}
+
+// wordIn is whether a word is in title, task, branch and what else a
+// member searches the run under alias r by.
+func wordIn(title, task, branch string) string {
+	return `(instr(lower(` + title + ` || char(10) || ` + task + ` || char(10) || ` + branch + ` || char(10) || r.id || char(10) || r.harness
 		|| char(10) || (SELECT name FROM workspaces WHERE id = r.workspace_id)), lower(?)) > 0)`
+}
 
 // SearchRuns returns the limit runs f keeps that hold the most of words, at
 // least one, the newest first among equals.
@@ -169,10 +210,10 @@ func (d *DB) SearchRuns(ctx context.Context, f RunFilter, words []string, limit 
 	if err != nil {
 		return nil, fmt.Errorf("store: search sessions: %w", err)
 	}
-	hits := strings.TrimSuffix(strings.Repeat(holdsWord+" + ", len(words)), " + ")
-	query := make([]any, 0, len(words)+len(args)+1)
+	hits := strings.TrimSuffix(strings.Repeat(f.holdsWord()+" + ", len(words)), " + ")
+	query := make([]any, 0, 5*len(words)+len(args)+1)
 	for _, word := range words {
-		query = append(query, word)
+		query = append(query, f.wordArgs(word)...)
 	}
 	rows, err := d.db.QueryContext(ctx,
 		`SELECT id FROM (SELECT r.id AS id, r.created_at AS at, `+hits+` AS hits FROM visible_runs r WHERE `+where+`)

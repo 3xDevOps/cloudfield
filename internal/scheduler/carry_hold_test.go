@@ -127,7 +127,7 @@ func TestMustStayConfinedGateWalk(t *testing.T) {
 		}
 	})
 
-	t.Run("child of a confined parent with a reason is refused at launch", func(t *testing.T) {
+	t.Run("child of a confined parent with a reason is held at launch", func(t *testing.T) {
 		t.Parallel()
 		e := newTestEnv(t, func(cfg *Config) { cfg.Egress = fakeEgress{}; withCarriedFake(cfg) })
 		ci := &ciReason{}
@@ -146,20 +146,19 @@ func TestMustStayConfinedGateWalk(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", carriedFake, domain.LaunchTUI,
-			domain.LaunchOptions{ReservedRunID: reserved.RunID})
-		if err == nil || !strings.HasSuffix(err.Error(), "provisioning: "+childText) {
-			t.Fatalf("child launch = %v, want the refusal naming its parent and the reason", err)
+		if _, err = e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", carriedFake, domain.LaunchTUI,
+			domain.LaunchOptions{ReservedRunID: reserved.RunID}); err != nil {
+			t.Fatalf("child launch = %v, want the session held open", err)
 		}
-		if row, said := shown(t, e.db, reserved.RunID); row.Status != domain.RunFailed || !row.FinishUnopened || said != childText {
-			t.Fatalf("refused child: status %s, unopened %v, shown %q (activity %q reason %q); want failed, unopened, and the refusal", row.Status, row.FinishUnopened, said, row.Activity, row.Reason)
+		if row, said := shown(t, e.db, reserved.RunID); row.Status != domain.RunNeedsAttention || row.Activity != domain.ActivityNeedsYou || said != notStarted+childText {
+			t.Fatalf("held child: status %s, activity %s, shown %q (reason %q); want it needing you with the refusal", row.Status, row.Activity, said, row.Reason)
 		}
 		ended, err := e.db.ListEndedUnopened(t.Context(), store.RunFilter{Workspace: e.ws.ID, Member: e.member.ID}, time.Now().Add(-time.Hour))
-		if err != nil || !slices.ContainsFunc(ended, func(r *domain.Run) bool { return r.ID == reserved.RunID }) {
-			t.Fatalf("ended sessions for the person %v, %v; want the refused child while its parent is open", ended, err)
+		if err != nil || slices.ContainsFunc(ended, func(r *domain.Run) bool { return r.ID == reserved.RunID }) {
+			t.Fatalf("ended sessions for the person %v, %v; want the held child open", ended, err)
 		}
 		if c := e.rt.byName(string(reserved.RunID)); c != nil {
-			t.Fatalf("the refused child has the container %s", c.id)
+			t.Fatalf("the held child has the container %s", c.id)
 		}
 	})
 

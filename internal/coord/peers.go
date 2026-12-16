@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
@@ -150,6 +151,7 @@ func (s *Service) statusPeers(ctx context.Context, self *domain.Run, lineage []d
 	}
 	seen := make(map[domain.RunID]bool)
 	actor := permissions.ActorOf(owner)
+	reads := s.cfg.CarriedReads.Reads(carry.Viewer{Member: self.MemberID, Run: self.ID})
 	var addErr error
 	add := func(r *store.RunSummary, state string, overlap authorizedPeer) {
 		if r == nil || r.ID == self.ID || seen[r.ID] {
@@ -171,8 +173,20 @@ func (s *Service) statusPeers(ctx context.Context, self *domain.Run, lineage []d
 			TaskTruncated: r.TaskBytes > protocol.CoordMaxStatusTaskBytes, State: state,
 			Activity: string(r.Activity), Reason: reason, ReasonTruncated: reasonTrunc, RunStatus: string(r.Status),
 		}
+		if r.Untasked {
+			peer.Task, peer.TaskRedacted = reads.Title(ctx, r.ID, peer.Task)
+		} else {
+			peer.Task, peer.TaskRedacted = reads.Task(ctx, r.Parent, peer.Task)
+		}
+		peer.Reason, peer.ReasonRedacted = reads.Reason(ctx, r.ID, peer.Reason, r.Activity)
+		if peer.TaskRedacted {
+			peer.TaskBytes, peer.TaskTruncated = 0, false
+		}
+		if peer.ReasonRedacted {
+			peer.ReasonTruncated = false
+		}
 		if s.cfg.Waits != nil {
-			peer.Wait, _, _ = boundStatusText(s.cfg.Waits.Wait(r.ID, r.Activity).Text(time.Now()))
+			peer.Wait, _, _ = boundStatusText(reads.Wait(ctx, r.ID, s.cfg.Waits.Wait(r.ID, r.Activity)).Text(time.Now()))
 		}
 		if overlap.state != "" {
 			peer.Files, peer.FileTotal, peer.FilesTruncated = boundStatusFiles(overlap.files)

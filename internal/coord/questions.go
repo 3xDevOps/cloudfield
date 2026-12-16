@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/memberevent"
@@ -189,7 +190,26 @@ func (s *Service) QuestionRecord(ctx context.Context, from domain.RunID, p proto
 			rec.CheckoutObservedAt = q.AnswerCheckoutObservedAt.UTC().Format(time.RFC3339)
 		}
 	}
+	readQuestion(&rec, s.cfg.CarriedReads.Reads(carry.Viewer{Member: self.MemberID, Run: from}).Line(ctx, q.RunID))
 	return rec, nil
+}
+
+// readQuestion puts line, when not empty, in place of what the session that
+// asked rec wrote in it: its text, its options' labels and their pictures'
+// captions and alt text.
+func readQuestion(rec *protocol.QuestionAnswerRecord, line string) {
+	if line == "" {
+		return
+	}
+	rec.Text = line
+	for i := range rec.Options {
+		rec.Options[i].Label = line
+		pictures := slices.Clone(rec.Options[i].Pictures)
+		for j := range pictures {
+			pictures[j].Caption, pictures[j].Alt = line, line
+		}
+		rec.Options[i].Pictures = pictures
+	}
 }
 
 // mailWakes reports whether mail starts a turn in run, which coord.ask to

@@ -22,6 +22,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
@@ -87,6 +88,20 @@ type Confiner interface {
 	Sandbox(ctx context.Context, run domain.RunID) (c carry.Confinement, ok bool, err error)
 }
 
+// CarryStarts is the carry service's side of a start held to a carried
+// session: TakeStart uses up a start the owner allowed, RequestStart asks
+// them for one, RequestHeldStart asks for one when none was asked for a
+// held start, WithdrawStarts withdraws the requests of a held start
+// another start ended, and FailStart records the error of an allowed start
+// that failed on the request it took.
+type CarryStarts interface {
+	RequestStart(ctx context.Context, run domain.Run, why reason.Reason) (string, error)
+	RequestHeldStart(ctx context.Context, run domain.Run) error
+	TakeStart(ctx context.Context, run domain.RunID) (bool, error)
+	WithdrawStarts(ctx context.Context, run domain.RunID) error
+	FailStart(ctx context.Context, run domain.RunID, err error) error
+}
+
 type Config struct {
 	Store   store.Store
 	Runtime runtime.Runtime
@@ -131,6 +146,9 @@ type Config struct {
 	Egress EgressProxy
 	// Carry confines carried sessions; nil confines none.
 	Carry Confiner
+	// CarryStarts asks the owner of a session held to a carried start that
+	// cannot be one to let it start as an ordinary session; nil asks nobody.
+	CarryStarts CarryStarts
 	// DefaultStandardImage is this build's image; a server update moves the
 	// standard image only when StandardImage still equals it.
 	DefaultStandardImage string
@@ -572,6 +590,9 @@ type supervised struct {
 	// confined is what the current sandbox start decided for a carried
 	// session; mutated only under Scheduler.mu.
 	confined carry.Confinement
+	// allowedStart is whether the current sandbox start took a start its
+	// owner allowed; mutated only under Scheduler.mu.
+	allowedStart bool
 	// Mutated only under Scheduler.mu. reason and activity are the row's
 	// since its last transition; cause is what chose activity and wait is
 	// the evidence behind the reported wait it shows.
@@ -776,6 +797,10 @@ type supervised struct {
 	idleShown    bool
 	idleReportID string
 	idleReportAt time.Time
+	// answeredAt is when the server last took a person's message for the
+	// agent after it asked a question: a question asked before it has its
+	// answer, though the agent may not have read it yet.
+	answeredAt time.Time
 	// workersReason is the reason Aether wrote for a parent waiting on its
 	// child runs, so a hook's reason that reads the same is never rewritten.
 	workersReason string
@@ -982,6 +1007,9 @@ type supervised struct {
 	startStop  context.CancelCauseFunc
 	startClaim func()
 	startErr   string
+	// heldReason is the carry reason of startErr when it holds the start
+	// for the run's owner.
+	heldReason reason.Reason
 	releasedAt time.Time
 	// personPaused is a person's pause. It outlives the sandbox, and only
 	// Resume ends it.

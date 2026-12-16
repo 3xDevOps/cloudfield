@@ -26,37 +26,55 @@ func TestEveryMergeRequestIsRaised(t *testing.T) {
 	}
 }
 
-func TestPublishTracksEachWorkspaceHead(t *testing.T) {
+func TestAPublishRequestTakesEachNewHead(t *testing.T) {
 	ctx := context.Background()
-	f := newFixture(t)
-	r := f.confined(t, f.owner.ID)
-	second := &domain.Workspace{Name: "docs", BaseBranch: "main"}
-	if err := f.db.CreateWorkspace(ctx, second); err != nil {
-		t.Fatal(err)
-	}
-	publish := func(ws domain.WorkspaceID, head string) string {
-		t.Helper()
-		id, err := f.svc.Raise(ctx, carry.Request{RunID: r.ID, WorkspaceID: ws, Kind: carry.RequestPublish, Ref: "refs/heads/fix-login-form", New: head})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return id
-	}
-	first := publish(f.ws.ID, "a1")
-	before, err := f.svc.Get(ctx, first)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.now = f.now.Add(10 * time.Minute)
-	if again := publish(f.ws.ID, "b2"); again != first {
-		t.Fatalf("a later push of the branch raised %s, want %s", again, first)
-	}
-	after, err := f.svc.Get(ctx, first)
-	if err != nil || after.New != "b2" || !after.CreatedAt.Equal(before.CreatedAt) {
-		t.Fatalf("after a later push: %+v %v, want head b2 raised at %s", after, err, before.CreatedAt)
-	}
-	if other := publish(second.ID, "c3"); other == first {
-		t.Fatal("the same branch of another workspace reused the first workspace's request")
+	for _, kind := range []carry.RequestKind{carry.RequestPublish, carry.RequestProtected} {
+		t.Run(string(kind), func(t *testing.T) {
+			f := newFixture(t)
+			r := f.confined(t, f.owner.ID)
+			second := &domain.Workspace{Name: "docs", BaseBranch: "main"}
+			if err := f.db.CreateWorkspace(ctx, second); err != nil {
+				t.Fatal(err)
+			}
+			publish := func(ws domain.WorkspaceID, head string) string {
+				t.Helper()
+				id, err := f.svc.Raise(ctx, carry.Request{RunID: r.ID, WorkspaceID: ws, Kind: kind, Ref: "refs/heads/fix-login-form", New: head})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return id
+			}
+			first := publish(f.ws.ID, "a1")
+			before, err := f.svc.Get(ctx, first)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if again := publish(f.ws.ID, "a1"); again != first {
+				t.Fatalf("the same head raised %s, want %s", again, first)
+			}
+			f.now = f.now.Add(10 * time.Minute)
+			moved := publish(f.ws.ID, "b2")
+			if moved == first {
+				t.Fatal("a new head reused the request its item showed")
+			}
+			old, err := f.svc.Get(ctx, first)
+			if err != nil || old.State != carry.RequestWithdrawn || old.Result != carry.ResultReplaced {
+				t.Fatalf("the first request after a new head: %+v %v", old, err)
+			}
+			after, err := f.svc.Get(ctx, moved)
+			if err != nil || after.New != "b2" || !after.CreatedAt.Equal(before.CreatedAt) {
+				t.Fatalf("the new request: %+v %v, want head b2 waiting since %s", after, err, before.CreatedAt)
+			}
+			if _, shown := f.sessions.Shown()[first]; shown {
+				t.Fatal("the replaced request is still shown")
+			}
+			if since := f.sessions.Since(moved); !since.Equal(before.CreatedAt) {
+				t.Fatalf("the new request shows waiting since %s, want %s", since, before.CreatedAt)
+			}
+			if other := publish(second.ID, "c3"); other == moved {
+				t.Fatal("the same branch of another workspace reused the first workspace's request")
+			}
+		})
 	}
 }
 

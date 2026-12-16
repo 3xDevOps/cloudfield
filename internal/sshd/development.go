@@ -127,6 +127,11 @@ func (s *Server) developmentAuthority(ctx context.Context, member domain.MemberI
 		if err == nil {
 			err = fallback.ResolveRunLogin(ctx, s.cfg.Store, member, current, nil)
 		}
+		if err == nil {
+			if refusal := s.transcriptRefusal(ctx, member, current.ID); refusal != nil {
+				err = refusal
+			}
+		}
 		if err != nil {
 			if memberErr := s.checkMember(ctx, member); memberErr != nil {
 				return memberErr

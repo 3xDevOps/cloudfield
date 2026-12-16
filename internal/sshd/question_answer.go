@@ -316,6 +316,9 @@ func (s *Server) admitRecipient(ctx context.Context, member domain.MemberID, run
 	s.authorizationMu.Lock()
 	defer s.authorizationMu.Unlock()
 	admitted := func(holder control.Snapshot, held bool) error {
+		if perr := s.transcriptRefusal(ctx, member, run); perr != nil {
+			return perr
+		}
 		if held && holder.MemberID != member {
 			return s.controlRefusal(ctx, &controlHeldError{holder: holder.MemberID}, method, run, "the question is theirs to answer")
 		}

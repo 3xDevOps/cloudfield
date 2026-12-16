@@ -43,6 +43,8 @@ var classWords = map[Reason]string{
 
 	NotCarried:      "it is not a carried session",
 	FallbackDefault: "On this session your Assistant can only pick the session's own default answer.",
+	AskFirst:        "this session is set to ask you first",
+	TakenOver:       "you took this session over",
 }
 
 // closeWords finish "closing it would" for each close-check warning code.

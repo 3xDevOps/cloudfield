@@ -534,6 +534,10 @@ func (s *Scheduler) provision(ctx context.Context, run *domain.Run, ws *domain.W
 	}
 	run.Status = domain.RunProvisioning
 	if err := s.provisionSteps(ctx, entry, run, ws, actor, argv, profile, branch); err != nil {
+		if held, ok := errors.AsType[*carry.HeldError](err); ok && s.holdLaunch(ctx, entry, err) {
+			s.askToStart(context.WithoutCancel(ctx), run.ID, held.Reason)
+			return nil
+		}
 		s.failProvisioning(run, actor.ID, err)
 		if errors.Is(err, gitengine.ErrBranchName) {
 			return launchBranchError(err)
@@ -561,8 +565,11 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 	// The checkout gives a named branch that very name; the decision reads it.
 	decided := *run
 	decided.Branch = cmp.Or(decided.Branch, named)
-	if err := s.decideConfinement(ctx, entry, &decided, ws, actor); err != nil {
-		return err
+	// A held start still makes its checkouts: the start its owner allows
+	// reopens them.
+	held := s.decideStart(ctx, entry, &decided, ws, actor)
+	if _, ok := errors.AsType[*carry.HeldError](held); held != nil && !ok {
+		return held
 	}
 	checkout, branch, err := s.createCheckouts(ctx, run, ws, named)
 	if errors.Is(err, gitengine.ErrBranchName) {
@@ -583,6 +590,9 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 	}
 	if pinErr := s.pinLatestProfile(ctx, run); pinErr != nil {
 		return fmt.Errorf("pin profile: %w", pinErr)
+	}
+	if held != nil {
+		return held
 	}
 	// A launch that gives a pack gives its first delivery under the
 	// session's ownership, which it waits for before the member's cache

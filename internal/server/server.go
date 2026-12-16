@@ -466,7 +466,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			if !ok {
 				return errors.New("server: this server has no session inboxes")
 			}
-			_, notifyErr := inbox.NotifyRun(ctx, run, run, body, "", key)
+			_, notifyErr := inbox.NotifyRun(ctx, run, run, "", body, "", key)
 			return notifyErr
 		},
 	}); err != nil {
@@ -616,6 +616,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		return nil, err
 	}
 	s.carry = s.newCarry()
+	mem.SetCarriedReads(s.carry)
 	s.disk = newStorageGauge(Deps{DataDir: cfg.DataDir, Spares: s.db.WithSpares(), Runs: s.sched, Runtime: s.rt})
 	authMu := &ctxlock.Mutex{}
 	if s.evidence, err = evidence.New(evidence.Config{

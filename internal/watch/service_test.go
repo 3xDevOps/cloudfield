@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/cost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -460,6 +461,8 @@ type harness struct {
 	bob   *domain.Member
 	keys  int
 	pr    PRSource
+	// carried, when set, is the next start's Config.Carried.
+	carried *carry.Service
 	// assistant, when set, is the conversation the next start writes to.
 	assistant Assistant
 	// recovered, when set, is the scheduler recovery the next start waits for.
@@ -511,6 +514,7 @@ func (h *harness) start() {
 	svc, err := New(Config{
 		Store: h.bg, Bus: h.bus, Runs: h.runs, Push: h.push, Head: h.log.LastSeq,
 		Debounce: 50 * time.Millisecond, Tick: 50 * time.Millisecond, Now: h.clock.now, Recovered: h.recovered,
+		Carried: h.carried,
 	})
 	if err != nil {
 		h.t.Fatalf("New: %v", err)
