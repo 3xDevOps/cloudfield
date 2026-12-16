@@ -220,6 +220,7 @@ func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
 		}
 		next := p.prompts[0]
 		p.prompts = p.prompts[1:]
+		s.startTransfer(run)
 		s.parkedMu.Unlock()
 		s.changedHold(run, next.prompt.MessageID)
 		s.mu.Lock()
@@ -234,10 +235,12 @@ func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
 					if next.delivered != nil {
 						next.delivered(err)
 					}
+					s.endTransfer(run)
 					continue
 				}
 			}
 			s.acp.deliverHeld(next.ctx, next.run, next.prompt, next.steer, next.delivered)
+			s.endTransfer(run)
 			continue
 		}
 		if !s.typeHeld(next) {
@@ -245,6 +248,7 @@ func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
 			p.prompts = append([]parkedPrompt{next}, p.prompts...)
 			s.parkedMu.Unlock()
 		}
+		s.endTransfer(run)
 	}
 }
 

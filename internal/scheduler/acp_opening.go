@@ -162,8 +162,10 @@ func (d *acpDriver) behindLaunch(entry *supervised, start func()) bool {
 			}
 			deliver := o.held[0]
 			o.held = o.held[1:]
+			d.s.startTransfer(entry.runID)
 			d.mu.Unlock()
 			deliver.run()
+			d.s.endTransfer(entry.runID)
 		}
 	}()
 	return true

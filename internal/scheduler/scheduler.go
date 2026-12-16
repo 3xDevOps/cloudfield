@@ -478,11 +478,18 @@ type Scheduler struct {
 	// not open, until one opens or the run stops. parkedMu guards it and
 	// every entry; it is taken before s.mu and the Enhanced driver's lock,
 	// never under them.
-	parkedMu      sync.Mutex
-	parked        map[domain.RunID]*parked
-	holdChanged   func(domain.RunID, []string) error
-	itemLogs      acphost.ReadOnlyLogCache
-	usageFallback *UsageFallback
+	parkedMu sync.Mutex
+	parked   map[domain.RunID]*parked
+	// transfers are the hand-overs of a run's prompts from one of its
+	// holders to the next under way, and transfersEnded counts those of
+	// every run that ended. transferMu guards them; it is taken under a
+	// holder's lock, and no lock is taken under it.
+	transferMu     sync.Mutex
+	transfers      map[domain.RunID]*transfer
+	transfersEnded int
+	holdChanged    func(domain.RunID, []string) error
+	itemLogs       acphost.ReadOnlyLogCache
+	usageFallback  *UsageFallback
 	// sudoWait is sudoTimeout outside tests.
 	sudoWait time.Duration
 	// carry are the requests carried sessions raised to a person, by run,

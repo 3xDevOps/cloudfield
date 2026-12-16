@@ -1845,6 +1845,8 @@ func (d *acpDriver) setRun(run domain.RunID, r *acpRun) {
 		// of any prompt sent to it.
 		queued := d.behind[run]
 		delete(d.behind, run)
+		d.s.startTransfer(run)
+		defer d.s.endTransfer(run)
 		d.mu.Unlock()
 		if !r.session.Requeue(queued) {
 			// The agent went away while its session opened, and not every
