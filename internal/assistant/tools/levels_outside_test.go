@@ -63,7 +63,8 @@ func TestSessionActionAgentTextAsksBeforeTheNextWrite(t *testing.T) {
 }
 
 // Every error of a call that starts a session, whose checkout or start can
-// quote git or the agent, counts as outside text whatever its code.
+// quote git or the agent, counts as outside text whatever its code; a
+// reply counts as the session it started.
 func TestLaunchErrorIsOutside(t *testing.T) {
 	launches := map[string][]string{
 		protocol.MethodRunLaunch: {`{"workspace_id":"ws-1","task":"t"}`, `{"workspace_id":"ws-1","task":"t","branch":"fix/login"}`,
@@ -89,6 +90,24 @@ func TestLaunchErrorIsOutside(t *testing.T) {
 					t.Errorf("%s %s, error %d: context = %s; want outside", method, params, code, got)
 				}
 			}
+			if got := level(method, params, json.RawMessage(`{"run":{"id":"own-a"}}`), nil); got != contextlevel.Own {
+				t.Errorf("%s %s, started: context = %s; want own", method, params, got)
+			}
+		}
+	}
+}
+
+// A session action's reply that holds only the server's words keeps the
+// conversation's level.
+func TestSessionActionServerReplyKeepsTheLevel(t *testing.T) {
+	for _, method := range []string{protocol.MethodRunWake, protocol.MethodRunConversation, protocol.MethodRunInterrupt} {
+		store := newLevelStore()
+		s := &Server{Member: "m1", Levels: store, Resolver: treeResolver{}, LevelGate: true, Ref: levelServer(store, nil, nil).Ref}
+		if rpcErr := s.lower(t.Context(), protocol.Request{Method: method, Params: json.RawMessage(sessionCalls[method])}, json.RawMessage(`{}`), nil); rpcErr != nil {
+			t.Fatal(rpcErr)
+		}
+		if got := store.level(); got.Level != contextlevel.Server {
+			t.Errorf("context after %s with a reply of the server's = %+v; want server", method, got)
 		}
 	}
 }
