@@ -229,6 +229,29 @@ func TestMemberRemoveCleanUpFinishesWhenTheCallersConnectionCloses(t *testing.T)
 	}
 }
 
+// A member removal takes access away before its slow clean-up: when that
+// clean-up starts, no open invitation naming the removed member's account
+// is left, though joining used up only one of two.
+func TestMemberRemoveDropsInvitationsBeforeTheCleanUp(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	asSuperAdmin(t, e)
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleViewer, CreatedAt: time.Now().Add(-time.Hour)})
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
+	m, banner, err := e.signInAs(t, octo)
+	if err != nil {
+		t.Fatalf("octo: %v (banner %q)", err, banner)
+	}
+	e.runs.whileForgettingOMPAccount = func(ctx context.Context) {
+		if open, err := identities(t, e).ListInvitations(ctx); err != nil || len(open) != 0 {
+			t.Errorf("open invitations when the clean-up starts: %+v, %v", open, err)
+		}
+	}
+	if err := controlClient(t, e).Call(protocol.MethodMemberRemove, protocol.MemberRemoveParams{MemberID: m.ID}, nil); err != nil {
+		t.Fatalf("remove octo: %v", err)
+	}
+}
+
 // closeBeforeForgetting holds ForgetOMPAccount, which a merge and a member
 // removal call after their commit, until client's connection has closed,
 // and checks that the clean-up it runs in goes on, under a deadline.

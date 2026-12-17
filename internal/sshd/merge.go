@@ -352,7 +352,9 @@ func (s *Server) memberMergeAccept(ctx context.Context, member domain.MemberID, 
 			slog.Warn("sshd: fence a lease taken during a merge", "merge", merge.ID, "run", run.ID, "error", err)
 		}
 	}
-	if err := errors.Join(s.afterMerge(ctx, member, merge, devs), s.endLostAutoAllow(ctx, protocol.MethodMemberMergeAccept), slackErr); err != nil {
+	// What takes access away goes before the slow clean-up.
+	lostErr := s.endLostAutoAllow(ctx, protocol.MethodMemberMergeAccept)
+	if err := errors.Join(s.afterMerge(ctx, member, merge, devs), lostErr, slackErr); err != nil {
 		return nil, rpcError(fmt.Errorf("member.merge.accept: the members are merged, but %w", err))
 	}
 	return s.mergeResult(ctx, merge)

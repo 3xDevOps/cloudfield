@@ -401,7 +401,7 @@ func TestMergeMovesOpenSessionsThatHoldNoSandbox(t *testing.T) {
 }
 
 // A merge ends the Always allow choices of the member it absorbs, who may
-// steer nothing after it, before member.merge.accept returns. The absorbed
+// steer nothing after it, before the merge's slow clean-up starts. The absorbed
 // member's own setting ends on the sessions it covered too, so they do not
 // answer under the survivor's setting once they are the survivor's.
 func TestMergeEndsTheAbsorbedMembersAlwaysAllowChoices(t *testing.T) {
@@ -429,6 +429,11 @@ func TestMergeEndsTheAbsorbedMembersAlwaysAllowChoices(t *testing.T) {
 		if err := e.store.SetMemberAutoAllow(ctx, store.AutoAllowRow{SetBy: m, On: true, SetAt: time.Now(),
 			Source: domain.AutoAllowSourceSettings, Client: domain.AutoAllowClientDashboard}); err != nil {
 			t.Fatal(err)
+		}
+	}
+	e.runs.whileForgettingOMPAccount = func(ctx context.Context) {
+		if a, err := e.store.RunAutoAllow(ctx, run.ID); err != nil || a.On {
+			t.Errorf("Tina's choice when the slow clean-up starts: %+v, %v", a, err)
 		}
 	}
 	proposal := mustPropose(t, tc, mergeStart(t, admin), string(e.member.ID))
