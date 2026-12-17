@@ -90,3 +90,40 @@ func TestAHoldAfterTheRunRanIsANewHold(t *testing.T) {
 			second.HeldForOwnerAt, second.StatusSince(), first.HeldForOwnerAt)
 	}
 }
+
+// TestAStatusWriteReturnsTheHoldItsEventShows: every status write while a
+// run is held for its owner returns the start of the hold, which its event
+// carries, and a write that runs it returns none.
+func TestAStatusWriteReturnsTheHoldItsEventShows(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := openTestDB(t)
+	ws := mustCreateWorkspace(t, db)
+	ada := mustCreateMember(t, db)
+	run := mustCreateRun(t, db, ws.ID, ada.ID, domain.RunProvisioning)
+	stamp, err := db.HoldRunForOwner(ctx, run.ID, domain.RunNeedsAttention, "a start held for its owner", domain.ActivityNeedsYou, nil, nil, "lfs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, err := db.GetRun(ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stamp.HeldSince == nil || !stamp.HeldSince.Equal(*row.HeldForOwnerAt) {
+		t.Fatalf("a held start returned %v, want the hold's start %s", stamp.HeldSince, row.HeldForOwnerAt)
+	}
+	stamp, err = db.UpdateRunStatus(ctx, run.ID, domain.RunNeedsAttention, "another reason", domain.ActivityNeedsYou, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stamp.HeldSince == nil || !stamp.HeldSince.Equal(*row.HeldForOwnerAt) {
+		t.Fatalf("a new reason while held returned %v, want the hold's start %s", stamp.HeldSince, row.HeldForOwnerAt)
+	}
+	started := time.Now()
+	if stamp, err = db.UpdateRunStatus(ctx, run.ID, domain.RunRunning, "", domain.ActivityWorking, &started, nil); err != nil {
+		t.Fatal(err)
+	}
+	if stamp.HeldSince != nil {
+		t.Fatalf("a running run returned the hold %s", stamp.HeldSince)
+	}
+}

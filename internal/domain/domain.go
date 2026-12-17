@@ -347,10 +347,19 @@ func (r *Run) NeedKey() string {
 // start of it was first held, while each held start moves StatusChangedAt
 // and so NeedKey.
 func (r *Run) StatusSince() *time.Time {
+	if held := r.HeldSince(); held != nil {
+		return held
+	}
+	return r.StatusChangedAt
+}
+
+// HeldSince is when a start of the run was first held for its owner, for a
+// run held and not started since; nil otherwise.
+func (r *Run) HeldSince() *time.Time {
 	if r.HeldForOwnerAt != nil && (r.StartedAt == nil || r.StartedAt.Before(*r.HeldForOwnerAt)) {
 		return r.HeldForOwnerAt
 	}
-	return r.StatusChangedAt
+	return nil
 }
 
 // BranchSource is who named a session's branch. Until one did, the name

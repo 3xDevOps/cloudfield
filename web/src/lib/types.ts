@@ -1441,6 +1441,8 @@ export interface RunStatusPayload {
   finish_unopened?: boolean
   review?: RunReview
   review_changed_at?: string
+  /** While the session is held for its owner, when the hold began: the age a person reads for its status. */
+  held_since?: string
 }
 
 export interface RunReviewPayload {

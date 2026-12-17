@@ -324,7 +324,7 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 	payload := events.RunStatusPayload{
 		From: from, To: to, Reason: public, Warning: d.warning, Activity: activity, Cause: d.cause, Wait: d.wait, Stalled: d.stalled, StatusSeq: stamp.StatusSeq,
 		OutcomeUnseen: stamp.OutcomeUnseen, FinishUnopened: stamp.FinishUnopened,
-		Review: stamp.Review, ReviewChangedAt: stamp.ReviewChangedAt,
+		Review: stamp.Review, ReviewChangedAt: stamp.ReviewChangedAt, HeldSince: stamp.HeldSince,
 	}
 	if e != nil {
 		payload.Reread = from == to && e.activity == activity && e.reason == public && e.warned == d.warning && e.cause == d.cause &&

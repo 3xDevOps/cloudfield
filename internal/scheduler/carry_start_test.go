@@ -600,6 +600,11 @@ func TestAStartAskedAfterAnAllowedStartFailedShowsItsError(t *testing.T) {
 	t.Parallel()
 	h := heldChild(t)
 	e, ctx := h.e, t.Context()
+	first, readErr := e.db.GetRun(ctx, h.child)
+	if readErr != nil || first.HeldForOwnerAt == nil {
+		t.Fatalf("the session is %+v, %v; want it held for its owner", first, readErr)
+	}
+	sub := e.subscribe(t)
 	e.git.mu.Lock()
 	e.git.reopenHook = func(context.Context) error { return errors.New("reset core.fsmonitor: permission denied") }
 	e.git.mu.Unlock()
@@ -616,6 +621,14 @@ func TestAStartAskedAfterAnAllowedStartFailedShowsItsError(t *testing.T) {
 	})
 	if taken, err := e.db.GetCarryRequest(ctx, h.request.ID); err != nil || taken.State != string(carry.RequestFailed) || taken.Failed != failed {
 		t.Fatalf("the taken request %+v, %v; want it failed with %q", taken, err, failed)
+	}
+	trail := e.statusTrail(t, sub, h.child, func(trail []events.RunStatusPayload) bool {
+		return slices.ContainsFunc(trail, func(p events.RunStatusPayload) bool { return strings.HasSuffix(p.Reason, failed) })
+	})
+	for _, p := range trail {
+		if strings.HasSuffix(p.Reason, failed) && (p.HeldSince == nil || !p.HeldSince.Equal(*first.HeldForOwnerAt)) {
+			t.Fatalf("the failure's event %+v shows the wait from %v, want the hold's start %s", p, p.HeldSince, first.HeldForOwnerAt)
+		}
 	}
 	e.git.mu.Lock()
 	e.git.reopenHook = nil

@@ -821,8 +821,8 @@ func (d *DB) updateRunStatus(ctx context.Context, id domain.RunID, status domain
 	const review = `(CASE WHEN ? AND review = '' AND reason <> ? THEN 'ready' WHEN status = ? AND (status <> 'needs-attention' OR reason = ?) THEN review WHEN ? THEN 'ready' ELSE '' END)`
 	success := reported && (activity == domain.ActivityFinished || status == domain.RunCompleted)
 	var (
-		stamp           RunStatusStamp
-		reviewChangedAt *int64
+		stamp                               RunStatusStamp
+		reviewChangedAt, heldAt, startedNow *int64
 	)
 	err = tx.QueryRowContext(ctx,
 		`UPDATE runs SET status = ?, reason = ?, activity = ?, status_seq = status_seq + 1,
@@ -836,12 +836,12 @@ func (d *DB) updateRunStatus(ctx context.Context, id domain.RunID, status domain
 		     branch_source = CASE WHEN ? AND branch_source = '' AND spare = 0 THEN 'fallback' ELSE branch_source END,
 		     held_for_owner_at = CASE WHEN ? THEN COALESCE(held_for_owner_at, ?) WHEN ? = 'running' THEN NULL ELSE held_for_owner_at END,
 		     held_reason = CASE WHEN ? THEN ? ELSE held_reason END
-		 WHERE id = ?`+attached+` RETURNING status_seq, outcome_unseen, finish_unopened, review, review_changed_at`,
+		 WHERE id = ?`+attached+` RETURNING status_seq, outcome_unseen, finish_unopened, review, review_changed_at, held_for_owner_at, started_at`,
 		status, reason, activity, started, finished, reported, status, reason,
 		reported, byMember, status, reason, status.Terminal(),
 		held, changed, status, reason, changed,
 		success, reason, status, reason, success, changed,
-		success, reason, status, reason, success, status.Terminal(), held, changed, status, held, heldReason, id).Scan(&stamp.StatusSeq, &stamp.OutcomeUnseen, &stamp.FinishUnopened, &stamp.Review, &reviewChangedAt)
+		success, reason, status, reason, success, status.Terminal(), held, changed, status, held, heldReason, id).Scan(&stamp.StatusSeq, &stamp.OutcomeUnseen, &stamp.FinishUnopened, &stamp.Review, &reviewChangedAt, &heldAt, &startedNow)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return RunStatusStamp{}, ErrNotFound
@@ -855,6 +855,7 @@ func (d *DB) updateRunStatus(ctx context.Context, id domain.RunID, status domain
 		return RunStatusStamp{}, fmt.Errorf("store: update session status: commit: %w", err)
 	}
 	stamp.ReviewChangedAt = decodeTimePtr(reviewChangedAt)
+	stamp.HeldSince = (&domain.Run{HeldForOwnerAt: decodeTimePtr(heldAt), StartedAt: decodeTimePtr(startedNow)}).HeldSince()
 	return stamp, nil
 }
 
@@ -866,6 +867,9 @@ type RunStatusStamp struct {
 	FinishUnopened  bool
 	Review          domain.RunReview
 	ReviewChangedAt *time.Time
+	// HeldSince is when the run's current hold for its owner began, nil
+	// when it is not held: the age a person reads for its status.
+	HeldSince *time.Time
 }
 
 // SetRunReview moves the run's review to review when it is one of from. The

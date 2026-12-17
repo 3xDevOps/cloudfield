@@ -161,6 +161,9 @@ type RunStatusPayload struct {
 	// Review and ReviewChangedAt are the run's after this transition.
 	Review          domain.RunReview `json:"review,omitempty"`
 	ReviewChangedAt *time.Time       `json:"review_changed_at,omitempty"`
+	// HeldSince is, while the run is held for its owner, when the hold
+	// began: the age a person reads for its status.
+	HeldSince *time.Time `json:"held_since,omitempty"`
 }
 
 // RunStatusCause names what a live run's state was derived from.
