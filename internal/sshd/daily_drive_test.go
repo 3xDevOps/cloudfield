@@ -1257,6 +1257,18 @@ func TestDailyTerminalNamedAsItsTab(t *testing.T) {
 	if stop.Card.Title != "Stop terminal Shell 2" {
 		t.Fatalf("stop card for tab-2 = %q", stop.Card.Title)
 	}
+	surface := control.Surface{Kind: control.SurfaceTerminal, ID: "tab-2", Incarnation: shellTwo}
+	agent := control.Principal{Kind: control.PrincipalRunAgent, RunID: e.run.ID}
+	held, _, err := e.srv.cfg.Control.AcquireSurface(string(e.run.ID), surface, agent, "agent", false, 0, func() error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := driveCard(t, e, e.member.ID, p); perr == nil || perr.Message != "Someone is driving Shell 2. The Assistant waits until it is free." {
+		t.Fatalf("card on a held tab-2 = %+v", perr)
+	}
+	if err := e.srv.cfg.Control.ReleaseSurface(string(e.run.ID), surface, agent, "agent", held.Generation, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
 	dev.mu.Lock()
 	dev.terminals["tab-2"].Incarnation = shellOne
 	dev.mu.Unlock()

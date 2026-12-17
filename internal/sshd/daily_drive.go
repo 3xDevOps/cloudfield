@@ -588,7 +588,7 @@ func (s *Server) driveTerminal(ctx context.Context, member domain.MemberID, run 
 		return terminal, perr
 	}
 	if status.Controller != nil {
-		return terminal, someoneDriving(id)
+		return terminal, someoneDriving(terminal.ShellName())
 	}
 	return terminal, nil
 }
