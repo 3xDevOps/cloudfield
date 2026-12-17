@@ -74,8 +74,8 @@ describe('Assistant conversation reads', () => {
     await api.assistantHistory(9, 50)
     await api.assistantItem(4)
 
-    expect(JSON.parse(String(fetchSpy.mock.calls[0][1]?.body))).toEqual({ before_seq: 9, limit: 50, kinds: ['screen:rule', 'screen:memory'] })
-    expect(JSON.parse(String(fetchSpy.mock.calls[1][1]?.body))).toEqual({ seq: 4, kinds: ['screen:rule', 'screen:memory'] })
+    expect(JSON.parse(String(fetchSpy.mock.calls[0][1]?.body))).toEqual({ before_seq: 9, limit: 50, kinds: ['screen:rule', 'screen:memory', 'screen:recommend', 'screen:order', 'screen:open'] })
+    expect(JSON.parse(String(fetchSpy.mock.calls[1][1]?.body))).toEqual({ seq: 4, kinds: ['screen:rule', 'screen:memory', 'screen:recommend', 'screen:order', 'screen:open'] })
   })
 })
 
