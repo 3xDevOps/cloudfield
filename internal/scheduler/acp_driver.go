@@ -982,9 +982,10 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	var held *acpRun
 	var sess *acphost.Session
 	var asked *askedTurn
-	if how == openNew {
+	switch how {
+	case openNew:
 		held, sess = d.holds(entry.runID)
-	} else if how == openRestore {
+	case openRestore:
 		// A sign-in restart during a report reminder still owes the parent
 		// the child's answer, not the reminder's error.
 		d.mu.Lock()
