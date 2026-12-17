@@ -663,8 +663,9 @@ test('a page reads as loading until its new document commits and its title is re
   for (let i = 0; i < 50 && start.loading; i++) { await delay(100); start = await shown(); }
   assert.deepEqual([start.loading, start.title], [false, 'Start']);
   await session.pages.get(page.page_id).page.evaluate(() => { location.href = '/slow'; });
-  await delay(300);
-  assert.equal((await shown()).loading, true, 'a page whose next document has not committed reads as loaded');
+  let committing = await shown();
+  for (const deadline = Date.now() + 5000; !committing.loading && committing.page_revision === start.page_revision && Date.now() < deadline; committing = await shown()) await delay(50);
+  assert.deepEqual([committing.loading, committing.page_revision], [true, start.page_revision], 'a page whose next document has not committed reads as loaded');
   await delay(1500);
   let loaded = await shown();
   for (let i = 0; i < 50 && loaded.loading; i++) { await delay(100); loaded = await shown(); }
