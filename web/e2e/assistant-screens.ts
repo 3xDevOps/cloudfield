@@ -92,9 +92,10 @@ export async function plantScreens(page: Page, aether: Aether): Promise<{ url: s
   return { url: alice.url, planted }
 }
 
-/** Saves a dark screenshot under AETHER_SCREENSHOT_DIR, for the pull request. */
+/** Saves a dark screenshot under CLOUDFIELD_SCREENSHOT_DIR, for the pull request. */
 export async function shoot(page: Page, name: string) {
-  if (!process.env.AETHER_SCREENSHOT_DIR) return
+  const dir = process.env.CLOUDFIELD_SCREENSHOT_DIR || process.env.AETHER_SCREENSHOT_DIR
+  if (!dir) return
   await expect(page.getByText(/^Saved state from/)).toBeHidden()
-  await page.screenshot({ path: `${process.env.AETHER_SCREENSHOT_DIR}/assistant-screens-${name}-${page.viewportSize()?.width}.png` })
+  await page.screenshot({ path: `${dir}/assistant-screens-${name}-${page.viewportSize()?.width}.png` })
 }
