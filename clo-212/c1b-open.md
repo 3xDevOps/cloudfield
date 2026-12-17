@@ -29,7 +29,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Design fixes for the wiring screens | landed, release at `83cc53c17`; design review applied, pictures at `75e47b524`; two rounds (second: no findings) | none open | read again in the release security pass | 0 |
 | Final whole-release pass | two readers done (one Opus, one Codex), each finding checked by a second Opus reader against the release head and main; changes with lanes B, C, D and F on their own branches; main `655667d24` merged on `cloudfield/c1b-main-3`, landing runs in progress | 10 in work, 5 answered without a change | each with a test that fails without it; the release security pass follows | 10 |
 
-Release branch `cloudfield/c1b-answers` is at `5db188092` and holds main `655667d24`; pull request CI was last green on `83cc53c17` (18 pass, 1 skipped) and has not run since, because main moved each time. Main now ends at v190, so ours move to v191 to v196 at the next merge of main (in work). Migrations by position: main's end at v189; ours are v190 grant store, v191 setup, v192 to v194 carried sets, v195 setup defaults and the in-person launch column. They become v191 to v196 if another range reaches main first; re-checked right before ready.
+Release branch `cloudfield/c1b-answers` is at `8ea786917` and holds main `0a5b925aa`; pull request CI runs on that head (last green on `83cc53c17`). Main ends at v190; ours are v191 grant store, v192 setup, v193 to v195 carried sets, v196 setup defaults and the in-person launch column. Re-checked right before ready.
 
 ## Open questions
 
