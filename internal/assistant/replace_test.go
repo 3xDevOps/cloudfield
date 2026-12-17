@@ -444,6 +444,9 @@ func unreadableReset(t *testing.T, err error) {
 	if !errors.As(err, &perr) || perr.Message != "The previous conversation could not be read, and New conversation did not finish. Try again." {
 		t.Fatalf("failed new conversation = %v, want the plain sentence alone", err)
 	}
+	if perr.Reason() != protocol.ErrorReasonNewConversationUnfinished {
+		t.Fatalf("failed new conversation has data %s, want reason %q", perr.Data, protocol.ErrorReasonNewConversationUnfinished)
+	}
 }
 
 func TestFailedStateDiscardOverAnUnreadableLogKeepsTheOldConversation(t *testing.T) {
@@ -689,6 +692,9 @@ func TestReadsOfAnUnreadableLogGiveOneSentence(t *testing.T) {
 		var perr *protocol.Error
 		if !errors.As(err, &perr) || perr.Message != "This conversation could not be read. Start a new conversation." {
 			t.Fatalf("%s over an unreadable log = %v, want the plain sentence alone", what, err)
+		}
+		if perr.Reason() != protocol.ErrorReasonConversationUnreadable {
+			t.Fatalf("%s over an unreadable log has data %s, want reason %q", what, perr.Data, protocol.ErrorReasonConversationUnreadable)
 		}
 	}
 	_, err := w.svc.History("m1", 0, 10)

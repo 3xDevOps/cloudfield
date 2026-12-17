@@ -3,8 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { Step } from '@/routes/onboarding/layout'
 import { AppShell } from '@/components/shell/app-shell'
 import type * as apiModule from '@/lib/api'
-import { api } from '@/lib/api'
-import type { AssistantConfirmation, AssistantSettings, AssistantStatus } from '@/lib/assistant-types'
+import { ApiError, api, type ApiErrorData } from '@/lib/api'
+import type { AssistantConfirmation, AssistantResume, AssistantSettings, AssistantStatus } from '@/lib/assistant-types'
 import { AskAssistantButton } from '@/components/assistant/ask'
 import { stopTimeout } from '@/components/assistant/composer'
 import { hearBack } from '@/components/assistant/launch-summary'
@@ -945,6 +945,24 @@ describe('the approval card', () => {
     expect(within(card).getByText(reason, { exact: false })).toBeDefined()
   })
 
+  it('shows the card\'s reason line between the private-note reason and the rule line, only while it waits', async () => {
+    const aside = await openPanel()
+    acpOpen()
+    const note = 'Asked because this conversation has read text from outside your team.'
+    const asking = { ...stop, private_read: 'This conversation has read a private note.', level_note: note, asked_by: { line: 'Asked by your rule: ask before stopping.' } }
+    assistantSocket().send({ status: status({ confirmations: [asking] }) })
+    const card = await within(aside).findByRole('group', { name: `Approve this action? ${stop.summary}` })
+    const lines = [...card.querySelectorAll('p')].map((p) => p.textContent)
+    const at = lines.indexOf(note)
+    expect(at).toBeGreaterThan(-1)
+    expect(lines[at - 1]).toContain('This conversation has read a private note.')
+    expect(lines[at + 1]).toBe('Asked by your rule: ask before stopping.')
+
+    assistantSocket().send({ status: status({ confirmations: [{ ...asking, state: 'running', decided_at: '2026-10-14T10:01:00Z' }] }) })
+    const running = await within(aside).findByRole('group', { name: `Approved, running: ${stop.summary}` })
+    expect(within(running).queryByText(note)).toBeNull()
+  })
+
   it('Start fresh after the private-note reason runs the header\'s New conversation', async () => {
     vi.mocked(api.assistantReset).mockResolvedValue(status())
     const aside = await openPanel()
@@ -1395,5 +1413,115 @@ describe('with Use the Assistant off', () => {
     expect(screen.getByRole('button', { name: 'Fix this' })).toBeDefined()
     expect(assistantCommands().map((command) => command.id)).toEqual(['assistant', 'assistant-page'])
     expect(api.assistantStart).not.toHaveBeenCalled()
+  })
+})
+
+const heldLine = 'Held since you turned the Assistant off: your approval rules, grants and auto-approval ask on a card until you resume them.'
+
+function hold(digest: string, ...wording: string[]): AssistantResume {
+  return { held_since: '2026-12-15T09:30:00Z', digest, items: wording.map((w, i) => ({ kind: 'rule', id: `rule-${i}`, wording: w })) }
+}
+
+describe('the hold in the panel', () => {
+  beforeEach(() => {
+    vi.mocked(api.assistantStatus).mockResolvedValue(status({ auto_approve: true, resume: hold('d1', 'Always approve launches of claude in api', 'Auto-approval') }))
+  })
+
+  it('shows one line in place of auto-approval, with the list behind What resumes', async () => {
+    const aside = await openPanel()
+    acpOpen()
+    expect(await within(aside).findByText(heldLine)).toBeDefined()
+    expect(within(aside).queryByText(/^Acts without asking/)).toBeNull()
+    const more = within(aside).getByRole('button', { name: 'What resumes (2)' })
+    expect(more.getAttribute('aria-expanded')).toBe('false')
+    const list = within(aside).getByText('Always approve launches of claude in api').closest('ul')!
+    expect(list.hidden).toBe(true)
+    await userEvent.click(more)
+    expect(more.getAttribute('aria-expanded')).toBe('true')
+    expect(list.hidden).toBe(false)
+  })
+
+  it('resumes the list it shows, and the line goes once the status no longer holds', async () => {
+    vi.mocked(api.assistantResume).mockResolvedValue({ resumed: true })
+    const aside = await openPanel()
+    acpOpen()
+    await within(aside).findByText(heldLine)
+    vi.mocked(api.assistantStatus).mockResolvedValue(status({ auto_approve: true }))
+    await userEvent.click(within(aside).getByRole('button', { name: 'Resume these' }))
+    expect(api.assistantResume).toHaveBeenCalledWith('d1')
+    await waitFor(() => expect(within(aside).queryByText(heldLine)).toBeNull())
+    expect(within(aside).getByText(/^Acts without asking/)).toBeDefined()
+  })
+
+  it('replaces the list on a conflict, shows the server message and resumes the new list', async () => {
+    const changed = hold('d2', 'Always approve launches of codex in web')
+    vi.mocked(api.assistantResume).mockRejectedValueOnce(new ApiError(200, 'assistant.resume: what resumes changed since you looked; review the new list', -32003, changed as unknown as ApiErrorData))
+    const aside = await openPanel()
+    acpOpen()
+    await within(aside).findByText(heldLine)
+    await userEvent.click(within(aside).getByRole('button', { name: 'Resume these' }))
+    expect((await within(aside).findByRole('alert')).textContent).toBe('assistant.resume: what resumes changed since you looked; review the new list')
+    await userEvent.click(within(aside).getByRole('button', { name: 'What resumes (1)' }))
+    expect(within(aside).getByText('Always approve launches of codex in web')).toBeDefined()
+    vi.mocked(api.assistantResume).mockResolvedValue({ resumed: true })
+    await userEvent.click(within(aside).getByRole('button', { name: 'Resume these' }))
+    expect(api.assistantResume).toHaveBeenLastCalledWith('d2')
+  })
+
+  it('shows any other failure as the server sent it, and keeps the button', async () => {
+    vi.mocked(api.assistantResume).mockRejectedValue(new ApiError(200, 'assistant.resume: the assistant is off', -32002))
+    const aside = await openPanel()
+    acpOpen()
+    await within(aside).findByText(heldLine)
+    await userEvent.click(within(aside).getByRole('button', { name: 'Resume these' }))
+    expect((await within(aside).findByRole('alert')).textContent).toBe('assistant.resume: the assistant is off')
+    expect(within(aside).getByRole('button', { name: 'Resume these' })).toHaveProperty('disabled', false)
+  })
+
+  it('shows no line without a hold', async () => {
+    vi.mocked(api.assistantStatus).mockResolvedValue(status())
+    const aside = await openPanel()
+    acpOpen()
+    await within(aside).findByRole('textbox')
+    expect(within(aside).queryByText(heldLine)).toBeNull()
+    expect(within(aside).queryByRole('button', { name: 'Resume these' })).toBeNull()
+  })
+})
+
+const unreadable = 'This conversation could not be read. Start a new conversation.'
+
+describe('a conversation that cannot be read', () => {
+  it('stops on the refusal, shows the server sentence and starts a new conversation at one tap', async () => {
+    vi.mocked(api.assistantReset).mockResolvedValue(status())
+    const aside = await openPanel()
+    assistantSocket().open({ ok: false, code: -32603, error: unreadable, reason: 'conversation_unreadable' })
+    const callout = (await within(aside).findByText(unreadable)).closest('[data-slot="callout"]') as HTMLElement
+    expect(within(aside).queryByText('The conversation stream was refused')).toBeNull()
+    const sockets = StubSocket.opened.length
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+    expect(StubSocket.opened.length).toBe(sockets)
+
+    await userEvent.click(within(callout).getByRole('button', { name: 'New conversation' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(api.assistantReset).toHaveBeenCalled()
+    await waitFor(() => expect(within(aside).queryByText(unreadable)).toBeNull())
+    expect(StubSocket.opened.length).toBeGreaterThan(sockets)
+  })
+
+  it('shows a failed New conversation as it came and lets it be tried again', async () => {
+    vi.mocked(api.assistantReset).mockRejectedValue(new Error('The previous conversation could not be read, and New conversation did not finish. Try again.'))
+    const aside = await openPanel()
+    assistantSocket().open({ ok: false, code: -32603, error: unreadable, reason: 'conversation_unreadable' })
+    const callout = (await within(aside).findByText(unreadable)).closest('[data-slot="callout"]') as HTMLElement
+    const start = within(callout).getByRole('button', { name: 'New conversation' })
+    await userEvent.click(start)
+    expect(await within(callout).findByText('The previous conversation could not be read, and New conversation did not finish. Try again.')).toBeDefined()
+    expect(start).toHaveProperty('disabled', false)
+  })
+
+  it('shows the same message when reading an item says the conversation cannot be read', async () => {
+    vi.mocked(api.assistantItem).mockRejectedValue(new ApiError(200, unreadable, -32603, { reason: 'conversation_unreadable' }))
+    await expect(loadWholeItem(useStore, api, 'assistant', 1)).rejects.toThrow()
+    expect(useStore.getState().assistantUnreadable).toBe(unreadable)
   })
 })

@@ -6,6 +6,7 @@ import { ActionHistory } from '@/components/assistant/action-history'
 import { assistantTriggerID, useAssistantAllowed, useAssistantAvailable } from '@/components/assistant/button'
 import { AssistantRequestCard, cardsHeading, ConfirmationCard, NewConversation, QueuedPrompt } from '@/components/assistant/cards'
 import { AssistantComposer } from '@/components/assistant/composer'
+import { HeldResume } from '@/components/assistant/held'
 import { TemporaryChatToggle } from '@/components/assistant/temporary'
 import { AssistantFailed, AssistantSetup, EmptyConversation } from '@/components/assistant/states'
 import { ApprovalChoice, AutoApproveConfirm } from '@/components/assistant/approval-choice'
@@ -22,6 +23,7 @@ import { StateLine } from '@/components/ui/status-dot'
 import type { Tone } from '@/components/ui/status-dot'
 import { api } from '@/lib/api'
 import { transcriptFacts } from '@/lib/assistant-actions'
+import { message } from '@/lib/format'
 import type { AssistantActionRecord, AssistantConfirmation, AssistantState } from '@/lib/assistant-types'
 import { minReadableWidth, uncoveredWidth, useIsMobile } from '@/lib/breakpoints'
 import { useDrag } from '@/lib/hooks'
@@ -172,8 +174,33 @@ function AutoApproveLine() {
   )
 }
 
+/** A conversation the server cannot read: its sentence, and New conversation at one tap, since nothing readable is lost. */
+function UnreadableConversation({ sentence }: { sentence: string }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const start = () => {
+    setBusy(true)
+    setError(null)
+    api.assistantReset().then((status) => {
+      useStore.getState().setAssistantStatus(status)
+      useStore.getState().restartAssistantConversation()
+    }, (err: unknown) => {
+      setError(message(err))
+      setBusy(false)
+    })
+  }
+  return (
+    <Callout tone="failed" role="alert" className="mx-3 mt-3 shrink-0">
+      <p>{sentence}</p>
+      <Button size="sm" className="mt-2 max-md:w-full" disabled={busy} onClick={start}>{busy ? 'Starting…' : 'New conversation'}</Button>
+      {error && <p role="alert" className="mt-1 text-ui-sm text-state-failed">{error}</p>}
+    </Callout>
+  )
+}
+
 function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | null> }) {
   const { status, session, confirmations, running } = useAssistantState()
+  const unreadable = useStore((s) => s.assistantUnreadable)
   const phone = useIsMobile()
   const error = useStore((s) => s.assistantStatusError)
   const setDraft = useStore((s) => s.setAssistantDraft)
@@ -206,6 +233,7 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
       // Cards, decisions and setup share one height: setup stays reachable by scrolling past them.
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <DecidedCard />
+        <HeldResume client={api} where="panel" />
         {cards}
         <AssistantDecisions />
         {prompts.length > 0 && (
@@ -228,12 +256,12 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
       <DecidedCard />
       {failed && <AssistantFailed error={status.error} />}
       {failed && cards}
-      {session?.stream === 'refused' && (
+      {unreadable ? <UnreadableConversation sentence={unreadable} /> : session?.stream === 'refused' && (
         <Callout tone="failed" role="alert" className="mx-3 mt-3 shrink-0" title="The conversation stream was refused">
           {session.streamError}
         </Callout>
       )}
-      {status.auto_approve && <AutoApproveLine />}
+      {status.resume ? <HeldResume client={api} where="panel" /> : status.auto_approve && <AutoApproveLine />}
       {session?.truncatedBefore && (
         <Callout tone="needs-you" role="status" className="mx-3 mt-3 shrink-0">
           Earlier conversation has expired. Retained items remain.
@@ -247,7 +275,7 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
         <p role="status" className="p-4 text-ui-sm text-muted">Connecting…</p>
       ) : hasRows ? (
         <Transcript session={session} />
-      ) : waiting || status.approval_chosen === false ? (
+      ) : waiting || unreadable || status.approval_chosen === false ? (
         <div className="flex-1" />
       ) : (
         <>

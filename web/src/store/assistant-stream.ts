@@ -1,6 +1,6 @@
 import { connectSessionStream } from '@/lib/acp-stream'
-import type { Api } from '@/lib/api'
-import type { AssistantFrame } from '@/lib/assistant-types'
+import { ApiError, type Api } from '@/lib/api'
+import { conversationUnreadable, type AssistantFrame } from '@/lib/assistant-types'
 import { message } from '@/lib/format'
 import { drawKinds } from '@/lib/kinds'
 import type { RootStore } from '@/store'
@@ -40,7 +40,10 @@ export function connectAssistant(store: RootStore, client: Api): () => void {
     },
     onControl: () => {},
     onTakeover: () => {},
-    onState: (state, error) => store.getState().acpStream(id, state, error),
+    onState: (state, error, reason) => {
+      if (reason === conversationUnreadable && error) store.getState().setAssistantUnreadable(error)
+      store.getState().acpStream(id, state, error)
+    },
   }, {
     url: () => client.assistantSocket(),
     header: (afterSeq) => ({ after_seq: afterSeq, epoch: store.getState().acpSessions[id]?.epoch ?? 0, kinds: drawKinds }),
@@ -67,7 +70,13 @@ export async function loadOlderAssistant(store: RootStore, client: Api): Promise
     store.getState().acpOlder(id, page.frames, oldest > (page.oldest_seq ?? 1), page.truncated_before)
   } catch (err) {
     if (current()) {
+      noteUnreadable(store, err)
       store.getState().acpOlderState(id, false, message(err))
     }
   }
+}
+
+/** A read refused because the conversation cannot be read puts the server's sentence in the panel. */
+export function noteUnreadable(store: RootStore, err: unknown) {
+  if (err instanceof ApiError && err.data?.reason === conversationUnreadable) store.getState().setAssistantUnreadable(err.message)
 }

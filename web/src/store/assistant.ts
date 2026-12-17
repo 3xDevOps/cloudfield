@@ -124,6 +124,9 @@ export interface AssistantSlice {
   assistantFocus: boolean
   /** Bumped by a new conversation so the stream reconnects from sequence 0. */
   assistantGeneration: number
+  /** The server's sentence once a read refused because the conversation cannot be read, until a new conversation. */
+  assistantUnreadable: string | null
+  setAssistantUnreadable: (sentence: string) => void
   /** Run notices from the assistant that arrived while the panel was closed. */
   assistantNotices: number
   noteAssistantNotice: () => void
@@ -183,6 +186,8 @@ export const createAssistantSlice: SliceCreator<AssistantSlice> = (set, get) => 
   assistantPageRemoved: false,
   assistantFocus: false,
   assistantGeneration: 0,
+  assistantUnreadable: null,
+  setAssistantUnreadable: (assistantUnreadable) => set({ assistantUnreadable }),
   assistantNotices: 0,
   noteAssistantNotice: () => set((s) => (s.assistantOpen ? s : { assistantNotices: s.assistantNotices + 1 })),
   assistantConfirmAutoApprove: false,
@@ -253,7 +258,7 @@ export const createAssistantSlice: SliceCreator<AssistantSlice> = (set, get) => 
   restartAssistantConversation: () =>
     set((s) => {
       const { [assistantSessionID]: _dropped, ...rest } = s.acpSessions
-      return { acpSessions: rest, assistantConfirmations: [], assistantAttempt: null, assistantSending: false, assistantStopping: false, assistantError: null, assistantGeneration: s.assistantGeneration + 1 }
+      return { acpSessions: rest, assistantConfirmations: [], assistantAttempt: null, assistantSending: false, assistantStopping: false, assistantError: null, assistantUnreadable: null, assistantGeneration: s.assistantGeneration + 1 }
     }),
   resetAssistant: () => {
     get().restartAssistantConversation()

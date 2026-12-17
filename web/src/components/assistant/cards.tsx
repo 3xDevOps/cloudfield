@@ -181,6 +181,7 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
               {startFresh && <>{' '}<Button variant="link" className="text-ui-sm" onClick={startFresh}>Start fresh</Button></>}
             </p>
           )}
+          {confirmation.level_note && <p className="text-ui-sm text-muted">{confirmation.level_note}</p>}
           {confirmation.asked_by?.line && <p className="text-ui-sm text-muted">{confirmation.asked_by.line}</p>}
           {daily && <DailyWarning daily={daily} />}
           {daily && <DailyLeft daily={daily} />}

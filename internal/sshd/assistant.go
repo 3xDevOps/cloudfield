@@ -535,7 +535,7 @@ func (s *Server) serveAssistant(ctx context.Context, member domain.MemberID, ch 
 	stream, err := svc.Subscribe(ctx, member, req.AfterSeq, req.Epoch)
 	if err != nil {
 		e := assistantError(err)
-		refuse(e.Code, e.Message)
+		_ = write(protocol.ACPStreamResponse{Code: e.Code, Error: e.Message, Reason: e.Reason()})
 		return
 	}
 	defer stream.Cancel()

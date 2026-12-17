@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from 'react'
 import { AssistantAccountCheck } from '@/components/assistant/account-check'
 import { useAssistantAllowed } from '@/components/assistant/button'
+import { HeldResume } from '@/components/assistant/held'
 import { AssistantSignIn } from '@/components/assistant/sign-in'
 import { Confirm } from '@/components/confirm'
 import { ModelPicker } from '@/components/launch/model-picker'
@@ -187,6 +188,7 @@ function UseSection({ client, used, onSaved }: { client: Api; used: boolean | nu
         )}
       >
         {error && <Callout tone="failed" role="alert">{error}</Callout>}
+        <HeldResume client={client} where="settings" />
         {statusError && (
           <>
             <Callout tone="failed" role="alert">{`Could not read the assistant’s status, so its other surfaces stay hidden: ${statusError}`}</Callout>
