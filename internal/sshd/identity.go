@@ -425,6 +425,7 @@ func (s *Server) removeTailnetLogin(ctx context.Context, ids store.IdentityStore
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
 			"%s: the tailnet login %s is member %s's only sign-in; link a GitHub account first: cloudfield member link --github <login>", method, login, target)}
 	}
+	markOwnClose(ctx, signedInByLogin(target))
 	if err = s.cfg.Store.ClearMemberTailnetLogin(ctx, target, login); err != nil {
 		return nil, rpcError(err)
 	}
