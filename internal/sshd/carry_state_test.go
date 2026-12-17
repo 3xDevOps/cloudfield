@@ -150,12 +150,21 @@ func TestRunCarrySaysWhyItsOwnerCannotChangeIt(t *testing.T) {
 }
 
 // TestRunCarryIsPausedUnderEveryPause: the carried state says paused while
-// the workspace's or the server's Pause holds, as for the member's own.
+// the Pause of a workspace the session reaches or the server's holds, as
+// for the member's own.
 func TestRunCarryIsPausedUnderEveryPause(t *testing.T) {
 	e := newCarrySetEnv(t, func(context.Context) bool { return true })
 	e.srv.cfg.Carry = carry.NewService(e.db, e.db, nil)
 	ada := e.member.ID
-	run := newCarryRun(t, e, ada)
+	lib := &domain.Workspace{Name: "lib", BaseBranch: "main"}
+	if err := e.db.CreateWorkspace(t.Context(), lib); err != nil {
+		t.Fatal(err)
+	}
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: ada, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning,
+		Extras: []domain.RunRepo{{WorkspaceID: lib.ID, Name: "lib", Path: "/repos/lib", BaseBranch: "main"}}}
+	if err := e.db.CreateRun(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
 	setUp(t, e, ada, time.Now().Add(time.Minute))
 	paused := func() bool {
 		t.Helper()
@@ -176,7 +185,7 @@ func TestRunCarryIsPausedUnderEveryPause(t *testing.T) {
 		t.Fatal("paused with no Pause")
 	}
 	w := store.GrantWriter{By: ada, Via: "cli", Device: "dev-laptop"}
-	for _, scope := range []string{store.WorkspaceScope(run.WorkspaceID), store.ServerScope} {
+	for _, scope := range []string{store.WorkspaceScope(run.WorkspaceID), store.WorkspaceScope(lib.ID), store.ServerScope} {
 		if _, err := e.db.PauseScope(t.Context(), scope, w); err != nil {
 			t.Fatal(err)
 		}

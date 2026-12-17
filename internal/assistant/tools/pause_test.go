@@ -55,6 +55,10 @@ func (p *pauseStore) QuestionByID(context.Context, string) (*store.Question, err
 	return nil, store.ErrNotFound
 }
 
+func (p *pauseStore) GetWatch(context.Context, string) (*store.Watch, error) {
+	return nil, store.ErrNotFound
+}
+
 // TestPauseRefusesEveryUnconfirmedToolCallInARunningTurn: while the
 // member's, the workspace's or the server's Pause holds, every tool call
 // that changes state and runs without a card in a turn is refused with

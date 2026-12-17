@@ -139,8 +139,9 @@ func (v *Reads) WireCarry(ctx context.Context, run *domain.Run) *protocol.RunCar
 }
 
 // pauses names the Pauses that hold for run's owner, in the order the
-// strip names them: their own, run's workspace's, then the server's; and
-// the name of the workspace whose Pause holds.
+// strip names them: their own, that of a workspace run reaches, then the
+// server's; and the name of the first workspace, run's own then the rest
+// it reaches, whose Pause holds.
 func (s *Service) pauses(ctx context.Context, run *domain.Run) ([]string, string, error) {
 	var by []string
 	var workspace string
@@ -149,14 +150,20 @@ func (s *Service) pauses(ctx context.Context, run *domain.Run) ([]string, string
 	} else if p != nil {
 		by = append(by, "own")
 	}
-	if p, err := s.store.GetScopePause(ctx, store.WorkspaceScope(run.WorkspaceID)); err != nil {
-		return nil, "", err
-	} else if p != nil {
-		ws, err := s.store.GetWorkspace(ctx, run.WorkspaceID)
+	for _, id := range append([]domain.WorkspaceID{run.WorkspaceID}, run.ExtraWorkspaces()...) {
+		p, err := s.store.GetScopePause(ctx, store.WorkspaceScope(id))
+		if err != nil {
+			return nil, "", err
+		}
+		if p == nil {
+			continue
+		}
+		ws, err := s.store.GetWorkspace(ctx, id)
 		if err != nil {
 			return nil, "", err
 		}
 		by, workspace = append(by, "workspace"), ws.Name
+		break
 	}
 	if p, err := s.store.GetScopePause(ctx, store.ServerScope); err != nil {
 		return nil, "", err
