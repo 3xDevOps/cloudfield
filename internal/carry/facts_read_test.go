@@ -6,6 +6,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -343,16 +344,16 @@ func TestFactsAreReadOnlyForTheVersionsTheDecisionSaw(t *testing.T) {
 		t.Fatalf("at the versions seen: %v", err)
 	}
 	for name, bump := range map[string]func(*carry.Seen){
-		"question": func(s *carry.Seen) { s.Question++ },
-		"grant":    func(s *carry.Seen) { s.Grant-- },
-		"ceiling":  func(s *carry.Seen) { s.Ceiling++ },
+		"the question": func(s *carry.Seen) { s.Question++ },
+		"your grant":   func(s *carry.Seen) { s.Grant-- },
+		"your ceiling": func(s *carry.Seen) { s.Ceiling++ },
 	} {
 		c := f.call
 		s := *f.call.Seen
 		bump(&s)
 		c.Seen = &s
-		if _, err := read(ctx, c); !errors.Is(err, carry.ErrFactsChanged) {
-			t.Errorf("another %s version than seen: %v; want ErrFactsChanged", name, err)
+		if _, err := read(ctx, c); !errors.Is(err, carry.ErrFactsChanged) || named(err) != name {
+			t.Errorf("another version of %s than seen: %v (named %q); want ErrFactsChanged naming it", name, err, named(err))
 		}
 	}
 	g, err := f.db.GetGrant(ctx, f.owner.ID, f.ws.ID)
@@ -364,9 +365,19 @@ func TestFactsAreReadOnlyForTheVersionsTheDecisionSaw(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.call.Seen.Grant = g.Version
-	if _, err = read(ctx, f.call); !errors.Is(err, carry.ErrFactsChanged) {
-		t.Fatalf("a grant set by hand at the version seen: %v; want ErrFactsChanged", err)
+	if _, err = read(ctx, f.call); !errors.Is(err, carry.ErrFactsChanged) || named(err) != "your grant" {
+		t.Fatalf("a grant set by hand at the version seen: %v (named %q); want ErrFactsChanged naming your grant", err, named(err))
 	}
+}
+
+// named is the fixed name err gives the record whose read failed, "" with
+// none.
+func named(err error) string {
+	var fe *carry.FactError
+	if errors.As(err, &fe) {
+		return fe.Name
+	}
+	return ""
 }
 
 // TestAChangeWhileTheFactsAreReadFailsTheRead: a write between the
@@ -375,46 +386,46 @@ func TestFactsAreReadOnlyForTheVersionsTheDecisionSaw(t *testing.T) {
 // facts that never held together.
 func TestAChangeWhileTheFactsAreReadFailsTheRead(t *testing.T) {
 	for name, write := range map[string]func(*factFixture, context.Context) error{
-		"question defaulted": func(f *factFixture, ctx context.Context) error {
+		"question defaulted: the question": func(f *factFixture, ctx context.Context) error {
 			_, _, err := f.db.CloseQuestion(ctx, store.QuestionClose{ID: f.q.ID, To: protocol.QuestionDefaulted, Kind: "default", Answer: "left", At: time.Now()})
 			return err
 		},
-		"tree taken over": func(f *factFixture, ctx context.Context) error {
+		"tree taken over: this session's carried state": func(f *factFixture, ctx context.Context) error {
 			_, err := f.db.SetCarriedTree(ctx, store.CarryWrite{Member: f.owner.ID, Run: f.root.ID, To: store.CarriedTakenOver,
 				Source: store.CarrySourcePerson, Device: "dev-phone", Version: 1, At: f.now})
 			return err
 		},
-		"grant revoked": func(f *factFixture, ctx context.Context) error {
+		"grant revoked: your grant": func(f *factFixture, ctx context.Context) error {
 			_, err := f.db.RevokeGrant(ctx, f.owner.ID, f.ws.ID, f.writer())
 			return err
 		},
-		"ceiling capped": func(f *factFixture, ctx context.Context) error {
+		"ceiling capped: your ceiling": func(f *factFixture, ctx context.Context) error {
 			_, err := f.db.SetCeiling(ctx, f.ws.ID, []store.GrantCapability{store.CapObserve}, 0, store.GrantWriter{By: f.other.ID, Via: "dashboard"})
 			return err
 		},
-		"level lowered": func(f *factFixture, ctx context.Context) error {
+		"level lowered: your Assistant level": func(f *factFixture, ctx context.Context) error {
 			_, err := f.steps.SaveLevel(ctx, store.LevelChange{Member: f.owner.ID, Level: store.LevelAnswerRoutine, StepsOn: []int{1, 2},
 				SourceRef: "settings", Writer: f.writer()})
 			return err
 		},
-		"member paused": func(f *factFixture, ctx context.Context) error {
+		"member paused: your Pause": func(f *factFixture, ctx context.Context) error {
 			_, err := f.db.PauseDelegates(ctx, f.owner.ID, f.writer())
 			return err
 		},
-		"workspace paused": func(f *factFixture, ctx context.Context) error {
+		"workspace paused: the workspace's Pause": func(f *factFixture, ctx context.Context) error {
 			_, err := f.db.PauseScope(ctx, store.WorkspaceScope(f.ws.ID), store.GrantWriter{By: f.other.ID, Via: "dashboard"})
 			return err
 		},
-		"server paused": func(f *factFixture, ctx context.Context) error {
+		"server paused: the server's Pause": func(f *factFixture, ctx context.Context) error {
 			_, err := f.db.PauseScope(ctx, store.ServerScope, store.GrantWriter{By: f.other.ID, Via: "dashboard"})
 			return err
 		},
-		"step accepted": func(f *factFixture, ctx context.Context) error {
+		"step accepted: the accepted steps": func(f *factFixture, ctx context.Context) error {
 			_, err := f.steps.SaveLevel(ctx, store.LevelChange{Member: f.owner.ID, Level: store.LevelKeepMoving, StepsOn: []int{1, 2}, Accept: []int{2},
 				SourceRef: "settings", Writer: f.writer()})
 			return err
 		},
-		"session ended": func(f *factFixture, ctx context.Context) error {
+		"session ended: the session": func(f *factFixture, ctx context.Context) error {
 			_, err := f.db.UpdateRunStatus(ctx, f.run.ID, domain.RunCompleted, "", "", nil, nil)
 			return err
 		},
@@ -429,8 +440,9 @@ func TestAChangeWhileTheFactsAreReadFailsTheRead(t *testing.T) {
 				}
 				return 1, 5, nil
 			}
-			if _, err := carry.NewQuestionReader(f.svc, f.steps, u).Read(ctx, f.call); !errors.Is(err, carry.ErrFactsChanged) {
-				t.Fatalf("read = %v; want ErrFactsChanged", err)
+			_, err := carry.NewQuestionReader(f.svc, f.steps, u).Read(ctx, f.call)
+			if want := name[strings.Index(name, ": ")+2:]; !errors.Is(err, carry.ErrFactsChanged) || named(err) != want {
+				t.Fatalf("read = %v (named %q); want ErrFactsChanged naming %s", err, named(err), want)
 			}
 		})
 	}
@@ -569,8 +581,8 @@ func (s *levelFlip) MemberLevel(ctx context.Context, m domain.MemberID) (*store.
 // same, fails the read.
 func TestALevelChangeAloneBetweenTheReadsFailsTheRead(t *testing.T) {
 	f := newFactFixture(t)
-	if _, err := carry.NewQuestionReader(f.svc, &levelFlip{DB: f.steps}, unread(class.Verdict{})).Read(context.Background(), f.call); !errors.Is(err, carry.ErrFactsChanged) {
-		t.Fatalf("read = %v; want ErrFactsChanged", err)
+	if _, err := carry.NewQuestionReader(f.svc, &levelFlip{DB: f.steps}, unread(class.Verdict{})).Read(context.Background(), f.call); !errors.Is(err, carry.ErrFactsChanged) || named(err) != "your Assistant level" {
+		t.Fatalf("read = %v (named %q); want ErrFactsChanged naming your Assistant level", err, named(err))
 	}
 }
 
@@ -602,12 +614,43 @@ func TestTheDecisionCardsACapOnTheFactsItWasMadeOn(t *testing.T) {
 		}
 	}
 	got, err := d.Decide(ctx, call)
-	if !errors.Is(err, carry.ErrFactsChanged) || got.Kind != grant.CardOnly || got.NotAlone != "I couldn't check this: a fact it depends on could not be read." {
-		t.Fatalf("with a cap written between the reads: %+v, %v; want the card for unread facts", got, err)
+	if !errors.Is(err, carry.ErrFactsChanged) || got.Kind != grant.CardOnly || got.NotAlone != "I couldn't check this: your ceiling changed while I read it." {
+		t.Fatalf("with a cap written between the reads: %+v, %v; want the card that names the ceiling as changed", got, err)
 	}
 	got, err = d.Decide(ctx, call)
 	if err != nil || got.Kind != grant.CardOnly || got.NotAlone != "This workspace's admin capped Assistants at Ask me everything, so this one is yours." {
 		t.Fatalf("with the cap written before: %+v, %v; want the card that names it", got, err)
+	}
+}
+
+// TestACardNamesTheRecordItCouldNotRead: through the Decider, a store
+// record that cannot be read gives the card that names it by its fixed
+// name, never the read's error; a fact no record holds gives the card
+// for facts that could not be read.
+func TestACardNamesTheRecordItCouldNotRead(t *testing.T) {
+	f := newFactFixture(t)
+	ctx := context.Background()
+	decide := func(db carry.FactStore, u carry.Unread) grant.Decision {
+		t.Helper()
+		reader := carry.NewQuestionReader(f.svc, db, u)
+		d := &grant.Decider{Store: f.steps, Now: time.Now, Conditions: func(c store.GrantCapability) (carry.Condition, bool) {
+			return carry.AnswerQuestions{Read: reader.Read}, c == store.CapAnswerQuestions
+		}}
+		got, err := d.Decide(ctx, grant.Call{Origin: grant.Origin{Name: "phone", Running: true}, Member: f.owner.ID, Method: protocol.MethodQuestionAnswer,
+			Params: json.RawMessage(`{"question_id":"` + f.q.ID + `","option_id":"left"}`), Confirmed: true})
+		if !errors.Is(err, errRead) || got.Kind != grant.CardOnly {
+			t.Fatalf("Decide = %+v, %v; want a card and the read's error beside it", got, err)
+		}
+		return got
+	}
+	plain := unread(class.Of(class.Plain, class.Reason{Code: reason.Method}))
+	if got := decide(failing{DB: f.steps, fail: "run"}, plain); got.NotAlone != "I couldn't check this: the session could not be read." || strings.Contains(got.NotAlone, errRead.Error()) {
+		t.Fatalf("with the session unread the card says %q; want it to name the session and nothing of the error", got.NotAlone)
+	}
+	budgetless := plain
+	budgetless.Budget = func(context.Context, carry.Call) (int, int, error) { return 0, 0, errRead }
+	if got := decide(f.steps, budgetless); got.NotAlone != "I couldn't check this: a fact it depends on could not be read." {
+		t.Fatalf("with the need's budget unread the card says %q; want the card for facts that could not be read", got.NotAlone)
 	}
 }
 
@@ -701,16 +744,16 @@ func (failingCI) Fallback(context.Context, domain.RunID) (reason.Reason, bool, e
 func TestEveryFactThatCannotBeReadFailsTheRead(t *testing.T) {
 	f := newFactFixture(t)
 	ctx := context.Background()
-	for _, fail := range []string{"run", "question", "level", "authority"} {
+	for fail, name := range map[string]string{"run": "the session", "question": "the question", "level": "your Assistant level", "authority": "your grant"} {
 		_, err := carry.NewQuestionReader(f.svc, failing{DB: f.steps, fail: fail}, unread(class.Verdict{})).Read(ctx, f.call)
-		if !errors.Is(err, errRead) {
-			t.Errorf("a failed read of the %s: %v; want it to fail the read", fail, err)
+		if !errors.Is(err, errRead) || named(err) != name {
+			t.Errorf("a failed read of the %s: %v (named %q); want it to fail the read naming %s", fail, err, named(err), name)
 		}
 	}
 	noGrant := f.call
 	noGrant.Member = f.other.ID
-	if _, err := carry.NewQuestionReader(f.svc, failing{DB: f.steps, fail: "member pause"}, unread(class.Verdict{})).Read(ctx, noGrant); !errors.Is(err, errRead) {
-		t.Errorf("a failed read of the Pause of a member with no grant: %v; want it to fail the read", err)
+	if _, err := carry.NewQuestionReader(f.svc, failing{DB: f.steps, fail: "member pause"}, unread(class.Verdict{})).Read(ctx, noGrant); !errors.Is(err, errRead) || named(err) != "your Pause" {
+		t.Errorf("a failed read of the Pause of a member with no grant: %v (named %q); want it to fail the read naming your Pause", err, named(err))
 	}
 	for _, fail := range []string{"tree", "sandbox", "tree owner", "lift", "ci"} {
 		svc := carry.NewService(carryFailing{CarryStore: f.db, fail: fail}, f.marks, f.sink)
@@ -719,8 +762,8 @@ func TestEveryFactThatCannotBeReadFailsTheRead(t *testing.T) {
 			svc.SetCI(failingCI{})
 		}
 		_, err := carry.NewQuestionReader(svc, f.steps, unread(class.Verdict{})).Read(ctx, f.call)
-		if !errors.Is(err, errRead) {
-			t.Errorf("a failed read of the %s: %v; want it to fail the read", fail, err)
+		if !errors.Is(err, errRead) || named(err) != "this session's carried state" {
+			t.Errorf("a failed read of the %s: %v (named %q); want it to fail the read naming this session's carried state", fail, err, named(err))
 		}
 	}
 	unset := map[string]func(*carry.Unread){
@@ -767,8 +810,8 @@ func TestEveryFactThatCannotBeReadFailsTheRead(t *testing.T) {
 	for what, fail := range failed {
 		u := unread(class.Verdict{})
 		fail(&u)
-		if _, err := carry.NewQuestionReader(f.svc, f.steps, u).Read(ctx, f.call); !errors.Is(err, errRead) {
-			t.Errorf("a failed read of the %s: %v; want it to fail the read", what, err)
+		if _, err := carry.NewQuestionReader(f.svc, f.steps, u).Read(ctx, f.call); !errors.Is(err, errRead) || named(err) != "" {
+			t.Errorf("a failed read of the %s: %v (named %q); want it to fail the read with no record named", what, err, named(err))
 		}
 	}
 }

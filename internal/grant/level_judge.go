@@ -2,6 +2,7 @@ package grant
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -91,7 +92,11 @@ func (d *Decider) judged(ctx context.Context, c Call, q *store.Question, option 
 	call := carry.Call{Member: c.Member, Run: q.RunID, Method: c.Method, Item: q.ID, Option: option, Seen: &seen}
 	facts, err := cond.Facts(ctx, call)
 	if err != nil {
-		return held(reason.ReadError, ""), fmt.Errorf("grant: read the facts the carry judge of %s needs: %w", dec.Capability, err)
+		card := held(reason.ReadError, "")
+		if fe := (*carry.FactError)(nil); errors.As(err, &fe) {
+			card.NotAlone = factSentence(fe.Name, errors.Is(err, carry.ErrFactsChanged))
+		}
+		return card, fmt.Errorf("grant: read the facts the carry judge of %s needs: %w", dec.Capability, err)
 	}
 	v := cond.Check(call, facts)
 	switch {
@@ -104,6 +109,15 @@ func (d *Decider) judged(ctx context.Context, c Call, q *store.Question, option 
 		return capped, nil
 	}
 	return held(v.Code, v.Reason), nil
+}
+
+// factSentence is the card's line for a record, by its fixed name, that
+// changed while it was read or could not be read.
+func factSentence(name string, changed bool) string {
+	if changed {
+		return "I couldn't check this: " + name + " changed while I read it."
+	}
+	return "I couldn't check this: " + name + " could not be read."
 }
 
 func capSentence(l store.Level) string {

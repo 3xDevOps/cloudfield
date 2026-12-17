@@ -68,6 +68,71 @@ var errUnread = errors.New("no record holds this fact")
 // or are not at the versions the call's decision saw.
 var ErrFactsChanged = errors.New("carry: the facts changed while they were read")
 
+// The fixed names of the store records a call's facts come from: the only
+// part of a failed read a card shows.
+const (
+	factQuestion       = "the question"
+	factSession        = "the session"
+	factCarried        = "this session's carried state"
+	factLevel          = "your Assistant level"
+	factGrant          = "your grant"
+	factCeiling        = "your ceiling"
+	factSteps          = "the accepted steps"
+	factPause          = "your Pause"
+	factWorkspacePause = "the workspace's Pause"
+	factServerPause    = "the server's Pause"
+)
+
+// FactError is a read of a call's facts that failed on one store record,
+// or found it changed (ErrFactsChanged). Name is that record's fixed name.
+type FactError struct {
+	Name string
+	Err  error
+}
+
+func (e *FactError) Error() string { return e.Err.Error() }
+
+func (e *FactError) Unwrap() error { return e.Err }
+
+func named(name string, err error) error { return &FactError{Name: name, Err: err} }
+
+// changed names the first record whose facts differ between a and b.
+func changed(a, b recordKey) string {
+	switch {
+	case a.QuestionState != b.QuestionState || a.QuestionVersion != b.QuestionVersion || !slices.Equal(a.Options, b.Options):
+		return factQuestion
+	case a.Owner != b.Owner || a.Home != b.Home || a.Adoption != b.Adoption || a.Terminal != b.Terminal:
+		return factSession
+	case !reflect.DeepEqual(a.State, b.State) || a.Tree != b.Tree || a.TreeVersion != b.TreeVersion:
+		return factCarried
+	case !slices.Equal(a.Accept, b.Accept) || !slices.Equal(a.StepsOn, b.StepsOn):
+		return factSteps
+	case a.Level != b.Level || !slices.Equal(a.Withheld, b.Withheld):
+		return factLevel
+	case a.Pause != b.Pause:
+		p := b.Pause
+		if p == PauseNone {
+			p = a.Pause
+		}
+		return pauseName(p)
+	case a.CeilingVersion != b.CeilingVersion || !slices.Equal(a.Ceiling, b.Ceiling):
+		if a.GrantRowVersion == b.GrantRowVersion && a.HasGrant == b.HasGrant {
+			return factCeiling
+		}
+	}
+	return factGrant
+}
+
+func pauseName(p string) string {
+	switch p {
+	case PauseServer:
+		return factServerPause
+	case PauseWorkspace:
+		return factWorkspacePause
+	}
+	return factPause
+}
+
 // Read is a Reader for question.answer. It reads the store records
 // before and after the Unread reads and compares what it took from them
 // each time: the call's ids and the steps on; the question's state,
@@ -77,8 +142,8 @@ var ErrFactsChanged = errors.New("carry: the facts changed while they were read"
 // grant's version, whether a level wrote it, whether it counts and its
 // capabilities; the ceiling's version and what it lets the grant hold;
 // and the Pause that holds. A difference fails the read with
-// ErrFactsChanged, which, like every failed read, is a read_error card:
-// "I couldn't check this: a fact it depends on could not be read."
+// ErrFactsChanged. A failed or changed read of a store record is a
+// FactError that names the record; every failed read is a read_error card.
 func (r *QuestionReader) Read(ctx context.Context, c Call) (CallFacts, error) {
 	if c.Method != "question.answer" {
 		return CallFacts{}, fmt.Errorf("carry: no question facts for %s", c.Method)
@@ -129,7 +194,7 @@ func (r *QuestionReader) Read(ctx context.Context, c Call) (CallFacts, error) {
 		return CallFacts{}, err
 	}
 	if !reflect.DeepEqual(rec.key, again.key) {
-		return CallFacts{}, fmt.Errorf("carry: read the facts of question %s: %w", q.ID, ErrFactsChanged)
+		return CallFacts{}, named(changed(rec.key, again.key), fmt.Errorf("carry: read the facts of question %s: %w", q.ID, ErrFactsChanged))
 	}
 	return CallFacts{Call: c, Common: com, Own: own, Version: answerVersion}, nil
 }
@@ -164,14 +229,14 @@ type recordKey struct {
 func (r *QuestionReader) records(ctx context.Context, c Call) (records, error) {
 	q, err := r.db.QuestionByID(ctx, c.Item)
 	if err != nil {
-		return records{}, fmt.Errorf("carry: read question %s: %w", c.Item, err)
+		return records{}, named(factQuestion, fmt.Errorf("carry: read question %s: %w", c.Item, err))
 	}
 	if q.RunID != c.Run {
-		return records{}, fmt.Errorf("carry: question %s is of session %s, not %s", q.ID, q.RunID, c.Run)
+		return records{}, named(factQuestion, fmt.Errorf("carry: question %s is of session %s, not %s", q.ID, q.RunID, c.Run))
 	}
 	run, err := r.db.GetRun(ctx, c.Run)
 	if err != nil {
-		return records{}, fmt.Errorf("carry: read session %s: %w", c.Run, err)
+		return records{}, named(factSession, fmt.Errorf("carry: read session %s: %w", c.Run, err))
 	}
 	k := recordKey{Common: Common{Member: c.Member, Workspace: run.WorkspaceID, Run: run.ID, Tree: run.ID, Need: domain.QuestionNeed(q.ID),
 		StepsOn: r.db.StepsOn(), ItemKind: class.ItemQuestion},
@@ -182,7 +247,7 @@ func (r *QuestionReader) records(ctx context.Context, c Call) (records, error) {
 	}
 	st, row, err := r.svc.stateOf(ctx, run)
 	if err != nil {
-		return records{}, err
+		return records{}, named(factCarried, err)
 	}
 	k.State = st
 	if row != nil {
@@ -192,8 +257,15 @@ func (r *QuestionReader) records(ctx context.Context, c Call) (records, error) {
 		return records{}, err
 	}
 	if s := c.Seen; s != nil && (!k.ByLevel || k.QuestionVersion != s.Question || k.GrantRowVersion != s.Grant || k.CeilingVersion != s.Ceiling) {
-		return records{}, fmt.Errorf("carry: question %s v%d, grant v%d, ceiling v%d, decided at v%d, v%d, v%d: %w",
-			q.ID, k.QuestionVersion, k.GrantRowVersion, k.CeilingVersion, s.Question, s.Grant, s.Ceiling, ErrFactsChanged)
+		name := factGrant
+		switch {
+		case k.ByLevel && k.QuestionVersion != s.Question:
+			name = factQuestion
+		case k.ByLevel && k.GrantRowVersion == s.Grant:
+			name = factCeiling
+		}
+		return records{}, named(name, fmt.Errorf("carry: question %s v%d, grant v%d, ceiling v%d, decided at v%d, v%d, v%d: %w",
+			q.ID, k.QuestionVersion, k.GrantRowVersion, k.CeilingVersion, s.Question, s.Grant, s.Ceiling, ErrFactsChanged))
 	}
 	return records{key: k, q: q, run: run}, nil
 }
@@ -208,7 +280,7 @@ func (r *QuestionReader) records(ctx context.Context, c Call) (records, error) {
 func (r *QuestionReader) levelAndAuthority(ctx context.Context, k *recordKey) error {
 	level, err := r.db.MemberLevel(ctx, k.Member)
 	if err != nil {
-		return fmt.Errorf("carry: read the level of %s: %w", k.Member, err)
+		return named(factLevel, fmt.Errorf("carry: read the level of %s: %w", k.Member, err))
 	}
 	if level != nil {
 		k.Level, k.Accept = string(level.Level), level.Accept
@@ -217,11 +289,11 @@ func (r *QuestionReader) levelAndAuthority(ctx context.Context, k *recordKey) er
 	}
 	a, err := r.db.DelegateAuthority(ctx, k.Member, k.Workspace)
 	if err != nil {
-		return fmt.Errorf("carry: read the grant, ceiling and Pauses of %s in %s: %w", k.Member, k.Workspace, err)
+		return named(factGrant, fmt.Errorf("carry: read the grant, ceiling and Pauses of %s in %s: %w", k.Member, k.Workspace, err))
 	}
 	if a.Grant == nil {
 		if a.Pause, err = r.db.GetPause(ctx, k.Member); err != nil {
-			return fmt.Errorf("carry: read the Pause of %s: %w", k.Member, err)
+			return named(factPause, fmt.Errorf("carry: read the Pause of %s: %w", k.Member, err))
 		}
 	}
 	switch {
