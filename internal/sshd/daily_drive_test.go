@@ -203,6 +203,9 @@ func (d *driveDev) Call(ctx context.Context, run domain.Run, p control.Principal
 			if err := admit(); err != nil {
 				return err
 			}
+			if state := d.terminal(req.TerminalID).Process.State; state == "exited" || state == "stopped" {
+				return ptyhost.ErrSessionEnded
+			}
 			d.record(p, fmt.Sprintf("resize:%s:%dx%d", req.TerminalID, req.Cols, req.Rows))
 			d.mu.Lock()
 			defer d.mu.Unlock()
@@ -1259,5 +1262,49 @@ func TestDailyTerminalNamedAsItsTab(t *testing.T) {
 	dev.mu.Unlock()
 	if _, perr := runDrive(t, e, e.member.ID, "card-tab-2", card, card.Params); perr == nil || perr.Message != "Not run: terminal Shell 2 changed after this card was made." {
 		t.Fatalf("steps on a changed tab-2 = %+v", perr)
+	}
+}
+
+// TestDailyTerminalCardsRefuseAnEndedShell: a resize or stop card on a
+// shell whose process has ended is refused before it is made, and a shell
+// that ends after its card fails the card in the same words.
+func TestDailyTerminalCardsRefuseAnEndedShell(t *testing.T) {
+	t.Parallel()
+	e, dev := newDriveEnv(t)
+	dev.mu.Lock()
+	dev.terminals["tab-2"] = &protocol.DevTerminal{TerminalID: "tab-2", Incarnation: shellTwo, Name: "tab-2", StartedBy: "member", Cols: 80, Rows: 24, Process: protocol.DevProcessState{State: "running"}}
+	dev.mu.Unlock()
+	const ended = "daily.drive: Shell 2 has ended; start a new shell"
+	resize := protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalSteps, RunID: string(e.run.ID), Terminal: "tab-2", Steps: resizeSteps(100, 30, 120, 40)}
+	stop := protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalStop, RunID: string(e.run.ID), Terminal: "tab-2"}
+	resizeCard, stopCard := mustDriveCard(t, e, resize), mustDriveCard(t, e, stop)
+
+	dev.afterStep = func(step int) {
+		if step == 1 {
+			dev.mu.Lock()
+			dev.terminals["tab-2"].Process.State = "exited"
+			dev.mu.Unlock()
+		}
+	}
+	if _, perr := runDrive(t, e, e.member.ID, "card-ends-mid-batch", resizeCard, resizeCard.Params); perr == nil || perr.Message != "Stopped at step 2: "+ended[len("daily.drive: "):] {
+		t.Fatalf("resize whose shell ended after step 1 = %+v", perr)
+	}
+	dev.afterStep = nil
+
+	for _, state := range []string{"exited", "stopped"} {
+		dev.mu.Lock()
+		dev.terminals["tab-2"].Process.State = state
+		dev.mu.Unlock()
+		for _, p := range []protocol.DailyDriveParams{resize, stop} {
+			if _, perr := driveCard(t, e, e.member.ID, p); perr == nil || perr.Message != ended {
+				t.Fatalf("%s card on a %s shell = %+v, want %q", p.Action, state, perr, ended)
+			}
+		}
+	}
+	if _, perr := runDrive(t, e, e.member.ID, "card-stop-ended", stopCard, stopCard.Params); perr == nil || perr.Message != ended {
+		t.Fatalf("stop approved after its shell ended = %+v, want %q", perr, ended)
+	}
+	if got := dev.sent("stop"); len(got) != 0 {
+		t.Fatalf("sent %v to an ended shell", got)
 	}
 }

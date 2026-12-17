@@ -636,6 +636,11 @@ a shell as its tab reads, such as `Shell 1` for the shell whose
 `terminal_id` is `tab-1`. A resize or
 stop card pins the shell's incarnation, shown as its first 32 hex digits. A shell started again under the same name runs nothing:
 `Not run: terminal Shell 1 changed after this card was made.`
+A shell whose process has ended gets no resize or stop card, and a card
+approved after it ended runs nothing:
+`daily.drive: Shell 1 has ended; start a new shell`. A shell that ends
+while the steps run stops them in the same words:
+`Stopped at step 2: Shell 1 has ended; start a new shell`.
 
 The card's steps run only while nobody drives the shell:
 `Someone is driving Shell 1. The Assistant waits until it is free.` The

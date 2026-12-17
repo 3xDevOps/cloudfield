@@ -53,6 +53,7 @@
   "daily.drive: the steps go to {} hosts; this card shows at most {}",
   "daily.drive: these captures make a table of {} bytes; a card shows at most {} bytes. Name fewer captures.",
   "daily.drive: {} an address with a user name or password in it; a card never sends sign-in details in a URL",
+  "daily.drive: {} has ended; start a new shell",
   "daily.drive: {} names no terminal, size or captures",
   "daily.drive: {} names terminal_id",
   "daily.drive: {} takes 1 to {} captures.",

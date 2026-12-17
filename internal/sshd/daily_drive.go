@@ -18,6 +18,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	grants "github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/push"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/secretscreen"
@@ -578,6 +579,9 @@ func (s *Server) driveTerminal(ctx context.Context, member domain.MemberID, run 
 		return protocol.DevTerminal{}, &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("%s: session %s has no terminal %s", driveMethod, run.ID, id)}
 	}
 	terminal := list.Terminals[at]
+	if state := terminal.Process.State; state == "exited" || state == "stopped" {
+		return terminal, invalidParams(driveMethod + ": " + shellEnded(shellName(terminal)))
+	}
 	var status protocol.DevControlStatusResult
 	if perr := s.devCall(ctx, member, run, protocol.MethodDevControlStatus, protocol.DevControlStatusParams{DevRunParams: protocol.DevRunParams{RunID: string(run.ID)},
 		Surface: terminalSurface(terminal)}, &status); perr != nil {
@@ -596,6 +600,10 @@ func terminalRead(err error) *protocol.Error {
 		return browserRead(err)
 	}
 	return rpcError(err)
+}
+
+func shellEnded(name string) string {
+	return name + " has ended; start a new shell"
 }
 
 func someoneDriving(terminal string) *protocol.Error {
@@ -775,6 +783,9 @@ func (s *Server) driveBatch(ctx context.Context, member domain.MemberID, card st
 				// The Assistant is told only the host the card showed; the
 				// card shows where the page went too.
 				return nil, protocol.DailyCardFailure(protocol.CodeConflict, where+"the page left the host the card showed.", where+left.Error())
+			}
+			if ran == nil && errors.Is(err, ptyhost.ErrSessionEnded) {
+				return nil, &protocol.Error{Code: protocol.CodeConflict, Message: where + shellEnded(b.name)}
 			}
 			if errors.Is(err, errStopUnconfirmed) {
 				return nil, &protocol.Error{Code: protocol.CodeStopUnconfirmed, Message: fmt.Sprintf("Stop not confirmed: terminal %s's process was not seen to end; it may still be running.", b.name)}
