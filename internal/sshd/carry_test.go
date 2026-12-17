@@ -679,3 +679,85 @@ func TestCarryAttentionShowsBoundTarget(t *testing.T) {
 		t.Fatalf("title %q, want %q", item.Request.Title, want)
 	}
 }
+
+// A held start held again for another reason replaces its waiting start
+// request: the new one says the newest reason in its item, its push title
+// and the note of its allow, and waits since the first; an allow of the
+// one it replaced is refused, and an allow of the new one starts the
+// session. Held again for the same reason, nothing is shown again.
+func TestAStartRequestShowsTheReasonOfTheNewestHeldStart(t *testing.T) {
+	c := newLiftEnv(t)
+	c.srv.cfg.CarryAnswers = true
+	c.srv.cfg.CarryAnswersOn = func(context.Context) bool { return true }
+	started := startedRuns{started: make(chan domain.RunID, 1)}
+	c.svc.SetStarter(started)
+	run := c.run.ID
+	ctx := t.Context()
+	first, err := c.svc.RequestStart(ctx, *c.run, reason.CIUnknown)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waited, err := c.svc.Get(ctx, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := c.svc.RequestStart(ctx, *c.run, reason.LFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id == first {
+		t.Fatalf("held again for another reason, the start request is still %s", first)
+	}
+	if _, err = c.store.UpdateRunStatus(ctx, run, domain.RunNeedsAttention,
+		domain.SandboxNotStartedReasonPrefix+domain.CarriedOnlyReasonPrefix+" It cannot right now: a repository uses Git LFS.",
+		domain.ActivityNeedsYou, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	newest := "It cannot start as a carried session: " + reason.LFS.Words() + "."
+	item, ok := attentionItems(t, c.testEnv, c.member.ID, protocol.AttentionListParams{})[run]
+	if !ok || item.Request == nil || item.Request.ID != id || item.Request.CarryReason != newest || item.Since != since(&waited.CreatedAt) {
+		t.Fatalf("owner's Needs you item = %+v (shown %v); want the request %s saying %q, waiting since %s", item, ok, id, newest, since(&waited.CreatedAt))
+	}
+	var titles []string
+	for _, in := range c.runs.PendingInputs(run) {
+		if in.SessionID == domain.CarrySessionID {
+			titles = append(titles, in.ID+": "+in.Title)
+		}
+	}
+	if len(titles) != 1 || !strings.HasPrefix(titles[0], id+": ") || !strings.Contains(titles[0], newest) {
+		t.Fatalf("the shown carry requests are %q; want only %s, titled with %q", titles, id, newest)
+	}
+	shown := len(c.sessions.Pushes())
+	if again, err := c.svc.RequestStart(ctx, *c.run, reason.LFS); err != nil || again != id || len(c.sessions.Pushes()) != shown {
+		t.Fatalf("held again for the same reason: request %s, %v, %d shows; want %s and no new show", again, err, len(c.sessions.Pushes())-shown, id)
+	}
+	answer := func(request string) *protocol.Error {
+		raw, _ := json.Marshal(protocol.RunInputRespondParams{RunID: string(run), RequestID: request, OptionID: domain.SudoAllow})
+		answerCtx := context.WithValue(ctx, connIdentityKey{}, connIdentity{member: c.member.ID, device: "dev-laptop"})
+		_, perr := c.srv.dispatch(answerCtx, c.member.ID, protocol.MethodRunInputRespond, raw)
+		return perr
+	}
+	if perr := answer(first); perr == nil {
+		t.Fatal("an allow of the replaced start request was taken")
+	}
+	select {
+	case <-started.started:
+		t.Fatal("an allow of the replaced start request started the session")
+	default:
+	}
+	if perr := answer(id); perr != nil {
+		t.Fatalf("allow the newest start request: %v", perr)
+	}
+	select {
+	case got := <-started.started:
+		if got != run {
+			t.Fatalf("the allow started %s; want %s", got, run)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the allow of the newest start request started nothing")
+	}
+	notes := c.sessions.Notes()
+	if len(notes) == 0 || !strings.Contains(notes[len(notes)-1].Text, reason.LFS.Words()) {
+		t.Fatalf("the timeline notes are %+v; want the allow's note to name %q", notes, reason.LFS.Words())
+	}
+}

@@ -87,9 +87,11 @@ type CarryStore interface {
 	AllowedCarryRewrite(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, repository, ref, old, new string, notBefore time.Time) (string, error)
 	ConsumeCarryRewrite(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, repository, ref, old, new string, notBefore time.Time) (string, error)
 	// RaiseCarryStart stores start request r unless run's newest start
-	// request waits or was allowed at or after notBefore and not taken:
-	// then r becomes that one. It reports whether r was stored.
-	RaiseCarryStart(ctx context.Context, r *CarryRequest, notBefore time.Time) (bool, error)
+	// request waits for the same reason or was allowed at or after
+	// notBefore and not taken: then r becomes that one. One that waits for
+	// another reason is withdrawn as replaced and r, waiting since it, is
+	// stored. It reports whether r was stored and the id it replaced.
+	RaiseCarryStart(ctx context.Context, r *CarryRequest, notBefore time.Time) (bool, string, error)
 	// ConsumeCarryStart marks done run's newest start request when it was
 	// allowed at or after notBefore and returns its id, or "" when it was
 	// not: an allowance a newer start request followed is never taken.
@@ -700,29 +702,33 @@ func (d *DB) ConsumeCarryStart(ctx context.Context, run domain.RunID, notBefore 
 const newestStart = `SELECT id FROM carry_requests WHERE run_id = ?1 AND kind = 'unconfined_start'
 	ORDER BY created_at DESC, rowid DESC LIMIT 1`
 
-// RaiseCarryStart stores start request r unless run's newest start request
-// waits, or was allowed at or after notBefore and not taken: then r becomes
-// that request. It reports whether r was stored.
-func (d *DB) RaiseCarryStart(ctx context.Context, r *CarryRequest, notBefore time.Time) (bool, error) {
-	stored := false
+// RaiseCarryStart is CarryStore.RaiseCarryStart, in one transaction.
+func (d *DB) RaiseCarryStart(ctx context.Context, r *CarryRequest, notBefore time.Time) (bool, string, error) {
+	stored, replaced := false, ""
 	err := d.inTx(ctx, func(tx *sql.Tx) error {
 		current, err := scanCarryRequest(tx.QueryRowContext(ctx,
 			`SELECT `+carryRequestColumns+` FROM carry_requests WHERE id = (`+newestStart+`)
 			AND (state = 'waiting' OR state = 'allowed' AND decided_at >= ?2)`, r.RunID, notBefore.UnixNano()))
-		if err == nil {
+		switch {
+		case err == nil && current.State == "waiting" && current.Result != r.Result:
+			if _, err = tx.ExecContext(ctx, `UPDATE carry_requests SET state = 'withdrawn', result = 'replaced', decided_at = ? WHERE id = ?`,
+				r.CreatedAt.UnixNano(), current.ID); err != nil {
+				return err
+			}
+			replaced, r.CreatedAt = current.ID, current.CreatedAt
+		case err == nil:
 			*r = *current
 			return nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
+		case !errors.Is(err, sql.ErrNoRows):
 			return err
 		}
 		stored = true
 		return insertCarryRequest(ctx, tx, r)
 	})
 	if err != nil {
-		return false, fmt.Errorf("store: raise carry start request: %w", err)
+		return false, "", fmt.Errorf("store: raise carry start request: %w", err)
 	}
-	return stored, nil
+	return stored, replaced, nil
 }
 
 func (d *DB) FailCarryStart(ctx context.Context, run domain.RunID, failed string) error {

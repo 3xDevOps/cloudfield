@@ -309,9 +309,10 @@ func sessionName(run *domain.Run) string { return cmp.Or(run.Title, string(run.I
 // transaction that records it; hiding or announcing those once it is
 // recorded is logged when it fails, as the new request stands. A start
 // request is stored only when the run's newest start request neither waits
-// nor is an allowance within startWindow not taken; that allowance is
-// returned, not shown, as nothing waits on the owner, and the session is
-// started to take it.
+// for the same reason nor is an allowance within startWindow not taken;
+// that allowance is returned, not shown, as nothing waits on the owner, and
+// the session is started to take it. One that waits for another reason is
+// withdrawn as replaced by the new request, waiting since the first.
 func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 	run, err := s.sessions.Run(ctx, r.RunID)
 	if err != nil {
@@ -330,11 +331,17 @@ func (s *Service) Raise(ctx context.Context, r Request) (string, error) {
 	switch {
 	case r.Kind == RequestStart:
 		row.CreatedAt = s.now()
-		if _, err = s.store.RaiseCarryStart(ctx, &row, s.now().Add(-startWindow)); err != nil {
-			return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
+		_, replaced, rerr := s.store.RaiseCarryStart(ctx, &row, s.now().Add(-startWindow))
+		if rerr != nil {
+			return "", fmt.Errorf("carry: raise %s: %w", r.Kind, rerr)
 		}
 		if RequestState(row.State) == RequestAllowed {
 			return row.ID, s.startAllowance(ctx, r.RunID)
+		}
+		if replaced != "" {
+			if err = s.sessions.HideRequest(ctx, r.RunID, replaced); err != nil {
+				return "", fmt.Errorf("carry: raise %s: %w", r.Kind, err)
+			}
 		}
 	case r.Kind == RequestMerge:
 		row.CreatedAt = s.now()
