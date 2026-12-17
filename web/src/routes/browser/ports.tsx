@@ -125,7 +125,7 @@ function PortList({ runID, ports, available, onOpen }: {
                   aria-disabled={!available || undefined}
                   onClick={() => { if (available) onOpen(forward?.scheme ? `${forward.scheme}://${address}` : address) }}
                 >
-                  <span className="truncate font-code">{forward?.scheme && `${forward.scheme}://`}{address}</span>
+                  <span className="truncate font-code">{address}</span>
                   {port.process && <span className="min-w-0 truncate font-normal text-muted">{port.process}</span>}
                 </Button>
                 {!switchable && (
@@ -142,18 +142,19 @@ function PortList({ runID, ports, available, onOpen }: {
                 )}
               </div>
               {switchable && (
-                <div className="flex min-h-7 items-center gap-2 coarse:min-h-11 coarse:pr-2">
-                  <Label htmlFor={id} className="flex-1 cursor-pointer text-ui-sm">
-                    Forward to this computer<span className="sr-only">: port {port.port}</span>
+                <div className="flex min-w-0 flex-col">
+                  <Label htmlFor={id} className="flex min-h-6 cursor-pointer items-center gap-2 text-ui-sm coarse:min-h-11 coarse:pr-2">
+                    <span className="flex-1">Forward to this computer<span className="sr-only">: port {port.port}</span></span>
+                    {forwarding === port.port && <Spinner />}
+                    <Switch id={id} checked={!!forward} aria-busy={forwarding === port.port || undefined}
+                      className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                      disabled={!ports.forwards || (!!forward && !cap.hasLocal('forward.stop'))}
+                      aria-disabled={forwarding !== null || undefined}
+                      onCheckedChange={(on) => void toggle(port, !on)} />
                   </Label>
-                  {forwarding === port.port && <Spinner />}
-                  <Switch id={id} checked={!!forward} aria-busy={forwarding === port.port || undefined}
-                    disabled={!ports.forwards || (!!forward && !cap.hasLocal('forward.stop'))}
-                    aria-disabled={forwarding !== null || undefined}
-                    onCheckedChange={(on) => void toggle(port, !on)} />
+                  {forward && <ForwardLink forward={forward} />}
                 </div>
               )}
-              {forward && <ForwardLink forward={forward} />}
             </li>
           )
         })}
