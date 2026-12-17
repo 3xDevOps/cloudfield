@@ -703,6 +703,45 @@ func TestAStandardCodexStartedOverAShellIsManagedHoweverItsStartEnds(t *testing.
 	}
 }
 
+// A restarted server takes a Codex terminal for one on its app-server only
+// where its record or its last start command says so, not for one an older
+// server started without it.
+func TestARecoveredCodexTerminalStartedWithoutItsAppServerIsNotManaged(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newCodexEnv(t)
+	run, _ := e.launchOn(t, "codex")
+	entry := e.entryOf(run.ID)
+	e.sched.mu.Lock()
+	entry.appServer = false
+	sidecarErr := e.sched.writeSidecar(entry.sidecar())
+	e.sched.mu.Unlock()
+	if sidecarErr != nil {
+		t.Fatal(sidecarErr)
+	}
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := e.cfg
+	cfg.PTY = newFakePTY()
+	s2, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s2.Close() })
+	startScheduler(t, s2)
+	waitFor(t, "the recovered session", func() bool {
+		s2.mu.Lock()
+		defer s2.mu.Unlock()
+		return s2.runs[run.ID] != nil
+	})
+	s2.mu.Lock()
+	managed := s2.runs[run.ID].appServer
+	s2.mu.Unlock()
+	if managed {
+		t.Fatal("a terminal no start ran on its app-server was taken for a managed one")
+	}
+}
+
 // A Codex agent started over a shell with no connection connects although
 // the start's answer is lost, and takes messages through it.
 func TestAStandardCodexStartWithALostAnswerConnects(t *testing.T) {
