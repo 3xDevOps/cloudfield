@@ -95,6 +95,8 @@ jobs:
           cache: false
       - name: Installer regression scenarios
         run: ./scripts/install-test.ps1
+      - name: Defender check regression scenarios
+        run: ./scripts/windows-defender-test.ps1
 
   install:
     name: install (${{ matrix.shell }}, Node ${{ matrix.node }}, desktop ${{ matrix.desktop }})

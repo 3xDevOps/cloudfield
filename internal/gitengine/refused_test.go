@@ -289,19 +289,19 @@ func TestAVMSnapshotMarkedRefusedIsRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	ceiling := "the 2048-byte pack's check passed its 2h0m0s maximum"
-	_ = w.markNotCurrent(vmSnapshotFailed, "", ceiling, true)
+	_ = w.markNotCurrent(vmSnapshotFailed, "", ceiling, true, "")
 	if got := refusals.take(); len(got) != 1 || got[0].ended || got[0].reason != vmSnapshotFailed || got[0].reported != ceiling {
 		t.Fatalf("a refused VM snapshot recorded %+v; want the VM's words %q", got, ceiling)
 	}
-	_ = w.markNotCurrent(vmSnapshotFailed, "", "the session's objects are being checked; try again when the check ends", false)
+	_ = w.markNotCurrent(vmSnapshotFailed, "", "the session's objects are being checked; try again when the check ends", false, "")
 	if got := refusals.take(); len(got) != 0 {
 		t.Fatalf("a VM snapshot not marked refused recorded %+v; want nothing", got)
 	}
 
 	past := time.Now().UTC().Add(-time.Hour)
 	read := &vmWatch{e: e, run: "run-vm", notCurrent: &events.DiffNotCurrent{Since: past, Error: vmSnapshotFailed, Reported: ceiling, Refused: true}}
-	_ = read.markNotCurrent(vmSnapshotFailed, "", ceiling, true)
-	_ = read.markNotCurrent(vmSnapshotFailed, "", ceiling, true)
+	_ = read.markNotCurrent(vmSnapshotFailed, "", ceiling, true, "")
+	_ = read.markNotCurrent(vmSnapshotFailed, "", ceiling, true, "")
 	if got := refusals.take(); len(got) != 1 || !got[0].since.Equal(past) {
 		t.Fatalf("a refusal read back recorded %+v; want it once, since %s", got, past)
 	}

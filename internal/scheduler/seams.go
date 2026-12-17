@@ -72,6 +72,7 @@ type GitEngine interface {
 	// CreateNamedRunCheckoutAt is CreateRunCheckoutAt on exactly the
 	// branch a person named at launch (gitengine.Engine.CreateNamedRunCheckoutAt).
 	CreateNamedRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, branch, origin string, copyObjects bool) (checkoutPath, made string, err error)
+	CreateContinuingCheckout(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, prefix, working, origin string, copyObjects bool) (checkoutPath, backup string, err error)
 	// CheckLaunchBranch returns the branch name a launch on baseBranch in
 	// ws gives its session, or why it refuses it
 	// (gitengine.Engine.CheckLaunchBranch).

@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -52,7 +53,7 @@ func (s *Scheduler) conversationBrief(ctx context.Context, run *domain.Run) stri
 			fmt.Fprintf(&b, "- %q (%s):\n%s", m.ActorDisplayName, m.CreatedAt.UTC().Format(time.RFC3339), quoteBrief(m.Body))
 		}
 	}
-	fmt.Fprintf(&b, "\nBranch: %s\n", oneLine(run.Branch))
+	fmt.Fprintf(&b, "\nBranch: %s\n", oneLine(cmp.Or(run.WorkingBranch, run.Branch)))
 	if run.LastCommit != "" {
 		fmt.Fprintf(&b, "Last published commit: %s\n", run.LastCommit)
 	}
@@ -116,9 +117,9 @@ func (s *Scheduler) newSandboxLine(run *domain.Run, reopened gitengine.Reopened,
 	var b strings.Builder
 	b.WriteString(fromCloudfield + "This session now runs in a new sandbox.")
 	for _, c := range reopened {
-		branch, where := run.Branch, domain.PrimaryRepoPath
+		branch, where := cmp.Or(run.WorkingBranch, run.Branch), domain.PrimaryRepoPath
 		if i := slices.IndexFunc(run.Extras, func(r domain.RunRepo) bool { return r.Key == c.Key }); i >= 0 {
-			branch, where = run.Extras[i].Branch, run.Extras[i].Path
+			branch, where = cmp.Or(run.Extras[i].WorkingBranch, run.Extras[i].Branch), run.Extras[i].Path
 		}
 		at := c.At[:min(len(c.At), 12)]
 		switch c.How {

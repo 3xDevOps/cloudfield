@@ -4,14 +4,15 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -49,34 +50,57 @@ func TestProtectKeepsTheOwnersAndAnAdminsMessageQueuedBehindTheTurn(t *testing.T
 	}
 }
 
-// Deliver now on a protected session sends nothing, also for the owner and
-// an admin: their message stays queued, says why, and reaches the agent
-// when the turn ends.
-func TestDeliverNowOnAProtectedSessionLeavesTheOwnersAndAnAdminsMessageQueued(t *testing.T) {
+// The owner and an admin message a protected session: what they send while
+// it works waits behind the turn, and Deliver now hands it to the agent in
+// that turn, once.
+func TestAProtectedSessionTakesTheOwnersAndAnAdminsMessageAndDeliverNow(t *testing.T) {
 	t.Parallel()
 	for _, who := range []string{"owner", "admin"} {
 		t.Run(who, func(t *testing.T) {
 			t.Parallel()
 			body := "now, from the " + who
-			e, rt, run := workingACP(t)
+			e, _, run := workingACP(t)
 			room, send, _ := protectedRoomAs(t, e, run, keptSenders(t, e)[who])
-			id := queuedSend(t, send, body)
 			protect(t, e, room, run.ID)
+			id := queuedSend(t, send, body)
 			r, err := send(body, true)
-			if err != nil || r.Outcome != "" || r.Message.State != store.RoomMessageSent || r.Message.AgentDelivery != store.AgentQueued ||
-				!strings.Contains(r.NotDelivered, "protected sessions do not accept steering requests") {
-				t.Fatalf("deliver now = %+v, %+v, %v; want nothing sent and the queued row, not delivered because the session is protected", r, r.Message, err)
+			if err != nil || r.Outcome != acphost.OutcomeInjected || r.NotDelivered != "" || r.Message.ID != id || r.Message.AgentDelivery != store.AgentDelivered {
+				t.Fatalf("deliver now = %+v, %+v, %v; want the message delivered into the turn", r, r.Message, err)
 			}
-			if n := agentsGot(rt, body); n != 0 {
-				t.Fatalf("the agent got the %s's message %d times before the turn ended", who, n)
+			endTurnSendsNothing(t, e, run.ID, body)
+		})
+	}
+}
+
+// A protected session refuses a new message from a collaborator who is not
+// its owner, and from its owner made a viewer: nothing is stored or sent.
+func TestAProtectedSessionRefusesAMessageFromAMemberWhoMayNotSteerIt(t *testing.T) {
+	t.Parallel()
+	for _, who := range []string{"collaborator", "owner made a viewer"} {
+		t.Run(who, func(t *testing.T) {
+			t.Parallel()
+			body := "from the " + who
+			e, rt, run := workingACP(t)
+			sender := e.member.ID
+			if who == "collaborator" {
+				sender = addMember(t, e, "Lin", domain.RoleCollaborator).ID
+			}
+			room, send, _ := protectedRoomAs(t, e, run, sender)
+			protect(t, e, room, run.ID)
+			if who != "collaborator" {
+				if _, err := e.db.SetMemberRole(t.Context(), sender, domain.RoleViewer, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if r, err := send(body, false); !errors.Is(err, permissions.ErrDenied) {
+				t.Fatalf("send = %+v, %v; want refused", r.Message, err)
+			}
+			if _, err := e.db.GetRoomMessageByIdempotency(t.Context(), sender, run.ID, body); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("the refused message was stored: %v", err)
 			}
 			endTheTurn(t, e, run.ID)
-			waitFor(t, "the message delivered", func() bool {
-				m, err := e.db.GetRoomMessage(t.Context(), id)
-				return err == nil && m.State == store.RoomMessageSent && m.AgentDelivery == store.AgentDelivered
-			})
-			if n := agentsGot(rt, body); n != 1 {
-				t.Fatalf("the agent got the %s's message %d times, want once", who, n)
+			if n := agentsGot(rt, body); n != 0 {
+				t.Fatalf("the agent got the refused message %d times", n)
 			}
 		})
 	}

@@ -13,7 +13,6 @@ import { toRecord } from '@/store/runs'
 import type { RunPatch } from '@/lib/types'
 import { alice, bob, roomMessage, run, serverInfo, vera, workspace } from '@/test/fixtures'
 import { RouteParams } from '@/test/route-params'
-import { hintOn } from '@/test/tooltip'
 import { atViewport } from '@/test/viewport'
 
 /** A diff line by its text with its +, - or space marker, which sits in its own unselectable span. */
@@ -230,6 +229,19 @@ test('a binary file has no Open in Files link', () => {
   expect(screen.queryByRole('button', { name: 'logo.png' })).toBeNull()
 })
 
+test('a continued branch with no session edits does not claim to match its review target', () => {
+  seed({ ...ready, patch: '' })
+  useStore.setState({
+    runs: { [active.id]: toRecord({ ...active, working_branch: 'team/billing' }) },
+    capabilities: { gateway: 'local', methods: ['*'], ws: [] },
+  })
+  renderDiff()
+  expect(screen.getByRole('button', { name: 'Publish…' })).toBeTruthy()
+  expect(screen.getByText(/Nothing differs from the session start/)).toBeTruthy()
+  openCompare()
+  expect(screen.getByRole('option', { name: /All changes/ }).textContent).toContain('Against the session start @ abcdef1')
+})
+
 test('nothing changed is an empty state with nothing to publish', async () => {
   seed({ ...ready, patch: '' })
   useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: [] } })
@@ -310,7 +322,7 @@ test('a diff snapshot refetches the patch and adds no row to the Compare menu', 
   const rows = screen.getAllByRole('option')
   expect(rows).toHaveLength(1)
   expect(rows[0].textContent).toContain('All changes')
-  expect(rows[0].textContent).toContain('Against main @ abcdef1')
+  expect(rows[0].textContent).toContain('Against the merge base @ abcdef1')
 })
 
 test('messages and commits load from history when the view opens, newest first, and older ones on request', async () => {
@@ -454,7 +466,7 @@ test('Since the run started appears only once the base has moved past the fork p
   renderDiff()
   openCompare()
   const row = screen.getByRole('option', { name: /Since the session started/ })
-  expect(row.textContent).toContain('Against 1111111, where the session forked')
+  expect(row.textContent).toContain('Against starting commit 1111111')
   expect(row.title).toBe('Includes upstream work merged since.')
   fireEvent.click(row)
 
@@ -705,26 +717,36 @@ test('a snapshot arriving mid-fetch is answered by a second fetch', async () => 
   expect(useStore.getState().diffs[active.id].fetched).toBe(2)
 })
 
-test('a conflict chip names the file and the member and opens their run', async () => {
-  seed(ready)
-  useStore.setState({ overlaps: { [active.id]: [{ run_id: peerRun.id, member_id: bob.id, files: ['cmd/main.go', 'go.mod'] }] } })
-  render(<ConflictChips run={useStore.getState().runs[active.id]} />)
-
-  const chip = screen.getByRole('button', { name: /2 overlapping files with Bob/ })
-  expect(chip.textContent).toContain('main.go')
-  expect(await hintOn(chip)).toBe('cmd/main.go\ngo.mod\n\nalso being changed by Bob')
-
-  fireEvent.click(chip)
-  expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: peerRun.id } })
-})
-
-test('a conflict chip writes its file list out on a coarse pointer', () => {
+test('Changes opens a shared path on the other working branch, even with a different base', () => {
   atViewport(390, { pointer: 'coarse' })
   seed(ready)
-  useStore.setState({ overlaps: { [active.id]: [{ run_id: peerRun.id, member_id: bob.id, files: ['cmd/main.go', 'go.mod'] }] } })
-  render(<ConflictChips run={useStore.getState().runs[active.id]} />)
+  const other = toRecord({ ...peerRun, working_branch: 'team/upload', base_branch: 'release' })
+  useStore.setState({
+    runs: { ...useStore.getState().runs, [other.id]: other },
+    overlaps: { [active.id]: [{ run_id: other.id, member_id: alice.id, files: ['cmd/main.go', 'db/schema.sql'] }] },
+  })
+  renderDiff()
+  fireEvent.click(screen.getByRole('button', { name: '1 overlap' }))
+  const shared = within(screen.getByRole('dialog', { name: 'Shared files' }))
+  expect(shared.getByText('team/upload')).toBeTruthy()
+  expect(shared.getByText('release')).toBeTruthy()
+  fireEvent.click(shared.getByRole('button', { name: 'Open db/schema.sql in Bob’s changes' }))
+  expect(useStore.getState().route.params).toMatchObject({ runId: other.id, view: 'changes', file: 'db/schema.sql' })
+})
 
-  expect(screen.getByText('cmd/main.go go.mod - also being changed by Bob')).toBeTruthy()
+test('an open overlap disappears as soon as the other session finishes or becomes inaccessible', () => {
+  seed(ready)
+  const runs = useStore.getState().runs
+  useStore.setState({ overlaps: { [active.id]: [{ run_id: peerRun.id, member_id: bob.id, files: ['cmd/main.go'] }] } })
+  render(<ConflictChips run={runs[active.id]} />)
+  fireEvent.click(screen.getByRole('button', { name: '1 overlap' }))
+  expect(screen.getByText('cmd/main.go')).toBeTruthy()
+  act(() => useStore.setState({ runs: { ...runs, [peerRun.id]: toRecord({ ...peerRun, status: 'completed' }) } }))
+  expect(screen.queryByText('cmd/main.go')).toBeNull()
+  act(() => useStore.setState({ runs }))
+  expect(screen.getByRole('button', { name: '1 overlap' })).toBeTruthy()
+  act(() => useStore.setState({ runs: { [active.id]: runs[active.id] } }))
+  expect(screen.queryByRole('button', { name: '1 overlap' })).toBeNull()
 })
 
 it('sends an unknown run to the shared missing-run view', async () => {

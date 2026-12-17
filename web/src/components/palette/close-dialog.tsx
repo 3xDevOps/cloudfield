@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { CloseWarnings, useCloseCheck } from '@/components/close-warnings'
-import { Archive, GitMerge } from '@/components/icons'
+import { Archive, Check, GitMerge } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -20,7 +20,7 @@ import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
 import { isTerminal } from '@/store/runs'
 
-type Outcome = 'merged' | 'abandoned'
+type Outcome = 'completed' | 'merged' | 'abandoned'
 
 export function CloseDialog() {
   const returnFocus = useReturnFocus()
@@ -43,11 +43,17 @@ export function CloseDialog() {
       toast.info(closeChangedText)
       return
     }
-    void perform(closeCommand(runID, outcome))
+    if (outcome === 'completed') {
+      void perform({ id: 'complete', label: 'Mark complete', Icon: Check, done: 'Marked complete', perform: (d) => d.api.runReview(runID, 'complete') })
+    } else {
+      void perform(closeCommand(runID, outcome))
+    }
   }
 
-  const warned = closeWarned(check)
-  const variant = (outcome: Outcome) => (outcome === 'abandoned' ? (warned ? 'danger' : 'secondary') : warned ? 'secondary' : 'primary')
+  const canComplete = cap.hasMethod('run.review') && (run?.status === 'running' || run?.status === 'needs-attention')
+  const warned = closeWarned(check, 'completed')
+  const primary = canComplete ? 'completed' : 'merged'
+  const variant = (outcome: Outcome) => (outcome === 'abandoned' && warned ? 'danger' : warned || primary !== outcome ? 'secondary' : 'primary')
   const label = (outcome: Outcome) => (check ? `Close as ${outcome}` : 'Checking…')
 
   return (
@@ -59,13 +65,14 @@ export function CloseDialog() {
           event.preventDefault()
           cancel.current?.focus()
         }}
-        className="max-h-[calc(100dvh-2rem)] max-w-[min(560px,calc(100%-2rem))] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0">
+        className="max-h-[calc(100dvh-2rem)] max-w-[min(672px,calc(100%-2rem))] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0">
         <DialogHeader className="min-w-0 border-b px-3 py-3 pr-10 sm:px-4">
           <DialogTitle>Close this session?</DialogTitle>
           {run && <p className="truncate text-ui-sm font-medium" title={runLabel(run)}>{runLabel(run)}</p>}
           <DialogDescription>
-            The outcome is recorded and the session leaves the board. Its branch stays.
-            {run && !isTerminal(run.status) && ` Its work is committed to the branch, then its sandbox is removed with the files git ignores and the processes in it.${canResumeEnded({ mode: run.mode, status: 'abandoned' }, cap) ? ' Resume starts a new sandbox on the branch.' : ''}`}
+            Closing does not push, merge or close a pull request.
+            {canComplete && ' Mark complete to finish without reporting a merge or abandoning the task.'}
+            {run && !isTerminal(run.status) && ` Cloudfield saves the work, then removes the sandbox, including ignored files and running processes.${canResumeEnded({ mode: run.mode, status: 'abandoned' }, cap) ? ' Resume starts a new sandbox from the saved work.' : ''}`}
           </DialogDescription>
         </DialogHeader>
         <div className="flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto px-3 py-3 empty:hidden sm:px-4">
@@ -84,6 +91,11 @@ export function CloseDialog() {
             <GitMerge aria-hidden />
             {label('merged')}
           </Button>
+          {canComplete && (
+            <Button variant={variant('completed')} disabled={!check} onClick={() => finish('completed')}>
+              <Check aria-hidden /> Mark complete
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

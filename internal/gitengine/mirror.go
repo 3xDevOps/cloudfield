@@ -424,8 +424,9 @@ func (e *Engine) WorkspaceBranchCommit(ctx context.Context, ws domain.WorkspaceI
 	if err != nil {
 		return "", err
 	}
-	commit := readRefBestEffort(ctx, e, repo, ref)
-	if commit == "" {
+	// rev-parse can resolve a missing branch to a tag named refs/heads/...
+	commit, err := e.git(ctx, repo, "show-ref", "--verify", "--hash", ref)
+	if err != nil || !validObjectID(commit) {
 		return "", fmt.Errorf("gitengine: workspace branch %q has no commit", branch)
 	}
 	return commit, nil
@@ -544,6 +545,10 @@ func (e *Engine) configuredMirror(ctx context.Context, repo string) (string, int
 }
 
 func (e *Engine) fetchMirror(ctx context.Context, repo string, req MirrorRequest, incomingRef string) error {
+	return e.mirrorRemote(ctx, repo, req, mirrorBaseRef(req.Branch), incomingRef, nil)
+}
+
+func (e *Engine) mirrorRemote(ctx context.Context, repo string, req MirrorRequest, sourceRef, incomingRef string, listing *strings.Builder) error {
 	if req.Auth == domain.MirrorAuthGitHub && (req.GitHubToken == "" || strings.ContainsAny(req.GitHubToken, "\x00\r\n\t ")) {
 		return &mirrorFetchFailure{err: errors.New("GitHub credential unavailable"), output: "authentication failed"}
 	}
@@ -553,6 +558,9 @@ func (e *Engine) fetchMirror(ctx context.Context, repo string, req MirrorRequest
 		defer cancel()
 	}
 	if e.cfg.MirrorFetch != nil {
+		if listing != nil {
+			return errors.New("mirror fetch fixture has no remote listing")
+		}
 		return e.cfg.MirrorFetch(ctx, repo, req, incomingRef)
 	}
 	args := []string{"-C", repo, "-c", "safe.directory=*"}
@@ -594,11 +602,21 @@ func (e *Engine) fetchMirror(ctx context.Context, repo string, req MirrorRequest
 		}, " ")
 		env = append(env, "GIT_SSH_COMMAND="+ssh)
 	}
-	args = append(args, "fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", req.SourceURL, "+refs/heads/"+req.Branch+":"+incomingRef)
+	if listing != nil {
+		args = append(args, "ls-remote", "--heads", "--refs", "--sort=refname", req.SourceURL)
+		if sourceRef != "" {
+			args = append(args, sourceRef)
+		}
+	} else {
+		args = append(args, "fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", req.SourceURL, "+"+sourceRef+":"+incomingRef)
+	}
 	cmd := exec.CommandContext(ctx, e.cfg.GitPath, args...)
 	cmd.Env = env
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
+	if listing != nil {
+		cmd.Stdout = listing
+	}
 	// The fetch's transport helper outlives a killed git and keeps its
 	// output open, so the call would not return when ctx ends.
 	if err := runInProcessGroup(cmd); err != nil {
