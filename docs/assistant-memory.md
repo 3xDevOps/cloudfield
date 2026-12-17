@@ -191,8 +191,8 @@ level, `this is a temporary conversation`, `memory is off`), or at
 **Save rule** and **Dismiss**. **Save rule** saves exactly what the chip shows; the chip
 then reads `Rule saved · Enforced` or `Rule saved · I apply this myself and
 can miss it`, with **Undo** for 24 hours. A judged chip may offer
-**Enforce this** with the closest enforced rule. After a rule request, the
-conversation counts as `outside` until **New conversation**.
+**Enforce this** with the closest enforced rule. A rule request can lower
+the conversation to `outside` until **New conversation**.
 
 Only your own message in the Cloudfield app makes a rule: a request from a
 connector's turn is refused with `Rules come only from your own message in

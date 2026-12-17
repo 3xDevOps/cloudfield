@@ -387,11 +387,13 @@ func (c *memoryCaller) write(ctx context.Context, raw json.RawMessage) (any, err
 	w := memstore.Write{Kind: k, Slug: slug, Body: p.Body, Reason: p.Reason, ReasonBy: memstore.ByAssistant,
 		WrittenBy: memstore.ByAssistant, ChangedBy: memstore.ByAssistant, SourceKind: t.sourceKind, SourceRef: t.sourceRef,
 		Trust: level, State: state, WorkspaceID: ws, ExpectedVersion: cur.Version, FromConversation: !t.wake}
+	// An entry the member wrote, and one written at person, keep only a
+	// reason the member wrote.
+	members := exists && cur.Trust == memstore.LevelPerson
 	switch {
-	// A person-trust entry keeps only a reason the member wrote.
-	case level == memstore.LevelPerson && exists && cur.ReasonBy == memstore.ByPerson:
+	case (members || level == memstore.LevelPerson) && exists && cur.ReasonBy == memstore.ByPerson:
 		w.Reason, w.ReasonBy = cur.Reason, cur.ReasonBy
-	case level == memstore.LevelPerson || p.Reason == "":
+	case members || level == memstore.LevelPerson || p.Reason == "":
 		w.Reason, w.ReasonBy = "", ""
 	}
 	e, err := ms.PutMemoryEntry(ctx, c.m.id, w)
@@ -617,7 +619,13 @@ func (c *memoryCaller) read(ctx context.Context, raw json.RawMessage) (any, erro
 		st.readLevel = e.Trust
 	}
 	c.m.mem.mu.Unlock()
-	return protocol.AssistantMyMemoryReadResult{Entry: protocol.AssistantMemoryEntryFrom(e), Level: e.Trust}, nil
+	out := protocol.AssistantMemoryEntryFrom(e)
+	// The Assistant reads only a reason the member wrote, as MEMORY.md
+	// shows it.
+	if e.ReasonBy != memstore.ByPerson {
+		out.Reason, out.ReasonBy = "", ""
+	}
+	return protocol.AssistantMyMemoryReadResult{Entry: out, Level: e.Trust}, nil
 }
 
 func (c *memoryCaller) search(ctx context.Context, raw json.RawMessage) (any, error) {

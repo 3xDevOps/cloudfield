@@ -624,10 +624,12 @@ func TestAMembersEditKeepsOnlyTheirReason(t *testing.T) {
 	}
 }
 
-// The Assistant's write at person stores no reason of its own: a new entry
-// has none, and an entry whose reason the member wrote keeps it. At server
-// its reason is stored as its own.
-func TestAssistantWriteAtPersonKeepsOnlyTheMembersReason(t *testing.T) {
+// The Assistant's write at person, and its rewrite of an entry the member
+// wrote at any level, store no reason of its own: a new entry has none, and
+// an entry whose reason the member wrote keeps it. A rewrite at server is
+// stored at server trust, and the member's version stays in its history.
+// A new entry at server stores the Assistant's reason as its own.
+func TestAssistantWriteKeepsOnlyTheMembersReason(t *testing.T) {
 	for _, tc := range []struct {
 		level      contextlevel.Level
 		existingBy string
@@ -638,6 +640,8 @@ func TestAssistantWriteAtPersonKeepsOnlyTheMembersReason(t *testing.T) {
 		{level: contextlevel.Person, existingBy: memstore.ByPerson, reason: "the team agreed", by: memstore.ByPerson},
 		{level: contextlevel.Person, existingBy: memstore.ByAssistant},
 		{level: contextlevel.Server, reason: "the member said so", by: memstore.ByAssistant},
+		{level: contextlevel.Server, existingBy: memstore.ByPerson, reason: "the team agreed", by: memstore.ByPerson},
+		{level: contextlevel.Server, existingBy: memstore.ByAssistant},
 	} {
 		f := newStoreMemFixture(t)
 		if tc.existingBy != "" {
@@ -661,30 +665,80 @@ func TestAssistantWriteAtPersonKeepsOnlyTheMembersReason(t *testing.T) {
 		if e.Trust != protocol.ContextLevel(tc.level.String()) || e.Reason != tc.reason || e.ReasonBy != tc.by {
 			t.Errorf("write at %s over a reason by %q: trust %s reason %q by %q; want %q by %q", tc.level, tc.existingBy, e.Trust, e.Reason, e.ReasonBy, tc.reason, tc.by)
 		}
+		if tc.existingBy == "" {
+			continue
+		}
+		v, err := f.db.MemoryVersions(t.Context(), f.a.m.id, e.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(v) != 2 || v[1].Trust != memstore.LevelPerson || v[1].Body != "squash before merging" || v[0].WrittenBy != memstore.ByAssistant {
+			t.Errorf("write at %s over a reason by %q: versions %+v; want the Assistant's over the member's at person", tc.level, tc.existingBy, v)
+		}
 	}
 }
 
-// After a rule request, a server conversation counts as outside: its next
-// memory write is kept apart.
-func TestMemoryWriteAfterARuleRequestIsKeptApart(t *testing.T) {
-	f := newStoreMemFixture(t)
-	ws, _ := ownRun(t, f, f.a)
-	const words = "ask me about database migrations first"
-	f.a.mu.Lock()
-	f.a.msg.Text = words
-	f.a.mu.Unlock()
-	ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Server, Method: "start"})
-	var got protocol.PresentResult
-	err := ls.call(t, protocol.MethodAssistantPresent, map[string]any{"v": 1, "kind": "rule", "key": "k1", "subject": map[string]string{"workspace": string(ws.ID)},
-		"body": map[string]any{"words": words, "scope": map[string]string{"workspace": string(ws.ID)}, "predicate": map[string]any{"path_glob": []string{"**/migrations/**"}}}}, &got)
-	if err != nil || got.State != protocol.PresentParked {
-		t.Fatalf("rule request = %+v, %v; want parked", got, err)
+// A rule request can lower a server conversation to outside: one with a
+// predicate does, and the next memory write is kept apart; one without a
+// predicate leaves it at server.
+func TestARuleRequestCanLowerTheConversation(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		predicate bool
+		level     contextlevel.Level
+		state     memstore.State
+	}{
+		{"with a predicate", true, contextlevel.Outside, memstore.StateQuarantined},
+		{"without a predicate", false, contextlevel.Server, memstore.StateActive},
+	} {
+		f := newStoreMemFixture(t)
+		ws, _ := ownRun(t, f, f.a)
+		const words = "ask me about database migrations first"
+		f.a.mu.Lock()
+		f.a.msg.Text = words
+		f.a.mu.Unlock()
+		ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Server, Method: "start"})
+		body := map[string]any{"words": words, "scope": map[string]string{"workspace": string(ws.ID)}}
+		if tc.predicate {
+			body["predicate"] = map[string]any{"path_glob": []string{"**/migrations/**"}}
+		}
+		var got protocol.PresentResult
+		err := ls.call(t, protocol.MethodAssistantPresent, map[string]any{"v": 1, "kind": "rule", "key": "k1", "subject": map[string]string{"workspace": string(ws.ID)},
+			"body": body}, &got)
+		if err != nil || got.State != protocol.PresentParked {
+			t.Fatalf("%s: rule request = %+v, %v; want parked", tc.name, got, err)
+		}
+		if level := ls.level(t, f); level != tc.level {
+			t.Fatalf("%s: after the rule request the conversation is at %s; want %s", tc.name, level, tc.level)
+		}
+		if e := entry(t, f, f.a, ls.write(t, "lessons/a.md", "prefer rebasing").ID); e.State != tc.state || e.Trust != protocol.ContextLevel(tc.level.String()) {
+			t.Errorf("%s: write after the rule request: state %s trust %s; want %s at %s", tc.name, e.State, e.Trust, tc.state, tc.level)
+		}
 	}
-	if level := ls.level(t, f); level != contextlevel.Outside {
-		t.Fatalf("after a rule request the conversation is at %s; want outside", level)
-	}
-	if e := entry(t, f, f.a, ls.write(t, "lessons/a.md", "prefer rebasing").ID); e.State != memstore.StateQuarantined || e.Trust != protocol.ContextLevelOutside {
-		t.Errorf("write after a rule request: state %s trust %s; want quarantined at outside", e.State, e.Trust)
+}
+
+// The Assistant's read of an entry returns only a reason the member wrote:
+// a rule saved with the Assistant's summary reads back with none.
+func TestMemoryReadReturnsOnlyTheMembersReason(t *testing.T) {
+	for _, by := range []string{memstore.ByAssistant, memstore.ByPerson} {
+		f := newStoreMemFixture(t)
+		if _, err := f.db.PutMemoryEntry(t.Context(), f.a.m.id, memstore.Write{Kind: memstore.KindRule, Slug: "ask-migrations", Body: "ask me about migrations first",
+			Reason: "the release broke twice", ReasonBy: by, WrittenBy: memstore.ByPerson, SourceKind: memstore.SourceMessage,
+			Trust: memstore.LevelPerson, State: memstore.StateActive}); err != nil {
+			t.Fatal(err)
+		}
+		ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Server, Method: "start"})
+		var res protocol.AssistantMyMemoryReadResult
+		if err := ls.call(t, protocol.MethodAssistantMyMemoryRead, protocol.AssistantMyMemoryPathParams{Path: "rules/ask-migrations.md"}, &res); err != nil {
+			t.Fatal(err)
+		}
+		want, wantBy := "", ""
+		if by == memstore.ByPerson {
+			want, wantBy = "the release broke twice", memstore.ByPerson
+		}
+		if res.Entry.Reason != want || res.Entry.ReasonBy != wantBy {
+			t.Errorf("read of a rule with a reason by %s: reason %q by %q; want %q by %q", by, res.Entry.Reason, res.Entry.ReasonBy, want, wantBy)
+		}
 	}
 }
 
