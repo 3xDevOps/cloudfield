@@ -194,7 +194,7 @@ func (c *Client) StartTurn(ctx context.Context, text string) error {
 }
 
 func (c *Client) send(ctx context.Context, text string, steer bool) error {
-	thread, err := c.target(ctx)
+	thread, err := c.Conversation(ctx)
 	if err != nil {
 		return err
 	}
@@ -221,7 +221,7 @@ func (c *Client) send(ctx context.Context, text string, steer bool) error {
 			return fmt.Errorf("codex app-server: steer the running turn: %w", err)
 		}
 		// The turn ended before the steer reached it.
-		if thread, err = c.target(ctx); err != nil {
+		if thread, err = c.Conversation(ctx); err != nil {
 			return err
 		}
 	}
@@ -317,10 +317,10 @@ func (c *Client) read(ctx context.Context, id string) (thread, error) {
 	return res.Thread, nil
 }
 
-// target is the one main conversation the app-server has loaded, idle or
-// in a turn, read afresh: the app-server cannot say which conversation the
-// terminal shows, so with none or more than one there is no target.
-func (c *Client) target(ctx context.Context) (string, error) {
+// Conversation is the one main conversation the app-server has loaded, idle
+// or in a turn, read afresh: the app-server cannot say which conversation
+// the terminal shows, so with none or more than one there is none to send to.
+func (c *Client) Conversation(ctx context.Context) (string, error) {
 	loaded, err := acp.SendRequest[struct {
 		Data []string `json:"data"`
 	}](c.conn, ctx, "thread/loaded/list", struct{}{})

@@ -8,8 +8,10 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/codexapp"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
@@ -201,6 +203,7 @@ func (s *Scheduler) bootPrompt(run domain.RunID) (message, text string, settle f
 // the conversation is shut again stay parked, and so does one a terminal
 // did not take.
 func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
+	waited := false
 	for {
 		s.parkedMu.Lock()
 		// Read under the hold's lock: the unpark that follows a change
@@ -220,14 +223,32 @@ func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
 			return
 		}
 		next := p.prompts[0]
+		s.mu.Lock()
+		entry := s.runs[run]
+		enhanced := entry != nil && entry.launchMode != domain.LaunchTUI
+		codex := entry != nil && !enhanced && entry.appServer && next.member != nil
+		var started time.Time
+		if codex {
+			started = entry.agentStartedAt
+		}
+		s.mu.Unlock()
+		// The message stays held, and can be taken back, while Codex's
+		// connection comes up.
+		if codex && !waited {
+			s.parkedMu.Unlock()
+			s.appServer.awaitConversation(entry, started.Add(heldCodexWait), func() bool { return s.shut(run) })
+			waited = true
+			continue
+		}
 		p.prompts = p.prompts[1:]
 		s.startTransfer(run)
 		s.parkedMu.Unlock()
 		s.changedHold(run, next.prompt.MessageID)
-		s.mu.Lock()
-		entry := s.runs[run]
-		enhanced := entry != nil && entry.launchMode != domain.LaunchTUI
-		s.mu.Unlock()
+		if codex {
+			s.appServer.deliverHeld(next)
+			s.endTransfer(run)
+			continue
+		}
 		// The session's mode now, not when the prompt was held: after a
 		// switch to Enhanced the terminal runs a login shell.
 		if next.member == nil || enhanced {
@@ -289,6 +310,12 @@ func (s *Scheduler) typePrompt(ctx context.Context, entry *supervised, p parkedP
 	}
 	id, typed, stale := p.prompt.MessageID, false, false
 	err = admit(func() error {
+		s.mu.Lock()
+		codex := entry.appServer
+		s.mu.Unlock()
+		if codex {
+			return codexapp.ErrNoConversation
+		}
 		if takeErr := s.take(id); takeErr != nil {
 			return takeErr
 		}

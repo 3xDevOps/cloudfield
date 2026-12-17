@@ -255,9 +255,22 @@ precedence. Sending or clearing a draft removes its preview.
   A prompt the agent does not report still gets the message typed into it:
   Claude Code's permission prompts, and every prompt of an agent without
   [status reporting](harnesses.md#status-reporting).
-- Standard Codex takes the message through its app-server instead, as a new
-  turn when idle or a steer added to the running turn
+- Standard Codex that Cloudfield starts on its app-server, a managed Codex
+  session, takes the message through that connection instead, as a new turn
+  when idle or a steer added to the running turn
   ([Codex](harnesses.md#codex)). **Sent** then means Codex accepted it.
+  After the start command, a chat message reaches a managed Codex session
+  only through Codex's own connection, to the one main conversation
+  Cloudfield can identify there; when it cannot identify exactly one, the
+  message is refused. Chat is never typed into the terminal. With two
+  conversations loaded, the message is refused, never guessed. The row and
+  `cfd message` give the reason, `agent prompt was not sent: Cloudfield
+  could not identify one main Codex conversation in this session; open or
+  resume the conversation in the terminal, then send the message again`. A
+  message that waited for the agent or the sandbox keeps waiting for up to
+  120 seconds from the agent's start, then is sent through the connection
+  or reads **Not sent** with that reason. A send whose reply is lost reads
+  **Delivery uncertain**, not **Not sent**.
 - **Send to agent** in the **Changes** view sends your diff comments as one such
   message.
 - **Annotate** on a retained capture sends your notes on it as one such

@@ -571,7 +571,10 @@ attaches the Codex terminal to it with `codex --remote`. Cloudfield follows the
 same session through that app-server: Codex reports the start and end of each
 turn, and mail and your messages from the dashboard or `cfd message` arrive
 as a new turn when Codex is idle, or as a steer added to the running turn. They
-show in the terminal as prompts, under Cloudfield's attribution banner. Press
+show in the terminal as prompts, under Cloudfield's attribution banner.
+Nothing is typed into the terminal: a message Cloudfield cannot hand to one
+main conversation through the app-server is refused
+([Messages and notes](terminal.md#messages-and-notes)). Press
 Esc in the terminal to stop a turn, or run `cfd interrupt <session-id>`,
 which stops it through the app-server. Cloudfield loads no hooks into Standard
 Codex, so remove any copy of its hooks from `~/.codex/hooks.json`: it would

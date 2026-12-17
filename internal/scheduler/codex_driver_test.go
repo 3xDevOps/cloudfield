@@ -32,6 +32,8 @@ type codexRuntime struct {
 	servers  map[runtime.ID]*codexmock.Server
 	execs    []*acpExec
 	startErr error
+	// hold, when set, keeps each bridge from starting until it is closed.
+	hold chan struct{}
 }
 
 func (r *codexRuntime) StartExecTTY(context.Context, runtime.ID, runtime.ExecSpec) (runtime.ManagedExec, error) {
@@ -39,6 +41,12 @@ func (r *codexRuntime) StartExecTTY(context.Context, runtime.ID, runtime.ExecSpe
 }
 
 func (r *codexRuntime) StartExecPipe(_ context.Context, id runtime.ID, spec runtime.ExecSpec) (runtime.ManagedExec, error) {
+	r.mu.Lock()
+	hold := r.hold
+	r.mu.Unlock()
+	if hold != nil {
+		<-hold
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.startErr != nil {
@@ -627,6 +635,79 @@ func TestStandardCodexSendsChatOnlyToItsOneMainConversation(t *testing.T) {
 	defer e.pty.mu.Unlock()
 	if len(e.pty.injects) != 0 {
 		t.Fatalf("terminal injects = %+v, want nothing typed", e.pty.injects)
+	}
+}
+
+// Messages held while a Standard Codex agent was not running stay held,
+// and can be taken back, until the agent's restart connects to its
+// app-server, which then takes them in order; nothing is typed. The
+// restart attaches to the app-server also where the terminal last booted a
+// shell.
+func TestAStartedStandardCodexAgentTakesItsHeldMessagesThroughItsAppServer(t *testing.T) {
+	t.Parallel()
+	e, rt, coord := newCodexEnv(t)
+	sup := &fakeSupervisor{coord: coord}
+	e.rt.execHandler = sup.exec
+	run, _ := e.launchOn(t, "codex")
+	sup.run = run.ID
+	srv, _ := rt.bridge(t, 1)
+	dialed(t, srv, 1)
+	srv.StartThread("thread-1", false, "")
+	srv.SetStatus("thread-1", "idle")
+	waitFor(t, "the recorded session", func() bool {
+		r, err := e.db.GetRun(t.Context(), run.ID)
+		return err == nil && r.HarnessSessionID == "thread-1"
+	})
+	sup.setState("exited 0\n")
+	if err := e.sched.TerminalChanged(t.Context(), run.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.waitNotRunning(t, e.sched, run.ID, "the agent exited with code 0")
+	entry := e.entryOf(run.ID)
+	e.sched.mu.Lock()
+	entry.appServer = false
+	e.sched.mu.Unlock()
+	var d delivery
+	ids := map[string]string{}
+	for _, text := range []string{"first", "taken back", "second"} {
+		ids[text] = e.sending(t, run.ID, text)
+		outcome, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: text, MessageID: ids[text]}, false, d.of(text))
+		if err != nil || outcome != acphost.OutcomeQueued {
+			t.Fatalf("Inject(%q) = %q, %v; want it queued", text, outcome, err)
+		}
+	}
+	hold := make(chan struct{})
+	release := sync.OnceFunc(func() { close(hold) })
+	t.Cleanup(release)
+	rt.mu.Lock()
+	rt.hold = hold
+	rt.mu.Unlock()
+	if err := e.sched.Resume(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	time.Sleep(2 * appServerReconnectDelay)
+	if _, settled := d.got("first"); settled || !e.sched.TakeBackHeld(run.ID, ids["taken back"]) {
+		t.Fatal("the messages left the hold before the app-server connected")
+	}
+	rt.mu.Lock()
+	rt.hold = nil
+	rt.mu.Unlock()
+	release()
+	waitFor(t, "the held messages settled", func() bool {
+		_, one := d.got("first")
+		_, two := d.got("second")
+		return one && two
+	})
+	for _, text := range []string{"first", "second"} {
+		if err, _ := d.got(text); err != nil {
+			t.Fatalf("the held message %q: %v", text, err)
+		}
+	}
+	if got := promptTexts(t, append(srv.Requests("turn/start"), srv.Requests("turn/steer")...)); !slices.Equal(got, []string{"first", "second"}) {
+		t.Fatalf("turns and steers = %q, want the held messages in order", got)
+	}
+	if typed := e.pty.injected(); len(typed) != 0 {
+		t.Fatalf("terminal injects = %+v, want nothing typed", typed)
 	}
 }
 

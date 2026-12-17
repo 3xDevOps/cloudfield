@@ -484,7 +484,8 @@ func (s *Scheduler) startAgent(ctx context.Context, entry *supervised, actor dom
 		return err
 	}
 	s.mu.Lock()
-	entry.reporter, entry.idleWake = reporter, idleWake
+	// As writeTerminal: an agent the server steers runs on its app-server.
+	entry.reporter, entry.idleWake, entry.appServer = reporter, idleWake, profile.Capabilities.Steer
 	if b := entry.sideBoundary; !anew && b != nil && b.Previous == session {
 		// Resume explicitly reopened the retained conversation.
 		entry.sideBoundary = &standardSideBoundary{Since: b.Since}
