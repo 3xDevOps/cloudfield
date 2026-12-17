@@ -166,6 +166,10 @@ func newTestEnv(t *testing.T, mutate func(*Config)) *testEnv {
 	if cerr := db.CreateMember(ctx, e.member); cerr != nil {
 		t.Fatalf("create member: %v", cerr)
 	}
+	// The take of a member's room message reads their access from the store.
+	if cerr := db.GrantWorkspace(ctx, e.ws.ID, e.member.ID, ""); cerr != nil {
+		t.Fatalf("grant workspace: %v", cerr)
+	}
 
 	homes, err := memberhome.New(filepath.Join(dir, "homes"), filepath.Join(t.TempDir(), "home-caches"), nil)
 	if err != nil {

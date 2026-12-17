@@ -770,8 +770,9 @@ when its name, or the `name`, `key`, `variable` or `var` field beside it,
 has a word such as password, passwd, pwd, pass, passphrase, secret, token,
 key, auth, credential, cookie, session or private, or a joined form such as
 `apiKey`, but for a few listed fields that hold no secret: a file entry's
-`kind`, a session list's ids and sizes, a mirror's `auth` mode, and a
-Linear `url_key` or team `key`; a field a read marks as an environment
+`kind`, a session list's ids and sizes, a mirror's `auth` mode, a
+Linear `url_key` or team `key`, and a browser's `session_id`, the
+incarnation the next browser read names; a field a read marks as an environment
 reads `[secret]` whole, names and values, whatever it holds, `true`,
 `false` and `null` too. The lines of an array are judged together, so a value
 continued on later lines reads `[secret]` whole.
