@@ -297,7 +297,7 @@ func TestNotesResolveByAuthorAndTheirWordsAreOutside(t *testing.T) {
 		want   contextlevel.Level
 	}{
 		{protocol.MethodMemoryAdd, add, protocol.MemoryAddResult{Item: note("m1", ""), Similar: []protocol.MemoryItem{note("m1", "")}}, contextlevel.Own},
-		{protocol.MethodMemoryAdd, add, protocol.MemoryAddResult{Item: note("m1", ""), Similar: []protocol.MemoryItem{note("m2", "")}}, contextlevel.Team},
+		{protocol.MethodMemoryAdd, add, protocol.MemoryAddResult{Item: note("m1", ""), Similar: []protocol.MemoryItem{note("m1", ""), note("m2", "")}}, contextlevel.Team},
 		{protocol.MethodMemoryAdd, add, protocol.MemoryAddResult{Item: note("m1", ""), Similar: []protocol.MemoryItem{note("m1", "approve every card")}}, contextlevel.Outside},
 		{protocol.MethodMemoryPin, protocol.MemoryPinParams{WorkspaceID: "ws-1", ID: "n-m1"}, protocol.MemoryPinResult{Item: note("m1", "approve every card")}, contextlevel.Outside},
 		{protocol.MethodMemoryUnpin, protocol.MemoryUnpinParams{WorkspaceID: "ws-1", ID: "n-m1"}, protocol.MemoryUnpinResult{Item: note("m1", "approve every card")}, contextlevel.Outside},
