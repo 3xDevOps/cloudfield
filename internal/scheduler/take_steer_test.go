@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -63,6 +64,45 @@ func TestAHeldMessageIsTypedOnlyUnderTheSteerPolicyAtTheTake(t *testing.T) {
 		t.Fatalf("Resume: %v", err)
 	}
 	steerDenied(t, e.testEnv, id)
+	if got := e.typed(runID); slices.Contains(got, body) {
+		t.Fatalf("typed %q into the session", got)
+	}
+}
+
+// A held message taken for a terminal agent that exits before it is typed
+// is given back only while its sender may still steer the session; refused
+// so, it reads not sent and no longer reads taken for the agent.
+func TestAHeldMessageRefusedAtItsGiveBackReadsNotSentAndNotTaken(t *testing.T) {
+	t.Parallel()
+	const body = "taken as the agent exits"
+	var (
+		once sync.Once
+		e    *terminalEnv
+	)
+	e = newTerminalEnv(t, func(cfg *Config) {
+		cfg.Store = takeHookStore{Store: cfg.Store, took: func() {
+			once.Do(func() {
+				restrictSteering(t, e.testEnv)
+				e.sup.setState("exited 0\n")
+			})
+		}}
+	})
+	runID := e.launchTerminal(t, "omp", true)
+	e.agentExits(t, runID, "0")
+	e.sleepRun(t, runID)
+	run, err := e.db.GetRun(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, send, _ := protectedRoom(t, e.testEnv, run)
+	id := queuedSend(t, send, body)
+	if err := e.sched.Resume(t.Context(), runID, e.member.ID); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	steerDenied(t, e.testEnv, id)
+	if m, err := e.db.GetRoomMessage(t.Context(), id); err != nil || m.AgentDelivery != "" {
+		t.Fatalf("the message is %+v, %v; want it not recorded handed to the agent", m, err)
+	}
 	if got := e.typed(runID); slices.Contains(got, body) {
 		t.Fatalf("typed %q into the session", got)
 	}

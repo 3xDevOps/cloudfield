@@ -38,8 +38,9 @@ func (d *DB) SettleRoomMessageAgentDelivery(ctx context.Context, id string, fail
 		return false, err
 	}
 	// A message reads taken or delivered before the agent accepts it, so a
-	// refusal still settles it as not sent. One the agent accepted reads
-	// taken until the write handing it over records its end.
+	// refusal still settles it as not sent, no longer handed to the agent.
+	// One the agent accepted reads taken until the write handing it over
+	// records its end.
 	var res sql.Result
 	if failure == nil {
 		res, err = d.db.ExecContext(ctx, `UPDATE room_messages SET agent_delivery = CASE agent_delivery WHEN ? THEN ? ELSE ? END, updated_at = ?
@@ -50,7 +51,7 @@ func (d *DB) SettleRoomMessageAgentDelivery(ctx context.Context, id string, fail
 		if marshalErr != nil {
 			return false, fmt.Errorf("store: settle room message delivery failure: %w", marshalErr)
 		}
-		res, err = d.db.ExecContext(ctx, `UPDATE room_messages SET state = ?, failure = ?, updated_at = ?
+		res, err = d.db.ExecContext(ctx, `UPDATE room_messages SET state = ?, agent_delivery = '', failure = ?, updated_at = ?
 			WHERE id = ? AND state IN (?, ?) AND agent_delivery IN ('', ?, ?, ?)`,
 			RoomMessageNotSent, nullableJSON(failureJSON), now, id, RoomMessageSent, RoomMessageUncertain, AgentQueued, AgentTaken, AgentDelivered)
 	}
