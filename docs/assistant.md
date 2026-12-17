@@ -1261,6 +1261,10 @@ A one-off session reads what the need is about, and it never acts:
   **Needs you**. A refused action changes nothing for you: each need of
   that session stays under **Needs you** with its notification.
 
+With `assistant-actions` on as well, a one-off session acts no more than
+without it: its answers are still recorded as picks, and no action from
+its cards runs until you approve it.
+
 Nothing starts while the assistant is off or its
 [hold](#what-waits-when-you-turn-it-on-again) stands, while you
 [Pause](#grants-and-pause), in a workspace whose grant you revoked, while
