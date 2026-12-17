@@ -687,6 +687,10 @@ func (s *Service) runParked(m *member, id string, ready <-chan struct{}) {
 		return
 	}
 	srv := s.toolServer(m)
+	if card.Origin.Door == protocol.AssistantDoorWake {
+		// Its card was built with nothing assistant-actions adds.
+		srv.Actions = false
+	}
 	rpcErr := srv.Reachable(c.Method, c.Params)
 	if rpcErr == nil {
 		rpcErr = unchanged(ctx, srv, c)

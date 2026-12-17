@@ -654,6 +654,9 @@ func (h *Host) RemoveRunTranscripts(ctx context.Context, run domain.RunID) error
 		if err != nil {
 			return fmt.Errorf("ptyhost: find session transcript history: %w", err)
 		}
+		if err := os.RemoveAll(h.ItemLogPath(run) + ".images"); err != nil {
+			return fmt.Errorf("ptyhost: remove reply images: %w", err)
+		}
 		paths := append(archives, transcript, transcript+".next", checkpointPath(transcript), castRetentionPath(transcript), castRetentionPath(transcript)+".next", h.ItemLogPath(run), h.ItemLogPath(run)+".compact")
 		patterns := []string{
 			filepath.Join(h.cfg.TranscriptDir, "run-shell-"+name+"-*.cast"),

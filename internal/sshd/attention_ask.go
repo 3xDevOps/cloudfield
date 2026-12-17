@@ -89,6 +89,9 @@ func (s *Server) workspaceAsks(ctx context.Context, ws *domain.Workspace, actor 
 			if err = s.markExpiredPictures(ctx, q, q.Options, expired); err != nil {
 				return nil, err
 			}
+			if err = s.assistantPictures(ctx, q, q.Options); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return a, nil

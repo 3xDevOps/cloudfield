@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -218,6 +219,59 @@ func TestUnsupportedImagesNeverStartQueueOrSteer(t *testing.T) {
 				t.Fatalf("unsupported image sent an extra prompt: %d", prompts)
 			}
 		})
+	}
+}
+
+func TestReplyImageErrorStaysInTheReplyWithoutHostPaths(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "claude"))
+	m.onPrompt = func(m *mockAgent, _ promptCall) (any, *acp.RequestError) {
+		m.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{
+			"type": "image", "mimeType": "image/png", "data": "eA==",
+		}})
+		return map[string]any{"stopReason": "end_turn"}, nil
+	}
+	s, rec := startMock(t, m, Config{SaveImage: func(string) (Content, error) {
+		return Content{}, &fs.PathError{Op: "write", Path: "/private/transcript", Err: fs.ErrPermission}
+	}})
+	if _, err := s.Prompt(t.Context(), textPrompt("draw"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	rec.waitIdle(t)
+	for _, msg := range ofKind(items(t, s), KindMessage) {
+		if msg.Message.Role == "assistant" && len(msg.Message.Attachments) == 1 && msg.Message.Attachments[0].Text == fs.ErrPermission.Error() {
+			return
+		}
+	}
+	t.Fatal("expected the storage refusal without its server path")
+}
+
+func TestLargeReplyImageKeepsTurnOrder(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "codex"))
+	const size = 4 * (((8 << 20) + 2) / 3)
+	m.onPrompt = func(m *mockAgent, _ promptCall) (any, *acp.RequestError) {
+		m.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{
+			"type": "image", "mimeType": "image/png", "data": strings.Repeat("A", size-1) + "=",
+		}})
+		m.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": "Done."}})
+		return map[string]any{"stopReason": "end_turn"}, nil
+	}
+	s, rec := startMock(t, m, Config{SaveImage: func(data string) (Content, error) {
+		if len(data) != size {
+			t.Errorf("image ended at %d bytes", len(data))
+		}
+		return Content{Type: "image", URI: "aether://reply/large"}, nil
+	}})
+	if _, err := s.Prompt(t.Context(), textPrompt("draw"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-rec.idle:
+	case <-time.After(30 * time.Second):
+		t.Fatal("large image blocked the turn")
+	}
+	messages := ofKind(items(t, s), KindMessage)
+	if len(messages) < 3 || len(messages[1].Message.Attachments) != 1 || messages[1].Message.Attachments[0].URI != "aether://reply/large" || messages[2].Message.Text != "Done." {
+		t.Fatalf("lost image or following text: %d message items", len(messages))
 	}
 }
 
