@@ -679,7 +679,7 @@ export function RunDetails({ run, shown, agent, agentName, room, nav, inset, not
   notesWide: boolean
   pullRequest: RunPullRequest
 }) {
-  const requests = useRunRequests(run)
+  const requests = useRunRequests(run, agent.localControl)
   const waiting = requests.inputs.length + requests.sudo.length + requests.sessionRequests.length + requests.steers.length + requests.questions.length
   const now = useClock()
   const condition = useStore((s) => needsYou(run, stateContextOf(s, now))?.id)
