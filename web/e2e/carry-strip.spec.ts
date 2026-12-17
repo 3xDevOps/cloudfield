@@ -5,7 +5,7 @@
 // device answered as a conflict, and a refusal shown as the server says it.
 
 import type { Page } from '@playwright/test'
-import { lines, plantCarried, runID, strip } from './carry-strip'
+import { expectOrdinaryText, lines, plantCarried, runID, strip } from './carry-strip'
 import { expect, test } from './fixtures'
 
 test.use({ colorScheme: 'dark' })
@@ -89,6 +89,13 @@ test('a session started before setup is carried by Carry this one', async ({ pag
   await expect(bar.getByText(lines.fallback, { exact: false })).toBeVisible()
   expect(plant.sent.at(-1)).toEqual({ method: 'assistant.carry.adopt', params: { run_ids: [runID] } })
   await expect(bar.getByRole('button')).toHaveText(['Ask me first on this one', 'Take over'])
+
+  plant.carry = { mode: 'off', version: 0, ordinary: true }
+  await page.reload()
+  await expect(bar.getByText(lines.ordinary)).toBeVisible()
+  await expectOrdinaryText(bar)
+  await page.mouse.move(0, 0)
+  await page.screenshot({ path: testInfo.outputPath('carry-strip-ordinary-1280.png'), animations: 'disabled' })
 })
 
 test('a change another device made is answered as a conflict, and the strip then shows the tree as it is', async ({ page, aether }) => {
@@ -128,9 +135,9 @@ test('the strip says a carried session\'s Assistant is paused, and counts the tr
   await page.goto(url)
   const bar = strip(page)
   await expect(bar.getByText(`${lines.paused}: it answers nothing · cannot merge · with 2 subsessions · resume it with cloudfield grant resume`)).toBeVisible()
-  const command = bar.getByText('cloudfield grant resume')
-  expect(await command.evaluate((el) => el.getClientRects().length), 'the command on one line').toBe(1)
-  await expect(bar.getByRole('button')).toHaveText(['Ask me first on this one', 'Let this one merge', 'Take over'])
+  const command = bar.getByRole('button', { name: 'Copy cloudfield grant resume' })
+  expect((await command.boundingBox())!.height, 'the command on one line').toBeLessThan(28)
+  await expect(bar.getByRole('button', { name: /^(?!Copy )/ })).toHaveText(['Ask me first on this one', 'Let this one merge', 'Take over'])
   expect(await overflowX(page)).toBe(0)
   await page.mouse.move(0, 0)
   await page.screenshot({ path: testInfo.outputPath('carry-strip-paused-1280.png'), animations: 'disabled' })
@@ -156,10 +163,10 @@ test('a fallback session that runs unconfined says it runs with the owner\'s Git
 
 test('the strip names each Pause that holds and who resumes it', async ({ page, aether }, testInfo) => {
   const { url, plant } = await plantCarried(page, aether,
-    { mode: 'confined', mark: 'carried', version: 1, liftable: true, paused: true, paused_by: ['workspace'], paused_workspace: 'acme' })
+    { mode: 'confined', mark: 'carried', version: 1, liftable: true, paused: true, paused_by: ['workspace'], paused_workspace: 'shop' })
   await page.goto(url)
   const bar = strip(page)
-  await expect(bar.getByText(`${lines.pausedWorkspace}: it answers nothing · cannot merge · a workspace admin resumes them with cloudfield grant resume --workspace acme`)).toBeVisible()
+  await expect(bar.getByText(`${lines.pausedWorkspace}: it answers nothing · cannot merge · a workspace admin resumes them with cloudfield grant resume --workspace shop`)).toBeVisible()
   await page.mouse.move(0, 0)
   await page.screenshot({ path: testInfo.outputPath('carry-strip-paused-workspace-1280.png'), animations: 'disabled' })
 
@@ -169,13 +176,16 @@ test('the strip names each Pause that holds and who resumes it', async ({ page, 
   await page.mouse.move(0, 0)
   await page.screenshot({ path: testInfo.outputPath('carry-strip-paused-server-1280.png'), animations: 'disabled' })
 
-  plant.carry = { ...plant.carry!, paused_by: ['own', 'workspace', 'server'], paused_workspace: 'acme' }
+  plant.carry = { ...plant.carry!, paused_by: ['own', 'workspace', 'server'], paused_workspace: 'shop' }
   await page.reload()
-  await expect(bar.getByText(`${lines.paused}: it answers nothing · cannot merge · resume it with cloudfield grant resume · ` +
-    'a workspace admin resumes them with cloudfield grant resume --workspace acme · a super admin resumes them with cloudfield grant resume --server')).toBeVisible()
-  for (const command of await bar.locator('code').all()) {
-    expect(await command.evaluate((el) => el.getClientRects().length), 'each command on one line').toBe(1)
+  await expect(bar.getByText(`${lines.paused}: it answers nothing · cannot merge`)).toBeVisible()
+  const tops = []
+  for (const [text, command] of [['Resume it with', 'cloudfield grant resume'], ['A workspace admin resumes them with', 'cloudfield grant resume --workspace shop'],
+    ['A super admin resumes them with', 'cloudfield grant resume --server']]) {
+    await expect(bar.getByText(`${text} ${command}`)).toBeVisible()
+    tops.push((await bar.getByRole('button', { name: `Copy ${command}` }).boundingBox())!.y)
   }
+  expect(new Set(tops).size, 'one line per Pause').toBe(3)
   expect(await overflowX(page)).toBe(0)
   await page.mouse.move(0, 0)
   await page.screenshot({ path: testInfo.outputPath('carry-strip-paused-all-1280.png'), animations: 'disabled' })

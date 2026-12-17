@@ -4,7 +4,7 @@
 // on a row below it, in reach and outside any menu, and a tap changes the
 // tree's mark.
 
-import { lines, plantCarried, runID, strip } from './carry-strip'
+import { expectOrdinaryText, lines, plantCarried, runID, strip } from './carry-strip'
 import { expect, test } from './mobile'
 
 test.use({ colorScheme: 'dark' })
@@ -56,11 +56,11 @@ for (const width of [360, 430]) {
   test(`the phone strip names each Pause that holds, each command on its own line, and an unconfined session's login, at ${width}px`, async ({ page, aether }, testInfo) => {
     await page.setViewportSize({ width, height: 844 })
     const { url, plant } = await plantCarried(page, aether,
-      { mode: 'confined', mark: 'carried', version: 1, liftable: true, paused: true, paused_by: ['own', 'workspace', 'server'], paused_workspace: 'acme' })
+      { mode: 'confined', mark: 'carried', version: 1, liftable: true, paused: true, paused_by: ['own', 'workspace', 'server'], paused_workspace: 'shop' })
     await page.goto(url)
     const bar = strip(page)
     await expect(bar.getByText(`${lines.paused}: it answers nothing · cannot merge`)).toBeVisible()
-    for (const text of ['Resume it with cloudfield grant resume', 'A workspace admin resumes them with cloudfield grant resume --workspace acme',
+    for (const text of ['Resume it with cloudfield grant resume', 'A workspace admin resumes them with cloudfield grant resume --workspace shop',
       'A super admin resumes them with cloudfield grant resume --server']) {
       await expect(bar.getByText(text)).toBeVisible()
     }
@@ -82,6 +82,12 @@ for (const width of [360, 430]) {
     await expect(bar.getByText(`${lines.unconfined} · a repository uses Git LFS`)).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
     await page.screenshot({ path: testInfo.outputPath(`carry-strip-unconfined-${width}.png`), animations: 'disabled' })
+
+    plant.carry = { mode: 'off', version: 0, ordinary: true }
+    await page.reload()
+    await expect(bar.getByText(lines.ordinary)).toBeVisible()
+    await expectOrdinaryText(bar)
+    await page.screenshot({ path: testInfo.outputPath(`carry-strip-ordinary-${width}.png`), animations: 'disabled' })
   })
 }
 

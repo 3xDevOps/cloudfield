@@ -463,8 +463,8 @@ line covers too. Only you see it.
 - `Carried, but Assistants are paused on this server: it answers nothing · cannot merge · a super admin resumes them with cloudfield grant resume --server`
 
   When more than one Pause holds, the line starts with the first of yours,
-  the workspace's and the server's, and names who resumes each. On a phone
-  each command is on its own line.
+  the workspace's and the server's, and names who resumes each, one line
+  per Pause, as on a phone. Click or tap a command to copy it.
 - `Your Assistant asks you first on this one`
 - `You took this over. Your Assistant does nothing here.`
 - `Not carried: started before you set up your Assistant`, on a live session

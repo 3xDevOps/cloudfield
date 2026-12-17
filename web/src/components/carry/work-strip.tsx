@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { registerSlot, type RunSlotProps } from '@/components/slots'
-import { Sparkles } from '@/components/icons'
+import { Copy, Sparkles } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { Code } from '@/components/ui/code'
 import { api } from '@/lib/api'
+import { copyText } from '@/lib/clipboard'
 import { useIsMobile } from '@/lib/breakpoints'
 import { message } from '@/lib/format'
 import type { CarryMark, RunCarryState } from '@/lib/types'
@@ -17,6 +17,10 @@ interface StripLine {
   state: string
   rest: string
   mayMerge?: boolean
+  /** The sandbox runs with the owner's GitHub login, which is shown apart after rest. */
+  login?: boolean
+  /** Words after the login. */
+  after?: string
   /** Each Pause that holds: who resumes it, and the command they run. */
   resumes?: Resume[]
 }
@@ -53,7 +57,8 @@ function stripLine(carry: RunCarryState): StripLine | null {
   // A lift lets a tree merge only while it is confined: one that started again unconfined keeps its lift and asks.
   const mayMerge = Boolean(carry.lifted_at) && carry.mode === 'confined'
   // An unconfined sandbox holds the owner's GitHub login and merges with it.
-  const merges = carry.unconfined ? ' · runs with your GitHub login' : mayMerge ? '' : ' · cannot merge'
+  const login = Boolean(carry.unconfined)
+  const merges = login || mayMerge ? '' : ' · cannot merge'
   if (carry.still_carried) {
     return { state: 'This session started as a carried session and still runs as one.', rest: ' Its merges come to you as requests on Needs you.' }
   }
@@ -66,12 +71,12 @@ function stripLine(carry: RunCarryState): StripLine | null {
       return { state: 'Your Assistant asks you first on this one', rest: '', mayMerge }
     case 'carried':
       if (carry.paused_by?.length) {
-        return { state: pausedState[carry.paused_by[0]], rest: `: it answers nothing${merges}`, mayMerge, resumes: carry.paused_by.map((by) => resumeOf(carry, by)) }
+        return { state: pausedState[carry.paused_by[0]], rest: `: it answers nothing${merges}`, mayMerge, login, resumes: carry.paused_by.map((by) => resumeOf(carry, by)) }
       }
       if (mayMerge) return { state: 'Carried by your Assistant', rest: '', mayMerge }
       if (carry.mode === 'confined') return { state: 'Carried by your Assistant', rest: ': answers routine questions and one-time permissions · cannot merge' }
       if (carry.mode === 'fallback') {
-        return { state: 'Carried by your Assistant', rest: `: answers only with this session's own default${merges}${carry.reason ? ` · ${carry.reason}` : ''}` }
+        return { state: 'Carried by your Assistant', rest: `: answers only with this session's own default${merges}`, login, after: carry.reason ? ` · ${carry.reason}` : '' }
       }
   }
   return null
@@ -119,6 +124,7 @@ export function WorkStrip({ run }: RunSlotProps) {
   if (!line) return null
   const subsessions = carry.subsessions ?? 0
   const paused = Boolean(line.resumes) && !unsure
+  const stacked = mobile || (line.resumes?.length ?? 0) > 1
 
   const read = (done: (failed?: unknown) => void) =>
     readCarryTree(useStore, api, run.id).then(() => done(), (failed: unknown) => done(failed))
@@ -166,11 +172,21 @@ export function WorkStrip({ run }: RunSlotProps) {
             <span className="min-w-0">
               <span className={paused ? 'text-state-needs-you' : 'text-text'}>{line.state}</span>
               {line.rest}
+              {line.login && <> · <span className="text-text">runs with your GitHub login</span></>}
+              {line.after}
               {line.mayMerge && <> · <span className="text-state-needs-you">may merge</span></>}
               {subsessions > 0 && ` · with ${subsessions} ${subsessions === 1 ? 'subsession' : 'subsessions'}`}
-              {line.resumes?.map(({ who, command }) => mobile
-                ? <span key={command} className="block">{who.charAt(0).toUpperCase()}{who.slice(1)} <Code className="select-all whitespace-nowrap">{command}</Code></span>
-                : <span key={command}> · {who} <Code className="select-all whitespace-nowrap">{command}</Code></span>)}
+              {line.resumes?.map(({ who, command }) => {
+                const copy = (
+                  <Button variant="quiet" size="sm" hint="Copy command" aria-label={`Copy ${command}`} className="max-w-full items-start whitespace-normal text-left" onClick={(event) => void copyText(command, event.currentTarget)}>
+                    <span className="min-w-0 break-words font-code">{command}</span>
+                    <Copy aria-hidden />
+                  </Button>
+                )
+                return stacked
+                  ? <span key={command} className="block">{who.charAt(0).toUpperCase()}{who.slice(1)} {copy}</span>
+                  : <span key={command}> · {who} {copy}</span>
+              })}
             </span>
           )}
         </p>
@@ -184,7 +200,7 @@ export function WorkStrip({ run }: RunSlotProps) {
           ))}
         </div>
       </div>
-      {carry.ordinary && !unsure && <p className="text-ui-sm text-muted">Until its next start it runs with your GitHub login and your Assistant answers only with this session's own default; from its next start it runs in a restricted sandbox and cannot merge until you allow it.</p>}
+      {carry.ordinary && !unsure && <p className="max-w-[68ch] pl-5 text-ui-sm text-muted">Until its next start it runs with your GitHub login and your Assistant answers only with this session's own default; from its next start it runs in a restricted sandbox and cannot merge until you allow it.</p>}
       {carry.locked && !unsure && <p className="text-ui-sm text-muted">{carry.locked}</p>}
       {error && <p role="alert" className="break-words text-ui-sm text-state-failed">{error}</p>}
     </div>
