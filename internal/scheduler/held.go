@@ -158,7 +158,8 @@ func (s *Scheduler) TakeBackHeld(run domain.RunID, message string) bool {
 // bootPrompt takes the oldest message held for run's Standard session out
 // of the hold, to ride as the prompt of the command its new sandbox boots,
 // and returns its room message id and text. The message is taken for the
-// agent first; one the take refuses is told why and the next is tried.
+// agent first, which its row then says; one the take refuses is told why
+// and the next is tried.
 // settle is told once whether the agent's command took it: it then counts
 // as delivered, and otherwise is given back to the front of the hold, which
 // its row says again, or told why the give-back was refused.
@@ -184,6 +185,7 @@ func (s *Scheduler) bootPrompt(run domain.RunID) (message, text string, settle f
 			}
 			continue
 		}
+		s.changedHold(run, id)
 		var once sync.Once
 		return id, p.prompt.TextWithAttachments(), func(rode bool) {
 			once.Do(func() { s.settleBoot(run, p, rode) })

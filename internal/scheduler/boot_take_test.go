@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -317,4 +319,70 @@ func TestAFailedStartGivesTheMessageBackOnlyUnderTheSteerPolicy(t *testing.T) {
 			waitCause(t, e.testEnv, owners, store.CauseSandbox, store.AgentQueued)
 		})
 	}
+}
+
+// Every client reads a message sent from the moment it goes on the start
+// command, and waiting for the sandbox again once a failed start gives it
+// back: the room publishes the row in each of those states.
+func TestAMessageOnTheStartCommandIsPublishedTakenAndGivenBack(t *testing.T) {
+	t.Parallel()
+	e, run := bootEnv(t)
+	r, err := e.db.GetRun(t.Context(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var (
+		mu        sync.Mutex
+		id        string
+		published []string
+	)
+	record := func(ev events.Event) {
+		p, ok := ev.Payload.(events.RoomMessagePayload)
+		mu.Lock()
+		defer mu.Unlock()
+		if !ok || id == "" || p.MessageID != id {
+			return
+		}
+		m, err := e.db.GetRoomMessage(context.Background(), id)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		published = append(published, string(m.AgentDelivery)+"/"+m.Cause)
+	}
+	last := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(published) == 0 {
+			return ""
+		}
+		return published[len(published)-1]
+	}
+	_, send, _ := protectedRoomAs(t, e.testEnv, r, e.member.ID, func(cfg *collab.Config) { cfg.Bus = gatedBus{Bus: e.bus, gate: record} })
+	sent := queuedSend(t, send, "on the command")
+	mu.Lock()
+	id = sent
+	mu.Unlock()
+	creating, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	e.rt.createHook = func() {
+		once.Do(func() {
+			close(creating)
+			<-release
+			e.rt.mu.Lock()
+			e.rt.createErr = errors.New("fake runtime: no room to create")
+			e.rt.mu.Unlock()
+		})
+	}
+	resumed := make(chan error, 1)
+	go func() { resumed <- e.sched.Resume(t.Context(), run, e.member.ID) }()
+	<-creating
+	if got := last(); got != string(store.AgentTaken)+"/" {
+		close(release)
+		t.Fatalf("while the message is on the start command the last published row is %q; want it taken", got)
+	}
+	close(release)
+	<-resumed
+	want := string(store.AgentQueued) + "/" + store.CauseSandbox
+	waitFor(t, "the given-back row published", func() bool { return last() == want })
 }
