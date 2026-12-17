@@ -362,10 +362,10 @@ func TestDirectTCPIPRunSharesRelayAndRechecksEveryChannel(t *testing.T) {
 	if _, err := e.store.RevokeAccountShare(t.Context(), e.member.ID, member.ID); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = client.OpenChannel("direct-tcpip", ssh.Marshal(payload))
+	_, _, afterRevoke := client.OpenChannel("direct-tcpip", ssh.Marshal(payload))
 	var refused *ssh.OpenChannelError
-	if !errors.As(err, &refused) || refused.Reason != ssh.Prohibited {
-		t.Fatalf("forward after account share revoked = %v, want prohibited", err)
+	if !errors.As(afterRevoke, &refused) || refused.Reason != ssh.Prohibited {
+		t.Fatalf("forward after account share revoked = %v, want prohibited", afterRevoke)
 	}
 	_ = client.Close()
 	eventually(t, "the idle relay to stop on disconnect", func() bool { return svc.stops() == 1 })
@@ -450,10 +450,10 @@ func TestRunForwardOnlyUsesTheSandboxInterfaceWhenNoLoopbackSiteAnswers(t *testi
 	// sending the private channel type directly.
 	nested := mustDialRunSSH(t, e, e.signer)
 	payload.DestHost = "localhost"
-	_, _, err = nested.OpenChannel(devexec.SessionTCPIP, ssh.Marshal(payload))
+	_, _, privateErr := nested.OpenChannel(devexec.SessionTCPIP, ssh.Marshal(payload))
 	var refused *ssh.OpenChannelError
-	if !errors.As(err, &refused) || refused.Reason != ssh.UnknownChannelType {
-		t.Fatalf("private relay channel over SSH = %v, want unknown channel", err)
+	if !errors.As(privateErr, &refused) || refused.Reason != ssh.UnknownChannelType {
+		t.Fatalf("private relay channel over SSH = %v, want unknown channel", privateErr)
 	}
 }
 

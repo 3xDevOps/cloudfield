@@ -123,7 +123,8 @@ it is interrupted.
 
 In the desktop app or `cfd gui`, start a website in your session or ask the
 agent to. The dashboard forwards detected websites in your running sessions
-to this computer, even with **Browser** closed. In **Browser > Ports**, copy
+to this computer, even with **Browser** closed. This needs a current server
+and an HTML page or redirect in response to `HEAD /`. In **Browser > Ports**, copy
 the local address or open it in your own browser. If `localhost:5173` is
 busy, Cloudfield chooses a free port and shows the actual address. Each
 session keeps its own forward. Stopping the forward in the row leaves it off
@@ -133,9 +134,9 @@ session's own `127.0.0.1` or `::1` too. You don't have to bind to `0.0.0.0`.
 
 On the desktop, pick a forwarded site in a fresh **Browser** pane to open a
 local preview shared with the agent. If a server browser is already open,
-**Preview locally** opens the site afresh; it doesn't copy logins or form
+**Desktop** opens the site afresh; it doesn't copy logins or form
 entries. **Annotate** picks elements on the shared page. **Take over** gives
-you control. Click outside the pane to give it back. **Use server**, closing
+you control. Click outside the pane to give it back. **Server browser**, closing
 the pane or disconnecting ends the local preview. The server browser has its
 own tabs and cookies. Use it for sites outside the session.
 
@@ -470,8 +471,9 @@ who started each terminal in `started_by` (`run_agent` or `member`).
 Development control changes
 use `dev.control.*` and reconnect, not interactive primary-agent attach.
 
-`dev.port.list` takes `{"run_id":"..."}` and returns the TCP ports listening
-in the session's network namespace, lowest first:
+`dev.port.list` takes `{"run_id":"..."}`. Set `owned_only` to `true` for
+automatic discovery to stop when you hand the session off. It returns the TCP
+ports listening in the session's network namespace, lowest first:
 
 ```json
 {"ports":[{"port":5173,"address":"::1","process":"node"},

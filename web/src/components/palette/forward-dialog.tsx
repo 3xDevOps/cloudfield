@@ -34,7 +34,7 @@ export function ForwardDialog() {
   const runID = target?.startsWith('run:') ? target.slice('run:'.length) : null
   const place = runID ? 'the session' : 'your environment'
 
-  const site = runID && cap.hasLocal('forward.site')
+  const loopback = runID && cap.hasLocal('forward.site')
 
   const start = async () => {
     if (!target) return
@@ -50,11 +50,10 @@ export function ForwardDialog() {
       if (runID && cap.hasMethod('dev.port.list')) {
         const { ports } = await api.devPortList({ run_id: runID })
         const listening = ports.find((item) => item.port === value)
-        if (!site && listening && runOnly(listening)) throw new Error(runOnlyReason(listening))
+        if (!loopback && listening && runOnly(listening)) throw new Error(runOnlyReason(listening))
         if (!listening) setSilent(value)
       }
-      if (site) await api.localForwardSite(target, value)
-      else await api.localForwardStart(target, value)
+      await api.localForwardStart(target, value)
       refreshForwards()
     } catch (err) {
       setSilent(null)
@@ -112,7 +111,7 @@ export function ForwardDialog() {
               onChange={(event) => setPort(event.target.value)}
             />
             <p id="forward-port-help" className="text-ui-sm leading-4 text-muted">
-              {site ? 'If the port is busy on this computer, Cloudfield picks another local port.' : 'A forward reaches a server listening on 0.0.0.0, not one bound to 127.0.0.1.'}
+              {loopback ? 'Forward any TCP service to the same port on this computer. For websites, Browser > Ports picks a free port automatically.' : 'A forward reaches a server listening on 0.0.0.0, not one bound to 127.0.0.1.'}
             </p>
           </div>
           {(error || status?.error) && (

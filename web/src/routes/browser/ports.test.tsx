@@ -163,6 +163,16 @@ describe('opening a port on this computer', () => {
     expect(api.localForwardStart).not.toHaveBeenCalled()
   })
 
+  it('keeps the sandbox interface address when opening a forwarded site in the server browser', async () => {
+    useStore.setState({ capabilities: { ...local, local: ['forward.site', 'forward.status', 'forward.stop'] } })
+    vi.mocked(api.devPortList).mockResolvedValue({ ports: [{ ...served, address: '172.17.0.2' }] })
+    vi.spyOn(api, 'localForwardStatus').mockResolvedValue({ forwards: [{ target: 'run:run_1', port: 8000, local_port: 48111, scheme: 'http', conns: 0 }] })
+    render(<BrowserView {...shared} runID="run_1" />)
+    await screen.findByRole('link', { name: 'http://localhost:48111' })
+    fireEvent.click(screen.getByRole('button', { name: 'Open 172.17.0.2:8000, python3.12' }))
+    await waitFor(() => expect(api.devBrowserOpen).toHaveBeenCalledWith(expect.objectContaining({ url: 'http://172.17.0.2:8000' })))
+  })
+
   it('names the address of a port only the run can reach instead of forwarding it', async () => {
     render(<BrowserView {...shared} runID="run_1" />)
     await listed()

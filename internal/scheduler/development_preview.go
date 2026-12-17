@@ -26,6 +26,7 @@ type desktopPreview struct {
 	*browser.Preview
 	container runtime.ID
 	cancel    context.CancelFunc
+	opened    bool // protected by the run's browser mutation lock
 }
 
 func (d *developmentState) preview(id domain.RunID) *desktopPreview {
@@ -54,7 +55,8 @@ func (d *developmentState) bindPreviewInput(leases *control.Service, id domain.R
 		if p == nil || p.Session() != session {
 			return nil
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		// A browser wait already on the wire can occupy the channel for 30s.
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
 		if err := p.ReleaseInput(ctx, session); err != nil {
 			// A release that couldn't be confirmed fences this incarnation.
@@ -99,7 +101,7 @@ func (s *Scheduler) ServePreview(ctx context.Context, id domain.RunID, principal
 	d := s.developmentState()
 	lock := d.lock(id)
 	lock.Lock()
-	err = s.cfg.Control.Admit(string(id), func() error {
+	admitErr := s.cfg.Control.Admit(string(id), func() error {
 		if err := check(ctx); err != nil {
 			return err
 		}
@@ -112,8 +114,8 @@ func (s *Scheduler) ServePreview(ctx context.Context, id domain.RunID, principal
 		return nil
 	})
 	lock.Unlock()
-	if err != nil {
-		return err
+	if admitErr != nil {
+		return admitErr
 	}
 	p.Serve(ctx)
 	cancel()

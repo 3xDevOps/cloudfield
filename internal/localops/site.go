@@ -7,11 +7,14 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/http/httputil"
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -48,7 +51,9 @@ func siteTransport(port int, dial func() (io.ReadWriteCloser, error)) *http.Tran
 // or following redirects. A TLS endpoint may answer plain HTTP with 400.
 // Only this header-only probe tolerates a self-signed development certificate;
 // browsers still negotiate TLS end to end and apply their own trust policy.
-func DetectSite(ctx context.Context, port int, dial func() (io.ReadWriteCloser, error)) string {
+// Automatic discovery requires a page, not merely an HTTP management API.
+// Retry reports an inconclusive check, not a service speaking another protocol.
+func DetectSite(ctx context.Context, port int, dial func() (io.ReadWriteCloser, error), requirePage bool) (scheme string, retry bool) {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	transport := siteTransport(port, dial)
@@ -59,9 +64,12 @@ func DetectSite(ctx context.Context, port int, dial func() (io.ReadWriteCloser, 
 	addr := "localhost:" + strconv.Itoa(port)
 	for _, scheme := range []string{"http", "https"} {
 		if ctx.Err() != nil {
-			break
+			return "", true
 		}
-		req, _ := http.NewRequestWithContext(ctx, http.MethodHead, scheme+"://"+addr+"/", nil)
+		var received atomic.Bool
+		trace := &httptrace.ClientTrace{GotFirstResponseByte: func() { received.Store(true) }}
+		req, _ := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), http.MethodHead, scheme+"://"+addr+"/", nil)
+		req.Header.Set("Accept", "text/html,application/xhtml+xml")
 		res, err := transport.RoundTrip(req)
 		if err != nil {
 			// A TLS listener can drop the plaintext connection. Do not
@@ -69,14 +77,25 @@ func DetectSite(ctx context.Context, port int, dial func() (io.ReadWriteCloser, 
 			if errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) {
 				continue
 			}
-			break
+			return "", !received.Load() || ctx.Err() != nil
 		}
 		_ = res.Body.Close()
-		if res.StatusCode != http.StatusBadRequest || scheme == "https" {
-			return scheme
+		code := res.StatusCode
+		if code == http.StatusBadRequest && scheme == "http" {
+			continue
 		}
+		if requirePage {
+			mime, _, _ := strings.Cut(res.Header.Get("Content-Type"), ";")
+			mime = strings.TrimSpace(mime)
+			page := code >= 200 && code < 300 && (strings.EqualFold(mime, "text/html") || strings.EqualFold(mime, "application/xhtml+xml"))
+			redirect := code >= 300 && code < 400 && res.Header.Get("Location") != ""
+			if !page && !redirect {
+				return "", code >= 500 || code == http.StatusRequestTimeout || code == http.StatusTooManyRequests
+			}
+		}
+		return scheme, false
 	}
-	return ""
+	return "", true
 }
 
 // A forwarded HTTP site sees the same loopback authority on requests,

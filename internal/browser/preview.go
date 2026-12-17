@@ -24,6 +24,7 @@ type Preview struct {
 	gate      chan struct{}
 	replies   chan previewReply
 	done      chan struct{}
+	stop      func()
 	sequence  uint64
 	mu        sync.Mutex
 	session   string
@@ -39,6 +40,10 @@ type previewReply struct {
 
 func NewPreview(conn io.ReadWriteCloser, authorize func(context.Context) error) *Preview {
 	p := &Preview{conn: conn, authorize: authorize, gate: make(chan struct{}, 1), replies: make(chan previewReply, 1), done: make(chan struct{}), session: "preview-" + uuid.NewString()}
+	p.stop = sync.OnceFunc(func() {
+		close(p.done)
+		_ = p.conn.Close()
+	})
 	p.gate <- struct{}{}
 	return p
 }
@@ -52,11 +57,10 @@ func (p *Preview) Session() string {
 // Serve reads even while idle: the last page may disappear without another
 // request. Closing the channel fences every outstanding call, without replay.
 func (p *Preview) Serve(ctx context.Context) {
-	defer close(p.done)
-	defer func() { _ = p.conn.Close() }()
-	stop := context.AfterFunc(ctx, func() { _ = p.conn.Close() })
+	defer p.stop()
+	stop := context.AfterFunc(ctx, p.stop)
 	defer stop()
-	timer := time.AfterFunc(10*time.Second, func() { _ = p.conn.Close() })
+	timer := time.AfterFunc(10*time.Second, p.stop)
 	err := json.NewEncoder(p.conn).Encode(protocol.DevStreamResponse{OK: true, SessionID: p.Session()})
 	timer.Stop()
 	if err != nil {
@@ -90,6 +94,11 @@ func (p *Preview) exchange(ctx context.Context, req Request) (previewReply, erro
 	case <-p.done:
 		return reply, ErrUnavailable
 	}
+	select {
+	case <-p.done:
+		return reply, ErrUnavailable
+	default:
+	}
 	if req.SessionID != p.Session() {
 		return reply, &Error{Code: "stale_target", Message: "the desktop preview changed"}
 	}
@@ -107,7 +116,7 @@ func (p *Preview) exchange(ctx context.Context, req Request) (previewReply, erro
 	}
 	// Drain an admitted command even when a viewer goes away. A timeout,
 	// unlike a viewer disconnect, fences the whole transport.
-	timer := time.AfterFunc(35*time.Second, func() { _ = p.conn.Close() })
+	timer := time.AfterFunc(35*time.Second, p.stop)
 	defer timer.Stop()
 	if err := json.NewEncoder(p.conn).Encode(command); err != nil {
 		return reply, fmt.Errorf("send desktop preview command: %w", err)
@@ -118,7 +127,7 @@ func (p *Preview) exchange(ctx context.Context, req Request) (previewReply, erro
 		return reply, ErrUnavailable
 	}
 	if reply.ID != command.ID {
-		_ = p.conn.Close()
+		p.stop()
 		return reply, errors.New("unexpected desktop preview reply")
 	}
 	if reply.Error != nil {
@@ -136,6 +145,9 @@ func (p *Preview) exchange(ctx context.Context, req Request) (previewReply, erro
 func (p *Preview) Do(ctx context.Context, req Request) (Result, error) {
 	if err := req.Validate(); err != nil {
 		return Result{}, err
+	}
+	if req.Operation == "select_option" && req.Values == nil {
+		req.Values = []string{}
 	}
 	reply, err := p.exchange(ctx, req)
 	if err != nil {

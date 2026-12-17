@@ -398,7 +398,7 @@ func (s *Scheduler) CallDevelopment(ctx context.Context, id domain.RunID, p cont
 	case strings.HasPrefix(method, "dev.artifact."):
 		result, err = s.developmentArtifact(id, method, raw, auth)
 	case method == protocol.MethodDevPortList:
-		result, err = s.developmentPorts(ctx, id, raw)
+		result, err = s.developmentPorts(ctx, id, p, raw)
 	default:
 		return nil, errors.New("unknown development method")
 	}
@@ -502,6 +502,14 @@ func (s *Scheduler) developmentControl(ctx context.Context, id domain.RunID, p c
 		})
 		if acquireErr != nil {
 			return nil, acquireErr
+		}
+		// Native input begins with the lease itself. Admit it now so a
+		// subsequent takeover fences it even without an intervening RPC.
+		if surface.Kind == control.SurfaceBrowser && p.Kind == control.PrincipalMember && strings.HasPrefix(surface.Incarnation, "preview-") {
+			if err := s.cfg.Control.AdmitSurface(string(id), surface, p, current.SessionID, current.Generation, auth); err != nil {
+				_ = s.cfg.Control.ReleaseSurface(string(id), surface, p, current.SessionID, current.Generation, func() error { return nil })
+				return nil, err
+			}
 		}
 		return protocol.DevControlAcquireResult{DevControlStatusResult: protocol.DevControlStatusResult{Surface: req.Surface, Controller: controllerDTO(&current)}, Displaced: controllerDTO(displaced)}, nil
 	case protocol.MethodDevControlRelease:

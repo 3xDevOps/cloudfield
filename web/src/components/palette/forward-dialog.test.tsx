@@ -78,19 +78,16 @@ describe('forward dialog', () => {
     )
   })
 
-  it('forwards a loopback listener through the site relay and shows the assigned local address', async () => {
+  it('forwards raw TCP independently of the mapped websites already shown', async () => {
     useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: [], local: ['forward.start', 'forward.site', 'forward.status', 'forward.stop'] } })
-    forwardMocks.localForwardSite.mockImplementationOnce(async () => {
-      const mapped = { target: 'run:run_1', port: 5173, local_port: 48112, scheme: 'https' }
-      forwardMocks.localForwardStatus.mockResolvedValue({ forwards: [{ ...mapped, conns: 0 }] })
-      return { ...mapped, state: 'active' }
-    })
+    forwardMocks.devPortList.mockResolvedValue({ ports: [{ port: 5432, address: '127.0.0.1', process: 'postgres' }] })
+    forwardMocks.localForwardStatus.mockResolvedValue({ forwards: [{ target: 'run:run_1', port: 5173, local_port: 48112, scheme: 'https', conns: 0 }] })
     render(<ForwardDialog />)
-    forward('5173')
     const link = await screen.findByRole('link', { name: 'https://localhost:48112' })
     expect(link.getAttribute('href')).toBe('https://localhost:48112')
-    expect(api.localForwardSite).toHaveBeenCalledWith('run:run_1', 5173)
-    expect(api.localForwardStart).not.toHaveBeenCalled()
+    forward('5432')
+    await waitFor(() => expect(api.localForwardStart).toHaveBeenCalledWith('run:run_1', 5432))
+    expect(api.localForwardSite).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
     expect(api.localForwardStop).toHaveBeenCalledWith('run:run_1', 5173)
   })
@@ -105,6 +102,7 @@ describe('forward dialog', () => {
   })
 
   it('forwards a port nothing listens on yet and says so', async () => {
+    useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: [], local: ['forward.start', 'forward.site', 'forward.status', 'forward.stop'] } })
     render(<ForwardDialog />)
 
     forward('3000')

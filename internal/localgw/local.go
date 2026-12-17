@@ -109,6 +109,8 @@ type localState struct {
 	raw          []byte
 	sync         *localops.SyncManager
 	forward      *localops.ForwardManager
+	forwardCtx   context.Context
+	endForwards  context.CancelFunc
 	watches      map[string]*siteWatch
 	stoppedSites map[siteKey]bool
 	edge         edgeLogin
@@ -370,10 +372,7 @@ func (g *Gateway) adoptLink(result cli.LinkResult, requested string) *protocol.E
 		_ = result.Conn.Close()
 		return &protocol.Error{Code: protocol.CodeInternal, Message: err.Error()}
 	}
-	g.local.mu.Lock()
-	g.local.cacheConfig(result.Config)
-	g.local.mu.Unlock()
-	g.cfg.Backend.Relink(result.Config, result.Conn)
+	g.moveTo(result.Config, result.Conn)
 	return nil
 }
 
@@ -467,6 +466,10 @@ func (g *Gateway) localLinkSwitch(_ *http.Request, body []byte) (any, *protocol.
 func (g *Gateway) moveTo(target cli.Config, conn *cli.Conn) {
 	g.local.mu.Lock()
 	g.local.cacheConfig(target)
+	if g.local.endForwards != nil {
+		g.local.endForwards()
+		g.local.forwardCtx, g.local.endForwards = nil, nil
+	}
 	for _, watch := range g.local.watches {
 		watch.cancel()
 	}
@@ -915,6 +918,25 @@ func (g *Gateway) localSyncStatus(*http.Request, []byte) (any, *protocol.Error) 
 	}{Sessions: sessions}, nil
 }
 
+// A channel open that was interrupted by Relink can finish on the new
+// connection. Never send the old listener's bytes down such a channel.
+func (g *Gateway) forwardDial(ctx context.Context, target string, port uint32) func() (io.ReadWriteCloser, error) {
+	return func() (io.ReadWriteCloser, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		stream, err := g.cfg.Backend.Forward(target, port)
+		if err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			_ = stream.Close()
+			return nil, err
+		}
+		return stream, nil
+	}
+}
+
 func (g *Gateway) localForwardStart(_ *http.Request, body []byte) (any, *protocol.Error) {
 	var params struct {
 		Target string `json:"target"`
@@ -931,9 +953,13 @@ func (g *Gateway) localForwardStart(_ *http.Request, body []byte) (any, *protoco
 	}
 	g.local.switching.RLock()
 	defer g.local.switching.RUnlock()
-	err := g.local.forward.Ensure(params.Target, int(params.Port), func() (io.ReadWriteCloser, error) {
-		return g.cfg.Backend.Forward(params.Target, params.Port)
-	})
+	g.local.mu.Lock()
+	if g.local.forwardCtx == nil {
+		g.local.forwardCtx, g.local.endForwards = context.WithCancel(g.ctx)
+	}
+	dial := g.forwardDial(g.local.forwardCtx, params.Target, params.Port)
+	g.local.mu.Unlock()
+	err := g.local.forward.Ensure(params.Target, int(params.Port), dial)
 	if err != nil {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}
 	}

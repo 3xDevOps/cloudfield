@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,7 +24,7 @@ func TestDesktopPreviewAgentAndMemberShareOnlyTheLiveGuest(t *testing.T) {
 	owner := control.Principal{Kind: control.PrincipalMember, MemberID: run.MemberID}
 	allow := func(context.Context) error { return nil }
 	server, desktop := net.Pipe()
-	defer desktop.Close()
+	defer func() { _ = desktop.Close() }()
 	if err := desktop.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -40,6 +42,7 @@ func TestDesktopPreviewAgentAndMemberShareOnlyTheLiveGuest(t *testing.T) {
 		t.Fatalf("second host replaced the first: %v", err)
 	}
 	page := browser.Page{SessionID: ack.SessionID, PageID: "guest", PageRevision: 1, ViewportID: "viewport", Width: 900, Height: 600, URL: "http://localhost:5173/"}
+	var releases atomic.Int32
 	go func() {
 		var opened bool
 		for {
@@ -64,6 +67,14 @@ func TestDesktopPreviewAgentAndMemberShareOnlyTheLiveGuest(t *testing.T) {
 				r.Page = &page
 				r.Element = &browser.Element{Selector: "button#save", Name: "Save"}
 			case "release-input":
+				releases.Add(1)
+			case "select_option":
+				if cmd.Request.Values == nil || len(cmd.Request.Values) != 0 {
+					t.Error("clearing a selection requires an empty array")
+				}
+				r.Page = &page
+			case "reset":
+				opened = false
 			default:
 				t.Errorf("unexpected browser operation: %s", cmd.Request.Operation)
 			}
@@ -98,14 +109,27 @@ func TestDesktopPreviewAgentAndMemberShareOnlyTheLiveGuest(t *testing.T) {
 		t.Fatalf("annotation on agent's page: %+v", inspected)
 	}
 	surface := protocol.DevSurface{Kind: "browser", ID: "browser", Incarnation: ack.SessionID}
-	memberCall(protocol.MethodDevControlAcquire, protocol.DevControlAcquireParams{DevControlStatusParams: protocol.DevControlStatusParams{Surface: surface}, ControlSessionID: "my-desktop", Takeover: true, ExpectedGeneration: result.Control.ControlGeneration})
-	raw, err := json.Marshal(protocol.DevBrowserActionParams{DevBrowserPageTarget: target, DevControlFence: result.Control, Action: "text", Text: "stale input"})
-	if err != nil {
-		t.Fatal(err)
+	lease := memberCall(protocol.MethodDevControlAcquire, protocol.DevControlAcquireParams{DevControlStatusParams: protocol.DevControlStatusParams{Surface: surface}, ControlSessionID: "my-desktop", Takeover: true, ExpectedGeneration: result.Control.ControlGeneration}).(protocol.DevControlAcquireResult)
+	before := releases.Load()
+	second := memberCall(protocol.MethodDevControlAcquire, protocol.DevControlAcquireParams{DevControlStatusParams: protocol.DevControlStatusParams{Surface: surface}, ControlSessionID: "another-device", Takeover: true, ExpectedGeneration: lease.Controller.ControlGeneration}).(protocol.DevControlAcquireResult)
+	if releases.Load() == before {
+		t.Fatal("native input was not revoked on takeover without an intervening action")
+	}
+	memberCall(protocol.MethodDevBrowserAction, protocol.DevBrowserActionParams{DevBrowserPageTarget: target, DevControlFence: second.Controller.DevControlFence, Action: "select_option", NodeID: "choice"})
+	raw, marshalErr := json.Marshal(protocol.DevBrowserActionParams{DevBrowserPageTarget: target, DevControlFence: result.Control, Action: "text", Text: "stale input"})
+	if marshalErr != nil {
+		t.Fatal(marshalErr)
 	}
 	var refusal *protocol.Error
 	if _, err := s.HandleAgent(ctx, run.ID, protocol.MethodDevBrowserAction, raw); !errors.As(err, &refusal) || refusal.Code != protocol.CodeConflict {
 		t.Fatalf("agent was not fenced after human takeover: %v", err)
+	}
+	reset := memberCall(protocol.MethodDevBrowserReset, protocol.DevBrowserResetParams{DevBrowserTarget: target.DevBrowserTarget, DevControlFence: second.Controller.DevControlFence}).(protocol.DevBrowserResetResult)
+	if reset.SessionID == ack.SessionID {
+		t.Fatal("reset retained the old partition")
+	}
+	if _, retryErr := s.HandleAgent(ctx, run.ID, protocol.MethodDevBrowserOpen, json.RawMessage(`{"control_session_id":"agent-controller","url":"http://localhost:5173/"}`)); retryErr == nil || !strings.Contains(retryErr.Error(), "already initialized") {
+		t.Fatalf("bootstrap after reset = %v", retryErr)
 	}
 	_ = desktop.Close()
 	select {

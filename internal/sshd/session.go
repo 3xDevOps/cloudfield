@@ -114,7 +114,13 @@ func (s *Server) handleSession(ctx context.Context, member domain.MemberID, nc s
 			case protocol.SubsystemTerminal:
 				handler = func() { s.serveTerminal(ctx, member, st, sshConn{Channel: ch, abort: abortConn}) }
 			case protocol.SubsystemDevPreview:
-				handler = func() { s.servePreview(ctx, member, sshConn{Channel: ch, abort: abortConn}) }
+				closed := make(chan struct{})
+				defer close(closed)
+				handler = func() {
+					s.servePreview(ctx, member, &previewConn{
+						sshConn: sshConn{Channel: ch, abort: abortConn}, cancel: cancel, closed: closed,
+					})
+				}
 			case protocol.SubsystemDevBrowser:
 				handler = func() { s.serveDevelopmentBrowser(ctx, member, sshConn{Channel: ch, abort: abortConn}) }
 			case protocol.SubsystemDevArtifact:

@@ -193,7 +193,11 @@ func (m *ForwardManager) stop(target string, port int, siteOnly bool) error {
 	key := forwardKey{target: target, port: port}
 	m.mu.Lock()
 	entry, ok := m.sessions[key]
-	if !ok || (siteOnly && entry.scheme == "") {
+	if siteOnly && (!ok || entry.scheme == "") {
+		m.mu.Unlock()
+		return nil
+	}
+	if !ok {
 		m.mu.Unlock()
 		return fmt.Errorf("localops: no forward for target %s port %d", target, port)
 	}

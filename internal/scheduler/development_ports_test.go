@@ -12,6 +12,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -84,6 +85,36 @@ func TestListeningScriptFindsThisProcess(t *testing.T) {
 	want := protocol.DevPort{Port: listener.Addr().(*net.TCPAddr).Port, Address: "127.0.0.1", Process: filepath.Base(binary)}
 	if got := parseListeningPorts(string(out)); !slices.Contains(got, want) {
 		t.Fatalf("ports = %+v, want %+v among them; script output:\n%s", got, want, out)
+	}
+}
+
+func TestDevelopmentPortListFencesAutomaticDiscoveryOnHandoff(t *testing.T) {
+	e, run := developmentFixture(t)
+	other := newSteerer(t, e, "Bob", "Bob Steer", "bob@example.com")
+	e.rt.mu.Lock()
+	e.rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
+		if slices.Equal(argv, []string{"/bin/sh", "-c", listeningScript}) {
+			return 0, "", e.db.TransferRun(t.Context(), run.ID, other.ID)
+		}
+		return 0, "", nil
+	}
+	e.rt.mu.Unlock()
+	list := func(ownedOnly bool) error {
+		raw, _ := json.Marshal(protocol.DevPortListParams{OwnedOnly: ownedOnly})
+		_, err := e.sched.CallDevelopment(t.Context(), run.ID, control.Principal{Kind: control.PrincipalMember, MemberID: e.member.ID}, protocol.MethodDevPortList, raw, func() error { return nil })
+		return err
+	}
+	if err := list(true); !errors.Is(err, permissions.ErrDenied) {
+		t.Fatalf("handoff during automatic discovery: %v", err)
+	}
+	e.rt.mu.Lock()
+	e.rt.execHandler = nil
+	e.rt.mu.Unlock()
+	if err := list(true); !errors.Is(err, permissions.ErrDenied) {
+		t.Fatalf("automatic discovery after handoff: %v", err)
+	}
+	if err := list(false); err != nil {
+		t.Fatalf("ordinary port list after handoff: %v", err)
 	}
 }
 

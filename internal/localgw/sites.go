@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -25,12 +24,22 @@ type siteKey struct {
 // registered it. The gateway lock protects registration and stop preferences;
 // the watch lock serializes discoveries and explicit opens for this run only.
 type siteWatch struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	target string
-	mu     sync.Mutex
-	ports  map[int]protocol.DevPort
+	ctx      context.Context
+	cancel   context.CancelFunc
+	target   string
+	discover bool // protected by localState.mu; only forward.watch opts in
+	mu       sync.Mutex
+	ports    map[int]siteCandidate
+	next     int
 }
+
+type siteCandidate struct {
+	listener protocol.DevPort
+	retryAt  time.Time // zero after a conclusive probe or a manual open
+	backoff  time.Duration
+}
+
+const sitePoll = 5 * time.Second
 
 func (g *Gateway) localForwardWatch(_ *http.Request, body []byte) (any, *protocol.Error) {
 	var params protocol.DevPortListParams
@@ -40,50 +49,77 @@ func (g *Gateway) localForwardWatch(_ *http.Request, body []byte) (any, *protoco
 	if strings.TrimSpace(params.RunID) == "" {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "run_id is required"}
 	}
-	g.watchSites(params.RunID)
+	g.watchSites(params.RunID, true)
 	return struct{}{}, nil
 }
 
-func (g *Gateway) watchSites(runID string) *siteWatch {
+func (g *Gateway) watchSites(runID string, discover bool) *siteWatch {
 	g.local.switching.RLock()
 	defer g.local.switching.RUnlock()
 	g.local.mu.Lock()
 	defer g.local.mu.Unlock()
 	target := cli.RunForwardTarget(runID)
 	if watch := g.local.watches[target]; watch != nil {
+		watch.discover = watch.discover || discover
 		return watch
 	}
 	ctx, cancel := context.WithCancel(g.ctx)
-	watch := &siteWatch{ctx: ctx, cancel: cancel, target: target, ports: make(map[int]protocol.DevPort)}
+	watch := &siteWatch{ctx: ctx, cancel: cancel, target: target, discover: discover, ports: make(map[int]siteCandidate)}
 	if g.local.watches == nil {
 		g.local.watches = make(map[string]*siteWatch)
 	}
 	g.local.watches[target] = watch
-	go watch.run(g, runID)
+	go watch.run(g, runID, discover)
 	return watch
 }
 
-func (w *siteWatch) run(g *Gateway, runID string) {
-	params, _ := json.Marshal(protocol.DevPortListParams{DevRunParams: protocol.DevRunParams{RunID: runID}})
-	for w.ctx.Err() == nil {
-		result, perr := g.cfg.Backend.Call(w.ctx, protocol.MethodDevPortList, params)
-		if perr != nil {
-			switch perr.Code {
-			case protocol.CodeNotFound, protocol.CodeDenied, protocol.CodeInvalidState, protocol.CodeMethodNotFound, protocol.CodeInvalidParams:
-				w.retire(g)
-				return
-			}
-		} else {
-			var list protocol.DevPortListResult
-			if json.Unmarshal(result, &list) == nil {
-				w.update(g, list.Ports)
-			}
-		}
+func (w *siteWatch) run(g *Gateway, runID string, immediate bool) {
+	// Manual opens already check the selected port. Give the first open
+	// time to finish before checking for disappeared listeners.
+	delay := sitePoll
+	if immediate {
+		delay = 0
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	for {
 		select {
 		case <-w.ctx.Done():
 			return
-		case <-time.After(5 * time.Second):
+		case <-timer.C:
+			w.poll(g, runID)
+			timer.Reset(sitePoll)
 		}
+	}
+}
+
+func (w *siteWatch) poll(g *Gateway, runID string) {
+	w.mu.Lock()
+	g.local.mu.Lock()
+	discover := w.discover
+	if !discover && len(w.ports) == 0 && g.local.watches[w.target] == w {
+		delete(g.local.watches, w.target)
+		w.cancel()
+	}
+	g.local.mu.Unlock()
+	w.mu.Unlock()
+	if w.ctx.Err() != nil {
+		return
+	}
+	// The discovery decision belongs to this specific authorized result:
+	// an opt-in arriving mid-call must not promote a teammate's listing.
+	params, _ := json.Marshal(protocol.DevPortListParams{DevRunParams: protocol.DevRunParams{RunID: runID}, OwnedOnly: discover})
+	result, perr := g.cfg.Backend.Call(w.ctx, protocol.MethodDevPortList, params)
+	if perr != nil {
+		switch perr.Code {
+		case protocol.CodeNotFound, protocol.CodeDenied, protocol.CodeInvalidState, protocol.CodeMethodNotFound, protocol.CodeInvalidParams:
+			w.retire(g)
+		}
+		return
+	}
+	var list protocol.DevPortListResult
+	if json.Unmarshal(result, &list) == nil {
+		w.update(g, list.Ports, discover, time.Now())
 	}
 }
 
@@ -98,11 +134,11 @@ func (w *siteWatch) retire(g *Gateway) {
 		g.local.mu.Unlock()
 		return
 	}
-	delete(g.local.watches, w.target)
-	g.local.mu.Unlock()
 	for port := range w.ports {
 		g.local.forward.StopSite(w.target, port)
 	}
+	delete(g.local.watches, w.target)
+	g.local.mu.Unlock()
 }
 
 // Process names are best effort. A dev server may choose an ephemeral port
@@ -117,50 +153,64 @@ func webCandidate(p protocol.DevPort) bool {
 		return false
 	}
 	switch strings.ToLower(p.Process) {
-	case "sshd", "postgres", "mysqld", "mariadbd", "redis-server", "mongod", "docker-proxy", "chromium", "chrome", "aether-internal", "cloudfield-internal":
+	case "sshd", "postgres", "mysqld", "mariadbd", "redis-server", "mongod", "docker-proxy", "chromium", "chrome", "chrome-headless-shell", "firefox", "aether-internal", "cloudfield-internal":
 		return false
 	}
 	return p.Port >= 1024 || p.Port == 80 || p.Port == 443
 }
 
-func (w *siteWatch) update(g *Gateway, ports []protocol.DevPort) {
+func (w *siteWatch) update(g *Gateway, ports []protocol.DevPort, discover bool, now time.Time) {
 	current := make(map[int]protocol.DevPort, len(ports))
 	for _, p := range ports {
 		current[p.Port] = p
 	}
 	w.mu.Lock()
+	defer w.mu.Unlock()
 	g.local.switching.RLock()
 	if w.ctx.Err() == nil {
-		for port, previous := range w.ports {
-			if p, ok := current[port]; !ok || (previous.Address != "" && p != previous) {
+		for port, candidate := range w.ports {
+			if p, ok := current[port]; !ok || (candidate.listener.Address != "" && p != candidate.listener) {
 				delete(w.ports, port)
 				g.local.forward.StopSite(w.target, port)
-			} else if previous.Address == "" {
-				w.ports[port] = p // first listing after an explicit open
+			} else if candidate.listener.Address == "" {
+				w.ports[port] = siteCandidate{listener: p} // first listing after an explicit open
+			}
+			if !discover {
+				if _, active := g.local.forward.Lookup(w.target, port); !active {
+					delete(w.ports, port)
+				}
 			}
 		}
 	}
 	g.local.switching.RUnlock()
-	w.mu.Unlock()
+	if !discover || len(ports) == 0 {
+		return
+	}
 
-	// Bound each pass even if a run reports thousands of listeners. Cache
-	// both positive and negative checks until the listener disappears or
-	// changes owner. A manual open always retries a negative result.
+	// Bound both time and attempts. Resume where this pass stopped so
+	// slow starters cannot starve other listeners or delay lifecycle polls.
+	ctx, cancel := context.WithTimeout(w.ctx, 4*time.Second)
+	defer cancel()
 	remaining := 8
-	for _, p := range ports {
-		if remaining == 0 || w.ctx.Err() != nil {
+	for range ports {
+		if remaining == 0 || ctx.Err() != nil {
 			break
 		}
+		p := ports[w.next%len(ports)]
+		w.next = (w.next + 1) % len(ports)
 		if !webCandidate(p) {
 			continue
 		}
-		w.mu.Lock()
-		if _, checked := w.ports[p.Port]; !checked {
-			w.ports[p.Port] = p
-			_, _ = w.start(w.ctx, g, p.Port, false)
+		prior, checked := w.ports[p.Port]
+		if !checked || (!prior.retryAt.IsZero() && !now.Before(prior.retryAt)) {
+			candidate := siteCandidate{listener: p}
+			if _, err := w.start(ctx, g, p.Port, false); err != nil {
+				candidate.backoff = min(time.Minute, max(sitePoll, prior.backoff*2))
+				candidate.retryAt = now.Add(candidate.backoff)
+			}
+			w.ports[p.Port] = candidate
 			remaining--
 		}
-		w.mu.Unlock()
 	}
 }
 
@@ -176,7 +226,7 @@ func (g *Gateway) localForwardSite(r *http.Request, body []byte) (any, *protocol
 	if !ok || strings.TrimSpace(runID) == "" || params.Port < 1 || params.Port > 65535 {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "expected a run:<session-id> target and a port between 1 and 65535"}
 	}
-	w := g.watchSites(runID)
+	w := g.watchSites(runID, false)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	ctx, cancel := context.WithCancel(w.ctx)
@@ -187,9 +237,7 @@ func (g *Gateway) localForwardSite(r *http.Request, body []byte) (any, *protocol
 	if err != nil {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}
 	}
-	if _, seen := w.ports[params.Port]; !seen {
-		w.ports[params.Port] = protocol.DevPort{Port: params.Port}
-	}
+	w.ports[params.Port] = siteCandidate{listener: w.ports[params.Port].listener}
 	return struct {
 		localops.ForwardSession
 		State string `json:"state"`
@@ -201,23 +249,25 @@ func (g *Gateway) localForwardSite(r *http.Request, body []byte) (any, *protocol
 func (w *siteWatch) start(ctx context.Context, g *Gateway, port int, manual bool) (localops.ForwardSession, error) {
 	key := siteKey{w.target, port}
 	g.local.mu.Lock()
-	stopped := g.local.stoppedSites[key]
-	g.local.mu.Unlock()
-	if !manual && stopped {
+	if err := ctx.Err(); err != nil {
+		g.local.mu.Unlock()
+		return localops.ForwardSession{}, err
+	}
+	if !manual && g.local.stoppedSites[key] {
+		g.local.mu.Unlock()
 		return localops.ForwardSession{}, nil
 	}
 	active, found := g.local.forward.Lookup(w.target, port)
+	g.local.mu.Unlock()
 	if found && (!manual || active.Scheme != "") {
 		return active, nil
 	}
-	dial := func() (io.ReadWriteCloser, error) {
-		if err := w.ctx.Err(); err != nil {
-			return nil, err
-		}
-		return g.cfg.Backend.Forward(w.target, uint32(port))
-	}
-	scheme := localops.DetectSite(ctx, port, dial)
+	dial := g.forwardDial(w.ctx, w.target, uint32(port))
+	scheme, retry := localops.DetectSite(ctx, port, dial, !manual)
 	if scheme == "" {
+		if !manual && !retry {
+			return localops.ForwardSession{}, nil
+		}
 		return localops.ForwardSession{}, fmt.Errorf("port %d did not answer HTTP or HTTPS", port)
 	}
 	g.local.mu.Lock()

@@ -40,6 +40,10 @@ it('isolates two tabs, revokes native input before takeover and destroys the par
   const second = (await request('open')).result.page
   expect(first.page_id).not.toBe(second.page_id)
   expect(host.selectedTab(first)).toBeUndefined()
+  const crashed = (await request('open')).result.page
+  host.selectedTab(crashed)!.guest.dispatchEvent(new Event('destroyed'))
+  await request('select', second)
+  expect((await request('pages')).result.pages.map((p: {page_id: string}) => p.page_id)).toEqual([first.page_id, second.page_id])
   const guest = host.selectedTab(second)!.guest
   guest.inert = false
   guest.style.pointerEvents = 'auto'
@@ -55,6 +59,13 @@ it('isolates two tabs, revokes native input before takeover and destroys the par
   expect(container.children).toHaveLength(0)
   expect((await request('fill', second)).error.code).toBe('stale_target')
   expect(command.mock.calls.some(([, , req]) => req.operation === 'fill')).toBe(false)
+  send({ id: ++id, request: { session_id: replacement, operation: 'open' } })
+  const opening = container.lastElementChild!
+  const before = command.mock.calls.length
   socket.onclose!({ code: 1006 })
+  expect(container.children).toHaveLength(0)
+  opening.dispatchEvent(new Event('dom-ready'))
+  await Promise.resolve()
+  expect(command.mock.calls).toHaveLength(before)
   expect(ended).toHaveBeenCalledWith('The desktop preview disconnected.')
 })

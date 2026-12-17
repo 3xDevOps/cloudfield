@@ -104,33 +104,46 @@ function PortList({ runID, ports, available, onOpen }: {
 
   return (
     <div className="flex w-80 max-w-full flex-col gap-2">
-      <ul aria-label="Listening ports" className="flex min-w-0 flex-col gap-1">
+      {!available && <p className="text-left text-ui-sm text-muted">The shared browser is unavailable. You can still open a forwarded site on this computer.</p>}
+      <ul aria-label="Listening ports" className="flex min-w-0 flex-col gap-2">
         {ports.list?.map((port) => {
           const address = portAddress(port)
           const forward = ports.forwards?.find((item) => item.port === port.port)
           return (
-            <li key={port.port} className="flex min-w-0 flex-col">
+            <li key={port.port} className={cn('flex min-w-0 flex-col gap-1 text-left', forward && 'rounded-panel border border-seam bg-chrome p-2')}>
+              {forward && (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-1">
+                    <span className="text-ui-sm font-medium">On this computer</span>
+                    <Button variant="secondary" size="sm" aria-label={`Stop forwarding ${port.port}`}
+                      disabled={forwarding !== null || !cap.hasLocal('forward.stop')} onClick={() => void toggle(port, true)}>
+                      {forwarding === port.port && <Spinner />}Stop forwarding
+                    </Button>
+                  </div>
+                  <ForwardLink forward={forward} />
+                  <span className="text-ui-sm text-muted">In session</span>
+                </>
+              )}
               <div className="flex min-w-0 items-center gap-1">
                 <Button
                   variant="secondary"
-                  className="min-w-0 flex-1 justify-start"
+                  className={cn('min-w-0 flex-1 justify-start', forward && 'aria-disabled:opacity-100')}
                   aria-label={port.process ? `Open ${address}, ${port.process}` : `Open ${address}`}
                   aria-disabled={!available || undefined}
-                  onClick={() => { if (available) onOpen(address) }}
+                  onClick={() => { if (available) onOpen(forward?.scheme ? `${forward.scheme}://${address}` : address) }}
                 >
-                  <span className="truncate font-code">{address}</span>
+                  <span className="truncate font-code">{forward?.scheme && `${forward.scheme}://`}{address}</span>
                   {port.process && <span className="min-w-0 truncate font-normal text-muted">{port.process}</span>}
                 </Button>
-                {site || forward ? (
+                {!forward && (site ? (
                   <Button
-                    variant="ghost"
+                    variant="secondary"
                     size="sm"
-                    aria-label={forward ? `Stop forwarding ${port.port}` : `Forward ${port.port}`}
-                    disabled={forwarding !== null || (forward ? !cap.hasLocal('forward.stop') : !ports.forwards)}
-                    onClick={() => void toggle(port, !!forward)}
+                    aria-label={`Forward ${port.port}`}
+                    disabled={forwarding !== null || !ports.forwards}
+                    onClick={() => void toggle(port, false)}
                   >
-                    {forwarding === port.port && <Spinner />}
-                    {forward ? 'Stop' : 'Forward'}
+                    {forwarding === port.port && <Spinner />}Forward
                   </Button>
                 ) : (
                   <Button
@@ -143,9 +156,8 @@ function PortList({ runID, ports, available, onOpen }: {
                   >
                     {forwarding === port.port ? <Spinner /> : <ExternalLink />}
                   </Button>
-                )}
+                ))}
               </div>
-              {forward && <div className="flex min-w-0 px-2 text-ui-sm"><ForwardLink forward={forward} /></div>}
             </li>
           )
         })}
@@ -209,7 +221,7 @@ export function PortsControl({ runID, ports, available, onOpen }: {
 /** What the pane shows before a page is open: the listening ports first. */
 export function OpenAPage({ runID, ports, onOpen }: { runID: string; ports: Ports | null; onOpen: (address: string) => void }) {
   const beside = useCapability().hasLocal('forward.site')
-    ? <>Open a forwarded link in your own browser or copy its address.</>
+    ? null
     : <>This browser runs on the server beside the session, so <span className="font-code">localhost</span> is the session’s own app, not your machine.</>
   if (ports?.list?.length) {
     return (

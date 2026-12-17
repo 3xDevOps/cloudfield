@@ -31,6 +31,60 @@ func (s *previewTestService) ServePreview(ctx context.Context, run domain.Run, p
 	return nil
 }
 
+type readingPreviewService struct {
+	*developmentTestService
+	conn  chan io.Closer
+	ended chan struct{}
+}
+
+func (s *readingPreviewService) ServePreview(_ context.Context, _ domain.Run, _ control.Principal, conn io.ReadWriteCloser, _ func(context.Context) error) error {
+	s.conn <- conn
+	if err := writeJSONLine(conn, protocol.DevStreamResponse{OK: true, SessionID: "preview-test"}); err != nil {
+		return err
+	}
+	_, _ = conn.Read(make([]byte, 1))
+	close(s.ended)
+	return nil
+}
+
+func TestPreviewCloseReleasesReaderWithoutPeerAcknowledgement(t *testing.T) {
+	for _, mode := range []string{"missing ack", "blocked writer", "responsive"} {
+		t.Run(mode, func(t *testing.T) {
+			e := newTestEnv(t, nil)
+			service := &readingPreviewService{&developmentTestService{env: e}, make(chan io.Closer, 1), make(chan struct{})}
+			e.srv.cfg.Services.Development = service
+			req := protocol.DevRunParams{RunID: string(e.run.ID)}
+			if mode == "blocked writer" {
+				client, raw := developmentSSHClient(t, e, e.signer)
+				openDevelopmentSSHStream(t, client, protocol.SubsystemDevPreview, req)
+				raw.stall.Store(true)
+				go func() { _ = (<-service.conn).Close() }()
+				waitDevelopmentSignal(t, raw.blocked, 3*time.Second, "preview close write")
+				waitDevelopmentSignal(t, raw.released, 3*time.Second, "preview packet writer")
+			} else {
+				client, conn := pausedSSHClient(t, e)
+				sibling, err := client.NewSession()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = sibling.Close() }()
+				openDevelopmentSSHStream(t, client, protocol.SubsystemDevPreview, req)
+				conn.paused.Store(mode == "missing ack")
+				if err := (<-service.conn).Close(); err != nil {
+					t.Fatal(err)
+				}
+				if mode == "responsive" {
+					waitDevelopmentSignal(t, service.ended, 3*time.Second, "preview close acknowledgement")
+					if ok, err := sibling.SendRequest("keepalive@aether.test", true, nil); err != nil || ok {
+						t.Fatalf("healthy sibling channel = %v, %v", ok, err)
+					}
+				}
+			}
+			waitDevelopmentSignal(t, service.ended, 3*time.Second, "preview reader")
+		})
+	}
+}
+
 func TestPreviewRequiresOwnerEvenWithSteerAndAccountAccess(t *testing.T) {
 	e := newTestEnv(t, nil)
 	key, other := addMember(t, e, "preview collaborator", domain.RoleCollaborator, false)

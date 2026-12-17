@@ -501,7 +501,8 @@ func (s *Scheduler) openDevelopmentBrowser(ctx context.Context, live LiveRun, p 
 		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
 			return nil, readErr
 		}
-		if string(previous) == status.SessionID {
+		preview := s.developmentState().preview(live.Run.ID)
+		if string(previous) == status.SessionID || (preview != nil && preview.opened) {
 			return nil, errors.New("browser context already initialized; acquire its current control lease")
 		}
 		pages, err := client.Do(ctx, browser.Request{Operation: "pages", SessionID: status.SessionID})
@@ -535,6 +536,9 @@ func (s *Scheduler) openDevelopmentBrowser(ctx context.Context, live LiveRun, p 
 		if current.ContainerID != live.ContainerID {
 			return control.ErrStale
 		}
+		if preview := s.developmentState().preview(live.Run.ID); preview != nil {
+			preview.opened = true
+		}
 		result, err = client.Do(ctx, browser.Request{Operation: "open", SessionID: status.SessionID, URL: req.URL, Width: req.Width, Height: req.Height})
 		return err
 	})
@@ -548,7 +552,8 @@ func (s *Scheduler) openDevelopmentBrowser(ctx context.Context, live LiveRun, p 
 }
 
 func (s *Scheduler) markBrowserOpened(id domain.RunID, session string) error {
-	if strings.HasPrefix(session, "preview-") {
+	if preview := s.developmentState().preview(id); preview != nil && preview.Session() == session {
+		preview.opened = true
 		return nil
 	}
 	path := s.developmentClosedPath(id) + ".browser-session"

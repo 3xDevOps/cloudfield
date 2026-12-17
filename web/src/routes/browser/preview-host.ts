@@ -45,6 +45,7 @@ function failure(text: string, code = 'stale_target'): Response {
 // page IDs, never webContents, IPC channels, scripts or WebView attributes.
 export class PreviewHost {
   private readonly tabs = new Map<string, Tab>()
+  private pending?: Guest
   private selected = ''
   private readonly socket: WebSocket
   private closed = false
@@ -105,9 +106,18 @@ export class PreviewHost {
   }
 
   private clear() {
+    this.pending?.remove()
+    this.pending = undefined
     for (const { guest } of this.tabs.values()) guest.remove()
     this.tabs.clear()
     this.selected = ''
+  }
+
+  private discard(tab: Tab) {
+    const id = tab.page.page_id
+    this.tabs.delete(id)
+    tab.guest.remove()
+    if (this.selected === id) this.selected = this.tabs.keys().next().value ?? ''
   }
 
   selectedTab(page: DevBrowserPage | null) {
@@ -139,14 +149,19 @@ export class PreviewHost {
       const { promise, resolve, reject } = Promise.withResolvers<void>()
       const timer = setTimeout(() => reject(new Error('The desktop browser did not start.')), 8000)
       guest.addEventListener('dom-ready', () => { clearTimeout(timer); resolve() }, { once: true })
+      this.pending = guest
+      guest.addEventListener('destroyed', () => this.discard(tab), { once: true })
       this.container.append(guest)
       await promise
+      if (this.closed || guest.parentNode !== this.container) return failure('The preview was closed.')
       const response = await this.call(tab, { ...request, page_id: page.page_id, page_revision: 1, viewport_id: page.viewport_id, width, height })
-      if (this.closed || response.error || !response.result?.page) return response
+      if (this.closed || guest.parentNode !== this.container) return failure('The preview was closed.')
+      if (response.error || !response.result?.page) return response
       this.tabs.set(page.page_id, tab)
       this.selected = page.page_id
       return response
     } finally {
+      this.pending = undefined
       if (!this.tabs.has(page.page_id)) guest.remove()
     }
   }
@@ -169,7 +184,9 @@ export class PreviewHost {
       }
       const tabs = [...this.tabs.values()]
       const replies = await Promise.all(tabs.map((tab) => this.call(tab, { ...request, page_id: tab.page.page_id })))
-      return replies.find((reply) => reply.error) ?? { result: { session_id: this.session, pages: tabs.map((tab) => tab.page), selected_page_id: this.selected } }
+      return replies.find((reply, i) => reply.error && this.tabs.has(tabs[i].page.page_id)) ?? {
+        result: { session_id: this.session, pages: [...this.tabs.values()].map((tab) => tab.page), selected_page_id: this.selected },
+      }
     }
     const tab = request.page_id ? this.tabs.get(request.page_id) : undefined
     if (!tab) return failure('The page is closed. List pages again.')
@@ -178,11 +195,7 @@ export class PreviewHost {
       if (info.error) return info
       if (tab.page.page_revision !== request.page_revision) return failure('The page changed. List pages again.')
       if (operation === 'select') this.selected = tab.page.page_id
-      else {
-        this.tabs.delete(tab.page.page_id)
-        tab.guest.remove()
-        if (this.selected === tab.page.page_id) this.selected = this.tabs.keys().next().value ?? ''
-      }
+      else this.discard(tab)
       return { result: { page: tab.page, selected_page_id: this.selected } }
     }
     return this.call(tab, request)

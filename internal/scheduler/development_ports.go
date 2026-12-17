@@ -14,7 +14,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -51,7 +53,7 @@ var (
 	processSocket = regexp.MustCompile(` -> socket:\[(\d+)\]$`)
 )
 
-func (s *Scheduler) developmentPorts(ctx context.Context, id domain.RunID, raw json.RawMessage) (any, error) {
+func (s *Scheduler) developmentPorts(ctx context.Context, id domain.RunID, p control.Principal, raw json.RawMessage) (any, error) {
 	var req protocol.DevPortListParams
 	if err := decodeDevelopment(raw, &req); err != nil {
 		return nil, err
@@ -60,9 +62,26 @@ func (s *Scheduler) developmentPorts(ctx context.Context, id domain.RunID, raw j
 	if err != nil {
 		return nil, err
 	}
+	if req.OwnedOnly && (p.Kind != control.PrincipalMember || live.Run.MemberID != p.MemberID) {
+		return nil, permissions.ErrDenied
+	}
 	ports, err := s.listeningPorts(ctx, live.ContainerID)
 	if err != nil {
 		return nil, err
+	}
+	if req.OwnedOnly {
+		// A handoff or pause can finish while the sandbox is listing its
+		// sockets. Ordinary steer authorization may still succeed then.
+		current, err := s.ResolveLiveRun(ctx, id, false)
+		if err != nil {
+			return nil, err
+		}
+		if current.Run.MemberID != p.MemberID {
+			return nil, permissions.ErrDenied
+		}
+		if current.ContainerID != live.ContainerID {
+			return nil, ErrNoLiveEnvironment
+		}
 	}
 	return protocol.DevPortListResult{Ports: ports}, nil
 }

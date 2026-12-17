@@ -1,10 +1,10 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Bot, Bug, Ellipsis, Keyboard, MessageSquarePlus, MonitorSmartphone, MousePointer2, RotateCw, X } from '@/components/icons'
+import { ArrowLeft, ArrowRight, Bot, Bug, Ellipsis, ExternalLink, Keyboard, MessageSquarePlus, MonitorSmartphone, MousePointer2, RotateCw, X } from '@/components/icons'
 import { MissingRun } from '@/components/missing-run'
 import { desktopBridge } from '@/components/shell/window-bar'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Avatar } from '@/components/ui/avatar'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from '@/components/ui/menu'
 import { Spinner } from '@/components/ui/spinner'
@@ -14,6 +14,7 @@ import { coarsePointer, useDelayed, useElementSize, useMediaQuery } from '@/lib/
 import { shortcutLabel, useKeybindings } from '@/lib/keybindings'
 import { keyboardBusy, onTabListKeyDown } from '@/lib/keys'
 import { memberName, resolveMember } from '@/lib/member-name'
+import { forwardURL, portAddress } from '@/lib/ports'
 import type { DevBrowserCloseParams, DevBrowserPage, DevBrowserResetParams, DevBrowserStatusResult, DevController, DevControlFence, DevSurface } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { FrameFocusContext } from '@/routes/run/agent-context'
@@ -272,12 +273,20 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   const bridge = !ended && self && self === run?.member_id && cap.hasWS('dev/preview') ? desktopBridge()?.preview : undefined
   const local = host && host.session === status?.session_id ? host : null
   const website = (url: string) => {
-    if (!isRunLocal(url)) return
+    if (!URL.canParse(url)) return
     const parsed = new URL(url)
+    if (!isRunLocal(url) && !ports?.list?.some((item) => `${parsed.protocol}//${portAddress(item)}` === parsed.origin)) return
     const port = Number(parsed.port || (parsed.protocol === 'https:' ? 443 : 80))
     return ports?.forwards?.find((item) => item.port === port && item.scheme)
   }
   const site = page && website(page.url)
+  const external = site && new URL(forwardURL(site))
+  if (external && page) {
+    const address = new URL(page.url)
+    external.pathname = address.pathname
+    external.search = address.search
+    external.hash = address.hash
+  }
   useEffect(() => {
     alive.current = true
     void refresh()
@@ -404,6 +413,11 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
       setStatus({ available: true, running: true, session_id: session, state: 'running' })
       setPages([])
       taken = await acquire(browserSurface(session), false, 0)
+      if (!isRunLocal(url)) {
+        const mapped = new URL(url)
+        mapped.hostname = 'localhost'
+        url = mapped.href
+      }
     } else {
       taken = session ? await ensureControl() : { control_session_id: controlSession, control_generation: 0 }
     }
@@ -464,8 +478,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   // the field takes focus and hands it to the page once the port is open.
   const openPort = (typed: string) => {
     if (!window.matchMedia?.(coarsePointer).matches) address.current?.focus()
-    const forward = website(normalizeAddress(typed))
-    void go(forward ? `${forward.scheme}://localhost:${forward.port}` : typed).then((opened) => { if (opened) focusPage() })
+    void go(typed).then((opened) => { if (opened) focusPage() })
   }
   const navigate = (direction: 'back' | 'forward' | 'reload') => {
     if (!page) return
@@ -657,12 +670,9 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
         {loading ? <Spinner className="size-4" /> : <RotateCw />}
       </Button>
       <AddressBar url={page && page.url !== 'about:blank' ? page.url : ''} going={going} disabled={!status?.available} ports={page ? ports?.list ?? [] : []} input={address} onSubmit={go} onOpened={focusPage} />
+      {external && <a className={buttonVariants({ size: 'icon', variant: 'ghost' })} href={external.href} target="_blank" rel="noreferrer"
+        aria-label="Open in my browser" title={`Open ${external.href} in my browser`}><ExternalLink /></a>}
       <PortsControl runID={runID} ports={ports} available={Boolean(status?.available || (bridge && ports?.forwards?.some((item) => item.scheme)))} onOpen={openPort} />
-      {local ? (
-        <Button size="sm" variant="secondary" hint="Close this device’s shared preview and return to the server browser" disabled={!!pending} onClick={() => stopHosting()}>Use server</Button>
-      ) : bridge && site && !status?.session_id?.startsWith('preview-') && (
-        <Button size="sm" variant="secondary" hint="Open this site in a fresh preview shared with the agent on this device" disabled={!!other || !!pending} onClick={() => { if (page) void perform(async () => { await openPage(page.url, true) }, 'load') }}>Preview locally</Button>
-      )}
       {!(tight && annotating) && <Button variant="ghost" size="icon" label="Keyboard" className="hidden coarse:inline-flex" aria-disabled={!page || undefined} onClick={() => surfaceHandle.current?.focus()}><Keyboard /></Button>}
       {(!tight || annotating) && (
         <Button ref={annotateToggle} variant={annotating ? 'secondary' : 'ghost'} size="icon" label="Annotate" hint={unannotatable || `Annotate for the agent (${shortcutLabel('browser-annotate')})`}
@@ -718,10 +728,18 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
           <span aria-hidden className="hidden @2xl:inline">You are driving</span>
         </span>
       )}
+      {bridge && (local || (site && !status?.session_id?.startsWith('preview-'))) && (
+        <div role="group" aria-label="Shared preview" className="flex shrink-0 items-center gap-0.5 rounded-control bg-canvas p-0.5">
+          <Button size="sm" variant={local ? 'secondary' : 'ghost'} aria-pressed={!!local} hint="Share a fresh preview of this site with the agent on this computer"
+            disabled={!local && (!!other || !!pending)} onClick={() => { if (!local && page) void perform(async () => { await openPage(page.url, true) }, 'load') }}>Desktop</Button>
+          <Button size="sm" variant={local ? 'ghost' : 'secondary'} aria-pressed={!local} hint="Close the desktop preview and return to the server browser"
+            disabled={!!pending} onClick={() => { if (local) stopHosting() }}>Server browser</Button>
+        </div>
+      )}
       {other && (
-        <div role="status" className="flex min-w-0 basis-full items-center gap-2 px-1 @2xl:basis-auto">
+        <div role="status" className={cn('flex min-w-0 basis-full items-center gap-2 px-1', !local && '@2xl:basis-auto')}>
           {other.kind === 'run_agent'
-            ? <Bot aria-hidden className="size-3.5 shrink-0 text-muted" />
+            ? <Bot aria-hidden className="size-3.5 shrink-0 text-accent" />
             : <Avatar name={driverName} color={driverMember?.color} />}
           <span className="min-w-0 flex-1 truncate text-ui-sm text-muted">{driver}</span>
           <Button variant="secondary" size="sm" aria-disabled={pending !== null || undefined} onClick={takeOver}>Take over</Button>

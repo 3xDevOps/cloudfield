@@ -3,11 +3,39 @@ package sshd
 import (
 	"context"
 	"io"
+	"sync"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
+
+// sshConn bounds sending close. A successful send still leaves Channel.Read
+// blocked until the peer acknowledges it. Only handleSession seeing the end of
+// the request queue confirms that, not cancellation of the preview context.
+type previewConn struct {
+	sshConn
+	cancel context.CancelFunc
+	closed <-chan struct{}
+	once   sync.Once
+	err    error
+}
+
+func (c *previewConn) Close() error {
+	c.once.Do(func() {
+		c.cancel()
+		c.err = c.sshConn.Close()
+		time.AfterFunc(sshChannelCloseTimeout, func() {
+			select {
+			case <-c.closed:
+			default:
+				c.abort()
+			}
+		})
+	})
+	return c.err
+}
 
 // The service writes the acknowledgement and owns the conversation from then
 // on. A returned error refuses the initial request before any acknowledgement.
