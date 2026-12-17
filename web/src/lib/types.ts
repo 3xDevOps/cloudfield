@@ -151,6 +151,8 @@ export interface AttentionQuestion {
   current_dirty?: boolean
   /** Set while new pictures were asked for this version, by anyone. */
   pictures_requested?: { at: string; by_name: string }
+  /** Why the viewer's Assistant level did not answer it alone, from their waiting Assistant card that would. */
+  not_alone?: string
 }
 
 /** The checkout a person saw a decision against when confirming: the list's current_revision and current_dirty. */

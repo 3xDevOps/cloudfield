@@ -190,6 +190,10 @@ type AttentionQuestion struct {
 	// PicturesRequested is set once new pictures were asked for this
 	// version.
 	PicturesRequested *QuestionPicturesRequested `json:"pictures_requested,omitempty"`
+	// NotAlone is the AssistantConfirmation.NotAlone of the viewer's own
+	// waiting card that answers this question, which the question's row
+	// stands for.
+	NotAlone string `json:"not_alone,omitempty"`
 }
 
 // AttentionRequest is an enhanced run's pending request, answered with
