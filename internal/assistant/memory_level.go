@@ -12,14 +12,23 @@ import (
 )
 
 // contextLevel is what the memory tools read about the context a call
-// runs in: its stored level, whether it is a wake turn, and the workspaces
-// whose text it read.
+// runs in: its stored level, whether it is a wake turn, and what a write
+// takes from it.
 type contextLevel interface {
 	Of(ctx context.Context) (protocol.ContextLevel, error)
 	// Wake is the id of the wake turn the call runs in; ok is false in a
 	// conversation.
 	Wake(ctx context.Context) (id string, ok bool)
-	Workspaces(ctx context.Context) ([]domain.WorkspaceID, error)
+	Write(ctx context.Context) (writeContext, error)
+}
+
+// writeContext is what a write takes from one read of its context: the
+// level and, at own, the workspaces of the session trees it read. Known is
+// false when an own context read text of a tree that cannot be resolved.
+type writeContext struct {
+	Level      protocol.ContextLevel
+	Workspaces []domain.WorkspaceID
+	Known      bool
 }
 
 // socketLevel is the context the tool socket srv keeps, read when a call
@@ -43,10 +52,14 @@ func (l *socketLevel) current(ctx context.Context) (contextlevel.State, error) {
 
 func (l *socketLevel) Of(ctx context.Context) (protocol.ContextLevel, error) {
 	st, err := l.current(ctx)
-	if err != nil || !st.Level.Valid() {
-		return protocol.ContextLevelOutside, err
+	return protocolLevel(st), err
+}
+
+func protocolLevel(st contextlevel.State) protocol.ContextLevel {
+	if !st.Level.Valid() {
+		return protocol.ContextLevelOutside
 	}
-	return protocol.ContextLevel(st.Level.String()), nil
+	return protocol.ContextLevel(st.Level.String())
 }
 
 func (l *socketLevel) Wake(context.Context) (string, bool) {
@@ -57,24 +70,32 @@ func (l *socketLevel) Wake(context.Context) (string, bool) {
 	return ref.Wake, ref.Kind == contextlevel.KindWake
 }
 
-// Workspaces is the workspaces of the session trees an own context read;
-// a context at any other level holds none by tree.
-func (l *socketLevel) Workspaces(ctx context.Context) ([]domain.WorkspaceID, error) {
+// Write reads the context once. Own text of no named tree, and a tree
+// whose session is gone, leave it unknown.
+func (l *socketLevel) Write(ctx context.Context) (writeContext, error) {
 	st, err := l.current(ctx)
-	if err != nil || st.Level != contextlevel.Own {
-		return nil, err
+	if err != nil {
+		return writeContext{}, err
 	}
-	var out []domain.WorkspaceID
+	wc := writeContext{Level: protocolLevel(st), Known: true}
+	if st.Level != contextlevel.Own {
+		return wc, nil
+	}
+	wc.Known = !st.Several || len(st.Trees) > 1
 	for _, id := range st.Trees {
 		run, rerr := levelSource{l.s}.run(ctx, id)
 		if rerr != nil {
-			return nil, rerr
+			return writeContext{}, rerr
 		}
-		if run != nil && !slices.Contains(out, run.WorkspaceID) {
-			out = append(out, run.WorkspaceID)
+		if run == nil {
+			wc.Known = false
+			continue
+		}
+		if !slices.Contains(wc.Workspaces, run.WorkspaceID) {
+			wc.Workspaces = append(wc.Workspaces, run.WorkspaceID)
 		}
 	}
-	return out, nil
+	return wc, nil
 }
 
 // levelRank orders the levels, outside lowest; an unknown level ranks as

@@ -215,9 +215,10 @@ func TestMemoryUndoNeverPurges(t *testing.T) {
 func TestUndoCannotPromoteModelText(t *testing.T) {
 	f := newStoreMemFixture(t)
 	ctx := t.Context()
+	ws, _ := ownRun(t, f, f.a)
 	f.a.setLevel(protocol.ContextLevelOwn)
 	f.a.level.mu.Lock()
-	f.a.level.workspaces = []domain.WorkspaceID{"ws-shop"}
+	f.a.level.workspaces = []domain.WorkspaceID{ws.ID}
 	f.a.level.mu.Unlock()
 	f.a.mustWrite("procedures/release.md", "procedure", "# Release steps\ntag, then promote")
 	f.a.say(2)
@@ -236,7 +237,7 @@ func TestUndoCannotPromoteModelText(t *testing.T) {
 		t.Fatal(err)
 	}
 	if e.Version != 3 || e.WrittenBy != memstore.ByAssistant || e.Confirmed || e.Trust != memstore.LevelOwn ||
-		e.WorkspaceID != "ws-shop" || e.Share != memstore.ShareMine || e.Body != "# Release steps\ntag, then promote" {
+		e.WorkspaceID != ws.ID || e.Share != memstore.ShareMine || e.Body != "# Release steps\ntag, then promote" {
 		t.Fatalf("the restored version = %+v; want version 1's author, trust, scope and share", e)
 	}
 	v, err := f.db.MemoryVersions(ctx, f.a.m.id, e.ID)

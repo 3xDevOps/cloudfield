@@ -353,9 +353,15 @@ func (c *memoryCaller) write(ctx context.Context, raw json.RawMessage) (any, err
 	if err != nil {
 		return nil, err
 	}
-	level, err := c.level.Of(ctx)
+	level, ws, err := c.trustAndScope(ctx)
 	if err != nil {
-		level = protocol.ContextLevelOutside
+		return nil, err
+	}
+	if exists {
+		ws = cur.WorkspaceID
+	}
+	if exists && cur.State == memstore.StateQuarantined && levelRank(cur.Trust) < levelRank(level) {
+		level = cur.Trust
 	}
 	state := memstore.StateOnWrite(level)
 	ms := c.s.cfg.MemoryStore
@@ -382,10 +388,6 @@ func (c *memoryCaller) write(ctx context.Context, raw json.RawMessage) (any, err
 		if n > memstore.MaxActiveBytes {
 			return nil, refuseBytes(n)
 		}
-	}
-	ws, err := c.scope(ctx)
-	if err != nil {
-		return nil, err
 	}
 	w := memstore.Write{Kind: k, Slug: slug, Body: p.Body, Reason: p.Reason, ReasonBy: memstore.ByAssistant,
 		WrittenBy: memstore.ByAssistant, ChangedBy: memstore.ByAssistant, SourceKind: t.sourceKind, SourceRef: t.sourceRef,
@@ -414,17 +416,29 @@ func (c *memoryCaller) write(ctx context.Context, raw json.RawMessage) (any, err
 	return res, nil
 }
 
-// scope is the one workspace whose text this context read, or every
-// workspace when it read none or several.
-func (c *memoryCaller) scope(ctx context.Context) (domain.WorkspaceID, error) {
-	read, err := c.level.Workspaces(ctx)
+// trustAndScope is a new entry's trust and scope, from one read of the
+// context: the one workspace whose text it read, or every workspace when
+// it read none or several. An own context that read a tree it cannot
+// resolve, or one in a workspace the member no longer reaches, counts as
+// outside.
+func (c *memoryCaller) trustAndScope(ctx context.Context) (protocol.ContextLevel, domain.WorkspaceID, error) {
+	wc, err := c.level.Write(ctx)
 	if err != nil {
-		return "", err
+		return "", "", fmt.Errorf("read this conversation's context level: %w", err)
 	}
-	if len(read) == 1 {
-		return read[0], nil
+	if wc.Level == protocol.ContextLevelOwn {
+		reached, rerr := c.reached(ctx)
+		if rerr != nil {
+			return "", "", rerr
+		}
+		if !wc.Known || slices.ContainsFunc(wc.Workspaces, func(ws domain.WorkspaceID) bool { return !slices.Contains(reached, ws) }) {
+			return protocol.ContextLevelOutside, "", nil
+		}
 	}
-	return "", nil
+	if len(wc.Workspaces) == 1 {
+		return wc.Level, wc.Workspaces[0], nil
+	}
+	return wc.Level, "", nil
 }
 
 // reached is the workspaces the member reaches now.

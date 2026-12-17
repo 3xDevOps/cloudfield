@@ -19,11 +19,33 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// countedContexts records each Lower of the contexts it keeps.
+// countedContexts records each Lower of the contexts it keeps. Once
+// lowerOnReread names a level, every read after the next one finds the
+// context lowered to it, as a read on the same socket would.
 type countedContexts struct {
 	contextlevel.Store
 	mu      sync.Mutex
 	lowered []contextlevel.Seen
+	reread  contextlevel.Level
+	reads   int
+}
+
+func (c *countedContexts) lowerOnReread(l contextlevel.Level) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.reread, c.reads = l, 0
+}
+
+func (c *countedContexts) Current(ctx context.Context, r contextlevel.Ref) (contextlevel.State, error) {
+	c.mu.Lock()
+	c.reads++
+	reread, reads := c.reread, c.reads
+	c.mu.Unlock()
+	st, err := c.Store.Current(ctx, r)
+	if err == nil && reread != 0 && reads > 1 {
+		st = contextlevel.Combine(st, contextlevel.Seen{Level: reread})
+	}
+	return st, err
 }
 
 func (c *countedContexts) Lower(ctx context.Context, r contextlevel.Ref, s contextlevel.Seen) (contextlevel.State, error) {
@@ -228,27 +250,113 @@ func TestMemoryReadLowersTheConversationOnce(t *testing.T) {
 	}
 }
 
-// An own conversation that read one session tree scopes its write to that
-// tree's workspace.
-func TestMemoryWriteFromAnOwnConversationTakesItsWorkspace(t *testing.T) {
-	f := newStoreMemFixture(t)
-	ctx := t.Context()
+// ownRun adds a workspace the member reaches and a finished session of
+// theirs in it.
+func ownRun(t *testing.T, f *memFixture, mc *memberCtx) (*domain.Workspace, *domain.Run) {
+	t.Helper()
 	ws := &domain.Workspace{Name: "shop"}
-	if err := f.db.CreateWorkspace(ctx, ws); err != nil {
+	if err := f.db.CreateWorkspace(t.Context(), ws); err != nil {
 		t.Fatal(err)
 	}
-	run := &domain.Run{WorkspaceID: ws.ID, MemberID: f.a.m.id, Task: "t", Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunCompleted}
-	if err := f.db.CreateRun(ctx, run); err != nil {
+	if err := f.db.GrantWorkspace(t.Context(), ws.ID, mc.m.id, ""); err != nil {
 		t.Fatal(err)
 	}
-	ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Own, Trees: []domain.RunID{run.ID}, Method: "start"})
-	res := ls.write(t, "lessons/a.md", "x")
-	e, err := f.db.GetMemoryEntry(ctx, f.a.m.id, res.ID, memstore.AudiencePage)
+	run := &domain.Run{WorkspaceID: ws.ID, MemberID: mc.m.id, Task: "t", Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunCompleted}
+	if err := f.db.CreateRun(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	return ws, run
+}
+
+func entry(t *testing.T, f *memFixture, mc *memberCtx, id string) memstore.Entry {
+	t.Helper()
+	e, err := f.db.GetMemoryEntry(t.Context(), mc.m.id, id, memstore.AudiencePage)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e.State != memstore.StateActive || e.WorkspaceID != ws.ID {
-		t.Fatalf("write from an own conversation: state %s scope %q; want active in %s", e.State, e.WorkspaceID, ws.ID)
+	return e
+}
+
+// An own conversation that read one session tree scopes its write to that
+// tree's workspace while the member reaches it. A tree in a workspace the
+// member no longer reaches, or whose session is gone, gives no scope: the
+// write counts as outside and is kept apart.
+func TestMemoryWriteFromAnOwnConversationTakesItsWorkspace(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		after func(t *testing.T, f *memFixture, ws *domain.Workspace, run *domain.Run)
+		state memstore.State
+		trust protocol.ContextLevel
+		scope bool
+	}{
+		{"reached", func(*testing.T, *memFixture, *domain.Workspace, *domain.Run) {}, memstore.StateActive, protocol.ContextLevelOwn, true},
+		{"grant revoked", func(t *testing.T, f *memFixture, ws *domain.Workspace, _ *domain.Run) {
+			if err := f.db.RevokeWorkspaceGrant(t.Context(), ws.ID, f.a.m.id, ""); err != nil {
+				t.Fatal(err)
+			}
+		}, memstore.StateQuarantined, protocol.ContextLevelOutside, false},
+		{"session deleted", func(t *testing.T, f *memFixture, _ *domain.Workspace, run *domain.Run) {
+			if err := f.db.DeleteRun(t.Context(), run.ID); err != nil {
+				t.Fatal(err)
+			}
+		}, memstore.StateQuarantined, protocol.ContextLevelOutside, false},
+	} {
+		f := newStoreMemFixture(t)
+		ws, run := ownRun(t, f, f.a)
+		ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Own, Trees: []domain.RunID{run.ID}, Method: "start"})
+		tc.after(t, f, ws, run)
+		e := entry(t, f, f.a, ls.write(t, "lessons/a.md", "x").ID)
+		want := domain.WorkspaceID("")
+		if tc.scope {
+			want = ws.ID
+		}
+		if e.State != tc.state || e.Trust != tc.trust || e.WorkspaceID != want {
+			t.Errorf("%s: write from an own conversation: state %s trust %s scope %q; want %s %s %q", tc.name, e.State, e.Trust, e.WorkspaceID, tc.state, tc.trust, want)
+		}
+	}
+}
+
+// An edit keeps the entry's workspace scope at every level, and an edit of
+// a kept-apart entry stays kept apart at its trust.
+func TestMemoryEditKeepsTheEntrysScope(t *testing.T) {
+	for _, tc := range []struct {
+		level contextlevel.Level
+		state memstore.State
+		trust memstore.Level
+	}{
+		{contextlevel.Server, memstore.StateActive, memstore.LevelPerson},
+		{contextlevel.Team, memstore.StateQuarantined, memstore.LevelTeam},
+		{contextlevel.Server, memstore.StateQuarantined, memstore.LevelTeam},
+	} {
+		f := newStoreMemFixture(t)
+		ws, _ := ownRun(t, f, f.a)
+		e, err := f.db.PutMemoryEntry(t.Context(), f.a.m.id, memstore.Write{Kind: memstore.KindLesson, Slug: "a", Body: "squash before merging",
+			WrittenBy: memstore.ByPerson, SourceKind: memstore.SourceSettings, Trust: tc.trust, State: tc.state, WorkspaceID: ws.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.a.m.mem.mu.Lock()
+		f.a.m.mem.in(f.a.m.conversation()).read[e.ID] = e.Version
+		f.a.m.mem.mu.Unlock()
+		ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: tc.level, Method: "start"})
+		res := ls.write(t, "lessons/a.md", "squash and rebase before merging")
+		got := entry(t, f, f.a, res.ID)
+		if got.Version != 2 || got.State != tc.state || got.WorkspaceID != ws.ID || tc.state == memstore.StateQuarantined && got.Trust != tc.trust {
+			t.Errorf("edit of a %s entry from a %s conversation: version %d state %s trust %s scope %q; want 2 %s %q", tc.state, tc.level, got.Version, got.State, got.Trust, got.WorkspaceID, tc.state, ws.ID)
+		}
+	}
+}
+
+// A write takes its trust and its scope from one read of the context, so a
+// lowering between them never leaves own trust without the scope.
+func TestMemoryWriteTakesTrustAndScopeFromOneRead(t *testing.T) {
+	f := newStoreMemFixture(t)
+	ws, run := ownRun(t, f, f.a)
+	ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Own, Trees: []domain.RunID{run.ID}, Method: "start"})
+	ls.contexts.lowerOnReread(contextlevel.Team)
+	e := entry(t, f, f.a, ls.write(t, "lessons/a.md", "x").ID)
+	if e.Trust != protocol.ContextLevelOwn || e.WorkspaceID != ws.ID {
+		t.Fatalf("write: trust %s scope %q; want own in %s", e.Trust, e.WorkspaceID, ws.ID)
 	}
 }
 

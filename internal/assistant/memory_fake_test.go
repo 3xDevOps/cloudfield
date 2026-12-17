@@ -268,10 +268,10 @@ func (l *fakeLevel) Wake(context.Context) (string, bool) {
 	return l.wake, l.inWake
 }
 
-func (l *fakeLevel) Workspaces(context.Context) ([]domain.WorkspaceID, error) {
+func (l *fakeLevel) Write(context.Context) (writeContext, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.workspaces, nil
+	return writeContext{Level: l.level, Workspaces: l.workspaces, Known: true}, nil
 }
 
 // noLevels is the level of a tool socket that keeps no context.
