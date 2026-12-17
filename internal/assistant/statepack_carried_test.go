@@ -89,9 +89,9 @@ func TestStatePackReadsCarriedQuestionByReader(t *testing.T) {
 	}
 	batch := map[domain.MemberID]string{}
 	for _, member := range members {
-		batches, err := db.WakeBatches(ctx, member)
-		if err != nil || len(batches) != 1 {
-			t.Fatalf("wake batches of %s = %v, %v; want one", member, batches, err)
+		batches, berr := db.WakeBatches(ctx, member)
+		if berr != nil || len(batches) != 1 {
+			t.Fatalf("wake batches of %s = %v, %v; want one", member, batches, berr)
 		}
 		batch[member] = batches[0].ID
 	}
