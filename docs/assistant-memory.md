@@ -228,8 +228,9 @@ already reach; it answers nothing and no session waits on it.
 
 - **A recommendation** on a question a session asked you: `The Assistant
   recommends B on "Checkout redesign"'s question, because …` with **Open
-  question**. In Needs you the question's decision shows `Your Assistant
-  recommends B` beside the agent's pick. Only you see your Assistant's
+  question**. In Needs you the question shows `Your Assistant recommends B`
+  in its decision, or `Your Assistant recommends: <option>` on its card,
+  beside the agent's pick. Only you see your Assistant's
   recommendation, and only until the question changes or is answered; a
   teammate, a connector, or the session's owner while you control it does
   not.

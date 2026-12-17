@@ -50,7 +50,7 @@ export function RecommendLine({ screen }: { screen: SessionScreen }) {
 
 /** Beside a question in its decision: what the viewer's own Assistant recommends at this version. */
 export function RecommendBeside({ question: q }: { question: AttentionQuestion }) {
-  const choice = q.recommends && q.recommends !== 'none' ? choiceOf(q, q.recommends) : undefined
-  if (!choice) return null
-  return <p className="text-ui-sm text-accent">{`Your Assistant recommends ${choice.letter}`}</p>
+  const what = q.recommends === 'none' ? 'none of the options' : q.recommends && choiceOf(q, q.recommends)?.letter
+  if (!what) return null
+  return <p className="text-ui-sm text-accent">{`Your Assistant recommends ${what}`}</p>
 }

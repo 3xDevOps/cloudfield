@@ -39,3 +39,18 @@ test('an order opens each decision, a recommend shows beside its question, and a
   await assistant.getByRole('button', { name: 'Open Memory' }).click()
   await expect(page).toHaveURL(/page=memory/)
 })
+
+test('Needs you shows the member’s own Assistant’s recommendation beside the agent’s pick, on a card and in a decision', async ({ page, aether }) => {
+  const { url, planted } = await plantScreens(page, aether)
+  planted.list(['release', 'migration', 'copy'])
+  await page.goto(`${url}&page=needs-you`)
+  const migration = page.getByRole('group', { name: 'Checkout redesign: Which migration runs first?' })
+  await expect(migration.getByText('Your Assistant recommends:')).toHaveText('Your Assistant recommends: Payments table first')
+  await expect(page.getByRole('group', { name: 'Checkout redesign: What does the empty cart say?' }).getByText('Your Assistant recommends none of the options')).toBeVisible()
+  await expect(page.getByText('No sessions yet.')).toBeVisible()
+  await shoot(page, 'cards')
+  await page.goto(`${url}&page=needs-you&id=q-release`)
+  await expect(page.getByText('Agent picks A')).toBeVisible()
+  await expect(page.getByText('Your Assistant recommends B')).toBeVisible()
+  await shoot(page, 'decision')
+})

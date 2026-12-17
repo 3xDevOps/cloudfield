@@ -146,6 +146,13 @@ function Facts({ question: q, wentAhead }: { question: AttentionQuestion; wentAh
           {q.reason && <> · {q.reason}</>}
         </li>
       )}
+      {q.recommends && (
+        <li>
+          {q.recommends === 'none'
+            ? 'Your Assistant recommends none of the options'
+            : <>Your Assistant recommends: <span className="text-text">{optionLabel(q, q.recommends)}</span></>}
+        </li>
+      )}
       {q.default && wentAhead && <li>Went ahead with: <span className="text-text">{optionLabel(q, q.default)}</span></li>}
       {q.default && !wentAhead && (
         <li>

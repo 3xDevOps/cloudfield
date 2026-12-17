@@ -70,11 +70,11 @@ describe('RecommendLine', () => {
 })
 
 describe('RecommendBeside', () => {
-  it('draws the viewer’s own Assistant’s option beside the question, and nothing for none', () => {
+  it('draws the viewer’s own Assistant’s option beside the question, or none of the options', () => {
     const { rerender, container } = render(<RecommendBeside question={question('q-1', 'Drop it?', { recommends: 'drop' })} />)
     expect(screen.getByText('Your Assistant recommends B')).toBeTruthy()
     rerender(<RecommendBeside question={question('q-1', 'Drop it?', { recommends: 'none' })} />)
-    expect(container.innerHTML).toBe('')
+    expect(screen.getByText('Your Assistant recommends none of the options')).toBeTruthy()
     rerender(<RecommendBeside question={question('q-1', 'Drop it?')} />)
     expect(container.innerHTML).toBe('')
   })

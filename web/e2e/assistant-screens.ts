@@ -22,7 +22,9 @@ export const questions = {
   colour: { id: 'q-colour', version: 1, text: 'Which colour is the checkout button?', source: 'ask', urgency: 'soon', state: 'open', answers: true,
     options: options('Green', 'Blue') },
   copy: { id: 'q-copy', version: 1, text: 'What does the empty cart say?', source: 'ask', urgency: 'soon', state: 'open', answers: true,
-    options: options('Your cart is empty', 'Nothing here yet') },
+    options: options('Your cart is empty', 'Nothing here yet'), recommends: 'none' },
+  release: { id: 'q-release', version: 1, group: { id: 'release', name: 'release 4.2' }, text: 'Which day does 4.2 ship?', source: 'ask', urgency: 'soon',
+    state: 'open', answers: true, options: options('Tuesday', 'Thursday'), pick: 'opt-1', reason: 'QA is free on Monday.', recommends: 'opt-2' },
 }
 
 export interface Planted {

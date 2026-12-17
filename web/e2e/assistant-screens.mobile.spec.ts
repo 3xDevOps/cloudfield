@@ -52,5 +52,17 @@ for (const width of [360, 430]) {
       await expect(sheet).toBeHidden()
       await expect(page).toHaveURL(/page=memory/)
     })
+
+    test('Needs you shows the recommendation on a card and in a decision', async ({ page, aether }) => {
+      const { url, planted } = await plantScreens(page, aether)
+      planted.list(['release', 'migration', 'copy'])
+      await page.goto(`${url}&page=needs-you`)
+      const migration = page.getByRole('group', { name: 'Checkout redesign: Which migration runs first?' })
+      await expect(migration.getByText('Your Assistant recommends:')).toHaveText('Your Assistant recommends: Payments table first')
+      await shoot(page, 'cards')
+      await page.goto(`${url}&page=needs-you&id=q-release`)
+      await expect(page.getByText('Your Assistant recommends B')).toBeVisible()
+      await shoot(page, 'decision')
+    })
   })
 }
