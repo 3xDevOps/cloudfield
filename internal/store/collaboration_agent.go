@@ -271,30 +271,63 @@ func (d *DB) TakeBackRoomMessage(ctx context.Context, id string, by domain.Membe
 	return fmt.Errorf("store: take back room message %s: it no longer waits for the agent: %w", id, ErrConflict)
 }
 
-// passesProtection reports whether message id may reach its session's agent
-// as far as protection goes: its session is not protected, or its sender may
-// steer it while protected now.
-func passesProtection(ctx context.Context, tx *sql.Tx, id string) (bool, error) {
+// SteerFailure is what the sender of a message reads when actor may not
+// steer target: ProtectedFailure for a protected session, and steer_denied
+// with the rule otherwise. It is nil when actor may.
+func SteerFailure(actor permissions.Actor, target permissions.Target) *RoomMessageFailure {
+	denied := permissions.Check(permissions.Steer, actor, target)
+	switch {
+	case denied == nil:
+		return nil
+	case target.Protected:
+		protected := ProtectedFailure
+		return &protected
+	}
+	return &RoomMessageFailure{Code: "steer_denied", Message: denied.Error()}
+}
+
+// SteerRefusedError is a message the take refused because its sender may
+// not steer its session now; Failure is what the sender reads.
+type SteerRefusedError struct {
+	Failure RoomMessageFailure
+}
+
+func (e *SteerRefusedError) Error() string { return e.Failure.Message }
+
+// takeFailure is why message id may not reach its session's agent now:
+// SteerFailure on its sender and session as stored now, under the
+// workspace's steering policy, or access_revoked once the sender is no
+// member. It is nil when the message may.
+func takeFailure(ctx context.Context, tx *sql.Tx, id string) (*RoomMessageFailure, error) {
 	var (
-		protected bool
-		sender    domain.MemberID
-		runID     domain.RunID
+		protected   bool
+		steerOthers string
+		sender      domain.MemberID
+		runID       domain.RunID
 	)
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE(r.protected, 0), m.actor_id, m.run_id
-		FROM room_messages m LEFT JOIN visible_runs r ON r.id = m.run_id WHERE m.id = ?`, id).Scan(&protected, &sender, &runID)
+	err := tx.QueryRowContext(ctx, `SELECT r.protected, w.steer_others, m.actor_id, m.run_id
+		FROM room_messages m JOIN visible_runs r ON r.id = m.run_id JOIN workspaces w ON w.id = r.workspace_id
+		WHERE m.id = ?`, id).Scan(&protected, &steerOthers, &sender, &runID)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return true, nil
+		return nil, nil
 	case err != nil:
-		return false, err
-	case !protected:
-		return true, nil
+		return nil, err
 	}
 	run, err := protectionTarget(ctx, tx, runID)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	return maySteerProtected(ctx, tx, sender, run)
+	actor, err := steerActor(ctx, tx, sender)
+	if err != nil {
+		return nil, err
+	}
+	if actor == nil {
+		return &RoomMessageFailure{Code: "access_revoked", Message: ErrNotFound.Error()}, nil
+	}
+	target := permissions.RunTarget(run, steerOthers)
+	target.Protected = protected
+	return SteerFailure(*actor, target), nil
 }
 
 // protectionTarget reads the workspaces and owner of run id, all
@@ -323,28 +356,40 @@ func protectionTarget(ctx context.Context, tx *sql.Tx, id domain.RunID) (*domain
 // protected, by permissions.Steer on the member as stored now: as the
 // session's owner with the collaborator role, or as an admin.
 func maySteerProtected(ctx context.Context, tx *sql.Tx, member domain.MemberID, run *domain.Run) (bool, error) {
-	actor := permissions.Actor{ID: member}
-	err := tx.QueryRowContext(ctx, `SELECT role FROM members WHERE id = ? AND pending = 0 AND merged_into = ''`, member).Scan(&actor.Role)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if actor.Access, err = memberWorkspaces(ctx, tx, member); err != nil {
+	actor, err := steerActor(ctx, tx, member)
+	if actor == nil || err != nil {
 		return false, err
 	}
 	target := permissions.RunTarget(run, "")
 	target.Protected = true
-	return permissions.Check(permissions.Steer, actor, target) == nil, nil
+	return permissions.Check(permissions.Steer, *actor, target) == nil, nil
+}
+
+// steerActor is member as stored now, with their role and workspaces; nil
+// once they are no member.
+func steerActor(ctx context.Context, tx *sql.Tx, member domain.MemberID) (*permissions.Actor, error) {
+	actor := &permissions.Actor{ID: member}
+	err := tx.QueryRowContext(ctx, `SELECT role FROM members WHERE id = ? AND pending = 0 AND merged_into = ''`, member).Scan(&actor.Role)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if actor.Access, err = memberWorkspaces(ctx, tx, member); err != nil {
+		return nil, err
+	}
+	return actor, nil
 }
 
 // TakeRoomMessage records that message id is handed to its session's agent
 // now; a person's message reaches the agent only through this write. Only
 // a message MarkRoomMessageWaiting recorded waiting, sent and queued for
 // the agent, is taken. It reports false, writing nothing, once the message
-// no longer waits, and ErrProtected once its session is protected and its
-// sender may not steer it so. The message reads taken
+// no longer waits, ErrProtected once its session is protected and its
+// sender may not steer it so, and a SteerRefusedError once its sender may
+// not steer it otherwise, as the sender and the workspace's steering policy
+// are stored now. The message reads taken
 // until ConfirmRoomMessage records that the agent accepted it.
 func (d *DB) TakeRoomMessage(ctx context.Context, id string) (bool, error) {
 	if id == "" {
@@ -358,8 +403,8 @@ func (d *DB) TakeRoomMessage(ctx context.Context, id string) (bool, error) {
 }
 
 // GiveBackRoomMessage has message id, which TakeRoomMessage took and the
-// agent did not get, wait for the agent again. It reports ErrProtected,
-// writing nothing, as TakeRoomMessage does.
+// agent did not get, wait for the agent again. It reports ErrProtected and
+// SteerRefusedError, writing nothing, as TakeRoomMessage does.
 func (d *DB) GiveBackRoomMessage(ctx context.Context, id string) (bool, error) {
 	if id == "" {
 		return false, errors.New("store: give back room message: id is required")
@@ -371,8 +416,8 @@ func (d *DB) GiveBackRoomMessage(ctx context.Context, id string) (bool, error) {
 	})
 }
 
-// handOver runs the update write builds at now when message id passes its
-// session's protection.
+// handOver runs the update write builds at now when message id's sender may
+// steer its session now.
 func (d *DB) handOver(ctx context.Context, what, id string, write func(now int64) (string, []any)) (bool, error) {
 	now, err := encodeTime(time.Now().UTC())
 	if err != nil {
@@ -383,12 +428,16 @@ func (d *DB) handOver(ctx context.Context, what, id string, write func(now int64
 		return false, fmt.Errorf("store: %s room message %s: begin: %w", what, id, err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	passes, err := passesProtection(ctx, tx, id)
+	failure, err := takeFailure(ctx, tx, id)
 	if err != nil {
 		return false, fmt.Errorf("store: %s room message %s: %w", what, id, err)
 	}
-	if !passes {
+	switch {
+	case failure == nil:
+	case *failure == ProtectedFailure:
 		return false, ErrProtected
+	default:
+		return false, &SteerRefusedError{Failure: *failure}
 	}
 	update, args := write(now)
 	res, err := tx.ExecContext(ctx, update, args...)

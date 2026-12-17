@@ -59,6 +59,9 @@ func TestOnlyAWaitingMessageIsTaken(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
 	msg := testRoomMessage(t, db, RoomMessageSteerRequest, "claimed")
+	if err := db.GrantWorkspace(ctx, msg.WorkspaceID, msg.ActorID, ""); err != nil {
+		t.Fatal(err)
+	}
 	claimed := &RoomMessage{WorkspaceID: msg.WorkspaceID, RunID: msg.RunID, ActorID: msg.ActorID, Kind: RoomMessageSteerRequest, Body: "claimed", IdempotencyKey: "claimed"}
 	if _, err := db.CreateClaimedRoomMessage(ctx, claimed); err != nil {
 		t.Fatal(err)
@@ -88,6 +91,9 @@ func TestATakenMessageNeverWaitsAgain(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
 	like := testRoomMessage(t, db, RoomMessageSteerRequest, "like")
+	if err := db.GrantWorkspace(ctx, like.WorkspaceID, like.ActorID, ""); err != nil {
+		t.Fatal(err)
+	}
 	doubt := &RoomMessageFailure{Code: "agent_disconnected", Message: "acphost: agent connection closed"}
 	for name, after := range map[string]func(id string) error{
 		"confirmed": func(id string) error { return db.ConfirmRoomMessage(ctx, id) },
