@@ -301,3 +301,5 @@ The card and its push ("<card summary>. <sentence>") name the reason.
 
 69. `[!]` Held-push reasons: "this request is not one your Assistant answers" and "your Assistant cannot answer here yet"
 70. `[!]` A push for a question the Assistant may answer is held for 5 minutes, 15 at most.
+200. (awaiting a ruling) Guide, coordination, message fields: "A relayed watch notice or a session wait's wake adds `source_run_id`, the session it is about, while that session exists."
+201. (awaiting a ruling) Guide, coordination, after the history sentence: "Deleting the session a notice is about deletes the notice only where that session ran as a carried session."
