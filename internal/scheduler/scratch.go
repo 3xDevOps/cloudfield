@@ -150,7 +150,7 @@ func (s *Scheduler) sweepScratch(ctx context.Context) {
 		if !orphan(entry) {
 			continue
 		}
-		run := domain.RunID(entry.Name())
+		run := domain.RunID(strings.TrimSuffix(entry.Name(), carriedScratchSuffix))
 		if _, err := s.cfg.Store.GetRun(ctx, run); !errors.Is(err, store.ErrNotFound) {
 			if err != nil {
 				slog.Warn("scheduler: scratch sweep: look up the session of a state disk", "run", run, "error", err)

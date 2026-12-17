@@ -813,6 +813,9 @@ func (s *Scheduler) removeSidecar(run domain.RunID) {
 func (s *Scheduler) removeSandboxFiles(run domain.RunID) {
 	s.removeScratch(string(run))
 	s.removeScratch(string(run) + carriedScratchSuffix)
+	if err := os.RemoveAll(s.vmStateDir(run, true)); err != nil {
+		slog.Warn("scheduler: remove the carried state disk", "run", run, "error", err)
+	}
 	s.removeAccountConfig(run)
 	if s.ompFront != nil {
 		s.ompFront.Close(string(run))
