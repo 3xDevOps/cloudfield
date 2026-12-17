@@ -13,7 +13,7 @@ import type { Workspace } from '@/lib/types'
 import type { useReturnFocus } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 
-const chip = 'h-11 w-auto max-w-full min-w-0 shrink rounded-full px-3 text-ui-sm'
+const chip = 'h-11 w-auto max-w-full min-w-0 shrink rounded-control px-3 text-ui-sm'
 
 export function PhoneLaunchSheet({
   open,
@@ -31,6 +31,7 @@ export function PhoneLaunchSheet({
   workspaces,
   workspace,
   onWorkspace,
+  branchStart,
   lastSession,
   accountName,
   login,
@@ -60,6 +61,7 @@ export function PhoneLaunchSheet({
   workspaces: Workspace[]
   workspace: Workspace | undefined
   onWorkspace: (id: string) => void
+  branchStart: ReactNode
   /** What still matches your newest session, which the sheet starts from. */
   lastSession: 'repository and agent' | 'repository' | 'none'
   accountName?: string
@@ -87,7 +89,7 @@ export function PhoneLaunchSheet({
       )}>
         <div className="flex flex-col gap-0.5 pr-10">
           <DialogTitle>New session</DialogTitle>
-          <DialogDescription className="sr-only">Starts an agent in its own sandbox on the workspace&apos;s base branch.</DialogDescription>
+          <DialogDescription className="sr-only">Starts an agent in its own sandbox.</DialogDescription>
         </div>
         <div className="contents landscape:-mx-1 landscape:block landscape:overflow-y-auto landscape:px-1">
           <form id="launch-form" className="-mx-1 flex min-h-0 min-w-0 flex-col gap-3 overflow-y-auto px-1 py-1 landscape:overflow-visible [&>*]:shrink-0" onSubmit={(event) => { event.preventDefault(); onSubmit() }}>
@@ -107,7 +109,7 @@ export function PhoneLaunchSheet({
                     </SelectContent>
                   </Select>
                 )}
-                {workspace && (
+                {workspace && !branchStart && (
                   <span title={workspace.base_branch} className="inline-flex min-w-0 items-center gap-1 text-ui-sm text-muted">
                     <GitBranch aria-hidden className="size-3.5 shrink-0" />
                     from <code className="min-w-0 truncate font-code">{workspace.base_branch}</code>
@@ -130,6 +132,7 @@ export function PhoneLaunchSheet({
                 <p className="text-ui-sm text-muted">{lastSession === 'repository' ? 'Repository from your last session.' : 'Same repository and agent as your last session.'}</p>
               )}
             </div>
+            {branchStart}
             {login}
             <Collapsible>
               <CollapsibleTrigger>

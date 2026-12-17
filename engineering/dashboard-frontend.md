@@ -425,7 +425,10 @@ top to bottom:
    state; a change saves the member setting at once with `child.settings`
    `choice`, one save after another, and **Settings → Subsessions** shows the
    same menu. An account whose agents could not be listed is named, with the
-   server's error, below the row (`choices_error`). **New branch name**, last and behind its own seam, empty by
+   server's error, below the row (`choices_error`). On a server with
+   `branch-start`, the selector opens a searchable popover, or a sheet on
+   phones. **Continue** keeps the selected branch name; selecting a PR continues
+   its head. Neither pushes. **New branch name**, empty by
    default, sends what is typed, trimmed, as `branch` on `run.launch`, as the
    whole branch name; no prefix is added. Left blank, the agent
    [names the branch](../docs/coordination.md#name-the-session-branch). A name the
@@ -2940,8 +2943,7 @@ the done colour) when it reports `merged_pull_request` and no pull request
 of the session is still open, naming the base branch of the session's pull
 request when the header found it merged and the session's base branch
 otherwise, then one short phrase per warning, most
-pressing first, joined with " · "; unmerged commits take the warning
-colour (`text-state-needs-you`):
+pressing first, joined with " · "; unmerged commits use muted text:
 
 | Warning | Phrase |
 | --- | --- |
@@ -2953,7 +2955,7 @@ colour (`text-state-needs-you`):
 | `subsessions` | 2 unfinished subsessions |
 | `protected` | protected |
 
-With none of these it reads "no unmerged commits"; without a base branch,
+With none of these it reads "ready for review"; without a base branch,
 "work merged" and "commits not merged". Before the check answers it reads
 "checking what closing affects…" and the lead button **Checking…**,
 disabled. A failed check reads "could not check what closing affects", with
@@ -2971,7 +2973,7 @@ two lines about the close are the lead button's `aria-describedby` and its
 tooltip. The panel starts closed and is not remembered.
 
 The lead button is **Mark complete**, or **Close as merged** when the work
-is merged; with a warning or a failed check it is **Close anyway**, the
+is merged; with a non-Git warning or a failed check it is **Close anyway**, the
 same close. The close is a merged one (`run.close` with outcome `merged`)
 when the check reports `merged_pull_request` and no pull request of the
 session is still open; the session's own `unmerged_work` is then no
@@ -3034,12 +3036,9 @@ and **Archive**
 it gets a strip that reads
 `run.close_check` with outcome `completed` first and keeps **Archive** disabled
 until it answers; when the server would refuse the archive (`archiveHolds` in
-`internal/sshd/close_check.go`: an open pull request, live subsessions,
-sessions waiting on it) the strip adds " · archive blocked:"
-and the phrases above ("Marked complete 2 minutes ago · archive blocked: PR
-#412 open"), with **Check again** in place of the button; its arrow opens
-"The server refuses to archive it while:" and those warnings, the pull
-request linked. A check that failed shows its error
+`internal/sshd/close_check.go`: live subsessions or sessions waiting on it)
+the strip adds " · archive blocked:" and the phrases above, with **Check again**
+in place of the button. Its arrow opens the list. A check that failed shows its error
 with **Check again** and leaves **Archive** for the server to answer. For an
 `interrupted` or `failed` session the strip reads `run.close_check` with no
 outcome and names the session's open pull requests and unmerged commits on
@@ -3349,9 +3348,9 @@ and lists the warnings with `CloseWarnings` (`src/components/close-warnings.tsx`
 which orders them by risk (pull requests, read as one line of numbers when
 there are several, and unmerged work, then mail, waiting sessions,
 subsessions with their own warnings nested under each,
-protection). The buttons read **Close as abandoned** and **Close as
-merged**; with any warning abandoning is `danger` and merging `secondary`,
-without one merging is the primary.
+protection). Alongside **Close as abandoned** and **Close as merged**,
+**Mark complete** accepts a live session without claiming a merge. It is
+primary unless a merge is known or another warning needs attention.
 On a phone they stack in reading order, Cancel first. Cancel holds the focus with the ring drawn (`focusRingShown`), and closing the dialog returns focus to what had it when the dialog opened (`useReturnFocus`); the finish box hands over its lead button (`handOverFocus`), which loses focus while it is disabled for the second read. Closing as merged ignores
 `unmerged_work`. A command with `closes` (Mark complete from the
 actions menu or the palette, outcome `completed`; the finish box names the
@@ -6830,9 +6829,11 @@ both what it renders and the overlap set the conflict chips read.
   replaces the second sentence with its number, title and state, linking to
   GitHub, and the title fields go. A push to anything but GitHub says no
   pull request is filled in.
-- **Change destination holds the fields.** The seven fields the sentences
-  are built from, the push remote, its URL and branch and the pull request's
-  repository, base, head repository and head branch, sit behind one
+- **Push and PR are independent.** A continued branch starts with push
+  only. **Commit** shows the file count; **Push** can be used directly.
+  A launch from a PR matches its exact head repository, not just the
+  name. **Open a pull request** exposes the editable base. The push remote,
+  URL and branch and the PR's repository and head fields sit behind one
   disclosure with **Discover existing PR**, the full HEAD, the agent
   account's id and the branch's upstream. It opens by itself only when a
   sentence cannot be written or a destination refused: no checkout Origin, a
@@ -7353,10 +7354,10 @@ and applies again once there is room. Sections (`details.tsx`):
   result, unless the linked server or member changed meanwhile or a newer
   read already replaced that condition. The section rereads the session on
   every `run.wait.changed` event.
-- **Branch and pull requests** (`branches.tsx`), always: **Branch**, the
-  session's branch, which a click copies. When the checkout has moved to
-  another branch the two rows read **Session branch** and **Current
-  branch**. **Last commit** follows. Under them, every pull request the session opened: those
+- **Branch and pull requests** (`branches.tsx`): **Branch** copies the
+  checkout name. The header links here. **Backup** is shown
+  separately if different. **Saved branches** lets the owner restore a
+  private tip to a new workspace branch. Under them, the session's PRs: those
   `run.get` lists in `pull_requests`, from **Publish**, the CLI or the
   agent's own `gh` ([coordination.md](../docs/coordination.md#native-git-and-pull-requests)),
   joined on repository and number with the pull request the

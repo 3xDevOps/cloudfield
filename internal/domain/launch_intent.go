@@ -74,10 +74,22 @@ type LaunchIntent struct {
 	EndedAt     *time.Time
 }
 
-// LaunchBase is a workspace base as a session records it.
+// LaunchBase pins the starting commit, including while waiting for room.
+// On a continued branch, Branch is the review target, not the checkout.
 type LaunchBase struct {
-	Commit    string
-	Branch    string
-	Source    string
-	CheckedAt time.Time
+	Commit        string
+	Branch        string
+	Source        string
+	CheckedAt     time.Time
+	WorkingBranch string
+	StartPR       *BranchPR
+}
+
+type BranchPR struct {
+	Number         int    `json:"number"`
+	Title          string `json:"title"`
+	Repository     string `json:"repository"`
+	HeadRepository string `json:"head_repository"`
+	BaseBranch     string `json:"base_branch"`
+	HeadBranch     string `json:"head_branch"`
 }

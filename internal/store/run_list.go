@@ -14,11 +14,11 @@ import (
 // RunFilter narrows the runs run.list reads. A nil Reach keeps every
 // workspace; otherwise a run is kept when all its workspaces, those of its
 // extra repositories included, are in it. Query keeps the runs that hold
-// each of its words in their title, task, branch, ID, agent or workspace
-// name, ignoring ASCII case. TopLevel pages the rows of a list that draws
-// subsessions under their parent, in the order it shows them: the finished
-// runs listed under another are left out, the ones that ended failed or
-// interrupted come first, and archived ones the last archived first.
+// each of its words in their title, task, working or backup branch, starting
+// PR, ID, agent or workspace name, ignoring ASCII case. TopLevel pages the
+// rows of a list that draws subsessions under their parent, in the order
+// it shows them: finished runs listed under another are left out, failed or
+// interrupted runs come first, and archived ones the last archived first.
 type RunFilter struct {
 	Workspace domain.WorkspaceID
 	Reach     []domain.WorkspaceID
@@ -154,9 +154,13 @@ func (f RunFilter) where() (string, []any, error) {
 	return strings.Join(clauses, " AND "), args, nil
 }
 
+const startingPRKey = `CASE WHEN r.start_pr = '' THEN '' ELSE
+	lower(json_extract(r.start_pr, '$.repository')) || '#' || json_extract(r.start_pr, '$.number') END`
+
 // holdsWord is whether the run under alias r holds a word in what a member
 // searches it by.
 const holdsWord = `(instr(lower(r.title || char(10) || r.task || char(10) || r.branch || char(10) || r.id || char(10) || r.harness
+		|| char(10) || r.working_branch || char(10) || ` + startingPRKey + `
 		|| char(10) || (SELECT name FROM workspaces WHERE id = r.workspace_id)), lower(?)) > 0)`
 
 // SearchRuns returns the limit runs f keeps that hold the most of words, at

@@ -1185,6 +1185,24 @@ describe('run details', () => {
     await waitFor(() => expect(panel.queryByRole('region', { name: 'Agent messages' })).toBeNull())
   })
 
+  it.each([390, 1200])('opens the working branch, copies it and leaves the sheet for Changes at %ipx', async (width) => {
+    atViewport(width, { pointer: width === 390 ? 'coarse' : 'fine' })
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: Math.min(width, 720), height: 800 }))
+    xterm.enabled = false
+    const writeText = vi.fn(async () => {})
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    follow({ status: 'completed', sandbox: { state: 'none' }, working_branch: 'feat/share', base_branch: 'release' })
+    fireEvent.click(screen.getByRole('button', { name: 'Branch details: feat/share' }))
+    const panel = within(await screen.findByRole('dialog', { name: 'Session details' }))
+    expect(panel.getByText('Base').nextElementSibling?.textContent).toBe('release')
+    fireEvent.click(panel.getByRole('button', { name: 'Copy branch feat/share' }))
+    expect(writeText).toHaveBeenCalledWith('feat/share')
+    fireEvent.click(panel.getByRole('button', { name: 'Open changes' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Session details' })).toBeNull())
+    if (width === 390) expect(screen.getByRole('tab', { name: /Changes/, selected: true })).toBeDefined()
+    else expect(screen.getByRole('region', { name: 'Changes' })).toBeDefined()
+  })
+
   it('lists what waits on the viewer, the notes and the run record', async () => {
     open({ pending_inputs: [{ id: 'in_1', session_id: 's', kind: 'question' }] })
     const panel = await details()

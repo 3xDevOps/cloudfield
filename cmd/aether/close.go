@@ -12,13 +12,13 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-const closeUsage = "usage: cloudfield close <session-id> --outcome merged|abandoned [--force]"
+const closeUsage = "usage: cloudfield close <session-id> --outcome completed|merged|abandoned [--force]"
 
 func init() {
 	register(command{
 		name:    "close",
-		short:   "close a session as merged or abandoned: its work is committed to its branch, then its sandbox is removed with the files git ignores; cloudfield resume reopens it in a new one",
-		usage:   "cloudfield close <session-id> --outcome <merged|abandoned> [--force]",
+		short:   "close a session as completed, merged or abandoned without merging or pushing upstream; Cloudfield saves work to its backup branch and removes the sandbox, including files git ignores",
+		usage:   "cloudfield close <session-id> --outcome <completed|merged|abandoned> [--force]",
 		example: "cloudfield close run-d6ay38tj8j --outcome merged",
 		flags:   true,
 		run:     runClose,
@@ -27,13 +27,13 @@ func init() {
 
 func runClose(args []string) error {
 	fs := newFlagSet("close")
-	outcome := fs.String("outcome", "", "merged or abandoned")
+	outcome := fs.String("outcome", "", "record completed, merged or abandoned; this does not merge branches or pull requests")
 	force := fs.Bool("force", false, "close without asking even with close warnings, as answering yes does")
 	runID, err := parseLeadingArg(fs, args)
 	if err != nil {
 		return fmt.Errorf("%w\n%s", err, named(closeUsage))
 	}
-	if runID == "" || (*outcome != "merged" && *outcome != "abandoned") {
+	if runID == "" || (*outcome != "completed" && *outcome != "merged" && *outcome != "abandoned") {
 		return errors.New(named(closeUsage))
 	}
 	interactive := term.IsTerminal(int(os.Stdin.Fd()))
@@ -44,7 +44,12 @@ func runClose(args []string) error {
 
 func closeSession(c *protocol.Client, runID, outcome string, force, interactive bool, in io.Reader, out, errOut io.Writer) error {
 	warnings, err := closeWarnings(c, runID, outcome)
-	ask := len(warnings) > 0
+	ask := false
+	for _, w := range warnings {
+		if outcome != "completed" || w.Subsession != "" || w.Kind != protocol.CloseWarningPullRequest && w.Kind != protocol.CloseWarningUnmergedWork {
+			ask = true
+		}
+	}
 	if err != nil {
 		_, _ = fmt.Fprintf(errOut, "Could not check what closing %s affects: %v\n", runID, err)
 		// A server older than the CLI has no check; closing there worked
@@ -72,7 +77,12 @@ func closeSession(c *protocol.Client, runID, outcome string, force, interactive 
 		}
 	}
 	var res protocol.RunResult
-	if err = c.Call(protocol.MethodRunClose, protocol.RunCloseParams{RunID: runID, Outcome: outcome}, &res); err != nil {
+	if outcome == "completed" {
+		err = c.Call(protocol.MethodRunReview, protocol.RunReviewParams{RunID: runID, Action: protocol.RunReviewComplete}, &res)
+	} else {
+		err = c.Call(protocol.MethodRunClose, protocol.RunCloseParams{RunID: runID, Outcome: outcome}, &res)
+	}
+	if err != nil {
 		return runNotFound(runID, err)
 	}
 	return printEnd(out, res.Run)

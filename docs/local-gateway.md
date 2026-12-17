@@ -254,7 +254,7 @@ whose second run creates a duplicate (`run.launch`, `template.launch`,
 `workspace.add`, `member.invitation.create`), repeats an external side effect
 (`server.update`, `terminal.exec`, `github.connect`, `run.git.*`,
 `run.pr.*`, `dev.*`, `agent.login.api_key`), or fails where the first succeeded (`run.delete`,
-`run.pause`, `agent.remove`, `home.rename`). The full list is `noReplay`
+`run.pause`, `run.restore_branch`, `agent.remove`, `home.rename`). The full list is `noReplay`
 in `internal/localgw/backend.go`. Their lost response may follow a committed write,
 so uncertainty surfaces immediately. A subsequent explicit request can
 reconnect. A call with no answer after 60 seconds fails with `-32004`
@@ -908,6 +908,30 @@ Session snapshots carry `linear_issue` (`ENG-123`) and `linear_issue_url`
 has no link. The link is fixed at launch. A subsession gets the first Linear
 issue link in its own task, else its parent's link.
 
+With `branch-start` in `server.info`, `workspace.branches` takes
+`{"workspace_id":"...","query":"release","page":1}`. `query` and `page` are
+optional. It returns `branches` (each `name` and `workspace: true` for a
+workspace copy beside a mirror), open GitHub `pull_requests`, `next_page`
+when there is more and `error` for a failed lookup. Search `#42` for one PR.
+
+On `run.launch`, `from_branch` chooses the primary checkout's starting point.
+`from_workspace: true` reads it from the workspace instead of the mirror.
+Pass `continue_branch: true` to keep that name instead of creating a new
+branch. `pull_request` is a positive PR number on the workspace's adopted
+GitHub source. It continues the PR's head and takes no branch options.
+Pass `pull_request_repository` (`owner/repo`) with a PR you selected from
+`workspace.branches`. If the source changes, select the PR again. With only
+the number, the server looks it up on the current source.
+These selections are for direct dashboard and CLI launches, not the Assistant
+or connectors. A queued launch keeps the selected commit. Omit `cached_base`.
+
+Read `working_branch` on a session or repository for the checkout name
+(`HEAD` if detached). When absent it matches `branch`, the workspace backup.
+A switch can send `run.diff` with `working_branch` without changing files.
+`base_commit` is the starting commit. `base_branch` is the review target.
+`start_pr`, when present, gives `number`, `title`, `repository`, `base_branch`,
+`head_repository` and `head_branch` as they were at launch.
+
 `run.launch` takes an optional `branch`, the name of the session's branch in
 its workspace's repository. The server trims the space around it and uses it
 as given, case included, with no prefix or session id added; an extra
@@ -1193,7 +1217,7 @@ many of them ended `failed` or `interrupted`.
 | `workspace_id`, `member_id` | Only that workspace's sessions, only that member's |
 | `active_only` | Only open sessions, and no `history` |
 | `archived` | A page of the archived sessions, and no current ones |
-| `query` | Only sessions holding every word in their title, task, branch, ID, agent or workspace name |
+| `query` | Only sessions holding every word in their title, task, current or backup branch, starting PR (`owner/repo#42`), ID, agent or workspace name |
 | `any` | With `query`, a search: the 100 sessions holding the most of its words, at least one, best first, and no `history` |
 | `before` | The workspace's next page of finished sessions, and no current ones |
 | `ids` | Exactly these sessions, at most 100, whatever their status, and no `history` |
@@ -1219,8 +1243,7 @@ final disposition (`merged`, `abandoned`, `failed`, or `interrupted`) can be
 archived, and archiving any other status returns `-32002` naming the session's
 real status. A `completed` session is also refused with `-32002`, naming what it
 holds, while its result awaits review or `run.close_check` would warn of live
-subsessions, a pull request not merged, sessions waiting on it or pending
-cleanup.
+subsessions or sessions waiting on it. Archiving does not close a pull request.
 Archiving an already-archived session is a no-op that leaves its timestamp
 unchanged; calling it with `"archived":false` restores the session. The response
 is a `RunResult` with `run.archived_at` set while archived and absent otherwise.
@@ -2173,6 +2196,15 @@ resends `member.signins.export` or `member.signins.import` after a lost
 connection: a resent import would answer that the plan changed after
 adding the logins, and a resent export would make a second file, audit
 entry and notice.
+
+`run.saved_branches` takes `{"run_id":"..."}` and an optional `repo` for
+an extra repository. The session owner gets `branches`, each with `branch`
+and `commit`. `run.restore_branch` takes the same session and repository,
+the exact `branch` and `commit` pair, and `name` for a new workspace branch.
+It requires the owner's steering and push access. It returns the new
+`branch` and `commit`, never overwrites a branch or pushes upstream.
+If the connection drops before the reply, check `workspace.branches` for
+that name before retrying. The gateway does not replay the restore.
 
 ### Session branch and pull request methods
 

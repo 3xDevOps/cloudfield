@@ -2,6 +2,7 @@ package runrepo
 
 import (
 	"context"
+	"errors"
 	"os"
 	"reflect"
 	"slices"
@@ -103,6 +104,43 @@ func TestLogTracksBaseMovementAndPredictsConflicts(t *testing.T) {
 	request.Limit = 1
 	if log, err = s.Log(t.Context(), run, request); err != nil || !log.Truncated || len(log.Commits) != 1 || len(log.Upstream) != 1 {
 		t.Fatalf("limited log = %+v, %v", log, err)
+	}
+}
+
+func TestLogRejectsMovementDuringMergeCheck(t *testing.T) {
+	for _, move := range []string{"branch", "commit", "base"} {
+		t.Run(move, func(t *testing.T) {
+			_, run, initial := newRepo(t)
+			dir := run.WorkDir
+			gitCmd(t, dir, "update-ref", "refs/remotes/origin/main", initial.Head)
+			gitCmd(t, dir, "commit", "-q", "--allow-empty", "-m", "work")
+			s := New(func(ctx context.Context, id runtime.ID, argv []string, cwd string) (int, string, string, error) {
+				if slices.Contains(argv, "merge-tree") {
+					switch move {
+					case "branch":
+						gitCmd(t, dir, "checkout", "-q", "-b", "another")
+					case "commit":
+						gitCmd(t, dir, "commit", "-q", "--allow-empty", "-m", "more work")
+					case "base":
+						gitCmd(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+					}
+				}
+				return localExec(ctx, id, argv, cwd)
+			})
+			log, err := s.Log(t.Context(), run, LogRequest{BaseBranch: "main"})
+			if err == nil || log.Head != "" || (move != "base" && !errors.Is(err, ErrStale)) || (move == "base" && !strings.Contains(err.Error(), "origin/main changed")) {
+				t.Fatalf("log after %s moved = %+v, %v", move, log, err)
+			}
+		})
+	}
+}
+
+func TestLogDetachedHead(t *testing.T) {
+	s, run, initial := newRepo(t)
+	gitCmd(t, run.WorkDir, "checkout", "-q", "--detach")
+	log, err := s.Log(t.Context(), run, LogRequest{ForkPoint: initial.Head})
+	if err != nil || log.Branch != "" || log.Head != initial.Head {
+		t.Fatalf("detached log = %+v, %v", log, err)
 	}
 }
 

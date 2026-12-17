@@ -12,6 +12,13 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
+func TestRoleCardRespectsSelectedBranchAndPR(t *testing.T) {
+	card := RoleCard(Guide{BranchFixed: true, ReviewBase: "release/2.4", PullRequest: 42, Role: RoleInteractive})
+	if strings.Contains(card, "name your git branch") || !strings.Contains(card, "pull request #42") || !strings.Contains(card, "release/2.4") {
+		t.Fatalf("the launch context was lost: %s", card)
+	}
+}
+
 // A Background run ends with its turn, so whatever its role it is never
 // offered needs-input, waiting or answered; a run nothing resumes while idle
 // waits inside its turn instead of reporting waiting. Every other run ends

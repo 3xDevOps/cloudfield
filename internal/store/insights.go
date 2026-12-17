@@ -726,6 +726,9 @@ func insightsRecent(ctx context.Context, tx *sql.Tx, q InsightsQuery, args []any
 	return nil
 }
 
+// Observing the PR a session started from is not an outcome of that session.
+const sessionPR = `p.repo || '#' || p.number <> ` + startingPRKey
+
 // insightsPullRequests counts recorded PRs of every run in scope: a PR is one
 // outcome however many agents or runs recorded it.
 func insightsPullRequests(ctx context.Context, tx *sql.Tx, q InsightsQuery, args []any, out *Insights) error {
@@ -733,7 +736,7 @@ func insightsPullRequests(ctx context.Context, tx *sql.Tx, q InsightsQuery, args
 		SELECT COUNT(DISTINCT p.repo || '#' || p.number) FILTER (WHERE p.created_at >= :from AND p.created_at < :to),
 			COUNT(DISTINCT p.repo || '#' || p.number) FILTER (WHERE p.state = 'merged' AND p.merged_at >= :from AND p.merged_at < :to)
 		FROM run_pull_requests p JOIN visible_runs r ON r.id = p.run_id
-		WHERE `+q.ownerScope()+` AND `+q.prScope(), args...,
+		WHERE `+q.ownerScope()+` AND `+q.prScope()+` AND `+sessionPR, args...,
 	).Scan(&out.PullRequests.Opened, &out.PullRequests.Merged)
 	if err != nil {
 		return fmt.Errorf("store: insights: pull requests: %w", err)
@@ -746,7 +749,7 @@ func insightsPullRequests(ctx context.Context, tx *sql.Tx, q InsightsQuery, args
 func insightsSuccess(ctx context.Context, tx *sql.Tx, q InsightsQuery, args []any, out *Insights) error {
 	err := tx.QueryRowContext(ctx, `
 		SELECT COUNT(*), COUNT(*) FILTER (WHERE r.status = 'merged' OR r.review = 'accepted' OR EXISTS (
-			SELECT 1 FROM run_pull_requests p WHERE p.run_id = r.id AND p.state = 'merged' AND `+q.prScope()+`))
+			SELECT 1 FROM run_pull_requests p WHERE p.run_id = r.id AND p.state = 'merged' AND `+q.prScope()+` AND `+sessionPR+`))
 		FROM visible_runs r WHERE `+q.ownerScope()+` AND `+insightsFinishedIn, args...,
 	).Scan(&out.Success.RunsFinished, &out.Success.RunsSucceeded)
 	if err != nil {

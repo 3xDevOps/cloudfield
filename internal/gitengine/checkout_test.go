@@ -309,6 +309,46 @@ func TestCreateRunCheckoutLeavesTheOriginOutOfItsError(t *testing.T) {
 	}
 }
 
+func TestSourceComparisonDoesNotUseWorkspaceNamesake(t *testing.T) {
+	e := newUnitEngine(t)
+	ctx := t.Context()
+	repo, err := e.InitWorkspaceRepo(ctx, "ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedBareMain(t, e, "ws1")
+	local := commitOn(t, repo, "main", "release", "workspace.txt")
+	source := commitOn(t, repo, "main", "incoming", "source.txt")
+	upstream := filepath.Join(t.TempDir(), "upstream.git")
+	runCheckoutGit(t, repo, "clone", "--bare", repo, upstream)
+	runCheckoutGit(t, upstream, "update-ref", "refs/heads/release", source)
+	checkout, backup, err := e.CreateRunCheckoutAt(ctx, "ws1", "run-source", source, "release", domain.DefaultBranchPrefix, "backport", upstream, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &domain.Run{ID: "run-source", WorkspaceID: "ws1", Branch: backup, BaseBranch: "release", BaseCommit: source}
+	for _, how := range []string{"fresh", "recreated"} {
+		if how == "recreated" {
+			if err = e.RemoveRunCheckout(ctx, r.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = e.ReopenRunCheckout(ctx, r, map[domain.WorkspaceID]string{"ws1": upstream}, false, false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := e.upstreamTip(checkout, "release"); got != "" && got != source {
+			t.Fatalf("%s checkout compares with %s, want %s or the fork point", how, got, source)
+		}
+		runCheckoutGit(t, checkout, "fetch", "origin", "release")
+		if got := e.upstreamTip(checkout, "release"); got != source {
+			t.Fatalf("%s checkout after fetch compares with %s, want %s", how, got, source)
+		}
+	}
+	if got := runCheckoutGit(t, repo, "rev-parse", "release"); got != local {
+		t.Fatalf("workspace release moved to %s", got)
+	}
+}
+
 func TestCreateRunCheckoutAtPinsCapturedCommit(t *testing.T) {
 	e := newUnitEngine(t)
 	ctx := t.Context()

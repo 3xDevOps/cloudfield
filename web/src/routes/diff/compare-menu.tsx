@@ -38,7 +38,8 @@ export function CompareMenu({ run, comparison, onSelect }: { run: RunRecord; com
   const log = useGitLog(run.id, open).log
   const asked = useRef(0)
   // A recorded patch names its base by tree, a live one by commit.
-  const startable = Boolean(diff.forkTree && diff.base && run.base_commit && diff.base !== run.base_commit && diff.base !== diff.forkTree)
+  const advanced = diff.base && diff.base !== run.base_commit && diff.base !== diff.forkTree
+  const startable = Boolean(advanced && diff.forkTree && run.base_commit)
   const selected = comparison.kind === 'since' ? `anchor:${comparison.anchor.seq}` : comparison.kind
 
   const show = (next: boolean) => {
@@ -124,7 +125,7 @@ export function CompareMenu({ run, comparison, onSelect }: { run: RunRecord; com
                     <span className={twoLines}>
                       <span>All changes</span>
                       <span className={detail}>
-                        Against {run.base_branch || 'the base branch'}
+                        Against {advanced ? 'the merge base' : 'the session start'}
                         {diff.base && <> @ <Sha of={diff.base} /></>}
                       </span>
                     </span>
@@ -137,7 +138,7 @@ export function CompareMenu({ run, comparison, onSelect }: { run: RunRecord; com
                     <span className={twoLines}>
                       <span>Since the session started</span>
                       <span className={detail}>
-                        Against <Sha of={run.base_commit!} />, where the session forked
+                        Against starting commit <Sha of={run.base_commit!} />
                       </span>
                     </span>
                     {selected === 'start' && <Check aria-label="Showing" />}
