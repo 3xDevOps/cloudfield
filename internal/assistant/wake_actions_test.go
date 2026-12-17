@@ -1,225 +1,271 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/wake"
 )
 
-// questionServer is actionServer whose Needs you holds question q-1 of
-// run-1 at version, in person or not, which lists agent claude and has no
-// answer recorded.
-type questionServer struct {
-	*actionServer
+// needFacts are question q-1 as Needs you and the store hold it, and
+// whether the member uses grants.
+type needFacts struct {
+	run      domain.RunID
 	version  int
 	inPerson bool
+	grants   bool
 }
 
-func (a questionServer) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+type sharedNeed struct {
+	mu sync.Mutex
+	f  needFacts
+}
+
+func (n *sharedNeed) get() needFacts {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	f := n.f
+	f.run = cmp.Or(f.run, "run-1")
+	return f
+}
+
+func (n *sharedNeed) set(f needFacts) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.f = f
+}
+
+// needCaller is actionServer whose Needs you holds q-1, whose run-1 is the
+// member's and run-2 another member's, which lists agent claude and has
+// no answer recorded.
+type needCaller struct {
+	*actionServer
+	member domain.MemberID
+	need   *sharedNeed
+}
+
+func (c needCaller) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+	f := c.need.get()
 	switch method {
-	case protocol.MethodAgentList:
+	case protocol.MethodAgentList, protocol.MethodAgentModels:
 		return agentLister{}.Call(ctx, method, params)
+	case protocol.MethodRunGet:
+		if strings.Contains(string(params), "run-2") {
+			return json.RawMessage(`{"run":{"id":"run-2","member_id":"m2","workspace_id":"ws-1","title":"Docs"}}`), nil
+		}
+		return json.RawMessage(`{"run":{"id":"run-1","member_id":"` + string(c.member) + `","workspace_id":"ws-1","title":"Fix login"}}`), nil
 	case protocol.MethodQuestionAnswer:
 		if strings.Contains(string(params), `"replay_only":true`) {
 			return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: "no answer is recorded under that key"}
 		}
 	case protocol.MethodAttentionList:
-		return json.RawMessage(`{"items":[{"kind":"ask","run_id":"run-1","workspace_id":"ws-1","question":{"id":"q-1","version":` + strconv.Itoa(a.version) +
-			`,"in_person":` + strconv.FormatBool(a.inPerson) + `,"text":"Merge #12 now?","source":"ask","answers":true,` +
+		return json.RawMessage(`{"items":[{"kind":"ask","run_id":"` + string(f.run) + `","workspace_id":"ws-1","question":{"id":"q-1","version":` + strconv.Itoa(f.version) +
+			`,"in_person":` + strconv.FormatBool(f.inPerson) + `,"text":"Merge #12 now?","source":"ask","answers":true,` +
 			`"options":[{"id":"wait","label":"Wait"},{"id":"merge","label":"Merge now"}],"state":"open"}}]}`), nil
 	}
-	return a.actionServer.Call(ctx, method, params)
+	return c.actionServer.Call(ctx, method, params)
 }
 
-// ownRunStore is memStore whose member owns running session run-1, which
-// asked question q-1.
-type ownRunStore struct{ *memStore }
-
-func (ownRunStore) GetRun(_ context.Context, id domain.RunID) (*domain.Run, error) {
-	return &domain.Run{ID: id, MemberID: "m1", HomeMemberID: "m1", WorkspaceID: "ws-1", Status: domain.RunStatus("running")}, nil
+// needStore is a store whose member owns running run-1, run-2 being
+// another member's, whose q-1 matches Needs you, and whose member uses a
+// grant to answer questions, message and steer sessions in ws-1 when the
+// facts say so.
+type needStore struct {
+	Store
+	member domain.MemberID
+	need   *sharedNeed
 }
 
-func (ownRunStore) QuestionByID(ctx context.Context, id string) (*store.Question, error) {
-	return grantedStore{}.QuestionByID(ctx, id)
+func (s needStore) GetRun(_ context.Context, id domain.RunID) (*domain.Run, error) {
+	owner := s.member
+	if id == "run-2" {
+		owner = "m2"
+	}
+	return &domain.Run{ID: id, MemberID: owner, HomeMemberID: owner, WorkspaceID: "ws-1", Status: domain.RunStatus("running")}, nil
 }
 
-// actingGrantStore is ownRunStore whose member uses grants and holds one
-// in ws-1 to answer questions, message and steer sessions.
-type actingGrantStore struct{ ownRunStore }
-
-func (actingGrantStore) DelegateEngaged(context.Context, domain.MemberID) (bool, error) {
-	return true, nil
+func (s needStore) QuestionByID(_ context.Context, id string) (*store.Question, error) {
+	f := s.need.get()
+	return &store.Question{ID: id, RunID: f.run, Version: f.version, InPerson: f.inPerson, State: protocol.QuestionOpen,
+		Options: []store.QuestionOption{{ID: "wait", Label: "Wait"}, {ID: "merge", Label: "Merge now"}}}, nil
 }
 
-func (actingGrantStore) DelegateAuthority(context.Context, domain.MemberID, domain.WorkspaceID) (*store.Authority, error) {
+func (s needStore) DelegateEngaged(context.Context, domain.MemberID) (bool, error) {
+	return s.need.get().grants, nil
+}
+
+func (s needStore) DelegateAuthority(context.Context, domain.MemberID, domain.WorkspaceID) (*store.Authority, error) {
+	if !s.need.get().grants {
+		return &store.Authority{}, nil
+	}
 	caps := []store.GrantCapability{store.CapAnswerQuestions, store.CapActMessage, store.CapActSteer}
 	return &store.Authority{Grant: &store.Grant{ID: "grant-1", Version: 1, Capabilities: caps}, Ceiling: &store.Ceiling{Capabilities: caps}}, nil
 }
 
-type actionsWorld struct {
-	svc    *Service
-	m      *member
+type oneOffWorld struct {
+	*queueWorld
 	log    *pickLog
 	server *actionServer
-	sock   string
+	need   *sharedNeed
+	socket string
 }
 
-// newActionsWorld serves m1's tool socket with assistant-access and
-// assistant-actions on, as a one-off of wake wkb-1 serves it, or as a
-// person's turn does when oneOff is false. m1 has an approval rule for
-// run.kill in ws-1 and auto-approval on; with grants, m1 uses an acting
-// grant.
-func newActionsWorld(t *testing.T, grants, oneOff bool, q questionServer) *actionsWorld {
+// newOneOffWorld runs a one-off of wake wkb-1, prepared for q-1 of run-1,
+// on a server with assistant-access on and assistant-actions as actions
+// says. The member has an approval rule for run.kill in ws-1 and
+// auto-approval on.
+func newOneOffWorld(t *testing.T, actions bool) *oneOffWorld {
 	t.Helper()
-	st := newMemStore()
-	if _, err := st.AddAssistantRule(t.Context(), "m1", store.AssistantRuleKey{Method: protocol.MethodRunKill, WorkspaceID: "ws-1"}, "w", "s"); err != nil {
+	w := newIdleWorld(t)
+	o := &oneOffWorld{queueWorld: w, log: &pickLog{}, server: &actionServer{}, need: &sharedNeed{}}
+	if _, err := w.db.AddAssistantRule(t.Context(), w.member, store.AssistantRuleKey{Method: protocol.MethodRunKill, WorkspaceID: "ws-1"}, "w", "s"); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.PutAssistantSettings(t.Context(), "m1", store.AssistantSettings{AutoApprove: true, ShareView: true, PreferencesEnabled: true}); err != nil {
+	if err := w.db.PutAssistantSettings(t.Context(), w.member, store.AssistantSettings{AutoApprove: true, ShareView: true, PreferencesEnabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	var s Store = ownRunStore{st}
-	if grants {
-		s = actingGrantStore{ownRunStore{st}}
+	w.access, w.actions = true, actions
+	w.wrap = func(s Store) Store { return needStore{s, w.member, o.need} }
+	w.caller = needCaller{o.server, w.member, o.need}
+	w.configure = func(c *Config) {
+		c.Wake, c.Sandbox = true, true
+		c.WakeReads, c.Picks, c.NoteWakeCall = batchEvents{}, o.log, o.log.note
 	}
-	log := &pickLog{}
-	q.actionServer = &actionServer{}
-	svc := New(Config{Dir: t.TempDir(), Store: s, Wake: true, Sandbox: true, Access: true, Actions: true,
-		Caller: func(domain.MemberID) tools.Caller { return q }, WakeReads: batchEvents{}, Picks: log, NoteWakeCall: log.note})
-	svc.doors.Facts = doorFacts{}
-	t.Cleanup(func() { _ = svc.Close() })
-	m := svc.member("m1")
-	ctx := t.Context()
-	srv := svc.toolServer(m)
-	if oneOff {
-		origin := WakeOrigin("wkb-1")
-		ctx = context.WithValue(ctx, oneOffKey{}, oneOffBinding{Kind: OneOffWake, Ref: "wkb-1", Origin: origin})
-		srv.Offered = wake.Methods
-		srv.Wake, srv.Note = true, svc.wakeNote(origin)
-	} else {
-		m.mu.Lock()
-		m.running, m.origin = "entry-1", Door(protocol.AssistantDoorDashboard)
-		m.mu.Unlock()
-	}
-	sock := filepath.Join(t.TempDir(), "t.sock")
-	ln, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	serveCtx, cancel := context.WithCancel(ctx)
-	done := make(chan error, 1)
-	go func() { done <- srv.Serve(serveCtx, ln) }()
+	w.start()
+	w.svc.doors.Facts = doorFacts{}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := w.runAsync(ctx, OneOffSpec{Kind: OneOffWake, Ref: "wkb-1", Origin: WakeOrigin("wkb-1"), Prompt: acpmock.PromptWait,
+		Instructions: Instructions, Methods: wake.Methods, Deadline: time.Minute})
+	w.untilOneOff()
 	t.Cleanup(func() {
 		cancel()
-		<-done
+		w.outcome(done)
 	})
-	return &actionsWorld{svc: svc, m: m, log: log, server: q.actionServer, sock: sock}
+	o.socket = filepath.Join(scheduler.AssistantSocketDir(w.dir, w.member), scheduler.AssistantOneOffSocket)
+	return o
 }
 
-// call returns the message of the refusal or park method's call returns.
-func (w *actionsWorld) call(t *testing.T, method string, params any) string {
+// call makes method's call on the one-off's socket under facts f and
+// returns what it left, with card and member ids replaced by names: the
+// reply, and the picks and counted calls it recorded.
+func (o *oneOffWorld) call(t *testing.T, f needFacts, method string, params any) (reply string, records string) {
 	t.Helper()
-	err := coordtransport.ProtocolError(coordtransport.Call(t.Context(), w.sock, method, params, nil))
+	o.need.set(f)
+	o.log.mu.Lock()
+	calls, tries := len(o.log.calls), len(o.log.tries)
+	o.log.mu.Unlock()
+	err := coordtransport.ProtocolError(coordtransport.Call(t.Context(), o.socket, method, params, nil))
 	var pe *protocol.Error
 	if !errors.As(err, &pe) {
-		t.Fatalf("%s = %v, want a refusal or a park", method, err)
+		t.Fatalf("%s = %v, want a refusal, a park or a record", method, err)
 	}
-	return pe.Message
+	o.log.mu.Lock()
+	b, jerr := json.Marshal(struct {
+		Calls any
+		Tries any
+	}{o.log.calls[calls:], o.log.tries[tries:]})
+	o.log.mu.Unlock()
+	if jerr != nil {
+		t.Fatal(jerr)
+	}
+	reply, records = pe.Message, string(b)
+	for _, c := range pendingNow(t, o.svc, o.svc.member(o.member)) {
+		reply, records = strings.ReplaceAll(reply, c.ID, "CARD"), strings.ReplaceAll(records, c.ID, "CARD")
+	}
+	return reply, strings.ReplaceAll(records, string(o.member), "MEMBER")
 }
 
-// With assistant-actions on, a one-off's answer to its own need is
-// recorded as its pick, as without the option, and reaches nothing.
-func TestAOneOffsPickIsRecordedWithActionsOn(t *testing.T) {
+// A one-off's call gets the same reply and leaves the same records with
+// assistant-actions on as with it off: an answer to its own need is
+// recorded as its pick, a call a rule, grant or auto-approval covers parks
+// on a card, and nothing reaches a session.
+func TestAOneOffsCallIsTheSameWithActionsOn(t *testing.T) {
+	off, on := newOneOffWorld(t, false), newOneOffWorld(t, true)
+	answer := func(fields map[string]any) map[string]any {
+		p := map[string]any{"question_id": "q-1", "option_id": "merge"}
+		for k, v := range fields {
+			p[k] = v
+		}
+		return p
+	}
+	launch := func(fields map[string]any) map[string]any {
+		p := map[string]any{"workspace_id": "ws-1", "harness": "claude", "task": "fix", "no_fallback": true}
+		for k, v := range fields {
+			p[k] = v
+		}
+		return p
+	}
+	v1, v2 := needFacts{version: 1, grants: true}, needFacts{version: 2, grants: true}
+	recorded := fmt.Sprintf(recordedText, "question q-1")
+	parked := fmt.Sprintf(parkedText, "CARD")
 	for _, tc := range []struct {
-		name     string
-		grants   bool
-		question questionServer
-		params   map[string]any
-	}{
-		{"with a reason", true, questionServer{version: 1}, map[string]any{"question_id": "q-1", "option_id": "merge", "reason": "the tests pass"}},
-		{"for a member without grants", false, questionServer{version: 1}, map[string]any{"question_id": "q-1", "option_id": "merge"}},
-		{"on an in-person question", true, questionServer{version: 1, inPerson: true}, map[string]any{"question_id": "q-1", "option_id": "merge"}},
-		{"on a later version", true, questionServer{version: 2}, map[string]any{"question_id": "q-1", "option_id": "merge", "version": 2}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			w := newActionsWorld(t, tc.grants, true, tc.question)
-			if got, want := w.call(t, protocol.MethodQuestionAnswer, tc.params), fmt.Sprintf(recordedText, "question q-1"); got != want {
-				t.Fatalf("pick = %q, want %q", got, want)
-			}
-			reason, _ := tc.params["reason"].(string)
-			if len(w.log.calls) != 1 || w.log.calls[0].Pick != "merge" || w.log.calls[0].Reason != reason {
-				t.Fatalf("recorded calls = %+v, want the pick merge with reason %q", w.log.calls, reason)
-			}
-			if w.server.ran(protocol.MethodQuestionAnswer) || len(pendingNow(t, w.svc, w.m)) != 0 {
-				t.Fatal("the pick reached the session or raised a card")
-			}
-		})
-	}
-}
-
-// With assistant-actions on, a one-off's call that a rule, a grant or
-// auto-approval covers still parks on a card, and none runs.
-func TestAOneOffsCoveredCallsParkWithActionsOn(t *testing.T) {
-	w := newActionsWorld(t, true, true, questionServer{version: 1})
-	for _, c := range []struct {
+		name   string
+		facts  needFacts
 		method string
 		params map[string]any
+		want   string
 	}{
-		{protocol.MethodRunKill, map[string]any{"run_id": "run-1"}},
-		{protocol.MethodRunInject, map[string]any{"run_id": "run-1", "message": "rebase on main"}},
-		{protocol.MethodRunModeSwitch, map[string]any{"run_id": "run-1", "mode": "plan"}},
+		{"answer with a reason", v1, protocol.MethodQuestionAnswer, answer(map[string]any{"reason": "the tests pass"}), recorded},
+		{"answer without a reason", v1, protocol.MethodQuestionAnswer, answer(nil), recorded},
+		{"answer by a member without grants", needFacts{version: 1}, protocol.MethodQuestionAnswer, answer(map[string]any{"reason": "the tests pass"}), recorded},
+		{"answer on an in-person question", needFacts{version: 1, inPerson: true, grants: true}, protocol.MethodQuestionAnswer, answer(nil), recorded},
+		{"answer naming no version on a later version", v2, protocol.MethodQuestionAnswer, answer(nil), ""},
+		{"answer naming the later version", v2, protocol.MethodQuestionAnswer, answer(map[string]any{"version": 2}), ""},
+		{"answer naming an older version", v2, protocol.MethodQuestionAnswer, answer(map[string]any{"version": 1}), ""},
+		{"answer naming version 1 of version 1", v1, protocol.MethodQuestionAnswer, answer(map[string]any{"version": 1}), ""},
+		{"answer asking only for a replay", v1, protocol.MethodQuestionAnswer, answer(map[string]any{"replay_only": true}), ""},
+		{"answer asking only for a replay on a later version", v2, protocol.MethodQuestionAnswer, answer(map[string]any{"replay_only": true}), ""},
+		{"answer with an unknown option", v1, protocol.MethodQuestionAnswer, answer(map[string]any{"option_id": "ship"}), ""},
+		{"answer on another session's question", needFacts{run: "run-2", version: 1, grants: true}, protocol.MethodQuestionAnswer, answer(nil), ""},
+		{"launch", v1, protocol.MethodRunLaunch, launch(nil), ""},
+		{"launch with permission_prompts", v1, protocol.MethodRunLaunch, launch(map[string]any{"permission_prompts": "allow", "run_id": "run-1"}), ""},
+		{"launch on a branch", v1, protocol.MethodRunLaunch, launch(map[string]any{"branch": "topic", "run_id": "run-1"}), ""},
+		{"stop covered by a rule", v1, protocol.MethodRunKill, map[string]any{"run_id": "run-1"}, parked},
+		{"message covered by a grant", v1, protocol.MethodRunInject, map[string]any{"run_id": "run-1", "message": "rebase on main"}, parked},
+		{"steer covered by auto-approval", v1, protocol.MethodRunModeSwitch, map[string]any{"run_id": "run-1", "mode": "plan"}, parked},
 	} {
-		got := w.call(t, c.method, c.params)
-		cards := pendingNow(t, w.svc, w.m)
-		if len(cards) == 0 || got != fmt.Sprintf(parkedText, cards[len(cards)-1].ID) || cards[len(cards)-1].Method != c.method {
-			t.Fatalf("%s = %q with cards %+v, want it parked", c.method, got, cards)
-		}
-		if w.server.ran(c.method) {
-			t.Fatalf("%s ran", c.method)
-		}
-	}
-}
-
-// A one-off's launch is refused by the door that decides its calls, with
-// or without permission_prompts.
-func TestAOneOffsLaunchIsRefusedWithActionsOn(t *testing.T) {
-	const want = "run.launch was not run: a turn your Assistant started on its own raises a card only for the one need of a session it prepares for"
-	w := newActionsWorld(t, true, true, questionServer{version: 1})
-	for _, params := range []map[string]any{
-		{"workspace_id": "ws-1", "harness": "claude", "task": "fix", "no_fallback": true},
-		{"workspace_id": "ws-1", "harness": "claude", "task": "fix", "no_fallback": true, "permission_prompts": "allow"},
-	} {
-		if got := w.call(t, protocol.MethodRunLaunch, params); got != want {
-			t.Fatalf("launch %v = %q, want %q", params, got, want)
-		}
-	}
-	if w.server.ran(protocol.MethodRunLaunch) || len(pendingNow(t, w.svc, w.m)) != 0 {
-		t.Fatal("a launch ran or raised a card")
-	}
-}
-
-// A person's turn with assistant-actions on answers on an answer card,
-// which refuses an in-person question.
-func TestAPersonsTurnAnswersOnACardWithActionsOn(t *testing.T) {
-	w := newActionsWorld(t, false, false, questionServer{version: 1, inPerson: true})
-	want := "question.answer: question q-1 is for a person, so the Assistant cannot answer it, even on a card; open it in Needs you: "
-	if got := w.call(t, protocol.MethodQuestionAnswer, map[string]any{"question_id": "q-1", "option_id": "merge"}); !strings.HasPrefix(got, want) {
-		t.Fatalf("answer from a person's turn = %q, want %q...", got, want)
-	}
-	if len(w.log.calls) != 0 {
-		t.Fatalf("recorded calls = %+v, want none", w.log.calls)
+		t.Run(tc.name, func(t *testing.T) {
+			replyOff, recordsOff := off.call(t, tc.facts, tc.method, tc.params)
+			replyOn, recordsOn := on.call(t, tc.facts, tc.method, tc.params)
+			if replyOn != replyOff || recordsOn != recordsOff {
+				t.Fatalf("with assistant-actions on = %q %s\nwith it off = %q %s", replyOn, recordsOn, replyOff, recordsOff)
+			}
+			switch {
+			case tc.want != "" && replyOn != tc.want:
+				t.Fatalf("reply = %q, want %q", replyOn, tc.want)
+			case tc.want == "" && (replyOn == recorded || replyOn == parked):
+				t.Fatalf("reply = %q, want a refusal", replyOn)
+			}
+			if tc.want == recorded {
+				on.log.mu.Lock()
+				last := on.log.calls[len(on.log.calls)-1]
+				on.log.mu.Unlock()
+				reason, _ := tc.params["reason"].(string)
+				if last.Pick != "merge" || last.Reason != reason || last.Item.Version != tc.facts.version {
+					t.Fatalf("recorded call = %+v, want the pick merge with reason %q on version %d", last, reason, tc.facts.version)
+				}
+			}
+			if tc.want == "" && strings.Contains(recordsOn, `"Door"`) {
+				t.Fatalf("records = %s, want no pick", recordsOn)
+			}
+			if on.server.ran(tc.method) || off.server.ran(tc.method) {
+				t.Fatalf("%s reached the session", tc.method)
+			}
+		})
 	}
 }

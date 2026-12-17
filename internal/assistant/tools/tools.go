@@ -787,7 +787,7 @@ func (s *Server) summarize(ctx context.Context, req protocol.Request, c *protoco
 	case protocol.MethodRunInputRespond:
 		return s.summarizeRespond(ctx, req, c)
 	case protocol.MethodQuestionAnswer:
-		if s.Actions && !s.Wake {
+		if s.Actions {
 			return s.summarizeDailyAnswer(ctx, req, c)
 		}
 		return s.summarizeAnswer(ctx, req, c)
