@@ -258,18 +258,10 @@ func TestWithheldAbilityStaysOutUntilFine(t *testing.T) {
 		t.Fatalf("grant before step 2 is accepted = %+v, %v; want only step 1", g, err)
 	}
 
-	tx, err := on.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	version, err := on.AnswerStepTx(ctx, tx, m.ID, []int{1, 2}, "Send messages and start sessions? Fine", "ability:act.message",
-		GrantWriter{By: m.ID, Via: "dashboard", Device: "dev-phone"})
+	c.Accept, c.BaseVersion, c.Words, c.SourceRef = []int{1, 2}, 1, "Send messages and start sessions? Fine", "ability:act.message"
+	version, err := applyLevel(t, on, c)
 	if err != nil || version != 2 {
-		t.Fatalf("AnswerStepTx = %d, %v", version, err)
-	}
-	if err = tx.Commit(); err != nil {
-		t.Fatal(err)
+		t.Fatalf("accept step 2 = %d, %v", version, err)
 	}
 	g, err = on.GetGrant(ctx, m.ID, ws[0])
 	if err != nil || !slices.Equal(g.Capabilities, Preset(LevelKeepMoving, []int{1, 2})) || g.LevelVersion != 2 {
@@ -278,16 +270,6 @@ func TestWithheldAbilityStaysOutUntilFine(t *testing.T) {
 	l, err := on.MemberLevel(ctx, m.ID)
 	if err != nil || l.Level != LevelKeepMoving || !slices.Equal(l.Accept, []int{1, 2}) {
 		t.Fatalf("level after Fine = %+v, %v", l, err)
-	}
-
-	other := mustCreateMember(t, db)
-	tx, err = on.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err = on.AnswerStepTx(ctx, tx, other.ID, []int{1, 2}, "Fine", "ability:act.message", GrantWriter{By: other.ID, Via: "dashboard"}); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("AnswerStepTx with no level = %v; want ErrNotFound", err)
 	}
 }
 

@@ -452,10 +452,19 @@ line covers too. Only you see it.
 
 - `Carried by your Assistant: answers routine questions and one-time permissions · cannot merge`
 - `Carried by your Assistant: answers only with this session's own default · cannot merge · <reason>`
+- `Carried by your Assistant: answers only with this session's own default · runs with your GitHub login · <reason>`,
+  when its sandbox started unconfined: it holds your GitHub login and
+  merges with it
 - `Carried by your Assistant · may merge`, after **Let this one merge**
 - `Carried, but your Assistant is paused: it answers nothing · cannot merge · resume it with cloudfield grant resume`
-  (or `· may merge`), while you have paused it; on a phone the command is on
-  a second line
+  (or `· may merge`, or `· runs with your GitHub login`), while you have
+  paused it
+- `Carried, but Assistants are paused in this workspace: it answers nothing · cannot merge · a workspace admin resumes them with cloudfield grant resume --workspace <name>`
+- `Carried, but Assistants are paused on this server: it answers nothing · cannot merge · a super admin resumes them with cloudfield grant resume --server`
+
+  When more than one Pause holds, the line starts with the first of yours,
+  the workspace's and the server's, and names who resumes each, one line
+  per Pause, as on a phone. Click or tap a command to copy it.
 - `Your Assistant asks you first on this one`
 - `You took this over. Your Assistant does nothing here.`
 - `Not carried: started before you set up your Assistant`, on a live session
@@ -469,9 +478,10 @@ line covers too. Only you see it.
   connector started. It shows while your sessions in its workspace are
   carried now: your level is saved, your Assistant is on and your grant
   there answers questions. Under its **Carry this one** the strip says what
-  carrying it does: `Your Assistant answers this session's questions and it
-  cannot merge until you allow it; from its next start it runs in a
-  restricted sandbox.`
+  carrying it does: `Until its next start it runs with your GitHub login
+  and your Assistant answers only with this session's own default; from its
+  next start it runs in a restricted sandbox and cannot merge until you
+  allow it.`
 
 With the option off, a session that started as a carried session keeps
 running as one. Its line reads `This session started as a carried session

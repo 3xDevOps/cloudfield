@@ -357,21 +357,6 @@ func memberGrantWorkspaces(ctx context.Context, tx *sql.Tx, member domain.Member
 	return out, rows.Err()
 }
 
-// AnswerStepTx saves the member's current level again with accept as the
-// steps they accepted.
-func (d *DB) AnswerStepTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, accept []int, words, sourceRef string,
-	w GrantWriter) (int, error) {
-	cur, err := memberLevel(ctx, tx, member)
-	if err != nil {
-		return 0, fmt.Errorf("store: answer step: %w", err)
-	}
-	if cur == nil {
-		return 0, fmt.Errorf("store: answer step: %w: no level saved", ErrNotFound)
-	}
-	return d.ApplyLevelTx(ctx, tx, LevelChange{Member: member, Level: cur.Level, StepsOn: d.StepsOn(), Accept: accept,
-		Words: words, SourceRef: sourceRef, Writer: w, BaseVersion: cur.Version})
-}
-
 // EnsureLevelGrantTx writes the member's level grant in ws when a step is
 // on, they have a level, reach ws and have no grant there, and reports
 // whether it wrote one.

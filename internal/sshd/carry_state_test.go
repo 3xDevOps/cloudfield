@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -58,7 +59,7 @@ func TestRunCarryIsReadByItsOwnerOnly(t *testing.T) {
 		t.Fatalf("a session started after setup, after its answers were saved later = %+v, want no carry", got)
 	}
 	setUp(t, e, ada, time.Now().Add(time.Minute))
-	if got, want := get(ada, run.ID), (protocol.RunCarryState{Mode: string(carry.ModeOff), PreSetup: true}); got == nil || *got != want {
+	if got, want := get(ada, run.ID), (protocol.RunCarryState{Mode: string(carry.ModeOff), PreSetup: true}); got == nil || !reflect.DeepEqual(*got, want) {
 		t.Fatalf("an own live session no mark carries = %+v, want %+v", got, want)
 	}
 	if _, err := e.db.SetCarriedTree(t.Context(), store.CarryWrite{Member: ada, Run: run.ID, To: store.CarriedCarried,
@@ -66,7 +67,7 @@ func TestRunCarryIsReadByItsOwnerOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := protocol.RunCarryState{Mode: string(carry.ModeFallback), Reason: reason.Running.Words(), Mark: store.CarriedCarried, Version: 1}
-	if got := get(ada, run.ID); got == nil || *got != want {
+	if got := get(ada, run.ID); got == nil || !reflect.DeepEqual(*got, want) {
 		t.Fatalf("the owner's carried session = %+v, want %+v", got, want)
 	}
 	if got := get(bob.ID, run.ID); got != nil {
@@ -75,20 +76,20 @@ func TestRunCarryIsReadByItsOwnerOnly(t *testing.T) {
 	child := newCarryChild(t, e, run, ada, "sub")
 	want.Subsessions = 1
 	for _, on := range []domain.RunID{run.ID, child.ID} {
-		if got := get(ada, on); got == nil || *got != want {
+		if got := get(ada, on); got == nil || !reflect.DeepEqual(*got, want) {
 			t.Fatalf("a session of a carried tree with one subsession = %+v, want %+v", got, want)
 		}
 	}
 	if _, err := e.db.PauseDelegates(t.Context(), ada, store.GrantWriter{By: ada, Via: "dashboard", Device: "dev-laptop"}); err != nil {
 		t.Fatal(err)
 	}
-	want.Paused = true
-	if got := get(ada, run.ID); got == nil || *got != want {
+	want.Paused, want.PausedBy = true, []string{"own"}
+	if got := get(ada, run.ID); got == nil || !reflect.DeepEqual(*got, want) {
 		t.Fatalf("the owner's carried session while their Assistant is paused = %+v, want %+v", got, want)
 	}
 	byAssistant := want
 	byAssistant.Locked, byAssistant.NoDevice = "Change this from the Cloudfield app or the cloudfield CLI on a signed-in device", true
-	if got := getAs(assistant, ada, run.ID); got == nil || *got != byAssistant {
+	if got := getAs(assistant, ada, run.ID); got == nil || !reflect.DeepEqual(*got, byAssistant) {
 		t.Fatalf("the owner's Assistant reads %+v, want %+v", got, byAssistant)
 	}
 	if got := getAs(assistant, bob.ID, run.ID); got != nil {
@@ -236,7 +237,7 @@ func TestAnOrdinarySessionStartedAfterSetupIsOfferedWhereTheLaunchRuleHolds(t *t
 	}
 	holds.Store(true)
 	want := protocol.RunCarryState{Mode: string(carry.ModeOff), Ordinary: true, Subsessions: 1}
-	if got := get(ada, run.ID); got == nil || *got != want {
+	if got := get(ada, run.ID); got == nil || !reflect.DeepEqual(*got, want) {
 		t.Fatalf("an own session started after setup where the launch rule holds = %+v, want %+v", got, want)
 	}
 	if r, _ := saw.Load().(domain.Run); r.MemberID != ada || r.WorkspaceID != run.WorkspaceID {
@@ -251,5 +252,89 @@ func TestAnOrdinarySessionStartedAfterSetupIsOfferedWhereTheLaunchRuleHolds(t *t
 	e.db.SetCarryLaunch(nil)
 	if got := get(ada, run.ID); got != nil {
 		t.Fatalf("with no launch rule set = %+v, want no carry", got)
+	}
+}
+
+// The owner's carried state names each Pause that holds, their own, the
+// workspace's and the server's, in that order, with the workspace's name,
+// and says when the session's newest sandbox started unconfined.
+func TestRunCarryNamesThePausesThatHoldAndAnUnconfinedSandbox(t *testing.T) {
+	e := newCarrySetEnv(t, carryOn)
+	e.srv.cfg.Carry = carry.NewService(e.db, e.db, nil)
+	ada := e.member.ID
+	setUp(t, e, ada, time.Now().Add(time.Minute))
+	run := newCarryRun(t, e, ada)
+	if _, err := e.db.SetCarriedTree(t.Context(), store.CarryWrite{Member: ada, Run: run.ID, To: store.CarriedCarried,
+		Source: store.CarrySourcePerson, Device: "dev-laptop", At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	get := func() protocol.RunCarryState {
+		t.Helper()
+		raw, perr := carryCall(t, e, fromDevice(t, ada), ada, protocol.MethodRunGet, protocol.RunIDParams{RunID: string(run.ID)})
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		var out protocol.RunResult
+		if err := json.Unmarshal(raw, &out); err != nil || out.Run.Carry == nil {
+			t.Fatalf("carry %+v err %v", out.Run.Carry, err)
+		}
+		return *out.Run.Carry
+	}
+	for _, sb := range []struct {
+		confined   bool
+		unconfined bool
+	}{{false, true}, {true, false}} {
+		if err := e.db.RecordCarrySandbox(t.Context(), store.CarrySandbox{RunID: run.ID, Sandbox: "sb", Confined: sb.confined,
+			Reason: map[bool]string{false: string(reason.LFS)}[sb.confined], StartedAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+		if got := get(); got.Unconfined != sb.unconfined {
+			t.Fatalf("a newest sandbox started confined %v reads unconfined %v, want %v: %+v", sb.confined, got.Unconfined, sb.unconfined, got)
+		}
+	}
+	admin := store.GrantWriter{By: ada, Via: "dashboard"}
+	for _, c := range []struct {
+		pause func() error
+		want  []string
+		named string
+	}{
+		{func() error { _, err := e.db.PauseScope(t.Context(), store.ServerScope, admin); return err }, []string{"server"}, ""},
+		{func() error { _, err := e.db.PauseScope(t.Context(), store.WorkspaceScope(e.ws.ID), admin); return err }, []string{"workspace", "server"}, e.ws.Name},
+		{func() error { _, err := e.db.PauseDelegates(t.Context(), ada, admin); return err }, []string{"own", "workspace", "server"}, e.ws.Name},
+	} {
+		if err := c.pause(); err != nil {
+			t.Fatal(err)
+		}
+		if got := get(); !got.Paused || !reflect.DeepEqual(got.PausedBy, c.want) || got.PausedWorkspace != c.named {
+			t.Fatalf("carried state = %+v; want paused by %v in workspace %q", got, c.want, c.named)
+		}
+	}
+	for _, scope := range []string{store.ServerScope, store.WorkspaceScope(e.ws.ID)} {
+		if _, err := e.db.ResumeScope(t.Context(), scope, admin); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lib := &domain.Workspace{Name: "lib", BaseBranch: "main"}
+	if err := e.db.CreateWorkspace(t.Context(), lib); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.PauseScope(t.Context(), store.WorkspaceScope(lib.ID), admin); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(); !reflect.DeepEqual(got.PausedBy, []string{"own"}) {
+		t.Fatalf("carried state = %+v; want only its owner's Pause while a workspace it does not reach is paused", got)
+	}
+	reaches := &domain.Run{WorkspaceID: e.ws.ID, MemberID: ada, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning,
+		Extras: []domain.RunRepo{{WorkspaceID: lib.ID, Name: "lib", Path: "/repos/lib", BaseBranch: "main"}}}
+	if err := e.db.CreateRun(t.Context(), reaches); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.SetCarriedTree(t.Context(), store.CarryWrite{Member: ada, Run: reaches.ID, To: store.CarriedCarried,
+		Source: store.CarrySourcePerson, Device: "dev-laptop", At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	run = reaches
+	if got := get(); !reflect.DeepEqual(got.PausedBy, []string{"own", "workspace"}) || got.PausedWorkspace != "lib" {
+		t.Fatalf("carried state = %+v; want paused by [own workspace] in workspace lib, which it reaches", got)
 	}
 }

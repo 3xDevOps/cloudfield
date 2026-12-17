@@ -448,6 +448,82 @@ func TestAChangeWhileTheFactsAreReadFailsTheRead(t *testing.T) {
 	}
 }
 
+// TestAPauseThatChangesWhileAnotherHoldsIsTheOneNamed: a Pause put on or
+// lifted between the reader's reads, while a Pause of a scope after it
+// (the server's, the workspace's, then the member's) holds throughout, is
+// the record the failed read names.
+func TestAPauseThatChangesWhileAnotherHoldsIsTheOneNamed(t *testing.T) {
+	type scope struct {
+		name     string
+		on, lift func(*factFixture, context.Context) error
+	}
+	admin := func(f *factFixture) store.GrantWriter { return store.GrantWriter{By: f.other.ID, Via: "dashboard"} }
+	member := scope{"your Pause",
+		func(f *factFixture, ctx context.Context) error {
+			_, err := f.db.PauseDelegates(ctx, f.owner.ID, f.writer())
+			return err
+		},
+		func(f *factFixture, ctx context.Context) error {
+			_, err := f.db.ResumeDelegates(ctx, f.owner.ID, f.writer())
+			return err
+		}}
+	workspace := scope{"the workspace's Pause",
+		func(f *factFixture, ctx context.Context) error {
+			_, err := f.db.PauseScope(ctx, store.WorkspaceScope(f.ws.ID), admin(f))
+			return err
+		},
+		func(f *factFixture, ctx context.Context) error {
+			_, err := f.db.ResumeScope(ctx, store.WorkspaceScope(f.ws.ID), admin(f))
+			return err
+		}}
+	server := scope{"the server's Pause",
+		func(f *factFixture, ctx context.Context) error {
+			_, err := f.db.PauseScope(ctx, store.ServerScope, admin(f))
+			return err
+		},
+		func(f *factFixture, ctx context.Context) error {
+			_, err := f.db.ResumeScope(ctx, store.ServerScope, admin(f))
+			return err
+		}}
+	for _, c := range []struct {
+		changes, holds scope
+		lifted         bool
+	}{
+		{server, workspace, true}, {server, member, true}, {workspace, member, true},
+		{server, workspace, false}, {server, member, false}, {workspace, member, false},
+	} {
+		verb := "put on"
+		if c.lifted {
+			verb = "lifted"
+		}
+		t.Run(c.changes.name+" "+verb+" while "+c.holds.name+" holds", func(t *testing.T) {
+			f := newFactFixture(t)
+			ctx := context.Background()
+			write := c.changes.on
+			if c.lifted {
+				write = c.changes.lift
+				if err := c.changes.on(f, ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := c.holds.on(f, ctx); err != nil {
+				t.Fatal(err)
+			}
+			u := unread(class.Verdict{})
+			u.Budget = func(ctx context.Context, _ carry.Call) (int, int, error) {
+				if err := write(f, ctx); err != nil {
+					t.Fatal(err)
+				}
+				return 1, 5, nil
+			}
+			_, err := carry.NewQuestionReader(f.svc, f.steps, u).Read(ctx, f.call)
+			if !errors.Is(err, carry.ErrFactsChanged) || named(err) != c.changes.name {
+				t.Fatalf("read = %v (named %q); want ErrFactsChanged naming %s", err, named(err), c.changes.name)
+			}
+		})
+	}
+}
+
 // TestFactsReadWhileOtherRecordsChangeReadClean: writes that change no
 // record the facts come from, to the session's activity and to another
 // member's Pause, never fail reads made meanwhile.

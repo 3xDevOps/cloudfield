@@ -460,8 +460,14 @@ export interface RunCarryState {
   still_carried?: boolean
   /** The sessions of the tree below its root, which its mark covers too. */
   subsessions?: number
-  /** Set while the owner has paused their Assistant. */
+  /** Set while a Pause holds for the owner's Assistant: their own, the workspace's or the server's. */
   paused?: boolean
+  /** Each Pause that holds, in this order. */
+  paused_by?: ('own' | 'workspace' | 'server')[]
+  /** The name of the workspace whose Pause holds. */
+  paused_workspace?: string
+  /** The session's newest sandbox started unconfined: it runs with the owner's GitHub login. */
+  unconfined?: boolean
   /** Why the caller cannot change the mark now; absent when they can. */
   locked?: string
   /** The call came with no signed-in device: carry.lift refuses it, as locked says. */

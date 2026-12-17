@@ -110,11 +110,11 @@ func changed(a, b recordKey) string {
 	case a.Level != b.Level || !slices.Equal(a.Withheld, b.Withheld):
 		return factLevel
 	case a.Pause != b.Pause:
-		p := b.Pause
-		if p == PauseNone {
-			p = a.Pause
+		order := []string{PauseServer, PauseWorkspace, PauseMember, PauseNone}
+		if slices.Index(order, a.Pause) < slices.Index(order, b.Pause) {
+			return pauseName(a.Pause)
 		}
-		return pauseName(p)
+		return pauseName(b.Pause)
 	case a.CeilingVersion != b.CeilingVersion || !slices.Equal(a.Ceiling, b.Ceiling):
 		if a.GrantRowVersion == b.GrantRowVersion && a.HasGrant == b.HasGrant {
 			return factCeiling

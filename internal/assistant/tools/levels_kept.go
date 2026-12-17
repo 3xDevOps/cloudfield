@@ -274,7 +274,7 @@ var labels = map[string]fieldSet{
 	protocol.MethodRunModeSwitch:     runLabels,
 	protocol.MethodRunLaunch:         runLabels,
 	protocol.MethodTemplateLaunch:    runLabels,
-	protocol.MethodRunList:           keepPaths("runs[].carry.locked"),
+	protocol.MethodRunList:           keepPaths("runs[].carry.locked runs[].carry.paused_workspace"),
 	protocol.MethodRunRoomList:       keepPaths("messages[].actor_display_name"),
 	protocol.MethodRunRoomPost:       keepPaths("message.actor_display_name"),
 	protocol.MethodRunInject:         keepPaths("message.actor_display_name"),
@@ -308,8 +308,9 @@ var labels = map[string]fieldSet{
 const noteLabels = "author_name pinned_by_name"
 
 // runLabels are the labels of a reply that holds one session: who controls
-// it, by name, when that keeps its owner from changing its carry mark.
-var runLabels = keepPaths("run.carry.locked")
+// it, by name, when that keeps its owner from changing its carry mark, and
+// the name of the workspace whose Pause holds its Assistant.
+var runLabels = keepPaths("run.carry.locked run.carry.paused_workspace")
 
 // memoryKept are a team note's kept fields. Its title and body are not: a
 // connector or a teammate's answer may have written them.
@@ -341,7 +342,8 @@ const runKept = `id workspace_id member_id account_member_id launched_by request
 	wait_conditions[].observed.checks.required_only wait_conditions[].observed.in_merge_queue
 	wait_conditions[].consecutive_failures wait_conditions[].delivery_attempts
 	title_redacted reason_redacted task_redacted branch_redacted carry.mode carry.reason carry.mark
-	carry.version carry.liftable carry.lifted_at carry.pre_setup carry.ordinary carry.subsessions carry.paused carry.no_device carry.still_carried`
+	carry.version carry.liftable carry.lifted_at carry.pre_setup carry.ordinary carry.subsessions carry.paused carry.paused_by[]
+	carry.unconfined carry.no_device carry.still_carried`
 
 const (
 	runTotals   = "launched completed merged failed interrupted abandoned killed active finished"

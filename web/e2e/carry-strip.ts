@@ -6,7 +6,7 @@
 // under test is what the strip says and what each button sends.
 
 import type { Locator, Page } from '@playwright/test'
-import type { Aether } from './fixtures'
+import { expect, type Aether } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 
 export type Mark = 'carried' | 'ask_first' | 'taken_over'
@@ -19,8 +19,12 @@ export interface CarryState {
   mark?: Mark
   version: number
   pre_setup?: boolean
+  ordinary?: boolean
   subsessions?: number
   paused?: boolean
+  paused_by?: ('own' | 'workspace' | 'server')[]
+  paused_workspace?: string
+  unconfined?: boolean
 }
 
 export interface Sent {
@@ -171,4 +175,20 @@ export const lines = {
   takenOver: 'You took this over. Your Assistant does nothing here.',
   preSetup: 'Not carried: started before you set up your Assistant',
   paused: 'Carried, but your Assistant is paused',
+  unconfined: "Carried by your Assistant: answers only with this session's own default · runs with your GitHub login",
+  pausedWorkspace: 'Carried, but Assistants are paused in this workspace',
+  pausedServer: 'Carried, but Assistants are paused on this server',
+  ordinary: 'Not carried: it started as an ordinary session',
+}
+
+/** What carrying an ordinary session changes: it starts at the line's text, not its icon, and keeps to the measure of prose. */
+export async function expectOrdinaryText(bar: Locator) {
+  const text = bar.getByText("Until its next start it runs with your GitHub login and your Assistant answers only with this session's own default; from its next start it runs in a restricted sandbox and cannot merge until you allow it.")
+  await expect(text).toBeVisible()
+  const box = (await text.boundingBox())!
+  const words = (await bar.getByText(lines.ordinary).boundingBox())!
+  const indent = await text.evaluate((el) => parseFloat(getComputedStyle(el).paddingLeft))
+  expect(box.x + indent, 'starts at the line\'s text').toBeCloseTo(words.x, 0)
+  const measure = await text.evaluate((el) => parseFloat(getComputedStyle(el).maxWidth))
+  expect(box.width, 'within the measure of prose').toBeLessThanOrEqual(measure)
 }
