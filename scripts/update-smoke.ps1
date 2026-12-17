@@ -954,6 +954,7 @@ exit 1
     Stop-App $renamed
     Assert-NoNewDetections 'after the rename from Aether'
 
+    & "$PSScriptRoot/windows-defender.ps1" -Mode Verify -FakeRelease $FakeRelease
     $preferences = Get-MpPreference
     if ((Get-MpComputerStatus).RealTimeProtectionEnabled -ne $true) { throw 'Defender realtime protection was turned off during the scenario.' }
     foreach ($flag in $scanningFlags) {

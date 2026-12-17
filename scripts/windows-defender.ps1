@@ -5,10 +5,11 @@
 # Defender has already remediated.
 # StartUpdate runs Update in the background so a job can overlap the signature
 # download with other work; the next Prepare waits for it instead of updating.
+# Verify checks Prepare's protection again, waiting out a Defender restart.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('StartUpdate', 'Update', 'Prepare', 'Scan')]
+    [ValidateSet('StartUpdate', 'Update', 'Prepare', 'Verify', 'Scan')]
     [string]$Mode,
     [string]$ArtifactDirectory = 'dist',
     # Scan only: the file names in ArtifactDirectory that must all be present.
@@ -43,6 +44,7 @@ $scanningFlags = @(
     'DisableBehaviorMonitoring', 'DisableScriptScanning',
     'DisableArchiveScanning', 'DisableBlockAtFirstSeen'
 )
+$notRunning = 'Defender antivirus and real-time protection must actually be running.'
 
 function Write-Evidence([string]$Text) {
     Write-Host $Text
@@ -61,6 +63,8 @@ function Assert-Protection {
         AntivirusSignatureVersion = $status.AntivirusSignatureVersion
         AntivirusSignatureLastUpdated = $status.AntivirusSignatureLastUpdated
         AMEngineVersion = $status.AMEngineVersion
+        AMProductVersion = $status.AMProductVersion
+        AMServiceVersion = $status.AMServiceVersion
         MAPSReporting = $preferences.MAPSReporting
         SubmitSamplesConsent = $preferences.SubmitSamplesConsent
         ExclusionPath = $preferences.ExclusionPath
@@ -72,7 +76,7 @@ function Assert-Protection {
     }
     Write-Evidence ('```json' + "`n" + ($evidence | ConvertTo-Json -Depth 4) + "`n" + '```')
     if (-not $status.AMServiceEnabled -or -not $status.AntivirusEnabled -or -not $status.RealTimeProtectionEnabled) {
-        throw 'Defender antivirus and real-time protection must actually be running.'
+        throw "$notRunning WinDefend: $((Get-Service -Name WinDefend).Status)"
     }
     foreach ($flag in $scanningFlags) {
         if ($preferences.$flag -ne $false) {
@@ -88,9 +92,11 @@ function Assert-Protection {
 }
 
 # Fresh runners update the Defender platform shortly after boot, which
-# restarts WinDefend. Meanwhile cmdlets fail with 0x800106ba (RPC server
-# unavailable), MpCmdRun with 0x80070652 (another update is installing), and
-# real-time protection reports disabled for a while after it is enabled.
+# restarts WinDefend, even after Defender has answered as ready. Meanwhile
+# cmdlets fail with 0x800106ba (RPC server unavailable), MpCmdRun with
+# 0x80070652 (another update is installing), Get-MpComputerStatus can report
+# protection off, and real-time protection reports disabled for a while after
+# it is enabled. Only those are retried, until $deadline.
 function Wait-Defender([switch]$RealTime) {
     while ($true) {
         $service = Get-Service -Name WinDefend
@@ -104,6 +110,7 @@ function Wait-Defender([switch]$RealTime) {
             if ($status.AMServiceEnabled -and $status.AntivirusEnabled -and (-not $RealTime -or $status.RealTimeProtectionEnabled)) {
                 return
             }
+            Write-Host "Defender is not ready yet; retrying. WinDefend: $($service.Status). $state"
         } catch {
             $state = "$_"
             Write-Host "Defender is not answering yet; retrying: $state"
@@ -115,14 +122,14 @@ function Wait-Defender([switch]$RealTime) {
     }
 }
 
-function Invoke-Defender([string]$Action, [scriptblock]$Command) {
+function Invoke-Defender([string]$Action, [scriptblock]$Command, [switch]$RealTime) {
     while ($true) {
-        Wait-Defender
+        Wait-Defender -RealTime:$RealTime
         try {
             & $Command
             return
         } catch {
-            if ("$_" -notmatch '0x800106ba|0x80070652' -or (Get-Date) -gt $deadline) {
+            if (("$_" -notmatch '0x800106ba|0x80070652' -and -not "$_".StartsWith($notRunning)) -or (Get-Date) -gt $deadline) {
                 throw "${Action} failed: $_"
             }
             Write-Host "${Action} hit a Defender restart or concurrent update; retrying: $_"
@@ -198,14 +205,18 @@ if ($Mode -eq 'Prepare') {
     } else {
         Update-Signatures
     }
-    Wait-Defender -RealTime
-    Invoke-Defender 'Verifying Defender protection' { Assert-Protection }
+    Invoke-Defender 'Verifying Defender protection' -RealTime { Assert-Protection }
     [ordered]@{
         RunID = $env:GITHUB_RUN_ID
         RunAttempt = $env:GITHUB_RUN_ATTEMPT
         DetectionIDs = $baseline
     } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $statePath -Encoding UTF8
     Write-Evidence "Protection verified; signature update succeeded; baseline contains $($baseline.Count) detection(s)."
+    return
+}
+if ($Mode -eq 'Verify') {
+    Invoke-Defender 'Verifying Defender protection' -RealTime { Assert-Protection }
+    Write-Evidence 'Protection verified.'
     return
 }
 

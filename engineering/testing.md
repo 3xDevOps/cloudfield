@@ -1983,6 +1983,28 @@ scanned as before. `update-smoke.ps1` refuses to run unless these two
 exclusions are the only ones, and fails on any Defender detection made while
 it runs. Nothing Cloudfield ships is excluded.
 
+GitHub's runners can restart Defender after boot, even after it has answered
+as ready. `Prepare` passes on one snapshot of `Get-MpComputerStatus` and
+`Get-MpPreference` in which protection is running and every setting and
+exclusion is as above. While Defender restarts, the status can read
+protection off, and cmdlets and `MpCmdRun.exe` fail with `0x800106ba`. Only
+those are retried, for up to 5 minutes from the script's start; a wrong
+setting, a changed exclusion or a disabled `WinDefend` service fails at
+once. Each snapshot is printed to the job log, with Defender's platform and
+service versions, and the failure names the `WinDefend` service status.
+Before their own final Defender checks, `install-smoke.ps1` and
+`update-smoke.ps1` run `windows-defender.ps1 -Mode Verify`, which makes the
+same check with the same wait and records no detection baseline.
+`install-smoke.ps1` scans its install again, after `Verify`, when
+`MpCmdRun.exe` fails with `0x800106ba`, for up to 5 minutes.
+
+`scripts/windows-defender-test.ps1` checks those rules with every Defender
+cmdlet replaced by a stub, so it needs no Defender and runs on Linux too:
+
+```powershell
+pwsh -NoProfile -File scripts/windows-defender-test.ps1
+```
+
 ## How CI runs the suites
 
 The `CI` workflow (`.github/workflows/ci.yml`) runs on every pull request,
