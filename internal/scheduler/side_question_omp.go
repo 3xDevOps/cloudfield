@@ -84,7 +84,8 @@ func chatSideInput(ctx context.Context, log *acphost.Log, req SideQuestionReques
 		}
 	}
 	// A single command can fill several pages without adding a word to Chat.
-	// Once Chat is full, finish the current page for recent activity.
+	// A tool's earlier snapshots can identify a credential file even after
+	// the Chat budget is exhausted. Stop both at the conversation boundary.
 	left := sideContextBytes
 scan:
 	for before := int64(math.MaxInt64); ; {
@@ -133,7 +134,7 @@ scan:
 			}
 			parts = append(parts, text)
 		}
-		if left == 0 {
+		if left == 0 && activity == nil {
 			break
 		}
 		before = items[0].Seq

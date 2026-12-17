@@ -67,9 +67,17 @@ func (a *sideActivity) add(item acphost.Item) {
 }
 
 func (a *sideActivity) tool(turn int64, c *acphost.ToolCall) {
-	i := slices.IndexFunc(a.Tools, func(t sideTool) bool {
-		return t.turn == turn && t.id == c.ID && t.parent == c.ParentID
-	})
+	// A call still open at turn end can finish in a later turn. A settled
+	// call in an earlier turn is a different use of the same ID.
+	i := -1
+	for j, held := range slices.Backward(a.Tools) {
+		if held.id == c.ID && held.parent == c.ParentID {
+			if held.turn == turn || c.Status != "completed" && c.Status != "failed" {
+				i = j
+			}
+			break
+		}
+	}
 	latest := i == -1
 	if latest {
 		if len(a.Tools) == 20 {
@@ -79,6 +87,7 @@ func (a *sideActivity) tool(turn int64, c *acphost.ToolCall) {
 		a.Tools = append(a.Tools, sideTool{turn: turn, id: c.ID, parent: c.ParentID})
 	}
 	t := &a.Tools[i]
+	t.turn = turn
 	if t.omit {
 		return
 	}
@@ -105,12 +114,21 @@ func (a *sideActivity) tool(turn int64, c *acphost.ToolCall) {
 		if len(t.Changes) >= 1024 {
 			break
 		}
-		t.Changes += fmt.Sprintf("%s\n%s\n", d.Path, d.Patch)
+		// Diff prefixes break multiline secret detection. Drop the patch
+		// rather than just masking a password field's first line.
+		if secretscreen.Shaped(d.Patch) {
+			t.Changes += d.Path + " [patch withheld]\n"
+		} else {
+			t.Changes += fmt.Sprintf("%s\n%s\n", d.Path, d.Patch)
+		}
 	}
 	t.Changes = truncateRunes(secretscreen.Text(t.Changes), 1024)
 	if c.OutputBytes == 0 && c.Output == "" && c.ToolKind != "read" {
 		for _, block := range c.Content {
 			if block.Type == "text" && len(t.Output) < 2048 {
+				if t.Output != "" {
+					t.Output += "\n"
+				}
 				t.Output += block.Text
 			}
 		}

@@ -435,7 +435,7 @@ function useSideQuestionDraft(run: RunRecord, draft: ComposerDraft) {
       title="Ask your Claude Code Assistant?"
       description={(
         <>
-          <span className="block">Claude Code receives your question, {assistantQuestionContext(run.mode === 'tui')} and earlier side questions and answers. No terminal captures. It can’t run tools.</span>
+          <span className="block">Claude Code receives your question and earlier side questions and answers. It also receives {assistantQuestionContext(run.mode === 'tui')}. No terminal captures. It can’t run tools.</span>
           <span className="mt-2 block">Usage is charged to your own Claude Code sign-in. Everyone with access to this session can see the question and answer.</span>
         </>
       )}

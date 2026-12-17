@@ -48,8 +48,8 @@ export function useSideQuestionMode(mode: string | undefined) {
 }
 
 export function assistantQuestionContext(standard: boolean) {
-  return standard ? 'the session task, recent sent user messages and the latest report'
-    : 'recent Chat messages, plans, subagent activity, the latest report, tool output and code changes'
+  return standard ? 'the session task, recent sent messages, and the agent’s latest report'
+    : 'recent Chat messages, plans, subagent activity, the agent’s latest report, tool output, and code changes'
 }
 
 /**
@@ -123,7 +123,7 @@ function SideQuestionList({ runID }: { runID: string }) {
   const sideMode = useSideQuestionMode(mode)
   const assistant = sideMode === 'assistant'
   const harness = useRunAgent()?.agentEntry?.name
-  const context = assistant ? `With your approval, your Claude Code Assistant receives your question, ${assistantQuestionContext(standard)} and earlier side questions and answers. It can’t run tools or see terminal captures.`
+  const context = assistant ? `With your approval, your Claude Code Assistant sees your question and earlier side questions and answers. It also receives ${assistantQuestionContext(standard)}. It can’t run tools or see terminal captures.`
     : !standard ? 'Answers use the conversation and recorded activity. They can’t run tools.'
     : harness === 'claude' ? 'Answers use Claude’s saved conversation, without tools or raw terminal contents.'
     : 'Answers use only the session task, recent sent user messages and the latest report, without tools or raw terminal contents.'
