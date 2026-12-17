@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -267,53 +268,195 @@ func TestFailedMemoryFlushOpensTheNewConversationWithItsNotice(t *testing.T) {
 	})
 }
 
-// The flush turn ends before the replacement goes on, so a turn that
-// returns after the flush's limit leaves the new conversation's queue free.
-func TestTimedOutMemoryFlushLeavesTheQueueFree(t *testing.T) {
-	w := newFlushWorld(t, true, true)
-	flushing, cancelled := make(chan struct{}), make(chan struct{})
+// droppingQueue runs drop as the replacement deletes the member's queue.
+type droppingQueue struct {
+	Store
+	drop func()
+}
+
+func (d droppingQueue) DeleteAssistantQueue(ctx context.Context, member domain.MemberID) error {
+	d.drop()
+	return d.Store.DeleteAssistantQueue(ctx, member)
+}
+
+// cancelledOnce is closed at the first session/cancel w's agent receives.
+func (w *flushWorld) cancelledOnce() <-chan struct{} {
+	cancelled := make(chan struct{})
 	var once sync.Once
 	onRequest := w.host.onRequest
 	w.host.onRequest = func(method string, params json.RawMessage) {
 		if method == acp.AgentMethodSessionCancel {
+			once.Do(func() { close(cancelled) })
+		}
+		onRequest(method, params)
+	}
+	return cancelled
+}
+
+// flushWithin replaces the flush hook with one whose turn has limit and
+// returns only when the agent ends it; ended reports that it returned.
+func (w *flushWorld) flushWithin(limit time.Duration, ended *atomic.Bool) {
+	fl := w.svc.memoryFlush(func(ctx context.Context, m *member, prompt string) error {
+		defer ended.Store(true)
+		return w.svc.flushTurn(context.WithoutCancel(ctx), m, prompt)
+	})
+	fl.limit = limit
+	w.svc.replaced.hooks = nil
+	w.svc.OnBeforeContextReplaced(fl.hook)
+}
+
+// The flush turn ends before the replacement drops the queue, so a turn
+// that ends after the flush's limit leaves the new conversation's queue
+// free.
+func TestTimedOutMemoryFlushLeavesTheQueueFree(t *testing.T) {
+	w := newFlushWorld(t, true, true)
+	var ended, endedFirst atomic.Bool
+	w.wrap = func(st Store) Store {
+		return droppingQueue{Store: st, drop: func() { endedFirst.Store(ended.Load()) }}
+	}
+	cancelled := w.cancelledOnce()
+	w.onFlush = func() {
+		<-cancelled
+		time.Sleep(500 * time.Millisecond)
+	}
+	w.talk()
+	w.flushWithin(100*time.Millisecond, &ended)
+	w.reset()
+	if !endedFirst.Load() {
+		t.Fatal("the queue was dropped while the flush turn ran")
+	}
+	w.until(w.prompt("hello again", "k2").ID, protocol.AssistantQueueDone)
+}
+
+// Until the replacement ends, the socket serves a flush turn past its
+// limit only memory and the guides.
+func TestTimedOutFlushTurnReachesOnlyMemoryUntilTheReplacementEnds(t *testing.T) {
+	w := newFlushWorld(t, true, true)
+	dropping, release := make(chan struct{}), make(chan struct{})
+	w.wrap = func(st Store) Store {
+		return droppingQueue{Store: st, drop: func() {
+			close(dropping)
+			<-release
+		}}
+	}
+	cancelled := w.cancelledOnce()
+	w.onFlush = func() { <-cancelled }
+	w.talk()
+	var ended atomic.Bool
+	w.flushWithin(100*time.Millisecond, &ended)
+	reset := make(chan error, 1)
+	go func() {
+		_, err := w.svc.Reset(context.Background(), w.member)
+		reset <- err
+	}()
+	<-dropping
+	want := func(method string) string { return refuseFlushOther(method).Message }
+	viewErr := w.call(protocol.MethodAssistantViewContext, struct{}{}, &protocol.AssistantViewContextResult{})
+	listErr := w.call(protocol.MethodRunList, struct{}{}, nil)
+	close(release)
+	if err := <-reset; err != nil {
+		t.Fatal(err)
+	}
+	if viewErr == nil || !strings.Contains(viewErr.Error(), want(protocol.MethodAssistantViewContext)) {
+		t.Fatalf("view context as the queue is dropped = %v, want the flush's refusal", viewErr)
+	}
+	if listErr == nil || !strings.Contains(listErr.Error(), want(protocol.MethodRunList)) {
+		t.Fatalf("run.list as the queue is dropped = %v, want the flush's refusal", listErr)
+	}
+}
+
+// A memory write of the member's own turn that New conversation finds in
+// progress records into the live session, so the flush that waits for it
+// still leaves its notice when the session ends before the write's chip.
+func TestMemoryFlushNoticeWhenTheSessionEndsAfterTheMembersWrite(t *testing.T) {
+	limit := hookLimit
+	hookLimit = func(ctx context.Context) (context.Context, context.CancelFunc) {
+		return context.WithTimeout(ctx, 5*time.Second)
+	}
+	t.Cleanup(func() { hookLimit = limit })
+	w := newFlushWorld(t, true, true)
+	hooking := make(chan struct{})
+	reset := make(chan error, 1)
+	var once sync.Once
+	ending := &endingMemory{fakeMemory: w.mem, after: func() {
+		once.Do(func() {
+			go func() {
+				_, err := w.svc.Reset(context.Background(), w.member)
+				reset <- err
+			}()
+			<-hooking
+			// Long enough for the flush to wait for the memory lock.
+			time.Sleep(200 * time.Millisecond)
+			live := w.svc.member(w.member).live()
+			execs := w.host.started()
+			_ = execs[len(execs)-1].agentOut.Close()
 			select {
-			case <-flushing:
-				once.Do(func() { close(cancelled) })
-			default:
+			case <-live.acp.Done():
+			case <-time.After(5 * time.Second):
 			}
+		})
+	}}
+	configure := w.configure
+	w.configure = func(c *Config) {
+		configure(c)
+		c.MemoryStore = ending
+	}
+	onRequest := w.host.onRequest
+	w.host.onRequest = func(method string, params json.RawMessage) {
+		if method == acp.AgentMethodSessionPrompt && strings.Contains(string(params), "remember this") {
+			w.write()
 		}
 		onRequest(method, params)
 	}
 	w.start()
-	m := w.svc.member(w.member)
-	w.prompt(acpmock.PromptWait, "k1")
-	w.eventually("the turn runs", func() bool {
-		live := m.live()
-		return live != nil && live.acp.State().TurnInFlight
-	})
-	// Held until the flush prompt arrives, so the stopped turn's entry
-	// ends while the flush turn runs.
-	m.queue.Lock()
-	w.mu.Lock()
-	w.onFlush = func() {
-		m.queue.Unlock()
-		close(flushing)
-		<-cancelled
+	w.svc.replaced.hooks = append([]func(context.Context, domain.MemberID, ContextReplaceReason) error{
+		func(context.Context, domain.MemberID, ContextReplaceReason) error {
+			close(hooking)
+			return nil
+		}}, w.svc.replaced.hooks...)
+	w.prompt("remember this", "k1")
+	if err := <-reset; err != nil {
+		t.Fatal(err)
 	}
-	w.mu.Unlock()
-	fl := w.svc.memoryFlush(func(ctx context.Context, m *member, prompt string) error {
-		late, cancel := context.WithCancel(context.WithoutCancel(ctx))
-		defer cancel()
-		stop := context.AfterFunc(ctx, func() { time.AfterFunc(300*time.Millisecond, cancel) })
-		defer stop()
-		return w.svc.flushTurn(late, m, prompt)
-	})
-	fl.limit = 100 * time.Millisecond
-	w.svc.replaced.hooks = nil
-	w.svc.OnBeforeContextReplaced(fl.hook)
-	w.reset()
-	time.Sleep(500 * time.Millisecond)
+	if g, err := w.svc.Generation(t.Context(), w.member); err != nil || g != 1 {
+		t.Fatalf("generation after New conversation = %d, %v, want 1", g, err)
+	}
+	if n := w.notices(); len(n) != 1 || n[0] != flushFailed+errFlushSessionEnded.Error() {
+		t.Fatalf("notices = %q, want one saying the session ended", n)
+	}
+	if w.stored() == nil {
+		t.Fatal("the write stored before the session ended is gone")
+	}
 	w.until(w.prompt("hello again", "k2").ID, protocol.AssistantQueueDone)
+}
+
+// A server stop ends the service before the transports wait for their
+// handlers, so a New conversation held by its flush returns.
+func TestServerStopEndsAMemoryFlush(t *testing.T) {
+	w := newFlushWorld(t, true, true)
+	flushing, stuck := make(chan struct{}), make(chan struct{})
+	w.onFlush = func() {
+		close(flushing)
+		<-stuck
+	}
+	w.talk()
+	t.Cleanup(func() { close(stuck) })
+	reset := make(chan error, 1)
+	go func() {
+		_, err := w.svc.Reset(context.Background(), w.member)
+		reset <- err
+	}()
+	<-flushing
+	start := time.Now()
+	w.svc.BeginClose()
+	select {
+	case <-reset:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("New conversation still runs %s after the stop began", time.Since(start))
+	}
+	if err := w.svc.Close(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestFlushTurnRaisesNoCard(t *testing.T) {
@@ -399,22 +542,46 @@ func TestMemoryFlushNoticeWhenTheSessionEndsAfterAWrite(t *testing.T) {
 	}
 }
 
-func TestPromptDuringMemoryFlushGoesToTheNewConversation(t *testing.T) {
+func TestPromptDuringMemoryFlushIsRefused(t *testing.T) {
 	w := newFlushWorld(t, true, true)
-	sent := make(chan string, 1)
+	var sendErr error
+	var rows []store.AssistantQueueEntry
 	w.onFlush = func() {
+		sent := make(chan error, 1)
 		go func() {
-			e, err := w.svc.Prompt(context.Background(), w.member, "sent meanwhile", "k2", nil, Door(protocol.AssistantDoorDashboard))
-			if err != nil {
-				t.Error(err)
-			}
-			sent <- e.ID
+			_, err := w.svc.Prompt(context.Background(), w.member, "sent meanwhile", "k2", nil, Door(protocol.AssistantDoorDashboard))
+			sent <- err
 		}()
-		time.Sleep(300 * time.Millisecond)
+		var err error
+		select {
+		case err = <-sent:
+		case <-time.After(3 * time.Second):
+			err = errors.New("no answer within 3s")
+		}
+		queued, qerr := w.db.AssistantQueue(context.Background(), w.member)
+		w.mu.Lock()
+		sendErr, rows = errors.Join(err, qerr), queued
+		w.mu.Unlock()
 	}
 	w.talk()
 	w.reset()
-	w.until(<-sent, protocol.AssistantQueueDone)
+	w.mu.Lock()
+	gotErr, gotRows := sendErr, rows
+	w.mu.Unlock()
+	if !errors.Is(gotErr, errNewConversationStarting) {
+		t.Fatalf("prompt during the flush = %v, want %q", gotErr, errNewConversationStarting.Message)
+	}
+	if slices.ContainsFunc(gotRows, func(r store.AssistantQueueEntry) bool { return r.Key == "k2" }) {
+		t.Fatalf("queue during the flush = %+v, want no row for the refused prompt", gotRows)
+	}
+	e := w.until(w.prompt("sent meanwhile", "k2").ID, protocol.AssistantQueueDone)
+	after, err := w.db.AssistantQueue(t.Context(), w.member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(after, func(r store.AssistantQueueEntry) bool { return r.ID == e.ID }); i < 0 || after[i].Generation != 1 {
+		t.Fatalf("queue after the replacement = %+v, want the prompt in the new conversation", after)
+	}
 }
 
 func TestMemoryFlushStopsTheRunningTurnFirst(t *testing.T) {
@@ -512,6 +679,10 @@ func TestNoMemoryFlush(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := newFlushWorld(t, c.sandbox, c.memory)
+			var replacing atomic.Bool
+			w.wrap = func(st Store) Store {
+				return droppingQueue{Store: st, drop: func() { replacing.Store(w.svc.member(w.member).replacing.Load()) }}
+			}
 			w.onFlush = w.write
 			w.talk()
 			if c.temporary {
@@ -526,6 +697,9 @@ func TestNoMemoryFlush(t *testing.T) {
 			}
 			if c.temporary {
 				return
+			}
+			if replacing.Load() {
+				t.Fatal("the replacement refused prompts and other tools")
 			}
 			if hooks, refused := len(w.svc.replaced.hooks), w.svc.toolServer(w.svc.member(w.member)).Refused; hooks != 0 || refused != nil {
 				t.Fatalf("%d hooks before a replacement, tool refusals set %v: want none", hooks, refused != nil)

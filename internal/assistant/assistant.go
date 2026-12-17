@@ -276,11 +276,10 @@ type member struct {
 	running   string
 	sentOn    *session
 	sentAfter int64
-	// replaced, under mu, is closed when the replacement a flush turn ran
-	// in ends; a prompt sent meanwhile waits for it.
-	replaced chan struct{}
-	// flushRuns is set while a flush turn runs under the replacement's op.
-	flushRuns atomic.Bool
+	// replacing is set for the whole of a replacement that may run a
+	// memory flush: the tool socket serves only memory and the guides, and
+	// prompts are refused.
+	replacing atomic.Bool
 	// queue serializes sending queued prompts.
 	queue sync.Mutex
 	// Side questions hold queue and op. Lifecycle changes cancel them
@@ -392,6 +391,10 @@ func (m *member) updates() (<-chan struct{}, func()) {
 func (s *Service) logPath(id domain.MemberID) string {
 	return filepath.Join(s.cfg.Dir, string(id), logName)
 }
+
+// BeginClose ends the service's work in progress, such as a memory flush,
+// so the handlers a server stop waits for return; Close follows it.
+func (s *Service) BeginClose() { s.cancel() }
 
 func (s *Service) Close() error {
 	s.cancel()
@@ -701,7 +704,7 @@ func (s *Service) toolServer(m *member) *tools.Server {
 	if s.cfg.Sandbox && s.cfg.Memory {
 		// The flush turn reaches only memory and the built-in guides.
 		srv.Refused = func(method string) *protocol.Error {
-			if method == protocol.MethodAssistantDocs || isMemoryTool(method) || !m.flushing() {
+			if method == protocol.MethodAssistantDocs || isMemoryTool(method) || !m.replacing.Load() {
 				return nil
 			}
 			return refuseFlushOther(method)
@@ -1038,14 +1041,10 @@ func (s *Service) resetLocked(ctx context.Context, m *member, reason ContextRepl
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	defer func() {
-		m.mu.Lock()
-		if m.replaced != nil {
-			close(m.replaced)
-			m.replaced = nil
-		}
-		m.mu.Unlock()
-	}()
+	if s.cfg.Sandbox && s.cfg.Memory {
+		m.replacing.Store(true)
+		defer m.replacing.Store(false)
+	}
 	// The hooks run while the turn still holds its origin, so a connector
 	// turn reads no view context during them.
 	notices := s.contextReplaced(ctx, m.id, reason)

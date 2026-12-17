@@ -64,28 +64,19 @@ func (f *memoryFlush) flush(ctx context.Context, member domain.MemberID, _ Conte
 	}
 	conv := m.conversation()
 	m.mem.mu.Lock()
+	// Past its limit the replacement went on without this hook, and the
+	// state may be the next conversation's.
+	if err = ctx.Err(); err != nil {
+		m.mem.mu.Unlock()
+		return err
+	}
 	st := m.mem.in(conv)
 	if turn == 0 || turn <= st.flushedTurn {
 		m.mem.mu.Unlock()
 		return nil
 	}
-	st.flushing = true
+	st.flushedTurn = turn + 1
 	m.mem.mu.Unlock()
-	m.mu.Lock()
-	if m.replaced == nil {
-		m.replaced = make(chan struct{})
-	}
-	m.mu.Unlock()
-	m.flushRuns.Store(true)
-	defer m.flushRuns.Store(false)
-	defer func() {
-		m.mem.mu.Lock()
-		if st := m.mem.in(conv); st.flushing {
-			st.flushing = false
-			st.flushedTurn, _ = f.live(m)
-		}
-		m.mem.mu.Unlock()
-	}()
 	tctx, cancel := context.WithTimeout(ctx, f.limit)
 	defer cancel()
 	defer context.AfterFunc(s.ctx, cancel)()

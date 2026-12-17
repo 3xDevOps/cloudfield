@@ -125,6 +125,9 @@ conversation had a turn since the last one, and never in a temporary
 conversation or with **Use my memory in the Assistant** off. If it fails,
 the new conversation opens with `Saving what I learned before the new
 conversation failed: <error>`; the conversation is replaced either way.
+Until it is replaced, a prompt is refused with `assistant.prompt: a new
+conversation is starting; send this again in a moment` and nothing is
+queued; the dashboard keeps your text to send again.
 
 ## Settings → Rules
 

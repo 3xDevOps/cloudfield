@@ -85,29 +85,6 @@ func TestMemoryFlushSkippedWhenOffTemporaryOrSwitchOff(t *testing.T) {
 	}
 }
 
-func TestMemoryFlushOffersOnlyMemoryTools(t *testing.T) {
-	var f *memFixture
-	var other, memory *protocol.Error
-	f, fl, _ := flushFixture(t, func(context.Context, *member, string) error {
-		_, other = f.a.call(protocol.MethodRunLaunch, map[string]string{"task": "x"})
-		_, memory = f.a.write("lessons/a.md", "lesson", "x")
-		return nil
-	})
-	if err := fl.flush(t.Context(), f.a.m.id, ReplaceNewConversation); err != nil {
-		t.Fatal(err)
-	}
-	refused(t, "run.launch in a flush", other, refuseFlushOther(protocol.MethodRunLaunch))
-	if memory != nil {
-		t.Errorf("a memory write in a flush = %v", memory)
-	}
-	if len(f.next.methods) != 0 {
-		t.Errorf("the flush passed on %v", f.next.methods)
-	}
-	if _, perr := f.a.call(protocol.MethodRunList, struct{}{}); perr != nil {
-		t.Errorf("after the flush run.list = %v", perr)
-	}
-}
-
 func TestMemoryFlushTimeoutDoesNotBlockReset(t *testing.T) {
 	f, fl, interrupts := flushFixture(t, func(ctx context.Context, _ *member, _ string) error {
 		<-ctx.Done()
