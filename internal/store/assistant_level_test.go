@@ -259,7 +259,8 @@ func TestWithheldAbilityStaysOutUntilFine(t *testing.T) {
 	}
 
 	c.Accept, c.BaseVersion, c.Words, c.SourceRef = []int{1, 2}, 1, "Send messages and start sessions? Fine", "ability:act.message"
-	if version, err := applyLevel(t, on, c); err != nil || version != 2 {
+	version, err := applyLevel(t, on, c)
+	if err != nil || version != 2 {
 		t.Fatalf("accept step 2 = %d, %v", version, err)
 	}
 	g, err = on.GetGrant(ctx, m.ID, ws[0])
