@@ -160,54 +160,112 @@ func TestMemoryWriteTakesTheConversationsLevel(t *testing.T) {
 	}
 }
 
-// A server conversation that reads a kept entry through the socket is
-// lowered to the entry's level and no further: after reading an entry you
-// wrote it retires it, and after reading one a teammate's words wrote,
-// its retire is refused.
+// A server conversation that reads or searches a kept entry through the
+// socket is lowered to the entry's level and no further: after finding and
+// reading an entry you wrote it retires it, staying at that level, and
+// after finding one a teammate's words wrote, its retire is refused.
 func TestMemoryRetireAfterAReadFollowsTheEntrysLevel(t *testing.T) {
-	for _, tc := range []struct {
-		trust memstore.Level
-		state memstore.State
-		level contextlevel.Level
-		ok    bool
+	for _, look := range []struct {
+		name string
+		do   func(*testing.T, levelSocket)
 	}{
-		{memstore.LevelPerson, memstore.StateActive, contextlevel.Server, true},
-		{memstore.LevelTeam, memstore.StateQuarantined, contextlevel.Team, false},
+		{"read", func(t *testing.T, ls levelSocket) { ls.read(t) }},
+		{"search", func(t *testing.T, ls levelSocket) { ls.search(t, "squash") }},
 	} {
-		f := newStoreMemFixture(t)
-		ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Server, Method: "start"})
-		kept(t, f, f.a, tc.trust, tc.state, "")
-		ls.read(t, "lessons/a.md")
-		st, err := f.db.Current(t.Context(), ls.ref)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if st.Level != tc.level {
-			t.Fatalf("after reading a %s entry the conversation is at %s; want %s", tc.trust, st.Level, tc.level)
-		}
-		err = ls.call(t, protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: "lessons/a.md", Reason: "wrong"}, nil)
-		switch want := refuseLowRetire("lessons/a.md").Message; {
-		case tc.ok && err != nil:
-			t.Errorf("retire after reading a %s entry: %v", tc.trust, err)
-		case !tc.ok && (err == nil || !strings.HasPrefix(err.Error(), want)):
-			t.Errorf("retire after reading a %s entry = %v; want %q", tc.trust, err, want)
+		for _, tc := range []struct {
+			trust memstore.Level
+			state memstore.State
+			level contextlevel.Level
+			ok    bool
+		}{
+			{memstore.LevelPerson, memstore.StateActive, contextlevel.Server, true},
+			{memstore.LevelTeam, memstore.StateActive, contextlevel.Team, false},
+			{memstore.LevelTeam, memstore.StateQuarantined, contextlevel.Team, false},
+		} {
+			if look.name == "search" && tc.state == memstore.StateQuarantined {
+				continue
+			}
+			f := newStoreMemFixture(t)
+			ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Server, Method: "start"})
+			kept(t, f, f.a, tc.trust, tc.state, "")
+			look.do(t, ls)
+			if got := ls.level(t, f); got != tc.level {
+				t.Fatalf("after a %s of a %s entry the conversation is at %s; want %s", look.name, tc.trust, got, tc.level)
+			}
+			ls.read(t)
+			err := ls.call(t, protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: "lessons/a.md", Reason: "wrong"}, nil)
+			switch want := refuseLowRetire("lessons/a.md").Message; {
+			case tc.ok && err != nil:
+				t.Errorf("retire after a %s of a %s entry: %v", look.name, tc.trust, err)
+			case !tc.ok && (err == nil || !strings.HasPrefix(err.Error(), want)):
+				t.Errorf("retire after a %s of a %s entry = %v; want %q", look.name, tc.trust, err, want)
+			}
+			if got := ls.level(t, f); tc.ok && got != tc.level {
+				t.Errorf("after a retire of a %s entry the conversation is at %s; want %s", tc.trust, got, tc.level)
+			}
 		}
 	}
 }
 
-// kept adds a lesson at lessons/a.md with trust, state and scope.
+// A write's reply leaves a server conversation at server, so a second
+// write in it lands active too.
+func TestMemoryWritesFromAServerConversationStayActive(t *testing.T) {
+	f := newStoreMemFixture(t)
+	ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Server, Method: "start"})
+	for _, path := range []string{"lessons/a.md", "lessons/b.md"} {
+		res := ls.write(t, path, "prefer rebasing")
+		if got := ls.level(t, f); got != contextlevel.Server {
+			t.Fatalf("after writing %s the conversation is at %s; want server", path, got)
+		}
+		if e := entry(t, f, f.a, res.ID); e.State != memstore.StateActive {
+			t.Errorf("%s: state %s; want active", path, e.State)
+		}
+	}
+}
+
+func (ls levelSocket) level(t *testing.T, f *memFixture) contextlevel.Level {
+	t.Helper()
+	st, err := f.db.Current(t.Context(), ls.ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st.Level
+}
+
+func (ls levelSocket) search(t *testing.T, query string) {
+	t.Helper()
+	var res protocol.AssistantMyMemorySearchResult
+	if err := ls.call(t, protocol.MethodAssistantMyMemorySearch, protocol.AssistantMyMemorySearchParams{Query: query}, &res); err != nil {
+		t.Fatalf("search %q: %v", query, err)
+	}
+	if len(res.Results) == 0 {
+		t.Fatalf("search %q found nothing", query)
+	}
+}
+
+// kept adds a lesson at lessons/a.md with trust, state and scope. An
+// active entry at team or outside is one the person kept from quarantine.
 func kept(t *testing.T, f *memFixture, mc *memberCtx, trust memstore.Level, state memstore.State, scope domain.WorkspaceID) {
 	t.Helper()
-	if _, err := f.db.PutMemoryEntry(t.Context(), mc.m.id, memstore.Write{Kind: memstore.KindLesson, Slug: "a", Body: "squash before merging",
-		WrittenBy: memstore.ByPerson, SourceKind: memstore.SourceSettings, Trust: trust, State: state, WorkspaceID: scope}); err != nil {
+	keep := state == memstore.StateActive && memstore.StateOnWrite(trust) == memstore.StateQuarantined
+	if keep {
+		state = memstore.StateQuarantined
+	}
+	e, err := f.db.PutMemoryEntry(t.Context(), mc.m.id, memstore.Write{Kind: memstore.KindLesson, Slug: "a", Body: "squash before merging",
+		WrittenBy: memstore.ByPerson, SourceKind: memstore.SourceSettings, Trust: trust, State: state, WorkspaceID: scope})
+	if err == nil && keep {
+		_, err = f.db.KeepQuarantined(t.Context(), mc.m.id, e.ID, e.Version, "")
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 }
 
-func (ls levelSocket) read(t *testing.T, path string) {
+// read reads lessons/a.md.
+func (ls levelSocket) read(t *testing.T) {
 	t.Helper()
-	if err := ls.call(t, protocol.MethodAssistantMyMemoryRead, protocol.AssistantMyMemoryPathParams{Path: path}, nil); err != nil {
-		t.Fatalf("read %s: %v", path, err)
+	if err := ls.call(t, protocol.MethodAssistantMyMemoryRead, protocol.AssistantMyMemoryPathParams{Path: "lessons/a.md"}, nil); err != nil {
+		t.Fatalf("read lessons/a.md: %v", err)
 	}
 }
 
@@ -394,7 +452,7 @@ func TestMemoryEditFromAnOwnConversationNeedsTheEntrysWorkspace(t *testing.T) {
 		}
 		kept(t, f, f.a, memstore.LevelPerson, memstore.StateActive, tc.scope(a.ID, b.ID))
 		ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Own, Trees: []domain.RunID{run.ID}, Method: "start"})
-		ls.read(t, "lessons/a.md")
+		ls.read(t)
 		err := ls.call(t, protocol.MethodAssistantMyMemoryWrite, protocol.AssistantMyMemoryWriteParams{Path: "lessons/a.md", Kind: "lesson", Body: "rebase"}, nil)
 		switch {
 		case tc.ok && err != nil:
@@ -447,7 +505,7 @@ func TestMemoryRetireFromAnOwnConversationNeedsOneTreeAndTheEntrysWorkspace(t *t
 		}
 		kept(t, f, f.a, memstore.LevelPerson, memstore.StateActive, tc.scope(a.ID, b.ID))
 		ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Own, Trees: []domain.RunID{run.ID}, Method: "start"})
-		ls.read(t, "lessons/a.md")
+		ls.read(t)
 		tc.after(t, f, ls, a, run)
 		err := ls.call(t, protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: "lessons/a.md", Reason: "outdated"}, nil)
 		switch want := refuseLowRetire("lessons/a.md").Message; {
