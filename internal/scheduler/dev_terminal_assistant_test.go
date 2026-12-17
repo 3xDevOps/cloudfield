@@ -149,6 +149,32 @@ func TestFailedAcquireLeavesNoLease(t *testing.T) {
 	}
 }
 
+// TestAssistantStepWakesASleepingSession: an Assistant call that runs a
+// step, unmarked as a card's read, wakes a sleeping session whose sandbox
+// is kept, whatever the step itself then returns.
+func TestAssistantStepWakesASleepingSession(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newSaveEnv(t, false, func(cfg *Config) { cfg.Control = control.New(control.Config{}) })
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchTUI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the container running", func() bool { return containerState(e.container(t, run.ID)) == "running" })
+	e.sched.mu.Lock()
+	e.sched.runs[run.ID].activity = domain.ActivityAnswered
+	e.sched.mu.Unlock()
+	e.sleepRun(t, run.ID)
+	raw, err := json.Marshal(protocol.DevTerminalStartParams{DevRunParams: protocol.DevRunParams{RunID: string(run.ID)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assistant := control.Principal{Kind: control.PrincipalAssistant, MemberID: e.member.ID}
+	_, _ = e.sched.CallDevelopment(t.Context(), run.ID, assistant, protocol.MethodDevTerminalStart, raw, func() error { return nil })
+	if e.sched.Sleep(run.ID).AsleepSince != nil || containerState(e.container(t, run.ID)) != "running" {
+		t.Fatal("the Assistant's step did not wake the session")
+	}
+}
+
 // TestAssistantCallBuildsNoSandboxOnWake: an Assistant call that finds a
 // sleeping session's sandbox removed builds no new one, while it wakes or
 // tries the wake again.
