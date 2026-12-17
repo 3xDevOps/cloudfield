@@ -118,7 +118,7 @@ export function subscribeSession(store: RootStore, runID: string, autoWrite: boo
         }
         if (frame.request_id !== undefined && !frame.ok) {
           if (!automatic) {
-            store.getState().acpControl(runID, held, frame.error)
+            store.getState().acpControl(runID, held, frame.error ?? 'Control request refused')
             return
           }
           const holder = store.getState().runs[runID]?.controller_member_id
@@ -160,7 +160,10 @@ export function subscribeSession(store: RootStore, runID: string, autoWrite: boo
       onState: (state, error) => {
         store.getState().acpStream(runID, state, error)
         // The server cancels a pending takeover when either party's stream goes away; its notice dies with this one.
-        if (state !== 'live') store.getState().acpTakeover(runID, undefined)
+        if (state !== 'live') {
+          created.autoRequest = false
+          store.getState().acpTakeover(runID, undefined)
+        }
       },
     })
   }
@@ -191,6 +194,11 @@ export function requestSessionControl(runID: string, write: boolean): boolean {
   const entry = owned.get(runID)
   if (!entry) return false
   stopAutomaticControl(entry)
+  // A deliberate claim can join the owner's in-flight request. Its answer is no longer silent.
+  if (write && entry.autoRequest) {
+    entry.autoRequest = false
+    return true
+  }
   return entry.stream.control(write)
 }
 

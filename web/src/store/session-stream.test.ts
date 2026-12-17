@@ -41,6 +41,20 @@ describe('the session stream owner', () => {
     stop()
   })
 
+  it('joins the automatic ask on a deliberate claim and reports its refusal without retrying', () => {
+    const { store, stop, session } = setup()
+    try {
+      session.open({ has_control: false })
+      requestSessionControl('run_1', true)
+      session.send({ type: 'control', request_id: 1, ok: false, error: 'Another tab holds control' })
+      expect(store.getState().acpSessions.run_1?.controlError).toBe('Another tab holds control')
+      vi.advanceTimersByTime(60_000)
+      expect(controlFrames(session)).toEqual([{ type: 'control', write: true, request_id: 1 }])
+    } finally {
+      stop()
+    }
+  })
+
   it('asks for the lease only once automatic control is allowed', () => {
     const { stop, session } = setup(false)
     session.open({ has_control: false })

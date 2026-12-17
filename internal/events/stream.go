@@ -79,12 +79,14 @@ type memberNaming interface {
 // Scope is what one reader may be shown. Workspace reports whether it
 // reaches a workspace. Run, when set, reports whether it reaches every
 // workspace of a run, its extra repositories' included. Sees, when set,
-// reports whether it sees a member. Carried, when set, is an event as the
-// reader reads what a carried session wrote.
+// reports whether it sees a member. Typing also requires a live watch.
+// Carried, when set, is an event as the reader reads what a carried session
+// wrote.
 type Scope struct {
 	Workspace func(domain.WorkspaceID) bool
 	Run       func(domain.RunID) bool
 	Sees      func(domain.MemberID) bool
+	Watching  func(domain.MemberID, domain.WorkspaceID, domain.RunID) bool
 	Carried   func(Event) Event
 }
 
@@ -152,6 +154,10 @@ func VisibleTo(ev Event, member domain.MemberID) bool {
 }
 
 func deliverable(ev Event, member domain.MemberID, scope Scope) bool {
+	if ev.Type == TypeTyping {
+		return scope.Watching != nil && scope.Run != nil && ev.RunID != "" &&
+			scope.Watching(member, ev.WorkspaceID, ev.RunID) && Reachable(ev, scope)
+	}
 	if p, ok := ev.Payload.(private); ok {
 		return p.Recipient() == member
 	}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -494,6 +496,9 @@ func (s *Server) runEvidenceList(ctx context.Context, member domain.MemberID, ra
 	if err != nil {
 		return nil, collaborationRPCError(err)
 	}
+	for i := range result.Packets {
+		result.Packets[i] = assistantPacket(ctx, result.Packets[i])
+	}
 	if err = s.wirePackets(ctx, member, result.Packets); err != nil {
 		return nil, rpcError(err)
 	}
@@ -523,6 +528,23 @@ func (s *Server) wirePackets(ctx context.Context, member domain.MemberID, packet
 	return nil
 }
 
+// assistantPacket is packet as the caller may read it: the Assistant reads
+// only the server browser, so no capture taken in a desktop preview, and
+// for a packet left with no capture, no word that it retained any.
+func assistantPacket(ctx context.Context, packet protocol.EvidencePacket) protocol.EvidencePacket {
+	if !fromAssistant(ctx) || !slices.ContainsFunc(packet.Captures, scheduler.PreviewCapture) {
+		return packet
+	}
+	packet.Captures = slices.DeleteFunc(slices.Clone(packet.Captures), scheduler.PreviewCapture)
+	if len(packet.Captures) == 0 {
+		packet.Sources = slices.DeleteFunc(slices.Clone(packet.Sources), func(f protocol.EvidenceSourceFact) bool { return f.Name == "development_captures" })
+		if packet.Provenance == "development-capture-selection" {
+			packet.Provenance = ""
+		}
+	}
+	return packet
+}
+
 func (s *Server) runEvidenceGet(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	ev, perr := s.evidence()
 	if perr != nil {
@@ -539,7 +561,7 @@ func (s *Server) runEvidenceGet(ctx context.Context, member domain.MemberID, raw
 	if err != nil {
 		return nil, collaborationRPCError(err)
 	}
-	packets := []protocol.EvidencePacket{packet}
+	packets := []protocol.EvidencePacket{assistantPacket(ctx, packet)}
 	if err = s.wirePackets(ctx, member, packets); err != nil {
 		return nil, rpcError(err)
 	}
@@ -572,7 +594,7 @@ func (s *Server) runEvidencePatch(ctx context.Context, member domain.MemberID, r
 	if err != nil {
 		return nil, collaborationRPCError(err)
 	}
-	packets := []protocol.EvidencePacket{packet}
+	packets := []protocol.EvidencePacket{assistantPacket(ctx, packet)}
 	if err = s.wirePackets(ctx, member, packets); err != nil {
 		return nil, rpcError(err)
 	}
@@ -598,7 +620,7 @@ func (s *Server) runEvidenceTranscript(ctx context.Context, member domain.Member
 	if err != nil {
 		return nil, collaborationRPCError(err)
 	}
-	packets := []protocol.EvidencePacket{packet}
+	packets := []protocol.EvidencePacket{assistantPacket(ctx, packet)}
 	if err = s.wirePackets(ctx, member, packets); err != nil {
 		return nil, rpcError(err)
 	}

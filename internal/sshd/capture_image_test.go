@@ -331,9 +331,11 @@ func TestRetainedCaptureNeedsViewLiveCaptureNeedsSteer(t *testing.T) {
 	if got, err := captureImage(t, e, viewer.ID, protocol.CaptureImageParams{RunID: string(e.run.ID), ArtifactID: retained.artifact.ID, EvidencePacketID: packet}); err != nil || !bytes.Equal(got.Data, data) {
 		t.Fatalf("a viewer's retained capture = %d bytes, %v; want the PNG", len(got.Data), err)
 	}
-	room := protocol.CaptureImageParams{RunID: string(e.run.ID), ArtifactID: "room:message-1:0"}
-	if _, err := captureImage(t, e, e.member.ID, room); err == nil || err.Code != protocol.CodeInvalidParams {
-		t.Fatalf("a room image = %v; want it refused", err)
+	for _, id := range []string{"room:message-1:0", "tmp:L3RtcC9hLnBuZw", "reply:" + strings.Repeat("a", 64)} {
+		chat := protocol.CaptureImageParams{RunID: string(e.run.ID), ArtifactID: id}
+		if _, err := captureImage(t, e, e.member.ID, chat); err == nil || err.Code != protocol.CodeInvalidParams {
+			t.Fatalf("chat image %s = %v; want it refused", id, err)
+		}
 	}
 }
 

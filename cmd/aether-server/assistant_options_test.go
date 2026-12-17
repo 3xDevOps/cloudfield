@@ -97,7 +97,10 @@ func TestServerRefusesSandboxWithMemory(t *testing.T) {
 	}
 }
 
-func TestServerRefusesWakeWithActions(t *testing.T) {
+// A start with assistant-wake and assistant-actions both on passes the
+// Assistant's option checks: it stops at the next option, which is broken
+// on purpose.
+func TestServerStartsWithWakeAndActions(t *testing.T) {
 	hostProcess = func() serverupdate.Host {
 		return serverupdate.Host{UnderSystemd: func() bool { return false }}
 	}
@@ -105,7 +108,7 @@ func TestServerRefusesWakeWithActions(t *testing.T) {
 	logger := slog.Default()
 	t.Cleanup(func() { slog.SetDefault(logger) })
 	t.Setenv(selfupdate.OptOutEnv, "1")
-	const want = "assistant-wake and assistant-actions cannot both be on yet: set assistant-wake=false or assistant-actions=false"
+	const want = "invalid --agent-definitions JSON: unexpected end of JSON input"
 
 	dir := t.TempDir()
 	empty := filepath.Join(dir, "empty.conf")
@@ -120,8 +123,8 @@ func TestServerRefusesWakeWithActions(t *testing.T) {
 	}
 	dataDir := filepath.Join(dir, "data")
 	for name, args := range map[string][]string{
-		"flags":            {"--config", empty, "--data-dir", dataDir, "--assistant-sandbox", "--assistant-wake", "--assistant-access", "--assistant-actions"},
-		"config file keys": {"--config", both, "--data-dir", dataDir},
+		"flags":            {"--config", empty, "--data-dir", dataDir, "--agent-definitions", "{", "--assistant-sandbox", "--assistant-wake", "--assistant-access", "--assistant-actions"},
+		"config file keys": {"--config", both, "--data-dir", dataDir, "--agent-definitions", "{"},
 	} {
 		if err := serve(args); err == nil || err.Error() != want {
 			t.Errorf("%s: serve = %v, want %q", name, err, want)

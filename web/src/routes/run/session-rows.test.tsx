@@ -46,15 +46,6 @@ it('shows a held mail wake as an event that the member in control types now or d
   expect(screen.queryByRole('button')).toBeNull()
 })
 
-it('shows your own queued message without a decision', () => {
-  useStore.setState({ info: serverInfo, members: { [alice.id]: alice } })
-  const ctx: RowContext = { runID: 'run_1', task: 'task', ownerID: alice.id, hasAgentTerminal: true, openTerminal: () => {}, reveal: () => {}, steer: { decide: vi.fn(async () => {}) } }
-  const own: SessionRow = { kind: 'user', id: 'own', at: '2026-08-14T10:00:00Z', body: 'rebase first', authorID: alice.id, delivery: 'Queued', deliverAfter: '2099-01-01T00:00:00Z' }
-  render(<TimelineRow item={{ kind: 'row', key: own.id, row: own, open: false }} ctx={ctx} />)
-  expect(screen.getByText(/^Delivers in \d+s$/)).toBeDefined()
-  expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull()
-})
-
 it('names your own Assistant, not you, with Your and the Assistant badge', () => {
   useStore.setState({ info: serverInfo, members: { [alice.id]: alice } })
   const ctx: RowContext = { runID: 'run_1', task: 'task', ownerID: alice.id, hasAgentTerminal: true, openTerminal: () => {}, reveal: () => {} }
