@@ -795,6 +795,9 @@ in the same words. Retry works once you switch back to **Server browser**.
 
 The steps take the browser only while nobody drives it:
 `Someone is driving the browser. The Assistant waits until it is free.`
+Opening or using the Assistant hands back the browser if you are driving
+it, so a browser card you approve runs; nobody else's hold is ever taken.
+A shell you drive is not handed back this way: press **Release** first.
 While they run, the Browser tab's toolbar reads **The Assistant is
 driving** with **Take over** beside it, also while a step's page is
 still loading, and the card shows **Stop steps**. A spinner on the

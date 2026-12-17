@@ -410,6 +410,45 @@ describe('control', () => {
     composer.remove()
   })
 
+  it('gives the lease up when focus lands in the Assistant, also as a dialog, but not in another dialog or menu', async () => {
+    const other = document.body.appendChild(document.createElement('div'))
+    other.setAttribute('role', 'dialog')
+    const otherButton = other.appendChild(document.createElement('button'))
+    const menu = document.body.appendChild(document.createElement('div'))
+    menu.setAttribute('role', 'menu')
+    const menuButton = menu.appendChild(document.createElement('button'))
+    const sheet = document.body.appendChild(document.createElement('div'))
+    sheet.id = 'assistant'
+    sheet.setAttribute('role', 'dialog')
+    const approve = sheet.appendChild(document.createElement('button'))
+    render(<BrowserView {...shared} runID="run_1" />)
+    await ready()
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
+    await screen.findByRole('img', { name: 'You are driving' })
+    const held = controller!
+    act(() => otherButton.focus())
+    act(() => menuButton.focus())
+    expect(api.devControlRelease).not.toHaveBeenCalled()
+    act(() => approve.focus())
+    await waitFor(() => expect(api.devControlRelease).toHaveBeenCalledWith({
+      run_id: 'run_1', surface, control_session_id: held.control_session_id, control_generation: held.control_generation,
+    }))
+    for (const element of [other, menu, sheet]) element.remove()
+  })
+
+  it('gives the lease up on a press in the Assistant that moves no focus, as in Safari', async () => {
+    const sheet = document.body.appendChild(document.createElement('aside'))
+    sheet.id = 'assistant'
+    const approve = sheet.appendChild(document.createElement('button'))
+    render(<BrowserView {...shared} runID="run_1" />)
+    await ready()
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
+    await screen.findByRole('img', { name: 'You are driving' })
+    fireEvent.pointerDown(approve)
+    await waitFor(() => expect(api.devControlRelease).toHaveBeenCalledTimes(1))
+    sheet.remove()
+  })
+
   it('does not release another controller when a denied watcher loses focus or detaches', async () => {
     controller = peer
     vi.mocked(api.devControlAcquire).mockRejectedValue(new Error('Control is held by another member'))

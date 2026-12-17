@@ -217,7 +217,8 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   // A lease held here never expires and keeps the agent out, so it is given
   // up as soon as the Browser is not what is being used: the window loses
   // focus, or focus or a key lands elsewhere in the dashboard. A menu or a
-  // dialog may be the Browser's own, so those are left alone.
+  // dialog may be the Browser's own, so those are left alone; the
+  // Assistant is never the Browser's, even as a dialog.
   useEffect(() => {
     focused.current = !document.hidden
     const blur = () => { focused.current = false; void release() }
@@ -226,7 +227,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     const focus = () => { focused.current = !document.hidden }
     const visibility = () => { if (document.hidden) blur(); else focus() }
     const elsewhere = (event: Event) => {
-      if (!(event.target instanceof Element) || event.target.closest(`[data-browser="${runID}"], [role="menu"], [role="dialog"], [role="alertdialog"]`)) return
+      if (!(event.target instanceof Element) || !event.target.closest('#assistant') && event.target.closest(`[data-browser="${runID}"], [role="menu"], [role="dialog"], [role="alertdialog"]`)) return
       away.current = true
       // An action still running keeps the lease it works under until it ends.
       if (!inFlight.current) void release()
@@ -235,6 +236,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     // click on a button in Safari.
     const back = (event: Event) => {
       if (event.target instanceof Element && event.target.closest(`[data-browser="${runID}"]`)) away.current = false
+      else if (event.type === 'pointerdown' && event.target instanceof Element && event.target.closest('#assistant')) elsewhere(event)
     }
     const uses = ['focusin', 'pointerdown', 'wheel']
     window.addEventListener('blur', documentBlur)
