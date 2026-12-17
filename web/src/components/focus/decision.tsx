@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { create, type StoreApi } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { ArrowLeft, ArrowUp, Check, ChevronLeft, ChevronRight, CircleAlert, Clock, Columns2, GitCommitHorizontal, Info, MessageSquare, Monitor, RefreshCw, Smartphone, ZoomIn } from '@/components/icons'
-import { RecommendBeside } from '@/components/assistant/screens/recommend-line'
+import { AssistantPick, RecommendBeside } from '@/components/assistant/screens/recommend-line'
 import { blocks, choices, choiceOf, proofOf, reasonOf, refusalOf, type Choice, type Viewport } from '@/components/focus/decisions'
 import { Picture } from '@/components/focus/picture'
 import { Zoom } from '@/components/focus/zoom'
@@ -252,7 +252,7 @@ const focusOnShow = (node: HTMLElement | null) => node?.focus()
 /** Focus's controls are 44 px tall at every width. */
 const tall = 'h-11 px-3'
 
-function OptionTile({ runID, choice, picked }: { runID: string; choice: Choice; picked: boolean }) {
+function OptionTile({ runID, choice, picked, recommended }: { runID: string; choice: Choice; picked: boolean; recommended: boolean }) {
   const all = [...choice.pictures.desktop, ...choice.pictures.phone]
   const thumb = all.find((picture) => !picture.expired) ?? all[0]
   return (
@@ -277,6 +277,7 @@ function OptionTile({ runID, choice, picked }: { runID: string; choice: Choice; 
       <span className="flex min-w-0 flex-col items-start gap-1">
         <span className="break-words"><span className="text-muted">{choice.letter}</span> <span className="text-text">{choice.label}</span></span>
         {picked && <span className="hidden h-5 items-center rounded-chip bg-accent-soft px-1.5 text-ui-sm text-accent @3xl:inline-flex">Agent’s pick</span>}
+        {recommended && <AssistantPick />}
       </span>
     </RadioPillsItem>
   )
@@ -516,10 +517,12 @@ function Words({ question: q, title, busy, followUp, onSend, onCancel, onReview 
  * an option or a size sends nothing; Confirm sends the option with the version on screen, under one key per answer.
  * A session that ended with nothing to read the answer gets a follow-up session instead, as on its plain card.
  */
-export function Decision({ item, position, total, blockers, surface, onBack, onReview, onSent, onClosed, onHistory }: {
+export function Decision({ item, position, total, blockers, surface, stepped, onBack, onReview, onSent, onClosed, onHistory }: {
   item: AttentionItem
   position: number
   total: number
+  /** Inside the Assistant's order, whose header and Back place it, so it shows neither its own. */
+  stepped?: boolean
   /** Other questions of the group that block work. */
   blockers: AttentionItem[]
   onBack: () => void
@@ -765,19 +768,23 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
   )
   return (
     <section ref={decision} aria-label={`Review ${q.text}`} className="@container flex flex-col gap-3" onFocus={(event) => clearOfActions(actions.current, event.target, placed.current, false)}>
-      <div className="flex items-center gap-2">
-        <Button variant="ghost" onClick={onBack} className={cn('-ml-2 min-w-0', tall)}>
-          <ArrowLeft aria-hidden className="size-4" />
-          <span className="truncate">{`Back to ${item.title}`}</span>
-        </Button>
-        <span className="ml-auto shrink-0 text-ui-sm text-muted tabular-nums">{`${position} of ${total}`}</span>
+      {(!stepped || blockers.length > 0) && <div className="flex items-center gap-2">
+        {!stepped && (
+          <>
+            <Button variant="ghost" onClick={onBack} className={cn('-ml-2 min-w-0', tall)}>
+              <ArrowLeft aria-hidden className="size-4" />
+              <span className="truncate">{`Back to ${item.title}`}</span>
+            </Button>
+            <span className="ml-auto shrink-0 text-ui-sm text-muted tabular-nums">{`${position} of ${total}`}</span>
+          </>
+        )}
         {blockers.length > 0 && (
           <Button variant="secondary" onClick={() => onReview(blockers[0].question!.id)} className={cn('shrink-0 text-state-needs-you', tall)}>
             <CircleAlert aria-hidden className="size-4" />
             {`${blockers.length} blocking`}
           </Button>
         )}
-      </div>
+      </div>}
       {blocks(q) && <Badge tone="needs-you" className="self-start"><CircleAlert aria-hidden />Blocks work</Badge>}
       <h2 className="text-title break-words text-text">{q.text}</h2>
       {pick && (
@@ -847,7 +854,7 @@ export function Decision({ item, position, total, blockers, surface, onBack, onR
           orientation="vertical"
           className="grid w-full grid-cols-[repeat(auto-fit,minmax(6rem,1fr))] gap-2 @3xl:grid-cols-1"
         >
-          {all.map((c) => <OptionTile key={c.id} runID={item.run_id} choice={c} picked={c.id === q.pick} />)}
+          {all.map((c) => <OptionTile key={c.id} runID={item.run_id} choice={c} picked={c.id === q.pick} recommended={c.id === q.recommends} />)}
         </RadioGroup>
         {hasPictures && (
           choice ? (

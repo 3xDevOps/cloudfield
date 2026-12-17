@@ -4,6 +4,7 @@ import { defaultLabel, OpenTarget } from '@/components/assistant/screens/open-bu
 import { OrderList } from '@/components/assistant/screens/order-list'
 import { RecommendBeside, RecommendLine } from '@/components/assistant/screens/recommend-line'
 import { AssistantSheet } from '@/components/assistant/suggestion'
+import { api } from '@/lib/api'
 import type * as apiModule from '@/lib/api'
 import type { SessionScreen } from '@/lib/session-types'
 import type { AttentionItem, AttentionQuestion } from '@/lib/types'
@@ -48,17 +49,36 @@ describe('RecommendLine', () => {
 
   it('names the option by its letter on the session’s question and opens it', () => {
     listed(ask(question('q-1', 'Drop the legacy column?')))
-    render(<RecommendLine screen={recommend} />)
-    expect(screen.getByText('The Assistant recommends B on “Checkout redesign”’s question', { exact: false })).toBeTruthy()
-    expect(screen.getByText(', because the migration is reversible')).toBeTruthy()
+    const { container } = render(<RecommendLine screen={recommend} />)
+    expect(container.textContent).toContain('The Assistant recommends B on “Checkout redesign”’s question, because the migration is reversible')
+    expect(screen.getByText('B').className).toContain('text-text')
     fireEvent.click(screen.getByRole('button', { name: 'Open question' }))
     expect(useStore.getState().route).toEqual({ name: 'needs-you', params: { question: 'q-1' } })
   })
 
   it('says none of the options for a recommend of none', () => {
     listed(ask(question('q-1', 'Drop the legacy column?')))
-    render(<RecommendLine screen={{ ...recommend, option: 'none' }} />)
-    expect(screen.getByText('The Assistant recommends none of the options on “Checkout redesign”’s question', { exact: false })).toBeTruthy()
+    const { container } = render(<RecommendLine screen={{ ...recommend, option: 'none' }} />)
+    expect(container.textContent).toContain('The Assistant recommends none of the options on “Checkout redesign”’s question')
+  })
+
+  it('names an option whose own id is none by its letter', () => {
+    listed(ask(question('q-1', 'Change the config?', { options: [{ id: 'none', label: 'Leave unchanged' }, { id: 'drop', label: 'Drop it' }] })))
+    const { container } = render(<RecommendLine screen={{ ...recommend, option: 'none' }} />)
+    expect(container.textContent).toContain('The Assistant recommends A on')
+  })
+
+  it('says the question changed once it is at another version than the one recommended on', () => {
+    listed(ask(question('q-1', 'Drop the legacy column?', { version: 2 })))
+    render(<RecommendLine screen={{ ...recommend, version: 1 }} />)
+    expect(screen.getByText('The question changed since this recommendation.')).toBeTruthy()
+    expect(screen.queryByText('Answered')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Open question' })).toBeNull()
+  })
+
+  it('says nothing of the question before Needs you was read', () => {
+    render(<RecommendLine screen={recommend} />)
+    expect(screen.queryByText('Answered')).toBeNull()
   })
 
   it('says Answered once the question left Needs you', () => {
@@ -72,9 +92,11 @@ describe('RecommendLine', () => {
 describe('RecommendBeside', () => {
   it('draws the viewer’s own Assistant’s option beside the question, or none of the options', () => {
     const { rerender, container } = render(<RecommendBeside question={question('q-1', 'Drop it?', { recommends: 'drop' })} />)
-    expect(screen.getByText('Your Assistant recommends B')).toBeTruthy()
+    expect(container.textContent).toBe('Your Assistant recommends B')
     rerender(<RecommendBeside question={question('q-1', 'Drop it?', { recommends: 'none' })} />)
     expect(screen.getByText('Your Assistant recommends none of the options')).toBeTruthy()
+    rerender(<RecommendBeside question={question('q-1', 'Drop it?', { recommends: 'none', options: [{ id: 'none', label: 'Leave unchanged' }] })} />)
+    expect(container.textContent).toBe('Your Assistant recommends A')
     rerender(<RecommendBeside question={question('q-1', 'Drop it?')} />)
     expect(container.innerHTML).toBe('')
   })
@@ -91,7 +113,7 @@ describe('OrderList', () => {
     expect(screen.getByText('2 to answer')).toBeTruthy()
     expect(screen.getByText('· Answered')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Start' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Copy on the empty cart' }))
+    fireEvent.click(screen.getByRole('button', { name: /Copy on the empty cart/ }))
     expect(useStore.getState().route).toEqual({ name: 'needs-you', params: { question: 'q-3' } })
   })
 
@@ -107,6 +129,24 @@ describe('OrderList', () => {
     expect(screen.getAllByRole('status').some((node) => node.textContent === '2 left · 1 new')).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: 'Back' }))
     expect(screen.getAllByText('Answered').length).toBeGreaterThan(0)
+  })
+
+  it('on a phone, an answer whose reply lands after Next leaves the next question shown', async () => {
+    let reply: (result: { state: 'answered'; version: number }) => void = () => {}
+    vi.mocked(api.questionAnswer).mockImplementation(() => new Promise((resolve) => { reply = resolve }))
+    const rest = [ask(question('q-2', 'Which button colour?')), ask(question('q-3', 'Which copy?'))]
+    vi.mocked(api.attentionList).mockResolvedValue({ items: rest })
+    listed(ask(question('q-1', 'Which migration first?', { pick: 'keep' })), ...rest)
+    render(<OrderList screen={order} />, { wrapper: onPhone })
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    expect(screen.queryByRole('button', { name: /^Back to / })).toBeNull()
+    expect(screen.queryByText('1 of 1')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /^Confirm A/ }))
+    expect(api.questionAnswer).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await act(async () => reply({ state: 'answered', version: 1 }))
+    expect(screen.getByText('Which button colour?')).toBeTruthy()
+    expect(screen.queryByText('3 to answer')).toBeNull()
   })
 })
 
@@ -129,11 +169,12 @@ describe('OpenTarget', () => {
     expect(useStore.getState().assistantOpen).toBe(false)
   })
 
-  it('opens the pull request link the server read', () => {
+  it('opens the pull request link the server read, and on a phone closes the Assistant', () => {
     const opened = vi.spyOn(window, 'open').mockReturnValue(null)
-    render(<OpenTarget screen={open({ kind: 'pr', run: 'run_a' }, { url: 'https://github.com/example/shop/pull/7' })} />)
+    render(<OpenTarget screen={open({ kind: 'pr', run: 'run_a' }, { url: 'https://github.com/example/shop/pull/7' })} />, { wrapper: onPhone })
     fireEvent.click(screen.getByRole('button', { name: 'Open pull request' }))
     expect(opened).toHaveBeenCalledWith('https://github.com/example/shop/pull/7', '_blank', 'noopener,noreferrer')
+    expect(useStore.getState().assistantOpen).toBe(false)
     opened.mockRestore()
   })
 

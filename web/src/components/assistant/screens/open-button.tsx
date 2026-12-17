@@ -30,11 +30,11 @@ export function OpenTarget({ screen }: { screen: SessionScreen }) {
   const target = screen.target
   if (!target) return null
   const open = () => {
+    if (sheet) useStore.getState().setAssistantOpen(false)
     if (target.kind === 'pr') {
       if (screen.url) window.open(screen.url, '_blank', 'noopener,noreferrer')
       return
     }
-    if (sheet) useStore.getState().setAssistantOpen(false)
     const { navigate } = useStore.getState()
     switch (target.kind) {
       case 'session':

@@ -20,7 +20,7 @@ for (const width of [360, 430]) {
     test('Start steps through the order with Next and Back, and Open Memory closes the sheet', async ({ page, aether }) => {
       const { url, planted } = await plantScreens(page, aether)
       await page.goto(url)
-      await page.getByRole('button', { name: 'Assistant' }).first().click()
+      await page.getByRole('button', { name: 'Assistant', exact: true }).first().click()
       const sheet = page.getByRole('dialog', { name: 'Assistant' })
       await planted.screens()
       const order = sheet.locator('[data-kind="order"]')
@@ -34,6 +34,11 @@ for (const width of [360, 430]) {
       // The member's own Assistant's pick sits beside the asker's.
       await expect(order.getByText('Agent picks A')).toBeVisible()
       await expect(order.getByText('Your Assistant recommends B')).toBeVisible()
+      // The order's header and Back place the decision, so it shows neither its own.
+      await expect(order.getByRole('button', { name: /^Back to / })).toHaveCount(0)
+      await expect(order.getByText('1 of 1')).toHaveCount(0)
+      const card = (await order.boundingBox())!
+      expect(card.x).toBeLessThanOrEqual(24)
       await order.scrollIntoViewIfNeeded()
       await shoot(page, 'step')
       await press(order.getByRole('button', { name: 'Next', exact: true }))
@@ -59,9 +64,13 @@ for (const width of [360, 430]) {
       await page.goto(`${url}&page=needs-you`)
       const migration = page.getByRole('group', { name: 'Checkout redesign: Which migration runs first?' })
       await expect(migration.getByText('Your Assistant recommends:')).toHaveText('Your Assistant recommends: Payments table first')
+      // The phone draws the list again once its other reads land; the picture waits for that.
+      await page.waitForLoadState('networkidle')
+      await expect(migration.getByText('Which migration runs first?')).toBeVisible()
       await shoot(page, 'cards')
       await page.goto(`${url}&page=needs-you&id=q-release`)
       await expect(page.getByText('Your Assistant recommends B')).toBeVisible()
+      await expect(page.getByRole('radio', { name: 'B, Thursday' }).getByText('Assistant’s pick')).toBeVisible()
       await shoot(page, 'decision')
     })
   })

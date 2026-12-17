@@ -36,6 +36,8 @@ export function connectAssistant(store: RootStore, client: Api): () => void {
         }
         const items = wire.filter((frame) => frame.item || frame.reset)
         if (items.length > 0) store.getState().acpFrames(id, items)
+        // A recommendation shows beside its question in Needs you, which reads it from the server.
+        if (wire.some((frame) => frame.item?.screen?.kind === 'recommend')) store.getState().noteCardEvent()
       })
     },
     onControl: () => {},

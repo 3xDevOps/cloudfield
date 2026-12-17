@@ -184,8 +184,9 @@ export interface SessionScreen {
   /** recommend: its one question; order: its questions in order, each with its line in lines. */
   question_ids?: string[]
   lines?: string[]
-  /** recommend: the option id, or 'none'. */
+  /** recommend: the option id, or 'none', and the question's version it was recommended at. */
   option?: string
+  version?: number
   /** open: what the button opens, its label (empty: the target's own), and a pr target's link as the server read it. */
   target?: SessionScreenTarget
   label?: string

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { AssistantMark, AssistantPick, recommended } from '@/components/assistant/screens/recommend-line'
 import { create } from 'zustand'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
@@ -138,6 +139,7 @@ const quoted = (text: string) => JSON.stringify(text.replace(/\p{Cc}/gu, ' ').sp
 
 /** What the person sees of a question besides its text: the session's pick, its default and when it is taken, how urgent it is, and who may answer. */
 function Facts({ question: q, wentAhead }: { question: AttentionQuestion; wentAhead: boolean }) {
+  const mine = recommended(q, q.recommends)
   return (
     <ul className="mt-2 flex flex-col gap-1 text-ui-sm text-muted">
       {q.pick && (
@@ -146,11 +148,12 @@ function Facts({ question: q, wentAhead }: { question: AttentionQuestion; wentAh
           {q.reason && <> · {q.reason}</>}
         </li>
       )}
-      {q.recommends && (
-        <li>
-          {q.recommends === 'none'
+      {mine && (
+        <li className="flex items-center gap-1.5">
+          <AssistantMark />
+          {mine === 'none'
             ? 'Your Assistant recommends none of the options'
-            : <>Your Assistant recommends: <span className="text-text">{optionLabel(q, q.recommends)}</span></>}
+            : <span>Your Assistant recommends: <span className="text-text">{mine.label}</span></span>}
         </li>
       )}
       {q.default && wentAhead && <li>Went ahead with: <span className="text-text">{optionLabel(q, q.default)}</span></li>}
@@ -232,6 +235,7 @@ function Answer({ item, question: q, followUp, dismiss, onDone }: {
               onClick={() => choose(`option:${option.id}`, { option_id: option.id })}
             >
               {sending(`option:${option.id}`, `${verb}: ${option.label}`)}
+              {busy !== `option:${option.id}` && option.id === q.recommends && <>{' '}<AssistantPick /></>}
             </Button>
           ))}
         </div>

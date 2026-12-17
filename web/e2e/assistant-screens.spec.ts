@@ -9,7 +9,7 @@ test.use({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' })
 test('an order opens each decision, a recommend shows beside its question, and an open button goes to its page', async ({ page, aether }) => {
   const { url, planted } = await plantScreens(page, aether)
   await page.goto(url)
-  await page.getByRole('button', { name: 'Assistant' }).first().click()
+  await page.getByRole('button', { name: 'Assistant', exact: true }).first().click()
   const assistant = page.locator('#assistant')
   await planted.screens()
 
@@ -52,5 +52,19 @@ test('Needs you shows the member’s own Assistant’s recommendation beside the
   await page.goto(`${url}&page=needs-you&id=q-release`)
   await expect(page.getByText('Agent picks A')).toBeVisible()
   await expect(page.getByText('Your Assistant recommends B')).toBeVisible()
+  await expect(page.getByRole('radio', { name: 'B, Thursday' }).getByText('Assistant’s pick')).toBeVisible()
   await shoot(page, 'decision')
+})
+
+test('a recommendation that arrives while Needs you is open shows on its question’s card without a reload', async ({ page, aether }) => {
+  const { url, planted } = await plantScreens(page, aether)
+  planted.recommending(false)
+  await page.goto(`${url}&page=needs-you`)
+  const migration = page.getByRole('group', { name: 'Checkout redesign: Which migration runs first?' })
+  await expect(migration.getByText('Its pick:')).toBeVisible()
+  await page.getByRole('button', { name: 'Assistant', exact: true }).first().click()
+  await expect(migration.getByText('Your Assistant recommends:')).toHaveCount(0)
+  planted.recommending(true)
+  await planted.screens()
+  await expect(migration.getByText('Your Assistant recommends:')).toHaveText('Your Assistant recommends: Payments table first')
 })
