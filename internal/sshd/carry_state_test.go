@@ -305,8 +305,8 @@ func TestRunCarryNamesThePausesThatHoldAndAnUnconfinedSandbox(t *testing.T) {
 		if err := c.pause(); err != nil {
 			t.Fatal(err)
 		}
-		if got := get(); !got.Paused || !reflect.DeepEqual(got.PausedBy, c.want) || got.PausedWorkspace != c.named {
-			t.Fatalf("carried state = %+v; want paused by %v in workspace %q", got, c.want, c.named)
+		if got := get(); !got.Paused || !reflect.DeepEqual(got.PausedBy, c.want) || got.PausedWorkspace != c.named || got.PausedElsewhere {
+			t.Fatalf("carried state = %+v; want paused by %v in workspace %q, its own", got, c.want, c.named)
 		}
 	}
 	for _, scope := range []string{store.ServerScope, store.WorkspaceScope(e.ws.ID)} {
@@ -334,7 +334,7 @@ func TestRunCarryNamesThePausesThatHoldAndAnUnconfinedSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	run = reaches
-	if got := get(); !reflect.DeepEqual(got.PausedBy, []string{"own", "workspace"}) || got.PausedWorkspace != "lib" {
-		t.Fatalf("carried state = %+v; want paused by [own workspace] in workspace lib, which it reaches", got)
+	if got := get(); !reflect.DeepEqual(got.PausedBy, []string{"own", "workspace"}) || got.PausedWorkspace != "lib" || !got.PausedElsewhere {
+		t.Fatalf("carried state = %+v; want paused by [own workspace] in workspace lib, which it reaches and is not its own", got)
 	}
 }

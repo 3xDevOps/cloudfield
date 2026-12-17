@@ -468,6 +468,7 @@ export interface RunCarryState {
   paused_by?: ('own' | 'workspace' | 'server')[]
   /** The name of the workspace whose Pause holds. */
   paused_workspace?: string
+  paused_elsewhere?: boolean
   /** The session's newest sandbox started unconfined: it runs with the owner's GitHub login. */
   unconfined?: boolean
   /** Why the caller cannot change the mark now; absent when they can. */
