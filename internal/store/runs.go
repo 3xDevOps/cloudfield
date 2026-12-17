@@ -193,7 +193,7 @@ func scanRun(row interface{ Scan(...any) error }) (*domain.Run, error) {
 		fallbackOrder         string
 	)
 	if err := row.Scan(&r.ID, &r.WorkspaceID, &r.MemberID, &r.AccountMemberID, &r.HomeMemberID, &r.Task, &r.Harness,
-		&r.Mode, &r.Status, &r.Reason, &r.Activity, &r.StatusSeq, &r.Branch, &r.BranchSource, &r.Worktree, &r.Protected,
+		&r.Mode, &r.Status, &r.Reason, &r.Activity, &r.StatusSeq, &r.StatusChangedSeq, &r.Branch, &r.BranchSource, &r.Worktree, &r.Protected,
 		&createdAt, &startedAt, &finishedAt, &r.ProfileSnapshotID, &r.Title,
 		&r.LastCommit, &lastCommitAt, &r.HarnessSessionID, &r.BaseCommit, &r.BaseBranch,
 		&r.BaseSource, &baseCheckedAt, &archivedAt, &r.OutcomeUnseen, &r.FinishUnopened, &statusChangedAt,
@@ -227,7 +227,7 @@ func scanRun(row interface{ Scan(...any) error }) (*domain.Run, error) {
 }
 
 const runCols = `runs.id, runs.workspace_id, runs.member_id, runs.account_member_id, COALESCE(runs.home_member_id, ''), runs.task, runs.harness, runs.mode, runs.status,
-	runs.reason, runs.activity, runs.status_seq, runs.branch, runs.branch_source, runs.worktree, runs.protected, runs.created_at, runs.started_at, runs.finished_at, runs.profile_snapshot_id,
+	runs.reason, runs.activity, runs.status_seq, runs.status_changed_seq, runs.branch, runs.branch_source, runs.worktree, runs.protected, runs.created_at, runs.started_at, runs.finished_at, runs.profile_snapshot_id,
 	runs.title, runs.last_commit, runs.last_commit_at, runs.harness_session_id, runs.base_commit, runs.base_branch, runs.base_source,
 	runs.base_checked_at, runs.archived_at, runs.outcome_unseen, runs.finish_unopened, runs.status_changed_at,
 	runs.review, runs.review_changed_at, runs.acp, COALESCE(runs.requested_account_member_id, ''), runs.fallback_disabled, runs.fallback_order, runs.model, runs.refused_model, runs.model_error, runs.effort, runs.permission, runs.prompt_policy, runs.via,
@@ -414,8 +414,9 @@ func (d *DB) ListLiveRunSummaries(ctx context.Context, workspace domain.Workspac
 // does. That same change is the only one that writes status_changed_at,
 // review and review_changed_at, from the snapshot, so a caller that moves the
 // status sets them and a rollback restores them. Activity is written only on a live status, and status_seq
-// increases when status, reason or activity changes; r.StatusSeq is set to
-// the stored value.
+// increases when status, reason or activity changes; status_changed_seq
+// moves to it on the change that moves status_changed_at. r.StatusSeq and
+// r.StatusChangedSeq are set to the stored values.
 func (d *DB) UpdateRun(ctx context.Context, r *domain.Run) error {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -492,18 +493,19 @@ func updateRun(ctx context.Context, tx *sql.Tx, r *domain.Run) error {
 		     outcome_unseen = CASE WHEN status = ? AND (status <> 'needs-attention' OR reason = ?) THEN outcome_unseen ELSE 0 END,
 		     finish_unopened = CASE WHEN status = ? AND (status <> 'needs-attention' OR reason = ?) THEN finish_unopened ELSE ? END,
 		     status_changed_at = CASE WHEN status = ? AND (status <> 'needs-attention' OR reason = ?) THEN status_changed_at ELSE ? END,
+		     status_changed_seq = CASE WHEN status = ? AND (status <> 'needs-attention' OR reason = ?) THEN status_changed_seq ELSE status_seq + 1 END,
 		     review_changed_at = CASE WHEN status = ? AND (status <> 'needs-attention' OR reason = ?) THEN review_changed_at ELSE ? END,
 		     review = CASE WHEN status = ? AND (status <> 'needs-attention' OR reason = ?) THEN review ELSE ? END
-		 WHERE id = ? RETURNING status_seq`,
+		 WHERE id = ? RETURNING status_seq, status_changed_seq`,
 		r.WorkspaceID, r.MemberID, r.AccountMemberID, r.Task, r.Harness, r.Mode, r.Status,
 		r.Reason, r.Worktree, startedAt, finishedAt,
 		r.ProfileSnapshotID, r.Title, r.LastCommit, lastCommitAt, r.HarnessSessionID,
 		r.BaseCommit, r.BaseBranch, r.BaseSource, baseCheckedAt, activity,
 		r.Status, r.Reason, activity, r.Status, r.Reason,
 		r.Status, r.Reason, r.Status.Terminal(),
-		r.Status, r.Reason, statusChangedAt,
+		r.Status, r.Reason, statusChangedAt, r.Status, r.Reason,
 		r.Status, r.Reason, reviewChangedAt, r.Status, r.Reason, r.Review, r.ID,
-	).Scan(&r.StatusSeq)
+	).Scan(&r.StatusSeq, &r.StatusChangedSeq)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -800,12 +802,12 @@ const attachedRun = ` AND NOT EXISTS (SELECT 1 FROM run_children WHERE run_id = 
 // outcome, and clears it when status or an idle reason changes. Terminal
 // retention relabels keep it. finish_unopened follows the same rule, except
 // that byMember clears it and any other change into a terminal status sets
-// it. status_changed_at moves to now on the changes that do not keep the
-// flags and on every write that holds a start for the run's owner, so each
-// held start is its own while held_for_owner_at keeps the first of the
-// current hold, which ends once the run is running. Every
-// write increases status_seq, since each is published. SET expressions see
-// the row before the update.
+// it. status_changed_at moves to now, and status_changed_seq to the new
+// status_seq, on the changes that do not keep the flags and on every write
+// that holds a start for the run's owner, so each held start is its own
+// while held_for_owner_at keeps the first of the current hold, which ends
+// once the run is running. Every write increases status_seq, since each is
+// published. SET expressions see the row before the update.
 func (d *DB) updateRunStatus(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time, reported, byMember bool, hold holdWrite, heldReason, attached string) (RunStatusStamp, error) {
 	held := hold == holdBegun
 	if !status.Valid() {
@@ -851,6 +853,7 @@ func (d *DB) updateRunStatus(ctx context.Context, id domain.RunID, status domain
 		     outcome_unseen = CASE WHEN ? THEN 1 WHEN status = ? AND (status <> 'needs-attention' OR reason = ?) THEN outcome_unseen ELSE 0 END,
 		     finish_unopened = CASE WHEN ? THEN 1 WHEN ? THEN 0 WHEN status = ? AND (status <> 'needs-attention' OR reason = ?) THEN finish_unopened ELSE ? END,
 		     status_changed_at = CASE WHEN ? THEN ? WHEN status = ? AND (status <> 'needs-attention' OR reason = ?) THEN status_changed_at ELSE ? END,
+		     status_changed_seq = CASE WHEN ? THEN status_seq + 1 WHEN status = ? AND (status <> 'needs-attention' OR reason = ?) THEN status_changed_seq ELSE status_seq + 1 END,
 		     review_changed_at = CASE WHEN `+review+` = review THEN review_changed_at ELSE ? END,
 		     review = `+review+`,
 		     branch_source = CASE WHEN ? AND branch_source = '' AND spare = 0 THEN 'fallback' ELSE branch_source END,
@@ -859,7 +862,7 @@ func (d *DB) updateRunStatus(ctx context.Context, id domain.RunID, status domain
 		 WHERE id = ?`+attached+` RETURNING status_seq, outcome_unseen, finish_unopened, review, review_changed_at, held_for_owner_at, started_at`,
 		status, reason, activity, started, finished, reported, status, reason,
 		reported, byMember, status, reason, status.Terminal(),
-		held, changed, status, reason, changed,
+		held, changed, status, reason, changed, held, status, reason,
 		success, reason, status, reason, success, changed,
 		success, reason, status, reason, success, status.Terminal(), held, changed, hold == holdEnded, status, held, heldReason, id).Scan(&stamp.StatusSeq, &stamp.OutcomeUnseen, &stamp.FinishUnopened, &stamp.Review, &reviewChangedAt, &heldAt, &startedNow)
 	switch {
