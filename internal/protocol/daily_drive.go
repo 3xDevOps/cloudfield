@@ -36,7 +36,7 @@ const (
 
 // ErrorReasonDailyRefusal is the data.reason of a daily.drive refusal in
 // the server's fixed words for the session as it is: a desktop preview
-// shared, a shell ended or a session not awake. Its message is the whole
+// shared, a shell ended, a session not awake or someone driving. Its message is the whole
 // refusal, also when a card's approval reads it.
 const ErrorReasonDailyRefusal = "daily_refusal"
 

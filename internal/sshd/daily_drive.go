@@ -607,7 +607,7 @@ func shellEnded(name string) string {
 }
 
 func someoneDriving(terminal string) *protocol.Error {
-	return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("Someone is driving %s. The Assistant waits until it is free.", terminal)}
+	return &protocol.Error{Code: protocol.CodeConflict, Data: dailyRefusal, Message: fmt.Sprintf("Someone is driving %s. The Assistant waits until it is free.", terminal)}
 }
 
 func terminalSurface(t protocol.DevTerminal) protocol.DevSurface {

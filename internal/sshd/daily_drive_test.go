@@ -678,7 +678,7 @@ func TestDailyDriveRefusesAHeldTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	const want = "Someone is driving shell. The Assistant waits until it is free."
-	if _, perr := driveCard(t, e, e.member.ID, e.shellSteps(resizeSteps(100, 30)...)); perr == nil || perr.Message != want {
+	if _, perr := driveCard(t, e, e.member.ID, e.shellSteps(resizeSteps(100, 30)...)); perr == nil || perr.Message != want || perr.Reason() != protocol.ErrorReasonDailyRefusal {
 		t.Errorf("card on a held terminal = %+v, want %q", perr, want)
 	}
 	if _, perr := runDrive(t, e, e.member.ID, "card-held", card, card.Params); perr == nil || perr.Message != want {

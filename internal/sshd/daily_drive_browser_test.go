@@ -654,6 +654,22 @@ func TestDailyBrowserWaitEndsAtATakeover(t *testing.T) {
 	}
 }
 
+// TestDailyBrowserCardRefusesAHeldBrowser: a browser someone drives gets
+// no card, in the fixed words an approval shows as they are.
+func TestDailyBrowserCardRefusesAHeldBrowser(t *testing.T) {
+	t.Parallel()
+	e, _ := newDriveEnv(t)
+	_, pat := addMember(t, e, "Pat", domain.RoleCollaborator, false)
+	if _, _, err := e.srv.cfg.Control.AcquireSurface(string(e.run.ID), browserSurfaceOf(browserOne), control.Principal{Kind: control.PrincipalMember, MemberID: pat.ID},
+		"tab", false, 0, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	const want = "Someone is driving the browser. The Assistant waits until it is free."
+	if _, perr := driveCard(t, e, e.member.ID, e.browserSteps(protocol.DailyStep{Kind: protocol.DailyStepScroll, DeltaY: 100})); perr == nil || perr.Message != want || perr.Reason() != protocol.ErrorReasonDailyRefusal {
+		t.Fatalf("card on a held browser = %+v, want %q", perr, want)
+	}
+}
+
 // TestDailyBrowserStopWhileTheBatchTakesTheBrowser: a Stop pressed while
 // the batch is still taking the browser reads as the member's.
 func TestDailyBrowserStopWhileTheBatchTakesTheBrowser(t *testing.T) {
