@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -10,6 +11,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // withoutSandbox launches a Standard session that records conversation
@@ -139,11 +141,16 @@ func TestAQueuedMessageIsTheBootPromptOfATerminalResume(t *testing.T) {
 
 // No command can carry a NUL byte, so a held message with one waits for the
 // agent's terminal instead of failing every start of the session.
+// takesAll is a store whose take lets every message through.
+type takesAll struct{ store.Store }
+
+func (takesAll) TakeRoomMessage(context.Context, string) (bool, error) { return true, nil }
+
 func TestAHeldMessageWithANULByteDoesNotRideTheBootCommand(t *testing.T) {
 	t.Parallel()
 	const run = domain.RunID("run-1")
 	held := []parkedPrompt{{prompt: domain.AgentPrompt{Text: "a\x00b", MessageID: "m1"}}, {prompt: domain.AgentPrompt{Text: "next", MessageID: "m2"}}}
-	s := &Scheduler{parked: map[domain.RunID]*parked{run: {prompts: slices.Clone(held)}}}
+	s := &Scheduler{parked: map[domain.RunID]*parked{run: {prompts: slices.Clone(held)}}, cfg: Config{Store: takesAll{}}}
 	if message, text, _ := s.bootPrompt(run); message != "" || text != "" {
 		t.Fatalf("the boot command carries %q (%q), want nothing", message, text)
 	}

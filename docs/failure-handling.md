@@ -3598,7 +3598,12 @@ conversation`. The start has 5 minutes, excluding time spent running a
   sandbox**, and reach the agent once it is up. For Claude Code, Codex and
   oh-my-pi in a Standard session the first rides on the resume command as its
   prompt, with the line in front, and reads **Queued** with no **Take back**
-  from then on, unless the agent does not start and it waits again.
+  from then on, unless the agent does not start and it waits again. A
+  message whose sender may no longer steer the session reads **Not sent**
+  with the reason instead of riding or waiting again; the next one rides
+  in its place. A server restart before the agent is known to have started
+  with it leaves it **Delivery uncertain**: send it again if the agent did
+  not get it.
 
 A start that fails removes its container, and the checkouts it made unless
 the sandbox had started (its setup passed, so the agent may have written

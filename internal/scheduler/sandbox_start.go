@@ -521,8 +521,8 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		}
 		riding = prompt != "" && argv != nil
 		if riding {
-			// On disk before the room stops showing it held, so a restart
-			// before the agent starts holds it again.
+			// On disk before the agent starts, so a restart once it
+			// started records that the agent has it.
 			s.mu.Lock()
 			intent := *entry.starting
 			intent.Boot = boot
@@ -532,7 +532,6 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 			if err != nil {
 				return fmt.Errorf("record the message the agent starts with: %w", err)
 			}
-			s.changedHold(run.ID, boot)
 		}
 		if open != nil {
 			run.MemberID = open.run.MemberID

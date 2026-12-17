@@ -117,16 +117,15 @@ func TestTheBootMessageIsHeldAgainAfterARestartBeforeTheAgentStarted(t *testing.
 func TestTheRecordNamesTheBootMessageOnceTheAgentStarted(t *testing.T) {
 	t.Parallel()
 	e, run := bootEnv(t)
-	if _, err := e.sched.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: "run the tests again", MessageID: "boot-msg"}, false, nil); err != nil {
-		t.Fatal(err)
-	}
+	_, post := heldRoom(t, e.testEnv, run)
+	id := post("run the tests again")
 	var during []byte
 	e.git.watchHook = func(domain.RunID) { during, _ = os.ReadFile(e.sched.sidecarPath(run)) }
 	if err := e.sched.Resume(t.Context(), run, e.member.ID); err != nil {
 		t.Fatalf("Resume: %v", err)
 	}
 	var sc sidecar
-	if err := json.Unmarshal(during, &sc); err != nil || sc.Starting == nil || !sc.Starting.Agent || sc.Starting.Boot != "boot-msg" {
+	if err := json.Unmarshal(during, &sc); err != nil || sc.Starting == nil || !sc.Starting.Agent || sc.Starting.Boot != id {
 		t.Fatalf("record once the agent started = %+v, %v; want it to name the message riding the boot", sc.Starting, err)
 	}
 }
