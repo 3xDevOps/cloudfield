@@ -281,9 +281,17 @@ diff -u "$expected" "$log"
 cmp "$GH_NOTES" "$tmp/state/notes"
 awk 'BEGIN { print "## What'"'"'s Changed"; for (i = 1; i <= 2000; i++)
 	printf "* Keep change %d within its limit by @t\303\253ster in https://github.com/3xDevOps/Aether/pull/%d\n", i, i }' >"$tmp/long.md"
-head -c 125000 "$tmp/long.md" >"$tmp/limit.md"
+jq -jRs '.[0:125000]' "$tmp/long.md" >"$tmp/limit.md"
 GH_NOTES="$tmp/limit.md" run
 cmp "$tmp/limit.md" "$tmp/state/notes"
+
+# The limit counts characters, so multi-byte notes over 125,000 bytes but
+# within 125,000 characters are published as generated.
+awk 'BEGIN { print "## 変更点"; for (i = 1; i <= 1500; i++)
+	printf "* 変更 %d を制限内に保つ by @tester in https://github.com/3xDevOps/Aether/pull/%d\n", i, i }' >"$tmp/wide.md"
+test "$(wc -c <"$tmp/wide.md")" -gt 125000
+GH_NOTES="$tmp/wide.md" run
+cmp "$tmp/wide.md" "$tmp/state/notes"
 
 # Longer notes are cut at a line boundary below the limit and end with a
 # link to the whole list: the compare view from where the notes start, or

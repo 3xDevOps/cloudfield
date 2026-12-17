@@ -249,7 +249,7 @@ write_notes() {
 		${previous:+-f "previous_tag_name=$previous"} >"$tmp/generated.json"
 	jq -j .body "$tmp/generated.json" >"$tmp/notes"
 	limit=125000
-	[ "$(wc -c <"$tmp/notes")" -gt "$limit" ] || return 0
+	[ "$(jq '.body | length' "$tmp/generated.json")" -gt "$limit" ] || return 0
 	if [ -n "$previous" ]; then
 		full="https://github.com/$repo/compare/$previous...$tag"
 	else
