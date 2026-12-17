@@ -87,3 +87,26 @@ test("on the server's own dashboard Start is shown disabled, not as the primary 
   await page.mouse.move(0, 0)
   await page.screenshot({ path: testInfo.outputPath('carry-request-server-1280.png'), animations: 'disabled' })
 })
+
+test('a status event with a new reason while the hold lasts moves neither the request\'s wait, the sidebar\'s nor the session\'s status age', async ({ page, aether }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  const { url, restate } = await plantRequest(page, aether)
+  await page.goto(url)
+  const card = requestCard(page)
+  await expect(card).toContainText('Start request · Waiting 25m')
+  const row = page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('region', { name: 'Sessions' }).locator('[data-run-row="run-ended-1"]')
+  await expect(row).toContainText(/25m$/)
+  let reads = 0
+  page.on('request', (request) => {
+    if (request.url().endsWith('/api/v1/run.get')) reads++
+  })
+  restate()
+  await row.click()
+  const facts = page.getByRole('complementary', { name: 'Session details' }).getByRole('region', { name: 'Details' })
+  const changed = facts.getByRole('term').filter({ hasText: /^Changed$/ }).locator('..').getByRole('definition')
+  await expect(changed).toHaveText('25 minutes ago')
+  expect(reads, 'the session page showed the event, not a later read of the session').toBe(0)
+  await page.goBack()
+  await expect(card).toContainText('Start request · Waiting 25m')
+  await expect(row).toContainText(/25m$/)
+})
