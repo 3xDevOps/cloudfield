@@ -68,7 +68,7 @@ interface Draft {
 function DraftPreview({ draft, hidden, onToggle }: { draft: Draft; hidden?: boolean; onToggle: () => void }) {
   const { name, color, text, active } = draft
   const [expanded, setExpanded] = useState(false)
-  const [long, setLong] = useState(false)
+  const [lines, setLines] = useState(1)
   const viewport = useRef<HTMLSpanElement>(null)
   const previous = useRef(text)
   const description = useId()
@@ -76,7 +76,7 @@ function DraftPreview({ draft, hidden, onToggle }: { draft: Draft; hidden?: bool
   useLayoutEffect(() => {
     const node = viewport.current!
     const observer = new ResizeObserver(([entry]) => {
-      setLong(entry.contentRect.height > 3 * parseFloat(getComputedStyle(node).lineHeight))
+      setLines(Math.round(entry.contentRect.height / parseFloat(getComputedStyle(node).lineHeight)))
     })
     observer.observe(node.firstElementChild!)
     return () => observer.disconnect()
@@ -121,7 +121,7 @@ function DraftPreview({ draft, hidden, onToggle }: { draft: Draft; hidden?: bool
 
   return (
     <div className="flex min-w-0 shrink-0 items-center gap-2 motion-safe:animate-fade-in">
-      <Avatar name={name} color={color} size="header" />
+      <Avatar name={name} color={color} size="header" className={lines > 1 || expanded ? 'self-end' : undefined} />
       <div className="flex min-w-0 flex-1 items-center rounded-composer border border-seam bg-chrome transition-colors hover:bg-hover-chrome motion-reduce:transition-none">
         <Button
           variant="ghost"
@@ -137,7 +137,7 @@ function DraftPreview({ draft, hidden, onToggle }: { draft: Draft; hidden?: bool
               {active ? <Shimmer text={text} className="shrink-0 text-recede" /> : <span className="shrink-0">{text}</span>}
             </span>
           </span>
-          {(long || expanded) && <ChevronUp aria-hidden className={cn('size-3.5 text-muted', chevronTurn, expanded && 'rotate-180')} />}
+          {(lines > 3 || expanded) && <ChevronUp aria-hidden className={cn('size-3.5 text-muted', chevronTurn, expanded && 'rotate-180')} />}
         </Button>
         <Button variant="ghost" size="icon-sm" className="mr-1.5 rounded-full coarse:mr-0" label={hidden ? `Show ${name}’s draft in chat` : `Hide ${name}’s draft`} onClick={onToggle}>
           {hidden ? <Eye /> : <EyeOff />}
