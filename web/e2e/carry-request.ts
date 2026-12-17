@@ -5,9 +5,9 @@
 // server's Needs you item for its request is answered here, in the server's
 // words.
 
-import type { Page, WebSocketRoute } from '@playwright/test'
+import type { Locator, Page, WebSocketRoute } from '@playwright/test'
 import { plantEnded } from './ended-session'
-import type { Aether } from './fixtures'
+import { type Aether, expect } from './fixtures'
 import { GatewayClient } from './harness/client'
 
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
@@ -69,3 +69,10 @@ export async function plantRequest(page: Page, aether: Aether, server = false): 
 }
 
 export const requestCard = (page: Page) => page.getByRole('list', { name: 'Needs you' }).getByRole('listitem').filter({ hasText: question })
+
+/** locator's box, read once it is laid out: a list refresh can replace a node between two reads. */
+export async function box(locator: Locator) {
+  let measured: Awaited<ReturnType<Locator['boundingBox']>> = null
+  await expect.poll(async () => (measured = await locator.boundingBox())).not.toBeNull()
+  return measured!
+}

@@ -2,16 +2,8 @@
 // gateway; e2e/carry-request.ts plants it. Its two answers are touch
 // targets: each at least 44px tall, with room between them.
 
-import type { Locator } from '@playwright/test'
-import { noDevice, plantRequest, requestCard } from './carry-request'
+import { box, noDevice, plantRequest, requestCard } from './carry-request'
 import { expect, test } from './mobile'
-
-// A list refresh can replace a node between two reads: measure once it holds still.
-async function box(locator: Locator) {
-  let measured: Awaited<ReturnType<Locator['boundingBox']>> = null
-  await expect.poll(async () => (measured = await locator.boundingBox())).not.toBeNull()
-  return measured!
-}
 
 test.use({ colorScheme: 'dark' })
 

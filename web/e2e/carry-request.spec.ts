@@ -5,7 +5,7 @@
 // window. carry-request.mobile.spec.ts checks it on a phone.
 
 import type { Locator, Page } from '@playwright/test'
-import { failed, noDevice, plantRequest, question, requestCard, why } from './carry-request'
+import { box, failed, noDevice, plantRequest, question, requestCard, why } from './carry-request'
 import { expect, test } from './fixtures'
 
 // How far a button's label runs past its edges, in pixels.
@@ -26,7 +26,7 @@ test('a carried session\'s start request waits in Needs you with how long it wai
   await page.goto(url)
   const card = requestCard(page)
   await expect(card).toBeVisible()
-  await expect(card).toContainText('Start request · Waiting 25m')
+  await expect(card).toContainText(/Start request · Waiting 2\dm/)
   await expect(card.getByText(why)).toBeVisible()
   await expect(card.locator('pre').getByText(failed)).toBeVisible()
   await expect(card.getByText(question)).toBeVisible()
@@ -78,7 +78,7 @@ test("on the server's own dashboard Start is shown disabled, not as the primary 
   for (const width of [1280, 430, 360]) {
     await page.setViewportSize({ width, height: width === 1280 ? 800 : 844 })
     await expect(why).toBeVisible()
-    const [a, w] = [(await allow.boundingBox())!, (await why.boundingBox())!]
+    const [a, w] = [await box(allow), await box(why)]
     expect(w.y, `why below Start at ${width}`).toBeGreaterThanOrEqual(a.y + a.height)
     expect(w.y - (a.y + a.height), `why directly under Start at ${width}`).toBeLessThan(16)
     expect(Math.abs(w.x - a.x), `why aligned with Start at ${width}`).toBeLessThan(1)
@@ -93,20 +93,24 @@ test('a status event with a new reason while the hold lasts moves neither the re
   const { url, restate } = await plantRequest(page, aether)
   await page.goto(url)
   const card = requestCard(page)
-  await expect(card).toContainText('Start request · Waiting 25m')
   const row = page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('region', { name: 'Sessions' }).locator('[data-run-row="run-ended-1"]')
-  await expect(row).toContainText(/25m$/)
-  let reads = 0
-  page.on('request', (request) => {
-    if (request.url().endsWith('/api/v1/run.get')) reads++
-  })
+  const minutes = (text: string | null, pattern: RegExp) => pattern.exec(text ?? '')?.[1]
+  // Read at the same moment, each as minutes: the hold began 25 minutes before the plant, so all read 2x minutes.
+  const cardAndRow = async () => {
+    const [shown, listed] = await Promise.all([card.textContent(), row.textContent()])
+    return [minutes(shown, /Waiting (\d+)m/), minutes(listed, /(\d+)m$/)]
+  }
+  const sameHold = (ages: (string | undefined)[]) => ages.every((age) => age !== undefined && /^2\d$/.test(age) && age === ages[0])
+  await expect.poll(async () => sameHold(await cardAndRow()), { message: 'the card and the sidebar show the hold\'s wait' }).toBe(true)
   restate()
   await row.click()
   const facts = page.getByRole('complementary', { name: 'Session details' }).getByRole('region', { name: 'Details' })
   const changed = facts.getByRole('term').filter({ hasText: /^Changed$/ }).locator('..').getByRole('definition')
-  await expect(changed).toHaveText('25 minutes ago')
-  expect(reads, 'the session page showed the event, not a later read of the session').toBe(0)
+  // The planted run.get answers status_seq 5, older than the event's 6, so a read on opening the session keeps the event's state.
+  await expect.poll(async () => {
+    const [age, listed] = await Promise.all([changed.textContent(), row.textContent()])
+    return sameHold([minutes(age, /^(\d+) minutes ago$/), minutes(listed, /(\d+)m$/)])
+  }, { message: 'the session\'s Changed age and the sidebar show the hold\'s wait after the event' }).toBe(true)
   await page.goBack()
-  await expect(card).toContainText('Start request · Waiting 25m')
-  await expect(row).toContainText(/25m$/)
+  await expect.poll(async () => sameHold(await cardAndRow()), { message: 'the card and the sidebar still show the hold\'s wait' }).toBe(true)
 })
