@@ -215,6 +215,21 @@ function imageRefs(item: SessionItem): MessageImageRef[] {
   return images
 }
 
+// ACP can interleave text and image chunks with the same message ID. Keep
+// their order, including replies made entirely of an image.
+function messageText(item: SessionItem) {
+  const m = item.message!
+  if (m.role !== 'assistant' || !m.attachments) return m.text
+  let text = m.text
+  for (const part of m.attachments) {
+    if (part.type !== 'image' && !((part.type === 'resource_link' || part.type === 'resource') && part.mime_type?.startsWith('image/'))) continue
+    const uri = part.uri
+    // Angle brackets delimit the whole destination. A URI cannot add Markdown.
+    text += uri && !/[<>\\\r\n]/.test(uri) ? `\n\n![Agent image](<${uri}>)\n\n` : '\n\n*Image unavailable.*\n\n'
+  }
+  return text
+}
+
 function fileRefs(item: SessionItem): string[] {
   const files: string[] = []
   for (const content of item.message?.attachments ?? []) {
@@ -259,13 +274,13 @@ export function turnRows(turn: Turn): SessionRow[] {
         const key = `${item.kind}:${turn.turn}:${m.message_id}`
         const open = messages.get(key)
         if (open) {
-          open.text += m.text
+          open.text += messageText(item)
           appendImages(open.images, imageRefs(item))
           for (const file of fileRefs(item)) if (!open.files.includes(file)) open.files.push(file)
           open.complete ||= Boolean(m.complete)
           break
         }
-        const slot = { kind: 'message' as const, id: key, role: item.kind === 'thought' ? 'thought' : m.role, first: item, text: m.text, images: imageRefs(item), files: fileRefs(item), complete: Boolean(m.complete) }
+        const slot = { kind: 'message' as const, id: key, role: item.kind === 'thought' ? 'thought' : m.role, first: item, text: messageText(item), images: imageRefs(item), files: fileRefs(item), complete: Boolean(m.complete) }
         messages.set(key, slot)
         slots.push(slot)
         if (slot.role === 'user') plan = null

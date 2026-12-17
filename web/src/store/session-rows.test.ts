@@ -57,6 +57,18 @@ describe('session rows from the item log', () => {
     ])
   })
 
+  it('keeps native images between text chunks and does not lose image-only replies', () => {
+    const uri = `aether://reply/${'a'.repeat(64)}`
+    const image = (id: string) => item('message', 1, { message: {
+      role: 'assistant', message_id: id, text: '', attachments: [{ type: 'image', uri }],
+    } })
+    const rows = turnRows(turnOf([say(1, 'assistant', 'Before', 'a'), image('a'), say(1, 'assistant', 'After', 'a'), image('b')]))
+    expect(rows).toMatchObject([
+      { kind: 'assistant', text: expect.stringMatching(/Before[\s\S]*aether:\/\/reply\/[a-f0-9]+[\s\S]*After/) },
+      { kind: 'assistant', text: expect.stringContaining(uri) },
+    ])
+  })
+
   it('keeps the agent prose in the conversation and blocks only the work between it', () => {
     const start = [item('turn_start', 1), say(1, 'user', 'go'), tool(1, 'x', 'execute', 'make', 'completed'), say(1, 'assistant', 'Built.')]
     expect(kinds(turnOf(start, false))).toEqual(['user', 'steps', 'assistant'])

@@ -11,10 +11,13 @@ import { toml } from '@codemirror/legacy-modes/mode/toml'
 import { yaml } from '@codemirror/legacy-modes/mode/yaml'
 import { classHighlighter, highlightCode } from '@lezer/highlight'
 import type { Element, ElementContent, Root } from 'hast'
-import { lexer } from 'marked'
+import { lexer, Marked } from 'marked'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import remarkMath from 'remark-math-extended'
+import { ChatImage, chatUrlTransform, LinkedImage } from '@/components/ui/chat-image'
 import { Code, CodeBlock } from '@/components/ui/code'
+import { Diagram, Equation } from '@/components/ui/rich-blocks'
 import { playEntrance, type Entrance } from '@/lib/motion'
 import { routeFromQuery } from '@/lib/url-state'
 import { cn } from '@/lib/utils'
@@ -132,13 +135,43 @@ export function LinkedText({ text }: { text: string }) {
 }
 
 const Plain = createContext(false)
+const BlockSource = createContext('')
 
-const CodeElement: Components['code'] = ({ className, children }) => {
+const CodeElement: Components['code'] = ({ className, children, node }) => {
   const plain = useContext(Plain)
+  const source = useContext(BlockSource)
   const text = String(children ?? '')
   const lang = /language-([\w-]+)/.exec(className ?? '')?.[1]
   if (!lang && !text.includes('\n')) return <Code>{children}</Code>
   const code = text.replace(/\n$/, '')
+  const kind = lang?.toLowerCase()
+  if (kind === 'mermaid' || kind === 'math' || kind === 'latex' || kind === 'tex') {
+    const offset = node?.position?.end.offset ?? source.length
+    const raw = source.slice(node?.position?.start.offset, offset)
+    if (className?.includes('math-inline')) {
+      const display = raw.startsWith('$$')
+      // A pair of prices such as "$5 to $10" isn't an equation.
+      if (!display && raw.startsWith('$') && (/^\$\s|\s\$$/.test(raw) || /\d/.test(source.charAt(offset)))) return raw
+      return <Equation key={raw} tex={text} source={raw} display={display} />
+    }
+    if (className?.includes('math-display')) {
+      // The parser treats TeX on the opening $$ line as fence metadata.
+      // Preserve it, and don't typeset even valid fragments before the close.
+      const dollars = raw.startsWith('$$')
+      if (dollars && !/\n[^\n]*\$\$[ \t]*$/.test(raw)) return <CodeBlock>{raw}</CodeBlock>
+      const tex = dollars ? raw.trimEnd().slice(2, -2).trim() : text
+      return <Equation key={raw} tex={tex} source={raw} display lang="math" />
+    }
+    // A partial fence can already be valid Mermaid or TeX. Keep showing the
+    // source until the closing fence arrives, even if the stream is interrupted.
+    const fence = /^(`{3,}|~{3,})/.exec(raw)?.[1]
+    const end = raw.slice(raw.lastIndexOf('\n') + 1).trim()
+    if (fence && end.startsWith(fence) && /^(`+|~+)$/.test(end)) {
+      return kind === 'mermaid'
+        ? <Diagram key={code} source={code} />
+        : <Equation key={code} tex={code} source={code} display lang={kind} />
+    }
+  }
   return (
     <CodeBlock data-lang={lang}>
       <code>{plain ? code : <Highlighted code={code} lang={lang ?? ''} />}</code>
@@ -149,10 +182,11 @@ const CodeElement: Components['code'] = ({ className, children }) => {
 const components: Components = {
   pre: ({ children }) => <>{children}</>,
   code: CodeElement,
+  img: ChatImage,
   a: ({ href, children }) => {
     const file = href ? parsePath(href) : null
-    if (file) return <FileLink target={file} explicit>{children}</FileLink>
-    return <Link href={href}>{children}</Link>
+    const link = file ? <FileLink target={file} explicit>{children}</FileLink> : <Link href={href}>{children}</Link>
+    return <LinkedImage.Provider value>{link}</LinkedImage.Provider>
   },
   data: ({ value, children }) => <FileLink target={parsePath(String(value))!}>{children}</FileLink>,
 }
@@ -161,7 +195,15 @@ const components: Components = {
  * renders as a FileLink. Links and code blocks keep their text. */
 function markPaths(parent: Root | Element) {
   parent.children = parent.children.flatMap((child): ElementContent[] => {
-    if (child.type === 'element' && child.tagName !== 'a' && child.tagName !== 'pre') markPaths(child)
+    if (child.type === 'element' && child.tagName !== 'a') {
+      if (child.tagName === 'pre') {
+        // remark-math puts the display delimiters' position on the parent only.
+        const code = child.children[0]
+        if (code?.type === 'element') code.position ??= child.position
+      } else if (child.tagName !== 'code' || !String(child.properties.className).includes('math-inline')) {
+        markPaths(child)
+      }
+    }
     if (child.type !== 'text') return [child as ElementContent]
     const out: ElementContent[] = []
     let at = 0
@@ -181,18 +223,42 @@ function markPaths(parent: Root | Element) {
 const rehypePaths = () => markPaths
 
 const Block = memo(function Block({ source, open, components }: { source: string; open: boolean; components: Components }) {
+  if (open && displayStart.exec(source)?.[1] === '\\[' && !source.trimEnd().endsWith('\\]')) return <CodeBlock>{source}</CodeBlock>
   return (
     <Plain.Provider value={open}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypePaths]} components={components}>{source}</ReactMarkdown>
+      <BlockSource.Provider value={source}>
+        <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypePaths]} components={components} urlTransform={components.img === ChatImage ? chatUrlTransform : undefined}>{source}</ReactMarkdown>
+      </BlockSource.Provider>
     </Plain.Provider>
   )
 })
 
 const blockEnter: Entrance = { motion: { duration: '--duration-270', easing: '--ease-enter' }, blur: true }
 
+// Keep multiline display math together even when a line looks like a Markdown
+// heading, list item or paragraph break. Remark still parses the actual syntax.
+const displayStart = /^ {0,3}(\$\$|\\\[)[ \t]*\n/
+const blocksLexer = new Marked({ extensions: [{
+  name: 'displayMath',
+  level: 'block',
+  start: (source) => source.search(/\n {0,3}(?:\$\$|\\\[)[ \t]*\n/),
+  tokenizer(source) {
+    const delimiter = displayStart.exec(source)?.[1]
+    if (!delimiter) return
+    const close = delimiter === '$$' ? /\n {0,3}\$\$[ \t]*(?:\n|$)/ : /\n {0,3}\\\][ \t]*(?:\n|$)/
+    const end = close.exec(source)
+    return { type: 'displayMath', raw: end ? source.slice(0, end.index + end[0].length) : source }
+  },
+}] })
+
+function splitBlocks(text: string) {
+  const tokens = text.includes('$$') || text.includes('\\[') ? blocksLexer.lexer(text) : lexer(text)
+  return tokens.map((token) => token.raw).filter((raw) => raw.trim())
+}
+
 /** While `live`, each block that appears after the first render fades in from a blur, and code in the last block stays unhighlighted until another block follows. A `muted` text is the agent's own reasoning. `overrides` replaces how elements render; keep it stable, or every block renders again. */
 export function Markdown({ text, live = false, muted = false, overrides }: { text: string; live?: boolean; muted?: boolean; overrides?: Components }) {
-  const blocks = useMemo(() => lexer(text).map((token) => token.raw).filter((raw) => raw.trim()), [text])
+  const blocks = useMemo(() => splitBlocks(text), [text])
   const merged = useMemo(() => ({ ...components, ...overrides }), [overrides])
   const root = useRef<HTMLDivElement>(null)
   const shown = useRef<number | null>(null)
