@@ -277,7 +277,9 @@ func (s *Scheduler) unsentParked(run domain.RunID) []parkedPrompt {
 // terminal read and the message typed under admit, the session's control
 // admission, which protecting the session also holds. A terminal that runs a
 // shell takes nothing: the message waits again and the prompt is the
-// caller's to keep, once the record says so. The record is brought in step
+// caller's to keep, once the record says so. While the agent reports a
+// request open in the terminal, the message is refused: typed there, it
+// would answer the request. The record is brought in step
 // outside admit, which a mode switch takes while it holds the session's
 // lifecycle lock.
 func (s *Scheduler) typePrompt(ctx context.Context, entry *supervised, p parkedPrompt, admit func(func() error) error) (bool, error) {
@@ -301,6 +303,15 @@ func (s *Scheduler) typePrompt(ctx context.Context, entry *supervised, p parkedP
 					return readErr
 				}
 				return errors.Join(readErr, s.giveBack(id))
+			}
+			s.mu.Lock()
+			asks := len(entry.pendingInputs) != 0
+			s.mu.Unlock()
+			if asks {
+				if id == "" {
+					return errWaitsInTerminal
+				}
+				return errors.Join(errWaitsInTerminal, s.giveBack(id))
 			}
 		}
 		typed = true
