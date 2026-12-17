@@ -227,16 +227,16 @@ func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
 		entry := s.runs[run]
 		enhanced := entry != nil && entry.launchMode != domain.LaunchTUI
 		codex := entry != nil && !enhanced && entry.appServer && next.member != nil
-		var started time.Time
+		var deadline time.Time
 		if codex {
-			started = entry.agentStartedAt
+			deadline = entry.agentStartedAt.Add(heldCodexWait)
 		}
 		s.mu.Unlock()
 		// The message stays held, and can be taken back, while Codex's
 		// connection comes up.
 		if codex && !waited {
 			s.parkedMu.Unlock()
-			s.appServer.awaitConversation(entry, started.Add(heldCodexWait), func() bool { return s.shut(run) })
+			s.appServer.awaitConversation(entry, deadline, func() bool { return s.shut(run) })
 			waited = true
 			continue
 		}
@@ -245,7 +245,7 @@ func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
 		s.parkedMu.Unlock()
 		s.changedHold(run, next.prompt.MessageID)
 		if codex {
-			s.appServer.deliverHeld(next)
+			s.appServer.deliverHeld(next, deadline)
 			s.endTransfer(run)
 			continue
 		}

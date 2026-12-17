@@ -46,6 +46,9 @@ type Server struct {
 	failSteer bool
 	// silentSteer applies a turn/steer and never answers it.
 	silentSteer bool
+	// silentList leaves every thread/loaded/list unanswered, as a frozen
+	// app-server does.
+	silentList bool
 	// readError, when set, is the error every thread/read answers.
 	readError map[string]any
 	// experimental is set by a client that opted into the experimental API,
@@ -74,6 +77,13 @@ func (s *Server) SilentSteers() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.silentSteer = true
+}
+
+// SilentLists leaves every later thread/loaded/list unanswered.
+func (s *Server) SilentLists() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.silentList = true
 }
 
 // FailReads answers every later thread/read with the JSON-RPC error
@@ -143,6 +153,9 @@ func (s *Server) answer(method string, raw json.RawMessage) (any, string) {
 		s.experimental = p.Capabilities.ExperimentalAPI
 		return map[string]any{"userAgent": "codexmock"}, ""
 	case "thread/loaded/list":
+		if s.silentList {
+			return unanswered{}, ""
+		}
 		return map[string]any{"data": s.order}, ""
 	case "thread/read":
 		if t == nil {

@@ -20,7 +20,7 @@ import (
 )
 
 // sendTimeout bounds a turn request once it is sent.
-const sendTimeout = 15 * time.Second
+var sendTimeout = 15 * time.Second
 
 // ErrNoConversation refuses a message when the app-server does not have
 // exactly one main conversation loaded to take it.
@@ -207,12 +207,15 @@ func (c *Client) StartTurn(ctx context.Context, text string) error {
 }
 
 func (c *Client) send(ctx context.Context, text string, steer bool) error {
-	thread, err := c.Conversation(ctx)
+	// A frozen app-server answers no read either.
+	readCtx, cancelRead := context.WithTimeout(ctx, sendTimeout)
+	defer cancelRead()
+	thread, err := c.Conversation(readCtx)
 	if err != nil {
 		return err
 	}
-	turn, _ := c.runningTurn(ctx, thread)
-	if err = ctx.Err(); err != nil {
+	turn, _ := c.runningTurn(readCtx, thread)
+	if err = readCtx.Err(); err != nil {
 		return fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
 	if turn != "" && !steer {

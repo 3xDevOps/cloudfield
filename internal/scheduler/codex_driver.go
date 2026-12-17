@@ -27,11 +27,11 @@ const (
 	appServerReconnectDelay = time.Second
 	appServerFailedReason   = "codex app-server unavailable: "
 	appServerAskingReason   = "waiting for your answer in the terminal"
-
-	// heldCodexWait, from the agent's start, outlasts the app-server's wait
-	// to listen and the connect after it.
-	heldCodexWait = 120 * time.Second
 )
+
+// heldCodexWait, from the agent's start, outlasts the app-server's wait to
+// listen and the connect after it.
+var heldCodexWait = 120 * time.Second
 
 var (
 	errAppServerPaused      = errors.New("the container is paused")
@@ -149,7 +149,7 @@ func (d *appServerDriver) send(ctx context.Context, client *codexapp.Client, run
 // awaitConversation waits until entry's connection has one main
 // conversation, deadline passes or stop says the session shut.
 func (d *appServerDriver) awaitConversation(entry *supervised, deadline time.Time, stop func() bool) {
-	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	ctx, cancel := context.WithDeadline(d.s.superCtx, deadline)
 	defer cancel()
 	for !stop() {
 		if client := d.await(ctx, entry); client != nil {
@@ -167,9 +167,9 @@ func (d *appServerDriver) awaitConversation(entry *supervised, deadline time.Tim
 
 // deliverHeld hands a person's message held for a Standard Codex session to
 // its connection, under the session's control admission, and tells its
-// sender what became of it. A write whose answer is lost may have reached
-// Codex.
-func (d *appServerDriver) deliverHeld(p parkedPrompt) {
+// sender what became of it, waiting for a connection until deadline. A
+// write whose answer is lost may have reached Codex.
+func (d *appServerDriver) deliverHeld(p parkedPrompt, deadline time.Time) {
 	d.s.mu.Lock()
 	entry := d.s.runs[p.run.ID]
 	d.s.mu.Unlock()
@@ -179,7 +179,7 @@ func (d *appServerDriver) deliverHeld(p parkedPrompt) {
 			err = fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 		} else {
 			err = d.s.admit(p.run.ID)(func() error {
-				wait, cancel := context.WithTimeout(p.ctx, acpSteerTimeout)
+				wait, cancel := context.WithDeadline(d.s.superCtx, deadline)
 				client := d.await(wait, entry)
 				cancel()
 				sendErr := d.send(p.ctx, client, p.run, p.member, p.prompt)

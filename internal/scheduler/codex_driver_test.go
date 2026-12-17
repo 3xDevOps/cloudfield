@@ -711,6 +711,80 @@ func TestAStartedStandardCodexAgentTakesItsHeldMessagesThroughItsAppServer(t *te
 	}
 }
 
+// heldAcrossARestart holds texts for a Standard Codex session whose agent
+// exited, and starts the agent again with every bridge held from starting
+// until the returned release.
+func heldAcrossARestart(t *testing.T, texts ...string) (*testEnv, domain.RunID, *delivery, func()) {
+	t.Helper()
+	e, rt, coord := newCodexEnv(t)
+	sup := &fakeSupervisor{coord: coord}
+	e.rt.execHandler = sup.exec
+	run, _ := e.launchOn(t, "codex")
+	sup.run = run.ID
+	srv, _ := rt.bridge(t, 1)
+	dialed(t, srv, 1)
+	srv.StartThread("thread-1", false, "")
+	srv.SetStatus("thread-1", "idle")
+	waitFor(t, "the recorded session", func() bool {
+		r, err := e.db.GetRun(t.Context(), run.ID)
+		return err == nil && r.HarnessSessionID == "thread-1"
+	})
+	sup.setState("exited 0\n")
+	if err := e.sched.TerminalChanged(t.Context(), run.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.waitNotRunning(t, e.sched, run.ID, "the agent exited with code 0")
+	d := &delivery{}
+	for _, text := range texts {
+		id := e.sending(t, run.ID, text)
+		if outcome, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: text, MessageID: id}, false, d.of(text)); err != nil || outcome != acphost.OutcomeQueued {
+			t.Fatalf("Inject(%q) = %q, %v; want it queued", text, outcome, err)
+		}
+	}
+	hold := make(chan struct{})
+	release := sync.OnceFunc(func() { close(hold) })
+	t.Cleanup(release)
+	rt.mu.Lock()
+	rt.hold = hold
+	rt.mu.Unlock()
+	if err := e.sched.Resume(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	return e, run.ID, d, release
+}
+
+// Once the wait for Codex's connection ends, every message still held is
+// settled at once, not after a further wait each.
+func TestHeldCodexMessagesSettleTogetherWhenTheWaitEnds(t *testing.T) {
+	wait := heldCodexWait
+	heldCodexWait = time.Second
+	t.Cleanup(func() { heldCodexWait = wait })
+	_, _, d, _ := heldAcrossARestart(t, "one", "two", "three")
+	waitFor(t, "the held messages settled", func() bool {
+		_, settled := d.got("three")
+		return settled
+	})
+	for _, text := range []string{"one", "two", "three"} {
+		if err, _ := d.got(text); !errors.Is(err, codexapp.ErrNoConversation) {
+			t.Fatalf("the held message %q: %v, want codexapp.ErrNoConversation", text, err)
+		}
+	}
+}
+
+// A server that stops does not wait for a held message's connection.
+func TestTheServerStopsWhileAHeldCodexMessageWaits(t *testing.T) {
+	t.Parallel()
+	e, _, _, _ := heldAcrossARestart(t, "waiting")
+	time.Sleep(2 * appServerReconnectDelay)
+	closed := make(chan error, 1)
+	go func() { closed <- e.sched.Close() }()
+	select {
+	case <-closed:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the server waited for the held message's connection to stop")
+	}
+}
+
 func TestInterruptStopsAStandardCodexTurnAndTypesNoKeyElsewhere(t *testing.T) {
 	t.Parallel()
 	e, rt, _ := newCodexEnv(t)

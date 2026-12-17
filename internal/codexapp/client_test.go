@@ -442,6 +442,27 @@ func TestASteerCutOffByTheConnectionIsNotNotSent(t *testing.T) {
 	}
 }
 
+// A frozen app-server holds a send up for one bound, also for a caller
+// that sets none, and nothing is sent.
+func TestSendToAFrozenAppServerTimesOutNotSent(t *testing.T) {
+	codexapp.ShortSendTimeout(t, 200*time.Millisecond)
+	srv := codexmock.New()
+	c, _ := dial(t, srv, "")
+	srv.StartThread("main", false, "")
+	waitThread(t, c)
+	srv.SilentLists()
+	sent := make(chan error, 1)
+	go func() { sent <- c.Send(context.Background(), "hello") }()
+	select {
+	case err := <-sent:
+		if want := codexapp.ErrNoConversation.Error() + ": timed out"; err == nil || err.Error() != want {
+			t.Fatalf("Send to a frozen app-server = %v, want %q", err, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Send to a frozen app-server never returned")
+	}
+}
+
 // A caller that left before the turn is sent has had nothing sent, and the
 // error says so: the message is then stored not sent, not uncertain.
 func TestSendForACallerThatLeftSendsNothingAndIsNotSent(t *testing.T) {
