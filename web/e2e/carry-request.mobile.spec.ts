@@ -2,8 +2,16 @@
 // gateway; e2e/carry-request.ts plants it. Its two answers are touch
 // targets: each at least 44px tall, with room between them.
 
+import type { Locator } from '@playwright/test'
 import { noDevice, plantRequest, requestCard } from './carry-request'
 import { expect, test } from './mobile'
+
+// A list refresh can replace a node between two reads: measure once it holds still.
+async function box(locator: Locator) {
+  let measured: Awaited<ReturnType<Locator['boundingBox']>> = null
+  await expect.poll(async () => (measured = await locator.boundingBox())).not.toBeNull()
+  return measured!
+}
 
 test.use({ colorScheme: 'dark' })
 
@@ -17,11 +25,11 @@ for (const server of [false, true]) {
       const allow = card.getByRole('button', { name: 'Start with my GitHub login' })
       const deny = card.getByRole('button', { name: 'Keep it stopped' })
       await expect(deny).toBeInViewport()
-      const [a, d] = [(await allow.boundingBox())!, (await deny.boundingBox())!]
-      for (const [name, box] of [['Start', a], ['Keep it stopped', d]] as const) expect(box.height, `${name} tall enough`).toBeGreaterThanOrEqual(44)
+      const [a, d] = [await box(allow), await box(deny)]
+      for (const [name, b] of [['Start', a], ['Keep it stopped', d]] as const) expect(b.height, `${name} tall enough`).toBeGreaterThanOrEqual(44)
       expect(a.y - (d.y + d.height), 'room between the answers').toBeGreaterThanOrEqual(12)
       if (server) {
-        const why = (await card.getByText(noDevice).boundingBox())!
+        const why = await box(card.getByText(noDevice))
         expect(why.y, 'why under Start').toBeGreaterThanOrEqual(a.y + a.height)
       }
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)

@@ -31,7 +31,12 @@ test('a carried session\'s start request waits in Needs you with how long it wai
   await expect(card.locator('pre').getByText(failed)).toBeVisible()
   await expect(card.getByText(question)).toBeVisible()
   const row = page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('region', { name: 'Sessions' }).locator('[data-run-row="run-ended-1"]')
-  await expect(row, 'the sidebar shows the same wait').toContainText('25m')
+  // Read at the same moment: both ages move on the minute.
+  await expect.poll(async () => {
+    const [shown, listed] = await Promise.all([card.textContent(), row.textContent()])
+    const age = /Waiting (\d+[smhd])/.exec(shown ?? '')?.[1]
+    return age !== undefined && (listed ?? '').endsWith(age)
+  }, { message: 'the sidebar shows the same wait as the card' }).toBe(true)
   const allow = card.getByRole('button', { name: 'Start with my GitHub login' })
   const deny = card.getByRole('button', { name: 'Keep it stopped' })
   await expect(allow).toBeVisible()
