@@ -511,12 +511,16 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		note := s.newSandboxLine(run, reopened, false)
 		line = strings.TrimPrefix(note, fromCloudfield)
 		var boot, prompt string
+		var first func() string
 		if profile.ResumeTakesPrompt() {
-			if boot, prompt, rode = s.bootPrompt(run.ID); prompt != "" {
-				prompt = note + "\n\n" + prompt
+			first = func() string {
+				if boot, prompt, rode = s.bootPrompt(run.ID); prompt != "" {
+					prompt = note + "\n\n" + prompt
+				}
+				return prompt
 			}
 		}
-		if argv, open, shell, err = s.terminalBoot(ctx, entry, run, profile, prompt); err != nil {
+		if argv, open, shell, err = s.terminalBoot(ctx, entry, run, profile, first); err != nil {
 			return err
 		}
 		riding = prompt != "" && argv != nil

@@ -160,6 +160,44 @@ func TestAMessageOnTheStartCommandIsTakenWhileTheSandboxStarts(t *testing.T) {
 	rodeTheCommand(t, e.testEnv, mates)
 }
 
+// A new sandbox that boots a login shell in the agent's place carries no
+// message, so the first held one is not taken while it starts: it still
+// waits for the sandbox and can be taken back.
+func TestAStartWithNoAgentCommandTakesNoMessage(t *testing.T) {
+	t.Parallel()
+	e, run, room, mate, mates, _ := heldFromTeammate(t)
+	if err := e.db.SetRunAgentSession(t.Context(), run, ""); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.mu.Lock()
+	if entry := e.sched.runs[run]; entry != nil {
+		entry.agentSessionID = ""
+	}
+	e.sched.mu.Unlock()
+	creating, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	e.rt.createHook = func() { once.Do(func() { close(creating); <-release }) }
+	resumed := make(chan error, 1)
+	go func() { resumed <- e.sched.Resume(t.Context(), run, e.member.ID) }()
+	<-creating
+	m, err := e.db.GetRoomMessage(t.Context(), mates)
+	if err != nil || m.AgentDelivery != store.AgentQueued || m.Cause != store.CauseSandbox {
+		close(release)
+		t.Fatalf("while a sandbox with no agent command starts the message is %+v, %v; want it queued for the sandbox", m, err)
+	}
+	if _, err := room.TakeBack(t.Context(), e.ws.ID, run, mates, mate); err != nil {
+		close(release)
+		t.Fatalf("take back while a sandbox with no agent command starts = %v", err)
+	}
+	close(release)
+	if err := <-resumed; err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	if bootCommandHolds(t, e, run, "from the owner") {
+		t.Fatal("the login shell's command carries a message")
+	}
+}
+
 // restartWithBoot stops the server while a held message is on the command of
 // a resumed session's new agent, its row as take and confirm leave it and the
 // session's record as intent says, and starts it again as the server does:

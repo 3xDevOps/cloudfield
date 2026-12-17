@@ -54,7 +54,7 @@ func TestAnIsolatedTerminalRebuildIsAShellWithTheOldIdOnTheTimeline(t *testing.T
 	resume := profile.ResumeCommand("sess-1", "", row.Model, row.Effort)
 	boots := func(what string, run *domain.Run) {
 		t.Helper()
-		argv, open, shell, err := e.sched.terminalBoot(t.Context(), entry, run, profile, "")
+		argv, open, shell, err := e.sched.terminalBoot(t.Context(), entry, run, profile, nil)
 		e.sched.finishStandard(t.Context(), entry, open, nil)
 		if err != nil || shell != "" || !slices.Equal(argv, resume) {
 			t.Fatalf("%s boots %q under %q, %v; want the agent on sess-1", what, argv, shell, err)
@@ -69,7 +69,7 @@ func TestAnIsolatedTerminalRebuildIsAShellWithTheOldIdOnTheTimeline(t *testing.T
 
 	sub := e.subscribe(t)
 	const why = "the conversation was kept in this Isolated session's own copy of the home, which went with its sandbox"
-	argv, open, shell, err := e.sched.terminalBoot(t.Context(), entry, &isolated, profile, "")
+	argv, open, shell, err := e.sched.terminalBoot(t.Context(), entry, &isolated, profile, nil)
 	if err != nil || argv != nil || open != nil {
 		t.Fatalf("the rebuilt Isolated session boots %q, %v; want no agent", argv, err)
 	}
@@ -127,7 +127,7 @@ func TestAQueuedMessageIsTheBootPromptOfATerminalResume(t *testing.T) {
 		if !ok {
 			t.Fatalf("no profile for %s", agent)
 		}
-		argv, open, shell, err := e.sched.terminalBoot(t.Context(), entry, row, profile, message)
+		argv, open, shell, err := e.sched.terminalBoot(t.Context(), entry, row, profile, func() string { return message })
 		e.sched.finishStandard(t.Context(), entry, open, nil)
 		if err != nil || shell != "" {
 			t.Fatalf("%s boots a shell under %q, %v; want its resume command", agent, shell, err)
