@@ -427,3 +427,36 @@ func TestAStartRequestPushOpensItOnNeedsYou(t *testing.T) {
 		t.Fatalf("the push opens %v, want %s", got, want)
 	}
 }
+
+// A waiting start request shown again to the member who owns its session
+// now is pushed to their devices at once, with what waits.
+func TestAStartRequestShownToItsNewOwnerIsPushedToThemAtOnce(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone, bobs := h.subscribe(h.ada), h.subscribe(h.bob)
+	run := h.run(h.ada, "Fix the login form", domain.LaunchACP)
+	id, title := h.heldStart(run)
+	select {
+	case <-phone.received:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the request was not pushed to its first owner")
+	}
+	if err := h.db.TransferRun(h.ctx, run.ID, h.bob.ID); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := h.db.GetRun(h.ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := carryInput(id, title, h.bob.ID)
+	h.runs.set(run.ID, in)
+	h.publish(moved, events.RunInputPayload{PendingInputs: []domain.RunInputRequest{in}})
+	select {
+	case got := <-bobs.received:
+		if got.Body != title || got.Answer == nil || got.Answer.Request != id {
+			t.Fatalf("push = %+v, want the request %s with %q", got, id, title)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the request was not pushed to the member it waits on now")
+	}
+}

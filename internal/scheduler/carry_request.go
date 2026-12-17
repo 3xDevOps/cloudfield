@@ -96,13 +96,18 @@ func (c carrySessions) Note(ctx context.Context, run domain.RunID, by domain.Mem
 }
 
 // ShowCarryRequest adds request id, waiting since since, to run's pending
-// inputs for member to, who may allow it, and publishes them. Showing one already shown changes
-// nothing.
+// inputs for member to, who may allow it, and publishes them. Showing one
+// already shown to to changes nothing; showing it to another member moves
+// it to them.
 func (s *Scheduler) ShowCarryRequest(ctx context.Context, run domain.RunID, id, title string, to domain.MemberID, since time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if slices.ContainsFunc(s.carry[run], func(c carryInput) bool { return c.input.ID == id }) {
-		return nil
+	if i := slices.IndexFunc(s.carry[run], func(c carryInput) bool { return c.input.ID == id }); i >= 0 {
+		if s.carry[run][i].input.For == to {
+			return nil
+		}
+		s.carry[run][i].input.For = to
+		return s.carryChangedLocked(ctx, run)
 	}
 	if s.carry == nil {
 		s.carry = map[domain.RunID][]carryInput{}

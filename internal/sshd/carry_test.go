@@ -19,7 +19,8 @@ import (
 )
 
 // carrySessions is carrytest.Sessions whose Needs you items are the fake
-// scheduler's pending inputs, as the real scheduler's are.
+// scheduler's pending inputs, as the real scheduler's are: one shown again
+// to another member moves to them.
 type carrySessions struct {
 	*carrytest.Sessions
 	runs *fakeRuns
@@ -30,7 +31,9 @@ func (c carrySessions) ShowRequest(ctx context.Context, run domain.RunID, id, ti
 	if c.runs.sudo == nil {
 		c.runs.sudo = map[domain.RunID][]domain.RunInputRequest{}
 	}
-	if !slices.ContainsFunc(c.runs.sudo[run], func(in domain.RunInputRequest) bool { return in.ID == id }) {
+	if i := slices.IndexFunc(c.runs.sudo[run], func(in domain.RunInputRequest) bool { return in.ID == id }); i >= 0 {
+		c.runs.sudo[run][i].For = to
+	} else {
 		c.runs.sudo[run] = append(c.runs.sudo[run], domain.RunInputRequest{ID: id, SessionID: domain.CarrySessionID, Kind: "permission", Title: title, For: to})
 	}
 	c.runs.mu.Unlock()

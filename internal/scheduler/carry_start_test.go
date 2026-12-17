@@ -1065,3 +1065,24 @@ func TestAShownStartRequestReachesAnOpenDashboardAtOnce(t *testing.T) {
 		}
 	}
 }
+
+// A waiting request shown again to another member, as the session's owner
+// is now, is theirs alone.
+func TestACarryRequestShownToAnotherMemberMovesToThem(t *testing.T) {
+	t.Parallel()
+	h := heldChild(t)
+	e, child, request := h.e, h.child, h.request
+	survivor := domain.MemberID("mem-survivor")
+	if err := e.sched.ShowCarryRequest(t.Context(), child, request.ID, "Start it?", survivor, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var shown []domain.MemberID
+	for _, in := range e.sched.PendingInputs(child) {
+		if in.ID == request.ID {
+			shown = append(shown, in.For)
+		}
+	}
+	if !slices.Equal(shown, []domain.MemberID{survivor}) {
+		t.Fatalf("the request is shown to %v; want only the member it was shown to last", shown)
+	}
+}

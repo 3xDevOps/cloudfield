@@ -138,7 +138,8 @@ func (s *Service) watchCarry(ctx context.Context, run domain.RunID, id string, s
 
 // pushCarry pushes waiting carry request in of run r once it is due, and
 // returns when to look again, nil for at the next signal. A request is
-// pushed when it is first seen and when its title changes; a request to
+// pushed when it is first seen, when its title changes and when it waits
+// on another member than the one it was pushed to; a request to
 // start a session once more startRepush after a device first took it. A
 // push of a request to start a session counts only once a device took it,
 // and is tried again after retry until one does; its pushes are stored, so
@@ -149,7 +150,9 @@ func (s *Service) pushCarry(ctx context.Context, r *domain.Run, in *domain.RunIn
 		slog.Warn("push: read a carry request; trying again later", "run", r.ID, "request", in.ID, "in", retry, "error", err)
 		return time.After(retry)
 	}
-	if start != nil && pushed.sent < start.Pushes {
+	if pushed.to != "" && pushed.to != in.For {
+		pushed.to, pushed.title = "", ""
+	} else if start != nil && pushed.sent < start.Pushes {
 		pushed.to, pushed.title, pushed.sent, pushed.first = in.For, in.Title, start.Pushes, start.FirstPushedAt
 	}
 	again := start != nil && pushed.sent == 1 && pushed.to != "" && in.Title == pushed.title

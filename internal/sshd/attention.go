@@ -392,7 +392,7 @@ func (s *Server) memberNames(ctx context.Context, actor permissions.Actor) (func
 // attentionRow is one entry of needsYouConditions.
 type attentionRow struct {
 	kind  string
-	holds func(r *attentionRun) bool
+	holds func(r *attentionRun, viewer attentionViewer) bool
 	// resolvers are the members the row waits on.
 	resolvers  func(r *attentionRun) []domain.MemberID
 	admins     bool
@@ -413,10 +413,12 @@ func (r *attentionRun) live() bool {
 }
 
 // startAsked reports whether r is a session refused a start it can only
-// make carried while a request to start it waits: that request is its
-// one item.
-func (r *attentionRun) startAsked() bool {
-	return domain.CarriedRefusal(r.run.Reason) && slices.ContainsFunc(r.carry, func(c carryRequest) bool { return c.req.Kind == carry.RequestStart })
+// make carried while a request to start it waits on viewer: that request
+// is its one item.
+func (r *attentionRun) startAsked(viewer attentionViewer) bool {
+	return domain.CarriedRefusal(r.run.Reason) && slices.ContainsFunc(r.carry, func(c carryRequest) bool {
+		return c.req.Kind == carry.RequestStart && c.input.For == viewer.id
+	})
 }
 
 // firstInput is the agent's own first request of one of kinds, in the order
@@ -538,7 +540,7 @@ var attentionRows = []attentionRow{
 		kind:       protocol.AttentionKindPermission,
 		background: true,
 		admins:     true,
-		holds:      func(r *attentionRun) bool { return r.sudoInput() != nil },
+		holds:      func(r *attentionRun, _ attentionViewer) bool { return r.sudoInput() != nil },
 		resolvers:  owner,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
 			item.Reason = "Permission requested"
@@ -548,7 +550,7 @@ var attentionRows = []attentionRow{
 	{
 		kind:       protocol.AttentionKindPermission,
 		background: true,
-		holds:      func(r *attentionRun) bool { return r.firstInput("permission") != nil },
+		holds:      func(r *attentionRun, _ attentionViewer) bool { return r.firstInput("permission") != nil },
 		resolvers:  ownerOrController,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
 			item.Reason = "Permission: answer in the terminal"
@@ -560,7 +562,7 @@ var attentionRows = []attentionRow{
 	},
 	{
 		kind:      protocol.AttentionKindQuestion,
-		holds:     func(r *attentionRun) bool { return r.firstInput(questionKinds...) != nil },
+		holds:     func(r *attentionRun, _ attentionViewer) bool { return r.firstInput(questionKinds...) != nil },
 		resolvers: ownerOrController,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
 			item.Reason = "Question: answer in the terminal"
@@ -571,8 +573,10 @@ var attentionRows = []attentionRow{
 		},
 	},
 	{
-		kind:      protocol.AttentionKindQueuedMessage,
-		holds:     func(r *attentionRun) bool { return r.controller != "" && len(r.queuedMessages()) > 0 },
+		kind: protocol.AttentionKindQueuedMessage,
+		holds: func(r *attentionRun, _ attentionViewer) bool {
+			return r.controller != "" && len(r.queuedMessages()) > 0
+		},
 		resolvers: func(r *attentionRun) []domain.MemberID { return []domain.MemberID{r.controller} },
 		fill: func(r *attentionRun, viewer attentionViewer, item *protocol.AttentionItem) {
 			m := r.queuedMessages()[0]
@@ -589,7 +593,7 @@ var attentionRows = []attentionRow{
 	},
 	{
 		kind:      protocol.AttentionKindRoomQuestion,
-		holds:     func(r *attentionRun) bool { return r.run.UnansweredQuestions > 0 },
+		holds:     func(r *attentionRun, _ attentionViewer) bool { return r.run.UnansweredQuestions > 0 },
 		resolvers: owner,
 		fill: func(r *attentionRun, viewer attentionViewer, item *protocol.AttentionItem) {
 			open := r.openRoomQuestions()
@@ -608,7 +612,7 @@ var attentionRows = []attentionRow{
 	},
 	{
 		kind:      protocol.AttentionKindConversation,
-		holds:     func(r *attentionRun) bool { return r.conversationErr != "" },
+		holds:     func(r *attentionRun, _ attentionViewer) bool { return r.conversationErr != "" },
 		resolvers: owner,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
 			item.Reason = "Conversation not restored: " + r.conversationErr
@@ -620,7 +624,7 @@ var attentionRows = []attentionRow{
 	{
 		kind:       protocol.AttentionKindDisconnected,
 		background: true,
-		holds:      func(r *attentionRun) bool { return r.run.Activity == domain.ActivityDisconnected },
+		holds:      func(r *attentionRun, _ attentionViewer) bool { return r.run.Activity == domain.ActivityDisconnected },
 		resolvers:  owner,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
 			item.Reason = "Agent disconnected"
@@ -632,7 +636,7 @@ var attentionRows = []attentionRow{
 	{
 		kind:       protocol.AttentionKindBlocked,
 		background: true,
-		holds: func(r *attentionRun) bool {
+		holds: func(r *attentionRun, _ attentionViewer) bool {
 			return r.run.Activity == domain.ActivityNeedsYou && strings.HasPrefix(r.run.Reason, domain.BlockedReasonPrefix)
 		},
 		resolvers: owner,
@@ -643,8 +647,10 @@ var attentionRows = []attentionRow{
 	{
 		kind:       protocol.AttentionKindNeedsInput,
 		background: true,
-		holds:      func(r *attentionRun) bool { return r.run.Activity == domain.ActivityNeedsYou && !r.startAsked() },
-		resolvers:  owner,
+		holds: func(r *attentionRun, viewer attentionViewer) bool {
+			return r.run.Activity == domain.ActivityNeedsYou && !r.startAsked(viewer)
+		},
+		resolvers: owner,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
 			reason, warning := r.run.Reason, warned(r.warning)
 			switch {
@@ -678,7 +684,7 @@ var attentionRows = []attentionRow{
 		kind:       protocol.AttentionKindReady,
 		background: true,
 		completed:  true,
-		holds: func(r *attentionRun) bool {
+		holds: func(r *attentionRun, _ attentionViewer) bool {
 			return !r.run.OutcomeHeld() && r.run.Review == domain.ReviewReady &&
 				(r.run.Status == domain.RunCompleted || r.live() && r.run.Activity == domain.ActivityFinished)
 		},
@@ -693,7 +699,7 @@ var attentionRows = []attentionRow{
 	{
 		kind:       protocol.AttentionKindFailed,
 		background: true,
-		holds: func(r *attentionRun) bool {
+		holds: func(r *attentionRun, _ attentionViewer) bool {
 			return !r.run.OutcomeHeld() && r.run.Activity == domain.ActivityFailed && r.run.OutcomeUnseen
 		},
 		resolvers: owner,
@@ -709,7 +715,7 @@ var attentionRows = []attentionRow{
 	{
 		kind:       protocol.AttentionKindCheckoutRefused,
 		background: true,
-		holds:      func(r *attentionRun) bool { return r.refused != nil },
+		holds:      func(r *attentionRun, _ attentionViewer) bool { return r.refused != nil },
 		resolvers:  owner,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
 			item.Reason, item.Since = push.RefusedReason(r.refused.Error, r.refused.Reported), since(&r.refused.Since)
@@ -720,7 +726,7 @@ var attentionRows = []attentionRow{
 func (row attentionRow) applies(r *attentionRun, viewer attentionViewer) bool {
 	run := r.run
 	standing := r.live() && !r.held || row.completed && run.Status == domain.RunCompleted
-	if !standing || !row.background && run.Mode == domain.LaunchHeadless || !row.holds(r) {
+	if !standing || !row.background && run.Mode == domain.LaunchHeadless || !row.holds(r, viewer) {
 		return false
 	}
 	return row.admins && viewer.admin || slices.Contains(row.resolvers(r), viewer.id)
