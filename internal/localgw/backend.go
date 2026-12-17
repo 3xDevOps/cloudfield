@@ -809,6 +809,18 @@ func (b *sshBackend) Forward(target string, port uint32) (io.ReadWriteCloser, er
 	})
 }
 
+func (b *sshBackend) Preview(ctx context.Context, req protocol.DevRunParams) (io.ReadWriteCloser, protocol.DevStreamResponse, error) {
+	type previewResult struct {
+		stream io.ReadWriteCloser
+		ack    protocol.DevStreamResponse
+	}
+	out, err := stream(ctx, b, func(c *cli.Conn) (previewResult, error) {
+		conn, ack, err := c.Preview(ctx, req)
+		return previewResult{conn, ack}, err
+	})
+	return out.stream, out.ack, err
+}
+
 func (b *sshBackend) BrowserFrames(ctx context.Context, req protocol.DevBrowserStreamRequest) (io.ReadCloser, error) {
 	return stream(ctx, b, func(c *cli.Conn) (io.ReadCloser, error) { return c.BrowserFrames(ctx, req) })
 }

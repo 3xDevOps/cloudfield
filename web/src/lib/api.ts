@@ -507,6 +507,7 @@ export interface LocalForward {
   target: string
   port: number
   local_port: number
+  scheme?: 'http' | 'https'
 }
 
 export interface LocalForwardStartResult extends LocalForward {
@@ -564,6 +565,10 @@ function socketURL(path: string): string {
 /** Send params as the first JSON message; subsequent browser frames are binary. */
 export function browserStreamURL(params: DevBrowserStreamRequest): string {
   return socketURL(`/ws/dev/browser/${encodeURIComponent(params.run_id)}`)
+}
+
+export function previewStreamURL(): string {
+  return socketURL('/ws/dev/preview')
 }
 
 
@@ -1385,6 +1390,9 @@ export const api = {
     local<SyncSessionState>('sync.start', { run_id: runID, force }),
   localSyncStop: (runID: string) =>
     local<SyncSessionState>('sync.stop', { run_id: runID }),
+  localForwardWatch: (runID: string) => local<Record<string, never>>('forward.watch', { run_id: runID }),
+  localForwardSite: (target: string, port: number) =>
+    local<LocalForwardStartResult>('forward.site', { target, port }),
   localForwardStart: (target: string, port: number) =>
     local<LocalForwardStartResult>('forward.start', { target, port }),
   localForwardStop: (target: string, port: number) =>

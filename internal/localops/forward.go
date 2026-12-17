@@ -14,6 +14,7 @@ type ForwardSession struct {
 	Port      int    `json:"port"`
 	LocalPort int    `json:"local_port"`
 	Conns     int    `json:"conns"`
+	Scheme    string `json:"scheme,omitempty"`
 }
 
 type forwardKey struct {
@@ -23,6 +24,7 @@ type forwardKey struct {
 
 type forwardEntry struct {
 	listener net.Listener
+	scheme   string
 	done     chan struct{}
 	conns    map[*forwardConn]struct{}
 	stopped  bool
@@ -48,48 +50,79 @@ func NewForwardManager() *ForwardManager {
 // Start listens on the requested loopback port and forwards each accepted
 // connection through a fresh stream returned by dial.
 func (m *ForwardManager) Start(target string, port int, dial func() (io.ReadWriteCloser, error)) error {
-	return m.start(target, port, dial, false)
+	_, err := m.start(target, port, dial, false, "", 0)
+	return err
 }
 
 // Ensure starts a forward or leaves the matching active forward in place.
 // Dashboard link handling uses it because repeated OAuth-link clicks should
 // not turn an already-ready callback into an error.
 func (m *ForwardManager) Ensure(target string, port int, dial func() (io.ReadWriteCloser, error)) error {
-	return m.start(target, port, dial, true)
+	_, err := m.start(target, port, dial, true, "", 0)
+	return err
 }
 
-func (m *ForwardManager) start(target string, port int, dial func() (io.ReadWriteCloser, error), existingOK bool) error {
+// EnsureSite tries the previous mapping after a restart, then the original
+// port, then a free port. OAuth callbacks never opt into this behavior.
+func (m *ForwardManager) EnsureSite(target string, port, previous int, scheme string, dial func() (io.ReadWriteCloser, error)) (int, error) {
+	if scheme != "http" && scheme != "https" {
+		return 0, errors.New("localops: expected an HTTP or HTTPS website")
+	}
+	return m.start(target, port, dial, true, scheme, previous)
+}
+
+func (m *ForwardManager) start(target string, port int, dial func() (io.ReadWriteCloser, error), existingOK bool, scheme string, previous int) (int, error) {
 	if target == "" {
-		return errors.New("localops: target is required")
+		return 0, errors.New("localops: target is required")
 	}
 	if port < 1 || port > 65535 {
-		return fmt.Errorf("localops: port must be between 1 and 65535")
+		return 0, errors.New("localops: port must be between 1 and 65535")
 	}
 	if dial == nil {
-		return errors.New("localops: dial is required")
+		return 0, errors.New("localops: dial is required")
 	}
 
 	key := forwardKey{target: target, port: port}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.sessions[key]; ok {
-		if existingOK {
-			return nil
+	if entry := m.sessions[key]; entry != nil {
+		local := entry.listener.Addr().(*net.TCPAddr).Port
+		if !existingOK || (scheme == "" && local != port) {
+			return 0, fmt.Errorf("localops: forward for target %s port %d is already active on 127.0.0.1:%d", target, port, local)
 		}
-		return fmt.Errorf("localops: forward for target %s port %d is already active", target, port)
+		if scheme != "" {
+			entry.scheme = scheme
+		}
+		return local, nil
 	}
-	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", fmt.Sprint(port)))
+	preferred := port
+	if previous != 0 {
+		preferred = previous
+	}
+	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", fmt.Sprint(preferred)))
+	if err != nil && preferred != port {
+		listener, err = net.Listen("tcp", net.JoinHostPort("127.0.0.1", fmt.Sprint(port)))
+	}
+	if err != nil && scheme != "" {
+		listener, err = net.Listen("tcp", "127.0.0.1:0")
+	}
 	if err != nil {
-		return fmt.Errorf("localops: listen on 127.0.0.1:%d: %w", port, err)
+		return 0, fmt.Errorf("localops: listen on 127.0.0.1:%d: %w", port, err)
 	}
 	entry := &forwardEntry{
 		listener: listener,
+		scheme:   scheme,
 		done:     make(chan struct{}),
 		conns:    make(map[*forwardConn]struct{}),
 	}
 	m.sessions[key] = entry
-	go m.accept(entry, dial)
-	return nil
+	local := listener.Addr().(*net.TCPAddr).Port
+	if scheme == "http" {
+		go m.serveSite(entry, dial, port, local)
+	} else {
+		go m.accept(entry, dial)
+	}
+	return local, nil
 }
 
 func (m *ForwardManager) accept(entry *forwardEntry, dial func() (io.ReadWriteCloser, error)) {
@@ -102,22 +135,28 @@ func (m *ForwardManager) accept(entry *forwardEntry, dial func() (io.ReadWriteCl
 		if err != nil {
 			return
 		}
-		fc := &forwardConn{local: conn}
-		m.mu.Lock()
-		if entry.stopped {
-			m.mu.Unlock()
-			_ = conn.Close()
-			continue
+		fc := m.track(entry, conn)
+		if fc == nil {
+			return
 		}
-		entry.conns[fc] = struct{}{}
-		entry.wg.Add(1)
-		m.mu.Unlock()
 		go m.forward(entry, fc, dial)
 	}
 }
 
+func (m *ForwardManager) track(entry *forwardEntry, conn net.Conn) *forwardConn {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if entry.stopped {
+		_ = conn.Close()
+		return nil
+	}
+	fc := &forwardConn{local: conn}
+	entry.conns[fc] = struct{}{}
+	entry.wg.Add(1)
+	return fc
+}
+
 func (m *ForwardManager) forward(entry *forwardEntry, fc *forwardConn, dial func() (io.ReadWriteCloser, error)) {
-	defer entry.wg.Done()
 	remote, err := dial()
 	if err != nil || remote == nil {
 		_ = fc.local.Close()
@@ -143,14 +182,28 @@ func (m *ForwardManager) forward(entry *forwardEntry, fc *forwardConn, dial func
 func (m *ForwardManager) remove(entry *forwardEntry, fc *forwardConn) {
 	m.mu.Lock()
 	delete(entry.conns, fc)
+	entry.wg.Done()
 	m.mu.Unlock()
 }
 
 // Stop closes a listener and all of its active connections.
 func (m *ForwardManager) Stop(target string, port int) error {
+	return m.stop(target, port, false)
+}
+
+// StopSite retires a disappeared website without touching a manual TCP forward.
+func (m *ForwardManager) StopSite(target string, port int) {
+	_ = m.stop(target, port, true)
+}
+
+func (m *ForwardManager) stop(target string, port int, siteOnly bool) error {
 	key := forwardKey{target: target, port: port}
 	m.mu.Lock()
 	entry, ok := m.sessions[key]
+	if siteOnly && (!ok || entry.scheme == "") {
+		m.mu.Unlock()
+		return nil
+	}
 	if !ok {
 		m.mu.Unlock()
 		return fmt.Errorf("localops: no forward for target %s port %d", target, port)
@@ -170,7 +223,12 @@ func (m *ForwardManager) Stop(target string, port int) error {
 			_ = fc.remote.Close()
 		}
 	}
-	<-entry.done
+	// Opening an SSH channel can block until Relink or Backend.Close.
+	// A watch retiring its sites must not keep either from running. An
+	// outstanding dial will see stopped and discard the returned stream.
+	if entry.scheme == "" {
+		<-entry.done
+	}
 	return nil
 }
 
@@ -193,14 +251,31 @@ func (m *ForwardManager) Status() []ForwardSession {
 	defer m.mu.Unlock()
 	out := make([]ForwardSession, 0, len(m.sessions))
 	for key, entry := range m.sessions {
-		out = append(out, ForwardSession{
-			Target:    key.target,
-			Port:      key.port,
-			LocalPort: key.port,
-			Conns:     len(entry.conns),
-		})
+		out = append(out, entry.status(key))
 	}
 	return out
+}
+
+// Lookup returns an active forward without copying the whole status list.
+func (m *ForwardManager) Lookup(target string, port int) (ForwardSession, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := forwardKey{target, port}
+	entry := m.sessions[key]
+	if entry == nil {
+		return ForwardSession{}, false
+	}
+	return entry.status(key), true
+}
+
+func (entry *forwardEntry) status(key forwardKey) ForwardSession {
+	return ForwardSession{
+		Target:    key.target,
+		Port:      key.port,
+		LocalPort: entry.listener.Addr().(*net.TCPAddr).Port,
+		Conns:     len(entry.conns),
+		Scheme:    entry.scheme,
+	}
 }
 
 func pipeForward(local net.Conn, remote io.ReadWriteCloser) {

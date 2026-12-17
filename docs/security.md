@@ -1463,6 +1463,16 @@ home and credentials. Taking control of a terminal or the browser only decides
 whose input goes in; other processes keep running. A human can take control from
 an agent, never the reverse.
 
+When you [preview a forwarded site on the desktop](local-gateway.md#forwarding-a-port),
+the shared page runs on your computer in an isolated browser, not in the
+server companion. The agent and anyone allowed to steer the session can
+inspect, capture and control that page. Do not sign in with personal accounts
+or paste secrets. Opening a forwarded address in a separate browser keeps
+that tab outside the agent's control, but the app still sees what you send
+it. Other programs on your computer can connect to a forwarded port too.
+Stop unwanted forwards in **Browser > Ports**. The desktop preview blocks
+requests outside this session's forwarded sites, including third-party APIs.
+
 The browser companion runs as UID `1000` with a read-only root filesystem,
 every capability dropped, `no-new-privileges` and Chromium's sandbox on. It
 mounts none of the checkout, your home, keys, agent logins or the Docker
@@ -1700,7 +1710,10 @@ host suffix `.cloudfield` in place of `.aether` and nothing else.
 
 `cfd forward` and the dashboard's OAuth sign-in forwards reach only a session
 (`run:<run-id>`, which needs permission to steer it) or your own environment
-(`terminal`). Other hosts and reverse forwarding are refused. For an OAuth link that
+(`terminal`). For a session service bound only to loopback, you also need
+access to the session's backing account, as for a shell. Without that share,
+`cfd forward` can still reach a service exposed on the sandbox's interface.
+Other hosts and reverse forwarding are refused. For an OAuth link that
 redirects to a loopback address, the local dashboard binds that port on your
 machine and forwards it only to the terminal the link appeared in.
 
