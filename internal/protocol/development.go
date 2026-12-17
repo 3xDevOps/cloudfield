@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -193,6 +194,15 @@ type DevTerminal struct {
 	Cols        uint            `json:"cols"`
 	Rows        uint            `json:"rows"`
 	Process     DevProcessState `json:"process"`
+}
+
+// ShellName is t as its tab in the session's Terminal reads: the server
+// names an unnamed shell tab-N, which the tab shows as Shell N.
+func (t DevTerminal) ShellName() string {
+	if n, ok := strings.CutPrefix(t.Name, "tab-"); ok && n != "" && strings.Trim(n, "0123456789") == "" {
+		return "Shell " + n
+	}
+	return cmp.Or(t.Name, t.TerminalID)
 }
 
 type DevTerminalListParams struct{ DevRunParams }

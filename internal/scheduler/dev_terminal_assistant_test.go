@@ -57,7 +57,8 @@ func TestAssistantTerminalIsLabelledAndAuthorizedAsItsMember(t *testing.T) {
 }
 
 // TestAssistantStartClosesNoEndedTab: a start by a member's Assistant that
-// needs an ended tab's place is refused, naming the tab, and the tab stays.
+// needs an ended tab's place is refused, naming the tab as it reads, and the
+// tab stays.
 func TestAssistantStartClosesNoEndedTab(t *testing.T) {
 	e := newTerminalTestEnv(t, nil)
 	run, _ := e.launchFake(t, "assistant terminal")
@@ -75,7 +76,7 @@ func TestAssistantStartClosesNoEndedTab(t *testing.T) {
 	terminalTestProcess(t, e, run.ID, second).process.endProcess(0)
 	assistant := control.Principal{Kind: control.PrincipalAssistant, MemberID: e.member.ID}
 	_, err := terminalTestCall(t, e.sched, run.ID, assistant, protocol.MethodDevTerminalStart, protocol.DevTerminalStartParams{Cols: 12, Rows: 3})
-	if err == nil || !strings.Contains(err.Error(), "would close the ended tab tab-2 and its output; start one yourself with New shell in the session's Terminal tab, which takes that tab's place") {
+	if err == nil || !strings.Contains(err.Error(), "would close the ended tab Shell 2 and its output; start one yourself with New shell in the session's Terminal tab, which takes that tab's place") {
 		t.Fatalf("Assistant start needing tab-2's place = %v", err)
 	}
 	if got := terminalTestList(t, e, run.ID); got != "tab-1=member,tab-2=member,tab-3=member,tab-4=member" {

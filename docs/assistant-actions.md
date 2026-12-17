@@ -613,7 +613,7 @@ shell needs the place of an ended one, whose output its tab still shows,
 the Assistant's start refuses rather than close it:
 
 ```text
-scheduler: shell limit reached: starting a shell would close the ended tab tab-2 and its output; start one yourself with New shell in the session's Terminal tab, which takes that tab's place
+scheduler: shell limit reached: starting a shell would close the ended tab Shell 2 and its output; start one yourself with New shell in the session's Terminal tab, which takes that tab's place
 ```
 
 Making a terminal or browser card reads the session as it is: on a session asleep or

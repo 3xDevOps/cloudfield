@@ -591,7 +591,7 @@ func (s *Server) capturesCard(ctx context.Context, member domain.MemberID, c *dr
 		if t, err := time.Parse(time.RFC3339Nano, taken); err == nil {
 			taken = t.UTC().Format(time.RFC3339)
 		}
-		what := "Terminal " + shellName(protocol.DevTerminal{TerminalID: capture.TerminalID, Name: capture.TerminalID})
+		what := "Terminal " + protocol.DevTerminal{TerminalID: capture.TerminalID, Name: capture.TerminalID}.ShellName()
 		switch {
 		case len(capture.URL) >= browserURLKept:
 			what = fmt.Sprintf("Browser, address cut at %d characters: %s", browserURLKept, capture.URL)

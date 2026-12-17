@@ -431,7 +431,7 @@ func (s *Scheduler) startRunTerminalLocked(ctx context.Context, run domain.RunID
 		}
 	}
 	if displaced != nil && starter == control.PrincipalAssistant {
-		return nil, fmt.Errorf("%w: starting a shell would close the ended tab %s and its output; start one yourself with New shell in the session's Terminal tab, which takes that tab's place", ErrRunShellTabLimit, displaced.ID)
+		return nil, fmt.Errorf("%w: starting a shell would close the ended tab %s and its output; start one yourself with New shell in the session's Terminal tab, which takes that tab's place", ErrRunShellTabLimit, terminalDescription(displaced).ShellName())
 	}
 	for n := 1; params.Name == ""; n++ {
 		candidate := fmt.Sprintf("tab-%d", n)
