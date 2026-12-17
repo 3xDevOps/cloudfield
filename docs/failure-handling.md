@@ -2161,8 +2161,9 @@ permission request or question; agent output or a file change in the
 checkout; output or typing in the session's terminal or a shell tab; a
 `cfd ssh` process or port forward still open; a Browser view action such as
 navigating or clicking (an open Browser view's own polling does not count); a
-member typing in the composer while another member watches the session, the
-only time the dashboard reports typing. A session that waits for you after
+member typing in the composer while another member watches the session.
+An unsent draft sitting in the box does not keep the session awake.
+A session that waits for you after
 its turn ended, or waits for CI or another session, is idle.
 
 These keep a session awake however long it is quiet: a background task the

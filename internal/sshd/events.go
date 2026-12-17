@@ -91,6 +91,9 @@ func (s *Server) serveEvents(ctx context.Context, member domain.MemberID, ch sub
 		Run:       func(id domain.RunID) bool { return access.runs.reaches(streamCtx, access.current(streamCtx), id) },
 		Sees:      func(id domain.MemberID) bool { return access.seesMember(streamCtx, id) },
 	}
+	if presence := s.cfg.Services.Approvals; presence != nil {
+		scope.Watching = presence.Watching
+	}
 	_ = events.StreamWire(sub, member, scope, func(ev protocol.Event) error { return writeJSONLine(ch, ev) })
 }
 
