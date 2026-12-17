@@ -24,7 +24,7 @@ var sendTimeout = 15 * time.Second
 
 // ErrNoConversation refuses a message when the app-server does not have
 // exactly one main conversation loaded to take it.
-var ErrNoConversation = fmt.Errorf("%w: Cloudfield could not identify one main Codex conversation in this session; open or resume the conversation in the terminal, then send the message again", domain.ErrPromptNotSent)
+var ErrNoConversation = fmt.Errorf("%w: Cloudfield could not identify one main Codex conversation in this session, because Codex has none or more than one loaded; keep one conversation open in the terminal, wait a minute after leaving another, then send the message again", domain.ErrPromptNotSent)
 
 // Status is what the app-server reports of the terminal's thread.
 type Status int

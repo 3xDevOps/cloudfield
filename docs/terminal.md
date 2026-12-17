@@ -267,8 +267,10 @@ precedence. Sending or clearing a draft removes its preview.
   failed still is. With two conversations loaded, the message is refused,
   never guessed. The row and
   `cfd message` give the reason, `agent prompt was not sent: Cloudfield
-  could not identify one main Codex conversation in this session; open or
-  resume the conversation in the terminal, then send the message again`. A
+  could not identify one main Codex conversation in this session, because
+  Codex has none or more than one loaded; keep one conversation open in the
+  terminal, wait a minute after leaving another, then send the message
+  again`. A
   message that waited for the agent or the sandbox keeps waiting for up to
   120 seconds from the agent's start, then is sent through the connection
   or reads **Not sent** with that reason. A send whose reply is lost reads
