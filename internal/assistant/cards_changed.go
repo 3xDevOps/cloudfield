@@ -45,7 +45,7 @@ func (s *Service) PendingCards(ctx context.Context, member domain.MemberID) ([]p
 			card.Summary, card.Private = dailySummary(c.Daily), true
 		case s.privateCard(ctx, member, c.AssistantConfirmation):
 			card.Summary, card.Private = privateSummary(c.Method), true
-		case c.NotAlone != "":
+		case c.NotAlone != "" && c.LevelNote == "":
 			card.Summary += ". " + c.NotAlone
 		}
 		out = append(out, card)

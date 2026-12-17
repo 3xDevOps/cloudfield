@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"testing"
@@ -23,8 +24,16 @@ func (s levelStore) DelegateAuthority(context.Context, domain.MemberID, domain.W
 
 // TestLevelGrantCardPushesAtOnce: an answer a level's grant does not pass
 // alone waits on a card that is announced at once and says why, on the
-// card and in its push; neither auto-approval nor a rule passes it.
+// card and in its push; neither auto-approval nor a rule passes it. A card
+// whose conversation's level asks first keeps why the level did not answer
+// alone off its push, as the card shows the level's line alone.
 func TestLevelGrantCardPushesAtOnce(t *testing.T) {
+	for _, note := range []string{"", "Asked because this conversation has read text from outside your team."} {
+		t.Run(cmp.Or(note, "no level note"), func(t *testing.T) { levelGrantCardPushes(t, note) })
+	}
+}
+
+func levelGrantCardPushes(t *testing.T, note string) {
 	bus, err := events.NewInProc(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -43,7 +52,7 @@ func TestLevelGrantCardPushesAtOnce(t *testing.T) {
 	t.Cleanup(func() { _ = svc.Close() })
 	m := inTurn(svc.member("m1"))
 	answer := protocol.AssistantConfirmation{Method: protocol.MethodQuestionAnswer, Summary: "Answer session run-1's question q-1",
-		Params: json.RawMessage(`{"question_id":"q-1","option_id":"merge"}`)}
+		Params: json.RawMessage(`{"question_id":"q-1","option_id":"merge"}`), LevelNote: note}
 	done := make(chan error, 1)
 	go func() { done <- svc.approver(m)(t.Context(), answer) }()
 	select {
@@ -60,7 +69,11 @@ func TestLevelGrantCardPushesAtOnce(t *testing.T) {
 		t.Fatalf("cards = %+v; want one that says why", cards)
 	}
 	pushed, err := svc.PendingCards(t.Context(), "m1")
-	if err != nil || len(pushed) != 1 || pushed[0].Summary != answer.Summary+". "+why || pushed[0].Private {
+	want := answer.Summary + ". " + why
+	if note != "" {
+		want = answer.Summary
+	}
+	if err != nil || len(pushed) != 1 || pushed[0].Summary != want || pushed[0].Private {
 		t.Fatalf("pushed cards = %+v, %v; want the summary and why", pushed, err)
 	}
 	if err = svc.Confirm(t.Context(), "m1", cards[0].ID, false); err != nil {
