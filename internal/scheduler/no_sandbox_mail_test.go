@@ -60,11 +60,13 @@ func TestOneFailedUnattendedStartWaitsForAPerson(t *testing.T) {
 			e.sched.cfg.Store = &claimHookStore{Store: was, claim: func(*domain.Run) error { return limit }}
 			return func() { e.sched.cfg.Store = was }, limit.Error()
 		},
-		// The store as it scopes access: the member was never granted the
-		// workspace there.
+		// The store as it scopes access, with the member's grant revoked.
 		"a revoked account": func(e *testEnv) (func(), string) {
 			was := e.sched.cfg.Store
 			e.sched.cfg.Store = e.db
+			if err := e.db.RevokeWorkspaceGrant(e.t.Context(), e.ws.ID, e.member.ID, ""); err != nil {
+				e.t.Fatal(err)
+			}
 			return func() { e.sched.cfg.Store = was }, "has no access to workspace"
 		},
 	} {
