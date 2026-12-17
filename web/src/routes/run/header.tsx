@@ -24,7 +24,7 @@ import type { AgentInfo } from '@/lib/types'
 import { useClock } from '@/lib/clock'
 import { useElementSize, useReducedMotion } from '@/lib/hooks'
 import { shortcutLabel } from '@/lib/keybindings'
-import { needsYou, terminalAction } from '@/lib/needs-you'
+import { keptCheckout, needsYou, terminalAction } from '@/lib/needs-you'
 import { headerStateName, runLabel, stateName, stateTitle, stateWords, toneOf, waitLine } from '@/lib/status'
 import { cn } from '@/lib/utils'
 import { watchHint, watchRoute } from '@/lib/watches'
@@ -140,13 +140,14 @@ const dockViews: RunView[] = ['changes', 'files', 'trace']
  * The header's filled action, and Resume plain beside it when the session asks for another one, such as Review, or while
  * the message box on screen, Chat's or the docked one, holds a message, whose Resume and send is then the filled one.
  */
-export function useHeaderActions(run: RunRecord, shown: RunView[], agent: AgentTerminal, nav: RunNavigation): { primary: FrameAction | null; beside: FrameAction | null } {
+export function useHeaderActions(run: RunRecord, shown: RunView[], agent: AgentTerminal, nav: RunNavigation) {
   const needed = usePrimaryAction(run, shown, agent, nav)
   const docked = !useIsMobile() && run.acp === true && agent.steerable && dockViews.includes(shown[0])
   const resume = useResumeAction(run, shown.includes('session') || docked || (!run.acp && shown.includes('terminal')))
   const typed = useDraftTyped(run.id) && (shown.includes('session') || docked)
   const plain = Boolean(needed) || typed
-  return { primary: needed ?? (plain ? null : resume.action), beside: plain ? resume.action : null }
+  const inHeader = keptCheckout(run) ? null : resume.action
+  return { primary: needed ?? (plain ? null : inHeader), beside: plain ? inHeader : null, resume: resume.action, plain }
 }
 
 /** A phone's header line cuts what a wait last read short, so it gets a line of its own. */
@@ -173,7 +174,7 @@ function WaitLine({ run }: { run: RunRecord }) {
  * else pays truncate, or under 800px folds the per-use badge that stands for it to its coins.
  */
 export function StateLine({ run, agentName, narrow, compact, squeeze, accountFolded = false, controls, chip }: { run: RunRecord; agentName: string; narrow: boolean; compact: boolean; squeeze: boolean; accountFolded?: boolean; controls: boolean; chip?: React.ReactNode }) {
-  const presented = useRunPresentation(run)
+  const presented = useRunPresentation(run, 'header')
   const asks = useNeedsYouRuns([run.id]).has(run.id)
   const presentation = run.switching
     ? { state: 'working' as const, reason: `Switching to ${modeLabel[run.switching] ?? run.switching}…` }
@@ -490,17 +491,21 @@ export function RunHeader({
   const compact = row.width > 0 && row.width < 800
   const squeeze = runLoginName(run) !== '' || !!run.account_login_per_use
   const accountOwner = useRunAccountOwner(run)
-  const { primary, beside } = useHeaderActions(run, shown, agent, nav)
+  const { primary, beside, resume, plain } = useHeaderActions(run, shown, agent, nav)
+  const kept = keptCheckout(run)
+  const focused = useContext(FrameFocusContext)
+  const unpublished = (
+    <UnpublishedBranches run={run} resume={resume} controls={controls} primary={Boolean(kept && !plain && focused)} className="border-b border-seam px-4 py-2" />
+  )
   const modeSwitch = useModeSwitch(run, agent, agentEntry)
   const subscriptionSwitch = useSubscriptionSwitch(run, agent)
   const editor = useOpenInEditor(run)
   const childRunsItems = useChildRunsItems(run)
-  const focused = useContext(FrameFocusContext)
   const reducedMotion = useReducedMotion()
   const shared = useSharedPresence(run, agent)
   const { asker } = useTakeoverParty(agent)
   const said = usePresenceSummary(run, agent).summary
-  useHeaderPrimary(focused && Boolean(primary))
+  useHeaderPrimary(focused && Boolean(primary || (kept && !plain && resume)))
   const panelViews = panelOrder.filter((item) => views.includes(item) && isPanelView(run, item))
   const pullRequestShown = controls && !narrow && Boolean(pullRequest.status)
   const presence = controls && run.mode === 'acp' && shared
@@ -571,7 +576,7 @@ export function RunHeader({
         {!keyboard && <WaitLine run={run} />}
         {!keyboard && <ReasonWarning warning={run.warning} className="border-b border-seam px-4 py-1" />}
         {!keyboard && <RunLineage run={run} />}
-        <UnpublishedBranches run={run} className="border-b border-seam px-4 py-2" />
+        {unpublished}
         {dialogs}
       </>
     )
@@ -667,7 +672,7 @@ export function RunHeader({
         {run.mode === 'acp' && <PresenceErrors run={run} agent={agent} />}
       </div>
       <RunLineage run={run} />
-      <UnpublishedBranches run={run} className="border-b border-seam px-4 py-2" />
+      {unpublished}
       <div aria-hidden={!controls || undefined} className="contents">
         <ConnectionLine className="border-b border-seam px-4 py-1" />
       </div>

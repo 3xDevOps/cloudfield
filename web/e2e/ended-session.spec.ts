@@ -47,8 +47,13 @@ for (const status of ['completed', 'merged', 'abandoned', 'failed', 'interrupted
     await page.goto(`${url}&run=run-ended-1&view=session`)
     const header = page.locator('[data-slot="pane-header"]')
     const box = page.getByRole('textbox', { name: 'Message the agent' })
-    await expect(page.getByRole('region', { name: 'Finish' }).getByRole('button', { name: 'Resume', exact: true })).toBeVisible()
     await expect(header.getByRole('button', { name: 'Resume', exact: true })).toBeVisible()
+    if (status === 'merged') {
+      await expect(page.getByRole('main').getByRole('button', { name: 'Resume', exact: true })).toHaveCount(1)
+      await expect(page.getByRole('region', { name: 'Needs you' })).toHaveCount(0)
+    } else {
+      await expect(page.getByRole('region', { name: 'Finish' }).getByRole('button', { name: 'Resume', exact: true })).toBeVisible()
+    }
     await expect(box).toBeEditable()
     await expect(box).toHaveAccessibleDescription(/^This session has finished\. Resume starts a new sandbox on its branch;/)
     await expect(page.getByRole('main').getByRole('button', { name: 'Send', exact: true })).toBeDisabled()
