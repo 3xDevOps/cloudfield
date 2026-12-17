@@ -118,9 +118,9 @@ func (e *MemoryPinBudgetError) Error() string {
 	return fmt.Sprintf("%s use %d of %d bytes; this note needs %d; unpin one first", whose, e.Used, e.Limit, e.Need)
 }
 
-const memoryCols = `m.id, m.workspace_id, m.kind, m.scope, m.source, m.source_ref, m.title, m.body, m.files,
+var memoryCols = `m.id, m.workspace_id, m.kind, m.scope, m.source, m.source_ref, m.title, m.body, m.files,
 	m.author_member_id, COALESCE(author.display_name, ''), COALESCE(NULLIF(author.merged_into, ''), m.author_member_id), m.run_id, m.harness, m.commit_sha,
-	COALESCE(pr.number, 0), COALESCE(pr.state, ''), COALESCE(pr.url, ''), m.superseded_by, m.invalid_at,
+	COALESCE(pr.number, 0), COALESCE(pr.state, ''), COALESCE(` + pullRequestLinkSQL("pr") + `, ''), m.superseded_by, m.invalid_at,
 	m.pinned_by, COALESCE(pinner.display_name, ''), m.pinned_at, m.created_at, m.updated_at`
 
 const memoryJoins = `

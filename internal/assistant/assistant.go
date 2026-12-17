@@ -75,6 +75,9 @@ type Config struct {
 	Preferences *preference.Service
 	// Memory is -assistant-memory: the Assistant keeps memory and rules.
 	Memory bool
+	// Screens is -assistant-screens while Memory is on: the Assistant also
+	// recommends, orders questions and offers buttons that open a place.
+	Screens bool
 	// MemoryIndex is what MEMORY.md is rendered from; nil writes no MEMORY.md.
 	MemoryIndex MemoryIndex
 	// MemoryStore keeps the members' memory entries; the memory tools need
@@ -201,6 +204,9 @@ func New(cfg Config) *Service {
 	if cfg.MemoryIndex != nil && !cfg.MemoryNeverOn {
 		s.memory = &memoryFiles{index: cfg.MemoryIndex, dir: cfg.Dir, switchOn: cfg.Memory, now: time.Now}
 	}
+	if cfg.Sandbox && cfg.Memory {
+		s.OnBeforeContextReplaced(s.memoryFlush(s.flushTurn).hook)
+	}
 	return s
 }
 
@@ -273,6 +279,10 @@ type member struct {
 	running   string
 	sentOn    *session
 	sentAfter int64
+	// replacing is set for the whole of a replacement that may run a
+	// memory flush: the tool socket serves only memory and the guides, and
+	// prompts are refused.
+	replacing atomic.Bool
 	// queue serializes sending queued prompts.
 	queue sync.Mutex
 	// Side questions hold queue and op. Lifecycle changes cancel them
@@ -384,6 +394,10 @@ func (m *member) updates() (<-chan struct{}, func()) {
 func (s *Service) logPath(id domain.MemberID) string {
 	return filepath.Join(s.cfg.Dir, string(id), logName)
 }
+
+// BeginClose ends the service's work in progress, such as a memory flush,
+// so the handlers a server stop waits for return; Close follows it.
+func (s *Service) BeginClose() { s.cancel() }
 
 func (s *Service) Close() error {
 	s.cancel()
@@ -698,6 +712,15 @@ func (s *Service) toolServer(m *member) *tools.Server {
 		Pictures:  func() bool { return pictures(m) },
 		Shown:     memberShown{m}}
 	level.srv = srv
+	if s.cfg.Sandbox && s.cfg.Memory {
+		// The flush turn reaches only memory and the built-in guides.
+		srv.Refused = func(method string) *protocol.Error {
+			if method == protocol.MethodAssistantDocs || isMemoryTool(method) || !m.replacing.Load() {
+				return nil
+			}
+			return refuseFlushOther(method)
+		}
+	}
 	if s.watches != nil {
 		srv.Follow = func(ctx context.Context, run string) {
 			if _, followErr := s.watches.Follow(ctx, m.id, domain.RunID(run)); followErr != nil {
@@ -782,6 +805,9 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 	mcpArgs := []string{"mcp", "--assistant"}
 	if s.cfg.Memory {
 		mcpArgs = append(mcpArgs, "--memory")
+	}
+	if s.cfg.Memory && s.cfg.Screens {
+		mcpArgs = append(mcpArgs, "--screens")
 	}
 	env := []acp.EnvVariable{}
 	if s.cfg.Access {
@@ -1029,9 +1055,13 @@ func (s *Service) resetLocked(ctx context.Context, m *member, reason ContextRepl
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if s.cfg.Sandbox && s.cfg.Memory {
+		m.replacing.Store(true)
+		defer m.replacing.Store(false)
+	}
 	// The hooks run while the turn still holds its origin, so a connector
 	// turn reads no view context during them.
-	s.contextReplaced(ctx, m.id, reason)
+	notices := s.contextReplaced(ctx, m.id, reason)
 	// Once its hooks ran, the replacement finishes even when its caller
 	// stopped waiting; only the service's end stops it.
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
@@ -1088,6 +1118,7 @@ func (s *Service) resetLocked(ctx context.Context, m *member, reason ContextRepl
 		return hide(errors.Join(err, s.restoreLog(m.id, kept), s.recordLinesLocked(context.WithoutCancel(ctx), m, lines)))
 	}
 	s.retireConversation(m)
+	lines = append(notices, lines...)
 	if unreadable == nil {
 		if err = removeKept(kept); err != nil {
 			slog.Warn("assistant: remove the ended item log; the next start removes it", "member", m.id, "error", err)

@@ -36,6 +36,11 @@ var (
 
 	errAlreadySent = errors.New("this prompt was already sent")
 	errQueueReset  = errors.New("New conversation removed it")
+
+	errSessionEndedInTurn = errors.New("the assistant's session ended before the turn finished")
+
+	errNewConversationStarting = &protocol.Error{Code: protocol.CodeConflict,
+		Message: "assistant.prompt: a new conversation is starting; send this again in a moment"}
 )
 
 // Entry is one prompt of a member's queue: the entry the member sees, the
@@ -79,7 +84,8 @@ func (s *Service) Entry(ctx context.Context, member domain.MemberID, id string) 
 // conversation already holds returns that entry and queues nothing. When
 // nothing runs or waits before it, the prompt is sent at once and its
 // failure returned; a caller that leaves meanwhile does not stop it, and
-// gets the entry as queued.
+// gets the entry as queued. A prompt sent while a replacement that may save
+// to memory runs is refused, and nothing is queued.
 func (s *Service) Prompt(ctx context.Context, id domain.MemberID, text, key string, view *protocol.AssistantViewContext, origin Origin) (Entry, error) {
 	return s.prompt(ctx, id, text, key, view, origin, "")
 }
@@ -108,6 +114,9 @@ func (s *Service) prompt(ctx context.Context, id domain.MemberID, text, key stri
 	}
 	var entry Entry
 	err := s.refuseConnectorAsk(ctx, m, origin)
+	if err == nil && m.replacing.Load() {
+		err = errNewConversationStarting
+	}
 	if err == nil {
 		entry, err = s.enqueue(ctx, m, text, key, view, origin, askAgain)
 	}
@@ -409,7 +418,7 @@ func (s *Service) sessionEnded(m *member, live *session) {
 	}
 	m.mu.Unlock()
 	if id != "" {
-		s.endEntry(m, id, protocol.AssistantQueueFailed, store.AssistantQueueMove{Error: "the assistant's session ended before the turn finished", Sent: true})
+		s.endEntry(m, id, protocol.AssistantQueueFailed, store.AssistantQueueMove{Error: errSessionEndedInTurn.Error(), Sent: true})
 	}
 	if err := s.advance(s.ctx, m, ""); err != nil && s.ctx.Err() == nil {
 		slog.Warn("assistant: send the next queued prompt", "member", m.id, "error", err)

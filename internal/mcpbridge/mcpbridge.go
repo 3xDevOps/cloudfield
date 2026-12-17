@@ -44,6 +44,9 @@ type Config struct {
 	// Memory offers the Assistant's memory tools, while -assistant-memory
 	// is on.
 	Memory bool
+	// Screens, with Memory, offers every screen kind of aether_present,
+	// while -assistant-screens is on.
+	Screens bool
 	// In and Out are the MCP stdio streams; nil means os.Stdin/os.Stdout.
 	In  io.ReadCloser
 	Out io.WriteCloser
@@ -75,7 +78,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	srv := mcp.NewServer(&mcp.Implementation{Name: ServerName, Version: version.String()}, opts)
 	if cfg.Assistant {
-		registerAssistantTools(srv, cfg.Socket, cfg.Methods, cfg.Memory)
+		registerAssistantTools(srv, cfg.Socket, cfg.Methods, cfg.Memory, cfg.Memory && cfg.Screens)
 	} else if err := registerTools(ctx, srv, cfg.Socket, g, cli); err != nil {
 		return err
 	} else {

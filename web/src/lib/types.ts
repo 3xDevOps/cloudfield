@@ -138,6 +138,8 @@ export interface AttentionQuestion {
   to_parent?: boolean
   /** The viewer may answer it now; on a defaulted question, only when the server would admit a late answer. */
   answers?: boolean
+  /** The option, or 'none', the viewer's own Assistant recommends at this version. */
+  recommends?: string
   /** The session's checkout now; empty while the server cannot read it soundly. */
   current_revision?: string
   /** The checkout at current_revision has uncommitted changes. */

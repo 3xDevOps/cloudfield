@@ -45,16 +45,16 @@ const (
 
 // memoryState is what the member's memory tools remember about the
 // conversation running: the version this context read of each entry, the
-// writes of the turn, and whether the turn saves before the conversation
-// ends. A new conversation clears it.
+// writes of the turn, and the turn the last flush ran in. A new
+// conversation clears it.
 type memoryState struct {
-	mu       sync.Mutex
-	conv     context.Context
-	read     map[string]int
-	turn     string
-	writes   int
-	flushing bool
-	// flushedTurn is the live session's turn when the last flush ended.
+	mu     sync.Mutex
+	conv   context.Context
+	read   map[string]int
+	turn   string
+	writes int
+	// flushedTurn is the live session's turn the last flush ran in: the
+	// one after the turn it saved from.
 	flushedTurn int64
 }
 
@@ -62,7 +62,7 @@ type memoryState struct {
 // held. The caller holds mu.
 func (st *memoryState) in(conv context.Context) *memoryState {
 	if st.conv != conv {
-		st.conv, st.read, st.turn, st.writes, st.flushing, st.flushedTurn = conv, map[string]int{}, "", 0, false, 0
+		st.conv, st.read, st.turn, st.writes, st.flushedTurn = conv, map[string]int{}, "", 0, 0
 	}
 	return st
 }
@@ -111,9 +111,6 @@ func isMemoryTool(method string) bool {
 
 func (c *memoryCaller) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
 	if !isMemoryTool(method) {
-		if c.flushing() {
-			return nil, refuseFlushOther(method)
-		}
 		return c.Caller.Call(ctx, method, params)
 	}
 	var out any
@@ -140,13 +137,6 @@ func (c *memoryCaller) Call(ctx context.Context, method string, params json.RawM
 		return nil, &protocol.Error{Code: protocol.CodeInternal, Message: method + ": " + err.Error()}
 	}
 	return raw, nil
-}
-
-func (c *memoryCaller) flushing() bool {
-	conv := c.m.conversation()
-	c.m.mem.mu.Lock()
-	defer c.m.mem.mu.Unlock()
-	return c.m.mem.in(conv).flushing
 }
 
 // memoryTurn is the turn a memory call runs in.
@@ -721,7 +711,24 @@ func (s *Service) recordMemoryChip(conv context.Context, m *member, c memoryChip
 	if m.conversation() != conv {
 		return nil
 	}
-	_, err := s.recordScreen(conv, m, protocol.Screen{Kind: protocol.ScreenMemoryKind, State: string(c.State),
-		Memory: &protocol.ScreenMemory{EntryID: c.EntryID, Path: c.Path, Version: c.Version, State: string(c.State)}})
+	sc := protocol.Screen{Kind: protocol.ScreenMemoryKind, State: string(c.State),
+		Memory: &protocol.ScreenMemory{EntryID: c.EntryID, Path: c.Path, Version: c.Version, State: string(c.State)}}
+	if m.replacing.Load() {
+		// The replacement holds op until its flush, which waits for the
+		// memory lock this write holds, ends.
+		live := m.live()
+		if live == nil {
+			return errSessionEndedInTurn
+		}
+		seq, err := live.acp.RecordScreen(sc)
+		if errors.Is(err, acphost.ErrClosed) {
+			return errSessionEndedInTurn
+		}
+		if err != nil {
+			return err
+		}
+		return s.coverSeq(context.WithoutCancel(conv), m, seq)
+	}
+	_, err := s.recordScreen(conv, m, sc)
 	return err
 }

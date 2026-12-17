@@ -193,6 +193,8 @@ type mockHost struct {
 	attaching func(*mockExec)
 	// titled, when set, answers each RecordAssistantTitle.
 	titled func(agent, sessionID string) error
+	// failPrompts, when set, makes each adapter fail every prompt after it.
+	failPrompts time.Duration
 }
 
 func (h *mockHost) RecordAssistantTitle(_ domain.MemberID, agent, sessionID string) error {
@@ -274,7 +276,7 @@ func (*mockHost) AssistantLoginFound(domain.MemberID, string) (bool, error) { re
 func (h *mockHost) StartAssistantExec(_ context.Context, _ domain.MemberID, _, model string, spec runtime.ExecSpec, installing func()) (runtime.ManagedExec, error) {
 	h.mu.Lock()
 	hold, holdSetOption, install, startErr := h.hold, h.holdSetOption, h.install, h.startErr
-	sessions, write, attaching := h.sessions, h.write, h.attaching
+	sessions, write, attaching, failPrompts := h.sessions, h.write, h.attaching, h.failPrompts
 	h.mu.Unlock()
 	if startErr != nil {
 		return nil, startErr
@@ -289,7 +291,7 @@ func (h *mockHost) StartAssistantExec(_ context.Context, _ domain.MemberID, _, m
 	if err != nil {
 		return nil, err
 	}
-	fix.LastModel, fix.HoldSetOption, fix.OnRequest = &h.lastModel, holdSetOption, h.onRequest
+	fix.LastModel, fix.HoldSetOption, fix.OnRequest, fix.FailPromptsAfter = &h.lastModel, holdSetOption, h.onRequest, failPrompts
 	agentIn, hostOut := io.Pipe()
 	hostIn, agentOut := io.Pipe()
 	e := &mockExec{agent: acpmock.New(fix), stdin: hostOut, stdout: hostIn, agentIn: agentIn, agentOut: agentOut, done: make(chan struct{}),

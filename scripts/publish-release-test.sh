@@ -34,6 +34,7 @@ manifest "$moved" earlier "$rebuilt"
 # assets. GH_PUBLISHED
 # names other complete published releases, GH_LEGACY published releases
 # without a manifest,
+# GH_NOTES the notes GitHub generates and refuses over its length limit,
 # GH_DRAFT_BODY a replacement for the draft's binary and GH_RACE a release
 # another run publishes just before this run's first Latest change. API answers are JSON
 # filtered by the script's own --jq, as gh does.
@@ -50,16 +51,18 @@ complete="aether-linux-amd64 checksums.txt aether-release.json aether-release.js
 if [ "$1" = api ]; then
 	shift
 	path=
+	fields=
 	filter=.
 	while [ "$#" -gt 0 ]; do
 		case $1 in
 		--paginate) ;;
 		--jq) filter=$2 && shift ;;
+		-f) fields="$fields $2" && shift ;;
 		*) path=$1 ;;
 		esac
 		shift
 	done
-	printf 'api %s\n' "$path" >>"$GH_LOG"
+	printf 'api %s%s\n' "$path" "$fields" >>"$GH_LOG"
 	state=$(cat "$state_dir/state")
 	assets=$(cat "$state_dir/assets")
 	prerelease=$(cat "$state_dir/prerelease" 2>/dev/null || echo false)
@@ -88,12 +91,28 @@ if [ "$1" = api ]; then
 		)
 		printf '%s\n' "$json" | jq -s . | jq -r "$filter"
 		;;
+	*/releases/generate-notes)
+		jq -n --rawfile body "$GH_NOTES" '{name: "notes", body: $body}' | jq -r "$filter"
+		;;
 	*) exit 2 ;;
 	esac
 	exit 0
 fi
 case "$1 $2" in
 "release download") printf 'release download %s\n' "$3" >>"$GH_LOG" ;;
+"release create")
+	for arg in "$@"; do
+		case $arg in
+		--generate-notes) cp "$GH_NOTES" "$state_dir/notes" ;;
+		*/notes) cp "$arg" "$state_dir/notes" ;;
+		esac
+	done
+	printf '%s\n' "$*" | sed 's| [^ ]*/notes$| <notes>|' >>"$GH_LOG"
+	if [ "$(jq -Rs length "$state_dir/notes")" -gt 125000 ]; then
+		echo "HTTP 422: Validation Failed: body is too long (maximum is 125000 characters)" >&2
+		exit 1
+	fi
+	;;
 *) printf '%s\n' "$*" >>"$GH_LOG" ;;
 esac
 if [ -n "${GH_RACE:-}" ] && [ "$1 $2 ${4:-}" = "release edit --latest=true" ]; then
@@ -170,7 +189,9 @@ printf '%s\trefs/tags/%s\n' "${GH_TAG_SHA:-$COMMIT}" "$GH_TAG"
 EOF
 chmod 0755 "$bin/gh" "$bin/curl" "$bin/git"
 mkdir "$tmp/others"
-export GH_LOG="$log" GH_STATE_DIR="$tmp/state" DIST="$dist" PUBLIC="$dist" OTHERS="$tmp/others" GH_TAG=v0.2.0 GITHUB_REPOSITORY=3xDevOps/Aether COMMIT="$built"
+printf '%s\n%s\n\n%s' "## What's Changed" "* Keep a change by @tester in https://github.com/3xDevOps/Aether/pull/1" \
+	"**Full Changelog**: https://github.com/3xDevOps/Aether/compare/v0.2.0-alpha.3...v0.2.0" >"$tmp/notes.md"
+export GH_LOG="$log" GH_STATE_DIR="$tmp/state" DIST="$dist" PUBLIC="$dist" OTHERS="$tmp/others" GH_TAG=v0.2.0 GITHUB_REPOSITORY=3xDevOps/Aether COMMIT="$built" GH_NOTES="$tmp/notes.md"
 export PATH="$bin:$PATH"
 
 tag="v0.2.0"
@@ -180,6 +201,8 @@ resolve="git ls-remote --tags https://github.com/3xDevOps/Aether.git refs/tags/$
 upload_all="release upload $tag --clobber $dist/aether-linux-amd64 $dist/aether-release.json $dist/aether-release.json.sig $dist/checksums.txt"
 complete="aether-linux-amd64 checksums.txt aether-release.json aether-release.json.sig"
 expected="$tmp/expected.log"
+create="release create $tag --draft --title $tag --notes-file <notes>"
+notes_api="api repos/3xDevOps/Aether/releases/generate-notes tag_name=$tag"
 
 # GH_STATE and GH_ASSETS set the release each run starts from.
 run() {
@@ -226,6 +249,13 @@ refuses() {
 	fi
 }
 
+logged() {
+	grep -qxF -- "$1" "$log" || {
+		echo "publish-release did not run $1" >&2
+		exit 1
+	}
+}
+
 not_logged() {
 	if grep -q -- "$1" "$log"; then
 		echo "publish-release ran $1" >&2
@@ -240,11 +270,45 @@ run
 	echo "$view"
 	fetched v0.1.0 v0.2.0-alpha.3
 	printf '%s\n' "$resolve" \
-		"release create $tag --draft --title $tag --generate-notes --notes-start-tag=v0.2.0-alpha.3" \
+		"$notes_api previous_tag_name=v0.2.0-alpha.3" "$create" \
 		"$upload_all"
 	publish_lines "$tag" "$tag"
 } >"$expected"
 diff -u "$expected" "$log"
+
+# Notes within GitHub's length limit are published as generated, up to the
+# limit itself.
+cmp "$GH_NOTES" "$tmp/state/notes"
+awk 'BEGIN { print "## What'"'"'s Changed"; for (i = 1; i <= 2000; i++)
+	printf "* Keep change %d within its limit by @t\303\253ster in https://github.com/3xDevOps/Aether/pull/%d\n", i, i }' >"$tmp/long.md"
+jq -jRs '.[0:125000]' "$tmp/long.md" >"$tmp/limit.md"
+GH_NOTES="$tmp/limit.md" run
+cmp "$tmp/limit.md" "$tmp/state/notes"
+
+# The limit counts characters, so multi-byte notes over 125,000 bytes but
+# within 125,000 characters are published as generated.
+awk 'BEGIN { print "## 変更点"; for (i = 1; i <= 1500; i++)
+	printf "* 変更 %d を制限内に保つ by @tester in https://github.com/3xDevOps/Aether/pull/%d\n", i, i }' >"$tmp/wide.md"
+test "$(wc -c <"$tmp/wide.md")" -gt 125000
+GH_NOTES="$tmp/wide.md" run
+cmp "$tmp/wide.md" "$tmp/state/notes"
+
+# Longer notes are cut at a line boundary below the limit and end with a
+# link to the whole list: the compare view from where the notes start, or
+# the tag's commits when nothing comes before it.
+cut_to() {
+	test "$(jq -Rs length "$tmp/state/notes")" -lt 125000
+	test "$(wc -c <"$tmp/state/notes")" -gt 124800
+	test "$(tail -n 1 "$tmp/state/notes")" = "Notes cut at GitHub's length limit. Full list: $1"
+	sed '$d' "$tmp/state/notes" >"$tmp/kept"
+	head -n "$(wc -l <"$tmp/kept")" "$tmp/long.md" | cmp - "$tmp/kept"
+}
+GH_NOTES="$tmp/long.md" run
+logged "$create"
+cut_to "https://github.com/3xDevOps/Aether/compare/v0.2.0-alpha.3...$tag"
+GH_NOTES="$tmp/long.md" GH_PUBLISHED='' run
+logged "$notes_api"
+cut_to "https://github.com/3xDevOps/Aether/commits/$tag"
 
 # A retry finds the draft a partial upload left and completes it.
 export GH_STATE=draft GH_ASSETS="aether-linux-amd64"
@@ -291,7 +355,7 @@ run
 	echo "$view"
 	fetched v0.3.0 v0.1.0
 	printf '%s\n' "$resolve" \
-		"release create $tag --draft --title $tag --generate-notes --notes-start-tag=v0.1.0" \
+		"$notes_api previous_tag_name=v0.1.0" "$create" \
 		"$upload_all"
 	publish_lines v0.3.0 "$tag"
 } >"$expected"
@@ -370,13 +434,6 @@ export GH_STATE=duplicate
 refuses run
 grep -q "$tag has more than one release" "$tmp/err"
 
-logged() {
-	grep -qxF -- "$1" "$log" || {
-		echo "publish-release did not run $1" >&2
-		exit 1
-	}
-}
-
 # Writes the aether-release.json another published release $1 serves.
 other() {
 	printf '%s\n' "$2" >"$OTHERS/$1.json"
@@ -442,7 +499,8 @@ for c in "v0.3.0-nightly.2 nightly 6 true" "v0.3.0-beta.1 beta 6 true" "v0.3.0 s
 	set -- $c
 	stamp "$1" "$2" "$3"
 	GH_TAG=$1 run
-	logged "release create $1 --draft --title $1 --generate-notes --notes-start-tag=v5.0.0"
+	logged "api repos/3xDevOps/Aether/releases/generate-notes tag_name=$1 previous_tag_name=v5.0.0"
+	logged "release create $1 --draft --title $1 --notes-file <notes>"
 	logged "release edit $1 --draft=false --prerelease=$4 --latest=false"
 	if [ "$4" = true ]; then
 		logged "release edit v5.0.0 --latest=true"

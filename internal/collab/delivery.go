@@ -110,14 +110,8 @@ func (s *Service) deliver(ctx context.Context, msg *store.RoomMessage, actor *do
 			}
 			return err
 		}
-		target := permissions.RunTarget(freshRun, ws.SteerOthers)
-		if freshRun.Protected && permissions.Check(permissions.Steer, permissions.ActorOf(freshActor), target) != nil {
-			protected := store.ProtectedFailure
-			revoked = &protected
-			return nil
-		}
-		if denied := permissions.Check(permissions.Steer, permissions.ActorOf(freshActor), target); denied != nil {
-			revoked = &store.RoomMessageFailure{Code: "steer_denied", Message: denied.Error()}
+		if denied := store.SteerFailure(permissions.ActorOf(freshActor), permissions.RunTarget(freshRun, ws.SteerOthers)); denied != nil {
+			revoked = denied
 			return nil
 		}
 		// The initial values are retained only for low-level test injectors;
@@ -176,6 +170,11 @@ func handoffFailure(id string, err error) *store.RoomMessageFailure {
 	if errors.Is(err, store.ErrProtected) {
 		protected := store.ProtectedFailure
 		return &protected
+	}
+	var refused *store.SteerRefusedError
+	if errors.As(err, &refused) {
+		failure := refused.Failure
+		return &failure
 	}
 	if errors.Is(err, acphost.ErrNotTaken) {
 		slog.Warn("collab: hand a message to the agent", "message", id, "error", err)

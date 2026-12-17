@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/github"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -87,31 +88,10 @@ type githubRef struct {
 	} `json:"repo"`
 }
 
-// sameRepository compares owner/name the way GitHub does: A-Z and a-z are
-// the same letter, and every other character is itself.
-func sameRepository(a, b string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range len(a) {
-		if asciiLower(a[i]) != asciiLower(b[i]) {
-			return false
-		}
-	}
-	return true
-}
-
-func asciiLower(c byte) byte {
-	if 'A' <= c && c <= 'Z' {
-		return c + 'a' - 'A'
-	}
-	return c
-}
-
 func (pr githubPR) matches(target PRTarget) bool {
 	return pr.Number > 0 && pr.Base.Repo != nil && pr.Head.Repo != nil &&
-		sameRepository(pr.Base.Repo.FullName, target.Repository) &&
-		sameRepository(pr.Head.Repo.FullName, target.HeadRepository) &&
+		github.SameRepository(pr.Base.Repo.FullName, target.Repository) &&
+		github.SameRepository(pr.Head.Repo.FullName, target.HeadRepository) &&
 		pr.Base.Ref == target.BaseBranch && pr.Head.Ref == target.HeadBranch
 }
 func (pr githubPR) public(target PRTarget) *PullRequest {
@@ -125,13 +105,7 @@ func (pr githubPR) public(target PRTarget) *PullRequest {
 			mergedAt = &at
 		}
 	}
-	return &PullRequest{Number: pr.Number, URL: pullRequestLink(target.Repository, pr.Number), State: state, Title: pr.Title, Draft: pr.Draft, Head: pr.Head.SHA, Target: target, MergedAt: mergedAt}
-}
-
-// pullRequestLink is the pull request's address in repository. gh is only
-// ever asked for github.com, so that is the host.
-func pullRequestLink(repository string, number int) string {
-	return "https://github.com/" + repository + "/pull/" + strconv.Itoa(number)
+	return &PullRequest{Number: pr.Number, URL: github.PullRequestLink(target.Repository, pr.Number), State: state, Title: pr.Title, Draft: pr.Draft, Head: pr.Head.SHA, Target: target, MergedAt: mergedAt}
 }
 
 func validRepository(repo string) bool {
@@ -462,7 +436,7 @@ func (s *Service) readPR(ctx context.Context, run Execution, repository, number 
 	if strconv.Itoa(pr.Number) != number {
 		return nil, out, fmt.Errorf("runrepo: GitHub answered with pull request #%d, not #%s", pr.Number, number)
 	}
-	if !sameRepository(pr.Base.Repo.FullName, repository) {
+	if !github.SameRepository(pr.Base.Repo.FullName, repository) {
 		return nil, out, fmt.Errorf("runrepo: GitHub answered with a pull request in %s, not %s", pr.Base.Repo.FullName, repository)
 	}
 	return pr.public(PRTarget{Repository: repository, BaseBranch: pr.Base.Ref, HeadRepository: pr.Head.Repo.FullName, HeadBranch: pr.Head.Ref}), out, nil

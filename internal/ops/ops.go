@@ -198,6 +198,9 @@ type Op struct {
 	// Switch is the server switch the Assistant offers the op under; empty
 	// means it is always offered.
 	Switch string
+	// under is the op that takes this one's place on the Assistant while
+	// its own Switch is on.
+	under *Op
 	// Methods are every RPC method the op may call; a call to another fails.
 	Methods []string
 	// Access marks an op the assistant offers only while the server's
@@ -358,8 +361,17 @@ func (o Op) closedObjects() Op {
 }
 
 // memorySwitched offers o only while -assistant-memory is on.
-func (o Op) memorySwitched() Op {
-	o.Switch = SwitchMemory
+func (o Op) memorySwitched() Op { return o.switched(SwitchMemory) }
+
+// switched offers o only while switch name is on.
+func (o Op) switched(name string) Op {
+	o.Switch = name
+	return o
+}
+
+// replacedBy offers alt in o's place while alt's switch is on.
+func (o Op) replacedBy(alt Op) Op {
+	o.under = &alt
 	return o
 }
 
@@ -523,23 +535,34 @@ var Ops = slices.Concat(
 // serves whose scope is granted, so tools/list shows none the connector
 // cannot call. long, when set, bounds the calls that run long.
 func RegisterConnector(srv *mcp.Server, call Call, granted func(Scope) bool, long *LongCalls) {
-	register(srv, Connector, call, long, false, false, false, func(o Op) bool { return o.Scope != "" && granted(o.Scope) })
+	register(srv, Connector, Ops, call, long, false, false, false, func(o Op) bool { return o.Scope != "" && granted(o.Scope) })
 }
 
-// SwitchMemory is -assistant-memory.
-const SwitchMemory = "memory"
+// SwitchMemory is -assistant-memory; SwitchScreens is -assistant-screens
+// while it is on.
+const (
+	SwitchMemory  = "memory"
+	SwitchScreens = "screens"
+)
 
 // RegisterAssistant adds to srv every op the assistant offers whose switch
 // is on; those behind the assistant-access option only with access, and
 // those behind assistant-actions only with actions as well.
 func RegisterAssistant(srv *mcp.Server, call Call, access, actions bool, on func(name string) bool) {
-	register(srv, Assistant, call, nil, access, access && actions, false, func(o Op) bool {
+	ops := make([]Op, len(Ops))
+	for i, o := range Ops {
+		if o.under != nil && on(o.under.Switch) {
+			o = *o.under
+		}
+		ops[i] = o
+	}
+	register(srv, Assistant, ops, call, nil, access, access && actions, false, func(o Op) bool {
 		return o.Tier != TierNone && (access || !o.Access) && (access && actions || !o.Daily) && (o.Switch == "" || on(o.Switch))
 	})
 }
 
-func register(srv *mcp.Server, s Surface, call Call, long *LongCalls, access, actions, wake bool, offered func(Op) bool) {
-	for _, o := range Ops {
+func register(srv *mcp.Server, s Surface, ops []Op, call Call, long *LongCalls, access, actions, wake bool, offered func(Op) bool) {
+	for _, o := range ops {
 		if !offered(o) {
 			continue
 		}

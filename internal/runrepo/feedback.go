@@ -5,11 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
-	"regexp"
 	"strconv"
-	"strings"
 
+	"github.com/3xDevOps/cloudfield/internal/github"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -22,40 +20,6 @@ const checkProjection = `.check_runs | map({name,status,conclusion,url:.html_url
 // GitHub computes mergeability in the background: a null mergeable is UNKNOWN until it has.
 const mergeabilityProjection = `{head:.head.sha,mergeable:(if .mergeable == true then "MERGEABLE" elif .mergeable == false then "CONFLICTING" else "UNKNOWN" end),merge_state_status:((.mergeable_state // "unknown")|ascii_upcase)}`
 const statusProjection = `map({name:.context,status:(if .state == "pending" then "IN_PROGRESS" else "COMPLETED" end),conclusion:(if .state == "pending" then "" else .state end),url:.target_url})`
-
-// repositoryLink is the form of a github.com link inside repository whose
-// path after it matches rest. Owner and name match as sameRepository does;
-// regexp's (?i) would also fold letters outside A-Z.
-func repositoryLink(repository, rest string) *regexp.Regexp {
-	var name strings.Builder
-	for i := range len(repository) {
-		c := repository[i]
-		if lower := asciiLower(c); lower >= 'a' && lower <= 'z' {
-			name.WriteString("[" + string(lower) + string(lower-'a'+'A') + "]")
-		} else {
-			name.WriteString(regexp.QuoteMeta(string(c)))
-		}
-	}
-	return regexp.MustCompile(`^https://github\.com/` + name.String() + `/` + rest + `$`)
-}
-
-// sameForm passes link on only in form, and otherwise gives no link.
-func sameForm(form *regexp.Regexp, link string) string {
-	if form.MatchString(link) {
-		return link
-	}
-	return ""
-}
-
-// httpsLink passes a commit status's link on only as an https address with
-// a host and no user part.
-func httpsLink(link string) string {
-	u, err := url.Parse(link)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
-		return ""
-	}
-	return link
-}
 
 // feedbackPages visits bounded REST pages without asking gh to aggregate an
 // unbounded history. A one-page lookahead distinguishes exactly-full responses
@@ -145,8 +109,6 @@ func (s *Service) PRFeedback(ctx context.Context, run Execution, target PRTarget
 	if mergeability.Head == pr.Head {
 		result.Mergeable, result.MergeStateStatus = mergeability.Mergeable, mergeability.MergeStateStatus
 	}
-	checkLink := repositoryLink(target.Repository, `(?:runs/[0-9]+|actions/runs/[0-9]+/job/[0-9]+)`)
-	commentLink := repositoryLink(target.Repository, `pull/`+strconv.Itoa(pr.Number)+`#(?:issuecomment-|pullrequestreview-|discussion_r)[0-9]+`)
 	budget := protocol.MaxRunRepoOutputBytes
 	seenStatus := make(map[string]bool)
 	for index, collection := range []struct {
@@ -159,7 +121,7 @@ func (s *Service) PRFeedback(ctx context.Context, run Execution, target PRTarget
 			if err := json.Unmarshal(raw, &item); err != nil {
 				return err
 			}
-			item.URL = sameForm(checkLink, item.URL)
+			item.URL = github.CheckLink(target.Repository, item.URL)
 			result.Checks = append(result.Checks, item)
 			return nil
 		}},
@@ -174,7 +136,7 @@ func (s *Service) PRFeedback(ctx context.Context, run Execution, target PRTarget
 				return nil
 			}
 			seenStatus[item.Name] = true
-			item.URL = httpsLink(item.URL)
+			item.URL = github.HTTPSLink(item.URL)
 			result.Checks = append(result.Checks, item)
 			return nil
 		}},
@@ -183,7 +145,7 @@ func (s *Service) PRFeedback(ctx context.Context, run Execution, target PRTarget
 			if err := json.Unmarshal(raw, &item); err != nil {
 				return err
 			}
-			item.URL = sameForm(commentLink, item.URL)
+			item.URL = github.CommentLink(target.Repository, pr.Number, item.URL)
 			result.Comments = append(result.Comments, item)
 			return nil
 		}},
@@ -200,7 +162,7 @@ func (s *Service) PRFeedback(ctx context.Context, run Execution, target PRTarget
 			if err := json.Unmarshal(raw, &item); err != nil {
 				return err
 			}
-			item.URL = sameForm(commentLink, item.URL)
+			item.URL = github.CommentLink(target.Repository, pr.Number, item.URL)
 			result.ReviewComments = append(result.ReviewComments, item)
 			return nil
 		}},

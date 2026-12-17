@@ -140,6 +140,9 @@ type Server struct {
 	Follow func(ctx context.Context, runID string)
 	// View is the member's latest view context.
 	View func() protocol.AssistantViewContextResult
+	// Refused, when set, refuses a call before any other check while it
+	// returns an error for its method.
+	Refused func(method string) *protocol.Error
 	// Delegates reports whether the member uses grants (store.DelegateEngaged);
 	// question.answer is refused to anyone else. Nil refuses it.
 	Delegates func(ctx context.Context) (bool, error)
@@ -341,6 +344,12 @@ func (s *Server) noted(ctx context.Context, req protocol.Request) (json.RawMessa
 // serveCall runs req and names the ended session a successful run.resume
 // reopened.
 func (s *Server) serveCall(ctx context.Context, req protocol.Request) (json.RawMessage, *protocol.Error, string) {
+	if s.Refused != nil {
+		if rpcErr := s.Refused(req.Method); rpcErr != nil {
+			slog.Info("assistant tool", "method", req.Method, "outcome", "refused")
+			return nil, rpcErr, ""
+		}
+	}
 	if s.Offered != nil && !slices.Contains(s.Offered, req.Method) {
 		slog.Info("assistant tool", "method", req.Method, "tier", "none", "outcome", "not_offered")
 		return nil, &protocol.Error{Code: protocol.CodeMethodNotFound,
