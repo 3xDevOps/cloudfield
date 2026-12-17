@@ -800,11 +800,6 @@ func TestSupersededReportStartsNoTurn(t *testing.T) {
 		if _, err = f.db.RecordMemberEvent(f.ctx, e); err != nil {
 			t.Fatal(err)
 		}
-		// The session's next change must be later than its report, on a
-		// clock of any resolution.
-		for !time.Now().UTC().After(e.CreatedAt) {
-			time.Sleep(time.Millisecond)
-		}
 		return e
 	}
 	later := time.Now().Add(time.Hour)
@@ -836,6 +831,97 @@ func TestSupersededReportStartsNoTurn(t *testing.T) {
 	}
 	if state, _, _ := f.state(open); state != MemberEventHandled {
 		t.Fatalf("a report the session moved past = %s after a reading; want handled", state)
+	}
+}
+
+// Only a change of status, or of reason while the session needs attention,
+// moves a report past. A relabel, a review change, opening the session and
+// an activity change raise its status sequence number and leave the report
+// open.
+func TestOnlyAStatusChangeMovesAReportPast(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		status     domain.RunStatus
+		reason     string
+		keep       []func(f *wakeFixture, run domain.RunID) error
+		past       domain.RunStatus
+		pastReason string
+	}{
+		"finished": {domain.RunCompleted, "", []func(*wakeFixture, domain.RunID) error{
+			func(f *wakeFixture, run domain.RunID) error {
+				_, err := f.db.UpdateRunStatus(f.ctx, run, domain.RunCompleted, "kept after its retention", "", nil, nil)
+				return err
+			},
+			func(f *wakeFixture, run domain.RunID) error {
+				_, _, err := f.db.SetRunReview(f.ctx, run, domain.ReviewLater, domain.ReviewReady)
+				return err
+			},
+			func(f *wakeFixture, run domain.RunID) error {
+				_, err := f.db.ClearRunOutcomeUnseen(f.ctx, run, f.member.ID)
+				return err
+			},
+			func(f *wakeFixture, run domain.RunID) error {
+				_, err := f.db.ClearRunFinishUnopened(f.ctx, run)
+				return err
+			},
+		}, domain.RunRunning, ""},
+		"blocked": {domain.RunNeedsAttention, "blocked: the tests need a database", []func(*wakeFixture, domain.RunID) error{
+			func(f *wakeFixture, run domain.RunID) error {
+				_, err := f.db.UpdateRunStatus(f.ctx, run, domain.RunNeedsAttention, "blocked: the tests need a database", domain.ActivityWaiting, nil, nil)
+				return err
+			},
+		}, domain.RunRunning, ""},
+		"blocked, then a new reason": {domain.RunNeedsAttention, "blocked: the tests need a database", []func(*wakeFixture, domain.RunID) error{
+			func(f *wakeFixture, run domain.RunID) error {
+				_, err := f.db.UpdateRunStatus(f.ctx, run, domain.RunNeedsAttention, "blocked: the tests need a database", domain.ActivityWaiting, nil, nil)
+				return err
+			},
+		}, domain.RunNeedsAttention, "needs-input: which database?"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newWakeStoreFixture(t)
+			stamp, err := f.db.FinishRunReported(f.ctx, f.run.ID, c.status, c.reason, "", nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e := &MemberEvent{MemberID: f.member.ID, NeedKey: domain.ReportNeed(f.run.ID, stamp.StatusSeq), Kind: "report", State: MemberEventOpen,
+				RunID: f.run.ID, TreeRoot: f.run.ID, Level: "own", Priority: BlockingPriority, CreatedAt: wakeT0,
+				Payload: MemberEventPayload{WorkspaceID: f.ws.ID}}
+			if _, err = f.db.RecordMemberEvent(f.ctx, e); err != nil {
+				t.Fatal(err)
+			}
+			seq := stamp.StatusSeq
+			later := time.Now().Add(time.Hour)
+			for i, keep := range c.keep {
+				if err = keep(f, f.run.ID); err != nil {
+					t.Fatal(err)
+				}
+				run, gerr := f.db.GetRun(f.ctx, f.run.ID)
+				if gerr != nil {
+					t.Fatal(gerr)
+				}
+				if run.StatusSeq <= seq {
+					t.Fatalf("change %d left the status sequence number at %d; want above %d", i, run.StatusSeq, seq)
+				}
+				seq = run.StatusSeq
+				if err = f.db.SettleGoneRunNeeds(f.ctx, f.member.ID, f.run.ID, nil, later); err != nil {
+					t.Fatal(err)
+				}
+				if state, _, _ := f.state(e); state != MemberEventOpen {
+					t.Fatalf("report after change %d = %s; want open", i, state)
+				}
+			}
+			if _, err = f.db.UpdateRunStatus(f.ctx, f.run.ID, c.past, c.pastReason, "", nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			if err = f.db.SettleGoneRunNeeds(f.ctx, f.member.ID, f.run.ID, nil, later); err != nil {
+				t.Fatal(err)
+			}
+			if state, _, _ := f.state(e); state != MemberEventHandled {
+				t.Fatalf("report after a status change = %s; want handled", state)
+			}
+		})
 	}
 }
 
