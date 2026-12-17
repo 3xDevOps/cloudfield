@@ -234,7 +234,7 @@ func (c *Client) send(ctx context.Context, text string, steer bool) error {
 		if ctx.Err() != nil || c.closed() {
 			// Unanswered, the steer may still be applied, and a start
 			// would then submit the text a second time.
-			return fmt.Errorf("codex app-server: steer the running turn: %w", err)
+			return fmt.Errorf("codex app-server: steer the running turn: %s", c.logged(ctx, "steer the running turn", err))
 		}
 		// The turn ended before the steer reached it.
 		if thread, err = c.Conversation(ctx); err != nil {
@@ -242,7 +242,12 @@ func (c *Client) send(ctx context.Context, text string, steer bool) error {
 		}
 	}
 	if _, err = acp.SendRequest[json.RawMessage](c.conn, ctx, "turn/start", map[string]any{"threadId": thread, "input": input}); err != nil {
-		return fmt.Errorf("codex app-server: start a turn: %w", err)
+		failure := c.logged(ctx, "start a turn", err)
+		// Codex answered, refusing the turn.
+		if ctx.Err() == nil && !c.closed() {
+			return fmt.Errorf("%w: %s", ErrNoConversation, failure)
+		}
+		return fmt.Errorf("codex app-server: start a turn: %s", failure)
 	}
 	return nil
 }
@@ -355,14 +360,19 @@ func (c *Client) Conversation(ctx context.Context) (string, error) {
 	case errors.Is(ctx.Err(), context.Canceled):
 		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, ctx.Err())
 	case err != nil:
-		// The refusal is shown to everyone in the workspace, and Codex's
-		// message and data can name paths and people.
-		slog.Warn("codex app-server: find the main conversation", "error", err)
-		return "", fmt.Errorf("%w: %s", ErrNoConversation, c.failure(ctx, err))
+		return "", fmt.Errorf("%w: %s", ErrNoConversation, c.logged(ctx, "find the main conversation", err))
 	case len(found) != 1:
 		return "", ErrNoConversation
 	}
 	return found[0], nil
+}
+
+// logged logs a failure to do what and returns only its kind: a message's
+// row is shown to everyone in the workspace, and Codex's message and data
+// can name threads, paths and people.
+func (c *Client) logged(ctx context.Context, what string, err error) string {
+	slog.Warn("codex app-server: "+what, "error", err)
+	return c.failure(ctx, err)
 }
 
 // failure names the kind of a request's failure, and nothing Codex wrote.

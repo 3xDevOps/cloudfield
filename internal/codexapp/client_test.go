@@ -411,6 +411,20 @@ func TestARefusalShowsOnlyTheCodeOfCodexsError(t *testing.T) {
 	}
 }
 
+// A turn Codex refuses was not sent, and the refusal names only its code,
+// not Codex's message with the thread.
+func TestATurnCodexRefusesIsNotSentAndNamesOnlyItsCode(t *testing.T) {
+	srv := codexmock.New()
+	c, _ := dial(t, srv, "")
+	srv.StartThread("main", false, "")
+	waitThread(t, c)
+	srv.FailStarts()
+	err := c.Send(t.Context(), "hello")
+	if want := codexapp.ErrNoConversation.Error() + ": Codex answered error -32600"; err == nil || err.Error() != want || !errors.Is(err, domain.ErrPromptNotSent) {
+		t.Fatalf("Send of a turn Codex refuses = %v, want %q", err, want)
+	}
+}
+
 // A steer whose answer the closing connection loses may have reached Codex,
 // so it does not read as not sent.
 func TestASteerCutOffByTheConnectionIsNotNotSent(t *testing.T) {

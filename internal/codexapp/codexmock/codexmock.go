@@ -46,6 +46,8 @@ type Server struct {
 	failSteer bool
 	// silentSteer applies a turn/steer and never answers it.
 	silentSteer bool
+	// failStart refuses every turn/start as one for an unloaded thread.
+	failStart bool
 	// silentList leaves every thread/loaded/list unanswered, as a frozen
 	// app-server does.
 	silentList bool
@@ -77,6 +79,14 @@ func (s *Server) SilentSteers() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.silentSteer = true
+}
+
+// FailStarts refuses every later turn/start as Codex refuses one for a
+// thread that unloaded.
+func (s *Server) FailStarts() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failStart = true
 }
 
 // SilentLists leaves every later thread/loaded/list unanswered.
@@ -178,7 +188,7 @@ func (s *Server) answer(method string, raw json.RawMessage) (any, string) {
 		}
 		return map[string]any{"data": []any{map[string]any{"id": last.id, "status": last.status, "items": items}}}, ""
 	case "turn/start":
-		if t == nil {
+		if t == nil || s.failStart {
 			return nil, "thread not found: " + p.ThreadID
 		}
 		if n := len(t.turns); n > 0 && t.turns[n-1].status == "inProgress" {
