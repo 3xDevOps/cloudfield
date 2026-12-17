@@ -109,11 +109,13 @@ words), `server` (Cloudfield's own records), `own` (your sessions), `team`
 CI or a tool's error). A new Claude Code conversation with the server
 option `assistant-sandbox` on starts at `server`; any other conversation
 starts at `outside`. A level only goes down until **New conversation**.
+While `assistant-memory` is on, every conversation counts as outside; the
+levels above apply once `assistant-sandbox` can be on with it.
 
 - At `person`, `server` or `own`, a write lands in its folder and the
   Assistant can change or retire an entry you kept. A conversation at
-  `own` that read one session tree scopes the entry to that session's
-  workspace.
+  `own` that read one session tree scopes a new entry to that session's
+  workspace while you reach it; otherwise its write counts as `outside`.
 - At `team` or `outside`, a write lands in **Quarantined**: never loaded
   and never shared until you keep it, and the Assistant cannot change or
   retire an entry you kept. Open it from **Review** or the Quarantined
@@ -122,9 +124,8 @@ starts at `outside`. A level only goes down until **New conversation**.
 The Assistant's own memory write, retire and rule request never ask with
 a card at any level; what they may do at a level is the list above.
 
-Reading an entry, or a search that returns it, lowers the conversation to
-the entry's level. **Undo** on a chip works for 24 hours and only while
-the entry has not changed since.
+**Undo** on a chip works for 24 hours and only while the entry has not
+changed since.
 
 After the Assistant reads an entry in Private, every action in that
 conversation asks with a card that reads `This conversation has read a

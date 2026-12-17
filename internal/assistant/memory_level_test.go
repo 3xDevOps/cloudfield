@@ -85,7 +85,7 @@ func (a *askedCards) list() []string {
 	return slices.Clone(a.methods)
 }
 
-func serveLevels(t *testing.T, f *memFixture, mc *memberCtx, start *contextlevel.Seen) levelSocket {
+func serveLevels(t *testing.T, f *memFixture, mc *memberCtx, start *contextlevel.Seen, mods ...func(*tools.Server)) levelSocket {
 	t.Helper()
 	ls := levelSocket{path: filepath.Join(t.TempDir(), "a.sock"), ref: contextlevel.Ref{Member: mc.m.id, Kind: contextlevel.KindConversation, Generation: 1},
 		asked: &askedCards{}}
@@ -101,6 +101,9 @@ func serveLevels(t *testing.T, f *memFixture, mc *memberCtx, start *contextlevel
 			t.Fatal(err)
 		}
 		f.svc.levelTools(srv, ls.ref)
+	}
+	for _, mod := range mods {
+		mod(srv)
 	}
 	ln, err := net.Listen("unix", ls.path)
 	if err != nil {
@@ -424,6 +427,16 @@ func TestRememberFollowsTheConversationsLevel(t *testing.T) {
 // write lands quarantined, the retire of a kept entry is refused and the
 // rule request waits for Save rule.
 func TestOwnWritesFromALowConversationRaiseNoCard(t *testing.T) {
+	ownWritesRaiseNoCard(t)
+}
+
+// So do they in a conversation marked as one that read outside text.
+func TestOwnWritesFromAMarkedConversationRaiseNoCard(t *testing.T) {
+	ownWritesRaiseNoCard(t, func(srv *tools.Server) { srv.Marked = func(context.Context) bool { return true } })
+}
+
+func ownWritesRaiseNoCard(t *testing.T, mods ...func(*tools.Server)) {
+	t.Helper()
 	for _, level := range []contextlevel.Level{contextlevel.Team, contextlevel.Outside} {
 		f := newStoreMemFixture(t)
 		f.svc.cfg.Sandbox = true
@@ -440,7 +453,7 @@ func TestOwnWritesFromALowConversationRaiseNoCard(t *testing.T) {
 		f.a.mu.Lock()
 		f.a.msg.Text = words
 		f.a.mu.Unlock()
-		ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: level, Method: "start"})
+		ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: level, Method: "start"}, mods...)
 		if !mustSocketLevel(t, f.a.c).srv.LevelGate {
 			t.Fatal("the socket's level gate is off with the sandbox option on")
 		}
