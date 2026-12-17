@@ -78,7 +78,7 @@ func (e *Engine) Landed(ctx context.Context, ws domain.WorkspaceID, base, tip st
 	if seen.landed || seen.through == baseTip {
 		return seen.landed, nil
 	}
-	landed, through, err := e.landedSince(ctx, repo, baseTip, tip, seen.through)
+	landed, through, err := e.landedSince(ctx, repo, baseTip, tip, seen.through, true)
 	if through != "" {
 		e.landed.put(key, landedSeen{through: through, landed: landed})
 	}
@@ -93,8 +93,9 @@ func (e *Engine) Landed(ctx context.Context, ws domain.WorkspaceID, base, tip st
 var errNoMergeTree = errors.New("gitengine: git merge-tree has no --write-tree")
 
 // landedSince tries the tip of the base branch, then its commits after
-// from, oldest first, and returns the last one it tried.
-func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, from string) (bool, string, error) {
+// from, oldest first, and returns the last one it tried. An empty diff is
+// enough to close a session without a warning, not to retire a local branch.
+func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, from string, acceptEmpty bool) (bool, string, error) {
 	if e.isAncestorGit(ctx, repo, tip, baseTip) {
 		return true, baseTip, nil
 	}
@@ -111,7 +112,7 @@ func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, from strin
 		return false, "", err
 	}
 	if changed == "" {
-		return true, baseTip, nil
+		return acceptEmpty, baseTip, nil
 	}
 	// A base branch rewritten since from starts over at the fork.
 	if from == "" || !e.isAncestorGit(ctx, repo, from, baseTip) {

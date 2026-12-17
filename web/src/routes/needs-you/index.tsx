@@ -516,10 +516,12 @@ function AttentionCard({ item }: { item: AttentionItem }) {
         meta={item.since && <RelativeTime at={item.since} compact />}
         description={(
           <>
-            <span className="text-text">
-              {/* A browser breaks lines after hyphens: a git command a reason names stays on one line, so it reads and copies whole. */}
-              {reason.split(/(git [a-z-]+(?: -[^\s,]+)+)/).map((part, i) => (i % 2 ? <span key={i} className="whitespace-nowrap">{part}</span> : part))}
-            </span>
+            {item.kind === 'checkout-kept' ? <Clamped className="max-h-[3lh]"><span className="text-text">{reason}</span></Clamped> : (
+              <span className="text-text">
+                {/* A browser breaks lines after hyphens: a git command a reason names stays on one line, so it reads and copies whole. */}
+                {reason.split(/(git [a-z-]+(?: -[^\s,]+)+)/).map((part, i) => (i % 2 ? <span key={i} className="whitespace-nowrap">{part}</span> : part))}
+              </span>
+            )}
             {detail && (
               <Clamped className="mt-1.5 max-h-[5lh]"><CodeBlock className="whitespace-pre-wrap">{detail}</CodeBlock></Clamped>
             )}

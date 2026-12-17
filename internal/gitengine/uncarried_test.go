@@ -382,6 +382,96 @@ func TestACheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 	}
 }
 
+func TestCheckoutAfterSwitchingBranches(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		kept string
+	}{
+		{"squash followed by another change to the same file", ""},
+		{"not merged", "local branch"},
+		{"empty change", "local branch"},
+		{"never published by this session", "local branch"},
+		{"another local commit", "local branch"},
+		{"stash too", "a stash"},
+		{"base rewritten after close check", "local branch"},
+		{"cannot save original", "save the session's earlier commits"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			e, _, repo := boundEngine(t)
+			checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "preview", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			git := func(args ...string) string {
+				t.Helper()
+				return runCheckoutGit(t, checkout, append(strings.Fields(testAuthor), args...)...)
+			}
+			base := git("rev-parse", "HEAD")
+			if tc.name == "empty change" {
+				git("commit", "--allow-empty", "-m", "checkpoint")
+			} else {
+				commitRandom(t, checkout, "preview", 20)
+				commitRandom(t, checkout, "fix", 20)
+			}
+			old := git("rev-parse", "HEAD")
+			if tc.name == "never published by this session" {
+				// The objects are even in the workspace, but not from this session.
+				git("push", repo, "HEAD:refs/heads/temp")
+				runCheckoutGit(t, repo, "update-ref", "-d", "refs/heads/temp")
+			} else if _, err = e.PublishRunBranch(ctx, "run1"); err != nil {
+				t.Fatal(err)
+			}
+			git("switch", "-c", "port-controls", base)
+			if tc.name != "not merged" && tc.name != "empty change" {
+				git("merge", "--squash", branch)
+				git("commit", "-m", "squash preview")
+				commitRandom(t, checkout, "preview", 40)
+				git("push", repo, "HEAD:main")
+			}
+			switch tc.name {
+			case "another local commit":
+				git("switch", branch)
+				commitRandom(t, checkout, "draft", 20)
+				git("switch", "port-controls")
+			case "stash too":
+				git("rm", "fix")
+				git("stash")
+			case "base rewritten after close check":
+				if landed, err := e.Landed(ctx, "ws1", "main", old); !landed || err != nil {
+					t.Fatalf("close check = %v, %v", landed, err)
+				}
+				runCheckoutGit(t, repo, "update-ref", "refs/heads/main", base)
+			case "cannot save original":
+				runCheckoutGit(t, repo, "update-ref", "refs/aether/landed/run1", base)
+			}
+			latest := commitRandom(t, checkout, "ports", 20)
+			err = endCheckout(t, e, ctx, "run1")
+			if got := runCheckoutGit(t, repo, "rev-parse", branch); got != latest {
+				t.Fatalf("workspace branch = %s, want second tip %s", got, latest)
+			}
+			_, statErr := os.Stat(checkout)
+			if tc.kept != "" {
+				if !errors.Is(err, ErrCheckoutKept) || !strings.Contains(err.Error(), tc.kept) || statErr != nil {
+					t.Fatalf("removal = %v, stat = %v; want kept for %q", err, statErr, tc.kept)
+				}
+				if tc.name == "stash too" && strings.Contains(err.Error(), "local branch") {
+					t.Fatalf("an already saved branch still asks for attention: %v", err)
+				}
+				return
+			}
+			if err != nil || !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("removal = %v, stat = %v; want checkout gone", err, statErr)
+			}
+			runCheckoutGit(t, repo, "reflog", "expire", "--expire=now", "--all")
+			runCheckoutGit(t, repo, "gc", "--prune=now")
+			if got := runCheckoutGit(t, repo, "log", "-2", "--format=%s", old); got != "fix\npreview" {
+				t.Fatalf("original history after gc = %q", got)
+			}
+		})
+	}
+}
+
 // A check that could not run keeps the checkout for the check's failure as
 // a person reads it, without the server's steps before it.
 func TestACheckThatDidNotRunKeepsItsFailureReadable(t *testing.T) {

@@ -36,7 +36,7 @@ function useRunWorkflow(run: RunRecord): WorkflowNode {
 
 export function WorkflowChip({ run, open, onToggle }: { run: RunRecord; open: boolean; onToggle: (opener: HTMLElement) => void }) {
   const tree = useRunWorkflow(run)
-  const shown = useRunPresentation(run)
+  const shown = useRunPresentation(run, 'header')
   const checks = usePullRequest(run, false).feedback?.checks
   const { state } = tree
   const label = headerStateName(run, shown)

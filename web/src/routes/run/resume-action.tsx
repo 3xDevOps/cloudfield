@@ -20,12 +20,18 @@ import { isTerminal, type RunRecord } from '@/store/runs'
 
 const resumeIDs = new Set(['resume', 'resume-with-parent', 'resume-detached'])
 
+export interface ResumeAction {
+  label: string
+  act: () => void
+  disabled: boolean
+}
+
 /**
  * Resume for an ended session or an open one with no sandbox or one being released. A refusal stays above the message
  * box, or in the Terminal view's row, until the next press or Dismiss; where neither is on screen (`inline` false) it is
  * a toast.
  */
-export function useResumeAction(run: RunRecord, inline = true): { action: { label: string; act: () => void; disabled: boolean } | null } {
+export function useResumeAction(run: RunRecord, inline = true): { action: ResumeAction | null } {
   const paused = useStore((s) => s.pausedRuns[run.id])
   const predicting = useStore((s) => Boolean(s.predicting[run.id]))
   const members = useStore((s) => s.members)

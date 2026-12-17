@@ -23,7 +23,7 @@ import { useIsMobile } from '@/lib/breakpoints'
 import { useClock } from '@/lib/clock'
 import { errorSentence, formatBytes, message, nearDiskLimit } from '@/lib/format'
 import { memberName, resolveMember } from '@/lib/member-name'
-import { agentNotRunning, needsYou } from '@/lib/needs-you'
+import { agentNotRunning, keptCheckout, needsYou } from '@/lib/needs-you'
 import { plainReason } from '@/lib/reasons'
 import { stateTone } from '@/lib/status'
 import type { KnowledgeDelivery, KnowledgeDeliveryLine, KnowledgeDeliveryResult, RoomMessage, RunDisk, RunDiskParts } from '@/lib/types'
@@ -645,7 +645,7 @@ function ConditionCard({ run, shown, agent, nav }: { run: RunRecord; shown: RunV
   // A phone's Details sheet covers the header, and with it the header's Resume.
   const resume = useResumeAction(run, false).action
   const mobile = useIsMobile()
-  const action = usePrimaryAction(run, shown, agent, nav) ?? (mobile ? resume : null)
+  const action = usePrimaryAction(run, shown, agent, nav) ?? (mobile && !keptCheckout(run) ? resume : null)
   if (!condition) return <p className="text-ui-sm text-muted">Nothing is waiting on you.</p>
   const lost = condition === 'conversation'
   const shell = agentNotRunning(run)
@@ -684,6 +684,7 @@ export function RunDetails({ run, shown, agent, agentName, room, nav, inset, not
   const now = useClock()
   const condition = useStore((s) => needsYou(run, stateContextOf(s, now))?.id)
   const presented = useRunPresentation(run)
+  const showNeeds = waiting > 0 || (condition ? condition !== 'checkout-kept' : run.status !== 'merged' && !keptCheckout(run))
   return (
     <div className="flex flex-col">
       {room.error && !room.errorFromComposer && (
@@ -692,11 +693,13 @@ export function RunDetails({ run, shown, agent, agentName, room, nav, inset, not
           <Button size="sm" variant="ghost" onClick={room.clearError}>Dismiss</Button>
         </div>
       )}
-      <Section id="details-needs-you" title="Needs you" count={waiting} inset={inset}>
-        {waiting > 0
-          ? <NeedsYouCards run={run} agent={agent} room={room} nav={nav} docked={shown.includes('session')} />
-          : <ConditionCard run={run} shown={shown} agent={agent} nav={nav} />}
-      </Section>
+      {showNeeds && (
+        <Section id="details-needs-you" title="Needs you" count={waiting} inset={inset}>
+          {waiting > 0
+            ? <NeedsYouCards run={run} agent={agent} room={room} nav={nav} docked={shown.includes('session')} />
+            : <ConditionCard run={run} shown={shown} agent={agent} nav={nav} />}
+        </Section>
+      )}
       <WaitConditions run={run} inset={inset} />
       <RunBranches run={run} pullRequest={pullRequest} nav={nav} inset={inset} />
       <ChildRuns run={run} inset={inset} />

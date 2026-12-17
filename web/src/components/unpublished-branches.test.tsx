@@ -3,6 +3,7 @@ import { UnpublishedBranches } from '@/components/unpublished-branches'
 import { api } from '@/lib/api'
 import type * as apiModule from '@/lib/api'
 import type { PublishRefusal, Run } from '@/lib/types'
+import { useResumeAction } from '@/routes/run/resume-action'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
 import { alice, run, serverInfo, workspace } from '@/test/fixtures'
@@ -35,7 +36,7 @@ function show(refusals: PublishRefusal[], role: 'admin' | 'viewer' = 'admin', fi
   })
   function Box() {
     const current = useStore((s) => s.runs.run_1)
-    return <UnpublishedBranches run={current} />
+    return <UnpublishedBranches run={current} resume={useResumeAction(current).action} />
   }
   return render(<Box />)
 }
@@ -125,17 +126,19 @@ describe('UnpublishedBranches', () => {
     expect(screen.queryByRole('button', { name: 'Publish again' })).toBeNull()
   })
 
-  it('titles a kept checkout as kept, shows the reason without the server\'s prefix and copies the whole error, with no Publish again', async () => {
+  it('summarizes a local stash and discloses and copies the whole error, with no Publish again', async () => {
     const reason = 'Cloudfield keeps the session\'s checkout for what it holds, and publishing again does not change that.'
-    const error = 'gitengine: keep the checkout of session run_1, which holds work its branch lacks: it holds work a commit cannot carry: a stash'
+    const error = 'gitengine: keep the checkout of session run_1, which holds work its branch lacks: it holds work a commit cannot carry: a stash ("stash@{0}")'
     const copy = vi.fn(async () => undefined)
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: copy }, configurable: true })
     show([{ ...publishFailed, outcome: 'checkout-kept', head: '', error, retry: false, retry_reason: reason }])
     expect(said()).toMatch(/^Checkout kept/)
     expect(said()).not.toContain('Branch not published')
-    expect(said()).toContain('The session\'s checkout holds work that branch cloudfield/run-export-1 lacks, so Cloudfield keeps it:')
-    expect(screen.getByRole('status').querySelector('pre')?.textContent).toBe('it holds work a commit cannot carry: a stash')
-    expect(said()).toContain('Resume starts a new sandbox with this checkout. Discard deletes it and that work.')
+    expect(screen.queryByRole('button', { name: 'Copy error' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Checkout kept.*local stash/ }))
+    expect(said()).toContain('Session branch: cloudfield/run-export-1')
+    expect(screen.getByRole('status').querySelector('pre')?.textContent).toBe(error)
+    expect(said()).toContain('Discard deletes all kept checkouts and any work saved only there.')
     expect(said()).not.toContain(reason)
     expect(screen.queryByRole('button', { name: 'Publish again' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Copy error' }))
@@ -143,9 +146,29 @@ describe('UnpublishedBranches', () => {
     Reflect.deleteProperty(navigator, 'clipboard')
   })
 
-  it('trims the shorter prefix of a checkout kept for objects the server refused', () => {
-    show([{ ...publishFailed, outcome: 'checkout-kept', head: '', error: 'gitengine: keep the checkout of session run_1: objects refused: too large', retry: false }])
-    expect(screen.getByRole('status').querySelector('pre')?.textContent).toBe('objects refused: too large')
+  it('groups same-named branches and keeps each error when a publish also failed', () => {
+    const kept = { ...publishFailed, outcome: 'checkout-kept', kept: true, retry: false } as const
+    const errors = ['gitengine: keep the checkout of session run_1: objects refused: too large', 'the check did not run: disk full']
+    show([...errors.map((error) => ({ ...kept, error })), publishFailed])
+    const button = screen.getByRole('button', { name: /Checkout kept.*2 repositories/ })
+    fireEvent.click(button)
+    const panel = document.getElementById(button.getAttribute('aria-controls')!)!
+    expect([...panel.querySelectorAll('pre')].map((p) => p.textContent)).toEqual(errors)
+    expect(screen.getByRole('button', { name: 'Resume' })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Discard…' })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Publish again' })).toBeDefined()
+  })
+
+  it('distinguishes the local tip from the same-named session branch and does not promote git output to a finding', () => {
+    const branch = 'cloudfield/retry'
+    const error = `it holds work a commit cannot carry: local branch "${branch}" at ${'1234abcd'.repeat(5)}, which no branch or tag of the workspace holds`
+    const kept = { ...publishFailed, branch, outcome: 'checkout-kept', kept: true, retry: false, error } as const
+    show([kept])
+    expect(screen.getByRole('button', { name: /local branch points to 1234abcd.*No workspace branch or tag/ })).toBeDefined()
+    cleanup()
+    show([{ ...kept, error: `git failed: ${error}` }])
+    expect(screen.getByRole('button', { name: /may contain work missing from the workspace/ })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Resume' })).toBeDefined()
   })
 
   it('shows why the VM of the last end did not boot, from that end\'s note, and not an earlier end\'s', async () => {
@@ -158,6 +181,7 @@ describe('UnpublishedBranches', () => {
     } as never)
     const error = 'gitengine: keep the checkout of session run_1, which holds work its branch lacks: its VM is gone and stopped before the session\'s final commit'
     show([{ ...publishFailed, outcome: 'checkout-kept', head: '', error, retry: false }], 'admin', { started_at: '2026-08-14T10:00:00Z' })
+    fireEvent.click(screen.getByRole('button', { name: /Checkout kept/ }))
     await waitFor(() => expect(said()).toContain('The VM did not boot: boot: no space left on device'))
     expect(screen.getByText('boot: no space left on device').tagName).toBe('CODE')
     expect(api.workspaceTimeline).toHaveBeenCalledWith({ workspace_id: workspace.id, run_id: 'run_1', types: ['workspace.timeline'], newest: true })

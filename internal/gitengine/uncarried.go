@@ -359,8 +359,8 @@ func (e *Engine) worktreeDirty(ctx context.Context, key domain.RunID, checkout, 
 
 // CheckUncarried records, in the store of run's checkout and of each of its
 // extra repositories, what the checkout holds that a commit of it cannot
-// carry and no branch or tag of the workspace holds, for RemoveRunCheckout
-// to keep the checkout; it clears the record of a checkout that holds
+// carry and the workspace has not saved, for RemoveRunCheckout to keep
+// the checkout; it clears the record of a checkout that holds
 // nothing more. A checkout in a VM is listed by its guest, so the VM must
 // run; one whose VM the runtime no longer has is left as it is. A check
 // that cannot run is recorded as the reason to keep the checkout and
@@ -381,7 +381,7 @@ func (e *Engine) CheckUncarried(ctx context.Context, run domain.RunID) error {
 }
 
 // uncarried is what key's checkout holds that a commit cannot carry and no
-// branch or tag of its workspace holds. checked is false for a checkout
+// ref of its workspace safely holds. checked is false for a checkout
 // cleanup removes whatever it holds, one that is gone, and one whose VM the
 // runtime no longer has, which keeps what an earlier check recorded.
 func (e *Engine) uncarried(ctx context.Context, key domain.RunID) (found []UncarriedWork, checked bool, err error) {
@@ -419,13 +419,94 @@ func (e *Engine) uncarried(ctx context.Context, key domain.RunID) (found []Uncar
 	} else if err != nil {
 		return nil, true, err
 	}
-	return slices.DeleteFunc(found, func(w UncarriedWork) bool {
+	found = slices.DeleteFunc(found, func(w UncarriedWork) bool {
 		if !validObjectID(w.Commit) {
 			return false
 		}
-		held, _ := e.git(ctx, repo, "for-each-ref", "--count=1", "--format=%(refname)", "--contains", w.Commit, "refs/heads/", "refs/tags/")
+		refs := []string{"for-each-ref", "--count=1", "--format=%(refname)", "--contains", w.Commit, "refs/heads/", "refs/tags/"}
+		if w.Kind == uncarriedBranch {
+			refs = append(refs, landedRef(key, w.Commit))
+		}
+		held, _ := e.git(ctx, repo, refs...)
 		return held != ""
-	}), true, nil
+	})
+	found, err = e.saveLandedBranches(ctx, key, meta, repo, found)
+	return found, true, err
+}
+
+func landedRef(key domain.RunID, tip string) string {
+	return "refs/aether/landed/" + string(key) + "/" + tip
+}
+
+// Switching branches in a checkout moves the workspace session branch to
+// the new HEAD. After a squash the old tip is on neither branch. Only the
+// server's own publish log can establish that this exact tip was published;
+// neither a local branch name nor the session's close outcome can.
+func (e *Engine) saveLandedBranches(ctx context.Context, key domain.RunID, meta runMeta, repo string, found []UncarriedWork) ([]UncarriedWork, error) {
+	// A candidate becomes safe to drop only when the pin transaction succeeds.
+	candidates := make(map[string]bool)
+	for _, w := range found {
+		if w.Kind == uncarriedBranch && validObjectID(w.Commit) {
+			candidates[w.Commit] = false
+		}
+	}
+	if len(candidates) == 0 {
+		return found, nil
+	}
+	base, err := workspaceBranchRef(meta.BaseBranch)
+	if err != nil {
+		return found, nil
+	}
+	at := readRefBestEffort(ctx, e, repo, base)
+	if at == "" {
+		return found, nil
+	}
+	log, err := e.git(ctx, repo, "reflog", "show", "-n", "1024", "--format=%H %gs", "refs/heads/"+meta.Branch, "--")
+	if err != nil {
+		return found, err
+	}
+	var saved []string
+	for line := range strings.SplitSeq(log, "\n") {
+		id, message, _ := strings.Cut(line, " ")
+		if matched, ok := candidates[id]; !ok || matched || message != publishMessage(key) {
+			continue
+		}
+		// The close check's cache may predate a rewrite of the base.
+		landed, _, err := e.landedSince(ctx, repo, at, id, "", false)
+		if err != nil {
+			return found, err
+		}
+		if landed {
+			candidates[id] = true
+			saved = append(saved, id)
+		} else {
+			delete(candidates, id)
+		}
+	}
+	if len(saved) == 0 {
+		return found, nil
+	}
+	// Keep the original commits as well as the merged changes. The reflog
+	// expires, and the evidence prune can run between the walk and this pin.
+	release, err := e.fenceRepo(ctx, repo)
+	if err != nil {
+		return found, err
+	}
+	defer release()
+	args := append([]string{"--no-replace-objects", "rev-list", "--objects", "--quiet"}, saved...)
+	if _, err = e.git(ctx, repo, append(args, "--not", "--branches", "--tags")...); err != nil {
+		return found, err
+	}
+	lines := []string{"verify " + base + " " + at}
+	for _, tip := range saved {
+		lines = append(lines, "update "+landedRef(key, tip)+" "+tip)
+	}
+	if err = e.updateRefs(ctx, repo, "", lines...); err != nil {
+		return found, fmt.Errorf("gitengine: save the session's earlier commits: %w", err)
+	}
+	return slices.DeleteFunc(found, func(w UncarriedWork) bool {
+		return w.Kind == uncarriedBranch && candidates[w.Commit]
+	}), nil
 }
 
 // recordUncarried writes found, and failure when the check failed or ran
