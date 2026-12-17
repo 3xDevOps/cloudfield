@@ -254,8 +254,8 @@ const NoCheckoutOrigin = os.DevNull
 
 // SetCheckoutOrigin configures a fresh clone or prepared VM disk, never
 // a kept checkout. A workspace branch under origin/ need not be the
-// selected source branch. If its tip differs, leave the comparison on
-// the captured commit until an actual fetch supplies the tracking ref.
+// selected source branch. Keep advances from the captured commit so a
+// recreated checkout still excludes upstream work it already integrated.
 func SetCheckoutOrigin(git func(...string) (string, error), origin, baseBranch, base string) error {
 	if origin == NoCheckoutOrigin {
 		// First boot may retry after removing the remote.
@@ -273,8 +273,10 @@ func SetCheckoutOrigin(git func(...string) (string, error), origin, baseBranch, 
 			return err
 		}
 		if name, tip, _ := strings.Cut(line, " "); name == ref && tip != base {
-			if _, err = git("update-ref", "--no-deref", "-d", ref, tip); err != nil {
-				return err
+			if _, ancestorErr := git("merge-base", "--is-ancestor", base, tip); ancestorErr != nil {
+				if _, err = git("update-ref", "--no-deref", "-d", ref, tip); err != nil {
+					return err
+				}
 			}
 		}
 	}

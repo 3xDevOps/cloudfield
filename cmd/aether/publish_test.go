@@ -171,11 +171,25 @@ func TestPublishOpensANewPullRequestWhenTheFoundOneWasClosed(t *testing.T) {
 	}
 }
 
+func TestPublishAlreadyMergedTipDoesNotRecreateBranchOrPR(t *testing.T) {
+	c, replies := publishControl(t, nil)
+	replies[protocol.MethodRunPRStatus].answer(protocol.RunPRStatusResult{PullRequest: &protocol.RunPullRequest{
+		Number: 12, State: "merged", URL: "https://github.com/acme/api/pull/12", HeadOID: "1a2b3c4d5e6f",
+	}})
+	var out bytes.Buffer
+	if err := publish(c, &out, &bytes.Buffer{}, "r1", publishOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "pull request #12 is merged: https://github.com/acme/api/pull/12\n" || replies[protocol.MethodRunGitPush].params() != nil || replies[protocol.MethodRunPRCreate].params() != nil {
+		t.Fatalf("publish printed %q; push %s, create %s", out.String(), replies[protocol.MethodRunGitPush].params(), replies[protocol.MethodRunPRCreate].params())
+	}
+}
+
 func TestPublishRestoredTipOpensNewPRAfterMerge(t *testing.T) {
 	c, replies := publishControl(t, nil)
 	replies[protocol.MethodRunGet].answer(protocol.RunResult{Run: protocol.Run{ID: "r1", WorkspaceID: "ws1", Status: "running",
 		Branch: "cloudfield/backup", WorkingBranch: "aether/run-x", BaseBranch: "main", BaseCommit: "1a2b3c4d5e6f"}})
-	replies[protocol.MethodRunPRStatus].answer(protocol.RunPRStatusResult{Identity: "alice", PullRequest: &protocol.RunPullRequest{Number: 3, State: "merged"}})
+	replies[protocol.MethodRunPRStatus].answer(protocol.RunPRStatusResult{Identity: "alice", PullRequest: &protocol.RunPullRequest{Number: 3, State: "merged", HeadOID: "123456789abc"}})
 	var out bytes.Buffer
 	if err := publish(c, &out, &bytes.Buffer{}, "r1", publishOptions{pr: true}); err != nil {
 		t.Fatal(err)

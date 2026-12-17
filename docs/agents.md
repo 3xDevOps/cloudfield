@@ -1148,7 +1148,9 @@ Choose one command while the session is open:
   continued branch targets the workspace base.
 
 For a new branch, plain `cloudfield publish <session-id>` includes the pull
-request on GitHub. For a session started with `--pr`, it updates that open
+request on GitHub. If that exact commit was already merged through the
+matching PR, the command prints its link instead of pushing again.
+For a session started with `--pr`, it updates that open
 request. Stay on the pull request's branch and use a push remote for its
 head repository, not a branch of the same name on another fork. If the
 workspace destination differs, the new checkout has no `origin`. Check

@@ -190,12 +190,26 @@ it('pushes a continued branch without a GitHub lookup or a PR title', async () =
   expect(client.runPRCreate).not.toHaveBeenCalled()
 })
 
-it('opens a fresh PR with the restored tip’s subject when the previous PR was merged', async () => {
+it('shows the merged PR instead of proposing the same commit again', async () => {
   useStore.setState({ workspaces: { [workspace.id]: { ...workspace, origin } } })
   const client = fakeApi({
     runGitStatus: vi.fn(async () => committed),
     workspaceMirrorStatus: vi.fn(async () => ({ enabled: true, source_url: 'https://github.com/upstream/project.git' })),
     runPRStatus: vi.fn(async () => ({ ...none, pull_request: { ...pullRequest, state: 'merged' } })),
+  })
+  renderOpen(client, run({ id: 'already-merged', branch: committed.branch }))
+  expect(await screen.findByText(/This commit was already merged/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Push and open pull request' })).toBeNull()
+  expect(screen.getByRole('link', { name: /#7:/ }).getAttribute('href')).toBe(pullRequest.url)
+  expect(screen.getByRole('button', { name: 'Push branch' })).toBeTruthy()
+})
+
+it('opens a fresh PR with the restored tip’s subject when the previous PR was merged', async () => {
+  useStore.setState({ workspaces: { [workspace.id]: { ...workspace, origin } } })
+  const client = fakeApi({
+    runGitStatus: vi.fn(async () => committed),
+    workspaceMirrorStatus: vi.fn(async () => ({ enabled: true, source_url: 'https://github.com/upstream/project.git' })),
+    runPRStatus: vi.fn(async () => ({ ...none, pull_request: { ...pullRequest, state: 'merged', head_oid: 'c'.repeat(40) } })),
     runGitPush: vi.fn(async () => pushedTo({ remote: 'origin', repository: origin, head_branch: committed.branch })),
     runPRCreate: vi.fn(async () => ({ ...none, created: true, reconciled: false, creation_uncertain: false })),
   })

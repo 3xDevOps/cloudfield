@@ -55,10 +55,11 @@ export function PushStep({ p }: { p: Publish }) {
   const identity = found?.result.identity || status.identity
   const advanced = toggled ?? opened.current
   const existing = pr?.state === 'open'
+  const merged = pr?.state === 'merged' && !!status.head && pr.head_oid === status.head
   const matches = pushMatches(push, target)
   const replacement = existing && matches && !!start && pushMatches(push, start) &&
     (pr.number !== start.number || pr.repository.toLowerCase() !== start.repository.toLowerCase())
-  const opens = !existing && !p.uncertain && p.wantsPR
+  const opens = !existing && !merged && !p.uncertain && p.wantsPR
   const canDiscover = p.caps.hasMethod('run.pr.status')
   const canPush = !p.busy && p.canWrite && p.caps.hasMethod('run.git.push') && !!p.expected?.head && !gap
   const canOpen =
@@ -98,6 +99,7 @@ export function PushStep({ p }: { p: Publish }) {
             <p className="text-ui-sm text-muted">
               {stateLabel(pr)} · {pr.head_repository}:{pr.head_branch} → {pr.repository}:{pr.base_branch}
               {existing && !gap && (matches ? ` · Pushing updates #${pr.number}.` : ` · This push won’t update #${pr.number}.`)}
+              {merged && ' · This commit was already merged.'}
             </p>
           </div>
         )}
@@ -194,7 +196,7 @@ export function PushStep({ p }: { p: Publish }) {
             </div>
           </CollapsibleContent>
         </Collapsible>
-        {!existing && !p.uncertain && canDiscover && p.caps.hasMethod('run.pr.create') && (githubRepository(push.repository) || opens) && (
+        {!existing && !merged && !p.uncertain && canDiscover && p.caps.hasMethod('run.pr.create') && (githubRepository(push.repository) || opens) && (
           <Attest checked={opens} disabled={p.busy} onChange={p.togglePR}>Open a pull request</Attest>
         )}
         {(advanced || opens) && (

@@ -197,6 +197,10 @@ func publish(c *protocol.Client, w, notes io.Writer, runID string, opts publishO
 		if found.Error != "" || found.Actual != nil {
 			return repoFailure(retry, cmp.Or(found.Error, "the checkout moved"), found.Output, found.Actual)
 		}
+		if pr := found.PullRequest; pr != nil && strings.EqualFold(pr.State, "merged") && pr.HeadOID == st.Head && st.Head != "" && (startPR == nil || startPR.Number == pr.Number) {
+			_, writeErr := fmt.Fprintf(w, "pull request #%d is merged: %s\n", pr.Number, pr.URL)
+			return writeErr
+		}
 		if startPR != nil && (!prInReview(found.PullRequest) || found.PullRequest.Number != startPR.Number) {
 			return fmt.Errorf("no open pull request #%d from %s:%s into %s:%s; check the pull request on GitHub before pushing", startPR.Number, target.HeadRepository, target.HeadBranch, target.Repository, target.BaseBranch)
 		}
