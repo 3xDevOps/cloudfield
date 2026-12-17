@@ -29,7 +29,7 @@ and CLO-177, the whole-release pass, the security pass and the proof.
 | Design fixes for the wiring screens | landed, release at `83cc53c17`; design review applied, pictures at `75e47b524`; two rounds (second: no findings) | none open | read again in the release security pass | 0 |
 | Final whole-release pass | two readers done (one Opus, one Codex), each finding checked by a second Opus reader against the release head and main; changes with lanes B, C, D and F on their own branches; main `655667d24` merged on `cloudfield/c1b-main-3`, landing runs in progress | 10 in work, 5 answered without a change | each with a test that fails without it; the release security pass follows | 10 |
 
-Release branch `cloudfield/c1b-answers` is at `8ea786917` and holds main `0a5b925aa`; pull request CI runs on that head (last green on `83cc53c17`). Main ends at v190; ours are v191 grant store, v192 setup, v193 to v195 carried sets, v196 setup defaults and the in-person launch column. Re-checked right before ready.
+Release branch `cloudfield/c1b-answers` is at `570c0baa7` and holds main `dd174bad8`; pull request CI is green on that head (18 pass, `suite` skipped). Main ends at v190; ours are v191 grant store, v192 setup, v193 to v195 carried sets, v196 setup defaults and the in-person launch column. Re-checked right before ready. The squash message proposed for main is in `clo-212/c1b-squash-message.txt`.
 
 ## Open questions
 

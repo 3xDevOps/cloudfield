@@ -1,0 +1,29 @@
+feat(assistant): answer routine questions on carried sessions
+
+With the server option assistant-carry-answers on, a member who has set
+up their Assistant chooses how much it does without asking: Ask me
+everything, Answer the routine, Keep things moving, or Carry it end to
+end. Sessions the member launches in person from a signed-in device are
+carried: the Assistant may answer their agents' routine questions and
+one-time permissions, within the member's level, the workspace's cap
+and every Pause that holds.
+
+A carried session runs in a restricted sandbox without its owner's
+GitHub login. Its home holds only its agent's files, its merges and
+force pushes come to its owner as requests, and its VM state disk is
+its own. A session that cannot start that way asks its owner, on Needs
+you and by push, with the reason and how long it has waited.
+
+What a carried session writes reaches its owner, people with access and
+the sessions of its own tree. Other agents, connectors and other
+members' Assistants read one fixed line in its place.
+
+The owner sees on each session what their Assistant does there and
+changes it beside that line: ask me first, take over, let this one
+merge. Only the owner, in person on a signed-in device, widens what the
+Assistant or a carried session may do. A member, a workspace admin and
+the server's super admin can each pause Assistants.
+
+The option is off by default. With it off, and for a member who has not
+set up their Assistant, sessions start, ask and are answered as before.
+Migrations v191 to v196 add the tables.
