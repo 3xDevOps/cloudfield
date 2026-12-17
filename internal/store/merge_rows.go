@@ -83,8 +83,8 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 		// survivor once its sessions move, and is pushed to them anew.
 		{"start requests' pushes", `UPDATE carry_requests SET pushes = 0, first_pushed_at = NULL
 			WHERE kind = 'unconfined_start' AND state = 'waiting' AND run_id IN (
-				SELECT r.id FROM runs r LEFT JOIN run_children c ON c.run_id = r.id AND c.detached = 0
-				JOIN runs root ON root.id = COALESCE(c.root_run_id, r.id)
+				SELECT r.id FROM visible_runs r LEFT JOIN run_children c ON c.run_id = r.id AND c.detached = 0
+				JOIN visible_runs root ON root.id = COALESCE(c.root_run_id, r.id)
 				WHERE COALESCE(NULLIF(root.home_member_id, ''), root.member_id) = ?1)`},
 		{"runs", `UPDATE runs SET member_id = ?2 WHERE member_id = ?1`},
 		{"questions", `UPDATE questions SET owner_member_id = ?2 WHERE owner_member_id = ?1`},
