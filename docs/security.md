@@ -1031,11 +1031,13 @@ A carried session is one your Assistant may act on for you. A session you
 launch yourself, from the Cloudfield app, the `cloudfield` CLI on a
 signed-in device or the server's dashboard on your tailnet, is carried when
 you have set an Assistant level, your Assistant is on and it may answer
-questions in that workspace, also when it waited for room and those still
+questions in that workspace under the workspace's cap, also when it waited for room and those still
 hold when it starts, as is one you start by hand from a template. A
 session started by the `cloudfield` CLI signed in by
 your tailnet login alone, by a connector or by a template's schedule is
-not. A carried session holds no GitHub login. Its home holds only:
+not. A session already carried stays carried when a workspace admin caps
+Assistants there, as under a Pause, and each of its questions waits on a
+card. A carried session holds no GitHub login. Its home holds only:
 
 - its agent's login files, written back to your home, so a token refresh
   is kept. The exceptions are files that a later session's agent reads as

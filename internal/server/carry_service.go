@@ -7,7 +7,6 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/coord"
-	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // newCarry builds the carry service: the store, and no refusal sink
@@ -21,7 +20,7 @@ func (s *Server) newCarry(ctx context.Context, on bool) (*carry.Service, error) 
 	var marks carry.Marks = carry.NoMarks{}
 	if on {
 		marks = s.db
-		if err := s.db.StartCarrying(ctx, store.LaunchRule(time.Now)); err != nil {
+		if err := s.db.StartCarrying(ctx, s.db.LaunchRule(time.Now)); err != nil {
 			return nil, err
 		}
 	}
