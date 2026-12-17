@@ -309,4 +309,32 @@ func TestRunCarryNamesThePausesThatHoldAndAnUnconfinedSandbox(t *testing.T) {
 			t.Fatalf("carried state = %+v; want paused by %v in workspace %q", got, c.want, c.named)
 		}
 	}
+	for _, scope := range []string{store.ServerScope, store.WorkspaceScope(e.ws.ID)} {
+		if _, err := e.db.ResumeScope(t.Context(), scope, admin); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lib := &domain.Workspace{Name: "lib", BaseBranch: "main"}
+	if err := e.db.CreateWorkspace(t.Context(), lib); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.PauseScope(t.Context(), store.WorkspaceScope(lib.ID), admin); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(); !reflect.DeepEqual(got.PausedBy, []string{"own"}) {
+		t.Fatalf("carried state = %+v; want only its owner's Pause while a workspace it does not reach is paused", got)
+	}
+	reaches := &domain.Run{WorkspaceID: e.ws.ID, MemberID: ada, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning,
+		Extras: []domain.RunRepo{{WorkspaceID: lib.ID, Name: "lib", Path: "/repos/lib", BaseBranch: "main"}}}
+	if err := e.db.CreateRun(t.Context(), reaches); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.SetCarriedTree(t.Context(), store.CarryWrite{Member: ada, Run: reaches.ID, To: store.CarriedCarried,
+		Source: store.CarrySourcePerson, Device: "dev-laptop", At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	run = reaches
+	if got := get(); !reflect.DeepEqual(got.PausedBy, []string{"own", "workspace"}) || got.PausedWorkspace != "lib" {
+		t.Fatalf("carried state = %+v; want paused by [own workspace] in workspace lib, which it reaches", got)
+	}
 }
