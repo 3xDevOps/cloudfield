@@ -213,6 +213,14 @@ type AttentionRequest struct {
 	// CarryKind is a carried session's request's kind: force_push, merge,
 	// publish, protected, github_login or unconfined_start.
 	CarryKind string `json:"carry_kind,omitempty"`
+	// CarryQuestion, CarryReason and CarryFailed are a start request's
+	// title in parts, sent only to a person's own read: the question, why
+	// the session cannot start carried, and the error of the start its
+	// owner allowed before, empty when none failed. CarryFailed is text
+	// from git or a tool, shown as text.
+	CarryQuestion string `json:"carry_question,omitempty"`
+	CarryReason   string `json:"carry_reason,omitempty"`
+	CarryFailed   string `json:"carry_failed,omitempty"`
 }
 
 // AttentionOption.Kind is the ACP permission option kind: allow_once,

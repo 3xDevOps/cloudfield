@@ -820,6 +820,20 @@ describe("a carried session's requests on Needs you", () => {
     await waitFor(() => expect(respond).toHaveBeenCalledWith('run_c', 'carry-start', 'deny-once'))
   })
 
+  it("shows a start request's question, why it cannot start carried, and the earlier start's error as text in a block", async () => {
+    const startTitle = 'Start "Fix the login form" as an ordinary session, with your GitHub login? It cannot start as a carried session: a repository uses Git LFS. The start you allowed before failed: git checkout: <b>refused</b>.'
+    const start = carried('carry-start', startTitle, 'Start with my GitHub login', 'Keep it stopped', 'unconfined_start')
+    start.request = { ...start.request!, carry_question: 'Start "Fix the login form" as an ordinary session, with your GitHub login?',
+      carry_reason: 'It cannot start as a carried session: a repository uses Git LFS.', carry_failed: 'git checkout: <b>refused</b>' }
+    const cards = await showNeedsYou([...items, start])
+    const card = within(cards.getByText(start.request.carry_question!).closest('li')!)
+    expect(card.getByText(start.request.carry_reason!)).toBeDefined()
+    const failed = card.getByText('git checkout: <b>refused</b>')
+    expect(failed.tagName).toBe('PRE')
+    expect(failed.querySelector('b')).toBeNull()
+    expect(card.queryByText(startTitle)).toBeNull()
+  })
+
   it("shows the server's refusal in its own words", async () => {
     const refusal = 'run.input.respond: permission denied: allowing this needs Ada, whose GitHub login it uses'
     const respond = vi.spyOn(api, 'runInputRespond').mockRejectedValue(new Error(refusal))

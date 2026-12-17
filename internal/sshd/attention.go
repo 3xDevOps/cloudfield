@@ -58,6 +58,9 @@ type attentionViewer struct {
 	id    domain.MemberID
 	admin bool
 	name  func(domain.MemberID) string
+	// person is a person's own read, neither the Assistant's nor a
+	// connector's.
+	person bool
 }
 
 // attentionList is the server port of the dashboard's Needs you rows
@@ -102,12 +105,14 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 	if err != nil {
 		return nil, rpcError(err)
 	}
+	conn, _ := ctx.Value(connIdentityKey{}).(connIdentity)
+	person := !fromAssistant(ctx) && conn.connector == ""
 	items := []protocol.AttentionItem{}
 	var defaulted []protocol.AttentionItem
 	asked := false
 	for _, ws := range workspaces {
 		role, _ := actor.RoleIn(ws.ID)
-		viewer := attentionViewer{id: member, admin: role == domain.RoleAdmin, name: names}
+		viewer := attentionViewer{id: member, admin: role == domain.RoleAdmin, name: names, person: person}
 		// Only an open session, or a success its owner has still to
 		// review, can hold a row; a question also one that ended.
 		runs, err := s.cfg.Store.ListCurrentRuns(ctx, store.RunFilter{Workspace: ws.ID}, false, nil)
@@ -312,7 +317,7 @@ func (s *Server) attentionRun(ctx context.Context, run *domain.Run) (*attentionR
 			if req.State != carry.RequestWaiting {
 				continue
 			}
-			r.carry = append(r.carry, carryRequest{input: in, kind: req.Kind, since: carry.ShownSince(run, req.Kind, req.CreatedAt)})
+			r.carry = append(r.carry, carryRequest{input: in, req: req, since: carry.ShownSince(run, req.Kind, req.CreatedAt)})
 		}
 		if run.ACP && len(r.inputs) > 0 {
 			r.pending = s.cfg.Runs.ACPPending(run.ID)
@@ -411,7 +416,7 @@ func (r *attentionRun) live() bool {
 // make carried while a request to start it waits: that request is its
 // one item.
 func (r *attentionRun) startAsked() bool {
-	return domain.CarriedRefusal(r.run.Reason) && slices.ContainsFunc(r.carry, func(c carryRequest) bool { return c.kind == carry.RequestStart })
+	return domain.CarriedRefusal(r.run.Reason) && slices.ContainsFunc(r.carry, func(c carryRequest) bool { return c.req.Kind == carry.RequestStart })
 }
 
 // firstInput is the agent's own first request of one of kinds, in the order
@@ -429,7 +434,7 @@ func (r *attentionRun) firstInput(kinds ...string) *domain.RunInputRequest {
 
 type carryRequest struct {
 	input domain.RunInputRequest
-	kind  carry.RequestKind
+	req   carry.Request
 	since time.Time
 }
 
@@ -442,10 +447,13 @@ func carryItems(r *attentionRun, viewer attentionViewer) []protocol.AttentionIte
 		if c.input.For != viewer.id {
 			continue
 		}
+		request := &protocol.AttentionRequest{ID: c.input.ID, Kind: c.input.Kind, Title: c.input.Title, Options: carryOptions(c.req.Kind), Carry: true, CarryKind: string(c.req.Kind)}
+		if viewer.person && c.req.Kind == carry.RequestStart {
+			request.CarryQuestion, request.CarryReason, request.CarryFailed = carry.StartParts(c.req, r.run)
+		}
 		out = append(out, protocol.AttentionItem{
 			Kind: protocol.AttentionKindPermission, RunID: string(r.run.ID), WorkspaceID: string(r.run.WorkspaceID),
-			Title: push.RunTitle(r.run), Harness: r.run.Harness, Reason: "Permission requested", Since: since(&c.since),
-			Request: &protocol.AttentionRequest{ID: c.input.ID, Kind: c.input.Kind, Title: c.input.Title, Options: carryOptions(c.kind), Carry: true, CarryKind: string(c.kind)},
+			Title: push.RunTitle(r.run), Harness: r.run.Harness, Reason: "Permission requested", Since: since(&c.since), Request: request,
 		})
 	}
 	return out

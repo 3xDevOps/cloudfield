@@ -256,13 +256,26 @@ func RequestTitle(r Request, session string) string {
 	case RequestProtected:
 		return fmt.Sprintf("Publish %s: GitHub protects it from %s's push", branch, session)
 	case RequestStart:
-		title := fmt.Sprintf("Start \"%s\" as an ordinary session, with your GitHub login? It cannot start as a carried session: %s.", session, reason.Reason(r.Result).Words())
-		if r.Failed != "" {
-			title += fmt.Sprintf(" The start you allowed before failed: %s.", strings.TrimSuffix(r.Failed, "."))
+		question, why, failed := startParts(r, session)
+		title := question + " " + why
+		if failed != "" {
+			title += fmt.Sprintf(" The start you allowed before failed: %s.", strings.TrimSuffix(failed, "."))
 		}
 		return title
 	}
 	return fmt.Sprintf("Connect GitHub so %s can push %s", session, branch)
+}
+
+// StartParts are the parts of start request r's title, raised by run: the
+// question, why the session cannot start carried, and the error of the
+// start its owner allowed before, empty when none failed.
+func StartParts(r Request, run *domain.Run) (question, why, failed string) {
+	return startParts(r, sessionName(run))
+}
+
+func startParts(r Request, session string) (question, why, failed string) {
+	return fmt.Sprintf("Start \"%s\" as an ordinary session, with your GitHub login?", session),
+		fmt.Sprintf("It cannot start as a carried session: %s.", reason.Reason(r.Result).Words()), r.Failed
 }
 
 // kept reports whether force push r goes to a branch Cloudfield keeps,

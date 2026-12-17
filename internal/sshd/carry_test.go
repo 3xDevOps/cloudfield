@@ -1,9 +1,11 @@
 package sshd
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -253,6 +255,63 @@ func TestAHeldLaunchIsOneItemItsStartRequest(t *testing.T) {
 	item, ok := attentionItems(t, c.testEnv, c.member.ID, protocol.AttentionListParams{})[run]
 	if !ok || item.Request == nil || item.Request.ID != id {
 		t.Fatalf("owner's Needs you item = %+v (shown %v), want the request %s", item, ok, id)
+	}
+}
+
+// A start request's item carries its title in parts for its owner's own
+// read: the question, why the session cannot start carried and the error
+// of the start allowed before. The Assistant's read has only the title.
+func TestAStartRequestItemCarriesItsTitleInParts(t *testing.T) {
+	c := newLiftEnv(t)
+	run := c.run.ID
+	ctx := t.Context()
+	first, err := c.svc.RequestStart(ctx, *c.run, reason.LFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = c.db.DecideCarryRequest(ctx, first, string(carry.RequestAllowed), c.member.ID, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.db.ConsumeCarryStart(ctx, run, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	const failed = "git checkout: error: <b>overwritten</b>"
+	if err = c.db.FailCarryStart(ctx, run, failed); err != nil {
+		t.Fatal(err)
+	}
+	id, err := c.svc.RequestStart(ctx, *c.run, reason.LFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.store.UpdateRunStatus(ctx, run, domain.RunNeedsAttention,
+		domain.SandboxNotStartedReasonPrefix+domain.CarriedOnlyReasonPrefix+" It cannot right now: a repository uses Git LFS.",
+		domain.ActivityNeedsYou, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	item, ok := attentionItems(t, c.testEnv, c.member.ID, protocol.AttentionListParams{})[run]
+	if !ok || item.Request == nil || item.Request.ID != id {
+		t.Fatalf("owner's Needs you item = %+v (shown %v), want the request %s", item, ok, id)
+	}
+	row, err := c.db.GetRun(ctx, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := protocol.AttentionRequest{
+		CarryQuestion: `Start "` + cmp.Or(row.Title, string(row.ID)) + `" as an ordinary session, with your GitHub login?`,
+		CarryReason:   "It cannot start as a carried session: " + reason.LFS.Words() + ".",
+		CarryFailed:   failed,
+	}
+	if got := item.Request; got.CarryQuestion != want.CarryQuestion || got.CarryReason != want.CarryReason || got.CarryFailed != want.CarryFailed {
+		t.Fatalf("the item's parts = %q, %q, %q; want %q, %q, %q", got.CarryQuestion, got.CarryReason, got.CarryFailed, want.CarryQuestion, want.CarryReason, want.CarryFailed)
+	}
+	raw, perr := c.srv.AssistantLocal(c.member.ID).Call(ctx, protocol.MethodAttentionList, json.RawMessage(`{}`))
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	for _, field := range []string{"carry_question", "carry_reason", "carry_failed"} {
+		if strings.Contains(string(raw), field) {
+			t.Fatalf("the Assistant's read has %s: %s", field, raw)
+		}
 	}
 }
 

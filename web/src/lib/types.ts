@@ -96,6 +96,11 @@ export interface AttentionRequest {
   carry?: boolean
   /** A carried session's request's kind (internal/carry RequestKind), such as `merge` or `unconfined_start`. */
   carry_kind?: string
+  /** A start request's title in parts, on a person's own read: the question, why the session cannot start carried, and
+   * the error of the start allowed before, which is text from git or a tool. */
+  carry_question?: string
+  carry_reason?: string
+  carry_failed?: string
 }
 
 /** In the order the server checks a session, as internal/protocol/attention.go lists them. */

@@ -105,6 +105,22 @@ function shownDetail(item: AttentionItem, reason = item.reason): string | undefi
   return raw?.trim() && !reason.includes(raw) ? raw : undefined
 }
 
+/** A start request's question, why the session cannot start carried, and the error of the start allowed before. */
+function StartParts({ request }: { request: NonNullable<AttentionItem['request']> }) {
+  return (
+    <>
+      <p className="mt-1.5 break-words text-text">{request.carry_question}</p>
+      <p className="mt-1 break-words text-text">{request.carry_reason}</p>
+      {request.carry_failed && (
+        <>
+          <p className="mt-1.5 text-muted">The start you allowed before failed:</p>
+          <CodeBlock className="mt-1 break-words whitespace-pre-wrap">{request.carry_failed}</CodeBlock>
+        </>
+      )}
+    </>
+  )
+}
+
 /** The title the server gives a permission request whose tool call has none (internal/acphost/conn.go). */
 const untitled = 'Permission requested'
 
@@ -541,7 +557,7 @@ function AttentionCard({ item, focus }: { item: AttentionItem; focus?: object })
           <>
             <span className="text-text">Start request</span>
             {item.since && <span className="text-muted"> · Waiting <RelativeTime at={item.since} compact /></span>}
-            {detail && <p className="mt-1.5 break-words text-text">{detail}</p>}
+            {item.request?.carry_question ? <StartParts request={item.request} /> : detail && <p className="mt-1.5 break-words text-text">{detail}</p>}
           </>
         ) : (
           <>

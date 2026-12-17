@@ -5,7 +5,7 @@
 // window. carry-request.mobile.spec.ts checks it on a phone.
 
 import type { Locator, Page } from '@playwright/test'
-import { noDevice, plantRequest, requestCard, title } from './carry-request'
+import { failed, noDevice, plantRequest, question, requestCard, why } from './carry-request'
 import { expect, test } from './fixtures'
 
 // How far a button's label runs past its edges, in pixels.
@@ -27,6 +27,11 @@ test('a carried session\'s start request waits in Needs you with how long it wai
   const card = requestCard(page)
   await expect(card).toBeVisible()
   await expect(card).toContainText('Start request · Waiting 25m')
+  await expect(card.getByText(why)).toBeVisible()
+  await expect(card.locator('pre').getByText(failed)).toBeVisible()
+  await expect(card.getByText(question)).toBeVisible()
+  const row = page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('region', { name: 'Sessions' }).locator('[data-run-row="run-ended-1"]')
+  await expect(row, 'the sidebar shows the same wait').toContainText('25m')
   const allow = card.getByRole('button', { name: 'Start with my GitHub login' })
   const deny = card.getByRole('button', { name: 'Keep it stopped' })
   await expect(allow).toBeVisible()
@@ -45,9 +50,9 @@ test('a carried session\'s start request waits in Needs you with how long it wai
     expect(d.y + d.height, `stacked at ${width}`).toBeLessThanOrEqual(a.y)
     expect(Math.abs(a.width - d.width), `as wide at ${width}`).toBeLessThan(1)
     await expect(card.getByRole('button', { name: 'Show more' })).toHaveCount(0)
-    const body = (await card.getByText(title).boundingBox())!
+    const body = (await card.getByText(failed).boundingBox())!
     const box = (await card.boundingBox())!
-    expect(body.y + body.height, `the question's end inside the card at ${width}`).toBeLessThanOrEqual(box.y + box.height)
+    expect(body.y + body.height, `the earlier error's end inside the card at ${width}`).toBeLessThanOrEqual(box.y + box.height)
     expect(await overflowX(page)).toBe(0)
   }
 
