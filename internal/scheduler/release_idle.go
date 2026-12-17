@@ -361,7 +361,6 @@ func (s *Scheduler) withdrawRequests(ctx context.Context, entry *supervised) str
 	if s.runs[entry.runID] != entry {
 		return ""
 	}
-	s.codexAsksLocked(entry, false)
 	var asked []string
 	for _, r := range entry.pendingInputs {
 		asked = append(asked, r.Title)

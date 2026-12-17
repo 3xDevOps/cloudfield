@@ -524,30 +524,6 @@ func (e *supervised) atPrompt() bool {
 	return len(e.pendingInputs) != 0 || len(e.sudo) != 0
 }
 
-// asksInTerminal reports whether the agent reports a question or permission
-// request open in its terminal, which a message typed there would answer: a
-// request its status reporter opened, or a Codex turn waiting on an approval
-// or on the user's input. The caller must hold s.mu.
-func (e *supervised) asksInTerminal() bool {
-	return len(e.pendingInputs) != 0 || e.codexAsks
-}
-
-// codexAsksLocked records whether Codex asks in entry's terminal, in the
-// saved state too, so that a server restart keeps it for the same terminal.
-// The caller holds s.mu.
-func (s *Scheduler) codexAsksLocked(entry *supervised, on bool) {
-	if entry.codexAsks == on {
-		return
-	}
-	entry.codexAsks = on
-	if s.runs[entry.runID] != entry {
-		return
-	}
-	if err := s.writeSidecar(entry.sidecar()); err != nil {
-		slog.Warn("scheduler: persist whether Codex asks in its terminal", "run", entry.runID, "error", err)
-	}
-}
-
 // asks reports whether the run's outcome is a question for its user. The
 // caller must hold s.mu.
 func (e *supervised) asks() bool {

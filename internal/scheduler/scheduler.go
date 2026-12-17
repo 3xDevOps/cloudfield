@@ -640,11 +640,6 @@ type supervised struct {
 	agentReport agentstatus.Report
 	// pendingInputs is an immutable, sorted set for this execution lifetime.
 	pendingInputs []domain.RunInputRequest
-	// codexAsks says Codex's app-server last reported the thread waiting on
-	// an approval or the user's input. Only its next status, or the end of
-	// the terminal or agent, changes it: a lost connection or a server
-	// restart does not.
-	codexAsks bool
 	// inputPublishPending keeps the current snapshot owed to the event log,
 	// including an empty set after the last request closes.
 	inputPublishPending bool

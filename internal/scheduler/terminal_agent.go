@@ -209,9 +209,6 @@ func (s *Scheduler) syncTerminal(ctx context.Context, entry *supervised) (bool, 
 		why += "; " + whyNot
 	}
 	s.setConversationError(entry, why, returns)
-	s.mu.Lock()
-	s.codexAsksLocked(entry, false)
-	s.mu.Unlock()
 	if err := s.ReportAgentState(ctx, entry.runID, agentstatus.Report{
 		State: agentstatus.Idle, Reason: agentNotRunningReason + why, SessionEnd: true,
 		InputUpdates: []domain.RunInputUpdate{{Operation: "replace", Requests: []domain.RunInputRequest{}}},

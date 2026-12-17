@@ -247,13 +247,7 @@ precedence. Sending or clearing a draft removes its preview.
   before it types the message. A message refused as you send it stays
   in the composer as your draft. One that waited for the controller or for
   the agent to run is refused when it would be typed, and its text stays only
-  in its row. A Standard Codex message typed while its app-server is not
-  connected is refused the same way from Codex's report that it waits for an
-  approval or your input (the reason `waiting for your answer in the
-  terminal`) until Codex reports another status, the sandbox is released, the
-  session moves to another account or the agent exits; a lost connection or a
-  server restart does not end it, and each message tries the connection again
-  to learn Codex's status. If
+  in its row. If
   Claude Code's report of an answer is lost, its terminal shows no question
   and messages stay refused until its main agent finishes a turn: type the
   message into the terminal to start one. A turn you interrupt, or one that

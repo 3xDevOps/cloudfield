@@ -305,7 +305,7 @@ func (s *Scheduler) typePrompt(ctx context.Context, entry *supervised, p parkedP
 				return errors.Join(readErr, s.giveBack(id))
 			}
 			s.mu.Lock()
-			asks := entry.asksInTerminal()
+			asks := len(entry.pendingInputs) != 0
 			s.mu.Unlock()
 			if asks {
 				if id == "" {

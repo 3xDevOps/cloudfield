@@ -1275,8 +1275,6 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 			slog.Warn("scheduler: discard invalid input sidecar", "run", r.ID, "error", err)
 		}
 	}
-	codexAsks := !r.Status.Terminal() && !sc.ExitObserved && !sc.DestroyPending &&
-		r.StartedAt != nil && sc.CodexAsksStartedAt != nil && sc.CodexAsksStartedAt.Equal(*r.StartedAt)
 	// Nothing has been observed since the restart, so the park begins here.
 	var parked, reportedAt time.Time
 	if sc.agentReport().State == agentstatus.Idle {
@@ -1398,7 +1396,6 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		inputOpened:         inputOpened,
 		inputRestored:       inputRestored,
 		inputPublishPending: inputPublishPending,
-		codexAsks:           codexAsks,
 		parkedAt:            parked,
 		reported:            sc.ReportedOutcome,
 		reportedAt:          reportedAt,

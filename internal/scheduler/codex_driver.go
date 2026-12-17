@@ -97,25 +97,6 @@ func (d *appServerDriver) Stop(ctx context.Context, run domain.RunID) error {
 
 func (d *appServerDriver) Deliver(ctx context.Context, run *domain.Run, member *domain.Member, prompt domain.AgentPrompt, steer bool, delivered func(error)) (string, error) {
 	client := d.client(ctx, run.ID)
-	if client == nil {
-		// Only Codex's next status ends a request it asked in the terminal,
-		// so a message it holds back dials again to learn that status.
-		d.s.mu.Lock()
-		entry := d.s.runs[run.ID]
-		asks := entry != nil && entry.codexAsks
-		d.s.mu.Unlock()
-		d.mu.Lock()
-		r := d.runs[run.ID]
-		d.mu.Unlock()
-		if asks && r != nil {
-			select {
-			case <-r.ready:
-				d.connect(entry, r)
-				client = d.client(ctx, run.ID)
-			default:
-			}
-		}
-	}
 	if client == nil || client.Thread() == "" {
 		return d.tuiDriver.Deliver(ctx, run, member, prompt, steer, delivered)
 	}
@@ -414,7 +395,6 @@ func (d *appServerDriver) status(entry *supervised, r *appServerRun, thread stri
 			thread, status, client := r.pending[0].thread, r.pending[0].status, r.client
 			r.pending = r.pending[1:]
 			d.mu.Unlock()
-			d.asks(entry, r, status == codexapp.Asking)
 			report := agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle, SessionID: thread}
 			switch status {
 			case codexapp.Working:
@@ -474,33 +454,16 @@ func (d *appServerDriver) status(entry *supervised, r *appServerRun, thread stri
 	}()
 }
 
-// asks records whether the thread status r's connection reported waits in
-// the terminal for an answer, under the same conditions as report.
-func (d *appServerDriver) asks(entry *supervised, r *appServerRun, on bool) {
-	if !d.reports(entry, r) {
-		return
-	}
-	d.s.mu.Lock()
-	d.s.codexAsksLocked(entry, on)
-	d.s.mu.Unlock()
-}
-
-// reports says whether r's statuses count: r is the run's connection and
-// the run follows conflict policy, as lifecycle reporting does.
-func (d *appServerDriver) reports(entry *supervised, r *appServerRun) bool {
+// report follows conflict policy, as lifecycle reporting does, and only
+// while r is the run's connection.
+func (d *appServerDriver) report(entry *supervised, r *appServerRun, report agentstatus.Report) {
 	d.s.mu.Lock()
 	reporter := entry.reporter
 	d.s.mu.Unlock()
 	d.mu.Lock()
 	stale := d.closed || r.stopping
 	d.mu.Unlock()
-	return !stale && reporter == harness.ReporterFull
-}
-
-// report follows conflict policy, as lifecycle reporting does, and only
-// while r is the run's connection.
-func (d *appServerDriver) report(entry *supervised, r *appServerRun, report agentstatus.Report) {
-	if !d.reports(entry, r) {
+	if stale || reporter != harness.ReporterFull {
 		return
 	}
 	if err := d.s.ReportAgentState(r.ctx, entry.runID, report); err != nil {
