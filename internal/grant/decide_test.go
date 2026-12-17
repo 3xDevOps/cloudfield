@@ -37,6 +37,8 @@ type fakeStore struct {
 	// fault.
 	heldSince   *time.Time
 	settingsErr error
+	// pausedIn are workspaces whose own Pause holds.
+	pausedIn map[domain.WorkspaceID]*store.ScopedPause
 }
 
 func (f *fakeStore) AssistantSettings(context.Context, domain.MemberID) (store.AssistantSettings, error) {
@@ -72,6 +74,11 @@ func (f *fakeStore) DelegateAuthority(_ context.Context, _ domain.MemberID, ws d
 	}
 	if slices.Contains(f.revokedIn, ws) {
 		return &store.Authority{Grant: &store.Grant{ID: "grant-" + string(ws), Version: 3, Revoked: true}, Ceiling: f.authority.Ceiling}, nil
+	}
+	if p := f.pausedIn[ws]; p != nil {
+		a := *f.authority
+		a.WorkspacePause = p
+		return &a, nil
 	}
 	return f.authority, nil
 }
