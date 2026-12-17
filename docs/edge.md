@@ -1054,13 +1054,15 @@ traffic is the exception to end to end encryption.
 | Deleting the account ([Deleting an account](#deleting-an-account)) | Closed at once | Closed: each server removes the account's edge devices (when it next connects to the edge, if it is offline) |
 | `aether-edge accounts block` or `delete` by the edge's operator | Stay open until they end or the edge restarts | Closed within 24 hours, once the lease runs out; `delete` reaches each server sooner, at its next enrollment |
 
-When you revoke the device, unlink the account or remove the member your own
-connection signed in with, or accept a merge that absorbs that member, that
-connection closes right after the server writes its reply, so the command
-still prints its result. If the reply is not written within 5 seconds of the
-server starting to record the change, the connection closes then without it;
-a recorded change and its clean-up still finish. Until then the connection also
-stays open if its sign-in ends in another way, as in the rows above.
+When you revoke the device, unlink the account or tailnet login, or remove
+the member your own connection signed in with, or accept a merge that absorbs
+that member, that connection closes right after the server writes its reply,
+so the command still prints its result. If the reply is not written within 5
+seconds of the server starting to record the change, the connection closes
+then without it; a recorded change and its clean-up still finish. Until then
+the server's periodic sign-in check does not close the connection; any other
+close, such as revoking the device on the edge's Devices page, still closes it
+at once.
 
 A connection that a [regional relay](#regional-relays) carries is closed by
 its server, on the edge's word, so the edge's rows above hold while the
