@@ -227,6 +227,8 @@ var plainFields = []struct{ method, path, reason string }{
 	{protocol.MethodLinearTeams, "teams[].key", "a team's short key, such as CLO"},
 	{protocol.MethodLinearIssues, "issues[].team.key", "a team's short key, such as CLO"},
 	{protocol.MethodLinearIssue, "team.key", "a team's short key, such as CLO"},
+	{protocol.MethodDevBrowserStatus, "session_id", "the browser's incarnation, a lease fence the next read names"},
+	{protocol.MethodDevBrowserPages, "pages[].session_id", "the browser's incarnation, a lease fence the next read names"},
 }
 
 func init() {

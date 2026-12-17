@@ -286,3 +286,38 @@ func TestScreensOpListsTerminalsOncePerCall(t *testing.T) {
 		}
 	}
 }
+
+// incarnationCaller is screensCaller, refusing a browser read or a
+// control status not made at the browser's incarnation bs-1.
+type incarnationCaller struct{ screensCaller }
+
+func (c *incarnationCaller) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+	var p struct {
+		SessionID string `json:"session_id"`
+		Surface   struct {
+			Incarnation string `json:"incarnation"`
+		} `json:"surface"`
+	}
+	_ = json.Unmarshal(params, &p)
+	stale := &protocol.Error{Code: protocol.CodeConflict, Message: "control: stale lease"}
+	switch method {
+	case protocol.MethodDevBrowserPages, protocol.MethodDevBrowserConsole, protocol.MethodDevBrowserNetwork:
+		if p.SessionID != "bs-1" {
+			return nil, stale
+		}
+	case protocol.MethodDevControlStatus:
+		if p.Surface.Incarnation != "bs-1" {
+			return nil, stale
+		}
+	}
+	return c.screensCaller.Call(ctx, method, params)
+}
+
+// TestScreensReadTheBrowserAtItsIncarnation: the browser reads after the
+// status are made at the incarnation the status gave.
+func TestScreensReadTheBrowserAtItsIncarnation(t *testing.T) {
+	cs := screensSession(t, &incarnationCaller{})
+	for _, action := range []string{"pages", "console", "network", "control"} {
+		readScreens(t, cs, map[string]any{"action": action, "run_id": "run-1"})
+	}
+}
