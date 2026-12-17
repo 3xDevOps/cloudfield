@@ -228,7 +228,7 @@ func (c *Client) send(ctx context.Context, text string, steer bool) error {
 		if err == nil {
 			return nil
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || c.closed() {
 			// Unanswered, the steer may still be applied, and a start
 			// would then submit the text a second time.
 			return fmt.Errorf("codex app-server: steer the running turn: %w", err)

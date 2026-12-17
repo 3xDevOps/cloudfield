@@ -411,6 +411,37 @@ func TestARefusalShowsOnlyTheCodeOfCodexsError(t *testing.T) {
 	}
 }
 
+// A steer whose answer the closing connection loses may have reached Codex,
+// so it does not read as not sent.
+func TestASteerCutOffByTheConnectionIsNotNotSent(t *testing.T) {
+	srv := codexmock.New()
+	toServer, clientOut := io.Pipe()
+	clientIn, fromServer := io.Pipe()
+	go srv.Serve(toServer, fromServer)
+	c, err := codexapp.Dial(t.Context(), clientIn, clientOut, codexapp.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	srv.StartThread("main", false, "")
+	waitThread(t, c)
+	if err = c.Send(t.Context(), "first"); err != nil {
+		t.Fatal(err)
+	}
+	srv.SilentSteers()
+	sent := make(chan error, 1)
+	go func() { sent <- c.Send(t.Context(), "mid-turn") }()
+	for deadline := time.Now().Add(5 * time.Second); len(srv.Requests("turn/steer")) == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the steer never reached the app-server")
+		}
+	}
+	_ = fromServer.Close()
+	if err = <-sent; err == nil || errors.Is(err, domain.ErrPromptNotSent) {
+		t.Fatalf("Send whose steer lost its answer = %v, want an error that is not ErrPromptNotSent", err)
+	}
+}
+
 // A caller that left before the turn is sent has had nothing sent, and the
 // error says so: the message is then stored not sent, not uncertain.
 func TestSendForACallerThatLeftSendsNothingAndIsNotSent(t *testing.T) {
