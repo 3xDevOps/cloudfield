@@ -148,6 +148,8 @@ class Partition {
     })
     const log = (details) => {
       origins.delete(details.id)
+      // Electron reports a successful WebSocket handoff as a network error.
+      if (details.statusCode === 101 && details.error === 'net::ERR_WS_UPGRADE') return
       const failure = details.error === 'net::OK' ? undefined : details.error
       if (failure || details.statusCode >= 400) this.pages.get(details.webContentsId)?.log('network', {
         url: this.remote(details.url), method: details.method, status: details.statusCode, text: failure,

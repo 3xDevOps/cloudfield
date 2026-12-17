@@ -313,7 +313,7 @@ func (w *siteWatch) start(ctx context.Context, g *Gateway, port, previous int, m
 	}
 	g.local.mu.Lock()
 	defer g.local.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err = ctx.Err(); err != nil {
 		return localops.ForwardSession{}, err
 	}
 	if !manual && g.local.stoppedSites[key] {

@@ -92,6 +92,7 @@ test('maps only run web forwards; redirects, subresources and reused ports stay 
   assert.equal(page.url, initial.url)
   assert.equal(page.scroll_y, 9)
   hooks.onCompleted({ webContentsId: 10, url: guest.url, error: 'net::OK', statusCode: 200, method: 'GET' })
+  hooks.onErrorOccurred({ webContentsId: 10, url: 'ws://127.0.0.1:4200/hmr', error: 'net::ERR_WS_UPGRADE', statusCode: 101, method: 'GET' })
   hooks.onCompleted({ webContentsId: 10, url: guest.url, error: 'net::OK', statusCode: 404, method: 'GET' })
   const { result: { logs } } = await command({ ...page, operation: 'network' })
   assert.deepEqual(logs.map(({ status, text }) => [status, text]), [[404, undefined]])
