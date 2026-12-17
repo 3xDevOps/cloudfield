@@ -78,14 +78,14 @@ const CommitRow = memo(function CommitRow({ row }: { row: Extract<GraphRow, { ki
           {commit.subject}
         </span>
       </Tooltip>
-      {row.tip && <span className="shrink-0 truncate rounded-chip bg-chrome px-1 font-code text-ui-xs text-muted max-w-32">{row.tip}</span>}
+      {row.tip && <span className={cn('shrink-0 truncate rounded-chip bg-chrome px-1 font-code text-ui-xs text-muted max-w-32', row.own && '@max-[480px]/git:sr-only')}>{row.tip}</span>}
       {row.conflicts > 0 && (
         <span className="shrink-0 rounded-chip bg-state-needs-you-soft px-1 text-ui-xs text-state-needs-you tabular-nums">
           {row.conflicts} {row.conflicts === 1 ? 'conflict' : 'conflicts'}
         </span>
       )}
       <span className="ml-auto flex shrink-0 items-baseline gap-1.5 pl-2 text-ui-xs text-muted tabular-nums">
-        <span className="font-code" title={commit.sha}>{commit.short}</span>
+        <span className="font-code" title={commit.sha}>{commit.sha.slice(0, Math.max(8, commit.short.length))}</span>
         <span className="hidden max-w-32 truncate @min-[420px]/git:inline">
           {commit.author} · <RelativeTime at={commit.authored_at} compact />
         </span>
@@ -123,7 +123,7 @@ export function GitGraphView({
                 <span className="min-w-0 truncate text-muted">
                   Merge base with <span className="font-code">{row.ref}</span>
                 </span>
-                <span className="ml-auto shrink-0 pl-2 font-code text-ui-xs text-muted" title={row.sha}>{row.sha.slice(0, 7)}</span>
+                <span className="ml-auto shrink-0 pl-2 font-code text-ui-xs text-muted" title={row.sha}>{row.sha.slice(0, 8)}</span>
               </>
             )}
           </li>

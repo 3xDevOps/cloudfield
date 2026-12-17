@@ -556,6 +556,10 @@ func (s *Service) Capture(ctx context.Context, workspace domain.WorkspaceID, cac
 	if err != nil {
 		return CaptureResult{WorkspaceID: workspace}, err
 	}
+	return s.captureMirrorLocked(ctx, workspace, m, cachedCommit)
+}
+
+func (s *Service) captureMirrorLocked(ctx context.Context, workspace domain.WorkspaceID, m *domain.WorkspaceMirror, cachedCommit string) (CaptureResult, error) {
 	if m.Status == domain.MirrorStatusDisabling {
 		result := CaptureResult{
 			WorkspaceID: workspace,
@@ -611,37 +615,9 @@ func (s *Service) refreshLocked(ctx context.Context, workspace domain.WorkspaceI
 	if err := s.store.SetWorkspaceMirror(ctx, &current); err != nil {
 		return Result{}, err
 	}
-	request := gitengine.MirrorRequest{SourceURL: current.SourceURL, Branch: current.Branch, Generation: current.Generation, Auth: current.Auth, FetchTimeout: fetchTimeout}
-	if current.Auth == domain.MirrorAuthDeployKey {
-		paths, pathErr := generationPaths(s.root, string(workspace), current.Generation)
-		if pathErr != nil {
-			return s.persistFailure(ctx, current, now, gitengine.MirrorErrorAuthFailed, pathErr)
-		}
-		if _, statErr := os.Stat(paths.Private); statErr != nil {
-			return s.persistFailure(ctx, current, now, gitengine.MirrorErrorAuthFailed, statErr)
-		}
-		if _, statErr := os.Stat(paths.KnownHosts); statErr != nil {
-			return s.persistFailure(ctx, current, now, gitengine.MirrorErrorAuthFailed, statErr)
-		}
-		request.PrivateKeyPath, request.KnownHostsPath = paths.Private, paths.KnownHosts
-	}
-	if current.Auth == domain.MirrorAuthGitHub {
-		if s.githubCredentials == nil || current.GitHubMemberID == "" || current.GitHubUserID <= 0 {
-			return s.persistFailure(ctx, current, now, gitengine.MirrorErrorAuthFailed, errors.New("GitHub mirror credential binding is unavailable"))
-		}
-		token, accountID, credentialErr := s.githubCredentials(ctx, current.GitHubMemberID)
-		if credentialErr != nil {
-			// Provider errors must not retain native credential contents, including
-			// through Unwrap or trusted diagnostic formatting.
-			return s.persistFailure(ctx, current, now, gitengine.MirrorErrorAuthFailed, errors.New("GitHub credential unavailable; reconnect the authorizing member"))
-		}
-		if accountID != current.GitHubUserID {
-			return s.persistFailure(ctx, current, now, gitengine.MirrorErrorAuthFailed, errors.New("GitHub account changed; reconfigure the mirror to authorize this account"))
-		}
-		if token == "" || strings.ContainsAny(token, "\x00\r\n\t ") {
-			return s.persistFailure(ctx, current, now, gitengine.MirrorErrorAuthFailed, errors.New("GitHub credential is invalid; reconnect the authorizing member"))
-		}
-		request.GitHubToken = token
+	request, err := s.mirrorRequest(ctx, current, fetchTimeout)
+	if err != nil {
+		return s.persistFailure(ctx, current, now, gitengine.MirrorErrorAuthFailed, err)
 	}
 	gitResult, gitErr := s.git.RefreshWorkspaceMirror(ctx, workspace, request)
 	if gitErr != nil {
@@ -658,6 +634,42 @@ func (s *Service) refreshLocked(ctx context.Context, workspace domain.WorkspaceI
 	}
 	s.fetched.Store(workspace, now)
 	return s.result(current, s.publicKey(workspace, current)), nil
+}
+
+func (s *Service) mirrorRequest(ctx context.Context, current domain.WorkspaceMirror, fetchTimeout time.Duration) (gitengine.MirrorRequest, error) {
+	request := gitengine.MirrorRequest{SourceURL: current.SourceURL, Branch: current.Branch, Generation: current.Generation, Auth: current.Auth, FetchTimeout: fetchTimeout}
+	if current.Auth == domain.MirrorAuthDeployKey {
+		paths, pathErr := generationPaths(s.root, string(current.WorkspaceID), current.Generation)
+		if pathErr != nil {
+			return request, pathErr
+		}
+		if _, statErr := os.Stat(paths.Private); statErr != nil {
+			return request, statErr
+		}
+		if _, statErr := os.Stat(paths.KnownHosts); statErr != nil {
+			return request, statErr
+		}
+		request.PrivateKeyPath, request.KnownHostsPath = paths.Private, paths.KnownHosts
+	}
+	if current.Auth == domain.MirrorAuthGitHub {
+		if s.githubCredentials == nil || current.GitHubMemberID == "" || current.GitHubUserID <= 0 {
+			return request, errors.New("GitHub mirror credential binding is unavailable")
+		}
+		token, accountID, credentialErr := s.githubCredentials(ctx, current.GitHubMemberID)
+		if credentialErr != nil {
+			// Provider errors must not retain native credential contents, including
+			// through Unwrap or trusted diagnostic formatting.
+			return request, errors.New("GitHub credential unavailable; reconnect the authorizing member")
+		}
+		if accountID != current.GitHubUserID {
+			return request, errors.New("GitHub account changed; reconfigure the mirror to authorize this account")
+		}
+		if token == "" || strings.ContainsAny(token, "\x00\r\n\t ") {
+			return request, errors.New("GitHub credential is invalid; reconnect the authorizing member")
+		}
+		request.GitHubToken = token
+	}
+	return request, nil
 }
 
 func (s *Service) persistFailure(ctx context.Context, current domain.WorkspaceMirror, now time.Time, kind gitengine.MirrorErrorKind, cause error) (Result, error) {

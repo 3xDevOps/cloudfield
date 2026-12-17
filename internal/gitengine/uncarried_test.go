@@ -16,11 +16,12 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
 
-// endCheckout ends run as the end job does: the final commit, the publish
+// endCheckout ends run1 as the end job does: the final commit, the publish
 // and the check for work a commit cannot carry, whose errors keep the
 // checkout through its records, then the removal, which it returns.
-func endCheckout(t *testing.T, e *Engine, ctx context.Context, run domain.RunID) error {
+func endCheckout(t *testing.T, e *Engine, ctx context.Context) error {
 	t.Helper()
+	const run domain.RunID = "run1"
 	_, _ = e.CommitAll(ctx, run, "wip: a task", domain.GitIdentity{Name: "Member", Email: "member@example.com"}, nil)
 	_, _ = e.PublishRunBranch(context.WithoutCancel(ctx), run)
 	_ = e.CheckUncarried(context.WithoutCancel(ctx), run)
@@ -169,9 +170,9 @@ func TestACheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 				runCheckoutGit(t, checkout, "checkout", "-q", "-b", "side")
 				commitRandom(t, checkout, "side.bin", 100)
 				runCheckoutGit(t, checkout, "checkout", "-q", branch)
+				write(t, checkout, "work.txt", "work\n")
 				return t.Context()
 			},
-			kept: `local branch "side"`,
 		},
 		{
 			name: "a linked worktree",
@@ -353,7 +354,7 @@ func TestACheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 				}
 			}
 			ctx := tc.work(t, checkout, repo)
-			err = endCheckout(t, e, ctx, "run1")
+			err = endCheckout(t, e, ctx)
 			_, statErr := os.Stat(checkout)
 			if tc.kept == "" {
 				if err != nil || !errors.Is(statErr, os.ErrNotExist) {
@@ -382,7 +383,37 @@ func TestACheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 	}
 }
 
-func TestMissingSessionBranchKeepsTheLocalBranchReason(t *testing.T) {
+func TestSavedSquashHistorySurvivesReuse(t *testing.T) {
+	e, _, repo := boundEngine(t)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "preview", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitRandom(t, checkout, "preview", 32)
+	first := commitRandom(t, checkout, "fix", 32)
+	if _, err = e.PublishRunBranch(ctx, "run1"); err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, checkout, "switch", "-c", "next", "origin/main")
+	runCheckoutGit(t, checkout, "merge", "--squash", branch)
+	runCheckoutGit(t, checkout, append(strings.Fields(testAuthor), "commit", "-m", "squash preview")...)
+	runCheckoutGit(t, checkout, "push", repo, "HEAD:main")
+	commitRandom(t, checkout, "ports", 16)
+	if err = endCheckout(t, e, ctx); err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, repo, "reflog", "expire", "--expire=now", "--all")
+	runCheckoutGit(t, repo, "gc", "--prune=now")
+	if err = e.RestoreBranch(ctx, "ws1", "run1", SavedBranch{branch, first}, "recover/preview"); err != nil {
+		t.Fatal(err)
+	}
+	if got := runCheckoutGit(t, repo, "log", "-2", "--format=%s", "recover/preview"); got != "fix\npreview" {
+		t.Fatalf("squashed original history lost: %q", got)
+	}
+}
+
+func TestMissingSessionBranchDoesNotPreventSavingSideBranches(t *testing.T) {
 	e, _, repo := boundEngine(t)
 	ctx := t.Context()
 	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "removed", "")
@@ -394,118 +425,13 @@ func TestMissingSessionBranchKeepsTheLocalBranchReason(t *testing.T) {
 	runCheckoutGit(t, checkout, "switch", branch)
 	runCheckoutGit(t, repo, "update-ref", "-d", "refs/heads/"+branch)
 	if err = e.CheckUncarried(ctx, "run1"); err != nil {
-		t.Fatalf("a missing publish log stopped checkout cleanup: %v", err)
+		t.Fatal(err)
 	}
-	err = e.RemoveRunCheckout(ctx, "run1")
-	if !errors.Is(err, ErrCheckoutKept) || !strings.Contains(err.Error(), `local branch "side" at `+tip) {
-		t.Fatalf("checkout removal = %v, want the local branch and its commit", err)
+	if err = e.RemoveRunCheckout(ctx, "run1"); err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestCheckoutAfterSwitchingBranches(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		kept string
-	}{
-		{"squash followed by another change to the same file", ""},
-		{"session named after first publish", ""},
-		{"replacement conceals an unmerged file", "local branch"},
-		{"not merged", "local branch"},
-		{"empty change", "local branch"},
-		{"never published by this session", "local branch"},
-		{"another local commit", "local branch"},
-		{"stash too", "a stash"},
-		{"base rewritten after close check", "local branch"},
-		{"cannot save original", "save the session's earlier commits"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := t.Context()
-			e, _, repo := boundEngine(t)
-			checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "preview", "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			git := func(args ...string) string {
-				t.Helper()
-				return runCheckoutGit(t, checkout, append(strings.Fields(testAuthor), args...)...)
-			}
-			base := git("rev-parse", "HEAD")
-			if tc.name == "empty change" {
-				git("commit", "--allow-empty", "-m", "checkpoint")
-			} else {
-				commitRandom(t, checkout, "preview", 20)
-				commitRandom(t, checkout, "fix", 20)
-			}
-			old := git("rev-parse", "HEAD")
-			if tc.name == "never published by this session" {
-				// The objects are even in the workspace, but not from this session.
-				git("push", repo, "HEAD:refs/heads/temp")
-				runCheckoutGit(t, repo, "update-ref", "-d", "refs/heads/temp")
-			} else if _, err = e.PublishRunBranch(ctx, "run1"); err != nil {
-				t.Fatal(err)
-			}
-			if tc.name == "session named after first publish" {
-				branch, err = e.RenameRunBranch(ctx, "run1", domain.DefaultBranchPrefix, "new-name", false, func(old, renamed string) error {
-					git("branch", "-m", old, renamed)
-					return nil
-				})
-				if err != nil {
-					t.Fatal(err)
-				}
-			}
-			git("switch", "-c", "port-controls", base)
-			if tc.name != "not merged" && tc.name != "empty change" {
-				git("merge", "--squash", branch)
-				if tc.name == "replacement conceals an unmerged file" {
-					git("rm", "-f", "fix")
-				}
-				git("commit", "-m", "squash preview")
-				if tc.name == "replacement conceals an unmerged file" {
-					git("push", repo, "HEAD:refs/replace/"+old)
-				}
-				commitRandom(t, checkout, "preview", 40)
-				git("push", repo, "HEAD:main")
-			}
-			switch tc.name {
-			case "another local commit":
-				git("switch", branch)
-				commitRandom(t, checkout, "draft", 20)
-				git("switch", "port-controls")
-			case "stash too":
-				git("rm", "fix")
-				git("stash")
-			case "base rewritten after close check":
-				if landed, checkErr := e.Landed(ctx, "ws1", "main", old); !landed || checkErr != nil {
-					t.Fatalf("close check = %v, %v", landed, checkErr)
-				}
-				runCheckoutGit(t, repo, "update-ref", "refs/heads/main", base)
-			case "cannot save original":
-				runCheckoutGit(t, repo, "update-ref", "refs/aether/landed/run1", base)
-			}
-			latest := commitRandom(t, checkout, "ports", 20)
-			err = endCheckout(t, e, ctx, "run1")
-			if got := runCheckoutGit(t, repo, "rev-parse", branch); got != latest {
-				t.Fatalf("workspace branch = %s, want second tip %s", got, latest)
-			}
-			_, statErr := os.Stat(checkout)
-			if tc.kept != "" {
-				if !errors.Is(err, ErrCheckoutKept) || !strings.Contains(err.Error(), tc.kept) || statErr != nil {
-					t.Fatalf("removal = %v, stat = %v; want kept for %q", err, statErr, tc.kept)
-				}
-				if tc.name == "stash too" && strings.Contains(err.Error(), "local branch") {
-					t.Fatalf("an already saved branch still asks for attention: %v", err)
-				}
-				return
-			}
-			if err != nil || !errors.Is(statErr, os.ErrNotExist) {
-				t.Fatalf("removal = %v, stat = %v; want checkout gone", err, statErr)
-			}
-			runCheckoutGit(t, repo, "reflog", "expire", "--expire=now", "--all")
-			runCheckoutGit(t, repo, "gc", "--prune=now")
-			if got := runCheckoutGit(t, repo, "log", "-2", "--format=%s", old); got != "fix\npreview" {
-				t.Fatalf("original history after gc = %q", got)
-			}
-		})
+	if saved, err := e.SavedBranches(ctx, "ws1", "run1"); err != nil || len(saved) != 1 || saved[0].Commit != tip {
+		t.Fatalf("saved = %+v, %v; want %s", saved, err, tip)
 	}
 }
 
@@ -605,9 +531,8 @@ func TestADiffWatchForgetsWhyTheCheckoutWasKept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runCheckoutGit(t, checkout, "checkout", "-q", "-b", "side")
-	commitRandom(t, checkout, "side.bin", 100)
-	runCheckoutGit(t, checkout, "checkout", "-q", "-")
+	runCheckoutGit(t, checkout, "rm", "file.txt")
+	runCheckoutGit(t, checkout, append(strings.Fields(testAuthor), "stash")...)
 	if err = e.CheckUncarried(t.Context(), "run1"); err != nil {
 		t.Fatal(err)
 	}
@@ -616,7 +541,7 @@ func TestADiffWatchForgetsWhyTheCheckoutWasKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err = os.Stat(filepath.Join(store, uncarriedFile)); err != nil {
-		t.Fatalf("no record of the side branch: %v", err)
+		t.Fatalf("no record of the stash: %v", err)
 	}
 	if err = e.StartDiffWatch(t.Context(), "ws1", "run1"); err != nil {
 		t.Fatal(err)

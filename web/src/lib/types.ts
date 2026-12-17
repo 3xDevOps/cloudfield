@@ -563,6 +563,8 @@ export interface Run {
   /** The owner's answer to a reported success; absent on older gateways. */
   review?: RunReview
   review_changed_at?: string
+  working_branch?: string
+  start_pr?: BranchPR
   base_commit?: string
   base_branch?: string
   base_source?: string
@@ -634,12 +636,39 @@ export interface RecordedPullRequest {
 }
 
 export interface RunRepo {
+  working_branch?: string
   workspace_id: string
   name: string
   path: string
   branch: string
   base_branch?: string
   primary: boolean
+}
+
+export interface BranchPR {
+  number: number
+  title: string
+  head_branch: string
+  base_branch: string
+  head_repository: string
+  repository: string
+}
+
+export interface WorkspaceBranches {
+  branches: { name: string; workspace?: boolean }[]
+  pull_requests?: BranchPR[]
+  next_page?: number
+  error?: string
+}
+
+export interface SavedBranch {
+  branch: string
+  commit: string
+}
+
+/** The actual checkout, not the server branch used by cloudfield pull. */
+export function workingBranch(run: { working_branch?: string; branch?: string }): string {
+  return run.working_branch || run.branch || ''
 }
 
 export interface Workspace {
@@ -1595,6 +1624,7 @@ export interface FileDiffStat {
 }
 
 export interface RunDiffPayload {
+  working_branch?: string
   /** The extra repo's workspace ID, absent for the run's own checkout. */
   repo?: string
   files: FileDiffStat[]

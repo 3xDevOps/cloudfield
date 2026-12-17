@@ -4,7 +4,7 @@ import { GitBranch } from '@/components/icons'
 import { MissingRun } from '@/components/missing-run'
 import { Callout } from '@/components/ui/callout'
 import { EmptyState } from '@/components/ui/empty-state'
-import { useAhead } from '@/components/workflow/git-data'
+import { refreshGitLog, useAhead } from '@/components/workflow/git-data'
 import { GitFlow } from '@/components/workflow/git-flow'
 import { api } from '@/lib/api'
 import { clockTime } from '@/lib/format'
@@ -113,7 +113,8 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
   const newest = state.snapshots[0] ?? state.persisted
   const notCurrent = newest?.notCurrent
   const scope = comparisonScope(comparison)
-  const against = `${run?.base_branch || 'the base branch'}${state.base ? ` @ ${state.base.slice(0, 7)}` : ''}`
+  const against = state.base && state.base !== run?.base_commit && state.base !== state.forkTree
+    ? `the merge base @ ${state.base.slice(0, 7)}` : 'the session start'
   const review = useMemo(() => ({ runID, scope }), [runID, scope])
 
   const toggle = useCallback((path: string, next: boolean) => setCollapsed((all) => ({ ...all, [path]: next })), [])
@@ -199,10 +200,11 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
               onRefresh={() => {
                 useStore.getState().refreshDiff(runID)
                 loadPatch(runID, from)
+                if ((run.status === 'running' || run.status === 'needs-attention') && caps.hasMethod('run.git.log')) refreshGitLog(runID)
               }}
               onJump={jump}
               onCollapseAll={(next) => setCollapsed(Object.fromEntries(files.map((file) => [file.path, next])))}
-              publishable={!state.recorded && (comparison.kind !== 'all' || files.length > 0 || ahead > 0)}
+              publishable={!state.recorded && (comparison.kind !== 'all' || files.length > 0 || ahead > 0 || (!!run.working_branch && run.working_branch !== 'HEAD'))}
               asOf={notCurrent ? state.verifiedAt : undefined}
             />
             <ReviewBar run={run} agent={agent} agentName={agentName} files={files} scope={scope} />

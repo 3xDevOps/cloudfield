@@ -76,7 +76,24 @@ it('joins the tracked pull request into the recorded ones by repository and numb
   const joined = joinPullRequests([recorded(9, { state: 'open' }), recorded(7, { repository: 'Acme/App', state: 'open', title: 'Old title' })], [live])
   expect(joined.map((pr) => [pr.number, pr.title, pr.checked_at])).toEqual([[9, 'Change 9', old], [7, 'Retry uploads', old]])
   expect(joinPullRequests([recorded(9)], [live]).map((pr) => pr.number)).toEqual([7, 9])
+  const start = { repository: 'Acme/App', number: 7, title: 'Retry', head_repository: 'alice/app', head_branch: 'fix/retry', base_branch: 'main' }
+  expect(joinPullRequests([recorded(9)], [live], start).map((pr) => pr.number)).toEqual([7, 9])
+  expect(joinPullRequests([recorded(9)], [], start).map((pr) => pr.number)).toEqual([9, 7])
   expect([recorded(3), recorded(9, { state: 'open' }), { ...live, number: 8 }].sort(byRank).map((pr) => pr.number)).toEqual([8, 9, 3])
+})
+
+it('requires an explicit new workspace branch before sharing a private saved tip', async () => {
+  useStore.setState({ info: { ...serverInfo, features: ['branch-start'] } })
+  const saved = { branch: 'assets/launch', commit: 'a'.repeat(40) }
+  vi.mocked(api.savedBranches).mockResolvedValueOnce([saved])
+  const session = renderFor([], { member_id: serverInfo.member.id, status: 'completed', sandbox: { state: 'none' } })
+  fireEvent.click(await screen.findByText('Saved branches (1)'))
+  fireEvent.click(screen.getByRole('button', { name: 'Restore…' }))
+  expect(api.restoreBranch).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByLabelText('New workspace branch'), { target: { value: 'recovery/images' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Create branch' }))
+  expect(api.restoreBranch).toHaveBeenCalledWith(session.id, saved, 'recovery/images', undefined)
+  expect(await screen.findByText('recovery/images')).toBeDefined()
 })
 
 it('names a base branch only when it is not the repo\'s, falling back to the workspace setting', async () => {
@@ -132,23 +149,43 @@ it.each([[2, 2, null], [4, 4, null], [10, 3, 'Show 7 earlier']])('shows %i finis
   expect(screen.queryByRole('button', { name: /earlier/ })?.textContent ?? null).toBe(more)
 })
 
-it('keeps the branch and last commit, and the branch the checkout moved to, with no list while there is no pull request', async () => {
-  vi.mocked(api.runGitStatus).mockResolvedValue(status('fix/elsewhere'))
-  const record = renderFor([], { last_commit: 'b'.repeat(40), last_commit_at: old })
+it('copies the live checkout separately from the backup even without a GitHub remote', async () => {
+  vi.mocked(api.runGitStatus).mockResolvedValue({ ...status('fix/elsewhere'), remotes: [] })
+  const record = renderFor([], { working_branch: 'fix/old', last_commit: 'b'.repeat(40), last_commit_at: old })
   const section = within(await screen.findByRole('region', { name: 'Branch and pull requests' }))
-  expect(section.getByRole('button', { name: `Copy branch ${record.branch}` })).toBeTruthy()
+  expect(await section.findByRole('button', { name: 'Copy branch fix/elsewhere' })).toBeTruthy()
   expect(section.getByText('bbbbbbbb')).toBeTruthy()
-  expect((await section.findByText('Current branch')).nextElementSibling?.textContent).toBe('fix/elsewhere')
-  expect(section.getByText('Session branch').nextElementSibling?.textContent).toBe(record.branch)
+  expect(section.getByText('Backup').nextElementSibling?.textContent).toBe(record.branch)
   expect(section.queryByRole('list')).toBeNull()
+})
+
+it('shows a detached checkout instead of offering to copy HEAD or calling the backup current', async () => {
+  vi.mocked(api.runGitStatus).mockResolvedValue({ ...status(''), detached: true })
+  const record = renderFor([], { working_branch: 'fix/old' })
+  expect(await screen.findByText('Detached HEAD')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /^Copy branch/ })).toBeNull()
+  expect(screen.getByRole('button', { name: `Copy Cloudfield backup ${record.branch}` })).toBeTruthy()
+})
+
+it('identifies the fork and target at launch without querying a sleeping checkout', async () => {
+  renderFor([], {
+    sandbox: { state: 'asleep' }, working_branch: 'review', base_commit: 'c'.repeat(40),
+    start_pr: { repository: 'acme/app', number: 7, title: 'Fix login', head_repository: 'alice/app', head_branch: 'fix/login', base_branch: 'release' },
+  })
+  expect(await screen.findByRole('button', { name: 'Copy branch review' })).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'acme/app#7' })).toHaveProperty('href', 'https://github.com/acme/app/pull/7')
+  expect(screen.getByText('alice/app:fix/login → release')).toBeTruthy()
+  expect(screen.getByText('cccccccc')).toBeTruthy()
+  expect(api.runGitStatus).not.toHaveBeenCalled()
+  expect(api.runPRFeedback).not.toHaveBeenCalled()
 })
 
 it('wraps a long branch name in full instead of cutting it short', async () => {
   const branch = 'feature/billing/round-invoice-totals-to-cents-and-keep-the-tests-passing'
-  renderFor([], { branch })
+  renderFor([], { branch, status: 'completed' })
   const name = within(await screen.findByRole('button', { name: `Copy branch ${branch}` })).getByText(branch)
   expect(name.className).not.toMatch(/\btruncate\b/)
-  expect(name.className).toMatch(/\bbreak-all\b/)
+  expect(name.textContent).toBe(branch)
   expect(name.closest('button')!.className).toMatch(/\bwhitespace-normal\b/)
   // The copy icon sits by the first line, beside the Branch label, not by the middle of the name.
   expect(name.closest('button')!.className).toMatch(/(^| )items-start( |$)/)

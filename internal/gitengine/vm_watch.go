@@ -203,7 +203,7 @@ func (w *vmWatch) loop() {
 	// The last event may say current if the server stopped before
 	// publishing the state it kept.
 	if w.notCurrent != nil {
-		if err := w.markNotCurrent(w.notCurrent.Error, "", w.notCurrent.Reported, w.notCurrent.Refused); err != nil {
+		if err := w.markNotCurrent(w.notCurrent.Error, "", w.notCurrent.Reported, w.notCurrent.Refused, ""); err != nil {
 			slog.Warn("gitengine: publish the kept not-current diff of a session VM", "run", string(w.run), "error", err)
 		}
 	}
@@ -309,7 +309,7 @@ func (w *vmWatch) record(data []byte) error {
 	payload, reported, refused, err := decodeVMDiff(data)
 	if err == nil && payload.Tree == "" {
 		w.historyGap = true
-		return w.markNotCurrent(vmSnapshotFailed, "", reported, refused)
+		return w.markNotCurrent(vmSnapshotFailed, "", reported, refused, payload.WorkingBranch)
 	}
 	if err == nil {
 		err = w.recordTree(payload)
@@ -321,7 +321,7 @@ func (w *vmWatch) record(data []byte) error {
 		if errors.Is(err, ErrSnapshotStorageLimit) {
 			shown = "The snapshot exceeds 128 MiB or the server's free disk headroom."
 		}
-		return errors.Join(err, w.markNotCurrent(shown, err.Error(), "", false))
+		return errors.Join(err, w.markNotCurrent(shown, err.Error(), "", false, ""))
 	}
 	return nil
 }
@@ -348,13 +348,14 @@ func (n errVMTooManyFiles) Error() string {
 // is only logged; reported, the VM's own error, is only shown and logged;
 // refused is the VM's mark of a refusal of the checkout's objects, which it
 // notes first. A state the watch read back is a refusal since that state's
-// time.
-func (w *vmWatch) markNotCurrent(shown, detail, reported string, refused bool) error {
+// time. An acknowledged snapshot must also deliver any checkout switch,
+// even when the same failure was already reported.
+func (w *vmWatch) markNotCurrent(shown, detail, reported string, refused bool, branch string) error {
 	state := &events.DiffNotCurrent{Since: time.Now().UTC(), Error: shown, Reported: reported, Refused: refused}
 	refusedAt := state.Since
 	if w.notCurrent != nil {
 		same := w.notCurrent.Error == state.Error && w.notCurrent.Reported == reported
-		if w.kept && w.noted && same && w.notCurrent.Refused == refused {
+		if branch == "" && w.kept && w.noted && same && w.notCurrent.Refused == refused {
 			return nil
 		}
 		if !w.notCurrent.Since.IsZero() {
@@ -384,7 +385,7 @@ func (w *vmWatch) markNotCurrent(shown, detail, reported string, refused bool) e
 	// with the watch.
 	ctx, cancel := context.WithTimeout(context.Background(), w.e.vmRecordStep)
 	defer cancel()
-	if err := w.e.publishRunDiff(ctx, w.run, events.RunDiffPayload{NotCurrent: state}); err != nil {
+	if err := w.e.publishRunDiff(ctx, w.run, events.RunDiffPayload{NotCurrent: state, WorkingBranch: branch}); err != nil {
 		return errors.Join(err, writeErr)
 	}
 	w.kept = writeErr == nil
@@ -416,13 +417,13 @@ func (w *vmWatch) recordTree(payload events.RunDiffPayload) error {
 		if tree != payload.Tree {
 			leftOut = nil
 		}
-		if tree == w.lastTree && base == w.lastBase && !w.historyGap && (w.notCurrent == nil || w.unlisted) && slices.Equal(leftOut, w.leftOut) {
+		if payload.WorkingBranch == "" && tree == w.lastTree && base == w.lastBase && !w.historyGap && (w.notCurrent == nil || w.unlisted) && slices.Equal(leftOut, w.leftOut) {
 			return nil
 		}
 		files, filesErr := w.e.vmSnapshotFiles(next(), store, base, tree)
 		var tooMany errVMTooManyFiles
 		if errors.As(filesErr, &tooMany) {
-			if markErr := w.markNotCurrent(fmt.Sprintf("%d files changed: too many to list.", int(tooMany)), filesErr.Error(), "", false); markErr != nil {
+			if markErr := w.markNotCurrent(fmt.Sprintf("%d files changed: too many to list.", int(tooMany)), filesErr.Error(), "", false, payload.WorkingBranch); markErr != nil {
 				return markErr
 			}
 			w.unlisted = true
@@ -585,6 +586,9 @@ func decodeVMDiff(data []byte) (events.RunDiffPayload, string, bool, error) {
 		if file.Path != "" && len(file.Path) <= maxLeftOutPathBytes && file.Size >= 0 && len(p.LeftOut) < largestNewFiles {
 			p.LeftOut = append(p.LeftOut, file)
 		}
+	}
+	if !validWorkingBranch(p.WorkingBranch) {
+		p.WorkingBranch = ""
 	}
 	p.Repo = ""
 	return p, sessionText(reported), refused, nil

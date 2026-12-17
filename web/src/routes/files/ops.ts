@@ -1,6 +1,7 @@
 import { androidShell } from '@/lib/android-push'
 import { type Api, ApiError } from '@/lib/api'
 import { allowed } from '@/lib/permissions'
+import { branchLabel } from '@/lib/repos'
 import type { FileDownload, FileRead, FilesFindResult, FilesSearchResult, FileTreeEntry } from '@/lib/types'
 import { type FileSource, isLiveRun, sourceKey, tildePath, type WorkspaceSource } from '@/routes/files/sources'
 import { useStore } from '@/store'
@@ -124,7 +125,8 @@ export function useFileOps(source: FileSource, client: Api): FileOps {
   const steer = run !== undefined && isLiveRun(run) &&
     allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers: workspace?.steer_others })
   const write = steer && cap.hasMethod('files.write')
-  return runOps(shared, source, client, source.branch ?? run?.branch ?? source.label, {
+  const checkout = source.repo ? run?.repos?.find((repo) => repo.workspace_id === source.repo) : run
+  return runOps(shared, source, client, checkout ? branchLabel(checkout) : source.branch ?? source.label, {
     create: write,
     mkdir: write && 'pending',
     upload: steer && cap.hasMethod('files.upload'),

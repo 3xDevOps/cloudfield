@@ -293,6 +293,10 @@ func (e *Engine) checkoutHead(ctx context.Context, run domain.RunID, checkout st
 	if err != nil {
 		return "", err
 	}
+	return e.checkedHead(ctx, run, checkout, head)
+}
+
+func (e *Engine) checkedHead(ctx context.Context, run domain.RunID, checkout, head string) (string, error) {
 	store, err := e.snapshotStorePath(run)
 	if err != nil {
 		return "", err

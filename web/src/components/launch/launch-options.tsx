@@ -233,9 +233,9 @@ export function BranchField({ value, onChange, base, extras, refused, disabled }
         disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
       />
-      <p id="launch-branch-help" className="text-ui-sm text-muted">
-        {base ? <>A new branch off <code className="font-code">{base}</code>, named exactly this.</> : 'A new branch, named exactly as typed.'}
-        {' The agent cannot rename it.'}{extras && ' Extra repos keep automatic names.'}
+      <p id="launch-branch-help" className="text-ui-sm text-muted [overflow-wrap:anywhere]">
+        {value.trim() ? 'Uses this name without adding a prefix.' : base ? <>The agent will name a new branch off <code className="font-code">{base}</code>.</> : 'The agent will name the branch.'}
+        {extras && ' Extra repos keep automatic names.'}
       </p>
     </div>
   )

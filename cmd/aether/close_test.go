@@ -8,6 +8,18 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
+func TestCloseSessionCompletedWithoutMerging(t *testing.T) {
+	check := protocol.RunCloseCheckResult{Runs: []protocol.RunCloseCheck{{RunID: "run-1", Warnings: []protocol.CloseWarning{
+		{Kind: protocol.CloseWarningPullRequest, Detail: "PR #12 is open"},
+	}}}}
+	review := &fakeReply{result: protocol.RunResult{Run: protocol.Run{ID: "run-1", Status: "completed"}}}
+	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodRunCloseCheck: {result: check}, protocol.MethodRunReview: review})
+	var out, errOut bytes.Buffer
+	if err := closeSession(c, "run-1", "completed", false, true, strings.NewReader(""), &out, &errOut); err != nil || !strings.Contains(string(review.params()), `"action":"complete"`) || !strings.Contains(out.String(), "completed") || strings.Contains(errOut.String(), "Close anyway?") {
+		t.Fatalf("complete: %v, %q, %q", err, out.String(), errOut.String())
+	}
+}
+
 func TestCloseSessionWarns(t *testing.T) {
 	warned := protocol.RunCloseCheckResult{Runs: []protocol.RunCloseCheck{{RunID: "run-1", Warnings: []protocol.CloseWarning{
 		{Kind: protocol.CloseWarningPullRequest, Detail: "Pull request acme/api#7 was open, not merged", URL: "https://github.com/acme/api/pull/7"}}}}}

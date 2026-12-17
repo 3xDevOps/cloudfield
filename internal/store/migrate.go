@@ -4581,6 +4581,14 @@ UPDATE member_events AS e SET state = 'handled', handled_at = unixepoch() * 1000
 	WHERE state IN ('open', 'inbox', 'woken', 'over_budget') AND substr(need_key, 1, 7) = 'report:'
 	AND EXISTS (SELECT 1 FROM visible_runs sr WHERE sr.id = e.run_id AND sr.status_changed_at > e.created_at);
 `,
+	// v192: keep the checkout branch separate from the workspace backup.
+	`
+ALTER TABLE runs ADD COLUMN working_branch TEXT NOT NULL DEFAULT '';
+ALTER TABLE runs ADD COLUMN start_pr TEXT NOT NULL DEFAULT '';
+ALTER TABLE run_repos ADD COLUMN working_branch TEXT NOT NULL DEFAULT '';
+ALTER TABLE launch_intents ADD COLUMN working_branch TEXT NOT NULL DEFAULT '';
+ALTER TABLE launch_intents ADD COLUMN start_pr TEXT NOT NULL DEFAULT '';
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

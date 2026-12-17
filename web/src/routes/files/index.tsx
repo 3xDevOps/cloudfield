@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { ViewHeader } from '@/components/view-header'
 import { api, type Api } from '@/lib/api'
+import { branchLabel } from '@/lib/repos'
 import { runLabel } from '@/lib/status'
 import type { ViewerMode } from '@/routes/files/editor'
 import { Explorer } from '@/routes/files/explorer'
@@ -70,14 +71,18 @@ export function FilesRoute({ params, client = api }: RouteProps & { client?: Api
           },
           ...liveRuns
             .filter((run) => run.workspace_id === workspace.id)
-            .map((run): Scope => ({
-              id: `run:${run.id}`,
-              source: { kind: 'workspace', workspaceID: workspace.id, runID: run.id, label: runLabel(run), branch: run.branch },
-              label: runLabel(run),
-              detail: run.branch,
-              run,
-              group: workspace.name,
-            })),
+            .map((run): Scope => {
+              const branch = branchLabel(run)
+              const label = runLabel(run)
+              return {
+                id: `run:${run.id}`,
+                source: { kind: 'workspace', workspaceID: workspace.id, runID: run.id, label, branch },
+                label,
+                detail: branch,
+                run,
+                group: workspace.name,
+              }
+            }),
         ])
       : []),
   ]

@@ -72,9 +72,11 @@ type runView struct {
 	// PermissionPrompts says how the agent's permission requests are
 	// answered when a choice covers the session; empty while it asks by
 	// default.
-	PermissionPrompts string     `json:"permission_prompts,omitempty"`
-	Branch            string     `json:"branch"`
-	Report            *runReport `json:"report,omitempty"`
+	PermissionPrompts string             `json:"permission_prompts,omitempty"`
+	Branch            string             `json:"branch"`
+	WorkingBranch     string             `json:"working_branch,omitempty"`
+	StartPR           *protocol.BranchPR `json:"start_pr,omitempty"`
+	Report            *runReport         `json:"report,omitempty"`
 	// AsleepSince is when idleness stopped the session's container or
 	// saved its VM; AsleepSaved while the VM keeps every process, and
 	// AsleepInMemory while it keeps them paused in memory, not on disk.
@@ -134,6 +136,8 @@ func viewOf(r protocol.Run, workspace string, items []protocol.AttentionItem, re
 		ID: r.ID, WorkspaceID: r.WorkspaceID, Workspace: workspace, Status: displayStatus(r), State: r.Status,
 		Reason: r.Reason, Warning: r.Warning, Stalled: r.Stalled, NeedsYouSince: r.NeedsYouSince, Wait: r.Wait, WaitText: r.Wait.Text(time.Now()), Branch: r.Branch, PendingInputs: []pendingInput{},
 		PermissionPrompts: promptsLine(r),
+		WorkingBranch:     r.WorkingBranch,
+		StartPR:           r.StartPR,
 		AsleepSince:       r.AsleepSince, AsleepSaved: r.AsleepSaved, AsleepInMemory: r.AsleepInMemory, WakeError: r.WakeError, WakeErrorSince: r.WakeErrorSince,
 		ConversationError: r.ConversationError, ConversationResumable: r.ConversationResumable, Agent: r.Harness, Mode: modeName(r.Mode), Model: r.Model, Effort: r.Effort,
 		ParentRunID: r.ParentRunID, RootRunID: r.RootRunID, ChildPurpose: r.ChildPurpose, Detached: r.Detached, Children: r.Children,
@@ -346,7 +350,13 @@ func printRunView(w io.Writer, v runView, controller string) error {
 		_, _ = fmt.Fprintf(tw, "conversation\tnot restored: %s\n", printable(v.ConversationError))
 	}
 	_, _ = fmt.Fprintf(tw, "workspace\t%s (%s)\n", v.Workspace, v.WorkspaceID)
-	_, _ = fmt.Fprintf(tw, "branch\t%s\n", v.Branch)
+	_, _ = fmt.Fprintf(tw, "branch\t%s\n", printable(cmp.Or(v.WorkingBranch, v.Branch)))
+	if v.WorkingBranch != "" && v.WorkingBranch != v.Branch {
+		_, _ = fmt.Fprintf(tw, "backup\t%s\n", printable(v.Branch))
+	}
+	if pr := v.StartPR; pr != nil {
+		_, _ = fmt.Fprintf(tw, "started from\t%s#%d (%s:%s into %s)\n", pr.Repository, pr.Number, pr.HeadRepository, printable(pr.HeadBranch), printable(pr.BaseBranch))
+	}
 	_, _ = fmt.Fprintf(tw, "state\t%s\n", v.State)
 	_, _ = fmt.Fprintf(tw, "agent\t%s\n", v.Agent)
 	_, _ = fmt.Fprintf(tw, "mode\t%s\n", v.Mode)
