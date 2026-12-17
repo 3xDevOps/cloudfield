@@ -279,10 +279,11 @@ type member struct {
 	running   string
 	sentOn    *session
 	sentAfter int64
-	// replacing is set for the whole of a replacement that may run a
-	// memory flush: the tool socket serves only memory and the guides, and
-	// prompts are refused.
-	replacing atomic.Bool
+	// replaceTo is the generation a replacement that may run a memory
+	// flush creates, set for its whole run and 0 otherwise: the tool socket
+	// serves only memory and the guides, and prompts wait for that
+	// generation.
+	replaceTo atomic.Int64
 	// queue serializes sending queued prompts.
 	queue sync.Mutex
 	// Side questions hold queue and op. Lifecycle changes cancel them
@@ -709,7 +710,7 @@ func (s *Service) toolServer(m *member) *tools.Server {
 	if s.cfg.Sandbox && s.cfg.Memory {
 		// The flush turn reaches only memory and the built-in guides.
 		srv.Refused = func(method string) *protocol.Error {
-			if method == protocol.MethodAssistantDocs || isMemoryTool(method) || !m.replacing.Load() {
+			if method == protocol.MethodAssistantDocs || isMemoryTool(method) || m.replaceTo.Load() == 0 {
 				return nil
 			}
 			return refuseFlushOther(method)
@@ -1044,15 +1045,42 @@ func resolve(agents []protocol.AssistantAgent, requested, stored string) (string
 // resetLocked discards the conversation and starts the next generation,
 // whose items continue the seqs of the one before and whose conversation
 // opens with the lines of the daily cards it withdrew. The caller holds
-// m.op.
+// m.op. When the replacement may run a memory flush, a prompt sent
+// meanwhile waits for the next generation: it runs there once the
+// replacement ends, or fails unsent when no next generation began.
 func (s *Service) resetLocked(ctx context.Context, m *member, reason ContextReplaceReason) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if s.cfg.Sandbox && s.cfg.Memory {
-		m.replacing.Store(true)
-		defer m.replacing.Store(false)
+	if !s.cfg.Sandbox || !s.cfg.Memory {
+		return s.replaceLocked(ctx, m, reason)
 	}
+	row, err := s.stored(ctx, m.id)
+	if err != nil {
+		return err
+	}
+	m.replaceTo.Store(row.Generation + 1)
+	err = s.replaceLocked(ctx, m, reason)
+	// Cleared before the unborn prompts are failed: a prompt stored after
+	// that sees no replacement and fails in advance.
+	m.replaceTo.Store(0)
+	if err != nil {
+		if failErr := s.failUnborn(context.WithoutCancel(ctx), m); failErr != nil {
+			err = errors.Join(err, failErr)
+		}
+	}
+	// A failure after the next generation was stored leaves its prompts to
+	// send too.
+	s.spawn(func() {
+		if sendErr := s.advance(s.ctx, m, ""); sendErr != nil && s.ctx.Err() == nil {
+			slog.Warn("assistant: send the prompts sent during New conversation", "member", m.id, "error", sendErr)
+		}
+	})
+	return err
+}
+
+// replaceLocked is resetLocked without the prompts that wait for it.
+func (s *Service) replaceLocked(ctx context.Context, m *member, reason ContextReplaceReason) error {
 	// The hooks run while the turn still holds its origin, so a connector
 	// turn reads no view context during them.
 	notices := s.contextReplaced(ctx, m.id, reason)
@@ -1474,6 +1502,15 @@ func (m *member) finish(key string, a *attempt, entry Entry, err error) {
 	if m.done = append(m.done, key); len(m.done) > maxKeys {
 		delete(m.attempts, m.done[0])
 		m.done = m.done[1:]
+	}
+}
+
+// forget drops a as key's attempt, so the key starts a new one.
+func (m *member) forget(key string, a *attempt) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.attempts[key] == a {
+		delete(m.attempts, key)
 	}
 }
 

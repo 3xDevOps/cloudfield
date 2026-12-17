@@ -147,9 +147,11 @@ conversation had a turn since the last one, and never in a temporary
 conversation or with **Use my memory in the Assistant** off. If it fails,
 the new conversation opens with `Saving what I learned before the new
 conversation failed: <error>`; the conversation is replaced either way.
-Until it is replaced, a prompt is refused with `assistant.prompt: a new
-conversation is starting; send this again in a moment` and nothing is
-queued; the dashboard keeps your text to send again.
+A prompt you send meanwhile shows as queued at once and runs in the new
+conversation, with the new agent after a switch. If the new conversation
+does not start, it shows as **Not sent** with `This message was not sent
+because the new conversation did not start. Send it again.` A second **New conversation** before it runs removes it with the
+rest of the queue.
 
 ## Settings → Rules
 

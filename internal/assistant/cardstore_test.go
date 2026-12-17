@@ -152,10 +152,12 @@ func (m *memStore) DeleteUnsentAssistantQueueEntry(_ context.Context, member dom
 	return len(m.queue) < n, nil
 }
 
-func (m *memStore) DeleteAssistantQueue(_ context.Context, member domain.MemberID) error {
+func (m *memStore) DeleteAssistantQueue(_ context.Context, member domain.MemberID, waiting int64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.queue = slices.DeleteFunc(m.queue, func(e store.AssistantQueueEntry) bool { return e.MemberID == member })
+	m.queue = slices.DeleteFunc(m.queue, func(e store.AssistantQueueEntry) bool {
+		return e.MemberID == member && (e.Generation < waiting || e.State != protocol.AssistantQueueQueued)
+	})
 	return nil
 }
 

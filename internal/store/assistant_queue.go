@@ -75,8 +75,9 @@ type AssistantQueueStore interface {
 	MoveAssistantQueueEntry(ctx context.Context, member domain.MemberID, id string, from []string, move AssistantQueueMove) (bool, error)
 	// AddAssistantQueueCard records that entry id's turn raised card.
 	AddAssistantQueueCard(ctx context.Context, member domain.MemberID, id, card string) error
-	// DeleteAssistantQueue deletes all of member's entries.
-	DeleteAssistantQueue(ctx context.Context, member domain.MemberID) error
+	// DeleteAssistantQueue deletes all of member's entries but those queued
+	// in generation waiting or a later one.
+	DeleteAssistantQueue(ctx context.Context, member domain.MemberID, waiting int64) error
 	// DeleteUnsentAssistantQueueEntry deletes entry id if it failed before
 	// it was sent, and reports whether it did.
 	DeleteUnsentAssistantQueueEntry(ctx context.Context, member domain.MemberID, id string) (bool, error)
@@ -94,8 +95,9 @@ func (d *DB) DeleteUnsentAssistantQueueEntry(ctx context.Context, member domain.
 	return n == 1, nil
 }
 
-func (d *DB) DeleteAssistantQueue(ctx context.Context, member domain.MemberID) error {
-	if _, err := d.db.ExecContext(ctx, `DELETE FROM assistant_queue WHERE member_id = ?`, member); err != nil {
+func (d *DB) DeleteAssistantQueue(ctx context.Context, member domain.MemberID, waiting int64) error {
+	if _, err := d.db.ExecContext(ctx, `DELETE FROM assistant_queue WHERE member_id = ? AND (generation < ? OR state <> 'queued')`,
+		member, waiting); err != nil {
 		return fmt.Errorf("store: delete the assistant queue: %w", err)
 	}
 	return nil

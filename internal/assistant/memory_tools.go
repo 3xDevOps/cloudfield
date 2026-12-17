@@ -713,7 +713,7 @@ func (s *Service) recordMemoryChip(conv context.Context, m *member, c memoryChip
 	}
 	sc := protocol.Screen{Kind: protocol.ScreenMemoryKind, State: string(c.State),
 		Memory: &protocol.ScreenMemory{EntryID: c.EntryID, Path: c.Path, Version: c.Version, State: string(c.State)}}
-	if m.replacing.Load() {
+	if m.replaceTo.Load() != 0 {
 		// The replacement holds op until its flush, which waits for the
 		// memory lock this write holds, ends.
 		live := m.live()

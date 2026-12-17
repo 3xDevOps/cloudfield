@@ -30,11 +30,11 @@ type floorStore struct {
 	onReset                    func()
 }
 
-func (f *floorStore) DeleteAssistantQueue(ctx context.Context, id domain.MemberID) error {
+func (f *floorStore) DeleteAssistantQueue(ctx context.Context, id domain.MemberID, waiting int64) error {
 	if f.failQueue {
 		return errors.New("store unavailable")
 	}
-	return f.memStore.DeleteAssistantQueue(ctx, id)
+	return f.memStore.DeleteAssistantQueue(ctx, id, waiting)
 }
 
 func (f *floorStore) ResetAssistantSession(ctx context.Context, id domain.MemberID) (int64, error) {

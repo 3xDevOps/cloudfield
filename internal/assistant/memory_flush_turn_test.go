@@ -274,9 +274,9 @@ type droppingQueue struct {
 	drop func()
 }
 
-func (d droppingQueue) DeleteAssistantQueue(ctx context.Context, member domain.MemberID) error {
+func (d droppingQueue) DeleteAssistantQueue(ctx context.Context, member domain.MemberID, waiting int64) error {
 	d.drop()
-	return d.Store.DeleteAssistantQueue(ctx, member)
+	return d.Store.DeleteAssistantQueue(ctx, member, waiting)
 }
 
 // cancelledOnce is closed at the first session/cancel w's agent receives.
@@ -542,48 +542,6 @@ func TestMemoryFlushNoticeWhenTheSessionEndsAfterAWrite(t *testing.T) {
 	}
 }
 
-func TestPromptDuringMemoryFlushIsRefused(t *testing.T) {
-	w := newFlushWorld(t, true, true)
-	var sendErr error
-	var rows []store.AssistantQueueEntry
-	w.onFlush = func() {
-		sent := make(chan error, 1)
-		go func() {
-			_, err := w.svc.Prompt(context.Background(), w.member, "sent meanwhile", "k2", nil, Door(protocol.AssistantDoorDashboard))
-			sent <- err
-		}()
-		var err error
-		select {
-		case err = <-sent:
-		case <-time.After(3 * time.Second):
-			err = errors.New("no answer within 3s")
-		}
-		queued, qerr := w.db.AssistantQueue(context.Background(), w.member)
-		w.mu.Lock()
-		sendErr, rows = errors.Join(err, qerr), queued
-		w.mu.Unlock()
-	}
-	w.talk()
-	w.reset()
-	w.mu.Lock()
-	gotErr, gotRows := sendErr, rows
-	w.mu.Unlock()
-	if !errors.Is(gotErr, errNewConversationStarting) {
-		t.Fatalf("prompt during the flush = %v, want %q", gotErr, errNewConversationStarting.Message)
-	}
-	if slices.ContainsFunc(gotRows, func(r store.AssistantQueueEntry) bool { return r.Key == "k2" }) {
-		t.Fatalf("queue during the flush = %+v, want no row for the refused prompt", gotRows)
-	}
-	e := w.until(w.prompt("sent meanwhile", "k2").ID, protocol.AssistantQueueDone)
-	after, err := w.db.AssistantQueue(t.Context(), w.member)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if i := slices.IndexFunc(after, func(r store.AssistantQueueEntry) bool { return r.ID == e.ID }); i < 0 || after[i].Generation != 1 {
-		t.Fatalf("queue after the replacement = %+v, want the prompt in the new conversation", after)
-	}
-}
-
 func TestMemoryFlushStopsTheRunningTurnFirst(t *testing.T) {
 	w := newFlushWorld(t, true, true)
 	var stoppedFirst bool
@@ -681,13 +639,22 @@ func TestNoMemoryFlush(t *testing.T) {
 			w := newFlushWorld(t, c.sandbox, c.memory)
 			var replacing atomic.Bool
 			w.wrap = func(st Store) Store {
-				return droppingQueue{Store: st, drop: func() { replacing.Store(w.svc.member(w.member).replacing.Load()) }}
+				return droppingQueue{Store: st, drop: func() { replacing.Store(w.svc.member(w.member).replaceTo.Load() != 0) }}
 			}
 			w.onFlush = w.write
 			w.talk()
+			newer := store.AssistantQueueEntry{ID: "turn-newer", MemberID: w.member, Generation: 1, Key: "k9", Text: "newer", Origin: `{"door":"dashboard"}`}
 			if c.temporary {
 				if err := w.db.SetAssistantTemporary(t.Context(), w.member, true); err != nil {
 					t.Fatal(err)
+				}
+			} else {
+				if _, _, err := w.db.EnqueueAssistantPrompt(t.Context(), &newer, maxQueued); err != nil {
+					t.Fatal(err)
+				}
+				st, err := w.svc.Status(t.Context(), w.member)
+				if err != nil || slices.ContainsFunc(st.Queue, func(e protocol.AssistantQueueEntry) bool { return e.ID == newer.ID }) {
+					t.Fatalf("status = %+v, %v, want no entry of a later generation", st.Queue, err)
 				}
 			}
 			before := len(w.sent())
@@ -699,7 +666,10 @@ func TestNoMemoryFlush(t *testing.T) {
 				return
 			}
 			if replacing.Load() {
-				t.Fatal("the replacement refused prompts and other tools")
+				t.Fatal("the replacement held prompts and refused other tools")
+			}
+			if _, err := w.svc.Entry(t.Context(), w.member, newer.ID); !errors.Is(err, ErrNoEntry) {
+				t.Fatalf("entry of a later generation after New conversation = %v, want it deleted with the queue", err)
 			}
 			if hooks, refused := len(w.svc.replaced.hooks), w.svc.toolServer(w.svc.member(w.member)).Refused; hooks != 0 || refused != nil {
 				t.Fatalf("%d hooks before a replacement, tool refusals set %v: want none", hooks, refused != nil)

@@ -39,8 +39,9 @@ var (
 
 	errSessionEndedInTurn = errors.New("the assistant's session ended before the turn finished")
 
-	errNewConversationStarting = &protocol.Error{Code: protocol.CodeConflict,
-		Message: "assistant.prompt: a new conversation is starting; send this again in a moment"}
+	// errUnborn ends a prompt that waited for a new conversation that did
+	// not start.
+	errUnborn = errors.New("This message was not sent because the new conversation did not start. Send it again.") //nolint:staticcheck // ST1005: the sentence the person reads
 )
 
 // Entry is one prompt of a member's queue: the entry the member sees, the
@@ -85,14 +86,15 @@ func (s *Service) Entry(ctx context.Context, member domain.MemberID, id string) 
 // nothing runs or waits before it, the prompt is sent at once and its
 // failure returned; a caller that leaves meanwhile does not stop it, and
 // gets the entry as queued. A prompt sent while a replacement that may save
-// to memory runs is refused, and nothing is queued.
+// to memory runs is returned queued at once and waits for the conversation
+// the replacement starts.
 func (s *Service) Prompt(ctx context.Context, id domain.MemberID, text, key string, view *protocol.AssistantViewContext, origin Origin) (Entry, error) {
 	if err := s.refuseOff(ctx, id); err != nil {
 		return Entry{}, err
 	}
 	m := s.member(id)
 	a, first := m.begin(key)
-	if !first {
+	for !first {
 		select {
 		case <-a.done:
 		case <-ctx.Done():
@@ -101,18 +103,27 @@ func (s *Service) Prompt(ctx context.Context, id domain.MemberID, text, key stri
 		if a.err != nil || a.entry.ID == "" {
 			return a.entry, a.err
 		}
-		if e, err := s.Entry(ctx, id, a.entry.ID); !errors.Is(err, ErrNoEntry) {
+		e, err := s.Entry(ctx, id, a.entry.ID)
+		if errors.Is(err, ErrNoEntry) {
+			return a.entry, nil
+		}
+		if err != nil || e.State != protocol.AssistantQueueFailed || e.Error != errUnborn.Error() {
 			return e, err
 		}
-		return a.entry, nil
+		// A prompt whose new conversation did not start leaves its key free.
+		m.forget(key, a)
+		a, first = m.begin(key)
 	}
 	var entry Entry
+	var generation int64
 	err := s.refuseConnectorAsk(ctx, m, origin)
-	if err == nil && m.replacing.Load() {
-		err = errNewConversationStarting
-	}
 	if err == nil {
-		entry, err = s.enqueue(ctx, m, text, key, view, origin)
+		entry, generation, err = s.enqueue(ctx, m, text, key, view, origin)
+	}
+	if to := m.replaceTo.Load(); err == nil && to != 0 && generation == to {
+		// The replacement's end sends it.
+		m.finish(key, a, entry, nil)
+		return entry, nil
 	}
 	m.mu.Lock()
 	behind := m.running != "" || m.oneOff != nil
@@ -139,33 +150,37 @@ func (s *Service) Prompt(ctx context.Context, id domain.MemberID, text, key stri
 	return entry, err
 }
 
-func (s *Service) enqueue(ctx context.Context, m *member, text, key string, view *protocol.AssistantViewContext, origin Origin) (Entry, error) {
+// enqueue stores the prompt in the conversation, or in the one a running
+// replacement creates, and returns its entry and that generation.
+func (s *Service) enqueue(ctx context.Context, m *member, text, key string, view *protocol.AssistantViewContext, origin Origin) (Entry, int64, error) {
 	row, err := s.stored(ctx, m.id)
 	if err != nil {
-		return Entry{}, err
+		return Entry{}, 0, err
 	}
+	generation := max(row.Generation, m.replaceTo.Load())
 	o, err := json.Marshal(origin)
 	if err != nil {
-		return Entry{}, fmt.Errorf("assistant: encode the prompt's origin: %w", err)
+		return Entry{}, 0, fmt.Errorf("assistant: encode the prompt's origin: %w", err)
 	}
 	var v []byte
 	if view != nil {
 		if v, err = json.Marshal(view); err != nil {
-			return Entry{}, fmt.Errorf("assistant: encode the prompt's view context: %w", err)
+			return Entry{}, 0, fmt.Errorf("assistant: encode the prompt's view context: %w", err)
 		}
 	}
 	held, created, err := s.cfg.Store.EnqueueAssistantPrompt(ctx, &store.AssistantQueueEntry{ID: "turn-" + strings.ToLower(rand.Text()), MemberID: m.id,
-		Generation: row.Generation, Key: key, Text: text, View: string(v), Origin: string(o)}, maxQueued)
+		Generation: generation, Key: key, Text: text, View: string(v), Origin: string(o)}, maxQueued)
 	if errors.Is(err, store.ErrAssistantQueueFull) {
-		return Entry{}, ErrQueueFull
+		return Entry{}, 0, ErrQueueFull
 	}
 	if err != nil {
-		return Entry{}, fmt.Errorf("assistant: %w", err)
+		return Entry{}, 0, fmt.Errorf("assistant: %w", err)
 	}
 	if created {
 		m.notify()
 	}
-	return entryOf(held)
+	e, err := entryOf(held)
+	return e, generation, err
 }
 
 // advance sends the oldest queued prompt of the conversation when no turn
@@ -195,8 +210,28 @@ func (s *Service) advance(ctx context.Context, m *member, want string) error {
 			return wantErr
 		}
 		next := rows[0]
-		// A newer entry means a reset came after conv was read; send checks
-		// the generation again under m.op.
+		if next.Generation > conv.Generation {
+			// It waits for the replacement creating its generation, whose
+			// end sends it.
+			if next.Generation == m.replaceTo.Load() {
+				return wantErr
+			}
+			// Read after the replacement's mark, a stored generation still
+			// below it means none was created.
+			if conv, err = s.stored(ctx, m.id); err != nil {
+				return errors.Join(wantErr, err)
+			}
+			if next.Generation <= conv.Generation {
+				continue
+			}
+			if err = s.unborn(ctx, m, next); err != nil {
+				return errors.Join(wantErr, err)
+			}
+			if next.ID == want {
+				wantErr = errUnborn
+			}
+			continue
+		}
 		if next.Generation < conv.Generation {
 			if _, err = s.cfg.Store.MoveAssistantQueueEntry(ctx, m.id, next.ID, []string{protocol.AssistantQueueQueued},
 				store.AssistantQueueMove{State: protocol.AssistantQueueRemoved, Error: errQueueReset.Error()}); err != nil {
@@ -475,9 +510,9 @@ func turnText(items []acphost.Item, turn int64) (messageID, reply string, err er
 	return messageID, reply, nil
 }
 
-// queueOf lists the entries of the member's current conversation that the
-// status shows: those waiting and running, then those the store keeps that
-// ended.
+// queueOf lists the entries of the member's current conversation, and
+// those that waited for a newer one, that the status shows: those waiting
+// and running, then those the store keeps that ended.
 func (s *Service) queueOf(ctx context.Context, id domain.MemberID, generation int64) ([]protocol.AssistantQueueEntry, error) {
 	rows, err := s.cfg.Store.AssistantQueue(ctx, id)
 	if err != nil {
@@ -485,7 +520,8 @@ func (s *Service) queueOf(ctx context.Context, id domain.MemberID, generation in
 	}
 	var open, ended []protocol.AssistantQueueEntry
 	for _, row := range rows {
-		if row.Generation != generation || row.State == protocol.AssistantQueueRemoved {
+		waited := s.cfg.Sandbox && s.cfg.Memory && row.Generation > generation
+		if row.Generation != generation && !waited || row.State == protocol.AssistantQueueRemoved {
 			continue
 		}
 		e, err := entryOf(row)
@@ -526,14 +562,51 @@ func (s *Service) RemoveQueued(ctx context.Context, member domain.MemberID, id s
 }
 
 // dropQueue deletes the member's queue with the conversation it belongs
-// to, prompts and replies included. The caller holds m.op.
+// to, prompts and replies included, keeping those that wait for the
+// generation a running replacement creates. The caller holds m.op.
 func (s *Service) dropQueue(ctx context.Context, m *member) error {
 	m.mu.Lock()
 	m.running, m.sentOn = "", nil
 	m.mu.Unlock()
-	if err := s.cfg.Store.DeleteAssistantQueue(ctx, m.id); err != nil {
+	below := int64(math.MaxInt64)
+	if to := m.replaceTo.Load(); to != 0 {
+		below = to
+	}
+	if err := s.cfg.Store.DeleteAssistantQueue(ctx, m.id, below); err != nil {
 		return fmt.Errorf("assistant: %w", err)
 	}
+	return nil
+}
+
+// failUnborn ends, unsent, the member's prompts that waited for a
+// generation that was not created. The caller holds m.op.
+func (s *Service) failUnborn(ctx context.Context, m *member) error {
+	conv, err := s.stored(ctx, m.id)
+	if err != nil {
+		return err
+	}
+	rows, err := s.cfg.Store.AssistantQueue(ctx, m.id, protocol.AssistantQueueQueued)
+	if err != nil {
+		return fmt.Errorf("assistant: read the queue: %w", err)
+	}
+	for _, row := range rows {
+		if row.Generation > conv.Generation {
+			if err = s.unborn(ctx, m, row); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// unborn ends queued prompt row, unsent, as one whose conversation did not
+// start.
+func (s *Service) unborn(ctx context.Context, m *member, row store.AssistantQueueEntry) error {
+	if _, err := s.cfg.Store.MoveAssistantQueueEntry(ctx, m.id, row.ID, []string{protocol.AssistantQueueQueued},
+		store.AssistantQueueMove{State: protocol.AssistantQueueFailed, Error: errUnborn.Error()}); err != nil {
+		return fmt.Errorf("assistant: end queued prompt %s: %w", row.ID, err)
+	}
+	m.notify()
 	return nil
 }
 

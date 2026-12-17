@@ -251,7 +251,7 @@ func TestOneOffNeverRunsBesideAConversationTurn(t *testing.T) {
 	})
 	t.Run("queued prompt", func(t *testing.T) {
 		w := wakeWorld(t)
-		if _, err := w.svc.enqueue(t.Context(), w.svc.member(w.member), "later", "k2", nil, Door(protocol.AssistantDoorPhone)); err != nil {
+		if _, _, err := w.svc.enqueue(t.Context(), w.svc.member(w.member), "later", "k2", nil, Door(protocol.AssistantDoorPhone)); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := w.svc.RunOneOff(t.Context(), w.member, wakeSpec("x")); !errors.Is(err, ErrOneOffBusy) {
