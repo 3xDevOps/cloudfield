@@ -572,9 +572,10 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err == nil && (open.carried() || riding) {
 		started = s.harnessStarted(ctx, cid, tuiSettle)
 	}
+	rode(riding && started == nil)
 	if riding && started != nil {
-		// Off disk before the give-back, so a restart does not record that
-		// the agent has it.
+		// Off disk only once the give-back saved why the message waits, so a
+		// restart finds it named here or waiting, never neither.
 		s.mu.Lock()
 		if entry.starting != nil {
 			intent := *entry.starting
@@ -586,7 +587,6 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		}
 		s.mu.Unlock()
 	}
-	rode(riding && started == nil)
 	s.finishStandard(ctx, entry, open, started)
 	open = nil
 	if err != nil {
