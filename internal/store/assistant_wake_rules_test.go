@@ -800,6 +800,11 @@ func TestSupersededReportStartsNoTurn(t *testing.T) {
 		if _, err = f.db.RecordMemberEvent(f.ctx, e); err != nil {
 			t.Fatal(err)
 		}
+		// The session's next change must be later than its report, on a
+		// clock of any resolution.
+		for !time.Now().UTC().After(e.CreatedAt) {
+			time.Sleep(time.Millisecond)
+		}
 		return e
 	}
 	later := time.Now().Add(time.Hour)
