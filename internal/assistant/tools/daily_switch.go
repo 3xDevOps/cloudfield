@@ -33,7 +33,7 @@ var dailyAdditions = map[string]dailyAddition{}
 
 func (s *Server) dailyAdditionUsed(method string, params json.RawMessage) (dailyAddition, bool) {
 	a, ok := dailyAdditions[method]
-	return a, ok && (a.always && s.Access && s.Actions || a.used(params) != "")
+	return a, ok && !s.Wake && (a.always && s.Access && s.Actions || a.used(params) != "")
 }
 
 // admits reports whether a call using addition a needs a turn that admits
