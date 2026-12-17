@@ -1996,6 +1996,8 @@ are right but whose protection reads off, a failure that carries
 while waiting for it to answer as ready. Each snapshot is printed to the job
 log, with Defender's platform and service versions; when protection still
 reads off at that limit, the failure names the `WinDefend` service status.
+The limit is read after a failed attempt, so the last attempt can start up
+to 10 seconds past it.
 `Prepare` starts a stopped `WinDefend` service. Before their own final
 Defender checks, `install-smoke.ps1` and `update-smoke.ps1` run
 `windows-defender.ps1 -Mode Verify`, then read Defender's detections.
