@@ -125,5 +125,9 @@ export function ChatImage({ src, alt }: { src?: unknown; alt?: string }) {
   const run = useImageRun()
   const reach = useStore((s) => `${s.identityKey}:${s.reachChanges}:${s.terminalCacheEpoch}`)
   const source = typeof src === 'string' ? src : ''
+  const asleep = useStore((s) => run && !!s.runs[run.id]?.asleep_since)
+  if (asleep && source.replace(local, '').startsWith('/tmp/')) {
+    return <span className="text-ui-sm text-muted">{alt || 'Image'} · Resume the session to load this picture.</span>
+  }
   return <Picture key={`${reach}:${run?.id}:${run?.linked}:${source}`} src={source} alt={alt || 'Image'} run={run} />
 }

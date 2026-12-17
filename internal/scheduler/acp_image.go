@@ -61,6 +61,10 @@ func saveReplyImage(dir, encoded string) (acphost.Content, error) {
 	}
 	if err != nil {
 		_ = os.Remove(tmp.Name())
+		var linkErr *os.LinkError
+		if errors.As(err, &linkErr) {
+			return acphost.Content{}, fmt.Errorf("store reply image: %w", linkErr.Err)
+		}
 		return acphost.Content{}, err
 	}
 	return ref, nil

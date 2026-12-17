@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
+import { Maximize2 } from '@/components/icons'
 import { ImageDialog } from '@/components/messages/message-images'
+import { Button } from '@/components/ui/button'
 import { CodeBlock } from '@/components/ui/code'
+import { useMediaQuery } from '@/lib/hooks'
+import { useStore } from '@/store'
 
 // Only load the renderer selected by the message, never its JS, styles or fonts for ordinary prose.
 const renderers = {
@@ -13,7 +17,7 @@ function Source({ collapsed, source, lang }: { collapsed: boolean; source: strin
   if (!collapsed) return code
   return (
     <details className="text-ui-sm text-muted">
-      <summary className="cursor-pointer py-1 hover:text-text">Show source</summary>
+      <summary className="min-h-6 w-fit cursor-pointer content-center hover:text-text coarse:min-h-11">Show source</summary>
       {code}
     </details>
   )
@@ -21,14 +25,15 @@ function Source({ collapsed, source, lang }: { collapsed: boolean; source: strin
 
 type DiagramImage = { src: string; width: number; height: number }
 
-async function diagramImage(source: string) {
+async function diagramImage(source: string, dark: boolean) {
   // Use Mermaid's DOM-free renderer. Never mount its SVG, bind
   // interactions, or use a same-origin blob that can be opened as a document.
   const { render } = await renderers.mermaid()
   const { svg, width, height } = await render('diagram', source, {
     config: {
       deterministic: true,
-      theme: 'auto',
+      // Auto switches text but not the fill of sequence and class boxes.
+      theme: dark ? 'dark' : 'default',
       securityLevel: 'stricter',
       imageLabels: false,
       limits: { maxNodes: 150, maxEdges: 250, maxDepth: 12, maxLayoutWork: 50000, maxOutputLength: 500000 },
@@ -40,17 +45,20 @@ async function diagramImage(source: string) {
 }
 
 export function Diagram({ source }: { source: string }) {
+  const theme = useStore((s) => s.theme)
+  const systemDark = useMediaQuery('(prefers-color-scheme: dark)')
+  const dark = theme === 'dark' || (theme === 'system' && systemDark)
   const [image, setImage] = useState<DiagramImage>()
   const [open, setOpen] = useState(false)
   useEffect(() => {
     // Don't accept diagram-controlled configuration (front matter or init directives).
     if (source.length > 12000 || /^[ \t]*---[ \t]*$/m.test(source) || /%%\s*\{/.test(source)) return
     let active = true
-    diagramImage(source).then((result) => {
+    diagramImage(source, dark).then((result) => {
       if (active) setImage(result)
     }, () => { /* Invalid diagrams stay as copyable source. */ })
     return () => { active = false }
-  }, [source])
+  }, [source, dark])
   return (
     <div className="min-w-0">
       {image && (
@@ -61,7 +69,14 @@ export function Diagram({ source }: { source: string }) {
           <ImageDialog url={open ? image.src : undefined} name="Mermaid diagram" onClose={() => setOpen(false)} />
         </>
       )}
-      <Source collapsed={!!image} source={source} lang="mermaid" />
+      <div className="relative">
+        <Source collapsed={!!image} source={source} lang="mermaid" />
+        {image && (
+          <Button type="button" variant="ghost" size="sm" className="absolute top-0 right-0" onClick={() => setOpen(true)}>
+            <Maximize2 />Expand
+          </Button>
+        )}
+      </div>
     </div>
   )
 }
@@ -84,7 +99,7 @@ export function Equation({ tex, source, display, lang }: { tex: string; source: 
       {formula}
       {!ready ? source : display && (
         <span className="block text-ui-sm text-muted">
-          <button type="button" className="cursor-pointer py-1 hover:text-text" aria-expanded={show} onClick={() => setShow(!show)}>{show ? 'Hide source' : 'Show source'}</button>
+          <Button type="button" size="sm" variant="quiet" className="min-h-6 coarse:min-h-11" aria-expanded={show} onClick={() => setShow(!show)}>{show ? 'Hide source' : 'Show source'}</Button>
           {show && <code className="block overflow-auto whitespace-pre">{source}</code>}
         </span>
       )}

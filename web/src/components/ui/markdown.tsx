@@ -255,11 +255,11 @@ const blockEnter: Entrance = { motion: { duration: '--duration-270', easing: '--
 
 // Keep multiline display math together even when a line looks like a Markdown
 // heading, list item or paragraph break. Remark still parses the actual syntax.
-const displayStart = /^ {0,3}(\$\$|\\\[)[ \t]*\n/
+const displayStart = /^ {0,3}(\$\$(?=[^$\n]*\n)|\\\[(?=[ \t]*\n))/
 const blocksLexer = new Marked({ extensions: [{
   name: 'displayMath',
   level: 'block',
-  start: (source) => source.search(/\n {0,3}(?:\$\$|\\\[)[ \t]*\n/),
+  start: (source) => source.search(/\n {0,3}(?:\$\$[^$\n]*|\\\[[ \t]*)\n/),
   tokenizer(source) {
     const delimiter = displayStart.exec(source)?.[1]
     if (!delimiter) return

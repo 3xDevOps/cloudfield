@@ -462,7 +462,8 @@ path in **Copy the reply**, then choose **Retry**.
 - Relative paths and `/workspace/…` read the session's current checkout.
   For `/tmp/…`, you need permission to steer the session and use its login.
   Temporary images must be regular PNG, JPEG, GIF or WebP files up to 8 MiB,
-  not links. Sessions started before the image reader was installed need a
+  not links. If the session is asleep, choose **Resume** to load them.
+  Sessions started before the image reader was installed need a
   new sandbox. Ask the agent to copy the file into the checkout and link it
   there before closing: closing removes `/tmp`.
 - Pictures the agent sends directly as ACP image blocks stay with the
@@ -473,7 +474,8 @@ path in **Copy the reply**, then choose **Retry**.
 
 Ask for a `mermaid` code block to see a diagram, or for LaTeX between
 `$…$` for inline math and `$$…$$` for a separate equation. Chat renders both
-locally. **Show source** reveals the original diagram or block equation.
+locally. Choose **Expand** to zoom a diagram. **Show source** reveals the
+original diagram or block equation.
 Unfinished or unsupported diagrams stay as code. Tables, task lists and
 fenced code also work.
 

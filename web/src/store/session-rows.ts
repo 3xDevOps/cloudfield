@@ -18,7 +18,7 @@ export function isAttachedFile(path: string): boolean {
 }
 
 /** Native ACP pictures split the Markdown stream at their character offset. */
-export type ReplyImage = { offset: number; uri?: string }
+export type ReplyImage = { offset: number; uri?: string; error?: string }
 
 export type SessionRow =
   | {
@@ -277,7 +277,7 @@ export function turnRows(turn: Turn): SessionRow[] {
             const resource = part.type === 'resource_link' || part.type === 'resource'
             if (part.type !== 'image' && !(resource && part.mime_type?.startsWith('image/'))) continue
             slot.pictures ??= []
-            slot.pictures.push({ offset: slot.text.length, uri: part.uri })
+            slot.pictures.push({ offset: slot.text.length, uri: part.uri, error: part.text })
           }
         }
         break

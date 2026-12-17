@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"strings"
@@ -57,6 +58,12 @@ func (s *Scheduler) openTmpImage(ctx context.Context, id domain.RunID, handle st
 	if err != nil {
 		return artifact, nil, err
 	}
+	// Reading Chat must not start a sleeping or released sandbox.
+	release, err := s.holdAwakeNow(id)
+	if err != nil {
+		return artifact, nil, err
+	}
+	defer release()
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	live, err := s.ResolveLiveRun(ctx, id, false)
@@ -70,11 +77,12 @@ func (s *Scheduler) openTmpImage(ctx context.Context, id domain.RunID, handle st
 		return artifact, nil, errors.ErrUnsupported
 	}
 	var out tmpImageBuffer
+	stderr := &tailBuffer{max: 1024}
 	code, err := rt.ExecAttached(ctx, live.ContainerID, runtime.AttachedExec{
 		Argv:       []string{coordtransport.CLIPath, devexec.Command, TmpImageCommand, handle},
 		WorkingDir: "/",
 		Stdout:     &out,
-		Stderr:     io.Discard,
+		Stderr:     stderr,
 	})
 	if err != nil {
 		return artifact, nil, err
@@ -84,11 +92,11 @@ func (s *Scheduler) openTmpImage(ctx context.Context, id domain.RunID, handle st
 		// retry with a shell, an image-provided tool or a host path.
 		return artifact, nil, errors.New("session image helper unavailable; relaunch with the current server")
 	}
-	if code != 0 {
-		return artifact, nil, fs.ErrNotExist
-	}
 	if err = auth(); err != nil {
 		return artifact, nil, err
+	}
+	if code != 0 {
+		return artifact, nil, fmt.Errorf("session image reader exited %d: %s", code, strings.TrimSpace(stderr.String()))
 	}
 	current, err := s.ResolveLiveRun(ctx, id, false)
 	if err != nil {

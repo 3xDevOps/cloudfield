@@ -1,9 +1,9 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { Markdown } from '@/components/ui/markdown'
 import { api } from '@/lib/api'
 import { RunFileLinks } from '@/routes/files/path-link'
 import { useStore } from '@/store'
-import { run } from '@/test/fixtures'
+import { run, runRecords } from '@/test/fixtures'
 
 const preview = (text: string, id = 'run_1') => <RunFileLinks run={run({ id })}><Markdown text={text} /></RunFileLinks>
 
@@ -58,6 +58,15 @@ test('no browser navigation to sandbox files, parent paths, scripts or arbitrary
   expect(container.querySelector('img')).toBeNull()
   expect(api.filesDownload).not.toHaveBeenCalled()
   expect(api.devArtifactDownload).not.toHaveBeenCalled()
+})
+
+test('sleeping chat waits for Resume, then loads temporary images without a manual retry', async () => {
+  useStore.setState({ runs: runRecords(run({ asleep_since: '2026-08-14T10:05:00Z' })) })
+  render(preview('![Preview](sandbox:/tmp/preview.png)'))
+  expect(screen.getByText(/Resume the session/)).toBeDefined()
+  expect(api.devArtifactDownload).not.toHaveBeenCalled()
+  act(() => useStore.setState({ runs: runRecords(run()) }))
+  expect((await screen.findByAltText('Preview')).getAttribute('src')).toBe('blob:picture')
 })
 
 test('a protocol-relative web image never goes through Files', () => {

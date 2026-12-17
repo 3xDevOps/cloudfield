@@ -68,7 +68,11 @@ test('a completed Mermaid fence becomes an isolated image with its source, not l
   const svg = decodeURIComponent(uri)
   expect(svg).toContain('Producer')
   expect(svg).toContain('Consumer')
-  expect(view.container.querySelector('svg')).toBeNull()
+  expect(view.container.querySelector('svg text, svg foreignObject')).toBeNull()
+  fireEvent.click(view.getByRole('button', { name: 'Expand' }))
+  const dialog = view.getByRole('dialog', { name: 'Mermaid diagram' })
+  expect(dialog.querySelector('img')?.getAttribute('src')).toBe(uri)
+  fireEvent.keyDown(dialog, { key: 'Escape' })
   fireEvent.click(view.getByText('Show source'))
   expect(view.container.querySelector('details[open] code')?.textContent).toBe(chart)
   fireEvent.error(image)
@@ -99,6 +103,20 @@ test('TeX and dollar math render locally without eating prices, inline code or f
   expect(container.querySelector('code')?.textContent).toBe('$a$')
   expect(container.querySelectorAll('.katex-display')).toHaveLength(2)
   expect([...container.querySelectorAll('annotation')].map((item) => item.textContent)).toEqual(['x^2', '\\text{src/app.ts}', 'y^3', 'z^4'])
+})
+
+test('bold prices and shell variables do not absorb adjacent Markdown', () => {
+  const view = render(<Markdown text={'Total: **$1.23** (input **$0.80**, output **$0.43**).\n\nMake sure $HOME is set, then run `cd $HOME/project` and `make`.'} />)
+  expect([...view.container.querySelectorAll('strong')].map((el) => el.textContent)).toEqual(['$1.23', '$0.80', '$0.43'])
+  expect([...view.container.querySelectorAll('code')].map((el) => el.textContent)).toEqual(['cd $HOME/project', 'make'])
+})
+
+test('display math can start on the opening line without consuming the rest of the reply', async () => {
+  const tex = '\\begin{aligned}\na &= b\n\\end{aligned}'
+  const view = render(<Markdown text={`See:\n\n$$${tex}\n$$\n\nThen **bold** and \`code\`.\n\n- a`} />)
+  await waitFor(() => expect(view.container.querySelector('annotation')?.textContent).toBe(tex))
+  expect(view.container.querySelector('strong')?.textContent).toBe('bold')
+  expect(view.getByRole('listitem').textContent).toBe('a')
 })
 
 test('prices preserve Markdown and quoted equations contain only the math', async () => {

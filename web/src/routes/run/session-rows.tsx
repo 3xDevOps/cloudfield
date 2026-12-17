@@ -348,12 +348,12 @@ function AnswerRow({ row }: { row: Extract<SessionRow, { kind: 'assistant' }> })
       )}
     >
       <div ref={body} className="space-y-2">
-        {row.pictures?.map(({ offset, uri }, i, pictures) => {
+        {row.pictures?.map(({ offset, uri, error }, i, pictures) => {
           const text = row.text.slice(pictures[i - 1]?.offset ?? 0, offset)
           return (
             <div key={i} className="space-y-2">
               {text && <Markdown text={text} />}
-              <ChatImage src={uri} alt="Agent image" />
+              {error ? <span className="text-ui-sm text-muted">Image unavailable: {error}</span> : <ChatImage src={uri} alt="Agent image" />}
             </div>
           )
         })}

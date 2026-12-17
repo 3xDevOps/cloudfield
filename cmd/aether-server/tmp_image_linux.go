@@ -37,8 +37,11 @@ func writeTmpImage(handle string, out io.Writer) error {
 	if err = unix.Fstat(fd, &stat); err != nil {
 		return err
 	}
-	if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Nlink != 1 || stat.Size <= 0 || stat.Size > domain.MaxImageBytes {
-		return errors.New("invalid session image file")
+	if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Nlink != 1 {
+		return errors.New("expected a regular image file without links")
+	}
+	if stat.Size <= 0 || stat.Size > domain.MaxImageBytes {
+		return errors.New("image is empty or exceeds the 8 MiB limit")
 	}
 	f, err := os.Open("/proc/self/fd/" + strconv.Itoa(fd))
 	if err != nil {

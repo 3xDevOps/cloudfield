@@ -436,7 +436,12 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 			ref, err := cfg.SaveImage(data)
 			if err != nil {
 				s.logger.Warn("could not save agent image", "error", err)
-				return Content{Type: "image"}
+				// Report the reason without a server-side storage path.
+				var pathErr *fs.PathError
+				if errors.As(err, &pathErr) {
+					err = pathErr.Err
+				}
+				return Content{Type: "image", Text: err.Error()}
 			}
 			return ref
 		}

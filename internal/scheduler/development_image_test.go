@@ -37,8 +37,9 @@ func TestTmpImagePathRejectsUnsafeSelectors(t *testing.T) {
 
 type tmpImageRuntime struct {
 	*fakeRuntime
-	data []byte
-	done func()
+	data    []byte
+	failure string
+	done    func()
 }
 
 func (r *tmpImageRuntime) SettingUp(runtime.ID) bool { return false }
@@ -47,11 +48,26 @@ func (r *tmpImageRuntime) ExecAttached(_ context.Context, _ runtime.ID, spec run
 	if spec.User != "" {
 		return 1, errors.New("image read overrides the session user")
 	}
+	if r.failure != "" {
+		_, err := io.WriteString(spec.Stderr, r.failure)
+		return 1, err
+	}
 	_, err := spec.Stdout.Write(r.data)
 	if r.done != nil {
 		r.done()
 	}
 	return 0, err
+}
+
+func TestTmpImageDoesNotWakeChat(t *testing.T) {
+	e, _ := newSleepEnv(t)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "end of turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	_, _, err := e.sched.openTmpImage(t.Context(), run.ID, tmpImageHandle("/tmp/plot.png"), func() error { return nil })
+	if !errors.Is(err, errAsleep) || e.sched.Sleep(run.ID).AsleepSince == nil {
+		t.Fatalf("read must leave the session asleep and explain how to wake it: %v", err)
+	}
 }
 
 func TestTmpImageLiveArtifactValidatesAndReauthorizes(t *testing.T) {
@@ -93,6 +109,11 @@ func TestTmpImageLiveArtifactValidatesAndReauthorizes(t *testing.T) {
 		t.Fatalf("revoked during sandbox read: %v", err)
 	}
 	denied, rt.done = nil, nil
+	rt.failure = "unsupported or invalid image format"
+	if _, _, err := e.sched.OpenDevelopmentArtifact(t.Context(), run.ID, p, handle, auth); err == nil || !strings.Contains(err.Error(), rt.failure) {
+		t.Fatalf("lost image error: %v", err)
+	}
+	rt.failure = ""
 	large := make([]byte, domain.MaxImageBytes+1)
 	copy(large, img.Bytes())
 	for _, data := range [][]byte{[]byte("<svg/>"), large} {
