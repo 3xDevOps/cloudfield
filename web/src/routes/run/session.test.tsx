@@ -494,9 +494,13 @@ describe('the Enhanced session view', () => {
       expect(within(log).getByRole('button', { name: 'Deliver now' }).getAttribute('title')).toBe('Send this message into the running turn instead of after it')
     })
 
+    it('offers Deliver now on a protected session to an admin', async () => {
+      const log = await openQueued(steering, queued, { protected: true })
+      expect(within(log).getByRole('button', { name: 'Deliver now' })).toBeDefined()
+    })
+
     it.each([
       ['the server does not say the agent can take it into the turn', steering, { ...queued, behind_turn_steerable: undefined }, {}],
-      ['the session is protected', steering, queued, { protected: true }],
       ['another member controls the session', { ...steering, has_control: false }, queued, { controller_member_id: bob.id }],
       ['another member sent it', steering, { ...queued, actor_id: bob.id }, {}],
       ['it is held for the controller instead', steering, { ...queued, state: 'queued' as const, agent_delivery: undefined, deliver_after: '2099-01-01T00:00:00Z' }, {}],
