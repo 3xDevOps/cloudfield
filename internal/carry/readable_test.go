@@ -132,6 +132,7 @@ func TestAnOutsideAgentReadsNoHoldTimeOfACarriedSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	held := f.now.Add(-time.Hour)
+	elsewhere := f.run(t, f.other.ID)
 	for _, c := range []struct {
 		who   string
 		reads *carry.Reads
@@ -141,6 +142,7 @@ func TestAnOutsideAgentReadsNoHoldTimeOfACarriedSession(t *testing.T) {
 		{"another member", f.svc.Reads(carry.Person(f.other.ID)), true},
 		{"the owner's Assistant", f.svc.Reads(carry.Viewer{Member: f.owner.ID}), true},
 		{"another member's Assistant", f.svc.Reads(carry.Viewer{Member: f.other.ID}), false},
+		{"an agent in another tree", f.svc.Reads(carry.Viewer{Member: f.other.ID, Run: elsewhere.ID}), false},
 	} {
 		ev := c.reads.Event(ctx, events.Event{RunID: root.ID, Payload: events.RunStatusPayload{To: domain.RunNeedsAttention, HeldSince: &held}})
 		if got := ev.Payload.(events.RunStatusPayload).HeldSince; (got != nil) != c.shown {

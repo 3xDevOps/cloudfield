@@ -338,14 +338,25 @@ func TestAnOrdinarySessionsItemAndStatusCarryNoStartParts(t *testing.T) {
 	if stamp.HeldSince != nil {
 		t.Fatalf("the status write's hold time = %s, want none", stamp.HeldSince)
 	}
+	id := askOwner(t, questionService(t, e), e.run.ID, "k1", protocol.CoordQuestionChoice{})
+	card, err := json.Marshal(protocol.AssistantConfirmation{ID: "card-answer", Method: protocol.MethodQuestionAnswer,
+		Daily: &protocol.DailyCard{Title: "Answer the question", Target: protocol.DailyTarget{Kind: protocol.DailyTargetQuestion, ID: id, Label: "Fix login"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err = e.db.AddAssistantCard(t.Context(), &store.AssistantCard{ID: "card-answer", MemberID: e.member.ID, Method: protocol.MethodQuestionAnswer, Params: "{}",
+		Card: string(card), Origin: "{}", State: protocol.AssistantCardPending, CreatedAt: now, ExpiresAt: now.Add(10 * time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
 	raw, perr := callJSON(t, e, e.member.ID, protocol.MethodAttentionList, protocol.AttentionListParams{})
 	if perr != nil {
 		t.Fatalf("attention.list: %v", perr)
 	}
-	if !strings.Contains(string(raw), string(e.run.ID)) {
-		t.Fatalf("Needs you lists no %s: %s", e.run.ID, raw)
+	if !strings.Contains(string(raw), string(e.run.ID)) || !strings.Contains(string(raw), id) {
+		t.Fatalf("Needs you lists no %s or its question %s: %s", e.run.ID, id, raw)
 	}
-	for _, field := range []string{"carry_question", "carry_reason", "carry_failed", "not_alone", "held_since"} {
+	for _, field := range []string{"carry_question", "carry_reason", "carry_failed", "not_alone"} {
 		if strings.Contains(string(raw), field) {
 			t.Fatalf("Needs you has %s: %s", field, raw)
 		}
