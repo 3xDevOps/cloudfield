@@ -557,13 +557,15 @@ const sweepDigestStatus = `CASE WHEN r.status = 'needs-attention' AND r.reason =
 // sweepDigestQuery is one line per planted session of what the sweep's
 // checks read: its title, status, task and carry, and what it holds. A
 // session the server parked for its own success report, as it does a
-// while after the report, reads as still running.
+// while after the report, reads as still running. Its mail leaves out the
+// notice the server sends on its own clock to a parent whose subsession
+// stopped for over a minute (idempotency key child-stopped:).
 const sweepDigestQuery = `SELECT COALESCE(group_concat(line, char(10)), '') FROM (SELECT r.id ||
 	' title=' || r.title || ' status=' || ` + sweepDigestStatus + ` || ' task=' || r.task || ' archived=' || (r.archived_at IS NOT NULL) ||
 	' carried=' || COALESCE((SELECT group_concat(state) FROM (SELECT state FROM carried_trees WHERE root_run_id = r.id ORDER BY member_id)), '') ||
 	' reports=' || (SELECT COUNT(*) FROM coord_reports WHERE run_id = r.id AND superseded_at IS NULL) ||
 	' state_reports=' || (SELECT COUNT(*) FROM coord_state_reports WHERE run_id = r.id) ||
-	' messages=' || (SELECT COUNT(*) FROM run_messages WHERE from_run = r.id OR to_run = r.id) ||
+	' messages=' || (SELECT COUNT(*) FROM run_messages WHERE (from_run = r.id OR to_run = r.id) AND idempotency_key NOT LIKE 'child-stopped:%') ||
 	' questions=' || COALESCE((SELECT group_concat(state) FROM (SELECT state FROM questions WHERE run_id = r.id ORDER BY id)), '') ||
 	' room=' || COALESCE((SELECT group_concat(state) FROM (SELECT state || ':' || resolution AS state FROM room_messages WHERE run_id = r.id ORDER BY id)), '') ||
 	' requests=' || COALESCE((SELECT group_concat(state) FROM (SELECT state FROM carry_requests WHERE run_id = r.id ORDER BY id)), '')
