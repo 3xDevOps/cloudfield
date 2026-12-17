@@ -73,7 +73,7 @@ func (s *Server) browserCard(ctx context.Context, member domain.MemberID, c *dri
 		return browserRead(err)
 	}
 	if !status.Available {
-		return &protocol.Error{Code: protocol.CodeUnavailable, Message: driveMethod + ": the browser is unavailable; the session's Browser tab says why"}
+		return &protocol.Error{Code: protocol.CodeUnavailable, Data: dailyRefusal, Message: driveMethod + ": the browser is unavailable; the session's Browser tab says why"}
 	}
 	c.browser = driveBrowserView{session: status.SessionID, running: status.Running}
 	if !status.Running {

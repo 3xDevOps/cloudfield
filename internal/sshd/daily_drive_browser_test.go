@@ -799,8 +799,8 @@ func TestDailyBrowserFailuresInFixedWords(t *testing.T) {
 	dev.before = nil
 	dev.browser.fails, dev.browser.unavailable = nil, "chromium exited: <title>Order 42 for Pat</title>"
 	dev.mu.Unlock()
-	if _, perr := driveCard(t, e, e.member.ID, click); perr == nil || perr.Message != "daily.drive: the browser is unavailable; the session's Browser tab says why" {
-		t.Errorf("unavailable browser = %+v", perr)
+	if _, perr := driveCard(t, e, e.member.ID, click); perr == nil || perr.Message != "daily.drive: the browser is unavailable; the session's Browser tab says why" || perr.Reason() != protocol.ErrorReasonDailyRefusal {
+		t.Errorf("unavailable browser = %+v, want the fixed words as a daily refusal", perr)
 	}
 }
 

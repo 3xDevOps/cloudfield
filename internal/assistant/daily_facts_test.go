@@ -184,6 +184,7 @@ func TestFixedDriveRefusalsReachTheCardAsTheyAre(t *testing.T) {
 		"daily.drive: the session is not awake; wake or resume it, then ask again",
 		"Someone is driving Shell 2. The Assistant waits until it is free.",
 		"Someone is driving the browser. The Assistant waits until it is free.",
+		"daily.drive: the browser is unavailable; the session's Browser tab says why",
 	} {
 		refusal := &protocol.Error{Code: protocol.CodeConflict, Data: protocol.ReasonData(protocol.ErrorReasonDailyRefusal), Message: words}
 		t.Run("waiting", func(t *testing.T) {
