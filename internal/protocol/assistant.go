@@ -39,6 +39,11 @@ const (
 	MethodAssistantQueueRemove = "assistant.queue.remove"
 )
 
+// AssistantMemoryFlushTimeout bounds the Assistant's turn to save to memory
+// that assistant.reset, and an agent switch, run before the conversation is
+// replaced.
+const AssistantMemoryFlushTimeout = 50 * time.Second
+
 const (
 	AssistantStateSetup = "setup"
 	AssistantStateIdle  = "idle"

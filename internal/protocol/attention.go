@@ -187,6 +187,10 @@ type AttentionQuestion struct {
 	Ended           bool                  `json:"ended,omitempty"`
 	ToParent        bool                  `json:"to_parent,omitempty"`
 	Answers         bool                  `json:"answers,omitempty"`
+	// Recommends is the option, or "none", the caller's own Assistant
+	// recommended at this version while the question is open. It is set
+	// only for the member's own apps and their Assistant.
+	Recommends string `json:"recommends,omitempty"`
 	// PicturesRequested is set once new pictures were asked for this
 	// version.
 	PicturesRequested *QuestionPicturesRequested `json:"pictures_requested,omitempty"`

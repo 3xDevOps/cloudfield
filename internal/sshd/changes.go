@@ -214,12 +214,44 @@ func (s *Server) changesList(ctx context.Context, member domain.MemberID, raw js
 		More:       page.More,
 		Head:       strconv.FormatUint(page.Head, 10),
 	}
-	for _, ev := range page.Events {
+	recorded := map[domain.RunID][]*store.RunPullRequest{}
+	for _, saved := range page.Events {
+		ev, linkErr := s.savedPRLink(ctx, saved, recorded)
+		if linkErr != nil {
+			return nil, rpcError(linkErr)
+		}
 		if c, ok := changeOf(ev); ok && requested[c.Kind] {
 			out.Changes = append(out.Changes, c)
 		}
 	}
 	return out, nil
+}
+
+// savedPRLink gives a saved run.pr event the link of its run's recorded pull
+// request, which is in the repository's own form, and no link when the run
+// has no such row. recorded holds the rows already read, by run.
+func (s *Server) savedPRLink(ctx context.Context, ev events.Event, recorded map[domain.RunID][]*store.RunPullRequest) (events.Event, error) {
+	p, ok := ev.Payload.(events.RunPRPayload)
+	if !ok {
+		return ev, nil
+	}
+	prs, read := recorded[p.RunID]
+	if !read {
+		var err error
+		if prs, err = s.cfg.Store.RunPullRequests(ctx, p.RunID); err != nil {
+			return ev, fmt.Errorf("sshd: read the pull requests of %s: %w", p.RunID, err)
+		}
+		recorded[p.RunID] = prs
+	}
+	p.URL = ""
+	for _, pr := range prs {
+		if pr.Number == p.Number && pr.RepoWorkspace == p.Repo {
+			p.URL = pr.URL
+			break
+		}
+	}
+	ev.Payload = p
+	return ev, nil
 }
 
 // changeOf projects one event onto its compact change; ok is false for an

@@ -193,6 +193,9 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 	if holdErr := s.withHolds(ctx, member, items); holdErr != nil {
 		return nil, rpcError(holdErr)
 	}
+	if recErr := s.markRecommends(ctx, member, items); recErr != nil {
+		return nil, rpcError(recErr)
+	}
 	if readErr := s.attentionReads(ctx, member, items, defaulted); readErr != nil {
 		return nil, rpcError(readErr)
 	}

@@ -46,6 +46,9 @@ describe('ScreenStep', () => {
       'screen:rule': parked,
       'screen:memory': { kind: 'memory', state: 'active', workspace_id: '',
         memory: { entry_id: 'mem-k3x9a2', path: 'lessons/merge-habits.md', version: 1, state: 'active' } },
+      'screen:recommend': { request_id: 'prs-2', kind: 'recommend', state: 'shown', workspace_id: 'ws-shop', question_ids: ['q-1'], option: 'a' },
+      'screen:order': { request_id: 'prs-3', kind: 'order', state: 'shown', workspace_id: 'ws-shop', question_ids: ['q-1'], lines: ['Migration first'] },
+      'screen:open': { request_id: 'prs-4', kind: 'open', state: 'shown', workspace_id: 'ws-shop', target: { kind: 'page', page: 'memory' } },
     }
     expect(drawKinds).toEqual(Object.keys(facts))
     for (const kind of drawKinds) {
@@ -56,7 +59,7 @@ describe('ScreenStep', () => {
   })
 
   it('makes nothing for a screen kind it does not draw yet', () => {
-    const { container } = render(<ScreenStep screen={{ kind: 'order', state: 'shown', workspace_id: 'ws-shop' }} />)
+    const { container } = render(<ScreenStep screen={{ kind: 'decide', state: 'shown', workspace_id: 'ws-shop' }} />)
     expect(container.innerHTML).toBe('')
   })
 })

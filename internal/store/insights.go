@@ -267,9 +267,15 @@ func (d *DB) ObserveRunPullRequest(ctx context.Context, pr *RunPullRequest) erro
 	return nil
 }
 
+// pullRequestLinkSQL is the link of table's pull request row, built from its
+// repository and number: every row is a github.com pull request.
+func pullRequestLinkSQL(table string) string {
+	return `'https://github.com/' || ` + table + `.repo || '/pull/' || ` + table + `.number`
+}
+
 func (d *DB) RunPullRequests(ctx context.Context, run domain.RunID) ([]*RunPullRequest, error) {
 	rows, err := d.db.QueryContext(ctx,
-		`SELECT repo_workspace_id, repo, number, url, state, title, head_branch, base_branch, draft, merged_at, checked_at FROM run_pull_requests
+		`SELECT repo_workspace_id, repo, number, `+pullRequestLinkSQL("run_pull_requests")+`, state, title, head_branch, base_branch, draft, merged_at, checked_at FROM run_pull_requests
 		 WHERE run_id = ? ORDER BY created_at DESC, rowid DESC`, run)
 	if err != nil {
 		return nil, fmt.Errorf("store: session pull requests: %w", err)
@@ -701,7 +707,7 @@ func insightsRecent(ctx context.Context, tx *sql.Tx, q InsightsQuery, args []any
 	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT r.id, COALESCE((SELECT parent_run_id FROM run_children WHERE run_id = r.id), ''), r.title, r.task, r.workspace_id, r.status, r.reason, r.harness, r.model,
-			r.created_at, r.started_at, r.finished_at, COALESCE(p.url, ''), COALESCE(p.state, '')
+			r.created_at, r.started_at, r.finished_at, COALESCE(`+pullRequestLinkSQL("p")+`, ''), COALESCE(p.state, '')
 		FROM visible_runs r
 		LEFT JOIN run_pull_requests p ON p.rowid = (
 			SELECT p.rowid FROM run_pull_requests p WHERE p.run_id = r.id AND `+q.prScope()+` ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1)
