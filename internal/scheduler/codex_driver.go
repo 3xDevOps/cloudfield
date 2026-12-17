@@ -107,13 +107,17 @@ func (d *appServerDriver) Deliver(ctx context.Context, run *domain.Run, member *
 		d.mu.Lock()
 		r := d.runs[run.ID]
 		d.mu.Unlock()
-		if asks && r != nil {
+		settled := r == nil
+		if r != nil {
 			select {
 			case <-r.ready:
-				d.connect(entry, r)
-				client = d.client(ctx, run.ID)
+				settled = true
 			default:
 			}
+		}
+		if asks && settled {
+			d.connect(entry, r)
+			client = d.client(ctx, run.ID)
 		}
 	}
 	if client == nil || client.Thread() == "" {

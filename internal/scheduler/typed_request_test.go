@@ -240,6 +240,58 @@ func TestAMessageWhileCodexAsksConnectsAgain(t *testing.T) {
 	}
 }
 
+// A server that restarts while the runtime cannot be read keeps the session
+// with Codex's request still open and no connection: a message dials the
+// app-server, is refused while the dial fails, and goes to Codex once a
+// connection finds the request answered.
+func TestAMessageAfterARestartWithoutAConnectionDials(t *testing.T) {
+	t.Parallel()
+	e, rt, _ := newCodexEnv(t)
+	run, bridge := codexAsking(t, e, rt, "waitingOnApproval")
+	dropBridge(t, e, rt, run, bridge)
+	srv, _ := rt.bridge(t, 1)
+	srv.SetStatus("thread-1", "idle")
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	e.rt.setWaitError(errors.New("the runtime is busy"))
+	cfg := e.cfg
+	pty := newFakePTY()
+	pty.logDir = e.pty.logDir
+	cfg.PTY = pty
+	s2, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s2.Close() })
+	startScheduler(t, s2)
+	<-s2.RecoveryReady()
+	waitFor(t, "the kept session", func() bool {
+		s2.mu.Lock()
+		defer s2.mu.Unlock()
+		entry := s2.runs[run]
+		return entry != nil && entry.codexAsks
+	})
+	e.rt.setWaitError(nil)
+	if _, err := s2.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: "hello"}, false, nil); !errors.Is(err, errWaitsInTerminal) {
+		t.Fatalf("a message while the app-server cannot be reached = %v, want it refused", err)
+	}
+	rt.mu.Lock()
+	rt.startErr = nil
+	rt.mu.Unlock()
+	if _, err := s2.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: "hello"}, false, nil); err != nil {
+		t.Fatalf("a message once Codex was answered in the terminal: %v", err)
+	}
+	if starts := srv.Requests("turn/start"); len(starts) != 1 {
+		t.Fatalf("turn/start = %s, want the message as one turn", starts)
+	}
+	pty.mu.Lock()
+	defer pty.mu.Unlock()
+	if len(pty.injects) != 0 {
+		t.Fatalf("typed %+v, want the message sent through the app-server", pty.injects)
+	}
+}
+
 // Codex's request counts as open in the same terminal after a server
 // restart, until Codex reports another status.
 func TestCodexsOpenRequestOutlastsAServerRestart(t *testing.T) {
