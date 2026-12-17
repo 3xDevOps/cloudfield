@@ -23,8 +23,8 @@ type sessionText struct {
 // socketMethods is every method the run socket serves; handleParsed
 // serves no other.
 var socketMethods = map[string]sessionText{
-	protocol.MethodCoordStatus:     {reads: "Status: each peer's task and reason (peers.go)"},
-	protocol.MethodCoordHookStatus: {reads: "Status: each peer's task and reason (peers.go)"},
+	protocol.MethodCoordStatus:     {reads: "Status: each peer's task, reason and files (peers.go)"},
+	protocol.MethodCoordHookStatus: {reads: "Status: each peer's task, reason and files (peers.go)"},
 	protocol.MethodCoordInbox:      {reads: "Inbox: each message by its sending session (mailbox.go)"},
 	protocol.MethodCoordQuestion:   {reads: "QuestionRecord: the question and its options by the session that asked it"},
 	protocol.MethodMemoryBrief:     {reads: "memory.Service Brief: each session's task and branch (memory/brief.go)"},

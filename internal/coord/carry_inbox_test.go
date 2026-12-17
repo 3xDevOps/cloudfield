@@ -126,6 +126,36 @@ func TestACarriedPeersWaitReadsAsTheLineOutsideItsTree(t *testing.T) {
 	}
 }
 
+// TestACarriedPeersFilesAreLeftOutOfStatusOutsideItsTree: coord.status of
+// a session outside a carried session's tree names none of the files the
+// two overlap on; the carried session reads an uncarried peer's files.
+func TestACarriedPeersFilesAreLeftOutOfStatusOutsideItsTree(t *testing.T) {
+	h := newHarness(t, 2)
+	ctx := t.Context()
+	carried, outside := h.run(0), h.run(1)
+	h.peers.pair(carried, outside, "quokka.go")
+	h.svc.cfg.CarriedReads = carry.NewService(h.db, &carrytest.Marks{}, nil)
+	if _, err := h.db.AdoptCarriedTrees(ctx, h.runs[0].MemberID, []domain.RunID{carried}, "dev-test", time.Now()); err != nil {
+		t.Fatalf("carry the tree: %v", err)
+	}
+	h.start()
+	for _, c := range []struct{ reader, peer domain.RunID }{{outside, carried}, {carried, outside}} {
+		st, err := h.svc.Status(ctx, c.reader)
+		if err != nil {
+			t.Fatalf("status of %s: %v", c.reader, err)
+		}
+		i := slices.IndexFunc(st.Peers, func(p protocol.CoordPeer) bool { return p.RunID == string(c.peer) })
+		if i < 0 || st.Peers[i].State != protocol.CoordPeerActive {
+			t.Fatalf("%s lists %+v, want its overlapping peer %s", c.reader, st.Peers, c.peer)
+		}
+		p := st.Peers[i]
+		named := len(p.Files) == 1 && p.Files[0] == "quokka.go" && p.FileTotal == 1
+		if hidden := c.peer == carried; hidden == named || hidden && (len(p.Files) != 0 || p.FileTotal != 0 || p.FilesTruncated) {
+			t.Errorf("%s reads its peer %s's files as %v (total %d, truncated %v)", c.reader, c.peer, p.Files, p.FileTotal, p.FilesTruncated)
+		}
+	}
+}
+
 // TestAFinishedCarriedPeerReadsByTheReadRuleInARefusal: mail from a
 // session outside a carried session's tree to it once it has finished is
 // refused with its reason as the line and no branch its agent named.
