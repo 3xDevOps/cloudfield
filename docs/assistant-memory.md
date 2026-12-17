@@ -116,13 +116,12 @@ it.
 
 - At `person` or `server`, a write lands in its folder and the Assistant
   can change or retire an entry you kept.
-- A conversation at `own` that read one session tree scopes a new entry
-  to that session's workspace while you reach it; otherwise its write
-  counts as `outside`. It changes or retires an entry you kept only when
-  the entry is scoped to that workspace.
-- At `team` or `outside`, a write lands in **Quarantined**: never loaded
-  and never shared until you keep it, and the Assistant cannot change or
-  retire an entry you kept. Open it from **Review** or the Quarantined
+- At `own`, `team` or `outside` a write is kept apart and a retire is
+  refused; only a conversation at `person` or `server` writes an entry
+  that takes effect or retires one. A kept-apart write lands in
+  **Quarantined**: never loaded and never shared until you keep it, and
+  the Assistant cannot change an entry you kept. A write from `own` is
+  stored as from `outside`. Open it from **Review** or the Quarantined
   list, then **Keep** it into its folder or **Drop** it (`Drop for good`).
 
 The Assistant's own memory write, retire and rule request never ask with
