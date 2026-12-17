@@ -387,6 +387,10 @@ func (c *memoryCaller) write(ctx context.Context, raw json.RawMessage) (any, err
 	w := memstore.Write{Kind: k, Slug: slug, Body: p.Body, Reason: p.Reason, ReasonBy: memstore.ByAssistant,
 		WrittenBy: memstore.ByAssistant, ChangedBy: memstore.ByAssistant, SourceKind: t.sourceKind, SourceRef: t.sourceRef,
 		Trust: level, State: state, WorkspaceID: ws, ExpectedVersion: cur.Version, FromConversation: !t.wake}
+	// Only the member sets an until; a rewrite keeps it.
+	if exists {
+		w.UntilAt, w.UntilEvent = cur.UntilAt, cur.UntilEvent
+	}
 	// An entry the member wrote, and one written at person, keep only a
 	// reason the member wrote.
 	members := exists && cur.Trust == memstore.LevelPerson

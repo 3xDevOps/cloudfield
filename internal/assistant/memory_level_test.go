@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/contextlevel"
@@ -675,6 +676,24 @@ func TestAssistantWriteKeepsOnlyTheMembersReason(t *testing.T) {
 		if len(v) != 2 || v[1].Trust != memstore.LevelPerson || v[1].Body != "squash before merging" || v[0].WrittenBy != memstore.ByAssistant {
 			t.Errorf("write at %s over a reason by %q: versions %+v; want the Assistant's over the member's at person", tc.level, tc.existingBy, v)
 		}
+	}
+}
+
+// The Assistant's rewrite of an entry keeps the until the member set.
+func TestAssistantRewriteKeepsTheMembersUntil(t *testing.T) {
+	f := newStoreMemFixture(t)
+	until := time.Now().Add(7 * 24 * time.Hour).UTC().Truncate(time.Second)
+	e, err := f.db.PutMemoryEntry(t.Context(), f.a.m.id, memstore.Write{Kind: memstore.KindLesson, Slug: "a", Body: "freeze merges",
+		WrittenBy: memstore.ByPerson, SourceKind: memstore.SourceSettings, Trust: memstore.LevelPerson, State: memstore.StateActive, UntilAt: until})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.a.m.mem.mu.Lock()
+	f.a.m.mem.in(f.a.m.conversation()).read[e.ID] = e.Version
+	f.a.m.mem.mu.Unlock()
+	ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Server, Method: "start"})
+	if got := entry(t, f, f.a, ls.write(t, "lessons/a.md", "freeze merges to main").ID); !got.UntilAt.Equal(until) {
+		t.Errorf("until after the Assistant's rewrite = %v; want %v", got.UntilAt, until)
 	}
 }
 
