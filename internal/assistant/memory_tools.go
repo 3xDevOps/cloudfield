@@ -357,11 +357,8 @@ func (c *memoryCaller) write(ctx context.Context, raw json.RawMessage) (any, err
 	if err != nil {
 		return nil, err
 	}
-	if exists && level == protocol.ContextLevelOwn && cur.WorkspaceID != ws {
-		level = protocol.ContextLevelOutside
-	}
 	if exists {
-		ws = cur.WorkspaceID
+		level, ws = changeLevel(level, ws, cur), cur.WorkspaceID
 	}
 	if exists && cur.State == memstore.StateQuarantined && levelRank(cur.Trust) < levelRank(level) {
 		level = cur.Trust
@@ -427,7 +424,7 @@ func (c *memoryCaller) write(ctx context.Context, raw json.RawMessage) (any, err
 func (c *memoryCaller) trustAndScope(ctx context.Context) (protocol.ContextLevel, domain.WorkspaceID, error) {
 	wc, err := c.level.Write(ctx)
 	if err != nil {
-		return "", "", fmt.Errorf("read this conversation's context level: %w", err)
+		return "", "", err
 	}
 	if wc.Level != protocol.ContextLevelOwn {
 		return wc.Level, "", nil
@@ -440,6 +437,16 @@ func (c *memoryCaller) trustAndScope(ctx context.Context) (protocol.ContextLevel
 		return protocol.ContextLevelOutside, "", nil
 	}
 	return wc.Level, wc.Workspace, nil
+}
+
+// changeLevel is the level a change of cur is made at, from a context at
+// level whose one workspace is ws: at own, only an entry scoped to ws
+// keeps own, and any other counts as outside.
+func changeLevel(level protocol.ContextLevel, ws domain.WorkspaceID, cur memstore.Entry) protocol.ContextLevel {
+	if level == protocol.ContextLevelOwn && cur.WorkspaceID != ws {
+		return protocol.ContextLevelOutside
+	}
+	return level
 }
 
 // reached is the workspaces the member reaches now.
@@ -492,11 +499,11 @@ func (c *memoryCaller) retire(ctx context.Context, raw json.RawMessage) (any, er
 	case !exists:
 		return nil, c.retiredOrMissing(ctx, st, t, k, slug, p.Path)
 	}
-	level, err := c.level.Of(ctx)
+	level, ws, err := c.trustAndScope(ctx)
 	if err != nil {
-		level = protocol.ContextLevelOutside
+		return nil, err
 	}
-	if memstore.StateOnWrite(level) == memstore.StateQuarantined {
+	if memstore.StateOnWrite(changeLevel(level, ws, cur)) == memstore.StateQuarantined {
 		return nil, refuseLowRetire(p.Path)
 	}
 	e, err := c.s.cfg.MemoryStore.RetireMemoryEntry(ctx, c.m.id, cur.ID, memstore.Retire{By: memstore.ByAssistant, Reason: p.Reason,

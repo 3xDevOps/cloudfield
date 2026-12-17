@@ -116,8 +116,8 @@ levels above apply once `assistant-sandbox` can be on with it.
   can change or retire an entry you kept.
 - A conversation at `own` that read one session tree scopes a new entry
   to that session's workspace while you reach it; otherwise its write
-  counts as `outside`. It changes an entry you kept only when the entry is
-  scoped to that workspace.
+  counts as `outside`. It changes or retires an entry you kept only when
+  the entry is scoped to that workspace.
 - At `team` or `outside`, a write lands in **Quarantined**: never loaded
   and never shared until you keep it, and the Assistant cannot change or
   retire an entry you kept. Open it from **Review** or the Quarantined

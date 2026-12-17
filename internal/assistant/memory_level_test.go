@@ -398,6 +398,77 @@ func TestMemoryEditFromAnOwnConversationNeedsTheEntrysWorkspace(t *testing.T) {
 	}
 }
 
+// An own conversation retires a kept entry only when its whole reading is
+// one session tree in a workspace the member reaches and the entry is
+// scoped to that workspace; any other retire is refused as from outside.
+func TestMemoryRetireFromAnOwnConversationNeedsOneTreeAndTheEntrysWorkspace(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// scope picks the entry's scope from the tree's workspace a and another b.
+		scope func(a, b domain.WorkspaceID) domain.WorkspaceID
+		after func(t *testing.T, f *memFixture, ls levelSocket, a *domain.Workspace, run *domain.Run)
+		ok    bool
+	}{
+		{"one tree, entry in its workspace", sameWorkspace, nothingAfter, true},
+		{"two trees", sameWorkspace, func(t *testing.T, f *memFixture, ls levelSocket, a *domain.Workspace, _ *domain.Run) {
+			lowerBy(t, ls, contextlevel.Seen{Level: contextlevel.Own, Trees: []domain.RunID{moreRun(t, f, a).ID}, Method: "test"})
+		}, false},
+		{"own text of no tree", sameWorkspace, func(t *testing.T, _ *memFixture, ls levelSocket, _ *domain.Workspace, _ *domain.Run) {
+			lowerBy(t, ls, contextlevel.Seen{Level: contextlevel.Own, Method: "test"})
+		}, false},
+		{"entry in another workspace", func(_, b domain.WorkspaceID) domain.WorkspaceID { return b }, nothingAfter, false},
+		{"entry for every workspace", func(_, _ domain.WorkspaceID) domain.WorkspaceID { return "" }, nothingAfter, false},
+		{"grant revoked", sameWorkspace, func(t *testing.T, f *memFixture, _ levelSocket, a *domain.Workspace, _ *domain.Run) {
+			if err := f.db.RevokeWorkspaceGrant(t.Context(), a.ID, f.a.m.id, ""); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"session deleted", sameWorkspace, func(t *testing.T, f *memFixture, _ levelSocket, _ *domain.Workspace, run *domain.Run) {
+			if err := f.db.DeleteRun(t.Context(), run.ID); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+	} {
+		f := newStoreMemFixture(t)
+		a, run := ownRun(t, f, f.a)
+		b := &domain.Workspace{Name: "docs"}
+		if err := f.db.CreateWorkspace(t.Context(), b); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.db.GrantWorkspace(t.Context(), b.ID, f.a.m.id, ""); err != nil {
+			t.Fatal(err)
+		}
+		e, err := f.db.PutMemoryEntry(t.Context(), f.a.m.id, memstore.Write{Kind: memstore.KindLesson, Slug: "a", Body: "squash before merging",
+			WrittenBy: memstore.ByPerson, SourceKind: memstore.SourceSettings, Trust: memstore.LevelPerson, WorkspaceID: tc.scope(a.ID, b.ID)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.a.m.mem.mu.Lock()
+		f.a.m.mem.in(f.a.m.conversation()).read[e.ID] = e.Version
+		f.a.m.mem.mu.Unlock()
+		ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Own, Trees: []domain.RunID{run.ID}, Method: "start"})
+		tc.after(t, f, ls, a, run)
+		err = ls.call(t, protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: "lessons/a.md", Reason: "outdated"}, nil)
+		switch want := refuseLowRetire("lessons/a.md").Message; {
+		case tc.ok && err != nil:
+			t.Errorf("%s: retire from an own conversation: %v", tc.name, err)
+		case !tc.ok && (err == nil || !strings.HasPrefix(err.Error(), want)):
+			t.Errorf("%s: retire from an own conversation = %v; want %q", tc.name, err, want)
+		}
+	}
+}
+
+func sameWorkspace(a, _ domain.WorkspaceID) domain.WorkspaceID { return a }
+
+func nothingAfter(*testing.T, *memFixture, levelSocket, *domain.Workspace, *domain.Run) {}
+
+func lowerBy(t *testing.T, ls levelSocket, seen contextlevel.Seen) {
+	t.Helper()
+	if _, err := ls.contexts.Lower(t.Context(), ls.ref, seen); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // An edit keeps the entry's workspace scope at every level, and an edit of
 // a kept-apart entry stays kept apart at its trust.
 func TestMemoryEditKeepsTheEntrysScope(t *testing.T) {
