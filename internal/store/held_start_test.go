@@ -162,3 +162,50 @@ func TestAHoldThatEndsWithoutRunningShowsNoHoldTime(t *testing.T) {
 		})
 	}
 }
+
+// TestAHoldAfterAStopAndReopenIsANewHold: a held run that is stopped,
+// then reopened and held again, waits from the second hold, which the
+// status write, the event's hold and the status age all give.
+func TestAHoldAfterAStopAndReopenIsANewHold(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := openTestDB(t)
+	ws := mustCreateWorkspace(t, db)
+	ada := mustCreateMember(t, db)
+	run := mustCreateRun(t, db, ws.ID, ada.ID, domain.RunProvisioning)
+	const held = "a start held for its owner"
+	if _, err := db.HoldRunForOwner(ctx, run.ID, domain.RunNeedsAttention, held, domain.ActivityNeedsYou, nil, nil, "lfs"); err != nil {
+		t.Fatal(err)
+	}
+	first, err := db.GetRun(ctx, run.ID)
+	if err != nil || first.HeldForOwnerAt == nil {
+		t.Fatalf("the first hold: %+v, %v", first, err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	ended := time.Now()
+	if _, err = db.UpdateRunStatus(ctx, run.ID, domain.RunAbandoned, "stopped", "", nil, &ended); err != nil {
+		t.Fatal(err)
+	}
+	reopened := time.Now()
+	if _, err = db.UpdateRunStatus(ctx, run.ID, domain.RunProvisioning, "", "", &reopened, nil); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := db.GetRun(ctx, run.ID); err != nil || row.HeldSince() != nil {
+		t.Fatalf("a reopened run: %+v, %v; want no hold", row, err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	stamp, err := db.HoldRunForOwner(ctx, run.ID, domain.RunNeedsAttention, held, domain.ActivityNeedsYou, nil, nil, "lfs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := db.GetRun(ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.HeldForOwnerAt == nil || !second.HeldForOwnerAt.After(reopened) {
+		t.Fatalf("the second hold began %v, want after the reopen %s", second.HeldForOwnerAt, reopened)
+	}
+	if stamp.HeldSince == nil || !stamp.HeldSince.Equal(*second.HeldForOwnerAt) || !second.StatusSince().Equal(*second.HeldForOwnerAt) {
+		t.Fatalf("the second hold's write returned %v and the status age is %v, want both %s", stamp.HeldSince, second.StatusSince(), second.HeldForOwnerAt)
+	}
+}

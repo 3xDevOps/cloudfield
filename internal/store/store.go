@@ -196,10 +196,15 @@ type Store interface {
 	FinishRunByMember(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time) (RunStatusStamp, error)
 	// HoldRunForOwner is UpdateRunStatus that also records, in the same
 	// write, that a start of the run was held for its owner because of
-	// heldReason: the run's HeldForOwnerAt keeps the first such write's
-	// time since the run last ran, its HeldReason the last write's reason,
-	// and its StatusChangedAt moves to each write's time.
+	// heldReason: the run's HeldForOwnerAt keeps the start of a hold still
+	// in force (Run.HeldSince) and is the write's time otherwise, its
+	// HeldReason the last write's reason, and its StatusChangedAt moves to
+	// each write's time.
 	HoldRunForOwner(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time, heldReason string) (RunStatusStamp, error)
+	// StartedRunStatus is UpdateRunStatus for a run a new sandbox started
+	// for: it also ends a hold of its start for its owner, and keeps its
+	// start time.
+	StartedRunStatus(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time) (RunStatusStamp, error)
 	// FinishRunForParent is FinishRunByMember for a child still attached to
 	// its parent; for a detached one, or a missing run, it is ErrConflict.
 	FinishRunForParent(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time) (RunStatusStamp, error)

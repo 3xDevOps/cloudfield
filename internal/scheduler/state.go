@@ -209,6 +209,9 @@ const (
 	// causeHeld is a start held for the run's owner, which the row
 	// records.
 	causeHeld
+	// causeStarted is a new sandbox of the run that started, which ends a
+	// hold of its start.
+	causeStarted
 )
 
 // memberCause is the cause of a close or kill asked for by actor. CloseRun
@@ -303,6 +306,8 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 		write = s.cfg.Store.FinishRunByMember
 	case causeParent:
 		write = s.cfg.Store.FinishRunForParent
+	case causeStarted:
+		write = s.cfg.Store.StartedRunStatus
 	case causeHeld:
 		held := ""
 		if e != nil {

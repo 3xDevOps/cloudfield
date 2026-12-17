@@ -683,6 +683,55 @@ func TestAHeldStartThatIsStoppedShowsTheStopsTime(t *testing.T) {
 	}
 }
 
+// TestAnAllowedStartOfASessionThatRanBeforeEndsItsHold: a session that ran
+// before, whose new sandbox was held, starts once allowed; the write that
+// takes it off the held reason carries no hold time and keeps its start
+// time, and a later hold waits from its own start.
+func TestAnAllowedStartOfASessionThatRanBeforeEndsItsHold(t *testing.T) {
+	t.Parallel()
+	h := heldChild(t)
+	e, ctx := h.e, t.Context()
+	row, err := e.db.GetRun(ctx, h.child)
+	if err != nil || row.HeldForOwnerAt == nil {
+		t.Fatalf("the held session: %+v, %v", row, err)
+	}
+	ran := row.HeldForOwnerAt.Add(-time.Hour)
+	if _, err = e.db.UpdateRunStatus(ctx, h.child, row.Status, row.Reason, row.Activity, &ran, nil); err != nil {
+		t.Fatal(err)
+	}
+	sub := e.subscribe(t)
+	if err = e.db.DecideCarryRequest(ctx, h.request.ID, string(carry.RequestAllowed), e.member.ID, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.sched.StartAgain(ctx, h.child); err != nil {
+		t.Fatal(err)
+	}
+	trail := e.statusTrail(t, sub, h.child, func(trail []events.RunStatusPayload) bool {
+		return slices.ContainsFunc(trail, func(p events.RunStatusPayload) bool {
+			return !strings.HasPrefix(p.Reason, domain.SandboxNotStartedReasonPrefix)
+		})
+	})
+	for _, p := range trail {
+		if !strings.HasPrefix(p.Reason, domain.SandboxNotStartedReasonPrefix) && p.HeldSince != nil {
+			t.Fatalf("the started session's event %+v shows the wait from the hold, %s", p, p.HeldSince)
+		}
+	}
+	after, err := e.db.GetRun(ctx, h.child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.HeldSince() != nil || after.StartedAt == nil || !after.StartedAt.Equal(ran) && after.Status != domain.RunRunning {
+		t.Fatalf("the started session: held since %v, started %v (status %s); want no hold and its first start %s", after.HeldSince(), after.StartedAt, after.Status, ran)
+	}
+	stamp, err := e.db.HoldRunForOwner(ctx, h.child, domain.RunNeedsAttention, row.Reason, domain.ActivityNeedsYou, nil, nil, "lfs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stamp.HeldSince == nil || !stamp.HeldSince.After(*row.HeldForOwnerAt) {
+		t.Fatalf("the next hold waits since %v, want after the first hold %s", stamp.HeldSince, row.HeldForOwnerAt)
+	}
+}
+
 // TestHeldLaunchResumedOrdinarilyStartsOnItsTask holds that a resume of a
 // session held at launch, once what held it is gone, starts it carried on
 // its task, as its launch would have, also after a start the owner allowed

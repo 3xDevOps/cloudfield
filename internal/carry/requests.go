@@ -795,8 +795,8 @@ func (s *Service) Refuse(ctx context.Context, r Refusal) (Refusal, error) {
 // Needs you: a start request since its run's current hold began,
 // whichever held start raised it and whenever it was written.
 func ShownSince(run *domain.Run, kind RequestKind, created time.Time) time.Time {
-	if kind == RequestStart && run.HeldForOwnerAt != nil {
-		return *run.HeldForOwnerAt
+	if held := run.HeldSince(); kind == RequestStart && held != nil {
+		return *held
 	}
 	return created
 }

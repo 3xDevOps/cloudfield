@@ -249,3 +249,26 @@ func TestAStartHeldAgainAfterKeepItStoppedIsAskedAgain(t *testing.T) {
 		t.Fatalf("the session's row waits since %v, want the first hold %s", again.HeldForOwnerAt, first.HeldForOwnerAt)
 	}
 }
+
+// TestAStartRequestWaitsFromTheHoldInForce: a start request waits from
+// the hold of its run still in force, and from when it was raised once
+// that hold ended: after a stop, or after a start since.
+func TestAStartRequestWaitsFromTheHoldInForce(t *testing.T) {
+	t.Parallel()
+	hold := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+	raised := hold.Add(2 * time.Hour)
+	ran := hold.Add(time.Hour)
+	for name, c := range map[string]struct {
+		run  domain.Run
+		want time.Time
+	}{
+		"held":          {domain.Run{Status: domain.RunNeedsAttention, HeldForOwnerAt: &hold}, hold},
+		"stopped":       {domain.Run{Status: domain.RunAbandoned, HeldForOwnerAt: &hold}, raised},
+		"started since": {domain.Run{Status: domain.RunNeedsAttention, HeldForOwnerAt: &hold, StartedAt: &ran}, raised},
+		"never held":    {domain.Run{Status: domain.RunNeedsAttention}, raised},
+	} {
+		if got := carry.ShownSince(&c.run, carry.RequestStart, raised); !got.Equal(c.want) {
+			t.Errorf("%s: waits since %s, want %s", name, got, c.want)
+		}
+	}
+}
