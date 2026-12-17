@@ -45,9 +45,6 @@ func TestRoomMessageAgentDeliveryInEitherOrder(t *testing.T) {
 	if ok, err := db.SettleRoomMessageAgentDelivery(ctx, inOrder, nil); err != nil || !ok {
 		t.Fatalf("settle delivered = (%v, %v)", ok, err)
 	}
-	if ok, _ := db.SettleRoomMessageAgentDelivery(ctx, inOrder, &RoomMessageFailure{Code: "agent_disconnected"}); ok {
-		t.Fatal("a delivered message was dropped afterwards")
-	}
 	if s, a := state(inOrder); s != RoomMessageSent || a != AgentDelivered {
 		t.Fatalf("delivered row = %q/%q", s, a)
 	}

@@ -58,11 +58,22 @@ type acpRuntime struct {
 	stuckStdin atomic.Bool
 	// onAttach runs as an attach exec starts; an error fails the exec.
 	onAttach func() error
+	// failStdin, when set, is called with each line a keeper writes to its
+	// adapter's stdin; true fails that write, writing nothing.
+	failStdin atomic.Pointer[func(line []byte) bool]
 }
 
 type stdinCloser struct {
 	io.WriteCloser
 	stuck *atomic.Bool
+	fail  *atomic.Pointer[func(line []byte) bool]
+}
+
+func (c stdinCloser) Write(p []byte) (int, error) {
+	if fail := c.fail.Load(); fail != nil && (*fail)(p) {
+		return 0, io.ErrClosedPipe
+	}
+	return c.WriteCloser.Write(p)
 }
 
 func (c stdinCloser) Close() error {
@@ -136,7 +147,7 @@ func (r *acpRuntime) StartExecPipe(ctx context.Context, id runtime.ID, spec runt
 	r.mu.Unlock()
 	go func() {
 		token, _ := bufio.NewReader(tokenIn).ReadString('\n')
-		k := acpkeeper.New(acpkeeper.Config{Token: strings.TrimSpace(token), AgentIn: stdinCloser{hostOut, &r.stuckStdin}})
+		k := acpkeeper.New(acpkeeper.Config{Token: strings.TrimSpace(token), AgentIn: stdinCloser{hostOut, &r.stuckStdin, &r.failStdin}})
 		r.mu.Lock()
 		r.keepers[spec.Argv[3]] = k
 		r.mu.Unlock()
@@ -1372,7 +1383,8 @@ func TestEnhancedRunEmbeddedImageWire(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			prompt := domain.AgentPrompt{Text: tc.text, Attachments: []string{reference}, MessageID: "message /image"}
+			id := e.sending(t, run.ID, tc.name)
+			prompt := domain.AgentPrompt{Text: tc.text, Attachments: []string{reference}, MessageID: id}
 			delivered := make(chan error, 1)
 			outcome, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, prompt, tc.steer, func(err error) { delivered <- err })
 			wantOutcome := acphost.OutcomeSent
@@ -1421,7 +1433,7 @@ func TestEnhancedRunEmbeddedImageWire(t *testing.T) {
 				t.Fatalf("wire has %d blocks, want %d", len(blocks), wantBlocks)
 			}
 			img := blocks[len(blocks)-1].Image
-			wantURI := "aether://room/message%20%2Fimage/0"
+			wantURI := "aether://room/" + id + "/0"
 			if img == nil || img.MimeType != "image/png" || img.Uri == nil || *img.Uri != wantURI {
 				t.Fatalf("image metadata = %+v", img)
 			}
@@ -1478,7 +1490,7 @@ func TestEnhancedRunRefusesOnlyImagesWithoutImageSupport(t *testing.T) {
 	}
 	waitItems(t, e.sched, run.ID, "cancelled turn", turnEnded("cancelled", 1))
 
-	outcome, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "read this", Attachments: []string{file}, MessageID: "file"}, false, nil)
+	outcome, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "read this", Attachments: []string{file}, MessageID: e.sending(t, run.ID, "read this")}, false, nil)
 	if err != nil || outcome != acphost.OutcomeSent {
 		t.Fatalf("file prompt = %q, %v", outcome, err)
 	}
