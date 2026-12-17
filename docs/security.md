@@ -216,7 +216,10 @@ A session VM keeps its agent's databases on the session's state disk,
 ([harnesses.md](harnesses.md#agents-in-session-vms)). The disk outlives the
 session's VMs: it stays when the session ends and goes when the session is
 deleted (`cloudfield delete <session-id>`), or at the hourly sweep once the
-session no longer exists. Its directory is mode `0700` and belongs to the
+session no longer exists. A carried session's starts have a state disk of
+their own, `<data dir>/scheduler/vm-databases/<session id>.carried/disk.img`,
+which goes when the carried session's sandbox does; an ordinary start never
+mounts it, and a carried start never mounts the ordinary one. Each disk's directory is mode `0700` and belongs to the
 server's user; a VM's unit is given only its own session's disk. For
 Copilot and Antigravity the disk also holds copies of the home's login
 files that harnesses.md lists, copied in at every cold start. The guest
