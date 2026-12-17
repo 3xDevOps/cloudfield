@@ -777,9 +777,10 @@ func TestAStartedStandardCodexAgentTakesItsHeldMessagesThroughItsAppServer(t *te
 }
 
 // heldAcrossARestart holds texts for a Standard Codex session whose agent
-// exited, and starts the agent again with every bridge held from starting
-// until the test ends. It returns each text's room message.
-func heldAcrossARestart(t *testing.T, texts ...string) (*testEnv, domain.RunID, *delivery, map[string]string) {
+// exited, and starts the agent again, with every bridge held from starting
+// until the test ends where held is set. before runs on its app-server
+// first. It returns each text's room message.
+func heldAcrossARestart(t *testing.T, held bool, before func(*codexmock.Server), texts ...string) (*testEnv, domain.RunID, *delivery, map[string]string) {
 	t.Helper()
 	e, rt, coord := newCodexEnv(t)
 	sup := &fakeSupervisor{coord: coord}
@@ -806,15 +807,50 @@ func heldAcrossARestart(t *testing.T, texts ...string) (*testEnv, domain.RunID, 
 			t.Fatalf("Inject(%q) = %q, %v; want it queued", text, outcome, err)
 		}
 	}
-	hold := make(chan struct{})
-	t.Cleanup(func() { close(hold) })
-	rt.mu.Lock()
-	rt.hold = hold
-	rt.mu.Unlock()
+	if held {
+		hold := make(chan struct{})
+		t.Cleanup(func() { close(hold) })
+		rt.mu.Lock()
+		rt.hold = hold
+		rt.mu.Unlock()
+	}
+	if before != nil {
+		before(srv)
+	}
 	if err := e.sched.Resume(t.Context(), run.ID, e.member.ID); err != nil {
 		t.Fatalf("Resume: %v", err)
 	}
 	return e, run.ID, d, ids
+}
+
+// Messages still held when the wait for Codex's connection ends are not
+// sent, even where a frozen app-server answered just before, and each is
+// settled with the wait, not after a read of its own.
+func TestNoHeldCodexMessageIsSentAfterTheWaitEnds(t *testing.T) {
+	wait := heldCodexWait
+	heldCodexWait = 3 * time.Second
+	t.Cleanup(func() { heldCodexWait = wait })
+	var srv *codexmock.Server
+	// The new connection's dial and the wait each list once.
+	_, _, d, _ := heldAcrossARestart(t, false, func(s *codexmock.Server) { srv = s; s.SilentLists(2) }, "one", "two", "three")
+	deadline := time.Now().Add(heldCodexWait + 2*time.Second)
+	for _, text := range []string{"one", "two", "three"} {
+		for {
+			if _, settled := d.got(text); settled {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the held message %q was not settled with the wait", text)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if err, _ := d.got(text); !errors.Is(err, domain.ErrPromptNotSent) {
+			t.Fatalf("the held message %q: %v, want it not sent", text, err)
+		}
+	}
+	if starts := srv.Requests("turn/start"); len(starts) != 0 {
+		t.Fatalf("turn/start = %s, want none after the wait", starts)
+	}
 }
 
 // Once the wait for Codex's connection ends, every message still held is
@@ -823,7 +859,7 @@ func TestHeldCodexMessagesSettleTogetherWhenTheWaitEnds(t *testing.T) {
 	wait := heldCodexWait
 	heldCodexWait = time.Second
 	t.Cleanup(func() { heldCodexWait = wait })
-	_, _, d, _ := heldAcrossARestart(t, "one", "two", "three")
+	_, _, d, _ := heldAcrossARestart(t, true, nil, "one", "two", "three")
 	waitFor(t, "the held messages settled", func() bool {
 		_, settled := d.got("three")
 		return settled
@@ -839,7 +875,7 @@ func TestHeldCodexMessagesSettleTogetherWhenTheWaitEnds(t *testing.T) {
 // sandbox, and so does one sent behind it.
 func TestAHeldCodexMessageWaitsForTheSandboxUntilTheConnection(t *testing.T) {
 	t.Parallel()
-	e, run, d, ids := heldAcrossARestart(t, "first")
+	e, run, d, ids := heldAcrossARestart(t, true, nil, "first")
 	time.Sleep(2 * appServerReconnectDelay)
 	behind := e.sending(t, run, "behind")
 	if outcome, err := e.sched.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: "behind", MessageID: behind}, false, d.of("behind")); err != nil || outcome != acphost.OutcomeQueued {
@@ -856,7 +892,7 @@ func TestAHeldCodexMessageWaitsForTheSandboxUntilTheConnection(t *testing.T) {
 // A server that stops does not wait for a held message's connection.
 func TestTheServerStopsWhileAHeldCodexMessageWaits(t *testing.T) {
 	t.Parallel()
-	e, _, _, _ := heldAcrossARestart(t, "waiting")
+	e, _, _, _ := heldAcrossARestart(t, true, nil, "waiting")
 	time.Sleep(2 * appServerReconnectDelay)
 	closed := make(chan error, 1)
 	go func() { closed <- e.sched.Close() }()

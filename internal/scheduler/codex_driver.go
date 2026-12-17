@@ -126,7 +126,10 @@ func (d *appServerDriver) Deliver(ctx context.Context, run *domain.Run, member *
 
 // send takes prompt's message and hands it to client.
 func (d *appServerDriver) send(ctx context.Context, client *codexapp.Client, run *domain.Run, member *domain.Member, prompt domain.AgentPrompt) error {
-	if err := ctx.Err(); err != nil {
+	switch err := ctx.Err(); {
+	case errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("%w: timed out", codexapp.ErrNoConversation)
+	case err != nil:
 		return fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
 	if client == nil {
@@ -143,7 +146,7 @@ func (d *appServerDriver) send(ctx context.Context, client *codexapp.Client, run
 	if err := d.s.answerReached(run.ID, sent); err != nil {
 		slog.Warn("scheduler: a member's message reached the agent", "run", run.ID, "error", err)
 	}
-	return d.pty.Annotate(ctx, ptyhost.RunSession(run.ID), member.DisplayName, member.Color, text)
+	return d.pty.Annotate(context.WithoutCancel(ctx), ptyhost.RunSession(run.ID), member.DisplayName, member.Color, text)
 }
 
 // awaitConversation waits until entry's connection has one main
@@ -179,10 +182,10 @@ func (d *appServerDriver) deliverHeld(p parkedPrompt, deadline time.Time) {
 			err = fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 		} else {
 			err = d.s.admit(p.run.ID)(func() error {
+				// Nothing is sent once the wait ends or the server stops.
 				wait, cancel := context.WithDeadline(d.s.superCtx, deadline)
-				client := d.await(wait, entry)
-				cancel()
-				sendErr := d.send(p.ctx, client, p.run, p.member, p.prompt)
+				defer cancel()
+				sendErr := d.send(wait, d.await(wait, entry), p.run, p.member, p.prompt)
 				if sendErr != nil && !errors.Is(sendErr, domain.ErrPromptNotSent) && !errors.Is(sendErr, acphost.ErrNotTaken) {
 					return fmt.Errorf("%w: %w", acphost.ErrPromptUnaccepted, sendErr)
 				}

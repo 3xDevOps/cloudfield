@@ -464,7 +464,7 @@ func TestSendToAFrozenAppServerTimesOutNotSent(t *testing.T) {
 	c, _ := dial(t, srv, "")
 	srv.StartThread("main", false, "")
 	waitThread(t, c)
-	srv.SilentLists()
+	srv.SilentLists(0)
 	sent := make(chan error, 1)
 	go func() { sent <- c.Send(context.Background(), "hello") }()
 	select {

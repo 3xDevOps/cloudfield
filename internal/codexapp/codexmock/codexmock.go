@@ -49,8 +49,9 @@ type Server struct {
 	// failStart refuses every turn/start as one for an unloaded thread.
 	failStart bool
 	// silentList leaves every thread/loaded/list unanswered, as a frozen
-	// app-server does.
+	// app-server does, once listsLeft more are answered.
 	silentList bool
+	listsLeft  int
 	// readError, when set, is the error every thread/read answers.
 	readError map[string]any
 	// experimental is set by a client that opted into the experimental API,
@@ -89,11 +90,12 @@ func (s *Server) FailStarts() {
 	s.failStart = true
 }
 
-// SilentLists leaves every later thread/loaded/list unanswered.
-func (s *Server) SilentLists() {
+// SilentLists answers n more thread/loaded/list requests and leaves every
+// later one unanswered.
+func (s *Server) SilentLists(n int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.silentList = true
+	s.silentList, s.listsLeft = true, n
 }
 
 // FailReads answers every later thread/read with the JSON-RPC error
@@ -164,7 +166,10 @@ func (s *Server) answer(method string, raw json.RawMessage) (any, string) {
 		return map[string]any{"userAgent": "codexmock"}, ""
 	case "thread/loaded/list":
 		if s.silentList {
-			return unanswered{}, ""
+			if s.listsLeft == 0 {
+				return unanswered{}, ""
+			}
+			s.listsLeft--
 		}
 		return map[string]any{"data": s.order}, ""
 	case "thread/read":
