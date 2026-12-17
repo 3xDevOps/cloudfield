@@ -503,10 +503,18 @@ func (s *Server) runEvidenceList(ctx context.Context, member domain.MemberID, ra
 }
 
 // assistantPacket is packet as the caller may read it: the Assistant reads
-// only the server browser, so no capture taken in a desktop preview.
+// only the server browser, so no capture taken in a desktop preview, and
+// for a packet left with no capture, no word that it retained any.
 func assistantPacket(ctx context.Context, packet protocol.EvidencePacket) protocol.EvidencePacket {
-	if fromAssistant(ctx) {
-		packet.Captures = slices.DeleteFunc(slices.Clone(packet.Captures), scheduler.PreviewCapture)
+	if !fromAssistant(ctx) || !slices.ContainsFunc(packet.Captures, scheduler.PreviewCapture) {
+		return packet
+	}
+	packet.Captures = slices.DeleteFunc(slices.Clone(packet.Captures), scheduler.PreviewCapture)
+	if len(packet.Captures) == 0 {
+		packet.Sources = slices.DeleteFunc(slices.Clone(packet.Sources), func(f protocol.EvidenceSourceFact) bool { return f.Name == "development_captures" })
+		if packet.Provenance == "development-capture-selection" {
+			packet.Provenance = ""
+		}
 	}
 	return packet
 }
@@ -553,7 +561,7 @@ func (s *Server) runEvidencePatch(ctx context.Context, _ domain.MemberID, raw js
 	if err != nil {
 		return nil, collaborationRPCError(err)
 	}
-	return protocol.RunEvidencePatchResult{Packet: packet, Patch: patch.Text, Truncated: patch.Truncated}, nil
+	return protocol.RunEvidencePatchResult{Packet: assistantPacket(ctx, packet), Patch: patch.Text, Truncated: patch.Truncated}, nil
 }
 
 func (s *Server) runEvidenceTranscript(ctx context.Context, _ domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
@@ -579,7 +587,7 @@ func (s *Server) runEvidenceTranscript(ctx context.Context, _ domain.MemberID, r
 	if err != nil {
 		return nil, collaborationRPCError(err)
 	}
-	return protocol.RunEvidenceTranscriptResult{Packet: packet, DataBase64: base64.StdEncoding.EncodeToString(data), Truncated: truncated}, nil
+	return protocol.RunEvidenceTranscriptResult{Packet: assistantPacket(ctx, packet), DataBase64: base64.StdEncoding.EncodeToString(data), Truncated: truncated}, nil
 }
 
 func validateCollaborationPage(before string, limit int) *protocol.Error {

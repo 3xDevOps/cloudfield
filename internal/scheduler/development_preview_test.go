@@ -296,3 +296,41 @@ func TestAssistantCaptureListLeavesOutPreviewCaptures(t *testing.T) {
 		}
 	}
 }
+
+// TestAssistantPreviewCaptureReadsAsMissing: for the Assistant, getting or
+// opening a capture taken in a desktop preview fails exactly as for a
+// capture that does not exist.
+func TestAssistantPreviewCaptureReadsAsMissing(t *testing.T) {
+	e, run := developmentFixture(t)
+	s := e.sched
+	png := captureFixture(t, s, run.ID)
+	capture := browser.Capture{Bytes: make([]byte, png.Bytes), Metadata: browser.Metadata{Page: browser.Page{SessionID: "preview-1", PageID: "page", PageRevision: 1, ViewportID: "viewport", Width: png.Width, Height: png.Height},
+		ContentType: "image/png", CapturedAt: time.Now().UTC()}}
+	hidden, err := s.saveDevelopmentCapture(t.Context(), run.ID, "browser", "", capture, 0, checkoutSeen{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := strings.Repeat("0", 32)
+	assistant := control.Principal{Kind: control.PrincipalAssistant, MemberID: run.MemberID}
+	allow := func() error { return nil }
+	get := func(id string) error {
+		raw, _ := json.Marshal(protocol.DevArtifactGetParams{ArtifactID: id})
+		_, err := s.CallDevelopment(t.Context(), run.ID, assistant, protocol.MethodDevArtifactGet, raw, allow)
+		return err
+	}
+	open := func(id string) error {
+		_, _, err := s.OpenDevelopmentArtifact(t.Context(), run.ID, assistant, id, allow)
+		return err
+	}
+	for name, read := range map[string]func(string) error{"get": get, "open": open} {
+		gone, shown := read(missing), read(hidden.ID)
+		if gone == nil || shown == nil {
+			t.Fatalf("%s: missing = %v, preview capture = %v; want both refused", name, gone, shown)
+		}
+		var goneType, shownType *fs.PathError
+		if want := strings.ReplaceAll(gone.Error(), missing, hidden.ID); shown.Error() != want || errors.As(gone, &goneType) != errors.As(shown, &shownType) ||
+			DevelopmentErrorCode(gone) != DevelopmentErrorCode(shown) {
+			t.Fatalf("%s of a preview capture = %T %q, want it read as a missing one: %T %q", name, shown, shown, gone, want)
+		}
+	}
+}

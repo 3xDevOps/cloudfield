@@ -133,6 +133,9 @@ func (s *Scheduler) developmentBrowser(ctx context.Context, id domain.RunID, p c
 			return out, nil
 		}
 		status, client, err := s.activeBrowser(ctx, live, p, false)
+		if errors.Is(err, ErrDesktopPreview) {
+			return nil, err
+		}
 		out.SessionID = browserIncarnation(status)
 		if status.State != "" {
 			out.State = status.State

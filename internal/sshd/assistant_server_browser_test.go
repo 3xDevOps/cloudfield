@@ -4,14 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // principalRecorder is a development service that records the principal
@@ -141,5 +145,151 @@ func TestAssistantEvidenceLeavesOutPreviewCaptures(t *testing.T) {
 		if want := tc.name == "person"; shown != want || !want && (perr == nil || perr.Code != protocol.CodeNotFound || strings.Contains(perr.Message, "localhost")) {
 			t.Fatalf("%s capture.image of a retained preview capture = %+v, %v; want shown %v", tc.name, image.Artifact, perr, want)
 		}
+	}
+}
+
+// TestAssistantQuestionPicturesLeaveOutPreviewCaptures: a question's
+// picture taken in a desktop preview reaches the Assistant without its
+// packet, capture, digest, revision or size, in Needs you, in the
+// question's earlier version and in the question history; the picture
+// stays listed, so the question stays one a person answers. The person
+// reads every picture whole.
+func TestAssistantQuestionPicturesLeaveOutPreviewCaptures(t *testing.T) {
+	e, svc := newQuestionEnv(t)
+	clean := false
+	packet := handlerPacket("preview-question", e.run.WorkspaceID, e.run.ID, e.run.MemberID)
+	for _, c := range []struct{ id, incarnation string }{{"srv", "browser-1"}, {"pv", "preview-1"}} {
+		packet.Captures = append(packet.Captures, protocol.DevArtifact{ID: c.id, RunID: string(e.run.ID), Source: "browser", Incarnation: c.incarnation,
+			ContentType: "image/png", Bytes: 3, Width: 1280, Height: 800, GitHead: "c1", Dirty: &clean, Digest: "sha256:" + c.id})
+	}
+	if err := e.db.CreateEvidencePacket(t.Context(), packet); err != nil {
+		t.Fatal(err)
+	}
+	picture := func(artifact string) protocol.QuestionPicture {
+		return protocol.QuestionPicture{PacketID: packet.ID, ArtifactID: artifact, Viewport: protocol.PictureViewportDesktop, Caption: "Merged", Alt: "The pull request merged"}
+	}
+	choice := func(pictures ...protocol.QuestionPicture) protocol.CoordQuestionChoice {
+		return protocol.CoordQuestionChoice{Default: "wait", Options: []protocol.CoordQuestionOption{{ID: "wait", Label: "Wait"}, {ID: "merge", Label: "Merge", Pictures: pictures}}}
+	}
+	id := askOwner(t, svc, e.run.ID, "k1", choice(picture("pv")))
+	if _, perr := svc.Ask(t.Context(), e.run.ID, protocol.CoordAskParams{To: protocol.CoordAskOwner, Body: "Merge #12 now? (k1)", IdempotencyKey: "k1-2", Replaces: id,
+		CoordQuestionChoice: choice(picture("srv"), picture("pv"))}); perr != nil {
+		t.Fatal(perr)
+	}
+	refs := func(options []protocol.CoordQuestionOption) string {
+		var out []string
+		for _, o := range options {
+			for _, p := range o.Pictures {
+				out = append(out, fmt.Sprintf("%s/%s/%s/%s/%dx%d/%s", p.PacketID, p.ArtifactID, p.Digest, p.Revision, p.Width, p.Height, p.Caption))
+			}
+		}
+		return strings.Join(out, " ")
+	}
+	full := func(a string) string { return packet.ID + "/" + a + "/sha256:" + a + "/c1/1280x800/Merged" }
+	hidden := "////0x0/Merged"
+	for _, tc := range []struct {
+		name          string
+		local         *Local
+		current, prev string
+	}{
+		{"Assistant", e.srv.AssistantLocal(e.member.ID), full("srv") + " " + hidden, hidden},
+		{"person", e.srv.Local(e.member.ID), full("srv") + " " + full("pv"), full("pv")},
+	} {
+		reply, perr := tc.local.Call(t.Context(), protocol.MethodAttentionList, json.RawMessage(`{}`))
+		var list protocol.AttentionListResult
+		if perr != nil || json.Unmarshal(reply, &list) != nil {
+			t.Fatalf("%s attention.list: %v", tc.name, perr)
+		}
+		i := slices.IndexFunc(list.Items, func(it protocol.AttentionItem) bool { return it.Question != nil && it.Question.ID == id })
+		if i < 0 {
+			t.Fatalf("%s Needs you has question %s at %d of %d; want its pictures %q", tc.name, id, i, len(list.Items), tc.current)
+		}
+		if got := refs(list.Items[i].Question.Options); got != tc.current {
+			t.Fatalf("%s Needs you pictures = %q, want %q", tc.name, got, tc.current)
+		}
+	}
+	if _, _, err := e.db.CloseQuestion(t.Context(), store.QuestionClose{ID: id, To: protocol.QuestionDefaulted, Kind: "default", OptionID: "wait", Answer: "wait", At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name          string
+		local         *Local
+		current, prev string
+	}{
+		{"Assistant", e.srv.AssistantLocal(e.member.ID), full("srv") + " " + hidden, hidden},
+		{"person", e.srv.Local(e.member.ID), full("srv") + " " + full("pv"), full("pv")},
+	} {
+		reply, perr := tc.local.Call(t.Context(), protocol.MethodQuestionHistory, json.RawMessage(`{}`))
+		var history protocol.QuestionHistoryResult
+		if perr != nil || json.Unmarshal(reply, &history) != nil || len(history.Items) != 1 || len(history.Items[0].Earlier) != 1 {
+			t.Fatalf("%s question.history = %+v, %v", tc.name, history, perr)
+		}
+		if got := refs(history.Items[0].Question.Options); got != tc.current {
+			t.Fatalf("%s history pictures = %q, want %q", tc.name, got, tc.current)
+		}
+		if got := refs(history.Items[0].Earlier[0].Options); got != tc.prev {
+			t.Fatalf("%s earlier version pictures = %q, want %q", tc.name, got, tc.prev)
+		}
+	}
+}
+
+// TestAssistantEvidenceOfOnlyPreviewCapturesNamesNoCaptures: a packet that
+// retained only captures taken in a desktop preview reaches the Assistant,
+// from every evidence read, with no capture, no development captures
+// source and no capture selection provenance; the person reads it whole.
+func TestAssistantEvidenceOfOnlyPreviewCapturesNamesNoCaptures(t *testing.T) {
+	e := newTestEnv(t, nil)
+	packet := protocol.EvidencePacket{ID: "preview-only", RunID: string(e.run.ID), Provenance: "development-capture-selection",
+		Sources:  []protocol.EvidenceSourceFact{{Name: "git", Available: true}, {Name: "development_captures", Available: true}},
+		Captures: []protocol.DevArtifact{{ID: strings.Repeat("d", 32), RunID: string(e.run.ID), Source: "browser", Incarnation: "preview-1", URL: "http://localhost:5173/preview"}}}
+	stored := handlerPacket(packet.ID, e.ws.ID, e.run.ID, e.member.ID)
+	if err := e.store.CreateEvidencePacket(t.Context(), stored); err != nil {
+		t.Fatal(err)
+	}
+	packet.ID = stored.ID
+	fake := &handlerEvidenceService{packet: packet, list: protocol.EvidencePacketListResult{Packets: []protocol.EvidencePacket{packet}}, transcript: []byte("shell")}
+	e.srv.cfg.Services.Evidence = fake
+	shape := func(p protocol.EvidencePacket) string {
+		var sources []string
+		for _, s := range p.Sources {
+			sources = append(sources, s.Name)
+		}
+		return fmt.Sprintf("captures=%d sources=%s provenance=%s", len(p.Captures), strings.Join(sources, ","), p.Provenance)
+	}
+	ws := string(e.ws.ID)
+	reads := map[string]any{
+		protocol.MethodRunEvidenceGet:        protocol.RunEvidenceGetParams{WorkspaceID: ws, PacketID: packet.ID},
+		protocol.MethodRunEvidenceList:       protocol.RunEvidenceListParams{WorkspaceID: ws, RunID: string(e.run.ID)},
+		protocol.MethodRunEvidencePatch:      protocol.RunEvidencePatchParams{WorkspaceID: ws, PacketID: packet.ID, MaxBytes: 128},
+		protocol.MethodRunEvidenceTranscript: protocol.RunEvidenceTranscriptParams{WorkspaceID: ws, PacketID: packet.ID, MaxBytes: 128},
+	}
+	for _, tc := range []struct {
+		name  string
+		local *Local
+		want  string
+	}{
+		{"Assistant", e.srv.AssistantLocal(e.member.ID), "captures=0 sources=git provenance="},
+		{"person", e.srv.Local(e.member.ID), shape(packet)},
+	} {
+		for method, params := range reads {
+			raw, _ := json.Marshal(params)
+			reply, perr := tc.local.Call(t.Context(), method, raw)
+			var got struct {
+				Packet  protocol.EvidencePacket   `json:"packet"`
+				Packets []protocol.EvidencePacket `json:"packets"`
+			}
+			if perr != nil || json.Unmarshal(reply, &got) != nil {
+				t.Fatalf("%s %s: %v", tc.name, method, perr)
+			}
+			if method == protocol.MethodRunEvidenceList {
+				got.Packet = got.Packets[0]
+			}
+			if s := shape(got.Packet); s != tc.want {
+				t.Errorf("%s %s packet = %s, want %s", tc.name, method, s, tc.want)
+			}
+		}
+	}
+	if shape(fake.packet) != "captures=1 sources=git,development_captures provenance=development-capture-selection" {
+		t.Fatalf("the Assistant's read changed the stored packet: %s", shape(fake.packet))
 	}
 }

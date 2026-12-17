@@ -14,6 +14,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/browser"
@@ -98,6 +99,12 @@ func readCapture(dir string, id domain.RunID, handle string) (protocol.DevArtifa
 		return artifact, errors.New("capture image is missing or changed")
 	}
 	return artifact, nil
+}
+
+// missingCapture is the error reading handle's metadata in dir gives when
+// the capture does not exist, for a capture the caller may not read.
+func missingCapture(dir, handle string) error {
+	return &fs.PathError{Op: "open", Path: filepath.Join(dir, handle+".json"), Err: syscall.ENOENT}
 }
 func listCaptures(dir string, id domain.RunID) ([]protocol.DevArtifact, error) {
 	entries, err := os.ReadDir(dir)
@@ -285,7 +292,7 @@ func (s *Scheduler) developmentArtifact(id domain.RunID, p control.Principal, me
 		}
 		artifact, err := readCapture(dir, id, req.ArtifactID)
 		if err == nil && p.Kind == control.PrincipalAssistant && PreviewCapture(artifact) {
-			return nil, fs.ErrNotExist
+			return nil, missingCapture(dir, req.ArtifactID)
 		}
 		return protocol.DevArtifactGetResult{Artifact: artifact}, err
 	case protocol.MethodDevArtifactDelete:
@@ -392,7 +399,11 @@ func (s *Scheduler) OpenDevelopmentArtifact(ctx context.Context, id domain.RunID
 	}
 	if p.Kind == control.PrincipalAssistant && PreviewCapture(artifact) {
 		_ = reader.Close()
-		return protocol.DevArtifact{}, nil, fs.ErrNotExist
+		dir, err := s.captureDir(id)
+		if err != nil {
+			return protocol.DevArtifact{}, nil, err
+		}
+		return protocol.DevArtifact{}, nil, missingCapture(dir, handle)
 	}
 	return artifact, &admittedArtifactReader{ReadCloser: reader, authorize: auth}, nil
 }

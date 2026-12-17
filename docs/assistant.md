@@ -778,8 +778,9 @@ reads and its read of who controls the browser fail with `the session is
 showing a desktop preview; the Assistant uses only the server browser`,
 before anything reaches your desktop; click **Server browser** to read the
 browser again. A screenshot taken in a desktop preview is left out of the
-assistant's capture lists and evidence packets, and `show` answers not found
-for it. You still see and open it yourself.
+assistant's capture lists and evidence packets, a question's picture of it
+reaches the assistant with its caption only, and `show` answers not found for
+it. You still see and open it yourself.
 
 **Pull requests** (`aether_pull_request`, method `pr.details`): a pull
 request's state, head commit, additions, deletions, changed files and the
