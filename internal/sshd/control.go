@@ -258,9 +258,7 @@ func respond(w io.Writer, resp protocol.Response, slot *afterResponse) error {
 // because it re-executes the binary, and a member merge because it closes
 // the caller's connection: a client that never saw the result could not
 // tell either from a dropped connection.
-//
-// unmark, set by markOwnClose, runs once the response is written or
-// abandoned.
+// unmark, set by markOwnClose, runs once the response is written or dropped.
 type afterResponse struct{ fn, unmark func() }
 
 type afterResponseKey struct{}

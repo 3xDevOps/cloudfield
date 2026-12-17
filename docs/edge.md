@@ -1053,8 +1053,10 @@ traffic is the exception to end to end encryption.
 | `aether-edge accounts block` or `delete` by the edge's operator | Stay open until they end or the edge restarts | Closed within 24 hours, once the lease runs out; `delete` reaches each server sooner, at its next enrollment |
 
 When you revoke the device, unlink the account or remove the member your own
-connection signed in with, that connection closes right after the server
-writes its reply, so the command still prints its result.
+connection signed in with, or accept a merge that absorbs that member, that
+connection closes right after the server writes its reply, so the command
+still prints its result. If the reply cannot be written, the connection
+closes 5 seconds after the change.
 
 A connection that a [regional relay](#regional-relays) carries is closed by
 its server, on the edge's word, so the edge's rows above hold while the

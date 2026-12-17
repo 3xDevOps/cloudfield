@@ -1122,7 +1122,10 @@ func (s *Server) watchDevice(ctx context.Context, id connIdentity, marks *ownClo
 		case <-ticker.C:
 			if err := s.checkConnIdentity(ctx, id); err != nil && ctx.Err() == nil {
 				slog.Info("sshd: device no longer admitted; closing connection", "member", id.member, "device", id.device, "error", err)
-				if cleared, at := marks.pending(); cleared != nil {
+				marks.mu.Lock()
+				cleared, at, marked := marks.cleared, marks.at, marks.n > 0
+				marks.mu.Unlock()
+				if marked {
 					limit := time.NewTimer(time.Until(at.Add(s.cfg.ownCloseLimit)))
 					select {
 					case <-cleared:
@@ -1183,15 +1186,4 @@ func (m *ownClose) unmark() {
 	if m.n == 0 {
 		close(m.cleared)
 	}
-}
-
-// pending returns, while a request is marked, a channel closed once none
-// is, and the first mark's time.
-func (m *ownClose) pending() (<-chan struct{}, time.Time) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.n == 0 {
-		return nil, time.Time{}
-	}
-	return m.cleared, m.at
 }
