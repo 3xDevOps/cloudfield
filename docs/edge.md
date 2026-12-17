@@ -897,7 +897,9 @@ A link with `--addr` and an edge shows that refusal on stderr, after
 then `cloudfield: reached server <server id> through <edge> instead, which
 renews the lease`. Through the tailnet address the fallback is silent. A link
 with an address and no edge fails with the refusal. An open direct or tailnet
-connection closes within 3 seconds after its lease runs out; connections
+connection closes within 3 seconds after its lease runs out, or later while
+it is answering a request of its own that ends its sign-in
+([Revoking access](#revoking-access)); connections
 through the edge are not held to it. A sign-out or revocation at the edge
 therefore ends a device's direct and tailnet access within 24 hours, and
 `cfd device revoke <id>` on the server ends it at once.
@@ -1047,7 +1049,7 @@ traffic is the exception to end to end encryption.
 | --- | --- | --- |
 | `cfd member remove <id>`, `cfd device revoke <id>` | Closed at once | Closed at once |
 | `cfd member unlink <member-id> github:<user id>` | Closed at once: the account's devices are revoked | Closed at once |
-| Revoking in `sudo cfd-server device review` | Closed within 3 seconds | The same |
+| Revoking in `sudo cfd-server device review` | Closed within 3 seconds, or as below while the connection's own request ends its sign-in | The same |
 | `cfd logout`, or revoking on the edge's Devices page | Closed at once | Closed, and new ones refused, once the device's [lease](#device-lease) runs out: within 24 hours. Revoke it on the server to end them at once |
 | Deleting the account ([Deleting an account](#deleting-an-account)) | Closed at once | Closed: each server removes the account's edge devices (when it next connects to the edge, if it is offline) |
 | `aether-edge accounts block` or `delete` by the edge's operator | Stay open until they end or the edge restarts | Closed within 24 hours, once the lease runs out; `delete` reaches each server sooner, at its next enrollment |
@@ -1055,8 +1057,10 @@ traffic is the exception to end to end encryption.
 When you revoke the device, unlink the account or remove the member your own
 connection signed in with, or accept a merge that absorbs that member, that
 connection closes right after the server writes its reply, so the command
-still prints its result. If the reply cannot be written, the connection
-closes 5 seconds after the change.
+still prints its result. If the reply is not written within 5 seconds of the
+server starting to record the change, the connection closes then without it;
+a recorded change and its clean-up still finish. Until then the connection also
+stays open if its sign-in ends in another way, as in the rows above.
 
 A connection that a [regional relay](#regional-relays) carries is closed by
 its server, on the edge's word, so the edge's rows above hold while the
