@@ -57,6 +57,12 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 	return func(ctx context.Context, c protocol.AssistantConfirmation) error {
 		conv := m.conversation()
 		origin, entry := m.turn()
+		if b, ok := boundOneOff(ctx); ok {
+			origin, entry = b.Origin, ""
+		}
+		if origin.Door == protocol.AssistantDoorWake {
+			return s.wakeGate(ctx, m, &c, origin)
+		}
 		var passed bool
 		// In a connector turn, nothing its grant's scopes, as they are now,
 		// do not cover passes without a card: neither a rule nor
@@ -73,6 +79,9 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 		if derr != nil {
 			slog.Warn("assistant: no grant decision, so no grant passes the call", "member", m.id, "method", c.Method, "error", derr)
 		}
+		if d.Held {
+			c.Held = d.Reason
+		}
 		// The narrowing gate runs after the grant decision and before any
 		// gate that passes a call; a refusal stays a refusal.
 		var asked *narrowed
@@ -83,9 +92,10 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 			c.Rule = nil
 			c.AskedBy = &asked.AssistantAskedBy
 		}
-		// In a conversation that read outside text, that text may drive the
-		// call, so neither a grant, a rule nor auto-approval passes it.
-		marked := d.Kind != grant.Refuse && s.outsideRead(ctx, m)
+		// In a conversation that read outside text, or whose level makes the
+		// call ask first, that text may drive the call, so neither a grant,
+		// a rule nor auto-approval passes it.
+		marked := d.Kind != grant.Refuse && (c.LevelNote != "" || s.outsideRead(ctx, m))
 		switch {
 		case asked != nil, marked:
 		case d.Kind == grant.Pass:
@@ -163,10 +173,10 @@ func (s *Service) approver(m *member) func(context.Context, protocol.AssistantCo
 			err = fmt.Errorf("card %s is no longer approved", c.ID)
 		}
 		// A pause, resume or review card reads the session's owner, sandbox
-		// or reported success, and a daily card its facts, which can change
-		// while it waits. A daily card is checked as it was stored, the card
+		// or reported success, a daily card its facts, and an answer's the
+		// question's version, which can change while it waits. A daily card is checked as it was stored, the card
 		// the person approved.
-		if err == nil && (rereads(c.Method) || tools.Rechecks(c)) {
+		if err == nil && (rereads(c.Method) || tools.Rechecks(c) || c.Method == protocol.MethodQuestionAnswer && s.cfg.Actions) {
 			approved, rpcErr := c, (*protocol.Error)(nil)
 			if tools.Rechecks(c) {
 				stored, readErr := s.Card(context.WithoutCancel(ctx), m.id, c.ID)
@@ -568,6 +578,9 @@ func (c actionCaller) Call(ctx context.Context, method string, params json.RawMe
 		ctx = grant.WithPass(ctx, *held.pass)
 	}
 	result, rpcErr := c.Caller.Call(ctx, method, params)
+	if replaced := tools.ReplacedOnRun(method, rpcErr); replaced != nil && c.s.cfg.Actions {
+		rpcErr, a.Again = replaced, true
+	}
 	c.record(conv, method, a, params, result, rpcErr)
 	return result, rpcErr
 }

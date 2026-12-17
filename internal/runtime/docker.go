@@ -155,6 +155,7 @@ func (d *Docker) Create(ctx context.Context, spec Spec) (ID, error) {
 		}
 	}
 	switch {
+	case spec.Offline:
 	case spec.Egress:
 		if _, err := d.ensureNetwork(ctx, EgressNetwork, true); err != nil {
 			return "", err
@@ -374,7 +375,10 @@ func (d *Docker) containerConfig(spec Spec, containerRuntime string) (*container
 	}
 
 	networkMode := d.networkMode
-	if spec.Egress {
+	switch {
+	case spec.Offline:
+		networkMode = "none"
+	case spec.Egress:
 		networkMode = EgressNetwork
 	}
 	initEnabled := true

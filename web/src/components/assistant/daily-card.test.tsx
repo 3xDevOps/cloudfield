@@ -6,7 +6,7 @@ import { AppShell } from '@/components/shell/app-shell'
 import type * as xtermHostModule from '@/components/xterm-host'
 import type * as apiModule from '@/lib/api'
 import { api } from '@/lib/api'
-import type { AssistantAction } from '@/lib/assistant-actions'
+import { assistantView, type AssistantAction } from '@/lib/assistant-actions'
 import type { AssistantConfirmation } from '@/lib/assistant-types'
 import type { DailyBody, DailyCard } from '@/lib/daily-card'
 import { clockTime, formatBytes } from '@/lib/format'
@@ -14,6 +14,7 @@ import type { AttentionItem } from '@/lib/types'
 import { asking, useAttention } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
 import { assistantWaiting } from '@/store/assistant'
+import { stepsBlock } from '@/store/session-steps'
 import { applyEvent, hydrate } from '@/store/sync'
 import { alice, fakeApi, serverInfo, workspace } from '@/test/fixtures'
 import { atViewport } from '@/test/viewport'
@@ -294,6 +295,23 @@ describe('a daily card that no longer waits', () => {
     expect(dismiss).toHaveBeenCalled()
   })
 
+  it('keeps the facts of a card that cannot run apart, under when it was made', () => {
+    const answer = card({
+      title: 'Answer Fix login\'s question',
+      lines: [{ label: 'Question', value: 'Merge #12 now?' }, { label: 'Goes to', value: 'Fix login, as its next prompt' }],
+      facts: [{ name: 'question_state', label: 'Question', value: 'open' }, { name: 'answer_goes', label: 'Goes to', value: 'next-prompt' }, { name: 'question_version', label: 'Version', value: '1' }],
+    })
+    for (const end of [{ state: 'stale', why: 'Nothing was run: the session replaced this question; it is at version 2 now.' }, { state: 'expired' }] as const) {
+      render(<DailyEndedCard card={answer} end={end} onDismiss={vi.fn()} />)
+      const made = screen.getByRole('region', { name: 'When it was made' })
+      expect(within(made).getByText('open')).toBeTruthy()
+      expect(within(made).getByText('1')).toBeTruthy()
+      expect(within(made).queryByText('Merge #12 now?')).toBeNull()
+      expect(screen.queryByRole('region', { name: 'Now' })).toBeNull()
+      cleanup()
+    }
+  })
+
   it('base branch push refused', () => {
     const end = { state: 'stale', why: 'Pushes to main, the repository’s base branch, are refused.', detail: 'Push to the session’s branch and open a pull request instead. Nothing was pushed.' } as const
     render(<DailyEndedCard card={card({ title: 'Push 1 commit to main' })} end={end} onDismiss={vi.fn()} />)
@@ -373,7 +391,8 @@ describe('a daily card in the transcript', () => {
     const ask = screen.getByRole('button', { name: 'Ask again' })
     fireEvent.click(ask)
     fireEvent.click(ask)
-    await waitFor(() => expect((ask as HTMLButtonElement).disabled).toBe(true))
+    await waitFor(() => expect(api.assistantPrompt).toHaveBeenCalledTimes(1))
+    expect((ask as HTMLButtonElement).disabled).toBe(true)
     fireEvent.click(ask)
     expect(api.assistantPrompt).toHaveBeenCalledTimes(1)
     expect(vi.mocked(api.assistantPrompt).mock.calls[0]![0]).toBe(`Ask again: ${pushCard.title}`)
@@ -381,6 +400,23 @@ describe('a daily card in the transcript', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
     expect(screen.queryByText('Can no longer run.')).toBeNull()
     expect(screen.getByRole('button', { name: 'Details' })).toBeTruthy()
+  })
+
+  it('ties the record of an answer the session replaced to its aether_answer call', () => {
+    const answer = { id: '1:t0', tool: 'other', label: '', status: 'done' as const, at: created, name: 'aether_answer', input: { run_id: 'run_push', question_id: 'q1', option_id: 'merge' } }
+    const replaced = 'Nothing was run: the session replaced this question; it is at version 2 now.'
+    const daily: DailyCard = { title: 'Answer the question of fix-login-redirect', target: { kind: 'run', id: 'run_push', label: 'fix-login-redirect · atlas' }, lines: [{ label: 'Answer', value: 'Merge now' }], facts: [] }
+    const records = new Map([['ev:1', {
+      id: 'rec1', method: 'question.answer', summary: daily.title, target: { run_id: 'run_push' }, outcome: 'failed' as const, approval: 'card' as const,
+      created_at: created, error: replaced, daily, again: true,
+    }]])
+    const view = assistantView([stepsBlock('b1', [{ kind: 'tool', id: answer.id, at: created, entry: answer }], created), { kind: 'event', id: 'ev:1', at: created, text: daily.title }], [], { records, calls: new Map() })
+    render(<ActionCard action={view.actions[0]!} />)
+    expect(screen.getByText('Can no longer run.')).toBeTruthy()
+    expect(screen.getByText(replaced)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Ask again' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
   })
 
   it('offers no Ask again when no fact changed', () => {

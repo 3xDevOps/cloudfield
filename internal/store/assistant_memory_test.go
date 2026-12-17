@@ -80,7 +80,7 @@ func TestMemoryIsolationAcrossMembers(t *testing.T) {
 		if _, err := db.UndoMemoryWrite(ctx, a, id, 1, "dev-a"); !isNotFound(err) {
 			t.Errorf("a undoes b's %s: %v", id, err)
 		}
-		if _, err := db.ForgetMemoryEntry(ctx, a, id, 1, memstore.PurgeForget, "dev-a", func([]memstore.PurgedEntry) error { return nil }); !isNotFound(err) {
+		if _, _, err := db.ForgetMemoryEntry(ctx, a, id, 1, memstore.PurgeForget, "dev-a", func([]memstore.PurgedEntry) error { return nil }); !isNotFound(err) {
 			t.Errorf("a forgets b's %s: %v", id, err)
 		}
 	}

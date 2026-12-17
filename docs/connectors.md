@@ -613,7 +613,8 @@ conversation**. One held because the session has no sandbox, or because its
 Standard agent is not running, has `cause` `sandbox` or `agent_not_running`,
 and the answer says what brings it on. `deliver_after`
 is given for a `queued` message, `delivered_at` for a `sent` one, and
-`agent_delivery` for a `sent` one or an `uncertain` one the agent took. The
+`agent_delivery` for a `sent` one (`taken` until the agent accepts
+it) or an `uncertain` one the agent took. The
 record of an `uncertain` message cannot say whether it was delivered, unless
 it has `agent_delivery: "delivered"`, whose answer says not to send it again
 while its `write` stays `unknown`, and a prompt with its text in the session's
@@ -635,9 +636,11 @@ unprotect it with aether_session_lifecycle`, and the real error under
 reason recorded only before anything is written to the agent it says to send
 it again, with a new `idempotency_key` if you passed one. For any other
 reason it says that whether the message reached the agent is unknown and to
-send it again only on your word. The same text sent again without a key
-after a refusal is a new message, as before. A repeat within 60 seconds of
-one still `queued`, or `denied` or `cancelled`, returns that message and
+send it again only on your word. A message that protecting the session
+cancelled gets the refusal's answer, which says to send it again with a new
+`idempotency_key`. The same text sent again without a key after a refusal
+or that cancellation is a new message, as before. A repeat within 60 seconds of
+one still `queued`, or `denied` or otherwise `cancelled`, returns that message and
 says to ask you before the text is sent again. A failure that leaves it unknown whether the
 write happened, such as a timeout, ends with the key to retry with.
 
@@ -1240,7 +1243,9 @@ device, Slack user, host or login it acted on (for an accepted merge, the absorb
 for a refused one, the proposal), and `ok` or `error` with the error code. It never holds tokens, messages or other parameters. How a call arrived
 is `connector` with the client and connector id, `assistant`, `dashboard` for
 the server-hosted dashboard, or `cli` for any SSH client, including the
-desktop app and `cfd gui`.
+desktop app and `cfd gui`. An Assistant's write is recorded before it runs;
+if its outcome was never recorded, for example because the server stopped
+during the call, the entry shows `not recorded`.
 
 ```sh
 cfd audit                                  # your entries, newest first

@@ -165,6 +165,8 @@ func (m *mockAgent) handle(ctx context.Context, method string, params json.RawMe
 	case acp.AgentMethodSessionCancel:
 		m.cancelled <- struct{}{}
 		return nil, nil
+	case methodSessionSetTitle:
+		return map[string]any{}, nil
 	case methodSteering:
 		if m.onSteer != nil {
 			return m.onSteer(m, params)

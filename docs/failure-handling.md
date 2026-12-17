@@ -75,7 +75,7 @@ Quoted server errors on v0.10.0 may use the older executable name
 | The server restarts or is killed, and session sandboxes survive | Sessions keep their status. | Reattaches to every live sandbox. An Enhanced agent keeps running under its keeper, and the new server adopts its conversation, turn and open requests ([Restarts and failures](enhanced-sessions.md#restarts-and-failures)). A kill accepted before the crash is issued again. | Nothing. When the keeper is gone, the conversation is restored in a fresh process and a turn that was cut off parks with `turn interrupted`: send a message to continue. |
 | The server restarts while a session ends | The session still reads ending. | Takes the end up once the server is ready and goes on from the step it reached, one end at a time ([How a session ends](#how-a-session-ends)). | Nothing. |
 | The server restarts while it keeps [spare sessions](enhanced-sessions.md#spare-sessions) | Nothing. | Leaves a spare that waits with its vCPUs stopped as it is, checks it again and keeps it in its member's pool for launches of its kind ([Spare sessions](enhanced-sessions.md#spare-sessions), Server restart). It starts no agent in a spare and connects to none: the claim attaches to the agent that waits there. Runs the VM of every other spare again to take it up, then removes it, and a waiting one that fails a check or that its pool has no room for, with its VM and checkout, and with the branch of a claim the stop cut short. A removal kills the processes of the spare's VM and asks nothing of its guest, so a guest that does not answer cannot hold it. Nothing of a removed spare is committed or published. The log says which were kept and why the others went ([Where a launch or a wake spends its time](#where-a-launch-or-a-wake-spends-its-time)). | Nothing. |
-| The host reboots, or Docker restarts without `live-restore` | Live sessions read `interrupted` with `server restarted: container exited <code>` (or `server restarted` when the container is gone). Each is listed in its owner's **Needs you** as Ended until a member opens it ([Needs you](#needs-you)). | Commits the partial work as `wip: <task>`, publishes the session branch and keeps the checkout. | **Resume** it (`cfd resume <session-id>`), which builds a new sandbox on its branch ([Resuming an ended session](#resuming-an-ended-session)), pull the branch (`cfd pull <session-id>`) or start a new session. |
+| The host reboots, or Docker restarts without `live-restore` | Live sessions read `interrupted` with `server restarted: container exited <code>` (or `server restarted` when the container is gone). Each is listed in its owner's **Needs you** as Ended until a member opens it ([Needs you](#needs-you)). | Tries to commit the partial work as `wip: <task>` and publish the session branch. The start-up pass removes the checkout when it passes the checks in [A kept checkout](#a-kept-checkout); otherwise the server keeps it, says why, and the hourly pass tries again. | **Resume** it (`cfd resume <session-id>`), which builds a new sandbox on its branch ([Resuming an ended session](#resuming-an-ended-session)), pull the branch (`cfd pull <session-id>`) or start a new session. |
 | A server stop or update leaves the server unreachable for longer than a few seconds | Clients cannot connect. The server log shows `stop: still in a step step=<name> waits_on="..."`. | Logs each step of the stop with its time, and after 75 seconds writes its stacks to the log and exits as if killed. | [A server stop that takes long](#a-server-stop-that-takes-long). |
 | A server update is interrupted, or the new version cannot boot | `cfd server update --status` shows `failed` or `rolled_back`. | Replaces nothing until every binary is verified. Rolls back a version that cannot finish booting. | [Recover from a failed server update](#recover-from-a-failed-server-update). |
 | The link to the server drops, or the server stalls, within a second after the server last sent the dashboard (through `cfd gui`) anything: an answer, an event, terminal output | The read sent next fails after a minute with `server did not answer <method> within 1m0s`. | Sends that read on a control channel it kept open, which skips the check a new channel makes that the connection still answers ([local-gateway.md](local-gateway.md#design)). It closes that channel; the next call opens a new one, which waits for a stalled server or redials a dead link. | Retry: the view's **Retry**, or reload the page. |
@@ -595,14 +595,19 @@ until it is back above:
    ([Sessions in VMs](#sessions-in-vms)). A member's use is what the disk
    guard last measured of the sandboxes of the sessions they launched,
    awake or asleep, with saved memory and without the prepared base of
-   their checkout disks. A session counts toward the member who launched
-   it, also after a handoff. A member's use does not count their home,
-   their environment terminal, cache pools, or [Docker inside
+   their checkout disks, and their Assistant's directory,
+   `<data>/assistant/<member>`, as last measured with the server option
+   `assistant-sandbox` on ([assistant.md](assistant.md#where-it-runs)).
+   Disk cleanup deletes nothing in that directory. A session counts toward
+   the member who launched it, also after a handoff. A member's use does
+   not count their home, their environment terminal, cache pools, or [Docker inside
    sessions](environments.md#docker-inside-sessions) of a container
    session. The order between members does not apply to the
    stopped environments of step 2. A member using less than the average
-   over the members with a measured sandbox keeps the saved memory of
-   their measured sandboxes here, and those sandboxes below. A sandbox the
+   over the members with a measured sandbox or Assistant directory keeps
+   the saved memory of their measured sandboxes here, and those sandboxes
+   below, unless their Assistant's directory held too many files to
+   measure in full. A sandbox the
    guard has not measured yet may go, after the measured ones of the
    members at or above the average. With no measure, as when the runtime
    measures no sandbox, any member's may go, the longest asleep first. The

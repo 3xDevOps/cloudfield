@@ -3,7 +3,7 @@
 // as the member decides it. The card itself is planted (daily-cards.ts).
 
 import type { Locator, Page } from '@playwright/test'
-import { type Card, dailyOptions, editCard, headerHolds, launchCard, plantDaily, shop, wakeCard } from './daily-cards'
+import { answerCard, type Card, dailyOptions, editCard, headerHolds, launchCard, plantDaily, replacedAnswer, shop, wakeCard } from './daily-cards'
 import { expect } from './fixtures'
 import { test } from './mobile'
 
@@ -174,4 +174,21 @@ test('below-fold size shown', async ({ page, aether }) => {
   await waiting.locator('[data-slot="daily-input"] code').last().scrollIntoViewIfNeeded()
   await waiting.locator('dl').last().scrollIntoViewIfNeeded()
   await expect(bar.getByText(/more changed line/)).toBeHidden()
+})
+
+test('an answer card the session replaced can no longer run, with Dismiss and Ask again in reach', async ({ page, aether }) => {
+  const { alice } = await shop(aether)
+  const planted = await plantDaily(page)
+  const card = answerCard('run-login-redirect', 'Limit the login redirect to same-origin paths')
+  await page.goto(alice.url)
+  await planted.eventsOpen()
+  planted.raise(card)
+  const { sheet } = await openFromNeedsYou(page, card)
+
+  planted.end(card, 'failed', replacedAnswer)
+  const ended = sheet.getByRole('group', { name: card.daily.title, exact: true })
+  await expect(ended).toContainText('Can no longer run.')
+  await expect(ended).toContainText(replacedAnswer)
+  for (const name of ['Dismiss', 'Ask again']) await expect(ended.getByRole('button', { name })).toBeInViewport()
+  await expect(sheet.getByRole('button', { name: 'Retry' })).toHaveCount(0)
 })

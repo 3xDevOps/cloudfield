@@ -20,6 +20,9 @@ type turnAck struct {
 	done      chan struct{}
 	err       error
 	delivered func(error)
+	// tag is the prompt's, confirmed once the agent accepts it: only then
+	// is it known to have reached the agent.
+	tag string
 }
 
 func (s *Session) resolveLocked(a *turnAck, err error) {
@@ -33,6 +36,10 @@ func (s *Session) resolveLocked(a *turnAck, err error) {
 	}
 	a.err = err
 	close(a.done)
+	if err == nil && a.tag != "" {
+		tag := a.tag
+		s.notify.push(func() { s.confirm(tag) })
+	}
 	if a.delivered == nil {
 		return
 	}
@@ -89,6 +96,35 @@ func (q Queued) Unsent() {
 	}
 }
 
+// Tag is what WithTag marked the prompt with, "" for none.
+func (q Queued) Tag() string { return q.prompt.tag }
+
+// NotTaken tells the prompt's sender that it was not handed to the agent.
+func (q Queued) NotTaken() {
+	if q.prompt.delivered != nil {
+		q.prompt.delivered(ErrNotTaken)
+	}
+}
+
+// LetGo takes the prompts sent with WithTag(tag) for a tag in tags off the
+// queue behind the turn, telling each sender that it was not handed to the
+// agent, and reports whether it found any.
+func (s *Session) LetGo(tags map[string]bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := len(s.queue)
+	s.queue = slices.DeleteFunc(s.queue, func(q queuedPrompt) bool {
+		if q.tag == "" || !tags[q.tag] {
+			return false
+		}
+		if q.delivered != nil {
+			s.callback(func() { q.delivered(ErrNotTaken) })
+		}
+		return true
+	})
+	return len(s.queue) < n
+}
+
 func blocksText(blocks []acp.ContentBlock) string {
 	var text strings.Builder
 	for _, b := range blocks {
@@ -131,12 +167,55 @@ func (s *Session) Requeue(prompts []Queued) bool {
 		q.prompt.shown = s.shown
 		s.queue = append(s.queue, q.prompt)
 	}
-	if len(s.queue) > 0 && !s.turnActive && !s.autonomous {
-		next := s.queue[0]
-		s.queue = s.queue[1:]
-		s.startTurnLocked(next.blocks, next.rebuild, next.delivered, next.tag)
+	if !s.turnActive && !s.autonomous {
+		if next, ok := s.nextLocked(); ok {
+			s.startTurnLocked(next.blocks, next.rebuild, next.delivered, next.tag)
+		}
 	}
 	return true
+}
+
+// takeLocked has Config.Take record that the prompt tagged tag is handed to
+// the agent now. An untagged prompt is the server's and needs no record.
+func (s *Session) takeLocked(tag string) error {
+	if tag == "" || s.cfg.Take == nil {
+		return nil
+	}
+	return s.cfg.Take(tag)
+}
+
+// confirm has Config.Confirm record that the write of the prompt tagged tag
+// to the agent is done.
+func (s *Session) confirm(tag string) {
+	if tag != "" && s.cfg.Confirm != nil {
+		s.cfg.Confirm(tag)
+	}
+}
+
+// giveBackLocked has Config.GiveBack record that the prompt tagged tag,
+// which takeLocked let through, waits for the agent again.
+func (s *Session) giveBackLocked(tag string) error {
+	if tag == "" || s.cfg.GiveBack == nil {
+		return nil
+	}
+	return s.cfg.GiveBack(tag)
+}
+
+// nextLocked takes the first queued prompt that takeLocked lets through off
+// the queue. Each sender of one before it is told why its prompt was not.
+func (s *Session) nextLocked() (queuedPrompt, bool) {
+	for len(s.queue) > 0 {
+		next := s.queue[0]
+		s.queue = s.queue[1:]
+		err := s.takeLocked(next.tag)
+		if err == nil {
+			return next, true
+		}
+		if next.delivered != nil {
+			s.callback(func() { next.delivered(err) })
+		}
+	}
+	return queuedPrompt{}, false
 }
 
 type tagKey struct{}
@@ -175,6 +254,10 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 	tag := tagOf(ctx)
 	s.yieldAutonomousLocked()
 	if !s.turnActive && !s.autonomous {
+		if err := s.takeLocked(tag); err != nil {
+			s.mu.Unlock()
+			return Receipt{}, err
+		}
 		ack := s.startTurnLocked(blocks, nil, report(delivered, false), tag)
 		s.mu.Unlock()
 		return awaitAccept(ctx, ack)
@@ -215,7 +298,11 @@ func (s *Session) SteerQueued(ctx context.Context, tag string) (Receipt, error) 
 	q := s.queue[i]
 	s.queue = slices.Delete(s.queue, i, i+1)
 	r, err := s.steerLocked(ctx, q, q.delivered, true)
-	if errors.Is(err, ErrPromptUnsent) && q.delivered != nil {
+	switch {
+	case q.delivered == nil:
+	case errors.Is(err, ErrNotTaken):
+		q.delivered(err)
+	case errors.Is(err, ErrPromptUnsent):
 		// The agent refused the steer once its turn had ended, and the
 		// session's queue was settled or handed on without this prompt.
 		q.delivered(ErrClosed)
@@ -257,6 +344,10 @@ func (s *Session) QueuedBehind() []Behind {
 // next turn, at the front of the queue when front is set.
 func (s *Session) steerLocked(ctx context.Context, q queuedPrompt, now func(error), front bool) (Receipt, error) {
 	blocks, tag := q.blocks, q.tag
+	if err := s.takeLocked(tag); err != nil {
+		s.mu.Unlock()
+		return Receipt{}, err
+	}
 	if s.resets(blocks) {
 		s.clearedLocked()
 		s.steeredReset = true
@@ -272,6 +363,9 @@ func (s *Session) steerLocked(ctx context.Context, q queuedPrompt, now func(erro
 	done()
 	if err != nil {
 		return Receipt{}, err
+	}
+	if outcome == OutcomeInjected || outcome == "startedNewTurn" {
+		s.confirm(tag)
 	}
 	var cancelErr error
 	if outcome == "startedNewTurn" {
@@ -315,8 +409,17 @@ func (s *Session) steerLocked(ctx context.Context, q queuedPrompt, now func(erro
 		s.mu.Unlock()
 		return Receipt{}, ErrPromptUnsent
 	}
+	// The agent did not get it: it is handed over again, or waits again.
+	if err := s.giveBackLocked(tag); err != nil {
+		s.mu.Unlock()
+		return Receipt{}, err
+	}
 	s.yieldAutonomousLocked()
 	if !s.turnActive && !s.autonomous {
+		if err := s.takeLocked(tag); err != nil {
+			s.mu.Unlock()
+			return Receipt{}, err
+		}
 		if !front {
 			// Its sender holds what the blocks were built under until
 			// this returns.
@@ -418,10 +521,10 @@ func (s *Session) beginTurnLocked(blocks []acp.ContentBlock, rebuild Rebuild, de
 	// Before the turn is recorded: Cancel does not take mu, and a cancel
 	// sent after the turn shows in the log must wait for its prompt.
 	sent := s.conn.w.sendingPrompt(tag, s.turn+1)
-	ack := &turnAck{done: make(chan struct{}), delivered: delivered}
+	ack := &turnAck{done: make(chan struct{}), delivered: delivered, tag: tag}
 	s.starting = ack
 	s.turn++
-	s.turnActive, s.holdIdle, s.owedUntil = true, false, time.Time{}
+	s.turnActive, s.holdIdle, s.owedUntil, s.unrecorded = true, false, time.Time{}, nil
 	s.turnAt = time.Now()
 	s.emitLocked(Item{Kind: KindTurnStart})
 	s.relogTasksLocked()
@@ -618,11 +721,11 @@ func (s *Session) runTurn(blocks []acp.ContentBlock, ack *turnAck, sent func()) 
 	}
 	s.emitLocked(Item{Kind: KindTurnEnd, StopReason: reason})
 	s.turnActive = false
-	if len(s.queue) > 0 && !s.closingLocked() {
-		next := s.queue[0]
-		s.queue = s.queue[1:]
-		s.startQueuedLocked(next, next.delivered)
-		return
+	if !s.closingLocked() {
+		if next, ok := s.nextLocked(); ok {
+			s.startQueuedLocked(next, next.delivered)
+			return
+		}
 	}
 	s.followUpLocked()
 	s.idleStop = reason

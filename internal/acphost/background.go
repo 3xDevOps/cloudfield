@@ -444,7 +444,7 @@ func (s *Session) openAutonomousLocked() {
 	}
 	s.proj.closeText()
 	s.turn++
-	s.autonomous, s.resulted, s.origin, s.holdIdle, s.warning = true, false, "", false, ""
+	s.autonomous, s.resulted, s.origin, s.holdIdle, s.warning, s.unrecorded = true, false, "", false, "", nil
 	s.turnAt = time.Now()
 	s.lastUpdate, s.owedUntil = time.Now(), time.Time{}
 	s.emitLocked(Item{Kind: KindTurnStart, Autonomous: true})
@@ -539,11 +539,11 @@ func (s *Session) endAutonomousLocked(stop string) {
 	if s.idleStop == "" || s.idleStop == "end_turn" {
 		s.idleStop = stop
 	}
-	if len(s.queue) > 0 && !s.closingLocked() {
-		next := s.queue[0]
-		s.queue = s.queue[1:]
-		s.startQueuedLocked(next, next.delivered)
-		return
+	if !s.closingLocked() {
+		if next, ok := s.nextLocked(); ok {
+			s.startQueuedLocked(next, next.delivered)
+			return
+		}
 	}
 	s.followUpLocked()
 }
@@ -552,7 +552,7 @@ func (s *Session) stateLocked(st TurnState) {
 	s.reported = st
 	s.reported.Failed = nil
 	if s.cfg.OnState != nil {
-		st.TurnStartedAt, st.Turn, st.Warning = s.turnAt.UTC(), s.turn, s.warning
+		st.TurnStartedAt, st.Turn, st.Warning, st.Unrecorded = s.turnAt.UTC(), s.turn, s.warning, s.unrecorded
 		if s.warning != "" {
 			s.shown = s.warnings
 		}

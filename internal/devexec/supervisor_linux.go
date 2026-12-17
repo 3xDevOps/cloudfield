@@ -171,6 +171,11 @@ func Run(key, claim string, tty bool, argv []string) (int, error) {
 				continue
 			}
 			switch req.Action {
+			case "claim":
+				// Binds the execution id before start, so the caller can
+				// record an identity that status and stop answer to.
+				state.ExecID = req.ExecID
+				response = state
 			case "start":
 				if child != nil {
 					response.Error = "execution creation key has already been used"

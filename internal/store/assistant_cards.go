@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/shadow"
 )
 
 // assistantCardRetention is how long a decided card is kept after its last
@@ -161,19 +162,30 @@ func (d *DB) MoveAssistantCard(ctx context.Context, member domain.MemberID, id s
 	for _, s := range from {
 		args = append(args, s)
 	}
-	res, err := d.db.ExecContext(ctx,
-		`UPDATE assistant_cards SET state = ?, action_id = COALESCE(NULLIF(?, ''), action_id),
-		   result = COALESCE(NULLIF(?, ''), result), error = COALESCE(NULLIF(?, ''), error),
-		   decided_at = CASE WHEN ? THEN ? ELSE decided_at END, updated_at = ?
-		 WHERE member_id = ? AND id = ? AND state IN (?`+strings.Repeat(", ?", len(from)-1)+`)`, args...)
+	var moved bool
+	err := d.inTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx,
+			`UPDATE assistant_cards SET state = ?, action_id = COALESCE(NULLIF(?, ''), action_id),
+			   result = COALESCE(NULLIF(?, ''), result), error = COALESCE(NULLIF(?, ''), error),
+			   decided_at = CASE WHEN ? THEN ? ELSE decided_at END, updated_at = ?
+			 WHERE member_id = ? AND id = ? AND state IN (?`+strings.Repeat(", ?", len(from)-1)+`)`, args...)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil || n != 1 {
+			return err
+		}
+		moved = true
+		if as := cardCloses[move.State]; as != "" {
+			return revealPick(ctx, tx, member, shadow.CallItem(id), shadow.Close{As: as, Answer: as, At: time.UnixMilli(now).UTC()})
+		}
+		return nil
+	})
 	if err != nil {
 		return false, fmt.Errorf("store: move assistant card: %w", err)
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, fmt.Errorf("store: move assistant card: %w", err)
-	}
-	return n == 1, nil
+	return moved, nil
 }
 
 func nanos(t time.Time) int64 {

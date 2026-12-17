@@ -38,6 +38,8 @@ type countingCaller struct {
 	// which stopping the socket brings.
 	entered chan struct{}
 	release chan struct{}
+	// serve, when set, answers the calls it reports handled.
+	serve func(method string, params json.RawMessage) (json.RawMessage, *protocol.Error, bool)
 }
 
 func (c *countingCaller) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
@@ -46,8 +48,13 @@ func (c *countingCaller) Call(ctx context.Context, method string, params json.Ra
 		c.runs = map[string]int{}
 	}
 	c.runs[method+" "+string(params)]++
-	owner, title, entered, release := c.owner, cmp.Or(c.title, "Fix login"), c.entered, c.release
+	owner, title, entered, release, serve := c.owner, cmp.Or(c.title, "Fix login"), c.entered, c.release, c.serve
 	c.mu.Unlock()
+	if serve != nil {
+		if result, rpcErr, handled := serve(method, params); handled {
+			return result, rpcErr
+		}
+	}
 	if method == testRead && entered != nil {
 		select {
 		case entered <- struct{}{}:
@@ -396,7 +403,7 @@ func TestResetWithdrawsOpenCards(t *testing.T) {
 	c := w.leaveCard()
 	m := w.m()
 	m.op.Lock()
-	err := w.svc.resetLocked(t.Context(), m)
+	err := w.svc.resetLocked(t.Context(), m, ReplaceNewConversation)
 	m.op.Unlock()
 	if err != nil {
 		t.Fatal(err)
@@ -682,7 +689,7 @@ func TestResetAndSettingsDoNotWaitOnEachOther(t *testing.T) {
 		go func() {
 			m.op.Lock()
 			defer m.op.Unlock()
-			done <- w.svc.resetLocked(t.Context(), m)
+			done <- w.svc.resetLocked(t.Context(), m, ReplaceNewConversation)
 		}()
 		go func() {
 			_, err := w.svc.SetSettings(t.Context(), w.member, protocol.AssistantSettingsParams{AutoApprove: &on})

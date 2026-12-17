@@ -5,7 +5,9 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -39,14 +41,62 @@ type mcpServer struct {
 	} `json:"env"`
 }
 
+// ScriptFile is the name LoadScript's file has beside the agent binary.
+const ScriptFile = "acp-mock-script.json"
+
+// ScriptEntry gives the lines the scripted assistant runs for a prompt
+// that contains Match and has no call, raw, wait or options line of its own.
+type ScriptEntry struct {
+	Match string   `json:"match"`
+	Lines []string `json:"lines"`
+}
+
+// LoadScript reads a JSON list of ScriptEntry. A missing file is an empty
+// script.
+func LoadScript(file string) ([]ScriptEntry, error) {
+	b, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("acpmock: read script: %w", err)
+	}
+	var script []ScriptEntry
+	if err = json.Unmarshal(b, &script); err != nil {
+		return nil, fmt.Errorf("acpmock: decode script %s: %w", file, err)
+	}
+	return script, nil
+}
+
 func (a *Agent) assistantSession(ctx context.Context, params json.RawMessage) *acp.RequestError {
 	if !a.fix.Assistant {
 		return nil
 	}
+	var p struct {
+		Meta json.RawMessage `json:"_meta"`
+	}
+	_ = json.Unmarshal(params, &p)
+	a.mu.Lock()
+	a.meta = p.Meta
+	a.mu.Unlock()
 	if err := a.openBridges(ctx, params); err != nil {
 		return acp.NewInternalError(map[string]any{"details": err.Error()})
 	}
 	return nil
+}
+
+// assistantTurn runs text's own lines, or else the lines of the first
+// script entry text contains. ran is false when it runs none.
+func (a *Agent) assistantTurn(ctx, turn context.Context, text string) (ran bool) {
+	if a.script(ctx, turn, text) {
+		return true
+	}
+	for _, e := range a.fix.Script {
+		if strings.Contains(text, e.Match) {
+			return a.script(ctx, turn, strings.Join(e.Lines, "\n"))
+		}
+	}
+	return false
 }
 
 // openBridges replaces the agent's MCP clients with one per stdio server
@@ -100,29 +150,47 @@ func (a *Agent) closeBridges() {
 	}
 }
 
-// script runs each line of text that starts with call or raw, in order:
+// script runs each line of text that is a verb below, in order, and sends
+// each line's result as it comes:
 // "call <tool> <json>" calls the tool through the first MCP server,
 // "raw <method> <json>" calls the tool socket directly, as an agent with a
-// shell can. ran is false when text has no such line.
-func (a *Agent) script(ctx, turn context.Context, text string) (out string, ran bool) {
-	var b strings.Builder
+// shell can, "wait" holds the turn until session/cancel, and "options"
+// replies with the _meta of the request that opened the session. A cancel
+// ends the turn before the next line. ran is false when text has no such
+// line.
+func (a *Agent) script(ctx, turn context.Context, text string) (ran bool) {
 	for line := range strings.Lines(text) {
 		verb, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
-		if verb != "call" && verb != "raw" {
+		if verb != "call" && verb != "raw" && verb != "wait" && verb != "options" {
 			continue
+		}
+		if turn.Err() != nil {
+			return true
 		}
 		ran = true
 		name, args, _ := strings.Cut(strings.TrimSpace(rest), " ")
 		if args = strings.TrimSpace(args); args == "" {
 			args = "{}"
 		}
-		if verb == "call" {
-			b.WriteString(a.callTool(ctx, turn, name, args))
-		} else {
-			b.WriteString(a.rawCall(turn, name, args))
+		switch verb {
+		case "call":
+			a.text(ctx, a.callTool(ctx, turn, name, args))
+		case "raw":
+			a.text(ctx, a.rawCall(turn, name, args))
+		case "wait":
+			select {
+			case <-turn.Done():
+			case <-ctx.Done():
+			}
+			a.text(ctx, "wait: cancelled\n")
+		case "options":
+			a.mu.Lock()
+			meta := a.meta
+			a.mu.Unlock()
+			a.text(ctx, "options: "+string(meta)+"\n")
 		}
 	}
-	return b.String(), ran
+	return ran
 }
 
 func (a *Agent) callTool(ctx, turn context.Context, name, args string) string {
@@ -138,6 +206,9 @@ func (a *Agent) callTool(ctx, turn context.Context, name, args string) string {
 		return head + "error: the session named no MCP server\n"
 	}
 	b := bridges[0]
+	if a.fix.CodexCalls {
+		return a.codexCall(ctx, turn, b, name, input, head)
+	}
 	id, tool := "mcp-"+rand.Text(), "mcp__"+b.name+"__"+name
 	a.update(ctx, claudeUpdate(map[string]any{"sessionUpdate": "tool_call", "toolCallId": id, "kind": "other", "title": tool,
 		"status": "pending", "rawInput": input}, "", tool))
@@ -156,6 +227,30 @@ func (a *Agent) callTool(ctx, turn context.Context, name, args string) string {
 		out += describe(res.Content)
 	}
 	a.update(ctx, claudeUpdate(update, "", tool))
+	return out
+}
+
+// codexCall plays callTool as codex-acp 2.13.0 reports an MCP call.
+func (a *Agent) codexCall(ctx, turn context.Context, b bridge, name string, input map[string]any, head string) string {
+	id, title := "mcp-"+rand.Text(), b.name+": "+name
+	raw := map[string]any{"server": b.name, "tool": name, "arguments": input}
+	a.update(ctx, claudeUpdate(map[string]any{"sessionUpdate": "tool_call", "toolCallId": id, "kind": "execute", "title": title,
+		"status": "in_progress", "rawInput": raw}, "", ""))
+	res, err := b.session.CallTool(turn, &mcp.CallToolParams{Name: name, Arguments: input})
+	update := map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": id, "title": title, "status": "completed", "rawInput": raw}
+	out := head + "ok\n"
+	switch {
+	case err != nil:
+		update["status"], update["rawOutput"] = "failed", map[string]any{"result": nil, "error": map[string]any{"message": err.Error()}}
+		out = head + "error: " + clip(err.Error()) + "\n"
+	case res.IsError:
+		update["status"], update["rawOutput"] = "failed", map[string]any{"result": res, "error": nil}
+		out = head + "error\n" + describe(res.Content)
+	default:
+		update["rawOutput"] = map[string]any{"result": res, "error": nil}
+		out += describe(res.Content)
+	}
+	a.update(ctx, claudeUpdate(update, "", ""))
 	return out
 }
 

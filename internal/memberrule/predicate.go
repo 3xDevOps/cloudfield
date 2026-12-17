@@ -210,6 +210,21 @@ const maxUntil = 366 * 24 * time.Hour
 // day, UTC) or a time at most a year ahead, or a session event, stored as
 // "<kind>:<session>".
 func ParseUntil(u *protocol.MemberRuleUntil, now time.Time) (*time.Time, string, error) {
+	at, event, err := parseUntil(u)
+	if err != nil || at == nil {
+		return at, event, err
+	}
+	if !at.After(now) {
+		return nil, "", fieldErr("until.at", "has passed")
+	}
+	if at.Sub(now) > maxUntil {
+		return nil, "", fieldErr("until.at", "is more than a year ahead")
+	}
+	return at, "", nil
+}
+
+// parseUntil reads a rule's end as ParseUntil does, whatever the time.
+func parseUntil(u *protocol.MemberRuleUntil) (*time.Time, string, error) {
 	if u == nil {
 		return nil, "", nil
 	}
@@ -236,11 +251,5 @@ func ParseUntil(u *protocol.MemberRuleUntil, now time.Time) (*time.Time, string,
 		at = day.AddDate(0, 0, 1)
 	}
 	at = at.UTC()
-	if !at.After(now) {
-		return nil, "", fieldErr("until.at", "has passed")
-	}
-	if at.Sub(now) > maxUntil {
-		return nil, "", fieldErr("until.at", "is more than a year ahead")
-	}
 	return &at, "", nil
 }

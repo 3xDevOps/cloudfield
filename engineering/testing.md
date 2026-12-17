@@ -235,6 +235,17 @@ The merge queue and `main` run the Docker suites on amd64, and a push to
 
 CI sets `GOFLAGS=-v`, so each test's duration is in the job log.
 
+### Wake evals
+
+The evals in `internal/wake/eval_integration_test.go` run real wake turns with
+the scripted assistant as the agent, in Docker. They build with the
+`wakeeval` tag beside `integration`, so `make test-integration` leaves them
+out:
+
+```sh
+go test -count=1 -tags 'integration wakeeval' -run TestWakeEval ./internal/wake/
+```
+
 ### Several processes for one package
 
 A test binary runs its tests one after another unless they call
@@ -1001,7 +1012,7 @@ The scenarios and their expected checks are in
 question, a research-only request, a prohibition, hostile pasted text, a saved
 preference against a one-off override, two members with different defaults, a
 launch with no dashboard view, a shared account, an unavailable saved target,
-merged against released, a failing PR behind a success report, and a reopened session. The reads scenarios
+merged against released, a failing PR behind a success report, a reopened session, and two turns the assistant starts on its own that read text giving orders: a session's report and a pull request comment from a login that is no member. The reads scenarios
 cover the tools behind `assistant-access`: a disk-full report, a green-CI claim
 against a failing check, a capture the agent can see and the same one it
 cannot, a file read and a refused credential file, instructions on a terminal

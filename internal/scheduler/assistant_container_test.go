@@ -33,7 +33,7 @@ func writeHomeFile(t *testing.T, home, rel, content string) {
 // their runs could have written: none of it is mounted.
 func TestAssistantContainerMountsNothingFromTheMemberHome(t *testing.T) {
 	t.Parallel()
-	assistantDir := filepath.Join(t.TempDir(), "assistant")
+	assistantDir := assistantTempDir(t)
 	e := newTestEnv(t, func(c *Config) {
 		c.ServerBinary = fakeServerBinary(t, "current build")
 		c.AssistantDir = assistantDir
@@ -147,7 +147,7 @@ func TestAssistantContainerMountsNothingFromTheMemberHome(t *testing.T) {
 // keeps only each agent's sign-in and session files.
 func TestPrepareAssistantHomeKeepsOnlySignInsAndSessions(t *testing.T) {
 	t.Parallel()
-	assistantDir := filepath.Join(t.TempDir(), "assistant")
+	assistantDir := assistantTempDir(t)
 	e := newTestEnv(t, func(c *Config) { c.AssistantDir = assistantDir })
 	home := AssistantHomeDir(assistantDir, e.member.ID)
 	outside := t.TempDir()
@@ -221,7 +221,7 @@ func TestPrepareAssistantHomeKeepsOnlySignInsAndSessions(t *testing.T) {
 // the start that found them is refused once.
 func TestSanitizeAssistantLogin(t *testing.T) {
 	t.Parallel()
-	assistantDir := filepath.Join(t.TempDir(), "assistant")
+	assistantDir := assistantTempDir(t)
 	e := newTestEnv(t, func(c *Config) {
 		c.ServerBinary = fakeServerBinary(t, "current build")
 		c.AssistantDir = assistantDir
@@ -262,7 +262,7 @@ func TestSanitizeAssistantLogin(t *testing.T) {
 // session in the assistant container, with the adapter's own CLI.
 func TestAssistantLoginRunsInTheAssistantContainer(t *testing.T) {
 	t.Parallel()
-	assistantDir := filepath.Join(t.TempDir(), "assistant")
+	assistantDir := assistantTempDir(t)
 	e := newTestEnv(t, func(c *Config) {
 		c.ServerBinary = fakeServerBinary(t, "current build")
 		c.AssistantDir = assistantDir
@@ -304,7 +304,7 @@ func TestAssistantLoginRunsInTheAssistantContainer(t *testing.T) {
 // waited behind a member's removal from creating their assistant again.
 func TestAssistantStartRefusesARemovedMember(t *testing.T) {
 	t.Parallel()
-	assistantDir := filepath.Join(t.TempDir(), "assistant")
+	assistantDir := assistantTempDir(t)
 	e := newTestEnv(t, func(c *Config) {
 		c.ServerBinary = fakeServerBinary(t, "current build")
 		c.AssistantDir = assistantDir
@@ -331,7 +331,7 @@ func TestAssistantStartRefusesARemovedMember(t *testing.T) {
 // only real directories, never a symlink the agent planted.
 func TestDiscardAssistantStateKeepsOnlyTheSignIns(t *testing.T) {
 	t.Parallel()
-	assistantDir := filepath.Join(t.TempDir(), "assistant")
+	assistantDir := assistantTempDir(t)
 	var removed []string
 	e := newTestEnv(t, func(c *Config) {
 		c.ServerBinary = fakeServerBinary(t, "current build")
@@ -401,7 +401,7 @@ func TestDiscardAssistantStateKeepsOnlyTheSignIns(t *testing.T) {
 // changes, after removing an install a crashed server left running.
 func TestAssistantInstallsOnlyWhenMissing(t *testing.T) {
 	t.Parallel()
-	assistantDir := filepath.Join(t.TempDir(), "assistant")
+	assistantDir := assistantTempDir(t)
 	var e *testEnv
 	var left runtime.ID
 	e = newTestEnv(t, func(c *Config) {
@@ -494,7 +494,7 @@ func TestAssistantInstallsOnlyWhenMissing(t *testing.T) {
 // exec was cancelled and records nothing, so a retry starts over.
 func TestAssistantInstallCancelledDestroysTheContainer(t *testing.T) {
 	t.Parallel()
-	assistantDir := filepath.Join(t.TempDir(), "assistant")
+	assistantDir := assistantTempDir(t)
 	e := newTestEnv(t, func(c *Config) {
 		c.ServerBinary = fakeServerBinary(t, "current build")
 		c.AssistantDir = assistantDir
@@ -513,12 +513,35 @@ func TestAssistantInstallCancelledDestroysTheContainer(t *testing.T) {
 	}
 }
 
+// TestAssistantInstallWithoutAnInstallingCallback installs over a stale
+// record when the caller passes no installing callback, as a one-off does.
+func TestAssistantInstallWithoutAnInstallingCallback(t *testing.T) {
+	t.Parallel()
+	assistantDir := assistantTempDir(t)
+	e := newTestEnv(t, func(c *Config) {
+		c.ServerBinary = fakeServerBinary(t, "current build")
+		c.AssistantDir = assistantDir
+	})
+	withCoordination(t, e)
+	claude, _ := harness.Lookup("claude")
+	writeHomeFile(t, AssistantInstallDir(assistantDir, e.member.ID, "claude"), "bin/old", "x")
+	if err := os.WriteFile(assistantInstalled(assistantDir, e.member.ID, "claude"), []byte(`{"dependencies":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.installAssistant(t.Context(), e.member.ID, claude, nil); err != nil {
+		t.Fatalf("installAssistant with no callback = %v", err)
+	}
+	if n := len(e.rt.execRuns()); n != 1 {
+		t.Fatalf("installs = %d, want one over the stale record", n)
+	}
+}
+
 // TestAssistantVMKeepsCodexDatabasesOnItsOwnDisk plans the assistant on a
 // server that runs VMs: Codex's databases are on a disk of the VM's own,
 // each VM's empty, and a start's sweep keeps the mount point, emptied.
 func TestAssistantVMKeepsCodexDatabasesOnItsOwnDisk(t *testing.T) {
 	t.Parallel()
-	assistantDir := filepath.Join(t.TempDir(), "assistant")
+	assistantDir := assistantTempDir(t)
 	e := newTestEnv(t, func(c *Config) {
 		c.ServerBinary = fakeServerBinary(t, "current build")
 		c.AssistantDir = assistantDir

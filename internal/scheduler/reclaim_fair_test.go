@@ -42,14 +42,14 @@ func TestFairOrderTakesFromTheMemberUsingTheMostFirst(t *testing.T) {
 
 // newMembersEnv returns a second member, and gives sessions sandbox sizes
 // as the disk guard measures them.
-func newMembersEnv(t *testing.T) (*testEnv, *saveRuntime, domain.MemberID, func(run domain.RunID, size int64)) {
+func newMembersEnv(t *testing.T, mutate ...func(*Config)) (*testEnv, *saveRuntime, domain.MemberID, func(run domain.RunID, size int64)) {
 	t.Helper()
 	var rt *savedDiskRuntime
-	e, _, sr := newSaveEnv(t, false, func(cfg *Config) {
+	e, _, sr := newSaveEnv(t, false, append([]func(*Config){func(cfg *Config) {
 		sr := cfg.Runtime.(*saveRuntime)
 		rt = &savedDiskRuntime{saveRuntime: sr, disks: &diskRuntime{acpRuntime: sr.acpRuntime, use: map[runtime.ID]int64{}, held: map[runtime.ID]bool{}}}
 		cfg.Runtime = rt
-	})
+	}}, mutate...)...)
 	other := &domain.Member{DisplayName: "Bo", PublicKey: testPublicKey(t), Color: "#3cb44b", Role: domain.RoleCollaborator}
 	if err := e.db.CreateMember(t.Context(), other); err != nil {
 		t.Fatal(err)

@@ -2,7 +2,9 @@ package sshd
 
 import (
 	"context"
+	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/contextlevel"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
@@ -38,6 +40,19 @@ func checkSteer(ctx context.Context, st store.Store, member domain.MemberID, run
 		return err
 	}
 	return permissions.Check(permissions.Steer, actor, target)
+}
+
+// markControl marks run's tree when member, who does not own it, is about
+// to be granted its control lease, so no such lease is granted unmarked.
+func markControl(ctx context.Context, st store.Store, member domain.MemberID, run domain.RunID) error {
+	r, err := st.GetRun(ctx, run)
+	if err != nil {
+		return err
+	}
+	if r.MemberID == member {
+		return nil
+	}
+	return st.MarkTree(ctx, contextlevel.Root(r), store.TreeMarkControl, member, time.Now())
 }
 
 // checkRunView is View on the run: whether the member may still see its
@@ -91,13 +106,7 @@ func resolveRunTarget(ctx context.Context, st store.Store, id domain.RunID) (per
 
 // runTargetOf is run as a permissions target; ws is its workspace.
 func runTargetOf(run *domain.Run, ws *domain.Workspace) permissions.Target {
-	return permissions.Target{
-		Workspace:   run.WorkspaceID,
-		Extra:       runWorkspaces(run)[1:],
-		Owner:       run.MemberID,
-		Protected:   run.Protected,
-		SteerOthers: ws.SteerOthers,
-	}
+	return permissions.RunTarget(run, ws.SteerOthers)
 }
 
 // checkIn is Check of cap in workspace ws for member. A workspace member

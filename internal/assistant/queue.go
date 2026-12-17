@@ -106,9 +106,10 @@ func (s *Service) Prompt(ctx context.Context, id domain.MemberID, text, key stri
 		entry, err = s.enqueue(ctx, m, text, key, view, origin)
 	}
 	m.mu.Lock()
-	behind := m.running != ""
+	behind := m.running != "" || m.oneOff != nil
 	m.mu.Unlock()
-	// Behind a running entry it waits for that turn, not for this call.
+	// Behind a running entry or one-off it waits for that, not for this
+	// call.
 	if err == nil && entry.State == protocol.AssistantQueueQueued && !behind {
 		done, want := make(chan error, 1), entry.ID
 		if !s.spawn(func() { done <- s.advance(s.ctx, m, want) }) {
@@ -411,7 +412,7 @@ func (s *Service) sessionEnded(m *member, live *session) {
 func (s *Service) turnReply(id domain.MemberID) (messageID, reply string, err error) {
 	var items []acphost.Item
 	for before := int64(math.MaxInt64); len(items) < replyScan; {
-		page, err := s.History(id, before, protocol.ACPHistoryMaxLimit)
+		page, err := s.history(s.member(id), before, protocol.ACPHistoryMaxLimit)
 		if err != nil {
 			return "", "", fmt.Errorf("read the transcript: %w", err)
 		}

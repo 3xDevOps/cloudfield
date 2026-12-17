@@ -52,7 +52,7 @@ func wordsLeft(t *testing.T, db *DB, word string) int {
 func forgetIDs(t *testing.T, db *DB, member domain.MemberID, e memstore.Entry) []string {
 	t.Helper()
 	var ids []string
-	if _, err := db.ForgetMemoryEntry(context.Background(), member, e.ID, e.Version, memstore.PurgeForget, "dev-a", func(purged []memstore.PurgedEntry) error {
+	if _, _, err := db.ForgetMemoryEntry(context.Background(), member, e.ID, e.Version, memstore.PurgeForget, "dev-a", func(purged []memstore.PurgedEntry) error {
 		for _, p := range purged {
 			ids = append(ids, p.EntryID)
 		}
@@ -298,7 +298,7 @@ func TestMemoryPurgeHookFailureForgetsNothing(t *testing.T) {
 	refused := errors.New("the restriction could not be kept")
 	db.RegisterMemoryPurgeHook(func(context.Context, *sql.Tx, domain.MemberID, []memstore.PurgedEntry) error { return refused })
 	committed := false
-	if _, err := db.ForgetMemoryEntry(ctx, a, e.ID, e.Version, memstore.PurgeForget, "dev-a", func([]memstore.PurgedEntry) error {
+	if _, _, err := db.ForgetMemoryEntry(ctx, a, e.ID, e.Version, memstore.PurgeForget, "dev-a", func([]memstore.PurgedEntry) error {
 		committed = true
 		return nil
 	}); !errors.Is(err, refused) || committed {

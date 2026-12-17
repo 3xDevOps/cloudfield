@@ -47,6 +47,37 @@ func assistantReadyRecord(root string, member domain.MemberID) string {
 	return filepath.Join(root, string(member), "ready")
 }
 
+// assistantStartRecord names the container a start took, from before the
+// start can fail until its exec runs or the container is gone, so a server
+// that could not remove it, or stopped first, removes it at its next start.
+// It names the container's id: a later container under the same key is not
+// the one to remove.
+func assistantStartRecord(root string, member domain.MemberID) string {
+	return filepath.Join(root, string(member), "starting")
+}
+
+// recordStartingAssistant writes cid to the start record whole, through a
+// rename, so the record never names part of an id.
+func (s *Scheduler) recordStartingAssistant(member domain.MemberID, cid runtime.ID) error {
+	record := assistantStartRecord(s.cfg.AssistantDir, member)
+	if err := os.WriteFile(record+".new", []byte(cid), 0o600); err != nil {
+		return fmt.Errorf("scheduler: record the starting assistant container: %w", err)
+	}
+	if err := os.Rename(record+".new", record); err != nil {
+		return fmt.Errorf("scheduler: record the starting assistant container: %w", err)
+	}
+	return nil
+}
+
+// dropStartingAssistant destroys cid, the container a start took, and
+// then the start record; a failed destroy keeps the record.
+func (s *Scheduler) dropStartingAssistant(ctx context.Context, member domain.MemberID, cid runtime.ID) error {
+	if err := s.destroyTerminalContainer(ctx, cid); err != nil {
+		return fmt.Errorf("scheduler: destroy the assistant container: %w", err)
+	}
+	return removeRecord(assistantStartRecord(s.cfg.AssistantDir, member))
+}
+
 func (s *Scheduler) readyAssistant(member domain.MemberID) *readyAssistant {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -132,8 +163,10 @@ func (s *Scheduler) expireReadyAssistant(member domain.MemberID, r *readyAssista
 
 // takeAssistantContainer starts the member's assistant in the ready
 // container, or in a new one when none is ready or readyUsable refuses the
-// ready one. Callers hold assistantLock and removed the running container.
-func (s *Scheduler) takeAssistantContainer(ctx context.Context, member domain.MemberID) (runtime.ID, error) {
+// ready one. For starting, the container is in the start record before the
+// call returns it. Callers hold assistantLock and removed the running
+// container.
+func (s *Scheduler) takeAssistantContainer(ctx context.Context, member domain.MemberID, starting bool) (runtime.ID, error) {
 	if r := s.readyAssistant(member); r != nil {
 		spec, err := s.assistantContainerPlan(ctx, member, r.key)
 		if err != nil {
@@ -142,8 +175,18 @@ func (s *Scheduler) takeAssistantContainer(ctx context.Context, member domain.Me
 		if s.readyUsable(ctx, r, spec) {
 			r.timer.Stop()
 			s.setReadyAssistant(member, nil)
-			if err = removeRecord(assistantReadyRecord(s.cfg.AssistantDir, member)); err != nil {
-				return "", errors.Join(err, s.destroyTerminalContainer(ctx, r.id))
+			ready := assistantReadyRecord(s.cfg.AssistantDir, member)
+			if starting {
+				err = s.recordStartingAssistant(member, r.id)
+			}
+			if err == nil {
+				err = removeRecord(ready)
+			}
+			if err != nil {
+				if destroyErr := s.destroyTerminalContainer(ctx, r.id); destroyErr != nil {
+					return "", errors.Join(err, destroyErr)
+				}
+				return "", errors.Join(err, removeRecord(ready), removeRecord(assistantStartRecord(s.cfg.AssistantDir, member)))
 			}
 			return r.id, nil
 		}
@@ -152,7 +195,13 @@ func (s *Scheduler) takeAssistantContainer(ctx context.Context, member domain.Me
 		}
 	}
 	cid, _, err := s.createAssistantContainer(ctx, member, assistantCreationKey(member))
-	return cid, err
+	if err != nil || !starting {
+		return cid, err
+	}
+	if err = s.recordStartingAssistant(member, cid); err != nil {
+		return "", errors.Join(err, s.destroyTerminalContainer(ctx, cid))
+	}
+	return cid, nil
 }
 
 // imageIDResolver is implemented by *runtime.Docker and the VM runtime.
@@ -197,22 +246,29 @@ func (s *Scheduler) releaseReadyAssistant(ctx context.Context, member domain.Mem
 // they turn the assistant off. Their home, and with it the conversation,
 // stays. The install's goes first, outside the lock: an install holds the
 // lock for as long as it runs, and losing its container ends it. A failed
-// removal does not skip the others.
+// removal does not skip the others. The removals take at most the time ctx
+// had left when this was called.
 func (s *Scheduler) StopAssistantContainers(ctx context.Context, member domain.MemberID) error {
+	budget := terminalCleanupTimeout
+	if d, ok := ctx.Deadline(); ok {
+		budget = min(budget, max(time.Until(d), 0))
+	}
 	install := s.removeByCreationKey(ctx, assistantInstallCreationKey(member))
 	lock := s.assistantLock(member)
 	lock.Lock()
 	defer lock.Unlock()
-	// Waiting for the lock through an install must not spend the deadline
-	// of the removals.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), terminalCleanupTimeout)
+	// Waiting for the lock through an install must not spend the removals'
+	// time: they get what the caller had left when it called, at most
+	// terminalCleanupTimeout.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budget)
 	defer cancel()
 	return errors.Join(install, s.releaseReadyAssistant(ctx, member), s.removeAssistantContainer(ctx, member),
 		s.removeByCreationKey(ctx, assistantInstallCreationKey(member)))
 }
 
 // ReleaseReadyAssistantContainers destroys every member's ready assistant
-// container, those an earlier server process recorded included.
+// container, those an earlier server process recorded included, and each
+// container a start record names.
 func (s *Scheduler) ReleaseReadyAssistantContainers(ctx context.Context) error {
 	if s.cfg.AssistantDir == "" {
 		return nil
@@ -237,6 +293,10 @@ func (s *Scheduler) releaseRecordedAssistant(ctx context.Context, member domain.
 	lock := s.assistantLock(member)
 	lock.Lock()
 	defer lock.Unlock()
+	return errors.Join(s.releaseRecordedReady(ctx, member), s.releaseRecordedStart(ctx, member))
+}
+
+func (s *Scheduler) releaseRecordedReady(ctx context.Context, member domain.MemberID) error {
 	if err := s.releaseReadyAssistant(ctx, member); err != nil {
 		return err
 	}
@@ -254,9 +314,20 @@ func (s *Scheduler) releaseRecordedAssistant(ctx context.Context, member domain.
 	return removeRecord(record)
 }
 
+func (s *Scheduler) releaseRecordedStart(ctx context.Context, member domain.MemberID) error {
+	id, err := os.ReadFile(assistantStartRecord(s.cfg.AssistantDir, member))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("scheduler: read the starting assistant container's record: %w", err)
+	}
+	return s.dropStartingAssistant(ctx, member, runtime.ID(id))
+}
+
 func removeRecord(path string) error {
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("scheduler: remove the ready assistant container's record: %w", err)
+		return fmt.Errorf("scheduler: remove the assistant container's record: %w", err)
 	}
 	return nil
 }

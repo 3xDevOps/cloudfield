@@ -24,6 +24,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
+	"github.com/3xDevOps/cloudfield/internal/contextlevel"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -41,7 +42,6 @@ import (
 const (
 	// EpochStride separates conversation generations in the epoch viewers see.
 	EpochStride  = 1 << 20
-	socketName   = "assistant.sock"
 	startTimeout = protocol.AssistantStartTimeout
 	stopGrace    = 3 * time.Second
 	stderrTail   = 4 << 10
@@ -97,6 +97,13 @@ type Config struct {
 	// Events records each failed card as its member's event; nil records
 	// none.
 	Events Events
+	// Sandbox and Wake are the server's assistant-sandbox and
+	// assistant-wake options.
+	Sandbox bool
+	Wake    bool
+	// BriefCounts adds to the brief's counts by name: handled, prepared
+	// or at_limit.
+	BriefCounts map[string][]BriefCount
 	// Rules are the members' rules the narrowing gate reads, and Snapshots
 	// what reads a session's changed paths for a path rule.
 	Rules     RuleGate
@@ -104,6 +111,28 @@ type Config struct {
 	// Access is the server's assistant-access option: it lets the assistant
 	// reach the reads the tool socket serves only with it on.
 	Access bool
+	// WakeReads, Picks and NoteWakeCall serve the turns the Assistant
+	// starts on its own: what their door reads, where their picks are
+	// recorded, and the count of each of their calls, which reports
+	// whether the turn was stopped (wake.Consumer.NoteCall).
+	WakeReads WakeReads
+	Picks     Picks
+	// Contexts keeps the context level of each conversation and turn the
+	// Assistant started on its own, read by Levels; nil keeps none. With
+	// Sandbox on, a call the level says may not send its words asks first.
+	Contexts     contextlevel.Store
+	Levels       *contextlevel.Resolver
+	NoteWakeCall func(ctx context.Context, batch string, t store.WakeTry, card string) (bool, error)
+	// WakeStatus is the member's wake status for Status, and CancelWake
+	// stops the member's turn the Assistant started on its own for cause
+	// (wake.Consumer); both nil with Wake off.
+	WakeStatus func(ctx context.Context, member domain.MemberID) (*protocol.AssistantWakeStatus, error)
+	CancelWake func(ctx context.Context, member domain.MemberID, cause error) error
+	// AuditWrite runs a write this service answers itself, remember and
+	// forget, under the audit of the Assistant's writes
+	// (sshd.Server.AuditAssistantWrite).
+	AuditWrite func(ctx context.Context, member domain.MemberID, method string, params json.RawMessage,
+		run func() (json.RawMessage, *protocol.Error)) (json.RawMessage, *protocol.Error)
 	// Actions is the server's assistant-actions option: it lets the
 	// assistant offer, each on a card, the actions served only with it on.
 	Actions bool
@@ -125,9 +154,10 @@ type Store interface {
 // adapter in it.
 type Host interface {
 	AssistantAdapter(agent string) (scheduler.AssistantLaunch, error)
-	StartAssistantExec(ctx context.Context, member domain.MemberID, agent string, spec runtime.ExecSpec, installing func()) (runtime.ManagedExec, error)
+	StartAssistantExec(ctx context.Context, member domain.MemberID, agent, model string, spec runtime.ExecSpec, installing func()) (runtime.ManagedExec, error)
 	StopAssistantExec(ctx context.Context, identity runtime.ExecIdentity) error
 	DiscardAssistantState(ctx context.Context, member domain.MemberID) error
+	RecordAssistantTitle(member domain.MemberID, agent, sessionID string) error
 	RemoveAssistant(ctx context.Context, member domain.MemberID) error
 	PrepareAssistantContainer(ctx context.Context, member domain.MemberID) error
 	ReleaseReadyAssistantContainers(ctx context.Context) error
@@ -136,6 +166,8 @@ type Host interface {
 	AssistantLoginFound(member domain.MemberID, agent string) (bool, error)
 	AssistantAccount(ctx context.Context, member domain.MemberID, agent string) (protocol.AssistantAccount, error)
 	AssistantSignInRecorded(member domain.MemberID) (bool, error)
+	AssistantDisk(member domain.MemberID) *protocol.AssistantDisk
+	MeasureAssistantDisk(member domain.MemberID) error
 }
 
 type Service struct {
@@ -147,6 +179,7 @@ type Service struct {
 	ctx          context.Context
 	cancel       context.CancelFunc
 	wg           sync.WaitGroup
+	replaced     replaceHooks
 
 	mu      sync.Mutex
 	members map[domain.MemberID]*member
@@ -155,6 +188,7 @@ type Service struct {
 
 	watches Watches
 	grants  *grant.Decider
+	doors   *grant.Doors
 	// memory writes MEMORY.md; nil when Config.MemoryIndex is.
 	memory *memoryFiles
 }
@@ -162,7 +196,8 @@ type Service struct {
 func New(cfg Config) *Service {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Service{cfg: cfg, ctx: ctx, cancel: cancel, members: make(map[domain.MemberID]*member),
-		grants: &grant.Decider{Store: cfg.Store, Scopes: cfg.ConnectorScopes, QuestionScopes: cfg.QuestionScopes, Now: time.Now, Actions: cfg.Actions}}
+		grants: &grant.Decider{Store: cfg.Store, Scopes: cfg.ConnectorScopes, QuestionScopes: cfg.QuestionScopes, Now: time.Now, Holds: cfg.Wake, Actions: cfg.Actions}}
+	s.doors = &grant.Doors{Decider: s.grants, Facts: wakeFacts{s}, WakeOn: cfg.Wake}
 	if cfg.MemoryIndex != nil && !cfg.MemoryNeverOn {
 		s.memory = &memoryFiles{index: cfg.MemoryIndex, dir: cfg.Dir, switchOn: cfg.Memory, now: time.Now}
 	}
@@ -199,6 +234,8 @@ type member struct {
 	settings sync.Mutex
 	// mem is the memory tools' state of the conversation running.
 	mem memoryState
+	// shown is the question versions its reads returned.
+	shown shownVersions
 	// rules counts the rule requests of the message running, under settings.
 	rules ruleTurn
 	// share orders turning view sharing off with the views it drops: a
@@ -242,11 +279,16 @@ type member struct {
 	// before waiting for op and bar new ones meanwhile, under mu.
 	sideCancel context.CancelCauseFunc
 	sideBlocks int
+	// oneOff is the one-off that runs, which holds queue and op.
+	oneOff *runningOneOff
 	// modelChoice is the stored model choice applyModel last read, and
 	// modelNoted keys the last model failure noted in this conversation;
 	// both under op.
 	modelChoice string
 	modelNoted  string
+	// floor is the highest seq known stored as the member's seq floor.
+	floorMu sync.Mutex
+	floor   int64
 
 	wmu      sync.Mutex
 	watchers map[chan struct{}]struct{}
@@ -263,6 +305,9 @@ type session struct {
 	// adapter, modelUnchecked before the first; model is under m.op.
 	defaultModel string
 	model        string
+	// pinned is the model chosen for the agent when its adapter started,
+	// which a sandboxed Codex adapter runs until it stops.
+	pinned string
 	// memory is this session's view of MEMORY.md, nil when it has none.
 	memory *memoryContext
 	cancel context.CancelFunc
@@ -337,7 +382,7 @@ func (m *member) updates() (<-chan struct{}, func()) {
 }
 
 func (s *Service) logPath(id domain.MemberID) string {
-	return filepath.Join(s.cfg.Dir, string(id), "items.jsonl")
+	return filepath.Join(s.cfg.Dir, string(id), logName)
 }
 
 func (s *Service) Close() error {
@@ -406,6 +451,10 @@ func (s *Service) Status(ctx context.Context, id domain.MemberID) (protocol.Assi
 	m := s.member(id)
 	m.mu.Lock()
 	live, starting, installing, failure := m.liveLocked(), m.starting, m.installing, m.err
+	var oneOff *protocol.AssistantOneOff
+	if m.oneOff != nil {
+		oneOff = new(m.oneOff.status)
+	}
 	m.mu.Unlock()
 	settings, err := s.Settings(ctx, id)
 	if err != nil {
@@ -427,7 +476,24 @@ func (s *Service) Status(ctx context.Context, id domain.MemberID) (protocol.Assi
 		Agents: agents, Error: failure, Confirmations: cards, Queue: queue,
 		AutoApprove: settings.AutoApprove, SuggestAutoApprove: settings.SuggestAutoApprove, ShareView: settings.ShareView,
 		PreferencesEnabled: settings.PreferencesEnabled, Temporary: settings.Temporary, ApprovalChosen: settings.ApprovalChosen,
-		SignInRecorded: recorded, UseAssistant: settings.UseAssistant,
+		SignInRecorded: recorded, UseAssistant: settings.UseAssistant, OneOff: oneOff,
+	}
+	if s.cfg.Sandbox {
+		status.Disk = s.cfg.Host.AssistantDisk(id)
+	}
+	if settings.UseAssistant {
+		list, held, rerr := s.ResumeList(ctx, id)
+		if rerr != nil {
+			return protocol.AssistantStatus{}, rerr
+		}
+		if held {
+			status.Resume = &list
+		}
+	}
+	if s.cfg.WakeStatus != nil {
+		if status.Wake, err = s.cfg.WakeStatus(ctx, id); err != nil {
+			return protocol.AssistantStatus{}, fmt.Errorf("assistant: read the turns your Assistant started on its own: %w", err)
+		}
 	}
 	switch {
 	case live != nil:
@@ -532,7 +598,14 @@ func (s *Service) ensureLocked(ctx context.Context, m *member, requested string)
 		return nil, ErrNoAgent
 	}
 	if requested != "" && row.Agent != "" && row.Agent != agent {
-		if err = s.resetLocked(ctx, m); err != nil {
+		if err = s.resetLocked(ctx, m, ReplaceAgentSwitch); err != nil {
+			return nil, err
+		}
+		// The hooks ran without the member's settings held. The old
+		// conversation is gone, so the switch finishes for a caller that
+		// stopped waiting.
+		ctx = context.WithoutCancel(ctx)
+		if err = s.refuseOff(ctx, id); err != nil {
 			return nil, err
 		}
 		if row, err = s.stored(ctx, id); err != nil {
@@ -569,12 +642,17 @@ func (s *Service) open(ctx context.Context, m *member, agent string, row *store.
 		return nil, err
 	}
 	sessCtx, cancel := context.WithCancel(s.ctx)
-	ln, err := s.listen(m.id)
+	ln, err := s.listen(m.id, scheduler.AssistantToolSocket)
 	if err != nil {
 		cancel()
 		return nil, err
 	}
 	srv := s.toolServer(m)
+	if err = s.openContext(ctx, srv, m.id, agent, row); err != nil {
+		cancel()
+		_ = ln.Close()
+		return nil, err
+	}
 	s.wg.Go(func() {
 		if serveErr := srv.Serve(sessCtx, ln); serveErr != nil {
 			slog.Warn("assistant: tool socket stopped", "member", m.id, "error", serveErr)
@@ -586,7 +664,8 @@ func (s *Service) open(ctx context.Context, m *member, agent string, row *store.
 		return nil, err
 	}
 	live.cancel, live.memory = cancel, memory
-	s.applyModel(ctx, m, live)
+	// Each prompt applies the choice again, and refuses what must refuse.
+	_ = s.applyModel(ctx, m, live)
 	s.wg.Go(func() { s.watch(m, live) })
 	// The next turn's end starts its adapter in this container.
 	s.spawn(func() {
@@ -602,14 +681,15 @@ func (s *Service) open(ctx context.Context, m *member, agent string, row *store.
 // toolServer is the member's tool socket server, which also runs the calls
 // of cards approved after their call stopped waiting.
 func (s *Service) toolServer(m *member) *tools.Server {
-	srv := &tools.Server{Caller: grantGate{Caller: s.memoryCaller(m, s.presentCaller(m, s.preferenceCaller(m, actionCaller{Caller: s.cfg.Caller(m.id), s: s, m: m}))), s: s, m: m}, Confirm: s.approver(m), Member: string(m.id),
+	srv := &tools.Server{Caller: grantGate{Caller: auditedOwnWrites{Caller: s.memoryCaller(m, s.presentCaller(m, auditedPreferences{Caller: s.preferenceCaller(m, actionCaller{Caller: tools.Served(s.cfg.Caller(m.id)), s: s, m: m}), s: s, m: m})), s: s, m: m}, s: s, m: m}, Confirm: s.approver(m), Member: string(m.id),
 		View:      func() protocol.AssistantViewContextResult { return s.turnView(m) },
 		Delegates: func(ctx context.Context) (bool, error) { return s.cfg.Store.DelegateEngaged(ctx, m.id) },
 		Access:    s.cfg.Access,
 		Actions:   s.cfg.Actions,
 		Marked:    func(ctx context.Context) bool { return s.outsideRead(ctx, m) },
 		AdmitRead: func(ctx context.Context, method string) (func(), *protocol.Error) { return s.admitRead(ctx, m, method) },
-		Pictures:  func() bool { return pictures(m) }}
+		Pictures:  func() bool { return pictures(m) },
+		Shown:     memberShown{m}}
 	if s.watches != nil {
 		srv.Follow = func(ctx context.Context, run string) {
 			if _, followErr := s.watches.Follow(ctx, m.id, domain.RunID(run)); followErr != nil {
@@ -651,7 +731,18 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 		}
 		m.mu.Unlock()
 	}
-	exec, err := s.cfg.Host.StartAssistantExec(ctx, m.id, agent, runtime.ExecSpec{
+	// Only a sandboxed Codex adapter starts on the chosen model; for the
+	// others applyModel reads the setting again and notes a failure.
+	sandboxed := s.cfg.Sandbox && agent == "codex"
+	pinned := ""
+	settings, err := s.cfg.Store.AssistantSettings(ctx, m.id)
+	switch {
+	case err != nil && sandboxed:
+		return nil, fmt.Errorf("assistant: read your model setting: %w", err)
+	case err == nil && settings.ModelAgent == agent:
+		pinned = settings.Model
+	}
+	exec, err := s.cfg.Host.StartAssistantExec(ctx, m.id, agent, pinned, runtime.ExecSpec{
 		Argv: argv, CreationKey: "assistant-" + rand.Text(),
 		Env: append([]string{"CLOUDFIELD_ASSISTANT=1", "NO_BROWSER=1"}, launch.Env...),
 	}, func() {
@@ -677,6 +768,9 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 	// The callback runs before Start returns; it learns its session then.
 	var own atomic.Pointer[acphost.Session]
 	profile, _ := harness.Lookup(agent)
+	if err = s.ensureLog(ctx, m.id); err != nil {
+		return nil, errors.Join(err, stopExec(exec))
+	}
 	mcpArgs := []string{"mcp", "--assistant"}
 	if s.cfg.Memory {
 		mcpArgs = append(mcpArgs, "--memory")
@@ -702,11 +796,14 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 		Logger:          slog.Default().With("assistant", m.id),
 		OnState:         s.onState(m, own.Load),
 		HiddenSubagents: profile.Capabilities.HiddenSubagents,
+		ClaudeOptions:   launch.ClaudeOptions,
+		QuestionRefusal: launch.QuestionRefusal,
+		Title:           launch.SessionTitle,
 	}
 	if agent == "claude" {
 		cfg.DenyTools, cfg.DenyReason = scheduler.AssistantDeniedTools, "the Assistant has no timers of its own"
 	}
-	acpSess, err := acphost.Start(ctx, att.Stdout(), att.Stdin(), cfg)
+	acpSess, err := scheduler.StartAssistantSession(ctx, s.cfg.Host, m.id, agent, att.Stdout(), att.Stdin(), cfg)
 	own.Store(acpSess)
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("assistant: open the %s session%s: %w", agent, stderr.suffix(), err), stopExec(exec))
@@ -721,15 +818,19 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 	// current one, so the default is what a new session reported. A
 	// conversation from before the server kept defaults has none; the
 	// assistant set no model in it, so its first load reports the default.
-	if record.HarnessSessionID != acpSess.SessionID() || record.DefaultModel == "" {
-		record.HarnessSessionID, record.DefaultModel = acpSess.SessionID(), acpSess.Model()
+	// An adapter started on a chosen model reports that choice instead.
+	if record.HarnessSessionID != acpSess.SessionID() {
+		record.HarnessSessionID, record.DefaultModel = acpSess.SessionID(), ""
+	}
+	if record.DefaultModel == "" && (!sandboxed || pinned == "") {
+		record.DefaultModel = acpSess.Model()
 	}
 	if err = s.cfg.Store.PutAssistantSession(ctx, record); err != nil {
 		_ = acpSess.Close()
 		return nil, errors.Join(fmt.Errorf("assistant: record the session: %w", err), stopExec(exec))
 	}
 	return &session{agent: agent, generation: row.Generation, identity: record.ExecIdentity, acp: acpSess, exec: exec, ended: make(chan struct{}),
-		defaultModel: record.DefaultModel, model: modelUnchecked}, nil
+		defaultModel: record.DefaultModel, model: modelUnchecked, pinned: pinned}, nil
 }
 
 // stopStale stops the adapter row records, which an earlier session or server
@@ -792,24 +893,51 @@ func stopExec(exec runtime.ManagedExec) error {
 	return nil
 }
 
-func (s *Service) listen(id domain.MemberID) (*net.UnixListener, error) {
+// writeOneOffInstructions writes text as the agent's CLAUDE.md and
+// AGENTS.md, alone in the instructions directory: a one-off loads no
+// MEMORY.md.
+func (s *Service) writeOneOffInstructions(id domain.MemberID, text string) error {
+	if s.memory != nil {
+		defer s.memory.lock(id)()
+	}
+	dir := scheduler.AssistantInstructionsDir(s.cfg.Dir, id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("assistant: create the instructions directory: %w", err)
+	}
+	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			return fmt.Errorf("assistant: write %s: %w", name, err)
+		}
+	}
+	if err := os.Remove(filepath.Join(dir, "MEMORY.md")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("assistant: remove MEMORY.md: %w", err)
+	}
+	return nil
+}
+
+// listen opens the tool socket name in the member's socket directory. It
+// binds beside the directory and renames the socket into it, so the path
+// never goes missing while a container being made forwards it.
+func (s *Service) listen(id domain.MemberID, name string) (*net.UnixListener, error) {
 	dir := scheduler.AssistantSocketDir(s.cfg.Dir, id)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("assistant: create the socket directory: %w", err)
 	}
-	path := filepath.Join(dir, socketName)
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("assistant: remove the stale socket: %w", err)
-	}
-	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	// No longer than the final path, which must fit a socket address.
+	staged := filepath.Join(filepath.Dir(dir), "."+strings.ToLower(rand.Text()[:8]))
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: staged, Net: "unix"})
 	if err != nil {
 		return nil, fmt.Errorf("assistant: listen on the tool socket: %w", err)
 	}
 	// A closed listener must not unlink the path: the next session's socket
 	// may already be there.
 	ln.SetUnlinkOnClose(false)
-	if err = os.Chmod(path, 0o666); err != nil {
+	if err = os.Chmod(staged, 0o666); err == nil {
+		err = os.Rename(staged, filepath.Join(dir, name))
+	}
+	if err != nil {
 		_ = ln.Close()
+		_ = os.Remove(staged)
 		return nil, fmt.Errorf("assistant: open the tool socket to the member: %w", err)
 	}
 	return ln, nil
@@ -822,6 +950,8 @@ func (s *Service) watch(m *member, live *session) {
 	live.cancel()
 	if err := s.endExec(live, m); err != nil {
 		slog.Warn("assistant: the adapter may still run; the next start stops it", "member", m.id, "error", err)
+	} else if err = s.cfg.Host.MeasureAssistantDisk(m.id); err != nil {
+		slog.Warn("assistant: measure the Assistant's files after its adapter ended; the next start measures them", "member", m.id, "error", err)
 	}
 	m.mu.Lock()
 	ended := m.sess == live
@@ -869,10 +999,14 @@ func (e *AgentNotReadyError) Error() string {
 }
 
 // resolve is choose, except that an unrequested stored agent that is not
-// ready is an error instead of a switch to another agent.
+// ready, or not listed, is an error instead of a switch to another agent.
 func resolve(agents []protocol.AssistantAgent, requested, stored string) (string, error) {
 	if requested == "" && stored != "" {
-		if i := slices.IndexFunc(agents, func(a protocol.AssistantAgent) bool { return a.Name == stored }); i >= 0 && !agents[i].Ready {
+		i := slices.IndexFunc(agents, func(a protocol.AssistantAgent) bool { return a.Name == stored })
+		switch {
+		case i < 0:
+			return stored, &AgentNotReadyError{Agent: protocol.AssistantAgent{Name: stored, Reason: "it is not available on this server"}}
+		case !agents[i].Ready:
 			return stored, &AgentNotReadyError{Agent: agents[i]}
 		}
 	}
@@ -880,38 +1014,114 @@ func resolve(agents []protocol.AssistantAgent, requested, stored string) (string
 }
 
 // resetLocked discards the conversation and starts the next generation,
-// whose conversation opens with the lines of the daily cards it withdrew.
-// The caller holds m.op.
-func (s *Service) resetLocked(ctx context.Context, m *member) (err error) {
-	m.reset.Lock()
-	defer m.reset.Unlock()
-	if err = s.dropQueue(ctx, m); err != nil {
+// whose items continue the seqs of the one before and whose conversation
+// opens with the lines of the daily cards it withdrew. The caller holds
+// m.op.
+func (s *Service) resetLocked(ctx context.Context, m *member, reason ContextReplaceReason) error {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err = s.stop(ctx, m); err != nil {
-		return err
+	// The hooks run while the turn still holds its origin, so a connector
+	// turn reads no view context during them.
+	s.contextReplaced(ctx, m.id, reason)
+	// Once its hooks ran, the replacement finishes even when its caller
+	// stopped waiting; only the service's end stops it.
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+	stopAfter := context.AfterFunc(s.ctx, cancel)
+	defer stopAfter()
+	m.reset.Lock()
+	defer m.reset.Unlock()
+	// What fails over a log that cannot be read goes to the server log
+	// alone: its errors name the log's path and what it holds. A failure
+	// before the log is read reads it to tell.
+	var unreadable error
+	hide := func(failed error) error {
+		if failed == nil || unreadable == nil {
+			return failed
+		}
+		slog.Warn("assistant: New conversation over an unreadable item log", "member", m.id, "error", failed)
+		return errUnreadableReset
+	}
+	early := func(failed error) error {
+		_, unreadable, _ = s.seqFloor(m.id, 0)
+		return hide(failed)
+	}
+	if err := s.dropQueue(ctx, m); err != nil {
+		return early(err)
+	}
+	if err := s.stop(ctx, m); err != nil {
+		return early(err)
 	}
 	row, err := s.stored(ctx, m.id)
 	if err != nil {
-		return err
+		return early(err)
 	}
-	if err = s.stopStale(ctx, m, row); err != nil {
-		return err
+	var floor int64
+	floor, unreadable, err = s.seqFloor(m.id, row.LastSeq)
+	if unreadable != nil {
+		slog.Warn("assistant: the ended item log is unreadable; it is discarded and the next conversation's items start above every seq it can hold",
+			"member", m.id, "error", unreadable)
+	}
+	if err != nil {
+		return hide(err)
+	}
+	if err = s.cfg.Store.RaiseAssistantSeqFloor(ctx, m.id, floor); err != nil {
+		return hide(fmt.Errorf("assistant: %w", err))
+	}
+	// The ended log keeps a second name until the generation changes, so a
+	// failure, or a start after a stop, puts it back.
+	kept, err := s.keepLog(m.id, row.Generation)
+	if err != nil {
+		return hide(err)
+	}
+	lines, err := s.replaceConversation(ctx, m, row)
+	if err != nil {
+		return hide(errors.Join(err, s.restoreLog(m.id, kept), s.recordLinesLocked(context.WithoutCancel(ctx), m, lines)))
+	}
+	s.retireConversation(m)
+	if unreadable == nil {
+		if err = removeKept(kept); err != nil {
+			slog.Warn("assistant: remove the ended item log; the next start removes it", "member", m.id, "error", err)
+		}
+		return s.recordLinesLocked(context.WithoutCancel(ctx), m, lines)
+	}
+	// The new generation is committed, so the reset has finished: what
+	// fails from here is the server's to log, not the person's to retry.
+	if err = errors.Join(s.discardedLocked(context.WithoutCancel(ctx), m, kept), s.recordLinesLocked(context.WithoutCancel(ctx), m, lines)); err != nil {
+		slog.Warn("assistant: finish New conversation over an unreadable item log", "member", m.id, "error", err)
+	}
+	return nil
+}
+
+// replaceConversation removes the ended conversation's item log, then
+// discards what else it left and starts the next generation. The next log
+// starts above the stored floor when it is created. It returns the lines
+// of the daily cards it withdrew, also with an error after withdrawing.
+func (s *Service) replaceConversation(ctx context.Context, m *member, row *store.AssistantSession) ([]acphost.Notice, error) {
+	if err := removeLog(s.logPath(m.id)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("assistant: remove the item log: %w", err)
+	}
+	if err := s.stopStale(ctx, m, row); err != nil {
+		return nil, err
 	}
 	lines, err := s.withdrawAll(ctx, m, errSessionEnded)
-	defer func() { err = errors.Join(err, s.recordLinesLocked(context.WithoutCancel(ctx), m, lines)) }()
 	if err != nil {
-		return err
+		return lines, err
 	}
-	if err = s.cfg.Host.DiscardAssistantState(ctx, m.id); err != nil {
-		return fmt.Errorf("assistant: %w", err)
+	if err := s.cfg.Host.DiscardAssistantState(ctx, m.id); err != nil {
+		return lines, fmt.Errorf("assistant: %w", err)
 	}
-	if _, err = s.cfg.Store.ResetAssistantSession(ctx, m.id); err != nil {
-		return fmt.Errorf("assistant: %w", err)
+	if _, err := s.cfg.Store.ResetAssistantSession(ctx, m.id); err != nil {
+		return lines, fmt.Errorf("assistant: %w", err)
 	}
-	if err = os.Remove(s.logPath(m.id)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("assistant: remove the item log: %w", err)
-	}
+	return lines, nil
+}
+
+// retireConversation discards the member's in-memory conversation once the
+// store has ended it, so nothing of it is written into the next. The
+// caller holds m.op.
+func (s *Service) retireConversation(m *member) {
 	m.mu.Lock()
 	m.endConv()
 	m.conv, m.endConv = context.WithCancel(context.Background())
@@ -921,7 +1131,6 @@ func (s *Service) resetLocked(ctx context.Context, m *member) (err error) {
 	m.signalLocked()
 	m.mu.Unlock()
 	m.modelNoted = ""
-	return nil
 }
 
 // Fence stops the member's session and refuses new ones until Unfence or
@@ -974,12 +1183,23 @@ func (s *Service) Reset(ctx context.Context, id domain.MemberID) (protocol.Assis
 	m := s.member(id)
 	defer m.blockSideQuestions(ErrNotRunning)()
 	m.op.Lock()
-	err := s.resetLocked(ctx, m)
+	err := s.resetLocked(ctx, m, ReplaceNewConversation)
 	m.op.Unlock()
 	if err != nil {
 		return protocol.AssistantStatus{}, err
 	}
-	return s.Status(ctx, id)
+	// The new conversation is committed: what fails from here is the
+	// server's to log, not the person's to retry.
+	if err = s.cfg.Host.MeasureAssistantDisk(id); err != nil {
+		slog.Warn("assistant: measure the Assistant's files after New conversation; the next start measures them", "member", id, "error", err)
+	}
+	status, err := s.Status(ctx, id)
+	if err != nil {
+		// Not wrapped: a client reads the first protocol error in the chain,
+		// which would drop that the conversation started.
+		return protocol.AssistantStatus{}, fmt.Errorf("assistant: the new conversation started, but reading the Assistant's status failed: %s", err.Error())
+	}
+	return status, nil
 }
 
 type attempt struct {
@@ -1016,11 +1236,16 @@ func (s *Service) send(ctx context.Context, m *member, conv context.Context, gen
 	if view, err = s.sharedView(ctx, m, view); err != nil {
 		return false, err
 	}
-	live, err := s.ensureLocked(ctx, m, "")
+	live, err := s.ready(ctx, m)
 	if err != nil {
 		return false, err
 	}
-	s.applyModel(ctx, m, live)
+	if err = s.connectorPrompt(ctx, m.id, row.Generation, origin); err != nil {
+		return false, err
+	}
+	if err = s.viewPrompt(ctx, m.id, row.Generation, view); err != nil {
+		return false, err
+	}
 	m.mu.Lock()
 	wait := m.notesSettled
 	m.mu.Unlock()
@@ -1084,7 +1309,7 @@ func (s *Service) send(ctx context.Context, m *member, conv context.Context, gen
 		case <-ctx.Done():
 			return false, fmt.Errorf("assistant: wait for the ended session: %w", ctx.Err())
 		}
-		if live, err = s.ensureLocked(ctx, m, ""); err != nil {
+		if live, err = s.ready(ctx, m); err != nil {
 			return false, err
 		}
 		m.sending(live)
@@ -1104,7 +1329,38 @@ func (s *Service) send(ctx context.Context, m *member, conv context.Context, gen
 	if saveErr := s.cfg.Store.AddAssistantPromptKey(context.WithoutCancel(ctx), m.id, row.Generation, key); saveErr != nil {
 		return true, errors.Join(err, fmt.Errorf("assistant: %w", saveErr))
 	}
+	if s.cfg.WakeReads != nil {
+		if markErr := s.cfg.WakeReads.MarkAssistantFirstPrompt(context.WithoutCancel(ctx), m.id, time.Now()); markErr != nil {
+			markErr = fmt.Errorf("assistant: record the first prompt: %w", markErr)
+			if s.cfg.Sandbox || s.cfg.Wake {
+				return true, errors.Join(err, markErr)
+			}
+			slog.Warn("assistant: prompt sent", "member", m.id, "error", markErr)
+		}
+	}
 	return true, err
+}
+
+// ready returns m's adapter with the member's model applied, starting a new
+// one when the choice needs it. The caller holds m.op.
+func (s *Service) ready(ctx context.Context, m *member) (*session, error) {
+	live, err := s.ensureLocked(ctx, m, "")
+	if err != nil {
+		return nil, err
+	}
+	if err = s.applyModel(ctx, m, live); errors.Is(err, errModelReopen) {
+		if err = s.stop(ctx, m); err != nil {
+			return nil, err
+		}
+		if live, err = s.ensureLocked(ctx, m, ""); err != nil {
+			return nil, err
+		}
+		err = s.applyModel(ctx, m, live)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return live, nil
 }
 
 func promptLive(ctx context.Context, live *session, text string, view *protocol.AssistantViewContext, notes []acp.ContentBlock,
@@ -1186,14 +1442,22 @@ func (s *Service) liveSession(id domain.MemberID) (*acphost.Session, error) {
 	return live.acp, nil
 }
 
+// Cancel stops the member's running turn, or the one-off that runs.
 func (s *Service) Cancel(ctx context.Context, id domain.MemberID) error {
+	m := s.member(id)
+	m.mu.Lock()
+	oneOff := m.oneOff
+	m.mu.Unlock()
+	if oneOff != nil {
+		oneOff.stop(errOneOffStopped)
+		return nil
+	}
 	sess, err := s.liveSession(id)
 	if err != nil {
 		return err
 	}
 	// Only the stopped turn's waits end: the next queued turn may start
 	// before Cancel returns.
-	m := s.member(id)
 	turn := m.turnNow()
 	err = sess.Cancel(ctx)
 	m.confirms.release(turn)

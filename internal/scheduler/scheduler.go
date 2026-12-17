@@ -5,9 +5,11 @@ package scheduler
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"os"
@@ -33,6 +35,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/mirror"
 	"github.com/3xDevOps/cloudfield/internal/ompbroker"
 	"github.com/3xDevOps/cloudfield/internal/profile"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/secretstore"
 	"github.com/3xDevOps/cloudfield/internal/signing"
@@ -198,6 +201,12 @@ type Config struct {
 	// instructions and tool socket of their assistant container. Empty
 	// leaves the assistant unable to start.
 	AssistantDir string
+	// AssistantSandbox is the server's assistant-sandbox option: the
+	// assistant container has no network but AssistantEgress.
+	AssistantSandbox bool
+	// AssistantEgress serves each member's sandbox its agent's hosts; the
+	// sandbox needs it.
+	AssistantEgress AssistantEgress
 	// AssistantIssuer is where assistant sign-ins are checked; the zero
 	// value is the vendors' own sign-in services.
 	AssistantIssuer AssistantIssuer
@@ -418,6 +427,14 @@ type Scheduler struct {
 	// assistantReady holds each member's ready assistant container. Guarded
 	// by mu; an entry changes only under the member's assistantLock.
 	assistantReady map[domain.MemberID]*readyAssistant
+	// assistantNetworks holds the proxy listener of each member's running
+	// assistant container. Guarded by mu; an entry changes only under the
+	// member's assistantLock.
+	assistantNetworks map[domain.MemberID]io.Closer
+	// assistantDisks holds the last measure of each member's Assistant
+	// directory. Guarded by mu; an entry changes only under the member's
+	// assistantLock.
+	assistantDisks map[domain.MemberID]protocol.AssistantDisk
 	// unstartableImages maps a saved environment image that failed to start
 	// a session container to the cause. Guarded by mu.
 	unstartableImages map[string]string
@@ -478,11 +495,18 @@ type Scheduler struct {
 	// not open, until one opens or the run stops. parkedMu guards it and
 	// every entry; it is taken before s.mu and the Enhanced driver's lock,
 	// never under them.
-	parkedMu      sync.Mutex
-	parked        map[domain.RunID]*parked
-	holdChanged   func(domain.RunID, []string) error
-	itemLogs      acphost.ReadOnlyLogCache
-	usageFallback *UsageFallback
+	parkedMu sync.Mutex
+	parked   map[domain.RunID]*parked
+	// transfers are the hand-overs of a run's prompts from one of its
+	// holders to the next under way, and transfersEnded counts those of
+	// every run that ended. transferMu guards them; it is taken under a
+	// holder's lock, and no lock is taken under it.
+	transferMu     sync.Mutex
+	transfers      map[domain.RunID]*transfer
+	transfersEnded int
+	holdChanged    func(domain.RunID, []string) error
+	itemLogs       acphost.ReadOnlyLogCache
+	usageFallback  *UsageFallback
 	// sudoWait is sudoTimeout outside tests.
 	sudoWait time.Duration
 	// carry are the requests carried sessions raised to a person, by run,
@@ -1345,12 +1369,13 @@ func (s *Scheduler) Start(ctx context.Context) error {
 // so a stopped scheduler reports a clean shutdown while a real failure that
 // merely raced it still reaches Server.Run. A store read cut short by the
 // shutdown usually wraps ctx.Err(), but can surface as SQLITE_INTERRUPT when
-// the cancel lands as the query returns its first row.
+// the cancel lands as the query returns its first row. A write transaction
+// the shutdown rolled back reports sql.ErrTxDone at its commit.
 func recoveryError(ctx context.Context, err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return nil
 	}
-	if ctx.Err() != nil && store.IsInterrupted(err) {
+	if ctx.Err() != nil && (store.IsInterrupted(err) || errors.Is(err, sql.ErrTxDone)) {
 		return nil
 	}
 	return err
@@ -1383,7 +1408,8 @@ func (s *Scheduler) Close() error {
 		defer cancel()
 		return s.ReleaseReadyAssistantContainers(ctx)
 	})
-	return errors.Join(released, stoplog.Step("scheduler: session terminals", "each session terminal's attachment to close", s.DetachDevelopmentTerminals))
+	networks := stoplog.Step("scheduler: Assistant networks", "each member's Assistant proxy listener to close", s.closeAssistantNetworks)
+	return errors.Join(released, networks, stoplog.Step("scheduler: session terminals", "each session terminal's attachment to close", s.DetachDevelopmentTerminals))
 }
 
 func (s *Scheduler) ContainerAddr(ctx context.Context, run domain.RunID) (string, error) {

@@ -125,8 +125,15 @@ If a controller disconnects, its lease is held for 15 seconds. Only the same
 tab can reclaim it in that time. After that, anyone with permission can take it.
 
 The session owner or an admin can turn on protection. It immediately removes the
-current controller and cancels every queued message. While protected, other
-members cannot message the session.
+current controller and cancels every message of another member that the agent
+has not taken yet, wherever it waits: for the member in control, behind the
+running turn, or for the session's sandbox, agent or conversation. Each reads
+**Cancelled**, with why, as soon as protection is on; a message the agent
+already took reads **Sent**. Messages already waiting from someone who may
+steer the protected session, an admin or its owner with the collaborator role,
+stay waiting. They reach the agent unless their sender can no longer steer it
+when the agent takes them. While protected, other members cannot message the
+session.
 
 While you control a [subsession](teams.md#subsessions), mail from its parent waits
 and shows as `held`; it is delivered when you **Release** or leave the session
@@ -228,6 +235,9 @@ attach them.
   ([Codex](harnesses.md#codex)). **Sent** then means Codex accepted it.
 - **Send to agent** in the **Changes** view sends your diff comments as one such
   message.
+- **Annotate** on a retained capture sends your notes on it as one such
+  message ([Send notes on a capture](#send-notes-on-a-capture)), on a
+  server with the option `assistant-actions` on.
 - `cfd message <session-id> "<text>"` (or `-` for stdin) prints the receipt:
   `delivered`, `queued for the member in control` with when it is delivered,
   or the reason it was denied or not sent. `--attach <path>` uploads a file from your computer and
@@ -256,6 +266,47 @@ session**. If **Show older** fails, **Retry** asks for the same page of notes.
 Attachments (images up to 8 MiB, other files up to 64 MiB, eight per message)
 are stored under `$HOME/.aether/terminal-images/` and
 `$HOME/.aether/terminal-files/`, and the agent receives their path.
+
+### Send notes on a capture
+
+This is part of the server option `assistant-actions`
+([What the Assistant does on a card](assistant-actions.md)); with it off,
+**Annotate** does not show. A capture is a screenshot of a terminal or the app browser; once retained,
+it is listed under **More** > **Captures…**. Open the packet and press
+**Annotate** in the capture's header row, beside its source and time. In **Notes on this capture**, click (on a
+phone, tap) the picture to place a numbered pin and write what is wrong
+there; a press that moves places none, so on a phone a swipe pans a
+zoomed picture. **Add pin** places one at the centre of the part of the
+picture in view, or beside a pin already there. A new pin's note takes
+the focus; on a phone it scrolls into view first. Drag a pin, or focus it and use the arrow keys (Shift moves 10
+pixels), to move it, and press **Delete** or **Remove** to take it off. Add a
+**Note for the session** if you like, then press **Send to session**. The
+session gets one message from you:
+
+```text
+1. At x=<x>, y=<y>: <note>
+<note for the session>
+On capture <id> (evidence packet <id>, <width>x<height>, captured <time>, terminal <id>).
+```
+
+The terminal is named only for a capture of one. The message carries
+what the server wrote and what you typed, never the captured page's
+address. Coordinates are pixels of the capture, from its top left. The
+dialog then says what reached the session, with **Open session**: **Sent to
+<session>**, or **Queued for <session>** while the agent's turn runs, at
+the foot of the dialog with **Close**, the notes read-only; or
+**Delivery uncertain** with the reason, when the session may have it, so
+check before sending again. Uncertain notes keep that result, and post
+once, even after edits you undo. **Not sent** with the reason keeps your
+pins, and **Send to session** tries again as a new message. While notes
+send, the dialog stays open and nothing in it changes. The server refuses, and the
+dialog shows the refusal with your pins kept: more than 20 pins, an empty
+pin note or one over 500 bytes, a note for the session over 2,000 bytes,
+neither a pin nor a note, a pin outside the picture, a capture not retained
+in this session (`run.capture.feedback: capture <id> is not retained in
+this session`), an ended session, and anyone who may not message the
+session. Only a person sends notes this way; the Assistant and connectors
+cannot.
 
 ## When the agent exits
 

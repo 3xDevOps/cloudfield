@@ -225,7 +225,7 @@ func TestGrantGateRefusesWhatTheScopesDoNotCover(t *testing.T) {
 // words it quoted is forgotten too.
 func TestConnectorTurnReplyStaysWithheld(t *testing.T) {
 	w := newIdleWorld(t)
-	w.config = func(c *Config) { c.MemoryStore, c.Rules = StoreMemory{DB: w.db}, w.db }
+	w.configure = func(c *Config) { c.MemoryStore, c.Rules = StoreMemory{DB: w.db}, w.db }
 	w.start()
 	ctx := t.Context()
 	r, err := w.db.AddMemberRule(ctx, store.RuleWrite{Member: w.member, Words: "keep every summary under five lines", Source: "settings",
@@ -243,7 +243,7 @@ func TestConnectorTurnReplyStaysWithheld(t *testing.T) {
 	if got, rerr := w.svc.ConnectorReply(ctx, w.member, done.Reply); rerr != nil || got != want {
 		t.Fatalf("first poll = %q, %v; want %q", got, rerr, want)
 	}
-	if _, err = w.db.ForgetMemoryEntry(ctx, w.member, r.EntryID, 1, memstore.PurgeForget, "dev-a",
+	if _, _, err = w.db.ForgetMemoryEntry(ctx, w.member, r.EntryID, 1, memstore.PurgeForget, "dev-a",
 		func([]memstore.PurgedEntry) error { return nil }); err != nil {
 		t.Fatal(err)
 	}

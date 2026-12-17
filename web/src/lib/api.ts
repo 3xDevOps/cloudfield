@@ -256,7 +256,8 @@ import type {
 } from '@/lib/run-repository-types'
 import type { AssistantAccount, AssistantRule, AssistantSettings, AssistantSettingsParams, AssistantStartParams, AssistantStatus, ViewContext } from '@/lib/assistant-types'
 import { memoryMethods } from '@/lib/api-memory'
-import type { MemberRuleAddParams, MemberRuleEditParams, MemberRuleRead, MemberRuleReadParams, MemberRuleResult, MemberRulesList, MemberRulesListParams, MemberRuleStateParams, MemberRuleUndoResult } from '@/lib/member-rule-types'
+import { drawKinds } from '@/lib/kinds'
+import type { MemberRuleAddParams, MemberRuleEditParams, MemberRuleRead, MemberRuleReadParams, MemberRuleResult, MemberRulesList, MemberRulesListParams, MemberRuleStateParams, MemberRuleUndoResult, RuleRequest } from '@/lib/member-rule-types'
 import type { KnowledgeItemResult, KnowledgeListResult, KnowledgeShowResult, KnowledgeState, KnowledgeSupersedeParams, KnowledgeWriteParams } from '@/lib/knowledge-types'
 import type { SessionHistory, SessionItem, SessionLease } from '@/lib/session-types'
 
@@ -798,6 +799,9 @@ export const api = {
       ...(opts?.steer ? { steer: true } : {}),
       ...opts?.lease,
     }),
+  /** Sends a person's pin notes on a retained capture to its session, as one message from them. */
+  runCaptureFeedback: (params: { run_id: string; evidence_packet_id: string; artifact_id: string; pins: { x: number; y: number; note: string }[]; note?: string; idempotency_key: string }) =>
+    call<RoomPostResult>('run.capture.feedback', params),
   /** Answers at once with the question pending; a `run.side_question` event says when the answer lands. */
   runSideAsk: (runID: string, question: string, idempotencyKey: string, useAssistant = false) =>
     call<{ side_question: SideQuestion }>('run.side.ask', { run_id: runID, question, idempotency_key: idempotencyKey, use_assistant: useAssistant || undefined }).then((r) => r.side_question),
@@ -865,13 +869,15 @@ export const api = {
   assistantMemoryRuleUndo: (id: string) => call<MemberRuleUndoResult>('assistant.memory.rules.undo', { id }),
   assistantMemoryRuleRemove: (id: string) => call<MemberRuleResult>('assistant.memory.rules.remove', { id }),
   assistantMemoryRuleLiftHold: (id: string) => call<MemberRuleResult>('assistant.memory.rules.lift_hold', { id }),
+  assistantMemoryRuleDismiss: (requestID: string) => call<unknown>('assistant.memory.rules.dismiss', { request_id: requestID }),
+  assistantMemoryRuleRequest: (requestID: string) => call<RuleRequest>('assistant.memory.rules.request', { request_id: requestID }),
 
-  assistantItem: (seq: number) => call<{ item: SessionItem }>('assistant.item', { seq }).then((r) => r.item),
+  assistantItem: (seq: number) => call<{ item: SessionItem }>('assistant.item', { seq, kinds: drawKinds }).then((r) => r.item),
   assistantReset: () => call<AssistantStatus>('assistant.reset', {}),
   assistantSettings: (params: AssistantSettingsParams = {}) => call<AssistantSettings>('assistant.settings', params),
   assistantAccount: (agent: string) => call<AssistantAccount>('assistant.account', { agent }),
   assistantHistory: (beforeSeq?: number, limit?: number) =>
-    call<SessionHistory>('assistant.history', { before_seq: beforeSeq, limit }),
+    call<SessionHistory>('assistant.history', { before_seq: beforeSeq, limit, kinds: drawKinds }),
   /** The turn's interrupt for a caller with no session stream, refused while another member holds control. */
   runInterrupt: (runID: string) => call<unknown>('run.interrupt', { run_id: runID }),
   runACPCancel: (runID: string, lease: SessionLease) =>

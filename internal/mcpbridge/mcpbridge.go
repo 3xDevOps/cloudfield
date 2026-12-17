@@ -26,7 +26,7 @@ import (
 
 const (
 	// ServerName is the MCP server name a harness config points at.
-	ServerName = "aether"
+	ServerName = protocol.MCPServer
 )
 
 // Config configures the bridge. The zero value dials coordtransport.SocketPath
@@ -38,6 +38,9 @@ type Config struct {
 	// Assistant serves the member assistant's tool set instead of the run
 	// coordination tools.
 	Assistant bool
+	// Methods, with Assistant, limits the tools to those calling only
+	// these methods.
+	Methods []string
 	// Memory offers the Assistant's memory tools, while -assistant-memory
 	// is on.
 	Memory bool
@@ -72,7 +75,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	srv := mcp.NewServer(&mcp.Implementation{Name: ServerName, Version: version.String()}, opts)
 	if cfg.Assistant {
-		registerAssistantTools(srv, cfg.Socket, cfg.Memory)
+		registerAssistantTools(srv, cfg.Socket, cfg.Methods, cfg.Memory)
 	} else if err := registerTools(ctx, srv, cfg.Socket, g, cli); err != nil {
 		return err
 	} else {

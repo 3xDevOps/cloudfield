@@ -22,13 +22,16 @@ Preconditions:
 
 - **Call a tool.** The prompt `call aether_list_workspaces {}` replies `call aether_list_workspaces: ok`, then one line per content block: `- text: <text, at most 2 KiB>`, or `- image: <MIME type> <bytes> bytes sha256 <hex>`. A tool that answers with an error replies `call <tool>: error` and its blocks.
 - **Call the socket.** `raw workspace.get {"workspace_id":"<ws>"}` replies `raw workspace.get: ok` and the result JSON, cut to 2 KiB. A method the Assistant may not call replies `raw <method>: error: method not found: <method>; allowed methods: ...`.
-- **Several lines.** A prompt may hold several `call` and `raw` lines. They run in order, and the reply holds one block per line. Lines that start with neither word are ignored. A prompt with no such line gets the mock's usual replies (README.md, "The mock agent").
+- **Several lines.** A prompt may hold several `call`, `raw`, `wait` and `options` lines. They run in order, and the reply holds one block per line, sent as each line ends. Lines that start with none of these words are ignored.
+- **Hold the turn.** `wait` holds the turn until it is stopped (`session/cancel`), then replies `wait: cancelled`; the lines after it do not run, and the turn ends `cancelled`.
+- **Session options.** `options` replies `options: <JSON>`, the `_meta` of the `session/new`, `session/resume` or `session/load` that opened the session: the options the server sent the agent.
+- **A prompt the server writes.** A prompt with no line of its own runs the lines of the first entry of `acp-mock-script.json` beside the `acp-mock` binary whose `match` it contains: `[{"match":"<text>","lines":["call ...","wait"]}]`. The file is read when the adapter starts, so a change applies from the next turn. With no file, or no entry that matches, the prompt gets the mock's usual replies (README.md, "The mock agent").
 - **A card.** A call whose method needs the member's approval waits until its card is approved or declined in the dashboard, then replies with the result or the refusal.
 - **Proof.** The reply text is in the Assistant panel and in `assistant.history`. Each `call` is also sent as a tool call titled `mcp__aether__<tool>`.
 
 ## Gotchas
 
-- Code: `internal/acphost/acpmock/assistant.go` (the script), `internal/scheduler/assistant_host.go` (`AETHER_FAKE_ASSISTANT`), `cfv.ts` `launch`/`stack` (the copy into `<run>/data/assistant/<member-id>/install/claude/node_modules/.bin/`).
+- Code: `internal/acphost/acpmock/assistant.go` (the lines and `LoadScript`), `internal/acphost/acpmock/agent/main.go` (where the script file is read), `internal/scheduler/assistant_host.go` (`AETHER_FAKE_ASSISTANT`), `cfv.ts` `launch`/`stack` (the copy into `<run>/data/assistant/<member-id>/install/claude/node_modules/.bin/`).
 - Every turn ends by stopping the adapter, and the next one resumes the conversation in a new process. The scripted Assistant starts the bridge again on `session/new`, `session/resume` and `session/load`, so a tool call works in every turn.
 - `raw` dials the socket named after `--socket` in the bridge's arguments, else `/run/aether-assistant/assistant.sock`, which is the assistant container's own.
 - Side questions (`claude-agent-acp --cli`) are not served by this setup: only `acp-mock` is copied into the install.

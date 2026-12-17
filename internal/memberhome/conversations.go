@@ -196,6 +196,15 @@ func (l *Logins) RemoveConversation(account domain.Account, agent harness.Profil
 	return removeConversation(dir, account.Member, agent, id, since)
 }
 
+// RemoveConversationIn is RemoveConversation for a home the caller opened,
+// such as the member's Assistant home.
+func RemoveConversationIn(home *os.Root, member domain.MemberID, agent harness.Profile, id string, since time.Time) error {
+	if !domain.ValidAgentSessionID(id) || agent.ConversationID == nil || !agent.ConversationID.MatchString(id) {
+		return nil
+	}
+	return removeConversation(home, member, agent, id, since)
+}
+
 func removeConversation(home *os.Root, member domain.MemberID, agent harness.Profile, id string, since time.Time) error {
 	for _, pattern := range agent.ConversationFiles {
 		matches, err := fs.Glob(home.FS(), strings.ReplaceAll(pattern, harness.SessionPlaceholder, id))

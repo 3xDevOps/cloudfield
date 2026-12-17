@@ -337,7 +337,10 @@ func (s *Server) serveAttach(ctx context.Context, member domain.MemberID, st *se
 				req.RunID, string(member), req.ControlSessionID, req.Takeover,
 				req.ControlGeneration,
 				func() error {
-					return checkSteer(ctx, s.cfg.Store, member, run.ID)
+					if err := checkSteer(ctx, s.cfg.Store, member, run.ID); err != nil {
+						return err
+					}
+					return markControl(ctx, s.cfg.Store, member, run.ID)
 				},
 			)
 			if acquireErr != nil {
@@ -572,6 +575,9 @@ func (s *Server) serveAttach(ctx context.Context, member domain.MemberID, st *se
 						return err
 					}
 				} else if err := checkSteer(ctx, s.cfg.Store, member, run.ID); err != nil {
+					return err
+				}
+				if err := markControl(ctx, s.cfg.Store, member, run.ID); err != nil {
 					return err
 				}
 				if err := applyControlReady(false); err != nil {

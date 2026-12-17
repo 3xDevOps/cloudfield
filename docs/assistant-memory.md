@@ -12,7 +12,7 @@ anything".
 ## Turn it on
 
 An admin of the server sets the option on the host and restarts the server
-([Server options](install.md#server-options)):
+([Server options](install.md#server-options), [Upgrading to the Assistant's memory](install.md#upgrading-to-the-assistants-memory)):
 
 ```sh
 sudo cfd-server config set assistant-memory true
@@ -229,7 +229,10 @@ auto-approval) and an index of your active entries, at most 16 KiB in
 all. When everything does not fit, enforced rules are left out first,
 since the server checks them anyway. The server writes it again when the
 Assistant opens a conversation and after a Forget; the Assistant cannot
-edit it.
+edit it. A turn the Assistant starts on its own
+([While you are away](assistant.md#while-you-are-away)) loads none of it:
+the server writes the instructions alone to `CLAUDE.md` and `AGENTS.md`
+and removes `MEMORY.md`, which the next conversation writes again.
 
 ## Privacy
 

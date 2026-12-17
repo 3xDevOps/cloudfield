@@ -16,7 +16,7 @@ const memoryPruneInterval = 24 * time.Hour
 // and scrubs the log, until ctx ends. Readers treat an entry past its date
 // as retired already.
 func expireMemory(ctx context.Context, db *store.DB, prefs *preference.Service) {
-	ticker := time.NewTicker(knowledgeExpiryInterval)
+	ticker := time.NewTicker(sweepInterval)
 	defer ticker.Stop()
 	var pruned time.Time
 	for {

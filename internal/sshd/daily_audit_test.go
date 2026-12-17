@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -54,6 +55,24 @@ func dailyMethodsAudited(t *testing.T) []string {
 		t.Fatalf("daily methods = %v, want every one the tool socket keeps behind assistant-actions", methods)
 	}
 	return methods
+}
+
+// TestDashboardListsEveryDailyMethod: the dashboard's list of the methods
+// a daily record can name, against which its tool map is tested, is the
+// server's.
+func TestDashboardListsEveryDailyMethod(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("../../web/src/lib/assistant-tools/daily-methods.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed []string
+	if err = json.Unmarshal(raw, &listed); err != nil {
+		t.Fatal(err)
+	}
+	if want := dailyMethodsAudited(t); !slices.Equal(listed, want) {
+		t.Fatalf("web/src/lib/assistant-tools/daily-methods.json = %v, want %v", listed, want)
+	}
 }
 
 // TestEveryDailyCardCallIsAuditedWithItsCard: each daily method, and each
@@ -127,5 +146,50 @@ func TestDailyMethodCalledWithoutItsCardRecordsNoCard(t *testing.T) {
 	rows := auditRows(t, off, protocol.MethodRunKill, ViaAssistant)
 	if len(rows) != 1 || rows[0].Approval != "" || rows[0].CardID != "" {
 		t.Fatalf("audit of the Assistant's call from a card with no daily payload = %+v, want one naming no card", rows)
+	}
+}
+
+// TestAnswerReplayWritesNoAuditRow: the Assistant's answer leaves one
+// question.answer audit entry, naming its card; a replay_only call before
+// or after it adds none, and a person's and a connector's own answers are
+// audited.
+func TestAnswerReplayWritesNoAuditRow(t *testing.T) {
+	t.Parallel()
+	e := newDailyEnv(t, true)
+	svc := questionService(t, e)
+	assistant := e.srv.AssistantLocal(e.member.ID)
+	turn := grants.WithVoucher(t.Context(), grants.Voucher{Turn: "entry-1"})
+	id := askOwner(t, svc, e.run.ID, "k1", protocol.CoordQuestionChoice{})
+	answer := protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge", Version: 1, IdempotencyKey: "assistant-answer-k1", RunID: string(e.run.ID)}
+	replay := answer
+	replay.ReplayOnly = true
+	rawReplay, _ := json.Marshal(replay)
+	raw, _ := json.Marshal(answer)
+
+	if _, perr := assistant.Call(turn, protocol.MethodQuestionAnswer, rawReplay); perr == nil {
+		t.Fatal("replay before the answer succeeded")
+	}
+	if _, perr := assistant.Call(answerCardCtx(t, e, "card-1", protocol.AssistantCardRunning, raw, "mail"), protocol.MethodQuestionAnswer, raw); perr != nil {
+		t.Fatalf("answer: %v", perr)
+	}
+	if _, perr := assistant.Call(turn, protocol.MethodQuestionAnswer, rawReplay); perr != nil {
+		t.Fatalf("replay after the answer: %v", perr)
+	}
+	rows := auditRows(t, e, protocol.MethodQuestionAnswer, ViaAssistant)
+	if len(rows) != 1 || rows[0].Approval != store.ApprovalCard || rows[0].CardID != "card-1" {
+		t.Fatalf("Assistant's question.answer audit = %+v, want one entry naming card-1", rows)
+	}
+
+	connector := e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "ChatGPT",
+		[]string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl})
+	for via, caller := range map[string]*Local{ViaDashboard: e.srv.Local(e.member.ID), ViaConnector: connector} {
+		q := askOwner(t, svc, e.run.ID, "k-"+via, protocol.CoordQuestionChoice{})
+		p, _ := json.Marshal(protocol.QuestionAnswerParams{QuestionID: q, OptionID: "merge"})
+		if _, perr := caller.Call(t.Context(), protocol.MethodQuestionAnswer, p); perr != nil {
+			t.Fatalf("%s answer: %v", via, perr)
+		}
+		if rows := auditRows(t, e, protocol.MethodQuestionAnswer, via); len(rows) != 1 {
+			t.Errorf("%s question.answer audit = %+v, want one entry", via, rows)
+		}
 	}
 }

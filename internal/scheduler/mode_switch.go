@@ -143,10 +143,16 @@ func (s *Scheduler) SwitchMode(ctx context.Context, run domain.RunID, actor doma
 	ctx = context.WithoutCancel(ctx)
 	s.publishMode(ctx, entry, actor, events.RunModePayload{Mode: mode, Previous: from, Switching: mode, Reason: "Switching to " + modeName(mode) + "…"})
 	sw := modeSwitch{s: s, c: c, entry: entry, run: r, profile: profile, cid: cid, session: session}
-	// Before either agent stops: a context file that cannot be taken out
-	// refuses the switch with the session as it was. The new mode's open
-	// writes it again.
-	switch err = s.removeContext(run); {
+	// Before anything changes, so that a switch that cannot find the
+	// supervisor stops neither agent; the swap looks again. Then, before
+	// either agent stops: a context file that cannot be taken out refuses the
+	// switch with the session as it was. The new mode's open writes it again.
+	err = s.findSupervisor(ctx, cid)
+	unchanged := errors.As(err, new(noSupervisorError))
+	if err == nil {
+		err = s.removeContext(run)
+	}
+	switch {
 	case err != nil:
 	case mode == domain.LaunchTUI:
 		err = sw.toStandard(ctx)
@@ -169,6 +175,11 @@ func (s *Scheduler) SwitchMode(ctx context.Context, run domain.RunID, actor doma
 	done := events.RunModePayload{Mode: now, Previous: from}
 	if err != nil {
 		err = fmt.Errorf("switch to %s: %w", modeName(mode), err)
+		if unchanged {
+			// A sentence a person reads first, so capitalised, which an
+			// error string may not be.
+			err = fmt.Errorf("%s Detail: %w", "The mode was not switched: Cloudfield could not find this session's supervisor process. The session keeps running in its current mode.", err)
+		}
 		done.Reason = err.Error()
 	}
 	s.publishMode(ctx, entry, actor, done)

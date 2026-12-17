@@ -54,14 +54,16 @@ func (d digestItems) Stale(ctx context.Context, item *store.DigestItem) (string,
 }
 
 func (d digestItems) Sent(ctx context.Context, item *store.DigestItem, results []push.DeviceResult, err error, retrying bool) error {
-	status, detail := pushOutcome(results, err)
-	switch {
-	case status == protocol.WatchStatusDelivered:
-		detail = store.WatchPushSummarized + ": " + detail
-	case retrying:
-		status, detail = protocol.WatchStatusPending, "The digest is tried again in a minute: "+detail
-	}
-	return d.record(ctx, item, status, detail)
+	return d.recordAs(ctx, item, func(w *store.Watch) (string, string) {
+		status, detail := pushOutcome(results, err, followed(w) || w.Held)
+		switch {
+		case status == protocol.WatchStatusDelivered:
+			detail = store.WatchPushSummarized + ": " + detail
+		case retrying:
+			status, detail = protocol.WatchStatusPending, "The digest is tried again in a minute: "+detail
+		}
+		return status, detail
+	})
 }
 
 func (d digestItems) Dropped(ctx context.Context, item *store.DigestItem, reason string) error {
@@ -69,6 +71,12 @@ func (d digestItems) Dropped(ctx context.Context, item *store.DigestItem, reason
 }
 
 func (d digestItems) record(ctx context.Context, item *store.DigestItem, status, detail string) error {
+	return d.recordAs(ctx, item, func(*store.Watch) (string, string) { return status, detail })
+}
+
+// recordAs records item's delivery with the status and detail outcome
+// gives for its watch.
+func (d digestItems) recordAs(ctx context.Context, item *store.DigestItem, outcome func(w *store.Watch) (string, string)) error {
 	n, err := d.s.store.GetWatchNotification(ctx, item.Key)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
@@ -83,5 +91,6 @@ func (d digestItems) record(ctx context.Context, item *store.DigestItem, status,
 	if err != nil {
 		return fmt.Errorf("notice %s: %w", item.Key, err)
 	}
+	status, detail := outcome(w)
 	return d.s.settle(ctx, w, n, store.WatchPushNone, n.PushAttempts, nil, status, detail)
 }
