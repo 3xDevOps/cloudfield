@@ -1,6 +1,8 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useStore } from '@/store'
-import { activeTypers, nextTypingExpiry, typingLabel, typingTtlMs } from '@/store/typing'
+import { applyEvent } from '@/store/sync'
+import { activeTypers, nextTypingExpiry, typingActiveMs, typingLabel, typingTtlMs } from '@/store/typing'
+import { alice, bob, run, runRecords, serverInfo, workspace } from '@/test/fixtures'
 
 describe('typingLabel', () => {
   it('names up to three people like Discord and then says several', () => {
@@ -14,16 +16,28 @@ describe('typingLabel', () => {
 
 describe('typing entries', () => {
   beforeEach(() => {
-    useStore.setState({ typing: {} })
+    vi.useFakeTimers({ now: 1_000 })
+    useStore.setState({ typing: {}, info: serverInfo, runs: runRecords(run()), workspaces: { [workspace.id]: workspace }, members: { [bob.id]: bob } })
   })
 
-  it('expires an entry a few seconds after the last signal and renews it on the next', () => {
+  afterEach(() => {
+    useStore.setState({ typing: {} })
+    vi.useRealTimers()
+  })
+
+  it('keeps a resting draft through renewals without keeping the activity glow', () => {
     const { noteTyping } = useStore.getState()
-    noteTyping('run_1', 'bob', 1_000)
-    expect(activeTypers(useStore.getState().typing.run_1, 1_000 + typingTtlMs - 1, 'me')).toEqual(['bob'])
-    expect(activeTypers(useStore.getState().typing.run_1, 1_000 + typingTtlMs, 'me')).toEqual([])
-    noteTyping('run_1', 'bob', 4_000)
-    expect(activeTypers(useStore.getState().typing.run_1, 1_000 + typingTtlMs, 'me')).toEqual(['bob'])
+    const entries = () => useStore.getState().typing.run_1
+    noteTyping('run_1', 'bob', Date.now(), 'draft')
+    expect(nextTypingExpiry(entries(), Date.now())).toBe(1_000 + typingActiveMs)
+    vi.advanceTimersByTime(typingActiveMs)
+    noteTyping('run_1', 'bob', Date.now(), 'draft', true)
+    expect(entries()?.bob?.activeUntil).toBeLessThanOrEqual(Date.now())
+    expect(nextTypingExpiry(entries(), Date.now())).toBe(Date.now() + typingTtlMs)
+    vi.advanceTimersByTime(typingTtlMs - 1)
+    expect(activeTypers(entries(), Date.now(), 'me')).toEqual(['bob'])
+    vi.advanceTimersByTime(1)
+    expect(entries()).toBeUndefined()
   })
 
   it('never lists the local member and keeps the longest typist first', () => {
@@ -47,18 +61,47 @@ describe('typing entries', () => {
     expect(Object.keys(useStore.getState().typing.run_2 ?? {})).toEqual(['bob'])
   })
 
-  it('sweeps lapsed entries of every run on the next signal', () => {
-    const { noteTyping } = useStore.getState()
-    noteTyping('run_1', 'bob', 1_000)
-    noteTyping('run_2', 'amy', 1_000 + typingTtlMs + 1)
-    expect(Object.keys(useStore.getState().typing)).toEqual(['run_2'])
+  it('ignores self echoes, keeps drafts through room traffic, and drops stale text on a legacy signal', async () => {
+    const event = { id: 'x', seq: 0, time: '', workspace_id: workspace.id, run_id: 'run_1', actor_id: bob.id, type: 'run.typing', payload: { text: 'in progress', idle: true } }
+    await applyEvent(useStore, { ...event, actor_id: alice.id })
+    expect(useStore.getState().typing).toEqual({})
+    await applyEvent(useStore, event)
+    await applyEvent(useStore, { ...event, type: 'workspace.room_message', payload: { kind: 'comment' } })
+    expect(useStore.getState().typing.run_1?.[bob.id]).toMatchObject({ text: 'in progress', activeUntil: 0 })
+    await applyEvent(useStore, { ...event, payload: {} })
+    expect(useStore.getState().typing.run_1?.[bob.id]?.text).toBe('')
+    vi.advanceTimersByTime(6_000)
+    expect(useStore.getState().typing.run_1).toBeUndefined()
   })
 
-  it('reports when the next entry lapses', () => {
-    const { noteTyping } = useStore.getState()
-    noteTyping('run_1', 'bob', 1_000)
-    noteTyping('run_1', 'amy', 2_000)
-    expect(nextTypingExpiry(useStore.getState().typing.run_1, 1_500)).toBe(1_000 + typingTtlMs)
-    expect(nextTypingExpiry(undefined, 0)).toBeUndefined()
+  it('keeps the last edited tab visible through renewals and stops from another tab', async () => {
+    const event = { id: 'x', seq: 0, time: '', workspace_id: workspace.id, run_id: 'run_1', actor_id: bob.id, type: 'run.typing' }
+    await applyEvent(useStore, { ...event, payload: { source_id: 'desktop', text: 'first' } })
+    await applyEvent(useStore, { ...event, payload: { source_id: 'phone', text: 'second' } })
+    await applyEvent(useStore, { ...event, payload: { source_id: 'desktop', text: 'first', idle: true } })
+    expect(useStore.getState().typing.run_1?.[bob.id]?.text).toBe('second')
+    await applyEvent(useStore, { ...event, payload: { source_id: 'desktop', stopped: true } })
+    expect(useStore.getState().typing.run_1?.[bob.id]?.text).toBe('second')
+    await applyEvent(useStore, { ...event, payload: { source_id: 'phone', stopped: true } })
+    expect(useStore.getState().typing.run_1).toBeUndefined()
+  })
+
+  it('does not carry a preview across a gap that could have missed a stop', () => {
+    const { noteTyping, setConnection } = useStore.getState()
+    setConnection('live')
+    noteTyping('run_1', bob.id, Date.now(), 'not sent')
+    setConnection('offline')
+    setConnection('live')
+    expect(useStore.getState().typing).toEqual({})
+  })
+
+  it('forgets previews when access or identity changes', () => {
+    const { noteTyping, setWorkspaces } = useStore.getState()
+    noteTyping('run_1', bob.id, Date.now(), 'private to this session')
+    setWorkspaces([])
+    expect(useStore.getState().typing).toEqual({})
+    noteTyping('run_2', bob.id, Date.now(), 'another draft')
+    useStore.setState({ info: { ...serverInfo, member: bob } })
+    expect(useStore.getState().typing).toEqual({})
   })
 })

@@ -2,37 +2,61 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
+	"fmt"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
+	"github.com/3xDevOps/cloudfield/internal/contextlevel"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // contextLevel is what the memory tools read about the context a call
-// runs in: its stored level, which a read or search lowers, whether it is
-// a wake turn, and the workspaces whose text it read.
+// runs in: its stored level and whether it is a wake turn.
 type contextLevel interface {
 	Of(ctx context.Context) (protocol.ContextLevel, error)
-	Lower(ctx context.Context, l protocol.ContextLevel) error
 	// Wake is the id of the wake turn the call runs in; ok is false in a
 	// conversation.
 	Wake(ctx context.Context) (id string, ok bool)
-	Workspaces(ctx context.Context) ([]domain.WorkspaceID, error)
 }
 
-// unknownContext stores no level, so every context counts as outside and
-// every write it makes is kept apart.
-type unknownContext struct{}
-
-func (unknownContext) Of(context.Context) (protocol.ContextLevel, error) {
-	return protocol.ContextLevelOutside, nil
+// socketLevel is the context the tool socket srv keeps, read when a call
+// runs. A socket that keeps none or does not gate on it, a conversation
+// marked as one that read outside text, and a context with no stored state
+// count as outside.
+type socketLevel struct {
+	s   *Service
+	srv *tools.Server
 }
 
-func (unknownContext) Lower(context.Context, protocol.ContextLevel) error { return nil }
+func (l *socketLevel) current(ctx context.Context) (contextlevel.State, error) {
+	if l.srv.Levels == nil || !l.srv.LevelGate || l.srv.Marked != nil && l.srv.Marked(ctx) {
+		return contextlevel.Unknown, nil
+	}
+	st, err := l.srv.Levels.Current(ctx, l.srv.Ref())
+	if err != nil {
+		return contextlevel.Unknown, fmt.Errorf("read this conversation's context level: %w", err)
+	}
+	return st, nil
+}
 
-func (unknownContext) Wake(context.Context) (string, bool) { return "", false }
+func (l *socketLevel) Of(ctx context.Context) (protocol.ContextLevel, error) {
+	st, err := l.current(ctx)
+	return protocolLevel(st), err
+}
 
-func (unknownContext) Workspaces(context.Context) ([]domain.WorkspaceID, error) { return nil, nil }
+func protocolLevel(st contextlevel.State) protocol.ContextLevel {
+	if !st.Level.Valid() {
+		return protocol.ContextLevelOutside
+	}
+	return protocol.ContextLevel(st.Level.String())
+}
+
+func (l *socketLevel) Wake(context.Context) (string, bool) {
+	if l.srv.Levels == nil {
+		return "", false
+	}
+	ref := l.srv.Ref()
+	return ref.Wake, ref.Kind == contextlevel.KindWake
+}
 
 // levelRank orders the levels, outside lowest; an unknown level ranks as
 // outside.
@@ -48,16 +72,4 @@ func levelRank(l protocol.ContextLevel) int {
 		return 1
 	}
 	return 0
-}
-
-// memoryLevel is the level field a memory read or search result carries;
-// a result without one is outside.
-func memoryLevel(result json.RawMessage) protocol.ContextLevel {
-	var r struct {
-		Level protocol.ContextLevel `json:"level"`
-	}
-	if json.Unmarshal(result, &r) != nil || levelRank(r.Level) == 0 {
-		return protocol.ContextLevelOutside
-	}
-	return r.Level
 }

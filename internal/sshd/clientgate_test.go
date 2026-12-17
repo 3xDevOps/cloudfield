@@ -291,7 +291,7 @@ func TestClientVersionGateStreams(t *testing.T) {
 	for _, name := range []string{
 		protocol.SubsystemEvents, protocol.SubsystemAttach, protocol.SubsystemTerminal, protocol.SubsystemSync,
 		protocol.SubsystemACP, protocol.SubsystemAssistant, protocol.SubsystemRunSSH,
-		protocol.SubsystemDevBrowser, protocol.SubsystemDevArtifact,
+		protocol.SubsystemDevBrowser, protocol.SubsystemDevPreview, protocol.SubsystemDevArtifact,
 	} {
 		t.Run(name, func(t *testing.T) {
 			ch, reqs, err := client.OpenChannel("session", nil)

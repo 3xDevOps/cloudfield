@@ -91,8 +91,8 @@ func TestHeldMessagesWaitForTheAgentWhenTheNewSandboxRunsAShell(t *testing.T) {
 }
 
 // The message riding the command of a new sandbox's agent is not offered to
-// be taken back while that sandbox starts, as the session no longer holds
-// it, and is again once the start fails and the session holds it again.
+// be taken back while that sandbox starts, as it is taken for the agent,
+// and is again once the start fails and the session holds it again.
 func TestTheBootMessageIsNotHeldWhileItsSandboxStarts(t *testing.T) {
 	t.Parallel()
 	e, run := bootEnv(t)
@@ -112,7 +112,7 @@ func TestTheBootMessageIsNotHeldWhileItsSandboxStarts(t *testing.T) {
 	case <-time.After(waitTimeout):
 		t.Fatal("the new sandbox was never created")
 	}
-	waitCause(t, e.testEnv, id, "", store.AgentQueued)
+	waitCause(t, e.testEnv, id, "", store.AgentTaken)
 	if err := takeBack(); !errors.Is(err, store.ErrConflict) {
 		close(fail)
 		t.Fatalf("take back while the message rides the boot = %v; want it refused", err)

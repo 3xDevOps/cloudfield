@@ -10,7 +10,7 @@ import { api } from '@/lib/api'
 import { closeBusyText, closeChangedText, closeState, readCloseCheck } from '@/lib/close-check'
 import { canResumeEnded, closeCommand, completable, endWaits, runCommands, useCommandRunner, type Command } from '@/lib/commands'
 import { handOverFocus } from '@/lib/hooks'
-import { awaitsCompletion, memberName, outcomeHeld } from '@/lib/needs-you'
+import { awaitsCompletion, keptCheckout, memberName, outcomeHeld } from '@/lib/needs-you'
 import { useCanResume } from '@/lib/resume'
 import { plainReason } from '@/lib/reasons'
 import { closedWork, finishedReason, notFinishedYet, runLabel } from '@/lib/status'
@@ -41,7 +41,7 @@ export function FinishBox({ run, className }: { run: RunRecord; className?: stri
   const cap = useCapability()
   const self = useSelf(run.workspace_id)
   const stale = useStale()
-  const canResume = useCanResume(run)
+  const canResume = useCanResume(run) && run.status !== 'merged' && !keptCheckout(run)
   // The sandbox line and the header show the end; an ended session's end that waits takes Resume, so its outcome stands meanwhile.
   if (run.sandbox?.state === 'ending' && !(isTerminal(run.status) && endWaits(run.sandbox))) return null
   // The box shows with the session, so what the agent left is open.

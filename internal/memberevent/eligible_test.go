@@ -2,6 +2,7 @@ package memberevent
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,7 @@ import (
 type wakeFixture struct {
 	t      *testing.T
 	ctx    context.Context
+	path   string
 	db     *store.DB
 	rec    *Recorder
 	ws     *domain.Workspace
@@ -32,7 +34,8 @@ func newWakeFixture(t *testing.T) *wakeFixture {
 	t.Helper()
 	f := &wakeFixture{t: t, ctx: context.Background(), now: time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC),
 		levels: map[string]string{KindQuestion: "own", KindInput: "own", KindStall: "server", KindReport: "own"}}
-	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	f.path = filepath.Join(t.TempDir(), "aether.db")
+	db, err := storetest.Open(f.path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -459,5 +462,110 @@ func TestOnlyAUsageLimitHoldEndsByTime(t *testing.T) {
 		if got := Holds(&store.WakeHold{Reason: reason, Until: &past}, now); got != want {
 			t.Errorf("%s hold that ended an hour ago holds = %v; want %v", reason, got, want)
 		}
+	}
+}
+
+// writeSignal is a store that signals at as each event write begins.
+type writeSignal struct {
+	*store.DB
+	at chan<- struct{}
+}
+
+func (w writeSignal) RecordMemberEvent(ctx context.Context, e *store.MemberEvent) (bool, error) {
+	w.at <- struct{}{}
+	return w.DB.RecordMemberEvent(ctx, e)
+}
+
+// A report is moved past by the session's status sequence number, however
+// its recording and the session's status change share the writer: the
+// next reading settles it, and a turn starts nothing for it.
+func TestAReportRecordedWhileTheStatusChangesIsMovedPast(t *testing.T) {
+	t.Parallel()
+	for name, reading := range map[string]bool{"turn": false, "reading, then turn": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newWakeFixture(t)
+			f.rec.Now = time.Now
+			if _, err := f.db.UpdateRunStatus(f.ctx, f.run.ID, domain.RunNeedsAttention, domain.BlockedReasonPrefix+"the tests need a database", "", nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			read, err := f.db.GetRun(f.ctx, f.run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			need := domain.ReportNeed(read.ID, read.StatusSeq)
+			raw, err := sql.Open("sqlite", "file:"+f.path+"?_pragma=busy_timeout(5000)")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = raw.Close() })
+			writer, err := raw.Conn(f.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = writer.ExecContext(f.ctx, "BEGIN IMMEDIATE"); err != nil {
+				t.Fatal(err)
+			}
+			at := make(chan struct{}, 1)
+			f.rec.Store = writeSignal{DB: f.db, at: at}
+			changed, recorded := make(chan error, 1), make(chan error, 1)
+			go func() {
+				_, uerr := f.db.UpdateRunStatus(f.ctx, f.run.ID, domain.RunRunning, "", "", nil, nil)
+				changed <- uerr
+			}()
+			time.Sleep(50 * time.Millisecond)
+			go func() {
+				recorded <- f.rec.Record(f.ctx, Event{Member: f.member, NeedKey: need, Kind: KindReport, Run: read})
+			}()
+			select {
+			case <-at:
+			case err = <-recorded:
+				t.Fatalf("recording while another writer holds the database = %v; want it writing the event", err)
+			}
+			time.Sleep(50 * time.Millisecond)
+			select {
+			case err = <-changed:
+				t.Fatalf("status change while another writer holds the database = %v; want it waiting", err)
+			case err = <-recorded:
+				t.Fatalf("recording while another writer holds the database = %v; want it waiting", err)
+			default:
+			}
+			if _, err = writer.ExecContext(f.ctx, "ROLLBACK"); err != nil {
+				t.Fatal(err)
+			}
+			if err = <-changed; err != nil {
+				t.Fatal(err)
+			}
+			if err = <-recorded; err != nil {
+				t.Fatal(err)
+			}
+			_ = writer.Close()
+			e, err := f.db.GetMemberEvent(f.ctx, f.member, need)
+			if err != nil || e.BatchID == "" {
+				t.Fatalf("report's event = %+v, %v; want recorded in a batch", e, err)
+			}
+			later := time.Now().Add(time.Hour)
+			if reading {
+				if err = f.db.SettleGoneRunNeeds(f.ctx, f.member, f.run.ID, nil, later); err != nil {
+					t.Fatal(err)
+				}
+				if got := f.event(need); got == nil || got.State != store.MemberEventHandled {
+					t.Fatalf("report after a reading of the session that moved past it = %+v; want handled", got)
+				}
+			}
+			if _, err = f.db.CloseWakeBatches(f.ctx, later); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = f.db.ClaimWake(f.ctx, e.BatchID, later); err != nil {
+				t.Fatal(err)
+			}
+			start, err := f.db.StartWake(f.ctx, e.BatchID, later, 100)
+			if err != nil || start.Started || start.State != store.WakeSkipped {
+				t.Fatalf("turn for a report the session moved past = %+v, %v; want skipped, nothing started", start, err)
+			}
+			if got := f.event(need); got == nil || got.State != store.MemberEventHandled {
+				t.Fatalf("report the session moved past = %+v; want handled", got)
+			}
+		})
 	}
 }

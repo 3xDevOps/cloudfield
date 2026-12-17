@@ -3,6 +3,7 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -44,18 +45,26 @@ func (s *Server) presenceTyping(ctx context.Context, member domain.MemberID, par
 	if perr != nil {
 		return nil, perr
 	}
+	if len(p.SourceID) > 64 {
+		return nil, invalidParams("source_id exceeds 64 bytes")
+	}
+	if len(p.Text) > protocol.CollaborationMaxBodyBytes {
+		return nil, invalidParams(fmt.Sprintf("text exceeds %d bytes", protocol.CollaborationMaxBodyBytes))
+	}
 	run, err := s.cfg.Store.GetRun(ctx, domain.RunID(p.RunID))
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	if s.cfg.Runs != nil && !p.Stopped {
+	if p.Stopped {
+		p.Text, p.Idle = "", false
+	} else if !p.Idle && s.cfg.Runs != nil {
 		s.cfg.Runs.NoteTyping(run.ID)
 	}
 	if _, err := s.cfg.Bus.Publish(ctx, events.Event{
 		WorkspaceID: run.WorkspaceID,
 		RunID:       run.ID,
 		ActorID:     member,
-		Payload:     events.TypingPayload{Stopped: p.Stopped},
+		Payload:     events.TypingPayload{SourceID: p.SourceID, Text: p.Text, Idle: p.Idle, Stopped: p.Stopped},
 	}); err != nil {
 		return nil, rpcError(err)
 	}

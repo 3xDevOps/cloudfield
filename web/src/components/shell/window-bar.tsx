@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Copy, Minus, Square, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import type { PreviewBridge } from '@/routes/browser/preview-host'
 
 export type DesktopControls = {
   minimize: () => void
@@ -15,6 +16,7 @@ export type DesktopControls = {
 /** What `desktop/preload.js` puts on `window`. */
 export type AetherDesktop = {
   platform: string
+  preview?: PreviewBridge
   /** Absent on darwin, where the native traffic lights are kept. */
   controls?: DesktopControls
   /** No leading "v"; a dev-built shell reports the manifest's "0.1.0". */

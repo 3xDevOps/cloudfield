@@ -236,7 +236,7 @@ export function plainNeedsInputAction(run: RunRecord): PrimaryAction {
 }
 
 /** The branch whose checkout the server keeps for the session, which Resume takes up and Discard deletes. */
-const keptCheckout = (run: Pick<Run, 'publish_refusals'>) => run.publish_refusals?.find((refusal) => refusal.outcome === 'checkout-kept' && refusal.kept)
+export const keptCheckout = (run: Pick<Run, 'publish_refusals'>) => run.publish_refusals?.find((refusal) => refusal.outcome === 'checkout-kept' && refusal.kept)
 
 // A request can open in a running turn, which moves no status.
 const requestOpened = (run: RunRecord) => run.needs_you_since

@@ -393,13 +393,9 @@ type fakeRuns struct {
 	// NoteUse was told a person used.
 	connected    []domain.RunID
 	used         []domain.RunID
+	typed        []domain.RunID
 	loginProblem string
 	err          error
-	addr         string
-	addrErr      error
-	addrStarted  chan<- struct{}
-	addrRelease  <-chan struct{}
-	addrCanceled chan<- struct{}
 	// sandboxes are the runs Sandbox reports as other than awake.
 	sandboxes map[domain.RunID]scheduler.SandboxState
 	// building, when set, holds WakeRun and Resume until it is closed.
@@ -425,6 +421,7 @@ type fakeRuns struct {
 	// failAdmitted, when set with admitInto, fails a launch after its run
 	// row is written.
 	failAdmitted    error
+	containerAddr   string
 	terminalAddr    string
 	terminalAddrErr error
 	terminalStopErr error
@@ -480,6 +477,7 @@ type fakeRuns struct {
 	acpPending     map[domain.RunID][]acphost.Request
 	sudo           map[domain.RunID][]domain.RunInputRequest
 	readImage      func(context.Context, domain.RunID, string) ([]byte, string, error)
+	readACPImage   func(domain.RunID, string) ([]byte, string, error)
 	// whileTerminalStopped, when set, runs inside WithStoppedTerminal
 	// before its callback.
 	whileTerminalStopped func()
@@ -717,35 +715,15 @@ func (f *fakeRuns) LaunchWithOptions(ctx context.Context, workspace domain.Works
 	return run, nil
 }
 
-func (f *fakeRuns) ContainerAddr(ctx context.Context, run domain.RunID) (string, error) {
+func (f *fakeRuns) ContainerAddr(_ context.Context, run domain.RunID) (string, error) {
 	if err := f.record(fmt.Sprintf("container-addr:%s", run)); err != nil {
 		return "", err
 	}
 	f.mu.Lock()
-	started, release, canceled := f.addrStarted, f.addrRelease, f.addrCanceled
-	f.mu.Unlock()
-	if release != nil {
-		select {
-		case started <- struct{}{}:
-		default:
-		}
-		select {
-		case <-release:
-		case <-ctx.Done():
-			select {
-			case canceled <- struct{}{}:
-			default:
-			}
-			return "", ctx.Err()
-		}
-	}
-	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.addrErr != nil {
-		return "", f.addrErr
-	}
-	return f.addr, nil
+	return f.containerAddr, nil
 }
+
 func (f *fakeRuns) TerminalContainerAddr(_ context.Context, member domain.MemberID) (string, error) {
 	if err := f.record(fmt.Sprintf("terminal-container-addr:%s", member)); err != nil {
 		return "", err
@@ -762,22 +740,6 @@ func (f *fakeRuns) setTerminalAddr(addr string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.terminalAddr = addr
-}
-func (f *fakeRuns) setAddr(addr string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.addr = addr
-}
-func (f *fakeRuns) blockContainerAddr() (<-chan struct{}, chan struct{}, <-chan struct{}) {
-	started := make(chan struct{}, 1)
-	release := make(chan struct{})
-	canceled := make(chan struct{}, 1)
-	f.mu.Lock()
-	f.addrStarted = started
-	f.addrRelease = release
-	f.addrCanceled = canceled
-	f.mu.Unlock()
-	return started, release, canceled
 }
 
 func (f *fakeRuns) Kill(_ context.Context, run domain.RunID, actor domain.MemberID) error {
@@ -1007,7 +969,11 @@ func (f *fakeRuns) uses() []domain.RunID {
 	return slices.Clone(f.used)
 }
 
-func (f *fakeRuns) NoteTyping(domain.RunID) {}
+func (f *fakeRuns) NoteTyping(run domain.RunID) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.typed = append(f.typed, run)
+}
 
 func (f *fakeRuns) Cause(domain.RunID, domain.RunActivity) events.RunStatusCause { return "" }
 func (f *fakeRuns) InputOpened(run domain.RunID) map[domain.RunInputRequest]time.Time {
@@ -1079,6 +1045,10 @@ func (f *fakeRuns) setPaused(run domain.RunID, paused bool) {
 
 func (f *fakeRuns) Inject(_ context.Context, run domain.RunID, actor domain.MemberID, prompt domain.AgentPrompt, _ bool, _ func(error)) (string, error) {
 	return "", f.record(fmt.Sprintf("inject:%s:%s:%s", run, actor, prompt.TextWithAttachments()))
+}
+
+func (f *fakeRuns) ReadACPImage(run domain.RunID, id string) ([]byte, string, error) {
+	return f.readACPImage(run, id)
 }
 
 func (f *fakeRuns) ReadImage(ctx context.Context, run domain.RunID, reference string) ([]byte, string, error) {

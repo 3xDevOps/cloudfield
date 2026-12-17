@@ -101,6 +101,12 @@ describe('rule chip', () => {
     expect(screen.getByText('**/migrations/**')).toBeTruthy()
   })
 
+  it.each(['server', 'person'])('a rule parked at level %s says only how to save it', async (level) => {
+    render(<RuleChip screen={parked('prs-1', level)} />)
+    expect(screen.getByText('Not saved yet: tap Save rule to keep it.')).toBeTruthy()
+    expect(await screen.findByText(words)).toBeTruthy()
+  })
+
   it.each([
     ['temporary', 'Not saved yet: this is a temporary conversation.'],
     ['memory_off', 'Not saved yet: memory is off.'],

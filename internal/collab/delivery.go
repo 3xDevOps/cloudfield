@@ -110,14 +110,8 @@ func (s *Service) deliver(ctx context.Context, msg *store.RoomMessage, actor *do
 			}
 			return err
 		}
-		target := permissions.RunTarget(freshRun, ws.SteerOthers)
-		if freshRun.Protected && permissions.Check(permissions.Steer, permissions.ActorOf(freshActor), target) != nil {
-			protected := store.ProtectedFailure
-			revoked = &protected
-			return nil
-		}
-		if denied := permissions.Check(permissions.Steer, permissions.ActorOf(freshActor), target); denied != nil {
-			revoked = &store.RoomMessageFailure{Code: "steer_denied", Message: denied.Error()}
+		if denied := store.SteerFailure(permissions.ActorOf(freshActor), permissions.RunTarget(freshRun, ws.SteerOthers)); denied != nil {
+			revoked = denied
 			return nil
 		}
 		// The initial values are retained only for low-level test injectors;
@@ -176,6 +170,11 @@ func handoffFailure(id string, err error) *store.RoomMessageFailure {
 	if errors.Is(err, store.ErrProtected) {
 		protected := store.ProtectedFailure
 		return &protected
+	}
+	var refused *store.SteerRefusedError
+	if errors.As(err, &refused) {
+		failure := refused.Failure
+		return &failure
 	}
 	if errors.Is(err, acphost.ErrNotTaken) {
 		slog.Warn("collab: hand a message to the agent", "message", id, "error", err)
@@ -413,8 +412,9 @@ func (s *Service) recordQueued(ctx context.Context, msg *store.RoomMessage) erro
 
 // HoldChanged stores why run's session holds each of messages now, after
 // the session let them go or holds them for another reason, and publishes
-// each that changed: one let go has no cause. A message not recorded as
-// queued yet is left to recordQueued.
+// each that changed: one let go has no cause, and one taken for the agent
+// is published as it reads. A message not recorded as queued yet is left
+// to recordQueued.
 func (s *Service) HoldChanged(run domain.RunID, messages []string) error {
 	held, ok := s.cfg.Store.(store.OpenRoomRequestStore)
 	if !ok || s.cfg.Awaiting == nil {
@@ -429,6 +429,12 @@ func (s *Service) HoldChanged(run domain.RunID, messages []string) error {
 		msg, err := s.cfg.Store.GetRoomMessage(ctx, id)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("collab: read held message %s: %w", id, err))
+			continue
+		}
+		if msg.State == store.RoomMessageSent && msg.AgentDelivery == store.AgentTaken {
+			if err = s.publishMessage(ctx, msg); err != nil {
+				errs = append(errs, fmt.Errorf("collab: publish message %s taken for the agent: %w", id, err))
+			}
 			continue
 		}
 		cause := s.cfg.Awaiting(run, id)

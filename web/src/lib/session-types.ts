@@ -181,6 +181,25 @@ export interface SessionScreen {
   rule_id?: string
   rule?: SessionScreenRule
   memory?: SessionScreenMemory
+  /** recommend: its one question; order: its questions in order, each with its line in lines. */
+  question_ids?: string[]
+  lines?: string[]
+  /** recommend: the option id, or 'none', and the question's version it was recommended at. */
+  option?: string
+  version?: number
+  /** open: what the button opens, its label (empty: the target's own), and a pr target's link as the server read it. */
+  target?: SessionScreenTarget
+  label?: string
+  url?: string
+}
+
+export interface SessionScreenTarget {
+  kind: 'session' | 'pr' | 'page' | 'question'
+  run?: string
+  view?: string
+  page?: string
+  workspace?: string
+  question?: string
 }
 
 /** What the rule chip shows: a saved rule's words and the server's
@@ -309,6 +328,8 @@ export interface SessionStreamAck {
   control_generation?: number
   code?: number
   error?: string
+  /** Names a refusal whose `error` is a sentence written for a person. */
+  reason?: string
 }
 
 /** Carried by run.input.answer, run.acp.cancel and run.acp.set_option. */

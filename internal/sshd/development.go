@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 
 	"github.com/3xDevOps/cloudfield/internal/control"
@@ -107,39 +108,62 @@ func registerDevelopment[T any](method string) {
 	})
 }
 
+// A member who can steer but cannot use the run's login may still forward
+// an exposed port. Distinguish that denial from any other admission failure.
+type runLoginDenied struct{ error }
+
+func (e runLoginDenied) Unwrap() error { return e.error }
+
 func (s *Server) developmentAuthority(ctx context.Context, member domain.MemberID, runID string) (*domain.Run, control.Principal, func(context.Context) error, error) {
+	return s.developmentAccess(ctx, member, runID, false)
+}
+
+func (s *Server) developmentAccess(ctx context.Context, member domain.MemberID, runID string, ownerOnly bool) (*domain.Run, control.Principal, func(context.Context) error, error) {
 	principal := control.Principal{Kind: control.PrincipalMember, MemberID: member}
+	if fromAssistant(ctx) {
+		principal.Kind = control.PrincipalAssistant
+	}
 	if runID == "" {
 		return nil, principal, nil, invalidParams("run_id is required")
 	}
 	// Removing a member also drops the account shares it held, so a removal
 	// committed between these reads fails the share check. The member is
 	// read again on any failure so a removal is never reported as lost steer.
-	authorize := func(ctx context.Context) error {
+	check := func(ctx context.Context) (*domain.Run, error) {
 		if err := s.checkMember(ctx, member); err != nil {
-			return err
+			return nil, err
 		}
 		err := checkSteer(ctx, s.cfg.Store, member, domain.RunID(runID))
 		var current *domain.Run
 		if err == nil {
 			current, err = s.cfg.Store.GetRun(ctx, domain.RunID(runID))
 		}
+		if err == nil && ownerOnly && current.MemberID != member {
+			err = &protocol.Error{Code: protocol.CodeDenied, Message: "only the session owner can connect a local preview"}
+		}
 		if err == nil {
 			err = fallback.ResolveRunLogin(ctx, s.cfg.Store, member, current, nil)
+			if errors.Is(err, permissions.ErrDenied) {
+				err = runLoginDenied{err}
+			}
 		}
 		if err != nil {
 			if memberErr := s.checkMember(ctx, member); memberErr != nil {
-				return memberErr
+				return nil, memberErr
 			}
 		}
-		return err
+		return current, err
 	}
-	if err := authorize(ctx); err != nil {
+	run, err := check(ctx)
+	if err != nil {
 		return nil, principal, nil, err
 	}
 	if s.cfg.Services.Development == nil {
 		return nil, principal, nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "development service unavailable"}
 	}
-	run, err := s.cfg.Store.GetRun(ctx, domain.RunID(runID))
-	return run, principal, authorize, err
+	authorize := func(ctx context.Context) error {
+		_, err := check(ctx)
+		return err
+	}
+	return run, principal, authorize, nil
 }

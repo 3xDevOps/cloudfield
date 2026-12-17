@@ -43,8 +43,12 @@ func browserIncarnation(status browser.Status) string {
 	return ""
 }
 
-func (s *Scheduler) bindBrowserInput(id domain.RunID, status browser.Status, client *browser.Client) error {
-	manager := s.developmentState().manager
+func (s *Scheduler) bindBrowserInput(id domain.RunID, status browser.Status, client browserEndpoint) error {
+	d := s.developmentState()
+	if _, local := client.(*browser.Preview); local {
+		return d.bindPreviewInput(s.cfg.Control, id, status.SessionID)
+	}
+	manager := d.manager
 	return s.cfg.Control.BindSurfaceCleanup(string(id), browserSurface(status.SessionID), func() error {
 		// Authority cleanup outlives the triggering request. The client bounds
 		// it, and the companion serializes it behind already admitted work.
@@ -114,17 +118,24 @@ func (s *Scheduler) developmentBrowser(ctx context.Context, id domain.RunID, p c
 		return nil, liveErr
 	}
 	d := s.developmentState()
+	if p.Kind == control.PrincipalAssistant && d.preview(id) != nil {
+		return nil, ErrDesktopPreview
+	}
 	if method == protocol.MethodDevBrowserStatus {
 		var req protocol.DevBrowserStatusParams
 		if err := decodeDevelopment(raw, &req); err != nil {
 			return nil, err
 		}
-		out := protocol.DevBrowserStatusResult{DevCapability: protocol.DevCapability{Available: d.reason == nil}, State: "not_started"}
-		if d.reason != nil {
+		available := d.reason == nil || d.preview(id) != nil
+		out := protocol.DevBrowserStatusResult{DevCapability: protocol.DevCapability{Available: available}, State: "not_started"}
+		if !available {
 			out.Reason = d.reason.Error()
 			return out, nil
 		}
-		status, client, err := s.browserClient(ctx, live, false)
+		status, client, err := s.activeBrowser(ctx, live, p, false)
+		if errors.Is(err, ErrDesktopPreview) {
+			return nil, err
+		}
 		out.SessionID = browserIncarnation(status)
 		if status.State != "" {
 			out.State = status.State
@@ -148,16 +159,13 @@ func (s *Scheduler) developmentBrowser(ctx context.Context, id domain.RunID, p c
 		out.Reason = err.Error()
 		return out, nil
 	}
-	if d.reason != nil {
-		return nil, d.reason
-	}
 	lock := d.lock(id)
 	lock.Lock()
 	defer lock.Unlock()
 	if method == protocol.MethodDevBrowserOpen {
 		return s.openDevelopmentBrowser(ctx, live, p, raw, auth)
 	}
-	status, client, browserErr := s.browserClient(ctx, live, false)
+	status, client, browserErr := s.activeBrowser(ctx, live, p, false)
 	if browserErr != nil {
 		if method == protocol.MethodDevBrowserReset && errors.Is(browserErr, browser.ErrUnavailable) && browserIncarnation(status) != "" {
 			return s.restartDevelopmentBrowser(ctx, live, p, raw, browserIncarnation(status), auth)
@@ -465,7 +473,7 @@ func (s *Scheduler) openDevelopmentBrowser(ctx context.Context, live LiveRun, p 
 		return nil, err
 	}
 	var status browser.Status
-	var client *browser.Client
+	var client browserEndpoint
 	admissionErr := s.cfg.Control.Admit(string(live.Run.ID), func() error {
 		if err := auth(); err != nil {
 			return err
@@ -477,7 +485,10 @@ func (s *Scheduler) openDevelopmentBrowser(ctx context.Context, live LiveRun, p 
 		if current.ContainerID != live.ContainerID {
 			return control.ErrStale
 		}
-		status, client, err = s.browserClient(ctx, live, true)
+		status, client, err = s.activeBrowser(ctx, live, p, req.SessionID == "")
+		if req.SessionID != "" && errors.Is(err, os.ErrNotExist) {
+			return control.ErrStale
+		}
 		return err
 	})
 	if admissionErr != nil {
@@ -496,7 +507,8 @@ func (s *Scheduler) openDevelopmentBrowser(ctx context.Context, live LiveRun, p 
 		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
 			return nil, readErr
 		}
-		if string(previous) == status.SessionID {
+		preview := s.developmentState().preview(live.Run.ID)
+		if string(previous) == status.SessionID || (preview != nil && preview.opened) {
 			return nil, errors.New("browser context already initialized; acquire its current control lease")
 		}
 		pages, err := client.Do(ctx, browser.Request{Operation: "pages", SessionID: status.SessionID})
@@ -530,6 +542,9 @@ func (s *Scheduler) openDevelopmentBrowser(ctx context.Context, live LiveRun, p 
 		if current.ContainerID != live.ContainerID {
 			return control.ErrStale
 		}
+		if preview := s.developmentState().preview(live.Run.ID); preview != nil {
+			preview.opened = true
+		}
 		result, err = client.Do(ctx, browser.Request{Operation: "open", SessionID: status.SessionID, URL: req.URL, Width: req.Width, Height: req.Height})
 		return err
 	})
@@ -543,6 +558,10 @@ func (s *Scheduler) openDevelopmentBrowser(ctx context.Context, live LiveRun, p 
 }
 
 func (s *Scheduler) markBrowserOpened(id domain.RunID, session string) error {
+	if preview := s.developmentState().preview(id); preview != nil && preview.Session() == session {
+		preview.opened = true
+		return nil
+	}
 	path := s.developmentClosedPath(id) + ".browser-session"
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err

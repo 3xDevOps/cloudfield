@@ -4,6 +4,7 @@ import (
 	"flag"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
@@ -65,7 +66,10 @@ func TestServerRefusesWakeWithoutSandbox(t *testing.T) {
 	}
 }
 
-func TestServerRefusesSandboxWithMemory(t *testing.T) {
+// A start with assistant-sandbox, assistant-memory or both on passes the
+// Assistant's option checks: it stops at the next option, which is broken
+// on purpose.
+func TestServerStartsWithSandboxAndMemory(t *testing.T) {
 	hostProcess = func() serverupdate.Host {
 		return serverupdate.Host{UnderSystemd: func() bool { return false }}
 	}
@@ -73,31 +77,44 @@ func TestServerRefusesSandboxWithMemory(t *testing.T) {
 	logger := slog.Default()
 	t.Cleanup(func() { slog.SetDefault(logger) })
 	t.Setenv(selfupdate.OptOutEnv, "1")
-	const want = "assistant-sandbox and assistant-memory cannot both be on yet: set assistant-sandbox=false or assistant-memory=false"
+	const want = "invalid --agent-definitions JSON: unexpected end of JSON input"
 
 	dir := t.TempDir()
 	empty := filepath.Join(dir, "empty.conf")
 	if err := serversetup.WriteConfig(empty, map[string]string{}); err != nil {
 		t.Fatal(err)
 	}
-	both := filepath.Join(dir, "both.conf")
-	if err := serversetup.WriteConfig(both, map[string]string{
-		"assistant-sandbox": "true", "assistant-memory": "true",
-	}); err != nil {
-		t.Fatal(err)
-	}
 	dataDir := filepath.Join(dir, "data")
-	for name, args := range map[string][]string{
-		"flags":            {"--config", empty, "--data-dir", dataDir, "--assistant-sandbox", "--assistant-memory"},
-		"config file keys": {"--config", both, "--data-dir", dataDir},
+	for name, keys := range map[string][]string{
+		"both":         {"assistant-sandbox", "assistant-memory"},
+		"sandbox only": {"assistant-sandbox"},
+		"memory only":  {"assistant-memory"},
 	} {
-		if err := serve(args); err == nil || err.Error() != want {
-			t.Errorf("%s: serve = %v, want %q", name, err, want)
+		conf := map[string]string{}
+		flags := []string{"--config", empty, "--data-dir", dataDir, "--agent-definitions", "{"}
+		for _, k := range keys {
+			conf[k] = "true"
+			flags = append(flags, "--"+k)
+		}
+		path := filepath.Join(dir, strings.ReplaceAll(name, " ", "-")+".conf")
+		if err := serversetup.WriteConfig(path, conf); err != nil {
+			t.Fatal(err)
+		}
+		for how, args := range map[string][]string{
+			"flags":            flags,
+			"config file keys": {"--config", path, "--data-dir", dataDir, "--agent-definitions", "{"},
+		} {
+			if err := serve(args); err == nil || err.Error() != want {
+				t.Errorf("%s, %s: serve = %v, want %q", name, how, err, want)
+			}
 		}
 	}
 }
 
-func TestServerRefusesWakeWithActions(t *testing.T) {
+// A start with assistant-wake and assistant-actions both on passes the
+// Assistant's option checks: it stops at the next option, which is broken
+// on purpose.
+func TestServerStartsWithWakeAndActions(t *testing.T) {
 	hostProcess = func() serverupdate.Host {
 		return serverupdate.Host{UnderSystemd: func() bool { return false }}
 	}
@@ -105,7 +122,7 @@ func TestServerRefusesWakeWithActions(t *testing.T) {
 	logger := slog.Default()
 	t.Cleanup(func() { slog.SetDefault(logger) })
 	t.Setenv(selfupdate.OptOutEnv, "1")
-	const want = "assistant-wake and assistant-actions cannot both be on yet: set assistant-wake=false or assistant-actions=false"
+	const want = "invalid --agent-definitions JSON: unexpected end of JSON input"
 
 	dir := t.TempDir()
 	empty := filepath.Join(dir, "empty.conf")
@@ -120,8 +137,8 @@ func TestServerRefusesWakeWithActions(t *testing.T) {
 	}
 	dataDir := filepath.Join(dir, "data")
 	for name, args := range map[string][]string{
-		"flags":            {"--config", empty, "--data-dir", dataDir, "--assistant-sandbox", "--assistant-wake", "--assistant-access", "--assistant-actions"},
-		"config file keys": {"--config", both, "--data-dir", dataDir},
+		"flags":            {"--config", empty, "--data-dir", dataDir, "--agent-definitions", "{", "--assistant-sandbox", "--assistant-wake", "--assistant-access", "--assistant-actions"},
+		"config file keys": {"--config", both, "--data-dir", dataDir, "--agent-definitions", "{"},
 	} {
 		if err := serve(args); err == nil || err.Error() != want {
 			t.Errorf("%s: serve = %v, want %q", name, err, want)

@@ -34,6 +34,7 @@ type AssistantService interface {
 	Rules(ctx context.Context, member domain.MemberID) ([]protocol.AssistantRule, error)
 	RevokeRule(ctx context.Context, member domain.MemberID, ruleID string) error
 	Reset(ctx context.Context, member domain.MemberID) (protocol.AssistantStatus, error)
+	ResetUnreadable(ctx context.Context, member domain.MemberID) (protocol.AssistantStatus, bool, error)
 	History(member domain.MemberID, beforeSeq int64, limit int) (acphost.HistoryPage, error)
 	Item(member domain.MemberID, seq int64) (acphost.Item, error)
 	ResumeHold(ctx context.Context, member domain.MemberID, digest string, w store.GrantWriter) (bool, error)
@@ -363,10 +364,21 @@ func (s *Server) checkMemoryHistory(ctx context.Context, on bool) *protocol.Erro
 	return nil
 }
 
-func (s *Server) assistantReset(ctx context.Context, member domain.MemberID, _ json.RawMessage) (any, *protocol.Error) {
+func (s *Server) assistantReset(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	svc := s.cfg.Services.Assistant
 	if svc == nil {
 		return nil, errAssistantUnavailable
+	}
+	p, perr := decodeParams[protocol.AssistantResetParams](raw)
+	if perr != nil {
+		return nil, perr
+	}
+	if p.UnreadableOnly {
+		status, kept, err := svc.ResetUnreadable(ctx, member)
+		if err != nil {
+			return nil, assistantError(err)
+		}
+		return protocol.AssistantResetResult{AssistantStatus: status, Kept: kept}, nil
 	}
 	status, err := svc.Reset(ctx, member)
 	if err != nil {
@@ -434,9 +446,21 @@ var (
 // reaches it with the same seq, epoch, turn and time and none of the
 // screen's content: as one update row where the request is first shown, and
 // as an item of unknown kind, which clients skip, where it only replaces an
-// earlier item, so each request makes at most one row.
+// earlier item, so each request makes at most one row. With it off, a
+// recommend, order or open screen stored while it was on reaches every
+// client as an item of unknown kind.
 func (s *Server) forClient(it acphost.Item, kinds []string) acphost.Item {
-	if !s.cfg.AssistantScreens || it.Screen == nil || slices.Contains(kinds, protocol.DrawScreen(it.Screen.Kind)) {
+	if it.Screen == nil {
+		return it
+	}
+	if !s.cfg.AssistantScreens {
+		switch it.Screen.Kind {
+		case protocol.PresentRecommend, protocol.PresentOrder, protocol.PresentOpen:
+			return acphost.Item{Seq: it.Seq, Epoch: it.Epoch, Time: it.Time, Turn: it.Turn, Kind: acphost.KindUnknown}
+		}
+		return it
+	}
+	if slices.Contains(kinds, protocol.DrawScreen(it.Screen.Kind)) {
 		return it
 	}
 	if it.Screen.Replaces {
@@ -535,7 +559,7 @@ func (s *Server) serveAssistant(ctx context.Context, member domain.MemberID, ch 
 	stream, err := svc.Subscribe(ctx, member, req.AfterSeq, req.Epoch)
 	if err != nil {
 		e := assistantError(err)
-		refuse(e.Code, e.Message)
+		_ = write(protocol.ACPStreamResponse{Code: e.Code, Error: e.Message, Reason: e.Reason()})
 		return
 	}
 	defer stream.Cancel()

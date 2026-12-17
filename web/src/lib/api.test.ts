@@ -74,8 +74,8 @@ describe('Assistant conversation reads', () => {
     await api.assistantHistory(9, 50)
     await api.assistantItem(4)
 
-    expect(JSON.parse(String(fetchSpy.mock.calls[0][1]?.body))).toEqual({ before_seq: 9, limit: 50, kinds: ['screen:rule', 'screen:memory'] })
-    expect(JSON.parse(String(fetchSpy.mock.calls[1][1]?.body))).toEqual({ seq: 4, kinds: ['screen:rule', 'screen:memory'] })
+    expect(JSON.parse(String(fetchSpy.mock.calls[0][1]?.body))).toEqual({ before_seq: 9, limit: 50, kinds: ['screen:rule', 'screen:memory', 'screen:recommend', 'screen:order', 'screen:open'] })
+    expect(JSON.parse(String(fetchSpy.mock.calls[1][1]?.body))).toEqual({ seq: 4, kinds: ['screen:rule', 'screen:memory', 'screen:recommend', 'screen:order', 'screen:open'] })
   })
 })
 
@@ -119,6 +119,29 @@ describe('a knowledge refusal', () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: { code: -32004, message: 'store: not found' } }, { status: 404 })))
     await expect(api.knowledgeRules('wsp_1', 'active')).rejects.toThrow(/^store: not found$/)
     await expect(api.serverInfo()).rejects.toThrow(/^server\.info: store: not found$/)
+  })
+})
+
+describe('a refusal the server marks as written for a person', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  const refuse = (message: string, data?: unknown) =>
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: { code: -32603, message, data } }, { status: 500 })))
+
+  it('reads as the server sent it, with no method label, only for a reason on the list', async () => {
+    refuse('This conversation could not be read. Start a new conversation.', { reason: 'conversation_unreadable' })
+    await expect(api.assistantHistory()).rejects.toThrow(/^This conversation could not be read\. Start a new conversation\.$/)
+
+    refuse('The previous conversation could not be read, and New conversation did not finish. Try again.', { reason: 'new_conversation_unfinished' })
+    await expect(api.assistantReset()).rejects.toThrow(/^The previous conversation could not be read, and New conversation did not finish\. Try again\.$/)
+
+    refuse('This conversation could not be read. Start a new conversation.', { reason: 'some_other_reason' })
+    await expect(api.assistantHistory()).rejects.toThrow(/^assistant\.history: This conversation could not be read/)
+
+    refuse('This conversation could not be read. Start a new conversation.')
+    await expect(api.assistantHistory()).rejects.toThrow(/^assistant\.history: This conversation could not be read/)
   })
 })
 

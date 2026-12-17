@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memfile"
 	"github.com/3xDevOps/cloudfield/internal/memstore"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -95,7 +94,7 @@ func TestMemoryDeltaNamesStoredChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(2 * time.Millisecond)
-	f.a.setLevel(protocol.ContextLevelOwn)
+	f.a.setLevel(protocol.ContextLevelServer)
 	w := f.a.mustWrite("procedures/release.md", "procedure", "# Release steps\ntag, wait for CI, promote")
 	delta, _, err := files.delta(ctx, conv, f.a.m.id, false)
 	if err != nil {
@@ -215,17 +214,17 @@ func TestMemoryUndoNeverPurges(t *testing.T) {
 func TestUndoCannotPromoteModelText(t *testing.T) {
 	f := newStoreMemFixture(t)
 	ctx := t.Context()
-	f.a.setLevel(protocol.ContextLevelOwn)
-	f.a.level.mu.Lock()
-	f.a.level.workspaces = []domain.WorkspaceID{"ws-shop"}
-	f.a.level.mu.Unlock()
-	f.a.mustWrite("procedures/release.md", "procedure", "# Release steps\ntag, then promote")
-	f.a.say(2)
-	f.a.setLevel(protocol.ContextLevelServer)
-	f.a.level.mu.Lock()
-	f.a.level.workspaces = nil
-	f.a.level.mu.Unlock()
-	edit := f.a.mustWrite("procedures/release.md", "procedure", "# Release steps\npromote at once")
+	ws, _ := ownRun(t, f, f.a)
+	if _, err := f.db.PutMemoryEntry(ctx, f.a.m.id, memstore.Write{Kind: memstore.KindProcedure, Slug: "release", Body: "# Release steps\ntag, then promote",
+		WrittenBy: memstore.ByAssistant, SourceKind: memstore.SourceMessage, Trust: memstore.LevelOwn, State: memstore.StateActive, WorkspaceID: ws.ID}); err != nil {
+		t.Fatal(err)
+	}
+	edit, err := f.db.PutMemoryEntry(ctx, f.a.m.id, memstore.Write{Kind: memstore.KindProcedure, Slug: "release", Body: "# Release steps\npromote at once",
+		WrittenBy: memstore.ByAssistant, ChangedBy: memstore.ByAssistant, SourceKind: memstore.SourceMessage, Trust: memstore.LevelServer,
+		State: memstore.StateActive, WorkspaceID: ws.ID, ExpectedVersion: 1, FromConversation: true})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	got, err := f.svc.UndoMemoryWrite(ctx, f.a.m.id, edit.ID, 2, "dev-1")
 	if err != nil {
@@ -236,7 +235,7 @@ func TestUndoCannotPromoteModelText(t *testing.T) {
 		t.Fatal(err)
 	}
 	if e.Version != 3 || e.WrittenBy != memstore.ByAssistant || e.Confirmed || e.Trust != memstore.LevelOwn ||
-		e.WorkspaceID != "ws-shop" || e.Share != memstore.ShareMine || e.Body != "# Release steps\ntag, then promote" {
+		e.WorkspaceID != ws.ID || e.Share != memstore.ShareMine || e.Body != "# Release steps\ntag, then promote" {
 		t.Fatalf("the restored version = %+v; want version 1's author, trust, scope and share", e)
 	}
 	v, err := f.db.MemoryVersions(ctx, f.a.m.id, e.ID)
@@ -262,7 +261,7 @@ func TestMemoryRetireOfARetiredEntryAnswersAlreadyRetired(t *testing.T) {
 	if _, perr := f.a.call(protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: "lessons/merge-habits.md", Reason: "no longer true"}); perr != nil {
 		t.Fatal(perr)
 	}
-	f.a.c.level = unknownContext{}
+	f.a.c.level = noLevels(f.svc)
 	_, perr := f.a.call(protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: "lessons/merge-habits.md", Reason: "again"})
 	refused(t, "retire a retired entry", perr, refuseRetired("lessons/merge-habits.md"))
 
@@ -288,7 +287,7 @@ func TestMemoryRetireRefusedBelowOwn(t *testing.T) {
 		SourceKind: memstore.SourceSettings, Trust: memstore.LevelPerson}); err != nil {
 		t.Fatal(err)
 	}
-	f.a.c.level = unknownContext{}
+	f.a.c.level = noLevels(f.svc)
 	f.a.mustWrite("lessons/merge-habits.md", "lesson", "rebase before merging")
 	for _, path := range []string{"procedures/release.md", "lessons/merge-habits.md"} {
 		before, perr := f.a.read(path)
@@ -296,7 +295,7 @@ func TestMemoryRetireRefusedBelowOwn(t *testing.T) {
 			t.Fatal(perr)
 		}
 		_, perr = f.a.call(protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: path, Reason: "no longer true"})
-		refused(t, "retire "+path, perr, refuseLowRetire(path))
+		refused(t, "retire "+path, perr, refuseLowRetire(path, protocol.ContextLevelOutside))
 		after, perr := f.a.read(path)
 		if perr != nil || after.Entry.State != before.Entry.State || after.Entry.Version != before.Entry.Version {
 			t.Errorf("%s after a refused retire = %+v, %v; want state %s version %d", path, after.Entry, perr, before.Entry.State, before.Entry.Version)

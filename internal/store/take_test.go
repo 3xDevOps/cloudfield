@@ -59,6 +59,9 @@ func TestOnlyAWaitingMessageIsTaken(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
 	msg := testRoomMessage(t, db, RoomMessageSteerRequest, "claimed")
+	if err := db.GrantWorkspace(ctx, msg.WorkspaceID, msg.ActorID, ""); err != nil {
+		t.Fatal(err)
+	}
 	claimed := &RoomMessage{WorkspaceID: msg.WorkspaceID, RunID: msg.RunID, ActorID: msg.ActorID, Kind: RoomMessageSteerRequest, Body: "claimed", IdempotencyKey: "claimed"}
 	if _, err := db.CreateClaimedRoomMessage(ctx, claimed); err != nil {
 		t.Fatal(err)
@@ -88,6 +91,9 @@ func TestATakenMessageNeverWaitsAgain(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
 	like := testRoomMessage(t, db, RoomMessageSteerRequest, "like")
+	if err := db.GrantWorkspace(ctx, like.WorkspaceID, like.ActorID, ""); err != nil {
+		t.Fatal(err)
+	}
 	doubt := &RoomMessageFailure{Code: "agent_disconnected", Message: "acphost: agent connection closed"}
 	for name, after := range map[string]func(id string) error{
 		"confirmed": func(id string) error { return db.ConfirmRoomMessage(ctx, id) },
@@ -381,8 +387,33 @@ func TestATakenMessageTheAgentRefusedIsNotSent(t *testing.T) {
 	if ok, err := db.SettleRoomMessageAgentDelivery(ctx, msg.ID, &RoomMessageFailure{Code: "agent_refused"}); err != nil || !ok {
 		t.Fatalf("settle the refusal = (%v, %v)", ok, err)
 	}
-	if got, err := db.GetRoomMessage(ctx, msg.ID); err != nil || got.State != RoomMessageNotSent {
-		t.Fatalf("the refused message is %+v, %v; want not sent", got, err)
+	if got, err := db.GetRoomMessage(ctx, msg.ID); err != nil || got.State != RoomMessageNotSent || got.AgentDelivery != "" {
+		t.Fatalf("the refused message is %+v, %v; want not sent, and not handed to the agent", got, err)
+	}
+}
+
+// A taken message whose give-back is refused, as its sender may no longer
+// steer the session, settles not sent and no longer reads taken.
+func TestAMessageRefusedAtItsGiveBackSettlesNotTaken(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	msg := waitingSteer(t, db, "given back")
+	if taken, err := db.TakeRoomMessage(ctx, msg.ID); err != nil || !taken {
+		t.Fatalf("take = (%v, %v)", taken, err)
+	}
+	if err := db.SetWorkspaceSteerOthers(ctx, msg.WorkspaceID, domain.SteerOthersAdminsOnly); err != nil {
+		t.Fatal(err)
+	}
+	var refused *SteerRefusedError
+	if waits, err := db.GiveBackRoomMessage(ctx, msg.ID); waits || !errors.As(err, &refused) {
+		t.Fatalf("give back = (%v, %v), want refused", waits, err)
+	}
+	if ok, err := db.SettleRoomMessageAgentDelivery(ctx, msg.ID, &refused.Failure); err != nil || !ok {
+		t.Fatalf("settle = (%v, %v)", ok, err)
+	}
+	got, err := db.GetRoomMessage(ctx, msg.ID)
+	if err != nil || got.State != RoomMessageNotSent || got.AgentDelivery != "" || got.Failure == nil || got.Failure.Code != "steer_denied" {
+		t.Fatalf("the message is %+v, %v; want not sent with steer_denied, not handed to the agent", got, err)
 	}
 }
 

@@ -39,6 +39,11 @@ const (
 	MethodAssistantQueueRemove = "assistant.queue.remove"
 )
 
+// AssistantMemoryFlushTimeout bounds the Assistant's turn to save to memory
+// that assistant.reset, and an agent switch, run before the conversation is
+// replaced.
+const AssistantMemoryFlushTimeout = 50 * time.Second
+
 const (
 	AssistantStateSetup = "setup"
 	AssistantStateIdle  = "idle"
@@ -372,6 +377,19 @@ type AssistantSettings struct {
 
 type AssistantStartParams struct {
 	Agent string `json:"agent,omitempty"`
+}
+
+type AssistantResetParams struct {
+	// UnreadableOnly starts a new conversation only while the current one
+	// cannot be read.
+	UnreadableOnly bool `json:"unreadable_only,omitempty"`
+}
+
+// AssistantResetResult is the status after assistant.reset. Kept is true
+// when UnreadableOnly found the conversation readable and reset nothing.
+type AssistantResetResult struct {
+	AssistantStatus
+	Kept bool `json:"kept,omitempty"`
 }
 
 type AssistantPromptParams struct {

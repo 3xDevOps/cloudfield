@@ -174,12 +174,8 @@ func (c *pausedSSHConn) Close() error {
 	return c.Conn.Close()
 }
 
-func TestControlIncompleteFrameTimeoutClosesHostileTransport(t *testing.T) {
-	// Serial: the short deadline is intentional, not a throughput test.
-	e := newTestEnv(t, func(c *Config) {
-		c.controlReadIdleTimeout = 300 * time.Millisecond
-		c.controlFrameTimeout = 3 * time.Second
-	})
+func pausedSSHClient(t *testing.T, e *testEnv) (*ssh.Client, *pausedSSHConn) {
+	t.Helper()
 	raw, err := net.Dial("tcp", e.addr)
 	if err != nil {
 		t.Fatal(err)
@@ -194,6 +190,16 @@ func TestControlIncompleteFrameTimeoutClosesHostileTransport(t *testing.T) {
 	}
 	client := ssh.NewClient(sshConn, channels, requests)
 	t.Cleanup(func() { _ = client.Close() })
+	return client, conn
+}
+
+func TestControlIncompleteFrameTimeoutClosesHostileTransport(t *testing.T) {
+	// Serial: the short deadline is intentional, not a throughput test.
+	e := newTestEnv(t, func(c *Config) {
+		c.controlReadIdleTimeout = 300 * time.Millisecond
+		c.controlFrameTimeout = 3 * time.Second
+	})
+	client, conn := pausedSSHClient(t, e)
 	pipe := openSubsystem(t, client, protocol.SubsystemControl, nil)
 	conn.paused.Store(true)
 	writeControlBytes(t, pipe, expandedInfoPrefix())

@@ -994,6 +994,10 @@ func (s *Scheduler) Cause(run domain.RunID, activity domain.RunActivity) events.
 	return ""
 }
 
+// errWaitsInTerminal refuses a person's message while the agent's terminal
+// shows a request the message would answer.
+var errWaitsInTerminal = fmt.Errorf("%w: the agent is waiting for an answer in its terminal; answer it there, then send the message again", domain.ErrPromptNotSent)
+
 // ErrMoving refuses a message to a session moving to another account or
 // login.
 var ErrMoving = errors.New("scheduler: the session is moving")
@@ -1045,7 +1049,7 @@ func (s *Scheduler) Inject(ctx context.Context, run domain.RunID, actor domain.M
 	// A terminal showing a dialog takes the typed message as its answer.
 	if entry != nil && !entry.acp && len(entry.pendingInputs) != 0 && !entry.status.Terminal() {
 		s.mu.Unlock()
-		return "", fmt.Errorf("%w: the agent is waiting for an answer in its terminal; answer it there, then send the message again", domain.ErrPromptNotSent)
+		return "", errWaitsInTerminal
 	}
 	if live {
 		workspace := entry.workspaceID

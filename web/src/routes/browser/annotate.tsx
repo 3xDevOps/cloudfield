@@ -126,7 +126,10 @@ export function AnnotateLayer({ ref, runID, page, surface, picking, onUnavailabl
     }
     const id = crypto.randomUUID()
     // The pixels the person pointed at: a later frame may show something else.
-    const painted = surface.current?.snapshot() ?? null
+    const painted = Promise.resolve(surface.current?.snapshot() ?? null).catch((cause: unknown) => {
+      latest.current.onNotice(message(cause))
+      return null
+    })
     wanted.current = null
     setHover(null)
     setViewing('')
@@ -140,7 +143,10 @@ export function AnnotateLayer({ ref, runID, page, surface, picking, onUnavailabl
         const { element } = await inspect(point, shown)
         if (!element) updateNote(runID, id, { failure: 'The page has no element at that point.' })
         else if (scrolledSince(element, shown)) updateNote(runID, id, { failure: 'The page scrolled before it was read. Delete this note and click the element again.' })
-        else updateNote(runID, id, { element, image: (painted && await cropFrame(painted, shown, element.bounds)) ?? undefined })
+        else {
+          const copy = await painted
+          updateNote(runID, id, { element, image: (copy && await cropFrame(copy, shown, element.bounds)) ?? undefined })
+        }
       } catch (cause) {
         if (unavailable(cause)) removeNote(runID, id)
         else updateNote(runID, id, { failure: message(cause) })
