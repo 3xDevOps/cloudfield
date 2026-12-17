@@ -713,8 +713,8 @@ func TestAStartedStandardCodexAgentTakesItsHeldMessagesThroughItsAppServer(t *te
 
 // heldAcrossARestart holds texts for a Standard Codex session whose agent
 // exited, and starts the agent again with every bridge held from starting
-// until the returned release.
-func heldAcrossARestart(t *testing.T, texts ...string) (*testEnv, domain.RunID, *delivery, func()) {
+// until the test ends. It returns each text's room message.
+func heldAcrossARestart(t *testing.T, texts ...string) (*testEnv, domain.RunID, *delivery, map[string]string) {
 	t.Helper()
 	e, rt, coord := newCodexEnv(t)
 	sup := &fakeSupervisor{coord: coord}
@@ -734,23 +734,22 @@ func heldAcrossARestart(t *testing.T, texts ...string) (*testEnv, domain.RunID, 
 		t.Fatal(err)
 	}
 	e.waitNotRunning(t, e.sched, run.ID, "the agent exited with code 0")
-	d := &delivery{}
+	d, ids := &delivery{}, map[string]string{}
 	for _, text := range texts {
-		id := e.sending(t, run.ID, text)
-		if outcome, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: text, MessageID: id}, false, d.of(text)); err != nil || outcome != acphost.OutcomeQueued {
+		ids[text] = e.sending(t, run.ID, text)
+		if outcome, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: text, MessageID: ids[text]}, false, d.of(text)); err != nil || outcome != acphost.OutcomeQueued {
 			t.Fatalf("Inject(%q) = %q, %v; want it queued", text, outcome, err)
 		}
 	}
 	hold := make(chan struct{})
-	release := sync.OnceFunc(func() { close(hold) })
-	t.Cleanup(release)
+	t.Cleanup(func() { close(hold) })
 	rt.mu.Lock()
 	rt.hold = hold
 	rt.mu.Unlock()
 	if err := e.sched.Resume(t.Context(), run.ID, e.member.ID); err != nil {
 		t.Fatalf("Resume: %v", err)
 	}
-	return e, run.ID, d, release
+	return e, run.ID, d, ids
 }
 
 // Once the wait for Codex's connection ends, every message still held is
@@ -768,6 +767,24 @@ func TestHeldCodexMessagesSettleTogetherWhenTheWaitEnds(t *testing.T) {
 		if err, _ := d.got(text); !errors.Is(err, codexapp.ErrNoConversation) {
 			t.Fatalf("the held message %q: %v, want codexapp.ErrNoConversation", text, err)
 		}
+	}
+}
+
+// While a held message waits for Codex's connection it still waits for the
+// sandbox, and so does one sent behind it.
+func TestAHeldCodexMessageWaitsForTheSandboxUntilTheConnection(t *testing.T) {
+	t.Parallel()
+	e, run, d, ids := heldAcrossARestart(t, "first")
+	time.Sleep(2 * appServerReconnectDelay)
+	behind := e.sending(t, run, "behind")
+	if outcome, err := e.sched.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: "behind", MessageID: behind}, false, d.of("behind")); err != nil || outcome != acphost.OutcomeQueued {
+		t.Fatalf("Inject behind the held message = %q, %v; want it queued", outcome, err)
+	}
+	if got := e.sched.Awaiting(run, ids["first"]); got != store.CauseSandbox {
+		t.Fatalf("the held message waits for %q, want the sandbox", got)
+	}
+	if got := e.sched.Awaiting(run, behind); got != store.CauseSandbox {
+		t.Fatalf("the message behind it waits for %q, want the sandbox", got)
 	}
 }
 

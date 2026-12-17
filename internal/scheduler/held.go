@@ -117,6 +117,9 @@ func (s *Scheduler) awaits(run domain.RunID) string {
 		return ""
 	case entry.gone || entry.releasingLocked():
 		return store.CauseSandbox
+	// A started Codex agent takes them once its connection comes up.
+	case entry.conversationErr == "" && entry.appServer && time.Now().Before(entry.agentStartedAt.Add(heldCodexWait)):
+		return store.CauseSandbox
 	case entry.conversationErr == "":
 		return ""
 	case entry.launchMode == domain.LaunchTUI:
