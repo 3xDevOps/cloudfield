@@ -20,7 +20,7 @@ func init() {
 
 type branchSource interface {
 	Branches(context.Context, domain.WorkspaceID, string, int) (mirrorservice.BranchPage, error)
-	CaptureBranch(context.Context, domain.WorkspaceID, string, bool, *domain.BranchPR, string) (domain.LaunchBase, error)
+	CaptureBranch(context.Context, domain.WorkspaceID, mirrorservice.BranchSelection) (domain.LaunchBase, error)
 }
 
 type branchPulls interface {
@@ -96,38 +96,36 @@ func (s *Server) listBranchPulls(ctx context.Context, member domain.MemberID, re
 	return github.OpenPulls(ctx, member, repo, query, page)
 }
 
-func (s *Server) captureBranchStart(ctx context.Context, member domain.MemberID, p protocol.RunLaunchParams) (domain.LaunchBase, *protocol.BranchPR, error) {
+func (s *Server) captureBranchStart(ctx context.Context, member domain.MemberID, p protocol.RunLaunchParams) (domain.LaunchBase, error) {
 	source, ok := s.cfg.Services.Mirrors.(branchSource)
 	if !ok {
-		return domain.LaunchBase{}, nil, errors.New("workspace branches are unavailable")
+		return domain.LaunchBase{}, errors.New("workspace branches are unavailable")
 	}
 	ws := domain.WorkspaceID(p.WorkspaceID)
 	if p.PullRequest == 0 {
-		base, err := source.CaptureBranch(ctx, ws, p.FromBranch, p.FromWorkspace, nil, "")
-		return base, nil, err
+		return source.CaptureBranch(ctx, ws, mirrorservice.BranchSelection{Branch: p.FromBranch, Workspace: p.FromWorkspace, Continue: p.ContinueBranch})
 	}
 	state, err := s.cfg.Services.Mirrors.Status(ctx, ws)
 	if err != nil {
-		return domain.LaunchBase{}, nil, err
+		return domain.LaunchBase{}, err
 	}
 	repo := mirrorservice.GitHubSource(state.Mirror)
+	if p.PullRequestRepository != "" && !strings.EqualFold(repo, p.PullRequestRepository) {
+		return domain.LaunchBase{}, &protocol.Error{Code: protocol.CodeConflict, Message: "The workspace source changed. Choose the pull request again."}
+	}
 	if repo == "" {
-		return domain.LaunchBase{}, nil, errors.New("starting from a pull request requires an adopted GitHub source mirror")
+		return domain.LaunchBase{}, errors.New("starting from a pull request requires an adopted GitHub source mirror")
 	}
 	github, ok := s.cfg.Services.GitHub.(branchPulls)
 	if !ok {
-		return domain.LaunchBase{}, nil, errors.New("GitHub pull requests are unavailable")
+		return domain.LaunchBase{}, errors.New("GitHub pull requests are unavailable")
 	}
 	pr, sha, err := github.PullHead(ctx, member, repo, p.PullRequest)
 	if err != nil {
-		return domain.LaunchBase{}, nil, err
+		return domain.LaunchBase{}, err
 	}
-	if err := checkIn(ctx, s.cfg.Store, member, permissions.Launch, ws); err != nil {
-		return domain.LaunchBase{}, nil, err
+	if err = checkIn(ctx, s.cfg.Store, member, permissions.Launch, ws); err != nil {
+		return domain.LaunchBase{}, err
 	}
-	base, err := source.CaptureBranch(ctx, ws, pr.HeadBranch, false, &pr, sha)
-	if err != nil {
-		return domain.LaunchBase{}, nil, err
-	}
-	return base, &pr, nil
+	return source.CaptureBranch(ctx, ws, mirrorservice.BranchSelection{PR: &pr, ExpectedHead: sha})
 }

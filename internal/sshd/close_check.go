@@ -181,7 +181,7 @@ func (s *Server) workWarnings(ctx context.Context, run *domain.Run, outcome doma
 	if outcome != domain.RunMerged && run.Status != domain.RunMerged && run.LastCommit != "" && run.LastCommit != run.BaseCommit && !open && !merged {
 		detail := "Commits on " + run.Branch + " are not merged into " + cmp.Or(run.BaseBranch, "its base branch")
 		if run.WorkingBranch != "" {
-			detail = "Working on " + run.WorkingBranch + ". Cloudfield backup: " + run.Branch
+			detail = "Merge not confirmed for work on " + run.WorkingBranch + ". Cloudfield backup: " + run.Branch
 		}
 		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningUnmergedWork, Detail: detail})
 	}
@@ -214,16 +214,16 @@ type landedByKey struct{}
 type fetchlessKey struct{}
 
 // workMerged reports that run's base branch holds its last commit's
-// changes, however they got there, or that a merged pull request recorded
-// for its own repository merged after that commit. With refresh, a base
+// changes, however they got there, or that a pull request for the session's
+// own branch merged after that commit. With refresh, a base
 // branch that does not hold them is fetched and read again. A repository
 // that cannot be read in time, or at all, leaves the work not merged.
 func (s *Server) workMerged(ctx context.Context, run *domain.Run, prs []*store.RunPullRequest, refresh bool) bool {
 	refresh = refresh && ctx.Value(fetchlessKey{}) == nil
-	if slices.ContainsFunc(prs, func(pr *store.RunPullRequest) bool {
-		if run.WorkingBranch != "" && (pr.HeadBranch != run.WorkingBranch || run.WorkingBranch == "HEAD") {
-			return false
-		}
+	// On a shared branch someone else can merge the PR while the session's
+	// latest commit exists only on its backup. The recorded PR has no head
+	// SHA, so require independent evidence from the base branch below.
+	if run.StartPR == nil && run.WorkingBranch == "" && slices.ContainsFunc(prs, func(pr *store.RunPullRequest) bool {
 		return pr.RepoWorkspace == "" && pr.State == "merged" && (pr.MergedAt == nil || !pr.MergedAt.Before(run.LastCommitAt))
 	}) {
 		return true

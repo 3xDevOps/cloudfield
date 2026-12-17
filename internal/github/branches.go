@@ -45,7 +45,7 @@ func (s *Service) PullHead(ctx context.Context, member domain.MemberID, repo str
 		return domain.BranchPR{}, "", err
 	}
 	var p openPull
-	if _, err := s.get(ctx, token, "/repos/"+repo+"/pulls/"+strconv.Itoa(number), &p); err != nil {
+	if _, err = s.get(ctx, token, "/repos/"+repo+"/pulls/"+strconv.Itoa(number), &p); err != nil {
 		return domain.BranchPR{}, "", err
 	}
 	if p.Number != number || p.State != "open" {

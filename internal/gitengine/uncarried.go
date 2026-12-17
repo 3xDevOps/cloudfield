@@ -398,12 +398,12 @@ func (e *Engine) uncarried(ctx context.Context, key domain.RunID) (found []Uncar
 	}
 	list := func() ([]UncarriedWork, error) { return e.ListUncarried(ctx, key) }
 	if meta.VM {
-		g, err := e.vmGit(ctx, key)
-		if errors.Is(err, guest.ErrVMNotRunning) && errors.Is(err, runtime.ErrNotFound) {
+		g, guestErr := e.vmGit(ctx, key)
+		if errors.Is(guestErr, guest.ErrVMNotRunning) && errors.Is(guestErr, runtime.ErrNotFound) {
 			return nil, false, nil
 		}
-		if err != nil {
-			return nil, true, err
+		if guestErr != nil {
+			return nil, true, guestErr
 		}
 		// A refusal writes a marker in the snapshot store. Initialize it
 		// first even if the VM has not yet sent a diff or a commit.

@@ -77,11 +77,11 @@ export function usePublish(run: ScopedRun, client: Api, open: boolean) {
   const targetComplete = completeTarget(target)
   const existing = tracked.feedback?.pull_request
   const trackedOpen = existing?.state === 'open' && tracked.checkout === status?.branch && pushMatches(pushTarget, existing) &&
-    existing.repository === target.repository && existing.base_branch === target.base_branch
+    existing.repository.toLowerCase() === target.repository.toLowerCase() && existing.base_branch === target.base_branch
   const wantsPR = requestPR ?? (!run.working_branch && !start && !!status?.identity && !!target.repository && !sameBranch(target) &&
     caps.hasMethod('run.pr.status') && caps.hasMethod('run.pr.create'))
-  // A run that has committed nothing still has its base's subject at HEAD.
-  const title = titleEdit ?? (status && status.head !== run.base_commit ? status.head_subject ?? '' : '')
+  // The initial commit of a continued branch may already be the work to publish.
+  const title = titleEdit ?? (status && (status.head !== run.base_commit || status.branch !== run.branch) ? status.head_subject ?? '' : '')
   const currentPRReview = prReview && status && prReview.expected.branch === status.branch && prReview.expected.head === status.head &&
     JSON.stringify(prReview.target) === JSON.stringify(target) ? prReview : null
   /** This dialog already pushed the HEAD on screen to the destination on screen. */

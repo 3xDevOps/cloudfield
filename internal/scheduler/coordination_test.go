@@ -570,7 +570,7 @@ func TestDisabledCoordinationKeepsTasklessDiscoveryWithoutLifecycleHooks(t *test
 			}
 			// Instructions are still launch-scoped; no fake user task or
 			// lifecycle callback may be substituted to get them delivered.
-			card := e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), CLI: coordhooks.NewCLI, Dir: coordtransport.CloudfieldMountDir})
+			card := e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), ReviewBase: run.BaseBranch, CLI: coordhooks.NewCLI, Dir: coordtransport.CloudfieldMountDir})
 			if strings.Contains(card, "--outcome") {
 				t.Fatalf("instructions without lifecycle reporting carry the report rule: %q", card)
 			}
@@ -619,7 +619,7 @@ func TestEveryLaunchCarriesTheRoleCard(t *testing.T) {
 					t.Fatal(err)
 				}
 				// The container it creates has the new command name.
-				g := coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Questions: true, CLI: coordhooks.NewCLI, Dir: coordtransport.CloudfieldMountDir}
+				g := coordhooks.Guide{RunID: string(run.ID), ReviewBase: run.BaseBranch, Role: coordhooks.RoleInteractive, Questions: true, CLI: coordhooks.NewCLI, Dir: coordtransport.CloudfieldMountDir}
 				if tc.mode == domain.LaunchHeadless {
 					g.Role, g.Background = coordhooks.RoleBackground, true
 				}

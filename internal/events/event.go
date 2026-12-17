@@ -421,7 +421,7 @@ type RunDiffPayload struct {
 	// failed: the event carries no stats or trees, and the previous
 	// snapshot no longer shows the checkout. The next snapshot that
 	// succeeds publishes without it. A VM's failed snapshot sends its
-	// error here; the server takes nothing else from it.
+	// error here; only a validated checkout name may accompany it.
 	NotCurrent *DiffNotCurrent `json:"not_current,omitempty"`
 }
 

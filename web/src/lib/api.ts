@@ -590,6 +590,7 @@ export interface RunLaunchParams {
   from_workspace?: boolean
   continue_branch?: boolean
   pull_request?: number
+  pull_request_repository?: string
   workspace_id: string
   task?: string
   harness: string

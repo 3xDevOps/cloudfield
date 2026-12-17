@@ -11,6 +11,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/github"
 	"github.com/3xDevOps/cloudfield/internal/mirror"
 )
 
@@ -57,6 +58,19 @@ func (s *Scheduler) captureExtras(ctx context.Context, bases BaseCapture, repos 
 	return captured, nil
 }
 
+// A PR head can have the very same name as the upstream default branch.
+// Don't give Git a default push destination for it unless the workspace
+// already points at the head repository. Let the user choose a remote.
+func checkoutOrigin(run *domain.Run, ws *domain.Workspace, confined bool) string {
+	if pr := run.StartPR; pr != nil && !confined {
+		repo, ok := carry.GitHubRepository(ws.Origin)
+		if !ok || !github.SameRepository(repo, pr.HeadRepository) {
+			return gitengine.NoCheckoutOrigin
+		}
+	}
+	return carry.Origin(ws, confined)
+}
+
 // createCheckouts removes the checkouts it made, and the branches they made, when any fails, so a refused launch leaves none.
 // A non-empty named is the primary checkout's branch, as a person gave it.
 func (s *Scheduler) createCheckouts(ctx context.Context, run *domain.Run, ws *domain.Workspace, named string) (checkout, branch string, err error) {
@@ -76,7 +90,7 @@ func (s *Scheduler) createCheckouts(ctx context.Context, run *domain.Run, ws *do
 				errs[0] = errors.New("a carried session can push only its own new branch; choose New branch instead of continuing an existing branch")
 				return
 			}
-			checkout, branch, errs[0] = s.cfg.Git.CreateContinuingCheckout(ctx, ws.ID, run.ID, run.BaseCommit, run.BaseBranch, ws.BranchPrefix, run.WorkingBranch, ws.Origin, copyObjects)
+			checkout, branch, errs[0] = s.cfg.Git.CreateContinuingCheckout(ctx, ws.ID, run.ID, run.BaseCommit, run.BaseBranch, ws.BranchPrefix, run.WorkingBranch, checkoutOrigin(run, ws, confined), copyObjects)
 			return
 		}
 		if named != "" {

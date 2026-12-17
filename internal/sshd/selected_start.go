@@ -19,18 +19,9 @@ func (s *Server) selectedStart(ctx context.Context, member domain.MemberID, p pr
 		}
 		return domain.LaunchBase{}, rpcError(err)
 	}
-	base, pr, err := s.captureBranchStart(ctx, member, p)
+	base, err := s.captureBranchStart(ctx, member, p)
 	if err != nil {
 		return domain.LaunchBase{}, rpcError(err)
-	}
-	if pr != nil {
-		base.WorkingBranch, base.Branch, base.StartPR = pr.HeadBranch, pr.BaseBranch, pr
-	} else if p.ContinueBranch {
-		workspace, readErr := s.cfg.Store.GetWorkspace(ctx, ws)
-		if readErr != nil {
-			return domain.LaunchBase{}, rpcError(readErr)
-		}
-		base.WorkingBranch, base.Branch = base.Branch, workspace.BaseBranch
 	}
 	return base, nil
 }

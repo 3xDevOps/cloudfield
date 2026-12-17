@@ -229,6 +229,19 @@ test('a binary file has no Open in Files link', () => {
   expect(screen.queryByRole('button', { name: 'logo.png' })).toBeNull()
 })
 
+test('a continued branch with no session edits does not claim to match its review target', () => {
+  seed({ ...ready, patch: '' })
+  useStore.setState({
+    runs: { [active.id]: toRecord({ ...active, working_branch: 'team/billing' }) },
+    capabilities: { gateway: 'local', methods: ['*'], ws: [] },
+  })
+  renderDiff()
+  expect(screen.getByRole('button', { name: 'Publish…' })).toBeTruthy()
+  expect(screen.getByText(/Nothing differs from the session start/)).toBeTruthy()
+  openCompare()
+  expect(screen.getByRole('option', { name: /All changes/ }).textContent).toContain('Against the session start @ abcdef1')
+})
+
 test('nothing changed is an empty state with nothing to publish', async () => {
   seed({ ...ready, patch: '' })
   useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: [] } })
@@ -309,7 +322,7 @@ test('a diff snapshot refetches the patch and adds no row to the Compare menu', 
   const rows = screen.getAllByRole('option')
   expect(rows).toHaveLength(1)
   expect(rows[0].textContent).toContain('All changes')
-  expect(rows[0].textContent).toContain('Against main @ abcdef1')
+  expect(rows[0].textContent).toContain('Against the merge base @ abcdef1')
 })
 
 test('messages and commits load from history when the view opens, newest first, and older ones on request', async () => {
@@ -453,7 +466,7 @@ test('Since the run started appears only once the base has moved past the fork p
   renderDiff()
   openCompare()
   const row = screen.getByRole('option', { name: /Since the session started/ })
-  expect(row.textContent).toContain('Against 1111111, where the session forked')
+  expect(row.textContent).toContain('Against starting commit 1111111')
   expect(row.title).toBe('Includes upstream work merged since.')
   fireEvent.click(row)
 

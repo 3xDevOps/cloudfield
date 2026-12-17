@@ -139,7 +139,9 @@ func publish(c *protocol.Client, w, notes io.Writer, runID string, opts publishO
 	if st.Detached || st.Branch == "" {
 		return fmt.Errorf(named("the checkout is on a detached HEAD at %s. Check out a branch in the session's terminal (cloudfield attach %s), then run %s again"), st.Head, r.ID, retry)
 	}
-	if repo == "" && st.Head == r.BaseCommit {
+	// A continued checkout starts at the tip we may need to publish, not
+	// at the review base. Use the live branch even before the next snapshot.
+	if repo == "" && (backup == "" || st.Branch == backup) && st.Head == r.BaseCommit {
 		if len(st.Changes) > 0 {
 			return fmt.Errorf(named("session %s's branch %s has no commit beyond its base %s, and %s uncommitted; publish pushes commits only. Ask the agent to commit (cloudfield message %s \"commit your changes\"), then run %s again"), r.ID, st.Branch, r.BaseCommit, plural(len(st.Changes), "change"), r.ID, retry)
 		}
@@ -195,7 +197,7 @@ func publish(c *protocol.Client, w, notes io.Writer, runID string, opts publishO
 		if found.Error != "" || found.Actual != nil {
 			return repoFailure(retry, cmp.Or(found.Error, "the checkout moved"), found.Output, found.Actual)
 		}
-		if startPR != nil && (found.PullRequest == nil || found.PullRequest.Number != startPR.Number || !strings.EqualFold(found.PullRequest.State, "open")) {
+		if startPR != nil && (!prInReview(found.PullRequest) || found.PullRequest.Number != startPR.Number) {
 			return fmt.Errorf("no open pull request #%d from %s:%s into %s:%s; check the pull request on GitHub before pushing", startPR.Number, target.HeadRepository, target.HeadBranch, target.Repository, target.BaseBranch)
 		}
 		opening := !prInReview(found.PullRequest)
@@ -227,7 +229,7 @@ func publish(c *protocol.Client, w, notes io.Writer, runID string, opts publishO
 	case target == (protocol.RunPRTarget{}):
 		_, err := fmt.Fprintf(w, "no pull request opened: %s is not a github.com repository\n", push.Repository)
 		return err
-	case found.PullRequest != nil && prInReview(found.PullRequest):
+	case prInReview(found.PullRequest):
 		pr := found.PullRequest
 		_, err := fmt.Fprintf(w, "pull request #%d is %s: %s\n", pr.Number, strings.ToLower(pr.State), pr.URL)
 		return err
@@ -265,8 +267,6 @@ func prHeadPush(st protocol.RunGitStatusResult, push protocol.RunGitPushTarget, 
 	return protocol.RunGitPushTarget{}
 }
 
-// A pull request closed without merging gets no review, so publish opens a
-// new one for the revised branch.
 func prInReview(pr *protocol.RunPullRequest) bool {
-	return pr != nil && !strings.EqualFold(pr.State, "closed")
+	return pr != nil && strings.EqualFold(pr.State, "open")
 }

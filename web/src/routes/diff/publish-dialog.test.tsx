@@ -190,6 +190,24 @@ it('pushes a continued branch without a GitHub lookup or a PR title', async () =
   expect(client.runPRCreate).not.toHaveBeenCalled()
 })
 
+it('opens a fresh PR with the restored tip’s subject when the previous PR was merged', async () => {
+  useStore.setState({ workspaces: { [workspace.id]: { ...workspace, origin } } })
+  const client = fakeApi({
+    runGitStatus: vi.fn(async () => committed),
+    workspaceMirrorStatus: vi.fn(async () => ({ enabled: true, source_url: 'https://github.com/upstream/project.git' })),
+    runPRStatus: vi.fn(async () => ({ ...none, pull_request: { ...pullRequest, state: 'merged' } })),
+    runGitPush: vi.fn(async () => pushedTo({ remote: 'origin', repository: origin, head_branch: committed.branch })),
+    runPRCreate: vi.fn(async () => ({ ...none, created: true, reconciled: false, creation_uncertain: false })),
+  })
+  renderOpen(client, run({ id: 'restored', branch: 'backup', working_branch: committed.branch, base_commit: committed.head }))
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'Open a pull request' }))
+  const publish = await screen.findByRole('button', { name: 'Push and open pull request' })
+  await waitFor(() => expect(publish).toHaveProperty('disabled', false))
+  fireEvent.click(publish)
+  await screen.findByRole('region', { name: 'PR creation outcome' })
+  expect(client.runPRCreate).toHaveBeenCalledWith(expect.objectContaining({ expected: reviewedState.state, title: committed.head_subject }))
+})
+
 it('keeps push available but does not silently target the fork after a failed source lookup', async () => {
   useStore.setState({ workspaces: { [workspace.id]: { ...workspace, origin } } })
   const client = fakeApi({
@@ -237,11 +255,12 @@ it('updates a PR from its exact fork instead of pushing to a same-named upstream
   const target = { remote: 'alice', repository: alice, head_branch: 'main' }
   const client = fakeApi({
     runGitStatus: vi.fn(async () => prCheckout),
-    runPRStatus: vi.fn(async () => ({ ...none, pull_request: { ...pullRequest, ...startPR } })),
+    runPRStatus: vi.fn(async () => ({ ...none, pull_request: { ...pullRequest, ...startPR, repository: 'Upstream/Project', head_repository: 'Alice/Project' } })),
     runGitPush: vi.fn(async () => pushedTo(target)),
   })
   renderOpen(client, run({ id: 'fork', start_pr: startPR, working_branch: 'main' }))
   await screen.findByText(/Pushing updates #7/)
+  expect(screen.queryByText(/This branch now updates/)).toBeNull()
   expect(client.runPRStatus).toHaveBeenCalledWith({
     run_id: 'fork', expected: { branch: 'main', head: status.head },
     target: { repository: 'upstream/project', base_branch: 'release', head_repository: 'alice/project', head_branch: 'main' },
@@ -250,6 +269,18 @@ it('updates a PR from its exact fork instead of pushing to a same-named upstream
   await screen.findByRole('region', { name: 'Push outcome' })
   expect(client.runGitPush).toHaveBeenCalledWith({ run_id: 'fork', expected: { branch: 'main', head: status.head }, target })
   expect(client.runPRCreate).not.toHaveBeenCalled()
+})
+
+it('names the replacement PR before offering to push a reused fork branch', async () => {
+  const client = fakeApi({
+    runGitStatus: vi.fn(async () => prCheckout),
+    runPRStatus: vi.fn(async () => ({ ...none, pull_request: { ...pullRequest, ...startPR, number: 8, url: 'https://github.com/upstream/project/pull/8' } })),
+  })
+  renderOpen(client, run({ id: 'replacement', start_pr: startPR, working_branch: 'main' }))
+  await screen.findByRole('button', { name: 'Push to #8 instead' })
+  expect(destination().textContent).toContain('upstream/project#8, not the session’s starting pull request upstream/project#7')
+  expect(screen.queryByRole('button', { name: 'Push branch' })).toBeNull()
+  expect(client.runGitPush).not.toHaveBeenCalled()
 })
 
 it('does not fall back to origin when a PR fork has no push remote', async () => {

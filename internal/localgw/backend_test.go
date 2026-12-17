@@ -237,6 +237,7 @@ func TestSSHBackendTransportFailureRetryPolicy(t *testing.T) {
 		{name: "terminal_exec_no_replay", method: protocol.MethodTerminalExec, wantCalls: 1, wantError: true},
 		{name: "development_start_no_replay", method: protocol.MethodDevTerminalStart, wantCalls: 1, wantError: true},
 		{name: "git_commit_no_replay", method: protocol.MethodRunGitCommit, wantCalls: 1, wantError: true},
+		{name: "restore_branch_no_replay", method: protocol.MethodRunRestoreBranch, wantCalls: 1, wantError: true},
 		{name: "pr_create_no_replay", method: protocol.MethodRunPRCreate, wantCalls: 1, wantError: true},
 		{name: "run_launch_no_replay", method: protocol.MethodRunLaunch, wantCalls: 1, wantError: true},
 		{name: "template_launch_no_replay", method: protocol.MethodTemplateLaunch, wantCalls: 1, wantError: true},

@@ -32,7 +32,7 @@ func publishControl(t *testing.T, found *protocol.RunPullRequest) (*protocol.Cli
 
 func TestPublishContinuedBranchNeedsAChoiceAndPushOnlySkipsGitHub(t *testing.T) {
 	_, replies := publishControl(t, nil)
-	replies[protocol.MethodRunGet].answer(protocol.RunResult{Run: protocol.Run{ID: "r1", WorkspaceID: "ws1", Status: "running", Branch: "cloudfield/run-x", WorkingBranch: "main"}})
+	replies[protocol.MethodRunGet].answer(protocol.RunResult{Run: protocol.Run{ID: "r1", WorkspaceID: "ws1", Status: "running", Branch: "cloudfield/run-x", WorkingBranch: "main", BaseCommit: "abcdef"}})
 	target := protocol.RunGitPushTarget{Remote: "origin", Repository: "https://github.com/me/api.git", HeadBranch: "main"}
 	replies[protocol.MethodRunGitStatus].answer(protocol.RunGitStatusResult{Branch: "main", Head: "abcdef", Remotes: []protocol.RunGitRemote{{Name: target.Remote, PushURLs: []string{target.Repository}}}})
 	replies[protocol.MethodRunGitPush].answer(protocol.RunGitPushResult{Pushed: true, Head: "abcdef", Target: target})
@@ -85,12 +85,21 @@ func TestPublishPRUsesOnlyItsRecordedForkAndOpenRequest(t *testing.T) {
 		t.Fatalf("current branch inherited an unrelated PR: %+v, %v", switched, err)
 	}
 	st.Branch = "fix"
+	st.Upstream = &protocol.RunGitUpstream{Remote: "origin", Branch: "fix"}
 	replies[protocol.MethodRunGitStatus].answer(st)
-	for _, pr := range []*protocol.RunPullRequest{nil, {Number: 42, State: "closed"}, {Number: 49, State: "open"}} {
+	for _, pr := range []*protocol.RunPullRequest{nil, {Number: 42, State: "closed"}, {Number: 42, State: "merged"}, {Number: 49, State: "open"}} {
 		replies[protocol.MethodRunPRStatus].answer(protocol.RunPRStatusResult{Identity: "alice", PullRequest: pr})
 		if err := publish(c, &out, &notes, "r1", publishOptions{}); err == nil || !strings.Contains(err.Error(), "#42") || replies[protocol.MethodRunGitPush].params() != nil {
 			t.Fatalf("stale PR %+v: %v; push %s", pr, err, replies[protocol.MethodRunGitPush].params())
 		}
+	}
+	changed[protocol.MethodRunGitStatus].answer(st)
+	if err := publish(c2, &out, &notes, "r1", publishOptions{pushOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	var forkPush protocol.RunGitPushParams
+	if err := json.Unmarshal(changed[protocol.MethodRunGitPush].params(), &forkPush); err != nil || forkPush.Target != (protocol.RunGitPushTarget{Remote: "fork", Repository: fork, HeadBranch: "fix"}) || changed[protocol.MethodRunPRStatus].params() != nil {
+		t.Fatalf("--push-only inherited the upstream instead of the fork: %+v, %v", forkPush, err)
 	}
 	replies[protocol.MethodRunPRStatus].answer(protocol.RunPRStatusResult{PullRequest: &protocol.RunPullRequest{Number: 42, State: "open"}})
 	if err := publish(c, &out, &notes, "r1", publishOptions{}); err != nil {
@@ -159,6 +168,21 @@ func TestPublishOpensANewPullRequestWhenTheFoundOneWasClosed(t *testing.T) {
 	}
 	if got := out.String(); !strings.HasSuffix(got, "opened pull request #4 into acme/api:main: https://github.com/acme/api/pull/4\n") {
 		t.Fatalf("publish printed %q", got)
+	}
+}
+
+func TestPublishRestoredTipOpensNewPRAfterMerge(t *testing.T) {
+	c, replies := publishControl(t, nil)
+	replies[protocol.MethodRunGet].answer(protocol.RunResult{Run: protocol.Run{ID: "r1", WorkspaceID: "ws1", Status: "running",
+		Branch: "cloudfield/backup", WorkingBranch: "aether/run-x", BaseBranch: "main", BaseCommit: "1a2b3c4d5e6f"}})
+	replies[protocol.MethodRunPRStatus].answer(protocol.RunPRStatusResult{Identity: "alice", PullRequest: &protocol.RunPullRequest{Number: 3, State: "merged"}})
+	var out bytes.Buffer
+	if err := publish(c, &out, &bytes.Buffer{}, "r1", publishOptions{pr: true}); err != nil {
+		t.Fatal(err)
+	}
+	var create protocol.RunPRCreateParams
+	if err := json.Unmarshal(replies[protocol.MethodRunPRCreate].params(), &create); err != nil || create.Expected.Head != "1a2b3c4d5e6f" || create.Target.HeadBranch != "aether/run-x" || create.Title != "add a health check" || !strings.Contains(out.String(), "opened pull request #12") {
+		t.Fatalf("publish restored tip: %+v, %v; output %q", create, err, out.String())
 	}
 }
 

@@ -248,6 +248,45 @@ func (e *Engine) cloneCheckout(ctx context.Context, ws domain.WorkspaceID, repo,
 	return e.cloneRepo(ctx, ws, checkout, objects, "--no-checkout", repo, checkout)
 }
 
+// NoCheckoutOrigin removes the clone's origin instead of leaving it in
+// place (the empty string). Older VM helpers also cannot push to this URL.
+const NoCheckoutOrigin = os.DevNull
+
+// SetCheckoutOrigin configures a fresh clone or prepared VM disk, never
+// a kept checkout. A workspace branch under origin/ need not be the
+// selected source branch. If its tip differs, leave the comparison on
+// the captured commit until an actual fetch supplies the tracking ref.
+func SetCheckoutOrigin(git func(...string) (string, error), origin, baseBranch, base string) error {
+	if origin == NoCheckoutOrigin {
+		// First boot may retry after removing the remote.
+		remotes, err := git("remote")
+		if err != nil || !slices.Contains(strings.Fields(remotes), "origin") {
+			return err
+		}
+		_, err = git("remote", "remove", "origin")
+		return err
+	}
+	if baseBranch != "" {
+		ref := "refs/remotes/origin/" + baseBranch
+		line, err := git("for-each-ref", "--count=1", "--format=%(refname) %(objectname)", ref)
+		if err != nil {
+			return err
+		}
+		if name, tip, _ := strings.Cut(line, " "); name == ref && tip != base {
+			if _, err = git("update-ref", "--no-deref", "-d", ref, tip); err != nil {
+				return err
+			}
+		}
+	}
+	if origin != "" {
+		if _, err := git("remote", "set-url", "origin", origin); err != nil {
+			// Git may repeat credentials in both the command and the message.
+			return errors.New(strings.ReplaceAll(err.Error(), origin, "<origin>"))
+		}
+	}
+	return nil
+}
+
 // checkOutAt puts the clone on the working branch at commit, records
 // meta in its git config and as run's identity, and points its origin
 // remote at origin when that is set.
@@ -273,12 +312,9 @@ func (e *Engine) checkOutAt(ctx context.Context, run domain.RunID, checkout, com
 			return err
 		}
 	}
-	if origin != "" {
-		if _, err := e.git(ctx, checkout, "remote", "set-url", "origin", origin); err != nil {
-			// git repeats the origin in its arguments and its own message, and it may hold a
-			// credential: this error becomes the session's failure reason, which every reader sees.
-			return fmt.Errorf("gitengine: point session %s at its workspace's origin: %s", run, strings.ReplaceAll(err.Error(), origin, "<origin>"))
-		}
+	git := func(args ...string) (string, error) { return e.git(ctx, checkout, args...) }
+	if err := SetCheckoutOrigin(git, origin, meta.BaseBranch, meta.Base); err != nil {
+		return fmt.Errorf("gitengine: point session %s at its workspace's origin: %w", run, err)
 	}
 	return e.writeRunMeta(run, meta)
 }

@@ -8,15 +8,16 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import { api } from '@/lib/api'
 import { message } from '@/lib/format'
-import { workingBranch, type Workspace, type WorkspaceBranches } from '@/lib/types'
+import { workingBranch, type WorkspaceBranches } from '@/lib/types'
 import { useStore } from '@/store'
 import { isTerminal } from '@/store/runs'
 
 type Branch = WorkspaceBranches['branches'][number]
 
-export function BranchPicker({ workspace, start, branch, disabled, phone, onChange }: {
+export function BranchPicker({ workspaceID, defaultBranch, start, branch, disabled, phone, onChange }: {
   phone: boolean
-  workspace: Workspace
+  workspaceID: string
+  defaultBranch?: string
   start?: BranchStart
   branch: string
   disabled: boolean
@@ -25,25 +26,24 @@ export function BranchPicker({ workspace, start, branch, disabled, phone, onChan
   const [open, setOpen] = useState(false)
   const pr = start && 'number' in start ? start : undefined
   const source = start && 'name' in start ? start : undefined
-  const name = source?.name ?? workspace.base_branch
+  const name = source?.name ?? defaultBranch
   const continuing = Boolean(pr || source?.continue)
   const working = pr ? pr.head_branch : continuing ? name : branch
   const shared = useStore((s) => {
     if (!working) return false
     for (const id in s.runs) {
       const run = s.runs[id]!
-      if (run.workspace_id === workspace.id && !isTerminal(run.status) && workingBranch(run) === working) return true
+      if (run.workspace_id === workspaceID && !isTerminal(run.status) && workingBranch(run) === working) return true
     }
     return false
   })
   const choose = (item: Branch, keep: boolean) => {
-    onChange(!keep && !item.workspace && item.name === workspace.base_branch ? undefined : {
-      name: item.name, workspace: item.workspace, continue: keep,
-    })
+    onChange({ name: item.name, workspace: item.workspace, continue: keep })
   }
-  const label = pr ? `Continue #${pr.number}` : `${continuing ? 'on' : 'from'} ${name}`
+  const label = pr ? `Continue #${pr.number}` : `${continuing ? 'on' : 'from'} ${name ?? 'workspace default'}`
   const head = pr?.head_branch && `${pr.head_repository ? `${pr.head_repository}:` : ''}${pr.head_branch}`
-  const preview = pr ? `${label}${head ? ` ${head} → ${pr.base_branch}` : ''}` : `${label}${source?.workspace ? ' (workspace)' : ''}`
+  const target = pr?.repository ? `${pr.repository}:${pr.base_branch}` : pr?.base_branch
+  const preview = pr ? `${label}${head ? ` ${head} → ${target}` : ''}` : `${label}${source?.workspace ? ' (workspace)' : ''}`
   const trigger = (
     <Button type="button" variant="secondary" disabled={disabled} aria-label={`Starting point: ${preview}`} title={preview}
       className="h-auto min-h-7 w-full min-w-0 justify-start px-2 py-1 text-left text-ui-sm whitespace-normal coarse:h-auto coarse:min-h-11">
@@ -53,16 +53,19 @@ export function BranchPicker({ workspace, start, branch, disabled, phone, onChan
     </Button>
   )
   const search = (
-    <BranchSearch workspace={workspace} onBranch={(item) => { choose(item, continuing); setOpen(false) }}
+    <BranchSearch workspaceID={workspaceID} defaultBranch={defaultBranch} onBranch={(item) => { choose(item, continuing); setOpen(false) }}
       onPR={(item) => { onChange(item); setOpen(false) }} />
   )
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <div className="grid min-w-0 gap-2">
         <RadioPills aria-label="Session branch" disabled={disabled} value={continuing ? 'continue' : 'new'}
-          onValueChange={(mode) => choose(source ?? { name }, mode === 'continue')}>
+          onValueChange={(mode) => {
+            if (pr) onChange(undefined)
+            else if (name) choose(source ?? { name }, mode === 'continue')
+          }}>
           <RadioPillsItem className="data-[state=checked]:border-accent/60" value="new">New branch</RadioPillsItem>
-          <RadioPillsItem className="data-[state=checked]:border-accent/60" value="continue">Continue</RadioPillsItem>
+          <RadioPillsItem className="data-[state=checked]:border-accent/60" disabled={!name && !pr} value="continue">Continue</RadioPillsItem>
         </RadioPills>
         {phone ? (
           <Dialog open={open && !disabled} onOpenChange={setOpen}>
@@ -81,7 +84,7 @@ export function BranchPicker({ workspace, start, branch, disabled, phone, onChan
           </Popover>
         )}
       </div>
-      {pr && head && <p className="font-code text-ui-sm text-muted [overflow-wrap:anywhere]">{head} → {pr.base_branch}</p>}
+      {pr && head && <p className="font-code text-ui-sm text-muted [overflow-wrap:anywhere]">{head} → {target}</p>}
       {(shared || continuing || source?.workspace) && (
         <p className="text-ui-sm text-muted">
           {shared && <><Users className="mr-1 inline size-3.5 text-accent" aria-hidden />Another live session uses this branch. </>}
@@ -93,8 +96,9 @@ export function BranchPicker({ workspace, start, branch, disabled, phone, onChan
   )
 }
 
-function BranchSearch({ workspace, onBranch, onPR }: {
-  workspace: Workspace
+function BranchSearch({ workspaceID, defaultBranch, onBranch, onPR }: {
+  workspaceID: string
+  defaultBranch?: string
   onBranch: (item: Branch) => void
   onPR: (item: Extract<BranchStart, { number: number }>) => void
 }) {
@@ -110,7 +114,7 @@ function BranchSearch({ workspace, onBranch, onPR }: {
     const { page } = request
     const timer = setTimeout(async () => {
       try {
-        const next = await api.workspaceBranches(workspace.id, exactPR ? `#${number}` : query, page)
+        const next = await api.workspaceBranches(workspaceID, exactPR ? `#${number}` : query, page)
         if (!stale) setResult((previous) => page === 1 || !previous ? next : {
           ...next,
           branches: [...previous.branches, ...next.branches],
@@ -123,17 +127,17 @@ function BranchSearch({ workspace, onBranch, onPR }: {
       }
     }, query && page === 1 ? 200 : 0)
     return () => { stale = true; clearTimeout(timer) }
-  }, [workspace.id, query, request, exactPR, number])
+  }, [workspaceID, query, request, exactPR, number])
 
   const branches = result?.branches ?? []
   const workspaceNames = useMemo(() => new Set(result?.branches.filter((item) => item.workspace).map((item) => item.name)), [result?.branches])
   const prs = result?.pull_requests ?? []
   const typedBranch = query && !/\s/.test(query) && !branches.some((item) => item.name === query) && !(exactPR && query.startsWith('#'))
-  const showDefault = !query
-  const others = useMemo(() => showDefault ? branches.filter((item) => item.workspace || item.name !== workspace.base_branch) : branches, [showDefault, branches, workspace.base_branch])
+  const showDefault = !query && defaultBranch
+  const others = useMemo(() => showDefault ? branches.filter((item) => item.workspace || item.name !== showDefault) : branches, [showDefault, branches])
   const branchItem = (item: Branch) => {
     const key = `${item.workspace ? 'workspace' : 'branch'}:${item.name}`
-    const badge = item.workspace ? 'Workspace' : item.name === workspace.base_branch ? 'Default' : workspaceNames.has(item.name) ? 'Source' : ''
+    const badge = item.workspace ? 'Workspace' : item.name === defaultBranch ? 'Default' : workspaceNames.has(item.name) ? 'Source' : ''
     return (
       <CommandItem key={key} value={key} aria-label={badge ? `${item.name} ${badge}` : item.name} onSelect={() => onBranch(item)}>
         <GitBranch aria-hidden />
@@ -155,15 +159,15 @@ function BranchSearch({ workspace, onBranch, onPR }: {
       <CommandList className="min-h-0 max-h-80 overscroll-contain">
         {result?.error && <p role="alert" className="p-2 text-ui-sm text-state-failed [overflow-wrap:anywhere]">{result.error}</p>}
         {exactPR && !loading && !prs.length && !result?.error && <p role="status" className="p-2 text-ui-sm text-muted">No open pull request #{number}.</p>}
-        {showDefault && branchItem({ name: workspace.base_branch })}
+        {showDefault && branchItem({ name: showDefault })}
         {prs.length > 0 && (
           <CommandGroup heading="Open pull requests">
             {prs.map((pr) => (
-              <CommandItem key={pr.number} value={`pr:${pr.number}`} onSelect={() => onPR(pr)}>
+              <CommandItem key={`${pr.repository}#${pr.number}`} value={`pr:${pr.repository}#${pr.number}`} onSelect={() => onPR(pr)}>
                 <GitPullRequest aria-hidden />
                 <span className="flex min-w-0 flex-col py-1 [overflow-wrap:anywhere]">
                   <span>#{pr.number} {pr.title}</span>
-                  <span className="text-ui-sm text-muted">{pr.head_repository}:{pr.head_branch} → {pr.base_branch}</span>
+                  <span className="text-ui-sm text-muted">{pr.head_repository}:{pr.head_branch} → {pr.repository}:{pr.base_branch}</span>
                 </span>
               </CommandItem>
             ))}

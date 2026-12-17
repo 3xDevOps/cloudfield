@@ -113,7 +113,8 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
   const newest = state.snapshots[0] ?? state.persisted
   const notCurrent = newest?.notCurrent
   const scope = comparisonScope(comparison)
-  const against = `${run?.base_branch || 'the base branch'}${state.base ? ` @ ${state.base.slice(0, 7)}` : ''}`
+  const against = state.base && state.base !== run?.base_commit && state.base !== state.forkTree
+    ? `the merge base @ ${state.base.slice(0, 7)}` : 'the session start'
   const review = useMemo(() => ({ runID, scope }), [runID, scope])
 
   const toggle = useCallback((path: string, next: boolean) => setCollapsed((all) => ({ ...all, [path]: next })), [])
@@ -203,7 +204,7 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
               }}
               onJump={jump}
               onCollapseAll={(next) => setCollapsed(Object.fromEntries(files.map((file) => [file.path, next])))}
-              publishable={!state.recorded && (comparison.kind !== 'all' || files.length > 0 || ahead > 0)}
+              publishable={!state.recorded && (comparison.kind !== 'all' || files.length > 0 || ahead > 0 || (!!run.working_branch && run.working_branch !== 'HEAD'))}
               asOf={notCurrent ? state.verifiedAt : undefined}
             />
             <ReviewBar run={run} agent={agent} agentName={agentName} files={files} scope={scope} />

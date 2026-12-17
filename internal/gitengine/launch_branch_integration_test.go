@@ -43,7 +43,7 @@ func TestSwitchAtSameCommitSurvivesResume(t *testing.T) {
 		t.Fatalf("switch = %+v", p)
 	}
 	e.StopDiffWatch("run1")
-	if err = endCheckout(t, e, ctx, "run1"); err != nil {
+	if err = endCheckout(t, e, ctx); err != nil {
 		t.Fatal(err)
 	}
 	r := &domain.Run{ID: "run1", WorkspaceID: "ws1", Branch: backup, BaseCommit: base, BaseBranch: "main", WorkingBranch: p.WorkingBranch}

@@ -1150,7 +1150,9 @@ Choose one command while the session is open:
 For a new branch, plain `cloudfield publish <session-id>` includes the pull
 request on GitHub. For a session started with `--pr`, it updates that open
 request. Stay on the pull request's branch and use a push remote for its
-head repository, not a branch of the same name on another fork.
+head repository, not a branch of the same name on another fork. If the
+workspace destination differs, the new checkout has no `origin`. Check
+`git remote -v` and add the verified head repository before publishing.
 For `--continue-branch` or after switching away from a new branch, choose
 a mode explicitly. Pushes use the branch's upstream or, without one, the
 workspace origin. For other destinations, use Git in the session terminal.

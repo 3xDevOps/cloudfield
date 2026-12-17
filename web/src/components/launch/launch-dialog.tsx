@@ -146,6 +146,20 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     setSelectedStart(undefined)
   }
   const startOffered = features?.includes('branch-start')
+  const [resolvedBase, setResolvedBase] = useState<{ workspaceID: string; branch?: string }>()
+  useEffect(() => {
+    if (!open || !startOffered || !workspaceID) return
+    let stale = false
+    // Mirror status is local. Don't enumerate remote branches just to show the default.
+    void api.workspaceMirrorStatus(workspaceID).then((mirror) => {
+      if (!stale) setResolvedBase({ workspaceID, branch: mirror.enabled ? mirror.branch : workspace?.base_branch })
+    }, () => {
+      // A launch can still use the server default or an explicitly chosen branch.
+      if (!stale) setResolvedBase(undefined)
+    })
+    return () => { stale = true }
+  }, [open, startOffered, workspaceID, workspace?.base_branch])
+  const defaultBranch = !startOffered ? workspace?.base_branch : resolvedBase?.workspaceID === workspaceID ? resolvedBase.branch : undefined
   const start = startOffered ? selectedStart : undefined
   const continuing = start && ('number' in start || start.continue)
   const pictures = useLaunchImages()
@@ -415,6 +429,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
 
   const launchRun = async () => {
     if (selectedStart && !startOffered) throw new Error('This server cannot start from the branch or pull request in this draft. Update the server or start a new session.')
+    if (start && 'number' in start && !start.repository) throw new Error('This draft has no source repository. Choose the pull request again.')
     const trimmed = task.trim()
     const chosenModel = model.trim()
     const signedIn = sameIdentity()
@@ -439,7 +454,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       // Sent whenever the person picked one, their setting's value included, so it holds if the setting changes; untouched, the session follows the setting.
       ...(promptsOffered && prompts ? { permission_prompts: prompts, client: 'dashboard' as const } : {}),
       ...(link ? { linear_issue_url: link.url } : {}),
-      ...(start && ('number' in start ? { pull_request: start.number } : {
+      ...(start && ('number' in start ? { pull_request: start.number, pull_request_repository: start.repository } : {
         from_branch: start.name,
         ...(start.workspace && { from_workspace: true }),
         ...(start.continue && { continue_branch: true }),
@@ -651,10 +666,10 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const permissionChoice = permissionOffered && <PermissionControl value={permission} onChange={choosePermission} disabled={launching} />
   const childRunsChoice = childRunsOffered && <ChildRunsSwitch value={childRuns} onChange={setChildRuns} enabled={childSettings?.enabled} settings={childSettings} readError={childReadError} unavailable={mode === 'headless' ? 'Background sessions cannot start subsessions.' : undefined} disabled={launching} />
   const branchStart = startOffered && workspace && (
-    <BranchPicker key={workspaceID} phone={phone} workspace={workspace} start={start} branch={branch.trim()} disabled={launching}
+    <BranchPicker key={workspaceID} phone={phone} workspaceID={workspaceID} defaultBranch={defaultBranch} start={start} branch={branch.trim()} disabled={launching}
       onChange={(next) => { setError(null); setSelectedStart(next) }} />
   )
-  const branchChoice = !continuing && <BranchField value={branch} onChange={(next) => { setError(null); setBranch(next) }} base={start && 'name' in start ? start.name : workspace?.base_branch} extras={reposOffered && pickedExtras.length > 0} refused={branchRefused && error !== null} disabled={launching} />
+  const branchChoice = !continuing && <BranchField value={branch} onChange={(next) => { setError(null); setBranch(next) }} base={start && 'name' in start ? start.name : defaultBranch} extras={reposOffered && pickedExtras.length > 0} refused={branchRefused && error !== null} disabled={launching} />
   const reposChoice = reposOffered && <ExtraRepos options={extraOptions} value={extras} onChange={setExtras} disabled={launching} />
   const limitsChoice = limitsOffered && <RunLimitsOption value={limits} onChange={setLimits} effective={serverLimits.limits?.effective} disabled={launching} />
   const launchLabel = (

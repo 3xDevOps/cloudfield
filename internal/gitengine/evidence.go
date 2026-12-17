@@ -299,24 +299,33 @@ type evidencePrune struct {
 	again   bool
 }
 
-// RetryEvidencePrunes schedules a prune for every workspace whose pending
-// marker a failed gc or a server restart left behind.
+// RetryEvidencePrunes schedules pending prunes and collects expired source
+// pins, including after a restart.
 func (e *Engine) RetryEvidencePrunes() error {
 	entries, err := os.ReadDir(e.cfg.ReposDir)
 	if err != nil {
 		return fmt.Errorf("gitengine: list workspace repositories: %w", err)
 	}
 	var pending []domain.WorkspaceID
+	now := time.Now()
 	for _, entry := range entries {
 		ws, ok := strings.CutSuffix(entry.Name(), ".git")
 		if !ok || validateID(ws) != nil {
 			continue
 		}
-		_, statErr := os.Stat(filepath.Join(e.cfg.ReposDir, entry.Name(), evidencePrunePending))
+		repo := filepath.Join(e.cfg.ReposDir, entry.Name())
+		_, statErr := os.Stat(filepath.Join(repo, evidencePrunePending))
 		if statErr == nil {
 			pending = append(pending, domain.WorkspaceID(ws))
-		} else if !errors.Is(statErr, os.ErrNotExist) {
+			continue
+		}
+		if !errors.Is(statErr, os.ErrNotExist) {
 			return fmt.Errorf("gitengine: inspect pending evidence prune: %w", statErr)
+		}
+		if due, dueErr := sourcePinsDue(repo, now); dueErr != nil {
+			return dueErr
+		} else if due {
+			pending = append(pending, domain.WorkspaceID(ws))
 		}
 	}
 	e.mu.Lock()
@@ -448,6 +457,9 @@ func (e *Engine) pruneEvidence(ctx context.Context, ws domain.WorkspaceID) error
 	}
 	defer release()
 	if err = e.pinRecordedTreesOnce(ctx, repo); err != nil {
+		return err
+	}
+	if err = e.expireSourcePins(ctx, repo, time.Now()); err != nil {
 		return err
 	}
 	keep := filepath.Join(repo, evidencePruneKeep)

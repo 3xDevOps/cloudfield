@@ -725,6 +725,9 @@ type RunLaunchParams struct {
 	FromWorkspace  bool   `json:"from_workspace,omitempty"`
 	ContinueBranch bool   `json:"continue_branch,omitempty"`
 	PullRequest    int    `json:"pull_request,omitempty"`
+	// PullRequestRepository binds a picker selection to the reviewed source.
+	// A number alone looks up the PR in the current source (session --pr).
+	PullRequestRepository string `json:"pull_request_repository,omitempty"`
 	// Branch is the name of the session's branch, used exactly as given
 	// after trimming the space around it, and final: the agent cannot
 	// rename it. The launch is refused with -32602 when the name is not a

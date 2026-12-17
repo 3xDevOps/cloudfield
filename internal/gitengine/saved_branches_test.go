@@ -24,7 +24,7 @@ func TestSavedBranchesSurviveCleanupPrivately(t *testing.T) {
 	asset := commitRandom(t, checkout, "diagram", 512)
 	runCheckoutGit(t, checkout, "switch", "-c", "next", "origin/main")
 	latest := commitRandom(t, checkout, "ports", 64)
-	if err = endCheckout(t, e, ctx, "run1"); err != nil {
+	if err = endCheckout(t, e, ctx); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = os.Stat(checkout); !errors.Is(err, os.ErrNotExist) {
@@ -83,7 +83,7 @@ func TestSavedBranchesOverBoundKeepCheckoutAndStash(t *testing.T) {
 	runCheckoutGit(t, checkout, "switch", branch)
 	runCheckoutGit(t, checkout, "rm", "file.txt")
 	runCheckoutGit(t, checkout, append(strings.Fields(testAuthor), "stash")...)
-	if err = endCheckout(t, e, ctx, "run1"); !errors.Is(err, ErrCheckoutKept) || !strings.Contains(err.Error(), "20000") {
+	if err = endCheckout(t, e, ctx); !errors.Is(err, ErrCheckoutKept) || !strings.Contains(err.Error(), "20000") {
 		t.Fatalf("over bound = %v, expected kept checkout and limit", err)
 	}
 	if got, listErr := e.SavedBranches(ctx, "ws1", "run1"); listErr != nil || len(got) != 0 {
@@ -93,7 +93,7 @@ func TestSavedBranchesOverBoundKeepCheckoutAndStash(t *testing.T) {
 		t.Fatal(err)
 	}
 	runCheckoutGit(t, repo, "config", "receive.maxInputSize", "1m")
-	if err = endCheckout(t, e, ctx, "run1"); !errors.Is(err, ErrCheckoutKept) || !strings.Contains(err.Error(), "a stash") || strings.Contains(err.Error(), "local branch") {
+	if err = endCheckout(t, e, ctx); !errors.Is(err, ErrCheckoutKept) || !strings.Contains(err.Error(), "a stash") || strings.Contains(err.Error(), "local branch") {
 		t.Fatalf("after raising the bound = %v, expected only the stash", err)
 	}
 	if got, listErr := e.SavedBranches(ctx, "ws1", "run1"); listErr != nil || len(got) != 1 || got[0].Commit != tip {
@@ -117,7 +117,7 @@ func TestSavedBranchesKeepEarlierTipAcrossResumes(t *testing.T) {
 	runCheckoutGit(t, checkout, "switch", "-C", "draft", branch)
 	second := commitRandom(t, checkout, "second", 64)
 	runCheckoutGit(t, checkout, "switch", branch)
-	if err = endCheckout(t, e, ctx, "run1"); err != nil {
+	if err = endCheckout(t, e, ctx); err != nil {
 		t.Fatal(err)
 	}
 	got, err := e.SavedBranches(ctx, "ws1", "run1")

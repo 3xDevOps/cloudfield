@@ -177,6 +177,9 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	if p.WorkspaceID == "" || p.Harness == "" {
 		return nil, invalidParams("workspace_id and harness are required")
 	}
+	if p.PullRequestRepository != "" && p.PullRequest == 0 {
+		return nil, invalidParams("pull_request_repository requires pull_request")
+	}
 	if p.FromBranch != "" || p.PullRequest != 0 || p.FromWorkspace || p.ContinueBranch {
 		id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
 		switch {

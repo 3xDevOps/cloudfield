@@ -16,11 +16,12 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
 
-// endCheckout ends run as the end job does: the final commit, the publish
+// endCheckout ends run1 as the end job does: the final commit, the publish
 // and the check for work a commit cannot carry, whose errors keep the
 // checkout through its records, then the removal, which it returns.
-func endCheckout(t *testing.T, e *Engine, ctx context.Context, run domain.RunID) error {
+func endCheckout(t *testing.T, e *Engine, ctx context.Context) error {
 	t.Helper()
+	const run domain.RunID = "run1"
 	_, _ = e.CommitAll(ctx, run, "wip: a task", domain.GitIdentity{Name: "Member", Email: "member@example.com"}, nil)
 	_, _ = e.PublishRunBranch(context.WithoutCancel(ctx), run)
 	_ = e.CheckUncarried(context.WithoutCancel(ctx), run)
@@ -353,7 +354,7 @@ func TestACheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 				}
 			}
 			ctx := tc.work(t, checkout, repo)
-			err = endCheckout(t, e, ctx, "run1")
+			err = endCheckout(t, e, ctx)
 			_, statErr := os.Stat(checkout)
 			if tc.kept == "" {
 				if err != nil || !errors.Is(statErr, os.ErrNotExist) {
@@ -399,7 +400,7 @@ func TestSavedSquashHistorySurvivesReuse(t *testing.T) {
 	runCheckoutGit(t, checkout, append(strings.Fields(testAuthor), "commit", "-m", "squash preview")...)
 	runCheckoutGit(t, checkout, "push", repo, "HEAD:main")
 	commitRandom(t, checkout, "ports", 16)
-	if err = endCheckout(t, e, ctx, "run1"); err != nil {
+	if err = endCheckout(t, e, ctx); err != nil {
 		t.Fatal(err)
 	}
 	runCheckoutGit(t, repo, "reflog", "expire", "--expire=now", "--all")

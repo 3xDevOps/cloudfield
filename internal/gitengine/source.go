@@ -2,9 +2,11 @@ package gitengine
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -77,7 +79,7 @@ func (e *Engine) SourceTip(ctx context.Context, ws domain.WorkspaceID, req Mirro
 	if err != nil {
 		return "", err
 	}
-	if err := e.checkSource(ctx, ws, repo, req); err != nil {
+	if err = e.checkSource(ctx, ws, repo, req); err != nil {
 		return "", err
 	}
 	if !validStartBranch(branch) || e.checkBranchName(ctx, branch) != nil {
@@ -91,7 +93,7 @@ func (e *Engine) SourceTip(ctx context.Context, ws domain.WorkspaceID, req Mirro
 		// A fetch refspec can DWIM a missing ref to a similarly named
 		// tag. Only accept the exact advertised head, never a revision.
 		var out strings.Builder
-		if err := e.mirrorRemote(ctx, repo, req, ref, "", &out); err != nil {
+		if err = e.mirrorRemote(ctx, repo, req, ref, "", &out); err != nil {
 			return "", mirrorErr(classifyFetchError(err), ws, req, "", "", err)
 		}
 		var tip string
@@ -107,12 +109,18 @@ func (e *Engine) SourceTip(ctx context.Context, ws domain.WorkspaceID, req Mirro
 		}
 		ref = tip
 	}
-	incoming, err := newIncomingRef()
-	if err != nil {
+	// Exclude the workspace prune while fetch writes objects not yet
+	// reachable from its ref. Fetch straight into the lease so a crash
+	// cannot strand an incoming ref outside the retention sweep.
+	lock := e.repoLock(ws)
+	lock.RLock()
+	defer lock.RUnlock()
+	now := time.Now().UTC()
+	if err = markSourcePins(repo); err != nil {
 		return "", err
 	}
-	defer func() { _ = e.deleteMirrorRefs(context.Background(), repo, incoming) }()
-	if err := e.mirrorRemote(ctx, repo, req, ref, incoming, nil); err != nil {
+	incoming := sourcePinRoot + now.Format(time.DateOnly) + "/" + rand.Text()
+	if err = e.mirrorRemote(ctx, repo, req, ref, incoming, nil); err != nil {
 		return "", mirrorErr(classifyFetchError(err), ws, req, "", "", err)
 	}
 	commit, err := e.git(ctx, repo, "show-ref", "--verify", "--hash", incoming)

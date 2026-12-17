@@ -52,8 +52,8 @@ func (s *Service) Branches(ctx context.Context, ws domain.WorkspaceID, query str
 	defer unlock()
 	m, err := s.store.GetWorkspaceMirror(ctx, ws)
 	if errors.Is(err, store.ErrNotFound) {
-		names, more, err := git.BranchNames(ctx, ws, nil, query, "", page)
-		return BranchPage{Branches: names, More: more}, err
+		names, more, listErr := git.BranchNames(ctx, ws, nil, query, "", page)
+		return BranchPage{Branches: names, More: more}, listErr
 	}
 	if err != nil {
 		return BranchPage{}, err
@@ -78,9 +78,21 @@ func (s *Service) Branches(ctx context.Context, ws domain.WorkspaceID, query str
 	return result, err
 }
 
+// BranchSelection names a branch or a server-resolved PR and its observed head.
+type BranchSelection struct {
+	Branch              string
+	Workspace, Continue bool
+	PR                  *domain.BranchPR
+	ExpectedHead        string
+}
+
 // CaptureBranch observes the same adoption and freshness rules as Capture.
 // Keep the configuration locked from that check through the selected fetch.
-func (s *Service) CaptureBranch(ctx context.Context, ws domain.WorkspaceID, branch string, local bool, pr *domain.BranchPR, expected string) (domain.LaunchBase, error) {
+func (s *Service) CaptureBranch(ctx context.Context, ws domain.WorkspaceID, selection BranchSelection) (domain.LaunchBase, error) {
+	branch, pr := selection.Branch, selection.PR
+	if pr != nil {
+		branch = pr.HeadBranch
+	}
 	if !domain.ValidMirrorBranch(branch) || branch == "HEAD" || strings.HasPrefix(branch, "refs/") {
 		return domain.LaunchBase{}, fmt.Errorf("invalid start branch %q", branch)
 	}
@@ -90,24 +102,38 @@ func (s *Service) CaptureBranch(ctx context.Context, ws domain.WorkspaceID, bran
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return domain.LaunchBase{}, err
 	}
-	if pr != nil && (m == nil || pr.Number <= 0 || expected == "" || pr.Repository == "" || !strings.EqualFold(GitHubSource(*m), pr.Repository)) {
-		return domain.LaunchBase{}, errors.New("mirror: the pull request's source changed; choose the pull request again")
+	// Resolve the review target under the same lock as the starting commit.
+	base := domain.LaunchBase{Branch: branch}
+	if pr != nil {
+		if m == nil || pr.Number <= 0 || selection.ExpectedHead == "" || pr.Repository == "" || !strings.EqualFold(GitHubSource(*m), pr.Repository) {
+			return domain.LaunchBase{}, errors.New("mirror: the pull request's source changed; choose the pull request again")
+		}
+		base.WorkingBranch, base.Branch, base.StartPR = branch, pr.BaseBranch, pr
+	} else if selection.Continue {
+		base.WorkingBranch = branch
+		if m != nil {
+			base.Branch = m.Branch
+		} else if base.Branch, err = s.workspaceBranch(ctx, ws); err != nil {
+			return domain.LaunchBase{}, err
+		}
 	}
 	if m != nil {
-		base, err := s.captureMirrorLocked(ctx, ws, m, "")
-		if err != nil {
-			return domain.LaunchBase{}, err
+		captured, captureErr := s.captureMirrorLocked(ctx, ws, m, "")
+		if captureErr != nil {
+			return domain.LaunchBase{}, captureErr
 		}
 		if pr == nil && branch == m.Branch {
-			return domain.LaunchBase{Commit: base.Commit, Branch: branch, Source: base.Source, CheckedAt: base.CheckedAt}, nil
+			base.Commit, base.Source, base.CheckedAt = captured.Commit, captured.Source, captured.CheckedAt
+			return base, nil
 		}
 	}
-	if m == nil || local {
-		sha, err := s.git.WorkspaceBranchCommit(ctx, ws, branch)
-		if err != nil {
-			return domain.LaunchBase{}, err
+	if m == nil || selection.Workspace {
+		sha, lookupErr := s.git.WorkspaceBranchCommit(ctx, ws, branch)
+		if lookupErr != nil {
+			return domain.LaunchBase{}, lookupErr
 		}
-		return domain.LaunchBase{Commit: sha, Branch: branch, Source: "workspace", CheckedAt: s.now().UTC()}, nil
+		base.Commit, base.Source, base.CheckedAt = sha, "workspace", s.now().UTC()
+		return base, nil
 	}
 	git, ok := s.git.(branchGit)
 	if !ok {
@@ -125,8 +151,9 @@ func (s *Service) CaptureBranch(ctx context.Context, ws domain.WorkspaceID, bran
 	if err != nil {
 		return domain.LaunchBase{}, err
 	}
-	if pr != nil && sha != expected {
+	if pr != nil && sha != selection.ExpectedHead {
 		return domain.LaunchBase{}, fmt.Errorf("pull request #%d moved during fetch; review the new head and try again", number)
 	}
-	return domain.LaunchBase{Commit: sha, Branch: branch, Source: m.SourceURL, CheckedAt: s.now().UTC()}, nil
+	base.Commit, base.Source, base.CheckedAt = sha, m.SourceURL, s.now().UTC()
+	return base, nil
 }

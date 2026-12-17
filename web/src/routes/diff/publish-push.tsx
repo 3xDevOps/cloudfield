@@ -49,13 +49,15 @@ export function PushStep({ p }: { p: Publish }) {
   }, [p.creation])
   if (!status) return null
 
-  const { pushTarget: push, target } = p
+  const { pushTarget: push, target, start } = p
   const urls = status.remotes?.find((remote) => remote.name === push.remote)?.push_urls ?? []
   const pr = found?.result.pull_request
   const identity = found?.result.identity || status.identity
   const advanced = toggled ?? opened.current
   const existing = pr?.state === 'open'
   const matches = pushMatches(push, target)
+  const replacement = existing && matches && !!start && pushMatches(push, start) &&
+    (pr.number !== start.number || pr.repository.toLowerCase() !== start.repository.toLowerCase())
   const opens = !existing && !p.uncertain && p.wantsPR
   const canDiscover = p.caps.hasMethod('run.pr.status')
   const canPush = !p.busy && p.canWrite && p.caps.hasMethod('run.git.push') && !!p.expected?.head && !gap
@@ -99,8 +101,11 @@ export function PushStep({ p }: { p: Publish }) {
             </p>
           </div>
         )}
-        {p.start && !gap && !pushMatches(push, p.start) && (
-          <p className="text-ui-sm text-state-needs-you">This push won’t update {p.start.repository}#{p.start.number}. Its head is {p.start.head_repository}:{p.start.head_branch}.</p>
+        {replacement && (
+          <p className="text-ui-sm text-state-needs-you">This branch now updates {pr.repository}#{pr.number}, not the session’s starting pull request {start.repository}#{start.number}.</p>
+        )}
+        {start && !gap && !pushMatches(push, start) && (
+          <p className="text-ui-sm text-state-needs-you">This push won’t update {start.repository}#{start.number}. Its head is {start.head_repository}:{start.head_branch}.</p>
         )}
         {p.action === 'discover' && !p.uncertain && <p role="status" className="text-ui-sm text-muted">Looking for an existing pull request…</p>}
         <InlineError>{p.sourceError}</InlineError>
@@ -258,7 +263,7 @@ export function PushStep({ p }: { p: Publish }) {
           </Button>
         ) : !opens || !p.targetComplete ? (
           <Button disabled={!canPush} onClick={pushOnly}>
-            Push branch
+            {replacement ? `Push to #${pr.number} instead` : 'Push branch'}
           </Button>
         ) : p.pushed || gap || (!matches && canOpen) ? (
           <Button disabled={!canOpen} onClick={() => void p.perform('create', p.createPR)}>

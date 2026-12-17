@@ -820,6 +820,20 @@ describe('new run', () => {
     expect(vi.mocked(api.runLaunch).mock.calls[0]![0]).not.toHaveProperty('branch')
   })
 
+  it.each(['main', 'release'])('shows the adopted default and keeps an explicit new branch from %s', async (name) => {
+    useStore.setState({ info: { ...serverInfo, features: ['branch-start'] } })
+    vi.mocked(api.workspaceMirrorStatus).mockResolvedValueOnce({ enabled: true, branch: 'release' })
+    vi.mocked(api.workspaceBranches).mockResolvedValueOnce({ branches: [{ name: 'release' }, { name: 'main' }] })
+    await open()
+    await userEvent.click(await screen.findByRole('button', { name: 'Starting point: from release' }))
+    const original = await screen.findByRole('option', { name: 'main' })
+    const adopted = screen.getByRole('option', { name: 'release Default' })
+    await userEvent.click(name === 'main' ? original : adopted)
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ from_branch: name })))
+    expect(vi.mocked(api.runLaunch).mock.calls[0]![0]).not.toHaveProperty('continue_branch')
+  })
+
   it('keeps a paged workspace branch distinct from the mirrored name when retrying a waiting launch', async () => {
     useStore.setState({ info: { ...serverInfo, features: ['branch-start', 'launch-wait'] } })
     vi.mocked(api.workspaceBranches)
@@ -843,9 +857,10 @@ describe('new run', () => {
     expect(retry).toEqual(first)
   })
 
-  it('restores a fork PR on a phone and launches only its number, without reopening search', async () => {
+  it('restores a fork PR on a phone and retries against the reviewed repository without reopening search', async () => {
     atViewport(390, { pointer: 'coarse' })
-    useStore.setState({ info: { ...serverInfo, features: ['branch-start'] }, identityKey: 'branch-start-test', launchDraft: draft({ branch: 'my-topic' }) })
+    useStore.setState({ info: { ...serverInfo, features: ['branch-start', 'launch-wait'] }, identityKey: 'branch-start-test', launchDraft: draft({ branch: 'my-topic' }) })
+    vi.mocked(api.runLaunchOrWait).mockRejectedValueOnce(new TypeError('Lost reply')).mockResolvedValueOnce({ run: run() })
     allowDraftStorage()
     vi.mocked(api.workspaceBranches).mockImplementation(async (_, query) => ({
       branches: [], pull_requests: query === '#42' ? [{ number: 42, title: 'Fix docs', repository: 'team/project', head_repository: 'dev/project', head_branch: 'topic', base_branch: 'release' }] : [],
@@ -862,12 +877,24 @@ describe('new run', () => {
     vi.mocked(api.workspaceBranches).mockClear()
     useStore.setState({ launchDraft: saved })
     await open()
-    expect(screen.getByRole('button', { name: 'Starting point: Continue #42 dev/project:topic → release' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Starting point: Continue #42 dev/project:topic → team/project:release' })).toBeTruthy()
     expect(api.workspaceBranches).not.toHaveBeenCalled()
     fireEvent.click(launchButton())
-    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ pull_request: 42 })))
-    const params = vi.mocked(api.runLaunch).mock.calls[0]![0]
-    for (const key of ['branch', 'from_branch', 'from_workspace', 'continue_branch']) expect(params).not.toHaveProperty(key)
+    await screen.findByText(/Lost reply/)
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(api.runLaunchOrWait).toHaveBeenCalledTimes(2))
+    const [first, retry] = vi.mocked(api.runLaunchOrWait).mock.calls
+    expect(first![0]).toMatchObject({ pull_request: 42, pull_request_repository: 'team/project' })
+    for (const key of ['branch', 'from_branch', 'from_workspace', 'continue_branch', 'head_branch', 'base_branch', 'title']) expect(first![0]).not.toHaveProperty(key)
+    expect(retry).toEqual(first)
+  })
+
+  it('requires a fresh selection for a PR draft missing its repository', async () => {
+    useStore.setState({ info: { ...serverInfo, features: ['branch-start'] }, launchDraft: draft({ start: { number: 42 } }) })
+    await open()
+    fireEvent.click(launchButton())
+    expect((await screen.findByRole('alert')).textContent).toContain('Choose the pull request again')
+    expect(api.runLaunch).not.toHaveBeenCalled()
   })
 
   it('accepts an exact branch after a lookup failure and clears it when the workspace changes', async () => {

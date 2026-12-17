@@ -377,7 +377,7 @@ Open a session to see its views:
 | --- | --- |
 | **Chat** | An Enhanced session's messages, tool calls and approvals, with a message box |
 | **Terminal** | A Standard session's agent terminal, and extra shells in its container |
-| **Changes** | The diff against the base branch |
+| **Changes** | The session's edits, starting at the commit you launched from |
 | **Files** | The session's checkout. **Save** writes your edit into it. |
 | **Browser** | A Chromium on the server beside the session, where `localhost` is the session's own app |
 

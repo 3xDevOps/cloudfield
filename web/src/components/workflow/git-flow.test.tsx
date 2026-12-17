@@ -130,6 +130,20 @@ it('asks the agent to resolve conflicts, naming the base and each file', async (
   expect(await card.findByText('Sent conflict list to Claude Code.')).toBeTruthy()
 })
 
+it('keeps a possible merge into main informational on a continued release branch', async () => {
+  const branch = 'release/2.4'
+  vi.mocked(api.runGitStatus).mockResolvedValue({ ...status, branch })
+  vi.mocked(api.runGitLog).mockResolvedValue(log({ branch, base_ref: 'origin/main', behind: 2, conflicts: [{ path: 'version.go' }] }))
+  vi.mocked(api.runPRFeedback).mockResolvedValue(feedback({ pull_request: null }))
+  const user = userEvent.setup()
+  renderCard({ working_branch: branch })
+  const card = within(await screen.findByRole('region', { name: 'Branch and pull request' }))
+  await user.click(await card.findByRole('button', { name: '1 conflict if merged' }))
+  expect(await screen.findByText('version.go')).toBeTruthy()
+  expect(card.queryByRole('button', { name: 'Ask agent to resolve conflicts' })).toBeNull()
+  expect(card.queryByRole('region', { name: 'Merge readiness' })).toBeNull()
+})
+
 it('discards a superseded conflict check before the new checkout answers', async () => {
   useStore.setState({ capabilities: { gateway: 'remote', methods: ['run.git.log'], ws: [] } })
   const first = Promise.withResolvers<RunGitLogResult>()

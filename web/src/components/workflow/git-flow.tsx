@@ -112,15 +112,21 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
     [tracked.error, feedback],
   )
   const ready = useMemo(() => readiness(log, judged), [log, judged])
+  const direct = !pr && Boolean(run.working_branch || (log && log.branch !== run.branch))
   const laidOut = useRef<GitGraph | undefined>(undefined)
-  const full = useMemo(() => (log ? layoutGraph(log, expanded, laidOut.current) : headOnly), [log, expanded])
+  const full = useMemo(() => {
+    if (!log) return headOnly
+    const graphLog = direct && log.conflicts?.length ? { ...log, conflicts: [] } : log
+    return layoutGraph(graphLog, expanded, laidOut.current)
+  }, [log, expanded, direct])
   useEffect(() => {
     laidOut.current = full
   }, [full])
   const graph = compact && !open ? headOnly : full
-  const direct = Boolean(!pr && run.working_branch)
-  const head = headRow(log, pr, ready)
   const conflicted = ready.items.find((entry) => entry.key === 'conflicts' && entry.state === 'blocked')
+  const head: HeadRow = direct
+    ? { label: 'Branch changes', state: conflicted ? `${conflicted.short} if merged` : '', tone: 'neutral' }
+    : headRow(log, pr, ready)
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
   // The server checks steering as well as push before a merge, as for the agent's own checkout.
   const publish = live && allowed('push', self) && allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
@@ -128,7 +134,7 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
     publish,
     create: !direct && caps.hasMethod('run.git.status') && caps.hasMethod('run.pr.create'),
     merge: caps.hasMethod('run.pr.merge'),
-    prompt: live && send !== null && send.blocked === null,
+    prompt: !direct && live && send !== null && send.blocked === null,
   }, onChanges)
   useOfferPrimary(run.id, onChanges && action !== null)
   useEffect(() => setSent(null), [log?.branch, log?.head, log?.base, pr?.number, pr?.base_branch, conflicted?.state])
@@ -146,7 +152,7 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
         : queued && pr?.state === 'open' ? queued
           : said?.text ?? (logged.reading && !log ? 'Reading the branch…' : summary || (live ? 'Not checked yet' : 'The session is not live; its branch is not read.'))
   const announced = useAnnounced(status)
-  const errors = [reads && logged.error, tracksPR && tracked.error, feedback?.error].filter((entry): entry is string => !!entry)
+  const errors = [reads && logged.error, tracksPR && tracked.error, feedback?.error, direct && log?.conflicts_error].filter((entry): entry is string => !!entry)
 
   if (!reads && !log && !pr && !errors.length) return null
 
@@ -251,11 +257,11 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
   const word = pr ? prWord(pr) : null
   const headContent = (
     <>
-      <span className="min-w-0 truncate font-medium text-text">{direct && log?.ahead ? 'Branch changes' : head.label}</span>
-      {ready.conflictLog && head.state === conflicted?.short ? (
+      <span className="min-w-0 truncate font-medium text-text">{head.label}</span>
+      {ready.conflictLog && (direct || head.state === conflicted?.short) ? (
         <Conflicts log={ready.conflictLog} head={head} />
       ) : (
-        head.state && !(direct && !conflicted) && <span className={cn('ml-auto shrink-0 pl-2 text-ui-sm tabular-nums', toneClasses(head.tone).text)}>{head.state}</span>
+        head.state && <span className={cn('ml-auto shrink-0 pl-2 text-ui-sm tabular-nums', toneClasses(head.tone).text)}>{head.state}</span>
       )}
     </>
   )
@@ -307,7 +313,7 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
           <Reviews feedback={feedback} />
         </>
       ))}
-      {!compact && (pr || (log && (!direct || conflicted || log.conflicts_error))) && <ReadinessList ready={ready} />}
+      {!compact && !direct && (pr || log) && <ReadinessList ready={ready} />}
       {[...errors, ...(failure ? [failure] : [])].map((error, index) => (
         <p key={index} role="alert" className="min-w-0 break-words whitespace-pre-wrap text-ui-sm text-state-failed">{error}</p>
       ))}

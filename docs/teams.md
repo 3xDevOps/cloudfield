@@ -464,7 +464,7 @@ checks those commits separately.
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Base branch | `main` | Default starting point for new sessions. Set with `--base` at creation |
-| Publish destination (**Publish changes to**) | The `origin` of the first clone linked | The git URL each session checkout gets as `origin`, where session branches are pushed for review |
+| Publish destination (**Publish changes to**) | The `origin` of the first clone linked | The default `origin` for session checkouts. A PR checkout only takes it if it matches the PR's head repository |
 | Source mirror | Off (local-only) | Follows an upstream repository read-only |
 | Message-others policy | `everyone` | Whether collaborators can message and stop each other's sessions |
 | Session branch prefix | `cloudfield/` | Starts the branch names of new sessions. Set with `--branch-prefix` ([rules](coordination.md#name-the-session-branch)) |
@@ -730,7 +730,7 @@ git credentials belong in your environment home
 ([environment-home.md](environment-home.md)). The
 address is stored as given and every member who can read the workspace sees
 it: `workspace.list` returns it, the dashboard shows it, and it is the
-`origin` remote in every session's checkout, where its agent can read it.
+default `origin` remote in session checkouts, where agents can read it.
 `cfd link` copies your clone's `origin` when the workspace has none, so
 check `git remote get-url origin` first. The timeline note for a change says
 "workspace origin set" without the address when the address holds an `@`,
@@ -768,12 +768,20 @@ branch just because you selected it. `cloudfield pull <session-id>` fetches
 that backup. [Resume](failure-handling.md#resuming-an-ended-session) restores
 the saved work, not a fresh copy of the remote branch.
 
+**Changes** shows work since the session started, not the entire PR. It
+excludes newer changes from the base when Git can separate them. Open the
+PR on GitHub to review changes made before launch.
+
 In **Changes → Publish…**, check the push URL and branch. **Push branch**
 updates the remote without creating a PR. Use **Open a pull request** to
 choose a base instead. A new branch targets its starting branch; a continued
 branch defaults to a push only. A PR update needs a remote for the PR's head
-repository. If a teammate pushed first, fetch and integrate their changes,
-then review and push again. Cloudfield does not force the push.
+repository. If the workspace destination doesn't match that repository,
+Cloudfield leaves `origin` unset on a new PR checkout. Check the PR's head
+on GitHub and add that remote in the session terminal, for example
+`git remote add origin git@github.com:alice/shop.git`. If a teammate pushed
+first, fetch and integrate their changes, then review and push again.
+Cloudfield does not force the push.
 
 ### Source mirror
 
@@ -1054,6 +1062,8 @@ and edits in extra `--repo` repositories do not count.
 
 The Git card separately checks for conflicts between committed work and the
 last fetched base. It cannot predict an uncommitted edit in another checkout.
+On a continued branch without a PR, **conflicts if merged** is informational.
+You don’t need to merge the workspace default to push a release branch.
 
 Agents in one workspace can also message each other. `cloudfield-internal status`
 inside a session lists the sessions it can reach, and protection and the message-others

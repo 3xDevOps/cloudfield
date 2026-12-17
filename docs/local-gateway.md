@@ -254,7 +254,7 @@ whose second run creates a duplicate (`run.launch`, `template.launch`,
 `workspace.add`, `member.invitation.create`), repeats an external side effect
 (`server.update`, `terminal.exec`, `github.connect`, `run.git.*`,
 `run.pr.*`, `dev.*`, `agent.login.api_key`), or fails where the first succeeded (`run.delete`,
-`run.pause`, `agent.remove`, `home.rename`). The full list is `noReplay`
+`run.pause`, `run.restore_branch`, `agent.remove`, `home.rename`). The full list is `noReplay`
 in `internal/localgw/backend.go`. Their lost response may follow a committed write,
 so uncertainty surfaces immediately. A subsequent explicit request can
 reconnect. A call with no answer after 60 seconds fails with `-32004`
@@ -919,6 +919,9 @@ On `run.launch`, `from_branch` chooses the primary checkout's starting point.
 Pass `continue_branch: true` to keep that name instead of creating a new
 branch. `pull_request` is a positive PR number on the workspace's adopted
 GitHub source. It continues the PR's head and takes no branch options.
+Pass `pull_request_repository` (`owner/repo`) with a PR you selected from
+`workspace.branches`. If the source changes, select the PR again. With only
+the number, the server looks it up on the current source.
 These selections are for direct dashboard and CLI launches, not the Assistant
 or connectors. A queued launch keeps the selected commit. Omit `cached_base`.
 
@@ -1214,7 +1217,7 @@ many of them ended `failed` or `interrupted`.
 | `workspace_id`, `member_id` | Only that workspace's sessions, only that member's |
 | `active_only` | Only open sessions, and no `history` |
 | `archived` | A page of the archived sessions, and no current ones |
-| `query` | Only sessions holding every word in their title, task, branch, ID, agent or workspace name |
+| `query` | Only sessions holding every word in their title, task, current or backup branch, starting PR (`owner/repo#42`), ID, agent or workspace name |
 | `any` | With `query`, a search: the 100 sessions holding the most of its words, at least one, best first, and no `history` |
 | `before` | The workspace's next page of finished sessions, and no current ones |
 | `ids` | Exactly these sessions, at most 100, whatever their status, and no `history` |
@@ -2200,6 +2203,8 @@ and `commit`. `run.restore_branch` takes the same session and repository,
 the exact `branch` and `commit` pair, and `name` for a new workspace branch.
 It requires the owner's steering and push access. It returns the new
 `branch` and `commit`, never overwrites a branch or pushes upstream.
+If the connection drops before the reply, check `workspace.branches` for
+that name before retrying. The gateway does not replay the restore.
 
 ### Session branch and pull request methods
 

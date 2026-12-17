@@ -38,14 +38,14 @@ func TestSavedBranchesOnlyForOwner(t *testing.T) {
 	wantDenied(t, other.Call(protocol.MethodRunSavedBranches, list, nil), "a collaborator listing private tips")
 	wantDenied(t, other.Call(protocol.MethodRunRestoreBranch, restore, nil), "a collaborator publishing a private tip")
 	var saved protocol.RunSavedBranchesResult
-	if err := owner.Call(protocol.MethodRunSavedBranches, list, &saved); err != nil || len(saved.Branches) != 1 || saved.Branches[0] != branch {
+	if err = owner.Call(protocol.MethodRunSavedBranches, list, &saved); err != nil || len(saved.Branches) != 1 || saved.Branches[0] != branch {
 		t.Fatalf("owner's list = %+v, %v", saved, err)
 	}
 	choices := func() []protocol.WorkspaceBranch {
 		t.Helper()
 		var result protocol.WorkspaceBranchesResult
-		if err := owner.Call(protocol.MethodWorkspaceBranches, protocol.WorkspaceBranchesParams{WorkspaceID: string(e.ws.ID), Query: "idea"}, &result); err != nil {
-			t.Fatal(err)
+		if listErr := owner.Call(protocol.MethodWorkspaceBranches, protocol.WorkspaceBranchesParams{WorkspaceID: string(e.ws.ID), Query: "idea"}, &result); listErr != nil {
+			t.Fatal(listErr)
 		}
 		return result.Branches
 	}
@@ -53,13 +53,13 @@ func TestSavedBranchesOnlyForOwner(t *testing.T) {
 		t.Fatalf("private branch exposed for launch: %+v", got)
 	}
 	var restored protocol.SavedBranch
-	if err := owner.Call(protocol.MethodRunRestoreBranch, restore, &restored); err != nil || restored.Branch != restore.Name || restored.Commit != branch.Commit {
+	if err = owner.Call(protocol.MethodRunRestoreBranch, restore, &restored); err != nil || restored.Branch != restore.Name || restored.Commit != branch.Commit {
 		t.Fatalf("restore = %+v, %v", restored, err)
 	}
 	if got := choices(); len(got) != 1 || got[0].Name != restore.Name {
 		t.Fatalf("launch choices after restore: %+v", got)
 	}
-	base, _, err := e.srv.captureBranchStart(ctx, e.member.ID, protocol.RunLaunchParams{WorkspaceID: string(e.ws.ID), FromBranch: restore.Name})
+	base, err := e.srv.captureBranchStart(ctx, e.member.ID, protocol.RunLaunchParams{WorkspaceID: string(e.ws.ID), FromBranch: restore.Name})
 	if err != nil || base.Commit != branch.Commit {
 		t.Fatalf("launch base = %+v, %v", base, err)
 	}

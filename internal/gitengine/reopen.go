@@ -268,6 +268,9 @@ func (e *Engine) ReoriginRunCheckout(ctx context.Context, run *domain.Run, origi
 // A VM checkout's origin is its metadata's, which its VM applies at the
 // next boot, beside whether that boot is confined.
 func (e *Engine) reoriginKept(ctx context.Context, key domain.RunID, checkout, origin string, carried bool) error {
+	if origin == NoCheckoutOrigin {
+		origin = ""
+	}
 	if meta, err := e.readRunMeta(key); err == nil && meta.VM {
 		if !carried && !domain.CarriedOrigin(meta.Origin) {
 			return nil
