@@ -117,9 +117,6 @@ func (s *Scheduler) awaits(run domain.RunID) string {
 		return ""
 	case entry.gone || entry.releasingLocked():
 		return store.CauseSandbox
-	// A started Codex agent takes them once its connection comes up.
-	case entry.conversationErr == "" && entry.appServer && time.Now().Before(entry.agentStartedAt.Add(heldCodexWait)):
-		return store.CauseSandbox
 	case entry.conversationErr == "":
 		return ""
 	case entry.launchMode == domain.LaunchTUI:
@@ -138,6 +135,15 @@ func (s *Scheduler) Awaiting(run domain.RunID, message string) string {
 	s.parkedMu.Unlock()
 	if !held {
 		return ""
+	}
+	// Held messages wait for a started Codex agent's connection, which
+	// starts no hold of its own.
+	s.mu.Lock()
+	entry := s.runs[run]
+	codex := entry != nil && entry.conversationErr == "" && entry.appServer && time.Now().Before(entry.agentStartedAt.Add(heldCodexWait))
+	s.mu.Unlock()
+	if codex {
+		return store.CauseSandbox
 	}
 	return s.awaits(run)
 }

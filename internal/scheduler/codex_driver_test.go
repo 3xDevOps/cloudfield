@@ -889,6 +889,20 @@ func TestAHeldCodexMessageWaitsForTheSandboxUntilTheConnection(t *testing.T) {
 	}
 }
 
+// A message the record took for one to a shell finds the agent started and
+// nothing held: it is not held, where nothing would hand it over, but sent.
+func TestAMessageToAStartedCodexAgentStartsNoHold(t *testing.T) {
+	t.Parallel()
+	e, rt, _ := newCodexEnv(t)
+	run, _ := e.launchOn(t, "codex")
+	srv, _ := rt.bridge(t, 1)
+	dialed(t, srv, 1)
+	held, err := e.sched.holdPrompt(t.Context(), e.entryOf(run.ID), e.member.ID, domain.AgentPrompt{Text: "hello"}, false, nil)
+	if err != nil || held {
+		t.Fatalf("holdPrompt for a started agent = %v, %v; want it not held", held, err)
+	}
+}
+
 // A server that stops does not wait for a held message's connection.
 func TestTheServerStopsWhileAHeldCodexMessageWaits(t *testing.T) {
 	t.Parallel()
