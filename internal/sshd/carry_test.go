@@ -429,8 +429,8 @@ func TestAHeldStartsCardAndSessionShowOneWait(t *testing.T) {
 			t.Fatal(perr)
 		}
 		var got protocol.RunResult
-		if err := json.Unmarshal(raw, &got); err != nil || got.Run.StatusChangedAt == nil {
-			t.Fatalf("run.get = %s, %v", raw, err)
+		if jerr := json.Unmarshal(raw, &got); jerr != nil || got.Run.StatusChangedAt == nil {
+			t.Fatalf("run.get = %s, %v", raw, jerr)
 		}
 		return *got.Run.StatusChangedAt
 	}
@@ -441,9 +441,9 @@ func TestAHeldStartsCardAndSessionShowOneWait(t *testing.T) {
 	// run.get's times are whole seconds.
 	second := func(at string) time.Time {
 		t.Helper()
-		parsed, err := time.Parse(time.RFC3339Nano, at)
-		if err != nil {
-			t.Fatal(err)
+		parsed, perr := time.Parse(time.RFC3339Nano, at)
+		if perr != nil {
+			t.Fatal(perr)
 		}
 		return parsed.Truncate(time.Second)
 	}

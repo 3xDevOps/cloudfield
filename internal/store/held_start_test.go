@@ -190,8 +190,8 @@ func TestAHoldAfterAStopAndReopenIsANewHold(t *testing.T) {
 	if _, err = db.UpdateRunStatus(ctx, run.ID, domain.RunProvisioning, "", "", &reopened, nil); err != nil {
 		t.Fatal(err)
 	}
-	if row, err := db.GetRun(ctx, run.ID); err != nil || row.HeldSince() != nil {
-		t.Fatalf("a reopened run: %+v, %v; want no hold", row, err)
+	if row, getErr := db.GetRun(ctx, run.ID); getErr != nil || row.HeldSince() != nil {
+		t.Fatalf("a reopened run: %+v, %v; want no hold", row, getErr)
 	}
 	time.Sleep(10 * time.Millisecond)
 	stamp, err := db.HoldRunForOwner(ctx, run.ID, domain.RunNeedsAttention, held, domain.ActivityNeedsYou, nil, nil, "lfs")
