@@ -1700,8 +1700,11 @@ the server does not read the second CLI's usage.
 A session answers one side question at a time: another while one is
 pending answers `-32003` `A side question is still being answered.` A
 session without a supported agent, or a request that selects the wrong
-answering agent, gets `-32002`. Repeating the same `idempotency_key` returns
-the stored question and asks nothing. `agent.list` carries `side_questions`
+answering agent, gets `-32002`. The member who asked, repeating the same
+`idempotency_key`, gets the stored question and asks nothing; the same key
+from a different member on that session answers `-32003`
+`run.side.ask: this idempotency key is in use on this session; send a new key`.
+`agent.list` carries `side_questions`
 for native Enhanced answers, `standard_side_questions` for native Standard
 answers and `assistant_side_questions` for answers requiring consent. A
 connector is refused both methods
