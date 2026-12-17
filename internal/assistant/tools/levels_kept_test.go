@@ -150,12 +150,10 @@ var keptParams = map[string]string{
 }
 
 // keptValues are, by method, values of a filled reply its row reads: a
-// stated level, and a view with a session's file and no check.
+// stated level.
 var keptValues = map[string]map[string]any{
 	protocol.MethodAssistantMyMemoryRead:   {"level": "team"},
 	protocol.MethodAssistantMyMemorySearch: {"level": "team"},
-	protocol.MethodAssistantViewContext: {"view_context.open_file.kind": "workspace", "view_context.attachments": []any{
-		map[string]any{"kind": "pr", "workspace_id": "x", "run_id": "x", "repository": "x", "pr": 1, "seq": 1}}},
 }
 
 // set sets path, dot-separated, in v to value.
@@ -468,7 +466,7 @@ var outsidePaths = func() map[string][]string {
 			unknown[].reason unknown[].value`
 		template = "effort harness model name params task"
 		member   = "color display_name git_email git_name"
-		note     = "author_name commit files[] harness pinned_by_name pr_state pr_url source_ref"
+		note     = "author_name body commit files[] harness pinned_by_name pr_state pr_url source_ref title"
 	)
 	runResult := under("run.", run) + ` pull_requests[].base_branch pull_requests[].head_branch
 		pull_requests[].repository pull_requests[].state pull_requests[].title pull_requests[].url`
@@ -569,7 +567,11 @@ var outsidePaths = func() map[string][]string {
 			last_wake_refusal.cause last_wake_refusal.op last_wake_refusal.run_id last_wake_refusal.text memory_error
 			stall_error`,
 
-		protocol.MethodAssistantViewContext:    "view_context.attachments[].repository",
+		protocol.MethodAssistantViewContext: under("view_context.", `attachments[].check attachments[].failure
+			attachments[].kind attachments[].pr attachments[].repository attachments[].run_id attachments[].seq
+			attachments[].workspace_id open_file.kind open_file.path open_file.run_id open_file.workspace_id recent[].at
+			recent[].name recent[].run_id recent[].subagent recent[].view recent[].workspace_id route.name route.run_id
+			route.subagent route.view route.workspace_id`),
 		protocol.MethodAssistantPresent:        "reason rule.reason rule.sentence",
 		protocol.MethodAssistantRules:          "rules[].inactive rules[].method rules[].summary rules[].wording",
 		protocol.MethodAssistantMyMemorySearch: "query",

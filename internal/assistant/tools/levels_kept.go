@@ -186,11 +186,8 @@ var kept = map[string]fieldSet{
 		under("vms.", "awake frozen paused saved stopped closed"), under("day[].", capacityCount),
 		under("fortnight[].", capacityCount)),
 	protocol.MethodAssistantDocs: keepPaths("topics[] text"),
-	protocol.MethodAssistantViewContext: keepPaths(under("view_context.", `version captured_at route.name route.workspace_id
-		route.run_id route.subagent route.view route.at open_file.kind open_file.path open_file.run_id open_file.workspace_id
-		recent[].name recent[].workspace_id recent[].run_id recent[].subagent recent[].view recent[].at attachments[].kind
-		attachments[].workspace_id attachments[].run_id attachments[].check attachments[].failure attachments[].pr
-		attachments[].seq`), "source age_seconds connected"),
+	protocol.MethodAssistantViewContext: keepPaths(under("view_context.", "version captured_at route.at"),
+		"source age_seconds connected"),
 	protocol.MethodAssistantPreferences: keepPaths(under("preferences[].", "id text scope source updated_at")),
 	protocol.MethodAssistantRemember:    keepPaths(under("preference.", preferenceKept), under("previous.", preferenceKept)),
 	protocol.MethodAssistantForget:      keepPaths(under("deleted.", preferenceKept)),
@@ -211,8 +208,9 @@ var kept = map[string]fieldSet{
 	protocol.MethodMemoryRm:                keepPaths("ids[]"),
 }
 
-// memoryKept are a team note's kept fields: its words by who wrote them.
-const memoryKept = `id workspace_id kind scope source title body author_id run_id pr_number superseded_by invalid_at
+// memoryKept are a team note's kept fields. Its title and body are not: a
+// connector or a teammate's answer may have written them.
+const memoryKept = `id workspace_id kind scope source author_id run_id pr_number superseded_by invalid_at
 	pinned_by pinned_at created_at updated_at`
 
 // runResultKept are the kept fields of a reply that holds one session.

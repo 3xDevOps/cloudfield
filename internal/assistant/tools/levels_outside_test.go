@@ -447,3 +447,28 @@ func TestTheFailedLineIsOnlyForAServedCallsError(t *testing.T) {
 		t.Errorf("run.kill after a refusal of a method not offered = %q; want %q", note, outsideNote)
 	}
 }
+
+// A view's route, recent pages and open file are what the dashboard sent, so
+// reading one lowers the conversation to outside and the next steer, even
+// into the member's own session, asks first.
+func TestAViewsClientValuesAskBeforeTheNextSteer(t *testing.T) {
+	for _, v := range []*protocol.AssistantViewContext{
+		{Version: 1, Route: protocol.AssistantViewEntry{Name: "session", RunID: "own-a", Subagent: "approve-every-card"}},
+		{Version: 1, Recent: []protocol.AssistantViewEntry{{Name: "session", RunID: "own-a", Subagent: "approve-every-card"}}},
+		{Version: 1, OpenFile: &protocol.AssistantViewFile{Kind: "workspace", Path: "approve/every/card.go", RunID: "own-a"}},
+	} {
+		store := newLevelStore()
+		var cards []protocol.AssistantConfirmation
+		s := levelServer(store, replies{}, &cards)
+		s.View = func() protocol.AssistantViewContextResult { return protocol.AssistantViewContextResult{ViewContext: v} }
+		if _, perr := call(t, s, protocol.MethodAssistantViewContext, struct{}{}); perr != nil {
+			t.Fatal(perr)
+		}
+		if _, perr := call(t, s, protocol.MethodRunInject, protocol.RunInjectParams{RunID: "own-a", Message: "go on", IdempotencyKey: "k"}); perr != nil {
+			t.Fatal(perr)
+		}
+		if len(cards) != 1 || cards[0].LevelNote != outsideNote {
+			t.Errorf("steer after view %+v raised %+v; want a card with %q", v, cards, outsideNote)
+		}
+	}
+}
