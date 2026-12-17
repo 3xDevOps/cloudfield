@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,10 +19,12 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memstore"
 	"github.com/3xDevOps/cloudfield/internal/preference"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 const flushFailed = "Saving what I learned before the new conversation failed: "
@@ -142,13 +145,34 @@ func (w *flushWorld) written() (int, error) {
 	return w.writes, w.writeErr
 }
 
+// puts is how many entries the memory store stored.
+func (w *flushWorld) puts() int {
+	w.mem.mu.Lock()
+	defer w.mem.mu.Unlock()
+	return w.mem.puts
+}
+
 func TestNewConversationGivesTheAssistantATurnToSaveToMemory(t *testing.T) {
 	w := newFlushWorld(t, true, true)
-	w.onFlush = w.write
+	var origin Origin
+	var entry string
+	w.onFlush = func() {
+		o, e := w.svc.member(w.member).turn()
+		w.mu.Lock()
+		origin, entry = o, e
+		w.mu.Unlock()
+		w.write()
+	}
 	w.talk()
 	w.reset()
-	if n, err := w.written(); w.flushes() != 1 || n != 1 || err != nil {
-		t.Fatalf("flush prompts = %d, writes %d, write = %v, want one flush whose write passed", w.flushes(), n, err)
+	if n, err := w.written(); w.flushes() != 1 || n != 1 || err != nil || w.puts() != 1 {
+		t.Fatalf("flush prompts = %d, writes %d, write = %v, stored %d, want one flush whose one write passed", w.flushes(), n, err, w.puts())
+	}
+	w.mu.Lock()
+	gotOrigin, gotEntry := origin, entry
+	w.mu.Unlock()
+	if gotOrigin.Door != protocol.AssistantDoorDashboard || gotEntry != flushEntry {
+		t.Fatalf("flush turn = %q from %+v, want the flush entry from the dashboard door", gotEntry, gotOrigin)
 	}
 	e := w.stored()
 	if e == nil || e.SourceKind != memstore.SourceMessage {
@@ -171,8 +195,20 @@ func TestFailedMemoryFlushOpensTheNewConversationWithItsNotice(t *testing.T) {
 		w.start()
 		w.until(w.prompt("hello", "k1").ID, protocol.AssistantQueueFailed)
 		w.reset()
-		if n := w.notices(); len(n) != 1 || !strings.Contains(n[0], "Prompt failed: ") || !strings.Contains(n[0], "the model is overloaded") {
-			t.Fatalf("notices = %q, want one naming the agent's error", n)
+		if n := w.notices(); len(n) != 1 || n[0] != flushFailed+errFlushNotFinished.Error() {
+			t.Fatalf("notices = %q, want one saying it did not finish", n)
+		}
+	})
+	t.Run("stopped", func(t *testing.T) {
+		w := newFlushWorld(t, true, true)
+		// The agent ends the flush turn as stopped at session/cancel.
+		w.host.failPrompts = 2 * time.Second
+		w.onFlush = func() { go func() { _ = w.svc.Cancel(context.Background(), w.member) }() }
+		w.start()
+		w.until(w.prompt("hello", "k1").ID, protocol.AssistantQueueFailed)
+		w.reset()
+		if n := w.notices(); len(n) != 1 || n[0] != flushFailed+errFlushStopped.Error() {
+			t.Fatalf("notices = %q, want one saying it was stopped", n)
 		}
 	})
 	t.Run("agent exits", func(t *testing.T) {
@@ -184,8 +220,27 @@ func TestFailedMemoryFlushOpensTheNewConversationWithItsNotice(t *testing.T) {
 		}
 		w.talk()
 		w.reset()
-		if n := w.notices(); len(n) != 1 || n[0] != flushFailed+errSessionEndedInTurn.Error() {
+		if n := w.notices(); len(n) != 1 || n[0] != flushFailed+errFlushSessionEnded.Error() {
 			t.Fatalf("notices = %q, want one saying the session ended", n)
+		}
+	})
+	t.Run("result unreadable", func(t *testing.T) {
+		w := newFlushWorld(t, true, true)
+		w.onFlush = func() {
+			path := w.svc.logPath(w.member)
+			fi, err := os.Stat(path)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if err = os.WriteFile(path, make([]byte, fi.Size()), 0o600); err != nil {
+				t.Error(err)
+			}
+		}
+		w.talk()
+		w.reset()
+		if n := w.notices(); len(n) != 1 || n[0] != flushFailed+errFlushNotFinished.Error() {
+			t.Fatalf("notices = %q, want one with the fixed text", n)
 		}
 	})
 	t.Run("times out", func(t *testing.T) {
@@ -206,15 +261,175 @@ func TestFailedMemoryFlushOpensTheNewConversationWithItsNotice(t *testing.T) {
 		w.svc.replaced.hooks = nil
 		w.svc.OnBeforeContextReplaced(fl.hook)
 		w.reset()
-		if n := w.notices(); len(n) != 1 || !strings.Contains(n[0], "stopped after 100ms") {
-			t.Fatalf("notices = %q, want one naming the limit", n)
+		if n := w.notices(); len(n) != 1 || n[0] != flushFailed+errFlushTimedOut.Error() {
+			t.Fatalf("notices = %q, want one saying it ran out of time", n)
 		}
 	})
 }
 
+// The flush turn ends before the replacement goes on, so a turn that
+// returns after the flush's limit leaves the new conversation's queue free.
+func TestTimedOutMemoryFlushLeavesTheQueueFree(t *testing.T) {
+	w := newFlushWorld(t, true, true)
+	flushing, cancelled := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	onRequest := w.host.onRequest
+	w.host.onRequest = func(method string, params json.RawMessage) {
+		if method == acp.AgentMethodSessionCancel {
+			select {
+			case <-flushing:
+				once.Do(func() { close(cancelled) })
+			default:
+			}
+		}
+		onRequest(method, params)
+	}
+	w.start()
+	m := w.svc.member(w.member)
+	w.prompt(acpmock.PromptWait, "k1")
+	w.eventually("the turn runs", func() bool {
+		live := m.live()
+		return live != nil && live.acp.State().TurnInFlight
+	})
+	// Held until the flush prompt arrives, so the stopped turn's entry
+	// ends while the flush turn runs.
+	m.queue.Lock()
+	w.mu.Lock()
+	w.onFlush = func() {
+		m.queue.Unlock()
+		close(flushing)
+		<-cancelled
+	}
+	w.mu.Unlock()
+	fl := w.svc.memoryFlush(func(ctx context.Context, m *member, prompt string) error {
+		late, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		defer cancel()
+		stop := context.AfterFunc(ctx, func() { time.AfterFunc(300*time.Millisecond, cancel) })
+		defer stop()
+		return w.svc.flushTurn(late, m, prompt)
+	})
+	fl.limit = 100 * time.Millisecond
+	w.svc.replaced.hooks = nil
+	w.svc.OnBeforeContextReplaced(fl.hook)
+	w.reset()
+	time.Sleep(500 * time.Millisecond)
+	w.until(w.prompt("hello again", "k2").ID, protocol.AssistantQueueDone)
+}
+
+func TestFlushTurnRaisesNoCard(t *testing.T) {
+	for _, rule := range []bool{false, true} {
+		w := newFlushWorld(t, true, true)
+		var saveErr error
+		var cards []protocol.AssistantConfirmation
+		w.onFlush = func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			sock := filepath.Join(scheduler.AssistantSocketDir(w.dir, w.member), scheduler.AssistantToolSocket)
+			err := coordtransport.Call(ctx, sock, protocol.MethodEnvSave, struct{}{}, nil)
+			open, cerr := w.svc.openCards(context.Background(), w.member)
+			w.mu.Lock()
+			saveErr, cards = errors.Join(err, cerr), open
+			w.mu.Unlock()
+		}
+		w.talk()
+		if rule {
+			if _, err := w.db.AddAssistantRule(t.Context(), w.member, store.AssistantRuleKey{Method: protocol.MethodEnvSave}, "w", "s"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		w.reset()
+		rules, err := w.db.AssistantRules(t.Context(), w.member)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.mu.Lock()
+		gotErr, gotCards := saveErr, cards
+		w.mu.Unlock()
+		if want := refuseFlushOther(protocol.MethodEnvSave).Message; gotErr == nil || !strings.Contains(gotErr.Error(), want) || len(gotCards) != 0 {
+			t.Fatalf("rule %v: env.save = %v, cards %+v; want %q and no card", rule, gotErr, gotCards, want)
+		}
+		if rule && rules[0].Uses != 0 {
+			t.Fatalf("rule used %d times in the flush turn", rules[0].Uses)
+		}
+	}
+}
+
+// endingMemory ends the Assistant's session after each stored entry, before
+// its chip is recorded.
+type endingMemory struct {
+	*fakeMemory
+	after func()
+}
+
+func (e *endingMemory) PutMemoryEntry(ctx context.Context, member domain.MemberID, w memstore.Write) (memstore.Entry, error) {
+	entry, err := e.fakeMemory.PutMemoryEntry(ctx, member, w)
+	e.after()
+	return entry, err
+}
+
+func TestMemoryFlushNoticeWhenTheSessionEndsAfterAWrite(t *testing.T) {
+	limit := hookLimit
+	hookLimit = func(ctx context.Context) (context.Context, context.CancelFunc) {
+		return context.WithTimeout(ctx, 5*time.Second)
+	}
+	t.Cleanup(func() { hookLimit = limit })
+	w := newFlushWorld(t, true, true)
+	ending := &endingMemory{fakeMemory: w.mem, after: func() {
+		live := w.svc.member(w.member).live()
+		execs := w.host.started()
+		_ = execs[len(execs)-1].agentOut.Close()
+		select {
+		case <-live.acp.Done():
+		case <-time.After(5 * time.Second):
+		}
+	}}
+	configure := w.configure
+	w.configure = func(c *Config) {
+		configure(c)
+		c.MemoryStore = ending
+	}
+	w.onFlush = w.write
+	w.talk()
+	w.reset()
+	if n := w.notices(); len(n) != 1 || n[0] != flushFailed+errFlushSessionEnded.Error() {
+		t.Fatalf("notices = %q, want one saying the session ended", n)
+	}
+	if w.stored() == nil {
+		t.Fatal("the write stored before the session ended is gone")
+	}
+}
+
+func TestPromptDuringMemoryFlushGoesToTheNewConversation(t *testing.T) {
+	w := newFlushWorld(t, true, true)
+	sent := make(chan string, 1)
+	w.onFlush = func() {
+		go func() {
+			e, err := w.svc.Prompt(context.Background(), w.member, "sent meanwhile", "k2", nil, Door(protocol.AssistantDoorDashboard))
+			if err != nil {
+				t.Error(err)
+			}
+			sent <- e.ID
+		}()
+		time.Sleep(300 * time.Millisecond)
+	}
+	w.talk()
+	w.reset()
+	w.until(<-sent, protocol.AssistantQueueDone)
+}
+
 func TestMemoryFlushStopsTheRunningTurnFirst(t *testing.T) {
 	w := newFlushWorld(t, true, true)
-	w.onFlush = w.write
+	var stoppedFirst bool
+	w.onFlush = func() {
+		items, err := w.svc.member(w.member).live().acp.Log().ReadBefore(math.MaxInt64, 0)
+		ended := err == nil && slices.ContainsFunc(items, func(it acphost.Item) bool {
+			return it.Kind == acphost.KindTurnEnd && it.StopReason == string(acp.StopReasonCancelled)
+		})
+		w.mu.Lock()
+		stoppedFirst = ended
+		w.mu.Unlock()
+		w.write()
+	}
 	w.start()
 	w.prompt(acpmock.PromptWait, "k1")
 	w.eventually("the turn runs", func() bool {
@@ -223,11 +438,12 @@ func TestMemoryFlushStopsTheRunningTurnFirst(t *testing.T) {
 	})
 	w.reset()
 	w.mu.Lock()
-	requests := slices.Clone(w.requests)
+	requests, ended := slices.Clone(w.requests), stoppedFirst
 	w.mu.Unlock()
 	cancel, flush := slices.Index(requests, acp.AgentMethodSessionCancel), slices.Index(requests, "flush")
-	if _, err := w.written(); cancel < 0 || flush < cancel || err != nil {
-		t.Fatalf("requests = %v, write = %v, want the turn cancelled before the flush and its write passed", requests, err)
+	if n, err := w.written(); cancel < 0 || flush < cancel || !ended || n != 1 || err != nil || w.puts() != 1 {
+		t.Fatalf("requests = %v, stopped turn ended first %v, writes %d, write = %v, stored %d; want the turn ended before the flush and its one write stored",
+			requests, ended, n, err, w.puts())
 	}
 }
 
@@ -307,6 +523,12 @@ func TestNoMemoryFlush(t *testing.T) {
 			w.reset()
 			if n, _ := w.written(); w.flushes() != 0 || n != 0 || len(w.sent()) != before || len(w.notices()) != 0 {
 				t.Fatalf("flush prompts %d, writes %d, prompts %q, notices %q: want none", w.flushes(), n, w.sent(), w.notices())
+			}
+			if c.temporary {
+				return
+			}
+			if hooks, refused := len(w.svc.replaced.hooks), w.svc.toolServer(w.svc.member(w.member)).Refused; hooks != 0 || refused != nil {
+				t.Fatalf("%d hooks before a replacement, tool refusals set %v: want none", hooks, refused != nil)
 			}
 		})
 	}

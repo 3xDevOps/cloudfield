@@ -115,8 +115,12 @@ func TestMemoryFlushTimeoutDoesNotBlockReset(t *testing.T) {
 		return ctx.Err()
 	})
 	fl.limit = 50 * time.Millisecond
+	// The hook's own limit bounds the wait for a turn that runs on past
+	// the flush's.
+	hctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
 	start := time.Now()
-	err := fl.flush(t.Context(), f.a.m.id, ReplaceNewConversation)
+	err := fl.flush(hctx, f.a.m.id, ReplaceNewConversation)
 	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("flush past its limit = %v", err)
 	}
@@ -128,6 +132,54 @@ func TestMemoryFlushTimeoutDoesNotBlockReset(t *testing.T) {
 	}
 }
 
+func TestMemoryFlushPastItsLimitReturnsWhenTheStopStalls(t *testing.T) {
+	stuck := make(chan struct{})
+	t.Cleanup(func() { close(stuck) })
+	f, fl, _ := flushFixture(t, func(context.Context, *member, string) error {
+		<-stuck
+		return nil
+	})
+	fl.interrupt = func(context.Context, *member) error {
+		<-stuck
+		return nil
+	}
+	fl.limit = 50 * time.Millisecond
+	hctx, cancel := context.WithTimeout(t.Context(), contextReplacedLimit-protocol.AssistantMemoryFlushTimeout)
+	defer cancel()
+	start := time.Now()
+	err := fl.flush(hctx, f.a.m.id, ReplaceNewConversation)
+	if !errors.Is(err, errFlushTimedOut) || hctx.Err() != nil {
+		t.Fatalf("flush with a stalled stop = %v after %s, want it out of time within the hook's limit", err, time.Since(start))
+	}
+}
+
+func TestMemoryFlushEndsWithTheService(t *testing.T) {
+	f, fl, _ := flushFixture(t, func(ctx context.Context, _ *member, _ string) error {
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	time.AfterFunc(100*time.Millisecond, func() { _ = f.svc.Close() })
+	start := time.Now()
+	if err := fl.flush(t.Context(), f.a.m.id, ReplaceNewConversation); err == nil || time.Since(start) > 5*time.Second {
+		t.Fatalf("flush as the service closed = %v after %s, want it ended at once", err, time.Since(start))
+	}
+}
+
+func TestMemoryFlushNoticeKeepsStoreErrorsInTheLog(t *testing.T) {
+	f, fl, _ := flushFixture(t, func(context.Context, *member, string) error { return nil })
+	if err := f.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	err := fl.hook(t.Context(), f.a.m.id, ReplaceNewConversation)
+	ne, ok := errors.AsType[*noticeError](err)
+	if !ok || ne.notice.Title != "Saving what I learned before the new conversation failed: it did not finish" {
+		t.Fatalf("hook = %v, want the fixed notice", err)
+	}
+	if !strings.Contains(err.Error(), "closed") {
+		t.Errorf("logged error = %q, want the store's cause", err)
+	}
+}
+
 func TestMemoryFlushFailureLeavesANotice(t *testing.T) {
 	f, fl, _ := flushFixture(t, func(context.Context, *member, string) error { return errors.New("agent exited") })
 	err := fl.flush(t.Context(), f.a.m.id, ReplaceNewConversation)
@@ -135,10 +187,10 @@ func TestMemoryFlushFailureLeavesANotice(t *testing.T) {
 		t.Fatal("a failed flush returned nil")
 	}
 	n := memoryFlushNotice(err)
-	if n.Title != "Saving what I learned before the new conversation failed: agent exited" || n.Severity != "warning" {
+	if n.Title != "Saving what I learned before the new conversation failed: it did not finish" || n.Severity != "warning" {
 		t.Errorf("notice = %+v", n)
 	}
-	if !strings.Contains(n.Title, "agent exited") {
-		t.Error("the notice hides the error")
+	if !strings.Contains(err.Error(), "agent exited") {
+		t.Errorf("logged error = %q, want the cause", err)
 	}
 }

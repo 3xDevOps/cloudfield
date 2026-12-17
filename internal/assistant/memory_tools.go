@@ -726,7 +726,24 @@ func (s *Service) recordMemoryChip(conv context.Context, m *member, c memoryChip
 	if m.conversation() != conv {
 		return nil
 	}
-	_, err := s.recordScreen(conv, m, protocol.Screen{Kind: protocol.ScreenMemoryKind, State: string(c.State),
-		Memory: &protocol.ScreenMemory{EntryID: c.EntryID, Path: c.Path, Version: c.Version, State: string(c.State)}})
+	sc := protocol.Screen{Kind: protocol.ScreenMemoryKind, State: string(c.State),
+		Memory: &protocol.ScreenMemory{EntryID: c.EntryID, Path: c.Path, Version: c.Version, State: string(c.State)}}
+	if m.flushRuns.Load() {
+		// The replacement holds op until the flush, which waits for the
+		// memory lock this write holds, ends.
+		live := m.live()
+		if live == nil {
+			return errSessionEndedInTurn
+		}
+		seq, err := live.acp.RecordScreen(sc)
+		if errors.Is(err, acphost.ErrClosed) {
+			return errSessionEndedInTurn
+		}
+		if err != nil {
+			return err
+		}
+		return s.coverSeq(context.WithoutCancel(conv), m, seq)
+	}
+	_, err := s.recordScreen(conv, m, sc)
 	return err
 }

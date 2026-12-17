@@ -119,12 +119,12 @@ approval rules or auto-approval allow. **New conversation** ends that.
 With the server option `assistant-sandbox` also on, **New conversation**
 and a switch to another agent first give the Assistant one turn, of at
 most 50 seconds, in which only its memory tools and the built-in guides
-answer, to save what the conversation taught it. A turn still running is stopped first. The turn
-runs only when the conversation had a turn since the last one, and never
-in a temporary conversation or with **Use my memory in the Assistant**
-off. If it fails, the new conversation opens with `Saving what I learned
-before the new conversation failed: <error>`; the conversation is replaced
-either way.
+answer, to save what the conversation taught it. A turn still running is
+stopped first. The turn runs only while the Assistant is running and the
+conversation had a turn since the last one, and never in a temporary
+conversation or with **Use my memory in the Assistant** off. If it fails,
+the new conversation opens with `Saving what I learned before the new
+conversation failed: <error>`; the conversation is replaced either way.
 
 ## Settings → Rules
 

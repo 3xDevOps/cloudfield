@@ -81,7 +81,8 @@ func (s *Service) Entry(ctx context.Context, member domain.MemberID, id string) 
 // conversation already holds returns that entry and queues nothing. When
 // nothing runs or waits before it, the prompt is sent at once and its
 // failure returned; a caller that leaves meanwhile does not stop it, and
-// gets the entry as queued.
+// gets the entry as queued. A prompt sent while the Assistant saves to
+// memory before a replacement waits for the new conversation.
 func (s *Service) Prompt(ctx context.Context, id domain.MemberID, text, key string, view *protocol.AssistantViewContext, origin Origin) (Entry, error) {
 	if err := s.refuseOff(ctx, id); err != nil {
 		return Entry{}, err
@@ -104,6 +105,16 @@ func (s *Service) Prompt(ctx context.Context, id domain.MemberID, text, key stri
 	}
 	var entry Entry
 	err := s.refuseConnectorAsk(ctx, m, origin)
+	m.mu.Lock()
+	replaced := m.replaced
+	m.mu.Unlock()
+	if err == nil && replaced != nil {
+		select {
+		case <-replaced:
+		case <-ctx.Done():
+			err = ctx.Err()
+		}
+	}
 	if err == nil {
 		entry, err = s.enqueue(ctx, m, text, key, view, origin)
 	}

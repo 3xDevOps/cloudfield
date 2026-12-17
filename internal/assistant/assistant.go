@@ -276,6 +276,11 @@ type member struct {
 	running   string
 	sentOn    *session
 	sentAfter int64
+	// replaced, under mu, is closed when the replacement a flush turn ran
+	// in ends; a prompt sent meanwhile waits for it.
+	replaced chan struct{}
+	// flushRuns is set while a flush turn runs under the replacement's op.
+	flushRuns atomic.Bool
 	// queue serializes sending queued prompts.
 	queue sync.Mutex
 	// Side questions hold queue and op. Lifecycle changes cancel them
@@ -693,12 +698,14 @@ func (s *Service) toolServer(m *member) *tools.Server {
 		AdmitRead: func(ctx context.Context, method string) (func(), *protocol.Error) { return s.admitRead(ctx, m, method) },
 		Pictures:  func() bool { return pictures(m) },
 		Shown:     memberShown{m}}
-	// The flush turn reads only memory.
-	srv.ViewRefused = func() *protocol.Error {
-		if m.flushing() {
-			return refuseFlushOther(protocol.MethodAssistantViewContext)
+	if s.cfg.Sandbox && s.cfg.Memory {
+		// The flush turn reaches only memory and the built-in guides.
+		srv.Refused = func(method string) *protocol.Error {
+			if method == protocol.MethodAssistantDocs || isMemoryTool(method) || !m.flushing() {
+				return nil
+			}
+			return refuseFlushOther(method)
 		}
-		return nil
 	}
 	if s.watches != nil {
 		srv.Follow = func(ctx context.Context, run string) {
@@ -1031,6 +1038,14 @@ func (s *Service) resetLocked(ctx context.Context, m *member, reason ContextRepl
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	defer func() {
+		m.mu.Lock()
+		if m.replaced != nil {
+			close(m.replaced)
+			m.replaced = nil
+		}
+		m.mu.Unlock()
+	}()
 	// The hooks run while the turn still holds its origin, so a connector
 	// turn reads no view context during them.
 	notices := s.contextReplaced(ctx, m.id, reason)
