@@ -6,6 +6,7 @@ import (
 	"net"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -175,4 +176,40 @@ func TestAnOutsideLevelCardIsAnnounced(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-done
+}
+
+// A call the grant gate refuses, as a memory write no running turn vouches
+// for, lowers the conversation with the general line: its error is the
+// socket's own words, not a served call's.
+func TestAGrantRefusalLowersWithTheGeneralLine(t *testing.T) {
+	svc, m, _ := newUnattendedService(t)
+	ref := contextlevel.Ref{Member: "m1", Kind: contextlevel.KindConversation, Generation: 1}
+	contexts := &memContexts{st: map[contextlevel.Ref]contextlevel.State{ref: contextlevel.Start(contextlevel.Seen{Level: contextlevel.Person})},
+		drops: map[contextlevel.Ref][]contextlevel.Drop{}}
+	svc.cfg.Actions, svc.cfg.Sandbox, svc.cfg.Levels, svc.cfg.Contexts = true, true, &contextlevel.Resolver{}, contexts
+	srv := svc.toolServer(m)
+	svc.levelTools(srv, ref)
+	sock := filepath.Join(t.TempDir(), "a.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(ctx, ln) }()
+	t.Cleanup(func() {
+		cancel()
+		if serveErr := <-served; serveErr != nil {
+			t.Errorf("Serve: %v", serveErr)
+		}
+	})
+
+	write := protocol.AssistantMyMemoryWriteParams{Path: "notes/late.md", Kind: "note", Body: "late"}
+	err = coordtransport.Call(t.Context(), sock, protocol.MethodAssistantMyMemoryWrite, write, nil)
+	if err == nil || !strings.Contains(err.Error(), "was not run") {
+		t.Fatalf("memory write with no turn = %v; want the grant gate's refusal", err)
+	}
+	if got := contexts.st[ref]; got.Level != contextlevel.Outside || got.Cause != "" {
+		t.Fatalf("context after a grant refusal = %+v; want outside with no cause", got)
+	}
 }
