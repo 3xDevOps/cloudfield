@@ -295,7 +295,7 @@ func TestMemoryRetireRefusedBelowOwn(t *testing.T) {
 			t.Fatal(perr)
 		}
 		_, perr = f.a.call(protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: path, Reason: "no longer true"})
-		refused(t, "retire "+path, perr, refuseLowRetire(path))
+		refused(t, "retire "+path, perr, refuseLowRetire(path, protocol.ContextLevelOutside))
 		after, perr := f.a.read(path)
 		if perr != nil || after.Entry.State != before.Entry.State || after.Entry.Version != before.Entry.Version {
 			t.Errorf("%s after a refused retire = %+v, %v; want state %s version %d", path, after.Entry, perr, before.Entry.State, before.Entry.Version)

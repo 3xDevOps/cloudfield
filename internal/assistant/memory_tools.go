@@ -353,7 +353,7 @@ func (c *memoryCaller) write(ctx context.Context, raw json.RawMessage) (any, err
 	if err != nil {
 		return nil, err
 	}
-	level, err := c.writeLevel(ctx)
+	level, read, err := c.writeLevel(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -375,9 +375,9 @@ func (c *memoryCaller) write(ctx context.Context, raw json.RawMessage) (any, err
 	case exists && cur.State == memstore.StateQuarantined:
 		state = memstore.StateQuarantined
 	case exists && state == memstore.StateQuarantined:
-		return nil, refuseLowChange(p.Path)
+		return nil, refuseLowChange(p.Path, read)
 	case state == memstore.StateQuarantined && counts.Quarantined >= memstore.MaxQuarantined:
-		return nil, refuseQuarCap
+		return nil, refuseQuarCap(read)
 	case state == memstore.StateActive && !wasActive && counts.Active >= memstore.MaxActiveEntries:
 		return nil, refuseActive
 	}
@@ -417,15 +417,15 @@ func (c *memoryCaller) write(ctx context.Context, raw json.RawMessage) (any, err
 	return res, nil
 }
 
-// writeLevel is the level a write or retire is made at: the context's
-// level, with own counted as outside, since only person and server write
-// an entry that takes effect.
-func (c *memoryCaller) writeLevel(ctx context.Context) (protocol.ContextLevel, error) {
-	level, err := c.level.Of(ctx)
-	if err != nil || level != protocol.ContextLevelOwn {
-		return level, err
+// writeLevel is the level a write or retire is made at, and the context's
+// own level: own counts as outside, since only person and server write an
+// entry that takes effect.
+func (c *memoryCaller) writeLevel(ctx context.Context) (at, read protocol.ContextLevel, err error) {
+	read, err = c.level.Of(ctx)
+	if err != nil || read != protocol.ContextLevelOwn {
+		return read, read, err
 	}
-	return protocol.ContextLevelOutside, nil
+	return protocol.ContextLevelOutside, read, nil
 }
 
 // reached is the workspaces the member reaches now.
@@ -478,12 +478,12 @@ func (c *memoryCaller) retire(ctx context.Context, raw json.RawMessage) (any, er
 	case !exists:
 		return nil, c.retiredOrMissing(ctx, st, t, k, slug, p.Path)
 	}
-	level, err := c.writeLevel(ctx)
+	level, read, err := c.writeLevel(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if memstore.StateOnWrite(level) == memstore.StateQuarantined {
-		return nil, refuseLowRetire(p.Path)
+		return nil, refuseLowRetire(p.Path, read)
 	}
 	e, err := c.s.cfg.MemoryStore.RetireMemoryEntry(ctx, c.m.id, cur.ID, memstore.Retire{By: memstore.ByAssistant, Reason: p.Reason,
 		ExpectedVersion: cur.Version, FromConversation: !t.wake})

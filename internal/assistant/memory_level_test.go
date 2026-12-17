@@ -172,7 +172,7 @@ func TestMemoryRetireAfterAReadFollowsTheEntrysLevel(t *testing.T) {
 			}
 			ls.read(t)
 			err := ls.call(t, protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: "lessons/a.md", Reason: "wrong"}, nil)
-			switch want := refuseLowRetire("lessons/a.md").Message; {
+			switch want := refuseLowRetire("lessons/a.md", protocol.ContextLevelTeam).Message; {
 			case tc.ok && err != nil:
 				t.Errorf("retire after a %s of a %s entry: %v", look.name, tc.trust, err)
 			case !tc.ok && (err == nil || !strings.HasPrefix(err.Error(), want)):
@@ -353,30 +353,36 @@ func TestMemoryFromAnOwnConversationIsKeptApart(t *testing.T) {
 			return []domain.RunID{run.ID, more.ID}
 		}, true},
 	} {
-		f := newStoreMemFixture(t)
-		ws, run := ownRun(t, f, f.a)
-		scope := domain.WorkspaceID("")
-		if tc.scope {
-			scope = ws.ID
-		}
-		kept(t, f, f.a, memstore.LevelPerson, memstore.StateActive, scope)
-		ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Own, Trees: tc.trees(t, f, ws, run), Method: "start"})
-		if got := ls.level(t, f); got != contextlevel.Own {
-			t.Fatalf("%s: the conversation is at %s; want own", tc.name, got)
-		}
-		if e := entry(t, f, f.a, ls.write(t, "lessons/b.md", "x").ID); e.State != memstore.StateQuarantined ||
-			e.Trust != protocol.ContextLevelOutside || e.WorkspaceID != "" {
-			t.Errorf("%s: new write: state %s trust %s scope %q; want quarantined outside, no scope", tc.name, e.State, e.Trust, e.WorkspaceID)
-		}
-		ls.read(t)
-		err := ls.call(t, protocol.MethodAssistantMyMemoryWrite, protocol.AssistantMyMemoryWriteParams{Path: "lessons/a.md", Kind: "lesson", Body: "rebase first"}, nil)
-		if want := refuseLowChange("lessons/a.md").Message; err == nil || !strings.HasPrefix(err.Error(), want) {
-			t.Errorf("%s: edit of a kept entry = %v; want %q", tc.name, err, want)
-		}
-		ls.read(t)
-		err = ls.call(t, protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: "lessons/a.md", Reason: "wrong"}, nil)
-		if want := refuseLowRetire("lessons/a.md").Message; err == nil || !strings.HasPrefix(err.Error(), want) {
-			t.Errorf("%s: retire of a kept entry = %v; want %q", tc.name, err, want)
+		for _, retire := range []bool{false, true} {
+			f := newStoreMemFixture(t)
+			ws, run := ownRun(t, f, f.a)
+			scope := domain.WorkspaceID("")
+			if tc.scope {
+				scope = ws.ID
+			}
+			kept(t, f, f.a, memstore.LevelPerson, memstore.StateActive, scope)
+			ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Own, Trees: tc.trees(t, f, ws, run), Method: "start"})
+			if got := ls.level(t, f); got != contextlevel.Own {
+				t.Fatalf("%s: the conversation is at %s; want own", tc.name, got)
+			}
+			if e := entry(t, f, f.a, ls.write(t, "lessons/b.md", "x").ID); e.State != memstore.StateQuarantined ||
+				e.Trust != protocol.ContextLevelOutside || e.WorkspaceID != "" {
+				t.Errorf("%s: new write: state %s trust %s scope %q; want quarantined outside, no scope", tc.name, e.State, e.Trust, e.WorkspaceID)
+			}
+			ls.read(t)
+			// A refused call lowers the conversation, so each conversation
+			// makes one of them.
+			if retire {
+				err := ls.call(t, protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: "lessons/a.md", Reason: "wrong"}, nil)
+				if want := refuseLowRetire("lessons/a.md", protocol.ContextLevelOwn).Message; err == nil || !strings.HasPrefix(err.Error(), want) {
+					t.Errorf("%s: retire of a kept entry = %v; want %q", tc.name, err, want)
+				}
+				continue
+			}
+			err := ls.call(t, protocol.MethodAssistantMyMemoryWrite, protocol.AssistantMyMemoryWriteParams{Path: "lessons/a.md", Kind: "lesson", Body: "rebase first"}, nil)
+			if want := refuseLowChange("lessons/a.md", protocol.ContextLevelOwn).Message; err == nil || !strings.HasPrefix(err.Error(), want) {
+				t.Errorf("%s: edit of a kept entry = %v; want %q", tc.name, err, want)
+			}
 		}
 	}
 }
@@ -563,7 +569,7 @@ func ownWritesCountAsOutside(t *testing.T, outside bool, levels []contextlevel.L
 			t.Fatalf("read of the kept entry from a %s conversation: %v", level, err)
 		}
 		err = ls.call(t, protocol.MethodAssistantMyMemoryRetire, protocol.AssistantMyMemoryRetireParams{Path: "lessons/kept.md", Reason: "outdated"}, nil)
-		if want := refuseLowRetire("lessons/kept.md").Message; err == nil || !strings.HasPrefix(err.Error(), want) {
+		if want := refuseLowRetire("lessons/kept.md", trust).Message; err == nil || !strings.HasPrefix(err.Error(), want) {
 			t.Errorf("retire of a kept entry from a %s conversation = %v; want %q", level, err, want)
 		}
 		if asked := ls.asked.list(); len(asked) != 0 {
