@@ -241,10 +241,31 @@ if [ "$state" = false ]; then
 	state=true
 fi
 
+# GitHub refuses a release body over 125,000 characters. A longer body is
+# cut at a line boundary below that many bytes, which are never fewer than
+# its characters, and ends with a link to the whole list.
+write_notes() {
+	gh api "repos/$repo/releases/generate-notes" -f tag_name="$tag" \
+		${previous:+-f "previous_tag_name=$previous"} >"$tmp/generated.json"
+	jq -j .body "$tmp/generated.json" >"$tmp/notes"
+	limit=125000
+	[ "$(wc -c <"$tmp/notes")" -gt "$limit" ] || return 0
+	if [ -n "$previous" ]; then
+		full="https://github.com/$repo/compare/$previous...$tag"
+	else
+		full="https://github.com/$repo/commits/$tag"
+	fi
+	last="Notes cut at GitHub's length limit. Full list: $full"
+	LC_ALL=C awk -v room="$((limit - 1 - ${#last}))" \
+		'{ room -= length($0) + 1; if (room < 0) exit; print }' "$tmp/notes" >"$tmp/cut"
+	printf '%s' "$last" >>"$tmp/cut"
+	mv "$tmp/cut" "$tmp/notes"
+}
+
 if [ "$state" = none ]; then
 	require_tag_commit
-	gh release create "$tag" --draft --title "$tag" --generate-notes \
-		${previous:+"--notes-start-tag=$previous"}
+	write_notes
+	gh release create "$tag" --draft --title "$tag" --notes-file "$tmp/notes"
 fi
 gh release upload "$tag" --clobber "$dist"/*
 while read -r name; do
