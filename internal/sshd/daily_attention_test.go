@@ -30,7 +30,8 @@ func cardItems(t *testing.T, e *testEnv, member domain.MemberID) []protocol.Atte
 
 // TestDailyCardIsANeedsYouItemOfItsMemberOnly: a waiting card with a daily
 // payload is a Needs you item of its member, from the moment it is stored,
-// naming the card to open; another member, a card without the payload and
+// naming the card to open and why the member's level did not pass it
+// alone; another member, a card without the payload and
 // a decided card list none.
 func TestDailyCardIsANeedsYouItemOfItsMemberOnly(t *testing.T) {
 	t.Parallel()
@@ -47,7 +48,7 @@ func TestDailyCardIsANeedsYouItemOfItsMemberOnly(t *testing.T) {
 		{"card-plain", protocol.AssistantCardPending, nil},
 		{"card-declined", protocol.AssistantCardDeclined, daily},
 	} {
-		raw, err := json.Marshal(protocol.AssistantConfirmation{ID: c.id, Method: "test.daily", Daily: c.daily})
+		raw, err := json.Marshal(protocol.AssistantConfirmation{ID: c.id, Method: "test.daily", Daily: c.daily, NotAlone: "Ada controls this session, so it is theirs to answer."})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -58,7 +59,8 @@ func TestDailyCardIsANeedsYouItemOfItsMemberOnly(t *testing.T) {
 	}
 	items := cardItems(t, e, e.member.ID)
 	want := protocol.AttentionItem{Kind: protocol.AttentionKindAssistantCard, Title: "Commit in session run-1", Reason: "Fix login",
-		Since: now.Format(time.RFC3339), Card: &protocol.AttentionCard{ID: "card-daily", ExpiresAt: now.Add(10 * time.Minute).Format(time.RFC3339)}}
+		Since: now.Format(time.RFC3339), Card: &protocol.AttentionCard{ID: "card-daily", ExpiresAt: now.Add(10 * time.Minute).Format(time.RFC3339),
+			NotAlone: "Ada controls this session, so it is theirs to answer."}}
 	if len(items) != 1 || items[0].Title != want.Title || items[0].Reason != want.Reason || *items[0].Card != *want.Card {
 		t.Fatalf("the member's card items = %+v, want %+v", items, want)
 	}

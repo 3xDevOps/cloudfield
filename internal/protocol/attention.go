@@ -152,6 +152,8 @@ type AttentionHold struct {
 type AttentionCard struct {
 	ID        string `json:"id"`
 	ExpiresAt string `json:"expires_at"`
+	// NotAlone is the card's AssistantConfirmation.NotAlone.
+	NotAlone string `json:"not_alone,omitempty"`
 }
 
 // AttentionQuestion is an ask item's question, answered with

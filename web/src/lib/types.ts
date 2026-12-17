@@ -239,7 +239,7 @@ export interface AttentionItem {
   message?: { id: string; body: string; from?: string }
   question?: AttentionQuestion
   /** On an `assistant_card` item: the waiting card, whose title is `title` and whose target is `reason`. */
-  card?: { id: string; expires_at: string }
+  card?: { id: string; expires_at: string; not_alone?: string }
 }
 
 export interface RunInputRespondResult {

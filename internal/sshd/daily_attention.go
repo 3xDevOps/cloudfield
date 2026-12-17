@@ -39,7 +39,7 @@ func (s *Server) dailyCardItems(ctx context.Context, member domain.MemberID, lis
 		items = append(items, protocol.AttentionItem{
 			Kind: protocol.AttentionKindAssistantCard, Title: c.Daily.Title, Reason: c.Daily.Target.Label,
 			Since: since(&row.CreatedAt),
-			Card:  &protocol.AttentionCard{ID: row.ID, ExpiresAt: row.ExpiresAt.UTC().Format(time.RFC3339)},
+			Card:  &protocol.AttentionCard{ID: row.ID, ExpiresAt: row.ExpiresAt.UTC().Format(time.RFC3339), NotAlone: c.NotAlone},
 		})
 	}
 	return items, nil
