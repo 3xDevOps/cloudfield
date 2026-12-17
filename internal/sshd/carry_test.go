@@ -264,6 +264,8 @@ func TestAHeldLaunchIsOneItemItsStartRequest(t *testing.T) {
 // only the title.
 func TestAStartRequestItemCarriesItsTitleInParts(t *testing.T) {
 	c := newLiftEnv(t)
+	c.srv.cfg.CarryAnswers = true
+	c.srv.cfg.CarryAnswersOn = func(context.Context) bool { return true }
 	run := c.run.ID
 	ctx := t.Context()
 	first, err := c.svc.RequestStart(ctx, *c.run, reason.LFS)
@@ -320,6 +322,32 @@ func TestAStartRequestItemCarriesItsTitleInParts(t *testing.T) {
 			if strings.Contains(string(raw), field) {
 				t.Fatalf("the %s's read has %s: %s", name, field, raw)
 			}
+		}
+	}
+}
+
+// With carried answers off, an ordinary session that waits on its owner
+// has an item with no part of a start request and a status write with no
+// hold time for its event.
+func TestAnOrdinarySessionsItemAndStatusCarryNoStartParts(t *testing.T) {
+	e := newTestEnv(t, nil)
+	stamp, err := e.db.UpdateRunStatus(t.Context(), e.run.ID, domain.RunNeedsAttention, "The tests need a database URL.", domain.ActivityNeedsYou, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stamp.HeldSince != nil {
+		t.Fatalf("the status write's hold time = %s, want none", stamp.HeldSince)
+	}
+	raw, perr := callJSON(t, e, e.member.ID, protocol.MethodAttentionList, protocol.AttentionListParams{})
+	if perr != nil {
+		t.Fatalf("attention.list: %v", perr)
+	}
+	if !strings.Contains(string(raw), string(e.run.ID)) {
+		t.Fatalf("Needs you lists no %s: %s", e.run.ID, raw)
+	}
+	for _, field := range []string{"carry_question", "carry_reason", "carry_failed", "not_alone", "held_since"} {
+		if strings.Contains(string(raw), field) {
+			t.Fatalf("Needs you has %s: %s", field, raw)
 		}
 	}
 }
