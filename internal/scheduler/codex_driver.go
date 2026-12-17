@@ -97,6 +97,25 @@ func (d *appServerDriver) Stop(ctx context.Context, run domain.RunID) error {
 
 func (d *appServerDriver) Deliver(ctx context.Context, run *domain.Run, member *domain.Member, prompt domain.AgentPrompt, steer bool, delivered func(error)) (string, error) {
 	client := d.client(ctx, run.ID)
+	if client == nil {
+		// Only Codex's next status ends a request it asked in the terminal,
+		// so a message it holds back dials again to learn that status.
+		d.s.mu.Lock()
+		entry := d.s.runs[run.ID]
+		asks := entry != nil && entry.codexAsks
+		d.s.mu.Unlock()
+		d.mu.Lock()
+		r := d.runs[run.ID]
+		d.mu.Unlock()
+		if asks && r != nil {
+			select {
+			case <-r.ready:
+				d.connect(entry, r)
+				client = d.client(ctx, run.ID)
+			default:
+			}
+		}
+	}
 	if client == nil || client.Thread() == "" {
 		return d.tuiDriver.Deliver(ctx, run, member, prompt, steer, delivered)
 	}
@@ -462,7 +481,7 @@ func (d *appServerDriver) asks(entry *supervised, r *appServerRun, on bool) {
 		return
 	}
 	d.s.mu.Lock()
-	entry.codexAsks = on
+	d.s.codexAsksLocked(entry, on)
 	d.s.mu.Unlock()
 }
 

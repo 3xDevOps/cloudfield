@@ -176,7 +176,8 @@ func TestCodexsOpenRequestEndsWithItsTerminal(t *testing.T) {
 	asks := func(e *testEnv, run domain.RunID) bool {
 		e.sched.mu.Lock()
 		defer e.sched.mu.Unlock()
-		return e.sched.runs[run].asksInTerminal()
+		saved, err := e.sched.readSidecar(run)
+		return e.sched.runs[run].asksInTerminal() || err == nil && saved.CodexAsksStartedAt != nil
 	}
 	t.Run("released", func(t *testing.T) {
 		t.Parallel()
@@ -204,11 +205,76 @@ func TestCodexsOpenRequestEndsWithItsTerminal(t *testing.T) {
 		if err := e.sched.TerminalChanged(t.Context(), run); err != nil {
 			t.Fatal(err)
 		}
-		waitFor(t, "the agent not running", func() bool { return e.sched.Sleep(run).ConversationError != "" })
+		waitFor(t, "the agent not running", func() bool {
+			e.sched.mu.Lock()
+			defer e.sched.mu.Unlock()
+			return strings.HasPrefix(e.sched.runs[run].agentReport.Reason, agentNotRunningReason)
+		})
 		if asks(e, run) {
 			t.Fatal("a terminal whose agent exited still counts Codex's request as open")
 		}
 	})
+}
+
+// While Codex's request counts as open and no connection follows its
+// thread, a message dials the app-server again: a connection that finds
+// the request answered takes the message.
+func TestAMessageWhileCodexAsksConnectsAgain(t *testing.T) {
+	t.Parallel()
+	e, rt, _ := newCodexEnv(t)
+	run, bridge := codexAsking(t, e, rt, "waitingOnApproval")
+	dropBridge(t, e, rt, run, bridge)
+	srv, _ := rt.bridge(t, 1)
+	srv.SetStatus("thread-1", "idle")
+	rt.mu.Lock()
+	rt.startErr = nil
+	rt.mu.Unlock()
+	if _, err := e.sched.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: "hello"}, false, nil); err != nil {
+		t.Fatalf("a message once Codex was answered in the terminal: %v", err)
+	}
+	if starts := srv.Requests("turn/start"); len(starts) != 1 {
+		t.Fatalf("turn/start = %s, want the message as one turn", starts)
+	}
+	if n := e.typedCount(); n != 0 {
+		t.Fatalf("typed %d messages, want the message sent through the app-server", n)
+	}
+}
+
+// Codex's request counts as open in the same terminal after a server
+// restart, until Codex reports another status.
+func TestCodexsOpenRequestOutlastsAServerRestart(t *testing.T) {
+	t.Parallel()
+	e, rt, _ := newCodexEnv(t)
+	run, _ := codexAsking(t, e, rt, "waitingOnApproval")
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	rt.mu.Lock()
+	rt.startErr = errors.New("no such container")
+	rt.mu.Unlock()
+	cfg := e.cfg
+	pty := newFakePTY()
+	pty.logDir = e.pty.logDir
+	cfg.PTY = pty
+	s2, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s2.Close() })
+	startScheduler(t, s2)
+	<-s2.RecoveryReady()
+	waitFor(t, "the failed reattachment", func() bool {
+		r, getErr := e.db.GetRun(t.Context(), run)
+		return getErr == nil && strings.HasPrefix(r.Reason, appServerFailedReason)
+	})
+	if _, err := s2.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: "hello"}, false, nil); !errors.Is(err, errWaitsInTerminal) {
+		t.Fatalf("a message while Codex waits for an answer after a restart = %v, want it refused", err)
+	}
+	pty.mu.Lock()
+	defer pty.mu.Unlock()
+	if len(pty.injects) != 0 {
+		t.Fatalf("typed %+v into Codex's open request", pty.injects)
+	}
 }
 
 // A question the agent reported as its outcome is answered by the next

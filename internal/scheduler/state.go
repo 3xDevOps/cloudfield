@@ -431,6 +431,7 @@ type sidecar struct {
 	InputOpenedAt       []time.Time      `json:"input_opened_at,omitempty"`
 	InputStartedAt      *time.Time       `json:"input_started_at,omitempty"`
 	InputPublishPending bool             `json:"input_publish_pending,omitempty"`
+	CodexAsksStartedAt  *time.Time       `json:"codex_asks_started_at,omitempty"`
 	ReportedOutcome     domain.RunStatus `json:"reported_outcome,omitempty"`
 	IdleReason          string           `json:"blocked_reason,omitempty"`
 	IdleShown           bool             `json:"blocked_shown,omitempty"`
@@ -537,6 +538,11 @@ func (e *supervised) sidecar() sidecar {
 	for _, request := range pendingInputs {
 		inputOpenedAt = append(inputOpenedAt, e.inputOpened[request])
 	}
+	var codexAsksStartedAt *time.Time
+	if e.codexAsks && !e.status.Terminal() && !e.exitObserved && !e.destroyPending {
+		started := e.startedAt
+		codexAsksStartedAt = &started
+	}
 	var swap *accountSwap
 	if e.accountSwap != nil {
 		copied := *e.accountSwap
@@ -598,6 +604,7 @@ func (e *supervised) sidecar() sidecar {
 		InputOpenedAt:       inputOpenedAt,
 		InputStartedAt:      inputStartedAt,
 		InputPublishPending: inputPublishPending,
+		CodexAsksStartedAt:  codexAsksStartedAt,
 		ReportedOutcome:     e.reported,
 		IdleReason:          e.idleReason,
 		IdleShown:           e.idleShown,

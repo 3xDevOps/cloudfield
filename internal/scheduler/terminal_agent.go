@@ -210,7 +210,7 @@ func (s *Scheduler) syncTerminal(ctx context.Context, entry *supervised) (bool, 
 	}
 	s.setConversationError(entry, why, returns)
 	s.mu.Lock()
-	entry.codexAsks = false
+	s.codexAsksLocked(entry, false)
 	s.mu.Unlock()
 	if err := s.ReportAgentState(ctx, entry.runID, agentstatus.Report{
 		State: agentstatus.Idle, Reason: agentNotRunningReason + why, SessionEnd: true,
