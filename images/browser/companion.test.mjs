@@ -493,9 +493,10 @@ test('a navigation stops loading when its caller stops waiting, its time limit p
 
   const released = call('/command', { ...page, page_revision: stopped.page_revision, operation: 'navigate', url: `${origin}/slow?n=2`, timeout_ms: 30000 });
   released.catch(() => {});
-  await delay(300);
+  let loading = await shown();
+  for (const deadline = Date.now() + 5000; !loading.loading && Date.now() < deadline; loading = await shown()) await delay(50);
   const listed = Date.now();
-  const loading = await shown();
+  loading = await shown();
   assert.ok(Date.now() - listed < 1000, 'the page list waited for the navigation to load');
   assert.equal(loading.loading, true, 'a page loading another document read as loaded');
   const started = Date.now();
