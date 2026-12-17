@@ -605,7 +605,8 @@ refused with `-32602`.
 
 Each row has `id`, `workspace_id`, `from_run_id`, `to_run_id`,
 `kind`, `correlation_id`, `body`, `created_at`, `delivered_at`, and
-`acked_at`. `kind` is `message`, `question`, `reply`, or `report`: a subsession
+`acked_at`. A relayed watch notice or a session wait's wake adds
+`source_run_id`, the session it is about, while that session exists. `kind` is `message`, `question`, `reply`, or `report`: a subsession
 session's report forwarded to its parent lists as `report` and adds the report's
 `outcome`, `summary`, and `next_action`. A row from a session to itself is
 server-written: the wake for a [session wait](watches.md#session-waits) or a
@@ -647,7 +648,8 @@ acknowledged, and `oldest_unacked_at` is when the oldest of it was sent.
 sessions <session-id>` shows both on its `mail` line.
 
 Mail stays as history until its session is explicitly deleted, including through
-workspace deletion. When a session ends, mail it never acknowledged is
+workspace deletion. Deleting the session a notice is about deletes the
+notice only where that session ran as a carried session. When a session ends, mail it never acknowledged is
 retired: it stops counting toward the 100-message inbox cap and is never
 delivered, but still lists, without `acked_at`. An open session whose
 sandbox is released after 48 hours without use keeps its mail, and new mail
