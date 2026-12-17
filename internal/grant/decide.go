@@ -4,6 +4,7 @@
 package grant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -86,6 +87,7 @@ type Store interface {
 	GetScopePause(ctx context.Context, scope string) (*store.ScopedPause, error)
 	GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error)
 	QuestionByID(ctx context.Context, id string) (*store.Question, error)
+	GetWatch(ctx context.Context, id string) (*store.Watch, error)
 	AssistantSettings(ctx context.Context, member domain.MemberID) (store.AssistantSettings, error)
 }
 
@@ -543,35 +545,17 @@ func (d *Decider) callWorkspaces(ctx context.Context, c Call) (*domain.Run, doma
 	return run, workspace, run.ExtraWorkspaces(), nil
 }
 
-// workspaces are those c acts in: a launch's workspace and extra
-// workspaces, or those of the session it names. An unknown session acts in
-// none; its handler refuses it.
+// workspaces are those c acts in, as callWorkspaces names them. An
+// unknown session acts in none; its handler refuses it.
 func (d *Decider) workspaces(ctx context.Context, c Call) ([]domain.WorkspaceID, error) {
-	if c.Method == protocol.MethodRunLaunch {
-		p, err := protocol.DecodeParams[protocol.RunLaunchParams](c.Params)
-		if err != nil {
-			return nil, nil
-		}
-		out := []domain.WorkspaceID{domain.WorkspaceID(p.WorkspaceID)}
-		for _, id := range p.ExtraWorkspaceIDs {
-			out = append(out, domain.WorkspaceID(id))
-		}
-		return out, nil
-	}
-	var p struct {
-		RunID domain.RunID `json:"run_id"`
-	}
-	if json.Unmarshal(c.Params, &p) != nil || p.RunID == "" {
-		return nil, nil
-	}
-	run, err := d.Store.GetRun(ctx, p.RunID)
+	_, workspace, workspaces, err := d.callWorkspaces(ctx, c)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, nil
 	}
-	if err != nil {
-		return nil, fmt.Errorf("grant: read session %s: %w", p.RunID, err)
+	if err != nil || workspace == "" {
+		return workspaces, err
 	}
-	return append([]domain.WorkspaceID{run.WorkspaceID}, run.ExtraWorkspaces()...), nil
+	return append([]domain.WorkspaceID{workspace}, workspaces...), nil
 }
 
 func paused(p *store.Pause) Decision {
@@ -656,15 +640,33 @@ func (d *Decider) Unattended(ctx context.Context, c Call) (Decision, error) {
 }
 
 // target is the session and workspace a call names, resolved on the
-// server: run_id, a question's session, or else workspace_id.
+// server: run_id, a watch target's run_id, a question's session, a watch's
+// session or else its workspace, or else workspace_id.
 func (d *Decider) target(ctx context.Context, params json.RawMessage) (*domain.Run, domain.WorkspaceID, error) {
 	var p struct {
 		RunID       string `json:"run_id"`
 		QuestionID  string `json:"question_id"`
 		WorkspaceID string `json:"workspace_id"`
+		WatchID     string `json:"watch_id"`
+		Target      struct {
+			RunID string `json:"run_id"`
+		} `json:"target"`
 	}
 	_ = json.Unmarshal(params, &p)
-	id := domain.RunID(p.RunID)
+	id := domain.RunID(cmp.Or(p.RunID, p.Target.RunID))
+	if id == "" && p.WatchID != "" {
+		w, err := d.Store.GetWatch(ctx, p.WatchID)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, "", fmt.Errorf("watch %s: %w", p.WatchID, err)
+		}
+		if err != nil {
+			return nil, "", fmt.Errorf("grant: read watch %s: %w", p.WatchID, err)
+		}
+		if w.RunID == "" {
+			return nil, w.WorkspaceID, nil
+		}
+		id = w.RunID
+	}
 	if id == "" && p.QuestionID != "" {
 		q, err := d.Store.QuestionByID(ctx, p.QuestionID)
 		if errors.Is(err, store.ErrNotFound) {

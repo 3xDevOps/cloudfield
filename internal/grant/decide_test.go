@@ -39,6 +39,15 @@ type fakeStore struct {
 	settingsErr error
 	// pausedIn are workspaces whose own Pause holds.
 	pausedIn map[domain.WorkspaceID]*store.ScopedPause
+	watch    *store.Watch
+}
+
+func (f *fakeStore) GetWatch(_ context.Context, id string) (*store.Watch, error) {
+	f.reads++
+	if f.watch == nil || f.watch.ID != id {
+		return nil, store.ErrNotFound
+	}
+	return f.watch, nil
 }
 
 func (f *fakeStore) AssistantSettings(context.Context, domain.MemberID) (store.AssistantSettings, error) {
@@ -361,7 +370,8 @@ func TestDecideUnattended(t *testing.T) {
 		{"rule may cover", protocol.MethodRunKill, own, false, nil, Park, "no running turn"},
 		{"nothing covers", protocol.MethodRunLaunch, `{"workspace_id":"ws-1"}`, false, func(f *fakeStore) { f.authority = &store.Authority{} }, Park, "no running turn"},
 		{"expired", protocol.MethodQuestionAnswer, answer, false, expired, Park, "no running turn"},
-		{"names no session or workspace", protocol.MethodWatchDelete, `{"watch_id":"w-1"}`, false, nil, Park, "no running turn"},
+		{"names no session or workspace", protocol.MethodWatchDelete, `{"watch_id":"w-1"}`, false, func(f *fakeStore) { f.watch = &store.Watch{ID: "w-1"} }, Park, "no running turn"},
+		{"unknown watch", protocol.MethodWatchDelete, `{"watch_id":"w-9"}`, false, nil, Refuse, "watch w-9"},
 		{"ungranted", protocol.MethodMemoryAdd, `{"workspace_id":"ws-1"}`, false, nil, Park, "no running turn"},
 		{"unknown session", protocol.MethodRunKill, `{"run_id":"run-9"}`, false, nil, Refuse, "session run-9"},
 		{"unknown question", protocol.MethodQuestionAnswer, `{"question_id":"q-9","option_id":"yes"}`, false, nil, Refuse, "question q-9"},
