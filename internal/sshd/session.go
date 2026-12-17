@@ -113,6 +113,8 @@ func (s *Server) handleSession(ctx context.Context, member domain.MemberID, nc s
 				handler = func() { s.serveAssistant(ctx, member, sshConn{Channel: ch, abort: abortConn}) }
 			case protocol.SubsystemTerminal:
 				handler = func() { s.serveTerminal(ctx, member, st, sshConn{Channel: ch, abort: abortConn}) }
+			case protocol.SubsystemDevPreview:
+				handler = func() { s.servePreview(ctx, member, sshConn{Channel: ch, abort: abortConn}) }
 			case protocol.SubsystemDevBrowser:
 				handler = func() { s.serveDevelopmentBrowser(ctx, member, sshConn{Channel: ch, abort: abortConn}) }
 			case protocol.SubsystemDevArtifact:

@@ -701,6 +701,7 @@ func (s *Server) serveConn(ctx context.Context, c net.Conn, cfg *ssh.ServerConfi
 		}
 	})
 
+	var forwards runForwards
 	for nc := range chans {
 		switch nc.ChannelType() {
 		case "session":
@@ -710,7 +711,7 @@ func (s *Server) serveConn(ctx context.Context, c net.Conn, cfg *ssh.ServerConfi
 				rejectDirectTCPIP(nc, ssh.Prohibited, perr.Message)
 				continue
 			}
-			s.spawn(func() { s.handleDirectTCPIP(connCtx, member, nc) })
+			s.spawn(func() { s.handleDirectTCPIP(connCtx, member, nc, &forwards) })
 		default:
 			_ = nc.Reject(ssh.UnknownChannelType, "unsupported channel type")
 		}

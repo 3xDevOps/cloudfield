@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Bot, Bug, Ellipsis, Keyboard, MessageSquarePlus, MonitorSmartphone, MousePointer2, RotateCw, X } from '@/components/icons'
 import { MissingRun } from '@/components/missing-run'
+import { desktopBridge } from '@/components/shell/window-bar'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
@@ -21,7 +22,9 @@ import { codeConflict } from '@/routes/terminal/attach'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
 import { isTerminal } from '@/store/runs'
-import { normalizeAddress } from './address'
+import { isRunLocal, normalizeAddress } from './address'
+import { PreviewHost } from './preview-host'
+import { PreviewSurface } from './preview-surface'
 import { AddressBar } from './address-bar'
 import { AnnotateLayer } from './annotate'
 import { addNote, closeNotes } from './feedback'
@@ -116,6 +119,10 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   const annotateToggle = useRef<HTMLButtonElement>(null)
   const [paneRef, pane] = useElementSize<HTMLDivElement>()
   const address = useRef<HTMLInputElement>(null)
+  const guests = useRef<HTMLDivElement>(null)
+  const hosting = useRef<PreviewHost | null>(null)
+  const [host, setHost] = useState<PreviewHost | null>(null)
+  const [preferServer, setPreferServer] = useState(false)
   const surfaceHandle = useRef<BrowserSurfaceHandle>(null)
   const menuTrigger = useRef<HTMLButtonElement>(null)
   // Set by a menu item that moves focus itself once its work is done.
@@ -188,6 +195,8 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   useEffect(() => {
     focused.current = !document.hidden
     const blur = () => { focused.current = false; void release() }
+    const stop = desktopBridge()?.preview?.onWindowBlur(blur)
+    const documentBlur = () => { if (!hosting.current) blur() }
     const focus = () => { focused.current = !document.hidden }
     const visibility = () => { if (document.hidden) blur(); else focus() }
     const elsewhere = (event: Event) => {
@@ -202,14 +211,15 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
       if (event.target instanceof Element && event.target.closest(`[data-browser="${runID}"]`)) away.current = false
     }
     const uses = ['focusin', 'pointerdown', 'wheel']
-    window.addEventListener('blur', blur)
+    window.addEventListener('blur', documentBlur)
     window.addEventListener('focus', focus)
     document.addEventListener('visibilitychange', visibility)
     document.addEventListener('focusin', elsewhere)
     document.addEventListener('keydown', elsewhere)
     for (const type of uses) document.addEventListener(type, back, { capture: true, passive: true })
     return () => {
-      window.removeEventListener('blur', blur)
+      stop?.()
+      window.removeEventListener('blur', documentBlur)
       window.removeEventListener('focus', focus)
       document.removeEventListener('visibilitychange', visibility)
       document.removeEventListener('focusin', elsewhere)
@@ -217,6 +227,8 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
       for (const type of uses) document.removeEventListener(type, back, true)
       focused.current = false
       alive.current = false
+      hosting.current?.close()
+      hosting.current = null
       void release()
     }
   }, [release])
@@ -257,6 +269,15 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
 
   const ended = run ? isTerminal(run.status) : false
   const ports = usePorts(runID, !ended)
+  const bridge = !ended && self && self === run?.member_id && cap.hasWS('dev/preview') ? desktopBridge()?.preview : undefined
+  const local = host && host.session === status?.session_id ? host : null
+  const website = (url: string) => {
+    if (!isRunLocal(url)) return
+    const parsed = new URL(url)
+    const port = Number(parsed.port || (parsed.protocol === 'https:' ? 443 : 80))
+    return ports?.forwards?.find((item) => item.port === port && item.scheme)
+  }
+  const site = page && website(page.url)
   useEffect(() => {
     alive.current = true
     void refresh()
@@ -336,10 +357,60 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     setPages((previous) => previous.map((item) => item.page_id === next.page_id && item.session_id === next.session_id && item.page_revision <= next.page_revision ? next : item))
   }
 
-  const openPage = async (url: string): Promise<boolean> => {
+  const stopHosting = (reason?: string) => {
+    hosting.current?.close()
+    hosting.current = null
+    setHost(null)
+    hold(null)
+    setController(null)
+    setPages([])
+    setStatus(null)
+    setPreferServer(true)
+    mutation.current++
+    if (reason) setNotice({ tone: 'info', text: `${reason} Using the server browser.` })
+    void refresh()
+  }
+  useEffect(() => {
+    if (host && (!bridge || (local && page && isRunLocal(page.url) && ports?.forwards && !site))) stopHosting()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bridge, host, local, page, ports?.forwards, site])
+
+  const openPage = async (url: string, startLocal = false): Promise<boolean> => {
     const now = latest.current
-    const session = now.status?.session_id
-    const taken = session ? await ensureControl() : { control_session_id: controlSession, control_generation: 0 }
+    let session = now.status?.session_id
+    let taken: DevControlFence | null
+    if (bridge && guests.current && !hosting.current && (startLocal || (!session && !preferServer && website(url)))) {
+      if (held.current) await release()
+      const preview = new PreviewHost(guests.current, bridge, runID, () => {
+        if (hosting.current !== preview || !held.current) return
+        mutation.current++
+        hold(null)
+        setController(null)
+      }, (reason) => { if (hosting.current === preview) stopHosting(reason) })
+      hosting.current = preview
+      try {
+        session = await preview.connected
+      } catch (cause) {
+        if (hosting.current !== preview) return false
+        hosting.current = null
+        setPreferServer(true)
+        setNotice({ tone: 'info', text: `${message(cause)} Using the server browser.` })
+        return !startLocal && !session && now.status?.available
+          ? openWithControl(url, undefined, { control_session_id: controlSession, control_generation: 0 }) : false
+      }
+      if (hosting.current !== preview) return false
+      setHost(preview)
+      setPreferServer(false)
+      setStatus({ available: true, running: true, session_id: session, state: 'running' })
+      setPages([])
+      taken = await acquire(browserSurface(session), false, 0)
+    } else {
+      taken = session ? await ensureControl() : { control_session_id: controlSession, control_generation: 0 }
+    }
+    return openWithControl(url, session, taken)
+  }
+  const openWithControl = async (url: string, session: string | undefined, taken: DevControlFence | null) => {
+    const now = latest.current
     if (!taken) return false
     const result = await api.devBrowserOpen({ run_id: runID, session_id: session, ...taken, url, width: now.target?.width, height: now.target?.height })
     const next = { surface: browserSurface(result.page.session_id), fence: fenceOf(result.control) }
@@ -355,7 +426,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   }
   const go = async (typed: string): Promise<boolean> => {
     const url = normalizeAddress(typed)
-    if (!url || !latest.current.status?.available) return false
+    if (!url || (!latest.current.status?.available && !(bridge && website(url)))) return false
     if (inFlight.current) {
       // Enter during another action waits for it; only the latest one waits.
       queued.current?.settle(false)
@@ -393,7 +464,8 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   // the field takes focus and hands it to the page once the port is open.
   const openPort = (typed: string) => {
     if (!window.matchMedia?.(coarsePointer).matches) address.current?.focus()
-    void go(typed).then((opened) => { if (opened) focusPage() })
+    const forward = website(normalizeAddress(typed))
+    void go(forward ? `${forward.scheme}://localhost:${forward.port}` : typed).then((opened) => { if (opened) focusPage() })
   }
   const navigate = (direction: 'back' | 'forward' | 'reload') => {
     if (!page) return
@@ -585,7 +657,12 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
         {loading ? <Spinner className="size-4" /> : <RotateCw />}
       </Button>
       <AddressBar url={page && page.url !== 'about:blank' ? page.url : ''} going={going} disabled={!status?.available} ports={page ? ports?.list ?? [] : []} input={address} onSubmit={go} onOpened={focusPage} />
-      <PortsControl runID={runID} ports={ports} available={Boolean(status?.available)} onOpen={openPort} />
+      <PortsControl runID={runID} ports={ports} available={Boolean(status?.available || (bridge && ports?.forwards?.some((item) => item.scheme)))} onOpen={openPort} />
+      {local ? (
+        <Button size="sm" variant="secondary" hint="Close this device’s shared preview and return to the server browser" disabled={!!pending} onClick={() => stopHosting()}>Use server</Button>
+      ) : bridge && site && !status?.session_id?.startsWith('preview-') && (
+        <Button size="sm" variant="secondary" hint="Open this site in a fresh preview shared with the agent on this device" disabled={!!other || !!pending} onClick={() => { if (page) void perform(async () => { await openPage(page.url, true) }, 'load') }}>Preview locally</Button>
+      )}
       {!(tight && annotating) && <Button variant="ghost" size="icon" label="Keyboard" className="hidden coarse:inline-flex" aria-disabled={!page || undefined} onClick={() => surfaceHandle.current?.focus()}><Keyboard /></Button>}
       {(!tight || annotating) && (
         <Button ref={annotateToggle} variant={annotating ? 'secondary' : 'ghost'} size="icon" label="Annotate" hint={unannotatable || `Annotate for the agent (${shortcutLabel('browser-annotate')})`}
@@ -677,7 +754,13 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
       </div>
     )}
     <div ref={paneRef} className="relative min-h-0 min-w-0 flex-1">
-      {page ? (
+      {bridge && <div ref={guests} className="absolute inset-0 overflow-hidden pointer-events-none" />}
+      {page && local ? (
+        <PreviewSurface ref={surfaceHandle} host={local} runID={runID} page={page} control={fence} free={!other}
+          paused={pending !== null || resizing} acquire={ensureControl} pick={annotating && !unannotatable ? pick : undefined}
+          onBlocked={() => setNotice({ tone: 'info', text: `${driver}. Take over to use the page.` })}
+          onError={(text) => { setNotice({ tone: 'failed', text }); void refresh() }} />
+      ) : page ? (
         <BrowserSurface key={`${page.session_id}:${page.page_id}`} ref={surfaceHandle} runID={runID} page={page} control={fence}
           free={!other} acquire={ensureControl} paused={pending !== null || resizing} pick={annotating && !unannotatable ? pick : undefined}
           onBlocked={() => setNotice({ tone: 'info', text: `${driver}. Take over to use the page.` })}
@@ -689,8 +772,8 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
             ? <EmptyState title="Browser unavailable"><span role="alert" className="break-words">{readError}</span></EmptyState>
             : waiting && <div className="grid h-full place-items-center"><Spinner label="Checking the browser" className="size-5" /></div>
           ) : loading || status.state === 'creating' ? (
-            <EmptyState title={<span className="inline-flex items-center gap-2"><Spinner />{stateTitles.creating}</span>}>The first page takes longer: the server is starting a browser beside the session.</EmptyState>
-          ) : status.available ? (
+            <EmptyState title={<span className="inline-flex items-center gap-2"><Spinner />{stateTitles.creating}</span>}>{hosting.current ? 'Opening a shared preview on this computer.' : 'The first page takes longer: the server is starting a browser beside the session.'}</EmptyState>
+          ) : status.available || (bridge && ports?.forwards?.some((item) => item.scheme)) ? (
             <OpenAPage runID={runID} ports={ports} onOpen={openPort} />
           ) : (
             <EmptyState

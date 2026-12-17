@@ -9,6 +9,7 @@ import { run } from '@/test/fixtures'
 
 const forwardMocks = vi.hoisted(() => ({
   localForwardStart: vi.fn(),
+  localForwardSite: vi.fn(),
   localForwardStop: vi.fn(),
   localForwardStatus: vi.fn(),
   devPortList: vi.fn(),
@@ -58,10 +59,10 @@ describe('forward dialog', () => {
   it('forwards a port of the focused run and links what is forwarded', async () => {
     render(<ForwardDialog />)
 
-    const link = await screen.findByRole('link', { name: 'localhost:1455' })
+    const link = await screen.findByRole('link', { name: 'http://localhost:1455' })
     expect(link.getAttribute('href')).toBe('http://localhost:1455')
     expect(screen.getByText('1 connection')).toBeDefined()
-    expect(screen.queryByRole('link', { name: 'localhost:3000' })).toBeNull()
+    expect(screen.queryByRole('link', { name: /localhost:3000/ })).toBeNull()
     expect((screen.getByLabelText('Port') as HTMLInputElement).value).toBe('')
 
     forward('8000')
@@ -75,6 +76,23 @@ describe('forward dialog', () => {
     await waitFor(() =>
       expect(api.localForwardStop).toHaveBeenCalledWith('run:run_1', 1455),
     )
+  })
+
+  it('forwards a loopback listener through the site relay and shows the assigned local address', async () => {
+    useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: [], local: ['forward.start', 'forward.site', 'forward.status', 'forward.stop'] } })
+    forwardMocks.localForwardSite.mockImplementationOnce(async () => {
+      const mapped = { target: 'run:run_1', port: 5173, local_port: 48112, scheme: 'https' }
+      forwardMocks.localForwardStatus.mockResolvedValue({ forwards: [{ ...mapped, conns: 0 }] })
+      return { ...mapped, state: 'active' }
+    })
+    render(<ForwardDialog />)
+    forward('5173')
+    const link = await screen.findByRole('link', { name: 'https://localhost:48112' })
+    expect(link.getAttribute('href')).toBe('https://localhost:48112')
+    expect(api.localForwardSite).toHaveBeenCalledWith('run:run_1', 5173)
+    expect(api.localForwardStart).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(api.localForwardStop).toHaveBeenCalledWith('run:run_1', 5173)
   })
 
   it('refuses a port only the run can reach and names the address it is bound to', async () => {

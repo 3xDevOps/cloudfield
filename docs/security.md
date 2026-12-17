@@ -1264,6 +1264,15 @@ home and credentials. Taking control of a terminal or the browser only decides
 whose input goes in; other processes keep running. A human can take control from
 an agent, never the reverse.
 
+When you [preview a forwarded site on the desktop](local-gateway.md#forwarding-a-port),
+the shared page runs on your computer in an isolated browser, not in the
+server companion. The agent and anyone allowed to steer the session can
+inspect, capture and control that page. Do not sign in with personal accounts
+or paste secrets. Opening a forwarded address in a separate browser keeps
+that tab outside the agent's control, but the app still sees what you send
+it. Other programs on your computer can connect to a forwarded port too.
+Stop unwanted forwards in **Browser > Ports**.
+
 The browser companion runs as UID `1000` with a read-only root filesystem,
 every capability dropped, `no-new-privileges` and Chromium's sandbox on. It
 mounts none of the checkout, your home, keys, agent logins or the Docker

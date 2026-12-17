@@ -87,8 +87,8 @@ type listeningSocket struct {
 }
 
 // parseListeningPorts reads listeningScript's output into one entry per port.
-// A port bound more than once keeps its widest binding: every interface
-// before one address before loopback, IPv4 before IPv6.
+// A port bound more than once names the service a session forward reaches:
+// IPv4 localhost, then IPv6 localhost, then the sandbox's own interfaces.
 func parseListeningPorts(out string) []protocol.DevPort {
 	tables, owners, _ := strings.Cut(out, "\n\n")
 	var sockets []listeningSocket
@@ -98,7 +98,7 @@ func parseListeningPorts(out string) []protocol.DevPort {
 		}
 	}
 	slices.SortFunc(sockets, func(a, b listeningSocket) int {
-		return cmp.Or(cmp.Compare(a.port, b.port), cmp.Compare(reach(a.addr), reach(b.addr)), cmp.Compare(a.addr.BitLen(), b.addr.BitLen()))
+		return cmp.Or(cmp.Compare(a.port, b.port), cmp.Compare(reach(a.addr), reach(b.addr)), a.addr.Compare(b.addr))
 	})
 	sockets = slices.CompactFunc(sockets, func(a, b listeningSocket) bool { return a.port == b.port })
 
@@ -142,12 +142,18 @@ func parseListeningSocket(line string) (listeningSocket, bool) {
 
 func reach(addr netip.Addr) int {
 	switch {
-	case addr.IsUnspecified():
+	case addr == netip.AddrFrom4([4]byte{127, 0, 0, 1}):
 		return 0
-	case addr.IsLoopback():
+	case addr == netip.IPv4Unspecified():
+		return 1
+	case addr == netip.IPv6Loopback():
 		return 2
+	case addr == netip.IPv6Unspecified():
+		return 3
+	case addr.IsGlobalUnicast():
+		return 4
 	}
-	return 1
+	return 5
 }
 
 // socketOwners maps a socket inode to the executable name of the lowest pid

@@ -38,9 +38,11 @@ var localHandlers = map[string]func(*Gateway, *http.Request, []byte) (any, *prot
 	"edge.logout":         (*Gateway).localEdgeLogout,
 	"edge.servers":        (*Gateway).localEdgeServers,
 	"edge.status":         (*Gateway).localEdgeStatus,
+	"forward.site":        (*Gateway).localForwardSite,
 	"forward.start":       (*Gateway).localForwardStart,
 	"forward.status":      (*Gateway).localForwardStatus,
 	"forward.stop":        (*Gateway).localForwardStop,
+	"forward.watch":       (*Gateway).localForwardWatch,
 	"git.identity":        (*Gateway).localGitIdentity,
 	"link.apply":          (*Gateway).localLinkApply,
 	"link.repo":           (*Gateway).localLinkRepo,
@@ -64,7 +66,7 @@ var localHandlers = map[string]func(*Gateway, *http.Request, []byte) (any, *prot
 // which a packaged gateway's phone has neither of, and the port forwards,
 // whose loopback listener every app on a phone can reach.
 var needsHost = []string{
-	"daemon.install", "daemon.status", "forward.start", "forward.status", "forward.stop",
+	"daemon.install", "daemon.status", "forward.site", "forward.start", "forward.status", "forward.stop", "forward.watch",
 	"git.identity", "link.repo", "pull", "pull.switch", "repo.fast-forward", "repo.push",
 	"sync.start", "sync.status", "sync.stop",
 }
@@ -107,6 +109,8 @@ type localState struct {
 	raw          []byte
 	sync         *localops.SyncManager
 	forward      *localops.ForwardManager
+	watches      map[string]*siteWatch
+	stoppedSites map[siteKey]bool
 	edge         edgeLogin
 	pickups      map[string]*pickup
 	listener     net.Listener
@@ -463,6 +467,11 @@ func (g *Gateway) localLinkSwitch(_ *http.Request, body []byte) (any, *protocol.
 func (g *Gateway) moveTo(target cli.Config, conn *cli.Conn) {
 	g.local.mu.Lock()
 	g.local.cacheConfig(target)
+	for _, watch := range g.local.watches {
+		watch.cancel()
+	}
+	clear(g.local.watches)
+	clear(g.local.stoppedSites)
 	g.cfg.Backend.Relink(target, conn)
 	g.local.mu.Unlock()
 	g.local.forward.Close()
@@ -928,6 +937,9 @@ func (g *Gateway) localForwardStart(_ *http.Request, body []byte) (any, *protoco
 	if err != nil {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}
 	}
+	g.local.mu.Lock()
+	delete(g.local.stoppedSites, siteKey{params.Target, int(params.Port)})
+	g.local.mu.Unlock()
 	return struct {
 		Target    string `json:"target"`
 		Port      uint32 `json:"port"`
@@ -950,6 +962,12 @@ func (g *Gateway) localForwardStop(_ *http.Request, body []byte) (any, *protocol
 	if params.Port < 1 || params.Port > 65535 {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "port must be between 1 and 65535"}
 	}
+	g.local.mu.Lock()
+	if g.local.stoppedSites == nil {
+		g.local.stoppedSites = make(map[siteKey]bool)
+	}
+	g.local.stoppedSites[siteKey{params.Target, int(params.Port)}] = true
+	g.local.mu.Unlock()
 	if err := g.local.forward.Stop(params.Target, int(params.Port)); err != nil {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}
 	}

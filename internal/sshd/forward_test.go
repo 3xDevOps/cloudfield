@@ -12,6 +12,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/devexec"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -34,7 +36,7 @@ func TestDirectTCPIPOwnerEchoAndHalfClose(t *testing.T) {
 		t.Fatalf("listen: %v", err)
 	}
 	defer func() { _ = listener.Close() }()
-	e.runs.setAddr("127.0.0.1")
+	installRunSSHTestService(t, e)
 
 	serverDone := make(chan error, 1)
 	go func() {
@@ -117,7 +119,7 @@ func TestDirectTCPIPFullDisconnectReleasesBackend(t *testing.T) {
 		t.Fatalf("listen: %v", err)
 	}
 	defer func() { _ = listener.Close() }()
-	e.runs.setAddr("127.0.0.1")
+	installRunSSHTestService(t, e)
 
 	backendConn := make(chan net.Conn, 1)
 	backendFIN := make(chan struct{})
@@ -250,10 +252,34 @@ func TestDirectTCPIPFullDisconnectReleasesBackend(t *testing.T) {
 		t.Fatal("backend helper did not exit")
 	}
 }
-func TestDirectTCPIPDisconnectCancelsAddressResolution(t *testing.T) {
+
+type observedForwardService struct {
+	RunSSHService
+	checked func(context.Context, error)
+}
+
+func (s observedForwardService) CheckRunExec(ctx context.Context, run domain.RunID, p control.Principal, authorize func() error) error {
+	err := s.RunSSHService.CheckRunExec(ctx, run, p, authorize)
+	s.checked(ctx, err)
+	if err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
+func TestDirectTCPIPDisconnectCancelsRelayAdmission(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
-	started, release, canceled := e.runs.blockContainerAddr()
+	svc := installRunSSHTestService(t, e)
+	started, release, canceled := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	e.srv.cfg.Services.RunSSH = observedForwardService{svc, func(ctx context.Context, _ error) {
+		close(started)
+		select {
+		case <-release:
+		case <-ctx.Done():
+			close(canceled)
+		}
+	}}
 	defer func() {
 		select {
 		case <-release:
@@ -276,7 +302,7 @@ func TestDirectTCPIPDisconnectCancelsAddressResolution(t *testing.T) {
 	case <-started:
 	case <-time.After(2 * time.Second):
 		close(release)
-		t.Fatal("container address resolution did not start")
+		t.Fatal("relay admission did not start")
 	}
 	_ = client.Close()
 	select {
@@ -287,7 +313,7 @@ func TestDirectTCPIPDisconnectCancelsAddressResolution(t *testing.T) {
 		case <-openResult:
 		case <-time.After(2 * time.Second):
 		}
-		t.Fatal("disconnect did not cancel container address resolution")
+		t.Fatal("disconnect did not cancel relay admission")
 	}
 	select {
 	case err := <-openResult:
@@ -296,6 +322,138 @@ func TestDirectTCPIPDisconnectCancelsAddressResolution(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("OpenChannel remained blocked after client disconnect")
+	}
+}
+
+func TestDirectTCPIPRunSharesRelayAndRechecksEveryChannel(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(c *Config) { c.revalidateInterval = time.Hour })
+	svc := installRunSSHTestService(t, e)
+	signer, member := addMember(t, e, "Browser user", domain.RoleCollaborator, false)
+	if _, err := e.store.ShareAccount(t.Context(), e.member.ID, member.ID); err != nil {
+		t.Fatal(err)
+	}
+	client, err := e.dialWith(signer, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+	payload := forwardTestPayload{DestHost: "run:" + string(e.run.ID), DestPort: uint32(listenLoopback(t, "site:"))}
+	for range 3 {
+		ch, reqs, err := client.OpenChannel("direct-tcpip", ssh.Marshal(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		go ssh.DiscardRequests(reqs)
+		if _, err := io.WriteString(ch, "request"); err != nil {
+			t.Fatal(err)
+		}
+		if err := ch.CloseWrite(); err != nil {
+			t.Fatal(err)
+		}
+		if got := readForwardBytes(t, ch, len("site:request")); string(got) != "site:request" {
+			t.Fatalf("reply = %q", got)
+		}
+		_ = ch.Close()
+	}
+	if got := len(svc.starts()); got != 1 {
+		t.Fatalf("started %d processes for one burst, want one", got)
+	}
+	if _, err := e.store.RevokeAccountShare(t.Context(), e.member.ID, member.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = client.OpenChannel("direct-tcpip", ssh.Marshal(payload))
+	var refused *ssh.OpenChannelError
+	if !errors.As(err, &refused) || refused.Reason != ssh.Prohibited {
+		t.Fatalf("forward after account share revoked = %v, want prohibited", err)
+	}
+	_ = client.Close()
+	eventually(t, "the idle relay to stop on disconnect", func() bool { return svc.stops() == 1 })
+}
+
+func TestDirectTCPIPRunIPv6Loopback(t *testing.T) {
+	ln, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skipf("IPv6 loopback unavailable: %v", err)
+	}
+	defer func() { _ = ln.Close() }()
+	e := newTestEnv(t, nil)
+	installRunSSHTestService(t, e)
+	go func() {
+		if conn, err := ln.Accept(); err == nil {
+			_, _ = io.WriteString(conn, "ipv6")
+			_ = conn.Close()
+		}
+	}()
+	ch := openDirectTCPIPChannel(t, e, e.signer, forwardTestPayload{
+		DestHost: "run:" + string(e.run.ID), DestPort: uint32(ln.Addr().(*net.TCPAddr).Port),
+	})
+	if got := readForwardBytes(t, ch, 4); string(got) != "ipv6" {
+		t.Fatalf("reply = %q, want ipv6", got)
+	}
+}
+
+func TestRunForwardOnlyUsesTheSandboxInterfaceWhenNoLoopbackSiteAnswers(t *testing.T) {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var site *net.TCPListener
+	for _, addr := range addrs {
+		network, ok := addr.(*net.IPNet)
+		if !ok || network.IP.To4() == nil || !network.IP.IsGlobalUnicast() {
+			continue
+		}
+		site, err = net.ListenTCP("tcp4", &net.TCPAddr{IP: network.IP})
+		if err == nil {
+			break
+		}
+	}
+	if site == nil {
+		t.Skip("no local IPv4 interface available")
+	}
+	defer func() { _ = site.Close() }()
+	port := site.Addr().(*net.TCPAddr).Port
+	local, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = local.Close() }()
+	answer := func(ln net.Listener, text string) {
+		if conn, err := ln.Accept(); err == nil {
+			if conn.RemoteAddr().(*net.TCPAddr).IP.Equal(ln.Addr().(*net.TCPAddr).IP) {
+				_, _ = io.WriteString(conn, text)
+			}
+			_ = conn.Close()
+		}
+	}
+	go answer(site, "bound")
+	go answer(local, "local")
+	e := newTestEnv(t, nil)
+	installRunSSHTestService(t, e)
+	client := e.dial(t)
+	payload := forwardTestPayload{DestHost: "run:" + string(e.run.ID), DestPort: uint32(port)}
+	for _, want := range []string{"local", "bound"} {
+		ch, reqs, err := client.OpenChannel("direct-tcpip", ssh.Marshal(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		go ssh.DiscardRequests(reqs)
+		if got := readForwardBytes(t, ch, len(want)); string(got) != want {
+			t.Fatalf("site = %q, want %q", got, want)
+		}
+		_ = ch.Close()
+		_ = local.Close()
+	}
+
+	// An SSH login cannot ask its relay to go past loopback, even by
+	// sending the private channel type directly.
+	nested := mustDialRunSSH(t, e, e.signer)
+	payload.DestHost = "localhost"
+	_, _, err = nested.OpenChannel(devexec.SessionTCPIP, ssh.Marshal(payload))
+	var refused *ssh.OpenChannelError
+	if !errors.As(err, &refused) || refused.Reason != ssh.UnknownChannelType {
+		t.Fatalf("private relay channel over SSH = %v, want unknown channel", err)
 	}
 }
 
@@ -406,11 +564,19 @@ func TestDirectTCPIPRunRevokesOnSteerLoss(t *testing.T) {
 		c.WhoIs = &fakeWhoIs{err: errors.New("not on the tailnet")}
 	})
 	listener := startForwardEchoBackend(t)
-	e.runs.setAddr("127.0.0.1")
+	installRunSSHTestService(t, e)
 	signer, member := signInByTailnet(t, e, "Run user", domain.RoleCollaborator, false)
-	watch := watchMemberRevocation(e, member.ID, func(m *domain.Member, err error) bool {
-		return err == nil && m.Role == domain.RoleViewer
-	})
+	if _, err := e.store.ShareAccount(t.Context(), e.member.ID, member.ID); err != nil {
+		t.Fatal(err)
+	}
+	// One development authorization reads membership more than once.
+	// Count failed admission checks rather than individual store reads.
+	watch := &revocationWatch{seen: make(chan struct{})}
+	e.srv.cfg.Services.RunSSH = observedForwardService{e.srv.cfg.Services.RunSSH, func(_ context.Context, err error) {
+		if err != nil && watch.reads.Add(1) == 1 {
+			close(watch.seen)
+		}
+	}}
 	ch := openDirectTCPIPChannel(t, e, signer, forwardTestPayload{
 		DestHost: "run:" + string(e.run.ID),
 		DestPort: uint32(listener.Addr().(*net.TCPAddr).Port),
@@ -441,6 +607,7 @@ func TestDirectTCPIPRejectsUnavailableTerminal(t *testing.T) {
 func TestDirectTCPIPRejectsUnknownRun(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
+	installRunSSHTestService(t, e)
 	client := e.dial(t)
 	assertForwardRejected(t, client, forwardTestPayload{DestHost: "run:missing", DestPort: 1}, "session not found")
 }
@@ -448,6 +615,7 @@ func TestDirectTCPIPRejectsUnknownRun(t *testing.T) {
 func TestDirectTCPIPRejectsProtectedRunCollaborator(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
+	installRunSSHTestService(t, e)
 	if err := e.store.SetRunProtected(t.Context(), e.run.ID, true); err != nil {
 		t.Fatalf("protect run: %v", err)
 	}
@@ -469,6 +637,7 @@ func TestDirectTCPIPRejectsNonRunDestination(t *testing.T) {
 func TestDirectTCPIPRejectsViewer(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
+	installRunSSHTestService(t, e)
 	signer, _ := addMember(t, e, "Vera", domain.RoleViewer, false)
 	client, err := e.dialWith(signer, nil)
 	if err != nil {

@@ -102,33 +102,7 @@ func (s *Server) serveRunSSH(ctx context.Context, member domain.MemberID, ch sub
 		refuse(&protocol.Error{Code: protocol.CodeParse, Message: "parse error: " + uerr.Error()})
 		return
 	}
-	svc := s.cfg.Services.RunSSH
-	if svc == nil {
-		refuse(&protocol.Error{Code: protocol.CodeUnavailable, Message: "ssh into a session is unavailable on this server"})
-		return
-	}
-	run, principal, authority, err := s.developmentAuthority(ctx, member, req.RunID)
-	if errors.Is(err, store.ErrNotFound) || errors.Is(err, permissions.ErrNoAccess) {
-		err = &protocol.Error{Code: protocol.CodeNotFound, Message: "session not found"}
-	}
-	if err != nil {
-		refuse(err)
-		return
-	}
-	authorize := func() error { return authority(ctx) }
-	if err = svc.CheckRunExec(ctx, run.ID, principal, authorize); err != nil {
-		refuse(err)
-		return
-	}
-	release, err := s.claimRunSSH(run.ID, member, func() error {
-		if _, perr := s.cfg.Bus.Publish(ctx, events.Event{
-			WorkspaceID: run.WorkspaceID, RunID: run.ID, ActorID: member,
-			Payload: events.TimelinePayload{Kind: events.TimelineNote, Message: "connected over SSH"},
-		}); perr != nil {
-			return fmt.Errorf("record the ssh connection on the timeline: %w", perr)
-		}
-		return nil
-	})
+	c, release, err := s.admitRunSSH(ctx, member, req.RunID)
 	if err != nil {
 		refuse(err)
 		return
@@ -153,9 +127,8 @@ func (s *Server) serveRunSSH(ctx context.Context, member domain.MemberID, ch sub
 
 	connCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	c := &runSSHConn{s: s, svc: svc, run: run.ID, principal: principal, authorize: authorize, use: s.usage(run.ID)}
 	defer c.close()
-	s.spawn(func() { c.revalidate(connCtx, nested) })
+	s.spawn(func() { c.revalidate(connCtx, func() { _ = nested.Close() }) })
 	// Every global request is refused, tcpip-forward included: no reverse
 	// forwarding.
 	s.spawn(func() { ssh.DiscardRequests(reqs) })
@@ -169,6 +142,39 @@ func (s *Server) serveRunSSH(ctx context.Context, member domain.MemberID, ch sub
 			_ = nc.Reject(ssh.UnknownChannelType, "unsupported channel type")
 		}
 	}
+}
+
+// admitRunSSH applies the same authority, connection limits and timeline
+// admission to an SSH login and to a transport's forward-only relay.
+func (s *Server) admitRunSSH(ctx context.Context, member domain.MemberID, runID string) (*runSSHConn, func(), error) {
+	svc := s.cfg.Services.RunSSH
+	if svc == nil {
+		return nil, nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "ssh into a session is unavailable on this server"}
+	}
+	run, principal, authority, err := s.developmentAuthority(ctx, member, runID)
+	if errors.Is(err, store.ErrNotFound) || errors.Is(err, permissions.ErrNoAccess) {
+		err = &protocol.Error{Code: protocol.CodeNotFound, Message: "session not found"}
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	authorize := func() error { return authority(ctx) }
+	if err = svc.CheckRunExec(ctx, run.ID, principal, authorize); err != nil {
+		return nil, nil, err
+	}
+	release, err := s.claimRunSSH(run.ID, member, func() error {
+		if _, perr := s.cfg.Bus.Publish(ctx, events.Event{
+			WorkspaceID: run.WorkspaceID, RunID: run.ID, ActorID: member,
+			Payload: events.TimelinePayload{Kind: events.TimelineNote, Message: "connected over SSH"},
+		}); perr != nil {
+			return fmt.Errorf("record the ssh connection on the timeline: %w", perr)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return &runSSHConn{s: s, svc: svc, run: run.ID, principal: principal, authorize: authorize, use: s.usage(run.ID)}, release, nil
 }
 
 // claimRunSSH counts one SSH connection to run against the run's cap and
@@ -274,7 +280,7 @@ func (c *runSSHConn) close() {
 // the connection's processes are frozen with the container and cannot be
 // stopped until it resumes, when they carry on. Nor does a release: removing
 // the sandbox ends the processes, and each session then says why.
-func (c *runSSHConn) revalidate(ctx context.Context, nested ssh.Conn) {
+func (c *runSSHConn) revalidate(ctx context.Context, revoke func()) {
 	ticker := time.NewTicker(c.s.cfg.revalidateInterval)
 	defer ticker.Stop()
 	unconfirmed := 0
@@ -294,7 +300,7 @@ func (c *runSSHConn) revalidate(ctx context.Context, nested ssh.Conn) {
 					continue
 				}
 			}
-			_ = nested.Close()
+			revoke()
 			return
 		}
 	}
@@ -565,6 +571,10 @@ func (c *runSSHConn) forward(ctx context.Context, nc ssh.NewChannel) {
 		rejectDirectTCPIP(nc, ssh.Prohibited, err.Error())
 		return
 	}
+	c.forwardPort(ctx, nc, "direct-tcpip", nc.ExtraData())
+}
+
+func (c *runSSHConn) forwardPort(ctx context.Context, nc ssh.NewChannel, kind string, payload []byte) {
 	if !c.claim(&c.forwards, maxRunSSHForwards) {
 		rejectDirectTCPIP(nc, ssh.ResourceShortage, fmt.Sprintf("at most %d forwarded connections per SSH connection", maxRunSSHForwards))
 		return
@@ -579,10 +589,15 @@ func (c *runSSHConn) forward(ctx context.Context, nc ssh.NewChannel) {
 		rejectDirectTCPIP(nc, ssh.ConnectionFailed, rpcError(err).Message)
 		return
 	}
-	upstream, upstreamReqs, err := relay.OpenChannel("direct-tcpip", nc.ExtraData())
+	upstream, upstreamReqs, err := relay.OpenChannel(kind, payload)
+	var refused *ssh.OpenChannelError
+	if kind == devexec.SessionTCPIP && errors.As(err, &refused) && refused.Reason == ssh.UnknownChannelType {
+		// An already-running sandbox may have an older staged helper.
+		// Its ordinary relay still reaches localhost, including wildcards.
+		upstream, upstreamReqs, err = relay.OpenChannel("direct-tcpip", payload)
+	}
 	if err != nil {
 		reason, message := ssh.ConnectionFailed, err.Error()
-		var refused *ssh.OpenChannelError
 		if errors.As(err, &refused) {
 			reason, message = refused.Reason, refused.Message
 		}

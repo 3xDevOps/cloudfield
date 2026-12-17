@@ -22,7 +22,7 @@ export interface BrowserSurfaceHandle {
   /** The frame on screen, or null while none can be trusted. */
   frame: () => DevBrowserFrameMetadata | null
   /** A copy of the pixels on screen, which later frames do not change. */
-  snapshot: () => HTMLCanvasElement | null
+  snapshot: () => HTMLCanvasElement | null | Promise<HTMLCanvasElement | null>
 }
 
 /** What the pointer does while the page is being annotated. Every call reads

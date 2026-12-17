@@ -1,0 +1,173 @@
+package localops
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"strconv"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// The transport can only dial this one SSH destination, never a host named
+// by a request or redirect. SSH channels have no socket deadlines; HTTP
+// cancellation closes the stream instead.
+type siteStream struct {
+	io.ReadWriteCloser
+	addr *net.TCPAddr
+}
+
+func (c siteStream) LocalAddr() net.Addr              { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)} }
+func (c siteStream) RemoteAddr() net.Addr             { return c.addr }
+func (c siteStream) SetDeadline(time.Time) error      { return os.ErrNoDeadline }
+func (c siteStream) SetReadDeadline(time.Time) error  { return os.ErrNoDeadline }
+func (c siteStream) SetWriteDeadline(time.Time) error { return os.ErrNoDeadline }
+
+func siteTransport(port int, dial func() (io.ReadWriteCloser, error)) *http.Transport {
+	return &http.Transport{
+		DialContext: func(context.Context, string, string) (net.Conn, error) {
+			stream, err := dial()
+			if err != nil {
+				return nil, err
+			}
+			return siteStream{stream, &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}}, nil
+		},
+		DisableCompression: true,
+		IdleConnTimeout:    30 * time.Second,
+	}
+}
+
+// DetectSite checks the protocol without navigating, sending credentials,
+// or following redirects. A TLS endpoint may answer plain HTTP with 400.
+// Only this header-only probe tolerates a self-signed development certificate;
+// browsers still negotiate TLS end to end and apply their own trust policy.
+func DetectSite(ctx context.Context, port int, dial func() (io.ReadWriteCloser, error)) string {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	transport := siteTransport(port, dial)
+	transport.DisableKeepAlives = true
+	transport.MaxResponseHeaderBytes = 64 << 10
+	transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	transport.TLSHandshakeTimeout = 2 * time.Second
+	addr := "localhost:" + strconv.Itoa(port)
+	for _, scheme := range []string{"http", "https"} {
+		if ctx.Err() != nil {
+			break
+		}
+		req, _ := http.NewRequestWithContext(ctx, http.MethodHead, scheme+"://"+addr+"/", nil)
+		res, err := transport.RoundTrip(req)
+		if err != nil {
+			// A TLS listener can drop the plaintext connection. Do not
+			// send a second probe to a service with a non-HTTP banner.
+			if errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) {
+				continue
+			}
+			break
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != http.StatusBadRequest || scheme == "https" {
+			return scheme
+		}
+	}
+	return ""
+}
+
+// A forwarded HTTP site sees the same loopback authority on requests,
+// redirects and WebSocket upgrades that it sees inside the run. Do not
+// translate unrelated origins (that would defeat the site's CSRF checks).
+func (m *ForwardManager) serveSite(entry *forwardEntry, dial func() (io.ReadWriteCloser, error), port, local int) {
+	defer close(entry.done)
+	transport := siteTransport(port, dial)
+	defer transport.CloseIdleConnections()
+	remoteHost := "localhost:" + strconv.Itoa(port)
+	localPort := strconv.Itoa(local)
+	proxy := &httputil.ReverseProxy{
+		Transport: transport,
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.Out.URL.Scheme = "http"
+			r.Out.URL.Host = remoteHost
+			r.Out.Host = remoteHost
+			for _, key := range []string{"Origin", "Referer"} {
+				mapAuthority(r.Out.Header, key, r.In.Host, remoteHost)
+			}
+		},
+		ModifyResponse: func(res *http.Response) error {
+			host := res.Request.Context().Value(siteHostKey{}).(string)
+			for _, key := range []string{"Location", "Access-Control-Allow-Origin"} {
+				mapAuthority(res.Header, key, remoteHost, host)
+			}
+			return nil
+		},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	server := http.Server{
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+		ReadHeaderTimeout: 10 * time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			host, p, err := net.SplitHostPort(r.Host)
+			if local == 80 && err != nil {
+				host, p, err = r.Host, "80", nil
+			}
+			if err != nil || p != localPort || (host != "localhost" && host != "127.0.0.1" && host != "::1") {
+				http.Error(w, "expected a loopback host", http.StatusForbidden)
+				return
+			}
+			proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), siteHostKey{}, r.Host)))
+		}),
+	}
+	_ = server.Serve(siteListener{entry.listener, func(conn net.Conn) net.Conn {
+		fc := m.track(entry, conn)
+		if fc == nil {
+			return nil
+		}
+		return &siteConn{Conn: conn, remove: sync.OnceFunc(func() { m.remove(entry, fc) })}
+	}})
+	cancel()
+	entry.wg.Wait()
+}
+
+type siteHostKey struct{}
+
+func mapAuthority(header http.Header, key, from, to string) {
+	if raw := header.Get(key); raw != "" {
+		if u, err := url.Parse(raw); err == nil && u.Host == from && u.Scheme == "http" {
+			u.Host = to
+			header.Set(key, u.String())
+		}
+	}
+}
+
+// Track the actual TCP connection, including after a WebSocket hijack.
+type siteListener struct {
+	net.Listener
+	track func(net.Conn) net.Conn
+}
+
+func (l siteListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	tracked := l.track(conn)
+	if tracked == nil {
+		return nil, net.ErrClosed
+	}
+	return tracked, nil
+}
+
+type siteConn struct {
+	net.Conn
+	remove func()
+}
+
+func (c *siteConn) Close() error {
+	c.remove()
+	return c.Conn.Close()
+}

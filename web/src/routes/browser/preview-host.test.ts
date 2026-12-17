@@ -1,0 +1,60 @@
+import { waitFor } from '@testing-library/react'
+import { StubSocket } from '@/test/stub-socket'
+import { PreviewHost, type PreviewBridge } from './preview-host'
+
+const session = 'preview-29d9b18d-f7e0-4096-92ef-99a28bd28616'
+const replacement = 'preview-b3fcece0-a37c-42ec-a7ee-542bc5342787'
+
+beforeEach(() => {
+  StubSocket.install()
+  Object.assign(StubSocket, { OPEN: 1 })
+})
+afterEach(() => { vi.unstubAllGlobals() })
+
+it('isolates two tabs, revokes native input before takeover and destroys the partition on reset', async () => {
+  const container = document.createElement('div')
+  const command = vi.fn<PreviewBridge['command']>(async (id, _run, req) => ({ result: { page: {
+    page_id: req.page_id!, session_id: req.session_id, page_revision: 1, viewport_id: `viewport-${id}`,
+    url: `http://localhost:3000/${id}`, title: `Tab ${id}`, width: 800, height: 600,
+  } } }))
+  const ended = vi.fn()
+  const host = new PreviewHost(container, { command, onWindowBlur: vi.fn() }, 'run_1', vi.fn(), ended)
+  const socket = StubSocket.last()
+  Object.assign(socket, { readyState: 1 })
+  const send = (value: object) => socket.onmessage!({ data: JSON.stringify(value) })
+  send({ ok: true, session_id: session })
+  await host.connected
+  let id = 0
+  async function request(operation: string, args = {}) {
+    const index = ++id
+    send({ id: index, request: { session_id: session, operation, ...args }, next_session_id: replacement })
+    if (operation === 'open') {
+      const guest = container.lastElementChild!
+      Object.assign(guest, { getWebContentsId: () => index })
+      guest.dispatchEvent(new Event('dom-ready'))
+    }
+    await waitFor(() => expect(socket.sent).toHaveLength(index))
+    return JSON.parse(socket.sent[index - 1])
+  }
+  const first = (await request('open')).result.page
+  const second = (await request('open')).result.page
+  expect(first.page_id).not.toBe(second.page_id)
+  expect(host.selectedTab(first)).toBeUndefined()
+  const guest = host.selectedTab(second)!.guest
+  guest.inert = false
+  guest.style.pointerEvents = 'auto'
+  await request('release-input')
+  expect(guest.inert).toBe(true)
+  expect(guest.style.pointerEvents).toBe('none')
+  await request('select', first)
+  expect(host.selectedTab(first)?.guest).not.toBe(guest)
+  await request('close', first)
+  expect(host.selectedTab(second)?.guest).toBe(guest)
+  expect((await request('fill', first)).error.code).toBe('stale_target')
+  await request('reset')
+  expect(container.children).toHaveLength(0)
+  expect((await request('fill', second)).error.code).toBe('stale_target')
+  expect(command.mock.calls.some(([, , req]) => req.operation === 'fill')).toBe(false)
+  socket.onclose!({ code: 1006 })
+  expect(ended).toHaveBeenCalledWith('The desktop preview disconnected.')
+})

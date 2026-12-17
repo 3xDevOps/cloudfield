@@ -121,21 +121,29 @@ cfd forward <session-id> 5173 --local 8080    # on another local port
 `run:<session-id>` names the same session as `<session-id>`. The command forwards until
 it is interrupted.
 
-In the dashboard, a session's **Browser** view lists the ports the session is
-listening on. On the local gateway each one has **Open on this computer**,
-which starts the forward and opens `http://localhost:<port>` in your own
-browser. **More > Forward a port…** forwards a port you type and lists the
-ports forwarded from that session, each a link beside **Stop**. A forward started
-in the dashboard lasts until it is stopped there or `cfd gui` exits. On the
-server gateway the Browser view shows the `cloudfield forward` command for the
-port instead.
+In the desktop app or `cfd gui`, start a website in your session or ask the
+agent to. The dashboard forwards detected websites in your running sessions
+to this computer, even with **Browser** closed. In **Browser > Ports**, copy
+the local address or open it in your own browser. If `localhost:5173` is
+busy, Cloudfield chooses a free port and shows the actual address. Each
+session keeps its own forward. Stopping the forward in the row leaves it off
+until you start it again or restart the gateway. Use **More > Forward a port…**
+for other services. A session forward reaches servers listening on the
+session's own `127.0.0.1` or `::1` too. You don't have to bind to `0.0.0.0`.
 
-The server connects to the session from outside its container, so a forward
-reaches a server listening on every interface (`0.0.0.0` or `::`) and not one
-bound to `127.0.0.1` or `::1`. The dashboard names that address instead of
-starting a forward. The session's own Browser reaches both, because it runs
-inside the session's network. A CLI forward to a port that is closed or bound to
-loopback accepts each local connection and closes it.
+On the desktop, pick a forwarded site in a fresh **Browser** pane to open a
+local preview shared with the agent. If a server browser is already open,
+**Preview locally** opens the site afresh; it doesn't copy logins or form
+entries. **Annotate** picks elements on the shared page. **Take over** gives
+you control. Click outside the pane to give it back. **Use server**, closing
+the pane or disconnecting ends the local preview. The server browser has its
+own tabs and cookies. Use it for sites outside the session.
+
+The agent can see and operate the shared preview, not a separate tab you open
+at the forwarded address. Both reach the same app and database. Use test
+accounts. A browser-only dashboard keeps the shared browser on the server.
+A server-hosted dashboard cannot listen on your device; copy the `cloudfield
+forward` command it shows and run it there.
 
 ### Agent OAuth logins
 
@@ -373,6 +381,7 @@ unavailable identity service is reported as `-32004`.
 | `GET` | `/ws/assistant` | the caller's assistant: `AssistantFrame` lines, each an item, a reset, or the whole `AssistantStatus` (WebSocket). A status frame follows the ack and every change of the state or the pending confirmations. Header `{"after_seq":0}`; the ack is an `ACPStreamResponse`. There is no control lease. Every end other than a revocation closes 1012 and the client resubscribes from its last seq |
 | `GET` | `/ws/terminal?tab=<tab>` | persistent member environment terminal (WebSocket); with `assistant_login=<agent>` instead, that agent's sign-in for the caller's assistant |
 | `GET` | `/ws/dev/browser/<run_id>` | observation-only binary browser frame stream |
+| `GET` | `/ws/dev/preview` | desktop session preview, local gateway only |
 | `GET` | `/api/v1/dev/<run_id>/artifacts/<artifact_id>` | transient capture bytes; add `?evidence_packet_id=<packet_id>` for the retained copy |
 | `GET` | `/api/v1/run/<run_id>/messages/<message_id>/attachments/<index>` | persisted chat image bytes; zero-based attachment index, requires View on the session |
 | `POST` | `/local/v1/<verb>` | client-machine verbs, on `cfd gui` only |
@@ -431,6 +440,12 @@ This broader access is why retention must be deliberate. Downloads stream
 bytes with the recorded content type and length, `Cache-Control: no-store`
 and attachment headers; they do not return base64 in a control response.
 
+`/ws/dev/preview` accepts `{"run_id":"<session-id>"}` from the session owner.
+One desktop at a time can host the shared preview. The acknowledgement gives
+that browser's `session_id`. The session's normal `dev.browser.*` operations
+and control leases apply. After a disconnect, read `dev.browser.status`
+again before taking control; the old page and input identifiers are stale.
+
 `/ws/dev/browser/<run_id>` accepts a JSON page target (`session_id`, `page_id`,
 `page_revision`) and returns a JSON acknowledgement or refusal. Each following
 binary message is one complete frame: two big-endian 32-bit lengths, JSON
@@ -465,8 +480,8 @@ in the session's network namespace, lowest first:
 
 `address` is what the port is bound to. `process` is the owner's executable
 name, absent when the session's user cannot see the owner. A port bound more than
-once is listed once, by its widest binding: every interface before one
-address before loopback. The server reads the list with one `/bin/sh` exec in
+once is listed once, preferring the binding reached on the session's
+loopback. The server reads the list with one `/bin/sh` exec in
 the session sandbox, which needs `grep` and `ls` there, so the session must be live
 and not paused. Session agents cannot call it; they are inside that namespace.
 
@@ -1371,10 +1386,10 @@ it.
 ### `GET /api/v1/capabilities`
 
 ```json
-{"gateway":"local","methods":["*","run.repos","files.ops","files.search"],"ws":["events","attach","acp","assistant","terminal","dev/browser"],
+{"gateway":"local","methods":["*","run.repos","files.ops","files.search"],"ws":["events","attach","acp","assistant","terminal","dev/browser","dev/preview"],
  "local":["daemon.install","daemon.status","edge.claim","edge.join","edge.link","edge.login",
-          "edge.login.cancel","edge.logout","edge.servers","edge.status","forward.start",
-          "forward.status","forward.stop","git.identity","link.apply","link.repo",
+          "edge.login.cancel","edge.logout","edge.servers","edge.status","forward.site","forward.start",
+          "forward.status","forward.stop","forward.watch","git.identity","link.apply","link.repo",
           "link.reset","link.status","link.switch","pull","pull.switch","repo.fast-forward",
           "repo.push","sync.start","sync.status","sync.stop",
           "update.apply","update.check","update.status","workspace.selection"],
@@ -3058,6 +3073,8 @@ authority.
 | `sync.status` | `{}` | `{"sessions":[{"run_id":"...","state":"...","conflict":"..."\|null}]}` |
 | `daemon.install` | `{"server":"host:port","repo":"..."}` (`repo` defaults to the linked one) | `{"unit_path":"...","note":"..."}` |
 | `daemon.status` | `{}` | `{"installed":bool,"unit_path":"..."}` |
+| `forward.watch` | `{"run_id":"<run-id>"}` | Start discovering websites for a running session. |
+| `forward.site` | `{"target":"run:<run-id>","port":5173}` | Start or reuse a website forward. Use the returned `local_port` and `scheme` to open it. |
 | `forward.start` | `{"target":"run:<run-id>|terminal","port":1455}` | `{"target":"run:<run-id>|terminal","port":1455,"local_port":1455,"state":"active"}`; idempotent for the same target and port |
 | `forward.stop` | `{"target":"run:<run-id>|terminal","port":1455}` | `{"target":"run:<run-id>|terminal","port":1455,"state":"stopped"}` |
 | `forward.status` | `{}` | `{"forwards":[{"target":"run:<run-id>|terminal","port":1455,"local_port":1455,"conns":1}]}` sorted by target, then port |
@@ -3392,8 +3409,8 @@ the server snapshot from loading.
   checkout or service manager. It leaves out `daemon.install`,
   `daemon.status`, `git.identity`, `link.repo`, `pull`,
   `pull.switch`, `repo.fast-forward`, `repo.push`, `sync.start`,
-  `sync.status` and `sync.stop` from `local`, and `forward.start`,
-  `forward.status` and `forward.stop` too: a forward listens on `127.0.0.1`,
+  `sync.status` and `sync.stop` from `local`, and all `forward.*` verbs
+  too: a forward listens on `127.0.0.1`,
   which every app on a phone can reach. `update.check` still reports the
   newest release, with `packaged` set, `can_self_update` false and no
   `asset`, so the dashboard can say an update exists, and `cfd update

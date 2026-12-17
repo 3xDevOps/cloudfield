@@ -395,11 +395,6 @@ type fakeRuns struct {
 	used         []domain.RunID
 	loginProblem string
 	err          error
-	addr         string
-	addrErr      error
-	addrStarted  chan<- struct{}
-	addrRelease  <-chan struct{}
-	addrCanceled chan<- struct{}
 	// sandboxes are the runs Sandbox reports as other than awake.
 	sandboxes map[domain.RunID]scheduler.SandboxState
 	// building, when set, holds WakeRun and Resume until it is closed.
@@ -717,35 +712,6 @@ func (f *fakeRuns) LaunchWithOptions(ctx context.Context, workspace domain.Works
 	return run, nil
 }
 
-func (f *fakeRuns) ContainerAddr(ctx context.Context, run domain.RunID) (string, error) {
-	if err := f.record(fmt.Sprintf("container-addr:%s", run)); err != nil {
-		return "", err
-	}
-	f.mu.Lock()
-	started, release, canceled := f.addrStarted, f.addrRelease, f.addrCanceled
-	f.mu.Unlock()
-	if release != nil {
-		select {
-		case started <- struct{}{}:
-		default:
-		}
-		select {
-		case <-release:
-		case <-ctx.Done():
-			select {
-			case canceled <- struct{}{}:
-			default:
-			}
-			return "", ctx.Err()
-		}
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.addrErr != nil {
-		return "", f.addrErr
-	}
-	return f.addr, nil
-}
 func (f *fakeRuns) TerminalContainerAddr(_ context.Context, member domain.MemberID) (string, error) {
 	if err := f.record(fmt.Sprintf("terminal-container-addr:%s", member)); err != nil {
 		return "", err
@@ -762,22 +728,6 @@ func (f *fakeRuns) setTerminalAddr(addr string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.terminalAddr = addr
-}
-func (f *fakeRuns) setAddr(addr string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.addr = addr
-}
-func (f *fakeRuns) blockContainerAddr() (<-chan struct{}, chan struct{}, <-chan struct{}) {
-	started := make(chan struct{}, 1)
-	release := make(chan struct{})
-	canceled := make(chan struct{}, 1)
-	f.mu.Lock()
-	f.addrStarted = started
-	f.addrRelease = release
-	f.addrCanceled = canceled
-	f.mu.Unlock()
-	return started, release, canceled
 }
 
 func (f *fakeRuns) Kill(_ context.Context, run domain.RunID, actor domain.MemberID) error {

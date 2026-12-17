@@ -124,11 +124,43 @@ describe('opening a port on this computer', () => {
     render(<BrowserView {...shared} runID="run_1" />)
     await listed()
     fireEvent.click(screen.getByRole('button', { name: 'Open 8000 on this computer' }))
-    const link = await screen.findByRole('link', { name: 'localhost:8000' })
+    const link = await screen.findByRole('link', { name: 'http://localhost:8000' })
     expect(link.getAttribute('href')).toBe('http://localhost:8000')
     expect(api.localForwardStart).toHaveBeenCalledWith('run:run_1', 8000)
     expect(window.open).toHaveBeenLastCalledWith('http://localhost:8000', '_blank', 'noopener,noreferrer')
     expect(api.devBrowserOpen).not.toHaveBeenCalled()
+  })
+
+  it('links and copies only this session’s mapped website, then stops and restarts by session port', async () => {
+    useStore.setState({ capabilities: { ...local, local: ['forward.start', 'forward.site', 'forward.status', 'forward.stop', 'forward.watch'] } })
+    const writeText = vi.fn(async () => {})
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    const mapped = { target: 'run:run_1', port: 5173, local_port: 43100, conns: 1, scheme: 'https' as const }
+    const status = vi.spyOn(api, 'localForwardStatus').mockResolvedValue({ forwards: [
+      { ...mapped, target: 'run:run_2', local_port: 5173 }, mapped,
+    ] })
+    vi.spyOn(api, 'localForwardStop').mockImplementation(async (target, port) => {
+      status.mockResolvedValue({ forwards: [] })
+      return { target, port, state: 'stopped' }
+    })
+    vi.spyOn(api, 'localForwardSite').mockImplementation(async () => {
+      status.mockResolvedValue({ forwards: [{ ...mapped, local_port: 43101 }] })
+      return { ...mapped, local_port: 43101, state: 'active' }
+    })
+    render(<BrowserView {...shared} runID="run_1" />)
+    const link = await screen.findByRole('link', { name: 'https://localhost:43100' })
+    expect(link.getAttribute('href')).toBe('https://localhost:43100')
+    expect(link.getAttribute('target')).toBe('_blank')
+    fireEvent.click(screen.getByRole('button', { name: 'Copy https://localhost:43100' }))
+    expect(writeText).toHaveBeenCalledWith('https://localhost:43100')
+    fireEvent.click(screen.getByRole('button', { name: 'Stop forwarding 5173' }))
+    const start = await screen.findByRole('button', { name: 'Forward 5173' })
+    expect(api.localForwardStop).toHaveBeenCalledWith('run:run_1', 5173)
+    expect(link.isConnected).toBe(false)
+    fireEvent.click(start)
+    expect(await screen.findByRole('link', { name: 'https://localhost:43101' })).toBeDefined()
+    expect(api.localForwardSite).toHaveBeenCalledWith('run:run_1', 5173)
+    expect(api.localForwardStart).not.toHaveBeenCalled()
   })
 
   it('names the address of a port only the run can reach instead of forwarding it', async () => {

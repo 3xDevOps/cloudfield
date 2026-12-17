@@ -6933,8 +6933,10 @@ gateway lists the `run.repos` method.
 gateway and the server-hosted tailnet gateway serve it in the same bundle. It shows the
 session's own Chromium, which the server starts beside the session's container in the
 same network namespace, so `http://localhost:3000` is the app in the session, not
-the phone or laptop looking at it. It is not an iframe or a forwarded preview
-host: app JavaScript, cookies, redirects, popups and hot updates run there.
+the phone or laptop looking at it. The desktop can instead host the session's
+shared browser locally for a forwarded site. It keeps guests in a separate
+partition and connects the session's browser operations over `/ws/dev/preview`.
+A separate tab opened at the local address never joins that connection.
 No debugging/CDP endpoint is exposed to the dashboard.
 
 Opening the view reads status, pages and the control lease; it starts no
@@ -7028,26 +7030,11 @@ Nothing in this session is listening on a port yet. Start a server in the Termin
 
 A read that fails shows the server's error where the list would be.
 
-Each listed port also has **Open on this computer** on the local gateway and
-in the desktop app. It reads the ports again, starts a forward from
-`127.0.0.1:<port>` on this machine (`forward.start`) and opens
-`http://localhost:<port>` in the person's own browser (`openOnThisComputer`).
-The tab is opened before the first request, so a popup blocker lets it
-through, and closed again when nothing was forwarded. The row then links the
-forwarded address and says where to stop it. A forward cannot reach a port
-bound to loopback ([local-gateway.md](../docs/local-gateway.md#forwarding-a-port)),
-so none is started and the row names the address:
-
-```
-Port 5173 is bound to ::1 inside the session, so only the session can reach it. Start the server on 0.0.0.0 to open it on this computer.
-```
-
-A port that closed since the last read answers "Nothing in the session is
-listening on port 5173.", and a forward the gateway refuses shows its error:
-
-```
-localops: listen on 127.0.0.1:8000: bind: address already in use
-```
+The desktop and local gateway watch running sessions for websites even when
+this pane is closed. The port row shows the actual local address, which can
+have a different port when the requested one is busy. It lets a person copy
+the address, open it independently or stop the forward. OAuth callbacks
+still require the exact port. See [Forwarding a port](../docs/local-gateway.md#forwarding-a-port).
 
 The server-hosted dashboard has no machine of the viewer's to open a port on.
 There the button is **Open on your own computer**, and it shows
