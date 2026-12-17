@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
@@ -23,9 +24,19 @@ const mergeabilityProjection = `{head:.head.sha,mergeable:(if .mergeable == true
 const statusProjection = `map({name:.context,status:(if .state == "pending" then "IN_PROGRESS" else "COMPLETED" end),conclusion:(if .state == "pending" then "" else .state end),url:.target_url})`
 
 // repositoryLink is the form of a github.com link inside repository whose
-// path after it matches rest. GitHub spells owner and name in any case.
+// path after it matches rest. Owner and name match as sameRepository does;
+// regexp's (?i) would also fold letters outside A-Z.
 func repositoryLink(repository, rest string) *regexp.Regexp {
-	return regexp.MustCompile(`^https://github\.com/(?i:` + regexp.QuoteMeta(repository) + `)/` + rest + `$`)
+	var name strings.Builder
+	for i := range len(repository) {
+		c := repository[i]
+		if lower := asciiLower(c); lower >= 'a' && lower <= 'z' {
+			name.WriteString("[" + string(lower) + string(lower-'a'+'A') + "]")
+		} else {
+			name.WriteString(regexp.QuoteMeta(string(c)))
+		}
+	}
+	return regexp.MustCompile(`^https://github\.com/` + name.String() + `/` + rest + `$`)
 }
 
 // sameForm passes link on only in form, and otherwise gives no link.
@@ -37,11 +48,10 @@ func sameForm(form *regexp.Regexp, link string) string {
 }
 
 // httpsLink passes a commit status's link on only as an https address with
-// a host and no userinfo. The link names the status's own service, so its
-// host is not fixed.
+// a host and no user part.
 func httpsLink(link string) string {
 	u, err := url.Parse(link)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
 		return ""
 	}
 	return link

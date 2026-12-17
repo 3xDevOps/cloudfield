@@ -87,10 +87,31 @@ type githubRef struct {
 	} `json:"repo"`
 }
 
+// sameRepository compares owner/name the way GitHub does: A-Z and a-z are
+// the same letter, and every other character is itself.
+func sameRepository(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range len(a) {
+		if asciiLower(a[i]) != asciiLower(b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func asciiLower(c byte) byte {
+	if 'A' <= c && c <= 'Z' {
+		return c + 'a' - 'A'
+	}
+	return c
+}
+
 func (pr githubPR) matches(target PRTarget) bool {
 	return pr.Number > 0 && pr.Base.Repo != nil && pr.Head.Repo != nil &&
-		strings.EqualFold(pr.Base.Repo.FullName, target.Repository) &&
-		strings.EqualFold(pr.Head.Repo.FullName, target.HeadRepository) &&
+		sameRepository(pr.Base.Repo.FullName, target.Repository) &&
+		sameRepository(pr.Head.Repo.FullName, target.HeadRepository) &&
 		pr.Base.Ref == target.BaseBranch && pr.Head.Ref == target.HeadBranch
 }
 func (pr githubPR) public(target PRTarget) *PullRequest {
@@ -441,7 +462,8 @@ func (s *Service) readPR(ctx context.Context, run Execution, repository, number 
 	if strconv.Itoa(pr.Number) != number {
 		return nil, out, fmt.Errorf("runrepo: GitHub answered with pull request #%d, not #%s", pr.Number, number)
 	}
-	public := pr.public(PRTarget{Repository: pr.Base.Repo.FullName, BaseBranch: pr.Base.Ref, HeadRepository: pr.Head.Repo.FullName, HeadBranch: pr.Head.Ref})
-	public.URL = pullRequestLink(repository, pr.Number)
-	return public, out, nil
+	if !sameRepository(pr.Base.Repo.FullName, repository) {
+		return nil, out, fmt.Errorf("runrepo: GitHub answered with a pull request in %s, not %s", pr.Base.Repo.FullName, repository)
+	}
+	return pr.public(PRTarget{Repository: repository, BaseBranch: pr.Base.Ref, HeadRepository: pr.Head.Repo.FullName, HeadBranch: pr.Head.Ref}), out, nil
 }

@@ -62,6 +62,40 @@ func TestReadPullRequestLinkHasTheRepositorysForm(t *testing.T) {
 	if err == nil || result.PullRequest != nil {
 		t.Fatalf("reply for another number = %+v, %v", result.PullRequest, err)
 	}
+	for _, other := range []string{"acme/other", "acme/ap\u017f"} {
+		s = New(fakeGH(func() (int, string) { return 0, "" }, strings.Replace(openPull, `"base":{"ref":"main","repo":{"full_name":"acme/app"}}`, `"base":{"ref":"main","repo":{"full_name":"`+other+`"}}`, 1), &calls))
+		result, err = s.MergePR(t.Context(), run, PRMergeRequest{Repository: "acme/app", Number: 7, Method: "squash", ExpectedHead: "0123456789abcdef0123456789abcdef01234567"})
+		if err == nil || result.PullRequest != nil {
+			t.Fatalf("reply for %s = %+v, %v", other, result.PullRequest, err)
+		}
+	}
+	s = New(fakeGH(func() (int, string) { return 0, "" }, strings.Replace(openPull, `"base":{"ref":"main","repo":{"full_name":"acme/app"}}`, `"base":{"ref":"main","repo":{"full_name":"ACME/App"}}`, 1), &calls))
+	result, err = s.MergePR(t.Context(), run, PRMergeRequest{Repository: "acme/app", Number: 7, Method: "squash", ExpectedHead: "0123456789abcdef0123456789abcdef01234567"})
+	if err != nil || result.PullRequest == nil || result.PullRequest.Target.Repository != "acme/app" || result.PullRequest.URL != want {
+		t.Fatalf("reply spelling the repository in capitals = %+v, %v", result.PullRequest, err)
+	}
+}
+
+func TestLookupMatchesRepositoryCaseOverAZOnly(t *testing.T) {
+	s, run, expected := newRepo(t)
+	f := newGitHubFixture(expected.Head)
+	s.exec = githubExec(t, f)
+	f.target.Repository = "upstream/kit"
+	for name, base := range map[string]string{"long s": "up\u017ftream/kit", "kelvin": "upstream/\u212ait", "right": "Upstream/Kit"} {
+		pr := f.pull(42, f.target.HeadRepository)
+		pr.Base.Repo.FullName = base
+		f.mu.Lock()
+		f.prs = []githubPR{pr}
+		f.mu.Unlock()
+		found, err := s.LookupPR(t.Context(), run, f.target)
+		if name == "right" {
+			if err != nil || found.PullRequest == nil || found.PullRequest.URL != "https://github.com/upstream/kit/pull/42" {
+				t.Fatalf("%s: lookup = %+v, %v", name, found.PullRequest, err)
+			}
+		} else if err != nil || found.PullRequest != nil {
+			t.Fatalf("%s: lookup = %+v, %v", name, found.PullRequest, err)
+		}
+	}
 }
 
 func TestFeedbackLinksHaveTheRepositorysForm(t *testing.T) {
@@ -82,6 +116,7 @@ func TestFeedbackLinksHaveTheRepositorysForm(t *testing.T) {
 		{"number", "https://github.com/upstream/project/runs/9x", "https://github.com/upstream/project/pull/43#issuecomment-8", false},
 		{"userinfo", "https://someone@github.com/upstream/project/runs/9", "https://someone@github.com/upstream/project/pull/42#issuecomment-8", false},
 		{"suffix", "https://github.com/upstream/project/runs/9/more", "https://github.com/upstream/project/pull/42#issuecomment-8/more", false},
+		{"long s", "https://github.com/up\u017ftream/project/runs/9", "https://github.com/up\u017ftream/project/pull/42#issuecomment-8", false},
 	} {
 		f.mu.Lock()
 		f.checkLink, f.commentLink = tc.check, tc.comment
@@ -105,6 +140,7 @@ func TestFeedbackLinksHaveTheRepositorysForm(t *testing.T) {
 		"https://someone@ci.example.test/deploy/1":   false,
 		"https:///deploy/1":                          false,
 		"javascript:void(0)":                         false,
+		"https://:443/report":                        false,
 		"ci.example.test/deploy/1":                   false,
 	} {
 		f.mu.Lock()
