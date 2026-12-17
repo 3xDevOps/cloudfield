@@ -574,7 +574,7 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, onFocusChange
         )}
       />
       <DraftNotice runID={run.id} side={side !== null} />
-      <ComposerHint id={hintID} uploading={uploading} shown={side !== null || (noSandbox ? !startFailed : Boolean(control.hint))} description={hint} />
+      <ComposerHint id={hintID} uploading={uploading} shown={side !== null || (noSandbox ? !startFailed && !kept : Boolean(control.hint))} description={hint} />
     </ComposerFrame>
   )
 }
@@ -802,7 +802,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   const stops = pill === 'interrupt' || pill === 'stop-waiting'
   const pillDisabled = busy || askDisabled || Boolean(connecting) || images.uploading || (!stops && pill !== 'resume' && (!images.ready || !hasContent || refusedImages || dictating))
   const hintText = connecting ?? (pill === 'ask' ? askHint : ended ? endedHint(run) : noSandbox ? (pill === 'resume' ? noSandboxHint(run, !docked && typingWakes(run, paused) !== undefined) : pillHint['resume-send']) : control.hint ?? (moderated ? '' : turnRunning || pill === 'stop-waiting' || pill === 'resume' ? pillHint[pill] : starting ? startingHint : ''))
-  const showHint = connecting ? hasContent : pill === 'ask' ? askDisabled : noSandbox ? !startFailed && !docked : !collapsed && Boolean(control.hint)
+  const showHint = connecting ? hasContent : pill === 'ask' ? askDisabled : noSandbox ? !startFailed && !kept && !docked : !collapsed && Boolean(control.hint)
   const keyHint = coarse || stops ? undefined : pill === 'steer' ? `${shortcutLabel('composer-send')}; ${shortcutLabel('composer-queue')} queues` : shortcutLabel(pill === 'queue' && state?.steering ? 'composer-queue' : 'composer-send')
 
   return (
