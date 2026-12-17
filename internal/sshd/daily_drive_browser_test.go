@@ -709,7 +709,7 @@ func TestDailyBrowserFailuresInFixedWords(t *testing.T) {
 	dev.mu.Lock()
 	dev.before, dev.browser.fails = nil, fmt.Errorf("%w: the session is asleep; wake it first", scheduler.ErrInvalidTransition)
 	dev.mu.Unlock()
-	if _, perr := driveCard(t, e, e.member.ID, click); perr == nil || perr.Message != "daily.drive: the session is not awake; wake or resume it, then ask again" {
+	if _, perr := driveCard(t, e, e.member.ID, click); perr == nil || perr.Message != "daily.drive: the session is not awake; wake or resume it, then ask again" || perr.Reason() != protocol.ErrorReasonDailyRefusal {
 		t.Errorf("card read of a sleeping session = %+v, want fixed words", perr)
 	}
 	transport := fmt.Errorf("browser companion: %w", errors.New("read tcp 10.0.0.2:51234: connection reset after <title>Order 42 for Pat</title>"))
@@ -1583,7 +1583,7 @@ func TestDailyBrowserCardsLeaveADesktopPreview(t *testing.T) {
 		steps,
 		{Action: protocol.DailyDriveBrowserClose, RunID: string(e.run.ID)},
 	} {
-		if _, perr := driveCard(t, e, e.member.ID, p); perr == nil || perr.Message != "daily.drive: "+words {
+		if _, perr := driveCard(t, e, e.member.ID, p); perr == nil || perr.Message != "daily.drive: "+words || perr.Reason() != protocol.ErrorReasonDailyRefusal {
 			t.Errorf("%s card with a desktop preview shared = %+v", p.Action, perr)
 		}
 	}

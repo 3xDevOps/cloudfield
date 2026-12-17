@@ -53,7 +53,8 @@ func (s *Server) dailyCard(ctx context.Context, req protocol.Request, c *protoco
 }
 
 // Recheck reads the facts of approved card c again and refuses its call,
-// naming the first fact that changed since the card was made.
+// naming the first fact that changed since the card was made; a read
+// refused in the server's fixed words refuses it in those.
 func (s *Server) Recheck(ctx context.Context, c protocol.AssistantConfirmation) *protocol.Error {
 	if !Rechecks(c) {
 		return nil
@@ -61,6 +62,9 @@ func (s *Server) Recheck(ctx context.Context, c protocol.AssistantConfirmation) 
 	was := c.Daily.Facts
 	now, rpcErr := dailyFacts[c.Method](s, ctx, c.Params)
 	if rpcErr != nil {
+		if rpcErr.Reason() == protocol.ErrorReasonDailyRefusal {
+			return rpcErr
+		}
 		labels := make([]string, len(was))
 		for i, f := range was {
 			labels[i] = f.Label

@@ -580,7 +580,7 @@ func (s *Server) driveTerminal(ctx context.Context, member domain.MemberID, run 
 	}
 	terminal := list.Terminals[at]
 	if state := terminal.Process.State; state == "exited" || state == "stopped" {
-		return terminal, invalidParams(driveMethod + ": " + shellEnded(terminal.ShellName()))
+		return terminal, &protocol.Error{Code: protocol.CodeInvalidParams, Data: dailyRefusal, Message: driveMethod + ": " + shellEnded(terminal.ShellName())}
 	}
 	var status protocol.DevControlStatusResult
 	if perr := s.devCall(ctx, member, run, protocol.MethodDevControlStatus, protocol.DevControlStatusParams{DevRunParams: protocol.DevRunParams{RunID: string(run.ID)},

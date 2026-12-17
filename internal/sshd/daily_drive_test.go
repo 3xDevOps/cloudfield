@@ -728,11 +728,11 @@ func TestTerminalCardRefusesASleepingSession(t *testing.T) {
 	dev.asleep = fmt.Errorf("%w: the session is asleep; wake it first", scheduler.ErrInvalidTransition)
 	dev.mu.Unlock()
 	start := protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalStart, RunID: string(e.run.ID)}
-	if _, perr := driveCard(t, e, e.member.ID, start); perr == nil || perr.Message != "daily.drive: the session is not awake; wake or resume it, then ask again" {
+	if _, perr := driveCard(t, e, e.member.ID, start); perr == nil || perr.Message != "daily.drive: the session is not awake; wake or resume it, then ask again" || perr.Reason() != protocol.ErrorReasonDailyRefusal {
 		t.Errorf("start card on a sleeping session = %+v, want fixed words", perr)
 	}
 	resize := protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalSteps, RunID: string(e.run.ID), Terminal: "shell", Steps: []protocol.DailyStep{{Kind: protocol.DailyStepResize, Cols: 100, Rows: 30}}}
-	if _, perr := driveCard(t, e, e.member.ID, resize); perr == nil || perr.Message != "daily.drive: the session is not awake; wake or resume it, then ask again" {
+	if _, perr := driveCard(t, e, e.member.ID, resize); perr == nil || perr.Message != "daily.drive: the session is not awake; wake or resume it, then ask again" || perr.Reason() != protocol.ErrorReasonDailyRefusal {
 		t.Errorf("resize card on a sleeping session = %+v, want fixed words", perr)
 	}
 	if got := dev.sent("start"); len(got) != 0 {
@@ -1308,7 +1308,7 @@ func TestDailyTerminalCardsRefuseAnEndedShell(t *testing.T) {
 		dev.terminals["tab-2"].Process.State = state
 		dev.mu.Unlock()
 		for _, p := range []protocol.DailyDriveParams{resize, stop} {
-			if _, perr := driveCard(t, e, e.member.ID, p); perr == nil || perr.Message != ended {
+			if _, perr := driveCard(t, e, e.member.ID, p); perr == nil || perr.Message != ended || perr.Reason() != protocol.ErrorReasonDailyRefusal {
 				t.Fatalf("%s card on a %s shell = %+v, want %q", p.Action, state, perr, ended)
 			}
 		}

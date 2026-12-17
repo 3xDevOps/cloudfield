@@ -174,6 +174,50 @@ func TestRecheckReadErrorRunsNothing(t *testing.T) {
 	}
 }
 
+// TestFixedDriveRefusalsReachTheCardAsTheyAre: a read refused in the
+// server's fixed words for the session as it is ends a waiting or a
+// parked approval in those words.
+func TestFixedDriveRefusalsReachTheCardAsTheyAre(t *testing.T) {
+	for _, words := range []string{
+		"daily.drive: this session is showing a desktop preview; the Assistant uses only the server browser. Switch the Browser tab to Server browser, then ask again",
+		"daily.drive: Shell 2 has ended; start a new shell",
+		"daily.drive: the session is not awake; wake or resume it, then ask again",
+	} {
+		refusal := &protocol.Error{Code: protocol.CodeConflict, Data: protocol.ReasonData(protocol.ErrorReasonDailyRefusal), Message: words}
+		t.Run("waiting", func(t *testing.T) {
+			w, head := dailyWorld(t)
+			c, done := w.callDaily(t.Context())
+			head.set("", refusal)
+			w.approve(c.ID)
+			if err := wait(t, done); err == nil || !strings.HasPrefix(err.Error(), words+" [") {
+				t.Fatalf("approved call = %v, want %q", err, words)
+			}
+			if got := w.settled(c.ID); got.State != protocol.AssistantCardFailed || got.Error != words {
+				t.Fatalf("card = %s %q, want failed: %q", got.State, got.Error, words)
+			}
+			if w.ranDaily() {
+				t.Fatalf("%s ran", testDaily)
+			}
+		})
+		t.Run("parked", func(t *testing.T) {
+			w, head := dailyWorld(t)
+			ctx, hangUp := context.WithCancel(t.Context())
+			c, done := w.callDaily(ctx)
+			hangUp()
+			_ = wait(t, done)
+			w.detached(c.ID)
+			head.set("", refusal)
+			w.approve(c.ID)
+			if got := w.settled(c.ID); got.State != protocol.AssistantCardFailed || got.Error != words {
+				t.Fatalf("parked card = %s %q, want failed: %q", got.State, got.Error, words)
+			}
+			if w.ranDaily() {
+				t.Fatalf("%s ran", testDaily)
+			}
+		})
+	}
+}
+
 // drawn is what the test's daily card shows besides its params: one more
 // line and a body, each changed on its own.
 type drawn struct {
