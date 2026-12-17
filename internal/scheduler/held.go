@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
@@ -159,36 +161,75 @@ func (s *Scheduler) TakeBackHeld(run domain.RunID, message string) bool {
 }
 
 // noteHeld has note typed in front of the first prompt held for run that
-// its agent takes next; "" types nothing in front.
+// its agent takes next.
 func (s *Scheduler) noteHeld(run domain.RunID, note string) {
 	s.parkedMu.Lock()
 	defer s.parkedMu.Unlock()
-	if q := s.parked[run]; q != nil && !q.draining {
+	if q := s.parked[run]; q != nil && !q.draining && note != "" {
 		q.note = note
 	}
 }
 
+// heldFor reports whether prompts are held for run: a later one waits
+// behind them.
+func (s *Scheduler) heldFor(run domain.RunID) bool {
+	s.parkedMu.Lock()
+	defer s.parkedMu.Unlock()
+	return s.parked[run] != nil
+}
+
+// heldPoll is how often the terminal of a Standard session is read again
+// while it does not take the prompt held next.
+const heldPoll = 500 * time.Millisecond
+
 // deliverParked hands p's prompts to run's agent in order. Those left when
 // the conversation is shut again stay parked, and so does one a terminal
-// did not take.
+// did not take. A prompt for a Standard terminal stays parked until the
+// terminal takes typed input.
 func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
+	stop := func() {
+		p.draining = false
+		if len(p.prompts) == 0 && s.parked[run] == p {
+			delete(s.parked, run)
+		}
+		var left []string
+		for _, q := range p.prompts {
+			left = append(left, q.prompt.MessageID)
+		}
+		s.parkedMu.Unlock()
+		// What they wait for may have changed while they were held.
+		s.changedHold(run, left...)
+	}
 	for {
 		s.parkedMu.Lock()
 		// Read under the hold's lock: the unpark that follows a change
 		// after this read finds draining cleared.
 		if len(p.prompts) == 0 || s.shut(run) {
-			p.draining, p.note = false, ""
-			if len(p.prompts) == 0 && s.parked[run] == p {
-				delete(s.parked, run)
-			}
-			var left []string
-			for _, q := range p.prompts {
-				left = append(left, q.prompt.MessageID)
-			}
-			s.parkedMu.Unlock()
-			// What they wait for may have changed while they were held.
-			s.changedHold(run, left...)
+			stop()
 			return
+		}
+		typed := p.prompts[0].member != nil && !s.enhanced(run)
+		s.parkedMu.Unlock()
+		if typed {
+			takes, err := s.heldTakes(run)
+			if err != nil {
+				slog.Info("scheduler: read whether a terminal takes a held message", "run", run, "error", err)
+			}
+			if !takes {
+				select {
+				case <-s.superCtx.Done():
+					s.parkedMu.Lock()
+					stop()
+					return
+				case <-time.After(heldPoll):
+				}
+				continue
+			}
+		}
+		s.parkedMu.Lock()
+		if len(p.prompts) == 0 || s.shut(run) {
+			s.parkedMu.Unlock()
+			continue
 		}
 		next := p.prompts[0]
 		p.prompts = p.prompts[1:]
@@ -196,10 +237,7 @@ func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
 		s.startTransfer(run)
 		s.parkedMu.Unlock()
 		s.changedHold(run, next.prompt.MessageID)
-		s.mu.Lock()
-		entry := s.runs[run]
-		enhanced := entry != nil && entry.launchMode != domain.LaunchTUI
-		s.mu.Unlock()
+		enhanced := s.enhanced(run)
 		// The session's mode now, not when the prompt was held: after a
 		// switch to Enhanced the terminal runs a login shell.
 		if next.member == nil || enhanced {
@@ -216,14 +254,29 @@ func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
 			s.endTransfer(run)
 			continue
 		}
-		if !s.typeHeld(next) {
-			next.note = ""
-			s.parkedMu.Lock()
-			p.prompts = append([]parkedPrompt{next}, p.prompts...)
-			s.parkedMu.Unlock()
+		if s.typeHeld(next) {
+			s.endTransfer(run)
+			continue
 		}
+		s.parkedMu.Lock()
+		p.note, next.note = next.note, ""
+		p.prompts = append([]parkedPrompt{next}, p.prompts...)
+		s.parkedMu.Unlock()
 		s.endTransfer(run)
+		select {
+		case <-s.superCtx.Done():
+		case <-time.After(heldPoll):
+		}
 	}
+}
+
+// enhanced reports whether run's session runs its agent on its ACP server
+// now.
+func (s *Scheduler) enhanced(run domain.RunID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.runs[run]
+	return entry != nil && entry.launchMode != domain.LaunchTUI
 }
 
 // unsentParked tells the senders of the prompts parked for run that no
@@ -253,7 +306,14 @@ func (s *Scheduler) unsentParked(run domain.RunID) []parkedPrompt {
 // caller's to keep, once the record says so. The record is brought in step
 // outside admit, which a mode switch takes while it holds the session's
 // lifecycle lock.
-func (s *Scheduler) typePrompt(ctx context.Context, entry *supervised, p parkedPrompt, admit func(func() error) error) (bool, error) {
+//
+// A held prompt is typed only while screenTakes says the terminal takes it,
+// and is otherwise the caller's to keep, as is one whose write did not
+// start. Its write starts within heldWriteWithin of that read. One the agent
+// may not have, because the write failed after it started or the agent's
+// command no longer runs once it is done, fails with
+// acphost.ErrPromptUnaccepted.
+func (s *Scheduler) typePrompt(ctx context.Context, entry *supervised, p parkedPrompt, admit func(func() error) error, held bool) (bool, error) {
 	standard, err := s.settleTyped(ctx, entry)
 	if err != nil {
 		return false, fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
@@ -263,17 +323,40 @@ func (s *Scheduler) typePrompt(ctx context.Context, entry *supervised, p parkedP
 		if takeErr := s.take(id); takeErr != nil {
 			return takeErr
 		}
-		if standard {
-			runs, agrees, readErr := s.readTyped(ctx, entry)
+		keep := func(why error) error {
+			if id == "" {
+				return why
+			}
+			return errors.Join(why, s.giveBack(id))
+		}
+		writeCtx := ctx
+		if standard || held {
+			readAt := time.Now()
+			var runs, agrees bool
+			var readErr error
+			if held {
+				runs, stale, readErr = s.screenTakes(ctx, entry)
+				agrees = !stale
+			} else {
+				runs, agrees, readErr = s.readTyped(ctx, entry)
+			}
 			if readErr != nil || !runs {
 				stale = readErr == nil && !agrees
+				if held {
+					if readErr != nil {
+						slog.Info("scheduler: read whether a terminal takes a held message", "run", p.run.ID, "error", readErr)
+					}
+					return keep(nil)
+				}
 				if readErr != nil {
 					readErr = fmt.Errorf("%w: %w", domain.ErrPromptNotSent, readErr)
 				}
-				if id == "" {
-					return readErr
-				}
-				return errors.Join(readErr, s.giveBack(id))
+				return keep(readErr)
+			}
+			if held {
+				var cancel context.CancelFunc
+				writeCtx, cancel = context.WithDeadline(ctx, readAt.Add(heldWriteWithin))
+				defer cancel()
 			}
 		}
 		typed = true
@@ -281,8 +364,22 @@ func (s *Scheduler) typePrompt(ctx context.Context, entry *supervised, p parkedP
 		if p.note != "" {
 			text = p.note + "\n\n" + text
 		}
-		if injectErr := s.cfg.PTY.Inject(ctx, ptyhost.RunSession(p.run.ID), p.member.DisplayName, p.member.Color, text, harness.SubmitSequence(p.run.Harness)); injectErr != nil {
+		injectErr := s.cfg.PTY.Inject(writeCtx, ptyhost.RunSession(p.run.ID), p.member.DisplayName, p.member.Color, text, harness.SubmitSequence(p.run.Harness))
+		switch {
+		case injectErr == nil:
+		case !held:
 			return injectErr
+		case collab.ClassifyReceipt(injectErr) == collab.ReceiptNotSent:
+			typed = false
+			slog.Info("scheduler: type a held message", "run", p.run.ID, "error", injectErr)
+			return keep(nil)
+		default:
+			return fmt.Errorf("%w: %w", acphost.ErrPromptUnaccepted, injectErr)
+		}
+		if held {
+			if runs, _, readErr := s.readTyped(ctx, entry); readErr == nil && !runs {
+				return acphost.ErrPromptUnaccepted
+			}
 		}
 		s.confirm(id)
 		return nil
@@ -310,7 +407,7 @@ func (s *Scheduler) typeOrHold(ctx context.Context, p parkedPrompt) (string, err
 			return acphost.OutcomeQueued, nil
 		}
 		// The room delivers it under the session's control admission.
-		if typed, err := s.typePrompt(ctx, entry, p, func(f func() error) error { return f() }); typed || err != nil {
+		if typed, err := s.typePrompt(ctx, entry, p, func(f func() error) error { return f() }, false); typed || err != nil {
 			return "", err
 		}
 	}
@@ -319,16 +416,22 @@ func (s *Scheduler) typeOrHold(ctx context.Context, p parkedPrompt) (string, err
 // typeHeld types a prompt held while its Standard session's agent was not
 // running, and reports whether the hold is done with it: its sender has
 // been told what became of it, or the session is gone. A terminal that
-// runs a shell again keeps it held.
+// does not take it, or a sandbox that may not stay awake for the write,
+// keeps it held.
 func (s *Scheduler) typeHeld(p parkedPrompt) bool {
 	s.mu.Lock()
 	entry := s.runs[p.run.ID]
 	s.mu.Unlock()
 	err := acphost.ErrClosed
 	if entry != nil {
+		awake, awakeErr := s.holdAwakeNow(p.run.ID)
+		if awakeErr != nil {
+			return false
+		}
+		defer awake()
 		if err = s.endRunWaits(p.ctx, p.run.ID, "a person sent a new prompt"); err == nil {
 			var typed bool
-			if typed, err = s.typePrompt(p.ctx, entry, p, s.admit(p.run.ID)); err == nil && !typed {
+			if typed, err = s.typePrompt(p.ctx, entry, p, s.admit(p.run.ID), true); err == nil && !typed {
 				return false
 			}
 		}

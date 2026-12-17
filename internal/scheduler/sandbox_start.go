@@ -506,9 +506,6 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		if argv, open, shell, err = s.terminalBoot(ctx, entry, run, profile); err != nil {
 			return err
 		}
-		if argv == nil {
-			note = ""
-		}
 		if open != nil {
 			run.MemberID = open.run.MemberID
 		}

@@ -96,6 +96,10 @@ func (d *appServerDriver) Stop(ctx context.Context, run domain.RunID) error {
 }
 
 func (d *appServerDriver) Deliver(ctx context.Context, run *domain.Run, member *domain.Member, prompt domain.AgentPrompt, steer bool, delivered func(error)) (string, error) {
+	// One sent while prompts are held waits behind them.
+	if d.s.heldFor(run.ID) {
+		return d.tuiDriver.Deliver(ctx, run, member, prompt, steer, delivered)
+	}
 	client := d.client(ctx, run.ID)
 	if client == nil || client.Thread() == "" {
 		return d.tuiDriver.Deliver(ctx, run, member, prompt, steer, delivered)

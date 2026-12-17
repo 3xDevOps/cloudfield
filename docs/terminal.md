@@ -386,11 +386,15 @@ not reach the shell. What remains: a message Cloudfield accepted for the
 agent while the agent ran reaches the shell when its bytes arrive after the
 drain ended, because they took longer than the quiet time to travel into the
 terminal, or because they came after 5 seconds, as the last of many messages
-queued behind each other can.
+queued behind each other can. A message that waited for the agent is
+written only if the write starts within 0.5 seconds of the read that saw
+the agent run, and waits again otherwise, so it reaches the agent or the
+drain, never the shell.
 
 While the agent is not running, nothing is typed: a message is answered as
 queued, wakes nothing, and reaches the agent, in the order
-sent, once it runs; `cfd message` prints `queued until its agent runs` with
+sent, once it runs and its screen takes input, as
+[After the sandbox starts again](#after-the-sandbox-starts-again) says; `cfd message` prints `queued until its agent runs` with
 the reason and the commands, and the chat marks it **Waits for the agent**.
 A server restart keeps it waiting. If the session closes first, the message
 reads **Not sent**: send it again. **Take back** on your own waiting message
@@ -422,10 +426,15 @@ In a new sandbox the terminal prints `This session now runs in a new
 sandbox.`, where each checkout stands and what did not carry over: on a
 `[cloudfield]` line of its own before the agent starts, or at the end of the
 shell's line. The timeline gets the same text. Messages you sent while the
-session had no sandbox, or while it started, are typed into the agent once
-it has run for 3 seconds, in the order sent, the first with that line in
-front; the command that starts the agent carries none of them. If the agent
-exits before then, they stay held for the agent you start next. An Isolated session whose agent kept its
+session had no sandbox, or while it started, wait until the agent's screen
+takes input: the agent has run for 3 seconds, its terminal has printed
+nothing for 3 seconds, it shows no question or permission request, and the
+session is not paused or switching mode. They are then typed in the order
+sent, the first with that line in front; the command that starts the agent
+carries none of them. Until then **Take back** works on each. If the agent
+exits first, they read **Waits for the agent** and keep the line for the
+agent you start next. One typed as the agent exits reads **Delivery
+uncertain**: the agent may not have it. An Isolated session whose agent kept its
 conversations in its own copy of the home lost them with its old sandbox:
 it comes back as a shell, and the old id goes on the timeline.
 

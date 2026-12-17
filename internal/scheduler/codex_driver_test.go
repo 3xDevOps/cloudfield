@@ -195,6 +195,65 @@ func TestStandardCodexSendsAMessageOnlyOnceTaken(t *testing.T) {
 	}
 }
 
+// A message sent to a Standard Codex session while messages are held for
+// its terminal waits behind them, though the app-server could take it.
+func TestStandardCodexSendsNoMessageAheadOfHeldOnes(t *testing.T) {
+	t.Parallel()
+	e, rt, _ := newCodexEnv(t)
+	run, _ := e.launchOn(t, "codex")
+	srv, _ := rt.bridge(t, 1)
+	dialed(t, srv, 1)
+	srv.StartThread("thread-1", false, "")
+	srv.SetStatus("thread-1", "idle")
+	waitFor(t, "the recorded session", func() bool {
+		r, err := e.db.GetRun(t.Context(), run.ID)
+		return err == nil && r.HarnessSessionID == "thread-1"
+	})
+	var d delivery
+	e.sched.park(parkedPrompt{ctx: context.Background(), run: run, member: e.member, prompt: domain.AgentPrompt{Text: "first"}, delivered: d.of("first")}, func() bool { return true })
+	outcome, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "second"}, false, d.of("second"))
+	if err != nil || outcome != acphost.OutcomeQueued {
+		t.Fatalf("message behind a held one = %q, %v; want it queued behind it", outcome, err)
+	}
+	if got := promptTexts(t, srv.Requests("turn/start")); len(got) != 0 {
+		t.Fatalf("turn/start inputs = %q while a message was held; want none", got)
+	}
+	e.sched.unpark(run.ID)
+	waitFor(t, "both messages delivered", func() bool {
+		_, first := d.got("first")
+		_, second := d.got("second")
+		return first && second
+	})
+	var typed []string
+	for _, in := range e.pty.injected() {
+		typed = append(typed, in.message)
+	}
+	if !slices.Equal(typed, []string{"first", "second"}) {
+		t.Fatalf("typed %q; want the held message, then the one behind it", typed)
+	}
+}
+
+// A message held for a Standard Codex session is typed only once the
+// terminal's Codex has a thread on its app-server: before then the
+// terminal may run only the wrapper that waits for the app-server.
+func TestAHeldMessageWaitsForCodexToOpenItsThread(t *testing.T) {
+	t.Parallel()
+	e, rt, _ := newCodexEnv(t)
+	run, _ := e.launchOn(t, "codex")
+	srv, _ := rt.bridge(t, 1)
+	dialed(t, srv, 1)
+	var d delivery
+	e.sched.park(parkedPrompt{ctx: context.Background(), run: run, member: e.member, prompt: domain.AgentPrompt{Text: "first"}, delivered: d.of("first")}, func() bool { return true })
+	e.sched.unpark(run.ID)
+	time.Sleep(2 * heldPoll)
+	if n := len(e.pty.injected()); n != 0 {
+		t.Fatalf("typed %d messages before Codex opened a thread; want none", n)
+	}
+	srv.StartThread("thread-1", false, "")
+	srv.SetStatus("thread-1", "idle")
+	waitFor(t, "the held message delivered", func() bool { err, ok := d.got("first"); return ok && err == nil })
+}
+
 // A restarted server reattaches to the app-server its terminal kept, and
 // follows the session the run recorded.
 func TestRecoveredStandardCodexReattachesToItsAppServer(t *testing.T) {

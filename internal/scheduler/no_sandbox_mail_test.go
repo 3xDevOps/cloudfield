@@ -268,8 +268,8 @@ func TestAHeldMessageIsTypedAfterTheResumedAgentSettles(t *testing.T) {
 }
 
 // An agent whose resume exits before it settles takes no message: those
-// held stay held in order, with nothing in front of them, for the agent a
-// person starts next.
+// held stay held in order, say they wait for the agent, and keep the line
+// about the new sandbox for the agent a person starts next.
 func TestAHeldMessageStaysHeldWhenTheResumedAgentExitsBeforeItSettles(t *testing.T) {
 	t.Parallel()
 	for name, exitAt := range map[string]int64{"as it starts": 1, "while it settles": 2} {
@@ -310,15 +310,27 @@ func TestAHeldMessageStaysHeldWhenTheResumedAgentExitsBeforeItSettles(t *testing
 			}
 			e.sched.parkedMu.Lock()
 			var held []string
-			var notes string
 			for _, p := range e.sched.parked[run].prompts {
 				held = append(held, p.prompt.Text)
-				notes += p.note
 			}
-			notes += e.sched.parked[run].note
+			note := e.sched.parked[run].note
 			e.sched.parkedMu.Unlock()
-			if !slices.Equal(held, []string{"run the tests again", "then push"}) || notes != "" || len(e.typed(run)) != 0 {
-				t.Fatalf("held after the failed resume: %q with %q in front, typed %q; want both held in order, nothing in front and nothing typed", held, notes, e.typed(run))
+			if !slices.Equal(held, []string{"run the tests again", "then push"}) || !strings.HasPrefix(note, fromCloudfield+"This session now runs in a new sandbox.") || len(e.typed(run)) != 0 {
+				t.Fatalf("held after the failed resume: %q with %q in front, typed %q; want both held in order behind the line about the new sandbox, nothing typed", held, note, e.typed(run))
+			}
+			if cause := e.sched.awaits(run); cause != store.CauseAgentNotRunning {
+				t.Fatalf("the held messages wait for %q; want the agent", cause)
+			}
+			e.sup.setState("exited 1\n")
+			e.rt.mu.Lock()
+			e.rt.execHandler = supervisor
+			e.rt.mu.Unlock()
+			if err := e.sched.Resume(t.Context(), run, e.member.ID); err != nil {
+				t.Fatalf("Resume after the exit: %v", err)
+			}
+			waitFor(t, "both messages typed", func() bool { return len(e.typed(run)) == 2 })
+			if typed := e.typed(run); !strings.HasPrefix(typed[0], note+"\n\n") || typed[1] != "then push" {
+				t.Fatalf("typed %q after the agent started again; want the first behind the line about the new sandbox", typed)
 			}
 		})
 	}

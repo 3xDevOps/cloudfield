@@ -3571,9 +3571,10 @@ conversation`. The start has 5 minutes, excluding time spent running a
   the home lost them with its sandbox: the old id goes on the timeline.
 - **Messages** sent while the sandbox starts wait, labelled **Waits for the
   sandbox**, and reach the agent once it is up. In a Standard session they
-  are typed into the agent, in the order sent, once it has run for 3
-  seconds, as for every agent; none is part of the command that starts the
-  agent, and **Take back** works on each until it is next to be typed.
+  are typed into the agent, in the order sent, once its screen takes input
+  ([After the sandbox starts again](terminal.md#after-the-sandbox-starts-again));
+  none is part of the command that starts the agent, and **Take back**
+  works on each until it is typed.
 
 A start that fails removes its container, and the checkouts it made unless
 the sandbox had started (its setup passed, so the agent may have written

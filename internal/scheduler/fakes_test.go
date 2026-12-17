@@ -1538,13 +1538,17 @@ func (p *fakePTY) Annotate(_ context.Context, key ptyhost.SessionKey, actorName,
 	return nil
 }
 
-func (p *fakePTY) Inject(_ context.Context, key ptyhost.SessionKey, actorName, actorColor, message, submit string) error {
+func (p *fakePTY) Inject(ctx context.Context, key ptyhost.SessionKey, actorName, actorColor, message, submit string) error {
 	run, _ := key.Run()
 	p.mu.Lock()
 	hook := p.onInject
 	p.mu.Unlock()
 	if hook != nil {
 		hook(run, message)
+	}
+	// As ptyhost, which reads the context once it may write.
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("fake ptyhost: inject: %w: %w", domain.ErrPromptNotSent, err)
 	}
 	p.mu.Lock()
 	sess, ok := p.sessions[key]

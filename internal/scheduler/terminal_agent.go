@@ -13,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 )
 
 // agentNotRunningReason leads the reason of a Standard session parked
@@ -341,6 +342,63 @@ func (s *Scheduler) readTyped(ctx context.Context, entry *supervised) (runs, agr
 	}
 	runs = agentRuns(state)
 	return runs, runs != shell, nil
+}
+
+// heldWriteWithin bounds the time from the read that saw the agent's
+// command run to the start of a held prompt's write. The supervisor drains
+// the terminal's input for at least drainQuiet once the agent exits, so a
+// write that starts sooner reaches the agent or the drain, never the shell
+// that follows.
+const heldWriteWithin = drainQuiet - 250*time.Millisecond
+
+// screenTakes reads whether entry's terminal takes a held prompt typed now:
+// the agent's command runs and has run for the settle time, the terminal
+// printed nothing for as long, the agent shows no question or request for
+// an answer, and the session is not paused, asleep, starting, switching
+// mode, moving or ending; a Codex terminal's app-server has its thread. A
+// line typed within 1.5 s of output can stay unsent, as typedWakeQuietOutput
+// says. stale says the supervisor's state disagrees with the record. It
+// takes no lock but s.mu, briefly.
+func (s *Scheduler) screenTakes(ctx context.Context, entry *supervised) (takes, stale bool, err error) {
+	s.mu.Lock()
+	rests := entry.restsLocked()
+	started, appServer, run := entry.agentStartedAt, entry.appServer, entry.runID
+	s.mu.Unlock()
+	if !rests || time.Since(started) < s.cfg.agentSettle {
+		return false, false, nil
+	}
+	if out, _ := s.cfg.PTY.LastOutput(ptyhost.RunSession(run)); time.Since(out) < s.cfg.agentSettle {
+		return false, false, nil
+	}
+	if appServer && s.appServer.connected(run) == nil {
+		return false, false, nil
+	}
+	runs, agrees, err := s.readTyped(ctx, entry)
+	return runs && agrees, err == nil && !agrees, err
+}
+
+// heldTakes is screenTakes for run's live session, which brings the record
+// in step with a terminal that disagrees with it.
+func (s *Scheduler) heldTakes(run domain.RunID) (bool, error) {
+	s.mu.Lock()
+	entry := s.runs[run]
+	s.mu.Unlock()
+	if entry == nil {
+		return false, nil
+	}
+	takes, stale, err := s.screenTakes(s.superCtx, entry)
+	if stale {
+		_, err = s.syncTerminalNow(s.superCtx, entry)
+	}
+	return takes, err
+}
+
+// restsLocked reports a Standard session whose record lets its terminal take
+// a held prompt. The caller must hold s.mu.
+func (e *supervised) restsLocked() bool {
+	return e.launchMode == domain.LaunchTUI && e.conversationErr == "" && !e.gone && e.starting == nil &&
+		!e.paused && !e.sleeping && e.asleepSince.IsZero() && e.switching == "" && e.switchIntent == nil &&
+		!e.moving && !e.finalizing && !e.killRequested && !e.endingLocked() && !e.atPrompt()
 }
 
 // ControlHeldError refuses a start of a Standard session's agent while
