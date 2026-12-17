@@ -659,10 +659,16 @@ func (s *Server) lower(ctx context.Context, req protocol.Request, result json.Ra
 	return nil
 }
 
+// OwnWrites are the Assistant's own memory write, retire and present. They
+// do not ask at any level, nor in a conversation marked as one that read
+// outside text; what they may do at a level is decided by the memory
+// tools.
+var OwnWrites = []string{protocol.MethodAssistantMyMemoryWrite, protocol.MethodAssistantMyMemoryRetire, protocol.MethodAssistantPresent}
+
 // levelNote is why the context's level makes req, a call that changes
 // state, ask first, or "" when it does not.
 func (s *Server) levelNote(ctx context.Context, req protocol.Request, tier string) string {
-	if !s.LevelGate || s.Levels == nil || tier == tierRead {
+	if !s.LevelGate || s.Levels == nil || tier == tierRead || slices.Contains(OwnWrites, req.Method) {
 		return ""
 	}
 	st, err := s.Levels.Current(ctx, s.Ref())

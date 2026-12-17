@@ -138,7 +138,8 @@ it('keeps the branch and last commit, and the branch the checkout moved to, with
   const section = within(await screen.findByRole('region', { name: 'Branch and pull requests' }))
   expect(section.getByRole('button', { name: `Copy branch ${record.branch}` })).toBeTruthy()
   expect(section.getByText('bbbbbbbb')).toBeTruthy()
-  await waitFor(() => expect(section.getByText('fix/elsewhere').parentElement!.textContent).toBe('now on fix/elsewhere'))
+  expect((await section.findByText('Current branch')).nextElementSibling?.textContent).toBe('fix/elsewhere')
+  expect(section.getByText('Session branch').nextElementSibling?.textContent).toBe(record.branch)
   expect(section.queryByRole('list')).toBeNull()
 })
 

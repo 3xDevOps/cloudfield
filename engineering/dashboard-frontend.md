@@ -3027,7 +3027,8 @@ resume or archive it). One strip: what it ended as and when ("Marked complete 2 
 ago", "Failed 14 minutes ago · agent exited with status 1"), once the sandbox
 is gone and nothing is kept where its work is ("· Work is on *branch* at
 *sha8*.", the branch and commit in the code face, `closedWork` in
-`src/lib/status.ts`), then **Resume** first where the session can resume,
+`src/lib/status.ts`), then **Resume** first where the session can resume
+(except after a merge or when **Checkout kept** offers it),
 and **Archive**
 (the `archive` command). For a `completed` session a member who may archive
 it gets a strip that reads
@@ -4344,15 +4345,17 @@ not published** box per branch under the header
 a failed commit, a failed publish of a named commit, the bound's refusal with
 the command that raises it, a member who moved or deleted the branch, or a
 checkout the server keeps. Git's error of a failed one, and the server's
-for a kept checkout, is plain text in a wrapped monospace block. A kept
-checkout's box (`checkout-kept`) is titled **Checkout kept**, shows the
-reason without gitengine's opening clause (**Copy error** copies it whole),
-adds the cause from the timeline note of a VM that did not boot, and says
-what **Resume** and **Discard…** do. A box whose
+for a kept checkout, is plain text in a wrapped monospace block. One
+**Checkout kept** row groups all `checkout-kept` entries. It summarizes
+what was kept; expanding it shows each session branch, the server's full
+reason with **Copy error**, and why a VM did not boot when the timeline
+says. The header and session tree keep the review state or outcome. The owner's
+**Needs you** list shows the same expandable summary. A box whose
 entry has `retry` has **Publish again** for whoever may close the session
 (`allowed('kill', …)`), hidden while the session is ending; one without says
-the entry's `retry_reason` instead, except a kept checkout's. When an entry is `kept`, the last box
-adds two visible buttons for the whole checkout: **Resume**, which starts a
+the entry's `retry_reason` instead, except a kept checkout's. When an entry is `kept`,
+**Checkout kept** (otherwise the last box) has two visible buttons for the
+whole checkout: **Resume**, which starts a
 new sandbox with it, and **Discard…**, which opens the Discard dialog, for
 whoever may close the session on a server with the `discard` feature
 ([A kept checkout](../docs/failure-handling.md#a-kept-checkout)). **Publish again** calls `run.republish`: while it runs every box's button is disabled
@@ -4372,6 +4375,7 @@ The actions, in order:
    question's card in Details, **Review message** (**Agent mail** for a held typed wake) reveals the queued message's
    card in Details, and **Review** opens Changes for a finish. An ended
    session, and an open one with no sandbox, get **Resume**
+   in **Checkout kept** alone when present, otherwise in the header
    (`useResumeAction` in `routes/run/resume-action.tsx`, the same commands as
    **More**), **Retry** after a failed start: the filled action when nothing
    else is, and a plain button beside a filled **Review** or other action,
@@ -5686,11 +5690,13 @@ the terminal's toolbar names the sandbox alone, with no controller or
 **Take control**, as it does while one starts. While there is no sandbox the Enhanced failure
 row is hidden, and a Standard session's agent row offers neither **Resume**
 nor **Start a new conversation**: the header's **Resume** builds the
-sandbox.
+sandbox. When **Checkout kept** shows, its **Resume** replaces the one in
+the header, on the disk-limit row and in the phone's Details sheet, and
+the **No sandbox since** row above the terminal is omitted.
 
 An ended session the viewer can resume keeps its message box in Chat, in
 both modes. With the box empty its **Send** is disabled, since the header
-and the finish box above offer **Resume**; with text the pill reads
+or **Checkout kept** offers **Resume**; with text the pill reads
 **Resume and send** and is the one filled button. It resumes through
 `useResumeRun`, so a subsession of an ended parent asks first, and sends
 only once the server took the resume; a refusal keeps the draft and shows
@@ -7304,7 +7310,8 @@ and applies again once there is room. Sections (`details.tsx`):
   **Show more**. A pending
   decision or reply locks only its own card ([Actions](#actions)). With none of
   these, one card with the needs-you reason and the header's action as a
-  secondary button, or "Nothing is waiting on you."
+  secondary button, or "Nothing is waiting on you." When nothing else is
+  waiting, a merged session or one showing **Checkout kept** omits this section.
 - **Waiting until**, when the session carries `wait_conditions`: what its
   agent reported waiting `--until` ([session waits](../docs/watches.md#session-waits)),
   pending first, then the last resolved list under "Nothing is pending. The
@@ -7347,9 +7354,9 @@ and applies again once there is room. Sections (`details.tsx`):
   read already replaced that condition. The section rereads the session on
   every `run.wait.changed` event.
 - **Branch and pull requests** (`branches.tsx`), always: **Branch**, the
-  session's branch, which a click copies, with a muted "now on `<branch>`"
-  under it when the checkout has moved to another branch, then **Last
-  commit**. Under them, every pull request the session opened: those
+  session's branch, which a click copies. When the checkout has moved to
+  another branch the two rows read **Session branch** and **Current
+  branch**. **Last commit** follows. Under them, every pull request the session opened: those
   `run.get` lists in `pull_requests`, from **Publish**, the CLI or the
   agent's own `gh` ([coordination.md](../docs/coordination.md#native-git-and-pull-requests)),
   joined on repository and number with the pull request the

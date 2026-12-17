@@ -20,7 +20,7 @@ import { api } from '@/lib/api'
 import { useClock, useSecondClock } from '@/lib/clock'
 import { canResumeEnded } from '@/lib/commands'
 import { clockTime, errorSentence, formatDuration } from '@/lib/format'
-import { agentNotRunning, isPaused } from '@/lib/needs-you'
+import { agentNotRunning, isPaused, keptCheckout } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
 import { focusRingShown } from '@/lib/utils'
 import { AgentCallout } from '@/routes/run/agent-callout'
@@ -159,13 +159,14 @@ function NoSandbox({ run, typing }: { run: RunRecord; typing: boolean }) {
 /** A sandbox Cloudfield removed at its disk limit: how far it grew, where the work went, and Resume, which only a person's press starts. */
 function DiskLimitRow({ run, reached, opensUp }: { run: RunRecord; reached: string; opensUp: boolean }) {
   const { action } = useResumeAction(run)
+  const kept = keptCheckout(run)
   return (
     <CalloutRow
       tone="needs-you"
       title="Sandbox removed at its disk limit"
       inline={reached}
       opensUp={opensUp}
-      actions={action && (
+      actions={!kept && action && (
         <Button size="sm" variant="secondary" disabled={action.disabled} hint="Starts a new sandbox on the session's branch" onClick={action.act}>
           {action.label}
         </Button>
@@ -175,7 +176,7 @@ function DiskLimitRow({ run, reached, opensUp }: { run: RunRecord; reached: stri
       <p className="mt-1 text-muted">
         Cloudfield saved the work{!run.publish_refusals?.length && <> to <Code>{run.branch}</Code></>} and removed the sandbox, with its /tmp, build cache and installed packages.
         The session stays open, and a message waits until a person resumes it.
-        {action ? ' Resume starts a new sandbox on the branch.' : ' A member who may steer the session can resume it.'}
+        {!kept && (action ? ' Resume starts a new sandbox on the branch.' : ' A member who may steer the session can resume it.')}
       </p>
     </CalloutRow>
   )
@@ -270,7 +271,7 @@ export function SleepCallout({ run, opensUp = false, noComposer = false }: { run
     if (run.sandbox.released_for === 'disk') return <DiskLimitRow run={run} reached={run.sandbox.error!} opensUp={opensUp} />
     if (run.sandbox.error) return <StartFailed run={run} failure={run.sandbox.error} maySteer={maySteer} opensUp={opensUp} />
     // Beside a message box the box offers Resume and says why.
-    return noComposer ? <NoSandbox run={run} typing={maySteer && typingWakes(run, paused, true) !== undefined} /> : null
+    return noComposer && !keptCheckout(run) ? <NoSandbox run={run} typing={maySteer && typingWakes(run, paused, true) !== undefined} /> : null
   }
   const waking = run.waking === true || busy
   const failure = error ?? run.wake_error

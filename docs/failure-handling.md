@@ -2797,8 +2797,9 @@ with `the session's sandbox was removed at its disk limit (<size> of
 <limit>); only a person's Resume starts a new one`, and mail from another
 session is answered `<status>, whose sandbox Cloudfield removed at its
 disk limit, and this message starts none: ...`. The session's page shows
-the row **Sandbox removed at its disk limit** with **Resume**; `cfd
-sessions <session-id>` prints `removed  at its disk limit: <size> of
+the row **Sandbox removed at its disk limit**. Choose **Resume** there or,
+if you see [**Checkout kept**](#a-kept-checkout), beside that summary.
+`cfd sessions <session-id>` prints `removed  at its disk limit: <size> of
 <limit>`, and `cfd message` prints `its sandbox was removed at its disk
 limit: <size> of <limit>` with the resume command. A parent session hears
 once its subsession has stood removed for a minute: `Subsession <id>
@@ -3360,7 +3361,7 @@ capture that fails, keeps them all:
   in its checkout alone: <error>`. A failed commit of a repository whose
   workspace was deleted keeps nothing.
 - **Work a commit cannot carry** that no branch or tag of the workspace
-  holds: a stash, a local branch other than the session's, a linked worktree
+  holds: a stash, a local branch other than the one checked out, a linked worktree
   at another commit or with uncommitted files, a merge, rebase,
   cherry-pick or revert in progress, and what a repository inside the
   checkout at a path its index records as a gitlink holds, such as a
@@ -3415,14 +3416,36 @@ capture that fails, keeps them all:
   alone`. The session's reason then gains `work could not be captured: the
   session VM stopped before its final commit and is gone`.
 
+**After a squash merge.** A session can switch local branches while
+[its workspace branch keeps the same name](teams.md#workspaces). The old
+commits may be missing from the base branch's history even though their
+changes landed. Cloudfield checks the last 1,024 updates to the workspace
+branch for the exact tip it published for this session. If merging that tip
+into the base branch or a commit since the fork adds nothing, Cloudfield
+saves the original commits too, instead of keeping the whole checkout for
+that branch. An empty diff alone does not count. This exception does not
+cover stashes, unfinished operations or uncommitted files.
+
+An admin can list the saved tips on the server and recover one as a
+branch. For an extra repository use that workspace's ID, with the same
+session ID. Like session branches, the saved tips stay until the workspace
+is deleted.
+
+```sh
+sudo git -C /var/lib/aether/repos/<workspace-id>.git for-each-ref refs/aether/landed/<session-id>/
+sudo git -C /var/lib/aether/repos/<workspace-id>.git branch recovered <commit>
+```
+
 Each kept checkout is a row of the session's unpublished branches, with the
 outcome `checkout-kept` and the reason cut to 2 KiB, and the timeline notes
 `Cloudfield keeps this session's checkout of branch <branch>:` with the
-reason. The session's page shows it in a **Checkout kept** box with
-**Resume** and **Discard…**, and `cfd sessions <session-id>` on an
+reason. Expand **Checkout kept** on the session page to see the reason
+for each repository and copy the error. **Resume** and **Discard…** stay
+beside the summary. The session's outcome, such as **Merged**, is separate
+from this decision. `cfd sessions <session-id>` shows the checkout on an
 `unpublished` line, followed by the commands for both. An open session with
 no sandbox shows it too. An ended session's kept checkout is in its
-owner's **Needs you** as `Checkout kept for branch <branch>: <reason>`,
+owner's **Needs you** with the same expandable summary,
 since the session ended, with **Resume** and **Discard…** on the row, and
 `attention.list` returns it as kind `checkout-kept`. Its owner gets one
 push each time a repository's checkout is first kept, naming how many are
@@ -3497,7 +3520,9 @@ clone then brings the commits in.
 **Resume** reopens an ended session, whatever ended it: a close, a kill, a
 failure or a server restart. The dashboard shows it wherever the session
 is shown: the session header (plain beside **Review** when the session
-awaits review), the finish box, **Resume and send** in the message box,
+awaits review) and, unless merged, the finish box. When the checkout is
+kept, **Resume** sits beside **Discard…** instead. You can also use
+**Resume and send** in the message box,
 **Resume session** in **More**, and its board card, lane, sidebar row (on
 hover or touch), **All workspaces** row, Subsessions row and Needs you card. Only a subsession whose parent has
 ended asks first (below), and typing in the box starts nothing. On the command line it is `cfd resume <session-id>`,
