@@ -319,6 +319,85 @@ func TestMemoryWriteFromAnOwnConversationTakesItsWorkspace(t *testing.T) {
 	}
 }
 
+// An own conversation whose reading is anything but one session tree
+// writes as outside: a second tree in the same workspace, own text of no
+// named tree, and more trees than a context names.
+func TestMemoryWriteFromAnOwnConversationOfSeveralTreesIsKeptApart(t *testing.T) {
+	for _, name := range []string{"own text of no tree between two sessions", "more trees than a context names"} {
+		f := newStoreMemFixture(t)
+		ws, first := ownRun(t, f, f.a)
+		ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Own, Trees: []domain.RunID{first.ID}, Method: "start"})
+		var later []contextlevel.Seen
+		if name == "own text of no tree between two sessions" {
+			later = append(later, contextlevel.Seen{Level: contextlevel.Own, Method: "test"}, contextlevel.Seen{Level: contextlevel.Own, Trees: []domain.RunID{moreRun(t, f, ws).ID}, Method: "test"})
+		} else {
+			for range contextlevel.MaxTrees {
+				later = append(later, contextlevel.Seen{Level: contextlevel.Own, Trees: []domain.RunID{moreRun(t, f, ws).ID}, Method: "test"})
+			}
+		}
+		for _, seen := range later {
+			if _, err := ls.contexts.Lower(t.Context(), ls.ref, seen); err != nil {
+				t.Fatal(err)
+			}
+		}
+		e := entry(t, f, f.a, ls.write(t, "lessons/a.md", "x").ID)
+		if e.State != memstore.StateQuarantined || e.Trust != protocol.ContextLevelOutside || e.WorkspaceID != "" {
+			t.Errorf("%s: state %s trust %s scope %q; want quarantined, outside, every workspace", name, e.State, e.Trust, e.WorkspaceID)
+		}
+	}
+}
+
+// moreRun adds another finished session of the member in ws.
+func moreRun(t *testing.T, f *memFixture, ws *domain.Workspace) *domain.Run {
+	t.Helper()
+	run := &domain.Run{WorkspaceID: ws.ID, MemberID: f.a.m.id, Task: "t", Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunCompleted}
+	if err := f.db.CreateRun(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	return run
+}
+
+// An own conversation edits a kept entry only when the entry is scoped to
+// the conversation's one workspace; an entry for every workspace or for
+// another one is changed only as from outside, so the edit is refused.
+func TestMemoryEditFromAnOwnConversationNeedsTheEntrysWorkspace(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		scope func(a, b domain.WorkspaceID) domain.WorkspaceID
+		ok    bool
+	}{
+		{"same workspace", func(a, _ domain.WorkspaceID) domain.WorkspaceID { return a }, true},
+		{"every workspace", func(_, _ domain.WorkspaceID) domain.WorkspaceID { return "" }, false},
+		{"another workspace", func(_, b domain.WorkspaceID) domain.WorkspaceID { return b }, false},
+	} {
+		f := newStoreMemFixture(t)
+		a, run := ownRun(t, f, f.a)
+		b := &domain.Workspace{Name: "docs"}
+		if err := f.db.CreateWorkspace(t.Context(), b); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.db.GrantWorkspace(t.Context(), b.ID, f.a.m.id, ""); err != nil {
+			t.Fatal(err)
+		}
+		e, err := f.db.PutMemoryEntry(t.Context(), f.a.m.id, memstore.Write{Kind: memstore.KindLesson, Slug: "a", Body: "squash before merging",
+			WrittenBy: memstore.ByPerson, SourceKind: memstore.SourceSettings, Trust: memstore.LevelPerson, WorkspaceID: tc.scope(a.ID, b.ID)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.a.m.mem.mu.Lock()
+		f.a.m.mem.in(f.a.m.conversation()).read[e.ID] = e.Version
+		f.a.m.mem.mu.Unlock()
+		ls := serveLevels(t, f, f.a, &contextlevel.Seen{Level: contextlevel.Own, Trees: []domain.RunID{run.ID}, Method: "start"})
+		err = ls.call(t, protocol.MethodAssistantMyMemoryWrite, protocol.AssistantMyMemoryWriteParams{Path: "lessons/a.md", Kind: "lesson", Body: "rebase"}, nil)
+		switch {
+		case tc.ok && err != nil:
+			t.Errorf("%s: edit from an own conversation: %v", tc.name, err)
+		case !tc.ok && (err == nil || !strings.HasPrefix(err.Error(), refuseLowChange("lessons/a.md").Message)):
+			t.Errorf("%s: edit from an own conversation = %v; want %q", tc.name, err, refuseLowChange("lessons/a.md").Message)
+		}
+	}
+}
+
 // An edit keeps the entry's workspace scope at every level, and an edit of
 // a kept-apart entry stays kept apart at its trust.
 func TestMemoryEditKeepsTheEntrysScope(t *testing.T) {

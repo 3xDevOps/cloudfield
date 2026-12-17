@@ -357,6 +357,9 @@ func (c *memoryCaller) write(ctx context.Context, raw json.RawMessage) (any, err
 	if err != nil {
 		return nil, err
 	}
+	if exists && level == protocol.ContextLevelOwn && cur.WorkspaceID != ws {
+		level = protocol.ContextLevelOutside
+	}
 	if exists {
 		ws = cur.WorkspaceID
 	}
@@ -416,29 +419,27 @@ func (c *memoryCaller) write(ctx context.Context, raw json.RawMessage) (any, err
 	return res, nil
 }
 
-// trustAndScope is a new entry's trust and scope, from one read of the
-// context: the one workspace whose text it read, or every workspace when
-// it read none or several. An own context that read a tree it cannot
-// resolve, or one in a workspace the member no longer reaches, counts as
-// outside.
+// trustAndScope is a write's trust and a new entry's scope, from one read
+// of the context. Only an own context that read exactly one tree, in a
+// workspace the member reaches, writes as own, scoped to that workspace;
+// any other own context counts as outside. Every other level scopes to
+// every workspace.
 func (c *memoryCaller) trustAndScope(ctx context.Context) (protocol.ContextLevel, domain.WorkspaceID, error) {
 	wc, err := c.level.Write(ctx)
 	if err != nil {
 		return "", "", fmt.Errorf("read this conversation's context level: %w", err)
 	}
-	if wc.Level == protocol.ContextLevelOwn {
-		reached, rerr := c.reached(ctx)
-		if rerr != nil {
-			return "", "", rerr
-		}
-		if !wc.Known || slices.ContainsFunc(wc.Workspaces, func(ws domain.WorkspaceID) bool { return !slices.Contains(reached, ws) }) {
-			return protocol.ContextLevelOutside, "", nil
-		}
+	if wc.Level != protocol.ContextLevelOwn {
+		return wc.Level, "", nil
 	}
-	if len(wc.Workspaces) == 1 {
-		return wc.Level, wc.Workspaces[0], nil
+	reached, err := c.reached(ctx)
+	if err != nil {
+		return "", "", err
 	}
-	return wc.Level, "", nil
+	if !wc.Known || !slices.Contains(reached, wc.Workspace) {
+		return protocol.ContextLevelOutside, "", nil
+	}
+	return wc.Level, wc.Workspace, nil
 }
 
 // reached is the workspaces the member reaches now.

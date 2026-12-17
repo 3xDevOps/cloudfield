@@ -3,7 +3,6 @@ package assistant
 import (
 	"context"
 	"fmt"
-	"slices"
 
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/contextlevel"
@@ -23,12 +22,12 @@ type contextLevel interface {
 }
 
 // writeContext is what a write takes from one read of its context: the
-// level and, at own, the workspaces of the session trees it read. Known is
-// false when an own context read text of a tree that cannot be resolved.
+// level and, at own, the workspace of the one session tree it read. Known
+// is false at own unless the context read exactly one tree that resolves.
 type writeContext struct {
-	Level      protocol.ContextLevel
-	Workspaces []domain.WorkspaceID
-	Known      bool
+	Level     protocol.ContextLevel
+	Workspace domain.WorkspaceID
+	Known     bool
 }
 
 // socketLevel is the context the tool socket srv keeps, read when a call
@@ -70,31 +69,23 @@ func (l *socketLevel) Wake(context.Context) (string, bool) {
 	return ref.Wake, ref.Kind == contextlevel.KindWake
 }
 
-// Write reads the context once. Own text of no named tree, and a tree
-// whose session is gone, leave it unknown.
+// Write reads the context once. At own, several trees, own text of no
+// named tree and a tree whose session is gone leave it unknown.
 func (l *socketLevel) Write(ctx context.Context) (writeContext, error) {
 	st, err := l.current(ctx)
 	if err != nil {
 		return writeContext{}, err
 	}
-	wc := writeContext{Level: protocolLevel(st), Known: true}
-	if st.Level != contextlevel.Own {
+	wc := writeContext{Level: protocolLevel(st), Known: st.Level != contextlevel.Own}
+	tree, one := st.OneTree()
+	if !one {
 		return wc, nil
 	}
-	wc.Known = !st.Several || len(st.Trees) > 1
-	for _, id := range st.Trees {
-		run, rerr := levelSource{l.s}.run(ctx, id)
-		if rerr != nil {
-			return writeContext{}, rerr
-		}
-		if run == nil {
-			wc.Known = false
-			continue
-		}
-		if !slices.Contains(wc.Workspaces, run.WorkspaceID) {
-			wc.Workspaces = append(wc.Workspaces, run.WorkspaceID)
-		}
+	run, err := levelSource{l.s}.run(ctx, tree)
+	if err != nil || run == nil {
+		return wc, err
 	}
+	wc.Workspace, wc.Known = run.WorkspaceID, true
 	return wc, nil
 }
 

@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memfile"
 	"github.com/3xDevOps/cloudfield/internal/memstore"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -95,7 +94,7 @@ func TestMemoryDeltaNamesStoredChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(2 * time.Millisecond)
-	f.a.setLevel(protocol.ContextLevelOwn)
+	f.a.setLevel(protocol.ContextLevelServer)
 	w := f.a.mustWrite("procedures/release.md", "procedure", "# Release steps\ntag, wait for CI, promote")
 	delta, _, err := files.delta(ctx, conv, f.a.m.id, false)
 	if err != nil {
@@ -218,13 +217,13 @@ func TestUndoCannotPromoteModelText(t *testing.T) {
 	ws, _ := ownRun(t, f, f.a)
 	f.a.setLevel(protocol.ContextLevelOwn)
 	f.a.level.mu.Lock()
-	f.a.level.workspaces = []domain.WorkspaceID{ws.ID}
+	f.a.level.workspace = ws.ID
 	f.a.level.mu.Unlock()
 	f.a.mustWrite("procedures/release.md", "procedure", "# Release steps\ntag, then promote")
 	f.a.say(2)
 	f.a.setLevel(protocol.ContextLevelServer)
 	f.a.level.mu.Lock()
-	f.a.level.workspaces = nil
+	f.a.level.workspace = ""
 	f.a.level.mu.Unlock()
 	edit := f.a.mustWrite("procedures/release.md", "procedure", "# Release steps\npromote at once")
 

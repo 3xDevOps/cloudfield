@@ -675,7 +675,10 @@ After one of these reads returns text, a result or an error, the assistant asks
 before every action for the rest of the conversation the read started in, even
 when the call that made the read hung up before the reply was sent: grants,
 approval rules and auto-approval pass nothing in it, and a pause, resume, watch
-or saved preference shows its card too. A read refused whole, such as
+or saved preference shows its card too. Its own memory writes, retires and
+rule requests are the exception: they never ask; from such a conversation a
+write is kept apart, a retire is refused and a rule request waits for Save
+rule. A read refused whole, such as
 `credential file: not read`, returns none. A conversation that had a turn
 before the server last started counts as one that did. After a restart with
 the option off, a conversation that called one of these reads, whatever it

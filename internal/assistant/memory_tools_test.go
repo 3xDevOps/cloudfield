@@ -307,7 +307,7 @@ func TestMemoryWriteFromTeamOrOutsideIsQuarantined(t *testing.T) {
 			t.Errorf("write at %s: state %s trust %s", l, res.State, e.Trust)
 		}
 	}
-	for _, l := range []protocol.ContextLevel{protocol.ContextLevelPerson, protocol.ContextLevelServer, protocol.ContextLevelOwn} {
+	for _, l := range []protocol.ContextLevel{protocol.ContextLevelPerson, protocol.ContextLevelServer} {
 		f := newMemFixture(t)
 		f.a.setLevel(l)
 		if res := f.a.mustWrite("lessons/a.md", "lesson", "x"); res.State != string(memstore.StateActive) {
@@ -337,7 +337,7 @@ func TestMemoryQuarantineCapFifty(t *testing.T) {
 	f.store.extra[f.a.m.id] = memstore.Counts{Quarantined: 50}
 	_, perr := f.a.write("lessons/a.md", "lesson", "x")
 	refused(t, "51st quarantined", perr, refuseQuarCap)
-	f.a.setLevel(protocol.ContextLevelOwn)
+	f.a.setLevel(protocol.ContextLevelServer)
 	f.a.mustWrite("lessons/a.md", "lesson", "x")
 }
 
@@ -359,7 +359,7 @@ func TestMemoryWriteNeverLiftsQuarantine(t *testing.T) {
 	f := newMemFixture(t)
 	f.a.setLevel(protocol.ContextLevelOutside)
 	f.a.mustWrite("lessons/a.md", "lesson", "from outside")
-	f.a.setLevel(protocol.ContextLevelOwn)
+	f.a.setLevel(protocol.ContextLevelServer)
 	res := f.a.mustWrite("lessons/a.md", "lesson", "rewritten")
 	if res.State != string(memstore.StateQuarantined) || res.Version != 2 {
 		t.Errorf("own write over a quarantined entry = %+v", res)
@@ -591,7 +591,7 @@ func TestMemoryWriteHoldsNoCall(t *testing.T) {
 	f.a.setLevel(protocol.ContextLevelOutside)
 	f.a.mustWrite("lessons/a.md", "lesson", "x")
 	_, _ = f.a.write("rules/a.md", "rule", "x")
-	f.a.setLevel(protocol.ContextLevelOwn)
+	f.a.setLevel(protocol.ContextLevelServer)
 	f.a.mustWrite("lessons/b.md", "lesson", "x")
 	if _, perr := f.a.call(protocol.MethodRunList, struct{}{}); perr != nil {
 		t.Fatal(perr)
