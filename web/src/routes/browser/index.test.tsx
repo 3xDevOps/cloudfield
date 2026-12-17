@@ -309,6 +309,15 @@ describe('control', () => {
       expect(api.devControlAcquire).toHaveBeenCalledTimes(1)
     })
 
+    it('says what Stop steps did until its card ends', async () => {
+      controller = yours
+      render(<BrowserView {...shared} runID="run_1" />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Stop steps' }))
+      expect(await screen.findByText('Stopping before the next step.')).toBeDefined()
+      act(() => useStore.setState({ assistantConfirmations: [] }))
+      expect(screen.queryByText('Stopping before the next step.')).toBeNull()
+    })
+
     it("shows the server's refusal", async () => {
       controller = yours
       vi.mocked(api.dailyDriveStop).mockRejectedValue(new Error("daily.drive.stop: only you press a card's Stop steps, in the Cloudfield app"))

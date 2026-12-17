@@ -46,7 +46,8 @@ const stateTitles: Record<string, string> = {
 }
 
 interface Lease { surface: DevSurface; fence: DevControlFence }
-interface Notice { tone: 'failed' | 'info'; text: string }
+/** `card` names the card whose Stop steps the notice is about; it goes when that card ends. */
+interface Notice { tone: 'failed' | 'info'; text: string; card?: string }
 type Confirmation =
   | { action: 'close'; target: DevBrowserCloseParams }
   | { action: 'reset'; target: DevBrowserResetParams }
@@ -83,7 +84,7 @@ function StopSteps({ cardID, onNotice }: { cardID: string; onNotice: (notice: No
   const idle = stop.state === 'idle' || stop.state === 'failed'
   return (
     <Button variant="danger" size="sm" aria-disabled={!idle || undefined} onClick={() => {
-      if (idle) void press().then((text) => onNotice({ tone: 'info', text }), (err: unknown) => onNotice({ tone: 'failed', text: message(err) }))
+      if (idle) void press().then((text) => onNotice({ tone: 'info', text, card: cardID }), (err: unknown) => onNotice({ tone: 'failed', text: message(err), card: cardID }))
     }}>Stop steps</Button>
   )
 }
@@ -117,6 +118,10 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   const [going, setGoing] = useState('')
   const [resizing, setResizing] = useState(false)
   const [notice, setNotice] = useState<Notice | null>(null)
+  const noticeEnded = useStore((state) => !!notice?.card && !state.assistantConfirmations.some((card) => card.id === notice.card))
+  useEffect(() => {
+    if (noticeEnded) setNotice(null)
+  }, [noticeEnded])
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
   const [focusedTab, setFocusedTab] = useState(0)
   const [annotating, setAnnotating] = useState(false)

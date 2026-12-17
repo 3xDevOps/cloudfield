@@ -63,10 +63,9 @@ for (const width of [390, 360]) {
         await testInfo.attach(`boxes at ${width}`, { body: JSON.stringify(boxes), contentType: 'application/json' })
 
         await stop.tap()
-        await expect(page.getByText('Stopping before the next step.', { exact: true })).toBeVisible()
-        // The waiting takeover lands on the page the steps let go of, and Stop's words stay.
+        // The waiting takeover lands on the page the steps let go of, and Stop's words leave with the card.
         await expect(page.getByRole('img', { name: 'You are driving', exact: true })).toBeVisible({ timeout: 15000 })
-        await expect(page.getByText('Stopping before the next step.', { exact: true })).toBeVisible()
+        await expect(page.getByText('Stopping before the next step.', { exact: true })).toHaveCount(0)
         await expect(page.locator('[data-browser]').getByRole('alert')).toHaveCount(0)
         await page.goto(`${fixture.member.url}&run=${fixture.runID}&assistant=1`)
         // The first step's page stops loading when the steps end, so the page stays where it was.
