@@ -306,7 +306,8 @@ var outsidePaths = func() map[string][]string {
 			wait_conditions[].observed.queue_checked_at wait_conditions[].observed.ready_since
 			wait_conditions[].observed.run_status wait_conditions[].outcome wait_conditions[].repo
 			wait_conditions[].resolved_at wait_conditions[].run_id wait_conditions[].source_checked_at
-			wait_conditions[].spec wait_conditions[].state wait_conditions[].summary wake_error warning`
+			wait_conditions[].spec wait_conditions[].state wait_conditions[].summary wake_error warning
+			carry.mode carry.reason carry.mark carry.locked`
 		watch = `conditions[] error label last_notification.body last_notification.condition last_notification.deliveries[].at
 			last_notification.deliveries[].channel last_notification.deliveries[].detail
 			last_notification.deliveries[].run_id last_notification.deliveries[].status last_notification.link
@@ -320,7 +321,8 @@ var outsidePaths = func() map[string][]string {
 			question.options[].pictures[].revision question.options[].pictures[].viewport question.pick
 			question.pictures_requested.at question.pictures_requested.by_name question.source question.state
 			question.urgency reason released_for request.id request.kind request.options[].id request.options[].kind
-			request.options[].label request.schema request.title request.tool_kind request.url stalled title`
+			request.options[].label request.schema request.title request.tool_kind request.url stalled title
+			request.carry_kind hold.state hold.why hold.error`
 		message = `actor_display_name agent_delivery anchor.kind anchor.path attachments[] behind_turn_since cause correlation_id
 			failure.code failure.message failure.retryable resolution`
 		workspace = "base_branch branch_prefix created_at name origin role steer_others"

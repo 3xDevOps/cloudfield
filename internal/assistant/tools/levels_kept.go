@@ -41,7 +41,8 @@ var kept = map[string]fieldSet{
 	protocol.MethodRunList: keepPaths(under("runs[].", runKept), under("history[].", `workspace_id finished finished_mine archived
 		archived_mine failed failed_mine archived_failed archived_failed_mine owners[].member_id owners[].finished
 		owners[].archived owners[].failed owners[].archived_failed`)),
-	protocol.MethodChangesList: keepPaths("more", under("changes[].", "seq workspace_id run_id input.pending pr.number pr.merged")),
+	protocol.MethodChangesList: keepPaths("more", under("changes[].", `seq workspace_id run_id input.pending pr.number pr.merged
+		untrusted.summary_redacted untrusted.reason_redacted`)),
 	protocol.MethodInsightsGet: keepPaths("needs_you pull_requests.opened pull_requests.merged",
 		under("totals.", runTotals), under("previous.", runTotals),
 		under("series[].", "launched completed merged failed interrupted abandoned"), "heatmap[].runs",
@@ -51,7 +52,7 @@ var kept = map[string]fieldSet{
 		under("cost.", costKept), under("cost.by_agent[].", costKept), "success.runs.succeeded success.runs.finished",
 		under("outcomes.", under("runs.", outcomeKept)+" "+under("series[].runs.", outcomeKept)),
 		under("outcomes.members[].", "member_id "+under("runs.", outcomeKept)+" "+under("series[].runs.", outcomeKept)),
-		"recent[].run_id recent[].workspace_id recent[].duration_seconds"),
+		"recent[].run_id recent[].workspace_id recent[].duration_seconds recent[].title_redacted recent[].reason_redacted"),
 	protocol.MethodWatchList:        keepPaths(under("watches[].", watchKept)),
 	protocol.MethodWatchGet:         keepPaths(under("watch.", watchKept), under("notifications[].", notificationKept)),
 	protocol.MethodWatchCreate:      keepPaths(under("watch.", watchKept)),
@@ -99,7 +100,9 @@ const runKept = `id workspace_id member_id account_member_id launched_by request
 	wait_conditions[].observed.checks.passed wait_conditions[].observed.checks.failed
 	wait_conditions[].observed.checks.pending wait_conditions[].observed.checks.cancelled
 	wait_conditions[].observed.checks.required_only wait_conditions[].observed.in_merge_queue
-	wait_conditions[].consecutive_failures wait_conditions[].delivery_attempts`
+	wait_conditions[].consecutive_failures wait_conditions[].delivery_attempts
+	title_redacted reason_redacted task_redacted branch_redacted carry.version carry.liftable carry.lifted_at
+	carry.pre_setup carry.ordinary carry.subsessions carry.paused carry.no_device carry.still_carried`
 
 const (
 	runTotals   = "launched completed merged failed interrupted abandoned killed active finished"
@@ -120,7 +123,8 @@ const notificationKept = "id watch_id created_at"
 const attentionKept = `kind run_id workspace_id since request.carry message.id message.body message.from message.via
 	question.text question.options[].label question.reason question.version question.current_dirty
 	question.options[].pictures[].verified question.options[].pictures[].width question.options[].pictures[].height
-	question.options[].pictures[].expired question.in_person question.ended question.to_parent question.answers`
+	question.options[].pictures[].expired question.in_person question.ended question.to_parent question.answers
+	hold.until hold.waited`
 
 // roomMessageKept are a room message's kept fields: its body and key by
 // its sender, including the notes a person sends on a capture.
