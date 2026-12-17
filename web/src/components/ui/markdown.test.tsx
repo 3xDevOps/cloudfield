@@ -111,12 +111,18 @@ test('bold prices and shell variables do not absorb adjacent Markdown', () => {
   expect([...view.container.querySelectorAll('code')].map((el) => el.textContent)).toEqual(['cd $HOME/project', 'make'])
 })
 
-test('display math can start on the opening line without consuming the rest of the reply', async () => {
+test.each(['', '\n'])('display math closes after %j without consuming the rest of the reply', async (gap) => {
   const tex = '\\begin{aligned}\na &= b\n\\end{aligned}'
-  const view = render(<Markdown text={`See:\n\n$$${tex}\n$$\n\nThen **bold** and \`code\`.\n\n- a`} />)
+  const view = render(<Markdown text={`See:\n\n$$${tex}${gap}$$\n\nThen **bold** and \`code\`.\n\n- a`} />)
   await waitFor(() => expect(view.container.querySelector('annotation')?.textContent).toBe(tex))
   expect(view.container.querySelector('strong')?.textContent).toBe('bold')
   expect(view.getByRole('listitem').textContent).toBe('a')
+})
+
+test('a shell PID does not swallow the following Markdown paragraphs', () => {
+  const view = render(<Markdown text={'$$ expands to the shell PID.\n\nThen run `make`.\n\n- done'} />)
+  expect(view.getByText('make').tagName).toBe('CODE')
+  expect(view.getByRole('listitem').textContent).toBe('done')
 })
 
 test('prices preserve Markdown and quoted equations contain only the math', async () => {

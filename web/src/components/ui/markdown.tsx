@@ -175,9 +175,11 @@ const CodeElement: Components['code'] = ({ className, children, node }) => {
       // The parser treats TeX on the opening $$ line as fence metadata.
       // Preserve it, and don't typeset even valid fragments before the close.
       const dollars = raw.startsWith('$$')
-      if (dollars && !/\n[^\n]*\$\$[ \t]*$/.test(raw)) return <CodeBlock>{raw}</CodeBlock>
+      if (dollars && !raw.slice(2).trimEnd().endsWith('$$')) return <CodeBlock>{raw}</CodeBlock>
       const opening = dollars ? raw.slice(2, raw.indexOf('\n')).trim() : ''
-      const tex = opening ? `${opening}\n${text}` : text
+      // A closing pair on the last content line is part of the parsed body.
+      const body = dollars ? text.trimEnd().replace(/\$\$$/, '') : text
+      const tex = opening ? `${opening}\n${body}` : body
       return <Equation key={raw} tex={tex} source={raw} display lang="math" />
     }
     // A partial fence can already be valid Mermaid or TeX. Keep showing the
@@ -263,9 +265,11 @@ const blocksLexer = new Marked({ extensions: [{
   tokenizer(source) {
     const delimiter = displayStart.exec(source)?.[1]
     if (!delimiter) return
-    const close = delimiter === '$$' ? /\n {0,3}\$\$[ \t]*(?:\n|$)/ : /\n {0,3}\\\][ \t]*(?:\n|$)/
+    const close = delimiter === '$$' ? /\n[^$\n]*\$\$[ \t]*(?:\n|$)/ : /\n {0,3}\\\][ \t]*(?:\n|$)/
     const end = close.exec(source)
-    return { type: 'displayMath', raw: end ? source.slice(0, end.index + end[0].length) : source }
+    // An unpaired opener (including a shell's $$) cannot own later paragraphs.
+    const raw = end ? source.slice(0, end.index + end[0].length) : source.split(/\n[ \t]*\n/, 1)[0]!
+    return { type: 'displayMath', raw }
   },
 }] })
 
