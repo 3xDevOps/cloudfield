@@ -96,11 +96,20 @@ func TestCardNotesSayWhy(t *testing.T) {
 	t.Parallel()
 	never := func(AudienceOf) bool { return false }
 	team := []AudienceOf{{Param: "body", Audience: ToTeam}}
+	after := func(causes ...Cause) State {
+		st := Start(Seen{Level: Team})
+		for _, c := range causes {
+			st = Combine(st, Seen{Level: Outside, Cause: c})
+		}
+		return st
+	}
 	cases := []struct {
 		state State
 		want  string
 	}{
 		{State{Level: Outside}, "Asked because this conversation has read text from outside your team."},
+		{after(CauseError, ""), "Asked because an earlier action failed and its error message came from outside your team."},
+		{after("", CauseError), "Asked because this conversation has read text from outside your team."},
 		{State{Level: Team}, "Asked because this conversation has read a teammate's words."},
 		{State{Level: Own, Trees: []domain.RunID{"run-a", "run-b"}, Several: true}, "Asked because this conversation has read more than one of your sessions, and these words would go to another."},
 		{State{Level: Own, Trees: []domain.RunID{"run-a"}}, "Asked because this conversation would send words from one session to another."},

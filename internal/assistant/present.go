@@ -61,11 +61,19 @@ func (s *Service) RecordScreens(ctx context.Context, member domain.MemberID, scr
 }
 
 // recordScreen puts a screen item in the member's conversation, as note
-// does a notice, and returns its sequence number.
-func (s *Service) recordScreen(ctx context.Context, m *member, sc protocol.Screen) (int64, error) {
+// does a notice, and returns its sequence number once the seq floor covers
+// it.
+func (s *Service) recordScreen(ctx context.Context, m *member, sc protocol.Screen) (seq int64, err error) {
+	defer func() {
+		if err == nil {
+			if err = s.coverSeq(context.WithoutCancel(ctx), m, seq); err != nil {
+				seq = 0
+			}
+		}
+	}()
 	write := func(live *acphost.Session) (int64, error) { return live.RecordScreen(sc) }
 	if live := m.live(); live != nil {
-		if seq, err := write(live.acp); !errors.Is(err, acphost.ErrClosed) {
+		if seq, err = write(live.acp); !errors.Is(err, acphost.ErrClosed) {
 			return seq, err
 		}
 	}

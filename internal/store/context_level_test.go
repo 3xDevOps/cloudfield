@@ -73,6 +73,42 @@ func TestContextOpensLowersAndKeepsItsDrops(t *testing.T) {
 	}
 }
 
+// A context keeps the cause of the input that first brought it to its
+// level, across a restart; a later input at the same level changes none.
+func TestContextKeepsTheCauseOfItsLevelAcrossARestart(t *testing.T) {
+	t.Parallel()
+	path := templateDBPath(t)
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	m := mustCreateMember(t, db)
+	failed, read := conversationRef(m.ID, 1), contextlevel.Ref{Member: m.ID, Kind: contextlevel.KindWake, Wake: "wake-1"}
+	for ref, inputs := range map[contextlevel.Ref][]contextlevel.Cause{failed: {contextlevel.CauseError, ""}, read: {"", contextlevel.CauseError}} {
+		if err = db.Open(ctx, ref, contextlevel.Seen{Level: contextlevel.Server, Method: "start"}); err != nil {
+			t.Fatal(err)
+		}
+		for _, cause := range inputs {
+			if _, err = db.Lower(ctx, ref, contextlevel.Seen{Level: contextlevel.Outside, Method: "run.get", Cause: cause}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if db, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	for ref, want := range map[contextlevel.Ref]contextlevel.Cause{failed: contextlevel.CauseError, read: ""} {
+		if got, err := db.Current(ctx, ref); err != nil || got.Level != contextlevel.Outside || got.Cause != want {
+			t.Errorf("context %s after a restart = %+v, %v; want outside, cause %q", ref.Kind, got, err, want)
+		}
+	}
+}
+
 func TestConversationContextSurvivesReopenAndEndsAtTheNextGeneration(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)

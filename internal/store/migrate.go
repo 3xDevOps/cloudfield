@@ -4553,7 +4553,13 @@ CREATE TABLE assistant_context_options (
 	wake    INTEGER NOT NULL CHECK (wake IN (0, 1))
 );
 `,
-	// v189: when the member asked again for an ended daily card, 0 before;
+	// v189: what kind of input first brought an Assistant context to its
+	// level (store/context_level.go): '' a read, 'error' a call's error
+	// reply.
+	`
+ALTER TABLE assistant_contexts ADD COLUMN level_cause TEXT NOT NULL DEFAULT '' CHECK (level_cause IN ('', 'error'));
+`,
+	// v190: when the member asked again for an ended daily card, 0 before;
 	// set with the prompt that asks, so a card is asked again once, and
 	// the card that prompt asks again for.
 	`
