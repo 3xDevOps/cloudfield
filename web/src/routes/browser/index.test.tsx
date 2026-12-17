@@ -214,6 +214,17 @@ describe('control', () => {
     await waitFor(() => expect(screen.queryByRole('status', { name: 'Page loading' })).toBeNull())
   })
 
+  it('marks the page loading while the person’s own navigate loads it', async () => {
+    const load = Promise.withResolvers<{ page: DevBrowserPage }>()
+    vi.mocked(api.devBrowserNavigate).mockReturnValue(load.promise)
+    render(<BrowserView {...shared} runID="run_1" />)
+    await ready()
+    submit('localhost:8080')
+    expect(await screen.findByRole('status', { name: 'Page loading' })).toBeDefined()
+    await act(async () => { load.resolve({ page: { ...page, url: 'http://localhost:8080/', page_revision: page.page_revision + 1 } }) })
+    await waitFor(() => expect(screen.queryByRole('status', { name: 'Page loading' })).toBeNull())
+  })
+
   it('says a takeover waits for the loading page, takes no second press, and then drives', async () => {
     controller = { ...peer, kind: 'assistant', control_session_id: 'card_drive' }
     vi.mocked(api.devBrowserPages).mockResolvedValue({ pages: [{ ...page, loading: true }], selected_page_id: page.page_id })
