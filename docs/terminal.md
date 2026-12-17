@@ -272,7 +272,8 @@ precedence. Sending or clearing a draft removes its preview.
   terminal, wait a minute after leaving another, then send the message
   again`. A
   message that waited for the agent or the sandbox keeps waiting for up to
-  120 seconds from the agent's start, then is sent through the connection
+  120 seconds from the agent's start, kept across a server restart, then
+  is sent through the connection
   or reads **Not sent** with that reason. A send whose reply is lost reads
   **Delivery uncertain**, not **Not sent**. Cloudfield's own wakes and
   report reminders to the session follow the same rule. Codex keeps a
